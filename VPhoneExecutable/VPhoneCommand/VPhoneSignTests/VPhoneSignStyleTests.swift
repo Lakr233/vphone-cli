@@ -1,4 +1,5 @@
 import Foundation
+import MachO
 import Testing
 @testable import VPhoneSign
 
@@ -150,6 +151,23 @@ struct VPhoneSignStyleTests {
         func cms(codeDirectory _: Data, cdHashes _: [Data]) throws -> Data {
             Data(repeating: 0x30, count: 64)
         }
+    }
+
+    @Test(arguments: VPhoneSignFatSliceTests.legacyCPUTypes)
+    func `needsAdHocLibraryResign looks past a preserved 32-bit-header slice`(cpuType: Int32) throws {
+        let dylib = try Data(contentsOf: VPhoneSignFixtures.url("hello-dylib"))
+        let ldidDylib = try VPhoneSigner.sign(dylib, options: .init(identifier: "hello-dylib", style: .ldid))
+        let legacy = VPhoneSignFatSliceTests.thin32(cpuType)
+        #expect(VPhoneSigner.needsAdHocLibraryResign(in: VPhoneSignFatSliceTests.fat([ldidDylib, legacy])))
+        #expect(VPhoneSigner.needsAdHocLibraryResign(in: VPhoneSignFatSliceTests.fat([legacy, ldidDylib])))
+    }
+
+    @Test
+    func `needsAdHocLibraryResign leaves a fat file with an i386 slice alone`() throws {
+        let dylib = try Data(contentsOf: VPhoneSignFixtures.url("hello-dylib"))
+        let ldidDylib = try VPhoneSigner.sign(dylib, options: .init(identifier: "hello-dylib", style: .ldid))
+        let i386 = VPhoneSignFatSliceTests.thin32(CPU_TYPE_X86)
+        #expect(!VPhoneSigner.needsAdHocLibraryResign(in: VPhoneSignFatSliceTests.fat([i386, ldidDylib])))
     }
 
     @Test
