@@ -356,4 +356,17 @@ struct ManifestTests {
         let again = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
         #expect(again.networkConfig.blockQUIC)
     }
+
+    @Test func `interceptUDP and interceptDNS default off and round-trip`() throws {
+        let absent = try decodeManifest(networkConfig: [:]).networkConfig
+        #expect(!absent.udp)
+        #expect(absent.interceptDNS == nil)
+        let on = try decodeManifest(networkConfig: ["interceptUDP": true, "interceptDNS": "1.1.1.1"])
+        #expect(on.networkConfig.udp)
+        #expect(on.networkConfig.interceptDNS == "1.1.1.1")
+        let data = try PropertyListEncoder().encode(on)
+        let again = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
+        #expect(again.networkConfig.udp)
+        #expect(again.networkConfig.interceptDNS == "1.1.1.1")
+    }
 }

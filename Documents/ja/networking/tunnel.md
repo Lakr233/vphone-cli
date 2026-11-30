@@ -64,6 +64,16 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-block-qui
 
 `vphone-cli vm info <name>` は、有効なプロキシと QUIC ブロックが有効かどうかを表示します。パスワードはここでも、`vm info --json` と `vm list --json` でも伏せられます。`--no-intercept` はプロキシを外しますが、QUIC ブロックは有効のままです。無効にするには `--no-intercept-block-quic` を使います。
 
+### UDP と DNS
+
+既定ではゲストの UDP はプロキシを経由しません。`--intercept-udp` を追加すると、SOCKS5 UDP ASSOCIATE でプロキシ経由になります。プロキシがこのコマンドに対応している必要があります。ゲストの DNS は、`--intercept-dns <ipv4>` を併せて指定しない限り Mac のリゾルバーを使います。指定すると、DNS はプロキシ経由でそのリゾルバーに送られます。
+
+```sh
+vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --intercept-dns 1.1.1.1
+```
+
+どちらのフラグも `tunnel` モードで `--intercept` が必要です。ゲストの UDP フロー 1 つにつき、プロキシのアソシエーションを 1 つ使います。フェイルクローズで動作し、プロキシがアソシエーションを拒否した場合や到達できない場合、データグラムは破棄され、直接ソケットで送られることはありません。有効な場合、`vphone-cli vm info <name>` に `udp` と `dns <ip>` が表示されます。無効にするには `--no-intercept-udp` と `--no-intercept-dns` を使います。`--no-intercept` は両方も解除します。
+
 2.17.2 より古い bundle は `intercept` を無視してゲストを直接接続するため、ゲストの通信はエラーなしでプロキシを迂回します。そうした bundle の `vm config` は、保存時にこの設定を VM マニフェストから削除します。インターセプトを使うマシンでは 2.17.2 以降を使ってください。
 
 ### 認証情報

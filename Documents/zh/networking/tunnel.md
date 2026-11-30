@@ -64,6 +64,16 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-block-qui
 
 `vphone-cli vm info <name>` 会显示当前生效的代理以及是否开启了 QUIC 拦截。密码在这里以及 `vm info --json` 和 `vm list --json` 中都会被隐去。`--no-intercept` 会移除代理，但 QUIC 拦截仍保持开启；用 `--no-intercept-block-quic` 关闭它。
 
+### UDP 与 DNS
+
+默认情况下客户机的 UDP 不经过代理。加上 `--intercept-udp`，即可通过 SOCKS5 UDP ASSOCIATE 让 UDP 经代理发送；代理必须支持该命令。此时客户机的 DNS 仍使用 Mac 的解析器，除非再指定 `--intercept-dns <ipv4>`，这会把 DNS 经代理发往该解析器：
+
+```sh
+vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --intercept-dns 1.1.1.1
+```
+
+这两个选项都要求在 `tunnel` 模式下同时设置 `--intercept`。客户机的每个 UDP 流都会占用一个代理关联。拦截采用失败即关闭：如果代理拒绝或无法连接该关联，数据报会被丢弃，绝不会通过直连套接字发送。启用后，`vphone-cli vm info <name>` 会显示 `udp` 和 `dns <ip>`。用 `--no-intercept-udp` 和 `--no-intercept-dns` 关闭；`--no-intercept` 也会同时清除这两项。
+
 早于 2.17.2 的 bundle 会忽略 `intercept`，让客户机直接连接，客户机的流量会绕过代理且不会报错。这类 bundle 的 `vm config` 在保存时还会把这项设置从虚拟机清单中删掉。开启拦截的机器请使用 2.17.2 或更高版本。
 
 ### 凭据
