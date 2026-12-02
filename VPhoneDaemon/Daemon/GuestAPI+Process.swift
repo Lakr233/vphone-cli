@@ -60,16 +60,17 @@ extension GuestAPI {
     }
 
     // This is deliberately a small diagnostic surface. It is not a general
-    // shell: every executable has a fixed path and arguments are passed
+    // shell: `ps` has a fixed path; `launchctl` comes from the guest's bootstrap. Arguments are passed
     // directly to posix_spawn (there is no shell expansion).
     private static func spawnProcess(_ params: [String: Any]) throws -> [String: Any] {
         guard let name = params["executable"] as? String,
-              let executable = GuestProcessSpawnPolicy.executables[name] else { throw GuestAPIError.invalidRequest("executable must be one of " + GuestProcessSpawnPolicy.executables.keys.sorted().joined(separator: ", ")) }
+              GuestProcessSpawnPolicy.executables[name] != nil else { throw GuestAPIError.invalidRequest("executable must be one of " + GuestProcessSpawnPolicy.executables.keys.sorted().joined(separator: ", ")) }
         let arguments = params["arguments"] as? [String] ?? []
         let timeout = (params["timeout_ms"] as? NSNumber).map { $0.doubleValue / 1000 } ?? 3.0
         if let error = GuestProcessSpawnPolicy.validate(executable: name, arguments: arguments, timeout: timeout) { throw GuestAPIError.invalidRequest(error) }
         let outputCap = try GuestPaging.strictInt(params["max_output_bytes"], name: "max_output_bytes", range: 1 ... GuestProcessSpawnPolicy.outputLimit) ?? GuestProcessSpawnPolicy.outputLimit
         let captureCap = try GuestPaging.strictInt(params["max_capture_bytes"], name: "max_capture_bytes", range: 1 ... 16_777_216) ?? 2_097_152
+        let executable = try GuestProcessSpawnPolicy.resolve(name, jbroot: GuestAPI.jailbreakInfo()["jbroot"] as? String)
 
         let spool = GuestProcessSpool.shared
         let reservation = try spool.reserve(maxCaptureBytes: captureCap)

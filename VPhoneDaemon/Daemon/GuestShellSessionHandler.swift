@@ -129,19 +129,17 @@ final class GuestShellSessionHandler: ChannelInboundHandler, @unchecked Sendable
         guard !name.contains("/") else {
             throw GuestAPIError.invalidRequest("program must be a name or an absolute path")
         }
-        guard let root = GuestAPI.jailbreakInfo()["jbroot"] as? String else {
+        switch GuestBootstrapProgram.lookup(name, jbroot: GuestAPI.jailbreakInfo()["jbroot"] as? String) {
+        case let .found(path):
+            return path
+        case .noBootstrap:
             throw GuestAPIError.invalidRequest(
                 "This guest has no bootstrap, so there is no \(name) to run. "
                     + "Leave program unset for vphoned's own session.",
             )
+        case let .notFound(root):
+            throw GuestAPIError.invalidRequest("The bootstrap at \(root) has no \(name)", hint: "Pass a program that exists in the bootstrap, or leave program unset for vphoned's own session")
         }
-        let prefix = root == "/" ? "" : root
-        for candidate in ["\(prefix)/bin/\(name)", "\(prefix)/usr/bin/\(name)", "\(prefix)/usr/local/bin/\(name)"]
-            where access(candidate, X_OK) == 0
-        {
-            return candidate
-        }
-        throw GuestAPIError.invalidRequest("The bootstrap at \(root) has no \(name)", hint: "Pass a program that exists in the bootstrap, or leave program unset for vphoned's own session")
     }
 
     // MARK: - Opening

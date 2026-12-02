@@ -41,6 +41,7 @@ enum LogicTests {
         deviceNameRule()
         pointerScroll()
         processSpawnPolicy()
+        bootstrapProgramLookup()
         paging()
         spawnOutputCut()
         pagedFindOrder()
@@ -156,6 +157,81 @@ enum LogicTests {
         let refusal = GuestAPIError.invalidRequest(GuestProcessSpawnPolicy.validate(executable: "ps", arguments: [], timeout: 10.001) ?? "").wireBody
         expect(refusal["code"] as? String == "invalid_param" && refusal["message"] as? String == "timeout_ms must be 100–10000" && refusal["hint"] == nil,
                "timeout refusal is a hintless invalid_param naming the range")
+        expect(GuestProcessSpawnPolicy.validate(executable: "log", arguments: [], timeout: 3) != nil, "log is refused")
+        expect(GuestProcessSpawnPolicy.validate(executable: "launchctl", arguments: [], timeout: 3) == nil, "launchctl is accepted")
+        expectEqual(GuestProcessSpawnPolicy.executables.keys.sorted(), ["launchctl", "ps"], "allowed executables")
+        expectEqual(try? GuestProcessSpawnPolicy.resolve("ps", jbroot: nil), "/bin/ps", "ps has a fixed path")
+    }
+
+    // MARK: - Bootstrap Program Lookup
+
+    /// A fresh empty directory standing in for a jbroot, removed after `body`.
+    static func withRoot(_ body: (String) throws -> Void) rethrows {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vphone-jbroot-\(UUID().uuidString)").path
+        try! FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try body(root)
+    }
+
+    /// Writes an empty file at `root/relative` with `mode`.
+    static func place(_ root: String, _ relative: String, mode: Int = 0o755) {
+        let path = "\(root)/\(relative)"
+        try! FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: path, contents: Data(), attributes: [.posixPermissions: mode])
+    }
+
+    static func bootstrapProgramLookup() {
+        expectEqual(GuestBootstrapProgram.lookup("launchctl", jbroot: nil), .noBootstrap, "no jbroot")
+        withRoot { root in
+            expectEqual(GuestBootstrapProgram.lookup("launchctl", jbroot: root), .notFound(root: root), "empty root")
+        }
+        withRoot { root in
+            place(root, "usr/bin/launchctl")
+            expectEqual(GuestBootstrapProgram.lookup("launchctl", jbroot: root), .found("\(root)/usr/bin/launchctl"), "usr/bin only")
+        }
+        withRoot { root in
+            place(root, "bin/launchctl")
+            place(root, "usr/bin/launchctl")
+            expectEqual(GuestBootstrapProgram.lookup("launchctl", jbroot: root), .found("\(root)/bin/launchctl"), "bin wins over usr/bin")
+        }
+        withRoot { root in
+            try! FileManager.default.createDirectory(atPath: "\(root)/bin", withIntermediateDirectories: true)
+            try! FileManager.default.createSymbolicLink(atPath: "\(root)/bin/launchctl", withDestinationPath: "/nonexistent-vphone-test/launchctl")
+            place(root, "usr/bin/launchctl")
+            expectEqual(GuestBootstrapProgram.lookup("launchctl", jbroot: root), .found("\(root)/usr/bin/launchctl"), "dangling bin symlink is skipped")
+        }
+        withRoot { root in
+            place(root, "bin/launchctl", mode: 0o644)
+            place(root, "usr/local/bin/launchctl")
+            expectEqual(GuestBootstrapProgram.lookup("launchctl", jbroot: root), .found("\(root)/usr/local/bin/launchctl"), "non-executable bin is skipped")
+        }
+        expectEqual(GuestBootstrapProgram.lookup("ls", jbroot: "/"), .found("/bin/ls"), "jbroot / has an empty prefix")
+        func refusal(_ jbroot: String?) -> [String: String] {
+            do {
+                _ = try GuestProcessSpawnPolicy.resolve("launchctl", jbroot: jbroot)
+                return [:]
+            } catch let error as GuestAPIError {
+                return error.wireBody.compactMapValues { $0 as? String }
+            } catch {
+                return ["error": String(describing: error)]
+            }
+        }
+        expectEqual(refusal(nil), [
+            "code": "unavailable",
+            "message": "This guest has no bootstrap, so there is no launchctl to run",
+            "hint": "Install a bootstrap with bootstrap.install, then repeat",
+        ], "launchctl without a bootstrap")
+        withRoot { root in
+            expectEqual(refusal(root), [
+                "code": "unavailable",
+                "message": "The bootstrap at \(root) has no launchctl",
+                "hint": "Install a bootstrap that includes launchctl",
+            ], "bootstrap without launchctl")
+        }
+        withRoot { root in
+            place(root, "usr/bin/launchctl")
+            expectEqual(try? GuestProcessSpawnPolicy.resolve("launchctl", jbroot: root), "\(root)/usr/bin/launchctl", "launchctl from the bootstrap")
+        }
     }
 
     // MARK: - Paging

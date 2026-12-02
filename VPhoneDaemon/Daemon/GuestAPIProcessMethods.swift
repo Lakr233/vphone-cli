@@ -13,12 +13,12 @@ enum ProcessMethod: String, GuestMethod {
     var spec: MethodSpec {
         switch self {
         case .processesSpawn:
-            MethodSpec(.required("executable", .string, "Allowed program to run, looked up at a fixed path", values: ["ps", "launchctl", "log"]),
+            MethodSpec(.required("executable", .string, "Allowed program to run: ps at /bin/ps, launchctl from the guest's bootstrap", values: ["ps", "launchctl"]),
                        .optional("arguments", .array, "Up to 16 argument strings, each 1-256 bytes, passed directly with no shell"),
                        .optional("timeout_ms", .number, "Milliseconds to wait before the process is killed", default: 3000, min: 100, max: 10000),
                        .optional("max_output_bytes", .integer, "Bytes of each stream returned inline; the rest stays readable through output_id", default: GuestProcessSpawnPolicy.outputLimit, min: 1, max: Double(GuestProcessSpawnPolicy.outputLimit)),
                        .optional("max_capture_bytes", .integer, "Bytes of each stream captured to the spool; the excess is discarded", default: 2097152, min: 1, max: 16777216),
-                       summary: "Run ps, launchctl or log in the guest without a shell; return exit code and the first page of stdout and stderr.", result: [.required("arguments", .array), .required("capture_truncated", .boolean), .required("executable", .string), .required("exit_code", .integer).nullable(), .optional("output_dir", .string), .optional("output_id", .string), .required("pid", .integer), .required("signal", .integer).nullable(), .required("stderr", .string), .required("stderr_total", .integer), .required("stderr_truncated", .boolean), .required("stdout", .string), .required("stdout_total", .integer), .required("stdout_truncated", .boolean), .required("timed_out", .boolean)])
+                       summary: "Run ps or launchctl in the guest without a shell; return exit code and the first page of stdout and stderr.", result: [.required("arguments", .array), .required("capture_truncated", .boolean), .required("executable", .string), .required("exit_code", .integer).nullable(), .optional("output_dir", .string), .optional("output_id", .string), .required("pid", .integer), .required("signal", .integer).nullable(), .required("stderr", .string), .required("stderr_total", .integer), .required("stderr_truncated", .boolean), .required("stdout", .string), .required("stdout_total", .integer), .required("stdout_truncated", .boolean), .required("timed_out", .boolean)])
         case .processesOutput:
             MethodSpec(.required("output_id", .string, "output_id from a truncated processes.spawn reply"),
                        .required("stream", .string, "Which captured stream to read", values: ["stdout", "stderr"]),

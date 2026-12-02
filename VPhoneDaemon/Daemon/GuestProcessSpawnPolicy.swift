@@ -3,9 +3,10 @@ import Foundation
 
 /// Guest-free validation shared by vphoned and its regression harness.
 enum GuestProcessSpawnPolicy {
-    static let executables: [String: String] = [
-        "ps": "/bin/ps", "launchctl": "/bin/launchctl", "log": "/usr/bin/log",
-    ]
+    /// Where an allowed program comes from: a fixed path, or the guest's bootstrap.
+    enum Source: Equatable { case fixed(String), bootstrap }
+
+    static let executables: [String: Source] = ["ps": .fixed("/bin/ps"), "launchctl": .bootstrap]
     static let outputLimit = 64 * 1024
 
     static func validate(executable name: String?, arguments: [String], timeout: Double) -> String? {
@@ -15,6 +16,25 @@ enum GuestProcessSpawnPolicy {
         guard arguments.joined().utf8.count <= 2048 else { return "arguments too long" }
         guard timeout.isFinite, timeout >= 0.1, timeout <= 10 else { return "timeout_ms must be 100–10000" }
         return nil
+    }
+
+    /// The absolute path `name` runs at. `jbroot` is read only for a bootstrap program.
+    static func resolve(_ name: String, jbroot: @autoclosure () -> String?) throws -> String {
+        switch executables[name] {
+        case let .fixed(path)?:
+            return path
+        case .bootstrap?:
+            switch GuestBootstrapProgram.lookup(name, jbroot: jbroot()) {
+            case let .found(path):
+                return path
+            case .noBootstrap:
+                throw GuestAPIError.unavailable("This guest has no bootstrap, so there is no \(name) to run", hint: "Install a bootstrap with bootstrap.install, then repeat")
+            case let .notFound(root):
+                throw GuestAPIError.unavailable("The bootstrap at \(root) has no \(name)", hint: "Install a bootstrap that includes \(name)")
+            }
+        case nil:
+            throw GuestAPIError.invalidRequest("executable must be one of " + executables.keys.sorted().joined(separator: ", "))
+        }
     }
 
     /// `data` cut to at most `cap` raw bytes; `truncated` is true when `data` was longer than `cap`.

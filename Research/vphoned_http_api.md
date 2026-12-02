@@ -975,8 +975,14 @@ names the interface the connection left from; `first_only` connects to the
 first address only, as a client that does not fall back would.
 
 `processes.spawn` (route `POST /v1/processes/spawn`) is a bounded diagnostic escape hatch for guest-internal
-investigation. `executable` is a logical name mapped to a fixed path (`ps`,
-`launchctl`, or `log`); arguments are passed directly without a shell and are
+investigation. `executable` is `ps` (`/bin/ps`) or `launchctl`, found in the
+guest's bootstrap under `jailbreak.jbroot` at `bin`, `usr/bin` or
+`usr/local/bin`, first executable wins. A guest without a
+bootstrap, or a bootstrap without launchctl, returns `unavailable`. On roothide
+launchctl reads path arguments inside the jbroot view:
+`/Library/LaunchDaemons/x.plist` means `<jbroot>/Library/LaunchDaemons/x.plist`.
+The reply's `executable` is the path that ran. For logs use `logs.syslog`.
+Arguments are passed directly without a shell and are
 limited to 16 items, 256 bytes per item, and 2048 bytes total. `timeout_ms` is
 between 100 and 10000 (default 3000). The reply includes the child PID, timeout
 flag, exit code or signal, and UTF-8 stdout/stderr. It is intentionally insufficient for
