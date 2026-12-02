@@ -24,7 +24,6 @@ void cfxlog(NSString *fmt, ...) {
 // VPHONE_VCAM_DIRECTORY/camfix-video.plist so a guest can be tuned without
 // redeploying the dylib (vphoned files.write can put it there). Absent keys
 // keep the default behaviour.
-//   position  (string) "front" / "back": the side the vcam device reports
 //   zoom      (number) >= 1, crops data-output frames further into the centre
 //   turns     (int)    extra clockwise quarter turns for data-output frames
 //   mirror    (bool)   replaces the connection's videoMirrored
@@ -51,32 +50,47 @@ NSDictionary *cfx_overrides(void) {
 
 // MARK: - vcam binding probes
 
-BOOL cfx_session_is_for_vcam(AVCaptureSession *session) {
+int cfx_vcam_index_for_uid(NSString *uid) {
+  if (![uid isKindOfClass:[NSString class]]) return -1;
+  return vphone_vcam_index_for_uid(uid.UTF8String);
+}
+
+int cfx_session_vcam_index(AVCaptureSession *session) {
   @try {
     for (AVCaptureInput *inp in session.inputs) {
       if ([inp isKindOfClass:[AVCaptureDeviceInput class]]) {
         AVCaptureDevice *d = ((AVCaptureDeviceInput *)inp).device;
-        if ([d.uniqueID isEqualToString:VCAM_UID]) return YES;
+        int cam = cfx_vcam_index_for_uid(d.uniqueID);
+        if (cam >= 0) return cam;
       }
     }
   } @catch (NSException *e) {}
-  return NO;
+  return -1;
 }
 
-BOOL cfx_output_is_for_vcam(id self) {
+int cfx_output_vcam_index(id output) {
   @try {
-    NSArray *conns = [self valueForKey:@"connections"];
+    NSArray *conns = [output valueForKey:@"connections"];
     for (AVCaptureConnection *conn in conns) {
       for (AVCaptureInputPort *port in conn.inputPorts) {
         id input = port.input;
         if ([input isKindOfClass:[AVCaptureDeviceInput class]]) {
           AVCaptureDevice *d = ((AVCaptureDeviceInput *)input).device;
-          if ([d.uniqueID isEqualToString:VCAM_UID]) return YES;
+          int cam = cfx_vcam_index_for_uid(d.uniqueID);
+          if (cam >= 0) return cam;
         }
       }
     }
   } @catch (NSException *e) {
     cfxlog(@"connection probe exception: %@", e);
   }
-  return NO;
+  return -1;
+}
+
+BOOL cfx_session_is_for_vcam(AVCaptureSession *session) {
+  return cfx_session_vcam_index(session) >= 0;
+}
+
+BOOL cfx_output_is_for_vcam(id self) {
+  return cfx_output_vcam_index(self) >= 0;
 }

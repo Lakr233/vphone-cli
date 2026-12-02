@@ -41,7 +41,8 @@ static uint64_t vcc_sink_drive_ok = 0;
 static bool vcc_drive_sinks_once(void) {
   NSArray *sinks = vcc_driven_sinks_snapshot();
   if (sinks.count == 0) return false;
-  CMSampleBufferRef cmsb = vcc_build_cmsb_from_shm_fmt(VCC_FMT_BGRA);
+  CMSampleBufferRef cmsb =
+      vcc_build_cmsb_from_shm_fmt(atomic_load(&vcc_drive_camera), VCC_FMT_BGRA);
   if (!cmsb) return true;
   SEL sel = @selector(renderSampleBuffer:forInput:);
   for (id sink in sinks) {
@@ -115,42 +116,46 @@ static void vcc_vfs_close_hook(id self, SEL _cmd) {
 // timing) lives in the shared data plane, which Tests/VCamDataPlaneTests.c
 // proves on the host. Caller must CFRelease.
 //
-// Serializes builds because the shared timing state advances per buffer and
-// the viewfinder drive queue and the still-image drive run on different
+// Each camera has its own timing state, since each has its own host feed.
+// Serializes builds because a timing state advances per buffer and the
+// viewfinder drive queue and the still-image drive run on different
 // threads.
 static pthread_mutex_t vcc_delivery_lock = PTHREAD_MUTEX_INITIALIZER;
-static vcc_timing_state_t vcc_delivery_timing;
+static vcc_timing_state_t vcc_delivery_timing[VPHONE_VCAM_CAMERA_COUNT];
 static pthread_once_t vcc_delivery_timing_once = PTHREAD_ONCE_INIT;
 
 static void vcc_delivery_timing_init(void) {
-  vcc_timing_init(&vcc_delivery_timing);
+  for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
+    vcc_timing_init(&vcc_delivery_timing[cam]);
+  }
 }
 
-CMSampleBufferRef vcc_build_cmsb_from_shm_fmt(uint32_t fmt_out) {
+CMSampleBufferRef vcc_build_cmsb_from_shm_fmt(int cam, uint32_t fmt_out) {
+  if (!vphone_vcam_index_valid(cam)) return NULL;
   pthread_mutex_lock(&vcc_delivery_lock);
   pthread_once(&vcc_delivery_timing_once, vcc_delivery_timing_init);
 
   vcc_frame_desc_t frame;
   memset(&frame, 0, sizeof(frame));
   uint8_t *pixels = NULL;
-  pthread_mutex_lock(&vcc_latest_frame.lock);
-  size_t len = vcc_latest_frame.pixels_length;
-  if (len && vcc_latest_frame.width && vcc_latest_frame.height &&
-      vcc_latest_frame.bytes_per_row) {
+  vcc_latest_frame_t *latest = &vcc_latest_frame[cam];
+  pthread_mutex_lock(&latest->lock);
+  size_t len = latest->pixels_length;
+  if (len && latest->width && latest->height && latest->bytes_per_row) {
     pixels = malloc(len);
-    if (pixels) memcpy(pixels, vcc_latest_frame.pixels, len);
+    if (pixels) memcpy(pixels, latest->pixels, len);
   }
   if (pixels) {
-    frame.width = vcc_latest_frame.width;
-    frame.height = vcc_latest_frame.height;
-    frame.bytes_per_row = vcc_latest_frame.bytes_per_row;
-    frame.pixel_format = vcc_latest_frame.pixel_format;
-    frame.timestamp_ns = vcc_latest_frame.timestamp_ns;
-    frame.frame_index = vcc_latest_frame.frame_index;
+    frame.width = latest->width;
+    frame.height = latest->height;
+    frame.bytes_per_row = latest->bytes_per_row;
+    frame.pixel_format = latest->pixel_format;
+    frame.timestamp_ns = latest->timestamp_ns;
+    frame.frame_index = latest->frame_index;
     frame.pixels = pixels;
     frame.pixels_length = len;
   }
-  pthread_mutex_unlock(&vcc_latest_frame.lock);
+  pthread_mutex_unlock(&latest->lock);
 
   if (!pixels) {
     pthread_mutex_unlock(&vcc_delivery_lock);
@@ -158,7 +163,7 @@ CMSampleBufferRef vcc_build_cmsb_from_shm_fmt(uint32_t fmt_out) {
   }
 
   CMSampleBufferRef cmsb = vcc_cmsb_from_frame(&frame, fmt_out,
-                                               &vcc_delivery_timing);
+                                               &vcc_delivery_timing[cam]);
   free(pixels);
   pthread_mutex_unlock(&vcc_delivery_lock);
   return cmsb;
@@ -168,8 +173,8 @@ CMSampleBufferRef vcc_build_cmsb_from_shm_fmt(uint32_t fmt_out) {
 // source publishes 420v as DefaultActiveFormat, so that's what AVF clients
 // pick — the delivered sample must be the same thing, not a BGRA buffer
 // wearing a 420v costume.
-static CMSampleBufferRef vcc_build_cmsb_from_shm(void) {
-  return vcc_build_cmsb_from_shm_fmt(VCC_FMT_420V);
+static CMSampleBufferRef vcc_build_cmsb_from_shm(int cam) {
+  return vcc_build_cmsb_from_shm_fmt(cam, VCC_FMT_420V);
 }
 
 // Returns whether any stream is open, delivered to or not.
@@ -178,7 +183,7 @@ static bool vcc_vf_drive_once(void) {
   NSArray *streams = vcc_vf_streams ? [vcc_vf_streams copy] : @[];
   pthread_mutex_unlock(&vcc_vf_streams_lock);
   if (streams.count == 0) return false;
-  CMSampleBufferRef cmsb = vcc_build_cmsb_from_shm();
+  CMSampleBufferRef cmsb = vcc_build_cmsb_from_shm(atomic_load(&vcc_drive_camera));
   if (!cmsb) return true;
   SEL sel = NSSelectorFromString(@"enqueueVideoSampleBuffer:");
   for (id stream in streams) {

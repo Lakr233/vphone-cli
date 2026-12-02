@@ -8,7 +8,7 @@
 
 static IMP cfx_orig_capturePhoto = NULL;
 
-static void cfx_deliver_capturePhoto(id output, id delegate) {
+static void cfx_deliver_capturePhoto(id output, id delegate, int cam) {
   // Modern path used by any AVF client: build a real AVCapturePhoto from
   // the shm frame, tag it with our JPEG + CGImage so fileDataRepresentation
   // / CGImageRepresentation return our bytes, fire the modern delegate
@@ -19,7 +19,7 @@ static void cfx_deliver_capturePhoto(id output, id delegate) {
   SEL oldSel = NSSelectorFromString(
       @"captureOutput:didFinishProcessingPhotoSampleBuffer:previewPhotoSampleBuffer:resolvedSettings:bracketSettings:error:");
   if ([delegate respondsToSelector:oldSel]) {
-    CMSampleBufferRef sbuf = cfx_build_cmsb();
+    CMSampleBufferRef sbuf = cfx_build_cmsb(cam);
     if (!sbuf) { cfxlog(@"[capturePhoto] build_cmsb returned NULL"); return; }
     cfxlog(@"[capturePhoto] dispatching deprecated didFinishProcessingPhotoSampleBuffer:");
     ((void (*)(id, SEL, id, CMSampleBufferRef, CMSampleBufferRef, id, id, id))objc_msgSend)(
@@ -42,7 +42,7 @@ static void cfx_deliver_capturePhoto(id output, id delegate) {
   }
 
   uint32_t w = 0, h = 0;
-  IOSurfaceRef surf = cfx_build_iosurface_from_shm(&w, &h);
+  IOSurfaceRef surf = cfx_build_iosurface_from_shm(cam, &w, &h);
   if (!surf) { cfxlog(@"[capturePhoto] no IOSurface"); return; }
 
   // captureRequest = nil (no CAMCaptureEngine outside Camera.app). The
@@ -52,7 +52,7 @@ static void cfx_deliver_capturePhoto(id output, id delegate) {
   CFRelease(surf);
   if (!photo) { cfxlog(@"[capturePhoto] no AVCapturePhoto"); return; }
 
-  NSData *jpeg = cfx_stamp_photo(photo);
+  NSData *jpeg = cfx_stamp_photo(photo, cam);
   cfxlog(@"[capturePhoto] firing didFinishProcessingPhoto: with vcam photo (%lu bytes jpeg)",
          (unsigned long)jpeg.length);
   ((void (*)(id, SEL, id, id, id))objc_msgSend)(delegate, S5, output, photo, nil);
@@ -61,10 +61,10 @@ static void cfx_deliver_capturePhoto(id output, id delegate) {
 static void cfx_capturePhoto_hook(id self, SEL _cmd, id settings, id delegate) {
   cfxlog(@"[capturePhoto] self=%p settings=%@ delegate=%@",
          self, settings, delegate);
-  BOOL forVcam = cfx_output_is_for_vcam(self);
-  cfxlog(@"forVcam=%d", forVcam);
+  int cam = cfx_output_vcam_index(self);
+  cfxlog(@"forVcam=%d camera=%d", cam >= 0, cam);
 
-  if (!forVcam) {
+  if (cam < 0) {
     typedef void (*OrigFn)(id, SEL, id, id);
     ((OrigFn)cfx_orig_capturePhoto)(self, _cmd, settings, delegate);
     return;
@@ -87,7 +87,7 @@ static void cfx_capturePhoto_hook(id self, SEL _cmd, id settings, id delegate) {
   }
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     @autoreleasepool {
-      cfx_deliver_capturePhoto(retainedSelf, retainedDelegate);
+      cfx_deliver_capturePhoto(retainedSelf, retainedDelegate, cam);
     }
   });
 }

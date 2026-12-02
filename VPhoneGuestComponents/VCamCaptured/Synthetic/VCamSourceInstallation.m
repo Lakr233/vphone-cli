@@ -365,15 +365,19 @@ void vcc_install_synthetic(void) {
   }
   VCC_CreateFn create_fn = (VCC_CreateFn)create_p;
 
-  id backing = vcc_build_backing();
-  if (!backing) return;
-  void *source = vcc_create_synthetic_source(create_fn, backing);
-  if (!source) {
-    vcc_log(@"  create returned NULL — abort");
-    return;
+  // One source per camera: Back (0) and Front (1).
+  void *sources[VPHONE_VCAM_CAMERA_COUNT] = {NULL};
+  for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
+    id backing = vcc_build_backing(cam);
+    if (!backing) return;
+    sources[cam] = vcc_create_synthetic_source(create_fn, backing);
+    if (!sources[cam]) {
+      vcc_log(@"  create returned NULL for camera %d — abort", cam);
+      return;
+    }
   }
 
-  vcc_probe_contract(source);
+  vcc_probe_contract(sources[VPHONE_VCAM_CAMERA_BACK]);
 
   // Dump ALL existing sources' AttributesDictionary so we can mirror what
   // the daemon's stock (bring-up / hardware) sources use for keys like
@@ -421,7 +425,9 @@ void vcc_install_synthetic(void) {
     return;
   }
   CFIndex preCount = CFArrayGetCount(list);
-  CFArrayAppendValue(list, source);
+  for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
+    CFArrayAppendValue(list, sources[cam]);
+  }
   CFIndex postCount = CFArrayGetCount(list);
   vcc_log(@"  appended source — list %ld -> %ld", (long)preCount,
           (long)postCount);

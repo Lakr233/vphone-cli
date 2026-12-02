@@ -40,7 +40,8 @@ the launchd hook, SystemHook, and camera hooks in `/usr/lib`, and the
 vphoned environment update replaces changed copies in a running guest. SystemHook
 loads `libvcamcaptured.dylib` into `/usr/libexec/cameracaptured` and
 `libcamfix.dylib` into apps that have AVFoundation loaded; neither camera hook
-needs ElleKit or a bootstrap. It loads `libhapticsfix.dylib` into SpringBoard,
+needs ElleKit or a bootstrap. Together they publish two cameras, Back and
+Front, each with its own frame file. It loads `libhapticsfix.dylib` into SpringBoard,
 where UIKit's feedback engine would otherwise die on the haptics hardware no
 VM has. Both spawn hooks insert `libbatteryhealthfix.dylib` into Settings beside
 SystemHook; it completes the internal battery's power source description with

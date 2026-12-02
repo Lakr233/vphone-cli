@@ -4,10 +4,19 @@
 
 // MARK: - synthetic source construction
 
-NSString *const kVccSynthDeviceID = @"vphone:vcam:device:0";
-NSString *const kVccSynthStreamID = @"vphone:vcam:stream:video:0";
+NSString *vcc_synth_device_id(int cam) {
+  if (!vphone_vcam_index_valid(cam)) return nil;
+  return [NSString stringWithFormat:@"vphone:vcam:device:%d", cam];
+}
 
-id vcc_build_backing(void) {
+NSString *vcc_synth_stream_id(int cam) {
+  if (!vphone_vcam_index_valid(cam)) return nil;
+  return [NSString stringWithFormat:@"vphone:vcam:stream:video:%d", cam];
+}
+
+id vcc_build_backing(int cam) {
+  if (!vphone_vcam_index_valid(cam)) return nil;
+  BOOL front = cam == VPHONE_VCAM_CAMERA_FRONT;
   Class backingClass = NSClassFromString(@"FigCaptureSourceBacking");
   if (!backingClass) {
     vcc_log(@"  FigCaptureSourceBacking class missing");
@@ -26,7 +35,7 @@ id vcc_build_backing(void) {
   }
 
   NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
-  attrs[(__bridge NSString *)k_uid] = @"vphone:vcam:0";
+  attrs[(__bridge NSString *)k_uid] = [NSString stringWithFormat:@"vphone:vcam:%d", cam];
   // DeviceType: empirical sweep
   //   - 1 (BuiltInWideAngleCamera): Camera.app routes to the real ISP /
   //     hardware path and fails immediately because no hardware backs
@@ -37,9 +46,11 @@ id vcc_build_backing(void) {
   //     where we have a chance to inject a destination.
   // Keep 2 until the inject-destination shape is figured out.
   attrs[(__bridge NSString *)k_dt]  = @(2);
-  if (k_ln)  attrs[(__bridge NSString *)k_ln]  = @"vphone Virtual Camera";
+  if (k_ln)  attrs[(__bridge NSString *)k_ln]  =
+      front ? @"vphone Virtual Camera (Front)" : @"vphone Virtual Camera";
   if (k_mid) attrs[(__bridge NSString *)k_mid] = @"vphone-vcam-1";
-  if (k_pos) attrs[(__bridge NSString *)k_pos] = @(1);
+  // Position: 1 = Back, 2 = Front.
+  if (k_pos) attrs[(__bridge NSString *)k_pos] = @(front ? 2 : 1);
   // sourceType MUST be 1 (video) for the daemon's media-type filter to
   // include this source in a vide-typed FigCaptureSourceRemoteCopyCaptureSources
   // request. Without it, attrs[SourceType] = nil → intValue = 0 → fails
@@ -58,7 +69,7 @@ id vcc_build_backing(void) {
   // _createDevice:reason:clientPID:figCaptureDevice:] sends isEqualToString:
   // to it; an NSNumber raises "unrecognized selector". Use a unique opaque
   // string outside whatever pattern Apple uses for hardware cameras.
-  if (k_cdid) attrs[(__bridge NSString *)k_cdid] = kVccSynthDeviceID;
+  if (k_cdid) attrs[(__bridge NSString *)k_cdid] = vcc_synth_device_id(cam);
 
   // After hooking _FigCaptureSourceGetAttribute via lldb we observed
   // Camera.app's graph builder also queries these 5 boolean / scheme keys
@@ -227,7 +238,7 @@ id vcc_build_backing(void) {
   // third-party clients, and their AVCaptureVideoDataOutputs starve.
   // Camera.app never noticed because its viewfinder path is driven
   // independently.
-  NSArray *unsyncStreams = @[ kVccSynthStreamID ];
+  NSArray *unsyncStreams = @[ vcc_synth_stream_id(cam) ];
   id backing = ((id (*)(id, SEL, uint32_t, id, id, id, id, id, id))objc_msgSend)(
       alloced,
       initSel,

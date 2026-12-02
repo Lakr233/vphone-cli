@@ -1,77 +1,51 @@
 # Virtual camera transport and capture hooks
 
-## Live host camera source (local extension, 2026-10-29)
+## Host camera sources
 
-Camera → Source: System Camera… selects a host video camera (see picker below).
-The menu requests video permission explicitly; it does not request microphone
-access. Start Streaming opens an AVCaptureSession on its own serial queue;
-Stop Streaming, Source: Off, source replacement and VM shutdown stop capture.
-Selecting the source without streaming does not start the session. Reconnecting
-the guest transport resumes an active stream but never restarts a stopped one.
+The Camera menu holds a per-VM list of sources. A source is a system camera
+(a device unique ID, or System Default, plus a rotation), a video file or a
+test pattern. Add Source appends one; Remove Source deletes one. Each source
+carries a Front Camera and a Back Camera checkmark, and each side is held by
+exactly one source. The first source added holds both sides; Front Camera or
+Back Camera on another source moves that side to it. Removing a source hands
+its sides to the first remaining source. A side is never left unassigned
+while any source exists.
 
-The capture delegate retains only its latest pixel buffer under a lock. The
-existing sender samples that buffer at its existing 30 Hz transport cadence,
-aspect-fits it onto a black 1280x720 BGRA frame, and uses the unchanged VSOCK
-1338 protocol. This forwards camera imagery through the synthetic camera;
-it does not pass through the physical camera's USB device, depth data or controls.
+The list is saved in the VM's `config.plist` (`cameraSources`) after every
+change and restored at launch. An entry that cannot be decoded is dropped, a
+side no entry holds goes to the first source, and a source whose file is
+missing or whose camera cannot be opened is shown as Unavailable with the
+error as its tooltip. With no sources, Start Streaming is disabled.
 
-Launchpad is the responsible app for the VM process tree. Its source now
-declares NSCameraUsageDescription and the hardened-runtime camera entitlement;
-the signing script verifies that entitlement. The core bundle also carries
-the usage description for standalone launches. An updated, appropriately
-signed Launchpad is required before exercising this source through Launchpad.
-The existing notarized installation has not been replaced with an ad hoc app.
-The Release VPhone build and separate Release Launchpad build both passed.
-The separate Launchpad was development-signed with the standard signing script;
-signature, camera entitlement and helper requirement verification passed.
-It remains under `.vphone-setup/camera-launchpad-build/Build/Products/Release/`
-in the workspace.
+Each source has its own producer. Start Streaming opens system-camera
+sessions on their own serial queues; Stop Streaming, removing a source,
+replacing it and VM shutdown stop them. Selecting sources without streaming
+starts nothing. Reconnecting the guest transport resumes an active stream but
+never restarts a stopped one. System-camera selection uses unique IDs, never
+names, and enumerates built-in, external, Continuity and Desk View devices
+afresh each time the picker opens. Cancel keeps the list; an explicitly
+selected disconnected camera is reported, never replaced by another.
 
-Live acceptance: the user approved running the development copy. Installed the
-core as `2.14.0-local.ca790397`, retaining unchanged guest environment
-`2.14.0-local.b0297e92`. The separate development Launchpad started Duo without
-replacing the notarized app or installed privileged helper. Camera permission
-completed, System Camera selection enabled Start Streaming, and the guest's
-Camera.app visibly showed the default host capture device's Elgato NO SIGNAL
-image. Thus the live capture-device feed reaches the native guest preview;
-an active HDMI picture was not available to test. Two stopped observations of
-the 64-byte shared frame header were identical (frame index 1147). Restarting
-streaming advanced the frame index to 1325, and the menu returned to Stop
-Streaming. Capture was stopped again at the end of the test. No camera images
-were saved as test artifacts. The initial implementation followed AVFoundation's
-default video device.
-
-## Camera picker (local extension, 2026-10-29)
-
-Features → Camera → Source: System Camera… presents an accessible native camera
-picker with System Default and discovered devices by localized name. Built-in,
-external, Continuity and Desk View device types are enumerated afresh each time
-the picker opens. Both Launchpad and the core bundle declare the Continuity
-Camera device-type opt-in. Device selection uses unique IDs, never names, so
-duplicate camera names cannot select the wrong device.
-
-Cancel preserves the current source. An explicitly selected disconnected camera
-reports an error instead of falling back to another camera. Failed setup
-preserves the current source; successful switching preserves streaming state.
-The old and new capture sessions share a serial queue so the old session stops
-before the new one starts. The picker remembers selection for the current VM
-window only; it does not change the Mac's preferred camera or persist across
-VM launches. Release builds and development Launchpad signing passed; deployed
-core `2.14.0-local.44b76c2a` retains the unchanged guest environment.
+Every 30 Hz tick the server takes one frame per producer, aspect-fits it onto
+a black 1280x720 BGRA frame, and sends it once with that source's `cams`
+list (see the wire format below). Camera permission is requested for video
+only, never for the microphone. Launchpad declares `NSCameraUsageDescription`
+and the hardened-runtime camera entitlement; the core bundle carries the
+usage description for standalone launches.
 
 ## Runtime boundary
 
 The host camera server sends BGRA frames over VSOCK port 1338. `vphoned`
-receives them, writes a sequence guarded shared memory frame, and posts
-`com.vphone.vcam.frame`. The optional `libvcamcaptured` hook reads that frame
+receives them, writes a sequence guarded shared memory frame for each
+camera named in the header's `cams`, and posts `com.vphone.vcam.frame`. The optional `libvcamcaptured` hook reads that frame
 and supplies it to camera clients. The host's **Camera server: connected**
 status confirms the VSOCK connection only. It does not confirm that a camera
 app or the capture hook is installed, loaded, or showing a preview.
 
 The shared protocol and runtime paths are in
 `VPhoneGuestComponents/VCamCaptured/VCamFrameProtocol.h`. All camera runtime
-files live in `/var/mobile/Media/SimulatedCamera`: the shared frame
-`vphone-vcam-frame.shm`, daemon log `vphone-vcam.log`, hook logs
+files live in `/var/mobile/Media/SimulatedCamera`: the shared frames
+`vphone-vcam-frame.shm` (Back) and `vphone-vcam-frame-front.shm` (Front), daemon log `vphone-vcam.log`, hook logs
 `vcamcaptured.log` and `camfix.log`, and synthetic photo diagnostic
 `vphone-synth-photo.bgra`. `vphoned` waits for the mobile home to be ready,
 creates the directory with the mobile account as owner, and then opens the
@@ -204,13 +178,32 @@ separate open item ([iOS 27 capture sources](ios27_capture_microphone_source.md#
 since closed ([below](#ios-27-the-camera-through-the-backings-provider-2026-10-22)).
 On 26.6.2 the synthetic source is published and the Camera app starts.
 
-## Front-camera clients and data-output frames (2026-10-10)
+## The two virtual cameras
 
-The synthetic source is published once, as a back camera
-(`kFigCaptureSourceAttributeKey_Position = 1`). Checked on a 26.6.2 guest with
-an app that asks for the front camera, records its
-`AVCaptureVideoDataOutput` frames with `AVAssetWriter`, and serializes the
-device's exposure numbers to JSON:
+The guest publishes two synthetic cameras, from `VPhoneGuestComponents/VCamCaptured/VCamFrameProtocol.h`
+and `VCamCameraIndex.h`:
+
+| Index | AVF uniqueID | Position | Name | CaptureDeviceID | Stream ID |
+| --- | --- | --- | --- | --- | --- |
+| 0 | `vphone:vcam:0` | Back | vphone Virtual Camera | `vphone:vcam:device:0` | `vphone:vcam:stream:video:0` |
+| 1 | `vphone:vcam:1` | Front | vphone Virtual Camera (Front) | `vphone:vcam:device:1` | `vphone:vcam:stream:video:1` |
+
+Camera 0 is backed by `vphone-vcam-frame.shm`, camera 1 by
+`vphone-vcam-frame-front.shm`. Both files use the same 64-byte header and
+seqlock and the same notify name. vphoned posts it once per published tick,
+and readers re-check both files.
+
+The frame header on port 1338 carries `"cams": [0]`, `[1]` or `[0,1]`: the
+cameras the frame is for. A header without `cams` means `[0,1]`. A `cams`
+value that is not an array of 0 or 1 values (empty, longer than two, or
+non-integer) makes vphoned log, skip that frame's pixels and keep the
+connection. The framing (`u32 total`, `u32 headerLen`, JSON, pixels) is
+unchanged.
+
+Checked on a 26.6.2 guest with an app that records its
+`AVCaptureVideoDataOutput` frames with `AVAssetWriter` and serializes the
+device's exposure numbers to JSON, the first version of the single back
+camera failed a front-camera client this way:
 
 | Symptom | Cause |
 | --- | --- |
@@ -221,12 +214,14 @@ device's exposure numbers to JSON:
 
 `libcamfix` now:
 
-- answers an empty front or back lookup (`+defaultDeviceWithDeviceType:mediaType:position:`,
-  `AVCaptureDeviceDiscoverySession.devices`) with the vcam device and reports
-  its `position` as the side the process asked for last. A client that
-  enumerates `+devicesWithMediaType:` and filters on position never says which
-  side it wants; the `position` key of `SimulatedCamera/camfix-video.plist`
-  (`front` / `back`) decides for it.
+- does not hook any camera lookup. VCamCaptured publishes the Back and Front
+  cameras with their own positions, so `+defaultDeviceWithDeviceType:mediaType:position:`
+  and `AVCaptureDeviceDiscoverySession.devices` answer with the camera of that
+  side natively. libcamfix serves each client's frames from the camera its
+  session uses. There is no
+  `position` setting any more: the old `position` key of
+  `SimulatedCamera/camfix-video.plist` is not read. A client that enumerates
+  `+devicesWithMediaType:` sees both cameras and picks by position itself.
 - delivers data-output frames the way a real camera would for that session:
   the preset's size (`AVCaptureSessionPreset640x480` → 640x480, 480x640 for a
   portrait connection), a centre crop of the upright shm frame, turned for

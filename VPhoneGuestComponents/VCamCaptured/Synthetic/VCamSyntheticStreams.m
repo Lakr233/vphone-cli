@@ -233,6 +233,13 @@ static id vcc_make_synth_stream(NSString *uniqueID,
   return s;
 }
 
+// The port type of a synth device's streams: "Front" for the Front camera,
+// otherwise "Back".
+static NSString *vcc_port_type_for_device(NSString *deviceID) {
+  int cam = vphone_vcam_index_for_capture_device_id(deviceID.UTF8String);
+  return cam == VPHONE_VCAM_CAMERA_FRONT ? @"Front" : @"Back";
+}
+
 // MARK: - hook BWFigCaptureDeviceVendor copyStreamsWithUniqueIDs:forDevice:
 //
 // When forDevice is our synth, manufacture one VccSynthStream per requested
@@ -266,7 +273,7 @@ static id vcc_copy_streams_hook(id self,
     void *p = (__bridge void *)forDevice;
     NSString *devID = (__bridge NSString *)(*(void **)((char *)p + kBWFigCaptureDevice_deviceID_Offset));
     for (NSString *uid in uniqueIDs) {
-      id s = vcc_make_synth_stream(uid, devID, @"Back");
+      id s = vcc_make_synth_stream(uid, devID, vcc_port_type_for_device(devID));
       if (s) [out addObject:s];
     }
     if (err) *err = 0;
@@ -315,7 +322,7 @@ static id vcc_copy_streams_from_hook(id self,
     for (NSUInteger i = 0; i < count; i++) {
       NSString *uid = [NSString stringWithFormat:@"%@:stream:%lu",
                                                   devID, (unsigned long)i];
-      id s = vcc_make_synth_stream(uid, devID, @"Back");
+      id s = vcc_make_synth_stream(uid, devID, vcc_port_type_for_device(devID));
       if (s) [out addObject:s];
     }
     if (err) *err = 0;

@@ -11,45 +11,51 @@
 
 // MARK: - shm reader
 
-// Mapped once, lazily, by whichever of the preview queue and the photo
-// queues gets here first; the lock keeps a second caller from mapping the
-// file again. The mapping outlives the descriptor.
-static const uint8_t *cfx_shm_base = NULL;
-static size_t cfx_shm_size = 0;
+// One mapping per camera, each mapped once, lazily, by whichever of the
+// preview queue and the photo queues gets here first; the lock keeps a
+// second caller from mapping a file again. A mapping outlives its
+// descriptor.
+static const uint8_t *cfx_shm_base[VPHONE_VCAM_CAMERA_COUNT];
+static size_t cfx_shm_size[VPHONE_VCAM_CAMERA_COUNT];
 static pthread_mutex_t cfx_shm_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static BOOL cfx_shm_open(void) {
-  pthread_mutex_lock(&cfx_shm_lock);
-  BOOL mapped = cfx_shm_base != NULL;
-  if (!mapped) {
-    int fd = open(VPHONE_VCAM_SHM_PATH, O_RDONLY | O_CLOEXEC);
-    struct stat st;
-    if (fd < 0) {
-      cfxlog(@"shm open failed: %s (errno=%d)", VPHONE_VCAM_SHM_PATH, errno);
-    } else if (fstat(fd, &st) == 0) {
-      void *p = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
-      if (p != MAP_FAILED) {
-        cfx_shm_size = (size_t)st.st_size;
-        cfx_shm_base = (const uint8_t *)p;
-        mapped = YES;
-        cfxlog(@"shm mapped %s size=%zu", VPHONE_VCAM_SHM_PATH, cfx_shm_size);
-      }
-    }
-    if (fd >= 0) close(fd);
+// Maps a frame file read-only (vphone_vcam_map_frame_file), logging the
+// outcome. Returns the mapping, or NULL.
+static const uint8_t *cfx_shm_map(const char *path, size_t *size_out) {
+  vphone_vcam_map_failure_t reason = VPHONE_VCAM_MAP_MMAP;
+  const uint8_t *base = vphone_vcam_map_frame_file(path, size_out, &reason);
+  if (base) {
+    cfxlog(@"shm mapped %s size=%zu", path, *size_out);
+  } else if (reason == VPHONE_VCAM_MAP_REFUSED) {
+    cfxlog(@"shm %s refused: not a root-owned single-link file of full size", path);
+  } else if (reason == VPHONE_VCAM_MAP_OPEN) {
+    cfxlog(@"shm open failed: %s (errno=%d)", path, errno);
   }
+  return base;
+}
+
+static BOOL cfx_shm_open(int cam) {
+  if (!vphone_vcam_index_valid(cam)) return NO;
+  pthread_mutex_lock(&cfx_shm_lock);
+  if (!cfx_shm_base[cam]) {
+    cfx_shm_base[cam] = cfx_shm_map(vphone_vcam_shm_path(cam), &cfx_shm_size[cam]);
+  }
+  BOOL mapped = cfx_shm_base[cam] != NULL;
   pthread_mutex_unlock(&cfx_shm_lock);
   return mapped;
 }
 
-// One owner for "map the frame and check it is usable": opens the shm,
-// rejects a zeroed header, and rejects pixel data that runs past the
+// One owner for "map the frame and check it is usable": opens camera cam's
+// shm, rejects a zeroed header, and rejects pixel data that runs past the
 // mapping. Planar 4:2:0 frames carry a chroma plane after luma, and the
 // data plane reads it, so it counts toward the checked length. On success
 // fills *frame with the header fields and a pointer into the mapping.
 // Returns NO when the frame cannot be read.
-static BOOL cfx_shm_frame(vcc_frame_desc_t *frame) {
-  if (!cfx_shm_open()) return NO;
-  const vphone_vcam_shm_header_t *hdr = (const vphone_vcam_shm_header_t *)cfx_shm_base;
+static BOOL cfx_shm_frame(int cam, vcc_frame_desc_t *frame) {
+  if (!vphone_vcam_index_valid(cam)) return NO;
+  if (!cfx_shm_open(cam)) return NO;
+  const uint8_t *base = cfx_shm_base[cam];
+  const vphone_vcam_shm_header_t *hdr = (const vphone_vcam_shm_header_t *)base;
   uint32_t w = hdr->width, h = hdr->height, bpr = hdr->bytes_per_row;
   uint32_t fmt = hdr->pixel_format;
   if (!w || !h || !bpr) {
@@ -58,7 +64,7 @@ static BOOL cfx_shm_frame(vcc_frame_desc_t *frame) {
   }
   size_t len = (size_t)bpr * h;
   if (vcc_is_planar_yuv(fmt)) len += (size_t)(2u * (w / 2)) * (h / 2);
-  if ((size_t)VPHONE_VCAM_SHM_HEADER_SIZE + len > cfx_shm_size) {
+  if ((size_t)VPHONE_VCAM_SHM_HEADER_SIZE + len > cfx_shm_size[cam]) {
     cfxlog(@"shm: pixel range exceeds mapping");
     return NO;
   }
@@ -69,7 +75,7 @@ static BOOL cfx_shm_frame(vcc_frame_desc_t *frame) {
   frame->pixel_format = fmt;
   frame->timestamp_ns = hdr->timestamp_ns;
   frame->frame_index = hdr->frame_index;
-  frame->pixels = cfx_shm_base + VPHONE_VCAM_SHM_HEADER_SIZE;
+  frame->pixels = base + VPHONE_VCAM_SHM_HEADER_SIZE;
   frame->pixels_length = len;
   return YES;
 }
@@ -83,9 +89,10 @@ static void cfx_cg_release_data(void *info, const void *data, size_t size) {
 // consumer (CGImage, JPEG, IOSurface) goes through here, so the wire pixel
 // format is honored instead of assumed. Returns a malloc'd buffer of
 // w * 4 * h bytes; the caller frees it.
-static uint8_t *cfx_bgra_from_shm(uint32_t *outW, uint32_t *outH) {
+static uint8_t *cfx_bgra_from_shm(int cam, uint32_t *outW, uint32_t *outH) {
+  if (!vphone_vcam_index_valid(cam)) return NULL;
   vcc_frame_desc_t frame;
-  if (!cfx_shm_frame(&frame)) return NULL;
+  if (!cfx_shm_frame(cam, &frame)) return NULL;
   uint8_t *bgra = NULL;
   uint32_t bpr = 0;
   if (vcc_bgra_bytes_from_frame(&frame, &bgra, &bpr) != 0) return NULL;
@@ -101,25 +108,34 @@ static uint8_t *cfx_bgra_from_shm(uint32_t *outW, uint32_t *outH) {
 // the wire format when needed. Timing is stream-local (host epoch-ns PTS
 // values lose precision past 2^53 in downstream float conversions) and
 // advances per buffer, so builds from the preview queue and the photo
-// paths serialize on one lock.
+// paths serialize on one lock. Each camera has its own timing state, since
+// each has its own host feed.
 static pthread_mutex_t cfx_cmsb_lock = PTHREAD_MUTEX_INITIALIZER;
-static vcc_timing_state_t cfx_cmsb_timing;
-static BOOL cfx_cmsb_timing_ready = NO;
+static vcc_timing_state_t cfx_cmsb_timing[VPHONE_VCAM_CAMERA_COUNT];
+static BOOL cfx_cmsb_timing_ready[VPHONE_VCAM_CAMERA_COUNT];
 
-CMSampleBufferRef cfx_build_cmsb(void) {
+// Camera cam's timing state, initialized on first use. Call with
+// cfx_cmsb_lock held.
+static vcc_timing_state_t *cfx_cmsb_timing_locked(int cam) {
+  if (!cfx_cmsb_timing_ready[cam]) {
+    vcc_timing_init(&cfx_cmsb_timing[cam]);
+    cfx_cmsb_timing_ready[cam] = YES;
+  }
+  return &cfx_cmsb_timing[cam];
+}
+
+CMSampleBufferRef cfx_build_cmsb(int cam) {
+  if (!vphone_vcam_index_valid(cam)) return NULL;
   vcc_frame_desc_t frame;
-  if (!cfx_shm_frame(&frame)) return NULL;
+  if (!cfx_shm_frame(cam, &frame)) return NULL;
   uint8_t *pixels = malloc(frame.pixels_length);
   if (!pixels) return NULL;
   memcpy(pixels, frame.pixels, frame.pixels_length);
   frame.pixels = pixels;
 
   pthread_mutex_lock(&cfx_cmsb_lock);
-  if (!cfx_cmsb_timing_ready) {
-    vcc_timing_init(&cfx_cmsb_timing);
-    cfx_cmsb_timing_ready = YES;
-  }
-  CMSampleBufferRef sb = vcc_cmsb_from_frame(&frame, VCC_FMT_BGRA, &cfx_cmsb_timing);
+  CMSampleBufferRef sb =
+      vcc_cmsb_from_frame(&frame, VCC_FMT_BGRA, cfx_cmsb_timing_locked(cam));
   pthread_mutex_unlock(&cfx_cmsb_lock);
   free(pixels);
   if (!sb) cfxlog(@"build_cmsb: shared data plane returned NULL");
@@ -128,10 +144,11 @@ CMSampleBufferRef cfx_build_cmsb(void) {
 
 // MARK: - data-output sample buffers
 
-// The size of the current shm frame, from its header alone.
-BOOL cfx_shm_frame_size(uint32_t *w, uint32_t *h) {
+// The size of camera cam's current shm frame, from its header alone.
+BOOL cfx_shm_frame_size(int cam, uint32_t *w, uint32_t *h) {
+  if (!vphone_vcam_index_valid(cam)) return NO;
   vcc_frame_desc_t frame;
-  if (!cfx_shm_frame(&frame)) return NO;
+  if (!cfx_shm_frame(cam, &frame)) return NO;
   *w = frame.width;
   *h = frame.height;
   return YES;
@@ -229,12 +246,13 @@ static double cfx_bgra_mean_luma(const uint8_t *px, uint32_t w, uint32_t h) {
   return n ? sum / n : 118;
 }
 
-CMSampleBufferRef cfx_build_oriented_cmsb(uint32_t fmt_out, uint32_t preset_w,
+CMSampleBufferRef cfx_build_oriented_cmsb(int cam, uint32_t fmt_out, uint32_t preset_w,
                                           uint32_t preset_h, int angle, double zoom,
                                           int extra_turns, BOOL mirror, uint32_t *outW,
                                           uint32_t *outH) {
+  if (!vphone_vcam_index_valid(cam)) return NULL;
   uint32_t fw = 0, fh = 0;
-  uint8_t *frame_px = cfx_bgra_from_shm(&fw, &fh);
+  uint8_t *frame_px = cfx_bgra_from_shm(cam, &fw, &fh);
   if (!frame_px) return NULL;
   cfx_frame_plan_t plan;
   uint32_t w = 0, h = 0;
@@ -267,12 +285,8 @@ CMSampleBufferRef cfx_build_oriented_cmsb(uint32_t fmt_out, uint32_t preset_w,
     return NULL;
   }
   pthread_mutex_lock(&cfx_cmsb_lock);
-  if (!cfx_cmsb_timing_ready) {
-    vcc_timing_init(&cfx_cmsb_timing);
-    cfx_cmsb_timing_ready = YES;
-  }
   CMTime pts, dur;
-  vcc_timing_advance(&cfx_cmsb_timing, frame.timestamp_ns, &pts, &dur);
+  vcc_timing_advance(cfx_cmsb_timing_locked(cam), frame.timestamp_ns, &pts, &dur);
   pthread_mutex_unlock(&cfx_cmsb_lock);
   CMSampleBufferRef sb = vcc_cmsb_create(pb, desc, pts, dur, w, h);
   if (sb) cfx_stamp_exif(sb, luma);
@@ -300,9 +314,10 @@ NSData *cfx_jpeg_from_cgimage(CGImageRef img) {
   return ok ? data : nil;
 }
 
-CGImageRef cfx_build_cgimage_from_shm(void) {
+CGImageRef cfx_build_cgimage_from_shm(int cam) {
+  if (!vphone_vcam_index_valid(cam)) return NULL;
   uint32_t w = 0, h = 0;
-  uint8_t *bgra = cfx_bgra_from_shm(&w, &h);
+  uint8_t *bgra = cfx_bgra_from_shm(cam, &w, &h);
   if (!bgra) return NULL;
   size_t len = (size_t)w * 4 * h;
   CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -328,9 +343,10 @@ CGImageRef cfx_build_cgimage_from_shm(void) {
   return img;
 }
 
-IOSurfaceRef cfx_build_iosurface_from_shm(uint32_t *outW, uint32_t *outH) {
+IOSurfaceRef cfx_build_iosurface_from_shm(int cam, uint32_t *outW, uint32_t *outH) {
+  if (!vphone_vcam_index_valid(cam)) return NULL;
   uint32_t w = 0, h = 0;
-  uint8_t *bgra = cfx_bgra_from_shm(&w, &h);
+  uint8_t *bgra = cfx_bgra_from_shm(cam, &w, &h);
   if (!bgra) return NULL;
   size_t len = (size_t)w * 4 * h;
   NSDictionary *props = @{

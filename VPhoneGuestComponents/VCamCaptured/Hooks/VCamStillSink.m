@@ -143,7 +143,8 @@ void vcc_drive_still_sink_once(void) {
   if (!vcc_synth_still_sink) return;
   // Photo sinks receive BGRA (the still pipeline JPEG-encodes directly);
   // delivered format matches the BGRA FigCaptureSourceVideoFormat.
-  CMSampleBufferRef sbuf = vcc_build_cmsb_from_shm_fmt(VCC_FMT_BGRA);
+  CMSampleBufferRef sbuf =
+      vcc_build_cmsb_from_shm_fmt(atomic_load(&vcc_drive_camera), VCC_FMT_BGRA);
   if (!sbuf) {
     vcc_log(@"  still-drive: no shm frame yet");
     return;

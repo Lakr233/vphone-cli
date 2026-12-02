@@ -126,7 +126,7 @@ __attribute__((ns_returns_retained))
 static id cfx_dvinput_init_hook(id self, SEL _cmd, AVCaptureDevice *device, NSError **err) {
   typedef id (*Fn)(id, SEL, AVCaptureDevice *, NSError **);
   id ret = ((Fn)cfx_orig_dvinput_init)(self, _cmd, device, err);
-  if ([device.uniqueID isEqualToString:VCAM_UID]) {
+  if (cfx_vcam_index_for_uid(device.uniqueID) >= 0) {
     cfxlog(@"[DeviceInput init] device=%@ ports=%lu err=%@",
            device.uniqueID,
            (unsigned long)((AVCaptureDeviceInput *)ret).ports.count,
@@ -138,9 +138,11 @@ static id cfx_dvinput_init_hook(id self, SEL _cmd, AVCaptureDevice *device, NSEr
 static BOOL cfx_canAddInput_hook(id self, SEL _cmd, AVCaptureInput *input) {
   typedef BOOL (*Fn)(id, SEL, AVCaptureInput *);
   BOOL ret = ((Fn)cfx_orig_canAddInput)(self, _cmd, input);
-  if ([input isKindOfClass:[AVCaptureDeviceInput class]] &&
-      [((AVCaptureDeviceInput *)input).device.uniqueID isEqualToString:VCAM_UID]) {
-    cfxlog(@"[canAddInput:%@] -> %d", VCAM_UID, ret);
+  NSString *uid = [input isKindOfClass:[AVCaptureDeviceInput class]]
+                      ? ((AVCaptureDeviceInput *)input).device.uniqueID
+                      : nil;
+  if (cfx_vcam_index_for_uid(uid) >= 0) {
+    cfxlog(@"[canAddInput:%@] -> %d", uid, ret);
   }
   return ret;
 }
