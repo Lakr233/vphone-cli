@@ -2,9 +2,42 @@ import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
 
+// MARK: - Camera Position
+
+enum VPhoneCameraPosition: Int, CaseIterable, Sendable {
+    case auto = 0
+    case front = 1
+    case back = 2
+
+    var title: String {
+        switch self {
+        case .auto: "Auto"
+        case .front: "Front"
+        case .back: "Back"
+        }
+    }
+
+    var plistValue: String? {
+        switch self {
+        case .auto: nil
+        case .front: "front"
+        case .back: "back"
+        }
+    }
+
+    init(plistValue: String?) {
+        switch plistValue {
+        case "front": self = .front
+        case "back": self = .back
+        default: self = .auto
+        }
+    }
+}
+
 // MARK: - Camera Menu
 
 extension VPhoneMenuController {
+    private static let camfixOverridesPath = "/var/mobile/Media/SimulatedCamera/camfix-video.plist"
     func buildCameraSubmenu() -> NSMenuItem {
         let item = NSMenuItem(title: "Camera", action: nil, keyEquivalent: "")
         item.image = menuSymbol("camera")
@@ -59,6 +92,25 @@ extension VPhoneMenuController {
         rotationItem.submenu = rotationMenu
         menu.addItem(rotationItem)
 
+        let positionItem = NSMenuItem(title: "Camera Position", action: nil, keyEquivalent: "")
+        positionItem.image = menuSymbol("arrow.triangle.2.circlepath.camera")
+        let positionMenu = NSMenu(title: "Camera Position")
+        cameraPositionMenuItems.removeAll()
+        for position in VPhoneCameraPosition.allCases {
+            let posItem = NSMenuItem(
+                title: position.title,
+                action: #selector(selectCameraPosition(_:)),
+                keyEquivalent: ""
+            )
+            posItem.target = self
+            posItem.tag = position.rawValue
+            posItem.state = (position == cameraPosition) ? .on : .off
+            cameraPositionMenuItems.append(posItem)
+            positionMenu.addItem(posItem)
+        }
+        positionItem.submenu = positionMenu
+        menu.addItem(positionItem)
+
         menu.addItem(NSMenuItem.separator())
 
         let videoFile = makeItem(
@@ -95,6 +147,11 @@ extension VPhoneMenuController {
             connected ? "Camera server: connected" : "Camera server: disconnected",
         )
         cameraStartStopItem?.isEnabled = connected && (cameraServer?.sourceKind ?? .off) != .off
+        if connected {
+            Task { @MainActor [weak self] in
+                await self?.syncCameraPositionFromGuest()
+            }
+        }
     }
 
     private func refreshCameraSourceCheckmarks() {
@@ -107,6 +164,85 @@ extension VPhoneMenuController {
         for item in cameraRotationMenuItems {
             item.state = (item.tag == currentRotation.rawValue) ? .on : .off
         }
+        for item in cameraPositionMenuItems {
+            item.state = (item.tag == cameraPosition.rawValue) ? .on : .off
+        }
+    }
+
+    @objc func selectCameraPosition(_ sender: NSMenuItem) {
+        guard let position = VPhoneCameraPosition(rawValue: sender.tag) else { return }
+        let previous = cameraPosition
+        cameraPosition = position
+        refreshCameraSourceCheckmarks()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await applyCameraPositionOverride(position)
+            } catch {
+                self.cameraPosition = previous
+                self.refreshCameraSourceCheckmarks()
+                VPhoneAlert.present(
+                    title: "Camera Position Unavailable",
+                    message: error.localizedDescription,
+                    style: .warning
+                )
+            }
+        }
+    }
+
+    private func syncCameraPositionFromGuest() async {
+        guard control.isConnected,
+              let data = try? await control.downloadFile(path: Self.camfixOverridesPath),
+              let dict = try? PropertyListSerialization.propertyList(
+                  from: data,
+                  options: [],
+                  format: nil
+              ) as? [String: Any]
+        else { return }
+        cameraPosition = VPhoneCameraPosition(plistValue: dict["position"] as? String)
+        refreshCameraSourceCheckmarks()
+    }
+
+    private func applyCameraPositionOverride(_ position: VPhoneCameraPosition) async throws {
+        guard control.isConnected else {
+            throw NSError(
+                domain: "VPhoneCamera",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Guest control is not connected."]
+            )
+        }
+        var dict: [String: Any] = [:]
+        if let existingData = try? await control.downloadFile(path: Self.camfixOverridesPath),
+           let existing = try? PropertyListSerialization.propertyList(
+               from: existingData,
+               options: [],
+               format: nil
+           ) as? [String: Any]
+        {
+            dict = existing
+        }
+        if let value = position.plistValue {
+            dict["position"] = value
+        } else {
+            dict.removeValue(forKey: "position")
+        }
+        if dict.isEmpty {
+            _ = try? await control.call(
+                "files.remove",
+                params: ["path": Self.camfixOverridesPath, "recursive": false]
+            )
+            return
+        }
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: dict,
+            format: .xml,
+            options: 0
+        )
+        try await control.uploadFile(
+            path: Self.camfixOverridesPath,
+            data: data,
+            permissions: "644"
+        )
     }
 
     @objc func selectCameraRotation(_ sender: NSMenuItem) {
