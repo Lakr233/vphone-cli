@@ -21,6 +21,7 @@ static int vpInXPCProxy;
 static int vpInBootstrap;
 extern void vpInstallSurfaceAdapter(void);
 extern void vpInstallIOS18GPUTransport(void);
+extern void vpInstallParavirtEncoderEndEncoding(void);
 extern void vpInstallIOS17AstronomyBackground(const char *marker);
 extern void vpUseIOS18SafariSoftwareRendering(void);
 extern bool vpUsesIOS17GPUTransport(void);
@@ -249,12 +250,14 @@ __attribute__((constructor)) static void vpLogProcess(void) {
     // The iOS 17 driver can load SystemHook while Metal is registering devices.
     if (vpUsesIOS17GPUTransport()) {
         vpInstallIOS18GPUTransport();
+        vpInstallParavirtEncoderEndEncoding();
         if (strcmp(getprogname(), "AegirPoster") == 0)
             vpInstallIOS17AstronomyBackground("/usr/lib/vphone-ios17-astronomy-background");
         return;
     }
     vpInstallSurfaceAdapter();
     vpInstallIOS18GPUTransport();
+    vpInstallParavirtEncoderEndEncoding();
     // Request cross-boot reuse at constructor entry: libCoreFSCache normally
     // invalidates Metal caches when the boot session changes. Preserve an
     // explicit environment setting. See Research/Guest/gpu_acceleration.md.
