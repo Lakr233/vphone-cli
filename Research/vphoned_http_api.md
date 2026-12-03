@@ -539,10 +539,13 @@ duplicates remain visible because the two sources have no stable join key.
 The VM GUI uses HTTP over
 VSOCK 1339 directly; host TCP forwarding is opt-in. The former length-prefixed
 VSOCK 1337 protocol and duplicate ObjC command handlers have been removed.
-The 1338 virtual camera stream remains. mobile owns
-`/var/mobile/Media/SimulatedCamera`. vphoned opens that directory, its
-`vphone-vcam-frame.shm` frame file and its `vphone-vcam.log` log with
-`openat` and `O_NOFOLLOW`. It opens the log once at startup. An entry that
+The 1338 virtual camera stream remains. Each frame's JSON header carries
+`"cams"`: `[0]` (Back), `[1]` (Front) or `[0,1]`; a header without it means
+`[0,1]`, and an invalid value drops that frame but keeps the connection.
+mobile owns `/var/mobile/Media/SimulatedCamera`. vphoned opens that
+directory, its two frame files (`vphone-vcam-frame.shm` for camera 0 and
+`vphone-vcam-frame-front.shm` for camera 1) and its `vphone-vcam.log` log
+with `openat` and `O_NOFOLLOW`. It opens the log once at startup. An entry that
 is not a root-owned regular file with one link is removed and created again
 exclusively. Only after that does vphoned resize, chmod or map it.
 At startup, the host compares the signed daemon hash from `/v1/health`; an update is uploaded through HTTP,

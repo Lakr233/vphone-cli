@@ -130,6 +130,13 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         holdsDeveloperTunnel ?? false
     }
 
+    // MARK: - Camera
+
+    /// The host camera sources and the guest camera sides each feeds. Nil
+    /// in manifests that never saved camera sources; empty when the VM has
+    /// none.
+    @LossyCameraSources public private(set) var cameraSources: [VPhoneCameraSource]?
+
     // MARK: - Display
 
     /// Screen configuration
@@ -489,6 +496,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         unlocksAtStartup: Bool? = nil,
         syncsHostLocation: Bool? = nil,
         holdsDeveloperTunnel: Bool? = nil,
+        cameraSources: [VPhoneCameraSource]? = nil,
     ) {
         schemaVersion = Self.currentSchemaVersion
         self.platformType = platformType
@@ -507,6 +515,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         self.unlocksAtStartup = unlocksAtStartup
         self.syncsHostLocation = syncsHostLocation
         self.holdsDeveloperTunnel = holdsDeveloperTunnel
+        self.cameraSources = cameraSources
     }
 
     // MARK: - Creation
@@ -677,6 +686,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         unlocksAtStartup: Bool? = nil,
         syncsHostLocation: Bool? = nil,
         holdsDeveloperTunnel: Bool? = nil,
+        cameraSources: [VPhoneCameraSource]? = nil,
     ) -> VPhoneVirtualMachineManifest {
         VPhoneVirtualMachineManifest(
             platformType: platformType,
@@ -695,6 +705,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             unlocksAtStartup: unlocksAtStartup ?? self.unlocksAtStartup,
             syncsHostLocation: syncsHostLocation ?? self.syncsHostLocation,
             holdsDeveloperTunnel: holdsDeveloperTunnel ?? self.holdsDeveloperTunnel,
+            cameraSources: cameraSources ?? self.cameraSources,
         )
     }
 
@@ -717,6 +728,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             unlocksAtStartup: unlocksAtStartup,
             syncsHostLocation: syncsHostLocation,
             holdsDeveloperTunnel: holdsDeveloperTunnel,
+            cameraSources: cameraSources,
         )
     }
 
@@ -741,6 +753,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             unlocksAtStartup: unlocksAtStartup,
             syncsHostLocation: syncsHostLocation,
             holdsDeveloperTunnel: holdsDeveloperTunnel,
+            cameraSources: cameraSources,
         )
     }
 }

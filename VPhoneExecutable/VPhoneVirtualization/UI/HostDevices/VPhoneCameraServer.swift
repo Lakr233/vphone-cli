@@ -1,48 +1,79 @@
 import CoreGraphics
 import Foundation
 import Virtualization
+import VPhoneCoreKit
 
 /// Host-side virtual-camera server.
 ///
 /// Opens a vsock connection to the guest on port 1338 (separate from the
 /// vphoned control channel on 1337) and pushes raw BGRA frames at a fixed
-/// rate. vphoned receives frames on that port and publishes shared memory;
-/// the optional libvcamcaptured hook consumes it inside cameracaptured.
+/// rate. vphoned receives frames on that port and publishes them to the
+/// frame file of each guest camera the frame names; libvcamcaptured
+/// consumes them inside cameracaptured.
 ///
 /// Wire format (one frame, length-prefixed):
 ///   uint32 LE  total_payload_length
 ///   uint32 LE  header_json_length
-///   bytes      header JSON (UTF-8), keys: w, h, bpr, fmt, ts
+///   bytes      header JSON (UTF-8), keys: w, h, bpr, fmt, ts, cams
 ///   bytes      raw pixel data, exactly `bpr * h` bytes
 ///
+/// `cams` lists the guest cameras the frame feeds (0 = Back, 1 = Front).
+/// Each source holding a side runs its own producer; a source holding both
+/// sides sends each frame once with `[0, 1]`.
+///
 /// The header carries the format so the receiver doesn't have to
-/// assume; for now the producer fixes width/height/bpr/fmt at
+/// assume; for now the producers fix width/height/bpr/fmt at
 /// 1280x720 BGRA. Future producers may emit different formats.
 @MainActor
 final class VPhoneCameraServer {
-    enum SourceKind: String {
-        case off
-        case testPattern
-        case videoFile // .mov / .mp4 / .m4v via AVAssetReader
-        case systemCamera
-    }
-
     nonisolated static let vsockPort: UInt32 = 1338
     nonisolated static let defaultWidth: Int = 1280
     nonisolated static let defaultHeight: Int = 720
     nonisolated static let defaultFPS: Double = 30.0
     nonisolated static let pixelFormat: UInt32 = 0x4247_5241 // 'BGRA' — kCMPixelFormat_32BGRA
 
-    private(set) var sourceKind: SourceKind = .off
-    private(set) var cameraDeviceID: String?
-    private(set) var cameraRotation: VPhoneCameraRotation = .upright
+    /// The VM's camera sources and the guest camera sides each feeds.
+    private(set) var sourceList = VPhoneCameraSourceList()
+    /// Source index -> why its producer could not be built or started.
+    private(set) var unavailable: [Int: String] = [:]
     private(set) var isConnected = false
+
+    var isStreaming: Bool {
+        timer != nil
+    }
+
+    var canStream: Bool {
+        isConnected && !sourceList.sources.isEmpty
+    }
+
+    /// What makes two sources the same producer. Rotation is not part of
+    /// it: it is applied to the running producer.
+    private struct ProducerKey: Hashable {
+        let kind: VPhoneCameraSource.Kind
+        let cameraDeviceID: String?
+        let videoPath: String?
+
+        init(_ source: VPhoneCameraSource) {
+            kind = source.kind
+            cameraDeviceID = source.cameraDeviceID
+            videoPath = source.videoPath
+        }
+    }
+
+    private struct Slot {
+        let key: ProducerKey
+        let producer: VPhoneFrameProducer
+    }
 
     private var device: VZVirtioSocketDevice?
     private var connection: VZVirtioSocketConnection?
     private var connectionFD: Int32 = -1
-    private var producer: VPhoneFrameProducer?
+    /// Source index -> its producer, only for sources holding a side.
+    private var producers: [Int: Slot] = [:]
     private var timer: DispatchSourceTimer?
+    /// Keeps App Nap from throttling the frame timer while the VM window is
+    /// in the background.
+    private var streamingActivity: NSObjectProtocol?
     private var connectionAttemptToken: UInt64 = 0
     private var framePending = false
 
@@ -73,73 +104,123 @@ final class VPhoneCameraServer {
         }
     }
 
-    // MARK: - Source selection
+    // MARK: - Sources
 
-    func setCameraRotation(_ rotation: VPhoneCameraRotation) {
-        cameraRotation = rotation
-        (producer as? VPhoneSystemCameraProducer)?.setRotation(rotation)
-    }
-
-    func setSource(_ kind: SourceKind, videoURL: URL? = nil, cameraDeviceID: String? = nil) throws {
-        if sourceKind == kind, kind != .videoFile,
-           kind != .systemCamera || self.cameraDeviceID == cameraDeviceID {
-            return
+    /// Makes `list` the VM's sources. A source keeps the producer of an old
+    /// source with the same kind, camera and file, matched in order among
+    /// them; any other source holding a side gets a new producer, started
+    /// while streaming. Leftover producers stop.
+    func setSources(_ list: VPhoneCameraSourceList) {
+        var pool: [ProducerKey: [Slot]] = [:]
+        for index in producers.keys.sorted() {
+            if let slot = producers[index] {
+                pool[slot.key, default: []].append(slot)
+            }
         }
-        // Construct first so a failed camera setup preserves the old source.
-        let camera = kind == .systemCamera ? try VPhoneSystemCameraProducer(
-            width: Self.defaultWidth, height: Self.defaultHeight, deviceID: cameraDeviceID, rotation: cameraRotation) : nil
-        let wasStreaming = (timer != nil)
-        if wasStreaming {
-            stopStreaming()
-        }
-        sourceKind = kind
-        self.cameraDeviceID = kind == .systemCamera ? cameraDeviceID : nil
-        switch kind {
-        case .systemCamera:
-            producer = camera
-        case .off:
-            producer = nil
-        case .testPattern:
-            producer = VPhoneTestPatternProducer(
-                width: Self.defaultWidth,
-                height: Self.defaultHeight,
-            )
-        case .videoFile:
-            guard let url = videoURL else {
-                print("[camera] videoFile source requires a URL")
-                producer = nil
-                sourceKind = .off
-                return
+        var kept: [Int: Slot] = [:]
+        var failed: [Int: String] = [:]
+        var fresh: [Int] = []
+        for (index, source) in list.sources.enumerated() {
+            guard !source.cams.isEmpty else {
+                print("[camera] camera source \(index) has no side; not started")
+                continue
+            }
+            let key = ProducerKey(source)
+            if let slot = pool[key]?.first {
+                pool[key]?.removeFirst()
+                (slot.producer as? VPhoneSystemCameraProducer)?.setRotation(Self.rotation(of: source))
+                kept[index] = slot
+                continue
             }
             do {
-                producer = try VPhoneVideoFileProducer(
-                    url: url,
-                    width: Self.defaultWidth,
-                    height: Self.defaultHeight,
-                )
-                print("[camera] video file source = \(url.lastPathComponent)")
+                kept[index] = try Slot(key: key, producer: Self.makeProducer(for: source))
+                fresh.append(index)
             } catch {
-                print("[camera] failed to open \(url.lastPathComponent): \(error)")
-                producer = nil
-                sourceKind = .off
+                print("[camera] camera source \(index) is unavailable: \(error.localizedDescription)")
+                failed[index] = error.localizedDescription
             }
         }
-        if wasStreaming, producer != nil {
-            startStreaming()
+        for slot in pool.values.joined() {
+            slot.producer.stop()
+        }
+        sourceList = list
+        producers = kept
+        unavailable = failed
+        if list.sources.isEmpty {
+            stopStreaming()
+        } else if isStreaming {
+            start(fresh)
+            if producers.isEmpty { stopStreaming() }
+        }
+    }
+
+    /// Sets the rotation of the system camera source at `index` and of its
+    /// running producer.
+    func setRotation(_ rotation: VPhoneCameraRotation, forSourceAt index: Int) {
+        var sources = sourceList.sources
+        guard sources.indices.contains(index), sources[index].kind == .systemCamera else { return }
+        sources[index].rotation = rotation.rawValue
+        sourceList = VPhoneCameraSourceList(sources)
+        (producers[index]?.producer as? VPhoneSystemCameraProducer)?.setRotation(rotation)
+    }
+
+    nonisolated static func rotation(of source: VPhoneCameraSource) -> VPhoneCameraRotation {
+        VPhoneCameraRotation(rawValue: source.rotation ?? 0) ?? .upright
+    }
+
+    private static func makeProducer(for source: VPhoneCameraSource) throws -> VPhoneFrameProducer {
+        switch source.kind {
+        case .systemCamera:
+            return try VPhoneSystemCameraProducer(
+                width: defaultWidth,
+                height: defaultHeight,
+                deviceID: source.cameraDeviceID,
+                rotation: rotation(of: source),
+            )
+        case .testPattern:
+            return VPhoneTestPatternProducer(width: defaultWidth, height: defaultHeight)
+        case .videoFile:
+            let path = source.videoPath ?? ""
+            guard path.hasPrefix("/") else {
+                throw VPhoneVideoFileProducer.error("The video file path \"\(path)\" is not an absolute path.")
+            }
+            let url = URL(fileURLWithPath: path)
+            try VPhoneVideoFileProducer.checkReadable(url)
+            return try VPhoneVideoFileProducer(url: url, width: defaultWidth, height: defaultHeight)
+        }
+    }
+
+    /// Starts the producers of the sources at `indexes`. One that fails to
+    /// start is dropped and marked unavailable; the others keep streaming.
+    private func start(_ indexes: [Int]) {
+        for index in indexes {
+            guard let slot = producers[index] else { continue }
+            do {
+                try slot.producer.start()
+            } catch {
+                print("[camera] camera source \(index) failed to start: \(error.localizedDescription)")
+                slot.producer.stop()
+                producers[index] = nil
+                unavailable[index] = error.localizedDescription
+            }
         }
     }
 
     // MARK: - Streaming
 
     func startStreaming() {
-        guard producer != nil, isConnected else { return }
-        if timer != nil {
+        guard canStream, timer == nil else { return }
+        // Rebuild what could not open before (a restored file, a reconnected
+        // camera), so Start Streaming retries every Unavailable source.
+        setSources(sourceList)
+        start(producers.keys.sorted())
+        guard !producers.isEmpty else {
+            print("[camera] streaming not started — no camera source could start")
             return
         }
-        producer?.start()
         let interval = 1.0 / Self.defaultFPS
         // Timer fires on the main queue so MainActor-isolated state
-        // (producer, connectionFD) can be read directly without tripping
+        // (producers, connectionFD) can be read directly without tripping
         // Swift 6's strict-concurrency isolation check. The frame
         // production + send is then hopped onto producerQueue so
         // BGRA generation doesn't run on the UI thread.
@@ -147,8 +228,10 @@ final class VPhoneCameraServer {
         t.schedule(deadline: .now(), repeating: interval, leeway: .milliseconds(2))
         t.setEventHandler { [weak self] in
             guard let self else { return }
-            guard let producer else { return }
-            guard !framePending, connectionFD >= 0 else { return }
+            let jobs = producers.keys.sorted().compactMap { index in
+                producers[index].map { ($0.producer, sourceList.sources[index].cams) }
+            }
+            guard !jobs.isEmpty, !framePending, connectionFD >= 0 else { return }
             let sourceFD = connectionFD
             let fd = dup(sourceFD)
             guard fd >= 0 else { handleDisconnect(); return }
@@ -165,8 +248,12 @@ final class VPhoneCameraServer {
             let connectionToken = connectionAttemptToken
             let q = producerQueue
             q.async { [weak self] in
-                let frame = producer.nextFrame()
-                let ok = frame.map { Self.send(fd: fd, frame: $0) } ?? true
+                var ok = true
+                for (producer, cams) in jobs where ok {
+                    if let frame = producer.nextFrame() {
+                        ok = Self.send(fd: fd, frame: frame, cams: cams)
+                    }
+                }
                 close(fd)
                 Task { @MainActor [weak self] in
                     guard let self else { return }
@@ -178,14 +265,24 @@ final class VPhoneCameraServer {
             }
         }
         timer = t
+        streamingActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .latencyCritical],
+            reason: "Streaming camera frames to the guest",
+        )
         t.resume()
-        print("[camera] streaming started — source=\(sourceKind.rawValue)")
+        print("[camera] streaming started — \(producers.count) of \(sourceList.sources.count) source(s) running")
     }
 
     func stopStreaming() {
-        producer?.stop()
+        for slot in producers.values {
+            slot.producer.stop()
+        }
         timer?.cancel()
         timer = nil
+        if let activity = streamingActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            streamingActivity = nil
+        }
         print("[camera] streaming stopped")
     }
 
@@ -242,7 +339,7 @@ final class VPhoneCameraServer {
     // MARK: - Wire
 
     @discardableResult
-    private nonisolated static func send(fd: Int32, frame: VPhoneCameraFrame) -> Bool {
+    private nonisolated static func send(fd: Int32, frame: VPhoneCameraFrame, cams: [Int]) -> Bool {
         // header
         let headerDict: [String: Any] = [
             "w": frame.width,
@@ -250,6 +347,7 @@ final class VPhoneCameraServer {
             "bpr": frame.bytesPerRow,
             "fmt": Self.pixelFormat,
             "ts": frame.timestampNS,
+            "cams": cams,
         ]
         guard
             let headerData = try? JSONSerialization.data(withJSONObject: headerDict, options: [])

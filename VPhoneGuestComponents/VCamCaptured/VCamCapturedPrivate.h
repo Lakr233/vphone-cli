@@ -23,6 +23,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "VCamCameraIndex.h"
 #include "VCamFrameProtocol.h"
 
 #pragma GCC visibility push(hidden)

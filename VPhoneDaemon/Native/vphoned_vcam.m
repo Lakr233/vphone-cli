@@ -4,15 +4,18 @@
  * Wire protocol (matches host VPhoneCameraServer.swift):
  *   uint32 LE  total_payload_length
  *   uint32 LE  header_json_length
- *   bytes      JSON header { w, h, bpr, fmt, ts }
+ *   bytes      JSON header { w, h, bpr, fmt, ts, cams }
  *   bytes      raw pixel data (width*height aligned by bpr)
  *
- * On each successful receive, the frame is written into the shm file
- * with a seq-counter discipline and a notify_post() fires so any
+ * `cams` lists the cameras the frame feeds (0 = Back, 1 = Front); without it
+ * the frame feeds both. Each camera has its own shm file. On each successful
+ * receive, the frame is written into the shm file of every camera it feeds
+ * with a seq-counter discipline, then one notify_post() fires so any
  * libvcamcaptured-mapped reader can pick it up immediately.
  */
 
 #import "vphoned_vcam.h"
+#include "../../VPhoneGuestComponents/VCamCaptured/VCamCameraIndex.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -33,7 +36,7 @@
 #include <unistd.h>
 
 static pthread_once_t s_start_once = PTHREAD_ONCE_INIT;
-static uint8_t       *s_shm_base   = NULL;
+static uint8_t       *s_shm_base[VPHONE_VCAM_CAMERA_COUNT];
 static int            s_notify_token = -1;
 /* Opened once, relative to the camera directory, by open_shm(). Until then
  * log lines go to NSLog. */
@@ -143,7 +146,9 @@ static int open_camera_directory(uid_t owner, gid_t group) {
   return directory_fd;
 }
 
-static int open_shm(void) {
+static int open_shm(int cam) {
+  const char *path = vphone_vcam_shm_path(cam);
+  if (!path) return -1;
   /* Wait for mobile's home before creating its media directory. */
   struct passwd *mobile_user = getpwnam("mobile");
   struct stat mobile_home;
@@ -157,16 +162,16 @@ static int open_shm(void) {
   open_log(directory_fd);
   /* Truncate to total size each fresh open so a stale half-written file
    * from a previous boot doesn't confuse readers. */
-  int fd = open_root_file(directory_fd, VPHONE_VCAM_SHM_PATH, O_RDWR);
+  int fd = open_root_file(directory_fd, path, O_RDWR);
   close(directory_fd);
   if (fd < 0) {
     vvc_logf("vphoned_vcam: open(%s) failed: %s",
-          VPHONE_VCAM_SHM_PATH,
+          path,
           strerror(errno));
     return -1;
   }
   if (ftruncate(fd, VPHONE_VCAM_SHM_TOTAL_SIZE) < 0) {
-    vvc_logf("vphoned_vcam: ftruncate failed: %s", strerror(errno));
+    vvc_logf("vphoned_vcam: ftruncate(%s) failed: %s", path, strerror(errno));
     close(fd);
     return -1;
   }
@@ -181,12 +186,12 @@ static int open_shm(void) {
       0);
   close(fd);
   if (base == MAP_FAILED) {
-    vvc_logf("vphoned_vcam: mmap failed: %s", strerror(errno));
+    vvc_logf("vphoned_vcam: mmap(%s) failed: %s", path, strerror(errno));
     return -1;
   }
   /* Zero the header on first init so seq starts at 0. */
   memset(base, 0, VPHONE_VCAM_SHM_HEADER_SIZE);
-  s_shm_base = (uint8_t *)base;
+  s_shm_base[cam] = (uint8_t *)base;
   return 0;
 }
 
@@ -203,20 +208,21 @@ static ssize_t read_full(int fd, void *buf, size_t n) {
   return (ssize_t)got;
 }
 
-static void publish_frame(uint32_t w,
+static void publish_frame(int cam,
+                          uint32_t w,
                           uint32_t h,
                           uint32_t bpr,
                           uint32_t fmt,
                           uint64_t ts_ns,
                           const uint8_t *pixels,
                           size_t pixel_len) {
-  if (!s_shm_base) return;
+  if (!vphone_vcam_index_valid(cam) || !s_shm_base[cam]) return;
   if (pixel_len > VPHONE_VCAM_SHM_MAX_PIXELS) {
     vvc_logf("vphoned_vcam: frame too large: %zu", pixel_len);
     return;
   }
-  vphone_vcam_shm_header_t *hdr = (vphone_vcam_shm_header_t *)s_shm_base;
-  uint8_t *dst = s_shm_base + VPHONE_VCAM_SHM_HEADER_SIZE;
+  vphone_vcam_shm_header_t *hdr = (vphone_vcam_shm_header_t *)s_shm_base[cam];
+  uint8_t *dst = s_shm_base[cam] + VPHONE_VCAM_SHM_HEADER_SIZE;
 
   uint64_t prev_seq = atomic_load_explicit(
       (_Atomic uint64_t *)&hdr->seq, memory_order_acquire);
@@ -241,10 +247,6 @@ static void publish_frame(uint32_t w,
       (_Atomic uint64_t *)&hdr->seq,
       writing_seq + 1ull,
       memory_order_release);
-
-  if (s_notify_token >= 0) {
-    notify_post(VPHONE_VCAM_NOTIFY_NAME);
-  }
 }
 
 static void handle_client(int fd) {
@@ -287,6 +289,7 @@ static void handle_client(int fd) {
     uint32_t bpr = (uint32_t)[hdict[@"bpr"] unsignedIntValue];
     uint32_t fmt = (uint32_t)[hdict[@"fmt"] unsignedIntValue];
     uint64_t ts  = (uint64_t)[hdict[@"ts"]  unsignedLongLongValue];
+    id cams = hdict[@"cams"];
     free(header_buf);
 
     if (!hdict || jerr || w == 0 || h == 0 || bpr == 0 ||
@@ -300,16 +303,31 @@ static void handle_client(int fd) {
       free(pixel_buf);
       break;
     }
-    publish_frame(w, h, bpr, fmt, ts, pixel_buf, pixel_len);
+    /* A bad camera list drops this frame only; its bytes are already read,
+     * so the stream stays in step and the connection stays open. */
+    uint32_t mask = 0;
+    if (vphone_vcam_cams_from_json(cams, &mask) < 0) {
+      vvc_logf("vphoned_vcam: dropped frame with invalid cams %s",
+               [cams description].UTF8String ?: "(null)");
+      free(pixel_buf);
+      continue;
+    }
+    for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
+      if (mask & (1u << cam)) publish_frame(cam, w, h, bpr, fmt, ts, pixel_buf, pixel_len);
+    }
     free(pixel_buf);
+    if (s_notify_token >= 0) {
+      notify_post(VPHONE_VCAM_NOTIFY_NAME);
+    }
 
     frames++;
     if ((frames & 29) == 1) {
-      vvc_logf("vphoned_vcam: published frame #%llu w=%u h=%u bpr=%u",
+      vvc_logf("vphoned_vcam: published frame #%llu w=%u h=%u bpr=%u cams=0x%x",
             (unsigned long long)frames,
             w,
             h,
-            bpr);
+            bpr,
+            mask);
     }
   }
   vvc_logf("vphoned_vcam: client disconnected (%llu frames)",
@@ -318,12 +336,16 @@ static void handle_client(int fd) {
 }
 
 static void *listener_thread(__unused void *unused) {
+  /* Each camera's file is retried on its own until both are open. */
   for (;;) {
-    int ready;
-    @autoreleasepool {
-      ready = open_shm();
+    bool ready = true;
+    for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
+      if (s_shm_base[cam]) continue;
+      @autoreleasepool {
+        if (open_shm(cam) < 0) ready = false;
+      }
     }
-    if (ready == 0) break;
+    if (ready) break;
     sleep(3);
   }
 
@@ -359,9 +381,10 @@ static void *listener_thread(__unused void *unused) {
     close(srv);
     return NULL;
   }
-  vvc_logf("vphoned_vcam: listening on vsock %d, shm=%s",
+  vvc_logf("vphoned_vcam: listening on vsock %d, shm=%s %s",
         VPHONED_VCAM_VSOCK_PORT,
-        VPHONE_VCAM_SHM_PATH);
+        VPHONE_VCAM_SHM_PATH,
+        VPHONE_VCAM_FRONT_SHM_PATH);
 
   for (;;) {
     int fd = accept(srv, NULL, NULL);

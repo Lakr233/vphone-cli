@@ -56,23 +56,49 @@ static void cfx_pump_preview_once(void) {
     cfx_tap_clear();
     return;
   }
-  CGImageRef img = NULL;
-  // Preferred: the sample the capture graph just delivered.
+  // Preferred: the sample the capture graph just delivered. The graph runs
+  // the camera the daemon drives, so its sample serves every layer.
+  CGImageRef tapImg = NULL;
   CMSampleBufferRef sb = cfx_tap_fetch_fresh();
   if (sb) {
     CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sb);
-    if (pb) img = vcc_cgimage_from_pixel_buffer(pb);
+    if (pb) tapImg = vcc_cgimage_from_pixel_buffer(pb);
     CFRelease(sb);
   }
-  // Bootstrap fallback: no graph yet, straight from the shm frame.
-  if (!img) img = cfx_build_cgimage_from_shm();
-  if (!img) return;
+  // Bootstrap fallback: no graph yet, straight from the shm frame of the
+  // layer's camera, built at most once per camera this tick.
+  CGImageRef camImg[VPHONE_VCAM_CAMERA_COUNT] = {NULL};
+  BOOL built[VPHONE_VCAM_CAMERA_COUNT] = {NO};
+  NSMutableArray *targets = [NSMutableArray arrayWithCapacity:layers.count];
+  NSMutableArray *images = [NSMutableArray arrayWithCapacity:layers.count];
+  for (AVCaptureVideoPreviewLayer *layer in layers) {
+    CGImageRef img = tapImg;
+    if (!img) {
+      AVCaptureSession *session = nil;
+      @try { session = layer.session; } @catch (NSException *e) {}
+      int cam = session ? cfx_session_vcam_index(session) : 0;
+      if (cam < 0) cam = 0;
+      if (!built[cam]) {
+        camImg[cam] = cfx_build_cgimage_from_shm(cam);
+        built[cam] = YES;
+      }
+      img = camImg[cam];
+    }
+    if (!img) continue;
+    [targets addObject:layer];
+    [images addObject:(__bridge id)img];
+  }
+  if (tapImg) CGImageRelease(tapImg);
+  for (int i = 0; i < VPHONE_VCAM_CAMERA_COUNT; i++) {
+    if (camImg[i]) CGImageRelease(camImg[i]);
+  }
+  if (targets.count == 0) return;
   dispatch_async(dispatch_get_main_queue(), ^{
-    for (CALayer *layer in layers) {
-      layer.contents = (__bridge id)img;
+    for (NSUInteger i = 0; i < targets.count; i++) {
+      CALayer *layer = targets[i];
+      layer.contents = images[i];
       layer.contentsGravity = kCAGravityResizeAspectFill;
     }
-    CGImageRelease(img);
   });
 }
 

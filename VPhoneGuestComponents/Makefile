@@ -721,6 +721,16 @@ test-vcam-drive-gate:
 		Tests/VCamDriveGateTests.c VCamCaptured/Frames/VCamDriveGate.c
 	@$(OUT)/VCamDriveGateTests
 
+# Host proof harness for the camera identity table and the "cams" header key
+# vphoned, libvcamcaptured and libcamfix share.
+.PHONY: test-vcam-cameras
+test-vcam-cameras:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -x objective-c -fobjc-arc -O1 -Wall -Wextra -Werror \
+		-IVCamCaptured -framework Foundation \
+		-o $(OUT)/VCamCameraIndexTests Tests/VCamCameraIndexTests.c
+	@$(OUT)/VCamCameraIndexTests
+
 # Host proof harness for camera-session weak registration during teardown.
 .PHONY: test-camfix-session-reference
 test-camfix-session-reference:

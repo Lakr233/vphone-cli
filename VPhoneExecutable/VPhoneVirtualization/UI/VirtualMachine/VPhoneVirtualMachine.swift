@@ -19,6 +19,8 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
     let syncsHostLocation: Bool
     /// The manifest's developer tunnel setting as the VM started with it.
     let holdsDeveloperTunnel: Bool
+    /// The manifest's camera sources as the VM started with them.
+    let cameraSources: [VPhoneCameraSource]
     /// ECID hex string resolved from machineIdentifier (e.g. "0x0012345678ABCDEF").
     let ecidHex: String?
     /// The guest's UDID as CoreDevice lists it, from the ECID; nil when that is unknown.
@@ -305,6 +307,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         unlocksAtStartup = manifest.unlocksScreenAtStartup
         syncsHostLocation = manifest.sharesHostLocation
         holdsDeveloperTunnel = manifest.keepsDeveloperTunnelOpen
+        cameraSources = manifest.cameraSources ?? []
         usesHardwareKeyboard = manifest.usesHardwareKeyboard
         config.keyboards = usesHardwareKeyboard ? [VZUSBKeyboardConfiguration()] : []
         print("[vphone] Hardware keyboard: \(usesHardwareKeyboard ? "enabled" : "disabled")")

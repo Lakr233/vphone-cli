@@ -10,11 +10,12 @@ static const void *CFX_ASSOC_JPEG_KEY = &CFX_ASSOC_JPEG_KEY;
 static const void *CFX_ASSOC_CGIMG_KEY = &CFX_ASSOC_CGIMG_KEY;
 
 // Tag a synthesized photo with our JPEG + CGImage so fileDataRepresentation
-// / CGImageRepresentation return our bytes. Returns the JPEG so the caller
-// can log its size.
-NSData *cfx_stamp_photo(id photo) {
+// / CGImageRepresentation return our bytes, from camera cam's frame.
+// Returns the JPEG so the caller can log its size.
+NSData *cfx_stamp_photo(id photo, int cam) {
+  if (!vphone_vcam_index_valid(cam)) return nil;
   // One frame for both representations, so they show the same picture.
-  CGImageRef cgImg = cfx_build_cgimage_from_shm();
+  CGImageRef cgImg = cfx_build_cgimage_from_shm(cam);
   NSData *jpeg = cfx_jpeg_from_cgimage(cgImg);
   if (jpeg) objc_setAssociatedObject(
       photo,
