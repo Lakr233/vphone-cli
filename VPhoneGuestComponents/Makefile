@@ -803,6 +803,18 @@ test-ios18-gpu:
 		-o $(OUT)/IOS18GPUTransportTest Tests/IOS18GPUTransportTest.c SystemHook/VPhoneIOS18GPUTransport.c
 	@$(OUT)/IOS18GPUTransportTest
 
+.PHONY: test-paravirt-encoder
+test-paravirt-encoder:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-DVP_PARAVIRT_MOCK_DRIVER -dynamiclib \
+		-o $(OUT)/ParavirtEncoderMockDriver.dylib Tests/ParavirtEncoderEndEncodingTests.m \
+		-framework Foundation -framework Metal
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-o $(OUT)/ParavirtEncoderEndEncodingTests Tests/ParavirtEncoderEndEncodingTests.m SystemHook/VPhoneParavirtEncoder.c \
+		-framework Foundation -framework Metal
+	@$(OUT)/ParavirtEncoderEndEncodingTests $(OUT)/ParavirtEncoderMockDriver.dylib
+
 .PHONY: test-mach-ports-compat
 test-mach-ports-compat: $(MACHPORTS_STAMP)
 	@mkdir -p ../.build/machports-test
