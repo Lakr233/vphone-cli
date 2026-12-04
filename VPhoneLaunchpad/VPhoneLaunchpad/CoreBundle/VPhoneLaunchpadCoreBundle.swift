@@ -346,11 +346,11 @@ final class VPhoneLaunchpadCoreBundle {
         await fetchReleases()
     }
 
-    /// Rereads the store and checks installed bundles again. A bundle that
+    /// Rereads the store and checks the default bundle again. A bundle that
     /// passed keeps showing so while the check runs.
     func checkDefault() async {
         loadInstalled()
-        for version in selectableVersions {
+        if let version = defaultVersion {
             await check(version)
         }
     }
@@ -370,16 +370,12 @@ final class VPhoneLaunchpadCoreBundle {
     }
 
     /// Drops a version's cached preflight pass, so the next check or launch
-    /// runs live preflight again. Used when a launch of this bundle fails.
+    /// runs live preflight again without overwriting its current status first.
     func invalidateCheck(_ version: String) {
         checkedThisSession.remove(version)
         var passed = UserDefaults.standard.dictionary(forKey: Self.passedVersionsKey) as? [String: String] ?? [:]
         passed[version] = nil
         UserDefaults.standard.set(passed, forKey: Self.passedVersionsKey)
-        update(version) {
-            $0.preflight = .failed
-            $0.preflightDetail = String(localized: "Live launch check failed")
-        }
     }
 
     func fetchReleases() async {
