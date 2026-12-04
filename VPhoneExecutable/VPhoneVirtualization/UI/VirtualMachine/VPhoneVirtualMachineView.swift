@@ -657,7 +657,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
         if pixels.width > 0, geometry.displayRect.width > 0, screenScale > 0 {
             scale = pixels.width / screenScale / geometry.displayRect.width
         }
-        return CGVector(dx: -event.scrollingDeltaX * unit * scale, dy: -event.scrollingDeltaY * unit * scale)
+        return CGVector(dx: event.scrollingDeltaX * unit * scale, dy: event.scrollingDeltaY * unit * scale)
     }
 
     /// A view point as `input.pointer` takes it: 0...1 of the interface as the
@@ -733,18 +733,17 @@ var panel = normalizeCoordinate(localPoint)
     /// Trackpad deltas expressed in the physical direction of the gesture so the
     /// synthetic finger follows the user's fingers.
     ///
-    /// AppKit flips the deltas when natural scrolling is on. The two axes do not
-    /// share a baseline: on hardware the vertical axis came out matching the
-    /// fingers while the horizontal axis was mirrored, hence the extra sign on
-    /// x. This is the one place the convention lives.
+    /// The vertical axis respects `isFlipped` to match the view's coordinate
+    /// space. When natural scrolling is on, AppKit flips the deltas, so both
+    /// axes are inverted to keep following the physical fingers.
     ///
     /// The deltas are the window's; the finger moves on the panel, which the
     /// window shows turned when the guest is sideways. Unturned, a vertical
     /// swipe on a landscape guest dragged the finger across it, into the
     /// panel's edge, where the re-anchor pressed it down again as a tap.
     private func scrollDelta(of event: NSEvent) -> CGPoint {
-        var dx = -event.scrollingDeltaX
-        var dy = event.scrollingDeltaY
+        var dx = event.scrollingDeltaX
+        var dy = isFlipped ? event.scrollingDeltaY : -event.scrollingDeltaY
         if event.isDirectionInvertedFromDevice {
             dx = -dx
             dy = -dy
