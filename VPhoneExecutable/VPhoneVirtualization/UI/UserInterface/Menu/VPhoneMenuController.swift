@@ -133,6 +133,8 @@ class VPhoneMenuController {
     var cameraSourceVideoFileItem: NSMenuItem?
     var cameraSourceSystemCameraItem: NSMenuItem?
     var cameraRotationMenuItems: [NSMenuItem] = []
+    var cameraPosition: VPhoneCameraPosition = .auto
+    var cameraPositionMenuItems: [NSMenuItem] = []
     var cameraStartStopItem: NSMenuItem?
     weak var captureView: VPhoneVirtualMachineView? {
         didSet {
