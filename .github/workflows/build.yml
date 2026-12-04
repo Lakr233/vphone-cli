@@ -49,6 +49,9 @@ jobs:
       - name: Process output capture regressions
         run: zsh VPhoneDaemon/Tests/run-process-output-tests.sh
 
+      - name: Guest method declaration regressions
+        run: zsh VPhoneDaemon/Tests/run-methods-tests.sh
+
       - name: Build VPhone.bundle
         env:
           SWIFT_JOBS: "4"
