@@ -4,7 +4,7 @@ Install a package manager in the VM, or remove it. A new VM has no package manag
 
 ## Install
 
-1. In the VM window's menu bar, choose **Apps > Install Bootstrap…** and select the **roothide** layout (**rootless** is deprecated). This installs Irisin in the VM.
+1. In the VM window's menu bar, choose **Apps > Install Bootstrap…** and select the **roothide** layout (**rootless** is deprecated). This installs Irisin in the VM. With **Also install OwnGoal Bootstrap for vphone** checked (the default), it then does step 2 as well.
 2. In Irisin, open the **OwnGoal Packages** repository, find **OwnGoal Bootstrap for vphone** (`owngoal-bootstrap-vphone`), and install it with **Bootstrap Install**.
 3. After this first installation, install further packages normally.
 
