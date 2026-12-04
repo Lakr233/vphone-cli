@@ -157,12 +157,17 @@ public enum VPhoneFirmwareCatalog {
     static let cloud262 = "https://updates.cdn-apple.com/private-cloud-compute/0cb00f22e0f7a8b33995b49b2bdca77f781ed6093a09c570ac21b0f012bab908"
     static let cloud263 = "https://updates.cdn-apple.com/private-cloud-compute/edc92b58ab7e2f207a6407fd0a0e1a60f7d43bf9d93325bf6d3db3e154ee5525"
     static let cloud264 = "https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64"
+    // cloud272 is the 27.2 seed (24B115) research board cloudOS. Its kernel registers
+    // decmpfs type 16 (LZ4), which iOS 27 writes and the 26.4 kernel cannot open.
+    static let cloud272 = "https://updates.cdn-apple.com/private-cloud-compute/b89f64746b914cd641d7d6906c21fbd3a1e932953d7e09ac583c643503bb4056"
 
     /// cloudOS releases with only the research board (vresearch101ap). A VM on one
     /// of them runs its own release's kernel, rebuilt with the vphone600 kexts
     /// (FirmwareResearchBoardPatchSet, kernelcache_recipes), which `fw kernelcache`
     /// downloads and links per release. They are listed beside the 26.4 beta, which
-    /// stays each pairing's `recommendedCloudOS`: it needs no kernelcache rebuild,
+    /// stays the `recommendedCloudOS` of every pairing except iOS 27.0, 27.0.1 and 27.2,
+    /// which recommend the 27.2 entry: iOS 27 writes decmpfs type 16 files that only
+    /// the 27.2 kernel opens. The 26.4 beta needs no kernelcache rebuild,
     /// `standard` patches its kernel for 27.x, and `minimal` with `trusted-darwinos`
     /// loses Developer Mode on the 26.5 and 26.6 research board kernels. Launchpad picks the release's own one only for `minimal` on iOS 27 and
     /// later, which `fw prepare` refuses on a cloudOS 26 kernel
@@ -174,7 +179,7 @@ public enum VPhoneFirmwareCatalog {
         ("26.6", .init(name: "cloudOS 26.6 (23G71)", url: "https://updates.cdn-apple.com/private-cloud-compute/bdad1f912196b6c5fe9342e0bdee8768c7f5bb366cb0dde007f5c28c5d148042")),
         ("26.7", .init(name: "cloudOS 26.7 (23H20)", url: "https://updates.cdn-apple.com/private-cloud-compute/46960a4703ec9b2a81df524d639ea9fe55b30e04f6cf7e21518c2049659509a7")),
         // The 27.2 seed (24B115); its research board kernel is built with the macOS 27 toolchain.
-        ("27.2", .init(name: "cloudOS 27.2 (24B115)", url: "https://updates.cdn-apple.com/private-cloud-compute/b89f64746b914cd641d7d6906c21fbd3a1e932953d7e09ac583c643503bb4056")),
+        ("27.2", .init(name: "cloudOS 27.2 (24B115)", url: cloud272)),
     ]
 
     /// The research board cloudOS of an iOS release's own major and minor version.
@@ -211,9 +216,9 @@ public enum VPhoneFirmwareCatalog {
         .init(iosName: "iOS 27 beta 7", iosURL: "https://updates.cdn-apple.com/2026SpringSeed/ad5a4f9d-f005-466b-bbcf-3b466040074b/iPhone17,3_27.0_24A5424a_Restore.ipsw", cloudosName: "cloudOS 26.4", cloudosURL: cloud264),
         .init(iosName: "iOS 27 beta 8", iosURL: "https://updates.cdn-apple.com/2026SpringSeed/2d03d580-843b-4b2a-b09d-976b31c10744/iPhone17,3_27.0_24A5430a_Restore.ipsw", cloudosName: "cloudOS 26.4", cloudosURL: cloud264),
         .init(iosName: "iOS 27.0 RC", iosURL: "https://updates.cdn-apple.com/2026FallFCS/2d0cd01d-b4f9-4a20-a1e8-f3be54570da7/iPhone17,3_27.0_24A435_Restore.ipsw", cloudosName: "cloudOS 26.4", cloudosURL: cloud264),
-        .init(iosName: "iOS 27.0", iosURL: "https://updates.cdn-apple.com/2026FallFCS/5130b3f9-3b4e-469a-b60e-93f6b310cdd9/iPhone17,3_27.0_24A437_Restore.ipsw", cloudosName: "cloudOS 26.4", cloudosURL: cloud264),
-        .init(iosName: "iOS 27.0.1", iosURL: "https://updates.cdn-apple.com/2026FallFCS/38dca0ee-bb5d-4132-ad13-62d57bcd6d32/iPhone17,3_27.0.1_24A446_Restore.ipsw", cloudosName: "cloudOS 26.4", cloudosURL: cloud264),
-        .init(iosName: "iOS 27.2", iosURL: "https://updates.cdn-apple.com/2026FallFCS/c6c0afa0-c002-45b9-ad4c-d2db3bfa30ac/iPhone17,3_27.2_24B119_Restore.ipsw", cloudosName: "cloudOS 26.4", cloudosURL: cloud264),
+        .init(iosName: "iOS 27.0", iosURL: "https://updates.cdn-apple.com/2026FallFCS/5130b3f9-3b4e-469a-b60e-93f6b310cdd9/iPhone17,3_27.0_24A437_Restore.ipsw", cloudosName: "cloudOS 27.2 (24B115)", cloudosURL: cloud272),
+        .init(iosName: "iOS 27.0.1", iosURL: "https://updates.cdn-apple.com/2026FallFCS/38dca0ee-bb5d-4132-ad13-62d57bcd6d32/iPhone17,3_27.0.1_24A446_Restore.ipsw", cloudosName: "cloudOS 27.2 (24B115)", cloudosURL: cloud272),
+        .init(iosName: "iOS 27.2", iosURL: "https://updates.cdn-apple.com/2026FallFCS/c6c0afa0-c002-45b9-ad4c-d2db3bfa30ac/iPhone17,3_27.2_24B119_Restore.ipsw", cloudosName: "cloudOS 27.2 (24B115)", cloudosURL: cloud272),
     ]
 
     /// iOS releases of the iPhones other than the iPhone17,3, one entry per
@@ -818,7 +823,9 @@ public enum VPhoneFirmwareCatalog {
         for p in pairings where seen.insert(p.cloudosName).inserted {
             out.append(VPhoneCloudOSOption(name: p.cloudosName, url: p.cloudosURL))
         }
-        out += researchBoardCloudOS.map(\.option)
+        for o in researchBoardCloudOS.map(\.option) where seen.insert(o.name).inserted {
+            out.append(o)
+        }
         return out
     }
 

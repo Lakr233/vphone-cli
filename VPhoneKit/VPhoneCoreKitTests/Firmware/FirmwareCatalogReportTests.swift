@@ -315,8 +315,39 @@ struct FirmwareCatalogReportTests {
         )
         for p in VPhoneFirmwareCatalog.pairings(for: "iPad16,1") {
             let version = p.iosName.replacingOccurrences(of: "iPadOS ", with: "")
+            // Only the iPhone has run on the 27.2 kernel; the iPad keeps cloudOS 26.4.
+            if ["27.0", "27.0.1", "27.2"].contains(version) { continue }
             #expect(iPhone[version] == p.cloudosURL, "\(version)")
         }
+    }
+
+    @Test func `iPhone 27 point 0 to 27 point 2 recommend the cloudOS 27 point 2 kernel for decmpfs type 16`() throws {
+        let cloud272 = try #require(VPhoneFirmwareCatalog.researchBoardCloudOS(forVersion: "27.2"))
+        let kernel27 = ["iOS 27.0", "iOS 27.0.1", "iOS 27.2"]
+        for p in VPhoneFirmwareCatalog.pairings {
+            if kernel27.contains(p.iosName) {
+                #expect(p.cloudosName == cloud272.name && p.cloudosURL == cloud272.url, "\(p.iosName)")
+            } else {
+                let version = String(p.iosName.dropFirst("iOS ".count))
+                #expect(p.cloudosURL == VPhoneFirmwareCatalog.recommendedCloudOS(forVersion: version).url, "\(p.iosName)")
+            }
+        }
+        #expect(VPhoneFirmwareCatalog.pairings.last?.cloudosURL == cloud272.url)
+        // The report, which `fw catalog --json` prints, agrees.
+        let report = VPhoneFirmwareCatalog.report(hostMacOS: 27)
+        for name in kernel27 {
+            let entry = try #require(report.pairings.first { $0.ios.name == name })
+            #expect(entry.recommendedCloudOS.name == cloud272.name && entry.recommendedCloudOS.url == cloud272.url, "\(name)")
+        }
+        let ios266 = try #require(report.pairings.first { $0.ios.name == "iOS 26.6.2" })
+        #expect(ios266.recommendedCloudOS.name == "cloudOS 26.4")
+        // A resolved 27.0.1 release, by URL or by version alone.
+        let ios2701 = try #require(VPhoneFirmwareCatalog.pairings.first { $0.iosName == "iOS 27.0.1" })
+        #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPhone17,3", version: "27.0.1", url: ios2701.iosURL).url == cloud272.url)
+        #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPhone17,3", version: "27.0.1", url: "").url == cloud272.url)
+        // Other devices keep cloudOS 26.4.
+        #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPad16,1", version: "27.0.1", url: "").url == VPhoneFirmwareCatalog.cloud264)
+        #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "iPhone18,2", version: "27.0.1", url: "").url == VPhoneFirmwareCatalog.cloud264)
     }
 
     @Test func `a resolved release gets its pairing's cloud OS, else its version's`() {

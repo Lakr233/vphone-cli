@@ -294,7 +294,8 @@ struct FirmwareMatrixParsingTests {
             readme: RealData.repositoryCompatibilityGuide(),
             device: Fixture.d,
         )
-        #expect(tested.count == 5)
+        #expect(tested.count == 6)
+        #expect(tested.contains(VPhoneFirmwareBuildID(version: "27.0.1", build: "24A446")))
         #expect(tested.contains(VPhoneFirmwareBuildID(version: "26.6.2", build: "23G90")))
         #expect(tested.contains(VPhoneFirmwareBuildID(version: "27.0", build: "24A435")))
         // The research board rows: each release on its own cloudOS.

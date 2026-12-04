@@ -19,6 +19,7 @@ These are the iPhone17,3 combinations run end to end with the native JB pipeline
 | --- | --- | --- | --- |
 | PR #486 | `17,3_26.6.2_23G90` | `26.4-23E5207q` | JB patches, restore, CFW, boot, vphoned ping |
 | PR #486 | `17,3_27.0_24A435` | `26.4-23E5207q` | JB patches, restore, CFW, boot, vphoned ping |
+| Launchpad CLI | `17,3_27.0.1_24A446` | `27.2-24B115` | standard preset (2026-12-01): kernelcache mix on the cloudOS 27.2 seed kernel, restore, CFW, boot, vphoned; 556 type 16 files opened, `files.read` of SplashBoard snapshots; standard preset only |
 | Research board | `17,3_26.6_23G71` | `26.6-23G71` | standard and Minimal presets from the CLI, standard from Launchpad (2026-10-20): converted device tree and SEP, kernelcache mix, restore, CFW, boot, vphoned ping |
 | Research board | `17,3_26.5_23F77` | `26.5-23F75` | standard preset from the CLI (2026-10-20): GPU driver from a temporary cloudOS restore, kernelcache mix, restore, CFW, boot, vphoned ping |
 | Research board | `17,3_26.4_23E246` | `26.4-23E244` | standard preset from the CLI (2026-10-20): GPU driver from a temporary cloudOS restore, kernelcache mix, restore, CFW, boot, vphoned ping |
@@ -31,14 +32,14 @@ These are the iPhone17,3 combinations run end to end with the native JB pipeline
 
 ### Which cloudOS to use
 
-Use the cloudOS 26.4 beta (`26.4-23E5207q`) unless you have a reason not to. It is the newest cloudOS that contains `vphone600ap`, the identity the guest's kernel, SEP and device tree come from, and it needs nothing beyond `vphone-cli`.
+Use the cloudOS 26.4 beta (`26.4-23E5207q`) unless you have a reason not to. It is the newest cloudOS that contains `vphone600ap`, the identity the guest's kernel, SEP and device tree come from, and it needs nothing beyond `vphone-cli`. Exception: iPhone17,3 on iOS 27.0 and later uses cloudOS 27.2 (`27.2-24B115`), because iOS 27 writes decmpfs `type 16` (LZ4) files, such as SplashBoard snapshots, that the 26.4 kernel cannot open (`EIO`). A guest built on the 26.4 kernel must be rebuilt to read them.
 
 Every later cloudOS (checked on 2026-10-03) lists only the PCC boards and `vresearch101ap`: `iPhone99,11` is gone from `SupportedProductTypes`, and there is no `kernelcache.*.vphone600`, `sep-firmware.vphone600` or `DeviceTree.vphone600ap`. On such a cloudOS the research board stands in (the Research Board patch set):
 
 - `fw patch` turns the research board's device tree and SEP into vphone600's and rebuilds its kernelcache with the vphone600 virtualization kexts, from a recipe for that kernelcache.
 - KDK extraction and the link run as you (`vphone-cli fw kernelcache`), the link with the kmutil the kernelcache was built with. See [the kernelcache recipes](../../../VPhoneExecutable/VPhoneVirtualization/Resources/kernelcache_recipes/README.md) and [Firmware preparation](firmware-preparation.md).
 - `fw prepare` refuses a cloudOS that no recipe covers.
-- `fw catalog` lists each iOS release's own cloudOS beside the recommended one, and Launchpad offers it under **Firmware**. Launchpad (New Machine and `vphone-launchpad-cli vm create`) stays on the recommended cloudOS, except for the Minimal preset on iOS or iPadOS 27 and later: `fw prepare` and `fw patch` refuse that preset on a stock cloudOS 26 kernel. Where the catalog has the release's own cloudOS (iPhone, iOS 27.2), Launchpad takes it; otherwise New Machine warns that only the standard preset works. `vphone-cli vm create` keeps the recommended cloudOS, and its refusal names the own cloudOS where there is one.
+- `fw catalog` lists each iOS release's own cloudOS beside the recommended one, and Launchpad offers it under **Firmware**. Launchpad (New Machine and `vphone-launchpad-cli vm create`) stays on the recommended cloudOS (27.2 for iPhone17,3 iOS 27.0 and later, 26.4 otherwise), except for the Minimal preset on iOS or iPadOS 27 and later: `fw prepare` and `fw patch` refuse that preset on a stock cloudOS 26 kernel. Where the catalog has the release's own cloudOS (iPhone, iOS 27.2), Launchpad takes it; otherwise New Machine warns that only the standard preset works. `vphone-cli vm create` keeps the recommended cloudOS, and its refusal names the own cloudOS where there is one.
 
 | cloudOS | `vresearch101ap` | `vphone600ap` | kernelcache recipe |
 | --- | --- | --- | --- |
