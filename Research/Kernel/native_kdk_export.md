@@ -217,10 +217,13 @@ unprivileged; root only links a staged volume through the existing descriptor
 based copy. `checkMixable` reports missing staging before a root pipeline starts.
 
 `fw kernelcache --ipsw <path>`, the Swift `stage(ipsw:)` argument and the
-`VPHONE_IPSW` constant were accepted but ignored from 2.12.x on. Series 2.20
-removes all three, with the Launchpad ipsw field and the
-`vphone-launchpad-cli create --ipsw` passthrough, and raises
-`minimumBundleComponents` to 2.20.0.
+`VPHONE_IPSW` constant were accepted but ignored from 2.12.x on. All three are
+removed after 2.19.0, with the Launchpad ipsw field and the
+`vphone-launchpad-cli vm create --ipsw` passthrough. `minimumBundleComponents`
+stays at 2.16.0: a newer Launchpad only stops sending a flag every bundle it
+accepts ignores. An older Launchpad still passes `--ipsw` when its ipsw field
+names an executable file, which a bundle without the option refuses at the
+kernelcache step.
 
 Validation covers the two pinned 26.4 beta collections. Other recipe generations
 and a fresh native-extraction -> kmutil -> guest boot remain separate acceptance
