@@ -4,7 +4,7 @@
 
 ## 安装
 
-1. 在虚拟机窗口的菜单栏中选择 **Apps > Install Bootstrap…**，布局选择 **roothide**（**rootless** 已弃用）。这会在虚拟机中安装 Irisin。
+1. 在虚拟机窗口的菜单栏中选择 **Apps > Install Bootstrap…**，布局选择 **roothide**（**rootless** 已弃用）。这会在虚拟机中安装 Irisin。勾选 **Also install OwnGoal Bootstrap for vphone**（默认勾选）时，接着也会完成第 2 步。
 2. 在 Irisin 中打开 **OwnGoal Packages** 软件源，找到 **OwnGoal Bootstrap for vphone**（`owngoal-bootstrap-vphone`），用 **Bootstrap Install** 安装。
 3. 首次安装完成后，其余软件包按普通方式安装即可。
 

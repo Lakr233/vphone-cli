@@ -106,7 +106,8 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | `--no-template` | 单独恢复虚拟机，而不是从模板克隆。精简开关中只有 `--slim` 适用：`on`（默认）让这台虚拟机自己做一次初始化启动，会跳过设置助理；`off` 则从设置助理开始 |
 | `--slim on\|off`、`--trim …`、`--keep-languages …`、`--service-profile …`、`--remove-apps …`、`--keep-apps …` | `vphone-cli vm create` 的精简开关。与 New Machine 中一样，Apple 账户随精简的服务配置一起关闭 |
 | `--accounts-off` | 可以传入，但不会改变任何设置 |
-| `--from <step>` | 使用创建开始时的选项，从某个步骤（`findTemplate` … `firstBoot`）重试 |
+| `--bootstrap`、`--bootstrap-packages` | 首次启动后安装 Irisin，再通过其 `irisin-cli` 安装 `owngoal-bootstrap-vphone`，与新建虚拟机中的 **Package Environment** 选项相同；见[软件包环境](../machines/package-environment.md)。`--bootstrap-packages` 需要同时传入 `--bootstrap`。Minimal 或 Apple Watch 预设会拒绝这两个选项，Apple TV、HomePod 或 HomeView 客户机会拒绝 `--bootstrap-packages` |
+| `--from <step>` | 使用创建开始时的选项，从某个步骤（`findTemplate` … `firstBoot`，之后是 `installBootstrap` 和 `installBootstrapPackages`）重试 |
 
 解析器还接受 `--iphone-source`、`--cloudos-source`、`--cpu`、`--memory`、`--disk-size`、`--network`、`--keep-artifacts` 和 `--no-wait`；见 `vphone-launchpad-cli help`。
 
