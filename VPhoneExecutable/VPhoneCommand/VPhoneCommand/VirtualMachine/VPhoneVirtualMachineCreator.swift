@@ -243,6 +243,7 @@ public struct VPhoneVirtualMachineCreator {
             memoryMB: options.memoryMB,
             networkMode: options.networkMode,
             unlocksAtStartup: options.unlocksAtStartup,
+            hardwareBluetooth: options.hardwareBluetooth,
         )
         let manifest = bundle.manifest
         print("[+] \(bundle.name): \(manifest.cpuCount) CPU, \(manifest.memorySize / (1024 * 1024)) MB, "

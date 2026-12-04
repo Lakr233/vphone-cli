@@ -2,13 +2,20 @@ import NIOCore
 import NIOPosix
 import NIOWebSocket
 
-/// A WebSocket binary frame is one chunk of the guest TCP byte stream.
-/// Connections are limited to loopback; callers cannot select another host.
+/// A WebSocket binary frame is one chunk of the guest byte stream.
+/// It connects to a guest loopback port or to the fixed Bluetooth HCI socket, never to a
+/// caller-chosen host or path.
 final class GuestPortForwardHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = WebSocketFrame
     typealias OutboundOut = WebSocketFrame
 
-    let port: Int
+    enum Target: Equatable { case loopbackPort(Int), bluetoothHCI }
+
+    static let bluetoothHCIPath = "/v1/bluetooth-hci"
+    /// The socket the guest Bluetooth HCI shim listens on.
+    static let bluetoothHCISocketPath = "/private/var/mobile/vphone-bthci.sock"
+
+    let target: Target
     private var backend: Channel?
     private var pending: [ByteBuffer] = []
     private var pendingBytes = 0
@@ -16,8 +23,14 @@ final class GuestPortForwardHandler: ChannelInboundHandler, @unchecked Sendable 
     private var lastBackendWrite: EventLoopFuture<Void>?
     private var closing = false
 
-    init(port: Int) {
-        self.port = port
+    init(target: Target) {
+        self.target = target
+    }
+
+    /// `.loopbackPort` for `/v1/ports/<port>`, `.bluetoothHCI` for exactly `/v1/bluetooth-hci`, else nil.
+    static func target(from uri: String) -> Target? {
+        if let port = port(from: uri) { return .loopbackPort(port) }
+        return uri == bluetoothHCIPath ? .bluetoothHCI : nil
     }
 
     static func port(from uri: String) -> Int? {
@@ -33,7 +46,7 @@ final class GuestPortForwardHandler: ChannelInboundHandler, @unchecked Sendable 
     func handlerAdded(context: ChannelHandlerContext) {
         let webSocket = context.channel
         _ = webSocket.setOption(ChannelOptions.autoRead, value: false)
-        ClientBootstrap(group: context.eventLoop)
+        let bootstrap = ClientBootstrap(group: context.eventLoop)
             .connectTimeout(.seconds(5))
             .channelInitializer { [weak self] backend in
                 backend.pipeline.addHandler(
@@ -42,7 +55,13 @@ final class GuestPortForwardHandler: ChannelInboundHandler, @unchecked Sendable 
                     },
                 )
             }
-            .connect(host: "127.0.0.1", port: port)
+        let connection: EventLoopFuture<Channel> = switch target {
+        case let .loopbackPort(port):
+            bootstrap.connect(host: "127.0.0.1", port: port)
+        case .bluetoothHCI:
+            bootstrap.connect(unixDomainSocketPath: Self.bluetoothHCISocketPath)
+        }
+        connection
             .whenComplete { result in
                 guard webSocket.isActive, !self.closing else {
                     if case let .success(backend) = result {

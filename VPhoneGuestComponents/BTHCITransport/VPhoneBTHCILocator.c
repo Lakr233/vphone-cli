@@ -1,0 +1,183 @@
+#include "VPhoneBTHCILocator.h"
+#include <string.h>
+
+#define PACIBSP 0xd503237fu
+#define FUNCTION_WINDOW 8
+#define SLOT_WINDOW 64
+#define SLOT_COUNT 5
+
+static const char RegisterCBsName[] = "BTVirtualTransportRegisterCBs\n";
+
+static uint32_t wordAt(const uint8_t *text, size_t index) {
+    const uint8_t *p = text + index * 4;
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static int isAdrp(uint32_t w) { return (w & 0x9f000000u) == 0x90000000u; }
+static int isAddX(uint32_t w) { return (w & 0xffc00000u) == 0x91000000u; }
+static int isStrX(uint32_t w) { return (w & 0xffc00000u) == 0xf9000000u; }
+static int isLdrW(uint32_t w) { return (w & 0xffc00000u) == 0xb9400000u; }
+static int isStrW(uint32_t w) { return (w & 0xffc00000u) == 0xb9000000u; }
+static int isAddW1(uint32_t w) { return (w & 0xffc00000u) == 0x11000000u && ((w >> 10) & 0xfff) == 1; }
+static int isSubsW1(uint32_t w) { return (w & 0xffc00000u) == 0x71000000u && ((w >> 10) & 0xfff) == 1; }
+static int isBeq(uint32_t w) { return (w & 0xff00001fu) == 0x54000000u; }
+static int isBl(uint32_t w) { return (w & 0xfc000000u) == 0x94000000u; }
+
+static unsigned rd(uint32_t w) { return w & 31; }
+static unsigned rn(uint32_t w) { return (w >> 5) & 31; }
+static uint32_t imm12(uint32_t w) { return (w >> 10) & 0xfff; }
+
+static uint64_t adrpPage(uint32_t w, uint64_t pc) {
+    uint32_t imm = ((w >> 29) & 3) | (((w >> 5) & 0x7ffff) << 2);
+    int64_t signedImm = (int64_t)(imm ^ 0x100000u) - 0x100000;
+    return (pc & ~UINT64_C(0xfff)) + (uint64_t)(signedImm * 4096);
+}
+
+/// Index of the only match of the cstring, or -1 for none or several.
+static int64_t findCString(const uint8_t *cstrings, size_t size) {
+    size_t length = sizeof(RegisterCBsName);  // includes the terminating NUL
+    int64_t found = -1;
+    for (size_t i = 0; i + length <= size; i++) {
+        if (memcmp(cstrings + i, RegisterCBsName, length) != 0)
+            continue;
+        if (found >= 0)
+            return -1;
+        found = (int64_t)i;
+    }
+    return found;
+}
+
+/// Index of the pacibsp at most FUNCTION_WINDOW words before `index`, or -1.
+static int64_t functionStart(const uint8_t *text, size_t index) {
+    for (size_t back = 1; back <= FUNCTION_WINDOW && back <= index; back++)
+        if (wordAt(text, index - back) == PACIBSP)
+            return (int64_t)(index - back);
+    return -1;
+}
+
+/// Tests the run starting at word `index`; fills the mutex and counter addresses on a match.
+typedef int (*RunMatcher)(const uint8_t *text, size_t count, size_t index, uint64_t textAddress,
+                          uint64_t *mutex, uint64_t *counter);
+
+/// Finds the only pacibsp function with a matching run in its first FUNCTION_WINDOW words.
+static int findFunction(const uint8_t *text, size_t count, uint64_t textAddress, RunMatcher match,
+                        uint64_t *address, uint64_t *mutex, uint64_t *counter) {
+    int found = 0;
+    for (size_t start = 0; start < count; start++) {
+        if (wordAt(text, start) != PACIBSP)
+            continue;
+        for (size_t offset = 1; offset < FUNCTION_WINDOW && start + offset < count; offset++) {
+            uint64_t m, c;
+            if (!match(text, count, start + offset, textAddress, &m, &c))
+                continue;
+            if (found++)
+                return 0;
+            *address = textAddress + start * 4;
+            *mutex = m;
+            *counter = c;
+            break;
+        }
+    }
+    return found == 1;
+}
+
+/// adrp xA; ldr wB,[xA,#c]; subs wB,wB,#1; str wB,[xA,#c]; b.eq; adrp x0; add x0,x0,#m
+static int matchUnlock(const uint8_t *text, size_t count, size_t i, uint64_t textAddress,
+                       uint64_t *mutex, uint64_t *counter) {
+    if (i + 7 > count)
+        return 0;
+    uint32_t w[7];
+    for (size_t k = 0; k < 7; k++)
+        w[k] = wordAt(text, i + k);
+    if (!isAdrp(w[0]) || !isLdrW(w[1]) || !isSubsW1(w[2]) || !isStrW(w[3]) || !isBeq(w[4]) ||
+        !isAdrp(w[5]) || !isAddX(w[6]))
+        return 0;
+    unsigned a = rd(w[0]), b = w[1] & 31;
+    if (rn(w[1]) != a || rd(w[2]) != b || rn(w[2]) != b || (w[3] & 31) != b || rn(w[3]) != a ||
+        imm12(w[1]) != imm12(w[3]) || rd(w[5]) != 0 || rd(w[6]) != 0 || rn(w[6]) != 0)
+        return 0;
+    *counter = adrpPage(w[0], textAddress + i * 4) + imm12(w[1]) * 4;
+    *mutex = adrpPage(w[5], textAddress + (i + 5) * 4) + imm12(w[6]);
+    return 1;
+}
+
+/// adrp x0; add x0,x0,#m; bl; adrp xA; ldr wB,[xA,#c]; add wB,wB,#1; str wB,[xA,#c]
+static int matchLock(const uint8_t *text, size_t count, size_t i, uint64_t textAddress,
+                     uint64_t *mutex, uint64_t *counter) {
+    if (i + 7 > count)
+        return 0;
+    uint32_t w[7];
+    for (size_t k = 0; k < 7; k++)
+        w[k] = wordAt(text, i + k);
+    if (!isAdrp(w[0]) || !isAddX(w[1]) || !isBl(w[2]) || !isAdrp(w[3]) || !isLdrW(w[4]) ||
+        !isAddW1(w[5]) || !isStrW(w[6]))
+        return 0;
+    unsigned a = rd(w[3]), b = w[4] & 31;
+    if (rd(w[0]) != 0 || rd(w[1]) != 0 || rn(w[1]) != 0 || rn(w[4]) != a || rd(w[5]) != b ||
+        rn(w[5]) != b || (w[6] & 31) != b || rn(w[6]) != a || imm12(w[4]) != imm12(w[6]))
+        return 0;
+    *mutex = adrpPage(w[0], textAddress + i * 4) + imm12(w[1]);
+    *counter = adrpPage(w[3], textAddress + (i + 3) * 4) + imm12(w[4]) * 4;
+    return 1;
+}
+
+int VPhoneBTHCILocate(const uint8_t *text, uint64_t textAddress, size_t textSize,
+                      const uint8_t *cstrings, uint64_t cstringAddress, size_t cstringSize,
+                      VPhoneBTHCISites *out) {
+    size_t count = textSize / 4;
+
+    // 1. The cstring.
+    int64_t stringIndex = findCString(cstrings, cstringSize);
+    if (stringIndex < 0)
+        return 0;
+    uint64_t stringAddress = cstringAddress + (uint64_t)stringIndex;
+
+    // 2. RegisterCBs: the only adrp/add pair resolving to the cstring, then back to a pacibsp.
+    int64_t reference = -1;
+    for (size_t i = 0; i + 1 < count; i++) {
+        uint32_t adrp = wordAt(text, i), add = wordAt(text, i + 1);
+        if (!isAdrp(adrp) || !isAddX(add) || rn(add) != rd(adrp) || rd(add) != rd(adrp))
+            continue;
+        if (adrpPage(adrp, textAddress + i * 4) + imm12(add) != stringAddress)
+            continue;
+        if (reference >= 0)
+            return 0;
+        reference = (int64_t)i;
+    }
+    if (reference < 0)
+        return 0;
+    int64_t start = functionStart(text, (size_t)reference);
+    if (start < 0)
+        return 0;
+
+    // 3. The five slot stores.
+    uint64_t targets[SLOT_COUNT];
+    size_t stores = 0;
+    for (size_t i = (size_t)start; i + 1 < (size_t)start + SLOT_WINDOW && i + 1 < count; i++) {
+        uint32_t adrp = wordAt(text, i), store = wordAt(text, i + 1);
+        if (!isAdrp(adrp) || !isStrX(store) || rn(store) != rd(adrp))
+            continue;
+        if (stores == SLOT_COUNT)
+            return 0;
+        targets[stores++] = adrpPage(adrp, textAddress + i * 4) + imm12(store) * 8;
+    }
+    if (stores != SLOT_COUNT)
+        return 0;
+    for (size_t i = 1; i < SLOT_COUNT; i++)
+        if (targets[i] != targets[0] + 8 * i)
+            return 0;
+
+    // 4 and 5. Unlock, then lock with the same mutex and counter.
+    uint64_t unlock, unlockMutex, unlockCounter, lock, lockMutex, lockCounter;
+    if (!findFunction(text, count, textAddress, matchUnlock, &unlock, &unlockMutex, &unlockCounter))
+        return 0;
+    if (!findFunction(text, count, textAddress, matchLock, &lock, &lockMutex, &lockCounter))
+        return 0;
+    if (lockMutex != unlockMutex || lockCounter != unlockCounter)
+        return 0;
+
+    out->slots = targets[0];
+    out->lock = lock;
+    out->unlock = unlock;
+    return 1;
+}

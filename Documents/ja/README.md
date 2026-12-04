@@ -18,6 +18,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | [作成と実行](machines/create-and-run.md) | ターミナルでの仮想マシンの作成、起動、停止 |
 | [ブート ROM](machines/boot-roms.md) | OpenAVB/OpenSEP と Apple の ROM の切り替え |
 | [自動化 API](machines/automation-api.md) | 任意で有効にできるローカルの HTTP と WebSocket インターフェース |
+| [Bluetooth HCI トランスポート](machines/bluetooth-hci.md) | Mac に接続した USB Bluetooth ドングルでゲストに本物の Bluetooth を与える |
 | [デバイス名と時計](machines/device-name-and-clock.md) | ゲストが仮想マシン名と Mac の時計から受け取るもの |
 | [パッケージ環境](machines/package-environment.md) | ゲストへのパッケージマネージャのインストールと削除 |
 | [Cryptex](machines/cryptexes.md) | trusted darwinOS ゲストへの独自プログラムの cryptex としてのインストール |

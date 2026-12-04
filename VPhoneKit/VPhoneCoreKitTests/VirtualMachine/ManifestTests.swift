@@ -121,6 +121,46 @@ struct ManifestTests {
         #expect(edited.updating(holdsDeveloperTunnel: !enabled).keepsDeveloperTunnelOpen == !enabled)
     }
 
+    @Test func `old manifests leave hardware Bluetooth off`() throws {
+        let data = try PropertyListEncoder().encode(sampleManifest())
+        let plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(plist["hardwareBluetooth"] == nil)
+        let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
+        #expect(!loaded.usesHardwareBluetooth)
+    }
+
+    @Test(arguments: [true, false])
+    func `hardware Bluetooth setting survives plist and unrelated edits`(enabled: Bool) throws {
+        let data = try PropertyListEncoder().encode(sampleManifest().updating(hardwareBluetooth: enabled))
+        let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
+        #expect(loaded.hardwareBluetooth == enabled)
+        let edited = loaded.updating(cpuCount: 4, syncsHostLocation: true)
+        #expect(edited.usesHardwareBluetooth == enabled)
+        #expect(edited.updating(guestDevice: .default).usesHardwareBluetooth == enabled)
+        #expect(edited.updating(romImages: .default).usesHardwareBluetooth == enabled)
+        #expect(edited.updating(hardwareBluetooth: !enabled).usesHardwareBluetooth == !enabled)
+    }
+
+    @Test func `old manifests leave Bluetooth capture off`() throws {
+        let data = try PropertyListEncoder().encode(sampleManifest())
+        let plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(plist["bluetoothCapture"] == nil)
+        let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
+        #expect(!loaded.capturesBluetooth)
+    }
+
+    @Test(arguments: [true, false])
+    func `Bluetooth capture setting survives plist and unrelated edits`(enabled: Bool) throws {
+        let data = try PropertyListEncoder().encode(sampleManifest().updating(bluetoothCapture: enabled))
+        let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
+        #expect(loaded.bluetoothCapture == enabled)
+        let edited = loaded.updating(cpuCount: 4, syncsHostLocation: true, hardwareBluetooth: !enabled)
+        #expect(edited.capturesBluetooth == enabled)
+        #expect(edited.updating(guestDevice: .default).capturesBluetooth == enabled)
+        #expect(edited.updating(romImages: .default).capturesBluetooth == enabled)
+        #expect(edited.updating(bluetoothCapture: !enabled).capturesBluetooth == !enabled)
+    }
+
     @Test func `network config round trips through plist`() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)

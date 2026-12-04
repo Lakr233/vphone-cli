@@ -21,4 +21,8 @@ import VPhoneVirtualMachineKit
 // so every such write fails with EPIPE, which each caller already handles.
 signal(SIGPIPE, SIG_IGN)
 
+// One line at a time when redirected to a file or pipe too, so a launch log is
+// readable while the guest runs instead of only after the process exits.
+setvbuf(stdout, nil, _IOLBF, 0)
+
 VPhoneGuestApp.run(VPhoneBootCommand.parseOrExit())

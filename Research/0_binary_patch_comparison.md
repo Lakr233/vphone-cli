@@ -8427,3 +8427,15 @@ daemon can read SpringBoard's accessibility elements at the Home Screen, where
 IcliKit's own helper needs a verified frontmost app. The methods are
 documented in `Research/vphoned_http_api.md`, "Element actions and
 accessibility settings".
+
+## Bluetooth HCI transport (2026-11-24)
+
+Default-off. With it allowed, bluetoothd constructs chipset 0 instead of 6000
+in a virtual machine, so its BTVirtual transports are created without a
+chipset callback table, and a shim loaded by SystemHook installs its own
+callbacks that carry H4 over the UNIX socket `/private/var/mobile/vphone-bthci.sock` to the host through vphoned. See
+`Research/Guest/bluetooth_hci_transport.md`.
+
+| Patch | Target | Change |
+| --- | --- | --- |
+| `system-bluetoothd-exp-hci_transport` | `/usr/sbin/bluetoothd` | The `mov w1, #0x1770` before the chipset constructor call becomes `mov w1, #0` (24A446: file offset `0x50a1a4`, `01ee8252` to `01008052`) |

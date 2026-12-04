@@ -594,6 +594,86 @@ struct FirmwareGuestPatchResolutionTests {
         #expect(FirmwarePatchSetCatalog.manualOnlyPatches.contains(airPlay))
     }
 
+    @Test func `Bluetooth transport conflicts are reported sorted only when both patches are enabled`() {
+        let hci = FirmwareGuestSystemPatchSet.bluetoothHCITransport
+        let virtual = FirmwareGuestSystemPatchSet.virtualBluetooth
+        #expect(FirmwareGuestPatchResolution.conflictingBluetoothTransportPatches(enabled: [hci, virtual]) == [virtual, hci].sorted())
+        #expect(FirmwareGuestPatchResolution.conflictingBluetoothTransportPatches(enabled: [hci]).isEmpty)
+        #expect(FirmwareGuestPatchResolution.conflictingBluetoothTransportPatches(enabled: [virtual]).isEmpty)
+        #expect(FirmwareGuestPatchResolution.conflictingBluetoothTransportPatches(enabled: []).isEmpty)
+    }
+
+    @Test func `recorded plan reconciles with allow and block of the Bluetooth transport patch`() throws {
+        let hci = FirmwareGuestSystemPatchSet.bluetoothHCITransport
+        let preset = FirmwarePatchSetCatalog.standardPreset
+        let base = "26.6.2", cloud = "26.4"
+        let recorded = try VPhonePatchPlan.resolve(
+            preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+            iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud),
+        ).enabled
+        #expect(!recorded.contains(hci))
+        let allowed = FirmwareGuestPatchResolution.effectiveEnabled(
+            preset: preset, planEnabled: recorded, iOSBaseVersion: base, cloudOSVersion: cloud,
+            blocked: [], allowed: [hci],
+        )
+        #expect(allowed?.contains(hci) == true)
+        let withHCI = recorded.union([hci])
+        let blocked = FirmwareGuestPatchResolution.effectiveEnabled(
+            preset: preset, planEnabled: withHCI, iOSBaseVersion: base, cloudOSVersion: cloud,
+            blocked: [hci], allowed: [],
+        )
+        #expect(blocked?.contains(hci) == false)
+        let untouched = FirmwareGuestPatchResolution.effectiveEnabled(
+            preset: preset, planEnabled: recorded, iOSBaseVersion: base, cloudOSVersion: cloud,
+            blocked: [], allowed: [],
+        )
+        #expect(untouched == recorded)
+    }
+
+    @Test func `Bluetooth transport selection refuses a conflict and a non-iPhone guest with exact text`() {
+        let hci = FirmwareGuestSystemPatchSet.bluetoothHCITransport
+        let virtual = FirmwareGuestSystemPatchSet.virtualBluetooth
+        do {
+            try FirmwareGuestPatchResolution.requireBluetoothTransportSelection(enabled: [hci, virtual], isIPhone: true)
+            Issue.record("expected the conflict error")
+        } catch let error as CustomFirmwareBluetoothTransportError {
+            guard case .conflict = error else { Issue.record("wrong case \(error)"); return }
+            #expect(error.description == "The Bluetooth HCI transport patch cannot be selected with these guest patches: system-bluetoothd-cfw-btvc_le_connection, system-bluetoothd-exp-hci_transport; block one of them with `fw set-patches`.")
+        } catch {
+            Issue.record("unexpected error \(error)")
+        }
+        do {
+            try FirmwareGuestPatchResolution.requireBluetoothTransportSelection(enabled: [hci], isIPhone: false)
+            Issue.record("expected the family error")
+        } catch let error as CustomFirmwareBluetoothTransportError {
+            guard case .family = error else { Issue.record("wrong case \(error)"); return }
+            #expect(error.description == "The Bluetooth HCI transport patch requires an iPhone guest; use an iPhone guest or remove the allow for this guest.")
+        } catch {
+            Issue.record("unexpected error \(error)")
+        }
+        #expect(throws: Never.self) {
+            try FirmwareGuestPatchResolution.requireBluetoothTransportSelection(enabled: [hci], isIPhone: true)
+            try FirmwareGuestPatchResolution.requireBluetoothTransportSelection(enabled: [], isIPhone: false)
+        }
+    }
+
+    @Test func `Bluetooth transport turned off after being live needs a backup`() {
+        do {
+            try FirmwareGuestPatchResolution.requireBluetoothTransportBackup(previouslyLive: true, backupPresent: false)
+            Issue.record("expected the no-backup error")
+        } catch let error as CustomFirmwareBluetoothTransportError {
+            guard case .noBackup = error else { Issue.record("wrong case \(error)"); return }
+            #expect(error.description == "The Bluetooth HCI transport patch has no bluetoothd backup; cannot safely restore it; re-run the install or restore the VM disk from a backup.")
+        } catch {
+            Issue.record("unexpected error \(error)")
+        }
+        #expect(throws: Never.self) {
+            try FirmwareGuestPatchResolution.requireBluetoothTransportBackup(previouslyLive: true, backupPresent: true)
+            try FirmwareGuestPatchResolution.requireBluetoothTransportBackup(previouslyLive: false, backupPresent: false)
+            try FirmwareGuestPatchResolution.requireBluetoothTransportBackup(previouslyLive: false, backupPresent: true)
+        }
+    }
+
     @Test func `HomePod welcome requires every selected runtime prerequisite but opt out is independent`() throws {
         let welcome = FirmwareGuestSystemPatchSet.homePodWelcome
         let dependencies = FirmwareGuestPatchResolution.homePodWelcomeDependencies
