@@ -239,6 +239,15 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
 
         /// `interceptBlockQUIC` with absent meaning false.
         public var blockQUIC: Bool { interceptBlockQUIC ?? false }
+        /// When true, tunnel-mode guest UDP that is not for the gateway is
+        /// carried through the `intercept` proxy. Absent or null means false.
+        public let interceptUDP: Bool?
+        /// A dotted IPv4 resolver the guest's gateway DNS is carried to through
+        /// the `intercept` proxy. Absent or null means the Mac's resolver.
+        public let interceptDNS: String?
+
+        /// `interceptUDP` with absent meaning false.
+        public var udp: Bool { interceptUDP ?? false }
 
         public enum NetworkMode: String, Codable, Sendable {
             case nat
@@ -267,6 +276,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             reachesPeers: Bool? = nil,
             intercept: String? = nil,
             interceptBlockQUIC: Bool? = nil,
+            interceptUDP: Bool? = nil,
+            interceptDNS: String? = nil,
         ) {
             self.mode = mode
             self.macAddress = macAddress
@@ -278,6 +289,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             self.reachesPeers = reachesPeers
             self.intercept = intercept
             self.interceptBlockQUIC = interceptBlockQUIC
+            self.interceptUDP = interceptUDP
+            self.interceptDNS = interceptDNS
         }
 
         /// The same configuration with one field replaced.
@@ -292,6 +305,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             reachesPeers: Bool?? = nil,
             intercept: String?? = nil,
             interceptBlockQUIC: Bool? = nil,
+            interceptUDP: Bool? = nil,
+            interceptDNS: String?? = nil,
         ) -> NetworkConfig {
             NetworkConfig(
                 mode: mode ?? self.mode,
@@ -304,6 +319,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
                 reachesPeers: reachesPeers ?? self.reachesPeers,
                 intercept: intercept ?? self.intercept,
                 interceptBlockQUIC: interceptBlockQUIC ?? self.interceptBlockQUIC,
+                interceptUDP: interceptUDP ?? self.interceptUDP,
+                interceptDNS: interceptDNS ?? self.interceptDNS,
             )
         }
 

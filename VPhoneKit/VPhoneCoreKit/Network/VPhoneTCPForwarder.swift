@@ -606,9 +606,7 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
     private func beginSOCKSHandshake(_ connection: Connection) {
         connection.state = .socksHandshake
         connection.socksPhase = .greeting
-        let greeting: [UInt8] = socksCredentials == nil
-            ? [0x05, 0x01, 0x00]
-            : [0x05, 0x02, 0x00, 0x02]
+        let greeting = VPhoneSOCKS5.greeting(credentials: socksCredentials)
         socksSend(greeting, connection, reason: "greeting write")
     }
 
@@ -674,7 +672,7 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
             let version = connection.socksInbound[0]
             let method = connection.socksInbound[1]
             guard version == 0x05 else {
-                failSOCKS(connection, reason: "greeting version \(Self.hex(version))")
+                failSOCKS(connection, reason: "greeting version \(VPhoneSOCKS5.hex(version))")
                 return
             }
             connection.socksInbound.removeFirst(2)
@@ -691,7 +689,7 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
             default:
                 // Any other method — including `02` we never offered — is a
                 // failure, and no RFC 1929 frame is sent.
-                failSOCKS(connection, reason: "greeting method \(Self.hex(method))")
+                failSOCKS(connection, reason: "greeting method \(VPhoneSOCKS5.hex(method))")
                 return
             }
             // A fast proxy may have queued the next reply already.
@@ -705,7 +703,7 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
             let version = connection.socksInbound[0]
             let status = connection.socksInbound[1]
             guard version == 0x01, status == 0x00 else {
-                failSOCKS(connection, reason: "auth status \(Self.hex(status))")
+                failSOCKS(connection, reason: "auth status \(VPhoneSOCKS5.hex(status))")
                 return
             }
             connection.socksInbound.removeFirst(2)
@@ -719,17 +717,14 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
             // Need VER REP RSV ATYP before the length is known.
             guard connection.socksInbound.count >= 4 else { return }
             let reply = connection.socksInbound
-            guard reply[0] == 0x05 else { failSOCKS(connection, reason: "connect version \(Self.hex(reply[0]))"); return }
-            guard reply[1] == 0x00 else { failSOCKS(connection, reason: "connect reply \(Self.hex(reply[1]))"); return }
+            guard reply[0] == 0x05 else { failSOCKS(connection, reason: "connect version \(VPhoneSOCKS5.hex(reply[0]))"); return }
+            guard reply[1] == 0x00 else { failSOCKS(connection, reason: "connect reply \(VPhoneSOCKS5.hex(reply[1]))"); return }
             let total: Int
-            switch reply[3] {
-            case 0x01: total = 10 // IPv4: 4 header + 4 addr + 2 port
-            case 0x04: total = 22 // IPv6: 4 header + 16 addr + 2 port
-            case 0x03: // domain: 4 header + 1 length + N + 2 port
-                guard reply.count >= 5 else { return }
-                total = 7 + Int(reply[4])
-            default:
-                failSOCKS(connection, reason: "connect atyp \(Self.hex(reply[3]))")
+            switch VPhoneSOCKS5.replyFraming(reply) {
+            case .need: return
+            case let .length(length): total = length
+            case let .invalid(atyp):
+                failSOCKS(connection, reason: "connect atyp \(VPhoneSOCKS5.hex(atyp))")
                 return
             }
             guard reply.count >= total else { return }
@@ -746,12 +741,7 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
             failSOCKS(connection, reason: "auth without credentials")
             return false
         }
-        let user = Array(credentials.username.utf8)
-        let password = Array(credentials.password.utf8)
-        var frame: [UInt8] = [0x01, UInt8(user.count)]
-        frame += user
-        frame.append(UInt8(password.count))
-        frame += password
+        let frame = VPhoneSOCKS5.authFrame(credentials)
         return socksSend(frame, connection, reason: "auth write")
     }
 
@@ -759,14 +749,11 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
     /// Gateway flows connect directly and never reach the SOCKS handshake, so
     /// the destination here is always the flow's own address.
     private func sendSOCKSConnect(_ connection: Connection) -> Bool {
-        let destination = connection.flow.destinationAddress
-        let octets = destination.bytes
-        let port = connection.flow.destinationPort
-        let request: [UInt8] = [
-            0x05, 0x01, 0x00, 0x01,
-            octets[0], octets[1], octets[2], octets[3],
-            UInt8(truncatingIfNeeded: port >> 8), UInt8(truncatingIfNeeded: port),
-        ]
+        let request = VPhoneSOCKS5.request(
+            command: .connect,
+            address: connection.flow.destinationAddress,
+            port: connection.flow.destinationPort
+        )
         return socksSend(request, connection, reason: "connect write")
     }
 
@@ -820,10 +807,6 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
     private func logSOCKS(reason: String) {
         guard case let .resolved(address, port, _) = upstream else { return }
         socksLog("socks \(address):\(port): \(reason)")
-    }
-
-    private static func hex(_ byte: UInt8) -> String {
-        String(format: "0x%02x", byte)
     }
 
     /// Data (or a FIN) in one direction or the other.

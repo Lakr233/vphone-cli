@@ -64,11 +64,14 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     ///
     /// `lazy` because building it needs a closure over `self`, and a stored
     /// property cannot be captured until every property is initialised. First
-    /// touch is always on `queue`.
+    /// touch is always on `queue`, after `start()` has set `resolvedUpstream`.
     private lazy var forwarder = VPhoneUDPForwarder(
         configuration: configuration,
         queue: queue,
         blockQUIC: configuration.blockQUIC,
+        upstream: resolvedUpstream,
+        proxyUDP: configuration.interceptUDP,
+        proxyDNS: configuration.interceptDNS,
     ) { [weak self] flow, payload in
         self?.sendUDPReply(flow: flow, payload: payload)
     }

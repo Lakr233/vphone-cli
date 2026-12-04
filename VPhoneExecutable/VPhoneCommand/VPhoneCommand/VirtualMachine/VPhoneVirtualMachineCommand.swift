@@ -321,6 +321,14 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     var interceptBlockQuic = false
     @Flag(name: .long, help: "Stop dropping guest UDP/443")
     var noInterceptBlockQuic = false
+    @Flag(name: .long, help: "Carry guest UDP through the --intercept proxy (needs UDP ASSOCIATE)")
+    var interceptUdp = false
+    @Flag(name: .long, help: "Stop carrying guest UDP through the proxy")
+    var noInterceptUdp = false
+    @Option(name: .long, help: "Carry guest DNS through the --intercept proxy to this resolver, e.g. 1.1.1.1")
+    var interceptDns: String?
+    @Flag(name: .long, help: "Stop carrying guest DNS through the proxy")
+    var noInterceptDns = false
 
     func run() throws {
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
@@ -331,6 +339,7 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         // proxying-disabled / plaintext-credential signals are available below.
         var interceptResult = VPhoneNetworking.InterceptResolution(
             intercept: priorNetwork.intercept, interceptBlockQUIC: priorNetwork.blockQUIC,
+            interceptUDP: priorNetwork.udp, interceptDNS: priorNetwork.interceptDNS,
             proxyingDisabled: false, plaintextCredentialWarning: false,
         )
         if !edit.isEmpty {
@@ -454,6 +463,24 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
             edit.interceptBlockQUIC = true
         } else if noInterceptBlockQuic {
             edit.interceptBlockQUIC = false
+        }
+        do {
+            try VPhoneNetworking.validateInterceptFlagPairs(
+                interceptUDP: interceptUdp, noInterceptUDP: noInterceptUdp,
+                interceptDNS: interceptDns, noInterceptDNS: noInterceptDns,
+            )
+        } catch let error as VPhoneNetworkingError {
+            throw ValidationError(error.description)
+        }
+        if interceptUdp {
+            edit.interceptUDP = true
+        } else if noInterceptUdp {
+            edit.interceptUDP = false
+        }
+        if let interceptDns {
+            edit.interceptDNS = .some(interceptDns)
+        } else if noInterceptDns {
+            edit.interceptDNS = .some(nil)
         }
         return edit
     }

@@ -717,4 +717,176 @@ struct NetworkPlanTests {
         #expect(cleared.intercept == nil)
         #expect(cleared.blockQUIC)
     }
+
+    // MARK: - UDP and DNS interception
+
+    private let needsProxy = "--intercept-udp and --intercept-dns require --intercept <proxy>; set one first"
+
+    @Test func `UDP and DNS flags round-trip through the edit layer`() throws {
+        let tunnel = config(.tunnel).with(intercept: "127.0.0.1:1080")
+        let on = try VPhoneNetworking.merge(
+            into: tunnel, edit: VPhoneNetworkEdit(interceptUDP: true, interceptDNS: .some("1.1.1.1")), host: host,
+        )
+        #expect(on.udp)
+        #expect(on.interceptDNS == "1.1.1.1")
+        let resolution = try VPhoneNetworking.resolveInterceptEdit(
+            current: tunnel, edit: VPhoneNetworkEdit(interceptUDP: true, interceptDNS: .some("1.1.1.1")), newMode: .tunnel,
+        )
+        #expect(resolution.interceptUDP)
+        #expect(resolution.interceptDNS == "1.1.1.1")
+        #expect(resolution.takesEffectNextStart)
+
+        let untouched = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(), host: host)
+        #expect(untouched.udp)
+        #expect(untouched.interceptDNS == "1.1.1.1")
+
+        let off = try VPhoneNetworking.merge(
+            into: on, edit: VPhoneNetworkEdit(interceptUDP: false, interceptDNS: .some(nil)), host: host,
+        )
+        #expect(!off.udp)
+        #expect(off.interceptUDP == nil)
+        #expect(off.interceptDNS == nil)
+        #expect(off.intercept == "127.0.0.1:1080")
+    }
+
+    @Test func `a non-IPv4 intercept-dns value is rejected with the exact message`() {
+        for bad in ["example.com", "::1", "1.1.1"] {
+            do {
+                _ = try VPhoneNetworking.resolveInterceptEdit(
+                    current: config(.tunnel).with(intercept: "127.0.0.1:1080"),
+                    edit: VPhoneNetworkEdit(interceptDNS: .some(bad)), newMode: .tunnel,
+                )
+                Issue.record("expected \(bad) to be rejected")
+            } catch let error as VPhoneNetworkingError {
+                #expect(error.description == "--intercept-dns: '\(bad)' is not a dotted IPv4 address; use e.g. 1.1.1.1")
+            } catch {
+                Issue.record("unexpected error \(error)")
+            }
+        }
+    }
+
+    @Test func `UDP or DNS without an intercept proxy is rejected`() {
+        let edits = [VPhoneNetworkEdit(interceptUDP: true), VPhoneNetworkEdit(interceptDNS: .some("1.1.1.1"))]
+        for edit in edits {
+            do {
+                _ = try VPhoneNetworking.resolveInterceptEdit(current: config(.tunnel), edit: edit, newMode: .tunnel)
+                Issue.record("expected the missing-proxy rejection")
+            } catch let error as VPhoneNetworkingError {
+                #expect(error.description == needsProxy)
+            } catch {
+                Issue.record("unexpected error \(error)")
+            }
+            #expect(throws: VPhoneNetworkingError.self) {
+                _ = try VPhoneNetworking.merge(into: config(.tunnel), edit: edit, host: host)
+            }
+        }
+        // Setting them in the same edit as --no-intercept has no proxy either.
+        let set = config(.tunnel).with(intercept: "127.0.0.1:1080")
+        #expect(throws: VPhoneNetworkingError.self) {
+            _ = try VPhoneNetworking.resolveInterceptEdit(
+                current: set, edit: VPhoneNetworkEdit(intercept: .some(nil), interceptUDP: true), newMode: .tunnel,
+            )
+        }
+    }
+
+    @Test func `UDP or DNS outside tunnel mode is rejected by the edit layer and plan`() {
+        for mode in [NetworkConfig.NetworkMode.nat, .bridged, .off] {
+            for edit in [VPhoneNetworkEdit(interceptUDP: true), VPhoneNetworkEdit(interceptDNS: .some("1.1.1.1"))] {
+                do {
+                    _ = try VPhoneNetworking.resolveInterceptEdit(current: config(mode), edit: edit, newMode: mode)
+                    Issue.record("expected a tunnel-only rejection in \(mode)")
+                } catch let error as VPhoneNetworkingError {
+                    #expect(error.description == "interception requires tunnel mode; set --network tunnel")
+                } catch {
+                    Issue.record("unexpected error \(error)")
+                }
+            }
+            for cfg in [config(mode).with(interceptUDP: true), config(mode).with(interceptDNS: .some("1.1.1.1"))] {
+                do {
+                    _ = try VPhoneNetworking.plan(cfg, host: host)
+                    Issue.record("expected plan() to throw in \(mode)")
+                } catch let error as VPhoneNetworkingError {
+                    #expect(error.description == "interception requires tunnel mode; set --network tunnel")
+                } catch {
+                    Issue.record("unexpected error \(error)")
+                }
+            }
+        }
+    }
+
+    @Test func `plan rejects UDP or DNS without a proxy and a stored non-IPv4 resolver`() throws {
+        do {
+            _ = try VPhoneNetworking.plan(config(.tunnel).with(interceptUDP: true), host: host)
+            Issue.record("expected plan() to throw without a proxy")
+        } catch let error as VPhoneNetworkingError {
+            #expect(error.description == needsProxy)
+        }
+        do {
+            _ = try VPhoneNetworking.plan(
+                config(.tunnel).with(intercept: "127.0.0.1:1080", interceptDNS: .some("banana")), host: host,
+            )
+            Issue.record("expected plan() to throw for a bad stored resolver")
+        } catch let error as VPhoneNetworkingError {
+            #expect(error.description == "manifest interceptDNS: 'banana' is not a dotted IPv4 address; fix it with vm config --intercept-dns or --no-intercept-dns")
+        }
+    }
+
+    @Test func `plan hands UDP and DNS to the userspace configuration`() throws {
+        let cfg = config(.tunnel).with(intercept: "127.0.0.1:1080", interceptUDP: true, interceptDNS: .some("1.1.1.1"))
+        guard case let .tunnel(configuration) = try VPhoneNetworking.plan(cfg, host: host).attachment else {
+            Issue.record("expected a tunnel attachment")
+            return
+        }
+        #expect(configuration.interceptUDP)
+        #expect(configuration.interceptDNS == VPhoneIPv4Address(1, 1, 1, 1))
+
+        guard case let .tunnel(plain) = try VPhoneNetworking.plan(config(.tunnel), host: host).attachment else {
+            Issue.record("expected a tunnel attachment")
+            return
+        }
+        #expect(!plain.interceptUDP)
+        #expect(plain.interceptDNS == nil)
+    }
+
+    @Test func `no-intercept and leaving tunnel clear UDP and DNS`() throws {
+        let set = config(.tunnel).with(intercept: "127.0.0.1:1080", interceptBlockQUIC: true, interceptUDP: true, interceptDNS: .some("1.1.1.1"))
+
+        let cleared = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(intercept: .some(nil)), host: host)
+        #expect(cleared.intercept == nil)
+        #expect(!cleared.udp)
+        #expect(cleared.interceptDNS == nil)
+        #expect(cleared.blockQUIC)
+
+        let toNat = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(mode: .nat), host: host)
+        #expect(!toNat.udp)
+        #expect(toNat.interceptDNS == nil)
+    }
+
+    @Test func `contradictory UDP and DNS flag pairs are rejected with exact messages`() {
+        #expect(throws: VPhoneNetworkingError.interceptUDPFlagsConflict) {
+            try VPhoneNetworking.validateInterceptFlagPairs(interceptUDP: true, noInterceptUDP: true, interceptDNS: nil, noInterceptDNS: false)
+        }
+        #expect(throws: VPhoneNetworkingError.interceptDNSFlagsConflict) {
+            try VPhoneNetworking.validateInterceptFlagPairs(interceptUDP: false, noInterceptUDP: false, interceptDNS: "1.1.1.1", noInterceptDNS: true)
+        }
+        func message(udp: Bool, noUDP: Bool, dns: String?, noDNS: Bool) -> String? {
+            do {
+                try VPhoneNetworking.validateInterceptFlagPairs(interceptUDP: udp, noInterceptUDP: noUDP, interceptDNS: dns, noInterceptDNS: noDNS)
+                return nil
+            } catch { return "\(error)" }
+        }
+        #expect(message(udp: true, noUDP: true, dns: nil, noDNS: false) == "--intercept-udp and --no-intercept-udp cannot be combined.")
+        #expect(message(udp: false, noUDP: false, dns: "1.1.1.1", noDNS: true) == "--intercept-dns and --no-intercept-dns cannot be combined.")
+        #expect(message(udp: true, noUDP: false, dns: "1.1.1.1", noDNS: false) == nil)
+    }
+
+    @Test func `the summary lists udp and dns between intercept and block-quic`() {
+        typealias Cfg = VPhoneVirtualMachineManifest.NetworkConfig
+        #expect(VPhoneNetworking.describe(Cfg(
+            mode: .tunnel, macAddress: "", intercept: "socks5://h:1080", interceptBlockQUIC: true,
+            interceptUDP: true, interceptDNS: "1.1.1.1",
+        )) == "tunnel, intercept socks5://h:1080, udp, dns 1.1.1.1, block-quic")
+        #expect(VPhoneNetworking.describe(Cfg(mode: .tunnel, macAddress: "", intercept: "socks5://h:1080"))
+            == "tunnel, intercept socks5://h:1080")
+    }
 }

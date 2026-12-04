@@ -161,6 +161,10 @@ public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
     public var intercept: VPhoneInterceptEndpoint?
     /// Drop guest UDP to port 443 so QUIC apps fall back to interceptable TCP.
     public var blockQUIC: Bool
+    /// Carry non-gateway guest UDP through the `intercept` proxy.
+    public var interceptUDP: Bool
+    /// Carry guest DNS to the gateway through the `intercept` proxy to this resolver.
+    public var interceptDNS: VPhoneIPv4Address?
     /// The VM's name (the `.vphone` bundle directory name without extension),
     /// the source for a `${vm.name}` token in `intercept` userinfo. Plumbed from
     /// the `plan()` caller, which holds the bundle.
@@ -184,6 +188,8 @@ public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
         mtu: Int = 1500,
         intercept: VPhoneInterceptEndpoint? = nil,
         blockQUIC: Bool = false,
+        interceptUDP: Bool = false,
+        interceptDNS: VPhoneIPv4Address? = nil,
         vmName: String = "",
         vmID: String? = nil,
     ) {
@@ -194,6 +200,8 @@ public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
         self.mtu = mtu
         self.intercept = intercept
         self.blockQUIC = blockQUIC
+        self.interceptUDP = interceptUDP
+        self.interceptDNS = interceptDNS
         self.vmName = vmName
         self.vmID = vmID
     }

@@ -41,8 +41,18 @@ public enum VPhoneNetworkingError: Error, Equatable {
     case portForwardUnsupported(mode: String)
     /// Not a usable mDNS host name label.
     case invalidLocalHostName(String)
-    /// `intercept` / `interceptBlockQUIC` set outside tunnel mode.
+    /// `intercept` / `interceptBlockQUIC` / `interceptUDP` / `interceptDNS` set outside tunnel mode.
     case interceptRequiresTunnel
+    /// `interceptUDP` or `interceptDNS` set with no `intercept` proxy.
+    case interceptUDPNeedsProxy
+    /// `--intercept-dns` value that is not a dotted IPv4 address.
+    case invalidInterceptDNS(String)
+    /// A stored `interceptDNS` that is not a dotted IPv4 address.
+    case invalidStoredInterceptDNS(String)
+    /// `--intercept-udp` given together with `--no-intercept-udp`.
+    case interceptUDPFlagsConflict
+    /// `--intercept-dns` given together with `--no-intercept-dns`.
+    case interceptDNSFlagsConflict
 }
 
 extension VPhoneNetworkingError: CustomStringConvertible, LocalizedError {
@@ -94,6 +104,16 @@ extension VPhoneNetworkingError: CustomStringConvertible, LocalizedError {
             "'\(name)' cannot be an mDNS name. Use 1 to 63 letters, digits and hyphens, not starting or ending with a hyphen, or 'on' for the VM's own name."
         case .interceptRequiresTunnel:
             "interception requires tunnel mode; set --network tunnel"
+        case .interceptUDPNeedsProxy:
+            "--intercept-udp and --intercept-dns require --intercept <proxy>; set one first"
+        case let .invalidInterceptDNS(value):
+            "--intercept-dns: '\(value)' is not a dotted IPv4 address; use e.g. 1.1.1.1"
+        case let .invalidStoredInterceptDNS(value):
+            "manifest interceptDNS: '\(value)' is not a dotted IPv4 address; fix it with vm config --intercept-dns or --no-intercept-dns"
+        case .interceptUDPFlagsConflict:
+            "--intercept-udp and --no-intercept-udp cannot be combined."
+        case .interceptDNSFlagsConflict:
+            "--intercept-dns and --no-intercept-dns cannot be combined."
         }
     }
 
@@ -272,6 +292,11 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
     public var intercept: String??
     /// Turn QUIC blocking on or off; nil leaves it.
     public var interceptBlockQUIC: Bool?
+    /// Carry non-gateway guest UDP through the proxy; nil leaves it.
+    public var interceptUDP: Bool?
+    /// `.some(nil)` stops proxying guest DNS; `.some("a.b.c.d")` sets the
+    /// resolver the proxy carries it to.
+    public var interceptDNS: String??
     public var addForwards: [PortForward]
     /// Forwards to drop, named as `vm info` lists them or by host port.
     public var removeForwards: [String]
@@ -289,6 +314,8 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
         reachesPeers: Bool? = nil,
         intercept: String?? = nil,
         interceptBlockQUIC: Bool? = nil,
+        interceptUDP: Bool? = nil,
+        interceptDNS: String?? = nil,
         addForwards: [PortForward] = [],
         removeForwards: [String] = [],
         clearForwards: Bool = false,
@@ -304,6 +331,8 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
         self.reachesPeers = reachesPeers
         self.intercept = intercept
         self.interceptBlockQUIC = interceptBlockQUIC
+        self.interceptUDP = interceptUDP
+        self.interceptDNS = interceptDNS
         self.addForwards = addForwards
         self.removeForwards = removeForwards
         self.clearForwards = clearForwards
@@ -320,6 +349,19 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
 /// Shared between config-time editing (`VPhoneBundleOperations.updateConfig`) and boot-time
 /// device construction so both agree on validation and interface resolution.
 public enum VPhoneNetworking {
+    /// Reject `--intercept-udp`/`--no-intercept-udp` and
+    /// `--intercept-dns`/`--no-intercept-dns` given together.
+    public static func validateInterceptFlagPairs(
+        interceptUDP: Bool, noInterceptUDP: Bool, interceptDNS: String?, noInterceptDNS: Bool,
+    ) throws {
+        if interceptUDP, noInterceptUDP {
+            throw VPhoneNetworkingError.interceptUDPFlagsConflict
+        }
+        if interceptDNS != nil, noInterceptDNS {
+            throw VPhoneNetworkingError.interceptDNSFlagsConflict
+        }
+    }
+
     public typealias NetworkConfig = VPhoneVirtualMachineManifest.NetworkConfig
     public typealias NetworkMode = NetworkConfig.NetworkMode
     public typealias IPv4Config = NetworkConfig.IPv4Config
@@ -621,6 +663,8 @@ public enum VPhoneNetworking {
             reachesPeers: edit.reachesPeers ?? current.reachesPeers,
             intercept: interceptEdit.intercept,
             interceptBlockQUIC: interceptEdit.interceptBlockQUIC ? true : nil,
+            interceptUDP: interceptEdit.interceptUDP ? true : nil,
+            interceptDNS: interceptEdit.interceptDNS,
         )
         try validate(merged, host: host)
         return merged
@@ -635,6 +679,8 @@ public enum VPhoneNetworking {
     public struct InterceptResolution: Equatable, Sendable {
         public var intercept: String?
         public var interceptBlockQUIC: Bool
+        public var interceptUDP: Bool
+        public var interceptDNS: String?
         public var proxyingDisabled: Bool
         public var plaintextCredentialWarning: Bool
         public var takesEffectNextStart: Bool
@@ -642,12 +688,16 @@ public enum VPhoneNetworking {
         public init(
             intercept: String?,
             interceptBlockQUIC: Bool,
+            interceptUDP: Bool = false,
+            interceptDNS: String? = nil,
             proxyingDisabled: Bool,
             plaintextCredentialWarning: Bool,
             takesEffectNextStart: Bool = false,
         ) {
             self.intercept = intercept
             self.interceptBlockQUIC = interceptBlockQUIC
+            self.interceptUDP = interceptUDP
+            self.interceptDNS = interceptDNS
             self.proxyingDisabled = proxyingDisabled
             self.plaintextCredentialWarning = plaintextCredentialWarning
             self.takesEffectNextStart = takesEffectNextStart
@@ -689,29 +739,52 @@ public enum VPhoneNetworking {
         let settingIntercept: Bool
         if case .some(.some) = edit.intercept { settingIntercept = true } else { settingIntercept = false }
         let settingQUIC = edit.interceptBlockQUIC == true
+        let settingUDP = edit.interceptUDP == true
+        var settingDNS = false
+        if case let .some(.some(value)) = edit.interceptDNS {
+            guard VPhoneIPv4Address(dotted: value) != nil else {
+                throw VPhoneNetworkingError.invalidInterceptDNS(value)
+            }
+            settingDNS = true
+        }
 
         var intercept = edit.intercept ?? current.intercept
         var blockQUIC = edit.interceptBlockQUIC ?? current.blockQUIC
+        var udp = edit.interceptUDP ?? current.udp
+        var dns = edit.interceptDNS ?? current.interceptDNS
         var proxyingDisabled = false
 
         if newMode != .tunnel {
-            if settingIntercept || settingQUIC {
+            if settingIntercept || settingQUIC || settingUDP || settingDNS {
                 throw VPhoneNetworkingError.interceptRequiresTunnel
             }
             // A VM moved off tunnel keeps no interception: clear it rather than
             // leave a stale setting that would hard-fail at the next start.
-            if intercept != nil || blockQUIC {
+            if intercept != nil || blockQUIC || udp || dns != nil {
                 intercept = nil
                 blockQUIC = false
+                udp = false
+                dns = nil
                 proxyingDisabled = true
             }
+        }
+        if settingUDP || settingDNS, intercept == nil {
+            throw VPhoneNetworkingError.interceptUDPNeedsProxy
+        }
+        // With no proxy there is nothing to carry UDP or DNS through.
+        if intercept == nil {
+            udp = false
+            dns = nil
         }
         return InterceptResolution(
             intercept: intercept,
             interceptBlockQUIC: blockQUIC,
+            interceptUDP: udp,
+            interceptDNS: dns,
             proxyingDisabled: proxyingDisabled,
             plaintextCredentialWarning: warning,
-            takesEffectNextStart: intercept != current.intercept || blockQUIC != current.blockQUIC,
+            takesEffectNextStart: intercept != current.intercept || blockQUIC != current.blockQUIC
+                || udp != current.udp || dns != current.interceptDNS,
         )
     }
 
@@ -787,6 +860,12 @@ public enum VPhoneNetworking {
         }
         if let intercept = net.intercept {
             parts.append("intercept \(NetworkConfig.redactIntercept(intercept))")
+        }
+        if net.udp {
+            parts.append("udp")
+        }
+        if let dns = net.interceptDNS {
+            parts.append("dns \(dns)")
         }
         if net.blockQUIC {
             parts.append("block-quic")
@@ -910,8 +989,17 @@ public enum VPhoneNetworking {
         if cfg.mode == .hostOnly {
             throw VPhoneNetworkingError.hostOnlyUnsupported
         }
-        if (cfg.intercept != nil || cfg.blockQUIC), cfg.mode != .tunnel {
+        if cfg.intercept != nil || cfg.blockQUIC || cfg.udp || cfg.interceptDNS != nil, cfg.mode != .tunnel {
             throw VPhoneNetworkingError.interceptRequiresTunnel
+        }
+        if cfg.udp || cfg.interceptDNS != nil, cfg.intercept == nil {
+            throw VPhoneNetworkingError.interceptUDPNeedsProxy
+        }
+        let interceptDNS = try cfg.interceptDNS.map { raw -> VPhoneIPv4Address in
+            guard let address = VPhoneIPv4Address(dotted: raw) else {
+                throw VPhoneNetworkingError.invalidStoredInterceptDNS(raw)
+            }
+            return address
         }
         let mac: VPhoneMACAddress? = cfg.macAddress.isEmpty
             ? nil
@@ -984,6 +1072,8 @@ public enum VPhoneNetworking {
                 configuration.intercept = try NetworkConfig.parseInterceptEndpoint(raw)
             }
             configuration.blockQUIC = cfg.blockQUIC
+            configuration.interceptUDP = cfg.udp
+            configuration.interceptDNS = interceptDNS
             // `${vm.name}`/`${vm.id}` are substituted at start() from these; the
             // caller holds the bundle, so the names are threaded in here.
             configuration.vmName = vmName

@@ -64,6 +64,16 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-block-qui
 
 `vphone-cli vm info <name>`는 활성 프록시와 QUIC 차단 여부를 보여 줍니다. 비밀번호는 여기서도, `vm info --json`과 `vm list --json`에서도 가려집니다. `--no-intercept`는 프록시를 제거하지만 QUIC 차단은 켜진 채로 둡니다. 끄려면 `--no-intercept-block-quic`을 사용하세요.
 
+### UDP와 DNS
+
+기본적으로 게스트의 UDP는 프록시를 거치지 않습니다. `--intercept-udp`를 추가하면 SOCKS5 UDP ASSOCIATE로 프록시를 통해 전달합니다. 프록시가 이 명령을 지원해야 합니다. 게스트 DNS는 `--intercept-dns <ipv4>`를 함께 지정하지 않으면 Mac의 리졸버를 사용합니다. 지정하면 DNS가 프록시를 통해 해당 리졸버로 전달됩니다.
+
+```sh
+vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --intercept-dns 1.1.1.1
+```
+
+두 플래그 모두 `tunnel` 모드에서 `--intercept`가 필요합니다. 게스트의 UDP 플로 하나마다 프록시 어소시에이션이 하나씩 사용됩니다. 실패 시 차단(fail-closed)으로 동작하여, 프록시가 어소시에이션을 거부하거나 연결할 수 없으면 데이터그램을 버리며 직접 소켓으로는 절대 보내지 않습니다. 활성화되면 `vphone-cli vm info <name>`에 `udp`와 `dns <ip>`가 표시됩니다. 끄려면 `--no-intercept-udp`와 `--no-intercept-dns`를 사용하세요. `--no-intercept`는 둘 다 함께 해제합니다.
+
 2.17.2보다 오래된 bundle은 `intercept`를 무시하고 게스트를 직접 연결하므로, 게스트 트래픽이 오류 없이 프록시를 우회합니다. 그런 bundle의 `vm config`는 저장할 때 이 설정을 VM 매니페스트에서 삭제합니다. 인터셉트를 쓰는 머신에는 2.17.2 이상을 사용하세요.
 
 ### 자격 증명

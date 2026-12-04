@@ -64,6 +64,16 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-block-qui
 
 `vphone-cli vm info <name>` shows the active proxy and whether QUIC blocking is on. The password is redacted there and in `vm info --json` and `vm list --json`. `--no-intercept` removes the proxy but leaves QUIC blocking on; turn it off with `--no-intercept-block-quic`.
 
+### UDP and DNS
+
+By default guest UDP does not use the proxy. Add `--intercept-udp` to carry it through the proxy with SOCKS5 UDP ASSOCIATE; the proxy must support that command. Guest DNS then uses the Mac's resolver unless you also give `--intercept-dns <ipv4>`, which sends DNS to that resolver through the proxy:
+
+```sh
+vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --intercept-dns 1.1.1.1
+```
+
+Both flags require `--intercept` in `tunnel` mode. Each guest UDP flow costs one proxy association. Interception fails closed: if the proxy refuses or cannot be reached for an association, the datagram is dropped and is never sent through a direct socket. `vphone-cli vm info <name>` shows `udp` and `dns <ip>` when active. Turn them off with `--no-intercept-udp` and `--no-intercept-dns`; `--no-intercept` also clears both.
+
 A bundle older than 2.17.2 ignores `intercept` and connects the guest directly, so the guest's traffic skips the proxy without an error. `vm config` from such a bundle also drops the setting from the VM manifest when it saves. Use 2.17.2 or later with an intercepted machine.
 
 ### Credentials
