@@ -8,10 +8,10 @@ apps.foreground	never	-	-	bundle_id:string,name:string,pid:integer,source:string
 apps.handlers	never	url:string!	-	apps:array?,count:integer?,error:string~,scheme:string?,url:string?	excluded:needs params
 apps.info	never	bundle_id:string!	-	build:string?,bundle_id:string,bundle_path:string,data_path:string?,encrypted:boolean?,entitlements:object?*,executable:string?,group_containers:object?*,minimum_os:string?,name:string,running:boolean?,schemes:array?,sdk:string?,signer:string?,signing_error:string?,type:string?,version:string?	excluded:needs params
 apps.install	never	path:string!,cert_path:string,registration:string	-	bundle_container:string,bundle_id:string,bundle_path:string,containerized:boolean,data_container:string,method:string,msg:string,plugins:array,registration:string,unregistered_plugins:array,upgraded:boolean	mutating
-apps.launch	never	bundle_id:string!,url:string	-	frontmost_verified:boolean,pid:integer,warning:string?	mutating
+apps.launch	never	bundle_id:string!,url:string,approve:boolean	-	frontmost_verified:boolean,pid:integer,warning:string?	mutating
 apps.list	never	filter:string,limit:integer,cursor:string	-	apps:array,next_cursor:string?,total:integer,truncated:boolean	read
 apps.network_policy	never	bundle_id:string!,repair:boolean	-	allowed:boolean?,bundle_id:string?,changed:boolean?,error:string~,policy:object?*	excluded:needs params
-apps.open_url	never	url:string!,bundle_id:string	-	bundle_id:string?,url:string	mutating
+apps.open_url	never	url:string!,bundle_id:string,approve:boolean	-	bundle_id:string:null?,msg:string?,url:string	mutating
 apps.refresh	never	directory:string	-	directory:string,failed:array,registered:array,skipped:array,unchanged:array,unregistered:array,unverified:array	mutating
 apps.register	never	path:string!	-	build:string?,bundle_id:string?,bundle_path:string?,data_path:string?,error:string~,group_containers:object?*,name:string?,path:string,plugins:array?,registered:boolean?,running:boolean?,schemes:array?,signer:string?,type:string?,version:string?	mutating
 apps.registration	never	path:string!	-	build:string?,bundle_id:string?,bundle_path:string?,data_path:string?,error:string~,group_containers:object?*,name:string?,path:string?,plugins:array?,registered:boolean?,running:boolean?,schemes:array?,signer:string?,type:string?,version:string?	excluded:needs params

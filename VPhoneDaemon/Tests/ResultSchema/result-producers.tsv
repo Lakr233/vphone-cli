@@ -11,7 +11,7 @@ apps.install	VPhoneDaemon/Daemon/GuestAPI.swift#executeCore
 apps.launch	VPhoneDaemon/Daemon/GuestAPI.swift#executeCore
 apps.list	VPhoneDaemon/Daemon/GuestAPI.swift#executeCore
 apps.network_policy	icli:IcliKit/Device/SystemControl.swift#appNetworkPolicy
-apps.open_url	icli:IcliKit/Apps/Apps.swift#openAppURL
+apps.open_url	icli:IcliKit/Apps/Apps.swift#openAppURL;VPhoneDaemon/Daemon/GuestAPI.swift#openURLChecked
 apps.refresh	VPhoneDaemon/Daemon/GuestAPI+AppDetail.swift#refreshAppRegistrations
 apps.register	icli:IcliKit/Apps/AppRegistration.swift#registerApp
 apps.registration	icli:IcliKit/Apps/Apps.swift#appRegistration
