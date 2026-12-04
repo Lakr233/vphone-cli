@@ -228,6 +228,22 @@ nonisolated struct VPhoneLaunchpadPatchCatalog: Decodable, Sendable {
         presets.first { $0.identifier == identifier }
     }
 
+    /// Whether the active preset carries the set `patch` belongs to. A patch of
+    /// a set it does not carry is never part of a plan, whatever the machine's
+    /// choice says. A report that predates `patchSets` says nothing, so every
+    /// patch counts as carried.
+    func carries(_ patch: Patch) -> Bool {
+        guard let sets = preset(activePreset)?.patchSets else {
+            return true
+        }
+        return sets.contains(patch.patchSet)
+    }
+
+    /// The presets that carry the set `patch` belongs to, in catalog order.
+    func carryingPresets(of patch: Patch) -> [Preset] {
+        presets.filter { $0.patchSets?.contains(patch.patchSet) == true }
+    }
+
     func patch(_ identifier: String?) -> Patch? {
         identifier.flatMap { needle in patches.first { $0.identifier == needle } }
     }
@@ -428,14 +444,18 @@ nonisolated struct VPhoneLaunchpadPatchSelection: Hashable, Sendable {
     mutating func set(_ feature: VPhoneLaunchpadPatchCatalog.Feature, on: Bool, in catalog: VPhoneLaunchpadPatchCatalog) {
         for identifier in feature.patches {
             if let patch = catalog.patch(identifier) {
-                set(patch, on: on)
+                set(patch, on: on, in: catalog)
             }
         }
     }
 
     /// Records a box the way it differs from the preset, so a patch that agrees
-    /// with the preset again lands in neither list.
-    mutating func set(_ patch: VPhoneLaunchpadPatchCatalog.Patch, on: Bool) {
+    /// with the preset again lands in neither list. A patch the active preset
+    /// does not carry is left alone: nothing could apply it.
+    mutating func set(_ patch: VPhoneLaunchpadPatchCatalog.Patch, on: Bool, in catalog: VPhoneLaunchpadPatchCatalog) {
+        guard catalog.carries(patch) else {
+            return
+        }
         let identifier = patch.identifier
         blocked.remove(identifier)
         allowed.remove(identifier)
@@ -458,8 +478,10 @@ nonisolated struct VPhoneLaunchpadPatchSelection: Hashable, Sendable {
     }
 
     /// The boot-essential patches this choice turns off, in catalogue order.
+    /// Only a carried patch counts: one the preset does not carry is not part
+    /// of the machine, so leaving it off is not a risk.
     func bootEssentialOff(in catalog: VPhoneLaunchpadPatchCatalog) -> [VPhoneLaunchpadPatchCatalog.Patch] {
-        catalog.patches.filter { $0.bootEssential && !isOn($0) }
+        catalog.patches.filter { $0.bootEssential && catalog.carries($0) && !isOn($0) }
     }
 }
 

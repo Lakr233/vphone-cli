@@ -510,9 +510,10 @@ public final class FirmwarePipeline {
             cloudOS: cloudOS,
             blocked: blockedPatches,
             allowed: allowedPatches,
+            presets: FirmwarePatchSetCatalog.builtInPresets,
         )
 
-        log("[*] Patch preset:      \(preset.identifier)"
+        log("[*] Patch preset:     \(preset.identifier)"
             + "  (\(plan.patchSets.count) sets, \(plan.enabled.count) patches on)")
         if !plan.skippedByVersion.isEmpty {
             log("[*] Not applicable:    \(plan.skippedByVersion.count) patches for other OS versions")

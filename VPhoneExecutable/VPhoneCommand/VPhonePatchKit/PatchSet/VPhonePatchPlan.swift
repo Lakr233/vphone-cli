@@ -95,8 +95,9 @@ public enum VPhonePatchPlanError: Error, CustomStringConvertible, Sendable, Hash
     case missingRequirement(patchSet: String, capability: String)
     /// Two resolved sets declare they cannot sit together.
     case conflict(patchSet: String, with: String, over: String)
-    /// The selection names a patch no resolved set declares.
-    case unknownPatch(preset: String, identifier: String)
+    /// The selection names a patch no resolved set declares. `clearable` is set
+    /// when only the machine's own overrides name it, which `fw set-patches` clears.
+    case unknownPatch(preset: String, identifier: String, origin: String?, clearable: Bool)
     /// A set needs a newer PatchKit than this framework is.
     case patchKitTooOld(patchSet: String, required: VPhoneVersion, available: VPhoneVersion)
     /// `After` declarations form a cycle, so no order satisfies them all.
@@ -114,8 +115,10 @@ public enum VPhonePatchPlanError: Error, CustomStringConvertible, Sendable, Hash
             "Patch set \(patchSet) requires \(capability), which no selected set provides"
         case let .conflict(patchSet, other, capability):
             "Patch sets \(patchSet) and \(other) conflict over \(capability)"
-        case let .unknownPatch(preset, identifier):
+        case let .unknownPatch(preset, identifier, origin, clearable):
             "Preset \(preset) names patch \(identifier), which no selected set declares"
+                + (origin.map { " (\($0))" } ?? "")
+                + (clearable ? "; run vphone-cli fw set-patches <machine> --preset \(preset) to clear it" : "")
         case let .patchKitTooOld(patchSet, required, available):
             "Patch set \(patchSet) needs PatchKit \(required); this is \(available)"
         case let .cyclicOrder(identifiers):
@@ -142,6 +145,8 @@ extension VPhonePatchPlan {
     ///     version gate: a patch pinned to one OS release still applies only there,
     ///     however it was selected.
     ///   - patchKitVersion: The API version to check sets against.
+    ///   - presets: Used only to say, in an `unknownPatch` error, which presets
+    ///     carry the set that declares the refused patch.
     public static func resolve(
         preset: VPhonePatchPreset,
         patchSets available: [VPhonePatchSetManifest],
@@ -150,6 +155,7 @@ extension VPhonePatchPlan {
         blocked: Set<String> = [],
         allowed: Set<String> = [],
         patchKitVersion: VPhoneVersion = .currentPatchKit,
+        presets: [VPhonePatchPreset] = [],
     ) throws -> VPhonePatchPlan {
         var byIdentifier: [String: VPhonePatchSetManifest] = [:]
         for set in available {
@@ -237,10 +243,15 @@ extension VPhonePatchPlan {
         //    prewritten preset fails here instead of turning nothing on.
         let declared = Set(owner.keys)
         let selection = preset.selection.allowing(allowed).blocking(blocked)
-        for identifier in preset.selection.namedIdentifiers.union(allowed).union(blocked)
+        for identifier in preset.selection.namedIdentifiers.union(allowed).union(blocked).sorted()
             where !declared.contains(identifier)
         {
-            throw VPhonePatchPlanError.unknownPatch(preset: preset.identifier, identifier: identifier)
+            throw VPhonePatchPlanError.unknownPatch(
+                preset: preset.identifier,
+                identifier: identifier,
+                origin: VPhonePatchScope.origin(of: identifier, in: available, presets: presets),
+                clearable: !preset.selection.namedIdentifiers.contains(identifier),
+            )
         }
 
         // 7. Selection first, then the version gate, so a patch that is off and
