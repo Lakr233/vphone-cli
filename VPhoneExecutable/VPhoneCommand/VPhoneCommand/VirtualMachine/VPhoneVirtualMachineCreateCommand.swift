@@ -36,8 +36,8 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         slimming live side by side. A template never keeps the restore tree: --keep-artifacts \
         keeps it only with --no-template.
 
-        --cpu, --memory, --network and --unlock-at-startup are set on the new VM, whichever way \
-        it is made.
+        --cpu, --memory, --network, --unlock-at-startup and --hardware-bluetooth are set on the new \
+        VM, whichever way it is made.
         """,
     )
 
@@ -77,6 +77,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
     var network: String?
     @Option(name: .long, help: "Unlock the guest when it starts: on | off (default)")
     var unlockAtStartup: String?
+    @Flag(name: .long, help: "Give the guest a USB Bluetooth dongle from the Mac at boot") var hardwareBluetooth = false
     @Option(help: ArgumentHelp("Clone the VM from this template (vm template list)", valueName: "id"))
     var template: String?
     @Flag(help: "Build the VM on its own, with SEP and Data volume keys of its own, instead of from a template")
@@ -303,6 +304,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
             diskSizeGB: diskSize ?? 64,
             networkMode: networkMode,
             unlocksAtStartup: unlocks,
+            hardwareBluetooth: hardwareBluetooth ? true : nil,
             verbosity: VPhoneVerbosity(count: verboseCount),
             keepArtifacts: keepArtifacts,
             template: templateUse,
@@ -316,5 +318,8 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
             bootstrapLayout: bootstrap,
             slimming: slimming.resolve(),
         ))
+        if let created = try? lib.library.bundle(named: name) {
+            VPhonePatchPresetStore.warnOnBluetoothMismatch(created)
+        }
     }
 }

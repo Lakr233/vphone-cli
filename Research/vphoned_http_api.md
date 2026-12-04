@@ -351,6 +351,13 @@ WebSocket fragmentation is reassembled before forwarding. On disconnect, the
 guest tunnel and the host TCP-to-VSOCK proxy let their final queued write
 finish before closing the opposite socket, with a five-second drain limit.
 
+`GET /v1/bluetooth-hci`, upgraded to WebSocket, is a tunnel to vphone's
+Bluetooth HCI shim socket inside the guest (`/private/var/mobile/vphone-bthci.sock`,
+served by bluetoothd when the hardware Bluetooth transport patch is live). It
+follows the same frame rules as `/v1/ports/<port>`, and closes with code 1011
+when no shim listens. The path must match exactly; the caller cannot choose
+another socket. Without an upgrade it answers 426.
+
 ## Scripting sessions
 
 A guest has no shell, and the `tvos` preset has neither debugserver nor any

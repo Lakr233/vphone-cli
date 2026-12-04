@@ -130,6 +130,24 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         holdsDeveloperTunnel ?? false
     }
 
+    // MARK: - Bluetooth
+
+    /// Whether vphone-vm gives the guest a USB Bluetooth dongle from the Mac
+    /// at boot. Missing in older manifests, which leave it off.
+    public let hardwareBluetooth: Bool?
+
+    public var usesHardwareBluetooth: Bool {
+        hardwareBluetooth ?? false
+    }
+
+    /// Whether vphone-vm records the guest's Bluetooth HCI traffic to
+    /// `bluetooth-hci.btsnoop`. Missing in older manifests, which leave it off.
+    public let bluetoothCapture: Bool?
+
+    public var capturesBluetooth: Bool {
+        bluetoothCapture ?? false
+    }
+
     // MARK: - Display
 
     /// Screen configuration
@@ -506,6 +524,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         unlocksAtStartup: Bool? = nil,
         syncsHostLocation: Bool? = nil,
         holdsDeveloperTunnel: Bool? = nil,
+        hardwareBluetooth: Bool? = nil,
+        bluetoothCapture: Bool? = nil,
     ) {
         schemaVersion = Self.currentSchemaVersion
         self.platformType = platformType
@@ -524,6 +544,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         self.unlocksAtStartup = unlocksAtStartup
         self.syncsHostLocation = syncsHostLocation
         self.holdsDeveloperTunnel = holdsDeveloperTunnel
+        self.hardwareBluetooth = hardwareBluetooth
+        self.bluetoothCapture = bluetoothCapture
     }
 
     // MARK: - Creation
@@ -694,6 +716,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         unlocksAtStartup: Bool? = nil,
         syncsHostLocation: Bool? = nil,
         holdsDeveloperTunnel: Bool? = nil,
+        hardwareBluetooth: Bool? = nil,
+        bluetoothCapture: Bool? = nil,
     ) -> VPhoneVirtualMachineManifest {
         VPhoneVirtualMachineManifest(
             platformType: platformType,
@@ -712,6 +736,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             unlocksAtStartup: unlocksAtStartup ?? self.unlocksAtStartup,
             syncsHostLocation: syncsHostLocation ?? self.syncsHostLocation,
             holdsDeveloperTunnel: holdsDeveloperTunnel ?? self.holdsDeveloperTunnel,
+            hardwareBluetooth: hardwareBluetooth ?? self.hardwareBluetooth,
+            bluetoothCapture: bluetoothCapture ?? self.bluetoothCapture,
         )
     }
 
@@ -734,6 +760,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             unlocksAtStartup: unlocksAtStartup,
             syncsHostLocation: syncsHostLocation,
             holdsDeveloperTunnel: holdsDeveloperTunnel,
+            hardwareBluetooth: hardwareBluetooth,
+            bluetoothCapture: bluetoothCapture,
         )
     }
 
@@ -758,6 +786,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             unlocksAtStartup: unlocksAtStartup,
             syncsHostLocation: syncsHostLocation,
             holdsDeveloperTunnel: holdsDeveloperTunnel,
+            hardwareBluetooth: hardwareBluetooth,
+            bluetoothCapture: bluetoothCapture,
         )
     }
 }

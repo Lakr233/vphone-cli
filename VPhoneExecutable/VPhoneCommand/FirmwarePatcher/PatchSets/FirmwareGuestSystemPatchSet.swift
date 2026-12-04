@@ -199,6 +199,9 @@ public enum FirmwareGuestSystemPatchSet {
     public static let visionOSFramePacingPath = "/usr/libexec/wakeboardd"
     public static let visionOSMigrationProgress = "system-datamigrator-exp-visionos_windowless_progress"
     public static let visionOSMigrationProgressPath = "/System/Library/PrivateFrameworks/DataMigration.framework/XPCServices/com.apple.datamigrator.xpc/com.apple.datamigrator"
+    public static let bluetoothHCITransport = "system-bluetoothd-exp-hci_transport"
+    public static let bluetoothHCITransportPath = "/usr/sbin/bluetoothd"
+    public static let bluetoothHCITransportLibrary = "libvphonebthci.dylib"
     public static let visionOSEnvironments = "system-featureflags-exp-visionos_environments"
     public static let visionOSEnvironmentsPath = "/System/Library/FeatureFlags/Domain/RealityEnvironment.plist"
     public static let visionOSSkipBuddy = "system-preferences-exp-visionos_skip_buddy"
@@ -345,6 +348,13 @@ public enum FirmwareGuestSystemPatchSet {
                 summary: "Corrects V201's late-vsync rounding so the native 60 Hz compositor does not skip another whole period after each synchronous present. Preserves its display clock, rendering, frame submission and native signature metadata. Experimental visionOS26.4/26.4 research only, independently reversible and off by default.",
                 target: .guestExecutable(path: visionOSFramePacingPath),
                 applicability: VPhonePatchApplicability(iOSBase: .release(major: 26, minor: 4), cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: bluetoothHCITransport,
+                title: "Bluetooth raw-HCI transport",
+                summary: "Makes bluetoothd's virtual-machine branch construct chipset 0, so its virtual transports carry raw HCI to the host through the guest shim, over a UNIX socket in the guest that vphoned relays to the host. Selected only by an explicit allow, iPhone guests only, and cannot be combined with the Bonjour virtual-controller patch. Reversible from the bluetoothd backup and off by default.",
+                target: .guestExecutable(path: bluetoothHCITransportPath),
+                applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 26, minor: 0)),
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSEnvironments,

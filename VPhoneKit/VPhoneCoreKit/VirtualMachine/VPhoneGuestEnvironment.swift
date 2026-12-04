@@ -21,6 +21,7 @@ public enum VPhoneGuestEnvironment {
         "libvphonefolddisplay.dylib",
         "libvphonefoldguard.dylib",
         "libvphonehinge.dylib",
+        "libvphonebthci.dylib",
         "libvphonegyro.dylib",
         "libvphoneaccelerometer.dylib",
         "libvphoneattitude.dylib",
@@ -38,6 +39,6 @@ public enum VPhoneGuestEnvironment {
     public static let selectedLibraries: Set<String> = [
         "libprefsfix.dylib", "libsigninfix.dylib", "libvphoneios17desktop.dylib", "libvphoneios16migration.dylib", "libvphoneios16desktop.dylib",
         "libvphonegyro.dylib", "libvphoneaccelerometer.dylib", "libvphoneattitude.dylib",
-        "libvphonehinge.dylib", "libvphonefoldguard.dylib", "libvphonefolddisplay.dylib",
+        "libvphonehinge.dylib", "libvphonebthci.dylib", "libvphonefoldguard.dylib", "libvphonefolddisplay.dylib",
     ]
 }

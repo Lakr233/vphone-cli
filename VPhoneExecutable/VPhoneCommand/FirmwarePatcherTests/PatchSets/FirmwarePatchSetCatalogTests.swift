@@ -509,6 +509,7 @@ struct FirmwarePatchSetCatalogTests {
                     && $0.identifier != FirmwareGuestSystemPatchSet.visionOSEnvironments
                     && $0.identifier != FirmwareGuestSystemPatchSet.visionOSFramePacing
                     && $0.identifier != FirmwareGuestSystemPatchSet.visionOSMigrationProgress
+                    && $0.identifier != FirmwareGuestSystemPatchSet.bluetoothHCITransport
                     && $0.identifier != FirmwareGuestSystemPatchSet.visionOSUXMIPC
                     && !FirmwareGuestSystemPatchSet.visionOSDisplayIPCPatches.contains($0.identifier)
                     && $0.identifier != FirmwareGuestSystemPatchSet.homePodTopCap
@@ -981,6 +982,30 @@ struct FirmwarePatchSetCatalogTests {
                 #expect(match == builtIn, "\(builtIn.identifier).plist differs from the built-in copy")
             }
         }
+    }
+
+    @Test
+    func `Bluetooth HCI transport is declared, manual only and blocked in every Block preset`() throws {
+        let id = FirmwareGuestSystemPatchSet.bluetoothHCITransport
+        let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == id })
+        #expect(declaration.target == .guestExecutable(path: "/usr/sbin/bluetoothd"))
+        #expect(declaration.applicability.matches(iOSBase: VPhoneVersion("26.0"), cloudOS: VPhoneVersion("26.0")))
+        #expect(declaration.applicability.matches(iOSBase: VPhoneVersion("27.0.1"), cloudOS: VPhoneVersion("27.0")))
+        #expect(!declaration.applicability.matches(iOSBase: VPhoneVersion("18.6"), cloudOS: VPhoneVersion("26.0")))
+        #expect(FirmwarePatchSetCatalog.manualOnlyPatches.contains(id))
+        for preset in FirmwarePatchSetCatalog.builtInPresets {
+            #expect(!preset.selection.includes(id), "\(preset.identifier) selects \(id)")
+            if case let .block(blocked) = preset.selection {
+                #expect(blocked.contains(id), "\(preset.identifier) does not block \(id)")
+            }
+        }
+        let standard = try VPhonePatchPlan.resolve(
+            preset: FirmwarePatchSetCatalog.standardPreset,
+            patchSets: FirmwarePatchSetCatalog.bundled,
+            iOSBase: VPhoneVersion("27.0"),
+            cloudOS: VPhoneVersion("27.0"),
+        )
+        #expect(!standard.isEnabled(id))
     }
 
     @Test

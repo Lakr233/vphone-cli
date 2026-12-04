@@ -320,6 +320,30 @@ struct VPhoneCustomFirmwarePatchVisionOSMigrationProgressCommand: ParsableComman
     }
 }
 
+// MARK: - patch-bluetoothd-hci-transport
+
+struct VPhoneCustomFirmwarePatchBluetoothdHCITransportCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "patch-bluetoothd-hci-transport",
+        abstract: "Make bluetoothd's virtual-machine branch construct chipset 0 for the raw-HCI transport",
+        shouldDisplay: false,
+    )
+
+    @Argument(help: "Path to the guest bluetoothd Mach-O", transform: URL.init(fileURLWithPath:))
+    var binary: URL
+
+    @Flag(name: .customLong("dry-run"), help: "Validate without writing")
+    var dryRun = false
+
+    func run() throws {
+        try requireUntruncatedMachO(at: binary)
+        let report = try CustomFirmwareBluetoothHCITransport.patch(at: binary, dryRun: dryRun, log: { print($0) })
+        if report.outcome == .absent {
+            print("  [.] bluetoothd: no virtual-machine chipset construction; unchanged")
+        }
+    }
+}
+
 // MARK: - patch-watchdogd
 
 struct VPhoneCustomFirmwarePatchWatchdogdCommand: ParsableCommand {
@@ -775,6 +799,7 @@ enum VPhoneCustomFirmwareMachOVerbs {
             VPhoneCustomFirmwarePatchWatchdogdCommand.self,
             VPhoneCustomFirmwarePatchVisionOSFramePacingCommand.self,
             VPhoneCustomFirmwarePatchVisionOSMigrationProgressCommand.self,
+            VPhoneCustomFirmwarePatchBluetoothdHCITransportCommand.self,
             VPhoneCustomFirmwarePatchDiskimagesiodCommand.self,
             VPhoneCustomFirmwarePatchRemotePairingCommand.self,
             VPhoneCustomFirmwarePatchVirtualAudioCommand.self,

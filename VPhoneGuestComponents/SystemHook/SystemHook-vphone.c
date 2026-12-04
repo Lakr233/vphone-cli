@@ -189,6 +189,7 @@ static int vpExecve(const char *path, char *const argv[], char *const envp[]) {
 #define VP_GYROSCOPE_HOOK "/usr/lib/libvphonegyro.dylib"
 #define VP_ACCELEROMETER_HOOK "/usr/lib/libvphoneaccelerometer.dylib"
 #define VP_HINGE_HOOK "/usr/lib/libvphonehinge.dylib"
+#define VP_BTHCI_HOOK "/usr/lib/libvphonebthci.dylib"
 #define VP_FOLD_GUARD "/usr/lib/libvphonefoldguard.dylib"
 // The Duo's inner display: published by backboardd, resolved and shown by
 // SpringBoard. See FoldDisplay/libvphonefolddisplay.m.
@@ -313,6 +314,10 @@ __attribute__((constructor)) static void vpLogProcess(void) {
     }
     if (vpIsLocationd(path)) {
         vpLoadLibrary("hinge-hook", VP_HINGE_HOOK);
+        return;
+    }
+    if (vpPathHasSuffix(path, "/usr/sbin/bluetoothd")) {
+        vpLoadLibrary("bthci", VP_BTHCI_HOOK);
         return;
     }
     // libcamfix installs its hooks only when AVFCapture loads, so it is

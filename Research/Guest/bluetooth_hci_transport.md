@@ -1,0 +1,276 @@
+# Bluetooth HCI transport
+
+How a guest's bluetoothd can be given a raw-HCI transport that carries H4
+over a UNIX socket in the guest, through vphoned, to a USB Bluetooth dongle
+on the host, where `vphone-vm` can also record it to a BTSnoop file. Static
+analysis of the iOS 27.0.1 (24A446) `/usr/sbin/bluetoothd` from an iPhone
+guest, 2026-11-24, and live results from 2026-11-25. Addresses are VM
+addresses in that binary. Applies to iPhone guests on iOS 26 and later.
+
+## Chipset site
+
+In a virtual machine, bluetoothd constructs its chipset object with chipset
+6000. With chipset 0, `initCoreStack` registers no callback table, but it
+still creates the three BTVirtual transports: type 2 (command/event), type 3
+(ACL) and type 5 (LMP). The patch changes the one `movz` that loads 6000.
+
+Five consecutive instructions identify the site:
+
+1. `mov xR, x0`, R not 0
+2. `mov w1, #0x1770` (patched: `mov w1, #0`)
+3. `bl T`
+4. `adrp xA, ...`
+5. `str xR, [xA, #imm]`
+
+`T` is also called after `mov w1, #0xbb8`, the chipset-3000 construction of the
+same constructor. On 24A446 the only match is VM `0x10050a1a0`
+(`aa0003f5 5282ee01 97fe6c3a 90003988 f903bd15`); the word is instruction 2, at
+file offset `0x50a1a4` (`01ee8252` stock, `01008052` patched).
+
+## The five callbacks
+
+`BTVirtualTransportRegisterCBs` stores five function pointers into five
+consecutive 8-byte slots, in this order. On 24A446 the slots start at
+`0x100c38328`. All return `int`, 1 for success.
+
+| Slot | Callback | Notes |
+| --- | --- | --- |
+| 0 | `void cfgInit(void *cfg)` | Nothing to do |
+| 1 | `int create(void *cfg, void **handle)` | Called once per transport, with the `cfg` block below |
+| 2 | `int destroy(void **handle)` | Frees the transport |
+| 3 | `int write(void *handle, uint8_t *buffer, unsigned length, unsigned *written, int timeout, void (*completion)(void *))` | Sets `*written`, calls the write-done block and `completion(buffer)` |
+| 4 | `int isValid(void *handle)` | 1 for a transport `create` returned |
+
+`cfg` block offsets:
+
+| Offset | Field |
+| --- | --- |
+| `0x00` | `int type` (2 command/event, 3 ACL, 5 LMP) |
+| `0x10` | status block |
+| `0x30` | read block, `void (^)(int status, void *buffer, unsigned length)` |
+| `0x38` | write-done block, same signature |
+
+Buffers carry no H4 indicator. A command buffer is opcode (2 bytes),
+parameter length (1), parameters. An ACL buffer is handle (2), length (2),
+data. A buffer given to the read block is freed by bluetoothd. Returning 0 from
+`write` for type 5 makes bluetoothd trap, so LMP writes are dropped with
+success.
+
+Delivering to bluetoothd is done under its own stack lock: lock, `readBlock(0,
+copy, n)`, unlock.
+
+## Locating the slots and the lock
+
+Nothing is addressed by a fixed offset. The shim finds each site by
+instruction shape in `__TEXT,__text` and `__TEXT,__cstring`, and does nothing
+unless every step matches exactly once.
+
+1. The cstring `BTVirtualTransportRegisterCBs\n` (24A446: `0x100a370a5`).
+2. The `adrp`/`add` pair that resolves to it; walk back at most 8 words to a
+   `pacibsp`. That is RegisterCBs (`0x1003c42a0`).
+3. In its first 64 words, `adrp xA; str xR, [xA, #off]` pairs with five targets
+   `S, S+8, ... S+32`. `S` is the slots address (`0x100c38328`).
+4. Unlock: a function whose first 8 words start the run `adrp xA; ldr wB, [xA,
+   #c]; subs wB, wB, #1; str wB, [xA, #c]; b.eq; adrp x0; add x0, x0, #m`. This
+   gives the counter and the mutex (`0x100010fe8`).
+5. Lock: a function with `adrp x0; add x0, x0, #m; bl; adrp xA; ldr wB, [xA,
+   #c]; add wB, wB, #1; str wB, [xA, #c]`, with the same counter and mutex
+   (`0x100003a30`).
+
+24A446 results: slots `0x100c38328`, lock `0x100003a30`, unlock
+`0x100010fe8`, mutex `0x100c25bf8`, counter `0x100c25c38`. The lock and unlock
+pointers are called as function pointers, so they are signed with a zero
+discriminator before use.
+
+## USB transport
+
+The host gives the guest a real controller: a USB Bluetooth dongle of class
+`e0/01/01` (wireless controller, RF, Bluetooth), one per virtual machine.
+`vphone-vm` opens it with a plain IOUSBHost open (no options), never the
+capture or seize options, so a dongle macOS or another virtual machine holds
+is reported as claimed and left alone. On the dongle's interface 0:
+
+| H4 indicator | Direction | USB path |
+| --- | --- | --- |
+| `01` command | to the controller | Control request, `bmRequestType` `0x20`, `bRequest` 0 |
+| `04` event | from the controller | Interrupt IN endpoint |
+| `02` ACL | both | Bulk IN and bulk OUT endpoints |
+
+USB transfers carry no H4 indicator; the host strips it going out and rebuilds
+whole packets from the event and ACL transfers coming in. There is no SCO and
+no isochronous endpoint, so SCO and isochronous voice audio (calls, a headset
+microphone) is not carried. A2DP music is ACL traffic and does pass: it played
+on a Soundcore Life Q20 through both the CSR8510 and the Actions dongle. The
+headset microphone (Voice Memos on the Actions dongle) did not work.
+
+## The 0x2087 answer
+
+During startup bluetoothd sends LE Read All Local Supported Features (0x2087)
+and asserts at `hcicmdapi.c:714` when the reply is short. Standard USB dongles
+do not implement 0x2087. The host therefore sends LE Read Local Supported
+Features (0x2003) in its place and answers bluetoothd with a 0x2087 Command
+Complete built from that reply: status, Max_Page 0, the dongle's 8 feature
+bytes, then zeros to 248 feature bytes. A non-zero status is copied with zero
+features. Every other command, event and ACL packet passes through unchanged.
+
+## Channel
+
+The shim listens on the UNIX socket `/private/var/mobile/vphone-bthci.sock`
+(mode 0600) inside bluetoothd. vphoned, which runs as root, connects to it
+when the host opens vphoned's dedicated `/v1/bluetooth-hci` WebSocket route
+over vsock 1339. The route takes no path parameter: the socket path is fixed
+in vphoned, and `/v1/bluetooth-hci/x` or a `path` query is refused. Without an
+upgrade the route answers `426`. When nothing is listening, vphoned accepts
+the upgrade and closes the WebSocket with code 1011.
+
+Traffic is H4 in binary frames: `01` command and `02` ACL from the guest, `04`
+event and `02` ACL to it.
+
+An earlier design used a TCP listener on the guest's loopback interface,
+relayed by vphoned's generic port tunnel. It was dropped for two reasons: any guest process,
+including an app, can connect to a loopback port, and `LOCAL_PEERCRED` on a
+TCP socket succeeds with a garbage uid, so the listener cannot tell who
+connected.
+
+## Capture
+
+When capture is on, the host records every packet at the guest edge to
+`bluetooth-hci.btsnoop` in the machine directory, as BTSnoop version 1 with
+datalink 1002 (HCI UART), so Wireshark opens it. The file is created afresh
+with mode 0600 and given to the invoking user. The internal 0x2003 exchange is
+not recorded; the capture shows what bluetoothd sent and received.
+
+## Sandbox
+
+bluetoothd runs as uid 501 under its `BTServer` sandbox profile, which denies
+`socket(AF_VSOCK)`. It can bind `AF_UNIX` sockets under `/var/mobile` (also
+`/tmp` and `/var/mobile/Library`) and gets `EACCES` in `/var/run`, `/var/db`,
+`/var/root` and `/usr/lib`. Abstract socket names are unsupported.
+
+## Peer check
+
+On every accept the shim reads the peer's credentials with
+`getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, ...)` and keeps the connection only
+when the uid is 0. Any other peer is closed and logged as `rejected peer uid`.
+On a live guest vphoned passed the check: the shim logged `client connected`
+and `client disconnected` and no `peer check failed:` or `rejected peer uid`
+line.
+
+## Guest-local exposure
+
+Only root, in practice vphoned, can reach the socket. App sandboxes are denied
+by the platform profile before the shim sees a connection. Other root
+processes can still connect, which adds nothing: a root process can already
+read and write bluetoothd's memory. The host side reads all HCI commands and
+ACL data, pairing and encryption keys included. Nothing is exposed to the
+network.
+
+## Live results
+
+On a 24A446 guest with the patch and the shim installed:
+
+- The shim logged `callbacks installed` and
+  `listening on /private/var/mobile/vphone-bthci.sock`, with no `bind failed:`
+  or `inert:` line, and the guest had no `Sandbox: bluetoothd` deny line.
+  `/private/var/mobile/vphone-bthci.sock` was listed with mode 600.
+- The `/v1/bluetooth-hci` upgrade returned `101`. The first frame after the
+  head was bluetoothd's queued HCI Reset (`01 03 0c 00`).
+- `/v1/bluetooth-hci/x` returned `400`, a `path` query was not upgraded, and a
+  plain request with no upgrade returned `426`.
+- With the patch off, the route upgraded and closed with code 1011.
+- A container-sandboxed test app's `connect` to the socket failed with
+  `EPERM` (`-1`, errno 1), and the shim logged no connection.
+- Installing the shim restarted bluetoothd: the old pid was in
+  `restarted_pids`, and a new bluetoothd pid came up within a second.
+
+### CSR8510 A10 (Bluetooth 4.0)
+
+With a CSR8510 A10 (`0a12:0001`, HCI version 6, no serial number) on the Mac:
+
+- A Chromium browser (Edge, Burp's browser) keeps an
+  `AppleUSBHostDeviceUserClient` directly under every USB device. With it held,
+  a plain IOUSBHost open, `configure(1)`, both interfaces, all pipes and an HCI
+  Reset still succeed. A plain open sets `UsbExclusiveOwner` on the device and
+  both interfaces and adds an `AppleUSBHostFrameworkInterfaceClient` under each
+  interface; a second open from another process then fails with `0xe00002c5`.
+- bluetoothd's startup commands, in order: `0c03 1001 1002 1009 1003 1004 2003
+  0c01 2001 0c56 0c6d 2002 201c 200f 1005 0c33 0c31`.
+- The controller rejects LE Set Event Mask (0x2001) with `7ffa863ffffb8f80`
+  with status `0x12` (Invalid HCI Command Parameters), the only non-zero
+  status in the capture. bluetoothd then logs `HCI initialization failed` and
+  restarts (reason 108). With the mask clamped to `1f00000000000000`, the
+  controller accepts it.
+- After that, bluetoothd stops at Write Default Erroneous Data Reporting
+  (0x0c5b) without sending it: `OI_HCICMD_WriteDefaultErroneousDataReporting
+  (status=628)`, then `HCI initialization failed` and a restart. The CSR's Read
+  Local Supported Commands reply has octet 18 = `0x83`, so bits 2 and 3 (Read
+  and Write Default Erroneous Data Reporting) are clear. bluetoothd requires
+  that command, so its stack does not start on this controller.
+- With the mask clamped and 0x0c5b answered, a capture of 280 Command Complete
+  records over several guest connections (first boot, a bluetoothd kill, a
+  reboot) holds no Command Complete or Command Status record with a non-zero
+  status. The list of commands the controller rejects is empty, so no other
+  command needs a translation on this controller. The stack reached
+  `STACK_READY/StackStarted` and `Done starting up stack` after each restart,
+  with no `hcicmdapi.c` assertion.
+
+#### Registry before and after launch
+
+`ioreg -r -c IOUSBHostDevice -l -w0` with the dongle idle on the Mac:
+
+- Device: `idVendor` 2578 (0x0a12), `idProduct` 1, no `USB Serial Number`
+  (`iSerialNumber` 0), `locationID` 34676736 (0x02112000), `bcdDevice` 34961,
+  `USBSpeed` 1 (12 Mb/s). Device class triple 224/1/1 (0xe0/0x01/0x01).
+- Two `IOUSBHostInterface` children, both class triple 224/1/1: interface 0
+  (3 endpoints) and interface 1 (2 endpoints).
+- Children of the device: the Edge `AppleUSBHostDeviceUserClient`
+  (`IOUserClientCreator` = `pid <Edge>, Microsoft Edge`), the two interfaces.
+  No `UsbExclusiveOwner` on the device or the interfaces, and no macOS Bluetooth
+  driver (`IOBluetoothHostControllerUSBTransport` or any other) attached.
+- The same dump 60 s later is identical: macOS did not take the dongle.
+- After `sudo pkill -x bluetoothd` on the Mac, the respawned macOS bluetoothd
+  takes the dongle: `UsbExclusiveOwner` = `pid <bluetoothd>, bluetoothd` on the
+  device, and bluetoothd `AppleUSBHostDeviceUserClient` and
+  `AppleUSBHostInterfaceUserClient` children on the device and both interfaces.
+  No kernel driver class is attached: the hold is a user-space open. It still
+  held it a minute later. The owner rules report such
+  a dongle claimed by `pid <bluetoothd>, bluetoothd`.
+- With a guest running on it: `UsbExclusiveOwner` = `pid <vphone-vm>, vphone-vm`
+  on the device and interface 0, plus `AppleUSBHostFrameworkDeviceClient` and
+  `AppleUSBHostFrameworkInterfaceClient` children created by vphone-vm. The
+  Edge user client stays and does not block the open. Interface 1 is not claimed
+  by a client of its own.
+
+### Actions BT 5.3 dongle
+
+With an Actions dongle (`10d7:b012`, HCI version `0x0c`, serial `ACTIONS1234`;
+sold as the UGREEN USB Bluetooth 5.3 Adapter, Amazon B0CZD94YFR; Read Local
+Version: HCI revision `0x0201`, LMP 5.3, manufacturer ID `0x03e0`) on the Mac
+and the CSR8510 held by another guest:
+
+- Its Read Local Supported Commands reply has octet 10 = `0xfc`, octet 18 =
+  `0x8f` and octet 22 = `0x00`. 0x0c5b is supported (octet 18 bits 2 and 3 set),
+  but Set Event Mask Page 2 (0x0c63, octet 22 bit 2) is clear, the same kind of
+  gap as the CSR's 0x0c5b: bluetoothd refuses the command itself and its stack
+  does not start. Answering 0x0c63 and advertising its bit fixes that.
+- Octet 10 bit 5 claims Set Controller To Host Flow Control (0x0c31), but the
+  controller answers it with Command Status `01` (Unknown HCI Command).
+  bluetoothd logs `initCmdHostFlowControlCB failed` and its HCI initialisation
+  stops. Rewriting that Command Status into Command Complete success lets the
+  stack start: `Done starting up stack`, `STACK_READY/StackStarted`, no
+  `HCI initialization failed`.
+- The controller also rejects Write Voice Setting (0x0c26, parameter `60 00`)
+  with Command Status `01`. bluetoothd logs
+  `Write_Voice_Setting, ignoring error (status=701)` and carries on, so that
+  rejection is passed through unchanged.
+- bluetoothd's startup commands, in order: `0c03 1001 1002 1009 1003 1004 2003
+  0c01 0c63 2001 0c56 0c6d 2002 202f 2031 2024 201c 200f 1005 0c33 0c31 0c5b
+  080f 0c16 0c18 0c1c 0c1e 0c26 ...`. 0x2087 is not sent.
+- With 0x0c63 answered and 0x0c31 tolerated, the only non-zero statuses in the
+  capture are the two 0x0c26 rejections.
+
+## Verification
+
+The chipset site, the callback table and the locator results above were read
+from the 24A446 binary. The sandbox, channel and peer-check results were
+observed on a live guest.

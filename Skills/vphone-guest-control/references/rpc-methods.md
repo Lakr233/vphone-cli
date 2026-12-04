@@ -131,4 +131,5 @@ a separate session process. Use it only when no method covers the need;
 
 Served only when the VM was launched with `vphone-cli vm launch --api-listen
 host:port` (`vm start` has no such option); keep it on loopback. File streaming,
-tunnels, events, auth rules: `Research/vphoned_http_api.md`.
+tunnels, the Bluetooth HCI shim socket (`/v1/bluetooth-hci`), events, auth
+rules: `Research/vphoned_http_api.md`.

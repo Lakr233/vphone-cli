@@ -485,3 +485,40 @@ public enum VPhonePatchPresetStore {
         try encoder.encode(value).write(to: url, options: .atomic)
     }
 }
+
+extension VPhonePatchPresetStore {
+    /// Whether the Bluetooth raw-HCI patch is selected for this VM, as the
+    /// installer resolves it: the recorded plan, reconciled with the current
+    /// selection (`fw set-patches`). A VM with no plan has not selected it.
+    public static func bluetoothHCITransportSelected(forVM directory: URL) -> Bool {
+        guard let plan = plan(forVM: directory) else { return false }
+        let id = VPhoneBluetoothConfigurationWarning.patchID
+        let selection = selection(forVM: directory)
+        guard
+            let preset = preset(
+                named: plan.presetIdentifier,
+                vmCopy: try? Data(contentsOf: directory.appendingPathComponent(vmPresetFileName)),
+            ),
+            let effective = FirmwareGuestPatchResolution.effectiveEnabled(
+                preset: preset,
+                planEnabled: Set(plan.enabledPatches),
+                iOSBaseVersion: plan.iOSBaseVersion,
+                cloudOSVersion: plan.cloudOSVersion,
+                blocked: Set(selection.blockedPatches),
+                allowed: Set(selection.allowedPatches),
+            )
+        else { return plan.isEnabled(id) }
+        return effective.contains(id)
+    }
+
+    /// Prints the hardware Bluetooth host-option/guest-patch mismatch warning,
+    /// if any, on stderr. It never fails the command.
+    public static func warnOnBluetoothMismatch(_ bundle: VPhoneBundle) {
+        guard let line = VPhoneBluetoothConfigurationWarning.line(
+            hardwareBluetooth: bundle.manifest.usesHardwareBluetooth,
+            patchSelected: bluetoothHCITransportSelected(forVM: bundle.url),
+            vmName: bundle.name,
+        ) else { return }
+        FileHandle.standardError.write(Data((line + "\n").utf8))
+    }
+}
