@@ -294,7 +294,7 @@ if [ -n "$cur" ] && [ "$(print -r -- "$first" | J '.n == 5 and .t == true')" = t
 else chk "7 processes.list pages by pid" bad "two pages of 5, the second after the first" "cursor='$cur' first=$first second=$second"; fi
 # rf <reply> <jq path in the result object>: one field of the first reply object holding stdout_total.
 rf() { print -r -- "$1" | J -r "[.. | objects | select(has(\"stdout_total\"))][0] | $2"; }
-# The guest has no launchctl or log binary; ps is the allowlisted command that runs there. Its 25 repeated
+# ps is the allowed program every guest has; launchctl needs a bootstrap. Its 25 repeated
 # command columns are about 100 KiB. bigspawn [extra params json] repeats the spawn up to 4 times while the
 # guest's ps outruns the 10 s timeout.
 pscols=$(printf 'command,%.0s' {1..24})command
@@ -413,8 +413,8 @@ sl=$(rf "$ss" '.stdout | utf8bytelength')
 if [ "$(rf "$ss" '.stdout_truncated')" = false ] && [ "$(rf "$ss" '.stdout_total')" = "$sl" ] && [ "$(rf "$ss" '.capture_truncated')" = false ] \
    && [ "$(rf "$ss" '(.output_id // empty), (.output_dir // empty)')" = "" ]; then chk "13 short ps spawn: not truncated, no output_id or output_dir" ok
 else chk "13 short ps spawn: not truncated, no output_id or output_dir" bad "flags false, stdout_total $sl, no output_id/output_dir" "$(rf "$ss" '@json')"; fi
-# timed out: the spool is dropped, so no output_id or output_dir. ps is the only allowed program a trimmed guest has
-# (no /usr/bin/log or /bin/launchctl there), and a full listing can finish inside 100 ms on a fast guest; then there is
+# timed out: the spool is dropped, so no output_id or output_dir. ps is the allowed program every guest has
+# (launchctl needs a bootstrap), and a full listing can finish inside 100 ms on a fast guest; then there is
 # no timeout to check, which is a SKIP, not a pass.
 ts=$(rpc "{\"method\":\"processes.spawn\",\"params\":{\"executable\":\"ps\",\"arguments\":[\"-axwwo\",\"$pscols\"],\"timeout_ms\":100}}")
 if [ "$(rf "$ts" '.timed_out')" = false ]; then echo "SKIP 13 timed-out spawn has no output_id or output_dir: ps finished inside 100 ms"
@@ -558,6 +558,28 @@ qc() { local g; g=$(q "$2" "$3" "$4"); [ "$g" = "$5" ] && chk "$1" ok || chk "$1
 # processes.spawn is dispatched, and so is its old name process.spawn.
 qc "processes.spawn dispatched" processes.spawn '{"executable":"ps"}' '.result.executable' /bin/ps
 qc "process.spawn still dispatched" process.spawn '{"executable":"ps"}' '.result.executable' /bin/ps
+qc "processes.spawn log refused" processes.spawn '{"executable":"log"}' '.error | [.code, .message] | tojson' '["invalid_param","executable must be one of launchctl, ps"]'
+# launchctl comes from the guest's bootstrap: without one it is unavailable and script.info has no programs; with one
+# it runs from inside jailbreak.jbroot.
+jb=$(q device.info '{}' '.result.jailbreak.jbroot // empty')
+if [ -z "$jb" ]; then
+  qc "processes.spawn launchctl without a bootstrap" processes.spawn '{"executable":"launchctl"}' '.error | [.code, .message] | tojson' '["unavailable","This guest has no bootstrap, so there is no launchctl to run"]'
+  qc "script.info programs empty without a bootstrap" script.info '{}' '.result.programs | length' 0
+else
+  r=$(rpc '{"method":"processes.spawn","params":{"executable":"launchctl","arguments":["list"]}}')
+  if [ "$(print -r -- "$r" | J --arg jb "$jb" '.result as $x | ($jb | rtrimstr("/")) as $p
+      | ($x.exit_code == 0) and (($x.stdout // "") != "")
+      and (if $jb == "/" then ($x.executable == "/bin/launchctl" or $x.executable == "/usr/bin/launchctl")
+           else (($x.executable // "") | startswith($p + "/") and endswith("/launchctl")) end)')" = true ]; then
+    chk "processes.spawn launchctl from the bootstrap" ok
+  else chk "processes.spawn launchctl from the bootstrap" bad "exit_code 0, stdout, executable inside $jb ending in /launchctl" "$r"; fi
+  r=$(rpc '{"method":"script.info","params":{}}')
+  if [ "$(print -r -- "$r" | J --arg jb "$jb" '.result.programs as $g | ($jb | rtrimstr("/")) as $p
+      | ($g | type) == "object" and ($g | has("sh"))
+      and ($jb == "/" or ([$g[] | startswith($p + "/")] | all))')" = true ]; then
+    chk "script.info programs inside the bootstrap" ok
+  else chk "script.info programs inside the bootstrap" bad "programs with sh, every path under $jb" "$r"; fi
+fi
 # timeout_ms is milliseconds, 100..10000 for processes.spawn. The old timeout_seconds is read as seconds and dropped when
 # timeout_ms is sent too; names that were never the timeout are refused as unknown params.
 for t in 100 10000; do qc "processes.spawn timeout_ms $t accepted" processes.spawn "{\"executable\":\"ps\",\"timeout_ms\":$t}" '.result.pid | type' number; done

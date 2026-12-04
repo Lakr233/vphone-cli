@@ -73,8 +73,9 @@ Names only; params come from `methods.list`. Prefer `ui.*` to coordinates.
 - **Apps:** `apps.*`. A launch reply with `frontmost_verified:false` means the
   front app was not confirmed as this app (always so when `url` is passed);
   check with a screenshot.
-- **Processes, logs, services:** `processes.*` (`spawn` runs `ps`, `launchctl`
-  or `log`, no shell), `logs.*`, `services.*`, `launchd.*`, `memory.*`,
+- **Processes, logs, services:** `processes.*` (`spawn` runs `ps` or
+  bootstrap `launchctl`, no shell; on roothide launchctl reads path arguments
+  inside the jbroot view), `logs.*`, `services.*`, `launchd.*`, `memory.*`,
   `apfs.snapshots`.
 - **System:** `system.*`, `setup.*`, `developer_mode.*`, `settings.*`,
   `notify.*`, `time.timezone`, `time.clock` (the VM resends the Mac's time
