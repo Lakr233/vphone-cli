@@ -532,6 +532,10 @@ final class VPhoneLaunchpadMachineLibrary {
                     startedAt[machine] = nil
                     appendConsoleLog(machine, "vm launch exited with status \(status)")
                 }
+                if status != 0 {
+                    bundles.invalidateCheck(version)
+                    await bundles.check(version)
+                }
                 await refresh()
             }
         } catch {
