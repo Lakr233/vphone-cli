@@ -52,10 +52,11 @@ struct VPhoneMachOImage {
     // MARK: Parsing
 
     /// Parses the slice at `range` of `file`.
-    /// What `init` accepts. `CPU_TYPE_ARM` is 32-bit and cannot get past the
-    /// MH_MAGIC_64 check above it; it is here so the set reads as "ARM",
-    /// rather than as a list someone has to work out the gaps in.
-    static let armCPUTypes: Set<cpu_type_t> = [CPU_TYPE_ARM, CPU_TYPE_ARM64, CPU_TYPE_ARM64_32]
+    /// What `init` accepts: the 64-bit ARM it signs.
+    static let armCPUTypes: Set<cpu_type_t> = [CPU_TYPE_ARM64]
+    /// Slices with a 32-bit header, which a fat file carries through
+    /// untouched instead of signing.
+    static let preservedCPUTypes: Set<cpu_type_t> = [CPU_TYPE_ARM, CPU_TYPE_ARM64_32]
 
     init(file: Data, range: Range<Int>) throws {
         guard file.holds(range.lowerBound, range.count), range.count >= Self.headerSize else {
@@ -481,7 +482,7 @@ struct VPhoneMachOFile {
                 let cpuType: UInt32 = data.bigEndianValue(at: entry)
                 let cpuSubtype: UInt32 = data.bigEndianValue(at: entry + 4)
                 var preservedImage: Data?
-                if cpuType == UInt32(CPU_TYPE_ARM) {
+                if VPhoneMachOImage.preservedCPUTypes.contains(cpu_type_t(bitPattern: cpuType)) {
                     let headerSize = MemoryLayout<mach_header>.size
                     guard length >= headerSize,
                           data.littleEndianValue(at: offset) as UInt32 == MH_MAGIC,
@@ -495,8 +496,9 @@ struct VPhoneMachOFile {
                     guard commandsSize <= length - headerSize, commandCount <= commandsSize / 8 else {
                         throw VPhoneSignError.malformed("architecture \(index) has an invalid load command area")
                     }
-                    // Third-party IPAs can bundle armv7 alongside arm64.
-                    // Preserve the unused legacy slice and its old signature.
+                    // Third-party IPAs can bundle armv7 alongside arm64, and
+                    // their Watch apps arm64_32. Preserve the slice we do not
+                    // sign, with its old signature, as it is.
                     preservedImage = data.subdata(in: offset ..< offset + length)
                 } else {
                     try slices.append(VPhoneMachOImage(file: data, range: offset ..< offset + length))

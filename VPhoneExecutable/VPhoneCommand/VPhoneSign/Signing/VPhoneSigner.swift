@@ -248,7 +248,7 @@ public enum VPhoneSigner {
             for index in 0 ..< count {
                 let entry = 8 + index * entrySize
                 let cpuType = cpu_type_t(bitPattern: data.bigEndianValue(at: entry) as UInt32)
-                if cpuType == CPU_TYPE_ARM { continue }
+                if VPhoneMachOImage.preservedCPUTypes.contains(cpuType) { continue }
                 guard VPhoneMachOImage.armCPUTypes.contains(cpuType) else { return false }
                 let offset = Int(data.bigEndianValue(at: entry + 8) as UInt32)
                 let length = Int(data.bigEndianValue(at: entry + 12) as UInt32)
