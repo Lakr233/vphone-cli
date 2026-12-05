@@ -247,10 +247,10 @@ struct VPhoneLaunchpadPatchSettingsView: View {
                 let patch = row.patch
                 Toggle("On", isOn: Binding(
                     get: { selection.isOn(patch) },
-                    set: { selection.set(patch, on: $0) },
+                    set: { value in catalog.map { selection.set(patch, on: value, in: $0) } },
                 ))
                 .labelsHidden()
-                .disabled(isReadOnly)
+                .disabled(isReadOnly || catalog?.carries(patch) == false)
             }
             .width(36)
 
@@ -288,10 +288,16 @@ struct VPhoneLaunchpadPatchSettingsView: View {
                 HStack(spacing: 4) {
                     Text(verbatim: patch.title)
                         .lineLimit(1)
-                    if patch.bootEssential, !selection.isOn(patch) {
+                    if patch.bootEssential, !selection.isOn(patch), catalog?.carries(patch) != false {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                             .help(String(localized: "The machine may not boot without this patch."))
+                    }
+                    if let catalog, !catalog.carries(patch) {
+                        Text(verbatim: notCarriedNote(patch, in: catalog))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 .help(patch.summary)
@@ -317,11 +323,25 @@ struct VPhoneLaunchpadPatchSettingsView: View {
         .vphoneFocusedOnAppear()
     }
 
-    /// Turns each of the patches with these identifiers on or off.
+    /// Turns each of the patches with these identifiers on or off. One the
+    /// active preset does not carry stays as it is.
     private func set(_ ids: Set<String>, on: Bool) {
-        for patch in catalog?.patches ?? [] where ids.contains(patch.identifier) {
-            selection.set(patch, on: on)
+        guard let catalog else {
+            return
         }
+        for patch in catalog.patches where ids.contains(patch.identifier) {
+            selection.set(patch, on: on, in: catalog)
+        }
+    }
+
+    /// Says which presets carry the set of a patch the active preset does not.
+    private func notCarriedNote(_ patch: Catalog.Patch, in catalog: Catalog) -> String {
+        let presets = catalog.carryingPresets(of: patch)
+        if presets.isEmpty {
+            return String(format: String(localized: "No bundled preset carries %@"), patch.patchSetName)
+        }
+        let titles = presets.map(\.displayTitle).joined(separator: ", ")
+        return String(format: String(localized: "Needs a preset that carries %1$@: %2$@"), patch.patchSetName, titles)
     }
 
     // MARK: - Detail
