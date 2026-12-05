@@ -1,6 +1,6 @@
 ---
 name: vphone-guest-control
-description: Drive vphone virtual iPhones on a Mac with vphone-launchpad-cli: install Launchpad and VPhone.bundle, create, start, stop and list machines (vm list), call vphoned methods, tap, type, take a screenshot, install an IPA or the roothide/rootless bootstrap, ssh in, debug a black screen. Use whenever the user mentions vphone, vphone-launchpad, VPhone.bundle, vphoned, vphone.sock or a virtual iPhone, even without naming the tool.
+description: "Drive vphone virtual iPhones on a Mac with vphone-launchpad-cli: install Launchpad and VPhone.bundle, create, start, stop and list machines (vm list), call vphoned methods, tap, type, take a screenshot, install an IPA or the roothide/rootless bootstrap, ssh in, debug a black screen. Use whenever the user mentions vphone, vphone-launchpad, VPhone.bundle, vphoned, vphone.sock or a virtual iPhone, even without naming the tool."
 ---
 
 # Driving vphone
