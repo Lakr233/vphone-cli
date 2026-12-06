@@ -106,7 +106,8 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | `--no-template` | 템플릿을 복제하지 않고 머신을 단독으로 복원. 경량화 스위치 중 `--slim`만 적용됩니다. `on`(기본값)이면 머신이 자체 설정 부팅을 거쳐 설정 지원을 건너뛰고, `off`이면 설정 지원부터 시작합니다 |
 | `--slim on\|off`, `--trim …`, `--keep-languages …`, `--service-profile …`, `--remove-apps …`, `--keep-apps …` | `vphone-cli vm create`의 경량화 스위치. New Machine과 마찬가지로 Apple 계정은 trimmed 서비스 프로필과 함께 꺼집니다 |
 | `--accounts-off` | 받기는 하지만 아무것도 바꾸지 않습니다 |
-| `--from <step>` | 생성을 시작할 때의 옵션으로 특정 단계(`findTemplate` … `firstBoot`)부터 다시 시도 |
+| `--bootstrap`, `--bootstrap-packages` | 첫 부팅 뒤 Irisin을 설치하고, 이어서 그 `irisin-cli`로 `owngoal-bootstrap-vphone`을 설치합니다. 새 머신의 **Package Environment** 체크박스와 같습니다. [패키지 환경](../machines/package-environment.md)을 참고하세요. `--bootstrap-packages`에는 `--bootstrap`이 필요합니다. Minimal 또는 Apple Watch 프리셋에서는 둘 다, Apple TV·HomePod·HomeView 게스트에서는 `--bootstrap-packages`가 거부됩니다 |
+| `--from <step>` | 생성을 시작할 때의 옵션으로 특정 단계(`findTemplate` … `firstBoot`, 그 뒤의 `installBootstrap`과 `installBootstrapPackages`)부터 다시 시도 |
 
 파서는 `--iphone-source`, `--cloudos-source`, `--cpu`, `--memory`, `--disk-size`, `--network`, `--keep-artifacts`, `--no-wait`도 받습니다. `vphone-launchpad-cli help`를 참고하세요.
 

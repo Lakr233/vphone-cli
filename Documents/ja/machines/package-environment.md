@@ -4,7 +4,7 @@
 
 ## インストール
 
-1. 仮想マシンのウィンドウのメニューバーで **Apps > Install Bootstrap…** を選び、レイアウトとして **roothide** を選択します（**rootless** は非推奨です）。仮想マシンに Irisin がインストールされます。
+1. 仮想マシンのウィンドウのメニューバーで **Apps > Install Bootstrap…** を選び、レイアウトとして **roothide** を選択します（**rootless** は非推奨です）。仮想マシンに Irisin がインストールされます。**Also install OwnGoal Bootstrap for vphone** にチェックを入れたまま（デフォルト）にすると、続けて手順 2 も行います。
 2. Irisin で **OwnGoal Packages** リポジトリを開き、**OwnGoal Bootstrap for vphone**（`owngoal-bootstrap-vphone`）を探して **Bootstrap Install** でインストールします。
 3. この初回のインストール後は、ほかのパッケージを通常どおりインストールできます。
 

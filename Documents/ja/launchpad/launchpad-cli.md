@@ -106,7 +106,8 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | `--no-template` | テンプレートを複製せず、マシンを単独で復元します。軽量化のスイッチのうち `--slim` だけが使えます。`on`（標準）ではマシン自身が初回セットアップ起動を行い、設定アシスタントを省略します。`off` では設定アシスタントから始まります |
 | `--slim on\|off`、`--trim …`、`--keep-languages …`、`--service-profile …`、`--remove-apps …`、`--keep-apps …` | `vphone-cli vm create` の軽量化のスイッチ。New Machine と同じく、Apple アカウントは trimmed のサービスプロファイルに従います |
 | `--accounts-off` | 受け付けますが、何も変わりません |
-| `--from <step>` | 作成開始時のオプションで、ある手順（`findTemplate` … `firstBoot`）からやり直します |
+| `--bootstrap`、`--bootstrap-packages` | 初回起動後に Irisin を入れ、続けてその `irisin-cli` で `owngoal-bootstrap-vphone` をインストールします。新規マシンの **Package Environment** のチェックボックスと同じです。[パッケージ環境](../machines/package-environment.md)を参照してください。`--bootstrap-packages` には `--bootstrap` が必要です。Minimal または Apple Watch プリセットでは両方とも、Apple TV、HomePod、HomeView のゲストでは `--bootstrap-packages` が拒否されます |
+| `--from <step>` | 作成開始時のオプションで、ある手順（`findTemplate` … `firstBoot`、その後の `installBootstrap` と `installBootstrapPackages`）からやり直します |
 
 パーサは `--iphone-source`、`--cloudos-source`、`--cpu`、`--memory`、`--disk-size`、`--network`、`--keep-artifacts`、`--no-wait` も受け付けます。`vphone-launchpad-cli help` をご覧ください。
 
