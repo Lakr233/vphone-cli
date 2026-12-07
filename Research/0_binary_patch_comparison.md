@@ -6820,6 +6820,26 @@ stock 2.19.0. The updated component eliminated that interval in four
 matched checks. Two checks sampled a single black frame. The inner
 backlight still stayed on for SpringBoard's three-second prewarm.
 
+On a longer-running guest the power hooks continued to run, but neither
+direction logged the primary-swap callback. Closing again left the shared
+scanout on the inner display until its prewarm expired. To reproduce this
+independently of the trigger, a diagnostic build ran SpringBoard's original
+callback and skipped only FoldDisplay's handling of a cover destination.
+The cover was already primary in both the coordinator and the resolver's
+applied modes while FoldDisplay retained the previous inner destination.
+
+The callback destination now expires when the coordinator agrees or a new
+transition begins. A short, coalesced check of the coordinator after a
+content-mode transition or a power request that lights both panels also
+handles interactive swaps that finish later or bypass the observer. The
+check follows the committed primary scene. During the injected failure, a
+cover handoff took place before inner-display prewarm expired in four checks
+(open, book, just unlocked, and locked). No sampled frame was fully black.
+The build without fault injection also completed 12 consecutive open/close
+cycles through Device Hub and direct posture requests, including book and
+after wake. The longest sampled black interval in that run was 0.41 s.
+The cause of the natural callback omission has not been isolated.
+
 ## HomeView shell Metal compiler lookup (2026-10-30)
 
 The existing `system-breadboard-exp-mach_lookup` patch now also appends exactly
