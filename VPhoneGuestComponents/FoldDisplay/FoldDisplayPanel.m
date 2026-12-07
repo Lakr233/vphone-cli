@@ -26,8 +26,14 @@ static IMP vpOriginalTransitionDisplayState;
 static id vpPrimaryStateControl, vpInnerStateControl;
 static long long vpPrimaryWantedState = 1, vpPrimaryAppliedState = 1, vpInnerWantedState, vpInnerAppliedState = -1;
 
-// The cover until the inner display is resolved and holds the primary content.
+// The callback supplies the committed destination. The coordinator's getter
+// can still name the departing scene while both backlights are requested.
+static __weak id vpPrimarySceneFromSwap;
+
 static BOOL vpInnerOwnsPanel(void) {
+    id swapTarget = vpPrimarySceneFromSwap;
+    if (swapTarget && vpPrimaryWantedState && vpInnerWantedState)
+        return vpSceneIsOnInnerDisplay(swapTarget);
     id innerScene = vpSpringBoardWindowScene(YES);
     id coordinator = vpReadObject(vpReadObject(objc_getClass("UIApplication"), "sharedApplication"), "displayContentModeCoordinator");
     return innerScene && vpReadObject(coordinator, "primaryWindowScene") == innerScene;
@@ -193,6 +199,13 @@ static void vpFollowContentModeTransition(id self, SEL selector, id transitionCo
 // the panel here, and a later hop showed the panel empty in between.
 static void vpFollowPrimarySwap(id self, SEL selector, id coordinator, id from, id to, id lockProvider) {
     ((void (*)(id, SEL, id, id, id, id))vpOriginalHandlePrimarySwap)(self, selector, coordinator, from, to, lockProvider);
+    id identity = vpReadObject(vpReadObject(vpReadObject(vpReadObject(to, "_FBSScene"), "settings"),
+                                            "displayConfiguration"), "identity");
+    BOOL isInner = vpIsInnerDisplayIdentity(identity);
+    BOOL isCover = [[identity description] isEqual:@"Main"];
+    vpPrimarySceneFromSwap = (isInner || isCover) ? to : nil;
+    vpFoldDisplayLog([NSString stringWithFormat:@"inner display: primary swap target %@",
+        isInner ? @"inner" : isCover ? @"cover" : @"unrecognized"]);
     vpApplyPanelOwner();
 }
 
