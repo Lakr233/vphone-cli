@@ -210,6 +210,8 @@ public enum VPhoneBundleOperations {
         unlocksAtStartup: Bool? = nil,
         syncsHostLocation: Bool? = nil,
         holdsDeveloperTunnel: Bool? = nil,
+        hardwareBluetooth: Bool? = nil,
+        bluetoothCapture: Bool? = nil,
     ) throws -> VPhoneBundle {
         let bundle = try library.bundle(named: name)
         var edit = networkEdit
@@ -225,6 +227,8 @@ public enum VPhoneBundleOperations {
             unlocksAtStartup: unlocksAtStartup,
             syncsHostLocation: syncsHostLocation,
             holdsDeveloperTunnel: holdsDeveloperTunnel,
+            hardwareBluetooth: hardwareBluetooth,
+            bluetoothCapture: bluetoothCapture,
         )
         try updated.write(to: bundle.configURL)
         try VPhoneHostFilePermissions.makeAccessible(at: bundle.configURL)

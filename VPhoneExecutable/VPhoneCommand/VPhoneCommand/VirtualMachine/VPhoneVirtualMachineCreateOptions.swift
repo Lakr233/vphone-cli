@@ -39,6 +39,7 @@ public extension VPhoneVirtualMachineCreator {
         /// Set on the new machine after it exists; nil keeps the default.
         public var networkMode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode?
         public var unlocksAtStartup: Bool?
+        public var hardwareBluetooth: Bool?
         public var verbosity: VPhoneVerbosity
         public var keepArtifacts: Bool
         public var template: TemplateUse
@@ -72,6 +73,7 @@ public extension VPhoneVirtualMachineCreator {
             diskSizeGB: UInt64 = 64,
             networkMode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode? = nil,
             unlocksAtStartup: Bool? = nil,
+            hardwareBluetooth: Bool? = nil,
             verbosity: VPhoneVerbosity = .quiet,
             keepArtifacts: Bool = false,
             template: TemplateUse = .none,
@@ -95,6 +97,7 @@ public extension VPhoneVirtualMachineCreator {
             self.diskSizeGB = diskSizeGB
             self.networkMode = networkMode
             self.unlocksAtStartup = unlocksAtStartup
+            self.hardwareBluetooth = hardwareBluetooth
             self.verbosity = verbosity
             self.keepArtifacts = keepArtifacts
             self.template = template

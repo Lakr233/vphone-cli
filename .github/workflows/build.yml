@@ -52,6 +52,15 @@ jobs:
       - name: Guest method declaration regressions
         run: zsh VPhoneDaemon/Tests/run-methods-tests.sh
 
+      - name: Bluetooth HCI shim and transport regressions
+        run: make -C VPhoneGuestComponents test-bthci
+
+      - name: Bluetooth HCI server regressions
+        run: zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-hci-server-tests.sh
+
+      - name: Bluetooth USB HCI backend regressions
+        run: zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-usb-hci-tests.sh
+
       - name: Build VPhone.bundle
         env:
           SWIFT_JOBS: "4"

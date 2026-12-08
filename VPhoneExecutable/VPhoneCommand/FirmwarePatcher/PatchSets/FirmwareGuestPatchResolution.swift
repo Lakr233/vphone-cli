@@ -21,7 +21,49 @@
 import Foundation
 import VPhonePatchKit
 
+public enum CustomFirmwareBluetoothTransportError: Error, CustomStringConvertible {
+    case conflict([String])
+    case family
+    case siteAbsent
+    case noBackup
+
+    public var description: String {
+        switch self {
+        case let .conflict(ids):
+            "The Bluetooth HCI transport patch cannot be selected with these guest patches: \(ids.joined(separator: ", ")); block one of them with `fw set-patches`."
+        case .family:
+            "The Bluetooth HCI transport patch requires an iPhone guest; use an iPhone guest or remove the allow for this guest."
+        case .siteAbsent:
+            "The Bluetooth HCI transport patch site was not found in this guest's bluetoothd; this guest build is not supported (documented build: 24A446); remove the allow for system-bluetoothd-exp-hci_transport for this guest."
+        case .noBackup:
+            "The Bluetooth HCI transport patch has no bluetoothd backup; cannot safely restore it; re-run the install or restore the VM disk from a backup."
+        }
+    }
+}
+
 public enum FirmwareGuestPatchResolution {
+    /// Both ids, sorted, when both are enabled; otherwise [].
+    public static func conflictingBluetoothTransportPatches(enabled: Set<String>) -> [String] {
+        let both = [FirmwareGuestSystemPatchSet.bluetoothHCITransport, FirmwareGuestSystemPatchSet.virtualBluetooth]
+        return both.allSatisfy(enabled.contains) ? both.sorted() : []
+    }
+
+    /// Throws the conflict error for a non-empty conflict list, else the family
+    /// error when the transport patch is enabled for a guest that is not an iPhone.
+    public static func requireBluetoothTransportSelection(enabled: Set<String>, isIPhone: Bool) throws {
+        let conflicts = conflictingBluetoothTransportPatches(enabled: enabled)
+        if !conflicts.isEmpty { throw CustomFirmwareBluetoothTransportError.conflict(conflicts) }
+        if enabled.contains(FirmwareGuestSystemPatchSet.bluetoothHCITransport), !isIPhone {
+            throw CustomFirmwareBluetoothTransportError.family
+        }
+    }
+
+    /// A transport patch that was live and is now off must restore bluetoothd
+    /// from its backup; without one the restore cannot be done safely.
+    public static func requireBluetoothTransportBackup(previouslyLive: Bool, backupPresent: Bool) throws {
+        if previouslyLive, !backupPresent { throw CustomFirmwareBluetoothTransportError.noBackup }
+    }
+
     /// Only discovery misses from a read-only probe are optional. Never use
     /// this to catch a write, undo, signing, malformed-file or readback error.
     public static func isUnsupportedGLESLayout(_ error: any Error) -> Bool {
@@ -248,6 +290,30 @@ public enum FirmwareGuestPatchResolution {
     ) -> Set<String> {
         let guest = guestTargetIdentifiers
         return planEnabled.subtracting(guest).union(selectionEnabled.intersection(guest))
+    }
+
+    /// `effectiveEnabled` for a recorded plan: re-resolves `preset` against the
+    /// bundled sets with the VM's block and allow choices and the plan's recorded
+    /// OS versions, then reconciles that with the plan's enabled patches. Nil
+    /// when the preset does not resolve from the bundled sets (an external set),
+    /// in which case the caller keeps the plan as recorded.
+    public static func effectiveEnabled(
+        preset: VPhonePatchPreset,
+        planEnabled: Set<String>,
+        iOSBaseVersion: String?,
+        cloudOSVersion: String?,
+        blocked: Set<String>,
+        allowed: Set<String>,
+    ) -> Set<String>? {
+        guard let resolved = try? VPhonePatchPlan.resolve(
+            preset: preset,
+            patchSets: FirmwarePatchSetCatalog.bundled,
+            iOSBase: VPhoneVersion(iOSBaseVersion),
+            cloudOS: VPhoneVersion(cloudOSVersion),
+            blocked: blocked,
+            allowed: allowed,
+        ) else { return nil }
+        return effectiveEnabled(planEnabled: planEnabled, selectionEnabled: resolved.enabled)
     }
 
     /// The guest patches a selection leaves off — the ones a run should try to

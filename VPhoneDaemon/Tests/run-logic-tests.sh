@@ -46,3 +46,27 @@ trap '/bin/rm -rf "$temporary"' EXIT
     -o "$temporary/logic-tests"
 
 "$temporary/logic-tests"
+
+# The environment library lists live in a guest-only source this runner cannot
+# compile, so compare them to the host's by text: each of the four lists names
+# libvphonebthci.dylib, and the daemon's lists match the host's.
+host_environment="${daemon:h}/VPhoneKit/VPhoneCoreKit/VirtualMachine/VPhoneGuestEnvironment.swift"
+daemon_environment="$daemon/Daemon/GuestAPI+Environment.swift"
+environment_list() {
+    # The quoted .dylib names of the array whose declaration contains $2, sorted.
+    /usr/bin/awk -v start="$2" '
+        index($0, start) { collecting = 1 }
+        collecting { line = $0; while (match(line, /"[^"]+\.dylib"/)) { print substr(line, RSTART + 1, RLENGTH - 2); line = substr(line, RSTART + RLENGTH) } }
+        collecting && /\]/ { exit }
+    ' "$1" | /usr/bin/sort
+}
+for pair in "libraries:environmentLibraries" "selectedLibraries:environmentSelectedLibraries"; do
+    host_list="$(environment_list "$host_environment" "static let ${pair%%:*}")"
+    daemon_list="$(environment_list "$daemon_environment" "static let ${pair##*:}")"
+    for list in "$host_list" "$daemon_list"; do
+        print -r -- "$list" | /usr/bin/grep -qx "libvphonebthci.dylib" \
+            || { print "FAIL: $pair list lacks libvphonebthci.dylib"; exit 1 }
+    done
+    [[ "$host_list" == "$daemon_list" ]] || { print "FAIL: host and vphoned $pair lists differ"; exit 1 }
+done
+print "environment library lists agree and include libvphonebthci.dylib"

@@ -88,7 +88,7 @@ do {
                     // that carries Origin or a non-loopback Host. The refused
                     // request then reaches GuestHyperTextHandler, which replies 403.
                     let allowed = GuestHyperTextHandler.isLocalClient(request.headers) &&
-                        (request.uri == "/v1/events" || GuestPortForwardHandler.port(from: request.uri) != nil ||
+                        (request.uri == "/v1/events" || GuestPortForwardHandler.target(from: request.uri) != nil ||
                             GuestShellSessionHandler.request(from: request.uri) != nil)
                     guard allowed else { return channel.eventLoop.makeSucceededFuture(nil) }
                     // A client that gave the host proxy its token as a WebSocket
@@ -109,14 +109,14 @@ do {
                     // conformance is never required. The pipeline is unchanged.
                     channel.pipeline.removeHandler(http).flatMapThrowing {
                         let sync = channel.pipeline.syncOperations
-                        if let port = GuestPortForwardHandler.port(from: request.uri) {
+                        if let target = GuestPortForwardHandler.target(from: request.uri) {
                             try sync.addHandlers([
                                 NIOWebSocketFrameAggregator(
                                     minNonFinalFragmentSize: 1,
                                     maxAccumulatedFrameCount: 32,
                                     maxAccumulatedFrameSize: 1 << 20,
                                 ),
-                                GuestPortForwardHandler(port: port),
+                                GuestPortForwardHandler(target: target),
                             ])
                         } else if let session = GuestShellSessionHandler.request(from: request.uri) {
                             try sync.addHandlers([

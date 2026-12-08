@@ -225,6 +225,13 @@ struct VPhoneCustomFirmwareInstaller {
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.visionOSEnvironments), device.family != .vision {
             throw ValidationError("The native environment feature flag requires a visionOS guest.")
         }
+        do {
+            try FirmwareGuestPatchResolution.requireBluetoothTransportSelection(
+                enabled: effectiveEnabled, isIPhone: device.family == .iPhone,
+            )
+        } catch {
+            throw ValidationError("\(error)")
+        }
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.visionOSFramePacing), device.family != .vision {
             throw ValidationError("The V201 frame pacing correction requires a visionOS guest.")
         }
@@ -1400,6 +1407,7 @@ struct VPhoneCustomFirmwareInstaller {
                     && identifier != FirmwareGuestSystemPatchSet.accelerometer
                     && identifier != FirmwareGuestSystemPatchSet.attitude
                     && identifier != FirmwareGuestSystemPatchSet.hinge
+                    && identifier != FirmwareGuestSystemPatchSet.bluetoothHCITransport
                     && identifier != FirmwareGuestSystemPatchSet.foldGuard
                     && identifier != FirmwareGuestSystemPatchSet.ios17Desktop
                     && identifier != FirmwareGuestSystemPatchSet.ios16MachPorts
@@ -2240,6 +2248,36 @@ struct VPhoneCustomFirmwareInstaller {
             } else if priorGuest.contains(bluetoothID) {
                 print("  [!] \(bluetoothID): no backup to revert (not revertible)")
                 live.insert(bluetoothID)
+            }
+        }
+
+        // Raw-HCI transport: the chipset patch on bluetoothd and the guest shim
+        // belong to one patch. Off restores bluetoothd and removes the shim.
+        let hciID = FirmwareGuestSystemPatchSet.bluetoothHCITransport
+        let hciPath = String(FirmwareGuestSystemPatchSet.bluetoothHCITransportPath.dropFirst())
+        let hciLibraryPath = "usr/lib/" + FirmwareGuestSystemPatchSet.bluetoothHCITransportLibrary
+        isolate([hciID]) {
+            if on(hciID), guestDevice.family == .iPhone, !version.hasPrefix("1") {
+                // Fail before anything is written when this build has no patch site.
+                try CustomFirmwareBluetoothHCITransport.requireSite(
+                    currentBytes(of: hciPath, in: system, work: work))
+                try patchCopy(
+                    of: hciPath, in: system, work: work,
+                    verb: "patch-bluetoothd-hci-transport", backupSafe: backupSafe(hciID),
+                )
+                try system.replaceFile(
+                    hciLibraryPath,
+                    fromFileAt: VPhoneGuestBinaries.resolve(FirmwareGuestSystemPatchSet.bluetoothHCITransportLibrary),
+                    mode: 0o755, owner: Self.guestOwner,
+                )
+                live.insert(hciID)
+            } else if try revertCopy(of: hciPath, in: system) {
+                print("  [+] \(hciID): restored bluetoothd from backup")
+                try system.removeItem(hciLibraryPath)
+            } else {
+                try FirmwareGuestPatchResolution.requireBluetoothTransportBackup(
+                    previouslyLive: priorGuest.contains(hciID), backupPresent: false)
+                try system.removeItem(hciLibraryPath)
             }
         }
 
@@ -3284,11 +3322,11 @@ struct VPhoneCustomFirmwareInstaller {
                 named: plan.presetIdentifier,
                 vmCopy: try? bundleDirectory.readData(VPhonePatchPresetStore.vmPresetFileName),
             ),
-            let resolved = try? VPhonePatchPlan.resolve(
+            let effective = FirmwareGuestPatchResolution.effectiveEnabled(
                 preset: preset,
-                patchSets: FirmwarePatchSetCatalog.bundled,
-                iOSBase: VPhoneVersion(plan.iOSBaseVersion),
-                cloudOS: VPhoneVersion(plan.cloudOSVersion),
+                planEnabled: Set(plan.enabledPatches),
+                iOSBaseVersion: plan.iOSBaseVersion,
+                cloudOSVersion: plan.cloudOSVersion,
                 blocked: Set(selection.blockedPatches),
                 allowed: Set(selection.allowedPatches),
             )
@@ -3297,10 +3335,6 @@ struct VPhoneCustomFirmwareInstaller {
             return plan
         }
         let planEnabled = Set(plan.enabledPatches)
-        let effective = FirmwareGuestPatchResolution.effectiveEnabled(
-            planEnabled: planEnabled,
-            selectionEnabled: resolved.enabled,
-        )
         for added in effective.subtracting(planEnabled).sorted() {
             print("[*] \(added): on in the current selection, newer than this VM's patch plan")
         }
@@ -4606,6 +4640,21 @@ struct VPhoneCustomFirmwareInstaller {
     /// something, so a no-op on an already-patched file never snapshots patched
     /// bytes as if they were pristine. A file patched before this existed has no
     /// `.bak` and is reported not revertible rather than guessed at.
+    /// The bytes of `relative` on the VM, read through the same staged copy
+    /// `patchCopy` uses.
+    private func currentBytes(
+        of relative: String,
+        in root: VPhoneConfinedDirectory,
+        work: WorkDirectory,
+    ) throws -> Data {
+        let folder = "stage-\(UUID().uuidString)"
+        let stage = try work.directory.directory(folder, create: true, mode: 0o700)
+        defer { _ = try? work.directory.removeItem(folder) }
+        let leaf = (relative as NSString).lastPathComponent
+        try root.copyFile(from: relative, to: leaf, in: stage)
+        return try Data(contentsOf: work.file(folder).appendingPathComponent(leaf))
+    }
+
     private func patchCopy(
         of relative: String,
         in root: VPhoneConfinedDirectory,

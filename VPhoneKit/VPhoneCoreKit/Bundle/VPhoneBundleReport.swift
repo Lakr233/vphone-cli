@@ -29,6 +29,10 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
     /// Whether vphone-vm holds the guest's CoreDevice tunnel open. Always
     /// present, like `unlocksAtStartup`.
     public let holdsDeveloperTunnel: Bool
+    /// Whether vphone-vm gives the guest a USB Bluetooth dongle. Always present.
+    public let usesHardwareBluetooth: Bool
+    /// Whether vphone-vm records the guest's Bluetooth HCI traffic. Always present.
+    public let capturesBluetooth: Bool
     /// The boot ROM the machine starts from: `openavb` or `apple`. Nil when the
     /// manifest names none (the framework's built-in ROM) or it cannot be
     /// read. Added with OpenAVB.
@@ -64,6 +68,8 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
         templateMatch = source.map { VPhoneMachineTemplates.match(of: $0, in: library) }
         syncsHostLocation = bundle.manifest.sharesHostLocation
         holdsDeveloperTunnel = bundle.manifest.keepsDeveloperTunnelOpen
+        usesHardwareBluetooth = bundle.manifest.usesHardwareBluetooth
+        capturesBluetooth = bundle.manifest.capturesBluetooth
         bootROM = VPhoneBootROM.kind(ofMachineAt: bundle.url)?.rawValue
         sepROM = VPhoneSEPROM.kind(ofMachineAt: bundle.url)?.rawValue
     }
