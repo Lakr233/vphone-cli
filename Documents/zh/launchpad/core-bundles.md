@@ -26,6 +26,8 @@
    vphone-launchpad-cli vm set-bundle research-01 2.4.0-local.1a2b3c4d --update-environment
    ```
 
+   环境更新需要该虚拟机记录的 `PatchPlan.plist`。如果文件缺失、无法读取或无法解码，更新会在打开 `Disk.img` 前停止。如果该虚拟机的备份中有对应的补丁计划，可恢复该计划后重试。从未记录补丁计划的旧虚拟机无法执行此项更新。
+
 4. 启动虚拟机并检查：
 
    ```sh
