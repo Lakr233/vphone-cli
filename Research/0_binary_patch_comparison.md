@@ -8439,3 +8439,83 @@ callbacks that carry H4 over the UNIX socket `/private/var/mobile/vphone-bthci.s
 | Patch | Target | Change |
 | --- | --- | --- |
 | `system-bluetoothd-exp-hci_transport` | `/usr/sbin/bluetoothd` | The `mov w1, #0x1770` before the chipset constructor call becomes `mov w1, #0` (24A446: file offset `0x50a1a4`, `01ee8252` to `01008052`) |
+
+## AppleFSCompression LZ4 decmpfs fallback on 26.x / 18.x kernels (2026-12-08)
+
+`dyld-cfw-afsc_lz4_fallback` (`DyldSharedCacheAFSCLZ4FallbackPatcher`, verb
+`cfw patch-afsc-lz4-fallback`) makes APFS transparent compression requested as
+iOS 27's new LZ4 decmpfs types readable on 26.x and 18.x kernels. It is on in
+`standard`, not boot-essential, gated to `iOSBase >= 27.0` with `cloudOS` 26.x
+or 18.x, and blocked in the Apple TV, HomeView, HomePod and visionOS presets.
+
+**Symptom.** On an iOS 27.0.1 (24A446) guest booted over the cloudOS 26.4
+(23E5207q) kernel, every newly saved SplashBoard application snapshot fails to
+open with `EIO`, even as root and with no tweaks loaded: multitasking app
+switcher cards render blank, and any reader opening files under
+`SplashBoard/Snapshots` gets `EIO`. Files written uncompressed or with decmpfs
+types 4 or 9 on the same volume read back normally.
+
+**Cause.** iOS 27 adds two LZ4 (`COMPRESSION_LZ4 = 0x100`, internal scheme
+`0x6ff`) transparent-compression types to `AppleFSCompression` (`ChunkCompression.cpp`
+table at `0x253df559c` in 24A446) and `AppleFSCompressionTypeZlib.kext`
+(182.40.4): type 15 (`0x0f`, single-chunk inline in the `com.apple.decmpfs`
+xattr, chunking `0x10000`) and type 16 (`0x10`, 64 KiB chunks in
+`com.apple.ResourceFork`, chunking `0x30000`). In 24A446, SplashBoard's
+`-[XBApplicationSnapshotManifestImpl _imageAccessQueue_saveData:forSnapshot:]`
+(`0x2ac1ebb80`, imported by `SpringBoard`, `CoverSheet` and
+`/usr/libexec/splashboardd`) checks `VolumeSupportsCompression(path)` — which
+tests only `VOL_CAP_FMT_DECMPFS_COMPRESSION` and never probes the kernel for
+per-type handlers — and calls `CreateStreamCompressorQueueWithOptions` with
+`kAFSCCompressionTypes = @16` and `kAFSCCompressionSystemRulesKey = @[]`.
+Passing an empty `SystemCompressionRules` array overrides the bundle's
+`SystemCompressionRules.plist`, so editing that plist does not prevent type 16
+writes.
+
+On cloudOS 26.4 (23E5207q), `AppleFSCompressionTypeZlib.kext` (174.100.2,
+registration table at `0x156e0`, `cmp x23, #0xa`) registers only 10 decmpfs
+types: `3, 4, 7, 8, 9, 10, 11, 12, 13, 14`. When a process opens a `UF_COMPRESSED`
+file whose `com.apple.decmpfs` header names type 15 or 16, XNU's
+`decmpfs_validate_compressed_file` (`bsd/kern/decmpfs.c:719-721`) finds no
+registered `fetch` callback for that type and returns `EIO`. By contrast, the
+cloudOS 27.2 (24B119) mixed kernelcache ships `AppleFSCompressionTypeZlib.kext`
+182.40.4 (`0x195f0`, `cmp x24, #0xc`), which registers types 15 and 16 natively
+and needs no userland fallback.
+
+**Reveal and rewrite.** In `AppleFSCompression`'s exported
+`_CreateStreamCompressorQueueWithOptions` (`0x253def19c..0x253def944` in 24A446;
+`0x2615d2980..0x2615d3120` in 26B131, where the `CompressionTypes` parser sits
+past the early-return `retab`, so disassembly runs to the next symbol in the
+image capped at `0x2000` bytes), caller-supplied `CompressionTypes` values first
+pass `get_compression_info` (`1 <= type <= 16`; only `{3, 4, 7..16}` succeed).
+Odd single-chunk types (`{3, 7, 9, 11, 13, 15}`) are promoted by `+ 1` into
+`queue->type` (`{4, 8, 10, 12, 14, 16}`) and reach `checkZero`, while even
+multi-chunk types branch via `b.ne` to `evenStore`:
+
+|Patch|Component|Change|
+|---|---|---|
+|`dyld-cfw-afsc_lz4_fallback`|dyld shared cache (`AppleFSCompression`)|Two 4-byte sites in `_CreateStreamCompressorQueueWithOptions`, discovered strictly from Capstone-decoded operands (`ldr wR, [xQueue, #type]; cbnz wR, done` followed contiguously by the `mov wD, #8; str wD, [xQueue, #type]; add x1, ...; add x2, ...; mov w0, #8; [mov w3, #1]; bl get_compression_info; ldr wS, [xQueue, #scheme]` default-type-8 block, paired with the unique `b.ne`-targeted `str wR, [xQueue, #type]; cbz wR, fallbackType8; b done` multi-chunk block). Site 1 (`0x253def8a0` in 24A446) rewrites `cbnz wR, done` (`0x350000e8`) to `cbnz wR, site2` (`0x35000228`); site 2 (`0x253def8e4` in 24A446) replaces the dead `cbz wR, fallbackType8` (`0x34fffe08`) with `tbnz wR, #4, fallbackType8` (`0x3727fe08`). Among valid multi-chunk types `{4, 8, 10, 12, 14, 16}`, bit 4 (`0x10`) is 1 iff `wR == 16` (from `@16` or promoted `@15`), routing both LZ4 types cleanly into `AppleFSCompression`'s own default type 8 (LZVN resource fork, or `8 - 1 = 7` LZVN inline xattr when `<= 3802` B) while leaving `wR == 0` and `{3, 4, 7..14}` untouched.|
+
+**Validation.** `DyldSharedCacheAFSCLZ4FallbackTests` verifies discovery,
+encoding, idempotency and lookalike/half-patch rejection against frozen slices
+from both 24A446 (iOS 27.0.1, 3-argument `get_compression_info`) and 26B131
+(27.2 codebase, 4-argument `get_compression_info`); `FirmwarePatchSetCatalogTests`
+and `FirmwareGuestPatchResolutionTests` verify version gating, opt-out reversal
+and non-iOS preset exclusions; and `VPhone` bundle build/admission passes. On an
+APFS clone of the 80-file iOS 27.0.1 (24A446, iPad16,1/16,2) shared cache,
+`vphone-cli cfw patch-afsc-lz4-fallback` matches the unique pair at `0x253def8a0`
+and `0x253def8e4`, updates only `dyld_shared_cache_arm64e.48` (re-attesting code
+signature slot 3707, `233f1a76.. -> f0e38e9f..`), treats a repeat run as an
+idempotent no-op, and restores all 80 cache files byte-identically through
+`cfw patch-dsc-revert`. On a live `iPad16,1` iPadOS 27.0.1 (24A446) guest over
+cloudOS 26.4 (23E5207q) updated via `cfw update-environment`, newly written
+SplashBoard snapshots under `/var/mobile/Library/SplashBoard/Snapshots/` carry
+`UF_COMPRESSED` (`0x20`) with `com.apple.decmpfs` `compression_type == 8` (LZVN
+resource fork; e.g. 3,391,496 B compressed to 233,294 B, and downscaled
+327,688 B compressed to 45,721 B), open and read cleanly end-to-end with
+`errno == 0`, and render visible multitasking switcher cards, whereas pre-patch
+snapshots on the same volume (`compression_type == 16`) still return `EIO` until
+overwritten or removed. Earlier userlands do not need this patch: iOS ≤ 18
+SplashBoard writes uncompressed files and calls `APFSIOC_MARK_PURGEABLE`
+(`0xc0084a44`), and pre-27 `AppleFSCompression` (`get_compression_info` capped
+at `1..14`) matches the 10-type `AppleFSCompressionTypeZlib.kext` table shipped
+in 18.6 and 26.1–26.6 kernels.

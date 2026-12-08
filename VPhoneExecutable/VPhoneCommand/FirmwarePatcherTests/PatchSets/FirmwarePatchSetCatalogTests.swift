@@ -133,6 +133,61 @@ struct FirmwarePatchSetCatalogTests {
         }
     }
 
+    @Test func `AppleFSCompression LZ4 fallback is enabled on iOS 27+ userlands over 26 and 18 kernels only`() throws {
+        let patch = FirmwareGuestSystemPatchSet.afscLZ4Fallback
+        for (base, cloud, expected) in [
+            ("26.6.2", "26.4", false),
+            ("27.0.1", "26.4", true),
+            ("27.1", "26.4", true),
+            ("27.2", "26.4", true),
+            ("27.0.1", "18.6", true),
+            ("27.2", "27.2", false),
+            ("28.0", "26.4", true),
+            ("28.0", "27.2", false),
+        ] {
+            let plan = try VPhonePatchPlan.resolve(
+                preset: FirmwarePatchSetCatalog.standardPreset,
+                patchSets: FirmwarePatchSetCatalog.bundled,
+                iOSBase: VPhoneVersion(base),
+                cloudOS: VPhoneVersion(cloud),
+            )
+            #expect(plan.isEnabled(patch) == expected, "\(base)/\(cloud)")
+            let updated = FirmwareGuestPatchResolution.effectiveEnabled(
+                planEnabled: [],
+                selectionEnabled: plan.enabled,
+            )
+            #expect(updated.contains(patch) == expected, "\(base)/\(cloud)")
+        }
+
+        let blocked = try VPhonePatchPlan.resolve(
+            preset: FirmwarePatchSetCatalog.standardPreset,
+            patchSets: FirmwarePatchSetCatalog.bundled,
+            iOSBase: VPhoneVersion("27.0.1"),
+            cloudOS: VPhoneVersion("26.4"),
+            blocked: [patch],
+        )
+        #expect(!blocked.isEnabled(patch))
+        #expect(FirmwareGuestPatchResolution.guestPatchesOff(selectionEnabled: blocked.enabled).contains(patch))
+
+        for preset in [
+            FirmwarePatchSetCatalog.tvOSPreset,
+            FirmwarePatchSetCatalog.tvOS4KPreset,
+            FirmwarePatchSetCatalog.homePodMiniPreset,
+            FirmwarePatchSetCatalog.homeViewPreset,
+            FirmwarePatchSetCatalog.visionOSPreset,
+            FirmwarePatchSetCatalog.minimalPreset,
+            FirmwarePatchSetCatalog.watchOSPreset,
+        ] {
+            let plan = try VPhonePatchPlan.resolve(
+                preset: preset,
+                patchSets: FirmwarePatchSetCatalog.bundled,
+                iOSBase: VPhoneVersion("27.0.1"),
+                cloudOS: VPhoneVersion("26.4"),
+            )
+            #expect(!plan.isEnabled(patch), "\(preset.identifier)")
+        }
+    }
+
     @Test
     func `Every bundled set has a unique identifier and no duplicate patches`() {
         let setIdentifiers = FirmwarePatchSetCatalog.bundled.map(\.identifier)
