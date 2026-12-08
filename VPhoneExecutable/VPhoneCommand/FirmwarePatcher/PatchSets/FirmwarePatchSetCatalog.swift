@@ -268,6 +268,7 @@ public enum FirmwarePatchSetCatalog {
         FirmwareGuestSystemPatchSet.glesPrimitiveRestart,
         FirmwareGuestSystemPatchSet.metalVertexIDFormat,
         FirmwareGuestSystemPatchSet.textRecognitionANE,
+        FirmwareGuestSystemPatchSet.afscLZ4Fallback,
         paravirtTask3Patch,
         paravirtGLESPatch,
         FirmwareGuestSystemPatchSet.arm64eX1CacheBootstrap,
