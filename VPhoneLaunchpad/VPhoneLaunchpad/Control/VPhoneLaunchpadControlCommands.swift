@@ -441,7 +441,16 @@ struct VPhoneLaunchpadControlCommands {
         case .panicked:
             throw VPhoneLaunchpadError("\(machine.name) had a kernel panic.", detail: VPhoneLaunchpadMachineLibrary.consoleLog(machine).path)
         case .exited:
-            throw VPhoneLaunchpadError("\(machine.name) stopped before vphoned answered.")
+            let console = VPhoneLaunchpadMachineLibrary.consoleLog(machine)
+            let logTail = (try? String(contentsOf: console, encoding: .utf8))?
+                .components(separatedBy: .newlines)
+                .suffix(10)
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw VPhoneLaunchpadError(
+                "\(machine.name) stopped before vphoned answered.",
+                detail: (logTail?.isEmpty == false) ? logTail : console.path,
+            )
         case .timedOut:
             throw VPhoneLaunchpadError(
                 "vphoned did not answer within \(timeout)s.",

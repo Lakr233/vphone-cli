@@ -358,7 +358,7 @@ final class VPhoneLaunchpadCoreBundle {
     /// Verifies `version` without showing progress, or waits for the check
     /// of it already running, so a machine started during the launch check
     /// does not run a second preflight beside it.
-    private func check(_ version: String) async {
+    func check(_ version: String) async {
         if let running = checks[version] {
             await running.value
             return
@@ -367,6 +367,15 @@ final class VPhoneLaunchpadCoreBundle {
         checks[version] = check
         await check.value
         checks[version] = nil
+    }
+
+    /// Drops a version's cached preflight pass, so the next check or launch
+    /// runs live preflight again without overwriting its current status first.
+    func invalidateCheck(_ version: String) {
+        checkedThisSession.remove(version)
+        var passed = UserDefaults.standard.dictionary(forKey: Self.passedVersionsKey) as? [String: String] ?? [:]
+        passed[version] = nil
+        UserDefaults.standard.set(passed, forKey: Self.passedVersionsKey)
     }
 
     func fetchReleases() async {
