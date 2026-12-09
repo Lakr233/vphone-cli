@@ -90,6 +90,7 @@ jobs:
             -configuration Debug -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath .build/XcodeBundle -jobs 2 \
             -only-testing:FirmwarePatcherTests/DeviceTreeGuestDeviceTests \
+            -only-testing:FirmwarePatcherTests/VideoDecodeMetadataTests \
             -only-testing:FirmwarePatcherTests/CustomFirmwareDriverKitTests test 2>&1 \
             | tee .build/device-tree-tests.log \
             | xcbeautify --quiet --disable-logging --renderer github-actions
@@ -125,3 +126,5 @@ jobs:
           make -C VPhoneGuestComponents test-vcam-drive-gate
           make -C VPhoneGuestComponents test-camfix-geometry
           make -C VPhoneGuestComponents test-camfix-session-reference
+          make -C VPhoneGuestComponents test-video-decode-flow
+          make -C VPhoneGuestComponents test-video-decode-hooks

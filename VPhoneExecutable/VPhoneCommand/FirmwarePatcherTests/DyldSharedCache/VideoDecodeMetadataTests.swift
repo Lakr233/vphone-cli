@@ -14,7 +14,7 @@ struct VideoDecodeMetadataTests {
     let message: UInt64 = 0x7200
     let emit: UInt64 = 0x7300
 
-    @Test func `standard enables PV repair across releases and preserves an old explicit opt-out`() throws {
+    @Test func `standard enables PV repair across releases and honours an explicit opt-out`() throws {
         let patch = FirmwareGuestSystemPatchSet.videoDecoderFlow
         for version in ["16.7", "18.6", "26.6.1", "26.6.2", "27.0", "27.1", "27.2", "99.0", "unknown"] {
             for preset in FirmwarePatchSetCatalog.builtInPresets {
@@ -28,12 +28,12 @@ struct VideoDecodeMetadataTests {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset, patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4"),
-                blocked: Set(FirmwarePatchSetCatalog.currentIdentifiers(["system-videocodecd-exp-pv_decoder_flow"])))
+                blocked: [patch])
             #expect(!plan.isEnabled(patch))
         }
     }
 
-    @Test func `unsupported layout skips never swallow corrupt caches or IO failures`() {
+    @Test func `only unsupported layouts are recorded as not applicable`() {
         let unsupported: [any Error] = [
             PatcherError.patchSiteNotFound("changed function"),
             DyldSharedCacheError.symbolNotFound(symbol: "private symbol", image: nil),

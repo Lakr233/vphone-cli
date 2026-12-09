@@ -440,7 +440,7 @@ $(STAGE)/videodecode:
 
 $(VIDEODECODE): $(VIDEODECODE_SOURCES) $(VIDEODECODE_INPUTS) Makefile | $(STAGE)/videodecode
 	# Admission follows the guest cache, including older compatible userlands.
-	$(CLANG) -arch arm64e -miphoneos-version-min=16.0 -Os -fobjc-arc -fblocks -Wall -Wextra -Werror -IMISFix -dynamiclib \
+	$(CLANG) -arch arm64e -miphoneos-version-min=16.0 -Os -DNDEBUG -fobjc-arc -fblocks -Wall -Wextra -Werror -IMISFix -dynamiclib \
 		-install_name /usr/lib/libvphonevideodecode.dylib -o $@ $(VIDEODECODE_SOURCES) \
 		-framework Foundation -framework VideoToolbox -framework CoreMedia -Wl,-not_for_dyld_shared_cache
 	@codesign --force --sign - $@

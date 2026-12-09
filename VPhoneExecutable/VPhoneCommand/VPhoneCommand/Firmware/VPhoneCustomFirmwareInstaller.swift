@@ -3078,13 +3078,17 @@ struct VPhoneCustomFirmwareInstaller {
         var videoMetadata: Data?
         if on(videoFlow) {
             if privateClone {
+                // Discovery never fails an install: this is an optional repair.
+                // An unsupported layout is not applicable; any other discovery
+                // error leaves it off and pending, and the else branch below
+                // removes a pair installed for an earlier cache.
                 do {
-                    // Keep typed discovery errors: only an unsupported layout
-                    // is not applicable; unreadable or corrupt caches fail.
                     videoMetadata = try DyldSharedCacheVideoDecodeMetadata.metadata(directory: URL(fileURLWithPath: dsc))
                 } catch where DyldSharedCacheVideoDecodeMetadata.isUnsupportedLayout(error) {
                     notApplicable.insert(videoFlow)
                     print("  [·] \(videoFlow): unsupported cache; skipping repair: \(error)")
+                } catch {
+                    print("  [!] \(videoFlow): cache discovery failed; leaving the repair off: \(error)")
                 }
             } else {
                 // The preflight above ruled out an existing pair. Leave this

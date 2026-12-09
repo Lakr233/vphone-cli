@@ -201,9 +201,13 @@ including arm64e-X1 lowering, then installs the library and metadata. It uses
 the existing private APFS disk-clone transaction for the pair. An unknown ABI,
 missing discovery symbols or unsupported code layout skips the repair with a
 diagnostic and a `NotApplicable` receipt, and removes any obsolete pair from
-the clone. Corrupt cache data, I/O, copy and removal failures still abort;
-these errors are not treated as unsupported layouts. Discovery runs in process
-so the installer can distinguish typed errors without parsing tool output.
+the clone. Any other discovery error, such as corrupt cache data or an I/O
+failure while reading the cache, is not an unsupported layout: the repair is
+left off and pending with a warning, any obsolete pair is removed, and the
+install continues. Discovery never fails `cfw install` or an environment
+update. Copy and removal failures of the pair itself still abort and discard
+the clone. Discovery runs in process so the installer can distinguish typed
+errors without parsing tool output.
 
 Without a private clone, a first installation skips this repair with a warning
 and leaves it pending in the receipt comparison, so a later update can retry.
@@ -213,9 +217,7 @@ installation fallback without publishing a partial pair.
 
 Selection uses the existing patch-set/preset mechanism, with unrestricted
 release applicability. `standard` and `experimental` enable it by default;
-a per-VM block still turns it off. Existing selection, plan and receipt records
-using `system-videocodecd-exp-pv_decoder_flow` migrate through the catalogue's
-rename map, including saved opt-outs. There is no additional public mode or
+a per-VM block still turns it off. There is no additional public mode or
 force flag to bypass discovery. Keep unrelated per-VM overrides when changing
 this identifier; see
 [changing installed patches](../Firmware/post_creation_patch_changes.md).
@@ -258,8 +260,8 @@ missing standard GLES patch. The isolated 27.0 on/off/on control changed only
 the video repair.
 
 The contribution keeps fixture-independent tests for metadata rejection,
-default selection and old opt-outs across releases, unsupported-layout versus
-I/O failure handling, binary ABI admission, shared-cache image
+default selection and explicit opt-outs across releases, unsupported-layout
+versus other discovery errors, binary ABI admission, shared-cache image
 admission, borrowed dispatch
 arguments, handler lifetime, lock restoration, nested scopes, callback-budget
 accounting and concurrent teardown. Temporary UI demos, media and verbose

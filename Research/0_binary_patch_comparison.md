@@ -7,15 +7,21 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > and UUID-bound metadata discovered from the final guest cache. It separates
 > buffer allocation from blocked frame output, guards decoder lifetime and
 > excludes output callbacks from the existing reply budget. `standard` and
-> `experimental` enable it; other presets leave it off. Existing overrides and
-> receipts migrate from the former `exp` identifier. Selection has no release
+> `experimental` enable it; other presets leave it off. Selection has no release
 > or device-family whitelist: installation
 > checks the actual arm64e iOS/iPadOS ABI, runtime exports and private code
 > contracts. The library targets iOS 16; other binary platforms and plain
 > arm64 are skipped with an explicit not-applicable receipt. Unknown private
-> layouts also skip; malformed caches and I/O failures still abort. Offline
-> discovery passes on iOS 26.6.1, 26.6.2, 27.0,
-> 27.1 and 27.2; guest playback is measured on 27.0/27.1 only.
+> layouts also skip. Any other discovery error leaves the repair off and
+> pending with a warning; discovery never fails an install. Offline discovery
+> passes on iOS 26.6.1, 26.6.2, 27.0, 27.1 and 27.2; guest playback is
+> measured on 27.0/27.1 by the author. Maintainer sweep (2026-12-09, iPhone17,3
+> `standard`, fresh machines): 18.6.2 on cloudOS 26.1 skips as an unsupported
+> layout and installs normally; 26.0 (cloudOS 26.1), 26.6.2 (26.4 beta), 27.0.1
+> and 27.2 (27.2) install the pair and `videocodecd` loads it. A 1080p30 HEVC
+> and H.264 clip plays in Safari on all five (two screenshots 5 s apart show
+> moving frames; 900 frames at the end wherever the counter was read). The
+> stalled-callback case itself was not reproduced there.
 > The repair does not edit VideoToolbox's on-disk instructions. Removing both
 > added files restores native behavior on the next daemon launch. Installation
 > and removal use the private disk-clone transaction. Without a clone, a first
