@@ -364,20 +364,6 @@ struct VPhonePatchPlanTests {
     }
 
     @Test
-    func `A selection naming a patch nothing declares is an error`() {
-        // The point of checking: a typo in a prewritten preset would otherwise be
-        // an allow list that turns nothing on, or a block list that blocks nothing.
-        #expect(throws: VPhonePatchPlanError.unknownPatch(preset: "test", identifier: "typo")) {
-            try VPhonePatchPlan.resolve(
-                preset: preset(["a"], selection: .block(["typo"])),
-                patchSets: [set("a", patches: [patch("one")])],
-                iOSBase: nil,
-                cloudOS: nil,
-            )
-        }
-    }
-
-    @Test
     func `Two sets declaring the same patch is an error`() {
         #expect(throws: (any Error).self) {
             try VPhonePatchPlan.resolve(

@@ -584,6 +584,13 @@ struct VPhoneFirmwareSetPatchesCommand: ParsableCommand {
                 "No patch declares \(unknown.joined(separator: ", ")). Run `fw patches` for the identifiers.",
             )
         }
+        let uncarried = VPhonePatchScope.uncarriedPatchMessages(
+            ids: Set(block + allow).sorted(),
+            in: FirmwarePatchSetCatalog.bundled,
+            preset: resolved,
+            presets: FirmwarePatchSetCatalog.builtInPresets,
+        )
+        guard uncarried.isEmpty else { throw ValidationError(uncarried.joined(separator: "\n")) }
         let contradictory = Set(block).intersection(allow).sorted()
         guard contradictory.isEmpty else {
             throw ValidationError(

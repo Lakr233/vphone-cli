@@ -11501,6 +11501,40 @@
         }
       }
     },
+    "Needs a preset that carries %1$@: %2$@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs a preset that carries %1$@: %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ を含むプリセットが必要です: %2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@을(를) 포함하는 프리셋이 필요합니다: %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cần một preset có %1$@: %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要包含 %1$@ 的预设：%2$@"
+          }
+        }
+      }
+    },
     "Needs about %lld GB; %lld GB free." : {
       "localizations" : {
         "en" : {
@@ -12313,6 +12347,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有模板"
+          }
+        }
+      }
+    },
+    "No bundled preset carries %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No bundled preset carries %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を含む付属のプリセットはありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@을(를) 포함하는 번들 프리셋이 없습니다"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có preset đi kèm nào có %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有内置预设包含 %@"
           }
         }
       }
