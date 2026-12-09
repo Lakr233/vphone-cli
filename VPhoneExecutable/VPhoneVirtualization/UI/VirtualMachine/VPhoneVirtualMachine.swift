@@ -23,6 +23,8 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
     let usesHardwareBluetooth: Bool
     /// The manifest's Bluetooth capture setting as the VM started with it.
     let capturesBluetooth: Bool
+    /// The manifest's camera sources as the VM started with them.
+    let cameraSources: [VPhoneCameraSource]
     /// ECID hex string resolved from machineIdentifier (e.g. "0x0012345678ABCDEF").
     let ecidHex: String?
     /// The guest's UDID as CoreDevice lists it, from the ECID; nil when that is unknown.
@@ -311,6 +313,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         holdsDeveloperTunnel = manifest.keepsDeveloperTunnelOpen
         usesHardwareBluetooth = manifest.usesHardwareBluetooth
         capturesBluetooth = manifest.capturesBluetooth
+        cameraSources = manifest.cameraSources ?? []
         usesHardwareKeyboard = manifest.usesHardwareKeyboard
         config.keyboards = usesHardwareKeyboard ? [VZUSBKeyboardConfiguration()] : []
         print("[vphone] Hardware keyboard: \(usesHardwareKeyboard ? "enabled" : "disabled")")

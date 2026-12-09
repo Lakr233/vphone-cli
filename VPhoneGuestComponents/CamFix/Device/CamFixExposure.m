@@ -17,7 +17,7 @@
 static BOOL cfx_is_vcam_device(id dev) {
   NSString *uid = nil;
   @try { uid = [dev valueForKey:@"uniqueID"]; } @catch (NSException *e) {}
-  return [uid isEqualToString:VCAM_UID];
+  return cfx_vcam_index_for_uid(uid) >= 0;
 }
 
 static IMP cfx_orig_aperture, cfx_orig_iso, cfx_orig_exposure;

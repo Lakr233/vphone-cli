@@ -51,25 +51,22 @@
  *    connection ask for. (Session/CamFixVideoDelivery.m,
  *    Frame/CamFixFrameGeometry.c)
  *
- * 9. Front-camera alias: an empty front or back device lookup gets the vcam
- *    device, whose position follows the side asked for.
- *    (Device/CamFixFrontCamera.m)
+ * 9. Exposure state: aperture, ISO, exposure and frame durations on the vcam
+ *    devices, and the same numbers in each delivered frame's {Exif}.
+ *    (Device/CamFixExposure.m)
  *
- * 10. Exposure state: aperture, ISO, exposure and frame durations on the vcam
- *     device, and the same numbers in each delivered frame's {Exif}.
- *     (Device/CamFixExposure.m)
- *
- * 11. -[AVCaptureVideoDataOutput recommendedVideoSettingsForAssetWriterWithOutputFileType:]:
+ * 10. -[AVCaptureVideoDataOutput recommendedVideoSettingsForAssetWriterWithOutputFileType:]:
  *     H.264 at the delivered size instead of 0x0.
  *     (Session/CamFixAssetWriterSettings.m)
  *
- * 12. AVCaptureMovieFileOutput recording: the shm frames are written to the
+ * 11. AVCaptureMovieFileOutput recording: the shm frames are written to the
  *     requested movie file and the recording delegate gets its start and
  *     finish callbacks, so Camera.app's VIDEO mode saves a movie.
  *     (Movie/CamFixMovieRecording.m)
  *
- * Frames come from the vphoned shared frame file through the shared data
- * plane (Frame/CamFixFrameSource.m). Diagnostics go to the shared camera
+ * Frames come from the vphoned shared frame file of the camera each session
+ * or output is bound to (Back vphone:vcam:0, Front vphone:vcam:1), through
+ * the shared data plane (Frame/CamFixFrameSource.m). Diagnostics go to the shared camera
  * media directory, written by cfxlog.
  */
 
@@ -92,7 +89,6 @@ static void cfx_install_all_hooks(void) {
     cfxlog(@"installing hooks (process=%@, pid=%d)",
            NSProcessInfo.processInfo.processName ?: @"?", getpid());
     cfx_install_setActiveFormat_hook();
-    cfx_install_front_camera_alias();
     cfx_install_exposure_hooks();
     cfx_install_asset_writer_settings();
     cfx_install_capturePhoto_hook();

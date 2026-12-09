@@ -130,6 +130,8 @@ BOOL cfx_delegate_registers_still_requests(id delegate) {
 }
 
 void cfx_drive_capture(id output, id delegate, id settings) {
+  // The photo comes from the camera the output is bound to.
+  int cam = cfx_output_vcam_index(output);
   // Extract uniqueID from AVMomentCaptureSettings.
   int64_t uid = 0;
   @try {
@@ -169,9 +171,9 @@ void cfx_drive_capture(id output, id delegate, id settings) {
     cfxlog(@"[drive] registry lookup threw: %@", e);
   }
 
-  // Build IOSurface from shm.
+  // Build IOSurface from the camera's shm.
   uint32_t w = 0, h = 0;
-  IOSurfaceRef surf = cfx_build_iosurface_from_shm(&w, &h);
+  IOSurfaceRef surf = cfx_build_iosurface_from_shm(cam, &w, &h);
   if (!surf || !w || !h) {
     cfxlog(@"[drive] no IOSurface — falling back to error finish");
     NSError *err = [NSError errorWithDomain:AVFoundationErrorDomain
@@ -195,7 +197,7 @@ void cfx_drive_capture(id output, id delegate, id settings) {
   }
 
   // Stamp it with our JPEG so fileDataRepresentation returns our bytes.
-  NSData *jpeg = cfx_stamp_photo(photo);
+  NSData *jpeg = cfx_stamp_photo(photo, cam);
   cfxlog(@"[drive] photo stamped jpeg=%lu bytes", (unsigned long)jpeg.length);
 
   // Fire the FULL standard delegate sequence. CAMCaptureEngine tracks

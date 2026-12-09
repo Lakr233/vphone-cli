@@ -95,11 +95,12 @@ static id cfx_first_video_connection(id out) {
 }
 
 // The size this output's frames will have: the preset turned for the
-// connection, or the portrait / landscape crop of the shm frame.
+// connection, or the portrait / landscape crop of the frame of the camera
+// the output is bound to.
 BOOL cfx_output_frame_size(id out, uint32_t *w, uint32_t *h) {
   uint32_t pw = 0, ph = 0, fw = 0, fh = 0;
   cfx_preset_size(out, &pw, &ph);
-  if (!cfx_shm_frame_size(&fw, &fh)) return NO;
+  if (!cfx_shm_frame_size(cfx_output_vcam_index(out), &fw, &fh)) return NO;
   cfx_frame_plan_t plan;
   double zoom = [cfx_overrides()[@"zoom"] doubleValue];
   if (cfx_frame_plan(fw, fh, pw, ph, cfx_connection_angle(cfx_first_video_connection(out)),
@@ -111,7 +112,7 @@ BOOL cfx_output_frame_size(id out, uint32_t *w, uint32_t *h) {
   return YES;
 }
 
-static CMSampleBufferRef cfx_build_cmsb_for(id out, id conn) {
+static CMSampleBufferRef cfx_build_cmsb_for(int cam, id out, id conn) {
   NSDictionary *ov = cfx_overrides();
   uint32_t fmt = cfx_output_pixel_format(out);
   int angle = cfx_connection_angle(conn);
@@ -125,7 +126,7 @@ static CMSampleBufferRef cfx_build_cmsb_for(id out, id conn) {
 
   uint32_t w = 0, h = 0;
   CMSampleBufferRef sb =
-      cfx_build_oriented_cmsb(fmt, pw, ph, angle, zoom, turns, mirror, &w, &h);
+      cfx_build_oriented_cmsb(cam, fmt, pw, ph, angle, zoom, turns, mirror, &w, &h);
   // Override `dumpFrame`: every 3 s, save what the client receives.
   static CFAbsoluteTime dumpedAt = 0;
   if (sb && [ov[@"dumpFrame"] boolValue] && CFAbsoluteTimeGetCurrent() - dumpedAt > 3) {
@@ -157,6 +158,8 @@ void cfx_deliver_video_frames_once(void) {
   if (!dataOutCls) return;
 
   for (id sess in sessions) {
+    int cam = cfx_session_vcam_index(sess);
+    if (cam < 0) continue;
     NSArray *outputs = nil;
     @try { outputs = [sess valueForKey:@"outputs"]; } @catch (NSException *e) { continue; }
     for (id out in outputs) {
@@ -172,7 +175,7 @@ void cfx_deliver_video_frames_once(void) {
         BOOL enabled = NO;
         @try { enabled = [[conn valueForKey:@"enabled"] boolValue]; } @catch (NSException *e) {}
         if (!enabled) continue;
-        CMSampleBufferRef sb = cfx_build_cmsb_for(out, conn);
+        CMSampleBufferRef sb = cfx_build_cmsb_for(cam, out, conn);
         if (!sb) continue;
         cfx_video_deliver_count++;
         dispatch_async(q ?: dispatch_get_main_queue(), ^{

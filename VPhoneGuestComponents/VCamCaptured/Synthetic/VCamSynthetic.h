@@ -9,24 +9,27 @@
 
 #pragma GCC visibility push(hidden)
 
-// Published as the synthetic source's CaptureDeviceID attribute, and matched
-// against by the -[BWFigCaptureDeviceVendor copyDeviceWithID:…] hook. One
-// definition: the two must stay identical or the device lookup stops matching.
-extern NSString *const kVccSynthDeviceID;
+// Camera cam's CaptureDeviceID attribute (vphone:vcam:device:<cam>), or nil
+// out of range. The -[BWFigCaptureDeviceVendor copyDeviceWithID:…] hook
+// matches it through vphone_vcam_index_for_capture_device_id; both follow the
+// table in VCamCameraIndex.h.
+NSString *vcc_synth_device_id(int cam);
 
-// Opaque unique ID of the one realtime video stream this source publishes.
-extern NSString *const kVccSynthStreamID;
+// Opaque unique ID of the one realtime video stream camera cam publishes
+// (vphone:vcam:stream:video:<cam>), or nil out of range.
+NSString *vcc_synth_stream_id(int cam);
 
-// The FigCaptureSourceBacking describing the synthetic source (attributes
-// and formats), or nil when a required class or key is missing.
-id vcc_build_backing(void);
+// The FigCaptureSourceBacking describing camera cam (attributes and
+// formats), or nil when cam is out of range or a required class or key is
+// missing. Camera 0 is the Back camera, camera 1 the Front camera.
+id vcc_build_backing(int cam);
 
 // YES where the daemon publishes its sources from the backings provider
 // (iOS 27) rather than from `_sSourceList` (iOS 26.x).
 BOOL vcc_provider_publishes_sources(void);
 
-// Adds the synthetic backing to a FigCaptureSourceBackingsProvider's
-// backings, so the source manager made from it publishes the camera. Does
+// Adds both cameras' backings to a FigCaptureSourceBackingsProvider's
+// backings, so the source manager made from it publishes the cameras. Does
 // nothing where the daemon still publishes from `_sSourceList`.
 void vcc_provider_add_synthetic_camera(id provider);
 

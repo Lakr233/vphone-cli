@@ -11,17 +11,18 @@
 // `+addEndpoint:endpointUniqueID:endpointType:endpointPID:endpointProxyPID:
 //   endpointAuditToken:endpointProxyAuditToken:endpointCameraUniqueID:`
 // class method. Each endpoint carries the requesting client's audit token
-// and the camera unique-ID they want frames for. Our synth's unique-ID is
-// "vphone:vcam:0", so any endpoint whose cameraUniqueID matches that string
-// is a client expecting frames from us.
+// and the camera unique-ID they want frames for. Our synths' unique-IDs are
+// "vphone:vcam:0" (Back) and "vphone:vcam:1" (Front), so any endpoint whose
+// cameraUniqueID matches one of them is a client expecting frames from us.
 //
-// We swizzle the class method below to log every registration. Once we
+// We swizzle the class method below to log every registration and to point
+// the frame drives (vcc_drive_camera) at the named camera. Once we
 // see Camera.app (or rpcserver_ios) publishing an endpoint for our synth,
 // we know the next sub-stage is to build a `-[CMCaptureFrameSenderService
 // sendFrame:]` call path that pushes CMSampleBuffers built from our shm
 // `vcc_latest_frame` into each registered endpoint.
 //
-// This hook is observation-only; it does not deliver frames yet.
+// This hook does not deliver frames itself.
 
 static IMP vcc_add_endpoint_orig_imp = NULL;
 
@@ -48,6 +49,16 @@ static BOOL vcc_add_endpoint_hook(id self,
                                   id endpointCameraUniqueID) {
   vcc_log(@"  +addEndpoint cameraID=%@ pid=%d type=%d endpointUniqueID=%@",
           endpointCameraUniqueID, endpointPID, endpointType, endpointUniqueID);
+  // The endpoint names the camera the client is about to run; the frame
+  // drives follow it.
+  if ([endpointCameraUniqueID isKindOfClass:[NSString class]]) {
+    int cam = vphone_vcam_index_for_uid([endpointCameraUniqueID UTF8String]);
+    int previous = atomic_load(&vcc_drive_camera);
+    vphone_vcam_update_drive(&vcc_drive_camera, cam);
+    if (cam >= 0 && previous != cam) {
+      vcc_log(@"  drive camera -> %d (%@)", cam, endpointCameraUniqueID);
+    }
+  }
   if (!vcc_add_endpoint_orig_imp) return NO;
   VccAddEndpointFn orig = (VccAddEndpointFn)vcc_add_endpoint_orig_imp;
   BOOL ok = orig(self, _cmd, endpoint, endpointUniqueID, endpointType,

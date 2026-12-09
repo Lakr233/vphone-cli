@@ -19,7 +19,8 @@ struct VPhoneCameraFrame: Sendable {
 /// see the queue isolation, so we opt out of the strict-concurrency
 /// check.
 protocol VPhoneFrameProducer: AnyObject, Sendable {
-    func start()
+    /// Throws when the source can no longer deliver frames.
+    func start() throws
     func stop()
     func nextFrame() -> VPhoneCameraFrame?
 }
@@ -164,6 +165,23 @@ final class VPhoneVideoFileProducer: VPhoneFrameProducer, @unchecked Sendable {
         videoTrack = loaded.track
         composition = Self.letterboxComposition(loaded, width: width, height: height)
         try restartReader()
+    }
+
+    /// The file is read again on every loop, so one deleted since the
+    /// source was opened fails here rather than going quiet.
+    func start() throws {
+        try Self.checkReadable(url)
+    }
+
+    static func checkReadable(_ url: URL) throws {
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            throw error("The video file \(url.path) is missing or cannot be read.")
+        }
+    }
+
+    static func error(_ message: String) -> NSError {
+        NSError(domain: "VPhoneVideoFileProducer", code: 3,
+                userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     private struct LoadedTrack {

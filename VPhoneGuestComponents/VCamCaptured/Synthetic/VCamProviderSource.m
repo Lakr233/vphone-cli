@@ -9,8 +9,8 @@
 // FigVideoCaptureSourceCreateFromBacking for video backings. The shared
 // FigCaptureSourceManager is itself made from that array.
 //
-// So the synthetic camera is published by adding its backing to the
-// provider's `_sourceBackings`, before the source manager is created. The
+// So the synthetic cameras (Back and Front) are published by adding their
+// backings to the provider's `_sourceBackings`, before the source manager is created. The
 // provider is the one VCamMicrophoneSource.m serves when the daemon could
 // build none of its own, which is the case on every VM. See
 // Research/Guest/virtual_camera_transport.md.
@@ -34,12 +34,14 @@ void vcc_provider_add_synthetic_camera(id provider) {
             [backings class]);
     return;
   }
-  id backing = vcc_build_backing();
-  if (!backing) {
-    vcc_log(@"  provider camera: no synthetic backing");
-    return;
+  for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
+    id backing = vcc_build_backing(cam);
+    if (!backing) {
+      vcc_log(@"  provider camera %d: no synthetic backing", cam);
+      continue;
+    }
+    [(NSMutableArray *)backings addObject:backing];
+    vcc_log(@"  provider camera %d: added synthetic backing %p, %lu backing(s)",
+            cam, backing, (unsigned long)[(NSMutableArray *)backings count]);
   }
-  [(NSMutableArray *)backings addObject:backing];
-  vcc_log(@"  provider camera: added synthetic backing %p, %lu backing(s)",
-          backing, (unsigned long)[(NSMutableArray *)backings count]);
 }

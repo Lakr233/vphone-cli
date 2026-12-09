@@ -16,7 +16,7 @@ static void cfx_setActiveFormat_hook(id self, SEL _cmd, id fmt,
     NSString *uid = nil;
     @try { uid = [self valueForKey:@"uniqueID"]; } @catch (NSException *e) {}
     cfxlog(@"[setActiveFormat:nil] device.uid=%@ preset=%@", uid, preset);
-    if ([uid isEqualToString:VCAM_UID]) {
+    if (cfx_vcam_index_for_uid(uid) >= 0) {
       // Substitute the first available format from the device's -formats list.
       NSArray *fmts = nil;
       @try { fmts = [self valueForKey:@"formats"]; } @catch (NSException *e) {}

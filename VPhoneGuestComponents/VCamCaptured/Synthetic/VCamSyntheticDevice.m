@@ -1,3 +1,6 @@
+#include <stdatomic.h>
+
+#include "VCamFrames.h"
 #include "VCamImage.h"
 #include "VCamSynthetic.h"
 
@@ -254,7 +257,11 @@ static id vcc_copy_device_hook(id self,
   vcc_log(@"  [copyDeviceWithID] deviceID=%@ clientPID=%d inform=%d",
           deviceID, clientPID, informClient);
 
-  if ([deviceID isEqualToString:kVccSynthDeviceID]) {
+  int cam = vphone_vcam_index_for_capture_device_id(deviceID.UTF8String);
+  if (cam >= 0) {
+    int previous = atomic_load(&vcc_drive_camera);
+    vphone_vcam_update_drive(&vcc_drive_camera, cam);
+    if (previous != cam) vcc_log(@"  drive camera -> %d (%@)", cam, deviceID);
     id synth = vcc_make_synth_device(deviceID);
     if (err) *err = 0;
     vcc_log(@"  [copyDeviceWithID] -> synth %p (class=%s err=0)",

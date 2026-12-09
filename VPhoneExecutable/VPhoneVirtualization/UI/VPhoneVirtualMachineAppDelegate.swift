@@ -142,7 +142,9 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
 
             // The visionOS guest agent has no host camera endpoint.
             if !options.isVisionOSGuest {
-                cameraServer = VPhoneCameraServer()
+                let server = VPhoneCameraServer()
+                server.setSources(VPhoneCameraSourceList(vm.cameraSources))
+                cameraServer = server
             }
 
             if let device = vm.virtualMachine.socketDevices.first as? VZVirtioSocketDevice {
@@ -339,6 +341,11 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             }
             if let camServer = cameraServer {
                 mc.cameraServer = camServer
+                mc.saveCameraSources = { [config = command.config] sources in
+                    let manifest = try VPhoneVirtualMachineManifest.load(from: config)
+                    try manifest.updating(cameraSources: sources).write(to: config)
+                    try VPhoneHostFilePermissions.makeAccessible(at: config)
+                }
                 camServer.onConnectionStateChange = { [weak mc] connected in
                     Task { @MainActor in
                         mc?.updateCameraConnectionState(connected: connected)

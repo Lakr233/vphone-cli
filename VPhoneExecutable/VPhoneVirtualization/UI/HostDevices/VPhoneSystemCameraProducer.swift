@@ -34,9 +34,9 @@ final class VPhoneSystemCameraProducer: NSObject, VPhoneFrameProducer,
     AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable
 {
     private let session = AVCaptureSession()
-    // Shared queue orders stop of the old camera before start of its replacement.
-    private static let captureQueue = DispatchQueue(label: "com.vphone.camera.capture")
-    private let queue = VPhoneSystemCameraProducer.captureQueue
+    // Each producer has its own queue: two system cameras may run at once.
+    private let queue = DispatchQueue(label: "com.vphone.camera.capture")
+    private let device: AVCaptureDevice
     private let lock = NSLock()
     private var latest: CVPixelBuffer?
     private var rotation: VPhoneCameraRotation = .upright
@@ -48,7 +48,6 @@ final class VPhoneSystemCameraProducer: NSObject, VPhoneFrameProducer,
         self.width = width
         self.height = height
         self.rotation = rotation
-        super.init()
         // Permission is requested by the explicit menu action, before creating
         // a device input. Selecting this source alone does not start capture.
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
@@ -59,6 +58,8 @@ final class VPhoneSystemCameraProducer: NSObject, VPhoneFrameProducer,
             throw Self.error(deviceID == nil ? "No system camera is available." :
                 "The selected camera is no longer available. Choose another camera.")
         }
+        self.device = device
+        super.init()
         session.beginConfiguration()
         defer { session.commitConfiguration() }
         if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
@@ -77,7 +78,13 @@ final class VPhoneSystemCameraProducer: NSObject, VPhoneFrameProducer,
         session.addOutput(output)
     }
 
-    func start() {
+    func start() throws {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+            throw Self.error("Camera access has not been granted.")
+        }
+        guard device.isConnected else {
+            throw Self.error("The selected camera is no longer available. Choose another camera.")
+        }
         queue.async { [self] in
             if !session.isRunning { session.startRunning() }
         }

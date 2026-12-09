@@ -147,6 +147,12 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
     public var capturesBluetooth: Bool {
         bluetoothCapture ?? false
     }
+    // MARK: - Camera
+
+    /// The host camera sources and the guest camera sides each feeds. Nil
+    /// in manifests that never saved camera sources; empty when the VM has
+    /// none.
+    @LossyCameraSources public private(set) var cameraSources: [VPhoneCameraSource]?
 
     // MARK: - Display
 
@@ -526,6 +532,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         holdsDeveloperTunnel: Bool? = nil,
         hardwareBluetooth: Bool? = nil,
         bluetoothCapture: Bool? = nil,
+        cameraSources: [VPhoneCameraSource]? = nil,
     ) {
         schemaVersion = Self.currentSchemaVersion
         self.platformType = platformType
@@ -546,6 +553,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         self.holdsDeveloperTunnel = holdsDeveloperTunnel
         self.hardwareBluetooth = hardwareBluetooth
         self.bluetoothCapture = bluetoothCapture
+        self.cameraSources = cameraSources
     }
 
     // MARK: - Creation
@@ -718,6 +726,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         holdsDeveloperTunnel: Bool? = nil,
         hardwareBluetooth: Bool? = nil,
         bluetoothCapture: Bool? = nil,
+        cameraSources: [VPhoneCameraSource]? = nil,
     ) -> VPhoneVirtualMachineManifest {
         VPhoneVirtualMachineManifest(
             platformType: platformType,
@@ -738,6 +747,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             holdsDeveloperTunnel: holdsDeveloperTunnel ?? self.holdsDeveloperTunnel,
             hardwareBluetooth: hardwareBluetooth ?? self.hardwareBluetooth,
             bluetoothCapture: bluetoothCapture ?? self.bluetoothCapture,
+            cameraSources: cameraSources ?? self.cameraSources,
         )
     }
 
@@ -762,6 +772,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             holdsDeveloperTunnel: holdsDeveloperTunnel,
             hardwareBluetooth: hardwareBluetooth,
             bluetoothCapture: bluetoothCapture,
+            cameraSources: cameraSources,
         )
     }
 
@@ -788,6 +799,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             holdsDeveloperTunnel: holdsDeveloperTunnel,
             hardwareBluetooth: hardwareBluetooth,
             bluetoothCapture: bluetoothCapture,
+            cameraSources: cameraSources,
         )
     }
 }

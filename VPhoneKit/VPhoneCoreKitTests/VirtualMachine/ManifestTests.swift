@@ -161,6 +161,83 @@ struct ManifestTests {
         #expect(edited.updating(bluetoothCapture: !enabled).capturesBluetooth == !enabled)
     }
 
+    // MARK: - cameraSources
+
+    @Test func `old manifests have no camera sources`() throws {
+        let data = try PropertyListEncoder().encode(sampleManifest())
+        let plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(plist["cameraSources"] == nil)
+        let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
+        #expect(loaded.cameraSources == nil)
+    }
+
+    @Test func `camera sources survive plist and unrelated edits`() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sources = [
+            VPhoneCameraSource(kind: .systemCamera, cameraDeviceID: "cam-1", rotation: 1, back: true),
+            VPhoneCameraSource(kind: .videoFile, videoPath: "/tmp/clip.mov", front: true),
+            VPhoneCameraSource(kind: .testPattern),
+        ]
+        let url = dir.appendingPathComponent("config.plist")
+        try sampleManifest().updating(cameraSources: sources).write(to: url)
+        let loaded = try VPhoneVirtualMachineManifest.load(from: url)
+        #expect(loaded.cameraSources == sources)
+
+        let edited = loaded.updating(cpuCount: 4, syncsHostLocation: true)
+        #expect(edited.cameraSources == sources)
+        #expect(edited.updating(guestDevice: .default).cameraSources == sources)
+        #expect(edited.updating(romImages: .default).cameraSources == sources)
+
+        var rotated = sources
+        rotated[0].rotation = 3
+        try edited.updating(cameraSources: rotated).write(to: url)
+        #expect(try VPhoneVirtualMachineManifest.load(from: url).cameraSources == rotated)
+
+        try edited.updating(cameraSources: []).write(to: url)
+        #expect(try VPhoneVirtualMachineManifest.load(from: url).cameraSources == [])
+    }
+
+    /// Bad entries are dropped, a bad rotation is 0, and the sides are
+    /// normalized; the manifest still loads.
+    @Test func `bad camera sources never stop the config loading`() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let url = dir.appendingPathComponent("config.plist")
+        try sampleManifest().write(to: url)
+        var plist = try #require(PropertyListSerialization.propertyList(
+            from: Data(contentsOf: url), format: nil,
+        ) as? [String: Any])
+        plist["cameraSources"] = [
+            ["kind": "hologram", "front": true, "back": true],
+            ["kind": "videoFile", "front": true, "back": true],
+            ["kind": "videoFile", "videoPath": "", "front": true, "back": false],
+            ["kind": "systemCamera", "rotation": 9, "front": false, "back": false],
+            ["kind": "testPattern", "front": "yes", "back": false],
+            ["kind": "videoFile", "videoPath": "relative.mov", "front": false, "back": false],
+        ]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: url)
+
+        let loaded = try VPhoneVirtualMachineManifest.load(from: url)
+        let sources = try #require(loaded.cameraSources)
+        #expect(sources.map(\.kind) == [.systemCamera, .videoFile])
+        #expect(sources[0].rotation == 0)
+        #expect(sources[1].videoPath == "relative.mov")
+        #expect(sources.filter(\.front).count == 1)
+        #expect(sources.filter(\.back).count == 1)
+        #expect(sources[0].front && sources[0].back)
+
+        plist["cameraSources"] = "not a list"
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: url)
+        #expect(try VPhoneVirtualMachineManifest.load(from: url).cameraSources == nil)
+    }
+
     @Test func `network config round trips through plist`() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)

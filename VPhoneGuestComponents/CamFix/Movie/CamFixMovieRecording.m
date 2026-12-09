@@ -29,6 +29,8 @@
 
 @interface CfxMovieRecorder : NSObject
 @property(nonatomic, weak) id output;
+// The virtual camera the output was bound to when recording started.
+@property(nonatomic) int cam;
 @property(nonatomic, strong) id delegate;
 @property(nonatomic, copy) NSURL *url;
 @property(nonatomic, copy) NSArray *connections;
@@ -105,7 +107,7 @@ static void cfx_recorder_tick(CfxMovieRecorder *r) {
   if (r.stopping) return;
   uint32_t w = 0, h = 0;
   CMSampleBufferRef sb =
-      cfx_build_oriented_cmsb(VCC_FMT_420V, 0, 0, 0, 1.0, 0, NO, &w, &h);
+      cfx_build_oriented_cmsb(r.cam, VCC_FMT_420V, 0, 0, 0, 1.0, 0, NO, &w, &h);
   if (!sb) return;
   CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sb);
   if (!pb) {
@@ -323,17 +325,20 @@ static IMP cfx_orig_movie_recordedDuration = NULL;
 static IMP cfx_orig_movie_outputFileURL = NULL;
 
 static void cfx_movie_start_hook(id self, SEL _cmd, NSURL *url, id delegate) {
-  if (!cfx_output_is_for_vcam(self)) {
+  int cam = cfx_output_vcam_index(self);
+  if (cam < 0) {
     ((void (*)(id, SEL, NSURL *, id))cfx_orig_movie_start)(self, _cmd, url, delegate);
     return;
   }
-  cfxlog(@"[movie] startRecordingToOutputFileURL: %@ delegate=%@", url.path, delegate);
+  cfxlog(@"[movie] startRecordingToOutputFileURL: %@ delegate=%@ camera=%d", url.path, delegate,
+         cam);
   CfxMovieRecorder *previous = cfx_recorder_for(self);
   if (previous) {
     dispatch_async(previous.queue, ^{ cfx_recorder_finish(previous); });
   }
   CfxMovieRecorder *r = [CfxMovieRecorder new];
   r.output = self;
+  r.cam = cam;
   r.delegate = delegate;
   r.url = url;
   @try { r.connections = [self valueForKey:@"connections"]; } @catch (NSException *e) {}
@@ -427,7 +432,9 @@ static id cfx_capabilities_init_hook(id self, SEL _cmd, id hostProcess) {
   Ivar iv = caps ? class_getInstanceVariable(object_getClass(caps), "_videoSupported") : NULL;
   if (!iv) return caps;
   BOOL *flag = (BOOL *)((char *)(__bridge void *)caps + ivar_getOffset(iv));
-  if (!*flag && [AVCaptureDevice deviceWithUniqueID:VCAM_UID]) {
+  if (!*flag &&
+      cfx_vcam_index_for_uid(
+          [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo].uniqueID) >= 0) {
     *flag = YES;
     cfxlog(@"[movie] CAMCaptureCapabilities: video supported (vcam device present)");
   }
