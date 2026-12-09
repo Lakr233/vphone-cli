@@ -261,6 +261,7 @@ public enum FirmwarePatchSetCatalog {
     /// The standalone X1 images join from their table, so a new entry is blocked
     /// here without a second list.
     public static let tvOSBlockedPatches: Set<String> = Set<String>([
+        FirmwareGuestSystemPatchSet.videoDecoderFlow,
         FirmwareGuestSystemPatchSet.glesDepthClip,
         FirmwareGuestSystemPatchSet.metalCacheReuseKey,
         FirmwareGuestSystemPatchSet.glesPointDraw,
