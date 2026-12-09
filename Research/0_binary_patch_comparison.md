@@ -6803,6 +6803,43 @@ The host VM view now derives its input geometry from the active Duo viewport (`a
 
 > **Duo: a hardware-shaped inner display, and DeviceHub's controls (2026-10-29 late, PR Lakr233/vphone-cli#774):** supersedes the clone redirect above and closes both of its open items. In `system-springboard-cfw-fold_display`, backboardd's inner `CAWindowServerVirtualDisplay` is now a portrait 2007×2853 framebuffer at 3× (the simulator's inner `CADisplay`), its `extendedProperties` adding `DisplayRotation` 270, `DisplayScale` 3, `ChromeIdentifier` `com.apple.dt.devicekit.chrome.phone14` and `DeviceCornerRadius` 55 beside `DeviceSurfaceType` 2; its one 120 Hz timing is 2007×2853; the digitizer's 270° position turn and both clone hooks (`addClone:options:`, `removeClone:`) are removed; SpringBoard's compositor draws the inner display's frames onto the panel without a turn. SpringBoard lays the inner UI out at interface orientation 90 into that framebuffer. Row 26's `libdevicehubfix`: `dtremotedisplayd` answers `0x184` (adds `0x100`, drops system audio `0x8`, video output by display ID: DeviceHub draws each integrated panel from its own stream and shows its pose controls only then); in `dtdeviceinfod`, `CADisplay` `displayType` answers 0 (integrated) and `pointScale` 3 for the display named `VPhone Duo Inner`; the `CMAngleManager` stand-in skips `-[CMAngleManagerInternal stopAngleUpdatesPrivate]` (reached from `-[CMAngleManager dealloc]`, it asserts the real hinge notifier is available and aborted `dtdeviceinfod` whenever DeviceHub reconnected), its `minAngleDegrees`/`maxAngleDegrees` return floats, and its `angleDegrees`, `mechanicalAngleDegrees` and `velocityDegreesPerSeconds` return floats, as `dtdeviceinfod`'s `CMAngle_Bridge` declares them (`Tf`, read from `s0`): doubles read as 0° for every whole angle, which in book (where DeviceHub takes the angle from this stream) drew the device nearly shut and focused the cover; `CMDeviceStateManager`'s A is the device orientation vphoned publishes (`VPhoneDeviceOrientation`). vphoned (no binary change) decodes DeviceHub's vendor-defined HID controls (usage page `0xFF61`, usage `0x5B`, an IOKit binary-serialized dictionary from the DDI's `dtuhidd`) and folds or turns through `display.posture`'s paths. **Validated on iPhone19,4 27.1 (24A94425), sbdisplay-duo:** open and closed from DeviceHub's buttons follow and settle; book at 130° (DeviceHub's preset) draws the inner face upright with a vertical crease, as DeviceHub draws a simulator Duo; open and book fill the panel without black bars; 48 scripted folds over every path came back in the expected orientation; `display.rotation` 0/90/180/270 on the open inner panel turns it and DeviceHub's model with it. **Open:** DeviceHub's orientation picker and its book button were not pressed since the float fix (both run the paths measured above). **With the foldable product-id** (on in standard since Lakr233/vphone-cli#778) both `dtdeviceinfod` stand-ins (`CMAngleManager`, `CMDeviceStateManager`) step aside for CoreMotion's own managers, and locationd's relay takes DeviceHub's controls itself (dtuhidd's avpCustom service has the host controls' usage) while vphoned keeps the virtual hinge on each slider value and lights a sleeping cover before an opening run; measured on sbdisplay-duo, one guest fold per DeviceHub click. **2026-10-30:** in `system-springboard-cfw-fold_display` FoldDisplay turns SpringBoard's fold fade to black off for folds made awake (`SBDeviceContinuousFoldInteractionSettings.fadeToBlackEnabled`, via `+[SBDeviceContinuousFoldInteractionDomain rootSettings]`; kept for a fold that starts with the panel off or just lit, where it hides the inner content the effect carries over) and hands the shared panel to the inner display inside the primary-swap callback, so opening out of closed shows a few dark frames instead of 0.12 to 0.2 s of black (`Research/Guest/iphone_duo_bringup.md`, "the fold's fade to black on one panel").
 
+### Duo scanout handoff when closing (2026-12-07)
+
+On iOS 27.2, SpringBoard can report the cover as primary and complete the
+fold while keeping the outgoing inner display lit for three seconds. The
+`primaryWindowScene` getter can still name the outgoing scene during that
+overlap, leaving the shared scanout on a black inner display. FoldDisplay
+uses the built-in scene in the primary-swap callback as the scanout owner
+while both panels request power. Once one panel stops requesting power,
+FoldDisplay reads the coordinator again.
+
+Measured on an iPhone19,4 guest (24B91020) with a foreground UIKit app and
+Settings. Closing from full or partial open through Device Hub and closing
+directly with `display.posture` reproduced the sustained black interval on
+stock 2.19.0. The updated component eliminated that interval in four
+matched checks. Two checks sampled a single black frame. The inner
+backlight still stayed on for SpringBoard's three-second prewarm.
+
+On a longer-running guest the power hooks continued to run, but neither
+direction logged the primary-swap callback. Closing again left the shared
+scanout on the inner display until its prewarm expired. To reproduce this
+independently of the trigger, a diagnostic build ran SpringBoard's original
+callback and skipped only FoldDisplay's handling of a cover destination.
+The cover was already primary in both the coordinator and the resolver's
+applied modes while FoldDisplay retained the previous inner destination.
+
+The callback destination now expires when the coordinator agrees or a new
+transition begins. A short, coalesced check of the coordinator after a
+content-mode transition or a power request that lights both panels also
+handles interactive swaps that finish later or bypass the observer. The
+check follows the committed primary scene. During the injected failure, a
+cover handoff took place before inner-display prewarm expired in four checks
+(open, book, just unlocked, and locked). No sampled frame was fully black.
+The build without fault injection also completed 12 consecutive open/close
+cycles through Device Hub and direct posture requests, including book and
+after wake. The longest sampled black interval in that run was 0.41 s.
+The cause of the natural callback omission has not been isolated.
+
 ## HomeView shell Metal compiler lookup (2026-10-30)
 
 The existing `system-breadboard-exp-mach_lookup` patch now also appends exactly
