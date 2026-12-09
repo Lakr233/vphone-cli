@@ -106,8 +106,16 @@ done
 /bin/cp "$command_products/vphone-cli" "$macos/vphone-cli"
 /bin/cp "$amfi_products/vphone-escalator" "$macos/vphone-escalator"
 # kmutil of another macOS, inserted into its ad hoc signed copy to link a
-# kernelcache mix as the user (KernelCollectionToolchain). arm64e like kmutil.
-/usr/bin/xcrun clang -arch arm64e -dynamiclib -O2 -Wall -Werror -mmacosx-version-min=15.0 \
+# kernelcache mix as the user (KernelCollectionToolchain). Universal arm64e +
+# arm64e.x1 when Xcode supports arm64e.x1, so M6 / macOS 27 X1-only hosts can
+# run their arm64e.x1 kmutil slice too.
+kmutil_shim_archs=(-arch arm64e)
+kmutil_shim_probe="${TMPDIR:-/tmp}/vp-kmutil-shim-x1.$$.o"
+if /usr/bin/xcrun clang -arch arm64e.x1 -x c -c /dev/null -o "$kmutil_shim_probe" 2>/dev/null; then
+    kmutil_shim_archs+=(-arch arm64e.x1)
+fi
+/bin/rm -f "$kmutil_shim_probe"
+/usr/bin/xcrun clang "${kmutil_shim_archs[@]}" -dynamiclib -O2 -Wall -Werror -mmacosx-version-min=15.0 \
     -install_name @rpath/libvphone-kmutil-shim.dylib \
     -o "$macos/libvphone-kmutil-shim.dylib" \
     "$root/VPhoneExecutable/VPhoneCommand/VPhoneKmutilShim/VPhoneKmutilShim.c"

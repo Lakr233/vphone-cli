@@ -165,6 +165,22 @@ public enum FirmwareGuestSystemPatchSet {
     /// accidentally keep using the non-strict bootstrap conversion path.
     public static let arm64eX1OptionalImages = arm64eX1DebugImages + arm64eX1AccessibilityImages
 
+    /// Userspace ARM64E_X1 static lowering patches. On a host that executes
+    /// FEAT_PAuth_LR and FEAT_CPA natively (matching `vp_probe_native_x1` in
+    /// `VPhoneX1Exception.c`), PID 1 installs no runtime X1 trap handler and
+    /// standalone binaries run natively, so lowering shared-cache or bootstrap
+    /// images would mix SP-only and SP+PC PAC frames in one process.
+    public static let arm64eX1UserspaceLoweringPatches: Set<String> = Set([
+        arm64eX1DyldBootstrap,
+        arm64eX1CacheBootstrap,
+        arm64eX1CacheRemaining,
+        arm64eX1LaunchdBootstrap,
+        arm64eX1FsckBootstrap,
+        arm64eX1MountBootstrap,
+        arm64eX1CIBarcode,
+        arm64eX1HomePopAccessibility,
+    ] + arm64eX1OptionalImages.map(\.identifier))
+
     public static let paravirtGPUIndexOffset = "system-paravirt_gpu-cfw-heap_index_offset"
     public static let paravirtGPUPrimitiveRestart = "system-paravirt_gpu-cfw-primitive_restart"
     public static let paravirtGPUCompilerCache = "system-paravirt_gpu-cfw-compiler_cache"

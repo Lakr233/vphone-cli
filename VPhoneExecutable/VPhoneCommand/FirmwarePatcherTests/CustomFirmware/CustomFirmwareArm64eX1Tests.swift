@@ -345,4 +345,27 @@ struct CustomFirmwareArm64eX1Tests {
         lsda[3] = 4; lsda[6] = 0x70
         #expect(throws: (any Error).self) { try entries() }
     }
+
+    @Test func `native X1 detection requires both FEAT_PAuth_LR and FEAT_CPA and covers every userspace X1 patch`() {
+        #expect(CustomFirmwareArm64eX1.hostSupportsNativeExecution { key in
+            ["hw.optional.arm.FEAT_PAuth_LR": 1, "hw.optional.arm.FEAT_CPA": 1][key]
+        })
+        #expect(!CustomFirmwareArm64eX1.hostSupportsNativeExecution { key in
+            ["hw.optional.arm.FEAT_CSSC": 1, "hw.optional.arm.FEAT_PAuth_LR": 0, "hw.optional.arm.FEAT_CPA": 0][key]
+        })
+        #expect(!CustomFirmwareArm64eX1.hostSupportsNativeExecution { key in
+            ["hw.optional.arm.FEAT_PAuth_LR": 1, "hw.optional.arm.FEAT_CPA": 0][key]
+        })
+        #expect(!CustomFirmwareArm64eX1.hostSupportsNativeExecution { key in
+            ["hw.optional.arm.FEAT_PAuth_LR": 0, "hw.optional.arm.FEAT_CPA": 1][key]
+        })
+
+        let declaredX1 = Set(
+            FirmwarePatchSetCatalog.allDeclarations
+                .map(\.identifier)
+                .filter { $0.contains("arm64e_x1") },
+        )
+        #expect(declaredX1.subtracting(["kernel-boot-arm64e_x1"]) == FirmwareGuestSystemPatchSet.arm64eX1UserspaceLoweringPatches)
+        #expect(!FirmwareGuestSystemPatchSet.arm64eX1UserspaceLoweringPatches.contains("kernel-boot-arm64e_x1"))
+    }
 }

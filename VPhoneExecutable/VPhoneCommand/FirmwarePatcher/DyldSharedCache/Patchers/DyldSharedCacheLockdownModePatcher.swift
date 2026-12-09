@@ -274,7 +274,7 @@ public enum DyldSharedCacheLockdownModePatcher {
         for insn in disassembler.disassemble(window, at: vma, count: maxInstructions) {
             guard insn.isDecoded else { break }
             decoded.append(insn)
-            if insn.mnemonic == "ret" || insn.mnemonic == "retab" {
+            if insn.isReturn || ["ret", "retab", "retaa", "retabsppc", "retaasppc", "retabsppcr", "retaasppcr"].contains(insn.mnemonic) {
                 break
             }
         }

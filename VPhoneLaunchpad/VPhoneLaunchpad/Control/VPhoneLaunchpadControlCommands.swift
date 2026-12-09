@@ -583,7 +583,7 @@ struct VPhoneLaunchpadControlCommands {
             return value
         }
         let requiresStandaloneRestore = VPhoneLaunchpadMachine.requiresStandaloneRestore(for: device)
-        let (patches, guestPatches) = try await Self.patches(
+        let (patches, guestPatches, essentialGuestOff) = try await Self.patches(
             request,
             commandLine: commandLine,
             defaultPreset: VPhoneLaunchpadPatchSelection.defaultPreset(forDevice: device),
@@ -629,7 +629,22 @@ struct VPhoneLaunchpadControlCommands {
             emit("firmware: \(iphone ?? "") + \(cloudOS ?? "")")
         }
 
-        let usesTemplate = !request.flag("no-template") && !requiresStandaloneRestore && !restoredSystem
+        let templateOnlySlimming = !Self.slimmingSwitches(request).filter { $0 != "slim" }.isEmpty
+        let skipsTemplateForEssentialGuest = !request.flag("no-template")
+            && !requiresStandaloneRestore
+            && !restoredSystem
+            && !essentialGuestOff.isEmpty
+            && !templateOnlySlimming
+        if skipsTemplateForEssentialGuest {
+            emit("note: creating without a template so boot-essential guest patch overrides apply before first boot")
+        }
+        let usesTemplate = !request.flag("no-template")
+            && !requiresStandaloneRestore
+            && !restoredSystem
+            && !skipsTemplateForEssentialGuest
+        if usesTemplate, !guestPatches.isEmpty {
+            emit("note: guest patch overrides apply to the clone after the template's setup boot (pass --no-template to apply them before first boot)")
+        }
         let slimming: VPhoneLaunchpadSlimming
         if requiresStandaloneRestore || restoredSystem {
             if !Self.slimmingSwitches(request).isEmpty {
@@ -691,7 +706,7 @@ struct VPhoneLaunchpadControlCommands {
         commandLine: VPhoneLaunchpadCommandLine,
         defaultPreset: String,
         emit: Emit,
-    ) async throws -> (VPhoneLaunchpadPatchSelection, guest: Set<String>) {
+    ) async throws -> (VPhoneLaunchpadPatchSelection, guest: Set<String>, essentialGuestOff: [String]) {
         let preset = request.option("preset") ?? defaultPreset
         var selection = VPhoneLaunchpadPatchSelection.isPresetFile(preset)
             ? VPhoneLaunchpadPatchSelection(presetFile: preset)
@@ -699,14 +714,14 @@ struct VPhoneLaunchpadControlCommands {
         let block = request.values("block")
         let allow = request.values("allow")
         guard !block.isEmpty || !allow.isEmpty || selection.presetFile != nil else {
-            return (selection, [])
+            return (selection, [], [])
         }
         // A preset file is read here too: its identifier and whether it
         // customises the system before the restore come from the bundle.
         let catalog = try await VPhoneLaunchpadPatchCatalog.read(using: commandLine, machine: nil, preset: selection.presetArgument)
         selection.adoptFile(from: catalog)
         guard !block.isEmpty || !allow.isEmpty else {
-            return (selection, [])
+            return (selection, [], [])
         }
         let overrides: VPhoneLaunchpadPatchOverrides
         do {
@@ -727,15 +742,17 @@ struct VPhoneLaunchpadControlCommands {
         if !unchanged.isEmpty {
             emit("note: preset \(selection.preset) already has \(unchanged.sorted().joined(separator: ", ")) that way")
         }
-        let essentialOff = selection.bootEssentialOff(in: catalog).map(\.identifier)
+        let essentialOffPatches = selection.bootEssentialOff(in: catalog)
+        let essentialOff = essentialOffPatches.map(\.identifier)
         if !essentialOff.isEmpty {
             emit("warning: \(essentialOff.count) boot-essential patch(es) are off — the machine may not boot: \(essentialOff.joined(separator: ", "))")
         }
+        let essentialGuestOff = essentialOffPatches.filter { !$0.isBootChain }.map(\.identifier)
         let bootChain = overrides.bootChainBlocked.map { "-\($0)" } + overrides.bootChainAllowed.map { "+\($0)" }
         let guest = overrides.blocked.intersection(overrides.guestPatches).map { "-\($0)" }
             + overrides.allowed.intersection(overrides.guestPatches).map { "+\($0)" }
         emit("patches: preset \(selection.preset); boot chain \(bootChain.isEmpty ? "as the preset" : bootChain.sorted().joined(separator: " ")); guest \(guest.isEmpty ? "as the preset" : guest.sorted().joined(separator: " "))")
-        return (selection, overrides.guestPatches)
+        return (selection, overrides.guestPatches, essentialGuestOff)
     }
 
     /// The slimming switches the request names.

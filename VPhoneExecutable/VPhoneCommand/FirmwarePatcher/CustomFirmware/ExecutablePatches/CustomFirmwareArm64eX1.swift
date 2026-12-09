@@ -1,11 +1,33 @@
 // Static ARM64E_X1 lowering for the boot closure and standalone guest libraries.
 
+import Darwin
 import Foundation
 import os
 import MachO
 import VPhonePatchKit
 
 public enum CustomFirmwareArm64eX1 {
+    /// Whether this Mac executes ARM64E_X1 instructions natively in guests.
+    /// Must match `vp_probe_native_x1` in `VPhoneX1Exception.c` (`PACIBSPPC` +
+    /// `ADDPT`) so host-side lowering and PID 1's runtime handler agree.
+    public static func hostSupportsNativeExecution(
+        sysctlInt: (String) -> Int32? = Self.sysctlInt32
+    ) -> Bool {
+        sysctlInt("hw.optional.arm.FEAT_PAuth_LR") == 1
+            && sysctlInt("hw.optional.arm.FEAT_CPA") == 1
+    }
+
+    public static func sysctlInt32(_ name: String) -> Int32? {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname(name, &value, &size, nil, 0) == 0,
+              size == MemoryLayout<Int32>.size
+        else {
+            return nil
+        }
+        return value
+    }
+
     public struct Result: Sendable {
         public let records: [PatchRecord]
         public let unvisitedCandidates: Int

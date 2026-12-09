@@ -113,15 +113,17 @@ jobs:
             --icli .build/XcodeBundle/SourcePackages/checkouts/icli
 
       # Xcode before 27 drops arm64e.x1 without a warning, and M6 hosts need
-      # that slice of the AMFI allowlist tool.
-      - name: Verify vphone-escalator slices
+      # that slice of the AMFI allowlist tool and the kmutil shim.
+      - name: Verify arm64e.x1 host slices
         run: |
           set -euo pipefail
-          helper=.build/XcodeBundle/Build/Products/Debug/VPhone.bundle/Contents/MacOS/vphone-escalator
-          archs=" $(lipo -archs "$helper") "
-          echo "vphone-escalator:$archs"
-          for arch in arm64e arm64e.x1; do
-            [[ "$archs" == *" $arch "* ]] || { echo "::error::vphone-escalator lacks $arch"; exit 1; }
+          macos=.build/XcodeBundle/Build/Products/Debug/VPhone.bundle/Contents/MacOS
+          for name in vphone-escalator libvphone-kmutil-shim.dylib; do
+            archs=" $(lipo -archs "$macos/$name") "
+            echo "$name:$archs"
+            for arch in arm64e arm64e.x1; do
+              [[ "$archs" == *" $arch "* ]] || { echo "::error::$name lacks $arch"; exit 1; }
+            done
           done
 
       - name: Guest component tests

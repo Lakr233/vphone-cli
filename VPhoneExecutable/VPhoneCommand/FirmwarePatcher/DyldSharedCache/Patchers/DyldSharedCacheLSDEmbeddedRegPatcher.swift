@@ -271,7 +271,7 @@ public enum DyldSharedCacheLSDEmbeddedRegPatcher {
             // instructions, and matching a "gate" in it would be matching noise.
             guard instruction.isDecoded else { break }
             result.append(instruction)
-            if instruction.mnemonic == "ret" || instruction.mnemonic == "retab" {
+            if instruction.isReturn || ["ret", "retab", "retaa", "retabsppc", "retaasppc", "retabsppcr", "retaasppcr"].contains(instruction.mnemonic) {
                 break
             }
         }
