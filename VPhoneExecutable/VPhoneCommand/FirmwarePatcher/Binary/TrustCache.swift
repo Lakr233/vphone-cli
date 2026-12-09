@@ -91,20 +91,20 @@ struct TrustCache: Equatable {
 
     // MARK: - Constraint Categories
 
-    /// This cache as version 2, every entry with the category Apple's own
-    /// caches give its CDHash.
-    ///
-    /// A binary the merge left alone has the CDHash it had in the IPSW, so its
-    /// category is in `originals`. A binary the merge patched and signed again
-    /// has a new CDHash; `inherited` maps it to the CDHashes it had before, and
-    /// it gets their category. Anything else — vphoned, the GPU driver, an
-    /// Apple binary Apple left out of its caches — keeps 0, as before.
-    /// Entries, their order, flags and the UUID stay as they are.
+    /// Convert to version 2, preserving entry order and the cache UUID.
+    /// For an exact CDHash match, copy the original constraint category and
+    /// merge the original flags into the entry's existing flags.
+    /// A re-signed entry can inherit its original slices' category when they
+    /// agree. It keeps its own flags. Unresolved categories default to zero.
     func withConstraintCategories(from originals: [TrustCache], inherited: [Data: [Data]] = [:]) -> TrustCache {
         var categories: [Data: UInt8] = [:]
+        var originalFlags: [Data: UInt8] = [:]
         for original in originals {
-            for entry in original.entries where categories[entry.cdHash] == nil {
-                categories[entry.cdHash] = entry.constraintCategory
+            for entry in original.entries {
+                if categories[entry.cdHash] == nil {
+                    categories[entry.cdHash] = entry.constraintCategory
+                }
+                originalFlags[entry.cdHash, default: 0] |= entry.flags
             }
         }
         func category(_ cdHash: Data) -> UInt8 {
@@ -116,6 +116,9 @@ struct TrustCache: Equatable {
         return TrustCache(version: 2, uuid: uuid, entries: entries.map { entry in
             var entry = entry
             entry.constraintCategory = category(entry.cdHash)
+            if let preserved = originalFlags[entry.cdHash] {
+                entry.flags |= preserved
+            }
             return entry
         })
     }

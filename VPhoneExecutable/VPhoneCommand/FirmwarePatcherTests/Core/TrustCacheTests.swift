@@ -51,7 +51,7 @@ struct TrustCacheTests {
         ]))
         let os = try TrustCache(payload: Self.payload(version: 2, entries: [
             (hash(0x10), 2, 0, 2),
-            (hash(0x31), 2, 0, 5),
+            (hash(0x31), 2, 0x01, 5),
         ]))
         let cryptex = try TrustCache(payload: Self.payload(version: 2, entries: [(hash(0x20), 2, 0, 14)]))
 
@@ -65,7 +65,30 @@ struct TrustCacheTests {
         #expect(cache.entries.map(\.cdHash) == generated.entries.map(\.cdHash))
         #expect(cache.entries.map(\.flags) == generated.entries.map(\.flags))
         #expect(cache.entries.map(\.hashType) == generated.entries.map(\.hashType))
+        let resigned = try #require(cache.entries.first { $0.cdHash == hash(0x30) })
+        #expect(resigned.constraintCategory == 5)
+        #expect(resigned.flags == 0xC0)
         #expect(cache.payload.count == 24 + 5 * 24)
+    }
+
+    @Test
+    func `original trust cache flags like AMFID (0x01) are preserved onto scan duplicates`() throws {
+        // cryptexctl emits amfid twice: once from --base-trust-cache (flags 0x01,
+        // CS_TRUST_CACHE_AMFID) and once from scanning the mount (flags 0xC0).
+        // Kernel tokenIsTrusted() checks bit 0 on whichever duplicate bsearch hits.
+        let generated = try TrustCache(payload: Self.payload(version: 1, entries: [
+            (hash(0x10), 2, 0x01, 0), // from --base-trust-cache
+            (hash(0x10), 2, 0xC0, 0), // scan duplicate missing 0x01
+            (hash(0x20), 2, 0x02, 0), // from --base-trust-cache (ANE flag)
+            (hash(0x20), 2, 0xC0, 0), // scan duplicate missing 0x02
+        ]))
+        let os = try TrustCache(payload: Self.payload(version: 2, entries: [
+            (hash(0x10), 2, 0x01, 1),
+            (hash(0x20), 2, 0x02, 2),
+        ]))
+        let cache = generated.withConstraintCategories(from: [os])
+        #expect(cache.entries.map(\.flags) == [0x01, 0xC1, 0x02, 0xC2])
+        #expect(cache.entries.map(\.constraintCategory) == [1, 1, 2, 2])
     }
 
     @Test
