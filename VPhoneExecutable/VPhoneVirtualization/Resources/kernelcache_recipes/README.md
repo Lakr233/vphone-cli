@@ -84,7 +84,8 @@ kexts whose imports have no counterpart there (15 donor kexts instead of 18).
   that version, else the kmutil of the macOS release that ships it, read once
   out of that IPSW's recoveryOS image, with
   `libKernelCollectionBuilder.dylib` lifted out of its dyld shared cache
-  (`DyldCacheDylibExtractor`). They are kept in `~/.vphone/kernelcache/kmutil/<version>`.
+  (`DyldCacheDylibExtractor`, using `dyld_shared_cache_arm64e_x1` and the
+  `arm64e.x1` slice on X1-only macOS 27+ hosts). They are kept in `~/.vphone/kernelcache/kmutil/<version>`.
   A base whose version no release in `KernelCollectionToolchain.releases`
   ships is refused before anything is extracted; adding a base of a new
   kmutil version means adding its macOS release there, after checking that

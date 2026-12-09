@@ -283,7 +283,7 @@ final class DyldCacheDylibExtractor {
     }
 
     func analyze() throws {
-        guard image.cpuType == 0x0100_000C, image.cpuSubtype & 0xFF == 2 else {
+        guard image.cpuType == 0x0100_000C, [2, 12].contains(image.cpuSubtype & 0xFF) else {
             throw PatcherError.invalidFormat("\(image.path) is not arm64e")
         }
         for (command, _) in image.loadCommands where command == 0x2C /* LC_ENCRYPTION_INFO_64 */ || command == 0x8000_0034 /* chained fixups */ {
@@ -685,7 +685,7 @@ final class DyldCacheDylibExtractor {
             var body = Bytes()
             body.u32(0) // size, below
             body.u16(UInt16(Self.pageSize))
-            body.u16(1) // DYLD_CHAINED_PTR_ARM64E
+            body.u16((image.cpuSubtype & 0xFF) == 12 ? 12 : 1) // DYLD_CHAINED_PTR_ARM64E_USERLAND24 for arm64e.x1, else DYLD_CHAINED_PTR_ARM64E
             body.u64(entry.offset)
             body.u32(0) // max_valid_pointer
             body.u16(UInt16(entry.starts.count))
@@ -1146,7 +1146,8 @@ enum A64 {
     static func isTerminator(_ i: UInt32) -> Bool {
         if i & 0xFC00_0000 == 0x1400_0000 { return true }
         if i & 0xFE1F_FC1F == 0xD61F_0000 || i & 0xFFFF_FC1F == 0xD65F_0000 { return true }
-        if i & 0xFEFF_F800 == 0xD61F_0800 || i & 0xFFFF_FBFF == 0xD65F_0BFF { return true }
+        if i & 0xFEFF_F800 == 0xD61F_0800 || i & 0xFFFF_FBE0 == 0xD65F_0BE0 { return true }
+        if i & 0xFFDF_001F == 0x5500_001F { return true }
         if i & 0xFF00_0000 == 0xD700_0000, [0, 8].contains((i >> 21) & 0xF) { return true }
         return false
     }

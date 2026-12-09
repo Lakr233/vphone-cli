@@ -41,6 +41,18 @@ require_signed_macho() {
 for name in vphone-vm vphone-cli vphone-escalator libswiftCompatibilitySpan.vphone.dylib libvphone-kmutil-shim.dylib; do
     require_signed_macho "$macos/$name"
 done
+x1_probe="${TMPDIR:-/tmp}/vp-validate-x1.$$.o"
+if /usr/bin/xcrun clang -arch arm64e.x1 -x c -c /dev/null -o "$x1_probe" 2>/dev/null; then
+    /bin/rm -f "$x1_probe"
+    for name in vphone-escalator libvphone-kmutil-shim.dylib; do
+        archs=" $(/usr/bin/lipo -archs "$macos/$name") "
+        [[ "$archs" == *" arm64e "* && "$archs" == *" arm64e.x1 "* ]] || {
+            print -u2 "Missing arm64e or arm64e.x1 slice in Contents/MacOS/$name:$archs"
+            exit 1
+        }
+    done
+fi
+/bin/rm -f "$x1_probe"
 require_signed_macho "$frameworks/VPhonePatchKit.framework/Versions/A/VPhonePatchKit"
 # The terminal reads these through Bundle.module, which searches
 # VPhone.bundle's Contents/Resources and root, never Contents/MacOS, and traps

@@ -953,6 +953,27 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > LIBDISPATCH: mach semaphore API failure", not an X1 SIGILL. **Not
 > exercised:** reusing a stored plan as root.
 
+> **Native-X1 hosts skip userspace ARM64E_X1 lowering (2026-12-09, issues #751, #1023):**
+> on an Apple M6 host (`hw.optional.arm.FEAT_PAuth_LR = 1` and
+> `hw.optional.arm.FEAT_CPA = 1`, matching `vp_probe_native_x1` in
+> `VPhoneX1Exception.c`), PID 1 installs no runtime X1 exception handler and
+> standalone `arm64e.x1` executables such as `/usr/libexec/tzinit` execute
+> `PACIBSPPC` natively (signing frames with SP+PC). Lowering `libunwind.dylib`
+> in the shared cache (`autib171615` → SP-only `autib1716`) or lowering
+> `libc++abi.dylib` against unlowered `libunwind` therefore mixes SP-only and
+> SP+PC frames in the same process and panics first boot in `tzinit` with
+> `EXC_ARM_PAC_FAIL` (namespace 28 subcode `0x105`). `VPhoneCustomFirmwareInstaller`
+> now gates all 55 userspace `ARM64E_X1` static lowering declarations
+> (`FirmwareGuestSystemPatchSet.arm64eX1UserspaceLoweringPatches`) off when
+> `CustomFirmwareArm64eX1.hostSupportsNativeExecution()` is true — leaving
+> `kernel-boot-arm64e_x1` enabled so the guest kernel admits both subtype 12
+> and legacy subtype 2 — records them in `PatchReceipt.plist` `NotApplicable`
+> so `fw patches` and template adoption report no drift, and reverts them from
+> `.bak` / the DSC undo log if `cfw update-environment` runs on a disk migrated
+> from a non-native host. Function-boundary scanners in the `lsd`, `xpc`,
+> `lockdown_mode` and `iomfb` DSC patchers also stop on `retabsppc`/`retaasppc`
+> and register returns when running over an unlowered X1 cache.
+
 > **Foldable VM sub-type (2026-10-23):** `preboot-cfw-devicetree_foldable_vm_subtype`
 > (guest system set, Preboot device-tree repair, on in `standard`, blocked in
 > `tvos` and `tvos-4k`, not applicable to boards without an entry; verb
@@ -5678,6 +5699,14 @@ The toolchain is checked with `kmutil create --help` before it is kept in
 - 27.2 kexts call `strcmp` in the kernel's `__bootcode` through their auth stubs,
   so `KernelCollectionStubCalls` takes a stub target in `__TEXT_BOOT_EXEC` as
   well as `__TEXT_EXEC`; it refused the 27.2 mix before.
+- X1-only macOS 27+ hosts (e.g. Mac18,5 Apple M6, issue #1023) carry only
+  `dyld_shared_cache_arm64e_x1*` without an unsuffixed `dyld_shared_cache_arm64e`.
+  `KernelCollectionToolchain` now falls back to `dyld_shared_cache_arm64e_x1` and
+  `kmutil`'s `arm64e.x1` slice (subtype 12), `DyldCacheDylibExtractor` lifts
+  subtype-12 `libKernelCollectionBuilder.dylib` images with
+  `DYLD_CHAINED_PTR_ARM64E_USERLAND24` fixups and PAuth_LR return terminators,
+  and `StageBundle.sh` builds `libvphone-kmutil-shim.dylib` universal (`arm64e` +
+  `arm64e.x1`) when the compiler supports `arm64e.x1`.
 
 ### The iPhone XS Max guest
 

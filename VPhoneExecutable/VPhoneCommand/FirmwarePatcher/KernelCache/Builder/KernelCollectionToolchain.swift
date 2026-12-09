@@ -198,8 +198,9 @@ struct KernelCollectionToolchain {
         switch source {
         case .host:
             log("  [kc] kmutil \(version): this Mac's (macOS \(hostMacOS))")
+            let hostCache = try hostSharedCacheSelection()
             try assemble(
-                kmutil: URL(fileURLWithPath: "/usr/bin/kmutil"), cache: hostSharedCache(),
+                kmutil: URL(fileURLWithPath: "/usr/bin/kmutil"), cache: hostCache.url, subtype: hostCache.subtype,
                 configuration: URL(fileURLWithPath: configurationPath), into: staging, version: version,
             )
             manifest = Manifest(kernelManagement: version, macOS: hostMacOS, build: hostBuild, source: "host", revision: revision)
@@ -225,25 +226,67 @@ struct KernelCollectionToolchain {
         return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
-    /// The shared cache the running system loaded: the OS cryptex's since macOS 13.
-    static func hostSharedCache() throws -> URL {
-        for path in ["/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e", "/System/Library/dyld/dyld_shared_cache_arm64e"]
-            where FileManager.default.fileExists(atPath: path)
-        {
-            return URL(fileURLWithPath: path)
+    enum Subtype: UInt32, CaseIterable {
+        case arm64e = 2
+        case arm64eX1 = 12
+
+        var name: String {
+            switch self {
+            case .arm64e: "arm64e"
+            case .arm64eX1: "arm64e.x1"
+            }
+        }
+
+        var cacheName: String {
+            switch self {
+            case .arm64e: "dyld_shared_cache_arm64e"
+            case .arm64eX1: "dyld_shared_cache_arm64e_x1"
+            }
+        }
+    }
+
+    static let hostDyldDirectories = [
+        "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld",
+        "/System/Library/dyld",
+    ]
+
+    /// The shared cache the running system loaded: the OS cryptex's since macOS 13,
+    /// falling back to `dyld_shared_cache_arm64e_x1` on X1-only hosts (e.g. M6 / macOS 27).
+    static func hostSharedCacheSelection(
+        directories: [String] = hostDyldDirectories,
+        fileExists: (String) -> Bool = FileManager.default.fileExists(atPath:),
+    ) throws -> (url: URL, subtype: Subtype) {
+        for subtype in [Subtype.arm64e, .arm64eX1] {
+            for directory in directories {
+                let path = (directory as NSString).appendingPathComponent(subtype.cacheName)
+                if fileExists(path) {
+                    return (URL(fileURLWithPath: path), subtype)
+                }
+            }
         }
         throw PatcherError.fileNotFound("this Mac's arm64e dyld shared cache")
     }
 
-    /// Puts the arm64e kmutil, the builder lifted out of `cache` and the
+    static func hostSharedCache() throws -> URL {
+        try hostSharedCacheSelection().url
+    }
+
+    /// Puts `subtype`'s kmutil slice, the builder lifted out of `cache` and the
     /// configuration into `directory`, each signed ad hoc where it is code.
-    static func assemble(kmutil: URL, cache: URL, configuration: URL, into directory: URL, version: String) throws {
+    static func assemble(
+        kmutil: URL,
+        cache: URL,
+        subtype: Subtype = .arm64e,
+        configuration: URL,
+        into directory: URL,
+        version: String,
+    ) throws {
         let binary = try Data(contentsOf: kmutil)
         guard kmutilVersion(of: binary) == version else {
             throw PatcherError.invalidFormat("\(kmutil.path) is KernelManagement \(kmutilVersion(of: binary) ?? "unknown"), not \(version)")
         }
         let tool = directory.appending(path: "kmutil")
-        try arm64eSlice(of: binary).write(to: tool)
+        try slice(of: binary, subtype: subtype).write(to: tool)
         try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: tool.path)
         let library = directory.appending(path: "libKernelCollectionBuilder.dylib")
         try DyldCacheDylibExtractor.extract(cache: cache, path: builderPath, to: library)
@@ -258,27 +301,38 @@ struct KernelCollectionToolchain {
 
     /// The plain arm64e slice of a Mach-O (macOS 27's kmutil also carries arm64e.x1).
     static func arm64eSlice(of binary: Data) throws -> Data {
+        try slice(of: binary, subtype: .arm64e)
+    }
+
+    /// The requested `arm64e` or `arm64e.x1` slice of a Mach-O.
+    static func slice(of binary: Data, subtype wanted: Subtype) throws -> Data {
         func be32(_ offset: Int) -> UInt32 { UInt32(bigEndian: binary.le32(offset)) }
         func be64(_ offset: Int) -> UInt64 { UInt64(bigEndian: binary.le64(offset)) }
+        guard binary.count >= 16 else {
+            throw PatcherError.invalidFormat("kmutil is not an \(wanted.name) Mach-O")
+        }
         let magic = be32(0)
         guard magic == 0xCAFE_BABE || magic == 0xCAFE_BABF else {
-            guard binary.le32(0) == 0xFEED_FACF, binary.le32(4) == 0x0100_000C, binary.le32(8) & 0xFF == 2 else {
-                throw PatcherError.invalidFormat("kmutil is not an arm64e Mach-O")
+            guard binary.le32(0) == 0xFEED_FACF, binary.le32(4) == 0x0100_000C, binary.le32(8) & 0x00FF_FFFF == wanted.rawValue else {
+                throw PatcherError.invalidFormat("kmutil is not an \(wanted.name) Mach-O")
             }
             return binary
         }
         let wide = magic == 0xCAFE_BABF
         for index in 0 ..< Int(be32(4)) {
             let entry = 8 + index * (wide ? 32 : 20)
+            guard entry + (wide ? 24 : 16) <= binary.count else { break }
             let type = be32(entry)
             let subtype = be32(entry + 4)
             let offset = wide ? Int(be64(entry + 8)) : Int(be32(entry + 8))
             let size = wide ? Int(be64(entry + 16)) : Int(be32(entry + 12))
-            if type == 0x0100_000C, subtype & 0x00FF_FFFF == 2 {
+            if type == 0x0100_000C, subtype & 0x00FF_FFFF == wanted.rawValue,
+               offset >= 0, size > 0, offset + size <= binary.count
+            {
                 return binary.subdata(in: binary.startIndex + offset ..< binary.startIndex + offset + size)
             }
         }
-        throw PatcherError.invalidFormat("kmutil has no arm64e slice")
+        throw PatcherError.invalidFormat("kmutil has no \(wanted.name) slice")
     }
 
     /// Reads the recoveryOS image out of `release`'s IPSW, and assembles the
@@ -324,13 +378,20 @@ struct KernelCollectionToolchain {
         )
         defer { try? KernelCacheMixer.run("/usr/bin/hdiutil", ["detach", "-force", mount.path], log: toolLog) }
         let dyld = mount.appending(path: "System/Library/dyld")
-        let cache = dyld.appending(path: "dyld_shared_cache_arm64e")
-        guard FileManager.default.fileExists(atPath: cache.path) else {
+        let kmutilURL = mount.appending(path: "usr/bin/kmutil")
+        let kmutilBinary = try Data(contentsOf: kmutilURL)
+        let hostSubtype = (try? hostSharedCacheSelection().subtype) ?? .arm64e
+        let candidates: [Subtype] = hostSubtype == .arm64eX1 ? [.arm64eX1, .arm64e] : [.arm64e, .arm64eX1]
+        guard let selected = candidates.first(where: { candidate in
+            FileManager.default.fileExists(atPath: dyld.appending(path: candidate.cacheName).path)
+                && (try? slice(of: kmutilBinary, subtype: candidate)) != nil
+        }) else {
             throw PatcherError.fileNotFound("the arm64e dyld shared cache in macOS \(release.macOS)'s recoveryOS")
         }
+        let cache = dyld.appending(path: selected.cacheName)
         log("  [kc] extracting kmutil and \(builderPath)")
         try assemble(
-            kmutil: mount.appending(path: "usr/bin/kmutil"), cache: cache,
+            kmutil: kmutilURL, cache: cache, subtype: selected,
             configuration: mount.appending(path: "System/Library/Frameworks/KernelManagement.framework/Versions/A/Resources/\(configurationName)"),
             into: directory, version: release.kernelManagement,
         )

@@ -379,7 +379,7 @@ public enum DyldSharedCacheXPCLWCRPatcher {
         var result: [ARM64Instruction] = []
         for insn in disassembler.disassemble(window, at: vma) {
             result.append(insn)
-            if insn.mnemonic == "ret" || insn.mnemonic == "retab" {
+            if insn.isReturn || ["ret", "retab", "retaa", "retabsppc", "retaasppc", "retabsppcr", "retaasppcr"].contains(insn.mnemonic) {
                 break
             }
         }

@@ -351,7 +351,7 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
         var result: [ARM64Instruction] = []
         for instruction in disassembler.disassemble(code, at: vma, count: maximumInstructions) {
             result.append(instruction)
-            if instruction.mnemonic == "ret" || instruction.mnemonic == "retab" {
+            if instruction.isReturn || ["ret", "retab", "retaa", "retabsppc", "retaasppc", "retabsppcr", "retaasppcr"].contains(instruction.mnemonic) {
                 break
             }
         }

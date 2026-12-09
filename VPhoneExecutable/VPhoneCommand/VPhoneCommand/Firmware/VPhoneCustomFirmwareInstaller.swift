@@ -1404,6 +1404,8 @@ struct VPhoneCustomFirmwareInstaller {
         var failures: [String] = []
         var skippedGLES = Set<String>()
         var preservedGLES = Set<String>()
+        let nativeX1 = CustomFirmwareArm64eX1.hostSupportsNativeExecution()
+        let skippedX1 = nativeX1 ? FirmwareGuestSystemPatchSet.arm64eX1UserspaceLoweringPatches : []
 
         // Whether the VM's plan (its guest half re-resolved from the current
         // selection) turned this guest patch on. A VM with no plan gets every
@@ -1412,7 +1414,7 @@ struct VPhoneCustomFirmwareInstaller {
         // require an explicit plan.
         func on(_ identifier: String) -> Bool {
             if preservedGLES.contains(identifier) { return priorGuest.contains(identifier) }
-            if skippedGLES.contains(identifier) { return false }
+            if skippedGLES.contains(identifier) || skippedX1.contains(identifier) { return false }
             guard let plan else {
                 return !FirmwareGuestSystemPatchSet.settingsRowPatches.contains(identifier)
                     && identifier != FirmwareGuestSystemPatchSet.gyroscope
@@ -1538,6 +1540,12 @@ struct VPhoneCustomFirmwareInstaller {
             try installCryptexes(restore: restore, system: system, work: work, owner: owner, replaceExisting: strict)
         }
         let version = try productVersion(system: system)
+        if nativeX1, version.hasPrefix("27.") || !priorGuest.isDisjoint(with: skippedX1) {
+            print("  [·] ARM64E_X1 userspace lowering: skipped, this Mac executes FEAT_PAuth_LR and FEAT_CPA natively")
+            if version.hasPrefix("27.") {
+                notApplicable.formUnion(skippedX1)
+            }
+        }
         let wallpaper = FirmwareGuestSystemPatchSet.ios17Wallpaper
         if version == "17.7" {
             let enabled = on(wallpaper)
@@ -1619,7 +1627,7 @@ struct VPhoneCustomFirmwareInstaller {
         // Inspect the actual image after cryptex installation; older arm64e
         // libraries must not be backed up or re-signed.
         for image in FirmwareGuestSystemPatchSet.arm64eX1OptionalImages {
-            let enabled = plan == nil ? guestDevice.family == .iPhone : on(image.identifier)
+            let enabled = !nativeX1 && (plan == nil ? guestDevice.family == .iPhone : on(image.identifier))
             do {
                 let outcome = try CustomFirmwareArm64eX1Installation.update(
                     system: system,
@@ -2226,7 +2234,7 @@ struct VPhoneCustomFirmwareInstaller {
         try applyDyldPatches(
             dyld.filter { !preservedGLES.contains($0.id) },
             dsc: dsc, cacheRelative: cacheRelative, system: system, plan: plan, priorGuest: priorGuest,
-            disabled: skippedGLES,
+            disabled: skippedGLES.union(skippedX1),
             live: &live, failures: &failures,
         )
         try requireX1Bootstrap()
