@@ -1,0 +1,96 @@
+import AppKit
+import Foundation
+import ImageIO
+
+@MainActor final class FixtureDisplay {
+    let frame: CGImage
+    var sizeInPixels: CGSize { CGSize(width: frame.width, height: frame.height) }
+    var onCapture: (() -> Void)?
+    init(_ frame: CGImage) { self.frame = frame }
+}
+
+@MainActor enum VPhoneGraphicsDisplayCapture {
+    static func capture(_ display: FixtureDisplay) async -> CGImage? {
+        display.onCapture?()
+        return display.frame
+    }
+}
+
+@MainActor final class FixtureView {
+    var activePanelPixels: CGSize?
+}
+
+@MainActor final class FixtureControl {
+    var modes: [String: Any] = [:]
+    var metrics: [String: Any] = [:]
+    var isConnected = true
+    var jpegData: Data
+    var onScreenshotJPEG: (() -> Void)?
+
+    init(jpegData: Data) {
+        self.jpegData = jpegData
+    }
+
+    func rpcAfterQueuedInput(_ method: String) async throws -> [String: Any] {
+        switch method {
+        case "display.metrics": metrics
+        case "display.modes": modes
+        default: throw CocoaError(.featureUnsupported)
+        }
+    }
+
+    func screenshotJPEG() async throws -> Data {
+        onScreenshotJPEG?()
+        return jpegData
+    }
+}
+
+@MainActor final class FixtureServer {
+    private enum HostControlError: Error, CustomStringConvertible {
+        case guestNotConnected
+        case inputGeometryUnavailable
+
+        var description: String {
+            switch self {
+            case .guestNotConnected: "guest not connected"
+            case .inputGeometryUnavailable: "the current input display geometry is unavailable"
+            }
+        }
+    }
+
+    static let compactScale = 3
+    var screenWidth: Int { Int(viewport.panel.width) }
+    var screenHeight: Int { Int(viewport.panel.height) }
+    let control: FixtureControl?
+    var windowedView: FixtureView?
+    var graphicsDisplays: [FixtureDisplay]
+    var screenshotDisplay: FixtureDisplay?
+    var viewport: VPhoneDisplayViewport
+    let screenRecorder: FixtureRecorder
+
+    init(frame: CGImage, directory: URL) {
+        let display = FixtureDisplay(frame)
+        graphicsDisplays = [display]
+        screenshotDisplay = display
+        let size = CGSize(width: frame.width, height: frame.height)
+        viewport = VPhoneDisplayViewport(panel: size, active: size, orientation: .portrait)!
+        screenRecorder = FixtureRecorder(directory: directory)
+        let jpeg = NSBitmapImageRep(cgImage: frame).representation(using: .jpeg, properties: [.compressionFactor: 0.5])!
+        control = FixtureControl(jpegData: jpeg)
+    }
+
+    func connectedControl() throws -> FixtureControl {
+        guard let control, control.isConnected else { throw HostControlError.guestNotConnected }
+        return control
+    }
+
+    func automationInputGeometry() async throws -> VPhoneDisplayViewport { viewport }
+}
+
+@MainActor final class FixtureRecorder {
+    enum CaptureError: Error { case encodingFailed }
+    let directory: URL
+    init(directory: URL) { self.directory = directory }
+    func screenshotOutputURL(pathExtension: String = "jpg") -> URL {
+        directory.appendingPathComponent("default.\(pathExtension)")
+    }
