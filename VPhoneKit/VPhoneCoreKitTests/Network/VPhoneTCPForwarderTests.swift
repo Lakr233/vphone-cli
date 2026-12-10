@@ -1513,4 +1513,144 @@ struct VPhoneTCPForwarderTests {
         #expect(line.contains("127.0.0.1:\(proxy.port)"))
         #expect(line.contains("0x01"))
     }
+
+    // MARK: - Host half-close (CLOSE_WAIT)
+
+    /// When the remote host closes its write half before the guest sends FIN,
+    /// the host socket enters CLOSE_WAIT where `EVFILT_READ` stays readable
+    /// forever. The read source must be suspended on EOF so `drainHost` stops
+    /// firing, guest->host writes keep working, and an abandoned half-closed
+    /// flow is reaped on the short closing bound.
+    @Test func `a host half-close suspends reads instead of spinning and reaps on the closing bound`() throws {
+        let reply: [UInt8] = Array("bye".utf8)
+        let guestTail: [UInt8] = Array("still-sending".utf8)
+        let server = try LoopbackServer { client, server in
+            _ = reply.withUnsafeBytes { send(client, $0.baseAddress, $0.count, 0) }
+            shutdown(client, SHUT_WR)
+            server.drain(client, until: guestTail.count)
+        }
+        defer { server.stop() }
+
+        let harness = Harness(guestPort: 52101, destinationPort: server.port)
+        harness.start()
+        defer { harness.stop() }
+
+        let isn = try handshake(harness)
+        try #require(harness.waitUntil("server payload and FIN") {
+            harness.deliveredPayload == reply && harness.sent.contains { $0.hasFIN }
+        })
+        #expect(harness.connectionCount == 1)
+
+        // With `readSource` suspended on EOF, sitting in CLOSE_WAIT must not
+        // wake `drainHost` again.
+        let wakeupsAfterEOF = harness.forwarder.hostReadEventCount
+        usleep(200_000)
+        #expect(
+            harness.forwarder.hostReadEventCount == wakeupsAfterEOF,
+            "drainHost spun \(harness.forwarder.hostReadEventCount - wakeupsAfterEOF) times on a CLOSE_WAIT socket",
+        )
+
+        // Half-close: the guest can still write toward the host.
+        harness.feed(VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1001,
+            acknowledgmentNumber: isn &+ 1 &+ UInt32(reply.count) &+ 1,
+            flags: VPhoneTCPFlags.ack | VPhoneTCPFlags.psh,
+            windowSize: 65535,
+            payload: guestTail,
+        ))
+        #expect(harness.waitUntil("guest payload delivered after host EOF") {
+            server.bytesReceived == guestTail.count
+        })
+
+        // Without a guest FIN, the closing flow is reaped on the short bound
+        // rather than pinned alive by EOF refreshing `lastActivity`.
+        harness.reap(after: 180)
+        #expect(harness.connectionCount == 0, "a host-half-closed connection survived past the closing idle bound")
+    }
+
+    /// Completing teardown from a host-half-closed (suspended read source)
+    /// connection when the guest later sends FIN resumes and cancels cleanly.
+    @Test func `a guest FIN closes a host-half-closed connection cleanly`() throws {
+        let server = try LoopbackServer { client, server in
+            shutdown(client, SHUT_WR)
+            server.drain(client)
+        }
+        defer { server.stop() }
+
+        let harness = Harness(guestPort: 52102, destinationPort: server.port)
+        harness.start()
+        defer { harness.stop() }
+
+        let isn = try handshake(harness)
+        try #require(harness.waitUntil("host FIN") { harness.sent.contains { $0.hasFIN } })
+        #expect(harness.connectionCount == 1)
+
+        harness.feed(VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1001,
+            acknowledgmentNumber: isn &+ 2,
+            flags: VPhoneTCPFlags.ack | VPhoneTCPFlags.fin,
+            windowSize: 65535,
+        ))
+
+        #expect(harness.waitUntil("connection closed") { harness.connectionCount == 0 })
+        #expect(harness.waitUntil("server observed guest FIN") { server.isFinished })
+    }
+
+    /// When the host sends more data than fits in the guest's current window
+    /// and immediately closes, draining `pendingToGuest` as the guest ACKs must
+    /// deliver all bytes followed by FIN without resuming the EOF read source.
+    @Test func `draining queued data after host EOF does not resume the read source`() throws {
+        let payload = [UInt8](repeating: 0xAB, count: 8192)
+        let server = try LoopbackServer { client, server in
+            var sent = 0
+            while sent < payload.count {
+                let n = payload[sent...].withUnsafeBytes { send(client, $0.baseAddress, $0.count, 0) }
+                if n <= 0 { break }
+                sent += n
+            }
+            shutdown(client, SHUT_WR)
+            server.drain(client)
+        }
+        defer { server.stop() }
+
+        let harness = Harness(guestPort: 52103, destinationPort: server.port)
+        harness.start()
+        defer { harness.stop() }
+
+        // Small initial window forces `pendingToGuest` to stay non-empty when
+        // the server's EOF arrives.
+        let isn = try handshake(harness, window: 1024)
+        try #require(harness.waitUntil("first window") { harness.sentDataBytes == 1024 })
+        // Give the read loop time to hit EOF and suspend while data is queued.
+        usleep(100_000)
+
+        var acked = 1024
+        while acked < payload.count {
+            harness.feed(VPhoneTCPSegment(
+                sourcePort: harness.guestPort,
+                destinationPort: server.port,
+                sequenceNumber: 1001,
+                acknowledgmentNumber: isn &+ 1 &+ UInt32(acked),
+                flags: VPhoneTCPFlags.ack,
+                windowSize: 1024,
+            ))
+            let target = min(payload.count, acked + 1024)
+            try #require(harness.waitUntil("window advance to \(target)") { harness.sentDataBytes >= target })
+            acked = target
+        }
+
+        try #require(harness.waitUntil("trailing FIN") { harness.sent.contains { $0.hasFIN } })
+        #expect(harness.deliveredPayload == payload)
+
+        let wakeupsAfterDrain = harness.forwarder.hostReadEventCount
+        usleep(200_000)
+        #expect(
+            harness.forwarder.hostReadEventCount == wakeupsAfterDrain,
+            "flushToGuest resumed a host-closed read source (\(harness.forwarder.hostReadEventCount - wakeupsAfterDrain) extra wakeups)",
+        )
+    }
 }

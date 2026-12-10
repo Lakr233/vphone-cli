@@ -238,9 +238,11 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
         var sentNotAcked: [UInt8] = []
         var sentNotAckedSequence: UInt32 = 0
         var retransmitTimer: DispatchSourceTimer?
-        /// Set while the host read source is suspended because the buffer above
-        /// is full. Sources are level-triggered, so one that is not drained has
-        /// to be suspended or it spins.
+        /// Set while the host read source is suspended — for backpressure when
+        /// `pendingToGuest` is full, while waiting for an inbound SYN-ACK, or
+        /// once the host has sent EOF (`CLOSE_WAIT`). Sources are
+        /// level-triggered, so one that is not drained has to be suspended or
+        /// it spins.
         var readSuspended = false
 
         // MARK: Sending toward the host
@@ -299,8 +301,11 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
     private let queue: DispatchQueue
     private let deliver: Deliver
     private var connections: [VPhoneTCPFlowKey: Connection] = [:]
+    private var readBuffer = [UInt8](repeating: 0, count: VPhoneTCPForwarder.readCapacity)
     private var reaper: DispatchSourceTimer?
     private var isStopped = false
+    /// Count of host read-source wakeups processed on `queue`, for tests.
+    private var hostReadWakeups = 0
     /// Source of initial sequence numbers. Only has to be unpredictable enough
     /// that two connections to the same peer do not look alike.
     private var sequenceCounter: UInt32 = .random(in: 0 ... UInt32.max)
@@ -362,6 +367,14 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
             return connections.count
         }
         return queue.sync { connections.count }
+    }
+
+    /// Total host read-source wakeups seen by `drainHost`, for tests.
+    var hostReadEventCount: Int {
+        if DispatchQueue.getSpecific(key: Self.queueKey) != nil {
+            return hostReadWakeups
+        }
+        return queue.sync { hostReadWakeups }
     }
 
     func start() {
@@ -431,7 +444,7 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
 
         case .synAcknowledged:
             guard segment.hasACK, segment.acknowledgmentNumber == connection.localSequence else { return }
-            connection.state = .established
+            connection.state = connection.hostClosed ? .closing : .established
             connection.sendWindowRight = segment.acknowledgmentNumber &+ Self.expand(segment.windowSize, by: connection.peerWindowScale)
             connection.sendUna = segment.acknowledgmentNumber
             flushPending(connection)
@@ -887,6 +900,12 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
     /// and the guest's window, so it fits in the guest's buffer. Both were
     /// learned from the guest. Running past either one loses the data silently.
     private func flushToGuest(_ connection: Connection) {
+        // Nothing goes out before the three-way handshake finishes: emitting a
+        // queued FIN during `.synAcknowledged` advances `localSequence` past
+        // the SYN-ACK's sequence number and causes the guest's handshake ACK
+        // to be rejected forever.
+        guard connection.state == .established || connection.state == .closing else { return }
+
         while !connection.pendingToGuest.isEmpty {
             let room = Int(Int32(bitPattern: connection.sendWindowRight &- connection.localSequence))
             guard room > 0 else { break }
@@ -921,8 +940,14 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
             }
         }
 
-        // Room again: resume a source that was paused for backpressure.
-        if connection.readSuspended, connection.pendingToGuest.count < Self.maxPendingToGuest {
+        // Room again: resume a source that was paused for backpressure, but
+        // never one stopped at host EOF or still awaiting an inbound handshake.
+        if connection.readSuspended,
+           !connection.isClosed,
+           !connection.hostClosed,
+           connection.state != .synSent,
+           connection.pendingToGuest.count < Self.maxPendingToGuest
+        {
             connection.readSource.resume()
             connection.readSuspended = false
         }
@@ -1005,7 +1030,20 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
 
     // MARK: - Host to guest
 
+    private func suspendRead(_ connection: Connection) {
+        guard !connection.readSuspended else { return }
+        connection.readSource.suspend()
+        connection.readSuspended = true
+    }
+
     private func drainHost(_ connection: Connection) {
+        hostReadWakeups &+= 1
+        guard !connection.isClosed, !connection.hostClosed else {
+            if !connection.isClosed {
+                suspendRead(connection)
+            }
+            return
+        }
         // Mid-SOCKS, the bytes on the socket are proxy handshake replies, not
         // server data. Route them to the handshake until it completes.
         if connection.state == .socksHandshake {
@@ -1016,34 +1054,38 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
         // data in the kernel is the point: its receive buffer fills, it stops
         // acknowledging the server, and the server stops sending.
         if connection.pendingToGuest.count >= Self.maxPendingToGuest {
-            if !connection.readSuspended {
-                connection.readSource.suspend()
-                connection.readSuspended = true
-            }
+            suspendRead(connection)
             return
         }
 
-        var buffer = [UInt8](repeating: 0, count: Self.readCapacity)
         while true {
-            let received = buffer.withUnsafeMutableBytes { raw in
+            let received = readBuffer.withUnsafeMutableBytes { raw in
                 recv(connection.socket, raw.baseAddress, raw.count, 0)
             }
             if received > 0 {
                 connection.lastActivity = Date()
-                connection.pendingToGuest += buffer[0 ..< received]
+                connection.pendingToGuest += readBuffer[0 ..< received]
                 flushToGuest(connection)
                 if connection.pendingToGuest.count >= Self.maxPendingToGuest {
+                    suspendRead(connection)
                     break
                 }
                 continue
             }
             if received == 0 {
-                // The host closed. The FIN goes out behind whatever is still
-                // queued, so the guest does not see it before the data.
-                connection.lastActivity = Date()
+                // The host closed its write half (CLOSE_WAIT). Sources are
+                // level-triggered, so suspend reads now or EOF spins the queue
+                // at 100% CPU until the guest also sends FIN.
+                suspendRead(connection)
+                // The FIN goes out behind whatever is still queued, so the
+                // guest does not see it before the data.
                 if !connection.hostClosed {
+                    connection.lastActivity = Date()
                     connection.hostClosed = true
                     connection.pendingFIN = true
+                    if connection.state == .established {
+                        connection.state = .closing
+                    }
                     flushToGuest(connection)
                 }
                 finishIfBothClosed(connection)
