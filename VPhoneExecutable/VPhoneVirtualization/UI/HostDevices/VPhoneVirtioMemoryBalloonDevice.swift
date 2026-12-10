@@ -311,6 +311,10 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
         let guestLevel = guestMemoryStatusLevel
         let guestVMPressure = guestVMPressureLevel ?? 1
         let mib: UInt64 = 1024 * 1024
+        let watermarks = VPhoneBalloonWatermarks(
+            targetGuestMemoryBytes: targetGuestMemoryBytes,
+            maxMemoryBytes: memorySizeBytes,
+        )
         // XNU's `kern.memorystatus_level` divides `memorystatus_available_pages`
         // by total boot `max_mem` (`memorySizeBytes`), NOT by the ballooned
         // target (`targetGuestMemoryBytes`). Convert `guestLevel` back to true
@@ -318,17 +322,18 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
         let availableGuestBytes: UInt64? = guestLevel.map { level in
             (UInt64(max(0, level)) * memorySizeBytes) / 100
         }
-        let urgentGuestStress = (availableGuestBytes.map { $0 < 896 * mib } ?? false) || guestVMPressure >= 2
+        let urgentGuestStress =
+            (availableGuestBytes.map { $0 < watermarks.urgentDriftThresholdBytes } ?? false) || guestVMPressure >= 2
         if drift > (64 * mib), !urgentGuestStress {
             return
         }
 
         // 1. Guest Burst Relief (highest priority): step guest target RAM up
         // before iOS Jetsam kills foreground/background workloads.
-        if (availableGuestBytes.map { $0 < 640 * mib } ?? false) || guestVMPressure >= 4 {
+        if (availableGuestBytes.map { $0 < watermarks.criticalThresholdBytes } ?? false) || guestVMPressure >= 4 {
             settledTicks = 0
             if targetGuestMemoryBytes < memorySizeBytes {
-                let next = min(memorySizeBytes, targetGuestMemoryBytes + 1024 * mib)
+                let next = min(memorySizeBytes, targetGuestMemoryBytes + watermarks.criticalStepBytes)
                 applyTargetGuestMemoryOnQueue(
                     next,
                     reason: "guest critical headroom (\((availableGuestBytes ?? 0) / mib) MB, level=\(guestLevel ?? -1)%)",
@@ -336,10 +341,10 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
             }
             return
         }
-        if (availableGuestBytes.map { $0 < 1152 * mib } ?? false) || guestVMPressure >= 2 {
+        if (availableGuestBytes.map { $0 < watermarks.burstThresholdBytes } ?? false) || guestVMPressure >= 2 {
             settledTicks = 0
             if targetGuestMemoryBytes < memorySizeBytes {
-                let next = min(memorySizeBytes, targetGuestMemoryBytes + 512 * mib)
+                let next = min(memorySizeBytes, targetGuestMemoryBytes + watermarks.burstStepBytes)
                 applyTargetGuestMemoryOnQueue(
                     next,
                     reason: "guest burst relief (\((availableGuestBytes ?? 0) / mib) MB free, level=\(guestLevel ?? -1)%)",
@@ -352,9 +357,11 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
         if hostPressure != .normal {
             settledTicks = 0
             let pressureFloor = minimumFloorBytes ?? max(minimumAllowedBytes, Self.align16K(memorySizeBytes / 2))
-            let guestHasHeadroom = (availableGuestBytes.map { $0 >= 1536 * mib } ?? false) && guestVMPressure <= 1
+            let guestHasHeadroom =
+                (availableGuestBytes.map { $0 >= watermarks.pressureReclaimThresholdBytes } ?? false)
+                    && guestVMPressure <= 1
             if guestHasHeadroom, targetGuestMemoryBytes > pressureFloor {
-                let step = min(512 * mib, targetGuestMemoryBytes - pressureFloor)
+                let step = min(watermarks.pressureStepBytes, targetGuestMemoryBytes - pressureFloor)
                 applyTargetGuestMemoryOnQueue(
                     targetGuestMemoryBytes - step,
                     reason: "host \(hostPressure.rawValue) pressure",
@@ -367,19 +374,20 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
         let restingTarget = minimumFloorBytes ?? memorySizeBytes
         if targetGuestMemoryBytes < restingTarget {
             settledTicks = 0
-            let next = min(restingTarget, targetGuestMemoryBytes + 512 * mib)
+            let next = min(restingTarget, targetGuestMemoryBytes + watermarks.pressureStepBytes)
             applyTargetGuestMemoryOnQueue(next, reason: "host pressure normal")
             return
         }
 
         if targetGuestMemoryBytes > restingTarget {
-            // Require >= 1664 MiB free headroom so reclaiming 256 MiB leaves
-            // >= 1408 MiB (> 1152 MiB burst threshold), preventing oscillation.
-            if let avail = availableGuestBytes, avail >= 1664 * mib, guestVMPressure <= 1 {
+            if let avail = availableGuestBytes,
+               avail >= watermarks.settleReclaimThresholdBytes,
+               guestVMPressure <= 1
+            {
                 settledTicks += 1
                 if settledTicks >= 2 {
                     settledTicks = 0
-                    let step = min(256 * mib, targetGuestMemoryBytes - restingTarget)
+                    let step = min(watermarks.reclaimStepBytes, targetGuestMemoryBytes - restingTarget)
                     applyTargetGuestMemoryOnQueue(
                         targetGuestMemoryBytes - step,
                         reason: "guest settled (\(avail / mib) MB free, level=\(guestLevel ?? -1)%)",
