@@ -346,17 +346,20 @@ Implemented in
 3. **`max_mem`-normalized closed-loop watermarks:** Because XNU computes
    `kern.memorystatus_level = (memorystatus_available_pages * 100) / atop_64(max_mem)`
    against boot `memorySize` rather than the active balloon target, the
-   controller converts `memorystatus_level` back into true available guest bytes
+   controller scales its byte thresholds proportionally against `memorySize`
    (`availableBytes = level * memorySize / 100`):
-   - **Burst relief (deflate):** `+1024 MiB` when `availableBytes < 640 MiB` or
-     `vm_pressure_level >= 4`; `+512 MiB` when `availableBytes < 1152 MiB` or
+   - **Burst relief (deflate):** `+1024 MiB` when `availableBytes < 8%` of
+     `memorySize` (floor `384 MiB`) or `vm_pressure_level >= 4`; `+512 MiB` when
+     `availableBytes < 16%` of `memorySize` (floor `768 MiB`) or
      `vm_pressure_level >= 2`.
    - **Host memory pressure (`.warning` / `.critical`):** `-512 MiB` down to
-     `minimumMemorySize ?? max(2 GiB, memorySize / 2)` while
-     `availableBytes >= 1536 MiB`.
+     `minimumMemorySize ?? max(2 GiB, memorySize / 2)` while subtracting
+     `512 MiB` keeps at least `20%` of `memorySize` (floor `960 MiB`) available.
    - **Post-burst settle (re-inflate):** `-256 MiB` after 2 consecutive 3 s
-     ticks with `availableBytes >= 1664 MiB` (`256 MiB` hysteresis deadband
-     above `1152 MiB`), returning smoothly to `minimumMemorySize`.
+     ticks once subtracting `256 MiB` still leaves at least `22%` of
+     `memorySize` (`reclaimSafetyHeadroomBytes`, floor `1024 MiB`) available,
+     returning smoothly to `minimumMemorySize` without oscillating across the
+     `16%` deflate watermark.
 4. **Configuration and socket control:**
    - Persistent elastic floor: `vphone-cli vm config <name> --memory-min <MB|off>`
      (`minimumMemorySize` in `config.plist`, `minimumMemoryMB` in `vm info --json`).
@@ -377,3 +380,21 @@ Tested on 2026-12-10 on a clone of `ipad-mini` (`8192 MiB` max RAM, 9 vCPUs,
 | Elastic Boot Ceiling (`--memory-min 4096`) cold boot | **4096** | `262,144` (`1,048,576`) | 1556 (`19%`) | **4430.25** (**`-3845.76 MiB`**) | 17,965,600 | Boot-reserved 4 GiB never Stage-2-faulted; `madvise_errors = 0` |
 | Closed-loop `2560 MiB` dirty guest burst (`auto = true`) | **4096 -> 4608** | `229,376` (`917,504`) | `1146 -> 1556` (`14% -> 19%`) | **4942.34** (`+511.95 MiB`) | 17,970,575 | Auto-deflated `+512 MiB` at `14%`; host footprint grew only by the 512 MiB burst delta; `exit = 0`, zero Jetsam |
 | Post-burst closed-loop settle (`t+51s..60s`) | **4608 -> 4352 -> 4096** | `262,144` (`1,048,576`) | 1474 (`18%`) | 4942.34 (clean/evictable) | **18,006,097** (**`+35,522`**) | Stepped `-256 MiB` x 2 back to `4096 MiB` floor with per-16K `MADV_FREE` (`32,768` newly dirtied pages freed to `vm.free_shared`) and held steady |
+
+### 4. Multi-OS and Multi-Device Verification Matrix on Apple M6 (2026-12-10)
+
+Verified end to end across 5 additional guest device, OS, and `cloudOS`
+kernelcache combinations on an Apple M6 host (`Mac18,5`, 32 GiB RAM, macOS
+`27.2.1` `26B131`), covering `arm64e` and `arm64e.x1` / BTI mixed kernelcaches,
+6 GiB and 8 GiB RAM envelopes, 3 full `floor <-> max` reversibility cycles,
+closed-loop dirty bursts, host `memory.dump`, guest soft `system.reboot`,
+`--block kernel-cfw-virtio_balloon` hot-disable gating, and `tvos-4k` preset
+exclusion:
+
+| Case | Guest Device | Userland Build | `cloudOS` Kernel | Max / Floor (MiB) | Cold-Boot Main VZ `ri_phys_footprint` | 3x Full `floor <-> max` Cycles | Dirty Burst & Post-Burst Settle | Lifecycle & Gate Checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `M1` | `iPhone19,4` (Duo) | iOS `27.2` (`24B91020`) | `26.4` (`23E5207q`) | `8192 / 4096` | **`4357.51 MiB`** (`1,048,576` PFNs) | 3/3 passed (`0 <-> 1,048,576` PFNs, `madvise_errors = 0`) | `2560 MiB` burst expanded `4096 -> 6144 MiB` (`exit = 0`), settled back to `4096 MiB`; host pageout reclaimed VZ `phys_footprint` live from **`5817.14 -> 4141.92 MiB`** (`resident = 3192.06 MiB`) | Pre-`update-kernel` fail-closed (`supported: false`); `pause`/`resume` passed; soft `system.reboot` re-inflated early (`4350.39 MiB`) |
+| `M2` | `iPhone14,6` (SE 3) | iOS `18.6.2` (`22G100`) | `26.1` (`23B85`) | `6144 / 3072` | **`3252.45 MiB`** (`786,432` PFNs, `-2891.55 MiB` vs max) | 3/3 passed (`0 <-> 786,432` PFNs, `madvise_errors = 0`) | `1920 MiB` burst expanded `3072 -> 5120 MiB` (`exit = 0`), settled on untrimmed iOS 18.6.2 to **`3328 MiB`** (`level = 25%`, locked above `22%` safety margin with zero oscillation) | Fresh `vm create` emitted `kernel-cfw-virtio_balloon` in `PatchReceipt.plist` out of the box |
+| `M3` | `iPhone17,3` (iPhone 16) | iOS `26.6.2` (`23G90`) | `26.4` (`23E5207q`) | `8192 / 4096` | **`7340.00 MiB`** (`--memory-min off`) -> **`4338.89 MiB`** (`--memory-min 4096`, **`-3001.11 MiB`** same VM) | 3/3 passed (`0 <-> 1,048,576` PFNs, `madvise_errors = 0`) | `2560 MiB` burst (`exit = 0`) + post-burst settle to `4096 MiB` held VZ `phys_footprint` at **`4435.65 MiB`** | Confirmed `--memory-min off` leaves `actual_pfns = 0` at full `8192 MiB` |
+| `M4` | `iPhone17,3` (iPhone 16) | iOS `27.2` (`24B119`) | `27.2` (`24B115`, mixed `arm64e.x1` / BTI) | `8192 / 4096` | **`4346.86 MiB`** (`1,048,576` PFNs) | 3/3 passed (`0 <-> 1,048,576` PFNs, `madvise_errors = 0`) | `2560 MiB` burst (`exit = 0`) + settle to `4096 MiB` | `pause`/`resume`, sparse `memory.dump` (`AP.core` `5.30 GB` stored in `0.7s`, VZ `phys_footprint` **`4208.84 MiB`**), soft `system.reboot` (`4401.82 MiB`), and `--block kernel-cfw-virtio_balloon` hot-disable round-trip (`supported: false`) all passed |
+| `M5` | `AppleTV14,1` (Apple TV 4K 3rd gen) | tvOS `27.0` (`24J361`) | `26.4` (`23E5207q`) | `4096 / 2048` (`tvos-4k`) | PCI balloon omitted (fail-closed) | N/A (`supported: false`) | N/A | `tvos-4k` preset excluded `kernel-cfw-virtio_balloon` from `PatchReceipt.plist`; booted cleanly to `PineBoard` with `{"t":"balloon"}` reporting `supported: false` |
