@@ -238,6 +238,22 @@ struct ManifestTests {
         #expect(try VPhoneVirtualMachineManifest.load(from: url).cameraSources == nil)
     }
 
+    @Test func `minimum memory floor survives plist, unrelated edits, and clearing`() throws {
+        let floorBytes: UInt64 = 4096 * 1024 * 1024
+        let defaultData = try PropertyListEncoder().encode(sampleManifest())
+        let defaultPlist = try #require(PropertyListSerialization.propertyList(from: defaultData, format: nil) as? [String: Any])
+        #expect(defaultPlist["minimumMemorySize"] == nil)
+
+        let data = try PropertyListEncoder().encode(sampleManifest().updating(minimumMemorySize: .some(floorBytes)))
+        let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
+        #expect(loaded.minimumMemorySize == floorBytes)
+        let edited = loaded.updating(cpuCount: 4, syncsHostLocation: true)
+        #expect(edited.minimumMemorySize == floorBytes)
+        #expect(edited.updating(guestDevice: .default).minimumMemorySize == floorBytes)
+        #expect(edited.updating(romImages: .default).minimumMemorySize == floorBytes)
+        #expect(edited.updating(minimumMemorySize: .some(nil)).minimumMemorySize == nil)
+    }
+
     @Test func `network config round trips through plist`() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)

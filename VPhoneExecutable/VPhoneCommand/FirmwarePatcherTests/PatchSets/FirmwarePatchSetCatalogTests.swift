@@ -917,6 +917,44 @@ struct FirmwarePatchSetCatalogTests {
     }
 
     @Test
+    func `Standard enables VirtIO memory balloon on every base while tvOS and visionOS stay off`() throws {
+        let patch = FirmwarePatchSetCatalog.virtioBalloonPatch
+        #expect(!FirmwarePatchSetCatalog.manualOnlyPatches.contains(patch))
+        for base in ["18.6.2", "26.4", "26.6.2", "27.0.1", "27.2"] {
+            for cloud in ["26.1", "26.4", "27.2"] {
+                let plan = try VPhonePatchPlan.resolve(
+                    preset: FirmwarePatchSetCatalog.standardPreset,
+                    patchSets: FirmwarePatchSetCatalog.bundled,
+                    iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud),
+                )
+                #expect(plan.isEnabled(patch), "\(patch) on \(base)/\(cloud)")
+            }
+        }
+        let blocked = try VPhonePatchPlan.resolve(
+            preset: FirmwarePatchSetCatalog.standardPreset,
+            patchSets: FirmwarePatchSetCatalog.bundled,
+            iOSBase: VPhoneVersion("27.0.1"), cloudOS: VPhoneVersion("26.4"),
+            blocked: [patch],
+        )
+        #expect(!blocked.isEnabled(patch))
+        for preset in [
+            FirmwarePatchSetCatalog.tvOSPreset,
+            FirmwarePatchSetCatalog.tvOS4KPreset,
+            FirmwarePatchSetCatalog.homeViewPreset,
+            FirmwarePatchSetCatalog.homePodMiniPreset,
+            FirmwarePatchSetCatalog.visionOSPreset,
+            FirmwarePatchSetCatalog.minimalPreset,
+            FirmwarePatchSetCatalog.watchOSPreset,
+        ] {
+            let plan = try VPhonePatchPlan.resolve(
+                preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                iOSBase: VPhoneVersion("27.0.1"), cloudOS: VPhoneVersion("26.4"),
+            )
+            #expect(!plan.isEnabled(patch), "\(preset.identifier)")
+        }
+    }
+
+    @Test
     func `A renamed patch maps to one the catalogue declares`() {
         let declared = Set(FirmwarePatchSetCatalog.allDeclarations.map(\.identifier))
         for (old, new) in FirmwarePatchSetCatalog.renamedPatches {

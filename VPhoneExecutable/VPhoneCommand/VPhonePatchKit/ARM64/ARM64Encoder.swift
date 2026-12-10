@@ -111,6 +111,16 @@ public enum ARM64Encoder {
         return ARM64.encodeU32((subtract ? 0xCB20_6000 : 0x8B20_6000) | (rm << 16) | (shift << 10) | (rn << 5) | rd)
     }
 
+    /// BIC Wd, Wn, Wm, LSR #lsr (32-bit bitwise bit clear with logical shift right); register 31 is WZR.
+    ///
+    /// Format: `[31] = 0 (sf)`, `[30:29] = 00 (opc = AND/BIC)`, `[28:24] = 01010`,
+    ///         `[23:22] = 01 (shift = LSR)`, `[21] = 1 (N = invert Rm)`,
+    ///         `[20:16] = Rm`, `[15:10] = imm6 (0...31)`, `[9:5] = Rn`, `[4:0] = Rd`
+    public static func encodeBicWShiftedRight(rd: UInt32, rn: UInt32, rm: UInt32, lsr: UInt32) -> Data? {
+        guard rd < 32, rn < 32, rm < 32, lsr < 32 else { return nil }
+        return ARM64.encodeU32(0x0A60_0000 | (rm << 16) | (lsr << 10) | (rn << 5) | rd)
+    }
+
     // MARK: - Comparisons
 
     /// CMP Xn, Xm (SUBS XZR, Xn, Xm); register 31 is XZR.

@@ -91,7 +91,11 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         print("NVRAM   : \(options.nvramURL.path)")
         print("Config  : \(options.configURL.path)")
         print("CPU     : \(options.cpuCount)")
-        print("Memory  : \(options.memorySize / 1024 / 1024) MB")
+        if let minMem = options.minimumMemorySize {
+            print("Memory  : \(options.memorySize / 1024 / 1024) MB (elastic min \(minMem / 1024 / 1024) MB)")
+        } else {
+            print("Memory  : \(options.memorySize / 1024 / 1024) MB")
+        }
         print(
             "Screen: \(options.screenWidth)x\(options.screenHeight) @ \(options.screenPPI) PPI (scale \(options.screenScale)x)",
         )
@@ -134,6 +138,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             timeZoneSync = VPhoneTimeZoneSync(control: control)
             clockSync = VPhoneClockSync(control: control)
             hostAudioLatencySync = VPhoneHostAudioLatencySync(control: control)
+            vm.memoryBalloon?.startMonitoring(
+                control: control,
+                isPaused: { [weak vm] in vm?.isPaused == true },
+            )
             if let udid = vm.udid {
                 developerTunnel = VPhoneDeveloperTunnel(udid: udid, isEnabled: vm.holdsDeveloperTunnel)
             } else if vm.holdsDeveloperTunnel {
@@ -746,6 +754,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         apiProxy?.stop()
         control?.stop()
         developerTunnel?.stop()
+        vm?.memoryBalloon?.stopMonitoring()
     }
 
     /// Virtualization copies the keyboard configuration when creating the VM.

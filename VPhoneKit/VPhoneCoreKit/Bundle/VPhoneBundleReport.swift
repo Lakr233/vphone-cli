@@ -4,6 +4,8 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
     public let name: String
     public let cpuCount: Int
     public let memoryMB: Int
+    /// Elastic VirtIO balloon memory floor in MB, or nil when not set.
+    public let minimumMemoryMB: Int?
     public let diskSizeBytes: Int64
     public let network: VPhoneVirtualMachineManifest.NetworkConfig
     public let restoreInfo: VPhoneRestoreInfo?
@@ -45,6 +47,7 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
         name = bundle.name
         cpuCount = Int(bundle.manifest.cpuCount)
         memoryMB = Int(bundle.manifest.memorySize / (1024 * 1024))
+        minimumMemoryMB = bundle.manifest.minimumMemorySize.map { Int($0 / (1024 * 1024)) }
         diskSizeBytes = bundle.diskSizeBytes
         // Report the effective setting so clients do not have to duplicate the
         // legacy fixed-address exception when the manifest has no explicit flag.

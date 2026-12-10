@@ -204,6 +204,7 @@ public enum VPhoneBundleOperations {
         in library: VPhoneLibrary,
         cpuCount: UInt?,
         memoryMB: UInt64?,
+        minimumMemoryMB: UInt64?? = nil,
         networkMode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode? = nil,
         bridgeInterface: String? = nil,
         networkEdit: VPhoneNetworkEdit = VPhoneNetworkEdit(),
@@ -220,9 +221,13 @@ public enum VPhoneBundleOperations {
         let network = edit.isEmpty
             ? nil
             : try VPhoneNetworking.merge(into: bundle.manifest.networkConfig, edit: edit)
+        let mappedMinMemory: UInt64?? = minimumMemoryMB.map { inner in
+            inner.map { $0 * 1024 * 1024 }
+        }
         let updated = bundle.manifest.updating(
             cpuCount: cpuCount,
             memorySize: memoryMB.map { $0 * 1024 * 1024 },
+            minimumMemorySize: mappedMinMemory,
             networkConfig: network,
             unlocksAtStartup: unlocksAtStartup,
             syncsHostLocation: syncsHostLocation,

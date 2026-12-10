@@ -47,6 +47,9 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
     /// The attachment the VM booted with, put back by `setNetworkLink(up: true)`
     /// after a runtime change.
     private var bootAttachment: VZNetworkDeviceAttachment?
+    /// Host-side VirtIO memory balloon (`VZCustomVirtioDevice`, deviceID = 5)
+    /// when the guest kernel carries `kernel-cfw-virtio_balloon`.
+    private(set) var memoryBalloon: VPhoneVirtioMemoryBalloonDevice?
     /// Paused with `pause()`, from the menu, `vphone.sock` or `vm pause`. A
     /// memory dump's own short pause does not count. True from the moment
     /// `pause()` is called.
@@ -67,6 +70,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         var diskURL: URL
         var cpuCount: Int = 8
         var memorySize: UInt64 = 8 * 1024 * 1024 * 1024
+        var minimumMemorySize: UInt64?
         var sepStorageURL: URL
         var sepRomURL: URL?
         var screenWidth: Int = 1290
@@ -74,6 +78,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         var screenPPI: Int = 460
         var screenScale: Double = 3.0
         var kernelDebugPort: Int?
+        var isDFU = false
         /// The guest runs iPadOS: Esc is a key there, not the back gesture.
         var isPadGuest = false
         var usesTVOS = false
@@ -321,6 +326,37 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         // Vsock (host <-> guest control channel, no IP/TCP involved)
         config.socketDevices = [VZVirtioSocketDeviceConfiguration()]
 
+        // VirtIO memory balloon (attached only when PatchReceipt.plist confirms
+        // `kernel-cfw-virtio_balloon` is installed, so unpatched stock kernels
+        // never hit AppleVirtIOBalloonMemory's 4K/16K page-ratio bug).
+        if !options.isDFU,
+           !options.usesTVOS,
+           !options.isVisionOSGuest,
+           !options.isWatchGuest,
+           VPhoneVirtioMemoryBalloonDevice.bundleSupportsPatchedBalloon(at: bundleURL),
+           let balloon = VPhoneVirtioMemoryBalloonDevice(
+               memorySizeBytes: config.memorySize,
+               initialMinimumMemoryBytes: options.minimumMemorySize,
+           ),
+           let balloonCfg = balloon.makeConfiguration(),
+           VPhoneVirtioMemoryBalloonDevice.attach(configuration: balloonCfg, to: config)
+        {
+            memoryBalloon = balloon
+            if let floor = options.minimumMemorySize {
+                print(
+                    "[vphone] VirtIO memory balloon configured (elastic floor \(floor / (1024 * 1024)) MB, "
+                        + "burst max \(config.memorySize / (1024 * 1024)) MB)",
+                )
+            } else {
+                print("[vphone] VirtIO memory balloon configured (on-demand host pressure reclaim)")
+            }
+        } else if options.minimumMemorySize != nil, !options.isDFU {
+            print(
+                "[vphone] VirtIO memory balloon inactive: run `vphone-cli cfw update-kernel` on this VM "
+                    + "to install \(VPhoneVirtioMemoryBalloonDevice.kernelPatchIdentifier)",
+            )
+        }
+
         // Power source (synthetic battery - guest sees full charge, charging)
         let source = Dynamic._VZMacSyntheticBatterySource()
         source.setCharge(100.0)
@@ -390,6 +426,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
 
     /// Cancel serial forwarding before another VM takes the same host stdin.
     func stopHostDevices() {
+        memoryBalloon?.stopMonitoring()
         finishShaderCache()
         serialInputSource?.cancel()
         serialInputSource = nil
@@ -505,6 +542,53 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         }
         device.attachment = up ? bootAttachment : nil
         print("[vphone] Network link \(up ? "up" : "down")")
+    }
+
+    // MARK: - Memory Balloon
+
+    enum BalloonUnavailableError: LocalizedError, CustomStringConvertible {
+        case notConfigured(UInt64)
+
+        var errorDescription: String? {
+            switch self {
+            case let .notConfigured(memBytes):
+                "VirtIO memory balloon is not active on this VM (max \(memBytes / (1024 * 1024)) MB; "
+                    + "run `vphone-cli cfw update-kernel` to install \(VPhoneVirtioMemoryBalloonDevice.kernelPatchIdentifier))."
+            }
+        }
+
+        var description: String { errorDescription ?? "VirtIO memory balloon unavailable" }
+    }
+
+    var balloonStatus: [String: Any] {
+        if let memoryBalloon {
+            return memoryBalloon.statusDictionary
+        }
+        return [
+            "supported": false,
+            "driver_ready": false,
+            "memory_mb": Int(memorySize / (1024 * 1024)),
+            "reason": "kernel-cfw-virtio_balloon not present in PatchReceipt.plist (run `vphone-cli cfw update-kernel`)",
+        ]
+    }
+
+    func applyBalloonControl(
+        targetMB: Int?,
+        minMB: Int?,
+        clearMin: Bool,
+        auto: Bool?,
+        reclaimNow: Bool,
+    ) async throws -> [String: Any] {
+        guard let memoryBalloon else {
+            throw BalloonUnavailableError.notConfigured(memorySize)
+        }
+        return try await memoryBalloon.applyControlRequest(
+            targetMB: targetMB,
+            minMB: minMB,
+            clearMin: clearMin,
+            auto: auto,
+            reclaimNow: reclaimNow,
+        )
     }
 
     // MARK: - Pause
