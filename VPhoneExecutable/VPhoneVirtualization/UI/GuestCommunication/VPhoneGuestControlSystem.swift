@@ -86,10 +86,18 @@ extension VPhoneGuestControl {
     /// started, before it raises the Lock Screen, and `screen.unlock` then has
     /// nothing to do. So an answer that the guest was already unlocked is
     /// checked again until the Lock Screen appears or the startup window ends.
+    ///
+    /// A failed unlock is tried again, up to `startupAttempts` in all, while
+    /// the window lasts. The host sets the guest's clock as it connects, and
+    /// an older vphoned timed the unlock on the guest's wall clock: on a
+    /// guest that booted hours behind, that jump ended the unlock at once
+    /// with "the Lock Screen did not dismiss in time".
     func unlockAtStartup() async {
         let window = ContinuousClock.now + .seconds(90)
-        do {
-            while true {
+        var attempts = 0
+        while true {
+            attempts += 1
+            do {
                 // `timeout` for a machine still on a vphoned from before `timeout_ms`.
                 let result = try await call("screen.unlock", params: ["timeout_ms": 60000, "timeout": 60])
                 if result["was_locked"] as? Bool == true {
@@ -100,11 +108,19 @@ extension VPhoneGuestControl {
                     print("[unlock] the guest stayed unlocked through startup")
                     return
                 }
+            } catch {
+                guard attempts < Self.startupAttempts, ContinuousClock.now + Self.startupRetryDelay < window else {
+                    print("[unlock] could not unlock the guest at startup: \(error)")
+                    return
+                }
+                print("[unlock] the unlock at startup failed, trying again: \(error)")
+                try? await Task.sleep(for: Self.startupRetryDelay)
             }
-        } catch {
-            print("[unlock] could not unlock the guest at startup: \(error)")
         }
     }
+
+    private static let startupAttempts = 3
+    private static let startupRetryDelay: Duration = .seconds(2)
 
     /// Whether the guest shows its Lock Screen before `deadline`.
     private func waitForLockScreen(until deadline: ContinuousClock.Instant) async throws -> Bool {
