@@ -127,6 +127,27 @@ Device › Unlock at Startup in the VM window checked itself, wrote
 `unlocksAtStartup = true` to config.plist at once, left the running guest
 locked, and the next start unlocked it.
 
+### The clock set at connect (2026-12-10)
+
+The host sets the guest's clock to the Mac's time (`time.clock`) as vphoned
+connects, the same moment it unlocks at startup. vphoned timed `screen.unlock`
+on the wall clock, so on a guest that booted hours behind (timed starts from
+the last time it ran) the jump ended the unlock at once. Three iPad16,1 guests
+(iPadOS 27.0.1, cloudOS 26.4) restarted by a bundle upgrade logged
+`[clock] guest was 138572.6 s behind`, then `[unlock] could not unlock the
+guest at startup: the Lock Screen did not dismiss in time`, and stayed locked
+for hours; a locked guest refuses app launches, so their app never came back.
+
+Reproduced on `unlockclock-ipad` (same device and builds) through the
+`--api-listen` API, which, unlike `vphone.sock`, runs requests side by side:
+lock with `input.button power`, send `time.clock` with the Mac's time plus
+138000 s, and `screen.unlock` 1.0–1.2 s later, which is when timed applies the
+offer. vphoned before the fix answered "the Lock Screen did not dismiss in
+time" 9 times out of 9, and once left the guest locked; with the fix (deadlines
+on `DispatchTime`) it unlocked 12 times out of 12. The host now also retries a
+failed unlock at startup up to three times within its 90 s window, for guests
+still on an older vphoned.
+
 Setting a passcode on `unlockpr-iphone` through Settings did not work. The
 new-passcode pad there takes four digits (its field reads "0 of 4 values
 entered"); a first try with six digits spilled two into the verify step and

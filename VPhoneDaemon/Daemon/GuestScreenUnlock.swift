@@ -19,6 +19,12 @@ import VphonedNative
 /// is not used: on a passcode-free device it lights the screen but leaves the
 /// Lock Screen up (`autoUnlock = 0`), so it cannot replace the Home press.
 ///
+/// Deadlines and intervals are on `DispatchTime`, which counts uptime, not on
+/// the wall clock. The host sets the guest clock to the Mac's time as it
+/// connects, which is also when it unlocks at startup; on a guest that booted
+/// hours behind, a wall-clock deadline passed at once ("the Lock Screen did
+/// not dismiss in time").
+///
 /// See Research/Guest/screen_unlock.md.
 enum GuestScreenUnlock {
     /// Two unlocks at once would press Home and type over each other.
@@ -34,7 +40,7 @@ enum GuestScreenUnlock {
         exclusive.lock()
         defer { exclusive.unlock() }
 
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = DispatchTime.now() + timeout
         let before = startingState(until: deadline)
 
         if before.locked {
@@ -71,7 +77,7 @@ enum GuestScreenUnlock {
     private static let sidePressInterval = 1.5
     private static let tapToWakeQueue = DispatchQueue(label: "vphoned.tap-to-wake", qos: .userInteractive)
     /// Owned by `tapToWakeQueue`.
-    private nonisolated(unsafe) static var lastSidePress = Date.distantPast
+    private nonisolated(unsafe) static var lastSidePress: DispatchTime?
 
     /// Lights the Lock Screen when a finger lands on a dark screen, and
     /// leaves it locked. `SBSUndimScreen` is tried first; SpringBoard refuses
@@ -91,9 +97,9 @@ enum GuestScreenUnlock {
     @discardableResult
     static func wakeDisplay(timeout: Double = 2) -> Bool {
         guard state().screenOff else { return true }
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = DispatchTime.now() + timeout
         _ = vp_screen_undim()
-        if wait(until: Date().addingTimeInterval(undimWait), for: { !$0.screenOff }) { return true }
+        if wait(until: DispatchTime.now() + undimWait, for: { !$0.screenOff }) { return true }
         _ = try? pressButton("power")
         return wait(until: deadline, for: { !$0.screenOff })
     }
@@ -107,8 +113,8 @@ enum GuestScreenUnlock {
                 NSLog("vphoned: tap to wake: SBSUndimScreen lit the screen")
                 return
             }
-            guard Date().timeIntervalSince(lastSidePress) >= sidePressInterval else { return }
-            lastSidePress = Date()
+            guard lastSidePress.map { DispatchTime.now() >= $0 + sidePressInterval } ?? true else { return }
+            lastSidePress = DispatchTime.now()
             if (try? pressButton("power")) != nil {
                 NSLog("vphoned: tap to wake: still dark after SBSUndimScreen, pressed the side button")
             } else {
@@ -119,12 +125,12 @@ enum GuestScreenUnlock {
 
     // MARK: - Lock Screen
 
-    private static func unlock(hasPasscode: Bool, passcode: String?, deadline: Date) throws {
+    private static func unlock(hasPasscode: Bool, passcode: String?, deadline: DispatchTime) throws {
         // Light the screen first so the Home press lands on a live Lock
         // Screen rather than only waking it.
         if state().screenOff {
             _ = vp_screen_undim()
-            _ = wait(until: min(Date().addingTimeInterval(1), deadline), for: { !$0.screenOff })
+            _ = wait(until: min(DispatchTime.now() + 1, deadline), for: { !$0.screenOff })
         }
 
         if hasPasscode, let passcode {
@@ -139,11 +145,11 @@ enum GuestScreenUnlock {
         // No passcode: a Home press dismisses the Lock Screen. It is repeated
         // in case the first one landed while the display was still coming up.
         while state().locked {
-            guard Date() < deadline else {
+            guard DispatchTime.now() < deadline else {
                 throw GuestAPIError.operationFailed("the Lock Screen did not dismiss in time")
             }
             _ = try pressButton("home")
-            _ = wait(until: min(Date().addingTimeInterval(0.6), deadline), for: { !$0.locked })
+            _ = wait(until: min(DispatchTime.now() + 0.6, deadline), for: { !$0.locked })
         }
     }
 
@@ -151,7 +157,7 @@ enum GuestScreenUnlock {
     /// keys of a hardware keyboard, which the numeric pad takes; anything else
     /// as text. A numeric pad submits on its last digit; a custom or
     /// alphanumeric one waits for Return.
-    private static func enter(_ passcode: String, deadline: Date) throws {
+    private static func enter(_ passcode: String, deadline: DispatchTime) throws {
         Thread.sleep(forTimeInterval: padDelay)
         guard state().locked else { return }
         let digits = passcode.unicodeScalars.map { ("0" ... "9").contains($0) ? Int($0.value) - 0x30 : -1 }
@@ -164,7 +170,7 @@ enum GuestScreenUnlock {
         } else {
             _ = try typeText(passcode, delayMS: 60)
         }
-        let submitted = min(Date().addingTimeInterval(1), deadline)
+        let submitted = min(DispatchTime.now() + 1, deadline)
         if wait(until: submitted, for: { !$0.locked }) {
             return
         }
@@ -212,13 +218,13 @@ enum GuestScreenUnlock {
     /// returned only once SpringBoard says startup is over and a second read, a
     /// poll later, still agrees. A reading that no longer agrees is dropped and
     /// the loop re-reads. At the deadline the latest reading is returned.
-    private static func startingState(until deadline: Date) -> State {
+    private static func startingState(until deadline: DispatchTime) -> State {
         while true {
             let now = state()
             if now.locked || now.screenOff {
                 return now
             }
-            if Date() >= deadline {
+            if DispatchTime.now() >= deadline {
                 return now
             }
             if springBoardStarted() {
@@ -242,12 +248,12 @@ enum GuestScreenUnlock {
         return notify_get_state(token, &value) != 0 || value != 0
     }
 
-    private static func wait(until deadline: Date, for condition: (State) -> Bool) -> Bool {
+    private static func wait(until deadline: DispatchTime, for condition: (State) -> Bool) -> Bool {
         while true {
             if condition(state()) {
                 return true
             }
-            guard Date() < deadline else { return false }
+            guard DispatchTime.now() < deadline else { return false }
             Thread.sleep(forTimeInterval: pollInterval)
         }
     }
