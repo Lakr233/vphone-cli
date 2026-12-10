@@ -97,9 +97,10 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
     /// persistent boot ceiling is set.
     public let minimumMemorySize: UInt64?
 
-    /// Lowest allowed elastic memory floor (2 GiB), keeping XNU, SpringBoard,
-    /// and system daemons comfortably above Jetsam thresholds.
-    public static let minimumAllowedElasticMemorySize: UInt64 = 2 * 1024 * 1024 * 1024
+    /// Lowest allowed elastic memory floor (1.5 GiB), keeping XNU, SpringBoard,
+    /// and trimmed system daemons above Jetsam thresholds while allowing small
+    /// 2-4 GiB guests to reclaim idle RAM.
+    public static let minimumAllowedElasticMemorySize: UInt64 = 1536 * 1024 * 1024
 
     /// Missing in older manifests, which keep the original USB keyboard.
     public let hardwareKeyboardEnabled: Bool?
@@ -816,5 +817,65 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             bluetoothCapture: bluetoothCapture,
             cameraSources: cameraSources,
         )
+    }
+}
+
+// MARK: - Elastic Balloon Watermarks
+
+/// Adaptive closed-loop thresholds and step sizes for the VirtIO memory balloon
+/// controller, scaled to the guest's current active target memory so small
+/// 1.5-4 GiB guests settle cleanly at their floor without oscillating while
+/// 6-8 GiB+ guests keep the original headroom margins.
+public struct VPhoneBalloonWatermarks: Sendable, Equatable {
+    public let criticalThresholdBytes: UInt64
+    public let urgentDriftThresholdBytes: UInt64
+    public let burstThresholdBytes: UInt64
+    public let pressureReclaimThresholdBytes: UInt64
+    public let settleReclaimThresholdBytes: UInt64
+
+    public let criticalStepBytes: UInt64
+    public let burstStepBytes: UInt64
+    public let pressureStepBytes: UInt64
+    public let reclaimStepBytes: UInt64
+
+    public init(targetGuestMemoryBytes: UInt64, maxMemoryBytes: UInt64) {
+        let mib: UInt64 = 1024 * 1024
+        let smallTarget = targetGuestMemoryBytes <= 3072 * mib
+
+        criticalStepBytes = (smallTarget ? 512 : 1024) * mib
+        burstStepBytes = (smallTarget ? 256 : 512) * mib
+        pressureStepBytes = (smallTarget ? 256 : 512) * mib
+        reclaimStepBytes = (smallTarget ? 128 : 256) * mib
+
+        criticalThresholdBytes = Self.clamp(
+            (targetGuestMemoryBytes * 10) / 100,
+            min: 192 * mib,
+            max: 640 * mib,
+        )
+        urgentDriftThresholdBytes = Self.clamp(
+            (targetGuestMemoryBytes * 14) / 100,
+            min: 256 * mib,
+            max: 896 * mib,
+        )
+        burstThresholdBytes = Self.clamp(
+            (targetGuestMemoryBytes * 18) / 100,
+            min: 320 * mib,
+            max: 1152 * mib,
+        )
+
+        // Hysteresis margin absorbs integer-percent `kern.memorystatus_level`
+        // quantization (1% of `maxMemoryBytes`) so reclaiming one step never
+        // drops available RAM back into the burst-relief band.
+        let hysteresisMarginBytes = Self.clamp(
+            maxMemoryBytes / 32,
+            min: 128 * mib,
+            max: 256 * mib,
+        )
+        pressureReclaimThresholdBytes = burstThresholdBytes + pressureStepBytes + 128 * mib
+        settleReclaimThresholdBytes = burstThresholdBytes + reclaimStepBytes + hysteresisMarginBytes
+    }
+
+    private static func clamp(_ value: UInt64, min lower: UInt64, max upper: UInt64) -> UInt64 {
+        Swift.min(Swift.max(value, lower), upper)
     }
 }

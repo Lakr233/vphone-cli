@@ -254,6 +254,48 @@ struct ManifestTests {
         #expect(edited.updating(minimumMemorySize: .some(nil)).minimumMemorySize == nil)
     }
 
+    @Test func `balloon watermarks adapt to small and large targets without oscillation`() {
+        let mib: UInt64 = 1024 * 1024
+        #expect(VPhoneVirtualMachineManifest.minimumAllowedElasticMemorySize == 1536 * mib)
+
+        // Small 2 GiB VM at 1.5 GiB floor: stays stable with ~400-700 MiB free.
+        let small = VPhoneBalloonWatermarks(targetGuestMemoryBytes: 1536 * mib, maxMemoryBytes: 2048 * mib)
+        #expect(small.criticalThresholdBytes == 192 * mib)
+        #expect(small.burstThresholdBytes == 320 * mib)
+        #expect(small.reclaimStepBytes == 128 * mib)
+        #expect(small.burstStepBytes == 256 * mib)
+        #expect(small.settleReclaimThresholdBytes == 576 * mib)
+
+        // Elastic 4 GiB / 2 GiB VM: 700 MiB free at floor neither expands nor oscillates.
+        let elastic4G = VPhoneBalloonWatermarks(targetGuestMemoryBytes: 2048 * mib, maxMemoryBytes: 4096 * mib)
+        #expect(elastic4G.burstThresholdBytes < 400 * mib)
+        #expect(elastic4G.settleReclaimThresholdBytes < 700 * mib)
+
+        // Large 8 GiB target preserves the original verified watermarks.
+        let large = VPhoneBalloonWatermarks(targetGuestMemoryBytes: 8192 * mib, maxMemoryBytes: 8192 * mib)
+        #expect(large.criticalThresholdBytes == 640 * mib)
+        #expect(large.urgentDriftThresholdBytes == 896 * mib)
+        #expect(large.burstThresholdBytes == 1152 * mib)
+        #expect(large.reclaimStepBytes == 256 * mib)
+        #expect(large.burstStepBytes == 512 * mib)
+        #expect(large.settleReclaimThresholdBytes == 1664 * mib)
+
+        // Anti-oscillation invariant across all common VM envelopes:
+        // reclaiming one step always leaves at least 128 MiB above the burst band.
+        for maxMB: UInt64 in [2048, 3072, 4096, 6144, 8192, 16384] {
+            for targetMB: UInt64 in [1536, 2048, 3072, 4096, 6144, 8192] where targetMB <= maxMB {
+                let w = VPhoneBalloonWatermarks(
+                    targetGuestMemoryBytes: targetMB * mib,
+                    maxMemoryBytes: maxMB * mib,
+                )
+                #expect(w.criticalThresholdBytes < w.urgentDriftThresholdBytes)
+                #expect(w.urgentDriftThresholdBytes < w.burstThresholdBytes)
+                #expect(w.settleReclaimThresholdBytes - w.reclaimStepBytes >= w.burstThresholdBytes + 128 * mib)
+                #expect(w.pressureReclaimThresholdBytes - w.pressureStepBytes >= w.burstThresholdBytes + 128 * mib)
+            }
+        }
+    }
+
     @Test func `network config round trips through plist`() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)

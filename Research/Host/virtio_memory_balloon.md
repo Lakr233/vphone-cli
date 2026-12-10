@@ -343,26 +343,29 @@ Implemented in
    boot-ceiling pages `madvise_free_pages` is a zero-fault no-op; on pages
    previously dirtied by guest Stage-2 writes, `size == PAGE_SIZE` clears
    `PP_ATTR_MODIFIED` and `vmp_dirty` by physical `ppnum`.
-3. **`max_mem`-normalized closed-loop watermarks:** Because XNU computes
+3. **Target-adaptive closed-loop watermarks (`VPhoneBalloonWatermarks`):**
+   Because XNU computes
    `kern.memorystatus_level = (memorystatus_available_pages * 100) / atop_64(max_mem)`
    against boot `memorySize` rather than the active balloon target, the
-   controller scales its byte thresholds proportionally against `memorySize`
-   (`availableBytes = level * memorySize / 100`):
-   - **Burst relief (deflate):** `+1024 MiB` when `availableBytes < 8%` of
-     `memorySize` (floor `384 MiB`) or `vm_pressure_level >= 4`; `+512 MiB` when
-     `availableBytes < 16%` of `memorySize` (floor `768 MiB`) or
+   controller converts `memorystatus_level` back to true free bytes
+   (`availableBytes = level * memorySize / 100`) and derives thresholds and
+   step sizes from `targetGuestMemoryBytes` (`smallTarget` = `<= 3072 MiB`):
+   - **Burst relief (deflate):** `+512/+1024 MiB` when
+     `availableBytes < clamp(10% * target, 192 MiB, 640 MiB)` or
+     `vm_pressure_level >= 4`; `+256/+512 MiB` when
+     `availableBytes < clamp(18% * target, 320 MiB, 1152 MiB)` or
      `vm_pressure_level >= 2`.
-   - **Host memory pressure (`.warning` / `.critical`):** `-512 MiB` down to
-     `minimumMemorySize ?? max(2 GiB, memorySize / 2)` while subtracting
-     `512 MiB` keeps at least `20%` of `memorySize` (floor `960 MiB`) available.
-   - **Post-burst settle (re-inflate):** `-256 MiB` after 2 consecutive 3 s
-     ticks once subtracting `256 MiB` still leaves at least `22%` of
-     `memorySize` (`reclaimSafetyHeadroomBytes`, floor `1024 MiB`) available,
-     returning smoothly to `minimumMemorySize` without oscillating across the
-     `16%` deflate watermark.
+   - **Host memory pressure (`.warning` / `.critical`):** `-256/-512 MiB` down
+     to `minimumMemorySize ?? max(1536 MiB, memorySize / 2)` while
+     `availableBytes >= burstThreshold + pressureStep + 128 MiB`.
+   - **Post-burst settle (re-inflate):** `-128/-256 MiB` after 2 consecutive
+     3 s ticks once `availableBytes >= burstThreshold + reclaimStep + clamp(maxMem / 32, 128 MiB, 256 MiB)`,
+     guaranteeing at least `128 MiB` hysteresis above the burst band across
+     all envelopes from `1536 MiB` to `16 GiB+`.
 4. **Configuration and socket control:**
    - Persistent elastic floor: `vphone-cli vm config <name> --memory-min <MB|off>`
-     (`minimumMemorySize` in `config.plist`, `minimumMemoryMB` in `vm info --json`).
+     (`minimumMemorySize` in `config.plist`, minimum `1536 MiB`,
+     `minimumMemoryMB` in `vm info --json`).
    - Live status & override on `vphone.sock`:
      `{"t":"balloon"}`, `{"t":"balloon","target_mb":4096}`,
      `{"t":"balloon","min_mb":4096,"auto":true}`.
@@ -398,3 +401,16 @@ exclusion:
 | `M3` | `iPhone17,3` (iPhone 16) | iOS `26.6.2` (`23G90`) | `26.4` (`23E5207q`) | `8192 / 4096` | **`7340.00 MiB`** (`--memory-min off`) -> **`4338.89 MiB`** (`--memory-min 4096`, **`-3001.11 MiB`** same VM) | 3/3 passed (`0 <-> 1,048,576` PFNs, `madvise_errors = 0`) | `2560 MiB` burst (`exit = 0`) + post-burst settle to `4096 MiB` held VZ `phys_footprint` at **`4435.65 MiB`** | Confirmed `--memory-min off` leaves `actual_pfns = 0` at full `8192 MiB` |
 | `M4` | `iPhone17,3` (iPhone 16) | iOS `27.2` (`24B119`) | `27.2` (`24B115`, mixed `arm64e.x1` / BTI) | `8192 / 4096` | **`4346.86 MiB`** (`1,048,576` PFNs) | 3/3 passed (`0 <-> 1,048,576` PFNs, `madvise_errors = 0`) | `2560 MiB` burst (`exit = 0`) + settle to `4096 MiB` | `pause`/`resume`, sparse `memory.dump` (`AP.core` `5.30 GB` stored in `0.7s`, VZ `phys_footprint` **`4208.84 MiB`**), soft `system.reboot` (`4401.82 MiB`), and `--block kernel-cfw-virtio_balloon` hot-disable round-trip (`supported: false`) all passed |
 | `M5` | `AppleTV14,1` (Apple TV 4K 3rd gen) | tvOS `27.0` (`24J361`) | `26.4` (`23E5207q`) | `4096 / 2048` (`tvos-4k`) | PCI balloon omitted (fail-closed) | N/A (`supported: false`) | N/A | `tvos-4k` preset excluded `kernel-cfw-virtio_balloon` from `PatchReceipt.plist`; booted cleanly to `PineBoard` with `{"t":"balloon"}` reporting `supported: false` |
+
+### 5. Small-Memory Verification (`1.5-4 GiB` Envelopes, 2026-12-10)
+
+Verified `VPhoneBalloonWatermarks` and the lowered `1536 MiB` elastic floor on a
+disposable untrimmed clone of `ipad-mini` (`iPad16,1`, iPadOS `27.0.1` `24A446`,
+`cloudOS` `26.4` `23E5207q`, 6 vCPUs):
+
+| Case | Max / Floor (MiB) | Cold-Boot / Settled Target (MiB) | Host VZ `ri_phys_footprint` (MiB) | Guest `available_mb` (`level`) | Observation |
+| --- | --- | --- | --- | --- | --- |
+| `S4` (baseline) | `2048 / off` | `2048` | `2095–2185` | `389–634` (`19–31%`) | Static 2 GiB baseline (`374` procs, `SpringBoard` PID 36) |
+| `S1` | `4096 / 2048` | **`2048`** (`deflate_batches = 0`) | **`2098–2188`** | `368–450` (`9–11%`) | Held `2048 MiB` with zero false expansion; `1024 MiB` incompressible PRNG burst (`script.eval`, `crashed: false`) auto-deflated `+256 MiB` x 4 to `3072 MiB` (`VZ fp = 3204.32 MiB`) and settled `-128 MiB` x 5 to `2432 MiB` with live host reclaim (`VZ fp -> 2481.69–2571.94 MiB`, `madvise_errors = 0`) |
+| `S2` | `4096 / 1536` | `1536 -> 1792` (1 step, held steady) | **`1930`** (`-165..-255` vs `S4`) | `409` (`10%`) | Lower footprint than static 2 GiB while retaining 4 GiB burst ceiling (`265` procs, `SpringBoard` PID 36, `madvise_errors = 0`) |
+| `S3` | `2048 / 1536` | `1536 -> 1792` (1 step, held steady) | `1673` at boot, **`1839–1929`** settled | `450–491` (`22–24%`) | In-place reclaim below 2 GiB (`339` procs, `SpringBoard` PID 35, `madvise_errors = 0`) |
