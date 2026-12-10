@@ -878,4 +878,25 @@ public struct VPhoneBalloonWatermarks: Sendable, Equatable {
     private static func clamp(_ value: UInt64, min lower: UInt64, max upper: UInt64) -> UInt64 {
         Swift.min(Swift.max(value, lower), upper)
     }
+
+    /// Returns whether the host balloon controller needs periodic guest
+    /// `memory.pressure` polling. When false (no elastic floor, normal host
+    /// pressure, and zero inflated pages), the controller stays purely
+    /// event-driven with zero idle VSOCK wakeups.
+    public static func shouldPollGuestPressure(
+        driverReady: Bool,
+        autoMode: Bool,
+        hostPressureActive: Bool,
+        inflatedPages16K: Int,
+        targetPFNs: UInt32,
+        minimumFloorBytes: UInt64?,
+        memorySizeBytes: UInt64,
+    ) -> Bool {
+        guard driverReady else { return false }
+        if inflatedPages16K > 0 || targetPFNs > 0 { return true }
+        guard autoMode else { return false }
+        if hostPressureActive { return true }
+        if let floor = minimumFloorBytes, floor < memorySizeBytes { return true }
+        return false
+    }
 }
