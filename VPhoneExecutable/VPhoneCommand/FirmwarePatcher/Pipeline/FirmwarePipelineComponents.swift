@@ -74,18 +74,20 @@ extension FirmwarePipeline {
             guard let plan else { return true }
             return plan.declarations.contains { $0.target == .firmware(component) && plan.isEnabled($0.identifier) }
         }
-        // Whether the plan turns on any patch from the two kernel sets. `minimal`
-        // names them so a machine can turn some on, but selects none itself; its
-        // kernel stays stock, and the kernel patchers would only log every site
-        // they skipped. (The research board's kext mix targets the kernelcache
-        // too, so it is not enough to ask about the target.)
-        let patchesKernel = plan.map { plan in
-            plan.patchSets
-                .filter { [FirmwareKernelBasePatchSet.identifier, FirmwareKernelCustomFirmwarePatchSet.identifier].contains($0.identifier) }
-                .contains { set in set.patches.contains { plan.isEnabled($0.identifier) } }
-        } ?? true
-        let includeKernelBase = includesSet(FirmwareKernelBasePatchSet.identifier) && patchesKernel
-        let includeKernelCustomFirmware = includesSet(FirmwareKernelCustomFirmwarePatchSet.identifier) && patchesKernel
+        // Whether the plan turns on any applicable patch from each kernel set.
+        // `minimal` names both so a machine can turn some on, and keeps plain
+        // `arm64e` guests on a stock kernel (`kernel-boot-arm64e_x1` is marked
+        // not-applicable there). (The research board's kext mix targets the
+        // kernelcache too, so it is not enough to ask about the target.)
+        func patchesKernelSet(_ manifest: VPhonePatchSetManifest) -> Bool {
+            guard includesSet(manifest.identifier) else { return false }
+            guard let plan else { return true }
+            return manifest.patches.contains {
+                plan.isEnabled($0.identifier) && !notApplicablePatches.contains($0.identifier)
+            }
+        }
+        let includeKernelBase = patchesKernelSet(FirmwareKernelBasePatchSet.manifest)
+        let includeKernelCustomFirmware = patchesKernelSet(FirmwareKernelCustomFirmwarePatchSet.manifest)
         let includeDeviceTree = includesSet(FirmwareDeviceTreePatchSet.identifier)
 
         // A guest that presents its board boots a device tree of its own (7b),

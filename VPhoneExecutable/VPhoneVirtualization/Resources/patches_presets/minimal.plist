@@ -54,6 +54,11 @@
 			<string>devicetree-exp-board_target_type</string>
 			<string>devicetree-cfw-artwork_device_subtype</string>
 			<string>devicetree-cfw-home_button_type</string>
+			<string>devicetree-cfw-ipad_artwork</string>
+			<string>devicetree-cfw-ipad_audio</string>
+			<string>devicetree-cfw-ipad_buttons</string>
+			<string>devicetree-cfw-ipad_identity</string>
+			<string>devicetree-cfw-ipad_product</string>
 			<string>devicetree-cfw-island_notch_location</string>
 			<string>devicetree-cfw-product_audio_microphone_array</string>
 			<string>devicetree-cfw-product_haptics_node</string>
@@ -72,6 +77,7 @@
 			<string>ibec-boot-bootx_precondition</string>
 			<string>ibec-boot-image4_callback</string>
 			<string>ibec-cfw-serial_label</string>
+			<string>kernel-boot-arm64e_x1</string>
 			<string>kernel-boot-vresearch101_kext_mix</string>
 			<string>llb-boot-boot_args</string>
 			<string>llb-boot-image4_callback</string>
@@ -86,7 +92,7 @@
 		</array>
 	</dict>
 	<key>Summary</key>
-	<string>No kernel or TXM patches and only iBEC and LLB in the boot chain: the restore installs a resealed system with vphoned, the GPU driver and activation, and nothing writes it afterwards.</string>
+	<string>No kernel or TXM patches (except subtype-12 admission on an arm64e.x1 guest) and only iBEC and LLB in the boot chain: the restore installs a resealed system with vphoned, the GPU driver and activation, and nothing writes it afterwards.</string>
 	<key>Title</key>
 	<string>Minimal</string>
 </dict>

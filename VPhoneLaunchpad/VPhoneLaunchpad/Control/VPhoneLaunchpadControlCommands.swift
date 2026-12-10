@@ -610,11 +610,14 @@ struct VPhoneLaunchpadControlCommands {
                 throw VPhoneLaunchpadError("The firmware catalog has no \(device ?? ""). Choose one of \(known), or pass --iphone-source and --cloudos-source.")
             }
             // An --iphone-source the catalog lists, or a local copy under its
-            // download's name, is that pairing's release.
+            // download's or cache's name, is that pairing's release.
             let listed = iphone.flatMap { source in
                 let name = (source as NSString).lastPathComponent
                 return guest.pairings.first { $0.ios.url == source }
-                    ?? guest.pairings.first { URL(string: $0.ios.url)?.lastPathComponent == name }
+                    ?? guest.pairings.first {
+                        guard let url = URL(string: $0.ios.url) else { return false }
+                        return url.lastPathComponent == name || VPhoneLaunchpadIPSW.cacheName(for: url) == name
+                    }
             }
             guard let pairing = listed ?? guest.defaultPairing else {
                 throw VPhoneLaunchpadError("Unable to read the firmware catalog. Pass --iphone-source and --cloudos-source.", detail: result.tail)

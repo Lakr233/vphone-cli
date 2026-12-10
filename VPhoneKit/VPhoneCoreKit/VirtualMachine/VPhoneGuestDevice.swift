@@ -302,6 +302,12 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         self == .appleTV5_3
     }
 
+    /// Whether the guest's userland is built for `arm64e.x1` (CPU subtype 12,
+    /// `FEAT_PAuth_LR` / `FEAT_CPA` / `FEAT_CSSC`): A20-era `iPhone19,*` boards.
+    public var hasArm64eX1Userland: Bool {
+        productType.hasPrefix("iPhone19,")
+    }
+
     /// The device whose IPSW is restored under this one, for a device Apple
     /// ships no IPSW for: the Apple TV HD under the Apple TV 4K, whose own
     /// device tree and userland `fw prepare` takes from its OTA. HomeView uses

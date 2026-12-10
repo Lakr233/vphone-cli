@@ -149,11 +149,18 @@ enum VPhoneFirmwarePreparer {
         guard let plan = try pipeline.resolvePlan(iOSBase: VPhoneVersion(ota?.version ?? phone.version), cloudOS: VPhoneVersion(cloud.version)) else {
             throw ValidationError("Patch preset '\(selection.presetIdentifier)' did not resolve.")
         }
+        if let refusal = FirmwareRestoreImagePatchSet.hostRefusal(
+            plan: plan,
+            device: device,
+        ) {
+            throw ValidationError(refusal)
+        }
         if let refusal = FirmwareRestoreImagePatchSet.cloudOSRefusal(
             plan: plan,
             family: device.family,
             iOSBase: VPhoneVersion(ota?.version ?? phone.version),
             cloudOS: VPhoneVersion(cloud.version),
+            device: device,
         ) {
             throw ValidationError(refusal)
         }

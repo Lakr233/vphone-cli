@@ -207,12 +207,18 @@ public final class FirmwarePipeline {
         // patch must stop the run before a single byte is written.
         let plan = try resolvePlan(iOSBase: baseVersion, cloudOS: cloudOSVersion)
         // fw prepare refuses the pairing too; this catches a preset changed since.
-        if let plan,
-           let family = VPhoneGuestDevice.Family(rawValue: Self.guestFamily(restoreDir: restoreDir)),
-           let refusal = FirmwareRestoreImagePatchSet.cloudOSRefusal(
-               plan: plan, family: family, iOSBase: baseVersion, cloudOS: cloudOSVersion,
-           ) {
-            throw PatcherError.patchVerificationFailed(refusal)
+        if let plan {
+            let guest = readGuestDevice(restoreDir)
+            if let refusal = FirmwareRestoreImagePatchSet.hostRefusal(plan: plan, device: guest) {
+                throw PatcherError.patchVerificationFailed(refusal)
+            }
+            if let family = VPhoneGuestDevice.Family(rawValue: Self.guestFamily(restoreDir: restoreDir)),
+               let refusal = FirmwareRestoreImagePatchSet.cloudOSRefusal(
+                   plan: plan, family: family, iOSBase: baseVersion, cloudOS: cloudOSVersion, device: guest,
+               )
+            {
+                throw PatcherError.patchVerificationFailed(refusal)
+            }
         }
         try resolveFirmwareApplicability(
             restoreDir: restoreDir,
@@ -221,7 +227,12 @@ public final class FirmwarePipeline {
             plan: plan,
         )
         resolvedPlan = plan
-        let gate = plan.map { VPhonePatchGate(plan: $0) } ?? .unrestricted
+        let gate = plan.map {
+            VPhonePatchGate(
+                declared: Set($0.declarations.map(\.identifier)),
+                enabled: $0.enabled.subtracting(notApplicablePatches),
+            )
+        } ?? .unrestricted
 
         let components = try buildComponentList(
             restoreDir: restoreDir,
@@ -259,6 +270,12 @@ public final class FirmwarePipeline {
             let researchBoard = FirmwareResearchBoardPatchSet.manifest.patches.map(\.identifier)
             notApplicablePatches.formUnion(researchBoard.filter { plan?.isEnabled($0) ?? true })
         }
+        let x1KernelPatch = "kernel-boot-arm64e_x1"
+        if plan?.isEnabled(x1KernelPatch) ?? false,
+           !readGuestDevice(restoreDir).hasArm64eX1Userland
+        {
+            notApplicablePatches.insert(x1KernelPatch)
+        }
         let sealPatch = RestoreRamDiskSealPatcher.patchIdentifier
         let sealSelected = plan?.isEnabled(sealPatch)
             ?? (iOSBase?.major == 27 && cloudOS?.major == 26 && cloudOS?.minor == 4)
@@ -285,7 +302,18 @@ public final class FirmwarePipeline {
         cloudOSProductVersion = cloudOS
         let plan = try resolvePlan(iOSBase: iOSBase, cloudOS: cloudOS)
         resolvedPlan = plan
-        let gate = plan.map { VPhonePatchGate(plan: $0) } ?? .unrestricted
+        notApplicablePatches = []
+        if plan?.isEnabled("kernel-boot-arm64e_x1") ?? false,
+           !readGuestDevice(vmDirectory).hasArm64eX1Userland
+        {
+            notApplicablePatches.insert("kernel-boot-arm64e_x1")
+        }
+        let gate = plan.map {
+            VPhonePatchGate(
+                declared: Set($0.declarations.map(\.identifier)),
+                enabled: $0.enabled.subtracting(notApplicablePatches),
+            )
+        } ?? .unrestricted
         // restoreDir is unused when building the kernelcache component's
         // patchers (they take the gate and versions, not files), so the VM
         // directory stands in for the parameter.
@@ -548,7 +576,11 @@ public final class FirmwarePipeline {
     private func expectsPatches(for componentName: String, plan: VPhonePatchPlan?) -> Bool {
         guard let plan else { return true }
         guard let component = VPhoneFirmwareComponent(rawValue: componentName) else { return true }
-        return plan.hasEnabledPatches(target: .firmware(component))
+        return plan.declarations.contains {
+            $0.target == .firmware(component)
+                && plan.isEnabled($0.identifier)
+                && !notApplicablePatches.contains($0.identifier)
+        }
     }
 
     // MARK: - Data Extraction

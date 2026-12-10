@@ -209,8 +209,8 @@ final nonisolated class VPhoneLaunchpadLineCollector: @unchecked Sendable {
     func append(_ line: String) {
         lock.withLock {
             storage.append(line)
-            if storage.count > 4000 {
-                storage.removeFirst(storage.count - 4000)
+            if storage.count > 64000 {
+                storage.removeFirst(storage.count - 64000)
             }
         }
     }

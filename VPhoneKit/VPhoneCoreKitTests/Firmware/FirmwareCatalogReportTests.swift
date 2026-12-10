@@ -61,6 +61,9 @@ struct FirmwareCatalogReportTests {
         let ios266 = try #require(report.pairings.first { $0.ios.name == "iOS 26.6" })
         #expect(ios266.recommendedCloudOS.name == "cloudOS 26.4")
         // Only the iPhone has run on the research board.
+        let duo = try #require(report.devices.first { $0.productType == "iPhone19,4" })
+        let duo272 = try #require(duo.pairings.first { $0.ios.name == "iOS 27.2" })
+        #expect(duo272.matchingCloudOS?.name == "cloudOS 27.2 (24B115)")
         let pad = try #require(report.devices.first { $0.family == "iPad" })
         #expect(pad.pairings.allSatisfy { $0.matchingCloudOS == nil })
         // An entry without one encodes as before, so an older Launchpad reads it unchanged.

@@ -94,7 +94,7 @@ extension FirmwarePipeline {
         return VPhoneGuestDevice.detect(
             buildManifestAt: restoreDir.appendingPathComponent("iPhone-BuildManifest.plist"),
             preferring: recorded?.guestProductType,
-        ) ?? .default
+        ) ?? recorded?.guestDevice ?? .default
     }
 
     /// cloudOS/kernel version (the live `BuildManifest.plist`).
