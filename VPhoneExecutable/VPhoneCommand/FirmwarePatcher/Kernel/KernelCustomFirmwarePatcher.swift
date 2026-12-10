@@ -96,6 +96,14 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         //    IOMFB/IOSurface/HID user clients → no present + nil main display →
         //    SpringBoard crash-loop. Mirrors the MACF gate.
         //  - CSSC: emulate the instructions 27's binaries carry.
+        //  - ARM64E_X1 admission: an arm64e.x1 userland (iPhone19,x) carries CPU
+        //    subtype 12. The 26.4 kernel lacks subtype 12 at grading, exec-PAC and
+        //    shared-region selection; a 27 research-board kernel (vresearch101) has
+        //    the exec-PAC and shared-region support, and grades subtype 12 in
+        //    `ml_grade_binary`, but gates that arm on `cpu_datap->cpu_subtype == 12`
+        //    while booting with `cpu_subtype == 2`, rejecting `/sbin/launchd` with
+        //    `EBADARCH` (errno 86) unless its subtype-2 arm also routes through the
+        //    subtype-12 grader.
         //
         // The rest only make the 26.4 kernel behave like a 27 one, so they are
         // `applyIOS27LegacyKernel` and a 27.2 kernel skips them:
@@ -108,18 +116,15 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         //  - Shared region size: the arm64 region widens from 6 GiB to 7 GiB so a
         //    27 cache (0x185804000 on 27.0.1 iPhone18,x) maps at all. A 26.x base's
         //    own cache fits the stock region, so the kernel is left stock there.
-        //  - ARM64E_X1 admission: a 27 kernel already grades CPU subtype 12 in
-        //    `ml_grade_binary` (`cmp w1,#0xc` beside the stock `cmp w1,#2`), so there
-        //    is no subtype-2-only gate to widen and no reason to fail the run.
         if applyIOS27 {
             patchIoucFailedSandbox()
             try patchCSSC()
+            if gate.isEnabled("kernel-boot-arm64e_x1"), !patchArm64eX1Admission() {
+                throw PatcherError.invalidFormat("cannot validate required ARM64E_X1 kernel admission")
+            }
             if applyIOS27LegacyKernel {
                 patchDiskImages2ClientAbi()
                 patchSharedRegionSize()
-                if gate.isEnabled("kernel-boot-arm64e_x1"), !patchArm64eX1Admission() {
-                    throw PatcherError.invalidFormat("cannot validate required ARM64E_X1 kernel admission")
-                }
             }
         } else if applyParavirtUserClients {
             patchParavirtUserClientsNarrow()
