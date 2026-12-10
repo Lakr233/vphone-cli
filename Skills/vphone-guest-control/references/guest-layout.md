@@ -71,7 +71,7 @@ manager needs. Three ways:
 What `bootstrap.install` does, in order, and what to look at when a step fails:
 
 1. **preparing**: selects the layout. Refuses with an error if
-   `/private/var/db/vphoned/bootstrap.json` says a bootstrap is already
+   `/private/var/db/vphoned/bootstrap.plist` says a bootstrap is already
    installed. (An uninstall writes a tombstone so this check is accurate.)
 2. **downloading**: fetches the latest `Lakr233/Irisin` release for the guest's
    architecture and checks the GitHub SHA-256 digest and the Debian control
