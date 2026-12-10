@@ -116,6 +116,14 @@ public enum FirmwarePatchSetCatalog {
     /// `Research/Guest/gpu_acceleration.md`.
     public static let paravirtGLESPatch = "kernel-cfw-paravirt_gles_renderer"
 
+    /// VirtIO memory balloon: fixes `AppleVirtIOBalloonMemory`'s 4 KiB PFN /
+    /// 16 KiB hardware-page ratio (`0x4000 / PAGE_SIZE == 1` instead of `4` on
+    /// arm64e) across inflate and deflate, and allocates unzeroed single-page
+    /// balloon descriptors so boot-time ceiling reservations stay unfaulted in
+    /// host Stage-2 memory until deflated. On in `standard`. See
+    /// `Research/Host/virtio_memory_balloon.md`.
+    public static let virtioBalloonPatch = "kernel-cfw-virtio_balloon"
+
     /// Identifiers an installed bundle declared that a later one renamed, old to new.
     ///
     /// A VM's `PatchSelection.plist` and `PatchReceipt.plist` outlive the bundle
@@ -272,6 +280,7 @@ public enum FirmwarePatchSetCatalog {
         FirmwareGuestSystemPatchSet.afscLZ4Fallback,
         paravirtTask3Patch,
         paravirtGLESPatch,
+        virtioBalloonPatch,
         FirmwareGuestSystemPatchSet.arm64eX1CacheBootstrap,
         FirmwareGuestSystemPatchSet.arm64eX1CacheRemaining,
         FirmwareGuestSystemPatchSet.arm64eX1CIBarcode,
@@ -549,7 +558,7 @@ public enum FirmwarePatchSetCatalog {
             manualOnlyPatches.subtracting(visionOSGuestPatches)
                 .union(Set(allDeclarations.filter { !$0.target.isBootChain }.map(\.identifier)).subtracting(visionOSGuestPatches))
                 .union(Set(FirmwareDeviceTreePatchSet.manifest.patches.map(\.identifier)).subtracting(visionOSDeviceTreePatches))
-                .union([proMotionPatch, paravirtTask3Patch]),
+                .union([proMotionPatch, paravirtTask3Patch, virtioBalloonPatch]),
         ),
     )
 

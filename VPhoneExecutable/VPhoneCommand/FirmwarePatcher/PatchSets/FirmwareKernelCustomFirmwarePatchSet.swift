@@ -366,6 +366,20 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 """,
                 target: .firmware(.kernelcache),
             ),
+
+            // MARK: VirtIO Memory Balloon
+
+            VPhonePatchDeclaration(
+                identifier: FirmwarePatchSetCatalog.virtioBalloonPatch,
+                title: "VirtIO memory balloon",
+                summary: """
+                Fixes AppleVirtIOBalloonMemory's 4 KiB VirtIO PFN to 16 KiB guest-page \
+                ratio (4 PFNs per 16 KiB chunk instead of 1) so inflate and deflate match \
+                1:1 without kIOReturnUnderflow, and skips zero-filling balloon pages so \
+                boot-time RAM ceiling reservations stay unfaulted on the host.
+                """,
+                target: .firmware(.kernelcache),
+            ),
         ],
         requires: ["vphone.kernel.base"],
         provides: ["vphone.kernel.cfw"],

@@ -102,6 +102,7 @@
 			<string>kernel-boot-cssc_emulation</string>
 			<string>kernel-cfw-paravirt_gpu_task3</string>
 			<string>kernel-cfw-paravirt_gles_renderer</string>
+			<string>kernel-cfw-virtio_balloon</string>
 			<string>kernel-exp-frida_syscall_filter_off</string>
 			<string>kernel-exp-frida_fork_inherit_invalid_code</string>
 			<string>kernel-exp-frida_thread_set_state_entitlement_flag</string>

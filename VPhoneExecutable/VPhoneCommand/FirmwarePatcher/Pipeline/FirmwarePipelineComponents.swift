@@ -409,6 +409,7 @@ extension FirmwarePipeline {
                         applyParavirtUserClients: applyParavirtUserClients,
                         applyParavirtTask3: isEnabled(FirmwarePatchSetCatalog.paravirtTask3Patch, fallback: false),
                         applyParavirtGLES: isEnabled(FirmwarePatchSetCatalog.paravirtGLESPatch, fallback: false),
+                        applyVirtioBalloon: isEnabled(FirmwarePatchSetCatalog.virtioBalloonPatch, fallback: false),
                         includeBase: includeKernelBase,
                         includeCustomFirmware: includeKernelCustomFirmware,
                         includeHypervisor: includeHypervisor,
@@ -607,6 +608,7 @@ extension FirmwarePipeline {
         applyParavirtUserClients: Bool,
         applyParavirtTask3: Bool,
         applyParavirtGLES: Bool,
+        applyVirtioBalloon: Bool,
         includeBase: Bool,
         includeCustomFirmware: Bool,
         includeHypervisor: Bool,
@@ -632,6 +634,7 @@ extension FirmwarePipeline {
                 p.applyParavirtUserClients = applyParavirtUserClients
                 p.applyParavirtTask3 = applyParavirtTask3
                 p.applyParavirtGLES = applyParavirtGLES
+                p.applyVirtioBalloon = applyVirtioBalloon
                 p.gate = gate
                 return p
             }

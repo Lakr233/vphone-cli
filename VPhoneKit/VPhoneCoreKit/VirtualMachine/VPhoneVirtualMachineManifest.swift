@@ -89,8 +89,17 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
     /// CPU core count
     public let cpuCount: UInt
 
-    /// Memory size in bytes
+    /// Memory size in bytes (maximum / burst ceiling)
     public let memorySize: UInt64
+
+    /// Elastic memory floor in bytes for VirtIO balloon boot-ceiling and
+    /// steady-state reclaim. Missing (`nil`) in older manifests or when no
+    /// persistent boot ceiling is set.
+    public let minimumMemorySize: UInt64?
+
+    /// Lowest allowed elastic memory floor (2 GiB), keeping XNU, SpringBoard,
+    /// and system daemons comfortably above Jetsam thresholds.
+    public static let minimumAllowedElasticMemorySize: UInt64 = 2 * 1024 * 1024 * 1024
 
     /// Missing in older manifests, which keep the original USB keyboard.
     public let hardwareKeyboardEnabled: Bool?
@@ -519,6 +528,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         machineIdentifier: Data = Data(),
         cpuCount: UInt,
         memorySize: UInt64,
+        minimumMemorySize: UInt64? = nil,
         screenConfig: ScreenConfig = .default,
         networkConfig: NetworkConfig = .default,
         diskImage: String = "Disk.img",
@@ -540,6 +550,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         self.machineIdentifier = machineIdentifier
         self.cpuCount = cpuCount
         self.memorySize = memorySize
+        self.minimumMemorySize = minimumMemorySize
         self.screenConfig = screenConfig
         self.networkConfig = networkConfig
         self.diskImage = diskImage
@@ -718,6 +729,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
     public func updating(
         cpuCount: UInt? = nil,
         memorySize: UInt64? = nil,
+        minimumMemorySize: UInt64?? = nil,
         machineIdentifier: Data? = nil,
         networkConfig: NetworkConfig? = nil,
         hardwareKeyboardEnabled: Bool? = nil,
@@ -734,6 +746,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             machineIdentifier: machineIdentifier ?? self.machineIdentifier,
             cpuCount: cpuCount ?? self.cpuCount,
             memorySize: memorySize ?? self.memorySize,
+            minimumMemorySize: minimumMemorySize ?? self.minimumMemorySize,
             screenConfig: screenConfig,
             networkConfig: networkConfig ?? self.networkConfig,
             diskImage: diskImage,
@@ -759,6 +772,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             machineIdentifier: machineIdentifier,
             cpuCount: cpuCount,
             memorySize: memorySize,
+            minimumMemorySize: minimumMemorySize,
             screenConfig: screenConfig,
             networkConfig: networkConfig,
             diskImage: diskImage,
@@ -786,6 +800,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             machineIdentifier: machineIdentifier,
             cpuCount: cpuCount,
             memorySize: memorySize,
+            minimumMemorySize: minimumMemorySize,
             screenConfig: device.screen,
             networkConfig: networkConfig,
             diskImage: diskImage,

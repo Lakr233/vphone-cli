@@ -436,11 +436,13 @@ not change.
 - **Location on iOS 27.** Location simulation under the profile is verified
   on 26.6.2 only; on 27.0 it waits for locationd itself to work
   ([locationd startup deadlock](locationd_startup_deadlock.md)).
-- **Host memory.** The VM has no balloon device, so the guest's freed memory
-  stays with the VM process (8.67 → 7.26 GB on 27.0). Returning it would take
-  `VZVirtioTraditionalMemoryBalloonDevice` and a guest that drives it, which
-  was not evaluated; giving trimmed machines less memory is the simple way to
-  use the headroom.
+- **Host memory.** Without an elastic balloon floor, the guest's freed memory
+  stays with the VM process (8.67 → 7.26 GB on 27.0). Stock
+  `VZVirtioTraditionalMemoryBalloonDevice` wires 4x the requested bytes and
+  cannot deflate back to zero on unpatched 16 KiB `arm64e` kernels, so `vphone`
+  pairs `kernel-cfw-virtio_balloon` with its own `VZCustomVirtioDevice` balloon
+  and `--memory-min` boot floor ([virtio_memory_balloon.md](../Host/virtio_memory_balloon.md))
+  to turn the guest headroom into lower host `ri_phys_footprint`.
 - **Sample size.** Each configuration's idle figures come from one or two
   15-minute windows, and bursts of maintenance work that `dasd` schedules
   (mediaanalysisd, cloudd, searchd) dominated some of them. They show the

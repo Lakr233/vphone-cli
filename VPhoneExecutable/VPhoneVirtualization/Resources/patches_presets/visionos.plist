@@ -129,6 +129,7 @@
 			<string>dyld-exp-settings_software_update_row</string>
 			<string>kernel-cfw-display_promotion</string>
 			<string>kernel-cfw-paravirt_gpu_task3</string>
+			<string>kernel-cfw-virtio_balloon</string>
 			<string>kernel-exp-frida_fork_inherit_invalid_code</string>
 			<string>kernel-exp-frida_syscall_filter_off</string>
 			<string>kernel-exp-frida_thread_set_state_entitlement_flag</string>

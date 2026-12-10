@@ -69,6 +69,11 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
     /// enables it. False here so direct patchers preserve the reference corpus.
     public var applyParavirtGLES = false
 
+    /// VirtIO memory balloon 16 KiB page-ratio fix and non-zeroing page allocation.
+    /// Set from the plan; `standard` enables it. False here so direct patchers
+    /// preserve the reference corpus.
+    public var applyVirtioBalloon = false
+
     public func findAll() throws -> [PatchRecord] {
         parseMachO()
         buildADRPIndex()
@@ -183,6 +188,16 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         // Name the GLES renderer in the paravirtual GPU's personality.
         if applyParavirtGLES {
             patchParavirtGLESRenderer()
+        }
+
+        // Fix AppleVirtIOBalloonMemory's 4K/16K page ratio and skip zero-filling
+        // balloon pages so boot-time RAM ceiling reservations stay unfaulted.
+        if applyVirtioBalloon {
+            guard patchVirtioBalloon() else {
+                throw NSError(domain: "FirmwarePatcher.VirtioBalloon", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "Cannot resolve the complete VirtIO memory balloon patch; kernel was not installed",
+                ])
+            }
         }
 
         // Group C

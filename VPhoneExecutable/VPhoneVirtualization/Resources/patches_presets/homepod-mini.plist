@@ -85,6 +85,7 @@
 			<string>kernel-exp-frida_fork_inherit_invalid_code</string>
 			<string>kernel-cfw-paravirt_gpu_task3</string>
 			<string>kernel-cfw-paravirt_gles_renderer</string>
+			<string>kernel-cfw-virtio_balloon</string>
 			<string>kernel-exp-frida_vm_map_delete_immutable_code</string>
 			<string>kernel-exp-hv_vmm</string>
 			<string>dyld-exp-hv_vmm</string>

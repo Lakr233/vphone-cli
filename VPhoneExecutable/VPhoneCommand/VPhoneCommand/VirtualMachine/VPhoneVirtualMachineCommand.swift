@@ -162,7 +162,11 @@ struct VPhoneVirtualMachineInfoCommand: ParsableCommand {
         } else {
             print("name:  \(report.name)")
             print("cpu:   \(report.cpuCount)")
-            print("mem:   \(report.memoryMB) MB")
+            if let minMB = report.minimumMemoryMB {
+                print("mem:   \(report.memoryMB) MB (elastic min \(minMB) MB)")
+            } else {
+                print("mem:   \(report.memoryMB) MB")
+            }
             print("disk:  \(report.diskSizeBytes) bytes")
             print("net:   \(VPhoneNetworking.describe(report.network))")
             print("unlock: \(report.unlocksAtStartup ? "on" : "off")")
@@ -281,6 +285,8 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     @Argument(help: "VM name") var name: String?
     @Option(name: .shortAndLong, help: "CPU cores") var cpu: UInt?
     @Option(name: .shortAndLong, help: "Memory (MB)") var memory: UInt64?
+    @Option(name: .long, help: "Elastic VirtIO balloon memory floor in MB (>= 2048, <= memory), or off")
+    var memoryMin: String?
     @Option(name: [.customShort("n"), .long], help: "Network mode: nat | bridged | tunnel | none") var network: String?
     @Option(name: .long, help: "Host interface to bridge (bridged mode; auto-picks first if omitted)")
     var bridgeInterface: String?
@@ -341,7 +347,19 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
 
     func run() throws {
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
-        let priorNetwork = try lib.library.bundle(named: name).manifest.networkConfig
+        let currentBundle = try lib.library.bundle(named: name)
+        let priorManifest = currentBundle.manifest
+        let priorNetwork = priorManifest.networkConfig
+        let parsedMinMemory = try memoryMin.map { try Self.parseMinimumMemoryMB($0) }
+        let effectiveMemoryMB = memory ?? (priorManifest.memorySize / (1024 * 1024))
+        let effectiveMinMemoryMB: UInt64? = if let parsedMinMemory {
+            parsedMinMemory
+        } else {
+            priorManifest.minimumMemorySize.map { $0 / (1024 * 1024) }
+        }
+        if let effectiveMinMemoryMB, effectiveMinMemoryMB > effectiveMemoryMB {
+            throw ValidationError("--memory-min (\(effectiveMinMemoryMB) MB) cannot exceed --memory (\(effectiveMemoryMB) MB).")
+        }
         let edit = try networkEdit(vmName: name)
         let bluetooth = try bluetoothEdit()
         // Resolve interception in the edit layer so a bad value or a tunnel-only
@@ -371,6 +389,7 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
             in: lib.library,
             cpuCount: cpu,
             memoryMB: memory,
+            minimumMemoryMB: parsedMinMemory,
             networkEdit: edit,
             unlocksAtStartup: unlocks,
             syncsHostLocation: syncsLocation,
@@ -405,8 +424,13 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
             FileHandle.standardError.write(Data("bluetooth capture takes effect on next VM start\n".utf8))
         }
         VPhonePatchPresetStore.warnOnBluetoothMismatch(updated)
+        let memDesc = if let minBytes = m.minimumMemorySize {
+            "\(m.memorySize / (1024 * 1024)) MB (elastic min \(minBytes / (1024 * 1024)) MB)"
+        } else {
+            "\(m.memorySize / (1024 * 1024)) MB"
+        }
         print(
-            "updated \(updated.name): \(m.cpuCount) CPU, \(m.memorySize / (1024 * 1024)) MB, "
+            "updated \(updated.name): \(m.cpuCount) CPU, \(memDesc), "
                 + "net=\(VPhoneNetworking.describe(m.networkConfig))",
         )
     }
@@ -510,6 +534,22 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
                 capture: bluetoothCapture, noCapture: noBluetoothCapture)
         } catch let conflict as VPhoneBluetoothFlags.Conflict {
             throw ValidationError(conflict.description)
+        }
+    }
+
+    static func parseMinimumMemoryMB(_ raw: String) throws -> UInt64? {
+        switch raw.lowercased() {
+        case "off", "none", "0":
+            return nil
+        default:
+            guard let mb = UInt64(raw) else {
+                throw ValidationError("--memory-min expects a size in MB (e.g. 4096) or off.")
+            }
+            let minAllowedMB = VPhoneVirtualMachineManifest.minimumAllowedElasticMemorySize / (1024 * 1024)
+            guard mb >= minAllowedMB else {
+                throw ValidationError("--memory-min must be at least \(minAllowedMB) MB, or off.")
+            }
+            return mb
         }
     }
 

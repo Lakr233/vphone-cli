@@ -49,6 +49,9 @@ import VPhoneCoreKit
 ///                                                 directory. The file replaces `local` only once complete
 ///   {"t":"network"}                             → the NIC's state, in `"result"`
 ///   {"t":"network","link":"down"}               → unplug (`up` replugs); not saved
+///   {"t":"balloon"}                             → VirtIO memory balloon telemetry in `"result"`
+///   {"t":"balloon","target_mb":4096}            → set target guest RAM in MiB (pauses auto unless `"auto":true`)
+///   {"t":"balloon","min_mb":4096,"auto":true}   → set elastic floor in MiB and enable closed-loop watermark control
 ///   {"t":"pause"}                               → stops the guest where it is (see `VPhoneVirtualMachine.pause()`);
 ///                                                 requests that need the guest fail until `{"t":"resume"}`.
 ///                                                 Both do nothing when the guest is already so, and send no
@@ -77,7 +80,7 @@ import VPhoneCoreKit
 ///                                                 `resume_error` when the dump was saved but the guest
 ///                                                 could not be resumed
 ///
-/// All commands except "screenshot", "rpc", "push", "pull", "network",
+/// All commands except "screenshot", "rpc", "push", "pull", "network", "balloon",
 /// "memory.dump" and "process.dump" wait briefly then capture a compact screen image returned as
 /// `"image":"<base64>"` in the response.
 /// Pass `"screen":false` to skip the capture; "rpc" captures only when sent
@@ -366,6 +369,27 @@ class VPhoneHostAutomationServer {
                     try virtualMachine.setNetworkLink(up: link == "up")
                 }
                 return Self.reply(ok: true, result: virtualMachine.networkStatus)
+
+            case "balloon":
+                guard let virtualMachine else {
+                    return Self.reply(ok: false, error: "the VM is not running")
+                }
+                let targetMB = (json["target_mb"] as? NSNumber)?.intValue
+                let minMB = (json["min_mb"] as? NSNumber)?.intValue
+                let clearMin = (json["clear_min"] as? Bool) ?? false
+                let auto = json["auto"] as? Bool
+                let reclaimNow = (json["reclaim_now"] as? Bool) ?? false
+                if targetMB != nil || minMB != nil || clearMin || auto != nil || reclaimNow {
+                    let updated = try await virtualMachine.applyBalloonControl(
+                        targetMB: targetMB,
+                        minMB: minMB,
+                        clearMin: clearMin,
+                        auto: auto,
+                        reclaimNow: reclaimNow,
+                    )
+                    return Self.reply(ok: true, result: updated)
+                }
+                return Self.reply(ok: true, result: virtualMachine.balloonStatus)
 
             case "pause", "resume":
                 guard let virtualMachine else {
