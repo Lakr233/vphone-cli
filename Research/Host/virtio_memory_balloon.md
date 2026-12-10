@@ -362,6 +362,11 @@ Implemented in
      3 s ticks once `availableBytes >= burstThreshold + reclaimStep + clamp(maxMem / 32, 128 MiB, 256 MiB)`,
      guaranteeing at least `128 MiB` hysteresis above the burst band across
      all envelopes from `1536 MiB` to `16 GiB+`.
+   - **Zero-wakeup idle gating:** When no `--memory-min` floor is active, the
+     balloon has zero inflated pages, and macOS `DispatchSourceMemoryPressure`
+     is `.normal`, the controller cancels its 3 s `vphoned` `memory.pressure`
+     polling task completely (0 idle VSOCK wakeups) and wakes it on demand if
+     host pressure rises or the balloon inflates.
 4. **Configuration and socket control:**
    - Persistent elastic floor: `vphone-cli vm config <name> --memory-min <MB|off>`
      (`minimumMemorySize` in `config.plist`, minimum `1536 MiB`,

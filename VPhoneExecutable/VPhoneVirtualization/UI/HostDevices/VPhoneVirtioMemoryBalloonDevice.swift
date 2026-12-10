@@ -107,7 +107,13 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
     private var settledTicks = 0
     private var pressureSource: DispatchSourceMemoryPressure?
 
-    // Monitor task owned by startMonitoring / stop:
+    // Monitor state owned by startMonitoring / stopMonitoring:
+    private struct MonitorContext: @unchecked Sendable {
+        weak var control: VPhoneGuestControl?
+        let isPaused: @MainActor () -> Bool
+    }
+
+    private var monitorContext: MonitorContext?
     private let monitorTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
     private struct CachedMapping {
@@ -235,8 +241,10 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
     ) {
         stopMonitoring()
 
+        let context = MonitorContext(control: control, isPaused: isPaused)
         deviceQueue.async { [weak self] in
             guard let self else { return }
+            self.monitorContext = context
             let source = DispatchSource.makeMemoryPressureSource(
                 eventMask: [.normal, .warning, .critical],
                 queue: self.deviceQueue,
@@ -260,15 +268,64 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
             }
             source.activate()
             self.pressureSource = source
+            self.syncGuestPollTaskOnQueue()
+        }
+    }
+
+    func stopMonitoring() {
+        cancelGuestPollTask()
+        deviceQueue.async { [weak self] in
+            guard let self else { return }
+            self.monitorContext = nil
+            self.pressureSource?.cancel()
+            self.pressureSource = nil
+            self.cancelGuestPollTask()
+        }
+    }
+
+    private func cancelGuestPollTask() {
+        let task = monitorTaskLock.withLock { current -> Task<Void, Never>? in
+            defer { current = nil }
+            return current
+        }
+        task?.cancel()
+    }
+
+    private func syncGuestPollTaskOnQueue() {
+        let shouldPoll = monitorContext != nil && VPhoneBalloonWatermarks.shouldPollGuestPressure(
+            driverReady: driverReady,
+            autoMode: autoMode,
+            hostPressureActive: hostPressure != .normal,
+            inflatedPages16K: inflated16KGPAs.count,
+            targetPFNs: targetPFNs,
+            minimumFloorBytes: minimumFloorBytes,
+            memorySizeBytes: memorySizeBytes,
+        )
+
+        if !shouldPoll {
+            cancelGuestPollTask()
+            guestMemoryStatusLevel = nil
+            guestVMPressureLevel = nil
+            return
         }
 
-        let task = Task { @MainActor [weak self, weak control] in
+        guard let context = monitorContext else { return }
+        let alreadyRunning = monitorTaskLock.withLock { $0 != nil }
+        guard !alreadyRunning else { return }
+
+        let task = Task { @MainActor [weak self] in
+            var firstTick = true
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(3))
-                guard !Task.isCancelled, let self, let control else { return }
-                guard !isPaused(), control.isConnected else { continue }
+                // Sample quickly on idle->active transitions (e.g. sudden host
+                // memory pressure) before settling into the 3 s polling cadence.
+                let delay: Duration = firstTick ? .milliseconds(250) : .seconds(3)
+                firstTick = false
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self, let control = context.control else { return }
+                guard !context.isPaused(), control.isConnected else { continue }
 
                 guard let response = try? await control.call("memory.pressure"),
+                      !Task.isCancelled,
                       let mem = response["memory"] as? [String: Any]
                 else { continue }
 
@@ -284,18 +341,6 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
             }
         }
         monitorTaskLock.withLock { $0 = task }
-    }
-
-    func stopMonitoring() {
-        let task = monitorTaskLock.withLock { current -> Task<Void, Never>? in
-            defer { current = nil }
-            return current
-        }
-        task?.cancel()
-        deviceQueue.async { [weak self] in
-            self?.pressureSource?.cancel()
-            self?.pressureSource = nil
-        }
     }
 
     private func evaluateAutoTargetOnQueue() {
@@ -693,6 +738,7 @@ final class VPhoneVirtioMemoryBalloonDevice: @unchecked Sendable {
     }
 
     private func publishSnapshotOnQueue() {
+        syncGuestPollTaskOnQueue()
         let snap = makeSnapshotOnQueue()
         snapshotLock.withLock { $0 = snap }
     }

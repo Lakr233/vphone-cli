@@ -296,6 +296,88 @@ struct ManifestTests {
         }
     }
 
+    @Test func `guest pressure polling stays off when unballooned and host pressure is normal`() {
+        let mib: UInt64 = 1024 * 1024
+        let maxMem: UInt64 = 4096 * mib
+
+        // Default unballooned steady state: zero idle VSOCK wakeups.
+        #expect(!VPhoneBalloonWatermarks.shouldPollGuestPressure(
+            driverReady: true,
+            autoMode: true,
+            hostPressureActive: false,
+            inflatedPages16K: 0,
+            targetPFNs: 0,
+            minimumFloorBytes: nil,
+            memorySizeBytes: maxMem,
+        ))
+
+        // Floor equal to max memory is effectively unballooned.
+        #expect(!VPhoneBalloonWatermarks.shouldPollGuestPressure(
+            driverReady: true,
+            autoMode: true,
+            hostPressureActive: false,
+            inflatedPages16K: 0,
+            targetPFNs: 0,
+            minimumFloorBytes: maxMem,
+            memorySizeBytes: maxMem,
+        ))
+
+        // Before DRIVER_OK, never poll even with a floor configured.
+        #expect(!VPhoneBalloonWatermarks.shouldPollGuestPressure(
+            driverReady: false,
+            autoMode: true,
+            hostPressureActive: true,
+            inflatedPages16K: 0,
+            targetPFNs: 524_288,
+            minimumFloorBytes: 2048 * mib,
+            memorySizeBytes: maxMem,
+        ))
+
+        // Host warning/critical pressure wakes polling immediately.
+        #expect(VPhoneBalloonWatermarks.shouldPollGuestPressure(
+            driverReady: true,
+            autoMode: true,
+            hostPressureActive: true,
+            inflatedPages16K: 0,
+            targetPFNs: 0,
+            minimumFloorBytes: nil,
+            memorySizeBytes: maxMem,
+        ))
+
+        // Configured elastic floor below max memory enables polling.
+        #expect(VPhoneBalloonWatermarks.shouldPollGuestPressure(
+            driverReady: true,
+            autoMode: true,
+            hostPressureActive: false,
+            inflatedPages16K: 0,
+            targetPFNs: 0,
+            minimumFloorBytes: 2048 * mib,
+            memorySizeBytes: maxMem,
+        ))
+
+        // Inflated balloon pages keep polling active even in manual mode.
+        #expect(VPhoneBalloonWatermarks.shouldPollGuestPressure(
+            driverReady: true,
+            autoMode: false,
+            hostPressureActive: false,
+            inflatedPages16K: 1024,
+            targetPFNs: 4096,
+            minimumFloorBytes: nil,
+            memorySizeBytes: maxMem,
+        ))
+
+        // Manual mode at full RAM does not poll.
+        #expect(!VPhoneBalloonWatermarks.shouldPollGuestPressure(
+            driverReady: true,
+            autoMode: false,
+            hostPressureActive: true,
+            inflatedPages16K: 0,
+            targetPFNs: 0,
+            minimumFloorBytes: 2048 * mib,
+            memorySizeBytes: maxMem,
+        ))
+    }
+
     @Test func `network config round trips through plist`() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
