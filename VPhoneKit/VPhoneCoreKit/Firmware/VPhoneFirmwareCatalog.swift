@@ -33,7 +33,9 @@ public extension VPhoneFirmwarePairing {
     /// vphone600, or nil when there is none. iPhone only: no other guest has run
     /// on the research board.
     var matchingCloudOS: VPhoneCloudOSOption? {
-        guard device == VPhoneFirmwareCatalog.device, let version = iosName.split(separator: " ").last else { return nil }
+        guard VPhoneGuestDevice.named(device)?.family == .iPhone,
+              let version = iosName.split(separator: " ").last
+        else { return nil }
         return VPhoneFirmwareCatalog.researchBoardCloudOS(forVersion: String(version))
     }
 }

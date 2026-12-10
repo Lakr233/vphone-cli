@@ -313,7 +313,10 @@ public struct VPhonePatchCatalogReport: Sendable {
             machine: machine,
         )
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        // Single-line JSON stays below Launchpad 2.19.0's 4,000-line output ring
+        // buffer as the patch catalogue grows, while keeping `{` at column zero
+        // for `VPhoneLaunchpadCommandResult.jsonData`.
+        encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(payload)
         return String(decoding: data, as: UTF8.self)
     }

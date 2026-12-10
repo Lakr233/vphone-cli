@@ -62,33 +62,65 @@ public enum FirmwareRestoreImagePatchSet {
         Set(manifest.patches.map(\.identifier)).subtracting(optInPatches)
     }
 
+    /// Why a restore image cannot run on this host for `device`, or nil when it can.
+    ///
+    /// A resealed restore image skips `cfw install`, so an `arm64e.x1` userland
+    /// (`iPhone19,*`) keeps its native `FEAT_PAuth_LR` / `FEAT_CPA` / `FEAT_CSSC`
+    /// instructions and needs both native-X1 host silicon (Apple M6 or later) and
+    /// `kernel-boot-arm64e_x1` so the research-board kernel (`cpu_subtype == 2`)
+    /// admits subtype-12 binaries.
+    public static func hostRefusal(
+        plan: VPhonePatchPlan,
+        device: VPhoneGuestDevice,
+        hostSupportsNativeX1: Bool = CustomFirmwareArm64eX1.hostSupportsNativeExecution(),
+    ) -> String? {
+        guard plan.isEnabled(cryptexMerge), device.hasArm64eX1Userland else { return nil }
+        if !hostSupportsNativeX1 {
+            return "The \(plan.presetIdentifier) preset restores a resealed system without userspace X1 lowering, "
+                + "and \(device.productName) (\(device.productType)) ships an arm64e.x1 userland that requires native "
+                + "FEAT_PAuth_LR and FEAT_CPA silicon (Apple M6 or later). Use the standard preset on this Mac."
+        }
+        if !plan.isEnabled("kernel-boot-arm64e_x1") {
+            return "The \(plan.presetIdentifier) preset cannot boot \(device.productName) (\(device.productType)) "
+                + "with kernel-boot-arm64e_x1 blocked: the research board kernel boots with cpu_subtype 2 and rejects "
+                + "arm64e.x1 binaries (EBADARCH) without subtype-12 admission."
+        }
+        return nil
+    }
+
     /// Why a restore image cannot run on this pairing, or nil when it can.
     ///
-    /// The restore image runs on a stock kernel, and an iOS 27 userland does
-    /// not boot on a stock cloudOS 26 kernel (2026-11-24, Research
-    /// 0_binary_patch_comparison.md, the `minimal` notes). iPhone17,3 27.2's
-    /// shared cache spans 0x18FC94000, more than the kernel's 6 GiB region at
-    /// any slide. iPad16,1 27.0.1's maps with its slide zeroed, and then
-    /// launchd aborts, as on every iOS 27 userland whose libSystem queries the
-    /// lockdown-mode sysctl that kernel lacks. `standard` patches the kernel
-    /// for both. iPhone and iPad only: no other guest was tried.
+    /// The restore image runs on a stock kernel (plus `kernel-boot-arm64e_x1` on
+    /// `arm64e.x1` guests), and an iOS 27 userland does not boot on a stock
+    /// cloudOS 26 kernel (2026-11-24, Research 0_binary_patch_comparison.md, the
+    /// `minimal` notes). iPhone17,3 27.2's shared cache spans 0x18FC94000, more
+    /// than the kernel's 6 GiB region at any slide. iPad16,1 27.0.1's maps with
+    /// its slide zeroed, and then launchd aborts, as on every iOS 27 userland
+    /// whose libSystem queries the lockdown-mode sysctl that kernel lacks.
+    /// `standard` patches the kernel for both. iPhone and iPad only: no other
+    /// guest was tried.
     public static func cloudOSRefusal(
         plan: VPhonePatchPlan,
         family: VPhoneGuestDevice.Family,
         iOSBase: VPhoneVersion?,
         cloudOS: VPhoneVersion?,
+        device: VPhoneGuestDevice? = nil,
     ) -> String? {
         guard plan.isEnabled(cryptexMerge),
               family == .iPhone || family == .iPad,
               let iOSBase, iOSBase.major >= 27,
               let cloudOS, cloudOS.major < 27
         else { return nil }
-        let reason = "The \(plan.presetIdentifier) preset restores a resealed system onto a stock kernel, "
-            + "and \(family.osName) \(iOSBase) does not boot on the stock cloudOS \(cloudOS) kernel: "
+        let reason = "The \(plan.presetIdentifier) preset restores a resealed system without the iOS 27 legacy-kernel "
+            + "compatibility patches, and \(family.osName) \(iOSBase) does not boot on the cloudOS \(cloudOS) kernel: "
             + "its shared cache does not fit that kernel's shared region, and its launchd needs a "
             + "lockdown-mode sysctl that kernel lacks."
         guard let own = VPhoneFirmwareCatalog.researchBoardCloudOS(forVersion: iOSBase.description) else {
             return reason + " Use the standard preset, which patches the kernel for iOS \(iOSBase.major)."
+        }
+        if device?.hasArm64eX1Userland == true {
+            return reason + " Use its own \(own.name): --cloudos-source \(own.url). "
+                + "Or use the standard preset, which patches the cloudOS \(cloudOS) kernel."
         }
         return reason + " Use its own \(own.name), whose research board kernel needs no patch: "
             + "--cloudos-source \(own.url). Or use the standard preset, which patches the kernel."

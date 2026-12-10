@@ -10,6 +10,35 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
     static let exec = Data(base64Encoded: "MQgGlOkDAKoJAgA0CAdAuYkBgFIJQKByHwEJayABAFSJAYBSCSCgch8BCWshAQBUCAtAuQhtABIfCQBxoQAAVIh6ABIEAAAUwAqAUjABABSIAgEyaEoAuQ==")!
     static let shared = Data(base64Encoded: "qM5FuQhtABIfCQBxYQMAVGhKQLkoA/g36JNDOSgXGDdgmkH5AB0AtLbN65f5AwCqwC//8ABAMJEfIAPVwC//8ADAMJEhBwCRAgCQUgMAgNIAS+2X+AMAqmGaQfkiBwCRvLbrl2hKQLkaMQxTWQCAUvgBALUEAAAUGQCAUmhKQLkaMQxT")!
 
+    // vresearch101 27.2 (24B115 / 24B119 mix) ml_grade_binary + exec_mach_imgact fixtures.
+    static let grade27 = Data(base64Encoded: "iAGAUgggoHIfAAhrgQQAVIjQONUI0UD5CAlAuR8FAHEgAgBUHwkAcSABAFQfMQBxYQMAVD8EAHFMAgBUgQMAND8EAHEAAwBUFQAAFAEDADQ/BABxgAIAVD8IAHHAAgBUDwAAFCgBgFI/AABxCAGfGkkBgFI/BABxIAGIGsADX9Y/CABxgAEAVD8wAHGBAABUXwwIcqgBgFIJAAAUAACAUsADX9ZAAYBSwANf1iABgFLAA1/WXwwIcmgBgFIIFYgaAH2CCsADX9Y=")!
+    static let exec27 = Data(base64Encoded: "6TIGlCABADQIC0C5CV0AEj8xAHFgAABUPwkAcUECAFQfDQhyQAIAVMAKgFI=")!
+
+    static func fixture27(withBTILandingPad: Bool = false, duplicateExec: Bool = false) throws -> (KernelCustomFirmwarePatcher, Int, Int) {
+        var block = Data()
+        if withBTILandingPad {
+            block += ARM64.encodeU32(ARM64.btiCU32)
+        }
+        let gradeRelative = block.count
+        block += grade27 + Data(repeating: 0xD4, count: 32)
+        let execRelative = block.count
+        block += exec27
+        if duplicateExec { block += Data(repeating: 0xD4, count: 32) + exec27 }
+        var (image, baseOffset) = KernelCustomFirmwarePatchSharedRegionSizeTests.kernel(withBlock: Array(block))
+        let gradeOffset = baseOffset + gradeRelative
+        let blTarget = withBTILandingPad ? baseOffset : gradeOffset
+        let execOffset = baseOffset + execRelative
+        image.replaceSubrange(execOffset ..< execOffset + 4, with: try #require(ARM64Encoder.encodeBL(from: execOffset, to: blTarget)))
+        if duplicateExec {
+            let other = execOffset + exec27.count + 32
+            image.replaceSubrange(other ..< other + 4, with: try #require(ARM64Encoder.encodeBL(from: other, to: blTarget)))
+        }
+        let patcher = KernelCustomFirmwarePatcher(data: image, verbose: false)
+        patcher.parseMachO()
+        patcher.buildBLIndex()
+        return (patcher, gradeOffset, execOffset)
+    }
+
     static func fixture(duplicateExec: Bool = false, cave: Bool = true) throws -> (KernelCustomFirmwarePatcher, Int, Int) {
         var block = grade + Data(repeating: 0xD4, count: 32)
         let execRelative = block.count
@@ -102,11 +131,44 @@ struct KernelCustomFirmwarePatchArm64eX1Tests {
             FirmwareGuestSystemPatchSet.arm64eX1MountBootstrap,
         ]
         for base in ["26.4", "27.0.1", "28.0"] {
-            let standard = try VPhonePatchPlan.resolve(preset: FirmwarePatchSetCatalog.standardPreset,
-                patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion("26.4"))
-            for identifier in identifiers {
-                #expect(standard.isEnabled(identifier) == base.hasPrefix("27."))
+            for cloud in ["26.4", "27.2"] {
+                let standard = try VPhonePatchPlan.resolve(preset: FirmwarePatchSetCatalog.standardPreset,
+                    patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud))
+                for identifier in identifiers {
+                    #expect(standard.isEnabled(identifier) == base.hasPrefix("27."))
+                }
             }
         }
+    }
+
+    @Test func `routes 27-kernel subtype-2 ml_grade_binary arm to the subtype-12 grader`() throws {
+        for withBTI in [false, true] {
+            let (patcher, gradeOffset, _) = try Self.fixture27(withBTILandingPad: withBTI)
+            #expect(patcher.patchArm64eX1Admission())
+            #expect(patcher.patches.count == 1)
+            let record = try #require(patcher.patches.first)
+            #expect(record.patchID == "kernel-boot-arm64e_x1.host_subtype_grade")
+            #expect(record.fileOffset == gradeOffset + 0x28)
+
+            let decoder = ARM64Disassembler()
+            let rewritten = try #require(decoder.disassembleOne(in: patcher.patchedData, at: gradeOffset + 0x28))
+            #expect(rewritten.mnemonic == "b.eq")
+            #expect(rewritten.detail?.operands.last?.imm == Int64(gradeOffset + 0x34))
+
+            let written = Set(record.fileOffset ..< record.fileOffset + record.patchedBytes.count)
+            for position in patcher.patchedData.indices where !written.contains(position) {
+                #expect(patcher.patchedData[position] == patcher.buffer.original[position])
+            }
+
+            let second = KernelCustomFirmwarePatcher(data: patcher.patchedData, verbose: false)
+            second.parseMachO()
+            second.buildBLIndex()
+            #expect(!second.patchArm64eX1Admission())
+            #expect(second.patches.isEmpty)
+        }
+
+        let (ambiguous, _, _) = try Self.fixture27(duplicateExec: true)
+        #expect(!ambiguous.patchArm64eX1Admission())
+        #expect(ambiguous.patches.isEmpty)
     }
 }

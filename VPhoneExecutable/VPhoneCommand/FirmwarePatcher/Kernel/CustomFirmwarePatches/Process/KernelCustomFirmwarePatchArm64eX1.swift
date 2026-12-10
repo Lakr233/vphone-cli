@@ -43,6 +43,9 @@ extension KernelCustomFirmwarePatcher {
                 if entries.count == 1 { grades.append((Int(entries[0].address), compare)) }
             }
         }
+        if grades.isEmpty, patchHostSubtypeArm64eX1Grade(identifier: identifier, start: start, end: end) {
+            return true
+        }
         guard grades.count == 1 else {
             log("  [-] ARM64E_X1: ml_grade_binary not unique (\(grades.count))")
             return false
@@ -184,5 +187,169 @@ extension KernelCustomFirmwarePatcher {
               str[0].reg == clear[0].reg, str[1].type == .memory, str[1].mem.disp == 0x48
         else { return nil }
         return (0 ... 30).first(where: { ARM64Register.w($0) == load[0].reg }).map(UInt32.init)
+    }
+
+    /// 27-era research-board kernels (`vresearch101`, cloudOS 27.2) already carry
+    /// subtype-12 support in `exec_mach_imgact` and `vm_shared_region`, and carry
+    /// a subtype-12 grading arm in `ml_grade_binary`, but gate that arm on
+    /// `cpu_datap->cpu_subtype == 12` while booting with `cpu_subtype == 2`.
+    /// Route the `cpu_subtype == 2` branch to the subtype-12 grading arm (which
+    /// admits 0, 1, 2, and 12 with the same grades for 0/1/2).
+    private func patchHostSubtypeArm64eX1Grade(identifier: String, start: Int, end: Int) -> Bool {
+        let raw = buffer.original
+        var candidates: [(entry: Int, branchOffset: Int, x1HostArm: Int)] = []
+
+        for block in stride(from: start, to: end, by: 0x4000) {
+            let scanStart = max(start, block - 32)
+            let stop = min(end, block + 0x4000 + 0x100)
+            let instructions = disasm.disassemble(raw.subdata(in: scanStart ..< stop), at: UInt64(scanStart))
+            for (index, instruction) in instructions.enumerated()
+                where instruction.address >= UInt64(block) && instruction.address < UInt64(block + 0x4000)
+            {
+                guard index >= 4, index + 8 < instructions.count,
+                      instruction.mnemonic == "mrs"
+                else { continue }
+                let prologue = Array(instructions[(index - 4) ..< index])
+                let head = Array(instructions[index ... (index + 8)])
+                guard let candidate = matchHostSubtypeGrade(prologue: prologue, head: head) else { continue }
+                candidates.append(candidate)
+            }
+        }
+
+        guard candidates.count == 1 else { return false }
+        let candidate = candidates[0]
+
+        var execCallers = 0
+        for caller in callers(of: candidate.entry) {
+            let postCall = disasm.disassemble(in: raw, at: caller + 4, count: 12)
+            if x1NativeExecPACGate(postCall) {
+                execCallers += 1
+            }
+        }
+        guard execCallers == 1 else {
+            log("  [-] ARM64E_X1: 27-kernel exec PAC gate not unique (\(execCallers))")
+            return false
+        }
+
+        guard let replacement = ARM64Encoder.encodeBCond(
+            from: candidate.branchOffset,
+            to: candidate.x1HostArm,
+            condition: .eq,
+        ) else { return false }
+
+        emit(
+            candidate.branchOffset,
+            replacement,
+            patchID: identifier + ".host_subtype_grade",
+            virtualAddress: fileOffsetToVA(candidate.branchOffset),
+            description: "ARM64E_X1 subtype 12 admission on subtype-2 kernel [ml_grade_binary]",
+        )
+        return true
+    }
+
+    private func matchHostSubtypeGrade(
+        prologue: [ARM64Instruction],
+        head: [ARM64Instruction],
+    ) -> (entry: Int, branchOffset: Int, x1HostArm: Int)? {
+        guard prologue.count == 4, head.count == 9,
+              let tpidrReg = head[0].detail?.operands.first?.reg,
+              head[1].mnemonic == "ldr", let perCPU = head[1].detail?.operands, perCPU.count == 2,
+              perCPU[0].type == .register, perCPU[1].type == .memory, perCPU[1].mem.base == tpidrReg,
+              head[2].mnemonic == "ldr", let subtypeLoad = head[2].detail?.operands, subtypeLoad.count == 2,
+              subtypeLoad[0].type == .register,
+              subtypeLoad[1].type == .memory, subtypeLoad[1].mem.base == perCPU[0].reg,
+              subtypeLoad[1].mem.disp == 8
+        else { return nil }
+
+        let hostSubtype = subtypeLoad[0].reg
+        guard x1RegImmediate(head[3], mnemonic: "cmp", register: hostSubtype, immediate: 1),
+              x1BranchTarget(head[4], mnemonic: "b.eq") != nil,
+              x1RegImmediate(head[5], mnemonic: "cmp", register: hostSubtype, immediate: 2),
+              let arm64eHostArm = x1BranchTarget(head[6], mnemonic: "b.eq"),
+              x1RegImmediate(head[7], mnemonic: "cmp", register: hostSubtype, immediate: 12),
+              let reject = x1BranchTarget(head[8], mnemonic: "b.ne"),
+              x1ReturnsGrade(at: reject, grade: 0)
+        else { return nil }
+
+        // Prologue: mov wT, #12 ; movk wT, #0x100, lsl #16 ; cmp w0, wT ; b.ne reject.
+        guard prologue[0].mnemonic == "mov", let movOps = prologue[0].detail?.operands, movOps.count == 2,
+              movOps[0].type == .register, movOps[1].type == .immediate, movOps[1].imm == 12,
+              prologue[1].mnemonic == "movk", let movkOps = prologue[1].detail?.operands, movkOps.count >= 2,
+              movkOps[0].reg == movOps[0].reg, movkOps[1].type == .immediate, movkOps[1].imm == 0x100,
+              prologue[2].mnemonic == "cmp", let cmpOps = prologue[2].detail?.operands, cmpOps.count == 2,
+              cmpOps[0].reg == .w(0), cmpOps[1].reg == movOps[0].reg,
+              x1BranchTarget(prologue[3], mnemonic: "b.ne") == reject
+        else { return nil }
+
+        let branchOffset = Int(head[6].address)
+        let x1HostArm = branchOffset + 12
+        guard arm64eHostArm != x1HostArm else { return nil }
+
+        // Subtype-2-only arm: admits 0 (grade 9), 1 (grade 10), 2 (arm64eGrade), else reject.
+        let arm2 = disasm.disassemble(in: buffer.original, at: arm64eHostArm, count: 6)
+        guard arm2.count == 6,
+              let all = x1BranchTarget(arm2[0], mnemonic: "cbz"), arm2[0].detail?.operands.first?.reg == .w(1),
+              x1ReturnsGrade(at: all, grade: 9),
+              x1RegImmediate(arm2[1], mnemonic: "cmp", register: .w(1), immediate: 1),
+              let v8 = x1BranchTarget(arm2[2], mnemonic: "b.eq"), x1ReturnsGrade(at: v8, grade: 10),
+              x1RegImmediate(arm2[3], mnemonic: "cmp", register: .w(1), immediate: 2),
+              let arm64eGrade = x1BranchTarget(arm2[4], mnemonic: "b.eq"),
+              x1BranchTarget(arm2[5], mnemonic: "b") == reject
+        else { return nil }
+
+        // Subtype-12 arm: admits 0, 1, 2 (arm64eGrade), and 12 (grade 13/14).
+        let arm12 = disasm.disassemble(in: buffer.original, at: x1HostArm, count: 6)
+        guard arm12.count == 6,
+              x1RegImmediate(arm12[0], mnemonic: "cmp", register: .w(1), immediate: 1),
+              let highSubtypes = x1BranchTarget(arm12[1], mnemonic: "b.gt"),
+              x1BranchTarget(arm12[2], mnemonic: "cbz") == all, arm12[2].detail?.operands.first?.reg == .w(1),
+              x1RegImmediate(arm12[3], mnemonic: "cmp", register: .w(1), immediate: 1),
+              x1BranchTarget(arm12[4], mnemonic: "b.eq") == v8,
+              x1BranchTarget(arm12[5], mnemonic: "b") == reject
+        else { return nil }
+
+        let hi = disasm.disassemble(in: buffer.original, at: highSubtypes, count: 7)
+        let grade2 = disasm.disassemble(in: buffer.original, at: arm64eGrade, count: 5)
+        guard hi.count == 7, grade2.count == 5,
+              x1RegImmediate(hi[0], mnemonic: "cmp", register: .w(1), immediate: 2),
+              x1BranchTarget(hi[1], mnemonic: "b.eq") == arm64eGrade,
+              x1RegImmediate(hi[2], mnemonic: "cmp", register: .w(1), immediate: 12),
+              x1BranchTarget(hi[3], mnemonic: "b.ne") == reject,
+              x1RegImmediate(hi[4], mnemonic: "tst", register: .w(2), immediate: 0x0F00_0000),
+              hi[5].mnemonic == "mov", let mov13 = hi[5].detail?.operands, mov13.count == 2,
+              mov13[0].type == .register, mov13[1].type == .immediate, mov13[1].imm == 13,
+              x1BranchTarget(hi[6], mnemonic: "b") == arm64eGrade + 8,
+              x1RegImmediate(grade2[0], mnemonic: "tst", register: .w(2), immediate: 0x0F00_0000),
+              grade2[1].mnemonic == "mov", let mov11 = grade2[1].detail?.operands, mov11.count == 2,
+              mov11[0].reg == mov13[0].reg, mov11[1].type == .immediate, mov11[1].imm == 11,
+              grade2[2].mnemonic == "cinc", let cinc = grade2[2].detail?.operands, cinc.count >= 2,
+              cinc[0].reg == mov13[0].reg, cinc[1].reg == mov13[0].reg,
+              grade2[3].mnemonic == "and", let andOps = grade2[3].detail?.operands, andOps.count >= 3,
+              andOps[0].reg == .w(0), andOps[1].reg == mov13[0].reg, andOps[2].reg == .w(2),
+              grade2[4].mnemonic == "ret"
+        else { return nil }
+
+        return (entry: Int(prologue[0].address), branchOffset: branchOffset, x1HostArm: x1HostArm)
+    }
+
+    private func x1NativeExecPACGate(_ i: [ARM64Instruction]) -> Bool {
+        guard i.count >= 9,
+              let ebadarch = x1BranchTarget(i[0], mnemonic: "cbz"),
+              i[0].detail?.operands.first?.reg == .w(0),
+              i[1].mnemonic == "ldr", let load = i[1].detail?.operands, load.count == 2,
+              load[0].type == .register, load[1].type == .memory, load[1].mem.disp == 8,
+              i[2].mnemonic == "and", let mask = i[2].detail?.operands, mask.count == 3,
+              mask[0].type == .register, mask[1].reg == load[0].reg, mask[2].type == .immediate,
+              mask[2].imm == 0x00FF_FFFF || mask[2].imm == 0x0FFF_FFFF,
+              x1RegImmediate(i[3], mnemonic: "cmp", register: mask[0].reg, immediate: 12),
+              let capsCheck = x1BranchTarget(i[4], mnemonic: "b.eq"),
+              x1RegImmediate(i[5], mnemonic: "cmp", register: mask[0].reg, immediate: 2),
+              x1BranchTarget(i[6], mnemonic: "b.ne") != nil,
+              Int(i[7].address) == capsCheck,
+              x1RegImmediate(i[7], mnemonic: "tst", register: load[0].reg, immediate: 0x0F00_0000),
+              x1BranchTarget(i[8], mnemonic: "b.eq") != nil
+        else { return false }
+        let reject = disasm.disassemble(in: buffer.original, at: ebadarch, count: 1)
+        return reject.count == 1 && x1RegImmediate(reject[0], mnemonic: "mov", register: .w(0), immediate: 86)
     }
 }

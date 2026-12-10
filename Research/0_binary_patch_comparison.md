@@ -70,16 +70,20 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > behave the way a 27 kernel already does. The second group is now
 > `applyIOS27LegacyKernel` (base 27 *and* cloudOS 26.4), mirroring the restore
 > seal's existing condition. Each patch was classified by running it against
-> both kernels: `ioucFailedSandbox`, `cssc`, `execSecurityPolicyKill` and
-> `fpfsScopedVnodeOpen` resolve on both and stay on `applyIOS27`;
-> `diskImages2ClientAbi`, `sharedRegionSize`, `arm64eX1Admission`,
+> both kernels: `ioucFailedSandbox`, `cssc`, `arm64eX1Admission`,
+> `execSecurityPolicyKill` and `fpfsScopedVnodeOpen` resolve on both and stay on
+> `applyIOS27`; `diskImages2ClientAbi`, `sharedRegionSize`,
 > `containerManagerUpcall`, both `iomfbSwapEnd` gates and sandbox `ops[124]`
-> resolve only on 26.4 and are now skipped on a 27 kernel. The classification is
-> corroborated by what the reveals find: the 27.2 kernel grades CPU subtype 12
-> in `ml_grade_binary` itself (`cmp w1,#0xc` → grade 0xd beside the stock
-> `cmp w1,#2`), and has no container-manager upcall to force, iOS 27 having
-> deleted it. Requiring ARM64E_X1 there failed a run over a kernel that was
-> never wrong; conversely DiskImages2 applied its notification-port widen while
+> resolve only on 26.4 and are now skipped on a 27 kernel. The 27.2
+> `vresearch101` kernel already carries subtype-12 support in `exec_mach_imgact`
+> and `vm_shared_region`, and carries a `cmp w1,#0xc` → grade `0xd` arm in
+> `ml_grade_binary`, but dispatches to that arm only when
+> `cpu_datap->cpu_subtype == 0xc` while booting with `cpu_subtype == 2`
+> (rejecting an `arm64e.x1` `/sbin/launchd` with `EBADARCH`, `errno 86`,
+> `#1023`); on a 27 kernel `kernel-boot-arm64e_x1` routes `ml_grade_binary`'s
+> `cpu_subtype == 2` branch to the subtype-12 grader instead of opening the
+> three 26.4 caves. Meanwhile the 27.2 kernel has no container-manager upcall
+> to force, iOS 27 having deleted it, and DiskImages2 previously applied its notification-port widen while
 > its two ABI gates matched nothing, growing an array whose bound checks stayed
 > stock — an all-or-nothing claim that held within one gate group but not across
 > the pair.
