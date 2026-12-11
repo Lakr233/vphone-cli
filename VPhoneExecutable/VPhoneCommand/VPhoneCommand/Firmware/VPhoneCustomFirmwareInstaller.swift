@@ -29,22 +29,8 @@ struct VPhoneCustomFirmwareInstaller {
         /// Mach-O patch the VM's plan selects, and the guest payload. Needs a
         /// prepared restore tree.
         case full
-        /// Only the files this bundle ships into the guest — vphoned, its
-        /// launch daemon, the guest dylibs, the libmisfix defaults and the
-        /// virtio sound driver — put back where a full install already placed
-        /// them, plus the audio repair that driver needs on an older VM (see
-        /// `updateEnvironmentMounted`).
-        ///
-        /// No patch runs, nothing is injected, no cryptex or GPU work happens
-        /// and no restore tree is needed. That last part is the point: the
-        /// restore tree is deleted after a VM first boots, so a machine in
-        /// normal use cannot be given an updated guest dylib by any other
-        /// route, and the alternative — replacing the files in a running guest
-        /// over the API — cannot update a library that is already mapped by a
-        /// daemon that will not restart.
-        ///
-        /// Refuses a VM that has never had a full install: with nothing to put
-        /// files back *over*, this would be laying down half an install.
+        /// Redeploy the guest resources and reconcile guest patches on an
+        /// installed VM. This requires its recorded plan but no restore tree.
         case environmentOnly
         /// Only the Preboot kernelcache: replace its IM4P with one re-patched
         /// from the VM's selection, keeping the original IM4M, so iBoot boots a
@@ -169,7 +155,9 @@ struct VPhoneCustomFirmwareInstaller {
         // patch` resolved; the guest half follows the VM's current selection,
         // both ways. Read through the pinned descriptor so root never follows a
         // link out of the bundle.
-        let rawPlan = readPatchPlan(in: bundleDirectory)
+        let rawPlan = try VPhoneVirtualMachinePatchPlan.read(
+            in: bundleDirectory, requiredForEnvironmentUpdate: mode == .environmentOnly,
+        )
         if Self.restoredCustomisedSystem(rawPlan) {
             // The restore installed the finished system (the restore image
             // patches): there is nothing to add, and writing the System volume
@@ -793,7 +781,7 @@ struct VPhoneCustomFirmwareInstaller {
         let callerUID = invokingUser?.uid
         let bundleDirectory = try pinBundle(owner: callerUID)
         let bundlePath = try bundleDirectory.path
-        let recordedPlan = readPatchPlan(in: bundleDirectory)
+        let recordedPlan = try VPhoneVirtualMachinePatchPlan.read(in: bundleDirectory, requiredForEnvironmentUpdate: false)
         if Self.restoredCustomisedSystem(recordedPlan) {
             throw Self.restoreImageRefusal(mode)
         }
@@ -958,7 +946,7 @@ struct VPhoneCustomFirmwareInstaller {
         // rebuilding the mix needs the user's cache and kmutil. `fw patch`,
         // run as the user, re-mixes and re-patches it into the restore tree
         // with the current selection; the update installs that one.
-        let plan = readPatchPlan(in: bundleDirectory)
+        let plan = try VPhoneVirtualMachinePatchPlan.read(in: bundleDirectory, requiredForEnvironmentUpdate: false)
         if plan?.isEnabled(FirmwareResearchBoardPatchSet.kernelMix) == true {
             guard let restore = try? restoreTree(in: bundleDirectory, path: bundlePath, owner: owner),
                   let manifestData = try? restore.readData("BuildManifest.plist"),
@@ -3372,8 +3360,8 @@ struct VPhoneCustomFirmwareInstaller {
     /// A preset that cannot be resolved from the bundled sets — one naming an
     /// external `.vphonepatchset` — leaves the plan as it is: root loads no
     /// external set, so it cannot re-resolve such a selection and must not guess.
-    /// A VM with no plan at all stays nil (every guest patch applies, which is
-    /// what it was restored with).
+    /// A legacy full install can supply nil. Environment updates require a
+    /// readable plan before resolving the current selection.
     private func resolveGuestSelection(
         _ plan: VPhoneVirtualMachinePatchPlan?,
         in bundleDirectory: VPhoneConfinedDirectory,
@@ -3407,23 +3395,6 @@ struct VPhoneCustomFirmwareInstaller {
             print("[*] \(dropped): off in the current selection; the guest half will revert it")
         }
         plan.enabledPatches = effective.sorted()
-        return plan
-    }
-
-    /// The plan `fw patch` wrote into the VM, or nil when it never ran with one.
-    private func readPatchPlan(in bundleDirectory: VPhoneConfinedDirectory) -> VPhoneVirtualMachinePatchPlan? {
-        guard let data = try? bundleDirectory.readData(VPhonePatchPresetStore.planFileName) else {
-            print("[*] No patch plan recorded; applying every guest patch")
-            return nil
-        }
-        guard let plan = try? PropertyListDecoder().decode(
-            VPhoneVirtualMachinePatchPlan.self,
-            from: data,
-        ) else {
-            print("[!] \(VPhonePatchPresetStore.planFileName) is unreadable; applying every guest patch")
-            return nil
-        }
-        print("[*] Patch preset: \(plan.presetIdentifier)  (\(plan.enabledPatches.count) patches on)")
         return plan
     }
 
