@@ -18,6 +18,23 @@ import ImageIO
 
 @MainActor final class FixtureView {
     var activePanelPixels: CGSize?
+    var recordingGraphicsDisplay: FixtureDisplay?
+    var displayedOrientation = VPhoneDisplayOrientation.portrait
+    var tapPoint: CGPoint?
+    var swipePoints: [CGPoint] = []
+    var inputPanelSize: CGSize?
+
+    func inputGeometryReport() -> [String: Any] { [:] }
+
+    func injectTap(pixelX: Double, pixelY: Double, screenWidth: Int, screenHeight: Int) {
+        tapPoint = CGPoint(x: pixelX, y: pixelY)
+        inputPanelSize = CGSize(width: screenWidth, height: screenHeight)
+    }
+
+    func injectSwipe(fromX: Double, fromY: Double, toX: Double, toY: Double, screenWidth: Int, screenHeight: Int, durationMs: Int) {
+        swipePoints = [CGPoint(x: fromX, y: fromY), CGPoint(x: toX, y: toY)]
+        inputPanelSize = CGSize(width: screenWidth, height: screenHeight)
+    }
 }
 
 @MainActor final class FixtureControl {
@@ -25,6 +42,7 @@ import ImageIO
     var metrics: [String: Any] = [:]
     var isConnected = true
     var jpegData: Data
+    var orientation = VPhoneDisplayOrientation.portrait
     var onScreenshotJPEG: (() -> Void)?
 
     init(jpegData: Data) {
@@ -33,6 +51,7 @@ import ImageIO
 
     func rpcAfterQueuedInput(_ method: String) async throws -> [String: Any] {
         switch method {
+        case "display.orientation": ["degrees": orientation.rawValue]
         case "display.metrics": metrics
         case "display.modes": modes
         default: throw CocoaError(.featureUnsupported)
@@ -43,6 +62,8 @@ import ImageIO
         onScreenshotJPEG?()
         return jpegData
     }
+
+    func sendTouch(phase: Int, x: Double, y: Double) { preconditionFailure("Expected windowed input") }
 }
 
 @MainActor final class FixtureServer {
@@ -59,21 +80,20 @@ import ImageIO
     }
 
     static let compactScale = 3
-    var screenWidth: Int { Int(viewport.panel.width) }
-    var screenHeight: Int { Int(viewport.panel.height) }
+    let screenWidth: Int
+    let screenHeight: Int
     let control: FixtureControl?
     var windowedView: FixtureView?
     var graphicsDisplays: [FixtureDisplay]
     var screenshotDisplay: FixtureDisplay?
-    var viewport: VPhoneDisplayViewport
     let screenRecorder: FixtureRecorder
 
     init(frame: CGImage, directory: URL) {
         let display = FixtureDisplay(frame)
         graphicsDisplays = [display]
         screenshotDisplay = display
-        let size = CGSize(width: frame.width, height: frame.height)
-        viewport = VPhoneDisplayViewport(panel: size, active: size, orientation: .portrait)!
+        screenWidth = frame.width
+        screenHeight = frame.height
         screenRecorder = FixtureRecorder(directory: directory)
         let jpeg = NSBitmapImageRep(cgImage: frame).representation(using: .jpeg, properties: [.compressionFactor: 0.5])!
         control = FixtureControl(jpegData: jpeg)
@@ -84,7 +104,8 @@ import ImageIO
         return control
     }
 
-    func automationInputGeometry() async throws -> VPhoneDisplayViewport { viewport }
+    func captureScreenImage() async -> CGImage? { screenshotDisplay?.frame }
+    func touchControl() throws -> FixtureControl { try connectedControl() }
 }
 
 @MainActor final class FixtureRecorder {

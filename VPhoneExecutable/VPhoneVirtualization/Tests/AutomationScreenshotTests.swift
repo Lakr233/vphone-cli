@@ -201,7 +201,7 @@
         precondition(pixels(decodeFile(defaultPNG).image) == pixels(original))
 
         // 5. Landscape (90° and 270°) JPEG & PNG fallback report upright landscape geometry and bound display_id.
-        let portrait = server.viewport
+        let panelSize = CGSize(width: original.width, height: original.height)
         let landscapeImage = frame(width: 2796, height: 1290)
         let landscapeJPEG = jpegData(for: landscapeImage)
         let landscapeMetrics = makeMetrics(
@@ -213,7 +213,7 @@
             (VPhoneDisplayOrientation.landscapeLeft, "rot90"),
             (VPhoneDisplayOrientation.landscapeRight, "rot270"),
         ] {
-            server.viewport = VPhoneDisplayViewport(panel: portrait.panel, active: portrait.active, orientation: orientation)!
+            control.orientation = orientation
             control.jpegData = landscapeJPEG
             control.metrics = landscapeMetrics
             control.modes = inventory([dormant, makeActiveMode(
@@ -241,7 +241,7 @@
         }
 
         // Restore portrait 3x state.
-        server.viewport = portrait
+        control.orientation = .portrait
         control.jpegData = jpegData(for: original)
         control.metrics = metrics
         control.modes = modes
@@ -363,10 +363,10 @@
 
         // 8c. PNG path: orientation rotates mid-capture.
         display.onCapture = {
-            server.viewport = VPhoneDisplayViewport(panel: portrait.panel, active: portrait.active, orientation: .landscapeLeft)!
+            control.orientation = .landscapeLeft
         }
         await requireRejected(pngRequest)
-        server.viewport = portrait
+        control.orientation = .portrait
 
         // 8d. PNG path: guest display_id changes mid-capture.
         display.onCapture = {
@@ -387,10 +387,10 @@
 
         // 8f. JPEG path: orientation rotates mid-capture.
         control.onScreenshotJPEG = {
-            server.viewport = VPhoneDisplayViewport(panel: portrait.panel, active: portrait.active, orientation: .landscapeLeft)!
+            control.orientation = .landscapeLeft
         }
         await requireRejected(["t": "screenshot", "save": false])
-        server.viewport = portrait
+        control.orientation = .portrait
 
         // 8g. JPEG path: guest display_id changes mid-capture.
         control.onScreenshotJPEG = {
@@ -435,7 +435,6 @@
             expectedDisplayID: nil, expectedPointScale: nil,
             savedPath: nil, expectedFileType: nil,
         )
-        server.viewport = portrait
 
         let extensionless = dir.appendingPathComponent("cropped").path
         let croppedPNG = await response(["t": "screenshot", "format": "png", "path": extensionless])
@@ -446,12 +445,38 @@
             savedPath: extensionless, expectedFileType: "public.png",
         )
         precondition((croppedPNG["result"] as! [String: Any])["lossless"] == nil)
-        control.onScreenshotJPEG = { view.activePanelPixels = portrait.panel }
+        control.onScreenshotJPEG = { view.activePanelPixels = panelSize }
         await requireRejected(["t": "screenshot", "save": false])
         control.onScreenshotJPEG = nil
         display.onCapture = { view.activePanelPixels = croppedSize }
         await requireRejected(pngRequest)
         display.onCapture = nil
+
+        // Tap and swipe use cropped screenshot pixels. The view receives
+        // their fixed-panel positions and the full panel size for HID scaling.
+        view.activePanelPixels = croppedSize
+        control.jpegData = landscapeJPEG
+        for (orientation, start, end) in [
+            (VPhoneDisplayOrientation.landscapeLeft, CGPoint(x: 200, y: 1700), CGPoint(x: 600, y: 400)),
+            (VPhoneDisplayOrientation.landscapeRight, CGPoint(x: 700, y: 100), CGPoint(x: 300, y: 1400)),
+        ] {
+            control.orientation = orientation
+            let shot = await response(["t": "screenshot", "save": false])
+            verifyCoordinateContract(
+                reply: shot, expectedWidth: 1800, expectedHeight: 900,
+                expectedDisplayID: nil, expectedPointScale: nil, savedPath: nil, expectedFileType: nil,
+            )
+            let geometry = await response(["t": "display.geometry"])
+            let report = geometry["result"] as! [String: Any]
+            precondition(report["screenshot_pixels"] as? [Int] == [1800, 900], "Geometry must match the cropped screenshot")
+            precondition(report["input_orientation"] as? Int == orientation.rawValue)
+
+            let tap = await response(["t": "tap", "x": 100.0, "y": 200.0])
+            precondition(tap["ok"] as? Bool == true && view.tapPoint == start && view.inputPanelSize == panelSize)
+            view.inputPanelSize = nil
+            let swipe = await response(["t": "swipe", "x1": 100.0, "y1": 200.0, "x2": 1400.0, "y2": 600.0, "ms": 0])
+            precondition(swipe["ok"] as? Bool == true && view.swipePoints == [start, end] && view.inputPanelSize == panelSize)
+        }
         server.windowedView = nil
 
         // 10. Input validation and disconnected guest errors.

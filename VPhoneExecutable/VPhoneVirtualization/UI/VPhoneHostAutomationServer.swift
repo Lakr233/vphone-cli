@@ -573,18 +573,20 @@ class VPhoneHostAutomationServer {
     }
 
     private func automationInputGeometry() async throws -> VPhoneDisplayViewport {
-        let view = windowedView
-        let panel = view?.recordingGraphicsDisplay?.sizeInPixels ?? CGSize(width: screenWidth, height: screenHeight)
-        guard panel.width > 0, panel.height > 0 else { throw HostControlError.inputGeometryUnavailable }
+        var guestOrientation: VPhoneDisplayOrientation?
         if let control, control.isConnected,
            let result = try? await control.rpcAfterQueuedInput("display.orientation"),
-           let degrees = (result["degrees"] as? NSNumber)?.intValue,
-           let orientation = VPhoneDisplayOrientation(degrees: degrees) {
-            return VPhoneDisplayViewport(panel: panel, active: panel, orientation: orientation)!
+           let degrees = (result["degrees"] as? NSNumber)?.intValue {
+            guestOrientation = VPhoneDisplayOrientation(degrees: degrees)
         }
         // A native VM view can still receive input while vphoned starts.
-        if let view { return VPhoneDisplayViewport(panel: panel, active: panel, orientation: view.displayedOrientation)! }
-        throw HostControlError.inputGeometryUnavailable
+        let view = windowedView
+        let panel = view?.recordingGraphicsDisplay?.sizeInPixels ?? CGSize(width: screenWidth, height: screenHeight)
+        guard let orientation = guestOrientation ?? view?.displayedOrientation,
+              let viewport = VPhoneDisplayViewport(
+                  panel: panel, active: view?.activePanelPixels ?? panel, orientation: orientation,
+              ) else { throw HostControlError.inputGeometryUnavailable }
+        return viewport
     }
 
     private struct DisplaySource: Equatable, Sendable {
@@ -826,21 +828,11 @@ class VPhoneHostAutomationServer {
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
-    private func screenshotViewport() async throws -> VPhoneDisplayViewport {
-        let geometry = try await automationInputGeometry()
-        guard let viewport = VPhoneDisplayViewport(
-            panel: geometry.panel,
-            active: windowedView?.activePanelPixels ?? geometry.active,
-            orientation: geometry.orientation,
-        ) else { throw HostControlError.inputGeometryUnavailable }
-        return viewport
-    }
-
     /// Only an upright, full-panel display frame qualifies for the lossless reply.
     /// Rejects the request if the display, orientation, or verified guest identity
     /// changes while the frame is being captured.
     private func losslessScreenshot() async throws -> LosslessCaptureOutcome {
-        let before = try await screenshotViewport()
+        let before = try await automationInputGeometry()
         guard before.active == before.panel, before.orientation == .portrait,
               let display = screenshotDisplay
         else { return .fallback }
@@ -866,7 +858,7 @@ class VPhoneHostAutomationServer {
         } else {
             verifiedSource = nil
         }
-        let after = try await screenshotViewport()
+        let after = try await automationInputGeometry()
         guard before == after, soleDisplay() else {
             throw HostControlError.inputGeometryUnavailable
         }
@@ -879,7 +871,7 @@ class VPhoneHostAutomationServer {
 
     private func automationScreenshotCapture() async throws -> JPEGScreenCapture {
         let display = screenshotDisplay
-        let before = try await screenshotViewport()
+        let before = try await automationInputGeometry()
         let sourceBefore = before.active == before.panel
             ? await standardDisplaySource(
                 panel: before.panel,
@@ -901,7 +893,7 @@ class VPhoneHostAutomationServer {
         } else {
             verifiedSource = nil
         }
-        let after = try await screenshotViewport()
+        let after = try await automationInputGeometry()
         guard before == after, display === screenshotDisplay else {
             throw HostControlError.inputGeometryUnavailable
         }
