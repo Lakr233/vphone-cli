@@ -58,7 +58,7 @@ enum GuestAPI {
         return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
     }()
 
-    private static let cachedMachine: String = GuestVirtualAudioProduct.machine()
+    static let cachedMachine: String = GuestVirtualAudioProduct.machine()
 
     private static let cachedVisionOSCapabilities: [String] =
         GuestRuntimePlatform.visionOSCapabilities + scriptCapabilities() + visionOSImmersionCapabilities

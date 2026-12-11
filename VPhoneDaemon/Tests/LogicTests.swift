@@ -1507,6 +1507,26 @@ enum LogicTests {
         for bad: Any in [-1, 8, 1.5, true, "1"] {
             expect((try? GuestPointerScroll.buttons(["buttons": bad])) == nil, "buttons \(bad) is refused")
         }
+
+        var reads = 0
+        func refusal(_ machine: String, _ assistiveTouch: Bool?) -> GuestPointerScroll.Refusal? {
+            GuestPointerScroll.refusal(machine: machine) {
+                reads += 1
+                return assistiveTouch
+            }
+        }
+        expectEqual(refusal("iPad16,1", false), nil, "an iPad takes pointer input")
+        let other = GuestPointerScroll.Refusal(message: "this guest does not take pointer input",
+                                               hint: "Use input.tap and input.swipe")
+        expectEqual(refusal("RealityDevice14,1", true), other)
+        expectEqual(reads, 0, "AssistiveTouch is read only for an iPhone")
+        expectEqual(refusal("iPhone99,11", true), nil)
+        let off = GuestPointerScroll.Refusal(
+            message: "iOS ignores pointer input while AssistiveTouch is off or unreadable",
+            hint: "Call accessibility.set with feature assistive_touch and value true, or use input.tap and input.swipe",
+        )
+        expectEqual(refusal("iPhone99,11", false), off)
+        expectEqual(refusal("iPhone99,11", nil), off, "an unreadable state is refused")
     }
 
     // MARK: - Bootstrap Platform
