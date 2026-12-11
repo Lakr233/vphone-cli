@@ -2134,8 +2134,7 @@ struct VPhoneCustomFirmwareInstaller {
         var textRecognitionModels = false
         isolate([textRecognition]) {
             if plan?.isEnabled(textRecognition) == true {
-                try installTextRecognitionModels(system: system)
-                textRecognitionModels = true
+                textRecognitionModels = try installTextRecognitionModels(system: system)
             } else if try CustomFirmwareTextRecognitionModels.uninstall(system: system) {
                 print("  [+] \(textRecognition): removed the TextRecognition model sources it added")
             }
@@ -3313,14 +3312,19 @@ struct VPhoneCustomFirmwareInstaller {
 
     /// Add the host's MIL sources for TextRecognition's E5 models, replacing
     /// what an earlier run added. Every model is checked before any write.
-    private func installTextRecognitionModels(system: VPhoneConfinedDirectory) throws {
+    private func installTextRecognitionModels(system: VPhoneConfinedDirectory) throws -> Bool {
         let resources = URL(fileURLWithPath: CustomFirmwareTextRecognitionModels.hostResources)
             .resolvingSymlinksInPath().path
+        guard try CustomFirmwareTextRecognitionModels.hostResourcesAvailable(at: URL(fileURLWithPath: resources)) else {
+            print("  [-] TextRecognition E5 sources skipped: optional host resources absent at \(resources); leaving prior patch state unchanged")
+            return false
+        }
         let host = try VPhoneConfinedDirectory.pin(absolutePath: resources)
         let journal = try CustomFirmwareTextRecognitionModels.readJournal(system: system)
         let models = try CustomFirmwareTextRecognitionModels.plan(system: system, host: host, journal: journal)
         try CustomFirmwareTextRecognitionModels.install(models, system: system, journal: journal, owner: Self.guestOwner)
         print("  [+] TextRecognition E5 sources from the host: \(models.models.joined(separator: ", "))")
+        return true
     }
 
     /// Restore a guest Mach-O from its `.bak`, re-sealing the bundle it lives in

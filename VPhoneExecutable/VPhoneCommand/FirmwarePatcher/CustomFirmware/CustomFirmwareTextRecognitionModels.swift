@@ -47,6 +47,21 @@ public enum CustomFirmwareTextRecognitionModels {
         }
     }
 
+    /// Missing host resources are expected on hosts without this framework.
+    /// Other filesystem errors and non-directory resources remain failures.
+    public static func hostResourcesAvailable(at url: URL) throws -> Bool {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+                throw PatcherError.invalidFormat("\(url.path) is not a directory")
+            }
+            return true
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) {
+            return false
+        }
+    }
+
     // MARK: - Planning
 
     /// Check the host's models against the guest's and read what to add.

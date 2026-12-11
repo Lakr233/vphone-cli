@@ -83,6 +83,18 @@ private struct Fixture {
 struct CustomFirmwareTextRecognitionModelsTests {
     typealias Models = CustomFirmwareTextRecognitionModels
 
+    @Test func `optional host resources distinguish missing directories from invalid files`() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        #expect(try Models.hostResourcesAvailable(at: fixture.host))
+        #expect(try !Models.hostResourcesAvailable(at: fixture.root.appendingPathComponent("missing/Resources")))
+        let file = fixture.root.appendingPathComponent("not-a-directory")
+        try fixture.write(Data(), file)
+        #expect(throws: PatcherError.self) {
+            try Models.hostResourcesAvailable(at: file)
+        }
+    }
+
     @Test func `adds only the program and the weights it reads, and removes exactly them`() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
