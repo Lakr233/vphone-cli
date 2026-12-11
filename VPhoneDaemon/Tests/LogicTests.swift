@@ -51,6 +51,7 @@ enum LogicTests {
         pagedFindOrder()
         spool()
         bootstrapPlatform()
+        do { try bootstrapRecord() } catch { expect(false, "bootstrap record threw \(error)") }
         loginShellRule()
         setupAssistantState()
         homeViewDistancePolicy()
@@ -67,6 +68,93 @@ enum LogicTests {
         accessibilityRequests()
         print("\(checks) checks, \(failures) failures")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// The completed-bootstrap record and its conversion from earlier JSON.
+    static func bootstrapRecord() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("vphone-bootstrap-record-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: root) }
+        let data = root.appendingPathComponent("data")
+        let beside = root.appendingPathComponent("beside")
+        let plist = data.appendingPathComponent("bootstrap.plist")
+        let json = data.appendingPathComponent("bootstrap.json")
+        let older = beside.appendingPathComponent(".vphoned-boostrap-completed")
+        let record = GuestBootstrapRecord(url: plist, oldURLs: [json, older])
+        func reset() throws {
+            try? files.removeItem(at: root)
+            try files.createDirectory(at: data, withIntermediateDirectories: true)
+            try files.createDirectory(at: beside, withIntermediateDirectories: true)
+        }
+        func exists(_ url: URL) -> Bool { files.fileExists(atPath: url.path) }
+        func write(_ text: String, _ url: URL) throws { try Data(text.utf8).write(to: url) }
+        func layout() throws -> String? { try record.load()?["layout"] as? String }
+        let installed = #"{"tag":"1","layout":"roothide","jbroot":"/x"}"#
+        let other = #"{"layout":"rootless"}"#
+
+        try reset()
+        expect(try record.load() == nil, "no file loads nothing")
+
+        for saved in [["tag": "1", "layout": "roothide", "jbroot": "/x"] as [String: Any], ["installed": false]] {
+            try record.save(saved)
+            expect(try Data(contentsOf: plist).starts(with: Data("<?xml".utf8)), "saved as XML")
+            expectEqual(try record.load().map { NSDictionary(dictionary: $0) }, NSDictionary(dictionary: saved))
+        }
+
+        func loaded() throws -> NSDictionary? { try record.load().map { NSDictionary(dictionary: $0) } }
+        let whole = NSDictionary(dictionary: ["tag": "1", "layout": "roothide", "jbroot": "/x"])
+
+        try reset()
+        try write(installed, json)
+        expectEqual(try loaded(), whole, "the JSON record is read")
+        expect(exists(plist) && !exists(json), "the JSON record is converted and removed")
+        expectEqual(try loaded(), whole, "the converted record reloads")
+
+        try reset()
+        try write(installed, json)
+        try write(other, older)
+        expectEqual(try layout(), "roothide", "bootstrap.json wins over the older record")
+
+        try reset()
+        try write(installed, older)
+        expectEqual(try loaded(), whole, "the older record is read")
+        expect(exists(plist) && exists(older), "the older record is converted and left")
+        expectEqual(try loaded(), whole, "the converted older record reloads")
+
+        try write(other, json)
+        try write(other, older)
+        expectEqual(try layout(), "roothide", "the property list wins")
+        expect(!exists(json) && exists(older), "a leftover JSON record is removed")
+
+        try write(other, json)
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: data.path)
+        let kept = try? layout()
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: data.path)
+        expectEqual(kept, "roothide", "a failed removal does not fail the load")
+        expect(exists(json), "the removal did fail")
+
+        try write("<plist version=\"1.0\"><array/></plist>", plist)
+        do {
+            _ = try record.load()
+            expect(false, "a property list that is not a dictionary must throw")
+        } catch {}
+        expect(exists(json), "a bad property list removes nothing")
+
+        try reset()
+        try write("[1]", json)
+        do {
+            _ = try record.load()
+            expect(false, "a JSON record that is not an object must throw")
+        } catch {}
+        expect(!exists(plist) && exists(json), "nothing is written for a bad JSON record")
+
+        try reset()
+        try write(installed, json)
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: data.path)
+        let unwritable = try? loaded()
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: data.path)
+        expectEqual(unwritable, whole, "an unwritable property list still loads")
+        expect(exists(json) && !exists(plist), "the JSON record is kept")
     }
 
     /// The master.passwd rewrite that moves seeded accounts off `/bin/sh`.

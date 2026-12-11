@@ -201,6 +201,23 @@ static void skipsRepeatedLibraries(void) {
     vpFreeEnvironment(&result);
 }
 
+// An empty root leaves an existing VPHONE_JB_ROOT alone and adds none.
+static void ignoresAnEmptyRoot(void) {
+    char *with[] = {"VPHONE_JB_ROOT=/var/jb", NULL};
+    VPInjectionEnvironment result = vpInsertHooks(with, "", NULL);
+    assert(result.values);
+    assert(count(result.values) == 2);
+    assert(strcmp(value(result.values, "VPHONE_JB_ROOT"), "/var/jb") == 0);
+    vpFreeEnvironment(&result);
+
+    char *without[] = {NULL};
+    result = vpInsertHooks(without, "", NULL);
+    assert(result.values);
+    assert(count(result.values) == 1);
+    assert(!value(result.values, "VPHONE_JB_ROOT"));
+    vpFreeEnvironment(&result);
+}
+
 int main(void) {
     assert(!vpAttitudeAllowsProcess(NULL));
     assert(!vpAttitudeAllowsProcess("SpringBoard.app/SpringBoard"));
@@ -220,6 +237,7 @@ int main(void) {
     insertsSeveralLibraries();
     addsOnlyTheMissingLibrary();
     skipsRepeatedLibraries();
+    ignoresAnEmptyRoot();
     puts("InjectionEnvironmentTests: ok");
     return 0;
 }

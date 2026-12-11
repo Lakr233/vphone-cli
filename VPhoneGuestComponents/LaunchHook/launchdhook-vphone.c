@@ -3,6 +3,7 @@
 #include "../Shared/RootHideDylibSignature.h"
 #include "../Shared/RootHideLoaderLinks.h"
 #include "../Shared/VPhoneX1Spawn.h"
+#include "BootRoot.h"
 #include "VPhoneX1Exception.h"
 #include <fcntl.h>
 #include <stdint.h>
@@ -14,11 +15,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-// vphoned installs RootHide under this one name (`roothideRoot`).
-#define VP_ROOTHIDE_ROOT "/private/var/containers/Bundle/Application/.jbroot-000114514191980C"
-
-static char vpBootRoot[PATH_MAX];
 
 static void vpLogInjection(const char *event, const char *path, int status) {
     int fd = open("/var/mobile/Library/Caches/vphone-launchdhook-injection.log",
@@ -49,12 +45,11 @@ static int vpIsAppProgram(const char *path) {
                    sizeof("/private/var/containers/Bundle/Application/") - 1) == 0;
 }
 
-static int vpIsBootstrapProgram(const char *path) {
+static int vpIsBootstrapProgram(const char *path, const char *root) {
     if (!path)
         return 0;
     if (strncmp(path, "/var/jb/", 8) == 0)
         return 1;
-    const char *root = vpBootRoot;
     if (strncmp(root, "/private/var/", 13) == 0 && strncmp(path, "/var/", 5) == 0) {
         root += 8; // /private/var/... and /var/... name the same directory.
     }
@@ -62,35 +57,26 @@ static int vpIsBootstrapProgram(const char *path) {
     return length && strncmp(path, root, length) == 0 && path[length] == '/';
 }
 
-// Neither bootstrap exists on the first boot, and one may be installed while
-// launchd runs, so spawns look again until a root appears.
-static int vpFindJBRoot(char root[PATH_MAX]) {
-    static const char *const roots[] = {"/var/jb", VP_ROOTHIDE_ROOT};
-    for (size_t index = 0; index < sizeof(roots) / sizeof(roots[0]); index++) {
-        char library[PATH_MAX];
-        struct stat info;
-        snprintf(library, sizeof(library), "%s/usr/lib", roots[index]);
-        if (stat(library, &info) == 0 && S_ISDIR(info.st_mode) && realpath(roots[index], root))
-            return 1;
-    }
-    root[0] = '\0';
-    return 0;
-}
-
 static int vpSpawnWith(VPX1SpawnFunction spawn, pid_t *restrict pid, const char *restrict path,
                        const posix_spawn_file_actions_t *restrict actions, const posix_spawnattr_t *restrict attributes,
                        char *const argv[restrict], char *const envp[restrict]) {
-    if (!vpBootRoot[0] && vpFindJBRoot(vpBootRoot))
-        vpLogInjection("bootstrap-root", vpBootRoot, 0);
-    int bootstrapProgram = vpIsBootstrapProgram(path);
+    // A bootstrap may be installed while launchd runs, so every spawn looks again.
+    static char loggedRoot[PATH_MAX];
+    char root[PATH_MAX];
+    if (vpFindBootRoot(VP_BOOTSTRAP_RECORD, VP_ROOTLESS_ROOT, VP_ROOTHIDE_ROOT, root) &&
+        strcmp(root, loggedRoot) != 0) {
+        vpLogInjection("bootstrap-root", root, 0);
+        strlcpy(loggedRoot, root, sizeof(loggedRoot));
+    }
+    int bootstrapProgram = vpIsBootstrapProgram(path, root);
     int appProgram = vpIsAppProgram(path);
     if (bootstrapProgram || appProgram) {
-        int linkStatus = vpEnsureRootHideLoaderLink(path, vpBootRoot);
+        int linkStatus = vpEnsureRootHideLoaderLink(path, root);
         if (linkStatus || (path && strstr(path, "/.jbroot-")))
             vpLogInjection("loader-link", path, linkStatus);
     }
-    if (vpBootRoot[0] && (bootstrapProgram || appProgram || (path && strcmp(path, "/usr/libexec/xpcproxy") == 0)))
-        vpEnsureRootHideTweakSignatures(vpBootRoot);
+    if (root[0] && (bootstrapProgram || appProgram || (path && strcmp(path, "/usr/libexec/xpcproxy") == 0)))
+        vpEnsureRootHideTweakSignatures(root);
     // Every process chain-loads SystemHook, including one started with tweaks
     // disabled: SystemHook itself honors DISABLE_TWEAKS and safe mode by not
     // loading ElleKit. Only launchd re-executing itself is left alone.
@@ -100,8 +86,8 @@ static int vpSpawnWith(VPX1SpawnFunction spawn, pid_t *restrict pid, const char 
     // is one — so the MIS, battery health, DeviceHub and device name hooks
     // have to be decided here as well as in SystemHook.
     const VPInsertedLibraries libraries = vpInsertedLibrariesFor(path);
-    VPInjectionEnvironment injected = vpInsertHooksFor(envp, vpBootRoot, &libraries);
-    VPJetsamLimits limits = vpRaiseJetsamLimits(vpBootRoot, path, attributes, envp);
+    VPInjectionEnvironment injected = vpInsertHooksFor(envp, root, &libraries);
+    VPJetsamLimits limits = vpRaiseJetsamLimits(root, path, attributes, envp);
     int status = vpSpawnWithInheritedX1Port(
         spawn,
         pid,
