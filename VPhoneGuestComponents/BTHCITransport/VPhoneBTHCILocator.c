@@ -2,9 +2,15 @@
 #include <string.h>
 
 #define PACIBSP 0xd503237fu
+#define PACIBSPPC 0xdac1a7feu
+#define PACNBIBSPPC 0xdac187feu
 #define FUNCTION_WINDOW 8
 #define SLOT_WINDOW 64
 #define SLOT_COUNT 5
+
+static int isFunctionPrologue(uint32_t w) {
+    return w == PACIBSP || w == PACIBSPPC || w == PACNBIBSPPC;
+}
 
 static const char RegisterCBsName[] = "BTVirtualTransportRegisterCBs\n";
 
@@ -47,10 +53,10 @@ static int64_t findCString(const uint8_t *cstrings, size_t size) {
     return found;
 }
 
-/// Index of the pacibsp at most FUNCTION_WINDOW words before `index`, or -1.
+/// Index of the PACIBSP / PACIBSPPC prologue at most FUNCTION_WINDOW words before `index`, or -1.
 static int64_t functionStart(const uint8_t *text, size_t index) {
     for (size_t back = 1; back <= FUNCTION_WINDOW && back <= index; back++)
-        if (wordAt(text, index - back) == PACIBSP)
+        if (isFunctionPrologue(wordAt(text, index - back)))
             return (int64_t)(index - back);
     return -1;
 }
@@ -59,14 +65,16 @@ static int64_t functionStart(const uint8_t *text, size_t index) {
 typedef int (*RunMatcher)(const uint8_t *text, size_t count, size_t index, uint64_t textAddress,
                           uint64_t *mutex, uint64_t *counter);
 
-/// Finds the only pacibsp function with a matching run in its first FUNCTION_WINDOW words.
+/// Finds the only PACIBSP / PACIBSPPC function with a matching run in its first FUNCTION_WINDOW words.
 static int findFunction(const uint8_t *text, size_t count, uint64_t textAddress, RunMatcher match,
                         uint64_t *address, uint64_t *mutex, uint64_t *counter) {
     int found = 0;
     for (size_t start = 0; start < count; start++) {
-        if (wordAt(text, start) != PACIBSP)
+        if (!isFunctionPrologue(wordAt(text, start)))
             continue;
         for (size_t offset = 1; offset < FUNCTION_WINDOW && start + offset < count; offset++) {
+            if (isFunctionPrologue(wordAt(text, start + offset)))
+                break;
             uint64_t m, c;
             if (!match(text, count, start + offset, textAddress, &m, &c))
                 continue;
