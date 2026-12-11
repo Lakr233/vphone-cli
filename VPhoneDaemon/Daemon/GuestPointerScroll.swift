@@ -41,6 +41,28 @@ enum GuestPointerScroll {
         let message: String
     }
 
+    /// Why a guest does not take pointer input.
+    struct Refusal: Equatable {
+        let message: String
+        let hint: String
+    }
+
+    /// Nil where iOS acts on pointer events: on an iPad, and on an iPhone with
+    /// AssistiveTouch on. Elsewhere the events are ignored without an error, so
+    /// the request is refused. `assistiveTouch` is read only for an iPhone, and
+    /// is nil when it cannot be read.
+    static func refusal(machine: String, assistiveTouch: () -> Bool?) -> Refusal? {
+        if machine.hasPrefix("iPad") { return nil }
+        guard machine.hasPrefix("iPhone") else {
+            return Refusal(message: "this guest does not take pointer input", hint: "Use input.tap and input.swipe")
+        }
+        if assistiveTouch() == true { return nil }
+        return Refusal(
+            message: "iOS ignores pointer input while AssistiveTouch is off or unreadable",
+            hint: "Call accessibility.set with feature assistive_touch and value true, or use input.tap and input.swipe",
+        )
+    }
+
     /// The largest delta one event may carry, in points. A trackpad's are a
     /// few dozen; this only refuses nonsense.
     static let maximumDelta = 10000.0

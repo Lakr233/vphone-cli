@@ -733,9 +733,13 @@ sends a new one only when it moves. A preset or a replay pauses sync for that
 run without changing the setting.
 
 `input.pointer` and `input.scroll` (capabilities `pointer_scroll` and
-`pointer_buttons`, iPad guests only; REST `POST /v1/input/pointer`,
-`POST /v1/input/scroll`) point, click and scroll the way an iPad with a
-trackpad does, instead of with a finger. They drive IcliKit's virtual
+`pointer_buttons`, advertised by iPads and opted-in iPhones; REST
+`POST /v1/input/pointer`, `POST /v1/input/scroll`) point, click and scroll the
+way an iPad with a trackpad does, instead of with a finger. iOS acts on them on
+an iPad, and on an iPhone only with AssistiveTouch on, whether or not the
+iPhone advertises them. Both methods answer `unavailable`, sending nothing,
+when AssistiveTouch is off or cannot be read on an iPhone, and on every other
+guest. They drive IcliKit's virtual
 pointing device (`pointerMove`, `pointerScroll`; a HID user device with an
 absolute position, `Sources/IcliPrivate/Pointer.m` in icli), which vphoned
 creates on first use and keeps while it runs; iPadOS then shows a pointer,
@@ -1791,9 +1795,11 @@ released. Trackpad-to-touch replay remains a separate setting. Outside
 capture, an iPad's pointer follows the mouse in Device → Mouse Over Display →
 Guest Pointer (the default); an opted-in iPhone's does not. See
 `Research/Guest/trackpad_gesture_mapping.md`.
-This only advertises/forwards input; it does not enable AssistiveTouch or
-promise iOS will show a pointer. The inner Duo display's pointer mapping is
-not established by this opt-in.
+This only advertises the capabilities; it does not enable AssistiveTouch.
+While AssistiveTouch is off or unreadable, `input.pointer` and `input.scroll`
+answer `unavailable` with or without the opt-in; turn it on with
+`accessibility.set {"feature":"assistive_touch","value":true}`. The inner Duo
+display's pointer mapping is not established by this opt-in.
 
 ### Optional Duo external display (local extension, 2026-10-29)
 
