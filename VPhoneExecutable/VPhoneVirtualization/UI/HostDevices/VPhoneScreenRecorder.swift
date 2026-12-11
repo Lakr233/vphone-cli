@@ -128,23 +128,42 @@ class VPhoneScreenRecorder {
         print("[record] guest screenshot copied to clipboard")
     }
 
-    func saveScreenshot(jpegData: Data) throws -> URL {
-        let url = screenshotOutputURL()
+    func saveScreenshot(jpegData: Data, pathExtension: String = "jpg") throws -> URL {
+        let url = screenshotOutputURL(pathExtension: pathExtension)
         return try saveScreenshot(jpegData: jpegData, to: url)
     }
 
     func saveScreenshot(jpegData: Data, to url: URL) throws -> URL {
+        if url.pathExtension.lowercased() == "png" {
+            guard let source = CGImageSourceCreateWithData(jpegData as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+            else { throw CaptureError.encodingFailed }
+            return try saveScreenshot(image: image, to: url)
+        }
         do {
-            if url.pathExtension.lowercased() == "png" {
-                guard let source = CGImageSourceCreateWithData(jpegData as CFData, nil),
-                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-                      let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)
-                else { throw CaptureError.encodingFailed }
-                CGImageDestinationAddImage(destination, image, nil)
-                guard CGImageDestinationFinalize(destination) else { throw CaptureError.encodingFailed }
-            } else {
-                try jpegData.write(to: url, options: .atomic)
+            try jpegData.write(to: url, options: .atomic)
+        } catch {
+            throw CaptureError.encodingFailed
+        }
+        print("[record] guest screenshot saved - \(url.path)")
+        return url
+    }
+
+    func saveScreenshot(image: CGImage) throws -> URL {
+        let url = screenshotOutputURL(pathExtension: "png")
+        return try saveScreenshot(image: image, to: url)
+    }
+
+    /// Encode the display pixels directly and publish the file only after the encoder finishes.
+    func saveScreenshot(image: CGImage, to url: URL) throws -> URL {
+        do {
+            let png = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil) else {
+                throw CaptureError.encodingFailed
             }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw CaptureError.encodingFailed }
+            try (png as Data).write(to: url, options: .atomic)
         } catch {
             throw CaptureError.encodingFailed
         }
@@ -255,8 +274,8 @@ class VPhoneScreenRecorder {
         desktopDirectory().appendingPathComponent("vphone-recording-\(timestampString()).mov")
     }
 
-    private func screenshotOutputURL() -> URL {
-        desktopDirectory().appendingPathComponent("vphone-screenshot-\(timestampString()).jpg")
+    private func screenshotOutputURL(pathExtension: String = "jpg") -> URL {
+        desktopDirectory().appendingPathComponent("vphone-screenshot-\(timestampString()).\(pathExtension)")
     }
 
     private func timestampString() -> String {

@@ -1,0 +1,117 @@
+import AppKit
+import Foundation
+import ImageIO
+
+@MainActor final class FixtureDisplay {
+    let frame: CGImage
+    var sizeInPixels: CGSize { CGSize(width: frame.width, height: frame.height) }
+    var onCapture: (() -> Void)?
+    init(_ frame: CGImage) { self.frame = frame }
+}
+
+@MainActor enum VPhoneGraphicsDisplayCapture {
+    static func capture(_ display: FixtureDisplay) async -> CGImage? {
+        display.onCapture?()
+        return display.frame
+    }
+}
+
+@MainActor final class FixtureView {
+    var activePanelPixels: CGSize?
+    var recordingGraphicsDisplay: FixtureDisplay?
+    var displayedOrientation = VPhoneDisplayOrientation.portrait
+    var tapPoint: CGPoint?
+    var swipePoints: [CGPoint] = []
+    var inputPanelSize: CGSize?
+
+    func inputGeometryReport() -> [String: Any] { [:] }
+
+    func injectTap(pixelX: Double, pixelY: Double, screenWidth: Int, screenHeight: Int) {
+        tapPoint = CGPoint(x: pixelX, y: pixelY)
+        inputPanelSize = CGSize(width: screenWidth, height: screenHeight)
+    }
+
+    func injectSwipe(fromX: Double, fromY: Double, toX: Double, toY: Double, screenWidth: Int, screenHeight: Int, durationMs: Int) {
+        swipePoints = [CGPoint(x: fromX, y: fromY), CGPoint(x: toX, y: toY)]
+        inputPanelSize = CGSize(width: screenWidth, height: screenHeight)
+    }
+}
+
+@MainActor final class FixtureControl {
+    var modes: [String: Any] = [:]
+    var metrics: [String: Any] = [:]
+    var isConnected = true
+    var jpegData: Data
+    var orientation = VPhoneDisplayOrientation.portrait
+    var onScreenshotJPEG: (() -> Void)?
+
+    init(jpegData: Data) {
+        self.jpegData = jpegData
+    }
+
+    func rpcAfterQueuedInput(_ method: String) async throws -> [String: Any] {
+        switch method {
+        case "display.orientation": ["degrees": orientation.rawValue]
+        case "display.metrics": metrics
+        case "display.modes": modes
+        default: throw CocoaError(.featureUnsupported)
+        }
+    }
+
+    func screenshotJPEG() async throws -> Data {
+        onScreenshotJPEG?()
+        return jpegData
+    }
+
+    func sendTouch(phase: Int, x: Double, y: Double) { preconditionFailure("Expected windowed input") }
+}
+
+@MainActor final class FixtureServer {
+    private enum HostControlError: Error, CustomStringConvertible {
+        case guestNotConnected
+        case inputGeometryUnavailable
+
+        var description: String {
+            switch self {
+            case .guestNotConnected: "guest not connected"
+            case .inputGeometryUnavailable: "the current input display geometry is unavailable"
+            }
+        }
+    }
+
+    static let compactScale = 3
+    let screenWidth: Int
+    let screenHeight: Int
+    let control: FixtureControl?
+    var windowedView: FixtureView?
+    var graphicsDisplays: [FixtureDisplay]
+    var screenshotDisplay: FixtureDisplay?
+    let screenRecorder: FixtureRecorder
+
+    init(frame: CGImage, directory: URL) {
+        let display = FixtureDisplay(frame)
+        graphicsDisplays = [display]
+        screenshotDisplay = display
+        screenWidth = frame.width
+        screenHeight = frame.height
+        screenRecorder = FixtureRecorder(directory: directory)
+        let jpeg = NSBitmapImageRep(cgImage: frame).representation(using: .jpeg, properties: [.compressionFactor: 0.5])!
+        control = FixtureControl(jpegData: jpeg)
+    }
+
+    func connectedControl() throws -> FixtureControl {
+        guard let control, control.isConnected else { throw HostControlError.guestNotConnected }
+        return control
+    }
+
+    func captureScreenImage() async -> CGImage? { screenshotDisplay?.frame }
+    func touchControl() throws -> FixtureControl { try connectedControl() }
+}
+
+@MainActor final class FixtureRecorder {
+    enum CaptureError: Error { case encodingFailed }
+    let directory: URL
+    init(directory: URL) { self.directory = directory }
+    func screenshotOutputURL(pathExtension: String = "jpg") -> URL {
+        directory.appendingPathComponent("default.\(pathExtension)")
+    }

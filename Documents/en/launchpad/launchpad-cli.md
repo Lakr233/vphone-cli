@@ -160,6 +160,8 @@ When `guestEnvironmentBundle` differs from `bundle`, host and guest come from di
 
 Touch coordinates for `guest send` refer to the **full upright screenshot** that `t:screenshot` returns: after a quarter turn its width and height swap. The host converts that point into fixed-panel HID coordinates for both GUI and headless launches. A swipe keeps the geometry sampled at its start. If the geometry changes across a screenshot, you get an error rather than an image with ambiguous input coordinates.
 
+A `t:screenshot` reply includes `result.screen` with the image's `width`, `height`, and preview `scale`. When the viewport is uncropped and the host can cross-verify the guest's default main display via `display.metrics` and `display.modes`, `result.screen` also includes `display_id` and `point_scale`. If that identity cannot be verified before capture, the screenshot still succeeds and omits `display_id` and `point_scale`; if a verified display identity changes during capture, the request returns an error. Passing `save: false` skips writing a file, and `format` (`"jpeg"`, `"jpg"`, or `"png"`) selects the saved format (otherwise inferred from `path`, defaulting to JPEG; conflicting extensions are rejected). Saved files are written atomically. When saving PNG on an upright, uncropped single display, the host encodes directly from the display frame and sets `result.lossless: true`; on rotated, cropped, multi-display, or unavailable-frame captures, PNG is re-encoded from the guest's JPEG screenshot and `result.lossless` is omitted.
+
 To diagnose rotated coordinate mismatches, read the geometry:
 
 ```sh
