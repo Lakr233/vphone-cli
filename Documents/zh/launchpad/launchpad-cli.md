@@ -160,6 +160,8 @@ Launchpad 从这次创建所用的 bundle 中读取该目录，拒绝没有任�
 
 `guest send` 的触摸坐标以 `t:screenshot` 返回的**完整竖直截图**为准：旋转四分之一圈后，宽度和高度会互换。无论是图形界面启动还是无界面启动，宿主机都会把该点转换为固定面板的 HID 坐标。滑动会沿用开始时采样的几何信息。如果截图期间几何信息发生变化，你会收到错误，而不是一张输入坐标含义不明确的图像。
 
+`t:screenshot` 的回复包含 `result.screen`，给出图像的 `width`、`height` 和预览缩放倍数 `scale`。当画面未被裁剪，且宿主机能通过 `display.metrics` 与 `display.modes` 交叉验证客户机的默认主显示器时，`result.screen` 还会包含 `display_id` 和 `point_scale`。如果在采集前就无法验证显示身份，截图仍会成功返回图像，并省略 `display_id` 和 `point_scale`；如果采集前已验证的显示身份在采集期间发生变化，请求会返回错误。传入 `save: false` 可不写文件；`format`（`"jpeg"`、`"jpg"` 或 `"png"`）用于指定保存格式（未指定时按 `path` 扩展名推断，默认为 JPEG；扩展名与 `format` 冲突会被拒绝）。保存的文件均采用原子写入。保存 PNG 且处于未裁剪的竖直单屏时，宿主机直接从显示帧编码并设置 `result.lossless: true`；在旋转、裁剪、多屏或无法抓取显示帧的情况下，PNG 会由客户机的 JPEG 截图转码得到，且省略 `result.lossless`。
+
 要诊断旋转后坐标不匹配的问题，请读取几何信息：
 
 ```sh
