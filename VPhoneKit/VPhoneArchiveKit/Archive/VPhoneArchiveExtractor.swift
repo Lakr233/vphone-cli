@@ -173,10 +173,17 @@ public enum VPhoneArchiveExtractor {
                 )
             }
 
-            if archive_entry_size(entry) > 0 {
+            let logicalSize = archive_entry_size(entry)
+            let trackHoles = options.sparseFiles && logicalSize > 0
+                && mode_t(archive_entry_filetype(entry)) == S_IFREG
+                && archive_entry_hardlink(entry) == nil
+            var sparseRanges = trackHoles ? SparseRanges() : nil
+            if logicalSize > 0 {
                 bytes += try copyData(
                     from: reader,
                     to: writer,
+                    sparseRanges: &sparseRanges,
+                    logicalSize: logicalSize,
                     isCancelled: isCancelled,
                     onBlock: bytesRead.map { report in
                         { report(archive_filter_bytes(reader, -1)) }
@@ -184,6 +191,12 @@ public enum VPhoneArchiveExtractor {
                 )
             }
 
+            if var sparseRanges {
+                try sparseRanges.finish(
+                    atPath: targetPath, size: logicalSize, writer: writer,
+                    flags: options.extractFlags, isCancelled: isCancelled,
+                )
+            }
             guard archive_write_finish_entry(writer) == ARCHIVE_OK else {
                 throw VPhoneArchiveError.writeFailed(
                     path: target.path,
@@ -247,6 +260,8 @@ public enum VPhoneArchiveExtractor {
     private static func copyData(
         from reader: OpaquePointer?,
         to writer: OpaquePointer?,
+        sparseRanges: inout SparseRanges?,
+        logicalSize: Int64,
         isCancelled: (() -> Bool)?,
         onBlock: (() -> Void)? = nil,
     ) throws -> Int64 {
@@ -274,6 +289,10 @@ public enum VPhoneArchiveExtractor {
                 )
             }
 
+            if let buffer {
+                sparseRanges?.observe(buffer, count: size, offset: offset, logicalSize: logicalSize)
+            }
+
             guard archive_write_data_block(writer, buffer, size, offset) >= ARCHIVE_OK else {
                 throw VPhoneArchiveError.writeFailed(
                     path: "<member data>",
@@ -282,6 +301,94 @@ public enum VPhoneArchiveExtractor {
             }
             total += Int64(size)
             onBlock?()
+        }
+    }
+
+    /// Tracks verified zero ranges in the decompressed stream, without a
+    /// second read of a VM disk. GNU tar exports may have no sparse map.
+    private struct SparseRanges {
+        static let zeros = Data(count: 4096)
+        var ranges: [Range<Int64>] = []
+        var end: Int64 = 0
+        var finalByte: UInt8 = 0
+        var valid = true
+
+        mutating func append(_ range: Range<Int64>) {
+            guard !range.isEmpty else { return }
+            if let last = ranges.last, last.upperBound == range.lowerBound {
+                ranges[ranges.count - 1] = last.lowerBound ..< range.upperBound
+            } else {
+                ranges.append(range)
+            }
+        }
+
+        mutating func observe(_ buffer: UnsafeRawPointer, count: Int, offset: Int64, logicalSize: Int64) {
+            guard valid, offset >= end, offset <= logicalSize, Int64(count) <= logicalSize - offset else {
+                valid = false
+                ranges.removeAll()
+                return
+            }
+            append(end ..< offset) // A sparse archive can omit these bytes.
+            Self.zeros.withUnsafeBytes { zeroBytes in
+                let zeroBase = zeroBytes.baseAddress!
+                let chunk = zeroBytes.count
+                for cursor in stride(from: 0, to: count, by: chunk) {
+                    let length = min(chunk, count - cursor)
+                    if memcmp(buffer + cursor, zeroBase, length) == 0 {
+                        append((offset + Int64(cursor)) ..< (offset + Int64(cursor + length)))
+                    }
+                }
+            }
+            end = offset + Int64(count)
+            if end == logicalSize, count > 0 { finalByte = buffer.load(fromByteOffset: count - 1, as: UInt8.self) }
+        }
+
+        mutating func finish(
+            atPath path: String, size: Int64, writer: OpaquePointer?, flags: Int32,
+            isCancelled: (() -> Bool)?,
+        ) throws {
+            guard valid else { return }
+            append(end ..< size)
+            let block = Int64(max(4096, Int(getpagesize())))
+            let holes: [Range<Int64>] = ranges.compactMap { range in
+                let remainder = range.lowerBound % block
+                let advance = remainder == 0 ? 0 : block - remainder
+                guard range.upperBound - range.lowerBound >= advance else { return nil }
+                let start = range.lowerBound + advance
+                let end = (range.upperBound / block) * block
+                return end > start ? start ..< end : nil
+            }
+            guard !holes.isEmpty else { return }
+            // Finish the logical length through libarchive's own descriptor.
+            // Its normal final ftruncate/close materializes skipped zero
+            // ranges on the measured APFS host. A real final-byte write makes
+            // finish_entry skip that sizing path. The byte is unchanged.
+            archive_write_disk_set_options(writer, flags & ~Int32(ARCHIVE_EXTRACT_SPARSE))
+            let written = withUnsafePointer(to: &finalByte) { archive_write_data_block(writer, $0, 1, size - 1) }
+            archive_write_disk_set_options(writer, flags)
+            guard written >= ARCHIVE_OK else {
+                throw VPhoneArchiveError.writeFailed(path: path, reason: archiveErrorString(writer))
+            }
+            let descriptor = open(path, O_WRONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+            // Sparse allocation is an optimization: an entry whose temporary
+            // mode forbids reopening can still be extracted by libarchive.
+            guard descriptor >= 0 else { return }
+            defer { close(descriptor) }
+            var info = stat()
+            guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  info.st_nlink == 1, info.st_size == size else { return }
+            for range in holes {
+                if isCancelled?() == true { throw VPhoneArchiveError.cancelled }
+                var hole = fpunchhole_t()
+                hole.fp_offset = off_t(range.lowerBound)
+                hole.fp_length = off_t(range.upperBound - range.lowerBound)
+                if fcntl(descriptor, F_PUNCHHOLE, &hole) != 0 {
+                    let code = errno
+                    if code == ENOTSUP || code == EOPNOTSUPP || code == ENOTTY || code == EINVAL { return }
+                    throw VPhoneArchiveError.writeFailed(path: path, reason: String(cString: strerror(code)))
+                }
+            }
+            // finish_entry restores timestamps and modes after punching.
         }
     }
 }

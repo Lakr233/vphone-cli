@@ -58,6 +58,88 @@ struct BundleTransferTests {
 
     // MARK: - Round trip
 
+    @Test(arguments: [VPhoneBundleTransfer.ExportCompression.fast, .max], [false, true])
+    func `export and import keep a sparse VM disk sparse`(
+        compression: VPhoneBundleTransfer.ExportCompression, endsWithData: Bool,
+    ) throws {
+        try checkSparseTransfer(size: 16 << 20, compression: compression, endsWithData: endsWithData)
+    }
+
+    // Set TEST_RUNNER_VPHONE_LARGE_SPARSE_TRANSFER=1 for the full-size round trip.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VPHONE_LARGE_SPARSE_TRANSFER"] == "1"))
+    func `a 64 GiB disk with a trailing hole stays sparse after import`() throws {
+        try checkSparseTransfer(size: 64 << 30, compression: .fast, endsWithData: false)
+    }
+
+    private func checkSparseTransfer(
+        size: Int64, compression: VPhoneBundleTransfer.ExportCompression, endsWithData: Bool,
+    ) throws {
+        let root = try makeRoot()
+        let importedRoot = try makeRoot()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: importedRoot)
+        }
+        let library = VPhoneLibrary(root: root)
+        let bundle = try makeBundle("sparse", in: library)
+        let disk = bundle.url.appendingPathComponent("Disk.img")
+        let marker = Data(repeating: 0xA5, count: 4096)
+        try marker.write(to: disk)
+        let file = try FileHandle(forWritingTo: disk)
+        let halfSize = size / 2
+        try file.seek(toOffset: UInt64(halfSize))
+        try file.write(contentsOf: marker)
+        try file.truncate(atOffset: UInt64(size))
+        if endsWithData {
+            try file.seek(toOffset: UInt64(size) - UInt64(marker.count))
+            try file.write(contentsOf: marker)
+        }
+        // Extending a file can allocate zero-filled blocks on this host.
+        // Punch aligned holes explicitly, as disk rebase does, so the
+        // precondition measures an actual sparse input rather than zeros.
+        let tailReservation: Int64 = endsWithData ? 16_384 : 0
+        let holes: [(Int64, Int64)] = [
+            (16_384, halfSize - 16_384),
+            (halfSize + 16_384, halfSize - 16_384 - tailReservation),
+        ]
+        for (start, length) in holes {
+            var hole = fpunchhole_t()
+            hole.fp_offset = off_t(start)
+            hole.fp_length = off_t(length)
+            try #require(fcntl(file.fileDescriptor, F_PUNCHHOLE, &hole) == 0)
+        }
+        try file.close()
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: disk.path,
+        )
+        var before = stat()
+        try #require(lstat(disk.path, &before) == 0)
+        try #require(before.st_size == size)
+        try #require(Int64(before.st_blocks) * 512 < before.st_size / 4)
+
+        let archive = root.appendingPathComponent("sparse.\(compression.fileExtension)")
+        try VPhoneBundleTransfer.export(
+            bundleNamed: "sparse", to: archive, includeIPSW: false, compression: compression, in: library,
+        )
+        let imported = try VPhoneBundleTransfer.importArchive(
+            from: archive, name: "copy", in: VPhoneLibrary(root: importedRoot),
+        )
+        let restored = imported.url.appendingPathComponent("Disk.img")
+        var after = stat()
+        try #require(lstat(restored.path, &after) == 0)
+        #expect(after.st_size == before.st_size)
+        #expect(after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec)
+        #expect(after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec)
+        print("Sparse transfer \(compression), tail data=\(endsWithData): logical=\(before.st_size), source=\(before.st_blocks * 512), restored=\(after.st_blocks * 512) bytes")
+        let comparison = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/usr/bin/cmp"), ["-s", disk.path, restored.path],
+        )
+        #expect(comparison.succeeded)
+        // Compare against the logical size, allowing filesystem allocation
+        // granularity to differ while detecting a fully materialized disk.
+        #expect(Int64(after.st_blocks) * 512 < before.st_size / 4)
+    }
+
     @Test func `export then import round trips`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
