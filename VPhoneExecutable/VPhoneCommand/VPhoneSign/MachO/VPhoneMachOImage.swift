@@ -296,6 +296,17 @@ struct VPhoneMachOImage {
         return identifier
     }
 
+    /// Whether this slice is a shared library or loadable bundle whose
+    /// signature needs an Apple ad-hoc (`CS_ADHOC`) upgrade. Slices carrying a
+    /// real CMS signature, slices already marked `CS_ADHOC`, and non-library
+    /// slices return `false` so callers can preserve them byte for byte.
+    var needsAdHocLibraryUpgrade: Bool {
+        guard fileType == UInt32(MH_DYLIB) || fileType == UInt32(MH_BUNDLE) else { return false }
+        guard let signature else { return true }
+        let blob = image[signature.dataOffset ..< signature.dataOffset + signature.dataSize]
+        return VPhoneCodeSignature.needsAdHocUpgrade(in: blob)
+    }
+
     /// How far ldid lets the code reach: the end of the string table, or the
     /// start of the signature it is replacing.
     func codeEnd() throws -> Int {
