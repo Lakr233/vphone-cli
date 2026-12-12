@@ -58,6 +58,43 @@ struct BundleTransferTests {
 
     // MARK: - Round trip
 
+    @Test func sparseImportPeak() throws {
+        // A second data extent after a long gap must not have to extend a
+        // partially written file. Check during extraction, before hole punching.
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let target = root.appendingPathComponent("target")
+        for dir in [source, target] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        }
+        let size: Int64 = 32 << 20
+        let marker = Data(repeating: 0xA5, count: 1 << 20)
+        let disk = source.appendingPathComponent("Disk.img")
+        try marker.write(to: disk)
+        let file = try FileHandle(forWritingTo: disk)
+        try file.seek(toOffset: UInt64(size) - UInt64(marker.count))
+        try file.write(contentsOf: marker)
+        try file.close()
+
+        let archive = root.appendingPathComponent("disk.tar")
+        try VPhoneArchiveWriter.create(archive: archive, from: source)
+        var options = VPhoneArchiveExtractOptions.intoHostDirectory
+        options.sparseFiles = true
+        let restored = target.appendingPathComponent("Disk.img")
+        var firstSize: Int64?
+        var peak: Int64 = 0
+        try VPhoneArchiveExtractor.extract(archive, into: target, options: options, bytesRead: { _ in
+            var info = stat()
+            guard lstat(restored.path, &info) == 0, info.st_blocks > 0 else { return }
+            if firstSize == nil { firstSize = info.st_size }
+            peak = max(peak, info.st_blocks * 512)
+        })
+        #expect(firstSize == size)
+        #expect(peak < size / 2)
+        #expect(FileManager.default.contentsEqual(atPath: disk.path, andPath: restored.path))
+    }
+
     @Test(arguments: [VPhoneBundleTransfer.ExportCompression.fast, .max], [false, true])
     func `export and import keep a sparse VM disk sparse`(
         compression: VPhoneBundleTransfer.ExportCompression, endsWithData: Bool,
