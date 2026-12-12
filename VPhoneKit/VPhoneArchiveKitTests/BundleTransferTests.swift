@@ -71,6 +71,40 @@ struct BundleTransferTests {
         try checkSparseTransfer(size: 64 << 30, compression: .fast, endsWithData: false)
     }
 
+    // Opt in with TEST_RUNNER_VPHONE_SPARSE_DISK_FIXTURE pointing to a stopped
+    // VM's sparse Disk.img on the test volume. Only the APFS clone is modified.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VPHONE_SPARSE_DISK_FIXTURE"] != nil))
+    func `a real VM disk round trips byte for byte without filling its holes`() throws {
+        let source = try #require(ProcessInfo.processInfo.environment["VPHONE_SPARSE_DISK_FIXTURE"])
+        var original = stat()
+        try #require(lstat(source, &original) == 0)
+        try #require((original.st_mode & S_IFMT) == S_IFREG)
+        try #require(original.st_size > original.st_blocks * 512)
+
+        // Stop a regressed import before it fills the test volume.
+        let temporary = FileManager.default.temporaryDirectory
+        let reserve = 4 << 30
+        let space = try temporary.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        try #require(Int64(space.volumeAvailableCapacity ?? 0) > original.st_blocks * 512 + Int64(reserve))
+        var nextCheck = ContinuousClock.now
+        func lowSpace() -> Bool {
+            guard ContinuousClock.now >= nextCheck else { return false }
+            nextCheck = .now + .seconds(1)
+            let capacity = try? temporary.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+            return (capacity?.volumeAvailableCapacity ?? 0) < reserve
+        }
+        let (before, after) = try roundTripSparseDisk(
+            size: original.st_size, compression: .fast, isCancelled: lowSpace,
+        ) { disk in
+            let clone = disk.deletingLastPathComponent().appendingPathComponent("fixture.img")
+            try #require(clonefile(source, clone.path, UInt32(CLONE_NOFOLLOW)) == 0)
+            try #require(rename(clone.path, disk.path) == 0)
+        }
+        let sourceHoles = before.st_size - before.st_blocks * 512
+        let restoredHoles = after.st_size - after.st_blocks * 512
+        #expect(restoredHoles >= sourceHoles / 2)
+    }
+
     @Test(arguments: [VPhoneBundleTransfer.ExportCompression.fast, .max], [16, 32, 48, 64])
     func `import preserves short holes between data blocks`(
         compression: VPhoneBundleTransfer.ExportCompression, holeKiB: Int,
@@ -132,7 +166,8 @@ struct BundleTransferTests {
     }
 
     private func roundTripSparseDisk(
-        size: Int64, compression: VPhoneBundleTransfer.ExportCompression, prepare: (URL) throws -> Void,
+        size: Int64, compression: VPhoneBundleTransfer.ExportCompression,
+        isCancelled: (() -> Bool)? = nil, prepare: (URL) throws -> Void,
     ) throws -> (stat, stat) {
         let root = try makeRoot()
         let importedRoot = try makeRoot()
@@ -158,6 +193,7 @@ struct BundleTransferTests {
         )
         let imported = try VPhoneBundleTransfer.importArchive(
             from: archive, name: "copy", in: VPhoneLibrary(root: importedRoot),
+            isCancelled: isCancelled,
         )
         let restored = imported.url.appendingPathComponent("Disk.img")
         var after = stat()
