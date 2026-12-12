@@ -332,11 +332,17 @@ public enum VPhoneArchiveExtractor {
             Self.zeros.withUnsafeBytes { zeroBytes in
                 let zeroBase = zeroBytes.baseAddress!
                 let chunk = zeroBytes.count
-                for cursor in stride(from: 0, to: count, by: chunk) {
-                    let length = min(chunk, count - cursor)
+                // Archive buffers can start partway through a disk block.
+                // Split at file offsets so adjacent data cannot hide a whole zero block.
+                var cursor = 0
+                var step = chunk - Int(offset % Int64(chunk))
+                while cursor < count {
+                    let length = min(step, count - cursor)
                     if memcmp(buffer + cursor, zeroBase, length) == 0 {
                         append((offset + Int64(cursor)) ..< (offset + Int64(cursor + length)))
                     }
+                    cursor += length
+                    step = chunk
                 }
             }
             end = offset + Int64(count)
