@@ -15,6 +15,10 @@ print -r -- 'binary payload must stay outside the notice set' > "$packages/artif
 collector="$root/scripts/stage-package-notices.zsh"
 "$collector" "$temporary/notices" "$temporary/pins.json" "$packages"
 "$collector" --check "$temporary/notices" --require-notices
+[[ $(/usr/bin/stat -f %Lp "$temporary/notices/manifest.tsv") == 644 ]] || {
+    print -u2 "Package notice manifest must remain readable after root-owned installation"
+    exit 1
+}
 /usr/bin/git -C "$root" show "$revision:LICENSE" |
     /usr/bin/cmp - "$temporary/notices/fixture/$revision/checkout/LICENSE"
 /usr/bin/cmp "$packages/artifacts/fixture/Fake.xcframework/Licenses/dependency.txt" \
