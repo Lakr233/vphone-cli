@@ -37,9 +37,13 @@ DSC bytes change. This intercepts the app's public Core Motion boundary;
 it does not claim that raw gyro HID events are fused attitude samples.
 
 All four CMMotionManager device-motion start methods, stop, interval, polling,
-availability, active state and reference-frame getters are covered. Only
-XArbitraryZVertical is simulated/advertised. Corrected/magnetic/true-north
-requests keep the native path. Enable simulation before launching an app whose
+availability, active state and reference-frame getters are covered. All four
+frames (arbitrary, arbitrary corrected, magnetic north, true north) are
+simulated and advertised with the same pose. Yaw counts from the frame's X
+axis, which points north in the two north frames. Magnetic and true north
+coincide because the simulation has no declination model. Heading stays
+invalid. Other values, including combinations of frames, keep the native path.
+Enable simulation before launching an app whose
 availability check would otherwise prevent subscription.
 
 Per-manager timers honor intervals at 1–200 Hz (unset: 60 Hz). Callbacks run on

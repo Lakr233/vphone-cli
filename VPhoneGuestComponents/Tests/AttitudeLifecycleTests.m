@@ -64,8 +64,12 @@ int main(void) {
         [manager stopDeviceMotionUpdates];
         assert(starts == 0 && stops == 0); // Simulation never touches native stop.
 
+        [manager startDeviceMotionUpdatesUsingReferenceFrame:CMAttitudeReferenceFrameXTrueNorthZVertical];
+        [manager stopDeviceMotionUpdates];
+        assert(starts == 0 && stops == 0); // North frames are simulated too.
+
         // Unsupported frames retain native forwarding, including reentrant starts.
-        [manager startDeviceMotionUpdatesUsingReferenceFrame:CMAttitudeReferenceFrameXMagneticNorthZVertical];
+        [manager startDeviceMotionUpdatesUsingReferenceFrame:(CMAttitudeReferenceFrame)(1 << 4)];
         assert(starts == 1 && stops == 0);
         [manager stopDeviceMotionUpdates];
         [manager stopDeviceMotionUpdates];
@@ -80,6 +84,10 @@ int main(void) {
         assert(manager.deviceMotion && stops == 2);
         [manager stopDeviceMotionUpdates];
         assert(stops == 2);
+        [manager startDeviceMotionUpdatesUsingReferenceFrame:CMAttitudeReferenceFrameXMagneticNorthZVertical |
+                                                           CMAttitudeReferenceFrameXTrueNorthZVertical];
+        [manager stopDeviceMotionUpdates];
+        assert(starts == 3 && stops == 3); // A frame mask is not a single reference frame.
         publish(token, NO, manager);
         notify_cancel(token);
         puts("Sensorless native start/stop lifecycle tests passed");

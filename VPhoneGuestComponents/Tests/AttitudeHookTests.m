@@ -75,6 +75,30 @@ int main(void) {
         waitFor(^BOOL { return [polling.deviceMotion isKindOfClass:VPhoneAttitudeSample.class]; });
         closeTo(polling.deviceMotion.gravity.z, -1);
         [polling stopDeviceMotionUpdates];
+
+        publish((VPhoneAttitudeState){YES, 0, 0, 45});
+        CMAttitudeReferenceFrame frames[] = {
+            CMAttitudeReferenceFrameXArbitraryCorrectedZVertical,
+            CMAttitudeReferenceFrameXMagneticNorthZVertical,
+            CMAttitudeReferenceFrameXTrueNorthZVertical,
+        };
+        for (NSUInteger i = 0; i < sizeof(frames)/sizeof(*frames); i++) {
+            assert([managerClass availableAttitudeReferenceFrames] & frames[i]);
+            [polling startDeviceMotionUpdatesUsingReferenceFrame:frames[i]];
+            assert(polling.attitudeReferenceFrame == frames[i]);
+            waitFor(^BOOL { return fabs(polling.deviceMotion.attitude.yaw - M_PI/4) < 1e-8; });
+            [polling stopDeviceMotionUpdates];
+        }
+        dispatch_semaphore_t magnetic = dispatch_semaphore_create(0);
+        [callbacks startDeviceMotionUpdatesUsingReferenceFrame:CMAttitudeReferenceFrameXMagneticNorthZVertical
+            toQueue:queue withHandler:^(CMDeviceMotion *sample, NSError *error) {
+                assert(sample && !error);
+                closeTo(sample.attitude.yaw, M_PI/4);
+                dispatch_semaphore_signal(magnetic);
+            }];
+        assert(dispatch_semaphore_wait(magnetic, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0);
+        [callbacks stopDeviceMotionUpdates];
+        [queue waitUntilAllOperationsAreFinished];
         publish((VPhoneAttitudeState){0});
         notify_cancel(token);
         puts("Core Motion polling, callback, live toggle, snapshot and bounded backlog tests passed");

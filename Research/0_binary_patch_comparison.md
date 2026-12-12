@@ -1846,7 +1846,7 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > `system-apps-cfw-attitude` in Guest System is selected by both presets on
 > iOS 18+. It adds `/usr/lib/libvphoneattitude.dylib`, loaded by SystemHook
 > into apps, with no system executable, kernel or DSC byte change. Public
-> CMMotionManager methods supply a stationary XArbitraryZVertical pose through
+> CMMotionManager methods supply a stationary pose in all four reference frames through
 > polling/callbacks. vphoned persists degrees and publishes one packed Darwin
 > notify state; apps receive radians, quaternion, matrix and matching gravity.
 > Disabling restores the native path; removing the library and relaunching apps
