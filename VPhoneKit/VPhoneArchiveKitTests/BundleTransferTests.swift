@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import VPhoneArchiveKit
@@ -118,9 +119,9 @@ struct BundleTransferTests {
         try #require((original.st_mode & S_IFMT) == S_IFREG)
         try #require(original.st_size > original.st_blocks * 512)
 
-        // Stop a regressed import before it fills the test volume.
+        // Stop a regressed export or import before it starves host swap headroom.
         let temporary = FileManager.default.temporaryDirectory
-        let reserve = 4 << 30
+        let reserve = 16 << 30
         let space = try temporary.resourceValues(forKeys: [.volumeAvailableCapacityKey])
         try #require(Int64(space.volumeAvailableCapacity ?? 0) > original.st_blocks * 512 + Int64(reserve))
         var nextCheck = ContinuousClock.now
@@ -227,6 +228,7 @@ struct BundleTransferTests {
         let archive = root.appendingPathComponent("sparse.\(compression.fileExtension)")
         try VPhoneBundleTransfer.export(
             bundleNamed: "sparse", to: archive, includeIPSW: false, compression: compression, in: library,
+            isCancelled: isCancelled,
         )
         let imported = try VPhoneBundleTransfer.importArchive(
             from: archive, name: "copy", in: VPhoneLibrary(root: importedRoot),
@@ -879,5 +881,90 @@ struct BundleTransferTests {
         #expect(extracted.succeeded)
         let config = out.appendingPathComponent("orig/config.plist")
         #expect(try VPhoneVirtualMachineManifest.load(from: config).cpuCount == 6)
+    }
+
+    private static func physicalFootprint() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size,
+        )
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    /// Packing or fingerprinting a multi-gigabyte VM `Disk.img` must stream
+    /// through a fixed buffer. `FileHandle.read(upToCount:)` returned an
+    /// autoreleased `NSData` on every 1 MiB chunk, piling up ~60 GiB on Swift
+    /// concurrency threads when exporting a 64 GiB disk. Placed in this
+    /// `.serialized` suite so concurrent `xz -9` tests cannot skew `phys_footprint`.
+    @Test func `packing and fingerprinting a large sparse file keep physical memory bounded`() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("src")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let archive = root.appendingPathComponent("disk.tgz")
+
+        let logicalSize: Int64 = 512 << 20
+        let disk = source.appendingPathComponent("Disk.img")
+        let fd = Darwin.open(disk.path, O_CREAT | O_TRUNC | O_WRONLY, 0o644)
+        try #require(fd >= 0)
+        defer { _ = Darwin.close(fd) }
+        try #require(ftruncate(fd, off_t(logicalSize)) == 0)
+
+        let baseline = Self.physicalFootprint()
+        var peak = baseline
+        var samples = 0
+        try VPhoneArchiveWriter.create(
+            archive: archive,
+            from: source,
+            compression: .gzip(level: 1),
+            bytesPacked: { _ in
+                samples += 1
+                if samples % 16 == 0 {
+                    peak = max(peak, Self.physicalFootprint())
+                }
+            },
+        )
+        peak = max(peak, Self.physicalFootprint())
+        let packDelta = peak > baseline ? peak - baseline : 0
+        #expect(
+            packDelta < 128 << 20,
+            "packing a 512 MiB file grew phys_footprint by \(packDelta / (1 << 20)) MiB",
+        )
+
+        let fpBaseline = Self.physicalFootprint()
+        let fingerprint = try VPhoneTreeFingerprint.capture(source)
+        let fpAfter = Self.physicalFootprint()
+        let fpDelta = fpAfter > fpBaseline ? fpAfter - fpBaseline : 0
+        #expect(fingerprint.entries.contains { $0.path == "Disk.img" && $0.contentSHA256 != nil })
+        #expect(
+            fpDelta < 128 << 20,
+            "fingerprinting a 512 MiB file grew phys_footprint by \(fpDelta / (1 << 20)) MiB",
+        )
+    }
+
+    @Test func `export honors cancellation callback`() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lib = VPhoneLibrary(root: root)
+        try makeBundle("orig", in: lib)
+        let archive = root.appendingPathComponent("orig.tzst")
+
+        #expect {
+            try VPhoneBundleTransfer.export(
+                bundleNamed: "orig",
+                to: archive,
+                includeIPSW: false,
+                in: lib,
+                isCancelled: { true },
+            )
+        } throws: { error in
+            if case VPhoneArchiveError.cancelled = error { return true }
+            return false
+        }
     }
 }

@@ -75,6 +75,7 @@ public enum VPhoneBundleTransfer {
         compression: ExportCompression = .fast,
         in library: VPhoneLibrary,
         progress: ((Int64, Int64) -> Void)? = nil,
+        isCancelled: (() -> Bool)? = nil,
     ) throws -> URL {
         _ = try library.bundle(named: name) // validate it exists
         var isDir: ObjCBool = false
@@ -113,6 +114,7 @@ public enum VPhoneBundleTransfer {
             compression: compression.archiveCompression,
             excluding: excludes,
             bytesPacked: progress.map { report in { done in report(done, total) } },
+            isCancelled: isCancelled,
         )
         return outFile
     }

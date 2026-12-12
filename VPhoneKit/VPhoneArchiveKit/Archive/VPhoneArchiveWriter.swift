@@ -1,4 +1,5 @@
 import ArchiveKit
+import Darwin
 import Foundation
 
 /// Creating archives, and plain decompression.
@@ -317,26 +318,57 @@ public enum VPhoneArchiveWriter {
         isCancelled: (() -> Bool)?,
         onBytes: (Int64) -> Void,
     ) throws {
-        guard let handle = FileHandle(forReadingAtPath: path) else {
-            throw VPhoneArchiveError.cannotOpen(path: path, reason: "cannot read")
+        let fd = Darwin.open(path, O_RDONLY)
+        guard fd >= 0 else {
+            throw VPhoneArchiveError.cannotOpen(
+                path: path,
+                reason: String(cString: strerror(errno)),
+            )
         }
-        defer { try? handle.close() }
+        defer { _ = Darwin.close(fd) }
 
+        // Reuse one fixed buffer and POSIX read(2) instead of
+        // FileHandle.read(upToCount:), which returns an autoreleased NSData
+        // per chunk and accumulates tens of GiB on Swift concurrency threads
+        // when packing a 64 GiB VM Disk.img.
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
         while true {
             if isCancelled?() == true {
                 throw VPhoneArchiveError.cancelled
             }
-            guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
-            let sent = chunk.withUnsafeBytes {
-                archive_write_data(writer, $0.baseAddress, $0.count)
+            let count = buffer.withUnsafeMutableBytes { raw -> Int in
+                while true {
+                    let n = Darwin.read(fd, raw.baseAddress, raw.count)
+                    if n < 0, errno == EINTR {
+                        continue
+                    }
+                    return n
+                }
             }
-            guard sent > 0 else {
-                throw VPhoneArchiveError.writeFailed(
+            if count == 0 {
+                break
+            }
+            guard count > 0 else {
+                throw VPhoneArchiveError.readFailed(
                     path: path,
-                    reason: archiveErrorString(writer),
+                    reason: String(cString: strerror(errno)),
                 )
             }
-            onBytes(Int64(sent))
+            try buffer.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var offset = 0
+                while offset < count {
+                    let sent = archive_write_data(writer, base.advanced(by: offset), count - offset)
+                    guard sent > 0 else {
+                        throw VPhoneArchiveError.writeFailed(
+                            path: path,
+                            reason: archiveErrorString(writer),
+                        )
+                    }
+                    offset += Int(sent)
+                    onBytes(Int64(sent))
+                }
+            }
         }
     }
 }
