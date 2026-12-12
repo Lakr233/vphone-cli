@@ -71,6 +71,40 @@ struct RoundTripTests {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == "top.txt")
     }
 
+    @Test func `short input cannot silently replace a backup with zero padding`() throws {
+        let root = Self.scratch("short")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let fm = FileManager.default
+        try fm.createDirectory(at: source, withIntermediateDirectories: true)
+        let disk = source.appendingPathComponent("Disk.img")
+        try Data(repeating: 0xA5, count: 3 << 20).write(to: disk)
+        let archive = root.appendingPathComponent("backup.tar")
+        let previous = Data("previous backup".utf8)
+        try previous.write(to: archive)
+        // Keep the staging file open across unlink to check that the abort
+        // did not write the remaining two MiB before discarding it.
+        var partial: FileHandle?
+        defer { try? partial?.close() }
+        #expect {
+            try VPhoneArchiveWriter.create(archive: archive, from: source, bytesPacked: { done in
+                guard done == 1 << 20 else { return }
+                let files = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+                if let staged = files?.first(where: { $0.lastPathComponent.hasPrefix(".vphone-archive-") }) {
+                    partial = try? FileHandle(forReadingFrom: staged)
+                }
+                #expect(truncate(disk.path, off_t(done)) == 0)
+            })
+        } throws: { error in
+            if case VPhoneArchiveError.readFailed = error { return true }
+            return false
+        }
+        #expect(try Data(contentsOf: archive) == previous)
+        #expect(try fm.contentsOfDirectory(atPath: root.path).sorted() == ["backup.tar", "source"])
+        let staged = try #require(partial)
+        #expect(try staged.seekToEnd() < 2 << 20)
+    }
+
     @Test
     func `the compressor actually ran`() throws {
         let source = try Self.makeTree()
