@@ -50,7 +50,7 @@ final class VPhoneLaunchpadMachineLibrary {
     /// The last `cfw install` or update run on each machine this session,
     /// kept once it ends so its sheet and the inspector can say how it went.
     private(set) var maintenance: [Path: VPhoneLaunchpadMaintenanceRun] = [:]
-    private var isRefreshing = false
+    private let refreshQueue = VPhoneLaunchpadMachineRefresh()
     private var timer: Timer?
 
     private static let addedRootsKey = "VPhoneLaunchpadLibraryRoots"
@@ -194,16 +194,18 @@ final class VPhoneLaunchpadMachineLibrary {
             return
         }
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refresh() }
+            Task { @MainActor in await self?.refresh(periodic: true) }
         }
     }
 
-    func refresh() async {
-        guard let commandLine = bundles.commandLine(), !isRefreshing else {
+    func refresh(periodic: Bool = false) async {
+        await refreshQueue.schedule(periodic: periodic) { await self.refreshOnce() }.value
+    }
+
+    private func refreshOnce() async {
+        guard let commandLine = bundles.commandLine() else {
             return
         }
-        isRefreshing = true
-        defer { isRefreshing = false }
         var found: [VPhoneLaunchpadMachine] = []
         var listed: Set<String> = []
         var errors: [String] = []

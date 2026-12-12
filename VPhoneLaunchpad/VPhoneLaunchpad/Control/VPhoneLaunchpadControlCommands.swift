@@ -271,9 +271,8 @@ struct VPhoneLaunchpadControlCommands {
         return library.machines.map(report)
     }
 
-    /// A refresh returns at once while another is running, as the one at
-    /// launch is when the CLI has just started Launchpad; wait for the first
-    /// listing then.
+    /// At startup the default bundle may not yet be available to list the
+    /// library. Give the first listing time to complete in that case.
     private func refreshMachines() async {
         await library.refresh()
         for _ in 0 ..< 100 where !library.hasListed {
