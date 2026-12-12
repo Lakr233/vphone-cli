@@ -1,5 +1,6 @@
 #import "VPhoneAttitudeSample.h"
 #include <assert.h>
+#include <simd/simd.h>
 
 static void closeTo(double actual, double expected) { assert(fabs(actual - expected) < 1e-9); }
 
@@ -29,9 +30,15 @@ int main(void) {
         CMQuaternion q = pose.quaternion;
         closeTo(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w, 1);
         CMRotationMatrix m = pose.rotationMatrix;
+        // The quaternion rotates device axes into the reference frame. Core Motion stores those axes as rows.
+        simd_double3x3 axes = simd_matrix3x3(simd_quaternion(q.x, q.y, q.z, q.w));
+        closeTo(m.m11, axes.columns[0].x); closeTo(m.m12, axes.columns[0].y); closeTo(m.m13, axes.columns[0].z);
+        closeTo(m.m21, axes.columns[1].x); closeTo(m.m22, axes.columns[1].y); closeTo(m.m23, axes.columns[1].z);
+        closeTo(m.m31, axes.columns[2].x); closeTo(m.m32, axes.columns[2].y); closeTo(m.m33, axes.columns[2].z);
         closeTo(m.m11*m.m11+m.m12*m.m12+m.m13*m.m13, 1);
         closeTo(m.m11*m.m21+m.m12*m.m22+m.m13*m.m23, 0);
         CMAcceleration g = sample.gravity;
+        closeTo(g.x, -m.m13); closeTo(g.y, -m.m23); closeTo(g.z, -m.m33);
         closeTo(g.x*g.x+g.y*g.y+g.z*g.z, 1);
         closeTo(sample.rotationRate.x, 0); closeTo(sample.userAcceleration.y, 0); closeTo(sample.timestamp, 123);
         assert(sample.heading < 0 && sample.magneticField.accuracy == CMMagneticFieldCalibrationAccuracyUncalibrated);
@@ -49,6 +56,9 @@ int main(void) {
         closeTo(pitch.gravity.y, -1);
         VPhoneAttitudeSample *roll = [[VPhoneAttitudeSample alloc] initWithState:(VPhoneAttitudeState){YES, 90, 0, 0} timestamp:0];
         closeTo(roll.gravity.x, 1);
+        closeTo(pitch.attitude.rotationMatrix.m23, 1);
+        VPhoneAttitudeSample *yaw = [[VPhoneAttitudeSample alloc] initWithState:(VPhoneAttitudeState){YES, 0, 0, 90} timestamp:0];
+        closeTo(yaw.attitude.rotationMatrix.m21, -1);
         puts("Attitude configuration, quaternion, gravity, copy and coding tests passed");
     }
     return 0;

@@ -15,6 +15,9 @@ and zero reset preserving the checkbox. The gyro panel is in the same submenu.
 Both share the serialized/coalesced writer and retry/reconnect model.
 UI/RPC use degrees; Core Motion uses radians. Zero is face-up, gravity (0,0,-1)
 g. Pitch is about X, roll about Y, yaw about Z: R = Rz(yaw) Rx(pitch) Ry(roll).
+The quaternion represents R. Core Motion's rotation matrix maps reference
+vectors into device coordinates using the transpose of R. Its negative third
+column gives gravity in g.
 Pitch ±90° makes Euler roll/yaw singular; quaternion/matrix remain well-defined.
 
 This is a stationary pose, independent of raw gyro simulation. Device motion
