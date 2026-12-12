@@ -118,6 +118,76 @@ struct VPhoneSignStyleTests {
         #expect(fromSlice == fromCopy)
     }
 
+    @Test
+    func `directories and symbolic links are rejected before signing`() throws {
+        let manager = FileManager.default
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? manager.removeItem(at: directory) }
+        let file = try VPhoneSignFixtures.copy(VPhoneSignFixtures.url("hello-arm64"), into: directory, as: "binary")
+        let original = try Data(contentsOf: file)
+        let link = directory.appendingPathComponent("link")
+        try manager.createSymbolicLink(at: link, withDestinationURL: file)
+
+        #expect(throws: POSIXError(.EINVAL)) { try VPhoneSigner.sign(fileAt: directory) }
+        #expect(throws: POSIXError(.ELOOP)) { try VPhoneSigner.sign(fileAt: link) }
+        #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == file.path)
+        #expect(try Data(contentsOf: file) == original)
+        #expect(try manager.contentsOfDirectory(atPath: directory.path).sorted() == ["binary", "link"])
+    }
+
+    @Test
+    func `a FIFO is rejected without waiting for a writer`() throws {
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fifo = directory.appendingPathComponent("pipe")
+        try #require(mkfifo(fifo.path, 0o600) == 0)
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            defer { done.signal() }
+            #expect(throws: POSIXError(.EINVAL)) { try VPhoneSigner.sign(fileAt: fifo) }
+        }
+        if done.wait(timeout: .now() + 3) == .timedOut {
+            Issue.record("signing blocked while opening or reading the FIFO")
+            // Release a blocking reader even when testing a regressed implementation.
+            let writer = open(fifo.path, O_WRONLY | O_NONBLOCK)
+            if writer >= 0 { close(writer) }
+            _ = done.wait(timeout: .now() + 3)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["pipe"])
+    }
+
+    @Test
+    func `failed rename removes only the temporary created by this signing operation`() throws {
+        let manager = FileManager.default
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? manager.removeItem(at: directory) }
+        let file = try VPhoneSignFixtures.copy(VPhoneSignFixtures.url("hello-arm64"), into: directory, as: "binary")
+        let original = try Data(contentsOf: file)
+        let saved = directory.appendingPathComponent("original")
+        let sibling = directory.appendingPathComponent(".vphonesign.keep")
+        let sentinel = Data("unrelated".utf8)
+        try sentinel.write(to: sibling)
+        // Change the destination after the signer reads the source. A regular
+        // file cannot be renamed over a directory, even when running as root.
+        let identity = FakeCMSIdentity {
+            let manager = FileManager.default
+            if !manager.fileExists(atPath: saved.path) {
+                try manager.moveItem(at: file, to: saved)
+                try manager.createDirectory(at: file, withIntermediateDirectories: false)
+            }
+        }
+        do {
+            try VPhoneSigner.sign(fileAt: file, options: .init(style: .ldid, identity: identity))
+            Issue.record("rename unexpectedly succeeded")
+        } catch VPhoneSignError.signingFailed(let reason) {
+            #expect(reason.hasPrefix("cannot replace \(file.path):"))
+        }
+        #expect(try Data(contentsOf: saved) == original)
+        #expect(try Data(contentsOf: sibling) == sentinel)
+        #expect(try manager.contentsOfDirectory(atPath: file.path).isEmpty)
+        #expect(try manager.contentsOfDirectory(atPath: directory.path).sorted() == [".vphonesign.keep", "binary", "original"])
+    }
+
     /// Signing a read-only file is the normal case, not the exception:
     /// everything unpacked out of an IPSW is mode 444, and the whole CFW
     /// pipeline signs those in place.
@@ -288,8 +358,10 @@ struct VPhoneSignStyleTests {
     private struct FakeCMSIdentity: VPhoneSigningIdentity {
         let commonName = "Test Signer"
         let teamIdentifier = "TEAM123456"
+        var beforeSigning: @Sendable () throws -> Void = {}
         func cms(codeDirectory _: Data, cdHashes _: [Data]) throws -> Data {
-            Data(repeating: 0x30, count: 64)
+            try beforeSigning()
+            return Data(repeating: 0x30, count: 64)
         }
     }
 

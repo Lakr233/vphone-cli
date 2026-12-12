@@ -108,12 +108,17 @@ public enum VPhoneSigner {
         // alive, so nothing pulls the bytes out from under this buffer. A
         // patcher that wrote back with `Data.write(to:)` could not map — see
         // FirmwarePatcher's InPlaceRewrite.swift.
-        let source = try FileHandle(forReadingFrom: url)
+        // A FIFO must not block open before fstat. Reject a final symlink:
+        // rename would replace the link after reading a different file.
+        let input = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+        guard input >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        let source = FileHandle(fileDescriptor: input, closeOnDealloc: true)
         var original = stat()
         guard fstat(source.fileDescriptor, &original) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        guard (original.st_mode & S_IFMT) == S_IFREG else { throw POSIXError(.EINVAL) }
         let data: Data
         let size = Int(original.st_size)
-        if (original.st_mode & S_IFMT) == S_IFREG, size > 0,
+        if size > 0,
            let bytes = mmap(nil, size, PROT_READ, MAP_PRIVATE, source.fileDescriptor, 0), bytes != MAP_FAILED {
             data = Data(bytesNoCopy: bytes, count: size, deallocator: .unmap)
         } else {
