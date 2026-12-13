@@ -937,6 +937,14 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > by the hidden `cfw patch-dsc-undo-words` verb before the cache patches run.
 > See [Undo words](Guest/iphone_duo_bringup.md#undo-words-instead-of-page-runs-issue-789-2026-11-03).
 
+> **X1 undo ownership on shared pages.** A difference from an old page
+> snapshot can also come from another patch. During conversion and before
+> reverting any patch, the CLI removes an X1 word if another patch recorded
+> the same original at the same virtual address, chunk and file offset.
+> This also repairs previously converted word logs while the other record
+> is still available. Reverting that other patch first removes the evidence
+> needed for repair, so the CLI checks ownership before removing records.
+
 > **ARM64E_X1 plan cache and batched page runs (2026-11-23):** the two X1
 > cache patches write the same bytes; how long they take changed. Measured on
 > the pristine iPhone19,4 27.2 (24B91020) SystemOS cache on an M5 Pro under a

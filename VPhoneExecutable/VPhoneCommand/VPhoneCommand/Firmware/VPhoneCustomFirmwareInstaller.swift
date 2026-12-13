@@ -3222,15 +3222,15 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let undoAbsolute = (dsc as NSString).appendingPathComponent(Self.dscUndoLogLeaf)
         let undoRelative = "\(cacheRelative)/\(Self.dscUndoLogLeaf)"
-        // A log from 2.15.0 or earlier keeps the X1 lowering as gigabytes of
-        // page runs; convert it once, before anything here decodes it.
+        // Convert the old X1 page runs or repair an earlier conversion before
+        // any patch can use or remove the records that identify its writes.
         if dyld.contains(where: { DyldSharedCacheArm64eX1BootstrapPatcher.wordUndoPatchIDs.contains($0.id) }),
            (try? system.exists(undoRelative)) == true
         {
             do {
                 try patch("patch-dsc-undo-words", [dsc, "--undo-log", undoAbsolute])
             } catch {
-                print("  [!] dyld undo log: keeping the X1 page runs as they are: \(error)")
+                print("  [!] dyld undo log: could not normalize the X1 undo: \(error)")
             }
         }
         let undoWords = DyldSharedCacheUndoLog.wordsPath(forLog: undoRelative)
