@@ -16,10 +16,15 @@ enum GuestIrisinInstaller {
     static let installLock = NSLock()
     private static let progressLock = NSLock()
     private nonisolated(unsafe) static var progress: [String: Any] = ["phase": "idle"]
-    private static let completionMarker = URL(fileURLWithPath: "/private/var/db/vphoned/bootstrap.json")
-    private static let legacyCompletionMarker = Bundle.main.executableURL!
-        .deletingLastPathComponent()
-        .appendingPathComponent(".vphoned-boostrap-completed")
+    private static let record = GuestBootstrapRecord(
+        url: URL(fileURLWithPath: "/private/var/db/vphoned/bootstrap.plist"),
+        oldURLs: [
+            URL(fileURLWithPath: "/private/var/db/vphoned/bootstrap.json"),
+            Bundle.main.executableURL!
+                .deletingLastPathComponent()
+                .appendingPathComponent(".vphoned-boostrap-completed"),
+        ],
+    )
 
     static func install(jailbreak: [String: Any], layout: String, packagePath: String? = nil) throws -> [String: Any] {
         installLock.lock()
@@ -78,7 +83,7 @@ enum GuestIrisinInstaller {
         }
         // A legacy marker may live beside vphoned on the read-only system
         // volume. Shadow it with a writable tombstone after removal.
-        try writeMarker(["installed": false])
+        try record.save(["installed": false])
         if reboot {
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
                 do {
@@ -192,11 +197,7 @@ enum GuestIrisinInstaller {
     }
 
     static func completedBootstrap() throws -> (layout: String, root: String)? {
-        guard let markerURL = markerForRead() else { return nil }
-        let data = try Data(contentsOf: markerURL)
-        guard let marker = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw GuestAPIError.operationFailed("Completed bootstrap marker is invalid")
-        }
+        guard let marker = try record.load() else { return nil }
         if marker["installed"] as? Bool == false {
             return nil
         }
@@ -207,25 +208,6 @@ enum GuestIrisinInstaller {
         // A RootHide root under another name is left for uninstall to find.
         guard root == (layout == "rootless" ? rootlessRoot : roothideRoot) else { return nil }
         return (layout, root)
-    }
-
-    private static func markerForRead() -> URL? {
-        if itemExists(completionMarker) {
-            return completionMarker
-        }
-        if itemExists(legacyCompletionMarker) {
-            return legacyCompletionMarker
-        }
-        return nil
-    }
-
-    private static func writeMarker(_ marker: [String: Any]) throws {
-        try FileManager.default.createDirectory(
-            at: completionMarker.deletingLastPathComponent(),
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o755],
-        )
-        try JSONSerialization.data(withJSONObject: marker).write(to: completionMarker, options: .atomic)
     }
 
     // MARK: - Progress
@@ -370,7 +352,7 @@ enum GuestIrisinInstaller {
             setProgress(["phase": "firmware", "layout": layout, "tag": tag])
             let firmware = try ensureFirmwareRecord(root: root)
             let marker = ["tag": tag, "layout": layout, "jbroot": root]
-            try writeMarker(marker)
+            try record.save(marker)
             watchBootstrapPackages(layout: layout, root: root)
             for entry in replaced {
                 if let backup = entry.backup {
