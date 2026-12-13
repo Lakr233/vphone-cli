@@ -61,6 +61,9 @@ jobs:
       - name: Bluetooth USB HCI backend regressions
         run: zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-usb-hci-tests.sh
 
+      - name: Automation screenshot regressions
+        run: zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-automation-screenshot-tests.zsh
+
       - name: Build VPhone.bundle
         env:
           SWIFT_JOBS: "4"

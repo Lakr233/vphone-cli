@@ -26,7 +26,7 @@ not there yet.
 | Request | Does |
 | --- | --- |
 | `{"t":"ping"}` | Checks that vphoned answers |
-| `{"t":"screenshot","path":"/abs/shot.png"}` | Full-resolution capture to `path` (PNG or JPEG by extension). Without `path` it saves to the Desktop |
+| `{"t":"screenshot","path":"/abs/shot.png"}` | Full-resolution capture to `path` (PNG or JPEG by `format` or extension; Desktop if `path` is omitted; `"save":false` skips writing a file; conflicting `format`/extension fails). Saved files are written atomically |
 | `{"t":"tap","x":645,"y":1398}` | Tap |
 | `{"t":"swipe","x1":645,"y1":2600,"x2":645,"y2":1400,"ms":300}` | Swipe; `ms` defaults to 300 |
 | `{"t":"key","name":"home"}` | `home`, `power`, `volup`, `voldown`, `side` (an Apple Watch's side button, consumer 0x95) are hardware HID keys. Any other name (`return`, `cmd+v`) goes to vphoned `input.key` |
@@ -81,9 +81,18 @@ that goes away altogether hangs the terminal up. The VM window's **Diagnostics
 
 ## Replies and the attached screen
 
-Success is `{"ok":true}`, with `result` for `rpc`, `path` for `screenshot`, and
+Success is `{"ok":true}`, with `result` for `rpc` and `screenshot`, `path` for saved screenshots, and
 `image` when a screen is attached. Failure is `{"ok":false,"error":"…"}`.
 
+- `screenshot` returns `result.screen` with `width`, `height`, and preview
+  `scale`, plus `display_id` and `point_scale` when the viewport is uncropped
+  and `display.metrics` / `display.modes` cross-verify the default main
+  display. If display identity cannot be verified before capture, the request
+  still succeeds without `display_id` and `point_scale`; if a verified identity
+  or geometry changes during capture, it returns an error. Saving PNG on an
+  upright, uncropped single display encodes directly from the display frame and
+  sets `result.lossless: true`; otherwise PNG is re-encoded from the guest's
+  JPEG screenshot and `result.lossless` is omitted.
 - `image` is a **small color JPEG, base64**: the screen at reduced
   size and low quality, meant for a quick "did something change" glance. It is
   not the real screen. For anything you must read (small text, exact colors,
