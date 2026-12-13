@@ -58,6 +58,121 @@ struct BundleTransferTests {
 
     // MARK: - Round trip
 
+    @Test(arguments: [VPhoneBundleTransfer.ExportCompression.fast, .max], [false, true])
+    func `export and import keep a sparse VM disk sparse`(
+        compression: VPhoneBundleTransfer.ExportCompression, endsWithData: Bool,
+    ) throws {
+        try checkSparseTransfer(size: 16 << 20, compression: compression, endsWithData: endsWithData)
+    }
+
+    // Set TEST_RUNNER_VPHONE_LARGE_SPARSE_TRANSFER=1 for the full-size round trip.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VPHONE_LARGE_SPARSE_TRANSFER"] == "1"))
+    func `a 64 GiB disk with a trailing hole stays sparse after import`() throws {
+        try checkSparseTransfer(size: 64 << 30, compression: .fast, endsWithData: false)
+    }
+
+    @Test(arguments: [VPhoneBundleTransfer.ExportCompression.fast, .max], [16, 32, 48, 64])
+    func `import preserves short holes between data blocks`(
+        compression: VPhoneBundleTransfer.ExportCompression, holeKiB: Int,
+    ) throws {
+        // Tar headers can shift the decompressed buffers relative to the disk.
+        // Put data on both sides of every page-aligned hole.
+        let page = 16_384
+        let holeLength = holeKiB * 1024
+        let spacing = page + holeLength
+        let count = 256
+        let size = spacing * count + page
+        let (before, after) = try roundTripSparseDisk(size: Int64(size), compression: compression) { disk in
+            try Data(repeating: 0xA5, count: size).write(to: disk)
+            let file = try FileHandle(forWritingTo: disk)
+            for index in 0 ..< count {
+                try punchHole(in: file, at: Int64(index * spacing + page), length: Int64(holeLength))
+            }
+            try file.close()
+        }
+        // Allow filesystem allocation granularity to vary. A buffer-relative
+        // scan can lose nearly every 16 or 32 KiB hole in this layout.
+        let sourceHoles = before.st_size - before.st_blocks * 512
+        let restoredHoles = after.st_size - after.st_blocks * 512
+        try #require(sourceHoles > 0)
+        #expect(restoredHoles >= sourceHoles / 2)
+    }
+
+    private func punchHole(in file: FileHandle, at offset: Int64, length: Int64) throws {
+        var hole = fpunchhole_t()
+        hole.fp_offset = off_t(offset)
+        hole.fp_length = off_t(length)
+        try #require(fcntl(file.fileDescriptor, F_PUNCHHOLE, &hole) == 0)
+    }
+
+    private func checkSparseTransfer(
+        size: Int64, compression: VPhoneBundleTransfer.ExportCompression, endsWithData: Bool,
+    ) throws {
+        let (before, after) = try roundTripSparseDisk(size: size, compression: compression) { disk in
+            let marker = Data(repeating: 0xA5, count: 4096)
+            try marker.write(to: disk)
+            let file = try FileHandle(forWritingTo: disk)
+            let halfSize = size / 2
+            try file.seek(toOffset: UInt64(halfSize))
+            try file.write(contentsOf: marker)
+            try file.truncate(atOffset: UInt64(size))
+            if endsWithData {
+                try file.seek(toOffset: UInt64(size) - UInt64(marker.count))
+                try file.write(contentsOf: marker)
+            }
+            // Extending a file can allocate zero-filled blocks on this host.
+            // Punch aligned holes explicitly so the input is sparse.
+            let tailReservation: Int64 = endsWithData ? 16_384 : 0
+            try punchHole(in: file, at: 16_384, length: halfSize - 16_384)
+            try punchHole(in: file, at: halfSize + 16_384, length: halfSize - 16_384 - tailReservation)
+            try file.close()
+        }
+        try #require(before.st_blocks * 512 < size / 4)
+        #expect(after.st_blocks * 512 < size / 4)
+    }
+
+    private func roundTripSparseDisk(
+        size: Int64, compression: VPhoneBundleTransfer.ExportCompression, prepare: (URL) throws -> Void,
+    ) throws -> (stat, stat) {
+        let root = try makeRoot()
+        let importedRoot = try makeRoot()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: importedRoot)
+        }
+        let library = VPhoneLibrary(root: root)
+        let bundle = try makeBundle("sparse", in: library)
+        let disk = bundle.url.appendingPathComponent("Disk.img")
+        try prepare(disk)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: disk.path,
+        )
+        var before = stat()
+        try #require(lstat(disk.path, &before) == 0)
+        try #require(before.st_size == size)
+        try #require(before.st_blocks * 512 < size)
+
+        let archive = root.appendingPathComponent("sparse.\(compression.fileExtension)")
+        try VPhoneBundleTransfer.export(
+            bundleNamed: "sparse", to: archive, includeIPSW: false, compression: compression, in: library,
+        )
+        let imported = try VPhoneBundleTransfer.importArchive(
+            from: archive, name: "copy", in: VPhoneLibrary(root: importedRoot),
+        )
+        let restored = imported.url.appendingPathComponent("Disk.img")
+        var after = stat()
+        try #require(lstat(restored.path, &after) == 0)
+        #expect(after.st_size == before.st_size)
+        #expect(after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec)
+        #expect(after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec)
+        print("Sparse transfer \(compression), logical=\(before.st_size), source=\(before.st_blocks * 512), restored=\(after.st_blocks * 512) bytes")
+        let comparison = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/usr/bin/cmp"), ["-s", disk.path, restored.path],
+        )
+        #expect(comparison.succeeded)
+        return (before, after)
+    }
+
     @Test func `export then import round trips`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }

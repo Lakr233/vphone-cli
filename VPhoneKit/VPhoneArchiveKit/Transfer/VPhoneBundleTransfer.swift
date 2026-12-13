@@ -218,10 +218,12 @@ public enum VPhoneBundleTransfer {
         // what `/usr/bin/tar -xf` (no -p) gave when this shelled out. The
         // modes a VM bundle actually needs are its own files' 0644/0755;
         // nothing in it has any business being setuid.
+        var options = VPhoneArchiveExtractOptions.intoHostDirectory
+        options.sparseFiles = true
         try VPhoneArchiveExtractor.extract(
             inFile,
             into: staging,
-            options: .intoHostDirectory,
+            options: options,
             bytesRead: progress.map { report in { done in report(done, total) } },
             isCancelled: isCancelled,
         )

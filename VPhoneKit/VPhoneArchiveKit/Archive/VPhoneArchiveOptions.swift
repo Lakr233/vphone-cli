@@ -67,6 +67,9 @@ public struct VPhoneArchiveExtractOptions: Sendable {
     /// Restore ACLs and BSD file flags as well as mode bits.
     public var extendedMetadata: Bool
 
+    /// VM exports use GNU tar and can contain zero-filled holes without a sparse map.
+    var sparseFiles = false
+
     public init(
         ownership: VPhoneArchiveOwnership,
         exactPermissions: Bool = false,
@@ -145,6 +148,10 @@ public struct VPhoneArchiveExtractOptions: Sendable {
         var flags = ARCHIVE_EXTRACT_SECURE_SYMLINKS
             | ARCHIVE_EXTRACT_SECURE_NODOTDOT
             | ARCHIVE_EXTRACT_TIME
+
+        if sparseFiles {
+            flags |= ARCHIVE_EXTRACT_SPARSE
+        }
 
         // ARCHIVE_EXTRACT_PERM is `tar -p`, and it is a decision, not a
         // fidelity dial. With it, archive_write_disk restores the stored mode
