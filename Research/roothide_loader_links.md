@@ -89,6 +89,18 @@ its `dlopen`, which covers `usr/lib/ellekit`. A link needs a writable
 directory, so a walk in a mobile process only helps where mobile may write;
 the `vphoned` pass above covers the rest.
 
+The launchd hook checks the bootstrap record on every spawn and passes the
+chosen root on as `VPHONE_JB_ROOT`. It parses the record again only when the
+file's device, inode, size or modification time changed, so an install or
+uninstall is seen on the next spawn; a root chosen without a record is chosen
+again each time. The `layout` in vphoned's record,
+`/private/var/db/vphoned/bootstrap.plist`, names `/var/jb` (`rootless`) or the
+RootHide root (`roothide`), and no root is chosen while the named one lacks
+`usr/lib`. Without a usable record, a root is chosen only when the roots that
+have `usr/lib` resolve to one directory. So a stray `/var/jb/usr/lib` on a
+RootHide guest does not take over from the recorded root, and with both and no
+record the hook leaves `VPHONE_JB_ROOT` as it was.
+
 The fixed bootstrap link seeding in `vphoned` remains necessary. A test
 LaunchDaemon loaded after boot spawned without passing through either observed
 interposer: a copied RootHide `true` executable under an unlinked app directory

@@ -815,6 +815,13 @@ test-installcoordination-persona:
 		-o $(OUT)/InstallCoordinationPersonaTests Tests/InstallCoordinationPersonaTests.c
 	@$(OUT)/InstallCoordinationPersonaTests
 
+.PHONY: test-boot-root
+test-boot-root:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -arch arm64 -O1 -Wall -Wextra -Werror \
+		-o $(OUT)/BootRootTests Tests/BootRootTests.c
+	@$(OUT)/BootRootTests
+
 .PHONY: test-x1-task-exceptions
 test-x1-task-exceptions:
 	@mkdir -p $(OUT)
