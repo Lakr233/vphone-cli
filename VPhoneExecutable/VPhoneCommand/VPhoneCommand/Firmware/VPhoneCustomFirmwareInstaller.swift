@@ -802,7 +802,11 @@ struct VPhoneCustomFirmwareInstaller {
         try requireFreeSpace(at: [bundlePath, work.url.path])
 
         let (patched, enabledKernelPatches) = try patchedKernelcacheForUpdate(
-            in: bundleDirectory, path: bundlePath, owner: callerUID, work: work,
+            in: bundleDirectory,
+            path: bundlePath,
+            owner: callerUID,
+            work: work,
+            recordedPlan: recordedPlan,
         )
 
         let image: URL
@@ -941,13 +945,13 @@ struct VPhoneCustomFirmwareInstaller {
         path bundlePath: String,
         owner: uid_t?,
         work: WorkDirectory,
+        recordedPlan: VPhoneVirtualMachinePatchPlan?,
     ) throws -> (payload: Data, enabledKernelPatches: Set<String>) {
         // Its originals hold the research board's kernel, not the mix, and
         // rebuilding the mix needs the user's cache and kmutil. `fw patch`,
         // run as the user, re-mixes and re-patches it into the restore tree
         // with the current selection; the update installs that one.
-        let plan = try VPhoneVirtualMachinePatchPlan.read(in: bundleDirectory, requiredForEnvironmentUpdate: false)
-        if plan?.isEnabled(FirmwareResearchBoardPatchSet.kernelMix) == true {
+        if let recordedPlan, recordedPlan.isEnabled(FirmwareResearchBoardPatchSet.kernelMix) {
             guard let restore = try? restoreTree(in: bundleDirectory, path: bundlePath, owner: owner),
                   let manifestData = try? restore.readData("BuildManifest.plist"),
                   let manifest = try? PropertyListSerialization.propertyList(from: manifestData, format: nil) as? [String: Any],
@@ -966,7 +970,7 @@ struct VPhoneCustomFirmwareInstaller {
                 )
             }
             print("  [*] kernelcache mix taken from the restore tree (as `fw patch` last patched it)")
-            return (data, Set(plan?.enabledPatches ?? []))
+            return (data, Set(recordedPlan.enabledPatches))
         }
         let selection = (try? bundleDirectory.readData(VPhonePatchPresetStore.selectionFileName))
             .flatMap { try? PropertyListDecoder().decode(VPhoneVirtualMachinePatchSelection.self, from: $0) }
@@ -998,8 +1002,8 @@ struct VPhoneCustomFirmwareInstaller {
             )
             let changed = try pipeline.patchKernelcacheFile(
                 at: copy,
-                iOSBase: plan?.iOSBaseVersion.flatMap(VPhoneVersion.init),
-                cloudOS: plan?.cloudOSVersion.flatMap(VPhoneVersion.init),
+                iOSBase: recordedPlan?.iOSBaseVersion.flatMap(VPhoneVersion.init),
+                cloudOS: recordedPlan?.cloudOSVersion.flatMap(VPhoneVersion.init),
             )
             print("  [*] kernelcache re-patched from \(VPhoneBundleOperations.firmwareOriginalsDirectoryName)"
                 + (changed ? "" : " (preset leaves every kernel patch off)"))
@@ -1011,7 +1015,7 @@ struct VPhoneCustomFirmwareInstaller {
            let data = try? restore.readData("kernelcache.research.vphone600")
         {
             print("  [*] kernelcache taken from the restore tree")
-            return (data, Set(plan?.enabledPatches ?? []))
+            return (data, Set(recordedPlan?.enabledPatches ?? []))
         }
         throw ValidationError(
             "No kernelcache to install: this VM has no \(VPhoneBundleOperations.firmwareOriginalsDirectoryName) and no restore tree. Remove the restore tree and run `fw prepare` + `fw patch`, or recreate the VM.",

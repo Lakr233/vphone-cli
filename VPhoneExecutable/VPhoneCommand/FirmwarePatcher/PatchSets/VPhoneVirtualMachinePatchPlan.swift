@@ -53,8 +53,10 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         presetIdentifier = try container.decode(String.self, forKey: .presetIdentifier)
         patchSets = try container.decodeIfPresent([String].self, forKey: .patchSets) ?? []
+        // The installer uses this list to recognise a sealed restore image.
+        // Only an explicit empty array records that no patches were enabled.
         enabledPatches = try FirmwarePatchSetCatalog.currentIdentifiers(
-            container.decodeIfPresent([String].self, forKey: .enabledPatches) ?? [],
+            container.decode([String].self, forKey: .enabledPatches),
         )
         notApplicablePatches = try FirmwarePatchSetCatalog.currentIdentifiers(
             container.decodeIfPresent([String].self, forKey: .notApplicablePatches) ?? [],
@@ -66,27 +68,59 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
 
     public static let fileName = "PatchPlan.plist"
 
-    /// Read the recorded plan through the pinned machine directory. An
-    /// environment update must know the installed VM's selection before it
-    /// opens the disk. Other installer modes retain their legacy fallback.
+    /// A selection or preset can be saved before the first plan. Any of
+    /// these records rules out assuming a VM predates patch plans.
+    private static let companionRecordFileNames = [
+        "PatchSelection.plist",
+        "PatchReceipt.plist",
+        FirmwarePatchWorkspace.presetFileName,
+    ]
+
+    /// Environment updates always require a readable plan. Full installs and
+    /// kernel updates can proceed without one only if all patch records are absent.
     public static func read(
         in bundleDirectory: VPhoneConfinedDirectory,
         requiredForEnvironmentUpdate: Bool,
     ) throws -> Self? {
+        let recovery = "If a backup of this VM contains the matching plan, restore it before retrying."
+        func planError(_ reason: String, underlying error: any Error) -> PatcherError {
+            let message = requiredForEnvironmentUpdate
+                ? "cfw update-environment requires a readable \(fileName)."
+                : reason
+            return .invalidFormat("\(message) \(recovery) (\(error))")
+        }
+
+        let data: Data
         do {
-            let data = try bundleDirectory.readData(fileName)
-            let plan = try PropertyListDecoder().decode(Self.self, from: data)
-            print("[*] Patch preset: \(plan.presetIdentifier)  (\(plan.enabledPatches.count) patches on)")
-            return plan
-        } catch {
-            if requiredForEnvironmentUpdate {
-                throw PatcherError.invalidFormat(
-                    "cfw update-environment requires a readable \(fileName). "
-                        + "If a backup of this VM contains the matching plan, restore it before retrying. (\(error))",
-                )
+            data = try bundleDirectory.readData(fileName)
+        } catch VPhoneConfinedDirectoryError.missing where !requiredForEnvironmentUpdate {
+            if let record = try companionRecord(in: bundleDirectory) {
+                throw PatcherError.invalidFormat("\(fileName) is missing, but \(record) is present. \(recovery)")
             }
-            print("[!] Could not read \(fileName): \(error). Continuing without a recorded plan.")
+            print("[*] No patch plan recorded")
             return nil
+        } catch {
+            throw planError("Could not read \(fileName).", underlying: error)
+        }
+
+        let plan: Self
+        do {
+            plan = try PropertyListDecoder().decode(Self.self, from: data)
+        } catch {
+            throw planError("Could not decode \(fileName).", underlying: error)
+        }
+
+        print("[*] Patch preset: \(plan.presetIdentifier)  (\(plan.enabledPatches.count) patches on)")
+        return plan
+    }
+
+    private static func companionRecord(in bundleDirectory: VPhoneConfinedDirectory) throws -> String? {
+        do {
+            return try companionRecordFileNames.first { try bundleDirectory.exists($0) }
+        } catch {
+            throw PatcherError.invalidFormat(
+                "Could not inspect companion patch records while \(fileName) is missing. (\(error))",
+            )
         }
     }
 }

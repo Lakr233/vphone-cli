@@ -86,6 +86,10 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 | カーネルパッチ | `cfw update-kernel`（データを保持し、復元ツリーは不要） |
 | ブートチェーンの残り（TXM、DeviceTree、LLB） | 復元のみ（ゲストは消去されます） |
 
+`cfw install` と `cfw update-kernel` は、`Disk.img` を開く前に、記録済みの `PatchPlan.plist` を確認します。パッチプランは読み取り可能で、`Preset` と `EnabledPatches` の両方を含む必要があります。プランがない場合は、`PatchSelection.plist`、`PatchReceipt.plist`、`PatchPreset.plist` のいずれも存在しない場合に限り、両コマンドを続行できます。
+
+プランがない旧バージョンの仮想マシンで `fw set-patches` を実行すると、`PatchSelection.plist` が書き込まれるため、次回のカーネル更新にはプランが必要です。この仮想マシンのバックアップに対応するプランがあれば、復元してから再試行してください。
+
 ## 標準のバンドル
 
 **default**（標準）のバンドル（以前の名称は「active」）が決めるのは、次のことだけです。
