@@ -29,10 +29,28 @@ static const uint32_t unlockWords[] = {0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910
                                        0x912fe000, 0xa9417bfd, 0xa8c24ff4, 0xd50323ff, 0xca1e07d0,
                                        0xb6f00050, 0xd4388e20, 0x1423ea61};
 
+// Words copied from the stock 24A94425 (arm64e.x1) bluetoothd at their real addresses.
+static const uint32_t registerWordsX1[] = {
+    0xdac1a7fe, 0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xaa0003f3, 0x90003340, 0x91369400, 0x97f733d6,
+    0xb40002f3, 0xf9400268, 0xb40002a8, 0xf9400669, 0xb4000269, 0xf9400a6a, 0xb400022a, 0xf9400e6b,
+    0xb40001eb, 0xf940126c, 0xb40001ac, 0x52800000, 0x900043ad, 0xf90195a8, 0x900043a8, 0xf9019909,
+    0x900043a8, 0xf9019d0a, 0x900043a8, 0xf901a10b, 0x900043a8, 0xf901a50c, 0x14000005, 0x90003340,
+    0x91371000, 0x97f733bc, 0x52800e40, 0xa9417bfd, 0xa8c24ff4, 0x552004bf};
+static const uint32_t lockWordsX1[] = {0xdac1a7fe, 0xa9bd57f6, 0xa9014ff4, 0xa9027bfd,
+                                       0x910083fd, 0xd00060c0, 0x912fe000, 0x9423d70e,
+                                       0xd00060c8, 0xb94c3909, 0x11000529, 0xb90c3909};
+static const uint32_t unlockWordsX1[] = {0xdac1a7fe, 0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xb0006068,
+                                         0xb94c3909, 0x71000529, 0xb90c3909, 0x540000e0, 0xb0006060,
+                                         0x912fe000, 0xa9417bfd, 0xa8c24ff4, 0xf3a001bf, 0x1423a1ba};
+
 #define REGISTER_ADDRESS UINT64_C(0x1003c42a0)
 #define LOCK_ADDRESS UINT64_C(0x100003a30)
 #define UNLOCK_ADDRESS UINT64_C(0x100010fe8)
 #define CSTRING_ADDRESS UINT64_C(0x100a370a5)
+#define REGISTER_X1_ADDRESS UINT64_C(0x1003bcf40)
+#define LOCK_X1_ADDRESS UINT64_C(0x100003a30)
+#define UNLOCK_X1_ADDRESS UINT64_C(0x100010f84)
+#define CSTRING_X1_ADDRESS UINT64_C(0x100a24da5)
 #define LOCK_COPY_ADDRESS UINT64_C(0x100020000)
 #define UNLOCK_COPY_ADDRESS UINT64_C(0x100030000)
 #define TEXT_ADDRESS LOCK_ADDRESS
@@ -105,6 +123,37 @@ static void locatorTests(void) {
     build(&image);
     PUT(&image, UNLOCK_COPY_ADDRESS, unlockWords);
     CHECK(locate(&image, &sites) == 0);
+
+    // Stock 24A94425 (arm64e.x1) bluetoothd using PACIBSPPC prologues.
+    memset(image.text, 0, TEXT_SIZE);
+    memset(image.cstrings, 0, sizeof(image.cstrings));
+    PUT(&image, REGISTER_X1_ADDRESS, registerWordsX1);
+    PUT(&image, LOCK_X1_ADDRESS, lockWordsX1);
+    PUT(&image, UNLOCK_X1_ADDRESS, unlockWordsX1);
+    memcpy(image.cstrings, "BTVirtualTransportRegisterCBs\n", 31);
+    CHECK(VPhoneBTHCILocate(image.text, TEXT_ADDRESS, TEXT_SIZE, image.cstrings,
+                            CSTRING_X1_ADDRESS, sizeof(image.cstrings), &sites) == 1);
+    CHECK(sites.slots == UINT64_C(0x100c30328));
+    CHECK(sites.lock == LOCK_X1_ADDRESS);
+    CHECK(sites.unlock == UNLOCK_X1_ADDRESS);
+
+    // PACNBIBSPPC and mixed lowered/unlowered prologues also match uniquely.
+    uint32_t pacnbibsppc = 0xdac187feu;
+    uint32_t pacibsp = 0xd503237fu;
+    put(&image, REGISTER_X1_ADDRESS, &pacnbibsppc, 1);
+    put(&image, LOCK_X1_ADDRESS, &pacibsp, 1);
+    CHECK(VPhoneBTHCILocate(image.text, TEXT_ADDRESS, TEXT_SIZE, image.cstrings,
+                            CSTRING_X1_ADDRESS, sizeof(image.cstrings), &sites) == 1);
+    CHECK(sites.slots == UINT64_C(0x100c30328));
+    CHECK(sites.lock == LOCK_X1_ADDRESS);
+    CHECK(sites.unlock == UNLOCK_X1_ADDRESS);
+
+    // A short function prologue immediately preceding unlock does not cause a double match.
+    uint32_t stub[] = {0xdac1a7fe, 0x5520001f};
+    put(&image, UNLOCK_X1_ADDRESS - sizeof(stub), stub, 2);
+    CHECK(VPhoneBTHCILocate(image.text, TEXT_ADDRESS, TEXT_SIZE, image.cstrings,
+                            CSTRING_X1_ADDRESS, sizeof(image.cstrings), &sites) == 1);
+    CHECK(sites.unlock == UNLOCK_X1_ADDRESS);
 
     free(image.text);
 }
