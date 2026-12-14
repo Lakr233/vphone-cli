@@ -306,6 +306,14 @@ struct VPhoneCustomFirmwareFlipSnapshotCommand: ParsableCommand {
     }
 }
 
+private let installAndKernelUpdatePlanHelp = """
+Before opening Disk.img, this command checks PatchPlan.plist. A recorded
+plan must be readable and contain Preset and EnabledPatches. If the plan
+is missing, the command can proceed only when PatchSelection.plist,
+PatchReceipt.plist and PatchPreset.plist are all absent. If a backup of
+this VM contains the matching plan, restore it before retrying.
+"""
+
 struct VPhoneCustomFirmwareInstallCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "install",
@@ -317,6 +325,8 @@ struct VPhoneCustomFirmwareInstallCommand: ParsableCommand {
         ways, so a `fw set-patches` since the last `fw patch` takes effect here
         and a patch turned off is reverted from its backup. Records the guest
         half of the patch receipt (PatchReceipt.plist) on success.
+
+        \(installAndKernelUpdatePlanHelp)
 
         Needs a prepared restore tree and root; the VM must be powered off.
         """,
@@ -416,10 +426,16 @@ struct VPhoneCustomFirmwareUpdateKernelCommand: ParsableCommand {
         is the one boot-chain change that reaches an installed guest without a
         restore, which always erases (see `restore --no-erase`).
 
-        The kernelcache is re-patched from the pristine copy kept in
-        FirmwareOriginals, so no restore tree and no prior `fw patch` is needed:
-        change the selection with `fw set-patches` (or the Launchpad patch
-        editor), then run this. Needs root, and the VM must be powered off.
+        With a valid plan and a pristine kernelcache in FirmwareOriginals,
+        change the selection with `fw set-patches` or the Launchpad patch
+        editor, then run this command without rerunning `fw patch`.
+
+        \(installAndKernelUpdatePlanHelp)
+
+        On an older VM without a plan, `fw set-patches` writes PatchSelection.plist,
+        so the next kernel update will require a matching PatchPlan.plist.
+
+        Needs root, and the VM must be powered off.
         """,
     )
 
@@ -454,6 +470,12 @@ struct VPhoneCustomFirmwareUpdateEnvironmentCommand: ParsableCommand {
         owner has selected it since the last install, and reverted from its
         backup or the dyld undo log if the owner has turned it off. Records the
         guest half of the patch receipt (PatchReceipt.plist) on success.
+
+        This update requires the VM's recorded PatchPlan.plist with Preset
+        and EnabledPatches. If the plan is missing, unreadable or invalid,
+        the update stops before opening Disk.img.
+        If a backup of this VM contains the matching plan, restore it before
+        retrying. Older VMs that never recorded a plan cannot use this update.
 
         A dyld-cache patch on a VM installed before the undo log existed cannot
         be reverted and is reported and left in place. The cryptex copy and the

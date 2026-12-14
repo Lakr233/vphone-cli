@@ -26,6 +26,8 @@ Each Launchpad machine runs with one installed `VPhone.bundle` version, its Core
    vphone-launchpad-cli vm set-bundle research-01 2.4.0-local.1a2b3c4d --update-environment
    ```
 
+   An environment update requires this VM’s recorded `PatchPlan.plist`. If the file is missing or cannot be read or decoded, the update stops before opening `Disk.img`. If a backup of this VM contains the matching plan, restore it before retrying. Older VMs that never recorded a plan cannot use this update.
+
 4. Start the machine and check it:
 
    ```sh
@@ -83,6 +85,10 @@ A machine is made of three layers, each taken from a bundle at a different time:
 | AVPBooter | The next `fw patch` |
 | Kernel patches | `cfw update-kernel` (keeps the data, no restore tree needed) |
 | The rest of the boot chain (TXM, DeviceTree, LLB) | Only a restore, which erases the guest |
+
+`cfw install` and `cfw update-kernel` check the recorded `PatchPlan.plist` before opening `Disk.img`. The plan must be readable and contain both `Preset` and `EnabledPatches`. If the plan is missing, these commands can proceed only when `PatchSelection.plist`, `PatchReceipt.plist` and `PatchPreset.plist` are all absent.
+
+On an older VM without a plan, `fw set-patches` writes `PatchSelection.plist`, so the next kernel update will require a plan. If a backup of this VM contains the matching plan, restore it before retrying.
 
 ## The default bundle
 

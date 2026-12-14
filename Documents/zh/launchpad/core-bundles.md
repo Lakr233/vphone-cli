@@ -26,6 +26,8 @@
    vphone-launchpad-cli vm set-bundle research-01 2.4.0-local.1a2b3c4d --update-environment
    ```
 
+   环境更新需要该虚拟机记录的 `PatchPlan.plist`。如果文件缺失、无法读取或无法解码，更新会在打开 `Disk.img` 前停止。如果该虚拟机的备份中有对应的补丁计划，可恢复该计划后重试。从未记录补丁计划的旧虚拟机无法执行此项更新。
+
 4. 启动虚拟机并检查：
 
    ```sh
@@ -83,6 +85,10 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 | AVPBooter | 下一次 `fw patch` |
 | 内核补丁 | `cfw update-kernel`（保留数据，不需要恢复目录） |
 | 启动链的其余部分（TXM、DeviceTree、LLB） | 只能重新恢复，这会抹掉客户机 |
+
+`cfw install` 和 `cfw update-kernel` 会在打开 `Disk.img` 前检查已记录的 `PatchPlan.plist`。补丁计划必须可读，且包含 `Preset` 和 `EnabledPatches` 两个字段。如果补丁计划缺失，只有在 `PatchSelection.plist`、`PatchReceipt.plist` 和 `PatchPreset.plist` 均不存在时，这两个命令才能继续执行。
+
+在没有补丁计划的旧虚拟机上，`fw set-patches` 会写入 `PatchSelection.plist`，因此下次更新内核时需要补丁计划。如果该虚拟机的备份中有对应的补丁计划，可恢复该计划后重试。
 
 ## 默认 bundle
 

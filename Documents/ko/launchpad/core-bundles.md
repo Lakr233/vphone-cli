@@ -26,6 +26,8 @@ Launchpad의 각 머신은 설치된 `VPhone.bundle` 버전 하나, 즉 코어 �
    vphone-launchpad-cli vm set-bundle research-01 2.4.0-local.1a2b3c4d --update-environment
    ```
 
+   환경을 업데이트하려면 이 가상 머신에 기록된 `PatchPlan.plist`가 필요합니다. 파일이 없거나 읽거나 디코딩할 수 없으면 `Disk.img`를 열기 전에 업데이트가 중단됩니다. 이 가상 머신의 백업에 해당 패치 계획이 있으면 복원한 뒤 다시 시도하세요. 패치 계획을 기록한 적이 없는 이전 가상 머신에서는 이 업데이트를 실행할 수 없습니다.
+
 4. 머신을 시작하고 확인합니다.
 
    ```sh
@@ -83,6 +85,10 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 | AVPBooter | 다음 `fw patch` |
 | 커널 패치 | `cfw update-kernel`(데이터 유지, 복원 트리 불필요) |
 | 나머지 부트 체인(TXM, DeviceTree, LLB) | 게스트를 지우는 복원으로만 가능 |
+
+`cfw install`과 `cfw update-kernel`은 `Disk.img`를 열기 전에 기록된 `PatchPlan.plist`를 확인합니다. 패치 계획은 읽을 수 있어야 하며 `Preset`과 `EnabledPatches`를 모두 포함해야 합니다. 패치 계획이 없으면 `PatchSelection.plist`, `PatchReceipt.plist`, `PatchPreset.plist`가 모두 없을 때만 두 명령을 계속 실행할 수 있습니다.
+
+패치 계획이 없는 이전 가상 머신에서 `fw set-patches`를 실행하면 `PatchSelection.plist`가 기록되므로 다음 커널 업데이트에는 패치 계획이 필요합니다. 이 가상 머신의 백업에 해당 패치 계획이 있으면 복원한 뒤 다시 시도하세요.
 
 ## 기본 번들
 
