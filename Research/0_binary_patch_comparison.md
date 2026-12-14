@@ -511,7 +511,7 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > vphoned's service profile ([service trimming](Guest/service_trimming.md)).
 
 > **CSSC kernel compatibility experiment (2026-10-25).**
-> `kernel-boot-cssc_emulation` targets iOS 27 with cloudOS 26.4. It reuses the
+> `kernel-boot-cssc_emulation` targets iOS 27 with cloudOS 26.4 or 27.x. It reuses the
 > kernel's undefined-instruction copyin, PAC-safe interrupt helpers and
 > signed-state check/sign ABI. Only known EL0 scalar CSSC words are evaluated;
 > unknown faults retain native triage. The single baseline-A64 payload occupies
