@@ -85,10 +85,9 @@ extension FirmwarePipeline {
     /// names none.
     func readGuestDevice(_ restoreDir: URL) -> VPhoneGuestDevice {
         let recorded = try? VPhoneVirtualMachineManifest.load(from: vmDirectory.appendingPathComponent("config.plist"))
-        // An Apple TV 4K has no IPSW: it is built over an Apple TV HD restore
-        // and takes its userland from an OTA, so the HD's manifest never lists
-        // it. Its own device tree, placed in the restore tree, presents it.
-        if let guest = recorded?.guestDevice, guest.restoreBase != nil {
+        // Apple TV 4K and the HomeView 27.2 OTA use the HD manifest,
+        // which does not list the guest whose board tree was staged.
+        if let guest = recorded?.guestDevice, guest.otaRestoreBase != nil {
             return guest
         }
         return VPhoneGuestDevice.detect(

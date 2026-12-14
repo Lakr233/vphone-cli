@@ -52,9 +52,9 @@ public struct VPhoneCloudOSOption: Sendable, Equatable {
 
 // MARK: - VPhoneOTARelease
 
-/// A full OTA update for a device Apple ships no IPSW for. `fw prepare`
+/// A full OTA update for a release without its own IPSW. `fw prepare`
 /// restores the base device's IPSW of `baseVersion` and takes this device's
-/// device tree and userland from the OTA (`VPhoneGuestDevice.restoreBase`).
+/// device tree and userland from the OTA (`VPhoneGuestDevice.otaRestoreBase`).
 public struct VPhoneOTARelease: Sendable, Equatable {
     public let productType: String
     public let version: String
@@ -566,12 +566,14 @@ public enum VPhoneFirmwareCatalog {
         ]),
     ]
 
-    /// tvOS releases of the Apple TV HD, one entry per IPSW, oldest first. Only
-    /// builds that have booted on the 26.4 kernel are listed; tvOS 27 dropped
-    /// the device, and no later Apple TV ships an IPSW.
+    /// Native tvOS restore images. The HD also supplies the restore base
+    /// for Apple TV 4K and HomeView 27.2 OTAs.
     static let tvReleases: [(devices: [String], releases: [(version: String, url: String)])] = [
         (devices: ["AppleTV5,3"], releases: [
             ("26.6", "https://updates.cdn-apple.com/2026SummerFCS/fullrestores/140-67287/F525C1FF-B49B-40AB-A5F4-A6F4A4847407/AppleTV5,3_26.6_23L773_Restore.ipsw"),
+        ]),
+        (devices: ["HomeAccessory17,1", "HomeAccessory17,2"], releases: [
+            ("27.3", "https://updates.cdn-apple.com/2026FallFCS/3f1c29a3-3ef4-4b35-b4fd-c3db59a4fe11/HomeAccessory17,1,HomeAccessory17,2_27.3_24V669_Restore.ipsw"),
         ]),
     ]
 
@@ -627,8 +629,8 @@ public enum VPhoneFirmwareCatalog {
         }?.cloudOS
     }
 
-    /// Full OTAs of devices without an IPSW, oldest first. Each has a
-    /// `tvReleases` entry of its `baseVersion` for its `restoreBase`. The keys
+    /// Full OTAs, oldest first. Each has an IPSW entry of its
+    /// `baseVersion` for its OTA restore device. The keys
     /// are from AppleDB or the device's Pallas response.
     public static let otaReleases: [VPhoneOTARelease] = [
         // HomeView 27.2 (Pallas, 2026-10-30), staged over the Apple TV HD restore base.
@@ -724,7 +726,7 @@ public enum VPhoneFirmwareCatalog {
     /// The URL of the base device's IPSW `release` is restored over.
     public static func restoreBaseURL(for release: VPhoneOTARelease) -> String? {
         guard let device = VPhoneGuestDevice.named(release.productType) else { return nil }
-        let base = device.restoreBase ?? device
+        let base = device.otaRestoreBase ?? device
         let releases = (iPhoneReleases + iPadReleases + tvReleases + homePodReleases + watchReleases).first { $0.devices.contains(base.productType) }?.releases
         return releases?.first { $0.version == release.baseVersion }?.url
     }
@@ -734,11 +736,10 @@ public enum VPhoneFirmwareCatalog {
     /// release uses. A cellular iPad gets its Wi-Fi model's; an Apple TV gets
     /// cloudOS 26.4, the only kernel its TPRO compatibility patch covers; a
     /// watch, and a HomePod of a release with one, gets the research board
-    /// cloudOS its kernelcache recipe covers, a HomePod otherwise cloudOS 26.4; a
-    /// device without an IPSW gets one per OTA for it, named for the OTA: the
-    /// base's IPSW when the OTA is of the same version, else the OTA itself,
-    /// which `fw prepare` restores over its base's IPSW; an unknown device
-    /// gets none. An OTA a Mac running `hostMacOS` cannot unpack is left out,
+    /// cloudOS its kernelcache recipe covers, a HomePod otherwise cloudOS 26.4.
+    /// OTA releases are merged with the device's native restores. A same-version
+    /// OTA uses its base IPSW URL and a later one names the OTA itself.
+    /// An OTA a Mac running `hostMacOS` cannot unpack is left out,
     /// so the newest pairing, which a creation without sources takes, is one
     /// this Mac can build.
     public static func pairings(for device: String, hostMacOS: Int = VPhoneOTARelease.hostMacOS) -> [VPhoneFirmwarePairing] {
@@ -755,20 +756,13 @@ public enum VPhoneFirmwareCatalog {
             }
         }
         guard guest.productType != VPhoneGuestDevice.iPhone17_3.productType else { return pairings }
-        let restored = guest.restoreBase ?? guest
         let otas = otaReleases.filter { $0.productType == guest.productType && $0.unpacks(onMacOS: hostMacOS) }
-        var releases = (iPhoneReleases + iPadReleases + tvReleases + homePodReleases + watchReleases).first { $0.devices.contains(restored.productType) }?.releases ?? []
-        if restored != guest {
-            releases = otas.compactMap { ota in
-                guard let base = releases.first(where: { $0.version == ota.baseVersion }) else { return nil }
-                return (version: ota.version, url: ota.version == base.version ? base.url : ota.url)
-            }
-        } else if guest.family == .homePod {
-            releases += otas.compactMap { ota in
-                guard restoreBaseURL(for: ota) != nil else { return nil }
-                return (version: ota.version, url: ota.url)
-            }
+        var releases = (iPhoneReleases + iPadReleases + tvReleases + homePodReleases + watchReleases).first { $0.devices.contains(guest.productType) }?.releases ?? []
+        releases += otas.compactMap { ota in
+            guard let base = restoreBaseURL(for: ota) else { return nil }
+            return (version: ota.version, url: ota.version == ota.baseVersion ? base : ota.url)
         }
+        if !otas.isEmpty { releases.sort { $0.version.compare($1.version, options: .numeric) == .orderedAscending } }
         return releases.map { release in
             let cloudOS = recommendedCloudOS(for: guest.family, version: release.version)
             return VPhoneFirmwarePairing(

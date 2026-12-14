@@ -52,6 +52,9 @@ public enum CustomFirmwareMachLookupExceptions {
     /// Keep this exception out of Campo's entitlement set.
     public static let homeViewServices = services + ["com.apple.MTLCompilerService"]
 
+    /// The 27.3 app grid requests artwork from iconservicesagent over XPC.
+    public static let homeView273Services = homeViewServices + ["com.apple.iconservices"]
+
     /// What the merge did.
     public struct Outcome: Sendable, Equatable {
         /// Size of the exception array after the merge.

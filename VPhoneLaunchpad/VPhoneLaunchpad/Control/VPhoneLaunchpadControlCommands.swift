@@ -839,13 +839,17 @@ struct VPhoneLaunchpadControlCommands {
     /// creation is the window's own, so interrupting the CLI only stops
     /// watching it.
     private func watchCreation(_ pipeline: VPhoneLaunchpadCreationPipeline, emit: @escaping Emit) async throws {
-        let follower = VPhoneLaunchpadLogFollower(url: pipeline.logFile)
+        // A reused machine name may still have an earlier creation log.
+        // Never advance the follower's offset through that file.
+        let follower = await pipeline.flushLog() ? VPhoneLaunchpadLogFollower(url: pipeline.logFile) : nil
         while pipeline.isRunning {
             try Task.checkCancellation()
-            await Task.detached { follower.drain(emit) }.value
+            if let follower { await Task.detached { follower.drain(emit) }.value }
             try await Task.sleep(for: .milliseconds(500))
         }
-        await Task.detached { follower.drain(emit) }.value
+        if let follower, await pipeline.flushLog() {
+            await Task.detached { follower.drain(emit) }.value
+        }
         if let failure = pipeline.failure {
             throw failure
         }

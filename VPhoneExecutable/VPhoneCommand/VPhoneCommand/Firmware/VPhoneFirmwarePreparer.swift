@@ -113,7 +113,8 @@ enum VPhoneFirmwarePreparer {
             throw ValidationError("The local iOS 16 experiment is limited to iPhone15,2 16.6.1 with cloudOS 26.1.")
         }
         let ota: (file: URL, key: String?, version: String, build: String)?
-        if device.restoreBase != nil || (device.family == .homePod && otaSource != nil) {
+        let restored = device.restoreDevice(for: phone.productTypes)
+        if restored != device || (device.family == .homePod && otaSource != nil) {
             ota = try resolveOTA(
                 otaSource,
                 key: otaKey,
@@ -124,11 +125,8 @@ enum VPhoneFirmwarePreparer {
             )
         } else { ota = nil }
         if ota == nil, otaSource != nil || otaKey != nil {
-            throw ValidationError("--ota-source and --ota-key require an OTA userland device, such as AppleTV14,1 or HomePod mini.")
+            throw ValidationError("--ota-source and --ota-key require an OTA userland restore. Omit them for a native \(device.productType) IPSW.")
         }
-        // Such a device is restored from its base's IPSW, so the tree and its
-        // manifest are the base's; the VM records the device itself.
-        let restored = device.restoreBase ?? device
 
         // Preparation must use the same selection as patch/install: a serial
         // configuration with the GPU disabled must not restore another PCC VM
@@ -380,17 +378,17 @@ enum VPhoneFirmwarePreparer {
             cloudOSSource, in: ipswCacheDirectory, connections: downloadConnections, label: "downloading cloudOS IPSW",
         )
         try VPhoneIPSWCache.checkPair(iPhone: phone, cloudOS: cloud)
-        // A device without an IPSW of its own is restored from its base's,
-        // so the IPSW must cover the base.
+        // A shared IPSW can cover either HomeView board. Only the older
+        // OTA path uses the HD identity for the restore tree.
         let wanted = VPhoneGuestDevice.named(productType)
-        let base = wanted?.restoreBase
-        let restored = VPhoneIPSWCache.guestDevice(for: phone, preferring: base?.productType ?? productType) ?? .default
-        if let productType, (base ?? wanted) != restored {
-            throw Error.deviceNotInSource(base?.productType ?? productType, available: phone.productTypes)
+        let expected = wanted?.restoreDevice(for: phone.productTypes)
+        let restored = VPhoneIPSWCache.guestDevice(for: phone, preferring: expected?.productType) ?? .default
+        if let productType, expected != restored {
+            throw Error.deviceNotInSource(expected?.productType ?? productType, available: phone.productTypes)
         }
         try checkIPhoneName(iPhoneSource, archive: phone, device: restored)
-        let device = base == nil ? restored : wanted ?? restored
-        let over = base.map { " over the \($0.productName) IPSW" } ?? ""
+        let device = wanted ?? restored
+        let over = restored == device ? "" : " over the \(restored.productName) IPSW"
         print("[+] \(device.productType) \(phone.version) (\(phone.build))\(over); cloudOS \(cloud.version) (\(cloud.build))")
         return (phone, cloud, device)
     }

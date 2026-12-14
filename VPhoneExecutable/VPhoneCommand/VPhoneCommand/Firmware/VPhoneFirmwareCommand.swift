@@ -268,7 +268,7 @@ struct VPhoneFirmwarePrepareCommand: ParsableCommand {
             throw ValidationError("vphone runs \(VPhoneGuestDevice.known.map(\.productType).joined(separator: ", ")) guests, not \(device).")
         }
         if otaSource != nil || otaKey != nil,
-           VPhoneGuestDevice.named(device)?.restoreBase == nil,
+           VPhoneGuestDevice.named(device)?.otaRestoreBase == nil,
            VPhoneGuestDevice.named(device)?.family != .homePod {
             throw ValidationError("--ota-source and --ota-key require an OTA userland device, such as --device AppleTV14,1 or AudioAccessory5,1.")
         }

@@ -575,7 +575,7 @@ struct FirmwarePatchSetCatalogTests {
 
     @Test
     func `Extended adds the applicable manual patches except device-specific repairs`() throws {
-        for base in ["18.6.2", "26.4", "27.0", "27.1", "27.2"] {
+        for base in ["18.6.2", "26.4", "27.0", "27.1", "27.2", "27.3"] {
             let version = VPhoneVersion(base)
             let cloud = VPhoneVersion("26.4")
             let standard = try VPhonePatchPlan.resolve(
@@ -594,6 +594,11 @@ struct FirmwarePatchSetCatalogTests {
                 FirmwarePatchSetCatalog.manualOnlyPatches.contains($0.identifier)
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewProfileLookup
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewDisplayLookups
+                    && $0.identifier != FirmwareGuestDisplayPatchSet.homeViewSwapEnd
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewCampoDisplay
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewNetwork
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewWidgetFallback
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewHomeGesture
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewSetupBypass
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewEnvironmentService
                     && $0.identifier != FirmwareGuestSystemPatchSet.visionOSNonfatalServices

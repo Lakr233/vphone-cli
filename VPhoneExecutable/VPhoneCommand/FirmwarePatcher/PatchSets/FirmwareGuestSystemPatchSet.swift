@@ -192,6 +192,12 @@ public enum FirmwareGuestSystemPatchSet {
     public static let jetsamDisableAllowed = "system-jetsamproperties-cfw-disable_allowed"
     public static let homeViewProfileLookup = "system-userprofilesd-exp-keybag_lookup"
     public static let homeViewDisplayLookups = "system-breadboard-exp-mach_lookup"
+    public static let homeViewCampoDisplay = "system-campo-exp-homeview_display"
+    public static let homeViewNetwork = "system-breadboard-exp-wired_network"
+    public static let homeViewWidgetFallback = "system-breadboard-exp-widget_fallback"
+    public static let homeViewHomeGesture = "system-breadboard-exp-home_gesture"
+    public static let homeViewLibrary = "/usr/lib/vphome"
+    public static let homeViewPolicy = "/usr/share/vphone/HomeView.plist"
     public static let homeViewSetupBypass = "system-homeview-exp-setup_bypass"
     public static let homeViewEnvironmentService = "dyld-exp-homeview_environment_service"
     public static let homeViewSetupPath = "/usr/share/vphone/HomeViewSetup.plist"
@@ -244,6 +250,9 @@ public enum FirmwareGuestSystemPatchSet {
     ]
 
     private static let ios27 = VPhonePatchApplicability(iOSBase: .major(27))
+    private static let homeViewServices = VPhonePatchApplicability(
+        iOSBase: .oneOf([.release(major: 27, minor: 2), .release(major: 27, minor: 3)]),
+    )
     private static let visionOSDisplayServices = VPhonePatchApplicability(
         iOSBase: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
         cloudOS: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
@@ -470,14 +479,42 @@ public enum FirmwareGuestSystemPatchSet {
                 title: "HomeView guest profile keybag access",
                 summary: "Adds only the native Keybag/UserManager Mach service lookup to userprofilesd's temporary sandbox so its guest-profile request can reach the service on the older research kernel. Preserves authorization checks and original entitlements; reversible from backup.",
                 target: .guestExecutable(path: "/System/Library/PrivateFrameworks/UserProfilesDaemon.framework/Support/userprofilesd"),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
+                applicability: homeViewServices,
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewDisplayLookups,
                 title: "HomeView shell display access",
-                summary: "Adds backboard/frontboard and Metal compiler Mach service lookups to BreadBoard's temporary sandbox for the older research kernel. Preserves its existing entitlements and keeps an executable backup for deselection.",
+                summary: "Adds backboard/frontboard and Metal compiler lookups to BreadBoard, plus IconServices on 27.3. Preserves its existing entitlements and keeps an executable backup for deselection.",
                 target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
+                applicability: homeViewServices,
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewNetwork,
+                title: "HomeView wired connectivity",
+                summary: "Lets BreadBoard observe the VM's network path when there is no Wi-Fi radio. The indicator follows connection changes.",
+                target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
+                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewWidgetFallback,
+                title: "HomeView widget fallback",
+                summary: "Uses the single-widget layout and a local Calendar Month tile on the guest app grid.",
+                target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
+                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewHomeGesture,
+                title: "HomeView app dismissal",
+                summary: "Routes bottom-edge swipes to HomeView’s app dismissal gesture while an app is in the foreground.",
+                target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
+                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewCampoDisplay,
+                title: "HomeView Siri display access",
+                summary: "Lets the Siri AI app initialize its display using Campo’s backboard and frontboard services on HomeView 27.3.",
+                target: .guestExecutable(path: "/Applications/Siri AI.app/Siri AI"),
+                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewSetupBypass,

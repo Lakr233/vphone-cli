@@ -159,6 +159,10 @@ final class VPhoneLaunchpadCreationPipeline {
         log.url
     }
 
+    func flushLog() async -> Bool {
+        await log.flush()
+    }
+
     /// The machine asked for.
     var machine: VPhoneLaunchpadMachinePath {
         options.machine

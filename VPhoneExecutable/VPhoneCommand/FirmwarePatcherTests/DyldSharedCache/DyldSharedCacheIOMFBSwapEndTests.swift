@@ -305,10 +305,10 @@ private enum SwapEndCallSetup {
 // MARK: - 1 · The anchor, with no cache in sight
 
 struct DyldSharedCacheIOMFBSwapEndShapeTests {
-    @Test
-    func `The finder lands on the size move of the external-method call set-up`() throws {
+    @Test(arguments: [SwapEndCallSetup.sourceSize, 0x830])
+    func `The finder lands on the size move of the external-method call set-up`(size: UInt16) throws {
         let disassembler = ARM64Disassembler()
-        let code = try #require(SwapEndCallSetup.assemble())
+        let code = try #require(SwapEndCallSetup.assemble(size: size))
         let instructions = SwapEndCallSetup.disassemble(code, disassembler)
         #expect(instructions.count == 7)
 
@@ -331,8 +331,39 @@ struct DyldSharedCacheIOMFBSwapEndShapeTests {
             ),
         )
         #expect(decoded.register == DyldSharedCacheIOMFBSwapEndPatcher.sizeRegister)
-        #expect(decoded.immediate == Int64(SwapEndCallSetup.sourceSize))
+        #expect(decoded.immediate == Int64(size))
         print("[shape] size move at index \(site.index): \(site.instruction)")
+    }
+
+    @Test
+    func `HomeView 24V669 realigns the frame token only for the 27 handler`() throws {
+        typealias Patcher = DyldSharedCacheIOMFBSwapEndPatcher
+        let decoder = ARM64Disassembler()
+        let code = try #require(SwapEndCallSetup.assemble(size: 0x830))
+        var instructions = SwapEndCallSetup.disassemble(code, decoder)
+        let site = try #require(Patcher.findSizeInstruction(in: instructions, disassembler: decoder))
+        let adjustment = try #require(try Patcher.homeViewInputAdjustment(
+            in: instructions, site: site, originalSize: 0x830, targetSize: 0x6e0,
+        ))
+        #expect(adjustment.address == instructions[1].address)
+        let add = try #require(decoder.disassembleOne(adjustment.bytes))
+        let operands = try #require(add.detail?.operands)
+        #expect(add.mnemonic == "add")
+        #expect(operands[0].reg.name == "x2")
+        #expect(operands[1].reg.name == "x19")
+        #expect(0xf0 - operands[2].imm == 0x98)
+        #expect(try Patcher.homeViewInputAdjustment(
+            in: instructions, site: site, originalSize: 0x830, targetSize: 0x588,
+        ) == nil)
+        instructions[1] = add
+        #expect(try Patcher.homeViewInputAdjustment(
+            in: instructions, site: site, originalSize: 0x6e0, targetSize: 0x6e0,
+        ) == nil)
+        #expect(throws: PatcherError.self) {
+            try Patcher.homeViewInputAdjustment(
+                in: instructions, site: site, originalSize: 0x830, targetSize: 0x6e0,
+            )
+        }
     }
 
     @Test
@@ -365,9 +396,8 @@ struct DyldSharedCacheIOMFBSwapEndShapeTests {
 
     @Test
     func `The replacement is the encoder's MOVZ, for every size a base kernel wants`() throws {
-        // 0x560 is the 26.1 base, 0x588 the 26.4 one; both are passed by
-        // `cfw_install*.sh` / `cfw-kit` today.
-        for size: UInt16 in [0x560, 0x588] {
+        // 26.1, 26.4, and 26.4 with the 27 swap handler for HomeView.
+        for size: UInt16 in [0x560, 0x588, 0x6e0] {
             let encoded = try #require(ARM64Encoder.encodeMovzW(rd: 3, imm16: size))
             #expect(encoded.count == 4)
             let decoded = try #require(

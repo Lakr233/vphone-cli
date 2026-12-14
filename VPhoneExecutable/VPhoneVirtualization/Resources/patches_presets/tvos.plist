@@ -76,6 +76,11 @@
 			<string>system-videocodecd-cfw-pv_decoder_flow</string>
 			<string>system-userprofilesd-exp-keybag_lookup</string>
 			<string>system-breadboard-exp-mach_lookup</string>
+			<string>dyld-exp-homeview_swapend</string>
+			<string>system-campo-exp-homeview_display</string>
+			<string>system-breadboard-exp-wired_network</string>
+			<string>system-breadboard-exp-widget_fallback</string>
+			<string>system-breadboard-exp-home_gesture</string>
 			<string>system-homeview-exp-setup_bypass</string>
 			<string>dyld-exp-homeview_environment_service</string>
 			<string>system-homepod-exp-top_cap</string>

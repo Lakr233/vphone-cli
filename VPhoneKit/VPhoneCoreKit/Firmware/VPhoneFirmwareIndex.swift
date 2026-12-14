@@ -58,10 +58,15 @@ public enum VPhoneFirmwareIndex {
 
     // MARK: - Queries
 
-    /// Every released iOS restore URL for one device identifier, newest first.
+    /// Every released restore URL for one device identifier, newest first.
     /// AppleDB files an iPad's releases under iPadOS, a watch's under watchOS.
     public static func restoreURLs(forDevice device: String) async throws -> [String] {
-        try await releases(os: device.hasPrefix("iPad") ? "iPadOS" : device.hasPrefix("Watch") ? "watchOS" : "iOS", device: device)
+        // HomeView's shared restore is in the bundled catalog. Its earlier
+        // OTA is not a candidate for an IPSW version or build selector.
+        if VPhoneGuestDevice.named(device)?.family == .homeView {
+            return VPhoneFirmwareCatalog.pairings(for: device).reversed().map(\.iosURL).filter { $0.hasSuffix(".ipsw") }
+        }
+        return try await releases(os: device.hasPrefix("iPad") ? "iPadOS" : device.hasPrefix("Watch") ? "watchOS" : "iOS", device: device)
             .map(\.url.absoluteString)
     }
 

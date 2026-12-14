@@ -32,10 +32,10 @@
 //     mov x5, #0
 //     bl  _io_connect_method
 //
-// The `mov w3, #<size>` immediate is the one thing this patcher rewrites.
+// HomeView 24V669 also needs the input pointer realigned. Its frame token
+// and four layer IDs moved together, so a size-only rewrite loses every swap.
 //
-// Nothing about the *source* size is written down here: it is discovered, never
-// matched, so the patch fires on any userland that has this call shape. The site
+// The size is discovered from the call, independently of the layout. The site
 // is found by resolving `_kern_SwapEnd` through the cache's own symbol tables,
 // disassembling it, and anchoring on the semantic call-setup shape — the
 // selector `mov w1, #5`, then the size `mov w3, #imm`, then the zeroed
@@ -66,9 +66,7 @@ public struct DyldSharedCacheIOMFBSwapEndPatch: Sendable {
     public let targetSize: UInt32
     /// True when the userland already sent `targetSize`, so nothing was written.
     public let wasAlreadyCorrect: Bool
-    /// Sites written. 1 when the immediate was rewritten, 0 otherwise — the
-    /// number the Python's `patched`/`already` distinction implies, made
-    /// explicit so a parity run can compare it.
+    /// Instructions rewritten in the call setup.
     public let sitesWritten: Int
     /// Re-attestation of the pages the write dirtied; `nil` on a dry run.
     public let reattestation: DyldSharedCacheReattestation?
@@ -190,6 +188,12 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
         let siteVMA = site.instruction.address
         let originalSize = UInt32(truncatingIfNeeded: current.immediate)
         let wasAlreadyCorrect = originalSize == targetSize
+        let alignment = try homeViewInputAdjustment(
+            in: instructions, site: site, originalSize: originalSize, targetSize: targetSize,
+        )
+        if let alignment {
+            log?("      [.] HomeView SwapEnd input at 0x\(hex(alignment.address)): connection +0x18 -> +0x58")
+        }
 
         if wasAlreadyCorrect {
             log?(
@@ -209,12 +213,18 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
             log?("  [.] dry-run: would re-attest the page holding 0x\(hex(siteVMA))")
         } else {
             chunks.clearRecordedWrites()
+            if let alignment {
+                try chunks.write(at: alignment.address, alignment.bytes)
+            }
             if !wasAlreadyCorrect {
                 try chunks.write(at: siteVMA, replacement)
             }
             log?("  [.] re-attesting modified page(s)...")
             reattestation = try DyldSharedCacheCodeSignature.reattestRecordedWrites(in: chunks, log: log)
 
+            if let alignment, try chunks.bytesAtVMA(alignment.address, length: alignment.bytes.count) != alignment.bytes {
+                throw PatcherError.patchVerificationFailed("HomeView SwapEnd input pointer at 0x\(hex(alignment.address))")
+            }
             let readBack = try chunks.bytesAtVMA(siteVMA, length: replacement.count)
             guard readBack == replacement else {
                 throw PatcherError.patchVerificationFailed(
@@ -231,12 +241,30 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
             originalSize: originalSize,
             targetSize: targetSize,
             wasAlreadyCorrect: wasAlreadyCorrect,
-            sitesWritten: (dryRun || wasAlreadyCorrect) ? 0 : 1,
+            sitesWritten: (dryRun || wasAlreadyCorrect) ? 0 : (alignment == nil ? 1 : 2),
             reattestation: reattestation,
         )
     }
 
     // MARK: - The replacement instruction
+
+    /// _kern_SwapBegin writes the token at connection +0xf0 on 24V669
+    /// and +0xb0 on 26.x. SwapSetLayer's surface IDs follow at +0xf4
+    /// and +0xb4. Present the region where the token is at payload +0x98.
+    static func homeViewInputAdjustment(
+        in instructions: [ARM64Instruction], site: SizeSite, originalSize: UInt32, targetSize: UInt32,
+    ) throws -> (address: UInt64, bytes: Data)? {
+        guard originalSize == 0x830, targetSize == 0x6e0 else { return nil }
+        guard site.index >= 2 else { throw PatcherError.patchSiteNotFound("HomeView SwapEnd input") }
+        let input = instructions[site.index - 2]
+        guard input.mnemonic == "add", let operands = input.detail?.operands, operands.count == 3,
+              operands[0].type == .register, operands[0].reg.name == "x2",
+              operands[1].type == .register, operands[1].reg.name == "x19",
+              operands[2].type == .immediate, operands[2].imm == 0x18, operands[2].shift.amount == 0,
+              let bytes = ARM64Encoder.encodeAddImm12(rd: 2, rn: 19, imm12: 0x58)
+        else { throw PatcherError.patchSiteNotFound("HomeView SwapEnd input (add x2, x19, #0x18)") }
+        return (input.address, bytes)
+    }
 
     /// The `mov w3, #targetSize` that replaces the userland's own size move.
     ///
