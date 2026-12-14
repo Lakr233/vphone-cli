@@ -237,11 +237,12 @@ until `apps.refresh` is called.
 repairs the record for a bootstrap already identified by the completion marker
 without running another install. The reply includes the tag,
 bootstrap path, registration record, and launchd status. A successful bootstrap
-writes `/private/var/db/vphoned/bootstrap.json` on the writable data volume;
+writes `/private/var/db/vphoned/bootstrap.plist` on the writable data volume;
 later requests refuse to bootstrap again while that record describes an installed
-bootstrap. Older records beside the vphoned binary are read when no data-volume
-record exists. Uninstall writes a tombstone so a legacy record on a read-only
-system volume cannot reappear.
+bootstrap. Without it, an earlier JSON record (`bootstrap.json` there, or
+`.vphoned-boostrap-completed` beside the vphoned binary) is converted to the
+property list and `bootstrap.json` is removed. Uninstall writes a tombstone so a
+legacy record on a read-only system volume cannot reappear.
 The VM window exposes the same operation at Guest > Install Bootstrap…;
 choose Rootless or RootHide in the confirmation sheet. The item is enabled
 when vphoned advertises `bootstrap_install`. Its sheet polls
