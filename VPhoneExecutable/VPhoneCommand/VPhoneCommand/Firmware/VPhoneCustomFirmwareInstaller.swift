@@ -2135,6 +2135,11 @@ struct VPhoneCustomFirmwareInstaller {
         isolate([textRecognition]) {
             if plan?.isEnabled(textRecognition) == true {
                 textRecognitionModels = try installTextRecognitionModels(system: system)
+                // A skipped update leaves the existing model sources and cache patch intact.
+                // Keep the receipt accurate so a later disable can revert the cache patch.
+                if !textRecognitionModels && priorGuest.contains(textRecognition) {
+                    live.insert(textRecognition)
+                }
             } else if try CustomFirmwareTextRecognitionModels.uninstall(system: system) {
                 print("  [+] \(textRecognition): removed the TextRecognition model sources it added")
             }
