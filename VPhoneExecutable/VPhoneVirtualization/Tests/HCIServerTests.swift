@@ -273,6 +273,10 @@ final class Fixture {
 enum HCIServerTests {
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.count == 2 {
+            try await testSerialController(path: CommandLine.arguments[1])
+            return
+        }
         redirectOutput()
         defer { try? FileManager.default.removeItem(at: outputURL) }
 
@@ -296,6 +300,58 @@ enum HCIServerTests {
         try await testBackendStartThrows()
         try await testBackendClosed()
         log("all HCI server tests passed")
+    }
+
+    /// Optional hardware test. Play the guest over a socketpair and use the
+    /// production server, packet stage and serial backend with the real board.
+    @MainActor
+    static func testSerialController(path: String) async throws {
+        let backend = try VPhoneSerialHCIBackend(path: path)
+        var peers: [Peer] = []
+        let server = VPhoneBluetoothHCIServer(capture: nil, openStream: {
+            var pair: [Int32] = [0, 0]
+            precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+            peers.append(Peer(fd: pair[1]))
+            return VPhoneGuestStream(connection: StandInConnection(fileDescriptor: pair[0]))
+        }, backend: backend)
+        defer {
+            server.stop()
+            for peer in peers { close(peer.fd) }
+        }
+        for index in 0 ..< 2 {
+            server.guestDidConnect()
+            await waitFor("guest stream") { peers.count > index }
+            let peer = peers[index]
+            peer.write(await peer.upgradeReply())
+            // Exercise the compatibility stage with the documented guest LE
+            // mask, buffer negotiation and optional commands as well as reads.
+            let commands: [(UInt16, [UInt8])] = [
+                (0x0c03, []), (0x1001, []), (0x1002, []), (0x1003, []), (0x2003, []),
+                (0x0c63, Array(repeating: 0, count: 8)),
+                (0x2001, [0x7f, 0xfa, 0x86, 0x3f, 0xff, 0xfb, 0x8f, 0x80]),
+                (0x2002, []), (0x201c, []), (0x200f, []), (0x1005, []),
+                (0x0c33, [0xfd, 0x03, 0, 10, 0, 0, 0]), (0x0c31, [1]), (0x0c5b, [1]),
+                (0x0c03, []),
+            ]
+            for (opcode, parameters) in commands {
+                let low = UInt8(truncatingIfNeeded: opcode), high = UInt8(opcode >> 8)
+                let name = String(format: "HCI 0x%04x", opcode)
+                peer.write(serverFrame(opcode: 2, [1, low, high, UInt8(parameters.count)] + parameters))
+                await waitFor(name) {
+                    peer.pump()
+                    return clientBinaryPayloads(peer.received)?.isEmpty == false
+                }
+                let reply = clientBinaryPayloads(peer.received)![0]
+                expect(reply.count >= 7 && reply[0] == 4 && reply[1] == 14 &&
+                    reply[4] == low && reply[5] == high && reply[6] == 0, "\(name) Command Complete")
+                if opcode == 0x1003 {
+                    expect(reply.count == 15 && reply[11] & 0x60 == 0x40, "BR/EDR and LE supported")
+                }
+                peer.received.removeAll()
+            }
+            server.guestDidDisconnect()
+            await peer.waitForEOF()
+        }
     }
 
     static func testDecoder() {

@@ -14,6 +14,8 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     @Flag(name: .customLong("headless"), help: "Boot without a VM window or menu bar") var headless = false
     @Option(help: "Expose the guest HTTP/WebSocket API on host:port (for example 127.0.0.1:8765)")
     var apiListen: String?
+    @Option(help: "Use a 921600-baud H4 controller on /dev/cu.* for this boot (requires --hardware-bluetooth in vm config)")
+    var bluetoothSerial: String?
     @Option(help: "Kernel GDB debug stub port on host (omit for system-assigned; valid: 6000...65535)")
     var kernelDebugPort: Int?
     @Option(name: .shortAndLong, help: "Resource base override (default: inferred from the running binary path)")
@@ -26,6 +28,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     var timeout: Int?
 
     func validate() throws {
+        if dfu, bluetoothSerial != nil {
+            throw ValidationError("--bluetooth-serial is unavailable with --dfu.")
+        }
         if dfu, apiListen != nil {
             throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
         }
@@ -91,6 +96,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             dfu: dfu,
             headless: headless,
             apiListen: apiListen,
+            bluetoothSerial: bluetoothSerial,
             kernelDebugPort: kernelDebugPort,
         )
         let args = boot.bootArguments
@@ -136,6 +142,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         if let root = lib.libraryRoot { arguments += ["-l", root] }
         if headless { arguments.append("--headless") }
         if let apiListen { arguments += ["--api-listen", apiListen] }
+        if let bluetoothSerial { arguments += ["--bluetooth-serial", bluetoothSerial] }
         if let kernelDebugPort { arguments += ["--kernel-debug-port", String(kernelDebugPort)] }
         if let projectRoot { arguments += ["-p", projectRoot] }
         arguments += Array(repeating: "-v", count: verboseCount)

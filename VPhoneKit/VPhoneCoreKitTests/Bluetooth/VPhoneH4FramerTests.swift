@@ -6,6 +6,17 @@ struct VPhoneH4FramerTests {
     private let command: [UInt8] = [0x01, 0x03, 0x0c, 0x00]
     private let acl: [UInt8] = [0x02, 0x01, 0x00, 0x01, 0x00, 0xff]
 
+    @Test func `serial input accepts fragmented events interleaved with ACL but rejects commands`() throws {
+        var framer = VPhoneH4Framer(direction: .fromController)
+        let reset: [UInt8] = [4, 14, 4, 1, 3, 12, 0]
+        #expect(try framer.append(Data(reset.prefix(2))).isEmpty)
+        let packets = try framer.append(Data(reset.dropFirst(2) + acl + reset))
+        #expect(packets.map(\.bytes) == [Data(reset), Data(acl), Data(reset)])
+        #expect(throws: VPhoneH4Framer.Failure.unknownIndicator(1)) {
+            try framer.append(Data(command))
+        }
+    }
+
     @Test func `one whole command and one whole ACL packet`() throws {
         var framer = VPhoneH4Framer()
         #expect(try framer.append(Data(command)) == [VPhoneH4Packet(Data(command))])

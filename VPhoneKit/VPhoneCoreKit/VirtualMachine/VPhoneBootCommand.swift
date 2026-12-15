@@ -60,6 +60,9 @@ public struct VPhoneBootCommand: ParsableCommand {
     @Option(help: "Expose the guest HTTP/WebSocket API on the host, for example 127.0.0.1:8765")
     public var apiListen: String?
 
+    @Option(help: "Use a 921600-baud H4 serial controller instead of a USB dongle (requires hardware Bluetooth)")
+    public var bluetoothSerial: String?
+
     @Option(help: "Kernel GDB debug stub port on host (omit for system-assigned port; valid: 6000...65535)")
     public var kernelDebugPort: Int?
 
@@ -81,6 +84,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         dfu: Bool = false,
         headless: Bool = false,
         apiListen: String? = nil,
+        bluetoothSerial: String? = nil,
         kernelDebugPort: Int? = nil,
         vphonedBin: String = ".vphoned.signed",
         installIPA: URL? = nil,
@@ -89,6 +93,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         self.dfu = dfu
         self.headless = headless
         self.apiListen = apiListen
+        self.bluetoothSerial = bluetoothSerial
         self.kernelDebugPort = kernelDebugPort
         self.vphonedBin = vphonedBin
         self.installIPA = installIPA
@@ -105,6 +110,9 @@ public struct VPhoneBootCommand: ParsableCommand {
 
     public mutating func validate() throws {
         let manifest = try VPhoneVirtualMachineManifest.load(from: config)
+        if bluetoothSerial != nil, dfu || !manifest.usesHardwareBluetooth {
+            throw ValidationError("--bluetooth-serial requires hardware Bluetooth and a normal boot.")
+        }
         let bundle = VPhoneBundle(url: config.deletingLastPathComponent(), manifest: manifest)
         // In DFU too: a restore would rewrite the disk every clone shares.
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
@@ -178,6 +186,9 @@ public struct VPhoneBootCommand: ParsableCommand {
         }
         if let apiListen {
             args += ["--api-listen", apiListen]
+        }
+        if let bluetoothSerial {
+            args += ["--bluetooth-serial", bluetoothSerial]
         }
         if vphonedBin != ".vphoned.signed" {
             args += ["--vphoned-bin", vphonedBin]

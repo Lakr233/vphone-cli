@@ -111,7 +111,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
 
         let vm = try VPhoneVirtualMachine(options: options)
         self.vm = vm
-        let bluetooth = try await selectBluetoothDongle(
+        let bluetooth = try await selectBluetoothController(
             for: vm, machineDirectory: options.configURL.deletingLastPathComponent(),
         )
 
@@ -162,10 +162,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                     bluetoothHCIServer = VPhoneBluetoothHCIServer(
                         capture: bluetooth.capture,
                         openStream: { try await control.openGuestStream() },
-                        backend: VPhoneUSBHCIBackend(
-                            transport: bluetooth.transport,
-                            reopen: { try VPhoneUSBBluetoothDongles.open(bluetooth.dongle) },
-                        ),
+                        backend: bluetooth.backend,
                     )
                 }
                 if let listen = command.apiListen {
@@ -509,18 +506,27 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         menuController?.updatePauseItem()
     }
 
-    // MARK: - Bluetooth dongle
+    // MARK: - Bluetooth controller
 
-    /// The USB Bluetooth dongle the VM boots with, opened, and its capture writer when capture is
+    private typealias BluetoothController = (backend: any VPhoneHCIBackend, capture: VPhoneBTSnoopWriter?)
+
+    /// The Bluetooth controller the VM boots with, opened, and its capture writer when capture is
     /// on, or nil to boot without one. A window asks when there is no single free dongle; a
     /// headless VM takes the first free one or fails. Throws when the user cancels or no dongle
     /// can be used headless.
     @MainActor
-    private func selectBluetoothDongle(
+    private func selectBluetoothController(
         for vm: VPhoneVirtualMachine, machineDirectory: URL,
-    ) async throws -> (transport: VPhoneIOUSBHostTransport, dongle: VPhoneBluetoothDongle, capture: VPhoneBTSnoopWriter?)? {
+    ) async throws -> BluetoothController? {
         guard !command.dfu, vm.usesHardwareBluetooth else { return nil }
         let vmName = VPhoneDockName.name(forConfig: command.config)
+        if let path = command.bluetoothSerial {
+            let backend = try VPhoneSerialHCIBackend(path: path)
+            let capture = try await createCapture(
+                for: vm, in: machineDirectory, closingOnFailure: backend, vmName: vmName,
+            )
+            return (backend, capture)
+        }
         var present = VPhoneUSBBluetoothDongles.present()
         while true {
             let dongle: VPhoneBluetoothDongle
@@ -560,10 +566,13 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 continue
             }
             print("[bluetooth-hci] using \(dongle.label)")
-            let capture = try await createCapture(
-                for: vm, in: machineDirectory, closingOnFailure: transport, vmName: vmName,
+            let backend = VPhoneUSBHCIBackend(
+                transport: transport, reopen: { try VPhoneUSBBluetoothDongles.open(dongle) },
             )
-            return (transport, dongle, capture)
+            let capture = try await createCapture(
+                for: vm, in: machineDirectory, closingOnFailure: backend, vmName: vmName,
+            )
+            return (backend, capture)
         }
     }
 
@@ -573,7 +582,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func createCapture(
         for vm: VPhoneVirtualMachine, in machineDirectory: URL,
-        closingOnFailure transport: VPhoneIOUSBHostTransport, vmName: String,
+        closingOnFailure transport: any VPhoneHCIBackend, vmName: String,
     ) async throws -> VPhoneBTSnoopWriter? {
         guard vm.capturesBluetooth else { return nil }
         let url = machineDirectory.appendingPathComponent(VPhoneBluetoothHCIServer.captureFileName)
@@ -619,7 +628,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func confirmBootWithoutBluetooth(
         title: String, message: String, vmName: String,
-    ) async throws -> (transport: VPhoneIOUSBHostTransport, dongle: VPhoneBluetoothDongle, capture: VPhoneBTSnoopWriter?)? {
+    ) async throws -> BluetoothController? {
         let response = await withCheckedContinuation { continuation in
             VPhoneAlert.present(
                 title: title, message: message, style: .warning,
