@@ -8680,3 +8680,53 @@ SplashBoard writes uncompressed files and calls `APFSIOC_MARK_PURGEABLE`
 (`0xc0084a44`), and pre-27 `AppleFSCompression` (`get_compression_info` capped
 at `1..14`) matches the 10-type `AppleFSCompressionTypeZlib.kext` table shipped
 in 18.6 and 26.1–26.6 kernels.
+
+## ARM64E_X1 exception port under the cloudOS 27 IPC policy (2026-12-15)
+
+`kernel-boot-x1_exception_port` (`patchX1ExceptionPort`,
+`Kernel/CustomFirmwarePatches/Process/KernelCustomFirmwarePatchX1ExceptionPort.swift`)
+is boot-essential, gated to `iOSBase: .major(27)` with `cloudOS: .major(27)`,
+and blocked in the Apple TV, HomeView and HomePod presets.
+
+**Symptom.** iOS 27.2 on the cloudOS 27.2 kernel mix (`27.2_24B119`) panics
+during boot on iPhone19,2 and iPhone19,4 in `bank_get_value`
+(`SEND_PREPROCESS`, `BANK_DEFAULT_TASK_VALUE`) on a NULL `task->bank_context`,
+on calaccessd's first voucher send.
+
+**Cause.** launchdhook registers an `EXC_MASK_BAD_INSTRUCTION` port for
+ARM64E_X1 lowering and propagates it to children with
+`posix_spawnattr_setexceptionports_np`. The cloudOS 27 exception-port policy
+in `set_exception_behavior_allowed` rejects that port with
+`KERN_INVALID_RIGHT` (0x11). posix_spawn then fails with `EINVAL` after the
+exec point of no return: `proc_transstart` and `task_bank_init` are skipped
+on a task whose bank context was already reset, and the next voucher send
+dereferences it.
+
+**Reveal procedure.**
+1. Find the string `com.apple.security.only-one-exception-port` and its
+   ADRP+ADD references in `__TEXT_EXEC`.
+2. Bound each referencing function by the nearest B-key PAC prologue
+   (`pacibsp`, `pacibsppc`, `pacnbibsppc`) before and after the reference.
+3. In that range, decode with `ARM64Disassembler` and match
+   `cbnz wN, <target>` with `target` inside the function and before the
+   branch, followed by `mov w0, #0x11`.
+4. Require exactly one site, and replace the `cbnz` with
+   `b <target>` (`ARM64Encoder.encodeB`), so the policy reject falls through
+   to the accept path.
+
+**Verified kernels.**
+
+| Kernel | File offset | VA |
+| --- | --- | --- |
+| cloudOS 27.2 `24B119` kernelcache mix (`27.2_24B119`) | `0x1d6b1ec` | `0xfffffe0008d6f1ec` |
+| cloudOS 27.2 `24B115` | `0x1cdb1ec` | |
+
+The same shape resolves uniquely in the cloudOS 26.4 vphone600 kernel
+(`0x1bff620`), which the gate leaves alone.
+
+**Validation.** `KernelX1ExceptionPortTests` covers the gate, a synthetic
+Mach-O (unique site, duplicate rejection, forward `cbnz`, `pacibsppc`
+bounding) and, with `VPHONE_EXCEPTION_PORT_KERNEL` set to a raw kernel, the
+real site. With this patch and `kernel-boot-cssc_emulation`, `vm create` of
+iOS 27.2 on cloudOS 27.2 for iPhone19,2 and iPhone19,4 boots to SpringBoard
+without the panic.
