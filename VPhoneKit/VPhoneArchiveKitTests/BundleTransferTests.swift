@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import Synchronization
 import Testing
 @testable import VPhoneArchiveKit
 import VPhoneCoreKit
@@ -58,6 +60,43 @@ struct BundleTransferTests {
 
     // MARK: - Round trip
 
+    @Test func sparseImportPeak() throws {
+        // A second data extent after a long gap must not have to extend a
+        // partially written file. Check during extraction, before hole punching.
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        let target = root.appendingPathComponent("target")
+        for dir in [source, target] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        }
+        let size: Int64 = 32 << 20
+        let marker = Data(repeating: 0xA5, count: 1 << 20)
+        let disk = source.appendingPathComponent("Disk.img")
+        try marker.write(to: disk)
+        let file = try FileHandle(forWritingTo: disk)
+        try file.seek(toOffset: UInt64(size) - UInt64(marker.count))
+        try file.write(contentsOf: marker)
+        try file.close()
+
+        let archive = root.appendingPathComponent("disk.tar")
+        try VPhoneArchiveWriter.create(archive: archive, from: source)
+        var options = VPhoneArchiveExtractOptions.intoHostDirectory
+        options.sparseFiles = true
+        let restored = target.appendingPathComponent("Disk.img")
+        var firstSize: Int64?
+        var peak: Int64 = 0
+        try VPhoneArchiveExtractor.extract(archive, into: target, options: options, bytesRead: { _ in
+            var info = stat()
+            guard lstat(restored.path, &info) == 0, info.st_blocks > 0 else { return }
+            if firstSize == nil { firstSize = info.st_size }
+            peak = max(peak, info.st_blocks * 512)
+        })
+        #expect(firstSize == size)
+        #expect(peak < size / 2)
+        #expect(FileManager.default.contentsEqual(atPath: disk.path, andPath: restored.path))
+    }
+
     @Test(arguments: [VPhoneBundleTransfer.ExportCompression.fast, .max], [false, true])
     func `export and import keep a sparse VM disk sparse`(
         compression: VPhoneBundleTransfer.ExportCompression, endsWithData: Bool,
@@ -69,6 +108,40 @@ struct BundleTransferTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VPHONE_LARGE_SPARSE_TRANSFER"] == "1"))
     func `a 64 GiB disk with a trailing hole stays sparse after import`() throws {
         try checkSparseTransfer(size: 64 << 30, compression: .fast, endsWithData: false)
+    }
+
+    // Opt in with TEST_RUNNER_VPHONE_SPARSE_DISK_FIXTURE pointing to a stopped
+    // VM's sparse Disk.img on the test volume. Only the APFS clone is modified.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VPHONE_SPARSE_DISK_FIXTURE"] != nil))
+    func `a real VM disk round trips byte for byte without filling its holes`() throws {
+        let source = try #require(ProcessInfo.processInfo.environment["VPHONE_SPARSE_DISK_FIXTURE"])
+        var original = stat()
+        try #require(lstat(source, &original) == 0)
+        try #require((original.st_mode & S_IFMT) == S_IFREG)
+        try #require(original.st_size > original.st_blocks * 512)
+
+        // Stop a regressed export or import before it starves host swap headroom.
+        let temporary = FileManager.default.temporaryDirectory
+        let reserve = 16 << 30
+        let space = try temporary.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        try #require(Int64(space.volumeAvailableCapacity ?? 0) > original.st_blocks * 512 + Int64(reserve))
+        var nextCheck = ContinuousClock.now
+        func lowSpace() -> Bool {
+            guard ContinuousClock.now >= nextCheck else { return false }
+            nextCheck = .now + .seconds(1)
+            let capacity = try? temporary.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+            return (capacity?.volumeAvailableCapacity ?? 0) < reserve
+        }
+        let (before, after) = try roundTripSparseDisk(
+            size: original.st_size, compression: .fast, isCancelled: lowSpace,
+        ) { disk in
+            let clone = disk.deletingLastPathComponent().appendingPathComponent("fixture.img")
+            try #require(clonefile(source, clone.path, UInt32(CLONE_NOFOLLOW)) == 0)
+            try #require(rename(clone.path, disk.path) == 0)
+        }
+        let sourceHoles = before.st_size - before.st_blocks * 512
+        let restoredHoles = after.st_size - after.st_blocks * 512
+        #expect(restoredHoles >= sourceHoles / 2)
     }
 
     @Test(arguments: [VPhoneBundleTransfer.ExportCompression.fast, .max], [16, 32, 48, 64])
@@ -132,7 +205,8 @@ struct BundleTransferTests {
     }
 
     private func roundTripSparseDisk(
-        size: Int64, compression: VPhoneBundleTransfer.ExportCompression, prepare: (URL) throws -> Void,
+        size: Int64, compression: VPhoneBundleTransfer.ExportCompression,
+        isCancelled: (() -> Bool)? = nil, prepare: (URL) throws -> Void,
     ) throws -> (stat, stat) {
         let root = try makeRoot()
         let importedRoot = try makeRoot()
@@ -155,9 +229,11 @@ struct BundleTransferTests {
         let archive = root.appendingPathComponent("sparse.\(compression.fileExtension)")
         try VPhoneBundleTransfer.export(
             bundleNamed: "sparse", to: archive, includeIPSW: false, compression: compression, in: library,
+            isCancelled: isCancelled,
         )
         let imported = try VPhoneBundleTransfer.importArchive(
             from: archive, name: "copy", in: VPhoneLibrary(root: importedRoot),
+            isCancelled: isCancelled,
         )
         let restored = imported.url.appendingPathComponent("Disk.img")
         var after = stat()
@@ -806,5 +882,223 @@ struct BundleTransferTests {
         #expect(extracted.succeeded)
         let config = out.appendingPathComponent("orig/config.plist")
         #expect(try VPhoneVirtualMachineManifest.load(from: config).cpuCount == 6)
+    }
+
+    private static func physicalFootprint() -> UInt64? {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size,
+        )
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? info.phys_footprint : nil
+    }
+
+    // Sample while the operation runs, including hashing, which has no
+    // progress callback. A failed task_info call invalidates the measurement.
+    private static func checkFootprint(_ operation: String, _ body: () throws -> Void) throws {
+        let baseline = try #require(physicalFootprint())
+        let samples = Mutex<(peak: UInt64?, count: Int)>((baseline, 0))
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(10))
+        timer.setEventHandler {
+            samples.withLock { state in
+                guard let previous = state.peak else { return }
+                state.peak = physicalFootprint().map { max(previous, $0) }
+                state.count += 1
+            }
+        }
+        timer.resume()
+        defer { timer.cancel() }
+        try body()
+        let after = try #require(physicalFootprint())
+        let result = samples.withLock { $0 }
+        try #require(result.count > 0)
+        let sampled = try #require(result.peak)
+        let delta = max(sampled, after) - baseline
+        #expect(delta < 128 << 20, "\(operation) grew phys_footprint by \(delta / (1 << 20)) MiB")
+    }
+
+    /// Packing or fingerprinting a multi-gigabyte VM `Disk.img` must stream
+    /// through a fixed buffer. `FileHandle.read(upToCount:)` returned an
+    /// autoreleased `NSData` on every 1 MiB chunk, piling up ~60 GiB on Swift
+    /// concurrency threads when exporting a 64 GiB disk. Placed in this
+    /// `.serialized` suite so concurrent `xz -9` tests cannot skew `phys_footprint`.
+    @Test func `packing and fingerprinting a large sparse file keep physical memory bounded`() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("src")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let archive = root.appendingPathComponent("disk.tgz")
+
+        let logicalSize: Int64 = (512 << 20) + 1
+        let disk = source.appendingPathComponent("Disk.img")
+        let fd = Darwin.open(disk.path, O_CREAT | O_TRUNC | O_WRONLY, 0o644)
+        try #require(fd >= 0)
+        defer { _ = Darwin.close(fd) }
+        // The last read must hash and pack just one byte of the reused buffer.
+        var marker: UInt8 = 0xA5
+        try #require(pwrite(fd, &marker, 1, logicalSize - 1) == 1)
+        try Self.checkFootprint("packing") {
+            var packed: Int64 = 0
+            try VPhoneArchiveWriter.create(
+                archive: archive,
+                from: source,
+                compression: .gzip(level: 1),
+                bytesPacked: { packed = $0 },
+            )
+            #expect(packed == logicalSize)
+        }
+        try Self.checkFootprint("fingerprinting") {
+            let fingerprint = try VPhoneTreeFingerprint.capture(source)
+            let entry = try #require(fingerprint.entries.first { $0.path == "Disk.img" })
+            // shasum -a 256 over 512 MiB of zeros followed by 0xA5.
+            #expect(entry.contentSHA256 == "8170f38852dfeb14fec059b1b87c21a90bae33465fdeccd44ee0be9d05aa14d9")
+        }
+    }
+
+    @Test func `repeated cancellations release xz encoder memory`() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data(repeating: 0xA5, count: 4 << 20).write(to: source.appendingPathComponent("Disk.img"))
+        let archive = root.appendingPathComponent("disk.txz")
+
+        // Skipping close after archive_write_fail retained about 3.6 MiB
+        // per cancellation with the bundled xz encoder at level 1.
+        try Self.checkFootprint("cancelling xz") {
+            for _ in 0 ..< 48 {
+                var packed: Int64 = 0
+                do {
+                    try VPhoneArchiveWriter.create(
+                        archive: archive, from: source, compression: .xz(level: 1),
+                        bytesPacked: { packed = $0 },
+                        isCancelled: { packed >= 2 << 20 },
+                    )
+                    Issue.record("Expected cancellation while packing Disk.img")
+                } catch VPhoneArchiveError.cancelled {}
+            }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["source"])
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func `export honors cancellation callback`(existing: Bool, midStream: Bool) throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lib = VPhoneLibrary(root: root)
+        let bundle = try makeBundle("orig", in: lib)
+        let disk = bundle.url.appendingPathComponent("Disk.img")
+        try Data(repeating: 0xA5, count: 4 << 20).write(to: disk)
+        let archive = root.appendingPathComponent("orig.tzst")
+        let previous = Data("previous backup".utf8)
+        if existing { try previous.write(to: archive) }
+        let fm = FileManager.default
+        let before = try fm.contentsOfDirectory(atPath: root.path).sorted()
+        var packed: Int64 = 0
+
+        #expect {
+            try VPhoneBundleTransfer.export(
+                bundleNamed: "orig",
+                to: archive,
+                includeIPSW: false,
+                in: lib,
+                progress: { done, _ in packed = done },
+                isCancelled: { !midStream || packed >= 1 << 20 },
+            )
+        } throws: { error in
+            if case VPhoneArchiveError.cancelled = error { return true }
+            return false
+        }
+        #expect(midStream ? (1 << 20 ..< 4 << 20).contains(packed) : packed == 0)
+        #expect(try fm.contentsOfDirectory(atPath: root.path).sorted() == before)
+        if existing { #expect(try Data(contentsOf: archive) == previous) }
+    }
+
+    @Test func `export replaces an existing backup only after packing succeeds`() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lib = VPhoneLibrary(root: root)
+        let bundle = try makeBundle("orig", in: lib)
+        try Data(repeating: 0xA5, count: 2 << 20).write(to: bundle.url.appendingPathComponent("Disk.img"))
+        let archive = root.appendingPathComponent("orig.tzst")
+        let previous = Data("previous backup".utf8)
+        try previous.write(to: archive)
+        var during: Data?
+        try VPhoneBundleTransfer.export(bundleNamed: "orig", to: root, includeIPSW: false, in: lib) { _, _ in
+            if during == nil { during = try? Data(contentsOf: archive) }
+        }
+        #expect(during == previous)
+        #expect(try VPhoneArchiveReader.entries(of: archive).contains { $0.path == "orig/Disk.img" })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["orig", "orig.tzst"])
+        let probe = root.appendingPathComponent("umask-probe")
+        let probeFD = Darwin.open(probe.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+        try #require(probeFD >= 0)
+        _ = Darwin.close(probeFD)
+        var archiveStat = stat()
+        var probeStat = stat()
+        try #require(lstat(archive.path, &archiveStat) == 0)
+        try #require(lstat(probe.path, &probeStat) == 0)
+        #expect(archiveStat.st_mode & 0o777 == probeStat.st_mode & 0o777)
+    }
+
+    // TEST_RUNNER_VPHONE_TEST_CLI points to the vphone-cli built from this checkout.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VPHONE_TEST_CLI"] != nil), arguments: [SIGINT, SIGTERM])
+    func `interrupting vm export preserves the previous backup`(signal: Int32) throws {
+        let cli = try #require(ProcessInfo.processInfo.environment["VPHONE_TEST_CLI"])
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try makeBundle("orig", in: VPhoneLibrary(root: root))
+        // An all-zero image can compress into the encoder's output buffer
+        // without any observable write until the final close.
+        let disk = try FileHandle(forWritingTo: bundle.url.appendingPathComponent("Disk.img"))
+        var prefix = Data(count: 1 << 20)
+        prefix.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+        try disk.write(contentsOf: prefix)
+        try disk.close()
+        let archive = root.appendingPathComponent("orig.tzst")
+        let previous = Data("previous backup".utf8)
+        try previous.write(to: archive)
+        let fm = FileManager.default
+        let before = try fm.contentsOfDirectory(atPath: root.path).sorted()
+        let process = Process()
+        let errors = Pipe()
+        process.standardError = errors
+        process.executableURL = URL(fileURLWithPath: cli)
+        process.arguments = ["vm", "export", "--library-root", root.path, "orig", "--out", archive.path]
+        try process.run()
+        defer {
+            if process.isRunning {
+                process.terminate()
+                process.waitUntilExit()
+            }
+        }
+
+        // Wait for output instead of racing the installation of signal handlers.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while process.isRunning, ContinuousClock.now < deadline {
+            let files = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.fileSizeKey])
+            if let staged = files.first(where: { $0.lastPathComponent.hasPrefix(".vphone-archive-") }),
+               try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 > 0 { break }
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        if !process.isRunning {
+            let output = try errors.fileHandleForReading.readToEnd() ?? Data()
+            Issue.record("Export exited before interruption: \(String(decoding: output, as: UTF8.self))")
+            return
+        }
+        try #require(ContinuousClock.now < deadline)
+        try #require(kill(process.processIdentifier, signal) == 0)
+        process.waitUntilExit()
+        #expect(process.terminationReason == .exit)
+        #expect(process.terminationStatus != 0)
+        let output = try errors.fileHandleForReading.readToEnd() ?? Data()
+        #expect(String(decoding: output, as: UTF8.self).contains("Cancelled"))
+        #expect(try Data(contentsOf: archive) == previous)
+        #expect(try fm.contentsOfDirectory(atPath: root.path).sorted() == before)
     }
 }

@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// A complete description of a directory tree, for comparing two of them.
@@ -235,11 +236,28 @@ public struct VPhoneTreeFingerprint: Codable, Equatable, Sendable {
     }
 
     private static func digest(of path: String) -> String? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
+        let fd = Darwin.open(path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { _ = Darwin.close(fd) }
         var hasher = SHA256()
-        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { raw -> Int in
+                while true {
+                    let n = Darwin.read(fd, raw.baseAddress, raw.count)
+                    if n < 0, errno == EINTR {
+                        continue
+                    }
+                    return n
+                }
+            }
+            if count == 0 {
+                break
+            }
+            guard count > 0 else { return nil }
+            buffer.withUnsafeBytes { raw in
+                hasher.update(bufferPointer: UnsafeRawBufferPointer(start: raw.baseAddress, count: count))
+            }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }

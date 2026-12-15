@@ -1,4 +1,5 @@
 import ArchiveKit
+import Darwin
 import Foundation
 
 /// Creating archives, and plain decompression.
@@ -9,7 +10,8 @@ public enum VPhoneArchiveWriter {
         public let currentPath: String
     }
 
-    /// Pack `root` into `archive`.
+    /// Pack `root` into `archive`. Replace the destination atomically after the
+    /// compressor and output file have both closed successfully.
     ///
     /// Paths inside the archive are relative to `root`, so unpacking anywhere
     /// reproduces the tree rather than an absolute path.
@@ -39,9 +41,30 @@ public enum VPhoneArchiveWriter {
         bytesPacked: ((Int64) -> Void)? = nil,
         isCancelled: (() -> Bool)? = nil,
     ) throws -> Int {
-        try withArchiveLocale {
+        if isCancelled?() == true { throw VPhoneArchiveError.cancelled }
+        var existing = stat()
+        if lstat(archive.path, &existing) == 0, existing.st_mode & S_IFMT != S_IFREG {
+            throw VPhoneArchiveError.cannotOpen(path: archive.path, reason: "not a regular file")
+        }
+
+        // Keep both names on the same volume. Own the descriptor so a failed
+        // writer can abandon its entry without having to close it normally.
+        let temporary = archive.deletingLastPathComponent()
+            .appendingPathComponent(".vphone-archive-\(UUID().uuidString)")
+        let fd = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+        guard fd >= 0 else {
+            throw VPhoneArchiveError.cannotOpen(path: archive.path, reason: String(cString: strerror(errno)))
+        }
+        var closed = false
+        var published = false
+        defer {
+            if !closed { _ = Darwin.close(fd) }
+            if !published { unlink(temporary.path) }
+        }
+        let written = try withArchiveLocale {
             try pack(
                 archive: archive,
+                descriptor: fd,
                 from: root,
                 topLevel: topLevel,
                 format: format,
@@ -52,10 +75,21 @@ public enum VPhoneArchiveWriter {
                 isCancelled: isCancelled,
             )
         }
+        closed = true
+        guard Darwin.close(fd) == 0 else {
+            throw VPhoneArchiveError.writeFailed(path: archive.path, reason: String(cString: strerror(errno)))
+        }
+        if isCancelled?() == true { throw VPhoneArchiveError.cancelled }
+        guard rename(temporary.path, archive.path) == 0 else {
+            throw VPhoneArchiveError.writeFailed(path: archive.path, reason: String(cString: strerror(errno)))
+        }
+        published = true
+        return written
     }
 
     private static func pack(
         archive: URL,
+        descriptor: Int32,
         from root: URL,
         topLevel: String?,
         format: VPhoneArchiveFormat,
@@ -96,13 +130,22 @@ public enum VPhoneArchiveWriter {
             try setFilterOption(writer, "gzip", "compression-level", String(level))
         }
 
-        guard archive_write_open_filename(writer, archive.path) == ARCHIVE_OK else {
+        guard archive_write_open_fd(writer, descriptor) == ARCHIVE_OK else {
             throw VPhoneArchiveError.cannotOpen(
                 path: archive.path,
                 reason: archiveErrorString(writer),
             )
         }
-        defer { archive_write_close(writer) }
+        // On abort, mark the entry failed before closing so libarchive skips
+        // zero-padding its remaining bytes. Still close explicitly: free skips
+        // that step on a failed writer, leaving the xz and gzip encoders live.
+        var needsClose = true
+        defer {
+            if needsClose {
+                archive_write_fail(writer)
+                archive_write_close(writer)
+            }
+        }
 
         let disk = archive_read_disk_new()
         archive_read_disk_set_standard_lookup(disk)
@@ -218,8 +261,9 @@ public enum VPhoneArchiveWriter {
 
             // A hardlink reference comes back with size 0, so this also skips
             // re-storing contents we have already written once.
-            if archive_entry_size(resolved) > 0 {
-                try copyFile(at: absolute, into: writer, isCancelled: isCancelled) { chunk in
+            let size = archive_entry_size(resolved)
+            if size > 0 {
+                try copyFile(at: absolute, size: size, into: writer, isCancelled: isCancelled) { chunk in
                     bytes += chunk
                     bytesPacked?(bytes)
                 }
@@ -229,6 +273,10 @@ public enum VPhoneArchiveWriter {
             progress?(Progress(entriesWritten: written, bytesWritten: bytes, currentPath: stored))
         }
 
+        needsClose = false
+        guard archive_write_close(writer) == ARCHIVE_OK else {
+            throw VPhoneArchiveError.writeFailed(path: archive.path, reason: archiveErrorString(writer))
+        }
         return written
     }
 
@@ -313,30 +361,65 @@ public enum VPhoneArchiveWriter {
 
     private static func copyFile(
         at path: String,
+        size: Int64,
         into writer: OpaquePointer?,
         isCancelled: (() -> Bool)?,
         onBytes: (Int64) -> Void,
     ) throws {
-        guard let handle = FileHandle(forReadingAtPath: path) else {
-            throw VPhoneArchiveError.cannotOpen(path: path, reason: "cannot read")
+        let fd = Darwin.open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw VPhoneArchiveError.cannotOpen(
+                path: path,
+                reason: String(cString: strerror(errno)),
+            )
         }
-        defer { try? handle.close() }
+        defer { _ = Darwin.close(fd) }
 
+        // Reuse one fixed buffer and POSIX read(2) instead of
+        // FileHandle.read(upToCount:), which returns an autoreleased NSData
+        // per chunk and accumulates tens of GiB on Swift concurrency threads
+        // when packing a 64 GiB VM Disk.img.
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
+        var remaining = size
         while true {
             if isCancelled?() == true {
                 throw VPhoneArchiveError.cancelled
             }
-            guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
-            let sent = chunk.withUnsafeBytes {
-                archive_write_data(writer, $0.baseAddress, $0.count)
+            let count = buffer.withUnsafeMutableBytes { raw -> Int in
+                while true {
+                    let n = Darwin.read(fd, raw.baseAddress, raw.count)
+                    if n < 0, errno == EINTR {
+                        continue
+                    }
+                    return n
+                }
             }
-            guard sent > 0 else {
-                throw VPhoneArchiveError.writeFailed(
+            guard count >= 0 else {
+                throw VPhoneArchiveError.readFailed(
                     path: path,
-                    reason: archiveErrorString(writer),
+                    reason: String(cString: strerror(errno)),
                 )
             }
-            onBytes(Int64(sent))
+            guard count <= remaining, count > 0 || remaining == 0 else {
+                throw VPhoneArchiveError.readFailed(path: path, reason: "file size changed while packing")
+            }
+            if count == 0 { break }
+            remaining -= Int64(count)
+            try buffer.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var offset = 0
+                while offset < count {
+                    let sent = archive_write_data(writer, base.advanced(by: offset), count - offset)
+                    guard sent > 0 else {
+                        throw VPhoneArchiveError.writeFailed(
+                            path: path,
+                            reason: archiveErrorString(writer),
+                        )
+                    }
+                    offset += Int(sent)
+                    onBytes(Int64(sent))
+                }
+            }
         }
     }
 }
