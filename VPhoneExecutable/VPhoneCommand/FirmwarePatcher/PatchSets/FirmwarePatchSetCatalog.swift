@@ -295,6 +295,7 @@ public enum FirmwarePatchSetCatalog {
         FirmwareGuestDisplayPatchSet.quartzCoreUnrotatedFramebuffer,
         "kernel-boot-arm64e_x1",
         FirmwareKernelCustomFirmwarePatchSet.cssc,
+        FirmwareKernelCustomFirmwarePatchSet.x1ExceptionPort,
         "preboot-cfw-devicetree_board_audio",
         "preboot-cfw-devicetree_haptics",
         "preboot-cfw-devicetree_iphone_product",
