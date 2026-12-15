@@ -380,7 +380,7 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: bluetoothHCITransport,
                 title: "Bluetooth raw-HCI transport",
-                summary: "Makes bluetoothd's virtual-machine branch construct chipset 0, so its virtual transports carry raw HCI to the host through the guest shim, over a UNIX socket in the guest that vphoned relays to the host. Selected only by an explicit allow, iPhone guests only, and cannot be combined with the Bonjour virtual-controller patch. Reversible from the bluetoothd backup and off by default.",
+                summary: "Makes bluetoothd use chipset 0 and carry raw HCI through the guest shim and vphoned to the host. At runtime the host synchronizes both Preboot Bluetooth address properties with the selected controller. A changed address takes effect on restart. Turning off hardware Bluetooth restores the VM address on the next synchronization. Requires explicit selection on an iPhone guest and excludes the Bonjour virtual controller.",
                 target: .guestExecutable(path: bluetoothHCITransportPath),
                 applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 26, minor: 0)),
             ),

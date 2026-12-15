@@ -292,6 +292,7 @@ enum HCIServerTests {
         try await testPingAnswered()
         try await testWriteOverflowCloses()
         try await testCaptureOff()
+        try await testControllerAddress()
         try await testBackendRoundTrip()
         try await testAllFeaturesTranslated()
         try await testUnsupportedCommandAnswered()
@@ -415,6 +416,28 @@ enum HCIServerTests {
         expect(!FileManager.default.fileExists(atPath: fixture.captureURL.path)
             && !fixture.startLines.contains { $0.hasPrefix("[bluetooth-hci] capture") },
             "capture off: no capture file and no capture line")
+        fixture.finish()
+    }
+
+    @MainActor
+    static func testControllerAddress() async throws {
+        let fixture = try Fixture(capture: false)
+        var addresses = [Data]()
+        fixture.server.onControllerAddress = { addresses.append($0) }
+        fixture.server.guestDidConnect()
+        let peer = await fixture.peer(0)
+        peer.write(await peer.upgradeReply())
+        await settle()
+        let first: [UInt8] = [4, 14, 10, 1, 9, 16, 0, 6, 5, 4, 3, 2, 1]
+        let next = Array(first.dropLast()) + [9]
+        for packet in [first, first, next] { fixture.backend.deliverNow(packet) }
+        await waitFor("three BD_ADDR replies") {
+            peer.pump()
+            return clientBinaryPayloads(peer.received)?.count == 3
+        }
+        expect(addresses == [Data([1, 2, 3, 4, 5, 6]), Data([9, 2, 3, 4, 5, 6])]
+            && clientBinaryPayloads(peer.received) == [Data(first), Data(first), Data(next)],
+            "notify only on address changes and forward every Read BD_ADDR reply unchanged")
         fixture.finish()
     }
 

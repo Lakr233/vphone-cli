@@ -22,6 +22,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     private var hostAutomationServer: VPhoneHostAutomationServer?
     private var cameraServer: VPhoneCameraServer?
     private var bluetoothHCIServer: VPhoneBluetoothHCIServer?
+    private var bluetoothIdentity: VPhoneBluetoothIdentity?
     private var apiProxy: VPhoneAPIProxy?
     private var portForwarder: VPhonePortForwarder?
     private var sigintSource: DispatchSourceSignal?
@@ -158,12 +159,18 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             if let device = vm.virtualMachine.socketDevices.first as? VZVirtioSocketDevice {
                 control.connect(device: device)
                 cameraServer?.connect(device: device)
+                bluetoothIdentity = VPhoneBluetoothIdentity(
+                    machine: options.configURL.deletingLastPathComponent(), control: control, headless: command.noGraphics,
+                )
                 if let bluetooth {
                     bluetoothHCIServer = VPhoneBluetoothHCIServer(
                         capture: bluetooth.capture,
                         openStream: { try await control.openGuestStream() },
                         backend: bluetooth.backend,
                     )
+                    bluetoothHCIServer?.onControllerAddress = { [weak self] address in
+                        self?.bluetoothIdentity?.synchronize(address)
+                    }
                 }
                 if let listen = command.apiListen {
                     let hostScreen = VPhoneHostScreenService(
@@ -399,7 +406,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                     hostAudioLatencySync?.start()
                 }
                 developerTunnel?.guestDidConnect()
-                self?.bluetoothHCIServer?.guestDidConnect()
+                self?.connectBluetooth()
                 Task { @MainActor [weak self] in
                     await self?.installPackageIfRequested(caps: caps)
                 }
@@ -429,6 +436,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 timeZoneSync?.stop()
                 clockSync?.stop()
                 hostAudioLatencySync?.stop()
+                self?.bluetoothIdentity?.cancel()
                 self?.bluetoothHCIServer?.guestDidDisconnect()
             }
         } else if !command.dfu {
@@ -449,7 +457,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                     hostAudioLatencySync?.start()
                 }
                 developerTunnel?.guestDidConnect()
-                self?.bluetoothHCIServer?.guestDidConnect()
+                self?.connectBluetooth()
                 Task { @MainActor [weak self] in
                     await self?.installPackageIfRequested(caps: caps)
                 }
@@ -460,6 +468,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 timeZoneSync?.stop()
                 clockSync?.stop()
                 hostAudioLatencySync?.stop()
+                self?.bluetoothIdentity?.cancel()
                 self?.bluetoothHCIServer?.guestDidDisconnect()
             }
         }
@@ -507,6 +516,15 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Bluetooth controller
+
+    @MainActor
+    private func connectBluetooth() {
+        if let bluetoothHCIServer {
+            bluetoothHCIServer.guestDidConnect()
+        } else {
+            bluetoothIdentity?.synchronize(nil)
+        }
+    }
 
     private typealias BluetoothController = (backend: any VPhoneHCIBackend, capture: VPhoneBTSnoopWriter?)
 
@@ -807,6 +825,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         developerTunnel = nil
         cameraServer = nil
         bluetoothHCIServer = nil
+        bluetoothIdentity = nil
         hostAutomationServer = nil
         apiProxy = nil
         control = nil

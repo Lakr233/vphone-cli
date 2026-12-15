@@ -14,6 +14,30 @@ import ArgumentParser
 import FirmwarePatcher
 import Foundation
 
+/// Run by the matching vphone-vm on a private copy of the running guest's
+/// Preboot tree. Keep Image4 parsing in the unentitled firmware tool.
+struct VPhoneCustomFirmwareBluetoothAddressCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "sync-bluetooth-address", shouldDisplay: false)
+
+    @Argument(transform: URL.init(fileURLWithPath:)) var machine: URL
+    @Argument(transform: URL.init(fileURLWithPath:)) var deviceTree: URL
+    @Option var controller: String?
+
+    func run() throws {
+        var address: Data?
+        if let controller {
+            guard VPhonePatchPresetStore.bluetoothHCITransportSelected(forVM: machine) else {
+                throw ValidationError("Bluetooth HCI transport is not selected for this guest.")
+            }
+            guard let value = Data(base64Encoded: controller), value.count == 6 else {
+                throw ValidationError("Expected a six-byte Bluetooth address.")
+            }
+            address = value
+        }
+        try CustomFirmwarePostRestoreDeviceTree.synchronizeBluetooth(at: deviceTree, address: address)
+    }
+}
+
 // MARK: - cryptex-paths
 
 struct VPhoneCustomFirmwareCryptexPathsCommand: ParsableCommand {

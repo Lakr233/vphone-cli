@@ -8601,6 +8601,19 @@ callbacks that carry H4 over the UNIX socket `/private/var/mobile/vphone-bthci.s
 | --- | --- | --- |
 | `system-bluetoothd-exp-hci_transport` | `/usr/sbin/bluetoothd` | The `mov w1, #0x1770` before the chipset constructor call becomes `mov w1, #0` (24A446: file offset `0x50a1a4`, `01ee8252` to `01008052`) |
 
+### Controller identity during hardware Bluetooth boots (2026-12-15)
+
+The runtime part of `system-bluetoothd-exp-hci_transport` also synchronizes
+the installed Preboot device tree after the selected controller answers
+Read BD_ADDR. The identity is unknown during restore. The same HCI patch
+selection and installed receipt govern the change. On 24A446 both
+`/chosen/mac-address-bluetooth0` and `/arm-io/bluetooth/local-mac-address`
+go from flagged SysCfg placeholders to six literal bytes in display order.
+The Bluetooth node gains `vphone-bt-address` to identify that exact edit.
+The reverse operation requires both values to match the marker. A round
+trip on the personalized iPhone14,5 tree restored the original 78,910-byte
+IMG4 byte for byte. See [Bluetooth identity](Guest/bluetooth_hci_transport.md#controller-identity).
+
 ## AppleFSCompression LZ4 decmpfs fallback on 26.x / 18.x kernels (2026-12-08)
 
 `dyld-cfw-afsc_lz4_fallback` (`DyldSharedCacheAFSCLZ4FallbackPatcher`, verb

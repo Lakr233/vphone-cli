@@ -142,6 +142,44 @@ including an app, can connect to a loopback port, and `LOCAL_PEERCRED` on a
 TCP socket succeeds with a garbage uid, so the listener cannot tell who
 connected.
 
+## Controller identity
+
+On an iPhone14,5 guest running 24A446, bluetoothd reported the ESP32 as
+the active controller while AudioDeviceManager used the VM address. During
+two AirPods 4 pairing attempts, accessoryd accepted the certificate chain
+but reported `SecKeyVerifySignature` error −67808. Offline verification
+of both original signatures succeeded when the last six bytes of each
+verification input contained the controller address. The radio had sent
+and received the complete exchange.
+
+The host observes a successful H4 Read BD_ADDR Command Complete (opcode
+`0x1009`) from either backend. It forwards the original event unchanged.
+The address is public and stable across LE privacy rotations. The six
+octets on the wire are in reverse order relative to the device tree.
+
+With `system-bluetoothd-exp-hci_transport` installed, the VM downloads the
+unique Preboot tree through vphoned. Its sibling CLI checks the selection
+and edits a private copy. The two addresses must be the known SysCfg
+placeholders or match the host's marker. Only a changed tree is uploaded,
+using vphoned's atomic file transfer. The update preserves the IMG4 manifest,
+the ECID, the network adapter and Wi-Fi identity. A boot without a controller
+restores the original placeholders on a marked tree.
+
+iBoot has already published the tree by the time the controller answers.
+Restart once after the first synchronization or a change of controller
+before pairing accessories. The GUI offers a restart and headless boots
+log it. Subsequent boots with the same controller leave the file alone.
+Existing pairing results can be cached, so a new verification may require
+forgetting and pairing the accessory again.
+
+In a live test on 2026-12-15, the first boot with the serial ESP32 updated
+the two fields. After a cold start, AudioDeviceManager reported the same
+local address as bluetoothd's powered-on controller. The host found no
+change to make. A CoreBluetooth client in the guest verified 64 GATT
+write/read exchanges across two connections to a Mac peripheral. The
+existing AirPods pairing was left in place, so the guest did not perform
+a fresh accessory verification during this test.
+
 ## Capture
 
 When capture is on, the host records every packet at the guest edge to

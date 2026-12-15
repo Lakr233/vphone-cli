@@ -3,6 +3,20 @@ import Testing
 @testable import VPhoneCoreKit
 
 struct VPhoneH4FramerTests {
+    @Test func `only a successful Read BD_ADDR event supplies a public address`() {
+        let event: [UInt8] = [4, 14, 10, 1, 9, 16, 0, 6, 5, 4, 3, 2, 1]
+        #expect(VPhoneH4Packet(Data(event)).controllerAddress == Data([1, 2, 3, 4, 5, 6]))
+        for i in [0, 1, 2, 4, 5, 6] {
+            var invalid = event
+            invalid[i] ^= 1
+            #expect(VPhoneH4Packet(Data(invalid)).controllerAddress == nil)
+        }
+        for fill in [UInt8(0), 0xff] {
+            #expect(VPhoneH4Packet(Data(event.prefix(7)) + Data(repeating: fill, count: 6)).controllerAddress == nil)
+        }
+        #expect(VPhoneH4Packet(Data(event.dropLast())).controllerAddress == nil)
+    }
+
     private let command: [UInt8] = [0x01, 0x03, 0x0c, 0x00]
     private let acl: [UInt8] = [0x02, 0x01, 0x00, 0x01, 0x00, 0xff]
 
