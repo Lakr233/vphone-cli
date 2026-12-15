@@ -51,6 +51,11 @@ struct IPSWCacheTests {
         expect(VPhoneLaunchpadIPSW.productType(forSource: "/tmp/AudioAccessory5,1_27.0_24J361_Restore.ipsw") == "AudioAccessory5,1", "custom HomePod source name")
         expect(VPhoneLaunchpadIPSW.productType(forSource: "https://example.com/AudioAccessory5,1_27.0_24J361_Restore.ipsw") == "AudioAccessory5,1", "remote HomePod source name")
 
+        let home = VPhoneLaunchpadIPSW(fileName: "HomeAccessory17,1,HomeAccessory17,2_27.3_24V669_Restore.ipsw")
+        expect(home?.productTypes == ["HomeAccessory17,1", "HomeAccessory17,2"], "both HomeView boards")
+        expect(home?.kind == .homeView && home?.title == "HomeView Software 27.3 (24V669)", "HomeView IPSW title")
+        expect(VPhoneLaunchpadIPSWRows.kindLabel(.homeView) == "HomeView", "HomeView family label")
+
         let cachedPad = VPhoneLaunchpadIPSW(fileName: "iPad16_1_iPad16_2_26.6.2_23G90_Restore-0123456789ab.ipsw")
         expect(cachedPad?.productTypes == ["iPad16,1", "iPad16,2"], "\(String(describing: cachedPad?.productTypes))")
 

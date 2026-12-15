@@ -126,6 +126,35 @@ public enum CustomFirmwareInjectDylib {
 
     // MARK: Entry Points
 
+    /// BreadBoard 24V669 leaves 24 bytes before __text. Reuse the empty
+    /// LC_DATA_IN_CODE immediately preceding LC_CODE_SIGNATURE, so a 40-byte
+    /// library command and the new signature command both fit. Never move code.
+    public static func prepareHomeViewHeader(_ data: inout Data) throws {
+        guard data.holds(0, machHeader64Size),
+              data.loadLEValue(UInt32.self, at: 0) == machMagic64 else {
+            throw PatcherError.invalidFormat("Expected a thin BreadBoard executable")
+        }
+        let count = data.loadLEValue(UInt32.self, at: 16)
+        let length = data.loadLEValue(UInt32.self, at: 20)
+        let end = machHeader64Size + Int(length)
+        let empty = end - 32
+        guard count >= 2, length >= 32, data.holds(empty, 32 + 24),
+              data[end ..< end + 24].allSatisfy({ $0 == 0 }),
+              try scanLoadCommands(in: data, headerOffset: 0, commandsOffset: machHeader64Size,
+                                   ncmds: Int(count)).codeSignature?.commandOffset == end - 16,
+              data.loadLEValue(UInt32.self, at: empty) == 0x29, // LC_DATA_IN_CODE
+              data.loadLEValue(UInt32.self, at: empty + 4) == 16,
+              data.loadLEValue(UInt32.self, at: empty + 12) == 0,
+              data.loadLEValue(UInt32.self, at: empty + 16) == lcCodeSignature,
+              data.loadLEValue(UInt32.self, at: empty + 20) == 16 else {
+            throw PatcherError.invalidFormat("BreadBoard has no empty data-in-code command before its signature")
+        }
+        data.replaceSubrange(empty ..< empty + 16, with: data[empty + 16 ..< end])
+        data.zeroBytes(at: end - 16, count: 16)
+        data.storeLE(count - 1, at: 16)
+        data.storeLE(length - 16, at: 20)
+    }
+
     /// Insert a dylib load command into every architecture slice of `url`, in place.
     @discardableResult
     public static func inject(

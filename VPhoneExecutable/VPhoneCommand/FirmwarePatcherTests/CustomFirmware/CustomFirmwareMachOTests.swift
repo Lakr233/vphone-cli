@@ -461,6 +461,44 @@ private enum MachOCodeSignGolden {
 
 // MARK: - Dylib Injection
 
+@Suite("HomeView BreadBoard header")
+struct HomeViewHeaderTests {
+    // The zero-length data-in-code table precedes the signature command.
+    // 24 bytes of header padding precede the first non-zero section byte.
+    private func executable() -> Data {
+        let words: [UInt32] = [
+            0xFEED_FACF, 0, 0, 2, 2, 32, 0, 0,
+            0x29, 16, 96, 0, 0x1D, 16, 96, 16,
+        ]
+        var data = words.withUnsafeBytes { Data($0) }
+        data.append(Data(repeating: 0, count: 24))
+        data.append(Data(repeating: 1, count: 24))
+        return data
+    }
+
+    @Test func preservesSignatureAndSection() throws {
+        var data = executable()
+        let original = data
+        try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data)
+        #expect(data[16] == 1)
+        #expect(data[20] == 16)
+        #expect(data[32 ..< 48] == original[48 ..< 64])
+        #expect(data[48 ..< 88].allSatisfy { $0 == 0 })
+        #expect(data[88...] == original[88...])
+        #expect(FirmwareGuestSystemPatchSet.homeViewLibrary.utf8.count < 16)
+        #expect(throws: (any Error).self) { try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data) }
+    }
+
+    @Test(arguments: [0, 16, 20, 32, 36, 44, 48, 52, 87])
+    func rejectsUnexpectedLayout(offset: Int) {
+        var data = executable()
+        data[offset] ^= 1
+        let original = data
+        #expect(throws: (any Error).self) { try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data) }
+        #expect(data == original)
+    }
+}
+
 @Suite("LC_LOAD_DYLIB injection")
 struct CustomFirmwareInjectDylibTests {
     /// What `cfw_install_jb.sh` does to launchd, minus ldid: the weak load of

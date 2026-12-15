@@ -261,7 +261,7 @@
 		</array>
 	</dict>
 	<key>Summary</key>
-	<string>Research: HomeView's own arm64e tvOS OTA over the Apple TV HD restore base, with its donor board identity, touch display, vphoned and paravirtual GPU. Native setup is retained by default.</string>
+	<string>Research: HomeView from its native 27.3 IPSW or the 27.2 OTA over Apple TV HD, with its own board identity, touch display, vphoned and paravirtual GPU. Native setup is retained by default.</string>
 	<key>Title</key>
 	<string>HomeView</string>
 </dict>

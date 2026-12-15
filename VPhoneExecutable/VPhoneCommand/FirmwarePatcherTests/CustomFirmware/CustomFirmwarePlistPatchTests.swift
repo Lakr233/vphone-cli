@@ -444,6 +444,11 @@ struct CustomFirmwareMachLookupExceptionTests {
         #expect(patched[profile] as? String == "temporary-sandbox")
         #expect(patched[CustomFirmwareMachLookupExceptions.exceptionKey] as? [String] == CustomFirmwareMachLookupExceptions.services + ["com.apple.MTLCompilerService"])
         #expect(!CustomFirmwareMachLookupExceptions.services.contains("com.apple.MTLCompilerService"))
+        let icons = try CustomFirmwareMachLookupExceptions.merge(at: url, services: CustomFirmwareMachLookupExceptions.homeView273Services, verbose: false)
+        #expect(icons.added == 1)
+        let grid = try #require(PlistComparison.load(url) as? [String: Any])
+        #expect(grid[CustomFirmwareMachLookupExceptions.exceptionKey] as? [String] == CustomFirmwareMachLookupExceptions.homeViewServices + ["com.apple.iconservices"])
+        #expect(grid[profile] as? String == "temporary-sandbox")
     }
 
     @Test func `TV setup adds only PineBoard lookup and preserves its sandbox`() throws {

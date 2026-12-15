@@ -236,9 +236,13 @@ struct VPhoneCustomFirmwarePatchTVSetupCommand: ParsableCommand {
     @Flag(name: .customLong("dry-run"))
     var dryRun = false
 
+    @Flag(name: .customLong("homeview-widgets"))
+    var homeViewWidgets = false
+
     func run() throws {
-        let changed = try CustomFirmwareTVSetup.patch(at: plist, dryRun: dryRun)
-        print("  [\(changed ? "+" : ".")] TVSetupV2 / TVSetupV2HW = false\(dryRun ? " (dry-run)" : "")")
+        let changed = try CustomFirmwareTVSetup.patch(at: plist, dryRun: dryRun, homeViewWidgets: homeViewWidgets)
+        let target = homeViewWidgets ? "widgetSmartStacks" : "TVSetupV2 / TVSetupV2HW"
+        print("  [\(changed ? "+" : ".")] \(target) = false\(dryRun ? " (dry-run)" : "")")
     }
 }
 

@@ -2,8 +2,8 @@
 //
 // IOMFB talks to a framebuffer that does not exist on a research board. Which
 // patch is needed depends on the userland: a 27 base routes the swap through the
-// kernel, while 26.0 and 18.x only need the swap-end structure resized. The two
-// are mutually exclusive by version, so one set covers both. The resize is for a
+// kernel, while 26.0 and 18.x only need the swap-end structure resized. HomeView
+// 27.3 needs both, with a different target size. The legacy resize is for a
 // 26.x kernel: an 18.x userland on its own release's research board kernel
 // submits the structure that kernel expects, and the resized one fails
 // (`swap_end returned error e00002c2`, a black screen).
@@ -18,6 +18,8 @@ import VPhonePatchKit
 
 public enum FirmwareGuestDisplayPatchSet {
     public static let identifier = "com.vphone.patchset.guest.display"
+    public static let homeViewSwapEnd = "dyld-exp-homeview_swapend"
+    public static let homeView273 = VPhoneVersionRequirement.release(major: 27, minor: 3)
 
     public static let manifest = VPhonePatchSetManifest(
         identifier: identifier,
@@ -31,6 +33,16 @@ public enum FirmwareGuestDisplayPatchSet {
                 target: .dyldSharedCache,
                 applicability: VPhonePatchApplicability(iOSBase: .major(27)),
                 bootEssential: true,
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewSwapEnd,
+                title: "HomeView framebuffer layout",
+                summary: "Aligns the frame identifier and layers and adjusts the submission size for the 26.4 kernel with the 27 swap handler. Without it HomeView 27.3 boots to a black display.",
+                target: .dyldSharedCache,
+                applicability: VPhonePatchApplicability(
+                    iOSBase: homeView273,
+                    cloudOS: .release(major: 26, minor: 4),
+                ),
             ),
             VPhonePatchDeclaration(
                 identifier: quartzCoreUnrotatedFramebuffer,

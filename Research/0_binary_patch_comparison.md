@@ -307,6 +307,34 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > address. Existing guests need a restore; other presets and the remaining broad
 > audio patches are unchanged. See [watch audio](Guest/watch_audio.md).
 
+> **HomeView 27.3 (24V669, 2026-12-14).** The native J490/J491 IPSW
+> supplies its own System volume. The recorded plan marks
+> `system-tv-exp-ota_userland` inapplicable for that restore. HomeView
+> 27.2 still requires it over Apple TV HD. The existing BreadBoard and
+> userprofilesd lookup declarations cover 27.2 and 27.3. Native setup stays
+> on by default and distance simulation remains limited to 27.2.
+> The HomeView preset pairs `dyld-exp-homeview_swapend` with
+> `dyld-boot-iomfb_force_kern` on 27.3 / cloudOS 26.4. In the existing
+> method-5 call, align the input to connection +0x58 and pass 0x6e0
+> bytes. A size-only change from 0x830 lost every swap with a zero ID.
+> Both edits share one undo group. The kernel and other presets keep
+> their previous display behavior.
+> On 24V669 `system-breadboard-exp-mach_lookup` also admits the
+> `com.apple.iconservices` endpoint. Without it the grid shows generic
+> icons and BreadBoard reports Cocoa error 4099. The separate
+> `system-campo-exp-homeview_display` declaration applies Campo's display
+> service list to its HomeView executable in `/Applications/Siri AI.app`.
+> It does not inherit BreadBoard's IconServices or Metal compiler lookups.
+> On the same pairing, `system-breadboard-exp-wired_network` adapts the
+> shell's Wi-Fi-only status monitor to the VM network path. It shares
+> BreadBoard's executable backup with the display lookup patch.
+> `system-breadboard-exp-widget_fallback` disables `widgetSmartStacks` in
+> BreadBoard and selects Calendar Month for the guest grid's local tile.
+> `system-breadboard-exp-home_gesture` tracks foreground app scenes to switch
+> the bottom edge between DismissApp and ShowAppDrawer. These selections
+> use a single BreadBoard library with independent policy keys.
+> See [HomeView firmware sources](Firmware/homeview_bringup.md#firmware-sources).
+
 > **HomeView distance simulation (2026-10-30, runtime validation pending).**
 > `dyld-exp-homeview_environment_service` opens only BreadBoardServices'
 > environment-service internal-install branch on the reviewed 27.2 userland.

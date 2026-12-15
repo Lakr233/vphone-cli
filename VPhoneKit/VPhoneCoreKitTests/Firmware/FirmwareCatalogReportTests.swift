@@ -14,12 +14,28 @@ struct FirmwareCatalogReportTests {
         #expect(VPhoneFirmwareCatalog.otaRelease(source: release.url, preferring: type) == release)
         #expect(release.key == "C6bVk4JwejgY6PfCJTX/nbrw/CtdphOG5EmsQMYe6As=")
         let pairings = VPhoneFirmwareCatalog.pairings(for: type, hostMacOS: 27)
-        #expect(pairings.count == 1 && pairings[0].iosURL == release.url)
+        #expect(pairings.map(\.iosName) == ["HomeView Software 27.2", "HomeView Software 27.3"])
+        #expect(pairings[0].iosURL == release.url)
         #expect(pairings[0].cloudosURL == VPhoneFirmwareCatalog.cloud264)
         #expect(VPhoneFirmwareCatalog.restoreBaseURL(for: release)?.hasSuffix("AppleTV5,3_26.6_23L773_Restore.ipsw") == true)
-        #expect(VPhoneFirmwareCatalog.pairings(for: type, hostMacOS: 26).isEmpty)
         let report = try #require(VPhoneFirmwareCatalog.report(hostMacOS: 27).devices.first { $0.productType == type })
         #expect(report.family == "homeView" && report.pairings[0].ios.build == "24V514")
+    }
+
+    @Test(arguments: ["HomeAccessory17,1", "HomeAccessory17,2"])
+    func `HomeView 27_3 uses the shared native IPSW even without LZRAVEN`(type: String) async throws {
+        let pairings = VPhoneFirmwareCatalog.pairings(for: type, hostMacOS: 26)
+        let native = try #require(pairings.last)
+        #expect(pairings.count == 1 && native.device == type)
+        #expect(native.iosName == "HomeView Software 27.3")
+        #expect(native.iosURL.hasSuffix("/HomeAccessory17,1,HomeAccessory17,2_27.3_24V669_Restore.ipsw"))
+        #expect(native.cloudosURL == VPhoneFirmwareCatalog.cloud264)
+        let urls = try await VPhoneFirmwareIndex.restoreURLs(forDevice: type)
+        #expect(VPhoneFirmwareMatrix.releases(downloadURLs: urls.joined(separator: "\n"), device: type).map(\.build) == ["24V669"])
+        #expect(VPhoneFirmwareCatalog.pairings(for: type, hostMacOS: 27).last == native)
+        let report = try #require(VPhoneFirmwareCatalog.report(hostMacOS: 26).devices.first { $0.productType == type })
+        let image = try #require(report.pairings.last?.ios)
+        #expect(image.url == native.iosURL && image.files == nil && image.build == nil)
     }
 
     @Test func `maps every pairing`() {
@@ -110,7 +126,7 @@ struct FirmwareCatalogReportTests {
         // Every OTA has a base release to be restored over.
         for release in VPhoneFirmwareCatalog.otaReleases {
             let guest = try #require(VPhoneGuestDevice.named(release.productType))
-            let base = guest.restoreBase ?? guest
+            let base = guest.otaRestoreBase ?? guest
             #expect(VPhoneFirmwareCatalog.pairings(for: base.productType).contains { $0.iosName.hasSuffix(" \(release.baseVersion)") })
             #expect(VPhoneFirmwareCatalog.restoreBaseURL(for: release) != nil)
             if let key = release.key { #expect(Data(base64Encoded: key)?.count == 32) }

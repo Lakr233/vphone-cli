@@ -584,6 +584,19 @@ struct IPSWCacheTests {
         }
     }
 
+    @Test func `a shared HomeView IPSW pairs directly and honors either board`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = try ipsw(in: root, "homeview", productTypes: ["HomeAccessory17,1", "HomeAccessory17,2"],
+                            deviceClasses: ["j490ap", "j491ap"])
+        let cloud = try ipsw(in: root, "cloud", productTypes: ["iProd99,1"], deviceClasses: ["vresearch101ap", "vphone600ap"])
+        try VPhoneIPSWCache.checkPair(iPhone: home, cloudOS: cloud)
+        #expect(VPhoneIPSWCache.guestDevice(for: home) == .homeAccessory17_1)
+        #expect(VPhoneIPSWCache.guestDevice(for: home, preferring: "HomeAccessory17,2") == .homeAccessory17_2)
+        #expect(home.productTypes.allSatisfy(VPhoneIPSWCache.guestProductTypes.contains))
+    }
+
     @Test func `HomePod mini pairs with cloudOS without admitting other audio accessories`() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -23,13 +23,21 @@ final nonisolated class VPhoneLaunchpadLogWriter: @unchecked Sendable {
         self.url = url
         queue.async { [self] in
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            FileManager.default.createFile(atPath: url.path, contents: nil)
+            guard FileManager.default.createFile(atPath: url.path, contents: nil) else { return }
             handle = try? FileHandle(forWritingTo: url)
         }
     }
 
     deinit {
         try? handle?.close()
+    }
+
+    /// Wait for the previous run's file to be replaced and all queued
+    /// writes to finish before a reader consumes the log.
+    func flush() async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in continuation.resume(returning: handle != nil) }
+        }
     }
 
     func write(_ line: String) {
