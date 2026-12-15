@@ -278,6 +278,12 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             )
             mc.guestPanelsWindowController.displayWindow = wc.displayWindow
             mc.vm = vm
+            if bluetoothIdentity != nil {
+                let preference = bluetoothPreference(for: vm)
+                mc.onBluetoothController = { [config = command.config] in
+                    Task { await VPhoneBluetoothControllerPicker.settings(config: config, preference: preference) }
+                }
+            }
             mc.onHardwareKeyboardChange = { [weak self] enabled in
                 guard let self else { return }
                 try await restartWithHardwareKeyboard(enabled)
@@ -528,6 +534,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
 
     private typealias BluetoothController = (backend: any VPhoneHCIBackend, capture: VPhoneBTSnoopWriter?)
 
+    private func bluetoothPreference(for vm: VPhoneVirtualMachine) -> VPhoneBluetoothPreference {
+        VPhoneBluetoothPreference(machine: vm.ecidHex ?? command.config.standardizedFileURL.path)
+    }
+
     /// The Bluetooth controller the VM boots with, opened, and its capture writer when capture is
     /// on, or nil to boot without one. A window asks when there is no single free dongle; a
     /// headless VM takes the first free one or fails. Throws when the user cancels or no dongle
@@ -538,14 +548,55 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     ) async throws -> BluetoothController? {
         guard !command.dfu, vm.usesHardwareBluetooth else { return nil }
         let vmName = VPhoneDockName.name(forConfig: command.config)
-        if let path = command.bluetoothSerial {
-            let backend = try VPhoneSerialHCIBackend(path: path)
+        func serial(_ backend: VPhoneSerialHCIBackend) async throws -> BluetoothController {
             let capture = try await createCapture(
                 for: vm, in: machineDirectory, closingOnFailure: backend, vmName: vmName,
             )
             return (backend, capture)
         }
+        if let path = command.bluetoothSerial {
+            return try await serial(VPhoneSerialHCIBackend(path: path))
+        }
+        let preference = bluetoothPreference(for: vm)
         var present = VPhoneUSBBluetoothDongles.present()
+        let usbAvailable = present.contains { !$0.isClaimed }
+        let saved = preference.selected != nil
+        if saved || (!command.noGraphics && !usbAvailable) {
+            var ports = VPhoneBluetoothSerialPort.present()
+            if let port = preference.resolve(in: ports) {
+                let backend: VPhoneSerialHCIBackend?
+                do {
+                    backend = try VPhoneSerialHCIBackend(path: port.path)
+                } catch {
+                    if command.noGraphics { throw error }
+                    print("[bluetooth-hci] \(error)")
+                    ports.removeAll { $0 == port }
+                    backend = nil
+                }
+                if let backend { return try await serial(backend) }
+            }
+            if command.noGraphics {
+                throw VPhoneVirtualMachineError.bluetoothDongleUnavailable(
+                    "The saved serial controller is unavailable.", vmName: vmName,
+                )
+            }
+            if saved || !ports.isEmpty {
+                guard let choice = await VPhoneBluetoothControllerPicker.atBoot(
+                    ports: ports, usbAvailable: usbAvailable, unavailable: saved,
+                ) else { throw VPhoneVirtualMachineError.bluetoothBootDeclined(vmName: vmName) }
+                switch choice {
+                case .off:
+                    // Booting without the controller once keeps the saved selection.
+                    return nil
+                case .usb:
+                    preference.save(nil)
+                case let .serial(port):
+                    let backend = try VPhoneSerialHCIBackend(path: port.path)
+                    backend.onFirstReset = { preference.save(port) }
+                    return try await serial(backend)
+                }
+            }
+        }
         while true {
             let dongle: VPhoneBluetoothDongle
             switch VPhoneBluetoothDongleChoice.resolve(present, headless: command.noGraphics) {

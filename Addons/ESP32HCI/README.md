@@ -32,11 +32,15 @@ The optional hardware test runs two simulated guest sessions through the real ho
 zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-hci-server-tests.sh "$port"
 ```
 
-Build the VPhone scheme and use the CLI in that build's `VPhone.bundle/Contents/MacOS`. Follow the [hardware Bluetooth setup](../../Documents/en/machines/bluetooth-hci.md) for an iPhone guest on iOS 26 or later. If you already use custom patch overrides, preserve them when running `fw set-patches`, which replaces the complete override lists.
+Use a Core Bundle built with serial support and an iPhone guest with the [hardware Bluetooth transport](../../Documents/en/machines/bluetooth-hci.md) installed. In Launchpad, start the VM normally. With hardware Bluetooth enabled and no free standard USB Bluetooth dongle, the startup picker offers connected USB serial devices. Choose the flashed board and click **Use Controller**. A serial bridge alone cannot identify the firmware on the board.
+
+In the VM window, **Device → Bluetooth Controller…** lets you select the serial port, automatic USB dongle selection, or Off. Save, stop the VM and start it again. This Mac remembers the serial choice for that VM and USB location. If you move the board, choose it again. If the Bluetooth address changes, restart the guest when prompted before pairing.
+
+To override the saved choice for a single launch, use the CLI in `VPhone.bundle/Contents/MacOS`.
 
 ```sh
 vphone-cli vm config myphone --hardware-bluetooth
 vphone-cli vm launch myphone --bluetooth-serial "$port"
 ```
 
-The serial option applies to one launch, including a detached launch. Omitting it uses the usual USB Bluetooth selection. Capture and the existing HCI compatibility handling apply to both transports. The serial link has no hardware flow control. High-throughput workloads such as sustained audio need separate validation.
+The serial option applies to one launch, including a detached launch. Omitting it uses the saved choice or automatic USB Bluetooth selection. Headless boots fail when the saved bridge is missing. Capture and HCI compatibility handling apply to both transports. The serial link has no hardware flow control.

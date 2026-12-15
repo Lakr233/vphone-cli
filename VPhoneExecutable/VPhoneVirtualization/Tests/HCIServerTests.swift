@@ -273,6 +273,10 @@ final class Fixture {
 enum HCIServerTests {
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.dropFirst() == ["--list-serial"] {
+            for port in VPhoneBluetoothSerialPort.present() { print(port.product, port.path, port.identity) }
+            return
+        }
         if CommandLine.arguments.count == 2 {
             try await testSerialController(path: CommandLine.arguments[1])
             return
@@ -281,6 +285,7 @@ enum HCIServerTests {
         defer { try? FileManager.default.removeItem(at: outputURL) }
 
         testDecoder()
+        testControllerPreference()
         expect((0 ... 4).map { VPhoneHCIReconnect.waitSeconds(attempt: $0) } == [1, 2, 4, 5, 5],
                "reconnect waits 1, 2, 4, 5, 5")
         try await testConnected(splitHead: false)
@@ -301,6 +306,24 @@ enum HCIServerTests {
         try await testBackendStartThrows()
         try await testBackendClosed()
         log("all HCI server tests passed")
+    }
+
+    @MainActor
+    static func testControllerPreference() {
+        let suite = "vphone-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = VPhoneBluetoothPreference(machine: "first", defaults: defaults)
+        let second = VPhoneBluetoothPreference(machine: "second", defaults: defaults)
+        let port = VPhoneBluetoothSerialPort(path: "/dev/cu.usbserial-0001", product: "CP2102", identity: "bridge1")
+        let other = VPhoneBluetoothSerialPort(path: port.path, product: port.product, identity: "bridge2")
+        expect(first.resolve(in: [port]) == nil, "a lone USB UART is never opened by default")
+        first.save(port)
+        let nextBoot = VPhoneBluetoothPreference(machine: "first", defaults: defaults)
+        expect(nextBoot.resolve(in: [other, port]) == port && second.selected == nil, "serial choice persists for just one VM")
+        expect(nextBoot.resolve(in: [other]) == nil && nextBoot.resolve(in: []) == nil, "a missing bridge is not replaced by a reused device path")
+        nextBoot.save(nil)
+        expect(first.selected == nil, "USB automatic clears the serial choice")
     }
 
     /// Optional hardware test. Play the guest over a socketpair and use the

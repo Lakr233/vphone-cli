@@ -1,11 +1,81 @@
 import Foundation
+import IOKit
 import VPhoneCoreKit
+
+/// A USB UART is not identifiable as a Bluetooth controller. List ports
+/// without opening them, and remember only an explicit choice on this Mac.
+struct VPhoneBluetoothSerialPort: Equatable {
+    let path: String
+    let product: String
+    let identity: String
+
+    static func present() -> [Self] {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOSerialBSDClient"), &iterator) == KERN_SUCCESS
+        else { return [] }
+        defer { IOObjectRelease(iterator) }
+        var ports = [Self]()
+        while case let client = IOIteratorNext(iterator), client != 0 {
+            defer { IOObjectRelease(client) }
+            if let port = port(for: client) { ports.append(port) }
+        }
+        return ports.sorted { $0.path < $1.path }
+    }
+
+    private static func port(for client: io_service_t) -> Self? {
+        func property(_ entry: io_registry_entry_t, _ key: String) -> Any? {
+            IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        }
+        guard let path = property(client, "IOCalloutDevice") as? String, path.hasPrefix("/dev/cu.") else { return nil }
+        var parents: io_iterator_t = 0
+        let options = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        guard IORegistryEntryCreateIterator(client, kIOServicePlane, options, &parents) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(parents) }
+        while case let device = IOIteratorNext(parents), device != 0 {
+            defer { IOObjectRelease(device) }
+            guard IOObjectConformsTo(device, "IOUSBHostDevice") != 0 else { continue }
+            guard let vendor = property(device, "idVendor") as? Int,
+                  let productID = property(device, "idProduct") as? Int,
+                  let location = property(device, "locationID") as? UInt32 else { return nil }
+            // Cheap bridges often share a serial number. Require the chosen
+            // USB location and callout too, even when a serial is present.
+            let serial = property(device, "USB Serial Number") as? String ?? ""
+            let product = property(device, "USB Product Name") as? String ?? "USB Serial"
+            return Self(path: path, product: product, identity: "\(vendor):\(productID):\(location):\(serial):\(path)")
+        }
+        return nil
+    }
+}
+
+struct VPhoneBluetoothPreference {
+    private let key: String
+    private let defaults: UserDefaults
+
+    init(machine: String, defaults: UserDefaults = UserDefaults(suiteName: "com.vphone.vm.bluetooth") ?? .standard) {
+        key = "serial-\(machine)"
+        self.defaults = defaults
+    }
+
+    var selected: String? { defaults.string(forKey: key) }
+
+    func save(_ port: VPhoneBluetoothSerialPort?) {
+        defaults.set(port?.identity, forKey: key)
+    }
+
+    func resolve(in ports: [VPhoneBluetoothSerialPort]) -> VPhoneBluetoothSerialPort? {
+        guard let selected else { return nil }
+        return ports.first { $0.identity == selected }
+    }
+}
 
 /// ESP32 H4 on the development board's USB-to-UART bridge. The controller can
 /// reset when the port opens. Synchronize on Reset Complete before forwarding
 /// any queued guest commands, so ROM boot messages never become H4 input.
 @MainActor final class VPhoneSerialHCIBackend: VPhoneHCIBackend {
     private let path: String
+    /// A choice in the boot picker is remembered only once the UART has
+    /// answered HCI Reset. Opening the serial device alone proves nothing.
+    var onFirstReset: (() -> Void)?
     private var port: FileHandle?
     private var reader: DispatchSourceRead?
     private var resetTask: Task<Void, Never>?
@@ -153,6 +223,8 @@ import VPhoneCoreKit
             }
             resetTask.cancel()
             self.resetTask = nil
+            onFirstReset?()
+            onFirstReset = nil
             print("[bluetooth-hci] \(path) ready at 921600 baud")
             flush()
             return
