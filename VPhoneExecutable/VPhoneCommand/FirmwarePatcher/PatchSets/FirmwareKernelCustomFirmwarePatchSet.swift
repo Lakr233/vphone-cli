@@ -246,7 +246,7 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "CSSC instruction compatibility",
                 summary: "Emulates scalar CSSC instructions in user-mode exception handling, including before launchd starts, on hosts without native CSSC.",
                 target: .firmware(.kernelcache),
-                applicability: VPhonePatchApplicability(iOSBase: .major(27), cloudOS: .release(major: 26, minor: 4)),
+                applicability: VPhonePatchApplicability(iOSBase: .major(27), cloudOS: .oneOf([.release(major: 26, minor: 4), .major(27)])),
                 bootEssential: true,
             ),
 
