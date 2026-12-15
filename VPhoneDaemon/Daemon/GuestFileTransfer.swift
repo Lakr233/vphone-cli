@@ -5,6 +5,12 @@ import NIOHTTP1
 import NIOPosix
 
 enum GuestFileTransfer {
+    /// Maximum body chunk read per flush for `GET /v1/files/content`.
+    /// Kept well below virtio-vsock's 64 KiB packet payload ceiling
+    /// (`VIRTIO_VSOCK_MAX_PKT_BUF_SIZE`) so kernels that reset `SO_SNDBUF`
+    /// on peer credit updates never emit an oversized packet.
+    static let downloadChunkSize = 32 * 1024
+
     static func path(from uri: String) throws -> String {
         let components = URLComponents(string: "http://vphoned\(uri)")
         guard let path = components?.queryItems?.first(where: { $0.name == "path" })?.value,
@@ -30,17 +36,20 @@ enum GuestFileTransfer {
             headers.add(name: "Content-Type", value: "application/octet-stream")
             headers.add(name: "Content-Length", value: String(region.readableBytes))
             headers.add(name: "Connection", value: "close")
-            channel.write(
-                HTTPServerResponsePart.head(.init(version: .http1_1, status: .ok, headers: headers)),
-                promise: nil,
-            )
-            fileIO.readChunked(
-                fileRegion: region,
-                chunkSize: 64 * 1024,
-                allocator: channel.allocator,
-                eventLoop: channel.eventLoop,
-            ) { bytes in
-                channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(bytes)))
+            // Flush the HTTP head before starting chunked reads so SwiftNIO
+            // cannot coalesce the head with the first body chunk into a single
+            // writev above virtio-vsock's 64 KiB packet payload limit.
+            channel.writeAndFlush(
+                HTTPServerResponsePart.head(.init(version: .http1_1, status: .ok, headers: headers))
+            ).flatMap {
+                fileIO.readChunked(
+                    fileRegion: region,
+                    chunkSize: Self.downloadChunkSize,
+                    allocator: channel.allocator,
+                    eventLoop: channel.eventLoop,
+                ) { bytes in
+                    channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(bytes)))
+                }
             }.whenComplete { result in
                 try? handle.close()
                 switch result {
