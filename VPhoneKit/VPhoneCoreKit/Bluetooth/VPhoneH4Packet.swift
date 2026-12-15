@@ -18,4 +18,15 @@ public struct VPhoneH4Packet: Sendable, Equatable {
     public var kind: Kind? {
         bytes.first.flatMap(Kind.init(rawValue:))
     }
+
+    /// The public controller address, in device-tree order. Only a successful
+    /// Read BD_ADDR Command Complete carries it, least significant octet first.
+    public var controllerAddress: Data? {
+        guard bytes.count == 13 else { return nil }
+        let b = Array(bytes)
+        guard b[0...2] == [0x04, 0x0e, 10], b[4...6] == [0x09, 0x10, 0],
+              !b[7...].allSatisfy({ $0 == 0 }), !b[7...].allSatisfy({ $0 == 0xff })
+        else { return nil }
+        return Data(b[7...].reversed())
+    }
 }

@@ -60,6 +60,23 @@ struct ManifestTests {
         #expect(edited.updating(hardwareKeyboardEnabled: !enabled).usesHardwareKeyboard == !enabled)
     }
 
+    @Test func `serial HCI is forwarded only for the selected boot and requires hardware Bluetooth`() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("config.plist")
+        let device = "/dev/cu.usbserial-0001"
+        var boot = VPhoneBootCommand(config: url, bluetoothSerial: device)
+        #expect(boot.bootArguments == ["--config", url.path, "--bluetooth-serial", device])
+        #expect(VPhoneBootCommand(config: url).bootArguments == ["--config", url.path])
+        try sampleManifest().write(to: url)
+        #expect(throws: (any Error).self) { try boot.validate() }
+        try sampleManifest().updating(hardwareBluetooth: true).write(to: url)
+        try boot.validate()
+        boot.dfu = true
+        #expect(throws: (any Error).self) { try boot.validate() }
+    }
+
     @Test func `old manifests do not unlock at startup`() throws {
         let data = try PropertyListEncoder().encode(sampleManifest())
         let plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])

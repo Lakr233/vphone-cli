@@ -98,6 +98,10 @@ extension VPhoneMenuController {
         keyboardItem.toolTip = VPhoneLocalization.text("Changing the hardware keyboard requires restarting the virtual machine.")
         hardwareKeyboardItem = keyboardItem
         menu.addItem(keyboardItem)
+        let bluetooth = makeItem("Bluetooth Controller…", action: #selector(chooseBluetoothController), symbol: "antenna.radiowaves.left.and.right")
+        bluetooth.isHidden = true
+        bluetoothControllerItem = bluetooth
+        menu.addItem(bluetooth)
         // Simulator's I/O > Keyboard item, without its Command-K: a plain
         // Command-letter is the guest's (Command-K is Add Link in Notes). It
         // flips the guest's keyboard mode in place, so it needs no restart.
@@ -495,6 +499,10 @@ extension VPhoneMenuController {
 
     func updateRestartAvailability(available: Bool) {
         restartGuestItem?.isEnabled = available
+    }
+
+    @objc func chooseBluetoothController() {
+        onBluetoothController?()
     }
 
     @objc func restartGuest() {

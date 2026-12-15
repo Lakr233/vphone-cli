@@ -6,6 +6,52 @@ import VPhonePatchKit
 
 private typealias HCI = CustomFirmwareBluetoothHCITransport
 
+@Suite("Hardware Bluetooth identity")
+struct BluetoothAddressTests {
+    private typealias Tree = CustomFirmwarePostRestoreDeviceTree
+    private typealias Node = FlatDeviceTreeNode
+    private let address = Data([0x7c, 1, 2, 3, 4, 5])
+
+    private func tree(_ address: Data? = nil, owned: Bool = true) -> Data {
+        let a = "mac-address-bluetooth0"
+        let b = "local-mac-address"
+        let chosen = Node("chosen", [
+            (a, address ?? Data("macaddr/btaddr,syscfg/BMac/6\0".utf8)),
+            ("mac-address-wifi0", Data("wifi\0".utf8)),
+        ], flags: [a: address == nil ? 0x8000 : 0])
+        var radio = Node("bluetooth", [(b, address ?? Data("syscfg/BMac/6,zeroes/6\0".utf8))],
+                         flags: [b: address == nil ? 0x8000 : 0])
+        if let address, owned { radio.properties.append(("vphone-bt-address", 0, address)) }
+        return Node("device-tree", children: [chosen, Node("arm-io", children: [radio])]).serialized
+    }
+
+    @Test func `both addresses follow controller changes and restore the original placeholders`() throws {
+        let original = tree()
+        let (first, delta) = try Tree.withBluetoothAddress(original, address: address)
+        #expect(first == tree(address))
+        #expect(first.count == original.count + delta)
+        #expect(try Tree.withBluetoothAddress(first, address: address).0 == first)
+        let next = Data(address.reversed())
+        let swapped = try Tree.withBluetoothAddress(first, address: next).0
+        #expect(swapped == tree(next))
+        let (restored, reverse) = try Tree.withBluetoothAddress(swapped, address: nil)
+        #expect(restored == original)
+        #expect(reverse == -delta)
+        #expect(try Tree.withBluetoothAddress(restored, address: nil).0 == original)
+    }
+
+    @Test func `unmanaged and inconsistent addresses are never overwritten`() throws {
+        let fixed = tree(address, owned: false)
+        #expect(try Tree.withBluetoothAddress(fixed, address: nil).0 == fixed)
+        #expect(throws: PatcherError.self) { try Tree.withBluetoothAddress(fixed, address: address) }
+        var inconsistent = tree(address)
+        let match = try #require(inconsistent.range(of: address))
+        inconsistent[match.lowerBound] ^= 1
+        #expect(throws: PatcherError.self) { try Tree.withBluetoothAddress(inconsistent, address: nil) }
+        #expect(throws: PatcherError.self) { try Tree.withBluetoothAddress(tree(), address: Data(count: 6)) }
+    }
+}
+
 /// A signed Mach-O whose __text holds the chipset-construction run (one per
 /// entry of `runs`, each with that chipset constant) and a sister
 /// `mov w1, #0xbb8; bl <target>` pair.

@@ -25,6 +25,10 @@ class VPhoneMenuController {
     }
 
     var hardwareKeyboardItem: NSMenuItem?
+    var bluetoothControllerItem: NSMenuItem?
+    var onBluetoothController: (() -> Void)? {
+        didSet { bluetoothControllerItem?.isHidden = onBluetoothController == nil }
+    }
     var softwareKeyboardItem: NSMenuItem?
     var tvControlCenterItem: NSMenuItem?
     var tvRemoteItem: NSMenuItem?

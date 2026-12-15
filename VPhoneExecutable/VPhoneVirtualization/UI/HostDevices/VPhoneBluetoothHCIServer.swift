@@ -26,6 +26,8 @@ final class VPhoneBluetoothHCIServer {
 
     private let openStream: () async throws -> VPhoneGuestStream
     private let backend: any VPhoneHCIBackend
+    var onControllerAddress: ((Data) -> Void)?
+    private var controllerAddress: Data?
     /// Wraps the capture writer, which boot selection created before the VM started.
     private var stage: VPhoneHCIPacketStage
     private var task: Task<Void, Never>?
@@ -102,6 +104,7 @@ final class VPhoneBluetoothHCIServer {
         decoder = VPhoneGuestWebSocketDecoder()
         framer = VPhoneH4Framer()
         stage.reset()
+        controllerAddress = nil
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         // The write buffer sets SO_NOSIGPIPE on the descriptor.
         let buffer = VPhoneHCIWriteBuffer(fileDescriptor: fd)
@@ -273,6 +276,10 @@ final class VPhoneBluetoothHCIServer {
     /// with no stream or before the upgrade completes.
     private func toGuest(_ packet: VPhoneH4Packet) {
         guard stream != nil, upgradeHead == nil else { return }
+        if let address = packet.controllerAddress, controllerAddress != address {
+            controllerAddress = address
+            onControllerAddress?(address)
+        }
         for out in stage.fromController(packet) {
             writeFrame(out)
         }
