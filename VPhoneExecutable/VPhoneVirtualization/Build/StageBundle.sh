@@ -15,15 +15,90 @@ frameworks="$bundle/Contents/Frameworks"
 guest="$resources/guest-resources"
 location_app="$bundle/Contents/Helpers/VPhoneLocation.app"
 
+# Build prefix mapping list for a nested project so its shared SourcePackages
+# (if any) maps to /^spm, its DerivedData maps to /^dd, the repo root maps to
+# /^wt, and any extra caller mappings are kept.
+nested_prefix_mappings() {
+    local dd="$1"
+    local outer="${2:-}"
+    local -a mappings=()
+    if [[ -n "${VPHONE_CLONED_SOURCE_PACKAGES_PATH:-}" ]]; then
+        mappings+=("${VPHONE_CLONED_SOURCE_PACKAGES_PATH}=/^spm")
+    fi
+    if [[ -n "$dd" ]]; then
+        mappings+=("${dd}=/^dd")
+    fi
+    mappings+=("${root}=/^wt")
+    local tok
+    for tok in ${=outer}; do
+        if [[ "$tok" == *'=/^spm' || "$tok" == *'=/^dd' || "$tok" == "${root}=/^wt" ]]; then
+            continue
+        fi
+        mappings+=("$tok")
+    done
+    print -r -- "${(j: :)mappings}"
+}
+
 # Xcode exports the bundle target's SDK and package paths to build phases. Nested
 # xcodebuild must resolve each project's own graph, especially the iOS daemon.
 build_project() {
+    local dd=""
+    local i=1
+    while (( i <= $# )); do
+        if [[ "${argv[i]}" == "-derivedDataPath" ]] && (( i < $# )); then
+            dd="${argv[i+1]}"
+            (( i += 2 ))
+            continue
+        fi
+        (( ++i ))
+    done
+
+    local -a extra_flags=()
+    if [[ -n "${VPHONE_CLONED_SOURCE_PACKAGES_PATH:-}" ]]; then
+        extra_flags+=(-clonedSourcePackagesDirPath "$VPHONE_CLONED_SOURCE_PACKAGES_PATH" -onlyUsePackageVersionsFromResolvedFile)
+    fi
+    if [[ -n "${VPHONE_PACKAGE_CACHE_PATH:-}" ]]; then
+        extra_flags+=(-packageCachePath "$VPHONE_PACKAGE_CACHE_PATH")
+    fi
+    if [[ -n "${VPHONE_XCODE_JOBS:-}" ]]; then
+        extra_flags+=(-jobs "$VPHONE_XCODE_JOBS")
+    fi
+
+    local -a extra_settings=()
+    local setting value
+    for setting in \
+        COMPILATION_CACHE_ENABLE_CACHING \
+        COMPILATION_CACHE_CAS_PATH \
+        COMPILATION_CACHE_LIMIT_SIZE \
+        COMPILATION_CACHE_LIMIT_PERCENT \
+        COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS \
+        SWIFT_ENABLE_PREFIX_MAPPING \
+        SWIFT_ENABLE_PROJECT_PREFIX_MAPPING \
+        CLANG_ENABLE_PREFIX_MAPPING \
+        CLANG_ENABLE_PROJECT_PREFIX_MAPPING \
+        COMPILER_INDEX_STORE_ENABLE \
+        INDEX_ENABLE_DATA_STORE \
+        GCC_GENERATE_DEBUGGING_SYMBOLS
+    do
+        value="${(P)setting:-}"
+        if [[ -n "$value" ]]; then
+            extra_settings+=("${setting}=${value}")
+        fi
+    done
+
+    if [[ "${SWIFT_ENABLE_PREFIX_MAPPING:-}" == "YES" ]]; then
+        extra_settings+=("SWIFT_OTHER_PREFIX_MAPPINGS=$(nested_prefix_mappings "$dd" "${SWIFT_OTHER_PREFIX_MAPPINGS:-}")")
+    fi
+    if [[ "${CLANG_ENABLE_PREFIX_MAPPING:-}" == "YES" ]]; then
+        extra_settings+=("CLANG_OTHER_PREFIX_MAPPINGS=$(nested_prefix_mappings "$dd" "${CLANG_OTHER_PREFIX_MAPPINGS:-}")")
+    fi
+
     /usr/bin/env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" \
         PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
         ${DEVELOPER_DIR:+"DEVELOPER_DIR=$DEVELOPER_DIR"} \
         ${SWIFTPM_NETRC_DATA:+"SWIFTPM_NETRC_DATA=$SWIFTPM_NETRC_DATA"} \
         ${SWIFTPM_MIRROR_CONFIG:+"SWIFTPM_MIRROR_CONFIG=$SWIFTPM_MIRROR_CONFIG"} \
-        /usr/bin/xcodebuild -hideShellScriptEnvironment "$@"
+        /usr/bin/xcodebuild -hideShellScriptEnvironment "${extra_flags[@]}" "$@" "${extra_settings[@]}"
 }
 
 build_project -project "$root/VPhoneExecutable/VPhoneCommand/VPhoneRestore/VPhoneRestore.xcodeproj" \
@@ -73,7 +148,8 @@ build_project -project "$root/VPhoneExecutable/VPhoneEscalator/VPhoneEscalator.x
     -derivedDataPath "$root/.build/XcodeAMFIAllow" \
     ARCHS="arm64e arm64e.x1" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
 
-/usr/bin/make -C "$root/VPhoneGuestComponents" OUT="$root/.build/guest-components" all
+guest_jobs="${VPHONE_XCODE_JOBS:-$(/usr/sbin/sysctl -n hw.ncpu)}"
+/usr/bin/make -j"$guest_jobs" -C "$root/VPhoneGuestComponents" OUT="$root/.build/guest-components" all
 
 command_products="$root/.build/XcodeCommand/Build/Products/$configuration"
 daemon_products="$root/.build/XcodeDaemon/Build/Products/$configuration-iphoneos"
@@ -227,11 +303,22 @@ fi
 /bin/cp "$root/VPhoneExecutable/VPhoneVirtualization/Resources/Licenses/Swift-Apache-2.0-with-Runtime-Library-Exception.txt" "$resources/Licenses/"
 /bin/cp "$root/VPhoneExecutable/VPhoneCommand/FirmwarePatcher/KernelCache/KDK/LICENSE" \
     "$resources/Licenses/native-kdk-MIT.txt"
+if [[ -n "${VPHONE_CLONED_SOURCE_PACKAGES_PATH:-}" ]]; then
+    virt_packages="$VPHONE_CLONED_SOURCE_PACKAGES_PATH"
+    command_packages="$VPHONE_CLONED_SOURCE_PACKAGES_PATH"
+    daemon_packages="$VPHONE_CLONED_SOURCE_PACKAGES_PATH"
+    restore_packages="$VPHONE_CLONED_SOURCE_PACKAGES_PATH"
+else
+    virt_packages="${BUILD_DIR:h:h}/SourcePackages"
+    command_packages="$root/.build/XcodeCommand/SourcePackages"
+    daemon_packages="$root/.build/XcodeDaemon/SourcePackages"
+    restore_packages="$root/.build/XcodeRestore/SourcePackages"
+fi
 "$root/scripts/stage-package-notices.zsh" "$resources/Licenses/packages" \
-    "$root/VPhoneExecutable/VPhoneVirtualization/VPhoneVirtualization.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" "${BUILD_DIR:h:h}/SourcePackages" \
-    "$root/VPhoneExecutable/VPhoneCommand/VPhoneCommand.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" "$root/.build/XcodeCommand/SourcePackages" \
-    "$root/VPhoneDaemon/VPhoneDaemon.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" "$root/.build/XcodeDaemon/SourcePackages" \
-    "$root/VPhoneExecutable/VPhoneCommand/VPhoneRestore/VPhoneRestore.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" "$root/.build/XcodeRestore/SourcePackages"
+    "$root/VPhoneExecutable/VPhoneVirtualization/VPhoneVirtualization.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" "$virt_packages" \
+    "$root/VPhoneExecutable/VPhoneCommand/VPhoneCommand.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" "$command_packages" \
+    "$root/VPhoneDaemon/VPhoneDaemon.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" "$daemon_packages" \
+    "$root/VPhoneExecutable/VPhoneCommand/VPhoneRestore/VPhoneRestore.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" "$restore_packages"
 for component in MobileRecoveryCore MobileRestoreCore; do
     /bin/mkdir -p "$resources/Licenses/vendor/$component"
     /bin/cp "$root/VPhoneExecutable/VPhoneCommand/VPhoneRestore/$component/COPYING" \
