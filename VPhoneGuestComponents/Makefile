@@ -823,6 +823,13 @@ test-installcoordination-persona:
 		-o $(OUT)/InstallCoordinationPersonaTests Tests/InstallCoordinationPersonaTests.c
 	@$(OUT)/InstallCoordinationPersonaTests
 
+.PHONY: test-backboard-wirelessperception
+test-backboard-wirelessperception:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -arch arm64 -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-o $(OUT)/BackboardWirelessPerceptionTests Tests/BackboardWirelessPerceptionTests.c
+	@$(OUT)/BackboardWirelessPerceptionTests
+
 .PHONY: test-boot-root
 test-boot-root:
 	@mkdir -p $(OUT)

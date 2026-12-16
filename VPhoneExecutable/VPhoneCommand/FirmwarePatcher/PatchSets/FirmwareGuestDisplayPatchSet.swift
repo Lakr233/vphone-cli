@@ -54,11 +54,11 @@ public enum FirmwareGuestDisplayPatchSet {
             VPhonePatchDeclaration(
                 identifier: "dyld-boot-iomfb_swapend",
                 title: "IOMFB swap-end size",
-                summary: "Resizes the swap-end structure a 26.0, 18.x or experimental 17.7 userland submits to a 26.x kernel.",
+                summary: "Resizes the swap-end structure a 27.3+, 26.0, 18.x or experimental 17.7/16.x userland submits to a 26.x kernel, and aligns the 27.3+ frame token and layers for the 26.4 swap handler.",
                 target: .dyldSharedCache,
                 applicability: VPhonePatchApplicability(
-                    iOSBase: .oneOf([.release(major: 26, minor: 0), .major(18), .major(17), .major(16)]),
-                    cloudOS: .atLeast(major: 26, minor: 0),
+                    iOSBase: .oneOf([.atLeast(major: 27, minor: 3), .release(major: 26, minor: 0), .major(18), .major(17), .major(16)]),
+                    cloudOS: .major(26),
                 ),
                 bootEssential: true,
             ),

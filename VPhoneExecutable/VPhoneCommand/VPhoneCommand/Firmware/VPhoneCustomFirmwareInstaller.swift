@@ -2120,10 +2120,13 @@ struct VPhoneCustomFirmwareInstaller {
                 ("dyld-boot-xpc_lwcr", "patch-xpc-lwcr", [dsc]),
                 ("dyld-boot-lockdown_mode", "patch-lockdown-mode", [dsc]),
             ]
-            // 24V669 moved the frame token inside a larger transaction.
-            // Present the aligned region to the 27 swap handler on cloudOS 26.4.
+            // 27.3 (24C69 / 24V669) moved the frame token inside a larger 0x830
+            // transaction. Present the aligned 0x6e0 region to the 27 swap handler
+            // on cloudOS 26.4.
             if homeView273 {
                 dyld.append((FirmwareGuestDisplayPatchSet.homeViewSwapEnd, "patch-iomfb-swapend", [dsc, "--target-size", "0x6e0"]))
+            } else {
+                dyld.append(("dyld-boot-iomfb_swapend", "patch-iomfb-swapend", [dsc, "--target-size", "0x6e0"]))
             }
         } else if version.hasPrefix("26.0") || version.hasPrefix("18.") || version.hasPrefix("17.") || version.hasPrefix("16.") {
             dyld.append(("dyld-boot-iomfb_swapend", "patch-iomfb-swapend", [dsc, "--target-size", "0x560"]))
@@ -3092,6 +3095,18 @@ struct VPhoneCustomFirmwareInstaller {
                 try system.removeItem(personaMarker)
             }
         } }
+
+        let wirelessPerceptionPatch = FirmwareGuestSystemPatchSet.backboardWirelessPerception
+        let wirelessPerceptionMarker = String(FirmwareGuestSystemPatchSet.backboardWirelessPerceptionMarker.dropFirst())
+        isolate([wirelessPerceptionPatch]) {
+            if on(wirelessPerceptionPatch) {
+                try system.writeFile(wirelessPerceptionMarker, contents: Data("1\n".utf8), mode: 0o644, owner: Self.guestOwner)
+                live.insert(wirelessPerceptionPatch)
+                print("  [+] \(wirelessPerceptionPatch): enabled scoped WirelessPerception lookup")
+            } else {
+                try system.removeItem(wirelessPerceptionMarker)
+            }
+        }
 
         // SystemHook sets FS_CACHE_REUSE_ON_REBOOT while this marker exists.
         let metalCachePatch = FirmwareGuestSystemPatchSet.metalCacheReuse

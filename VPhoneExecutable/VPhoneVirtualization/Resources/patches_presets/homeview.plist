@@ -128,6 +128,7 @@
 			<string>restoreramdisk-boot-apfs_sha3_hash</string>
 			<string>system-apps-cfw-attitude</string>
 			<string>system-apps-cfw-signin_sheets</string>
+			<string>system-backboardd-boot-wirelessperception_lookup</string>
 			<string>system-backboardd-cfw-accelerometer</string>
 			<string>system-backboardd-cfw-gyroscope</string>
 			<string>system-backboardd-cfw-hinge</string>

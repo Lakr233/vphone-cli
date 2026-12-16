@@ -173,6 +173,7 @@ static void vpLogVolumeAllow(const char *name) {
 }
 
 #include "InstallCoordinationPersona.h"
+#include "BackboardWirelessPerception.h"
 
 static int vpSandboxCheckByAuditToken(vp_audit_token_t token, const char *operation,
                                       unsigned int filter, ...) {
@@ -189,6 +190,10 @@ static int vpSandboxCheckByAuditToken(vp_audit_token_t token, const char *operat
         return 0;
     }
     if (vpInstallProxyPersonaAllowed(token, operation, filter, first)) {
+        vpLogVolumeAllow((const char *)first);
+        return 0;
+    }
+    if (vpBackboardWirelessPerceptionAllowed(token, operation, filter, first)) {
         vpLogVolumeAllow((const char *)first);
         return 0;
     }

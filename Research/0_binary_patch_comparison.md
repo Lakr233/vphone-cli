@@ -8743,3 +8743,51 @@ bounding) and, with `VPHONE_EXCEPTION_PORT_KERNEL` set to a raw kernel, the
 real site. With this patch and `kernel-boot-cssc_emulation`, `vm create` of
 iOS 27.2 on cloudOS 27.2 for iPhone19,2 and iPhone19,4 boots to SpringBoard
 without the panic.
+
+## iOS 27.3 (`24C69`) on cloudOS 26.4 hybrid guests (2026-12-16)
+
+iOS 27.3 (`24C69`, `iPhone17,3`) runs without new patches on the recommended
+cloudOS 27.2 (`24B115`) research-board kernel. When paired with the cloudOS
+26.4 (`23E5207q`) kernel, two guest-side compatibility patches are required,
+both gated to `iOSBase: .atLeast(major: 27, minor: 3)` with `cloudOS: .major(26)`
+and enabled in `standard`:
+
+1. **`dyld-boot-iomfb_swapend` (extended applicability).** In iOS 27.3
+   `IOMobileFramebuffer`'s `_kern_SwapEnd` grew from `0x6E0` to `0x830` bytes
+   and shifted the token/layer fields `+0x40` bytes (`connection +0xf0/+0xf4`),
+   matching HomeView 27.3 (`24V669`). On cloudOS 26.4, `KernelCustomFirmwarePatchIomfbSwap`
+   retargets `swap_submit` to `0x6E0`, so `VPhoneCustomFirmwareInstaller` now
+   runs `patch-iomfb-swapend --target-size 0x6e0` for non-HomeView iOS 27.3+
+   guests on cloudOS 26.x, reusing `homeViewInputAdjustment` (`add x2, x19,
+   #0x18 -> #0x58` and `mov w3, #0x830 -> #0x6e0`, verified at `0x22FEB7350/58`
+   on `iPhone17,3` `24C69`). On cloudOS 27.2 the patch is gated off.
+
+2. **`system-backboardd-boot-wirelessperception_lookup` (new, boot-essential).**
+   During `backboardd` startup, `_AWStartStandaloneServer` ->
+   `-[AWAttentionAwareService getSupportedEvents]` synchronously queries
+   `WirelessPerception` (`com.apple.wirelessperception.session`, served by
+   `/usr/libexec/wirelessperceptiond`) on the main thread under a
+   `dispatch_group_wait`. The cloudOS 26.4 kernel's built-in platform sandbox
+   profile for `backboardd` predates this service (`Sandbox: backboardd deny(1)
+   mach-lookup com.apple.wirelessperception.session`), invalidating the XPC
+   connection and leaving `backboardd` wedged in `_dispatch_group_wait_slow`
+   before `CARenderServer` or `com.apple.backboard.display.services` check in
+   (stalling `com.apple.datamigrator` and `SpringBoard`).
+   `BackboardWirelessPerception.h` in `launchdhook-vphone.dylib` mirrors
+   `InstallCoordinationPersona.h`: when the root-owned marker
+   `/usr/lib/vphone-backboardd-wirelessperception-lookup` is present,
+   `vpSandboxCheckByAuditToken` allows `mach-lookup` (name filters 2, 3, 12)
+   for `com.apple.wirelessperception.session` only when the requesting audit
+   token resolves via `proc_pidpath` and `csops_audittoken` (`CS_OPS_IDENTITY`)
+   to `/usr/libexec/backboardd` (`com.apple.backboardd`). Blocked in the Apple
+   TV, HomeView, HomePod and visionOS presets.
+
+**Validation.** Unit-tested by `BackboardWirelessPerceptionTests` (`make -C
+VPhoneGuestComponents test-backboard-wirelessperception`) and
+`FirmwarePatchSetCatalogTests`. Boot-tested end-to-end on `uozi-m6-01` (Apple
+M6, macOS 27.2.1) for `iPhone17,3` `27.3 (24C69)` on both `cloudOS 27.2 (24B115)`
+(full `vm create`, 236 patches, SplashBoard `.ktx` `decmpfs` type 16 read, Home,
+Settings, Safari) and `cloudOS 26.4 (23E5207q)` (`cfw install` with both
+patches, `vm template setup --strict` settling in 10s, Home & Settings at
+1179×2556 @3x, `vphone-launchdhook-sandbox.log` recording `allow mach-lookup
+com.apple.wirelessperception.session`, zero panics).
