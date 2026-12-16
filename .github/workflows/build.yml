@@ -288,7 +288,7 @@ jobs:
           done
 
       - name: Prune Xcode compilation cache
-        if: needs.changes.outputs.bundle == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.bundle == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.cas-cache.outputs.cache-hit != 'true'
         run: |
           for sub in builtin generic; do
             [ -d "${{ runner.temp }}/xcode-cas-debug/$sub" ] && xcrun llvm-cas --cas "${{ runner.temp }}/xcode-cas-debug/$sub" --prune || true
@@ -296,7 +296,7 @@ jobs:
           du -sh "${{ runner.temp }}/xcode-cas-debug" || true
 
       - name: Save Xcode compilation cache
-        if: needs.changes.outputs.bundle == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.bundle == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.cas-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
