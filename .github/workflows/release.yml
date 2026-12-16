@@ -31,20 +31,61 @@ jobs:
         run: command -v xcbeautify >/dev/null || brew install xcbeautify
 
       - name: Toolchain versions
+        id: toolchain
         run: |
           swift --version
           xcodebuild -version
           xcbeautify --version
+          xcode_id=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{printf "%s-%s", v, b}')
+          echo "xcode_id=$xcode_id" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore SwiftPM cache
+        id: spm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/spm-cache
+          key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
+          restore-keys: |
+            spm-v1-${{ runner.os }}-
+
+      - name: Restore Xcode compilation cache
+        id: cas-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/xcode-cas-release
+          key: xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
+          restore-keys: |
+            xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-
 
       - name: Build VPhone.bundle
         env:
           SWIFT_JOBS: "4"
+          VPHONE_XCODE_JOBS: "4"
+          VPHONE_PACKAGE_CACHE_PATH: ${{ runner.temp }}/spm-cache
+          VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-release
         run: |
           set -o pipefail
-          mkdir -p .build
+          mkdir -p .build "$VPHONE_PACKAGE_CACHE_PATH" "$VPHONE_CAS_PATH"
           xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
             -configuration Release -destination 'platform=macOS,arch=arm64' \
-            -derivedDataPath .build/XcodeBundle -jobs 4 build 2>&1 \
+            -derivedDataPath .build/XcodeBundle \
+            -packageCachePath "$VPHONE_PACKAGE_CACHE_PATH" \
+            -jobs 4 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$VPHONE_CAS_PATH" \
+            COMPILATION_CACHE_LIMIT_SIZE=3G \
+            SWIFT_ENABLE_PREFIX_MAPPING=YES \
+            SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+            CLANG_ENABLE_PREFIX_MAPPING=YES \
+            CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+            SWIFT_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
+            CLANG_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            INDEX_ENABLE_DATA_STORE=NO \
+            VPHONE_PACKAGE_CACHE_PATH="$VPHONE_PACKAGE_CACHE_PATH" \
+            VPHONE_XCODE_JOBS="$VPHONE_XCODE_JOBS" \
+            build 2>&1 \
             | tee .build/xcodebuild.log \
             | xcbeautify --quiet --disable-logging --renderer github-actions
 
@@ -97,6 +138,31 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: gh release upload "$TAG" "VPhone-${TAG}.zip" --clobber
 
+      - name: Prune Xcode compilation cache
+        if: steps.cas-cache.outputs.cache-hit != 'true'
+        env:
+          VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-release
+        run: |
+          for sub in builtin generic; do
+            [ -d "$VPHONE_CAS_PATH/$sub" ] && xcrun llvm-cas --cas "$VPHONE_CAS_PATH/$sub" --prune || true
+          done
+
+      - name: Save Xcode compilation cache
+        if: steps.cas-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/xcode-cas-release
+          key: xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
+
+      - name: Save SwiftPM cache
+        if: steps.spm-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/spm-cache
+          key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
+
   launchpad:
     runs-on: xcode-27
     steps:
@@ -109,18 +175,57 @@ jobs:
         run: command -v xcbeautify >/dev/null || brew install xcbeautify
 
       - name: Toolchain versions
+        id: toolchain
         run: |
           xcodebuild -version
           xcbeautify --version
+          xcode_id=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{printf "%s-%s", v, b}')
+          echo "xcode_id=$xcode_id" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore SwiftPM cache
+        id: spm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/spm-cache
+          key: spm-launchpad-v1-${{ runner.os }}-${{ hashFiles('VPhoneLaunchpad/**/Package.resolved') }}
+          restore-keys: |
+            spm-launchpad-v1-${{ runner.os }}-
+
+      - name: Restore Xcode compilation cache
+        id: cas-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/xcode-cas-launchpad-release
+          key: xcode-cas-launchpad-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
+          restore-keys: |
+            xcode-cas-launchpad-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-
 
       - name: Build vphone-launchpad.app
+        env:
+          VPHONE_PACKAGE_CACHE_PATH: ${{ runner.temp }}/spm-cache
+          VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-launchpad-release
         run: |
           set -o pipefail
-          mkdir -p .build
+          mkdir -p .build "$VPHONE_PACKAGE_CACHE_PATH" "$VPHONE_CAS_PATH"
           xcodebuild -project VPhoneLaunchpad/VPhoneLaunchpad.xcodeproj \
             -scheme VPhoneLaunchpad -configuration Release \
             -destination 'platform=macOS,arch=arm64' \
-            -derivedDataPath .build/XcodeLaunchpad build 2>&1 \
+            -derivedDataPath .build/XcodeLaunchpad \
+            -packageCachePath "$VPHONE_PACKAGE_CACHE_PATH" \
+            -jobs 4 \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$VPHONE_CAS_PATH" \
+            COMPILATION_CACHE_LIMIT_SIZE=3G \
+            SWIFT_ENABLE_PREFIX_MAPPING=YES \
+            SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+            CLANG_ENABLE_PREFIX_MAPPING=YES \
+            CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+            SWIFT_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeLaunchpad=/^dd $PWD=/^wt" \
+            CLANG_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeLaunchpad=/^dd $PWD=/^wt" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            INDEX_ENABLE_DATA_STORE=NO \
+            build 2>&1 \
             | tee .build/xcodebuild.log \
             | xcbeautify --quiet --disable-logging --renderer github-actions
 
@@ -155,6 +260,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: gh release upload "$TAG" "vphone-launchpad-${TAG}.zip" --clobber
+
+      - name: Prune Xcode compilation cache
+        if: steps.cas-cache.outputs.cache-hit != 'true'
+        env:
+          VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-launchpad-release
+        run: |
+          for sub in builtin generic; do
+            [ -d "$VPHONE_CAS_PATH/$sub" ] && xcrun llvm-cas --cas "$VPHONE_CAS_PATH/$sub" --prune || true
+          done
+
+      - name: Save Xcode compilation cache
+        if: steps.cas-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/xcode-cas-launchpad-release
+          key: xcode-cas-launchpad-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
+
+      - name: Save SwiftPM cache
+        if: steps.spm-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/spm-cache
+          key: spm-launchpad-v1-${{ runner.os }}-${{ hashFiles('VPhoneLaunchpad/**/Package.resolved') }}
 
   skills:
     runs-on: macos-15
