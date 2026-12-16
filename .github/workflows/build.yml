@@ -49,6 +49,9 @@ jobs:
       - name: Process output capture regressions
         run: zsh VPhoneDaemon/Tests/run-process-output-tests.sh
 
+      - name: VSOCK outbound packet bound regressions
+        run: zsh VPhoneDaemon/Tests/run-vsock-write-tests.sh
+
       - name: Guest method declaration regressions
         run: zsh VPhoneDaemon/Tests/run-methods-tests.sh
 

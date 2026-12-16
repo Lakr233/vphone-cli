@@ -5,10 +5,8 @@ import NIOHTTP1
 import NIOPosix
 
 enum GuestFileTransfer {
-    /// Maximum body chunk read per flush for `GET /v1/files/content`.
-    /// Kept well below virtio-vsock's 64 KiB packet payload ceiling
-    /// (`VIRTIO_VSOCK_MAX_PKT_BUF_SIZE`) so kernels that reset `SO_SNDBUF`
-    /// on peer credit updates never emit an oversized packet.
+    /// Body chunk size per flush for `GET /v1/files/content`, kept well below
+    /// virtio-vsock's 64 KiB packet payload ceiling.
     static let downloadChunkSize = 32 * 1024
 
     static func path(from uri: String) throws -> String {
@@ -36,11 +34,8 @@ enum GuestFileTransfer {
             headers.add(name: "Content-Type", value: "application/octet-stream")
             headers.add(name: "Content-Length", value: String(region.readableBytes))
             headers.add(name: "Connection", value: "close")
-            // Flush the HTTP head before starting chunked reads so SwiftNIO
-            // cannot coalesce the head with the first body chunk into a single
-            // writev above virtio-vsock's 64 KiB packet payload limit.
             channel.writeAndFlush(
-                HTTPServerResponsePart.head(.init(version: .http1_1, status: .ok, headers: headers))
+                HTTPServerResponsePart.head(.init(version: .http1_1, status: .ok, headers: headers)),
             ).flatMap {
                 fileIO.readChunked(
                     fileRegion: region,

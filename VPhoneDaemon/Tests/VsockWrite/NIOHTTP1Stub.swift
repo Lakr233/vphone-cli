@@ -45,7 +45,7 @@ public struct HTTPResponseHead: Sendable, Equatable {
     }
 }
 
-public enum HTTPServerResponsePart: Sendable, Equatable {
+public enum HTTPServerResponsePart: Sendable {
     case head(HTTPResponseHead)
     case body(IOData)
     case end(HTTPHeaders?)

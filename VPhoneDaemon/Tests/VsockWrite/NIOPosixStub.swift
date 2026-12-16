@@ -1,10 +1,6 @@
+import Darwin
 import Foundation
 import NIOCore
-#if canImport(Darwin)
-import Darwin
-#else
-import Glibc
-#endif
 
 public struct NonBlockingFileIO: Sendable {
     public typealias ReadChunkedObserver = @Sendable (_ chunkSize: Int, _ totalBytes: Int) -> Void
@@ -20,7 +16,7 @@ public struct NonBlockingFileIO: Sendable {
         chunkSize: Int,
         allocator _: ByteBufferAllocator,
         eventLoop: EventLoop,
-        chunkHandler: @escaping @Sendable (ByteBuffer) -> EventLoopFuture<Void>
+        chunkHandler: @escaping @Sendable (ByteBuffer) -> EventLoopFuture<Void>,
     ) -> EventLoopFuture<Void> {
         precondition(chunkSize > 0, "chunkSize must be positive")
         onReadChunked?(chunkSize, fileRegion.readableBytes)
@@ -34,7 +30,7 @@ public struct NonBlockingFileIO: Sendable {
             offset: 0,
             total: total,
             eventLoop: eventLoop,
-            chunkHandler: chunkHandler
+            chunkHandler: chunkHandler,
         )
     }
 
@@ -44,7 +40,7 @@ public struct NonBlockingFileIO: Sendable {
         offset: Int,
         total: Int,
         eventLoop: EventLoop,
-        chunkHandler: @escaping @Sendable (ByteBuffer) -> EventLoopFuture<Void>
+        chunkHandler: @escaping @Sendable (ByteBuffer) -> EventLoopFuture<Void>,
     ) -> EventLoopFuture<Void> {
         guard offset < total else {
             return eventLoop.makeSucceededFuture(())
@@ -59,7 +55,7 @@ public struct NonBlockingFileIO: Sendable {
                     fileRegion.fileHandle.descriptor,
                     baseAddress.advanced(by: filled),
                     want - filled,
-                    off_t(offset + filled)
+                    off_t(offset + filled),
                 )
             }
             if count < 0, errno == EINTR { continue }
@@ -81,7 +77,7 @@ public struct NonBlockingFileIO: Sendable {
                 offset: nextOffset,
                 total: total,
                 eventLoop: eventLoop,
-                chunkHandler: chunkHandler
+                chunkHandler: chunkHandler,
             )
         }
     }
@@ -90,7 +86,7 @@ public struct NonBlockingFileIO: Sendable {
         fileHandle _: NIOFileHandle,
         toOffset _: Int64,
         buffer _: ByteBuffer,
-        eventLoop: EventLoop
+        eventLoop: EventLoop,
     ) -> EventLoopFuture<Void> {
         eventLoop.makeSucceededFuture(())
     }
