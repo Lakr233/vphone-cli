@@ -140,9 +140,11 @@ do {
                     }
                 },
             )
-            return channel.pipeline.configureHTTPServerPipeline(
-                withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in }),
-            ).flatMap { channel.pipeline.addHandler(http) }
+            return channel.pipeline.addHandler(GuestVsockWriteLimiter(), position: .first).flatMap {
+                channel.pipeline.configureHTTPServerPipeline(
+                    withServerUpgrade: (upgraders: [upgrader], completionHandler: { _ in }),
+                )
+            }.flatMap { channel.pipeline.addHandler(http) }
         }
         .bind(to: VsockAddress(cid: .any, port: 1339))
         .wait()
