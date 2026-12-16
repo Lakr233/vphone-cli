@@ -510,6 +510,14 @@ replace the destination only after the complete request body is written. The
 daemon pauses socket reads while disk writes are pending and removes an
 unfinished temporary file after a disconnect.
 
+For a file download vphoned flushes the HTTP headers before reading the
+file, then waits for each body write of at most 32 KiB. This keeps the
+encoded writes below the 64 KiB virtio-vsock limit even when incoming
+credit changes the socket send buffer. The response still has a single
+`Content-Length`. After resolving the workspace packages, run
+`zsh VPhoneDaemon/Tests/run-file-download-tests.sh` to check the bytes
+per flush with SwiftNIO's HTTP encoder on macOS.
+
 `POST /v1/rpc` accepts `{ "id": "...", "method": "device.snapshot",
 "params": {} }`. JSON operations return
 `{ "type": "response", "id": "...", "result": { ... } }` or
