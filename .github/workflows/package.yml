@@ -11,7 +11,7 @@ jobs:
     runs-on: xcode-27
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Toolchain versions
         id: toolchain
@@ -23,7 +23,7 @@ jobs:
 
       - name: Restore SwiftPM cache
         id: spm-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/spm-cache
           key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved', 'VPhoneLaunchpad/**/Package.resolved') }}
@@ -32,7 +32,7 @@ jobs:
 
       - name: Restore Xcode compilation cache
         id: cas-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-release
           key: xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ github.sha }}
@@ -120,7 +120,7 @@ jobs:
           ditto -c -k --keepParent "$app" "vphone-launchpad-${GITHUB_SHA}.zip"
 
       - name: Upload Release packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vphone-release-${{ github.sha }}
           path: |
@@ -141,7 +141,7 @@ jobs:
       - name: Save Xcode compilation cache
         if: steps.cas-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-release
           key: xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ github.sha }}
@@ -149,14 +149,14 @@ jobs:
       - name: Save SwiftPM cache
         if: steps.spm-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/spm-cache
           key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved', 'VPhoneLaunchpad/**/Package.resolved') }}
 
       - name: Upload build logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vphone-package-logs-${{ github.sha }}
           path: |

@@ -143,7 +143,7 @@ jobs:
 
       - name: Checkout
         if: needs.changes.outputs.bundle == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install xcbeautify
         if: needs.changes.outputs.bundle == 'true'
@@ -162,7 +162,7 @@ jobs:
       - name: Restore SwiftPM cache
         id: spm-cache
         if: needs.changes.outputs.bundle == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/spm-cache
           key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
@@ -172,7 +172,7 @@ jobs:
       - name: Restore Xcode compilation cache
         id: cas-cache
         if: needs.changes.outputs.bundle == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-debug
           key: xcode-cas-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ github.sha }}
@@ -219,7 +219,7 @@ jobs:
 
       - name: Upload raw build log
         if: failure() && needs.changes.outputs.bundle == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-log
           path: .build/xcodebuild.log
@@ -288,7 +288,7 @@ jobs:
       - name: Save Xcode compilation cache
         if: needs.changes.outputs.bundle == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-debug
           key: xcode-cas-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ github.sha }}
@@ -296,7 +296,7 @@ jobs:
       - name: Save SwiftPM cache
         if: needs.changes.outputs.bundle == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.spm-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/spm-cache
           key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
@@ -307,7 +307,7 @@ jobs:
     runs-on: xcode-27
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Toolchain versions
         id: toolchain
@@ -450,7 +450,7 @@ jobs:
       - name: Cache ResultSchemaCheck binary
         id: schema-bin-cache
         if: needs.changes.outputs.daemon == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build/result-schema-bin
           key: result-schema-bin-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_id }}-${{ hashFiles('VPhoneDaemon/Tests/ResultSchema/Package.resolved', 'VPhoneDaemon/Tests/ResultSchema/Package.swift', 'VPhoneDaemon/Tests/ResultSchema/Sources/**') }}

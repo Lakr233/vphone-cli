@@ -23,7 +23,7 @@ jobs:
     runs-on: xcode-27
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
 
@@ -42,7 +42,7 @@ jobs:
 
       - name: Restore SwiftPM cache
         id: spm-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/spm-cache
           key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
@@ -51,7 +51,7 @@ jobs:
 
       - name: Restore Xcode compilation cache
         id: cas-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-release
           key: xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
@@ -97,7 +97,7 @@ jobs:
 
       - name: Upload raw build log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-log
           path: .build/xcodebuild.log
@@ -150,7 +150,7 @@ jobs:
       - name: Save Xcode compilation cache
         if: steps.cas-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-release
           key: xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
@@ -158,7 +158,7 @@ jobs:
       - name: Save SwiftPM cache
         if: steps.spm-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/spm-cache
           key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
@@ -167,7 +167,7 @@ jobs:
     runs-on: xcode-27
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
 
@@ -185,7 +185,7 @@ jobs:
 
       - name: Restore SwiftPM cache
         id: spm-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/spm-cache
           key: spm-launchpad-v1-${{ runner.os }}-${{ hashFiles('VPhoneLaunchpad/**/Package.resolved') }}
@@ -194,7 +194,7 @@ jobs:
 
       - name: Restore Xcode compilation cache
         id: cas-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-launchpad-release
           key: xcode-cas-launchpad-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
@@ -237,7 +237,7 @@ jobs:
 
       - name: Upload raw build log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-log-launchpad
           path: .build/xcodebuild.log
@@ -273,7 +273,7 @@ jobs:
       - name: Save Xcode compilation cache
         if: steps.cas-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-launchpad-release
           key: xcode-cas-launchpad-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
@@ -281,7 +281,7 @@ jobs:
       - name: Save SwiftPM cache
         if: steps.spm-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/spm-cache
           key: spm-launchpad-v1-${{ runner.os }}-${{ hashFiles('VPhoneLaunchpad/**/Package.resolved') }}
@@ -291,7 +291,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
 
