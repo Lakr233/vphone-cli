@@ -8,19 +8,150 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      bundle: ${{ steps.filter.outputs.bundle }}
+      firmware_patcher: ${{ steps.filter.outputs.firmware_patcher }}
+      daemon: ${{ steps.filter.outputs.daemon }}
+      guest_components: ${{ steps.filter.outputs.guest_components }}
+      virtualization: ${{ steps.filter.outputs.virtualization }}
+      scripts: ${{ steps.filter.outputs.scripts }}
+      any_checks: ${{ steps.filter.outputs.any_checks }}
+    steps:
+      - name: Classify changed paths
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          # Always run the full regression gate on main pushes and manual runs.
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            for key in bundle firmware_patcher daemon guest_components virtualization scripts any_checks; do
+              echo "${key}=true" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
+
+          files=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename')
+          count=$(printf '%s\n' "$files" | sed '/^$/d' | wc -l | tr -d ' ')
+          echo "Changed files ($count):"
+          printf '%s\n' "$files"
+
+          run_all=false
+          bundle=false
+          firmware_patcher=false
+          daemon=false
+          guest_components=false
+          virtualization=false
+          scripts=false
+
+          # Fail open to the full suite if the file list is empty or huge.
+          if [[ "$count" -eq 0 || "$count" -ge 300 ]]; then
+            run_all=true
+          fi
+
+          while IFS= read -r f; do
+            [[ -n "$f" ]] || continue
+            case "$f" in
+              .github/workflows/build.yml|\
+              VPhoneExecutable/VPhoneVirtualization/Build/StageBundle.sh|\
+              VPhone.xcworkspace/*)
+                run_all=true
+                ;;
+            esac
+
+            case "$f" in
+              Documents/*|Research/*|VPhoneWebsite/*|Skills/*|Addons/*|VPhoneLaunchpad/*|\
+              README.md|*.md|LICENSE|\
+              .github/workflows/website.yml|.github/workflows/tap-sync.yml|\
+              .github/workflows/package.yml|.github/workflows/release.yml)
+                ;;
+              *)
+                bundle=true
+                ;;
+            esac
+
+            case "$f" in
+              VPhoneExecutable/VPhoneCommand/*|VPhoneKit/*)
+                firmware_patcher=true
+                ;;
+            esac
+
+            case "$f" in
+              VPhoneDaemon/*|VPhoneExecutable/VPhoneVirtualization/UI/GuestCommunication/VPhoneGuestControlSystem.swift)
+                daemon=true
+                ;;
+            esac
+
+            case "$f" in
+              VPhoneGuestComponents/*|VPhoneDaemon/Native/Include/*)
+                guest_components=true
+                ;;
+            esac
+
+            case "$f" in
+              VPhoneExecutable/VPhoneVirtualization/*)
+                virtualization=true
+                ;;
+            esac
+
+            case "$f" in
+              scripts/*)
+                scripts=true
+                ;;
+            esac
+          done <<< "$files"
+
+          if [[ "$run_all" == "true" ]]; then
+            bundle=true
+            firmware_patcher=true
+            daemon=true
+            guest_components=true
+            virtualization=true
+            scripts=true
+          fi
+
+          any_checks=false
+          if [[ "$daemon" == "true" || "$guest_components" == "true" || "$virtualization" == "true" || "$scripts" == "true" ]]; then
+            any_checks=true
+          fi
+
+          cat <<EOF >> "$GITHUB_OUTPUT"
+          bundle=${bundle}
+          firmware_patcher=${firmware_patcher}
+          daemon=${daemon}
+          guest_components=${guest_components}
+          virtualization=${virtualization}
+          scripts=${scripts}
+          any_checks=${any_checks}
+          EOF
+
   build:
+    needs: changes
     runs-on: xcode-27
     steps:
+      - name: Skip bundle build for non-bundle changes
+        if: needs.changes.outputs.bundle != 'true'
+        run: echo "No VPhone.bundle inputs changed; skipping bundle build."
+
       - name: Checkout
+        if: needs.changes.outputs.bundle == 'true'
         uses: actions/checkout@v4
 
       - name: Install xcbeautify
+        if: needs.changes.outputs.bundle == 'true'
         run: command -v xcbeautify >/dev/null || brew install xcbeautify
 
       - name: Toolchain versions
         id: toolchain
+        if: needs.changes.outputs.bundle == 'true'
         run: |
           swift --version
           xcodebuild -version
@@ -30,6 +161,7 @@ jobs:
 
       - name: Restore SwiftPM cache
         id: spm-cache
+        if: needs.changes.outputs.bundle == 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/spm-cache
@@ -39,6 +171,7 @@ jobs:
 
       - name: Restore Xcode compilation cache
         id: cas-cache
+        if: needs.changes.outputs.bundle == 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/xcode-cas-debug
@@ -47,6 +180,7 @@ jobs:
             xcode-cas-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-
 
       - name: Build VPhone.bundle
+        if: needs.changes.outputs.bundle == 'true'
         env:
           SWIFT_JOBS: "4"
           VPHONE_XCODE_JOBS: "4"
@@ -80,23 +214,25 @@ jobs:
       # Quiet mode hides unannotated build-phase output, including the reason
       # a script phase failed. Keep the full log for that case.
       - name: Show raw build log
-        if: failure()
+        if: failure() && needs.changes.outputs.bundle == 'true'
         run: tail -n 300 .build/xcodebuild.log
 
       - name: Upload raw build log
-        if: failure()
+        if: failure() && needs.changes.outputs.bundle == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: xcodebuild-log
           path: .build/xcodebuild.log
 
       - name: Verify bundle
+        if: needs.changes.outputs.bundle == 'true'
         run: |
           set -euo pipefail
           zsh VPhoneExecutable/VPhoneVirtualization/Build/ValidateBundle.sh \
             .build/XcodeBundle/Build/Products/Debug/VPhone.bundle
 
       - name: Device tree tests
+        if: needs.changes.outputs.firmware_patcher == 'true'
         env:
           VPHONE_PACKAGE_CACHE_PATH: ${{ runner.temp }}/spm-cache
           VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-debug
@@ -129,6 +265,7 @@ jobs:
       # Xcode before 27 drops arm64e.x1 without a warning, and M6 hosts need
       # that slice of the AMFI allowlist tool and the kmutil shim.
       - name: Verify arm64e.x1 host slices
+        if: needs.changes.outputs.bundle == 'true'
         run: |
           set -euo pipefail
           macos=.build/XcodeBundle/Build/Products/Debug/VPhone.bundle/Contents/MacOS
@@ -141,7 +278,7 @@ jobs:
           done
 
       - name: Prune Xcode compilation cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.bundle == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
         run: |
           for sub in builtin generic; do
             [ -d "${{ runner.temp }}/xcode-cas-debug/$sub" ] && xcrun llvm-cas --cas "${{ runner.temp }}/xcode-cas-debug/$sub" --prune || true
@@ -149,7 +286,7 @@ jobs:
           du -sh "${{ runner.temp }}/xcode-cas-debug" || true
 
       - name: Save Xcode compilation cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.bundle == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -157,7 +294,7 @@ jobs:
           key: xcode-cas-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ github.sha }}
 
       - name: Save SwiftPM cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.spm-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.bundle == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.spm-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -165,6 +302,8 @@ jobs:
           key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
 
   checks:
+    needs: changes
+    if: needs.changes.outputs.any_checks == 'true'
     runs-on: xcode-27
     steps:
       - name: Checkout
@@ -178,68 +317,125 @@ jobs:
           swift_id=$(swift --version 2>/dev/null | awk 'NR==1' | shasum -a 256 | cut -c1-16)
           echo "swift_id=$swift_id" >> "$GITHUB_OUTPUT"
 
-      - name: Package notice regressions
-        run: zsh scripts/tests/stage-package-notices-tests.zsh
+      - name: Script regressions
+        if: needs.changes.outputs.scripts == 'true'
+        shell: zsh {0}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          zsh scripts/tests/stage-package-notices-tests.zsh >"$tmp/1.log" 2>&1 & p1=$!
+          zsh scripts/tests/brew-cask-tests.zsh >"$tmp/2.log" 2>&1 & p2=$!
+          rc=0
+          for entry in "1|${p1}|Package notice regressions" "2|${p2}|Homebrew cask regressions"; do
+            idx=${entry%%|*}; rest=${entry#*|}; pid=${rest%%|*}; label=${rest#*|}
+            if wait "$pid"; then
+              print -r -- "PASS $label"
+            else
+              print -ru2 -- "::error::$label failed"
+              cat "$tmp/$idx.log" >&2
+              rc=1
+            fi
+          done
+          exit "$rc"
 
-      - name: Homebrew cask regressions
-        run: zsh scripts/tests/brew-cask-tests.zsh
+      - name: Daemon regressions
+        if: needs.changes.outputs.daemon == 'true'
+        shell: zsh {0}
+        run: |
+          set -euo pipefail
+          zmodload zsh/parameter
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          typeset -a scripts=(
+            "Active display capture regressions|VPhoneDaemon/Tests/run-display-capture-tests.sh"
+            "Active display metrics regressions|VPhoneDaemon/Tests/run-display-metrics-tests.sh"
+            "Active display layout regressions|VPhoneDaemon/Tests/run-display-layout-tests.sh"
+            "Process capture pipe regressions|VPhoneDaemon/Tests/run-process-pipe-tests.sh"
+            "Process output capture regressions|VPhoneDaemon/Tests/run-process-output-tests.sh"
+            "VSOCK outbound packet bound regressions|VPhoneDaemon/Tests/run-vsock-write-tests.sh"
+            "Guest method declaration regressions|VPhoneDaemon/Tests/run-methods-tests.sh"
+          )
+          typeset -a pids=() labels=() logs=()
+          max_jobs=4
+          i=0
+          for item in "${scripts[@]}"; do
+            (( i += 1 ))
+            label=${item%%|*}
+            script=${item#*|}
+            log="$tmp/$i.log"
+            while (( ${#jobstates} >= max_jobs )); do
+              sleep 0.2
+            done
+            zsh "$script" >"$log" 2>&1 &
+            pids+=($!)
+            labels+=("$label")
+            logs+=("$log")
+          done
+          rc=0
+          for idx in {1..${#pids}}; do
+            if wait "${pids[idx]}"; then
+              print -r -- "PASS ${labels[idx]}"
+            else
+              print -ru2 -- "::error::${labels[idx]} failed"
+              cat "${logs[idx]}" >&2
+              rc=1
+            fi
+          done
+          exit "$rc"
 
-      - name: Active display capture regressions
-        run: zsh VPhoneDaemon/Tests/run-display-capture-tests.sh
-
-      - name: Active display metrics regressions
-        run: zsh VPhoneDaemon/Tests/run-display-metrics-tests.sh
-
-      - name: Active display layout regressions
-        run: zsh VPhoneDaemon/Tests/run-display-layout-tests.sh
-
-      - name: Hinge sweep timing regressions
-        run: make -C VPhoneGuestComponents test-hinge-sweep
-
-      - name: Process capture pipe regressions
-        run: zsh VPhoneDaemon/Tests/run-process-pipe-tests.sh
-
-      - name: Process output capture regressions
-        run: zsh VPhoneDaemon/Tests/run-process-output-tests.sh
-
-      - name: VSOCK outbound packet bound regressions
-        run: zsh VPhoneDaemon/Tests/run-vsock-write-tests.sh
-
-      - name: Guest method declaration regressions
-        run: zsh VPhoneDaemon/Tests/run-methods-tests.sh
-
-      - name: Bluetooth HCI shim and transport regressions
-        run: make -C VPhoneGuestComponents test-bthci
-
-      - name: Bluetooth HCI server regressions
-        run: zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-hci-server-tests.sh
-
-      - name: Bluetooth USB HCI backend regressions
-        run: zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-usb-hci-tests.sh
-
-      - name: Automation screenshot regressions
-        run: zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-automation-screenshot-tests.zsh
+      - name: Virtualization regressions
+        if: needs.changes.outputs.virtualization == 'true'
+        shell: zsh {0}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-hci-server-tests.sh >"$tmp/1.log" 2>&1 & p1=$!
+          zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-usb-hci-tests.sh >"$tmp/2.log" 2>&1 & p2=$!
+          zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-automation-screenshot-tests.zsh >"$tmp/3.log" 2>&1 & p3=$!
+          rc=0
+          for entry in \
+            "1|${p1}|Bluetooth HCI server regressions" \
+            "2|${p2}|Bluetooth USB HCI backend regressions" \
+            "3|${p3}|Automation screenshot regressions"
+          do
+            idx=${entry%%|*}; rest=${entry#*|}; pid=${rest%%|*}; label=${rest#*|}
+            if wait "$pid"; then
+              print -r -- "PASS $label"
+            else
+              print -ru2 -- "::error::$label failed"
+              cat "$tmp/$idx.log" >&2
+              rc=1
+            fi
+          done
+          exit "$rc"
 
       - name: Guest component tests
+        if: needs.changes.outputs.guest_components == 'true'
         run: |
-          make -C VPhoneGuestComponents test-mach-ports-compat
-          make -C VPhoneGuestComponents test-x1-task-exceptions
-          make -C VPhoneGuestComponents test-ios16-surface
-          make -C VPhoneGuestComponents test-ios18-gpu
-          make -C VPhoneGuestComponents test-ios16-lab-policy
-          make -C VPhoneGuestComponents test-loader-links
-          make -C VPhoneGuestComponents test-boot-root
-          make -C VPhoneGuestComponents test-roothide-dylib-signature
-          make -C VPhoneGuestComponents test-vcam-dataplane
-          make -C VPhoneGuestComponents test-vcam-prewarm
-          make -C VPhoneGuestComponents test-vcam-drive-gate
-          make -C VPhoneGuestComponents test-vcam-cameras
-          make -C VPhoneGuestComponents test-camfix-geometry
-          make -C VPhoneGuestComponents test-camfix-session-reference
-          make -C VPhoneGuestComponents test-video-decode-flow
-          make -C VPhoneGuestComponents test-video-decode-hooks
+          make -j4 -C VPhoneGuestComponents \
+            test-hinge-sweep \
+            test-bthci \
+            test-mach-ports-compat \
+            test-x1-task-exceptions \
+            test-ios16-surface \
+            test-ios18-gpu \
+            test-ios16-lab-policy \
+            test-loader-links \
+            test-boot-root \
+            test-roothide-dylib-signature \
+            test-vcam-dataplane \
+            test-vcam-prewarm \
+            test-vcam-drive-gate \
+            test-vcam-cameras \
+            test-camfix-geometry \
+            test-camfix-session-reference \
+            test-video-decode-flow \
+            test-video-decode-hooks
 
       - name: Checkout pinned icli
+        if: needs.changes.outputs.daemon == 'true'
         run: |
           set -euo pipefail
           resolved=VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved
@@ -251,17 +447,46 @@ jobs:
           git -C .build/icli fetch --depth 1 "$url" "$rev"
           git -C .build/icli checkout --detach FETCH_HEAD
 
-      - name: Active point geometry regressions
-        run: zsh VPhoneDaemon/Tests/run-point-geometry-tests.sh --icli .build/icli
-
-      - name: Cache ResultSchemaCheck build
+      - name: Cache ResultSchemaCheck binary
+        id: schema-bin-cache
+        if: needs.changes.outputs.daemon == 'true'
         uses: actions/cache@v4
         with:
-          path: VPhoneDaemon/Tests/ResultSchema/.build
-          key: result-schema-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_id }}-${{ hashFiles('VPhoneDaemon/Tests/ResultSchema/Package.resolved', 'VPhoneDaemon/Tests/ResultSchema/Package.swift', 'VPhoneDaemon/Tests/ResultSchema/Sources/**') }}
-          restore-keys: |
-            result-schema-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_id }}-${{ hashFiles('VPhoneDaemon/Tests/ResultSchema/Package.resolved') }}-
-            result-schema-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_id }}-
+          path: .build/result-schema-bin
+          key: result-schema-bin-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_id }}-${{ hashFiles('VPhoneDaemon/Tests/ResultSchema/Package.resolved', 'VPhoneDaemon/Tests/ResultSchema/Package.swift', 'VPhoneDaemon/Tests/ResultSchema/Sources/**') }}
 
-      - name: Check RPC result schemas
-        run: zsh VPhoneDaemon/Tests/run-result-schema-check.sh --icli .build/icli
+      - name: Build ResultSchemaCheck binary
+        if: needs.changes.outputs.daemon == 'true' && steps.schema-bin-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          pkg=VPhoneDaemon/Tests/ResultSchema
+          xcrun swift build --package-path "$pkg" -c release --product ResultSchemaCheck
+          bin=$(xcrun swift build --package-path "$pkg" -c release --show-bin-path)
+          mkdir -p .build/result-schema-bin
+          cp "$bin/ResultSchemaCheck" .build/result-schema-bin/ResultSchemaCheck
+
+      - name: Point geometry and RPC result schema checks
+        if: needs.changes.outputs.daemon == 'true'
+        shell: zsh {0}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          zsh VPhoneDaemon/Tests/run-point-geometry-tests.sh --icli .build/icli >"$tmp/1.log" 2>&1 & p1=$!
+          RESULT_SCHEMA_BIN="$PWD/.build/result-schema-bin/ResultSchemaCheck" \
+            zsh VPhoneDaemon/Tests/run-result-schema-check.sh --icli .build/icli >"$tmp/2.log" 2>&1 & p2=$!
+          rc=0
+          for entry in \
+            "1|${p1}|Active point geometry regressions" \
+            "2|${p2}|Check RPC result schemas"
+          do
+            idx=${entry%%|*}; rest=${entry#*|}; pid=${rest%%|*}; label=${rest#*|}
+            if wait "$pid"; then
+              print -r -- "PASS $label"
+            else
+              print -ru2 -- "::error::$label failed"
+              cat "$tmp/$idx.log" >&2
+              rc=1
+            fi
+          done
+          exit "$rc"
