@@ -5,9 +5,9 @@ import NIOHTTP1
 import NIOPosix
 
 enum GuestFileTransfer {
-    // Leave headroom below the 64 KiB virtio-vsock limit. Incoming peer
-    // credit can replace the SO_SNDBUF set when accepting the connection.
-    private static let downloadChunkSize = 32 * 1024
+    /// Body chunk size per flush for `GET /v1/files/content`, kept well below
+    /// virtio-vsock's 64 KiB packet payload ceiling.
+    static let downloadChunkSize = 32 * 1024
 
     static func path(from uri: String) throws -> String {
         let components = URLComponents(string: "http://vphoned\(uri)")
@@ -34,13 +34,12 @@ enum GuestFileTransfer {
             headers.add(name: "Content-Type", value: "application/octet-stream")
             headers.add(name: "Content-Length", value: String(region.readableBytes))
             headers.add(name: "Connection", value: "close")
-            let head = HTTPResponseHead(version: .http1_1, status: .ok, headers: headers)
-            // Keep the head out of the first body writev. readChunked waits
-            // for each returned write future before requesting more bytes.
-            channel.writeAndFlush(HTTPServerResponsePart.head(head)).flatMap {
+            channel.writeAndFlush(
+                HTTPServerResponsePart.head(.init(version: .http1_1, status: .ok, headers: headers)),
+            ).flatMap {
                 fileIO.readChunked(
                     fileRegion: region,
-                    chunkSize: downloadChunkSize,
+                    chunkSize: Self.downloadChunkSize,
                     allocator: channel.allocator,
                     eventLoop: channel.eventLoop,
                 ) { bytes in
