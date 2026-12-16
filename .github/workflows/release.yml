@@ -36,18 +36,21 @@ jobs:
           swift --version
           xcodebuild -version
           xcbeautify --version
+          ncpu=$(sysctl -n hw.ncpu)
+          jobs=$(( ncpu > 8 ? 8 : (ncpu < 4 ? 4 : ncpu) ))
           xcode_id=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{printf "%s-%s", v, b}')
           echo "xcode_id=$xcode_id" >> "$GITHUB_OUTPUT"
           echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
-      - name: Restore SwiftPM cache
+      - name: Cache SwiftPM SourcePackages
         id: spm-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/spm-cache
-          key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
+          path: .build/SourcePackages
+          key: spm-packages-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
           restore-keys: |
-            spm-v1-${{ runner.os }}-
+            spm-packages-v1-${{ runner.os }}-
 
       - name: Restore Xcode compilation cache
         id: cas-cache
@@ -60,18 +63,19 @@ jobs:
 
       - name: Build VPhone.bundle
         env:
-          SWIFT_JOBS: "4"
-          VPHONE_XCODE_JOBS: "4"
-          VPHONE_PACKAGE_CACHE_PATH: ${{ runner.temp }}/spm-cache
+          SWIFT_JOBS: ${{ steps.toolchain.outputs.jobs }}
+          VPHONE_XCODE_JOBS: ${{ steps.toolchain.outputs.jobs }}
           VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-release
         run: |
           set -o pipefail
-          mkdir -p .build "$VPHONE_PACKAGE_CACHE_PATH" "$VPHONE_CAS_PATH"
+          spm_dir="$PWD/.build/SourcePackages"
+          mkdir -p .build "$spm_dir" "$VPHONE_CAS_PATH"
           xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
             -configuration Release -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath .build/XcodeBundle \
-            -packageCachePath "$VPHONE_PACKAGE_CACHE_PATH" \
-            -jobs 4 \
+            -clonedSourcePackagesDirPath "$spm_dir" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -jobs "$VPHONE_XCODE_JOBS" \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_CAS_PATH="$VPHONE_CAS_PATH" \
             COMPILATION_CACHE_LIMIT_SIZE=3G \
@@ -79,11 +83,11 @@ jobs:
             SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
             CLANG_ENABLE_PREFIX_MAPPING=YES \
             CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
-            SWIFT_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
-            CLANG_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
+            SWIFT_OTHER_PREFIX_MAPPINGS="$spm_dir=/^spm $PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
+            CLANG_OTHER_PREFIX_MAPPINGS="$spm_dir=/^spm $PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
             COMPILER_INDEX_STORE_ENABLE=NO \
             INDEX_ENABLE_DATA_STORE=NO \
-            VPHONE_PACKAGE_CACHE_PATH="$VPHONE_PACKAGE_CACHE_PATH" \
+            VPHONE_CLONED_SOURCE_PACKAGES_PATH="$spm_dir" \
             VPHONE_XCODE_JOBS="$VPHONE_XCODE_JOBS" \
             build 2>&1 \
             | tee .build/xcodebuild.log \
@@ -155,14 +159,6 @@ jobs:
           path: ${{ runner.temp }}/xcode-cas-release
           key: xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
 
-      - name: Save SwiftPM cache
-        if: steps.spm-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/spm-cache
-          key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
-
   launchpad:
     runs-on: xcode-27
     steps:
@@ -179,18 +175,21 @@ jobs:
         run: |
           xcodebuild -version
           xcbeautify --version
+          ncpu=$(sysctl -n hw.ncpu)
+          jobs=$(( ncpu > 8 ? 8 : (ncpu < 4 ? 4 : ncpu) ))
           xcode_id=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{printf "%s-%s", v, b}')
           echo "xcode_id=$xcode_id" >> "$GITHUB_OUTPUT"
           echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
-      - name: Restore SwiftPM cache
+      - name: Cache SwiftPM SourcePackages
         id: spm-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/spm-cache
-          key: spm-launchpad-v1-${{ runner.os }}-${{ hashFiles('VPhoneLaunchpad/**/Package.resolved') }}
+          path: .build/XcodeLaunchpad/SourcePackages
+          key: spm-packages-launchpad-v1-${{ runner.os }}-${{ hashFiles('VPhoneLaunchpad/**/Package.resolved') }}
           restore-keys: |
-            spm-launchpad-v1-${{ runner.os }}-
+            spm-packages-launchpad-v1-${{ runner.os }}-
 
       - name: Restore Xcode compilation cache
         id: cas-cache
@@ -203,17 +202,17 @@ jobs:
 
       - name: Build vphone-launchpad.app
         env:
-          VPHONE_PACKAGE_CACHE_PATH: ${{ runner.temp }}/spm-cache
+          VPHONE_XCODE_JOBS: ${{ steps.toolchain.outputs.jobs }}
           VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-launchpad-release
         run: |
           set -o pipefail
-          mkdir -p .build "$VPHONE_PACKAGE_CACHE_PATH" "$VPHONE_CAS_PATH"
+          mkdir -p .build "$VPHONE_CAS_PATH"
           xcodebuild -project VPhoneLaunchpad/VPhoneLaunchpad.xcodeproj \
             -scheme VPhoneLaunchpad -configuration Release \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath .build/XcodeLaunchpad \
-            -packageCachePath "$VPHONE_PACKAGE_CACHE_PATH" \
-            -jobs 4 \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -jobs "$VPHONE_XCODE_JOBS" \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_CAS_PATH="$VPHONE_CAS_PATH" \
             COMPILATION_CACHE_LIMIT_SIZE=3G \
@@ -221,8 +220,8 @@ jobs:
             SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
             CLANG_ENABLE_PREFIX_MAPPING=YES \
             CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
-            SWIFT_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeLaunchpad=/^dd $PWD=/^wt" \
-            CLANG_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeLaunchpad=/^dd $PWD=/^wt" \
+            SWIFT_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeLaunchpad/SourcePackages=/^spm $PWD/.build/XcodeLaunchpad=/^dd $PWD=/^wt" \
+            CLANG_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeLaunchpad/SourcePackages=/^spm $PWD/.build/XcodeLaunchpad=/^dd $PWD=/^wt" \
             COMPILER_INDEX_STORE_ENABLE=NO \
             INDEX_ENABLE_DATA_STORE=NO \
             build 2>&1 \
@@ -277,14 +276,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/xcode-cas-launchpad-release
           key: xcode-cas-launchpad-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ steps.toolchain.outputs.head_sha }}
-
-      - name: Save SwiftPM cache
-        if: steps.spm-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/spm-cache
-          key: spm-launchpad-v1-${{ runner.os }}-${{ hashFiles('VPhoneLaunchpad/**/Package.resolved') }}
 
   skills:
     runs-on: macos-15

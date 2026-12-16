@@ -156,18 +156,23 @@ jobs:
           swift --version
           xcodebuild -version
           xcbeautify --version
+          ncpu=$(sysctl -n hw.ncpu)
+          mem_gb=$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))
+          jobs=$(( ncpu > 8 ? 8 : (ncpu < 4 ? 4 : ncpu) ))
+          echo "Runner hardware: ${ncpu} CPUs, ${mem_gb} GiB RAM (using jobs=${jobs})"
           xcode_id=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{printf "%s-%s", v, b}')
           echo "xcode_id=$xcode_id" >> "$GITHUB_OUTPUT"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
-      - name: Restore SwiftPM cache
+      - name: Cache SwiftPM SourcePackages
         id: spm-cache
         if: needs.changes.outputs.bundle == 'true'
-        uses: actions/cache/restore@v6
+        uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/spm-cache
-          key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
+          path: .build/SourcePackages
+          key: spm-packages-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
           restore-keys: |
-            spm-v1-${{ runner.os }}-
+            spm-packages-v1-${{ runner.os }}-
 
       - name: Restore Xcode compilation cache
         id: cas-cache
@@ -182,18 +187,19 @@ jobs:
       - name: Build VPhone.bundle
         if: needs.changes.outputs.bundle == 'true'
         env:
-          SWIFT_JOBS: "4"
-          VPHONE_XCODE_JOBS: "4"
-          VPHONE_PACKAGE_CACHE_PATH: ${{ runner.temp }}/spm-cache
+          SWIFT_JOBS: ${{ steps.toolchain.outputs.jobs }}
+          VPHONE_XCODE_JOBS: ${{ steps.toolchain.outputs.jobs }}
           VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-debug
         run: |
           set -o pipefail
-          mkdir -p .build "$VPHONE_PACKAGE_CACHE_PATH" "$VPHONE_CAS_PATH"
+          spm_dir="$PWD/.build/SourcePackages"
+          mkdir -p .build "$spm_dir" "$VPHONE_CAS_PATH"
           xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
             -configuration Debug -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath .build/XcodeBundle \
-            -packageCachePath "$VPHONE_PACKAGE_CACHE_PATH" \
-            -jobs 4 \
+            -clonedSourcePackagesDirPath "$spm_dir" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -jobs "$VPHONE_XCODE_JOBS" \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_CAS_PATH="$VPHONE_CAS_PATH" \
             COMPILATION_CACHE_LIMIT_SIZE=3G \
@@ -201,11 +207,12 @@ jobs:
             SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
             CLANG_ENABLE_PREFIX_MAPPING=YES \
             CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
-            SWIFT_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
-            CLANG_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
+            SWIFT_OTHER_PREFIX_MAPPINGS="$spm_dir=/^spm $PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
+            CLANG_OTHER_PREFIX_MAPPINGS="$spm_dir=/^spm $PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
             COMPILER_INDEX_STORE_ENABLE=NO \
             INDEX_ENABLE_DATA_STORE=NO \
-            VPHONE_PACKAGE_CACHE_PATH="$VPHONE_PACKAGE_CACHE_PATH" \
+            GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
+            VPHONE_CLONED_SOURCE_PACKAGES_PATH="$spm_dir" \
             VPHONE_XCODE_JOBS="$VPHONE_XCODE_JOBS" \
             build 2>&1 \
             | tee .build/xcodebuild.log \
@@ -234,16 +241,18 @@ jobs:
       - name: Device tree tests
         if: needs.changes.outputs.firmware_patcher == 'true'
         env:
-          VPHONE_PACKAGE_CACHE_PATH: ${{ runner.temp }}/spm-cache
+          VPHONE_XCODE_JOBS: ${{ steps.toolchain.outputs.jobs }}
           VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-debug
         run: |
           set -o pipefail
+          spm_dir="$PWD/.build/SourcePackages"
           xcodebuild -project VPhoneExecutable/VPhoneCommand/VPhoneCommand.xcodeproj \
             -scheme FirmwarePatcherTests \
             -configuration Debug -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath .build/XcodeCommand \
-            -packageCachePath "$VPHONE_PACKAGE_CACHE_PATH" \
-            -jobs 4 \
+            -clonedSourcePackagesDirPath "$spm_dir" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -jobs "$VPHONE_XCODE_JOBS" \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_CAS_PATH="$VPHONE_CAS_PATH" \
             COMPILATION_CACHE_LIMIT_SIZE=3G \
@@ -251,10 +260,11 @@ jobs:
             SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
             CLANG_ENABLE_PREFIX_MAPPING=YES \
             CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
-            SWIFT_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeCommand=/^dd $PWD=/^wt" \
-            CLANG_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeCommand=/^dd $PWD=/^wt" \
+            SWIFT_OTHER_PREFIX_MAPPINGS="$spm_dir=/^spm $PWD/.build/XcodeCommand=/^dd $PWD=/^wt" \
+            CLANG_OTHER_PREFIX_MAPPINGS="$spm_dir=/^spm $PWD/.build/XcodeCommand=/^dd $PWD=/^wt" \
             COMPILER_INDEX_STORE_ENABLE=NO \
             INDEX_ENABLE_DATA_STORE=NO \
+            GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
             -only-testing:FirmwarePatcherTests/DeviceTreeGuestDeviceTests \
             -only-testing:FirmwarePatcherTests/VideoDecodeMetadataTests \
             -only-testing:FirmwarePatcherTests/CustomFirmwareDriverKitTests \
@@ -278,7 +288,7 @@ jobs:
           done
 
       - name: Prune Xcode compilation cache
-        if: needs.changes.outputs.bundle == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.bundle == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
         run: |
           for sub in builtin generic; do
             [ -d "${{ runner.temp }}/xcode-cas-debug/$sub" ] && xcrun llvm-cas --cas "${{ runner.temp }}/xcode-cas-debug/$sub" --prune || true
@@ -286,20 +296,12 @@ jobs:
           du -sh "${{ runner.temp }}/xcode-cas-debug" || true
 
       - name: Save Xcode compilation cache
-        if: needs.changes.outputs.bundle == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.bundle == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && steps.cas-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-debug
           key: xcode-cas-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ github.sha }}
-
-      - name: Save SwiftPM cache
-        if: needs.changes.outputs.bundle == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.spm-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/spm-cache
-          key: spm-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved') }}
 
   checks:
     needs: changes
