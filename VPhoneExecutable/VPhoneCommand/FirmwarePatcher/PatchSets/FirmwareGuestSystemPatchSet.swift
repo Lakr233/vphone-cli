@@ -21,6 +21,8 @@ public enum FirmwareGuestSystemPatchSet {
 
     public static let installCoordinationPersona = "system-installcoordination_proxy-cfw-persona_lookup"
     public static let installCoordinationPersonaMarker = "/usr/lib/vphone-installcoordination-persona-lookup"
+    public static let backboardWirelessPerception = "system-backboardd-boot-wirelessperception_lookup"
+    public static let backboardWirelessPerceptionMarker = "/usr/lib/vphone-backboardd-wirelessperception-lookup"
     public static let homePodInstallPersonaLibrary = "/usr/lib/libvphoneinstallpersona.dylib"
     public static let homePodAdHocInstall = "system-installd-exp-homepod_adhoc"
     public static let homePodMISFixLibrary = "/usr/lib/libvphonehomepodmisfix.dylib"
@@ -936,6 +938,14 @@ public enum FirmwareGuestSystemPatchSet {
                 summary: "Allows only the CoreDevice installation proxy to look up UserManager through launchd on the hybrid guest. HomePod uses a dedicated tvOS adapter with the same audit-token checks, independently of the iPhone environment.",
                 target: .guestFile(path: installCoordinationPersonaMarker),
                 applicability: ios27,
+            ),
+            VPhonePatchDeclaration(
+                identifier: backboardWirelessPerception,
+                title: "Backboard WirelessPerception lookup",
+                summary: "Allows backboardd to look up com.apple.wirelessperception.session through launchd on an iOS 27.3+ userland over a cloudOS 26.x kernel.",
+                target: .guestFile(path: backboardWirelessPerceptionMarker),
+                applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 27, minor: 3), cloudOS: .major(26)),
+                bootEssential: true,
             ),
             VPhonePatchDeclaration(
                 identifier: metalCacheReuse,

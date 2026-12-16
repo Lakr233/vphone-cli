@@ -308,6 +308,7 @@ public enum FirmwarePatchSetCatalog {
         "system-apps-cfw-attitude",
         FirmwareGuestSystemPatchSet.signInSheets,
         FirmwareGuestSystemPatchSet.followUpGroups,
+        "system-backboardd-boot-wirelessperception_lookup",
         "system-backboardd-cfw-gyroscope",
         "system-backboardd-cfw-accelerometer",
         "system-backboardd-cfw-hinge",

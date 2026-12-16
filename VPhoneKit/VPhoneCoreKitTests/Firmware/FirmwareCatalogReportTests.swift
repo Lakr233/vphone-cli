@@ -335,14 +335,14 @@ struct FirmwareCatalogReportTests {
         for p in VPhoneFirmwareCatalog.pairings(for: "iPad16,1") {
             let version = p.iosName.replacingOccurrences(of: "iPadOS ", with: "")
             // Only the iPhone has run on the 27.2 kernel; the iPad keeps cloudOS 26.4.
-            if ["27.0", "27.0.1", "27.2"].contains(version) { continue }
+            if ["27.0", "27.0.1", "27.2", "27.3"].contains(version) { continue }
             #expect(iPhone[version] == p.cloudosURL, "\(version)")
         }
     }
 
-    @Test func `iPhone 27 point 0 to 27 point 2 recommend the cloudOS 27 point 2 kernel for decmpfs type 16`() throws {
+    @Test func `iPhone 27 point 0 to 27 point 3 recommend the cloudOS 27 point 2 kernel for decmpfs type 16`() throws {
         let cloud272 = try #require(VPhoneFirmwareCatalog.researchBoardCloudOS(forVersion: "27.2"))
-        let kernel27 = ["iOS 27.0", "iOS 27.0.1", "iOS 27.2"]
+        let kernel27 = ["iOS 27.0", "iOS 27.0.1", "iOS 27.2", "iOS 27.3"]
         for p in VPhoneFirmwareCatalog.pairings {
             if kernel27.contains(p.iosName) {
                 #expect(p.cloudosName == cloud272.name && p.cloudosURL == cloud272.url, "\(p.iosName)")

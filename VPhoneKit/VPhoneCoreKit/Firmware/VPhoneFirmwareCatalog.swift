@@ -167,7 +167,7 @@ public enum VPhoneFirmwareCatalog {
     /// of them runs its own release's kernel, rebuilt with the vphone600 kexts
     /// (FirmwareResearchBoardPatchSet, kernelcache_recipes), which `fw kernelcache`
     /// downloads and links per release. They are listed beside the 26.4 beta, which
-    /// stays the `recommendedCloudOS` of every pairing except iOS 27.0, 27.0.1 and 27.2,
+    /// stays the `recommendedCloudOS` of every pairing except iOS 27.0, 27.0.1, 27.2 and 27.3,
     /// which recommend the 27.2 entry: iOS 27 writes decmpfs type 16 files that only
     /// the 27.2 kernel opens. The 26.4 beta needs no kernelcache rebuild,
     /// `standard` patches its kernel for 27.x, and `minimal` with `trusted-darwinos`
@@ -221,6 +221,7 @@ public enum VPhoneFirmwareCatalog {
         .init(iosName: "iOS 27.0", iosURL: "https://updates.cdn-apple.com/2026FallFCS/5130b3f9-3b4e-469a-b60e-93f6b310cdd9/iPhone17,3_27.0_24A437_Restore.ipsw", cloudosName: "cloudOS 27.2 (24B115)", cloudosURL: cloud272),
         .init(iosName: "iOS 27.0.1", iosURL: "https://updates.cdn-apple.com/2026FallFCS/38dca0ee-bb5d-4132-ad13-62d57bcd6d32/iPhone17,3_27.0.1_24A446_Restore.ipsw", cloudosName: "cloudOS 27.2 (24B115)", cloudosURL: cloud272),
         .init(iosName: "iOS 27.2", iosURL: "https://updates.cdn-apple.com/2026FallFCS/c6c0afa0-c002-45b9-ad4c-d2db3bfa30ac/iPhone17,3_27.2_24B119_Restore.ipsw", cloudosName: "cloudOS 27.2 (24B115)", cloudosURL: cloud272),
+        .init(iosName: "iOS 27.3", iosURL: "https://updates.cdn-apple.com/2026FallFCS/acc62a83-efe5-4042-ab8d-3a4d8bb051f3/iPhone17,3_27.3_24C69_Restore.ipsw", cloudosName: "cloudOS 27.2 (24B115)", cloudosURL: cloud272),
     ]
 
     /// iOS releases of the iPhones other than the iPhone17,3, one entry per

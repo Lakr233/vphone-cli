@@ -188,6 +188,7 @@
 			<string>system-apps-cfw-attitude</string>
 			<string>system-apps-cfw-signin_sheets</string>
 			<string>system-preferences-cfw-followup_groups</string>
+			<string>system-backboardd-boot-wirelessperception_lookup</string>
 			<string>system-backboardd-cfw-gyroscope</string>
 			<string>system-backboardd-cfw-accelerometer</string>
 			<string>system-campo-cfw-entitlements</string>
