@@ -21,7 +21,7 @@ import Foundation
 enum GuestServiceProfile {
     /// Raised whenever a label list changes, and kept in the record, so a
     /// guest shows which list its overrides came from.
-    static let listVersion = 4
+    static let listVersion = 5
     static let recordPath = "/var/db/vphoned/service-profile.plist"
     static let trimmed = "trimmed"
     static let none = "none"
@@ -83,8 +83,8 @@ enum GuestServiceProfile {
     /// 24A435): the LaunchDaemons that were loaded at boot and stayed unloaded
     /// after the override, with the four traps below already taken out: 137,
     /// less siriactionsd since list version 2, passd and financed since list
-    /// version 3 and generativeexperiencesd since list version 4 (see
-    /// `neverDisable`).
+    /// version 3, generativeexperiencesd since list version 4 and modelmanagerd
+    /// since list version 5 (see `neverDisable`).
     static let base27: [String] = [
         "com.apple.CallHistorySyncHelper",
         "com.apple.Maps.mapspushd",
@@ -164,7 +164,6 @@ enum GuestServiceProfile {
         "com.apple.mediaanalysisd.service",
         "com.apple.milod",
         "com.apple.mobile.softwareupdated",
-        "com.apple.modelmanagerd",
         "com.apple.nanobackupd",
         "com.apple.nanoprefsyncd.2",
         "com.apple.nanotimekitcompaniond",
@@ -264,6 +263,8 @@ enum GuestServiceProfile {
         "com.apple.nanoregistryd", "com.apple.nanoregistrylaunchd",
         // Named by the OTA block and the App Store notes.
         "com.apple.mobileassetd", "com.apple.storekitd",
+        // Photos asks com.apple.modelmanager to resolve its Spatial Scene models.
+        "com.apple.modelmanagerd",
         // vphone features.
         "com.vphone.vphoned",
         "com.apple.SpringBoard", "com.apple.backboardd", "com.apple.runningboardd",

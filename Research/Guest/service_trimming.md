@@ -44,7 +44,7 @@ load a disabled job at the next boot. It is the same mechanism
 
 | Group | Default | Labels | Why they can go |
 | --- | --- | --- | --- |
-| `base` | on | 133 | Appendix A of the measurement below, less `siriactionsd` (list version 2), `passd` and `financed` (list version 3), `generativeexperiencesd` (list version 4). Nothing in vphone, IcliKit or the guest hooks talks to them |
+| `base` | on | 132 on iOS 27, 126 on iOS 26 | The measured list excludes `siriactionsd` since version 2, `passd` and `financed` since version 3, `generativeexperiencesd` since version 4 and `modelmanagerd` since version 5 |
 | `app_store` | on | `com.apple.appstored`, `com.apple.itunesstored` | Off with the App Store and iTunes Store apps a template removes. `appstorecomponentsd` is already in `base` |
 | `signin_followup` | on | `com.apple.followupd`, `com.apple.appleidsetupd` | The sign-in follow-up and Apple Account setup prompts. They complement `libsigninfix`'s pane suppression. A guest that went through `setup.skip` has no follow-up items, so no orphaned badge is left |
 | `accounts` | off, `groups: ["accounts"]` | `com.apple.akd`, `com.apple.amsaccountsd`, `com.apple.appleaccountd` | Only for guests that never sign in: with these off, the guest cannot sign in to an Apple Account |
@@ -53,7 +53,7 @@ The `base` group, by area:
 
 | Area | Examples | Kind |
 | --- | --- | --- |
-| Siri and intelligence | assistantd, siriinferenced, intelligenceflowd, modelmanagerd, corespeechd | Not used. corespeechd and modelmanagerd serve dictation. siriactionsd and generativeexperiencesd stay: see below |
+| Siri and intelligence | assistantd, siriinferenced, intelligenceflowd, corespeechd | Dictation uses corespeechd. The profile keeps siriactionsd, generativeexperiencesd and modelmanagerd for the clients below. |
 | Photos and media analysis | mediaanalysisd, photoanalysisd, photosface | mediaanalysisd alone wrote 79 MiB in a 15-minute idle window |
 | Ads, content and recommendations | amsengagementd, promotedcontentd, tipsd, weatherd, gamed | amsengagementd was the top idle CPU and write consumer |
 | Find My | findmydeviced, searchpartyd, findmylocated, fmflocatord | No Apple Account |
@@ -101,6 +101,15 @@ enabled and the guest restarted, the whole guest used 0.3 to 0.5 CPU-seconds
 per 10 seconds, the VM 17% or less, and generativeexperiencesd stayed quiet
 ([#791](https://github.com/Lakr233/vphone-cli/issues/791)). It is now in
 `neverDisable`, on 26 as well as 27.
+
+**modelmanagerd stays (list version 5).** Photos uses the
+`com.apple.modelmanager` XPC service to resolve its Spatial Scene assets.
+With the job disabled, bootstrap lookup failed with ModelManager error 1008
+on iOS 27.0.1 ([#1002](https://github.com/Lakr233/vphone-cli/issues/1002)).
+On an existing trimmed guest, update vphoned, reapply the same profile with
+its previous groups and allow list, then reboot. This restores the job only
+if the profile disabled it. Model loading still depends on asset
+personalization and ANE support.
 
 Some of these are only optional: Shortcuts, dictation, HomeKit, Maps,
 Mail, Reminders, iMessage and Safari bookmark sync. A research target that
@@ -227,7 +236,8 @@ How it was derived:
    as well the host's idle CPU did not move (2.69% of a core either way), so
    it stays on.
 
-So `trimmed` on 26 disables 131 + 2 + 2 = 135 labels (`GuestServiceProfile.base26`,
+The original measurement used 131 + 2 + 2 = 135 labels. List version 5
+selects 126 + 2 + 2 = 130 on iOS 26 (`GuestServiceProfile.base26`,
 `notLoadedOn26`). The never-disabled set needed nothing new: no job of the
 list made the guest worse when off, and the traps of 27 are kept on 26 as
 on 27 without being measured again.
