@@ -591,6 +591,8 @@ nonisolated struct VPhoneLaunchpadServiceProfile: Equatable, Sendable {
     /// Labels the profile turned off that still run until the guest restarts.
     var running: Int
     var rebootRequired: Bool
+    /// An older list can still own a disabled job the current list protects.
+    private var hasProtectedOverrides: Bool
 
     init(_ result: [String: Any]) {
         profile = result["profile"] as? String ?? "none"
@@ -600,6 +602,13 @@ nonisolated struct VPhoneLaunchpadServiceProfile: Equatable, Sendable {
         allow = record?["allow"] as? [String] ?? []
         running = (result["running"] as? [Any])?.count ?? 0
         rebootRequired = result["reboot_required"] as? Bool ?? false
+        let disabled = Set(result["disabled"] as? [String] ?? [])
+        hasProtectedOverrides = !disabled.isDisjoint(with: result["never_disable"] as? [String] ?? [])
+    }
+
+    func canApply(_ choice: String) -> Bool {
+        if choice == "none" { return profile != choice }
+        return choice == "trimmed" && supported && (profile != choice || hasProtectedOverrides)
     }
 }
 

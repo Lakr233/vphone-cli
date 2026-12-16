@@ -122,7 +122,7 @@ struct VPhoneLaunchpadGuestSystemView: View {
                         .disabled(isWorking)
                     }
                     Button("Apply") { Task { await applyProfile() } }
-                        .disabled(isWorking || chosenProfile == profile.profile || (!profile.supported && chosenProfile == "trimmed"))
+                        .disabled(isWorking || !profile.canApply(chosenProfile))
                 }
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity)

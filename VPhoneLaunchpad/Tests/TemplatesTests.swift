@@ -387,6 +387,25 @@ struct TemplatesTests {
         ])
         precondition(trimmed.rebootRequired && trimmed.running == 2 && trimmed.groups == ["base", "accounts"] && trimmed.allow == ["com.apple.x"],
                      "Trimmed profile")
+        precondition(!trimmed.canApply("trimmed") && trimmed.canApply("none"), "No change on an older daemon")
+        precondition(profile.canApply("trimmed") && !profile.canApply("none"), "None can switch to Trimmed")
+
+        // A version 4 profile can release ModelManager without switching to
+        // None first, which would discard the account group and exceptions.
+        var state: [String: Any] = [
+            "profile": "trimmed", "supported": true,
+            "disabled": ["com.apple.modelmanagerd", "com.apple.weatherd"],
+            "never_disable": ["com.apple.modelmanagerd"],
+            "record": ["groups": ["base", "accounts"], "allow": ["com.apple.x"]],
+        ]
+        let previous = VPhoneLaunchpadServiceProfile(state)
+        precondition(previous.canApply("trimmed") && previous.groups == trimmed.groups && previous.allow == trimmed.allow,
+                     "Apply the updated list with the same choices")
+        state["supported"] = false
+        precondition(!VPhoneLaunchpadServiceProfile(state).canApply("trimmed"), "No trimmed list for this iOS")
+        state["supported"] = true
+        state["disabled"] = ["com.apple.weatherd"]
+        precondition(!VPhoneLaunchpadServiceProfile(state).canApply("trimmed"), "Nothing protected left to restore")
         print("Guest restart tests passed")
     }
 
