@@ -108,8 +108,8 @@ With the job disabled, bootstrap lookup failed with ModelManager error 1008
 on iOS 27.0.1 ([#1002](https://github.com/Lakr233/vphone-cli/issues/1002)).
 On an existing trimmed guest, update vphoned, reapply the same profile with
 its previous groups and allow list, then reboot. This restores the job only
-if the profile disabled it. Model loading still depends on asset
-personalization and ANE support.
+if the profile disabled it. [Photos Spatial Scene](photos_spatial_scene.md)
+also needs asset personalization and ANE support.
 
 Some of these are only optional: Shortcuts, dictation, HomeKit, Maps,
 Mail, Reminders, iMessage and Safari bookmark sync. A research target that
