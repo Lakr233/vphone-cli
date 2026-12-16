@@ -5,6 +5,10 @@ import NIOHTTP1
 import NIOPosix
 
 enum GuestFileTransfer {
+    // Leave headroom below the 64 KiB virtio-vsock limit. Incoming peer
+    // credit can replace the SO_SNDBUF set when accepting the connection.
+    private static let downloadChunkSize = 32 * 1024
+
     static func path(from uri: String) throws -> String {
         let components = URLComponents(string: "http://vphoned\(uri)")
         guard let path = components?.queryItems?.first(where: { $0.name == "path" })?.value,
@@ -30,17 +34,18 @@ enum GuestFileTransfer {
             headers.add(name: "Content-Type", value: "application/octet-stream")
             headers.add(name: "Content-Length", value: String(region.readableBytes))
             headers.add(name: "Connection", value: "close")
-            channel.write(
-                HTTPServerResponsePart.head(.init(version: .http1_1, status: .ok, headers: headers)),
-                promise: nil,
-            )
-            fileIO.readChunked(
-                fileRegion: region,
-                chunkSize: 64 * 1024,
-                allocator: channel.allocator,
-                eventLoop: channel.eventLoop,
-            ) { bytes in
-                channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(bytes)))
+            let head = HTTPResponseHead(version: .http1_1, status: .ok, headers: headers)
+            // Keep the head out of the first body writev. readChunked waits
+            // for each returned write future before requesting more bytes.
+            channel.writeAndFlush(HTTPServerResponsePart.head(head)).flatMap {
+                fileIO.readChunked(
+                    fileRegion: region,
+                    chunkSize: downloadChunkSize,
+                    allocator: channel.allocator,
+                    eventLoop: channel.eventLoop,
+                ) { bytes in
+                    channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(bytes)))
+                }
             }.whenComplete { result in
                 try? handle.close()
                 switch result {
