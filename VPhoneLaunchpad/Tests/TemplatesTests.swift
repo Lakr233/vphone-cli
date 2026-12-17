@@ -383,29 +383,50 @@ struct TemplatesTests {
 
         let trimmed = VPhoneLaunchpadServiceProfile([
             "profile": "trimmed", "supported": true, "running": ["a", "b"], "reboot_required": true,
-            "record": ["groups": ["base", "accounts"], "allow": ["com.apple.x"]],
+            "list_version": 6,
+            "record": [
+                "groups": ["base", "accounts"], "allow": ["com.apple.x"], "extra": ["com.apple.exampled"],
+                "list_version": 6,
+            ],
         ])
-        precondition(trimmed.rebootRequired && trimmed.running == 2 && trimmed.groups == ["base", "accounts"] && trimmed.allow == ["com.apple.x"],
+        precondition(trimmed.rebootRequired && trimmed.running == 2 && trimmed.groups == ["base", "accounts"]
+            && trimmed.allow == ["com.apple.x"] && trimmed.extra == ["com.apple.exampled"],
                      "Trimmed profile")
-        precondition(!trimmed.canApply("trimmed") && trimmed.canApply("none"), "No change on an older daemon")
+        precondition(!trimmed.canApply("trimmed") && trimmed.canApply("none"), "No change on the current list")
         precondition(profile.canApply("trimmed") && !profile.canApply("none"), "None can switch to Trimmed")
 
-        // A version 4 profile can release ModelManager without switching to
-        // None first, which would discard the account group and exceptions.
+        // An older list can still own a disabled job the current list protects.
+        // Apply trimmed again to release it without switching to None, which
+        // would discard the account group and the caller's exceptions.
         var state: [String: Any] = [
             "profile": "trimmed", "supported": true,
-            "disabled": ["com.apple.modelmanagerd", "com.apple.weatherd"],
-            "never_disable": ["com.apple.modelmanagerd"],
-            "record": ["groups": ["base", "accounts"], "allow": ["com.apple.x"]],
+            "list_version": 6,
+            "disabled": ["com.apple.generativeexperiencesd", "com.apple.weatherd"],
+            "never_disable": ["com.apple.generativeexperiencesd"],
+            "record": [
+                "groups": ["base", "accounts"], "allow": ["com.apple.x"], "extra": ["com.apple.exampled"],
+                "list_version": 6,
+            ],
         ]
         let previous = VPhoneLaunchpadServiceProfile(state)
-        precondition(previous.canApply("trimmed") && previous.groups == trimmed.groups && previous.allow == trimmed.allow,
+        precondition(previous.canApply("trimmed") && previous.groups == trimmed.groups && previous.allow == trimmed.allow
+            && previous.extra == trimmed.extra,
                      "Apply the updated list with the same choices")
         state["supported"] = false
         precondition(!VPhoneLaunchpadServiceProfile(state).canApply("trimmed"), "No trimmed list for this iOS")
         state["supported"] = true
         state["disabled"] = ["com.apple.weatherd"]
         precondition(!VPhoneLaunchpadServiceProfile(state).canApply("trimmed"), "Nothing protected left to restore")
+        // List version 6 trims modelmanagerd again. A version 5 record can be
+        // applied again, with the same groups, allow and extra, so the job
+        // returns to the trim without discarding those choices.
+        state["record"] = [
+            "groups": ["base", "accounts"], "allow": ["com.apple.modelmanagerd"], "extra": ["com.apple.exampled"],
+            "list_version": 5,
+        ]
+        let stale = VPhoneLaunchpadServiceProfile(state)
+        precondition(stale.canApply("trimmed") && stale.allow == ["com.apple.modelmanagerd"] && stale.extra == ["com.apple.exampled"],
+                     "A newer trim list can be applied with the recorded choices")
         print("Guest restart tests passed")
     }
 

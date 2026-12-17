@@ -236,6 +236,7 @@ struct VPhoneLaunchpadGuestSystemView: View {
         if chosenProfile == "trimmed" {
             params["groups"] = profile.groups
             params["allow"] = profile.allow
+            params["disable"] = profile.extra
         }
         // The boot the change is made in, to tell when the guest has restarted.
         let boot = await library.guestBoot(machine)
