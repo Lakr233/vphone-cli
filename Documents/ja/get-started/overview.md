@@ -7,7 +7,7 @@ vphone-cli は Apple Silicon Mac で仮想 iPhone を実行します。このペ
 
 ![macOS 上で動作する仮想 iPhone](../../demo.jpeg)
 
-vphone-cli は Apple の Virtualization.framework と PCC 研究用仮想マシンを使って iOS を実行します。セキュリティ研究、リバースエンジニアリング、デバッグのためのツールです。
+vphone-cli はセキュリティ研究、リバースエンジニアリング、デバッグ向けに Apple Silicon Mac 上で iOS と cloudOS を実行します。[`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md)（`vphone-hv`）を使うと、Apple 公開の `Hypervisor.framework` 上で **Full SIP（`csrutil status: enabled`）**のまま動作します。従来の `Virtualization.framework` PV=3（`vphone-vm`）バックエンドも `VPhone.bundle` に残されています。
 
 ## 機能
 
@@ -22,22 +22,16 @@ vphone-cli は Apple の Virtualization.framework と PCC 研究用仮想マシ�
 - macOS 15 以降を搭載した物理 Apple Silicon Mac。macOS の仮想マシン上では動作しません。
 - 空きディスク容量。仮想マシンごとに標準で 64 GB の仮想ディスクを使い、ファームウェアにも別途容量が必要です。
 - ネットワーク接続。システムの復元時に署名チケットをオンラインで取得します。
-- セキュリティ設定の変更。macOS 復旧で起動し、ターミナルで次のコマンドを実行してから再起動します。
+- **Full SIP にそのまま対応：** `VPhoneHypervisor` を使えば `csrutil status: enabled` のまま動作します（公開エンタイトルメント `com.apple.security.hypervisor` のみ。macOS 復旧や AMFI 許可リストは不要）。詳しくは[ホストの設定](host-setup.md)をご覧ください。旧 `Virtualization.framework` PV=3（`vphone-vm`）バックエンドの手順は[旧ホスト設定](legacy-sip-host-setup.md)にアーカイブされています。
 
-  ```sh
-  csrutil enable --without debug
-  csrutil allow-research-guests enable
-  ```
-
-  SIP は有効のまま、デバッグの制限だけを緩和します。詳しくは[ホストの設定](host-setup.md)をご覧ください。
-
-## 4 つのプログラム
+## 5 つのプログラム
 
 | プログラム | 役割 |
 | --- | --- |
-| `vphone-launchpad` | `VPhone.bundle` のダウンロードとインストール、ホストの設定を行う Mac アプリです。別途配布されます。 |
+| `vphone-hv` | `com.apple.security.hypervisor` のみで動作する Full SIP 対応 `Hypervisor.framework` VMM（`VPhoneHypervisor`）。 |
+| `vphone-launchpad` | `VPhone.bundle` のダウンロードとインストール、マシン管理を行う Mac アプリです。別途配布されます。 |
 | `vphone-cli` | ファームウェアの準備、パッチの適用、システムの復元、仮想マシンの管理を行います。 |
-| `vphone-vm` | 仮想マシンを実行し、そのウィンドウを表示します。 |
+| `vphone-vm` | 旧 `Virtualization.framework` PV=3 仮想マシンとウィンドウのプロセスです。 |
 | `vphoned` | 仮想マシン内の制御サービスです。ウィンドウの機能と API はこれを通じて動作します。 |
 
 `vphone-cli`、`vphone-vm`、`vphoned` は `VPhone.bundle` にまとめて同梱されています。Launchpad はこのバンドル内の `vphone-cli` を使って各仮想マシンを操作します。ターミナルから `vphone-cli` を直接実行することもできます。

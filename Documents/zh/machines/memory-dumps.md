@@ -99,7 +99,7 @@ printf '%s\n' '{"t":"process.dump","pid":36,"name":"SpringBoard","path":"/Users/
 - 客户机暂停期间其时钟停止走动。客户机恢复运行后，`vphone-vm` 会立即把它的时钟调回 Mac 的时间。
 - 同一台虚拟机一次只能存储一个转储。
 
-内核与 vCPU 核心文件需要 Virtualization 框架能够写出内存核心文件的 macOS。macOS 27.2 可以；不支持的 macOS 上该菜单项不可用，`memory.dump` 也会说明原因。物理内存映像和进程转储从运行虚拟机的 Virtualization 进程中读取客户机 RAM，因此需要关闭系统完整性保护的调试限制，这也是 [宿主机设置](../get-started/host-setup.md) 已经要求的。
+内核与 vCPU 核心文件需要 Virtualization 框架能够写出内存核心文件的 macOS。macOS 27.2 可以；不支持的 macOS 上该菜单项不可用，`memory.dump` 也会说明原因。物理内存映像和进程转储从运行虚拟机的 Virtualization 进程中读取客户机 RAM，因此需要关闭系统完整性保护的调试限制，见[旧版宿主机设置](../get-started/legacy-sip-host-setup.md)。
 
 关于转储的实现方式和测量结果，请参阅 [`Research/Host/memory_dump.md`](../../../Research/Host/memory_dump.md) 和 [`Research/Host/process_memory_dump.md`](../../../Research/Host/process_memory_dump.md)。
 

@@ -7,7 +7,7 @@ vphone-cli는 Apple Silicon Mac에서 가상 iPhone을 실행합니다. 이 페�
 
 ![macOS에서 실행 중인 가상 iPhone](../../demo.jpeg)
 
-vphone-cli는 Apple의 Virtualization.framework와 PCC 연구용 가상 머신으로 iOS를 실행하며, 보안 연구, 리버스 엔지니어링, 디버깅에 사용합니다.
+vphone-cli는 보안 연구, 리버스 엔지니어링, 디버깅을 위해 Apple Silicon Mac에서 iOS와 cloudOS를 실행합니다. [`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md)(`vphone-hv`)를 사용하면 Apple 공개 `Hypervisor.framework` 위에서 **Full SIP(`csrutil status: enabled`)** 상태로 동작하며, 기존 `Virtualization.framework` PV=3(`vphone-vm`) 백엔드도 `VPhone.bundle`에 유지됩니다.
 
 ## 기능
 
@@ -22,22 +22,16 @@ vphone-cli는 Apple의 Virtualization.framework와 PCC 연구용 가상 머신�
 - macOS 15 이상을 실행하는 물리 Apple Silicon Mac. macOS 가상 머신에서는 동작하지 않습니다.
 - 여유 디스크 공간. 가상 머신마다 기본적으로 64 GB 가상 디스크를 사용하며, 펌웨어가 별도로 공간을 차지합니다.
 - 네트워크 연결. 시스템을 복원할 때 서명 티켓을 온라인으로 받습니다.
-- 보안 설정 변경. macOS 복구로 시동하고 터미널에서 다음 명령을 실행한 뒤 재시동합니다.
+- **Full SIP 기본 지원:** `VPhoneHypervisor`를 사용하면 `csrutil status: enabled` 상태를 유지할 수 있습니다(공개 권한 `com.apple.security.hypervisor`만 필요, macOS 복구 변경이나 AMFI 허용 목록 불필요). 자세한 내용은 [호스트 설정](host-setup.md)을 참고하세요. 구버전 `Virtualization.framework` PV=3(`vphone-vm`) 백엔드 절차는 [구버전 호스트 설정](legacy-sip-host-setup.md)에 보관되어 있습니다.
 
-  ```sh
-  csrutil enable --without debug
-  csrutil allow-research-guests enable
-  ```
-
-  SIP는 켜진 상태로 유지되며 디버깅 제한만 완화됩니다. 자세한 내용은 [호스트 설정](host-setup.md)을 참고하세요.
-
-## 네 가지 프로그램
+## 다섯 가지 프로그램
 
 | 프로그램 | 역할 |
 | --- | --- |
-| `vphone-launchpad` | `VPhone.bundle`을 내려받아 설치하고 호스트를 설정하는 Mac 앱입니다. 별도로 배포됩니다. |
+| `vphone-hv` | `com.apple.security.hypervisor` 권한만으로 실행되는 Full SIP `Hypervisor.framework` VMM(`VPhoneHypervisor`). |
+| `vphone-launchpad` | `VPhone.bundle`을 내려받아 설치하고 머신을 관리하는 Mac 앱입니다. 별도로 배포됩니다. |
 | `vphone-cli` | 펌웨어를 준비하고 패치하며, 시스템을 복원하고 가상 머신을 관리합니다. |
-| `vphone-vm` | 가상 머신을 실행하고 그 창을 표시합니다. |
+| `vphone-vm` | 구버전 `Virtualization.framework` PV=3 가상 머신 및 창 프로세스입니다. |
 | `vphoned` | 가상 머신 안의 제어 서비스입니다. 창의 기능과 API가 이를 통해 동작합니다. |
 
 `vphone-cli`, `vphone-vm`, `vphoned`는 `VPhone.bundle`에 함께 포함되어 배포됩니다. Launchpad는 이 번들 안의 `vphone-cli`로 각 가상 머신을 제어하며, 터미널에서 `vphone-cli`를 직접 실행할 수도 있습니다.

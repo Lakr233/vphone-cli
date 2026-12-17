@@ -11,7 +11,7 @@ Find the symptom or error message you see, then follow the fix under it. For net
    ```
 
    The CLI is unentitled, so it keeps running and can explain an AMFI refusal of its signed `vphone-vm` companion.
-2. If you rebuilt the bundle, the cdhash changed. Allow the new binaries with the bundled helper as described in [Host setup](../get-started/host-setup.md).
+2. If you rebuilt the bundle, the cdhash changed. Allow the new binaries with the bundled helper as described in [Legacy Host Setup](../get-started/legacy-sip-host-setup.md).
 
 ## `Virtualization is not available on this hardware`
 

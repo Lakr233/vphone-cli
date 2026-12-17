@@ -11,7 +11,7 @@
    ```
 
    CLI 不带授权，因此它会继续运行，并能说明 AMFI 为何拒绝与它配套的已签名 `vphone-vm`。
-2. 如果你重新构建了 bundle，cdhash 就会改变。请按照[宿主机设置](../get-started/host-setup.md)中的说明，用 bundle 自带的辅助程序允许新的二进制文件。
+2. 如果你重新构建了 bundle，cdhash 就会改变。请按照[旧版宿主机设置](../get-started/legacy-sip-host-setup.md)中的说明，用 bundle 自带的辅助程序允许新的二进制文件。
 
 ## `Virtualization is not available on this hardware`
 

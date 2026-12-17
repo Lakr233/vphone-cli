@@ -8,7 +8,8 @@ vphone이 처음이라면 [개요](get-started/overview.md)를 읽은 뒤 [빠�
 | --- | --- |
 | [개요](get-started/overview.md) | vphone이 무엇이고, 무엇이 필요하며, 어떤 프로그램이 포함되는지 |
 | [빠른 시작](get-started/quick-start.md) | Launchpad 또는 코딩 에이전트로 첫 가상 머신 만들기 |
-| [호스트 설정](get-started/host-setup.md) | Mac의 SIP, AMFI, Research Guests 설정 |
+| [호스트 설정](get-started/host-setup.md) | `VPhoneHypervisor` 기반 Full SIP 설정(`com.apple.security.hypervisor`만 필요) |
+| [구버전 호스트 설정(SIP / PV=3)](get-started/legacy-sip-host-setup.md) | 구버전 `vphone-vm`용 SIP 완화 및 `vphone-escalator` 보관 문서 |
 | [다운로드](get-started/downloads.md) | 공증된 Launchpad 버전과 그에 맞는 `VPhone.bundle` 버전 |
 
 ## 머신

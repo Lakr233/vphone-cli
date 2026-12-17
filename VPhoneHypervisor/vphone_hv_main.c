@@ -1,0 +1,837 @@
+#define _DARWIN_C_SOURCE
+#include "vphone_hv.h"
+
+#include <CommonCrypto/CommonCryptor.h>
+#include <libkern/OSCacheControl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#define ROOT_EPOCH_SZ 1024U
+#define MAX_S3_DESCS  1024U
+
+static const char *g_fw_dir = "fw", *g_disk_path = "virtio_apfs_root.img", *g_cmdline = NULL, *g_png_path = NULL;
+static uint32_t g_smp_cpus = 2, g_width = 1488U, g_height = 2266U;
+static uint64_t g_dram_size = 2048ULL * 1024 * 1024;
+static int g_wd_sec = 14;
+static bool g_boot_disk, g_use_pci = true, g_use_pg = true, g_sepos_preboot, g_verbose, g_disk_explicit;
+static atomic_int g_use_sep = 3, g_wd_fired, g_clean_exit, g_sep_ie_pulsed;
+static uint8_t g_bmh[48] = {
+    0xFD,0xBD,0xB9,0xFA,0xD5,0x31,0x9F,0x7C,0xE7,0x29,0x2E,0x2C,0x35,0x61,0x94,0x34,0x0F,0x99,0x96,0x29,0x56,0x9C,0xCD,0xB6,
+    0x1E,0x66,0xA6,0x7C,0x0E,0x0B,0x9A,0x5D,0x88,0x6E,0x20,0x65,0xB8,0x46,0x70,0x43,0x25,0xCA,0x5E,0x33,0x50,0xEF,0x46,0xFA };
+static uint8_t *g_ram, g_sv_buf[0x100000];
+static vphone_pci_bus_t *g_pci;
+static vphone_pg_bridge_t *g_pg;
+static vphone_sep_t *g_sep;
+static vphone_smp_t *g_smp;
+static hv_vcpu_t g_ap_vcpus[VPHONE_MAX_AP_CPUS];
+static atomic_int g_ap_active[VPHONE_MAX_AP_CPUS];
+static atomic_uint_fast64_t g_root_epoch[ROOT_EPOCH_SZ], g_psci_on_cnt, g_wfi_cnt, g_uart_w_cnt, g_tlbi_cnt;
+static pthread_mutex_t g_wd_lock = PTHREAD_MUTEX_INITIALIZER, g_mmio_lock = PTHREAD_MUTEX_INITIALIZER,
+    g_aes_lock = PTHREAD_MUTEX_INITIALIZER, g_sep_lock = PTHREAD_MUTEX_INITIALIZER, g_vbar_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_wd_cond = PTHREAD_COND_INITIALIZER;
+static struct {
+    uint32_t ctrl, irq_st, irq_en, water, key_cmd, cmd_buf[8], cmd_idx, cmd_need, fval, hw_flag, spi_id;
+    uint64_t flag_pa; uint8_t iv[16];
+} g_aes;
+static uint32_t g_s3_descs[MAX_S3_DESCS], g_s3_desc_cnt;
+typedef struct { uint64_t va, pa0; uint32_t orig[16]; uint8_t patched[16]; } vbar_hook_t;
+static vbar_hook_t g_vbar_hooks[8];
+static int g_vbar_hook_cnt;
+
+typedef struct {
+    int guarded, in_gl0, virt_pan, deferred_tlbi;
+    uint64_t sp_gl1, el1_saved[6], sprr_perm_el0, sprr_perm_el1, normal_sprr_perm_el0, normal_sprr_perm_el1,
+             guest_ttbr0_el1, active_shadow_guest_l1, active_shadow_root_pa, pending_tlbi_ret_pc, pending_tlbi_cpsr, s3_shadow[8][16][8];
+} gxf_state_t;
+typedef struct { uint64_t pmap_pa, va; } dirty_va_t;
+typedef struct {
+    uint32_t cpu_id; hv_vcpu_t vcpu; hv_vcpu_exit_t *ex; gxf_state_t gxf; vphone_shadow_t *shadow;
+    dirty_va_t dirty_vas[VPHONE_DIRTY_RING_SZ]; uint32_t dirty_cnt; bool dirty_overflow;
+    uint64_t last_root_epoch, last_sprr0, last_sprr1, hvc_cnt, mmio_cnt, genter_cnt, gexit_cnt, eret_cnt, vbar_cnt, ttbr0_wr_cnt, ttbr0_rd_cnt;
+} vphone_ap_cpu_t;
+typedef struct { uint64_t top_of_k, sptm_ro_pa, sptm_rx_pa, kc_rx_va, tlbi_stub_pa, tlbi_stub_va, el0_ec0_fallback_va, sep_stage_pa; vphone_dyn_hooks_t hooks; } vmm_ctx_t;
+
+static vphone_ap_cpu_t g_cpu_ctxs[VPHONE_MAX_AP_CPUS];
+static __thread vphone_ap_cpu_t *t_cpu;
+
+static inline bool valid_dram(uint64_t pa, size_t len) { return pa >= VPHONE_DRAM_BASE && pa + len <= VPHONE_DRAM_BASE + g_dram_size; }
+static inline uint32_t epoch_idx(uint64_t pa) { return (uint32_t)(((pa >> 14) * 11400714819323198485ULL) & (ROOT_EPOCH_SZ - 1U)); }
+static inline uint64_t get_gpr(int r) { uint64_t v = 0; if (r != 31) hv_vcpu_get_reg(t_cpu->vcpu, (hv_reg_t)(HV_REG_X0 + r), &v); return v; }
+static inline void set_gpr(int r, uint64_t v) { if (r != 31) hv_vcpu_set_reg(t_cpu->vcpu, (hv_reg_t)(HV_REG_X0 + r), v); }
+static void on_sig(int sig) { (void)sig; atomic_store(&g_wd_fired, 1); if (g_smp) vphone_smp_kick_all(g_smp); }
+
+static void *watchdog(void *arg) {
+    (void)arg;
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += g_wd_sec;
+    pthread_mutex_lock(&g_wd_lock);
+    while (!atomic_load(&g_clean_exit) && !atomic_load(&g_wd_fired) && pthread_cond_timedwait(&g_wd_cond, &g_wd_lock, &ts) == 0) {}
+    pthread_mutex_unlock(&g_wd_lock);
+    for (int i = 0; i < 40 && !atomic_load(&g_clean_exit); i++) {
+        atomic_store(&g_wd_fired, 1); if (g_smp) vphone_smp_kick_all(g_smp);
+        hv_vcpu_t list[VPHONE_MAX_AP_CPUS]; uint32_t n = 0;
+        for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++) if (atomic_load(&g_ap_active[c])) list[n++] = g_ap_vcpus[c];
+        if (n) hv_vcpus_exit(list, n);
+        usleep(50000);
+    }
+    if (!atomic_load(&g_clean_exit)) _exit(0);
+    return NULL;
+}
+
+static uint64_t va_to_pa(uint64_t ttbr, uint64_t va) {
+    uint64_t l1 = ttbr & 0x0000ffffffffc000ULL;
+    if (!valid_dram(l1, VPHONE_PAGE_SZ)) return 0;
+    uint64_t e1 = *(const uint64_t *)(g_ram + (l1 - VPHONE_DRAM_BASE) + ((va >> 36) & 0x7ffULL) * 8);
+    if ((e1 & 3ULL) != 3ULL || !valid_dram(e1 & 0x0000ffffffffc000ULL, VPHONE_PAGE_SZ)) return 0;
+    uint64_t e2 = *(const uint64_t *)(g_ram + ((e1 & 0x0000ffffffffc000ULL) - VPHONE_DRAM_BASE) + ((va >> 25) & 0x7ffULL) * 8);
+    if ((e2 & 3ULL) == 1ULL) return (e2 & 0x0000fffffe000000ULL) | (va & 0x1ffffffULL);
+    if ((e2 & 3ULL) != 3ULL || !valid_dram(e2 & 0x0000ffffffffc000ULL, VPHONE_PAGE_SZ)) return 0;
+    uint64_t e3 = *(const uint64_t *)(g_ram + ((e2 & 0x0000ffffffffc000ULL) - VPHONE_DRAM_BASE) + ((va >> 14) & 0x7ffULL) * 8);
+    return ((e3 & 3ULL) == 3ULL) ? ((e3 & 0x0000ffffffffc000ULL) | (va & 0x3fffULL)) : 0;
+}
+
+static inline uint64_t rd_va64(uint64_t tt, uint64_t va) {
+    uint64_t pa = va_to_pa(tt, va);
+    return valid_dram(pa, 8) ? *(const uint64_t *)(g_ram + (pa - VPHONE_DRAM_BASE)) : 0;
+}
+
+static uint64_t guest_va_to_pa_raw(hv_vcpu_t vcpu, uint64_t guest_ttbr0, uint64_t va) {
+    uint64_t sctlr = 0, ttbr = 0;
+    hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sctlr);
+    if (!(sctlr & 1ULL)) return va;
+    if ((va >> 55) & 1ULL) hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR1_EL1, &ttbr);
+    else if (guest_ttbr0) ttbr = guest_ttbr0;
+    else hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR0_EL1, &ttbr);
+    return va_to_pa(ttbr, va);
+}
+
+static inline uint64_t apply_sse_sf(uint64_t v, uint32_t sz, uint32_t sse, uint32_t sf) {
+    if (sz < 8) v &= (1ULL << (sz * 8)) - 1ULL;
+    if (sse && sz < 8 && (v & (1ULL << (sz * 8 - 1)))) v |= ~((1ULL << (sz * 8)) - 1ULL);
+    return sf ? v : (v & 0xffffffffULL);
+}
+
+static void pci_msi_cb(uint64_t a, uint32_t d, uint32_t fb, void *ctx) {
+    (void)ctx;
+    if (a && hv_gic_send_msi(a, d) == HV_SUCCESS) return;
+    if (fb >= 32U && fb < 1020U) hv_gic_set_spi(fb, true);
+}
+static void spi_cb(uint32_t spi, bool lvl, void *ctx) { (void)ctx; hv_gic_set_spi(spi, lvl); }
+
+typedef struct { uint64_t pa; uint32_t fval, hw; } aes_done_t;
+static void *aes_defer_thread(void *arg) {
+    aes_done_t *a = (aes_done_t *)arg; usleep(500);
+    if (g_ram && valid_dram(a->pa, 4)) __atomic_store_n((uint32_t *)(g_ram + (a->pa - VPHONE_DRAM_BASE)), a->fval, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_aes.hw_flag, a->hw, __ATOMIC_RELEASE);
+    uint32_t st = __atomic_or_fetch(&g_aes.irq_st, (1U << 5), __ATOMIC_ACQ_REL);
+    if ((__atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE) & (1U << 5)) && g_aes.spi_id && (st & (1U << 5))) hv_gic_set_spi(g_aes.spi_id, true);
+    free(a); return NULL;
+}
+static void handle_aes_write(uint64_t off, uint64_t val) {
+    pthread_mutex_lock(&g_aes_lock);
+    if (off == 0x08) g_aes.ctrl = (uint32_t)val;
+    else if (off == 0x18) {
+        uint32_t st = __atomic_and_fetch(&g_aes.irq_st, ~(uint32_t)val, __ATOMIC_ACQ_REL);
+        if (g_aes.spi_id && !(st & __atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE))) hv_gic_set_spi(g_aes.spi_id, false);
+    } else if (off == 0x1c) __atomic_store_n(&g_aes.irq_en, (uint32_t)val, __ATOMIC_RELEASE);
+    else if (off == 0x20) g_aes.water = (uint32_t)val;
+    else if (off == 0x200) {
+        uint32_t w = (uint32_t)val;
+        if (!g_aes.cmd_need) { uint32_t op = (w >> 28) & 0xfU; g_aes.cmd_buf[0] = w; g_aes.cmd_idx = 1;
+            g_aes.cmd_need = (op == 2) ? 5 : (op == 5) ? 4 : (op == 6) ? 2 : 1; }
+        else g_aes.cmd_buf[g_aes.cmd_idx++] = w;
+        if (g_aes.cmd_idx >= g_aes.cmd_need) {
+            uint32_t c0 = g_aes.cmd_buf[0], op = (c0 >> 28) & 0xfU;
+            if (op == 1) g_aes.key_cmd = c0;
+            else if (op == 2) memcpy(g_aes.iv, &g_aes.cmd_buf[1], 16);
+            else if (op == 5 && g_ram) {
+                uint32_t len = c0 & 0xffffffU, hi = g_aes.cmd_buf[1];
+                uint64_t spa = ((uint64_t)(hi & 0xfU) << 32) | g_aes.cmd_buf[2], dpa = ((uint64_t)((hi >> 16) & 0xfU) << 32) | g_aes.cmd_buf[3];
+                if (valid_dram(spa, len) && valid_dram(dpa, len)) {
+                    uint8_t key[16] = {0x56,0x50,0x48,0x4f,0x4e,0x45,0x41,0x45,0x53,0x4b,0x45,0x59,0,0,0,0};
+                    uint32_t kt = g_aes.key_cmd & ~0x00010000U; memcpy(key + 12, &kt, 4); size_t ol = 0;
+                    CCCrypt((g_aes.key_cmd & 0x00010000U) ? kCCEncrypt : kCCDecrypt, kCCAlgorithmAES, 0,
+                            key, 16, g_aes.iv, g_ram + (spa - VPHONE_DRAM_BASE), len, g_ram + (dpa - VPHONE_DRAM_BASE), len, &ol);
+                }
+            } else if (op == 6) { g_aes.flag_pa = ((uint64_t)(c0 & 0xfU) << 32) | g_aes.cmd_buf[1]; g_aes.fval = c0 & 0x3ffU; }
+            else if (op == 8 && (c0 & 0xff000000U) == 0x88000000U) {
+                if (!g_aes.spi_id) {
+                    uint64_t en1 = 0, en2 = 0; hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER1, &en1);
+                    hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER2, &en2);
+                    g_aes.spi_id = (en1 & (1ULL << 18)) ? VPHONE_SPI_AES : ((en2 & (1ULL << 18)) ? 82U : 0U);
+                }
+                aes_done_t *a = malloc(sizeof(*a));
+                if (a) { a->pa = g_aes.flag_pa; a->fval = g_aes.fval; a->hw = c0 & 0xffU;
+                    pthread_t ath; pthread_create(&ath, NULL, aes_defer_thread, a); pthread_detach(ath); }
+            }
+            g_aes.cmd_need = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_aes_lock);
+}
+
+static void *sepos_async_boot(void *arg) {
+    vphone_sep_bootstrap_sepos(g_sep, (uint64_t)(uintptr_t)arg);
+    return NULL;
+}
+
+static void ensure_sep_started(const vmm_ctx_t *vctx) {
+    if (atomic_load(&g_use_sep) != 3 || !g_sep) return;
+    pthread_mutex_lock(&g_sep_lock);
+    if (atomic_load(&g_use_sep) == 3 && g_sep) {
+        atomic_store(&g_use_sep, 1);
+        if (g_sepos_preboot) {
+            pthread_t th;
+            if (pthread_create(&th, NULL, sepos_async_boot, (void *)(uintptr_t)vctx->sep_stage_pa) == 0) pthread_detach(th);
+        } else {
+            vphone_sep_start(g_sep);
+        }
+    }
+    pthread_mutex_unlock(&g_sep_lock);
+}
+
+static uint32_t pl_id_read(uint32_t id0, uint64_t off) {
+    static const uint32_t tail[7] = {0x10, 0x14, 0x00, 0x0d, 0xf0, 0x05, 0xb1};
+    uint32_t idx = (uint32_t)((off - 0xfe0U) >> 2); return idx == 0 ? id0 : tail[idx - 1];
+}
+
+static uint64_t mmio_read(const vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz) {
+    if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x10000ULL) {
+        if (g_sep) { ensure_sep_started(vctx); return vphone_sep_mmio_read(g_sep, ipa, sz); }
+        return 0;
+    }
+    pthread_mutex_lock(&g_mmio_lock);
+    uint64_t ret = 0, off = ipa & 0xfffULL;
+    if (ipa >= 0x400000ULL && ipa + sz <= 0x500000ULL) memcpy(&ret, g_sv_buf + (ipa - 0x400000ULL), sz <= 8 ? sz : 8);
+    else if (ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x1000ULL)
+        ret = (off == 0x18) ? 0x90 : (off == 0x30) ? 0x301 : (off >= 0xfe0 && off <= 0xffc) ? pl_id_read(0x11, off) : 0;
+    else if (ipa >= VPHONE_PL031_BASE && ipa < VPHONE_PL031_BASE + 0x1000ULL)
+        ret = (off == 0x00) ? (uint32_t)time(NULL) : (off == 0x0c) ? 1 : (off >= 0xfe0 && off <= 0xffc) ? pl_id_read(0x31, off) : 0;
+    else if (ipa >= VPHONE_PL061_BASE && ipa < VPHONE_PL061_BASE + 0x1000ULL)
+        ret = (off >= 0xfe0 && off <= 0xffc) ? pl_id_read(0x61, off) : 0;
+    else if (ipa >= VPHONE_AVP_RTC_BASE && ipa < VPHONE_AVP_RTC_BASE + 0x1000ULL) ret = (off == 0 || off == 8) ? (uint64_t)time(NULL) : 0;
+    else if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x10000ULL) {
+        pthread_mutex_lock(&g_aes_lock);
+        ret = (off == 0x08) ? g_aes.ctrl : (off == 0x0c) ? 0x3f80ULL : (off == 0x18) ? __atomic_load_n(&g_aes.irq_st, __ATOMIC_ACQUIRE) :
+              (off == 0x1c) ? __atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE) : (off == 0x20) ? g_aes.water :
+              (off == 0x24) ? 2ULL : (off == 0x30) ? __atomic_load_n(&g_aes.hw_flag, __ATOMIC_ACQUIRE) : 0;
+        pthread_mutex_unlock(&g_aes_lock);
+    } else if (g_pg && vphone_pg_handles_ipa(ipa)) ret = vphone_pg_mmio_read(g_pg, ipa, sz);
+    else if (ipa >= VPHONE_PCIE_ECAM_BASE && ipa < VPHONE_PCIE_MMIO_BASE + VPHONE_PCIE_MMIO_SIZE)
+        ret = (g_pci && vphone_pci_handles_ipa(g_pci, ipa)) ? vphone_pci_mmio_read(g_pci, ipa, sz) : (sz >= 8 ? ~0ULL : (1ULL << (sz * 8)) - 1ULL);
+    pthread_mutex_unlock(&g_mmio_lock);
+    return ret;
+}
+
+static void mmio_write(const vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz, uint64_t val, uint64_t pc, uint32_t cpu_id) {
+    if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x10000ULL) {
+        if (g_sep) { ensure_sep_started(vctx); vphone_sep_mmio_write(g_sep, ipa, sz, val);
+            if ((ipa & 0xfffULL) == 0x18 && (val & 0x10U)) vphone_sep_repulse_irq(g_sep); }
+        return;
+    }
+    pthread_mutex_lock(&g_mmio_lock);
+    if (ipa >= 0x400000ULL && ipa + sz <= 0x500000ULL) memcpy(g_sv_buf + (ipa - 0x400000ULL), &val, sz <= 8 ? sz : 8);
+    else if (ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x1000ULL) {
+        if ((ipa & 0xfffULL) == 0x00) { atomic_fetch_add(&g_uart_w_cnt, 1); putchar((int)(val & 0xff)); }
+    } else if (ipa >= VPHONE_PVPANIC_BASE && ipa < VPHONE_PVPANIC_BASE + 0x1000ULL)
+        fprintf(stderr, "[CPU%u PVPANIC] ipa=0x%llx val=0x%llx PC=0x%llx\n", cpu_id, ipa, val, pc);
+    else if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x10000ULL) handle_aes_write(ipa & 0xfffULL, val);
+    else if (g_pg && vphone_pg_handles_ipa(ipa)) vphone_pg_mmio_write(g_pg, ipa, sz, val);
+    else if (g_pci && vphone_pci_handles_ipa(g_pci, ipa)) vphone_pci_mmio_write(g_pci, ipa, sz, val);
+    pthread_mutex_unlock(&g_mmio_lock);
+}
+
+static void install_vbar_gl1_hooks_va(hv_vcpu_t vcpu, uint64_t vbar_va) {
+    if (!vbar_va) return;
+    pthread_mutex_lock(&g_vbar_lock);
+    for (int i = 0; i < g_vbar_hook_cnt; i++) if (g_vbar_hooks[i].va == vbar_va) { pthread_mutex_unlock(&g_vbar_lock); return; }
+    uint64_t pa0 = guest_va_to_pa_raw(vcpu, 0, vbar_va);
+    if (!valid_dram(pa0, 4) || g_vbar_hook_cnt >= 8) { pthread_mutex_unlock(&g_vbar_lock); return; }
+    for (int i = 0; i < g_vbar_hook_cnt; i++) if (g_vbar_hooks[i].pa0 == pa0) {
+        g_vbar_hooks[g_vbar_hook_cnt] = g_vbar_hooks[i]; g_vbar_hooks[g_vbar_hook_cnt++].va = vbar_va;
+        pthread_mutex_unlock(&g_vbar_lock); return;
+    }
+    vbar_hook_t *h = &g_vbar_hooks[g_vbar_hook_cnt++]; memset(h, 0, sizeof(*h)); h->va = vbar_va; h->pa0 = pa0;
+    for (uint32_t slot = 0; slot < 16U; slot++) {
+        uint64_t spa = guest_va_to_pa_raw(vcpu, 0, vbar_va + (uint64_t)slot * 0x80ULL);
+        uint32_t orig_w = 0, hvc = 0xd4000002U | ((0x47e0U + slot) << 5);
+        if (!valid_dram(spa, 4)) continue;
+        memcpy(&orig_w, g_ram + (spa - VPHONE_DRAM_BASE), 4);
+        if (!orig_w || orig_w == hvc) continue;
+        h->orig[slot] = orig_w; h->patched[slot] = 1;
+        memcpy(g_ram + (spa - VPHONE_DRAM_BASE), &hvc, 4);
+        sys_icache_invalidate(g_ram + (spa - VPHONE_DRAM_BASE), 4);
+    }
+    __asm__ volatile("dsb ish" ::: "memory");
+    if (g_verbose) printf("[VMM] Runtime VBAR_GL1 hooked VA=0x%llx PA0=0x%llx\n", vbar_va, pa0);
+    pthread_mutex_unlock(&g_vbar_lock);
+}
+
+static uint64_t *s3_reg_slot(gxf_state_t *gxf, uint32_t op1, uint32_t crm, uint32_t op2) {
+    if (op1 == 6 && crm == 1 && op2 == 5) return gxf->guarded ? &gxf->sprr_perm_el0 : &gxf->normal_sprr_perm_el0;
+    if (op1 == 6 && crm == 1 && op2 == 6) return gxf->guarded ? &gxf->sprr_perm_el1 : &gxf->normal_sprr_perm_el1;
+    return &gxf->s3_shadow[op1][crm][op2];
+}
+
+static void handle_s3_access(gxf_state_t *gxf, uint32_t is_r, uint32_t rt,
+                             uint32_t op0, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint64_t pc) {
+    if (op0 != 3 || crn != 15) {
+        if (is_r) set_gpr(rt, 0);
+        if (g_verbose) printf("[CPU%u S3 UNHANDLED] %c S%u_%u_c%u_c%u_%u PC=0x%llx\n", t_cpu->cpu_id, is_r?'R':'W', op0, op1, crn, crm, op2, pc);
+        return;
+    }
+    if (is_r) {
+        uint64_t v = (op1 == 6 && crm == 8 && op2 == 0) ? (gxf->guarded ? 1ULL : 0ULL) :
+                     (op1 == 6 && crm == 12 && op2 == 4) ? 0xdeadbeef0001ULL : *s3_reg_slot(gxf, op1, crm, op2);
+        set_gpr(rt, v);
+    } else {
+        uint64_t v = get_gpr(rt);
+        if (op1 == 6 && crm == 1 && op2 == 5) { gxf->sprr_perm_el0 = v; if (!gxf->guarded && v != 0x8004000c8080ULL) gxf->normal_sprr_perm_el0 = v; }
+        else if (op1 == 6 && crm == 1 && op2 == 6) { gxf->sprr_perm_el1 = v; if (!gxf->guarded) gxf->normal_sprr_perm_el1 = v; }
+        else {
+            *s3_reg_slot(gxf, op1, crm, op2) = v;
+            if (op1 == 6 && crm == 10 && op2 == 2) {
+                if (gxf->guarded) hv_vcpu_set_sys_reg(t_cpu->vcpu, HV_SYS_REG_VBAR_EL1, v);
+                install_vbar_gl1_hooks_va(t_cpu->vcpu, v);
+            }
+        }
+    }
+}
+
+static bool emulate_vbar_slot(gxf_state_t *gxf, uint32_t slot) {
+    vbar_hook_t *h = NULL; uint64_t vbar_gl1 = gxf->s3_shadow[6][10][2];
+    pthread_mutex_lock(&g_vbar_lock);
+    for (int i = 0; i < g_vbar_hook_cnt; i++) if (g_vbar_hooks[i].va == vbar_gl1) { h = &g_vbar_hooks[i]; break; }
+    pthread_mutex_unlock(&g_vbar_lock);
+    if (!h || slot >= 16 || !h->patched[slot]) return false;
+    uint32_t w = h->orig[slot]; uint64_t sva = vbar_gl1 + (uint64_t)slot * 0x80ULL;
+    if ((w & 0xfc000000U) == 0x14000000U) hv_vcpu_set_reg(t_cpu->vcpu, HV_REG_PC, sva + (uint64_t)((int64_t)((int32_t)(w << 6) >> 6) * 4));
+    else if ((w & 0x9f000000U) == 0x90000000U) {
+        int64_t imm21 = ((int64_t)((w >> 5) & 0x7ffffU) << 2) | ((w >> 29) & 0x3U); if (imm21 & (1LL << 20)) imm21 -= (1LL << 21);
+        set_gpr(w & 0x1fU, (sva & ~0xfffULL) + (uint64_t)(imm21 << 12)); hv_vcpu_set_reg(t_cpu->vcpu, HV_REG_PC, sva + 4);
+    } else if ((w & 0x7f800000U) == 0x52800000U) {
+        uint64_t val = ((uint64_t)((w >> 5) & 0xffffU)) << (((w >> 21) & 3U) * 16U);
+        set_gpr(w & 0x1fU, ((w >> 31) & 1U) ? val : (val & 0xffffffffULL)); hv_vcpu_set_reg(t_cpu->vcpu, HV_REG_PC, sva + 4);
+    } else if ((w & 0xffe0001fU) == 0xd4000002U) {
+        uint32_t himm = (w >> 5) & 0xffffU;
+        if (himm >= 0x8000U) {
+            uint32_t ow = g_s3_descs[(himm - 0x8000U) >> 5];
+            handle_s3_access(gxf, (ow >> 21) & 1U, himm & 0x1fU, 3, (ow >> 16) & 7U, (ow >> 12) & 0xfU, (ow >> 8) & 0xfU, (ow >> 5) & 7U, sva);
+        }
+        hv_vcpu_set_reg(t_cpu->vcpu, HV_REG_PC, sva + 4);
+    } else if (w == 0xd503201fU) hv_vcpu_set_reg(t_cpu->vcpu, HV_REG_PC, sva + 4);
+    else return false;
+    return true;
+}
+
+static void swap_el1_ctx(hv_vcpu_t vcpu, gxf_state_t *gxf, bool save) {
+    static const hv_sys_reg_t regs[6] = {HV_SYS_REG_SP_EL1, HV_SYS_REG_VBAR_EL1, HV_SYS_REG_ELR_EL1, HV_SYS_REG_SPSR_EL1, HV_SYS_REG_ESR_EL1, HV_SYS_REG_FAR_EL1};
+    if (save) {
+        for (int i = 0; i < 6; i++) hv_vcpu_get_sys_reg(vcpu, regs[i], &gxf->el1_saved[i]);
+        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SP_EL1, gxf->sp_gl1);
+        if (gxf->s3_shadow[6][10][2]) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, gxf->s3_shadow[6][10][2]);
+    } else {
+        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SP_EL1, &gxf->sp_gl1);
+        for (int i = 0; i < 6; i++) hv_vcpu_set_sys_reg(vcpu, regs[i], gxf->el1_saved[i]);
+    }
+}
+
+static uint64_t sync_cpu_shadow_full(vphone_ap_cpu_t *cpu, uint64_t root_pa, bool *out_tlbi) {
+    uint64_t sr = vphone_shadow_sync_full(cpu->shadow, root_pa, cpu->gxf.normal_sprr_perm_el0, cpu->gxf.normal_sprr_perm_el1, out_tlbi);
+    cpu->gxf.active_shadow_guest_l1 = sr ? root_pa : 0; cpu->gxf.active_shadow_root_pa = sr;
+    if (sr) {
+        cpu->last_root_epoch = atomic_load_explicit(&g_root_epoch[epoch_idx(root_pa)], memory_order_acquire);
+        cpu->last_sprr0 = cpu->gxf.normal_sprr_perm_el0; cpu->last_sprr1 = cpu->gxf.normal_sprr_perm_el1;
+    }
+    cpu->dirty_cnt = 0; cpu->dirty_overflow = false;
+    return sr;
+}
+
+static void arm_tlbi_or_jump(const vmm_ctx_t *vctx, hv_vcpu_t vcpu, bool tlbi, uint64_t ret_pc) {
+    if (tlbi) {
+        if (t_cpu->gxf.guarded) { t_cpu->gxf.deferred_tlbi = 1; return; }
+        uint64_t sct1 = 0, tt1 = 0, ret_cpsr = 0;
+        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sct1); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR1_EL1, &tt1);
+        hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &ret_cpsr);
+        if ((sct1 & 1ULL) && (ret_cpsr & 0xfULL) && vctx->tlbi_stub_pa && va_to_pa(tt1, vctx->tlbi_stub_va) == vctx->tlbi_stub_pa) {
+            t_cpu->gxf.pending_tlbi_ret_pc = ret_pc; t_cpu->gxf.pending_tlbi_cpsr = ret_cpsr;
+            hv_vcpu_set_reg(vcpu, HV_REG_CPSR, ret_cpsr | 0xc0ULL); hv_vcpu_set_reg(vcpu, HV_REG_PC, vctx->tlbi_stub_va); return;
+        }
+    }
+    hv_vcpu_set_reg(vcpu, HV_REG_PC, ret_pc);
+}
+
+static bool handle_hvc(const vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t imm, uint64_t pc) {
+    gxf_state_t *gxf = &t_cpu->gxf;
+    t_cpu->hvc_cnt++;
+    if (imm >= 0x4500U && imm < 0x4520U) { t_cpu->ttbr0_rd_cnt++; set_gpr(imm & 0x1fU, gxf->guest_ttbr0_el1); }
+    else if (imm >= 0x4520U && imm < 0x4540U) {
+        t_cpu->ttbr0_wr_cnt++;
+        uint64_t v = get_gpr(imm & 0x1fU), prev = gxf->active_shadow_guest_l1, root = v & 0x0000ffffffffc000ULL, asid = v & 0xffff000000000000ULL, sct = 0;
+        gxf->guest_ttbr0_el1 = v; hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sct);
+        bool tlbi = false;
+        if ((sct & 1ULL) && t_cpu->genter_cnt > 0 && valid_dram(root, VPHONE_PAGE_SZ) && !(asid == 0 && root < vctx->top_of_k)) {
+            uint64_t ep = atomic_load_explicit(&g_root_epoch[epoch_idx(root)], memory_order_acquire), sr = gxf->active_shadow_root_pa;
+            if (root != prev || ep != t_cpu->last_root_epoch || t_cpu->dirty_overflow || t_cpu->dirty_cnt ||
+                t_cpu->last_sprr0 != gxf->normal_sprr_perm_el0 || t_cpu->last_sprr1 != gxf->normal_sprr_perm_el1)
+                sr = sync_cpu_shadow_full(t_cpu, root, &tlbi);
+            hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_TTBR0_EL1, sr ? (asid | sr) : v);
+            if (sr && root != prev) tlbi = true;
+        } else { gxf->active_shadow_guest_l1 = 0; gxf->active_shadow_root_pa = 0; hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_TTBR0_EL1, v); if (prev) tlbi = true; }
+        if (tlbi) arm_tlbi_or_jump(vctx, vcpu, true, pc);
+    } else if (imm >= 0x4540U && imm < 0x4560U) {
+        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, get_gpr(imm & 0x1fU) | (1ULL << 23));
+        uint64_t cp = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp); if (cp & (1ULL << 22)) hv_vcpu_set_reg(vcpu, HV_REG_CPSR, cp & ~(1ULL << 22));
+    } else if (imm == 0x5057U) {
+        atomic_fetch_add(&g_tlbi_cnt, 1); hv_vcpu_set_reg(vcpu, HV_REG_CPSR, gxf->pending_tlbi_cpsr);
+        hv_vcpu_set_reg(vcpu, HV_REG_PC, gxf->pending_tlbi_ret_pc); gxf->pending_tlbi_ret_pc = 0;
+    } else if (imm >= 0x4740U && imm < 0x4760U) {
+        t_cpu->genter_cnt++; uint32_t gimm = imm - 0x4740U;
+        if (!gimm) {
+            uint64_t x16 = get_gpr(16), x0 = get_gpr(0), x1 = get_gpr(1); uint32_t op = (uint32_t)(x16 & 0xffffU);
+            if (op == 2U || op == 5U || op == 7U) {
+                if (x0 == gxf->active_shadow_guest_l1) {
+                    if (x16 == op && x1 && x1 < 0x0001000000000000ULL && !t_cpu->dirty_overflow && t_cpu->dirty_cnt < VPHONE_DIRTY_RING_SZ)
+                        t_cpu->dirty_vas[t_cpu->dirty_cnt++] = (dirty_va_t){x0, x1};
+                    else t_cpu->dirty_overflow = true;
+                }
+                if (valid_dram(x0, VPHONE_PAGE_SZ)) {
+                    atomic_fetch_add_explicit(&g_root_epoch[epoch_idx(x0)], 1, memory_order_release);
+                    if (x0 == gxf->active_shadow_guest_l1) t_cpu->last_root_epoch++;
+                }
+            } else if (op >= 3U && op <= 0xcU) {
+                if (x0 == gxf->active_shadow_guest_l1) t_cpu->dirty_overflow = true;
+                if (valid_dram(x0, VPHONE_PAGE_SZ)) atomic_fetch_add_explicit(&g_root_epoch[epoch_idx(x0)], 1, memory_order_release);
+            }
+        }
+        uint64_t cp = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp);
+        gxf->s3_shadow[6][10][6] = pc; gxf->s3_shadow[6][10][3] = cp;
+        gxf->s3_shadow[6][10][5] = (0x16ULL << 26) | gimm; gxf->s3_shadow[6][10][4] |= 1ULL;
+        hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); swap_el1_ctx(vcpu, gxf, true);
+        gxf->guarded = 1; gxf->in_gl0 = 0; hv_vcpu_set_reg(vcpu, HV_REG_PC, gxf->s3_shadow[6][8][1]);
+    } else if (imm == 0x4760U) {
+        t_cpu->gexit_cnt++; swap_el1_ctx(vcpu, gxf, false); gxf->guarded = 0; gxf->in_gl0 = 0;
+        gxf->sprr_perm_el0 = gxf->normal_sprr_perm_el0; gxf->sprr_perm_el1 = gxf->normal_sprr_perm_el1;
+        uint64_t rcp = gxf->s3_shadow[6][10][3] & 0xffffffffULL & ~(1ULL << 22), sct = 0, al1 = gxf->active_shadow_guest_l1;
+        hv_vcpu_set_reg(vcpu, HV_REG_CPSR, rcp); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sct);
+        if (sct & (1ULL << 57)) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, sct & ~(1ULL << 57));
+        bool tlbi = false;
+        if (al1) {
+            uint64_t ep = atomic_load_explicit(&g_root_epoch[epoch_idx(al1)], memory_order_acquire);
+            if (t_cpu->dirty_overflow || ep != t_cpu->last_root_epoch) sync_cpu_shadow_full(t_cpu, al1, &tlbi);
+            else if (t_cpu->dirty_cnt) {
+                for (uint32_t i = 0; i < t_cpu->dirty_cnt; i++) {
+                    bool vt = false;
+                    if (!vphone_shadow_sync_va(t_cpu->shadow, al1, t_cpu->dirty_vas[i].va, gxf->normal_sprr_perm_el0, gxf->normal_sprr_perm_el1, &vt)) {
+                        sync_cpu_shadow_full(t_cpu, al1, &tlbi); break;
+                    }
+                    tlbi |= vt;
+                }
+                t_cpu->dirty_cnt = 0;
+            }
+        }
+        bool do_tlbi = (tlbi || gxf->deferred_tlbi) && (rcp & 0xfULL); gxf->deferred_tlbi = 0;
+        arm_tlbi_or_jump(vctx, vcpu, do_tlbi, gxf->s3_shadow[6][10][6]);
+    } else if (imm == 0x4761U) {
+        t_cpu->eret_cnt++;
+        if (gxf->guarded) {
+            uint64_t sg = gxf->s3_shadow[6][10][3];
+            if ((sg & 0xcULL) == 0) { hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SP_EL1, &gxf->sp_gl1); gxf->in_gl0 = 1;
+                hv_vcpu_set_reg(vcpu, HV_REG_CPSR, (sg & ~0xfULL & ~(1ULL << 22)) | 0x4ULL); }
+            else { gxf->in_gl0 = 0; hv_vcpu_set_reg(vcpu, HV_REG_CPSR, sg & 0xffffffffULL & ~(1ULL << 22)); }
+            hv_vcpu_set_reg(vcpu, HV_REG_PC, gxf->s3_shadow[6][10][6]);
+        } else {
+            uint64_t e1 = 0, s1 = 0; hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ELR_EL1, &e1); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SPSR_EL1, &s1);
+            hv_vcpu_set_reg(vcpu, HV_REG_CPSR, s1); hv_vcpu_set_reg(vcpu, HV_REG_PC, e1);
+        }
+    } else if (imm >= 0x8000U) {
+        uint32_t ow = g_s3_descs[(imm - 0x8000U) >> 5], is_r = (ow >> 21) & 1U, op1 = (ow >> 16) & 7U, crm = (ow >> 8) & 0xfU, op2 = (ow >> 5) & 7U;
+        handle_s3_access(gxf, is_r, imm & 0x1fU, 3, op1, (ow >> 12) & 0xfU, crm, op2, pc - 4);
+        if (!is_r && op1 == 6 && ((ow >> 12) & 0xfU) == 15U && crm == 1 && (op2 == 5 || op2 == 6) &&
+            !gxf->guarded && gxf->active_shadow_guest_l1 && (t_cpu->last_sprr0 != gxf->normal_sprr_perm_el0 || t_cpu->last_sprr1 != gxf->normal_sprr_perm_el1)) {
+            bool tlbi = false; sync_cpu_shadow_full(t_cpu, gxf->active_shadow_guest_l1, &tlbi);
+            if (tlbi) arm_tlbi_or_jump(vctx, vcpu, true, pc);
+        }
+    } else if ((imm >= 0x4600U && imm < 0x4700U) || (imm >= 0x47a0U && imm < 0x47e0U)) {
+        static const hv_sys_reg_t er[5] = {HV_SYS_REG_SPSR_EL1, HV_SYS_REG_ELR_EL1, HV_SYS_REG_ESR_EL1, HV_SYS_REG_FAR_EL1, HV_SYS_REG_VBAR_EL1};
+        static const uint8_t idx_map[5] = {3, 2, 4, 5, 1};
+        uint32_t sub = (imm >= 0x47a0U) ? (8U + ((imm - 0x47a0U) >> 5)) : ((imm - 0x4600U) >> 5), ri = sub >> 1, rt = imm & 0x1fU;
+        if (sub & 1U) { uint64_t v = get_gpr(rt); if (gxf->guarded) gxf->el1_saved[idx_map[ri]] = v; else hv_vcpu_set_sys_reg(vcpu, er[ri], v); }
+        else { uint64_t v = gxf->el1_saved[idx_map[ri]]; if (!gxf->guarded) hv_vcpu_get_sys_reg(vcpu, er[ri], &v); set_gpr(rt, v); }
+    } else if (imm >= 0x4700U && imm < 0x4720U) { set_gpr(imm & 0x1fU, 1ULL << 22); }
+    else if (imm == 0x4720U || imm == 0x4721U) {
+        gxf->virt_pan = (imm == 0x4721U);
+        if (imm == 0x4720U) { uint64_t cp = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp); if (cp & (1ULL << 22)) hv_vcpu_set_reg(vcpu, HV_REG_CPSR, cp & ~(1ULL << 22)); }
+    } else if (imm >= 0x47e0U && imm < 0x47f0U) {
+        uint32_t slot = imm - 0x47e0U; if (!gxf->guarded) return false;
+        static const hv_sys_reg_t cr[4] = {HV_SYS_REG_ELR_EL1, HV_SYS_REG_SPSR_EL1, HV_SYS_REG_ESR_EL1, HV_SYS_REG_FAR_EL1};
+        static const uint8_t si[4] = {2, 3, 4, 5}, gi[4] = {6, 3, 5, 7};
+        for (int i = 0; i < 4; i++) {
+            uint64_t cv = 0; hv_vcpu_get_sys_reg(vcpu, cr[i], &cv); hv_vcpu_set_sys_reg(vcpu, cr[i], gxf->el1_saved[si[i]]);
+            gxf->s3_shadow[6][10][gi[i]] = cv;
+        }
+        if (gxf->in_gl0 && slot < 4) {
+            slot += 8; gxf->s3_shadow[6][10][3] &= ~0xfULL; gxf->in_gl0 = 0;
+            hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SP_EL1, gxf->sp_gl1);
+        }
+        t_cpu->vbar_cnt++; return emulate_vbar_slot(gxf, slot);
+    } else if (imm == 0x5058U) {
+        uint64_t slide = (pc - 4) - vctx->hooks.el0_ec0_hook_va, st_va = get_gpr(19), tt1 = 0;
+        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR1_EL1, &tt1);
+        uint64_t st_pc_pa = va_to_pa(tt1, st_va + 0x108), upc = valid_dram(st_pc_pa, 8) ? *(uint64_t *)(g_ram + (st_pc_pa - VPHONE_DRAM_BASE)) : 0;
+        uint64_t upa = upc ? va_to_pa(gxf->guest_ttbr0_el1, upc) : 0;
+        uint32_t iw = valid_dram(upa, 4) ? *(uint32_t *)(g_ram + (upa - VPHONE_DRAM_BASE)) : 0;
+        if ((iw & 0xffd00000U) == 0xd5100000U && ((iw >> 12) & 0xfU) == 15U) {
+            uint32_t is_r = (iw >> 21) & 1U, op1 = (iw >> 16) & 7U, crm = (iw >> 8) & 0xfU, op2 = (iw >> 5) & 7U, rt = iw & 0x1fU;
+            uint64_t *sp = s3_reg_slot(gxf, op1, crm, op2), rpa = (rt < 31) ? va_to_pa(tt1, st_va + 0x08 + rt * 8) : 0;
+            if (is_r) { if (valid_dram(rpa, 8)) *(uint64_t *)(g_ram + (rpa - VPHONE_DRAM_BASE)) = *sp; }
+            else {
+                uint64_t v = valid_dram(rpa, 8) ? *(uint64_t *)(g_ram + (rpa - VPHONE_DRAM_BASE)) : 0;
+                if (op1 == 6 && crm == 1 && op2 == 5) { gxf->normal_sprr_perm_el0 = v; gxf->sprr_perm_el0 = v; } else *sp = v;
+            }
+            bool el0_tlbi = false;
+            if (!is_r && op1 == 6 && crm == 1 && op2 == 5 && gxf->active_shadow_guest_l1 && t_cpu->last_sprr0 != gxf->normal_sprr_perm_el0)
+                sync_cpu_shadow_full(t_cpu, gxf->active_shadow_guest_l1, &el0_tlbi);
+            *(uint64_t *)(g_ram + (st_pc_pa - VPHONE_DRAM_BASE)) = upc + 4;
+            hv_vcpu_set_reg(vcpu, HV_REG_X0, st_va); hv_vcpu_set_reg(vcpu, HV_REG_X1, upc + 4);
+            hv_vcpu_set_reg(vcpu, HV_REG_X2, rd_va64(tt1, st_va + 0x110) & 0xffffffffULL); hv_vcpu_set_reg(vcpu, HV_REG_X3, rd_va64(tt1, st_va + 0xf8));
+            hv_vcpu_set_reg(vcpu, HV_REG_X4, rd_va64(tt1, st_va + 0x88)); hv_vcpu_set_reg(vcpu, HV_REG_X5, rd_va64(tt1, st_va + 0x90));
+            hv_vcpu_set_reg(vcpu, HV_REG_LR, vctx->hooks.el0_ec0_ret_va + slide);
+            arm_tlbi_or_jump(vctx, vcpu, el0_tlbi, vctx->hooks.ml_sign_state_va + slide);
+        } else { hv_vcpu_set_reg(vcpu, HV_REG_LR, pc); hv_vcpu_set_reg(vcpu, HV_REG_PC, vctx->el0_ec0_fallback_va + slide); }
+    } else if (imm == 0x5055U) { putchar((int)(get_gpr(0) & 0xff)); }
+    else if (imm == 0x5056U) {
+        uint64_t cp = 0, sp = 0, tt1 = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp);
+        hv_vcpu_get_sys_reg(vcpu, (cp & 1) ? HV_SYS_REG_SP_EL1 : HV_SYS_REG_SP_EL0, &sp);
+        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR1_EL1, &tt1);
+        uint64_t spa = va_to_pa(tt1, sp + 0x10);
+        if (valid_dram(spa, 0x400)) { const char *m = (const char *)(g_ram + (spa - VPHONE_DRAM_BASE));
+            printf("[CPU%u SPTM] %s%s", t_cpu->cpu_id, m, (!m[0] || m[strlen(m) - 1] != '\n') ? "\n" : ""); }
+        set_gpr(8, 0xfffffe0000000000ULL + ((vctx->sptm_rx_pa + vctx->hooks.sptm_printf_adrp_val) - VPHONE_DRAM_BASE));
+    } else if (imm >= 0x4800U && imm < 0x5000U) {
+        uint64_t cp = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp);
+        gxf->in_gl0 = 0; gxf->s3_shadow[6][10][6] = pc; gxf->s3_shadow[6][10][3] = cp & ~0xfULL;
+        gxf->s3_shadow[6][10][5] = (0x15ULL << 26) | (1ULL << 25) | (imm - 0x4800U);
+        hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SP_EL1, gxf->sp_gl1);
+        return emulate_vbar_slot(gxf, 8);
+    } else if (imm == 0U) {
+        uint64_t x0 = get_gpr(0), x1 = get_gpr(1), x2 = get_gpr(2), x3 = get_gpr(3); bool sd = false;
+        set_gpr(0, vphone_smp_handle_psci(g_smp, t_cpu->cpu_id, x0, x1, x2, x3, &sd));
+        if (x0 == 0xc4000003ULL || x0 == 0x84000003ULL) atomic_fetch_add(&g_psci_on_cnt, 1);
+        if (x0 == 0x84000002ULL) return false;
+        if (sd) { atomic_store(&g_wd_fired, 1); return false; }
+    }
+    return true;
+}
+
+static void handle_mmio_trap(const vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint64_t syn, uint64_t ipa, uint64_t pc) {
+    t_cpu->mmio_cnt++;
+    if ((syn >> 24) & 1U) {
+        uint32_t sz = 1U << ((syn >> 22) & 3U), srt = (uint32_t)((syn >> 16) & 0x1fU);
+        if ((syn >> 6) & 1U) mmio_write(vctx, ipa, sz, get_gpr(srt), pc, t_cpu->cpu_id);
+        else set_gpr(srt, apply_sse_sf(mmio_read(vctx, ipa, sz), sz, (uint32_t)((syn >> 21) & 1U), (uint32_t)((syn >> 15) & 1U)));
+    } else {
+        uint64_t ipc = guest_va_to_pa_raw(vcpu, t_cpu->gxf.guest_ttbr0_el1, pc);
+        uint32_t insn = valid_dram(ipc, 4) ? *(const uint32_t *)(g_ram + (ipc - VPHONE_DRAM_BASE)) : 0;
+        if (g_sep && ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x10000ULL) {
+            ensure_sep_started(vctx);
+            if (vphone_sep_handle_isv0(g_sep, vcpu, ipa, insn)) { hv_vcpu_set_reg(vcpu, HV_REG_PC, pc + 4); return; }
+        }
+        if ((insn & 0x3b200000U) == 0x38000000U) {
+            uint32_t size = (insn >> 30) & 3U, opc = (insn >> 22) & 3U, rt = insn & 0x1fU, sz = 1U << size;
+            if (!opc) mmio_write(vctx, ipa, sz, get_gpr(rt), pc, t_cpu->cpu_id);
+            else set_gpr(rt, apply_sse_sf(mmio_read(vctx, ipa, sz), sz, opc >= 2, size == 3 || opc == 2));
+            if ((insn & 0x3b200400U) == 0x38000400U) {
+                uint32_t m = (insn >> 10) & 3U, rn = (insn >> 5) & 0x1fU;
+                if ((m == 1 || m == 3) && rn != 31) set_gpr(rn, get_gpr(rn) + (int64_t)(((int32_t)((insn >> 12) & 0x1ffU) << 23) >> 23));
+            }
+        } else if ((insn & 0x3a000000U) == 0x28000000U && !(insn & (1U << 26))) {
+            uint32_t opc = (insn >> 30) & 3U, l = (insn >> 22) & 1U, rt = insn & 0x1fU, rt2 = (insn >> 10) & 0x1fU, sz = (opc & 2) ? 8U : 4U;
+            if (!l) { mmio_write(vctx, ipa, sz, get_gpr(rt), pc, t_cpu->cpu_id); mmio_write(vctx, ipa + sz, sz, get_gpr(rt2), pc, t_cpu->cpu_id); }
+            else { set_gpr(rt, apply_sse_sf(mmio_read(vctx, ipa, sz), sz, opc == 1, opc != 0)); set_gpr(rt2, apply_sse_sf(mmio_read(vctx, ipa + sz, sz), sz, opc == 1, opc != 0)); }
+            uint32_t m = (insn >> 23) & 3U, rn = (insn >> 5) & 0x1fU;
+            if ((m == 1 || m == 3) && rn != 31) set_gpr(rn, get_gpr(rn) + (int64_t)(((int32_t)((insn >> 15) & 0x7fU) << 25) >> 25) * (int64_t)sz);
+        }
+    }
+    hv_vcpu_set_reg(vcpu, HV_REG_PC, pc + 4);
+}
+
+static void ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, uint64_t entry_pa, uint64_t ctx_id, void *user_ctx) {
+    const vmm_ctx_t *vctx = (const vmm_ctx_t *)user_ctx;
+    t_cpu = &g_cpu_ctxs[cpu_id]; t_cpu->cpu_id = cpu_id; t_cpu->vcpu = vcpu; t_cpu->ex = ex;
+    memset(&t_cpu->gxf, 0, sizeof(t_cpu->gxf));
+    t_cpu->gxf.virt_pan = 1; t_cpu->gxf.normal_sprr_perm_el0 = 0x2010002030100000ULL; t_cpu->gxf.normal_sprr_perm_el1 = 0x2020a52a302abaf5ULL;
+    t_cpu->dirty_cnt = 0; t_cpu->dirty_overflow = false;
+    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_CPACR_EL1, 0x300000ULL);
+    if (cpu_id > 0 && entry_pa) { hv_vcpu_set_reg(vcpu, HV_REG_PC, entry_pa); hv_vcpu_set_reg(vcpu, HV_REG_X0, ctx_id); hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); }
+    g_ap_vcpus[cpu_id] = vcpu; atomic_store(&g_ap_active[cpu_id], 1);
+
+    for (uint64_t step = 0; step < 400000000ULL && !atomic_load(&g_wd_fired) && !atomic_load(&g_clean_exit); step++) {
+        if (cpu_id == 0 && g_sep && !atomic_load(&g_sep_ie_pulsed) && (step & 0x3ffULL) == 0) {
+            uint64_t ie1 = 0; hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER1, &ie1);
+            if ((ie1 & (1ULL << 20)) && atomic_exchange(&g_sep_ie_pulsed, 1) == 0) vphone_sep_repulse_irq(g_sep);
+        }
+        if (hv_vcpu_run(vcpu) != HV_SUCCESS) break;
+        if (ex->reason == HV_EXIT_REASON_CANCELED) { if (atomic_load(&g_wd_fired) || atomic_load(&g_clean_exit)) break; continue; }
+        if (ex->reason == HV_EXIT_REASON_VTIMER_ACTIVATED) { hv_vcpu_set_vtimer_mask(vcpu, true); continue; }
+        if (ex->reason != HV_EXIT_REASON_EXCEPTION) break;
+        uint64_t syn = ex->exception.syndrome, pc = 0; uint32_t ec = (uint32_t)((syn >> 26) & 0x3fU);
+        hv_vcpu_get_reg(vcpu, HV_REG_PC, &pc);
+        if (ec == 0x01U) { atomic_fetch_add(&g_wfi_cnt, 1); hv_vcpu_set_reg(vcpu, HV_REG_PC, pc + 4); usleep(100); }
+        else if (ec == 0x16U) { if (!handle_hvc(vctx, vcpu, (uint32_t)(syn & 0xffffU), pc)) break; }
+        else if (ec == 0x18U) {
+            handle_s3_access(&t_cpu->gxf, syn & 1U, (syn >> 5) & 0x1fU, (syn >> 20) & 3U, (syn >> 14) & 7U, (syn >> 10) & 0xfU, (syn >> 1) & 0xfU, (syn >> 17) & 7U, pc);
+            hv_vcpu_set_reg(vcpu, HV_REG_PC, pc + 4);
+        } else if (ec == 0x24U) handle_mmio_trap(vctx, vcpu, syn, ex->exception.physical_address, pc);
+        else { fprintf(stderr, "\n[CPU%u TRAP ec=0x%x syn=0x%llx] pc=0x%llx\n", cpu_id, ec, syn, pc); break; }
+    }
+    if (g_verbose) {
+        uint64_t epc = 0, elr = 0, cpsr = 0, esr = 0, far = 0, vctl = 0, lr = 0;
+        hv_vcpu_get_reg(vcpu, HV_REG_PC, &epc); hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cpsr);
+        hv_vcpu_get_reg(vcpu, HV_REG_LR, &lr);
+        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ELR_EL1, &elr); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ESR_EL1, &esr);
+        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_FAR_EL1, &far); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_CNTV_CTL_EL0, &vctl);
+        fprintf(stderr, "[CPU%u EXIT] pc=0x%llx lr=0x%llx elr=0x%llx cpsr=0x%llx esr=0x%llx far=0x%llx vctl=0x%llx hvc=%llu\n", cpu_id, epc, lr, elr, cpsr, esr, far, vctl, t_cpu->hvc_cnt);
+        if (cpu_id == 0 && g_ram[0x02000000]) {
+            fprintf(stderr, "[ELOG] ");
+            for (int i = 0; i < 512; i++) { unsigned char c = g_ram[0x02000000 + i]; if (c >= 0x20 && c < 0x7f) fputc(c, stderr); else if (c == '\n') fputc(' ', stderr); }
+            fputc('\n', stderr);
+        }
+    }
+    atomic_store(&g_ap_active[cpu_id], 0);
+}
+
+enum { RW_ERET = 1, RW_SVC = 2, RW_VBAR = 4, RW_S3 = 8, RW_EXC = 16, RW_PAN = 32, RW_TTBR0 = 64 };
+static void rewrite_gxf_insns(uint8_t *buf, size_t len, uint32_t flags) {
+    static const struct { uint32_t flag, mask, match, hvc_base; } tbl[] = {
+        {RW_TTBR0,0xffffffe0U,0xd5382000U,0x4500U},{RW_TTBR0,0xffffffe0U,0xd5182000U,0x4520U},{RW_TTBR0,0xffffffe0U,0xd5181000U,0x4540U},
+        {RW_VBAR, 0xffffffe0U,0xd538c000U,0x47a0U},{RW_VBAR, 0xffffffe0U,0xd518c000U,0x47c0U},{RW_EXC,  0xffffffe0U,0xd5384000U,0x4600U},
+        {RW_EXC,  0xffffffe0U,0xd5184000U,0x4620U},{RW_EXC,  0xffffffe0U,0xd5384020U,0x4640U},{RW_EXC,  0xffffffe0U,0xd5184020U,0x4660U},
+        {RW_EXC,  0xffffffe0U,0xd5385200U,0x4680U},{RW_EXC,  0xffffffe0U,0xd5185200U,0x46a0U},{RW_EXC,  0xffffffe0U,0xd5386000U,0x46c0U},
+        {RW_EXC,  0xffffffe0U,0xd5186000U,0x46e0U},{RW_PAN,  0xffffffe0U,0xd5384260U,0x4700U},
+    };
+    for (size_t p = 0; p + 4 <= len; p += 4) {
+        uint32_t w = 0, nw = 0; memcpy(&w, buf + p, 4);
+        if ((w & 0xffffffe0U) == 0x00201420U) nw = 0xd4000002U | ((0x4740U + (w & 0x1fU)) << 5);
+        else if (w == 0x00201400U) nw = 0xd4000002U | (0x4760U << 5);
+        else if ((flags & RW_ERET) && w == 0xd69f03e0U) nw = 0xd4000002U | (0x4761U << 5);
+        else if ((flags & RW_SVC) && (w & 0xffe0001fU) == 0xd4000001U) nw = 0xd4000002U | ((0x4800U + ((w >> 5) & 0xffffU)) << 5);
+        else if ((flags & RW_PAN) && (w == 0xd500409fU || w == 0xd500419fU)) nw = 0xd4000002U | (((w == 0xd500409fU) ? 0x4720U : 0x4721U) << 5);
+        else if ((flags & RW_S3) && (w & 0xffd00000U) == 0xd5100000U && ((w >> 12) & 0xfU) == 15U) {
+            uint32_t key = w & ~0x1fU, idx = g_s3_desc_cnt;
+            for (uint32_t i = 0; i < g_s3_desc_cnt; i++) if (g_s3_descs[i] == key) { idx = i; break; }
+            if (idx == g_s3_desc_cnt && g_s3_desc_cnt < MAX_S3_DESCS) g_s3_descs[g_s3_desc_cnt++] = key;
+            nw = 0xd4000002U | ((0x8000U | (idx << 5) | (w & 0x1fU)) << 5);
+        } else for (size_t i = 0; i < sizeof(tbl) / sizeof(tbl[0]); i++) {
+            if ((flags & tbl[i].flag) && (w & tbl[i].mask) == tbl[i].match) { nw = 0xd4000002U | ((tbl[i].hvc_base + (w & 0x1fU)) << 5); break; }
+        }
+        if (nw) memcpy(buf + p, &nw, 4);
+    }
+}
+
+static uint8_t *load_fw_auto(const char *a, const char *b, const char *c, size_t *sz) {
+    const char *names[3] = {a, b, c};
+    for (int i = 0; i < 3; i++) {
+        if (!names[i]) continue;
+        char p[512]; snprintf(p, sizeof(p), "%s/%s", g_fw_dir, names[i]);
+        if (access(p, R_OK) == 0) return vphone_fw_load_raw_or_im4p(p, sz);
+    }
+    fprintf(stderr, "[VMM] Missing firmware in %s: %s / %s / %s\n", g_fw_dir, a, b ? b : "-", c ? c : "-");
+    return NULL;
+}
+
+static uint64_t place_seg(uint64_t *cur, const uint8_t *raw, size_t rlen, uint64_t off, uint64_t sz) {
+    uint64_t pa = *cur;
+    if (sz && off < rlen) memcpy(g_ram + (pa - VPHONE_DRAM_BASE), raw + off, (off + sz <= rlen) ? (size_t)sz : (rlen - (size_t)off));
+    *cur += sz; return pa;
+}
+
+static void print_usage(const char *prog) {
+    printf("Usage: %s [options]\n"
+           "  --fw-dir <dir>              Firmware directory (default: fw)\n"
+           "  --smp <1..%u>                Number of AP vCPUs (default: 2)\n"
+           "  --dram-mb <MB>              Guest DRAM in MiB, >=512 (default: 2048)\n"
+           "  --boot-disk                 Boot directly from VirtIO-blk (rd=disk0s1)\n"
+           "  --disk <path>               VirtIO-blk image (default: virtio_apfs_root.img)\n"
+           "  --cmdline <str>             Override Darwin boot-args\n"
+           "  --boot-manifest-hash <hex>  96-hex-char /chosen/boot-manifest-hash\n"
+           "  --sepos-preboot             Boot real Apple SEPOS in TZ0 (relocates AP GIC)\n"
+           "  --no-sep | --sep-early | --sep-lazy   OpenSEP startup mode (default: lazy)\n"
+           "  --no-pci | --no-pg          Disable VirtIO-PCI or ParavirtualizedGraphics\n"
+           "  --width <W> --height <H>    PGDisplay dimensions (default: 1488x2266)\n"
+           "  --png <path>                Export rendered PGDisplay frame to PNG on exit\n"
+           "  --wd <sec>                  Bounded watchdog seconds, 0 disables (default: 14)\n"
+           "  --verbose                   Verbose VMM exit diagnostics\n"
+           "  -h, --help                  Show this help\n", prog, VPHONE_MAX_AP_CPUS);
+}
+
+int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0); signal(SIGINT, on_sig); signal(SIGTERM, on_sig);
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = (i + 1 < argc) ? argv[i + 1] : NULL;
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) { print_usage(argv[0]); return 0; }
+        else if (!strcmp(a, "--boot-disk")) g_boot_disk = true; else if (!strcmp(a, "--sepos-preboot")) g_sepos_preboot = true;
+        else if (!strcmp(a, "--no-sep")) atomic_store(&g_use_sep, 0); else if (!strcmp(a, "--sep-early")) atomic_store(&g_use_sep, 1);
+        else if (!strcmp(a, "--sep-lazy")) atomic_store(&g_use_sep, 3); else if (!strcmp(a, "--no-pci")) g_use_pci = false;
+        else if (!strcmp(a, "--no-pg")) g_use_pg = false; else if (!strcmp(a, "--verbose")) g_verbose = true;
+        else if (!v) continue;
+        else if (!strcmp(a, "--fw-dir")) g_fw_dir = argv[++i]; else if (!strcmp(a, "--cmdline")) g_cmdline = argv[++i];
+        else if (!strcmp(a, "--png")) g_png_path = argv[++i]; else if (!strcmp(a, "--disk")) { g_disk_path = argv[++i]; g_disk_explicit = true; }
+        else if (!strcmp(a, "--wd")) g_wd_sec = atoi(argv[++i]); else if (!strcmp(a, "--width")) g_width = (uint32_t)atoi(argv[++i]);
+        else if (!strcmp(a, "--height")) g_height = (uint32_t)atoi(argv[++i]);
+        else if (!strcmp(a, "--dram-mb")) { uint64_t mb = strtoull(argv[++i], NULL, 0); if (mb >= 512) g_dram_size = mb << 20; }
+        else if (!strcmp(a, "--smp")) { int n = atoi(argv[++i]); g_smp_cpus = (uint32_t)(n < 1 ? 1 : n > (int)VPHONE_MAX_AP_CPUS ? (int)VPHONE_MAX_AP_CPUS : n); }
+        else if (!strcmp(a, "--boot-manifest-hash") && strlen(v) == 96) {
+            for (int k = 0; k < 48; k++) { unsigned b = 0; if (sscanf(v + k * 2, "%2x", &b) != 1) return 1; g_bmh[k] = (uint8_t)b; }
+            i++;
+        } else if (!strcmp(a, "--boot-manifest-hash")) return 1;
+    }
+    if (hv_vm_create(NULL) != HV_SUCCESS) return 1;
+    uint64_t gicd_base = g_sepos_preboot ? 0x12000000ULL : VPHONE_GICD_BASE;
+    uint64_t gicr_base = g_sepos_preboot ? 0x12010000ULL : VPHONE_GICR_BASE;
+    hv_gic_config_t gcfg = hv_gic_config_create();
+    hv_gic_config_set_distributor_base(gcfg, gicd_base); hv_gic_config_set_redistributor_base(gcfg, gicr_base);
+    hv_gic_config_set_msi_region_base(gcfg, VPHONE_GICM_BASE); hv_gic_config_set_msi_interrupt_range(gcfg, VPHONE_GICM_SPI_BASE, VPHONE_GICM_SPI_COUNT);
+    if (hv_gic_create(gcfg) != HV_SUCCESS) return 1;
+    if ((g_ram = mmap(NULL, g_dram_size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0)) == MAP_FAILED) return 1;
+    memset(g_ram, 0, g_dram_size);
+    for (uint32_t c = 0; c < g_smp_cpus; c++)
+        if (!(g_cpu_ctxs[c].shadow = vphone_shadow_create(g_ram, VPHONE_DRAM_BASE, g_dram_size, VPHONE_DRAM_BASE + g_dram_size + (uint64_t)c * VPHONE_SHADOW_ARENA_SZ))) return 1;
+    size_t sptm_sz = 0, txm_sz = 0, kc_sz = 0, dt_sz = 0, tc_sz_raw = 0, rd_sz_raw = 0;
+    uint8_t *sptm_raw = load_fw_auto("sptm.raw", "sptm.im4p", "sptm.img4", &sptm_sz),
+            *txm_raw = load_fw_auto("txm.raw", "txm.im4p", "txm.img4", &txm_sz),
+            *kc_raw = load_fw_auto("kc.raw", "kc.im4p", "kernelcache.img4", &kc_sz),
+            *dt_raw = load_fw_auto("dt.raw", "dt.im4p", "devicetree.img4", &dt_sz),
+            *tc_raw = load_fw_auto("trustcache.raw", "trustcache.im4p", "trustcache.img4", &tc_sz_raw),
+            *rd_raw = g_boot_disk ? NULL : load_fw_auto("ramdisk.raw", "ramdisk.im4p", "ramdisk.img4", &rd_sz_raw);
+    vphone_macho_layout_t sm, tm, km;
+    if (!sptm_raw || !txm_raw || !kc_raw || !dt_raw || !tc_raw || (!g_boot_disk && !rd_raw)) return 1;
+    if (!vphone_fw_parse_macho(sptm_raw, sptm_sz, &sm) || !vphone_fw_parse_macho(txm_raw, txm_sz, &tm) || !vphone_fw_parse_macho(kc_raw, kc_sz, &km)) {
+        fprintf(stderr, "[VMM] Mach-O parse failed (sptm=%zu txm=%zu kc=%zu)\n", sptm_sz, txm_sz, kc_sz);
+        return 1;
+    }
+    uint64_t cur = VPHONE_DRAM_BASE + 0x04000000ULL, dt_slot = 0x40000ULL;
+    uint64_t txm_ro = place_seg(&cur, txm_raw, txm_sz, tm.ro_off, tm.ro_sz), txm_rx = place_seg(&cur, txm_raw, txm_sz, tm.rx_off, tm.rx_sz),
+             txm_bx = place_seg(&cur, txm_raw, txm_sz, tm.bx_off, tm.bx_sz), tc_pa = cur, tc_sz = VPHONE_ALIGN16K(8ULL + tc_sz_raw);
+    ((uint32_t *)(g_ram + (tc_pa - VPHONE_DRAM_BASE)))[0] = 1U; ((uint32_t *)(g_ram + (tc_pa - VPHONE_DRAM_BASE)))[1] = 8U;
+    memcpy(g_ram + (tc_pa - VPHONE_DRAM_BASE) + 8, tc_raw, tc_sz_raw); cur += tc_sz;
+    uint64_t kc_rx = place_seg(&cur, kc_raw, kc_sz, km.rx_off, km.rx_sz), kc_bx = place_seg(&cur, kc_raw, kc_sz, km.bx_off, km.bx_sz),
+             kc_ro = place_seg(&cur, kc_raw, kc_sz, km.ro_off, km.ro_sz), kc_rs = place_seg(&cur, kc_raw, kc_sz, km.rs_off, km.rs_sz), dt_pa = cur;
+    cur += dt_slot;
+    uint64_t sptm_ro = place_seg(&cur, sptm_raw, sptm_sz, sm.ro_off, sm.ro_sz), sptm_rx = place_seg(&cur, sptm_raw, sptm_sz, sm.rx_off, sm.rx_sz),
+             sptm_rw = place_seg(&cur, sptm_raw, sptm_sz, sm.rw_off, sm.rw_sz), sptm_le = place_seg(&cur, sptm_raw, sptm_sz, sm.le_off, sm.le_sz),
+             txm_rw = place_seg(&cur, txm_raw, txm_sz, tm.rw_off, tm.rw_sz), txm_le = place_seg(&cur, txm_raw, txm_sz, tm.le_off, tm.le_sz),
+             kc_rw = place_seg(&cur, kc_raw, kc_sz, km.rw_off, km.rw_sz), kc_le = place_seg(&cur, kc_raw, kc_sz, km.le_off, km.le_sz), rd_pa = 0;
+    if (!g_boot_disk && rd_raw) { rd_pa = cur; memcpy(g_ram + (rd_pa - VPHONE_DRAM_BASE), rd_raw, rd_sz_raw); cur += VPHONE_ALIGN16K(rd_sz_raw); }
+    uint64_t ba_pa = cur, sep_stage = cur + 0x4000ULL, top_of_k = sep_stage + 0x400000ULL, elog_pa = VPHONE_DRAM_BASE + 0x02000000ULL;
+    vmm_ctx_t vctx = { .top_of_k = top_of_k, .sptm_ro_pa = sptm_ro, .sptm_rx_pa = sptm_rx, .kc_rx_va = km.virt_base + km.rx_off, .sep_stage_pa = 0x09800000ULL };
+    vphone_fw_find_hooks(g_ram + (kc_rx - VPHONE_DRAM_BASE), km.rx_sz, vctx.kc_rx_va, g_ram + (sptm_rx - VPHONE_DRAM_BASE), sm.rx_sz, sptm_ro, VPHONE_DRAM_BASE, &vctx.hooks);
+    const struct { uint64_t pa, sz; uint32_t fl; } rwt[] = {{txm_rx,tm.rx_sz,RW_SVC},{txm_bx,tm.bx_sz,RW_SVC},
+        {kc_rx,km.rx_sz,RW_S3|RW_PAN|RW_TTBR0},{kc_bx,km.bx_sz,RW_S3|RW_PAN|RW_TTBR0},{sptm_rx,sm.rx_sz,RW_ERET|RW_VBAR|RW_S3|RW_EXC|RW_TTBR0}};
+    for (size_t i = 0; i < 5; i++) rewrite_gxf_insns(g_ram + (rwt[i].pa - VPHONE_DRAM_BASE), rwt[i].sz, rwt[i].fl);
+    if (vctx.hooks.serial_putc_off) { uint32_t sh[2] = {0xd40a0aa2U, 0xd65f03c0U}; memcpy(g_ram + (kc_rx - VPHONE_DRAM_BASE) + vctx.hooks.serial_putc_off, sh, 8); }
+    if (vctx.hooks.sptm_printf_off) { uint32_t w = 0xd40a0ac2U; memcpy(g_ram + (sptm_rx - VPHONE_DRAM_BASE) + vctx.hooks.sptm_printf_off, &w, 4); }
+    if (vctx.hooks.el0_ec0_hook_va) {
+        size_t hoff = (size_t)(vctx.hooks.el0_ec0_hook_va - vctx.kc_rx_va); uint32_t obl = 0, h = 0xd4000002U | (0x5058U << 5);
+        memcpy(&obl, g_ram + (kc_rx - VPHONE_DRAM_BASE) + hoff, 4); memcpy(g_ram + (kc_rx - VPHONE_DRAM_BASE) + hoff, &h, 4);
+        vctx.el0_ec0_fallback_va = (uint64_t)((int64_t)vctx.hooks.el0_ec0_hook_va + (int64_t)((int32_t)(obl << 6) >> 6) * 4);
+    }
+    for (size_t o = sm.rx_sz - 0x40; o >= sm.rx_sz / 2; o -= 16) {
+        static const uint8_t z[20] = {0}; static const uint32_t stub[5] = {0xd50324dfU, 0xd508831fU, 0xd5033b9fU, 0xd5033fdfU, 0xd40a0ae2U};
+        if (memcmp(g_ram + (sptm_rx - VPHONE_DRAM_BASE) + o, z, 20)) continue;
+        memcpy(g_ram + (sptm_rx - VPHONE_DRAM_BASE) + o, stub, sizeof(stub));
+        vctx.tlbi_stub_pa = sptm_rx + o; vctx.tlbi_stub_va = 0xfffffe0000000000ULL + (vctx.tlbi_stub_pa - VPHONE_DRAM_BASE); break;
+    }
+    vphone_dt_node_t *root = vphone_dt_parse(dt_raw, dt_sz); if (!root) return 1;
+    vphone_dt_sanitize_templates(root); vphone_dt_trim_cpus(root, g_smp_cpus);
+    if (g_sepos_preboot) vphone_dt_relocate_gic(root, gicd_base, gicr_base);
+    vphone_dt_node_t *chosen = vphone_dt_find(root, "chosen"), *mmap_n = vphone_dt_find(chosen, "memory-map"), *defs = vphone_dt_find(root, "defaults"), *mem_n = vphone_dt_find(root, "memory");
+    uint64_t db = VPHONE_DRAM_BASE, ecid = 12984840477621954626ULL; uint32_t z32 = 0, dscl = 2U, cid = 0xfe01U, bid = 0x90U, sflag = atomic_load(&g_use_sep) ? 1U : 0U;
+    uint8_t rseed[256], cl4[192]; for (int i = 0; i < 256; i++) { rseed[i] = (uint8_t)(i ^ 0xa5); if (i < 192) cl4[i] = (uint8_t)(i ^ 0x5a); }
+    uint32_t rseed_len = vphone_dt_prop_len(chosen, "random-seed");
+    if (rseed_len < 64 || rseed_len > 256) rseed_len = 256;
+    uint32_t cl4_len = vphone_dt_prop_len(chosen, "cl4-entropy");
+    if (cl4_len < 64 || cl4_len > 192) cl4_len = 192;
+    const struct { const char *k; const void *v; uint32_t s; } cp[] = {
+        {"dram-base",&db,8},{"dram-size",&g_dram_size,8},{"display-scale",&dscl,4},{"boot-manifest-hash",g_bmh,48},{"kernel-ctrr-to-be-enabled",&z32,4},
+        {"chip-id",&cid,4},{"board-id",&bid,4},{"unique-chip-id",&ecid,8},{"sepfw-load-at-boot",&sflag,4},{"protected-data-access",&sflag,4},{"random-seed",rseed,rseed_len},{"cl4-entropy",cl4,cl4_len}};
+    for (size_t i = 0; i < sizeof(cp)/sizeof(cp[0]); i++) vphone_dt_set_prop(chosen, cp[i].k, cp[i].v, cp[i].s);
+    if (mem_n) vphone_dt_set_range(mem_n, "reg", VPHONE_DRAM_BASE, g_dram_size);
+    vphone_dt_populate_nvram(chosen);
+    static const struct __attribute__((packed)) { uint64_t a, l; uint32_t w, s; } io[] = {
+        {0x10000000ULL,0x10000000ULL,0x20000002U,0},{0x20000000ULL,0x10000000ULL,0x20000002U,0},{0x30000000ULL,0x10000000ULL,0x20000002U,0},{0x40000000ULL,0x40000000ULL,0xa0000002U,0}};
+    if (defs) vphone_dt_set_prop(defs, "pmap-io-ranges", io, sizeof(io));
+    const struct { const char *n; uint64_t a, b; } mr[] = {
+        {"TXM-ro",txm_ro,tm.ro_sz},{"TXM-rx",txm_rx,tm.rx_sz},{"TXM-bx",txm_bx,tm.bx_sz},{"TrustCache",tc_pa,tc_sz},{"BootKC-rx",kc_rx,km.rx_sz},{"BootKC-bx",kc_bx,km.bx_sz},
+        {"BootKC-ro",kc_ro,km.ro_sz},{"DeviceTree",dt_pa,dt_slot},{"SPTM-ro",sptm_ro,sm.ro_sz},{"SPTM-rx",sptm_rx,sm.rx_sz},{"SPTM-rw",sptm_rw,sm.rw_sz},{"SPTM-le",sptm_le,sm.le_sz},
+        {"TXM-rw",txm_rw,tm.rw_sz},{"TXM-le",txm_le,tm.le_sz},{"BootKC-rw",kc_rw,km.rw_sz},{"BootKC-le",kc_le,km.le_sz},{"BootArgs",ba_pa,0x4000ULL},{"SEPFW",sep_stage,0x400000ULL},
+        {"TXM-entry",tm.entry_va,0},{"TXM-virt",tm.virt_base,0},{"BootKC-entry",km.entry_va,0},{"BootKC-virt",km.virt_base,0},{"slide",0,0},
+        {"CL4-rx",~0ULL,0},{"CL4-ro",~0ULL,0},{"CL4-rw",~0ULL,0},{"CL4-le",~0ULL,0},{"CL4-dummypage",~0ULL,0},{"CL4-entry",~0ULL,0},{"CL4-virt",~0ULL,0},
+        {"AuxKC-ro",~0ULL,0},{"AuxKC-rx",~0ULL,0},{"AuxKC-rw",~0ULL,0},{"AuxKC-le",~0ULL,0}};
+    for (size_t i = 0; i < sizeof(mr)/sizeof(mr[0]); i++) vphone_dt_set_range(mmap_n, mr[i].n, mr[i].a, mr[i].b);
+    if (km.rs_sz) vphone_dt_set_range(mmap_n, "BootKC-rs", kc_rs, km.rs_sz);
+    if (!g_boot_disk) vphone_dt_set_range(mmap_n, "RAMDisk", rd_pa, rd_sz_raw); else vphone_dt_remove_prop(mmap_n, "RAMDisk");
+    size_t dt_out_len = vphone_dt_serialize(root, g_ram + (dt_pa - VPHONE_DRAM_BASE)); vphone_dt_free(root);
+    uint8_t *ba = g_ram + (ba_pa - VPHONE_DRAM_BASE);
+    struct __attribute__((packed)) { uint64_t ver, va, pa, sz, tok; } bah = {0x00020002ULL, 0xfffffe0000000000ULL, VPHONE_DRAM_BASE, g_dram_size, top_of_k};
+    uint64_t dt_va = bah.va + (dt_pa - VPHONE_DRAM_BASE); uint32_t dt_l32 = (uint32_t)dt_out_len;
+    memcpy(ba, &bah, sizeof(bah)); memcpy(ba + 0x060, &dt_va, 8); memcpy(ba + 0x068, &dt_l32, 4);
+    memcpy(ba + 0x478, &g_dram_size, 8); memcpy(ba + 0x480, &elog_pa, 8);
+    strncpy((char *)(ba + 0x06c), g_cmdline ? g_cmdline : (g_boot_disk ? "rd=disk0s1 serial=3 debug=0x14e -v keepsyms=1" : "rd=md0 serial=3 debug=0x14e -v keepsyms=1"), 0x400);
+    free(sptm_raw); free(txm_raw); free(kc_raw); free(dt_raw); free(tc_raw); free(rd_raw);
+    if (hv_vm_map(g_ram, VPHONE_DRAM_BASE, g_dram_size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC) != HV_SUCCESS) return 1;
+    hv_vcpu_t cpu0 = 0; hv_vcpu_exit_t *cpu0_ex = NULL;
+    if (hv_vcpu_create(&cpu0, &cpu0_ex, NULL) != HV_SUCCESS) return 1;
+    hv_vcpu_set_sys_reg(cpu0, HV_SYS_REG_MPIDR_EL1, 0x80000000ULL);
+    hv_ipa_t rbase = 0; hv_gic_get_redistributor_base(cpu0, &rbase);
+    if (!(g_smp = vphone_smp_create(g_smp_cpus, ap_vcpu_run, &vctx))) return 1;
+    vphone_smp_register_cpu0(g_smp, cpu0, rbase);
+    if (g_use_pci) {
+        static const uint8_t mac[6] = {0x52,0x54,0x00,0x12,0x34,0x56}; unlink("/tmp/vphone_vsock.sock");
+        if (!(g_pci = vphone_pci_create(g_ram, VPHONE_DRAM_BASE, g_dram_size, pci_msi_cb, NULL))) return 1;
+        if ((g_boot_disk || g_disk_explicit || access(g_disk_path, R_OK) == 0) && vphone_pci_attach_blk(g_pci, g_disk_path, false) != 0) return 1;
+        vphone_pci_attach_vsock(g_pci, 3ULL, "/tmp/vphone_vsock.sock"); vphone_pci_attach_net(g_pci, mac);
+    }
+    if (g_use_pg) g_pg = vphone_pg_create(g_ram, VPHONE_DRAM_BASE, g_dram_size, g_width, g_height, spi_cb, NULL);
+    if (atomic_load(&g_use_sep)) {
+        char osep[512], sfw[512], sstor[512];
+        snprintf(osep, sizeof(osep), "%s/OpenSEP.bin", g_fw_dir); snprintf(sstor, sizeof(sstor), "%s/sep_storage.bin", g_fw_dir);
+        snprintf(sfw, sizeof(sfw), "%s/sep-firmware.im4p", g_fw_dir); if (access(sfw, R_OK) != 0) snprintf(sfw, sizeof(sfw), "%s/sep-firmware.img4", g_fw_dir);
+        g_sep = vphone_sep_create(g_ram, VPHONE_DRAM_BASE, g_dram_size, osep, sfw, sstor, spi_cb, NULL);
+        if (g_sep && atomic_load(&g_use_sep) == 1) {
+            if (g_sepos_preboot) vphone_sep_bootstrap_sepos(g_sep, sep_stage); else vphone_sep_start(g_sep);
+        }
+    }
+    uint64_t sptm_entry_pa = sptm_ro + (sm.entry_va - sm.virt_base);
+    printf("[VMM] smp=%u dram=%lluMB entry=0x%llx ec0=0x%llx sign=0x%llx ret=0x%llx wd=%ds\n",
+           g_smp_cpus, g_dram_size >> 20, sptm_entry_pa, vctx.hooks.el0_ec0_hook_va, vctx.hooks.ml_sign_state_va, vctx.hooks.el0_ec0_ret_va, g_wd_sec);
+    pthread_t wd_th; bool has_wd = (g_wd_sec > 0); if (has_wd) pthread_create(&wd_th, NULL, watchdog, NULL);
+    hv_vcpu_set_reg(cpu0, HV_REG_PC, sptm_entry_pa); hv_vcpu_set_reg(cpu0, HV_REG_CPSR, 0x3c5); hv_vcpu_set_reg(cpu0, HV_REG_X0, ba_pa);
+    ap_vcpu_run(0, cpu0, cpu0_ex, sptm_entry_pa, ba_pa, &vctx);
+    pthread_mutex_lock(&g_wd_lock); atomic_store(&g_clean_exit, 1); atomic_store(&g_wd_fired, 1);
+    pthread_cond_broadcast(&g_wd_cond); pthread_mutex_unlock(&g_wd_lock);
+    if (g_smp) vphone_smp_kick_all(g_smp); if (has_wd) pthread_join(wd_th, NULL);
+    uint64_t hvc=0, ge=0, gx=0, er=0, vb=0, mm=0, t0w=0, pgs=0, full=0, va=0, ptes=0, tlbis=0, a=0, b=0, d=0, e=0, f0=0, f1=0; uint32_t roots = 0; bool tz0 = false;
+    for (uint32_t c = 0; c < g_smp_cpus; c++) {
+        vphone_ap_cpu_t *cc = &g_cpu_ctxs[c]; uint32_t r=0; uint64_t p=0, f=0, v=0, pt=0, tl=0;
+        hvc+=cc->hvc_cnt; ge+=cc->genter_cnt; gx+=cc->gexit_cnt; er+=cc->eret_cnt; vb+=cc->vbar_cnt; mm+=cc->mmio_cnt; t0w+=cc->ttbr0_wr_cnt;
+        vphone_shadow_get_stats(cc->shadow,&r,&p,&f,&v,&pt,&tl); roots+=r; pgs+=p; full+=f; va+=v; ptes+=pt; tlbis+=tl;
+    }
+    printf("[STATS] smp=%u psci_on=%llu wfi=%llu uart=%llu hvc=%llu (ge=%llu gx=%llu er=%llu vbar=%llu) mmio=%llu ttbr0_w=%llu\n",
+           g_smp_cpus,(unsigned long long)atomic_load(&g_psci_on_cnt),(unsigned long long)atomic_load(&g_wfi_cnt),(unsigned long long)atomic_load(&g_uart_w_cnt),hvc,ge,gx,er,vb,mm,t0w);
+    printf("[SHADOW] roots=%u pages=%llu full=%llu va=%llu ptes=%llu tlbis=%llu stub_tlbi=%llu\n", roots, pgs, full, va, ptes, tlbis, (unsigned long long)atomic_load(&g_tlbi_cnt));
+    if (g_pg) { uint64_t fr = vphone_pg_frame_count(g_pg); int prc = g_png_path ? vphone_pg_save_png(g_pg, g_png_path) : -1;
+        vphone_pg_get_stats(g_pg,&a,&b,&d,&e,&f0,&f1); printf("[PG] gfx=(%llu/%llu) iosfc=(%llu/%llu) spi48=%llu spi49=%llu frames=%llu png_rc=%d\n",a,b,d,e,f0,f1,fr,prc); vphone_pg_destroy(g_pg); }
+    if (g_pci) { vphone_pci_get_stats(g_pci,&a,&b,&d,&e); printf("[PCI] mmio=(%llu/%llu) msi=%llu fb=%llu\n",a,b,d,e); vphone_pci_destroy(g_pci); }
+    if (g_sep) { vphone_sep_get_stats(g_sep,&a,&b,&d,&e,&tz0,&f0); printf("[SEP] mmio=(%llu/%llu isv0=%llu) msgs=%llu tz0=%d pc=0x%llx\n",a,b,d,e,tz0?1:0,f0);
+        vphone_sep_stop(g_sep); vphone_sep_destroy(g_sep); }
+    if (g_smp) vphone_smp_destroy(g_smp);
+    for (uint32_t c = 0; c < g_smp_cpus; c++) vphone_shadow_destroy(g_cpu_ctxs[c].shadow);
+    hv_vcpu_destroy(cpu0); hv_vm_destroy(); munmap(g_ram, g_dram_size); return 0;
+}
