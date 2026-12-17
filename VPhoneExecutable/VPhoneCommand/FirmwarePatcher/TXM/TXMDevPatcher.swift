@@ -327,43 +327,56 @@ public final class TXMDevPatcher: TXMPatcher {
 
             guard let funcStart = findFuncStart(off) else { continue }
 
-            // The walk dereferences the policy table through a writeback
-            // load (`ldr x22, [x20], #0x40`, the only three-operand ldr in
-            // the function); confirm it is here before trusting the site.
-            // The operand string is matched whole — as `patchSelector24ForcePass`
-            // matches its own anchors — because capstone reports post-index
-            // loads with an operand-shape that varies by version.
-            var sawTableWalk = false
+            // The walk dereferences the policy table before invoking the
+            // 0x7e51 callbacks. Two known layouts, told apart by that load:
+            //   - 26.x/27.x: a writeback load `ldr x22, [x20], #0x40`; the body
+            //     opens `mov x19, x1 ; mov x20, x0`; tolerated type byte 0xa.
+            //   - iOS 18.x: the table is `ldr x22, [x0]` and the callback is
+            //     reloaded from `[x22, #0x18]`; the body opens `mov x19, x1`
+            //     (x20 is a stack slot via csel). The genuine PASS writes a
+            //     byte from a fixed {01,08,02,07} type table, so admit as 0x08.
+            // The operand strings are matched whole — as `patchSelector24ForcePass`
+            // matches its anchors — because capstone's operand shape varies by
+            // version. The `mov x17,#0x7e51 ; blraa` anchor is unique in the
+            // image, so a located body + epilogue confirm the site.
+            var classicWalk = false
+            var v18Walk = false
             var scan = funcStart
             while scan + 4 <= off {
-                if let i = disasm.disassembleOne(in: buffer.data, at: scan),
-                   i.mnemonic == "ldr",
-                   i.operandString == "x22, [x20], #0x40"
-                {
-                    sawTableWalk = true
-                    break
+                if let i = disasm.disassembleOne(in: buffer.data, at: scan), i.mnemonic == "ldr" {
+                    if i.operandString == "x22, [x20], #0x40" { classicWalk = true; break }
+                    if i.operandString == "x22, [x0]" { v18Walk = true }
                 }
                 scan += 4
             }
-            guard sawTableWalk else { continue }
+            guard classicWalk || v18Walk else { continue }
 
-            // Body starts after the two argument-register moves that open it.
+            // Body starts just after x19 (the out-type pointer) is set. On
+            // 26.x/27.x both `mov x19, x1` and `mov x20, x0` open the body; on
+            // 18.x only `mov x19, x1` does.
             var body: Int? = nil
+            var typeByte: UInt16 = 0xa
             var p = funcStart
-            while p + 8 <= off {
+            while p + 4 <= off {
                 guard
                     let a = disasm.disassembleOne(in: buffer.data, at: p),
-                    let b = disasm.disassembleOne(in: buffer.data, at: p + 4)
+                    a.mnemonic == "mov", let aops = a.detail?.operands, aops.count == 2,
+                    aops[0].reg == .x(19), aops[1].reg == .x(1)
                 else { p += 4; continue }
-                if a.mnemonic == "mov", let aops = a.detail?.operands, aops.count == 2,
-                   aops[0].reg == .x(19), aops[1].reg == .x(1),
-                   b.mnemonic == "mov", let bops = b.detail?.operands, bops.count == 2,
-                   bops[0].reg == .x(20), bops[1].reg == .x(0)
-                {
-                    body = p + 8
-                    break
+                if classicWalk {
+                    if let b = disasm.disassembleOne(in: buffer.data, at: p + 4),
+                       b.mnemonic == "mov", let bops = b.detail?.operands, bops.count == 2,
+                       bops[0].reg == .x(20), bops[1].reg == .x(0)
+                    {
+                        body = p + 8
+                        break
+                    }
+                    p += 4
+                    continue
                 }
-                p += 4
+                body = p + 4
+                typeByte = 0x8
+                break
             }
             guard let bodyStart = body else {
                 log("  [-] TXM: pre-check walk body start not found")
@@ -394,8 +407,11 @@ public final class TXMDevPatcher: TXMPatcher {
                 return
             }
 
-            emit(bodyStart, ARM64.movW8_0xA, patchID: "txm-exp-precheck_admission.mark_type",
-                 description: "pre-check admission: mov w8, #0xa (tolerated type)")
+            let markType = typeByte == 0xa
+                ? ARM64.movW8_0xA
+                : (ARM64Encoder.encodeMovzW(rd: 8, imm16: typeByte) ?? ARM64.movW8_0xA)
+            emit(bodyStart, markType, patchID: "txm-exp-precheck_admission.mark_type",
+                 description: "pre-check admission: mov w8, #0x\(String(typeByte, radix: 16)) (tolerated type)")
             emit(bodyStart + 4, ARM64.strbW8X19, patchID: "txm-exp-precheck_admission.store_type",
                  description: "pre-check admission: strb w8, [x19]")
             emit(bodyStart + 8, ARM64.movW0_0x90, patchID: "txm-exp-precheck_admission.pass",
