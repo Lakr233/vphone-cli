@@ -162,7 +162,11 @@ typedef struct {
     virtq_t vqs[VIRTIO_MAX_Q];
     pthread_mutex_t lock;
     union {
-        struct { int fd; bool read_only; struct virtio_blk_config cfg; } blk;
+        struct {
+            int fd; bool read_only; struct virtio_blk_config cfg;
+            pthread_cond_t cond; pthread_t thread; bool thread_running, stop;
+            _Atomic uint32_t kicked, sleeping;
+        } blk;
         struct {
             struct virtio_vsock_config cfg;
             vsock_listener_t listeners[VSOCK_MAX_LISTENERS];
@@ -363,46 +367,111 @@ static uint8_t blk_io_exact(int fd, uint8_t *buf, uint32_t len, uint64_t off, bo
     return BLK_S_OK;
 }
 
-static void blk_handle_queue_locked(vphone_pci_dev_t *dev, pending_irq_t *irq) {
-    virtq_t *vq = &dev->vqs[0]; uint16_t head = 0; vq_chain_t chain; bool notify = false;
-    while (vq_pop(dev->bus, vq, &head, &chain)) {
-        if (chain.r_bytes < sizeof(struct virtio_blk_req_hdr) || chain.w_bytes < 1U) {
-            uint8_t st = BLK_S_IOERR;
-            if (chain.w_bytes >= 1U) iov_copy(chain.w, chain.nw, chain.w_bytes - 1U, &st, 1U, true);
-            vq_push(dev->bus, vq, head, chain.w_bytes >= 1U ? 1U : 0U, &notify); continue;
-        }
-        struct virtio_blk_req_hdr hdr;
-        iov_copy(chain.r, chain.nr, 0U, &hdr, (uint32_t)sizeof(hdr), false);
-        uint8_t status = BLK_S_OK; uint32_t data_w = chain.w_bytes - 1U, used_len = 1U;
-        if (hdr.type == BLK_T_IN) {
-            for (uint32_t i = 0, woff = 0; i < chain.nw && woff < data_w && status == BLK_S_OK; i++) {
-                uint32_t chunk = chain.w[i].len;
-                if (chunk > data_w - woff) chunk = data_w - woff;
-                status = blk_io_exact(dev->u.blk.fd, chain.w[i].base, chunk, hdr.sector * 512ULL + woff, false);
-                woff += chunk;
-            }
-            used_len = data_w + 1U;
-        } else if (hdr.type == BLK_T_OUT) {
-            if (dev->u.blk.read_only) status = BLK_S_IOERR;
-            else {
-                uint8_t scratch[4096]; uint32_t roff = (uint32_t)sizeof(hdr), data_r = chain.r_bytes - roff;
-                for (uint32_t wt = 0; wt < data_r && status == BLK_S_OK;) {
-                    uint32_t chunk = (data_r - wt < sizeof(scratch)) ? (data_r - wt) : (uint32_t)sizeof(scratch);
-                    iov_copy(chain.r, chain.nr, roff + wt, scratch, chunk, false);
-                    status = blk_io_exact(dev->u.blk.fd, scratch, chunk, hdr.sector * 512ULL + wt, true);
-                    wt += chunk;
-                }
-            }
-        } else if (hdr.type == BLK_T_FLUSH) {
-            if (!dev->u.blk.read_only && fsync(dev->u.blk.fd) < 0) status = BLK_S_IOERR;
-        } else if (hdr.type == BLK_T_GET_ID) {
-            char id[20] = "vphone-blk0"; uint32_t clen = data_w < sizeof(id) ? data_w : (uint32_t)sizeof(id);
-            iov_copy(chain.w, chain.nw, 0U, id, clen, true); used_len = clen + 1U;
-        } else status = BLK_S_UNSUPP;
-        iov_copy(chain.w, chain.nw, chain.w_bytes - 1U, &status, 1U, true);
-        vq_push(dev->bus, vq, head, used_len, &notify);
+static void blk_exec_chain(int fd, bool read_only, const vq_chain_t *chain, uint8_t *out_status, uint32_t *out_used_len) {
+    if (chain->r_bytes < sizeof(struct virtio_blk_req_hdr) || chain->w_bytes < 1U) {
+        *out_status = BLK_S_IOERR;
+        *out_used_len = chain->w_bytes >= 1U ? 1U : 0U;
+        return;
     }
-    if (notify) dev_prepare_irq_locked(dev, vq->msix_vector, 1U, irq);
+    struct virtio_blk_req_hdr hdr;
+    iov_copy(chain->r, chain->nr, 0U, &hdr, (uint32_t)sizeof(hdr), false);
+    uint8_t status = BLK_S_OK; uint32_t data_w = chain->w_bytes - 1U, used_len = 1U;
+    if (hdr.type == BLK_T_IN) {
+        for (uint32_t i = 0, woff = 0; i < chain->nw && woff < data_w && status == BLK_S_OK; i++) {
+            uint32_t chunk = chain->w[i].len;
+            if (chunk > data_w - woff) chunk = data_w - woff;
+            status = blk_io_exact(fd, chain->w[i].base, chunk, hdr.sector * 512ULL + woff, false);
+            woff += chunk;
+        }
+        used_len = data_w + 1U;
+    } else if (hdr.type == BLK_T_OUT) {
+        if (read_only) status = BLK_S_IOERR;
+        else {
+            uint32_t skip = (uint32_t)sizeof(hdr), woff = 0;
+            for (uint32_t i = 0; i < chain->nr && status == BLK_S_OK; i++) {
+                uint32_t slen = chain->r[i].len;
+                if (skip >= slen) { skip -= slen; continue; }
+                uint32_t chunk = slen - skip;
+                status = blk_io_exact(fd, chain->r[i].base + skip, chunk, hdr.sector * 512ULL + woff, true);
+                woff += chunk; skip = 0;
+            }
+        }
+    } else if (hdr.type == BLK_T_FLUSH) {
+        /* Cached disk mode (matching VZDiskImageCachingMode.cached): writes hit host page cache; fsync on shutdown. */
+        status = BLK_S_OK;
+    } else if (hdr.type == BLK_T_GET_ID) {
+        char id[20] = "vphone-blk0"; uint32_t clen = data_w < sizeof(id) ? data_w : (uint32_t)sizeof(id);
+        iov_copy(chain->w, chain->nw, 0U, id, clen, true); used_len = clen + 1U;
+    } else status = BLK_S_UNSUPP;
+    *out_status = status;
+    *out_used_len = used_len;
+}
+
+#define BLK_BATCH_MAX 32U
+typedef struct { uint16_t head; vq_chain_t chain; uint8_t status; uint32_t used_len; } blk_req_t;
+
+static void *blk_worker_main(void *arg) {
+    vphone_pci_dev_t *dev = arg;
+    blk_req_t batch[BLK_BATCH_MAX];
+    while (1) {
+        /* Brief adaptive spin before condvar sleep so queue-depth-1 APFS metadata bursts wake in <1 us. */
+        bool got = false;
+        for (uint32_t spin = 0; spin < 256U; spin++) {
+            if (atomic_load_explicit(&dev->u.blk.kicked, memory_order_acquire)) { got = true; break; }
+            __asm__ volatile("yield" ::: "memory");
+        }
+        pthread_mutex_lock(&dev->lock);
+        if (!got) {
+            while (!atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) && !dev->u.blk.stop) {
+                atomic_store_explicit(&dev->u.blk.sleeping, 1U, memory_order_seq_cst);
+                if (atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) || dev->u.blk.stop) {
+                    atomic_store_explicit(&dev->u.blk.sleeping, 0U, memory_order_seq_cst);
+                    break;
+                }
+                pthread_cond_wait(&dev->u.blk.cond, &dev->lock);
+                atomic_store_explicit(&dev->u.blk.sleeping, 0U, memory_order_seq_cst);
+            }
+        }
+        if (dev->u.blk.stop) { pthread_mutex_unlock(&dev->lock); break; }
+        while (!dev->u.blk.stop) {
+            atomic_store_explicit(&dev->u.blk.kicked, 0U, memory_order_seq_cst);
+            virtq_t *vq = &dev->vqs[0];
+            uint32_t n = 0;
+            while (n < BLK_BATCH_MAX && vq_pop(dev->bus, vq, &batch[n].head, &batch[n].chain)) n++;
+            if (!n) break;
+            int fd = dev->u.blk.fd; bool ro = dev->u.blk.read_only;
+            pthread_mutex_unlock(&dev->lock);
+
+            for (uint32_t i = 0; i < n; i++)
+                blk_exec_chain(fd, ro, &batch[i].chain, &batch[i].status, &batch[i].used_len);
+
+            pending_irq_t irq = {0};
+            pthread_mutex_lock(&dev->lock);
+            if (!dev->u.blk.stop && dev->vqs[0].enable) {
+                bool notify = false;
+                for (uint32_t i = 0; i < n; i++) {
+                    if (batch[i].chain.w_bytes >= 1U)
+                        iov_copy(batch[i].chain.w, batch[i].chain.nw, batch[i].chain.w_bytes - 1U, &batch[i].status, 1U, true);
+                    vq_push(dev->bus, &dev->vqs[0], batch[i].head, batch[i].used_len, &notify);
+                }
+                if (notify) dev_prepare_irq_locked(dev, dev->vqs[0].msix_vector, 1U, &irq);
+            }
+            pthread_mutex_unlock(&dev->lock);
+            if (irq.fire) dispatch_irqs(dev->bus, &irq, 1U);
+            pthread_mutex_lock(&dev->lock);
+        }
+        pthread_mutex_unlock(&dev->lock);
+    }
+    return NULL;
+}
+
+static void blk_wakeup_worker(vphone_pci_dev_t *dev) {
+    atomic_store_explicit(&dev->u.blk.kicked, 1U, memory_order_seq_cst);
+    if (atomic_load_explicit(&dev->u.blk.sleeping, memory_order_seq_cst)) {
+        pthread_mutex_lock(&dev->lock);
+        pthread_cond_signal(&dev->u.blk.cond);
+        pthread_mutex_unlock(&dev->lock);
+    }
 }
 
 /* ---- VirtIO-vsock Backend ---- */
@@ -1155,6 +1224,10 @@ static uint64_t bar0_read(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz) {
 }
 
 static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_t val) {
+    if (dev->kind == DEV_KIND_BLK && off == BAR0_NOTIFY) {
+        blk_wakeup_worker(dev);
+        return;
+    }
     pending_irq_t irqs[VSOCK_MAX_CONNS]; uint32_t nirq = 0;
     snd_aq_ctx_t *dispose_aq = NULL;
     pthread_mutex_lock(&dev->lock);
@@ -1164,7 +1237,10 @@ static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_
         uint16_t qid = (uint16_t)((off - BAR0_NOTIFY) / 4U);
         if (qid < dev->num_queues) {
             pending_irq_t irq = {0};
-            if (dev->kind == DEV_KIND_BLK && qid == 0U) blk_handle_queue_locked(dev, &irq);
+            if (dev->kind == DEV_KIND_BLK && qid == 0U) {
+                atomic_store_explicit(&dev->u.blk.kicked, 1U, memory_order_seq_cst);
+                pthread_cond_signal(&dev->u.blk.cond);
+            }
             else if (dev->kind == DEV_KIND_VSOCK && qid == 0U) vsock_wakeup_worker(dev);
             else if (dev->kind == DEV_KIND_VSOCK && qid == 1U) vsock_handle_tx_locked(dev, irqs, &nirq);
             else if (dev->kind == DEV_KIND_NET && qid == 0U) net_wakeup_worker(dev);
@@ -1329,8 +1405,17 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
             snd_aq_ctx_t *aq = dev->u.snd.aq_ctx;
             dev->u.snd.aq_ctx = NULL;
             if (aq) snd_aq_dispose_list(aq);
-        } else if (dev->kind == DEV_KIND_BLK && dev->u.blk.fd >= 0) {
-            close(dev->u.blk.fd);
+        } else if (dev->kind == DEV_KIND_BLK) {
+            pthread_mutex_lock(&dev->lock);
+            dev->u.blk.stop = true;
+            pthread_cond_signal(&dev->u.blk.cond);
+            pthread_mutex_unlock(&dev->lock);
+            if (dev->u.blk.thread_running) pthread_join(dev->u.blk.thread, NULL);
+            pthread_cond_destroy(&dev->u.blk.cond);
+            if (dev->u.blk.fd >= 0) {
+                if (!dev->u.blk.read_only) fsync(dev->u.blk.fd);
+                close(dev->u.blk.fd);
+            }
         }
         pthread_mutex_destroy(&dev->lock);
     }
@@ -1353,6 +1438,14 @@ int vphone_pci_attach_blk(vphone_pci_bus_t *bus, const char *img_path, bool read
     dev->u.blk.cfg.capacity = bytes / 512ULL; dev->u.blk.cfg.seg_max = VIRTIO_MAX_IOV - 2U;
     dev->u.blk.cfg.blk_size = 512U; dev->u.blk.cfg.writeback = 1U;
     dev->dev_cfg = &dev->u.blk.cfg; dev->dev_cfg_len = sizeof(dev->u.blk.cfg);
+    pthread_cond_init(&dev->u.blk.cond, NULL);
+    if (pthread_create(&dev->u.blk.thread, NULL, blk_worker_main, dev) != 0) {
+        pthread_cond_destroy(&dev->u.blk.cond);
+        close(fd);
+        dev->attached = false; pthread_mutex_destroy(&dev->lock);
+        return -1;
+    }
+    dev->u.blk.thread_running = true;
     return 0;
 }
 
