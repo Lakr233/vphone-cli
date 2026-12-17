@@ -44,7 +44,7 @@ load a disabled job at the next boot. It is the same mechanism
 
 | Group | Default | Labels | Why they can go |
 | --- | --- | --- | --- |
-| `base` | on | 132 on iOS 27, 126 on iOS 26 | The measured list excludes `siriactionsd` since version 2, `passd` and `financed` since version 3, `generativeexperiencesd` since version 4 and `modelmanagerd` since version 5 |
+| `base` | on | 133 on iOS 27, 127 on iOS 26 | The measured list excludes `siriactionsd` since version 2, `passd` and `financed` since version 3 and `generativeexperiencesd` since version 4. `modelmanagerd` returned in version 6; keep it with `allow` |
 | `app_store` | on | `com.apple.appstored`, `com.apple.itunesstored` | Off with the App Store and iTunes Store apps a template removes. `appstorecomponentsd` is already in `base` |
 | `signin_followup` | on | `com.apple.followupd`, `com.apple.appleidsetupd` | The sign-in follow-up and Apple Account setup prompts. They complement `libsigninfix`'s pane suppression. A guest that went through `setup.skip` has no follow-up items, so no orphaned badge is left |
 | `accounts` | off, `groups: ["accounts"]` | `com.apple.akd`, `com.apple.amsaccountsd`, `com.apple.appleaccountd` | Only for guests that never sign in: with these off, the guest cannot sign in to an Apple Account |
@@ -53,7 +53,7 @@ The `base` group, by area:
 
 | Area | Examples | Kind |
 | --- | --- | --- |
-| Siri and intelligence | assistantd, siriinferenced, intelligenceflowd, corespeechd | Dictation uses corespeechd. The profile keeps siriactionsd, generativeexperiencesd and modelmanagerd for the clients below. |
+| Siri and intelligence | assistantd, siriinferenced, intelligenceflowd, corespeechd, modelmanagerd | Dictation uses corespeechd. The profile keeps siriactionsd and generativeexperiencesd. modelmanagerd is trimmed; pass it in `allow` for Photos Spatial Scene. |
 | Photos and media analysis | mediaanalysisd, photoanalysisd, photosface | mediaanalysisd alone wrote 79 MiB in a 15-minute idle window |
 | Ads, content and recommendations | amsengagementd, promotedcontentd, tipsd, weatherd, gamed | amsengagementd was the top idle CPU and write consumer |
 | Find My | findmydeviced, searchpartyd, findmylocated, fmflocatord | No Apple Account |
@@ -102,14 +102,18 @@ per 10 seconds, the VM 17% or less, and generativeexperiencesd stayed quiet
 ([#791](https://github.com/Lakr233/vphone-cli/issues/791)). It is now in
 `neverDisable`, on 26 as well as 27.
 
-**modelmanagerd stays (list version 5).** Photos uses the
+**modelmanagerd is trimmed (list version 6).** Photos uses the
 `com.apple.modelmanager` XPC service to resolve its Spatial Scene assets.
 With the job disabled, bootstrap lookup failed with ModelManager error 1008
 on iOS 27.0.1 ([#1002](https://github.com/Lakr233/vphone-cli/issues/1002)).
-On an existing trimmed guest, update vphoned, reapply the same profile with
-its previous groups and allow list, then reboot. This restores the job only
-if the profile disabled it. [Photos Spatial Scene](photos_spatial_scene.md)
-also needs asset personalization and ANE support.
+List version 5 kept the job on every trimmed guest. The default list trims
+it again: a research VM that does not load those assets should not keep the
+daemon. To keep it, apply `trimmed` with the same groups and
+`allow: ["com.apple.modelmanagerd"]`. A guest whose version 5 apply already
+turned the job back on disables it again on the next `trimmed` apply that
+does not allow it. [Photos Spatial Scene](photos_spatial_scene.md) also
+needs asset personalization and ANE support; keeping the daemon does not
+by itself make Spatial Scene work.
 
 Some of these are only optional: Shortcuts, dictation, HomeKit, Maps,
 Mail, Reminders, iMessage and Safari bookmark sync. A research target that
@@ -123,6 +127,38 @@ the major version alone, so an iPadOS guest of those versions gets the iPhone
 list. An iPad16,1 template builds with it on 26.6.2 and on 27.0.1
 ([iOS 27 and DisableAllowed](#ios-27-and-disableallowed)); its idle cost was
 not measured there. Any other version gets "No trimmed service list".
+
+## Choosing labels
+
+`services.profile.apply` takes two lists on top of the groups:
+
+- `allow` names labels the selected groups would trim and that should keep
+  running. A label that is not in those groups is ignored. Jobs in
+  `neverDisable` are already left running.
+- `disable` names extra launchd labels to trim beyond the selected groups.
+  Each entry has to be a launchd label. A label in `neverDisable` is refused
+  and left running. A label that is also in `allow` stays running. A label
+  the selected groups already trim is unchanged.
+
+The record stores the allowed catalog labels (`Allow`) and the extra labels
+that were not already in the chosen groups (`Extra`). A later apply is the
+whole choice, so omitting an allow trims that label again and omitting an
+extra turns it back on when the profile owns it. Launchpad's Guest System
+sheet sends the recorded groups, allow and extra, and offers Apply again
+when the daemon's list version differs from the record, so an update can
+pick up a list change without dropping a customization. `profile: "none"`
+turns back on every label the profile owns, extras included, and ignores
+`allow` and `disable`.
+
+Keep ModelManager and also trim one more label:
+
+```sh
+vphone-launchpad-cli guest rpc <vm> services.profile.apply \
+  '{"profile":"trimmed","allow":["com.apple.modelmanagerd"],"disable":["com.apple.exampled"],"force":true}'
+```
+
+`groups` stays optional. Omit it for the default groups. After the call,
+reboot the guest.
 
 ## Never disabled
 
@@ -236,9 +272,10 @@ How it was derived:
    as well the host's idle CPU did not move (2.69% of a core either way), so
    it stays on.
 
-The original measurement used 131 + 2 + 2 = 135 labels. List version 5
-selects 126 + 2 + 2 = 130 on iOS 26 (`GuestServiceProfile.base26`,
-`notLoadedOn26`). The never-disabled set needed nothing new: no job of the
+The original measurement used 131 + 2 + 2 = 135 labels. List version 6
+selects 127 + 2 + 2 = 131 on iOS 26 (`GuestServiceProfile.base26`,
+`notLoadedOn26`): version 5 had dropped `modelmanagerd`, and version 6
+trims it again. The never-disabled set needed nothing new: no job of the
 list made the guest worse when off, and the traps of 27 are kept on 26 as
 on 27 without being measured again.
 

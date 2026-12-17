@@ -1,27 +1,35 @@
 # Photos Spatial Scene and precompiled ANE models
 
 **Spatial Scene is still blocked in the reported configurations.** The
-service profile now keeps ModelManager available. Neither guest in
+trimmed service profile disables ModelManager unless the apply keeps it.
+Neither guest in
 [#1002](https://github.com/Lakr233/vphone-cli/issues/1002) successfully
 loaded both precompiled models. The runtime observations below come from
 that report on an M5 Pro running macOS 26.7.3.
 
-## Restoring ModelManager
+## Keeping ModelManager
 
 Photos looks up `com.apple.modelmanager` to resolve its
 `SpatialPhotosRelive` assets. The iOS 27.0.1 guest reported ModelManager
 error 1008 when the [trimmed profile](service_trimming.md) disabled
-`com.apple.modelmanagerd`. Service list version 5 protects the job on both
-iOS 26 and 27. It leaves an independent launchd disable override alone.
+`com.apple.modelmanagerd`. List version 5 kept the job on both iOS 26 and
+27. List version 6 trims it again by default. Pass
+`com.apple.modelmanagerd` in `allow` to keep it. An independent launchd
+disable override, one the profile does not own, is left alone.
 
-For an older trimmed guest, check `services.profile` after updating vphoned.
+For a trimmed guest, check `services.profile` after updating vphoned.
 The top-level `list_version` describes the running daemon. The version in
-`record` describes the last apply. If `disabled` still contains the job,
-use **Guest System → Trimmed → Apply** in the updated Launchpad, or call
+`record` describes the last apply. To keep the job, call
 `services.profile.apply` with `profile` set to `trimmed`, `force` set to
-`true` and the recorded `groups` and `allow`. Check `enabled` and `failed`,
-then restart the guest. Verify that the service lookup succeeds on demand.
-An idle daemon need not have a running process.
+`true`, the recorded `groups` and `extra` (as `disable`), and `allow` set
+to the recorded allow list plus `com.apple.modelmanagerd`. Guest System →
+Trimmed → Apply sends the recorded groups, allow and extra again. When the
+record's list version differs from the daemon's, that Apply is available
+on an already trimmed guest, so the new default can be taken without
+dropping those choices. A version 5 record that no longer owns the job
+disables it on that apply unless `allow` names it. Check `enabled`,
+`disabled` and `failed`, then restart the guest. Verify that the service
+lookup succeeds on demand. An idle daemon need not have a running process.
 
 ## Other failure points
 
