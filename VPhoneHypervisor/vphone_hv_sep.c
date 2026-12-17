@@ -1,11 +1,15 @@
+#define _DARWIN_C_SOURCE
 #include "vphone_hv.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -16,10 +20,12 @@
 #define SEP_TZ0_IPA        0x06000000ULL
 #define SEP_TZ0_SIZE       0x04000000ULL
 #define SEP_MBOX_SIZE      0x00001000ULL
+#define SEP_ACFG_IPA       0x00400000ULL
+#define SEP_AES_IPA        0x00600000ULL
+#define SEP_VSTR_IPA       0x30020000ULL
 #define SEP_DART_IPA       0x25d2c0000ULL
 #define SEP_PLAT_IPA       0x30400000ULL
 #define SEP_CFG_SINK_IPA   0x30600000ULL
-#define SEP_MPIDR          0x80000100ULL
 #define SEP_STORAGE_SIZE   (512u * 1024u)
 #define MBOX_Q_CAP         64
 #define MAX_MMIO_PAGES     64
@@ -99,36 +105,54 @@ typedef struct {
     uint64_t rx_lo, rx_hi, tx_lo, tx_hi;
 } mbox_side_t;
 
+typedef struct {
+    atomic_flag lock;
+    mbox_side_t mbox[2]; /* 0 = AP inbox (from SEP), 1 = SEP inbox (from AP) */
+    atomic_int stop, in_tz0, started, start_rc, preboot_done, preboot_rc;
+    atomic_ullong r_cnt, w_cnt, isv0_cnt, msgs, last_pc;
+    uint64_t preboot_stage_pa;
+} sep_shm_t;
+
+static inline void shm_lock(sep_shm_t *shm) {
+    while (atomic_flag_test_and_set_explicit(&shm->lock, memory_order_acquire)) {}
+}
+static inline void shm_unlock(sep_shm_t *shm) {
+    atomic_flag_clear_explicit(&shm->lock, memory_order_release);
+}
+
 typedef struct { uint64_t page; uint8_t data[0x4000]; bool used; } mmio_pg_t;
 typedef struct { uint32_t key; uint64_t val; bool used; } sysreg_t;
 
-struct vphone_sep {
-    uint8_t *ap_ram;
+typedef struct {
+    sep_shm_t *shm;
+    uint8_t *ap_ram, *rom, *ram, *tz0, *img4, *storage;
     uint64_t ap_base, ap_size;
-    uint8_t *rom, *ram, *tz0, *img4, *storage;
     size_t img4_len;
     char *storage_path;
-    bool rom_map, ram_map, tz0_map;
-
-    vphone_spi_fn spi_cb;
-    void *spi_ctx;
-
-    pthread_mutex_t lock, spi_lock;
-    pthread_cond_t ready_cv, rx_sep_cv, rx_ap_cv;
-    mbox_side_t mbox[2]; /* 0 = AP inbox (from SEP), 1 = SEP inbox (from AP) */
-    bool spi52, spi53;
-
-    pthread_t th;
-    bool th_on, started, vcpu_ok, in_tz0, phase2_done;
-    int start_err;
-    atomic_int stop;
+    int cmd_rd, evt_wr;
+    pthread_mutex_t wake_lock, spi_lock;
+    pthread_cond_t rx_sep_cv, rx_ap_cv;
     hv_vcpu_t vcpu;
-    uint64_t last_pc;
-    atomic_ullong r_cnt, w_cnt, isv0_cnt, msgs;
-
-    uint32_t cfg_sink[0x400], plat_regs[0x400];
+    bool vcpu_ok, th_on, phase2_done, sep_spi52, sep_spi53;
+    pthread_t th;
+    uint32_t cfg_sink[0x400], plat_regs[0x400], vstr_en, vstr_done;
     mmio_pg_t pages[MAX_MMIO_PAGES];
     sysreg_t sregs[MAX_SYSREG_SLOTS];
+} sep_child_t;
+
+struct vphone_sep {
+    sep_shm_t *shm;
+    uint8_t *ap_ram;
+    uint64_t ap_base, ap_size;
+    uint8_t *img4;
+    size_t img4_len;
+    vphone_spi_fn spi_cb;
+    void *spi_ctx;
+    pthread_mutex_t spi_lock;
+    bool spi52, spi53, evt_on;
+    pid_t child_pid;
+    int cmd_wr, evt_rd;
+    pthread_t evt_th;
 };
 
 static inline uint64_t get_g(hv_vcpu_t v, int r) {
@@ -138,15 +162,43 @@ static inline void set_g(hv_vcpu_t v, int r, uint64_t x) {
     if ((unsigned)r < 31u) hv_vcpu_set_reg(v, (hv_reg_t)(HV_REG_X0 + r), x);
 }
 
-static uint8_t *sep_ipa_ptr(vphone_sep_t *s, uint64_t ipa) {
-    if (ipa >= SEP_ROM_IPA && ipa < SEP_ROM_IPA + SEP_ROM_SIZE) return s->rom + (ipa - SEP_ROM_IPA);
-    if (ipa >= SEP_RAM_IPA && ipa < SEP_RAM_IPA + SEP_RAM_SIZE) return s->ram + (ipa - SEP_RAM_IPA);
-    if (ipa >= SEP_TZ0_IPA && ipa < SEP_TZ0_IPA + SEP_TZ0_SIZE) return s->tz0 + (ipa - SEP_TZ0_IPA);
-    if (s->ap_ram && ipa >= s->ap_base && ipa < s->ap_base + s->ap_size) return s->ap_ram + (ipa - s->ap_base);
+static inline void poke_fd(int fd, char c) {
+    if (fd >= 0) { ssize_t r = write(fd, &c, 1); (void)r; }
+}
+
+static void ap_sync_spi(vphone_sep_t *s) {
+    if (!s || !s->spi_cb) return;
+    shm_lock(s->shm);
+    bool v52 = ((s->shm->mbox[0].irq_en & (1u << 4)) != 0) && (s->shm->mbox[0].count > 0);
+    bool v53 = ((s->shm->mbox[0].irq_en & (1u << 5)) != 0) && (s->shm->mbox[1].count == 0);
+    shm_unlock(s->shm);
+    pthread_mutex_lock(&s->spi_lock);
+    if (v52 != s->spi52) { s->spi52 = v52; s->spi_cb(VPHONE_SPI_SEP_RX, v52, s->spi_ctx); }
+    if (v53 != s->spi53) { s->spi53 = v53; s->spi_cb(VPHONE_SPI_SEP_TX, v53, s->spi_ctx); }
+    pthread_mutex_unlock(&s->spi_lock);
+}
+
+static void child_sync_spi(sep_child_t *c) {
+    if (!atomic_load(&c->shm->in_tz0)) return;
+    shm_lock(c->shm);
+    bool v52 = ((c->shm->mbox[1].irq_en & (1u << 4)) != 0) && (c->shm->mbox[1].count > 0);
+    bool v53 = ((c->shm->mbox[1].irq_en & (1u << 5)) != 0) && (c->shm->mbox[0].count == 0);
+    shm_unlock(c->shm);
+    pthread_mutex_lock(&c->spi_lock);
+    if (v52 != c->sep_spi52) { c->sep_spi52 = v52; hv_gic_set_spi(VPHONE_SPI_SEP_RX, v52); }
+    if (v53 != c->sep_spi53) { c->sep_spi53 = v53; hv_gic_set_spi(VPHONE_SPI_SEP_TX, v53); }
+    pthread_mutex_unlock(&c->spi_lock);
+}
+
+static uint8_t *child_ipa_ptr(sep_child_t *c, uint64_t ipa) {
+    if (ipa >= SEP_ROM_IPA && ipa < SEP_ROM_IPA + SEP_ROM_SIZE) return c->rom + (ipa - SEP_ROM_IPA);
+    if (ipa >= SEP_RAM_IPA && ipa < SEP_RAM_IPA + SEP_RAM_SIZE) return c->ram + (ipa - SEP_RAM_IPA);
+    if (ipa >= SEP_TZ0_IPA && ipa < SEP_TZ0_IPA + SEP_TZ0_SIZE) return c->tz0 + (ipa - SEP_TZ0_IPA);
+    if (c->ap_ram && ipa >= c->ap_base && ipa < c->ap_base + c->ap_size) return c->ap_ram + (ipa - c->ap_base);
     return NULL;
 }
 
-static bool sep_va_to_ipa(vphone_sep_t *s, hv_vcpu_t v, uint64_t va, uint64_t *out) {
+static bool sep_va_to_ipa(sep_child_t *c, hv_vcpu_t v, uint64_t va, uint64_t *out) {
     uint64_t sctlr = 0, tcr = 0, ttbr = 0;
     hv_vcpu_get_sys_reg(v, HV_SYS_REG_SCTLR_EL1, &sctlr);
     if (!(sctlr & 1ULL)) { *out = va; return true; }
@@ -162,7 +214,7 @@ static bool sep_va_to_ipa(vphone_sep_t *s, hv_vcpu_t v, uint64_t va, uint64_t *o
     for (int lvl = start; lvl <= 3; lvl++) {
         int shift = gbits + (3 - lvl) * stride;
         int bits = (lvl == start) ? (vabits - shift) : stride;
-        uint8_t *ep = sep_ipa_ptr(s, tbl + (((va >> shift) & ((1ULL << bits) - 1)) << 3));
+        uint8_t *ep = child_ipa_ptr(c, tbl + (((va >> shift) & ((1ULL << bits) - 1)) << 3));
         if (!ep) return false;
         uint64_t d = 0; memcpy(&d, ep, 8);
         if (!(d & 1ULL)) return false;
@@ -176,142 +228,105 @@ static bool sep_va_to_ipa(vphone_sep_t *s, hv_vcpu_t v, uint64_t va, uint64_t *o
     return false;
 }
 
-static void sep_set_spi(vphone_sep_t *s, bool h52, bool v52, bool h53, bool v53) {
-    if (!s->spi_cb) return;
-    pthread_mutex_lock(&s->spi_lock);
-    if (h52 && v52 != s->spi52) { s->spi52 = v52; s->spi_cb(VPHONE_SPI_SEP_RX, v52, s->spi_ctx); }
-    if (h53 && v53 != s->spi53) { s->spi53 = v53; s->spi_cb(VPHONE_SPI_SEP_TX, v53, s->spi_ctx); }
-    pthread_mutex_unlock(&s->spi_lock);
-}
-
-static void mbox_push(vphone_sep_t *s, int dst, uint64_t lo, uint64_t hi) {
-    if (dst == 1 && (lo & 0xffu) == 0xffu && ((lo >> 16) & 0xffu) == 0x06u && s->img4 && s->img4_len) {
-        uint8_t *p = sep_ipa_ptr(s, (uint64_t)(lo >> 32) << 12);
-        if (p && memcmp(p, s->img4, s->img4_len) != 0) {
-            memcpy(p, s->img4, s->img4_len);
-            atomic_thread_fence(memory_order_seq_cst);
-        }
-    }
-    bool kick_sep = false;
-    hv_vcpu_t sv = 0;
-    bool assert52 = false;
-    pthread_mutex_lock(&s->lock);
-    mbox_side_t *d = &s->mbox[dst];
+static void shm_mbox_push(sep_shm_t *shm, int dst, uint64_t lo, uint64_t hi) {
+    shm_lock(shm);
+    mbox_side_t *d = &shm->mbox[dst];
     if (d->count < MBOX_Q_CAP) {
         d->q[d->tail][0] = lo; d->q[d->tail][1] = hi;
         d->tail = (d->tail + 1) % MBOX_Q_CAP;
         d->count++;
         d->raw_status |= (1u << 4);
     }
-    atomic_fetch_add(&s->msgs, 1);
-    if (dst == 0) { assert52 = ((d->irq_en & (1u << 4)) != 0); pthread_cond_broadcast(&s->rx_ap_cv); }
-    else { pthread_cond_signal(&s->rx_sep_cv); if (s->vcpu_ok) { kick_sep = true; sv = s->vcpu; } }
-    pthread_mutex_unlock(&s->lock);
-    if (assert52) sep_set_spi(s, true, true, false, false);
-    if (kick_sep) hv_vcpus_exit(&sv, 1);
+    shm_unlock(shm);
+    atomic_fetch_add(&shm->msgs, 1);
 }
 
-static bool mbox_pop(vphone_sep_t *s, int side, uint64_t *lo, uint64_t *hi) {
-    bool clr = false, ok = false;
-    pthread_mutex_lock(&s->lock);
-    mbox_side_t *m = &s->mbox[side];
+static bool shm_mbox_pop(sep_shm_t *shm, int side, uint64_t *lo, uint64_t *hi) {
+    bool ok = false;
+    shm_lock(shm);
+    mbox_side_t *m = &shm->mbox[side];
     if (m->count > 0) {
         *lo = m->q[m->head][0]; *hi = m->q[m->head][1];
         m->head = (m->head + 1) % MBOX_Q_CAP;
-        if (--m->count == 0) { m->raw_status &= ~(1u << 4); if (side == 0) clr = true; }
+        if (--m->count == 0) m->raw_status &= ~(1u << 4);
         ok = true;
     } else { *lo = 0; *hi = 0; }
-    pthread_mutex_unlock(&s->lock);
-    if (clr) sep_set_spi(s, true, false, false, false);
+    shm_unlock(shm);
     return ok;
 }
 
-static uint64_t mbox_slot_r(vphone_sep_t *s, int side, uint64_t off, uint32_t sz) {
-    mbox_side_t *m = &s->mbox[side];
+static uint64_t shm_slot_r(sep_shm_t *shm, int side, uint64_t off, uint32_t sz, bool *popped) {
     uint64_t lo = 0, hi = 0, v = 0;
+    *popped = false;
     if (sz == 4) {
         if (off == 0x100) {
-            pthread_mutex_lock(&s->lock);
+            shm_lock(shm);
+            mbox_side_t *m = &shm->mbox[side];
             if (m->count > 0) { lo = m->q[m->head][0]; hi = m->q[m->head][1]; }
             m->rx_lo = lo; m->rx_hi = hi;
-            pthread_mutex_unlock(&s->lock);
+            shm_unlock(shm);
             return (uint32_t)lo;
         }
-        pthread_mutex_lock(&s->lock);
+        shm_lock(shm);
+        mbox_side_t *m = &shm->mbox[side];
         if (off == 0x104) v = (uint32_t)(m->rx_lo >> 32);
         else if (off == 0x108) v = (uint32_t)m->rx_hi;
         else if (off == 0x10c) v = (uint32_t)(m->rx_hi >> 32);
-        pthread_mutex_unlock(&s->lock);
-        if (off == 0x10c) mbox_pop(s, side, &lo, &hi);
+        shm_unlock(shm);
+        if (off == 0x10c) { shm_mbox_pop(shm, side, &lo, &hi); *popped = true; }
         return v;
     }
     if (off == 0x100) {
-        mbox_pop(s, side, &lo, &hi);
-        pthread_mutex_lock(&s->lock); m->rx_lo = lo; m->rx_hi = hi; pthread_mutex_unlock(&s->lock);
+        shm_mbox_pop(shm, side, &lo, &hi); *popped = true;
+        shm_lock(shm); shm->mbox[side].rx_lo = lo; shm->mbox[side].rx_hi = hi; shm_unlock(shm);
         return lo;
     }
-    if (off == 0x108) { pthread_mutex_lock(&s->lock); v = m->rx_hi; pthread_mutex_unlock(&s->lock); }
+    if (off == 0x108) { shm_lock(shm); v = shm->mbox[side].rx_hi; shm_unlock(shm); }
     return v;
 }
 
-static void mbox_slot_w(vphone_sep_t *s, int side, uint64_t off, uint32_t sz, uint64_t val) {
-    mbox_side_t *m = &s->mbox[side];
+static bool shm_slot_w(sep_shm_t *shm, int side, uint64_t off, uint32_t sz, uint64_t val, uint64_t *out_lo, uint64_t *out_hi) {
     bool push = false;
-    uint64_t lo = 0, hi = 0;
-    pthread_mutex_lock(&s->lock);
+    shm_lock(shm);
+    mbox_side_t *m = &shm->mbox[side];
     if (sz == 4) {
         if (off == 0x200) m->tx_lo = (m->tx_lo & ~0xffffffffULL) | (uint32_t)val;
         else if (off == 0x204) m->tx_lo = (m->tx_lo & 0xffffffffULL) | ((uint64_t)(uint32_t)val << 32);
         else if (off == 0x208) m->tx_hi = (m->tx_hi & ~0xffffffffULL) | (uint32_t)val;
-        else if (off == 0x20c) { m->tx_hi = (m->tx_hi & 0xffffffffULL) | ((uint64_t)(uint32_t)val << 32); lo = m->tx_lo; hi = m->tx_hi; push = true; }
+        else if (off == 0x20c) { m->tx_hi = (m->tx_hi & 0xffffffffULL) | ((uint64_t)(uint32_t)val << 32); *out_lo = m->tx_lo; *out_hi = m->tx_hi; push = true; }
     } else {
         if (off == 0x200) { m->tx_lo = val; m->tx_hi = 0; }
-        else if (off == 0x208) { m->tx_hi = val; lo = m->tx_lo; hi = val; push = true; }
+        else if (off == 0x208) { m->tx_hi = val; *out_lo = m->tx_lo; *out_hi = val; push = true; }
     }
-    pthread_mutex_unlock(&s->lock);
-    if (push) mbox_push(s, side ^ 1, lo, hi);
+    shm_unlock(shm);
+    return push;
 }
 
-static uint32_t mbox_reg_r(vphone_sep_t *s, int side, uint64_t off) {
-    pthread_mutex_lock(&s->lock);
-    mbox_side_t *m = &s->mbox[side], *p = &s->mbox[side ^ 1];
+static uint32_t shm_reg_r(sep_shm_t *shm, int side, uint64_t off) {
+    shm_lock(shm);
+    mbox_side_t *m = &shm->mbox[side], *p = &shm->mbox[side ^ 1];
     uint32_t v = 0;
     if (off == 0x10) v = m->ctrl;
     else if (off == 0x14) v = m->raw_status;
     else if (off == 0x18) v = m->irq_en;
-    else if (off == 0x1c) {
-        if (side == 1 && s->in_tz0 && m->count == 0 && !atomic_load(&s->stop)) {
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += 1000000L;
-            if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-            pthread_cond_timedwait(&s->rx_sep_cv, &s->lock, &ts);
-        }
-        v = (m->count == 0) ? (1u << 17) : ((uint32_t)(m->count < 15 ? m->count : 15) << 20);
-    } else if (off == 0x20) {
-        v = (p->count >= MBOX_Q_CAP) ? (1u << 16) : (1u << 17);
-    }
-    pthread_mutex_unlock(&s->lock);
+    else if (off == 0x1c) v = (m->count == 0) ? (1u << 17) : ((uint32_t)(m->count < 15 ? m->count : 15) << 20);
+    else if (off == 0x20) v = (p->count >= MBOX_Q_CAP) ? (1u << 16) : (1u << 17);
+    shm_unlock(shm);
     return v;
 }
 
-static void mbox_reg_w(vphone_sep_t *s, int side, uint64_t off, uint32_t val) {
-    bool h52 = false, v52 = false, h53 = false, v53 = false;
-    pthread_mutex_lock(&s->lock);
-    mbox_side_t *m = &s->mbox[side], *p = &s->mbox[side ^ 1];
+static void shm_reg_w(sep_shm_t *shm, int side, uint64_t off, uint32_t val) {
+    shm_lock(shm);
+    mbox_side_t *m = &shm->mbox[side];
     if (off == 0x10) { m->ctrl = val; if (val & 1u) m->raw_status |= (1u << 31); }
     else if (off == 0x14) {
         if (val & (1u << 31)) m->raw_status |= (1u << 31);
-        if ((val & (1u << 4)) && m->count == 0) { m->raw_status &= ~(1u << 4); if (side == 0) { h52 = true; v52 = false; } }
-        if (val & (1u << 5)) { m->raw_status &= ~(1u << 5); if (side == 0) { h53 = true; v53 = false; } }
+        if ((val & (1u << 4)) && m->count == 0) m->raw_status &= ~(1u << 4);
+        if (val & (1u << 5)) m->raw_status &= ~(1u << 5);
     } else if (off == 0x18) {
         m->irq_en = val;
-        if (side == 0) {
-            h52 = true; v52 = ((val & (1u << 4)) != 0) && (m->count > 0);
-            h53 = true; v53 = ((val & (1u << 5)) != 0) && (p->count == 0);
-        }
     }
-    pthread_mutex_unlock(&s->lock);
-    if (h52 || h53) sep_set_spi(s, h52, v52, h53, v53);
+    shm_unlock(shm);
 }
 
 typedef struct { bool pair, load; uint32_t sz; int rt1, rt2, rn; int64_t wb; } isv0_t;
@@ -341,81 +356,136 @@ static bool decode_isv0(uint32_t w, isv0_t *o) {
     return false;
 }
 
-static mmio_pg_t *find_pg(vphone_sep_t *s, uint64_t page) {
+static mmio_pg_t *find_pg(sep_child_t *c, uint64_t page) {
     mmio_pg_t *empty = NULL;
     for (int i = 0; i < MAX_MMIO_PAGES; i++) {
-        if (s->pages[i].used && s->pages[i].page == page) return &s->pages[i];
-        if (!s->pages[i].used && !empty) empty = &s->pages[i];
+        if (c->pages[i].used && c->pages[i].page == page) return &c->pages[i];
+        if (!c->pages[i].used && !empty) empty = &c->pages[i];
     }
     if (empty) { empty->used = true; empty->page = page; memset(empty->data, 0, sizeof(empty->data)); }
     return empty;
 }
 
-static uint64_t scratch_r(vphone_sep_t *s, uint64_t ipa, uint32_t sz) {
+static void vstr_exec(sep_child_t *c, uint64_t ring_pa) {
+    typedef struct __attribute__((packed)) { uint64_t addr; uint32_t len; uint16_t cnt; uint16_t flags; } vd_t;
+    uint8_t *rp = child_ipa_ptr(c, ring_pa);
+    if (!rp || !c->storage) { c->vstr_done = 1; return; }
+    vd_t d[3]; memcpy(d, rp, sizeof(d));
+    uint8_t *hdr = child_ipa_ptr(c, d[0].addr), *buf = child_ipa_ptr(c, d[1].addr), *st = child_ipa_ptr(c, d[2].addr);
+    uint8_t rc = 1;
+    if (hdr && buf && d[0].len >= 16) {
+        uint32_t op = 0; uint64_t sec = 0;
+        memcpy(&op, hdr, 4); memcpy(&sec, hdr + 8, 8);
+        uint64_t off = sec * 512ULL;
+        if (off + d[1].len <= SEP_STORAGE_SIZE) {
+            if (op == 0) memcpy(buf, c->storage + off, d[1].len);
+            else memcpy(c->storage + off, buf, d[1].len);
+            rc = 0;
+        }
+    }
+    if (st) *st = rc;
+    c->vstr_done = 1;
+}
+
+static uint64_t scratch_r(sep_child_t *c, uint64_t ipa, uint32_t sz) {
     uint64_t v = 0;
-    if (ipa >= SEP_CFG_SINK_IPA && ipa + sz <= SEP_CFG_SINK_IPA + 0x1000ULL)
-        memcpy(&v, (uint8_t *)s->cfg_sink + (ipa - SEP_CFG_SINK_IPA), sz);
-    else if (ipa >= SEP_PLAT_IPA && ipa + sz <= SEP_PLAT_IPA + 0x1000ULL)
-        memcpy(&v, (uint8_t *)s->plat_regs + (ipa - SEP_PLAT_IPA), sz);
-    else if (ipa >= SEP_DART_IPA && ipa < SEP_DART_IPA + 0x4000ULL)
+    if (ipa >= SEP_ACFG_IPA && ipa < SEP_ACFG_IPA + 0x100000ULL) {
+        uint64_t o = ipa - SEP_ACFG_IPA, ecid = 12984840477621954626ULL;
+        if (o == 0x00) v = 0x32b3ULL;
+        else if (o == 0x08 || o == 0x0c) v = 1ULL;
+        else if (o == 0x10) v = 0xfe01ULL;
+        else if (o == 0x14) v = 0x90ULL;
+        else if (o == 0x18) v = ecid & 0xffffffffULL;
+        else if (o == 0x1c) v = ecid >> 32;
+        else if (o == 0x2c || o == 0x38) v = (uint64_t)arc4random();
+    } else if (ipa >= SEP_VSTR_IPA && ipa < SEP_VSTR_IPA + 0x4000ULL) {
+        uint64_t o = ipa - SEP_VSTR_IPA;
+        if (o == 0x00) v = 1ULL;
+        else if (o == 0x04) v = 2ULL;
+        else if (o == 0x08) v = 0x100ULL;
+        else if (o == 0x10) v = c->vstr_done;
+        else if (o == 0x100) v = SEP_STORAGE_SIZE / 512ULL;
+        else if (o == 0x114) v = 512ULL;
+        else if (o == 0x400) v = c->vstr_en;
+    } else if (ipa >= SEP_CFG_SINK_IPA && ipa + sz <= SEP_CFG_SINK_IPA + 0x1000ULL) {
+        memcpy(&v, (uint8_t *)c->cfg_sink + (ipa - SEP_CFG_SINK_IPA), sz);
+    } else if (ipa >= SEP_PLAT_IPA && ipa + sz <= SEP_PLAT_IPA + 0x1000ULL) {
+        memcpy(&v, (uint8_t *)c->plat_regs + (ipa - SEP_PLAT_IPA), sz);
+    } else if (ipa >= SEP_DART_IPA && ipa < SEP_DART_IPA + 0x4000ULL) {
         v = ((ipa - SEP_DART_IPA) == 0x1000ULL) ? 2ULL : 0ULL;
-    else {
-        mmio_pg_t *pg = find_pg(s, ipa & ~0x3fffULL);
+    } else {
+        mmio_pg_t *pg = find_pg(c, ipa & ~0x3fffULL);
         if (pg && (ipa & 0x3fffULL) + sz <= sizeof(pg->data)) memcpy(&v, pg->data + (ipa & 0x3fffULL), sz);
     }
     return v;
 }
 
-static void scratch_w(vphone_sep_t *s, uint64_t ipa, uint32_t sz, uint64_t v) {
-    if (ipa >= SEP_CFG_SINK_IPA && ipa + sz <= SEP_CFG_SINK_IPA + 0x1000ULL)
-        memcpy((uint8_t *)s->cfg_sink + (ipa - SEP_CFG_SINK_IPA), &v, sz);
-    else if (ipa >= SEP_PLAT_IPA && ipa + sz <= SEP_PLAT_IPA + 0x1000ULL)
-        memcpy((uint8_t *)s->plat_regs + (ipa - SEP_PLAT_IPA), &v, sz);
-    else {
-        mmio_pg_t *pg = find_pg(s, ipa & ~0x3fffULL);
+static void scratch_w(sep_child_t *c, uint64_t ipa, uint32_t sz, uint64_t v) {
+    if (ipa >= SEP_VSTR_IPA && ipa < SEP_VSTR_IPA + 0x4000ULL) {
+        uint64_t o = ipa - SEP_VSTR_IPA;
+        if (o == 0x400) c->vstr_en = (uint32_t)v;
+        else if (o == 0x408) vstr_exec(c, v);
+        return;
+    }
+    if (ipa >= SEP_CFG_SINK_IPA && ipa + sz <= SEP_CFG_SINK_IPA + 0x1000ULL) {
+        memcpy((uint8_t *)c->cfg_sink + (ipa - SEP_CFG_SINK_IPA), &v, sz);
+    } else if (ipa >= SEP_PLAT_IPA && ipa + sz <= SEP_PLAT_IPA + 0x1000ULL) {
+        memcpy((uint8_t *)c->plat_regs + (ipa - SEP_PLAT_IPA), &v, sz);
+    } else {
+        mmio_pg_t *pg = find_pg(c, ipa & ~0x3fffULL);
         if (pg && (ipa & 0x3fffULL) + sz <= sizeof(pg->data)) memcpy(pg->data + (ipa & 0x3fffULL), &v, sz);
     }
 }
 
-static sysreg_t *find_sr(vphone_sep_t *s, uint32_t key) {
+static sysreg_t *find_sr(sep_child_t *c, uint32_t key) {
     sysreg_t *empty = NULL;
     for (int i = 0; i < MAX_SYSREG_SLOTS; i++) {
-        if (s->sregs[i].used && s->sregs[i].key == key) return &s->sregs[i];
-        if (!s->sregs[i].used && !empty) empty = &s->sregs[i];
+        if (c->sregs[i].used && c->sregs[i].key == key) return &c->sregs[i];
+        if (!c->sregs[i].used && !empty) empty = &c->sregs[i];
     }
     if (empty) { empty->used = true; empty->key = key; empty->val = 0; }
     return empty;
 }
 
-static void *sep_thread(void *arg) {
-    vphone_sep_t *s = (vphone_sep_t *)arg;
-    hv_vcpu_t v = 0;
-    hv_vcpu_exit_t *ex = NULL;
+static void child_push_to_ap(sep_child_t *c, uint64_t lo, uint64_t hi) {
+    shm_mbox_push(c->shm, 0, lo, hi);
+    pthread_mutex_lock(&c->wake_lock);
+    pthread_cond_broadcast(&c->rx_ap_cv);
+    pthread_mutex_unlock(&c->wake_lock);
+    child_sync_spi(c);
+    poke_fd(c->evt_wr, 'I');
+}
+
+static void *sep_vcpu_thread(void *arg) {
+    sep_child_t *c = (sep_child_t *)arg;
+    hv_vcpu_t v = 0; hv_vcpu_exit_t *ex = NULL;
     hv_vcpu_config_t cfg = hv_vcpu_config_create();
     hv_return_t r = hv_vcpu_create(&v, &ex, cfg);
     os_release(cfg);
     if (r != HV_SUCCESS) {
-        pthread_mutex_lock(&s->lock); s->start_err = (int)r; s->started = true;
-        pthread_cond_broadcast(&s->ready_cv); pthread_mutex_unlock(&s->lock);
+        atomic_store(&c->shm->start_rc, (int)r);
+        atomic_store(&c->shm->started, 1);
         return NULL;
     }
-    hv_vcpu_set_sys_reg(v, HV_SYS_REG_MPIDR_EL1, SEP_MPIDR);
+    hv_vcpu_set_sys_reg(v, HV_SYS_REG_MPIDR_EL1, 0x80000000ULL);
     hv_ipa_t rb = 0; (void)hv_gic_get_redistributor_base(v, &rb);
     hv_vcpu_set_reg(v, HV_REG_PC, SEP_ROM_IPA);
     hv_vcpu_set_reg(v, HV_REG_CPSR, 0x3c5ULL);
 
-    pthread_mutex_lock(&s->lock);
-    s->vcpu = v; s->vcpu_ok = true; s->started = true;
-    pthread_cond_broadcast(&s->ready_cv);
-    pthread_mutex_unlock(&s->lock);
+    pthread_mutex_lock(&c->wake_lock);
+    c->vcpu = v; c->vcpu_ok = true;
+    pthread_mutex_unlock(&c->wake_lock);
+    atomic_store(&c->shm->start_rc, 0);
+    atomic_store(&c->shm->started, 1);
 
-    while (!atomic_load(&s->stop)) {
+    while (!atomic_load(&c->shm->stop)) {
         if (hv_vcpu_run(v) != HV_SUCCESS) break;
         uint64_t pc = 0; hv_vcpu_get_reg(v, HV_REG_PC, &pc);
-        s->last_pc = pc;
-        if (!s->in_tz0 && ((pc >= SEP_TZ0_IPA && pc < SEP_TZ0_IPA + SEP_TZ0_SIZE) || pc >= 0xffffffff00000000ULL)) {
-            s->in_tz0 = true;
+        atomic_store(&c->shm->last_pc, pc);
+        if (!atomic_load(&c->shm->in_tz0) && ((pc >= SEP_TZ0_IPA && pc < SEP_TZ0_IPA + SEP_TZ0_SIZE) || pc >= 0xffffffff00000000ULL)) {
+            atomic_store(&c->shm->in_tz0, 1);
             printf("[SEPOS] Entered TZ0 pc=0x%llx\n", (unsigned long long)pc);
+            child_sync_spi(c);
         }
         if (ex->reason == HV_EXIT_REASON_CANCELED) continue;
         if (ex->reason == HV_EXIT_REASON_VTIMER_ACTIVATED) { hv_vcpu_set_vtimer_mask(v, true); continue; }
@@ -425,14 +495,19 @@ static void *sep_thread(void *arg) {
         uint32_t ec = (uint32_t)((syn >> 26) & 0x3fULL);
         if (ec == 0x01) {
             hv_vcpu_set_reg(v, HV_REG_PC, pc + 4);
-            pthread_mutex_lock(&s->lock);
-            if (!atomic_load(&s->stop) && s->mbox[1].count == 0) {
+            child_sync_spi(c);
+            pthread_mutex_lock(&c->wake_lock);
+            shm_lock(c->shm);
+            int cnt = c->shm->mbox[1].count;
+            shm_unlock(c->shm);
+            if (!atomic_load(&c->shm->stop) && cnt == 0) {
                 struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
                 ts.tv_nsec += 2000000L;
                 if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-                pthread_cond_timedwait(&s->rx_sep_cv, &s->lock, &ts);
+                pthread_cond_timedwait(&c->rx_sep_cv, &c->wake_lock, &ts);
             }
-            pthread_mutex_unlock(&s->lock);
+            pthread_mutex_unlock(&c->wake_lock);
+            child_sync_spi(c);
         } else if (ec == 0x16) {
             set_g(v, 0, 0);
         } else if (ec == 0x17) {
@@ -441,7 +516,7 @@ static void *sep_thread(void *arg) {
             uint32_t rt = (uint32_t)((syn >> 5) & 31ULL);
             uint32_t key = (uint32_t)((((syn >> 20) & 3) << 14) | (((syn >> 14) & 7) << 11) |
                                       (((syn >> 10) & 15) << 7) | (((syn >> 1) & 15) << 3) | ((syn >> 17) & 7));
-            sysreg_t *sr = find_sr(s, key);
+            sysreg_t *sr = find_sr(c, key);
             if (syn & 1ULL) set_g(v, (int)rt, sr ? sr->val : 0ULL);
             else if (sr) sr->val = get_g(v, (int)rt);
             hv_vcpu_set_reg(v, HV_REG_PC, pc + 4);
@@ -451,30 +526,38 @@ static void *sep_thread(void *arg) {
             uint64_t off = ipa - VPHONE_SEP_MBOX_BASE;
             if (!((syn >> 24) & 1ULL)) {
                 uint64_t pc_ipa = 0; uint32_t insn = 0;
-                if (sep_va_to_ipa(s, v, pc, &pc_ipa)) {
-                    uint8_t *p = sep_ipa_ptr(s, pc_ipa); if (p) memcpy(&insn, p, 4);
+                if (sep_va_to_ipa(c, v, pc, &pc_ipa)) {
+                    uint8_t *p = child_ipa_ptr(c, pc_ipa); if (p) memcpy(&insn, p, 4);
                 }
                 isv0_t op;
                 if (decode_isv0(insn, &op)) {
                     if (is_mb) {
                         if (op.pair && op.sz == 8 && op.load && off == 0x100) {
-                            uint64_t lo = 0, hi = 0; mbox_pop(s, 1, &lo, &hi);
+                            uint64_t lo = 0, hi = 0; shm_mbox_pop(c->shm, 1, &lo, &hi);
                             set_g(v, op.rt1, lo); set_g(v, op.rt2, hi);
+                            child_sync_spi(c); poke_fd(c->evt_wr, 'I');
                         } else if (op.pair && op.sz == 8 && !op.load && off == 0x200) {
-                            mbox_push(s, 0, get_g(v, op.rt1), get_g(v, op.rt2));
+                            child_push_to_ap(c, get_g(v, op.rt1), get_g(v, op.rt2));
                         } else if (!op.pair && op.load) {
-                            set_g(v, op.rt1, (off >= 0x100 && off <= 0x10c) ? mbox_slot_r(s, 1, off, op.sz) : mbox_reg_r(s, 1, off));
+                            if (off >= 0x100 && off <= 0x10c) {
+                                bool pop = false; set_g(v, op.rt1, shm_slot_r(c->shm, 1, off, op.sz, &pop));
+                                if (pop) { child_sync_spi(c); poke_fd(c->evt_wr, 'I'); }
+                            } else {
+                                set_g(v, op.rt1, shm_reg_r(c->shm, 1, off));
+                            }
                         } else if (!op.pair) {
                             uint64_t wv = get_g(v, op.rt1);
-                            if (off >= 0x200 && off <= 0x20c) mbox_slot_w(s, 1, off, op.sz, wv);
-                            else mbox_reg_w(s, 1, off, (uint32_t)wv);
+                            if (off >= 0x200 && off <= 0x20c) {
+                                uint64_t lo = 0, hi = 0;
+                                if (shm_slot_w(c->shm, 1, off, op.sz, wv, &lo, &hi)) child_push_to_ap(c, lo, hi);
+                            } else { shm_reg_w(c->shm, 1, off, (uint32_t)wv); child_sync_spi(c); }
                         }
                     } else if (op.pair) {
-                        if (op.load) { set_g(v, op.rt1, scratch_r(s, ipa, op.sz)); set_g(v, op.rt2, scratch_r(s, ipa + op.sz, op.sz)); }
-                        else { scratch_w(s, ipa, op.sz, get_g(v, op.rt1)); scratch_w(s, ipa + op.sz, op.sz, get_g(v, op.rt2)); }
+                        if (op.load) { set_g(v, op.rt1, scratch_r(c, ipa, op.sz)); set_g(v, op.rt2, scratch_r(c, ipa + op.sz, op.sz)); }
+                        else { scratch_w(c, ipa, op.sz, get_g(v, op.rt1)); scratch_w(c, ipa + op.sz, op.sz, get_g(v, op.rt2)); }
                     } else {
-                        if (op.load) set_g(v, op.rt1, scratch_r(s, ipa, op.sz));
-                        else scratch_w(s, ipa, op.sz, get_g(v, op.rt1));
+                        if (op.load) set_g(v, op.rt1, scratch_r(c, ipa, op.sz));
+                        else scratch_w(c, ipa, op.sz, get_g(v, op.rt1));
                     }
                     if (op.wb && op.rn < 31) set_g(v, op.rn, (uint64_t)((int64_t)get_g(v, op.rn) + op.wb));
                 }
@@ -482,11 +565,21 @@ static void *sep_thread(void *arg) {
                 uint32_t sz = 1u << ((syn >> 22) & 3ULL), wnr = (uint32_t)((syn >> 6) & 1ULL);
                 int srt = (int)((syn >> 16) & 31ULL);
                 if (is_mb) {
-                    if (wnr) { uint64_t wv = get_g(v, srt); if (off >= 0x200 && off <= 0x20c) mbox_slot_w(s, 1, off, sz, wv); else mbox_reg_w(s, 1, off, (uint32_t)wv); }
-                    else set_g(v, srt, (off >= 0x100 && off <= 0x10c) ? mbox_slot_r(s, 1, off, sz) : mbox_reg_r(s, 1, off));
+                    if (wnr) {
+                        uint64_t wv = get_g(v, srt);
+                        if (off >= 0x200 && off <= 0x20c) {
+                            uint64_t lo = 0, hi = 0;
+                            if (shm_slot_w(c->shm, 1, off, sz, wv, &lo, &hi)) child_push_to_ap(c, lo, hi);
+                        } else { shm_reg_w(c->shm, 1, off, (uint32_t)wv); child_sync_spi(c); }
+                    } else if (off >= 0x100 && off <= 0x10c) {
+                        bool pop = false; set_g(v, srt, shm_slot_r(c->shm, 1, off, sz, &pop));
+                        if (pop) { child_sync_spi(c); poke_fd(c->evt_wr, 'I'); }
+                    } else {
+                        set_g(v, srt, shm_reg_r(c->shm, 1, off));
+                    }
                 } else {
-                    if (wnr) scratch_w(s, ipa, sz, get_g(v, srt));
-                    else set_g(v, srt, scratch_r(s, ipa, sz));
+                    if (wnr) scratch_w(c, ipa, sz, get_g(v, srt));
+                    else set_g(v, srt, scratch_r(c, ipa, sz));
                 }
             }
             hv_vcpu_set_reg(v, HV_REG_PC, pc + 4);
@@ -494,186 +587,306 @@ static void *sep_thread(void *arg) {
             break;
         }
     }
-    pthread_mutex_lock(&s->lock); s->vcpu_ok = false; pthread_mutex_unlock(&s->lock);
+    pthread_mutex_lock(&c->wake_lock); c->vcpu_ok = false; pthread_mutex_unlock(&c->wake_lock);
     hv_vcpu_destroy(v);
     return NULL;
 }
 
-static bool host_wait_ap(vphone_sep_t *s, uint64_t *lo, uint64_t *hi, uint32_t ms) {
+static bool child_wait_ap(sep_child_t *c, uint64_t *lo, uint64_t *hi, uint32_t ms) {
     struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
     dl.tv_sec += ms / 1000u; dl.tv_nsec += (long)(ms % 1000u) * 1000000L;
     if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
-    pthread_mutex_lock(&s->lock);
-    while (s->mbox[0].count == 0) {
-        if (atomic_load(&s->stop) || pthread_cond_timedwait(&s->rx_ap_cv, &s->lock, &dl) == ETIMEDOUT) {
-            if (s->mbox[0].count == 0) { pthread_mutex_unlock(&s->lock); return false; }
+    pthread_mutex_lock(&c->wake_lock);
+    for (;;) {
+        if (shm_mbox_pop(c->shm, 0, lo, hi)) { pthread_mutex_unlock(&c->wake_lock); return true; }
+        if (atomic_load(&c->shm->stop) || pthread_cond_timedwait(&c->rx_ap_cv, &c->wake_lock, &dl) == ETIMEDOUT) {
+            bool ok = shm_mbox_pop(c->shm, 0, lo, hi);
+            pthread_mutex_unlock(&c->wake_lock);
+            return ok;
         }
     }
-    pthread_mutex_unlock(&s->lock);
-    return mbox_pop(s, 0, lo, hi);
 }
 
-static int host_rpc(vphone_sep_t *s, uint8_t seq, uint8_t op, uint8_t arg, uint32_t pay, uint8_t tag, uint64_t *out) {
+static int child_rpc(sep_child_t *c, uint8_t seq, uint8_t op, uint8_t arg, uint32_t pay, uint8_t tag, uint64_t *out) {
     uint64_t req = 0xffULL | ((uint64_t)seq << 8) | ((uint64_t)op << 16) | ((uint64_t)arg << 24) | ((uint64_t)pay << 32);
-    mbox_push(s, 1, req, 0);
+    shm_mbox_push(c->shm, 1, req, 0);
+    pthread_mutex_lock(&c->wake_lock);
+    pthread_cond_signal(&c->rx_sep_cv);
+    hv_vcpu_t sv = c->vcpu; bool ok = c->vcpu_ok;
+    pthread_mutex_unlock(&c->wake_lock);
+    if (ok) hv_vcpus_exit(&sv, 1);
     uint64_t lo = 0, hi = 0;
-    if (!host_wait_ap(s, &lo, &hi, 2000) || (lo & 0xffu) != 0xffu || ((lo >> 8) & 0xffu) != seq || ((lo >> 16) & 0xffu) != tag)
+    if (!child_wait_ap(c, &lo, &hi, 2000) || (lo & 0xffu) != 0xffu || ((lo >> 8) & 0xffu) != seq || ((lo >> 16) & 0xffu) != tag)
         return -1;
     if (out) *out = lo;
     return 0;
 }
 
-static int sep_start_raw(vphone_sep_t *s) {
-    if (!s) return -1;
-    if (s->th_on) return 0;
-    atomic_store(&s->stop, 0);
-    s->started = false; s->start_err = 0;
-    if (pthread_create(&s->th, NULL, sep_thread, s) != 0) return -1;
-    s->th_on = true;
-    pthread_mutex_lock(&s->lock);
-    while (!s->started) pthread_cond_wait(&s->ready_cv, &s->lock);
-    int err = s->start_err;
-    pthread_mutex_unlock(&s->lock);
-    if (err) { pthread_join(s->th, NULL); s->th_on = false; return -1; }
+static int child_phase1(sep_child_t *c, uint8_t *seq_out, uint64_t *d2_out) {
+    shm_reg_w(c->shm, 0, 0x10, 1u);
+    shm_reg_w(c->shm, 0, 0x14, 1u << 31);
+    uint64_t lo = 0, hi = 0, rep = 0;
+    if (!child_wait_ap(c, &lo, &hi, 2000) || (lo & 0x00ff00ffULL) != 0x00d200ffULL || (uint32_t)(lo >> 32) != 1u) return -1;
+    if (d2_out) *d2_out = lo;
+    uint8_t seq = 1;
+    if (child_rpc(c, seq++, 0x01, 0, 0, 0x65, &rep) || child_rpc(c, seq++, 0x02, 0, 0, 0x66, &rep) ||
+        child_rpc(c, seq++, 0x03, 0, 0, 0x67, &rep) || (uint32_t)(rep >> 32) != 160u) return -1;
+    for (uint8_t w = 0; w < 5; w++) if (child_rpc(c, seq++, 0x04, w, 0, 0x68, &rep)) return -1;
+    if (child_rpc(c, seq++, 0x11, 0, 0x8000u, 0x75, &rep)) return -1;
+    if (seq_out) *seq_out = seq;
     return 0;
 }
 
-static int sep_phase1_handshake(vphone_sep_t *s, uint8_t *seq_out, uint64_t *d2_out) {
-    mbox_reg_w(s, 0, 0x10, 1u);
-    mbox_reg_w(s, 0, 0x14, 1u << 31);
-    uint64_t lo = 0, hi = 0, rep = 0;
-    if (!host_wait_ap(s, &lo, &hi, 2000) || (lo & 0x00ff00ffULL) != 0x00d200ffULL || (uint32_t)(lo >> 32) != 1u) return -1;
-    if (d2_out) *d2_out = lo;
-    uint8_t seq = 1;
-    if (host_rpc(s, seq++, 0x01, 0, 0, 0x65, &rep) || host_rpc(s, seq++, 0x02, 0, 0, 0x66, &rep) ||
-        host_rpc(s, seq++, 0x03, 0, 0, 0x67, &rep) || (uint32_t)(rep >> 32) != 160u) return -1;
-    for (uint8_t w = 0; w < 5; w++) if (host_rpc(s, seq++, 0x04, w, 0, 0x68, &rep)) return -1;
-    if (host_rpc(s, seq++, 0x11, 0, 0x8000u, 0x75, &rep)) return -1;
-    if (seq_out) *seq_out = seq;
-    return 0;
+static void child_start_vcpu(sep_child_t *c) {
+    if (c->th_on) return;
+    atomic_store(&c->shm->started, 0);
+    if (pthread_create(&c->th, NULL, sep_vcpu_thread, c) != 0) {
+        atomic_store(&c->shm->start_rc, -1); atomic_store(&c->shm->started, 1); return;
+    }
+    c->th_on = true;
+    while (!atomic_load(&c->shm->started) && !atomic_load(&c->shm->stop)) usleep(1000);
+}
+
+static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, uint64_t ap_size,
+                           const char *opensep_path, const char *sepfw_path, const char *storage_path,
+                           int cmd_rd, int evt_wr) {
+    signal(SIGINT, SIG_IGN); signal(SIGTERM, SIG_IGN);
+    sep_child_t c; memset(&c, 0, sizeof(c));
+    c.shm = shm; c.ap_ram = ap_ram; c.ap_base = ap_base; c.ap_size = ap_size;
+    c.cmd_rd = cmd_rd; c.evt_wr = evt_wr;
+    pthread_mutex_init(&c.wake_lock, NULL); pthread_mutex_init(&c.spi_lock, NULL);
+    pthread_cond_init(&c.rx_sep_cv, NULL); pthread_cond_init(&c.rx_ap_cv, NULL);
+
+    size_t rlen = 0; uint8_t *rdata = read_bin(opensep_path, &rlen);
+    if (!rdata || rlen > SEP_ROM_SIZE) _exit(1);
+    c.rom = mmap(NULL, SEP_ROM_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    c.ram = mmap(NULL, SEP_RAM_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    c.tz0 = mmap(NULL, SEP_TZ0_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (c.rom == MAP_FAILED || c.ram == MAP_FAILED || c.tz0 == MAP_FAILED) _exit(1);
+    memcpy(c.rom, rdata, rlen); free(rdata);
+    if (sepfw_path) c.img4 = wrap_im4p_as_img4(sepfw_path, &c.img4_len);
+    if (storage_path) {
+        c.storage_path = strdup(storage_path);
+        c.storage = calloc(1, SEP_STORAGE_SIZE);
+        FILE *f = fopen(storage_path, "rb");
+        if (f && c.storage) { (void)fread(c.storage, 1, SEP_STORAGE_SIZE, f); fclose(f); }
+    }
+
+    if (hv_vm_create(NULL) != HV_SUCCESS) _exit(1);
+    hv_gic_config_t gcfg = hv_gic_config_create();
+    hv_gic_config_set_distributor_base(gcfg, VPHONE_GICD_BASE);
+    hv_gic_config_set_redistributor_base(gcfg, VPHONE_GICR_BASE);
+    if (hv_gic_create(gcfg) != HV_SUCCESS) _exit(1);
+    if (hv_vm_map(c.rom, SEP_ROM_IPA, SEP_ROM_SIZE, HV_MEMORY_READ | HV_MEMORY_EXEC) != HV_SUCCESS) _exit(1);
+    if (hv_vm_map(c.ram, SEP_RAM_IPA, SEP_RAM_SIZE, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC) != HV_SUCCESS) _exit(1);
+    if (hv_vm_map(c.tz0, SEP_TZ0_IPA, SEP_TZ0_SIZE, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC) != HV_SUCCESS) _exit(1);
+    if (c.ap_ram && hv_vm_map(c.ap_ram, c.ap_base, c.ap_size, HV_MEMORY_READ | HV_MEMORY_WRITE) != HV_SUCCESS) _exit(1);
+
+    char cmd = 0;
+    while (read(cmd_rd, &cmd, 1) == 1) {
+        if (cmd == 'Q') break;
+        if (cmd == 'S') {
+            child_start_vcpu(&c);
+            if (!c.phase2_done && atomic_load(&c.shm->start_rc) == 0) {
+                c.phase2_done = true;
+                uint64_t d2 = 0;
+                if (child_phase1(&c, NULL, &d2) == 0) child_push_to_ap(&c, d2, 0);
+            }
+            atomic_store(&c.shm->preboot_rc, atomic_load(&c.shm->start_rc));
+            atomic_store(&c.shm->preboot_done, 1);
+        } else if (cmd == 'P') {
+            int rc = -1;
+            uint64_t sp = c.shm->preboot_stage_pa;
+            uint8_t *dst = child_ipa_ptr(&c, sp);
+            if (c.img4 && dst && !(sp & 0x3fffULL) && !(sp >> 32)) {
+                memcpy(dst, c.img4, c.img4_len);
+                atomic_thread_fence(memory_order_seq_cst);
+                child_start_vcpu(&c);
+                c.phase2_done = true;
+                uint8_t seq = 1; uint64_t rep = 0, lo = 0, hi = 0, d2 = 0;
+                if (atomic_load(&c.shm->start_rc) == 0 && child_phase1(&c, &seq, &d2) == 0 &&
+                    child_rpc(&c, seq++, 0x05, 0, 0, 0x69, &rep) == 0 &&
+                    child_wait_ap(&c, &lo, &hi, 3000) && (lo & 0x00ff00ffULL) == 0x00d200ffULL && (uint32_t)(lo >> 32) == 2u &&
+                    child_rpc(&c, seq++, 0x06, 0, (uint32_t)(sp >> 12), 0x6a, &rep) == 0) {
+                    for (int i = 0; i < 200 && !atomic_load(&c.shm->in_tz0); i++) usleep(5000);
+                    if (atomic_load(&c.shm->in_tz0)) {
+                        if (d2) child_push_to_ap(&c, d2, 0);
+                        rc = 0;
+                    }
+                }
+            }
+            atomic_store(&c.shm->preboot_rc, rc);
+            atomic_store(&c.shm->preboot_done, 1);
+        } else if (cmd == 'K') {
+            child_sync_spi(&c);
+            pthread_mutex_lock(&c.wake_lock);
+            pthread_cond_signal(&c.rx_sep_cv);
+            hv_vcpu_t sv = c.vcpu; bool ok = c.vcpu_ok;
+            pthread_mutex_unlock(&c.wake_lock);
+            if (ok) hv_vcpus_exit(&sv, 1);
+        }
+    }
+
+    atomic_store(&c.shm->stop, 1);
+    pthread_mutex_lock(&c.wake_lock);
+    pthread_cond_broadcast(&c.rx_sep_cv); pthread_cond_broadcast(&c.rx_ap_cv);
+    hv_vcpu_t sv = c.vcpu; bool ok = c.vcpu_ok;
+    pthread_mutex_unlock(&c.wake_lock);
+    if (ok) hv_vcpus_exit(&sv, 1);
+    if (c.th_on) pthread_join(c.th, NULL);
+    if (c.storage && c.storage_path) {
+        FILE *f = fopen(c.storage_path, "wb");
+        if (f) { fwrite(c.storage, 1, SEP_STORAGE_SIZE, f); fclose(f); }
+    }
+    hv_vm_destroy();
+    _exit(0);
+}
+
+static void *ap_evt_thread(void *arg) {
+    vphone_sep_t *s = (vphone_sep_t *)arg;
+    char ch = 0;
+    while (read(s->evt_rd, &ch, 1) == 1) {
+        if (atomic_load(&s->shm->stop)) break;
+        ap_sync_spi(s);
+    }
+    return NULL;
+}
+
+static void ap_ensure_evt_thread(vphone_sep_t *s) {
+    if (s->evt_on) return;
+    s->evt_on = true;
+    pthread_create(&s->evt_th, NULL, ap_evt_thread, s);
 }
 
 vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dram_size,
                                 const char *opensep_path, const char *sepfw_im4p_path,
                                 const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
-    if (!opensep_path) return NULL;
-    vphone_sep_t *s = calloc(1, sizeof(*s));
-    if (!s) return NULL;
-    s->ap_ram = ap_ram; s->ap_base = dram_base; s->ap_size = dram_size;
-    s->spi_cb = spi_cb; s->spi_ctx = spi_ctx;
-    pthread_mutex_init(&s->lock, NULL); pthread_mutex_init(&s->spi_lock, NULL);
-    pthread_cond_init(&s->ready_cv, NULL); pthread_cond_init(&s->rx_sep_cv, NULL); pthread_cond_init(&s->rx_ap_cv, NULL);
-
-    size_t rlen = 0; uint8_t *rdata = read_bin(opensep_path, &rlen);
-    if (!rdata || rlen > SEP_ROM_SIZE) { free(rdata); vphone_sep_destroy(s); return NULL; }
-    s->rom = mmap(NULL, SEP_ROM_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    s->ram = mmap(NULL, SEP_RAM_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    s->tz0 = mmap(NULL, SEP_TZ0_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    if (s->rom == MAP_FAILED || s->ram == MAP_FAILED || s->tz0 == MAP_FAILED) { free(rdata); vphone_sep_destroy(s); return NULL; }
-    memcpy(s->rom, rdata, rlen); free(rdata);
-
-    if (hv_vm_map(s->rom, SEP_ROM_IPA, SEP_ROM_SIZE, HV_MEMORY_READ | HV_MEMORY_EXEC) != HV_SUCCESS) { vphone_sep_destroy(s); return NULL; }
-    s->rom_map = true;
-    if (hv_vm_map(s->ram, SEP_RAM_IPA, SEP_RAM_SIZE, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC) != HV_SUCCESS) { vphone_sep_destroy(s); return NULL; }
-    s->ram_map = true;
-    if (hv_vm_map(s->tz0, SEP_TZ0_IPA, SEP_TZ0_SIZE, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC) != HV_SUCCESS) { vphone_sep_destroy(s); return NULL; }
-    s->tz0_map = true;
-
-    if (sepfw_im4p_path) s->img4 = wrap_im4p_as_img4(sepfw_im4p_path, &s->img4_len);
-    if (storage_path) {
-        s->storage_path = strdup(storage_path);
-        s->storage = calloc(1, SEP_STORAGE_SIZE);
-        FILE *f = fopen(storage_path, "rb");
-        if (f && s->storage) { (void)fread(s->storage, 1, SEP_STORAGE_SIZE, f); fclose(f); }
+    if (!opensep_path || access(opensep_path, R_OK) != 0) return NULL;
+    sep_shm_t *shm = mmap(NULL, sizeof(sep_shm_t), PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    if (shm == MAP_FAILED) return NULL;
+    memset(shm, 0, sizeof(*shm));
+    atomic_flag_clear(&shm->lock);
+    int cp[2], ep[2];
+    if (pipe(cp) != 0) { munmap(shm, sizeof(*shm)); return NULL; }
+    if (pipe(ep) != 0) { close(cp[0]); close(cp[1]); munmap(shm, sizeof(*shm)); return NULL; }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(cp[0]); close(cp[1]); close(ep[0]); close(ep[1]); munmap(shm, sizeof(*shm)); return NULL;
     }
+    if (pid == 0) {
+        close(cp[1]); close(ep[0]);
+        sep_child_main(shm, ap_ram, dram_base, dram_size, opensep_path, sepfw_im4p_path, storage_path, cp[0], ep[1]);
+        _exit(0);
+    }
+    close(cp[0]); close(ep[1]);
+    vphone_sep_t *s = calloc(1, sizeof(*s));
+    if (!s) { close(cp[1]); close(ep[0]); kill(pid, SIGKILL); waitpid(pid, NULL, 0); munmap(shm, sizeof(*shm)); return NULL; }
+    s->shm = shm; s->ap_ram = ap_ram; s->ap_base = dram_base; s->ap_size = dram_size;
+    s->spi_cb = spi_cb; s->spi_ctx = spi_ctx;
+    s->child_pid = pid; s->cmd_wr = cp[1]; s->evt_rd = ep[0];
+    pthread_mutex_init(&s->spi_lock, NULL);
+    if (sepfw_im4p_path) s->img4 = wrap_im4p_as_img4(sepfw_im4p_path, &s->img4_len);
     return s;
 }
 
 int vphone_sep_start(vphone_sep_t *s) {
-    if (sep_start_raw(s) != 0) return -1;
-    if (!s->phase2_done) {
-        s->phase2_done = true;
-        uint64_t d2 = 0;
-        if (sep_phase1_handshake(s, NULL, &d2) == 0) mbox_push(s, 0, d2, 0);
-    }
-    return 0;
+    if (!s) return -1;
+    ap_ensure_evt_thread(s);
+    atomic_store(&s->shm->preboot_done, 0);
+    poke_fd(s->cmd_wr, 'S');
+    for (int i = 0; i < 400 && !atomic_load(&s->shm->preboot_done) && !atomic_load(&s->shm->stop); i++) usleep(5000);
+    return atomic_load(&s->shm->preboot_rc);
 }
 
 int vphone_sep_bootstrap_sepos(vphone_sep_t *s, uint64_t staging_pa) {
-    if (!s || !s->img4 || (staging_pa & 0x3fffULL) || (staging_pa >> 32)) return -1;
-    uint8_t *dst = sep_ipa_ptr(s, staging_pa);
-    if (!dst) return -1;
-    sep_set_spi(s, true, false, true, false);
-    s->spi_cb = NULL;
-    memcpy(dst, s->img4, s->img4_len);
-    atomic_thread_fence(memory_order_seq_cst);
-    if (sep_start_raw(s) != 0) return -1;
-    s->phase2_done = true;
-    uint8_t seq = 1; uint64_t rep = 0, lo = 0, hi = 0, d2 = 0;
-    if (sep_phase1_handshake(s, &seq, &d2) != 0 || host_rpc(s, seq++, 0x05, 0, 0, 0x69, &rep) != 0) return -1;
-    if (!host_wait_ap(s, &lo, &hi, 3000) || (lo & 0x00ff00ffULL) != 0x00d200ffULL || (uint32_t)(lo >> 32) != 2u) return -1;
-    if (host_rpc(s, seq++, 0x06, 0, (uint32_t)(staging_pa >> 12), 0x6a, &rep) != 0) return -1;
-    for (int i = 0; i < 200 && !s->in_tz0; i++) usleep(5000);
-    if (s->in_tz0 && d2) mbox_push(s, 0, d2, 0);
-    return s->in_tz0 ? 0 : -1;
+    if (!s) return -1;
+    ap_ensure_evt_thread(s);
+    s->shm->preboot_stage_pa = staging_pa;
+    atomic_store(&s->shm->preboot_done, 0);
+    poke_fd(s->cmd_wr, 'P');
+    for (int i = 0; i < 1000 && !atomic_load(&s->shm->preboot_done) && !atomic_load(&s->shm->stop); i++) usleep(5000);
+    return atomic_load(&s->shm->preboot_rc);
 }
 
 void vphone_sep_stop(vphone_sep_t *s) {
-    if (!s || !s->th_on) return;
-    atomic_store(&s->stop, 1);
-    pthread_mutex_lock(&s->lock);
-    pthread_cond_broadcast(&s->rx_sep_cv); pthread_cond_broadcast(&s->rx_ap_cv);
-    hv_vcpu_t v = s->vcpu; bool ok = s->vcpu_ok;
-    pthread_mutex_unlock(&s->lock);
-    if (ok) hv_vcpus_exit(&v, 1);
-    pthread_join(s->th, NULL);
-    s->th_on = false;
+    if (!s) return;
+    atomic_store(&s->shm->stop, 1);
+    if (s->cmd_wr >= 0) { poke_fd(s->cmd_wr, 'Q'); close(s->cmd_wr); s->cmd_wr = -1; }
+    if (s->child_pid > 0) {
+        for (int i = 0; i < 40; i++) {
+            if (waitpid(s->child_pid, NULL, WNOHANG) == s->child_pid) { s->child_pid = 0; break; }
+            usleep(25000);
+        }
+        if (s->child_pid > 0) { kill(s->child_pid, SIGKILL); waitpid(s->child_pid, NULL, 0); s->child_pid = 0; }
+    }
+    if (s->evt_rd >= 0) { close(s->evt_rd); s->evt_rd = -1; }
+    if (s->evt_on) { pthread_join(s->evt_th, NULL); s->evt_on = false; }
 }
 
 void vphone_sep_destroy(vphone_sep_t *s) {
     if (!s) return;
     vphone_sep_stop(s);
-    if (s->storage && s->storage_path) {
-        FILE *f = fopen(s->storage_path, "wb");
-        if (f) { fwrite(s->storage, 1, SEP_STORAGE_SIZE, f); fclose(f); }
-    }
-    if (s->tz0_map) hv_vm_unmap(SEP_TZ0_IPA, SEP_TZ0_SIZE);
-    if (s->ram_map) hv_vm_unmap(SEP_RAM_IPA, SEP_RAM_SIZE);
-    if (s->rom_map) hv_vm_unmap(SEP_ROM_IPA, SEP_ROM_SIZE);
-    if (s->tz0 && s->tz0 != MAP_FAILED) munmap(s->tz0, SEP_TZ0_SIZE);
-    if (s->ram && s->ram != MAP_FAILED) munmap(s->ram, SEP_RAM_SIZE);
-    if (s->rom && s->rom != MAP_FAILED) munmap(s->rom, SEP_ROM_SIZE);
-    free(s->img4); free(s->storage); free(s->storage_path);
-    pthread_cond_destroy(&s->rx_ap_cv); pthread_cond_destroy(&s->rx_sep_cv); pthread_cond_destroy(&s->ready_cv);
-    pthread_mutex_destroy(&s->spi_lock); pthread_mutex_destroy(&s->lock);
+    free(s->img4);
+    pthread_mutex_destroy(&s->spi_lock);
+    munmap(s->shm, sizeof(sep_shm_t));
     free(s);
+}
+
+static void ap_push_to_sep(vphone_sep_t *s, uint64_t lo, uint64_t hi) {
+    if ((lo & 0xffu) == 0xffu && ((lo >> 16) & 0xffu) == 0x06u && s->img4 && s->img4_len && s->ap_ram) {
+        uint64_t ipa = (uint64_t)(lo >> 32) << 12;
+        if (ipa >= s->ap_base && ipa + s->img4_len <= s->ap_base + s->ap_size) {
+            uint8_t *p = s->ap_ram + (ipa - s->ap_base);
+            bool has_img4 = (p[0] == 0x30 && (memcmp(p + 6, "IMG4", 4) == 0 || memcmp(p + 7, "IMG4", 4) == 0 || memcmp(p + 8, "IMG4", 4) == 0));
+            if (!has_img4 && memcmp(p, s->img4, s->img4_len) != 0) {
+                memcpy(p, s->img4, s->img4_len);
+                atomic_thread_fence(memory_order_seq_cst);
+            }
+        }
+    }
+    shm_mbox_push(s->shm, 1, lo, hi);
+    ap_sync_spi(s);
+    poke_fd(s->cmd_wr, 'K');
 }
 
 uint64_t vphone_sep_mmio_read(vphone_sep_t *s, uint64_t ipa, uint32_t sz) {
     if (!s || ipa < VPHONE_SEP_MBOX_BASE || ipa >= VPHONE_SEP_MBOX_BASE + SEP_MBOX_SIZE) return 0;
-    atomic_fetch_add(&s->r_cnt, 1);
+    atomic_fetch_add(&s->shm->r_cnt, 1);
     uint64_t off = ipa - VPHONE_SEP_MBOX_BASE;
-    return (off >= 0x100 && off <= 0x10c) ? mbox_slot_r(s, 0, off, sz ? sz : 8u) : mbox_reg_r(s, 0, off);
+    if (off >= 0x100 && off <= 0x10c) {
+        bool pop = false;
+        uint64_t v = shm_slot_r(s->shm, 0, off, sz ? sz : 8u, &pop);
+        if (pop) { ap_sync_spi(s); poke_fd(s->cmd_wr, 'K'); }
+        return v;
+    }
+    return shm_reg_r(s->shm, 0, off);
 }
 
 void vphone_sep_mmio_write(vphone_sep_t *s, uint64_t ipa, uint32_t sz, uint64_t val) {
     if (!s || ipa < VPHONE_SEP_MBOX_BASE || ipa >= VPHONE_SEP_MBOX_BASE + SEP_MBOX_SIZE) return;
-    atomic_fetch_add(&s->w_cnt, 1);
+    atomic_fetch_add(&s->shm->w_cnt, 1);
     uint64_t off = ipa - VPHONE_SEP_MBOX_BASE;
-    if (off >= 0x200 && off <= 0x20c) mbox_slot_w(s, 0, off, sz ? sz : 8u, val);
-    else mbox_reg_w(s, 0, off, (uint32_t)val);
+    if (off >= 0x200 && off <= 0x20c) {
+        uint64_t lo = 0, hi = 0;
+        if (shm_slot_w(s->shm, 0, off, sz ? sz : 8u, val, &lo, &hi)) ap_push_to_sep(s, lo, hi);
+    } else {
+        shm_reg_w(s->shm, 0, off, (uint32_t)val);
+        ap_sync_spi(s);
+    }
 }
 
 bool vphone_sep_handle_isv0(vphone_sep_t *s, hv_vcpu_t ap, uint64_t ipa, uint32_t insn) {
     if (!s || ipa < VPHONE_SEP_MBOX_BASE || ipa >= VPHONE_SEP_MBOX_BASE + SEP_MBOX_SIZE) return false;
     isv0_t op;
     if (!decode_isv0(insn, &op)) return false;
-    atomic_fetch_add(&s->isv0_cnt, 1);
+    atomic_fetch_add(&s->shm->isv0_cnt, 1);
     uint64_t off = ipa - VPHONE_SEP_MBOX_BASE;
     if (op.pair && op.sz == 8 && op.load && off == 0x100) {
-        uint64_t lo = 0, hi = 0; mbox_pop(s, 0, &lo, &hi); set_g(ap, op.rt1, lo); set_g(ap, op.rt2, hi);
+        uint64_t lo = 0, hi = 0; shm_mbox_pop(s->shm, 0, &lo, &hi);
+        set_g(ap, op.rt1, lo); set_g(ap, op.rt2, hi);
+        ap_sync_spi(s); poke_fd(s->cmd_wr, 'K');
     } else if (op.pair && op.sz == 8 && !op.load && off == 0x200) {
-        mbox_push(s, 1, get_g(ap, op.rt1), get_g(ap, op.rt2));
+        ap_push_to_sep(s, get_g(ap, op.rt1), get_g(ap, op.rt2));
     } else if (!op.pair) {
         if (op.load) set_g(ap, op.rt1, vphone_sep_mmio_read(s, ipa, op.sz));
         else vphone_sep_mmio_write(s, ipa, op.sz, get_g(ap, op.rt1));
@@ -686,9 +899,9 @@ bool vphone_sep_handle_isv0(vphone_sep_t *s, hv_vcpu_t ap, uint64_t ipa, uint32_
 
 void vphone_sep_repulse_irq(vphone_sep_t *s) {
     if (!s || !s->spi_cb) return;
-    pthread_mutex_lock(&s->lock);
-    bool pending = (s->mbox[0].count > 0) && ((s->mbox[0].irq_en & (1u << 4)) != 0);
-    pthread_mutex_unlock(&s->lock);
+    shm_lock(s->shm);
+    bool pending = (s->shm->mbox[0].count > 0) && ((s->shm->mbox[0].irq_en & (1u << 4)) != 0);
+    shm_unlock(s->shm);
     if (pending) {
         pthread_mutex_lock(&s->spi_lock);
         s->spi_cb(VPHONE_SPI_SEP_RX, false, s->spi_ctx);
@@ -701,12 +914,12 @@ void vphone_sep_repulse_irq(vphone_sep_t *s) {
 void vphone_sep_get_stats(const vphone_sep_t *s, uint64_t *r_cnt, uint64_t *w_cnt,
                           uint64_t *isv0_cnt, uint64_t *msgs, bool *in_tz0, uint64_t *last_pc) {
     if (!s) return;
-    if (r_cnt) *r_cnt = atomic_load(&s->r_cnt);
-    if (w_cnt) *w_cnt = atomic_load(&s->w_cnt);
-    if (isv0_cnt) *isv0_cnt = atomic_load(&s->isv0_cnt);
-    if (msgs) *msgs = atomic_load(&s->msgs);
-    if (in_tz0) *in_tz0 = s->in_tz0;
-    if (last_pc) *last_pc = s->last_pc;
+    if (r_cnt) *r_cnt = atomic_load(&s->shm->r_cnt);
+    if (w_cnt) *w_cnt = atomic_load(&s->shm->w_cnt);
+    if (isv0_cnt) *isv0_cnt = atomic_load(&s->shm->isv0_cnt);
+    if (msgs) *msgs = atomic_load(&s->shm->msgs);
+    if (in_tz0) *in_tz0 = (atomic_load(&s->shm->in_tz0) != 0);
+    if (last_pc) *last_pc = atomic_load(&s->shm->last_pc);
 }
 
 /* ==================== Part 2: Multi-vCPU SMP & PSCI Manager ==================== */
@@ -833,54 +1046,40 @@ void vphone_smp_destroy(vphone_smp_t *smp) {
     free(smp);
 }
 
-static int smp_find(vphone_smp_t *smp, uint64_t mpidr) {
-    uint64_t aff = mpidr & 0xff00ffffffULL;
-    for (uint32_t i = 0; i < smp->ncpus; i++) if ((smp->c[i].mpidr & 0xff00ffffffULL) == aff) return (int)i;
-    return -1;
-}
-
-uint64_t vphone_smp_handle_psci(vphone_smp_t *smp, uint32_t caller_cpu,
-                                uint64_t fn, uint64_t x1, uint64_t x2, uint64_t x3, bool *out_shutdown) {
-    if (out_shutdown) *out_shutdown = false;
+uint64_t vphone_smp_handle_psci(vphone_smp_t *smp, uint32_t caller, uint64_t fn,
+                                uint64_t x1, uint64_t x2, uint64_t x3, bool *out_sd) {
+    if (out_sd) *out_sd = false;
     switch (fn) {
-    case 0x80000000ULL: return 0x00010002ULL; /* SMCCC_VERSION v1.2 */
-    case 0x84000000ULL: return 0x00010001ULL; /* PSCI_VERSION v1.1 */
-    case 0x8400000aULL: /* PSCI_FEATURES */
-        switch (x1) {
-        case 0x84000000ULL: case 0x84000002ULL: case 0x84000003ULL: case 0xc4000003ULL:
-        case 0x84000004ULL: case 0xc4000004ULL: case 0x84000008ULL: case 0x84000009ULL: case 0x8400000aULL:
-            return 0ULL;
-        default: return (uint64_t)-1LL;
-        }
-    case 0x84000003ULL: case 0xc4000003ULL: { /* PSCI_CPU_ON */
-        if (!smp) return (uint64_t)-2LL;
-        pthread_mutex_lock(&smp->lock);
-        int idx = smp_find(smp, x1);
-        uint64_t ret = (uint64_t)-2LL;
-        if (idx >= 0 && smp->c[idx].created) {
-            if (smp->c[idx].state == SMP_ON) ret = (uint64_t)-4LL;
-            else if (smp->c[idx].state == SMP_PENDING) ret = (uint64_t)-5LL;
-            else { smp->c[idx].entry_pa = x2; smp->c[idx].ctx_id = x3; smp->c[idx].state = SMP_PENDING;
-                   pthread_cond_broadcast(&smp->wake_cv); ret = 0ULL; }
-        }
-        pthread_mutex_unlock(&smp->lock);
-        return ret;
-    }
-    case 0x84000002ULL: /* PSCI_CPU_OFF */
-        if (!smp || !caller_cpu || caller_cpu >= smp->ncpus) return (uint64_t)-3LL;
-        pthread_mutex_lock(&smp->lock); smp->c[caller_cpu].state = SMP_OFF;
-        pthread_cond_broadcast(&smp->wake_cv); pthread_mutex_unlock(&smp->lock);
+    case 0x84000000ULL: return 0x00010000ULL;
+    case 0x8400000aULL: return (x1 == 0x84000000ULL || x1 == 0x84000002ULL || x1 == 0x84000003ULL ||
+                                x1 == 0xc4000003ULL || x1 == 0x84000004ULL || x1 == 0xc4000004ULL ||
+                                x1 == 0x84000008ULL || x1 == 0x84000009ULL) ? 0ULL : (uint64_t)-1LL;
+    case 0x84000001ULL: case 0xc4000001ULL: return 0ULL;
+    case 0x84000002ULL:
+        if (smp && caller < smp->ncpus) { pthread_mutex_lock(&smp->lock); smp->c[caller].state = SMP_OFF; pthread_mutex_unlock(&smp->lock); }
         return 0ULL;
-    case 0x84000004ULL: case 0xc4000004ULL: { /* PSCI_AFFINITY_INFO */
+    case 0x84000003ULL: case 0xc4000003ULL: {
         if (!smp) return (uint64_t)-2LL;
+        uint32_t tgt = (uint32_t)(x1 & 0xffULL);
+        if (tgt >= smp->ncpus || (x1 & ~0xffULL) != 0ULL) return (uint64_t)-2LL;
         pthread_mutex_lock(&smp->lock);
-        int idx = smp_find(smp, x1);
-        int st = (idx >= 0) ? smp->c[idx].state : -1;
+        if (smp->c[tgt].state != SMP_OFF) { pthread_mutex_unlock(&smp->lock); return (uint64_t)-4LL; }
+        smp->c[tgt].entry_pa = x2; smp->c[tgt].ctx_id = x3; smp->c[tgt].state = SMP_PENDING;
+        pthread_cond_broadcast(&smp->wake_cv);
         pthread_mutex_unlock(&smp->lock);
-        return (st < 0) ? (uint64_t)-2LL : (st == SMP_ON ? 0ULL : (st == SMP_PENDING ? 2ULL : 1ULL));
+        return 0ULL;
+    }
+    case 0x84000004ULL: case 0xc4000004ULL: {
+        if (!smp) return (uint64_t)-2LL;
+        uint32_t tgt = (uint32_t)(x1 & 0xffULL);
+        if (tgt >= smp->ncpus || (x1 & ~0xffULL) != 0ULL) return (uint64_t)-2LL;
+        pthread_mutex_lock(&smp->lock);
+        uint64_t res = (smp->c[tgt].state == SMP_ON) ? 0ULL : (smp->c[tgt].state == SMP_PENDING) ? 2ULL : 1ULL;
+        pthread_mutex_unlock(&smp->lock);
+        return res;
     }
     case 0x84000008ULL: case 0x84000009ULL:
-        if (out_shutdown) *out_shutdown = true;
+        if (out_sd) *out_sd = true;
         return 0ULL;
     default: return (uint64_t)-1LL;
     }

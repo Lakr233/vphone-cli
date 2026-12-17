@@ -63,8 +63,8 @@ enum { VQ_DESC = 0, VQ_DRIVER = 1, VQ_DEVICE = 2 };
 typedef enum { DEV_KIND_NONE = 0, DEV_KIND_BLK, DEV_KIND_VSOCK, DEV_KIND_NET } dev_kind_t;
 typedef struct { uint16_t size, msix_vector, enable, last_avail_idx; uint64_t ring_addr[3]; } virtq_t;
 typedef struct {
-    bool active, is_loopback; int fd; uint64_t local_cid, peer_cid;
-    uint32_t local_port, peer_port, rx_cnt, peer_buf_alloc, peer_fwd_cnt, shutdown_flags;
+    bool active, is_loopback, connecting; int fd; uint64_t local_cid, peer_cid;
+    uint32_t local_port, peer_port, rx_cnt, last_cred_rx, peer_buf_alloc, peer_fwd_cnt, shutdown_flags;
 } vsock_conn_t;
 typedef struct { bool fire, is_msi; uint64_t addr; uint32_t data, spi; } pending_irq_t;
 typedef struct { uint8_t *base; uint32_t len; } iov_seg_t;
@@ -86,7 +86,7 @@ typedef struct {
         struct { int fd; bool read_only; struct virtio_blk_config cfg; } blk;
         struct {
             struct virtio_vsock_config cfg; char *unix_sock_path; vsock_conn_t conns[VSOCK_MAX_CONNS];
-            int wakeup_pipe[2]; pthread_t thread; bool thread_running, stop;
+            int wakeup_pipe[2], listen_fd; uint32_t next_host_port; pthread_t thread; bool thread_running, stop;
         } vsock;
         struct { struct virtio_net_config cfg; uint64_t tx_packets; } net;
     } u;
@@ -333,14 +333,17 @@ static void vsock_wakeup_worker(vphone_pci_dev_t *dev) {
 static void *vsock_worker_main(void *arg) {
     vphone_pci_dev_t *dev = arg; uint8_t buf[4096];
     while (1) {
-        struct pollfd pfds[VSOCK_MAX_CONNS + 1]; int conn_idx[VSOCK_MAX_CONNS + 1]; nfds_t nfds = 0;
+        struct pollfd pfds[VSOCK_MAX_CONNS + 2]; int conn_idx[VSOCK_MAX_CONNS + 2]; nfds_t nfds = 0;
         pthread_mutex_lock(&dev->lock);
         if (dev->u.vsock.stop) { pthread_mutex_unlock(&dev->lock); break; }
         pfds[nfds] = (struct pollfd){ .fd = dev->u.vsock.wakeup_pipe[0], .events = POLLIN }; conn_idx[nfds++] = -1;
-        if (vq_has_avail(dev->bus, &dev->vqs[0])) {
+        if ((dev->device_status & 0x04U) && dev->vqs[0].enable && dev->vqs[1].enable && vq_has_avail(dev->bus, &dev->vqs[0])) {
+            if (dev->u.vsock.listen_fd >= 0) {
+                pfds[nfds] = (struct pollfd){ .fd = dev->u.vsock.listen_fd, .events = POLLIN }; conn_idx[nfds++] = -2;
+            }
             for (int i = 0; i < VSOCK_MAX_CONNS; i++) {
                 vsock_conn_t *c = &dev->u.vsock.conns[i];
-                if (c->active && !c->is_loopback && c->fd >= 0) {
+                if (c->active && !c->is_loopback && !c->connecting && c->fd >= 0) {
                     pfds[nfds] = (struct pollfd){ .fd = c->fd, .events = POLLIN }; conn_idx[nfds++] = i;
                 }
             }
@@ -352,8 +355,25 @@ static void *vsock_worker_main(void *arg) {
         pthread_mutex_lock(&dev->lock);
         for (nfds_t p = 1; p < nfds; p++) {
             if (!(pfds[p].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+            if (conn_idx[p] == -2) {
+                int cfd = accept(dev->u.vsock.listen_fd, NULL, NULL);
+                if (cfd >= 0) {
+                    int fl = fcntl(cfd, F_GETFL, 0); if (fl >= 0) fcntl(cfd, F_SETFL, fl | O_NONBLOCK);
+                    vsock_conn_t *nc = NULL;
+                    for (int i = 0; i < VSOCK_MAX_CONNS; i++) if (!dev->u.vsock.conns[i].active) { nc = &dev->u.vsock.conns[i]; break; }
+                    if (nc && vq_has_avail(dev->bus, &dev->vqs[0])) {
+                        uint32_t hport = 40000U + (dev->u.vsock.next_host_port++ & 0x3fffU);
+                        *nc = (vsock_conn_t){ .active = true, .connecting = true, .fd = cfd,
+                                              .local_cid = dev->u.vsock.cfg.guest_cid, .peer_cid = 2ULL,
+                                              .local_port = 1339U, .peer_port = hport };
+                        vsock_send_reply_locked(dev, 2ULL, nc->local_cid, hport, nc->local_port,
+                                                VSOCK_OP_REQ, 0U, 0U, NULL, 0U, irqs, &nirq);
+                    } else close(cfd);
+                }
+                continue;
+            }
             vsock_conn_t *c = &dev->u.vsock.conns[conn_idx[p]];
-            if (!c->active || c->fd < 0 || !vq_has_avail(dev->bus, &dev->vqs[0])) continue;
+            if (!c->active || c->connecting || c->fd < 0 || !vq_has_avail(dev->bus, &dev->vqs[0])) continue;
             ssize_t n = read(c->fd, buf, sizeof(buf));
             if (n > 0) {
                 vsock_send_reply_locked(dev, c->peer_cid, c->local_cid, c->peer_port, c->local_port,
@@ -406,6 +426,9 @@ static void vsock_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t *irqs, u
             vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
                                     ok ? VSOCK_OP_RESP : VSOCK_OP_RST, 0U, 0U, NULL, 0U, irqs, nirq);
             if (ok && !c->is_loopback) vsock_wakeup_worker(dev);
+        } else if (hdr.op == VSOCK_OP_RESP && c) {
+            c->connecting = false; c->peer_buf_alloc = hdr.buf_alloc; c->peer_fwd_cnt = hdr.fwd_cnt;
+            vsock_wakeup_worker(dev);
         } else if (hdr.op == VSOCK_OP_RW && c && plen > 0) {
             uint8_t sbuf[4096], *tmp = (plen <= sizeof(sbuf)) ? sbuf : malloc(plen);
             if (tmp) {
@@ -417,8 +440,18 @@ static void vsock_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t *irqs, u
                     for (uint32_t off = 0; off < plen;) {
                         ssize_t w = write(c->fd, tmp + off, plen - off);
                         if (w < 0 && errno == EINTR) continue;
+                        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                            struct pollfd wp = { .fd = c->fd, .events = POLLOUT };
+                            if (poll(&wp, 1, 50) > 0) continue;
+                            break;
+                        }
                         if (w < 0) break;
                         off += (uint32_t)w;
+                    }
+                    if (c->rx_cnt - c->last_cred_rx >= 16384U) {
+                        c->last_cred_rx = c->rx_cnt;
+                        vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
+                                                VSOCK_OP_CRED_UPD, 0U, c->rx_cnt, NULL, 0U, irqs, nirq);
                     }
                 }
                 if (tmp != sbuf) free(tmp);
@@ -672,6 +705,8 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
             pthread_mutex_unlock(&dev->lock);
             if (dev->u.vsock.thread_running) pthread_join(dev->u.vsock.thread, NULL);
             for (int i = 0; i < VSOCK_MAX_CONNS; i++) vsock_close_conn_locked(&dev->u.vsock.conns[i]);
+            if (dev->u.vsock.listen_fd >= 0) close(dev->u.vsock.listen_fd);
+            if (dev->u.vsock.unix_sock_path) unlink(dev->u.vsock.unix_sock_path);
             if (dev->u.vsock.wakeup_pipe[0] >= 0) close(dev->u.vsock.wakeup_pipe[0]);
             if (dev->u.vsock.wakeup_pipe[1] >= 0) close(dev->u.vsock.wakeup_pipe[1]);
             free(dev->u.vsock.unix_sock_path);
@@ -707,9 +742,19 @@ int vphone_pci_attach_vsock(vphone_pci_bus_t *bus, uint64_t guest_cid, const cha
     vphone_pci_dev_t *dev = &bus->slots[2];
     dev->u.vsock.cfg.guest_cid = guest_cid;
     dev->dev_cfg = &dev->u.vsock.cfg; dev->dev_cfg_len = sizeof(dev->u.vsock.cfg);
-    dev->u.vsock.wakeup_pipe[0] = dev->u.vsock.wakeup_pipe[1] = -1;
+    dev->u.vsock.wakeup_pipe[0] = dev->u.vsock.wakeup_pipe[1] = dev->u.vsock.listen_fd = -1;
     if ((unix_sock && !(dev->u.vsock.unix_sock_path = strdup(unix_sock))) ||
         pipe(dev->u.vsock.wakeup_pipe) < 0) goto fail;
+    if (unix_sock) {
+        int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
+        struct sockaddr_un sa = { .sun_family = AF_UNIX };
+        snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", unix_sock);
+        unlink(unix_sock);
+        if (lfd >= 0 && bind(lfd, (struct sockaddr *)&sa, sizeof(sa)) == 0 && listen(lfd, 8) == 0) {
+            int fl = fcntl(lfd, F_GETFL, 0); if (fl >= 0) fcntl(lfd, F_SETFL, fl | O_NONBLOCK);
+            dev->u.vsock.listen_fd = lfd;
+        } else if (lfd >= 0) close(lfd);
+    }
     for (int i = 0; i < 2; i++) {
         int fl = fcntl(dev->u.vsock.wakeup_pipe[i], F_GETFL, 0);
         if (fl >= 0) fcntl(dev->u.vsock.wakeup_pipe[i], F_SETFL, fl | O_NONBLOCK);

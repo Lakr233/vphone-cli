@@ -140,6 +140,8 @@ vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t 
 
         PGDeviceDescriptor *devDesc = [[PGDeviceDescriptor alloc] init];
         devDesc.device = mtl; devDesc.mmioLength = VPHONE_PG_MMIO_SIZE; devDesc.displayPortCount = 1;
+        if ([devDesc respondsToSelector:NSSelectorFromString(@"setEnableProcessIsolation:")])
+            [devDesc setValue:@NO forKey:@"enableProcessIsolation"];
         if ([devDesc respondsToSelector:@selector(setMemoryMapDescriptor:)]) devDesc.memoryMapDescriptor = mmapDesc;
         if ([devDesc respondsToSelector:@selector(setUsingIOSurfaceMapper:)]) devDesc.usingIOSurfaceMapper = (obj->_iosfcDevice != nil);
         devDesc.raiseInterrupt = ^(uint32_t v) { (void)v; [pg_live(weakObj) setSPI:VPHONE_SPI_GFX raise:true]; };
@@ -155,6 +157,8 @@ vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t 
         PGDisplayDescriptor *dispDesc = [[PGDisplayDescriptor alloc] init];
         dispDesc.name = @"vPhone";
         dispDesc.sizeInMillimeters = NSMakeSize((double)width * 25.4 / 326.0, (double)height * 25.4 / 326.0);
+        if ([dispDesc respondsToSelector:NSSelectorFromString(@"setScaleFactor:")])
+            [dispDesc setValue:@2 forKey:@"scaleFactor"];
         dispDesc.queue = obj->_displayQueue;
         dispDesc.modeChangeHandler = ^(PGDisplayCoord_t px, OSType fmt) {
             (void)fmt;
