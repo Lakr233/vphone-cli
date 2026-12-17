@@ -4,16 +4,26 @@ Run `vphone` on an Apple Silicon Mac with **Full System Integrity Protection (`c
 
 You need an Apple Silicon Mac (M3 / M4 / M5 / M6 verified) running macOS 15 or newer.
 
-## Recommended: Full SIP with `VPhoneHypervisor` (`vphone-hv`)
+## Recommended: Full SIP with `VPhoneHypervisor` (`vphone-hv`, default backend)
 
-`VPhoneHypervisor` runs unmodified Apple `vresearch1` / `vphone600` (`SPTM -> TXM -> XNU -> arm64e EL0`) stacks directly on Apple's public `Hypervisor.framework` using **only** the public `com.apple.security.hypervisor` entitlement.
+`VPhoneHypervisor` ships inside `VPhone.bundle/Contents/MacOS/vphone-hv` as the default `vphone-cli` backend (`--backend hypervisor`) and also builds standalone. It runs unmodified Apple `vresearch1` / `vphone600` (`SPTM -> TXM -> XNU -> arm64e EL0`) stacks directly on Apple's public `Hypervisor.framework` using **only** the public `com.apple.security.hypervisor` entitlement.
 
 ### Requirements
 
 - **Full SIP enabled** (`csrutil status` reports `System Integrity Protection status: enabled.`).
-- **Xcode Command Line Tools** (`xcode-select --install`) — full Xcode, Python, and Homebrew are not required.
+- **Xcode Command Line Tools** (`xcode-select --install`) for standalone builds — full Xcode, Python, and Homebrew are not required at runtime.
 
-### Build and verify entitlements
+### Using `vphone-cli` under Full SIP
+
+```sh
+vphone-cli host preflight                         # verifies vphone-hv (hypervisor) under Full SIP
+vphone-cli vm create myphone --template <id>      # clones and boots from a template under Full SIP
+vphone-cli vm launch myphone                      # launches with vphone-hv (default backend)
+vphone-cli vm config myphone --backend pv3        # switch one VM to PV=3 advanced research mode
+vphone-cli vm config myphone --backend hypervisor # switch back to Full-SIP hypervisor backend
+```
+
+### Standalone build and entitlement check
 
 ```sh
 cd VPhoneHypervisor

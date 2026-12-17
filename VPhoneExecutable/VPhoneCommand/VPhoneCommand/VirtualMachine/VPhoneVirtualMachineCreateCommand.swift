@@ -78,6 +78,8 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
     @Option(name: .long, help: "Unlock the guest when it starts: on | off (default)")
     var unlockAtStartup: String?
     @Flag(name: .long, help: "Give the guest a USB Bluetooth dongle from the Mac at boot") var hardwareBluetooth = false
+    @Option(name: .long, help: "Virtualization backend: hypervisor (default, Full-SIP) | pv3 (Virtualization.framework PV=3)")
+    var backend: VPhoneBackend?
     @Option(help: ArgumentHelp("Clone the VM from this template (vm template list)", valueName: "id"))
     var template: String?
     @Flag(help: "Build the VM on its own, with SEP and Data volume keys of its own, instead of from a template")
@@ -241,14 +243,17 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
             .automatic
         }
 
-        // Resolved up front: a create boots the guest four times, and this is
-        // also where a missing vphone-vm should be reported — before any of the
-        // long-running download and patch work, not after it. A clone from a
-        // named template that skips its first boot starts no guest at all.
+        let selectedBackend = backend ?? .default
+
+        // Resolve the boot launcher up front for the target backend (default
+        // `hypervisor` = Full-SIP `vphone-hv`, needing zero PV=3/AMFI checks).
+        // DFU restore resolves `.pv3` lazily only when a restore actually runs.
+        // A clone from a named template that skips its first boot starts no
+        // guest at all.
         let launcher: VPhoneGuestLaunchPlanner? = if case .identifier = templateUse, skipFirstBoot {
             nil
         } else {
-            try VPhoneGuestLaunchPlanner()
+            try VPhoneGuestLaunchPlanner(backend: selectedBackend)
         }
 
         var sources = VPhoneFirmwareSources(iphoneSource: nil, cloudosSource: nil)
@@ -317,6 +322,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
             skipsFirstBoot: skipFirstBoot,
             bootstrapLayout: bootstrap,
             slimming: slimming.resolve(),
+            backend: selectedBackend,
         ))
         if let created = try? lib.library.bundle(named: name) {
             VPhonePatchPresetStore.warnOnBluetoothMismatch(created)

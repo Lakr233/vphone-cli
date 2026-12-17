@@ -28,13 +28,13 @@ vphone-cli는 보안 연구, 리버스 엔지니어링, 디버깅을 위해 Appl
 
 | 프로그램 | 역할 |
 | --- | --- |
-| `vphone-hv` | `com.apple.security.hypervisor` 권한만으로 실행되는 Full SIP `Hypervisor.framework` VMM(`VPhoneHypervisor`). |
+| `vphone-hv` | `com.apple.security.hypervisor` 권한만으로 실행되는 기본 Full SIP `Hypervisor.framework` VMM(`VPhoneHypervisor`, `VPhone.bundle` 포함 및 단독 빌드 지원). |
 | `vphone-launchpad` | `VPhone.bundle`을 내려받아 설치하고 머신을 관리하는 Mac 앱입니다. 별도로 배포됩니다. |
 | `vphone-cli` | 펌웨어를 준비하고 패치하며, 시스템을 복원하고 가상 머신을 관리합니다. |
-| `vphone-vm` | 구버전 `Virtualization.framework` PV=3 가상 머신 및 창 프로세스입니다. |
+| `vphone-vm` | 고급 보안 연구용 선택적 `Virtualization.framework` PV=3 가상 머신 및 창 프로세스(`--backend pv3`). |
 | `vphoned` | 가상 머신 안의 제어 서비스입니다. 창의 기능과 API가 이를 통해 동작합니다. |
 
-`vphone-cli`, `vphone-vm`, `vphoned`는 `VPhone.bundle`에 함께 포함되어 배포됩니다. Launchpad는 이 번들 안의 `vphone-cli`로 각 가상 머신을 제어하며, 터미널에서 `vphone-cli`를 직접 실행할 수도 있습니다.
+`vphone-cli`, `vphone-hv`, `vphone-vm`, `vphoned`는 `VPhone.bundle`에 함께 포함되어 배포됩니다. Launchpad는 이 번들 안의 `vphone-cli`로 각 가상 머신을 제어하며, 터미널에서 `vphone-cli`를 직접 실행할 수도 있습니다.
 
 ## 함께 보기
 

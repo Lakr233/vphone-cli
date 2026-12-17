@@ -4,16 +4,26 @@
 
 macOS 15 以降を搭載した Apple Silicon Mac（M3 / M4 / M5 / M6 で検証済み）が必要です。
 
-## 推奨：Full SIP 対応の `VPhoneHypervisor`（`vphone-hv`）
+## 推奨：Full SIP 対応の `VPhoneHypervisor`（`vphone-hv`・デフォルトバックエンド）
 
-`VPhoneHypervisor` は、Apple 公開の `Hypervisor.framework` 上で未改変の Apple `vresearch1` / `vphone600`（`SPTM -> TXM -> XNU -> arm64e EL0`）スタックを直接実行します。必要なのは**公開エンタイトルメント `com.apple.security.hypervisor` のみ**です。
+`VPhoneHypervisor` は `VPhone.bundle/Contents/MacOS/vphone-hv` に同梱され、`vphone-cli` のデフォルトバックエンド（`--backend hypervisor`）として動作するほか、単体ビルドも可能です。Apple 公開の `Hypervisor.framework` 上で未改変の Apple `vresearch1` / `vphone600`（`SPTM -> TXM -> XNU -> arm64e EL0`）スタックを直接実行し、必要なのは**公開エンタイトルメント `com.apple.security.hypervisor` のみ**です。
 
 ### 要件
 
 - **Full SIP が有効**であること（`csrutil status` が `System Integrity Protection status: enabled.` を返すこと）。
-- **Xcode Command Line Tools**（`xcode-select --install`）。フル版 Xcode、Python、Homebrew は不要です。
+- 単体ビルドには **Xcode Command Line Tools**（`xcode-select --install`）のみ必要です。実行時にフル版 Xcode、Python、Homebrew は不要です。
 
-### ビルドとエンタイトルメントの確認
+### Full SIP 環境での `vphone-cli` の使い方
+
+```sh
+vphone-cli host preflight                         # Full SIP 下で vphone-hv（hypervisor）を確認
+vphone-cli vm create myphone --template <id>      # Full SIP 下でテンプレートから作成・初回起動
+vphone-cli vm launch myphone                      # デフォルトの vphone-hv バックエンドで起動
+vphone-cli vm config myphone --backend pv3        # 高度な研究向けに PV=3 バックエンドへ切替
+vphone-cli vm config myphone --backend hypervisor # Full-SIP の hypervisor バックエンドへ戻す
+```
+
+### 単体ビルドとエンタイトルメントの確認
 
 ```sh
 cd VPhoneHypervisor

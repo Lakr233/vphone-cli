@@ -1,4 +1,5 @@
 import ArgumentParser
+import Darwin
 import Foundation
 
 // MARK: - Manifest values the Command can take as arguments
@@ -7,6 +8,7 @@ import Foundation
 /// the type: the manifest is a data model and has no other reason to know that
 /// a command line exists.
 extension VPhoneVirtualMachineManifest.PlatformFusing: ExpressibleByArgument {}
+extension VPhoneBackend: ExpressibleByArgument {}
 
 // MARK: - VPhoneBootCommand
 
@@ -75,6 +77,9 @@ public struct VPhoneBootCommand: ParsableCommand {
     )
     public var installIPA: URL?
 
+    @Option(help: "Virtualization backend override: hypervisor (default, Full-SIP) | pv3 (Virtualization.framework PV=3)")
+    public var backend: VPhoneBackend?
+
     public init() {}
 
     /// Construct a forwarding command without leaving any ArgumentParser
@@ -88,6 +93,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         kernelDebugPort: Int? = nil,
         vphonedBin: String = ".vphoned.signed",
         installIPA: URL? = nil,
+        backend: VPhoneBackend? = nil,
     ) {
         self.config = config
         self.dfu = dfu
@@ -97,6 +103,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         self.kernelDebugPort = kernelDebugPort
         self.vphonedBin = vphonedBin
         self.installIPA = installIPA
+        self.backend = backend
     }
 
     /// DFU mode is always headless.
@@ -209,6 +216,441 @@ public struct VPhoneBootCommand: ParsableCommand {
 
         init(_ description: String) {
             self.description = description
+        }
+    }
+}
+
+// MARK: - VPhoneHypervisorBootPlanner
+
+/// Direct-boot staging and argument synthesis for `vphone-hv`, the Full-SIP
+/// `Hypervisor.framework` backend.
+///
+/// `vphone-hv` boots SPTM, TXM, XNU, DeviceTree, TrustCache, and OpenSEP/SEPOS
+/// directly without AVPBooter or private Virtualization.framework entitlements.
+/// Those personalized boot artifacts live on the guest Disk.img's Preboot volume
+/// under `<96-hex-boot-manifest-hash>/`; `cfw install` stages them into
+/// `<bundle>/hv-fw/`, and launching an older restored machine stages them lazily
+/// from a read-only mount of Preboot (no root required).
+public enum VPhoneHypervisorBootPlanner {
+    public static let firmwareDirectoryName = "hv-fw"
+    public static let bootManifestHashFileName = "boot-manifest-hash.txt"
+    public static let vsockSocketFileName = "vphone-vsock.sock"
+
+    public enum Error: Swift.Error, CustomStringConvertible, LocalizedError {
+        case missingBootManifestHash(URL)
+        case missingStagedFirmware(URL, missing: [String])
+        case prebootStagingFailed(String)
+
+        public var description: String {
+            switch self {
+            case let .missingBootManifestHash(dir):
+                "Missing or invalid \(bootManifestHashFileName) in \(dir.path). Run `vphone-cli cfw install` or verify the VM's Preboot volume."
+            case let .missingStagedFirmware(dir, missing):
+                "Missing staged hypervisor firmware in \(dir.path): \(missing.joined(separator: ", "))."
+            case let .prebootStagingFailed(reason):
+                "Could not stage hypervisor firmware from Preboot: \(reason)"
+            }
+        }
+
+        public var errorDescription: String? { description }
+    }
+
+    public static func firmwareDirectory(in bundleURL: URL) -> URL {
+        bundleURL.appendingPathComponent(firmwareDirectoryName, isDirectory: true)
+    }
+
+    public static func vsockSocketURL(in bundleURL: URL) -> URL {
+        bundleURL.appendingPathComponent(vsockSocketFileName)
+    }
+
+    /// True if `text` is a 96-hex-character (48-byte SHA-384) boot-manifest-hash.
+    public static func isBootManifestHash(_ text: String) -> Bool {
+        text.count == 96 && text.utf8.allSatisfy { byte in
+            (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x41 && byte <= 0x46)
+                || (byte >= 0x61 && byte <= 0x66)
+        }
+    }
+
+    /// Reads and validates `<bundle>/hv-fw/boot-manifest-hash.txt`.
+    public static func readBootManifestHash(in bundleURL: URL) -> String? {
+        let url = firmwareDirectory(in: bundleURL).appendingPathComponent(bootManifestHashFileName)
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isBootManifestHash(trimmed) ? trimmed : nil
+    }
+
+    /// Whether `<bundle>/hv-fw/` has all required direct-boot components and a
+    /// valid 96-hex `boot-manifest-hash.txt`.
+    public static func hasStagedFirmware(in bundleURL: URL) -> Bool {
+        guard readBootManifestHash(in: bundleURL) != nil else { return false }
+        return missingRequiredFirmware(in: firmwareDirectory(in: bundleURL)).isEmpty
+    }
+
+    private static let requiredGroups: [(label: String, candidates: [String])] = [
+        ("sptm", ["sptm.raw", "sptm.im4p", "sptm.img4"]),
+        ("txm", ["txm.raw", "txm.im4p", "txm.img4"]),
+        ("kernelcache", ["kc.raw", "kc.im4p", "kernelcache.img4"]),
+        ("devicetree", ["dt.raw", "dt.im4p", "devicetree.img4"]),
+        ("trustcache", ["trustcache.raw", "trustcache.im4p", "trustcache.img4"]),
+    ]
+
+    public static func missingRequiredFirmware(in fwDir: URL) -> [String] {
+        let fm = FileManager.default
+        return requiredGroups.compactMap { group in
+            group.candidates.contains { fm.isReadableFile(atPath: fwDir.appendingPathComponent($0).path) }
+                ? nil
+                : group.label
+        }
+    }
+
+    /// Translates a `VPhoneBundle` (and optional `VPhoneBootCommand`) into the
+    /// argument vector for `vphone-hv`.
+    public static func arguments(
+        for bundle: VPhoneBundle,
+        boot: VPhoneBootCommand? = nil,
+        resources: VPhoneResources = .resolve(),
+        netFileDescriptor: Int32? = nil,
+    ) throws -> [String] {
+        let fwDir = firmwareDirectory(in: bundle.url)
+        guard let bmh = readBootManifestHash(in: bundle.url) else {
+            throw Error.missingBootManifestHash(fwDir)
+        }
+        let missing = missingRequiredFirmware(in: fwDir)
+        guard missing.isEmpty else {
+            throw Error.missingStagedFirmware(fwDir, missing: missing)
+        }
+
+        let disk = try bundle.manifest.resolve(path: bundle.manifest.diskImage, in: bundle.url)
+        let sepStorage = try bundle.manifest.resolve(path: bundle.manifest.sepStorage, in: bundle.url)
+        let smp = max(1, min(Int(bundle.manifest.cpuCount), 4))
+        let dramMB = max(Int(bundle.manifest.memorySize / (1024 * 1024)), 512)
+        let screen = bundle.manifest.screenConfig
+
+        var args: [String] = [
+            "--config", bundle.configURL.path,
+            "--fw-dir", fwDir.path,
+            "--boot-manifest-hash", bmh,
+            "--disk", disk.path,
+            "--boot-disk",
+        ]
+        if FileManager.default.isReadableFile(atPath: sepStorage.path) {
+            args += ["--sep-storage", sepStorage.path]
+        }
+        if let openSEP = resolveOpenSEP(for: bundle, resources: resources) {
+            args += ["--opensep", openSEP.path]
+        }
+        args += [
+            "--vsock-sock", vsockSocketURL(in: bundle.url).path,
+            "--smp", String(smp),
+            "--dram-mb", String(dramMB),
+            "--width", String(screen.width),
+            "--height", String(screen.height),
+            "--wd", "0",
+        ]
+        if boot?.headless == true {
+            args.append("--headless")
+        }
+        if bundle.manifest.networkConfig.mode != .off {
+            let rawMAC = bundle.manifest.networkConfig.macAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rawMAC.isEmpty {
+                let mac = (try? VPhoneNetworking.normalizeMACAddress(rawMAC)) ?? rawMAC
+                args += ["--mac", mac]
+            }
+        }
+        if let netFileDescriptor, netFileDescriptor >= 0 {
+            args += ["--net-fd", String(netFileDescriptor)]
+        }
+        return args
+    }
+
+    /// Resolves `OpenSEP.bin` for `vphone-hv`: prefers the machine's own copy
+    /// when it is OpenSEP, falling back to the bundle's shipped `OpenSEP.bin`.
+    private static func resolveOpenSEP(for bundle: VPhoneBundle, resources: VPhoneResources) -> URL? {
+        if let name = bundle.manifest.romImages?.avpSEPBooter,
+           let candidate = try? bundle.manifest.resolve(path: name, in: bundle.url),
+           VPhoneSEPROM.kind(at: candidate) == .openSEP
+        {
+            return candidate
+        }
+        let fallback = VPhoneSEPROM.openSEPSource(resources: resources)
+        return FileManager.default.isReadableFile(atPath: fallback.path) ? fallback : nil
+    }
+
+    // MARK: - Preboot Staging
+
+    private struct ComponentSpec {
+        let outputName: String
+        let fourcc: String
+        let required: Bool
+        let candidatePaths: [String]
+    }
+
+    private static let prebootComponents: [ComponentSpec] = [
+        ComponentSpec(
+            outputName: "sptm.img4",
+            fourcc: "sptm",
+            required: true,
+            candidatePaths: [
+                "usr/standalone/firmware/FUD/Ap,SecurePageTableMonitor.img4",
+                "usr/standalone/firmware/FUD/Ap,SPTM.img4",
+                "usr/standalone/firmware/FUD/SPTM.img4",
+                "usr/standalone/firmware/SPTM.img4",
+                "usr/standalone/firmware/sptm.img4",
+            ],
+        ),
+        ComponentSpec(
+            outputName: "txm.img4",
+            fourcc: "trxm",
+            required: true,
+            candidatePaths: [
+                "usr/standalone/firmware/FUD/Ap,TrustedExecutionMonitor.img4",
+                "usr/standalone/firmware/FUD/TrustedExecutionMonitor.img4",
+                "usr/standalone/firmware/txm.img4",
+            ],
+        ),
+        ComponentSpec(
+            outputName: "kernelcache.img4",
+            fourcc: "krnl",
+            required: true,
+            candidatePaths: [
+                "System/Library/Caches/com.apple.kernelcaches/kernelcache",
+            ],
+        ),
+        ComponentSpec(
+            outputName: "devicetree.img4",
+            fourcc: "dtre",
+            required: true,
+            candidatePaths: [
+                "usr/standalone/firmware/devicetree.img4",
+            ],
+        ),
+        ComponentSpec(
+            outputName: "trustcache.img4",
+            fourcc: "trst",
+            required: true,
+            candidatePaths: [
+                "usr/standalone/firmware/FUD/StaticTrustCache.img4",
+                "usr/standalone/firmware/StaticTrustCache.img4",
+                "usr/standalone/firmware/FUD/Ap,StaticTrustCache.img4",
+                "usr/standalone/firmware/trustcache.img4",
+            ],
+        ),
+        ComponentSpec(
+            outputName: "sep-firmware.img4",
+            fourcc: "sepi",
+            required: false,
+            candidatePaths: [
+                "usr/standalone/firmware/sep-firmware.img4",
+                "usr/standalone/firmware/FUD/sep-firmware.img4",
+                "usr/standalone/firmware/FUD/SEP.img4",
+            ],
+        ),
+    ]
+
+    /// Extracts the four-character IM4P payload tag from the header of a DER
+    /// `IMG4` or `IM4P` blob (first few hundred bytes), or nil if absent.
+    static func im4pFourCC(in data: Data) -> String? {
+        let magic = Data("IM4P".utf8)
+        let searchEnd = min(data.count, 512)
+        guard let range = data.range(of: magic, in: 0 ..< searchEnd) else { return nil }
+        let after = range.upperBound
+        // DER IA5String tag (0x16), length 4 (0x04), then 4 ASCII bytes.
+        guard after + 6 <= data.count, data[after] == 0x16, data[after + 1] == 0x04 else {
+            return nil
+        }
+        return String(decoding: data[(after + 2) ..< (after + 6)], as: UTF8.self)
+    }
+
+    /// Stages direct-boot firmware from an already-mounted Preboot volume root
+    /// (`VPhoneConfinedDirectory`) into `destinationDir` (e.g., `<bundle>/hv-fw`
+    /// or a temporary staging folder). Returns the 96-hex boot-manifest-hash.
+    @discardableResult
+    public static func stageFirmware(
+        fromPreboot root: VPhoneConfinedDirectory,
+        into destinationDir: URL,
+    ) throws -> String {
+        let entries = try root.entries()
+        let hashDirs = entries.filter { name in
+            isBootManifestHash(name) && ((try? root.isDirectory(name)) == true)
+        }
+        let chosenHash = hashDirs.first { hash in
+            ((try? root.isRegularFile("\(hash)/usr/standalone/firmware/devicetree.img4")) == true)
+                || ((try? root.isRegularFile("\(hash)/System/Library/Caches/com.apple.kernelcaches/kernelcache")) == true)
+        } ?? hashDirs.first
+        guard let bootHash = chosenHash else {
+            throw Error.prebootStagingFailed("no 96-hex boot-manifest-hash directory found on Preboot")
+        }
+
+        // Collect all regular files under `<hash>/usr/standalone/firmware` (and
+        // its subdirectories) and `<hash>/System/Library/Caches/com.apple.kernelcaches`
+        // for IM4P fourcc fallback discovery when a component uses an alternate name.
+        var scannedByFourCC: [String: String]?
+        func fourCCIndex() -> [String: String] {
+            if let existing = scannedByFourCC { return existing }
+            var index: [String: String] = [:]
+            let roots = [
+                "\(bootHash)/usr/standalone/firmware",
+                "\(bootHash)/System/Library/Caches/com.apple.kernelcaches",
+            ]
+            var queue = roots
+            while let relDir = queue.first {
+                queue.removeFirst()
+                guard let dir = try? root.directory(relDir),
+                      let children = try? dir.entries()
+                else { continue }
+                for child in children {
+                    let relPath = "\(relDir)/\(child)"
+                    if (try? root.isDirectory(relPath)) == true {
+                        queue.append(relPath)
+                    } else if (try? root.isRegularFile(relPath)) == true,
+                              let bytes = try? root.readData(relPath),
+                              let fourcc = im4pFourCC(in: bytes),
+                              index[fourcc] == nil
+                    {
+                        index[fourcc] = relPath
+                    }
+                }
+            }
+            scannedByFourCC = index
+            return index
+        }
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: destinationDir, withIntermediateDirectories: true)
+
+        var missing: [String] = []
+        for spec in prebootComponents {
+            let directPath = spec.candidatePaths
+                .map { "\(bootHash)/\($0)" }
+                .first { (try? root.isRegularFile($0)) == true }
+            let resolvedPath = directPath ?? fourCCIndex()[spec.fourcc]
+            guard let sourcePath = resolvedPath else {
+                if spec.required { missing.append(spec.outputName) }
+                continue
+            }
+            let payload = try root.readData(sourcePath)
+            try payload.write(to: destinationDir.appendingPathComponent(spec.outputName), options: .atomic)
+        }
+
+        guard missing.isEmpty else {
+            throw Error.prebootStagingFailed(
+                "Preboot \(bootHash) is missing required firmware: \(missing.joined(separator: ", "))",
+            )
+        }
+
+        try Data((bootHash + "\n").utf8).write(
+            to: destinationDir.appendingPathComponent(bootManifestHashFileName),
+            options: .atomic,
+        )
+        return bootHash
+    }
+
+    /// Lazily stages `<bundle>/hv-fw/` from the VM's `Disk.img` Preboot volume
+    /// when not already staged. Uses a read-only `diskutil` attach/mount and
+    /// needs no root privileges.
+    public static func stageFirmwareIfNeeded(for bundle: VPhoneBundle) throws {
+        if hasStagedFirmware(in: bundle.url) {
+            return
+        }
+        let disk = try bundle.manifest.resolve(path: bundle.manifest.diskImage, in: bundle.url)
+        guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: disk) else {
+            throw Error.prebootStagingFailed("disk image not found at \(disk.path)")
+        }
+
+        var template = Array("/private/var/tmp/vphone-hvfw.XXXXXXXX".utf8CString)
+        let workPath = template.withUnsafeMutableBufferPointer { buffer in
+            mkdtemp(buffer.baseAddress!).map { String(cString: $0) }
+        }
+        guard let workPath else {
+            throw Error.prebootStagingFailed("cannot create work directory: \(String(cString: strerror(errno)))")
+        }
+        let work = URL(fileURLWithPath: workPath, isDirectory: true)
+        let mountPoint = work.appendingPathComponent("preboot", isDirectory: true)
+        defer {
+            _ = rmdir(mountPoint.path)
+            _ = rmdir(work.path)
+        }
+        guard mkdir(mountPoint.path, 0o700) == 0 else {
+            throw Error.prebootStagingFailed("cannot create mount point: \(String(cString: strerror(errno)))")
+        }
+
+        let attach = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/usr/sbin/diskutil"),
+            ["image", "attach", "-readOnly", "-noMount", disk.path],
+        )
+        let disks = VPhoneGuestDiskLayout.attachedDisks(fromAttachOutput: attach.stdout)
+        guard attach.succeeded, let whole = disks.wholeDisk, VPhoneGuestDiskLayout.isDeviceName(whole) else {
+            if let leftover = disks.wholeDisk.flatMap({ VPhoneGuestDiskLayout.isDeviceName($0) ? $0 : nil }) {
+                ejectDisk(leftover)
+            }
+            let detail = attach.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw Error.prebootStagingFailed("diskutil image attach failed: \(detail)")
+        }
+        defer { ejectDisk(whole) }
+
+        guard let store = disks.store, VPhoneGuestDiskLayout.isDeviceName(store) else {
+            throw Error.prebootStagingFailed("disk image on \(whole) has no APFS partition")
+        }
+        let infoResult = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/usr/sbin/diskutil"),
+            ["info", "-plist", store],
+        )
+        guard infoResult.succeeded,
+              let infoPlist = try? PropertyListSerialization.propertyList(
+                  from: Data(infoResult.stdout.utf8), format: nil,
+              ) as? [String: Any],
+              let container = infoPlist["APFSContainerReference"] as? String,
+              VPhoneGuestDiskLayout.isDeviceName(container)
+        else {
+            throw Error.prebootStagingFailed("\(store) is not an APFS physical store")
+        }
+
+        let listResult = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/usr/sbin/diskutil"),
+            ["apfs", "list", "-plist", container],
+        )
+        guard listResult.succeeded else {
+            throw Error.prebootStagingFailed("diskutil apfs list failed for \(container)")
+        }
+        let prebootDevice = try VPhoneGuestDiskLayout.prebootVolume(
+            fromAPFSList: Data(listResult.stdout.utf8),
+            container: container,
+            physicalStore: store,
+        )
+
+        let mountResult = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/usr/sbin/diskutil"),
+            ["mount", "-readOnly", "-mountOptions", "nosuid,nodev,noowners,nobrowse", "-mountPoint", mountPoint.path, prebootDevice],
+        )
+        guard mountResult.succeeded else {
+            let detail = mountResult.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw Error.prebootStagingFailed("diskutil mount failed for \(prebootDevice): \(detail)")
+        }
+        defer {
+            let unmount = try? VPhoneProcessRunner.runCapturing(
+                URL(fileURLWithPath: "/usr/sbin/diskutil"), ["unmount", mountPoint.path],
+            )
+            if unmount?.succeeded != true {
+                _ = try? VPhoneProcessRunner.runCapturing(
+                    URL(fileURLWithPath: "/usr/sbin/diskutil"), ["unmount", "force", mountPoint.path],
+                )
+            }
+        }
+
+        let fwDir = firmwareDirectory(in: bundle.url)
+        do {
+            let prebootRoot = try VPhoneConfinedDirectory.pin(absolutePath: work.path).mountedVolume("preboot")
+            _ = try stageFirmware(fromPreboot: prebootRoot, into: fwDir)
+        }
+        try VPhoneHostFilePermissions.makeAccessible(at: fwDir)
+    }
+
+    private static func ejectDisk(_ device: String) {
+        let first = try? VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: "/usr/sbin/diskutil"), ["eject", device])
+        if first?.succeeded != true {
+            _ = try? VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: "/usr/sbin/diskutil"), ["unmountDisk", "force", device])
+            _ = try? VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: "/usr/sbin/diskutil"), ["eject", device])
         }
     }
 }

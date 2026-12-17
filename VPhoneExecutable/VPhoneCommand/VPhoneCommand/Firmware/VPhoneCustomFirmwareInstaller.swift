@@ -658,6 +658,7 @@ struct VPhoneCustomFirmwareInstaller {
             buildVersion: buildVersion,
             boardDeviceTree: boardDeviceTree,
             otaRestore: isOTAUpdate ? restore : nil,
+            stageHypervisorFirmware: mode == .full || (try? bundleDirectory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)) == true,
         ))
         // Selected patches this guest has nothing for, so the receipt does not
         // report them as missing forever: the board audio repair on an
@@ -721,6 +722,13 @@ struct VPhoneCustomFirmwareInstaller {
         // copy exists only after installVphoned staged it successfully.
         if try work.directory.isRegularFile("vphoned") {
             try installSignedDaemonCopy(
+                in: bundleDirectory,
+                work: work,
+                owner: invokingUser.map { ($0.uid, $0.gid) },
+            )
+        }
+        if try work.directory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName) {
+            try installHypervisorFirmware(
                 in: bundleDirectory,
                 work: work,
                 owner: invokingUser.map { ($0.uid, $0.gid) },
@@ -937,6 +945,18 @@ struct VPhoneCustomFirmwareInstaller {
             try work.directory.setOwner("Disk.img", uid: disk.owner, gid: disk.group)
             try work.directory.setMode("Disk.img", disk.mode & 0o777)
             try work.directory.rename("Disk.img", to: "Disk.img", in: bundleDirectory)
+        }
+        if changed,
+           (try? bundleDirectory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)) == true,
+           (try? work.directory.isRegularFile("kernelcache.new")) == true
+        {
+            let hvDir = try bundleDirectory.directory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)
+            try hvDir.replaceFile(
+                "kernelcache.img4",
+                fromFileAt: work.file("kernelcache.new"),
+                mode: 0o666,
+                owner: invokingUser.map { ($0.uid, $0.gid) },
+            )
         }
         // Record the selected identifiers even when the bytes were already present.
         recordKernelcacheReceipt(
@@ -4121,6 +4141,26 @@ struct VPhoneCustomFirmwareInstaller {
         try bundle.replaceFile(".vphoned.signed", fromFileAt: work.file("vphoned"), mode: 0o755, owner: owner)
     }
 
+    /// Hand back the direct-boot firmware staged from Preboot into
+    /// `<bundle>/hv-fw/` with workstation `0777` permissions and caller owner.
+    private func installHypervisorFirmware(
+        in bundle: VPhoneConfinedDirectory,
+        work: WorkDirectory,
+        owner: (uid: uid_t, gid: gid_t)?,
+    ) throws {
+        let dirName = VPhoneHypervisorBootPlanner.firmwareDirectoryName
+        let source = work.file(dirName)
+        let entries = try FileManager.default.contentsOfDirectory(atPath: source.path)
+        let targetDir = try bundle.directory(dirName, create: true, mode: 0o777)
+        if let owner {
+            try? bundle.setOwner(dirName, uid: owner.uid, gid: owner.gid)
+        }
+        try? bundle.setMode(dirName, 0o777)
+        for entry in entries {
+            try targetDir.replaceFile(entry, fromFileAt: source.appendingPathComponent(entry), mode: 0o666, owner: owner)
+        }
+    }
+
     /// The launchd hook, SystemHook and the camera hooks. SystemHook loads the
     /// camera hooks from /usr/lib without a bootstrap or tweak loader.
     ///
@@ -4360,6 +4400,7 @@ struct VPhoneCustomFirmwareInstaller {
         buildVersion: String?,
         boardDeviceTree: URL?,
         otaRestore: VPhoneConfinedDirectory? = nil,
+        stageHypervisorFirmware: Bool = false,
     ) throws -> Set<String> {
         var live = Set<String>()
         // Whether a device-tree patch is enabled. A VM with no plan gets every
@@ -4443,11 +4484,12 @@ struct VPhoneCustomFirmwareInstaller {
         let buildID = "system-systemversion-cfw-build_version"
 
         // Mount only when there is device-tree work to do, a repair to revert,
-        // or a build spoof to apply or revert.
+        // a build spoof to apply or revert, or direct-boot hv-fw staging.
         let mayRevertRepair = repairGroup.contains { !enabled($0.id) && priorGuest.contains($0.id) }
         let wantsBuild = (buildVersion.map { !$0.isEmpty } ?? false) && enabled(buildID)
         let touchesBuild = wantsBuild || priorGuest.contains(buildID)
-        guard otaRestore != nil || rewriteIdentity || !repairsOn.isEmpty || mayRevertRepair || touchesBuild else { return live }
+        let wantsPrebootEdits = otaRestore != nil || rewriteIdentity || !repairsOn.isEmpty || mayRevertRepair || touchesBuild
+        guard wantsPrebootEdits || stageHypervisorFirmware else { return live }
 
         guard
             let preboot = volumes.first(where: { ($0["Roles"] as? [String])?.contains("Preboot") == true }),
@@ -4520,24 +4562,38 @@ struct VPhoneCustomFirmwareInstaller {
                 try replacePayload(path, meta, patched: otaRestore.readData(source), fourcc: "trxm", label: "TXM")
             }
 
-            try buildDeviceTree(
-                deviceTree, in: root, work: work,
-                rewriteIdentity: rewriteIdentity, identity: identity,
-                includeIdentity: includeIdentity, repairGroup: repairGroup, repairsOn: repairsOn,
-                priorGuest: priorGuest, live: &live,
-            )
+            if wantsPrebootEdits {
+                try buildDeviceTree(
+                    deviceTree, in: root, work: work,
+                    rewriteIdentity: rewriteIdentity, identity: identity,
+                    includeIdentity: includeIdentity, repairGroup: repairGroup, repairsOn: repairsOn,
+                    priorGuest: priorGuest, live: &live,
+                )
 
-            // The build-version spoof on the Preboot SystemVersion, its own file
-            // and its own backup. The identifier is shared with the system-volume
-            // copy, which the guest-patch pass already recorded; this keeps the
-            // two copies in step and does not record again. It follows the same
-            // preset parameter / SPOOF_BUILD the system-volume copy does.
-            let version = "Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"
-            if try root.isRegularFile(version) {
-                if wantsBuild, let build = buildVersion {
-                    try patchCopy(of: version, in: root, work: work, verb: "patch-build-version", arguments: [build], backupSafe: !priorGuest.contains(buildID))
-                } else if !enabled(buildID) {
-                    try revertCopy(of: version, in: root)
+                // The build-version spoof on the Preboot SystemVersion, its own file
+                // and its own backup. The identifier is shared with the system-volume
+                // copy, which the guest-patch pass already recorded; this keeps the
+                // two copies in step and does not record again. It follows the same
+                // preset parameter / SPOOF_BUILD the system-volume copy does.
+                let version = "Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"
+                if try root.isRegularFile(version) {
+                    if wantsBuild, let build = buildVersion {
+                        try patchCopy(of: version, in: root, work: work, verb: "patch-build-version", arguments: [build], backupSafe: !priorGuest.contains(buildID))
+                    } else if !enabled(buildID) {
+                        try revertCopy(of: version, in: root)
+                    }
+                }
+            }
+
+            if stageHypervisorFirmware {
+                do {
+                    let bootHash = try VPhoneHypervisorBootPlanner.stageFirmware(
+                        fromPreboot: root,
+                        into: work.file(VPhoneHypervisorBootPlanner.firmwareDirectoryName),
+                    )
+                    print("  [+] Staged hypervisor direct-boot firmware (boot-manifest-hash \(bootHash.prefix(12))…)")
+                } catch {
+                    fputs("warning: could not stage hypervisor firmware from Preboot: \(error)\n", stderr)
                 }
             }
         }

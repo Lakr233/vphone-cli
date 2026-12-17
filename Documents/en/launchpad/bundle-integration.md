@@ -25,7 +25,8 @@ The `VPhone` scheme produces `VPhone.bundle`, and `ValidateBundle.sh` checks it 
 | Path | Role |
 | --- | --- |
 | `Contents/MacOS/vphone-cli` | Unentitled command entry point |
-| `Contents/MacOS/vphone-vm` | VM and window process; private virtualization entitlements |
+| `Contents/MacOS/vphone-hv` | Default Full-SIP `Hypervisor.framework` VMM; public `com.apple.security.hypervisor` entitlement only |
+| `Contents/MacOS/vphone-vm` | Optional PV=3 advanced research VM and window process; private virtualization entitlements |
 | `Contents/MacOS/vphone-escalator` | AMFI allowlist tool for the current VM cdhash |
 | `Contents/MacOS/libswiftCompatibilitySpan.vphone.dylib` | Swift back-deployment library for `vphone-vm` on macOS 15 |
 | `Contents/Resources/guest-resources/vphoned` | Pre-signed guest daemon with its own entitlements; the bundle contains no unsigned copy |

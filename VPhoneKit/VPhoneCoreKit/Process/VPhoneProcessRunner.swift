@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - VPhoneProcessResult
@@ -153,7 +154,19 @@ public enum VPhoneProcessRunner {
         cwd: URL? = nil,
         env: [String: String]? = nil,
         echo: Bool = true,
+        inheritedFileDescriptors: [Int32] = [],
     ) throws -> Int32 {
+        if !inheritedFileDescriptors.isEmpty {
+            return try runForegroundWithInheritedDescriptors(
+                executable,
+                args,
+                cwd: cwd,
+                env: env,
+                echo: echo,
+                inheritedFileDescriptors: inheritedFileDescriptors,
+            )
+        }
+
         let process = Process()
         process.executableURL = executable
         process.arguments = args
@@ -205,5 +218,114 @@ public enum VPhoneProcessRunner {
             _ = tcsetpgrp(ttyFD, savedFg)
         } // take it back
         return process.terminationStatus
+    }
+
+    /// Runs `executable args` via `posix_spawn` so explicitly listed file
+    /// descriptors remain open in the child (Foundation's `Process` uses
+    /// `POSIX_SPAWN_CLOEXEC_DEFAULT` without inheriting extra descriptors).
+    private static func runForegroundWithInheritedDescriptors(
+        _ executable: URL,
+        _ args: [String],
+        cwd: URL?,
+        env: [String: String]?,
+        echo: Bool,
+        inheritedFileDescriptors: [Int32],
+    ) throws -> Int32 {
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+
+        posix_spawn_file_actions_addinherit_np(&actions, STDIN_FILENO)
+        if echo {
+            posix_spawn_file_actions_addinherit_np(&actions, STDOUT_FILENO)
+            posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO)
+        } else {
+            posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
+            posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        }
+        for fd in inheritedFileDescriptors where fd >= 0 {
+            _ = fcntl(fd, F_SETFD, fcntl(fd, F_GETFD, 0) & ~FD_CLOEXEC)
+            posix_spawn_file_actions_addinherit_np(&actions, fd)
+        }
+        if let cwd {
+            if #available(macOS 26.0, *) {
+                posix_spawn_file_actions_addchdir(&actions, cwd.path)
+            } else {
+                posix_spawn_file_actions_addchdir_np(&actions, cwd.path)
+            }
+        }
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP))
+        posix_spawnattr_setpgroup(&attributes, 0)
+
+        var argv = ([executable.path] + args).map { strdup($0) }
+        argv.append(nil)
+        defer { for ptr in argv { free(ptr) } }
+
+        var ownedEnvp: [UnsafeMutablePointer<CChar>?]?
+        if let env {
+            var pairs = env.map { strdup("\($0.key)=\($0.value)") }
+            pairs.append(nil)
+            ownedEnvp = pairs
+        }
+        defer {
+            if let pairs = ownedEnvp {
+                for ptr in pairs { free(ptr) }
+            }
+        }
+
+        var ttyFD = FileHandle.standardInput.fileDescriptor
+        var openedTTY = false
+        var hasTTY = isatty(ttyFD) != 0
+        if !hasTTY {
+            let fd = open("/dev/tty", O_RDWR)
+            if fd >= 0 {
+                ttyFD = fd
+                openedTTY = true
+                hasTTY = true
+            }
+        }
+        let savedFg = hasTTY ? tcgetpgrp(ttyFD) : -1
+        let prevTTOU = hasTTY ? signal(SIGTTOU, SIG_IGN) : nil
+        let prevTTIN = hasTTY ? signal(SIGTTIN, SIG_IGN) : nil
+        defer {
+            if hasTTY {
+                signal(SIGTTOU, prevTTOU)
+                signal(SIGTTIN, prevTTIN)
+            }
+            if openedTTY {
+                close(ttyFD)
+            }
+        }
+
+        var pid: pid_t = 0
+        let spawnResult: Int32 = if var customEnvp = ownedEnvp {
+            posix_spawn(&pid, executable.path, &actions, &attributes, &argv, &customEnvp)
+        } else {
+            posix_spawn(&pid, executable.path, &actions, &attributes, &argv, environ)
+        }
+        guard spawnResult == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(spawnResult))
+        }
+
+        if hasTTY {
+            _ = tcsetpgrp(ttyFD, pid)
+        }
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0 {
+            if errno != EINTR {
+                break
+            }
+        }
+        if hasTTY, savedFg > 0 {
+            _ = tcsetpgrp(ttyFD, savedFg)
+        }
+        if (status & 0x7f) == 0 {
+            return (status >> 8) & 0xff
+        }
+        return status & 0x7f
     }
 }

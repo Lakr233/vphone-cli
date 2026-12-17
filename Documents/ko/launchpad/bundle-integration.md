@@ -25,7 +25,8 @@ xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
 | 경로 | 역할 |
 | --- | --- |
 | `Contents/MacOS/vphone-cli` | 권한이 없는 명령 진입점 |
-| `Contents/MacOS/vphone-vm` | 가상 머신 및 창 프로세스. 비공개 가상화 권한 보유 |
+| `Contents/MacOS/vphone-hv` | 기본 Full-SIP `Hypervisor.framework` VMM. 공개 `com.apple.security.hypervisor` 권한만 보유 |
+| `Contents/MacOS/vphone-vm` | 고급 보안 연구용 선택적 PV=3 가상 머신 및 창 프로세스. 비공개 가상화 권한 보유 |
 | `Contents/MacOS/vphone-escalator` | 현재 가상 머신 cdhash를 위한 AMFI 허용 목록 도구 |
 | `Contents/MacOS/libswiftCompatibilitySpan.vphone.dylib` | macOS 15에서 `vphone-vm`이 사용하는 Swift 백디플로이먼트 라이브러리 |
 | `Contents/Resources/guest-resources/vphoned` | 자체 권한으로 미리 서명된 게스트 데몬. 번들에 서명되지 않은 사본은 없습니다 |

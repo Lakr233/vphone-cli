@@ -86,6 +86,7 @@ int      vphone_sep_start(vphone_sep_t *sep);
 int      vphone_sep_bootstrap_sepos(vphone_sep_t *sep, uint64_t staging_pa);
 void     vphone_sep_stop(vphone_sep_t *sep);
 void     vphone_sep_destroy(vphone_sep_t *sep);
+void     vphone_sep_set_ecid(vphone_sep_t *sep, uint64_t ecid);
 uint64_t vphone_sep_mmio_read(vphone_sep_t *sep, uint64_t ipa, uint32_t sz);
 void     vphone_sep_mmio_write(vphone_sep_t *sep, uint64_t ipa, uint32_t sz, uint64_t val);
 bool     vphone_sep_handle_isv0(vphone_sep_t *sep, hv_vcpu_t ap_vcpu, uint64_t ipa, uint32_t insn);
@@ -149,7 +150,7 @@ void              vphone_dt_populate_nvram(vphone_dt_node_t *chosen);
 size_t            vphone_dt_serialize(const vphone_dt_node_t *root, uint8_t *out);
 
 /* ---------- Track 3B: O(1) Dirty-VA Incremental Shadow TTBR0 (vphone_hv_shadow.c) ---------- */
-#define VPHONE_SHADOW_ARENA_SZ  (128ULL * 1024 * 1024)
+#define VPHONE_SHADOW_ARENA_SZ  (512ULL * 1024 * 1024)
 #define VPHONE_SHADOW_PAGES     (VPHONE_SHADOW_ARENA_SZ / VPHONE_PAGE_SZ)
 #define VPHONE_DIRTY_RING_SZ    16U
 
@@ -160,6 +161,10 @@ vphone_shadow_t *vphone_shadow_create(uint8_t *guest_ram, uint64_t dram_base, ui
 void     vphone_shadow_destroy(vphone_shadow_t *sh);
 uint64_t vphone_shadow_sync_full(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                  uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
+bool     vphone_shadow_sync_sprr(vphone_shadow_t *sh, uint64_t guest_l1_pa,
+                                 uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
+uint64_t vphone_shadow_arena_gen(const vphone_shadow_t *sh);
+uint64_t vphone_shadow_get_l2_owner(uint64_t g_l2_pa);
 bool     vphone_shadow_sync_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va,
                                uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
 void     vphone_shadow_get_stats(const vphone_shadow_t *sh, uint32_t *roots, uint64_t *pages,

@@ -28,13 +28,13 @@ vphone-cli runs iOS and cloudOS on Apple Silicon Macs for security research, rev
 
 | Program | What it does |
 | --- | --- |
-| `vphone-hv` | Standalone Full-SIP `Hypervisor.framework` VMM (`VPhoneHypervisor`) using only `com.apple.security.hypervisor`. |
+| `vphone-hv` | Default Full-SIP `Hypervisor.framework` VMM (`VPhoneHypervisor`) using only `com.apple.security.hypervisor` (bundled in `VPhone.bundle` and buildable standalone). |
 | `vphone-launchpad` | A Mac app that downloads and installs `VPhone.bundle` and manages machines. Released separately. |
 | `vphone-cli` | Prepares firmware, patches it, restores the system, and manages VMs. |
-| `vphone-vm` | Legacy `Virtualization.framework` PV=3 VM and window process. |
+| `vphone-vm` | Optional `Virtualization.framework` PV=3 advanced research VM and window process (`--backend pv3`). |
 | `vphoned` | The control service inside the VM. The window's features and the API work through it. |
 
-`vphone-cli`, `vphone-vm` and `vphoned` ship together in `VPhone.bundle`. Launchpad drives each VM through the `vphone-cli` inside that bundle; you can also run `vphone-cli` yourself in Terminal.
+`vphone-cli`, `vphone-hv`, `vphone-vm` and `vphoned` ship together in `VPhone.bundle`. Launchpad drives each VM through the `vphone-cli` inside that bundle; you can also run `vphone-cli` yourself in Terminal.
 
 ## See also
 

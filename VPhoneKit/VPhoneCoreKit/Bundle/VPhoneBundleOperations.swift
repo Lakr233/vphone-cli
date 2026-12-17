@@ -10,6 +10,7 @@ public enum VPhoneBundleOperations {
         public let romSource: URL
         public let sepromSource: URL
         public let networkConfig: VPhoneVirtualMachineManifest.NetworkConfig
+        public let backend: VPhoneBackend?
 
         public init(
             name: String,
@@ -19,10 +20,12 @@ public enum VPhoneBundleOperations {
             romSource: URL,
             sepromSource: URL,
             networkConfig: VPhoneVirtualMachineManifest.NetworkConfig = .default,
+            backend: VPhoneBackend? = nil,
         ) {
             self.name = name; self.cpuCount = cpuCount; self.memoryMB = memoryMB
             self.diskSizeGB = diskSizeGB; self.romSource = romSource; self.sepromSource = sepromSource
             self.networkConfig = networkConfig
+            self.backend = backend
         }
     }
 
@@ -90,6 +93,7 @@ public enum VPhoneBundleOperations {
                 memorySize: spec.memoryMB * 1024 * 1024,
                 networkConfig: spec.networkConfig,
                 romImages: .init(avpBooter: romName, avpSEPBooter: sepromName),
+                backend: spec.backend,
             )
             try manifest.write(to: dir.appendingPathComponent("config.plist"))
 
@@ -213,6 +217,7 @@ public enum VPhoneBundleOperations {
         holdsDeveloperTunnel: Bool? = nil,
         hardwareBluetooth: Bool? = nil,
         bluetoothCapture: Bool? = nil,
+        backend: VPhoneBackend? = nil,
     ) throws -> VPhoneBundle {
         let bundle = try library.bundle(named: name)
         var edit = networkEdit
@@ -234,6 +239,7 @@ public enum VPhoneBundleOperations {
             holdsDeveloperTunnel: holdsDeveloperTunnel,
             hardwareBluetooth: hardwareBluetooth,
             bluetoothCapture: bluetoothCapture,
+            backend: backend,
         )
         try updated.write(to: bundle.configURL)
         try VPhoneHostFilePermissions.makeAccessible(at: bundle.configURL)
@@ -397,6 +403,7 @@ public enum VPhoneBundleOperations {
     private static let droppedFromClone: Set<String> = [
         VPhoneMachineSnapshots.directoryName,
         "vphone.sock",
+        "vphone-vsock.sock",
         VPhoneMachineTemplates.recordFileName,
     ]
 

@@ -4,16 +4,26 @@
 
 macOS 15 이상을 실행하는 Apple Silicon Mac(M3 / M4 / M5 / M6 검증 완료)이 필요합니다.
 
-## 권장: Full SIP 방식 `VPhoneHypervisor`(`vphone-hv`)
+## 권장: Full SIP 방식 `VPhoneHypervisor`(`vphone-hv`, 기본 백엔드)
 
-`VPhoneHypervisor`는 Apple의 공개 `Hypervisor.framework` 위에서 수정되지 않은 Apple `vresearch1` / `vphone600`(`SPTM -> TXM -> XNU -> arm64e EL0`) 스택을 직접 실행하며, **공개 권한 `com.apple.security.hypervisor`만** 사용합니다.
+`VPhoneHypervisor`는 `VPhone.bundle/Contents/MacOS/vphone-hv`에 포함되어 `vphone-cli` 기본 백엔드(`--backend hypervisor`)로 동작하며 단독 빌드도 지원합니다. Apple의 공개 `Hypervisor.framework` 위에서 수정되지 않은 Apple `vresearch1` / `vphone600`(`SPTM -> TXM -> XNU -> arm64e EL0`) 스택을 직접 실행하며, **공개 권한 `com.apple.security.hypervisor`만** 사용합니다.
 
 ### 요구 사항
 
 - **Full SIP 활성화**(`csrutil status` 출력이 `System Integrity Protection status: enabled.`).
-- **Xcode Command Line Tools**(`xcode-select --install`) — 전체 Xcode, Python, Homebrew가 필요하지 않습니다.
+- 단독 빌드 시 **Xcode Command Line Tools**(`xcode-select --install`)만 필요하며, 런타임에는 전체 Xcode, Python, Homebrew가 필요하지 않습니다.
 
-### 빌드 및 권한 확인
+### Full SIP 환경에서 `vphone-cli` 사용하기
+
+```sh
+vphone-cli host preflight                         # Full SIP 환경에서 vphone-hv(hypervisor) 사전 점검
+vphone-cli vm create myphone --template <id>      # Full SIP 환경에서 템플릿 복제 및 첫 부팅
+vphone-cli vm launch myphone                      # 기본 vphone-hv 백엔드로 실행
+vphone-cli vm config myphone --backend pv3        # 고급 보안 연구 모드로 PV=3 백엔드 전환
+vphone-cli vm config myphone --backend hypervisor # Full-SIP hypervisor 백엔드로 복귀
+```
+
+### 단독 빌드 및 권한 확인
 
 ```sh
 cd VPhoneHypervisor

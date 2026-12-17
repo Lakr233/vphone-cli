@@ -20,6 +20,8 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     var kernelDebugPort: Int?
     @Option(name: .shortAndLong, help: "Resource base override (default: inferred from the running binary path)")
     var projectRoot: String?
+    @Option(name: .long, help: "Virtualization backend override: hypervisor (default, Full-SIP) | pv3 (Virtualization.framework PV=3)")
+    var backend: VPhoneBackend?
     @Flag(name: .customShort("v"), help: "Increase verbosity: -v tool detail, -vv guest serial, -vvv internal trace")
     var verboseCount: Int
     @Flag(help: "Start the VM in its own session, log to Launchpad's console log and return once vphoned answers")
@@ -33,6 +35,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         }
         if dfu, apiListen != nil {
             throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
+        }
+        if dfu, backend == .hypervisor {
+            throw ValidationError("`--dfu` requires `--backend pv3` (vphone-vm).")
         }
         if timeout != nil, !detach {
             throw ValidationError("`--timeout` needs `--detach`.")
@@ -68,18 +73,19 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         let resources = projectRoot.map { VPhoneResources(base: URL(fileURLWithPath: $0)) } ?? .resolve()
         let layout = VPhoneLaunchLayout(resources: resources)
 
-        // The guest runs in vphone-vm, not in this process — that is the binary
-        // carrying the virtualization entitlements, so it is also the one
-        // preflight has to check. Checking ourselves would prove nothing: this
-        // binary is unentitled and always launches.
+        let effectiveBackend: VPhoneBackend = dfu ? .pv3 : (backend ?? bundle.manifest.effectiveBackend)
+
+        // The guest runs in `vphone-hv` (Full-SIP default) or `vphone-vm` (PV=3),
+        // not in this process — preflight checks the companion for the chosen
+        // backend.
         let launcher: VPhoneGuestLaunchPlanner
         do {
-            launcher = try VPhoneHostPreflight.check()
+            launcher = try VPhoneHostPreflight.check(backend: effectiveBackend)
         } catch {
             FileHandle.standardError.write(Data("error: \(error)\n".utf8))
             throw ExitCode(1)
         }
-        if !dfu {
+        if !dfu, effectiveBackend == .pv3 {
             // A system the restore installed customised (`minimal`) is sealed and
             // boots on a stock AMFI: a vphoned the host pushed would never run,
             // and the host would push it again on every probe. Without the
@@ -98,8 +104,42 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             apiListen: apiListen,
             bluetoothSerial: bluetoothSerial,
             kernelDebugPort: kernelDebugPort,
+            backend: effectiveBackend,
         )
-        let args = boot.bootArguments
+        let args: [String]
+        var userspaceNetwork: VPhoneUserspaceNetwork?
+        var inheritedFDs: [Int32] = []
+        defer { userspaceNetwork?.stop() }
+
+        switch effectiveBackend {
+        case .hypervisor:
+            try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
+            var netFD: Int32?
+            if let netConfig = try VPhoneNetworking.userspaceConfiguration(
+                for: bundle.manifest.networkConfig,
+                vmName: bundle.name,
+                vmID: VPhoneRestoreOperations.resolveUDID(bundle: bundle),
+            ) {
+                var guestFD: Int32 = -1
+                let network = try VPhoneUserspaceNetwork(
+                    configuration: netConfig,
+                    guestFileDescriptorOut: &guestFD,
+                )
+                _ = fcntl(guestFD, F_SETFD, fcntl(guestFD, F_GETFD, 0) & ~FD_CLOEXEC)
+                network.start()
+                userspaceNetwork = network
+                netFD = guestFD
+                inheritedFDs.append(guestFD)
+            }
+            args = try VPhoneHypervisorBootPlanner.arguments(
+                for: bundle,
+                boot: boot,
+                resources: resources,
+                netFileDescriptor: netFD,
+            )
+        case .pv3:
+            args = boot.bootArguments
+        }
 
         if v.tracesInternals {
             let (exe, spawned) = launcher.plan(args)
@@ -113,7 +153,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             do { try VPhoneShaderCache.checkpoint(machineDirectory: bundle.url) }
             catch { fputs("warning: could not save shader cache: \(error)\n", stderr) }
         }
-        throw try ExitCode(launcher.run(args, cwd: bundle.url))
+        throw try ExitCode(launcher.run(args, cwd: bundle.url, inheritedFileDescriptors: inheritedFDs))
     }
 
     private func fail(_ message: String) -> ExitCode {
@@ -145,6 +185,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         if let bluetoothSerial { arguments += ["--bluetooth-serial", bluetoothSerial] }
         if let kernelDebugPort { arguments += ["--kernel-debug-port", String(kernelDebugPort)] }
         if let projectRoot { arguments += ["-p", projectRoot] }
+        if let backend { arguments += ["--backend", backend.rawValue] }
         arguments += Array(repeating: "-v", count: verboseCount)
 
         let pid: pid_t
@@ -169,11 +210,10 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
 
         var scanner = VPhoneConsolePanicScanner(url: log)
         var status: Int32?
-        let socket = bundle.url.appendingPathComponent("vphone.sock").path
         let outcome = VPhoneGuestWait.run(
             budget: .seconds(timeoutSeconds),
             pollInterval: 1,
-            ping: { VPhoneControlSocket.ping(socketPath: socket) },
+            ping: { VPhoneControlSocket.pingAny(in: bundle.url) },
             exited: {
                 if status == nil { status = VPhoneDetachedProcess.exitStatus(pid: pid) }
                 return status != nil

@@ -4,16 +4,26 @@
 
 你需要一台运行 macOS 15 或更新版本的 Apple Silicon Mac（已在 M3 / M4 / M5 / M6 实测通过）。
 
-## 推荐：Full SIP 方案（`VPhoneHypervisor` / `vphone-hv`）
+## 推荐：Full SIP 方案（`VPhoneHypervisor` / `vphone-hv`，默认后端）
 
-`VPhoneHypervisor` 直接基于 Apple 公开的 `Hypervisor.framework` 运行未修改的 Apple `vresearch1` / `vphone600`（`SPTM -> TXM -> XNU -> arm64e EL0`）固件栈，**仅需公开的 `com.apple.security.hypervisor` 授权**。
+`VPhoneHypervisor` 已随 `VPhone.bundle/Contents/MacOS/vphone-hv` 打包并作为 `vphone-cli` 默认后端（`--backend hypervisor`），同时也支持独立编译。它直接基于 Apple 公开的 `Hypervisor.framework` 运行未修改的 Apple `vresearch1` / `vphone600`（`SPTM -> TXM -> XNU -> arm64e EL0`）固件栈，**仅需公开的 `com.apple.security.hypervisor` 授权**。
 
 ### 前置条件
 
 - **保持 Full SIP 启用**（`csrutil status` 输出 `System Integrity Protection status: enabled.`）。
-- **Xcode Command Line Tools**（`xcode-select --install`）——无需完整 Xcode、Python 或 Homebrew。
+- 独立编译仅需 **Xcode Command Line Tools**（`xcode-select --install`）——运行时无需完整 Xcode、Python 或 Homebrew。
 
-### 编译并检查签名授权
+### 在 Full SIP 下使用 `vphone-cli`
+
+```sh
+vphone-cli host preflight                         # 在 Full SIP 下校验 vphone-hv（hypervisor）
+vphone-cli vm create myphone --template <id>      # 在 Full SIP 下从模板克隆并完成首启
+vphone-cli vm launch myphone                      # 使用默认 vphone-hv 后端启动
+vphone-cli vm config myphone --backend pv3        # 将单个虚拟机切换至 PV=3 高级安全研究模式
+vphone-cli vm config myphone --backend hypervisor # 切回 Full-SIP hypervisor 后端
+```
+
+### 独立编译并检查签名授权
 
 ```sh
 cd VPhoneHypervisor

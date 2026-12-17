@@ -41,6 +41,7 @@ vphone-cli vm create myphone \
 | `--preset` | 패치 프리셋 이름 또는 프리셋 plist 경로(기본값 `standard`). 각 프리셋이 적용하는 패치는 `fw patches`로 확인하세요. |
 | `--cpu` | CPU 코어 수(기본값 8). |
 | `--memory` | 메모리(MB, 기본값 8192). |
+| `--backend` | 가상화 백엔드: `hypervisor`(기본값, Full SIP `vphone-hv`) 또는 `pv3`(고급 보안 연구용 `vphone-vm`). |
 | `--network` | `nat`(기본값), `bridged`, `tunnel`, `none`. |
 | `--unlock-at-startup` | `on` 또는 `off`(기본값). |
 | `--no-template` | 템플릿에서 복제하지 않고 가상 머신을 단독으로 만듭니다. |

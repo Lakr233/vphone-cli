@@ -41,6 +41,7 @@ vphone-cli vm create myphone \
 | `--preset` | パッチプリセットの名前、またはプリセットの plist のパス（標準は `standard`）。各プリセットが適用するパッチは `fw patches` で確認できます。 |
 | `--cpu` | CPU コア数（標準は 8）。 |
 | `--memory` | メモリ（MB、標準は 8192）。 |
+| `--backend` | 仮想化バックエンド：`hypervisor`（標準、Full SIP `vphone-hv`）または `pv3`（高度な研究向け `vphone-vm`）。 |
 | `--network` | `nat`（標準）、`bridged`、`tunnel`、`none` のいずれか。 |
 | `--unlock-at-startup` | `on` または `off`（標準）。 |
 | `--no-template` | テンプレートから複製せず、仮想マシンを単独で作成します。 |

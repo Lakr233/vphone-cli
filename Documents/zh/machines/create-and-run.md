@@ -41,6 +41,7 @@ vphone-cli vm create myphone \
 | `--preset` | 补丁预设名称，或预设 plist 的路径（默认 `standard`）。运行 `fw patches` 查看每个预设应用哪些补丁。 |
 | `--cpu` | CPU 核心数（默认 8）。 |
 | `--memory` | 内存，单位为 MB（默认 8192）。 |
+| `--backend` | 虚拟化后端：`hypervisor`（默认，Full SIP `vphone-hv`）或 `pv3`（高级安全研究 `vphone-vm`）。 |
 | `--network` | `nat`（默认）、`bridged`、`tunnel` 或 `none`。 |
 | `--unlock-at-startup` | `on` 或 `off`（默认）。 |
 | `--no-template` | 单独构建虚拟机，不从模板克隆。 |

@@ -28,13 +28,13 @@ vphone-cli 在 Apple Silicon Mac 上运行 iOS 与 cloudOS，适用于安全研�
 
 | 程序 | 作用 |
 | --- | --- |
-| `vphone-hv` | 独立的 Full SIP `Hypervisor.framework` 虚拟机监控程序（`VPhoneHypervisor`），仅需 `com.apple.security.hypervisor`。 |
+| `vphone-hv` | 默认 Full SIP `Hypervisor.framework` 虚拟机监控程序（`VPhoneHypervisor`），仅需 `com.apple.security.hypervisor`（已内置于 `VPhone.bundle`，也支持独立编译）。 |
 | `vphone-launchpad` | Mac App，负责下载和安装 `VPhone.bundle` 并管理虚拟机。单独发布。 |
 | `vphone-cli` | 准备固件、打补丁、恢复系统、管理虚拟机。 |
-| `vphone-vm` | 旧版 `Virtualization.framework` PV=3 虚拟机与窗口进程。 |
+| `vphone-vm` | 可选的 `Virtualization.framework` PV=3 高级安全研究虚拟机与窗口进程（`--backend pv3`）。 |
 | `vphoned` | 虚拟机中的控制服务。窗口中的功能和 API 都通过它实现。 |
 
-`vphone-cli`、`vphone-vm` 和 `vphoned` 一起包含在 `VPhone.bundle` 中。Launchpad 通过该 bundle 中的 `vphone-cli` 管理每台虚拟机；你也可以在终端中直接运行 `vphone-cli`。
+`vphone-cli`、`vphone-hv`、`vphone-vm` 和 `vphoned` 一起包含在 `VPhone.bundle` 中。Launchpad 通过该 bundle 中的 `vphone-cli` 管理每台虚拟机；你也可以在终端中直接运行 `vphone-cli`。
 
 ## 另请参阅
 

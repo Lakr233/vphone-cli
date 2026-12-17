@@ -110,7 +110,7 @@ typedef struct {
     mbox_side_t mbox[2]; /* 0 = AP inbox (from SEP), 1 = SEP inbox (from AP) */
     atomic_int stop, in_tz0, started, start_rc, preboot_done, preboot_rc;
     atomic_ullong r_cnt, w_cnt, isv0_cnt, msgs, last_pc;
-    uint64_t preboot_stage_pa;
+    uint64_t preboot_stage_pa, ecid;
 } sep_shm_t;
 
 static inline void shm_lock(sep_shm_t *shm) {
@@ -390,7 +390,7 @@ static void vstr_exec(sep_child_t *c, uint64_t ring_pa) {
 static uint64_t scratch_r(sep_child_t *c, uint64_t ipa, uint32_t sz) {
     uint64_t v = 0;
     if (ipa >= SEP_ACFG_IPA && ipa < SEP_ACFG_IPA + 0x100000ULL) {
-        uint64_t o = ipa - SEP_ACFG_IPA, ecid = 12984840477621954626ULL;
+        uint64_t o = ipa - SEP_ACFG_IPA, ecid = c->shm->ecid ? c->shm->ecid : 12984840477621954626ULL;
         if (o == 0x00) v = 0x32b3ULL;
         else if (o == 0x08 || o == 0x0c) v = 1ULL;
         else if (o == 0x10) v = 0xfe01ULL;
@@ -821,6 +821,10 @@ void vphone_sep_stop(vphone_sep_t *s) {
     }
     if (s->evt_rd >= 0) { close(s->evt_rd); s->evt_rd = -1; }
     if (s->evt_on) { pthread_join(s->evt_th, NULL); s->evt_on = false; }
+}
+
+void vphone_sep_set_ecid(vphone_sep_t *sep, uint64_t ecid) {
+    if (sep && sep->shm && ecid) sep->shm->ecid = ecid;
 }
 
 void vphone_sep_destroy(vphone_sep_t *s) {

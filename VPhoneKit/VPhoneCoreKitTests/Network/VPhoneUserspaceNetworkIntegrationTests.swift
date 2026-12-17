@@ -299,4 +299,38 @@ struct VPhoneUserspaceNetworkIntegrationTests {
         link.write(dhcpFrame(type: .discover, transactionID: 0x9999))
         #expect(link.read(timeout: 0.5) == nil, "still answering after stop()")
     }
+
+    @Test func `external guest descriptor mode answers ARP without VZ attachment`() throws {
+        var guestFD: Int32 = -1
+        let network = try VPhoneUserspaceNetwork(
+            configuration: configuration,
+            guestFileDescriptorOut: &guestFD,
+        )
+        defer { network.stop() }
+
+        #expect(guestFD >= 0)
+        #expect(network.guestSocketFileDescriptor == guestFD)
+        #expect((fcntl(guestFD, F_GETFD, 0) & FD_CLOEXEC) == 0)
+
+        network.start()
+        let request = arpFrame()
+        let sent = request.withUnsafeBytes { raw in
+            send(guestFD, raw.baseAddress, raw.count, 0)
+        }
+        #expect(sent == request.count)
+
+        var pfd = pollfd(fd: guestFD, events: Int16(POLLIN), revents: 0)
+        #expect(poll(&pfd, 1, 1000) == 1)
+        var buf = [UInt8](repeating: 0, count: 2048)
+        let received = buf.withUnsafeMutableBytes { raw in
+            recv(guestFD, raw.baseAddress, raw.count, 0)
+        }
+        #expect(received > 0)
+        let ethernet = try #require(VPhoneEthernetFrame(bytes: Array(buf[0 ..< received])))
+        #expect(ethernet.etherType == VPhoneEtherType.arp.rawValue)
+
+        network.stop()
+        // stop() closes the raw guest descriptor cleanly.
+        #expect(fcntl(guestFD, F_GETFD, 0) == -1)
+    }
 }

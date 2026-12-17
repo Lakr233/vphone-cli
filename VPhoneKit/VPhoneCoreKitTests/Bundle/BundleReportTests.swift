@@ -29,6 +29,7 @@ struct BundleReportTests {
 
         let report = VPhoneBundleReport(bundle: bundle)
         #expect(report.name == "myvm")
+        #expect(report.backend == "hypervisor")
         #expect(report.cpuCount == 6)
         #expect(report.memoryMB == 4096)
         #expect(report.network.mode == .nat)

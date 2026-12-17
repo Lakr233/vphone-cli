@@ -28,13 +28,13 @@ vphone-cli はセキュリティ研究、リバースエンジニアリング、
 
 | プログラム | 役割 |
 | --- | --- |
-| `vphone-hv` | `com.apple.security.hypervisor` のみで動作する Full SIP 対応 `Hypervisor.framework` VMM（`VPhoneHypervisor`）。 |
+| `vphone-hv` | `com.apple.security.hypervisor` のみで動作するデフォルトの Full SIP `Hypervisor.framework` VMM（`VPhoneHypervisor`。`VPhone.bundle` 同梱かつ単体ビルド対応）。 |
 | `vphone-launchpad` | `VPhone.bundle` のダウンロードとインストール、マシン管理を行う Mac アプリです。別途配布されます。 |
 | `vphone-cli` | ファームウェアの準備、パッチの適用、システムの復元、仮想マシンの管理を行います。 |
-| `vphone-vm` | 旧 `Virtualization.framework` PV=3 仮想マシンとウィンドウのプロセスです。 |
+| `vphone-vm` | 高度な研究向けのオプション `Virtualization.framework` PV=3 仮想マシンとウィンドウのプロセス（`--backend pv3`）。 |
 | `vphoned` | 仮想マシン内の制御サービスです。ウィンドウの機能と API はこれを通じて動作します。 |
 
-`vphone-cli`、`vphone-vm`、`vphoned` は `VPhone.bundle` にまとめて同梱されています。Launchpad はこのバンドル内の `vphone-cli` を使って各仮想マシンを操作します。ターミナルから `vphone-cli` を直接実行することもできます。
+`vphone-cli`、`vphone-hv`、`vphone-vm`、`vphoned` は `VPhone.bundle` にまとめて同梱されています。Launchpad はこのバンドル内の `vphone-cli` を使って各仮想マシンを操作します。ターミナルから `vphone-cli` を直接実行することもできます。
 
 ## 関連項目
 

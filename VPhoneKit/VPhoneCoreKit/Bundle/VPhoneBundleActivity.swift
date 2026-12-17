@@ -46,11 +46,12 @@ public enum VPhoneBundleActivity {
     /// Operations that write the files keep `requireStopped`.
     public static func requireStopped(_ bundle: VPhoneBundle, waitingForReaders wait: TimeInterval) throws {
         let socket = bundle.url.appendingPathComponent("vphone.sock")
+        let vsock = bundle.url.appendingPathComponent("vphone-vsock.sock")
         try requireStopped(
             name: bundle.name,
             waitingForReaders: wait,
             holders: { stateFileHolders(of: bundle).map { VPhoneProcessHolder(pid: $0) } },
-            socketIsLive: { controlSocketIsLive(socket) },
+            socketIsLive: { controlSocketIsLive(socket) || controlSocketIsLive(vsock) },
             sleep: { Thread.sleep(forTimeInterval: $0) },
         )
     }
@@ -86,6 +87,7 @@ public enum VPhoneBundleActivity {
         interval: TimeInterval,
     ) -> (message: String, isError: Bool) {
         let socket = bundle.url.appendingPathComponent("vphone.sock")
+        let vsock = bundle.url.appendingPathComponent("vphone-vsock.sock")
         return confirmStopped(
             name: bundle.name,
             maxSleeps: maxSleeps,
@@ -94,7 +96,7 @@ public enum VPhoneBundleActivity {
                 (stateFileHolders(of: bundle) + VPhoneGuestProcesses.virtualMachinePIDs(config: bundle.configURL))
                     .map { VPhoneProcessHolder(pid: $0) }
             },
-            socketIsLive: { controlSocketIsLive(socket) },
+            socketIsLive: { controlSocketIsLive(socket) || controlSocketIsLive(vsock) },
             sleep: { Thread.sleep(forTimeInterval: $0) },
         )
     }
