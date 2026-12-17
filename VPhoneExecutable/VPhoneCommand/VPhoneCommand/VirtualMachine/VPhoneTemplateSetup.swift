@@ -136,13 +136,36 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
         try VPhoneHostAutomationProbe.rpc(method, params: params, in: bundle.url, timeout: Int(timeout.rounded(.up)))
     }
 
-    /// SIGINT makes `vphone-vm` ask the guest to shut down and exit once it
-    /// has; it turns the guest off after 15 s and says so.
+    /// Asks the guest to shut down cleanly and waits up to `timeout`.
+    /// On `.hypervisor`, requests `system.shutdown` over `vphone-vsock.sock`
+    /// first because `SIGINT` exits `vphone-hv` immediately without a guest
+    /// shutdown. On `.pv3`, `SIGINT` makes `vphone-vm` request guest shutdown
+    /// and exit once it has (turning the guest off after 15 s if unresponsive).
     func stop(timeout: TimeInterval) -> Bool {
         guard let process else { return true }
         defer {
             _ = unlink(socketPath)
             _ = unlink(vsockSocketPath)
+        }
+        if launcher.backend == .hypervisor {
+            if (try? VPhoneControlSocket.rpcVsock(
+                "system.shutdown",
+                params: ["force": true],
+                socketPath: vsockSocketPath,
+                timeout: 5,
+            )) != nil {
+                let deadline = Date().addingTimeInterval(timeout)
+                while process.isRunning, Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.2)
+                }
+                if !process.isRunning {
+                    return true
+                }
+            }
+            if !process.interrupt(waitingUpTo: 5) {
+                process.terminate()
+            }
+            return false
         }
         guard process.interrupt(waitingUpTo: timeout) else {
             process.terminate()

@@ -630,6 +630,7 @@ public struct VPhoneVirtualMachineCreator {
             throw VPhoneVirtualMachineCreationError.restoreUpdateFailed("\(error)")
         }
 
+        VPhoneHypervisorBootPlanner.invalidateStagedFirmware(in: bundleURL)
         recordRestoreVersions(bundleURL: bundleURL)
 
         // wait_for_post_restore_reboot: a plain case-insensitive 'panic' grep —
@@ -794,7 +795,27 @@ public struct VPhoneVirtualMachineCreator {
                 print("[+] First boot: vphoned ping succeeded.")
                 if let bootstrapLayout {
                     try installBootstrap(layout: bootstrapLayout, in: bundleURL)
-                    if !vm.interrupt(waitingUpTo: 30) {
+                    var stoppedCleanly = false
+                    if bootLauncher.backend == .hypervisor {
+                        if (try? VPhoneControlSocket.rpcVsock(
+                            "system.shutdown",
+                            params: ["force": true],
+                            socketPath: vsockPath,
+                            timeout: 5,
+                        )) != nil {
+                            let stopDeadline = Date().addingTimeInterval(30)
+                            while vm.isRunning, Date() < stopDeadline {
+                                Thread.sleep(forTimeInterval: 0.2)
+                            }
+                            stoppedCleanly = !vm.isRunning
+                        }
+                        if !stoppedCleanly {
+                            _ = vm.interrupt(waitingUpTo: 5)
+                        }
+                    } else {
+                        stoppedCleanly = vm.interrupt(waitingUpTo: 30)
+                    }
+                    if !stoppedCleanly {
                         print("warning: the guest did not shut down within 30 s; stopping it")
                     }
                 }

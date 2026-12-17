@@ -163,7 +163,7 @@ typedef struct {
     pthread_mutex_t lock;
     union {
         struct {
-            int fd; bool read_only; struct virtio_blk_config cfg;
+            int fd; bool read_only; uint64_t size_bytes; struct virtio_blk_config cfg;
             pthread_cond_t cond; pthread_t thread; bool thread_running, stop;
             _Atomic uint32_t kicked, sleeping;
         } blk;
@@ -298,6 +298,7 @@ static bool vq_pop(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t *out_head, vq_ch
     uint16_t head = avail->ring[vq->last_avail_idx++ % vq->size];
     if (head >= vq->size) return false;
     memset(out, 0, sizeof(*out));
+    uint64_t r_total = 0, w_total = 0;
     uint16_t idx = head, limit = vq->size;
     const struct vring_desc *tbl = desc_tbl;
     for (uint32_t steps = 0; steps < VIRTIO_MAX_IOV; steps++) {
@@ -312,13 +313,18 @@ static bool vq_pop(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t *out_head, vq_ch
         uint8_t *hptr = gpa_to_host(bus, d.addr, d.len);
         if (!hptr && d.len) return false;
         if (d.flags & VRING_F_WRITE) {
-            if (out->nw >= VIRTIO_MAX_IOV) return false;
-            out->w[out->nw++] = (iov_seg_t){hptr, d.len}; out->w_bytes += d.len;
+            if (out->nw >= VIRTIO_MAX_IOV || w_total + d.len > UINT32_MAX) return false;
+            out->w[out->nw++] = (iov_seg_t){hptr, d.len}; w_total += d.len;
         } else {
-            if (out->nr >= VIRTIO_MAX_IOV) return false;
-            out->r[out->nr++] = (iov_seg_t){hptr, d.len}; out->r_bytes += d.len;
+            if (out->nr >= VIRTIO_MAX_IOV || r_total + d.len > UINT32_MAX) return false;
+            out->r[out->nr++] = (iov_seg_t){hptr, d.len}; r_total += d.len;
         }
-        if (!(d.flags & VRING_F_NEXT)) { *out_head = head; return true; }
+        if (!(d.flags & VRING_F_NEXT)) {
+            out->r_bytes = (uint32_t)r_total;
+            out->w_bytes = (uint32_t)w_total;
+            *out_head = head;
+            return true;
+        }
         idx = d.next;
     }
     return false;
@@ -338,11 +344,11 @@ static void vq_push(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t head, uint32_t 
 
 static uint32_t iov_copy(const iov_seg_t *segs, uint32_t nseg, uint32_t off,
                          void *buf, uint32_t len, bool to_iov) {
-    uint8_t *p = buf; uint32_t copied = 0, pos = 0;
+    uint8_t *p = buf; uint32_t copied = 0; uint64_t pos = 0;
     for (uint32_t i = 0; i < nseg && copied < len; i++) {
         uint32_t slen = segs[i].len;
-        if (pos + slen <= off) { pos += slen; continue; }
-        uint32_t s_off = (off > pos) ? (off - pos) : 0, chunk = slen - s_off;
+        if (pos + slen <= (uint64_t)off) { pos += slen; continue; }
+        uint32_t s_off = ((uint64_t)off > pos) ? (uint32_t)((uint64_t)off - pos) : 0U, chunk = slen - s_off;
         if (chunk > len - copied) chunk = len - copied;
         if (chunk > 0) {
             memcpy(to_iov ? (segs[i].base + s_off) : (p + copied),
@@ -367,7 +373,7 @@ static uint8_t blk_io_exact(int fd, uint8_t *buf, uint32_t len, uint64_t off, bo
     return BLK_S_OK;
 }
 
-static void blk_exec_chain(int fd, bool read_only, const vq_chain_t *chain, uint8_t *out_status, uint32_t *out_used_len) {
+static void blk_exec_chain(int fd, bool read_only, uint64_t blk_size, const vq_chain_t *chain, uint8_t *out_status, uint32_t *out_used_len) {
     if (chain->r_bytes < sizeof(struct virtio_blk_req_hdr) || chain->w_bytes < 1U) {
         *out_status = BLK_S_IOERR;
         *out_used_len = chain->w_bytes >= 1U ? 1U : 0U;
@@ -377,22 +383,30 @@ static void blk_exec_chain(int fd, bool read_only, const vq_chain_t *chain, uint
     iov_copy(chain->r, chain->nr, 0U, &hdr, (uint32_t)sizeof(hdr), false);
     uint8_t status = BLK_S_OK; uint32_t data_w = chain->w_bytes - 1U, used_len = 1U;
     if (hdr.type == BLK_T_IN) {
-        for (uint32_t i = 0, woff = 0; i < chain->nw && woff < data_w && status == BLK_S_OK; i++) {
-            uint32_t chunk = chain->w[i].len;
-            if (chunk > data_w - woff) chunk = data_w - woff;
-            status = blk_io_exact(fd, chain->w[i].base, chunk, hdr.sector * 512ULL + woff, false);
-            woff += chunk;
+        if (hdr.sector > blk_size / 512ULL || (uint64_t)data_w > blk_size - hdr.sector * 512ULL) {
+            status = BLK_S_IOERR;
+        } else {
+            uint64_t base_off = hdr.sector * 512ULL;
+            for (uint32_t i = 0, woff = 0; i < chain->nw && woff < data_w && status == BLK_S_OK; i++) {
+                uint32_t chunk = chain->w[i].len;
+                if (chunk > data_w - woff) chunk = data_w - woff;
+                status = blk_io_exact(fd, chain->w[i].base, chunk, base_off + woff, false);
+                woff += chunk;
+            }
+            used_len = data_w + 1U;
         }
-        used_len = data_w + 1U;
     } else if (hdr.type == BLK_T_OUT) {
-        if (read_only) status = BLK_S_IOERR;
-        else {
+        uint64_t data_r = (uint64_t)chain->r_bytes - sizeof(hdr);
+        if (read_only || hdr.sector > blk_size / 512ULL || data_r > blk_size - hdr.sector * 512ULL) {
+            status = BLK_S_IOERR;
+        } else {
+            uint64_t base_off = hdr.sector * 512ULL;
             uint32_t skip = (uint32_t)sizeof(hdr), woff = 0;
             for (uint32_t i = 0; i < chain->nr && status == BLK_S_OK; i++) {
                 uint32_t slen = chain->r[i].len;
                 if (skip >= slen) { skip -= slen; continue; }
                 uint32_t chunk = slen - skip;
-                status = blk_io_exact(fd, chain->r[i].base + skip, chunk, hdr.sector * 512ULL + woff, true);
+                status = blk_io_exact(fd, chain->r[i].base + skip, chunk, base_off + woff, true);
                 woff += chunk; skip = 0;
             }
         }
@@ -439,11 +453,11 @@ static void *blk_worker_main(void *arg) {
             uint32_t n = 0;
             while (n < BLK_BATCH_MAX && vq_pop(dev->bus, vq, &batch[n].head, &batch[n].chain)) n++;
             if (!n) break;
-            int fd = dev->u.blk.fd; bool ro = dev->u.blk.read_only;
+            int fd = dev->u.blk.fd; bool ro = dev->u.blk.read_only; uint64_t bsz = dev->u.blk.size_bytes;
             pthread_mutex_unlock(&dev->lock);
 
             for (uint32_t i = 0; i < n; i++)
-                blk_exec_chain(fd, ro, &batch[i].chain, &batch[i].status, &batch[i].used_len);
+                blk_exec_chain(fd, ro, bsz, &batch[i].chain, &batch[i].status, &batch[i].used_len);
 
             pending_irq_t irq = {0};
             pthread_mutex_lock(&dev->lock);
@@ -541,14 +555,22 @@ static void *vsock_worker_main(void *arg) {
                 if (!ls->active || ls->listen_fd < 0) continue;
                 int cfd = accept(ls->listen_fd, NULL, NULL);
                 if (cfd >= 0) {
+                    uint32_t gport = ls->guest_port;
                     int fl = fcntl(cfd, F_GETFL, 0); if (fl >= 0) fcntl(cfd, F_SETFL, fl | O_NONBLOCK);
+                    for (int wait_ms = 0; wait_ms < 50 && !dev->u.vsock.stop && !vq_has_avail(dev->bus, &dev->vqs[0]); wait_ms += 2) {
+                        pthread_mutex_unlock(&dev->lock);
+                        usleep(2000);
+                        pthread_mutex_lock(&dev->lock);
+                    }
                     vsock_conn_t *nc = NULL;
-                    for (int i = 0; i < VSOCK_MAX_CONNS; i++) if (!dev->u.vsock.conns[i].active) { nc = &dev->u.vsock.conns[i]; break; }
-                    if (nc && vq_has_avail(dev->bus, &dev->vqs[0])) {
+                    if (!dev->u.vsock.stop && dev->vqs[0].enable && vq_has_avail(dev->bus, &dev->vqs[0])) {
+                        for (int i = 0; i < VSOCK_MAX_CONNS; i++) if (!dev->u.vsock.conns[i].active) { nc = &dev->u.vsock.conns[i]; break; }
+                    }
+                    if (nc) {
                         uint32_t hport = 40000U + (dev->u.vsock.next_host_port++ & 0x3fffU);
                         *nc = (vsock_conn_t){ .active = true, .connecting = true, .fd = cfd,
                                               .local_cid = dev->u.vsock.cfg.guest_cid, .peer_cid = 2ULL,
-                                              .local_port = ls->guest_port, .peer_port = hport };
+                                              .local_port = gport, .peer_port = hport };
                         vsock_send_reply_locked(dev, 2ULL, nc->local_cid, hport, nc->local_port,
                                                 VSOCK_OP_REQ, 0U, 0U, NULL, 0U, irqs, &nirq);
                     } else close(cfd);
@@ -603,28 +625,41 @@ static void vsock_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t *irqs, u
             c->connecting = false; c->peer_buf_alloc = hdr.buf_alloc; c->peer_fwd_cnt = hdr.fwd_cnt;
             vsock_wakeup_worker(dev);
         } else if (hdr.op == VSOCK_OP_RW && c && plen > 0) {
+            if (plen > (1U << 20)) plen = (1U << 20);
             uint8_t sbuf[4096], *tmp = (plen <= sizeof(sbuf)) ? sbuf : malloc(plen);
             if (tmp) {
-                iov_copy(chain.r, chain.nr, (uint32_t)sizeof(hdr), tmp, plen, false); c->rx_cnt += plen;
+                iov_copy(chain.r, chain.nr, (uint32_t)sizeof(hdr), tmp, plen, false);
+                c->rx_cnt += plen;
+                uint32_t cur_rx = c->rx_cnt;
+                bool send_cred = false;
+                if (!c->is_loopback && cur_rx - c->last_cred_rx >= 16384U) {
+                    c->last_cred_rx = cur_rx;
+                    send_cred = true;
+                }
                 if (c->is_loopback) {
                     vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
-                                            VSOCK_OP_RW, 0U, c->rx_cnt, tmp, plen, irqs, nirq);
+                                            VSOCK_OP_RW, 0U, cur_rx, tmp, plen, irqs, nirq);
                 } else if (c->fd >= 0) {
-                    for (uint32_t off = 0; off < plen;) {
-                        ssize_t w = write(c->fd, tmp + off, plen - off);
-                        if (w < 0 && errno == EINTR) continue;
-                        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                            struct pollfd wp = { .fd = c->fd, .events = POLLOUT };
-                            if (poll(&wp, 1, 50) > 0) continue;
-                            break;
+                    int wfd = dup(c->fd);
+                    if (wfd >= 0) {
+                        pthread_mutex_unlock(&dev->lock);
+                        for (uint32_t off = 0; off < plen;) {
+                            ssize_t w = write(wfd, tmp + off, plen - off);
+                            if (w < 0 && errno == EINTR) continue;
+                            if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                                struct pollfd wp = { .fd = wfd, .events = POLLOUT };
+                                if (poll(&wp, 1, 50) > 0) continue;
+                                break;
+                            }
+                            if (w < 0) break;
+                            off += (uint32_t)w;
                         }
-                        if (w < 0) break;
-                        off += (uint32_t)w;
+                        close(wfd);
+                        pthread_mutex_lock(&dev->lock);
                     }
-                    if (c->rx_cnt - c->last_cred_rx >= 16384U) {
-                        c->last_cred_rx = c->rx_cnt;
+                    if (send_cred && !dev->u.vsock.stop && dev->vqs[0].enable) {
                         vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
-                                                VSOCK_OP_CRED_UPD, 0U, c->rx_cnt, NULL, 0U, irqs, nirq);
+                                                VSOCK_OP_CRED_UPD, 0U, cur_rx, NULL, 0U, irqs, nirq);
                     }
                 }
                 if (tmp != sbuf) free(tmp);
@@ -643,7 +678,7 @@ static void vsock_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t *irqs, u
                 vsock_close_conn_locked(c);
             }
         } else if (hdr.op == VSOCK_OP_RST && c) vsock_close_conn_locked(c);
-        vq_push(dev->bus, txq, head, 0U, &notify_tx);
+        if (txq->enable) vq_push(dev->bus, txq, head, 0U, &notify_tx);
     }
     if (notify_tx && *nirq < VSOCK_MAX_CONNS) {
         pending_irq_t irq = {0}; dev_prepare_irq_locked(dev, txq->msix_vector, 1U, &irq);
@@ -1224,7 +1259,7 @@ static uint64_t bar0_read(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz) {
 }
 
 static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_t val) {
-    if (dev->kind == DEV_KIND_BLK && off == BAR0_NOTIFY) {
+    if (dev->kind == DEV_KIND_BLK && off >= BAR0_NOTIFY && off < BAR0_NOTIFY + 4U) {
         blk_wakeup_worker(dev);
         return;
     }
@@ -1237,11 +1272,7 @@ static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_
         uint16_t qid = (uint16_t)((off - BAR0_NOTIFY) / 4U);
         if (qid < dev->num_queues) {
             pending_irq_t irq = {0};
-            if (dev->kind == DEV_KIND_BLK && qid == 0U) {
-                atomic_store_explicit(&dev->u.blk.kicked, 1U, memory_order_seq_cst);
-                pthread_cond_signal(&dev->u.blk.cond);
-            }
-            else if (dev->kind == DEV_KIND_VSOCK && qid == 0U) vsock_wakeup_worker(dev);
+            if (dev->kind == DEV_KIND_VSOCK && qid == 0U) vsock_wakeup_worker(dev);
             else if (dev->kind == DEV_KIND_VSOCK && qid == 1U) vsock_handle_tx_locked(dev, irqs, &nirq);
             else if (dev->kind == DEV_KIND_NET && qid == 0U) net_wakeup_worker(dev);
             else if (dev->kind == DEV_KIND_NET && qid == 1U) net_handle_tx_locked(dev, &irq);
@@ -1435,7 +1466,8 @@ int vphone_pci_attach_blk(vphone_pci_bus_t *bus, const char *img_path, bool read
                     0x50000000U, 0x50010000U, VPHONE_GICM_SPI_BASE + 0U, 1U, feats);
     vphone_pci_dev_t *dev = &bus->slots[1];
     dev->u.blk.fd = fd; dev->u.blk.read_only = read_only;
-    dev->u.blk.cfg.capacity = bytes / 512ULL; dev->u.blk.cfg.seg_max = VIRTIO_MAX_IOV - 2U;
+    dev->u.blk.cfg.capacity = bytes / 512ULL; dev->u.blk.size_bytes = dev->u.blk.cfg.capacity * 512ULL;
+    dev->u.blk.cfg.seg_max = VIRTIO_MAX_IOV - 2U;
     dev->u.blk.cfg.blk_size = 512U; dev->u.blk.cfg.writeback = 1U;
     dev->dev_cfg = &dev->u.blk.cfg; dev->dev_cfg_len = sizeof(dev->u.blk.cfg);
     pthread_cond_init(&dev->u.blk.cond, NULL);
@@ -1476,10 +1508,16 @@ int vphone_pci_attach_vsock(vphone_pci_bus_t *bus, uint64_t guest_cid, const cha
     if (unix_sock) {
         char *dup_path = strdup(unix_sock);
         if (!dup_path) goto fail;
+        int lfd = vsock_bind_unix(unix_sock);
+        if (lfd < 0) {
+            fprintf(stderr, "[PCI] vsock failed to bind Unix socket %s: %s\n", unix_sock, strerror(errno));
+            free(dup_path);
+            goto fail;
+        }
         dev->u.vsock.listeners[0].active = true;
         dev->u.vsock.listeners[0].guest_port = 1339U;
         dev->u.vsock.listeners[0].unix_sock_path = dup_path;
-        dev->u.vsock.listeners[0].listen_fd = vsock_bind_unix(unix_sock);
+        dev->u.vsock.listeners[0].listen_fd = lfd;
     }
     if (pipe(dev->u.vsock.wakeup_pipe) < 0) goto fail;
     for (int i = 0; i < 2; i++) {
@@ -1509,7 +1547,11 @@ int vphone_pci_vsock_add_port(vphone_pci_bus_t *bus, uint32_t guest_port, const 
     char *dup_path = strdup(unix_sock);
     if (!dup_path) return -1;
     int lfd = vsock_bind_unix(unix_sock);
-    if (lfd < 0) { free(dup_path); return -1; }
+    if (lfd < 0) {
+        fprintf(stderr, "[PCI] vsock failed to bind Unix socket %s (port %u): %s\n", unix_sock, guest_port, strerror(errno));
+        free(dup_path);
+        return -1;
+    }
 
     pthread_mutex_lock(&dev->lock);
     int slot = -1;

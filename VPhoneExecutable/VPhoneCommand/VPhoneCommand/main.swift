@@ -40,6 +40,17 @@ do {
         let status: Int32
         switch backend {
         case .hypervisor:
+            try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: boot)
+            let unsupportedFeatures = VPhoneHypervisorBootPlanner.unsupportedManifestFeatures(for: bundle.manifest)
+            if !unsupportedFeatures.isEmpty {
+                let list = unsupportedFeatures.joined(separator: ", ")
+                let verb = unsupportedFeatures.count == 1 ? "is" : "are"
+                let pronoun = unsupportedFeatures.count == 1 ? "it" : "them"
+                fputs(
+                    "warning: \(list) \(verb) not supported by the hypervisor backend (vphone-hv) and will be ignored; switch with `vphone-cli vm config \(bundle.name) --backend pv3` to use \(pronoun).\n",
+                    stderr,
+                )
+            }
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
             var userspaceNetwork: VPhoneUserspaceNetwork?
             var netFD: Int32?

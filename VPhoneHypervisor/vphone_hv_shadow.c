@@ -85,7 +85,8 @@ struct vphone_shadow {
 };
 
 static inline bool valid_pa(const vphone_shadow_t *sh, uint64_t pa) {
-    return pa >= sh->dram_base && pa + VPHONE_PAGE_SZ <= sh->dram_base + sh->dram_size;
+    return pa >= sh->dram_base && VPHONE_PAGE_SZ <= sh->dram_size &&
+           (pa - sh->dram_base) <= sh->dram_size - VPHONE_PAGE_SZ;
 }
 static inline void set_used(shadow_page_meta_t *m, uint32_t i) { m->used_mask[i >> 6] |= 1ULL << (i & 63U); }
 static inline void clr_used(shadow_page_meta_t *m, uint32_t i) { m->used_mask[i >> 6] &= ~(1ULL << (i & 63U)); }

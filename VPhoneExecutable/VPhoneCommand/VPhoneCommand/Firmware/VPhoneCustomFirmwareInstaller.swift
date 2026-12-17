@@ -733,6 +733,10 @@ struct VPhoneCustomFirmwareInstaller {
                 work: work,
                 owner: invokingUser.map { ($0.uid, $0.gid) },
             )
+        } else if (try? bundleDirectory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)) == true {
+            // Disk.img changed without fresh staged firmware; drop the old
+            // hv-fw cache so the next hypervisor boot re-stages from Preboot.
+            _ = try? bundleDirectory.removeItem(VPhoneHypervisorBootPlanner.firmwareDirectoryName)
         }
         // Record what is live in the guest now. Written through the pinned
         // bundle descriptor as the caller, 0777 like every other host VM
@@ -947,16 +951,24 @@ struct VPhoneCustomFirmwareInstaller {
             try work.directory.rename("Disk.img", to: "Disk.img", in: bundleDirectory)
         }
         if changed,
-           (try? bundleDirectory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)) == true,
-           (try? work.directory.isRegularFile("kernelcache.new")) == true
+           (try? bundleDirectory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)) == true
         {
-            let hvDir = try bundleDirectory.directory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)
-            try hvDir.replaceFile(
-                "kernelcache.img4",
-                fromFileAt: work.file("kernelcache.new"),
-                mode: 0o666,
-                owner: invokingUser.map { ($0.uid, $0.gid) },
-            )
+            if (try? work.directory.isRegularFile("kernelcache.new")) == true {
+                let hvDir = try bundleDirectory.directory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)
+                // Remove stale `.raw`/`.im4p` kernelcache files that `vphone-hv`
+                // loads ahead of `kernelcache.img4`.
+                for shadow in VPhoneHypervisorBootPlanner.staleKernelcacheShadowFiles {
+                    _ = try? hvDir.removeItem(shadow)
+                }
+                try hvDir.replaceFile(
+                    "kernelcache.img4",
+                    fromFileAt: work.file("kernelcache.new"),
+                    mode: 0o666,
+                    owner: invokingUser.map { ($0.uid, $0.gid) },
+                )
+            } else {
+                _ = try? bundleDirectory.removeItem(VPhoneHypervisorBootPlanner.firmwareDirectoryName)
+            }
         }
         // Record the selected identifiers even when the bytes were already present.
         recordKernelcacheReceipt(
@@ -4151,11 +4163,18 @@ struct VPhoneCustomFirmwareInstaller {
         let dirName = VPhoneHypervisorBootPlanner.firmwareDirectoryName
         let source = work.file(dirName)
         let entries = try FileManager.default.contentsOfDirectory(atPath: source.path)
+        let entrySet = Set(entries)
         let targetDir = try bundle.directory(dirName, create: true, mode: 0o777)
         if let owner {
             try? bundle.setOwner(dirName, uid: owner.uid, gid: owner.gid)
         }
         try? bundle.setMode(dirName, 0o777)
+        // Clear any stale entries (e.g. outdated `kc.raw`/`kc.im4p` or old
+        // alternate-format files) so `vphone-hv` cannot load them over freshly
+        // staged `.img4` payloads.
+        for existing in (try? targetDir.entries()) ?? [] where !entrySet.contains(existing) {
+            _ = try? targetDir.removeItem(existing)
+        }
         for entry in entries {
             try targetDir.replaceFile(entry, fromFileAt: source.appendingPathComponent(entry), mode: 0o666, owner: owner)
         }

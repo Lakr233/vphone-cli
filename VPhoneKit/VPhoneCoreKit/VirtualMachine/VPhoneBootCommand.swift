@@ -148,6 +148,13 @@ public struct VPhoneBootCommand: ParsableCommand {
         if dfu, apiListen != nil {
             throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
         }
+        if backend == .hypervisor {
+            do {
+                try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: self)
+            } catch {
+                throw ValidationError("\(error)")
+            }
+        }
         if let apiListen {
             let address = URLComponents(string: "tcp://\(apiListen)")
             guard let address, let host = address.host, !host.isEmpty,
@@ -234,12 +241,23 @@ public struct VPhoneBootCommand: ParsableCommand {
 public enum VPhoneHypervisorBootPlanner {
     public static let firmwareDirectoryName = "hv-fw"
     public static let bootManifestHashFileName = "boot-manifest-hash.txt"
+    public static let stagedManifestFileName = ".staged-manifest"
     public static let vsockSocketFileName = "vphone-vsock.sock"
+    public static let staleKernelcacheShadowFiles = ["kc.raw", "kc.im4p"]
+    public static let allAlternateShadowFiles = [
+        "sptm.raw", "sptm.im4p",
+        "txm.raw", "txm.im4p",
+        "kc.raw", "kc.im4p",
+        "dt.raw", "dt.im4p",
+        "trustcache.raw", "trustcache.im4p",
+        "sep-firmware.raw", "sep-firmware.im4p",
+    ]
 
     public enum Error: Swift.Error, CustomStringConvertible, LocalizedError {
         case missingBootManifestHash(URL)
         case missingStagedFirmware(URL, missing: [String])
         case prebootStagingFailed(String)
+        case unsupportedOption(String)
 
         public var description: String {
             switch self {
@@ -249,6 +267,8 @@ public enum VPhoneHypervisorBootPlanner {
                 "Missing staged hypervisor firmware in \(dir.path): \(missing.joined(separator: ", "))."
             case let .prebootStagingFailed(reason):
                 "Could not stage hypervisor firmware from Preboot: \(reason)"
+            case let .unsupportedOption(reason):
+                reason
             }
         }
 
@@ -280,11 +300,82 @@ public enum VPhoneHypervisorBootPlanner {
         return isBootManifestHash(trimmed) ? trimmed : nil
     }
 
-    /// Whether `<bundle>/hv-fw/` has all required direct-boot components and a
-    /// valid 96-hex `boot-manifest-hash.txt`.
+    /// Reads the `boot-manifest-hash` recorded in `<bundle>/hv-fw/.staged-manifest`,
+    /// or `nil` when no staged manifest exists.
+    public static func readStagedManifestHash(in bundleURL: URL) -> String? {
+        let url = firmwareDirectory(in: bundleURL).appendingPathComponent(stagedManifestFileName)
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        for line in raw.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let value = trimmed.split(separator: "=", maxSplits: 1).dropFirst().first,
+               trimmed.hasPrefix("boot-manifest-hash=")
+            {
+                let hash = String(value).trimmingCharacters(in: .whitespaces)
+                return isBootManifestHash(hash) ? hash : nil
+            }
+        }
+        return nil
+    }
+
+    /// Whether `<bundle>/hv-fw/` has all required direct-boot components, a
+    /// valid 96-hex `boot-manifest-hash.txt`, no `.staged-manifest` mismatch,
+    /// and no stale `.raw`/`.im4p` shadow files overriding staged `.img4` payloads.
     public static func hasStagedFirmware(in bundleURL: URL) -> Bool {
-        guard readBootManifestHash(in: bundleURL) != nil else { return false }
-        return missingRequiredFirmware(in: firmwareDirectory(in: bundleURL)).isEmpty
+        guard let bmh = readBootManifestHash(in: bundleURL) else { return false }
+        let fwDir = firmwareDirectory(in: bundleURL)
+        guard missingRequiredFirmware(in: fwDir).isEmpty else { return false }
+        let fm = FileManager.default
+        let manifestPath = fwDir.appendingPathComponent(stagedManifestFileName).path
+        if fm.fileExists(atPath: manifestPath) {
+            guard readStagedManifestHash(in: bundleURL) == bmh else { return false }
+            // A staged directory must not retain stale `.raw`/`.im4p` files that
+            // take precedence over freshly staged `.img4` payloads in `vphone-hv`.
+            if allAlternateShadowFiles.contains(where: { fm.fileExists(atPath: fwDir.appendingPathComponent($0).path) }) {
+                return false
+            }
+        } else if fm.fileExists(atPath: fwDir.appendingPathComponent("kernelcache.img4").path),
+                  staleKernelcacheShadowFiles.contains(where: { fm.fileExists(atPath: fwDir.appendingPathComponent($0).path) })
+        {
+            return false
+        }
+        return true
+    }
+
+    /// Removes `<bundle>/hv-fw/` so the next hypervisor boot stages fresh
+    /// direct-boot firmware from Preboot.
+    public static func invalidateStagedFirmware(in bundleURL: URL) {
+        let fwDir = firmwareDirectory(in: bundleURL)
+        try? FileManager.default.removeItem(at: fwDir)
+    }
+
+    /// Rejects CLI boot options that `vphone-hv` does not implement so they
+    /// never fail silently under `--backend hypervisor`.
+    public static func validateUnsupportedOptions(boot: VPhoneBootCommand?) throws {
+        guard let boot else { return }
+        var unsupported: [String] = []
+        if boot.dfu { unsupported.append("--dfu") }
+        if boot.kernelDebugPort != nil { unsupported.append("--kernel-debug-port") }
+        if boot.apiListen != nil { unsupported.append("--api-listen") }
+        if boot.installIPA != nil { unsupported.append("--install-ipa") }
+        if boot.bluetoothSerial != nil { unsupported.append("--bluetooth-serial") }
+        guard unsupported.isEmpty else {
+            let list = unsupported.joined(separator: ", ")
+            let verb = unsupported.count == 1 ? "is" : "are"
+            throw Error.unsupportedOption(
+                "\(list) \(verb) not supported by the hypervisor backend (`vphone-hv`); pass `--backend pv3` to use `vphone-vm`.",
+            )
+        }
+    }
+
+    /// Manifest-persisted features that are currently implemented only in
+    /// `vphone-vm` (`--backend pv3`), returned as their `vm config` flag names.
+    public static func unsupportedManifestFeatures(for manifest: VPhoneVirtualMachineManifest) -> [String] {
+        var features: [String] = []
+        if manifest.unlocksScreenAtStartup { features.append("--unlock-at-startup") }
+        if manifest.sharesHostLocation { features.append("--sync-host-location") }
+        if manifest.keepsDeveloperTunnelOpen { features.append("--developer-tunnel") }
+        if manifest.usesHardwareBluetooth { features.append("--hardware-bluetooth") }
+        return features
     }
 
     private static let requiredGroups: [(label: String, candidates: [String])] = [
@@ -312,6 +403,7 @@ public enum VPhoneHypervisorBootPlanner {
         resources: VPhoneResources = .resolve(),
         netFileDescriptor: Int32? = nil,
     ) throws -> [String] {
+        try validateUnsupportedOptions(boot: boot)
         let fwDir = firmwareDirectory(in: bundle.url)
         guard let bmh = readBootManifestHash(in: bundle.url) else {
             throw Error.missingBootManifestHash(fwDir)
@@ -519,6 +611,12 @@ public enum VPhoneHypervisorBootPlanner {
         let fm = FileManager.default
         try fm.createDirectory(at: destinationDir, withIntermediateDirectories: true)
 
+        // Remove any stale alternate-format payloads (`.raw` / `.im4p`) that
+        // `vphone-hv` prefers over `.img4`, so updated firmware is never shadowed.
+        for shadow in allAlternateShadowFiles {
+            try? fm.removeItem(at: destinationDir.appendingPathComponent(shadow))
+        }
+
         var missing: [String] = []
         for spec in prebootComponents {
             let directPath = spec.candidatePaths
@@ -526,7 +624,11 @@ public enum VPhoneHypervisorBootPlanner {
                 .first { (try? root.isRegularFile($0)) == true }
             let resolvedPath = directPath ?? fourCCIndex()[spec.fourcc]
             guard let sourcePath = resolvedPath else {
-                if spec.required { missing.append(spec.outputName) }
+                if spec.required {
+                    missing.append(spec.outputName)
+                } else {
+                    try? fm.removeItem(at: destinationDir.appendingPathComponent(spec.outputName))
+                }
                 continue
             }
             let payload = try root.readData(sourcePath)
@@ -541,6 +643,10 @@ public enum VPhoneHypervisorBootPlanner {
 
         try Data((bootHash + "\n").utf8).write(
             to: destinationDir.appendingPathComponent(bootManifestHashFileName),
+            options: .atomic,
+        )
+        try Data("boot-manifest-hash=\(bootHash)\n".utf8).write(
+            to: destinationDir.appendingPathComponent(stagedManifestFileName),
             options: .atomic,
         )
         return bootHash

@@ -270,32 +270,44 @@ typedef struct { char name[32]; uint32_t len; bool is_tpl; uint8_t *val; } dt_pr
 struct vphone_dt_node { uint32_t nprops, nchildren; dt_prop_t *props; struct vphone_dt_node *children; };
 
 static void set_prop_bytes(dt_prop_t *p, const void *val, uint32_t len, bool tpl) {
-    p->len = len; p->is_tpl = tpl;
-    p->val = malloc(len + 1);
-    if (p->val) { if (len && val) memcpy(p->val, val, len); p->val[len] = 0; }
+    p->len = 0; p->is_tpl = tpl; p->val = NULL;
+    if (len == UINT32_MAX) return;
+    p->val = malloc((size_t)len + 1);
+    if (p->val) { p->len = len; if (len && val) memcpy(p->val, val, len); p->val[len] = 0; }
 }
 
-static vphone_dt_node_t *parse_dt_rec(const uint8_t *buf, size_t len, size_t *off) {
-    if (*off + 8 > len) return NULL;
+static vphone_dt_node_t *parse_dt_rec(const uint8_t *buf, size_t len, size_t *off, unsigned depth) {
+    if (depth > 64U || *off + 8 > len) return NULL;
     vphone_dt_node_t *n = calloc(1, sizeof(*n));
     if (!n) return NULL;
-    memcpy(&n->nprops, buf + *off, 4); memcpy(&n->nchildren, buf + *off + 4, 4); *off += 8;
-    if (n->nprops) n->props = calloc(n->nprops, sizeof(dt_prop_t));
+    uint32_t np = 0, nc = 0;
+    memcpy(&np, buf + *off, 4); memcpy(&nc, buf + *off + 4, 4); *off += 8;
+    if (np) {
+        n->props = calloc(np, sizeof(dt_prop_t));
+        if (!n->props) { free(n); return NULL; }
+        n->nprops = np;
+    }
     for (uint32_t i = 0; i < n->nprops; i++) {
         uint32_t plen = 0;
         if (*off + 36 > len) { vphone_dt_free(n); return NULL; }
         memcpy(n->props[i].name, buf + *off, 32);
+        n->props[i].name[31] = '\0';
         memcpy(&plen, buf + *off + 32, 4);
         *off += 36;
         uint32_t rl = plen & 0x7fffffffU;
         size_t pad = (size_t)VPHONE_ALIGN4(rl);
-        if (*off + pad > len) { vphone_dt_free(n); return NULL; }
+        if (pad > len - *off) { vphone_dt_free(n); return NULL; }
         set_prop_bytes(&n->props[i], buf + *off, rl, (plen & 0x80000000U) != 0);
+        if (!n->props[i].val) { vphone_dt_free(n); return NULL; }
         *off += pad;
     }
-    if (n->nchildren) n->children = calloc(n->nchildren, sizeof(vphone_dt_node_t));
+    if (nc) {
+        n->children = calloc(nc, sizeof(vphone_dt_node_t));
+        if (!n->children) { vphone_dt_free(n); return NULL; }
+        n->nchildren = nc;
+    }
     for (uint32_t i = 0; i < n->nchildren; i++) {
-        vphone_dt_node_t *ch = parse_dt_rec(buf, len, off);
+        vphone_dt_node_t *ch = parse_dt_rec(buf, len, off, depth + 1U);
         if (!ch) { n->nchildren = i; vphone_dt_free(n); return NULL; }
         n->children[i] = *ch; free(ch);
     }
@@ -305,14 +317,18 @@ static vphone_dt_node_t *parse_dt_rec(const uint8_t *buf, size_t len, size_t *of
 vphone_dt_node_t *vphone_dt_parse(const uint8_t *buf, size_t len) {
     if (!buf || len < 8) return NULL;
     size_t off = 0;
-    return parse_dt_rec(buf, len, &off);
+    return parse_dt_rec(buf, len, &off, 0U);
 }
 
 static void free_dt_contents(vphone_dt_node_t *n) {
-    for (uint32_t i = 0; i < n->nprops; i++) free(n->props[i].val);
-    free(n->props);
-    for (uint32_t i = 0; i < n->nchildren; i++) free_dt_contents(&n->children[i]);
-    free(n->children);
+    if (n->props) {
+        for (uint32_t i = 0; i < n->nprops; i++) free(n->props[i].val);
+        free(n->props);
+    }
+    if (n->children) {
+        for (uint32_t i = 0; i < n->nchildren; i++) free_dt_contents(&n->children[i]);
+        free(n->children);
+    }
 }
 
 void vphone_dt_free(vphone_dt_node_t *root) { if (root) { free_dt_contents(root); free(root); } }
@@ -322,7 +338,7 @@ vphone_dt_node_t *vphone_dt_find(vphone_dt_node_t *node, const char *name) {
     for (uint32_t i = 0; i < node->nchildren; i++) {
         vphone_dt_node_t *ch = &node->children[i];
         for (uint32_t p = 0; p < ch->nprops; p++) {
-            if (!strcmp(ch->props[p].name, "name") && !strcmp((const char *)ch->props[p].val, name)) return ch;
+            if (ch->props[p].val && !strcmp(ch->props[p].name, "name") && !strcmp((const char *)ch->props[p].val, name)) return ch;
         }
     }
     for (uint32_t i = 0; i < node->nchildren; i++) {

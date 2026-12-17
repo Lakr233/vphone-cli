@@ -763,9 +763,8 @@ final class VPhoneLaunchpadMachineLibrary {
         activities[machine] = String(localized: "Shutting down…")
         defer { activities[machine] = nil }
         let request: [String: Any] = ["t": "rpc", "method": "system.shutdown", "params": ["force": true]]
-        let socket = machine.url.appendingPathComponent("vphone.sock").path
         do {
-            _ = try await VPhoneLaunchpadGuestSocket.send(request, socketPath: socket, timeout: 10)
+            _ = try await VPhoneLaunchpadGuestSocket.send(request, in: machine.url, timeout: 10)
         } catch {
             return await !isMachineRunning(machine)
         }
@@ -1079,13 +1078,14 @@ final class VPhoneLaunchpadMachineLibrary {
 
     // MARK: - Guest
 
-    /// One vphoned call over the running machine's `vphone.sock`, as
-    /// `vphone-launchpad-cli guest rpc` makes it. The reply's `result`.
+    /// One vphoned call over the running machine's control socket (`vphone.sock`
+    /// or `vphone-vsock.sock`), as `vphone-launchpad-cli guest rpc` makes it.
+    /// The reply's `result`.
     func guestCall(_ machine: Path, _ method: String, _ params: [String: Any] = [:], timeout: Int = 120) async throws -> [String: Any] {
         let request: [String: Any] = ["t": "rpc", "method": method, "params": params, "screen": false]
         let reply = try await VPhoneLaunchpadGuestSocket.send(
             request,
-            socketPath: machine.url.appendingPathComponent("vphone.sock").path,
+            in: machine.url,
             timeout: timeout,
         )
         return (reply as? [String: Any])?["result"] as? [String: Any] ?? [:]

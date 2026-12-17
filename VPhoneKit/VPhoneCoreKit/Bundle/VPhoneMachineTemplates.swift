@@ -734,6 +734,7 @@ public enum VPhoneMachineTemplates {
         let destination = url(of: build.identifier, in: build.libraryRoot)
         do {
             try removeIfPresent(build.bundleURL.appendingPathComponent("vphone.sock"))
+            try removeIfPresent(build.bundleURL.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName))
             try renameExclusive(build.bundleURL, to: destination, identifier: build.identifier)
         } catch {
             record.frozen = false
@@ -816,6 +817,7 @@ public enum VPhoneMachineTemplates {
             // the machine while the record was written.
             try VPhoneBundleActivity.requireStopped(bundle)
             try removeIfPresent(bundle.url.appendingPathComponent("vphone.sock"))
+            try removeIfPresent(bundle.url.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName))
             try renameExclusive(bundle.url, to: destination, identifier: record.identifier)
         } catch {
             if let previous {

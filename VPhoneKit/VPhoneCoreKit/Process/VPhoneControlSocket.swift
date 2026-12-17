@@ -85,15 +85,19 @@ public extension VPhoneControlSocket {
         return true
     }
 
-    /// One vphoned RPC through `vphone.sock` when present, or directly over
+    /// One vphoned RPC through `vphone.sock` when reachable, or directly over
     /// `vphone-hv`'s `vphone-vsock.sock` (`POST /v1/rpc`).
     static func rpcAny(_ method: String, params: [String: Any], in bundleURL: URL, timeout: Int) throws -> [String: Any] {
         let control = bundleURL.appendingPathComponent("vphone.sock").path
-        if FileManager.default.fileExists(atPath: control) {
+        if case let .success(fd) = VPhoneUnixSocket.connect(to: control) {
+            close(fd)
             return try rpc(method, params: params, socketPath: control, timeout: timeout)
         }
         let vsock = bundleURL.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName).path
-        return try rpcVsock(method, params: params, socketPath: vsock, timeout: timeout)
+        if FileManager.default.fileExists(atPath: vsock) {
+            return try rpcVsock(method, params: params, socketPath: vsock, timeout: timeout)
+        }
+        return try rpc(method, params: params, socketPath: control, timeout: timeout)
     }
 
     /// One vphoned RPC directly over `vphone-hv`'s VirtIO-vsock Unix bridge (`POST /v1/rpc`).

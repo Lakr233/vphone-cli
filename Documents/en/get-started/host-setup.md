@@ -1,12 +1,12 @@
 # Host Setup
 
-Run `vphone` on an Apple Silicon Mac with **Full System Integrity Protection (`csrutil status: enabled`)** — no macOS Recovery changes, no `csrutil` flags, no `nvram boot-args`, and no AMFI allowlist required.
+Boot existing or template-based `vphone` VMs (`vm create --template`, `vm launch`) on an Apple Silicon Mac with **Full System Integrity Protection (`csrutil status: enabled`)** via `vphone-hv` — no macOS Recovery changes, no `csrutil` flags, no `nvram boot-args`, and no AMFI allowlist required. Restoring a brand-new VM from raw IPSWs (DFU restore via `vphone-vm --dfu`) currently still uses the legacy PV=3 backend; see [Legacy Host Setup (SIP Relaxation / PV=3)](legacy-sip-host-setup.md) for that workflow.
 
 You need an Apple Silicon Mac (M3 / M4 / M5 / M6 verified) running macOS 15 or newer.
 
 ## Recommended: Full SIP with `VPhoneHypervisor` (`vphone-hv`, default backend)
 
-`VPhoneHypervisor` ships inside `VPhone.bundle/Contents/MacOS/vphone-hv` as the default `vphone-cli` backend (`--backend hypervisor`) and also builds standalone. It runs unmodified Apple `vresearch1` / `vphone600` (`SPTM -> TXM -> XNU -> arm64e EL0`) stacks directly on Apple's public `Hypervisor.framework` using **only** the public `com.apple.security.hypervisor` entitlement.
+`VPhoneHypervisor` ships inside `VPhone.bundle/Contents/MacOS/vphone-hv` as the default `vphone-cli` backend (`--backend hypervisor`) and also builds standalone. It runs unmodified Apple `vresearch1` / `vphone600` (`SPTM -> TXM -> XNU -> arm64e EL0`) stacks directly on Apple's public `Hypervisor.framework` using **only** the public `com.apple.security.hypervisor` entitlement. Booting existing or template-based VMs runs entirely under Full SIP, while DFU restore from raw IPSWs continues to use `vphone-vm --dfu` (`--backend pv3`).
 
 ### Requirements
 

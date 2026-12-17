@@ -3,12 +3,14 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -114,7 +116,9 @@ typedef struct {
 } sep_shm_t;
 
 static inline void shm_lock(sep_shm_t *shm) {
-    while (atomic_flag_test_and_set_explicit(&shm->lock, memory_order_acquire)) {}
+    while (atomic_flag_test_and_set_explicit(&shm->lock, memory_order_acquire)) {
+        sched_yield();
+    }
 }
 static inline void shm_unlock(sep_shm_t *shm) {
     atomic_flag_clear_explicit(&shm->lock, memory_order_release);
@@ -190,12 +194,20 @@ static void child_sync_spi(sep_child_t *c) {
     pthread_mutex_unlock(&c->spi_lock);
 }
 
-static uint8_t *child_ipa_ptr(sep_child_t *c, uint64_t ipa) {
-    if (ipa >= SEP_ROM_IPA && ipa < SEP_ROM_IPA + SEP_ROM_SIZE) return c->rom + (ipa - SEP_ROM_IPA);
-    if (ipa >= SEP_RAM_IPA && ipa < SEP_RAM_IPA + SEP_RAM_SIZE) return c->ram + (ipa - SEP_RAM_IPA);
-    if (ipa >= SEP_TZ0_IPA && ipa < SEP_TZ0_IPA + SEP_TZ0_SIZE) return c->tz0 + (ipa - SEP_TZ0_IPA);
-    if (c->ap_ram && ipa >= c->ap_base && ipa < c->ap_base + c->ap_size) return c->ap_ram + (ipa - c->ap_base);
+static uint8_t *child_ipa_range(sep_child_t *c, uint64_t ipa, size_t len, bool writable) {
+    if (!writable && ipa >= SEP_ROM_IPA && len <= SEP_ROM_SIZE && (ipa - SEP_ROM_IPA) <= SEP_ROM_SIZE - len)
+        return c->rom + (ipa - SEP_ROM_IPA);
+    if (ipa >= SEP_RAM_IPA && len <= SEP_RAM_SIZE && (ipa - SEP_RAM_IPA) <= SEP_RAM_SIZE - len)
+        return c->ram + (ipa - SEP_RAM_IPA);
+    if (ipa >= SEP_TZ0_IPA && len <= SEP_TZ0_SIZE && (ipa - SEP_TZ0_IPA) <= SEP_TZ0_SIZE - len)
+        return c->tz0 + (ipa - SEP_TZ0_IPA);
+    if (c->ap_ram && ipa >= c->ap_base && len <= c->ap_size && (ipa - c->ap_base) <= c->ap_size - len)
+        return c->ap_ram + (ipa - c->ap_base);
     return NULL;
+}
+
+static uint8_t *child_ipa_ptr(sep_child_t *c, uint64_t ipa) {
+    return child_ipa_range(c, ipa, 1, false);
 }
 
 static bool sep_va_to_ipa(sep_child_t *c, hv_vcpu_t v, uint64_t va, uint64_t *out) {
@@ -368,19 +380,23 @@ static mmio_pg_t *find_pg(sep_child_t *c, uint64_t page) {
 
 static void vstr_exec(sep_child_t *c, uint64_t ring_pa) {
     typedef struct __attribute__((packed)) { uint64_t addr; uint32_t len; uint16_t cnt; uint16_t flags; } vd_t;
-    uint8_t *rp = child_ipa_ptr(c, ring_pa);
+    uint8_t *rp = child_ipa_range(c, ring_pa, sizeof(vd_t) * 3, false);
     if (!rp || !c->storage) { c->vstr_done = 1; return; }
     vd_t d[3]; memcpy(d, rp, sizeof(d));
-    uint8_t *hdr = child_ipa_ptr(c, d[0].addr), *buf = child_ipa_ptr(c, d[1].addr), *st = child_ipa_ptr(c, d[2].addr);
+    uint8_t *hdr = (d[0].len >= 16U) ? child_ipa_range(c, d[0].addr, 16U, false) : NULL;
+    uint8_t *buf = child_ipa_range(c, d[1].addr, d[1].len, true);
+    uint8_t *st  = (d[2].len >= 1U)  ? child_ipa_range(c, d[2].addr, 1U, true) : NULL;
     uint8_t rc = 1;
-    if (hdr && buf && d[0].len >= 16) {
+    if (hdr && buf) {
         uint32_t op = 0; uint64_t sec = 0;
         memcpy(&op, hdr, 4); memcpy(&sec, hdr + 8, 8);
-        uint64_t off = sec * 512ULL;
-        if (off + d[1].len <= SEP_STORAGE_SIZE) {
-            if (op == 0) memcpy(buf, c->storage + off, d[1].len);
-            else memcpy(c->storage + off, buf, d[1].len);
-            rc = 0;
+        if (sec <= SEP_STORAGE_SIZE / 512ULL) {
+            uint64_t off = sec * 512ULL;
+            if (d[1].len <= SEP_STORAGE_SIZE - off) {
+                if (op == 0) memcpy(buf, c->storage + off, d[1].len);
+                else memcpy(c->storage + off, buf, d[1].len);
+                rc = 0;
+            }
         }
     }
     if (st) *st = rc;
@@ -650,7 +666,7 @@ static void child_start_vcpu(sep_child_t *c) {
 static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, uint64_t ap_size,
                            const char *opensep_path, const char *sepfw_path, const char *storage_path,
                            int cmd_rd, int evt_wr) {
-    signal(SIGINT, SIG_IGN); signal(SIGTERM, SIG_IGN);
+    signal(SIGINT, SIG_IGN); signal(SIGTERM, SIG_IGN); signal(SIGPIPE, SIG_IGN);
     sep_child_t c; memset(&c, 0, sizeof(c));
     c.shm = shm; c.ap_ram = ap_ram; c.ap_base = ap_base; c.ap_size = ap_size;
     c.cmd_rd = cmd_rd; c.evt_wr = evt_wr;
@@ -697,7 +713,7 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
         } else if (cmd == 'P') {
             int rc = -1;
             uint64_t sp = c.shm->preboot_stage_pa;
-            uint8_t *dst = child_ipa_ptr(&c, sp);
+            uint8_t *dst = (c.img4 && c.img4_len) ? child_ipa_range(&c, sp, c.img4_len, true) : NULL;
             if (c.img4 && dst && !(sp & 0x3fffULL) && !(sp >> 32)) {
                 memcpy(dst, c.img4, c.img4_len);
                 atomic_thread_fence(memory_order_seq_cst);
@@ -735,8 +751,24 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
     if (ok) hv_vcpus_exit(&sv, 1);
     if (c.th_on) pthread_join(c.th, NULL);
     if (c.storage && c.storage_path) {
-        FILE *f = fopen(c.storage_path, "wb");
-        if (f) { fwrite(c.storage, 1, SEP_STORAGE_SIZE, f); fclose(f); }
+        size_t plen = strlen(c.storage_path);
+        char *tmp = malloc(plen + 5);
+        if (tmp) {
+            snprintf(tmp, plen + 5, "%s.tmp", c.storage_path);
+            FILE *f = fopen(tmp, "wb");
+            if (f) {
+                bool ok = (fwrite(c.storage, 1, SEP_STORAGE_SIZE, f) == SEP_STORAGE_SIZE) &&
+                          (fflush(f) == 0) && (fsync(fileno(f)) == 0);
+                if (fclose(f) != 0) ok = false;
+                if (ok) {
+                    (void)chmod(tmp, 0666);
+                    if (rename(tmp, c.storage_path) != 0) unlink(tmp);
+                } else {
+                    unlink(tmp);
+                }
+            }
+            free(tmp);
+        }
     }
     hv_vm_destroy();
     _exit(0);
@@ -839,7 +871,7 @@ void vphone_sep_destroy(vphone_sep_t *s) {
 static void ap_push_to_sep(vphone_sep_t *s, uint64_t lo, uint64_t hi) {
     if ((lo & 0xffu) == 0xffu && ((lo >> 16) & 0xffu) == 0x06u && s->img4 && s->img4_len && s->ap_ram) {
         uint64_t ipa = (uint64_t)(lo >> 32) << 12;
-        if (ipa >= s->ap_base && ipa + s->img4_len <= s->ap_base + s->ap_size) {
+        if (ipa >= s->ap_base && s->img4_len <= s->ap_size && (ipa - s->ap_base) <= s->ap_size - s->img4_len) {
             uint8_t *p = s->ap_ram + (ipa - s->ap_base);
             bool has_img4 = (p[0] == 0x30 && (memcmp(p + 6, "IMG4", 4) == 0 || memcmp(p + 7, "IMG4", 4) == 0 || memcmp(p + 8, "IMG4", 4) == 0));
             if (!has_img4 && memcmp(p, s->img4, s->img4_len) != 0) {

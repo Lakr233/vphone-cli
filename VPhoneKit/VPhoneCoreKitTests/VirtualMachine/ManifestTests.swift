@@ -805,4 +805,91 @@ struct ManifestTests {
         #expect(tunnelConfig.vmName == "phone2")
         #expect(tunnelConfig.vmID == "udid-1")
     }
+
+    @Test func `hypervisor boot planner clears stale shadow files and validates staged manifest`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vphone-hv-stale-\(UUID().uuidString)")
+        let preboot = root.appendingPathComponent("preboot", isDirectory: true)
+        let bundleDir = root.appendingPathComponent("vm", isDirectory: true)
+        let fwDir = VPhoneHypervisorBootPlanner.firmwareDirectory(in: bundleDir)
+        try FileManager.default.createDirectory(at: preboot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fwDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let hash = String(repeating: "cd", count: 48)
+        let fud = preboot.appendingPathComponent("\(hash)/usr/standalone/firmware/FUD", isDirectory: true)
+        let kcDir = preboot.appendingPathComponent("\(hash)/System/Library/Caches/com.apple.kernelcaches", isDirectory: true)
+        try FileManager.default.createDirectory(at: fud, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: kcDir, withIntermediateDirectories: true)
+
+        func fakeIMG4(_ fourcc: String) -> Data {
+            var data = Data([0x30, 0x20, 0x16, 0x04])
+            data.append(contentsOf: "IMG4".utf8)
+            data.append(contentsOf: [0x30, 0x14, 0x16, 0x04])
+            data.append(contentsOf: "IM4P".utf8)
+            data.append(contentsOf: [0x16, 0x04])
+            data.append(contentsOf: fourcc.utf8)
+            return data
+        }
+
+        try fakeIMG4("sptm").write(to: fud.appendingPathComponent("Ap,SecurePageTableMonitor.img4"))
+        try fakeIMG4("trxm").write(to: fud.appendingPathComponent("Ap,TrustedExecutionMonitor.img4"))
+        try fakeIMG4("krnl").write(to: kcDir.appendingPathComponent("kernelcache"))
+        try fakeIMG4("dtre").write(to: preboot.appendingPathComponent("\(hash)/usr/standalone/firmware/devicetree.img4"))
+        try fakeIMG4("trst").write(to: fud.appendingPathComponent("StaticTrustCache.img4"))
+
+        // Plant stale .raw / .im4p shadow files before staging.
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("kc.raw"))
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("kc.im4p"))
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("dt.raw"))
+
+        let prebootConfined = try VPhoneConfinedDirectory(root: preboot.path)
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+
+        #expect(!FileManager.default.fileExists(atPath: fwDir.appendingPathComponent("kc.raw").path))
+        #expect(!FileManager.default.fileExists(atPath: fwDir.appendingPathComponent("kc.im4p").path))
+        #expect(!FileManager.default.fileExists(atPath: fwDir.appendingPathComponent("dt.raw").path))
+        #expect(VPhoneHypervisorBootPlanner.readStagedManifestHash(in: bundleDir) == hash)
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // A stale kc.raw shadowing staged kernelcache.img4 invalidates the cache.
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("kc.raw"))
+        #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+        try FileManager.default.removeItem(at: fwDir.appendingPathComponent("kc.raw"))
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // A mismatched .staged-manifest invalidates the cache.
+        let otherHash = String(repeating: "ef", count: 48)
+        try Data("boot-manifest-hash=\(otherHash)\n".utf8).write(
+            to: fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.stagedManifestFileName),
+        )
+        #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+    }
+
+    @Test func `hypervisor boot planner rejects pv3-only CLI options and lists unsupported manifest features`() throws {
+        let configURL = URL(fileURLWithPath: "/tmp/nonexistent/config.plist")
+        let unsupportedBoots: [VPhoneBootCommand] = [
+            VPhoneBootCommand(config: configURL, dfu: true, backend: .hypervisor),
+            VPhoneBootCommand(config: configURL, apiListen: "127.0.0.1:8765", backend: .hypervisor),
+            VPhoneBootCommand(config: configURL, bluetoothSerial: "/dev/cu.usbserial-1", backend: .hypervisor),
+            VPhoneBootCommand(config: configURL, kernelDebugPort: 6500, backend: .hypervisor),
+            VPhoneBootCommand(config: configURL, installIPA: URL(fileURLWithPath: "/tmp/app.ipa"), backend: .hypervisor),
+        ]
+        for boot in unsupportedBoots {
+            #expect(throws: VPhoneHypervisorBootPlanner.Error.self) {
+                try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: boot)
+            }
+        }
+        try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(
+            boot: VPhoneBootCommand(config: configURL, headless: true, backend: .hypervisor),
+        )
+
+        let manifest = sampleManifest().updating(
+            unlocksAtStartup: true,
+            syncsHostLocation: true,
+            holdsDeveloperTunnel: true,
+            hardwareBluetooth: true,
+        )
+        let features = VPhoneHypervisorBootPlanner.unsupportedManifestFeatures(for: manifest)
+        #expect(features == ["--unlock-at-startup", "--sync-host-location", "--developer-tunnel", "--hardware-bluetooth"])
+    }
 }

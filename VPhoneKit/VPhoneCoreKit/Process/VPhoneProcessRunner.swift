@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 import Foundation
 
 // MARK: - VPhoneProcessResult
@@ -314,6 +315,34 @@ public enum VPhoneProcessRunner {
         if hasTTY {
             _ = tcsetpgrp(ttyFD, pid)
         }
+        // Forward SIGINT and SIGTERM to the child's process group while
+        // waiting so signaling vphone-cli (especially without a TTY, such as
+        // under --detach, Launchpad, or CI) cleanly terminates vphone-hv
+        // instead of killing vphone-cli and orphaning the child with a dead
+        // inherited descriptor. Installed after posix_spawn so the child
+        // inherits the caller's original signal dispositions.
+        let childPID = pid
+        let prevINT = signal(SIGINT, SIG_IGN)
+        let prevTERM = signal(SIGTERM, SIG_IGN)
+        let signalQueue = DispatchQueue(label: "com.vphone.process-runner.signal-forward")
+        let forwardSignal: @Sendable (Int32) -> Void = { sig in
+            if kill(-childPID, sig) != 0, errno == ESRCH {
+                _ = kill(childPID, sig)
+            }
+        }
+        let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: signalQueue)
+        intSource.setEventHandler { forwardSignal(SIGINT) }
+        intSource.resume()
+        let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
+        termSource.setEventHandler { forwardSignal(SIGTERM) }
+        termSource.resume()
+        defer {
+            intSource.cancel()
+            termSource.cancel()
+            signal(SIGINT, prevINT)
+            signal(SIGTERM, prevTERM)
+        }
+
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0 {
             if errno != EINTR {

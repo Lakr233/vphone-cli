@@ -1,12 +1,12 @@
 # 宿主机设置
 
-在保持 **完整系统完整性保护（Full SIP，`csrutil status: enabled`）** 的情况下于 Apple Silicon Mac 上运行 `vphone`——无需进入 macOS 恢复环境，无需修改 `csrutil` 或 `nvram boot-args`，也无需配置 AMFI 允许列表。
+在保持 **完整系统完整性保护（Full SIP，`csrutil status: enabled`）** 的情况下，通过 `vphone-hv` 在 Apple Silicon Mac 上启动已有虚拟机或从模板创建虚拟机（`vm create --template`、`vm launch`）——无需进入 macOS 恢复环境，无需修改 `csrutil` 或 `nvram boot-args`，也无需配置 AMFI 允许列表。从原始 IPSW 全新恢复虚拟机（通过 `vphone-vm --dfu` 执行 DFU 恢复）目前仍使用旧版 PV=3 后端，详见[旧版宿主机设置（放宽 SIP / PV=3，已归档）](legacy-sip-host-setup.md)。
 
 你需要一台运行 macOS 15 或更新版本的 Apple Silicon Mac（已在 M3 / M4 / M5 / M6 实测通过）。
 
 ## 推荐：Full SIP 方案（`VPhoneHypervisor` / `vphone-hv`，默认后端）
 
-`VPhoneHypervisor` 已随 `VPhone.bundle/Contents/MacOS/vphone-hv` 打包并作为 `vphone-cli` 默认后端（`--backend hypervisor`），同时也支持独立编译。它直接基于 Apple 公开的 `Hypervisor.framework` 运行未修改的 Apple `vresearch1` / `vphone600`（`SPTM -> TXM -> XNU -> arm64e EL0`）固件栈，**仅需公开的 `com.apple.security.hypervisor` 授权**。
+`VPhoneHypervisor` 已随 `VPhone.bundle/Contents/MacOS/vphone-hv` 打包并作为 `vphone-cli` 默认后端（`--backend hypervisor`），同时也支持独立编译。它直接基于 Apple 公开的 `Hypervisor.framework` 运行未修改的 Apple `vresearch1` / `vphone600`（`SPTM -> TXM -> XNU -> arm64e EL0`）固件栈，**仅需公开的 `com.apple.security.hypervisor` 授权**。启动已有虚拟机或基于模板的虚拟机可全程在 Full SIP 下运行，而从原始 IPSW 执行 DFU 恢复目前仍需使用 `vphone-vm --dfu`（`--backend pv3`）。
 
 ### 前置条件
 
