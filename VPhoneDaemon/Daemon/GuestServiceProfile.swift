@@ -21,7 +21,7 @@ import Foundation
 enum GuestServiceProfile {
     /// Raised whenever a label list changes, and kept in the record, so a
     /// guest shows which list its overrides came from.
-    static let listVersion = 5
+    static let listVersion = 6
     static let recordPath = "/var/db/vphoned/service-profile.plist"
     static let trimmed = "trimmed"
     static let none = "none"
@@ -81,10 +81,11 @@ enum GuestServiceProfile {
 
     /// Appendix A of the 2026-10-07 measurement on `svctest-a` (iPhone, 27.0
     /// 24A435): the LaunchDaemons that were loaded at boot and stayed unloaded
-    /// after the override, with the four traps below already taken out: 137,
-    /// less siriactionsd since list version 2, passd and financed since list
-    /// version 3, generativeexperiencesd since list version 4 and modelmanagerd
-    /// since list version 5 (see `neverDisable`).
+    /// after the override, with four traps already taken out: 137, less
+    /// siriactionsd since list version 2, passd and financed since list
+    /// version 3 and generativeexperiencesd since list version 4 (see
+    /// `neverDisable`). modelmanagerd left the list in version 5 and returned
+    /// in version 6; pass it in `allow` to keep it.
     static let base27: [String] = [
         "com.apple.CallHistorySyncHelper",
         "com.apple.Maps.mapspushd",
@@ -164,6 +165,7 @@ enum GuestServiceProfile {
         "com.apple.mediaanalysisd.service",
         "com.apple.milod",
         "com.apple.mobile.softwareupdated",
+        "com.apple.modelmanagerd",
         "com.apple.nanobackupd",
         "com.apple.nanoprefsyncd.2",
         "com.apple.nanotimekitcompaniond",
@@ -263,8 +265,6 @@ enum GuestServiceProfile {
         "com.apple.nanoregistryd", "com.apple.nanoregistrylaunchd",
         // Named by the OTA block and the App Store notes.
         "com.apple.mobileassetd", "com.apple.storekitd",
-        // Photos asks com.apple.modelmanager to resolve its Spatial Scene models.
-        "com.apple.modelmanagerd",
         // vphone features.
         "com.vphone.vphoned",
         "com.apple.SpringBoard", "com.apple.backboardd", "com.apple.runningboardd",
@@ -300,6 +300,7 @@ enum GuestServiceProfile {
         case unknownProfile(String)
         case unsupported(iosMajor: Int)
         case unknownGroup(String)
+        case invalidLabel(String)
 
         var description: String {
             switch self {
@@ -310,24 +311,48 @@ enum GuestServiceProfile {
                     + GuestServiceProfile.supportedMajors.map(String.init).joined(separator: ", ")
             case let .unknownGroup(name):
                 "Unknown service group \(name)"
+            case let .invalidLabel(label):
+                "invalid service label \(label)"
             }
         }
+    }
+
+    /// The same shape `validateServiceLabel` accepts: a launchd label, including
+    /// `UIKitApplication:<bundle id>[hash][role]`.
+    static let labelPattern = "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,200}$"
+
+    static func isValidLabel(_ label: String) -> Bool {
+        label.range(of: labelPattern, options: .regularExpression) != nil
     }
 
     /// The labels a profile wants disabled.
     struct Selection: Equatable, Sendable {
         var groups: [String] = []
-        /// Sorted and unique, without `allow` and `neverDisable`.
+        /// Sorted and unique, without `allow` and `neverDisable`, plus accepted `disable` labels.
         var labels: [String] = []
         /// Catalog labels the caller kept with `allow`.
         var allowed: [String] = []
-        /// Catalog labels refused because they are on `neverDisable`.
+        /// Requested labels refused because they are on `neverDisable`.
         var refused: [String] = []
+        /// `disable` labels that are not already in the chosen groups.
+        var extra: [String] = []
     }
 
-    /// The default groups plus `extraGroups`, minus `allow` and `neverDisable`.
-    /// `none` selects nothing on every version.
-    static func select(profile: String, iosMajor: Int, extraGroups: [String] = [], allow: [String] = []) throws -> Selection {
+    /// The default groups plus `extraGroups` and `disable`, minus `allow` and
+    /// `neverDisable`. `none` selects nothing on every version. `allow` names
+    /// labels to keep; `disable` names extra launchd labels to trim. A label
+    /// in both stays. A `disable` label on `neverDisable` is reported in
+    /// `refused` and left out.
+    static func select(
+        profile: String,
+        iosMajor: Int,
+        extraGroups: [String] = [],
+        allow: [String] = [],
+        disable: [String] = []
+    ) throws -> Selection {
+        for label in disable where !isValidLabel(label) {
+            throw Failure.invalidLabel(label)
+        }
         switch profile {
         case none:
             return Selection()
@@ -345,11 +370,14 @@ enum GuestServiceProfile {
         let chosen = catalog.filter { $0.byDefault || extraGroups.contains($0.name) }
         let wanted = Set(chosen.flatMap(\.labels))
         let kept = Set(allow)
+        let requested = Set(disable)
+        let added = requested.subtracting(wanted).subtracting(kept).subtracting(neverDisable)
         return Selection(
             groups: chosen.map(\.name),
-            labels: wanted.subtracting(kept).subtracting(neverDisable).sorted(),
+            labels: wanted.subtracting(kept).subtracting(neverDisable).union(added).sorted(),
             allowed: wanted.intersection(kept).sorted(),
-            refused: wanted.intersection(neverDisable).subtracting(kept).sorted(),
+            refused: wanted.union(requested).intersection(neverDisable).subtracting(kept).sorted(),
+            extra: added.sorted(),
         )
     }
 
@@ -423,16 +451,28 @@ enum GuestServiceProfile {
         var iosMajor: Int
         var groups: [String]
         var allow: [String]
+        /// Extra labels added with `disable` and not already in the chosen groups.
+        var extra: [String]
         /// The labels this profile disabled and still owns.
         var labels: [String]
         var updated: Date
 
-        init(profile: String, listVersion: Int, iosMajor: Int, groups: [String], allow: [String], labels: [String], updated: Date) {
+        init(
+            profile: String,
+            listVersion: Int,
+            iosMajor: Int,
+            groups: [String],
+            allow: [String],
+            extra: [String] = [],
+            labels: [String],
+            updated: Date
+        ) {
             self.profile = profile
             self.listVersion = listVersion
             self.iosMajor = iosMajor
             self.groups = groups
             self.allow = allow
+            self.extra = extra
             self.labels = labels
             self.updated = updated
         }
@@ -447,6 +487,7 @@ enum GuestServiceProfile {
             iosMajor = (plist["iOSMajor"] as? NSNumber)?.intValue ?? 0
             groups = plist["Groups"] as? [String] ?? []
             allow = plist["Allow"] as? [String] ?? []
+            extra = plist["Extra"] as? [String] ?? []
             self.labels = labels
             updated = plist["Updated"] as? Date ?? Date(timeIntervalSince1970: 0)
         }
@@ -454,7 +495,7 @@ enum GuestServiceProfile {
         var propertyList: [String: Any] {
             [
                 "Profile": profile, "ListVersion": listVersion, "iOSMajor": iosMajor,
-                "Groups": groups, "Allow": allow, "Labels": labels, "Updated": updated,
+                "Groups": groups, "Allow": allow, "Extra": extra, "Labels": labels, "Updated": updated,
             ]
         }
 
@@ -462,7 +503,7 @@ enum GuestServiceProfile {
         var json: [String: Any] {
             [
                 "profile": profile, "list_version": listVersion, "ios_major": iosMajor,
-                "groups": groups, "allow": allow, "labels": labels,
+                "groups": groups, "allow": allow, "extra": extra, "labels": labels,
                 "updated": ISO8601DateFormatter().string(from: updated),
             ]
         }
