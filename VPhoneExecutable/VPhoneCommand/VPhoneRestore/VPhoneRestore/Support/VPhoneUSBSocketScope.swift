@@ -1,6 +1,15 @@
 import Darwin
 import Foundation
 
+@_silgen_name("vphone_usb_socket_set_path")
+private func c_vphone_usb_socket_set_path(_ path: UnsafePointer<CChar>?)
+
+@_silgen_name("vphone_usb_socket_copy_path")
+private func c_vphone_usb_socket_copy_path(_ outBuf: UnsafeMutablePointer<CChar>?, _ outCap: size_t) -> Bool
+
+@_silgen_name("vphone_usb_socket_copy_override_path")
+private func c_vphone_usb_socket_copy_override_path(_ outBuf: UnsafeMutablePointer<CChar>?, _ outCap: size_t) -> Bool
+
 // MARK: - VPhoneUSBSocketScope
 
 /// Scopes `VPHONE_USB_SOCKET` around `MobileRecoveryCore` / `MobileRestoreCore`
@@ -14,7 +23,8 @@ public enum VPhoneUSBSocketScope {
     public static let environmentVariable = "VPHONE_USB_SOCKET"
     public static let socketFileName = "vphone-usb.sock"
 
-    private static let environmentLock = NSRecursiveLock()
+    private static let scopeLock = NSRecursiveLock()
+    private static let socketPathBufferCapacity = 1024
 
     /// Canonical VirtualUSB DFU/Recovery socket path for a VM bundle.
     public static func socketURL(in vmDir: URL) -> URL {
@@ -29,26 +39,58 @@ public enum VPhoneUSBSocketScope {
         return url
     }
 
-    /// Executes `body` with `VPHONE_USB_SOCKET` set to `socketURL.path` (when
-    /// non-nil), restoring the prior environment state on exit. Serialized
+    /// Executes `body` with the mutex-protected `MobileRecoveryCore` socket
+    /// path override set to `socketURL.path` (when non-nil), restoring the
+    /// prior override on exit without mutating global `environ`. Serialized
     /// across threads with a recursive lock so nested `VPhoneRestoreService` ->
     /// `VPhoneRestoreRunner` scopes remain safe.
     public static func withSocket<T>(_ socketURL: URL?, _ body: () throws -> T) rethrows -> T {
         guard let socketURL else {
             return try body()
         }
-        environmentLock.lock()
-        let previous: String? = getenv(environmentVariable).map { String(cString: $0) }
-        setenv(environmentVariable, socketURL.path, 1)
+        scopeLock.lock()
+        let previousOverride = currentOverridePath()
+        setOverridePath(socketURL.path)
         defer {
-            if let previous {
-                setenv(environmentVariable, previous, 1)
-            } else {
-                unsetenv(environmentVariable)
-            }
-            environmentLock.unlock()
+            setOverridePath(previousOverride)
+            scopeLock.unlock()
         }
         return try body()
+    }
+
+    /// Returns the socket path `MobileRecoveryCore` currently resolves (the
+    /// scoped override if active, otherwise `VPHONE_USB_SOCKET` from the
+    /// environment, or `nil` when neither is set).
+    static func currentResolvedPath() -> String? {
+        var buffer = [CChar](repeating: 0, count: socketPathBufferCapacity)
+        let copied = buffer.withUnsafeMutableBufferPointer { ptr in
+            c_vphone_usb_socket_copy_path(ptr.baseAddress, ptr.count)
+        }
+        guard copied else { return nil }
+        return buffer.withUnsafeBufferPointer { ptr in
+            String(cString: ptr.baseAddress!)
+        }
+    }
+
+    private static func currentOverridePath() -> String? {
+        var buffer = [CChar](repeating: 0, count: socketPathBufferCapacity)
+        let copied = buffer.withUnsafeMutableBufferPointer { ptr in
+            c_vphone_usb_socket_copy_override_path(ptr.baseAddress, ptr.count)
+        }
+        guard copied else { return nil }
+        return buffer.withUnsafeBufferPointer { ptr in
+            String(cString: ptr.baseAddress!)
+        }
+    }
+
+    private static func setOverridePath(_ path: String?) {
+        if let path {
+            path.withCString { cString in
+                c_vphone_usb_socket_set_path(cString)
+            }
+        } else {
+            c_vphone_usb_socket_set_path(nil)
+        }
     }
 
     // MARK: - Socket Probe

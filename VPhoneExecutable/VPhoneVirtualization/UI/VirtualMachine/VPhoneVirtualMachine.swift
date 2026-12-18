@@ -14,6 +14,8 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
     let virtualMachine: VZVirtualMachine?
     /// Non-nil only when `backend == .hypervisor`.
     let hypervisorBackend: VPhoneHypervisorBackend?
+    /// Weak exit-callback bridge for the hypervisor backend, cleared on stop/restart.
+    private var exitForwarder: ExitForwarder?
     /// The configuration actually used by this VM, rather than a pending preference.
     let usesHardwareKeyboard: Bool
     /// Guest RAM and vCPUs as the VM was configured with them.
@@ -135,9 +137,26 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         let udid: String
     }
 
-    /// Weak bridge populated after `super.init()` so C exit callbacks reach `self`.
+    /// Weak bridge populated after `super.init()` so C exit callbacks reach `self`
+    /// without retaining `VPhoneVirtualMachine` through `hypervisorBackend`.
     private final class ExitForwarder: @unchecked Sendable {
-        let lock = OSAllocatedUnfairLock<VPhoneVirtualMachine?>(initialState: nil)
+        private final class WeakBox: @unchecked Sendable {
+            weak var value: VPhoneVirtualMachine?
+        }
+
+        private let lock = OSAllocatedUnfairLock<WeakBox>(initialState: WeakBox())
+
+        func set(_ owner: VPhoneVirtualMachine) {
+            lock.withLock { $0.value = owner }
+        }
+
+        func get() -> VPhoneVirtualMachine? {
+            lock.withLock { $0.value }
+        }
+
+        func clear() {
+            lock.withLock { $0.value = nil }
+        }
     }
 
     init(options: Options) throws {
@@ -513,7 +532,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
             let cameraSockPath = VPhoneHypervisorBootPlanner.cameraSocketURL(in: bundleURL).path
             let usbSockPath = VPhoneHypervisorBootPlanner.usbSocketURL(in: bundleURL).path
             let usbmuxdSockPath = VPhoneHypervisorBootPlanner.usbmuxdSocketURL(in: bundleURL).path
-            let exitForwarder = ExitForwarder()
+            let forwarder = ExitForwarder()
 
             let hv = try VPhoneHypervisorBackend(
                 hooks: hooks,
@@ -530,7 +549,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
                 balloonFloorBytes: balloonFloorBytes,
                 headless: options.headless,
                 onExit: { code, reason in
-                    if let owner = exitForwarder.lock.withLock({ $0 }) {
+                    if let owner = forwarder.get() {
                         owner.handleHypervisorExit(code: code, reason: reason)
                     }
                 },
@@ -540,10 +559,11 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
             cpuCount = max(1, min(options.cpuCount, 8))
             virtualMachine = nil
             hypervisorBackend = hv
+            exitForwarder = forwarder
             hypervisorBalloonSupported = balloonSupported
             bootAttachment = nil
             super.init()
-            exitForwarder.lock.withLock { $0 = self }
+            forwarder.set(self)
             print("[vphone] Full-SIP Hypervisor backend initialized (vphone-hv)")
         }
     }
@@ -715,6 +735,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         serialOutputReadHandle = nil
         userspaceNetwork?.stop()
         userspaceNetwork = nil
+        exitForwarder?.clear()
         if let hv = hypervisorBackend {
             suppressExitCallback.withLock { $0 = true }
             hv.stop()
@@ -737,6 +758,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
             }
         case .hypervisor:
             suppressExitCallback.withLock { $0 = true }
+            exitForwarder?.clear()
             hypervisorBackend?.stop()
         }
     }

@@ -276,13 +276,18 @@ static void pci_msi_cb(uint64_t a, uint32_t d, uint32_t fb, void *ctx) {
 static void spi_cb(uint32_t spi, bool lvl, void *ctx) { (void)ctx; hv_gic_set_spi(spi, lvl); }
 
 typedef struct { uint64_t pa; uint32_t fval, hw; } aes_done_t;
+static atomic_int g_aes_inflight = 0, g_aes_stop = 0;
 static void *aes_defer_thread(void *arg) {
     aes_done_t *a = (aes_done_t *)arg; usleep(500);
-    if (g_ram && valid_dram(a->pa, 4)) __atomic_store_n((uint32_t *)(g_ram + (a->pa - VPHONE_DRAM_BASE)), a->fval, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_aes.hw_flag, a->hw, __ATOMIC_RELEASE);
-    uint32_t st = __atomic_or_fetch(&g_aes.irq_st, (1U << 5), __ATOMIC_ACQ_REL);
-    if ((__atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE) & (1U << 5)) && g_aes.spi_id && (st & (1U << 5))) hv_gic_set_spi(g_aes.spi_id, true);
-    free(a); return NULL;
+    if (!atomic_load_explicit(&g_aes_stop, memory_order_acquire)) {
+        if (g_ram && valid_dram(a->pa, 4)) __atomic_store_n((uint32_t *)(g_ram + (a->pa - VPHONE_DRAM_BASE)), a->fval, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_aes.hw_flag, a->hw, __ATOMIC_RELEASE);
+        uint32_t st = __atomic_or_fetch(&g_aes.irq_st, (1U << 5), __ATOMIC_ACQ_REL);
+        if ((__atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE) & (1U << 5)) && g_aes.spi_id && (st & (1U << 5))) hv_gic_set_spi(g_aes.spi_id, true);
+    }
+    free(a);
+    atomic_fetch_sub_explicit(&g_aes_inflight, 1, memory_order_release);
+    return NULL;
 }
 static void handle_aes_write(uint64_t off, uint64_t val) {
     pthread_mutex_lock(&g_aes_lock);
@@ -317,9 +322,20 @@ static void handle_aes_write(uint64_t off, uint64_t val) {
                     hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER2, &en2);
                     g_aes.spi_id = (en1 & (1ULL << 18)) ? VPHONE_SPI_AES : ((en2 & (1ULL << 18)) ? 82U : 0U);
                 }
-                aes_done_t *a = malloc(sizeof(*a));
-                if (a) { a->pa = g_aes.flag_pa; a->fval = g_aes.fval; a->hw = c0 & 0xffU;
-                    pthread_t ath; pthread_create(&ath, NULL, aes_defer_thread, a); pthread_detach(ath); }
+                if (!atomic_load_explicit(&g_aes_stop, memory_order_acquire)) {
+                    aes_done_t *a = malloc(sizeof(*a));
+                    if (a) {
+                        a->pa = g_aes.flag_pa; a->fval = g_aes.fval; a->hw = c0 & 0xffU;
+                        atomic_fetch_add_explicit(&g_aes_inflight, 1, memory_order_acq_rel);
+                        pthread_t ath;
+                        if (pthread_create(&ath, NULL, aes_defer_thread, a) == 0) {
+                            pthread_detach(ath);
+                        } else {
+                            atomic_fetch_sub_explicit(&g_aes_inflight, 1, memory_order_release);
+                            free(a);
+                        }
+                    }
+                }
             }
             g_aes.cmd_need = 0;
         }
@@ -1373,8 +1389,7 @@ static uint64_t gdb_resolve_addr_pa(uint32_t cpu_id, uint64_t addr) {
     pthread_mutex_unlock(&g_pause_lock);
     if (r.valid && (r.sctlr_el1 & 1ULL)) {
         uint64_t ttbr = ((addr >> 55) & 1ULL) ? r.ttbr1_el1 : r.ttbr0_el1;
-        uint64_t pa = va_to_pa(ttbr, addr);
-        if (pa) return pa;
+        return va_to_pa(ttbr, addr);
     }
     if (valid_dram(addr, 1)) return addr;
     return 0;
@@ -1981,6 +1996,7 @@ static void vmm_reset_globals(void) {
     atomic_store(&g_uart_w_cnt, 0ULL);
     atomic_store(&g_tlbi_cnt, 0ULL);
     g_sep_boot_th_on = false;
+    atomic_store(&g_aes_stop, 0);
     memset(&g_aes, 0, sizeof(g_aes));
     memset(g_s3_descs, 0, sizeof(g_s3_descs));
     g_s3_desc_cnt = 0U;
@@ -1991,7 +2007,24 @@ static void vmm_reset_globals(void) {
 }
 
 static void vmm_teardown_engine(bool print_stats) {
+    atomic_store_explicit(&g_wd_fired, 1, memory_order_release);
+    atomic_store_explicit(&g_clean_exit, 1, memory_order_release);
+    pthread_mutex_lock(&g_pause_lock);
+    g_user_paused = false;
+    g_gdb_halted = false;
+    g_step_req = false;
+    vmm_update_pause_flag_locked();
+    pthread_mutex_unlock(&g_pause_lock);
+    vmm_kick_all_ap();
+
     if (g_gdb) { vphone_gdb_destroy(g_gdb); g_gdb = NULL; }
+    if (g_smp) { vphone_smp_destroy(g_smp); g_smp = NULL; }
+
+    atomic_store_explicit(&g_aes_stop, 1, memory_order_release);
+    while (atomic_load_explicit(&g_aes_inflight, memory_order_acquire) > 0) {
+        usleep(200);
+    }
+
     if (print_stats) {
         uint64_t hvc=0, ge=0, gx=0, er=0, vb=0, mm=0, t0w=0, pgs=0, full=0, va=0, ptes=0, tlbis=0;
         uint32_t roots = 0;
@@ -2053,7 +2086,6 @@ static void vmm_teardown_engine(bool print_stats) {
     }
     if (g_pl011) { vphone_pl011_destroy(g_pl011); g_pl011 = NULL; }
     if (g_pl061) { vphone_pl061_destroy(g_pl061); g_pl061 = NULL; }
-    if (g_smp) { vphone_smp_destroy(g_smp); g_smp = NULL; }
     for (uint32_t c = 0; c < g_smp_cpus; c++) {
         if (g_cpu_ctxs[c].shadow) { vphone_shadow_destroy(g_cpu_ctxs[c].shadow); g_cpu_ctxs[c].shadow = NULL; }
     }
@@ -2095,6 +2127,11 @@ static void usb_pci_on_queue_notify(vphone_pci_dev_t *dev, uint16_t qid, void *c
 static void usb_pci_on_reset(vphone_pci_dev_t *dev, void *ctx) {
     (void)dev; (void)ctx;
     if (g_usb) vphone_usb_reset(g_usb);
+}
+
+static void usb_pci_on_status_change(vphone_pci_dev_t *dev, uint8_t status, void *ctx) {
+    (void)dev; (void)ctx;
+    if (g_usb) vphone_usb_pci_status_change(g_usb, status);
 }
 
 static uint64_t usb_pci_cfg_read(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, void *ctx) {
@@ -2417,6 +2454,7 @@ static int vmm_init_engine(vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *ou
         static const vphone_pci_custom_virtio_ops_t k_usb_pci_ops = {
             .on_queue_notify = usb_pci_on_queue_notify,
             .on_reset = usb_pci_on_reset,
+            .on_status_change = usb_pci_on_status_change,
             .cfg_read = usb_pci_cfg_read,
             .cfg_write = usb_pci_cfg_write,
         };
@@ -2425,7 +2463,7 @@ static int vmm_init_engine(vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *ou
             .push_vq = usb_vq_push_cb,
             .irq_config = usb_vq_irq_cfg_cb,
         };
-        uint32_t usb_cfg_init = 0U;
+        static const uint32_t k_usb_cfg_init = 0U;
         vphone_pci_custom_virtio_desc_t usb_desc = {
             .slot = VPHONE_PCI_SLOT_USB,
             .vendor_id = VPHONE_USB_PCI_VENDOR_ID,
@@ -2436,8 +2474,8 @@ static int vmm_init_engine(vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *ou
             .revision_id = 1U,
             .num_queues = VPHONE_USB_NUM_QUEUES,
             .device_features = 0ULL,
-            .dev_cfg = &usb_cfg_init,
-            .dev_cfg_len = (uint32_t)sizeof(usb_cfg_init),
+            .dev_cfg = &k_usb_cfg_init,
+            .dev_cfg_len = (uint32_t)sizeof(k_usb_cfg_init),
         };
         g_usb_dev = vphone_pci_attach_custom(g_pci, &usb_desc, &k_usb_pci_ops, NULL);
         if (g_usb_dev) {

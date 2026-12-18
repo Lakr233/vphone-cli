@@ -269,7 +269,7 @@ static pending_irq_t msix_irq_for_vec(const vphone_pci_dev_t *dev, uint32_t v) {
 
 static void dev_prepare_irq_locked(vphone_pci_dev_t *dev, uint16_t vec, uint8_t isr_bit, pending_irq_t *out) {
     if (dev->msix_ctrl & PCI_MSIX_ENABLE) {
-        if (vec >= NUM_MSIX_VECTORS) return;
+        if (vec >= dev->msix_nvec) return;
         if ((dev->msix_ctrl & PCI_MSIX_FUNC_MASK) || (dev->msix_table[vec][3] & 1U)) {
             dev->msix_pba |= (1ULL << vec);
             return;
@@ -285,7 +285,7 @@ static void dev_prepare_irq_locked(vphone_pci_dev_t *dev, uint16_t vec, uint8_t 
 static void dev_flush_pending_msix_locked(vphone_pci_dev_t *dev, pending_irq_t *out, uint32_t *cnt) {
     *cnt = 0;
     if (!(dev->msix_ctrl & PCI_MSIX_ENABLE) || (dev->msix_ctrl & PCI_MSIX_FUNC_MASK)) return;
-    for (uint32_t v = 0; v < NUM_MSIX_VECTORS; v++) {
+    for (uint32_t v = 0; v < dev->msix_nvec; v++) {
         if ((dev->msix_pba & (1ULL << v)) && !(dev->msix_table[v][3] & 1U)) {
             dev->msix_pba &= ~(1ULL << v);
             out[(*cnt)++] = msix_irq_for_vec(dev, v);
@@ -1708,7 +1708,7 @@ static void common_cfg_write_locked(vphone_pci_dev_t *dev, uint32_t off, uint32_
     for (uint32_t cur = 0; cur < sz;) {
         uint32_t a = off + cur, rem = sz - cur; uint16_t v16 = (uint16_t)(val >> (cur * 8U));
         virtq_t *vq = (dev->queue_sel < dev->num_queues) ? &dev->vqs[dev->queue_sel] : NULL;
-        if (a == 0x10U && rem >= 2U) { dev->msix_config_vec = (v16 < NUM_MSIX_VECTORS) ? v16 : VIRTIO_MSI_NO_VEC; cur += 2U; }
+        if (a == 0x10U && rem >= 2U) { dev->msix_config_vec = (v16 < dev->msix_nvec) ? v16 : VIRTIO_MSI_NO_VEC; cur += 2U; }
         else if (a == 0x14U) {
             uint8_t v8 = (uint8_t)(val >> (cur * 8U));
             if (!v8) {
@@ -1727,7 +1727,7 @@ static void common_cfg_write_locked(vphone_pci_dev_t *dev, uint32_t off, uint32_
         }
         else if (a == 0x16U && rem >= 2U) { dev->queue_sel = v16; cur += 2U; }
         else if (a == 0x18U && rem >= 2U) { if (vq && v16 > 0U && v16 <= VIRTIO_Q_MAX_SZ) vq->size = v16; cur += 2U; }
-        else if (a == 0x1aU && rem >= 2U) { if (vq) vq->msix_vector = (v16 < NUM_MSIX_VECTORS) ? v16 : VIRTIO_MSI_NO_VEC; cur += 2U; }
+        else if (a == 0x1aU && rem >= 2U) { if (vq) vq->msix_vector = (v16 < dev->msix_nvec) ? v16 : VIRTIO_MSI_NO_VEC; cur += 2U; }
         else if (a == 0x1cU && rem >= 2U) { if (vq) { if (v16 && !vq->enable) vq->last_avail_idx = 0; vq->enable = v16 ? 1U : 0U; } cur += 2U; }
         else cur++;
     }
@@ -1833,13 +1833,13 @@ static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_
 
 static uint32_t msix_table_read32_locked(const vphone_pci_dev_t *dev, uint32_t aligned) {
     uint32_t vec = aligned >> 4U, fld = (aligned >> 2U) & 3U;
-    return (vec < NUM_MSIX_VECTORS) ? dev->msix_table[vec][fld] : 0U;
+    return (vec < dev->msix_nvec) ? dev->msix_table[vec][fld] : 0U;
 }
 
 static uint64_t bar1_read(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz) {
     uint64_t res = 0;
     pthread_mutex_lock(&dev->lock);
-    if (off < NUM_MSIX_VECTORS * 16U) res = read_u32_window(msix_table_read32_locked, dev, off, sz);
+    if (off < (uint32_t)dev->msix_nvec * 16U) res = read_u32_window(msix_table_read32_locked, dev, off, sz);
     else if (off >= BAR1_PBA && off < BAR1_PBA + 8U) {
         for (uint32_t i = 0, r = off - BAR1_PBA; i < sz && r + i < 8U; i++) {
             res |= ((uint64_t)(uint8_t)(dev->msix_pba >> ((r + i) * 8U)) << (i * 8U));
@@ -1852,10 +1852,10 @@ static uint64_t bar1_read(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz) {
 static void bar1_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_t val) {
     pending_irq_t irqs[NUM_MSIX_VECTORS]; uint32_t nirq = 0;
     pthread_mutex_lock(&dev->lock);
-    if (off < NUM_MSIX_VECTORS * 16U) {
+    if (off < (uint32_t)dev->msix_nvec * 16U) {
         for (uint32_t i = 0; i < sz; i++) {
             uint32_t a = off + i, vec = a >> 4U, w = (a >> 2U) & 3U, sh = (a & 3U) * 8U;
-            if (vec >= NUM_MSIX_VECTORS) continue;
+            if (vec >= dev->msix_nvec) continue;
             uint8_t b = (uint8_t)(val >> (i * 8U));
             if (w < 3U) dev->msix_table[vec][w] = (dev->msix_table[vec][w] & ~(0xffU << sh)) | ((uint32_t)b << sh);
             else if (sh == 0U) dev->msix_table[vec][3] = b & 1U;

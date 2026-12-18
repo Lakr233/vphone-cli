@@ -1,13 +1,20 @@
 #include "vphone_usb_socket.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+
+#define VPHONE_USB_SOCKET_PATH_MAX 1024U
+
+static pthread_mutex_t g_usb_socket_path_mutex = PTHREAD_MUTEX_INITIALIZER;
+static char g_usb_socket_override[VPHONE_USB_SOCKET_PATH_MAX];
 
 typedef struct __attribute__((packed)) {
     uint32_t magic;
@@ -61,6 +68,13 @@ static irecv_error_t map_status(int32_t st) {
     }
 }
 
+static int clamp_poll_timeout_ms(uint64_t timeout_ms) {
+    if (timeout_ms > (uint64_t)INT_MAX) {
+        return INT_MAX;
+    }
+    return (int)timeout_ms;
+}
+
 static int sock_write_all(int fd, const void *buf, size_t len, unsigned int timeout_ms) {
     const uint8_t *p = (const uint8_t *)buf;
     size_t sent = 0;
@@ -69,7 +83,8 @@ static int sock_write_all(int fd, const void *buf, size_t len, unsigned int time
         pfd.fd = fd;
         pfd.events = POLLOUT;
         pfd.revents = 0;
-        int pr = poll(&pfd, 1, (int)(timeout_ms ? timeout_ms : 5000U));
+        int poll_tmo = clamp_poll_timeout_ms(timeout_ms ? (uint64_t)timeout_ms : 5000ULL);
+        int pr = poll(&pfd, 1, poll_tmo);
         if (pr < 0) {
             if (errno == EINTR) continue;
             return -1;
@@ -94,7 +109,8 @@ static int sock_read_all(int fd, void *buf, size_t len, unsigned int timeout_ms)
         pfd.fd = fd;
         pfd.events = POLLIN;
         pfd.revents = 0;
-        int pr = poll(&pfd, 1, (int)(timeout_ms ? timeout_ms : 5000U));
+        int poll_tmo = clamp_poll_timeout_ms(timeout_ms ? (uint64_t)timeout_ms : 5000ULL);
+        int pr = poll(&pfd, 1, poll_tmo);
         if (pr < 0) {
             if (errno == EINTR) continue;
             return -1;
@@ -133,7 +149,8 @@ static irecv_error_t rpc_roundtrip(int fd, uint32_t *seq, uint32_t op,
     hdr.status = 0;
     hdr.payload_len = total_req;
 
-    unsigned int io_tmo = timeout_ms ? (timeout_ms + 2000U) : 10000U;
+    uint64_t io_tmo_u64 = timeout_ms ? ((uint64_t)timeout_ms + 2000ULL) : 10000ULL;
+    unsigned int io_tmo = (unsigned int)clamp_poll_timeout_ms(io_tmo_u64);
     int wr = sock_write_all(fd, &hdr, sizeof(hdr), io_tmo);
     if (wr == 0 && req_a && req_a_len > 0) wr = sock_write_all(fd, req_a, req_a_len, io_tmo);
     if (wr == 0 && req_b && req_b_len > 0) wr = sock_write_all(fd, req_b, req_b_len, io_tmo);
@@ -173,9 +190,69 @@ static irecv_error_t rpc_roundtrip(int fd, uint32_t *seq, uint32_t op,
     return IRECV_E_SUCCESS;
 }
 
+void vphone_usb_socket_set_path(const char *path) {
+    pthread_mutex_lock(&g_usb_socket_path_mutex);
+    if (path && path[0] != '\0') {
+        size_t len = strlen(path);
+        if (len < sizeof(g_usb_socket_override)) {
+            memcpy(g_usb_socket_override, path, len + 1);
+        } else {
+            g_usb_socket_override[0] = '\0';
+        }
+    } else {
+        g_usb_socket_override[0] = '\0';
+    }
+    pthread_mutex_unlock(&g_usb_socket_path_mutex);
+}
+
+bool vphone_usb_socket_copy_override_path(char *out_buf, size_t out_cap) {
+    if (!out_buf || out_cap == 0) {
+        return false;
+    }
+    out_buf[0] = '\0';
+
+    pthread_mutex_lock(&g_usb_socket_path_mutex);
+    bool copied = false;
+    if (g_usb_socket_override[0] != '\0') {
+        size_t len = strlen(g_usb_socket_override);
+        if (len > 0 && len < out_cap) {
+            memcpy(out_buf, g_usb_socket_override, len + 1);
+            copied = true;
+        }
+    }
+    pthread_mutex_unlock(&g_usb_socket_path_mutex);
+    return copied;
+}
+
+bool vphone_usb_socket_copy_path(char *out_buf, size_t out_cap) {
+    if (!out_buf || out_cap == 0) {
+        return false;
+    }
+    out_buf[0] = '\0';
+
+    pthread_mutex_lock(&g_usb_socket_path_mutex);
+    const char *src = (g_usb_socket_override[0] != '\0') ? g_usb_socket_override : NULL;
+    if (!src) {
+        const char *env = getenv("VPHONE_USB_SOCKET");
+        if (env && env[0] != '\0') {
+            src = env;
+        }
+    }
+    bool copied = false;
+    if (src) {
+        size_t len = strlen(src);
+        if (len > 0 && len < out_cap) {
+            memcpy(out_buf, src, len + 1);
+            copied = true;
+        }
+    }
+    pthread_mutex_unlock(&g_usb_socket_path_mutex);
+    return copied;
+}
+
 const char *vphone_usb_socket_get_path(void) {
-    const char *p = getenv("VPHONE_USB_SOCKET");
-    return (p && p[0] != '\0') ? p : NULL;
+    static _Thread_local char tls_path[VPHONE_USB_SOCKET_PATH_MAX];
+    return vphone_usb_socket_copy_path(tls_path, sizeof(tls_path)) ? tls_path : NULL;
 }
 
 int vphone_usb_socket_connect(const char *path) {

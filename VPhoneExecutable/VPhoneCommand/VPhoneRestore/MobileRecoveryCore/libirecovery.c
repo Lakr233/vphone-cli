@@ -2298,8 +2298,8 @@ irecv_error_t irecv_open_with_ecid(irecv_client_t* pclient, uint64_t ecid)
 		irecv_set_debug_level(libirecovery_debug);
 	}
 #ifndef _WIN32
-	const char *vphone_sock = vphone_usb_socket_get_path();
-	if (vphone_sock != NULL) {
+	char vphone_sock[1024];
+	if (vphone_usb_socket_copy_path(vphone_sock, sizeof(vphone_sock))) {
 		error = vphone_socket_open_with_ecid(pclient, ecid, vphone_sock);
 	} else {
 #ifdef HAVE_IOKIT
@@ -3315,8 +3315,8 @@ static void *_irecv_event_handler(void* data)
 
 	collection_free(&newDevices);
 #else /* !_WIN32 */
-	const char *vphone_sock = vphone_usb_socket_get_path();
-	if (vphone_sock != NULL) {
+	char vphone_sock[1024];
+	if (vphone_usb_socket_copy_path(vphone_sock, sizeof(vphone_sock))) {
 		int running = 1;
 		int added = 0;
 		uint32_t last_gen = 0;
