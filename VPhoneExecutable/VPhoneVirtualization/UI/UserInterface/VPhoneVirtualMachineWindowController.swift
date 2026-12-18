@@ -289,16 +289,12 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
 
     func windowDidDeminiaturize(_: Notification) {
         virtualMachine?.hypervisorBackend?.setUIVisible(true)
-        virtualMachine?.hypervisorBackend?.presentExistingFrame()
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         let visible = window.occlusionState.contains(.visible) && !window.isMiniaturized
         virtualMachine?.hypervisorBackend?.setUIVisible(visible)
-        if visible {
-            virtualMachine?.hypervisorBackend?.presentExistingFrame()
-        }
     }
 
     func windowDidResize(_: Notification) {

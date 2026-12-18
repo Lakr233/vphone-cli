@@ -456,6 +456,7 @@ void vphone_pg_set_metal_layer(vphone_pg_bridge_t *pg, void *ca_metal_layer_or_n
             obj->_metalLayer = nil;
         }
         pthread_mutex_unlock(&obj->_frameLock);
+        if (ml) [obj presentExistingFrame];
     }
 }
 

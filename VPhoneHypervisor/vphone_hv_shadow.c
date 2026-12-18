@@ -137,8 +137,15 @@ uint64_t vphone_shadow_get_l2_owner(uint64_t g_l2_pa) {
     for (uint32_t p = 0; p < L2_OWNER_PROBE_MAX; p++) {
         uint32_t slot = (h + p) & (L2_OWNER_SZ - 1U);
         uint64_t cur_pa = atomic_load_explicit(&g_l2_owner[slot].l2_pa, memory_order_acquire);
-        if (cur_pa == g_l2_pa)
-            return atomic_load_explicit(&g_l2_owner[slot].owner, memory_order_acquire);
+        if (cur_pa == g_l2_pa) {
+            /* Wait out the brief publish window between slot claim (l2_pa) and owner store. */
+            uint64_t own = atomic_load_explicit(&g_l2_owner[slot].owner, memory_order_acquire);
+            while (own == 0ULL) {
+                __asm__ volatile("yield" ::: "memory");
+                own = atomic_load_explicit(&g_l2_owner[slot].owner, memory_order_acquire);
+            }
+            return own;
+        }
         if (cur_pa == 0ULL) return 0ULL;
     }
     return 1ULL;
