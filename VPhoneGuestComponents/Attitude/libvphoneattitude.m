@@ -39,6 +39,12 @@ static CMDeviceMotion *(*getMotion)(id, SEL);
 static CMAttitudeReferenceFrame (*getFrame)(id, SEL);
 static CMAttitudeReferenceFrame (*availableFrames)(id, SEL);
 
+// Yaw counts from the frame's X axis. In the north frames X points north;
+// magnetic and true north coincide because no declination is simulated.
+static const CMAttitudeReferenceFrame VPhoneSimulatedFrames = CMAttitudeReferenceFrameXArbitraryZVertical |
+    CMAttitudeReferenceFrameXArbitraryCorrectedZVertical | CMAttitudeReferenceFrameXMagneticNorthZVertical |
+    CMAttitudeReferenceFrameXTrueNorthZVertical;
+
 @interface VPhoneAttitudeSession : NSObject
 @property (nonatomic, weak) id<VPhoneAttitudeMotionManager> manager;
 @property (nonatomic, strong) NSOperationQueue *deliveryQueue;
@@ -59,7 +65,9 @@ static CMAttitudeReferenceFrame (*availableFrames)(id, SEL);
 
 @implementation VPhoneAttitudeSession
 - (BOOL)simulating {
-    return self.active && self.frame == CMAttitudeReferenceFrameXArbitraryZVertical && VPhoneCurrentAttitude().enabled;
+    CMAttitudeReferenceFrame frame = self.frame;
+    BOOL oneFrame = frame && (frame & (frame - 1)) == 0; // Core Motion takes exactly one frame.
+    return self.active && oneFrame && (frame & VPhoneSimulatedFrames) && VPhoneCurrentAttitude().enabled;
 }
 - (void)reschedule {
     @synchronized (self) {
@@ -267,7 +275,7 @@ static CMAttitudeReferenceFrame VPhoneFrame(id manager, SEL selector) {
 }
 static CMAttitudeReferenceFrame VPhoneFrames(id manager, SEL selector) {
     CMAttitudeReferenceFrame frames = availableFrames(manager, selector);
-    return VPhoneCurrentAttitude().enabled ? frames | CMAttitudeReferenceFrameXArbitraryZVertical : frames;
+    return VPhoneCurrentAttitude().enabled ? frames | VPhoneSimulatedFrames : frames;
 }
 
 static void VPhoneReadAttitude(void) {

@@ -21,15 +21,17 @@
     return self;
 }
 - (CMQuaternion)quaternion { return self.value; }
+// Like Core Motion, it maps reference-frame vectors into the device frame:
+// the rows are the device axes in the reference frame, the transpose of R.
 - (CMRotationMatrix)rotationMatrix {
     CMQuaternion q = self.value;
-    return (CMRotationMatrix){1-2*(q.y*q.y+q.z*q.z), 2*(q.x*q.y-q.z*q.w), 2*(q.x*q.z+q.y*q.w),
-                              2*(q.x*q.y+q.z*q.w), 1-2*(q.x*q.x+q.z*q.z), 2*(q.y*q.z-q.x*q.w),
-                              2*(q.x*q.z-q.y*q.w), 2*(q.y*q.z+q.x*q.w), 1-2*(q.x*q.x+q.y*q.y)};
+    return (CMRotationMatrix){1-2*(q.y*q.y+q.z*q.z), 2*(q.x*q.y+q.z*q.w), 2*(q.x*q.z-q.y*q.w),
+                              2*(q.x*q.y-q.z*q.w), 1-2*(q.x*q.x+q.z*q.z), 2*(q.y*q.z+q.x*q.w),
+                              2*(q.x*q.z+q.y*q.w), 2*(q.y*q.z-q.x*q.w), 1-2*(q.x*q.x+q.y*q.y)};
 }
-- (double)roll { CMRotationMatrix m = self.rotationMatrix; return atan2(-m.m31, m.m33); }
-- (double)pitch { return asin(fmax(-1, fmin(1, self.rotationMatrix.m32))); }
-- (double)yaw { CMRotationMatrix m = self.rotationMatrix; return atan2(-m.m12, m.m22); }
+- (double)roll { CMRotationMatrix m = self.rotationMatrix; return atan2(-m.m13, m.m33); }
+- (double)pitch { return asin(fmax(-1, fmin(1, self.rotationMatrix.m23))); }
+- (double)yaw { CMRotationMatrix m = self.rotationMatrix; return atan2(-m.m21, m.m22); }
 - (void)multiplyByInverseOfAttitude:(CMAttitude *)attitude {
     CMQuaternion a = self.value, b = attitude.quaternion;
     double norm = b.x*b.x + b.y*b.y + b.z*b.z + b.w*b.w;
@@ -84,7 +86,7 @@
 - (NSTimeInterval)timestamp { return self.sampleTime; }
 - (CMAcceleration)gravity {
     CMRotationMatrix m = self.pose.rotationMatrix;
-    return (CMAcceleration){-m.m31, -m.m32, -m.m33};
+    return (CMAcceleration){-m.m13, -m.m23, -m.m33};
 }
 - (CMAcceleration)userAcceleration { return (CMAcceleration){0}; }
 - (CMRotationRate)rotationRate { return (CMRotationRate){0}; }

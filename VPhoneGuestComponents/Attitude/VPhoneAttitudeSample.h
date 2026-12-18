@@ -2,7 +2,8 @@
 #import <CoreMotion/CoreMotion.h>
 #import "VPhoneAttitudeState.h"
 
-// A stationary pose in XArbitraryZVertical. No magnetic/true-north claim.
+// A stationary pose. Yaw counts from the reference frame's X axis (north in the
+// north frames); heading and magnetic field stay invalid.
 @interface VPhoneAttitude : CMAttitude
 - (instancetype)initWithState:(VPhoneAttitudeState)state;
 @end
