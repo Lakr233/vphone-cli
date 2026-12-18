@@ -59,6 +59,7 @@ typedef struct vphone_hv_config {
     const char *usb_sock;     /* Reserved for VirtualUSB DFU/Recovery Unix socket */
     const char *usbmuxd_sock; /* Reserved for VirtualUSB usbmuxd Unix socket */
     const char *rom_path;     /* Reserved for OpenAVB boot ROM path */
+    uint32_t screen_scale;    /* Display backing scale factor (0 = default 2) */
 } vphone_hv_config_t;
 
 /* Lifecycle */
