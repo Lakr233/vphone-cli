@@ -14,6 +14,7 @@ atomic_uint_fast64_t vphone_hv_g_shared_va_done = 0;
 atomic_uint_fast64_t vphone_hv_g_nested_full_seq = 0;
 atomic_uint_fast64_t vphone_hv_g_va_seq = 0;
 atomic_uint_fast8_t vphone_hv_g_is_nested_pmap[ROOT_EPOCH_SZ] = {0};
+atomic_int vphone_hv_g_ap_in_gxf[VPHONE_MAX_AP_CPUS] = {0};
 
 static uint64_t va_to_pa_l2(uint64_t ttbr, uint64_t va) {
     uint64_t l2 = ttbr & 0x0000ffffffffc000ULL;
@@ -55,16 +56,30 @@ uint64_t vphone_hv_guest_va_to_pa_raw(hv_vcpu_t vcpu, uint64_t guest_ttbr0, uint
     return vphone_hv_va_to_pa(ttbr, va);
 }
 
-void vphone_hv_kick_peer_cpus_for_l1(uint32_t self_id, uint64_t target_l1, bool broadcast) {
+void vphone_hv_kick_peer_cpus_for_l1s(uint32_t self_id, const uint64_t *targets, uint32_t ntargets, bool broadcast) {
     if (vphone_hv_g_smp_cpus <= 1U) return;
+    if (!broadcast && ntargets == 0U) return;
     atomic_thread_fence(memory_order_seq_cst);
     hv_vcpu_t list[VPHONE_MAX_AP_CPUS]; uint32_t n = 0;
     for (uint32_t c = 0; c < vphone_hv_g_smp_cpus; c++) {
         if (c == self_id || !atomic_load_explicit(&vphone_hv_g_ap_active[c], memory_order_acquire)) continue;
+        /* A peer executing inside GXF always runs incremental shadow sync on GEXIT after clearing in_gxf. */
+        if (atomic_load_explicit(&vphone_hv_g_ap_in_gxf[c], memory_order_seq_cst)) continue;
         uint64_t pl1 = atomic_load_explicit(&vphone_hv_g_ap_active_l1[c], memory_order_seq_cst);
-        if (pl1 && (broadcast || pl1 == target_l1)) list[n++] = vphone_hv_g_ap_vcpus[c];
+        if (!pl1) continue;
+        bool match = broadcast;
+        if (!match) {
+            for (uint32_t i = 0; i < ntargets; i++) {
+                if (pl1 == targets[i]) { match = true; break; }
+            }
+        }
+        if (match) list[n++] = vphone_hv_g_ap_vcpus[c];
     }
     if (n) hv_vcpus_exit(list, n);
+}
+
+void vphone_hv_kick_peer_cpus_for_l1(uint32_t self_id, uint64_t target_l1, bool broadcast) {
+    vphone_hv_kick_peer_cpus_for_l1s(self_id, target_l1 ? &target_l1 : NULL, target_l1 ? 1U : 0U, broadcast);
 }
 
 static inline void publish_va_ring(uint64_t target_l1, uint64_t va, uint32_t npages) {
@@ -92,13 +107,16 @@ static inline void publish_va_ring(uint64_t target_l1, uint64_t va, uint32_t npa
 }
 
 void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages, uint64_t al1, uint64_t *kick_l1, bool *kick_bcast) {
+    uint32_t np_count = npages & ~VPHONE_VA_RING_TABLE_OP;
+    uint32_t np_flags = npages & VPHONE_VA_RING_TABLE_OP;
+    if (np_count == 0U) np_count = 1U;
     uint64_t l2_pa = vphone_hv_guest_l1_to_l2(root_pa, va);
     uint64_t owner = l2_pa ? vphone_shadow_get_l2_owner(l2_pa) : 0;
     bool is_nested = atomic_load_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(root_pa)], memory_order_acquire) != 0 ||
                      (owner != 0 && owner != root_pa) ||
                      (al1 && root_pa != al1 && l2_pa && vphone_hv_guest_l1_to_l2(al1, va) == l2_pa);
-    if (!is_nested && npages > 1U) {
-        uint64_t end_va = va + (uint64_t)(npages - 1U) * VPHONE_PAGE_SZ;
+    if (!is_nested && np_count > 1U) {
+        uint64_t end_va = va + (uint64_t)(np_count - 1U) * VPHONE_PAGE_SZ;
         if ((va >> 36) != (end_va >> 36)) {
             uint64_t l2_end = vphone_hv_guest_l1_to_l2(root_pa, end_va);
             uint64_t o_end = l2_end ? vphone_shadow_get_l2_owner(l2_end) : 0;
@@ -108,14 +126,10 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
     }
     if (is_nested) {
         atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(root_pa)], 1, memory_order_release);
-        publish_va_ring(1ULL, va, npages);
+        publish_va_ring(1ULL, va, np_count | np_flags);
         *kick_bcast = true;
-    } else if (owner == root_pa || root_pa == al1) {
-        publish_va_ring(root_pa, va, npages);
-        if (!*kick_l1 || *kick_l1 == root_pa) *kick_l1 = root_pa;
-        else *kick_bcast = true;
     } else {
-        atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(root_pa)], 1, memory_order_release);
+        publish_va_ring(root_pa, va, np_count | np_flags);
         if (!*kick_l1 || *kick_l1 == root_pa) *kick_l1 = root_pa;
         else *kick_bcast = true;
     }
@@ -133,7 +147,9 @@ static inline vphone_hv_root_cache_ent_t *root_cache_slot_for_insert(vphone_hv_a
 uint64_t vphone_hv_sync_cpu_shadow_full(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, bool *out_tlbi) {
     if (cpu->last_sprr0 != cpu->gxf.normal_sprr_perm_el0 || cpu->last_sprr1 != cpu->gxf.normal_sprr_perm_el1)
         cpu->sprr_gen++;
-    /* Publish active L1 before sampling epochs/ring so concurrent writers cannot miss kicking us. */
+    /* Register root and publish active L1 before sampling epochs/ring so concurrent writers
+     * (including SPTM_RETYPE) cannot miss epoch bumps or kicking us. */
+    vphone_shadow_mark_known_root(root_pa);
     atomic_store_explicit(&vphone_hv_g_ap_active_l1[cpu->cpu_id], root_pa, memory_order_seq_cst);
     uint32_t eidx = vphone_hv_epoch_idx(root_pa);
     uint64_t ep = atomic_load_explicit(&vphone_hv_g_root_epoch[eidx], memory_order_acquire),
@@ -171,15 +187,18 @@ bool vphone_hv_drain_va_ring_for_root(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa,
         atomic_thread_fence(memory_order_acquire);
         if (atomic_load_explicit(&e->tag, memory_order_relaxed) != s + 1ULL) return false;
         if (el1 != root_pa && el1 != 1ULL) continue;
+        bool table_op = (enp & VPHONE_VA_RING_TABLE_OP) != 0U;
+        uint32_t enp_count = enp & ~VPHONE_VA_RING_TABLE_OP;
+        if (enp_count == 0U) enp_count = 1U;
         bool vt = false;
-        if (!vphone_shadow_sync_range(cpu->shadow, root_pa, eva, enp,
+        if (!vphone_shadow_sync_range(cpu->shadow, root_pa, eva, enp_count,
                                       cpu->gxf.normal_sprr_perm_el0,
                                       cpu->gxf.normal_sprr_perm_el1, &vt)) {
             if (vt) vphone_hv_tlbi_merge(out_tlbi, out_va, TLBI_ALL, 0);
             return false;
         }
         if (vt) {
-            uint8_t k = (el1 == 1ULL) ? TLBI_ALL : ((enp <= 1U) ? TLBI_VA : TLBI_ASID);
+            uint8_t k = (el1 == 1ULL) ? TLBI_ALL : ((!table_op && enp_count <= 1U) ? TLBI_VA : TLBI_ASID);
             vphone_hv_tlbi_merge(out_tlbi, out_va, k, eva);
         }
     }
@@ -332,4 +351,6 @@ void vphone_hv_mmu_reset(void) {
     atomic_store(&vphone_hv_g_shared_va_done, 0ULL);
     atomic_store(&vphone_hv_g_nested_full_seq, 0ULL);
     atomic_store(&vphone_hv_g_va_seq, 0ULL);
+    for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++)
+        atomic_store(&vphone_hv_g_ap_in_gxf[c], 0);
 }

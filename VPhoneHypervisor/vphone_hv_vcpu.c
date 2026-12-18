@@ -387,6 +387,7 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     if (cpu_id > 0 && entry_pa) { hv_vcpu_set_reg(vcpu, HV_REG_PC, entry_pa); hv_vcpu_set_reg(vcpu, HV_REG_X0, ctx_id); hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); }
     vphone_hv_g_ap_vcpus[cpu_id] = vcpu;
     atomic_store_explicit(&g_ap_parked[cpu_id], 0, memory_order_release);
+    atomic_store_explicit(&vphone_hv_g_ap_in_gxf[cpu_id], 0, memory_order_release);
     atomic_store_explicit(&vphone_hv_g_ap_active[cpu_id], 1, memory_order_release);
 
     for (uint64_t step = 0; !atomic_load(&vphone_hv_g_wd_fired) && !atomic_load(&vphone_hv_g_clean_exit); step++) {
@@ -515,6 +516,7 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
         }
     }
     atomic_store_explicit(&vphone_hv_g_ap_active_l1[cpu_id], 0, memory_order_release);
+    atomic_store_explicit(&vphone_hv_g_ap_in_gxf[cpu_id], 0, memory_order_release);
     atomic_store_explicit(&vphone_hv_g_ap_active[cpu_id], 0, memory_order_release);
     atomic_store_explicit(&g_ap_parked[cpu_id], 0, memory_order_release);
     pthread_mutex_lock(&g_pause_lock);

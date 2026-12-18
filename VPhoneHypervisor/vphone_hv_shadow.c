@@ -7,13 +7,24 @@
 #include <string.h>
 #include <sys/mman.h>
 
-#define SHADOW_HASH_SZ    16384U
-#define SHADOW_MASK_WORDS 32U
-#define SHADOW_MAX_ROOTS  512U
-#define L2_OWNER_SZ       16384U
-#define PTE_PA_MASK       0x0000ffffffffc000ULL
+#define SHADOW_HASH_SZ       16384U
+#define SHADOW_MASK_WORDS    32U
+#define SHADOW_MAX_ROOTS     512U
+#define L2_OWNER_SZ          16384U
+#define L2_OWNER_PROBE_MAX   64U
+#define KNOWN_ROOT_SZ        16384U
+#define KNOWN_ROOT_PROBE_MAX 64U
+#define PTE_PA_MASK          0x0000ffffffffc000ULL
 
-static atomic_uint_fast64_t g_l2_owner[L2_OWNER_SZ];
+typedef struct {
+    atomic_uint_fast64_t l2_pa;
+    atomic_uint_fast64_t owner;
+} l2_owner_slot_t;
+
+static l2_owner_slot_t g_l2_owner[L2_OWNER_SZ];
+static atomic_int g_l2_owner_overflow = 0;
+static atomic_uint_fast64_t g_known_roots[KNOWN_ROOT_SZ];
+static atomic_int g_known_roots_overflow = 0;
 static atomic_uint_fast64_t g_shared_l2_gen = 1ULL;
 #define MAX_SHARED_L2_PAS 16U
 static atomic_uint_fast64_t g_shared_l2_pas[MAX_SHARED_L2_PAS];
@@ -48,27 +59,89 @@ static inline bool is_exact_shared_l2(uint64_t g_l2_pa) {
     return false;
 }
 
+static inline uint32_t known_root_idx(uint64_t pa) {
+    return (uint32_t)(((pa >> 14) * 11400714819323198485ULL) & (KNOWN_ROOT_SZ - 1U));
+}
+
+void vphone_shadow_mark_known_root(uint64_t guest_l1_pa) {
+    if (!guest_l1_pa) return;
+    if (atomic_load_explicit(&g_known_roots_overflow, memory_order_acquire)) return;
+    uint32_t h = known_root_idx(guest_l1_pa);
+    for (uint32_t p = 0; p < KNOWN_ROOT_PROBE_MAX; p++) {
+        uint32_t slot = (h + p) & (KNOWN_ROOT_SZ - 1U);
+        uint64_t cur = atomic_load_explicit(&g_known_roots[slot], memory_order_acquire);
+        if (cur == guest_l1_pa) return;
+        if (cur == 0ULL) {
+            if (atomic_compare_exchange_strong_explicit(&g_known_roots[slot], &cur, guest_l1_pa,
+                                                        memory_order_seq_cst, memory_order_acquire))
+                return;
+            if (cur == guest_l1_pa) return;
+        }
+    }
+    atomic_store_explicit(&g_known_roots_overflow, 1, memory_order_seq_cst);
+}
+
+bool vphone_shadow_is_known_root(uint64_t guest_l1_pa) {
+    if (!guest_l1_pa) return false;
+    if (atomic_load_explicit(&g_known_roots_overflow, memory_order_acquire)) return true;
+    uint32_t h = known_root_idx(guest_l1_pa);
+    for (uint32_t p = 0; p < KNOWN_ROOT_PROBE_MAX; p++) {
+        uint32_t slot = (h + p) & (KNOWN_ROOT_SZ - 1U);
+        uint64_t cur = atomic_load_explicit(&g_known_roots[slot], memory_order_acquire);
+        if (cur == guest_l1_pa) return true;
+        if (cur == 0ULL) return false;
+    }
+    return true;
+}
+
 static inline uint32_t l2_owner_idx(uint64_t g_l2_pa) {
     return (uint32_t)(((g_l2_pa >> 14) * 11400714819323198485ULL) & (L2_OWNER_SZ - 1U));
 }
 
 static inline void mark_l2_owner(uint64_t g_l2_pa, uint64_t guest_l1_pa) {
+    if (!g_l2_pa || !guest_l1_pa) return;
+    if (atomic_load_explicit(&g_l2_owner_overflow, memory_order_acquire)) return;
     uint32_t h = l2_owner_idx(g_l2_pa);
-    uint64_t cur = atomic_load_explicit(&g_l2_owner[h], memory_order_relaxed);
-    if (cur == guest_l1_pa || cur == 1ULL) return;
-    if (cur == 0ULL) {
-        uint64_t expected = 0ULL;
-        if (atomic_compare_exchange_strong_explicit(&g_l2_owner[h], &expected, guest_l1_pa,
-                                                    memory_order_release, memory_order_relaxed))
-            return;
-        if (expected == guest_l1_pa || expected == 1ULL) return;
+    for (uint32_t p = 0; p < L2_OWNER_PROBE_MAX; p++) {
+        uint32_t slot = (h + p) & (L2_OWNER_SZ - 1U);
+        uint64_t cur_pa = atomic_load_explicit(&g_l2_owner[slot].l2_pa, memory_order_acquire);
+        if (cur_pa == 0ULL) {
+            if (!atomic_compare_exchange_strong_explicit(&g_l2_owner[slot].l2_pa, &cur_pa, g_l2_pa,
+                                                         memory_order_acq_rel, memory_order_acquire) &&
+                cur_pa != g_l2_pa)
+                continue;
+        } else if (cur_pa != g_l2_pa) {
+            continue;
+        }
+        uint64_t cur = atomic_load_explicit(&g_l2_owner[slot].owner, memory_order_acquire);
+        if (cur == guest_l1_pa || cur == 1ULL) return;
+        if (cur == 0ULL) {
+            uint64_t expected = 0ULL;
+            if (atomic_compare_exchange_strong_explicit(&g_l2_owner[slot].owner, &expected, guest_l1_pa,
+                                                        memory_order_release, memory_order_acquire))
+                return;
+            if (expected == guest_l1_pa || expected == 1ULL) return;
+        }
+        atomic_store_explicit(&g_l2_owner[slot].owner, 1ULL, memory_order_release);
+        vphone_shadow_bump_shared_l2_gen();
+        return;
     }
-    atomic_store_explicit(&g_l2_owner[h], 1ULL, memory_order_release);
+    atomic_store_explicit(&g_l2_owner_overflow, 1, memory_order_release);
     vphone_shadow_bump_shared_l2_gen();
 }
 
 uint64_t vphone_shadow_get_l2_owner(uint64_t g_l2_pa) {
-    return atomic_load_explicit(&g_l2_owner[l2_owner_idx(g_l2_pa)], memory_order_acquire);
+    if (!g_l2_pa) return 0ULL;
+    if (atomic_load_explicit(&g_l2_owner_overflow, memory_order_acquire)) return 1ULL;
+    uint32_t h = l2_owner_idx(g_l2_pa);
+    for (uint32_t p = 0; p < L2_OWNER_PROBE_MAX; p++) {
+        uint32_t slot = (h + p) & (L2_OWNER_SZ - 1U);
+        uint64_t cur_pa = atomic_load_explicit(&g_l2_owner[slot].l2_pa, memory_order_acquire);
+        if (cur_pa == g_l2_pa)
+            return atomic_load_explicit(&g_l2_owner[slot].owner, memory_order_acquire);
+        if (cur_pa == 0ULL) return 0ULL;
+    }
+    return 1ULL;
 }
 
 typedef struct { uint64_t guest_pa; uint32_t sh_idx_plus1; } shadow_map_entry_t;
@@ -135,7 +208,8 @@ static bool find_or_alloc(vphone_shadow_t *sh, uint64_t gpa, bool alloc,
         if (sh->next_page >= VPHONE_SHADOW_PAGES) {
             memset(sh->map, 0, SHADOW_HASH_SZ * sizeof(shadow_map_entry_t));
             /* Each freshly allocated page zeroes its own arena page and meta slot below;
-             * avoid dirtying the entire arena up front, and let macOS reclaim unused cache pages. */
+             * avoid dirtying the entire arena up front, and let macOS reclaim unused pages. */
+            (void)madvise(sh->arena, VPHONE_SHADOW_ARENA_SZ, MADV_FREE_REUSABLE);
             (void)madvise(sh->cache, VPHONE_SHADOW_ARENA_SZ, MADV_FREE_REUSABLE);
             sh->next_page = 0;
             sh->arena_gen++;
@@ -164,7 +238,12 @@ static bool link_child(vphone_shadow_t *sh, uint64_t *s_tbl, shadow_page_meta_t 
     if (!find_or_alloc(sh, gpa, true, child_idx, is_new, reset) || *reset) return false;
     uint64_t spa = sh->ipa_base + (uint64_t)(*child_idx) * VPHONE_PAGE_SZ;
     uint64_t new_se = (e & ~PTE_PA_MASK & ~(0x1fULL << 59)) | spa;
-    if (s_tbl[idx] != new_se) { if (s_tbl[idx] & 3ULL) *tlbi = true; s_tbl[idx] = new_se; }
+    if (s_tbl[idx] != new_se) {
+        if (s_tbl[idx] & 3ULL) *tlbi = true;
+        s_tbl[idx] = new_se;
+        /* Force full child resync when newly linking a recycled page-table PA. */
+        if (is_new) *is_new = true;
+    }
     set_used(m_tbl, idx);
     *child_gpa = gpa;
     return true;
@@ -309,6 +388,7 @@ static void sync_l2_full(vphone_shadow_t *sh, uint64_t g_l2_pa, uint32_t sh_l2_i
 uint64_t vphone_shadow_sync_full(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                  uint64_t sprr0, uint64_t sprr1, bool *out_tlbi) {
     if (!sh || !valid_pa(sh, guest_l1_pa)) return 0;
+    vphone_shadow_mark_known_root(guest_l1_pa);
     sh->full_syncs++;
     bool seen = false;
     for (uint32_t i = 0; i < sh->root_cnt && i < SHADOW_MAX_ROOTS; i++) if (sh->roots[i] == guest_l1_pa) seen = true;
@@ -551,8 +631,14 @@ void vphone_shadow_destroy(vphone_shadow_t *sh) {
 uint64_t vphone_shadow_arena_gen(const vphone_shadow_t *sh) { return sh ? sh->arena_gen : 0ULL; }
 
 void vphone_shadow_reset_globals(void) {
-    for (uint32_t i = 0; i < L2_OWNER_SZ; i++)
-        atomic_store_explicit(&g_l2_owner[i], 0ULL, memory_order_relaxed);
+    for (uint32_t i = 0; i < L2_OWNER_SZ; i++) {
+        atomic_store_explicit(&g_l2_owner[i].l2_pa, 0ULL, memory_order_relaxed);
+        atomic_store_explicit(&g_l2_owner[i].owner, 0ULL, memory_order_relaxed);
+    }
+    atomic_store_explicit(&g_l2_owner_overflow, 0, memory_order_relaxed);
+    for (uint32_t i = 0; i < KNOWN_ROOT_SZ; i++)
+        atomic_store_explicit(&g_known_roots[i], 0ULL, memory_order_relaxed);
+    atomic_store_explicit(&g_known_roots_overflow, 0, memory_order_relaxed);
     for (uint32_t i = 0; i < MAX_SHARED_L2_PAS; i++)
         atomic_store_explicit(&g_shared_l2_pas[i], 0ULL, memory_order_relaxed);
     atomic_store_explicit(&g_shared_l2_gen, 1ULL, memory_order_release);

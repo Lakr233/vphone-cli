@@ -194,6 +194,8 @@ uint64_t vphone_shadow_sync_full(vphone_shadow_t *sh, uint64_t guest_l1_pa,
 bool     vphone_shadow_sync_sprr(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                  uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
 uint64_t vphone_shadow_arena_gen(const vphone_shadow_t *sh);
+void     vphone_shadow_mark_known_root(uint64_t guest_l1_pa);
+bool     vphone_shadow_is_known_root(uint64_t guest_l1_pa);
 uint64_t vphone_shadow_get_l2_owner(uint64_t g_l2_pa);
 void     vphone_shadow_mark_shared_l2(uint64_t g_l2_pa);
 void     vphone_shadow_bump_shared_l2_gen(void);

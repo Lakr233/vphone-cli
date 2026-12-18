@@ -14,11 +14,12 @@
 #include <stdint.h>
 
 #define ROOT_EPOCH_SZ   1024U
-#define VA_RING_SZ      4096U
+#define VA_RING_SZ      16384U
+#define VPHONE_VA_RING_TABLE_OP 0x80000000U
 #define MAX_S3_DESCS    1024U
 #define MAX_SW_BPS      64U
 #define ROOT_CACHE_SETS 256U
-#define ROOT_CACHE_WAYS 2U
+#define ROOT_CACHE_WAYS 4U
 
 enum { TLBI_NONE = 0, TLBI_VA = 1, TLBI_ASID = 2, TLBI_ALL = 3 };
 enum { RW_ERET = 1, RW_SVC = 2, RW_VBAR = 4, RW_S3 = 8, RW_EXC = 16, RW_PAN = 32, RW_TTBR0 = 64 };
@@ -26,8 +27,9 @@ enum { RW_ERET = 1, RW_SVC = 2, RW_VBAR = 4, RW_S3 = 8, RW_EXC = 16, RW_PAN = 32
 typedef struct {
     int guarded, in_gl0, virt_pan, want_el0_nopac, hw_pac_off;
     uint8_t deferred_tlbi;
+    uint32_t genter_imm;
     bool pending_tlbi_restore_x0;
-    uint64_t sp_gl1, normal_vbar_el1, el1_saved[6], sprr_perm_el0, sprr_perm_el1, normal_sprr_perm_el0, normal_sprr_perm_el1, hw_sprr0, hw_sprr1,
+    uint64_t genter_ret_pc, sp_gl1, normal_vbar_el1, el1_saved[6], sprr_perm_el0, sprr_perm_el1, normal_sprr_perm_el0, normal_sprr_perm_el1, hw_sprr0, hw_sprr1,
              guest_ttbr0_el1, active_shadow_guest_l1, active_shadow_root_pa, deferred_tlbi_va, pending_tlbi_ret_pc, pending_tlbi_cpsr, pending_tlbi_x0, s3_shadow[8][16][8];
 } vphone_hv_gxf_state_t;
 
@@ -96,6 +98,7 @@ extern atomic_uint_fast64_t vphone_hv_g_shared_va_done;
 extern atomic_uint_fast64_t vphone_hv_g_nested_full_seq;
 extern atomic_uint_fast64_t vphone_hv_g_va_seq;
 extern atomic_uint_fast8_t vphone_hv_g_is_nested_pmap[ROOT_EPOCH_SZ];
+extern atomic_int vphone_hv_g_ap_in_gxf[VPHONE_MAX_AP_CPUS];
 
 /* ---------- Shared Inline Helpers ---------- */
 static inline bool vphone_hv_valid_dram(uint64_t pa, size_t len) {
@@ -183,6 +186,7 @@ void vphone_hv_mmio_destroy_blks(void);
 uint64_t vphone_hv_va_to_pa(uint64_t ttbr, uint64_t va);
 uint64_t vphone_hv_guest_va_to_pa_raw(hv_vcpu_t vcpu, uint64_t guest_ttbr0, uint64_t va);
 void     vphone_hv_kick_peer_cpus_for_l1(uint32_t self_id, uint64_t target_l1, bool broadcast);
+void     vphone_hv_kick_peer_cpus_for_l1s(uint32_t self_id, const uint64_t *targets, uint32_t ntargets, bool broadcast);
 void     vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages, uint64_t al1, uint64_t *kick_l1, bool *kick_bcast);
 uint64_t vphone_hv_sync_cpu_shadow_full(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, bool *out_tlbi);
 bool     vphone_hv_drain_va_ring_for_root(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, uint64_t from_seq, uint64_t to_seq, uint8_t *out_tlbi, uint64_t *out_va);
