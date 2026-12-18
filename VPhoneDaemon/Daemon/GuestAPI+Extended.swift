@@ -26,6 +26,7 @@ extension GuestAPI {
             .make(AudioLatencyMethod.self, executeAudioLatency),
             .make(GyroscopeMethod.self, executeGyroscope),
             .make(AttitudeMethod.self, executeAttitude),
+            .make(MotionVectorMethod.self, executeVector),
             .make(HomePodDisplayMethod.self, executeHomePodDisplay),
             .make(HomePodDebugMethod.self, executeHomePodDebug),
             .make(HomeViewDistanceMethod.self, executeHomeViewDistance),
