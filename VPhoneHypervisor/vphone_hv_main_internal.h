@@ -1,0 +1,238 @@
+#pragma once
+
+#include "vphone_hv.h"
+#include "vphone_hv_avp_accel.h"
+#include "vphone_hv_embed.h"
+#include "vphone_hv_gdb.h"
+#include "vphone_hv_periph.h"
+#include "vphone_hv_ui.h"
+#include "vphone_hv_usb.h"
+
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define ROOT_EPOCH_SZ   1024U
+#define VA_RING_SZ      4096U
+#define MAX_S3_DESCS    1024U
+#define MAX_SW_BPS      64U
+#define ROOT_CACHE_SETS 256U
+#define ROOT_CACHE_WAYS 2U
+
+enum { TLBI_NONE = 0, TLBI_VA = 1, TLBI_ASID = 2, TLBI_ALL = 3 };
+enum { RW_ERET = 1, RW_SVC = 2, RW_VBAR = 4, RW_S3 = 8, RW_EXC = 16, RW_PAN = 32, RW_TTBR0 = 64 };
+
+typedef struct {
+    int guarded, in_gl0, virt_pan, want_el0_nopac, hw_pac_off;
+    uint8_t deferred_tlbi;
+    bool pending_tlbi_restore_x0;
+    uint64_t sp_gl1, normal_vbar_el1, el1_saved[6], sprr_perm_el0, sprr_perm_el1, normal_sprr_perm_el0, normal_sprr_perm_el1, hw_sprr0, hw_sprr1,
+             guest_ttbr0_el1, active_shadow_guest_l1, active_shadow_root_pa, deferred_tlbi_va, pending_tlbi_ret_pc, pending_tlbi_cpsr, pending_tlbi_x0, s3_shadow[8][16][8];
+} vphone_hv_gxf_state_t;
+
+typedef struct {
+    uint64_t guest_l1, shadow_root, root_epoch, nested_full_seq, va_seq, root_va_seq, shared_va_seq, arena_gen, sprr_gen, sprr0, sprr1;
+} vphone_hv_root_cache_ent_t;
+
+typedef struct {
+    uint32_t cpu_id; hv_vcpu_t vcpu; hv_vcpu_exit_t *ex; vphone_hv_gxf_state_t gxf; vphone_shadow_t *shadow;
+    vphone_hv_root_cache_ent_t root_cache[ROOT_CACHE_SETS][ROOT_CACHE_WAYS];
+    uint8_t root_cache_rr[ROOT_CACHE_SETS];
+    uint32_t pending_op; uint64_t pending_x0, pending_x1, pending_x2, pending_x16;
+    uint64_t last_root_epoch, last_nested_full_seq, last_va_seq, last_root_va_seq, last_shared_va_seq, last_sprr0, last_sprr1, sprr_gen, tlbi_stub_tt1, hvc_cnt, mmio_cnt, genter_cnt, gexit_cnt, eret_cnt, vbar_cnt, ttbr0_wr_cnt, ttbr0_rd_cnt;
+    vphone_gdb_vcpu_regs_t gdb_regs;
+    bool gdb_regs_dirty, stepping;
+    uint64_t saved_mdscr;
+} vphone_hv_ap_cpu_t;
+
+typedef struct {
+    uint64_t top_of_k, va_base, sptm_ro_pa, sptm_rx_pa, kc_rx_va;
+    uint64_t tlbi_stub_pa, tlbi_stub_va, nopac_vbar_pa, nopac_vbar_va;
+    uint64_t el0_ec0_fallback_va, sep_stage_pa;
+    vphone_dyn_hooks_t hooks;
+} vphone_hv_vmm_ctx_t;
+
+/* ---------- Shared Engine Globals (defined in vphone_hv_main.c) ---------- */
+extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdline, *vphone_hv_g_png_path,
+                  *vphone_hv_g_vsock_sock, *vphone_hv_g_camera_sock, *vphone_hv_g_usb_sock, *vphone_hv_g_usbmuxd_sock,
+                  *vphone_hv_g_sep_storage_path, *vphone_hv_g_opensep_path, *vphone_hv_g_config_path,
+                  *vphone_hv_g_rom_path, *vphone_hv_g_nvram_path;
+extern uint8_t vphone_hv_g_mac[6];
+extern uint32_t vphone_hv_g_smp_cpus, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale;
+extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dram_size, vphone_hv_g_ecid;
+extern int vphone_hv_g_wd_sec, vphone_hv_g_net_fd, vphone_hv_g_gdb_port;
+extern bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci, vphone_hv_g_use_pg, vphone_hv_g_sepos_preboot, vphone_hv_g_verbose,
+            vphone_hv_g_disk_explicit, vphone_hv_g_headless, vphone_hv_g_enable_stdin_rx, vphone_hv_g_close_net_fd, vphone_hv_g_disable_balloon;
+extern bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_mdccint;
+extern atomic_int vphone_hv_g_use_sep, vphone_hv_g_wd_fired, vphone_hv_g_clean_exit, vphone_hv_g_reboot_requested, vphone_hv_g_sep_ie_pulsed, vphone_hv_g_sptm_rewritten;
+extern uint8_t vphone_hv_g_bmh[48];
+extern uint8_t *vphone_hv_g_ram, *vphone_hv_g_rom, vphone_hv_g_sv_buf[0x100000], vphone_hv_g_bmeas_buf[0x4000];
+
+extern vphone_pci_bus_t *vphone_hv_g_pci;
+extern vphone_pg_bridge_t *vphone_hv_g_pg;
+extern vphone_sep_t *vphone_hv_g_sep;
+extern vphone_smp_t *vphone_hv_g_smp;
+extern vphone_pl011_t *vphone_hv_g_pl011;
+extern vphone_pl061_t *vphone_hv_g_pl061;
+extern vphone_gdb_t *vphone_hv_g_gdb;
+extern vphone_usb_t *vphone_hv_g_usb;
+extern vphone_pci_dev_t *vphone_hv_g_usb_dev;
+
+extern hv_vcpu_t vphone_hv_g_ap_vcpus[VPHONE_MAX_AP_CPUS];
+extern atomic_int vphone_hv_g_ap_active[VPHONE_MAX_AP_CPUS];
+extern atomic_uint_fast64_t vphone_hv_g_ap_active_l1[VPHONE_MAX_AP_CPUS];
+extern atomic_uint_fast64_t vphone_hv_g_psci_on_cnt, vphone_hv_g_wfi_cnt, vphone_hv_g_uart_w_cnt, vphone_hv_g_tlbi_cnt;
+extern uint32_t vphone_hv_g_s3_descs[MAX_S3_DESCS], vphone_hv_g_s3_desc_cnt;
+extern vphone_hv_ap_cpu_t vphone_hv_g_cpu_ctxs[VPHONE_MAX_AP_CPUS];
+extern __thread vphone_hv_ap_cpu_t *vphone_hv_t_cpu;
+
+/* ---------- Shared MMU Epoch / Ring State (defined in vphone_hv_mmu.c) ---------- */
+extern atomic_uint_fast64_t vphone_hv_g_root_epoch[ROOT_EPOCH_SZ];
+extern atomic_uint_fast64_t vphone_hv_g_root_va_pending[ROOT_EPOCH_SZ];
+extern atomic_uint_fast64_t vphone_hv_g_root_va_done[ROOT_EPOCH_SZ];
+extern atomic_uint_fast64_t vphone_hv_g_shared_va_pending;
+extern atomic_uint_fast64_t vphone_hv_g_shared_va_done;
+extern atomic_uint_fast64_t vphone_hv_g_nested_full_seq;
+extern atomic_uint_fast64_t vphone_hv_g_va_seq;
+extern atomic_uint_fast8_t vphone_hv_g_is_nested_pmap[ROOT_EPOCH_SZ];
+
+/* ---------- Shared Inline Helpers ---------- */
+static inline bool vphone_hv_valid_dram(uint64_t pa, size_t len) {
+    return vphone_hv_g_ram != NULL && pa >= vphone_hv_g_dram_base && len <= vphone_hv_g_dram_size &&
+           (pa - vphone_hv_g_dram_base) <= vphone_hv_g_dram_size - len;
+}
+
+static inline uint8_t *vphone_hv_gpa_to_host(uint64_t gpa, size_t len) {
+    return vphone_hv_valid_dram(gpa, len) ? vphone_hv_g_ram + (gpa - vphone_hv_g_dram_base) : NULL;
+}
+
+static inline const uint8_t *vphone_hv_gpa_to_host_const(uint64_t gpa, size_t len) {
+    uint8_t *rw = vphone_hv_gpa_to_host(gpa, len);
+    if (rw) return rw;
+    if (vphone_hv_g_rom && gpa >= VPHONE_ROM_BASE && len <= VPHONE_ROM_SIZE &&
+        (gpa - VPHONE_ROM_BASE) <= VPHONE_ROM_SIZE - len)
+        return vphone_hv_g_rom + (gpa - VPHONE_ROM_BASE);
+    return NULL;
+}
+
+static inline uint32_t vphone_hv_epoch_idx(uint64_t pa) {
+    return (uint32_t)(((pa >> 14) * 11400714819323198485ULL) & (ROOT_EPOCH_SZ - 1U));
+}
+
+static inline uint64_t vphone_hv_get_gpr(int r) {
+    uint64_t v = 0;
+    if (r != 31) hv_vcpu_get_reg(vphone_hv_t_cpu->vcpu, (hv_reg_t)(HV_REG_X0 + r), &v);
+    return v;
+}
+
+static inline void vphone_hv_set_gpr(int r, uint64_t v) {
+    if (r != 31) hv_vcpu_set_reg(vphone_hv_t_cpu->vcpu, (hv_reg_t)(HV_REG_X0 + r), v);
+}
+
+static inline void vphone_hv_update_dbgbvr0(hv_vcpu_t vcpu, const vphone_hv_gxf_state_t *gxf) {
+    /* DBGBVR0_EL1[1:0] are RES0 (4-byte aligned VA), so flags use bits 4, 3, 2. */
+    uint64_t f = (gxf->deferred_tlbi != TLBI_NONE ? 16ULL : 0ULL) |
+                 (gxf->guarded ? 8ULL : 0ULL) |
+                 (gxf->want_el0_nopac ? 4ULL : 0ULL);
+    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBVR0_EL1, f);
+}
+
+static inline void vphone_hv_tlbi_merge(uint8_t *kind, uint64_t *va, uint8_t add_kind, uint64_t add_va) {
+    if (add_kind == TLBI_NONE) return;
+    if (*kind == TLBI_NONE) { *kind = add_kind; *va = add_va; return; }
+    if (*kind == TLBI_VA && add_kind == TLBI_VA && *va == add_va) return;
+    if (*kind != TLBI_ALL && add_kind != TLBI_ALL) { *kind = TLBI_ASID; return; }
+    *kind = TLBI_ALL;
+}
+
+static inline uint64_t vphone_hv_guest_l1_to_l2(uint64_t l1_pa, uint64_t va) {
+    if (!vphone_hv_valid_dram(l1_pa, VPHONE_PAGE_SZ)) return 0;
+    uint32_t i1 = (uint32_t)((va >> 36) & 0x7ffULL);
+    uint64_t e1 = ((const uint64_t *)(vphone_hv_g_ram + (l1_pa - vphone_hv_g_dram_base)))[i1];
+    return ((e1 & 3ULL) == 3ULL) ? (e1 & 0x0000ffffffffc000ULL) : 0;
+}
+
+static inline vphone_hv_root_cache_ent_t *vphone_hv_root_cache_lookup(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa) {
+    uint32_t set = (uint32_t)((root_pa >> 14) & (ROOT_CACHE_SETS - 1U));
+    for (uint32_t w = 0; w < ROOT_CACHE_WAYS; w++)
+        if (cpu->root_cache[set][w].guest_l1 == root_pa) return &cpu->root_cache[set][w];
+    return NULL;
+}
+
+/* ---------- Cross-TU Internal Functions ---------- */
+
+/* vphone_hv_main.c */
+void vphone_hv_set_err(char *buf, size_t cap, const char *msg);
+bool vphone_hv_parse_mac(const char *s, uint8_t out[6]);
+void vphone_hv_reset_globals(void);
+void vphone_hv_teardown_engine(bool print_stats);
+int  vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
+                           char *err_buf, size_t err_cap);
+
+/* vphone_hv_mmio.c */
+void vphone_hv_pci_msi_cb(uint64_t a, uint32_t d, uint32_t fb, void *ctx);
+void vphone_hv_spi_cb(uint32_t spi, bool lvl, void *ctx);
+void vphone_hv_handle_mmio_trap(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint64_t syn, uint64_t ipa, uint64_t pc);
+void vphone_hv_mmio_init_dfu_blks(void);
+void vphone_hv_mmio_reset(void);
+void vphone_hv_mmio_join_sep_boot(void);
+void vphone_hv_mmio_destroy_blks(void);
+
+/* vphone_hv_mmu.c */
+uint64_t vphone_hv_va_to_pa(uint64_t ttbr, uint64_t va);
+uint64_t vphone_hv_guest_va_to_pa_raw(hv_vcpu_t vcpu, uint64_t guest_ttbr0, uint64_t va);
+void     vphone_hv_kick_peer_cpus_for_l1(uint32_t self_id, uint64_t target_l1, bool broadcast);
+void     vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages, uint64_t al1, uint64_t *kick_l1, bool *kick_bcast);
+uint64_t vphone_hv_sync_cpu_shadow_full(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, bool *out_tlbi);
+bool     vphone_hv_drain_va_ring_for_root(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, uint64_t from_seq, uint64_t to_seq, uint8_t *out_tlbi, uint64_t *out_va);
+void     vphone_hv_sync_cpu_shadow_incremental(vphone_hv_ap_cpu_t *cpu, uint64_t al1, uint8_t *out_tlbi, uint64_t *out_va);
+void     vphone_hv_arm_tlbi_or_jump(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint8_t tlbi_kind, uint64_t tlbi_va, uint64_t ret_pc);
+void     vphone_hv_sync_cpu_shadow_sprr(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, uint8_t *out_tlbi, uint64_t *out_va);
+void     vphone_hv_mmu_reset(void);
+
+/* vphone_hv_trap.c */
+void vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, uint32_t rt,
+                                uint32_t op0, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint64_t pc);
+bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t imm, uint64_t pc);
+void vphone_hv_trap_reset(void);
+
+/* vphone_hv_vcpu.c */
+void vphone_hv_kick_all_ap(void);
+void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, uint64_t entry_pa, uint64_t ctx_id, void *user_ctx);
+void vphone_hv_probe_hw_scratch_regs(void);
+void vphone_hv_vcpu_reset(void);
+void vphone_hv_vcpu_pause_user(void);
+void vphone_hv_vcpu_resume_user(void);
+bool vphone_hv_vcpu_is_user_paused(void);
+void vphone_hv_vcpu_clear_pause_and_wake(void);
+void vphone_hv_vcpu_wake_waiters(void);
+const vphone_gdb_ops_t *vphone_hv_vcpu_get_gdb_ops(void);
+
+/* vphone_hv_boot.c */
+void vphone_hv_patch_loaded_images(
+    vphone_hv_vmm_ctx_t *vctx,
+    uint64_t top_of_k,
+    uint64_t va_base,
+    uint64_t sptm_ro,
+    uint64_t sptm_rx,
+    uint64_t sptm_rx_sz,
+    uint64_t txm_rx,
+    uint64_t txm_rx_sz,
+    uint64_t txm_bx,
+    uint64_t txm_bx_sz,
+    uint64_t kc_rx,
+    uint64_t kc_rx_sz,
+    uint64_t kc_bx,
+    uint64_t kc_bx_sz,
+    uint64_t kc_rx_va
+);
+bool vphone_hv_boot_load_dfu_rom(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
+                                 char *err_buf, size_t err_cap);
+bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
+                                   uint64_t *out_sep_stage, char *err_buf, size_t err_cap);
+
+/* vphone_hv_dfu.c */
+bool vphone_hv_intercept_ibec_sptm_handoff(vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint64_t pc);
+bool vphone_hv_try_handoff_and_rewrite_pc(vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint64_t pc);
+void vphone_hv_populate_platform_cfg(void);

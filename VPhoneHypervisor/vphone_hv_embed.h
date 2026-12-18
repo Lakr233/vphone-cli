@@ -55,10 +55,10 @@ typedef struct vphone_hv_config {
 
     /* Tier-4 additive options (zero-initialized defaults preserve full ABI/source compatibility) */
     bool disable_balloon;     /* Omit VirtIO-balloon (tvOS, HomePod, HomeView, watchOS, visionOS) */
-    bool dfu_mode;            /* Reserved for VirtualUSB DFU boot mode */
-    const char *usb_sock;     /* Reserved for VirtualUSB DFU/Recovery Unix socket */
-    const char *usbmuxd_sock; /* Reserved for VirtualUSB usbmuxd Unix socket */
-    const char *rom_path;     /* Reserved for OpenAVB boot ROM path */
+    bool dfu_mode;            /* Boot OpenAVB ROM in DFU mode with dynamic iBEC -> SPTM handoff */
+    const char *usb_sock;     /* Optional AF_UNIX socket path for VirtualUSB DFU/Recovery RPC */
+    const char *usbmuxd_sock; /* Optional AF_UNIX socket path for user-space usbmuxd bridge */
+    const char *rom_path;     /* OpenAVB boot ROM path (required when dfu_mode is true) */
     uint32_t screen_scale;    /* Display backing scale factor (0 = default 2) */
 } vphone_hv_config_t;
 

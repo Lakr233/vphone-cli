@@ -70,6 +70,7 @@ public enum VPhoneRestoreService {
         defer { try? FileManager.default.removeItem(at: cacheDirectory) }
 
         let usbSocket = VPhoneUSBSocketScope.liveSocketURL(in: vmDir)
+        let usbmuxdSocket = VPhoneUSBSocketScope.liveUSBMuxdSocketURL(in: vmDir)
         try VPhoneRestoreRunner.run(
             VPhoneRestoreOptions(
                 restoreDirectory: restoreDirectory,
@@ -80,6 +81,7 @@ public enum VPhoneRestoreService {
                 shshOnly: true,
                 debugLevel: debugLevel,
                 usbSocketURL: usbSocket,
+                usbmuxdSocketURL: usbmuxdSocket,
             ),
             onEvent: onEvent,
         )
@@ -125,6 +127,7 @@ public enum VPhoneRestoreService {
         }
 
         let usbSocket = VPhoneUSBSocketScope.liveSocketURL(in: vmDir)
+        let usbmuxdSocket = VPhoneUSBSocketScope.liveUSBMuxdSocketURL(in: vmDir)
         try VPhoneRestoreRunner.run(
             VPhoneRestoreOptions(
                 restoreDirectory: restoreDirectory,
@@ -139,6 +142,7 @@ public enum VPhoneRestoreService {
                 ticketPath: ticketPath,
                 debugLevel: debugLevel,
                 usbSocketURL: usbSocket,
+                usbmuxdSocketURL: usbmuxdSocket,
             ),
             onEvent: onEvent,
         )

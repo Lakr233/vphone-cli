@@ -16,6 +16,10 @@ struct VPhoneUSBSocketScopeTests {
         getenv(VPhoneUSBSocketScope.environmentVariable).map { String(cString: $0) }
     }
 
+    private func rawUSBMuxdEnvValue() -> String? {
+        getenv(VPhoneUSBSocketScope.usbmuxdEnvironmentVariable).map { String(cString: $0) }
+    }
+
     @Test func `withSocket sets override without mutating environ and restores nested scopes`() {
         let envBefore = rawEnvValue()
         let outerURL = URL(fileURLWithPath: "/tmp/vphone-scope-outer/vphone-usb.sock")
@@ -108,5 +112,102 @@ struct VPhoneUSBSocketScopeTests {
 
         #expect(VPhoneUSBSocketScope.currentResolvedPath() == envBefore)
         #expect(rawEnvValue() == envBefore)
+    }
+
+    @Test func `usbmuxdSocketAddress adds UNIX prefix and derives canonical socket URL`() {
+        let vmDir = URL(fileURLWithPath: "/tmp/example-vm", isDirectory: true)
+        let muxURL = VPhoneUSBSocketScope.usbmuxdSocketURL(in: vmDir)
+        #expect(VPhoneUSBSocketScope.usbmuxdSocketFileName == "vphone-usbmuxd.sock")
+        #expect(VPhoneUSBSocketScope.usbmuxdEnvironmentVariable == "USBMUXD_SOCKET_ADDRESS")
+        #expect(muxURL.path == "/tmp/example-vm/vphone-usbmuxd.sock")
+        #expect(VPhoneUSBSocketScope.usbmuxdSocketAddress(for: muxURL) == "UNIX:/tmp/example-vm/vphone-usbmuxd.sock")
+    }
+
+    @Test func `withSockets scopes USB override and USBMUXD_SOCKET_ADDRESS with UNIX prefix and restores on exit and throw`() {
+        let usbEnvBefore = rawEnvValue()
+        let muxEnvBefore = rawUSBMuxdEnvValue()
+
+        let usbOuter = URL(fileURLWithPath: "/tmp/vphone-both-outer/vphone-usb.sock")
+        let muxOuter = URL(fileURLWithPath: "/tmp/vphone-both-outer/vphone-usbmuxd.sock")
+        let usbInner = URL(fileURLWithPath: "/tmp/vphone-both-inner/vphone-usb.sock")
+        let muxInner = URL(fileURLWithPath: "/tmp/vphone-both-inner/vphone-usbmuxd.sock")
+
+        // Passing nil for both leaves environment and override untouched.
+        VPhoneUSBSocketScope.withSockets(usbSocketURL: nil, usbmuxdSocketURL: nil) {
+            #expect(VPhoneUSBSocketScope.currentResolvedPath() == usbEnvBefore)
+            #expect(rawUSBMuxdEnvValue() == muxEnvBefore)
+        }
+
+        // Passing nil for usbmuxdSocketURL does not touch USBMUXD_SOCKET_ADDRESS.
+        VPhoneUSBSocketScope.withSockets(usbSocketURL: usbOuter, usbmuxdSocketURL: nil) {
+            #expect(VPhoneUSBSocketScope.currentResolvedPath() == usbOuter.path)
+            #expect(rawUSBMuxdEnvValue() == muxEnvBefore)
+        }
+
+        // Both set, with nested scope and throwing inner scope restoring prior values.
+        VPhoneUSBSocketScope.withSockets(usbSocketURL: usbOuter, usbmuxdSocketURL: muxOuter) {
+            #expect(VPhoneUSBSocketScope.currentResolvedPath() == usbOuter.path)
+            #expect(rawEnvValue() == usbEnvBefore)
+            #expect(rawUSBMuxdEnvValue() == "UNIX:\(muxOuter.path)")
+
+            VPhoneUSBSocketScope.withSockets(usbSocketURL: usbInner, usbmuxdSocketURL: muxInner) {
+                #expect(VPhoneUSBSocketScope.currentResolvedPath() == usbInner.path)
+                #expect(rawUSBMuxdEnvValue() == "UNIX:\(muxInner.path)")
+            }
+
+            #expect(VPhoneUSBSocketScope.currentResolvedPath() == usbOuter.path)
+            #expect(rawUSBMuxdEnvValue() == "UNIX:\(muxOuter.path)")
+
+            #expect(throws: ProbeError.self) {
+                try VPhoneUSBSocketScope.withSockets(usbSocketURL: usbInner, usbmuxdSocketURL: muxInner) {
+                    #expect(VPhoneUSBSocketScope.currentResolvedPath() == usbInner.path)
+                    #expect(rawUSBMuxdEnvValue() == "UNIX:\(muxInner.path)")
+                    throw ProbeError.expected
+                }
+            }
+
+            #expect(VPhoneUSBSocketScope.currentResolvedPath() == usbOuter.path)
+            #expect(rawUSBMuxdEnvValue() == "UNIX:\(muxOuter.path)")
+        }
+
+        #expect(VPhoneUSBSocketScope.currentResolvedPath() == usbEnvBefore)
+        #expect(rawEnvValue() == usbEnvBefore)
+        #expect(rawUSBMuxdEnvValue() == muxEnvBefore)
+    }
+
+    @Test func `liveUSBMuxdSocketURL distinguishes listening socket from missing or stale file`() throws {
+        let vmDir = URL(fileURLWithPath: "/tmp/vp-mux-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: vmDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vmDir) }
+
+        #expect(VPhoneUSBSocketScope.liveUSBMuxdSocketURL(in: vmDir) == nil)
+
+        let muxPath = VPhoneUSBSocketScope.usbmuxdSocketURL(in: vmDir).path
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = muxPath.utf8CString
+        try #require(bytes.count <= MemoryLayout.size(ofValue: addr.sun_path))
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            for (index, byte) in bytes.enumerated() {
+                buf[index] = UInt8(bitPattern: byte)
+            }
+        }
+        let bound = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0, Darwin.listen(fd, 4) == 0 else {
+            close(fd)
+            Issue.record("Failed to bind/listen on \(muxPath): errno=\(errno)")
+            throw POSIXError(.EIO)
+        }
+
+        #expect(VPhoneUSBSocketScope.liveUSBMuxdSocketURL(in: vmDir)?.path == muxPath)
+        close(fd)
+        #expect(FileManager.default.fileExists(atPath: muxPath))
+        #expect(VPhoneUSBSocketScope.liveUSBMuxdSocketURL(in: vmDir) == nil)
     }
 }

@@ -44,6 +44,11 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
     /// Suppresses process exit in the backend exit callback during an intentional
     /// stop (e.g., rebuilding the VM for a hardware keyboard toggle).
     private nonisolated let suppressExitCallback = OSAllocatedUnfairLock<Bool>(initialState: false)
+    /// Invoked when a Full-SIP Hypervisor guest triggers `PSCI_SYSTEM_RESET`
+    /// (`reason == "reboot"`) during a normal boot (e.g. template setup boot,
+    /// `fw ota`, or "Restart Guest"), restarting the session in-place instead
+    /// of exiting the process.
+    private nonisolated let hypervisorRebootHandler = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
     /// Read handle for VM serial output (PV=3).
     private var serialOutputReadHandle: FileHandle?
     private var serialInputSource: DispatchSourceRead?
@@ -484,26 +489,37 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
             shaderCache = Self.prepareIdentityArtifacts(identity: identity, machineDirectory: bundleURL)
 
             // Network: reuse VPhoneNetworking for both plan metadata and userspace NIC.
-            let vmName = bundleURL.deletingPathExtension().lastPathComponent
-            let plan = try VPhoneNetworking.plan(
-                manifest.networkConfig,
-                vmName: vmName,
-                vmID: identity.udid,
-            )
-            networkPlan = plan
-
+            // DFU / Restore OS communicates over VirtualUSB / usbmuxd rather than
+            // VirtIO-net, so skip userspace networking in DFU mode to avoid binding
+            // host port forwards or spawning network worker threads during restore.
             var guestNetFD: Int32 = -1
-            if let userspaceCfg = try VPhoneNetworking.userspaceConfiguration(
-                for: manifest.networkConfig,
-                vmName: vmName,
-                vmID: identity.udid,
-            ) {
-                let net = try VPhoneUserspaceNetwork(configuration: userspaceCfg, guestFileDescriptorOut: &guestNetFD)
-                userspaceNetwork = net
-                print("[vphone] Network: \(Self.describe(plan)) (userspace net-fd)")
-            } else {
+            if options.isDFU {
+                networkPlan = nil
                 userspaceNetwork = nil
-                print("[vphone] Network: \(Self.describe(plan))")
+                print("[vphone] Network: disabled (DFU mode)")
+            } else {
+                let vmName = bundleURL.deletingPathExtension().lastPathComponent
+                let plan = try VPhoneNetworking.plan(
+                    manifest.networkConfig,
+                    vmName: vmName,
+                    vmID: identity.udid,
+                )
+                networkPlan = plan
+
+                if let userspaceCfg = try VPhoneNetworking.userspaceConfiguration(
+                    for: manifest.networkConfig,
+                    vmName: vmName,
+                    vmID: identity.udid,
+                ) {
+                    userspaceNetwork = try VPhoneUserspaceNetwork(
+                        configuration: userspaceCfg,
+                        guestFileDescriptorOut: &guestNetFD,
+                    )
+                    print("[vphone] Network: \(Self.describe(plan)) (userspace net-fd)")
+                } else {
+                    userspaceNetwork = nil
+                    print("[vphone] Network: \(Self.describe(plan))")
+                }
             }
 
             let balloonSupported = Self.isBalloonActive(options: options, bundleURL: bundleURL)
@@ -539,7 +555,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
                 options: options,
                 manifest: manifest,
                 netFD: guestNetFD >= 0 ? guestNetFD : nil,
-                macAddress: plan.macAddress?.description,
+                macAddress: networkPlan?.macAddress?.description,
                 ecid: ecidValue,
                 controlSockPath: controlSockPath,
                 cameraSockPath: cameraSockPath,
@@ -728,7 +744,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
     /// the process terminates.
     func stopHostDevices() {
         stopBalloonMonitoring()
-        finishShaderCache()
+        finishShaderCache(releaseLock: true)
         serialInputSource?.cancel()
         serialInputSource = nil
         serialOutputReadHandle?.readabilityHandler = nil
@@ -736,9 +752,10 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         userspaceNetwork?.stop()
         userspaceNetwork = nil
         exitForwarder?.clear()
+        hypervisorRebootHandler.withLock { $0 = nil }
         if let hv = hypervisorBackend {
             suppressExitCallback.withLock { $0 = true }
-            hv.stop()
+            hv.destroy()
         }
     }
 
@@ -759,6 +776,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         case .hypervisor:
             suppressExitCallback.withLock { $0 = true }
             exitForwarder?.clear()
+            hypervisorRebootHandler.withLock { $0 = nil }
             hypervisorBackend?.stop()
         }
     }
@@ -1294,9 +1312,12 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
                 print("[vphone] VM started in DFU mode - \(VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable)=\(hv.usbSocketPath)")
             } else {
                 print("[vphone] VM started - booting normally")
-                if FileManager.default.fileExists(atPath: hv.usbmuxdSocketPath) {
-                    print("[vphone] Full-SIP usbmuxd: \(VPhoneHypervisorBootPlanner.usbmuxdSocketEnvironmentVariable)=\(hv.usbmuxdSocketPath)")
-                }
+            }
+            if FileManager.default.fileExists(atPath: hv.usbmuxdSocketPath) {
+                let assignment = VPhoneHypervisorBootPlanner.usbmuxdEnvironmentAssignment(
+                    in: URL(fileURLWithPath: hv.usbmuxdSocketPath).deletingLastPathComponent(),
+                )
+                print("[vphone] Full-SIP usbmuxd: \(assignment)")
             }
             if let port = hv.gdbDebugPort {
                 print("[vphone] Kernel GDB debug stub listening on tcp://127.0.0.1:\(port)")
@@ -1308,6 +1329,10 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
 
     nonisolated func setControlSocketPath(_ path: String?) {
         controlSocketPath.withLock { $0 = path }
+    }
+
+    nonisolated func setHypervisorRebootHandler(_ handler: (@Sendable () -> Void)?) {
+        hypervisorRebootHandler.withLock { $0 = handler }
     }
 
     private nonisolated func unlinkControlSocket() {
@@ -1322,6 +1347,11 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
 
     private nonisolated func handleHypervisorExit(code: Int32, reason: String?) {
         guard !suppressExitCallback.withLock({ $0 }) else { return }
+        if code == 0, reason == "reboot", let handler = hypervisorRebootHandler.withLock({ $0 }) {
+            print("[vphone] Guest requested reboot (PSCI_SYSTEM_RESET); restarting Hypervisor session...")
+            handler()
+            return
+        }
         unlinkControlSocket()
         finishShaderCache()
         if code == 0 {
@@ -1347,10 +1377,13 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         exit(EXIT_FAILURE)
     }
 
-    private nonisolated func finishShaderCache() {
+    private nonisolated func finishShaderCache(releaseLock: Bool = false) {
         guard let shaderCache else { return }
         do { try shaderCache.checkpoint() }
         catch { print("[vphone] Cannot save shader cache: \(error)") }
+        if releaseLock {
+            shaderCache.close()
+        }
     }
 
     nonisolated func virtualMachine(

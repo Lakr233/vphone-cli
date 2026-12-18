@@ -133,6 +133,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         case networkLinkFailed(Int32)
         case balloonConfigureFailed(Int32)
         case balloonDisabled
+        case sessionDestroyed
 
         var errorDescription: String? {
             switch self {
@@ -152,6 +153,8 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
                 "Could not configure Hypervisor memory balloon (error \(code))."
             case .balloonDisabled:
                 "VirtIO memory balloon is disabled for this Hypervisor session."
+            case .sessionDestroyed:
+                "The Hypervisor session has already been destroyed."
             }
         }
 
@@ -195,12 +198,21 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     let isBalloonEnabled: Bool
     let isDFU: Bool
 
+    private struct SessionHandle: @unchecked Sendable {
+        let raw: VPhoneHypervisorHooks.Session
+    }
+
+    private struct LifecycleState: @unchecked Sendable {
+        var session: SessionHandle?
+        var stopped = false
+        var destroyed = false
+    }
+
     private let memoryMB: UInt64
     private let hooks: VPhoneHypervisorHooks
-    private let session: VPhoneHypervisorHooks.Session
     private var ownedCStrings: [UnsafeMutablePointer<CChar>]
     private var exitContext: Unmanaged<ExitContext>?
-    private let lifecycleLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private let lifecycleLock: OSAllocatedUnfairLock<LifecycleState>
 
     private static let cExitCallback: vphone_hv_exit_cb = { code, reasonPtr, rawCtx in
         guard let rawCtx else { return }
@@ -319,20 +331,13 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             throw BackendError.createFailed(message.isEmpty ? "vphone_hv_session_create returned NULL" : message)
         }
 
-        session = created
+        lifecycleLock = OSAllocatedUnfairLock(initialState: LifecycleState(session: SessionHandle(raw: created)))
         ownedCStrings = cStrings
         exitContext = contextBox
     }
 
     deinit {
-        stop()
-        hooks.sessionDestroy(session)
-        exitContext?.release()
-        exitContext = nil
-        for ptr in ownedCStrings {
-            free(ptr)
-        }
-        ownedCStrings.removeAll()
+        destroy()
     }
 
     // MARK: - Tier-4 Config Bridge
@@ -360,35 +365,68 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
     // MARK: - Lifecycle
 
+    private var activeSession: VPhoneHypervisorHooks.Session? {
+        lifecycleLock.withLock { state -> SessionHandle? in
+            state.destroyed ? nil : state.session
+        }?.raw
+    }
+
     func start() throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
         let rc = hooks.sessionStart(session)
         guard rc == 0 else { throw BackendError.startFailed(rc) }
     }
 
     func stop() {
-        let alreadyStopped = lifecycleLock.withLock { stopped -> Bool in
-            if stopped { return true }
-            stopped = true
-            return false
+        let sessionToStop = lifecycleLock.withLock { state -> SessionHandle? in
+            if state.stopped || state.destroyed { return nil }
+            state.stopped = true
+            return state.session
         }
-        guard !alreadyStopped else { return }
-        hooks.sessionStop(session)
+        guard let sessionToStop else { return }
+        hooks.sessionStop(sessionToStop.raw)
+    }
+
+    /// Stops and destroys the underlying C session immediately (idempotent),
+    /// releasing the process-wide `g_active_session` slot so an in-process
+    /// restart can create a fresh session without waiting for `deinit`.
+    func destroy() {
+        stop()
+        let sessionToDestroy = lifecycleLock.withLock { state -> SessionHandle? in
+            if state.destroyed { return nil }
+            state.destroyed = true
+            let s = state.session
+            state.session = nil
+            return s
+        }
+        guard let sessionToDestroy else { return }
+        hooks.sessionDestroy(sessionToDestroy.raw)
+        exitContext?.release()
+        exitContext = nil
+        for ptr in ownedCStrings {
+            free(ptr)
+        }
+        ownedCStrings.removeAll()
     }
 
     var isRunning: Bool {
-        hooks.sessionIsRunning(session)
+        guard let session = activeSession else { return false }
+        return hooks.sessionIsRunning(session)
     }
 
     var isPaused: Bool {
-        hooks.sessionIsPaused(session)
+        guard let session = activeSession else { return false }
+        return hooks.sessionIsPaused(session)
     }
 
     func pause() throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
         let rc = hooks.sessionPause(session)
         guard rc == 0 else { throw BackendError.pauseFailed(rc) }
     }
 
     func resume() throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
         let rc = hooks.sessionResume(session)
         guard rc == 0 else { throw BackendError.resumeFailed(rc) }
     }
@@ -396,10 +434,12 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     // MARK: - Network
 
     var isNetworkLinkUp: Bool {
-        hooks.sessionGetNetLink(session)
+        guard let session = activeSession else { return false }
+        return hooks.sessionGetNetLink(session)
     }
 
     func setNetworkLink(up: Bool) throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
         let rc = hooks.sessionSetNetLink(session, up)
         guard rc == 0 else { throw BackendError.networkLinkFailed(rc) }
     }
@@ -407,7 +447,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     // MARK: - Balloon
 
     func balloonQuery() -> BalloonSnapshot {
-        guard isBalloonEnabled else {
+        guard isBalloonEnabled, let session = activeSession else {
             return BalloonSnapshot(
                 currentMB: memoryMB,
                 targetMB: memoryMB,
@@ -446,6 +486,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         guard isBalloonEnabled else {
             throw BackendError.balloonDisabled
         }
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
         let rc = hooks.sessionBalloonConfigure(session, targetMB, minMB, auto)
         guard rc == 0 else { throw BackendError.balloonConfigureFailed(rc) }
     }
@@ -453,11 +494,13 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     // MARK: - Debug & Direct RAM Access
 
     var gdbDebugPort: Int? {
+        guard let session = activeSession else { return nil }
         let port = hooks.sessionGetGdbPort(session)
         return port > 0 ? Int(port) : nil
     }
 
     var ramView: (dramBase: UInt64, base: UnsafeRawPointer, size: UInt64)? {
+        guard let session = activeSession else { return nil }
         var dramBase: UInt64 = 0
         var ptr: UnsafeRawPointer?
         var size: UInt64 = 0
@@ -471,25 +514,30 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
     @MainActor
     func attachMetalLayer(_ layer: CAMetalLayer?) {
+        guard let session = activeSession else { return }
         let raw = layer.map { Unmanaged.passUnretained($0).toOpaque() }
         hooks.sessionSetMetalLayer(session, raw)
     }
 
     @MainActor
     func setUIVisible(_ visible: Bool) {
+        guard let session = activeSession else { return }
         hooks.sessionSetUIVisible(session, visible)
     }
 
     @MainActor
     func presentExistingFrame() {
+        guard let session = activeSession else { return }
         hooks.sessionPresentExistingFrame(session)
     }
 
     func captureDisplayCGImage() -> CGImage? {
-        hooks.sessionCopyCGImage(session)?.takeRetainedValue()
+        guard let session = activeSession else { return nil }
+        return hooks.sessionCopyCGImage(session)?.takeRetainedValue()
     }
 
     var displaySize: (Int, Int) {
+        guard let session = activeSession else { return (0, 0) }
         var w: UInt32 = 0
         var h: UInt32 = 0
         hooks.sessionGetDisplaySize(session, &w, &h)
@@ -497,14 +545,17 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     }
 
     var frameCount: UInt64 {
-        hooks.sessionGetFrameCount(session)
+        guard let session = activeSession else { return 0 }
+        return hooks.sessionGetFrameCount(session)
     }
 
     func sendTouch(absX: UInt16, absY: UInt16, down: Bool) {
+        guard let session = activeSession else { return }
         hooks.sessionSendTouch(session, absX, absY, down)
     }
 
     func sendKey(evdevCode: UInt16, down: Bool) {
+        guard let session = activeSession else { return }
         hooks.sessionSendKey(session, evdevCode, down)
     }
 

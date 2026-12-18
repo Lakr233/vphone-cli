@@ -32,7 +32,8 @@ public struct VPhoneBootCommand: ParsableCommand {
         discussion: """
         Boots a virtual iPhone from a manifest plist that describes all paths
         and hardware, using `vphone-hv` (Full-SIP Hypervisor.framework, default)
-        or `vphone-vm` (Virtualization.framework PV=3, required for `--dfu`).
+        or `vphone-vm` (Virtualization.framework PV=3). Both backends support
+        normal and `--dfu` boots.
 
         `vphone-cli` carries no entitlements itself, so it launches normally
         and starts the selected companion binary for you.
@@ -143,13 +144,6 @@ public struct VPhoneBootCommand: ParsableCommand {
 
         if dfu, apiListen != nil {
             throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
-        }
-        if backend == .hypervisor {
-            do {
-                try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: self)
-            } catch {
-                throw ValidationError("\(error)")
-            }
         }
         if let apiListen {
             let address = URLComponents(string: "tcp://\(apiListen)")
@@ -262,7 +256,6 @@ public enum VPhoneHypervisorBootPlanner {
         case missingBootManifestHash(URL)
         case missingStagedFirmware(URL, missing: [String])
         case prebootStagingFailed(String)
-        case unsupportedOption(String)
 
         public var description: String {
             switch self {
@@ -272,8 +265,6 @@ public enum VPhoneHypervisorBootPlanner {
                 "Missing staged hypervisor firmware in \(dir.path): \(missing.joined(separator: ", "))."
             case let .prebootStagingFailed(reason):
                 "Could not stage hypervisor firmware from Preboot: \(reason)"
-            case let .unsupportedOption(reason):
-                reason
             }
         }
 
@@ -332,10 +323,18 @@ public enum VPhoneHypervisorBootPlanner {
         return url
     }
 
-    /// Environment variable assignment (`USBMUXD_SOCKET_ADDRESS=<path>`) for host
-    /// libimobiledevice tools targeting this Full-SIP VM.
+    /// `libusbmuxd` socket address (`UNIX:<path>`) for host libimobiledevice
+    /// tools targeting this Full-SIP VM. `libusbmuxd`'s `connect_usbmuxd_socket`
+    /// requires the `UNIX:` prefix to open a Unix domain socket rather than
+    /// parsing a TCP `host:port` endpoint.
+    public static func usbmuxdSocketAddress(in bundleURL: URL) -> String {
+        "UNIX:\(usbmuxdSocketURL(in: bundleURL).path)"
+    }
+
+    /// Environment variable assignment (`USBMUXD_SOCKET_ADDRESS=UNIX:<path>`)
+    /// for host libimobiledevice tools targeting this Full-SIP VM.
     public static func usbmuxdEnvironmentAssignment(in bundleURL: URL) -> String {
-        "\(usbmuxdSocketEnvironmentVariable)=\(usbmuxdSocketURL(in: bundleURL).path)"
+        "\(usbmuxdSocketEnvironmentVariable)=\(usbmuxdSocketAddress(in: bundleURL))"
     }
 
     /// True if `text` is a 96-hex-character (48-byte SHA-384) boot-manifest-hash.
@@ -401,19 +400,6 @@ public enum VPhoneHypervisorBootPlanner {
     public static func invalidateStagedFirmware(in bundleURL: URL) {
         let fwDir = firmwareDirectory(in: bundleURL)
         try? FileManager.default.removeItem(at: fwDir)
-    }
-
-    /// Rejects CLI boot options that are PV=3-only (`--dfu`) when `--backend hypervisor`
-    /// is requested explicitly. All normal boot options (`--headless`, `--api-listen`,
-    /// `--bluetooth-serial`, `--kernel-debug-port`, `--vphoned-bin`, `--install-ipa`)
-    /// are supported identically by `vphone-hv` and `vphone-vm`.
-    public static func validateUnsupportedOptions(boot: VPhoneBootCommand?) throws {
-        guard let boot else { return }
-        if boot.dfu {
-            throw Error.unsupportedOption(
-                "`--dfu` is not supported by the hypervisor backend (`vphone-hv`); pass `--backend pv3` to use `vphone-vm`.",
-            )
-        }
     }
 
     private static let requiredGroups: [(label: String, candidates: [String])] = [

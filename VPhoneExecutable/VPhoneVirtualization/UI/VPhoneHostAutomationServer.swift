@@ -106,6 +106,8 @@ class VPhoneHostAutomationServer {
 
     private let socketPath: String
     private var listenFD: Int32 = -1
+    private var isStopped = false
+    private var inFlightTasks: [UUID: Task<Void, Never>] = [:]
     private let acceptQueue = DispatchQueue(label: "vphone.hostcontrol.accept")
     private nonisolated static let clientQueue = DispatchQueue(
         label: "vphone.hostcontrol.client",
@@ -148,6 +150,7 @@ class VPhoneHostAutomationServer {
         self.screenWidth = screenWidth
         self.screenHeight = screenHeight
 
+        isStopped = false
         unlink(socketPath)
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -205,6 +208,7 @@ class VPhoneHostAutomationServer {
     }
 
     func stop() {
+        isStopped = true
         if listenFD >= 0 {
             // Wake the blocked accept before a VM restart creates a new socket.
             shutdown(listenFD, SHUT_RDWR)
@@ -212,6 +216,36 @@ class VPhoneHostAutomationServer {
             listenFD = -1
         }
         unlink(socketPath)
+    }
+
+    /// Stops accepting new connections and awaits any in-flight command tasks
+    /// (e.g. screenshots or direct-mapped memory dumps) before tearing down the VM.
+    func stopAndDrain() async {
+        stop()
+        while !inFlightTasks.isEmpty {
+            let pending = Array(inFlightTasks.values)
+            for task in pending {
+                await task.value
+            }
+        }
+    }
+
+    private func handleClientCommand(fd: Int32, line: String) {
+        let taskID = UUID()
+        let task = Task { @MainActor [weak self] in
+            defer { self?.inFlightTasks.removeValue(forKey: taskID) }
+            let response: Data
+            if let self, !self.isStopped {
+                response = await self.respond(to: line)
+            } else {
+                response = Self.reply(ok: false, error: "host control stopped")
+            }
+            Self.clientQueue.async {
+                Self.write(response, to: fd)
+                close(fd)
+            }
+        }
+        inFlightTasks[taskID] = task
     }
 
     // MARK: - Commands
@@ -1057,11 +1091,14 @@ class VPhoneHostAutomationServer {
             return
         }
         Task { @MainActor in
-            let response = await controller?.respond(to: line)
-                ?? reply(ok: false, error: "host control stopped")
-            clientQueue.async {
-                write(response, to: fd)
-                close(fd)
+            if let controller {
+                controller.handleClientCommand(fd: fd, line: line)
+            } else {
+                let response = reply(ok: false, error: "host control stopped")
+                clientQueue.async {
+                    write(response, to: fd)
+                    close(fd)
+                }
             }
         }
     }

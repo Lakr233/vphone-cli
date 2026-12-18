@@ -733,6 +733,17 @@ struct ManifestTests {
             "--backend", "hypervisor",
         ])
 
+        let hvDFUBoot = VPhoneBootCommand(
+            config: configURL,
+            dfu: true,
+            backend: .hypervisor,
+        )
+        #expect(hvDFUBoot.bootArguments == [
+            "--config", configURL.path,
+            "--dfu",
+            "--backend", "hypervisor",
+        ])
+
         let pv3Boot = VPhoneBootCommand(
             config: configURL,
             dfu: true,
@@ -827,25 +838,5 @@ struct ManifestTests {
             to: fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.stagedManifestFileName),
         )
         #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
-    }
-
-    @Test func `hypervisor boot planner rejects only dfu and allows all shared boot options`() throws {
-        let configURL = URL(fileURLWithPath: "/tmp/nonexistent/config.plist")
-        #expect(throws: VPhoneHypervisorBootPlanner.Error.self) {
-            try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(
-                boot: VPhoneBootCommand(config: configURL, dfu: true, backend: .hypervisor),
-            )
-        }
-
-        let supportedBoots: [VPhoneBootCommand] = [
-            VPhoneBootCommand(config: configURL, headless: true, backend: .hypervisor),
-            VPhoneBootCommand(config: configURL, apiListen: "127.0.0.1:8765", backend: .hypervisor),
-            VPhoneBootCommand(config: configURL, bluetoothSerial: "/dev/cu.usbserial-1", backend: .hypervisor),
-            VPhoneBootCommand(config: configURL, kernelDebugPort: 6500, backend: .hypervisor),
-            VPhoneBootCommand(config: configURL, installIPA: URL(fileURLWithPath: "/tmp/app.ipa"), backend: .hypervisor),
-        ]
-        for boot in supportedBoots {
-            try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: boot)
-        }
     }
 }

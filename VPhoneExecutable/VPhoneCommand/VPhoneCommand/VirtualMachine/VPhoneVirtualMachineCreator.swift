@@ -485,16 +485,6 @@ public struct VPhoneVirtualMachineCreator {
         return launcher
     }
 
-    /// USB DFU restore runs through Virtualization.framework (`vphone-vm --dfu`).
-    /// Resolved lazily here so template cloning, first-boot verification, and
-    /// Full-SIP `vphone-hv` flows never require PV=3 or AMFI allowlisting.
-    private func requireDFULauncher() throws -> VPhoneGuestLaunchPlanner {
-        if let launcher, launcher.backend == .pv3 {
-            return launcher
-        }
-        return try VPhoneGuestLaunchPlanner(backend: .pv3)
-    }
-
     // MARK: - trace
 
     /// Internal spawn/outcome trace, gated on `.trace` (`-vvv`). Never prints
@@ -590,16 +580,20 @@ public struct VPhoneVirtualMachineCreator {
         print("[*] Starting DFU boot in background...")
         // Guest serial is never teed during `vm create` (echo: false); the
         // managed process still reads it internally for panic/prompt matching.
-        let (dfuExe, dfuArgs) = try requireDFULauncher().plan(["--config", configURL.path, "--dfu"])
+        let dfuLauncher = try requireLauncher()
+        let dfuBoot = VPhoneBootCommand(config: configURL, dfu: true, backend: dfuLauncher.backend)
+        let (dfuExe, dfuArgs) = dfuLauncher.plan(dfuBoot.bootArguments)
         trace("spawn \(dfuExe.path) \(dfuArgs.joined(separator: " ")) (guest serial: off)", v)
         let socketPath = bundleURL.appendingPathComponent("vphone.sock").path
         let usbSocketPath = VPhoneHypervisorBootPlanner.usbSocketURL(in: bundleURL).path
+        let usbmuxdSocketPath = VPhoneHypervisorBootPlanner.usbmuxdSocketURL(in: bundleURL).path
         let dfu = VPhoneManagedProcess(dfuExe, dfuArgs, cwd: bundleURL, echo: false)
         try dfu.start()
         defer {
             dfu.terminate()
             _ = unlink(socketPath)
             _ = unlink(usbSocketPath)
+            _ = unlink(usbmuxdSocketPath)
         }
 
         let (udid, ecid) = try loadDeviceIdentity(bundleURL: bundleURL)

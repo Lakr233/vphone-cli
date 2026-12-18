@@ -28,7 +28,10 @@ public enum VPhoneRestoreRunner {
         onEvent: @escaping VPhoneRestoreEventHandler = { _ in },
     ) throws {
         let sink = VPhoneRestoreEventSink(onEvent)
-        let result = VPhoneUSBSocketScope.withSocket(options.usbSocketURL) {
+        let result = VPhoneUSBSocketScope.withSockets(
+            usbSocketURL: options.usbSocketURL,
+            usbmuxdSocketURL: options.usbmuxdSocketURL,
+        ) {
             options.withCOptions { base -> Int32 in
                 var c = base
                 c.context = Unmanaged.passUnretained(sink).toOpaque()

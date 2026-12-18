@@ -160,9 +160,28 @@ struct HypervisorFamilyAndSocketTests {
         #expect(VPhoneHypervisorBootPlanner.usbSocketURL(in: vmDir).path == "/tmp/example-vm/vphone-usb.sock")
         #expect(VPhoneHypervisorBootPlanner.usbmuxdSocketURL(in: vmDir).path == "/tmp/example-vm/vphone-usbmuxd.sock")
         #expect(
-            VPhoneHypervisorBootPlanner.usbmuxdEnvironmentAssignment(in: vmDir)
-                == "USBMUXD_SOCKET_ADDRESS=/tmp/example-vm/vphone-usbmuxd.sock",
+            VPhoneHypervisorBootPlanner.usbmuxdSocketAddress(in: vmDir)
+                == "UNIX:/tmp/example-vm/vphone-usbmuxd.sock",
         )
+        #expect(
+            VPhoneHypervisorBootPlanner.usbmuxdEnvironmentAssignment(in: vmDir)
+                == "USBMUXD_SOCKET_ADDRESS=UNIX:/tmp/example-vm/vphone-usbmuxd.sock",
+        )
+    }
+
+    @Test func `hypervisor boot command supports dfu mode without rejection`() throws {
+        let vmDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vphone-hv-dfu-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vmDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vmDir) }
+
+        let configURL = vmDir.appendingPathComponent("config.plist")
+        try VPhoneVirtualMachineManifest.newVM(backend: .hypervisor).write(to: configURL)
+
+        var boot = VPhoneBootCommand(config: configURL, dfu: true, backend: .hypervisor)
+        #expect(boot.noGraphics)
+        #expect(boot.bootArguments == ["--config", configURL.path, "--dfu", "--backend", "hypervisor"])
+        try boot.validate()
     }
 
     @Test func `live USB and usbmuxd socket probes distinguish listening sockets from missing or stale files`() throws {

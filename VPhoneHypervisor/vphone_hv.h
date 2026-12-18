@@ -14,7 +14,9 @@
 #define VPHONE_ALIGN4(x)        (((x) + 3ULL) & ~3ULL)
 #define VPHONE_MAX_AP_CPUS      8U
 
-/* vmapple1 / vresearch1 MMIO map */
+/* vmapple1 / vresearch1 MMIO & boot memory map */
+#define VPHONE_ROM_BASE         0x00100000ULL
+#define VPHONE_ROM_SIZE         0x00080000ULL
 #define VPHONE_GICD_BASE        0x10000000ULL
 #define VPHONE_GICR_BASE        0x10010000ULL
 #define VPHONE_GICM_BASE        0x1fff0000ULL
@@ -24,6 +26,9 @@
 #define VPHONE_PL031_BASE       0x20050000ULL
 #define VPHONE_PL061_BASE       0x20060000ULL
 #define VPHONE_PVPANIC_BASE     0x20070000ULL
+#define VPHONE_SIMPLE_BLK_ROOT_BASE 0x30000000ULL
+#define VPHONE_SIMPLE_BLK_UTIL_BASE 0x30010000ULL
+#define VPHONE_SIMPLE_BLK_SIZE      0x1000ULL
 #define VPHONE_GFX_BASE         0x30200000ULL
 #define VPHONE_IOSFC_BASE       0x30210000ULL
 #define VPHONE_AES_BASE         0x30220000ULL
@@ -33,7 +38,9 @@
 #define VPHONE_PCIE_ECAM_BASE   0x40000000ULL
 #define VPHONE_PCIE_ECAM_SIZE   0x10000000ULL
 #define VPHONE_PCIE_MMIO_BASE   0x50000000ULL
-#define VPHONE_PCIE_MMIO_SIZE   0x2fff0000ULL
+#define VPHONE_PCIE_MMIO_SIZE   0x20000000ULL
+#define VPHONE_SRAM_BASE        0x70000000ULL
+#define VPHONE_SRAM_SIZE        0x10000000ULL
 
 /* GIC SPI interrupt numbers from DeviceTree */
 #define VPHONE_SPI_UART0        32U
@@ -54,6 +61,13 @@ vphone_pci_bus_t *vphone_pci_create(uint8_t *ram, uint64_t dram_base, uint64_t d
                                     vphone_msi_fn msi_cb, void *msi_ctx);
 void     vphone_pci_destroy(vphone_pci_bus_t *bus);
 int      vphone_pci_attach_blk(vphone_pci_bus_t *bus, const char *img_path, bool read_only);
+int      vphone_pci_attach_blk_ex(
+    vphone_pci_bus_t *bus,
+    uint8_t slot,
+    const char *img_path,
+    bool read_only,
+    uint8_t apple_role
+);
 int      vphone_pci_attach_vsock(vphone_pci_bus_t *bus, uint64_t guest_cid, const char *unix_sock);
 int      vphone_pci_attach_net(vphone_pci_bus_t *bus, const uint8_t mac[6]);
 bool     vphone_pci_handles_ipa(const vphone_pci_bus_t *bus, uint64_t ipa);
@@ -166,7 +180,7 @@ void              vphone_dt_populate_nvram(vphone_dt_node_t *chosen);
 size_t            vphone_dt_serialize(const vphone_dt_node_t *root, uint8_t *out);
 
 /* ---------- Track 3B: O(1) Dirty-VA Incremental Shadow TTBR0 (vphone_hv_shadow.c) ---------- */
-#define VPHONE_SHADOW_ARENA_SZ  (512ULL * 1024 * 1024)
+#define VPHONE_SHADOW_ARENA_SZ  (64ULL * 1024 * 1024)
 #define VPHONE_SHADOW_PAGES     (VPHONE_SHADOW_ARENA_SZ / VPHONE_PAGE_SZ)
 #define VPHONE_DIRTY_RING_SZ    16U
 

@@ -3348,9 +3348,7 @@ static void *_irecv_event_handler(void* data)
 					active_dev = NULL;
 				}
 				added = 0;
-			}
-
-			if (!added && now_ok) {
+			} else if (!added && now_ok) {
 				struct irecv_client_private client_loc;
 				memset(&client_loc, 0, sizeof(client_loc));
 				client_loc.mode = sinfo.pid;

@@ -1,0 +1,39 @@
+#pragma once
+
+#import "vphone_hv.h"
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <ParavirtualizedGraphics/ParavirtualizedGraphics.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <stdatomic.h>
+
+@class PGIOSurfaceHostDevice;
+
+@interface VPhonePGBridgeObj : NSObject {
+@public
+    id<MTLDevice> _mtlDevice;
+    id<MTLCommandQueue> _cmdQueue;
+    id<MTLTexture> _frameTex;
+    id<MTLCommandBuffer> _lastCmdBuf;
+    id<PGDevice> _pgDevice;
+    id<PGDisplay> _pgDisplay;
+    PGIOSurfaceHostDevice *_iosfcDevice;
+    dispatch_queue_t _displayQueue;
+    pthread_mutex_t _frameLock, _irqLock;
+    uint32_t _width, _height, _texWidth, _texHeight;
+    _Atomic uint64_t _frameCount, _gfxReads, _gfxWrites, _iosfcReads, _iosfcWrites, _spi48, _spi49;
+    bool _gfxIrqHigh, _iosfcIrqHigh;
+    _Atomic bool _destroyed;
+    _Atomic bool _uiVisible;
+    vphone_spi_fn _spiCb;
+    void *_spiCtx;
+    /* Optional live presentation sink (nil in headless mode -> zero AppKit touch) */
+    __weak CAMetalLayer *_metalLayer;
+    void (^_modeChangeBlock)(uint32_t w, uint32_t h);
+}
+- (void)presentExistingFrame;
+@end
+
+static inline VPhonePGBridgeObj *pg_obj(const vphone_pg_bridge_t *pg) {
+    return pg ? (__bridge VPhonePGBridgeObj *)(const void *)pg : nil;
+}
