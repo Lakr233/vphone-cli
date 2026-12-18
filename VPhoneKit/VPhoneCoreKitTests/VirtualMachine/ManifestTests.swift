@@ -661,13 +661,18 @@ struct ManifestTests {
         }
     }
 
-    @Test func `hypervisor boot planner stages Preboot firmware and builds vphone-hv arguments`() throws {
+    @Test func `hypervisor boot planner stages Preboot firmware and exposes stagedFirmwareDirectory`() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let preboot = root.appendingPathComponent("preboot", isDirectory: true)
         let bundleDir = root.appendingPathComponent("vm", isDirectory: true)
         try FileManager.default.createDirectory(at: preboot, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+
+        #expect(
+            VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundleDir)
+                == VPhoneHypervisorBootPlanner.firmwareDirectory(in: bundleDir),
+        )
 
         let hash = String(repeating: "ab", count: 48)
         let fud = preboot.appendingPathComponent("\(hash)/usr/standalone/firmware/FUD", isDirectory: true)
@@ -693,92 +698,51 @@ struct ManifestTests {
         try fakeIMG4("sepi").write(to: preboot.appendingPathComponent("\(hash)/usr/standalone/firmware/sep-firmware.img4"))
 
         let prebootConfined = try VPhoneConfinedDirectory(root: preboot.path)
+        let stagedDir = VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundleDir)
         let stagedHash = try VPhoneHypervisorBootPlanner.stageFirmware(
             fromPreboot: prebootConfined,
-            into: VPhoneHypervisorBootPlanner.firmwareDirectory(in: bundleDir),
+            into: stagedDir,
         )
         #expect(stagedHash == hash)
         #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+        #expect(VPhoneHypervisorBootPlanner.missingRequiredFirmware(in: stagedDir).isEmpty)
         #expect(VPhoneHypervisorBootPlanner.readBootManifestHash(in: bundleDir) == hash)
-
-        let manifest = VPhoneVirtualMachineManifest(
-            cpuCount: 8,
-            memorySize: 4096 * 1024 * 1024,
-            romImages: .init(avpBooter: "OpenAVB.bin", avpSEPBooter: "OpenSEP.bin"),
-            backend: .hypervisor,
-        )
-        try manifest.write(to: bundleDir.appendingPathComponent("config.plist"))
-        try Data([0]).write(to: bundleDir.appendingPathComponent("Disk.img"))
-        try Data(count: 64).write(to: bundleDir.appendingPathComponent("SEPStorage"))
-        try Data([0x01, 0x02]).write(to: bundleDir.appendingPathComponent("OpenSEP.bin"))
-        let bundle = VPhoneBundle(url: bundleDir, manifest: manifest)
-
-        let args = try VPhoneHypervisorBootPlanner.arguments(for: bundle)
-        #expect(args.contains("--config"))
-        #expect(args.contains(bundle.configURL.path))
-        #expect(args.contains("--boot-disk"))
-        #expect(args.contains("--boot-manifest-hash"))
-        #expect(args.contains(hash))
-        #expect(args.contains("--sep-storage"))
-        #expect(args.contains("--opensep"))
-        #expect(args.contains("--vsock-sock"))
-        #expect(args.contains("--smp"))
-        #expect(args[args.firstIndex(of: "--smp")! + 1] == "4")
-        #expect(args[args.firstIndex(of: "--dram-mb")! + 1] == "4096")
-        #expect(args[args.firstIndex(of: "--wd")! + 1] == "0")
-        #expect(!args.contains("--headless"))
-        #expect(!args.contains("--mac"))
-        #expect(!args.contains("--net-fd"))
     }
 
-    @Test func `hypervisor boot planner passes headless mac and net-fd`() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vphone-hv-flags-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let fwDir = VPhoneHypervisorBootPlanner.firmwareDirectory(in: dir)
-        try FileManager.default.createDirectory(at: fwDir, withIntermediateDirectories: true)
-        let hash = String(repeating: "ab", count: 48)
-        try Data((hash + "\n").utf8).write(
-            to: fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.bootManifestHashFileName),
-        )
-        for name in ["sptm.img4", "txm.img4", "kernelcache.img4", "devicetree.img4", "trustcache.img4"] {
-            try Data([0]).write(to: fwDir.appendingPathComponent(name))
-        }
-        try Data([0]).write(to: dir.appendingPathComponent("Disk.img"))
-
-        let manifest = VPhoneVirtualMachineManifest(
-            cpuCount: 4,
-            memorySize: 4096 * 1024 * 1024,
-            networkConfig: .init(mode: .tunnel, macAddress: "AA:BB:CC:DD:EE:FF"),
-            romImages: .init(avpBooter: "OpenAVB.bin", avpSEPBooter: "OpenSEP.bin"),
+    @Test func `boot command forwards unified arguments for both hypervisor and pv3`() throws {
+        let configURL = URL(fileURLWithPath: "/tmp/vm/config.plist")
+        let ipaURL = URL(fileURLWithPath: "/tmp/app.ipa")
+        let hvBoot = VPhoneBootCommand(
+            config: configURL,
+            headless: true,
+            apiListen: "127.0.0.1:8765",
+            bluetoothSerial: "/dev/cu.usbserial-1",
+            kernelDebugPort: 6500,
+            vphonedBin: "/tmp/custom.vphoned",
+            installIPA: ipaURL,
             backend: .hypervisor,
         )
-        let configURL = dir.appendingPathComponent("config.plist")
-        try manifest.write(to: configURL)
-        let bundle = VPhoneBundle(url: dir, manifest: manifest)
-        let boot = VPhoneBootCommand(config: configURL, headless: true, backend: .hypervisor)
+        #expect(hvBoot.bootArguments == [
+            "--config", configURL.path,
+            "--headless",
+            "--api-listen", "127.0.0.1:8765",
+            "--bluetooth-serial", "/dev/cu.usbserial-1",
+            "--vphoned-bin", "/tmp/custom.vphoned",
+            "--kernel-debug-port", "6500",
+            "--install-ipa", ipaURL.path,
+            "--backend", "hypervisor",
+        ])
 
-        let args = try VPhoneHypervisorBootPlanner.arguments(for: bundle, boot: boot, netFileDescriptor: 7)
-        #expect(args.contains("--headless"))
-        #expect(args.contains("--mac"))
-        #expect(args[args.firstIndex(of: "--mac")! + 1] == "aa:bb:cc:dd:ee:ff")
-        #expect(args.contains("--net-fd"))
-        #expect(args[args.firstIndex(of: "--net-fd")! + 1] == "7")
-
-        let offManifest = VPhoneVirtualMachineManifest(
-            cpuCount: 4,
-            memorySize: 4096 * 1024 * 1024,
-            networkConfig: .init(mode: .off, macAddress: "aa:bb:cc:dd:ee:ff"),
-            romImages: .init(avpBooter: "OpenAVB.bin", avpSEPBooter: "OpenSEP.bin"),
-            backend: .hypervisor,
+        let pv3Boot = VPhoneBootCommand(
+            config: configURL,
+            dfu: true,
+            backend: .pv3,
         )
-        let offBundle = VPhoneBundle(url: dir, manifest: offManifest)
-        let offArgs = try VPhoneHypervisorBootPlanner.arguments(for: offBundle, boot: VPhoneBootCommand(config: configURL, headless: false))
-        #expect(!offArgs.contains("--headless"))
-        #expect(!offArgs.contains("--mac"))
-        #expect(!offArgs.contains("--net-fd"))
+        #expect(pv3Boot.bootArguments == [
+            "--config", configURL.path,
+            "--dfu",
+            "--backend", "pv3",
+        ])
     }
 
     @Test func `userspace network configuration for hypervisor maps off nat and tunnel`() throws {
@@ -865,31 +829,23 @@ struct ManifestTests {
         #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
     }
 
-    @Test func `hypervisor boot planner rejects pv3-only CLI options and lists unsupported manifest features`() throws {
+    @Test func `hypervisor boot planner rejects only dfu and allows all shared boot options`() throws {
         let configURL = URL(fileURLWithPath: "/tmp/nonexistent/config.plist")
-        let unsupportedBoots: [VPhoneBootCommand] = [
-            VPhoneBootCommand(config: configURL, dfu: true, backend: .hypervisor),
+        #expect(throws: VPhoneHypervisorBootPlanner.Error.self) {
+            try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(
+                boot: VPhoneBootCommand(config: configURL, dfu: true, backend: .hypervisor),
+            )
+        }
+
+        let supportedBoots: [VPhoneBootCommand] = [
+            VPhoneBootCommand(config: configURL, headless: true, backend: .hypervisor),
             VPhoneBootCommand(config: configURL, apiListen: "127.0.0.1:8765", backend: .hypervisor),
             VPhoneBootCommand(config: configURL, bluetoothSerial: "/dev/cu.usbserial-1", backend: .hypervisor),
             VPhoneBootCommand(config: configURL, kernelDebugPort: 6500, backend: .hypervisor),
             VPhoneBootCommand(config: configURL, installIPA: URL(fileURLWithPath: "/tmp/app.ipa"), backend: .hypervisor),
         ]
-        for boot in unsupportedBoots {
-            #expect(throws: VPhoneHypervisorBootPlanner.Error.self) {
-                try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: boot)
-            }
+        for boot in supportedBoots {
+            try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: boot)
         }
-        try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(
-            boot: VPhoneBootCommand(config: configURL, headless: true, backend: .hypervisor),
-        )
-
-        let manifest = sampleManifest().updating(
-            unlocksAtStartup: true,
-            syncsHostLocation: true,
-            holdsDeveloperTunnel: true,
-            hardwareBluetooth: true,
-        )
-        let features = VPhoneHypervisorBootPlanner.unsupportedManifestFeatures(for: manifest)
-        #expect(features == ["--unlock-at-startup", "--sync-host-location", "--developer-tunnel", "--hardware-bluetooth"])
     }
 }

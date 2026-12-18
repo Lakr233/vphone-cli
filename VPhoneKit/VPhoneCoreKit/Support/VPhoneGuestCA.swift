@@ -280,11 +280,12 @@ public enum VPhoneGuestCA {
         return control
     }
 
-    /// Run one RPC after proving either `vphone.sock` (`vphone-vm`) or
-    /// `vphone-vsock.sock` (`vphone-hv`) is reachable. A socket that is absent
-    /// or refuses the connection means the VM is not running (exit 1,
-    /// start-the-VM message); a `.transport` failure once connected is the
-    /// client timeout; a `.refused` failure surfaces the guest message.
+    /// Run one RPC after proving `vphone.sock` (served by both `vphone-hv` and
+    /// `vphone-vm`, with `vphone-vsock.sock` as legacy fallback) is reachable. A
+    /// socket that is absent or refuses the connection means the VM is not
+    /// running (exit 1, start-the-VM message); a `.transport` failure once
+    /// connected is the client timeout; a `.refused` failure surfaces the guest
+    /// message.
     static func call(
         method: String,
         params: [String: Any],

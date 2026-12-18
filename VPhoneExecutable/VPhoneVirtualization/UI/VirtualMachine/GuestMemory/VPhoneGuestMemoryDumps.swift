@@ -16,41 +16,7 @@ func vphoneWithGuestPaused<T: Sendable>(
     _ vm: VPhoneVirtualMachine,
     _ body: @escaping @Sendable () throws -> T,
 ) async throws -> (value: T, pausedSeconds: Double, resumeFailure: String?) {
-    nonisolated(unsafe) let machine = vm.virtualMachine
-    let wasRunning = machine.state == .running
-    if wasRunning {
-        guard machine.canPause else { throw VPhoneMemoryDump.Failure.notRunning }
-        try await machine.pause()
-    } else if machine.state != .paused {
-        throw VPhoneMemoryDump.Failure.notRunning
-    }
-    let started = Date()
-    let result = await Task.detached(priority: .userInitiated) { Result { try body() } }.value
-    let seconds = Date().timeIntervalSince(started)
-    var resumeFailure: String?
-    if wasRunning {
-        for attempt in 1 ... 2 {
-            do {
-                try await machine.resume()
-                resumeFailure = nil
-                break
-            } catch {
-                resumeFailure = error.localizedDescription
-                print("[memdump] Unable to resume the guest (attempt \(attempt)): \(error.localizedDescription)")
-                if attempt == 1 { try? await Task.sleep(for: .milliseconds(500)) }
-            }
-        }
-        if resumeFailure == nil {
-            NotificationCenter.default.post(name: VPhoneMemoryDump.guestResumedNotification, object: nil)
-        }
-    }
-    switch result {
-    case let .success(value):
-        return (value, seconds, resumeFailure.map(VPhoneGuestStillPaused.advice))
-    case let .failure(error):
-        if let resumeFailure { throw VPhoneGuestStillPaused(dumpError: error, resumeError: resumeFailure) }
-        throw error
-    }
+    try await vm.withGuestPaused(body)
 }
 
 /// A dump failed, and the guest could not be resumed afterwards either.
@@ -117,10 +83,10 @@ struct VPhonePhysicalMemoryDump {
 
     @MainActor
     static func save(from vm: VPhoneVirtualMachine, machineName: String, to folder: URL) async throws -> Self {
-        try VPhoneMemoryDump.beginSaving(vm.virtualMachine)
-        defer { VPhoneMemoryDump.endSaving(vm.virtualMachine) }
-        let mapped = try await VPhoneGuestPhysicalMemory.map(vm.virtualMachine)
-        let stubPort = VPhoneGuestDebugStub.port(of: vm.virtualMachine)
+        try VPhoneMemoryDump.beginSaving(vm)
+        defer { VPhoneMemoryDump.endSaving(vm) }
+        let mapped = try await vm.mapPhysicalMemory()
+        let stubPort = vm.gdbDebugPort
         let size = [mapped.carveOut, mapped.dram].compactMap(\.self).reduce(0) { $0 + $1.size }
         try VPhoneMemoryDump.prepare(folder, needed: size + (256 << 20))
         let file = folder.appendingPathComponent("physical.elf")
@@ -376,10 +342,10 @@ struct VPhoneProcessMemoryDump {
         expectedName: String?,
         to folder: URL,
     ) async throws -> Self {
-        try VPhoneMemoryDump.beginSaving(vm.virtualMachine)
-        defer { VPhoneMemoryDump.endSaving(vm.virtualMachine) }
-        let memory = try await VPhoneGuestPhysicalMemory.map(vm.virtualMachine)
-        let stubPort = VPhoneGuestDebugStub.port(of: vm.virtualMachine)
+        try VPhoneMemoryDump.beginSaving(vm)
+        defer { VPhoneMemoryDump.endSaving(vm) }
+        let memory = try await vm.mapPhysicalMemory()
+        let stubPort = vm.gdbDebugPort
         try VPhoneMemoryDump.prepare(folder, needed: spaceNeededBeforePause)
         do {
             print("[memdump] Saving the memory of pid \(pid) to \(folder.path)")

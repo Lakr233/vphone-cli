@@ -41,6 +41,7 @@ struct VPhoneMemoryDump {
 
     enum Failure: LocalizedError, CustomStringConvertible {
         case unsupported
+        case hypervisorCoreUnsupported
         case notRunning
         case busy
         case destinationExists(String)
@@ -54,6 +55,8 @@ struct VPhoneMemoryDump {
             switch self {
             case .unsupported:
                 "This version of macOS does not offer Virtualization's core writer."
+            case .hypervisorCoreUnsupported:
+                "Virtualization's AP/SEP core writer (_createCoresWithCompletionHandler:) is only available on the PV=3 backend. Under Full-SIP Hypervisor, request a physical memory dump (physical: true) or use process.dump."
             case .notRunning:
                 "The guest is not running. Start it or resume it, then try again."
             case .busy:
@@ -96,15 +99,23 @@ struct VPhoneMemoryDump {
 
     /// A dump of this VM is being taken; it is paused or about to be.
     @MainActor
-    static func isSaving(_ virtualMachine: VZVirtualMachine) -> Bool {
-        savingMachines.contains(ObjectIdentifier(virtualMachine))
+    static func isSaving(_ vm: VPhoneVirtualMachine) -> Bool {
+        savingMachines.contains(ObjectIdentifier(vm))
     }
 
-    /// Whether this macOS has the core writer at all. The guest must still be
-    /// running or paused for a dump to start.
+    /// Whether this VM supports at least one memory dump mode.
     @MainActor
-    static func isSupported(by virtualMachine: VZVirtualMachine) -> Bool {
-        virtualMachine.responds(to: createCores)
+    static func isSupported(by vm: VPhoneVirtualMachine) -> Bool {
+        if let virtualMachine = vm.virtualMachine {
+            return virtualMachine.responds(to: createCores)
+        }
+        return vm.hypervisorBackend != nil
+    }
+
+    /// Whether this VM supports Apple's private Virtualization core writer (`AP.core` / `SEP-coproc.core`).
+    @MainActor
+    static func supportsVirtualizationCores(by vm: VPhoneVirtualMachine) -> Bool {
+        vm.virtualMachine?.responds(to: createCores) == true
     }
 
     /// Creates `folder`, which must not exist yet, and saves the guest's
@@ -116,15 +127,17 @@ struct VPhoneMemoryDump {
         machineName: String,
         to folder: URL,
     ) async throws -> VPhoneMemoryDump {
-        let virtualMachine = vm.virtualMachine
-        guard isSupported(by: virtualMachine) else { throw Failure.unsupported }
+        guard let virtualMachine = vm.virtualMachine else {
+            throw Failure.hypervisorCoreUnsupported
+        }
+        guard virtualMachine.responds(to: createCores) else { throw Failure.unsupported }
         // Virtualization refuses itself when the VM is not running or paused;
         // asking first leaves the guest alone instead of reaching the service.
         guard virtualMachine.state == .running || virtualMachine.state == .paused,
               canCreateCoreValue(virtualMachine)
         else { throw Failure.notRunning }
-        try beginSaving(virtualMachine)
-        defer { endSaving(virtualMachine) }
+        try beginSaving(vm)
+        defer { endSaving(vm) }
 
         try prepare(folder, needed: spaceNeeded(memorySize: vm.memorySize))
         do {
@@ -187,15 +200,15 @@ struct VPhoneMemoryDump {
 
     /// One dump of a machine at a time, of either kind.
     @MainActor
-    static func beginSaving(_ virtualMachine: VZVirtualMachine) throws {
-        let key = ObjectIdentifier(virtualMachine)
+    static func beginSaving(_ vm: VPhoneVirtualMachine) throws {
+        let key = ObjectIdentifier(vm)
         guard !savingMachines.contains(key) else { throw Failure.busy }
         savingMachines.insert(key)
     }
 
     @MainActor
-    static func endSaving(_ virtualMachine: VZVirtualMachine) {
-        savingMachines.remove(ObjectIdentifier(virtualMachine))
+    static func endSaving(_ vm: VPhoneVirtualMachine) {
+        savingMachines.remove(ObjectIdentifier(vm))
     }
 
     /// Checks the destination before the guest is paused, so a dump that

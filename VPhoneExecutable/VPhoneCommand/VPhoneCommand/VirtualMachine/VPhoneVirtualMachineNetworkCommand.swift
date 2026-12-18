@@ -1,5 +1,4 @@
 import ArgumentParser
-import Darwin
 import Foundation
 import VPhoneCoreKit
 
@@ -35,13 +34,6 @@ struct VPhoneVirtualMachineNetworkCommand: ParsableCommand {
         var request: [String: Any] = ["t": "network"]
         request["link"] = link
         guard let reply = VPhoneControlSocket.send(request, socketPath: socketPath, timeout: 10) else {
-            let vsockPath = VPhoneHypervisorBootPlanner.vsockSocketURL(in: bundle.url).path
-            if case let .success(fd) = VPhoneUnixSocket.connect(to: vsockPath) {
-                close(fd)
-                throw ValidationError(
-                    "\(name) is running on the hypervisor backend (vphone-hv); live runtime network inspection and link toggling (`vm network`) are currently supported only with `--backend pv3` (`vphone-vm`).",
-                )
-            }
             throw ValidationError("\(name) is not running, or its control socket does not answer. Start it with vm launch.")
         }
         guard reply["ok"] as? Bool == true, let status = reply["result"] as? [String: Any] else {

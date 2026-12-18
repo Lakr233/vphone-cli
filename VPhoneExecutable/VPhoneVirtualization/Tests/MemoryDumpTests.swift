@@ -4,7 +4,8 @@ import Virtualization
 /// `VPhoneMemoryDump.save` names only these; the real VM needs the whole stack.
 @MainActor
 final class VPhoneVirtualMachine {
-    let virtualMachine: VZVirtualMachine
+    let virtualMachine: VZVirtualMachine?
+    let hypervisorBackend: AnyObject? = nil
     let memorySize: UInt64 = 0
     let cpuCount = 0
 

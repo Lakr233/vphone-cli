@@ -56,10 +56,10 @@ struct VPhoneTemplateSlimmingOptions: ParsableArguments {
 
 // MARK: - The VM a setup boot drives
 
-/// `vphone-vm` started for a setup boot, driven through its `vphone.sock`.
+/// `vphone-hv` or `vphone-vm` started for a setup boot, driven through its `vphone.sock`.
 /// Booted the way `vm launch` boots: refused for a frozen template or a
 /// running machine, with this bundle's vphoned staged, and through the same
-/// `VPhoneBootCommand` validation `vphone-vm` repeats.
+/// `VPhoneBootCommand` validation the VM process repeats.
 final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
     private let bundle: VPhoneBundle
     private let launcher: VPhoneGuestLaunchPlanner
@@ -80,26 +80,16 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
         bundle.url.appendingPathComponent("vphone.sock").path
     }
 
-    private var vsockSocketPath: String {
-        VPhoneHypervisorBootPlanner.vsockSocketURL(in: bundle.url).path
-    }
-
     func start() throws {
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
         try VPhoneBundleActivity.requireStopped(bundle)
         var boot = VPhoneBootCommand(config: bundle.configURL, headless: headless, backend: launcher.backend)
         try boot.validate()
-        let executable: URL
-        let arguments: [String]
-        switch launcher.backend {
-        case .hypervisor:
+        if launcher.backend == .hypervisor {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
-            let hvArgs = try VPhoneHypervisorBootPlanner.arguments(for: bundle, boot: boot, resources: resources)
-            (executable, arguments) = launcher.plan(hvArgs)
-        case .pv3:
-            _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: bundle)
-            (executable, arguments) = launcher.plan(boot.bootArguments)
         }
+        _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: bundle)
+        let (executable, arguments) = launcher.plan(boot.bootArguments)
         if verbosity.tracesInternals {
             print("[trace] spawn \(executable.path) \(arguments.joined(separator: " ")) (guest serial: off)")
         }
@@ -137,35 +127,12 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
     }
 
     /// Asks the guest to shut down cleanly and waits up to `timeout`.
-    /// On `.hypervisor`, requests `system.shutdown` over `vphone-vsock.sock`
-    /// first because `SIGINT` exits `vphone-hv` immediately without a guest
-    /// shutdown. On `.pv3`, `SIGINT` makes `vphone-vm` request guest shutdown
+    /// `SIGINT` makes both `vphone-hv` and `vphone-vm` request guest shutdown
     /// and exit once it has (turning the guest off after 15 s if unresponsive).
     func stop(timeout: TimeInterval) -> Bool {
         guard let process else { return true }
         defer {
             _ = unlink(socketPath)
-            _ = unlink(vsockSocketPath)
-        }
-        if launcher.backend == .hypervisor {
-            if (try? VPhoneControlSocket.rpcVsock(
-                "system.shutdown",
-                params: ["force": true],
-                socketPath: vsockSocketPath,
-                timeout: 5,
-            )) != nil {
-                let deadline = Date().addingTimeInterval(timeout)
-                while process.isRunning, Date() < deadline {
-                    Thread.sleep(forTimeInterval: 0.2)
-                }
-                if !process.isRunning {
-                    return true
-                }
-            }
-            if !process.interrupt(waitingUpTo: 5) {
-                process.terminate()
-            }
-            return false
         }
         guard process.interrupt(waitingUpTo: timeout) else {
             process.terminate()
@@ -177,7 +144,6 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
     func kill() {
         process?.terminate()
         _ = unlink(socketPath)
-        _ = unlink(vsockSocketPath)
     }
 }
 

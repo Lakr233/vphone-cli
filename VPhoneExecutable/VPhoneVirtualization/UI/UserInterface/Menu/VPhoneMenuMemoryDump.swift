@@ -20,20 +20,21 @@ extension VPhoneMenuController {
         return item
     }
 
-    /// Enabled while a VM exists whose macOS offers the core writer, and no
+    /// Enabled while a VM exists that supports memory dumps, and no
     /// dump of it is being saved.
     func updateMemoryDumpItem() {
         guard let item = memoryDumpItem else { return }
         item.title = VPhoneLocalization.text(isSavingMemoryDump ? "Saving Memory Dump…" : "Save Memory Dump…")
         item.isEnabled = !isSavingMemoryDump
-            && vm.map { VPhoneMemoryDump.isSupported(by: $0.virtualMachine) } == true
+            && vm.map { VPhoneMemoryDump.isSupported(by: $0) } == true
     }
 
     @objc func saveMemoryDump() {
-        guard vm != nil, !isSavingMemoryDump else { return }
+        guard let vm, !isSavingMemoryDump else { return }
+        let supportsVZCores = VPhoneMemoryDump.supportsVirtualizationCores(by: vm)
         let panel = Self.memoryDumpPanel(message: VPhoneLocalization.format(
             "Saves into a new folder here, up to %@. The guest pauses for 10–20 seconds.",
-            VPhoneMemoryDump.Failure.gigabytes(VPhoneMemoryDump.spaceNeeded(memorySize: vm?.memorySize ?? 0)),
+            VPhoneMemoryDump.Failure.gigabytes(VPhoneMemoryDump.spaceNeeded(memorySize: vm.memorySize)),
         ))
         let defaults = UserDefaults.standard
         let physical = NSButton(
@@ -41,7 +42,8 @@ extension VPhoneMenuController {
             target: nil,
             action: nil,
         )
-        physical.state = defaults.bool(forKey: Self.physicalDumpKey) ? .on : .off
+        physical.state = (!supportsVZCores || defaults.bool(forKey: Self.physicalDumpKey)) ? .on : .off
+        physical.isEnabled = supportsVZCores
         physical.toolTip = VPhoneLocalization.text(
             "Save all of the guest's RAM, kernel and every process, at its physical addresses, instead of "
                 + "the cores of the kernel and the vCPUs.",

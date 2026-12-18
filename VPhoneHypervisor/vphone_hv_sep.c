@@ -1,10 +1,14 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv.h"
+#include "vphone_hv_embed.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
 #include <sched.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +18,8 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+extern char **environ;
 
 #define SEP_ROM_IPA        0x02000000ULL
 #define SEP_ROM_SIZE       0x00050000ULL
@@ -110,7 +116,7 @@ typedef struct {
 typedef struct {
     atomic_flag lock;
     mbox_side_t mbox[2]; /* 0 = AP inbox (from SEP), 1 = SEP inbox (from AP) */
-    atomic_int stop, in_tz0, started, start_rc, preboot_done, preboot_rc;
+    atomic_int stop, in_tz0, started, start_rc, preboot_done, preboot_rc, paused_req, paused_ack;
     atomic_ullong r_cnt, w_cnt, isv0_cnt, msgs, last_pc;
     uint64_t preboot_stage_pa, ecid;
 } sep_shm_t;
@@ -495,6 +501,20 @@ static void *sep_vcpu_thread(void *arg) {
     atomic_store(&c->shm->started, 1);
 
     while (!atomic_load(&c->shm->stop)) {
+        if (atomic_load_explicit(&c->shm->paused_req, memory_order_acquire)) {
+            atomic_store_explicit(&c->shm->paused_ack, 1, memory_order_release);
+            pthread_mutex_lock(&c->wake_lock);
+            while (atomic_load_explicit(&c->shm->paused_req, memory_order_acquire) &&
+                   !atomic_load_explicit(&c->shm->stop, memory_order_acquire)) {
+                struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+                ts.tv_nsec += 50000000L;
+                if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+                pthread_cond_timedwait(&c->rx_sep_cv, &c->wake_lock, &ts);
+            }
+            pthread_mutex_unlock(&c->wake_lock);
+            atomic_store_explicit(&c->shm->paused_ack, 0, memory_order_release);
+            continue;
+        }
         if (hv_vcpu_run(v) != HV_SUCCESS) break;
         uint64_t pc = 0; hv_vcpu_get_reg(v, HV_REG_PC, &pc);
         atomic_store(&c->shm->last_pc, pc);
@@ -740,6 +760,20 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
             hv_vcpu_t sv = c.vcpu; bool ok = c.vcpu_ok;
             pthread_mutex_unlock(&c.wake_lock);
             if (ok) hv_vcpus_exit(&sv, 1);
+        } else if (cmd == 'H') {
+            atomic_store_explicit(&c.shm->paused_req, 1, memory_order_release);
+            pthread_mutex_lock(&c.wake_lock);
+            pthread_cond_broadcast(&c.rx_sep_cv);
+            hv_vcpu_t sv = c.vcpu; bool ok = c.vcpu_ok;
+            pthread_mutex_unlock(&c.wake_lock);
+            if (ok) hv_vcpus_exit(&sv, 1);
+            else atomic_store_explicit(&c.shm->paused_ack, 1, memory_order_release);
+        } else if (cmd == 'R') {
+            atomic_store_explicit(&c.shm->paused_req, 0, memory_order_release);
+            atomic_store_explicit(&c.shm->paused_ack, 0, memory_order_release);
+            pthread_mutex_lock(&c.wake_lock);
+            pthread_cond_broadcast(&c.rx_sep_cv);
+            pthread_mutex_unlock(&c.wake_lock);
         }
     }
 
@@ -790,27 +824,162 @@ static void ap_ensure_evt_thread(vphone_sep_t *s) {
     pthread_create(&s->evt_th, NULL, ap_evt_thread, s);
 }
 
-vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dram_size,
-                                const char *opensep_path, const char *sepfw_im4p_path,
-                                const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
+int vphone_hv_sep_worker_main(int argc, char **argv) {
+    int shm_fd = -1, ram_fd = -1, cmd_fd = -1, evt_fd = -1;
+    uint64_t dram_base = VPHONE_DRAM_BASE, dram_size = 0;
+    const char *opensep_path = NULL, *sepfw_path = NULL, *storage_path = NULL;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        const char *v = (i + 1 < argc) ? argv[i + 1] : NULL;
+        if (!strcmp(a, "--sep-worker")) continue;
+        if (!v) continue;
+        if (!strcmp(a, "--shm-fd")) shm_fd = atoi(argv[++i]);
+        else if (!strcmp(a, "--ram-fd")) ram_fd = atoi(argv[++i]);
+        else if (!strcmp(a, "--dram-base")) dram_base = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(a, "--dram-size")) dram_size = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(a, "--cmd-fd")) cmd_fd = atoi(argv[++i]);
+        else if (!strcmp(a, "--evt-fd")) evt_fd = atoi(argv[++i]);
+        else if (!strcmp(a, "--opensep")) opensep_path = argv[++i];
+        else if (!strcmp(a, "--sepfw")) sepfw_path = argv[++i];
+        else if (!strcmp(a, "--storage")) storage_path = argv[++i];
+    }
+    if (shm_fd < 0 || cmd_fd < 0 || evt_fd < 0 || !opensep_path) return 1;
+    sep_shm_t *shm = mmap(NULL, sizeof(sep_shm_t), PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
+    close(shm_fd);
+    if (shm == MAP_FAILED) return 1;
+    uint8_t *ap_ram = NULL;
+    if (ram_fd >= 0 && dram_size > 0ULL) {
+        ap_ram = mmap(NULL, (size_t)dram_size, PROT_READ | PROT_WRITE, MAP_SHARED, ram_fd, 0);
+        close(ram_fd);
+        if (ap_ram == MAP_FAILED) { munmap(shm, sizeof(sep_shm_t)); return 1; }
+    } else if (ram_fd >= 0) {
+        close(ram_fd);
+    }
+    sep_child_main(shm, ap_ram, dram_base, dram_size, opensep_path, sepfw_path, storage_path, cmd_fd, evt_fd);
+    return 0;
+}
+
+static int sep_create_shm(sep_shm_t **out_shm) {
+    static atomic_uint g_shm_seq = 0;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        char name[32];
+        unsigned seq = atomic_fetch_add_explicit(&g_shm_seq, 1U, memory_order_relaxed);
+        snprintf(name, sizeof(name), "/vps_%u_%u_%u", (unsigned)getpid() & 0xffffU, seq & 0xffU, arc4random() & 0xfffU);
+        int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+        if (fd < 0) {
+            if (errno == EEXIST) continue;
+            return -1;
+        }
+        (void)shm_unlink(name);
+        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+        if (ftruncate(fd, (off_t)sizeof(sep_shm_t)) != 0) {
+            close(fd);
+            return -1;
+        }
+        sep_shm_t *shm = mmap(NULL, sizeof(sep_shm_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (shm == MAP_FAILED) {
+            close(fd);
+            return -1;
+        }
+        memset(shm, 0, sizeof(*shm));
+        atomic_flag_clear(&shm->lock);
+        *out_shm = shm;
+        return fd;
+    }
+    return -1;
+}
+
+vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram_base, uint64_t dram_size,
+                                   const char *opensep_path, const char *sepfw_im4p_path,
+                                   const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
     if (!opensep_path || access(opensep_path, R_OK) != 0) return NULL;
-    sep_shm_t *shm = mmap(NULL, sizeof(sep_shm_t), PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
-    if (shm == MAP_FAILED) return NULL;
-    memset(shm, 0, sizeof(*shm));
-    atomic_flag_clear(&shm->lock);
-    int cp[2], ep[2];
-    if (pipe(cp) != 0) { munmap(shm, sizeof(*shm)); return NULL; }
-    if (pipe(ep) != 0) { close(cp[0]); close(cp[1]); munmap(shm, sizeof(*shm)); return NULL; }
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(cp[0]); close(cp[1]); close(ep[0]); close(ep[1]); munmap(shm, sizeof(*shm)); return NULL;
+    sep_shm_t *shm = NULL;
+    int shm_fd = sep_create_shm(&shm);
+    if (shm_fd < 0 || !shm) return NULL;
+
+    int cp[2] = {-1, -1}, ep[2] = {-1, -1};
+    if (pipe(cp) != 0) { close(shm_fd); munmap(shm, sizeof(*shm)); return NULL; }
+    if (pipe(ep) != 0) { close(cp[0]); close(cp[1]); close(shm_fd); munmap(shm, sizeof(*shm)); return NULL; }
+    (void)fcntl(cp[0], F_SETFD, FD_CLOEXEC); (void)fcntl(cp[1], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(ep[0], F_SETFD, FD_CLOEXEC); (void)fcntl(ep[1], F_SETFD, FD_CLOEXEC);
+
+    char raw_exe[PATH_MAX], real_exe[PATH_MAX];
+    uint32_t exe_sz = (uint32_t)sizeof(raw_exe);
+    if (_NSGetExecutablePath(raw_exe, &exe_sz) != 0) {
+        close(cp[0]); close(cp[1]); close(ep[0]); close(ep[1]); close(shm_fd); munmap(shm, sizeof(*shm));
+        return NULL;
     }
-    if (pid == 0) {
-        close(cp[1]); close(ep[0]);
-        sep_child_main(shm, ap_ram, dram_base, dram_size, opensep_path, sepfw_im4p_path, storage_path, cp[0], ep[1]);
-        _exit(0);
+    const char *exe_path = realpath(raw_exe, real_exe) ? real_exe : raw_exe;
+
+    /* Move source FDs >= 20 so adddup2 targets (3, 4, 5, 6) never collide. */
+    int t_shm = fcntl(shm_fd, F_DUPFD_CLOEXEC, 20);
+    int t_ram = (ap_ram_fd >= 0) ? fcntl(ap_ram_fd, F_DUPFD_CLOEXEC, 20) : -1;
+    int t_cmd = fcntl(cp[0], F_DUPFD_CLOEXEC, 20);
+    int t_evt = fcntl(ep[1], F_DUPFD_CLOEXEC, 20);
+    if (t_shm < 0 || (ap_ram_fd >= 0 && t_ram < 0) || t_cmd < 0 || t_evt < 0) {
+        if (t_shm >= 0) close(t_shm);
+        if (t_ram >= 0) close(t_ram);
+        if (t_cmd >= 0) close(t_cmd);
+        if (t_evt >= 0) close(t_evt);
+        close(cp[0]); close(cp[1]); close(ep[0]); close(ep[1]); close(shm_fd); munmap(shm, sizeof(*shm));
+        return NULL;
     }
-    close(cp[0]); close(ep[1]);
+
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t attr;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    posix_spawn_file_actions_addinherit_np(&fa, STDIN_FILENO);
+    posix_spawn_file_actions_addinherit_np(&fa, STDOUT_FILENO);
+    posix_spawn_file_actions_addinherit_np(&fa, STDERR_FILENO);
+    posix_spawn_file_actions_adddup2(&fa, t_shm, 3);
+    if (t_ram >= 0) posix_spawn_file_actions_adddup2(&fa, t_ram, 4);
+    posix_spawn_file_actions_adddup2(&fa, t_cmd, 5);
+    posix_spawn_file_actions_adddup2(&fa, t_evt, 6);
+
+    char base_s[32], size_s[32];
+    snprintf(base_s, sizeof(base_s), "0x%llx", (unsigned long long)dram_base);
+    snprintf(size_s, sizeof(size_s), "0x%llx", (unsigned long long)dram_size);
+
+    char *cargv[24];
+    int narg = 0;
+    cargv[narg++] = (char *)(uintptr_t)exe_path;
+    cargv[narg++] = "--sep-worker";
+    cargv[narg++] = "--shm-fd";    cargv[narg++] = "3";
+    cargv[narg++] = "--ram-fd";    cargv[narg++] = (t_ram >= 0) ? "4" : "-1";
+    cargv[narg++] = "--dram-base"; cargv[narg++] = base_s;
+    cargv[narg++] = "--dram-size"; cargv[narg++] = size_s;
+    cargv[narg++] = "--cmd-fd";    cargv[narg++] = "5";
+    cargv[narg++] = "--evt-fd";    cargv[narg++] = "6";
+    cargv[narg++] = "--opensep";   cargv[narg++] = (char *)(uintptr_t)opensep_path;
+    if (sepfw_im4p_path && sepfw_im4p_path[0]) {
+        cargv[narg++] = "--sepfw"; cargv[narg++] = (char *)(uintptr_t)sepfw_im4p_path;
+    }
+    if (storage_path && storage_path[0]) {
+        cargv[narg++] = "--storage"; cargv[narg++] = (char *)(uintptr_t)storage_path;
+    }
+    cargv[narg] = NULL;
+
+    pid_t pid = 0;
+    int sprc = posix_spawn(&pid, exe_path, &fa, &attr, cargv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&attr);
+
+    close(t_shm);
+    if (t_ram >= 0) close(t_ram);
+    close(t_cmd);
+    close(t_evt);
+    close(shm_fd);
+    close(cp[0]);
+    close(ep[1]);
+
+    if (sprc != 0 || pid <= 0) {
+        fprintf(stderr, "[SEP] posix_spawn(%s) failed: %s\n", exe_path, strerror(sprc));
+        close(cp[1]); close(ep[0]); munmap(shm, sizeof(*shm));
+        return NULL;
+    }
+
     vphone_sep_t *s = calloc(1, sizeof(*s));
     if (!s) { close(cp[1]); close(ep[0]); kill(pid, SIGKILL); waitpid(pid, NULL, 0); munmap(shm, sizeof(*shm)); return NULL; }
     s->shm = shm; s->ap_ram = ap_ram; s->ap_base = dram_base; s->ap_size = dram_size;
@@ -819,6 +988,32 @@ vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dr
     pthread_mutex_init(&s->spi_lock, NULL);
     if (sepfw_im4p_path) s->img4 = wrap_im4p_as_img4(sepfw_im4p_path, &s->img4_len);
     return s;
+}
+
+vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dram_size,
+                                const char *opensep_path, const char *sepfw_im4p_path,
+                                const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
+    return vphone_sep_create_ex(ap_ram, -1, dram_base, dram_size,
+                                opensep_path, sepfw_im4p_path, storage_path, spi_cb, spi_ctx);
+}
+
+int vphone_sep_pause(vphone_sep_t *s) {
+    if (!s || !s->shm) return -1;
+    atomic_store_explicit(&s->shm->paused_req, 1, memory_order_release);
+    poke_fd(s->cmd_wr, 'H');
+    if (!atomic_load_explicit(&s->shm->started, memory_order_acquire)) return 0;
+    for (int i = 0; i < 100 && !atomic_load_explicit(&s->shm->paused_ack, memory_order_acquire) &&
+                    !atomic_load_explicit(&s->shm->stop, memory_order_acquire); i++) {
+        usleep(5000);
+    }
+    return 0;
+}
+
+int vphone_sep_resume(vphone_sep_t *s) {
+    if (!s || !s->shm) return -1;
+    atomic_store_explicit(&s->shm->paused_req, 0, memory_order_release);
+    poke_fd(s->cmd_wr, 'R');
+    return 0;
 }
 
 int vphone_sep_start(vphone_sep_t *s) {

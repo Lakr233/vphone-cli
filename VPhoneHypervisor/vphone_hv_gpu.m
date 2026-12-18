@@ -194,11 +194,13 @@ static inline VPhonePGBridgeObj *pg_live(__weak VPhonePGBridgeObj *w) {
     return (s && !atomic_load_explicit(&s->_destroyed, memory_order_acquire)) ? s : nil;
 }
 
-vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
-                                     uint32_t width, uint32_t height, vphone_spi_fn spi_cb, void *spi_ctx) {
+vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
+                                        uint32_t width, uint32_t height, uint32_t ppi,
+                                        vphone_spi_fn spi_cb, void *spi_ctx) {
     if (!ram || dram_size < VPHONE_PAGE_SZ) return NULL;
     if (width == 0 || width > 0xffffU) width = 1488U;
     if (height == 0 || height > 0xffffU) height = 2266U;
+    double dpi = (ppi >= 72U && ppi <= 1000U) ? (double)ppi : 326.0;
 
     @autoreleasepool {
         id<MTLDevice> mtl = MTLCreateSystemDefaultDevice();
@@ -250,7 +252,7 @@ vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t 
 
         PGDisplayDescriptor *dispDesc = [[PGDisplayDescriptor alloc] init];
         dispDesc.name = @"vPhone";
-        dispDesc.sizeInMillimeters = NSMakeSize((double)width * 25.4 / 326.0, (double)height * 25.4 / 326.0);
+        dispDesc.sizeInMillimeters = NSMakeSize((double)width * 25.4 / dpi, (double)height * 25.4 / dpi);
         if ([dispDesc respondsToSelector:NSSelectorFromString(@"setScaleFactor:")])
             [dispDesc setValue:@2 forKey:@"scaleFactor"];
         dispDesc.queue = obj->_displayQueue;
@@ -288,6 +290,11 @@ vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t 
         obj->_pgDisplay = disp;
         return (vphone_pg_bridge_t *)CFBridgingRetain(obj);
     }
+}
+
+vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
+                                     uint32_t width, uint32_t height, vphone_spi_fn spi_cb, void *spi_ctx) {
+    return vphone_pg_create_ex(ram, dram_base, dram_size, width, height, 326U, spi_cb, spi_ctx);
 }
 
 void vphone_pg_destroy(vphone_pg_bridge_t *pg) {
@@ -383,9 +390,63 @@ uint64_t vphone_pg_frame_count(const vphone_pg_bridge_t *pg) {
     return obj ? atomic_load_explicit(&obj->_frameCount, memory_order_relaxed) : 0ULL;
 }
 
-int vphone_pg_save_png(vphone_pg_bridge_t *pg, const char *png_path) {
+static void vphone_pg_free_pixels(void *info, const void *data, size_t size) {
+    (void)info;
+    (void)size;
+    free((void *)data);
+}
+
+void vphone_pg_set_metal_layer(vphone_pg_bridge_t *pg, void *ca_metal_layer_or_null) {
     VPhonePGBridgeObj *obj = pg_obj(pg);
-    if (!obj || !png_path || atomic_load_explicit(&obj->_destroyed, memory_order_acquire) || !obj->_pgDisplay) return -1;
+    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) return;
+    @autoreleasepool {
+        CAMetalLayer *ml = ca_metal_layer_or_null ? (__bridge CAMetalLayer *)ca_metal_layer_or_null : nil;
+        pthread_mutex_lock(&obj->_frameLock);
+        if (ml) {
+            if (!ml.device) ml.device = obj->_mtlDevice;
+            ml.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            ml.framebufferOnly = NO;
+            if ((ml.drawableSize.width <= 0.0 || ml.drawableSize.height <= 0.0) &&
+                obj->_width > 0U && obj->_height > 0U) {
+                ml.drawableSize = CGSizeMake((CGFloat)obj->_width, (CGFloat)obj->_height);
+            }
+            obj->_metalLayer = ml;
+        } else {
+            obj->_metalLayer = nil;
+        }
+        pthread_mutex_unlock(&obj->_frameLock);
+    }
+}
+
+void vphone_pg_set_ui_visible(vphone_pg_bridge_t *pg, bool visible) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) return;
+    atomic_store_explicit(&obj->_uiVisible, visible, memory_order_release);
+    if (visible) [obj presentExistingFrame];
+}
+
+void vphone_pg_present_existing_frame(vphone_pg_bridge_t *pg) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) return;
+    [obj presentExistingFrame];
+}
+
+void vphone_pg_get_display_size(const vphone_pg_bridge_t *pg, uint32_t *out_w, uint32_t *out_h) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    uint32_t w = 0U, h = 0U;
+    if (obj && !atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) {
+        pthread_mutex_lock(&obj->_frameLock);
+        w = obj->_width;
+        h = obj->_height;
+        pthread_mutex_unlock(&obj->_frameLock);
+    }
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+}
+
+CGImageRef vphone_pg_copy_cgimage(vphone_pg_bridge_t *pg) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire) || !obj->_pgDisplay) return NULL;
     @autoreleasepool {
         pthread_mutex_lock(&obj->_frameLock);
         if (!obj->_frameTex) [obj renderCurrentFrameLocked];
@@ -394,28 +455,46 @@ int vphone_pg_save_png(vphone_pg_bridge_t *pg, const char *png_path) {
         if (pending && pending.status != MTLCommandBufferStatusCompleted && pending.status != MTLCommandBufferStatusError) {
             [pending waitUntilCompleted];
         }
-        id<MTLTexture> tex = obj->_frameTex; uint32_t w = obj->_texWidth, h = obj->_texHeight;
+        id<MTLTexture> tex = obj->_frameTex;
+        uint32_t w = obj->_texWidth, h = obj->_texHeight;
         size_t rowBytes = (size_t)w * 4U, totalBytes = rowBytes * (size_t)h;
         void *pixels = (tex && w && h) ? malloc(totalBytes) : NULL;
         if (pixels) [tex getBytes:pixels bytesPerRow:rowBytes fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
         pthread_mutex_unlock(&obj->_frameLock);
-        if (!pixels) return -1;
+        if (!pixels) return NULL;
 
         CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         if (!cs) cs = CGColorSpaceCreateDeviceRGB();
-        CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, pixels, totalBytes, NULL);
-        CGImageRef img = (cs && dp) ? CGImageCreate(w, h, 8U, 32U, rowBytes, cs,
-                                                    kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst,
-                                                    dp, NULL, false, kCGRenderingIntentDefault) : NULL;
+        CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, pixels, totalBytes, vphone_pg_free_pixels);
+        if (!dp) {
+            if (cs) CGColorSpaceRelease(cs);
+            free(pixels);
+            return NULL;
+        }
+        CGImageRef img = cs ? CGImageCreate(w, h, 8U, 32U, rowBytes, cs,
+                                            kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst,
+                                            dp, NULL, false, kCGRenderingIntentDefault) : NULL;
+        CGDataProviderRelease(dp);
+        if (cs) CGColorSpaceRelease(cs);
+        return img;
+    }
+}
+
+int vphone_pg_save_png(vphone_pg_bridge_t *pg, const char *png_path) {
+    if (!pg || !png_path) return -1;
+    @autoreleasepool {
+        CGImageRef img = vphone_pg_copy_cgimage(pg);
+        if (!img) return -1;
         int rc = -1;
-        NSString *pstr = img ? [NSString stringWithUTF8String:png_path] : nil;
+        NSString *pstr = [NSString stringWithUTF8String:png_path];
         NSURL *url = pstr ? [NSURL fileURLWithPath:pstr] : nil;
         CGImageDestinationRef dst = url ? CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, NULL) : NULL;
-        if (dst) { CGImageDestinationAddImage(dst, img, NULL); if (CGImageDestinationFinalize(dst)) rc = 0; CFRelease(dst); }
-        if (img) CGImageRelease(img);
-        if (dp) CGDataProviderRelease(dp);
-        if (cs) CGColorSpaceRelease(cs);
-        free(pixels);
+        if (dst) {
+            CGImageDestinationAddImage(dst, img, NULL);
+            if (CGImageDestinationFinalize(dst)) rc = 0;
+            CFRelease(dst);
+        }
+        CGImageRelease(img);
         return rc;
     }
 }
