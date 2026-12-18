@@ -1,5 +1,6 @@
 #pragma once
 
+#include <CoreGraphics/CGImage.h>
 #include <Hypervisor/Hypervisor.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -11,7 +12,7 @@
 #define VPHONE_PAGE_SZ          0x4000ULL
 #define VPHONE_ALIGN16K(x)      (((x) + 0x3fffULL) & ~0x3fffULL)
 #define VPHONE_ALIGN4(x)        (((x) + 3ULL) & ~3ULL)
-#define VPHONE_MAX_AP_CPUS      4U
+#define VPHONE_MAX_AP_CPUS      8U
 
 /* vmapple1 / vresearch1 MMIO map */
 #define VPHONE_GICD_BASE        0x10000000ULL
@@ -35,6 +36,7 @@
 #define VPHONE_PCIE_MMIO_SIZE   0x2fff0000ULL
 
 /* GIC SPI interrupt numbers from DeviceTree */
+#define VPHONE_SPI_UART0        32U
 #define VPHONE_SPI_IOSFC        48U
 #define VPHONE_SPI_GFX          49U
 #define VPHONE_SPI_AES          50U
@@ -66,12 +68,20 @@ typedef struct vphone_pg_bridge vphone_pg_bridge_t;
 vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
                                      uint32_t width, uint32_t height,
                                      vphone_spi_fn spi_cb, void *spi_ctx);
+vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
+                                        uint32_t width, uint32_t height, uint32_t ppi,
+                                        vphone_spi_fn spi_cb, void *spi_ctx);
 void     vphone_pg_destroy(vphone_pg_bridge_t *pg);
 bool     vphone_pg_handles_ipa(uint64_t ipa);
 uint64_t vphone_pg_mmio_read(vphone_pg_bridge_t *pg, uint64_t ipa, uint32_t sz);
 void     vphone_pg_mmio_write(vphone_pg_bridge_t *pg, uint64_t ipa, uint32_t sz, uint64_t val);
 uint64_t vphone_pg_frame_count(const vphone_pg_bridge_t *pg);
 int      vphone_pg_save_png(vphone_pg_bridge_t *pg, const char *png_path);
+void     vphone_pg_set_metal_layer(vphone_pg_bridge_t *pg, void *ca_metal_layer_or_null);
+void     vphone_pg_set_ui_visible(vphone_pg_bridge_t *pg, bool visible);
+void     vphone_pg_present_existing_frame(vphone_pg_bridge_t *pg);
+CGImageRef vphone_pg_copy_cgimage(vphone_pg_bridge_t *pg);
+void     vphone_pg_get_display_size(const vphone_pg_bridge_t *pg, uint32_t *out_w, uint32_t *out_h);
 void     vphone_pg_get_stats(const vphone_pg_bridge_t *pg, uint64_t *gfx_r, uint64_t *gfx_w,
                              uint64_t *iosfc_r, uint64_t *iosfc_w, uint64_t *spi48, uint64_t *spi49);
 
@@ -82,8 +92,13 @@ typedef struct vphone_smp vphone_smp_t;
 vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dram_size,
                                 const char *opensep_path, const char *sepfw_im4p_path,
                                 const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx);
+vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram_base, uint64_t dram_size,
+                                   const char *opensep_path, const char *sepfw_im4p_path,
+                                   const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx);
 int      vphone_sep_start(vphone_sep_t *sep);
 int      vphone_sep_bootstrap_sepos(vphone_sep_t *sep, uint64_t staging_pa);
+int      vphone_sep_pause(vphone_sep_t *sep);
+int      vphone_sep_resume(vphone_sep_t *sep);
 void     vphone_sep_stop(vphone_sep_t *sep);
 void     vphone_sep_destroy(vphone_sep_t *sep);
 void     vphone_sep_set_ecid(vphone_sep_t *sep, uint64_t ecid);
@@ -171,6 +186,7 @@ bool     vphone_shadow_sync_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64
                                uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
 bool     vphone_shadow_sync_range(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t start_va,
                                   uint32_t npages, uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
+void     vphone_shadow_reset_globals(void);
 void     vphone_shadow_get_stats(const vphone_shadow_t *sh, uint32_t *roots, uint64_t *pages,
                                  uint64_t *full_syncs, uint64_t *va_syncs,
                                  uint64_t *ptes, uint64_t *tlbis);

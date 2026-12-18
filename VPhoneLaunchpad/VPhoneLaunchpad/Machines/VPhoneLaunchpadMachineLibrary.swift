@@ -1078,8 +1078,8 @@ final class VPhoneLaunchpadMachineLibrary {
 
     // MARK: - Guest
 
-    /// One vphoned call over the running machine's control socket (`vphone.sock`
-    /// or `vphone-vsock.sock`), as `vphone-launchpad-cli guest rpc` makes it.
+    /// One vphoned call over the running machine's control socket (`vphone.sock`),
+    /// as `vphone-launchpad-cli guest rpc` makes it.
     /// The reply's `result`.
     func guestCall(_ machine: Path, _ method: String, _ params: [String: Any] = [:], timeout: Int = 120) async throws -> [String: Any] {
         let request: [String: Any] = ["t": "rpc", "method": method, "params": params, "screen": false]

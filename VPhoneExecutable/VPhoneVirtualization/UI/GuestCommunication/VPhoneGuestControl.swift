@@ -57,7 +57,7 @@ final class VPhoneGuestControl {
     }
 
     // Windows observe the connection state below; transport state is not UI.
-    @ObservationIgnored private weak var device: VZVirtioSocketDevice?
+    @ObservationIgnored private var transport: VPhoneGuestTransport?
     @ObservationIgnored private var monitor: Task<Void, Never>?
     @ObservationIgnored private var orderedInput: Task<Void, Never>?
     @ObservationIgnored private var orderedLocation: Task<Void, Never>?
@@ -306,8 +306,8 @@ final class VPhoneGuestControl {
         return major < 26
     }
 
-    func connect(device: VZVirtioSocketDevice) {
-        self.device = device
+    func connect(transport: VPhoneGuestTransport) {
+        self.transport = transport
         monitor?.cancel()
         monitor = Task { [weak self] in
             while !Task.isCancelled {
@@ -328,7 +328,7 @@ final class VPhoneGuestControl {
         heldPointerButtons = 0
         orderedLocation?.cancel()
         orderedLocation = nil
-        device = nil
+        transport = nil
         setDisconnected()
         forgetOrientation()
     }
@@ -1268,12 +1268,9 @@ final class VPhoneGuestControl {
     /// time. `VPhoneGuestShellChannel` is the only caller.
     func openGuestStream() async throws -> VPhoneGuestStream {
         guard !isGuestPaused else { throw ControlError.guestPaused }
-        guard let device else { throw ControlError.notConnected }
-        let socket = await withCheckedContinuation {
-            (continuation: CheckedContinuation<VPhoneSocketResult, Never>) in
-            device.connect(toPort: 1339) { continuation.resume(returning: VPhoneSocketResult($0)) }
-        }
-        return VPhoneGuestStream(connection: try socket.result.get())
+        guard let transport else { throw ControlError.notConnected }
+        let connection = try await transport.connect(toPort: 1339)
+        return VPhoneGuestStream(connection: connection)
     }
 
     private func httpError(_ response: VPhoneHTTPResponse) throws -> ControlError {
@@ -1292,12 +1289,8 @@ final class VPhoneGuestControl {
         download: FileHandle? = nil,
     ) async throws -> VPhoneHTTPResponse {
         guard !isGuestPaused else { throw ControlError.guestPaused }
-        guard let device else { throw ControlError.notConnected }
-        let socket = await withCheckedContinuation {
-            (continuation: CheckedContinuation<VPhoneSocketResult, Never>) in
-            device.connect(toPort: 1339) { continuation.resume(returning: VPhoneSocketResult($0)) }
-        }
-        let connection = try socket.result.get()
+        guard let transport else { throw ControlError.notConnected }
+        let connection = try await transport.connect(toPort: 1339)
         let transaction = VPhoneHTTPTransaction(
             connection: connection,
             method: method,
@@ -1349,17 +1342,10 @@ private struct VPhoneHTTPLimits: Sendable {
     static let fileTransfer = VPhoneHTTPLimits(maxBodyLength: 64 * 1024 * 1024, deadline: .seconds(2 * 60 * 60))
 }
 
-private struct VPhoneSocketResult: @unchecked Sendable {
-    let result: Result<VZVirtioSocketConnection, any Error>
-    init(_ result: Result<VZVirtioSocketConnection, any Error>) {
-        self.result = result
-    }
-}
-
 // MARK: - Transaction
 
 private final class VPhoneHTTPTransaction: @unchecked Sendable {
-    let connection: VZVirtioSocketConnection
+    let connection: VPhoneGuestSocketConnection
     let method: String
     let path: String
     let body: Data
@@ -1375,7 +1361,7 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
     private static let socketTimeout: Duration = .seconds(120)
 
     init(
-        connection: VZVirtioSocketConnection,
+        connection: VPhoneGuestSocketConnection,
         method: String,
         path: String,
         body: Data,

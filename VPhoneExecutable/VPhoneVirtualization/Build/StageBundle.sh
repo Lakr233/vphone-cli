@@ -150,14 +150,12 @@ build_project -project "$root/VPhoneExecutable/VPhoneEscalator/VPhoneEscalator.x
 
 guest_jobs="${VPHONE_XCODE_JOBS:-$(/usr/sbin/sysctl -n hw.ncpu)}"
 /usr/bin/make -j"$guest_jobs" -C "$root/VPhoneGuestComponents" OUT="$root/.build/guest-components" all
-/usr/bin/make -j"$guest_jobs" -C "$root/VPhoneHypervisor" CC="/usr/bin/xcrun clang" OUT="$root/.build/hypervisor" CODESIGN=0 all
 
 command_products="$root/.build/XcodeCommand/Build/Products/$configuration"
 daemon_products="$root/.build/XcodeDaemon/Build/Products/$configuration-iphoneos"
 tvos_daemon_products="$root/.build/XcodeDaemon/Build/Products/$configuration-appletvos"
 amfi_products="$root/.build/XcodeAMFIAllow/Build/Products/$configuration"
 guest_products="$root/.build/guest-components/stage"
-hypervisor_products="$root/.build/hypervisor"
 
 # The 26.x guest Swift runtimes lack this symbol, and Swift 6.4 can import it
 # strongly even when vphoned targets iOS 15, causing a dyld crash loop.
@@ -173,7 +171,7 @@ done
 /bin/rm -rf "$frameworks/VPhonePatchKit.framework"
 /bin/cp -R "$command_products/VPhonePatchKit.framework" "$frameworks/VPhonePatchKit.framework"
 /bin/cp "$TARGET_BUILD_DIR/vphone-vm" "$macos/vphone-vm"
-/bin/cp "$hypervisor_products/vphone-hv" "$macos/vphone-hv"
+/bin/cp "$TARGET_BUILD_DIR/vphone-hv" "$macos/vphone-hv"
 # The terminal window's resources. libghostty is a static library, so nothing
 # is embedded for it, but GhosttyTerminal reads its Ghostty directory and its
 # compiled terminfo through Bundle.module. That searches Bundle.main's
@@ -360,6 +358,8 @@ compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
 /bin/cp "$compatibility_library" "$macos/libswiftCompatibilitySpan.vphone.dylib"
 /usr/bin/install_name_tool -change @rpath/libswiftCompatibilitySpan.dylib \
     @loader_path/libswiftCompatibilitySpan.vphone.dylib "$macos/vphone-vm"
+/usr/bin/install_name_tool -change @rpath/libswiftCompatibilitySpan.dylib \
+    @loader_path/libswiftCompatibilitySpan.vphone.dylib "$macos/vphone-hv"
 /bin/rm -f "$frameworks/libswiftCompatibilitySpan.dylib"
 
 /usr/bin/codesign --force --sign - "$frameworks/VPhonePatchKit.framework"

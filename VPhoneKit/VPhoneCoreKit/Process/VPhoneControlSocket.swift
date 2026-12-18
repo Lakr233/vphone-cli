@@ -55,8 +55,8 @@ public enum VPhoneControlSocket {
 }
 
 public extension VPhoneControlSocket {
-    /// Probe `vphone.sock` (`vphone-vm`) first, falling back to `vphone-vsock.sock`
-    /// (`vphone-hv`, HTTP `GET /v1/health` over VirtIO-vsock port 1339).
+    /// Probe `vphone.sock` (served by both `vphone-hv` and `vphone-vm`) first,
+    /// falling back to `vphone-vsock.sock` only for legacy standalone runs.
     static func pingAny(in bundleURL: URL) -> Bool {
         let control = bundleURL.appendingPathComponent("vphone.sock").path
         if ping(socketPath: control) {
@@ -85,8 +85,8 @@ public extension VPhoneControlSocket {
         return true
     }
 
-    /// One vphoned RPC through `vphone.sock` when reachable, or directly over
-    /// `vphone-hv`'s `vphone-vsock.sock` (`POST /v1/rpc`).
+    /// One vphoned RPC through `vphone.sock` (served by both `vphone-hv` and
+    /// `vphone-vm`), falling back to `vphone-vsock.sock` only for legacy runs.
     static func rpcAny(_ method: String, params: [String: Any], in bundleURL: URL, timeout: Int) throws -> [String: Any] {
         let control = bundleURL.appendingPathComponent("vphone.sock").path
         if case let .success(fd) = VPhoneUnixSocket.connect(to: control) {

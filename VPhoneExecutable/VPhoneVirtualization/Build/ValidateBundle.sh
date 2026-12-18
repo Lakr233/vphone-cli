@@ -320,6 +320,10 @@ hv_entitlements="$(/usr/bin/codesign -d --entitlements - --xml "$macos/vphone-hv
     exit 1
 }
 [[ "$hv_entitlements" != *'com.apple.private.virtualization'* &&
+    "$hv_entitlements" != *'com.apple.security.virtualization'* &&
+    "$hv_entitlements" != *'com.apple.vm.networking'* &&
+    "$hv_entitlements" != *'com.apple.security.cs.debugger'* &&
+    "$hv_entitlements" != *'com.apple.private.bmk.allow'* &&
     "$hv_entitlements" != *'com.apple.CommCenter.fine-grained'* ]] || {
     print -u2 "Unexpected private entitlements on vphone-hv"
     exit 1

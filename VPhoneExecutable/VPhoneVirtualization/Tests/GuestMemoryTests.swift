@@ -4,12 +4,24 @@ import Virtualization
 /// The dump types name only these; the real VM needs the whole stack.
 @MainActor
 final class VPhoneVirtualMachine {
-    let virtualMachine: VZVirtualMachine
+    let virtualMachine: VZVirtualMachine?
+    let hypervisorBackend: AnyObject? = nil
     let memorySize: UInt64 = 0
     let cpuCount = 0
+    var gdbDebugPort: Int? { nil }
 
     init(virtualMachine: VZVirtualMachine) {
         self.virtualMachine = virtualMachine
+    }
+
+    func withGuestPaused<T: Sendable>(
+        _ body: @escaping @Sendable () throws -> T,
+    ) async throws -> (value: T, pausedSeconds: Double, resumeFailure: String?) {
+        (try body(), 0, nil)
+    }
+
+    func mapPhysicalMemory() async throws -> VPhoneGuestPhysicalMemory {
+        throw VPhoneGuestPhysicalMemory.Failure.serviceUnknown
     }
 }
 

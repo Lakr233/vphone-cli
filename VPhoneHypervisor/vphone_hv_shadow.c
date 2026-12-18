@@ -543,6 +543,14 @@ void vphone_shadow_destroy(vphone_shadow_t *sh) {
 
 uint64_t vphone_shadow_arena_gen(const vphone_shadow_t *sh) { return sh ? sh->arena_gen : 0ULL; }
 
+void vphone_shadow_reset_globals(void) {
+    for (uint32_t i = 0; i < L2_OWNER_SZ; i++)
+        atomic_store_explicit(&g_l2_owner[i], 0ULL, memory_order_relaxed);
+    for (uint32_t i = 0; i < MAX_SHARED_L2_PAS; i++)
+        atomic_store_explicit(&g_shared_l2_pas[i], 0ULL, memory_order_relaxed);
+    atomic_store_explicit(&g_shared_l2_gen, 1ULL, memory_order_release);
+}
+
 void vphone_shadow_get_stats(const vphone_shadow_t *sh, uint32_t *roots, uint64_t *pages,
                              uint64_t *full_syncs, uint64_t *va_syncs, uint64_t *ptes, uint64_t *tlbis) {
     if (!sh) return;

@@ -6,6 +6,7 @@ import VPhoneCoreKit
 @MainActor
 class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     private var windowController: NSWindowController?
+    private weak var virtualMachine: VPhoneVirtualMachine?
     private weak var control: VPhoneGuestControl?
     private weak var virtualMachineView: VPhoneVirtualMachineView?
     private(set) var homePodDisplayView: VPhoneHomePodDisplayView?
@@ -37,6 +38,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     private var keyStateObservers: [NSObjectProtocol] = []
     private var frameRateTimer: Timer?
     private var frameRateSampledAt: CFTimeInterval = 0
+    private var lastHypervisorFrameCount: UInt64 = 0
     /// The guest's frame rate over the last second; nil while the display is off.
     private var frameRate: Int?
 
@@ -47,7 +49,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     var displayWindow: NSWindow? { windowController?.window }
 
     func showWindow(
-        for vm: VZVirtualMachine,
+        for vm: VPhoneVirtualMachine,
         screenWidth: Int,
         screenHeight: Int,
         screenScale: Double,
@@ -62,6 +64,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         restoredVisionOSVersion: String? = nil,
         foldableGuest: Bool = false,
     ) {
+        virtualMachine = vm
         self.control = control
         self.homePodGuest = homePodGuest
         guestOSName = if visionOSGuest {
@@ -78,7 +81,11 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         foldButton = nil
 
         let view = VPhoneVirtualMachineView()
-        view.virtualMachine = vm
+        if let vz = vm.virtualMachine {
+            view.virtualMachine = vz
+        } else if let hv = vm.hypervisorBackend {
+            view.hypervisorBackend = hv
+        }
         view.hardwareKeyboardEnabled = hardwareKeyboardEnabled
         view.capturesSystemKeys = hardwareKeyboardEnabled && !homePodGuest
         view.keySender = keySender
@@ -276,6 +283,28 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         return false
     }
 
+    func windowDidMiniaturize(_: Notification) {
+        virtualMachine?.hypervisorBackend?.setUIVisible(false)
+    }
+
+    func windowDidDeminiaturize(_: Notification) {
+        virtualMachine?.hypervisorBackend?.setUIVisible(true)
+        virtualMachine?.hypervisorBackend?.presentExistingFrame()
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        let visible = window.occlusionState.contains(.visible) && !window.isMiniaturized
+        virtualMachine?.hypervisorBackend?.setUIVisible(visible)
+        if visible {
+            virtualMachine?.hypervisorBackend?.presentExistingFrame()
+        }
+    }
+
+    func windowDidResize(_: Notification) {
+        virtualMachine?.hypervisorBackend?.presentExistingFrame()
+    }
+
     /// Disconnect the old display and input devices before rebuilding the VM.
     func closeForRestart() {
         clearHomePodDisplay()
@@ -289,6 +318,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         touchIDMonitor?.stop()
         touchIDMonitor = nil
         captureView?.virtualMachine = nil
+        captureView?.hypervisorBackend = nil
         captureView?.keySender = nil
         captureView?.control = nil
         captureView?.clipboardSync = nil
@@ -569,8 +599,20 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         frameRateTimer?.invalidate()
         frameRateTimer = nil
         frameRate = nil
-        if enabled, !homePodGuest, VPhoneFrameRateMeter.isAvailable {
-            _ = VPhoneFrameRateMeter.takeFrameCount()
+        let canMeasure = if let hv = virtualMachine?.hypervisorBackend {
+            { () -> Bool in
+                lastHypervisorFrameCount = hv.frameCount
+                return true
+            }()
+        } else if VPhoneFrameRateMeter.isAvailable {
+            { () -> Bool in
+                _ = VPhoneFrameRateMeter.takeFrameCount()
+                return true
+            }()
+        } else {
+            false
+        }
+        if enabled, !homePodGuest, canMeasure {
             frameRateSampledAt = CACurrentMediaTime()
             frameRate = 0
             frameRateTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -587,7 +629,15 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         let now = CACurrentMediaTime()
         let elapsed = now - frameRateSampledAt
         guard elapsed > 0 else { return }
-        frameRate = Int((Double(VPhoneFrameRateMeter.takeFrameCount()) / elapsed).rounded())
+        let delta: Double
+        if let hv = virtualMachine?.hypervisorBackend {
+            let current = hv.frameCount
+            delta = Double(current >= lastHypervisorFrameCount ? current - lastHypervisorFrameCount : 0)
+            lastHypervisorFrameCount = current
+        } else {
+            delta = Double(VPhoneFrameRateMeter.takeFrameCount())
+        }
+        frameRate = Int((delta / elapsed).rounded())
         frameRateSampledAt = now
         updateSubtitle(control: control)
     }

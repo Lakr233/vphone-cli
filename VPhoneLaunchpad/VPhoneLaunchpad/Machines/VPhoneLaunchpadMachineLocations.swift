@@ -71,14 +71,13 @@ nonisolated enum VPhoneLaunchpadMachineLocations {
             ?? VPhoneLaunchpadHostSetup.abbreviated(url)
     }
 
-    /// The VM binds its control socket at `<machine>/vphone-vsock.sock` (`vphone-hv`)
-    /// or `<machine>/vphone.sock` (`vphone-vm`) and skips it when the path does not fit
-    /// `sun_path`; first boot then waits for vphoned in vain. Check the longer name so
-    /// both backends fit.
+    /// The VM binds its control socket at `<machine>/vphone.sock` (both `vphone-hv`
+    /// and `vphone-vm`) and skips it when the path does not fit `sun_path`; first
+    /// boot then waits for vphoned in vain.
     static func socketPathFits(root: String, name: String) -> Bool {
         let path = URL(fileURLWithPath: root, isDirectory: true)
             .appendingPathComponent(name, isDirectory: true)
-            .appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName).path
+            .appendingPathComponent("vphone.sock").path
         return path.utf8CString.count <= MemoryLayout.size(ofValue: sockaddr_un().sun_path)
     }
 

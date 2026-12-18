@@ -1,8 +1,259 @@
+#define _DARWIN_C_SOURCE
 #include "vphone_hv_periph.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+/* ARM PrimeCell PL011 UART Controller (0x20010000..0x20011000, SPI 32 / DT UART IRQ) */
+#define PL011_RX_FIFO_SZ 256U
+
+static const uint8_t k_pl011_id[8] = {
+    0x11U, 0x10U, 0x14U, 0x00U, 0x0dU, 0xf0U, 0x05U, 0xb1U,
+};
+
+struct vphone_pl011 {
+    pthread_mutex_t lock;
+    uint32_t        spi_intid;
+    vphone_spi_fn   spi_cb;
+    void           *spi_ctx;
+    uint8_t         rx_fifo[PL011_RX_FIFO_SZ];
+    uint32_t        rx_head;
+    uint32_t        rx_tail;
+    uint32_t        rx_count;
+    uint32_t        ibrd;
+    uint32_t        fbrd;
+    uint32_t        lcr_h;
+    uint32_t        cr;
+    uint32_t        ifls;
+    uint32_t        imsc;
+    uint32_t        tx_ris;
+    bool            irq_level;
+    int             wake_pipe[2];
+    pthread_t       rx_thread;
+    bool            rx_thread_on;
+    volatile bool   stop;
+};
+
+static inline uint32_t pl011_raw_ris_locked(const vphone_pl011_t *u) {
+    /* Bit 4 = RXRIS, Bit 5 = TXRIS, Bit 6 = RTRIS */
+    uint32_t rx_bits = (u->rx_count > 0U) ? 0x50U : 0U;
+    return rx_bits | u->tx_ris;
+}
+
+static bool pl011_eval_irq_locked(vphone_pl011_t *u, bool *out_level) {
+    uint32_t mis = pl011_raw_ris_locked(u) & u->imsc;
+    bool new_level = (mis != 0U);
+    if (new_level != u->irq_level) {
+        u->irq_level = new_level;
+        *out_level = new_level;
+        return true;
+    }
+    return false;
+}
+
+static void *pl011_stdin_worker(void *arg) {
+    vphone_pl011_t *u = (vphone_pl011_t *)arg;
+    uint8_t buf[64];
+    while (!u->stop) {
+        struct pollfd pfds[2] = {
+            { .fd = u->wake_pipe[0], .events = POLLIN },
+            { .fd = STDIN_FILENO,    .events = POLLIN },
+        };
+        int prc = poll(pfds, 2U, 200);
+        if (prc < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (prc == 0) continue;
+        if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) break;
+        if (pfds[1].revents & POLLIN) {
+            ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+            if (n > 0) {
+                vphone_pl011_push_rx(u, buf, (size_t)n);
+            } else if (n == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                break;
+            }
+        } else if (pfds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) {
+            break;
+        }
+    }
+    return NULL;
+}
+
+vphone_pl011_t *vphone_pl011_create(uint32_t spi_intid, vphone_spi_fn spi_cb, void *spi_ctx,
+                                    bool enable_stdin_rx) {
+    vphone_pl011_t *u = calloc(1, sizeof(*u));
+    if (!u) return NULL;
+    pthread_mutex_init(&u->lock, NULL);
+    u->spi_intid = spi_intid ? spi_intid : VPHONE_SPI_UART0;
+    u->spi_cb = spi_cb;
+    u->spi_ctx = spi_ctx;
+    u->cr = 0x301U; /* UARTEN | TXE | RXE */
+    u->wake_pipe[0] = u->wake_pipe[1] = -1;
+
+    if (enable_stdin_rx && isatty(STDIN_FILENO)) {
+        if (pipe(u->wake_pipe) == 0) {
+            for (int i = 0; i < 2; i++) {
+                int fl = fcntl(u->wake_pipe[i], F_GETFL, 0);
+                if (fl >= 0) fcntl(u->wake_pipe[i], F_SETFL, fl | O_NONBLOCK);
+            }
+            if (pthread_create(&u->rx_thread, NULL, pl011_stdin_worker, u) == 0) {
+                u->rx_thread_on = true;
+            } else {
+                close(u->wake_pipe[0]);
+                close(u->wake_pipe[1]);
+                u->wake_pipe[0] = u->wake_pipe[1] = -1;
+            }
+        }
+    }
+    return u;
+}
+
+void vphone_pl011_destroy(vphone_pl011_t *u) {
+    if (!u) return;
+    u->stop = true;
+    if (u->wake_pipe[1] >= 0) {
+        uint8_t b = 1U;
+        ssize_t ignored = write(u->wake_pipe[1], &b, 1);
+        (void)ignored;
+    }
+    if (u->rx_thread_on) {
+        pthread_join(u->rx_thread, NULL);
+        u->rx_thread_on = false;
+    }
+    if (u->wake_pipe[0] >= 0) close(u->wake_pipe[0]);
+    if (u->wake_pipe[1] >= 0) close(u->wake_pipe[1]);
+    pthread_mutex_destroy(&u->lock);
+    free(u);
+}
+
+void vphone_pl011_push_rx(vphone_pl011_t *u, const uint8_t *data, size_t len) {
+    if (!u || !data || !len) return;
+    bool notify = false, level = false;
+    vphone_spi_fn cb = NULL;
+    void *ctx = NULL;
+    uint32_t spi = 0;
+
+    pthread_mutex_lock(&u->lock);
+    for (size_t i = 0; i < len; i++) {
+        if (u->rx_count >= PL011_RX_FIFO_SZ) {
+            /* Drop oldest byte on overflow to keep interactive console responsive */
+            u->rx_head = (u->rx_head + 1U) % PL011_RX_FIFO_SZ;
+            u->rx_count--;
+        }
+        u->rx_fifo[u->rx_tail] = data[i];
+        u->rx_tail = (u->rx_tail + 1U) % PL011_RX_FIFO_SZ;
+        u->rx_count++;
+    }
+    notify = pl011_eval_irq_locked(u, &level);
+    cb = u->spi_cb;
+    ctx = u->spi_ctx;
+    spi = u->spi_intid;
+    pthread_mutex_unlock(&u->lock);
+
+    if (notify && cb && spi >= 32U && spi < 1020U) cb(spi, level, ctx);
+}
+
+uint64_t vphone_pl011_read(vphone_pl011_t *u, uint64_t off) {
+    if (!u) return 0ULL;
+    uint64_t val = 0ULL;
+    bool notify = false, level = false;
+    vphone_spi_fn cb = NULL;
+    void *ctx = NULL;
+    uint32_t spi = 0;
+
+    pthread_mutex_lock(&u->lock);
+    if (off >= 0xfe0ULL && off < 0x1000ULL && ((off & 3ULL) == 0ULL)) {
+        val = k_pl011_id[(off - 0xfe0ULL) >> 2];
+    } else {
+        switch (off) {
+        case 0x00ULL: /* UARTDR */
+            if (u->rx_count > 0U) {
+                val = u->rx_fifo[u->rx_head];
+                u->rx_head = (u->rx_head + 1U) % PL011_RX_FIFO_SZ;
+                u->rx_count--;
+                notify = pl011_eval_irq_locked(u, &level);
+            }
+            break;
+        case 0x04ULL: /* UARTRSR */
+            val = 0ULL;
+            break;
+        case 0x18ULL: /* UARTFR: TXFE (0x80), RXFF (0x40), RXFE (0x10) */
+            val = 0x80ULL |
+                  ((u->rx_count == 0U) ? 0x10ULL : 0ULL) |
+                  ((u->rx_count >= PL011_RX_FIFO_SZ) ? 0x40ULL : 0ULL);
+            break;
+        case 0x24ULL: val = u->ibrd; break;
+        case 0x28ULL: val = u->fbrd; break;
+        case 0x2cULL: val = u->lcr_h; break;
+        case 0x30ULL: val = u->cr; break;
+        case 0x34ULL: val = u->ifls; break;
+        case 0x38ULL: val = u->imsc; break;
+        case 0x3cULL: val = pl011_raw_ris_locked(u); break;
+        case 0x40ULL: val = pl011_raw_ris_locked(u) & u->imsc; break;
+        default:      val = 0ULL; break;
+        }
+    }
+    cb = u->spi_cb;
+    ctx = u->spi_ctx;
+    spi = u->spi_intid;
+    pthread_mutex_unlock(&u->lock);
+
+    if (notify && cb && spi >= 32U && spi < 1020U) cb(spi, level, ctx);
+    return val;
+}
+
+void vphone_pl011_write(vphone_pl011_t *u, uint64_t off, uint64_t val, bool *out_tx_byte) {
+    if (out_tx_byte) *out_tx_byte = false;
+    if (!u) return;
+    if (off == 0x00ULL) {
+        putchar((int)(val & 0xffU));
+        if (out_tx_byte) *out_tx_byte = true;
+        return;
+    }
+
+    bool notify = false, level = false;
+    vphone_spi_fn cb = NULL;
+    void *ctx = NULL;
+    uint32_t spi = 0;
+
+    pthread_mutex_lock(&u->lock);
+    switch (off) {
+    case 0x24ULL: u->ibrd = (uint32_t)(val & 0xffffU); break;
+    case 0x28ULL: u->fbrd = (uint32_t)(val & 0x3fU); break;
+    case 0x2cULL:
+        if (!(val & 0x10U) && (u->lcr_h & 0x10U)) {
+            /* Disabling FEN flushes RX FIFO */
+            u->rx_head = u->rx_tail = u->rx_count = 0U;
+        }
+        u->lcr_h = (uint32_t)(val & 0xffU);
+        notify = pl011_eval_irq_locked(u, &level);
+        break;
+    case 0x30ULL: u->cr = (uint32_t)(val & 0xffffU); break;
+    case 0x34ULL: u->ifls = (uint32_t)(val & 0x3fU); break;
+    case 0x38ULL:
+        u->imsc = (uint32_t)(val & 0x7ffU);
+        notify = pl011_eval_irq_locked(u, &level);
+        break;
+    case 0x44ULL: /* UARTICR */
+        u->tx_ris &= ~(uint32_t)(val & 0x20U);
+        notify = pl011_eval_irq_locked(u, &level);
+        break;
+    default:
+        break;
+    }
+    cb = u->spi_cb;
+    ctx = u->spi_ctx;
+    spi = u->spi_intid;
+    pthread_mutex_unlock(&u->lock);
+
+    if (notify && cb && spi >= 32U && spi < 1020U) cb(spi, level, ctx);
+}
 
 /* ARM PrimeCell PL061 GPIO Controller (0x20060000..0x20061000, SPI 37) */
 static const uint8_t k_pl061_id[8] = {

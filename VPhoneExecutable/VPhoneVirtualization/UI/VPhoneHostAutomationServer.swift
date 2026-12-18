@@ -581,7 +581,7 @@ class VPhoneHostAutomationServer {
         }
         // A native VM view can still receive input while vphoned starts.
         let view = windowedView
-        let panel = view?.recordingGraphicsDisplay?.sizeInPixels ?? CGSize(width: screenWidth, height: screenHeight)
+        let panel = view?.displayPixelSize ?? virtualMachine?.displayPixelSize ?? CGSize(width: screenWidth, height: screenHeight)
         guard let orientation = guestOrientation ?? view?.displayedOrientation,
               let viewport = VPhoneDisplayViewport(
                   panel: panel, active: view?.activePanelPixels ?? panel, orientation: orientation,
@@ -611,11 +611,11 @@ class VPhoneHostAutomationServer {
     }
 
     private var screenshotDisplay: VZGraphicsDisplay? {
-        windowedView?.recordingGraphicsDisplay ?? virtualMachine?.virtualMachine.graphicsDevices.first?.displays.first
+        windowedView?.recordingGraphicsDisplay ?? virtualMachine?.virtualMachine?.graphicsDevices.first?.displays.first
     }
 
     private var graphicsDisplays: [VZGraphicsDisplay] {
-        virtualMachine?.virtualMachine.graphicsDevices.flatMap(\.displays) ?? []
+        virtualMachine?.virtualMachine?.graphicsDevices.flatMap(\.displays) ?? []
     }
 
     private func screenshotReply(_ json: [String: Any]) async throws -> Data {
@@ -833,9 +833,36 @@ class VPhoneHostAutomationServer {
     /// changes while the frame is being captured.
     private func losslessScreenshot() async throws -> LosslessCaptureOutcome {
         let before = try await automationInputGeometry()
-        guard before.active == before.panel, before.orientation == .portrait,
-              let display = screenshotDisplay
-        else { return .fallback }
+        guard before.active == before.panel, before.orientation == .portrait else { return .fallback }
+        if let hv = virtualMachine?.hypervisorBackend {
+            let (w, h) = hv.displaySize
+            guard CGSize(width: w, height: h) == before.panel else { return .fallback }
+            let sourceBefore = await standardDisplaySource(panel: before.panel, displayed: before.panel, requirePortraitMode: true)
+            let frame = hv.captureDisplayCGImage()
+            let verifiedSource: DisplaySource?
+            if let sourceBefore {
+                guard let sourceAfter = await standardDisplaySource(
+                    panel: before.panel,
+                    displayed: before.panel,
+                    requirePortraitMode: true,
+                ), sourceBefore == sourceAfter else {
+                    throw HostControlError.inputGeometryUnavailable
+                }
+                verifiedSource = sourceAfter
+            } else {
+                verifiedSource = nil
+            }
+            let after = try await automationInputGeometry()
+            guard before == after else {
+                throw HostControlError.inputGeometryUnavailable
+            }
+            guard let frame else { return .fallback }
+            guard frame.width == Int(before.panel.width), frame.height == Int(before.panel.height) else {
+                throw HostControlError.inputGeometryUnavailable
+            }
+            return .captured(frame: frame, source: verifiedSource)
+        }
+        guard let display = screenshotDisplay else { return .fallback }
         func soleDisplay() -> Bool {
             let displays = graphicsDisplays
             return displays.count == 1 && displays.first === display && display === screenshotDisplay

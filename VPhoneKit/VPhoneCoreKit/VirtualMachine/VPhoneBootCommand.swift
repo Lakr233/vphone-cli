@@ -14,13 +14,13 @@ extension VPhoneBackend: ExpressibleByArgument {}
 
 /// The options for booting a guest.
 ///
-/// Both binaries parse this same declaration. `vphone-vm` runs it: it builds
-/// the machine and becomes the NSApplication. `vphone-cli` only *forwards* it,
-/// re-rendering itself through `bootArguments` and spawning `vphone-vm`.
+/// `vphone-hv` (Full-SIP Hypervisor), `vphone-vm` (Virtualization.framework PV=3),
+/// and `vphone-cli` all share this declaration. `vphone-hv` and `vphone-vm` link
+/// `VPhoneVirtualMachineKit` and run it directly; `vphone-cli` forwards it through
+/// `bootArguments` to the selected companion binary.
 ///
-/// Keeping one declaration is what makes the two agree about `--dfu`, and
-/// means `vphone-cli boot --help` and
-/// `vphone-vm --help` cannot drift apart.
+/// Keeping one declaration ensures `vphone-cli boot --help`, `vphone-hv --help`,
+/// and `vphone-vm --help` cannot drift apart.
 ///
 /// Note it has no `run()` that boots. `vphone-cli`'s entry point recognises
 /// this command type and spawns instead, so `run()` here would only ever be a
@@ -30,19 +30,15 @@ public struct VPhoneBootCommand: ParsableCommand {
         commandName: "boot",
         abstract: "Boot a virtual iPhone",
         discussion: """
-        Creates a Virtualization.framework VM with platform version 3 (vphone)
-        and boots it from a manifest plist that describes all paths and hardware.
+        Boots a virtual iPhone from a manifest plist that describes all paths
+        and hardware, using `vphone-hv` (Full-SIP Hypervisor.framework, default)
+        or `vphone-vm` (Virtualization.framework PV=3, required for `--dfu`).
 
-        The VM itself runs in the companion `vphone-vm` binary, which is the only
-        one signed with the private virtualization entitlements. `vphone-cli`
-        carries none, so it launches normally and starts `vphone-vm` for you.
-
-        Requires:
-          - macOS 15+ (Sequoia or later)
-          - SIP/AMFI disabled
+        `vphone-cli` carries no entitlements itself, so it launches normally
+        and starts the selected companion binary for you.
 
         Example:
-          vphone-cli --config ./config.plist
+          vphone-cli boot --config ./config.plist
         """,
     )
 
@@ -180,7 +176,7 @@ public struct VPhoneBootCommand: ParsableCommand {
 
     // MARK: - Forwarding
 
-    /// This command rendered back into arguments for `vphone-vm`.
+    /// This command rendered back into arguments for `vphone-hv` or `vphone-vm`.
     ///
     /// Several callers used to hand-build this list — the launch command, and
     /// four sites in the create orchestrator — each spelling the flags out
@@ -188,8 +184,9 @@ public struct VPhoneBootCommand: ParsableCommand {
     /// the spelling in the same file as the declaration, so adding an option
     /// cannot silently fail to reach the guest.
     ///
-    /// The subcommand name is deliberately omitted: `vphone-vm` *is* the boot
-    /// command, so its arguments start at the first option.
+    /// The subcommand name is deliberately omitted: both `vphone-hv` and
+    /// `vphone-vm` *are* the boot command, so their arguments start at the first
+    /// option.
     public var bootArguments: [String] {
         var args = ["--config", config.path]
         if dfu {
@@ -213,6 +210,9 @@ public struct VPhoneBootCommand: ParsableCommand {
         if let ipa = installIPA {
             args += ["--install-ipa", ipa.path]
         }
+        if let backend {
+            args += ["--backend", backend.rawValue]
+        }
         return args
     }
 
@@ -229,7 +229,7 @@ public struct VPhoneBootCommand: ParsableCommand {
 
 // MARK: - VPhoneHypervisorBootPlanner
 
-/// Direct-boot staging and argument synthesis for `vphone-hv`, the Full-SIP
+/// Direct-boot firmware staging for `vphone-hv`, the Full-SIP
 /// `Hypervisor.framework` backend.
 ///
 /// `vphone-hv` boots SPTM, TXM, XNU, DeviceTree, TrustCache, and OpenSEP/SEPOS
@@ -277,6 +277,12 @@ public enum VPhoneHypervisorBootPlanner {
 
     public static func firmwareDirectory(in bundleURL: URL) -> URL {
         bundleURL.appendingPathComponent(firmwareDirectoryName, isDirectory: true)
+    }
+
+    /// Canonical staged direct-boot firmware directory for `bundleURL` (`<bundle>/hv-fw/`).
+    /// Shared by `vphone-cli` and `VPhoneVirtualMachineKit`'s hypervisor backend.
+    public static func stagedFirmwareDirectory(for bundleURL: URL) -> URL {
+        firmwareDirectory(in: bundleURL)
     }
 
     public static func vsockSocketURL(in bundleURL: URL) -> URL {
@@ -348,34 +354,17 @@ public enum VPhoneHypervisorBootPlanner {
         try? FileManager.default.removeItem(at: fwDir)
     }
 
-    /// Rejects CLI boot options that `vphone-hv` does not implement so they
-    /// never fail silently under `--backend hypervisor`.
+    /// Rejects CLI boot options that are PV=3-only (`--dfu`) when `--backend hypervisor`
+    /// is requested explicitly. All normal boot options (`--headless`, `--api-listen`,
+    /// `--bluetooth-serial`, `--kernel-debug-port`, `--vphoned-bin`, `--install-ipa`)
+    /// are supported identically by `vphone-hv` and `vphone-vm`.
     public static func validateUnsupportedOptions(boot: VPhoneBootCommand?) throws {
         guard let boot else { return }
-        var unsupported: [String] = []
-        if boot.dfu { unsupported.append("--dfu") }
-        if boot.kernelDebugPort != nil { unsupported.append("--kernel-debug-port") }
-        if boot.apiListen != nil { unsupported.append("--api-listen") }
-        if boot.installIPA != nil { unsupported.append("--install-ipa") }
-        if boot.bluetoothSerial != nil { unsupported.append("--bluetooth-serial") }
-        guard unsupported.isEmpty else {
-            let list = unsupported.joined(separator: ", ")
-            let verb = unsupported.count == 1 ? "is" : "are"
+        if boot.dfu {
             throw Error.unsupportedOption(
-                "\(list) \(verb) not supported by the hypervisor backend (`vphone-hv`); pass `--backend pv3` to use `vphone-vm`.",
+                "`--dfu` is not supported by the hypervisor backend (`vphone-hv`); pass `--backend pv3` to use `vphone-vm`.",
             )
         }
-    }
-
-    /// Manifest-persisted features that are currently implemented only in
-    /// `vphone-vm` (`--backend pv3`), returned as their `vm config` flag names.
-    public static func unsupportedManifestFeatures(for manifest: VPhoneVirtualMachineManifest) -> [String] {
-        var features: [String] = []
-        if manifest.unlocksScreenAtStartup { features.append("--unlock-at-startup") }
-        if manifest.sharesHostLocation { features.append("--sync-host-location") }
-        if manifest.keepsDeveloperTunnelOpen { features.append("--developer-tunnel") }
-        if manifest.usesHardwareBluetooth { features.append("--hardware-bluetooth") }
-        return features
     }
 
     private static let requiredGroups: [(label: String, candidates: [String])] = [
@@ -395,70 +384,9 @@ public enum VPhoneHypervisorBootPlanner {
         }
     }
 
-    /// Translates a `VPhoneBundle` (and optional `VPhoneBootCommand`) into the
-    /// argument vector for `vphone-hv`.
-    public static func arguments(
-        for bundle: VPhoneBundle,
-        boot: VPhoneBootCommand? = nil,
-        resources: VPhoneResources = .resolve(),
-        netFileDescriptor: Int32? = nil,
-    ) throws -> [String] {
-        try validateUnsupportedOptions(boot: boot)
-        let fwDir = firmwareDirectory(in: bundle.url)
-        guard let bmh = readBootManifestHash(in: bundle.url) else {
-            throw Error.missingBootManifestHash(fwDir)
-        }
-        let missing = missingRequiredFirmware(in: fwDir)
-        guard missing.isEmpty else {
-            throw Error.missingStagedFirmware(fwDir, missing: missing)
-        }
-
-        let disk = try bundle.manifest.resolve(path: bundle.manifest.diskImage, in: bundle.url)
-        let sepStorage = try bundle.manifest.resolve(path: bundle.manifest.sepStorage, in: bundle.url)
-        let smp = max(1, min(Int(bundle.manifest.cpuCount), 4))
-        let dramMB = max(Int(bundle.manifest.memorySize / (1024 * 1024)), 512)
-        let screen = bundle.manifest.screenConfig
-
-        var args: [String] = [
-            "--config", bundle.configURL.path,
-            "--fw-dir", fwDir.path,
-            "--boot-manifest-hash", bmh,
-            "--disk", disk.path,
-            "--boot-disk",
-        ]
-        if FileManager.default.isReadableFile(atPath: sepStorage.path) {
-            args += ["--sep-storage", sepStorage.path]
-        }
-        if let openSEP = resolveOpenSEP(for: bundle, resources: resources) {
-            args += ["--opensep", openSEP.path]
-        }
-        args += [
-            "--vsock-sock", vsockSocketURL(in: bundle.url).path,
-            "--smp", String(smp),
-            "--dram-mb", String(dramMB),
-            "--width", String(screen.width),
-            "--height", String(screen.height),
-            "--wd", "0",
-        ]
-        if boot?.headless == true {
-            args.append("--headless")
-        }
-        if bundle.manifest.networkConfig.mode != .off {
-            let rawMAC = bundle.manifest.networkConfig.macAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !rawMAC.isEmpty {
-                let mac = (try? VPhoneNetworking.normalizeMACAddress(rawMAC)) ?? rawMAC
-                args += ["--mac", mac]
-            }
-        }
-        if let netFileDescriptor, netFileDescriptor >= 0 {
-            args += ["--net-fd", String(netFileDescriptor)]
-        }
-        return args
-    }
-
     /// Resolves `OpenSEP.bin` for `vphone-hv`: prefers the machine's own copy
     /// when it is OpenSEP, falling back to the bundle's shipped `OpenSEP.bin`.
-    private static func resolveOpenSEP(for bundle: VPhoneBundle, resources: VPhoneResources) -> URL? {
+    public static func resolveOpenSEP(for bundle: VPhoneBundle, resources: VPhoneResources = .resolve()) -> URL? {
         if let name = bundle.manifest.romImages?.avpSEPBooter,
            let candidate = try? bundle.manifest.resolve(path: name, in: bundle.url),
            VPhoneSEPROM.kind(at: candidate) == .openSEP

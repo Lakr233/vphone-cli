@@ -753,31 +753,24 @@ public struct VPhoneVirtualMachineCreator {
         let bundle = try VPhoneBundle.load(at: bundleURL)
         let configURL = bundle.configURL
         let bootLauncher = try requireLauncher()
-        let vmExe: URL
-        let vmArgs: [String]
-        switch bootLauncher.backend {
-        case .hypervisor:
+        if bootLauncher.backend == .hypervisor {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
-            let hvArgs = try VPhoneHypervisorBootPlanner.arguments(for: bundle, resources: resources)
-            (vmExe, vmArgs) = bootLauncher.plan(hvArgs)
-        case .pv3:
-            // A newly restored guest may need its first graphical session to
-            // finish setup before vphoned accepts a connection. A headless first
-            // boot timed out on 26.6.2, while the same disk reached vphoned in
-            // GUI mode; later headless boots then connected normally.
-            // A clone carries the template's vphoned; boot this bundle's, as vm launch does.
-            _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: bundle)
-            (vmExe, vmArgs) = bootLauncher.plan(["--config", configURL.path])
         }
+        // A newly restored guest may need its first graphical session to
+        // finish setup before vphoned accepts a connection. A headless first
+        // boot timed out on 26.6.2, while the same disk reached vphoned in
+        // GUI mode; later headless boots then connected normally.
+        // A clone carries the template's vphoned; boot this bundle's, as vm launch does.
+        _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: bundle)
+        let boot = VPhoneBootCommand(config: configURL, backend: bootLauncher.backend)
+        let (vmExe, vmArgs) = bootLauncher.plan(boot.bootArguments)
         trace("spawn \(vmExe.path) \(vmArgs.joined(separator: " ")) (guest serial: off)", v)
         let socketPath = bundleURL.appendingPathComponent("vphone.sock").path
-        let vsockPath = VPhoneHypervisorBootPlanner.vsockSocketURL(in: bundleURL).path
         let vm = VPhoneManagedProcess(vmExe, vmArgs, cwd: bundleURL, echo: false)
         try vm.start()
         defer {
             vm.terminate()
             _ = unlink(socketPath)
-            _ = unlink(vsockPath)
         }
         let deadline = Date().addingTimeInterval(300)
         while Date() < deadline {
@@ -795,27 +788,7 @@ public struct VPhoneVirtualMachineCreator {
                 print("[+] First boot: vphoned ping succeeded.")
                 if let bootstrapLayout {
                     try installBootstrap(layout: bootstrapLayout, in: bundleURL)
-                    var stoppedCleanly = false
-                    if bootLauncher.backend == .hypervisor {
-                        if (try? VPhoneControlSocket.rpcVsock(
-                            "system.shutdown",
-                            params: ["force": true],
-                            socketPath: vsockPath,
-                            timeout: 5,
-                        )) != nil {
-                            let stopDeadline = Date().addingTimeInterval(30)
-                            while vm.isRunning, Date() < stopDeadline {
-                                Thread.sleep(forTimeInterval: 0.2)
-                            }
-                            stoppedCleanly = !vm.isRunning
-                        }
-                        if !stoppedCleanly {
-                            _ = vm.interrupt(waitingUpTo: 5)
-                        }
-                    } else {
-                        stoppedCleanly = vm.interrupt(waitingUpTo: 30)
-                    }
-                    if !stoppedCleanly {
+                    if !vm.interrupt(waitingUpTo: 30) {
                         print("warning: the guest did not shut down within 30 s; stopping it")
                     }
                 }

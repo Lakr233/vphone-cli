@@ -6,6 +6,34 @@ import Virtualization
 // MARK: - Mapping a VM's Memory
 
 extension VPhoneGuestPhysicalMemory {
+    /// Creates a non-owning direct view over an in-process guest RAM buffer
+    /// (Full-SIP Hypervisor backend). Zero `task_for_pid` or `mach_vm_remap` is
+    /// required, and `deinit` never deallocates the caller's mapping.
+    static func mapDirect(
+        dramBase: UInt64,
+        base: UnsafeRawPointer,
+        size: UInt64,
+        ownerKeepAlive: AnyObject? = nil,
+    ) -> VPhoneGuestPhysicalMemory {
+        let selfAddress = mach_vm_address_t(UInt(bitPattern: base))
+        let runs = usedRuns(usedPages(task: mach_task_self_, address: selfAddress, size: size), size: size)
+        let found = deviceTreeValues("dram-base", in: base, size: size, runs: runs) {
+            $0 & (pageSize - 1) == 0 && !$0.addingReportingOverflow(size).overflow
+        }
+        let bases = [dramBase] + found.filter { $0 != dramBase }
+        let dram = Region(guestAddress: dramBase, size: size, base: base, serviceAddress: selfAddress)
+        return VPhoneGuestPhysicalMemory(
+            dram: dram,
+            carveOut: nil,
+            mappings: [],
+            task: mach_task_self_,
+            ownsTask: false,
+            ownerKeepAlive: ownerKeepAlive,
+            dramBases: bases,
+            dramCandidates: found.isEmpty ? [dramBase] : found,
+        )
+    }
+
     /// Maps the guest memory of `virtualMachine`. Only the service's pid is
     /// asked for on the main actor, where the VM lives; the mapping and the
     /// device-tree search run on another thread, so the window and the control

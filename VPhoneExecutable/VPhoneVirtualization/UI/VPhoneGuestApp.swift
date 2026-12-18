@@ -15,10 +15,18 @@ public enum VPhoneGuestApp {
     /// `@MainActor` because NSApplication is: at the top of `main.swift` that
     /// isolation was implicit, and moving the code into a function loses it.
     @MainActor
-    public static func run(_ boot: VPhoneBootCommand) -> Never {
+    public static func run(
+        _ boot: VPhoneBootCommand,
+        defaultBackend: VPhoneBackend = .pv3,
+        hypervisorHooks: VPhoneHypervisorHooks? = nil,
+    ) -> Never {
         // The first `shared` call picks the class, so this must come first.
         let app = VPhoneApplication.shared
-        let delegate = VPhoneVirtualMachineAppDelegate(command: boot)
+        let delegate = VPhoneVirtualMachineAppDelegate(
+            command: boot,
+            defaultBackend: defaultBackend,
+            hypervisorHooks: hypervisorHooks,
+        )
         app.delegate = delegate
         app.run()
         // NSApplication.run() does not return through here in practice: the

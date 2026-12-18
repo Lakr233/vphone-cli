@@ -1,13 +1,9 @@
 import CryptoKit
 import Foundation
-import Virtualization
 
-/// A VSOCK connection on its way off the main actor. `VZVirtioSocketConnection`
-/// is not Sendable and the guest control is main-actor isolated, so a stream
-/// crosses to its reader the way every other connection in this file does:
-/// wrapped, and handed over exactly once.
-struct VPhoneGuestStream: @unchecked Sendable {
-    let connection: VZVirtioSocketConnection
+/// A VSOCK connection on its way off the main actor.
+struct VPhoneGuestStream: Sendable {
+    let connection: VPhoneGuestSocketConnection
 }
 
 /// A client for vphoned's `/v1/shell`: one WebSocket over a VSOCK connection
@@ -61,7 +57,7 @@ final class VPhoneGuestShellChannel: @unchecked Sendable {
         }
     }
 
-    private let connection: VZVirtioSocketConnection
+    private let connection: VPhoneGuestSocketConnection
     private let descriptor: Int32
     private let onOutput: @Sendable (Data) -> Void
     private let onEnd: @Sendable (Ending) -> Void
@@ -73,7 +69,7 @@ final class VPhoneGuestShellChannel: @unchecked Sendable {
     private var finished = false
 
     private init(
-        connection: VZVirtioSocketConnection,
+        connection: VPhoneGuestSocketConnection,
         onOutput: @escaping @Sendable (Data) -> Void,
         onEnd: @escaping @Sendable (Ending) -> Void,
     ) {

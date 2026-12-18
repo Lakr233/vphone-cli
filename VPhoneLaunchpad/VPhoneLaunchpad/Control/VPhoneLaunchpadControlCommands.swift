@@ -325,22 +325,7 @@ struct VPhoneLaunchpadControlCommands {
 
     private static func activeControlSocket(_ machine: VPhoneLaunchpadMachinePath) -> String? {
         let control = machine.url.appendingPathComponent("vphone.sock").path
-        if case let .success(fd) = VPhoneUnixSocket.connect(to: control) {
-            close(fd)
-            return control
-        }
-        let vsock = VPhoneHypervisorBootPlanner.vsockSocketURL(in: machine.url).path
-        if case let .success(fd) = VPhoneUnixSocket.connect(to: vsock) {
-            close(fd)
-            return vsock
-        }
-        if FileManager.default.fileExists(atPath: control) {
-            return control
-        }
-        if FileManager.default.fileExists(atPath: vsock) {
-            return vsock
-        }
-        return nil
+        return FileManager.default.fileExists(atPath: control) ? control : nil
     }
 
     /// The machine named by the first argument, in `--root` when given. A
@@ -435,7 +420,7 @@ struct VPhoneLaunchpadControlCommands {
         return report(machine)
     }
 
-    /// The first-boot probe: a ping over `vphone.sock` or `vphone-vsock.sock` that vphoned answers.
+    /// The first-boot probe: a ping over `vphone.sock` that vphoned answers.
     private func waitReady(_ machine: VPhoneLaunchpadMachinePath, timeout: Int, emit: Emit) async throws {
         emit("waiting up to \(timeout)s for vphoned")
         let library = library
@@ -1202,79 +1187,13 @@ final nonisolated class VPhoneLaunchpadLogFollower: @unchecked Sendable {
 
 // MARK: - Guest socket
 
-/// One request to a running machine's control socket: `vphone.sock` (`vphone-vm`,
-/// newline-delimited JSON) or `vphone-vsock.sock` (`vphone-hv`, HTTP/1.1 directly
-/// to `vphoned`).
+/// One request to a running machine's control socket, `vphone.sock`
+/// (newline-delimited JSON served identically by both `vphone-hv` and `vphone-vm`).
 nonisolated enum VPhoneLaunchpadGuestSocket {
-    /// Sends a request to the machine's live control socket, preferring
-    /// `vphone.sock` when reachable and falling back to `vphone-vsock.sock` for
-    /// `vphone-hv` (`--backend hypervisor`) machines.
+    /// Sends a request to `<machine>/vphone.sock`.
     static func send(_ object: [String: Any], in bundleURL: URL, timeout: Int = 120) async throws -> Any {
         let controlPath = bundleURL.appendingPathComponent("vphone.sock").path
-        if case let .success(fd) = VPhoneUnixSocket.connect(to: controlPath) {
-            close(fd)
-            return try await send(object, socketPath: controlPath, timeout: timeout)
-        }
-        let vsockPath = VPhoneHypervisorBootPlanner.vsockSocketURL(in: bundleURL).path
-        if FileManager.default.fileExists(atPath: vsockPath) {
-            return try await sendVsock(object, socketPath: vsockPath, timeout: timeout)
-        }
-        if FileManager.default.fileExists(atPath: controlPath) {
-            return try await send(object, socketPath: controlPath, timeout: timeout)
-        }
-        throw VPhoneLaunchpadError(
-            "The machine has no control socket (vphone.sock or vphone-vsock.sock).",
-            detail: "Only a running machine serves it; bundles up to 2.0.9 serve it only with a window.",
-        )
-    }
-
-    private static func sendVsock(_ object: [String: Any], socketPath: String, timeout: Int) async throws -> Any {
-        let kind = object["t"] as? String
-        switch kind {
-        case "ping":
-            let ok = await Task.detached {
-                VPhoneControlSocket.pingVsock(socketPath: socketPath, timeout: timeout)
-            }.value
-            guard ok else {
-                throw VPhoneLaunchpadError("The machine is not responding. Make sure it is running, then try again.")
-            }
-            return ["ok": true]
-        case "rpc":
-            guard let method = object["method"] as? String else {
-                throw VPhoneLaunchpadError("The RPC request is missing a method name.")
-            }
-            let paramsData = try JSONSerialization.data(withJSONObject: object["params"] as? [String: Any] ?? [:])
-            let responseData: Data = try await Task.detached {
-                let params = (try? JSONSerialization.jsonObject(with: paramsData) as? [String: Any]) ?? [:]
-                do {
-                    let result = try VPhoneControlSocket.rpcVsock(
-                        method,
-                        params: params,
-                        socketPath: socketPath,
-                        timeout: timeout,
-                    )
-                    return try JSONSerialization.data(withJSONObject: ["ok": true, "result": result])
-                } catch let error as VPhoneGuestCallError {
-                    switch error.kind {
-                    case .refused:
-                        let detail = [error.message, error.detailJSON]
-                            .compactMap(\.self).joined(separator: "\n")
-                        throw VPhoneLaunchpadError("The machine refused the request. Try again.", detail: detail.isEmpty ? nil : detail)
-                    case .transport, .notConnected:
-                        throw VPhoneLaunchpadError("The machine is not responding. Make sure it is running, then try again.", detail: error.message)
-                    }
-                }
-            }.value
-            guard let json = try? JSONSerialization.jsonObject(with: responseData) else {
-                throw VPhoneLaunchpadError("The machine sent a reply that could not be read. Try again.")
-            }
-            return json
-        default:
-            throw VPhoneLaunchpadError(
-                "This command requires the PV=3 backend (vphone.sock).",
-                detail: "The machine is running on vphone-hv (vphone-vsock.sock), which serves vphoned RPCs directly. Switch the machine to --backend pv3 for host-relayed control socket commands.",
-            )
-        }
+        return try await send(object, socketPath: controlPath, timeout: timeout)
     }
 
     /// `timeout` is how long to wait for the reply, in seconds. vphone-vm
