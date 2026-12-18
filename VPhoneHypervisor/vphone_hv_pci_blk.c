@@ -23,7 +23,143 @@ static uint8_t blk_io_exact(int fd, uint8_t *buf, uint32_t len, uint64_t off, bo
     return BLK_S_OK;
 }
 
+#define BLK_COALESCE_MAX_SPAN (2ULL * 1024ULL * 1024ULL)
+
+typedef struct {
+    uint64_t gpa;
+    uint32_t len;
+    uint64_t disk_off;
+} blk_io_seg_t;
+
+static bool blk_hva_to_gpa(const vphone_pci_bus_t *bus, const uint8_t *hva, uint32_t len, uint64_t *out_gpa) {
+    if (!bus || !bus->guest_ram || !hva) return false;
+    uintptr_t p = (uintptr_t)hva;
+    uintptr_t base = (uintptr_t)bus->guest_ram;
+    if (p < base) return false;
+    uint64_t rel = (uint64_t)(p - base);
+    if ((uint64_t)len > bus->dram_size || rel > bus->dram_size - (uint64_t)len) return false;
+    if (rel > UINT64_MAX - bus->dram_base) return false;
+    *out_gpa = bus->dram_base + rel;
+    return true;
+}
+
+static uint8_t blk_io_guest_segment(
+    vphone_pci_bus_t *bus,
+    int blk_fd,
+    uint64_t gpa,
+    uint32_t len,
+    uint64_t disk_off,
+    bool is_write
+) {
+    if (len == 0U) return BLK_S_OK;
+    if (!bus || gpa < bus->dram_base || (uint64_t)len > bus->dram_size ||
+        (gpa - bus->dram_base) > bus->dram_size - (uint64_t)len) {
+        return BLK_S_IOERR;
+    }
+    uint64_t rel = gpa - bus->dram_base;
+    if (bus->ram_fd >= 0) {
+        uint64_t aligned_off = rel & ~(VPHONE_PAGE_SZ - 1ULL);
+        uint64_t pad = rel - aligned_off;
+        uint64_t raw_len = pad + (uint64_t)len;
+        if (raw_len <= UINT64_MAX - (VPHONE_PAGE_SZ - 1ULL)) {
+            uint64_t map_len = (raw_len + (VPHONE_PAGE_SZ - 1ULL)) & ~(VPHONE_PAGE_SZ - 1ULL);
+            uint64_t max_len = bus->dram_size - aligned_off;
+            if (map_len > max_len) map_len = max_len;
+            if (map_len >= raw_len && map_len <= (uint64_t)SIZE_MAX) {
+                void *alias = mmap(NULL, (size_t)map_len, PROT_READ | PROT_WRITE,
+                                   MAP_SHARED, bus->ram_fd, (off_t)aligned_off);
+                if (alias != MAP_FAILED) {
+                    uint8_t st = blk_io_exact(blk_fd, (uint8_t *)alias + pad, len, disk_off, is_write);
+                    (void)munmap(alias, (size_t)map_len);
+                    return st;
+                }
+            }
+        }
+    }
+    if (!bus->guest_ram) return BLK_S_IOERR;
+    return blk_io_exact(blk_fd, bus->guest_ram + rel, len, disk_off, is_write);
+}
+
+static uint8_t blk_io_guest_segments(
+    vphone_pci_bus_t *bus,
+    int blk_fd,
+    const blk_io_seg_t *segs,
+    uint32_t nseg,
+    bool is_write
+) {
+    if (nseg == 0U) return BLK_S_OK;
+    if (!bus) return BLK_S_IOERR;
+    if (bus->ram_fd < 0) {
+        for (uint32_t i = 0; i < nseg; i++) {
+            uint8_t st = blk_io_guest_segment(bus, blk_fd, segs[i].gpa, segs[i].len, segs[i].disk_off, is_write);
+            if (st != BLK_S_OK) return st;
+        }
+        return BLK_S_OK;
+    }
+    for (uint32_t i = 0; i < nseg;) {
+        if (segs[i].len == 0U) { i++; continue; }
+        if (segs[i].gpa < bus->dram_base ||
+            (uint64_t)segs[i].len > bus->dram_size ||
+            (segs[i].gpa - bus->dram_base) > bus->dram_size - (uint64_t)segs[i].len) {
+            return BLK_S_IOERR;
+        }
+        uint64_t min_rel = segs[i].gpa - bus->dram_base;
+        uint64_t max_end = min_rel + (uint64_t)segs[i].len;
+        uint32_t j = i + 1U;
+        if (max_end - (min_rel & ~(VPHONE_PAGE_SZ - 1ULL)) <= BLK_COALESCE_MAX_SPAN) {
+            while (j < nseg) {
+                if (segs[j].len == 0U) { j++; continue; }
+                if (segs[j].gpa < bus->dram_base ||
+                    (uint64_t)segs[j].len > bus->dram_size ||
+                    (segs[j].gpa - bus->dram_base) > bus->dram_size - (uint64_t)segs[j].len) {
+                    break;
+                }
+                uint64_t rel = segs[j].gpa - bus->dram_base;
+                uint64_t end = rel + (uint64_t)segs[j].len;
+                uint64_t cand_min = (rel < min_rel) ? rel : min_rel;
+                uint64_t cand_max = (end > max_end) ? end : max_end;
+                uint64_t cand_aligned = cand_min & ~(VPHONE_PAGE_SZ - 1ULL);
+                if (cand_max - cand_aligned > BLK_COALESCE_MAX_SPAN) break;
+                min_rel = cand_min;
+                max_end = cand_max;
+                j++;
+            }
+        }
+        if (j == i + 1U) {
+            uint8_t st = blk_io_guest_segment(bus, blk_fd, segs[i].gpa, segs[i].len, segs[i].disk_off, is_write);
+            if (st != BLK_S_OK) return st;
+            i = j;
+            continue;
+        }
+        uint64_t aligned_off = min_rel & ~(VPHONE_PAGE_SZ - 1ULL);
+        uint64_t raw_span = max_end - aligned_off;
+        uint64_t map_len = (raw_span + (VPHONE_PAGE_SZ - 1ULL)) & ~(VPHONE_PAGE_SZ - 1ULL);
+        uint64_t max_len = bus->dram_size - aligned_off;
+        if (map_len > max_len) map_len = max_len;
+        void *alias = mmap(NULL, (size_t)map_len, PROT_READ | PROT_WRITE,
+                           MAP_SHARED, bus->ram_fd, (off_t)aligned_off);
+        if (alias != MAP_FAILED) {
+            uint8_t st = BLK_S_OK;
+            for (uint32_t k = i; k < j && st == BLK_S_OK; k++) {
+                if (segs[k].len == 0U) continue;
+                uint64_t seg_off = (segs[k].gpa - bus->dram_base) - aligned_off;
+                st = blk_io_exact(blk_fd, (uint8_t *)alias + seg_off, segs[k].len, segs[k].disk_off, is_write);
+            }
+            (void)munmap(alias, (size_t)map_len);
+            if (st != BLK_S_OK) return st;
+        } else {
+            for (uint32_t k = i; k < j; k++) {
+                uint8_t st = blk_io_guest_segment(bus, blk_fd, segs[k].gpa, segs[k].len, segs[k].disk_off, is_write);
+                if (st != BLK_S_OK) return st;
+            }
+        }
+        i = j;
+    }
+    return BLK_S_OK;
+}
+
 static void blk_exec_chain(
+    vphone_pci_bus_t *bus,
     int fd,
     bool read_only,
     uint64_t blk_size,
@@ -44,12 +180,23 @@ static void blk_exec_chain(
         if (hdr.sector > blk_size / 512ULL || (uint64_t)data_w > blk_size - hdr.sector * 512ULL) {
             status = BLK_S_IOERR;
         } else {
+            blk_io_seg_t segs[VIRTIO_MAX_IOV];
+            uint32_t nseg = 0U;
             uint64_t base_off = hdr.sector * 512ULL;
-            for (uint32_t i = 0, woff = 0; i < chain->nw && woff < data_w && status == BLK_S_OK; i++) {
+            for (uint32_t i = 0, woff = 0; i < chain->nw && woff < data_w; i++) {
                 uint32_t chunk = chain->w[i].len;
                 if (chunk > data_w - woff) chunk = data_w - woff;
-                status = blk_io_exact(fd, chain->w[i].base, chunk, base_off + woff, false);
+                if (chunk == 0U) continue;
+                uint64_t gpa = 0ULL;
+                if (nseg >= VIRTIO_MAX_IOV || !blk_hva_to_gpa(bus, chain->w[i].base, chunk, &gpa)) {
+                    status = BLK_S_IOERR;
+                    break;
+                }
+                segs[nseg++] = (blk_io_seg_t){ .gpa = gpa, .len = chunk, .disk_off = base_off + woff };
                 woff += chunk;
+            }
+            if (status == BLK_S_OK) {
+                status = blk_io_guest_segments(bus, fd, segs, nseg, false);
             }
             used_len = data_w + 1U;
         }
@@ -58,14 +205,24 @@ static void blk_exec_chain(
         if (read_only || hdr.sector > blk_size / 512ULL || data_r > blk_size - hdr.sector * 512ULL) {
             status = BLK_S_IOERR;
         } else {
+            blk_io_seg_t segs[VIRTIO_MAX_IOV];
+            uint32_t nseg = 0U;
             uint64_t base_off = hdr.sector * 512ULL;
             uint32_t skip = (uint32_t)sizeof(hdr), woff = 0;
-            for (uint32_t i = 0; i < chain->nr && status == BLK_S_OK; i++) {
+            for (uint32_t i = 0; i < chain->nr; i++) {
                 uint32_t slen = chain->r[i].len;
                 if (skip >= slen) { skip -= slen; continue; }
                 uint32_t chunk = slen - skip;
-                status = blk_io_exact(fd, chain->r[i].base + skip, chunk, base_off + woff, true);
+                uint64_t gpa = 0ULL;
+                if (nseg >= VIRTIO_MAX_IOV || !blk_hva_to_gpa(bus, chain->r[i].base + skip, chunk, &gpa)) {
+                    status = BLK_S_IOERR;
+                    break;
+                }
+                segs[nseg++] = (blk_io_seg_t){ .gpa = gpa, .len = chunk, .disk_off = base_off + woff };
                 woff += chunk; skip = 0;
+            }
+            if (status == BLK_S_OK) {
+                status = blk_io_guest_segments(bus, fd, segs, nseg, true);
             }
         }
     } else if (hdr.type == BLK_T_FLUSH || hdr.type == BLK_T_APPLE_BARRIER) {
@@ -146,7 +303,7 @@ static void *blk_worker_main(void *arg) {
             pthread_mutex_unlock(&dev->lock);
 
             for (uint32_t i = 0; i < n; i++)
-                blk_exec_chain(fd, ro, bsz, role, &batch[i].chain, &batch[i].status, &batch[i].used_len);
+                blk_exec_chain(dev->bus, fd, ro, bsz, role, &batch[i].chain, &batch[i].status, &batch[i].used_len);
 
             pending_irq_t irq = {0};
             pthread_mutex_lock(&dev->lock);
@@ -263,7 +420,7 @@ int vphone_pci_attach_rng(vphone_pci_bus_t *bus) {
     return 0;
 }
 
-/* ---- VirtIO-balloon Backend (00:08.0, 4KB PFN -> 16KB MADV_FREE) ---- */
+/* ---- VirtIO-balloon Backend (00:08.0, 4KB PFN -> 16KB MADV_FREE_REUSABLE) ---- */
 void vphone_pci_int_balloon_handle_queue_locked(vphone_pci_dev_t *dev, uint16_t qid, pending_irq_t *irq) {
     if (qid > 1U) return;
     virtq_t *vq = &dev->vqs[qid];
@@ -290,7 +447,7 @@ void vphone_pci_int_balloon_handle_queue_locked(vphone_pci_dev_t *dev, uint16_t 
                         dev->u.balloon.subpage_mask[p16] = next;
                         dev->u.balloon.inflated_4k_pages++;
                         if (next == 0x0fU && dev->bus->guest_ram) {
-                            (void)madvise(dev->bus->guest_ram + (p16 << 14), VPHONE_PAGE_SZ, MADV_FREE);
+                            (void)madvise(dev->bus->guest_ram + (p16 << 14), VPHONE_PAGE_SZ, MADV_FREE_REUSABLE);
                             dev->u.balloon.reclaimed_16k_pages++;
                         }
                     }
@@ -299,7 +456,12 @@ void vphone_pci_int_balloon_handle_queue_locked(vphone_pci_dev_t *dev, uint16_t 
                         uint8_t next = (uint8_t)(cur & ~bit);
                         dev->u.balloon.subpage_mask[p16] = next;
                         if (dev->u.balloon.inflated_4k_pages > 0ULL) dev->u.balloon.inflated_4k_pages--;
-                        if (cur == 0x0fU && dev->u.balloon.reclaimed_16k_pages > 0ULL) dev->u.balloon.reclaimed_16k_pages--;
+                        if (cur == 0x0fU) {
+                            if (dev->bus->guest_ram) {
+                                (void)madvise(dev->bus->guest_ram + (p16 << 14), VPHONE_PAGE_SZ, MADV_FREE_REUSE);
+                            }
+                            if (dev->u.balloon.reclaimed_16k_pages > 0ULL) dev->u.balloon.reclaimed_16k_pages--;
+                        }
                     }
                 }
             }

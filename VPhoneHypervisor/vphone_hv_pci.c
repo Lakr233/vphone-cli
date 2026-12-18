@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_pci_internal.h"
 
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -487,8 +488,20 @@ vphone_pci_bus_t *vphone_pci_create(uint8_t *ram, uint64_t dram_base, uint64_t d
     vphone_pci_bus_t *bus = calloc(1, sizeof(*bus));
     if (!bus) return NULL;
     bus->guest_ram = ram; bus->dram_base = dram_base; bus->dram_size = dram_size;
+    bus->ram_fd = -1;
     bus->msi_cb = msi_cb; bus->msi_ctx = msi_ctx;
     return bus;
+}
+
+void vphone_pci_set_ram_fd(vphone_pci_bus_t *bus, int ram_fd) {
+    if (!bus) return;
+    int new_fd = -1;
+    if (ram_fd >= 0) {
+        new_fd = fcntl(ram_fd, F_DUPFD_CLOEXEC, 0);
+        if (new_fd < 0) new_fd = -1;
+    }
+    if (bus->ram_fd >= 0) close(bus->ram_fd);
+    bus->ram_fd = new_fd;
 }
 
 void vphone_pci_destroy(vphone_pci_bus_t *bus) {
@@ -554,6 +567,10 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
         }
         dev->attached = false;
         pthread_mutex_destroy(&dev->lock);
+    }
+    if (bus->ram_fd >= 0) {
+        close(bus->ram_fd);
+        bus->ram_fd = -1;
     }
     free(bus);
 }

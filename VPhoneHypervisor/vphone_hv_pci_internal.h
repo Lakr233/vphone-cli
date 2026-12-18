@@ -231,6 +231,7 @@ struct vphone_pci_dev {
 
 struct vphone_pci_bus {
     uint8_t *guest_ram; uint64_t dram_base, dram_size;
+    int ram_fd;
     vphone_msi_fn msi_cb; void *msi_ctx;
     _Atomic uint64_t r_cnt, w_cnt, msi_cnt, fb_cnt;
     vphone_pci_dev_t slots[MAX_PCI_SLOTS];
