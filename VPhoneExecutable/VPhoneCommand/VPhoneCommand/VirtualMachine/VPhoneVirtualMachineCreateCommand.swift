@@ -246,8 +246,8 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         let selectedBackend = backend ?? .default
 
         // Resolve the boot launcher up front for the target backend (default
-        // `hypervisor` = Full-SIP `vphone-hv`, needing zero PV=3/AMFI checks).
-        // DFU restore resolves `.pv3` lazily only when a restore actually runs.
+        // `hypervisor` = Full-SIP `vphone-hv`, needing zero PV=3/AMFI checks
+        // for both DFU restore and normal boot).
         // A clone from a named template that skips its first boot starts no
         // guest at all.
         let launcher: VPhoneGuestLaunchPlanner? = if case .identifier = templateUse, skipFirstBoot {

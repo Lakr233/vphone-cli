@@ -36,9 +36,6 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         if dfu, apiListen != nil {
             throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
         }
-        if dfu, backend == .hypervisor {
-            throw ValidationError("`--dfu` requires `--backend pv3` (`vphone-vm`).")
-        }
         if timeout != nil, !detach {
             throw ValidationError("`--timeout` needs `--detach`.")
         }
@@ -73,7 +70,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         let resources = projectRoot.map { VPhoneResources(base: URL(fileURLWithPath: $0)) } ?? .resolve()
         let layout = VPhoneLaunchLayout(resources: resources)
 
-        let effectiveBackend: VPhoneBackend = dfu ? .pv3 : (backend ?? bundle.manifest.effectiveBackend)
+        let effectiveBackend: VPhoneBackend = backend ?? bundle.manifest.effectiveBackend
 
         // The guest runs in `vphone-hv` (Full-SIP default) or `vphone-vm` (PV=3),
         // not in this process — preflight checks the companion for the chosen
@@ -106,8 +103,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             kernelDebugPort: kernelDebugPort,
             backend: effectiveBackend,
         )
-        if effectiveBackend == .hypervisor {
-            try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: boot)
+        if effectiveBackend == .hypervisor, !dfu {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         }
         let args = boot.bootArguments
@@ -137,19 +133,6 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     private func runDetached() throws {
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
-        let effectiveBackend = backend ?? bundle.manifest.effectiveBackend
-        if effectiveBackend == .hypervisor {
-            let boot = VPhoneBootCommand(
-                config: bundle.configURL,
-                dfu: dfu,
-                headless: headless,
-                apiListen: apiListen,
-                bluetoothSerial: bluetoothSerial,
-                kernelDebugPort: kernelDebugPort,
-                backend: effectiveBackend,
-            )
-            try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: boot)
-        }
         let log = VPhoneMachineConsoleLog.url(
             libraryRoot: VPhoneMachineConsoleLog.canonical(lib.library.root),
             name: name,
@@ -210,8 +193,8 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         switch outcome {
         case let .answered(seconds):
             print("vphoned answered after \(seconds)s")
-            if let usbmuxd = VPhoneHypervisorBootPlanner.liveUSBMuxdSocketURL(in: bundle.url) {
-                print("usbmuxd \(VPhoneHypervisorBootPlanner.usbmuxdSocketEnvironmentVariable)=\(usbmuxd.path)")
+            if VPhoneHypervisorBootPlanner.liveUSBMuxdSocketURL(in: bundle.url) != nil {
+                print("usbmuxd \(VPhoneHypervisorBootPlanner.usbmuxdEnvironmentAssignment(in: bundle.url))")
             }
         case .exited:
             let how = status.map(VPhoneDetachedProcess.describe(status:)) ?? "unknown"

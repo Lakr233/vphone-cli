@@ -45,6 +45,7 @@ void vphone_pci_input_key(vphone_pci_bus_t *bus, uint16_t keycode, bool down);
 #define VPHONE_PCI_SLOT_VT          9U
 #define VPHONE_PCI_SLOT_SCALER      10U
 #define VPHONE_PCI_SLOT_USB         11U
+#define VPHONE_PCI_SLOT_UTIL_BLK    12U
 
 #define VPHONE_PCI_MAX_IOV          128U
 

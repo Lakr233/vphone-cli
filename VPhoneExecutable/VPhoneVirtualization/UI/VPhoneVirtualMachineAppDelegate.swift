@@ -128,6 +128,14 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
 
         let vm = try VPhoneVirtualMachine(options: options)
         self.vm = vm
+        if vm.backend == .hypervisor, !command.dfu {
+            nonisolated(unsafe) weak var delegate = self
+            vm.setHypervisorRebootHandler {
+                Task { @MainActor in
+                    await delegate?.restartAfterGuestReboot()
+                }
+            }
+        }
         let bluetooth = try await selectBluetoothController(
             for: vm, machineDirectory: options.configURL.deletingLastPathComponent(),
         )
@@ -848,16 +856,8 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         vm?.stopBalloonMonitoring()
     }
 
-    /// Virtualization copies the keyboard configuration when creating the VM.
-    /// A guest reboot leaves the USB device in place. Rebuild the VM's devices
-    /// inside the same NSApplication so the menu remains registered with macOS.
     @MainActor
-    private func restartWithHardwareKeyboard(_ enabled: Bool) async throws {
-        guard !isRestartingVirtualMachine else { return }
-        isRestartingVirtualMachine = true
-        defer { isRestartingVirtualMachine = false }
-        try await stopForHardwareKeyboardChange(enabled)
-
+    private func teardownForRestart() {
         vm?.stopHostDevices()
         (NSApp as? VPhoneApplication)?.resetGuestKeyState()
         stopControlServices()
@@ -894,6 +894,44 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         apiProxy = nil
         control = nil
         vm = nil
+    }
+
+    @MainActor
+    private func restartAfterGuestReboot() async {
+        guard !isRestartingVirtualMachine else { return }
+        isRestartingVirtualMachine = true
+        defer { isRestartingVirtualMachine = false }
+
+        teardownForRestart()
+        do {
+            try await startVirtualMachine()
+        } catch {
+            print("[vphone] Unable to restart Hypervisor session after guest reboot: \(error.localizedDescription)")
+            if command.noGraphics {
+                exit(EXIT_FAILURE)
+            }
+            VPhoneAlert.present(
+                title: "Unable to Restart Virtual Machine",
+                message: VPhoneLocalization.format(
+                    "The guest requested a reboot, but the virtual machine could not be restarted: %@",
+                    error.localizedDescription,
+                ),
+                style: .warning,
+            ) { _ in NSApp.terminate(nil) }
+        }
+    }
+
+    /// Virtualization copies the keyboard configuration when creating the VM.
+    /// A guest reboot leaves the USB device in place. Rebuild the VM's devices
+    /// inside the same NSApplication so the menu remains registered with macOS.
+    @MainActor
+    private func restartWithHardwareKeyboard(_ enabled: Bool) async throws {
+        guard !isRestartingVirtualMachine else { return }
+        isRestartingVirtualMachine = true
+        defer { isRestartingVirtualMachine = false }
+        try await stopForHardwareKeyboardChange(enabled)
+
+        teardownForRestart()
 
         print("[vphone] Restarting with hardware keyboard \(enabled ? "enabled" : "disabled")")
         do {

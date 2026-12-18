@@ -12,16 +12,20 @@ private func c_vphone_usb_socket_copy_override_path(_ outBuf: UnsafeMutablePoint
 
 // MARK: - VPhoneUSBSocketScope
 
-/// Scopes `VPHONE_USB_SOCKET` around `MobileRecoveryCore` / `MobileRestoreCore`
-/// calls when a VM bundle has a live Full-SIP VirtualUSB socket (`vphone-usb.sock`).
+/// Scopes `VPHONE_USB_SOCKET` and `USBMUXD_SOCKET_ADDRESS` around
+/// `MobileRecoveryCore` / `MobileRestoreCore` calls when a VM bundle has live
+/// Full-SIP VirtualUSB (`vphone-usb.sock`) and/or `usbmuxd`
+/// (`vphone-usbmuxd.sock`) sockets.
 ///
 /// Under Full SIP, `vphone-hv` emulates Apple's `0x1a01106b` VirtIO-USB device
-/// controller in user space and listens on `<vmDir>/vphone-usb.sock`. Setting
-/// `VPHONE_USB_SOCKET` directs `libirecovery` to that socket without needing
-/// kernel VHCI (`AppleUSBUserHCI`).
+/// controller in user space and listens on `<vmDir>/vphone-usb.sock` (for
+/// DFU/Recovery via `libirecovery`) and `<vmDir>/vphone-usbmuxd.sock` (for
+/// Restore OS / normal mode via `libusbmuxd` with `UNIX:<path>`).
 public enum VPhoneUSBSocketScope {
     public static let environmentVariable = "VPHONE_USB_SOCKET"
     public static let socketFileName = "vphone-usb.sock"
+    public static let usbmuxdEnvironmentVariable = "USBMUXD_SOCKET_ADDRESS"
+    public static let usbmuxdSocketFileName = "vphone-usbmuxd.sock"
 
     private static let scopeLock = NSRecursiveLock()
     private static let socketPathBufferCapacity = 1024
@@ -29,6 +33,11 @@ public enum VPhoneUSBSocketScope {
     /// Canonical VirtualUSB DFU/Recovery socket path for a VM bundle.
     public static func socketURL(in vmDir: URL) -> URL {
         vmDir.appendingPathComponent(socketFileName, isDirectory: false)
+    }
+
+    /// Canonical Full-SIP `usbmuxd` socket path for a VM bundle.
+    public static func usbmuxdSocketURL(in vmDir: URL) -> URL {
+        vmDir.appendingPathComponent(usbmuxdSocketFileName, isDirectory: false)
     }
 
     /// Returns `<vmDir>/vphone-usb.sock` when a server is actively listening on
@@ -39,20 +48,69 @@ public enum VPhoneUSBSocketScope {
         return url
     }
 
+    /// Returns `<vmDir>/vphone-usbmuxd.sock` when a server is actively listening
+    /// on that Unix domain socket, or `nil` when absent or stale (`ECONNREFUSED`).
+    public static func liveUSBMuxdSocketURL(in vmDir: URL) -> URL? {
+        let url = usbmuxdSocketURL(in: vmDir)
+        guard isLiveUnixSocket(atPath: url.path) else { return nil }
+        return url
+    }
+
+    /// Formats a `libusbmuxd` Unix domain socket address (`UNIX:<path>`).
+    /// `libusbmuxd`'s `connect_usbmuxd_socket` requires the `UNIX:` prefix so it
+    /// connects to a Unix socket rather than parsing a TCP `host:port` endpoint.
+    public static func usbmuxdSocketAddress(for url: URL) -> String {
+        "UNIX:\(url.path)"
+    }
+
     /// Executes `body` with the mutex-protected `MobileRecoveryCore` socket
     /// path override set to `socketURL.path` (when non-nil), restoring the
     /// prior override on exit without mutating global `environ`. Serialized
     /// across threads with a recursive lock so nested `VPhoneRestoreService` ->
     /// `VPhoneRestoreRunner` scopes remain safe.
     public static func withSocket<T>(_ socketURL: URL?, _ body: () throws -> T) rethrows -> T {
-        guard let socketURL else {
+        try withSockets(usbSocketURL: socketURL, usbmuxdSocketURL: nil, body)
+    }
+
+    /// Executes `body` with optional Full-SIP VirtualUSB (`VPHONE_USB_SOCKET`
+    /// in-process override) and `usbmuxd` (`USBMUXD_SOCKET_ADDRESS=UNIX:<path>`)
+    /// endpoints scoped around the call, restoring both on exit.
+    ///
+    /// When `usbmuxdSocketURL` is `nil`, `USBMUXD_SOCKET_ADDRESS` is not touched
+    /// at all so PV=3 and physical-device restores remain completely unaffected.
+    public static func withSockets<T>(
+        usbSocketURL: URL?,
+        usbmuxdSocketURL: URL?,
+        _ body: () throws -> T,
+    ) rethrows -> T {
+        guard usbSocketURL != nil || usbmuxdSocketURL != nil else {
             return try body()
         }
         scopeLock.lock()
-        let previousOverride = currentOverridePath()
-        setOverridePath(socketURL.path)
+
+        let previousUSBOverride: String?
+        if let usbSocketURL {
+            previousUSBOverride = currentOverridePath()
+            setOverridePath(usbSocketURL.path)
+        } else {
+            previousUSBOverride = nil
+        }
+
+        let previousUSBMuxdEnv: String?
+        if let usbmuxdSocketURL {
+            previousUSBMuxdEnv = getenv(usbmuxdEnvironmentVariable).map { String(cString: $0) }
+            setUSBMuxdEnvironment(usbmuxdSocketAddress(for: usbmuxdSocketURL))
+        } else {
+            previousUSBMuxdEnv = nil
+        }
+
         defer {
-            setOverridePath(previousOverride)
+            if usbmuxdSocketURL != nil {
+                setUSBMuxdEnvironment(previousUSBMuxdEnv)
+            }
+            if usbSocketURL != nil {
+                setOverridePath(previousUSBOverride)
+            }
             scopeLock.unlock()
         }
         return try body()
@@ -90,6 +148,16 @@ public enum VPhoneUSBSocketScope {
             }
         } else {
             c_vphone_usb_socket_set_path(nil)
+        }
+    }
+
+    private static func setUSBMuxdEnvironment(_ value: String?) {
+        if let value {
+            _ = value.withCString { address in
+                setenv(usbmuxdEnvironmentVariable, address, 1)
+            }
+        } else {
+            _ = unsetenv(usbmuxdEnvironmentVariable)
         }
     }
 

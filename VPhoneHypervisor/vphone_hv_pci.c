@@ -35,7 +35,8 @@ enum {
     BAR0_COMMON = 0, BAR0_NOTIFY = 0x4000, BAR0_ISR = 0x8000, BAR0_DEVICE = 0xc000, BAR1_PBA = 0x4000,
     VIRTIO_MSI_NO_VEC = 0xffff, VIRTIO_MAX_Q = 4, VIRTIO_Q_MAX_SZ = 512, VIRTIO_MAX_IOV = 128,
     VRING_F_NEXT = 1, VRING_F_WRITE = 2, VRING_F_INDIRECT = 4, VRING_AVAIL_NO_INT = 1,
-    BLK_T_IN = 0, BLK_T_OUT = 1, BLK_T_FLUSH = 4, BLK_T_GET_ID = 8,
+    BLK_T_IN = 0, BLK_T_OUT = 1, BLK_T_FLUSH = 4, BLK_T_GET_ID = 8, BLK_T_DISCARD = 11,
+    BLK_T_APPLE_BARRIER = 0x10000,
     BLK_S_OK = 0, BLK_S_IOERR = 1, BLK_S_UNSUPP = 2,
     VSOCK_STREAM = 1, VSOCK_OP_REQ = 1, VSOCK_OP_RESP = 2, VSOCK_OP_RST = 3,
     VSOCK_OP_SHUT = 4, VSOCK_OP_RW = 5, VSOCK_OP_CRED_UPD = 6, VSOCK_OP_CRED_REQ = 7,
@@ -69,6 +70,7 @@ enum {
 #define VIRTIO_BLK_F_RO        (1ULL << 5)
 #define VIRTIO_BLK_F_BLK_SIZE  (1ULL << 6)
 #define VIRTIO_BLK_F_FLUSH     (1ULL << 9)
+#define VIRTIO_BLK_F_DISCARD   (1ULL << 13)
 #define VIRTIO_NET_F_MAC       (1ULL << 5)
 #define VIRTIO_NET_F_MRG_RXBUF (1ULL << 15)
 #define VIRTIO_NET_F_STATUS    (1ULL << 16)
@@ -84,6 +86,7 @@ struct virtio_blk_config {
     uint32_t opt_io_size; uint8_t writeback, unused0[3];
     uint32_t max_discard_sectors, max_discard_seg, discard_sector_alignment;
     uint32_t max_write_zeroes_sectors, max_write_zeroes_seg; uint8_t write_zeroes_may_unmap, unused1[3];
+    uint8_t apple_role, unused2[3];
 } __attribute__((packed));
 struct virtio_vsock_hdr {
     uint64_t src_cid, dst_cid; uint32_t src_port, dst_port, len;
@@ -453,7 +456,15 @@ static uint8_t blk_io_exact(int fd, uint8_t *buf, uint32_t len, uint64_t off, bo
     return BLK_S_OK;
 }
 
-static void blk_exec_chain(int fd, bool read_only, uint64_t blk_size, const vq_chain_t *chain, uint8_t *out_status, uint32_t *out_used_len) {
+static void blk_exec_chain(
+    int fd,
+    bool read_only,
+    uint64_t blk_size,
+    uint8_t apple_role,
+    const vq_chain_t *chain,
+    uint8_t *out_status,
+    uint32_t *out_used_len
+) {
     if (chain->r_bytes < sizeof(struct virtio_blk_req_hdr) || chain->w_bytes < 1U) {
         *out_status = BLK_S_IOERR;
         *out_used_len = chain->w_bytes >= 1U ? 1U : 0U;
@@ -490,11 +501,39 @@ static void blk_exec_chain(int fd, bool read_only, uint64_t blk_size, const vq_c
                 woff += chunk; skip = 0;
             }
         }
-    } else if (hdr.type == BLK_T_FLUSH) {
-        /* Cached disk mode (matching VZDiskImageCachingMode.cached): writes hit host page cache; fsync on shutdown. */
+    } else if (hdr.type == BLK_T_FLUSH || hdr.type == BLK_T_APPLE_BARRIER) {
+        /* Cached disk mode (matching VZDiskImageCachingMode.cached):
+         * writes hit host page cache in queue order; fsync on shutdown. */
         status = BLK_S_OK;
+    } else if (hdr.type == BLK_T_DISCARD) {
+        if (read_only) {
+            status = BLK_S_IOERR;
+        } else {
+            struct { uint64_t sector; uint32_t num_sectors; uint32_t flags; } __attribute__((packed)) seg;
+            uint32_t data_r = (chain->r_bytes > sizeof(hdr)) ? (chain->r_bytes - (uint32_t)sizeof(hdr)) : 0U;
+            uint64_t total_sectors = blk_size / 512ULL;
+            for (uint32_t off = 0; off + sizeof(seg) <= data_r; off += (uint32_t)sizeof(seg)) {
+                iov_copy(chain->r, chain->nr, (uint32_t)sizeof(hdr) + off, &seg, (uint32_t)sizeof(seg), false);
+                if (seg.sector <= total_sectors && (uint64_t)seg.num_sectors <= total_sectors - seg.sector) {
+                    struct fpunchhole ph = {
+                        .fp_flags = 0,
+                        .reserved = 0,
+                        .fp_offset = (off_t)(seg.sector * 512ULL),
+                        .fp_length = (off_t)((uint64_t)seg.num_sectors * 512ULL),
+                    };
+                    (void)fcntl(fd, F_PUNCHHOLE, &ph);
+                }
+            }
+            status = BLK_S_OK;
+        }
     } else if (hdr.type == BLK_T_GET_ID) {
-        char id[20] = "vphone-blk0"; uint32_t clen = data_w < sizeof(id) ? data_w : (uint32_t)sizeof(id);
+        const char *tag = (apple_role == 1U) ? "root"
+                        : (apple_role == 2U) ? "util"
+                                             : "vphone-blk0";
+        char id[20];
+        memset(id, 0, sizeof(id));
+        snprintf(id, sizeof(id), "%s", tag);
+        uint32_t clen = data_w < sizeof(id) ? data_w : (uint32_t)sizeof(id);
         iov_copy(chain->w, chain->nw, 0U, id, clen, true); used_len = clen + 1U;
     } else status = BLK_S_UNSUPP;
     *out_status = status;
@@ -533,11 +572,14 @@ static void *blk_worker_main(void *arg) {
             uint32_t n = 0;
             while (n < BLK_BATCH_MAX && vq_pop(dev->bus, vq, &batch[n].head, &batch[n].chain)) n++;
             if (!n) break;
-            int fd = dev->u.blk.fd; bool ro = dev->u.blk.read_only; uint64_t bsz = dev->u.blk.size_bytes;
+            int fd = dev->u.blk.fd;
+            bool ro = dev->u.blk.read_only;
+            uint64_t bsz = dev->u.blk.size_bytes;
+            uint8_t role = dev->u.blk.cfg.apple_role;
             pthread_mutex_unlock(&dev->lock);
 
             for (uint32_t i = 0; i < n; i++)
-                blk_exec_chain(fd, ro, bsz, &batch[i].chain, &batch[i].status, &batch[i].used_len);
+                blk_exec_chain(fd, ro, bsz, role, &batch[i].chain, &batch[i].status, &batch[i].used_len);
 
             pending_irq_t irq = {0};
             pthread_mutex_lock(&dev->lock);
@@ -2010,22 +2052,57 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
     free(bus);
 }
 
-int vphone_pci_attach_blk(vphone_pci_bus_t *bus, const char *img_path, bool read_only) {
-    if (!bus || !img_path) return -1;
+int vphone_pci_attach_blk_ex(
+    vphone_pci_bus_t *bus,
+    uint8_t slot,
+    const char *img_path,
+    bool read_only,
+    uint8_t apple_role
+) {
+    if (!bus || !img_path || slot == 0U || slot >= MAX_PCI_SLOTS || bus->slots[slot].attached) return -1;
     int fd = open(img_path, read_only ? O_RDONLY : O_RDWR);
     if (fd < 0) return -1;
     struct stat st; off_t end = 0;
     uint64_t bytes = (fstat(fd, &st) == 0 && st.st_size > 0) ? (uint64_t)st.st_size
                    : ((end = lseek(fd, 0, SEEK_END)) > 0 ? (uint64_t)end : 0ULL);
     uint64_t feats = VIRTIO_F_VERSION_1 | VIRTIO_BLK_F_SEG_MAX |
-                     VIRTIO_BLK_F_BLK_SIZE | VIRTIO_BLK_F_FLUSH | (read_only ? VIRTIO_BLK_F_RO : 0ULL);
-    dev_init_common(bus, 1U, DEV_KIND_BLK, VIRTIO_DEV_BLK, VIRTIO_SUB_BLK, VIRTIO_CLASS_BLK,
-                    0x50000000U, 0x50010000U, VPHONE_GICM_SPI_BASE + 0U, 1U, feats);
-    vphone_pci_dev_t *dev = &bus->slots[1];
+                     VIRTIO_BLK_F_BLK_SIZE | VIRTIO_BLK_F_FLUSH |
+                     (apple_role ? VIRTIO_BLK_F_DISCARD : 0ULL) |
+                     (read_only ? VIRTIO_BLK_F_RO : 0ULL);
+    uint64_t bar0_64 = VPHONE_PCIE_MMIO_BASE + (uint64_t)(slot - 1U) * 0x20000ULL;
+    uint64_t bar1_64 = bar0_64 + 0x10000ULL;
+    uint32_t spi = VPHONE_GICM_SPI_BASE + (uint32_t)(slot - 1U);
+    uint16_t dev_id = apple_role ? 0x1a00U : VIRTIO_DEV_BLK;
+    uint16_t sub_id = apple_role ? 0x1a00U : VIRTIO_SUB_BLK;
+    dev_init_common(
+        bus,
+        slot,
+        DEV_KIND_BLK,
+        dev_id,
+        sub_id,
+        VIRTIO_CLASS_BLK,
+        (uint32_t)bar0_64,
+        (uint32_t)bar1_64,
+        spi,
+        1U,
+        feats
+    );
+    vphone_pci_dev_t *dev = &bus->slots[slot];
+    if (apple_role) {
+        dev->vendor_id = 0x106bU;
+        dev->subsystem_vendor_id = 0x106bU;
+        dev->revision_id = 1U;
+    }
     dev->u.blk.fd = fd; dev->u.blk.read_only = read_only;
     dev->u.blk.cfg.capacity = bytes / 512ULL; dev->u.blk.size_bytes = dev->u.blk.cfg.capacity * 512ULL;
     dev->u.blk.cfg.seg_max = VIRTIO_MAX_IOV - 2U;
     dev->u.blk.cfg.blk_size = 512U; dev->u.blk.cfg.writeback = 1U;
+    if (apple_role) {
+        dev->u.blk.cfg.max_discard_sectors = 0x100000U;
+        dev->u.blk.cfg.max_discard_seg = 16U;
+        dev->u.blk.cfg.discard_sector_alignment = 1U;
+    }
+    dev->u.blk.cfg.apple_role = apple_role;
     dev->dev_cfg = &dev->u.blk.cfg; dev->dev_cfg_len = sizeof(dev->u.blk.cfg);
     pthread_cond_init(&dev->u.blk.cond, NULL);
     if (pthread_create(&dev->u.blk.thread, NULL, blk_worker_main, dev) != 0) {
@@ -2036,6 +2113,10 @@ int vphone_pci_attach_blk(vphone_pci_bus_t *bus, const char *img_path, bool read
     }
     dev->u.blk.thread_running = true;
     return 0;
+}
+
+int vphone_pci_attach_blk(vphone_pci_bus_t *bus, const char *img_path, bool read_only) {
+    return vphone_pci_attach_blk_ex(bus, VPHONE_PCI_SLOT_BLK, img_path, read_only, 0U);
 }
 
 static int vsock_bind_unix(const char *unix_sock) {

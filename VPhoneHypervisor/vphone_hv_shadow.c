@@ -7,7 +7,7 @@
 #include <string.h>
 #include <sys/mman.h>
 
-#define SHADOW_HASH_SZ    65536U
+#define SHADOW_HASH_SZ    16384U
 #define SHADOW_MASK_WORDS 32U
 #define SHADOW_MAX_ROOTS  512U
 #define L2_OWNER_SZ       16384U
@@ -134,8 +134,9 @@ static bool find_or_alloc(vphone_shadow_t *sh, uint64_t gpa, bool alloc,
         if (!alloc) return false;
         if (sh->next_page >= VPHONE_SHADOW_PAGES) {
             memset(sh->map, 0, SHADOW_HASH_SZ * sizeof(shadow_map_entry_t));
-            memset(sh->arena, 0, VPHONE_SHADOW_ARENA_SZ);
-            memset(sh->meta, 0, VPHONE_SHADOW_PAGES * sizeof(shadow_page_meta_t));
+            /* Each freshly allocated page zeroes its own arena page and meta slot below;
+             * avoid dirtying the entire arena up front, and let macOS reclaim unused cache pages. */
+            (void)madvise(sh->cache, VPHONE_SHADOW_ARENA_SZ, MADV_FREE_REUSABLE);
             sh->next_page = 0;
             sh->arena_gen++;
             if (out_reset) *out_reset = true;
@@ -317,7 +318,8 @@ uint64_t vphone_shadow_sync_full(vphone_shadow_t *sh, uint64_t guest_l1_pa,
     for (int attempt = 0; attempt < 2; attempt++) {
         bool reset = false, new1 = false;
         if (!find_or_alloc(sh, guest_l1_pa, true, &sh_l1, &new1, &reset)) return 0;
-        if (reset) tlbi = true;
+        /* If allocating the root itself triggered the arena wrap, continue syncing into the fresh arena. */
+        if (reset) { tlbi = true; reset = false; }
         size_t off = (size_t)sh_l1 * VPHONE_PAGE_SZ;
         const uint64_t *g = (const uint64_t *)(sh->guest_ram + (guest_l1_pa - sh->dram_base));
         uint64_t *s = (uint64_t *)(sh->arena + off), *c = (uint64_t *)(sh->cache + off);

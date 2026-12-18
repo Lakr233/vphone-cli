@@ -48,6 +48,11 @@ public struct VPhoneRestoreOptions: Sendable, Equatable {
     /// restore call so `libirecovery` connects directly to `vphone-hv`.
     public var usbSocketURL: URL?
 
+    /// Optional live Full-SIP `usbmuxd` socket (`<vmDir>/vphone-usbmuxd.sock`).
+    /// When set, `VPhoneRestoreRunner` scopes `USBMUXD_SOCKET_ADDRESS=UNIX:<path>`
+    /// around the restore call so vendored `libusbmuxd` connects directly to `vphone-hv`.
+    public var usbmuxdSocketURL: URL?
+
     public init(
         restoreDirectory: URL,
         cacheDirectory: URL? = nil,
@@ -59,6 +64,7 @@ public struct VPhoneRestoreOptions: Sendable, Equatable {
         keepPers: Bool = false,
         debugLevel: Int32 = 0,
         usbSocketURL: URL? = nil,
+        usbmuxdSocketURL: URL? = nil,
     ) {
         self.restoreDirectory = restoreDirectory
         self.cacheDirectory = cacheDirectory
@@ -70,6 +76,7 @@ public struct VPhoneRestoreOptions: Sendable, Equatable {
         self.keepPers = keepPers
         self.debugLevel = debugLevel
         self.usbSocketURL = usbSocketURL
+        self.usbmuxdSocketURL = usbmuxdSocketURL
     }
 }
 

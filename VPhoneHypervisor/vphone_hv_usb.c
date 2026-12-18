@@ -63,7 +63,7 @@ enum {
     MUX_TCP_PSH                = 0x08,
     MUX_TCP_ACK                = 0x10,
     MUX_MAX_CONNS              = 16,
-    MUX_BULK_BUF_SZ            = 16384,
+    MUX_BULK_BUF_SZ            = 65536,
 };
 
 #define MUX_MAGIC 0xfeedfaceU
@@ -186,6 +186,8 @@ typedef struct {
     uint16_t          remote_port;
     uint32_t          tx_seq;
     uint32_t          rx_seq;
+    uint32_t          peer_ack;
+    uint32_t          peer_wnd;
     uint32_t          connect_tag;
     bool              syn_sent;
     bool              established;
@@ -200,9 +202,13 @@ typedef struct {
 struct vphone_usb {
     pthread_mutex_t     lock;
     pthread_mutex_t     xfer_lock;
+    pthread_mutex_t     vq0_drain_lock;
     pthread_cond_t      reset_cv;
 
     /* Guest memory regions for SimpleVirtioDevice DMA */
+    uint8_t            *guest_ram;
+    uint64_t            dram_base;
+    uint64_t            dram_size;
     usb_mem_region_t    mem_regions[USB_MAX_MEM_REGIONS];
     uint32_t            num_mem_regions;
 
@@ -272,6 +278,7 @@ struct vphone_usb {
     usbmux_client_t     usbmux_clients[USBMUX_MAX_CLIENTS];
     usbmux_pair_record_t pair_records[USBMUX_MAX_PAIR_RECORDS];
     uint16_t            next_mux_sport;
+    pthread_mutex_t     mux_tx_lock;
     uint16_t            mux_tx_pkt_seq;
     uint16_t            mux_rx_pkt_seq;
     bool                mux_version_negotiated;
@@ -408,6 +415,10 @@ static void abs_timeout_ms(struct timespec *ts, uint32_t timeout_ms) {
 }
 
 static void *usb_gpa_to_host_locked(const vphone_usb_t *usb, uint64_t gpa, uint64_t len) {
+    if (usb->guest_ram && len <= usb->dram_size && gpa >= usb->dram_base) {
+        uint64_t off = gpa - usb->dram_base;
+        if (off <= usb->dram_size - len) return usb->guest_ram + off;
+    }
     for (uint32_t i = 0; i < usb->num_mem_regions; i++) {
         const usb_mem_region_t *r = &usb->mem_regions[i];
         if (!r->host_ptr || len > r->size || gpa < r->ipa_base) continue;
@@ -489,6 +500,8 @@ static void usb_disconnect_locked(vphone_usb_t *usb) {
     usb->mux_config_val = 0;
     usb->mux_ep_in = 0;
     usb->mux_ep_out = 0;
+    usb->mux_tx_pkt_seq = 0;
+    usb->mux_rx_pkt_seq = 0;
     usb->mux_version_negotiated = false;
     usb->serial_string[0] = '\0';
     usb->product_string[0] = '\0';
@@ -586,18 +599,19 @@ static bool usb_deliver_one_simple_locked(vphone_usb_t *usb, const usb_pending_e
  * MUST be called WITHOUT holding `usb->lock` so PCI vq_ops never invert lock order.
  */
 static void usb_drain_vq0(vphone_usb_t *usb) {
+    pthread_mutex_lock(&usb->vq0_drain_lock);
     for (;;) {
         pthread_mutex_lock(&usb->lock);
         if (usb->disabled || !usb->evt_head) {
             pthread_mutex_unlock(&usb->lock);
-            return;
+            break;
         }
 
         if (usb->transport == USB_TRANSPORT_SIMPLE) {
             usb_pending_evt_t *ev = usb->evt_head;
             if (!usb_deliver_one_simple_locked(usb, ev)) {
                 pthread_mutex_unlock(&usb->lock);
-                return;
+                break;
             }
             usb->evt_head = ev->next;
             if (!usb->evt_head) usb->evt_tail = NULL;
@@ -628,7 +642,7 @@ static void usb_drain_vq0(vphone_usb_t *usb) {
                 usb->evt_head = ev;
                 if (!usb->evt_tail) usb->evt_tail = ev;
                 pthread_mutex_unlock(&usb->lock);
-                return;
+                break;
             }
 
             uint32_t used = write_evt_to_iovs(ev, w, nw);
@@ -661,8 +675,9 @@ static void usb_drain_vq0(vphone_usb_t *usb) {
         }
 
         pthread_mutex_unlock(&usb->lock);
-        return;
+        break;
     }
+    pthread_mutex_unlock(&usb->vq0_drain_lock);
 }
 
 static bool usb_enqueue_evt_locked(vphone_usb_t *usb,
@@ -930,12 +945,19 @@ static int32_t usb_do_bulk_transfer(vphone_usb_t *usb,
     usb_drain_vq0(usb);
 
     struct timespec deadline;
-    abs_timeout_ms(&deadline, timeout_ms);
+    bool infinite_wait = (timeout_ms == UINT32_MAX);
+    if (!infinite_wait) {
+        abs_timeout_ms(&deadline, timeout_ms);
+    }
 
     pthread_mutex_lock(&usb->lock);
     while (!slot->completed && !atomic_load(&usb->stop)) {
-        int wait_rc = pthread_cond_timedwait(&slot->done_cv, &usb->lock, &deadline);
-        if (wait_rc == ETIMEDOUT) break;
+        if (infinite_wait) {
+            pthread_cond_wait(&slot->done_cv, &usb->lock);
+        } else {
+            int wait_rc = pthread_cond_timedwait(&slot->done_cv, &usb->lock, &deadline);
+            if (wait_rc == ETIMEDOUT) break;
+        }
     }
 
     int32_t st;
@@ -1724,23 +1746,71 @@ static bool mux_send_version_packet(vphone_usb_t *usb, uint8_t ep_out) {
     pkt.ver.major = htonl(2U);
     pkt.ver.minor = htonl(0U);
     uint32_t sent = 0;
-    return usb_do_bulk_transfer(usb, ep_out, (uint8_t *)&pkt,
-                                (uint32_t)sizeof(pkt), 2000, &sent) == VPHONE_USB_STATUS_OK;
+    pthread_mutex_lock(&usb->mux_tx_lock);
+    int32_t st = usb_do_bulk_transfer(
+        usb,
+        ep_out,
+        (uint8_t *)&pkt,
+        (uint32_t)sizeof(pkt),
+        10000,
+        &sent
+    );
+    pthread_mutex_unlock(&usb->mux_tx_lock);
+    return st == VPHONE_USB_STATUS_OK;
 }
 
-static bool mux_send_tcp_packet(vphone_usb_t *usb, uint8_t ep_out,
-                                uint16_t sport, uint16_t dport,
-                                uint32_t seq, uint32_t ack, uint8_t flags,
-                                const uint8_t *payload, uint32_t payload_len) {
+/*
+ * Send a TCP-over-usbmux packet.
+ *
+ * When `cli` is non-NULL, `th.seq` and `th.ack` are sampled atomically under
+ * `mux_tx_lock` + `usb->lock` and `cli->tx_seq` is advanced by `payload_len`
+ * before releasing `mux_tx_lock`. This guarantees strictly monotonic `th.seq`
+ * across concurrent data bursts (usbmuxd_server_main) and ACKs (mux_rx_worker_main),
+ * preventing AppleUSBDeviceMux from dropping out-of-order `th_seq` packets.
+ * When `cli` is NULL (initial SYN), `th.seq` and `th.ack` are sent as 0.
+ */
+static bool mux_send_tcp_packet(
+    vphone_usb_t *usb,
+    uint8_t ep_out,
+    usbmux_client_t *cli,
+    int expected_fd,
+    uint16_t sport,
+    uint16_t dport,
+    uint8_t flags,
+    const uint8_t *payload,
+    uint32_t payload_len
+) {
     uint32_t total = (uint32_t)(sizeof(mux_v2_hdr_t) + sizeof(mux_tcp_hdr_t)) + payload_len;
-    uint8_t *buf = (uint8_t *)calloc(1, total);
-    if (!buf) return false;
+    uint8_t stack_buf[16384];
+    uint8_t *heap_buf = NULL;
+    uint8_t *buf = stack_buf;
+    if (total > sizeof(stack_buf)) {
+        heap_buf = (uint8_t *)malloc(total);
+        if (!heap_buf) return false;
+        buf = heap_buf;
+    }
+    memset(buf, 0, sizeof(mux_v2_hdr_t) + sizeof(mux_tcp_hdr_t));
 
     mux_v2_hdr_t *mh = (mux_v2_hdr_t *)buf;
     mux_tcp_hdr_t *th = (mux_tcp_hdr_t *)(buf + sizeof(*mh));
+    uint32_t seq = 0U;
+    uint32_t ack = 0U;
+
+    pthread_mutex_lock(&usb->mux_tx_lock);
 
     pthread_mutex_lock(&usb->lock);
-    uint16_t tx_seq = usb->mux_tx_pkt_seq++;
+    if (cli) {
+        if (!cli->active || (expected_fd >= 0 && cli->fd != expected_fd) ||
+            cli->local_port != sport || cli->remote_port != dport) {
+            pthread_mutex_unlock(&usb->lock);
+            pthread_mutex_unlock(&usb->mux_tx_lock);
+            free(heap_buf);
+            return false;
+        }
+        seq = cli->tx_seq;
+        ack = cli->rx_seq;
+    }
+    uint16_t tx_seq = usb->mux_tx_pkt_seq;
     uint16_t rx_seq = usb->mux_rx_pkt_seq;
     pthread_mutex_unlock(&usb->lock);
 
@@ -1763,8 +1833,20 @@ static bool mux_send_tcp_packet(vphone_usb_t *usb, uint8_t ep_out,
     }
 
     uint32_t sent = 0;
-    int32_t st = usb_do_bulk_transfer(usb, ep_out, buf, total, 2000, &sent);
-    free(buf);
+    int32_t st = usb_do_bulk_transfer(usb, ep_out, buf, total, 10000, &sent);
+    if (st == VPHONE_USB_STATUS_OK) {
+        pthread_mutex_lock(&usb->lock);
+        usb->mux_tx_pkt_seq++;
+        if (cli && payload_len > 0 && cli->active &&
+            (expected_fd < 0 || cli->fd == expected_fd) &&
+            cli->local_port == sport && cli->remote_port == dport) {
+            cli->tx_seq += payload_len;
+        }
+        pthread_mutex_unlock(&usb->lock);
+    }
+    pthread_mutex_unlock(&usb->mux_tx_lock);
+
+    free(heap_buf);
     return st == VPHONE_USB_STATUS_OK;
 }
 
@@ -1813,7 +1895,10 @@ static void *mux_rx_worker_main(void *arg) {
         }
 
         uint32_t got = 0;
-        int32_t st = usb_do_bulk_transfer(usb, ep_in, rx, MUX_BULK_BUF_SZ, USB_DEFAULT_TIMEOUT_MS, &got);
+        /* Keep a persistent bulk IN transfer posted while connected (no 5s PAUSE_ENDPOINT
+         * churn that could drop an in-flight AppleUSBDeviceMux ACK/window update).
+         * usb_disconnect_locked() and vphone_usb_destroy() abort in-flight slots cleanly. */
+        int32_t st = usb_do_bulk_transfer(usb, ep_in, rx, MUX_BULK_BUF_SZ, UINT32_MAX, &got);
         if (st != VPHONE_USB_STATUS_OK || got < sizeof(mux_v2_hdr_t)) {
             continue;
         }
@@ -1850,7 +1935,8 @@ static void *mux_rx_worker_main(void *arg) {
 
         bool send_ack = false;
         bool need_wakeup = false;
-        uint32_t ack_seq = 0, ack_ack = 0;
+        usbmux_client_t *ack_cli = NULL;
+        int ack_fd = -1;
 
         for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
             usbmux_client_t *c = &usb->usbmux_clients[i];
@@ -1867,27 +1953,38 @@ static void *mux_rx_worker_main(void *arg) {
             } else if ((th.flags & (MUX_TCP_SYN | MUX_TCP_ACK)) == (MUX_TCP_SYN | MUX_TCP_ACK) &&
                        !c->established) {
                 c->rx_seq = ntohl(th.seq) + 1U;
+                c->peer_ack = ntohl(th.ack);
+                c->peer_wnd = (uint32_t)ntohs(th.window) << 8;
                 c->established = true;
                 usbmux_client_queue_result_locked(c, c->connect_tag, USBMUX_RESULT_OK);
                 c->connect_tag = 0;
                 send_ack = true;
-                ack_seq = c->tx_seq;
-                ack_ack = c->rx_seq;
+                ack_cli = c;
+                ack_fd = c->fd;
                 need_wakeup = true;
             } else if (c->established) {
+                if (th.flags & MUX_TCP_ACK) {
+                    uint32_t new_ack = ntohl(th.ack);
+                    uint32_t new_wnd = (uint32_t)ntohs(th.window) << 8;
+                    if (new_ack != c->peer_ack || new_wnd != c->peer_wnd) {
+                        c->peer_ack = new_ack;
+                        c->peer_wnd = new_wnd;
+                        need_wakeup = true;
+                    }
+                }
                 if (payload_len > 0) {
                     c->rx_seq += payload_len;
                     (void)usbmux_client_queue_bytes_locked(c, payload, payload_len);
                     send_ack = true;
-                    ack_seq = c->tx_seq;
-                    ack_ack = c->rx_seq;
+                    ack_cli = c;
+                    ack_fd = c->fd;
                     need_wakeup = true;
                 }
                 if (th.flags & MUX_TCP_FIN) {
                     c->rx_seq += 1U;
                     send_ack = true;
-                    ack_seq = c->tx_seq;
-                    ack_ack = c->rx_seq;
+                    ack_cli = c;
+                    ack_fd = c->fd;
                     c->close_after_flush = true;
                     need_wakeup = true;
                 }
@@ -1896,9 +1993,18 @@ static void *mux_rx_worker_main(void *arg) {
         }
         pthread_mutex_unlock(&usb->lock);
 
-        if (send_ack) {
-            (void)mux_send_tcp_packet(usb, ep_out, dport, sport,
-                                      ack_seq, ack_ack, MUX_TCP_ACK, NULL, 0);
+        if (send_ack && ack_cli) {
+            (void)mux_send_tcp_packet(
+                usb,
+                ep_out,
+                ack_cli,
+                ack_fd,
+                dport,
+                sport,
+                MUX_TCP_ACK,
+                NULL,
+                0
+            );
         }
         if (need_wakeup) {
             wakeup_pipe_signal(usb->usbmuxd_wakeup_pipe[1]);
@@ -2072,7 +2178,7 @@ static void usbmux_handle_plist_request(vphone_usb_t *usb, usbmux_client_t *cli,
         if (need_ver) {
             (void)mux_send_version_packet(usb, ep_out);
         }
-        if (!mux_send_tcp_packet(usb, ep_out, sport, dport, 0U, 0U, MUX_TCP_SYN, NULL, 0)) {
+        if (!mux_send_tcp_packet(usb, ep_out, NULL, -1, sport, dport, MUX_TCP_SYN, NULL, 0)) {
             pthread_mutex_lock(&usb->lock);
             if (cli->active && cli->fd == cfd) {
                 cli->mode = USBMUX_CLI_CONTROL;
@@ -2206,8 +2312,38 @@ static void usbmux_broadcast_device_state(vphone_usb_t *usb) {
     pthread_mutex_unlock(&usb->lock);
 }
 
+static inline int32_t usbmux_client_wnd_avail_locked(const usbmux_client_t *cli) {
+    return (int32_t)((cli->peer_ack + cli->peer_wnd) - cli->tx_seq);
+}
+
+static void usbmux_reset_and_close_client(vphone_usb_t *usb, usbmux_client_t *cli, int cfd) {
+    pthread_mutex_lock(&usb->lock);
+    bool send_rst = cli->active && cli->fd == cfd &&
+                    cli->mode == USBMUX_CLI_STREAM &&
+                    cli->established && !cli->close_after_flush;
+    uint16_t sport = cli->local_port;
+    uint16_t dport = cli->remote_port;
+    uint8_t ep_out = usb->mux_ep_out;
+    pthread_mutex_unlock(&usb->lock);
+    if (send_rst && ep_out != 0) {
+        (void)mux_send_tcp_packet(
+            usb,
+            ep_out,
+            cli,
+            cfd,
+            sport,
+            dport,
+            MUX_TCP_RST,
+            NULL,
+            0
+        );
+    }
+    usbmux_client_close_if_match(usb, cli, cfd);
+}
+
 static void *usbmuxd_server_main(void *arg) {
     vphone_usb_t *usb = (vphone_usb_t *)arg;
+    int zwp_backoff_ms = 1;
 
     while (!atomic_load(&usb->stop)) {
         struct pollfd pfds[2 + USBMUX_MAX_CLIENTS];
@@ -2229,6 +2365,7 @@ static void *usbmuxd_server_main(void *arg) {
 
         pthread_mutex_lock(&usb->lock);
         int n_cli = 0;
+        bool any_zero_wnd = false;
         for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
             usbmux_client_t *c = &usb->usbmux_clients[i];
             if (!c->active || c->fd < 0) continue;
@@ -2247,9 +2384,16 @@ static void *usbmuxd_server_main(void *arg) {
             if (c->out_len > c->out_off) {
                 ev |= POLLOUT;
             }
-            if (!c->close_after_flush &&
-                (c->mode != USBMUX_CLI_STREAM || c->established)) {
-                ev |= POLLIN;
+            if (!c->close_after_flush) {
+                if (c->mode != USBMUX_CLI_STREAM) {
+                    ev |= POLLIN;
+                } else if (c->established) {
+                    if (usbmux_client_wnd_avail_locked(c) > 0) {
+                        ev |= POLLIN;
+                    } else {
+                        any_zero_wnd = true;
+                    }
+                }
             }
             if (ev != 0) {
                 pfds[nfds].fd = c->fd;
@@ -2267,10 +2411,55 @@ static void *usbmuxd_server_main(void *arg) {
             if (close_fds[i] >= 0) close(close_fds[i]);
         }
 
-        int pr = poll(pfds, nfds, 250);
+        int pr = poll(pfds, nfds, any_zero_wnd ? zwp_backoff_ms : 250);
         if (pr < 0) {
             if (errno == EINTR) continue;
             break;
+        }
+        if (pr > 0) {
+            zwp_backoff_ms = 1;
+        } else if (any_zero_wnd) {
+            /* Zero-window probe with bounded backoff (2ms..50ms): when host fills
+             * AppleUSBDeviceMux's remaining window with a sub-threshold write,
+             * AppleUSBDeviceMux may defer its ACK indefinitely unless nudged by
+             * a 0-byte TH_ACK window probe. */
+            struct { usbmux_client_t *cli; int fd; uint16_t sport, dport; } probes[USBMUX_MAX_CLIENTS];
+            int n_probes = 0;
+            uint8_t ep_out = 0;
+            pthread_mutex_lock(&usb->lock);
+            ep_out = usb->mux_ep_out;
+            for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
+                usbmux_client_t *c = &usb->usbmux_clients[i];
+                if (c->active && c->mode == USBMUX_CLI_STREAM && c->established && !c->close_after_flush) {
+                    if (usbmux_client_wnd_avail_locked(c) <= 0) {
+                        probes[n_probes].cli = c;
+                        probes[n_probes].fd = c->fd;
+                        probes[n_probes].sport = c->local_port;
+                        probes[n_probes].dport = c->remote_port;
+                        n_probes++;
+                    }
+                }
+            }
+            pthread_mutex_unlock(&usb->lock);
+            if (ep_out != 0) {
+                for (int pi = 0; pi < n_probes; pi++) {
+                    (void)mux_send_tcp_packet(
+                        usb,
+                        ep_out,
+                        probes[pi].cli,
+                        probes[pi].fd,
+                        probes[pi].sport,
+                        probes[pi].dport,
+                        MUX_TCP_ACK,
+                        NULL,
+                        0
+                    );
+                }
+            }
+            if (zwp_backoff_ms < 50) {
+                zwp_backoff_ms *= 2;
+                if (zwp_backoff_ms > 50) zwp_backoff_ms = 50;
+            }
         }
 
         if (pfds[0].revents & POLLIN) {
@@ -2312,43 +2501,13 @@ static void *usbmuxd_server_main(void *arg) {
 
             if (rev & POLLOUT) {
                 if (!usbmux_try_flush_client(usb, cli, cfd)) {
-                    pthread_mutex_lock(&usb->lock);
-                    bool send_fin = cli->active && cli->fd == cfd &&
-                                    cli->mode == USBMUX_CLI_STREAM &&
-                                    cli->established && !cli->close_after_flush;
-                    uint16_t sport = cli->local_port;
-                    uint16_t dport = cli->remote_port;
-                    uint32_t tx_seq = cli->tx_seq;
-                    uint32_t rx_seq = cli->rx_seq;
-                    uint8_t ep_out = usb->mux_ep_out;
-                    pthread_mutex_unlock(&usb->lock);
-                    if (send_fin && ep_out != 0) {
-                        (void)mux_send_tcp_packet(usb, ep_out, sport, dport,
-                                                  tx_seq, rx_seq,
-                                                  MUX_TCP_FIN | MUX_TCP_ACK, NULL, 0);
-                    }
-                    usbmux_client_close_if_match(usb, cli, cfd);
+                    usbmux_reset_and_close_client(usb, cli, cfd);
                     continue;
                 }
             }
 
             if ((rev & (POLLERR | POLLNVAL)) || ((rev & POLLHUP) && !(rev & POLLIN))) {
-                pthread_mutex_lock(&usb->lock);
-                bool send_fin = cli->active && cli->fd == cfd &&
-                                cli->mode == USBMUX_CLI_STREAM &&
-                                cli->established && !cli->close_after_flush;
-                uint16_t sport = cli->local_port;
-                uint16_t dport = cli->remote_port;
-                uint32_t tx_seq = cli->tx_seq;
-                uint32_t rx_seq = cli->rx_seq;
-                uint8_t ep_out = usb->mux_ep_out;
-                pthread_mutex_unlock(&usb->lock);
-                if (send_fin && ep_out != 0) {
-                    (void)mux_send_tcp_packet(usb, ep_out, sport, dport,
-                                              tx_seq, rx_seq,
-                                              MUX_TCP_FIN | MUX_TCP_ACK, NULL, 0);
-                }
-                usbmux_client_close_if_match(usb, cli, cfd);
+                usbmux_reset_and_close_client(usb, cli, cfd);
                 continue;
             }
 
@@ -2363,32 +2522,61 @@ static void *usbmuxd_server_main(void *arg) {
             bool established = cli->established;
             uint16_t sport = cli->local_port;
             uint16_t dport = cli->remote_port;
-            uint32_t tx_seq = cli->tx_seq;
-            uint32_t rx_seq = cli->rx_seq;
+            int32_t wnd_avail = usbmux_client_wnd_avail_locked(cli);
             uint8_t ep_out = usb->mux_ep_out;
             pthread_mutex_unlock(&usb->lock);
 
             if (mode == USBMUX_CLI_STREAM) {
-                if (!established) continue;
-                uint8_t chunk[4096];
-                ssize_t n = recv(cfd, chunk, sizeof(chunk), MSG_DONTWAIT);
-                if (n > 0) {
-                    if (ep_out != 0) {
-                        (void)mux_send_tcp_packet(usb, ep_out, sport, dport,
-                                                  tx_seq, rx_seq,
-                                                  MUX_TCP_ACK | MUX_TCP_PSH,
-                                                  chunk, (uint32_t)n);
+                if (!established || wnd_avail <= 0) continue;
+                /* Match AppleUSBDeviceMux TCP MSS (16332B; total mux+tcp+payload = 16368B <= 16 KiB). */
+                uint8_t chunk[16332];
+                for (int burst = 0; burst < 32 && wnd_avail > 0; burst++) {
+                    size_t want = (size_t)wnd_avail < sizeof(chunk) ? (size_t)wnd_avail : sizeof(chunk);
+                    ssize_t n = recv(cfd, chunk, want, MSG_DONTWAIT);
+                    if (n > 0) {
+                        bool sent_ok = (ep_out != 0) && mux_send_tcp_packet(
+                            usb,
+                            ep_out,
+                            cli,
+                            cfd,
+                            sport,
+                            dport,
+                            MUX_TCP_ACK,
+                            chunk,
+                            (uint32_t)n
+                        );
+                        if (sent_ok) {
+                            pthread_mutex_lock(&usb->lock);
+                            if (cli->active && cli->fd == cfd) {
+                                wnd_avail = usbmux_client_wnd_avail_locked(cli);
+                                ep_out = usb->mux_ep_out;
+                            } else {
+                                wnd_avail = 0;
+                            }
+                            pthread_mutex_unlock(&usb->lock);
+                        } else {
+                            usbmux_client_close_if_match(usb, cli, cfd);
+                            break;
+                        }
+                    } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                        if (ep_out != 0) {
+                            (void)mux_send_tcp_packet(
+                                usb,
+                                ep_out,
+                                cli,
+                                cfd,
+                                sport,
+                                dport,
+                                MUX_TCP_RST,
+                                NULL,
+                                0
+                            );
+                        }
+                        usbmux_client_close_if_match(usb, cli, cfd);
+                        break;
+                    } else {
+                        break;
                     }
-                    pthread_mutex_lock(&usb->lock);
-                    if (cli->active && cli->fd == cfd) cli->tx_seq += (uint32_t)n;
-                    pthread_mutex_unlock(&usb->lock);
-                } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-                    if (ep_out != 0) {
-                        (void)mux_send_tcp_packet(usb, ep_out, sport, dport,
-                                                  tx_seq, rx_seq,
-                                                  MUX_TCP_FIN | MUX_TCP_ACK, NULL, 0);
-                    }
-                    usbmux_client_close_if_match(usb, cli, cfd);
                 }
                 continue;
             }
@@ -2461,6 +2649,8 @@ vphone_usb_t *vphone_usb_create(const char *usb_sock_path,
 
     pthread_mutex_init(&usb->lock, NULL);
     pthread_mutex_init(&usb->xfer_lock, NULL);
+    pthread_mutex_init(&usb->vq0_drain_lock, NULL);
+    pthread_mutex_init(&usb->mux_tx_lock, NULL);
     pthread_cond_init(&usb->reset_cv, NULL);
     pthread_cond_init(&usb->rpc_workers_cv, NULL);
     pthread_cond_init(&usb->mux_rx_cv, NULL);
@@ -2580,6 +2770,8 @@ void vphone_usb_destroy(vphone_usb_t *usb) {
     pthread_cond_destroy(&usb->mux_rx_cv);
     pthread_cond_destroy(&usb->rpc_workers_cv);
     pthread_cond_destroy(&usb->reset_cv);
+    pthread_mutex_destroy(&usb->mux_tx_lock);
+    pthread_mutex_destroy(&usb->vq0_drain_lock);
     pthread_mutex_destroy(&usb->xfer_lock);
     pthread_mutex_destroy(&usb->lock);
     free(usb);
@@ -2589,12 +2781,9 @@ void vphone_usb_set_guest_ram(vphone_usb_t *usb, uint8_t *ram,
                               uint64_t dram_base, uint64_t dram_size) {
     if (!usb) return;
     pthread_mutex_lock(&usb->lock);
-    usb->mem_regions[0].host_ptr = ram;
-    usb->mem_regions[0].ipa_base = dram_base;
-    usb->mem_regions[0].size = dram_size;
-    if (usb->num_mem_regions == 0 && ram && dram_size > 0) {
-        usb->num_mem_regions = 1U;
-    }
+    usb->guest_ram = ram;
+    usb->dram_base = dram_base;
+    usb->dram_size = ram ? dram_size : 0ULL;
     pthread_mutex_unlock(&usb->lock);
 }
 
@@ -2766,6 +2955,9 @@ void vphone_usb_mmio_write(vphone_usb_t *usb, uint64_t off, uint32_t size, uint6
         } else {
             usb->disabled = 0U;
             usb->transport = USB_TRANSPORT_SIMPLE;
+            if (usb->simple_status != 0U) {
+                usb->guest_present = true;
+            }
         }
         pthread_mutex_unlock(&usb->lock);
         break;
@@ -2867,11 +3059,18 @@ void vphone_usb_pci_status_change(vphone_usb_t *usb, uint8_t status) {
     if (!usb) return;
     bool driver_ok = false;
     pthread_mutex_lock(&usb->lock);
-    if ((status & 0x04U) != 0U && usb->has_vq_ops && !usb->disabled) {
-        usb->transport = USB_TRANSPORT_PCI;
-        usb->guest_present = true;
-        driver_ok = true;
-        pthread_cond_broadcast(&usb->mux_rx_cv);
+    if ((status & 0x04U) != 0U && usb->has_vq_ops) {
+        if (usb->transport != USB_TRANSPORT_PCI) {
+            /* Clean handoff from SimpleVirtioDevice (OpenAVB/iBSS/iBEC) to PCI Restore OS. */
+            usb_disconnect_locked(usb);
+            usb->disabled = 0U;
+            usb->transport = USB_TRANSPORT_PCI;
+        }
+        if (!usb->disabled) {
+            usb->guest_present = true;
+            driver_ok = true;
+            pthread_cond_broadcast(&usb->mux_rx_cv);
+        }
     }
     pthread_mutex_unlock(&usb->lock);
     if (driver_ok) {
