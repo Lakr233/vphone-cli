@@ -324,20 +324,39 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 bool hit = false;
                 if (rc && rc->shadow_root &&
                     rc->arena_gen == vphone_shadow_arena_gen(vphone_hv_t_cpu->shadow) &&
-                    rc->root_epoch == ep && rc->nested_full_seq == nfseq &&
-                    rc->sprr_gen == vphone_hv_t_cpu->sprr_gen &&
-                    rc->sprr0 == gxf->normal_sprr_perm_el0 && rc->sprr1 == gxf->normal_sprr_perm_el1 &&
-                    vphone_hv_t_cpu->last_sprr0 == gxf->normal_sprr_perm_el0 && vphone_hv_t_cpu->last_sprr1 == gxf->normal_sprr_perm_el1) {
+                    rc->root_epoch == ep && rc->nested_full_seq == nfseq) {
+                    bool va_ok = false;
                     if (rc->va_seq == vseq ||
                         (r_done == r_pending && r_done == rc->root_va_seq &&
                          s_done == s_pending && s_done == rc->shared_va_seq)) {
                         rc->va_seq = vseq;
-                        hit = true;
+                        va_ok = true;
                     } else if (vphone_hv_drain_va_ring_for_root(vphone_hv_t_cpu, root, rc->va_seq, vseq, &tlbi_k, &tlbi_va)) {
                         rc->va_seq = vseq;
                         if (r_done == r_pending) rc->root_va_seq = r_done;
                         if (s_done == s_pending) rc->shared_va_seq = s_done;
-                        hit = true;
+                        va_ok = true;
+                    }
+                    if (va_ok) {
+                        bool sprr_same = (rc->sprr_gen == vphone_hv_t_cpu->sprr_gen &&
+                                          rc->sprr0 == gxf->normal_sprr_perm_el0 && rc->sprr1 == gxf->normal_sprr_perm_el1 &&
+                                          vphone_hv_t_cpu->last_sprr0 == gxf->normal_sprr_perm_el0 && vphone_hv_t_cpu->last_sprr1 == gxf->normal_sprr_perm_el1);
+                        if (sprr_same) {
+                            hit = true;
+                        } else {
+                            bool st = false;
+                            if (vphone_shadow_sync_sprr(vphone_hv_t_cpu->shadow, root, gxf->normal_sprr_perm_el0, gxf->normal_sprr_perm_el1, &st)) {
+                                if (st) vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, TLBI_ALL, 0);
+                                if (vphone_hv_t_cpu->last_sprr0 != gxf->normal_sprr_perm_el0 || vphone_hv_t_cpu->last_sprr1 != gxf->normal_sprr_perm_el1)
+                                    vphone_hv_t_cpu->sprr_gen++;
+                                vphone_hv_t_cpu->last_sprr0 = gxf->normal_sprr_perm_el0;
+                                vphone_hv_t_cpu->last_sprr1 = gxf->normal_sprr_perm_el1;
+                                rc->sprr_gen = vphone_hv_t_cpu->sprr_gen;
+                                rc->sprr0 = vphone_hv_t_cpu->last_sprr0;
+                                rc->sprr1 = vphone_hv_t_cpu->last_sprr1;
+                                hit = true;
+                            }
+                        }
                     }
                 }
                 if (hit) {
