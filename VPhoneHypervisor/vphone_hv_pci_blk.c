@@ -239,13 +239,19 @@ static void blk_exec_chain(
             for (uint32_t off = 0; off + sizeof(seg) <= data_r; off += (uint32_t)sizeof(seg)) {
                 vphone_pci_int_iov_copy(chain->r, chain->nr, (uint32_t)sizeof(hdr) + off, &seg, (uint32_t)sizeof(seg), false);
                 if (seg.sector <= total_sectors && (uint64_t)seg.num_sectors <= total_sectors - seg.sector) {
-                    struct fpunchhole ph = {
-                        .fp_flags = 0,
-                        .reserved = 0,
-                        .fp_offset = (off_t)(seg.sector * 512ULL),
-                        .fp_length = (off_t)((uint64_t)seg.num_sectors * 512ULL),
-                    };
-                    (void)fcntl(fd, F_PUNCHHOLE, &ph);
+                    uint64_t off_bytes = seg.sector * 512ULL;
+                    uint64_t len_bytes = (uint64_t)seg.num_sectors * 512ULL;
+                    uint64_t a_start = (off_bytes + 4095ULL) & ~4095ULL;
+                    uint64_t a_end = (off_bytes + len_bytes) & ~4095ULL;
+                    if (a_end > a_start) {
+                        struct fpunchhole ph = {
+                            .fp_flags = 0,
+                            .reserved = 0,
+                            .fp_offset = (off_t)a_start,
+                            .fp_length = (off_t)(a_end - a_start),
+                        };
+                        (void)fcntl(fd, F_PUNCHHOLE, &ph);
+                    }
                 }
             }
             status = BLK_S_OK;
@@ -349,8 +355,7 @@ int vphone_pci_attach_blk_ex(
                    : ((end = lseek(fd, 0, SEEK_END)) > 0 ? (uint64_t)end : 0ULL);
     uint64_t feats = VIRTIO_F_VERSION_1 | VIRTIO_BLK_F_SEG_MAX |
                      VIRTIO_BLK_F_BLK_SIZE | VIRTIO_BLK_F_FLUSH |
-                     (apple_role ? VIRTIO_BLK_F_DISCARD : 0ULL) |
-                     (read_only ? VIRTIO_BLK_F_RO : 0ULL);
+                     (read_only ? VIRTIO_BLK_F_RO : VIRTIO_BLK_F_DISCARD);
     uint64_t bar0_64 = VPHONE_PCIE_MMIO_BASE + (uint64_t)(slot - 1U) * 0x20000ULL;
     uint64_t bar1_64 = bar0_64 + 0x10000ULL;
     uint32_t spi = VPHONE_GICM_SPI_BASE + (uint32_t)(slot - 1U);
@@ -379,10 +384,10 @@ int vphone_pci_attach_blk_ex(
     dev->u.blk.cfg.capacity = bytes / 512ULL; dev->u.blk.size_bytes = dev->u.blk.cfg.capacity * 512ULL;
     dev->u.blk.cfg.seg_max = VIRTIO_MAX_IOV - 2U;
     dev->u.blk.cfg.blk_size = 512U; dev->u.blk.cfg.writeback = 1U;
-    if (apple_role) {
+    if (!read_only) {
         dev->u.blk.cfg.max_discard_sectors = 0x100000U;
         dev->u.blk.cfg.max_discard_seg = 16U;
-        dev->u.blk.cfg.discard_sector_alignment = 1U;
+        dev->u.blk.cfg.discard_sector_alignment = 8U; /* 4 KiB APFS block alignment */
     }
     dev->u.blk.cfg.apple_role = apple_role;
     dev->dev_cfg = &dev->u.blk.cfg; dev->dev_cfg_len = sizeof(dev->u.blk.cfg);
