@@ -1,0 +1,395 @@
+#define _DARWIN_C_SOURCE
+#include "vphone_hv_main_internal.h"
+
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct vphone_hv_session {
+    vphone_hv_vmm_ctx_t vctx;
+    uint64_t            sptm_entry_pa;
+    uint64_t            ba_pa;
+    pthread_t           cpu0_th;
+    bool                cpu0_started;
+    bool                cpu0_joined;
+    atomic_int          running;
+    atomic_int          exit_notified;
+    vphone_hv_exit_cb   on_exit;
+    void               *on_exit_ctx;
+    int                 exit_code;
+    char                exit_reason[128];
+    char               *fw_dir_owned;
+    char               *disk_path_owned;
+    char               *rom_path_owned;
+    char               *nvram_path_owned;
+    char               *sep_rom_owned;
+    char               *sep_storage_owned;
+    char               *vsock_sock_owned;
+    char               *camera_sock_owned;
+    char               *usb_sock_owned;
+    char               *usbmuxd_sock_owned;
+    char               *cmdline_owned;
+};
+
+static vphone_hv_session_t *g_active_session = NULL;
+static pthread_mutex_t g_session_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* ==================== Embeddable Session API (vphone_hv_embed.h) ==================== */
+
+static void *session_cpu0_worker(void *arg) {
+    vphone_hv_session_t *s = (vphone_hv_session_t *)arg;
+    hv_vcpu_t cpu0 = 0; hv_vcpu_exit_t *cpu0_ex = NULL;
+    int rc = 0;
+    const char *reason = "guest_exit";
+    if (hv_vcpu_create(&cpu0, &cpu0_ex, NULL) != HV_SUCCESS) {
+        rc = 1;
+        reason = "hv_vcpu_create_failed";
+    } else {
+        hv_vcpu_set_sys_reg(cpu0, HV_SYS_REG_MPIDR_EL1, 0x80000000ULL);
+        hv_ipa_t rbase = 0; hv_gic_get_redistributor_base(cpu0, &rbase);
+        vphone_smp_register_cpu0(vphone_hv_g_smp, cpu0, rbase);
+        hv_vcpu_set_reg(cpu0, HV_REG_PC, s->sptm_entry_pa);
+        hv_vcpu_set_reg(cpu0, HV_REG_CPSR, 0x3c5);
+        hv_vcpu_set_reg(cpu0, HV_REG_X0, s->ba_pa);
+        vphone_hv_ap_vcpu_run(0, cpu0, cpu0_ex, s->sptm_entry_pa, s->ba_pa, &s->vctx);
+        hv_vcpu_destroy(cpu0);
+        if (atomic_load_explicit(&vphone_hv_g_reboot_requested, memory_order_acquire)) reason = "reboot";
+        else if (atomic_load_explicit(&vphone_hv_g_clean_exit, memory_order_acquire)) reason = "stopped";
+    }
+    atomic_store_explicit(&vphone_hv_g_wd_fired, 1, memory_order_release);
+    vphone_hv_kick_all_ap();
+    s->exit_code = rc;
+    snprintf(s->exit_reason, sizeof(s->exit_reason), "%s", reason);
+    atomic_store_explicit(&s->running, 0, memory_order_release);
+    if (s->on_exit && atomic_exchange_explicit(&s->exit_notified, 1, memory_order_acq_rel) == 0) {
+        s->on_exit(s->exit_code, s->exit_reason, s->on_exit_ctx);
+    }
+    return NULL;
+}
+
+static void session_load_optional_bmh(const char *fw_dir) {
+    char p[1024];
+    static const char *const k_hex_files[] = { "boot-manifest-hash.txt", "boot-manifest-hash.hex", NULL };
+    for (int fi = 0; k_hex_files[fi] != NULL; fi++) {
+        snprintf(p, sizeof(p), "%s/%s", fw_dir, k_hex_files[fi]);
+        FILE *f = fopen(p, "rb");
+        if (!f) continue;
+        char raw[256] = {0};
+        size_t n = fread(raw, 1, sizeof(raw) - 1, f);
+        fclose(f);
+        const char *s = raw;
+        while (n > 0 && (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')) { s++; n--; }
+        if (n >= 96) {
+            uint8_t tmp[48];
+            bool ok = true;
+            for (int k = 0; k < 48; k++) {
+                unsigned b = 0;
+                if (sscanf(s + k * 2, "%2x", &b) != 1) { ok = false; break; }
+                tmp[k] = (uint8_t)b;
+            }
+            if (ok) { memcpy(vphone_hv_g_bmh, tmp, 48); return; }
+        }
+    }
+    snprintf(p, sizeof(p), "%s/boot-manifest-hash.bin", fw_dir);
+    FILE *f = fopen(p, "rb");
+    if (f) {
+        uint8_t tmp[48];
+        if (fread(tmp, 1, 48, f) == 48) memcpy(vphone_hv_g_bmh, tmp, 48);
+        fclose(f);
+    }
+}
+
+static void session_free_owned_strings(vphone_hv_session_t *s) {
+    free(s->fw_dir_owned);      s->fw_dir_owned = NULL;
+    free(s->disk_path_owned);   s->disk_path_owned = NULL;
+    free(s->rom_path_owned);    s->rom_path_owned = NULL;
+    free(s->nvram_path_owned);  s->nvram_path_owned = NULL;
+    free(s->sep_rom_owned);     s->sep_rom_owned = NULL;
+    free(s->sep_storage_owned); s->sep_storage_owned = NULL;
+    free(s->vsock_sock_owned);  s->vsock_sock_owned = NULL;
+    free(s->camera_sock_owned); s->camera_sock_owned = NULL;
+    free(s->usb_sock_owned);    s->usb_sock_owned = NULL;
+    free(s->usbmuxd_sock_owned); s->usbmuxd_sock_owned = NULL;
+    free(s->cmdline_owned);     s->cmdline_owned = NULL;
+}
+
+vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, char *err_buf, size_t err_cap) {
+    if (!cfg) {
+        vphone_hv_set_err(err_buf, err_cap, "vphone_hv_config_t is required");
+        return NULL;
+    }
+    if (cfg->dfu_mode) {
+        if (!cfg->rom_path || !cfg->rom_path[0]) {
+            vphone_hv_set_err(err_buf, err_cap, "vphone_hv_config_t.rom_path is required when dfu_mode is true");
+            return NULL;
+        }
+    } else if (!cfg->fw_dir || !cfg->fw_dir[0]) {
+        vphone_hv_set_err(err_buf, err_cap, "vphone_hv_config_t.fw_dir is required");
+        return NULL;
+    }
+    pthread_mutex_lock(&g_session_lock);
+    if (g_active_session != NULL) {
+        pthread_mutex_unlock(&g_session_lock);
+        vphone_hv_set_err(err_buf, err_cap, "a Hypervisor VM session is already active in this process");
+        return NULL;
+    }
+    vphone_hv_session_t *s = calloc(1, sizeof(*s));
+    if (!s) {
+        pthread_mutex_unlock(&g_session_lock);
+        vphone_hv_set_err(err_buf, err_cap, "out of memory");
+        return NULL;
+    }
+    g_active_session = s;
+    pthread_mutex_unlock(&g_session_lock);
+
+    vphone_hv_reset_globals();
+    s->on_exit = cfg->on_exit;
+    s->on_exit_ctx = cfg->on_exit_ctx;
+
+    vphone_hv_g_dfu_mode = cfg->dfu_mode;
+    if (cfg->fw_dir && cfg->fw_dir[0]) {
+        s->fw_dir_owned = strdup(cfg->fw_dir);
+        vphone_hv_g_fw_dir = s->fw_dir_owned;
+    } else {
+        vphone_hv_g_fw_dir = NULL;
+    }
+    if (cfg->rom_path && cfg->rom_path[0]) {
+        s->rom_path_owned = strdup(cfg->rom_path);
+        vphone_hv_g_rom_path = s->rom_path_owned;
+    }
+    if (cfg->nvram_path && cfg->nvram_path[0]) {
+        s->nvram_path_owned = strdup(cfg->nvram_path);
+        vphone_hv_g_nvram_path = s->nvram_path_owned;
+    }
+    if (cfg->disk_path && cfg->disk_path[0]) {
+        s->disk_path_owned = strdup(cfg->disk_path);
+        vphone_hv_g_disk_path = s->disk_path_owned;
+        vphone_hv_g_disk_explicit = true;
+        vphone_hv_g_boot_disk = (!cfg->boot_args || !strstr(cfg->boot_args, "rd=md0"));
+    } else {
+        vphone_hv_g_disk_path = NULL;
+        vphone_hv_g_disk_explicit = false;
+        vphone_hv_g_boot_disk = false;
+    }
+    if (cfg->sep_rom_path && cfg->sep_rom_path[0]) {
+        s->sep_rom_owned = strdup(cfg->sep_rom_path);
+        vphone_hv_g_opensep_path = s->sep_rom_owned;
+    }
+    if (cfg->sep_storage_path && cfg->sep_storage_path[0]) {
+        s->sep_storage_owned = strdup(cfg->sep_storage_path);
+        vphone_hv_g_sep_storage_path = s->sep_storage_owned;
+    }
+    if (cfg->vsock_control_sock && cfg->vsock_control_sock[0]) {
+        s->vsock_sock_owned = strdup(cfg->vsock_control_sock);
+        vphone_hv_g_vsock_sock = s->vsock_sock_owned;
+    } else {
+        vphone_hv_g_vsock_sock = NULL;
+    }
+    if (cfg->vsock_camera_sock && cfg->vsock_camera_sock[0]) {
+        s->camera_sock_owned = strdup(cfg->vsock_camera_sock);
+        vphone_hv_g_camera_sock = s->camera_sock_owned;
+    }
+    if (cfg->usb_sock && cfg->usb_sock[0]) {
+        s->usb_sock_owned = strdup(cfg->usb_sock);
+        vphone_hv_g_usb_sock = s->usb_sock_owned;
+    }
+    if (cfg->usbmuxd_sock && cfg->usbmuxd_sock[0]) {
+        s->usbmuxd_sock_owned = strdup(cfg->usbmuxd_sock);
+        vphone_hv_g_usbmuxd_sock = s->usbmuxd_sock_owned;
+    }
+    if (cfg->mac_address && cfg->mac_address[0]) {
+        if (!vphone_hv_parse_mac(cfg->mac_address, vphone_hv_g_mac)) {
+            vphone_hv_set_err(err_buf, err_cap, "invalid mac_address format");
+            goto fail;
+        }
+    }
+    if (cfg->boot_args && cfg->boot_args[0]) {
+        char buf[1024];
+        const char *base = vphone_hv_g_boot_disk
+            ? "rd=disk0s1 serial=3 debug=0x14e -v keepsyms=1 aprr_jit=0"
+            : "rd=md0 serial=3 debug=0x14e -v keepsyms=1 aprr_jit=0";
+        if (strstr(cfg->boot_args, "rd=")) {
+            if (strstr(cfg->boot_args, "aprr_jit=")) {
+                snprintf(buf, sizeof(buf), "%s", cfg->boot_args);
+            } else {
+                snprintf(buf, sizeof(buf), "%s aprr_jit=0", cfg->boot_args);
+            }
+        } else {
+            snprintf(buf, sizeof(buf), "%s %s", base, cfg->boot_args);
+        }
+        s->cmdline_owned = strdup(buf);
+        vphone_hv_g_cmdline = s->cmdline_owned;
+    }
+    if (cfg->ecid) vphone_hv_g_ecid = cfg->ecid;
+    uint32_t cpus = cfg->cpu_count ? cfg->cpu_count : 2U;
+    if (cpus > VPHONE_MAX_AP_CPUS) cpus = VPHONE_MAX_AP_CPUS;
+    vphone_hv_g_smp_cpus = cpus;
+    uint64_t mem = cfg->memory_bytes;
+    if (mem < (512ULL << 20)) mem = 2048ULL << 20;
+    vphone_hv_g_dram_size = VPHONE_ALIGN16K(mem);
+    vphone_hv_g_min_dram_size = (cfg->min_memory_bytes <= vphone_hv_g_dram_size) ? cfg->min_memory_bytes : vphone_hv_g_dram_size;
+    vphone_hv_g_width = cfg->screen_width ? cfg->screen_width : 1488U;
+    vphone_hv_g_height = cfg->screen_height ? cfg->screen_height : 2266U;
+    vphone_hv_g_ppi = cfg->screen_ppi ? cfg->screen_ppi : 326U;
+    vphone_hv_g_scale = (cfg->screen_scale >= 1U && cfg->screen_scale <= 4U) ? cfg->screen_scale : 2U;
+    vphone_hv_g_net_fd = cfg->net_fd;
+    vphone_hv_g_close_net_fd = false; /* Caller retains ownership of cfg->net_fd */
+    vphone_hv_g_gdb_port = cfg->gdb_port;
+    vphone_hv_g_headless = cfg->headless;
+    vphone_hv_g_enable_stdin_rx = cfg->enable_stdin_rx;
+    vphone_hv_g_disable_balloon = cfg->disable_balloon;
+    vphone_hv_g_wd_sec = 0;
+    if (vphone_hv_g_fw_dir && vphone_hv_g_fw_dir[0]) session_load_optional_bmh(vphone_hv_g_fw_dir);
+
+    if (vphone_hv_init_engine(&s->vctx, &s->sptm_entry_pa, &s->ba_pa, err_buf, err_cap) != 0) {
+        goto fail;
+    }
+    return s;
+
+fail:
+    session_free_owned_strings(s);
+    pthread_mutex_lock(&g_session_lock);
+    if (g_active_session == s) g_active_session = NULL;
+    pthread_mutex_unlock(&g_session_lock);
+    free(s);
+    return NULL;
+}
+
+int vphone_hv_session_start(vphone_hv_session_t *s) {
+    if (!s || s->cpu0_started) return -1;
+    atomic_store_explicit(&s->running, 1, memory_order_release);
+    if (pthread_create(&s->cpu0_th, NULL, session_cpu0_worker, s) != 0) {
+        atomic_store_explicit(&s->running, 0, memory_order_release);
+        return -1;
+    }
+    s->cpu0_started = true;
+    return 0;
+}
+
+void vphone_hv_session_stop(vphone_hv_session_t *s) {
+    if (!s) return;
+    atomic_store_explicit(&vphone_hv_g_clean_exit, 1, memory_order_release);
+    atomic_store_explicit(&vphone_hv_g_wd_fired, 1, memory_order_release);
+    vphone_hv_vcpu_clear_pause_and_wake();
+    if (vphone_hv_g_sep) vphone_sep_stop(vphone_hv_g_sep);
+    if (s->cpu0_started && !s->cpu0_joined) {
+        pthread_join(s->cpu0_th, NULL);
+        s->cpu0_joined = true;
+    }
+    atomic_store_explicit(&s->running, 0, memory_order_release);
+}
+
+void vphone_hv_session_destroy(vphone_hv_session_t *s) {
+    if (!s) return;
+    vphone_hv_session_stop(s);
+    vphone_hv_teardown_engine(false);
+    session_free_owned_strings(s);
+    pthread_mutex_lock(&g_session_lock);
+    if (g_active_session == s) g_active_session = NULL;
+    pthread_mutex_unlock(&g_session_lock);
+    free(s);
+}
+
+bool vphone_hv_session_is_running(vphone_hv_session_t *s) {
+    return s && atomic_load_explicit(&s->running, memory_order_acquire) != 0;
+}
+
+int vphone_hv_session_pause(vphone_hv_session_t *s) {
+    if (!s) return -1;
+    vphone_hv_vcpu_pause_user();
+    if (vphone_hv_g_sep) (void)vphone_sep_pause(vphone_hv_g_sep);
+    return 0;
+}
+
+int vphone_hv_session_resume(vphone_hv_session_t *s) {
+    if (!s) return -1;
+    if (vphone_hv_g_sep) (void)vphone_sep_resume(vphone_hv_g_sep);
+    vphone_hv_vcpu_resume_user();
+    return 0;
+}
+
+bool vphone_hv_session_is_paused(vphone_hv_session_t *s) {
+    if (!s) return false;
+    return vphone_hv_vcpu_is_user_paused();
+}
+
+int vphone_hv_session_set_net_link(vphone_hv_session_t *s, bool up) {
+    return (s && vphone_hv_g_pci) ? vphone_pci_net_set_link(vphone_hv_g_pci, up) : -1;
+}
+
+bool vphone_hv_session_get_net_link(vphone_hv_session_t *s) {
+    return (s && vphone_hv_g_pci) ? vphone_pci_net_get_link(vphone_hv_g_pci) : false;
+}
+
+void vphone_hv_session_balloon_query(vphone_hv_session_t *s, uint64_t *out_current_mb,
+                                     uint64_t *out_target_mb, uint64_t *out_min_mb,
+                                     uint64_t *out_inflated_pages, uint64_t *out_reclaimed_16k,
+                                     bool *out_auto) {
+    if (s && vphone_hv_g_pci) {
+        vphone_pci_balloon_query(vphone_hv_g_pci, out_current_mb, out_target_mb, out_min_mb,
+                                 out_inflated_pages, out_reclaimed_16k, out_auto);
+    } else {
+        if (out_current_mb)     *out_current_mb     = 0ULL;
+        if (out_target_mb)      *out_target_mb      = 0ULL;
+        if (out_min_mb)         *out_min_mb         = 0ULL;
+        if (out_inflated_pages) *out_inflated_pages = 0ULL;
+        if (out_reclaimed_16k)  *out_reclaimed_16k  = 0ULL;
+        if (out_auto)           *out_auto           = false;
+    }
+}
+
+int vphone_hv_session_balloon_configure(vphone_hv_session_t *s, int64_t target_mb,
+                                        int64_t min_mb, int auto_mode) {
+    return (s && vphone_hv_g_pci) ? vphone_pci_balloon_configure(vphone_hv_g_pci, target_mb, min_mb, auto_mode) : -1;
+}
+
+int vphone_hv_session_get_gdb_port(vphone_hv_session_t *s) {
+    return (s && vphone_hv_g_gdb) ? vphone_gdb_get_port(vphone_hv_g_gdb) : -1;
+}
+
+bool vphone_hv_session_get_ram_view(vphone_hv_session_t *s, uint64_t *out_dram_base,
+                                    const void **out_ram_ptr, uint64_t *out_ram_size) {
+    if (!s || !vphone_hv_g_ram || vphone_hv_g_dram_size == 0ULL) return false;
+    if (out_dram_base) *out_dram_base = vphone_hv_g_dram_base;
+    if (out_ram_ptr)   *out_ram_ptr   = vphone_hv_g_ram;
+    if (out_ram_size)  *out_ram_size  = vphone_hv_g_dram_size;
+    return true;
+}
+
+void vphone_hv_session_set_metal_layer(vphone_hv_session_t *s, void *ca_metal_layer_or_null) {
+    if (s && vphone_hv_g_pg) vphone_pg_set_metal_layer(vphone_hv_g_pg, ca_metal_layer_or_null);
+}
+
+void vphone_hv_session_set_ui_visible(vphone_hv_session_t *s, bool visible) {
+    if (s && vphone_hv_g_pg) vphone_pg_set_ui_visible(vphone_hv_g_pg, visible);
+}
+
+void vphone_hv_session_present_existing_frame(vphone_hv_session_t *s) {
+    if (s && vphone_hv_g_pg) vphone_pg_present_existing_frame(vphone_hv_g_pg);
+}
+
+CGImageRef vphone_hv_session_copy_cgimage(vphone_hv_session_t *s) {
+    return (s && vphone_hv_g_pg) ? vphone_pg_copy_cgimage(vphone_hv_g_pg) : NULL;
+}
+
+void vphone_hv_session_get_display_size(vphone_hv_session_t *s, uint32_t *out_w, uint32_t *out_h) {
+    if (s && vphone_hv_g_pg) {
+        vphone_pg_get_display_size(vphone_hv_g_pg, out_w, out_h);
+    } else {
+        if (out_w) *out_w = vphone_hv_g_width;
+        if (out_h) *out_h = vphone_hv_g_height;
+    }
+}
+
+uint64_t vphone_hv_session_get_frame_count(vphone_hv_session_t *s) {
+    return (s && vphone_hv_g_pg) ? vphone_pg_frame_count(vphone_hv_g_pg) : 0ULL;
+}
+
+void vphone_hv_session_send_touch(vphone_hv_session_t *s, uint16_t abs_x, uint16_t abs_y, bool down) {
+    if (s && vphone_hv_g_pci) vphone_pci_input_touch(vphone_hv_g_pci, abs_x, abs_y, down);
+}
+
+void vphone_hv_session_send_key(vphone_hv_session_t *s, uint16_t evdev_code, bool down) {
+    if (s && vphone_hv_g_pci) vphone_pci_input_key(vphone_hv_g_pci, evdev_code, down);
+}
