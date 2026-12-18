@@ -22,7 +22,7 @@
     pthread_mutex_t _frameLock, _irqLock;
     uint32_t _width, _height, _texWidth, _texHeight;
     _Atomic uint64_t _frameCount, _gfxReads, _gfxWrites, _iosfcReads, _iosfcWrites, _spi48, _spi49;
-    bool _gfxIrqHigh, _iosfcIrqHigh;
+    bool _gfxIrqHigh, _iosfcIrqHigh, _frameDirty;
     _Atomic bool _destroyed;
     _Atomic bool _uiVisible;
     vphone_spi_fn _spiCb;

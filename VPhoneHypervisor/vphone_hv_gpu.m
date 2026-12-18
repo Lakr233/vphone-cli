@@ -127,28 +127,32 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
         pthread_mutex_lock(&_frameLock);
         if (!atomic_load_explicit(&_destroyed, memory_order_acquire) &&
             atomic_load_explicit(&_uiVisible, memory_order_acquire) &&
-            _frameTex && _metalLayer && _cmdQueue && _texWidth > 0U && _texHeight > 0U) {
-            id<CAMetalDrawable> drawable = [_metalLayer nextDrawable];
-            if (drawable && drawable.texture) {
-                uint32_t dw = (uint32_t)drawable.texture.width;
-                uint32_t dh = (uint32_t)drawable.texture.height;
-                uint32_t cw = _texWidth < dw ? _texWidth : dw;
-                uint32_t ch = _texHeight < dh ? _texHeight : dh;
-                id<MTLCommandBuffer> cb = (cw > 0U && ch > 0U) ? [_cmdQueue commandBuffer] : nil;
-                id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
-                if (blit) {
-                    [blit copyFromTexture:_frameTex
-                              sourceSlice:0
-                              sourceLevel:0
-                             sourceOrigin:MTLOriginMake(0, 0, 0)
-                               sourceSize:MTLSizeMake(cw, ch, 1)
-                                toTexture:drawable.texture
-                         destinationSlice:0
-                         destinationLevel:0
-                        destinationOrigin:MTLOriginMake(0, 0, 0)];
-                    [blit endEncoding];
-                    [cb presentDrawable:drawable];
-                    [cb commit];
+            _metalLayer && _cmdQueue) {
+            if (!_frameTex || _frameDirty) {
+                if ([self renderCurrentFrameLocked]) _frameDirty = false;
+            } else if (_texWidth > 0U && _texHeight > 0U) {
+                id<CAMetalDrawable> drawable = [_metalLayer nextDrawable];
+                if (drawable && drawable.texture) {
+                    uint32_t dw = (uint32_t)drawable.texture.width;
+                    uint32_t dh = (uint32_t)drawable.texture.height;
+                    uint32_t cw = _texWidth < dw ? _texWidth : dw;
+                    uint32_t ch = _texHeight < dh ? _texHeight : dh;
+                    id<MTLCommandBuffer> cb = (cw > 0U && ch > 0U) ? [_cmdQueue commandBuffer] : nil;
+                    id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
+                    if (blit) {
+                        [blit copyFromTexture:_frameTex
+                                  sourceSlice:0
+                                  sourceLevel:0
+                                 sourceOrigin:MTLOriginMake(0, 0, 0)
+                                   sourceSize:MTLSizeMake(cw, ch, 1)
+                                    toTexture:drawable.texture
+                             destinationSlice:0
+                             destinationLevel:0
+                            destinationOrigin:MTLOriginMake(0, 0, 0)];
+                        [blit endEncoding];
+                        [cb presentDrawable:drawable];
+                        [cb commit];
+                    }
                 }
             }
         }
@@ -290,6 +294,7 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
             void (^notify)(uint32_t, uint32_t) = nil;
             pthread_mutex_lock(&s->_frameLock);
             if (px.x > 0 && px.y > 0) {
+                if (s->_width != px.x || s->_height != px.y) s->_frameDirty = true;
                 s->_width = px.x;
                 s->_height = px.y;
                 notify = s->_modeChangeBlock;
@@ -304,7 +309,15 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
             @autoreleasepool {
                 VPhonePGBridgeObj *s = pg_live(weakObj);
                 if (!s) return;
-                pthread_mutex_lock(&s->_frameLock); [s renderCurrentFrameLocked]; pthread_mutex_unlock(&s->_frameLock);
+                pthread_mutex_lock(&s->_frameLock);
+                if (s->_metalLayer && atomic_load_explicit(&s->_uiVisible, memory_order_acquire)) {
+                    if ([s renderCurrentFrameLocked]) s->_frameDirty = false;
+                    else s->_frameDirty = true;
+                } else {
+                    /* Headless or hidden window: defer GPU encode until screenshot or UI show. */
+                    s->_frameDirty = true;
+                }
+                pthread_mutex_unlock(&s->_frameLock);
                 atomic_fetch_add_explicit(&s->_frameCount, 1ULL, memory_order_relaxed);
             }
         };
@@ -337,6 +350,7 @@ void vphone_pg_destroy(vphone_pg_bridge_t *pg) {
         obj->_lastCmdBuf = nil;
         obj->_metalLayer = nil;
         obj->_modeChangeBlock = nil;
+        obj->_frameDirty = false;
         pthread_mutex_unlock(&obj->_frameLock);
         if (dispRef) CFRelease(dispRef);
         if (obj->_pgDevice) {
@@ -442,6 +456,7 @@ void vphone_pg_set_metal_layer(vphone_pg_bridge_t *pg, void *ca_metal_layer_or_n
             obj->_metalLayer = nil;
         }
         pthread_mutex_unlock(&obj->_frameLock);
+        if (ml) [obj presentExistingFrame];
     }
 }
 
@@ -476,7 +491,9 @@ CGImageRef vphone_pg_copy_cgimage(vphone_pg_bridge_t *pg) {
     if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire) || !obj->_pgDisplay) return NULL;
     @autoreleasepool {
         pthread_mutex_lock(&obj->_frameLock);
-        if (!obj->_frameTex) [obj renderCurrentFrameLocked];
+        if (!obj->_frameTex || obj->_frameDirty) {
+            if ([obj renderCurrentFrameLocked]) obj->_frameDirty = false;
+        }
         id<MTLCommandBuffer> pending = obj->_lastCmdBuf;
         obj->_lastCmdBuf = nil;
         if (pending && pending.status != MTLCommandBufferStatusCompleted && pending.status != MTLCommandBufferStatusError) {

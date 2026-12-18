@@ -1,8 +1,10 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_pci_internal.h"
 
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 static inline uint64_t mask_for_sz(uint32_t sz) {
@@ -98,6 +100,15 @@ static void dev_virtio_reset_locked(vphone_pci_dev_t *dev, snd_aq_ctx_t **dispos
         dev->u.balloon.inflated_4k_pages = 0ULL;
         dev->u.balloon.reclaimed_16k_pages = 0ULL;
         if (dev->u.balloon.subpage_mask && dev->u.balloon.num_16k_pages) {
+            if (dev->bus && dev->bus->guest_ram) {
+                for (uint64_t p16 = 0; p16 < dev->u.balloon.num_16k_pages; p16++) {
+                    if (dev->u.balloon.subpage_mask[p16] == 0x0fU &&
+                        (p16 + 1ULL) * VPHONE_PAGE_SZ <= dev->bus->dram_size) {
+                        (void)madvise(dev->bus->guest_ram + p16 * VPHONE_PAGE_SZ,
+                                      VPHONE_PAGE_SZ, MADV_FREE_REUSE);
+                    }
+                }
+            }
             memset(dev->u.balloon.subpage_mask, 0, (size_t)dev->u.balloon.num_16k_pages);
         }
     }
@@ -487,8 +498,23 @@ vphone_pci_bus_t *vphone_pci_create(uint8_t *ram, uint64_t dram_base, uint64_t d
     vphone_pci_bus_t *bus = calloc(1, sizeof(*bus));
     if (!bus) return NULL;
     bus->guest_ram = ram; bus->dram_base = dram_base; bus->dram_size = dram_size;
+    bus->ram_fd = -1;
     bus->msi_cb = msi_cb; bus->msi_ctx = msi_ctx;
     return bus;
+}
+
+void vphone_pci_set_ram_fd(vphone_pci_bus_t *bus, int ram_fd) {
+    if (!bus) return;
+    for (uint32_t s = 0; s < MAX_PCI_SLOTS; s++) {
+        if (bus->slots[s].attached && bus->slots[s].kind == DEV_KIND_BLK) return;
+    }
+    int new_fd = -1;
+    if (ram_fd >= 0) {
+        new_fd = fcntl(ram_fd, F_DUPFD_CLOEXEC, 0);
+        if (new_fd < 0) new_fd = -1;
+    }
+    if (bus->ram_fd >= 0) close(bus->ram_fd);
+    bus->ram_fd = new_fd;
 }
 
 void vphone_pci_destroy(vphone_pci_bus_t *bus) {
@@ -554,6 +580,10 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
         }
         dev->attached = false;
         pthread_mutex_destroy(&dev->lock);
+    }
+    if (bus->ram_fd >= 0) {
+        close(bus->ram_fd);
+        bus->ram_fd = -1;
     }
     free(bus);
 }
