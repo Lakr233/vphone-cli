@@ -210,6 +210,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         switch outcome {
         case let .answered(seconds):
             print("vphoned answered after \(seconds)s")
+            if let usbmuxd = VPhoneHypervisorBootPlanner.liveUSBMuxdSocketURL(in: bundle.url) {
+                print("usbmuxd \(VPhoneHypervisorBootPlanner.usbmuxdSocketEnvironmentVariable)=\(usbmuxd.path)")
+            }
         case .exited:
             let how = status.map(VPhoneDetachedProcess.describe(status:)) ?? "unknown"
             throw fail("`\(name)` stopped before vphoned answered (\(how))\nlog: \(log.path)\n\(Self.tail(of: log))")

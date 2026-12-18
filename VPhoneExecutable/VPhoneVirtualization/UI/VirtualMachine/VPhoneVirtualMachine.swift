@@ -60,8 +60,14 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
     /// Host-side VirtIO memory balloon (`VZCustomVirtioDevice`, deviceID = 5) on PV=3
     /// when the guest kernel carries `kernel-cfw-virtio_balloon`.
     private(set) var memoryBalloon: VPhoneVirtioMemoryBalloonDevice?
+    /// Guest OS family for this VM (drives shared balloon eligibility & diagnostics).
+    private let guestFamily: VPhoneGuestDevice.Family
+    /// Whether this guest OS family is eligible for the VirtIO memory balloon
+    /// (`iPhone` and `iPad` only; excluded on `tvOS`, `HomePod`, `HomeView`,
+    /// `watchOS`, and `visionOS` on both PV=3 and Full-SIP Hypervisor).
+    private let balloonEligibleForGuestFamily: Bool
     /// Whether `PatchReceipt.plist` confirmed `kernel-cfw-virtio_balloon` for a
-    /// Hypervisor VM.
+    /// Hypervisor VM (and the guest family allows the balloon).
     private let hypervisorBalloonSupported: Bool
     /// Host memory pressure monitor for Hypervisor balloon telemetry.
     private var hypervisorPressureSource: DispatchSourceMemoryPressure?
@@ -98,6 +104,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         var headless = false
         var backend: VPhoneBackend = .pv3
         var hypervisorHooks: VPhoneHypervisorHooks?
+        var guestFamily: VPhoneGuestDevice.Family = .iPhone
         /// The guest runs iPadOS: Esc is a key there, not the back gesture.
         var isPadGuest = false
         var usesTVOS = false
@@ -112,6 +119,13 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         /// The guest is a foldable whose panel is sized per posture at boot;
         /// its window persists the position for the next start.
         var isFoldableGuest = false
+
+        /// Single source of truth for VirtIO memory balloon eligibility across
+        /// PV=3 and Full-SIP Hypervisor: iOS and iPadOS only (excluded on tvOS,
+        /// HomePod, HomeView, watchOS, and visionOS).
+        var supportsVirtioMemoryBalloon: Bool {
+            guestFamily.supportsVirtioMemoryBalloon && !usesTVOS && !isWatchGuest && !isVisionOSGuest
+        }
     }
 
     private struct DeviceIdentity {
@@ -150,6 +164,8 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         capturesBluetooth = manifest.capturesBluetooth
         cameraSources = manifest.cameraSources ?? []
         usesHardwareKeyboard = manifest.usesHardwareKeyboard
+        guestFamily = options.guestFamily
+        balloonEligibleForGuestFamily = options.supportsVirtioMemoryBalloon
 
         let bundleURL = options.configURL.deletingLastPathComponent()
 
@@ -322,11 +338,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
             // VirtIO memory balloon (attached only when PatchReceipt.plist confirms
             // `kernel-cfw-virtio_balloon` is installed, so unpatched stock kernels
             // never hit AppleVirtIOBalloonMemory's 4K/16K page-ratio bug).
-            if !options.isDFU,
-               !options.usesTVOS,
-               !options.isVisionOSGuest,
-               !options.isWatchGuest,
-               VPhoneVirtioMemoryBalloonDevice.bundleSupportsPatchedBalloon(at: bundleURL),
+            if Self.isBalloonActive(options: options, bundleURL: bundleURL),
                let balloon = VPhoneVirtioMemoryBalloonDevice(
                    memorySizeBytes: config.memorySize,
                    initialMinimumMemoryBytes: options.minimumMemorySize,
@@ -344,10 +356,14 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
                     print("[vphone] VirtIO memory balloon configured (on-demand host pressure reclaim)")
                 }
             } else if options.minimumMemorySize != nil, !options.isDFU {
-                print(
-                    "[vphone] VirtIO memory balloon inactive: run `vphone-cli cfw update-kernel` on this VM "
-                        + "to install \(VPhoneVirtioMemoryBalloonDevice.kernelPatchIdentifier)",
-                )
+                if !options.supportsVirtioMemoryBalloon {
+                    print("[vphone] VirtIO memory balloon disabled for \(options.guestFamily.osName) guest")
+                } else {
+                    print(
+                        "[vphone] VirtIO memory balloon inactive: run `vphone-cli cfw update-kernel` on this VM "
+                            + "to install \(VPhoneVirtioMemoryBalloonDevice.kernelPatchIdentifier)",
+                    )
+                }
             }
 
             // Power source (synthetic battery - guest sees full charge, charging)
@@ -471,11 +487,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
                 print("[vphone] Network: \(Self.describe(plan))")
             }
 
-            let balloonSupported = !options.isDFU
-                && !options.usesTVOS
-                && !options.isVisionOSGuest
-                && !options.isWatchGuest
-                && VPhoneVirtioMemoryBalloonDevice.bundleSupportsPatchedBalloon(at: bundleURL)
+            let balloonSupported = Self.isBalloonActive(options: options, bundleURL: bundleURL)
             let balloonFloorBytes: UInt64 = balloonSupported ? (options.minimumMemorySize ?? 0) : 0
             if balloonSupported {
                 if balloonFloorBytes > 0 {
@@ -487,14 +499,20 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
                     print("[vphone] VirtIO memory balloon configured (on-demand host pressure reclaim)")
                 }
             } else if options.minimumMemorySize != nil, !options.isDFU {
-                print(
-                    "[vphone] VirtIO memory balloon inactive: run `vphone-cli cfw update-kernel` on this VM "
-                        + "to install \(VPhoneVirtioMemoryBalloonDevice.kernelPatchIdentifier)",
-                )
+                if !options.supportsVirtioMemoryBalloon {
+                    print("[vphone] VirtIO memory balloon disabled for \(options.guestFamily.osName) guest")
+                } else {
+                    print(
+                        "[vphone] VirtIO memory balloon inactive: run `vphone-cli cfw update-kernel` on this VM "
+                            + "to install \(VPhoneVirtioMemoryBalloonDevice.kernelPatchIdentifier)",
+                    )
+                }
             }
 
             let controlSockPath = VPhoneHypervisorBootPlanner.vsockSocketURL(in: bundleURL).path
-            let cameraSockPath = bundleURL.appendingPathComponent("vphone-camera.sock").path
+            let cameraSockPath = VPhoneHypervisorBootPlanner.cameraSocketURL(in: bundleURL).path
+            let usbSockPath = VPhoneHypervisorBootPlanner.usbSocketURL(in: bundleURL).path
+            let usbmuxdSockPath = VPhoneHypervisorBootPlanner.usbmuxdSocketURL(in: bundleURL).path
             let exitForwarder = ExitForwarder()
 
             let hv = try VPhoneHypervisorBackend(
@@ -506,6 +524,9 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
                 ecid: ecidValue,
                 controlSockPath: controlSockPath,
                 cameraSockPath: cameraSockPath,
+                usbSockPath: usbSockPath,
+                usbmuxdSockPath: usbmuxdSockPath,
+                balloonEnabled: balloonSupported,
                 balloonFloorBytes: balloonFloorBytes,
                 headless: options.headless,
                 onExit: { code, reason in
@@ -899,14 +920,24 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
 
     // MARK: - Memory Balloon
 
+    /// Unified VirtIO memory balloon activation rule across PV=3 and Hypervisor.
+    private static func isBalloonActive(options: Options, bundleURL: URL) -> Bool {
+        !options.isDFU
+            && options.supportsVirtioMemoryBalloon
+            && VPhoneVirtioMemoryBalloonDevice.bundleSupportsPatchedBalloon(at: bundleURL)
+    }
+
     enum BalloonUnavailableError: LocalizedError, CustomStringConvertible {
         case notConfigured(UInt64)
+        case unsupportedGuestFamily(VPhoneGuestDevice.Family)
 
         var errorDescription: String? {
             switch self {
             case let .notConfigured(memBytes):
                 "VirtIO memory balloon is not active on this VM (max \(memBytes / (1024 * 1024)) MB; "
                     + "run `vphone-cli cfw update-kernel` to install \(VPhoneVirtioMemoryBalloonDevice.kernelPatchIdentifier))."
+            case let .unsupportedGuestFamily(family):
+                "VirtIO memory balloon is not supported for \(family.osName) guests."
             }
         }
 
@@ -983,11 +1014,16 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
                 return dict
             }
         }
+        let reason = if !balloonEligibleForGuestFamily {
+            "VirtIO memory balloon is disabled for \(guestFamily.osName) guests"
+        } else {
+            "kernel-cfw-virtio_balloon not present in PatchReceipt.plist (run `vphone-cli cfw update-kernel`)"
+        }
         return [
             "supported": false,
             "driver_ready": false,
             "memory_mb": Int(memorySize / (1024 * 1024)),
-            "reason": "kernel-cfw-virtio_balloon not present in PatchReceipt.plist (run `vphone-cli cfw update-kernel`)",
+            "reason": reason,
         ]
     }
 
@@ -998,6 +1034,9 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         auto: Bool?,
         reclaimNow: Bool,
     ) async throws -> [String: Any] {
+        guard balloonEligibleForGuestFamily else {
+            throw BalloonUnavailableError.unsupportedGuestFamily(guestFamily)
+        }
         switch backend {
         case .pv3:
             guard let memoryBalloon else {
@@ -1227,9 +1266,16 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
 
         case .hypervisor:
             guard let hv = hypervisorBackend else { throw PauseError.notRunning }
-            print("[vphone] Starting (Full-SIP Hypervisor)...")
+            print("[vphone] Starting\(forceDFU ? " DFU" : "") (Full-SIP Hypervisor)...")
             try hv.start()
-            print("[vphone] VM started - booting normally")
+            if forceDFU {
+                print("[vphone] VM started in DFU mode - \(VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable)=\(hv.usbSocketPath)")
+            } else {
+                print("[vphone] VM started - booting normally")
+                if FileManager.default.fileExists(atPath: hv.usbmuxdSocketPath) {
+                    print("[vphone] Full-SIP usbmuxd: \(VPhoneHypervisorBootPlanner.usbmuxdSocketEnvironmentVariable)=\(hv.usbmuxdSocketPath)")
+                }
+            }
             if let port = hv.gdbDebugPort {
                 print("[vphone] Kernel GDB debug stub listening on tcp://127.0.0.1:\(port)")
             }

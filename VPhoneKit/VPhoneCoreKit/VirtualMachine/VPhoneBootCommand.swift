@@ -243,6 +243,11 @@ public enum VPhoneHypervisorBootPlanner {
     public static let bootManifestHashFileName = "boot-manifest-hash.txt"
     public static let stagedManifestFileName = ".staged-manifest"
     public static let vsockSocketFileName = "vphone-vsock.sock"
+    public static let cameraSocketFileName = "vphone-camera.sock"
+    public static let usbSocketFileName = "vphone-usb.sock"
+    public static let usbmuxdSocketFileName = "vphone-usbmuxd.sock"
+    public static let usbSocketEnvironmentVariable = "VPHONE_USB_SOCKET"
+    public static let usbmuxdSocketEnvironmentVariable = "USBMUXD_SOCKET_ADDRESS"
     public static let staleKernelcacheShadowFiles = ["kc.raw", "kc.im4p"]
     public static let allAlternateShadowFiles = [
         "sptm.raw", "sptm.im4p",
@@ -287,6 +292,50 @@ public enum VPhoneHypervisorBootPlanner {
 
     public static func vsockSocketURL(in bundleURL: URL) -> URL {
         bundleURL.appendingPathComponent(vsockSocketFileName)
+    }
+
+    public static func cameraSocketURL(in bundleURL: URL) -> URL {
+        bundleURL.appendingPathComponent(cameraSocketFileName)
+    }
+
+    /// Canonical per-VM user-space VirtualUSB socket for Full-SIP DFU/Recovery
+    /// (`<vmDir>/vphone-usb.sock`, consumed via `VPHONE_USB_SOCKET`).
+    public static func usbSocketURL(in bundleURL: URL) -> URL {
+        bundleURL.appendingPathComponent(usbSocketFileName)
+    }
+
+    /// Canonical per-VM user-space `usbmuxd` socket for Full-SIP `ideviceinstaller`
+    /// and `iproxy` (`<vmDir>/vphone-usbmuxd.sock`, exported via `USBMUXD_SOCKET_ADDRESS`).
+    public static func usbmuxdSocketURL(in bundleURL: URL) -> URL {
+        bundleURL.appendingPathComponent(usbmuxdSocketFileName)
+    }
+
+    /// Returns `<vmDir>/vphone-usb.sock` when a Full-SIP VirtualUSB controller is
+    /// actively accepting connections at that path, or `nil` when absent or stale.
+    public static func liveUSBSocketURL(in bundleURL: URL) -> URL? {
+        let url = usbSocketURL(in: bundleURL)
+        guard case let .success(fd) = VPhoneUnixSocket.connect(to: url.path) else {
+            return nil
+        }
+        close(fd)
+        return url
+    }
+
+    /// Returns `<vmDir>/vphone-usbmuxd.sock` when a Full-SIP `usbmuxd` bridge is
+    /// actively accepting connections at that path, or `nil` when absent or stale.
+    public static func liveUSBMuxdSocketURL(in bundleURL: URL) -> URL? {
+        let url = usbmuxdSocketURL(in: bundleURL)
+        guard case let .success(fd) = VPhoneUnixSocket.connect(to: url.path) else {
+            return nil
+        }
+        close(fd)
+        return url
+    }
+
+    /// Environment variable assignment (`USBMUXD_SOCKET_ADDRESS=<path>`) for host
+    /// libimobiledevice tools targeting this Full-SIP VM.
+    public static func usbmuxdEnvironmentAssignment(in bundleURL: URL) -> String {
+        "\(usbmuxdSocketEnvironmentVariable)=\(usbmuxdSocketURL(in: bundleURL).path)"
     }
 
     /// True if `text` is a 96-hex-character (48-byte SHA-384) boot-manifest-hash.

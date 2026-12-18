@@ -510,6 +510,12 @@ void vphone_pg_get_stats(const vphone_pg_bridge_t *pg, uint64_t *gfx_r, uint64_t
     if (spi49)   *spi49   = obj ? atomic_load_explicit(&obj->_spi49, memory_order_relaxed) : 0ULL;
 }
 
+void *vphone_pg_get_iosurface_host_device(const vphone_pg_bridge_t *pg) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) return NULL;
+    return (__bridge void *)obj->_iosfcDevice;
+}
+
 /* ---------- Interactive AppKit Metal Window (vphone_hv_ui.h) ---------- */
 
 /* macOS virtual keycode (kVK_*) -> Linux evdev keycode (KEY_*). Returns 0 if unmapped. */

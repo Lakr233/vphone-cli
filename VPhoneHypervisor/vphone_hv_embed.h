@@ -52,6 +52,13 @@ typedef struct vphone_hv_config {
 
     vphone_hv_exit_cb on_exit;
     void *on_exit_ctx;
+
+    /* Tier-4 additive options (zero-initialized defaults preserve full ABI/source compatibility) */
+    bool disable_balloon;     /* Omit VirtIO-balloon (tvOS, HomePod, HomeView, watchOS, visionOS) */
+    bool dfu_mode;            /* Reserved for VirtualUSB DFU boot mode */
+    const char *usb_sock;     /* Reserved for VirtualUSB DFU/Recovery Unix socket */
+    const char *usbmuxd_sock; /* Reserved for VirtualUSB usbmuxd Unix socket */
+    const char *rom_path;     /* Reserved for OpenAVB boot ROM path */
 } vphone_hv_config_t;
 
 /* Lifecycle */

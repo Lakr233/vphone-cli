@@ -137,13 +137,13 @@ struct virtio_balloon_config { uint32_t num_pages, actual; } __attribute__((pack
 enum { VQ_DESC = 0, VQ_DRIVER = 1, VQ_DEVICE = 2 };
 typedef enum {
     DEV_KIND_NONE = 0, DEV_KIND_BLK, DEV_KIND_VSOCK, DEV_KIND_NET,
-    DEV_KIND_RNG, DEV_KIND_INPUT, DEV_KIND_SND, DEV_KIND_BALLOON
+    DEV_KIND_RNG, DEV_KIND_INPUT, DEV_KIND_SND, DEV_KIND_BALLOON, DEV_KIND_CUSTOM
 } dev_kind_t;
 typedef struct { uint16_t size, msix_vector, enable, last_avail_idx; uint64_t ring_addr[3]; } virtq_t;
 typedef struct {
     bool active, is_loopback, connecting, pending_shut_wr;
     int fd;
-    uint64_t local_cid, peer_cid;
+    uint64_t local_cid, peer_cid, connect_ms;
     uint32_t local_port, peer_port;
     uint32_t rx_cnt, last_cred_rx, tx_cnt, peer_buf_alloc, peer_fwd_cnt, shutdown_flags;
     uint8_t *out_buf;
@@ -168,16 +168,16 @@ typedef struct {
     bool running;
 } snd_stream_state_t;
 typedef struct { bool fire, is_msi; uint64_t addr; uint32_t data, spi; } pending_irq_t;
-typedef struct { uint8_t *base; uint32_t len; } iov_seg_t;
-typedef struct { iov_seg_t r[VIRTIO_MAX_IOV], w[VIRTIO_MAX_IOV]; uint32_t nr, r_bytes, nw, w_bytes; } vq_chain_t;
+typedef vphone_vq_iov_t iov_seg_t;
+typedef vphone_vq_chain_t vq_chain_t;
 
-typedef struct {
+struct vphone_pci_dev {
     vphone_pci_bus_t *bus;
     bool attached;
     dev_kind_t kind;
     uint32_t fallback_spi, class_code, bar[2], bar_size[2], device_feature_sel, driver_feature_sel;
-    uint16_t device_id, subsystem_id, pci_cmd, msix_ctrl, msix_config_vec, queue_sel, num_queues;
-    uint8_t cache_line_size, irq_line, device_status, config_generation, isr_status;
+    uint16_t vendor_id, device_id, subsystem_vendor_id, subsystem_id, pci_cmd, msix_ctrl, msix_nvec, msix_config_vec, queue_sel, num_queues;
+    uint8_t revision_id, cache_line_size, irq_line, device_status, config_generation, isr_status;
     uint64_t msix_pba, device_features, driver_features;
     const void *dev_cfg; uint32_t dev_cfg_len;
     uint32_t msix_table[NUM_MSIX_VECTORS][4]; /* [0]=addr_lo, [1]=addr_hi, [2]=data, [3]=ctrl */
@@ -230,8 +230,12 @@ typedef struct {
             uint64_t target_dram_bytes;
             bool auto_mode;
         } balloon;
+        struct {
+            vphone_pci_custom_virtio_ops_t ops;
+            void *ctx;
+        } custom;
     } u;
-} vphone_pci_dev_t;
+};
 
 struct vphone_pci_bus {
     uint8_t *guest_ram; uint64_t dram_base, dram_size;
@@ -296,7 +300,20 @@ static void dev_virtio_reset_locked(vphone_pci_dev_t *dev, snd_aq_ctx_t **dispos
     for (uint32_t i = 0; i < VIRTIO_MAX_Q; i++) {
         dev->vqs[i] = (virtq_t){ .size = VIRTIO_Q_MAX_SZ, .msix_vector = VIRTIO_MSI_NO_VEC };
     }
-    if (dev->kind == DEV_KIND_INPUT) {
+    if (dev->kind == DEV_KIND_VSOCK) {
+        for (int i = 0; i < VSOCK_MAX_CONNS; i++) {
+            vsock_conn_t *c = &dev->u.vsock.conns[i];
+            if (c->active) {
+                if (c->fd >= 0) { close(c->fd); c->fd = -1; }
+                free(c->out_buf);
+                c->out_buf = NULL;
+                c->out_len = c->out_off = c->out_cap = 0U;
+                c->pending_shut_wr = false;
+                c->connecting = false;
+                c->active = false;
+            }
+        }
+    } else if (dev->kind == DEV_KIND_INPUT) {
         dev->u.input.pending_head = dev->u.input.pending_tail = 0U;
     } else if (dev->kind == DEV_KIND_SND) {
         dev->u.snd.streams[0].running = false;
@@ -332,9 +349,13 @@ static void dev_init_common(vphone_pci_bus_t *bus, uint8_t slot, dev_kind_t kind
     memset(dev, 0, sizeof(*dev));
     pthread_mutex_init(&dev->lock, NULL);
     dev->bus = bus; dev->attached = true; dev->kind = kind; dev->fallback_spi = spi;
+    dev->vendor_id = VIRTIO_PCI_VENDOR; dev->subsystem_vendor_id = VIRTIO_PCI_VENDOR;
     dev->device_id = dev_id; dev->subsystem_id = sub_id; dev->class_code = cls;
+    dev->revision_id = VIRTIO_PCI_REV;
     dev->bar[0] = bar0; dev->bar[1] = bar1; dev->bar_size[0] = BAR0_SIZE; dev->bar_size[1] = BAR1_SIZE;
-    dev->msix_ctrl = NUM_MSIX_VECTORS - 1U; dev->num_queues = nq; dev->device_features = features;
+    uint16_t nvec = (nq + 1U <= NUM_MSIX_VECTORS) ? (uint16_t)(nq + 1U) : (uint16_t)NUM_MSIX_VECTORS;
+    dev->msix_nvec = nvec;
+    dev->msix_ctrl = nvec - 1U; dev->num_queues = nq; dev->device_features = features;
     for (uint32_t i = 0; i < NUM_MSIX_VECTORS; i++) dev->msix_table[i][3] = 1U;
     dev_virtio_reset_locked(dev, NULL);
 }
@@ -633,23 +654,43 @@ static void vsock_wakeup_worker(vphone_pci_dev_t *dev) {
     }
 }
 
+static uint64_t vsock_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
 static void *vsock_worker_main(void *arg) {
     vphone_pci_dev_t *dev = arg; uint8_t buf[4096];
     while (1) {
         struct pollfd pfds[VSOCK_MAX_CONNS + VSOCK_MAX_LISTENERS + 2];
         int conn_idx[VSOCK_MAX_CONNS + VSOCK_MAX_LISTENERS + 2];
         nfds_t nfds = 0;
+        pending_irq_t timeout_irqs[VSOCK_MAX_CONNS]; uint32_t timeout_nirq = 0;
         pthread_mutex_lock(&dev->lock);
         if (dev->u.vsock.stop) { pthread_mutex_unlock(&dev->lock); break; }
         pfds[nfds] = (struct pollfd){ .fd = dev->u.vsock.wakeup_pipe[0], .events = POLLIN }; conn_idx[nfds++] = -1;
         bool rx_ready = (dev->device_status & 0x04U) && dev->vqs[0].enable && dev->vqs[1].enable &&
                         vq_has_avail(dev->bus, &dev->vqs[0]);
-        if (rx_ready) {
-            for (int li = 0; li < VSOCK_MAX_LISTENERS; li++) {
-                if (dev->u.vsock.listeners[li].active && dev->u.vsock.listeners[li].listen_fd >= 0) {
-                    pfds[nfds] = (struct pollfd){ .fd = dev->u.vsock.listeners[li].listen_fd, .events = POLLIN };
-                    conn_idx[nfds++] = -2 - li;
+        uint64_t now_ms = vsock_now_ms();
+        /* Time out stale connecting handshakes so host clients never block for 120s on a dropped early REQ. */
+        for (int i = 0; i < VSOCK_MAX_CONNS; i++) {
+            vsock_conn_t *c = &dev->u.vsock.conns[i];
+            if (c->active && c->connecting && !c->is_loopback &&
+                c->connect_ms > 0ULL && now_ms - c->connect_ms >= 2000ULL) {
+                if (rx_ready && timeout_nirq < VSOCK_MAX_CONNS) {
+                    vsock_send_reply_locked(dev, c->peer_cid, c->local_cid, c->peer_port, c->local_port,
+                                            VSOCK_OP_RST, 0U, c->rx_cnt, NULL, 0U,
+                                            timeout_irqs, &timeout_nirq, VSOCK_MAX_CONNS);
                 }
+                vsock_close_conn_locked(c);
+            }
+        }
+        /* Always poll listeners so connections arriving before guest DRIVER_OK get rejected immediately instead of hanging in backlog. */
+        for (int li = 0; li < VSOCK_MAX_LISTENERS; li++) {
+            if (dev->u.vsock.listeners[li].active && dev->u.vsock.listeners[li].listen_fd >= 0) {
+                pfds[nfds] = (struct pollfd){ .fd = dev->u.vsock.listeners[li].listen_fd, .events = POLLIN };
+                conn_idx[nfds++] = -2 - li;
             }
         }
         for (int i = 0; i < VSOCK_MAX_CONNS; i++) {
@@ -668,6 +709,7 @@ static void *vsock_worker_main(void *arg) {
             }
         }
         pthread_mutex_unlock(&dev->lock);
+        if (timeout_nirq > 0U) dispatch_irqs(dev->bus, timeout_irqs, timeout_nirq);
         if (poll(pfds, nfds, 100) <= 0) continue;
         if (pfds[0].revents & POLLIN) { uint8_t d[32]; while (read(dev->u.vsock.wakeup_pipe[0], d, sizeof(d)) > 0) {} }
         pending_irq_t irqs[VSOCK_MAX_CONNS * 2]; uint32_t nirq = 0;
@@ -685,19 +727,25 @@ static void *vsock_worker_main(void *arg) {
                     uint32_t gport = ls->guest_port;
                     int fl = fcntl(cfd, F_GETFL, 0); if (fl >= 0) fcntl(cfd, F_SETFL, fl | O_NONBLOCK);
                     int nosig = 1; setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
-                    for (int wait_ms = 0; wait_ms < 50 && !dev->u.vsock.stop && !vq_has_avail(dev->bus, &dev->vqs[0]); wait_ms += 2) {
-                        pthread_mutex_unlock(&dev->lock);
-                        usleep(2000);
-                        pthread_mutex_lock(&dev->lock);
+                    if ((dev->device_status & 0x04U) && dev->vqs[0].enable && dev->vqs[1].enable) {
+                        for (int wait_ms = 0; wait_ms < 50 && !dev->u.vsock.stop && !vq_has_avail(dev->bus, &dev->vqs[0]); wait_ms += 2) {
+                            pthread_mutex_unlock(&dev->lock);
+                            usleep(2000);
+                            pthread_mutex_lock(&dev->lock);
+                        }
                     }
                     vsock_conn_t *nc = NULL;
-                    if (!dev->u.vsock.stop && dev->vqs[0].enable && vq_has_avail(dev->bus, &dev->vqs[0])) {
+                    bool guest_ready = !dev->u.vsock.stop && (dev->device_status & 0x04U) &&
+                                       dev->vqs[0].enable && dev->vqs[1].enable &&
+                                       vq_has_avail(dev->bus, &dev->vqs[0]);
+                    if (guest_ready) {
                         for (int i = 0; i < VSOCK_MAX_CONNS; i++) if (!dev->u.vsock.conns[i].active) { nc = &dev->u.vsock.conns[i]; break; }
                     }
                     if (nc) {
                         uint32_t hport = 40000U + (dev->u.vsock.next_host_port++ & 0x3fffU);
                         *nc = (vsock_conn_t){ .active = true, .connecting = true, .fd = cfd,
                                               .local_cid = dev->u.vsock.cfg.guest_cid, .peer_cid = 2ULL,
+                                              .connect_ms = vsock_now_ms(),
                                               .local_port = gport, .peer_port = hport };
                         vsock_send_reply_locked(dev, 2ULL, nc->local_cid, hport, nc->local_port,
                                                 VSOCK_OP_REQ, 0U, 0U, NULL, 0U, irqs, &nirq, max_irqs);
@@ -1636,7 +1684,8 @@ static uint32_t common_cfg_read32_locked(const vphone_pci_dev_t *dev, uint32_t a
 }
 
 static void common_cfg_write_locked(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_t val,
-                                    snd_aq_ctx_t **dispose_aq) {
+                                    snd_aq_ctx_t **dispose_aq, bool *out_reset,
+                                    bool *out_status_changed, uint8_t *out_status) {
     if ((sz == 8U || sz == 4U) && off >= 0x20U && off <= 0x34U) {
         if (dev->queue_sel >= dev->num_queues) return;
         uint64_t *p = &dev->vqs[dev->queue_sel].ring_addr[(off - 0x20U) / 8U];
@@ -1662,9 +1711,13 @@ static void common_cfg_write_locked(vphone_pci_dev_t *dev, uint32_t off, uint32_
         if (a == 0x10U && rem >= 2U) { dev->msix_config_vec = (v16 < NUM_MSIX_VECTORS) ? v16 : VIRTIO_MSI_NO_VEC; cur += 2U; }
         else if (a == 0x14U) {
             uint8_t v8 = (uint8_t)(val >> (cur * 8U));
-            if (!v8) dev_virtio_reset_locked(dev, dispose_aq);
-            else {
+            if (!v8) {
+                dev_virtio_reset_locked(dev, dispose_aq);
+                if (out_reset) *out_reset = true;
+            } else {
                 dev->device_status = v8;
+                if (out_status_changed) *out_status_changed = true;
+                if (out_status) *out_status = v8;
                 if (v8 & 0x04U) {
                     if (dev->kind == DEV_KIND_VSOCK) vsock_wakeup_worker(dev);
                     else if (dev->kind == DEV_KIND_NET) net_wakeup_worker(dev);
@@ -1685,9 +1738,17 @@ static uint64_t bar0_read(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz) {
     pthread_mutex_lock(&dev->lock);
     if (off < BAR0_NOTIFY) res = read_u32_window(common_cfg_read32_locked, dev, off, sz);
     else if (off == BAR0_ISR) { res = dev->isr_status; dev->isr_status = 0U; }
-    else if (off >= BAR0_DEVICE && off < BAR0_SIZE && dev->dev_cfg) {
-        for (uint32_t i = 0, coff = off - BAR0_DEVICE; i < sz && coff + i < dev->dev_cfg_len; i++) {
-            res |= ((uint64_t)((const uint8_t *)dev->dev_cfg)[coff + i] << (i * 8U));
+    else if (off >= BAR0_DEVICE && off < BAR0_SIZE) {
+        if (dev->kind == DEV_KIND_CUSTOM && dev->u.custom.ops.cfg_read) {
+            uint64_t (*fn)(vphone_pci_dev_t *, uint32_t, uint32_t, void *) = dev->u.custom.ops.cfg_read;
+            void *ctx = dev->u.custom.ctx;
+            pthread_mutex_unlock(&dev->lock);
+            return fn(dev, off - BAR0_DEVICE, sz, ctx);
+        }
+        if (dev->dev_cfg) {
+            for (uint32_t i = 0, coff = off - BAR0_DEVICE; i < sz && coff + i < dev->dev_cfg_len; i++) {
+                res |= ((uint64_t)((const uint8_t *)dev->dev_cfg)[coff + i] << (i * 8U));
+            }
         }
     }
     pthread_mutex_unlock(&dev->lock);
@@ -1702,29 +1763,54 @@ static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_
     pending_irq_t irqs[VSOCK_MAX_CONNS * 2]; uint32_t nirq = 0;
     const uint32_t max_irqs = VSOCK_MAX_CONNS * 2;
     snd_aq_ctx_t *dispose_aq = NULL;
+    bool custom_reset = false, custom_status_changed = false;
+    uint8_t custom_status = 0U;
+    void (*custom_notify_fn)(vphone_pci_dev_t *, uint16_t, void *) = NULL;
+    uint16_t custom_notify_qid = 0U;
+    void (*custom_cfg_wr_fn)(vphone_pci_dev_t *, uint32_t, uint32_t, uint64_t, void *) = NULL;
+    void (*custom_reset_fn)(vphone_pci_dev_t *, void *) = NULL;
+    void (*custom_status_fn)(vphone_pci_dev_t *, uint8_t, void *) = NULL;
+    void *custom_ctx = NULL;
+
     pthread_mutex_lock(&dev->lock);
     if (off < BAR0_NOTIFY) {
-        common_cfg_write_locked(dev, off, sz, val, &dispose_aq);
+        common_cfg_write_locked(dev, off, sz, val, &dispose_aq,
+                                &custom_reset, &custom_status_changed, &custom_status);
+        if (dev->kind == DEV_KIND_CUSTOM) {
+            custom_reset_fn = dev->u.custom.ops.on_reset;
+            custom_status_fn = dev->u.custom.ops.on_status_change;
+            custom_ctx = dev->u.custom.ctx;
+        }
     } else if (off >= BAR0_NOTIFY && off < BAR0_ISR) {
         uint16_t qid = (uint16_t)((off - BAR0_NOTIFY) / 4U);
         if (qid < dev->num_queues) {
-            pending_irq_t irq = {0};
-            if (dev->kind == DEV_KIND_VSOCK && qid == 0U) vsock_wakeup_worker(dev);
-            else if (dev->kind == DEV_KIND_VSOCK && qid == 1U) vsock_handle_tx_locked(dev, irqs, &nirq, max_irqs);
-            else if (dev->kind == DEV_KIND_NET && qid == 0U) net_wakeup_worker(dev);
-            else if (dev->kind == DEV_KIND_NET && qid == 1U) net_handle_tx_locked(dev, &irq);
-            else if (dev->kind == DEV_KIND_RNG && qid == 0U) rng_handle_queue_locked(dev, &irq);
-            else if (dev->kind == DEV_KIND_INPUT && qid == 0U) input_drain_events_locked(dev, &irq);
-            else if (dev->kind == DEV_KIND_INPUT && qid == 1U) input_handle_statusq_locked(dev, &irq);
-            else if (dev->kind == DEV_KIND_SND && qid == 0U) snd_handle_controlq_locked(dev, irqs, &nirq, max_irqs, &dispose_aq);
-            else if (dev->kind == DEV_KIND_SND && qid == 2U) snd_handle_txq_locked(dev, &irq);
-            else if (dev->kind == DEV_KIND_SND && qid == 3U) snd_handle_rxq_locked(dev, &irq);
-            else if (dev->kind == DEV_KIND_BALLOON && qid <= 1U) balloon_handle_queue_locked(dev, qid, &irq);
-            if (irq.fire && nirq < max_irqs) irqs[nirq++] = irq;
+            if (dev->kind == DEV_KIND_CUSTOM) {
+                custom_notify_fn = dev->u.custom.ops.on_queue_notify;
+                custom_notify_qid = qid;
+                custom_ctx = dev->u.custom.ctx;
+            } else {
+                pending_irq_t irq = {0};
+                if (dev->kind == DEV_KIND_VSOCK && qid == 0U) vsock_wakeup_worker(dev);
+                else if (dev->kind == DEV_KIND_VSOCK && qid == 1U) vsock_handle_tx_locked(dev, irqs, &nirq, max_irqs);
+                else if (dev->kind == DEV_KIND_NET && qid == 0U) net_wakeup_worker(dev);
+                else if (dev->kind == DEV_KIND_NET && qid == 1U) net_handle_tx_locked(dev, &irq);
+                else if (dev->kind == DEV_KIND_RNG && qid == 0U) rng_handle_queue_locked(dev, &irq);
+                else if (dev->kind == DEV_KIND_INPUT && qid == 0U) input_drain_events_locked(dev, &irq);
+                else if (dev->kind == DEV_KIND_INPUT && qid == 1U) input_handle_statusq_locked(dev, &irq);
+                else if (dev->kind == DEV_KIND_SND && qid == 0U) snd_handle_controlq_locked(dev, irqs, &nirq, max_irqs, &dispose_aq);
+                else if (dev->kind == DEV_KIND_SND && qid == 2U) snd_handle_txq_locked(dev, &irq);
+                else if (dev->kind == DEV_KIND_SND && qid == 3U) snd_handle_rxq_locked(dev, &irq);
+                else if (dev->kind == DEV_KIND_BALLOON && qid <= 1U) balloon_handle_queue_locked(dev, qid, &irq);
+                if (irq.fire && nirq < max_irqs) irqs[nirq++] = irq;
+            }
         }
     } else if (off >= BAR0_DEVICE && off < BAR0_SIZE) {
-        if (dev->kind == DEV_KIND_INPUT) input_cfg_write_locked(dev, off - BAR0_DEVICE, sz, val);
-        else if (dev->kind == DEV_KIND_BALLOON) {
+        if (dev->kind == DEV_KIND_CUSTOM) {
+            custom_cfg_wr_fn = dev->u.custom.ops.cfg_write;
+            custom_ctx = dev->u.custom.ctx;
+        } else if (dev->kind == DEV_KIND_INPUT) {
+            input_cfg_write_locked(dev, off - BAR0_DEVICE, sz, val);
+        } else if (dev->kind == DEV_KIND_BALLOON) {
             uint32_t coff = off - BAR0_DEVICE;
             for (uint32_t i = 0; i < sz; i++) {
                 uint32_t a = coff + i;
@@ -1739,6 +1825,10 @@ static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_
     pthread_mutex_unlock(&dev->lock);
     if (dispose_aq) snd_aq_dispose_list(dispose_aq);
     dispatch_irqs(dev->bus, irqs, nirq);
+    if (custom_reset && custom_reset_fn) custom_reset_fn(dev, custom_ctx);
+    if (custom_status_changed && custom_status_fn) custom_status_fn(dev, custom_status, custom_ctx);
+    if (custom_notify_fn) custom_notify_fn(dev, custom_notify_qid, custom_ctx);
+    if (custom_cfg_wr_fn) custom_cfg_wr_fn(dev, off - BAR0_DEVICE, sz, val, custom_ctx);
 }
 
 static uint32_t msix_table_read32_locked(const vphone_pci_dev_t *dev, uint32_t aligned) {
@@ -1786,13 +1876,13 @@ static const uint32_t k_virtio_caps[17] = {
 static uint32_t pci_cfg_read32_locked(const vphone_pci_dev_t *dev, uint32_t a) {
     if (a >= 0x50U && a <= 0x90U) return k_virtio_caps[(a - 0x50U) / 4U];
     switch (a) {
-    case 0x00U: return ((uint32_t)dev->device_id << 16U) | VIRTIO_PCI_VENDOR;
+    case 0x00U: return ((uint32_t)dev->device_id << 16U) | dev->vendor_id;
     case 0x04U: return (((uint32_t)(PCI_STATUS_CAP_LIST |
                         ((dev->isr_status && !(dev->pci_cmd & PCI_CMD_INTX_DISABLE)) ? PCI_STATUS_INT_STATUS : 0U))) << 16U) | dev->pci_cmd;
-    case 0x08U: return (dev->class_code << 8U) | VIRTIO_PCI_REV;
+    case 0x08U: return (dev->class_code << 8U) | dev->revision_id;
     case 0x0cU: return dev->cache_line_size;
     case 0x10U: case 0x14U: return dev->bar[(a - 0x10U) >> 2U];
-    case 0x2cU: return ((uint32_t)dev->subsystem_id << 16U) | VIRTIO_PCI_VENDOR;
+    case 0x2cU: return ((uint32_t)dev->subsystem_id << 16U) | dev->subsystem_vendor_id;
     case 0x34U: return 0x40U;
     case 0x3cU: return (1U << 8U) | dev->irq_line;
     case 0x40U: return ((uint32_t)dev->msix_ctrl << 16U) | (0x50U << 8U) | PCI_CAP_MSIX;
@@ -1815,7 +1905,7 @@ static void pci_cfg_write32_locked(vphone_pci_dev_t *dev, uint32_t aligned, uint
     else if (aligned == 0x40U && (mask >> 16U)) {
         uint16_t m_hi = (uint16_t)(mask >> 16U), v_hi = (uint16_t)(val >> 16U);
         dev->msix_ctrl = (((dev->msix_ctrl & ~m_hi) | (v_hi & m_hi)) &
-                          (PCI_MSIX_ENABLE | PCI_MSIX_FUNC_MASK)) | (NUM_MSIX_VECTORS - 1U);
+                          (PCI_MSIX_ENABLE | PCI_MSIX_FUNC_MASK)) | (dev->msix_nvec - 1U);
         dev_flush_pending_msix_locked(dev, irqs, nirq);
     }
 }
@@ -1909,7 +1999,12 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
                 if (!dev->u.blk.read_only) fsync(dev->u.blk.fd);
                 close(dev->u.blk.fd);
             }
+        } else if (dev->kind == DEV_KIND_CUSTOM) {
+            if (dev->u.custom.ops.on_destroy) {
+                dev->u.custom.ops.on_destroy(dev, dev->u.custom.ctx);
+            }
         }
+        dev->attached = false;
         pthread_mutex_destroy(&dev->lock);
     }
     free(bus);
@@ -2330,4 +2425,112 @@ void vphone_pci_get_stats(const vphone_pci_bus_t *bus, uint64_t *r_cnt, uint64_t
     if (w_cnt)   *w_cnt   = bus ? atomic_load_explicit(&bus->w_cnt, memory_order_relaxed) : 0ULL;
     if (msi_cnt) *msi_cnt = bus ? atomic_load_explicit(&bus->msi_cnt, memory_order_relaxed) : 0ULL;
     if (fb_cnt)  *fb_cnt  = bus ? atomic_load_explicit(&bus->fb_cnt, memory_order_relaxed) : 0ULL;
+}
+
+/* ---- Generic Apple (0x106b) / Custom VirtIO-PCI Device Transport API ---- */
+vphone_pci_dev_t *vphone_pci_attach_custom(vphone_pci_bus_t *bus,
+                                           const vphone_pci_custom_virtio_desc_t *desc,
+                                           const vphone_pci_custom_virtio_ops_t *ops,
+                                           void *ctx) {
+    if (!bus || !desc || desc->num_queues == 0U || desc->num_queues > VIRTIO_MAX_Q) return NULL;
+    uint8_t slot = desc->slot;
+    if (slot == 0U) {
+        for (uint8_t s = VPHONE_PCI_SLOT_VT; s < MAX_PCI_SLOTS; s++) {
+            if (!bus->slots[s].attached) { slot = s; break; }
+        }
+    }
+    if (slot == 0U || slot >= MAX_PCI_SLOTS || bus->slots[slot].attached) return NULL;
+
+    uint64_t bar0_64 = VPHONE_PCIE_MMIO_BASE + (uint64_t)(slot - 1U) * 0x20000ULL;
+    uint64_t bar1_64 = bar0_64 + 0x10000ULL;
+    if (bar1_64 + BAR1_SIZE > VPHONE_PCIE_MMIO_BASE + VPHONE_PCIE_MMIO_SIZE) return NULL;
+
+    uint16_t vendor_id = desc->vendor_id ? desc->vendor_id : VIRTIO_PCI_VENDOR;
+    uint16_t sub_vendor = desc->subsystem_vendor_id ? desc->subsystem_vendor_id : vendor_id;
+    uint16_t sub_id = desc->subsystem_id ? desc->subsystem_id : desc->device_id;
+    uint8_t rev_id = desc->revision_id ? desc->revision_id : VIRTIO_PCI_REV;
+    uint64_t feats = desc->device_features ? desc->device_features : VIRTIO_F_VERSION_1;
+    uint32_t spi = VPHONE_GICM_SPI_BASE + (uint32_t)(slot - 1U);
+
+    dev_init_common(bus, slot, DEV_KIND_CUSTOM, desc->device_id, sub_id, desc->class_code,
+                    (uint32_t)bar0_64, (uint32_t)bar1_64, spi, desc->num_queues, feats);
+    vphone_pci_dev_t *dev = &bus->slots[slot];
+    dev->vendor_id = vendor_id;
+    dev->subsystem_vendor_id = sub_vendor;
+    dev->revision_id = rev_id;
+    dev->dev_cfg = desc->dev_cfg;
+    dev->dev_cfg_len = desc->dev_cfg ? desc->dev_cfg_len : 0U;
+    if (ops) dev->u.custom.ops = *ops;
+    dev->u.custom.ctx = ctx;
+    return dev;
+}
+
+bool vphone_vq_has_avail(vphone_pci_dev_t *dev, uint16_t qid) {
+    if (!dev || !dev->attached || !dev->bus) return false;
+    pthread_mutex_lock(&dev->lock);
+    bool avail = (qid < dev->num_queues) ? vq_has_avail(dev->bus, &dev->vqs[qid]) : false;
+    pthread_mutex_unlock(&dev->lock);
+    return avail;
+}
+
+bool vphone_vq_pop(vphone_pci_dev_t *dev, uint16_t qid, uint16_t *out_head, vphone_vq_chain_t *out_chain) {
+    if (!dev || !dev->attached || !dev->bus || !out_head || !out_chain) return false;
+    pthread_mutex_lock(&dev->lock);
+    bool ok = (qid < dev->num_queues) ? vq_pop(dev->bus, &dev->vqs[qid], out_head, out_chain) : false;
+    pthread_mutex_unlock(&dev->lock);
+    return ok;
+}
+
+uint32_t vphone_vq_read_chain(const vphone_vq_chain_t *chain, uint32_t off, void *dst, uint32_t len) {
+    if (!chain || !dst || len == 0U) return 0U;
+    return iov_copy(chain->r, chain->nr, off, dst, len, false);
+}
+
+uint32_t vphone_vq_write_chain(const vphone_vq_chain_t *chain, uint32_t off, const void *src, uint32_t len) {
+    if (!chain || !src || len == 0U) return 0U;
+    return iov_copy(chain->w, chain->nw, off, (void *)(uintptr_t)src, len, true);
+}
+
+void vphone_vq_complete(vphone_pci_dev_t *dev, uint16_t qid, uint16_t head, uint32_t used_len) {
+    if (!dev || !dev->attached || !dev->bus) return;
+    pending_irq_t irq = {0};
+    pthread_mutex_lock(&dev->lock);
+    if (qid < dev->num_queues && dev->vqs[qid].enable) {
+        bool notify = false;
+        vq_push(dev->bus, &dev->vqs[qid], head, used_len, &notify);
+        if (notify) dev_prepare_irq_locked(dev, dev->vqs[qid].msix_vector, 1U, &irq);
+    }
+    pthread_mutex_unlock(&dev->lock);
+    if (irq.fire) dispatch_irqs(dev->bus, &irq, 1U);
+}
+
+void vphone_pci_dev_notify_config(vphone_pci_dev_t *dev) {
+    if (!dev || !dev->attached || !dev->bus) return;
+    pending_irq_t irq = {0};
+    pthread_mutex_lock(&dev->lock);
+    dev->config_generation++;
+    dev_prepare_irq_locked(dev, dev->msix_config_vec, 2U, &irq);
+    pthread_mutex_unlock(&dev->lock);
+    if (irq.fire) dispatch_irqs(dev->bus, &irq, 1U);
+}
+
+uint64_t vphone_pci_dev_driver_features(vphone_pci_dev_t *dev) {
+    if (!dev || !dev->attached) return 0ULL;
+    pthread_mutex_lock(&dev->lock);
+    uint64_t f = dev->driver_features;
+    pthread_mutex_unlock(&dev->lock);
+    return f;
+}
+
+uint8_t vphone_pci_dev_status(vphone_pci_dev_t *dev) {
+    if (!dev || !dev->attached) return 0U;
+    pthread_mutex_lock(&dev->lock);
+    uint8_t st = dev->device_status;
+    pthread_mutex_unlock(&dev->lock);
+    return st;
+}
+
+void *vphone_pci_gpa_to_hva(vphone_pci_dev_t *dev, uint64_t gpa, uint64_t len) {
+    if (!dev || !dev->bus) return NULL;
+    return gpa_to_host(dev->bus, gpa, len);
 }

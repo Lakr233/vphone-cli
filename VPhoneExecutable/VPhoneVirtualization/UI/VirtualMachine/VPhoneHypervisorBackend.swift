@@ -132,6 +132,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         case resumeFailed(Int32)
         case networkLinkFailed(Int32)
         case balloonConfigureFailed(Int32)
+        case balloonDisabled
 
         var errorDescription: String? {
             switch self {
@@ -149,6 +150,8 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
                 "Could not update Hypervisor network link state (error \(code))."
             case let .balloonConfigureFailed(code):
                 "Could not configure Hypervisor memory balloon (error \(code))."
+            case .balloonDisabled:
+                "VirtIO memory balloon is disabled for this Hypervisor session."
             }
         }
 
@@ -171,10 +174,28 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         }
     }
 
+    /// Tier-4 session options prepared from the VM bundle and manifest.
+    ///
+    /// Keeping these fields grouped here allows wiring Track 1/Track 2's
+    /// `vphone_hv_config_t` additions (`disable_balloon`, `dfu_mode`, `usb_sock`,
+    /// `usbmuxd_sock`, `rom_path`) in `applyTier4Config(_:to:own:)` in 5 lines.
+    struct Tier4SessionPlan: Sendable {
+        let disableBalloon: Bool
+        let dfuMode: Bool
+        let usbSocketPath: String
+        let usbmuxdSocketPath: String
+        let romPath: String?
+    }
+
     let controlSocketPath: String
     let cameraSocketPath: String
+    let usbSocketPath: String
+    let usbmuxdSocketPath: String
     let hasNetworkDevice: Bool
+    let isBalloonEnabled: Bool
+    let isDFU: Bool
 
+    private let memoryMB: UInt64
     private let hooks: VPhoneHypervisorHooks
     private let session: VPhoneHypervisorHooks.Session
     private var ownedCStrings: [UnsafeMutablePointer<CChar>]
@@ -197,6 +218,9 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         ecid: UInt64,
         controlSockPath: String,
         cameraSockPath: String,
+        usbSockPath: String,
+        usbmuxdSockPath: String,
+        balloonEnabled: Bool,
         balloonFloorBytes: UInt64,
         headless: Bool,
         onExit: @escaping @Sendable (Int32, String?) -> Void,
@@ -204,15 +228,33 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         self.hooks = hooks
         controlSocketPath = controlSockPath
         cameraSocketPath = cameraSockPath
+        usbSocketPath = usbSockPath
+        usbmuxdSocketPath = usbmuxdSockPath
         hasNetworkDevice = (netFD ?? -1) >= 0
+        isBalloonEnabled = balloonEnabled
+        isDFU = options.isDFU
+        memoryMB = options.memorySize / (1024 * 1024)
 
         let bundleURL = options.configURL.deletingLastPathComponent()
         let bundle = VPhoneBundle(url: bundleURL, manifest: manifest)
-        try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         let fwDir = VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundleURL)
+        if !options.isDFU {
+            try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
+        }
 
+        let resolvedBootROM = options.romURL.flatMap {
+            FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil
+        }
         let resolvedSEPRom = VPhoneHypervisorBootPlanner.resolveOpenSEP(for: bundle)
             ?? options.sepRomURL.flatMap { FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil }
+
+        let tier4Plan = Tier4SessionPlan(
+            disableBalloon: !balloonEnabled,
+            dfuMode: options.isDFU,
+            usbSocketPath: usbSockPath,
+            usbmuxdSocketPath: usbmuxdSockPath,
+            romPath: resolvedBootROM?.path,
+        )
 
         var cStrings: [UnsafeMutablePointer<CChar>] = []
         func own(_ string: String?) -> UnsafePointer<CChar>? {
@@ -247,16 +289,17 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.ecid = ecid
         cfg.cpu_count = UInt32(max(1, min(options.cpuCount, 8)))
         cfg.memory_bytes = options.memorySize
-        cfg.min_memory_bytes = balloonFloorBytes
-        cfg.screen_width = UInt32(options.screenWidth)
-        cfg.screen_height = UInt32(options.screenHeight)
-        cfg.screen_ppi = UInt32(options.screenPPI)
+        cfg.min_memory_bytes = balloonEnabled ? balloonFloorBytes : 0
+        cfg.screen_width = UInt32(max(1, options.screenWidth))
+        cfg.screen_height = UInt32(max(1, options.screenHeight))
+        cfg.screen_ppi = UInt32(max(1, options.screenPPI))
         cfg.net_fd = sessionNetFD
         cfg.gdb_port = Int32(options.kernelDebugPort ?? 0)
         cfg.headless = headless
         cfg.enable_stdin_rx = true
         cfg.on_exit = Self.cExitCallback
         cfg.on_exit_ctx = contextBox.toOpaque()
+        Self.applyTier4Config(tier4Plan, to: &cfg, own: own)
 
         var errBuf = [CChar](repeating: 0, count: 512)
         let created = errBuf.withUnsafeMutableBufferPointer { buf in
@@ -289,6 +332,29 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             free(ptr)
         }
         ownedCStrings.removeAll()
+    }
+
+    // MARK: - Tier-4 Config Bridge
+
+    /// Applies Tier-4 session options onto `vphone_hv_config_t`.
+    ///
+    /// Keeps `min_memory_bytes == 0` and `disable_balloon == true` whenever the
+    /// VirtIO balloon is excluded (tvOS, HomePod, HomeView, watchOS, visionOS,
+    /// DFU, or unpatched kernels), and forwards the per-VM VirtualUSB / usbmuxd
+    /// socket paths, DFU flag, and boot ROM path to `libvphone_hv.a`.
+    private static func applyTier4Config(
+        _ plan: Tier4SessionPlan,
+        to cfg: inout vphone_hv_config_t,
+        own: (String?) -> UnsafePointer<CChar>?,
+    ) {
+        if plan.disableBalloon {
+            cfg.min_memory_bytes = 0
+        }
+        cfg.disable_balloon = plan.disableBalloon
+        cfg.dfu_mode = plan.dfuMode
+        cfg.usb_sock = own(plan.usbSocketPath)
+        cfg.usbmuxd_sock = own(plan.usbmuxdSocketPath)
+        cfg.rom_path = own(plan.romPath)
     }
 
     // MARK: - Lifecycle
@@ -340,6 +406,16 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     // MARK: - Balloon
 
     func balloonQuery() -> BalloonSnapshot {
+        guard isBalloonEnabled else {
+            return BalloonSnapshot(
+                currentMB: memoryMB,
+                targetMB: memoryMB,
+                minMB: 0,
+                inflatedPages: 0,
+                reclaimed16K: 0,
+                autoMode: false,
+            )
+        }
         var currentMB: UInt64 = 0
         var targetMB: UInt64 = 0
         var minMB: UInt64 = 0
@@ -366,6 +442,9 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     }
 
     func balloonConfigure(targetMB: Int64, minMB: Int64, auto: Int32) throws {
+        guard isBalloonEnabled else {
+            throw BackendError.balloonDisabled
+        }
         let rc = hooks.sessionBalloonConfigure(session, targetMB, minMB, auto)
         guard rc == 0 else { throw BackendError.balloonConfigureFailed(rc) }
     }
