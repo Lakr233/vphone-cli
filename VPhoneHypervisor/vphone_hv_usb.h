@@ -222,6 +222,9 @@ void     vphone_usb_mmio_write(vphone_usb_t *usb, uint64_t off, uint32_t size, u
 uint32_t vphone_usb_pci_cfg_read(vphone_usb_t *usb, uint32_t off, uint32_t size);
 void     vphone_usb_pci_cfg_write(vphone_usb_t *usb, uint32_t off, uint32_t size, uint32_t val);
 
+/* VirtIO-PCI device status change handler (e.g. DRIVER_OK bit 0x04). */
+void vphone_usb_pci_status_change(vphone_usb_t *usb, uint8_t status);
+
 /* VirtIO-PCI queue notify handler (qidx 0 = Host->Guest event, qidx 1 = Guest->Host cmd). */
 void vphone_usb_vq_notify(vphone_usb_t *usb, uint16_t qidx);
 

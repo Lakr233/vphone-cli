@@ -183,6 +183,7 @@ static bool avp_load_scaler_syms(void) {
 typedef struct {
     vphone_pci_dev_t         *pci_dev;
     const vphone_pg_bridge_t *pg;
+    pthread_mutex_t           lifecycle_lock;
     pthread_mutex_t           lock;
     CFTypeRef                 session;
     CMBlockBufferOpaqueRef   *fifo;
@@ -287,7 +288,12 @@ static void vt_drain_vq1(avp_vt_ctx_t *ctx) {
     }
 }
 
-static bool vt_create_session(avp_vt_ctx_t *ctx) {
+static bool vt_create_session_lifecycle_locked(avp_vt_ctx_t *ctx) {
+    pthread_mutex_lock(&ctx->lock);
+    bool already_destroyed = ctx->destroyed;
+    pthread_mutex_unlock(&ctx->lock);
+    if (already_destroyed) return false;
+
     avp_vt_ctx_t *raw_ctx = ctx;
     CFTypeRef new_sess = NULL;
     int32_t st = g_vt_syms.vt_create(^(CMBlockBufferOpaqueRef msg) {
@@ -311,8 +317,10 @@ static bool vt_create_session(avp_vt_ctx_t *ctx) {
     }
 
     CFTypeRef old_sess = NULL;
+    bool destroyed = false;
     pthread_mutex_lock(&ctx->lock);
-    if (ctx->destroyed) {
+    destroyed = ctx->destroyed;
+    if (destroyed) {
         old_sess = new_sess;
     } else {
         old_sess = ctx->session;
@@ -325,7 +333,14 @@ static bool vt_create_session(avp_vt_ctx_t *ctx) {
         g_vt_syms.vt_complete_invalidate(old_sess);
         CFRelease(old_sess);
     }
-    return !ctx->destroyed;
+    return !destroyed;
+}
+
+static bool vt_create_session(avp_vt_ctx_t *ctx) {
+    pthread_mutex_lock(&ctx->lifecycle_lock);
+    bool ok = vt_create_session_lifecycle_locked(ctx);
+    pthread_mutex_unlock(&ctx->lifecycle_lock);
+    return ok;
 }
 
 static void vt_handle_vq0(vphone_pci_dev_t *dev, avp_vt_ctx_t *ctx) {
@@ -372,11 +387,12 @@ static void vt_handle_vq0(vphone_pci_dev_t *dev, avp_vt_ctx_t *ctx) {
                                     memcpy(&mid_be, dst + 8U + i * 8U, 8U);
                                     uint64_t mid = OSSwapBigToHostInt64(mid_be);
                                     if (mid == 0ULL) break;
-                                    mapping_ids[surface_count] = mid;
-                                    if (ioDev) {
-                                        surfaces[surface_count] = avp_retain_surface(ioDev, mid);
+                                    IOSurfaceRef surf = ioDev ? avp_retain_surface(ioDev, mid) : NULL;
+                                    if (surf) {
+                                        surfaces[surface_count] = surf;
+                                        mapping_ids[surface_count] = mid;
+                                        surface_count++;
                                     }
-                                    surface_count++;
                                 }
                                 if (surface_count > 0U) {
                                     atomic_fetch_add_explicit(&g_avp_stats.vt_subs,
@@ -429,6 +445,7 @@ static void vt_on_reset(vphone_pci_dev_t *dev, void *opaque) {
     avp_vt_ctx_t *ctx = (avp_vt_ctx_t *)opaque;
     if (!ctx) return;
 
+    pthread_mutex_lock(&ctx->lifecycle_lock);
     CFTypeRef old_sess = NULL;
     bool destroyed = false;
     pthread_mutex_lock(&ctx->lock);
@@ -444,28 +461,17 @@ static void vt_on_reset(vphone_pci_dev_t *dev, void *opaque) {
         CFRelease(old_sess);
     }
     if (!destroyed) {
-        (void)vt_create_session(ctx);
+        (void)vt_create_session_lifecycle_locked(ctx);
     }
+    pthread_mutex_unlock(&ctx->lifecycle_lock);
 }
 
 static void vt_on_destroy(vphone_pci_dev_t *dev, void *opaque) {
+    (void)dev;
     avp_vt_ctx_t *ctx = (avp_vt_ctx_t *)opaque;
     if (!ctx) return;
 
-    /* Best-effort: deliver TerminateAllSessionsMessage if guest has a pending VQ 1 descriptor. */
-    if (dev && vphone_vq_has_avail(dev, 1U)) {
-        CMBlockBufferOpaqueRef term_msg = NULL;
-        if (g_vt_syms.vt_terminate_msg(&term_msg) == 0 && term_msg) {
-            uint16_t head = 0U;
-            vphone_vq_chain_t chain;
-            if (vphone_vq_pop(dev, 1U, &head, &chain)) {
-                uint32_t wlen = vt_write_blockbuf_to_chain(&chain, term_msg);
-                vphone_vq_complete(dev, 1U, head, wlen);
-            }
-            CFRelease(term_msg);
-        }
-    }
-
+    pthread_mutex_lock(&ctx->lifecycle_lock);
     CFTypeRef sess = NULL;
     pthread_mutex_lock(&ctx->lock);
     ctx->destroyed = true;
@@ -479,7 +485,9 @@ static void vt_on_destroy(vphone_pci_dev_t *dev, void *opaque) {
         g_vt_syms.vt_complete_invalidate(sess);
         CFRelease(sess);
     }
+    pthread_mutex_unlock(&ctx->lifecycle_lock);
 
+    pthread_mutex_destroy(&ctx->lifecycle_lock);
     pthread_mutex_destroy(&ctx->lock);
     free(ctx->fifo);
     free(ctx);
@@ -491,6 +499,7 @@ int vphone_pci_attach_avp_videotoolbox(vphone_pci_bus_t *bus, const vphone_pg_br
     avp_vt_ctx_t *ctx = calloc(1U, sizeof(*ctx));
     if (!ctx) return -1;
     ctx->pg = pg;
+    pthread_mutex_init(&ctx->lifecycle_lock, NULL);
     pthread_mutex_init(&ctx->lock, NULL);
 
     vphone_pci_custom_virtio_desc_t desc = {
@@ -512,6 +521,7 @@ int vphone_pci_attach_avp_videotoolbox(vphone_pci_bus_t *bus, const vphone_pg_br
 
     ctx->pci_dev = vphone_pci_attach_custom(bus, &desc, &ops, ctx);
     if (!ctx->pci_dev) {
+        pthread_mutex_destroy(&ctx->lifecycle_lock);
         pthread_mutex_destroy(&ctx->lock);
         free(ctx);
         return -1;
@@ -629,14 +639,15 @@ static void scaler_handle_op1(vphone_pci_dev_t *dev, avp_scaler_ctx_t *ctx,
 
 static void scaler_handle_op2(vphone_pci_dev_t *dev, avp_scaler_ctx_t *ctx,
                               uint8_t *buf, uint32_t len) {
-    bool has_bulk = (vphone_pci_dev_driver_features(dev) & SCALER_F_BULK_ATTACHMENTS) != 0ULL;
-    size_t min_len = has_bulk ? SCALER_OP2_MIN_LEN_BULK : SCALER_OP2_MIN_LEN_BASE;
+    bool has_bulk_feat = (vphone_pci_dev_driver_features(dev) & SCALER_F_BULK_ATTACHMENTS) != 0ULL;
+    size_t min_len = has_bulk_feat ? SCALER_OP2_MIN_LEN_BULK : SCALER_OP2_MIN_LEN_BASE;
     if (len < min_len) {
         atomic_fetch_add_explicit(&g_avp_stats.scaler_errs, 1ULL, memory_order_relaxed);
         return;
     }
 
-    size_t tail_off = has_bulk ? ((size_t)len - SCALER_OP2_BULK_TAIL_LEN) : (size_t)len;
+    bool has_bulk_tail = ((size_t)len >= SCALER_OP2_MIN_LEN_BULK);
+    size_t tail_off = has_bulk_tail ? ((size_t)len - SCALER_OP2_BULK_TAIL_LEN) : (size_t)len;
     uint64_t src_mid = 0ULL, dst_mid = 0ULL;
     memcpy(&src_mid, buf + tail_off - 0x458U, 8U);
     memcpy(&dst_mid, buf + tail_off - 0x450U, 8U);
@@ -679,8 +690,8 @@ static void scaler_handle_op2(vphone_pci_dev_t *dev, avp_scaler_ctx_t *ctx,
             memcpy(&out_mode, buf + base + 0x14U, 4U);
             memcpy(&out_size, buf + base + 0x20U, 4U);
 
-            if (in_mode > 6 || in_size > SCALER_AUX_IN_MAX_BYTES ||
-                out_mode > 3 || out_size > SCALER_AUX_OUT_MAX_BYTES) {
+            if ((uint32_t)in_mode > 6U || in_size > SCALER_AUX_IN_MAX_BYTES ||
+                (uint32_t)out_mode > 3U || out_size > SCALER_AUX_OUT_MAX_BYTES) {
                 aux_ok = false;
                 break;
             }
@@ -708,7 +719,7 @@ static void scaler_handle_op2(vphone_pci_dev_t *dev, avp_scaler_ctx_t *ctx,
 
     if (aux_ok) {
         int32_t rc = g_scaler_syms.paravirt_process(ctx->accel, buf, len);
-        if (has_aux) {
+        if (rc == 0 && has_aux) {
             for (uint32_t p = 0U; p < SCALER_AUX_PAIRS; p++) {
                 if (!out_bufs[p] || out_sizes[p] == 0U) continue;
                 size_t out_tbl_off = tail_off - 0x448U + (size_t)(2U * p + 1U) * SCALER_AUX_SG_TABLE_SIZE;

@@ -1,6 +1,8 @@
 #ifndef VPHONE_USB_SOCKET_H
 #define VPHONE_USB_SOCKET_H
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "libirecovery.h"
 
@@ -45,6 +47,9 @@ typedef struct __attribute__((packed)) {
     char     product_string[128];
 } vphone_usb_sock_info_t;
 
+void        vphone_usb_socket_set_path(const char *path);
+bool        vphone_usb_socket_copy_path(char *out_buf, size_t out_cap);
+bool        vphone_usb_socket_copy_override_path(char *out_buf, size_t out_cap);
 const char *vphone_usb_socket_get_path(void);
 int         vphone_usb_socket_connect(const char *path);
 void        vphone_usb_socket_close(int fd);
