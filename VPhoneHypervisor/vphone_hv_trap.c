@@ -535,14 +535,17 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
             }
         } else if (pop == 9U && vphone_hv_t_cpu->pending_x16 == 9ULL) {
-            uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1;
-            if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
-                atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
-                uint64_t sl2 = vphone_hv_guest_l1_to_l2(x0, x1);
+            /* sptm_nest_region(grand->ttep=x0, subord->ttep=x1, vaddr=x2, npages=x3) */
+            uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1, x2 = vphone_hv_t_cpu->pending_x2;
+            if (vphone_hv_valid_dram(x1, VPHONE_PAGE_SZ)) {
+                atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x1)], 1, memory_order_release);
+                uint64_t sl2 = vphone_hv_guest_l1_to_l2(x1, x2);
                 if (sl2) vphone_shadow_mark_shared_l2(sl2);
                 vphone_shadow_bump_shared_l2_gen();
-                atomic_fetch_add_explicit(&vphone_hv_g_nested_full_seq, 1, memory_order_release);
-                kick_bcast = true;
+            }
+            if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
+                atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
+                kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
             }
         } else if (pop == 10U && vphone_hv_t_cpu->pending_x16 == 10ULL) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1, x2 = vphone_hv_t_cpu->pending_x2;
