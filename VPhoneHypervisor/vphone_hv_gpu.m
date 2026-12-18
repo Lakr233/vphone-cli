@@ -194,6 +194,62 @@ static inline VPhonePGBridgeObj *pg_live(__weak VPhonePGBridgeObj *w) {
     return (s && !atomic_load_explicit(&s->_destroyed, memory_order_acquire)) ? s : nil;
 }
 
+#if defined(__aarch64__)
+/* When PGDevice runs in-process (enableProcessIsolation = NO) with PGMemoryMapDescriptor,
+ * _PGDevice creates PGLocalTask instances. On macOS 26.x, PGLocalTask implements
+ * cursorFromVirtualOffsetInternal:length:needWritable: but inherits PGBaseTask's stub
+ * writableCursorFromVirtualOffset:length: (which calls abort()). Forward the missing
+ * override while preserving x8 (C++ std::shared_ptr indirect return) and setting w4 = 1. */
+SEL g_vphone_pg_sel_cursor_internal = NULL;
+IMP g_vphone_pg_imp_cursor_internal = NULL;
+__attribute__((naked))
+static void vphone_pg_local_writable_cursor_trampoline(void) {
+    __asm__ volatile(
+        "adrp x9, _g_vphone_pg_sel_cursor_internal@PAGE\n"
+        "ldr  x1, [x9, _g_vphone_pg_sel_cursor_internal@PAGEOFF]\n"
+        "mov  w4, #1\n"
+        "adrp x9, _g_vphone_pg_imp_cursor_internal@PAGE\n"
+        "ldr  x9, [x9, _g_vphone_pg_imp_cursor_internal@PAGEOFF]\n"
+        "br   x9\n"
+    );
+}
+#endif
+
+static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev) {
+#if defined(__aarch64__)
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class localTaskCls = objc_getClass("PGLocalTask");
+        if (!localTaskCls) return;
+        Class superCls = class_getSuperclass(localTaskCls);
+        if (!superCls) return;
+        SEL selInt = sel_registerName("cursorFromVirtualOffsetInternal:length:needWritable:");
+        SEL selWr = sel_registerName("writableCursorFromVirtualOffset:length:");
+        Method mInt = class_getInstanceMethod(localTaskCls, selInt);
+        Method mWr = class_getInstanceMethod(localTaskCls, selWr);
+        Method mBase = class_getInstanceMethod(superCls, selWr);
+        if (mInt && mWr && mBase && method_getImplementation(mWr) == method_getImplementation(mBase)) {
+            g_vphone_pg_sel_cursor_internal = selInt;
+            g_vphone_pg_imp_cursor_internal = method_getImplementation(mInt);
+            class_addMethod(localTaskCls, selWr, (IMP)vphone_pg_local_writable_cursor_trampoline,
+                            method_getTypeEncoding(mBase));
+        }
+    });
+#endif
+    /* _PGDevice initWithDescriptor: enables _supportsLarge{User,Kernel}Tasks whenever
+     * memoryMapDescriptor is set, even with enableProcessIsolation = NO where PGLocalTask
+     * enforces a 32 GiB task limit and throws "Task size too large" for >32 GiB requests. */
+    Class pgCls = object_getClass(pgDev);
+    const char *boolIvars[2] = { "_supportsLargeUserTasks", "_supportsLargeKernelTasks" };
+    for (size_t i = 0; i < 2; i++) {
+        Ivar iv = class_getInstanceVariable(pgCls, boolIvars[i]);
+        const char *enc = iv ? ivar_getTypeEncoding(iv) : NULL;
+        if (enc && (enc[0] == 'B' || enc[0] == 'c')) {
+            *(bool *)((uint8_t *)(__bridge void *)pgDev + ivar_getOffset(iv)) = false;
+        }
+    }
+}
+
 vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
                                         uint32_t width, uint32_t height, uint32_t ppi,
                                         vphone_spi_fn spi_cb, void *spi_ctx) {
@@ -244,6 +300,7 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
             if (fn) pgDev = fn(devDesc);
         }
         if (!pgDev) return NULL;
+        vphone_pg_patch_inprocess_compat(pgDev);
         obj->_pgDevice = pgDev;
         if (obj->_iosfcDevice) {
             Ivar iv = class_getInstanceVariable([pgDev class], "_mapperService");
