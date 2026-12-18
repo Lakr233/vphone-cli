@@ -4,7 +4,6 @@
 #import <objc/runtime.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
-#include <notify.h>
 #include <os/lock.h>
 
 #ifndef VP_ATTITUDE_MANAGER_CLASS
@@ -15,16 +14,7 @@
 
 static NSRecursiveLock *configurationLock;
 static NSHashTable *sessions;
-static VPhoneAttitudeState configuration;
-static int notificationToken;
 static char sessionKey;
-
-static VPhoneAttitudeState VPhoneCurrentAttitude(void) {
-    [configurationLock lock];
-    VPhoneAttitudeState value = configuration;
-    [configurationLock unlock];
-    return value;
-}
 
 // Preserve the actual implementations, including calls they make to each other.
 static void (*startPolling)(id, SEL);
@@ -67,7 +57,7 @@ static const CMAttitudeReferenceFrame VPhoneSimulatedFrames = CMAttitudeReferenc
 - (BOOL)simulating {
     CMAttitudeReferenceFrame frame = self.frame;
     BOOL oneFrame = frame && (frame & (frame - 1)) == 0; // Core Motion takes exactly one frame.
-    return self.active && oneFrame && (frame & VPhoneSimulatedFrames) && VPhoneCurrentAttitude().enabled;
+    return self.active && oneFrame && (frame & VPhoneSimulatedFrames) && VPhoneDeviceMotionEnabled();
 }
 - (void)reschedule {
     @synchronized (self) {
@@ -80,8 +70,7 @@ static const CMAttitudeReferenceFrame VPhoneSimulatedFrames = CMAttitudeReferenc
 - (void)tick {
     @synchronized (self) {
         if (![self simulating]) return;
-        self.latest = [[VPhoneAttitudeSample alloc] initWithState:VPhoneCurrentAttitude()
-            timestamp:NSProcessInfo.processInfo.systemUptime];
+        self.latest = VPhoneLiveMotion();
         if (!self.handler || self.queuedGeneration) return;
         NSUInteger generation = self.generation;
         self.queuedGeneration = @(generation);
@@ -259,7 +248,7 @@ static void VPhoneInterval(id manager, SEL selector, NSTimeInterval value) {
     [VPhoneSession(manager) reschedule];
 }
 static BOOL VPhoneAvailable(id manager, SEL selector) {
-    return VPhoneCurrentAttitude().enabled || isAvailable(manager, selector);
+    return VPhoneDeviceMotionEnabled() || isAvailable(manager, selector);
 }
 // The getters take no lock that a caller of a native method may hold.
 static BOOL VPhoneActive(id manager, SEL selector) {
@@ -275,14 +264,11 @@ static CMAttitudeReferenceFrame VPhoneFrame(id manager, SEL selector) {
 }
 static CMAttitudeReferenceFrame VPhoneFrames(id manager, SEL selector) {
     CMAttitudeReferenceFrame frames = availableFrames(manager, selector);
-    return VPhoneCurrentAttitude().enabled ? frames | VPhoneSimulatedFrames : frames;
+    return VPhoneDeviceMotionEnabled() ? frames | VPhoneSimulatedFrames : frames;
 }
 
-static void VPhoneReadAttitude(void) {
-    uint64_t state = 0;
-    if (notify_get_state(notificationToken, &state) != NOTIFY_STATUS_OK) return;
+void VPhoneRefreshAttitude(void) {
     [configurationLock lock];
-    configuration = VPhoneAttitudeUnpack(state);
     NSArray *live = sessions.allObjects;
     [configurationLock unlock];
     for (VPhoneAttitudeSession *session in live) { [session refresh]; [session tick]; }
@@ -297,10 +283,6 @@ __attribute__((constructor)) static void VPhoneAttitudeInstall(void) {
         if (_NSGetExecutablePath(path, &length) != 0 || !vpAttitudeAllowsProcess(path)) return;
         configurationLock = [NSRecursiveLock new];
         sessions = [NSHashTable weakObjectsHashTable];
-        dispatch_queue_t queue = dispatch_queue_create("com.vphone.motion.attitude", DISPATCH_QUEUE_SERIAL);
-        if (notify_register_dispatch(VP_ATTITUDE_NOTIFICATION, &notificationToken, queue,
-            ^(int token) { VPhoneReadAttitude(); }) != NOTIFY_STATUS_OK) return;
-        VPhoneReadAttitude();
         Class cls = NSClassFromString(@VP_ATTITUDE_MANAGER_CLASS);
         // Validate the entire ABI before installing any part of the hook.
         SEL selectors[] = {@selector(startDeviceMotionUpdates), @selector(startDeviceMotionUpdatesUsingReferenceFrame:),
