@@ -593,11 +593,13 @@ public struct VPhoneVirtualMachineCreator {
         let (dfuExe, dfuArgs) = try requireDFULauncher().plan(["--config", configURL.path, "--dfu"])
         trace("spawn \(dfuExe.path) \(dfuArgs.joined(separator: " ")) (guest serial: off)", v)
         let socketPath = bundleURL.appendingPathComponent("vphone.sock").path
+        let usbSocketPath = VPhoneHypervisorBootPlanner.usbSocketURL(in: bundleURL).path
         let dfu = VPhoneManagedProcess(dfuExe, dfuArgs, cwd: bundleURL, echo: false)
         try dfu.start()
         defer {
             dfu.terminate()
             _ = unlink(socketPath)
+            _ = unlink(usbSocketPath)
         }
 
         let (udid, ecid) = try loadDeviceIdentity(bundleURL: bundleURL)
@@ -606,7 +608,7 @@ public struct VPhoneVirtualMachineCreator {
         // parse cannot fail; it is here because the backend takes the number.
         let ecidValue = try VPhoneRestoreIdentity.parseECID(ecid)
 
-        try waitForRecovery(ecid: ecidValue, verbosity: v)
+        try waitForRecovery(ecid: ecidValue, bundleURL: bundleURL, verbosity: v)
 
         // Online restore fetches its own signing ticket. Running a separate
         // SHSH request first would initialize and tear down libirecovery twice
@@ -715,10 +717,10 @@ public struct VPhoneVirtualMachineCreator {
     /// between — the cadence `setup_machine.sh`'s `wait_for_recovery` set, kept
     /// to the attempt. What is gone is the python process per attempt: the same
     /// wait is now one `irecv_open_with_ecid_and_attempts` poll per round.
-    private func waitForRecovery(ecid: UInt64?, verbosity v: VPhoneVerbosity) throws {
+    private func waitForRecovery(ecid: UInt64?, bundleURL: URL, verbosity v: VPhoneVerbosity) throws {
         print("[*] Waiting for recovery/DFU endpoint...")
         for _ in 1 ... 90 {
-            if let device = try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 2) {
+            if let device = try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 2, vmDir: bundleURL) {
                 print("[+] Device endpoint is reachable")
                 trace("recovery-probe: \(device.productType ?? "device") in \(device.mode)", v)
                 return

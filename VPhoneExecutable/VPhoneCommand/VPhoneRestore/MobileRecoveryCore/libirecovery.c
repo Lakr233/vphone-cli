@@ -70,6 +70,9 @@
 #endif
 
 #include "libirecovery.h"
+#if !defined(USE_DUMMY) && !defined(_WIN32)
+#include "vphone_usb_socket.h"
+#endif
 
 // Reference: https://stackoverflow.com/a/2390626/1806760
 // Initializer/finalizer sample for MSVC and GCC/Clang.
@@ -129,6 +132,9 @@ struct irecv_client_private {
 	IOUSBInterfaceInterface300 **usbInterface;
 	CFRunLoopSourceRef async_event_source;
 #endif
+	int is_vphone_socket;
+	int vphone_usb_fd;
+	uint32_t vphone_usb_seq;
 #else
 	HANDLE handle;
 #endif
@@ -811,6 +817,28 @@ static int iokit_get_string_descriptor_ascii(irecv_client_t client, uint8_t desc
 static int irecv_get_string_descriptor_ascii(irecv_client_t client, uint8_t desc_index, unsigned char * buffer, int size)
 {
 #ifndef _WIN32
+	if (client && client->is_vphone_socket) {
+		unsigned char data[256];
+		unsigned short langid = 0x0409;
+		memset(data, 0, sizeof(data));
+		memset(buffer, 0, (size_t)size);
+		int ret = irecv_usb_control_transfer(client, 0x80, 0x06, (0x03 << 8), 0, data, sizeof(data) - 1, USB_TIMEOUT);
+		if (ret >= 4 && data[0] >= 4 && data[1] == 0x03) {
+			langid = (unsigned short)(data[2] | (data[3] << 8));
+		}
+		memset(data, 0, sizeof(data));
+		ret = irecv_usb_control_transfer(client, 0x80, 0x06, (uint16_t)((0x03 << 8) | desc_index), langid, data, sizeof(data) - 1, USB_TIMEOUT);
+		if (ret < 0) return ret;
+		if (ret < 2 || data[1] != 0x03) return IRECV_E_UNKNOWN_ERROR;
+		int dlen = data[0] < ret ? data[0] : ret;
+		int di = 0, si = 2;
+		for (; si + 1 < dlen; si += 2) {
+			if (di >= (size - 1)) break;
+			buffer[di++] = data[si + 1] ? '?' : data[si];
+		}
+		buffer[di] = 0;
+		return di;
+	}
 #ifdef HAVE_IOKIT
 	return iokit_get_string_descriptor_ascii(client, desc_index, buffer, size);
 #else
@@ -1420,7 +1448,15 @@ static void iokit_cfdictionary_set_short(CFMutableDictionaryRef dict, const void
 
 static int check_context(irecv_client_t client)
 {
-	if (client == NULL || client->handle == NULL) {
+	if (client == NULL) {
+		return IRECV_E_NO_DEVICE;
+	}
+#ifndef _WIN32
+	if (client->is_vphone_socket) {
+		return (client->vphone_usb_fd >= 0) ? IRECV_E_SUCCESS : IRECV_E_NO_DEVICE;
+	}
+#endif
+	if (client->handle == NULL) {
 		return IRECV_E_NO_DEVICE;
 	}
 
@@ -1470,6 +1506,10 @@ int irecv_usb_control_transfer(irecv_client_t client, uint8_t bm_request_type, u
 	return IRECV_E_UNSUPPORTED;
 #else
 #ifndef _WIN32
+	if (client && client->is_vphone_socket) {
+		return vphone_usb_socket_control_transfer(client->vphone_usb_fd, &client->vphone_usb_seq,
+			bm_request_type, b_request, w_value, w_index, data, w_length, timeout);
+	}
 #ifdef HAVE_IOKIT
 	return iokit_usb_control_transfer(client, bm_request_type, b_request, w_value, w_index, data, w_length, timeout);
 #else
@@ -1576,6 +1616,11 @@ IRECV_API int irecv_async_usb_control_transfer(irecv_client_t client, uint8_t bm
 	return IRECV_E_UNSUPPORTED;
 #else
 #ifndef _WIN32
+	if (client && client->is_vphone_socket) {
+		int r = vphone_usb_socket_control_transfer(client->vphone_usb_fd, &client->vphone_usb_seq,
+			bm_request_type, b_request, w_value, w_index, data, w_length, USB_TIMEOUT);
+		return (r >= 0) ? IRECV_E_SUCCESS : r;
+	}
 #ifdef HAVE_IOKIT
 	return iokit_async_usb_control_transfer(client, bm_request_type, b_request, w_value, w_index, data, w_length, NULL);
 #else
@@ -1614,6 +1659,13 @@ IRECV_API int irecv_async_usb_control_transfer_with_cancel(irecv_client_t client
 	return IRECV_E_UNSUPPORTED;
 #else
 #ifndef _WIN32
+	if (client && client->is_vphone_socket) {
+		unsigned int ms = (u_time + 999U) / 1000U;
+		if (ms == 0) ms = 1U;
+		int r = vphone_usb_socket_control_transfer(client->vphone_usb_fd, &client->vphone_usb_seq,
+			bm_request_type, b_request, w_value, w_index, data, w_length, ms);
+		return (r >= 0) ? r : 0;
+	}
 	irecv_error_t error;
 	struct irecv_async_transfer transfer;
 	memset(&transfer, 0, sizeof(struct irecv_async_transfer));
@@ -1827,6 +1879,10 @@ int irecv_usb_bulk_transfer(irecv_client_t client,
 	int ret;
 
 #ifndef _WIN32
+	if (client && client->is_vphone_socket) {
+		return vphone_usb_socket_bulk_transfer(client->vphone_usb_fd, &client->vphone_usb_seq,
+			endpoint, data, length, transferred, timeout);
+	}
 #ifdef HAVE_IOKIT
 	return iokit_usb_bulk_transfer(client, endpoint, data, length, transferred, timeout);
 #else
@@ -1861,6 +1917,10 @@ IRECV_API int irecv_usb_interrupt_transfer(irecv_client_t client,
 	int ret;
 
 #ifndef _WIN32
+	if (client && client->is_vphone_socket) {
+		return vphone_usb_socket_bulk_transfer(client->vphone_usb_fd, &client->vphone_usb_seq,
+			endpoint, data, length, transferred, timeout);
+	}
 #ifdef HAVE_IOKIT
 	return iokit_usb_interrupt_transfer(client, endpoint, data, length, transferred, timeout);
 #else
@@ -2147,6 +2207,85 @@ static irecv_error_t libusb_open_with_ecid(irecv_client_t* pclient, uint64_t eci
 #endif
 #endif
 
+#ifndef _WIN32
+static int vphone_socket_is_supported_pid(uint16_t pid)
+{
+	switch (pid) {
+		case IRECV_K_DFU_MODE:
+		case IRECV_K_WTF_MODE:
+		case IRECV_K_RECOVERY_MODE_1:
+		case IRECV_K_RECOVERY_MODE_2:
+		case IRECV_K_RECOVERY_MODE_3:
+		case IRECV_K_RECOVERY_MODE_4:
+		case IRECV_K_PORT_DFU_MODE:
+		case KIS_PRODUCT_ID:
+			return 1;
+		default:
+			return 0;
+	}
+}
+
+static irecv_error_t vphone_socket_open_with_ecid(irecv_client_t* pclient, uint64_t ecid, const char *sock_path)
+{
+	if (pclient == NULL) {
+		return IRECV_E_INVALID_INPUT;
+	}
+	*pclient = NULL;
+
+	int fd = vphone_usb_socket_connect(sock_path);
+	if (fd < 0) {
+		return IRECV_E_UNABLE_TO_CONNECT;
+	}
+
+	uint32_t seq = 0;
+	vphone_usb_sock_info_t info;
+	irecv_error_t err = vphone_usb_socket_get_info(fd, &seq, &info);
+	if (err != IRECV_E_SUCCESS || !info.connected || info.vid != APPLE_VENDOR_ID || !vphone_socket_is_supported_pid(info.pid)) {
+		vphone_usb_socket_close(fd);
+		return IRECV_E_UNABLE_TO_CONNECT;
+	}
+
+	uint64_t match_ecid = ecid;
+	if (match_ecid == IRECV_K_WTF_MODE) {
+		if (info.pid != IRECV_K_WTF_MODE) {
+			vphone_usb_socket_close(fd);
+			return IRECV_E_UNABLE_TO_CONNECT;
+		}
+		match_ecid = 0;
+	}
+	if (match_ecid != 0 && info.pid == IRECV_K_WTF_MODE) {
+		vphone_usb_socket_close(fd);
+		return IRECV_E_UNABLE_TO_CONNECT;
+	}
+
+	irecv_client_t client = (irecv_client_t)calloc(1, sizeof(struct irecv_client_private));
+	if (!client) {
+		vphone_usb_socket_close(fd);
+		return IRECV_E_OUT_OF_MEMORY;
+	}
+	client->is_vphone_socket = 1;
+	client->vphone_usb_fd = fd;
+	client->vphone_usb_seq = seq;
+	client->mode = info.pid;
+
+	if (info.pid != KIS_PRODUCT_ID) {
+		irecv_load_device_info_from_iboot_string(client, info.serial_string);
+		if (!client->device_info.have_ecid && info.ecid != 0) {
+			client->device_info.ecid = info.ecid;
+			client->device_info.have_ecid = 1;
+		}
+		if (match_ecid != 0 && client->device_info.ecid != match_ecid) {
+			irecv_close(client);
+			return IRECV_E_UNABLE_TO_CONNECT;
+		}
+	}
+
+	debug("opening virtual USB socket device %04x:%04x via %s...\n", info.vid, client->mode, sock_path);
+	*pclient = client;
+	return IRECV_E_SUCCESS;
+}
+#endif
+
 irecv_error_t irecv_open_with_ecid(irecv_client_t* pclient, uint64_t ecid)
 {
 #ifdef USE_DUMMY
@@ -2159,11 +2298,16 @@ irecv_error_t irecv_open_with_ecid(irecv_client_t* pclient, uint64_t ecid)
 		irecv_set_debug_level(libirecovery_debug);
 	}
 #ifndef _WIN32
+	const char *vphone_sock = vphone_usb_socket_get_path();
+	if (vphone_sock != NULL) {
+		error = vphone_socket_open_with_ecid(pclient, ecid, vphone_sock);
+	} else {
 #ifdef HAVE_IOKIT
-	error = iokit_open_with_ecid(pclient, ecid);
+		error = iokit_open_with_ecid(pclient, ecid);
 #else
-	error = libusb_open_with_ecid(pclient, ecid);
+		error = libusb_open_with_ecid(pclient, ecid);
 #endif
+	}
 #else
 	error = win32_open_with_ecid(pclient, ecid);
 #endif
@@ -2183,13 +2327,15 @@ irecv_error_t irecv_open_with_ecid(irecv_client_t* pclient, uint64_t ecid)
 	}
 
 #ifdef HAVE_IOKIT
-	error = (*client->handle)->CreateDeviceAsyncEventSource(client->handle, &client->async_event_source);
-	if (error != IRECV_E_SUCCESS) {
-		free(client);
-		*pclient = NULL;
-		return error;
+	if (!client->is_vphone_socket) {
+		error = (*client->handle)->CreateDeviceAsyncEventSource(client->handle, &client->async_event_source);
+		if (error != IRECV_E_SUCCESS) {
+			free(client);
+			*pclient = NULL;
+			return error;
+		}
+		CFRunLoopAddSource(CFRunLoopGetCurrent(), client->async_event_source, kCFRunLoopDefaultMode);
 	}
-	CFRunLoopAddSource(CFRunLoopGetCurrent(), client->async_event_source, kCFRunLoopDefaultMode);
 #endif
 
 	if (client->mode == IRECV_K_DFU_MODE || client->mode == IRECV_K_PORT_DFU_MODE || client->mode == IRECV_K_WTF_MODE || client->mode == KIS_PRODUCT_ID) {
@@ -2259,6 +2405,15 @@ irecv_error_t irecv_usb_set_configuration(irecv_client_t client, int configurati
 
 #ifndef _WIN32
 	debug("Setting to configuration %d\n", configuration);
+
+	if (client->is_vphone_socket) {
+		irecv_error_t err = vphone_usb_socket_set_configuration(client->vphone_usb_fd, &client->vphone_usb_seq, configuration, USB_TIMEOUT);
+		if (err != IRECV_E_SUCCESS) {
+			return err;
+		}
+		client->usb_config = configuration;
+		return IRECV_E_SUCCESS;
+	}
 
 #ifdef HAVE_IOKIT
 	IOReturn result;
@@ -2377,6 +2532,15 @@ irecv_error_t irecv_usb_set_interface(irecv_client_t client, int usb_interface, 
 
 	debug("Setting to interface %d:%d\n", usb_interface, usb_alt_interface);
 #ifndef _WIN32
+	if (client->is_vphone_socket) {
+		irecv_error_t err = vphone_usb_socket_set_interface(client->vphone_usb_fd, &client->vphone_usb_seq, usb_interface, usb_alt_interface, USB_TIMEOUT);
+		if (err != IRECV_E_SUCCESS) {
+			return err;
+		}
+		client->usb_interface = usb_interface;
+		client->usb_alt_interface = usb_alt_interface;
+		return IRECV_E_SUCCESS;
+	}
 #ifdef HAVE_IOKIT
 	if (iokit_usb_set_interface(client, usb_interface, usb_alt_interface) < 0) {
 		return IRECV_E_USB_INTERFACE;
@@ -2415,6 +2579,9 @@ irecv_error_t irecv_reset(irecv_client_t client)
 		return IRECV_E_NO_DEVICE;
 
 #ifndef _WIN32
+	if (client->is_vphone_socket) {
+		return vphone_usb_socket_reset(client->vphone_usb_fd, &client->vphone_usb_seq, USB_TIMEOUT);
+	}
 #ifdef HAVE_IOKIT
 	IOReturn result;
 
@@ -3148,6 +3315,87 @@ static void *_irecv_event_handler(void* data)
 
 	collection_free(&newDevices);
 #else /* !_WIN32 */
+	const char *vphone_sock = vphone_usb_socket_get_path();
+	if (vphone_sock != NULL) {
+		int running = 1;
+		int added = 0;
+		uint32_t last_gen = 0;
+		uint16_t last_pid = 0;
+		struct irecv_usb_device_info *active_dev = NULL;
+
+		mutex_lock(&(info->startup_mutex));
+		cond_signal(&(info->startup_cond));
+		mutex_unlock(&(info->startup_mutex));
+
+		do {
+			int fd = vphone_usb_socket_connect(vphone_sock);
+			int now_ok = 0;
+			vphone_usb_sock_info_t sinfo;
+			memset(&sinfo, 0, sizeof(sinfo));
+			if (fd >= 0) {
+				uint32_t seq = 0;
+				if (vphone_usb_socket_get_info(fd, &seq, &sinfo) == IRECV_E_SUCCESS &&
+					sinfo.connected && sinfo.vid == APPLE_VENDOR_ID &&
+					vphone_socket_is_supported_pid(sinfo.pid)) {
+					now_ok = 1;
+				}
+				vphone_usb_socket_close(fd);
+			}
+
+			if (added && (!now_ok || sinfo.generation != last_gen || sinfo.pid != last_pid)) {
+				if (active_dev != NULL) {
+					_irecv_handle_device_remove(active_dev);
+					active_dev = NULL;
+				}
+				added = 0;
+			}
+
+			if (!added && now_ok) {
+				struct irecv_client_private client_loc;
+				memset(&client_loc, 0, sizeof(client_loc));
+				client_loc.mode = sinfo.pid;
+				irecv_load_device_info_from_iboot_string(&client_loc, sinfo.serial_string);
+				if (!client_loc.device_info.have_ecid && sinfo.ecid != 0) {
+					client_loc.device_info.ecid = sinfo.ecid;
+					client_loc.device_info.have_ecid = 1;
+				}
+
+				struct irecv_usb_device_info *usb_dev_info = (struct irecv_usb_device_info*)malloc(sizeof(struct irecv_usb_device_info));
+				if (usb_dev_info) {
+					memcpy(&(usb_dev_info->device_info), &(client_loc.device_info), sizeof(struct irecv_device_info));
+					usb_dev_info->location = 0x56505553U;
+					usb_dev_info->alive = 1;
+					usb_dev_info->mode = client_loc.mode;
+					collection_add(&devices, usb_dev_info);
+					active_dev = usb_dev_info;
+					added = 1;
+					last_gen = sinfo.generation;
+					last_pid = sinfo.pid;
+
+					irecv_device_event_t dev_event;
+					dev_event.type = IRECV_DEVICE_ADD;
+					dev_event.mode = client_loc.mode;
+					dev_event.device_info = &(usb_dev_info->device_info);
+
+					mutex_lock(&listener_mutex);
+					FOREACH(struct irecv_device_event_context* context, &listeners) {
+						context->callback(&dev_event, context->user_data);
+					} ENDFOREACH
+					mutex_unlock(&listener_mutex);
+				}
+			}
+
+			mutex_lock(&listener_mutex);
+			if (collection_count(&listeners) == 0) {
+				running = 0;
+			}
+			mutex_unlock(&listener_mutex);
+			if (running) {
+				usleep(100000);
+			}
+		} while (running);
+		return NULL;
+	}
 #ifdef HAVE_IOKIT
 	kern_return_t kr;
 
@@ -3403,30 +3651,38 @@ static irecv_error_t irecv_cleanup(irecv_client_t client)
 			client->disconnected_callback(client, &event);
 		}
 #ifndef _WIN32
-#ifdef HAVE_IOKIT
-		if (client->usbInterface) {
-			(*client->usbInterface)->USBInterfaceClose(client->usbInterface);
-			(*client->usbInterface)->Release(client->usbInterface);
-			client->usbInterface = NULL;
-		}
-		if (client->handle) {
-			(*client->handle)->USBDeviceClose(client->handle);
-			(*client->handle)->Release(client->handle);
-			client->handle = NULL;
-		}
-		if(client->async_event_source) {
-			CFRunLoopRemoveSource(CFRunLoopGetCurrent(), client->async_event_source, kCFRunLoopDefaultMode);
-			CFRelease(client->async_event_source);
-		}
-#else
-		if (client->handle != NULL) {
-			if ((client->mode != IRECV_K_DFU_MODE) && (client->mode != IRECV_K_PORT_DFU_MODE) && (client->mode != IRECV_K_WTF_MODE) && (client->isKIS == 0)) {
-				libusb_release_interface(client->handle, client->usb_interface);
+		if (client->is_vphone_socket) {
+			if (client->vphone_usb_fd >= 0) {
+				vphone_usb_socket_close(client->vphone_usb_fd);
+				client->vphone_usb_fd = -1;
 			}
-			libusb_close(client->handle);
-			client->handle = NULL;
-		}
+			client->is_vphone_socket = 0;
+		} else {
+#ifdef HAVE_IOKIT
+			if (client->usbInterface) {
+				(*client->usbInterface)->USBInterfaceClose(client->usbInterface);
+				(*client->usbInterface)->Release(client->usbInterface);
+				client->usbInterface = NULL;
+			}
+			if (client->handle) {
+				(*client->handle)->USBDeviceClose(client->handle);
+				(*client->handle)->Release(client->handle);
+				client->handle = NULL;
+			}
+			if(client->async_event_source) {
+				CFRunLoopRemoveSource(CFRunLoopGetCurrent(), client->async_event_source, kCFRunLoopDefaultMode);
+				CFRelease(client->async_event_source);
+			}
+#else
+			if (client->handle != NULL) {
+				if ((client->mode != IRECV_K_DFU_MODE) && (client->mode != IRECV_K_PORT_DFU_MODE) && (client->mode != IRECV_K_WTF_MODE) && (client->isKIS == 0)) {
+					libusb_release_interface(client->handle, client->usb_interface);
+				}
+				libusb_close(client->handle);
+				client->handle = NULL;
+			}
 #endif
+		}
 #else
 		CloseHandle(client->handle);
 #endif
@@ -4126,6 +4382,10 @@ irecv_error_t irecv_trigger_limera1n_exploit(irecv_client_t client)
 		return IRECV_E_NO_DEVICE;
 
 #ifdef HAVE_IOKIT
+	if (client->is_vphone_socket) {
+		irecv_usb_control_transfer(client, 0x21, 2, 0, 0, NULL, 0, USB_TIMEOUT);
+		return IRECV_E_SUCCESS;
+	}
 	IOReturn result;
 	IOUSBDevRequestTO req;
 	memset(&req, 0, sizeof(req));

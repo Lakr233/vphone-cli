@@ -16,9 +16,20 @@ import ImageIO
     }
 }
 
+@MainActor final class FixtureHypervisorBackend {
+    var displaySize: (Int, Int) = (0, 0)
+    func captureDisplayCGImage() -> CGImage? { nil }
+}
+
+@MainActor final class FixtureVirtualMachine {
+    var displayPixelSize: CGSize?
+    var hypervisorBackend: FixtureHypervisorBackend?
+}
+
 @MainActor final class FixtureView {
     var activePanelPixels: CGSize?
     var recordingGraphicsDisplay: FixtureDisplay?
+    var displayPixelSize: CGSize? { recordingGraphicsDisplay?.sizeInPixels }
     var displayedOrientation = VPhoneDisplayOrientation.portrait
     var tapPoint: CGPoint?
     var swipePoints: [CGPoint] = []
@@ -84,6 +95,7 @@ import ImageIO
     let screenHeight: Int
     let control: FixtureControl?
     var windowedView: FixtureView?
+    var virtualMachine: FixtureVirtualMachine?
     var graphicsDisplays: [FixtureDisplay]
     var screenshotDisplay: FixtureDisplay?
     let screenRecorder: FixtureRecorder

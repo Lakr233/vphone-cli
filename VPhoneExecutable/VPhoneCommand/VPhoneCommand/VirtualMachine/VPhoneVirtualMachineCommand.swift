@@ -182,6 +182,12 @@ struct VPhoneVirtualMachineInfoCommand: ParsableCommand {
             if let udid = report.udid {
                 print("udid:  \(udid)")
             }
+            if let usbmuxd = VPhoneHypervisorBootPlanner.liveUSBMuxdSocketURL(in: bundle.url) {
+                print("usbmuxd: \(VPhoneHypervisorBootPlanner.usbmuxdSocketEnvironmentVariable)=\(usbmuxd.path)")
+            }
+            if let usb = VPhoneHypervisorBootPlanner.liveUSBSocketURL(in: bundle.url) {
+                print("usb:   \(VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable)=\(usb.path)")
+            }
             if let template = report.template {
                 print("template: \(template)")
             }

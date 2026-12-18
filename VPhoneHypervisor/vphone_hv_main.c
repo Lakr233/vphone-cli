@@ -1,9 +1,11 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv.h"
+#include "vphone_hv_avp_accel.h"
 #include "vphone_hv_embed.h"
 #include "vphone_hv_gdb.h"
 #include "vphone_hv_periph.h"
 #include "vphone_hv_ui.h"
+#include "vphone_hv_usb.h"
 
 #include <CommonCrypto/CommonCryptor.h>
 #include <errno.h>
@@ -29,12 +31,13 @@ static const uint8_t k_default_bmh[48] = {
     0x1E,0x66,0xA6,0x7C,0x0E,0x0B,0x9A,0x5D,0x88,0x6E,0x20,0x65,0xB8,0x46,0x70,0x43,0x25,0xCA,0x5E,0x33,0x50,0xEF,0x46,0xFA };
 
 static const char *g_fw_dir = "fw", *g_disk_path = "virtio_apfs_root.img", *g_cmdline = NULL, *g_png_path = NULL,
-                  *g_vsock_sock = "/tmp/vphone_vsock.sock", *g_camera_sock = NULL, *g_sep_storage_path = NULL, *g_opensep_path = NULL, *g_config_path = NULL;
+                  *g_vsock_sock = "/tmp/vphone_vsock.sock", *g_camera_sock = NULL, *g_usb_sock = NULL, *g_usbmuxd_sock = NULL,
+                  *g_sep_storage_path = NULL, *g_opensep_path = NULL, *g_config_path = NULL;
 static uint8_t g_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
 static uint32_t g_smp_cpus = 2, g_width = 1488U, g_height = 2266U, g_ppi = 326U;
 static uint64_t g_dram_size = 2048ULL * 1024 * 1024, g_min_dram_size = 0ULL, g_ecid = 12984840477621954626ULL;
 static int g_wd_sec = 14, g_net_fd = -1, g_gdb_port = -1;
-static bool g_boot_disk, g_use_pci = true, g_use_pg = true, g_sepos_preboot, g_verbose, g_disk_explicit, g_headless, g_enable_stdin_rx, g_close_net_fd;
+static bool g_boot_disk, g_use_pci = true, g_use_pg = true, g_sepos_preboot, g_verbose, g_disk_explicit, g_headless, g_enable_stdin_rx, g_close_net_fd, g_disable_balloon;
 static bool g_has_csv2_2, g_has_dbg45, g_has_amair, g_has_afsr0, g_has_mdccint;
 static atomic_int g_use_sep = 3, g_wd_fired, g_clean_exit, g_sep_ie_pulsed;
 static uint8_t g_bmh[48];
@@ -46,6 +49,8 @@ static vphone_smp_t *g_smp;
 static vphone_pl011_t *g_pl011;
 static vphone_pl061_t *g_pl061;
 static vphone_gdb_t *g_gdb;
+static vphone_usb_t *g_usb;
+static vphone_pci_dev_t *g_usb_dev;
 static hv_vcpu_t g_ap_vcpus[VPHONE_MAX_AP_CPUS];
 static atomic_int g_ap_active[VPHONE_MAX_AP_CPUS];
 static atomic_int g_ap_parked[VPHONE_MAX_AP_CPUS];
@@ -116,6 +121,8 @@ struct vphone_hv_session {
     char             *sep_storage_owned;
     char             *vsock_sock_owned;
     char             *camera_sock_owned;
+    char             *usb_sock_owned;
+    char             *usbmuxd_sock_owned;
     char             *cmdline_owned;
 };
 
@@ -361,6 +368,9 @@ static uint64_t mmio_read(const vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz) {
         pthread_mutex_unlock(&g_pg_lock);
         return r;
     }
+    if (g_usb && ipa >= VPHONE_USB_SIMPLE_MMIO_BASE && ipa < VPHONE_USB_SIMPLE_MMIO_BASE + VPHONE_USB_SIMPLE_MMIO_SIZE) {
+        return vphone_usb_mmio_read(g_usb, ipa - VPHONE_USB_SIMPLE_MMIO_BASE, sz);
+    }
     pthread_mutex_lock(&g_mmio_lock);
     uint64_t ret = 0, off = ipa & 0xfffULL;
     if (ipa >= 0x400000ULL && ipa + sz <= 0x500000ULL) memcpy(&ret, g_sv_buf + (ipa - 0x400000ULL), sz <= 8 ? sz : 8);
@@ -401,6 +411,10 @@ static void mmio_write(const vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz, uint64_
         pthread_mutex_lock(&g_pg_lock);
         vphone_pg_mmio_write(g_pg, ipa, sz, val);
         pthread_mutex_unlock(&g_pg_lock);
+        return;
+    }
+    if (g_usb && ipa >= VPHONE_USB_SIMPLE_MMIO_BASE && ipa < VPHONE_USB_SIMPLE_MMIO_BASE + VPHONE_USB_SIMPLE_MMIO_SIZE) {
+        vphone_usb_mmio_write(g_usb, ipa - VPHONE_USB_SIMPLE_MMIO_BASE, sz, val);
         return;
     }
     pthread_mutex_lock(&g_mmio_lock);
@@ -1897,6 +1911,8 @@ static void vmm_reset_globals(void) {
     g_png_path = NULL;
     g_vsock_sock = "/tmp/vphone_vsock.sock";
     g_camera_sock = NULL;
+    g_usb_sock = NULL;
+    g_usbmuxd_sock = NULL;
     g_sep_storage_path = NULL;
     g_opensep_path = NULL;
     g_config_path = NULL;
@@ -1922,6 +1938,8 @@ static void vmm_reset_globals(void) {
     g_headless = false;
     g_enable_stdin_rx = false;
     g_close_net_fd = false;
+    g_disable_balloon = false;
+    vphone_avp_accel_reset_stats();
     g_has_csv2_2 = g_has_dbg45 = g_has_amair = g_has_afsr0 = g_has_mdccint = false;
     g_hv_vm_created = false;
     atomic_store(&g_use_sep, 3);
@@ -1987,21 +2005,38 @@ static void vmm_teardown_engine(bool print_stats) {
         printf("[SHADOW] roots=%u pages=%llu full=%llu va=%llu ptes=%llu tlbis=%llu stub_tlbi=%llu\n", roots, pgs, full, va, ptes, tlbis, (unsigned long long)atomic_load(&g_tlbi_cnt));
     }
     uint64_t a=0, b=0, d=0, e=0, f0=0, f1=0; bool tz0 = false;
-    if (g_pg) {
-        if (print_stats) {
-            uint64_t fr = vphone_pg_frame_count(g_pg);
-            int prc = g_png_path ? vphone_pg_save_png(g_pg, g_png_path) : -1;
-            vphone_pg_get_stats(g_pg,&a,&b,&d,&e,&f0,&f1);
-            printf("[PG] gfx=(%llu/%llu) iosfc=(%llu/%llu) spi48=%llu spi49=%llu frames=%llu png_rc=%d\n",a,b,d,e,f0,f1,fr,prc);
-        }
-        vphone_pg_destroy(g_pg); g_pg = NULL;
+    if (g_pg && print_stats) {
+        uint64_t fr = vphone_pg_frame_count(g_pg);
+        int prc = g_png_path ? vphone_pg_save_png(g_pg, g_png_path) : -1;
+        vphone_pg_get_stats(g_pg,&a,&b,&d,&e,&f0,&f1);
+        printf("[PG] gfx=(%llu/%llu) iosfc=(%llu/%llu) spi48=%llu spi49=%llu frames=%llu png_rc=%d\n",a,b,d,e,f0,f1,fr,prc);
     }
+    if (g_usb) {
+        if (print_stats) {
+            vphone_usb_stats_t us = {0};
+            vphone_usb_get_stats(g_usb, &us);
+            printf("[USB] conn=%d vid=0x%04x pid=0x%04x ctrl=%llu bulk=%llu rst=%llu vq0=%llu vq1=%llu mux=%llu\n",
+                   us.connected ? 1 : 0, us.vid, us.pid, us.ctrl_transfers, us.bulk_transfers,
+                   us.resets, us.vq0_events, us.vq1_responses, us.usbmux_requests);
+        }
+        vphone_usb_destroy(g_usb);
+        g_usb = NULL;
+    }
+    g_usb_dev = NULL;
     if (g_pci) {
         if (print_stats) {
             vphone_pci_get_stats(g_pci,&a,&b,&d,&e);
             printf("[PCI] mmio=(%llu/%llu) msi=%llu fb=%llu\n",a,b,d,e);
+            vphone_avp_accel_stats_t as = {0};
+            vphone_avp_accel_get_stats(&as);
+            printf("[AVP] vt=(req=%llu notif=%llu subs=%llu err=%llu) scaler=(op1=%llu op2=%llu err=%llu)\n",
+                   as.vt_reqs, as.vt_notifs, as.vt_subs, as.vt_errs,
+                   as.scaler_op1, as.scaler_op2, as.scaler_errs);
         }
         vphone_pci_destroy(g_pci); g_pci = NULL;
+    }
+    if (g_pg) {
+        vphone_pg_destroy(g_pg); g_pg = NULL;
     }
     if (g_sep) {
         if (print_stats) {
@@ -2024,6 +2059,52 @@ static void vmm_teardown_engine(bool print_stats) {
     }
     if (g_hv_vm_created) { hv_vm_destroy(); g_hv_vm_created = false; }
     if (g_ram) { munmap(g_ram, (size_t)g_dram_size); g_ram = NULL; }
+}
+
+static bool usb_vq_pop_cb(void *ctx, uint16_t qidx, uint16_t *out_head,
+                          vphone_usb_iov_t *r, uint32_t *nr,
+                          vphone_usb_iov_t *w, uint32_t *nw) {
+    vphone_pci_dev_t *dev = (vphone_pci_dev_t *)ctx;
+    if (!dev || !out_head || !nr || !nw) return false;
+    vphone_vq_chain_t chain;
+    if (!vphone_vq_pop(dev, qidx, out_head, &chain)) return false;
+    uint32_t r_cnt = chain.nr < VPHONE_USB_MAX_IOV ? chain.nr : VPHONE_USB_MAX_IOV;
+    uint32_t w_cnt = chain.nw < VPHONE_USB_MAX_IOV ? chain.nw : VPHONE_USB_MAX_IOV;
+    for (uint32_t i = 0; i < r_cnt; i++) { r[i].base = chain.r[i].base; r[i].len = chain.r[i].len; }
+    for (uint32_t i = 0; i < w_cnt; i++) { w[i].base = chain.w[i].base; w[i].len = chain.w[i].len; }
+    *nr = r_cnt;
+    *nw = w_cnt;
+    return true;
+}
+
+static void usb_vq_push_cb(void *ctx, uint16_t qidx, uint16_t head, uint32_t used_len) {
+    vphone_pci_dev_t *dev = (vphone_pci_dev_t *)ctx;
+    if (dev) vphone_vq_complete(dev, qidx, head, used_len);
+}
+
+static void usb_vq_irq_cfg_cb(void *ctx) {
+    vphone_pci_dev_t *dev = (vphone_pci_dev_t *)ctx;
+    if (dev) vphone_pci_dev_notify_config(dev);
+}
+
+static void usb_pci_on_queue_notify(vphone_pci_dev_t *dev, uint16_t qid, void *ctx) {
+    (void)dev; (void)ctx;
+    if (g_usb) vphone_usb_vq_notify(g_usb, qid);
+}
+
+static void usb_pci_on_reset(vphone_pci_dev_t *dev, void *ctx) {
+    (void)dev; (void)ctx;
+    if (g_usb) vphone_usb_reset(g_usb);
+}
+
+static uint64_t usb_pci_cfg_read(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, void *ctx) {
+    (void)dev; (void)ctx;
+    return g_usb ? (uint64_t)vphone_usb_pci_cfg_read(g_usb, off, sz) : 0ULL;
+}
+
+static void usb_pci_cfg_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_t val, void *ctx) {
+    (void)dev; (void)ctx;
+    if (g_usb) vphone_usb_pci_cfg_write(g_usb, off, sz, (uint32_t)val);
 }
 
 static int vmm_init_engine(vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
@@ -2321,10 +2402,50 @@ static int vmm_init_engine(vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *ou
         vphone_pci_attach_input_touch(g_pci);
         vphone_pci_attach_input_kbd(g_pci);
         vphone_pci_attach_snd_ex(g_pci, g_headless);
-        vphone_pci_attach_balloon(g_pci, g_min_dram_size);
+        if (!g_disable_balloon) {
+            vphone_pci_attach_balloon(g_pci, g_min_dram_size);
+        }
     }
     if (g_use_pg) {
         g_pg = vphone_pg_create_ex(g_ram, VPHONE_DRAM_BASE, g_dram_size, g_width, g_height, g_ppi, spi_cb, NULL);
+        if (g_pg && g_pci) {
+            (void)vphone_pci_attach_avp_videotoolbox(g_pci, g_pg);
+            (void)vphone_pci_attach_avp_scaler(g_pci, g_pg);
+        }
+    }
+    if (g_pci) {
+        static const vphone_pci_custom_virtio_ops_t k_usb_pci_ops = {
+            .on_queue_notify = usb_pci_on_queue_notify,
+            .on_reset = usb_pci_on_reset,
+            .cfg_read = usb_pci_cfg_read,
+            .cfg_write = usb_pci_cfg_write,
+        };
+        static const vphone_usb_vq_ops_t k_usb_vq_ops = {
+            .pop_vq = usb_vq_pop_cb,
+            .push_vq = usb_vq_push_cb,
+            .irq_config = usb_vq_irq_cfg_cb,
+        };
+        uint32_t usb_cfg_init = 0U;
+        vphone_pci_custom_virtio_desc_t usb_desc = {
+            .slot = VPHONE_PCI_SLOT_USB,
+            .vendor_id = VPHONE_USB_PCI_VENDOR_ID,
+            .device_id = VPHONE_USB_PCI_DEVICE_ID,
+            .subsystem_vendor_id = VPHONE_USB_PCI_VENDOR_ID,
+            .subsystem_id = VPHONE_USB_PCI_SUBSYSTEM_ID,
+            .class_code = VPHONE_USB_PCI_CLASS_CODE,
+            .revision_id = 1U,
+            .num_queues = VPHONE_USB_NUM_QUEUES,
+            .device_features = 0ULL,
+            .dev_cfg = &usb_cfg_init,
+            .dev_cfg_len = (uint32_t)sizeof(usb_cfg_init),
+        };
+        g_usb_dev = vphone_pci_attach_custom(g_pci, &usb_desc, &k_usb_pci_ops, NULL);
+        if (g_usb_dev) {
+            g_usb = vphone_usb_create(g_usb_sock, g_usbmuxd_sock, g_ecid, &k_usb_vq_ops, g_usb_dev);
+            if (g_usb) {
+                vphone_usb_set_guest_ram(g_usb, g_ram, VPHONE_DRAM_BASE, g_dram_size);
+            }
+        }
     }
     if (g_gdb_port >= 0) {
         vphone_gdb_ops_t gops = {
@@ -2456,6 +2577,8 @@ static void session_free_owned_strings(vphone_hv_session_t *s) {
     free(s->sep_storage_owned); s->sep_storage_owned = NULL;
     free(s->vsock_sock_owned);  s->vsock_sock_owned = NULL;
     free(s->camera_sock_owned); s->camera_sock_owned = NULL;
+    free(s->usb_sock_owned);    s->usb_sock_owned = NULL;
+    free(s->usbmuxd_sock_owned); s->usbmuxd_sock_owned = NULL;
     free(s->cmdline_owned);     s->cmdline_owned = NULL;
 }
 
@@ -2513,6 +2636,14 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
         s->camera_sock_owned = strdup(cfg->vsock_camera_sock);
         g_camera_sock = s->camera_sock_owned;
     }
+    if (cfg->usb_sock && cfg->usb_sock[0]) {
+        s->usb_sock_owned = strdup(cfg->usb_sock);
+        g_usb_sock = s->usb_sock_owned;
+    }
+    if (cfg->usbmuxd_sock && cfg->usbmuxd_sock[0]) {
+        s->usbmuxd_sock_owned = strdup(cfg->usbmuxd_sock);
+        g_usbmuxd_sock = s->usbmuxd_sock_owned;
+    }
     if (cfg->mac_address && cfg->mac_address[0]) {
         if (!parse_mac(cfg->mac_address, g_mac)) {
             set_err(err_buf, err_cap, "invalid mac_address format");
@@ -2552,6 +2683,7 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     g_gdb_port = cfg->gdb_port;
     g_headless = cfg->headless;
     g_enable_stdin_rx = cfg->enable_stdin_rx;
+    g_disable_balloon = cfg->disable_balloon;
     g_wd_sec = 0;
     session_load_optional_bmh(g_fw_dir);
 
@@ -2738,6 +2870,7 @@ static void print_usage(const char *prog) {
            "  --sepos-preboot             Boot real Apple SEPOS in TZ0 (relocates AP GIC)\n"
            "  --no-sep | --sep-early | --sep-lazy   OpenSEP startup mode (default: lazy)\n"
            "  --no-pci | --no-pg          Disable VirtIO-PCI or ParavirtualizedGraphics\n"
+           "  --no-balloon                Disable VirtIO memory balloon device\n"
            "  --headless                  Run without an interactive GUI window\n"
            "  --stdin-rx                  Enable PL011 UART stdin reader\n"
            "  --gdb-port <port>           Enable loopback GDB RSP stub (0=ephemeral, >0=fixed)\n"
@@ -2772,6 +2905,7 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--sep-lazy")) atomic_store(&g_use_sep, 3);
         else if (!strcmp(a, "--no-pci")) g_use_pci = false;
         else if (!strcmp(a, "--no-pg")) g_use_pg = false;
+        else if (!strcmp(a, "--no-balloon")) g_disable_balloon = true;
         else if (!strcmp(a, "--headless")) g_headless = true;
         else if (!strcmp(a, "--stdin-rx")) g_enable_stdin_rx = true;
         else if (!strcmp(a, "--verbose")) g_verbose = true;
@@ -2782,6 +2916,8 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--disk")) { g_disk_path = argv[++i]; g_disk_explicit = true; }
         else if (!strcmp(a, "--vsock-sock")) g_vsock_sock = argv[++i];
         else if (!strcmp(a, "--camera-sock")) g_camera_sock = argv[++i];
+        else if (!strcmp(a, "--usb-sock")) g_usb_sock = argv[++i];
+        else if (!strcmp(a, "--usbmuxd-sock")) g_usbmuxd_sock = argv[++i];
         else if (!strcmp(a, "--mac")) { if (!parse_mac(argv[++i], g_mac)) return 1; }
         else if (!strcmp(a, "--net-fd")) g_net_fd = atoi(argv[++i]);
         else if (!strcmp(a, "--gdb-port")) g_gdb_port = atoi(argv[++i]);

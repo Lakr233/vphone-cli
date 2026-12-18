@@ -43,6 +43,7 @@ extension VPhoneBootCommand {
             headless: noGraphics,
             backend: backend ?? defaultBackend,
             hypervisorHooks: hypervisorHooks,
+            guestFamily: manifest.guestDevice.family,
             isPadGuest: manifest.guestDevice.isPad,
             usesTVOS: manifest.guestDevice.usesTVOS,
             isTVGuest: manifest.guestDevice.family == .appleTV,

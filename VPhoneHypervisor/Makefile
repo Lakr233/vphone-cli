@@ -12,12 +12,12 @@ LDFLAGS   := $(ARCHFLAGS) -framework Hypervisor -framework ParavirtualizedGraphi
 
 LIB        := $(OUT)/libvphone_hv.a
 TARGET     := $(OUT)/vphone-hv
-LIB_C_SRCS := vphone_hv_main.c vphone_hv_fw.c vphone_hv_shadow.c vphone_hv_pci.c vphone_hv_periph.c vphone_hv_sep.c vphone_hv_gdb.c
-LIB_M_SRCS := vphone_hv_gpu.m
+LIB_C_SRCS := vphone_hv_main.c vphone_hv_fw.c vphone_hv_shadow.c vphone_hv_pci.c vphone_hv_periph.c vphone_hv_sep.c vphone_hv_gdb.c vphone_hv_usb.c
+LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_avp_accel.m
 LIB_OBJS   := $(addprefix $(OUT)/,$(LIB_C_SRCS:.c=.o) $(LIB_M_SRCS:.m=.o))
 MAIN_SRC   := vphone_hv_standalone_main.c
 MAIN_OBJ   := $(OUT)/vphone_hv_standalone_main.o
-HDRS       := vphone_hv.h vphone_hv_periph.h vphone_hv_ui.h vphone_hv_gdb.h vphone_hv_embed.h
+HDRS       := vphone_hv.h vphone_hv_periph.h vphone_hv_avp_accel.h vphone_hv_ui.h vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_embed.h
 
 .PHONY: all clean loc
 
