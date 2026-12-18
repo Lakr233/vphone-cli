@@ -293,6 +293,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.screen_width = UInt32(max(1, options.screenWidth))
         cfg.screen_height = UInt32(max(1, options.screenHeight))
         cfg.screen_ppi = UInt32(max(1, options.screenPPI))
+        cfg.screen_scale = UInt32(max(1, Int(options.screenScale.rounded())))
         cfg.net_fd = sessionNetFD
         cfg.gdb_port = Int32(options.kernelDebugPort ?? 0)
         cfg.headless = headless

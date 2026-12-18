@@ -251,12 +251,13 @@ static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev) {
 }
 
 vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
-                                        uint32_t width, uint32_t height, uint32_t ppi,
+                                        uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
                                         vphone_spi_fn spi_cb, void *spi_ctx) {
     if (!ram || dram_size < VPHONE_PAGE_SZ) return NULL;
     if (width == 0 || width > 0xffffU) width = 1488U;
     if (height == 0 || height > 0xffffU) height = 2266U;
     double dpi = (ppi >= 72U && ppi <= 1000U) ? (double)ppi : 326.0;
+    uint32_t scale_factor = (scale >= 1U && scale <= 4U) ? scale : 2U;
 
     @autoreleasepool {
         id<MTLDevice> mtl = MTLCreateSystemDefaultDevice();
@@ -311,7 +312,7 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
         dispDesc.name = @"vPhone";
         dispDesc.sizeInMillimeters = NSMakeSize((double)width * 25.4 / dpi, (double)height * 25.4 / dpi);
         if ([dispDesc respondsToSelector:NSSelectorFromString(@"setScaleFactor:")])
-            [dispDesc setValue:@2 forKey:@"scaleFactor"];
+            [dispDesc setValue:@(scale_factor) forKey:@"scaleFactor"];
         dispDesc.queue = obj->_displayQueue;
         dispDesc.modeChangeHandler = ^(PGDisplayCoord_t px, OSType fmt) {
             (void)fmt;
@@ -351,7 +352,7 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
 
 vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
                                      uint32_t width, uint32_t height, vphone_spi_fn spi_cb, void *spi_ctx) {
-    return vphone_pg_create_ex(ram, dram_base, dram_size, width, height, 326U, spi_cb, spi_ctx);
+    return vphone_pg_create_ex(ram, dram_base, dram_size, width, height, 326U, 2U, spi_cb, spi_ctx);
 }
 
 void vphone_pg_destroy(vphone_pg_bridge_t *pg) {

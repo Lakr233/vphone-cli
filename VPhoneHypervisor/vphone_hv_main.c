@@ -34,7 +34,7 @@ static const char *g_fw_dir = "fw", *g_disk_path = "virtio_apfs_root.img", *g_cm
                   *g_vsock_sock = "/tmp/vphone_vsock.sock", *g_camera_sock = NULL, *g_usb_sock = NULL, *g_usbmuxd_sock = NULL,
                   *g_sep_storage_path = NULL, *g_opensep_path = NULL, *g_config_path = NULL;
 static uint8_t g_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
-static uint32_t g_smp_cpus = 2, g_width = 1488U, g_height = 2266U, g_ppi = 326U;
+static uint32_t g_smp_cpus = 2, g_width = 1488U, g_height = 2266U, g_ppi = 326U, g_scale = 2U;
 static uint64_t g_dram_size = 2048ULL * 1024 * 1024, g_min_dram_size = 0ULL, g_ecid = 12984840477621954626ULL;
 static int g_wd_sec = 14, g_net_fd = -1, g_gdb_port = -1;
 static bool g_boot_disk, g_use_pci = true, g_use_pg = true, g_sepos_preboot, g_verbose, g_disk_explicit, g_headless, g_enable_stdin_rx, g_close_net_fd, g_disable_balloon;
@@ -1938,6 +1938,7 @@ static void vmm_reset_globals(void) {
     g_width = 1488U;
     g_height = 2266U;
     g_ppi = 326U;
+    g_scale = 2U;
     g_dram_size = 2048ULL * 1024 * 1024;
     g_min_dram_size = 0ULL;
     g_ecid = 12984840477621954626ULL;
@@ -2362,7 +2363,7 @@ static int vmm_init_engine(vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *ou
     }
     vphone_dt_sanitize_templates(root); vphone_dt_trim_cpus(root, g_smp_cpus); vphone_dt_remove_child(root, "vram");
     vphone_dt_node_t *chosen = vphone_dt_find(root, "chosen"), *mmap_n = vphone_dt_find(chosen, "memory-map"), *defs = vphone_dt_find(root, "defaults"), *mem_n = vphone_dt_find(root, "memory");
-    uint64_t db = VPHONE_DRAM_BASE, ecid = g_ecid; uint32_t z32 = 0, dscl = 2U, cid = 0xfe01U, bid = 0x90U, sflag = atomic_load(&g_use_sep) ? 1U : 0U;
+    uint64_t db = VPHONE_DRAM_BASE, ecid = g_ecid; uint32_t z32 = 0, dscl = g_scale, cid = 0xfe01U, bid = 0x90U, sflag = atomic_load(&g_use_sep) ? 1U : 0U;
     uint8_t rseed[256], cl4[192]; for (int i = 0; i < 256; i++) { rseed[i] = (uint8_t)(i ^ 0xa5); if (i < 192) cl4[i] = (uint8_t)(i ^ 0x5a); }
     uint32_t rseed_len = vphone_dt_prop_len(chosen, "random-seed");
     if (rseed_len < 64 || rseed_len > 256) rseed_len = 256;
@@ -2444,7 +2445,7 @@ static int vmm_init_engine(vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *ou
         }
     }
     if (g_use_pg) {
-        g_pg = vphone_pg_create_ex(g_ram, VPHONE_DRAM_BASE, g_dram_size, g_width, g_height, g_ppi, spi_cb, NULL);
+        g_pg = vphone_pg_create_ex(g_ram, VPHONE_DRAM_BASE, g_dram_size, g_width, g_height, g_ppi, g_scale, spi_cb, NULL);
         if (g_pg && g_pci) {
             (void)vphone_pci_attach_avp_videotoolbox(g_pci, g_pg);
             (void)vphone_pci_attach_avp_scaler(g_pci, g_pg);
@@ -2716,6 +2717,7 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     g_width = cfg->screen_width ? cfg->screen_width : 1488U;
     g_height = cfg->screen_height ? cfg->screen_height : 2266U;
     g_ppi = cfg->screen_ppi ? cfg->screen_ppi : 326U;
+    g_scale = (cfg->screen_scale >= 1U && cfg->screen_scale <= 4U) ? cfg->screen_scale : 2U;
     g_net_fd = cfg->net_fd;
     g_close_net_fd = false; /* Caller retains ownership of cfg->net_fd */
     g_gdb_port = cfg->gdb_port;
@@ -2966,6 +2968,7 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--wd")) g_wd_sec = atoi(argv[++i]);
         else if (!strcmp(a, "--width")) g_width = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(a, "--height")) g_height = (uint32_t)atoi(argv[++i]);
+        else if (!strcmp(a, "--scale")) { int sc = atoi(argv[++i]); if (sc >= 1 && sc <= 4) g_scale = (uint32_t)sc; }
         else if (!strcmp(a, "--dram-mb")) { uint64_t mb = strtoull(argv[++i], NULL, 0); if (mb >= 512) g_dram_size = mb << 20; }
         else if (!strcmp(a, "--min-dram-mb")) { uint64_t mb = strtoull(argv[++i], NULL, 0); g_min_dram_size = mb << 20; }
         else if (!strcmp(a, "--smp")) { int n = atoi(argv[++i]); g_smp_cpus = (uint32_t)(n < 1 ? 1 : n > (int)VPHONE_MAX_AP_CPUS ? (int)VPHONE_MAX_AP_CPUS : n); }
