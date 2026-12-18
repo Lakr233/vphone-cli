@@ -11,15 +11,15 @@ static pthread_mutex_t g_vbar_lock = PTHREAD_MUTEX_INITIALIZER;
 static vbar_hook_t g_vbar_hooks[8];
 static int g_vbar_hook_cnt;
 
-#define MAX_PREEMPTED_PT_TIDS 32U
+#define MAX_PREEMPTED_PT_TIDS 128U
 static atomic_uint_fast64_t g_preempted_pt_tids[MAX_PREEMPTED_PT_TIDS];
 static atomic_int g_preempted_pt_count = 0;
 static atomic_int g_preempted_pt_zero = 0;
 static atomic_int g_preempted_pt_overflow = 0;
 
 static inline bool is_pt_modifying_sptm_op(uint32_t op) {
-    /* Op 13 is sptm_switch_root (TTBR0_EL1 write only, already intercepted via HVC 0x4520..0x453f). */
-    return (op >= 1U && op <= 16U && op != 13U) ||
+    /* Op 13 is sptm_switch_root (TTBR0_EL1 write only); op 16 is sptm_sign_user_pointer. */
+    return (op >= 1U && op <= 15U && op != 13U) ||
            op == 21U || op == 39U || op == 43U || op == 44U;
 }
 
@@ -37,6 +37,7 @@ static void preempted_pt_mark(uint64_t tid) {
         atomic_fetch_add_explicit(&g_preempted_pt_zero, 1, memory_order_acq_rel);
         return;
     }
+    if (atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire)) return;
     for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
         if (atomic_load_explicit(&g_preempted_pt_tids[i], memory_order_acquire) == tid) return;
     }
@@ -51,21 +52,19 @@ static void preempted_pt_mark(uint64_t tid) {
             return;
         }
     }
-    atomic_fetch_add_explicit(&g_preempted_pt_overflow, 1, memory_order_acq_rel);
+    atomic_store_explicit(&g_preempted_pt_overflow, 1, memory_order_release);
     atomic_dec_positive(&g_preempted_pt_count);
 }
 
 static inline bool preempted_pt_any_active(void) {
     return atomic_load_explicit(&g_preempted_pt_count, memory_order_acquire) > 0 ||
            atomic_load_explicit(&g_preempted_pt_zero, memory_order_acquire) > 0 ||
-           atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire) > 0;
+           atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire) != 0;
 }
 
 static bool preempted_pt_has(uint64_t tid) {
-    if (atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire) > 0 ||
-        atomic_load_explicit(&g_preempted_pt_zero, memory_order_acquire) > 0)
-        return true;
-    if (!tid) return false;
+    if (atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire) != 0) return true;
+    if (!tid) return atomic_load_explicit(&g_preempted_pt_zero, memory_order_acquire) > 0;
     for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
         if (atomic_load_explicit(&g_preempted_pt_tids[i], memory_order_acquire) == tid) return true;
     }
@@ -77,20 +76,12 @@ static void preempted_pt_clear(uint64_t tid) {
         atomic_dec_positive(&g_preempted_pt_zero);
         return;
     }
-    bool cleared = false;
     for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
         uint64_t exp = tid;
         if (atomic_compare_exchange_strong_explicit(&g_preempted_pt_tids[i], &exp, 0ULL,
                                                     memory_order_acq_rel, memory_order_relaxed)) {
             atomic_dec_positive(&g_preempted_pt_count);
-            cleared = true;
         }
-    }
-    if (!cleared) {
-        if (atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire) > 0)
-            atomic_dec_positive(&g_preempted_pt_overflow);
-        else
-            atomic_dec_positive(&g_preempted_pt_zero);
     }
 }
 
@@ -604,12 +595,15 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             }
         } else if ((pop == 3U || pop == 4U || pop == 43U || pop == 44U) && vphone_hv_t_cpu->pending_x16 == pop) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1;
-            if (x1 < 0x0001000000000000ULL && vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
+            bool leaf_bulk = (pop == 43U || pop == 44U);
+            uint64_t sync_va = leaf_bulk ? (x1 & ~((2048ULL * VPHONE_PAGE_SZ) - 1ULL)) : x1;
+            uint32_t sync_np = leaf_bulk ? 2048U : 1U;
+            if (sync_va < 0x0001000000000000ULL && vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
                 uint64_t kl1 = 0;
-                vphone_hv_publish_user_range(x0, x1, 1U | VPHONE_VA_RING_TABLE_OP, al1, &kl1, &kick_bcast);
+                vphone_hv_publish_user_range(x0, sync_va, sync_np | VPHONE_VA_RING_TABLE_OP, al1, &kl1, &kick_bcast);
                 kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, kl1);
             }
-        } else if ((pop == 11U || pop == 14U || pop == 15U || pop == 16U) && vphone_hv_t_cpu->pending_x16 == pop) {
+        } else if ((pop == 11U || pop == 14U || pop == 15U) && vphone_hv_t_cpu->pending_x16 == pop) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0;
             if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
                 bool is_nested = atomic_load_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x0)], memory_order_acquire) != 0;
