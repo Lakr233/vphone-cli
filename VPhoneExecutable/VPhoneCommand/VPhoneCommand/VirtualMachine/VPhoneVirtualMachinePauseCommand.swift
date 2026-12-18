@@ -1,4 +1,5 @@
 import ArgumentParser
+import Darwin
 import Foundation
 import VPhoneCoreKit
 
@@ -50,6 +51,13 @@ private enum VPhoneVirtualMachinePauseRequest {
         let bundle = try library.bundle(named: name)
         let socketPath = bundle.url.appendingPathComponent("vphone.sock").path
         guard let reply = VPhoneControlSocket.send(["t": type], socketPath: socketPath, timeout: 30) else {
+            let vsockPath = VPhoneHypervisorBootPlanner.vsockSocketURL(in: bundle.url).path
+            if case let .success(fd) = VPhoneUnixSocket.connect(to: vsockPath) {
+                close(fd)
+                throw ValidationError(
+                    "\(name) is running on the hypervisor backend (vphone-hv); `vm \(type)` is currently supported only with `--backend pv3` (`vphone-vm`).",
+                )
+            }
             throw ValidationError("\(name) is not running, or its control socket does not answer. Start it with vm launch.")
         }
         guard reply["ok"] as? Bool == true, let status = reply["result"] as? [String: Any] else {

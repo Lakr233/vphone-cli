@@ -1,112 +1,72 @@
 # 호스트 설정
 
-권한(entitlement)이 부여된 가상 머신 프로세스 `vphone-vm`을 실행할 수 있도록 Mac을 준비합니다. Mac마다 한 번만 하면 되며, 허용 목록 단계는 `vphone-vm`의 서명이 바뀔 때마다 반복합니다.
+**완전한 시스템 무결성 보호(Full SIP, `csrutil status: enabled`)**를 유지한 채 Apple Silicon Mac에서 `vphone-hv`로 기존 가상 머신이나 템플릿 기반 가상 머신을 부팅할 수 있습니다(`vm create --template`, `vm launch`). macOS 복구 변경, `csrutil` 옵션, `nvram boot-args`, AMFI 허용 목록 설정이 필요하지 않습니다. 원본 IPSW에서 새 가상 머신을 처음부터 복원하는 작업(`vphone-vm --dfu`를 통한 DFU 복원)은 현재도 구버전 PV=3 백엔드를 사용하므로 [구버전 호스트 설정(SIP 완화 / PV=3, 보관됨)](legacy-sip-host-setup.md)을 참고하세요.
 
-macOS 15 이상을 실행하는 Apple Silicon Mac이 필요합니다. PV=3 연구용 게스트는 중첩된 macOS 가상 머신 안에서는 실행되지 않습니다.
+macOS 15 이상을 실행하는 Apple Silicon Mac(M3 / M4 / M5 / M6 검증 완료)이 필요합니다.
 
-## 호스트 점검
+## 권장: Full SIP 방식 `VPhoneHypervisor`(`vphone-hv`, 기본 백엔드)
 
-사용하는 `VPhone.bundle`에서 사전 점검을 실행합니다.
+`VPhoneHypervisor`는 `VPhone.bundle/Contents/MacOS/vphone-hv`에 포함되어 `vphone-cli` 기본 백엔드(`--backend hypervisor`)로 동작하며 단독 빌드도 지원합니다. Apple의 공개 `Hypervisor.framework` 위에서 수정되지 않은 Apple `vresearch1` / `vphone600`(`SPTM -> TXM -> XNU -> arm64e EL0`) 스택을 직접 실행하며, **공개 권한 `com.apple.security.hypervisor`만** 사용합니다. 기존 가상 머신 및 템플릿 기반 가상 머신 부팅은 전 과정이 Full SIP 환경에서 동작하며, 원본 IPSW에서의 DFU 복원은 계속해서 `vphone-vm --dfu`(`--backend pv3`)를 사용합니다.
 
-```sh
-vphone-cli host preflight
-```
+### 요구 사항
 
-가상 머신을 시작하기 전에 권한이 부여된 `vphone-vm`을 점검합니다. AMFI가 `vphone-vm`을 거부하면, 오류 메시지에 해당 번들에 맞는 `sudo .../vphone-escalator allow .../vphone-vm` 명령이 그대로 표시됩니다.
+- **Full SIP 활성화**(`csrutil status` 출력이 `System Integrity Protection status: enabled.`).
+- 단독 빌드 시 **Xcode Command Line Tools**(`xcode-select --install`)만 필요하며, 런타임에는 전체 Xcode, Python, Homebrew가 필요하지 않습니다.
 
-## 보안 구성 선택
-
-`vphone-vm`에는 Apple 비공개 가상화 권한이 있으므로 macOS가 이를 허용해야 합니다. 아래 두 방법 모두 macOS 복구에서 Research Guests를 활성화해야 합니다. 하나를 선택하세요.
-
-### 방법 A: SIP를 유지하고 디버깅 제한만 완화
-
-1. macOS 복구로 시동하고 터미널을 열어 다음을 실행합니다.
-
-   ```sh
-   csrutil enable --without debug
-   csrutil allow-research-guests enable
-   ```
-
-2. macOS로 재시동합니다.
-3. 현재 `vphone-vm`을 허용 목록에 추가합니다. 배포된 번들이라면 `vphone-cli host preflight`를 실행하고 출력된 명령을 실행합니다. 소스 체크아웃에서는 다음과 같습니다.
-
-   ```sh
-   bundle=.build/XcodeBundle/Build/Products/Debug/VPhone.bundle
-   sudo "$bundle/Contents/MacOS/vphone-escalator" allow "$bundle/Contents/MacOS/vphone-vm"
-   "$bundle/Contents/MacOS/vphone-escalator" status
-   "$bundle/Contents/MacOS/vphone-cli" host preflight
-   ```
-
-> [!WARNING]
-> 빌드할 때마다 `allow` 명령을 다시 실행하세요. 서명만 바뀌는 재빌드도 마찬가지입니다. 허용 목록에는 `vphone-vm`의 cdhash가 저장되는데, 서명이 바뀌면 cdhash도 바뀝니다.
-
-허용 목록을 되돌리려면 다음을 실행합니다.
+### Full SIP 환경에서 `vphone-cli` 사용하기
 
 ```sh
-sudo "$bundle/Contents/MacOS/vphone-escalator" off
+vphone-cli host preflight                         # Full SIP 환경에서 vphone-hv(hypervisor) 사전 점검
+vphone-cli vm create myphone --template <id>      # Full SIP 환경에서 템플릿 복제 및 첫 부팅
+vphone-cli vm launch myphone                      # 기본 vphone-hv 백엔드로 실행
+vphone-cli vm config myphone --backend pv3        # 고급 보안 연구 모드로 PV=3 백엔드 전환
+vphone-cli vm config myphone --backend hypervisor # Full-SIP hypervisor 백엔드로 복귀
 ```
 
-`off`는 `vphone-escalator`가 추가한 해시만 제거하고 amfid를 재시작합니다. 환경설정 자체와 그 밖의 값은 유지됩니다.
-
-제한된 권한이 필요한 다른 서명된 호스트 바이너리도 같은 `allow` 명령에 함께 넘길 수 있습니다. 권한이 없는 `vphone-cli`에는 필요하지 않습니다.
-
-### 방법 B: SIP와 AMFI 비활성화
-
-더 많은 것을 허용하는 구성입니다.
-
-1. macOS 복구로 시동하고 터미널을 열어 다음을 실행합니다.
-
-   ```sh
-   csrutil disable
-   csrutil allow-research-guests enable
-   ```
-
-2. macOS로 재시동하고 부트 인자를 설정한 뒤 다시 재시동합니다.
-
-   ```sh
-   sudo nvram boot-args="amfi_get_out_of_my_way=1 -v"
-   ```
-
-> [!WARNING]
-> 기존 `boot-args`를 덮어씁니다. 먼저 `nvram boot-args`로 확인하세요.
-
-## Launchpad를 사용할 때
-
-Launchpad의 번들 사전 점검은 SIP 디버깅 제한이 해제되었는지(또는 SIP가 완전히 꺼졌는지)와 Research Guests가 활성화되었는지 확인합니다. `vphone-escalator`를 직접 실행할 필요는 없습니다.
-
-- AMFI가 설치된 `vphone-vm`을 차단하면, Launchpad의 도우미가 해당 호스트 설정을 다시 확인하고, root 소유 번들과 기록된 cdhash를 검증한 뒤, 그 번들의 `vphone-escalator allow`를 root로 실행합니다. 그런 다음 Launchpad가 사전 점검을 다시 실행합니다.
-- 새 번들 서명은 각각 따로 확인하고 허용합니다.
-- 더 새로운 Launchpad에 더 새로운 도우미가 포함되어 있으면, 시작할 때 도우미를 업데이트하기 위해 관리자 인증을 요청합니다.
-
-단독으로 사용하는 `vphone-cli`는 여전히 직접 실행할 명령을 알려 줍니다.
-
-## 소스에서 빌드
-
-배포된 `VPhone.bundle`은 실행 시 Homebrew, Python, Xcode가 필요하지 않습니다. 소스에서 빌드하려면 `vphoned`를 컴파일할 Xcode와 iPhoneOS SDK가 필요합니다. 체크아웃에서 다음을 실행합니다.
+### 단독 빌드 및 권한 확인
 
 ```sh
-xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
-  -configuration Debug -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath .build/XcodeBundle build
-.build/XcodeBundle/Build/Products/Debug/VPhone.bundle/Contents/MacOS/vphone-cli host preflight
+cd VPhoneHypervisor
+make clean && make
+codesign -d --entitlements - ./vphone-hv
 ```
 
-`VPhone` 스킴은 모든 프로그램이 포함된, 애드혹 서명된 번들을 만듭니다. 방법 A를 사용한다면 새로 빌드할 때마다 허용 목록에 추가하세요.
+서명된 바이너리에는 다음 권한만 포함됩니다.
 
-## 허용 목록이 변경하는 것
+```xml
+com.apple.security.hypervisor = true
+```
 
-`vphone-escalator allow`는 AMFI 코드 요구 사항 환경설정이 없으면 새로 만듭니다. 이미 있으면 그 `Entitlements` 요구 사항에 현재 `vphone-vm`의 cdhash를 추가하며, 다른 cdhash와 환경설정 키는 유지하고 이미 있는 해시는 건너뜁니다. 기존 `AllowUnsafeDynamicLinking` 값은 건드리지 않으며, 그 키가 없을 때만 `false`를 기록합니다. amfid의 힙에서 1바이트를 바꿔 amfid가 이 요구 사항을 참조하도록 합니다.
+### Full SIP 환경에서 게스트 실행
 
-## 번들에 포함된 것
+펌웨어 파일(`.im4p`, `.img4` 또는 압축 해제된 `.raw` 자동 인식)과 `OpenSEP.bin`을 디렉터리(예: `./fw`)에 준비한 뒤 실행합니다.
 
-- `vphone-cli`는 비공개 권한 없이 작업 전체를 조율하며, `vphone-cli archive`로 아카이브를 처리합니다.
-- `vphone-vm`은 서명되고 권한이 부여된 가상 머신 및 창 프로세스입니다.
-- `vphoned`는 빌드 시 iOS용으로 컴파일되며, 생성되는 각 게스트에 설치됩니다.
+```sh
+# 듀얼 코어 CloudOS 부팅(VirtIO-PCI + Metal ParavirtualizedGraphics + OpenSEP)
+./vphone-hv --fw-dir ./fw --smp 2 --png frame.png --wd 16
 
-구현 경위는 [바이너리 분리에 관한 연구 기록](../../../Research/Host/host_binary_split.md)을 참고하세요.
+# 쿼드 코어 AP SMP(4 AP vCPU + OpenSEP = 5개 동시 vCPU)
+./vphone-hv --fw-dir ./fw --smp 4 --png frame.png --wd 14
+
+# 듀얼 코어 XNU와 TZ0 내 실제 Apple SEPOS 동시 실행
+./vphone-hv --fw-dir ./fw --smp 2 --sepos-preboot --png frame.png --wd 16
+
+# PCIe VirtIO-blk 직접 APFS 루트 부팅(4 GiB DRAM, RAMDisk 없음)
+./vphone-hv --fw-dir ./fw --smp 2 --dram-mb 4096 --boot-disk \
+  --disk /path/to/Disk.img --boot-manifest-hash <96자리16진UUID> --wd 30
+```
+
+아키텍처 세부 사항과 Apple Silicon 세대별 검증 매트릭스는 [`VPhoneHypervisor` README](../../../VPhoneHypervisor/README.md) 및 [Full-SIP 검증 보고서](../../../Research/Host/sip_free_hypervisor_vphone600_verification.md)를 참고하세요.
+
+## 구버전 백엔드: `Virtualization.framework` PV=3(`vphone-vm`)
+
+기존 `VPhone.bundle`(`vphone-vm`)과 Launchpad PV=3 백엔드는 Apple 비공개 `Virtualization.framework` 권한에 의존하므로 macOS 복구에서 SIP 완화(`csrutil enable --without debug`, `csrutil allow-research-guests enable`) 및 `vphone-escalator` 허용 목록 등록이 필요합니다.
+
+해당 안내 사항은 **[구버전 호스트 설정(SIP 완화 / PV=3, 보관됨)](legacy-sip-host-setup.md)**에 보관되어 있습니다.
 
 ## 함께 보기
 
+- [구버전 호스트 설정(SIP 완화 / PV=3, 보관됨)](legacy-sip-host-setup.md)
 - [빠른 시작](quick-start.md)
 - [가상 머신 생성 및 실행](../machines/create-and-run.md)
 - [문제 해결](../help/troubleshooting.md)

@@ -49,7 +49,17 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     /// Our end of the socket pair. The other end belongs to the attachment.
     private let socket: Int32
     /// Held so the attachment (and therefore the VZ device tree) outlives us.
-    private let attachment: VZFileHandleNetworkDeviceAttachment
+    /// `nil` when initialized for an external guest process via
+    /// `init(configuration:guestFileDescriptorOut:)`.
+    private let attachment: VZFileHandleNetworkDeviceAttachment?
+    /// Raw guest-end `SOCK_DGRAM` file descriptor when not owned by
+    /// `VZFileHandleNetworkDeviceAttachment`.
+    public let guestSocketFileDescriptor: Int32?
+    /// Tracks whether `guestSocketFileDescriptor` has been closed.
+    private var guestSocketClosed = false
+    /// Tracks whether `socket` (host end) has been closed directly (when
+    /// `stop()` or `deinit` runs before `start()` created `source`).
+    private var hostSocketClosed = false
     private let queue: DispatchQueue
     private static let log = Logger(subsystem: "com.vphone.tunnel", category: "frames")
     /// Reused across frames; see the note on the UDP forwarder's buffer.
@@ -121,6 +131,38 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         try self.init(configuration: configuration, resolveProxy: VPhoneHostResolver.resolveIPv4, resolveDeadline: 5)
     }
 
+    /// Creates a userspace network whose guest end is returned as a raw
+    /// `AF_UNIX` `SOCK_DGRAM` file descriptor instead of a
+    /// `VZFileHandleNetworkDeviceAttachment`, for out-of-process backends such
+    /// as `vphone-hv --net-fd`.
+    ///
+    /// The returned descriptor has `FD_CLOEXEC` cleared so it can be inherited
+    /// across `posix_spawn`, while the host end has `FD_CLOEXEC` set. Ownership
+    /// of the parent's copy stays with this instance and is closed on `stop()`.
+    public convenience init(
+        configuration: VPhoneUserspaceNetworkConfiguration = .default,
+        guestFileDescriptorOut: inout Int32,
+    ) throws {
+        var descriptors: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &descriptors) == 0 else {
+            throw VPhoneUserspaceNetworkError.socketPairFailed(errno: errno)
+        }
+        // Keep the host end private to this process and allow the guest end to
+        // be inherited by a child hypervisor process.
+        _ = fcntl(descriptors[1], F_SETFD, fcntl(descriptors[1], F_GETFD, 0) | FD_CLOEXEC)
+        _ = fcntl(descriptors[0], F_SETFD, fcntl(descriptors[0], F_GETFD, 0) & ~FD_CLOEXEC)
+        try self.init(
+            configuration: configuration,
+            guestDescriptor: descriptors[0],
+            hostDescriptor: descriptors[1],
+            wrapGuestInVZAttachment: false,
+            resolveProxy: VPhoneHostResolver.resolveIPv4,
+            resolveDeadline: 5,
+            resolutionLog: nil,
+        )
+        guestFileDescriptorOut = descriptors[0]
+    }
+
     /// Test seam: the public initialiser plus an injectable proxy resolver, its
     /// deadline, and a log sink, so resolution can be driven without a DNS lookup
     /// or a real 5 s wait and its single failure line can be asserted.
@@ -155,6 +197,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         configuration: VPhoneUserspaceNetworkConfiguration,
         guestDescriptor: Int32,
         hostDescriptor: Int32,
+        wrapGuestInVZAttachment: Bool = true,
         resolveProxy: @escaping @Sendable (String) -> [VPhoneIPv4Address] = VPhoneHostResolver.resolveIPv4,
         resolveDeadline: TimeInterval = 5,
         resolutionLog: (@Sendable (String) -> Void)? = nil,
@@ -179,9 +222,15 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         }
 
         socket = hostDescriptor
-        attachment = VZFileHandleNetworkDeviceAttachment(
-            fileHandle: FileHandle(fileDescriptor: guestDescriptor, closeOnDealloc: true),
-        )
+        if wrapGuestInVZAttachment {
+            attachment = VZFileHandleNetworkDeviceAttachment(
+                fileHandle: FileHandle(fileDescriptor: guestDescriptor, closeOnDealloc: true),
+            )
+            guestSocketFileDescriptor = nil
+        } else {
+            attachment = nil
+            guestSocketFileDescriptor = guestDescriptor
+        }
         queue = DispatchQueue(label: "com.vphone.userspace-network")
         responder = VPhoneUserspaceNetworkResponder(configuration: configuration)
         self.configuration = configuration
@@ -192,7 +241,10 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
 
     /// The object to hand to `VZVirtioNetworkDeviceConfiguration.attachment`.
     public var networkAttachment: VZNetworkDeviceAttachment {
-        attachment
+        guard let attachment else {
+            preconditionFailure("VPhoneUserspaceNetwork was initialized without a VZFileHandleNetworkDeviceAttachment")
+        }
+        return attachment
     }
 
     /// Begin draining the guest's frames. Idempotent, and a no-op after `stop()`.
@@ -226,8 +278,18 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         queue.sync {
             guard !isStopped else { return }
             isStopped = true
-            source?.cancel()
-            source = nil
+            if let source {
+                source.cancel()
+                self.source = nil
+                hostSocketClosed = true
+            } else if !hostSocketClosed {
+                hostSocketClosed = true
+                close(socket)
+            }
+            if let guestFD = guestSocketFileDescriptor, !guestSocketClosed {
+                guestSocketClosed = true
+                close(guestFD)
+            }
             forwarder.stop()
             tcpForwarder.stop()
         }
@@ -236,7 +298,14 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     deinit {
         // Nothing may hop onto `queue` from deinit, so only cancel if we are
         // already on it — which is why `stop()` exists and should be preferred.
-        source?.cancel()
+        if let source {
+            source.cancel()
+        } else if !hostSocketClosed {
+            close(socket)
+        }
+        if let guestFD = guestSocketFileDescriptor, !guestSocketClosed {
+            close(guestFD)
+        }
     }
 
     // MARK: - Proxy resolution

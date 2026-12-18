@@ -379,6 +379,8 @@ struct VPhoneVirtualMachineTemplateSetupCommand: ParsableCommand {
     @Flag(help: "Show the VM window while it boots") var window = false
     @Flag(help: "Fail instead of warning when the setup boot falls short of the requested slimming (an app not removed)")
     var strict = false
+    @Option(name: .long, help: "Virtualization backend override: hypervisor (default, Full-SIP) | pv3 (Virtualization.framework PV=3)")
+    var backend: VPhoneBackend?
     @Flag(name: .customShort("v"), help: "Increase verbosity: -vvv internal trace")
     var verboseCount: Int
 
@@ -437,7 +439,7 @@ struct VPhoneVirtualMachineTemplateSetupCommand: ParsableCommand {
         try VPhoneTemplateSetupRun.run(
             bundleURL: bundle.url,
             plan: VPhoneTemplateSetupPlan(slimming: wanted, requiresEveryApp: strict),
-            launcher: VPhoneHostPreflight.check(),
+            launcher: VPhoneHostPreflight.check(backend: backend ?? bundle.manifest.effectiveBackend),
             resources: resources,
             headless: !window,
             verbosity: verbosity,
@@ -476,10 +478,11 @@ struct VPhoneVirtualMachineTemplateSetupCommand: ParsableCommand {
             )
         }
         if !record.steps.setupDone {
+            let buildBundle = try VPhoneBundle.load(at: build.bundleURL)
             try VPhoneTemplateSetupRun.run(
                 bundleURL: build.bundleURL,
                 plan: VPhoneTemplateSetupPlan(slimming: record.key.slimming, requiresEveryApp: true),
-                launcher: VPhoneHostPreflight.check(),
+                launcher: VPhoneHostPreflight.check(backend: backend ?? buildBundle.manifest.effectiveBackend),
                 resources: resources,
                 headless: !window,
                 verbosity: verbosity,

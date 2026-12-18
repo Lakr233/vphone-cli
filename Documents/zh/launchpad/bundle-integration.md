@@ -25,7 +25,8 @@ xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
 | 路径 | 作用 |
 | --- | --- |
 | `Contents/MacOS/vphone-cli` | 不带授权的命令入口 |
-| `Contents/MacOS/vphone-vm` | 虚拟机和窗口进程；带有私有虚拟化授权 |
+| `Contents/MacOS/vphone-hv` | 默认 Full-SIP `Hypervisor.framework` VMM；仅携带公开的 `com.apple.security.hypervisor` 授权 |
+| `Contents/MacOS/vphone-vm` | 可选的 PV=3 高级安全研究虚拟机和窗口进程；带有私有虚拟化授权 |
 | `Contents/MacOS/vphone-escalator` | 针对当前虚拟机 cdhash 的 AMFI 允许列表工具 |
 | `Contents/MacOS/libswiftCompatibilitySpan.vphone.dylib` | `vphone-vm` 在 macOS 15 上使用的 Swift 向后部署库 |
 | `Contents/Resources/guest-resources/vphoned` | 预先签名、带有自己授权的客户机守护进程；bundle 中没有未签名的副本 |

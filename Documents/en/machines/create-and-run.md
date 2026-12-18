@@ -41,6 +41,7 @@ Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created;
 | `--preset` | Patch preset name, or path to a preset plist (default `standard`). Run `fw patches` to see what each one applies. |
 | `--cpu` | CPU cores (default 8). |
 | `--memory` | Memory in MB (default 8192). |
+| `--backend` | Virtualization backend: `hypervisor` (default, Full SIP `vphone-hv`) or `pv3` (advanced research `vphone-vm`). |
 | `--network` | `nat` (default), `bridged`, `tunnel` or `none`. |
 | `--unlock-at-startup` | `on` or `off` (default). |
 | `--no-template` | Build the VM on its own instead of cloning it from a template. |
@@ -72,16 +73,14 @@ Plain `vm launch` starts the guest without waiting for vphoned; the daemon conne
 
 `vm launch --detach [--timeout <seconds>]` starts the VM in its own session, so closing the terminal does not stop it, and waits for vphoned. It prints `pid <n>` and `log <path>`, appends the VM's output to `~/Library/Logs/vphone-launchpad/<name>.log` (`<name>-<digest>.log` for a non-default library; truncated at each launch, the file `vphone-launchpad-cli vm log <name>` reads), then `vphoned answered after <n>s` and exits 0. It exits 1 if the VM exits first, or if the log shows a kernel panic or `--timeout` (default 300) passes before vphoned answers. A panic or timeout leaves the VM running; stop it with `vphone-cli vm stop <name>`. A machine already in use is refused with exit 1, and `--detach` is unavailable with `--dfu`.
 
-These all shut the guest down cleanly (vphoned `system.shutdown`):
+`vphone-cli vm stop` requests a clean guest shutdown (vphoned `system.shutdown`) first on both backends (`--backend hypervisor` and `--backend pv3`), then signals the VM process if it has not exited within the wait window.
 
-- closing the VM window
-- ⌘Q
-- `vm stop`
-- Control-C in the `vm launch` terminal
+Shutdown behavior for interactive window/terminal controls depends on the backend:
 
-The VM ends once the guest has stopped, or after 15 seconds if it has not. A guest vphoned cannot answer for, such as one in DFU or still starting up, is turned off at once, as pulling the power would. A second Control-C turns it off without waiting.
+- **`vphone-hv` (`--backend hypervisor`, default):** closing the GUI window, ⌘Q, or Control-C in the `vm launch` terminal stops the `Hypervisor.framework` VMM directly (flushing storage on exit). Use `vphone-cli vm stop <name>` when you want a clean guest `system.shutdown` via `vphoned` first.
+- **`vphone-vm` (`--backend pv3`):** closing the VM window, ⌘Q, `vm stop`, and Control-C in the `vm launch` terminal all send vphoned `system.shutdown` first. The VM ends once the guest has stopped, or after 15 seconds if it has not. A guest vphoned cannot answer for, such as one in DFU or still starting up, is turned off at once, as pulling the power would. A second Control-C turns it off without waiting.
 
-`vm stop` only signals the machine's own processes, `vphone-vm` and Virtualization's VM service. Another program that has the disk open, such as Launchpad measuring its size, Spotlight or a backup tool, is named and left running. Whether the machine quit on SIGINT or was killed, `vm stop` then waits about 3 seconds, plus the time each lookup takes, for its processes to exit and release the machine's disk, SEP storage and nvram files and its control socket. If one of those processes or the control socket is still there, `vm stop` names it on stderr and exits 1; otherwise it prints `stopped` and exits 0.
+`vm stop` only signals the machine's own processes: `vphone-hv`, `vphone-vm`, and Virtualization's VM service. Another program that has the disk open, such as Launchpad measuring its size, Spotlight or a backup tool, is named and left running. Whether the machine quit cleanly, exited on SIGINT, or was killed, `vm stop` then waits about 3 seconds, plus the time each lookup takes, for its processes to exit and release the machine's disk, SEP storage and nvram files and its control socket. If one of those processes or the control socket is still there, `vm stop` names it on stderr and exits 1; otherwise it prints `stopped` and exits 0.
 
 ## Control socket
 

@@ -438,6 +438,16 @@ public enum VPhoneGuestDiskLayout {
     /// container sits on `physicalStore` (the disk just attached, not
     /// another container that happens to have the same number).
     public static func systemVolume(fromAPFSList data: Data, container: String, physicalStore: String) throws -> String {
+        try volume(withRole: "System", fromAPFSList: data, container: container, physicalStore: physicalStore)
+    }
+
+    /// The device of the one volume with the `Preboot` role in `container`,
+    /// verified against `physicalStore` just like ``systemVolume(fromAPFSList:container:physicalStore:)``.
+    public static func prebootVolume(fromAPFSList data: Data, container: String, physicalStore: String) throws -> String {
+        try volume(withRole: "Preboot", fromAPFSList: data, container: container, physicalStore: physicalStore)
+    }
+
+    private static func volume(withRole role: String, fromAPFSList data: Data, container: String, physicalStore: String) throws -> String {
         guard
             let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
             let containers = plist["Containers"] as? [[String: Any]],
@@ -448,11 +458,11 @@ public enum VPhoneGuestDiskLayout {
         else {
             throw VPhoneSystemTrimError.layout("the APFS container \(container) is not on the attached disk \(physicalStore)")
         }
-        let systems = volumes.filter { ($0["Roles"] as? [String])?.contains("System") == true }
-        guard systems.count == 1, let device = systems[0]["DeviceIdentifier"] as? String,
+        let matching = volumes.filter { ($0["Roles"] as? [String])?.contains(role) == true }
+        guard matching.count == 1, let device = matching[0]["DeviceIdentifier"] as? String,
               device.hasPrefix("\(container)s"), isDeviceName(device)
         else {
-            throw VPhoneSystemTrimError.layout("container \(container) has \(systems.count) System-role volumes, not one")
+            throw VPhoneSystemTrimError.layout("container \(container) has \(matching.count) \(role)-role volumes, not one")
         }
         return device
     }

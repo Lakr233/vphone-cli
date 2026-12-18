@@ -1,0 +1,7 @@
+*.o
+vphone-hv
+*.log
+*.png
+*.img
+fw/
+fw-*/

@@ -11,7 +11,7 @@
    ```
 
    CLI はエンタイトルメントを持たないため強制終了されずに動作を続け、署名された `vphone-vm` を AMFI が拒否した理由を説明できます。
-2. バンドルをビルドし直した場合は、cdhash が変わっています。[ホストの設定](../get-started/host-setup.md)の説明に従い、同梱のヘルパーで新しいバイナリを許可してください。
+2. バンドルをビルドし直した場合は、cdhash が変わっています。[旧ホスト設定](../get-started/legacy-sip-host-setup.md)の説明に従い、同梱のヘルパーで新しいバイナリを許可してください。
 
 ## `Virtualization is not available on this hardware`
 

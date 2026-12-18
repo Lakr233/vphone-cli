@@ -25,7 +25,8 @@ xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
 | パス | 役割 |
 | --- | --- |
 | `Contents/MacOS/vphone-cli` | エンタイトルメントを持たないコマンドのエントリポイント |
-| `Contents/MacOS/vphone-vm` | 仮想マシンとウィンドウのプロセス。非公開の仮想化エンタイトルメントを持ちます |
+| `Contents/MacOS/vphone-hv` | デフォルトの Full-SIP `Hypervisor.framework` VMM。公開エンタイトルメント `com.apple.security.hypervisor` のみを持ちます |
+| `Contents/MacOS/vphone-vm` | 高度な研究向けのオプション PV=3 仮想マシンとウィンドウのプロセス。非公開の仮想化エンタイトルメントを持ちます |
 | `Contents/MacOS/vphone-escalator` | 現在の仮想マシンの cdhash 用の AMFI 許可リストツール |
 | `Contents/MacOS/libswiftCompatibilitySpan.vphone.dylib` | macOS 15 上の `vphone-vm` 用の Swift バックデプロイライブラリ |
 | `Contents/Resources/guest-resources/vphoned` | 独自のエンタイトルメントを持つ署名済みのゲストデーモン。バンドルに未署名のコピーは含まれません |

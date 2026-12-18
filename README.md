@@ -9,15 +9,17 @@ Run a virtual iPhone on an Apple Silicon Mac.
 
 ![Virtual iPhone running on macOS](Documents/demo.jpeg)
 
-vphone-cli runs iOS with Apple's Virtualization.framework and PCC research virtual machines, for security research, reverse engineering, and debugging.
+vphone-cli runs iOS and cloudOS on Apple Silicon Macs for security research, reverse engineering, and debugging — now supporting **Full System Integrity Protection (`csrutil status: enabled`)** via [`VPhoneHypervisor`](VPhoneHypervisor/README.md) (`Hypervisor.framework`, public `com.apple.security.hypervisor` entitlement only), alongside the archived legacy `Virtualization.framework` PV=3 (`vphone-vm`) backend.
 
 ## Documentation
 
 Everything else lives on the documentation site: **<https://lakr233.github.io/vphone-cli/>**
 
-- [Quick Start](https://lakr233.github.io/vphone-cli/get-started/quick-start): requirements, host settings, and your first VM with Launchpad.
+- [Full-SIP VMM (`VPhoneHypervisor`)](VPhoneHypervisor/README.md): build and run under Full SIP with zero Recovery or AMFI changes (verified across M3 / M4 / M5 / M6).
+- [Quick Start](https://lakr233.github.io/vphone-cli/get-started/quick-start): requirements, host settings, and your first VM.
+- [Host Setup (Full SIP)](https://lakr233.github.io/vphone-cli/get-started/host-setup) & [Legacy SIP Host Setup (Archived)](https://lakr233.github.io/vphone-cli/get-started/legacy-sip-host-setup).
 - [Manual](https://lakr233.github.io/vphone-cli/get-started/overview): machines, firmware, storage, networking, and troubleshooting, in English, 中文, 日本語 and 한국어.
-- [Research Notes](https://lakr233.github.io/vphone-cli/research/): patches, boot chain, restore, and the automation API reference.
+- [Research Notes](https://lakr233.github.io/vphone-cli/research/): patches, boot chain, restore, Full-SIP verification, and the automation API reference.
 
 The sources of the site are in [`Documents/`](Documents/) and [`Research/`](Research/).
 

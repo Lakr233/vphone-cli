@@ -31,7 +31,7 @@ nonisolated struct VPhoneLaunchpadDiskHolder: Hashable, Sendable, CustomStringCo
         guard let executablePath, !executablePath.isEmpty else { return false }
         let components = (executablePath as NSString).pathComponents
         switch components.last {
-        case "vphone-vm":
+        case "vphone-vm", "vphone-hv":
             return true
         case "com.apple.Virtualization.VirtualMachine":
             return components.contains("Virtualization.framework")

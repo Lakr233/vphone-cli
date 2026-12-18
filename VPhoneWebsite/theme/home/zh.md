@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: vphone
   text: 在 Mac 上运行虚拟 iPhone
-  tagline: 基于 Apple Virtualization.framework 和 PCC 研究虚拟机运行 iOS，用于安全研究、逆向工程和调试。
+  tagline: 在 Apple Silicon 上原生支持 Full SIP（Hypervisor.framework）或旧版 PV=3 运行 iOS 与 cloudOS，用于安全研究、逆向工程和调试。
   actions:
     - theme: brand
       text: 快速开始
@@ -18,7 +18,7 @@ hero:
 
 features:
   - title: 安装与设置
-    details: 系统要求、宿主机安全设置，以及在 Launchpad 中完成的四个步骤。
+    details: 使用 VPhoneHypervisor 的 Full SIP 配置、系统要求与旧版 PV=3 归档说明。
     link: /zh/get-started/quick-start
   - title: 日常使用
     details: 创建、启动和备份虚拟机，选择固件，配置网络。
