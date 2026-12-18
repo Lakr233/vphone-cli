@@ -28,7 +28,7 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
 @end
 @interface PGIOSurfaceHostDeviceDescriptor : NSObject
 @property (nonatomic) uint64_t mmioLength;
-@property (nonatomic, copy, nullable) void (^raiseInterrupt)(uint32_t vector);
+@property (nonatomic, copy, nullable) bool (^raiseInterrupt)(uint32_t vector);
 @property (nonatomic, retain, nullable) PGMemoryMapDescriptor *memoryMapDescriptor;
 @end
 @interface PGIOSurfaceHostDevice : NSObject
@@ -223,7 +223,7 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
             PGIOSurfaceHostDeviceDescriptor *ioDesc = [[ioDescCls alloc] init];
             ioDesc.mmioLength = VPHONE_PG_MMIO_SIZE;
             ioDesc.memoryMapDescriptor = mmapDesc;
-            ioDesc.raiseInterrupt = ^(uint32_t v) { (void)v; [pg_live(weakObj) setSPI:VPHONE_SPI_IOSFC raise:true]; };
+            ioDesc.raiseInterrupt = ^bool(uint32_t v) { (void)v; [pg_live(weakObj) setSPI:VPHONE_SPI_IOSFC raise:true]; return true; };
             obj->_iosfcDevice = [[ioDevCls alloc] initWithDescriptor:ioDesc];
         }
 
@@ -345,7 +345,7 @@ uint64_t vphone_pg_mmio_read(vphone_pg_bridge_t *pg, uint64_t ipa, uint32_t sz) 
             uint64_t off = ipa - VPHONE_IOSFC_BASE, res = 0;
             atomic_fetch_add_explicit(&obj->_iosfcReads, 1ULL, memory_order_relaxed);
             if (!obj->_iosfcDevice) return 0;
-            if (off == 0x1018U || off == 0x1028U) [obj setSPI:VPHONE_SPI_IOSFC raise:false];
+            if (off == 0x1018U || off == 0x1020U || off == 0x1028U) [obj setSPI:VPHONE_SPI_IOSFC raise:false];
             if (sz == 8U) res = [obj->_iosfcDevice mmioReadAtOffset:off];
             else if (sz == 4U || sz == 2U || sz == 1U) {
                 uint64_t m = (sz == 4U) ? 0xFFFFFFFFULL : ((sz == 2U) ? 0xFFFFULL : 0xFFULL);
