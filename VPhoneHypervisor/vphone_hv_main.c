@@ -2360,7 +2360,7 @@ static int vmm_init_engine(vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *ou
         set_err(err_buf, err_cap, "DeviceTree parse failed");
         goto fail;
     }
-    vphone_dt_sanitize_templates(root); vphone_dt_trim_cpus(root, g_smp_cpus);
+    vphone_dt_sanitize_templates(root); vphone_dt_trim_cpus(root, g_smp_cpus); vphone_dt_remove_child(root, "vram");
     vphone_dt_node_t *chosen = vphone_dt_find(root, "chosen"), *mmap_n = vphone_dt_find(chosen, "memory-map"), *defs = vphone_dt_find(root, "defaults"), *mem_n = vphone_dt_find(root, "memory");
     uint64_t db = VPHONE_DRAM_BASE, ecid = g_ecid; uint32_t z32 = 0, dscl = 2U, cid = 0xfe01U, bid = 0x90U, sflag = atomic_load(&g_use_sep) ? 1U : 0U;
     uint8_t rseed[256], cl4[192]; for (int i = 0; i < 256; i++) { rseed[i] = (uint8_t)(i ^ 0xa5); if (i < 192) cl4[i] = (uint8_t)(i ^ 0x5a); }
