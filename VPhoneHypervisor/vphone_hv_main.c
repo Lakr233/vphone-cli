@@ -22,30 +22,30 @@ uint32_t vphone_hv_g_smp_cpus = 2, vphone_hv_g_width = 1488U, vphone_hv_g_height
 uint64_t vphone_hv_g_dram_base = VPHONE_DRAM_BASE, vphone_hv_g_dram_size = 2048ULL * 1024 * 1024,
          vphone_hv_g_min_dram_size = 0ULL, vphone_hv_g_ecid = 12984840477621954626ULL;
 int vphone_hv_g_wd_sec = 14, vphone_hv_g_net_fd = -1, vphone_hv_g_gdb_port = -1;
-bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci = true, vphone_hv_g_use_pg = true, vphone_hv_g_sepos_preboot, vphone_hv_g_verbose,
-     vphone_hv_g_disk_explicit, vphone_hv_g_headless, vphone_hv_g_enable_stdin_rx, vphone_hv_g_close_net_fd, vphone_hv_g_disable_balloon;
-bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_mdccint;
-atomic_int vphone_hv_g_use_sep = 3, vphone_hv_g_wd_fired, vphone_hv_g_clean_exit, vphone_hv_g_reboot_requested, vphone_hv_g_sep_ie_pulsed, vphone_hv_g_sptm_rewritten = 1;
-uint8_t vphone_hv_g_bmh[48];
-uint8_t *vphone_hv_g_ram, *vphone_hv_g_rom, vphone_hv_g_sv_buf[0x100000], vphone_hv_g_bmeas_buf[0x4000];
+bool vphone_hv_g_boot_disk = false, vphone_hv_g_dfu_mode = false, vphone_hv_g_use_pci = true, vphone_hv_g_use_pg = true, vphone_hv_g_sepos_preboot = false, vphone_hv_g_verbose = false,
+     vphone_hv_g_disk_explicit = false, vphone_hv_g_headless = false, vphone_hv_g_enable_stdin_rx = false, vphone_hv_g_close_net_fd = false, vphone_hv_g_disable_balloon = false;
+bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_has_amair = false, vphone_hv_g_has_afsr0 = false, vphone_hv_g_has_mdccint = false;
+atomic_int vphone_hv_g_use_sep = 3, vphone_hv_g_wd_fired = 0, vphone_hv_g_clean_exit = 0, vphone_hv_g_reboot_requested = 0, vphone_hv_g_sep_ie_pulsed = 0, vphone_hv_g_sptm_rewritten = 1;
+uint8_t vphone_hv_g_bmh[48] = {0};
+uint8_t *vphone_hv_g_ram = NULL, *vphone_hv_g_rom = NULL, vphone_hv_g_sv_buf[0x100000] = {0}, vphone_hv_g_bmeas_buf[0x4000] = {0};
 
-vphone_pci_bus_t *vphone_hv_g_pci;
-vphone_pg_bridge_t *vphone_hv_g_pg;
-vphone_sep_t *vphone_hv_g_sep;
-vphone_smp_t *vphone_hv_g_smp;
-vphone_pl011_t *vphone_hv_g_pl011;
-vphone_pl061_t *vphone_hv_g_pl061;
-vphone_gdb_t *vphone_hv_g_gdb;
-vphone_usb_t *vphone_hv_g_usb;
-vphone_pci_dev_t *vphone_hv_g_usb_dev;
+vphone_pci_bus_t *vphone_hv_g_pci = NULL;
+vphone_pg_bridge_t *vphone_hv_g_pg = NULL;
+vphone_sep_t *vphone_hv_g_sep = NULL;
+vphone_smp_t *vphone_hv_g_smp = NULL;
+vphone_pl011_t *vphone_hv_g_pl011 = NULL;
+vphone_pl061_t *vphone_hv_g_pl061 = NULL;
+vphone_gdb_t *vphone_hv_g_gdb = NULL;
+vphone_usb_t *vphone_hv_g_usb = NULL;
+vphone_pci_dev_t *vphone_hv_g_usb_dev = NULL;
 
-hv_vcpu_t vphone_hv_g_ap_vcpus[VPHONE_MAX_AP_CPUS];
-atomic_int vphone_hv_g_ap_active[VPHONE_MAX_AP_CPUS];
-atomic_uint_fast64_t vphone_hv_g_ap_active_l1[VPHONE_MAX_AP_CPUS];
-atomic_uint_fast64_t vphone_hv_g_psci_on_cnt, vphone_hv_g_wfi_cnt, vphone_hv_g_uart_w_cnt, vphone_hv_g_tlbi_cnt;
-uint32_t vphone_hv_g_s3_descs[MAX_S3_DESCS], vphone_hv_g_s3_desc_cnt;
-vphone_hv_ap_cpu_t vphone_hv_g_cpu_ctxs[VPHONE_MAX_AP_CPUS];
-__thread vphone_hv_ap_cpu_t *vphone_hv_t_cpu;
+hv_vcpu_t vphone_hv_g_ap_vcpus[VPHONE_MAX_AP_CPUS] = {0};
+atomic_int vphone_hv_g_ap_active[VPHONE_MAX_AP_CPUS] = {0};
+atomic_uint_fast64_t vphone_hv_g_ap_active_l1[VPHONE_MAX_AP_CPUS] = {0};
+atomic_uint_fast64_t vphone_hv_g_psci_on_cnt = 0, vphone_hv_g_wfi_cnt = 0, vphone_hv_g_uart_w_cnt = 0, vphone_hv_g_tlbi_cnt = 0;
+uint32_t vphone_hv_g_s3_descs[MAX_S3_DESCS] = {0}, vphone_hv_g_s3_desc_cnt = 0;
+vphone_hv_ap_cpu_t vphone_hv_g_cpu_ctxs[VPHONE_MAX_AP_CPUS] = {0};
+__thread vphone_hv_ap_cpu_t *vphone_hv_t_cpu = NULL;
 
 static bool g_hv_vm_created = false;
 

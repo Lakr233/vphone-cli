@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// Durable host GPU cache in the machine folder. Apple's sandboxed services
 /// use a working copy in their Darwin cache directory; no paths are redirected.
@@ -11,19 +12,31 @@ public enum VPhoneShaderCache {
     public final class Session: Sendable {
         public let cacheURL: URL
         private let workingURL: URL
-        private let descriptor: Int32
+        private let descriptorLock: OSAllocatedUnfairLock<Int32>
 
         fileprivate init(cacheURL: URL, workingURL: URL, descriptor: Int32) {
             self.cacheURL = cacheURL
             self.workingURL = workingURL
-            self.descriptor = descriptor
+            descriptorLock = OSAllocatedUnfairLock(initialState: descriptor)
         }
 
         public func checkpoint() throws {
             try VPhoneShaderCache.checkpoint(machineDirectory: cacheURL.deletingLastPathComponent(), frameworkCache: workingURL)
         }
 
-        deinit { close(descriptor) }
+        /// Releases the exclusive ECID lock descriptor immediately (idempotent).
+        public func close() {
+            let fd = descriptorLock.withLock { current -> Int32 in
+                let old = current
+                current = -1
+                return old
+            }
+            if fd >= 0 {
+                Darwin.close(fd)
+            }
+        }
+
+        deinit { close() }
     }
 
     public static func prepare(machineDirectory: URL, ecid: UInt64) throws -> Session {

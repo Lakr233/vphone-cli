@@ -128,10 +128,12 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
         }
 
         if (usb->transport == USB_TRANSPORT_PCI && usb->has_vq_ops) {
-            /* Pop event from FIFO before releasing lock */
+            /* Pop event from FIFO before releasing lock; snapshot generation/transport to discard stale requeues */
             usb_pending_evt_t *ev = usb->evt_head;
             usb->evt_head = ev->next;
             if (!usb->evt_head) usb->evt_tail = NULL;
+            uint32_t gen = usb->generation;
+            usb_transport_t tr = usb->transport;
             vphone_usb_vq_ops_t ops = usb->vq_ops;
             void *vq_ctx = usb->vq_ctx;
             pthread_mutex_unlock(&usb->lock);
@@ -142,12 +144,20 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
             uint32_t nr = VPHONE_USB_MAX_IOV;
             uint32_t nw = VPHONE_USB_MAX_IOV;
             if (!ops.pop_vq(vq_ctx, 0, &head, r, &nr, w, &nw)) {
-                /* Requeue at head of FIFO */
+                /* Requeue at head of FIFO unless reset/disconnect/destroy superseded this event */
                 pthread_mutex_lock(&usb->lock);
-                ev->next = usb->evt_head;
-                usb->evt_head = ev;
-                if (!usb->evt_tail) usb->evt_tail = ev;
+                bool stale = atomic_load(&usb->stop) || usb->disabled ||
+                             usb->transport != tr || usb->generation != gen;
+                if (!stale) {
+                    ev->next = usb->evt_head;
+                    usb->evt_head = ev;
+                    if (!usb->evt_tail) usb->evt_tail = ev;
+                }
                 pthread_mutex_unlock(&usb->lock);
+                if (stale) {
+                    free(ev->payload);
+                    free(ev);
+                }
                 break;
             }
 
@@ -159,10 +169,19 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
                 if (w_cap > 0 && ev->short_retries < 4U) {
                     ev->short_retries++;
                     pthread_mutex_lock(&usb->lock);
-                    ev->next = usb->evt_head;
-                    usb->evt_head = ev;
-                    if (!usb->evt_tail) usb->evt_tail = ev;
+                    bool stop_or_switched = atomic_load(&usb->stop) || usb->disabled || usb->transport != tr;
+                    bool stale = stop_or_switched || usb->generation != gen;
+                    if (!stale) {
+                        ev->next = usb->evt_head;
+                        usb->evt_head = ev;
+                        if (!usb->evt_tail) usb->evt_tail = ev;
+                    }
                     pthread_mutex_unlock(&usb->lock);
+                    if (stale) {
+                        free(ev->payload);
+                        free(ev);
+                        if (stop_or_switched) break;
+                    }
                     continue;
                 }
                 fprintf(stderr,

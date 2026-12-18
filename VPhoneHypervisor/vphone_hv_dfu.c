@@ -217,6 +217,13 @@ bool vphone_hv_intercept_ibec_sptm_handoff(vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t 
         mm.kc_bx_sz,
         kc_rx_va
     );
+    if (vphone_hv_g_dfu_mode && vphone_hv_g_dram_size > 0x00a00000ULL) {
+        (void)hv_vm_protect(
+            vphone_hv_g_dram_base + 0x00a00000ULL,
+            vphone_hv_g_dram_size - 0x00a00000ULL,
+            HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC
+        );
+    }
     atomic_store_explicit(&vphone_hv_g_sptm_rewritten, 1, memory_order_release);
     fprintf(
         stderr,

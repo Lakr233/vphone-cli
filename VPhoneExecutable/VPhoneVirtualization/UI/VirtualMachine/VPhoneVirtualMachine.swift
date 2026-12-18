@@ -744,7 +744,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
     /// the process terminates.
     func stopHostDevices() {
         stopBalloonMonitoring()
-        finishShaderCache()
+        finishShaderCache(releaseLock: true)
         serialInputSource?.cancel()
         serialInputSource = nil
         serialOutputReadHandle?.readabilityHandler = nil
@@ -755,7 +755,7 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         hypervisorRebootHandler.withLock { $0 = nil }
         if let hv = hypervisorBackend {
             suppressExitCallback.withLock { $0 = true }
-            hv.stop()
+            hv.destroy()
         }
     }
 
@@ -1377,10 +1377,13 @@ class VPhoneVirtualMachine: NSObject, VZVirtualMachineDelegate {
         exit(EXIT_FAILURE)
     }
 
-    private nonisolated func finishShaderCache() {
+    private nonisolated func finishShaderCache(releaseLock: Bool = false) {
         guard let shaderCache else { return }
         do { try shaderCache.checkpoint() }
         catch { print("[vphone] Cannot save shader cache: \(error)") }
+        if releaseLock {
+            shaderCache.close()
+        }
     }
 
     nonisolated func virtualMachine(

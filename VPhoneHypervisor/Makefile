@@ -3,8 +3,8 @@ AR        ?= ar
 OUT       ?= .
 CODESIGN  ?= 1
 ARCHFLAGS := -arch arm64 -mmacosx-version-min=15.2
-CFLAGS    := -Wall -Wextra -Werror -O2 -std=c11 $(ARCHFLAGS)
-OBJCFLAGS := -Wall -Wextra -Werror -O2 -fobjc-arc $(ARCHFLAGS)
+CFLAGS    := -Wall -Wextra -Werror -O2 -std=c11 -fno-common $(ARCHFLAGS)
+OBJCFLAGS := -Wall -Wextra -Werror -O2 -fobjc-arc -fno-common $(ARCHFLAGS)
 LDFLAGS   := $(ARCHFLAGS) -framework Hypervisor -framework ParavirtualizedGraphics -framework Metal \
              -framework Foundation -framework IOSurface -framework CoreGraphics \
              -framework ImageIO -framework AudioToolbox -framework AppKit -framework QuartzCore \

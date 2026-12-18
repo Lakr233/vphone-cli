@@ -211,7 +211,8 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                      vseq = atomic_load_explicit(&vphone_hv_g_va_seq, memory_order_acquire),
                      r_pending = atomic_load_explicit(&vphone_hv_g_root_va_pending[eidx], memory_order_acquire),
                      s_pending = atomic_load_explicit(&vphone_hv_g_shared_va_pending, memory_order_acquire),
-                     sr = gxf->active_shadow_root_pa;
+                     sr = gxf->active_shadow_root_pa,
+                     prev_sr = sr;
             if (root == prev && ep == vphone_hv_t_cpu->last_root_epoch && nfseq == vphone_hv_t_cpu->last_nested_full_seq &&
                 vphone_hv_t_cpu->last_sprr0 == gxf->normal_sprr_perm_el0 && vphone_hv_t_cpu->last_sprr1 == gxf->normal_sprr_perm_el1) {
                 if (vseq != vphone_hv_t_cpu->last_va_seq) {
@@ -231,7 +232,6 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                             if (s_done == s_pending) rc->shared_va_seq = s_done;
                         }
                     } else {
-                        uint64_t prev_sr = sr;
                         bool ft = false; sr = vphone_hv_sync_cpu_shadow_full(vphone_hv_t_cpu, root, &ft);
                         if (ft || sr != prev_sr) vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, TLBI_ALL, 0);
                     }
@@ -270,7 +270,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             if (!sr) atomic_store_explicit(&vphone_hv_g_ap_active_l1[vphone_hv_t_cpu->cpu_id], 0, memory_order_seq_cst);
             hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_TTBR0_EL1, sr ? (asid | sr) : v);
             vphone_hv_update_dbgbvr0(vcpu, gxf);
-            if (asid == 0 && sr && !prev) vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, TLBI_ALL, 0);
+            if (asid == 0 && (sr != prev_sr || (!sr && prev))) vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, TLBI_ALL, 0);
         } else { gxf->active_shadow_guest_l1 = 0; gxf->active_shadow_root_pa = 0; atomic_store_explicit(&vphone_hv_g_ap_active_l1[vphone_hv_t_cpu->cpu_id], 0, memory_order_seq_cst); hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_TTBR0_EL1, v); vphone_hv_update_dbgbvr0(vcpu, gxf); if (asid == 0 && prev) vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, TLBI_ALL, 0); }
         if (tlbi_k != TLBI_NONE) vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, pc);
     } else if (imm >= 0x4540U && imm < 0x4560U) {

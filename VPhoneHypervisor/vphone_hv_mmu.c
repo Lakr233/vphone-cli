@@ -6,14 +6,14 @@
 typedef struct { atomic_uint_fast64_t tag, l1, va; atomic_uint_fast32_t npages; } va_ring_ent_t;
 static va_ring_ent_t g_va_ring[VA_RING_SZ];
 
-atomic_uint_fast64_t vphone_hv_g_root_epoch[ROOT_EPOCH_SZ];
-atomic_uint_fast64_t vphone_hv_g_root_va_pending[ROOT_EPOCH_SZ];
-atomic_uint_fast64_t vphone_hv_g_root_va_done[ROOT_EPOCH_SZ];
-atomic_uint_fast64_t vphone_hv_g_shared_va_pending;
-atomic_uint_fast64_t vphone_hv_g_shared_va_done;
-atomic_uint_fast64_t vphone_hv_g_nested_full_seq;
-atomic_uint_fast64_t vphone_hv_g_va_seq;
-atomic_uint_fast8_t vphone_hv_g_is_nested_pmap[ROOT_EPOCH_SZ];
+atomic_uint_fast64_t vphone_hv_g_root_epoch[ROOT_EPOCH_SZ] = {0};
+atomic_uint_fast64_t vphone_hv_g_root_va_pending[ROOT_EPOCH_SZ] = {0};
+atomic_uint_fast64_t vphone_hv_g_root_va_done[ROOT_EPOCH_SZ] = {0};
+atomic_uint_fast64_t vphone_hv_g_shared_va_pending = 0;
+atomic_uint_fast64_t vphone_hv_g_shared_va_done = 0;
+atomic_uint_fast64_t vphone_hv_g_nested_full_seq = 0;
+atomic_uint_fast64_t vphone_hv_g_va_seq = 0;
+atomic_uint_fast8_t vphone_hv_g_is_nested_pmap[ROOT_EPOCH_SZ] = {0};
 
 static uint64_t va_to_pa_l2(uint64_t ttbr, uint64_t va) {
     uint64_t l2 = ttbr & 0x0000ffffffffc000ULL;

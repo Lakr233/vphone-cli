@@ -240,55 +240,63 @@ static void simple_blk_submit_locked(simple_blk_t *b, uint64_t desc_gpa) {
         simple_blk_req_hdr_t req;
         memcpy(&req, hdr, sizeof(req));
         if (req.type == 0U) { /* READ */
-            uint64_t off = req.sector * 512ULL;
-            status = 0U;
-            for (uint32_t i = 1U; i + 1U < n; i++) {
-                uint32_t dlen = chain[i].len;
-                if (dlen == 0U) continue;
-                uint8_t *dst = vphone_hv_gpa_to_host(chain[i].addr, dlen);
-                if (!dst || off > b->size_bytes || dlen > b->size_bytes - off) {
-                    status = 1U;
-                    break;
-                }
-                if (b->fd >= 0) {
-                    size_t done = 0;
-                    while (done < dlen) {
-                        ssize_t r = pread(b->fd, dst + done, dlen - done, (off_t)(off + done));
-                        if (r < 0) { if (errno == EINTR) continue; status = 1U; break; }
-                        if (r == 0) { memset(dst + done, 0, dlen - done); done = dlen; break; }
-                        done += (size_t)r;
+            if (req.sector > b->size_bytes / 512ULL) {
+                status = 1U;
+            } else {
+                uint64_t off = req.sector * 512ULL;
+                status = 0U;
+                for (uint32_t i = 1U; i + 1U < n; i++) {
+                    uint32_t dlen = chain[i].len;
+                    if (dlen == 0U) continue;
+                    uint8_t *dst = vphone_hv_gpa_to_host(chain[i].addr, dlen);
+                    if (!dst || off > b->size_bytes || dlen > b->size_bytes - off) {
+                        status = 1U;
+                        break;
                     }
-                    if (status != 0U) break;
-                } else if (b->virtual_zero) {
-                    memset(dst, 0, dlen);
-                } else {
-                    status = 1U;
-                    break;
+                    if (b->fd >= 0) {
+                        size_t done = 0;
+                        while (done < dlen) {
+                            ssize_t r = pread(b->fd, dst + done, dlen - done, (off_t)(off + done));
+                            if (r < 0) { if (errno == EINTR) continue; status = 1U; break; }
+                            if (r == 0) { memset(dst + done, 0, dlen - done); done = dlen; break; }
+                            done += (size_t)r;
+                        }
+                        if (status != 0U) break;
+                    } else if (b->virtual_zero) {
+                        memset(dst, 0, dlen);
+                    } else {
+                        status = 1U;
+                        break;
+                    }
+                    off += dlen;
                 }
-                off += dlen;
             }
         } else if (req.type == 1U) { /* WRITE */
-            uint64_t off = req.sector * 512ULL;
-            status = b->read_only ? 1U : 0U;
-            for (uint32_t i = 1U; status == 0U && i + 1U < n; i++) {
-                uint32_t dlen = chain[i].len;
-                if (dlen == 0U) continue;
-                const uint8_t *src = vphone_hv_gpa_to_host(chain[i].addr, dlen);
-                if (!src || off > b->size_bytes || dlen > b->size_bytes - off) {
-                    status = 1U;
-                    break;
-                }
-                if (b->fd >= 0) {
-                    size_t done = 0;
-                    while (done < dlen) {
-                        ssize_t w = pwrite(b->fd, src + done, dlen - done, (off_t)(off + done));
-                        if (w < 0) { if (errno == EINTR) continue; status = 1U; break; }
-                        done += (size_t)w;
+            if (req.sector > b->size_bytes / 512ULL) {
+                status = 1U;
+            } else {
+                uint64_t off = req.sector * 512ULL;
+                status = b->read_only ? 1U : 0U;
+                for (uint32_t i = 1U; status == 0U && i + 1U < n; i++) {
+                    uint32_t dlen = chain[i].len;
+                    if (dlen == 0U) continue;
+                    const uint8_t *src = vphone_hv_gpa_to_host(chain[i].addr, dlen);
+                    if (!src || off > b->size_bytes || dlen > b->size_bytes - off) {
+                        status = 1U;
+                        break;
                     }
-                } else if (!b->virtual_zero) {
-                    status = 1U;
+                    if (b->fd >= 0) {
+                        size_t done = 0;
+                        while (done < dlen) {
+                            ssize_t w = pwrite(b->fd, src + done, dlen - done, (off_t)(off + done));
+                            if (w < 0) { if (errno == EINTR) continue; status = 1U; break; }
+                            done += (size_t)w;
+                        }
+                    } else if (!b->virtual_zero) {
+                        status = 1U;
+                    }
+                    off += dlen;
                 }
-                off += dlen;
             }
         } else if (req.type == 4U) { /* FLUSH */
             if (b->fd >= 0 && !b->read_only) (void)fsync(b->fd);

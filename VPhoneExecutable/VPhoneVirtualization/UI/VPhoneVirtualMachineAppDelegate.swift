@@ -857,7 +857,11 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func teardownForRestart() {
+    private func teardownForRestart() async {
+        // Drain async retainers (screen recording, screenshots, direct-mapped memory dumps)
+        // before stopHostDevices() destroys the C Hypervisor session and releases the shader-cache lock.
+        _ = await menuController?.screenRecorder?.stopRecording()
+        await hostAutomationServer?.stopAndDrain()
         vm?.stopHostDevices()
         (NSApp as? VPhoneApplication)?.resetGuestKeyState()
         stopControlServices()
@@ -902,7 +906,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         isRestartingVirtualMachine = true
         defer { isRestartingVirtualMachine = false }
 
-        teardownForRestart()
+        await teardownForRestart()
         do {
             try await startVirtualMachine()
         } catch {
@@ -931,7 +935,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         defer { isRestartingVirtualMachine = false }
         try await stopForHardwareKeyboardChange(enabled)
 
-        teardownForRestart()
+        await teardownForRestart()
 
         print("[vphone] Restarting with hardware keyboard \(enabled ? "enabled" : "disabled")")
         do {

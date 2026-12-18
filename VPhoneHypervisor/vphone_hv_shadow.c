@@ -314,7 +314,7 @@ uint64_t vphone_shadow_sync_full(vphone_shadow_t *sh, uint64_t guest_l1_pa,
     for (uint32_t i = 0; i < sh->root_cnt && i < SHADOW_MAX_ROOTS; i++) if (sh->roots[i] == guest_l1_pa) seen = true;
     if (!seen) { if (sh->root_cnt < SHADOW_MAX_ROOTS) sh->roots[sh->root_cnt] = guest_l1_pa; sh->root_cnt++; }
 
-    bool tlbi = false; uint32_t sh_l1 = 0;
+    bool tlbi = false, finished = false; uint32_t sh_l1 = 0;
     for (int attempt = 0; attempt < 2; attempt++) {
         bool reset = false, new1 = false;
         if (!find_or_alloc(sh, guest_l1_pa, true, &sh_l1, &new1, &reset)) return 0;
@@ -337,8 +337,13 @@ uint64_t vphone_shadow_sync_full(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                 }
             }
         }
-        if (!reset) break;
+        if (!reset) { finished = true; break; }
         tlbi = true;
+    }
+    if (!finished) {
+        sh->tlbis++;
+        if (out_tlbi) *out_tlbi = true;
+        return 0ULL;
     }
     if (tlbi) sh->tlbis++;
     if (out_tlbi) *out_tlbi = tlbi;
