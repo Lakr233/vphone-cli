@@ -20,6 +20,8 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     var kernelDebugPort: Int?
     @Option(name: .shortAndLong, help: "Resource base override (default: inferred from the running binary path)")
     var projectRoot: String?
+    @Option(name: .long, help: "Virtualization backend override: hypervisor (default, Full-SIP) | pv3 (Virtualization.framework PV=3)")
+    var backend: VPhoneBackend?
     @Flag(name: .customShort("v"), help: "Increase verbosity: -v tool detail, -vv guest serial, -vvv internal trace")
     var verboseCount: Int
     @Flag(help: "Start the VM in its own session, log to Launchpad's console log and return once vphoned answers")
@@ -33,6 +35,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         }
         if dfu, apiListen != nil {
             throw ValidationError("`--api-listen` is unavailable with `--dfu`.")
+        }
+        if dfu, backend == .hypervisor {
+            throw ValidationError("`--dfu` requires `--backend pv3` (`vphone-vm`).")
         }
         if timeout != nil, !detach {
             throw ValidationError("`--timeout` needs `--detach`.")
@@ -68,13 +73,14 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         let resources = projectRoot.map { VPhoneResources(base: URL(fileURLWithPath: $0)) } ?? .resolve()
         let layout = VPhoneLaunchLayout(resources: resources)
 
-        // The guest runs in vphone-vm, not in this process — that is the binary
-        // carrying the virtualization entitlements, so it is also the one
-        // preflight has to check. Checking ourselves would prove nothing: this
-        // binary is unentitled and always launches.
+        let effectiveBackend: VPhoneBackend = dfu ? .pv3 : (backend ?? bundle.manifest.effectiveBackend)
+
+        // The guest runs in `vphone-hv` (Full-SIP default) or `vphone-vm` (PV=3),
+        // not in this process — preflight checks the companion for the chosen
+        // backend.
         let launcher: VPhoneGuestLaunchPlanner
         do {
-            launcher = try VPhoneHostPreflight.check()
+            launcher = try VPhoneHostPreflight.check(backend: effectiveBackend)
         } catch {
             FileHandle.standardError.write(Data("error: \(error)\n".utf8))
             throw ExitCode(1)
@@ -83,7 +89,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             // A system the restore installed customised (`minimal`) is sealed and
             // boots on a stock AMFI: a vphoned the host pushed would never run,
             // and the host would push it again on every probe. Without the
-            // staged copy, vphone-vm pushes none.
+            // staged copy, neither vphone-hv nor vphone-vm pushes one.
             if VPhoneCustomFirmwareInstaller.restoredCustomisedSystem(VPhonePatchPresetStore.plan(forVM: bundle.url)) {
                 try? FileManager.default.removeItem(at: bundle.url.appendingPathComponent(".vphoned.signed"))
             } else {
@@ -98,7 +104,12 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             apiListen: apiListen,
             bluetoothSerial: bluetoothSerial,
             kernelDebugPort: kernelDebugPort,
+            backend: effectiveBackend,
         )
+        if effectiveBackend == .hypervisor {
+            try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: boot)
+            try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
+        }
         let args = boot.bootArguments
 
         if v.tracesInternals {
@@ -126,6 +137,19 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     private func runDetached() throws {
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
+        let effectiveBackend = backend ?? bundle.manifest.effectiveBackend
+        if effectiveBackend == .hypervisor {
+            let boot = VPhoneBootCommand(
+                config: bundle.configURL,
+                dfu: dfu,
+                headless: headless,
+                apiListen: apiListen,
+                bluetoothSerial: bluetoothSerial,
+                kernelDebugPort: kernelDebugPort,
+                backend: effectiveBackend,
+            )
+            try VPhoneHypervisorBootPlanner.validateUnsupportedOptions(boot: boot)
+        }
         let log = VPhoneMachineConsoleLog.url(
             libraryRoot: VPhoneMachineConsoleLog.canonical(lib.library.root),
             name: name,
@@ -145,6 +169,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         if let bluetoothSerial { arguments += ["--bluetooth-serial", bluetoothSerial] }
         if let kernelDebugPort { arguments += ["--kernel-debug-port", String(kernelDebugPort)] }
         if let projectRoot { arguments += ["-p", projectRoot] }
+        if let backend { arguments += ["--backend", backend.rawValue] }
         arguments += Array(repeating: "-v", count: verboseCount)
 
         let pid: pid_t
@@ -169,11 +194,10 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
 
         var scanner = VPhoneConsolePanicScanner(url: log)
         var status: Int32?
-        let socket = bundle.url.appendingPathComponent("vphone.sock").path
         let outcome = VPhoneGuestWait.run(
             budget: .seconds(timeoutSeconds),
             pollInterval: 1,
-            ping: { VPhoneControlSocket.ping(socketPath: socket) },
+            ping: { VPhoneControlSocket.pingAny(in: bundle.url) },
             exited: {
                 if status == nil { status = VPhoneDetachedProcess.exitStatus(pid: pid) }
                 return status != nil
@@ -186,6 +210,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         switch outcome {
         case let .answered(seconds):
             print("vphoned answered after \(seconds)s")
+            if let usbmuxd = VPhoneHypervisorBootPlanner.liveUSBMuxdSocketURL(in: bundle.url) {
+                print("usbmuxd \(VPhoneHypervisorBootPlanner.usbmuxdSocketEnvironmentVariable)=\(usbmuxd.path)")
+            }
         case .exited:
             let how = status.map(VPhoneDetachedProcess.describe(status:)) ?? "unknown"
             throw fail("`\(name)` stopped before vphoned answered (\(how))\nlog: \(log.path)\n\(Self.tail(of: log))")
@@ -214,14 +241,15 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
         commandName: "stop",
         abstract: "Stop a running VM bundle",
         discussion: """
-        Sends SIGINT to the machine's vphone-vm, waits, then sends SIGKILL to whatever of the \
-        machine is left. Only processes that run a machine are ever signalled: vphone-vm and \
-        Virtualization's VM service holding this machine's disk. Any other process that has the \
-        disk open (Launchpad measuring it, Spotlight, a backup tool) is named, never signalled. \
-        Once the machine has been signalled, whether it quit on SIGINT or was killed, it waits \
-        about 3 seconds, plus the time each lookup takes, for the machine's processes to exit and \
-        release its state files and control socket, so an immediate 'vm launch' is not refused; \
-        if such a process or the control socket is still there it exits 1 naming it.
+        Requests a clean guest shutdown via SIGINT to the VM process (`vphone-hv` or `vphone-vm`, \
+        which both serve `vphone.sock` and request `system.shutdown` on SIGINT), waits, then sends \
+        SIGKILL to whatever of the machine is left. Only processes that run a machine are ever \
+        signalled: `vphone-hv`, `vphone-vm`, and Virtualization's VM service holding this machine's \
+        disk. Any other process that has the disk open (Launchpad measuring it, Spotlight, a backup \
+        tool) is named, never signalled. Once the machine has stopped, it waits about 3 seconds, \
+        plus the time each lookup takes, for the machine's processes to exit and release its state \
+        files and control socket, so an immediate 'vm launch' is not refused; if such a process or \
+        the control socket is still there it exits 1 naming it.
         """,
     )
 
@@ -277,25 +305,56 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
             return
         }
 
-        // Without a vphone-vm of this config (one started some other way),
-        // only the VM processes holding the disk are left to ask.
-        let asked = virtualMachines.isEmpty ? initial.machine.map(\.pid) : virtualMachines
-        print("\(name): sending SIGINT to \(asked.map(String.init).joined(separator: ", "))")
-        for pid in asked {
-            kill(pid, SIGINT)
-        }
-
         func remaining() -> (machine: [Int32], others: [VPhoneProcessHolder]) {
             let held = holders()
             // Found again by its --config rather than by the PIDs found first,
-            // which another process may have taken once vphone-vm exited.
+            // which another process may have taken once the VM exited.
             let alive = VPhoneGuestProcesses.virtualMachinePIDs(config: bundle.configURL)
             return (Array(Set(alive + held.machine.map(\.pid))).sorted(), held.others)
         }
+
+        // Both `vphone-hv` and `vphone-vm` serve `vphone.sock` and handle
+        // `system.shutdown` (plus resuming a paused guest) on SIGINT. Fall back
+        // to `vphone-vsock.sock` only when `vphone.sock` is absent (legacy
+        // standalone `vphone-hv` runs).
+        let controlPath = bundle.url.appendingPathComponent("vphone.sock").path
+        let vsockPath = VPhoneHypervisorBootPlanner.vsockSocketURL(in: bundle.url).path
+        let controlLive: Bool = {
+            guard case let .success(fd) = VPhoneUnixSocket.connect(to: controlPath) else { return false }
+            close(fd)
+            return true
+        }()
         var waited = 0
-        while waited < timeout, !remaining().machine.isEmpty {
-            Thread.sleep(forTimeInterval: 1)
-            waited += 1
+        if !controlLive, case let .success(fd) = VPhoneUnixSocket.connect(to: vsockPath) {
+            close(fd)
+            print("\(name): requesting guest shutdown via vphoned")
+            _ = try? VPhoneControlSocket.rpcVsock(
+                "system.shutdown",
+                params: ["force": true],
+                socketPath: vsockPath,
+                timeout: 5,
+            )
+            let shutdownBudget = min(timeout, 15)
+            while waited < shutdownBudget, !remaining().machine.isEmpty {
+                Thread.sleep(forTimeInterval: 1)
+                waited += 1
+            }
+        }
+
+        let afterShutdown = remaining().machine
+        if !afterShutdown.isEmpty {
+            // Without a VM process of this config (one started some other way),
+            // only the VM processes holding the disk are left to ask.
+            let currentVMs = VPhoneGuestProcesses.virtualMachinePIDs(config: bundle.configURL)
+            let asked = currentVMs.isEmpty ? afterShutdown : currentVMs
+            print("\(name): sending SIGINT to \(asked.map(String.init).joined(separator: ", "))")
+            for pid in asked {
+                kill(pid, SIGINT)
+            }
+            while waited < timeout, !remaining().machine.isEmpty {
+                Thread.sleep(forTimeInterval: 1)
+                waited += 1
+            }
         }
         let (survivors, others) = remaining()
         if !survivors.isEmpty {

@@ -36,6 +36,12 @@ public enum VPhoneGuestLaunchError: Error, CustomStringConvertible {
             """
 
         case let .missingEntitlements(guest):
+            if guest.lastPathComponent == VPhoneBackend.hypervisor.executableName {
+                return """
+                vphone-hv at \(guest.path) is missing the public com.apple.security.hypervisor entitlement.
+                Rebuild the VPhone scheme in Xcode (or run `make -C VPhoneHypervisor`) to sign this binary.
+                """
+            }
             return """
             vphone-vm at \(guest.path) is missing required virtualization entitlements.
             Rebuild the VPhone scheme in Xcode to sign this binary, then allow the new signature
@@ -72,32 +78,55 @@ public enum VPhoneGuestLaunchError: Error, CustomStringConvertible {
 /// It is a value rather than a set of static calls because `vm create` boots
 /// the guest more than once, and probing amfid once per boot would be wasteful.
 public struct VPhoneGuestLaunchPlanner: Sendable {
+    /// The virtualization backend this planner starts.
+    public let backend: VPhoneBackend
     /// The guest binary. Host preflight checks this, because this is the
-    /// binary that actually has to satisfy amfid.
+    /// binary that actually has to satisfy entitlement/AMFI checks.
     public let guestExecutable: URL
 
-    public init() throws {
-        let vm = VPhoneResources.siblingExecutable("vphone-vm")
-        guard FileManager.default.isExecutableFile(atPath: vm.path) else {
-            throw VPhoneGuestLaunchError.missingCompanion(name: "vphone-vm", expectedAt: vm)
-        }
-        guestExecutable = vm
+    public init(backend: VPhoneBackend = .default) throws {
+        try self.init(
+            backend: backend,
+            executable: VPhoneResources.siblingExecutable(backend.executableName),
+        )
+    }
 
-        // `swift test -c release` can replace a signed release binary with
-        // its linker-signed, unentitled build. That binary answers --help, but
-        // PV=3 isSupported is false when the VM is created.
-        guard try Self.hasRequiredEntitlements(vm) else {
-            throw VPhoneGuestLaunchError.missingEntitlements(guest: vm)
-        }
-
-        // Probe before doing anything else. Launching straight into a SIGKILL
-        // would leave the caller with a bare exit 9 and no explanation — which
-        // is the confusing failure this whole path exists to remove.
-        if try Self.amfidRefuses(vm) {
-            throw VPhoneGuestLaunchError.blockedByAMFI(
-                guest: vm,
-                cdHash: Self.codeDirectoryHash(of: vm),
+    init(backend: VPhoneBackend, executable: URL) throws {
+        self.backend = backend
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw VPhoneGuestLaunchError.missingCompanion(
+                name: backend.executableName,
+                expectedAt: executable,
             )
+        }
+        guestExecutable = executable
+
+        switch backend {
+        case .hypervisor:
+            // Full-SIP Hypervisor.framework backend: requires ONLY the public
+            // `com.apple.security.hypervisor` entitlement and zero AMFI/SIP
+            // bypasses.
+            guard try Self.hasHypervisorEntitlement(executable) else {
+                throw VPhoneGuestLaunchError.missingEntitlements(guest: executable)
+            }
+
+        case .pv3:
+            // `swift test -c release` can replace a signed release binary with
+            // its linker-signed, unentitled build. That binary answers --help, but
+            // PV=3 isSupported is false when the VM is created.
+            guard try Self.hasPV3Entitlements(executable) else {
+                throw VPhoneGuestLaunchError.missingEntitlements(guest: executable)
+            }
+
+            // Probe before doing anything else. Launching straight into a SIGKILL
+            // would leave the caller with a bare exit 9 and no explanation — which
+            // is the confusing failure this whole path exists to remove.
+            if try Self.amfidRefuses(executable) {
+                throw VPhoneGuestLaunchError.blockedByAMFI(
+                    guest: executable,
+                    cdHash: Self.codeDirectoryHash(of: executable),
+                )
+            }
         }
     }
 
@@ -112,24 +141,43 @@ public struct VPhoneGuestLaunchPlanner: Sendable {
     /// terminal, and the child is placed in the terminal's foreground group so
     /// that Ctrl-C behaves normally.
     @discardableResult
-    public func run(_ arguments: [String], cwd: URL? = nil) throws -> Int32 {
+    public func run(
+        _ arguments: [String],
+        cwd: URL? = nil,
+        inheritedFileDescriptors: [Int32] = [],
+    ) throws -> Int32 {
         let (exe, args) = plan(arguments)
-        return try VPhoneProcessRunner.runForeground(exe, args, cwd: cwd)
+        return try VPhoneProcessRunner.runForeground(
+            exe,
+            args,
+            cwd: cwd,
+            inheritedFileDescriptors: inheritedFileDescriptors,
+        )
     }
 
     // MARK: - Probe
 
-    private static func hasRequiredEntitlements(_ vm: URL) throws -> Bool {
+    private static func entitlements(of binary: URL) throws -> [String: Any]? {
         let result = try VPhoneProcessRunner.runCapturing(
             URL(fileURLWithPath: "/usr/bin/codesign"),
-            ["-d", "--entitlements", "-", "--xml", vm.path],
+            ["-d", "--entitlements", "-", "--xml", binary.path],
         )
         guard result.succeeded,
               let plist = try? PropertyListSerialization.propertyList(
                   from: Data(result.stdout.utf8),
                   format: nil,
               ) as? [String: Any]
-        else { return false }
+        else { return nil }
+        return plist
+    }
+
+    private static func hasHypervisorEntitlement(_ binary: URL) throws -> Bool {
+        guard let plist = try entitlements(of: binary) else { return false }
+        return plist["com.apple.security.hypervisor"] as? Bool == true
+    }
+
+    private static func hasPV3Entitlements(_ vm: URL) throws -> Bool {
+        guard let plist = try entitlements(of: vm) else { return false }
         return plist["com.apple.private.virtualization"] as? Bool == true &&
             plist["com.apple.private.virtualization.security-research"] as? Bool == true
     }

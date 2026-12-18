@@ -1157,4 +1157,46 @@ public enum VPhoneNetworking {
         }
         return NetworkDevice(configuration: device, userspaceNetwork: userspaceNetwork)
     }
+
+    /// Derives a `VPhoneUserspaceNetworkConfiguration` for out-of-process
+    /// Full-SIP `vphone-hv --net-fd` launches, where vmnet is unavailable.
+    ///
+    /// Returns `nil` when `cfg.mode == .off`. Both `.tunnel` and `.nat` (and
+    /// `.bridged`) map cleanly onto `VPhoneUserspaceNetwork` with zero root and
+    /// zero `vmnet` entitlement.
+    public static func userspaceConfiguration(
+        for cfg: NetworkConfig,
+        host: VPhoneNetworkHost = .current,
+        vmName: String = "",
+        vmID: String? = nil,
+    ) throws -> VPhoneUserspaceNetworkConfiguration? {
+        switch cfg.mode {
+        case .off:
+            return nil
+        case .hostOnly:
+            throw VPhoneNetworkingError.hostOnlyUnsupported
+        case .tunnel:
+            let planned = try plan(cfg, host: host, vmName: vmName, vmID: vmID)
+            if case let .tunnel(configuration) = planned.attachment {
+                return configuration
+            }
+            return .default
+        case .nat, .bridged:
+            var configuration: VPhoneUserspaceNetworkConfiguration
+            if let ipv4 = cfg.ipv4 {
+                let resolved = try resolve(ipv4, mode: .tunnel, host: host)
+                configuration = VPhoneUserspaceNetworkConfiguration(
+                    hostAddress: resolved.router,
+                    guestAddress: resolved.address,
+                    prefixLength: resolved.subnet.prefixLength,
+                    dnsServers: resolved.dns,
+                )
+            } else {
+                configuration = .default
+            }
+            configuration.vmName = vmName
+            configuration.vmID = vmID
+            return configuration
+        }
+    }
 }

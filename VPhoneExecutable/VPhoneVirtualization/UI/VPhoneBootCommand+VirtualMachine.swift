@@ -6,7 +6,10 @@ import VPhoneCoreKit
 /// them without linking any of this.
 extension VPhoneBootCommand {
     /// Resolve final options by merging manifest values.
-    func resolveOptions() throws -> VPhoneVirtualMachine.Options {
+    func resolveOptions(
+        defaultBackend: VPhoneBackend = .pv3,
+        hypervisorHooks: VPhoneHypervisorHooks? = nil,
+    ) throws -> VPhoneVirtualMachine.Options {
         // config.plist is rewritten on first boot; a symbolic link here would
         // be read from and written back through to a file outside the bundle.
         guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: config) else {
@@ -37,6 +40,10 @@ extension VPhoneBootCommand {
             screenScale: manifest.screenConfig.scale,
             kernelDebugPort: kernelDebugPort,
             isDFU: dfu,
+            headless: noGraphics,
+            backend: backend ?? defaultBackend,
+            hypervisorHooks: hypervisorHooks,
+            guestFamily: manifest.guestDevice.family,
             isPadGuest: manifest.guestDevice.isPad,
             usesTVOS: manifest.guestDevice.usesTVOS,
             isTVGuest: manifest.guestDevice.family == .appleTV,

@@ -15,13 +15,23 @@ public enum VPhoneRestoreService {
     // MARK: recovery-probe
 
     /// `recovery-probe`. See `VPhoneRecoveryProbe.probe`.
+    /// When `vmDir` is provided and has a live Full-SIP VirtualUSB socket
+    /// (`<vmDir>/vphone-usb.sock`), `VPHONE_USB_SOCKET` is automatically scoped
+    /// for the duration of the probe.
     @discardableResult
     public static func recoveryProbe(
         ecid: UInt64?,
         timeout: Int,
         isRecovery: Bool? = nil,
+        vmDir: URL? = nil,
     ) throws -> VPhoneRecoveryDevice {
-        try VPhoneRecoveryProbe.probe(ecid: ecid, timeout: timeout, isRecovery: isRecovery)
+        let usbSocket = vmDir.flatMap(VPhoneUSBSocketScope.liveSocketURL(in:))
+        return try VPhoneRecoveryProbe.probe(
+            ecid: ecid,
+            timeout: timeout,
+            isRecovery: isRecovery,
+            usbSocketURL: usbSocket,
+        )
     }
 
     // MARK: restore-get-shsh
@@ -59,6 +69,7 @@ public enum VPhoneRestoreService {
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: cacheDirectory) }
 
+        let usbSocket = VPhoneUSBSocketScope.liveSocketURL(in: vmDir)
         try VPhoneRestoreRunner.run(
             VPhoneRestoreOptions(
                 restoreDirectory: restoreDirectory,
@@ -68,6 +79,7 @@ public enum VPhoneRestoreService {
                 erase: true,
                 shshOnly: true,
                 debugLevel: debugLevel,
+                usbSocketURL: usbSocket,
             ),
             onEvent: onEvent,
         )
@@ -112,6 +124,7 @@ public enum VPhoneRestoreService {
             onEvent(.log(level: .notice, message: "[+] Using cached SHSH: \(ticketPath.path)"))
         }
 
+        let usbSocket = VPhoneUSBSocketScope.liveSocketURL(in: vmDir)
         try VPhoneRestoreRunner.run(
             VPhoneRestoreOptions(
                 restoreDirectory: restoreDirectory,
@@ -125,6 +138,7 @@ public enum VPhoneRestoreService {
                 erase: erase,
                 ticketPath: ticketPath,
                 debugLevel: debugLevel,
+                usbSocketURL: usbSocket,
             ),
             onEvent: onEvent,
         )

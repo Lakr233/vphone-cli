@@ -1,12 +1,31 @@
 import AppKit
 import Dynamic
 import Foundation
+import QuartzCore
 import Virtualization
 import VPhoneCoreKit
+
+/// Pass-through host view holding the `CAMetalLayer` presented by `libvphone_hv.a`.
+private final class VPhoneMetalHostView: NSView {
+    override func hitTest(_: NSPoint) -> NSView? {
+        nil
+    }
+}
 
 class VPhoneVirtualMachineView: VZVirtualMachineView {
     var keySender: VPhoneVirtualMachineKeySender?
     weak var control: VPhoneGuestControl?
+    /// Non-nil when running on the Full-SIP Hypervisor backend (`vphone-hv`).
+    weak var hypervisorBackend: VPhoneHypervisorBackend? {
+        didSet {
+            if oldValue !== hypervisorBackend {
+                oldValue?.attachMetalLayer(nil)
+                configureHypervisorDisplay()
+            }
+        }
+    }
+    private var metalHostView: NSView?
+    private var metalLayer: CAMetalLayer?
     /// Whether Esc replays the back gesture (an iPhone, which has no Esc key)
     /// or reaches the guest as Esc (an iPad). See `VPhoneApplication`.
     var escapeIsBackGesture = true
@@ -236,6 +255,115 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
             return display
         }
         return virtualMachine?.graphicsDevices.first?.displays.first
+    }
+
+    var displayPixelSize: CGSize? {
+        if let display = recordingGraphicsDisplay {
+            return display.sizeInPixels
+        }
+        if let hv = hypervisorBackend {
+            let (w, h) = hv.displaySize
+            if w > 0, h > 0 {
+                return CGSize(width: w, height: h)
+            }
+        }
+        return nil
+    }
+
+    func captureDisplayCGImage() async -> CGImage? {
+        if let display = recordingGraphicsDisplay {
+            return await VPhoneGraphicsDisplayCapture.capture(display)
+        }
+        return hypervisorBackend?.captureDisplayCGImage()
+    }
+
+    // MARK: - Hypervisor Metal Display
+
+    private func configureHypervisorDisplay() {
+        guard let hv = hypervisorBackend else {
+            metalHostView?.removeFromSuperview()
+            metalHostView = nil
+            metalLayer = nil
+            return
+        }
+        if metalHostView == nil {
+            let hostView = VPhoneMetalHostView(frame: bounds)
+            hostView.autoresizingMask = [.width, .height]
+            hostView.wantsLayer = true
+            let layer = CAMetalLayer()
+            layer.pixelFormat = .bgra8Unorm
+            layer.framebufferOnly = false
+            layer.contentsGravity = .resizeAspect
+            layer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+            layer.frame = hostView.bounds
+            hostView.layer = layer
+            addSubview(hostView)
+            metalHostView = hostView
+            metalLayer = layer
+        }
+        hv.attachMetalLayer(metalLayer)
+        hv.presentExistingFrame()
+    }
+
+    override func layout() {
+        super.layout()
+        if let hostView = metalHostView, let layer = metalLayer {
+            hostView.frame = bounds
+            layer.frame = hostView.bounds
+            layer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+            hypervisorBackend?.presentExistingFrame()
+        }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if let layer = metalLayer {
+            layer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+            hypervisorBackend?.presentExistingFrame()
+        }
+    }
+
+    // MARK: - Hypervisor Keyboard Forwarding
+
+    override func keyDown(with event: NSEvent) {
+        if virtualMachine != nil {
+            super.keyDown(with: event)
+            return
+        }
+        guard let hv = hypervisorBackend, hardwareKeyboardEnabled, !isGuestPaused else { return }
+        if let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: event.keyCode) {
+            hv.sendKey(evdevCode: code, down: true)
+        }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if virtualMachine != nil {
+            super.keyUp(with: event)
+            return
+        }
+        guard let hv = hypervisorBackend, hardwareKeyboardEnabled else { return }
+        if let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: event.keyCode) {
+            hv.sendKey(evdevCode: code, down: false)
+        }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        if virtualMachine != nil {
+            super.flagsChanged(with: event)
+            return
+        }
+        guard let hv = hypervisorBackend, hardwareKeyboardEnabled else { return }
+        guard let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: event.keyCode) else { return }
+        let pressed: Bool = switch event.keyCode {
+        case 0x38, 0x3C: event.modifierFlags.contains(.shift)
+        case 0x3B, 0x3E: event.modifierFlags.contains(.control)
+        case 0x3A, 0x3D: event.modifierFlags.contains(.option)
+        case 0x37, 0x36: event.modifierFlags.contains(.command)
+        case 0x39: event.modifierFlags.contains(.capsLock)
+        default: false
+        }
+        if isGuestPaused, pressed { return }
+        hv.sendKey(evdevCode: code, down: pressed)
     }
 
     // MARK: - Event Handling
@@ -652,7 +780,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
     private func nativeScrollDelta(of event: NSEvent) -> CGVector {
         let unit = event.hasPreciseScrollingDeltas ? 1 : Self.nativeScrollLine
         let geometry = displayGeometry
-        let pixels = recordingGraphicsDisplay?.sizeInPixels ?? .zero
+        let pixels = displayPixelSize ?? .zero
         var scale: CGFloat = 1
         if pixels.width > 0, geometry.displayRect.width > 0, screenScale > 0 {
             scale = pixels.width / screenScale / geometry.displayRect.width
@@ -664,7 +792,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
     /// window shows it, from the top-left corner.
     private func interfacePoint(_ localPoint: NSPoint) -> CGPoint {
 var panel = normalizeCoordinate(localPoint)
-        if let active = activePanelPixels, let backing = recordingGraphicsDisplay?.sizeInPixels,
+        if let active = activePanelPixels, let backing = displayPixelSize,
            active.width > 0, active.height > 0 {
             panel.x *= backing.width / active.width
             panel.y *= backing.height / active.height
@@ -1072,7 +1200,7 @@ var panel = normalizeCoordinate(localPoint)
 
     /// Read-only diagnostic: use the same geometry as real mouse/touch input.
     func inputGeometryReport() -> [String: Any] {
-        let pixels = recordingGraphicsDisplay?.sizeInPixels ?? .zero
+        let pixels = displayPixelSize ?? .zero
         func rect(_ value: CGRect) -> [Double] {
             [Double(value.minX), Double(value.minY), Double(value.width), Double(value.height)]
         }
@@ -1174,8 +1302,7 @@ var panel = normalizeCoordinate(localPoint)
             keySender?.sendTVBack()
             return
         }
-        guard !backGestureInFlight, let display = recordingGraphicsDisplay else { return }
-        let size = display.sizeInPixels
+        guard !backGestureInFlight, let size = displayPixelSize else { return }
         guard size.width > 0, size.height > 0 else { return }
 
         backGestureInFlight = true
@@ -1267,6 +1394,25 @@ var panel = normalizeCoordinate(localPoint)
             return true
         }
 
+        if virtualMachine == nil, let hv = hypervisorBackend {
+            if normalized.count >= 2, let control, control.isConnected, control.supportsMultiTouch {
+                control.sendTouch2(
+                    phase: phase,
+                    x1: Double(normalized[0].x), y1: Double(normalized[0].y),
+                    x2: Double(normalized[1].x), y2: Double(normalized[1].y),
+                )
+                return true
+            }
+            let point = normalized[0]
+            let clampedX = min(max(Double(point.x), 0.0), 1.0)
+            let clampedY = min(max(Double(point.y), 0.0), 1.0)
+            let absX = UInt16((clampedX * 32767.0).rounded())
+            let absY = UInt16((clampedY * 32767.0).rounded())
+            let down = (phase != 3 && phase != 4)
+            hv.sendTouch(absX: absX, absY: absY, down: down)
+            return true
+        }
+
         guard let device = multiTouchDevice,
               virtualMachine != nil
         else { return false }
@@ -1338,7 +1484,7 @@ var panel = normalizeCoordinate(localPoint)
 
     private var touchViewportBounds: CGRect {
         guard let active = activePanelPixels,
-              let backing = recordingGraphicsDisplay?.sizeInPixels else { return bounds }
+              let backing = displayPixelSize else { return bounds }
         return VPhoneDisplayGeometry.activeViewportBounds(
             viewBounds: bounds, activePixels: active, backingPixels: backing
         )

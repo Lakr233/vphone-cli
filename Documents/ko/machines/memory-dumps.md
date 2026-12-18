@@ -99,7 +99,7 @@ printf '%s\n' '{"t":"process.dump","pid":36,"name":"SpringBoard","path":"/Users/
 - 일시 정지된 동안 게스트의 시계는 멈춰 있습니다. 게스트가 다시 실행되면 `vphone-vm`이 곧바로 게스트의 시계를 Mac의 시각으로 맞춥니다.
 - 한 머신의 덤프는 한 번에 하나만 저장됩니다.
 
-커널과 vCPU 코어에는 Virtualization 프레임워크가 메모리 코어를 쓸 수 있는 macOS가 필요합니다. macOS 27.2는 지원합니다. 지원하지 않는 macOS에서는 메뉴 항목을 사용할 수 없고 `memory.dump`가 그렇다고 알려 줍니다. 물리 메모리 이미지와 프로세스 덤프는 가상 머신을 실행하는 Virtualization 프로세스에서 게스트 RAM을 읽으므로, System Integrity Protection의 디버깅 제한이 꺼져 있어야 합니다. 이는 [호스트 설정](../get-started/host-setup.md)에서 이미 요구하는 설정입니다.
+커널과 vCPU 코어에는 Virtualization 프레임워크가 메모리 코어를 쓸 수 있는 macOS가 필요합니다. macOS 27.2는 지원합니다. 지원하지 않는 macOS에서는 메뉴 항목을 사용할 수 없고 `memory.dump`가 그렇다고 알려 줍니다. 물리 메모리 이미지와 프로세스 덤프는 가상 머신을 실행하는 Virtualization 프로세스에서 게스트 RAM을 읽으므로, System Integrity Protection의 디버깅 제한이 꺼져 있어야 합니다. 자세한 내용은 [구버전 호스트 설정](../get-started/legacy-sip-host-setup.md)을 참고하세요.
 
 덤프를 만드는 방법과 측정 결과는 [`Research/Host/memory_dump.md`](../../../Research/Host/memory_dump.md)와 [`Research/Host/process_memory_dump.md`](../../../Research/Host/process_memory_dump.md)를 참고하세요.
 

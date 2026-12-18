@@ -38,7 +38,7 @@ require_signed_macho() {
     }
 }
 
-for name in vphone-vm vphone-cli vphone-escalator libswiftCompatibilitySpan.vphone.dylib libvphone-kmutil-shim.dylib; do
+for name in vphone-vm vphone-hv vphone-cli vphone-escalator libswiftCompatibilitySpan.vphone.dylib libvphone-kmutil-shim.dylib; do
     require_signed_macho "$macos/$name"
 done
 x1_probe="${TMPDIR:-/tmp}/vp-validate-x1.$$.o"
@@ -314,6 +314,20 @@ vm_entitlements="$(/usr/bin/codesign -d --entitlements - --xml "$macos/vphone-vm
     print -u2 "Guest daemon entitlements leaked into vphone-vm"
     exit 1
 }
+hv_entitlements="$(/usr/bin/codesign -d --entitlements - --xml "$macos/vphone-hv" 2>/dev/null)"
+[[ "$hv_entitlements" == *'com.apple.security.hypervisor'* ]] || {
+    print -u2 "vphone-hv public hypervisor entitlement is missing"
+    exit 1
+}
+[[ "$hv_entitlements" != *'com.apple.private.virtualization'* &&
+    "$hv_entitlements" != *'com.apple.security.virtualization'* &&
+    "$hv_entitlements" != *'com.apple.vm.networking'* &&
+    "$hv_entitlements" != *'com.apple.security.cs.debugger'* &&
+    "$hv_entitlements" != *'com.apple.private.bmk.allow'* &&
+    "$hv_entitlements" != *'com.apple.CommCenter.fine-grained'* ]] || {
+    print -u2 "Unexpected private entitlements on vphone-hv"
+    exit 1
+}
 for daemon in vphoned vphoned-tvos vphoned-watchos vphoned-visionos; do
     daemon_entitlements="$(/usr/bin/codesign -d --entitlements - --xml "$guest/$daemon" 2>/dev/null)"
     if [[ "$daemon" == vphoned-visionos ]]; then
@@ -338,7 +352,7 @@ for name in vphone-cli vphone-escalator ../Helpers/VPhoneLocation.app/Contents/M
     }
 done
 
-for name in vphone-vm vphone-cli vphone-escalator ../Helpers/VPhoneLocation.app/Contents/MacOS/vphone-location; do
+for name in vphone-vm vphone-hv vphone-cli vphone-escalator ../Helpers/VPhoneLocation.app/Contents/MacOS/vphone-location; do
     /usr/bin/otool -L "$macos/$name" | /usr/bin/awk 'NR > 1 {print $1}' |
     while IFS= read -r dependency; do
         case "$dependency" in

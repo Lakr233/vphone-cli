@@ -31,6 +31,11 @@ nonisolated enum VPhoneLaunchpadBundleStore {
     /// The Mach-O files whose cdhash the receipt records at install time and
     /// the helper checks again before running anything as root.
     static let pinnedExecutables = ["vphone-cli", "vphone-vm"]
+
+    /// Executables introduced in newer bundle series (e.g. `vphone-hv` in
+    /// 2.21+) that are pinned in the receipt whenever present in the bundle,
+    /// without rejecting older compatible bundles.
+    static let optionalPinnedExecutables = ["vphone-hv"]
 }
 
 // MARK: - Receipt

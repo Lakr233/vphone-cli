@@ -8,7 +8,8 @@
 | --- | --- |
 | [概览](get-started/overview.md) | vphone 是什么、需要什么，以及随附的各个程序 |
 | [快速开始](get-started/quick-start.md) | 用 Launchpad 或编程 Agent 创建第一台虚拟机 |
-| [宿主机设置](get-started/host-setup.md) | Mac 上的 SIP、AMFI 和 Research Guests 设置 |
+| [宿主机设置](get-started/host-setup.md) | 使用 `VPhoneHypervisor` 的 Full SIP 配置（仅需 `com.apple.security.hypervisor`） |
+| [旧版宿主机设置（SIP / PV=3）](get-started/legacy-sip-host-setup.md) | 旧版 `vphone-vm` 的 SIP 放宽与 `vphone-escalator` 归档文档 |
 | [下载](get-started/downloads.md) | 已公证的 Launchpad 版本及匹配的 `VPhone.bundle` 版本 |
 
 ## 虚拟机

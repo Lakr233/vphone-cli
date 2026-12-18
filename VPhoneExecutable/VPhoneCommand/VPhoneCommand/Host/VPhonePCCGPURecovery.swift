@@ -66,7 +66,7 @@ enum VPhonePCCGPURecovery {
         // machine so restore reads only from that machine's directory.
         try fm.moveItem(at: cloudOSDirectory, to: temporaryRestore)
         try acceptVirtualDevice(manifest: temporaryRestore.appending(path: "BuildManifest.plist"))
-        let launcher = try VPhoneGuestLaunchPlanner()
+        let launcher = try VPhoneGuestLaunchPlanner(backend: .pv3)
         let (executable, arguments) = launcher.plan(["--config", vm.configURL.path, "--dfu"])
         let dfu = VPhoneManagedProcess(executable, arguments, cwd: vm.url, echo: false)
         try dfu.start()

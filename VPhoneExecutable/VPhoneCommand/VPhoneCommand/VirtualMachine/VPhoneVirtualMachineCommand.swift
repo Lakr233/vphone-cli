@@ -161,6 +161,7 @@ struct VPhoneVirtualMachineInfoCommand: ParsableCommand {
             try print(String(decoding: JSONEncoder().encode(report), as: UTF8.self))
         } else {
             print("name:  \(report.name)")
+            print("backend: \(report.backend)")
             print("cpu:   \(report.cpuCount)")
             if let minMB = report.minimumMemoryMB {
                 print("mem:   \(report.memoryMB) MB (elastic min \(minMB) MB)")
@@ -180,6 +181,12 @@ struct VPhoneVirtualMachineInfoCommand: ParsableCommand {
             }
             if let udid = report.udid {
                 print("udid:  \(udid)")
+            }
+            if let usbmuxd = VPhoneHypervisorBootPlanner.liveUSBMuxdSocketURL(in: bundle.url) {
+                print("usbmuxd: \(VPhoneHypervisorBootPlanner.usbmuxdSocketEnvironmentVariable)=\(usbmuxd.path)")
+            }
+            if let usb = VPhoneHypervisorBootPlanner.liveUSBSocketURL(in: bundle.url) {
+                print("usb:   \(VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable)=\(usb.path)")
             }
             if let template = report.template {
                 print("template: \(template)")
@@ -210,6 +217,7 @@ struct VPhoneVirtualMachineNewCommand: ParsableCommand {
     @Option(name: .shortAndLong, help: "Disk size (GB)") var diskSize: UInt64 = 64
     @Option(name: .shortAndLong, help: VPhoneBootROMOption.help) var rom: String?
     @Option(name: .shortAndLong, help: VPhoneSEPROMOption.help) var seprom: String?
+    @Option(name: .long, help: "Virtualization backend: hypervisor (default, Full-SIP) | pv3 (Virtualization.framework PV=3)") var backend: VPhoneBackend?
 
     func run() throws {
         let spec = VPhoneBundleOperations.NewBundleConfiguration(
@@ -219,6 +227,7 @@ struct VPhoneVirtualMachineNewCommand: ParsableCommand {
             diskSizeGB: diskSize,
             romSource: VPhoneBootROMOption.source(for: rom),
             sepromSource: VPhoneSEPROMOption.source(for: seprom),
+            backend: backend,
         )
         let bundle = try VPhoneBundleOperations.create(spec, in: lib.library)
         print("created \(bundle.url.path)")
@@ -230,7 +239,7 @@ struct VPhoneVirtualMachineNewCommand: ParsableCommand {
 struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "config",
-        abstract: "Edit VM manifest fields (cpu/memory/network/startup/rom/seprom)",
+        abstract: "Edit VM manifest fields (backend/cpu/memory/network/startup/rom/seprom)",
         discussion: """
         Network settings are read when the VM starts, so a change applies from the next launch.
 
@@ -320,6 +329,8 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     var rom: String?
     @Option(name: .long, help: VPhoneSEPROMOption.help)
     var seprom: String?
+    @Option(name: .long, help: "Virtualization backend: hypervisor (default, Full-SIP) | pv3 (Virtualization.framework PV=3)")
+    var backend: VPhoneBackend?
     @Option(name: .long, help: "Redirect tunnel-mode guest TCP through a SOCKS5 proxy: socks5://user:pass@host:port")
     var intercept: String?
     @Flag(name: .long, help: "Stop redirecting guest TCP through a proxy")
@@ -396,6 +407,7 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
             holdsDeveloperTunnel: holdsTunnel,
             hardwareBluetooth: bluetooth.hardware,
             bluetoothCapture: bluetooth.capture,
+            backend: backend,
         )
         var current = updated
         if let rom {
@@ -430,7 +442,7 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
             "\(m.memorySize / (1024 * 1024)) MB"
         }
         print(
-            "updated \(updated.name): \(m.cpuCount) CPU, \(memDesc), "
+            "updated \(updated.name): backend=\(m.effectiveBackend.rawValue), \(m.cpuCount) CPU, \(memDesc), "
                 + "net=\(VPhoneNetworking.describe(m.networkConfig))",
         )
     }

@@ -446,9 +446,9 @@ final class VPhoneLaunchpadCoreBundle {
             history: history,
         )
         do {
-            try await Task.detached { try VPhoneLaunchpadHostPolicy.requireReady() }.value
             var result = try await commandLine.run(["host", "preflight", "--quiet"])
             if result.lines.contains(where: { $0.hasPrefix("Error: AMFI blocked vphone-vm") }) {
+                try await Task.detached { try VPhoneLaunchpadHostPolicy.requireReady() }.value
                 try await helper.allowVirtualMachine(bundleVersion: version)
                 result = try await commandLine.run(["host", "preflight", "--quiet"])
             }

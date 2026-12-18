@@ -79,6 +79,8 @@ final class VPhoneGuestPhysicalMemory: @unchecked Sendable {
         carveOut: Region?,
         mappings: [(address: mach_vm_address_t, size: mach_vm_size_t)],
         task: mach_port_t = mach_port_t(MACH_PORT_NULL),
+        ownsTask: Bool = true,
+        ownerKeepAlive: AnyObject? = nil,
         dramBases: [UInt64]? = nil,
         dramCandidates: [UInt64]? = nil,
         carveOuts: [CarveOut] = [],
@@ -88,7 +90,7 @@ final class VPhoneGuestPhysicalMemory: @unchecked Sendable {
         self.carveOut = carveOut
         self.dramBases = dramBases ?? [dram.guestAddress]
         self.dramCandidates = dramCandidates ?? [dram.guestAddress]
-        owner = Owner(mappings: mappings, task: task)
+        owner = Owner(mappings: mappings, task: task, ownsTask: ownsTask, keepAlive: ownerKeepAlive)
         carveOutSources = (carveOuts, otherRegions)
     }
 
@@ -107,19 +109,30 @@ final class VPhoneGuestPhysicalMemory: @unchecked Sendable {
     /// Owns what the view is made of; the placements of one view share it.
     private final class Owner {
         let mappings: [(address: mach_vm_address_t, size: mach_vm_size_t)]
-        /// The service's task port, for asking which pages exist; owned.
+        /// The service's (or self's) task port, for asking which pages exist.
         let task: mach_port_t
+        let ownsTask: Bool
+        /// Retains an in-process backing owner (e.g. `VPhoneHypervisorBackend`)
+        /// so a non-owning direct RAM pointer stays valid for this view's lifetime.
+        let keepAlive: AnyObject?
 
-        init(mappings: [(address: mach_vm_address_t, size: mach_vm_size_t)], task: mach_port_t) {
+        init(
+            mappings: [(address: mach_vm_address_t, size: mach_vm_size_t)],
+            task: mach_port_t,
+            ownsTask: Bool = true,
+            keepAlive: AnyObject? = nil,
+        ) {
             self.mappings = mappings
             self.task = task
+            self.ownsTask = ownsTask
+            self.keepAlive = keepAlive
         }
 
         deinit {
             for (address, size) in mappings {
                 mach_vm_deallocate(mach_task_self_, address, size)
             }
-            if task != MACH_PORT_NULL {
+            if ownsTask, task != MACH_PORT_NULL {
                 mach_port_deallocate(mach_task_self_, task)
             }
         }

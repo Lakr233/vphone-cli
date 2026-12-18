@@ -3,7 +3,6 @@ import Foundation
 import NIOCore
 import NIOPosix
 import Security
-import Virtualization
 import VPhoneCoreKit
 
 /// Transparent TCP-to-VSOCK forwarding for the guest's HTTP/WebSocket API.
@@ -42,7 +41,7 @@ public final class VPhoneAPIProxy {
     private let hostScreen: VPhoneHostScreenService?
     private var server: Channel?
 
-    init(device: VZVirtioSocketDevice, listen: String, hostScreen: VPhoneHostScreenService? = nil) throws {
+    init(transport: VPhoneGuestTransport, listen: String, hostScreen: VPhoneHostScreenService? = nil) throws {
         guard let components = URLComponents(string: "tcp://\(listen)"),
               let host = components.host, !host.isEmpty,
               let port = components.port, (0 ... 65535).contains(port),
@@ -50,7 +49,7 @@ public final class VPhoneAPIProxy {
         else { throw ProxyError.invalidListenAddress(listen) }
         self.host = host
         self.port = port
-        provider = GuestSocketProvider(device: device, group: group)
+        provider = GuestSocketProvider(transport: transport, group: group)
         self.hostScreen = hostScreen
         if !Self.isLoopback(host) {
             print("[api] warning: \(host) is not a loopback address; other machines can reach the guest API with the token")
@@ -259,65 +258,64 @@ private final class APIAdmission: ChannelInboundHandler, @unchecked Sendable {
 // MARK: - Guest Connection
 
 private final class GuestSocketProvider: @unchecked Sendable {
-    private let device: VZVirtioSocketDevice
+    private let transport: VPhoneGuestTransport
     private let group: EventLoopGroup
     private let guestPort: UInt32 = 1339
 
-    init(device: VZVirtioSocketDevice, group: EventLoopGroup) {
-        self.device = device
+    init(transport: VPhoneGuestTransport, group: EventLoopGroup) {
+        self.transport = transport
         self.group = group
     }
 
     /// Connects an admitted host channel to a new guest connection. The
     /// admitted request head is written first, then both sides relay.
     func attach(_ host: Channel, admission: APIAdmission) {
-        Task { @MainActor in
-            device.connect(toPort: guestPort) { result in
-                Task { @MainActor in
-                    switch result {
-                    case let .failure(error):
-                        print("[api] guest connection failed: \(error)")
+        transport.connect(toPort: guestPort) { result in
+            Task { @MainActor in
+                switch result {
+                case let .failure(error):
+                    print("[api] guest connection failed: \(error)")
+                    host.close(promise: nil)
+                case let .success(connection):
+                    let fd = dup(connection.fileDescriptor)
+                    guard fd >= 0 else {
+                        connection.close()
                         host.close(promise: nil)
-                    case let .success(connection):
-                        let fd = dup(connection.fileDescriptor)
-                        guard fd >= 0 else {
-                            host.close(promise: nil)
-                            return
-                        }
-                        let guestRelay = ByteRelay(connection: connection, repliesWhenEmpty: true)
-                        let hostRelay = ByteRelay(connection: connection, repliesWhenEmpty: false)
-                        ClientBootstrap(group: self.group)
-                            .channelOption(ChannelOptions.autoRead, value: false)
-                            .channelInitializer { guest in guest.pipeline.addHandler(guestRelay) }
-                            .withConnectedSocket(fd)
-                            .flatMap { guest -> EventLoopFuture<Void> in
-                                guestRelay.peer = host
-                                hostRelay.peer = guest
-                                return host.eventLoop.flatSubmit { () -> EventLoopFuture<Void> in
-                                    guard host.isActive else {
-                                        return host.eventLoop.makeFailedFuture(ChannelError.ioOnClosedChannel)
-                                    }
-                                    do {
-                                        try host.pipeline.syncOperations.addHandler(hostRelay)
-                                    } catch {
-                                        return host.eventLoop.makeFailedFuture(error)
-                                    }
-                                    hostRelay.forward(admission.beginRelay())
-                                    return host.setOption(ChannelOptions.autoRead, value: guest.isWritable)
-                                        .flatMap {
-                                            guest.setOption(ChannelOptions.autoRead, value: host.isWritable)
-                                        }
+                        return
+                    }
+                    let guestRelay = ByteRelay(connection: connection, repliesWhenEmpty: true)
+                    let hostRelay = ByteRelay(connection: connection, repliesWhenEmpty: false)
+                    ClientBootstrap(group: self.group)
+                        .channelOption(ChannelOptions.autoRead, value: false)
+                        .channelInitializer { guest in guest.pipeline.addHandler(guestRelay) }
+                        .withConnectedSocket(fd)
+                        .flatMap { guest -> EventLoopFuture<Void> in
+                            guestRelay.peer = host
+                            hostRelay.peer = guest
+                            return host.eventLoop.flatSubmit { () -> EventLoopFuture<Void> in
+                                guard host.isActive else {
+                                    return host.eventLoop.makeFailedFuture(ChannelError.ioOnClosedChannel)
                                 }
-                                .flatMapError { error in
-                                    guest.close(promise: nil)
+                                do {
+                                    try host.pipeline.syncOperations.addHandler(hostRelay)
+                                } catch {
                                     return host.eventLoop.makeFailedFuture(error)
                                 }
+                                hostRelay.forward(admission.beginRelay())
+                                return host.setOption(ChannelOptions.autoRead, value: guest.isWritable)
+                                    .flatMap {
+                                        guest.setOption(ChannelOptions.autoRead, value: host.isWritable)
+                                    }
                             }
-                            .whenFailure { error in
-                                print("[api] guest relay failed: \(error)")
-                                host.close(promise: nil)
+                            .flatMapError { error in
+                                guest.close(promise: nil)
+                                return host.eventLoop.makeFailedFuture(error)
                             }
-                    }
+                        }
+                        .whenFailure { error in
+                            print("[api] guest relay failed: \(error)")
+                            host.close(promise: nil)
+                        }
                 }
             }
         }
@@ -330,9 +328,9 @@ private final class ByteRelay: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = ByteBuffer
     typealias OutboundOut = ByteBuffer
 
-    // Keeping this object alive also keeps Virtualization.framework's original
-    // socket descriptor alive while NIO owns its duplicated descriptor.
-    private let connection: VZVirtioSocketConnection
+    // Keeping this object alive also keeps the original guest socket descriptor
+    // alive while NIO owns its duplicated descriptor.
+    private let connection: VPhoneGuestSocketConnection
     /// True on the guest side: a guest close before any relayed byte answers
     /// the client with `guestClosedResponse` instead of a bare close.
     private let repliesWhenEmpty: Bool
@@ -353,7 +351,7 @@ private final class ByteRelay: ChannelInboundHandler, @unchecked Sendable {
         }
     }
 
-    init(connection: VZVirtioSocketConnection, repliesWhenEmpty: Bool) {
+    init(connection: VPhoneGuestSocketConnection, repliesWhenEmpty: Bool) {
         self.connection = connection
         self.repliesWhenEmpty = repliesWhenEmpty
     }

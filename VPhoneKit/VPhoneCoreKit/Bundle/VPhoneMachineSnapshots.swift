@@ -262,6 +262,7 @@ public enum VPhoneMachineSnapshots {
         // take a moment, and nothing may open the machine meanwhile.
         try VPhoneBundleActivity.requireStopped(bundle)
         try replaceLiveFiles(with: snapshot, staged: staging, in: bundle)
+        VPhoneHypervisorBootPlanner.invalidateStagedFirmware(in: bundle.url)
         return snapshot
     }
 

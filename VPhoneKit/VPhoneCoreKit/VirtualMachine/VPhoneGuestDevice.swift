@@ -15,7 +15,7 @@ import Foundation
 /// keeps in the restore tree. What a device tree does not say — the panel's
 /// size and density — is recorded here.
 public struct VPhoneGuestDevice: Sendable, Equatable {
-    public enum Family: String, Codable, Sendable {
+    public enum Family: String, Codable, CaseIterable, Sendable {
         case iPhone
         case iPad
         case appleTV
@@ -40,6 +40,16 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         /// filesystem layout. Their user interfaces and device idioms differ.
         public var usesTVOS: Bool {
             self == .appleTV || self == .homePod || self == .homeView
+        }
+
+        /// Whether this guest OS family attaches the VirtIO memory balloon.
+        /// Only iOS and iPadOS attach the balloon; tvOS, HomePod, HomeView,
+        /// watchOS, and visionOS exclude it identically on PV=3 and Hypervisor.
+        public var supportsVirtioMemoryBalloon: Bool {
+            switch self {
+            case .iPhone, .iPad: true
+            case .appleTV, .homePod, .homeView, .watch, .vision: false
+            }
         }
     }
 
@@ -73,6 +83,10 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
 
     public var usesTVOS: Bool {
         family.usesTVOS
+    }
+
+    public var supportsVirtioMemoryBalloon: Bool {
+        family.supportsVirtioMemoryBalloon
     }
 
     /// Accessory restore assets keep their cache directly on System. They do

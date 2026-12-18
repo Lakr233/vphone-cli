@@ -42,6 +42,8 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
     /// The SEP ROM the machine starts its SEP from: `opensep` or `apple`, nil
     /// as for `bootROM`. Added with OpenSEP.
     public let sepROM: String?
+    /// Virtualization backend: `hypervisor` (default, Full-SIP) or `pv3`.
+    public let backend: String
 
     public init(bundle: VPhoneBundle) {
         name = bundle.name
@@ -75,5 +77,6 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
         capturesBluetooth = bundle.manifest.capturesBluetooth
         bootROM = VPhoneBootROM.kind(ofMachineAt: bundle.url)?.rawValue
         sepROM = VPhoneSEPROM.kind(ofMachineAt: bundle.url)?.rawValue
+        backend = bundle.manifest.effectiveBackend.rawValue
     }
 }

@@ -93,7 +93,7 @@ struct VPhoneFirmwareOTACommand: ParsableCommand {
                           timeout: Int = 30, note: String) throws -> [String: Any] {
         do {
             return try VPhoneHostAutomationProbe.rpc(method, params: params,
-                                                     socketPath: bundle.url.appendingPathComponent("vphone.sock").path,
+                                                     in: bundle.url,
                                                      timeout: timeout)
         } catch let error as VPhoneGuestCallError {
             let outcome = error.kind == .refused ? "Guest refused \(method)" : "Guest did not complete \(method)"

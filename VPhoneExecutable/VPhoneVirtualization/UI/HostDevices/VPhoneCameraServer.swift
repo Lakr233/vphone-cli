@@ -65,8 +65,8 @@ final class VPhoneCameraServer {
         let producer: VPhoneFrameProducer
     }
 
-    private var device: VZVirtioSocketDevice?
-    private var connection: VZVirtioSocketConnection?
+    private var transport: VPhoneGuestTransport?
+    private var connection: VPhoneGuestSocketConnection?
     private var connectionFD: Int32 = -1
     /// Source index -> its producer, only for sources holding a side.
     private var producers: [Int: Slot] = [:]
@@ -86,8 +86,8 @@ final class VPhoneCameraServer {
 
     // MARK: - Lifecycle
 
-    func connect(device: VZVirtioSocketDevice) {
-        self.device = device
+    func connect(transport: VPhoneGuestTransport) {
+        self.transport = transport
         attemptConnect()
     }
 
@@ -95,8 +95,9 @@ final class VPhoneCameraServer {
         connectionAttemptToken &+= 1
         stopStreaming()
         connectionFD = -1
-        // Virtualization.framework owns this descriptor and closes it with
-        // the connection. Pending frame sends use their own dup.
+        // The connection owns the underlying descriptor (either VZ or Unix FD).
+        // Pending frame sends use their own dup.
+        connection?.close()
         connection = nil
         if isConnected {
             isConnected = false
@@ -292,6 +293,7 @@ final class VPhoneCameraServer {
     private func handleDisconnect() {
         print("[camera] disconnect detected, will reconnect")
         connectionFD = -1
+        connection?.close()
         connection = nil
         if isConnected {
             isConnected = false
@@ -305,11 +307,11 @@ final class VPhoneCameraServer {
     // MARK: - Connect
 
     private func attemptConnect() {
-        guard let device else { return }
+        guard let transport else { return }
         connectionAttemptToken &+= 1
         let attemptToken = connectionAttemptToken
-        device.connect(toPort: Self.vsockPort) {
-            [weak self] (result: Result<VZVirtioSocketConnection, any Error>) in
+        transport.connect(toPort: Self.vsockPort) {
+            [weak self] (result: Result<VPhoneGuestSocketConnection, any Error>) in
             Task { @MainActor in
                 guard let self else { return }
                 guard self.connectionAttemptToken == attemptToken else { return }

@@ -99,7 +99,7 @@ Process dumps work for guests whose kernel is one of the kernelcache recipes vph
 - The guest's clock stands still while it is paused. `vphone-vm` puts it back on the Mac's time as soon as the guest runs again.
 - One dump of a machine is saved at a time.
 
-Kernel and vCPU cores need a macOS whose Virtualization framework writes memory cores. macOS 27.2 does; where it does not, the menu item is unavailable and `memory.dump` says so. Physical images and process dumps read guest RAM from the Virtualization process that runs the VM, which needs System Integrity Protection's debugging restrictions off, as [Host Setup](../get-started/host-setup.md) already requires.
+Kernel and vCPU cores need a macOS whose Virtualization framework writes memory cores. macOS 27.2 does; where it does not, the menu item is unavailable and `memory.dump` says so. Physical images and process dumps read guest RAM from the Virtualization process that runs the VM, which needs System Integrity Protection's debugging restrictions off, as [Legacy Host Setup](../get-started/legacy-sip-host-setup.md) requires.
 
 For how dumps are made and what was measured, see [`Research/Host/memory_dump.md`](../../../Research/Host/memory_dump.md) and [`Research/Host/process_memory_dump.md`](../../../Research/Host/process_memory_dump.md).
 

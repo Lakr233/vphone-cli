@@ -11,7 +11,7 @@
    ```
 
    CLI에는 권한이 없으므로 계속 실행되며, 서명된 짝 프로그램 `vphone-vm`을 AMFI가 거부한 이유를 설명할 수 있습니다.
-2. 번들을 다시 빌드했다면 cdhash가 바뀐 것입니다. [호스트 설정](../get-started/host-setup.md)에 설명된 대로 번들에 포함된 도우미로 새 바이너리를 허용하세요.
+2. 번들을 다시 빌드했다면 cdhash가 바뀐 것입니다. [구버전 호스트 설정](../get-started/legacy-sip-host-setup.md)에 설명된 대로 번들에 포함된 도우미로 새 바이너리를 허용하세요.
 
 ## `Virtualization is not available on this hardware`
 

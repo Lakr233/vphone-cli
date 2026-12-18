@@ -129,6 +129,7 @@ struct VPhoneRestoreCommand: ParsableCommand {
             debugLevel: v.restoreDebugLevel,
             onEvent: onEvent,
         )
+        VPhoneHypervisorBootPlanner.invalidateStagedFirmware(in: bundle.url)
         recordRestoreVersions(bundle: bundle)
         recordRestoredPatches(bundle: bundle)
     }

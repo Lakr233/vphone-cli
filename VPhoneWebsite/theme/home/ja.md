@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: vphone
   text: Mac で仮想 iPhone を動かす
-  tagline: Apple の Virtualization.framework と PCC リサーチ VM で iOS を実行します。セキュリティ研究、リバースエンジニアリング、デバッグ向けです。
+  tagline: Apple Silicon 上で Full SIP（Hypervisor.framework）または旧 PV=3 により iOS と cloudOS を実行します。セキュリティ研究、リバースエンジニアリング、デバッグ向けです。
   actions:
     - theme: brand
       text: クイックスタート
@@ -18,7 +18,7 @@ hero:
 
 features:
   - title: セットアップ
-    details: 動作要件、ホストのセキュリティ設定、Launchpad での 4 つの手順。
+    details: VPhoneHypervisor による Full SIP ホスト設定、動作要件、旧 PV=3 のアーカイブ手順。
     link: /ja/get-started/quick-start
   - title: 基本的な使い方
     details: VM の作成、起動、バックアップ、ファームウェアの選択、ネットワークの設定。

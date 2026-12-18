@@ -297,8 +297,7 @@ struct VPhoneLaunchpadControlCommands {
             "network": machine.network.mode,
             "panicked": library.panicked.contains(path),
             "log": VPhoneLaunchpadMachineLibrary.consoleLog(path).path,
-            "controlSocket": FileManager.default.fileExists(atPath: Self.controlSocket(path))
-                ? Self.controlSocket(path) : NSNull(),
+            "controlSocket": Self.activeControlSocket(path) ?? NSNull(),
         ]
         // Host programs come from `bundle` at each start; the other two were
         // written by the bundles named, and stay until replaced.
@@ -324,8 +323,9 @@ struct VPhoneLaunchpadControlCommands {
         return report
     }
 
-    private static func controlSocket(_ machine: VPhoneLaunchpadMachinePath) -> String {
-        machine.url.appendingPathComponent("vphone.sock").path
+    private static func activeControlSocket(_ machine: VPhoneLaunchpadMachinePath) -> String? {
+        let control = machine.url.appendingPathComponent("vphone.sock").path
+        return FileManager.default.fileExists(atPath: control) ? control : nil
     }
 
     /// The machine named by the first argument, in `--root` when given. A
@@ -420,14 +420,13 @@ struct VPhoneLaunchpadControlCommands {
         return report(machine)
     }
 
-    /// The first-boot probe: a ping over vphone.sock that vphoned answers.
+    /// The first-boot probe: a ping over `vphone.sock` that vphoned answers.
     private func waitReady(_ machine: VPhoneLaunchpadMachinePath, timeout: Int, emit: Emit) async throws {
-        let socket = Self.controlSocket(machine)
         emit("waiting up to \(timeout)s for vphoned")
         let library = library
         let child = library.launchedProcess(machine)
         let outcome = await VPhoneLaunchpadCreationPipeline.waitForGuest(
-            socketPath: socket,
+            bundleURL: machine.url,
             budget: .seconds(timeout),
             pollInterval: 1,
             panicked: { DispatchQueue.main.sync { MainActor.assumeIsolated { library.panicked.contains(machine) } } },
@@ -1065,7 +1064,7 @@ struct VPhoneLaunchpadControlCommands {
         guard let object = try? JSONSerialization.jsonObject(with: Data(request.arguments[1].utf8)) as? [String: Any] else {
             throw VPhoneLaunchpadError("The request must be one JSON object.")
         }
-        return try await VPhoneLaunchpadGuestSocket.send(object, socketPath: Self.controlSocket(machine))
+        return try await VPhoneLaunchpadGuestSocket.send(object, in: machine.url)
     }
 
     private func callGuest(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
@@ -1084,7 +1083,7 @@ struct VPhoneLaunchpadControlCommands {
             "params": params,
             "screen": request.flag("screen"),
         ]
-        return try await VPhoneLaunchpadGuestSocket.send(object, socketPath: Self.controlSocket(machine))
+        return try await VPhoneLaunchpadGuestSocket.send(object, in: machine.url)
     }
 
     /// `guest push` and `guest pull`: vphone-vm streams the file between the
@@ -1100,7 +1099,7 @@ struct VPhoneLaunchpadControlCommands {
         }
         do {
             // As long as vphone-vm's own limit on one transfer.
-            return try await VPhoneLaunchpadGuestSocket.send(object, socketPath: Self.controlSocket(machine), timeout: 2 * 60 * 60)
+            return try await VPhoneLaunchpadGuestSocket.send(object, in: machine.url, timeout: 2 * 60 * 60)
         } catch let error as VPhoneLaunchpadError where error.detail?.hasPrefix("unknown command: p") == true {
             throw VPhoneLaunchpadError(
                 "The Core Bundle \(machine.name) runs cannot copy files.",
@@ -1127,7 +1126,7 @@ struct VPhoneLaunchpadControlCommands {
         }
         let object: [String: Any] = ["t": "rpc", "method": "screen.unlock", "params": params]
         do {
-            return try await VPhoneLaunchpadGuestSocket.send(object, socketPath: Self.controlSocket(machine))
+            return try await VPhoneLaunchpadGuestSocket.send(object, in: machine.url)
         } catch let error as VPhoneLaunchpadError where error.detail?.contains("Unknown method") == true {
             // The guest environment is its own layer; an older vphoned stays
             // in a machine until it is redeployed.
@@ -1188,8 +1187,15 @@ final nonisolated class VPhoneLaunchpadLogFollower: @unchecked Sendable {
 
 // MARK: - Guest socket
 
-/// One request to a machine's vphone.sock: a JSON line in, a JSON line out.
+/// One request to a running machine's control socket, `vphone.sock`
+/// (newline-delimited JSON served identically by both `vphone-hv` and `vphone-vm`).
 nonisolated enum VPhoneLaunchpadGuestSocket {
+    /// Sends a request to `<machine>/vphone.sock`.
+    static func send(_ object: [String: Any], in bundleURL: URL, timeout: Int = 120) async throws -> Any {
+        let controlPath = bundleURL.appendingPathComponent("vphone.sock").path
+        return try await send(object, socketPath: controlPath, timeout: timeout)
+    }
+
     /// `timeout` is how long to wait for the reply, in seconds. vphone-vm
     /// waits on vphoned for up to its own limit, and an rpc such as a package
     /// install can take a while, so the default is long.

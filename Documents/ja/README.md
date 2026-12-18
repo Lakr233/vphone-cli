@@ -8,7 +8,8 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | --- | --- |
 | [概要](get-started/overview.md) | vphone の概要、必要な環境、同梱されるプログラム |
 | [クイックスタート](get-started/quick-start.md) | Launchpad またはコーディングエージェントで最初の仮想マシンを作る |
-| [ホストの設定](get-started/host-setup.md) | Mac の SIP、AMFI、Research Guests の設定 |
+| [ホストの設定](get-started/host-setup.md) | `VPhoneHypervisor` による Full SIP 設定（`com.apple.security.hypervisor` のみ） |
+| [旧ホスト設定（SIP / PV=3）](get-started/legacy-sip-host-setup.md) | 旧 `vphone-vm` 向け SIP 緩和と `vphone-escalator` のアーカイブ |
 | [ダウンロード](get-started/downloads.md) | 公証済みの Launchpad バージョンと対応する `VPhone.bundle` バージョン |
 
 ## マシン

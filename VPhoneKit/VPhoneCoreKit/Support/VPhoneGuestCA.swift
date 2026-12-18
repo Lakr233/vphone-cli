@@ -84,14 +84,14 @@ public enum VPhoneGuestCA {
         timeout: Int = timeoutSeconds,
         rpc: RPC,
     ) throws -> InstallResult {
-        let socketPath = try socketPath(vmName: vmName, library: library)
+        let bundleURL = try bundleURL(vmName: vmName, library: library)
         let pem = try loadInstallPEM(path: pemPath)
         var params: [String: Any] = ["pem": pem, "force": true]
         if admin { params["admin"] = true }
         let reply = try call(
             method: "security.ca_install",
             params: params,
-            socketPath: socketPath, vmName: vmName, timeout: timeout, rpc: rpc,
+            bundleURL: bundleURL, vmName: vmName, timeout: timeout, rpc: rpc,
             timeoutTail: "",
         )
         let fields = try validateInstallReply(reply)
@@ -112,12 +112,12 @@ public enum VPhoneGuestCA {
         timeout: Int = timeoutSeconds,
         rpc: RPC,
     ) throws {
-        let socketPath = try socketPath(vmName: vmName, library: library)
+        let bundleURL = try bundleURL(vmName: vmName, library: library)
         let normalized = try normalizedSHA256(sha256)
         let reply = try call(
             method: "security.ca_remove",
             params: ["sha256": normalized, "force": true],
-            socketPath: socketPath, vmName: vmName, timeout: timeout, rpc: rpc,
+            bundleURL: bundleURL, vmName: vmName, timeout: timeout, rpc: rpc,
             timeoutTail: "",
         )
         try validateRemoveReply(reply)
@@ -132,11 +132,11 @@ public enum VPhoneGuestCA {
         timeout: Int = timeoutSeconds,
         rpc: RPC,
     ) throws -> String {
-        let socketPath = try socketPath(vmName: vmName, library: library)
+        let bundleURL = try bundleURL(vmName: vmName, library: library)
         let result = try call(
             method: "security.ca_list",
             params: [:],
-            socketPath: socketPath, vmName: vmName, timeout: timeout, rpc: rpc,
+            bundleURL: bundleURL, vmName: vmName, timeout: timeout, rpc: rpc,
             timeoutTail: "",
         )
         return try formatList(result)
@@ -257,39 +257,60 @@ public enum VPhoneGuestCA {
 
     // MARK: - Transport
 
-    static func socketPath(vmName: String, library: VPhoneLibrary) throws -> String {
-        let bundle: VPhoneBundle
+    static func bundleURL(vmName: String, library: VPhoneLibrary) throws -> URL {
         do {
-            bundle = try library.bundle(named: vmName)
+            return try library.bundle(named: vmName).url
         } catch {
             throw UsageError("no VM named \"\(vmName)\"")
         }
-        return bundle.url.appendingPathComponent("vphone.sock").path
     }
 
-    /// Run one RPC after proving the control socket is reachable. A socket that
-    /// is absent or refuses the connection means the VM is not running (exit 1,
-    /// start-the-VM message); a `.transport` failure once connected is the
-    /// client timeout; a `.refused` failure surfaces the guest message.
+    static func socketPath(vmName: String, library: VPhoneLibrary) throws -> String {
+        let dir = try bundleURL(vmName: vmName, library: library)
+        let control = dir.appendingPathComponent("vphone.sock").path
+        if case let .success(fd) = VPhoneUnixSocket.connect(to: control) {
+            close(fd)
+            return control
+        }
+        let vsock = VPhoneHypervisorBootPlanner.vsockSocketURL(in: dir).path
+        if case let .success(fd) = VPhoneUnixSocket.connect(to: vsock) {
+            close(fd)
+            return vsock
+        }
+        return control
+    }
+
+    /// Run one RPC after proving `vphone.sock` (served by both `vphone-hv` and
+    /// `vphone-vm`, with `vphone-vsock.sock` as legacy fallback) is reachable. A
+    /// socket that is absent or refuses the connection means the VM is not
+    /// running (exit 1, start-the-VM message); a `.transport` failure once
+    /// connected is the client timeout; a `.refused` failure surfaces the guest
+    /// message.
     static func call(
         method: String,
         params: [String: Any],
-        socketPath: String,
+        bundleURL: URL,
         vmName: String,
         timeout: Int,
         rpc: RPC,
         timeoutTail: String,
     ) throws -> [String: Any] {
-        switch VPhoneUnixSocket.connect(to: socketPath) {
-        case let .success(fd):
+        let controlPath = bundleURL.appendingPathComponent("vphone.sock").path
+        let vsockPath = VPhoneHypervisorBootPlanner.vsockSocketURL(in: bundleURL).path
+        let resolvedSocketPath: String
+        if case let .success(fd) = VPhoneUnixSocket.connect(to: controlPath) {
             close(fd)
-        case .failure:
+            resolvedSocketPath = controlPath
+        } else if case let .success(fd) = VPhoneUnixSocket.connect(to: vsockPath) {
+            close(fd)
+            resolvedSocketPath = vsockPath
+        } else {
             throw RuntimeError(
                 "\(vmName) is not running, or its control socket does not answer. Start it with vm launch.",
             )
         }
         do {
-            return try rpc(method, params, socketPath, timeout)
+            return try rpc(method, params, resolvedSocketPath, timeout)
         } catch let error as VPhoneGuestCallError {
             switch error.kind {
             case .transport:

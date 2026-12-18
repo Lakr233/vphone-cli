@@ -76,24 +76,30 @@ public enum VPhoneRecoveryProbe {
     ///     the same.
     ///   - isRecovery: `true` waits for recovery mode only, `false` for
     ///     DFU/WTF only, `nil` for either.
+    ///   - usbSocketURL: optional live Full-SIP VirtualUSB socket
+    ///     (`<vmDir>/vphone-usb.sock`) scoped into `VPHONE_USB_SOCKET` for the
+    ///     duration of the probe.
     @discardableResult
     public static func probe(
         ecid: UInt64?,
         timeout: Int,
         isRecovery: Bool? = nil,
+        usbSocketURL: URL? = nil,
     ) throws -> VPhoneRecoveryDevice {
-        let deadline = DispatchTime.now() + .seconds(max(timeout, 0))
-        while DispatchTime.now() < deadline {
-            if let device = openOnce(ecid: ecid, isRecovery: isRecovery) {
-                return device
+        try VPhoneUSBSocketScope.withSocket(usbSocketURL) {
+            let deadline = DispatchTime.now() + .seconds(max(timeout, 0))
+            while DispatchTime.now() < deadline {
+                if let device = openOnce(ecid: ecid, isRecovery: isRecovery) {
+                    return device
+                }
             }
+            // Python's `mode_label`, bug and all: `"recovery" if is_recovery else
+            // "dfu/recovery"` says "dfu/recovery" for None AND for False. Keeping
+            // it means the message a user greps for has not changed.
+            throw VPhoneRestoreBackendError.recoveryProbeTimedOut(
+                mode: isRecovery == true ? "recovery" : "dfu/recovery",
+            )
         }
-        // Python's `mode_label`, bug and all: `"recovery" if is_recovery else
-        // "dfu/recovery"` says "dfu/recovery" for None AND for False. Keeping
-        // it means the message a user greps for has not changed.
-        throw VPhoneRestoreBackendError.recoveryProbeTimedOut(
-            mode: isRecovery == true ? "recovery" : "dfu/recovery",
-        )
     }
 
     // MARK: One attempt

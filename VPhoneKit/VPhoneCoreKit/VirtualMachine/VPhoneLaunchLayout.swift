@@ -128,7 +128,7 @@ public struct VPhoneProcessHolder: Equatable, Sendable, CustomStringConvertible 
         guard let executablePath, !executablePath.isEmpty else { return .other }
         let components = (executablePath as NSString).pathComponents
         switch components.last {
-        case "vphone-vm":
+        case "vphone-vm", "vphone-hv":
             return .virtualMachine
         case virtualizationServiceName where components.contains("Virtualization.framework"):
             return .virtualizationService
@@ -191,12 +191,12 @@ public enum VPhoneGuestProcesses {
         }
     }
 
-    /// Whether an argument vector is a `vphone-vm` started with `--config`
-    /// at `configPath` (already resolved and standardized).
+    /// Whether an argument vector is a `vphone-vm` or `vphone-hv` started with
+    /// `--config` at `configPath` (already resolved and standardized).
     static func runsMachine(_ arguments: [String], configPath: String) -> Bool {
-        guard let executable = arguments.first,
-              (executable as NSString).lastPathComponent == "vphone-vm"
-        else { return false }
+        guard let executable = arguments.first else { return false }
+        let name = (executable as NSString).lastPathComponent
+        guard name == "vphone-vm" || name == "vphone-hv" else { return false }
         for (index, argument) in arguments.enumerated().dropFirst() {
             let value: String
             if argument == "--config", index + 1 < arguments.count {

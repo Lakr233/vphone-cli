@@ -56,10 +56,10 @@ struct VPhoneTemplateSlimmingOptions: ParsableArguments {
 
 // MARK: - The VM a setup boot drives
 
-/// `vphone-vm` started for a setup boot, driven through its `vphone.sock`.
+/// `vphone-hv` or `vphone-vm` started for a setup boot, driven through its `vphone.sock`.
 /// Booted the way `vm launch` boots: refused for a frozen template or a
 /// running machine, with this bundle's vphoned staged, and through the same
-/// `VPhoneBootCommand` validation `vphone-vm` repeats.
+/// `VPhoneBootCommand` validation the VM process repeats.
 final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
     private let bundle: VPhoneBundle
     private let launcher: VPhoneGuestLaunchPlanner
@@ -83,9 +83,12 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
     func start() throws {
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
         try VPhoneBundleActivity.requireStopped(bundle)
-        _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: bundle)
-        var boot = VPhoneBootCommand(config: bundle.configURL, headless: headless)
+        var boot = VPhoneBootCommand(config: bundle.configURL, headless: headless, backend: launcher.backend)
         try boot.validate()
+        if launcher.backend == .hypervisor {
+            try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
+        }
+        _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: bundle)
         let (executable, arguments) = launcher.plan(boot.bootArguments)
         if verbosity.tracesInternals {
             print("[trace] spawn \(executable.path) \(arguments.joined(separator: " ")) (guest serial: off)")
@@ -101,7 +104,7 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
         case .matched:
             return "the guest panicked"
         case let .exited(code):
-            return "vphone-vm exited with status \(code)"
+            return "\(launcher.backend.executableName) exited with status \(code)"
         case .timedOut:
             return nil
         }
@@ -116,18 +119,21 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
     }
 
     func ping() -> Bool {
-        VPhoneControlSocket.ping(socketPath: socketPath)
+        VPhoneControlSocket.pingAny(in: bundle.url)
     }
 
     func call(_ method: String, params: [String: Any], timeout: TimeInterval) throws -> [String: Any] {
-        try VPhoneHostAutomationProbe.rpc(method, params: params, socketPath: socketPath, timeout: Int(timeout.rounded(.up)))
+        try VPhoneHostAutomationProbe.rpc(method, params: params, in: bundle.url, timeout: Int(timeout.rounded(.up)))
     }
 
-    /// SIGINT makes `vphone-vm` ask the guest to shut down and exit once it
-    /// has; it turns the guest off after 15 s and says so.
+    /// Asks the guest to shut down cleanly and waits up to `timeout`.
+    /// `SIGINT` makes both `vphone-hv` and `vphone-vm` request guest shutdown
+    /// and exit once it has (turning the guest off after 15 s if unresponsive).
     func stop(timeout: TimeInterval) -> Bool {
         guard let process else { return true }
-        defer { _ = unlink(socketPath) }
+        defer {
+            _ = unlink(socketPath)
+        }
         guard process.interrupt(waitingUpTo: timeout) else {
             process.terminate()
             return false

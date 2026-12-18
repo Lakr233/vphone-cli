@@ -5,6 +5,8 @@ import VPhoneCoreKit
 
 class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     private let command: VPhoneBootCommand
+    private let defaultBackend: VPhoneBackend
+    private let hypervisorHooks: VPhoneHypervisorHooks?
     private var vm: VPhoneVirtualMachine?
     private var control: VPhoneGuestControl?
     private var windowController: VPhoneVirtualMachineWindowController?
@@ -40,8 +42,14 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     /// off. `vm stop` sends SIGKILL after 20 s by default, so it stays below.
     private static let guestShutdownTimeout: Duration = .seconds(15)
 
-    init(command: VPhoneBootCommand) {
+    init(
+        command: VPhoneBootCommand,
+        defaultBackend: VPhoneBackend = .pv3,
+        hypervisorHooks: VPhoneHypervisorHooks? = nil,
+    ) {
         self.command = command
+        self.defaultBackend = defaultBackend
+        self.hypervisorHooks = hypervisorHooks
         super.init()
     }
 
@@ -80,14 +88,22 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func startVirtualMachine() async throws {
-        let options = try command.resolveOptions()
+        let options = try command.resolveOptions(
+            defaultBackend: defaultBackend,
+            hypervisorHooks: hypervisorHooks,
+        )
 
-        guard options.romURL == nil || FileManager.default.fileExists(atPath: options.romURL!.path) else {
-            throw VPhoneVirtualMachineError.romNotFound(options.romURL!.path)
+        if options.backend == .pv3 {
+            guard options.romURL == nil || FileManager.default.fileExists(atPath: options.romURL!.path) else {
+                throw VPhoneVirtualMachineError.romNotFound(options.romURL!.path)
+            }
         }
 
         print("=== vphone-cli ===")
-        print("ROM     : \(options.romURL?.path ?? "None")")
+        print("Backend : \(options.backend.displayName)")
+        if options.backend == .pv3 {
+            print("ROM     : \(options.romURL?.path ?? "None")")
+        }
         print("Disk    : \(options.diskURL.path)")
         print("NVRAM   : \(options.nvramURL.path)")
         print("Config  : \(options.configURL.path)")
@@ -139,10 +155,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             timeZoneSync = VPhoneTimeZoneSync(control: control)
             clockSync = VPhoneClockSync(control: control)
             hostAudioLatencySync = VPhoneHostAudioLatencySync(control: control)
-            vm.memoryBalloon?.startMonitoring(
-                control: control,
-                isPaused: { [weak vm] in vm?.isPaused == true },
-            )
+            vm.startBalloonMonitoring(control: control)
             if let udid = vm.udid {
                 developerTunnel = VPhoneDeveloperTunnel(udid: udid, isEnabled: vm.holdsDeveloperTunnel)
             } else if vm.holdsDeveloperTunnel {
@@ -156,9 +169,9 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 cameraServer = server
             }
 
-            if let device = vm.virtualMachine.socketDevices.first as? VZVirtioSocketDevice {
-                control.connect(device: device)
-                cameraServer?.connect(device: device)
+            if let transport = vm.guestTransport {
+                control.connect(transport: transport)
+                cameraServer?.connect(transport: transport)
                 bluetoothIdentity = VPhoneBluetoothIdentity(
                     machine: options.configURL.deletingLastPathComponent(), control: control, headless: command.noGraphics,
                 )
@@ -175,7 +188,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 if let listen = command.apiListen {
                     let hostScreen = VPhoneHostScreenService(
                         scale: options.screenScale,
-                        display: { [weak vm] in vm?.virtualMachine.graphicsDevices.first?.displays.first },
+                        captureImage: { [weak vm] in await vm?.captureDisplayImage() },
                         interfaceDegrees: { [weak control] in
                             guard let control, control.isConnected,
                                   let result = try? await control.call("display.orientation")
@@ -183,7 +196,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                             return (result["degrees"] as? NSNumber)?.intValue
                         },
                     )
-                    let proxy = try VPhoneAPIProxy(device: device, listen: listen, hostScreen: hostScreen)
+                    let proxy = try VPhoneAPIProxy(transport: transport, listen: listen, hostScreen: hostScreen)
                     let (url, token) = try await proxy.start()
                     apiProxy = proxy
                     print("[api] HTTP/WebSocket API: \(url.absoluteString)")
@@ -200,7 +213,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             let keySender = VPhoneVirtualMachineKeySender(vm: vm, control: control)
             let wc = VPhoneVirtualMachineWindowController()
             wc.showWindow(
-                for: vm.virtualMachine,
+                for: vm,
                 screenWidth: options.screenWidth,
                 screenHeight: options.screenHeight,
                 screenScale: options.screenScale,
@@ -763,7 +776,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         }
         guard !plan.portForwards.isEmpty else { return }
 
-        let destination: VPhonePortForwarder.Destination = if case .tunnel = plan.attachment, let network = vm.tunnelNetwork {
+        let destination: VPhonePortForwarder.Destination = if let network = vm.tunnelNetwork {
             .tunnel(network)
         } else {
             .direct(plan.forwardingAddress)
@@ -832,7 +845,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         apiProxy?.stop()
         control?.stop()
         developerTunnel?.stop()
-        vm?.memoryBalloon?.stopMonitoring()
+        vm?.stopBalloonMonitoring()
     }
 
     /// Virtualization copies the keyboard configuration when creating the VM.
@@ -900,13 +913,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         let manifest = try VPhoneVirtualMachineManifest.load(from: command.config)
         try manifest.updating(hardwareKeyboardEnabled: enabled).write(to: command.config)
 
-        // An intentional stop must not go through guestDidStop's exit handler.
-        vm.virtualMachine.delegate = nil
+        // An intentional stop must not go through the process-exit handler.
         do {
-            nonisolated(unsafe) let machine = vm.virtualMachine
-            try await machine.stop()
+            try await vm.stopForRestart()
         } catch {
-            vm.virtualMachine.delegate = vm
             // Preserve any other edits made while stop was in flight.
             let current = try VPhoneVirtualMachineManifest.load(from: command.config)
             try current.updating(hardwareKeyboardEnabled: vm.usesHardwareKeyboard).write(to: command.config)
@@ -916,6 +926,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_: Notification) {
         stopControlServices()
+        vm?.stopHostDevices()
     }
 
     /// Quitting shuts the guest down first and turns the virtual machine off
