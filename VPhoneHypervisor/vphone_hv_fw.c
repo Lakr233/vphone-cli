@@ -333,6 +333,21 @@ static void free_dt_contents(vphone_dt_node_t *n) {
 
 void vphone_dt_free(vphone_dt_node_t *root) { if (root) { free_dt_contents(root); free(root); } }
 
+void vphone_dt_remove_child(vphone_dt_node_t *parent, const char *name) {
+    if (!parent || !name) return;
+    for (uint32_t i = 0; i < parent->nchildren; i++) {
+        vphone_dt_node_t *ch = &parent->children[i];
+        for (uint32_t p = 0; p < ch->nprops; p++) {
+            if (ch->props[p].val && !strcmp(ch->props[p].name, "name") && !strcmp((const char *)ch->props[p].val, name)) {
+                free_dt_contents(ch);
+                if (i + 1 < parent->nchildren) memmove(&parent->children[i], &parent->children[i + 1], (parent->nchildren - i - 1) * sizeof(vphone_dt_node_t));
+                parent->nchildren--;
+                return;
+            }
+        }
+    }
+}
+
 vphone_dt_node_t *vphone_dt_find(vphone_dt_node_t *node, const char *name) {
     if (!node || !name) return NULL;
     for (uint32_t i = 0; i < node->nchildren; i++) {

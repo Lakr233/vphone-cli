@@ -157,6 +157,7 @@ vphone_dt_node_t *vphone_dt_find(vphone_dt_node_t *node, const char *name);
 void              vphone_dt_set_prop(vphone_dt_node_t *node, const char *name, const void *val, uint32_t len);
 uint32_t          vphone_dt_prop_len(const vphone_dt_node_t *node, const char *name);
 void              vphone_dt_set_range(vphone_dt_node_t *node, const char *name, uint64_t a, uint64_t b);
+void              vphone_dt_remove_child(vphone_dt_node_t *parent, const char *name);
 void              vphone_dt_remove_prop(vphone_dt_node_t *node, const char *name);
 void              vphone_dt_trim_cpus(vphone_dt_node_t *root, uint32_t max_cpus);
 void              vphone_dt_relocate_gic(vphone_dt_node_t *root, uint64_t gicd_base, uint64_t gicr_base);
