@@ -29,6 +29,11 @@ static mach_port_t vp_exception_port = MACH_PORT_NULL;
 static bool vp_enable_x1_lowering = false;
 static bool vp_enable_simd_emulation = false;
 static sigjmp_buf vp_probe_jump;
+// The single exception-server thread owns these: the faulting page with the
+// pages on either side, and the faulting page as it will be written back.
+static uint32_t *vp_page_window = NULL;
+static uint32_t *vp_page_lowered = NULL;
+static vm_size_t vp_page_buffer_size = 0;
 
 __attribute__((naked, noinline, used))
 static void vp_probe_pauth_lr(void) {
@@ -120,6 +125,48 @@ static bool vp_is_x1_launchd(void) {
     return header->cputype == CPU_TYPE_ARM64 && subtype == 12;
 }
 
+static void vp_read_neighbour(mach_port_t task, vm_address_t address,
+    bool exists, vm_size_t size, uint32_t *words) {
+    vm_size_t read = 0;
+    if (!exists || vm_read_overwrite(task, address, size, (vm_address_t)words,
+            &read) != KERN_SUCCESS || read != size) {
+        // Zero is UDF, which pairs with nothing.
+        memset(words, 0, size);
+    }
+}
+
+// Every first execution of an X1 site costs one exception, served one at a
+// time in launchd. A standalone binary such as locationd or each job's
+// xpcproxy runs tens of thousands of sites as it starts, which kept this
+// server saturated for the first minute of boot and starved processes
+// past their watchdogs. One private copy can carry every site on the page
+// that is proven to be code, so later sites on it never fault. Called with
+// the target stopped, so the page cannot change between read and write.
+static bool vp_prepare_page(mach_port_t task, vm_address_t page,
+    vm_address_t pc, uint32_t fault_word, uint32_t replacement) {
+    vm_size_t page_size = vm_page_size;
+    if (vp_page_window == NULL || vp_page_buffer_size != page_size) return false;
+    size_t words = page_size / sizeof(uint32_t);
+    uint32_t *faulting = vp_page_window + words;
+    vm_size_t read = 0;
+    if (vm_read_overwrite(task, page, page_size, (vm_address_t)faulting,
+            &read) != KERN_SUCCESS || read != page_size) {
+        return false;
+    }
+    size_t index = (size_t)(pc - page) / sizeof(uint32_t);
+    if (faulting[index] != fault_word) return false;
+    // Neighbouring pages only supply the other half of a pair.
+    vp_read_neighbour(task, page - page_size, page >= page_size, page_size,
+        vp_page_window);
+    vp_read_neighbour(task, page + page_size, page + 2 * page_size > page,
+        page_size, faulting + words);
+    memcpy(vp_page_lowered, faulting, page_size);
+    vp_page_lowered[index] = replacement;
+    (void)vp_x1_lower_paired_page(vp_page_window, 3 * words, words, words,
+        vp_page_lowered);
+    return true;
+}
+
 static bool vp_patch_fault(mach_port_t thread, mach_port_t task,
     const mach_exception_data_t code, mach_msg_type_number_t code_count) {
     if (code_count != 2) return false;
@@ -157,11 +204,19 @@ static bool vp_patch_fault(mach_port_t thread, mach_port_t task,
     }
     vm_size_t page_size = vm_page_size;
     vm_address_t page = pc & ~(page_size - 1);
+    // Without a readable page, lower the faulting word alone.
+    vm_address_t write_address = pc;
+    vm_offset_t write_data = (vm_offset_t)&replacement;
+    mach_msg_type_number_t write_size = sizeof(replacement);
+    if (vp_prepare_page(task, page, pc, fault_word, replacement)) {
+        write_address = page;
+        write_data = (vm_offset_t)vp_page_lowered;
+        write_size = (mach_msg_type_number_t)page_size;
+    }
     result = vm_protect(task, page, page_size, false,
         VM_PROT_COPY | VM_PROT_READ | VM_PROT_WRITE);
     if (result == KERN_SUCCESS) {
-        result = vm_write(task, pc, (vm_offset_t)&replacement,
-            (mach_msg_type_number_t)sizeof(replacement));
+        result = vm_write(task, write_address, write_data, write_size);
     }
     kern_return_t protected = vm_protect(task, page, page_size, false,
         VM_PROT_READ | VM_PROT_EXECUTE);
@@ -354,6 +409,21 @@ static void vp_probe_native_capabilities(bool *native_x1, bool *native_gfni) {
     }
 }
 
+static void vp_allocate_page_buffers(void) {
+    vm_size_t page_size = vm_page_size;
+    uint32_t *window = malloc(3 * page_size);
+    uint32_t *lowered = malloc(page_size);
+    if (window == NULL || lowered == NULL) {
+        // Without them each fault lowers only its own word.
+        free(window);
+        free(lowered);
+        return;
+    }
+    vp_page_window = window;
+    vp_page_lowered = lowered;
+    vp_page_buffer_size = page_size;
+}
+
 static void vp_dispose_exception_service(void) {
     mach_port_t port = vp_exception_port;
     vp_exception_port = MACH_PORT_NULL;
@@ -368,6 +438,12 @@ static void vp_dispose_exception_service(void) {
         mach_port_deallocate(mach_task_self(), vp_original_exception_port);
         vp_original_exception_port = MACH_PORT_NULL;
     }
+    // No exception reached the server: its port was never installed.
+    free(vp_page_window);
+    free(vp_page_lowered);
+    vp_page_window = NULL;
+    vp_page_lowered = NULL;
+    vp_page_buffer_size = 0;
 }
 
 void vp_x1_exception_install(void) {
@@ -415,6 +491,7 @@ void vp_x1_exception_install(void) {
     }
     pthread_t server;
     if (result == KERN_SUCCESS) {
+        if (vp_enable_x1_lowering) vp_allocate_page_buffers();
         result = pthread_create(&server, NULL, vp_exception_server,
             (void *)(uintptr_t)vp_exception_port);
         if (result == 0) {

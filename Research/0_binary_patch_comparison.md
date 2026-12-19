@@ -262,6 +262,16 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > and Intents workarounds. Full SystemHook runtime deployment remains separate.
 > See [failure, policy and validation boundaries](Guest/x1_exception_actions.md).
 
+> **X1 lowering a page at a time (2026-12-19).** LaunchHook's X1 exception
+> server now writes the faulting page with every PAuth_LR prologue and
+> immediate-form epilogue pair on it lowered, not only the faulting word. On
+> iPhone19,4 27.2 (24B91020) on an M4 host the one-word server ran 90 % busy for
+> the first 70 s of boot, and `locationd` (16–21 thousand exceptions to start)
+> missed vphoned's 10-second watchdog and was killed in a loop (#1112). With
+> page batches a boot takes 18,310 exceptions instead of 182,922 and
+> `locationd` 1,947. No firmware patch, preset or system-library instruction
+> changes. See [measurements and pairing rule](Guest/x1_page_batch_lowering.md).
+
 > **Legacy Duo TXM remap evidence (2026-11-06).** A guest with Core Bundle and
 > environment 2.15.2 still had the flashed 2.13.8 TXM receipt containing
 > `precheck_admission` and `trustcache_bypass`. A same-task fixed private 16 KiB
