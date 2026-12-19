@@ -93,7 +93,8 @@ static bool sep_vcpu_has_pending_irq(sep_child_t *c, hv_vcpu_t v) {
 static uint64_t sep_compute_wfi_ns(hv_vcpu_t v, uint64_t vtimer_off, uint64_t syn) {
     const uint64_t k_max_idle_ns = 50000000ULL; /* 50 ms ceiling */
     uint64_t wait_ns = k_max_idle_ns;
-    uint64_t now_cnt = __builtin_arm_rsr64("cntvct_el0") - vtimer_off;
+    uint64_t host_mat = mach_absolute_time();
+    uint64_t now_cnt = (host_mat >= vtimer_off) ? (host_mat - vtimer_off) : 0ULL;
 
     uint64_t cntv_ctl = 0ULL;
     if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_CNTV_CTL_EL0, &cntv_ctl) == HV_SUCCESS &&
@@ -299,6 +300,8 @@ static void *sep_vcpu_thread(void *arg) {
         atomic_store(&c->shm->started, 1);
         return NULL;
     }
+    uint64_t boot_cntvct = c->shm->boot_cntvct ? c->shm->boot_cntvct : mach_absolute_time();
+    (void)hv_vcpu_set_vtimer_offset(v, boot_cntvct);
     hv_vcpu_set_sys_reg(v, HV_SYS_REG_MPIDR_EL1, 0x80000000ULL);
     hv_ipa_t rb = 0; (void)hv_gic_get_redistributor_base(v, &rb);
     hv_vcpu_set_reg(v, HV_REG_PC, SEP_ROM_IPA);

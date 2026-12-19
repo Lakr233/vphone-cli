@@ -72,6 +72,7 @@ static void *cpu0_worker(void *arg) {
         if (c0->stop_ui) vphone_ui_stop();
         return NULL;
     }
+    (void)hv_vcpu_set_vtimer_offset(cpu0, vphone_hv_g_boot_cntvct);
     hv_vcpu_set_sys_reg(cpu0, HV_SYS_REG_MPIDR_EL1, 0x80000000ULL);
     hv_ipa_t rbase = 0; hv_gic_get_redistributor_base(cpu0, &rbase);
     vphone_smp_register_cpu0(vphone_hv_g_smp, cpu0, rbase);

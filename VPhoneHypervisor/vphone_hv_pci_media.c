@@ -14,14 +14,14 @@ static void input_refresh_cfg_locked(vphone_pci_dev_t *dev) {
     memset(&c->u, 0, sizeof(c->u));
     switch (c->select) {
     case INPUT_CFG_ID_NAME: {
-        const char *name = touch ? "vphone VirtIO Touch" : "vphone VirtIO Keyboard";
+        const char *name = touch ? "VirtIO Multi-Touch" : "VirtIO Keyboard";
         size_t len = strlen(name);
         memcpy(c->u.string, name, len);
         c->size = (uint8_t)len;
         break;
     }
     case INPUT_CFG_ID_SERIAL: {
-        const char *ser = touch ? "vphone-touch-0" : "vphone-kbd-0";
+        const char *ser = touch ? "virtio-mt-0" : "virtio-kbd-0";
         size_t len = strlen(ser);
         memcpy(c->u.string, ser, len);
         c->size = (uint8_t)len;

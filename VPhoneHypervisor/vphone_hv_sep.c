@@ -1,9 +1,11 @@
 #define _DARWIN_C_SOURCE
+#include "vphone_hv_main_internal.h"
 #include "vphone_hv_sep_internal.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <mach/mach_time.h>
 #include <mach-o/dyld.h>
 #include <malloc/malloc.h>
 #include <signal.h>
@@ -301,6 +303,7 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     sep_shm_t *shm = NULL;
     int shm_fd = sep_create_shm(&shm);
     if (shm_fd < 0 || !shm) return NULL;
+    shm->boot_cntvct = vphone_hv_g_boot_cntvct ? vphone_hv_g_boot_cntvct : mach_absolute_time();
 
     int cp[2] = {-1, -1}, ep[2] = {-1, -1};
     if (pipe(cp) != 0) { close(shm_fd); munmap(shm, sizeof(*shm)); return NULL; }

@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach_time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,8 @@ const char *vphone_hv_g_fw_dir = "fw", *vphone_hv_g_disk_path = "virtio_apfs_roo
 uint8_t vphone_hv_g_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
 uint32_t vphone_hv_g_smp_cpus = 2, vphone_hv_g_width = 1488U, vphone_hv_g_height = 2266U, vphone_hv_g_ppi = 326U, vphone_hv_g_scale = 2U;
 uint64_t vphone_hv_g_dram_base = VPHONE_DRAM_BASE, vphone_hv_g_dram_size = 2048ULL * 1024 * 1024,
-         vphone_hv_g_min_dram_size = 0ULL, vphone_hv_g_ecid = 12984840477621954626ULL;
+         vphone_hv_g_min_dram_size = 0ULL, vphone_hv_g_ecid = 12984840477621954626ULL,
+         vphone_hv_g_boot_cntvct = 0ULL;
 int vphone_hv_g_wd_sec = 14, vphone_hv_g_net_fd = -1, vphone_hv_g_gdb_port = -1, vphone_hv_g_ram_fd = -1;
 bool vphone_hv_g_boot_disk = false, vphone_hv_g_dfu_mode = false, vphone_hv_g_use_pci = true, vphone_hv_g_use_pg = true, vphone_hv_g_sepos_preboot = false, vphone_hv_g_verbose = false,
      vphone_hv_g_disk_explicit = false, vphone_hv_g_headless = false, vphone_hv_g_enable_stdin_rx = false, vphone_hv_g_close_net_fd = false, vphone_hv_g_disable_balloon = false;
@@ -120,6 +122,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_dram_size = 2048ULL * 1024 * 1024;
     vphone_hv_g_min_dram_size = 0ULL;
     vphone_hv_g_ecid = 12984840477621954626ULL;
+    vphone_hv_g_boot_cntvct = 0ULL;
     vphone_hv_g_wd_sec = 14;
     vphone_hv_g_net_fd = -1;
     vphone_hv_g_gdb_port = -1;
@@ -250,6 +253,7 @@ void vphone_hv_teardown_engine(bool print_stats) {
     if (vphone_hv_g_ram)  { munmap(vphone_hv_g_ram, (size_t)vphone_hv_g_dram_size); vphone_hv_g_ram = NULL; }
     if (vphone_hv_g_ram_fd >= 0) { close(vphone_hv_g_ram_fd); vphone_hv_g_ram_fd = -1; }
     vphone_hv_boot_reset_ro_cache();
+    vphone_hv_g_boot_cntvct = 0ULL;
 }
 
 static bool usb_vq_pop_cb(void *ctx, uint16_t qidx, uint16_t *out_head,
@@ -305,6 +309,7 @@ static void usb_pci_cfg_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, 
 
 int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
                           char *err_buf, size_t err_cap) {
+    vphone_hv_g_boot_cntvct = mach_absolute_time();
     vphone_hv_g_dram_base = vphone_hv_g_dfu_mode ? VPHONE_SRAM_BASE : VPHONE_DRAM_BASE;
     vphone_hv_g_ram = vmm_alloc_shared_ram(vphone_hv_g_dram_size, &vphone_hv_g_ram_fd);
     if (!vphone_hv_g_ram) { vphone_hv_set_err(err_buf, err_cap, "failed to allocate shared guest DRAM"); goto fail; }

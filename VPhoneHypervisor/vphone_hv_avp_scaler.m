@@ -119,6 +119,10 @@ static void scaler_clear_aux_ptrs(uint8_t *buf, size_t len) {
 
 static void scaler_handle_op1(vphone_pci_dev_t *dev, avp_scaler_ctx_t *ctx,
                               uint8_t *buf, uint32_t len) {
+    /* Op 1 intentionally populates the host IOSurfaceAccelerator capability struct
+     * (IOSurfaceAcceleratorCapabilitiesDict in guest ioreg): guest AppleM2ScalerCSCDriver /
+     * AppleM2ScalerParavirtDriver requires matching hardware parameters (LUT sizes, scaler
+     * version, format masks) to encode op 2 transform requests, matching Virtualization.framework. */
     if (len < 0x20U) {
         atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
         return;
@@ -246,7 +250,8 @@ static void scaler_handle_op2(vphone_pci_dev_t *dev, avp_scaler_ctx_t *ctx,
         atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
     }
 
-    /* Always wipe host pointers before returning buffer to guest. */
+    /* Always wipe host pointers and host WindowServer IOSurfaceIDs before returning buffer to guest. */
+    memset(buf + 0x08U, 0, 8U);
     scaler_clear_aux_ptrs(buf, len);
     for (uint32_t p = 0U; p < SCALER_AUX_PAIRS; p++) {
         free(in_bufs[p]);
@@ -260,7 +265,7 @@ static void scaler_on_queue_notify(vphone_pci_dev_t *dev, uint16_t qid, void *op
     avp_scaler_ctx_t *ctx = (avp_scaler_ctx_t *)opaque;
     if (!ctx || !ctx->accel) return;
 
-    uint8_t sbuf[4096];
+    uint8_t sbuf[4096] = {0};
     uint16_t head = 0U;
     vphone_vq_chain_t chain;
     while (vphone_vq_pop(dev, qid, &head, &chain)) {
@@ -268,20 +273,24 @@ static void scaler_on_queue_notify(vphone_pci_dev_t *dev, uint16_t qid, void *op
         uint32_t used_len = 0U;
 
         if (len >= 8U && len <= SCALER_MAX_REQ_BYTES && chain.w_bytes >= len) {
-            uint8_t *buf = (len <= sizeof(sbuf)) ? sbuf : malloc(len);
+            uint8_t *buf = (len <= sizeof(sbuf)) ? sbuf : calloc(1U, len);
             if (buf) {
-                vphone_vq_read_chain(&chain, 0U, buf, len);
-                uint32_t op = 0U;
-                memcpy(&op, buf, 4U);
-                if (op == 1U) {
-                    scaler_handle_op1(dev, ctx, buf, len);
-                } else if (op == 2U) {
-                    scaler_handle_op2(dev, ctx, buf, len);
+                if (buf == sbuf) memset(sbuf, 0, len);
+                if (vphone_vq_read_chain(&chain, 0U, buf, len) == len) {
+                    uint32_t op = 0U;
+                    memcpy(&op, buf, 4U);
+                    if (op == 1U) {
+                        scaler_handle_op1(dev, ctx, buf, len);
+                    } else if (op == 2U) {
+                        scaler_handle_op2(dev, ctx, buf, len);
+                    } else {
+                        atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
+                    }
+                    vphone_vq_write_chain(&chain, 0U, buf, len);
+                    used_len = len;
                 } else {
                     atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
                 }
-                vphone_vq_write_chain(&chain, 0U, buf, len);
-                used_len = len;
                 if (buf != sbuf) free(buf);
             } else {
                 atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
