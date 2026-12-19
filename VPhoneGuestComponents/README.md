@@ -86,8 +86,8 @@ validation and the hook installation prerequisites.
 `/usr/lib`. SystemHook loads it only in backboardd; it publishes a HID service
 using vphoned's `motion.gyroscope.set/get/clear` configuration. A live update
 replaces installed copies only and requests a reboot without restarting the
-UI daemon. `make test-gyroscope` checks its configuration transport. Guest
-CoreMotion acceptance is still pending; see `Research/Guest/virtual_gyroscope.md`.
+UI daemon. `make test-gyroscope` checks its configuration transport. For the app-facing
+Core Motion path, see `Research/Guest/virtual_gyroscope.md`.
 
 `system-backboardd-cfw-accelerometer` installs a stationary gravity HID service
 in backboardd, selected independently of the gyro and app attitude providers.
@@ -136,7 +136,10 @@ by both SystemHook and the attitude dylib itself. Purely simulated subscriptions
 never call native Core Motion stop before native start.
 Removing the selected library and relaunching apps reverts the hook.
 `make test-attitude` checks samples and the actual host Core Motion subscription
-runtime. Guest validation is manual; see `Research/Guest/virtual_attitude.md`.
+runtime. Run `make test-raw-motion` for the independent accelerometer,
+gyroscope and magnetometer streams. On iOS 27.2 with PV3, phyphox received
+updates from all three panels at launch and during recording. See
+`Research/Guest/virtual_attitude.md` for the manual checks.
 
 The virtio sound plugin is the CoreAudio half of the VM's virtio-snd device,
 which iOS ships no driver for. audiomxd loads it when the kernel publishes
