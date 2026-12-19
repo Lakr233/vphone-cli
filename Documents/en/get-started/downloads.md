@@ -19,8 +19,8 @@ To open a version that is not notarized, open it once, then go to **System Setti
 
 | Series | Notarized | Not Notarized |
 | --- | --- | --- |
-| 3.1 | — | 3.1.0 |
-| 3.0 | — | 3.0.0, 3.0.1 |
+| 3.1 | — | 3.1.0, 3.1.1 |
+| 3.0 | 3.0.0, 3.0.1 | — |
 | 2.21 | — | 2.21.0 |
 | 2.20 | — | 2.20.0 |
 | 2.19 | 2.19.0 | — |
