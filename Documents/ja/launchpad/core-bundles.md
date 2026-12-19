@@ -12,13 +12,13 @@ Launchpad の各マシンは、インストールされた 1 つの `VPhone.bund
      -derivedDataPath .build/XcodeBundle build
    ```
 
-2. インストールします。バンドルは `<version>-local.<hash>` としてインストールされて標準のバンドルになり、実行ポリシーの例外が追加され、新しい `vphone-vm` の cdhash が許可され、ホストの事前チェックが実行されます。
+2. インストールします。バンドルは `<version>-local.<hash>` としてインストールされて標準のバンドルになり、実行ポリシーの例外が追加され、ホストの事前チェックが実行されます。
 
    ```sh
    vphone-launchpad-cli bundle install-local .build/XcodeBundle/Build/Products/Debug/VPhone.bundle
    ```
 
-   正確なバージョンは、インストールの結果と `bundle list` に表示されます。
+   正確なバージョンは、インストールの結果と `bundle list` に表示されます。PV=3 バックエンドのマシンでは、新しい `vphone-vm` の cdhash の許可も必要です。[旧ホスト設定](../get-started/legacy-sip-host-setup.md)をご覧ください。
 
 3. 既存のマシンをそのバンドルに移します。`--update-environment` は新しい vphoned とフック用の dylib も配置し直すため、マシンを停止しておく必要があります。
 
@@ -71,7 +71,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 
 | 層 | 内容 | 取得元 |
 | --- | --- | --- |
-| Host Programs | `vphone-cli`、`vphone-vm` | コマンドのたびに、紐付いたバンドルから。新しい紐付けは次回の起動から反映されます。 |
+| Host Programs | `vphone-cli`、`vphone-hv`、`vphone-vm` | コマンドのたびに、紐付いたバンドルから。新しい紐付けは次回の起動から反映されます。 |
 | Guest Environment | vphoned とフック用の dylib | 作成時の `cfw install`、その後は `cfw update-environment`（停止中のマシン）。 |
 | Boot Chain | パッチ済みファームウェア、復元、CFW パッチ | 作成時の `fw patch`、`restore`、`cfw install`。 |
 
@@ -97,7 +97,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 - `--bundle` を指定しないときに `vm create` が紐付けるバージョン
 - `exec` とライブラリ全体に対するコマンドが使うバージョン
 
-`--keep-default` を指定しない限り、新しくインストールしたバンドルが標準になります。Launchpad のセッションでマシンを初めて起動するときに、そのバンドルが一度だけチェックされます（実行ポリシーの例外、AMFI、ホストの事前チェック）。
+`--keep-default` を指定しない限り、新しくインストールしたバンドルが標準になります。Launchpad のセッションでマシンを初めて起動するときに、そのバンドルが一度だけチェックされます（実行ポリシーの例外とホストの事前チェック）。
 
 ## バージョン名
 

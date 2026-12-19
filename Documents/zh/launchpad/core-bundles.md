@@ -12,13 +12,13 @@
      -derivedDataPath .build/XcodeBundle build
    ```
 
-2. 安装。它会以 `<version>-local.<hash>` 安装并成为默认版本，获得执行策略例外，新的 `vphone-vm` cdhash 会被允许，然后运行宿主机预检：
+2. 安装。它会以 `<version>-local.<hash>` 安装并成为默认版本，获得执行策略例外，然后运行宿主机预检：
 
    ```sh
    vphone-launchpad-cli bundle install-local .build/XcodeBundle/Build/Products/Debug/VPhone.bundle
    ```
 
-   确切的版本号见安装结果和 `bundle list`。
+   确切的版本号见安装结果和 `bundle list`。使用 PV=3 后端的虚拟机还需要允许新的 `vphone-vm` cdhash，请参阅[旧版宿主机设置](../get-started/legacy-sip-host-setup.md)。
 
 3. 把现有虚拟机迁移到该版本。`--update-environment` 还会重新部署新的 vphoned 和 hook dylib，并要求虚拟机处于停止状态：
 
@@ -71,7 +71,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 
 | 层 | 内容 | 来源 |
 | --- | --- | --- |
-| Host Programs（宿主机程序） | `vphone-cli`、`vphone-vm` | 每条命令都取自绑定的 bundle。新的绑定在下次启动时生效。 |
+| Host Programs（宿主机程序） | `vphone-cli`、`vphone-hv`、`vphone-vm` | 每条命令都取自绑定的 bundle。新的绑定在下次启动时生效。 |
 | Guest Environment（客户机环境） | vphoned 和 hook dylib | 创建时由 `cfw install` 安装，之后由 `cfw update-environment`（虚拟机须停止）更新。 |
 | Boot Chain（启动链） | 打过补丁的固件、恢复、CFW 补丁 | 创建时由 `fw patch`、`restore` 和 `cfw install` 生成。 |
 
@@ -97,7 +97,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 - 未指定 `--bundle` 时，`vm create` 绑定哪个版本；
 - `exec` 和作用于整个资料库的命令使用哪个版本运行。
 
-新安装的版本会成为默认版本，除非传入 `--keep-default`。在一个 Launchpad 会话中首次启动某台虚拟机时，会检查一次它的 bundle（执行策略例外、AMFI、宿主机预检）。
+新安装的版本会成为默认版本，除非传入 `--keep-default`。在一个 Launchpad 会话中首次启动某台虚拟机时，会检查一次它的 bundle（执行策略例外和宿主机预检）。
 
 ## 版本名称
 

@@ -4,10 +4,12 @@
 
 ## `vphone-vm` 在虚拟机打开前被终止
 
-1. 运行宿主机预检：
+这只会发生在 PV=3 后端（`--backend pv3`）上。默认后端 `vphone-hv` 不需要 AMFI 准入。
+
+1. 针对 PV=3 运行宿主机预检：
 
    ```sh
-   vphone-cli host preflight
+   vphone-cli host preflight --backend pv3
    ```
 
    CLI 不带授权，因此它会继续运行，并能说明 AMFI 为何拒绝与它配套的已签名 `vphone-vm`。
@@ -15,7 +17,7 @@
 
 ## `Virtualization is not available on this hardware`
 
-PV=3 客户机不能嵌套运行。请在 Apple Silicon Mac 上直接启动，而不是在另一个 macOS 虚拟机中。
+两种后端都不能嵌套运行。请在实体 Apple Silicon Mac 上直接启动，而不是在另一个 macOS 虚拟机中。
 
 ## `vm create` 打印了 vphoned 成功信息，但没有虚拟机在运行
 

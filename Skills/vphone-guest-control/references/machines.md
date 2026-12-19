@@ -153,7 +153,7 @@ never moves a machine. Three layers come from a bundle at different times:
 
 | Layer | `vm list` field | Changes when |
 | --- | --- | --- |
-| Host programs (`vphone-cli`, `vphone-vm`) | `bundle` | At the next start after `vm set-bundle` |
+| Host programs (`vphone-cli`, `vphone-hv`, `vphone-vm`) | `bundle` | At the next start after `vm set-bundle` |
 | Guest environment (vphoned, hook dylibs) | `guestEnvironmentBundle` | `cfw install`, `cfw update-environment` |
 | Boot chain and patches | `bootChainBundle` | Never; create a new machine |
 

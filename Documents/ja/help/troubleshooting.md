@@ -4,10 +4,12 @@
 
 ## 仮想マシンが開く前に `vphone-vm` が強制終了される
 
-1. ホストの事前チェックを実行します。
+これは PV=3 バックエンド（`--backend pv3`）でのみ起こります。デフォルトのバックエンドである `vphone-hv` には、AMFI での許可は不要です。
+
+1. PV=3 用にホストの事前チェックを実行します。
 
    ```sh
-   vphone-cli host preflight
+   vphone-cli host preflight --backend pv3
    ```
 
    CLI はエンタイトルメントを持たないため強制終了されずに動作を続け、署名された `vphone-vm` を AMFI が拒否した理由を説明できます。
@@ -15,7 +17,7 @@
 
 ## `Virtualization is not available on this hardware`
 
-PV=3 のゲストは入れ子にできません。別の macOS 仮想マシンの中ではなく、Apple Silicon Mac で直接起動してください。
+どちらのバックエンドも入れ子では動作しません。別の macOS 仮想マシンの中ではなく、物理 Apple Silicon Mac で直接起動してください。
 
 ## `vm create` が vphoned の成功を表示したのに、仮想マシンが実行されていない
 

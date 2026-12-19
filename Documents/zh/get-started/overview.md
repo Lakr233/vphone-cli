@@ -19,10 +19,10 @@ vphone-cli 在 Apple Silicon Mac 上运行 iOS 与 cloudOS，适用于安全研�
 
 ## 系统要求
 
-- 一台实体 Apple Silicon Mac，运行 macOS 15 或更新版本。无法在 macOS 虚拟机中使用。
+- 一台搭载 M3 或更新芯片的实体 Apple Silicon Mac，运行 macOS 15.2 或更新版本。无法在 macOS 虚拟机中使用。M1 和 M2 未经测试。
 - 足够的磁盘空间。每台虚拟机默认使用 64 GB 虚拟磁盘，固件另外占用空间。
 - 网络连接。恢复系统时需要在线获取签名票据。
-- **原生支持 Full SIP**：使用 `VPhoneHypervisor` 可保持 `csrutil status: enabled`（仅需公开的 `com.apple.security.hypervisor` 授权，无需进入 macOS 恢复环境或配置 AMFI 允许列表）。详情见[宿主机设置](host-setup.md)；旧版 `Virtualization.framework` PV=3（`vphone-vm`）后端的配置步骤已归档至[旧版宿主机设置](legacy-sip-host-setup.md)。
+- 无需更改宿主机安全设置。SIP 保持完全启用，不用进入 macOS 恢复环境，也不用配置 AMFI 允许列表。请参阅[宿主机设置](host-setup.md)。只有可选的 PV=3 后端（`vphone-vm`）需要放宽 SIP，请参阅[旧版宿主机设置](legacy-sip-host-setup.md)。
 
 ## 五个程序
 

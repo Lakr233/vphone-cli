@@ -19,10 +19,10 @@ vphone-cli는 보안 연구, 리버스 엔지니어링, 디버깅을 위해 Appl
 
 ## 준비 사항
 
-- macOS 15 이상을 실행하는 물리 Apple Silicon Mac. macOS 가상 머신에서는 동작하지 않습니다.
+- M3 칩 이상을 탑재하고 macOS 15.2 이상을 실행하는 물리 Apple Silicon Mac. macOS 가상 머신에서는 동작하지 않습니다. M1과 M2는 테스트되지 않았습니다.
 - 여유 디스크 공간. 가상 머신마다 기본적으로 64 GB 가상 디스크를 사용하며, 펌웨어가 별도로 공간을 차지합니다.
 - 네트워크 연결. 시스템을 복원할 때 서명 티켓을 온라인으로 받습니다.
-- **Full SIP 기본 지원:** `VPhoneHypervisor`를 사용하면 `csrutil status: enabled` 상태를 유지할 수 있습니다(공개 권한 `com.apple.security.hypervisor`만 필요, macOS 복구 변경이나 AMFI 허용 목록 불필요). 자세한 내용은 [호스트 설정](host-setup.md)을 참고하세요. 구버전 `Virtualization.framework` PV=3(`vphone-vm`) 백엔드 절차는 [구버전 호스트 설정](legacy-sip-host-setup.md)에 보관되어 있습니다.
+- 호스트 보안 설정 변경 없음. SIP는 완전히 활성화된 상태로 유지되며, macOS 복구 단계나 AMFI 허용 목록이 필요하지 않습니다. [호스트 설정](host-setup.md)을 참고하세요. SIP 완화가 필요한 것은 선택 사항인 PV=3 백엔드(`vphone-vm`)뿐입니다. [구버전 호스트 설정](legacy-sip-host-setup.md)을 참고하세요.
 
 ## 다섯 가지 프로그램
 
