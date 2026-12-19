@@ -238,7 +238,17 @@ public enum VPhoneHypervisorBootPlanner {
         "dt.raw", "dt.im4p",
         "trustcache.raw", "trustcache.im4p",
         "sep-firmware.raw", "sep-firmware.im4p",
+        "root_hash.raw", "root_hash.im4p",
     ]
+    /// The System volume's root hash. `vphone-hv` forwards it to the kernel as
+    /// iBoot does, in `/chosen/system-volume-auth-blob` and, as the root
+    /// snapshot's name, `/chosen/root-snapshot-name`. A sealed volume (the
+    /// Minimal preset) cannot boot without it.
+    public static let rootHashFileName = "root_hash.img4"
+    /// The `.staged-manifest` key recording whether staging found a root hash
+    /// on Preboot. Firmware staged before it existed has no such line and is
+    /// staged again, so it gains the root hash.
+    static let stagedRootHashKey = "system-volume-root-hash"
 
     public enum Error: Swift.Error, CustomStringConvertible, LocalizedError {
         case missingBootManifestHash(URL)
@@ -345,15 +355,21 @@ public enum VPhoneHypervisorBootPlanner {
     /// Reads the `boot-manifest-hash` recorded in `<bundle>/hv-fw/.staged-manifest`,
     /// or `nil` when no staged manifest exists.
     public static func readStagedManifestHash(in bundleURL: URL) -> String? {
+        guard let hash = readStagedManifestValue("boot-manifest-hash", in: bundleURL) else { return nil }
+        return isBootManifestHash(hash) ? hash : nil
+    }
+
+    /// The value of the first `key=value` line for `key` in
+    /// `<bundle>/hv-fw/.staged-manifest`, or `nil` when there is none.
+    static func readStagedManifestValue(_ key: String, in bundleURL: URL) -> String? {
         let url = firmwareDirectory(in: bundleURL).appendingPathComponent(stagedManifestFileName)
         guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         for line in raw.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if let value = trimmed.split(separator: "=", maxSplits: 1).dropFirst().first,
-               trimmed.hasPrefix("boot-manifest-hash=")
+               trimmed.hasPrefix("\(key)=")
             {
-                let hash = String(value).trimmingCharacters(in: .whitespaces)
-                return isBootManifestHash(hash) ? hash : nil
+                return String(value).trimmingCharacters(in: .whitespaces)
             }
         }
         return nil
@@ -361,7 +377,8 @@ public enum VPhoneHypervisorBootPlanner {
 
     /// Whether `<bundle>/hv-fw/` has all required direct-boot components, a
     /// valid 96-hex `boot-manifest-hash.txt`, no `.staged-manifest` mismatch,
-    /// and no stale `.raw`/`.im4p` shadow files overriding staged `.img4` payloads.
+    /// the System volume root hash when staging found one, and no stale
+    /// `.raw`/`.im4p` shadow files overriding staged `.img4` payloads.
     public static func hasStagedFirmware(in bundleURL: URL) -> Bool {
         guard let bmh = readBootManifestHash(in: bundleURL) else { return false }
         let fwDir = firmwareDirectory(in: bundleURL)
@@ -370,6 +387,13 @@ public enum VPhoneHypervisorBootPlanner {
         let manifestPath = fwDir.appendingPathComponent(stagedManifestFileName).path
         if fm.fileExists(atPath: manifestPath) {
             guard readStagedManifestHash(in: bundleURL) == bmh else { return false }
+            // Staged before the root hash was, or the root hash it found is gone.
+            switch readStagedManifestValue(stagedRootHashKey, in: bundleURL) {
+            case "none": break
+            case rootHashFileName:
+                guard fm.isReadableFile(atPath: fwDir.appendingPathComponent(rootHashFileName).path) else { return false }
+            default: return false
+            }
             // A staged directory must not retain stale `.raw`/`.im4p` files that
             // take precedence over freshly staged `.img4` payloads in `vphone-hv`.
             if allAlternateShadowFiles.contains(where: { fm.fileExists(atPath: fwDir.appendingPathComponent($0).path) }) {
@@ -503,6 +527,14 @@ public enum VPhoneHypervisorBootPlanner {
                 "usr/standalone/firmware/FUD/SEP.img4",
             ],
         ),
+        ComponentSpec(
+            outputName: rootHashFileName,
+            fourcc: "isys",
+            required: false,
+            candidatePaths: [
+                "usr/standalone/firmware/root_hash.img4",
+            ],
+        ),
     ]
 
     /// Extracts the four-character IM4P payload tag from the header of a DER
@@ -583,6 +615,7 @@ public enum VPhoneHypervisorBootPlanner {
         }
 
         var missing: [String] = []
+        var stagedRootHash = false
         for spec in prebootComponents {
             let directPath = spec.candidatePaths
                 .map { "\(bootHash)/\($0)" }
@@ -598,6 +631,7 @@ public enum VPhoneHypervisorBootPlanner {
             }
             let payload = try root.readData(sourcePath)
             try payload.write(to: destinationDir.appendingPathComponent(spec.outputName), options: .atomic)
+            if spec.outputName == rootHashFileName { stagedRootHash = true }
         }
 
         guard missing.isEmpty else {
@@ -610,7 +644,8 @@ public enum VPhoneHypervisorBootPlanner {
             to: destinationDir.appendingPathComponent(bootManifestHashFileName),
             options: .atomic,
         )
-        try Data("boot-manifest-hash=\(bootHash)\n".utf8).write(
+        let rootHashRecord = stagedRootHash ? rootHashFileName : "none"
+        try Data("boot-manifest-hash=\(bootHash)\n\(stagedRootHashKey)=\(rootHashRecord)\n".utf8).write(
             to: destinationDir.appendingPathComponent(stagedManifestFileName),
             options: .atomic,
         )
