@@ -361,18 +361,23 @@ void vphone_hv_spi_cb(uint32_t spi, bool lvl, void *ctx) {
 }
 
 static uint32_t aes_resolve_spi_locked(void) {
-    if (!g_aes.spi_id) {
-        uint64_t en1 = 0ULL, en2 = 0ULL;
-        if (hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER1, &en1) == HV_SUCCESS &&
-            hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER2, &en2) == HV_SUCCESS) {
-            g_aes.spi_id = (en1 & (1ULL << 18)) ? VPHONE_SPI_AES : ((en2 & (1ULL << 18)) ? 82U : 0U);
-        }
+    uint64_t en1 = 0ULL, en2 = 0ULL;
+    if (hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER1, &en1) == HV_SUCCESS &&
+        (en1 & (1ULL << 18)) != 0ULL) {
+        if (g_aes.spi_id && g_aes.spi_id != VPHONE_SPI_AES) hv_gic_set_spi(g_aes.spi_id, false);
+        g_aes.spi_id = VPHONE_SPI_AES;
+        return g_aes.spi_id;
+    }
+    if (!g_aes.spi_id &&
+        hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER2, &en2) == HV_SUCCESS &&
+        (en2 & (1ULL << 18)) != 0ULL) {
+        g_aes.spi_id = 82U;
     }
     return g_aes.spi_id;
 }
 
-static void aes_sync_irq_locked(void) {
-    uint32_t spi = aes_resolve_spi_locked();
+static void aes_sync_irq_locked(bool allow_resolve) {
+    uint32_t spi = allow_resolve ? aes_resolve_spi_locked() : g_aes.spi_id;
     if (!spi) return;
     uint32_t st = __atomic_load_n(&g_aes.irq_st, __ATOMIC_ACQUIRE);
     uint32_t en = __atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE);
@@ -389,10 +394,10 @@ static void handle_aes_write(uint64_t off, uint64_t val) {
         if (val & 2ULL) g_aes.enabled = false;
     } else if (off == 0x18) {
         (void)__atomic_and_fetch(&g_aes.irq_st, ~(uint32_t)val, __ATOMIC_ACQ_REL);
-        aes_sync_irq_locked();
+        aes_sync_irq_locked(false);
     } else if (off == 0x1c) {
         __atomic_store_n(&g_aes.irq_en, (uint32_t)val, __ATOMIC_RELEASE);
-        aes_sync_irq_locked();
+        aes_sync_irq_locked(false);
     } else if (off == 0x20) {
         g_aes.water = (uint32_t)val;
     } else if (off == 0x200) {
@@ -407,7 +412,10 @@ static void handle_aes_write(uint64_t off, uint64_t val) {
             else if (op == 5) {
                 uint32_t len = c0 & 0xffffffU, hi = g_aes.cmd_buf[1];
                 uint64_t spa = ((uint64_t)(hi & 0xfU) << 32) | g_aes.cmd_buf[2], dpa = ((uint64_t)((hi >> 16) & 0xfU) << 32) | g_aes.cmd_buf[3];
-                uint8_t *sp = vphone_hv_gpa_to_host(spa, len), *dp = vphone_hv_gpa_to_host(dpa, len);
+                const uint8_t *sp = vphone_hv_gpa_to_host_const(spa, len);
+                uint8_t *dp = (len > 0U && vphone_hv_boot_ensure_ram_writable(dpa, len))
+                    ? vphone_hv_gpa_to_host(dpa, len)
+                    : NULL;
                 if (sp && dp) {
                     uint8_t key[16] = {0x56,0x50,0x48,0x4f,0x4e,0x45,0x41,0x45,0x53,0x4b,0x45,0x59,0,0,0,0};
                     uint32_t kt = g_aes.key_cmd & ~0x00010000U; memcpy(key + 12, &kt, 4); size_t ol = 0;
@@ -419,11 +427,13 @@ static void handle_aes_write(uint64_t off, uint64_t val) {
                 /* Complete synchronously under g_aes_lock so DMA flag writes, hw_flag
                  * updates, and level-triggered SPI assertions are strictly ordered with
                  * guest IRQ ACKs (off=0x18) under SMP. */
-                uint8_t *fp = vphone_hv_gpa_to_host(g_aes.flag_pa, 4);
+                uint8_t *fp = vphone_hv_boot_ensure_ram_writable(g_aes.flag_pa, 4U)
+                    ? vphone_hv_gpa_to_host(g_aes.flag_pa, 4U)
+                    : NULL;
                 if (fp) __atomic_store_n((uint32_t *)fp, g_aes.fval, __ATOMIC_RELEASE);
                 __atomic_store_n(&g_aes.hw_flag, c0 & 0xffU, __ATOMIC_RELEASE);
                 (void)__atomic_or_fetch(&g_aes.irq_st, (1U << 5), __ATOMIC_ACQ_REL);
-                aes_sync_irq_locked();
+                aes_sync_irq_locked(true);
             }
             g_aes.cmd_need = 0;
         }
