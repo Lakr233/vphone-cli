@@ -37,7 +37,14 @@ HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_periph.h \
               vphone_hv_unix.h \
               vphone_hv_blkio.h vphone_hv_blkio_options.h vphone_hv_blkio_internal.h vphone_hv_blkio_core.h
 
-.PHONY: all clean loc test-power-source
+# Disk engine tests. They need no entitlement and no guest:
+#   make test-blkio            plain build, then ASan+UBSan and TSan
+#   make test-blkio BLKIO_ARGS="crash barrier"   only tests whose name contains one of these
+BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
+BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
+BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
+
+.PHONY: all clean loc test-power-source test-blkio
 
 all: $(LIB) $(TARGET)
 
@@ -61,6 +68,34 @@ ifeq ($(CODESIGN),1)
 	codesign -s - --entitlements entitlements.plist -f $@
 endif
 
+$(OUT)/blkio-tests: $(BLKIO_TDEPS)
+	@mkdir -p $(OUT)
+	$(CC) $(BLKIO_TCFLAGS) $(BLKIO_TESTS) $(BLKIO_SRCS) -o $@
+
+$(OUT)/blkio-tests-asan: $(BLKIO_TDEPS)
+	@mkdir -p $(OUT)
+	$(CC) $(BLKIO_TCFLAGS) -fsanitize=address,undefined $(BLKIO_TESTS) $(BLKIO_SRCS) -o $@
+
+$(OUT)/blkio-tests-tsan: $(BLKIO_TDEPS)
+	@mkdir -p $(OUT)
+	$(CC) $(BLKIO_TCFLAGS) -fsanitize=thread $(BLKIO_TESTS) $(BLKIO_SRCS) -o $@
+
+# The same request path through the virtqueue, with a fake guest driver.
+$(OUT)/blkio-virtio-tests: Tests/BlkioVirtioTests.c Tests/BlkioFakeServer.c Tests/BlkioFakeServer.h $(LIB)
+	$(CC) $(BLKIO_TCFLAGS) Tests/BlkioVirtioTests.c Tests/BlkioFakeServer.c $(LIB) $(LDFLAGS) -o $@
+
+$(OUT)/blkio-tsan/blkio-virtio-tests: Tests/BlkioVirtioTests.c Tests/BlkioFakeServer.c $(LIB_C_SRCS) $(HDRS)
+	$(MAKE) OUT=$(OUT)/blkio-tsan CFLAGS="$(CFLAGS) -g -fsanitize=thread" LDFLAGS="$(LDFLAGS) -fsanitize=thread" \
+	  BLKIO_TCFLAGS="$(BLKIO_TCFLAGS) -fsanitize=thread" $@
+
+test-blkio: $(OUT)/blkio-tests $(OUT)/blkio-tests-asan $(OUT)/blkio-tests-tsan $(OUT)/blkio-virtio-tests \
+            $(OUT)/blkio-tsan/blkio-virtio-tests
+	$(OUT)/blkio-tests $(BLKIO_ARGS)
+	$(OUT)/blkio-virtio-tests
+	BLKIO_OPS=800 $(OUT)/blkio-tests-asan $(BLKIO_ARGS)
+	BLKIO_OPS=800 TSAN_OPTIONS=halt_on_error=1 $(OUT)/blkio-tests-tsan $(BLKIO_ARGS)
+	TSAN_OPTIONS="halt_on_error=1 suppressions=Tests/BlkioVirtioTests.tsan" $(OUT)/blkio-tsan/blkio-virtio-tests
+
 loc:
 	wc -l vphone_hv.h vphone_hv_embed.h $(LIB_C_SRCS) $(LIB_M_SRCS) $(MAIN_SRC)
 
@@ -71,4 +106,6 @@ test-power-source:
 	@$(OUT)/PowerSourceTests
 
 clean:
-	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET)
+	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) \
+	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
+	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM)

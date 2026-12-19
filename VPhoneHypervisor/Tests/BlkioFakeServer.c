@@ -1,0 +1,448 @@
+#define _DARWIN_C_SOURCE
+#include "BlkioFakeServer.h"
+
+#include <errno.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/queue.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#define WORKERS 6U
+
+struct fake_op {
+    STAILQ_ENTRY(fake_op) link;
+    uint16_t flags, type;
+    uint64_t cookie, off;
+    uint32_t len;
+    int      busy_slot;
+    uint8_t  data[];
+};
+
+struct fake_conn {
+    struct fake_conn *next;
+    fake_server_t    *s;
+    int               fd;
+    pthread_t         reader, workers[WORKERS];
+    pthread_mutex_t   lock, wlock;
+    pthread_cond_t    cond;
+    STAILQ_HEAD(, fake_op) ops;
+    bool              eof;
+    _Atomic bool      dead;
+};
+
+static void     p16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+static void     p32(uint8_t *p, uint32_t v) { p16(p, (uint16_t)(v >> 16)); p16(p + 2, (uint16_t)v); }
+static void     p64(uint8_t *p, uint64_t v) { p32(p, (uint32_t)(v >> 32)); p32(p + 4, (uint32_t)v); }
+static uint16_t g16(const uint8_t *p) { return (uint16_t)((p[0] << 8) | p[1]); }
+static uint32_t g32(const uint8_t *p) { return ((uint32_t)g16(p) << 16) | g16(p + 2); }
+static uint64_t g64(const uint8_t *p) { return ((uint64_t)g32(p) << 32) | g32(p + 4); }
+
+static uint64_t rnd_locked(fake_store_t *st) {
+    st->rng ^= st->rng << 13;
+    st->rng ^= st->rng >> 7;
+    st->rng ^= st->rng << 17;
+    return st->rng;
+}
+
+static uint64_t rnd(fake_store_t *st) {
+    pthread_mutex_lock(&st->lock);
+    uint64_t v = rnd_locked(st);
+    pthread_mutex_unlock(&st->lock);
+    return v;
+}
+
+void fake_store_init(fake_store_t *s, uint64_t size) {
+    memset(s, 0, sizeof(*s));
+    pthread_mutex_init(&s->lock, NULL);
+    s->size = size;
+    s->vol = calloc(1, size);
+    s->stable = calloc(1, size);
+    s->dirty = calloc(1, size / 512U + 1U);
+    s->rng = 0x9e3779b97f4a7c15ULL;
+}
+
+void fake_store_free(fake_store_t *s) {
+    free(s->vol);
+    free(s->stable);
+    free(s->dirty);
+    pthread_mutex_destroy(&s->lock);
+}
+
+static bool rd(int fd, void *buf, size_t len) {
+    for (size_t d = 0; d < len;) {
+        ssize_t r = read(fd, (uint8_t *)buf + d, len - d);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return false;
+        d += (size_t)r;
+    }
+    return true;
+}
+
+static bool wr(int fd, const void *buf, size_t len) {
+    for (size_t d = 0; d < len;) {
+        ssize_t r = write(fd, (const uint8_t *)buf + d, len - d);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return false;
+        d += (size_t)r;
+    }
+    return true;
+}
+
+static int take_mode(fake_server_t *s, int lo, int hi) {
+    int m = atomic_load(&s->mode);
+    if (m >= lo && m <= hi) return m;
+    m = atomic_load(&s->mode_once);
+    if (m >= lo && m <= hi && atomic_compare_exchange_strong(&s->mode_once, &m, FAKE_OK)) return m;
+    return FAKE_OK;
+}
+
+static bool opt_reply(int fd, uint32_t type, const void *data, uint32_t len, uint32_t claim) {
+    uint8_t h[20];
+    p64(h, 0x0003e889045565a9ULL);
+    p32(h + 8, 7U);
+    p32(h + 12, type);
+    p32(h + 16, claim);
+    return wr(fd, h, sizeof(h)) && wr(fd, data, len);
+}
+
+static bool handshake(struct fake_conn *c) {
+    fake_server_t *s = c->s;
+    int m = take_mode(s, FAKE_HS_BAD_MAGIC, FAKE_HS_BAD_INFO);
+    uint8_t b[64];
+    if (m == FAKE_HS_CLOSE) return false;
+    p64(b, m == FAKE_HS_BAD_MAGIC ? 0x1122334455667788ULL : 0x4e42444d41474943ULL);
+    p64(b + 8, 0x49484156454f5054ULL);
+    p16(b + 16, 3U);
+    if (!wr(c->fd, b, 18) || !rd(c->fd, b, 4) || !rd(c->fd, b, 16)) return false;
+    uint32_t len = g32(b + 12);
+    if (g64(b) != 0x49484156454f5054ULL || g32(b + 8) != 7U || len > 4096U) return false;
+    uint8_t opt[4096];
+    if (!rd(c->fd, opt, len)) return false;
+    if (m == FAKE_HS_REFUSED) {
+        (void)opt_reply(c->fd, 0x80000006U, "", 0, 0);
+        return false;
+    }
+    if (m == FAKE_HS_HUGE_REPLY) {
+        (void)opt_reply(c->fd, 3U, b, 16, 0xfffffff0U);
+        (void)rd(c->fd, b, 1);
+        return false;
+    }
+    while (m == FAKE_HS_ENDLESS) {
+        uint8_t other[2] = { 0, 1 };
+        if (!opt_reply(c->fd, 3U, other, 2, 2)) return false;
+    }
+    if (m == FAKE_HS_BAD_INFO) {
+        uint8_t bad[4] = { 0 };
+        (void)opt_reply(c->fd, 3U, bad, 4, 4);
+        return false;
+    }
+    uint8_t ex[12];
+    uint16_t flags = s->flags;
+    uint64_t size = s->store->size;
+    if (m == FAKE_HS_TINY) size = 100;
+    if (m == FAKE_HS_OTHER_SIZE) size -= 4096U;
+    if (m == FAKE_HS_NO_FLUSH) flags &= (uint16_t)~4U;
+    p16(ex, 0);
+    p64(ex + 2, size);
+    p16(ex + 10, flags);
+    if (m != FAKE_HS_NO_EXPORT && !opt_reply(c->fd, 3U, ex, 12, 12)) return false;
+    uint8_t bs[14];
+    p16(bs, 3);
+    p32(bs + 2, m == FAKE_HS_BLOCK_4K ? 4096U : 1U);
+    p32(bs + 6, 4096U);
+    p32(bs + 10, 32U << 20);
+    if (!opt_reply(c->fd, 3U, bs, 14, 14)) return false;
+    return opt_reply(c->fd, 1U, "", 0, 0);
+}
+
+static void pause_random(fake_server_t *s) {
+    if (!s->delay_us) return;
+    uint64_t r = rnd(s->store);
+    if ((r & 3U) != 0U) usleep((useconds_t)((r >> 8) % s->delay_us));
+}
+
+static void stabilize_locked(fake_store_t *st, uint64_t off, uint64_t len) {
+    for (uint64_t k = off / 512U; k < (off + len) / 512U; k++) {
+        if (!st->dirty[k]) continue;
+        memcpy(st->stable + k * 512U, st->vol + k * 512U, 512U);
+        st->dirty[k] = 0;
+    }
+}
+
+static uint32_t execute(struct fake_conn *c, struct fake_op *op) {
+    fake_store_t *st = c->s->store;
+    uint32_t err = 0;
+    pthread_mutex_lock(&st->lock);
+    switch (op->type) {
+    case 0: /* READ */
+        if ((err = (uint32_t)atomic_exchange(&c->s->fail_read, 0))) break;
+        memcpy(op->data, st->vol + op->off, op->len);
+        st->reads++;
+        st->read_bytes += op->len;
+        break;
+    case 1: /* WRITE */
+    case 6: /* WRITE_ZEROES */
+    case 4: /* TRIM */
+        if (op->type == 4U && (err = (uint32_t)atomic_exchange(&c->s->fail_trim, 0))) break;
+        if (op->type != 4U && (err = (uint32_t)atomic_exchange(&c->s->fail_write, 0))) break;
+        if (op->type == 1U) memcpy(st->vol + op->off, op->data, op->len);
+        else memset(st->vol + op->off, op->type == 4U ? 0xdb : 0, op->len); /* Trimmed data is garbage */
+        memset(st->dirty + op->off / 512U, 1, op->len / 512U);
+        if (op->type == 4U) st->trims++;
+        else st->writes++;
+        st->write_bytes += op->type == 1U ? op->len : 0U;
+        if (st->on_write && op->type != 4U) st->on_write(st->ctx, op->off, op->len, st->vol + op->off);
+        if (op->flags & 1U) stabilize_locked(st, op->off, op->len);
+        break;
+    case 3: /* FLUSH */
+        if ((err = (uint32_t)atomic_exchange(&c->s->fail_flush, 0))) break;
+        stabilize_locked(st, 0, st->size);
+        st->flushes++;
+        if (st->on_flush) st->on_flush(st->ctx);
+        break;
+    default:
+        err = 22U;
+    }
+    pthread_mutex_unlock(&st->lock);
+    return err;
+}
+
+static void unbusy(fake_store_t *st, struct fake_op *op) {
+    if (op->busy_slot < 0) return;
+    pthread_mutex_lock(&st->lock);
+    st->busy[op->busy_slot].used = false;
+    pthread_mutex_unlock(&st->lock);
+    op->busy_slot = -1;
+}
+
+static void reply(struct fake_conn *c, struct fake_op *op, uint32_t err) {
+    int m = take_mode(c->s, FAKE_BAD_MAGIC, FAKE_HANG);
+    uint8_t h[16];
+    uint64_t cookie = op->cookie;
+    if (m == FAKE_HANG) return;
+    if (m == FAKE_BAD_SERIAL) cookie ^= 1ULL << 40;
+    if (m == FAKE_BAD_SLOT) cookie |= 0xffffff00ULL;
+    p32(h, m == FAKE_BAD_MAGIC ? 0x12345678U : m == FAKE_STRUCTURED ? 0x668e33efU : 0x67446698U);
+    p32(h + 4, m == FAKE_SHUTDOWN_ERROR ? 108U : err);
+    p64(h + 8, cookie);
+    bool payload = op->type == 0U && err == 0U && m != FAKE_SHUTDOWN_ERROR;
+    pthread_mutex_lock(&c->wlock);
+    if (m == FAKE_GARBAGE) {
+        uint8_t junk[512];
+        arc4random_buf(junk, sizeof(junk));
+        (void)wr(c->fd, junk, sizeof(junk));
+    } else if (m == FAKE_TRUNCATED) {
+        (void)wr(c->fd, h, payload ? sizeof(h) : 9U);
+        if (payload) (void)wr(c->fd, op->data, op->len / 2U + 1U);
+        (void)shutdown(c->fd, SHUT_RDWR);
+    } else {
+        for (int n = m == FAKE_DUPLICATE ? 2 : 1; n > 0; n--) {
+            if (!wr(c->fd, h, sizeof(h))) break;
+            if (payload && !wr(c->fd, op->data, op->len)) break;
+        }
+    }
+    pthread_mutex_unlock(&c->wlock);
+}
+
+static void *worker_main(void *arg) {
+    struct fake_conn *c = arg;
+    fake_store_t *st = c->s->store;
+    for (;;) {
+        pthread_mutex_lock(&c->lock);
+        while (STAILQ_EMPTY(&c->ops) && !c->eof) pthread_cond_wait(&c->cond, &c->lock);
+        struct fake_op *op = STAILQ_FIRST(&c->ops);
+        if (op) STAILQ_REMOVE_HEAD(&c->ops, link);
+        pthread_mutex_unlock(&c->lock);
+        if (!op) return NULL;
+        pause_random(c->s);
+        bool dead = atomic_load(&c->dead);
+        /* A dying server has carried out some of what it received, in no particular order. */
+        if (dead && (rnd(st) & 1U)) {
+            unbusy(st, op);
+            free(op);
+            continue;
+        }
+        uint32_t err = execute(c, op);
+        pause_random(c->s);
+        unbusy(st, op);
+        if (!atomic_load(&c->dead)) reply(c, op, err);
+        free(op);
+    }
+}
+
+static void mark_busy(fake_store_t *st, struct fake_op *op) {
+    op->busy_slot = -1;
+    if (op->type != 1U && op->type != 4U && op->type != 6U) return;
+    pthread_mutex_lock(&st->lock);
+    for (uint32_t i = 0; i < 512U; i++) {
+        if (!st->busy[i].used) {
+            if (op->busy_slot < 0) op->busy_slot = (int)i;
+        } else if (op->off < st->busy[i].off + st->busy[i].len && st->busy[i].off < op->off + op->len) {
+            st->overlaps++;
+        }
+    }
+    if (op->busy_slot >= 0) {
+        st->busy[op->busy_slot].off = op->off;
+        st->busy[op->busy_slot].len = op->len;
+        st->busy[op->busy_slot].used = true;
+    }
+    pthread_mutex_unlock(&st->lock);
+}
+
+static void *reader_main(void *arg) {
+    struct fake_conn *c = arg;
+    uint8_t h[28];
+    if (handshake(c)) {
+        while (rd(c->fd, h, sizeof(h))) {
+            uint16_t type = g16(h + 6);
+            uint64_t off = g64(h + 16);
+            uint32_t len = g32(h + 24);
+            if (g32(h) != 0x25609513U || type == 2U) break;
+            if (off > c->s->store->size || len > c->s->store->size - off || (type <= 1U && len > (32U << 20))) {
+                fprintf(stderr, "fake server: request out of range\n");
+                abort();
+            }
+            struct fake_op *op = calloc(1, sizeof(*op) + (type <= 1U ? len : 0U));
+            op->flags = g16(h + 4);
+            op->type = type;
+            op->cookie = g64(h + 8);
+            op->off = off;
+            op->len = len;
+            if (type == 1U && !rd(c->fd, op->data, len)) {
+                free(op);
+                break;
+            }
+            mark_busy(c->s->store, op);
+            pthread_mutex_lock(&c->lock);
+            STAILQ_INSERT_TAIL(&c->ops, op, link);
+            pthread_cond_signal(&c->cond);
+            pthread_mutex_unlock(&c->lock);
+        }
+    }
+    pthread_mutex_lock(&c->lock);
+    c->eof = true;
+    pthread_cond_broadcast(&c->cond);
+    pthread_mutex_unlock(&c->lock);
+    for (uint32_t i = 0; i < WORKERS; i++) pthread_join(c->workers[i], NULL);
+    (void)shutdown(c->fd, SHUT_RDWR); /* Only now: everything received has been dealt with */
+    return NULL;
+}
+
+static void *accept_main(void *arg) {
+    fake_server_t *s = arg;
+    while (!atomic_load(&s->stop)) {
+        pthread_mutex_lock(&s->lock);
+        struct pollfd p = { .fd = s->lfd, .events = POLLIN };
+        pthread_mutex_unlock(&s->lock);
+        if (poll(&p, 1, 20) <= 0) continue;
+        pthread_mutex_lock(&s->lock);
+        if (atomic_load(&s->paused)) {
+            pthread_mutex_unlock(&s->lock);
+            usleep(2000);
+            continue;
+        }
+        int fd = accept(s->lfd, NULL, NULL);
+        if (fd >= 0) {
+            int one = 1;
+            (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+            struct fake_conn *c = calloc(1, sizeof(*c));
+            c->s = s;
+            c->fd = fd;
+            pthread_mutex_init(&c->lock, NULL);
+            pthread_mutex_init(&c->wlock, NULL);
+            pthread_cond_init(&c->cond, NULL);
+            STAILQ_INIT(&c->ops);
+            c->next = s->conns;
+            s->conns = c;
+            atomic_fetch_add(&s->accepted, 1U);
+            for (uint32_t i = 0; i < WORKERS; i++) pthread_create(&c->workers[i], NULL, worker_main, c);
+            pthread_create(&c->reader, NULL, reader_main, c);
+        }
+        pthread_mutex_unlock(&s->lock);
+    }
+    return NULL;
+}
+
+static int listen_on(const char *sock) {
+    struct sockaddr_un un = { .sun_family = AF_UNIX };
+    strlcpy(un.sun_path, sock, sizeof(un.sun_path));
+    (void)unlink(sock);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0 || bind(fd, (struct sockaddr *)&un, sizeof(un)) != 0 || listen(fd, 16) != 0) {
+        perror(sock);
+        abort();
+    }
+    return fd;
+}
+
+fake_server_t *fake_server_start(fake_store_t *store, const char *sock, uint16_t flags, uint32_t delay_us) {
+    fake_server_t *s = calloc(1, sizeof(*s));
+    s->store = store;
+    s->flags = flags;
+    s->delay_us = delay_us;
+    strlcpy(s->sock, sock, sizeof(s->sock));
+    snprintf(s->url, sizeof(s->url), "nbd+unix:///disk?socket=%s", sock);
+    pthread_mutex_init(&s->lock, NULL);
+    s->lfd = listen_on(sock);
+    pthread_create(&s->thread, NULL, accept_main, s);
+    return s;
+}
+
+void fake_server_kill(fake_server_t *s, bool lose, bool stay_down) {
+    pthread_mutex_lock(&s->lock);
+    atomic_store(&s->paused, true);
+    for (struct fake_conn *c = s->conns; c; c = c->next) {
+        atomic_store(&c->dead, true);
+        (void)shutdown(c->fd, SHUT_RD);
+    }
+    while (s->conns) {
+        struct fake_conn *c = s->conns;
+        s->conns = c->next;
+        pthread_join(c->reader, NULL);
+        close(c->fd);
+        pthread_mutex_destroy(&c->lock);
+        pthread_mutex_destroy(&c->wlock);
+        pthread_cond_destroy(&c->cond);
+        free(c);
+    }
+    if (lose) {
+        fake_store_t *st = s->store;
+        pthread_mutex_lock(&st->lock);
+        uint64_t keep = rnd_locked(st) % 3U; /* Nothing, about half, or all of it */
+        for (uint64_t k = 0; k < st->size / 512U; k++) {
+            if (!st->dirty[k]) continue;
+            if (keep == 2U || (keep == 1U && (rnd_locked(st) & 1U))) memcpy(st->stable + k * 512U, st->vol + k * 512U, 512U);
+            else memcpy(st->vol + k * 512U, st->stable + k * 512U, 512U);
+            st->dirty[k] = 0;
+        }
+        pthread_mutex_unlock(&st->lock);
+    }
+    atomic_store(&s->paused, stay_down);
+    if (stay_down) { /* Connections are refused, not left waiting */
+        close(s->lfd);
+        (void)unlink(s->sock);
+        s->lfd = -1;
+    }
+    pthread_mutex_unlock(&s->lock);
+}
+
+void fake_server_revive(fake_server_t *s) {
+    pthread_mutex_lock(&s->lock);
+    if (s->lfd < 0) s->lfd = listen_on(s->sock);
+    atomic_store(&s->paused, false);
+    pthread_mutex_unlock(&s->lock);
+}
+
+void fake_server_stop(fake_server_t *s) {
+    atomic_store(&s->stop, true);
+    pthread_join(s->thread, NULL);
+    fake_server_kill(s, false, false);
+    if (s->lfd >= 0) close(s->lfd);
+    (void)unlink(s->sock);
+    pthread_mutex_destroy(&s->lock);
+    free(s);
+}
