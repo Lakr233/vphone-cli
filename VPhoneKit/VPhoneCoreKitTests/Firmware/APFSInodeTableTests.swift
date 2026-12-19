@@ -742,4 +742,20 @@ struct APFSInodeTableTests {
             try VPhoneAPFSInodeTable.validateFileSystemNode(wrongType, paddr: 9)
         }
     }
+
+    @Test
+    func `a header-less index node names its children relative to the root tree OID`() throws {
+        // Values from a guest System volume: root OID 98181, whose first child
+        // is stored as 3405 and is OID 101586 in the volume's object map.
+        let sealed = Self.fileSystemNode(flags: 0x0019, objectType: nil)
+        #expect(try VPhoneAPFSInodeTable.fileSystemChildOID(stored: 3405, in: sealed, rootTreeOID: 98181) == 101_586)
+
+        var plain = Self.fileSystemNode(flags: 0x0001, objectType: 0x0000_0002)
+        VPhoneAPFSInodeTable.finishFileSystemNodeWrite(&plain)
+        #expect(try VPhoneAPFSInodeTable.fileSystemChildOID(stored: 3405, in: plain, rootTreeOID: 98181) == 3405)
+
+        #expect(throws: VPhoneAPFSInodeTableError.self) {
+            try VPhoneAPFSInodeTable.fileSystemChildOID(stored: .max, in: sealed, rootTreeOID: 98181)
+        }
+    }
 }

@@ -375,6 +375,24 @@ extension VPhoneAPFSInodeTable {
         APFSBlockIO.stampChecksum(&block)
     }
 
+    /// The virtual OID of a child named by an index node of a file system tree.
+    ///
+    /// A header-less node stores each child as an offset from the tree's root
+    /// OID (`apfs_root_tree_oid`), at every level. On a guest System volume the
+    /// root is OID 98181 and its first child is stored as 3405, which the
+    /// volume's object map holds as OID 101586. A node with a header stores the
+    /// OID itself.
+    static func fileSystemChildOID(stored: UInt64, in block: Data, rootTreeOID: UInt64) throws -> UInt64 {
+        guard fileSystemNodeHasNoHeader(block) else { return stored }
+        let (oid, overflow) = rootTreeOID.addingReportingOverflow(stored)
+        guard !overflow else {
+            throw VPhoneAPFSInodeTableError.corruptedBTree(
+                "FS B-tree child offset \(stored) overflows the root tree OID \(rootTreeOID)",
+            )
+        }
+        return oid
+    }
+
     static func fileSystemNodeHasNoHeader(_ block: Data) -> Bool {
         guard block.count >= APFSConstants.btreeNodeHeaderSize else { return false }
         return block.readUInt16LE(at: APFSConstants.objectHeaderSize) & APFSConstants.btnodeNoHeader != 0
@@ -1083,10 +1101,15 @@ private extension VPhoneAPFSInodeTable {
                             "Short internal node value (\(entry.valueLength) bytes) at block \(item.paddr)",
                         )
                     }
-                    let childOID = block.readUInt64LE(at: entry.valueStart)
+                    let storedOID = block.readUInt64LE(at: entry.valueStart)
                     if childrenArePhysical {
-                        childPaddrs.append(childOID)
+                        childPaddrs.append(storedOID)
                     } else {
+                        let childOID = try VPhoneAPFSInodeTable.fileSystemChildOID(
+                            stored: storedOID,
+                            in: block,
+                            rootTreeOID: context.volume.rootTreeOID,
+                        )
                         guard let resolved = try context.volumeOmap.resolve(oid: childOID, maxXid: context.volume.xid) else {
                             throw VPhoneAPFSInodeTableError.corruptedBTree(
                                 "Unresolved FS B-tree child OID \(childOID) in volume '\(context.volume.name)'",
