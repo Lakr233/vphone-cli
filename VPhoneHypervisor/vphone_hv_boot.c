@@ -1,4 +1,5 @@
 #define _DARWIN_C_SOURCE
+#define __STDC_WANT_LIB_EXT1__ 1
 #include "vphone_hv_main_internal.h"
 
 #include <CommonCrypto/CommonDigest.h>
@@ -866,7 +867,9 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
     vphone_dt_sanitize_templates(root); vphone_dt_trim_cpus(root, vphone_hv_g_smp_cpus); vphone_dt_remove_child(root, "vram");
     vphone_dt_node_t *chosen = vphone_dt_find(root, "chosen"), *mmap_n = vphone_dt_find(chosen, "memory-map"), *defs = vphone_dt_find(root, "defaults"), *mem_n = vphone_dt_find(root, "memory");
     uint64_t ecid = vphone_hv_g_ecid; uint32_t z32 = 0, dscl = vphone_hv_g_scale, cid = 0xfe01U, bid = 0x90U, sflag = atomic_load(&vphone_hv_g_use_sep) ? 1U : 0U;
-    uint8_t rseed[256], cl4[192]; for (int i = 0; i < 256; i++) { rseed[i] = (uint8_t)(i ^ 0xa5); if (i < 192) cl4[i] = (uint8_t)(i ^ 0x5a); }
+    uint8_t rseed[256], cl4[192];
+    arc4random_buf(rseed, sizeof(rseed));
+    arc4random_buf(cl4, sizeof(cl4));
     uint32_t rseed_len = vphone_dt_prop_len(chosen, "random-seed");
     if (rseed_len < 64 || rseed_len > 256) rseed_len = 256;
     uint32_t cl4_len = vphone_dt_prop_len(chosen, "cl4-entropy");
@@ -875,6 +878,8 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
         {"dram-base",&db,8},{"dram-size",&vphone_hv_g_dram_size,8},{"display-scale",&dscl,4},{"boot-manifest-hash",vphone_hv_g_bmh,48},{"kernel-ctrr-to-be-enabled",&z32,4},
         {"chip-id",&cid,4},{"board-id",&bid,4},{"unique-chip-id",&ecid,8},{"sepfw-load-at-boot",&sflag,4},{"protected-data-access",&sflag,4},{"random-seed",rseed,rseed_len},{"cl4-entropy",cl4,cl4_len}};
     for (size_t i = 0; i < sizeof(cp)/sizeof(cp[0]); i++) vphone_dt_set_prop(chosen, cp[i].k, cp[i].v, cp[i].s);
+    (void)memset_s(rseed, sizeof(rseed), 0, sizeof(rseed));
+    (void)memset_s(cl4, sizeof(cl4), 0, sizeof(cl4));
     if (mem_n) vphone_dt_set_range(mem_n, "reg", db, vphone_hv_g_dram_size);
     vphone_dt_populate_nvram(chosen);
     static const struct __attribute__((packed)) { uint64_t a, l; uint32_t w, s; } io[] = {

@@ -282,7 +282,7 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
         }
 
         PGDisplayDescriptor *dispDesc = [[PGDisplayDescriptor alloc] init];
-        dispDesc.name = @"vPhone";
+        dispDesc.name = @"Apple Virtual Display";
         dispDesc.sizeInMillimeters = NSMakeSize((double)width * 25.4 / dpi, (double)height * 25.4 / dpi);
         if ([dispDesc respondsToSelector:NSSelectorFromString(@"setScaleFactor:")])
             [dispDesc setValue:@(scale_factor) forKey:@"scaleFactor"];
@@ -322,7 +322,7 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
             }
         };
 
-        id<PGDisplay> disp = [pgDev newDisplayWithDescriptor:dispDesc port:0 serialNum:0x56504831U];
+        id<PGDisplay> disp = [pgDev newDisplayWithDescriptor:dispDesc port:0 serialNum:1U];
         if (!disp) { [pgDev stop]; return NULL; }
         PGDisplayMode *mode = [[PGDisplayMode alloc] initWithSizeInPixels:(PGDisplayCoord_t){(uint16_t)width, (uint16_t)height}
                                                           refreshRateInHz:60.0];

@@ -11,8 +11,6 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
-#include <sys/xattr.h>
 #include <unistd.h>
 
 enum {
@@ -54,8 +52,6 @@ struct fuse_open_out          { uint64_t fh; uint32_t open_flags, padding; };
 struct fuse_read_in           { uint64_t fh, offset; uint32_t size, read_flags; uint64_t lock_owner; uint32_t flags, padding; };
 struct fuse_release_in        { uint64_t fh; uint32_t flags, release_flags; uint64_t lock_owner; };
 struct fuse_access_in         { uint32_t mask, padding; };
-struct fuse_getxattr_in       { uint32_t size, padding; };
-struct fuse_getxattr_out      { uint32_t size, padding; };
 struct fuse_kstatfs           { uint64_t blocks, bfree, bavail, files, ffree; uint32_t bsize, namelen, frsize, padding, spare[6]; };
 struct fuse_dirent            { uint64_t ino, off; uint32_t namelen, type; };
 struct fuse_direntplus        { struct fuse_entry_out entry_out; struct fuse_dirent dirent; };
@@ -71,7 +67,7 @@ struct vphone_pci_fs_state {
     vphone_pci_dev_t *dev; int root_fd, free_head;
     pthread_mutex_t fs_lock, dax_lock, wake_lock; pthread_cond_t wake_cv;
     fs_inode_t *inodes; uint32_t inode_cnt, inode_cap;
-    uint64_t next_nodeid, dax_gpa;
+    uint64_t next_nodeid, dax_gpa, ino_salt;
     fs_handle_t handles[FS_MAX_HANDLES]; uint8_t *dax_hva;
     bool dax_mapped, thread_running, stop;
     dax_extent_t dax_exts[DAX_MAX_EXTENTS];
@@ -122,15 +118,35 @@ static bool check_symlink_at(int dir_fd, const char *parent_rel, const char *lea
     return symlink_target_in_sandbox(parent_rel, buf);
 }
 
-static void fill_fuse_attr(const struct stat *s, uint64_t ino_override, struct fuse_attr *a) {
+static uint64_t fs_pseudonymize_ino(const struct vphone_pci_fs_state *st, dev_t dev, ino_t ino) {
+    uint64_t x = ((uint64_t)ino ^ st->ino_salt) + 0x9e3779b97f4a7c15ULL;
+    x ^= ((uint64_t)(uint32_t)dev * 0xbf58476d1ce4e5b9ULL);
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    x ^= (x >> 31);
+    /* Set bit 62 (non-zero, distinct from guest nodeid space 1..FS_MAX_INODES, bit 63 clear). */
+    return (x & 0x3fffffffffffffffULL) | (1ULL << 62);
+}
+
+static void fill_fuse_attr(const struct vphone_pci_fs_state *st, const struct stat *s,
+                           bool is_root, struct fuse_attr *a) {
+    uint32_t perm;
+    if (S_ISLNK(s->st_mode)) {
+        perm = 0777U;
+    } else {
+        perm = ((uint32_t)s->st_mode & 0777U) & ~0222U;
+        if (perm & 0400U) perm |= 0444U;
+        if (perm & 0100U) perm |= 0111U;
+    }
     *a = (struct fuse_attr){
-        .ino = ino_override ? ino_override : (uint64_t)s->st_ino,
+        .ino = is_root ? FUSE_ROOT_ID : fs_pseudonymize_ino(st, s->st_dev, s->st_ino),
         .size = (s->st_size > 0) ? (uint64_t)s->st_size : 0ULL,
         .blocks = (s->st_blocks > 0) ? (uint64_t)s->st_blocks : 0ULL,
         .atime = (uint64_t)s->st_atimespec.tv_sec, .mtime = (uint64_t)s->st_mtimespec.tv_sec, .ctime = (uint64_t)s->st_ctimespec.tv_sec,
         .atimensec = (uint32_t)s->st_atimespec.tv_nsec, .mtimensec = (uint32_t)s->st_mtimespec.tv_nsec, .ctimensec = (uint32_t)s->st_ctimespec.tv_nsec,
-        .mode = (uint32_t)s->st_mode, .nlink = (uint32_t)s->st_nlink, .uid = (uint32_t)s->st_uid, .gid = (uint32_t)s->st_gid,
-        .rdev = (uint32_t)s->st_rdev, .blksize = (s->st_blksize > 0) ? (uint32_t)s->st_blksize : 4096U,
+        .mode = ((uint32_t)s->st_mode & (uint32_t)S_IFMT) | perm,
+        .nlink = (uint32_t)s->st_nlink, .uid = 0U, .gid = 0U,
+        .rdev = 0U, .blksize = (s->st_blksize > 0) ? (uint32_t)s->st_blksize : 4096U,
     };
 }
 
@@ -242,7 +258,7 @@ static int32_t resolve_child_at_dirfd(struct vphone_pci_fs_state *st, uint64_t p
             return 0;
         }
     }
-    if (!bump_lookup) { *out_nodeid = (uint64_t)lst.st_ino; *out_st = lst; pthread_mutex_unlock(&st->fs_lock); return 0; }
+    if (!bump_lookup) { *out_nodeid = 0ULL; *out_st = lst; pthread_mutex_unlock(&st->fs_lock); return 0; }
 
     uint32_t slot = 0U;
     if (st->free_head >= 0) { slot = (uint32_t)st->free_head; st->free_head = st->inodes[slot].next_free; }
@@ -444,14 +460,28 @@ static uint32_t handle_readdir_common(struct vphone_pci_fs_state *st, const stru
     int32_t ferr = 0; int dfd = dup_handle_fd(st, rin.fh, true, &ferr);
     if (dfd < 0) return write_fuse_reply(ch, hdr->unique, ferr, NULL, 0U);
 
-    char dir_rel[PATH_MAX]; uint64_t parent_id = FUSE_ROOT_ID;
+    char dir_rel[PATH_MAX];
+    uint64_t self_ino = FUSE_ROOT_ID, parent_ino = FUSE_ROOT_ID;
+    bool need_parent_stat = false;
     pthread_mutex_lock(&st->fs_lock);
     fs_inode_t *dir_nd = find_inode_locked(st, hdr->nodeid);
     if (dir_nd && dir_nd->rel_path) {
         snprintf(dir_rel, sizeof(dir_rel), "%s", dir_nd->rel_path);
-        parent_id = dir_nd->parent_id ? dir_nd->parent_id : FUSE_ROOT_ID;
+        uint64_t parent_id = dir_nd->parent_id ? dir_nd->parent_id : FUSE_ROOT_ID;
+        self_ino = (hdr->nodeid == FUSE_ROOT_ID) ? FUSE_ROOT_ID : fs_pseudonymize_ino(st, dir_nd->dev, dir_nd->ino);
+        if (parent_id != FUSE_ROOT_ID) {
+            fs_inode_t *parent_nd = find_inode_locked(st, parent_id);
+            if (parent_nd) parent_ino = fs_pseudonymize_ino(st, parent_nd->dev, parent_nd->ino);
+            else need_parent_stat = true;
+        }
     } else dir_rel[0] = '\0';
     pthread_mutex_unlock(&st->fs_lock);
+    if (need_parent_stat) {
+        struct stat pst;
+        if (fstatat(dfd, "..", &pst, AT_SYMLINK_NOFOLLOW) == 0) {
+            parent_ino = fs_pseudonymize_ino(st, pst.st_dev, pst.st_ino);
+        }
+    }
 
     DIR *dirp = fdopendir(dfd);
     if (!dirp) { int err = errno; close(dfd); return write_fuse_reply(ch, hdr->unique, darwin_to_fuse_err(err), NULL, 0U); }
@@ -470,16 +500,16 @@ static uint32_t handle_readdir_common(struct vphone_pci_fs_state *st, const stru
         size_t nlen = strlen(de->d_name), hdr_sz = plus ? sizeof(struct fuse_direntplus) : sizeof(struct fuse_dirent), rec_sz = (hdr_sz + nlen + 7U) & ~7U;
         if (used + rec_sz > max_out) break;
         struct fuse_entry_out eout = {0};
-        uint64_t ino_val = (uint64_t)de->d_ino; uint32_t dtype = (uint32_t)de->d_type;
+        uint64_t ino_val = 0ULL; uint32_t dtype = (uint32_t)de->d_type;
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) {
             if (dtype == DT_UNKNOWN) dtype = DT_DIR;
-            ino_val = (!strcmp(de->d_name, ".")) ? hdr->nodeid : parent_id;
+            ino_val = (!strcmp(de->d_name, ".")) ? self_ino : parent_ino;
         } else {
             uint64_t cnid = 0ULL; struct stat cst;
             if (resolve_child_at_dirfd(st, hdr->nodeid, iter_dfd, dir_rel, de->d_name, plus, &cnid, &cst) != 0) continue;
-            ino_val = cnid;
+            ino_val = fs_pseudonymize_ino(st, cst.st_dev, cst.st_ino);
             if (dtype == DT_UNKNOWN) dtype = (uint32_t)IFTODT(cst.st_mode);
-            if (plus) { eout.nodeid = cnid; eout.entry_valid = 60ULL; eout.attr_valid = 60ULL; fill_fuse_attr(&cst, cnid, &eout.attr); }
+            if (plus) { eout.nodeid = cnid; eout.entry_valid = 60ULL; eout.attr_valid = 60ULL; fill_fuse_attr(st, &cst, false, &eout.attr); }
         }
         struct fuse_dirent dhdr = { ino_val, cur_idx + 1ULL, (uint32_t)nlen, dtype };
         if (plus) { memcpy(buf + used, &eout, sizeof(eout)); memcpy(buf + used + sizeof(eout), &dhdr, sizeof(dhdr)); }
@@ -631,7 +661,7 @@ static bool dispatch_fuse_request(struct vphone_pci_fs_state *st, const vq_chain
         int32_t rc = resolve_child(st, hdr.nodeid, name, &nid, &lst);
         if (rc != 0) { *out_wlen = write_fuse_reply(ch, hdr.unique, rc, NULL, 0U); return true; }
         struct fuse_entry_out eo = { .nodeid = nid, .entry_valid = 60ULL, .attr_valid = 60ULL };
-        fill_fuse_attr(&lst, nid, &eo.attr);
+        fill_fuse_attr(st, &lst, false, &eo.attr);
         *out_wlen = write_fuse_reply(ch, hdr.unique, 0, &eo, (uint32_t)sizeof(eo)); return true;
     }
     case FUSE_GETATTR: {
@@ -652,7 +682,7 @@ static bool dispatch_fuse_request(struct vphone_pci_fs_state *st, const vq_chain
             if (src != 0) { *out_wlen = write_fuse_reply(ch, hdr.unique, darwin_to_fuse_err(serr), NULL, 0U); return true; }
         }
         struct fuse_attr_out ao = { .attr_valid = 60ULL };
-        fill_fuse_attr(&lst, hdr.nodeid, &ao.attr);
+        fill_fuse_attr(st, &lst, hdr.nodeid == FUSE_ROOT_ID, &ao.attr);
         *out_wlen = write_fuse_reply(ch, hdr.unique, 0, &ao, (uint32_t)sizeof(ao)); return true;
     }
     case FUSE_READLINK: {
@@ -726,13 +756,16 @@ static bool dispatch_fuse_request(struct vphone_pci_fs_state *st, const vq_chain
     case FUSE_FLUSH: case FUSE_FSYNC: case FUSE_FSYNCDIR: case FUSE_INTERRUPT:
         *out_wlen = write_fuse_reply(ch, hdr.unique, 0, NULL, 0U); return true;
     case FUSE_STATFS: {
-        struct statvfs sv;
-        if (st->root_fd < 0 || fstatvfs(st->root_fd, &sv) != 0) {
-            *out_wlen = write_fuse_reply(ch, hdr.unique, (st->root_fd < 0) ? -FUSE_ERR_EIO : darwin_to_fuse_err(errno), NULL, 0U);
+        if (st->root_fd < 0) {
+            *out_wlen = write_fuse_reply(ch, hdr.unique, -FUSE_ERR_EIO, NULL, 0U);
             return true;
         }
-        uint32_t bsz = sv.f_bsize ? (uint32_t)sv.f_bsize : 4096U;
-        struct fuse_kstatfs ks = { (uint64_t)sv.f_blocks, 0ULL, 0ULL, (uint64_t)sv.f_files, 0ULL, bsz, sv.f_namemax ? (uint32_t)sv.f_namemax : 255U, sv.f_frsize ? (uint32_t)sv.f_frsize : bsz, 0U, {0} };
+        /* Return neutral read-only virtual share stats; never expose host volume size or inode count. */
+        struct fuse_kstatfs ks = {
+            .blocks = 0ULL, .bfree = 0ULL, .bavail = 0ULL,
+            .files = 0ULL, .ffree = 0ULL,
+            .bsize = 4096U, .namelen = 255U, .frsize = 4096U,
+        };
         *out_wlen = write_fuse_reply(ch, hdr.unique, 0, &ks, (uint32_t)sizeof(ks)); return true;
     }
     case FUSE_ACCESS: {
@@ -745,33 +778,9 @@ static bool dispatch_fuse_request(struct vphone_pci_fs_state *st, const vq_chain
         int err = errno; close(pfd);
         *out_wlen = write_fuse_reply(ch, hdr.unique, (rc == 0) ? 0 : darwin_to_fuse_err(err), NULL, 0U); return true;
     }
-    case FUSE_GETXATTR: case FUSE_LISTXATTR: {
-        struct fuse_getxattr_in xin = {0};
-        if (!vq_read_arg(ch, &xin, (uint32_t)sizeof(xin))) { *out_wlen = write_fuse_reply(ch, hdr.unique, -FUSE_ERR_EINVAL, NULL, 0U); return true; }
-        char xname[256] = {0};
-        if (hdr.opcode == FUSE_GETXATTR) {
-            uint32_t nlen = ch->r_bytes - (uint32_t)(sizeof(hdr) + sizeof(xin));
-            if (!nlen || nlen >= sizeof(xname)) { *out_wlen = write_fuse_reply(ch, hdr.unique, -FUSE_ERR_EINVAL, NULL, 0U); return true; }
-            vphone_pci_int_iov_copy(ch->r, ch->nr, (uint32_t)(sizeof(hdr) + sizeof(xin)), xname, nlen, false);
-            xname[nlen] = '\0';
-            size_t sl = strlen(xname);
-            if (!sl || (sl != nlen && sl + 1U != nlen)) { *out_wlen = write_fuse_reply(ch, hdr.unique, -FUSE_ERR_EINVAL, NULL, 0U); return true; }
-        }
-        int32_t ferr = 0; int fd = open_node_nofollow_fd(st, hdr.nodeid, O_SYMLINK, &ferr);
-        if (fd < 0) { *out_wlen = write_fuse_reply(ch, hdr.unique, ferr, NULL, 0U); return true; }
-        ssize_t need = (hdr.opcode == FUSE_GETXATTR) ? fgetxattr(fd, xname, NULL, 0U, 0U, 0) : flistxattr(fd, NULL, 0U, 0);
-        if (need < 0) { int err = errno; close(fd); *out_wlen = write_fuse_reply(ch, hdr.unique, darwin_to_fuse_err(err), NULL, 0U); return true; }
-        if (xin.size == 0U) { close(fd); struct fuse_getxattr_out xout = { (uint32_t)need, 0U }; *out_wlen = write_fuse_reply(ch, hdr.unique, 0, &xout, (uint32_t)sizeof(xout)); return true; }
-        uint32_t cap = ch->w_bytes - (uint32_t)sizeof(struct fuse_out_header), alloc_sz = (xin.size < cap) ? xin.size : cap;
-        if (alloc_sz > FS_MAX_IO_SZ) alloc_sz = FS_MAX_IO_SZ;
-        if ((uint32_t)need > xin.size || (uint32_t)need > alloc_sz) { close(fd); *out_wlen = write_fuse_reply(ch, hdr.unique, -FUSE_ERR_ERANGE, NULL, 0U); return true; }
-        char *xbuf = (alloc_sz > 0U) ? calloc(1U, alloc_sz) : NULL;
-        if (alloc_sz > 0U && !xbuf) { close(fd); *out_wlen = write_fuse_reply(ch, hdr.unique, -FUSE_ERR_ENOMEM, NULL, 0U); return true; }
-        ssize_t got = (hdr.opcode == FUSE_GETXATTR) ? fgetxattr(fd, xname, xbuf, alloc_sz, 0U, 0) : flistxattr(fd, xbuf, alloc_sz, 0);
-        int xerr = (got < 0) ? errno : 0; close(fd);
-        *out_wlen = (got < 0) ? write_fuse_reply(ch, hdr.unique, darwin_to_fuse_err(xerr), NULL, 0U) : write_fuse_reply(ch, hdr.unique, 0, xbuf, (uint32_t)got);
-        free(xbuf); return true;
-    }
+    case FUSE_GETXATTR: case FUSE_LISTXATTR:
+        /* Disable host xattr passthrough (no_xattr) to block macOS download/quarantine/provenance leaks. */
+        *out_wlen = write_fuse_reply(ch, hdr.unique, -FUSE_ERR_ENOSYS, NULL, 0U); return true;
     case FUSE_SETUPMAPPING:  *out_wlen = handle_setupmapping(st, &hdr, ch);  return true;
     case FUSE_REMOVEMAPPING: *out_wlen = handle_removemapping(st, &hdr, ch); return true;
     default: *out_wlen = write_fuse_reply(ch, hdr.unique, -FUSE_ERR_ENOSYS, NULL, 0U); return true;
@@ -860,6 +869,7 @@ int vphone_pci_attach_fs(vphone_pci_bus_t *bus, const char *tag, const char *roo
     struct vphone_pci_fs_state *st = calloc(1U, sizeof(*st));
     if (!st) { close(root_fd); return -1; }
     st->root_fd = root_fd; st->free_head = -1;
+    arc4random_buf(&st->ino_salt, sizeof(st->ino_salt));
     pthread_mutex_init(&st->fs_lock, NULL); pthread_mutex_init(&st->dax_lock, NULL);
     pthread_mutex_init(&st->wake_lock, NULL); pthread_cond_init(&st->wake_cv, NULL);
     for (uint32_t i = 0; i < FS_MAX_HANDLES; i++) st->handles[i].fd = -1;

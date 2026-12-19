@@ -296,7 +296,7 @@ static void blk_exec_chain(
     } else if (hdr.type == BLK_T_GET_ID) {
         const char *tag = (apple_role == 1U) ? "root"
                         : (apple_role == 2U) ? "util"
-                                             : "vphone-blk0";
+                                             : "VirtIO Block";
         char id[20];
         memset(id, 0, sizeof(id));
         snprintf(id, sizeof(id), "%s", tag);

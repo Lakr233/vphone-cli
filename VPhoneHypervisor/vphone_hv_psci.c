@@ -1,5 +1,5 @@
 #define _DARWIN_C_SOURCE
-#include "vphone_hv.h"
+#include "vphone_hv_main_internal.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -45,6 +45,7 @@ static void *smp_worker(void *arg) {
         pthread_mutex_unlock(&smp->lock);
         return NULL;
     }
+    (void)hv_vcpu_set_vtimer_offset(v, vphone_hv_g_boot_cntvct);
     hv_vcpu_set_sys_reg(v, HV_SYS_REG_MPIDR_EL1, c->mpidr);
     hv_ipa_t rb = 0;
     if (hv_gic_get_redistributor_base(v, &rb) == HV_SUCCESS) c->gicr = rb;

@@ -83,7 +83,8 @@ static bool vphone_hv_vcpu_has_pending_irq(hv_vcpu_t vcpu) {
 static uint64_t vcpu_compute_wfi_deadline_ns(hv_vcpu_t vcpu, uint64_t vtimer_off, uint64_t syn) {
     const uint64_t k_max_idle_ns = 50000000ULL; /* 50 ms safety ceiling */
     uint64_t wait_ns = k_max_idle_ns;
-    uint64_t now_cnt = __builtin_arm_rsr64("cntvct_el0") - vtimer_off;
+    uint64_t host_mat = mach_absolute_time();
+    uint64_t now_cnt = (host_mat >= vtimer_off) ? (host_mat - vtimer_off) : 0ULL;
 
     uint64_t cntv_ctl = 0ULL;
     if (hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_CNTV_CTL_EL0, &cntv_ctl) == HV_SUCCESS &&
@@ -122,7 +123,7 @@ static void vphone_hv_vcpu_wait_for_irq(hv_vcpu_t vcpu, uint64_t pre_irq_gen,
     static const uint64_t k_peer_backoff_ns[4] = {
         50000ULL, 200000ULL, 500000ULL, 1500000ULL
     };
-    uint64_t start_host_cnt = __builtin_arm_rsr64("cntvct_el0");
+    uint64_t start_host_cnt = mach_absolute_time();
 
     pthread_mutex_lock(&g_wfi_lock);
     atomic_fetch_add_explicit(&g_wfi_waiters, 1, memory_order_seq_cst);
@@ -140,7 +141,7 @@ static void vphone_hv_vcpu_wait_for_irq(hv_vcpu_t vcpu, uint64_t pre_irq_gen,
         }
 
         uint64_t elapsed_ns = ticks_to_ns_capped(
-            __builtin_arm_rsr64("cntvct_el0") - start_host_cnt,
+            mach_absolute_time() - start_host_cnt,
             total_budget_ns
         );
         if (elapsed_ns >= total_budget_ns) break;
@@ -643,6 +644,9 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBVR0_EL1, 0ULL);
     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBVR1_EL1, 0ULL);
     if (cpu_id > 0 && entry_pa) { hv_vcpu_set_reg(vcpu, HV_REG_PC, entry_pa); hv_vcpu_set_reg(vcpu, HV_REG_X0, ctx_id); hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); }
+    if (vphone_hv_g_boot_cntvct != 0ULL) {
+        (void)hv_vcpu_set_vtimer_offset(vcpu, vphone_hv_g_boot_cntvct);
+    }
     uint64_t vtimer_off = 0ULL;
     (void)hv_vcpu_get_vtimer_offset(vcpu, &vtimer_off);
     uint32_t wfi_streak = 0U;
