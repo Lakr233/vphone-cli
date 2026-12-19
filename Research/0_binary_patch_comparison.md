@@ -2167,6 +2167,22 @@ Apple's ROM and this patch. See `Firmware/openavb_boot_rom.md`.
 > standard default stays rows 13–17; flipping it trades the injection regression
 > for a self-remap regression and is a policy choice. Historical evidence: `Research/Firmware/txm_selector24_cms_gate.md`.
 >
+> **iOS 18 (kernel-first pairings):** the declaration also applies to iOS 18.x. iOS 18's TXM has
+> none of rows 13–17's native-classification sites, so `standard` cannot admit the ad-hoc-signed
+> SSH-ramdisk and `cfw install` tools there; where `minimal` cannot be used (it reseals the system
+> with Apple's macOS seal tool, so a Linux host has no `minimal`), `standard` with
+> `--allow txm-exp-precheck_admission --block txm-cfw-executable_remap` admits them. The block is
+> needed on 18: rows 13–17 have no 18.x site and `fw patch` would otherwise fail with "patch site not
+> found". The iOS 18 walk has a different shape from 27's: the policy table is loaded with
+> `ldr x22, [x0]` (no post-index; the body opens with `mov x19, x1` only, x20 being a stack slot via
+> `csel`), and the admitted type is `0x08` rather than 10. `TXMDevPatcher.patchPrecheckForcePass`
+> recognizes both shapes and writes the per-base type before forcing PASS.
+>
+> Evidence (2026-12-17): iPhone11,6 / iOS 18.6 (22G86) / cloudOS 18.6, created on a Linux host
+> (vphone-linux) with the flags above: the restore, `cfw install` and first boot complete, the
+> guest boots to the Home screen and vphoned reports `setup_done`. Without the patch the
+> customized system does not get past cryptex ignition.
+>
 > Test only on a freshly restored machine: `cfw install` and environment updates
 > never rewrite the booted TXM (`fw set-patches`: "LLB, TXM, DeviceTree: only a
 > restore"), so an in-place `fw patch` + `cfw install` keeps the old TXM.
