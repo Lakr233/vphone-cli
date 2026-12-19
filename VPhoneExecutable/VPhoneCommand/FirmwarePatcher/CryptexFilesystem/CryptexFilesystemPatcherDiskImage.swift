@@ -134,9 +134,9 @@ extension CryptexFilesystemPatcher {
         let osLedger = VPhoneAPFSOwnershipLedger(originalInodes: osInodes)
 
         let (osDevice, osMount) = try attachImage(path: osDmgPath, readonly: true)
-        let volumeInfo: (volumeName: String, totalSize: Int64)
+        let volumeInfo: (volumeName: String, totalSize: Int64, partitioned: Bool)
         do {
-            volumeInfo = try queryVolumeInfo(deviceNode: osDevice)
+            volumeInfo = try queryVolumeDetails(deviceNode: osDevice)
         } catch {
             try? detachImage(deviceNode: osDevice)
             throw error
@@ -145,7 +145,12 @@ extension CryptexFilesystemPatcher {
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: osDmgPath.path)[.size] as? NSNumber)?.int64Value ?? 0
         let targetSize = Self.blankImageSize(volumeTotalSize: volumeInfo.totalSize, sourceFileSize: fileSize)
         do {
-            try createBlankAPFSImage(at: targetImagePath, size: targetSize, volumeName: volumeInfo.volumeName)
+            try createBlankAPFSImage(
+                at: targetImagePath,
+                size: targetSize,
+                volumeName: volumeInfo.volumeName,
+                partitioned: volumeInfo.partitioned,
+            )
         } catch {
             try? detachImage(deviceNode: osDevice)
             throw error
@@ -180,20 +185,43 @@ extension CryptexFilesystemPatcher {
     }
 
     /// Create a fresh, unsealed blank RAW APFS disk image that can be mounted
-    /// read-write without root privileges.
-    func createBlankAPFSImage(at output: URL, size: Int64, volumeName: String) throws {
+    /// read-write without root privileges, preserving whether the source OS
+    /// image uses a GPT partition map or a whole-file APFS container.
+    func createBlankAPFSImage(
+        at output: URL,
+        size: Int64,
+        volumeName: String,
+        partitioned: Bool = true,
+    ) throws {
         if FileManager.default.fileExists(atPath: output.path) {
             try FileManager.default.removeItem(at: output)
         }
         let resolvedName = volumeName.trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = try runProcess("/usr/sbin/diskutil", [
-            "image", "create", "blank",
-            "-size", String(size),
-            "-volumeName", resolvedName.isEmpty ? "System" : resolvedName,
-            "-fs", "APFS",
-            "-format", "RAW",
-            output.path,
-        ])
+        let finalName = resolvedName.isEmpty ? "System" : resolvedName
+        if partitioned {
+            _ = try runProcess("/usr/sbin/diskutil", [
+                "image", "create", "blank",
+                "-size", String(size),
+                "-volumeName", finalName,
+                "-fs", "APFS",
+                "-format", "RAW",
+                output.path,
+            ])
+            return
+        }
+        FileManager.default.createFile(atPath: output.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: output)
+        try handle.truncate(atOffset: UInt64(size))
+        try handle.close()
+        let attached = try runProcess("/usr/sbin/diskutil", ["image", "attach", "-noMount", output.path])
+        guard let range = attached.range(of: #"/dev/disk[0-9]+"#, options: .regularExpression) else {
+            detachReportedImage(in: attached)
+            throw ProcessError.failed(0, "diskutil did not report a whole disk for \(output.lastPathComponent):\n\(attached)")
+        }
+        let wholeDisk = String(attached[range])
+        attachedDevices.insert(wholeDisk)
+        defer { try? detachImage(deviceNode: wholeDisk) }
+        _ = try runProcess("/sbin/newfs_apfs", ["-v", finalName, wholeDisk])
     }
 
     /// Compute the sparse RAW size for a blank merge target image, aligned up
@@ -206,13 +234,23 @@ extension CryptexFilesystemPatcher {
     }
 
     func queryVolumeInfo(deviceNode: String) throws -> (volumeName: String, totalSize: Int64) {
+        let details = try queryVolumeDetails(deviceNode: deviceNode)
+        return (details.volumeName, details.totalSize)
+    }
+
+    func queryVolumeDetails(deviceNode: String) throws -> (volumeName: String, totalSize: Int64, partitioned: Bool) {
         let output = try runProcess("/usr/sbin/diskutil", ["info", "-plist", deviceNode])
-        return try Self.volumeInfo(fromDiskutilInfoPlist: output)
+        return try Self.volumeDetails(fromDiskutilInfoPlist: output)
     }
 
     /// Parse `VolumeName` and `TotalSize` from `diskutil info -plist`, tolerant
     /// of any warning text preceding the XML declaration.
     static func volumeInfo(fromDiskutilInfoPlist output: String) throws -> (volumeName: String, totalSize: Int64) {
+        let details = try volumeDetails(fromDiskutilInfoPlist: output)
+        return (details.volumeName, details.totalSize)
+    }
+
+    static func volumeDetails(fromDiskutilInfoPlist output: String) throws -> (volumeName: String, totalSize: Int64, partitioned: Bool) {
         let body = output.range(of: "<?xml").map { String(output[$0.lowerBound...]) } ?? output
         guard let data = body.data(using: .utf8),
               let root = try? PropertyListSerialization.propertyList(
@@ -228,7 +266,14 @@ extension CryptexFilesystemPatcher {
         let totalSize = (root["TotalSize"] as? NSNumber)?.int64Value
             ?? (root["Size"] as? NSNumber)?.int64Value
             ?? 0
-        return (volumeName, totalSize)
+        let stores = root["APFSPhysicalStores"] as? [[String: Any]]
+        let storeID = stores?.first?["APFSPhysicalStore"] as? String
+        let partitioned = if let storeID {
+            storeID.range(of: #"^disk[0-9]+s[0-9]+$"#, options: .regularExpression) != nil
+        } else {
+            true
+        }
+        return (volumeName, totalSize, partitioned)
     }
 
     func convertToRawImage(input: URL, output: URL) throws {

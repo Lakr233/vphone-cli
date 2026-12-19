@@ -372,4 +372,58 @@ struct CryptexRootlessMergeTests {
         #expect(dstLinkAttrs.gid == 501)
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: dst.appendingPathComponent("alias").path) == "tool")
     }
+
+    @Test func `partitionless APFS image applies ledger, passes fsck_apfs, and produces root-owned mtree`() throws {
+        let scratch = try makeScratch()
+        let patcher = makePatcher(scratch)
+        defer {
+            for device in Array(patcher.attachedDevices) {
+                try? patcher.detachImage(deviceNode: device)
+            }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+
+        let imageURL = scratch.appendingPathComponent("partitionless.raw")
+        try patcher.createBlankAPFSImage(
+            at: imageURL,
+            size: 64 * 1024 * 1024,
+            volumeName: "RootlessOS",
+            partitioned: false,
+        )
+
+        let ledger = VPhoneAPFSOwnershipLedger(defaultOwner: (0, 0))
+        do {
+            let (device, mount) = try patcher.attachImage(path: imageURL, readonly: false, forceRW: false)
+            defer { try? patcher.detachImage(deviceNode: device) }
+
+            let details = try patcher.queryVolumeDetails(deviceNode: device)
+            #expect(details.partitioned == false)
+            #expect(details.volumeName == "RootlessOS")
+
+            let root = try VPhoneConfinedDirectory.pin(absolutePath: mount, ownershipLedger: ledger)
+            try root.setPermissions(mode: 0o755, owner: (0, 0))
+            _ = try root.directory("usr/libexec", create: true, mode: 0o755)
+            try root.writeFile("usr/libexec/vphoned", contents: Data("daemon".utf8), mode: 0o755, owner: (0, 0))
+            try root.writeFile("usr/libexec/suidtool", contents: Data("suid".utf8), mode: 0o4755, owner: (0, 0))
+            _ = try root.directory("private/var/mobile", create: true, mode: 0o755)
+            try root.setOwner("private/var/mobile", uid: 501, gid: 501)
+            try root.writeFile("private/var/mobile/pref.plist", contents: Data("plist".utf8), mode: 0o640, owner: (501, 501))
+            try patcher.removeHostEventLog(mount: mount)
+        }
+
+        try patcher.shrinkImage(dmg: imageURL)
+        let modified = try VPhoneAPFSInodeTable.applyLedger(ledger, imageAt: imageURL, volume: .first)
+        #expect(modified >= 5)
+
+        let volumeDevice = try patcher.attachImageWithoutMounting(path: imageURL)
+        defer { try? patcher.detachImage(deviceNode: volumeDevice) }
+        _ = try patcher.runProcess("/sbin/fsck_apfs", ["-n", volumeDevice])
+        try patcher.detachImage(deviceNode: volumeDevice)
+
+        let mtreeURL = try patcher.createMtree(filesystem: imageURL)
+        let mtreeText = try String(contentsOf: mtreeURL, encoding: .utf8)
+        #expect(mtreeText.contains("uid=0 gid=0"))
+        #expect(mtreeText.contains("uid=501 gid=501"))
+        #expect(mtreeText.contains("mode=04755"))
+    }
 }
