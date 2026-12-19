@@ -11,13 +11,8 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         abstract: "Create a VM end-to-end (prepare → patch → restore → CFW → first boot)",
         discussion: """
         Runs the full custom-firmware pipeline for a new VM. Requires an internet connection \
-<<<<<<< HEAD
-        to download IPSWs, a Mac that passes host preflight (macOS 15.2 or later, an Apple M3 \
-        chip or newer, not itself a VM), and sudo to install custom firmware.
-=======
-        to download IPSWs and a macOS host that is not itself a VM. No sudo or root privileges \
-        are required.
->>>>>>> c6c5f0c7 (feat(cfw): support rootless CFW install, update, vm create, and PCC GPU recovery)
+        to download IPSWs and a Mac that passes host preflight (macOS 15.2 or later, an Apple M3 \
+        chip or newer, not itself a VM). No sudo or root privileges are required.
 
         By default the pipeline builds a template instead of the VM: a machine in \
         <library>/.templates that never boots, keyed by the guest device, the iOS and cloudOS \
