@@ -62,6 +62,7 @@ enum {
 #define VIRTIO_BLK_F_BLK_SIZE  (1ULL << 6)
 #define VIRTIO_BLK_F_FLUSH     (1ULL << 9)
 #define VIRTIO_BLK_F_DISCARD   (1ULL << 13)
+#define VIRTIO_RING_F_INDIRECT_DESC (1ULL << 28)
 #define VIRTIO_NET_F_MAC       (1ULL << 5)
 #define VIRTIO_NET_F_MRG_RXBUF (1ULL << 15)
 #define VIRTIO_NET_F_STATUS    (1ULL << 16)

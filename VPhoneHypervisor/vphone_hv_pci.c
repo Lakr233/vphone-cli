@@ -153,7 +153,10 @@ bool vphone_pci_int_vq_pop(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t *out_hea
     uint64_t r_total = 0, w_total = 0;
     uint16_t idx = head, limit = vq->size;
     const struct vring_desc *tbl = desc_tbl;
-    for (uint32_t steps = 0; steps < VIRTIO_MAX_IOV; steps++) {
+    /* One step more than VIRTIO_MAX_IOV: the descriptor that points at an
+     * indirect table is not a segment, and a request filling seg_max + 2
+     * entries of that table would otherwise run out of steps and be lost. */
+    for (uint32_t steps = 0; steps <= VIRTIO_MAX_IOV; steps++) {
         if (idx >= limit) return false;
         struct vring_desc d = tbl[idx];
         if ((d.flags & VRING_F_INDIRECT) && tbl == desc_tbl) {
