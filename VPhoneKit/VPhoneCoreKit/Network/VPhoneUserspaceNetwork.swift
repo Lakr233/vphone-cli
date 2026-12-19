@@ -56,6 +56,34 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     /// `stop()` or `deinit` runs before `start()` created `source`).
     private var hostSocketClosed = false
     private let queue: DispatchQueue
+    private var condition = VPhoneNetworkCondition()
+    private lazy var upload = VPhoneFrameQueue(queue: queue) { [weak self] in self?.handle($0) }
+    private lazy var download = VPhoneFrameQueue(queue: queue) { [weak self] in self?.deliver($0) }
+
+    /// Frames already in flight keep their deadlines. Only cut traffic on a
+    /// disconnect, total loss in that direction, or a return to bypass mode.
+    public func setCondition(_ value: VPhoneNetworkCondition) {
+        guard value.isValid else { return }
+        queue.sync {
+            guard !isStopped, condition != value else { return }
+            if condition.enabled {
+                let clear = !value.enabled || value.offline
+                if clear || value.outboundLoss == 100 { upload.reset() }
+                if clear || value.inboundLoss == 100 { download.reset() }
+            }
+            tcpForwarder.conditionedWindow = value.tcpWindow
+            condition = value
+        }
+    }
+
+    public func clearPendingFrames() {
+        queue.sync {
+            guard condition.enabled else { return }
+            upload.reset()
+            download.reset()
+        }
+    }
+
     private static let log = Logger(subsystem: "com.vphone.tunnel", category: "frames")
     /// Reused across frames; see the note on the UDP forwarder's buffer.
     private var frameBuffer = [UInt8](repeating: 0, count: VPhoneUserspaceNetwork.frameCapacity)
@@ -254,6 +282,10 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         queue.sync {
             guard !isStopped else { return }
             isStopped = true
+            if condition.enabled {
+                upload.reset()
+                download.reset()
+            }
             if let source {
                 source.cancel()
                 self.source = nil
@@ -380,7 +412,10 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     // MARK: - Frame loop
 
     private func drain() {
-        while true {
+        // Yield to pending delivery timers even under continuous input.
+        var remaining = 128
+        while !condition.enabled || remaining > 0 {
+            remaining -= 1
             let received = frameBuffer.withUnsafeMutableBytes { raw in
                 recv(socket, raw.baseAddress, raw.count, 0)
             }
@@ -388,23 +423,32 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
                 return
             } // EAGAIN once the queue is empty
             let frame = Array(frameBuffer[0 ..< received])
-            switch responder.handle(frame) {
-            case .drop:
-                continue
-            case let .reply(reply):
-                write(reply)
-            case let .forward(flow, payload):
-                if flow.destinationAddress == configuration.hostAddress,
-                   let session = inboundUDP[flow.destinationPort], session.guestPort == flow.sourcePort
-                {
-                    replyInbound(payload, session: session, gatewayPort: flow.destinationPort)
-                    continue
-                }
-                // The answer arrives later, on this same queue.
-                forwarder.send(payload, for: flow)
-            case let .forwardTCP(flow, segment):
-                tcpForwarder.receive(segment, for: flow)
+            if !condition.enabled {
+                handle(frame)
+            } else if !condition.offline {
+                upload.submit(frame, mbps: condition.uploadMbps, latency: condition.outboundMS,
+                              jitter: condition.jitterMS, loss: condition.outboundLoss)
             }
+        }
+    }
+
+    private func handle(_ frame: [UInt8]) {
+        switch responder.handle(frame) {
+        case .drop:
+            return
+        case let .reply(reply):
+            write(reply)
+        case let .forward(flow, payload):
+            if flow.destinationAddress == configuration.hostAddress,
+               let session = inboundUDP[flow.destinationPort], session.guestPort == flow.sourcePort
+            {
+                replyInbound(payload, session: session, gatewayPort: flow.destinationPort)
+                return
+            }
+            // The answer arrives later, on this same queue.
+            forwarder.send(payload, for: flow)
+        case let .forwardTCP(flow, segment):
+            tcpForwarder.receive(segment, for: flow)
         }
     }
 
@@ -415,6 +459,16 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     /// leaves the guest waiting forever for a segment we never resend. Reporting
     /// a failure here is the difference between "slow" and "silently stalled".
     private func write(_ frame: [UInt8]) {
+        guard !isStopped else { return }
+        if !condition.enabled {
+            deliver(frame)
+        } else if !condition.offline {
+            download.submit(frame, mbps: condition.downloadMbps, latency: condition.inboundMS,
+                            jitter: condition.jitterMS, loss: condition.inboundLoss)
+        }
+    }
+
+    private func deliver(_ frame: [UInt8]) {
         let sent = frame.withUnsafeBytes { raw in
             send(socket, raw.baseAddress, raw.count, 0)
         }

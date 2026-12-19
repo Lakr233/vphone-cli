@@ -341,6 +341,31 @@ struct VPhoneTCPForwarderTests {
     /// The window is a promise about how much the guest can take. Sending past
     /// it is how a download stalls halfway: the extra segments are discarded,
     /// nothing is sent again, and both ends sit waiting.
+    @Test func `a slow conditioned download limits the first burst before the guest window fills`() async throws {
+        var settings = VPhoneNetworkCondition()
+        settings.downloadMbps = 0.1
+        #expect(settings.tcpWindow == nil)
+        settings.enabled = true
+        let limit = try #require(settings.tcpWindow)
+        #expect(limit == 4096)
+        let server = try LoopbackServer { client, server in
+            var buffer = [UInt8](repeating: 0, count: 16384)
+            _ = recv(client, &buffer, buffer.count, 0)
+            _ = buffer.withUnsafeBytes { send(client, $0.baseAddress, $0.count, 0) }
+            server.drain(client)
+        }
+        defer { server.stop() }
+        let harness = Harness(guestPort: 51111, destinationPort: server.port)
+        harness.forwarder.conditionedWindow = limit
+        harness.start()
+        defer { harness.stop() }
+        let isn = try handshake(harness, window: 65535, mss: 1024)
+        request(harness, acknowledged: isn &+ 1)
+        try #require(harness.waitUntil("conditioned burst") { harness.sentDataBytes >= limit })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(harness.sentDataBytes == limit)
+    }
+
     @Test func `a transfer does not outrun the window the guest advertises`() async throws {
         let total = 5000
         let payload = [UInt8](repeating: 0x5A, count: total)

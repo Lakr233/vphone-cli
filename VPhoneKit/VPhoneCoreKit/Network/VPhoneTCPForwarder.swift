@@ -123,6 +123,10 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
     /// One read at a time from the host. Larger than an MSS on purpose: fewer
     /// syscalls, and the split into segments happens below anyway.
     private static let readCapacity = 65536
+
+    /// A throttled NIC needs backpressure before the guest's advertised window
+    /// fills. Leave the normal forwarding path unrestricted when bypassed.
+    var conditionedWindow: Int?
     /// Cap on data buffered for a guest whose window is closed. The host socket's
     /// own receive buffer applies backpressure beyond this: we stop draining it,
     /// so the kernel stops acknowledging the server and the server stops sending.
@@ -907,7 +911,10 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
         guard connection.state == .established || connection.state == .closing else { return }
 
         while !connection.pendingToGuest.isEmpty {
-            let room = Int(Int32(bitPattern: connection.sendWindowRight &- connection.localSequence))
+            var room = Int(Int32(bitPattern: connection.sendWindowRight &- connection.localSequence))
+            if let conditionedWindow {
+                room = min(room, conditionedWindow - connection.unacknowledgedBytes)
+            }
             guard room > 0 else { break }
             let chunk = min(room, min(connection.peerMSS, connection.pendingToGuest.count))
             let data = Array(connection.pendingToGuest.prefix(chunk))

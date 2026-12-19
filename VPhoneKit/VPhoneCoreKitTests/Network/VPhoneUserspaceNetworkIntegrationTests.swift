@@ -24,7 +24,7 @@ struct VPhoneUserspaceNetworkIntegrationTests {
     /// read frames out.
     private final class GuestLink: @unchecked Sendable {
         let descriptor: Int32
-        private let network: VPhoneUserspaceNetwork
+        let network: VPhoneUserspaceNetwork
 
         init(configuration: VPhoneUserspaceNetworkConfiguration) throws {
             var pair: [Int32] = [-1, -1]
@@ -160,6 +160,154 @@ struct VPhoneUserspaceNetworkIntegrationTests {
     }
 
     // MARK: - Tests
+
+    @Test func `conditioner presets survive toggles and numeric overrides are atomic`() throws {
+        let initial = VPhoneNetworkCondition()
+        #expect(VPhoneNetworkCondition.presets.count == 9)
+        for preset in VPhoneNetworkCondition.presets {
+            let selected = try #require(initial.updating(["profile": preset.id]))
+            #expect(selected.profile == preset.id)
+            #expect(selected.isValid)
+            #expect(selected.updating(selected.status) == selected)
+            let toggled = try #require(selected.updating(["enabled": true, "offline": true]))
+            #expect(toggled.profile == preset.id)
+            #expect(toggled.updating(["enabled": true]) == toggled)
+            #expect(toggled.updating(["reset": true]) == initial)
+        }
+        let edge = try #require(initial.updating(["profile": "edge"]))
+        #expect(edge.updating(["download_mbps": 0.24]) == edge)
+        let custom = try #require(initial.updating(["profile": "edge", "inbound_ms": 55]))
+        #expect(custom.profile == "custom")
+        #expect(custom.outboundMS == 300)
+        #expect(custom.inboundMS == 55)
+        let invalid: [[String: Any]] = [
+            ["enabled": 1], ["jitter_ms": true], ["offline": "yes"], ["profile": "unknown"],
+            ["reset": true, "enabled": true], ["profile": "lte", "outbound_loss": 101],
+            ["upload_mbps": 10001], ["enabled": true, "typo": 0],
+        ]
+        for params in invalid {
+            #expect(edge.updating(params) == nil)
+        }
+    }
+
+    @Test func `live rate edits preserve queued frames and delivery order`() throws {
+        let queue = DispatchQueue(label: "condition.test")
+        var frames: [UInt8] = []
+        let fifo = VPhoneFrameQueue(queue: queue) { frames.append($0[0]) }
+        queue.sync {
+            fifo.submit([1], mbps: 0, latency: 100, jitter: 0, loss: 0)
+            fifo.submit([2], mbps: 0, latency: 0, jitter: 0, loss: 0)
+            #expect(frames.isEmpty)
+        }
+        usleep(250_000)
+        queue.sync { #expect(frames == [1, 2]) }
+    }
+
+    @Test func `unrelated edits preserve delayed packets and disconnect clears them`() throws {
+        let link = try GuestLink(configuration: configuration)
+        link.start()
+        defer { link.stop() }
+        var profile = VPhoneNetworkCondition()
+        profile.enabled = true
+        profile.outboundMS = 200
+        link.network.setCondition(profile)
+        for disconnect in [false, true] {
+            link.write(dhcpFrame(type: .discover))
+            #expect(link.read(timeout: 0.06) == nil)
+            profile.inboundMS += 5
+            link.network.setCondition(profile)
+            if disconnect { link.network.clearPendingFrames() }
+            let reply = link.read(timeout: 0.5)
+            #expect((reply == nil) == disconnect)
+        }
+    }
+
+    @Test func `conditioning is directional and local to one NIC`() throws {
+        let link = try GuestLink(configuration: configuration)
+        let other = try GuestLink(configuration: configuration)
+        link.start()
+        other.start()
+        defer { link.stop(); other.stop() }
+        let frame = dhcpFrame(type: .discover)
+        var profile = VPhoneNetworkCondition()
+        profile.enabled = true
+        for direction in [\VPhoneNetworkCondition.inboundLoss, \.outboundLoss] {
+            profile[keyPath: direction] = 100
+            link.network.setCondition(profile)
+            link.write(frame)
+            #expect(link.read(timeout: 0.1) == nil)
+            profile[keyPath: direction] = 0
+        }
+        profile.offline = true
+        link.network.setCondition(profile)
+        link.write(frame)
+        other.write(frame)
+        #expect(other.read() != nil)
+        #expect(link.read(timeout: 0.1) == nil)
+        profile.enabled = false
+        link.network.setCondition(profile)
+        link.write(frame)
+        #expect(link.read() != nil)
+    }
+
+    @Test func `both directions add delay and reset discards queued frames`() throws {
+        let link = try GuestLink(configuration: configuration)
+        link.start()
+        defer { link.stop() }
+        let frame = dhcpFrame(type: .discover)
+        var profile = VPhoneNetworkCondition()
+        profile.enabled = true
+        profile.inboundMS = 60
+        profile.outboundMS = 60
+        profile.jitterMS = 5
+        link.network.setCondition(profile)
+        link.write(frame)
+        #expect(link.read(timeout: 0.09) == nil)
+        #expect(link.read() != nil)
+        profile.uploadMbps = 0.01
+        profile.inboundMS = 0
+        profile.outboundMS = 0
+        link.network.setCondition(profile)
+        link.write(frame)
+        #expect(link.read(timeout: 0.1) == nil)
+        link.network.setCondition(.init())
+        #expect(link.read(timeout: 0.35) == nil)
+        link.write(frame)
+        #expect(link.read() != nil)
+    }
+
+    @Test func `each rate limit accounts for frame size`() throws {
+        let link = try GuestLink(configuration: configuration)
+        link.start()
+        defer { link.stop() }
+        let frame = dhcpFrame(type: .discover)
+        for rate in [\VPhoneNetworkCondition.downloadMbps, \.uploadMbps] {
+            var profile = VPhoneNetworkCondition()
+            profile.enabled = true
+            profile[keyPath: rate] = 0.01
+            link.network.setCondition(profile)
+            link.write(frame)
+            #expect(link.read(timeout: 0.1) == nil)
+            #expect(link.read() != nil)
+        }
+    }
+
+    @Test func `reject invalid rates delays and loss`() {
+        var profile = VPhoneNetworkCondition()
+        #expect(profile.isValid)
+        for key in [\VPhoneNetworkCondition.downloadMbps, \.uploadMbps, \.inboundMS, \.outboundMS, \.jitterMS, \.inboundLoss, \.outboundLoss] {
+            for invalid in [Double.nan, .infinity, -1, 10001] {
+                profile[keyPath: key] = invalid
+                #expect(!profile.isValid)
+            }
+            profile[keyPath: key] = 0
+        }
+        profile.uploadMbps = 0.0001
+        #expect(!profile.isValid)
+        profile.uploadMbps = 0
+        profile.inboundLoss = 101
+        #expect(!profile.isValid)
+    }
 
     /// The whole DHCP exchange has to work through the loop, not just through
     /// the responder: the guest cannot reach anything until it has a lease.
