@@ -836,5 +836,75 @@ struct ManifestTests {
             to: fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.stagedManifestFileName),
         )
         #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // This Preboot has no root hash: staging records that, and the cache holds.
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+        let rootHash = fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.rootHashFileName)
+        #expect(!FileManager.default.fileExists(atPath: rootHash.path))
+        #expect(VPhoneHypervisorBootPlanner.readStagedManifestValue("system-volume-root-hash", in: bundleDir) == "none")
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+    }
+
+    @Test func `hypervisor boot planner stages the system volume root hash and restages firmware staged without it`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vphone-hv-roothash-\(UUID().uuidString)")
+        let preboot = root.appendingPathComponent("preboot", isDirectory: true)
+        let bundleDir = root.appendingPathComponent("vm", isDirectory: true)
+        let fwDir = VPhoneHypervisorBootPlanner.firmwareDirectory(in: bundleDir)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let hash = String(repeating: "ab", count: 48)
+        let firmware = preboot.appendingPathComponent("\(hash)/usr/standalone/firmware", isDirectory: true)
+        let fud = firmware.appendingPathComponent("FUD", isDirectory: true)
+        let kcDir = preboot.appendingPathComponent("\(hash)/System/Library/Caches/com.apple.kernelcaches", isDirectory: true)
+        try FileManager.default.createDirectory(at: fud, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: kcDir, withIntermediateDirectories: true)
+
+        func fakeIMG4(_ fourcc: String) -> Data {
+            var data = Data([0x30, 0x20, 0x16, 0x04])
+            data.append(contentsOf: "IMG4".utf8)
+            data.append(contentsOf: [0x30, 0x14, 0x16, 0x04])
+            data.append(contentsOf: "IM4P".utf8)
+            data.append(contentsOf: [0x16, 0x04])
+            data.append(contentsOf: fourcc.utf8)
+            return data
+        }
+
+        // The layout a restore leaves on Preboot.
+        try fakeIMG4("sptm").write(to: fud.appendingPathComponent("Ap,SecurePageTableMonitor.img4"))
+        try fakeIMG4("trxm").write(to: fud.appendingPathComponent("Ap,TrustedExecutionMonitor.img4"))
+        try fakeIMG4("trst").write(to: fud.appendingPathComponent("StaticTrustCache.img4"))
+        try fakeIMG4("krnl").write(to: kcDir.appendingPathComponent("kernelcache"))
+        try fakeIMG4("dtre").write(to: firmware.appendingPathComponent("devicetree.img4"))
+        try fakeIMG4("isys").write(to: firmware.appendingPathComponent("root_hash.img4"))
+
+        let prebootConfined = try VPhoneConfinedDirectory(root: preboot.path)
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+
+        let rootHash = fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.rootHashFileName)
+        #expect(try Data(contentsOf: rootHash) == fakeIMG4("isys"))
+        #expect(VPhoneHypervisorBootPlanner.readStagedManifestValue("system-volume-root-hash", in: bundleDir) == "root_hash.img4")
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // The staged root hash gone: stage again.
+        try FileManager.default.removeItem(at: rootHash)
+        #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // Firmware staged before the root hash was (3.1.0): the manifest has no
+        // root hash line, so it is staged again.
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+        try FileManager.default.removeItem(at: rootHash)
+        try Data("boot-manifest-hash=\(hash)\n".utf8).write(
+            to: fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.stagedManifestFileName),
+        )
+        #expect(VPhoneHypervisorBootPlanner.readStagedManifestHash(in: bundleDir) == hash)
+        #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // A shadow `.im4p` of the root hash would win over the staged `.img4`
+        // in `vphone-hv`; staging removes it.
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("root_hash.im4p"))
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+        #expect(!FileManager.default.fileExists(atPath: fwDir.appendingPathComponent("root_hash.im4p").path))
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
     }
 }

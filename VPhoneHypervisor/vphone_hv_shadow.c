@@ -47,6 +47,8 @@ void vphone_shadow_bump_shared_l2_gen(void) {
     atomic_fetch_add_explicit(&g_shared_l2_gen, 1ULL, memory_order_release);
 }
 
+/* Not enough on its own when the changed L3 table is not known: a full sync skips an L2 table marked shared,
+ * and every L3 table below it, for as long as the shared generation stays the same. */
 void vphone_shadow_bump_l3_dirty_gen(void) {
     atomic_fetch_add_explicit(&g_l3_dirty_gen, 1ULL, memory_order_release);
 }
