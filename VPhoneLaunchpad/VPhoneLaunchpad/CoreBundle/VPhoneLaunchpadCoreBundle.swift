@@ -234,7 +234,7 @@ final class VPhoneLaunchpadCoreBundle {
 
     /// Versions offered for a machine: installed and supported, newest first.
     var selectableVersions: [String] {
-        installed.map(\.version).filter(VPhoneLaunchpadNames.isCompatibleBundleVersion)
+        installed.map(\.version).filter { VPhoneLaunchpadNames.isCompatibleBundleVersion($0) }
     }
 
     var isInstalling: Bool {
