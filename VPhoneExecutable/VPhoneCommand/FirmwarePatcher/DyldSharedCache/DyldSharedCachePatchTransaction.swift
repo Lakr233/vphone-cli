@@ -110,8 +110,11 @@ enum DyldSharedCachePatchTransaction {
             let operationError = error
             var failures: [String] = []
             // Restore the branch before its destination, then restore hashes.
-            let ordered = snapshots.filter { $0.vma != nil }.reversed()
-                + snapshots.filter { $0.vma == nil }.reversed()
+            var withVMA = snapshots.filter { $0.vma != nil }
+            withVMA.reverse()
+            var withoutVMA = snapshots.filter { $0.vma == nil }
+            withoutVMA.reverse()
+            let ordered = withVMA + withoutVMA
             for item in ordered {
                 do { try (restoring ?? restore)(item) }
                 catch { failures.append("\(item.label): \(error.localizedDescription)") }
