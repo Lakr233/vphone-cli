@@ -219,12 +219,14 @@ enum VPhonePCCGPURecovery {
         mountToClean = mount
         var mounted = false
         defer {
-            if mounted, (try? run("/sbin/umount", [mount.path])) == nil {
-                _ = try? run("/sbin/umount", ["-f", mount.path])
+            if mounted, (try? run("/usr/sbin/diskutil", ["unmount", mount.path])) == nil {
+                _ = try? run("/usr/sbin/diskutil", ["unmount", "force", mount.path])
             }
         }
         mounted = true
-        try run("/sbin/mount_apfs", ["-o", "rdonly", "/dev/\(container)s1", mount.path])
+        try run("/usr/sbin/diskutil", [
+            "mount", "-readOnly", "-mountOptions", "nobrowse", "-mountPoint", mount.path, "\(container)s1",
+        ])
 
         if gpuDriver {
             let source = mount.appending(
@@ -245,9 +247,9 @@ enum VPhonePCCGPURecovery {
             throw VPhonePCCCryptexctl.Error.notFound(mount)
         }
         do {
-            try run("/sbin/umount", [mount.path])
+            try run("/usr/sbin/diskutil", ["unmount", mount.path])
         } catch {
-            try run("/sbin/umount", ["-f", mount.path])
+            try run("/usr/sbin/diskutil", ["unmount", "force", mount.path])
         }
         mounted = false
         do {

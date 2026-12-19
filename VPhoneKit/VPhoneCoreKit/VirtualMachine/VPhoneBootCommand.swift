@@ -124,7 +124,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         // screen, so say so before booting it.
         if !dfu, VPhoneRestoreInfo.customFirmwareInstalled(inBundle: bundle) == false {
             throw BundleStateError(
-                "CFW installation on this VM did not complete, so it cannot boot. Run `sudo vphone-cli cfw install \(bundle.name)`, then launch it again.",
+                "CFW installation on this VM did not complete, so it cannot boot. Run `vphone-cli cfw install \(bundle.name)`, then launch it again.",
             )
         }
 
