@@ -96,17 +96,25 @@ public enum VPhoneUSBSocketScope {
             previousUSBOverride = nil
         }
 
+        // libusbmuxd refuses a socket path longer than `sun_path`, which a
+        // machine built under `.templates/.building-…` has; it gets the same
+        // socket through a short link that lasts as long as the scope.
         let previousUSBMuxdEnv: String?
+        let usbmuxdPath: AddressablePath?
         if let usbmuxdSocketURL {
             previousUSBMuxdEnv = getenv(usbmuxdEnvironmentVariable).map { String(cString: $0) }
-            setUSBMuxdEnvironment(usbmuxdSocketAddress(for: usbmuxdSocketURL))
+            let addressable = AddressablePath(usbmuxdSocketURL.path)
+            usbmuxdPath = addressable
+            setUSBMuxdEnvironment(usbmuxdSocketAddress(for: URL(fileURLWithPath: addressable.path)))
         } else {
             previousUSBMuxdEnv = nil
+            usbmuxdPath = nil
         }
 
         defer {
             if usbmuxdSocketURL != nil {
                 setUSBMuxdEnvironment(previousUSBMuxdEnv)
+                usbmuxdPath?.remove()
             }
             if usbSocketURL != nil {
                 setOverridePath(previousUSBOverride)
@@ -189,19 +197,45 @@ public enum VPhoneUSBSocketScope {
     }
 
     private static func withAddressablePath<T>(_ path: String, _ body: (String) -> T) -> T {
-        guard path.utf8CString.count > maximumSunPathLength else { return body(path) }
-        var template = Array("/tmp/vphone.XXXXXX".utf8CString)
-        let folder = template.withUnsafeMutableBufferPointer { buffer in
-            mkdtemp(buffer.baseAddress!).map { String(cString: $0) }
+        let addressable = AddressablePath(path)
+        defer { addressable.remove() }
+        return body(addressable.path)
+    }
+
+    /// `path` itself when it fits `sun_path`, otherwise the same socket
+    /// reached through a symbolic link to its folder, made in a private
+    /// folder under `/tmp`. The link follows the folder, so a socket created
+    /// after the link still resolves. `remove()` deletes the link and folder.
+    struct AddressablePath {
+        let path: String
+        private let folder: String?
+
+        init(_ path: String) {
+            guard path.utf8CString.count > VPhoneUSBSocketScope.maximumSunPathLength else {
+                (self.path, folder) = (path, nil)
+                return
+            }
+            var template = Array("/tmp/vphone.XXXXXX".utf8CString)
+            let made = template.withUnsafeMutableBufferPointer { buffer in
+                mkdtemp(buffer.baseAddress!).map { String(cString: $0) }
+            }
+            guard let made else {
+                (self.path, folder) = (path, nil)
+                return
+            }
+            let link = made + "/d"
+            guard symlink((path as NSString).deletingLastPathComponent, link) == 0 else {
+                rmdir(made)
+                (self.path, folder) = (path, nil)
+                return
+            }
+            (self.path, folder) = (link + "/" + (path as NSString).lastPathComponent, made)
         }
-        guard let folder else { return body(path) }
-        let link = folder + "/d"
-        let target = (path as NSString).deletingLastPathComponent
-        defer {
-            unlink(link)
+
+        func remove() {
+            guard let folder else { return }
+            unlink(folder + "/d")
             rmdir(folder)
         }
-        guard symlink(target, link) == 0 else { return body(path) }
-        return body(link + "/" + (path as NSString).lastPathComponent)
     }
 }
