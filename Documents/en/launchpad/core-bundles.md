@@ -23,7 +23,7 @@ Each Launchpad machine runs with one installed `VPhone.bundle` version, its Core
 3. Move an existing machine to it. `--update-environment` also redeploys the new vphoned and hook dylibs, and needs the machine to be stopped:
 
    ```sh
-   vphone-launchpad-cli vm set-bundle research-01 2.4.0-local.1a2b3c4d --update-environment
+   vphone-launchpad-cli vm set-bundle research-01 3.0.0-local.1a2b3c4d --update-environment
    ```
 
    An environment update requires this VM’s recorded `PatchPlan.plist`. If the file is missing or cannot be read or decoded, the update stops before opening `Disk.img`. If a backup of this VM contains the matching plan, restore it before retrying. Older VMs that never recorded a plan cannot use this update.
@@ -38,7 +38,7 @@ Each Launchpad machine runs with one installed `VPhone.bundle` version, its Core
    vphone-launchpad-cli vm stop research-01
    ```
 
-The helper's authorization lasts five minutes. The first step that needs the helper after it expires asks for an administrator password on the Mac, as the window does.
+The first step that needs the helper asks for an administrator password on the Mac, as the window does. Launchpad keeps that authorization until it quits.
 
 For the one-time kernel and guest update that enables persistent shader caches on an existing VM, see [Persistent shader caches](../storage/shader-cache.md).
 
@@ -51,14 +51,14 @@ vphone-launchpad-cli bundle install-local /path/to/A/VPhone.bundle --keep-defaul
 vphone-launchpad-cli bundle install-local /path/to/B/VPhone.bundle --keep-default
 vphone-launchpad-cli bundle list        # note both versions
 
-vphone-launchpad-cli vm create cmp-a --bundle 2.4.0-local.aaaaaaaa
-vphone-launchpad-cli vm create cmp-b --bundle 2.4.0-local.bbbbbbbb
+vphone-launchpad-cli vm create cmp-a --bundle 3.0.0-local.aaaaaaaa
+vphone-launchpad-cli vm create cmp-b --bundle 3.0.0-local.bbbbbbbb
 ```
 
 Machines created this way differ in all three layers (see below). To compare only host programs and guest environment on one boot chain, clone a machine in the window and rebind the copy:
 
 ```sh
-vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environment
+vphone-launchpad-cli vm set-bundle cmp-b 3.0.0-local.bbbbbbbb --update-environment
 ```
 
 `vm list` shows which bundle each layer came from. `bundle remove` refuses a version while a machine is bound to it; rebind or delete those machines first.
@@ -82,8 +82,7 @@ A machine is made of three layers, each taken from a bundle at a different time:
 | Patch | Applies with |
 | --- | --- |
 | Guest patches | The next `cfw update-environment` |
-| AVPBooter | The next `fw patch` |
-| Kernel patches | `cfw update-kernel` (keeps the data, no restore tree needed) |
+| Kernel patches | `cfw update-kernel` (keeps the data, no restore tree needed); on a machine restored with a customised system (`minimal`), only a restore |
 | The rest of the boot chain (TXM, DeviceTree, LLB) | Only a restore, which erases the guest |
 
 `cfw install` and `cfw update-kernel` check the recorded `PatchPlan.plist` before opening `Disk.img`. The plan must be readable and contain both `Preset` and `EnabledPatches`. If the plan is missing, these commands can proceed only when `PatchSelection.plist`, `PatchReceipt.plist` and `PatchPreset.plist` are all absent.

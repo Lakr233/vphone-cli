@@ -21,12 +21,12 @@ The **Device** menu appears only with a Core Bundle whose catalog lists iPads. F
 Pass the iPad restore IPSW where the iPhone one would go. The cloudOS is the same one an iPhone guest of that release would use.
 
 ```sh
-vphone-cli vm create ipad-mini \
+sudo vphone-cli vm create ipad-mini \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/cf7db64d-5866-4bf2-bfff-50a32f58bec3/iPad16,1,iPad16,2_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 
 # The 13-inch iPad Pro (M5), from the IPSW that also carries the 11-inch
-vphone-cli vm create ipad-pro-13 --device iPad17,3 \
+sudo vphone-cli vm create ipad-pro-13 --device iPad17,3 \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/<…>/iPad17,1,iPad17,2,iPad17,3,iPad17,4_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 ```
@@ -79,11 +79,11 @@ Tested pairings are in [Compatibility](compatibility.md#ipados).
   - phone-only `syscfg` placeholders (Dynamic Island, reachability, ringer switch, volume-button geometry, CarPlay, Watch pairing) are removed.
 
   The virtual hardware keeps its vphone600 description: GPU feature set, framebuffer, memory class and boot flags.
-- **LLB** gets one more patch on an iPad guest, `llb-cfw-display_scale`. LLB fills `/chosen/display-scale` from the paravirtual display's boot video word, which always says 3x, and MobileGestalt turns that property into the screen scale, so an iPad would get a 496x755-point canvas. The patch makes LLB write the iPad's own scale (2x, 744x1133 points for the iPad mini).
+- **The display scale.** MobileGestalt turns `/chosen/display-scale` into the screen scale. `vphone-hv` writes it from the machine's `screenConfig` at every boot, so an iPad guest gets its own scale (2x, 744x1133 points for the iPad mini) instead of 3x and a 496x755-point canvas. `fw patch` still applies `llb-cfw-display_scale`, but a normal boot does not run LLB.
 - **`cfw install`** leaves the installed device tree alone. The iPhone17,3 post-restore identity rewrite (`preboot-exp-devicetree_identity`) is skipped on an iPad guest.
 - **The machine window** follows `screenConfig`, so it opens at the iPad's aspect ratio.
 
-<img src="../../ipados/display-scale-3x-before.jpg" alt="iPad guest at 3x display scale, before the LLB patch" width="240" />
+<img src="../../ipados/display-scale-3x-before.jpg" alt="iPad guest at 3x display scale, before the scale fix" width="240" />
 
 ## Adding another iPad
 

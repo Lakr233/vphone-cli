@@ -17,7 +17,7 @@ vphone-launchpad-cli vm create iphone17pro --device iPhone18,1
 `vphone-cli` では、モデルの IPSW と cloudOS を渡します。
 
 ```sh
-vphone-cli vm create iphone17pro \
+sudo vphone-cli vm create iphone17pro \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/f768ecdf-e037-44e6-bfa6-949b6d127c4f/iPhone18,1_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 ```
@@ -59,7 +59,7 @@ iPhone 17 Pro、17 Pro Max、18 Pro には起動検証の記録があります�
 [iPadOS ゲスト](ipados.md)の「iPad で変わること」に記載された内容がすべて当てはまりますが、違いが 2 つあります。
 
 - ボードの `/product` の値が同じ方法で vphone600 のプレースホルダを置き換えますが、iPhone のボードでは iPhone 固有のプロパティが残ります。Dynamic Island、簡易アクセス、OLED、音量ボタンの配置、CarPlay、Apple Watch のペアリングは、削除されずにボードから取得されます。パッチ ID は `devicetree-cfw-ipad_*` のままです。これらは iPhone で使われるようになる前に名付けられました。
-- LLB にディスプレイスケールのパッチは適用されません。準仮想化ディスプレイのブートビデオのワードは 3x を示しており、これはもともと iPhone のスケールです。
+- LLB にディスプレイスケールのパッチは適用されません。`vphone-hv` が `screenConfig` からモデル本来のスケールである 3x を書き込みます。
 
 ## 関連項目
 

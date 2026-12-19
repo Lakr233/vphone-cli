@@ -6,7 +6,7 @@ The shim in the guest listens on a guest socket that only `vphoned`, running as 
 
 It needs an iPhone guest on iOS 26 or later and a standard USB Bluetooth dongle. It is off by default, and a guest without it is unchanged.
 
-It cannot be selected together with `virtualBluetooth`. The installer refuses the patch selected with a conflicting Bluetooth patch such as `system-bluetoothd-cfw-btvc_le_connection`; block the one you do not want with `fw set-patches`.
+It cannot be selected together with `system-bluetoothd-cfw-btvc_le_connection`; the installer refuses that pair, so block the one you do not want with `fw set-patches`.
 
 ## Turn it on
 

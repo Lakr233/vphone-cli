@@ -26,7 +26,7 @@ Before anything is restored, `vm create` works out a template key from its optio
 - the guest device;
 - the iOS and cloudOS versions and builds;
 - the patch preset and the boot-chain patches it resolves to. For a preset the bundle does not ship (a preset file, or one in `~/.vphone/patches_presets`), every patch it resolves to counts, guest ones included, because such a preset can change under the same identifier and a clone keeps its template's guest patches;
-- the bundle series (`2.9` for 2.9.x);
+- the bundle series (`3.0` for 3.0.x), so a template built by 2.x is not reused by 3.0;
 - the disk size;
 - what is trimmed from the guest's System volume (`--trim`) and the kept languages;
 - the slimming switches below.

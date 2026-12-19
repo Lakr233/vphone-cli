@@ -28,7 +28,7 @@ vphone-cli vm launch <name>
 
 ## 앱이 `EXC_GUARD` / `GUARD_TYPE_MACH_PORT`로 종료됨
 
-커널 패치 `kernel-boot-thread_guard_violation`은 치명적인 Mach 포트 가드 전달을 막습니다. 이 패치는 부팅에 필요한 iOS 18 기반에서만 적용되며, 그곳에서는 모든 프리셋이 이를 켭니다. 다른 기반에서는 선택할 수 없으므로, 26.x 기반에서 이 가드에 걸리는 앱은 여전히 종료됩니다. [이슈 #291](https://github.com/Lakr233/vphone-cli/issues/291)을 참고하세요.
+커널 패치 `kernel-boot-thread_guard_violation`은 치명적인 Mach 포트 가드 전달을 막습니다. 이 패치는 iOS 16, 17 또는 18 기반에서만 적용됩니다. iOS 18 기반은 부팅하는 데 이 패치가 필요하며, 그곳에서는 모든 프리셋이 이를 켭니다. 다른 기반에서는 선택할 수 없으므로, 26.x 기반에서 이 가드에 걸리는 앱은 여전히 종료됩니다. [이슈 #291](https://github.com/Lakr233/vphone-cli/issues/291)을 참고하세요.
 
 ## 복원 또는 첫 부팅 실패
 

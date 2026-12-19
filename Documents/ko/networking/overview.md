@@ -12,7 +12,7 @@
 
 `nat`와 `tunnel`에서는 게스트의 네트워크 카드가 `vphone-hv` 안에 구현되며, 게스트의 연결은 다른 앱과 마찬가지로 Mac의 라우팅 테이블을 따르므로 Mac의 VPN이나 프록시 앱이 이를 전달합니다. [동작 원리](tunnel.md#동작-원리)를 참고하세요.
 
-모드는 가상 머신의 `config.plist`에 저장되고 가상 머신이 시작될 때 읽히므로, 변경 사항은 다음 시작부터 적용됩니다.
+모드는 가상 머신의 `config.plist`에 저장되고 가상 머신이 시작될 때 읽히므로, 변경 사항은 다음 시작부터 적용됩니다. 2.x에서 `bridged`로 설정한 머신은 `nat`로 시작하며, 고정 주소는 LAN에 속한 주소였으므로 삭제됩니다. 필요하면 `vm config --ip`로 새 주소를 지정하세요.
 
 ## 모드 선택하기
 
@@ -31,8 +31,6 @@ vphone-cli vm config <name> --network tunnel
 # or through Launchpad
 vphone-launchpad-cli exec vm config <name> --network tunnel
 ```
-
-`tunnel`에는 `vphone-cli vm config --help`에 이 모드가 나열되는 `VPhone.bundle`이 필요합니다. 이전 번들은 이 설정을 거부합니다.
 
 ## 실행 중인 가상 머신의 네트워크 분리하기
 

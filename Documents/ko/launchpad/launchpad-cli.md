@@ -69,11 +69,11 @@ Launchpad가 실행 중이 아니면 CLI가 Launchpad를 시작합니다. CLI가
 | --- | --- |
 | `cfw install <name>` | CFW 설치. 해당하는 경우 도우미가 임시 작업 파일을 가상 머신 보관함의 외장 볼륨에 둡니다 |
 | `cfw update-environment <name>` | 번들의 게스트 리소스(vphoned, 훅 dylib)를 다시 배포. 그 밖에는 아무것도 바뀌지 않습니다 |
-| `cfw update-kernel <name>` | 머신의 현재 패치 선택으로 kernelcache를 다시 패치하고 Preboot에서 교체하며, 데이터는 유지합니다. 설치된 가상 머신에서 데이터를 유지하며 커널 패치를 바꾸는 방법이며, 복원 트리가 필요하지 않습니다 |
+| `cfw update-kernel <name>` | 머신의 현재 패치 선택으로 kernelcache를 다시 패치하고 Preboot에서 교체하며, 데이터는 유지합니다. 설치된 가상 머신에서 데이터를 유지하며 커널 패치를 바꾸는 방법이며, 복원 트리가 필요하지 않습니다. 사용자화한 시스템으로 복원한 머신(`minimal`)은 복원으로만 커널을 바꿀 수 있습니다 |
 
 ### 게스트
 
-`guest` 명령과 `--wait`는 모든 시작에서 제공되는 머신의 `vphone.sock`을 통해 동작합니다. 2.0.9 이하의 번들은 창과 함께 시작한 머신에서만 이를 제공합니다.
+`guest` 명령과 `--wait`는 모든 시작에서 제공되는 머신의 `vphone.sock`을 통해 동작합니다.
 
 | 명령 | 동작 |
 | --- | --- |
@@ -91,7 +91,7 @@ Launchpad가 실행 중이 아니면 CLI가 Launchpad를 시작합니다. CLI가
 
 ## 머신 만들기
 
-`vm create`는 `--bundle <version>` 또는 기본 번들에 연결하여 New Machine 파이프라인을 실행합니다. 머신은 템플릿에서 복제되며, 템플릿이 없으면 먼저 빌드합니다(2.9). `--no-template`이면 단독으로 복원합니다.
+`vm create`는 `--bundle <version>` 또는 기본 번들에 연결하여 New Machine 파이프라인을 실행합니다. 머신은 템플릿에서 복제되며, 템플릿이 없으면 먼저 빌드합니다. `--no-template`이면 단독으로 복원합니다.
 
 ```sh
 vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
@@ -101,7 +101,7 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | --- | --- |
 | `--bundle <version>` | 기본 번들 대신 설치된 이 버전에 머신을 연결 |
 | `--device <product-type>` | 다른 기기 만들기. 아래의 '다른 기기'를 참고하세요 |
-| `--preset <preset>` | 프리셋 이름 또는 프리셋 plist 경로(2.14). 머신이 그 사본을 보관합니다 |
+| `--preset <preset>` | 프리셋 이름 또는 프리셋 plist 경로. 머신이 그 사본을 보관합니다 |
 | `--block <patch>`, `--allow <patch>` | 프리셋의 패치 하나를 끄거나 켭니다. 반복할 수 있습니다. 아래의 '패치 재정의'를 참고하세요 |
 | `--no-template` | 템플릿을 복제하지 않고 머신을 단독으로 복원. 경량화 스위치 중 `--slim`만 적용됩니다. `on`(기본값)이면 머신이 자체 설정 부팅을 거쳐 설정 지원을 건너뛰고, `off`이면 설정 지원부터 시작합니다 |
 | `--slim on\|off`, `--trim …`, `--keep-languages …`, `--service-profile …`, `--remove-apps …`, `--keep-apps …` | `vphone-cli vm create`의 경량화 스위치. New Machine과 마찬가지로 Apple 계정은 trimmed 서비스 프로필과 함께 꺼집니다 |
@@ -120,12 +120,12 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | iPad 제품 유형 | iPadOS | [iPadOS 게스트](../firmware/ipados.md)를 참고하세요 |
 | `AppleTV5,3` | Apple TV HD | 항상 경량화 없이 단독으로 복원됩니다. `--preset`으로 다른 프리셋을 지정하지 않으면 `tvos` 프리셋을 사용합니다 |
 | `AppleTV14,1` | Apple TV 4K(3세대) | 위와 같으며, `tvos-4k` 프리셋과 카탈로그 OTA의 사용자 영역을 사용합니다 |
-| `AppleTV18,1` | Apple TV 4K(4세대) | Launchpad와 Core Bundle 2.13이 필요합니다. `tvos-4k`를 선택하고, 경량화 없이 단독으로 복원하며, Apple TV HD 기반 위에 전체 OTA로 tvOS 27.2 베타(`24K120`)를 사용합니다. 생성에는 macOS 27이 필요합니다. 실제 부팅은 아직 확인되지 않았습니다. [초기 구동 기록](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation)을 참고하세요 |
+| `AppleTV18,1` | Apple TV 4K(4세대) | `tvos-4k`를 선택하고, 경량화 없이 단독으로 복원하며, Apple TV HD 기반 위에 전체 OTA로 tvOS 27.2 베타(`24K120`)를 사용합니다. 생성에는 macOS 27이 필요합니다. 실제 부팅은 아직 확인되지 않았습니다. [초기 구동 기록](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation)을 참고하세요 |
 
 다음 두 경우에는 도우미를 통해 일부 단계를 root로 실행합니다.
 
 - `--preset minimal`(Minimal: 순정 부트 체인, 커널, TXM을 사용하고 복원 전에 시스템을 사용자화)도 경량화 없이 단독으로 복원되며, `fw patch`는 도우미를 통해 root로 실행됩니다. Userspace debugging 상자(`vphone-cli fw patches`의 Features 아래 `userspace-debugging`)는 그 상자가 나열하는 각 패치에 대한 `--allow`에 해당합니다. 개발자 모드는 iPhone과 같이 게스트에서 직접 켭니다. 설정 › 개인정보 보호 및 보안 › 개발자 모드에서 재시동하고, 게스트가 시작하는 동안 표시되는 화면에서 확인합니다(`llb-exp-nvram_scrub_bypass`가 이 요청을 LLB에 통과시킵니다). 그러면 무료 개인 팀이 Xcode로 빌드한 앱을 Apple 서버 없이 설치하고 실행할 수 있습니다(`filesystem-exp-internal_release_type`, iPhone 및 iPad). Trusted darwinOS environment 상자(`trusted-darwinos`, 즉 `--allow filesystem-exp-trusted_darwinos`)는 iPhone 또는 iPad를 trusted darwinOS로 복원하고 cloudOS의 cryptexctl을 추가하므로, 게스트가 실행 중일 때 cryptex를 설치할 수 있습니다(VM 창의 Apps › Install Cryptex…, [Cryptex](../machines/cryptexes.md) 참조). 상자 아래 설명에 그 영향이 적혀 있습니다. 이후 게스트는 Restricted Execution Mode를 강제하며, 개발자 모드는 동작하지 않습니다. TXM이 그 환경에서는 플랫폼 코드만 실행하므로 Xcode로 빌드한 앱은 실행되지 않습니다. 이 상자를 바꾼 내용은 다시 복원해야만 적용됩니다.
-- cloudOS에 vphone600 구성 요소가 없는 머신(해당 릴리스 자체의 cloudOS, Watch, iOS 18 게스트)은 `fw kernelcache`가 사용자 권한으로 kernelcache 믹스를 빌드합니다. Core Bundle 2.17 이하에서는 준비만 하고 도우미가 root로 링크합니다.
+- cloudOS에 vphone600 구성 요소가 없는 머신(해당 릴리스 자체의 cloudOS, Watch, iOS 18 게스트)은 `fw kernelcache`가 사용자 권한으로 kernelcache 믹스를 빌드합니다.
 
 ### 패치 재정의
 
@@ -137,7 +137,7 @@ vphone-launchpad-cli exec fw patches --preset <preset>
 
 Launchpad는 생성 작업의 번들에서 그 카탈로그를 읽고, 어느 패치 세트에도 선언되지 않은 식별자나 차단과 허용이 동시에 지정된 식별자를 거부하며, `fw set-patches`처럼 프리셋과 다른 것만 보관합니다. 그런 다음 New Machine과 같은 방식으로 나눕니다.
 
-- **부트 체인 패치**(AVPBooter, iBSS, iBEC, LLB, TXM, kernelcache, DeviceTree …)는 템플릿 키에 포함됩니다. Find Template은 그 패치로 빌드된 템플릿을 찾고, 템플릿 빌드는 `fw patch` 전에 `fw set-patches`로 이를 기록합니다.
+- **부트 체인 패치**(iBSS, iBEC, LLB, TXM, kernelcache, DeviceTree …)는 템플릿 키에 포함됩니다. Find Template은 그 패치로 빌드된 템플릿을 찾고, 템플릿 빌드는 `fw patch` 전에 `fw set-patches`로 이를 기록합니다.
 - **게스트 패치**는 템플릿에 포함되지 않습니다. 복제본이 `fw set-patches`로 이를 기록하고, Apply Guest Patches 단계가 첫 부팅 전에 도우미를 통해 `cfw update-environment`로 적용합니다. 따라서 게스트 재정의만 있으면 일반 템플릿을 재사용합니다.
 
 결과의 `patches` 객체에는 프리셋, `blocked`와 `allowed` 재정의, 그리고 복제본에 적용된 `guest` 재정의가 들어 있습니다. `--no-template`이면 모든 재정의가 머신 자체의 복원에 들어갑니다. `--from`은 `--block`과 `--allow`를 거부합니다. 재시도는 생성 작업의 패치를 그대로 유지합니다.

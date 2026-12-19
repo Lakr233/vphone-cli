@@ -12,7 +12,7 @@
 
 `nat` と `tunnel` では、ゲストのネットワークカードは `vphone-hv` の内部で実装され、ゲストの接続はほかのアプリと同じように Mac のルーティングテーブルに従います。そのため、Mac 上の VPN やプロキシアプリがその通信を運びます。[仕組み](tunnel.md#仕組み)をご覧ください。
 
-モードは仮想マシンの `config.plist` に保存され、仮想マシンの起動時に読み込まれるため、変更は次回の起動から反映されます。
+モードは仮想マシンの `config.plist` に保存され、仮想マシンの起動時に読み込まれるため、変更は次回の起動から反映されます。2.x で `bridged` に設定したマシンは `nat` で起動し、固定アドレスは LAN のものだったため破棄されます。必要であれば `vm config --ip` で新しいアドレスを設定してください。
 
 ## モードを選ぶ
 
@@ -31,8 +31,6 @@ vphone-cli vm config <name> --network tunnel
 # or through Launchpad
 vphone-launchpad-cli exec vm config <name> --network tunnel
 ```
-
-`tunnel` を使うには、`vphone-cli vm config --help` に `tunnel` が表示される `VPhone.bundle` が必要です。古いバンドルはこの設定を拒否します。
 
 ## 実行中の仮想マシンのネットワークを切断する
 

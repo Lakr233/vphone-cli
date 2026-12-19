@@ -10,7 +10,7 @@
 vphone-cli vm config <name> --network tunnel
 ```
 
-Launchpad에서는 머신의 Settings…에 있는 Network 섹션에서 `tunnel`을 선택합니다. 번들의 `vphone-cli vm config --help`에 `tunnel`이 나열되어야 하며, 이전 번들은 이를 거부합니다.
+Launchpad에서는 머신의 Settings…에 있는 Network 섹션에서 `tunnel`을 선택합니다.
 
 ## 동작 확인하기
 
@@ -74,7 +74,7 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --int
 
 두 플래그 모두 `tunnel` 모드에서 `--intercept`가 필요합니다. 게스트의 UDP 플로 하나마다 프록시 어소시에이션이 하나씩 사용됩니다. 실패 시 차단(fail-closed)으로 동작하여, 프록시가 어소시에이션을 거부하거나 연결할 수 없으면 데이터그램을 버리며 직접 소켓으로는 절대 보내지 않습니다. 활성화되면 `vphone-cli vm info <name>`에 `udp`와 `dns <ip>`가 표시됩니다. 끄려면 `--no-intercept-udp`와 `--no-intercept-dns`를 사용하세요. `--no-intercept`는 둘 다 함께 해제합니다.
 
-2.17.2보다 오래된 bundle은 `intercept`를 무시하고 게스트를 직접 연결하므로, 게스트 트래픽이 오류 없이 프록시를 우회합니다. 그런 bundle의 `vm config`는 저장할 때 이 설정을 VM 매니페스트에서 삭제합니다. 인터셉트를 쓰는 머신에는 2.17.2 이상을 사용하세요.
+2.17.2 이전의 vphone 2.x 릴리스는 `intercept`를 무시하고, 저장할 때 이 설정을 VM 매니페스트에서 삭제합니다. 인터셉트를 쓰는 머신을 그런 릴리스로 열지 마세요.
 
 ### 자격 증명
 
@@ -97,7 +97,7 @@ Launchpad에서 시작한 VM은 Launchpad의 환경을 받으며, 여기에는 �
 ## 제한 사항
 
 - **IPv4만 지원합니다.** 게스트는 IPv6 주소를 받지 않으며, IPv6 트래픽은 버려집니다.
-- **포워딩된 포트를 제외하면 아웃바운드만 가능합니다.** [포트 포워딩](port-forwarding.md)에 나열된 포트 외에는 Mac이나 LAN의 어떤 것도 이 네트워크로 게스트에 접근할 수 없습니다. USB 접근(`iproxy`, `ideviceinstaller`)과 `vphone.sock`은 게스트 네트워크를 사용하지 않으므로 계속 동작합니다. `.local` 이름도 USB 링크로 게스트에 도달합니다. [네트워크상의 이름](names.md)을 참고하세요.
+- **포워딩된 포트를 제외하면 아웃바운드만 가능합니다.** [포트 포워딩](port-forwarding.md)에 나열된 포트 외에는 Mac이나 LAN의 어떤 것도 이 네트워크로 게스트에 접근할 수 없습니다. USB 접근(`iproxy`, `ideviceinstaller`)과 `vphone.sock`은 게스트 네트워크를 사용하지 않으므로 계속 동작합니다. 게스트는 Mac 자체의 usbmuxd에 있지 않습니다. 머신이 실행되는 동안 `vphone-cli vm info <name>`이 출력하는 `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock`으로 이 도구들이 머신의 usbmuxd를 사용하도록 지정하세요.
 - **ping은 게이트웨이까지만 도달합니다.** 인터넷으로의 ICMP는 전달되지 않으므로, TCP와 UDP가 동작하더라도 게스트에서 `ping 1.1.1.1`은 실패합니다.
 - **처리량은 `vphone-hv`에 의해 제한됩니다.** 모든 패킷이 그 프로세스에서 처리됩니다. 다운로드와 동영상은 동작합니다.
 

@@ -5,8 +5,9 @@ description: "Drive vphone virtual iPhones on a Mac with vphone-launchpad-cli: i
 
 # Driving vphone
 
-vphone runs a virtual iPhone on an Apple Silicon Mac through
-Virtualization.framework. Two pieces matter to you:
+vphone runs a virtual iPhone on an Apple Silicon Mac (M3 or newer) through
+Apple's public Hypervisor.framework, with SIP fully enabled. Two pieces matter
+to you:
 
 | Piece | Role |
 | --- | --- |
@@ -14,11 +15,10 @@ Virtualization.framework. Two pieces matter to you:
 | `vphone-launchpad-cli` | A stateless client of the running app. Every command also appears in the app's window and history. |
 
 Use `vphone-launchpad-cli` for everything. The app does the privileged and
-signed work for you; a second route (sudo, a copy of `vphone-cli`) either lacks
-the entitlements or bypasses the checks the app records. `devicectl` is a
-different problem: `xcrun devicectl device install app` times out against
-these guests (pairing and `device process launch` work once Developer Mode is
-on); install apps as in [rpc-methods](references/rpc-methods.md#installing-an-app).
+signed work for you; a second route (sudo, a loose copy of `vphone-cli`) either
+cannot find the `vphone-hv` it needs beside it or bypasses the cdhash and
+preflight checks the app records. Do not use `devicectl` to install apps;
+install them as in [rpc-methods](references/rpc-methods.md#installing-an-app).
 
 ## How a session should go
 

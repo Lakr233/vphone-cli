@@ -47,7 +47,6 @@ user on an ad hoc build must reset after every switch. `status` →
 | Symptom | Cause and fix |
 | --- | --- |
 | `csrutil: invalid command` for `allow-research-guests` (#226, also "does it work on Intel / hackintosh", #227, #253) | 3.0 needs no `csrutil` step. That command comes from 2.x instructions, which M1 and M2 Macs still follow. Check the spelling first. If it is right, the Mac is not Apple silicon: there is no workaround, vphone needs an Apple silicon Mac (M3 or newer for 3.0) on macOS 15.2 or newer |
-| Host preflight says "This computer has several macOS installations … Pick a macOS installation" (#503, #511) | Dual-boot or an extra macOS volume. Fixed by PR #512; update Launchpad and the bundle within the series |
 | "Can I keep SIP on?" (#445) | Yes. From 3.0 SIP stays fully enabled and nothing changes in Recovery. On M1 and M2, which stay on 2.x, SIP still has to be relaxed as that release's manual says |
 
 ## The host cannot run vphone at all
@@ -58,9 +57,12 @@ user on an ad hoc build must reset after every switch. `status` →
   still downloadable; point the owner to `Documents/en/get-started/downloads.md`.
 - 1.x machines (#483, #495) do not start in 2.x and there is no in-place
   upgrade. Create a new machine and do not follow 1.x instructions.
-- Machines created by 2.x boot in 3.0, on the bundle's OpenAVB and OpenSEP.
-  Templates are kept per series, so the first 3.0 creation for each device and
-  iOS version builds a new template.
+- Machines created by 2.x boot in 3.0 once rebound: Launchpad 3.0 refuses to
+  start a machine still bound to a 2.x bundle ("Requires VPhone.bundle 3.0.x").
+  With the user's consent, run `vm set-bundle <name> <3.0.x>
+  --update-environment` on the stopped machine. Templates are kept per
+  series, so the first 3.0 creation for each device and iOS version builds a
+  new template.
 
 ## Creating a machine
 

@@ -10,7 +10,7 @@
 vphone-cli vm config <name> --network tunnel
 ```
 
-在 Launchpad 中，在虚拟机 Settings…（设置）的 Network（网络）部分选择 `tunnel`。bundle 必须在 `vphone-cli vm config --help` 中列出 `tunnel`；较旧的 bundle 会拒绝该设置。
+在 Launchpad 中，在虚拟机 Settings…（设置）的 Network（网络）部分选择 `tunnel`。
 
 ## 检查是否生效
 
@@ -74,7 +74,7 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --int
 
 这两个选项都要求在 `tunnel` 模式下同时设置 `--intercept`。客户机的每个 UDP 流都会占用一个代理关联。拦截采用失败即关闭：如果代理拒绝或无法连接该关联，数据报会被丢弃，绝不会通过直连套接字发送。启用后，`vphone-cli vm info <name>` 会显示 `udp` 和 `dns <ip>`。用 `--no-intercept-udp` 和 `--no-intercept-dns` 关闭；`--no-intercept` 也会同时清除这两项。
 
-早于 2.17.2 的 bundle 会忽略 `intercept`，让客户机直接连接，客户机的流量会绕过代理且不会报错。这类 bundle 的 `vm config` 在保存时还会把这项设置从虚拟机清单中删掉。开启拦截的机器请使用 2.17.2 或更高版本。
+早于 2.17.2 的 vphone 2.x 版本会忽略 `intercept`，并在保存时把它从虚拟机清单中删掉；不要用这类版本打开开启了拦截的虚拟机。
 
 ### 凭据
 
@@ -97,7 +97,7 @@ PROXY_PASS="$(security find-generic-password -s <item> -w)" vphone-cli vm launch
 ## 限制
 
 - **仅支持 IPv4。** 客户机不会获得 IPv6 地址，IPv6 流量会被丢弃。
-- **除转发端口外，只能向外连接。** Mac 或局域网上的任何设备都无法通过这个网络访问客户机，[端口转发](port-forwarding.md)中列出的端口除外。USB 访问（`iproxy`、`ideviceinstaller`）和 `vphone.sock` 不使用客户机网络，因此仍可正常使用。`.local` 名称也能通过 USB 链路访问客户机；见[网络上的名称](names.md)。
+- **除转发端口外，只能向外连接。** Mac 或局域网上的任何设备都无法通过这个网络访问客户机，[端口转发](port-forwarding.md)中列出的端口除外。USB 访问（`iproxy`、`ideviceinstaller`）和 `vphone.sock` 不使用客户机网络，因此仍可正常使用。客户机不在 Mac 自己的 usbmuxd 上：请用 `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock` 让这些工具指向该虚拟机自己的 usbmuxd，虚拟机运行时 `vphone-cli vm info <name>` 会输出这个地址。
 - **ping 只能到达网关。** 发往互联网的 ICMP 不会被转发，因此即使 TCP 和 UDP 正常，在客户机中运行 `ping 1.1.1.1` 也会失败。
 - **吞吐量受限于 `vphone-hv`。** 每个数据包都在该进程中处理。下载和视频都能正常使用。
 

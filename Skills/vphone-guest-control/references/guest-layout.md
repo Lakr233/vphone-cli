@@ -40,7 +40,7 @@ the host-guest protocol; read them as they are. Both null means there is no
 bootstrap yet (a read-only `/` is not evidence of a rootful one).
 
 Prefer **roothide**. tvOS and HomePod guests have only roothide:
-`vm create --bootstrap rootless` is refused for them.
+`vphone-cli vm create --bootstrap rootless` is refused for them.
 
 ## Installing the bootstrap
 
@@ -51,11 +51,13 @@ manager needs. Three ways:
   the sheet. Holding Option shows **Install Bootstrap from File…** (a local
   Irisin `.deb`). The item is enabled only when vphoned advertises
   `bootstrap_install`.
-- **At creation:** Launchpad's `vm create` has no bootstrap option; create the
-  machine, then use RPC below. Standalone `vphone-cli vm create <name>
-  --bootstrap roothide`, run in a terminal, installs the bootstrap and then
-  `owngoal-bootstrap-vphone` during first boot (not with `--skip-first-boot`).
-  Do not pass it through `vphone-launchpad-cli exec`: `exec` has no terminal.
+- **At creation:** `vphone-launchpad-cli vm create <name> --bootstrap
+  --bootstrap-packages` installs Irisin after the first boot, then
+  `owngoal-bootstrap-vphone`, as New Machine's Package Environment boxes do.
+  `--bootstrap-packages` needs `--bootstrap`. Standalone `vphone-cli vm create
+  <name> --bootstrap roothide`, run in a terminal, does the same during first
+  boot (not with `--skip-first-boot`). Do not pass it through
+  `vphone-launchpad-cli exec`: `exec` has no terminal.
 - **Over RPC:**
 
   ```sh
@@ -98,7 +100,8 @@ operation. Do not recreate these by hand.
 
 ## First package install
 
-A machine created with `--bootstrap roothide` has this already. Otherwise call
+A machine created with `--bootstrap --bootstrap-packages` (or `vphone-cli vm
+create --bootstrap roothide`) has this already. Otherwise call
 `bootstrap.packages` (above), which runs Irisin's Bootstrap Install for
 `owngoal-bootstrap-vphone` from Irisin's recommended repositories; progress is
 in `bootstrap.status`. By hand in the guest UI:
@@ -140,11 +143,13 @@ it in the jbroot's `var/mobile`, which goes with the root.
 
 ssh exists only after `openssh-server` is installed (see above); a fresh guest
 refuses port 22. `iproxy`, `idevice_id` and `ideviceinstaller` are third-party
-libimobiledevice tools; ask the user before installing them. Reach the guest
-through the host's usbmuxd with `iproxy`:
+libimobiledevice tools; ask the user before installing them. They reach the
+guest only through the machine's own usbmuxd socket, not the Mac's; `vphone-cli
+vm info <name>` prints the `USBMUXD_SOCKET_ADDRESS` line while the machine runs:
 
 ```sh
-UDID=$(idevice_id -l | head -1)
+export USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock
+UDID=<udid>                          # the machine's udid, from vm list
 iproxy 2222 22 -u "$UDID" &
 ssh -p 2222 mobile@127.0.0.1         # the credentials are not documented in the repo; ask the user
 ```

@@ -28,7 +28,7 @@ vphone-cli vm launch <name>
 
 ## App 因 `EXC_GUARD` / `GUARD_TYPE_MACH_PORT` 退出
 
-内核补丁 `kernel-boot-thread_guard_violation` 会阻止致命的 Mach 端口守卫投递。它只适用于 iOS 18 基础系统，因为在这类系统上启动需要它，所有预设都会在这类系统上开启它。其他基础系统无法选择这个补丁，因此在 26.x 基础系统上触发这个守卫的 App 仍会退出。见 [issue #291](https://github.com/Lakr233/vphone-cli/issues/291)。
+内核补丁 `kernel-boot-thread_guard_violation` 会阻止致命的 Mach 端口守卫投递。它只适用于 iOS 16、17 或 18 基础系统；iOS 18 基础系统需要它才能启动，所有预设都会在这类系统上开启它。其他基础系统无法选择这个补丁，因此在 26.x 基础系统上触发这个守卫的 App 仍会退出。见 [issue #291](https://github.com/Lakr233/vphone-cli/issues/291)。
 
 ## 恢复或首次启动失败
 

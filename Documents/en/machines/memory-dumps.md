@@ -29,7 +29,7 @@ The reply comes when the file is written. It gives the file, its size and the by
 
 ## What the image contains
 
-The folder holds `physical.elf`, an ELF core with one `PT_LOAD` for the guest's DRAM and one for the firmware carve-outs below it; each segment's address is the guest physical address. A `VPHONE` note (type `0x5650`) holds JSON naming the machine, the guest's kernel, its physical address and the root of its page tables. Use it with tools that read physical memory, or to translate addresses through the guest's page tables yourself.
+The folder holds `physical.elf`, an ELF core with one `PT_LOAD` for the guest's DRAM, at its guest physical address. A `VPHONE` note (type `0x5650`) holds JSON naming the machine, the guest's kernel, its physical address and the root of its page tables. Use it with tools that read physical memory, or to translate addresses through the guest's page tables yourself.
 
 The kernel's registers, read through the guest's kernel debug stub, also confirm where DRAM starts. When the stub cannot be reached, for example while a debugger is attached to it, the image is still saved, and the note says that the kernel was not found and that DRAM's base is unverified, with every base found in guest memory. An app in the guest can plant such a value.
 

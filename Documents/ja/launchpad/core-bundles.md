@@ -23,7 +23,7 @@ Launchpad の各マシンは、インストールされた 1 つの `VPhone.bund
 3. 既存のマシンをそのバンドルに移します。`--update-environment` は新しい vphoned とフック用の dylib も配置し直すため、マシンを停止しておく必要があります。
 
    ```sh
-   vphone-launchpad-cli vm set-bundle research-01 2.4.0-local.1a2b3c4d --update-environment
+   vphone-launchpad-cli vm set-bundle research-01 3.0.0-local.1a2b3c4d --update-environment
    ```
 
    環境の更新には、この仮想マシン用に記録された `PatchPlan.plist` が必要です。ファイルが存在しない場合、読み取れない場合、またはデコードできない場合は、`Disk.img` を開く前に更新が停止します。この仮想マシンのバックアップに対応するプランがあれば、復元してから再試行してください。プランが一度も記録されていない旧バージョンの仮想マシンでは、この更新を実行できません。
@@ -38,7 +38,7 @@ Launchpad の各マシンは、インストールされた 1 つの `VPhone.bund
    vphone-launchpad-cli vm stop research-01
    ```
 
-ヘルパーの認証は 5 分間有効です。期限が切れた後、ヘルパーを必要とする最初の手順では、ウィンドウで操作した場合と同じく、Mac で管理者パスワードを求められます。
+ヘルパーを必要とする最初の手順では、ウィンドウで操作した場合と同じく、Mac で管理者パスワードを求められます。Launchpad はその認証を終了するまで保持します。
 
 既存の仮想マシンで永続シェーダキャッシュを有効にするための、1 回限りのカーネルとゲストの更新については、[永続シェーダキャッシュ](../storage/shader-cache.md)をご覧ください。
 
@@ -51,14 +51,14 @@ vphone-launchpad-cli bundle install-local /path/to/A/VPhone.bundle --keep-defaul
 vphone-launchpad-cli bundle install-local /path/to/B/VPhone.bundle --keep-default
 vphone-launchpad-cli bundle list        # note both versions
 
-vphone-launchpad-cli vm create cmp-a --bundle 2.4.0-local.aaaaaaaa
-vphone-launchpad-cli vm create cmp-b --bundle 2.4.0-local.bbbbbbbb
+vphone-launchpad-cli vm create cmp-a --bundle 3.0.0-local.aaaaaaaa
+vphone-launchpad-cli vm create cmp-b --bundle 3.0.0-local.bbbbbbbb
 ```
 
 この方法で作成したマシンは、3 つの層すべてが異なります（下記をご覧ください）。1 つのブートチェーンでホストプログラムとゲスト環境だけを比較するには、ウィンドウでマシンを複製し、そのコピーの紐付けを変更します。
 
 ```sh
-vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environment
+vphone-launchpad-cli vm set-bundle cmp-b 3.0.0-local.bbbbbbbb --update-environment
 ```
 
 `vm list` に、各層がどのバンドルから来たかが表示されます。`bundle remove` は、マシンが紐付いているバージョンを拒否します。先にそれらのマシンの紐付けを変更するか、削除してください。
@@ -82,8 +82,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 | パッチ | 反映されるタイミング |
 | --- | --- |
 | ゲストパッチ | 次の `cfw update-environment` |
-| AVPBooter | 次の `fw patch` |
-| カーネルパッチ | `cfw update-kernel`（データを保持し、復元ツリーは不要） |
+| カーネルパッチ | `cfw update-kernel`（データを保持し、復元ツリーは不要）。システムをカスタマイズして復元したマシン（`minimal`）では復元のみ |
 | ブートチェーンの残り（TXM、DeviceTree、LLB） | 復元のみ（ゲストは消去されます） |
 
 `cfw install` と `cfw update-kernel` は、`Disk.img` を開く前に、記録済みの `PatchPlan.plist` を確認します。パッチプランは読み取り可能で、`Preset` と `EnabledPatches` の両方を含む必要があります。プランがない場合は、`PatchSelection.plist`、`PatchReceipt.plist`、`PatchPreset.plist` のいずれも存在しない場合に限り、両コマンドを続行できます。

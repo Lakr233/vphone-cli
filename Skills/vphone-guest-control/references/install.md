@@ -87,9 +87,9 @@ they are bound to; see [machines](machines.md#core-bundle-of-a-machine).
 `bundle list` shows per version: `default`, `machines` (bound to it),
 `accepted`, `policy`, `preflight`, `preflightDetail`, `cdhashes`, `path`.
 
-Always pass an explicit version. `latest` means the newest release by publish
-date, prereleases included, and it is installed and made the default at once,
-so it can land in a newer series than Launchpad. Read Launchpad's version with
+Always pass an explicit version. `latest` means the newest release of
+Launchpad's own series by publish date, prereleases included, and it is
+installed and made the default at once. Read Launchpad's version with
 `/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/vphone-launchpad.app/Contents/Info.plist`
 (`status` does not report it), then pick the newest non-prerelease `X.Y.z` of the
 same `X.Y` from `gh release list -R Lakr233/vphone-cli` or the releases page.

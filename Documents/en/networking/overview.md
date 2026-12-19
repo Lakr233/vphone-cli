@@ -12,7 +12,7 @@ Each VM has one network mode. This page shows how to pick it and how to unplug a
 
 In `nat` and `tunnel` the guest's network card is implemented inside `vphone-hv`, and the guest's connections follow the Mac's routing table like any other app's, so a VPN or a proxy app on the Mac carries them. See [How it works](tunnel.md#how-it-works).
 
-The mode is stored in the VM's `config.plist` and read when the VM starts, so a change applies from the next launch.
+The mode is stored in the VM's `config.plist` and read when the VM starts, so a change applies from the next launch. A machine set to `bridged` in 2.x starts in `nat`, and its fixed address is dropped because it belonged to the LAN; give it a new one with `vm config --ip` if you need one.
 
 ## Choose a mode
 
@@ -31,8 +31,6 @@ vphone-cli vm config <name> --network tunnel
 # or through Launchpad
 vphone-launchpad-cli exec vm config <name> --network tunnel
 ```
-
-`tunnel` needs a `VPhone.bundle` that lists it in `vphone-cli vm config --help`. An older bundle rejects the setting.
 
 ## Unplug a running VM
 

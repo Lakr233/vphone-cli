@@ -69,11 +69,11 @@ Launchpad 未运行时，CLI 会启动它。由 CLI 启动的 Launchpad 会隐�
 | --- | --- |
 | `cfw install <name>` | 安装 CFW。适用时，辅助程序会把临时工作文件放在虚拟机资料库所在的外置宗卷上 |
 | `cfw update-environment <name>` | 重新部署 bundle 的客户机资源（vphoned、hook dylib）；其他内容不变 |
-| `cfw update-kernel <name>` | 按虚拟机当前的补丁选择重新为 kernelcache 打补丁，并替换到 Preboot 中，保留数据。这是在已安装的虚拟机上更改内核补丁且保留数据的方式；不需要恢复目录 |
+| `cfw update-kernel <name>` | 按虚拟机当前的补丁选择重新为 kernelcache 打补丁，并替换到 Preboot 中，保留数据。这是在已安装的虚拟机上更改内核补丁且保留数据的方式；不需要恢复目录。以定制系统恢复的虚拟机（`minimal`）只能通过重新恢复更改内核 |
 
 ### 客户机
 
-`guest` 命令和 `--wait` 通过虚拟机的 `vphone.sock` 通信，每次启动都会提供这个套接字。2.0.9 及更早版本的 bundle 只为带窗口启动的虚拟机提供它。
+`guest` 命令和 `--wait` 通过虚拟机的 `vphone.sock` 通信，每次启动都会提供这个套接字。
 
 | 命令 | 作用 |
 | --- | --- |
@@ -91,7 +91,7 @@ Launchpad 未运行时，CLI 会启动它。由 CLI 启动的 Launchpad 会隐�
 
 ## 创建虚拟机
 
-`vm create` 运行 New Machine 流程，绑定到 `--bundle <version>` 或默认 bundle。虚拟机从模板克隆，模板不存在时会先构建（2.9）；使用 `--no-template` 时则单独恢复。
+`vm create` 运行 New Machine 流程，绑定到 `--bundle <version>` 或默认 bundle。虚拟机从模板克隆，模板不存在时会先构建；使用 `--no-template` 时则单独恢复。
 
 ```sh
 vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
@@ -101,7 +101,7 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | --- | --- |
 | `--bundle <version>` | 把虚拟机绑定到这个已安装的版本，而不是默认版本 |
 | `--device <product-type>` | 创建其他设备；见下文“其他设备” |
-| `--preset <preset>` | 预设名称，或预设 plist 的路径（2.14），虚拟机会保留一份副本 |
+| `--preset <preset>` | 预设名称，或预设 plist 的路径，虚拟机会保留一份副本 |
 | `--block <patch>`、`--allow <patch>` | 关闭或开启预设中的某个补丁；可重复使用。见下文“补丁覆盖” |
 | `--no-template` | 单独恢复虚拟机，而不是从模板克隆。精简开关中只有 `--slim` 适用：`on`（默认）让这台虚拟机自己做一次初始化启动，会跳过设置助理；`off` 则从设置助理开始 |
 | `--slim on\|off`、`--trim …`、`--keep-languages …`、`--service-profile …`、`--remove-apps …`、`--keep-apps …` | `vphone-cli vm create` 的精简开关。与 New Machine 中一样，Apple 账户随精简的服务配置一起关闭 |
@@ -120,12 +120,12 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | iPad 产品类型 | iPadOS | 见 [iPadOS 客户机](../firmware/ipados.md) |
 | `AppleTV5,3` | Apple TV HD | 始终单独恢复，不做精简；除非 `--preset` 指定了其他预设，否则使用 `tvos` 预设 |
 | `AppleTV14,1` | Apple TV 4K（第 3 代） | 同上，使用 `tvos-4k` 预设，用户空间来自目录中的 OTA |
-| `AppleTV18,1` | Apple TV 4K（第 4 代） | 需要 Launchpad 和 Core Bundle 2.13。选择 `tvos-4k`，单独恢复且不做精简，并使用叠加在 Apple TV HD 基础之上的完整 OTA 中的 tvOS 27.2 beta（`24K120`）。创建需要 macOS 27。实际启动测试尚未完成；见[适配记录](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation) |
+| `AppleTV18,1` | Apple TV 4K（第 4 代） | 选择 `tvos-4k`，单独恢复且不做精简，并使用叠加在 Apple TV HD 基础之上的完整 OTA 中的 tvOS 27.2 beta（`24K120`）。创建需要 macOS 27。实际启动测试尚未完成；见[适配记录](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation) |
 
 另有两种情况会通过辅助程序以 root 身份运行某些步骤：
 
 - `--preset minimal`（Minimal：原装的启动链、内核和 TXM，在恢复前定制系统）也会单独恢复且不做精简，它的 `fw patch` 通过辅助程序以 root 身份运行。它的用户空间调试选项（`vphone-cli fw patches` 中 Features 下的 `userspace-debugging`）相当于对其列出的每个补丁使用 `--allow`。开发者模式由客体自己开关，与 iPhone 相同：设置 › 隐私与安全性 › 开发者模式，重新启动，并在客体启动时显示的界面上确认（`llb-exp-nvram_scrub_bypass` 让这个请求通过 LLB）。之后，免费个人团队用 Xcode 构建的 App 无需 Apple 的服务器即可安装并运行（`filesystem-exp-internal_release_type`，适用于 iPhone 和 iPad）。它的 Trusted darwinOS environment 选项（`trusted-darwinos`，即 `--allow filesystem-exp-trusted_darwinos`）会把 iPhone 或 iPad 以 trusted darwinOS 环境恢复，并加入 cloudOS 的 cryptexctl，这样就能在客体运行时安装 cryptex（VM 窗口中的 Apps › Install Cryptex…，参阅 [Cryptex](../machines/cryptexes.md)），选项下方的说明列出了它的影响。此后客体会强制执行 Restricted Execution Mode，并且开发者模式无法使用：TXM 在此只运行平台代码，因此用 Xcode 构建的 App 无法启动。更改该选项只有在重新恢复后才会生效。
-- 对于 cloudOS 不含 vphone600 组件的虚拟机（使用其版本自己的 cloudOS、手表、iOS 18 客户机），`fw kernelcache` 以你的身份构建 kernelcache 组合。使用 Core Bundle 2.17 及更早版本时，它只负责准备，再由辅助程序以 root 身份链接。
+- 对于 cloudOS 不含 vphone600 组件的虚拟机（使用其版本自己的 cloudOS、手表、iOS 18 客户机），`fw kernelcache` 以你的身份构建 kernelcache 组合。
 
 ### 补丁覆盖
 
@@ -137,7 +137,7 @@ vphone-launchpad-cli exec fw patches --preset <preset>
 
 Launchpad 从这次创建所用的 bundle 中读取该目录，拒绝没有任何补丁集声明的标识符以及同时被阻止和允许的标识符，并像 `fw set-patches` 一样只保留与预设不同的部分。然后它按照 New Machine 的方式把它们分为两类：
 
-- **启动链补丁**（AVPBooter、iBSS、iBEC、LLB、TXM、kernelcache、DeviceTree …）属于模板的键。Find Template 会查找带有这些补丁构建的模板，模板构建会在 `fw patch` 之前用 `fw set-patches` 记录它们。
+- **启动链补丁**（iBSS、iBEC、LLB、TXM、kernelcache、DeviceTree …）属于模板的键。Find Template 会查找带有这些补丁构建的模板，模板构建会在 `fw patch` 之前用 `fw set-patches` 记录它们。
 - **客户机补丁**不属于模板。克隆会用 `fw set-patches` 记录它们，Apply Guest Patches 步骤会在首次启动前通过辅助程序用 `cfw update-environment` 写入。因此，只有客户机覆盖设置时会复用普通模板。
 
 结果中的 `patches` 对象包含预设、`blocked` 和 `allowed` 覆盖设置，以及应用到克隆上的 `guest` 覆盖设置。使用 `--no-template` 时，所有覆盖设置都会进入虚拟机自己的恢复。`--from` 不接受 `--block` 和 `--allow`：重试会沿用这次创建的补丁。

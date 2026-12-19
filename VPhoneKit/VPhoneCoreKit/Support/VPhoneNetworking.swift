@@ -149,9 +149,8 @@ public struct VPhoneNetworkPlan: Equatable, Sendable {
     public let guestIPv4: VPhoneGuestIPv4Setting?
     public let portForwards: [PortForward]
     /// The guest's mDNS name, without `.local`; nil leaves the guest's own.
-    /// The guest announces it in every mode, `none` included: besides its
-    /// NIC it has the virtual iPhone's USB network link to the Mac (`en1` in
-    /// the guest, a 169.254 address on the Mac), where mDNS runs too.
+    /// The guest announces it on its own network inside `vphone-hv`, which
+    /// the Mac does not join, so the name does not resolve on the Mac.
     public let localHostName: String?
     /// Whether vphoned registers this Mac's `.local` name with the guest's
     /// mDNSResponder, pointing at `macAddressForGuest`.

@@ -18,7 +18,7 @@ vphone-cli vm export myphone --out myphone.tzst
 
 ```sh
 vphone-cli host preflight
-vphone-cli vm create myphone \
+sudo vphone-cli vm create myphone \
   --iphone-source /path/to/iPhone17,3_Restore.ipsw \
   --cloudos-source /path/to/cloudOS.ipsw
 ```
@@ -26,7 +26,7 @@ vphone-cli vm create myphone \
 创建过程依次经过以下阶段：准备、固件补丁、在线 DFU 恢复、在宿主机上装载并安装 CFW、首次图形界面启动。
 
 - 需要联网获取恢复票据。
-- 安装 CFW 需要 root 权限。bundle 不带授权对话框或提权辅助程序，因此需要你自己提供 root 权限。
+- 安装 CFW 需要 root 权限。bundle 不带授权对话框或提权辅助程序，因此 `vm create` 构建模板或虚拟机时，请用 `sudo` 运行它。从现有模板克隆不需要 root。
 - 默认虚拟磁盘为 64 GB。
 
 成功时会以 `[+] First boot: vphoned ping succeeded.` 和 `CFW VM created; vphoned connected. Guest user environment is untouched.` 结束。之后虚拟机会停止：这次 ping 证明 vphoned 在该次启动中作出了响应，同时不会留下运行中的虚拟机。
@@ -52,7 +52,7 @@ vphone-cli vm create myphone \
 
 ### 模板
 
-默认情况下，流程会先构建一个[模板](../storage/templates.md)，再从模板克隆出虚拟机。之后对同一设备、同一 iOS 和 cloudOS 构建版本、同一预设和磁盘大小运行 `vm create` 时，会直接从该模板克隆，不再重新恢复。传入 `--no-template` 可单独构建虚拟机。
+默认情况下，流程会先构建一个[模板](../storage/templates.md)，再从模板克隆出虚拟机。之后对同一设备、同一 iOS 和 cloudOS 构建版本、同一预设、磁盘大小和 `VPhone.bundle` 系列运行 `vm create` 时，会直接从该模板克隆，不再重新恢复；换了新系列（例如从 2.x 换到 3.0）则会构建新模板。传入 `--no-template` 可单独构建虚拟机。
 
 ### 补丁与固件准备
 
@@ -127,7 +127,7 @@ vphone-cli vm launch myphone --dfu &
 vphone-cli restore myphone
 vphone-cli vm stop myphone
 
-vphone-cli cfw install myphone
+sudo vphone-cli cfw install myphone
 vphone-cli vm launch myphone
 ```
 

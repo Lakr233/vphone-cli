@@ -28,7 +28,7 @@ vphone-cli host preflight
 
 ## 管理员密码
 
-用 IPSW 创建虚拟机时会请求一次管理员密码，因为 `cfw install` 需要以 root 身份挂载客户机磁盘。Launchpad 通过它的辅助程序完成这一步。从现有模板克隆虚拟机和运行虚拟机都不需要 root。
+用 IPSW 创建虚拟机时会请求一次管理员密码，因为 `cfw install` 需要以 root 身份挂载客户机磁盘。Launchpad 通过它的辅助程序完成这一步。从现有模板克隆虚拟机不需要 root，除非克隆时覆盖了客户机补丁；运行虚拟机也不需要 root。
 
 ## 单独构建 vphone-hv
 

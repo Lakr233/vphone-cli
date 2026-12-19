@@ -10,7 +10,7 @@
 vphone-cli vm config <name> --network tunnel
 ```
 
-Launchpad では、マシンの Settings… の Network セクションで `tunnel` を選びます。バンドルの `vphone-cli vm config --help` に `tunnel` が表示される必要があります。古いバンドルはこの設定を拒否します。
+Launchpad では、マシンの Settings… の Network セクションで `tunnel` を選びます。
 
 ## 動作を確認する
 
@@ -74,7 +74,7 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --int
 
 どちらのフラグも `tunnel` モードで `--intercept` が必要です。ゲストの UDP フロー 1 つにつき、プロキシのアソシエーションを 1 つ使います。フェイルクローズで動作し、プロキシがアソシエーションを拒否した場合や到達できない場合、データグラムは破棄され、直接ソケットで送られることはありません。有効な場合、`vphone-cli vm info <name>` に `udp` と `dns <ip>` が表示されます。無効にするには `--no-intercept-udp` と `--no-intercept-dns` を使います。`--no-intercept` は両方も解除します。
 
-2.17.2 より古い bundle は `intercept` を無視してゲストを直接接続するため、ゲストの通信はエラーなしでプロキシを迂回します。そうした bundle の `vm config` は、保存時にこの設定を VM マニフェストから削除します。インターセプトを使うマシンでは 2.17.2 以降を使ってください。
+2.17.2 より前の vphone 2.x リリースは `intercept` を無視し、保存時にこの設定を VM マニフェストから削除します。インターセプトを使うマシンをそれらで開かないでください。
 
 ### 認証情報
 
@@ -97,7 +97,7 @@ Launchpad から起動した VM には Launchpad の環境が渡され、この�
 ## 制限
 
 - **IPv4 のみ。** ゲストには IPv6 アドレスが割り当てられず、IPv6 の通信は破棄されます。
-- **転送したポートを除き、外向きのみ。** [ポート転送](port-forwarding.md)で指定したポート以外では、Mac や LAN からこのネットワークを通じてゲストに到達することはできません。USB 経由のアクセス（`iproxy`、`ideviceinstaller`）と `vphone.sock` はゲストのネットワークを使わないため、引き続き動作します。`.local` 名でも USB リンク経由でゲストに到達できます。[ネットワーク上の名前](names.md)をご覧ください。
+- **転送したポートを除き、外向きのみ。** [ポート転送](port-forwarding.md)で指定したポート以外では、Mac や LAN からこのネットワークを通じてゲストに到達することはできません。USB 経由のアクセス（`iproxy`、`ideviceinstaller`）と `vphone.sock` はゲストのネットワークを使わないため、引き続き動作します。ゲストは Mac 自身の usbmuxd には現れません。これらのツールには `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock` でマシンの usbmuxd を指定してください。このパスは、マシンの実行中に `vphone-cli vm info <name>` が表示します。
 - **ping はゲートウェイにしか届きません。** インターネットへの ICMP は転送されないため、TCP と UDP が動作していても、ゲストでの `ping 1.1.1.1` は失敗します。
 - **スループットは `vphone-hv` によって制限されます。** すべてのパケットはこのプロセスで処理されます。ダウンロードやビデオは問題なく動作します。
 

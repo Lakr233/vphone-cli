@@ -17,7 +17,7 @@ vphone-launchpad-cli vm create iphone17pro --device iPhone18,1
 使用 `vphone-cli` 时，传入该机型的 IPSW 和 cloudOS：
 
 ```sh
-vphone-cli vm create iphone17pro \
+sudo vphone-cli vm create iphone17pro \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/f768ecdf-e037-44e6-bfa6-949b6d127c4f/iPhone18,1_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 ```
@@ -59,7 +59,7 @@ iPhone 17 Pro、17 Pro Max 和 18 Pro 有启动验证记录；见[兼容性](com
 [iPad 有哪些不同](ipados.md)中列出的内容全部适用，但有两点区别：
 
 - 主板的 `/product` 值同样会替换 vphone600 的占位值，但 iPhone 主板保留手机特有的属性：灵动岛、便捷访问、OLED、音量按钮布局、CarPlay 和 Apple Watch 配对都取自主板，而不会被移除。补丁 ID 仍是 `devicetree-cfw-ipad_*`；它们是在 iPhone 使用之前命名的。
-- 不会为显示缩放比例给 LLB 打补丁。半虚拟化显示器的启动视频字表示 3x，这本来就是 iPhone 的缩放比例。
+- 不会为显示缩放比例给 LLB 打补丁。`vphone-hv` 会根据 `screenConfig` 写入该机型自己的缩放比例 3x。
 
 ## 另请参阅
 

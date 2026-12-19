@@ -26,10 +26,14 @@ The `VPhone` scheme produces `VPhone.bundle`, and `ValidateBundle.sh` checks it 
 | `Contents/MacOS/vphone-cli` | Unentitled command entry point |
 | `Contents/MacOS/vphone-hv` | VM and window process on `Hypervisor.framework`; public `com.apple.security.hypervisor` entitlement only |
 | `Contents/MacOS/libswiftCompatibilitySpan.vphone.dylib` | Swift back-deployment library for `vphone-hv` on macOS 15 |
-| `Contents/Resources/guest-resources/vphoned` | Pre-signed guest daemon with its own entitlements; the bundle contains no unsigned copy |
+| `Contents/MacOS/libvphone-kmutil-shim.dylib` | Inserted into the ad hoc signed `kmutil` that links a kernelcache mix without root |
+| `Contents/Frameworks/VPhonePatchKit.framework` | The patch API that `vphone-cli` and imported patch sets link against |
+| `Contents/Helpers/VPhoneLocation.app` | Asks macOS for the Mac's location and hands it to the guest |
+| `Contents/Resources/OpenAVB/OpenAVB.bin`, `Contents/Resources/OpenSEP/OpenSEP.bin` | The boot ROM and SEP ROM every machine starts from |
+| `Contents/Resources/guest-resources/vphoned` | Pre-signed guest daemon with its own entitlements, with `vphoned-tvos`, `vphoned-watchos` and `vphoned-visionos` beside it; the bundle contains no unsigned copy |
 | `Contents/Resources/guest-resources/*.dylib` | Guest libraries: launchd hook, SystemHook, camera hooks, the GPU compiler plugin, and the fixes and device adapters listed in [`VPhoneGuestComponents`](../../../VPhoneGuestComponents/README.md) |
 | `Contents/Resources/guest-resources/*.plist` | Guest launch daemon configuration, camera hook and MISFix filters |
-| `Contents/Resources` | Localized strings; no signing script or entitlement file is shipped |
+| `Contents/Resources` | Localized strings and licenses; no signing script or entitlement file is shipped |
 
 `Contents/MacOS` holds only programs that run on the Mac. `guest-resources` holds only files installed into the guest, and every Mach-O in it is built for iOS. `ValidateBundle.sh` enforces both rules.
 

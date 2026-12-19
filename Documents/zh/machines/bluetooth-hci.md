@@ -6,7 +6,7 @@
 
 它要求客户机是 iOS 26 或更高版本的 iPhone，并需要一个标准的 USB 蓝牙适配器。默认关闭，未启用时客户机不受影响。
 
-它不能与 `virtualBluetooth` 同时选择。安装程序会拒绝与它冲突的蓝牙补丁（例如 `system-bluetoothd-cfw-btvc_le_connection`）同时选中；请用 `fw set-patches` 屏蔽不需要的那个。
+它不能与 `system-bluetoothd-cfw-btvc_le_connection` 同时选择；安装程序会拒绝这一组合，因此请用 `fw set-patches` 屏蔽不需要的那个。
 
 ## 开启
 
