@@ -1,3 +1,4 @@
+#import "VPhoneAltimeterState.h"
 #import "VPhoneAttitudeSample.h"
 #import "VPhoneAttitudeMotionManager.h"
 #include "../Shared/AttitudeProcess.h"
@@ -284,6 +285,7 @@ __attribute__((constructor)) static void VPhoneAttitudeInstall(void) {
         configurationLock = [NSRecursiveLock new];
         sessions = [NSHashTable weakObjectsHashTable];
         VPhoneRawMotionInstall();
+        VPhoneAltimeterInstall();
         Class cls = NSClassFromString(@VP_ATTITUDE_MANAGER_CLASS);
         // Validate the entire ABI before installing any part of the hook.
         SEL selectors[] = {@selector(startDeviceMotionUpdates), @selector(startDeviceMotionUpdatesUsingReferenceFrame:),

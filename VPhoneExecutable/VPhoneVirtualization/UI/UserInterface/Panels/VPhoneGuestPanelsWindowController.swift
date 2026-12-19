@@ -12,7 +12,7 @@ enum VPhoneGuestPanel: CaseIterable {
     case crashLogs
     case services
     case controls
-    case accelerometer, magnetometer
+    case accelerometer, magnetometer, altimeter
     case gyroscope
     case attitude
     case foldPosture
@@ -27,6 +27,7 @@ enum VPhoneGuestPanel: CaseIterable {
         case .services: "services"
         case .controls: "display"
         case .accelerometer, .magnetometer: "motion_vectors"
+        case .altimeter: "motion_altimeter"
         case .gyroscope: "motion_gyroscope_toggle"
         case .attitude: "motion_attitude"
         case .foldPosture: "device_pose"
@@ -121,6 +122,20 @@ final class VPhoneGuestPanelsWindowController {
                 size: NSSize(width: 480, height: 640),
                 minSize: NSSize(width: 460, height: 400),
             ) { VPhoneControlsView(model: model) }
+        case .altimeter:
+            let model = VPhoneMotionModel(
+                ranges: VPhoneMotionSensor.altimeter.ranges,
+                barometric: true,
+                rejectionMessage: "Guest did not apply the sensor configuration",
+                read: { try await control.altimeter() },
+                write: { try await control.altimeter($0) },
+            )
+            return VPhoneGuestToolWindow(
+                title: VPhoneLocalization.text("Barometer & Altimeter"),
+                autosaveName: "vphone-panel-altimeter",
+                size: NSSize(width: 460, height: 380),
+                minSize: NSSize(width: 400, height: 340),
+            ) { VPhoneMotionView(model: model, sensor: .altimeter, connected: { control.isConnected }) }
         case .accelerometer, .magnetometer:
             let sensor: VPhoneMotionSensor = panel == .accelerometer ? .accelerometer : .magnetometer
             let model = VPhoneMotionModel(
