@@ -129,6 +129,11 @@ static const char *vpDeviceNameFor(const char *path) {
     return vpIsDeviceNameTarget(path) && access(VP_DEVICE_NAME, R_OK) == 0 ? VP_DEVICE_NAME : NULL;
 }
 
+// Preferences needs the cellular capability override before its imports bind.
+#ifndef VP_CELLULAR_HOOK
+#define VP_CELLULAR_HOOK "/usr/lib/libvphonecellular.dylib"
+#endif
+
 // The most libraries one process takes beside SystemHook.
 #define VP_INSERTED_LIBRARIES_MAX 4
 
@@ -146,6 +151,7 @@ static VPInsertedLibraries vpInsertedLibrariesFor(const char *path) {
     const char *const candidates[] = {
         vpMISFixFor(path),
         vpBatteryHealthFixFor(path),
+        path && vpPathHasSuffix(path, "/Preferences.app/Preferences") && access(VP_CELLULAR_HOOK, R_OK) == 0 ? VP_CELLULAR_HOOK : NULL,
         vpDeviceHubFixFor(path),
         vpDeviceNameFor(path),
     };

@@ -306,6 +306,7 @@ public enum FirmwarePatchSetCatalog {
         FirmwareGuestSystemPatchSet.prebootVirtualUSBDriverKit,
         RestoreRamDiskSealPatcher.patchIdentifier,
         "system-apps-cfw-attitude",
+        "system-apps-cfw-cellular",
         FirmwareGuestSystemPatchSet.signInSheets,
         FirmwareGuestSystemPatchSet.followUpGroups,
         "system-backboardd-boot-wirelessperception_lookup",

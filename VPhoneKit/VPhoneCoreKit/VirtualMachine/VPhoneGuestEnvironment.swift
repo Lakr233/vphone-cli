@@ -26,6 +26,7 @@ public enum VPhoneGuestEnvironment {
         "libvphonegyro.dylib",
         "libvphoneaccelerometer.dylib",
         "libvphoneattitude.dylib",
+        "libvphonecellular.dylib",
     ]
 
     /// What an Apple TV takes: the launchd hook and SystemHook, which give
@@ -41,6 +42,7 @@ public enum VPhoneGuestEnvironment {
         "libvphonevideodecode.dylib",
         "libprefsfix.dylib", "libsigninfix.dylib", "libvphoneios17desktop.dylib", "libvphoneios16migration.dylib", "libvphoneios16desktop.dylib",
         "libvphonegyro.dylib", "libvphoneaccelerometer.dylib", "libvphoneattitude.dylib",
+        "libvphonecellular.dylib",
         "libvphonehinge.dylib", "libvphonebthci.dylib", "libvphonefoldguard.dylib", "libvphonefolddisplay.dylib",
     ]
 }
