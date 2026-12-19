@@ -453,6 +453,23 @@ class VPhoneHostAutomationServer {
                 }
                 return Self.reply(ok: true, result: virtualMachine.pauseStatus)
 
+            case "snapshot.save":
+                guard let virtualMachine else {
+                    return Self.reply(ok: false, error: "the VM is not running")
+                }
+                guard let path = json["path"] as? String, path.hasPrefix("/") else {
+                    return Self.reply(ok: false, error: "snapshot.save requires an absolute path")
+                }
+                let exitAfter = (json["exit"] as? Bool) ?? false
+                let overwrite = (json["overwrite"] as? Bool) ?? false
+                try await virtualMachine.snapshotSave(to: path, overwrite: overwrite, keepPausedForExit: exitAfter)
+                if exitAfter {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        NSApp.terminate(nil)
+                    }
+                }
+                return Self.reply(ok: true, result: ["path": path, "exit": exitAfter, "overwrite": overwrite])
+
             case "memory.dump":
                 guard let virtualMachine else {
                     return Self.reply(ok: false, error: "the VM is not running")

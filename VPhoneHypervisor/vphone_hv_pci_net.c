@@ -109,6 +109,7 @@ static uint64_t vsock_now_ms(void) {
 static void *vsock_worker_main(void *arg) {
     vphone_pci_dev_t *dev = arg; uint8_t buf[4096];
     while (1) {
+        vphone_pci_worker_quiesce_point(dev->bus);
         struct pollfd pfds[VSOCK_MAX_CONNS + VSOCK_MAX_LISTENERS + 2];
         int conn_idx[VSOCK_MAX_CONNS + VSOCK_MAX_LISTENERS + 2];
         nfds_t nfds = 0;
@@ -166,6 +167,7 @@ static void *vsock_worker_main(void *arg) {
         if (timeout_nirq > 0U) vphone_pci_int_dispatch_irqs(dev->bus, timeout_irqs, timeout_nirq);
         if (poll(pfds, nfds, poll_timeout) <= 0) continue;
         if (pfds[0].revents & POLLIN) { uint8_t d[32]; while (read(dev->u.vsock.wakeup_pipe[0], d, sizeof(d)) > 0) {} }
+        if (atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) continue;
         pending_irq_t irqs[VSOCK_MAX_CONNS * 2]; uint32_t nirq = 0;
         const uint32_t max_irqs = VSOCK_MAX_CONNS * 2;
         pthread_mutex_lock(&dev->lock);
@@ -463,6 +465,7 @@ static void *net_worker_main(void *arg) {
     uint8_t *rxbuf = malloc(65536U);
     if (!rxbuf) return NULL;
     while (1) {
+        vphone_pci_worker_quiesce_point(dev->bus);
         struct pollfd pfds[2];
         nfds_t nfds = 0;
         pthread_mutex_lock(&dev->lock);
@@ -478,6 +481,7 @@ static void *net_worker_main(void *arg) {
             uint8_t drain[32];
             while (read(dev->u.net.wakeup_pipe[0], drain, sizeof(drain)) > 0) {}
         }
+        if (atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) continue;
         if (nfds > 1 && (pfds[1].revents & POLLIN)) {
             pending_irq_t irq = {0};
             bool notify = false;

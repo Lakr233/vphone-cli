@@ -26,7 +26,9 @@ do {
         // to `vphone-hv` and report back whatever it exits with.
         let manifest = try VPhoneVirtualMachineManifest.load(from: boot.config)
         let bundle = VPhoneBundle(url: boot.config.deletingLastPathComponent(), manifest: manifest)
-        if !boot.dfu {
+        if let snapDir = boot.snapshotLoad, !snapDir.isEmpty {
+            try VPhoneBundleActivity.requireStopped(bundle)
+        } else if !boot.dfu {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         }
         let cwd: URL? = boot.vphonedBin == ".vphoned.signed" ? bundle.url : nil

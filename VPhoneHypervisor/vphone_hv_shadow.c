@@ -1148,3 +1148,45 @@ void vphone_shadow_get_stats(const vphone_shadow_t *sh, uint32_t *roots, uint64_
     if (tlbis) *tlbis = sh->tlbis;
     os_unfair_lock_unlock(lk);
 }
+
+typedef struct {
+    uint64_t l2_pa[L2_OWNER_SZ];
+    uint64_t owner[L2_OWNER_SZ];
+    uint64_t shared_l2_pas[MAX_SHARED_L2_PAS];
+    uint64_t shared_l2_gen;
+    int32_t  l2_owner_overflow;
+    int32_t  _pad;
+} vphone_shadow_l2_snap_t;
+
+size_t vphone_shadow_save_shared_l2(void *buf, size_t cap) {
+    if (!buf || cap < sizeof(vphone_shadow_l2_snap_t)) return sizeof(vphone_shadow_l2_snap_t);
+    vphone_shadow_l2_snap_t *st = calloc(1, sizeof(*st));
+    if (!st) return 0;
+    for (uint32_t i = 0; i < L2_OWNER_SZ; i++) {
+        st->l2_pa[i] = atomic_load_explicit(&g_l2_owner[i].l2_pa, memory_order_acquire);
+        st->owner[i] = atomic_load_explicit(&g_l2_owner[i].owner, memory_order_acquire);
+    }
+    for (uint32_t i = 0; i < MAX_SHARED_L2_PAS; i++) {
+        st->shared_l2_pas[i] = atomic_load_explicit(&g_shared_l2_pas[i], memory_order_acquire);
+    }
+    st->shared_l2_gen = atomic_load_explicit(&g_shared_l2_gen, memory_order_acquire);
+    st->l2_owner_overflow = atomic_load_explicit(&g_l2_owner_overflow, memory_order_acquire);
+    memcpy(buf, st, sizeof(*st));
+    free(st);
+    return sizeof(vphone_shadow_l2_snap_t);
+}
+
+int vphone_shadow_load_shared_l2(const void *buf, size_t len) {
+    if (!buf || len != sizeof(vphone_shadow_l2_snap_t)) return -1;
+    const vphone_shadow_l2_snap_t *st = (const vphone_shadow_l2_snap_t *)buf;
+    for (uint32_t i = 0; i < L2_OWNER_SZ; i++) {
+        atomic_store_explicit(&g_l2_owner[i].l2_pa, st->l2_pa[i], memory_order_release);
+        atomic_store_explicit(&g_l2_owner[i].owner, st->owner[i], memory_order_release);
+    }
+    for (uint32_t i = 0; i < MAX_SHARED_L2_PAS; i++) {
+        atomic_store_explicit(&g_shared_l2_pas[i], st->shared_l2_pas[i], memory_order_release);
+    }
+    atomic_store_explicit(&g_l2_owner_overflow, st->l2_owner_overflow, memory_order_release);
+    atomic_store_explicit(&g_shared_l2_gen, st->shared_l2_gen + 1ULL, memory_order_release);
+    return 0;
+}

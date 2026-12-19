@@ -380,9 +380,11 @@ static void *snd_cap_worker_main(void *arg) {
     vphone_pci_dev_t *dev = arg;
     uint8_t pbuf[4096];
     while (1) {
+        vphone_pci_worker_quiesce_point(dev->bus);
         pending_irq_t irq = {0};
         pthread_mutex_lock(&dev->lock);
         while (!dev->u.snd.stop &&
+               !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire) &&
                (!dev->u.snd.streams[1].running || !dev->vqs[3].enable || !vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[3]))) {
             if (!dev->u.snd.streams[1].running) {
                 pthread_cond_wait(&dev->u.snd.cap_cv, &dev->lock);
@@ -392,6 +394,10 @@ static void *snd_cap_worker_main(void *arg) {
             }
         }
         if (dev->u.snd.stop) { pthread_mutex_unlock(&dev->lock); break; }
+        if (atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
+            pthread_mutex_unlock(&dev->lock);
+            continue;
+        }
 
         uint64_t now = snd_mono_ns();
         uint32_t bps = snd_stream_bytes_per_sec(&dev->u.snd.streams[1]);
@@ -668,4 +674,14 @@ int vphone_pci_attach_snd_ex(vphone_pci_bus_t *bus, bool headless) {
 
 int vphone_pci_attach_snd(vphone_pci_bus_t *bus) {
     return vphone_pci_attach_snd_ex(bus, false);
+}
+
+void vphone_pci_int_snd_restore_queues(vphone_pci_dev_t *d) {
+    if (!d) return;
+    if (d->u.snd.streams[0].running && !d->u.snd.out_aq) {
+        d->u.snd.out_aq = snd_aq_open(d->u.snd.streams[0].format, d->u.snd.streams[0].rate, d->u.snd.streams[0].channels);
+    }
+    if (d->u.snd.streams[1].running) {
+        pthread_cond_broadcast(&d->u.snd.cap_cv);
+    }
 }

@@ -16,6 +16,10 @@ extension VPhoneBootCommand {
         print("[vphone] Loaded VM manifest from \(config.path)")
 
         let vmDir = config.deletingLastPathComponent()
+        if let snapDir = snapshotLoad, !snapDir.isEmpty {
+            let bundle = VPhoneBundle(url: vmDir, manifest: manifest)
+            try VPhoneBundleActivity.requireStopped(bundle)
+        }
         let isVisionOSGuest = manifest.guestDevice.family == .vision
         let restoredVisionOSVersion = isVisionOSGuest
             ? VPhoneRestoreInfo.load(fromBundle: VPhoneBundle(url: vmDir, manifest: manifest))?.ios.version
@@ -36,6 +40,7 @@ extension VPhoneBootCommand {
             kernelDebugPort: kernelDebugPort,
             isDFU: dfu,
             headless: noGraphics,
+            snapshotLoadDir: snapshotLoad,
             guestFamily: manifest.guestDevice.family,
             isPadGuest: manifest.guestDevice.isPad,
             usesTVOS: manifest.guestDevice.usesTVOS,

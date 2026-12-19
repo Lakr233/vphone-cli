@@ -71,6 +71,9 @@ public struct VPhoneBootCommand: ParsableCommand {
     )
     public var installIPA: URL?
 
+    @Option(name: .customLong("snapshot-load"), help: "Restore VM from a warm snapshot directory")
+    public var snapshotLoad: String?
+
     public init() {}
 
     /// Construct a forwarding command without leaving any ArgumentParser
@@ -84,6 +87,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         kernelDebugPort: Int? = nil,
         vphonedBin: String = ".vphoned.signed",
         installIPA: URL? = nil,
+        snapshotLoad: String? = nil,
     ) {
         self.config = config
         self.dfu = dfu
@@ -93,6 +97,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         self.kernelDebugPort = kernelDebugPort
         self.vphonedBin = vphonedBin
         self.installIPA = installIPA
+        self.snapshotLoad = snapshotLoad
     }
 
     /// DFU mode is always headless.
@@ -194,6 +199,9 @@ public struct VPhoneBootCommand: ParsableCommand {
         }
         if let ipa = installIPA {
             args += ["--install-ipa", ipa.path]
+        }
+        if let snapshotLoad {
+            args += ["--snapshot-load", snapshotLoad]
         }
         return args
     }

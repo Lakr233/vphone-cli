@@ -1014,3 +1014,71 @@ void vphone_hv_trap_reset(void) {
     atomic_store_explicit(&g_preempted_pt_zero, 0, memory_order_relaxed);
     atomic_store_explicit(&g_preempted_pt_overflow, 0, memory_order_release);
 }
+
+size_t vphone_hv_trap_save_vbar(void *dst, size_t cap, int *out_cnt) {
+    pthread_mutex_lock(&g_vbar_lock);
+    if (out_cnt) *out_cnt = g_vbar_hook_cnt;
+    size_t n = sizeof(g_vbar_hooks);
+    if (dst && cap >= n) memcpy(dst, g_vbar_hooks, n);
+    pthread_mutex_unlock(&g_vbar_lock);
+    return n;
+}
+
+void vphone_hv_trap_load_vbar(const void *src, size_t len, int cnt) {
+    pthread_mutex_lock(&g_vbar_lock);
+    if (src && len == sizeof(g_vbar_hooks)) {
+        memcpy(g_vbar_hooks, src, len);
+        g_vbar_hook_cnt = (cnt >= 0 && cnt <= 8) ? cnt : 0;
+    }
+    pthread_mutex_unlock(&g_vbar_lock);
+}
+
+typedef struct {
+    nopac_vcpu_state_t nopac[VPHONE_MAX_AP_CPUS];
+    uint64_t pt_tids[MAX_PREEMPTED_PT_TIDS];
+    uint32_t pt_op[MAX_PREEMPTED_PT_TIDS];
+    uint64_t pt_x0[MAX_PREEMPTED_PT_TIDS];
+    uint64_t pt_x1[MAX_PREEMPTED_PT_TIDS];
+    uint64_t pt_x2[MAX_PREEMPTED_PT_TIDS];
+    int32_t  pt_count;
+    int32_t  pt_zero;
+    int32_t  pt_overflow;
+    int32_t  _pad;
+} vphone_trap_ext_snap_t;
+
+size_t vphone_hv_trap_save_ext(void *buf, size_t cap) {
+    if (!buf || cap < sizeof(vphone_trap_ext_snap_t)) return sizeof(vphone_trap_ext_snap_t);
+    vphone_trap_ext_snap_t *st = calloc(1, sizeof(*st));
+    if (!st) return 0;
+    memcpy(st->nopac, g_nopac_vcpu, sizeof(st->nopac));
+    for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
+        st->pt_tids[i] = atomic_load_explicit(&g_preempted_pt_tids[i], memory_order_acquire);
+        st->pt_op[i]   = atomic_load_explicit(&g_preempted_pt_ops[i].op, memory_order_acquire);
+        st->pt_x0[i]   = g_preempted_pt_ops[i].x0;
+        st->pt_x1[i]   = g_preempted_pt_ops[i].x1;
+        st->pt_x2[i]   = g_preempted_pt_ops[i].x2;
+    }
+    st->pt_count    = atomic_load_explicit(&g_preempted_pt_count, memory_order_acquire);
+    st->pt_zero     = atomic_load_explicit(&g_preempted_pt_zero, memory_order_acquire);
+    st->pt_overflow = atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire);
+    memcpy(buf, st, sizeof(*st));
+    free(st);
+    return sizeof(vphone_trap_ext_snap_t);
+}
+
+int vphone_hv_trap_load_ext(const void *buf, size_t len) {
+    if (!buf || len != sizeof(vphone_trap_ext_snap_t)) return -1;
+    const vphone_trap_ext_snap_t *st = (const vphone_trap_ext_snap_t *)buf;
+    memcpy(g_nopac_vcpu, st->nopac, sizeof(g_nopac_vcpu));
+    for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
+        g_preempted_pt_ops[i].x0 = st->pt_x0[i];
+        g_preempted_pt_ops[i].x1 = st->pt_x1[i];
+        g_preempted_pt_ops[i].x2 = st->pt_x2[i];
+        atomic_store_explicit(&g_preempted_pt_ops[i].op, st->pt_op[i], memory_order_release);
+        atomic_store_explicit(&g_preempted_pt_tids[i], st->pt_tids[i], memory_order_release);
+    }
+    atomic_store_explicit(&g_preempted_pt_count, st->pt_count, memory_order_release);
+    atomic_store_explicit(&g_preempted_pt_zero, st->pt_zero, memory_order_release);
+    atomic_store_explicit(&g_preempted_pt_overflow, st->pt_overflow, memory_order_release);
+    return 0;
+}

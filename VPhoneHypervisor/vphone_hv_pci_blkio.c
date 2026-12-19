@@ -286,10 +286,17 @@ void *vphone_pci_int_blkio_worker(void *arg) {
     blkio_thread_setup("vphone-blkio");
     pthread_mutex_lock(&dev->lock);
     while (!dev->u.blk.stop) {
+        if (atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
+            pthread_mutex_unlock(&dev->lock);
+            vphone_pci_worker_quiesce_point(dev->bus);
+            pthread_mutex_lock(&dev->lock);
+            continue;
+        }
         if (!atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst)) {
             /* The flag first, then another look: the vCPU sets kicked first and then reads it. */
             atomic_store_explicit(&dev->u.blk.sleeping, 1U, memory_order_seq_cst);
-            if (!atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst)) {
+            if (!atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) &&
+                !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
                 pthread_cond_wait(&dev->u.blk.cond, &dev->lock);
             }
             atomic_store_explicit(&dev->u.blk.sleeping, 0U, memory_order_seq_cst);
@@ -297,6 +304,12 @@ void *vphone_pci_int_blkio_worker(void *arg) {
         }
         atomic_store_explicit(&dev->u.blk.kicked, 0U, memory_order_seq_cst);
         for (;;) {
+            if (atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
+                pthread_mutex_unlock(&dev->lock);
+                vphone_pci_worker_quiesce_point(dev->bus);
+                pthread_mutex_lock(&dev->lock);
+                if (dev->u.blk.stop) break;
+            }
             uint32_t n = 0;
             while (TAILQ_EMPTY(&b->free) && !dev->u.blk.stop) pthread_cond_wait(&b->cond, &dev->lock);
             struct blk_ctx *c;
