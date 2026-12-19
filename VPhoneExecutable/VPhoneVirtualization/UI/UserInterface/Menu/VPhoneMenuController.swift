@@ -12,6 +12,11 @@ class VPhoneMenuController {
     let guestPanelsWindowController: VPhoneGuestPanelsWindowController
     weak var vm: VPhoneVirtualMachine? {
         didSet {
+            conditionerItem?.isEnabled = vm?.tunnelNetwork != nil
+            vm?.networkConditioner?.onActivityChange = { [weak self] active in
+                self?.conditionerItem?.state = active ? .on : .off
+                self?.conditionerItem?.image = NSImage(systemSymbolName: active ? "speedometer" : "network", accessibilityDescription: nil)
+            }
             updateMemoryDumpItem()
             updatePauseItem()
             hardwareKeyboardItem?.state = vm?.usesHardwareKeyboard == true ? .on : .off
@@ -20,6 +25,8 @@ class VPhoneMenuController {
         }
     }
 
+    var conditionerItem: NSMenuItem?
+    var conditionerWindow: VPhoneGuestToolWindow?
     var hardwareKeyboardItem: NSMenuItem?
     var bluetoothControllerItem: NSMenuItem?
     var onBluetoothController: (() -> Void)? {

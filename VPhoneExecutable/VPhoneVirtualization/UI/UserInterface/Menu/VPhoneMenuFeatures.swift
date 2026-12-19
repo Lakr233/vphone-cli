@@ -21,8 +21,28 @@ extension VPhoneMenuController {
             }
         }
         menu.addItem(NSMenuItem.separator())
+        let conditioner = NSMenuItem(title: "Network Conditioner", action: #selector(openNetworkConditioner), keyEquivalent: "")
+        conditioner.target = self
+        conditioner.image = NSImage(systemSymbolName: "network", accessibilityDescription: nil)
+        conditioner.isEnabled = vm?.tunnelNetwork != nil
+        conditioner.state = vm?.networkConditioner?.value.enabled == true ? .on : .off
+        conditionerItem = conditioner
+        menu.addItem(conditioner)
         menu.addItem(buildMotionSensorsMenu())
         item.submenu = menu
         return item
+    }
+
+    @objc private func openNetworkConditioner() {
+        guard let model = vm?.networkConditioner else { return }
+        if conditionerWindow == nil {
+            conditionerWindow = VPhoneGuestToolWindow(
+                title: VPhoneLocalization.text("Network Conditioner"),
+                autosaveName: "vphone-network-conditioner",
+                size: NSSize(width: 460, height: 690),
+                minSize: NSSize(width: 400, height: 440),
+            ) { VPhoneNetworkConditionerView(model: model) }
+        }
+        conditionerWindow?.show()
     }
 }
