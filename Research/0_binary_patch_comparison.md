@@ -8796,3 +8796,51 @@ Settings, Safari) and `cloudOS 26.4 (23E5207q)` (`cfw install` with both
 patches, `vm template setup --strict` settling in 10s, Home & Settings at
 1179×2556 @3x, `vphone-launchdhook-sandbox.log` recording `allow mach-lookup
 com.apple.wirelessperception.session`, zero panics).
+
+## `minimal` under `vphone-hv`: the root hash iBoot forwarded (2026-12-19)
+
+Every machine on the Minimal preset panicked at its first boot since 3.0
+(#1110), created as the user or under `sudo`:
+
+```
+import_iboot_forwarded_roothash:4051: importing root hash (basesystem ? 0)...
+apfs_extract_root_hash_arm:14739: could not retrieve system-volume-auth-blob from device tree
+panic: "Failed to find the root snapshot. Rooting from the live fs of a sealed volume is not allowed on a RELEASE build" @apfs_vfsops.c:2913
+```
+
+A normal boot runs no iBoot, and iBoot is what hands the kernel the System
+volume's root hash. What APFS reads, from `kernelcache.release.vphone600`
+(cloudOS 26.4, apfs-2811.100.177):
+
+- `import_iboot_forwarded_roothash` calls `apfs_extract_root_hash_arm` for
+  `system-volume-auth-blob`, which copies `/chosen/system-volume-auth-blob` as
+  it is. `handle_eval_roothash` reads it as the `isys` payload: the hash length
+  at `+0xc`, the hash from `+0x10`. The kernel does not authenticate the blob
+  again; the image4 checks in the kext (`validate_payload_and_manifest`) are
+  for mobile-asset root hashes.
+- `fs_lookup_root_snapshot_name` takes the root snapshot's name from
+  `/chosen/root-snapshot-name` (at most `0x100` bytes, a C string). Without it,
+  `apfs_find_named_root_snapshot_xid` finds no default root snapshot and the
+  mount panics as above. With the root hash alone the guest still panicked,
+  after `fs_lookup_root_snapshot_name:375: disk1s1 failed to get
+  root-snapshot-name from DT`.
+- The restore writes the personalized root hash to Preboot as
+  `<boot-manifest-hash>/usr/standalone/firmware/root_hash.img4` (`isys`; a
+  208-byte payload: version 2, hash type 1, length `0x20`, the hash) and names
+  the System volume's sealed root snapshot `com.apple.os.update-` followed by
+  the hash in uppercase hex (`diskutil apfs listSnapshots` on the restored
+  volume: `com.apple.os.update-B723638D…5570A8`, the payload's 32 bytes).
+
+`vphone-hv` now does what iBoot does. `forward_system_volume_root_hash`
+(`vphone_hv_boot.c`) reads `root_hash.img4` from the staged firmware, checks the
+header, and sets `system-volume-auth-blob` to the payload and
+`root-snapshot-name` to `com.apple.os.update-<HEX>`. Staging
+(`VPhoneHypervisorBootPlanner.stageFirmware`) copies `root_hash.img4` from
+Preboot and records `system-volume-root-hash=` in `.staged-manifest`. Firmware
+staged before (3.1.0) has no such line, so the next launch stages it again.
+
+Checked on an M4 with iPhone17,3, iOS 26.6.2 (23G90) on cloudOS 26.4
+(23E5207q), Minimal: the machine 3.1.0 had made, launched with this build,
+restaged its firmware (`system-volume-root-hash=root_hash.img4`), logged
+`authenticate_root_hash:699: disk1s1 successfully validated on-disk root hash`
+and had vphoned answering after 17 s.

@@ -634,6 +634,50 @@ static uint8_t *load_fw_candidates(const char *const *names, size_t *sz) {
     return NULL;
 }
 
+/* An optional image: an absent file is not an error, so nothing is logged. */
+static uint8_t *load_optional_fw(const char *const *names, size_t *sz) {
+    *sz = 0;
+    for (size_t i = 0; names[i] != NULL; i++) {
+        char p[1024];
+        snprintf(p, sizeof(p), "%s/%s", vphone_hv_g_fw_dir, names[i]);
+        if (access(p, R_OK) == 0) return vphone_fw_load_raw_or_im4p(p, sz);
+    }
+    return NULL;
+}
+
+/* Forward the System volume's root hash as iBoot does. Without it a sealed
+ * volume (the Minimal preset) cannot boot: APFS refuses its live file system.
+ * The hash is the `isys` payload Preboot holds, a 16-byte header whose last
+ * word is the hash length, then the hash. APFS reads it from
+ * /chosen/system-volume-auth-blob and mounts the root snapshot named in
+ * /chosen/root-snapshot-name, which the restore names after the hash. */
+static void forward_system_volume_root_hash(vphone_dt_node_t *chosen) {
+    static const char *const k_rh_names[] = { "root_hash.raw", "root_hash.im4p", "root_hash.img4", NULL };
+    static const char k_snapshot_prefix[] = "com.apple.os.update-";
+    size_t rh_sz = 0;
+    uint8_t *rh = load_optional_fw(k_rh_names, &rh_sz);
+    if (!rh) return;
+    uint32_t hash_len = 0;
+    if (rh_sz >= 16U) memcpy(&hash_len, rh + 12, sizeof(hash_len));
+    if (rh_sz < 16U || rh_sz > 0x10000U || hash_len == 0U || hash_len > 64U || 16U + (size_t)hash_len > rh_sz) {
+        fprintf(stderr, "[VMM] Ignoring malformed system volume root hash (%zu bytes)\n", rh_sz);
+        free(rh);
+        return;
+    }
+    char name[sizeof(k_snapshot_prefix) + 2U * 64U];
+    static const char k_hex[] = "0123456789ABCDEF";
+    size_t n = sizeof(k_snapshot_prefix) - 1U;
+    memcpy(name, k_snapshot_prefix, n);
+    for (uint32_t i = 0; i < hash_len; i++) {
+        name[n++] = k_hex[rh[16U + i] >> 4];
+        name[n++] = k_hex[rh[16U + i] & 0xFU];
+    }
+    name[n++] = '\0';
+    vphone_dt_set_prop(chosen, "system-volume-auth-blob", rh, (uint32_t)rh_sz);
+    vphone_dt_set_prop(chosen, "root-snapshot-name", name, (uint32_t)n);
+    free(rh);
+}
+
 static bool advance_seg(uint64_t *cur, uint64_t sz, uint64_t *out_pa) {
     uint64_t pa = *cur;
     if (!vphone_hv_valid_dram(pa, (size_t)sz)) {
@@ -882,6 +926,7 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
     (void)memset_s(cl4, sizeof(cl4), 0, sizeof(cl4));
     if (mem_n) vphone_dt_set_range(mem_n, "reg", db, vphone_hv_g_dram_size);
     vphone_dt_populate_nvram(chosen);
+    forward_system_volume_root_hash(chosen);
     static const struct __attribute__((packed)) { uint64_t a, l; uint32_t w, s; } io[] = {
         {0x10000000ULL,0x10000000ULL,0x20000002U,0},{0x20000000ULL,0x10000000ULL,0x20000002U,0},{0x30000000ULL,0x10000000ULL,0x20000002U,0},{0x40000000ULL,0x40000000ULL,0xa0000002U,0}};
     if (defs) vphone_dt_set_prop(defs, "pmap-io-ranges", io, sizeof(io));
