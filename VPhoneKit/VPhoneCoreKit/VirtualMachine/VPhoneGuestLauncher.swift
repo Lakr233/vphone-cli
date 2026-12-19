@@ -31,8 +31,10 @@ public enum VPhoneGuestLaunchError: Error, CustomStringConvertible {
               sudo '\(helper.path)' allow '\(guest.path)'
 
             The allowlist is specific to this signature, so repeat after a
-            rebuild. See https://github.com/Lakr233/vphone-cli/blob/main/Documents/en/get-started/host-setup.md
-            for host settings.
+            rebuild. vphone-vm is the PV=3 backend, which also needs SIP
+            relaxed: https://github.com/Lakr233/vphone-cli/blob/main/Documents/en/get-started/legacy-sip-host-setup.md
+            The default backend, vphone-hv, needs neither:
+              vphone-cli vm config <name> --backend hypervisor
             """
 
         case let .missingEntitlements(guest):
