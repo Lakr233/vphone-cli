@@ -25,8 +25,10 @@ final class GuestHealthCheck: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private let worker = DispatchQueue(label: "vphoned.health.producer", qos: .utility)
-    private let deadlines = DispatchQueue(label: "vphoned.health.deadlines", qos: .utility)
+    // A booting guest keeps every CPU busy for tens of seconds. At utility priority the first report
+    // could miss its deadline over and over there, and the host took the guest for not booted.
+    private let worker = DispatchQueue(label: "vphoned.health.producer", qos: .userInitiated)
+    private let deadlines = DispatchQueue(label: "vphoned.health.deadlines", qos: .userInitiated)
     private let timer: DispatchSourceTimer
     private let timeout: DispatchTimeInterval
     private let maximumWaiters: Int
