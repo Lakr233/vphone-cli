@@ -704,6 +704,13 @@ test-homepod-setup:
 		-o $(OUT)/HomePodAirPlayTests Tests/HomePodAirPlayTests.m HomePodSetup/HomePodSetupState.m HomePodSetup/HomePodSetupProcesses.m -framework Foundation
 	@$(OUT)/HomePodAirPlayTests
 
+.PHONY: test-cellular
+test-cellular:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror \
+		-o $(OUT)/CellularTests Tests/CellularTests.m -framework Foundation
+	@$(OUT)/CellularTests
+
 .PHONY: test-attitude test-raw-motion
 test-attitude:
 	@mkdir -p $(OUT)
