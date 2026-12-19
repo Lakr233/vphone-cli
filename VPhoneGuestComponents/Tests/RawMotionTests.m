@@ -110,6 +110,14 @@ int main(void) {
     @autoreleasepool {
         checkMagneticField();
         checkMotionSnapshot();
+        VPhoneGyroscopeState decoded;
+        NSDictionary *edge = VPhoneGyroscopeEncode((VPhoneGyroscopeState){YES, -16, 0, 16});
+        assert(VPhoneMotionVectorDecode(edge, 16, &decoded) && decoded.enabled);
+        NSDictionary *invalid = VPhoneGyroscopeEncode((VPhoneGyroscopeState){YES, 1, -16.01, 2});
+        assert(!VPhoneMotionVectorDecode(invalid, 16, &decoded));
+        assert(!decoded.enabled && decoded.x == 0 && decoded.y == 0 && decoded.z == 0);
+        assert(VPhoneMotionVectorDecode(invalid, 1000, &decoded) && decoded.enabled);
+
         // Packed notify state round-trip, boundaries and malformed payloads.
         VPhoneGyroscopeState zeroUnpacked = VPhoneGyroscopeUnpack(0);
         assert(!zeroUnpacked.enabled && zeroUnpacked.x == 0 && zeroUnpacked.y == 0 && zeroUnpacked.z == 0);

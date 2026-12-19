@@ -22,7 +22,7 @@ static inline BOOL VPhoneGyroscopeNumber(id value) {
            CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID();
 }
 
-static inline BOOL VPhoneGyroscopeDecode(id value, VPhoneGyroscopeState *state) {
+static inline BOOL VPhoneMotionVectorDecode(id value, double limit, VPhoneGyroscopeState *state) {
     *state = (VPhoneGyroscopeState){0};
     if (![value isKindOfClass:NSDictionary.class])
         return NO;
@@ -37,11 +37,15 @@ static inline BOOL VPhoneGyroscopeDecode(id value, VPhoneGyroscopeState *state) 
         if (!VPhoneGyroscopeNumber(axis))
             return NO;
         axes[index] = [axis doubleValue];
-        if (!isfinite(axes[index]) || fabs(axes[index]) > 1000)
+        if (!isfinite(axes[index]) || fabs(axes[index]) > limit)
             return NO;
     }
     *state = (VPhoneGyroscopeState){[enabled boolValue], axes[0], axes[1], axes[2]};
     return YES;
+}
+
+static inline BOOL VPhoneGyroscopeDecode(id value, VPhoneGyroscopeState *state) {
+    return VPhoneMotionVectorDecode(value, 1000, state);
 }
 
 static inline NSDictionary *VPhoneGyroscopeEncode(VPhoneGyroscopeState state) {
