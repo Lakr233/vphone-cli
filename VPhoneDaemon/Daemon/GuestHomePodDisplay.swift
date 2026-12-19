@@ -13,6 +13,7 @@ enum GuestHomePodDisplay {
     }
 
     static func state() throws -> [String: Any] {
+        vp_homepod_display_start()
         guard let json = vp_homepod_display_copy_json() else {
             throw GuestAPIError.operationFailed("Could not read HomePod display state")
         }

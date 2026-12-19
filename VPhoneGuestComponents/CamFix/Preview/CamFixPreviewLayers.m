@@ -20,33 +20,54 @@
 // access holds the lock.
 static NSHashTable *cfx_preview_layers = nil;
 static pthread_mutex_t cfx_preview_layers_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t cfx_timer_state_lock = PTHREAD_MUTEX_INITIALIZER;
 static dispatch_source_t cfx_preview_timer = NULL;
+static dispatch_source_t cfx_scan_timer = NULL;
+static BOOL cfx_preview_timer_armed = NO;
+static BOOL cfx_scan_timer_armed = NO;
+static BOOL cfx_app_in_background = NO;
+static uint64_t cfx_timer_arm_gen = 0;
 static IMP cfx_orig_pv_initWithSession = NULL;
 static IMP cfx_orig_pv_initWithSessionMakeConnection = NULL;
+
+static void cfx_park_timers_if_backgrounded(void);
+static void cfx_observe_app_lifecycle_once(void);
 
 // Adds the layers and returns how many were new.
 static NSUInteger cfx_preview_add_layers(NSArray *layers) {
   pthread_mutex_lock(&cfx_preview_layers_lock);
   if (!cfx_preview_layers) cfx_preview_layers = [NSHashTable weakObjectsHashTable];
-  NSUInteger before = cfx_preview_layers.count;
+  NSUInteger before = cfx_preview_layers.allObjects.count;
   for (id layer in layers) [cfx_preview_layers addObject:layer];
-  NSUInteger added = cfx_preview_layers.count - before;
+  NSUInteger added = cfx_preview_layers.allObjects.count - before;
   pthread_mutex_unlock(&cfx_preview_layers_lock);
   return added;
 }
 
+static void cfx_preview_remove_layer(id layer) {
+  if (!layer) return;
+  pthread_mutex_lock(&cfx_preview_layers_lock);
+  [cfx_preview_layers removeObject:layer];
+  pthread_mutex_unlock(&cfx_preview_layers_lock);
+}
+
 static NSArray *cfx_preview_layers_snapshot(void) {
   pthread_mutex_lock(&cfx_preview_layers_lock);
-  NSArray *layers = cfx_preview_layers.allObjects ?: @[];
+  NSArray *all = cfx_preview_layers.allObjects ?: @[];
   pthread_mutex_unlock(&cfx_preview_layers_lock);
-  return layers;
+  if (all.count == 0) return all;
+  NSMutableArray *active = [NSMutableArray arrayWithCapacity:all.count];
+  for (AVCaptureVideoPreviewLayer *layer in all) {
+    AVCaptureSession *session = nil;
+    @try { session = layer.session; } @catch (NSException *e) {}
+    if (session && cfx_session_is_client_stopped(session)) continue;
+    [active addObject:layer];
+  }
+  return active;
 }
 
 BOOL cfx_preview_has_layers(void) {
-  pthread_mutex_lock(&cfx_preview_layers_lock);
-  BOOL any = cfx_preview_layers.count > 0;
-  pthread_mutex_unlock(&cfx_preview_layers_lock);
-  return any;
+  return cfx_preview_layers_snapshot().count > 0;
 }
 
 static void cfx_pump_preview_once(void) {
@@ -102,26 +123,60 @@ static void cfx_pump_preview_once(void) {
   });
 }
 
-// Callers run on any thread; the timer is created once.
+static void cfx_park_preview_timer_if_idle(void) {
+  pthread_mutex_lock(&cfx_timer_state_lock);
+  BOOL backgrounded = cfx_app_in_background;
+  uint64_t armGen = cfx_timer_arm_gen;
+  pthread_mutex_unlock(&cfx_timer_state_lock);
+  if (!backgrounded && (cfx_preview_has_layers() || cfx_has_vcam_sessions())) {
+    return;
+  }
+  BOOL parked = NO;
+  pthread_mutex_lock(&cfx_timer_state_lock);
+  if (cfx_timer_arm_gen == armGen && cfx_preview_timer && cfx_preview_timer_armed) {
+    cfx_preview_timer_armed = NO;
+    dispatch_source_set_timer(cfx_preview_timer, DISPATCH_TIME_FOREVER,
+                              DISPATCH_TIME_FOREVER, 0);
+    cfxlog(@"preview pump suspended (idle)");
+    parked = YES;
+  }
+  pthread_mutex_unlock(&cfx_timer_state_lock);
+  if (parked) {
+    cfx_tap_clear();
+  }
+}
+
+// Callers run on any thread; the timer is created once and parked when no
+// active preview layers or running vcam sessions remain.
 void cfx_preview_start_timer(void) {
+  cfx_observe_app_lifecycle_once();
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     dispatch_queue_t q = dispatch_queue_create("com.vphone.camfix.preview", DISPATCH_QUEUE_SERIAL);
     cfx_preview_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(cfx_preview_timer, DISPATCH_TIME_FOREVER,
+                              DISPATCH_TIME_FOREVER, 0);
+    dispatch_source_set_event_handler(cfx_preview_timer, ^{
+      @autoreleasepool {
+        cfx_pump_preview_once();
+        cfx_deliver_video_frames_once();
+        cfx_park_preview_timer_if_idle();
+      }
+    });
+    dispatch_resume(cfx_preview_timer);
+  });
+  pthread_mutex_lock(&cfx_timer_state_lock);
+  ++cfx_timer_arm_gen;
+  if (!cfx_app_in_background && cfx_preview_timer && !cfx_preview_timer_armed) {
+    cfx_preview_timer_armed = YES;
     dispatch_source_set_timer(
         cfx_preview_timer,
         dispatch_time(DISPATCH_TIME_NOW, 0),
         33333333ull,
         2000000ull);
-    dispatch_source_set_event_handler(cfx_preview_timer, ^{
-      @autoreleasepool {
-        cfx_pump_preview_once();
-        cfx_deliver_video_frames_once();
-      }
-    });
-    dispatch_resume(cfx_preview_timer);
     cfxlog(@"preview pump armed (30 Hz)");
-  });
+  }
+  pthread_mutex_unlock(&cfx_timer_state_lock);
 }
 
 static void cfx_adopt_preview_layer(id layer) {
@@ -178,7 +233,11 @@ static void cfx_pv_setSession_hook(id self, SEL _cmd, AVCaptureSession *session)
          self,
          forVcam,
          NSStringFromClass([self class]));
-  if (session && forVcam) cfx_adopt_preview_layer(self);
+  if (session && forVcam) {
+    cfx_adopt_preview_layer(self);
+  } else {
+    cfx_preview_remove_layer(self);
+  }
 }
 
 void cfx_install_preview_layer_hooks(void) {
@@ -212,8 +271,8 @@ void cfx_install_preview_layer_hooks(void) {
 //
 // Fallback: scan UIApplication's windows for any AVCaptureVideoPreviewLayer
 // (or subclass) and adopt them. Covers a private layer class that never
-// goes through the hooks above. Runs once a second once a vcam session runs;
-// cheap if no windows match.
+// goes through the hooks above. Runs once a second while a vcam session runs
+// or preview layers are active, suspending when idle.
 
 static void cfx_walk_layers(CALayer *layer, NSMutableArray *out) {
   if (!layer) return;
@@ -224,6 +283,25 @@ static void cfx_walk_layers(CALayer *layer, NSMutableArray *out) {
   for (CALayer *sub in layer.sublayers) {
     cfx_walk_layers(sub, out);
   }
+}
+
+static void cfx_park_scan_timer_if_idle(void) {
+  pthread_mutex_lock(&cfx_timer_state_lock);
+  BOOL backgrounded = cfx_app_in_background;
+  uint64_t armGen = cfx_timer_arm_gen;
+  pthread_mutex_unlock(&cfx_timer_state_lock);
+  if (!backgrounded &&
+      (!cfx_has_session_running_hook() || cfx_has_vcam_sessions() || cfx_preview_has_layers())) {
+    return;
+  }
+  pthread_mutex_lock(&cfx_timer_state_lock);
+  if (cfx_timer_arm_gen == armGen && cfx_scan_timer && cfx_scan_timer_armed) {
+    cfx_scan_timer_armed = NO;
+    dispatch_source_set_timer(cfx_scan_timer, DISPATCH_TIME_FOREVER,
+                              DISPATCH_TIME_FOREVER, 0);
+    cfxlog(@"scan timer suspended (idle)");
+  }
+  pthread_mutex_unlock(&cfx_timer_state_lock);
 }
 
 static void cfx_scan_preview_layers(void) {
@@ -247,7 +325,10 @@ static void cfx_scan_preview_layers(void) {
   if (!windows.count) {
     @try { windows = [app valueForKey:@"windows"]; } @catch (NSException *e) {}
   }
-  if (!windows.count) return;
+  if (!windows.count) {
+    cfx_park_scan_timer_if_idle();
+    return;
+  }
 
   NSMutableArray *found = [NSMutableArray array];
   for (id w in windows) {
@@ -256,30 +337,91 @@ static void cfx_scan_preview_layers(void) {
       cfx_walk_layers(root, found);
     } @catch (NSException *e) {}
   }
-  if (found.count == 0) return;
-  NSUInteger added = cfx_preview_add_layers(found);
-  if (added > 0) {
-    cfxlog(@"[scan] adopted %lu preview layer(s)", (unsigned long)added);
-    cfx_preview_start_timer();
+  if (found.count > 0) {
+    NSUInteger added = cfx_preview_add_layers(found);
+    if (added > 0) {
+      cfxlog(@"[scan] adopted %lu preview layer(s)", (unsigned long)added);
+      cfx_preview_start_timer();
+    }
   }
+  cfx_park_scan_timer_if_idle();
 }
 
-static dispatch_source_t cfx_scan_timer = NULL;
+static void cfx_park_timers_if_backgrounded(void) {
+  pthread_mutex_lock(&cfx_timer_state_lock);
+  if (!cfx_app_in_background) {
+    pthread_mutex_unlock(&cfx_timer_state_lock);
+    return;
+  }
+  if (cfx_preview_timer && cfx_preview_timer_armed) {
+    cfx_preview_timer_armed = NO;
+    dispatch_source_set_timer(cfx_preview_timer, DISPATCH_TIME_FOREVER,
+                              DISPATCH_TIME_FOREVER, 0);
+  }
+  if (cfx_scan_timer && cfx_scan_timer_armed) {
+    cfx_scan_timer_armed = NO;
+    dispatch_source_set_timer(cfx_scan_timer, DISPATCH_TIME_FOREVER,
+                              DISPATCH_TIME_FOREVER, 0);
+  }
+  pthread_mutex_unlock(&cfx_timer_state_lock);
+  cfx_tap_clear();
+}
+
+static void cfx_observe_app_lifecycle_once(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserverForName:@"UIApplicationDidEnterBackgroundNotification"
+                    object:nil
+                     queue:nil
+                usingBlock:^(__unused NSNotification *note) {
+                  pthread_mutex_lock(&cfx_timer_state_lock);
+                  cfx_app_in_background = YES;
+                  pthread_mutex_unlock(&cfx_timer_state_lock);
+                  cfx_park_timers_if_backgrounded();
+                }];
+    [nc addObserverForName:@"UIApplicationWillEnterForegroundNotification"
+                    object:nil
+                     queue:nil
+                usingBlock:^(__unused NSNotification *note) {
+                  pthread_mutex_lock(&cfx_timer_state_lock);
+                  cfx_app_in_background = NO;
+                  ++cfx_timer_arm_gen;
+                  pthread_mutex_unlock(&cfx_timer_state_lock);
+                  if (cfx_preview_has_layers() || cfx_has_vcam_sessions()) {
+                    cfx_preview_start_timer();
+                  }
+                  if (cfx_has_vcam_sessions()) {
+                    cfx_start_scan_timer();
+                  }
+                }];
+  });
+}
+
 // Started by the first running vcam session (Session/CamFixSessionGuards.m).
-// Callers run on any thread; the timer is created once.
+// Callers run on any thread; the timer is created once and parked when idle.
 void cfx_start_scan_timer(void) {
+  cfx_observe_app_lifecycle_once();
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     cfx_scan_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
                                             dispatch_get_main_queue());
-    dispatch_source_set_timer(cfx_scan_timer,
-                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
-                              1000000000ull,
-                              100000000ull);
+    dispatch_source_set_timer(cfx_scan_timer, DISPATCH_TIME_FOREVER,
+                              DISPATCH_TIME_FOREVER, 0);
     dispatch_source_set_event_handler(cfx_scan_timer, ^{
       @autoreleasepool { cfx_scan_preview_layers(); }
     });
     dispatch_resume(cfx_scan_timer);
-    cfxlog(@"scan timer armed (1 Hz)");
   });
+  pthread_mutex_lock(&cfx_timer_state_lock);
+  ++cfx_timer_arm_gen;
+  if (!cfx_app_in_background && cfx_scan_timer && !cfx_scan_timer_armed) {
+    cfx_scan_timer_armed = YES;
+    dispatch_source_set_timer(cfx_scan_timer,
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+                              1000000000ull,
+                              100000000ull);
+    cfxlog(@"scan timer armed (1 Hz)");
+  }
+  pthread_mutex_unlock(&cfx_timer_state_lock);
 }

@@ -168,6 +168,7 @@ static bool usb_rpc_handle_one(vphone_usb_t *usb, int cfd) {
         if (st == VPHONE_USB_STATUS_OK) {
             pthread_mutex_lock(&usb->lock);
             usb->cur_config = (uint8_t)req.configuration;
+            pthread_cond_broadcast(&usb->mux_rx_cv);
             pthread_mutex_unlock(&usb->lock);
         }
         usb_rpc_send_reply(cfd, hdr.op, hdr.seq, st, NULL, 0);
@@ -261,7 +262,7 @@ void *vphone_usb_int_rpc_server_main(void *arg) {
             { .fd = usb->usb_wakeup_pipe[0], .events = POLLIN },
             { .fd = usb->usb_listen_fd,      .events = POLLIN },
         };
-        int pr = poll(pfds, 2, 250);
+        int pr = poll(pfds, 2, -1);
         if (pr < 0) {
             if (errno == EINTR) continue;
             break;

@@ -725,6 +725,7 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
     static const char *const k_rd_names[]   = { "ramdisk.raw", "ramdisk.im4p", "ramdisk.img4", NULL };
 
     vphone_hv_boot_reset_ro_cache();
+    vphone_hv_populate_platform_cfg();
 
     size_t sptm_sz = 0, txm_sz = 0, kc_sz = 0, dt_sz = 0, tc_sz_raw = 0, rd_sz_raw = 0;
     uint8_t *sptm_raw = load_fw_candidates(k_sptm_names, &sptm_sz),

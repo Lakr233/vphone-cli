@@ -188,9 +188,9 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.screen_ppi = UInt32(max(1, options.screenPPI))
         cfg.screen_scale = UInt32(max(1, Int(options.screenScale.rounded())))
         cfg.net_fd = sessionNetFD
-        cfg.gdb_port = Int32(options.kernelDebugPort ?? 0)
+        cfg.gdb_port = options.kernelDebugPort.map(Int32.init) ?? -1
         cfg.headless = headless
-        cfg.enable_stdin_rx = true
+        cfg.enable_stdin_rx = options.headless && isatty(STDIN_FILENO) != 0
         cfg.on_exit = Self.cExitCallback
         cfg.on_exit_ctx = contextBox.toOpaque()
         Self.applyTier4Config(tier4Plan, to: &cfg, own: own)

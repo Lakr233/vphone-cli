@@ -331,7 +331,7 @@ static bool gdb_wait_running(vphone_gdb_t *g, int cfd) {
             { .fd = g->stop_pipe[0], .events = POLLIN },
             { .fd = cfd,             .events = POLLIN },
         };
-        int rc = poll(pfds, 3U, 100);
+        int rc = poll(pfds, 3U, -1);
         if (rc < 0) {
             if (errno == EINTR) continue;
             return false;
@@ -607,7 +607,7 @@ static void gdb_serve_client(vphone_gdb_t *g, int cfd) {
             { .fd = g->wake_pipe[0], .events = POLLIN },
             { .fd = cfd,             .events = POLLIN },
         };
-        int rc = poll(pfds, 2U, 100);
+        int rc = poll(pfds, 2U, -1);
         if (rc < 0) {
             if (errno == EINTR) continue;
             break;
@@ -687,7 +687,7 @@ static void *gdb_server_thread(void *arg) {
             { .fd = g->wake_pipe[0], .events = POLLIN },
             { .fd = g->listen_fd,    .events = POLLIN },
         };
-        int rc = poll(pfds, 2U, 200);
+        int rc = poll(pfds, 2U, -1);
         if (rc < 0) {
             if (errno == EINTR) continue;
             break;

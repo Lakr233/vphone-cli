@@ -41,6 +41,14 @@ enum GuestMobileGestaltCache {
     /// The boot session in which vphoned dropped the cache, so that a vphoned
     /// restarted in the same boot (`agent.apply_update`) still reports it.
     private static let dropMarker = "/var/root/Library/Caches/com.vphone.vphoned.mobilegestalt-dropped"
+    static let currentBootSessionUUID: String? = bootSession()
+
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var restartPending: Bool?
+    }
+
+    private static let state = State()
 
     // MARK: - Startup
 
@@ -120,8 +128,10 @@ enum GuestMobileGestaltCache {
     }
 
     private static func markRestartPending() {
-        if let session = bootSession() {
-            try? Data(session.utf8).write(to: URL(fileURLWithPath: dropMarker), options: .atomic)
+        if let session = currentBootSessionUUID,
+           (try? Data(session.utf8).write(to: URL(fileURLWithPath: dropMarker), options: .atomic)) != nil
+        {
+            state.lock.withLock { state.restartPending = true }
         }
     }
 
@@ -129,10 +139,21 @@ enum GuestMobileGestaltCache {
     /// this boot: the guest has not restarted since, and some processes still
     /// answer from the old cache.
     static func restartPending() -> Bool {
-        guard let session = bootSession(),
-              let marker = FileManager.default.contents(atPath: dropMarker)
-        else { return false }
-        return String(decoding: marker, as: UTF8.self) == session
+        state.lock.withLock {
+            if let cached = state.restartPending {
+                return cached
+            }
+            let pending: Bool
+            if let session = currentBootSessionUUID,
+               let marker = FileManager.default.contents(atPath: dropMarker)
+            {
+                pending = String(decoding: marker, as: UTF8.self) == session
+            } else {
+                pending = false
+            }
+            state.restartPending = pending
+            return pending
+        }
     }
 
     // MARK: - Helpers

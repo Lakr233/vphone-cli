@@ -28,11 +28,23 @@ typedef struct __IOHIDEventSystemClient *VPHIDEventSystemClientRef;
 typedef struct __IOHIDEvent *VPHIDEventRef;
 typedef void (*VPHIDEventCallback)(void *target, void *refcon, void *sender, VPHIDEventRef event);
 
+static VPHIDEventSystemClientRef gClient;
 static uint32_t (*vpEventType)(VPHIDEventRef);
 static CFIndex (*vpEventInteger)(VPHIDEventRef, uint32_t);
 static uint8_t *(*vpEventData)(VPHIDEventRef, uint32_t);
 static CFTypeRef (*vpUnserializeBinary)(const char *, size_t, CFAllocatorRef, CFOptionFlags, CFStringRef *);
 static void (^vpControlHandler)(NSDictionary *);
+
+bool vp_devicehub_is_foldable(void) {
+    static bool foldable;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        char product[64] = {0};
+        size_t size = sizeof(product);
+        foldable = sysctlbyname("hw.machine", product, &size, NULL, 0) == 0 && strcmp(product, "iPhone19,4") == 0;
+    });
+    return foldable;
+}
 
 static void vpDeviceHubEvent(void *target, void *refcon, void *sender, VPHIDEventRef event) {
     // kIOHIDEventTypeVendorDefined; its fields are the type << 16 plus usage
@@ -53,9 +65,7 @@ static void vpDeviceHubEvent(void *target, void *refcon, void *sender, VPHIDEven
 }
 
 bool vp_devicehub_controls_start(void (^handler)(NSDictionary *control)) {
-    char product[64] = {0};
-    size_t size = sizeof(product);
-    if (sysctlbyname("hw.machine", product, &size, NULL, 0) != 0 || strcmp(product, "iPhone19,4") != 0) return false;
+    if (!vp_devicehub_is_foldable()) return false;
     void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
     VPHIDEventSystemClientRef (*create)(CFAllocatorRef, int, CFDictionaryRef) =
         iokit ? dlsym(iokit, "IOHIDEventSystemClientCreateWithType") : NULL;
@@ -70,14 +80,14 @@ bool vp_devicehub_controls_start(void (^handler)(NSDictionary *control)) {
     if (!create || !registerCallback || !schedule || !vpEventType || !vpEventInteger || !vpEventData ||
         !vpUnserializeBinary)
         return false;
-    // A monitor client (type 1), unmatched: dtuhidd creates the avpCustom
-    // service only when the first report arrives, and a client matched by its
-    // usage did not see that service's events.
-    VPHIDEventSystemClientRef client = create(kCFAllocatorDefault, 1, NULL);
-    if (!client) return false;
+    // Monitor client (type 1) intentionally stays unmatched: dtuhidd creates
+    // the avpCustom service lazily on the first report, and vp_devicehub_is_foldable()
+    // already gates this client out on every non-foldable guest.
+    gClient = create(kCFAllocatorDefault, 1, NULL);
+    if (!gClient) return false;
     vpControlHandler = [handler copy];
-    registerCallback(client, vpDeviceHubEvent, NULL, NULL);
-    schedule(client, dispatch_queue_create("vphoned.devicehub-controls", DISPATCH_QUEUE_SERIAL));
+    registerCallback(gClient, vpDeviceHubEvent, NULL, NULL);
+    schedule(gClient, dispatch_queue_create("vphoned.devicehub-controls", DISPATCH_QUEUE_SERIAL));
     return true;
 }
 

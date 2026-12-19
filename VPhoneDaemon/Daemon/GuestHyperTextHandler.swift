@@ -72,23 +72,46 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
         case .end:
             guard let head else { return }
             self.head = nil
+            let requestBody = body
+            body.removeAll(keepingCapacity: true)
+            let wasExceeded = exceededLimit
+            exceededLimit = false
+            let currentUpload = upload
+            upload = nil
+            let currentUploadError = uploadError
+            uploadError = nil
+
             let path = head.uri.split(separator: "?", maxSplits: 1).first.map(String.init) ?? head.uri
             if path == "/v1/files/content" || path == "/v1/clipboard/image" {
                 if head.method == .PUT {
-                    if let uploadError {
-                        Self.send(APIWire.error(String(describing: uploadError)), on: context.channel)
+                    if let currentUploadError {
+                        Self.send(APIWire.error(String(describing: currentUploadError)), on: context.channel)
                     } else {
-                        upload?.finish(channel: context.channel)
+                        currentUpload?.finish(channel: context.channel)
                     }
-                    upload = nil
                 } else if head.method == .GET, path == "/v1/clipboard/image" {
                     do {
                         guard let image = try clipboardImagePNG() else {
-                            Self.send(APIWire.error("Clipboard has no image", status: 404), on: context.channel)
+                            Self.send(
+                                APIWire.error("Clipboard has no image", status: 404),
+                                on: context.channel,
+                                keepAlive: head.isKeepAlive,
+                            )
                             return
                         }
-                        Self.send(APIReply(status: 200, data: image), on: context.channel, contentType: "image/png")
-                    } catch { Self.send(APIWire.error(String(describing: error)), on: context.channel) }
+                        Self.send(
+                            APIReply(status: 200, data: image),
+                            on: context.channel,
+                            contentType: "image/png",
+                            keepAlive: head.isKeepAlive,
+                        )
+                    } catch {
+                        Self.send(
+                            APIWire.error(String(describing: error)),
+                            on: context.channel,
+                            keepAlive: head.isKeepAlive,
+                        )
+                    }
                 } else if head.method == .GET {
                     do {
                         try GuestFileTransfer.download(
@@ -100,19 +123,24 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
                         Self.send(APIWire.error(String(describing: error)), on: context.channel)
                     }
                 } else {
-                    Self.send(APIWire.error("Method not allowed", status: 405), on: context.channel)
+                    Self.send(
+                        APIWire.error("Method not allowed", status: 405),
+                        on: context.channel,
+                        keepAlive: head.isKeepAlive,
+                    )
                 }
                 return
             }
-            if exceededLimit {
+            if wasExceeded {
                 Self.send(APIWire.error("JSON body exceeds 1 MiB", status: 413), on: context.channel)
                 return
             }
-            handle(head, body: body, channel: context.channel)
+            handle(head, body: requestBody, channel: context.channel)
         }
     }
 
     private func handle(_ head: HTTPRequestHead, body: Data, channel: Channel) {
+        let keepAlive = head.isKeepAlive
         let path = head.uri.split(separator: "?", maxSplits: 1).first.map(String.init) ?? head.uri
         if head.method == .GET, path == "/v1/health" {
             GuestHealthCheck.shared.request(produce: { GuestAPI.health() }) { outcome in
@@ -131,12 +159,12 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
                         "message": "A health check is still running or its waiting-request limit was reached",
                     ]])
                 }
-                Self.send(reply, on: channel)
+                Self.send(reply, on: channel, keepAlive: keepAlive)
             }
             return
         }
         if path.hasPrefix("/v1/ports/"), GuestPortForwardHandler.port(from: head.uri) == nil {
-            Self.send(APIWire.error("Port must be a decimal number from 1 to 65535"), on: channel)
+            Self.send(APIWire.error("Port must be a decimal number from 1 to 65535"), on: channel, keepAlive: keepAlive)
             return
         }
         if path == "/v1/events" || path == "/v1/shell" || path.hasPrefix("/v1/ports/")
@@ -163,10 +191,19 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
                 }
                 request = APIRequest(method: method, params: params, id: nil)
             }
-            let job = HTTPJob(channel: channel, request: request, hub: hub)
+            let closesAfterReply = request.method == "agent.apply_update"
+                || request.method == "system.reboot"
+                || request.method == "system.shutdown"
+                || (request.method == "bootstrap.uninstall" && (request.params["reboot"] as? Bool ?? true))
+            let job = HTTPJob(
+                channel: channel,
+                request: request,
+                hub: hub,
+                keepAlive: keepAlive && !closesAfterReply,
+            )
             GuestAPI.queue.async { job.run() }
         } catch {
-            Self.send(APIWire.error(String(describing: error)), on: channel)
+            Self.send(APIWire.error(String(describing: error)), on: channel, keepAlive: keepAlive)
         }
     }
 
@@ -287,13 +324,18 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
         }
     }
 
-    static func send(_ reply: APIReply, on channel: Channel, contentType: String = "application/json; charset=utf-8") {
+    static func send(
+        _ reply: APIReply,
+        on channel: Channel,
+        contentType: String = "application/json; charset=utf-8",
+        keepAlive: Bool = false,
+    ) {
         let write: @Sendable () -> Void = {
             guard channel.isActive else { return }
             var headers = HTTPHeaders()
             headers.add(name: "Content-Type", value: contentType)
             headers.add(name: "Content-Length", value: String(reply.data.count))
-            headers.add(name: "Connection", value: "close")
+            headers.add(name: "Connection", value: keepAlive ? "keep-alive" : "close")
             let status = HTTPResponseStatus(statusCode: reply.status)
             channel.write(
                 HTTPServerResponsePart.head(.init(version: .http1_1, status: status, headers: headers)),
@@ -302,8 +344,12 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
             var buffer = channel.allocator.buffer(capacity: reply.data.count)
             buffer.writeBytes(reply.data)
             channel.write(HTTPServerResponsePart.body(.byteBuffer(buffer)), promise: nil)
-            channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in
-                channel.closeAfterPeer()
+            if keepAlive {
+                channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
+            } else {
+                channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in
+                    channel.closeAfterPeer()
+                }
             }
         }
         if channel.eventLoop.inEventLoop {
@@ -314,7 +360,11 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
     }
 
     func channelInactive(context: ChannelHandlerContext) {
+        head = nil
+        body.removeAll()
+        exceededLimit = false
         upload = nil
+        uploadError = nil
         context.fireChannelInactive()
     }
 
@@ -329,11 +379,13 @@ private final class HTTPJob: @unchecked Sendable {
     let channel: Channel
     let request: APIRequest
     let hub: APIEventHub
+    let keepAlive: Bool
 
-    init(channel: Channel, request: APIRequest, hub: APIEventHub) {
+    init(channel: Channel, request: APIRequest, hub: APIEventHub, keepAlive: Bool) {
         self.channel = channel
         self.request = request
         self.hub = hub
+        self.keepAlive = keepAlive
     }
 
     func run() {
@@ -341,6 +393,6 @@ private final class HTTPJob: @unchecked Sendable {
         if reply.status == 200 {
             hub.broadcast(name: "operation.completed", data: ["method": request.method])
         }
-        GuestHyperTextHandler.send(reply, on: channel)
+        GuestHyperTextHandler.send(reply, on: channel, keepAlive: keepAlive)
     }
 }

@@ -279,6 +279,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
 
     func windowDidDeminiaturize(_: Notification) {
         virtualMachine?.hypervisorBackend.setUIVisible(true)
+        pollOrientation()
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -352,6 +353,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// turn.
     private func pollOrientation() {
         guard !orientationPollInFlight,
+              windowController?.window?.isMiniaturized != true,
               let control, control.isConnected, !control.isChangingOrientation,
               control.guestCapabilities.contains("display_orientation")
         else { return }

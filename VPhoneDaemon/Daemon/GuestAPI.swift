@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import IcliKit
 import IcliSystem
+import notify
 import UIKit
 import VphonedNative
 
@@ -136,8 +137,69 @@ enum GuestAPI {
     private static let cachedIOSCapabilitiesWithPointer: [String] =
         cachedIOSPrefixCapabilities + ["pointer_scroll", "pointer_buttons"] + cachedIOSSuffixCapabilities
 
+    private final class HealthCacheState: @unchecked Sendable {
+        let lock = NSLock()
+        var pointerEnabled: Bool?
+        var preferredIP: String?
+        var preferredIPUpdatedAt: UInt64 = 0
+        var preferredIPGeneration: UInt64 = 0
+        var networkNotifyRegistered = false
+        var networkNotifyToken: Int32 = -1
+    }
+
+    private static let healthCache = HealthCacheState()
+    private static let networkAddressCacheTTL: UInt64 = 15_000_000_000
+
+    static func invalidatePointerCapabilitiesCache() {
+        healthCache.lock.withLock { healthCache.pointerEnabled = nil }
+    }
+
+    static func invalidateNetworkAddressCache() {
+        healthCache.lock.withLock {
+            healthCache.preferredIPUpdatedAt = 0
+            healthCache.preferredIPGeneration &+= 1
+        }
+    }
+
+    private static func cachedPreferredAddress() -> String {
+        let cached: (ip: String?, generation: UInt64) = healthCache.lock.withLock {
+            if !healthCache.networkNotifyRegistered {
+                healthCache.networkNotifyRegistered = true
+                if notify_register_check("com.apple.system.config.network_change", &healthCache.networkNotifyToken) != 0 {
+                    healthCache.networkNotifyToken = -1
+                }
+            }
+            var changed: Int32 = 0
+            if healthCache.networkNotifyToken >= 0 {
+                notify_check(healthCache.networkNotifyToken, &changed)
+            }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if changed == 0,
+               let ip = healthCache.preferredIP,
+               healthCache.preferredIPUpdatedAt > 0,
+               now >= healthCache.preferredIPUpdatedAt,
+               now - healthCache.preferredIPUpdatedAt < networkAddressCacheTTL
+            {
+                return (ip, healthCache.preferredIPGeneration)
+            }
+            return (nil, healthCache.preferredIPGeneration)
+        }
+        if let ip = cached.ip {
+            return ip
+        }
+        let resolved = preferredAddress(networkInfo()["addresses"] as? [String] ?? []) ?? ""
+        let stamped = DispatchTime.now().uptimeNanoseconds
+        healthCache.lock.withLock {
+            if healthCache.preferredIPGeneration == cached.generation {
+                healthCache.preferredIP = resolved
+                healthCache.preferredIPUpdatedAt = stamped
+            }
+        }
+        return resolved
+    }
+
     static func health() -> [String: Any] {
-        let ip = preferredAddress(networkInfo()["addresses"] as? [String] ?? [])
+        let ip = cachedPreferredAddress()
         let capabilities = GuestRuntimePlatform.isVisionOS
             ? cachedVisionOSCapabilities
             : (hasPointerCapabilities() ? cachedIOSCapabilitiesWithPointer : cachedIOSCapabilitiesWithoutPointer)
@@ -149,7 +211,7 @@ enum GuestAPI {
             "binary_hash": binaryHash,
             "instance": instance,
             "ios": cachedIOSVersion,
-            "ip": ip ?? "",
+            "ip": ip,
             "setup_pending": GuestRuntimePlatform.isVisionOS ? false : setupAssistantPending(),
             "mobilegestalt_restart_pending": GuestMobileGestaltCache.restartPending(),
             "capabilities": capabilities,
@@ -161,12 +223,21 @@ enum GuestAPI {
     /// Advertising the transport does not promise that iOS consumes it.
     private static func hasPointerCapabilities() -> Bool {
         if cachedMachine.hasPrefix("iPad") { return true }
-        guard cachedMachine.hasPrefix("iPhone"),
-              let preference = try? readPreference(domain: "com.vphone.vphoned", key: "iPhonePointerEnabled"),
-              preference["type"] as? String == "bool",
-              preference["value"] as? Bool == true
-        else { return false }
-        return true
+        guard cachedMachine.hasPrefix("iPhone") else { return false }
+        if let cached = healthCache.lock.withLock({ healthCache.pointerEnabled }) {
+            return cached
+        }
+        let enabled: Bool
+        if let preference = try? readPreference(domain: "com.vphone.vphoned", key: "iPhonePointerEnabled"),
+           preference["type"] as? String == "bool",
+           preference["value"] as? Bool == true
+        {
+            enabled = true
+        } else {
+            enabled = false
+        }
+        healthCache.lock.withLock { healthCache.pointerEnabled = enabled }
+        return enabled
     }
 
     static func execute(method: String, params: [String: Any]) throws -> [String: Any] {
@@ -491,13 +562,27 @@ enum GuestAPI {
             guard let value = GuestSettingsValue.typedText(params["value"], type: params["type"] as? String) else {
                 throw GuestAPIError.invalidRequest("value is required, and type json takes an array or object")
             }
-            return try writePreference(
+            let result = try writePreference(
                 domain: domain,
                 key: key,
                 value: PreferenceValue(text: value.text, type: value.type),
             )
+            if domain == "com.vphone.vphoned" {
+                invalidatePointerCapabilitiesCache()
+            } else if domain == "com.apple.purplebuddy" {
+                invalidateSetupAssistantCache()
+            }
+            return result
         case .settingsDelete:
-            return try deletePreference(domain: string(params, "domain"), key: string(params, "key"))
+            let domain = try string(params, "domain")
+            let key = try string(params, "key")
+            let result = try deletePreference(domain: domain, key: key)
+            if domain == "com.vphone.vphoned" {
+                invalidatePointerCapabilitiesCache()
+            } else if domain == "com.apple.purplebuddy" {
+                invalidateSetupAssistantCache()
+            }
+            return result
         case .keychainList:
             return try GuestKeychain.list(className: params["class"] as? String)
         case .keychainAdd:

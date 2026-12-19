@@ -150,6 +150,8 @@ int vp_display_swap(double position, double durationSeconds, int deviceOrientati
 /// Publish the device orientation (1 portrait … 4 landscape-right) for the
 /// device state DeviceHub reads (libdevicehubfix in dtdeviceinfod).
 void vp_device_orientation_publish(int deviceOrientation);
+/// Whether this guest is a foldable product (iPhone Duo).
+bool vp_devicehub_is_foldable(void);
 /// Whether this guest's CoreMotion has a foldable's angle and device-state
 /// capabilities (the foldable product-id). Then locationd relays the virtual
 /// hinge's host controls into CoreMotion and SpringBoard reads its pose from
