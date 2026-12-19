@@ -830,6 +830,17 @@ class VPhoneVirtualMachine: NSObject {
         }
     }
 
+    /// A guest that stops by itself (PSCI SYSTEM_OFF) ends the process in
+    /// `handleHypervisorExit` without destroying the session, and destroying it
+    /// is what unlinks the vsock listener sockets. Left behind by a VM that ran
+    /// under sudo (`vm create`'s first boot), a 0755 root socket refuses this
+    /// user's `connect` with EACCES, which the launch gate takes for a VM still
+    /// running (`VPhoneBundleActivity.controlSocketIsLive`).
+    private nonisolated func unlinkGuestSockets() {
+        _ = unlink(hypervisorBackend.controlSocketPath)
+        _ = unlink(hypervisorBackend.cameraSocketPath)
+    }
+
     private nonisolated func handleHypervisorExit(code: Int32, reason: String?) {
         guard !suppressExitCallback.withLock({ $0 }) else { return }
         if code == 0, reason == "reboot", let handler = hypervisorRebootHandler.withLock({ $0 }) {
@@ -838,6 +849,7 @@ class VPhoneVirtualMachine: NSObject {
             return
         }
         unlinkControlSocket()
+        unlinkGuestSockets()
         finishShaderCache()
         if code == 0 {
             print("[vphone] Guest stopped\(reason.map { " (\($0))" } ?? "")")
