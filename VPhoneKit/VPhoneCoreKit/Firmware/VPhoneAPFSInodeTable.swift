@@ -298,7 +298,7 @@ public enum VPhoneAPFSInodeTable {
             }
 
             if blockDirty {
-                APFSBlockIO.stampChecksum(&block)
+                VPhoneAPFSInodeTable.finishFileSystemNodeWrite(&block)
                 try context.io.writeBlock(block, paddr: leafPaddr)
             }
         }
@@ -323,6 +323,61 @@ public enum VPhoneAPFSInodeTable {
             updates: ledger.snapshotPendingUpdates(),
             defaultForUnknownOwner: defaultForUnknownOwner ?? ledger.defaultOwner,
         )
+    }
+}
+
+// MARK: - File System Tree Nodes
+
+extension VPhoneAPFSInodeTable {
+    /// Checks one node of a volume's file system tree before it is parsed.
+    ///
+    /// A node normally starts with an `obj_phys_t` header whose Fletcher-64
+    /// checksum must match and whose type is a B-tree node. A sealed volume
+    /// (the guest's System volume, Apple's `OS.dmg`) stores its hashed tree with
+    /// `BTNODE_NOHEADER` instead: the 32 header bytes are zero, there is no
+    /// checksum, and the node's hash sits in its parent. Such a node is accepted
+    /// when its header is entirely zero.
+    static func validateFileSystemNode(_ block: Data, paddr: UInt64) throws {
+        guard block.count >= APFSConstants.btreeNodeHeaderSize else {
+            throw VPhoneAPFSInodeTableError.corruptedBTree("FS Root B-tree node at block \(paddr) is too small")
+        }
+        if fileSystemNodeHasNoHeader(block) {
+            for offset in 0 ..< APFSConstants.objectHeaderSize where block[block.startIndex + offset] != 0 {
+                throw VPhoneAPFSInodeTableError.corruptedBTree(
+                    "Header-less FS Root B-tree node at block \(paddr) has a non-zero object header",
+                )
+            }
+            return
+        }
+        guard APFSBlockIO.verifyChecksum(block) else {
+            throw VPhoneAPFSInodeTableError.corruptedBTree(
+                "Invalid checksum on FS Root B-tree node at block \(paddr)",
+            )
+        }
+        let objType = block.readUInt32LE(at: 24) & APFSConstants.objectTypeMask
+        guard objType == APFSConstants.objectTypeBTree || objType == APFSConstants.objectTypeBTreeNode else {
+            throw VPhoneAPFSInodeTableError.corruptedBTree(
+                "Unexpected object type 0x\(String(objType, radix: 16)) in FS Root B-tree at block \(paddr)",
+            )
+        }
+    }
+
+    /// Prepares a modified file system tree node to be written back: a node
+    /// with a header gets a fresh checksum, and a header-less node keeps its
+    /// zero header, since a checksum there would make it a different object.
+    ///
+    /// The parent's hash of a header-less node is left as it was. It no longer
+    /// matches, which APFS accepts only because the seal is already broken:
+    /// the host mounted the volume read-write and changed files on it before
+    /// any owner is written back.
+    static func finishFileSystemNodeWrite(_ block: inout Data) {
+        guard !fileSystemNodeHasNoHeader(block) else { return }
+        APFSBlockIO.stampChecksum(&block)
+    }
+
+    static func fileSystemNodeHasNoHeader(_ block: Data) -> Bool {
+        guard block.count >= APFSConstants.btreeNodeHeaderSize else { return false }
+        return block.readUInt16LE(at: APFSConstants.objectHeaderSize) & APFSConstants.btnodeNoHeader != 0
     }
 }
 
@@ -357,6 +412,11 @@ private enum APFSConstants {
 
     static let btnodeRoot: UInt16 = 0x0001
     static let btnodeFixedKVSize: UInt16 = 0x0004
+    /// The node has no `obj_phys_t` header: its first 32 bytes are zero and it
+    /// carries no checksum. A sealed volume's hashed file system tree is stored
+    /// this way; the hash of each node is in its parent instead.
+    static let btnodeNoHeader: UInt16 = 0x0010
+    static let objectHeaderSize = 32
     static let btreeNodeHeaderSize = 56
     static let btreeInfoSize = 40
     static let btOffInvalid: UInt16 = 0xFFFF
@@ -988,18 +1048,8 @@ private extension VPhoneAPFSInodeTable {
             }
 
             var block = try context.io.readBlock(paddr: item.paddr)
-            guard APFSBlockIO.verifyChecksum(block) else {
-                throw VPhoneAPFSInodeTableError.corruptedBTree(
-                    "Invalid checksum on FS Root B-tree node at block \(item.paddr)",
-                )
-            }
+            try VPhoneAPFSInodeTable.validateFileSystemNode(block, paddr: item.paddr)
             let rawType = block.readUInt32LE(at: 24)
-            let objType = rawType & APFSConstants.objectTypeMask
-            guard objType == APFSConstants.objectTypeBTree || objType == APFSConstants.objectTypeBTreeNode else {
-                throw VPhoneAPFSInodeTableError.corruptedBTree(
-                    "Unexpected object type 0x\(String(objType, radix: 16)) in FS Root B-tree at block \(item.paddr)",
-                )
-            }
 
             let flags = block.readUInt16LE(at: 32)
             let level = block.readUInt16LE(at: 34)

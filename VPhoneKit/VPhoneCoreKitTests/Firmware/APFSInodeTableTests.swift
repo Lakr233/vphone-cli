@@ -681,4 +681,65 @@ struct APFSInodeTableTests {
         #expect(streamedStatus.st_gid == 0)
         #expect((streamedStatus.st_mode & 0o7777) == 0o4750)
     }
+
+    // MARK: - Sealed volume nodes
+
+    /// A 4 KiB file system tree node: `btn_flags` at 32, `btn_level` at 34,
+    /// and, for a node with a header, `o_type` at 24.
+    static func fileSystemNode(flags: UInt16, objectType: UInt32?) -> Data {
+        var block = Data(count: 4096)
+        block.withUnsafeMutableBytes { raw in
+            if let objectType {
+                raw.storeBytes(of: UInt64(0x402).littleEndian, toByteOffset: 8, as: UInt64.self)
+                raw.storeBytes(of: objectType.littleEndian, toByteOffset: 24, as: UInt32.self)
+            }
+            raw.storeBytes(of: flags.littleEndian, toByteOffset: 32, as: UInt16.self)
+        }
+        return block
+    }
+
+    @Test
+    func `a sealed volume's header-less hashed node is accepted and keeps its zero header`() throws {
+        // BTNODE_ROOT | BTNODE_HASHED | BTNODE_NOHEADER, as on the guest's
+        // System volume after a restore.
+        var block = Self.fileSystemNode(flags: 0x0019, objectType: nil)
+        #expect(VPhoneAPFSInodeTable.fileSystemNodeHasNoHeader(block))
+        try VPhoneAPFSInodeTable.validateFileSystemNode(block, paddr: 15_476_745)
+
+        VPhoneAPFSInodeTable.finishFileSystemNodeWrite(&block)
+        #expect(block.prefix(32).allSatisfy { $0 == 0 })
+        try VPhoneAPFSInodeTable.validateFileSystemNode(block, paddr: 15_476_745)
+    }
+
+    @Test
+    func `a header-less node with a non-zero header is rejected`() {
+        var block = Self.fileSystemNode(flags: 0x0012, objectType: nil)
+        block[8] = 0x01
+        #expect(throws: VPhoneAPFSInodeTableError.self) {
+            try VPhoneAPFSInodeTable.validateFileSystemNode(block, paddr: 7)
+        }
+    }
+
+    @Test
+    func `a node with a header still needs its checksum and B-tree type`() throws {
+        var block = Self.fileSystemNode(flags: 0x0002, objectType: 0x0000_0003)
+        #expect(!VPhoneAPFSInodeTable.fileSystemNodeHasNoHeader(block))
+        #expect(throws: VPhoneAPFSInodeTableError.self) {
+            try VPhoneAPFSInodeTable.validateFileSystemNode(block, paddr: 9)
+        }
+
+        VPhoneAPFSInodeTable.finishFileSystemNodeWrite(&block)
+        try VPhoneAPFSInodeTable.validateFileSystemNode(block, paddr: 9)
+
+        block[100] ^= 0xFF
+        #expect(throws: VPhoneAPFSInodeTableError.self) {
+            try VPhoneAPFSInodeTable.validateFileSystemNode(block, paddr: 9)
+        }
+
+        var wrongType = Self.fileSystemNode(flags: 0x0002, objectType: 0x0000_000B)
+        VPhoneAPFSInodeTable.finishFileSystemNodeWrite(&wrongType)
+        #expect(throws: VPhoneAPFSInodeTableError.self) {
+            try VPhoneAPFSInodeTable.validateFileSystemNode(wrongType, paddr: 9)
+        }
+    }
 }
