@@ -41,16 +41,22 @@ enum VPhonePCCGPURecovery {
         // The restore runs over the virtual USB device, so the machine needs no
         // NIC. With the default nat one, the Mac's shared vmnet network and its
         // DHCP service came up between the end of the restore and the stop.
-        // Apple's ROMs: this restores Apple-signed PCC firmware, which OpenAVB
-        // and OpenSEP have not been tried with.
+        // It runs on the default backend, like every other restore: vphone-hv
+        // under Full SIP, with this bundle's OpenAVB and OpenSEP. It was on
+        // PV=3 alone, so on a Mac with Full SIP the first `vm create` of each
+        // cloudOS build (no GPU driver cached yet) stopped at AMFI refusing
+        // vphone-vm. PV=3 keeps Apple's ROMs, which it was measured with.
+        let backend = VPhoneBackend.default
+        let appleROMs = backend == .pv3
         let vm = try VPhoneBundleOperations.create(.init(
             name: name,
             cpuCount: restoreCPUCount(platformVersion: expectedPlatformVersion),
             memoryMB: 8192,
             diskSizeGB: 64,
-            romSource: VPhoneBootROM.appleSource,
-            sepromSource: VPhoneSEPROM.appleSource,
+            romSource: appleROMs ? VPhoneBootROM.appleSource : VPhoneBundleOperations.defaultROMSource(),
+            sepromSource: appleROMs ? VPhoneSEPROM.appleSource : VPhoneBundleOperations.defaultSEPROMSource(),
             networkConfig: .init(mode: .off, macAddress: ""),
+            backend: backend,
         ), in: library)
         var diskMayBeAttached = false
         let temporaryRestore = vm.url.appending(path: "iPhonePCC_Restore")
@@ -66,8 +72,10 @@ enum VPhonePCCGPURecovery {
         // machine so restore reads only from that machine's directory.
         try fm.moveItem(at: cloudOSDirectory, to: temporaryRestore)
         try acceptVirtualDevice(manifest: temporaryRestore.appending(path: "BuildManifest.plist"))
-        let launcher = try VPhoneGuestLaunchPlanner(backend: .pv3)
-        let (executable, arguments) = launcher.plan(["--config", vm.configURL.path, "--dfu"])
+        let launcher = try VPhoneGuestLaunchPlanner(backend: backend)
+        let (executable, arguments) = launcher.plan(
+            VPhoneBootCommand(config: vm.configURL, dfu: true, backend: backend).bootArguments,
+        )
         let dfu = VPhoneManagedProcess(executable, arguments, cwd: vm.url, echo: false)
         try dfu.start()
         defer { dfu.terminate(); _ = dfu.waitUntilExit() }
@@ -86,7 +94,7 @@ enum VPhonePCCGPURecovery {
         guard let ecid else { throw Error.identityTimedOut }
         var reachable = false
         for _ in 1 ... 90 {
-            if (try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 2)) != nil {
+            if (try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 2, vmDir: vm.url)) != nil {
                 reachable = true
                 break
             }
