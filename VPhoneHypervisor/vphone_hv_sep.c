@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -401,15 +402,24 @@ vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dr
                                 opensep_path, sepfw_im4p_path, storage_path, spi_cb, spi_ctx);
 }
 
+static uint64_t sep_monotonic_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
 int vphone_sep_pause(vphone_sep_t *s) {
     if (!s || !s->shm) return -1;
     atomic_store_explicit(&s->shm->paused_req, 1, memory_order_release);
     poke_fd(s->cmd_wr, 'H');
     if (!atomic_load_explicit(&s->shm->started, memory_order_acquire)) return 0;
-    for (int i = 0; i < 100 && !atomic_load_explicit(&s->shm->paused_ack, memory_order_acquire) &&
-                    !atomic_load_explicit(&s->shm->stop, memory_order_acquire); i++) {
-        usleep(5000);
+    const uint64_t deadline_ns = sep_monotonic_ns() + 500000000ULL;
+    while (!atomic_load_explicit(&s->shm->paused_ack, memory_order_acquire) &&
+           !atomic_load_explicit(&s->shm->stop, memory_order_acquire)) {
+        if (sep_monotonic_ns() >= deadline_ns) return -1;
+        usleep(100);
     }
+    ap_sync_spi(s);
     return 0;
 }
 

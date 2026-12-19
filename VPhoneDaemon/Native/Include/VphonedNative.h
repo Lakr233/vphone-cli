@@ -110,6 +110,9 @@ char * _Null_unspecified vp_visionos_immersion_copy_json(double level, bool appl
 /// safe to call more than once; returns false (injection then stays a no-op)
 /// on bases that do not expose the private symbols.
 bool vp_hid_load(void);
+/// Register a HID touchscreen on an iPhone or iPad guest that has none, the
+/// route backboardd needs for injected touches (vphoned_touchscreen.m).
+void vp_touchscreen_start(void);
 /// Register the opt-in iOS 16 lab's missing main touchscreen service.
 void vp_ios16_touchscreen_start(void);
 /// Maintain the explicitly selected fresh ephemeral lab's UI-only lease.

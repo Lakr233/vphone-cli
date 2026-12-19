@@ -136,6 +136,7 @@ do {
             vp_vcam_start()
             GuestHomePodDisplay.startOnStartup()
             _ = vp_hid_load()
+            vp_touchscreen_start()
             vp_ios16_touchscreen_start()
             vp_ios16_keybagless_ui_start()
             GuestScreenUnlock.startTapToWake()

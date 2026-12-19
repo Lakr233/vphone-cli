@@ -7575,7 +7575,10 @@ shipped presets and the no-plan path leave them disabled. See
   PreBoard no longer owns the shell. Restore pre-ephemeral snapshots to undo
   guest data effects; restoring device-tree bits alone is insufficient.
 - `system-vphoned-exp-ios16_touchscreen` registers a built-in HID touchscreen
-  only when none exists. With desktop startup selected, native backlight-state
+  only when none exists. Since 3.0, vphoned registers the same touchscreen
+  on every iOS and iPadOS guest that has none (`vp_touchscreen_start`), because
+  vphone-hv gives them no touchscreen at all; the marker no longer changes
+  whether it exists. With desktop startup selected, native backlight-state
   changes also publish the legacy HID factor. Real mouse swipes and clicks now
   reach the guest rather than being dropped as missing-digitizer/display-off.
 - `system-springboard-exp-ios16_keybagless_ui` is restricted to a fresh ephemeral
