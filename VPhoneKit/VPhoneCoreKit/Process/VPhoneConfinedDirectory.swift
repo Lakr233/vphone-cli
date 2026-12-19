@@ -480,9 +480,15 @@ public final class VPhoneConfinedDirectory: Sendable {
     }
 
     /// Copy the regular file `source` to `destination`, in this directory or
-    /// in `target`, keeping its mode and (when running as root) its owner.
+    /// in `target`, keeping its mode (unless `mode` is supplied) and (when
+    /// running as root or recording into a ledger) its owner.
     /// The destination must not exist yet.
-    public func copyFile(from source: String, to destination: String, in target: VPhoneConfinedDirectory? = nil) throws {
+    public func copyFile(
+        from source: String,
+        to destination: String,
+        in target: VPhoneConfinedDirectory? = nil,
+        mode: mode_t? = nil,
+    ) throws {
         let input = try openRegularFile(source)
         let (directory, leaf) = try (target ?? self).parent(of: destination)
         let output = openat(directory.descriptor, leaf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -501,7 +507,7 @@ public final class VPhoneConfinedDirectory: Sendable {
             try Self.applyAttributes(
                 to: output,
                 owner: targetOwner,
-                mode: input.mode & 0o7777,
+                mode: (mode ?? input.mode) & 0o7777,
                 ledger: targetLedger,
                 path: destination,
             )

@@ -183,7 +183,9 @@ public enum VPhoneAPFSInodeTable {
     public static let roleInstaller: UInt16 = 0x0020
     public static let roleData: UInt16 = 0x0040
     public static let roleBaseband: UInt16 = 0x0080
-    public static let roleXART: UInt16 = 0x0200
+    public static let roleUpdate: UInt16 = 0x00C0
+    public static let roleXART: UInt16 = 0x0100
+    public static let roleHardware: UInt16 = 0x0140
 
     public static let unknownUID: uid_t = 99
     public static let unknownGID: gid_t = 99
@@ -298,7 +300,10 @@ public enum VPhoneAPFSInodeTable {
             }
 
             if blockDirty {
-                APFSBlockIO.stampChecksum(&block)
+                let leafFlags = block.readUInt16LE(at: 32)
+                if (leafFlags & APFSConstants.btnodeNoHeader) == 0 {
+                    APFSBlockIO.stampChecksum(&block)
+                }
                 try context.io.writeBlock(block, paddr: leafPaddr)
             }
         }
@@ -357,6 +362,8 @@ private enum APFSConstants {
 
     static let btnodeRoot: UInt16 = 0x0001
     static let btnodeFixedKVSize: UInt16 = 0x0004
+    static let btnodeHashed: UInt16 = 0x0008
+    static let btnodeNoHeader: UInt16 = 0x0010
     static let btreeNodeHeaderSize = 56
     static let btreeInfoSize = 40
     static let btOffInvalid: UInt16 = 0xFFFF
@@ -861,7 +868,7 @@ private extension VPhoneAPFSInodeTable {
         case let .index(idx):
             (idx >= 0 && idx < volumes.count) ? volumes[idx] : nil
         case let .role(mask):
-            volumes.first { mask == 0 ? $0.role == 0 : ($0.role & mask) != 0 }
+            volumes.first { $0.role == mask }
         case let .name(name):
             volumes.first { $0.name == name }
         case let .uuid(uuid):
@@ -988,20 +995,31 @@ private extension VPhoneAPFSInodeTable {
             }
 
             var block = try context.io.readBlock(paddr: item.paddr)
-            guard APFSBlockIO.verifyChecksum(block) else {
-                throw VPhoneAPFSInodeTableError.corruptedBTree(
-                    "Invalid checksum on FS Root B-tree node at block \(item.paddr)",
-                )
-            }
+            let flags = block.readUInt16LE(at: 32)
             let rawType = block.readUInt32LE(at: 24)
-            let objType = rawType & APFSConstants.objectTypeMask
-            guard objType == APFSConstants.objectTypeBTree || objType == APFSConstants.objectTypeBTreeNode else {
-                throw VPhoneAPFSInodeTableError.corruptedBTree(
-                    "Unexpected object type 0x\(String(objType, radix: 16)) in FS Root B-tree at block \(item.paddr)",
-                )
+            let isNoHeader = (flags & APFSConstants.btnodeNoHeader) != 0
+            if isNoHeader {
+                // Sealed (APFS_FS_AUTHENTICATED) B-tree nodes zero their 32-byte
+                // obj_phys_t header and rely on parent SHA-256 hashes instead of Fletcher-64.
+                guard block.prefix(32).allSatisfy({ $0 == 0 }) else {
+                    throw VPhoneAPFSInodeTableError.corruptedBTree(
+                        "Non-zero obj_phys_t header on BTNODE_NOHEADER FS Root B-tree node at block \(item.paddr)",
+                    )
+                }
+            } else {
+                guard APFSBlockIO.verifyChecksum(block) else {
+                    throw VPhoneAPFSInodeTableError.corruptedBTree(
+                        "Invalid checksum on FS Root B-tree node at block \(item.paddr)",
+                    )
+                }
+                let objType = rawType & APFSConstants.objectTypeMask
+                guard objType == APFSConstants.objectTypeBTree || objType == APFSConstants.objectTypeBTreeNode else {
+                    throw VPhoneAPFSInodeTableError.corruptedBTree(
+                        "Unexpected object type 0x\(String(objType, radix: 16)) in FS Root B-tree at block \(item.paddr)",
+                    )
+                }
             }
 
-            let flags = block.readUInt16LE(at: 32)
             let level = block.readUInt16LE(at: 34)
             if let expectedMaxLevel = item.expectedMaxLevel, level > expectedMaxLevel {
                 throw VPhoneAPFSInodeTableError.corruptedBTree(
@@ -1014,10 +1032,11 @@ private extension VPhoneAPFSInodeTable {
                 rootFixedValSize = Int(block.readUInt32LE(at: infoStart + 12))
             }
 
+            let indexValSize = (flags & APFSConstants.btnodeHashed) != 0 ? 40 : 8
             let entries = try parseBTreeEntries(
                 in: block,
                 fixedKeySize: rootFixedKeySize,
-                fixedValueSize: level > 0 ? 8 : rootFixedValSize,
+                fixedValueSize: level > 0 ? indexValSize : rootFixedValSize,
             )
 
             if level == 0 {
@@ -1037,7 +1056,17 @@ private extension VPhoneAPFSInodeTable {
                     if childrenArePhysical {
                         childPaddrs.append(childOID)
                     } else {
-                        guard let resolved = try context.volumeOmap.resolve(oid: childOID, maxXid: context.volume.xid) else {
+                        let resolved: UInt64?
+                        if isNoHeader {
+                            // Sealed (BTNODE_HASHED | BTNODE_NOHEADER) trees store child OIDs
+                            // as offsets relative to the sealed tree's rootTreeOID.
+                            let rebased = context.volume.rootTreeOID &+ childOID
+                            resolved = try context.volumeOmap.resolve(oid: rebased, maxXid: context.volume.xid)
+                                ?? context.volumeOmap.resolve(oid: childOID, maxXid: context.volume.xid)
+                        } else {
+                            resolved = try context.volumeOmap.resolve(oid: childOID, maxXid: context.volume.xid)
+                        }
+                        guard let resolved else {
                             throw VPhoneAPFSInodeTableError.corruptedBTree(
                                 "Unresolved FS B-tree child OID \(childOID) in volume '\(context.volume.name)'",
                             )
