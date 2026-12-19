@@ -128,6 +128,8 @@ memory.pressure	never	-	-	memory:object	read
 methods.list	never	-	-	methods:array	read
 motion.accelerometer.get	never	-	-	enabled:boolean,provider_running:boolean,units:string,x:number,y:number,z:number	read
 motion.accelerometer.set	never	x:number!,y:number!,z:number!,enabled:boolean	-	enabled:boolean,provider_running:boolean,units:string,x:number,y:number,z:number	mutating
+motion.altimeter.get	never	-	-	enabled:boolean,pressure_hpa:number,provider_running:boolean	read
+motion.altimeter.set	never	pressure_hpa:number!,enabled:boolean	-	enabled:boolean,pressure_hpa:number,provider_running:boolean	mutating
 motion.attitude.clear	never	-	-	enabled:boolean,pitch:number,provider_installed:integer,reference_frame:string,roll:number,units:string,yaw:number	mutating
 motion.attitude.get	never	-	-	enabled:boolean,pitch:number,provider_installed:integer,reference_frame:string,roll:number,units:string,yaw:number	read
 motion.attitude.set	never	roll:number!,pitch:number!,yaw:number!,enabled:boolean	-	enabled:boolean,pitch:number,provider_installed:integer,reference_frame:string,roll:number,units:string,yaw:number	mutating
