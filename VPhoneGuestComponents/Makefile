@@ -717,6 +717,9 @@ test-cellular:
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror \
 		-o $(OUT)/CellularTests Tests/CellularTests.m -framework Foundation
 	@$(OUT)/CellularTests
+	xcrun --sdk macosx swiftc -o $(OUT)/CellularPanelTests Tests/CellularPanelTests.swift \
+		../VPhoneExecutable/VPhoneVirtualization/UI/UserInterface/Panels/VPhoneCellularConfiguration.swift
+	@$(OUT)/CellularPanelTests
 
 .PHONY: test-attitude test-raw-motion
 test-attitude:

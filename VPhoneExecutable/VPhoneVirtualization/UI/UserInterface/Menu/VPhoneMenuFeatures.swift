@@ -21,6 +21,7 @@ extension VPhoneMenuController {
             }
         }
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(makePanelItem(.cellular, "Cellular Services", keyEquivalent: "", symbol: "antenna.radiowaves.left.and.right"))
         menu.addItem(buildMotionSensorsMenu())
         item.submenu = menu
         return item
