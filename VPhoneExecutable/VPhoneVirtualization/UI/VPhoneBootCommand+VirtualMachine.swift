@@ -36,6 +36,7 @@ extension VPhoneBootCommand {
             kernelDebugPort: kernelDebugPort,
             isDFU: dfu,
             headless: noGraphics,
+            snapshotLoadDir: snapshotLoad,
             guestFamily: manifest.guestDevice.family,
             isPadGuest: manifest.guestDevice.isPad,
             usesTVOS: manifest.guestDevice.usesTVOS,

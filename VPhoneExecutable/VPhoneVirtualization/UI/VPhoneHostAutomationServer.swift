@@ -426,6 +426,22 @@ class VPhoneHostAutomationServer {
                 }
                 return Self.reply(ok: true, result: virtualMachine.pauseStatus)
 
+            case "snapshot.save":
+                guard let virtualMachine else {
+                    return Self.reply(ok: false, error: "the VM is not running")
+                }
+                guard let path = json["path"] as? String, path.hasPrefix("/") else {
+                    return Self.reply(ok: false, error: "snapshot.save requires an absolute path")
+                }
+                let exitAfter = (json["exit"] as? Bool) ?? false
+                try virtualMachine.snapshotSave(to: path)
+                if exitAfter {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        Darwin.exit(0)
+                    }
+                }
+                return Self.reply(ok: true, result: ["path": path, "exit": exitAfter])
+
             case "memory.dump":
                 guard let virtualMachine else {
                     return Self.reply(ok: false, error: "the VM is not running")

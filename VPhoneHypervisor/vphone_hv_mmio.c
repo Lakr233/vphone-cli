@@ -1047,3 +1047,17 @@ void vphone_hv_mmio_destroy_blks(void) {
     simple_blk_destroy(&g_sblk_root);
     simple_blk_destroy(&g_sblk_util);
 }
+
+size_t vphone_hv_mmio_save_aes(void *dst, size_t cap) {
+    pthread_mutex_lock(&g_aes_lock);
+    size_t n = sizeof(g_aes);
+    if (dst && cap >= n) memcpy(dst, &g_aes, n);
+    pthread_mutex_unlock(&g_aes_lock);
+    return n;
+}
+
+void vphone_hv_mmio_load_aes(const void *src, size_t len) {
+    pthread_mutex_lock(&g_aes_lock);
+    if (src && len == sizeof(g_aes)) memcpy(&g_aes, src, len);
+    pthread_mutex_unlock(&g_aes_lock);
+}

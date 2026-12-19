@@ -1,3 +1,4 @@
+#include "vphone_hv_snap.h"
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_pci_internal.h"
 
@@ -786,4 +787,146 @@ uint8_t vphone_pci_dev_status(vphone_pci_dev_t *dev) {
 void *vphone_pci_gpa_to_hva(vphone_pci_dev_t *dev, uint64_t gpa, uint64_t len) {
     if (!dev || !dev->bus) return NULL;
     return gpa_to_host(dev->bus, gpa, len);
+}
+
+/* ---------- Snapshot Save / Load (PCIe + VirtIO) ---------- */
+typedef struct {
+    uint32_t slot;
+    uint32_t attached;
+    uint32_t kind;
+    uint32_t bar[2];
+    uint32_t device_feature_sel;
+    uint32_t driver_feature_sel;
+    uint16_t pci_cmd;
+    uint16_t msix_ctrl;
+    uint16_t msix_config_vec;
+    uint16_t queue_sel;
+    uint16_t num_queues;
+    uint8_t  cache_line_size;
+    uint8_t  irq_line;
+    uint8_t  device_status;
+    uint8_t  config_generation;
+    uint8_t  isr_status;
+    uint8_t  _pad[3];
+    uint64_t msix_pba;
+    uint64_t driver_features;
+    uint32_t msix_table[NUM_MSIX_VECTORS][4];
+    virtq_t  vqs[VIRTIO_MAX_Q];
+    uint32_t vsock_next_host_port;
+    uint32_t balloon_num_pages;
+    uint32_t balloon_actual;
+    uint32_t balloon_auto;
+    uint64_t balloon_inflated_4k;
+    uint64_t balloon_reclaimed_16k;
+    uint64_t balloon_target_dram;
+} pci_slot_snap_t;
+
+typedef struct {
+    uint64_t magic;
+    uint32_t version;
+    uint32_t num_slots;
+    pci_slot_snap_t slots[MAX_PCI_SLOTS];
+} pci_bus_snap_t;
+
+int vphone_pci_save_state(const vphone_pci_bus_t *bus, const char *path) {
+    if (!bus || !path) return -1;
+    pci_bus_snap_t *snap = calloc(1, sizeof(*snap));
+    if (!snap) return -1;
+    snap->magic = VPHONE_SNAP_MAGIC;
+    snap->version = VPHONE_SNAP_VERSION;
+    snap->num_slots = MAX_PCI_SLOTS;
+    for (uint32_t i = 0; i < MAX_PCI_SLOTS; i++) {
+        const vphone_pci_dev_t *d = &bus->slots[i];
+        pci_slot_snap_t *s = &snap->slots[i];
+        s->slot = i;
+        s->attached = d->attached ? 1U : 0U;
+        if (!d->attached) continue;
+        pthread_mutex_lock((pthread_mutex_t *)&d->lock);
+        s->kind = (uint32_t)d->kind;
+        s->bar[0] = d->bar[0];
+        s->bar[1] = d->bar[1];
+        s->device_feature_sel = d->device_feature_sel;
+        s->driver_feature_sel = d->driver_feature_sel;
+        s->pci_cmd = d->pci_cmd;
+        s->msix_ctrl = d->msix_ctrl;
+        s->msix_config_vec = d->msix_config_vec;
+        s->queue_sel = d->queue_sel;
+        s->num_queues = d->num_queues;
+        s->cache_line_size = d->cache_line_size;
+        s->irq_line = d->irq_line;
+        s->device_status = d->device_status;
+        s->config_generation = d->config_generation;
+        s->isr_status = d->isr_status;
+        s->msix_pba = d->msix_pba;
+        s->driver_features = d->driver_features;
+        memcpy(s->msix_table, d->msix_table, sizeof(s->msix_table));
+        memcpy(s->vqs, d->vqs, sizeof(s->vqs));
+        if (d->kind == DEV_KIND_VSOCK) {
+            s->vsock_next_host_port = d->u.vsock.next_host_port;
+        } else if (d->kind == DEV_KIND_BALLOON) {
+            s->balloon_num_pages = d->u.balloon.cfg.num_pages;
+            s->balloon_actual = d->u.balloon.cfg.actual;
+            s->balloon_auto = d->u.balloon.auto_mode ? 1U : 0U;
+            s->balloon_inflated_4k = d->u.balloon.inflated_4k_pages;
+            s->balloon_reclaimed_16k = d->u.balloon.reclaimed_16k_pages;
+            s->balloon_target_dram = d->u.balloon.target_dram_bytes;
+        }
+        pthread_mutex_unlock((pthread_mutex_t *)&d->lock);
+    }
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(snap); return -1; }
+    bool ok = (fwrite(snap, 1, sizeof(*snap), f) == sizeof(*snap)) && (fflush(f) == 0);
+    if (fclose(f) != 0) ok = false;
+    free(snap);
+    return ok ? 0 : -1;
+}
+
+int vphone_pci_load_state(vphone_pci_bus_t *bus, const char *path) {
+    if (!bus || !path) return -1;
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    pci_bus_snap_t *snap = calloc(1, sizeof(*snap));
+    if (!snap) { fclose(f); return -1; }
+    bool ok = (fread(snap, 1, sizeof(*snap), f) == sizeof(*snap));
+    fclose(f);
+    if (!ok || snap->magic != VPHONE_SNAP_MAGIC || snap->version != VPHONE_SNAP_VERSION) {
+        free(snap);
+        return -1;
+    }
+    for (uint32_t i = 0; i < MAX_PCI_SLOTS && i < snap->num_slots; i++) {
+        const pci_slot_snap_t *s = &snap->slots[i];
+        vphone_pci_dev_t *d = &bus->slots[i];
+        if (!s->attached || !d->attached) continue;
+        pthread_mutex_lock(&d->lock);
+        d->bar[0] = s->bar[0];
+        d->bar[1] = s->bar[1];
+        d->device_feature_sel = s->device_feature_sel;
+        d->driver_feature_sel = s->driver_feature_sel;
+        d->pci_cmd = s->pci_cmd;
+        d->msix_ctrl = s->msix_ctrl;
+        d->msix_config_vec = s->msix_config_vec;
+        d->queue_sel = s->queue_sel;
+        d->cache_line_size = s->cache_line_size;
+        d->irq_line = s->irq_line;
+        d->device_status = s->device_status;
+        d->config_generation = s->config_generation;
+        d->isr_status = s->isr_status;
+        d->msix_pba = s->msix_pba;
+        d->driver_features = s->driver_features;
+        memcpy(d->msix_table, s->msix_table, sizeof(d->msix_table));
+        memcpy(d->vqs, s->vqs, sizeof(d->vqs));
+        if (d->kind == DEV_KIND_VSOCK && s->vsock_next_host_port >= 10000U) {
+            d->u.vsock.next_host_port = s->vsock_next_host_port;
+        } else if (d->kind == DEV_KIND_BALLOON) {
+            d->u.balloon.cfg.num_pages = s->balloon_num_pages;
+            d->u.balloon.cfg.actual = s->balloon_actual;
+            d->u.balloon.auto_mode = (s->balloon_auto != 0U);
+            d->u.balloon.inflated_4k_pages = s->balloon_inflated_4k;
+            d->u.balloon.reclaimed_16k_pages = s->balloon_reclaimed_16k;
+            d->u.balloon.target_dram_bytes = s->balloon_target_dram;
+        }
+        pthread_mutex_unlock(&d->lock);
+    }
+    free(snap);
+    return 0;
 }

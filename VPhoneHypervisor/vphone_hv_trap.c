@@ -931,3 +931,21 @@ void vphone_hv_trap_reset(void) {
     atomic_store_explicit(&g_preempted_pt_zero, 0, memory_order_relaxed);
     atomic_store_explicit(&g_preempted_pt_overflow, 0, memory_order_release);
 }
+
+size_t vphone_hv_trap_save_vbar(void *dst, size_t cap, int *out_cnt) {
+    pthread_mutex_lock(&g_vbar_lock);
+    if (out_cnt) *out_cnt = g_vbar_hook_cnt;
+    size_t n = sizeof(g_vbar_hooks);
+    if (dst && cap >= n) memcpy(dst, g_vbar_hooks, n);
+    pthread_mutex_unlock(&g_vbar_lock);
+    return n;
+}
+
+void vphone_hv_trap_load_vbar(const void *src, size_t len, int cnt) {
+    pthread_mutex_lock(&g_vbar_lock);
+    if (src && len == sizeof(g_vbar_hooks)) {
+        memcpy(g_vbar_hooks, src, len);
+        g_vbar_hook_cnt = (cnt >= 0 && cnt <= 8) ? cnt : 0;
+    }
+    pthread_mutex_unlock(&g_vbar_lock);
+}

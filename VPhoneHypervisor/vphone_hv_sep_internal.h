@@ -22,6 +22,8 @@ typedef struct {
     atomic_int stop, in_tz0, started, start_rc, preboot_done, preboot_rc, paused_req, paused_ack;
     atomic_ullong r_cnt, w_cnt, isv0_cnt, msgs, last_pc;
     uint64_t preboot_stage_pa, ecid, boot_cntvct;
+    atomic_int snap_save_req, snap_done, snap_rc;
+    char snap_dir[512];
 } sep_shm_t;
 
 typedef struct { bool pair, load; uint32_t sz; int rt1, rt2, rn; int64_t wb; } isv0_t;

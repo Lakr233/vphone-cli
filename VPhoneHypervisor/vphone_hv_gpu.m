@@ -29,7 +29,17 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
 @property (nonatomic, copy, nullable) bool (^raiseInterrupt)(uint32_t vector);
 @property (nonatomic, retain, nullable) PGMemoryMapDescriptor *memoryMapDescriptor;
 @end
+@protocol VPhonePGDeviceSuspend <NSObject>
+@optional
+- (void)willSuspend;
+- (nullable NSData *)finishSuspend;
+- (BOOL)willResumeWithSuspendState:(NSData *)state error:(NSError **)error;
+- (void)didResume;
+@end
+
 @interface PGIOSurfaceHostDevice : NSObject
+- (nullable NSData *)saveState;
+- (BOOL)restoreWithSavedState:(NSData *)state error:(NSError **)error;
 - (nullable instancetype)initWithDescriptor:(PGIOSurfaceHostDeviceDescriptor *)descriptor;
 - (uint64_t)mmioReadAtOffset:(uint64_t)offset;
 - (void)mmioWriteAtOffset:(uint64_t)offset value:(uint64_t)value;
@@ -223,9 +233,11 @@ static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev) {
     }
 }
 
-vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
-                                        uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
-                                        vphone_spi_fn spi_cb, void *spi_ctx) {
+static vphone_pg_bridge_t *vphone_pg_create_internal(
+    uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
+    uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
+    vphone_spi_fn spi_cb, void *spi_ctx,
+    const char *pg_restore_path, const char *iosfc_restore_path) {
     if (!ram || dram_size < VPHONE_PAGE_SZ) return NULL;
     if (width == 0 || width > 0xffffU) width = 1488U;
     if (height == 0 || height > 0xffffU) height = 2266U;
@@ -255,6 +267,15 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
             ioDesc.memoryMapDescriptor = mmapDesc;
             ioDesc.raiseInterrupt = ^bool(uint32_t v) { (void)v; [pg_live(weakObj) setSPI:VPHONE_SPI_IOSFC raise:true]; return true; };
             obj->_iosfcDevice = [[ioDevCls alloc] initWithDescriptor:ioDesc];
+            if (obj->_iosfcDevice && iosfc_restore_path && iosfc_restore_path[0]) {
+                NSData *ioData = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:iosfc_restore_path]];
+                if (ioData && ioData.length > 0 && [obj->_iosfcDevice respondsToSelector:@selector(restoreWithSavedState:error:)]) {
+                    NSError *ioErr = nil;
+                    if (![obj->_iosfcDevice restoreWithSavedState:ioData error:&ioErr]) {
+                        fprintf(stderr, "[PG] IOSFC restore failed: %s\n", ioErr ? ioErr.localizedDescription.UTF8String : "unknown");
+                    }
+                }
+            }
         }
 
         PGDeviceDescriptor *devDesc = [[PGDeviceDescriptor alloc] init];
@@ -276,6 +297,17 @@ vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64
         if (!pgDev) return NULL;
         vphone_pg_patch_inprocess_compat(pgDev);
         obj->_pgDevice = pgDev;
+        if (obj->_pgDevice && pg_restore_path && pg_restore_path[0]) {
+            NSData *pgData = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:pg_restore_path]];
+            if (pgData && pgData.length > 0 && [(id)obj->_pgDevice respondsToSelector:@selector(willResumeWithSuspendState:error:)]) {
+                NSError *pgErr = nil;
+                if (![(id<VPhonePGDeviceSuspend>)obj->_pgDevice willResumeWithSuspendState:pgData error:&pgErr]) {
+                    fprintf(stderr, "[PG] PGDevice restore failed: %s\n", pgErr ? pgErr.localizedDescription.UTF8String : "unknown");
+                } else if ([(id)obj->_pgDevice respondsToSelector:@selector(didResume)]) {
+                    [(id<VPhonePGDeviceSuspend>)obj->_pgDevice didResume];
+                }
+            }
+        }
         if (obj->_iosfcDevice) {
             Ivar iv = class_getInstanceVariable([pgDev class], "_mapperService");
             if (iv) object_setIvar(pgDev, iv, obj->_iosfcDevice);
@@ -558,4 +590,46 @@ void *vphone_pg_get_iosurface_host_device(const vphone_pg_bridge_t *pg) {
     VPhonePGBridgeObj *obj = pg_obj(pg);
     if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) return NULL;
     return (__bridge void *)obj->_iosfcDevice;
+}
+
+vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
+                                        uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
+                                        vphone_spi_fn spi_cb, void *spi_ctx) {
+    return vphone_pg_create_internal(ram, dram_base, dram_size, width, height, ppi, scale, spi_cb, spi_ctx, NULL, NULL);
+}
+
+vphone_pg_bridge_t *vphone_pg_create_restore(
+    uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
+    uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
+    vphone_spi_fn spi_cb, void *spi_ctx,
+    const char *pg_path, const char *iosfc_path) {
+    return vphone_pg_create_internal(ram, dram_base, dram_size, width, height, ppi, scale, spi_cb, spi_ctx, pg_path, iosfc_path);
+}
+
+int vphone_pg_save_state(vphone_pg_bridge_t *pg, const char *pg_path, const char *iosfc_path) {
+    if (!pg || !pg_path || !iosfc_path) return -1;
+    @autoreleasepool {
+        VPhonePGBridgeObj *obj = (__bridge VPhonePGBridgeObj *)pg;
+        if (obj->_pgDevice && [(id)obj->_pgDevice respondsToSelector:@selector(willSuspend)] &&
+            [(id)obj->_pgDevice respondsToSelector:@selector(finishSuspend)]) {
+            [(id<VPhonePGDeviceSuspend>)obj->_pgDevice willSuspend];
+            NSData *pgData = [(id<VPhonePGDeviceSuspend>)obj->_pgDevice finishSuspend];
+            if (!pgData || ![pgData writeToFile:[NSString stringWithUTF8String:pg_path] atomically:YES]) {
+                if ([(id)obj->_pgDevice respondsToSelector:@selector(didResume)]) {
+                    [(id<VPhonePGDeviceSuspend>)obj->_pgDevice didResume];
+                }
+                return -1;
+            }
+            if ([(id)obj->_pgDevice respondsToSelector:@selector(didResume)]) {
+                [(id<VPhonePGDeviceSuspend>)obj->_pgDevice didResume];
+            }
+        }
+        if (obj->_iosfcDevice && [obj->_iosfcDevice respondsToSelector:@selector(saveState)]) {
+            NSData *ioData = [obj->_iosfcDevice saveState];
+            if (!ioData || ![ioData writeToFile:[NSString stringWithUTF8String:iosfc_path] atomically:YES]) {
+                return -1;
+            }
+        }
+    }
+    return 0;
 }
