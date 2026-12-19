@@ -83,7 +83,9 @@ did. A sixth change, found later, went upstream in
 [owngoal-dev/OpenAVB#2](https://github.com/owngoal-dev/OpenAVB/pull/2) as
 `3c7e7f6`. A seventh went upstream in
 [owngoal-dev/OpenAVB#3](https://github.com/owngoal-dev/OpenAVB/pull/3) as
-`65a776e`, which is the pin. Each change
+`65a776e`, and an eighth in
+[owngoal-dev/OpenAVB#4](https://github.com/owngoal-dev/OpenAVB/pull/4) as
+`0487b15`. The pin is `main` at #4's merge, `07a75a3`. Each change
 was found on a live machine by the first thing that stopped, in this order:
 
 1. **ROM aperture is read-only.** `_start` stores `avp_el2_present` at
@@ -150,6 +152,15 @@ was found on a live machine by the first thing that stopped, in this order:
    nothing there, so the patch skips the publish when the chip ID register
    reads 0, as it does under Virtualization.framework (change 2).
 
+8. **Entropy request read back empty on iOS 27** (owngoal-dev/OpenAVB#4,
+   carried as a patch until it was merged). The ROM hands LLB its entropy
+   request over the descriptor transport, whose fifth operation,
+   SET_HAS_DATA, marks a written request as holding data. AVPBooter sends it
+   after every write; OpenAVB did not. LLB up to iOS 26 read the request
+   without asking, but the iOS 27 LLB asks HAS_DATA first, finds nothing and
+   panics (`iBoot Panic: …:73`). With SET_HAS_DATA sent, a 27.2 LLB logs the
+   same lines as under AVPBooter and the kernel boots.
+
 **How these were found.** The VM's GDB stub (the lower of the two ports
 `lsof -iTCP -sTCP:LISTEN` shows for the `com.apple.Virtualization.VirtualMachine`
 XPC process) reads registers and memory: the AP's PC, ESR/ELR/FAR, OpenAVB's
@@ -196,14 +207,20 @@ log show `OpenBootROM:` for OpenAVB.
 
 ## Upstream
 
-All seven changes are upstream: 1 to 5 in owngoal-dev/OpenAVB#1 (folded into
-`115169e`), 6 in owngoal-dev/OpenAVB#2, 7 in owngoal-dev/OpenAVB#3. vphone
-carries no patch. The pin is #3's own commit, `65a776e`, not its merge
-`234a080`: both have the same tree and `main` reaches both, but upstream has
-rewritten `main` once, and GitHub keeps a PR's head commit reachable
-(`refs/pull/3/head`) after a rewrite. If
-upstream rewrites `main` again, `UpdateOpenAVB.sh` fails at checkout; move the
-pin to the rewritten commit that builds the same image.
+All eight changes are upstream: 1 to 5 in owngoal-dev/OpenAVB#1 (folded into
+`115169e`), 6 in owngoal-dev/OpenAVB#2, 7 in owngoal-dev/OpenAVB#3, 8 in
+owngoal-dev/OpenAVB#4. vphone carries no patch. Until 2026-12-19 the pin was
+#3's own commit, `65a776e`, rather than its merge, because GitHub keeps a PR's
+head reachable (`refs/pull/3/head`) after upstream rewrites `main`. It is now
+`main` at #4's merge, `07a75a3`, because `main` has gained commits no PR head
+carries: boot-stage and failure lines on the ROM's UART, and changes to the
+device-tree edits at the SPTM handoff (the installed manifest hash in PMGR
+scratch, the `pearl-sep` node kept, the baseband masked only for an installed
+boot, display DART TZ taggers locked, a GPU development-mode unmap timeout).
+The `nobaseband=1` and `pearl-sep=1` boot-args tokens went with them; vphone
+passes neither. If upstream rewrites `main` again, `UpdateOpenAVB.sh` fails at
+checkout; move the pin to the rewritten commit that builds the same image.
+The 3.0 worker regression restores and boots every product on the new image.
 
 A change upstream has not taken yet goes in `Resources/OpenAVB/patches/` as a
 `git format-patch` file; delete it when the pin moves past it.

@@ -23,7 +23,7 @@
 set -euo pipefail
 
 repository="https://github.com/owngoal-dev/OpenSEP.git"
-pinned="8b1633f7e6606f0bc9e1422c93e8d2e056154d2f"
+pinned="bcb8aadee76e90c4318550d278f1921bd0d28c62"
 
 root="$(cd "${0:a:h}/../../.." && pwd)"
 destination="$root/VPhoneExecutable/VPhoneVirtualization/Resources/OpenSEP"

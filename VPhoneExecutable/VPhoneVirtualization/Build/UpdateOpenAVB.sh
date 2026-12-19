@@ -20,7 +20,7 @@
 set -euo pipefail
 
 repository="https://github.com/owngoal-dev/OpenAVB.git"
-pinned="65a776e9ae00b2e1de22b18cbbad1359945d7277"
+pinned="07a75a39ee020e13dfd6f8aa5f3ce9497cd024a9"
 
 root="$(cd "${0:a:h}/../../.." && pwd)"
 destination="$root/VPhoneExecutable/VPhoneVirtualization/Resources/OpenAVB"
