@@ -290,6 +290,8 @@ bool vp_hinge_note(double angleDegrees);
 /// out-of-range request.
 BOOL vp_hinge_sweep(double targetDegrees, double durationMs, int profile, int orientation);
 NSDictionary * _Null_unspecified vp_attitude_get(void);
+NSDictionary * _Null_unspecified vp_vector_get(bool magnetic);
+BOOL vp_vector_set(bool magnetic, double x, double y, double z, bool enabled);
 BOOL vp_attitude_set(double roll, double pitch, double yaw, bool enabled);
 
 /// Snapshot-local nested accessibility tree, using actual private iOS child links.

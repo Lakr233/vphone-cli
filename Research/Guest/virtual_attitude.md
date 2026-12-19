@@ -20,10 +20,9 @@ vectors into device coordinates using the transpose of R. Its negative third
 column gives gravity in g.
 Pitch ±90° makes Euler roll/yaw singular; quaternion/matrix remain well-defined.
 
-This is a stationary pose, independent of raw gyro simulation. Device motion
-supplies attitude, corresponding gravity, zero rotation rate/user acceleration,
-an uncalibrated zero magnetic field and invalid heading (-1). Changing angles
-does not synthesize angular velocity or UIKit/display orientation changes.
+The pose stays fixed until the editor changes it. Gyroscope updates supply
+rotationRate independently and never integrate into the pose. Heading remains
+invalid (-1). No UIKit/display orientation changes are sent.
 
 ## Injection and transport
 
@@ -48,6 +47,25 @@ coincide because the simulation has no declination model. Heading stays
 invalid. Other values, including combinations of frames, keep the native path.
 Enable simulation before launching an app whose
 availability check would otherwise prevent subscription.
+
+### Raw sensors
+
+Each raw sensor requires its own simulation switch. Device Attitude alone
+supplies a stationary pose and gravity (0, 0, −1 g face up). With the panel
+off, the simulated pose is face up. The Accelerometer panel adds device-axis
+acceleration to gravity. The Magnetometer panel sets the reference field.
+At +90° yaw, (20, 0, −40) µT becomes (0, −20, −40) µT. When disabled, the
+magnetometer contributes an uncalibrated zero field to CMDeviceMotion.
+
+Any one of the four panels enables CMDeviceMotion so apps can read linear
+acceleration and calibrated rates or fields independently. Disabling all four
+restores native availability. SpringBoard orientation and Core Location heading are independent.
+
+The Gyroscope panel controls body rates, via
+`com.vphone.motion.gyroscope.changed`. Each raw sensor supports polling and
+callbacks with a separate subscription per manager. Configuration writes
+change the next sample without generating extra timer ticks. Run
+`make -C VPhoneGuestComponents test-raw-motion` to exercise all three.
 
 Per-manager timers honor intervals at 1–200 Hz (unset: 60 Hz). Callbacks run on
 the app's NSOperationQueue, outside session locks. At most one simulated

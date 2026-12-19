@@ -1,26 +1,43 @@
 import SwiftUI
 
-enum VPhoneMotionSensor {
-    case gyroscope, attitude
+enum VPhoneMotionSensor: String {
+    case gyroscope, attitude, accelerometer, magnetometer
 
-    var identifier: String {
-        self == .gyroscope ? "gyroscope" : "attitude"
-    }
-
-    var axes: [String] {
-        self == .gyroscope ? ["X", "Y", "Z"] : ["Roll", "Pitch", "Yaw"]
-    }
+    var identifier: String { rawValue }
+    var axes: [String] { self == .attitude ? ["Roll", "Pitch", "Yaw"] : ["X", "Y", "Z"] }
 
     var ranges: [ClosedRange<Double>] {
-        self == .gyroscope ? [-1000 ... 1000, -1000 ... 1000, -1000 ... 1000] : [-180 ... 180, -90 ... 90, -180 ... 180]
+        if self == .attitude { return [-180 ... 180, -90 ... 90, -180 ... 180] }
+        let limit = self == .accelerometer ? 16.0 : 1000.0
+        return Array(repeating: -limit ... limit, count: 3)
     }
 
     var units: String {
-        self == .gyroscope ? "rad/s" : "°"
+        switch self {
+        case .gyroscope: "rad/s"
+        case .attitude: "°"
+        case .accelerometer: "g"
+        case .magnetometer: "µT"
+        }
     }
 
-    var step: Double {
-        self == .gyroscope ? 0.1 : 1
+    var step: Double { self == .gyroscope || self == .accelerometer ? 0.1 : 1 }
+
+    var rangeHint: String {
+        switch self {
+        case .attitude: "Roll and yaw: -180 to 180°. Pitch: -90 to 90°."
+        case .accelerometer: "Enter a number from -16 to 16 for each axis."
+        default: "Enter a number from -1000 to 1000 for each axis."
+        }
+    }
+
+    var section: String {
+        switch self {
+        case .gyroscope: "Angular Velocity"
+        case .attitude: "Device Attitude"
+        case .accelerometer: "Linear Acceleration"
+        case .magnetometer: "Magnetic Field"
+        }
     }
 }
 
@@ -59,6 +76,14 @@ struct VPhoneMotionEditor: View {
                         Text("Angles describe a stationary pose. Zero is face up. Enable simulation before launching the guest app.", bundle: VPhoneLocalization.bundle)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    } else if sensor == .accelerometer {
+                        Text("Acceleration adds to gravity in phone axes. Enable Device Attitude to simulate tilt.", bundle: VPhoneLocalization.bundle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if sensor == .magnetometer {
+                        Text("Device Attitude rotates this reference field into phone axes.", bundle: VPhoneLocalization.bundle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Section {
@@ -66,7 +91,7 @@ struct VPhoneMotionEditor: View {
                     VPhoneMotionAxisRow(sensor: sensor, index: 1, text: $model.yText, value: $model.yValue)
                     VPhoneMotionAxisRow(sensor: sensor, index: 2, text: $model.zText, value: $model.zValue)
                     if model.hasInvalidAxes {
-                        Text(sensor == .gyroscope ? "Enter a number from -1000 to 1000 for each axis." : "Roll and yaw: -180 to 180°. Pitch: -90 to 90°.", bundle: VPhoneLocalization.bundle)
+                        Text(VPhoneLocalization.text(sensor.rangeHint))
                             .font(.caption)
                             .foregroundStyle(.orange)
                     }
@@ -78,7 +103,7 @@ struct VPhoneMotionEditor: View {
                     .accessibilityIdentifier(sensor.identifier + "-reset")
                     .help(Text("Set all three axes to zero", bundle: VPhoneLocalization.bundle))
                 } header: {
-                    Text(sensor == .gyroscope ? "Angular Velocity" : "Device Attitude", bundle: VPhoneLocalization.bundle)
+                    Text(VPhoneLocalization.text(sensor.section))
                 }
             }
             .formStyle(.grouped)
@@ -152,7 +177,7 @@ struct VPhoneMotionSyncStatus: View {
             } else if model.hasLoaded {
                 if model.providerRunning {
                     Text("Synced", bundle: VPhoneLocalization.bundle)
-                } else if sensor == .attitude {
+                } else if sensor != .gyroscope {
                     Text("Enable the device attitude patch and relaunch the guest app.", bundle: VPhoneLocalization.bundle)
                 } else {
                     Text("Waiting for sensor service…", bundle: VPhoneLocalization.bundle)

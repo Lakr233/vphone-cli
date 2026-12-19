@@ -124,6 +124,7 @@ enum GuestAPI {
         "motion_gyroscope",
         "motion_gyroscope_toggle",
         "motion_attitude",
+        "motion_vectors",
         "methods",
     ]
 

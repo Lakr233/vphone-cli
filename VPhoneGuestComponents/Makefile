@@ -127,7 +127,7 @@ FOLDDISPLAY_SOURCES := $(call find_sources,FoldDisplay)
 FOLDDISPLAY_INPUTS := $(call find_headers,FoldDisplay) $(call find_folders,FoldDisplay) MISFix/MISFixDetour.h
 ATTITUDE := $(STAGE)/attitude/libvphoneattitude.dylib
 ATTITUDE_SOURCES := $(call find_sources,Attitude)
-ATTITUDE_INPUTS := $(call find_headers,Attitude) $(call find_folders,Attitude) Shared/AttitudeProcess.h
+ATTITUDE_INPUTS := $(call find_headers,Attitude) $(call find_folders,Attitude) Shared/AttitudeProcess.h Gyroscope/VPhoneGyroscopeState.h
 HOMEPODDISPLAY := $(STAGE)/homepoddisplay/libvphonehomepoddisplay.dylib
 HOMEPODDISPLAY_SOURCES := $(call find_sources,HomePodDisplay)
 HOMEPODDISPLAY_INPUTS := $(call find_headers,HomePodDisplay) $(call find_folders,HomePodDisplay)
@@ -698,7 +698,7 @@ test-homepod-setup:
 		-o $(OUT)/HomePodAirPlayTests Tests/HomePodAirPlayTests.m HomePodSetup/HomePodSetupState.m HomePodSetup/HomePodSetupProcesses.m -framework Foundation
 	@$(OUT)/HomePodAirPlayTests
 
-.PHONY: test-attitude
+.PHONY: test-attitude test-raw-motion
 test-attitude:
 	@mkdir -p $(OUT)
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
@@ -707,16 +707,19 @@ test-attitude:
 	@$(OUT)/AttitudeTests
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
 		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.attitude.host-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.gyroscope.attitude-host-test"' \
 		-o $(OUT)/AttitudeHookTests Tests/AttitudeHookTests.m $(ATTITUDE_SOURCES) \
 		-framework Foundation -framework CoreMotion
 	@$(OUT)/AttitudeHookTests
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
 		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.attitude.lock-order-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.gyroscope.attitude-lock-order-test"' \
 		-o $(OUT)/AttitudeLockOrderTests Tests/AttitudeLockOrderTests.m $(ATTITUDE_SOURCES) \
 		-framework Foundation -framework CoreMotion
 	@$(OUT)/AttitudeLockOrderTests
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
 		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.attitude.lifecycle-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.gyroscope.attitude-lifecycle-test"' \
 		-DVP_ATTITUDE_MANAGER_CLASS='"VPhoneTestMotionManager"' \
 		-o $(OUT)/AttitudeLifecycleTests Tests/AttitudeLifecycleTests.m $(ATTITUDE_SOURCES) \
 		-framework Foundation -framework CoreMotion
@@ -724,6 +727,35 @@ test-attitude:
 	@mkdir -p $(OUT)/attitude-scope/System/Library/CoreServices/SpringBoard.app
 	@cp $(OUT)/AttitudeLifecycleTests $(OUT)/attitude-scope/System/Library/CoreServices/SpringBoard.app/SpringBoard
 	@$(OUT)/attitude-scope/System/Library/CoreServices/SpringBoard.app/SpringBoard
+
+test-raw-motion:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-o $(OUT)/RawMotionTests Tests/RawMotionTests.m Attitude/VPhoneAttitudeSample.m Attitude/VPhoneRawMotionSample.m \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/RawMotionTests
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.raw.attitude-host-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.raw.gyro-host-test"' \
+		-o $(OUT)/RawMotionHookTests Tests/RawMotionHookTests.m $(ATTITUDE_SOURCES) \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/RawMotionHookTests
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.raw.attitude-lock-order-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.raw.gyro-lock-order-test"' \
+		-o $(OUT)/RawMotionLockOrderTests Tests/RawMotionLockOrderTests.m $(ATTITUDE_SOURCES) \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/RawMotionLockOrderTests
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.raw.attitude-lifecycle-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.raw.gyro-lifecycle-test"' \
+		-DVP_RAW_MOTION_MANAGER_CLASS='"VPhoneTestRawMotionManager"' \
+		-o $(OUT)/RawMotionLifecycleTests Tests/RawMotionLifecycleTests.m $(ATTITUDE_SOURCES) \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/RawMotionLifecycleTests
+	@mkdir -p $(OUT)/raw-motion-scope/System/Library/CoreServices/SpringBoard.app
+	@cp $(OUT)/RawMotionLifecycleTests $(OUT)/raw-motion-scope/System/Library/CoreServices/SpringBoard.app/SpringBoard
+	@$(OUT)/raw-motion-scope/System/Library/CoreServices/SpringBoard.app/SpringBoard
 
 test-gyroscope:
 	@mkdir -p $(OUT)

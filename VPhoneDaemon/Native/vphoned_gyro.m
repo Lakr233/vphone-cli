@@ -9,10 +9,26 @@ static id VPhoneGyroscopeRead(CFStringRef key) {
                                                   kCFPreferencesAnyHost));
 }
 
-NSDictionary *vp_gyro_get(void) {
+static VPhoneGyroscopeState VPhoneGyroscopeReadState(void) {
     CFPreferencesSynchronize(CFSTR(VP_GYRO_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
     VPhoneGyroscopeState state;
     VPhoneGyroscopeDecode(VPhoneGyroscopeRead(CFSTR(VP_GYRO_CONFIGURATION)), &state);
+    return state;
+}
+
+static BOOL VPhoneGyroscopePublish(VPhoneGyroscopeState state, BOOL post) {
+    static int token, registration = NOTIFY_STATUS_FAILED;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ registration = notify_register_check(VP_GYRO_NOTIFICATION, &token); });
+    if (registration != NOTIFY_STATUS_OK ||
+        notify_set_state(token, VPhoneGyroscopePack(state)) != NOTIFY_STATUS_OK)
+        return NO;
+    return !post || notify_post(VP_GYRO_NOTIFICATION) == NOTIFY_STATUS_OK;
+}
+
+NSDictionary *vp_gyro_get(void) {
+    VPhoneGyroscopeState state = VPhoneGyroscopeReadState();
+    VPhoneGyroscopePublish(state, NO);
     NSMutableDictionary *result = [VPhoneGyroscopeEncode(state) mutableCopy];
     result[@"units"] = @"rad/s";
     id status = VPhoneGyroscopeRead(CFSTR(VP_GYRO_STATUS));
@@ -49,5 +65,10 @@ BOOL vp_gyro_set(double x, double y, double z, bool enabled) {
                           CFSTR(VP_GYRO_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
     if (!CFPreferencesSynchronize(CFSTR(VP_GYRO_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost))
         return NO;
-    return notify_post(VP_GYRO_NOTIFICATION) == NOTIFY_STATUS_OK;
+    return VPhoneGyroscopePublish(state, YES);
+}
+
+// Re-seed notifyd after boot/daemon restart before any host editor is opened.
+__attribute__((constructor)) static void VPhoneGyroscopeInitialize(void) {
+    @autoreleasepool { VPhoneGyroscopePublish(VPhoneGyroscopeReadState(), YES); }
 }

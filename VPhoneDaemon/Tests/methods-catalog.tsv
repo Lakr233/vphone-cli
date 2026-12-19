@@ -126,12 +126,16 @@ logs.syslog	never	seconds:number,process:string,level:string,max_lines:integer,s
 memory.jetsam	never	-	-	memory:object,priorities:array?,priorities_error:string?,properties:object*	read
 memory.pressure	never	-	-	memory:object	read
 methods.list	never	-	-	methods:array	read
+motion.accelerometer.get	never	-	-	enabled:boolean,provider_running:boolean,units:string,x:number,y:number,z:number	read
+motion.accelerometer.set	never	x:number!,y:number!,z:number!,enabled:boolean	-	enabled:boolean,provider_running:boolean,units:string,x:number,y:number,z:number	mutating
 motion.attitude.clear	never	-	-	enabled:boolean,pitch:number,provider_installed:integer,reference_frame:string,roll:number,units:string,yaw:number	mutating
 motion.attitude.get	never	-	-	enabled:boolean,pitch:number,provider_installed:integer,reference_frame:string,roll:number,units:string,yaw:number	read
 motion.attitude.set	never	roll:number!,pitch:number!,yaw:number!,enabled:boolean	-	enabled:boolean,pitch:number,provider_installed:integer,reference_frame:string,roll:number,units:string,yaw:number	mutating
 motion.gyroscope.clear	never	-	-	enabled:boolean,provider:object:null,provider_running:any,units:string,x:number,y:number,z:number	mutating
 motion.gyroscope.get	never	-	-	enabled:boolean,provider:object:null,provider_running:any,units:string,x:number,y:number,z:number	read
 motion.gyroscope.set	never	x:number!,y:number!,z:number!,enabled:boolean	-	enabled:boolean,provider:object:null,provider_running:any,units:string,x:number,y:number,z:number	mutating
+motion.magnetometer.get	never	-	-	enabled:boolean,provider_running:boolean,units:string,x:number,y:number,z:number	read
+motion.magnetometer.set	never	x:number!,y:number!,z:number!,enabled:boolean	-	enabled:boolean,provider_running:boolean,units:string,x:number,y:number,z:number	mutating
 network.capture	never	seconds:number,interface:string,filter:string	-	bytes:integer?,error:string~,file_bytes:integer,filter:string?,interface:string?,link_type:string?,packets:integer?,path:string?,seconds:number,summary:array?	excluded:captures for a time window
 network.hostname.get	never	-	-	local_host_name:string:null,managed:boolean	read
 network.hostname.set	never	local_host_name:string	-	changed:boolean,local_host_name:string:null,managed:boolean	mutating

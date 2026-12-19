@@ -7,6 +7,25 @@ import VphonedNative
 extension GuestAPI {
     private static let attitudeLock = NSLock()
 
+    static func executeVector(_ m: MotionVectorMethod, _ params: [String: Any]) throws -> [String: Any] {
+        attitudeLock.lock()
+        defer { attitudeLock.unlock() }
+        let magnetic = m == .magnetometerGet || m == .magnetometerSet
+        if m == .accelerometerSet || m == .magnetometerSet {
+            let axes = try ["x", "y", "z"].map { key -> Double in
+                guard let n = params[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                      n.doubleValue.isFinite, abs(n.doubleValue) <= (magnetic ? 1000 : 16)
+                else { throw GuestAPIError.invalidRequest("Invalid \(key) component") }
+                return n.doubleValue
+            }
+            guard let flag = (params["enabled"] ?? true) as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID()
+            else { throw GuestAPIError.invalidRequest("enabled must be a boolean") }
+            guard vp_vector_set(magnetic, axes[0], axes[1], axes[2], flag.boolValue)
+            else { throw GuestAPIError.operationFailed("Could not publish the motion vector") }
+        }
+        return vp_vector_get(magnetic) as? [String: Any] ?? [:]
+    }
+
     static func executeAttitude(_ m: AttitudeMethod, _ params: [String: Any]) throws -> [String: Any] {
         attitudeLock.lock()
         defer { attitudeLock.unlock() }
