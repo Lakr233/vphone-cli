@@ -1,5 +1,6 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_usb_internal.h"
+#include "vphone_hv_unix.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -47,16 +48,8 @@ static int bind_unix_socket(const char *path) {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     vphone_usb_int_set_nosigpipe(fd);
-    struct sockaddr_un sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sun_family = AF_UNIX;
-    if (strlen(path) >= sizeof(sa.sun_path)) {
-        close(fd);
-        return -1;
-    }
-    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", path);
     unlink(path);
-    if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+    if (vphone_hv_unix_bind(fd, path) != 0) {
         close(fd);
         return -1;
     }

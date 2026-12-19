@@ -20,7 +20,8 @@ LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c
               vphone_hv_periph.c vphone_hv_sep.c vphone_hv_sep_vcpu.c vphone_hv_psci.c \
               vphone_hv_gdb.c \
               vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c \
-              vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_mux.c
+              vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_mux.c \
+              vphone_hv_unix.c
 LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_ui.m \
               vphone_hv_avp_accel.m vphone_hv_avp_vt.m vphone_hv_avp_scaler.m
 LIB_OBJS   := $(addprefix $(OUT)/,$(LIB_C_SRCS:.c=.o) $(LIB_M_SRCS:.m=.o))
@@ -30,7 +31,8 @@ HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_periph.h \
               vphone_hv_pci_internal.h vphone_hv_sep_internal.h \
               vphone_hv_gpu_internal.h vphone_hv_ui.h \
               vphone_hv_avp_accel.h vphone_hv_avp_accel_internal.h \
-              vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_usb_internal.h vphone_hv_embed.h
+              vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_usb_internal.h vphone_hv_embed.h \
+              vphone_hv_unix.h
 
 .PHONY: all clean loc
 
