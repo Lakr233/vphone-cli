@@ -1,4 +1,5 @@
 #include "VPhoneX1Exception.h"
+#include "VPhoneX1Emulation.h"
 #include "VPhoneX1Lowering.h"
 #include "mach_exc.h"
 #include "mach_excServer.h"
@@ -8,6 +9,8 @@
 #include <mach/arm/thread_status.h>
 #include <mach/host_special_ports.h>
 #include <mach/mach.h>
+#include <mach/thread_act.h>
+#include <ptrauth.h>
 #include <errno.h>
 #include <pthread.h>
 #include <setjmp.h>
@@ -23,6 +26,8 @@ extern const struct mach_header *_NSGetMachExecuteHeader(void);
 
 static mach_port_t vp_original_exception_port = MACH_PORT_NULL;
 static mach_port_t vp_exception_port = MACH_PORT_NULL;
+static bool vp_enable_x1_lowering = false;
+static bool vp_enable_simd_emulation = false;
 static sigjmp_buf vp_probe_jump;
 
 __attribute__((naked, noinline, used))
@@ -41,6 +46,17 @@ static uintptr_t vp_probe_cpa(uintptr_t unused, uintptr_t base,
     uintptr_t offset) {
     __asm__ volatile(
         ".long 0x9A022020\n" // ADDPT x0, x1, x2
+        "ret\n"
+    );
+}
+
+__attribute__((naked, noinline, used))
+static void vp_probe_gfni(void) {
+    __asm__ volatile(
+        "movi v0.16b, #0\n"
+        "movi v1.16b, #0\n"
+        ".long 0x00201820\n" // Apple GF2P8AFFINEQB v0, v1
+        ".long 0x00201C20\n" // Apple GF2P8MULB v0, v1
         "ret\n"
     );
 }
@@ -159,6 +175,67 @@ static bool vp_patch_fault(mach_port_t thread, mach_port_t task,
     return result == KERN_SUCCESS;
 }
 
+static bool vp_emulate_simd_fault(mach_port_t thread, mach_port_t task,
+    const mach_exception_data_t code, mach_msg_type_number_t code_count) {
+    if (code_count != 2) return false;
+    uint32_t fault_word = (uint32_t)code[1];
+    if (!vp_x1_is_emulated_simd_instruction(fault_word)) return false;
+
+    arm_thread_state64_t state;
+    mach_msg_type_number_t state_count = ARM_THREAD_STATE64_COUNT;
+    if (thread_get_state(thread, ARM_THREAD_STATE64, (thread_state_t)&state,
+            &state_count) != KERN_SUCCESS) return false;
+
+    arm_thread_state64_t stripped = state;
+    arm_thread_state64_ptrauth_strip(stripped);
+    vm_address_t pc = (vm_address_t)arm_thread_state64_get_pc(stripped);
+    if ((pc & 3) != 0) return false;
+
+    uint32_t current = 0;
+    vm_size_t read = 0;
+    kern_return_t result = vm_read_overwrite(task, pc, sizeof(current),
+        (vm_address_t)&current, &read);
+    if (result != KERN_SUCCESS || read != sizeof(current) ||
+        current != fault_word) {
+        return false;
+    }
+
+    arm_neon_state64_t neon;
+    mach_msg_type_number_t neon_count = ARM_NEON_STATE64_COUNT;
+    if (thread_get_state(thread, ARM_NEON_STATE64, (thread_state_t)&neon,
+            &neon_count) != KERN_SUCCESS) return false;
+
+    uint8_t vregs[32][16];
+    memcpy(vregs, neon.__v, sizeof(vregs));
+    if (!vp_x1_emulate_simd_instruction(fault_word, vregs)) return false;
+    memcpy(neon.__v, vregs, sizeof(vregs));
+
+    arm_thread_state64_t self_state;
+    mach_msg_type_number_t self_count = ARM_THREAD_STATE64_COUNT;
+    if (thread_convert_thread_state(thread, THREAD_CONVERT_THREAD_STATE_TO_SELF,
+            ARM_THREAD_STATE64, (thread_state_t)&state, state_count,
+            (thread_state_t)&self_state, &self_count) != KERN_SUCCESS) {
+        return false;
+    }
+    void *next_pc = ptrauth_sign_unauthenticated((void *)(uintptr_t)(pc + 4),
+        ptrauth_key_function_pointer, 0);
+    arm_thread_state64_set_pc_fptr(self_state, next_pc);
+
+    arm_thread_state64_t target_state;
+    mach_msg_type_number_t target_count = ARM_THREAD_STATE64_COUNT;
+    if (thread_convert_thread_state(thread,
+            THREAD_CONVERT_THREAD_STATE_FROM_SELF, ARM_THREAD_STATE64,
+            (thread_state_t)&self_state, self_count,
+            (thread_state_t)&target_state, &target_count) != KERN_SUCCESS) {
+        return false;
+    }
+
+    if (thread_set_state(thread, ARM_NEON_STATE64, (thread_state_t)&neon,
+            neon_count) != KERN_SUCCESS) return false;
+    return thread_set_state(thread, ARM_THREAD_STATE64,
+        (thread_state_t)&target_state, target_count) == KERN_SUCCESS;
+}
+
 static kern_return_t vp_forward(mach_port_t thread, mach_port_t task,
     exception_type_t exception, mach_exception_data_t code,
     mach_msg_type_number_t code_count) {
@@ -173,7 +250,8 @@ kern_return_t catch_mach_exception_raise(mach_port_t port, mach_port_t thread,
     (void)port;
     kern_return_t result = KERN_FAILURE;
     if (exception == EXC_BAD_INSTRUCTION &&
-        vp_patch_fault(thread, task, code, code_count)) {
+        ((vp_enable_x1_lowering && vp_patch_fault(thread, task, code, code_count)) ||
+         (vp_enable_simd_emulation && vp_emulate_simd_fault(thread, task, code, code_count)))) {
         result = KERN_SUCCESS;
     } else {
         result = vp_forward(thread, task, exception, code, code_count);
@@ -218,15 +296,22 @@ static void vp_probe_sigill(int signal) {
     siglongjmp(vp_probe_jump, 1);
 }
 
-static bool vp_probe_native_x1(void) {
+enum {
+    VP_CAP_NATIVE_X1 = 1u << 0,
+    VP_CAP_NATIVE_GFNI = 1u << 1,
+};
+
+static void vp_probe_native_capabilities(bool *native_x1, bool *native_gfni) {
+    *native_x1 = false;
+    *native_gfni = false;
     // Probe in a child; any setup or wait failure selects compatibility.
     int result_pipe[2];
-    if (pipe(result_pipe) != 0) return false;
+    if (pipe(result_pipe) != 0) return;
     pid_t child = fork();
     if (child < 0) {
         close(result_pipe[0]);
         close(result_pipe[1]);
-        return false;
+        return;
     }
     if (child == 0) {
         close(result_pipe[0]);
@@ -234,23 +319,26 @@ static bool vp_probe_native_x1(void) {
         action.sa_handler = vp_probe_sigill;
         sigemptyset(&action.sa_mask);
         if (sigaction(SIGILL, &action, NULL) != 0) _exit(2);
-        int trapped = sigsetjmp(vp_probe_jump, 1);
-        unsigned char supported = 0;
-        if (trapped == 0) {
+        unsigned char caps = 0;
+        if (sigsetjmp(vp_probe_jump, 1) == 0) {
             uintptr_t marker = 0;
             vp_probe_pauth_lr();
             (void)vp_probe_cpa(0, (uintptr_t)&marker, 0);
-            supported = 1;
+            caps |= VP_CAP_NATIVE_X1;
         }
-        (void)write(result_pipe[1], &supported, sizeof(supported));
-        _exit(supported ? 0 : 1);
+        if (sigsetjmp(vp_probe_jump, 1) == 0) {
+            vp_probe_gfni();
+            caps |= VP_CAP_NATIVE_GFNI;
+        }
+        (void)write(result_pipe[1], &caps, sizeof(caps));
+        _exit(0);
     }
 
     close(result_pipe[1]);
-    unsigned char supported = 0;
+    unsigned char caps = 0;
     ssize_t bytes;
     do {
-        bytes = read(result_pipe[0], &supported, sizeof(supported));
+        bytes = read(result_pipe[0], &caps, sizeof(caps));
     } while (bytes < 0 && errno == EINTR);
     close(result_pipe[0]);
 
@@ -260,7 +348,10 @@ static bool vp_probe_native_x1(void) {
         waited = waitpid(child, &status, 0);
     } while (waited < 0 && errno == EINTR);
     bool reaped = waited == child || (waited < 0 && errno == ECHILD);
-    return bytes == sizeof(supported) && supported == 1 && reaped;
+    if (bytes == sizeof(caps) && reaped) {
+        *native_x1 = (caps & VP_CAP_NATIVE_X1) != 0;
+        *native_gfni = (caps & VP_CAP_NATIVE_GFNI) != 0;
+    }
 }
 
 static void vp_dispose_exception_service(void) {
@@ -281,7 +372,12 @@ static void vp_dispose_exception_service(void) {
 
 void vp_x1_exception_install(void) {
     if (getpid() != 1 || !vp_is_x1_launchd()) return;
-    if (vp_probe_native_x1()) return;
+    bool native_x1 = false;
+    bool native_gfni = false;
+    vp_probe_native_capabilities(&native_x1, &native_gfni);
+    vp_enable_x1_lowering = !native_x1;
+    vp_enable_simd_emulation = !native_gfni;
+    if (!vp_enable_x1_lowering && !vp_enable_simd_emulation) return;
 
     mach_port_t host = mach_host_self();
     mach_port_t privileged = MACH_PORT_NULL;
