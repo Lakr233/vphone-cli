@@ -247,7 +247,7 @@ GPU_PROVENANCE := $(STAGE)/gpu/README.md
 
 # Directory timestamps also catch files removed from the wildcard inputs.
 
-.PHONY: all gpu package test-loader-links test-roothide-dylib-signature test-injection-environment test-devicename test-vcam-dataplane test-virtiosound test-x1-lowering clean
+.PHONY: all gpu package test-loader-links test-roothide-dylib-signature test-injection-environment test-devicename test-vcam-dataplane test-virtiosound test-x1-lowering test-x1-emulation clean
 
 all: $(ARTIFACTS) $(PLISTS) $(GPU_PROVENANCE)
 
@@ -313,6 +313,12 @@ test-x1-lowering:
 	xcrun --sdk macosx clang -Wall -Wextra -Werror -ILaunchHook \
 		-o $(OUT)/X1LoweringTests Tests/X1LoweringTests.c LaunchHook/VPhoneX1Lowering.c
 	@$(OUT)/X1LoweringTests
+
+test-x1-emulation:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -ILaunchHook \
+		-o $(OUT)/X1EmulationTests Tests/X1EmulationTests.c LaunchHook/VPhoneX1Emulation.c
+	@$(OUT)/X1EmulationTests
 
 # Host proof harness for the compiler plugin's OpenGL ES path: the AIR modules
 # AppleMetalGLRenderer hands it, through the plugin and into the host's Metal.
