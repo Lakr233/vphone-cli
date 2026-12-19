@@ -173,16 +173,11 @@ bool vphone_hv_intercept_ibec_sptm_handoff(vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t 
         return false;
     }
 
-    /* Append aprr_jit=0 and serial=3 to BootArgs.CommandLine if not already present. */
+    /* Append serial=3 to BootArgs.CommandLine if not already present. */
     uint8_t *ba = vphone_hv_gpa_to_host(ba_pa, 0x490);
     char *cmdline = (char *)(ba + 0x06c);
     size_t clen = strnlen(cmdline, 0x3ff);
     cmdline[clen] = '\0';
-    if (!strstr(cmdline, "aprr_jit=")) {
-        const char *add = (clen > 0) ? " aprr_jit=0" : "aprr_jit=0";
-        size_t alen = strlen(add);
-        if (clen + alen <= 0x3ff) { memcpy(cmdline + clen, add, alen + 1); clen += alen; }
-    }
     if (!strstr(cmdline, "serial=")) {
         const char *add = (clen > 0) ? " serial=3" : "serial=3";
         size_t alen = strlen(add);

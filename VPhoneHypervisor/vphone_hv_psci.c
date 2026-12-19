@@ -14,8 +14,9 @@ typedef struct {
     uint64_t mpidr, gicr, entry_pa, ctx_id;
     hv_vcpu_t vcpu;
     hv_vcpu_exit_t *ex;
-    int state;
-    bool created, th_on;
+    atomic_int state;
+    bool created, th_on, cv_init;
+    pthread_cond_t wake_cv;
     pthread_t th;
 } smp_cpu_t;
 
@@ -25,7 +26,7 @@ struct vphone_smp {
     void *user_ctx;
     smp_cpu_t c[VPHONE_MAX_AP_CPUS];
     pthread_mutex_t lock;
-    pthread_cond_t ready_cv, wake_cv;
+    pthread_cond_t ready_cv;
     int err;
     atomic_int stop;
 };
@@ -40,7 +41,7 @@ static void *smp_worker(void *arg) {
     if (r != HV_SUCCESS) {
         pthread_mutex_lock(&smp->lock);
         if (!smp->err) smp->err = (int)r;
-        smp->ready++; pthread_cond_broadcast(&smp->ready_cv);
+        smp->ready++; pthread_cond_signal(&smp->ready_cv);
         pthread_mutex_unlock(&smp->lock);
         return NULL;
     }
@@ -50,14 +51,14 @@ static void *smp_worker(void *arg) {
 
     pthread_mutex_lock(&smp->lock);
     c->vcpu = v; c->ex = ex; c->created = true;
-    smp->ready++; pthread_cond_broadcast(&smp->ready_cv);
-    while (!atomic_load(&smp->stop)) {
-        while (!atomic_load(&smp->stop) && c->state != SMP_PENDING)
-            pthread_cond_wait(&smp->wake_cv, &smp->lock);
-        if (atomic_load(&smp->stop)) break;
+    smp->ready++; pthread_cond_signal(&smp->ready_cv);
+    while (!atomic_load_explicit(&smp->stop, memory_order_acquire)) {
+        while (!atomic_load_explicit(&smp->stop, memory_order_acquire) &&
+               atomic_load_explicit(&c->state, memory_order_relaxed) != SMP_PENDING)
+            pthread_cond_wait(&c->wake_cv, &smp->lock);
+        if (atomic_load_explicit(&smp->stop, memory_order_acquire)) break;
         uint64_t entry = c->entry_pa, cid = c->ctx_id;
-        c->state = SMP_ON;
-        pthread_cond_broadcast(&smp->wake_cv);
+        atomic_store_explicit(&c->state, SMP_ON, memory_order_release);
         pthread_mutex_unlock(&smp->lock);
 
         for (int i = 1; i < 31; i++) hv_vcpu_set_reg(v, (hv_reg_t)(HV_REG_X0 + i), 0ULL);
@@ -67,8 +68,7 @@ static void *smp_worker(void *arg) {
         if (smp->run_fn) smp->run_fn(c->id, v, ex, entry, cid, smp->user_ctx);
 
         pthread_mutex_lock(&smp->lock);
-        c->state = SMP_OFF;
-        pthread_cond_broadcast(&smp->wake_cv);
+        atomic_store_explicit(&c->state, SMP_OFF, memory_order_release);
     }
     c->created = false;
     pthread_mutex_unlock(&smp->lock);
@@ -83,10 +83,13 @@ vphone_smp_t *vphone_smp_create(uint32_t num_cpus, vphone_smp_run_fn run_fn, voi
     smp->ncpus = num_cpus; smp->run_fn = run_fn; smp->user_ctx = user_ctx;
     pthread_mutex_init(&smp->lock, NULL);
     pthread_cond_init(&smp->ready_cv, NULL);
-    pthread_cond_init(&smp->wake_cv, NULL);
-    smp->c[0].smp = smp; smp->c[0].id = 0; smp->c[0].mpidr = 0x80000000ULL; smp->c[0].state = SMP_ON;
+    smp->c[0].smp = smp; smp->c[0].id = 0; smp->c[0].mpidr = 0x80000000ULL;
+    atomic_store_explicit(&smp->c[0].state, SMP_ON, memory_order_relaxed);
     for (uint32_t i = 1; i < num_cpus; i++) {
         smp->c[i].smp = smp; smp->c[i].id = i; smp->c[i].mpidr = 0x80000000ULL | i;
+        atomic_store_explicit(&smp->c[i].state, SMP_OFF, memory_order_relaxed);
+        pthread_cond_init(&smp->c[i].wake_cv, NULL);
+        smp->c[i].cv_init = true;
         if (pthread_create(&smp->c[i].th, NULL, smp_worker, &smp->c[i]) != 0) { vphone_smp_destroy(smp); return NULL; }
         smp->c[i].th_on = true;
     }
@@ -113,18 +116,23 @@ void vphone_smp_kick_all(vphone_smp_t *smp) {
     if (!smp) return;
     hv_vcpu_t list[VPHONE_MAX_AP_CPUS]; uint32_t n = 0;
     pthread_mutex_lock(&smp->lock);
-    pthread_cond_broadcast(&smp->wake_cv);
-    for (uint32_t i = 0; i < smp->ncpus; i++) if (smp->c[i].created) list[n++] = smp->c[i].vcpu;
+    for (uint32_t i = 0; i < smp->ncpus; i++) {
+        if (smp->c[i].cv_init) pthread_cond_signal(&smp->c[i].wake_cv);
+        if (smp->c[i].created) list[n++] = smp->c[i].vcpu;
+    }
     pthread_mutex_unlock(&smp->lock);
     if (n) hv_vcpus_exit(list, n);
 }
 
 void vphone_smp_destroy(vphone_smp_t *smp) {
     if (!smp) return;
-    atomic_store(&smp->stop, 1);
+    atomic_store_explicit(&smp->stop, 1, memory_order_release);
     vphone_smp_kick_all(smp);
-    for (uint32_t i = 1; i < smp->ncpus; i++) if (smp->c[i].th_on) { pthread_join(smp->c[i].th, NULL); smp->c[i].th_on = false; }
-    pthread_cond_destroy(&smp->wake_cv); pthread_cond_destroy(&smp->ready_cv); pthread_mutex_destroy(&smp->lock);
+    for (uint32_t i = 1; i < smp->ncpus; i++) {
+        if (smp->c[i].th_on) { pthread_join(smp->c[i].th, NULL); smp->c[i].th_on = false; }
+        if (smp->c[i].cv_init) { pthread_cond_destroy(&smp->c[i].wake_cv); smp->c[i].cv_init = false; }
+    }
+    pthread_cond_destroy(&smp->ready_cv); pthread_mutex_destroy(&smp->lock);
     free(smp);
 }
 
@@ -138,27 +146,30 @@ uint64_t vphone_smp_handle_psci(vphone_smp_t *smp, uint32_t caller, uint64_t fn,
                                 x1 == 0x84000008ULL || x1 == 0x84000009ULL) ? 0ULL : (uint64_t)-1LL;
     case 0x84000001ULL: case 0xc4000001ULL: return 0ULL;
     case 0x84000002ULL:
-        if (smp && caller < smp->ncpus) { pthread_mutex_lock(&smp->lock); smp->c[caller].state = SMP_OFF; pthread_mutex_unlock(&smp->lock); }
+        /* Secondary workers publish SMP_OFF after run_fn exits so CPU_ON cannot race teardown. */
+        if (smp && caller == 0U) atomic_store_explicit(&smp->c[0].state, SMP_OFF, memory_order_release);
         return 0ULL;
     case 0x84000003ULL: case 0xc4000003ULL: {
         if (!smp) return (uint64_t)-2LL;
         uint32_t tgt = (uint32_t)(x1 & 0xffULL);
-        if (tgt >= smp->ncpus || (x1 & ~0xffULL) != 0ULL) return (uint64_t)-2LL;
+        if (tgt >= smp->ncpus || (x1 & ~0x800000ffULL) != 0ULL) return (uint64_t)-2LL;
         pthread_mutex_lock(&smp->lock);
-        if (smp->c[tgt].state != SMP_OFF) { pthread_mutex_unlock(&smp->lock); return (uint64_t)-4LL; }
-        smp->c[tgt].entry_pa = x2; smp->c[tgt].ctx_id = x3; smp->c[tgt].state = SMP_PENDING;
-        pthread_cond_broadcast(&smp->wake_cv);
+        if (atomic_load_explicit(&smp->c[tgt].state, memory_order_relaxed) != SMP_OFF) {
+            pthread_mutex_unlock(&smp->lock);
+            return (uint64_t)-4LL;
+        }
+        smp->c[tgt].entry_pa = x2; smp->c[tgt].ctx_id = x3;
+        atomic_store_explicit(&smp->c[tgt].state, SMP_PENDING, memory_order_release);
+        if (smp->c[tgt].cv_init) pthread_cond_signal(&smp->c[tgt].wake_cv);
         pthread_mutex_unlock(&smp->lock);
         return 0ULL;
     }
     case 0x84000004ULL: case 0xc4000004ULL: {
         if (!smp) return (uint64_t)-2LL;
         uint32_t tgt = (uint32_t)(x1 & 0xffULL);
-        if (tgt >= smp->ncpus || (x1 & ~0xffULL) != 0ULL) return (uint64_t)-2LL;
-        pthread_mutex_lock(&smp->lock);
-        uint64_t res = (smp->c[tgt].state == SMP_ON) ? 0ULL : (smp->c[tgt].state == SMP_PENDING) ? 2ULL : 1ULL;
-        pthread_mutex_unlock(&smp->lock);
-        return res;
+        if (tgt >= smp->ncpus || (x1 & ~0x800000ffULL) != 0ULL) return (uint64_t)-2LL;
+        int st = atomic_load_explicit(&smp->c[tgt].state, memory_order_acquire);
+        return (st == SMP_ON) ? 0ULL : (st == SMP_PENDING) ? 2ULL : 1ULL;
     }
     case 0x84000008ULL: case 0x84000009ULL:
         if (out_sd) *out_sd = true;

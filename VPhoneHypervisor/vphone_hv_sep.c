@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
+#include <malloc/malloc.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -56,10 +57,16 @@ uint8_t *vphone_sep_int_wrap_im4p_as_img4(const char *path, size_t *out_len) {
     size_t vo = 0, vl = 0, t0o = 0, t0l = 0;
     if (!der_peek(raw, n, 0, &tag, &vo, &vl) || tag != 0x30 ||
         !der_peek(raw, n, vo, &t0, &t0o, &t0l) || t0 != 0x16 || t0l != 4) {
-        free(raw); return NULL;
+        free(raw);
+        malloc_zone_pressure_relief(NULL, 0);
+        return NULL;
     }
     if (memcmp(raw + t0o, "IMG4", 4) == 0) { *out_len = n; return raw; }
-    if (memcmp(raw + t0o, "IM4P", 4) != 0) { free(raw); return NULL; }
+    if (memcmp(raw + t0o, "IM4P", 4) != 0) {
+        free(raw);
+        malloc_zone_pressure_relief(NULL, 0);
+        return NULL;
+    }
 
     static const uint8_t magic[6] = { 0x16, 0x04, 'I', 'M', 'G', '4' };
     size_t clen = sizeof(magic) + n, tmp = clen, nb = 0;
@@ -74,11 +81,16 @@ uint8_t *vphone_sep_int_wrap_im4p_as_img4(const char *path, size_t *out_len) {
         hlen = 2 + nb;
     }
     uint8_t *out = malloc(hlen + clen);
-    if (!out) { free(raw); return NULL; }
+    if (!out) {
+        free(raw);
+        malloc_zone_pressure_relief(NULL, 0);
+        return NULL;
+    }
     memcpy(out, hdr, hlen);
     memcpy(out + hlen, magic, sizeof(magic));
     memcpy(out + hlen + sizeof(magic), raw, n);
     free(raw);
+    malloc_zone_pressure_relief(NULL, 0);
     *out_len = hlen + clen;
     return out;
 }
@@ -87,8 +99,7 @@ struct vphone_sep {
     sep_shm_t *shm;
     uint8_t *ap_ram;
     uint64_t ap_base, ap_size;
-    uint8_t *img4;
-    size_t img4_len;
+    char *sepfw_path;
     vphone_spi_fn spi_cb;
     void *spi_ctx;
     pthread_mutex_t spi_lock;
@@ -379,7 +390,7 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     s->spi_cb = spi_cb; s->spi_ctx = spi_ctx;
     s->child_pid = pid; s->cmd_wr = cp[1]; s->evt_rd = ep[0];
     pthread_mutex_init(&s->spi_lock, NULL);
-    if (sepfw_im4p_path) s->img4 = vphone_sep_int_wrap_im4p_as_img4(sepfw_im4p_path, &s->img4_len);
+    if (sepfw_im4p_path && sepfw_im4p_path[0]) s->sepfw_path = strdup(sepfw_im4p_path);
     return s;
 }
 
@@ -450,21 +461,34 @@ void vphone_sep_set_ecid(vphone_sep_t *sep, uint64_t ecid) {
 void vphone_sep_destroy(vphone_sep_t *s) {
     if (!s) return;
     vphone_sep_stop(s);
-    free(s->img4);
+    free(s->sepfw_path);
     pthread_mutex_destroy(&s->spi_lock);
     munmap(s->shm, sizeof(sep_shm_t));
     free(s);
+    malloc_zone_pressure_relief(NULL, 0);
 }
 
 static void ap_push_to_sep(vphone_sep_t *s, uint64_t lo, uint64_t hi) {
-    if ((lo & 0xffu) == 0xffu && ((lo >> 16) & 0xffu) == 0x06u && s->img4 && s->img4_len && s->ap_ram) {
+    if ((lo & 0xffu) == 0xffu && ((lo >> 16) & 0xffu) == 0x06u && s->sepfw_path && s->ap_ram) {
         uint64_t ipa = (uint64_t)(lo >> 32) << 12;
-        if (ipa >= s->ap_base && s->img4_len <= s->ap_size && (ipa - s->ap_base) <= s->ap_size - s->img4_len) {
+        if (ipa >= s->ap_base && (ipa - s->ap_base) < s->ap_size) {
             uint8_t *p = s->ap_ram + (ipa - s->ap_base);
-            bool has_img4 = (p[0] == 0x30 && (memcmp(p + 6, "IMG4", 4) == 0 || memcmp(p + 7, "IMG4", 4) == 0 || memcmp(p + 8, "IMG4", 4) == 0));
-            if (!has_img4 && memcmp(p, s->img4, s->img4_len) != 0) {
-                memcpy(p, s->img4, s->img4_len);
-                atomic_thread_fence(memory_order_seq_cst);
+            size_t avail = (size_t)(s->ap_size - (ipa - s->ap_base));
+            bool has_img4 = (avail >= 12 && p[0] == 0x30 &&
+                             (memcmp(p + 6, "IMG4", 4) == 0 ||
+                              memcmp(p + 7, "IMG4", 4) == 0 ||
+                              memcmp(p + 8, "IMG4", 4) == 0));
+            if (!has_img4) {
+                size_t img4_len = 0;
+                uint8_t *img4 = vphone_sep_int_wrap_im4p_as_img4(s->sepfw_path, &img4_len);
+                if (img4) {
+                    if (img4_len <= avail && memcmp(p, img4, img4_len) != 0) {
+                        memcpy(p, img4, img4_len);
+                        atomic_thread_fence(memory_order_seq_cst);
+                    }
+                    free(img4);
+                    malloc_zone_pressure_relief(NULL, 0);
+                }
             }
         }
     }

@@ -16,12 +16,13 @@ static const uint8_t k_default_bmh[48] = {
 const char *vphone_hv_g_fw_dir = "fw", *vphone_hv_g_disk_path = "virtio_apfs_root.img", *vphone_hv_g_cmdline = NULL, *vphone_hv_g_png_path = NULL,
            *vphone_hv_g_vsock_sock = "/tmp/vphone_vsock.sock", *vphone_hv_g_camera_sock = NULL, *vphone_hv_g_usb_sock = NULL, *vphone_hv_g_usbmuxd_sock = NULL,
            *vphone_hv_g_sep_storage_path = NULL, *vphone_hv_g_opensep_path = NULL, *vphone_hv_g_config_path = NULL,
-           *vphone_hv_g_rom_path = NULL, *vphone_hv_g_nvram_path = NULL;
+           *vphone_hv_g_rom_path = NULL, *vphone_hv_g_nvram_path = NULL,
+           *vphone_hv_g_virtio_fs_tag = NULL, *vphone_hv_g_virtio_fs_path = NULL;
 uint8_t vphone_hv_g_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
 uint32_t vphone_hv_g_smp_cpus = 2, vphone_hv_g_width = 1488U, vphone_hv_g_height = 2266U, vphone_hv_g_ppi = 326U, vphone_hv_g_scale = 2U;
 uint64_t vphone_hv_g_dram_base = VPHONE_DRAM_BASE, vphone_hv_g_dram_size = 2048ULL * 1024 * 1024,
          vphone_hv_g_min_dram_size = 0ULL, vphone_hv_g_ecid = 12984840477621954626ULL;
-int vphone_hv_g_wd_sec = 14, vphone_hv_g_net_fd = -1, vphone_hv_g_gdb_port = -1;
+int vphone_hv_g_wd_sec = 14, vphone_hv_g_net_fd = -1, vphone_hv_g_gdb_port = -1, vphone_hv_g_ram_fd = -1;
 bool vphone_hv_g_boot_disk = false, vphone_hv_g_dfu_mode = false, vphone_hv_g_use_pci = true, vphone_hv_g_use_pg = true, vphone_hv_g_sepos_preboot = false, vphone_hv_g_verbose = false,
      vphone_hv_g_disk_explicit = false, vphone_hv_g_headless = false, vphone_hv_g_enable_stdin_rx = false, vphone_hv_g_close_net_fd = false, vphone_hv_g_disable_balloon = false;
 bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_has_amair = false, vphone_hv_g_has_afsr0 = false, vphone_hv_g_has_mdccint = false;
@@ -104,6 +105,10 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_config_path = NULL;
     vphone_hv_g_rom_path = NULL;
     vphone_hv_g_nvram_path = NULL;
+    vphone_hv_g_virtio_fs_tag = NULL;
+    vphone_hv_g_virtio_fs_path = NULL;
+    if (vphone_hv_g_ram_fd >= 0) { close(vphone_hv_g_ram_fd); vphone_hv_g_ram_fd = -1; }
+    vphone_hv_boot_reset_ro_cache();
     static const uint8_t def_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
     memcpy(vphone_hv_g_mac, def_mac, 6);
     memcpy(vphone_hv_g_bmh, k_default_bmh, sizeof(vphone_hv_g_bmh));
@@ -176,9 +181,11 @@ void vphone_hv_teardown_engine(bool print_stats) {
         uint64_t hvc=0, ge=0, gx=0, er=0, vb=0, mm=0, t0w=0, pgs=0, full=0, va=0, ptes=0, tlbis=0;
         uint32_t roots = 0;
         for (uint32_t c = 0; c < vphone_hv_g_smp_cpus; c++) {
-            vphone_hv_ap_cpu_t *cc = &vphone_hv_g_cpu_ctxs[c]; uint32_t r=0; uint64_t p=0, f=0, v=0, pt=0, tl=0;
+            vphone_hv_ap_cpu_t *cc = &vphone_hv_g_cpu_ctxs[c];
             hvc+=cc->hvc_cnt; ge+=cc->genter_cnt; gx+=cc->gexit_cnt; er+=cc->eret_cnt; vb+=cc->vbar_cnt; mm+=cc->mmio_cnt; t0w+=cc->ttbr0_wr_cnt;
-            if (cc->shadow) { vphone_shadow_get_stats(cc->shadow,&r,&p,&f,&v,&pt,&tl); roots+=r; pgs+=p; full+=f; va+=v; ptes+=pt; tlbis+=tl; }
+        }
+        if (vphone_hv_g_cpu_ctxs[0].shadow) {
+            vphone_shadow_get_stats(vphone_hv_g_cpu_ctxs[0].shadow, &roots, &pgs, &full, &va, &ptes, &tlbis);
         }
         printf("[STATS] smp=%u psci_on=%llu wfi=%llu uart=%llu hvc=%llu (ge=%llu gx=%llu er=%llu vbar=%llu) mmio=%llu ttbr0_w=%llu\n",
                vphone_hv_g_smp_cpus,(unsigned long long)atomic_load(&vphone_hv_g_psci_on_cnt),(unsigned long long)atomic_load(&vphone_hv_g_wfi_cnt),(unsigned long long)atomic_load(&vphone_hv_g_uart_w_cnt),hvc,ge,gx,er,vb,mm,t0w);
@@ -230,12 +237,19 @@ void vphone_hv_teardown_engine(bool print_stats) {
     if (vphone_hv_g_pl011) { vphone_pl011_destroy(vphone_hv_g_pl011); vphone_hv_g_pl011 = NULL; }
     if (vphone_hv_g_pl061) { vphone_pl061_destroy(vphone_hv_g_pl061); vphone_hv_g_pl061 = NULL; }
     vphone_hv_mmio_destroy_blks();
-    for (uint32_t c = 0; c < vphone_hv_g_smp_cpus; c++) {
-        if (vphone_hv_g_cpu_ctxs[c].shadow) { vphone_shadow_destroy(vphone_hv_g_cpu_ctxs[c].shadow); vphone_hv_g_cpu_ctxs[c].shadow = NULL; }
+    {
+        vphone_shadow_t *shared_sh = NULL;
+        for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++) {
+            if (!shared_sh && vphone_hv_g_cpu_ctxs[c].shadow) shared_sh = vphone_hv_g_cpu_ctxs[c].shadow;
+            vphone_hv_g_cpu_ctxs[c].shadow = NULL;
+        }
+        if (shared_sh) vphone_shadow_destroy(shared_sh);
     }
     if (g_hv_vm_created) { hv_vm_destroy(); g_hv_vm_created = false; }
     if (vphone_hv_g_rom)  { munmap(vphone_hv_g_rom, VPHONE_ROM_SIZE); vphone_hv_g_rom = NULL; }
     if (vphone_hv_g_ram)  { munmap(vphone_hv_g_ram, (size_t)vphone_hv_g_dram_size); vphone_hv_g_ram = NULL; }
+    if (vphone_hv_g_ram_fd >= 0) { close(vphone_hv_g_ram_fd); vphone_hv_g_ram_fd = -1; }
+    vphone_hv_boot_reset_ro_cache();
 }
 
 static bool usb_vq_pop_cb(void *ctx, uint16_t qidx, uint16_t *out_head,
@@ -291,9 +305,8 @@ static void usb_pci_cfg_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, 
 
 int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
                           char *err_buf, size_t err_cap) {
-    int ram_fd = -1;
     vphone_hv_g_dram_base = vphone_hv_g_dfu_mode ? VPHONE_SRAM_BASE : VPHONE_DRAM_BASE;
-    vphone_hv_g_ram = vmm_alloc_shared_ram(vphone_hv_g_dram_size, &ram_fd);
+    vphone_hv_g_ram = vmm_alloc_shared_ram(vphone_hv_g_dram_size, &vphone_hv_g_ram_fd);
     if (!vphone_hv_g_ram) { vphone_hv_set_err(err_buf, err_cap, "failed to allocate shared guest DRAM"); goto fail; }
     if (atomic_load(&vphone_hv_g_use_sep)) {
         char osep[1024], sfw[1024], sstor[1024];
@@ -309,7 +322,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         if (osep[0] && access(osep, R_OK) == 0) {
             vphone_hv_g_sep = vphone_sep_create_ex(
                 vphone_hv_g_ram,
-                ram_fd,
+                vphone_hv_g_ram_fd,
                 vphone_hv_g_dram_base,
                 vphone_hv_g_dram_size,
                 osep,
@@ -340,12 +353,16 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
     hv_gic_config_set_distributor_base(gcfg, VPHONE_GICD_BASE); hv_gic_config_set_redistributor_base(gcfg, VPHONE_GICR_BASE);
     hv_gic_config_set_msi_region_base(gcfg, VPHONE_GICM_BASE); hv_gic_config_set_msi_interrupt_range(gcfg, VPHONE_GICM_SPI_BASE, VPHONE_GICM_SPI_COUNT);
     if (hv_gic_create(gcfg) != HV_SUCCESS) { vphone_hv_set_err(err_buf, err_cap, "hv_gic_create failed"); goto fail; }
-    for (uint32_t c = 0; c < vphone_hv_g_smp_cpus; c++) {
-        uint64_t shadow_ipa = vphone_hv_g_dram_base + vphone_hv_g_dram_size + (uint64_t)c * VPHONE_SHADOW_ARENA_SZ;
-        vphone_hv_g_cpu_ctxs[c].shadow = vphone_shadow_create(vphone_hv_g_ram, vphone_hv_g_dram_base, vphone_hv_g_dram_size, shadow_ipa);
-        if (!vphone_hv_g_cpu_ctxs[c].shadow) {
+    {
+        uint64_t shadow_ipa = vphone_hv_g_dram_base + vphone_hv_g_dram_size;
+        vphone_shadow_t *sh = vphone_shadow_create(
+            vphone_hv_g_ram, vphone_hv_g_dram_base, vphone_hv_g_dram_size, shadow_ipa);
+        if (!sh) {
             vphone_hv_set_err(err_buf, err_cap, "vphone_shadow_create failed");
             goto fail;
+        }
+        for (uint32_t c = 0; c < vphone_hv_g_smp_cpus; c++) {
+            vphone_hv_g_cpu_ctxs[c].shadow = sh;
         }
     }
 
@@ -377,14 +394,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             vphone_hv_set_err(err_buf, err_cap, "hv_vm_map(DRAM) failed");
             goto fail;
         }
-    } else if (
-        hv_vm_map(
-            vphone_hv_g_ram,
-            vphone_hv_g_dram_base,
-            vphone_hv_g_dram_size,
-            HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC
-        ) != HV_SUCCESS
-    ) {
+    } else if (!vphone_hv_boot_map_dram()) {
         vphone_hv_set_err(err_buf, err_cap, "hv_vm_map(DRAM) failed");
         goto fail;
     }
@@ -400,8 +410,8 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             vphone_hv_set_err(err_buf, err_cap, "vphone_pci_create failed");
             goto fail;
         }
-        if (vphone_hv_g_pci && ram_fd >= 0) {
-            vphone_pci_set_ram_fd(vphone_hv_g_pci, ram_fd);
+        if (vphone_hv_g_pci && vphone_hv_g_ram_fd >= 0) {
+            vphone_pci_set_ram_fd(vphone_hv_g_pci, vphone_hv_g_ram_fd);
         }
         bool attach_root = vphone_hv_g_boot_disk || vphone_hv_g_disk_explicit || (vphone_hv_g_disk_path && access(vphone_hv_g_disk_path, R_OK) == 0);
         if (vphone_hv_g_dfu_mode) {
@@ -434,8 +444,15 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         if (!vphone_hv_g_disable_balloon) {
             vphone_pci_attach_balloon(vphone_hv_g_pci, vphone_hv_g_min_dram_size);
         }
+        if (!vphone_hv_g_dfu_mode && vphone_hv_g_virtio_fs_path && vphone_hv_g_virtio_fs_path[0]) {
+            const char *fs_tag = (vphone_hv_g_virtio_fs_tag && vphone_hv_g_virtio_fs_tag[0])
+                ? vphone_hv_g_virtio_fs_tag : "shared";
+            if (vphone_pci_attach_fs(vphone_hv_g_pci, fs_tag, vphone_hv_g_virtio_fs_path) != 0) {
+                vphone_hv_set_err(err_buf, err_cap, "vphone_pci_attach_fs failed");
+                goto fail;
+            }
+        }
     }
-    if (ram_fd >= 0) { close(ram_fd); ram_fd = -1; }
     if (vphone_hv_g_use_pg && (!vphone_hv_g_dfu_mode || !vphone_hv_g_headless)) {
         vphone_hv_g_pg = vphone_pg_create_ex(vphone_hv_g_ram, vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale, vphone_hv_spi_cb, NULL);
         if (vphone_hv_g_pg && vphone_hv_g_pci) {
@@ -494,7 +511,6 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
     return 0;
 
 fail:
-    if (ram_fd >= 0) close(ram_fd);
     vphone_hv_teardown_engine(false);
     return -1;
 }

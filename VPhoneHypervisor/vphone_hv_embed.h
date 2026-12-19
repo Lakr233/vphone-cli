@@ -60,6 +60,8 @@ typedef struct vphone_hv_config {
     const char *usbmuxd_sock; /* Optional AF_UNIX socket path for user-space usbmuxd bridge */
     const char *rom_path;     /* OpenAVB boot ROM path (required when dfu_mode is true) */
     uint32_t screen_scale;    /* Display backing scale factor (0 = default 2) */
+    const char *virtio_fs_tag;  /* Optional VirtIO-fs mount tag (defaults to "shared" when virtio_fs_path is set) */
+    const char *virtio_fs_path; /* Optional host directory exported read-only via VirtIO-fs + BAR2 DAX */
 } vphone_hv_config_t;
 
 /* Lifecycle */

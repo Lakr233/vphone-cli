@@ -30,7 +30,14 @@ enum {
     GDB_REG_TTBR1_EL1 = 69,
     GDB_REG_VBAR_EL1  = 70,
     GDB_REG_TPIDR_EL1 = 71,
-    GDB_REG_COUNT     = 72,
+    GDB_REG_SCTLR_EL1 = 72,
+    GDB_REG_ELR_EL1   = 73,
+    GDB_REG_ESR_EL1   = 74,
+    GDB_REG_FAR_EL1   = 75,
+    GDB_REG_TCR_EL1   = 76,
+    GDB_REG_SPSR_EL1  = 77,
+    GDB_REG_HW_TTBR0  = 78,
+    GDB_REG_COUNT     = 79,
     GDB_MAX_PKT_SZ    = 32768,
 };
 
@@ -251,6 +258,16 @@ static bool gdb_format_reg_info(uint32_t idx, char *out, size_t cap) {
                  "set:System Registers;", base_sys + 24U);
         return true;
     }
+    static const char *const extra_names[7] = {
+        "sctlr_el1", "elr_el1", "esr_el1", "far_el1", "tcr_el1", "spsr_el1", "hw_ttbr0_el1"
+    };
+    if (idx >= GDB_REG_SCTLR_EL1 && idx <= GDB_REG_HW_TTBR0) {
+        uint32_t ei = idx - GDB_REG_SCTLR_EL1;
+        snprintf(out, cap,
+                 "name:%s;bitsize:64;offset:%u;encoding:uint;format:hex;"
+                 "set:System Registers;", extra_names[ei], base_sys + 32U + ei * 8U);
+        return true;
+    }
     return false;
 }
 
@@ -269,6 +286,13 @@ static size_t gdb_reg_bytes(const vphone_gdb_vcpu_regs_t *r, uint32_t idx, uint8
     if (idx == GDB_REG_TTBR1_EL1) { memcpy(out, &r->ttbr1_el1, 8); return 8; }
     if (idx == GDB_REG_VBAR_EL1) { memcpy(out, &r->vbar_el1, 8); return 8; }
     if (idx == GDB_REG_TPIDR_EL1) { memcpy(out, &r->tpidr_el1, 8); return 8; }
+    if (idx == GDB_REG_SCTLR_EL1) { memcpy(out, &r->sctlr_el1, 8); return 8; }
+    if (idx == GDB_REG_ELR_EL1)   { memcpy(out, &r->elr_el1, 8); return 8; }
+    if (idx == GDB_REG_ESR_EL1)   { memcpy(out, &r->esr_el1, 8); return 8; }
+    if (idx == GDB_REG_FAR_EL1)   { memcpy(out, &r->far_el1, 8); return 8; }
+    if (idx == GDB_REG_TCR_EL1)   { memcpy(out, &r->tcr_el1, 8); return 8; }
+    if (idx == GDB_REG_SPSR_EL1)  { memcpy(out, &r->spsr_el1, 8); return 8; }
+    if (idx == GDB_REG_HW_TTBR0)  { memcpy(out, &r->hw_ttbr0_el1, 8); return 8; }
     return 0;
 }
 

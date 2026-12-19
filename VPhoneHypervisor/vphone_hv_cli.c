@@ -113,6 +113,7 @@ static void print_usage(const char *prog) {
            "  --camera-sock <path>        Optional host Unix socket bridged to guest CID 3:1338\n"
            "  --usb-sock <path>           Optional AF_UNIX socket for VirtualUSB DFU/Recovery RPC\n"
            "  --usbmuxd-sock <path>       Optional AF_UNIX socket for user-space usbmuxd\n"
+           "  --virtio-fs <tag>:<dir>     Export read-only host directory via VirtIO-fs + DAX\n"
            "  --mac <xx:xx:xx:xx:xx:xx>   VirtIO-net MAC address (default: 52:54:00:12:34:56)\n"
            "  --net-fd <fd>               Inherited SOCK_DGRAM fd for VirtIO-net userspace bridge\n"
            "  --ecid <uint64>             Override /chosen/unique-chip-id\n"
@@ -129,6 +130,17 @@ int vphone_hv_cli_main(int argc, char **argv) {
     signal(SIGINT, on_sig); signal(SIGTERM, on_sig); signal(SIGPIPE, SIG_IGN);
     vphone_hv_reset_globals();
     vphone_hv_g_close_net_fd = true;
+    static char s_cli_fs_tag[64];
+    const char *env_fs = getenv("VPHONE_VIRTIO_FS");
+    if (env_fs && env_fs[0]) {
+        const char *colon = strchr(env_fs, ':');
+        if (colon && colon > env_fs && colon[1] && (size_t)(colon - env_fs) < sizeof(s_cli_fs_tag)) {
+            memcpy(s_cli_fs_tag, env_fs, (size_t)(colon - env_fs));
+            s_cli_fs_tag[colon - env_fs] = '\0';
+            vphone_hv_g_virtio_fs_tag = s_cli_fs_tag;
+            vphone_hv_g_virtio_fs_path = colon + 1;
+        }
+    }
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -156,6 +168,18 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--camera-sock")) vphone_hv_g_camera_sock = argv[++i];
         else if (!strcmp(a, "--usb-sock")) vphone_hv_g_usb_sock = argv[++i];
         else if (!strcmp(a, "--usbmuxd-sock")) vphone_hv_g_usbmuxd_sock = argv[++i];
+        else if (!strcmp(a, "--virtio-fs")) {
+            const char *spec = argv[++i];
+            const char *colon = strchr(spec, ':');
+            if (!colon || colon == spec || !colon[1] || (size_t)(colon - spec) >= sizeof(s_cli_fs_tag)) {
+                fprintf(stderr, "[VMM] Invalid --virtio-fs '%s' (expected <tag>:<host_dir>)\n", spec);
+                return 1;
+            }
+            memcpy(s_cli_fs_tag, spec, (size_t)(colon - spec));
+            s_cli_fs_tag[colon - spec] = '\0';
+            vphone_hv_g_virtio_fs_tag = s_cli_fs_tag;
+            vphone_hv_g_virtio_fs_path = colon + 1;
+        }
         else if (!strcmp(a, "--mac")) { if (!vphone_hv_parse_mac(argv[++i], vphone_hv_g_mac)) return 1; }
         else if (!strcmp(a, "--net-fd")) vphone_hv_g_net_fd = atoi(argv[++i]);
         else if (!strcmp(a, "--gdb-port")) vphone_hv_g_gdb_port = atoi(argv[++i]);

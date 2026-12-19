@@ -9,18 +9,20 @@ enum {
     MAX_PCI_SLOTS = 32, VIRTIO_PCI_VENDOR = 0x1af4, VIRTIO_PCI_REV = 0x01,
     VIRTIO_DEV_NET = 0x1041, VIRTIO_DEV_BLK = 0x1042, VIRTIO_DEV_RNG = 0x1044,
     VIRTIO_DEV_BALLOON = 0x1045, VIRTIO_DEV_INPUT = 0x1052, VIRTIO_DEV_VSOCK = 0x1053,
-    VIRTIO_DEV_SND = 0x1059,
+    VIRTIO_DEV_SND = 0x1059, VIRTIO_DEV_FS = 0x105a,
     VIRTIO_SUB_NET = 1, VIRTIO_SUB_BLK = 2, VIRTIO_SUB_RNG = 4, VIRTIO_SUB_BALLOON = 5,
-    VIRTIO_SUB_INPUT = 18, VIRTIO_SUB_VSOCK = 0x13, VIRTIO_SUB_SND = 25,
+    VIRTIO_SUB_INPUT = 18, VIRTIO_SUB_VSOCK = 0x13, VIRTIO_SUB_SND = 25, VIRTIO_SUB_FS = 26,
     VIRTIO_CLASS_NET = 0x020000, VIRTIO_CLASS_BLK = 0x018000, VIRTIO_CLASS_VSOCK = 0x028000,
-    VIRTIO_CLASS_RNG = 0x00ff00, VIRTIO_CLASS_BALLOON = 0x050000,
+    VIRTIO_CLASS_RNG = 0x00ff00, VIRTIO_CLASS_BALLOON = 0x050000, VIRTIO_CLASS_FS = 0x018000,
     VIRTIO_CLASS_INPUT_TOUCH = 0x098000,
     VIRTIO_CLASS_INPUT_KBD = 0x090000, VIRTIO_CLASS_SND = 0x040100,
     PCI_CMD_MEMORY = 2, PCI_CMD_BUS_MASTER = 4, PCI_CMD_INTX_DISABLE = 1U << 10,
     PCI_CMD_WRITABLE_MASK = PCI_CMD_MEMORY | PCI_CMD_BUS_MASTER | PCI_CMD_INTX_DISABLE,
     PCI_STATUS_INT_STATUS = 8, PCI_STATUS_CAP_LIST = 16, PCI_CAP_VNDR = 9, PCI_CAP_MSIX = 0x11,
+    VIRTIO_PCI_CAP_SHARED_MEMORY_CFG = 8,
     PCI_MSIX_ENABLE = 1U << 15, PCI_MSIX_FUNC_MASK = 1U << 14, NUM_MSIX_VECTORS = 8,
     BAR0_SIZE = 0x10000, BAR1_SIZE = 0x8000, BAR0_STRIDE = 0x4000,
+    BAR2_DAX_DEFAULT_BASE = 0x60000000U, BAR2_DAX_SIZE = 0x04000000U,
     BAR0_COMMON = 0, BAR0_NOTIFY = 0x4000, BAR0_ISR = 0x8000, BAR0_DEVICE = 0xc000, BAR1_PBA = 0x4000,
     VIRTIO_MSI_NO_VEC = 0xffff, VIRTIO_MAX_Q = 4, VIRTIO_Q_MAX_SZ = 512, VIRTIO_MAX_IOV = 128,
     VRING_F_NEXT = 1, VRING_F_WRITE = 2, VRING_F_INDIRECT = 4, VRING_AVAIL_NO_INT = 1,
@@ -125,11 +127,14 @@ struct virtio_snd_pcm_set_params {
 struct virtio_snd_pcm_xfer { uint32_t stream_id; } __attribute__((packed));
 struct virtio_snd_pcm_status { uint32_t status, latency_bytes; } __attribute__((packed));
 struct virtio_balloon_config { uint32_t num_pages, actual; } __attribute__((packed));
+struct virtio_fs_config { char tag[36]; uint32_t num_request_queues; } __attribute__((packed));
+
+struct vphone_pci_fs_state;
 
 enum { VQ_DESC = 0, VQ_DRIVER = 1, VQ_DEVICE = 2 };
 typedef enum {
     DEV_KIND_NONE = 0, DEV_KIND_BLK, DEV_KIND_VSOCK, DEV_KIND_NET,
-    DEV_KIND_RNG, DEV_KIND_INPUT, DEV_KIND_SND, DEV_KIND_BALLOON, DEV_KIND_CUSTOM
+    DEV_KIND_RNG, DEV_KIND_INPUT, DEV_KIND_SND, DEV_KIND_BALLOON, DEV_KIND_FS, DEV_KIND_CUSTOM
 } dev_kind_t;
 typedef struct { uint16_t size, msix_vector, enable, last_avail_idx; uint64_t ring_addr[3]; } virtq_t;
 typedef struct {
@@ -167,7 +172,7 @@ struct vphone_pci_dev {
     vphone_pci_bus_t *bus;
     bool attached;
     dev_kind_t kind;
-    uint32_t fallback_spi, class_code, bar[2], bar_size[2], device_feature_sel, driver_feature_sel;
+    uint32_t fallback_spi, class_code, bar[3], bar_size[3], device_feature_sel, driver_feature_sel;
     uint16_t vendor_id, device_id, subsystem_vendor_id, subsystem_id, pci_cmd, msix_ctrl, msix_nvec, msix_config_vec, queue_sel, num_queues;
     uint8_t revision_id, cache_line_size, irq_line, device_status, config_generation, isr_status;
     uint64_t msix_pba, device_features, driver_features;
@@ -223,6 +228,10 @@ struct vphone_pci_dev {
             bool auto_mode;
         } balloon;
         struct {
+            struct virtio_fs_config cfg;
+            struct vphone_pci_fs_state *state;
+        } fs;
+        struct {
             vphone_pci_custom_virtio_ops_t ops;
             void *ctx;
         } custom;
@@ -270,3 +279,9 @@ void vphone_pci_int_snd_handle_controlq_locked(vphone_pci_dev_t *dev, pending_ir
                                                uint32_t max_irqs, snd_aq_ctx_t **dispose_aq);
 void vphone_pci_int_snd_handle_txq_locked(vphone_pci_dev_t *dev, pending_irq_t *irq);
 void vphone_pci_int_snd_handle_rxq_locked(vphone_pci_dev_t *dev, pending_irq_t *irq);
+
+/* VirtIO-fs + BAR2 DAX backend entrypoints (vphone_hv_pci_fs.c) */
+void vphone_pci_int_fs_wakeup_worker(vphone_pci_dev_t *dev);
+void vphone_pci_int_fs_on_reset(vphone_pci_dev_t *dev);
+void vphone_pci_int_fs_sync_dax(vphone_pci_dev_t *dev);
+void vphone_pci_int_fs_destroy(vphone_pci_dev_t *dev);

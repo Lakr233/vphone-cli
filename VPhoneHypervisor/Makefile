@@ -16,6 +16,7 @@ LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c
               vphone_hv_mmu.c vphone_hv_trap.c vphone_hv_vcpu.c vphone_hv_session.c \
               vphone_hv_cli.c vphone_hv_fw.c vphone_hv_shadow.c \
               vphone_hv_pci.c vphone_hv_pci_blk.c vphone_hv_pci_net.c vphone_hv_pci_media.c \
+              vphone_hv_pci_fs.c \
               vphone_hv_periph.c vphone_hv_sep.c vphone_hv_sep_vcpu.c vphone_hv_psci.c \
               vphone_hv_gdb.c \
               vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c \

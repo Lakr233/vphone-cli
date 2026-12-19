@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define ROOT_EPOCH_SZ   1024U
 #define VA_RING_SZ      16384U
@@ -59,7 +60,9 @@ typedef struct {
 extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdline, *vphone_hv_g_png_path,
                   *vphone_hv_g_vsock_sock, *vphone_hv_g_camera_sock, *vphone_hv_g_usb_sock, *vphone_hv_g_usbmuxd_sock,
                   *vphone_hv_g_sep_storage_path, *vphone_hv_g_opensep_path, *vphone_hv_g_config_path,
-                  *vphone_hv_g_rom_path, *vphone_hv_g_nvram_path;
+                  *vphone_hv_g_rom_path, *vphone_hv_g_nvram_path,
+                  *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path;
+extern int vphone_hv_g_ram_fd;
 extern uint8_t vphone_hv_g_mac[6];
 extern uint32_t vphone_hv_g_smp_cpus, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale;
 extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dram_size, vphone_hv_g_ecid;
@@ -152,7 +155,8 @@ static inline void vphone_hv_tlbi_merge(uint8_t *kind, uint64_t *va, uint8_t add
 static inline uint64_t vphone_hv_guest_l1_to_l2(uint64_t l1_pa, uint64_t va) {
     if (!vphone_hv_valid_dram(l1_pa, VPHONE_PAGE_SZ)) return 0;
     uint32_t i1 = (uint32_t)((va >> 36) & 0x7ffULL);
-    uint64_t e1 = ((const uint64_t *)(vphone_hv_g_ram + (l1_pa - vphone_hv_g_dram_base)))[i1];
+    uint64_t e1 = 0ULL;
+    memcpy(&e1, vphone_hv_g_ram + (l1_pa - vphone_hv_g_dram_base) + (size_t)i1 * 8U, sizeof(e1));
     return ((e1 & 3ULL) == 3ULL) ? (e1 & 0x0000ffffffffc000ULL) : 0;
 }
 
@@ -184,6 +188,7 @@ void vphone_hv_mmio_destroy_blks(void);
 
 /* vphone_hv_mmu.c */
 uint64_t vphone_hv_va_to_pa(uint64_t ttbr, uint64_t va);
+uint64_t vphone_hv_va_to_pa_tcr(uint64_t ttbr, uint64_t tcr, uint64_t va);
 uint64_t vphone_hv_guest_va_to_pa_raw(hv_vcpu_t vcpu, uint64_t guest_ttbr0, uint64_t va);
 void     vphone_hv_kick_peer_cpus_for_l1(uint32_t self_id, uint64_t target_l1, bool broadcast);
 void     vphone_hv_kick_peer_cpus_for_l1s(uint32_t self_id, const uint64_t *targets, uint32_t ntargets, bool broadcast);
@@ -211,9 +216,16 @@ void vphone_hv_vcpu_resume_user(void);
 bool vphone_hv_vcpu_is_user_paused(void);
 void vphone_hv_vcpu_clear_pause_and_wake(void);
 void vphone_hv_vcpu_wake_waiters(void);
+void vphone_hv_vcpu_notify_irq(void);
+void vphone_hv_vcpu_enter_remap_trap(void);
+void vphone_hv_vcpu_leave_remap_trap(void);
+void vphone_hv_vcpu_pause_peers_for_remap(void);
+void vphone_hv_vcpu_resume_peers_after_remap(void);
 const vphone_gdb_ops_t *vphone_hv_vcpu_get_gdb_ops(void);
 
 /* vphone_hv_boot.c */
+bool vphone_hv_boot_ensure_ram_writable(uint64_t gpa, size_t len);
+void vphone_hv_boot_reset_ro_cache(void);
 void vphone_hv_patch_loaded_images(
     vphone_hv_vmm_ctx_t *vctx,
     uint64_t top_of_k,
