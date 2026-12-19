@@ -15592,7 +15592,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "VPhone.bundle %@이(가) 필요합니다."
+            "value" : "VPhone.bundle %@ 버전이 필요합니다."
           }
         },
         "vi" : {
@@ -23812,13 +23812,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "VPhone.bundle %1$@ は非対応です。%2$@ を使用してください。"
+            "value" : "VPhone.bundle %1$@ はサポートされていません。バージョン %2$@ を使用してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "VPhone.bundle %1$@은(는) 지원되지 않습니다. %2$@을(를) 사용하세요."
+            "value" : "VPhone.bundle %1$@ 버전은 지원되지 않습니다. %2$@ 버전을 사용하십시오."
           }
         },
         "vi" : {
@@ -23830,7 +23830,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不支持 VPhone.bundle %1$@。请使用 %2$@。"
+            "value" : "不支持 VPhone.bundle %1$@。请使用 %2$@ 版本。"
           }
         }
       }
