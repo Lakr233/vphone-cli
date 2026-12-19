@@ -234,7 +234,7 @@ final class VPhoneLaunchpadCoreBundle {
 
     /// Versions offered for a machine: installed and supported, newest first.
     var selectableVersions: [String] {
-        installed.map(\.version).filter(VPhoneLaunchpadNames.isCompatibleBundleVersion)
+        installed.map(\.version).filter { VPhoneLaunchpadNames.isCompatibleBundleVersion($0) }
     }
 
     var isInstalling: Bool {
@@ -326,7 +326,7 @@ final class VPhoneLaunchpadCoreBundle {
             )
         }
         guard VPhoneLaunchpadNames.isCompatibleBundleVersion(version) else {
-            throw VPhoneLaunchpadError(String(localized: "Requires VPhone.bundle \(VPhoneLaunchpadNames.minimumBundleVersion) or newer."))
+            throw VPhoneLaunchpadError(String(localized: "Requires VPhone.bundle \(VPhoneLaunchpadNames.supportedBundleVersions)."))
         }
         if checks[version] != nil || !checkedThisSession.contains(version) {
             await check(version)
@@ -401,7 +401,7 @@ final class VPhoneLaunchpadCoreBundle {
             if !VPhoneLaunchpadNames.isCompatibleBundleVersion(receipt.version) {
                 item.policy = .failed
                 item.preflight = .failed
-                item.preflightDetail = String(localized: "Requires VPhone.bundle \(VPhoneLaunchpadNames.minimumBundleVersion) or newer.")
+                item.preflightDetail = String(localized: "Requires VPhone.bundle \(VPhoneLaunchpadNames.supportedBundleVersions).")
             }
             return item
         }
@@ -416,7 +416,7 @@ final class VPhoneLaunchpadCoreBundle {
             update(version) {
                 $0.policy = .failed
                 $0.preflight = .failed
-                $0.preflightDetail = String(localized: "Requires VPhone.bundle \(VPhoneLaunchpadNames.minimumBundleVersion) or newer.")
+                $0.preflightDetail = String(localized: "Requires VPhone.bundle \(VPhoneLaunchpadNames.supportedBundleVersions).")
             }
             return
         }

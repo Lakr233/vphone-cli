@@ -222,7 +222,7 @@ struct VPhoneLaunchpadControlCommands {
         let version = request.arguments[0]
         _ = try installed(version)
         guard VPhoneLaunchpadNames.isCompatibleBundleVersion(version) else {
-            throw VPhoneLaunchpadError("VPhone.bundle \(version) is older than \(VPhoneLaunchpadNames.minimumBundleVersion).")
+            throw VPhoneLaunchpadError("VPhone.bundle \(version) is not supported. Use \(VPhoneLaunchpadNames.supportedBundleVersions).")
         }
         await bundles.setDefault(version)
         await library.refresh()

@@ -22,9 +22,9 @@ extension VPhoneManifestError: CustomStringConvertible, LocalizedError {
         case let .parseFailed(path):
             "The VM configuration at \(path) is not valid. Recreate the VM, or restore a backup of config.plist."
         case let .unsupportedSchema(path, found):
-            "The VM configuration at \(path) has \(found.map { "schema version \($0)" } ?? "no valid schema version"). vphone 2.x requires schema version 2. Recreate this VM with `vphone-cli vm create`."
+            "The VM configuration at \(path) has \(found.map { "schema version \($0)" } ?? "no valid schema version"). vphone 2.0 and later read schema version 2. Recreate this VM with `vphone-cli vm create`."
         case let .unsupportedRuntimeVersion(version):
-            "This vphone build is version \(version). VMs with schema version 2 require vphone 2.x. Install vphone 2.x before launching this VM."
+            "This vphone build is version \(version). VMs with schema version 2 need vphone 2.0 or later. Install a current vphone before launching this VM."
         case let .writeFailed(path):
             "Unable to save the VM configuration to \(path). Check that the file is writable and try again."
         case let .invalidPath(path, field):
@@ -57,9 +57,13 @@ enum VPhoneRuntimeVersion {
         return version
     }
 
-    static func requireVersion2() throws {
+    /// Schema version 2 is read by every vphone from 2.0 on: 3.0 changed the
+    /// default backend, not the VM configuration.
+    static func requireSchema2Reader() throws {
         let parts = current.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count >= 2, parts[0] == "2", parts.dropFirst().allSatisfy({ Int($0) != nil }) else {
+        guard parts.count >= 2, let major = Int(parts[0]), major >= 2,
+              parts.dropFirst().allSatisfy({ Int($0) != nil })
+        else {
             throw VPhoneManifestError.unsupportedRuntimeVersion(current)
         }
     }
@@ -650,7 +654,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         guard marker?.schemaVersion == Self.currentSchemaVersion else {
             throw VPhoneManifestError.unsupportedSchema(path: url.path, found: marker?.schemaVersion)
         }
-        try VPhoneRuntimeVersion.requireVersion2()
+        try VPhoneRuntimeVersion.requireSchema2Reader()
         let manifest: VPhoneVirtualMachineManifest
         do {
             manifest = try decoder.decode(VPhoneVirtualMachineManifest.self, from: data)
