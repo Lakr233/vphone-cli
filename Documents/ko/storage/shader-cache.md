@@ -35,8 +35,8 @@ Core Bundle 연결만 바꿔서는 설치된 커널이 업데이트되지 않습
 머신을 끈 상태에서 새 번들의 명령을 root 권한으로 실행합니다.
 
 ```sh
-sudo vphone-cli cfw update-environment Lychee
-sudo vphone-cli cfw update-kernel Lychee
+vphone-cli cfw update-environment Lychee
+vphone-cli cfw update-kernel Lychee
 ```
 
 `vphone-cli fw patches Lychee`는 대기 중인 패치를 표시합니다. 두 업데이트 명령 모두 머신의 현재 선택을 적용하며, 대기 중인 다른 게스트나 커널 변경도 함께 적용됩니다.

@@ -24,9 +24,8 @@ already shows as done. Steps 1 and 2 happen once per Mac, by the Mac's owner.
   boot-args; see `Documents/en/get-started/host-setup.md`.
 - Launchpad's Host Setup page checks Developer Tools access and the root
   helper.
-- Creating a machine from IPSWs asks for an administrator password once,
-  because `cfw install` mounts the guest disk as root (Launchpad does this
-  through its helper). Cloning from an existing template needs no root.
+- `vphone-cli` creates machines as you, without `sudo`. Launchpad asks for an
+  administrator password once, for the helper that runs `cfw install` as root.
 
 Do not change SIP, boot-args or nvram yourself. They need a reboot into
 Recovery and are the owner's call. Say which check failed and stop.

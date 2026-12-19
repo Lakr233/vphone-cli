@@ -18,7 +18,7 @@ vphone-cli vm export myphone --out myphone.tzst
 
 ```sh
 vphone-cli host preflight
-sudo vphone-cli vm create myphone \
+vphone-cli vm create myphone \
   --iphone-source /path/to/iPhone17,3_Restore.ipsw \
   --cloudos-source /path/to/cloudOS.ipsw
 ```
@@ -26,7 +26,7 @@ sudo vphone-cli vm create myphone \
 创建过程依次经过以下阶段：准备、固件补丁、在线 DFU 恢复、在宿主机上装载并安装 CFW、首次图形界面启动。
 
 - 需要联网获取恢复票据。
-- 安装 CFW 需要 root 权限。bundle 不带授权对话框或提权辅助程序，因此 `vm create` 构建模板或虚拟机时，请用 `sudo` 运行它。从现有模板克隆不需要 root。
+- `vm create` 以你的身份运行，不需要 `sudo`。它不以 root 挂载客户机磁盘，卸载磁盘后再把客户机文件的所有者和权限写回磁盘映像。用 `sudo` 运行也仍然可以。
 - 默认虚拟磁盘为 64 GB。
 
 成功时会以 `[+] First boot: vphoned ping succeeded.` 和 `CFW VM created; vphoned connected. Guest user environment is untouched.` 结束。之后虚拟机会停止：这次 ping 证明 vphoned 在该次启动中作出了响应，同时不会留下运行中的虚拟机。
@@ -127,7 +127,7 @@ vphone-cli vm launch myphone --dfu &
 vphone-cli restore myphone
 vphone-cli vm stop myphone
 
-sudo vphone-cli cfw install myphone
+vphone-cli cfw install myphone
 vphone-cli vm launch myphone
 ```
 

@@ -19,7 +19,7 @@ It cannot be selected together with `system-bluetoothd-cfw-btvc_le_connection`; 
 2. Write it to the guest's disk:
 
    ```sh
-   sudo vphone-cli cfw update-environment myphone
+   vphone-cli cfw update-environment myphone
    ```
 
 3. Turn on hardware Bluetooth for the machine, or pass `--hardware-bluetooth` to `vm create` when you create it:
@@ -76,7 +76,7 @@ While the machine runs, `vphone-hv` writes every packet between the guest and th
 2. Write it to the guest:
 
    ```sh
-   sudo vphone-cli cfw update-environment myphone
+   vphone-cli cfw update-environment myphone
    ```
 
 3. Turn off hardware Bluetooth:

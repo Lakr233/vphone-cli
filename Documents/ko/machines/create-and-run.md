@@ -18,7 +18,7 @@ iPhone17,3 복원 IPSW와 호환되는 PCC/cloudOS IPSW가 로컬 경로나 URL�
 
 ```sh
 vphone-cli host preflight
-sudo vphone-cli vm create myphone \
+vphone-cli vm create myphone \
   --iphone-source /path/to/iPhone17,3_Restore.ipsw \
   --cloudos-source /path/to/cloudOS.ipsw
 ```
@@ -26,7 +26,7 @@ sudo vphone-cli vm create myphone \
 생성은 준비, 펌웨어 패치, 온라인 DFU 복원, 호스트에서 마운트한 CFW 설치, 첫 GUI 부팅 순서로 진행됩니다.
 
 - 복원 티켓을 받기 위해 네트워크 연결이 필요합니다.
-- CFW 설치에는 root 권한이 필요합니다. 번들에는 인증 대화상자나 권한 도우미가 없으므로, 템플릿이나 머신을 빌드할 때는 `vm create`를 `sudo`로 실행하세요. 기존 템플릿의 복제본에는 root 권한이 필요하지 않습니다.
+- `vm create`는 `sudo` 없이 사용자 권한으로 실행됩니다. root 권한 없이 게스트 디스크를 마운트하고, 디스크를 마운트 해제한 뒤 게스트 파일의 소유자와 모드를 이미지에 다시 기록합니다. `sudo`로 실행해도 됩니다.
 - 기본 가상 디스크 크기는 64 GB입니다.
 
 성공하면 `[+] First boot: vphoned ping succeeded.`와 `CFW VM created; vphoned connected. Guest user environment is untouched.`가 출력되며 끝납니다. 그런 다음 가상 머신은 중지됩니다. ping은 그 부팅 중에 vphoned가 응답했다는 것을 확인하며, 실행 중인 가상 머신은 남지 않습니다.
@@ -127,7 +127,7 @@ vphone-cli vm launch myphone --dfu &
 vphone-cli restore myphone
 vphone-cli vm stop myphone
 
-sudo vphone-cli cfw install myphone
+vphone-cli cfw install myphone
 vphone-cli vm launch myphone
 ```
 

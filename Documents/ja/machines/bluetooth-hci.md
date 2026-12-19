@@ -19,7 +19,7 @@ iOS 26 以降の iPhone ゲストと、標準的な USB Bluetooth ドングル�
 2. ゲストのディスクに書き込みます。
 
    ```sh
-   sudo vphone-cli cfw update-environment myphone
+   vphone-cli cfw update-environment myphone
    ```
 
 3. マシンのハードウェア Bluetooth をオンにします。作成時に `vm create` へ `--hardware-bluetooth` を渡すこともできます。
@@ -76,7 +76,7 @@ vphone-cli vm config myphone --bluetooth-capture
 2. ゲストに書き込みます。
 
    ```sh
-   sudo vphone-cli cfw update-environment myphone
+   vphone-cli cfw update-environment myphone
    ```
 
 3. ハードウェア Bluetooth をオフにします。

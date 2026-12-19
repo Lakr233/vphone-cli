@@ -9,7 +9,7 @@ vphone-cli vm create-bulk list.plist --dry-run   # print each machine's vm creat
 vphone-cli vm create-bulk list.plist
 ```
 
-与 `vm create` 一样，当某台虚拟机需要构建时，请用 `sudo` 运行。
+与 `vm create` 一样，它以你的身份运行，不需要 `sudo`。
 
 ## 编写列表
 

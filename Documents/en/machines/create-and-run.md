@@ -18,7 +18,7 @@ You need an iPhone17,3 restore IPSW and a compatible PCC/cloudOS IPSW, as local 
 
 ```sh
 vphone-cli host preflight
-sudo vphone-cli vm create myphone \
+vphone-cli vm create myphone \
   --iphone-source /path/to/iPhone17,3_Restore.ipsw \
   --cloudos-source /path/to/cloudOS.ipsw
 ```
@@ -26,7 +26,7 @@ sudo vphone-cli vm create myphone \
 Creation runs these stages: prepare, firmware patch, online DFU restore, host-mounted CFW installation, first GUI boot.
 
 - It needs network access for the restore ticket.
-- CFW installation needs root. The bundle has no authorization dialog or privilege helper, so run `vm create` with `sudo` when it builds a template or a machine. A clone of an existing template needs no root.
+- `vm create` runs as you, without `sudo`. It mounts the guest disk without root and, once the disk is unmounted, writes the guest's file owners and modes back into the image. A run under `sudo` still works.
 - The default virtual disk is 64 GB.
 
 Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created; vphoned connected. Guest user environment is untouched.` The VM is then stopped: the ping proves that vphoned answered during that boot, and no running VM is left behind.
@@ -127,7 +127,7 @@ vphone-cli vm launch myphone --dfu &
 vphone-cli restore myphone
 vphone-cli vm stop myphone
 
-sudo vphone-cli cfw install myphone
+vphone-cli cfw install myphone
 vphone-cli vm launch myphone
 ```
 
