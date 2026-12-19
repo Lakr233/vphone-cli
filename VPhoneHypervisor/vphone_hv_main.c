@@ -1,6 +1,8 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_main_internal.h"
 
+#include "vphone_hv_blkio.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach_time.h>
@@ -52,6 +54,7 @@ vphone_hv_ap_cpu_t vphone_hv_g_cpu_ctxs[VPHONE_MAX_AP_CPUS] = {0};
 __thread vphone_hv_ap_cpu_t *vphone_hv_t_cpu = NULL;
 
 static bool g_hv_vm_created = false;
+vphone_blkio_options_t vphone_hv_g_disk_io = {0};
 
 void vphone_hv_set_err(char *buf, size_t cap, const char *msg) {
     if (buf && cap > 0) snprintf(buf, cap, "%s", msg ? msg : "unknown error");
@@ -115,6 +118,7 @@ void vphone_hv_reset_globals(void) {
     static const uint8_t def_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
     memcpy(vphone_hv_g_mac, def_mac, 6);
     memcpy(vphone_hv_g_bmh, k_default_bmh, sizeof(vphone_hv_g_bmh));
+    memset(&vphone_hv_g_disk_io, 0, sizeof(vphone_hv_g_disk_io));
     vphone_hv_g_smp_cpus = 2;
     vphone_hv_g_width = 1488U;
     vphone_hv_g_height = 2266U;
@@ -314,6 +318,11 @@ static void usb_pci_cfg_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, 
 
 int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
                           char *err_buf, size_t err_cap) {
+    if (vphone_hv_g_dfu_mode && vphone_hv_g_disk_explicit && vphone_blkio_is_url(vphone_hv_g_disk_path)) {
+        /* The boot ROM's SimpleVirtioBlock reads the image as a file. */
+        vphone_hv_set_err(err_buf, err_cap, "DFU mode needs a local disk image");
+        goto fail;
+    }
     vphone_hv_g_boot_cntvct = mach_absolute_time();
     vphone_hv_g_dram_base = vphone_hv_g_dfu_mode ? VPHONE_SRAM_BASE : VPHONE_DRAM_BASE;
     vphone_hv_g_ram = vmm_alloc_shared_ram(vphone_hv_g_dram_size, &vphone_hv_g_ram_fd);
@@ -426,14 +435,14 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         bool attach_root = vphone_hv_g_boot_disk || vphone_hv_g_disk_explicit || (vphone_hv_g_disk_path && access(vphone_hv_g_disk_path, R_OK) == 0);
         if (vphone_hv_g_dfu_mode) {
             if (attach_root &&
-                vphone_pci_attach_blk_ex(vphone_hv_g_pci, VPHONE_PCI_SLOT_BLK, vphone_hv_g_disk_path, false, 1U) != 0) {
+                vphone_pci_attach_blk_opts(vphone_hv_g_pci, VPHONE_PCI_SLOT_BLK, vphone_hv_g_disk_path, false, 1U, &vphone_hv_g_disk_io) != 0) {
                 vphone_hv_set_err(err_buf, err_cap, "vphone_pci_attach_blk(root) failed");
                 goto fail;
             }
             if (vphone_hv_g_nvram_path && vphone_hv_g_nvram_path[0] && access(vphone_hv_g_nvram_path, R_OK) == 0) {
                 (void)vphone_pci_attach_blk_ex(vphone_hv_g_pci, VPHONE_PCI_SLOT_UTIL_BLK, vphone_hv_g_nvram_path, false, 2U);
             }
-        } else if (attach_root && vphone_pci_attach_blk(vphone_hv_g_pci, vphone_hv_g_disk_path, false) != 0) {
+        } else if (attach_root && vphone_pci_attach_blk_opts(vphone_hv_g_pci, VPHONE_PCI_SLOT_BLK, vphone_hv_g_disk_path, false, 0U, &vphone_hv_g_disk_io) != 0) {
             vphone_hv_set_err(err_buf, err_cap, "vphone_pci_attach_blk failed");
             goto fail;
         }

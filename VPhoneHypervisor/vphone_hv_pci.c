@@ -76,6 +76,8 @@ static void dev_virtio_reset_locked(vphone_pci_dev_t *dev, snd_aq_ctx_t **dispos
                 c->active = false;
             }
         }
+    } else if (dev->kind == DEV_KIND_BLK) {
+        vphone_pci_int_blkio_on_reset_locked(dev);
     } else if (dev->kind == DEV_KIND_INPUT) {
         dev->u.input.pending_head = dev->u.input.pending_tail = 0U;
     } else if (dev->kind == DEV_KIND_SND) {
@@ -590,9 +592,12 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
             pthread_mutex_lock(&dev->lock);
             dev->u.blk.stop = true;
             pthread_cond_signal(&dev->u.blk.cond);
+            vphone_pci_int_blkio_wake_locked(dev);
             pthread_mutex_unlock(&dev->lock);
             if (dev->u.blk.thread_running) pthread_join(dev->u.blk.thread, NULL);
             pthread_cond_destroy(&dev->u.blk.cond);
+            if (dev->u.blk.engine) vphone_pci_int_blkio_close(dev->u.blk.engine);
+            vphone_blktrace_close(dev->u.blk.trace);
             if (dev->u.blk.fd >= 0) {
                 if (!dev->u.blk.read_only) fsync(dev->u.blk.fd);
                 close(dev->u.blk.fd);

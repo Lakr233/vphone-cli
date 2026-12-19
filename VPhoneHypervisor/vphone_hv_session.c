@@ -32,6 +32,7 @@ struct vphone_hv_session {
     char               *cmdline_owned;
     char               *virtio_fs_tag_owned;
     char               *virtio_fs_path_owned;
+    char               *disk_io_owned[4];
 };
 
 static vphone_hv_session_t *g_active_session = NULL;
@@ -117,6 +118,9 @@ static void session_free_owned_strings(vphone_hv_session_t *s) {
     free(s->cmdline_owned);     s->cmdline_owned = NULL;
     free(s->virtio_fs_tag_owned);  s->virtio_fs_tag_owned = NULL;
     free(s->virtio_fs_path_owned); s->virtio_fs_path_owned = NULL;
+    for (size_t i = 0; i < sizeof(s->disk_io_owned) / sizeof(s->disk_io_owned[0]); i++) {
+        free(s->disk_io_owned[i]); s->disk_io_owned[i] = NULL;
+    }
 }
 
 static bool session_dup_str(const char *src, char **owned_out, const char **global_out,
@@ -184,6 +188,14 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
         vphone_hv_g_disk_path = NULL;
         vphone_hv_g_disk_explicit = false;
         vphone_hv_g_boot_disk = false;
+    }
+    vphone_hv_g_disk_io = cfg->disk_io;
+    const char **disk_io_strs[] = {
+        &vphone_hv_g_disk_io.cache_path, &vphone_hv_g_disk_io.volume_epoch,
+        &vphone_hv_g_disk_io.boot_set_path, &vphone_hv_g_disk_io.trace_path,
+    };
+    for (size_t i = 0; i < sizeof(disk_io_strs) / sizeof(disk_io_strs[0]); i++) {
+        if (*disk_io_strs[i] && !session_dup_str(*disk_io_strs[i], &s->disk_io_owned[i], disk_io_strs[i], err_buf, err_cap)) goto fail;
     }
     if (cfg->sep_rom_path && cfg->sep_rom_path[0]) {
         if (!session_dup_str(cfg->sep_rom_path, &s->sep_rom_owned, &vphone_hv_g_opensep_path, err_buf, err_cap)) goto fail;
