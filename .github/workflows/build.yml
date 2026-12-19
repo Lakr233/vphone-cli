@@ -424,6 +424,7 @@ jobs:
             test-bthci \
             test-mach-ports-compat \
             test-x1-task-exceptions \
+            test-x1-emulation \
             test-ios16-surface \
             test-ios18-gpu \
             test-ios16-lab-policy \

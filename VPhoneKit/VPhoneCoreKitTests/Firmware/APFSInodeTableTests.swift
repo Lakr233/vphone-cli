@@ -312,6 +312,13 @@ struct APFSInodeTableTests {
         let xartByUUID = try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: imageURL, volume: .uuid(xartVol.uuid))
         #expect(xartByName == xartByUUID)
         #expect(!xartByName.isEmpty)
+        #expect(VPhoneAPFSInodeTable.roleXART == 0x0100)
+        #expect(throws: VPhoneAPFSInodeTableError.self) {
+            _ = try VPhoneAPFSInodeTable.readVolumeInodes(
+                imageAt: imageURL,
+                volume: .role(VPhoneAPFSInodeTable.roleXART),
+            )
+        }
 
         // Confirm untracked file really was stored as 99:99 before applyLedger
         let untrackedBefore = try #require(sysByRole[inoUntracked])
@@ -680,5 +687,189 @@ struct APFSInodeTableTests {
         #expect(streamedStatus.st_uid == 0)
         #expect(streamedStatus.st_gid == 0)
         #expect((streamedStatus.st_mode & 0o7777) == 0o4750)
+    }
+
+    // MARK: - 6. Sealed Volume (BTNODE_HASHED | BTNODE_NOHEADER)
+
+    @Test
+    func `sealed BTNODE_HASHED and BTNODE_NOHEADER root tree reads and updates without stamping header`() throws {
+        let workDir = try Self.makeTempWorkDir()
+        defer { try? FileManager.default.removeItem(at: workDir) }
+
+        let imageURL = workDir.appendingPathComponent("sealed-sim.img")
+        try Self.run("/usr/sbin/diskutil", [
+            "image", "create", "blank",
+            "--format", "RAW",
+            "--size", "2g",
+            "--fs", "APFS",
+            "--volumeName", "SealedSim",
+            imageURL.path,
+        ])
+
+        let attached = try Self.attachNoMount(imageURL)
+        var activeWholeDisk: String? = attached.wholeDisk
+        defer {
+            if let disk = activeWholeDisk {
+                Self.unmountAndEject(wholeDisk: disk)
+            }
+        }
+
+        let mountPoint = workDir.appendingPathComponent("mnt")
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        try Self.run("/usr/sbin/diskutil", [
+            "mount", "-mountOptions", "noowners,nobrowse",
+            "-mountPoint", mountPoint.path,
+            "\(attached.containerRef)s1",
+        ])
+
+        let fileURL = mountPoint.appendingPathComponent("hello.txt")
+        try Data("sealed".utf8).write(to: fileURL)
+        var st = stat()
+        #expect(lstat(fileURL.path, &st) == 0)
+        let targetIno = UInt64(st.st_ino)
+
+        Self.unmountAndEject(wholeDisk: attached.wholeDisk)
+        activeWholeDisk = nil
+
+        let baseline = try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: imageURL, volume: .name("SealedSim"))
+        let expected = try #require(baseline[targetIno])
+
+        // Convert the single-block FS Root B-tree node on disk into a sealed-style
+        // BTNODE_HASHED | BTNODE_NOHEADER node (zeroed 32-byte obj_phys_t header).
+        let fh = try FileHandle(forUpdating: imageURL)
+        defer { try? fh.close() }
+        func readLE64(_ data: Data, at off: Int) -> UInt64 {
+            data.withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(fromByteOffset: off, as: UInt64.self)) }
+        }
+        func readLE32(_ data: Data, at off: Int) -> UInt32 {
+            data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: off, as: UInt32.self)) }
+        }
+        func readLE16(_ data: Data, at off: Int) -> UInt16 {
+            data.withUnsafeBytes { UInt16(littleEndian: $0.loadUnaligned(fromByteOffset: off, as: UInt16.self)) }
+        }
+
+        // Locate GPT Apple_APFS partition base offset.
+        try fh.seek(toOffset: 512)
+        let gpt = try #require(try fh.read(upToCount: 92))
+        let partLBA = readLE64(gpt, at: 72)
+        try fh.seek(toOffset: partLBA * 512)
+        let partEntry = try #require(try fh.read(upToCount: 128))
+        let baseOff = readLE64(partEntry, at: 32) * 512
+
+        // Find latest NXSB checkpoint superblock.
+        try fh.seek(toOffset: baseOff)
+        let blk0 = try #require(try fh.read(upToCount: 4096))
+        let blockSize = UInt64(readLE32(blk0, at: 36))
+        let xpDescCount = UInt64(readLE32(blk0, at: 104))
+        let xpDescBase = readLE64(blk0, at: 112)
+        var bestNX = blk0
+        var bestXid = readLE64(blk0, at: 16)
+        for i in 0 ..< xpDescCount {
+            try fh.seek(toOffset: baseOff + (xpDescBase + i) * blockSize)
+            let cand = try #require(try fh.read(upToCount: Int(blockSize)))
+            if cand[32 ..< 36] == Data("NXSB".utf8) {
+                let xid = readLE64(cand, at: 16)
+                if xid > bestXid {
+                    bestXid = xid
+                    bestNX = cand
+                }
+            }
+        }
+
+        // Resolve volume 0 superblock and its root FS B-tree paddr via Omap leaves.
+        func resolveOmap(omapPhysPaddr: UInt64, oid: UInt64) throws -> UInt64 {
+            try fh.seek(toOffset: baseOff + omapPhysPaddr * blockSize)
+            let omap = try #require(try fh.read(upToCount: Int(blockSize)))
+            let treePaddr = readLE64(omap, at: 48)
+            try fh.seek(toOffset: baseOff + treePaddr * blockSize)
+            let node = try #require(try fh.read(upToCount: Int(blockSize)))
+            let nkeys = Int(readLE32(node, at: 36))
+            let tocOff = 56 + Int(readLE16(node, at: 40))
+            let tocLen = Int(readLE16(node, at: 42))
+            let keyArea = tocOff + tocLen
+            let valEnd = Int(blockSize) - 40
+            var bestPaddr: UInt64 = 0
+            var bestKeyXid: UInt64 = 0
+            for i in 0 ..< nkeys {
+                let kOff = Int(readLE16(node, at: tocOff + i * 4))
+                let vOff = Int(readLE16(node, at: tocOff + i * 4 + 2))
+                let kOID = readLE64(node, at: keyArea + kOff)
+                let kXid = readLE64(node, at: keyArea + kOff + 8)
+                if kOID == oid, kXid >= bestKeyXid {
+                    bestKeyXid = kXid
+                    bestPaddr = readLE64(node, at: valEnd - vOff + 8)
+                }
+            }
+            return bestPaddr
+        }
+
+        let nxOmapPaddr = readLE64(bestNX, at: 160)
+        let fsOID = readLE64(bestNX, at: 184)
+        let volPaddr = try resolveOmap(omapPhysPaddr: nxOmapPaddr, oid: fsOID)
+        try fh.seek(toOffset: baseOff + volPaddr * blockSize)
+        let volBlk = try #require(try fh.read(upToCount: Int(blockSize)))
+        let volOmapPaddr = readLE64(volBlk, at: 128)
+        let rootTreeOID = readLE64(volBlk, at: 136)
+        let rootTreePaddr = try resolveOmap(omapPhysPaddr: volOmapPaddr, oid: rootTreeOID)
+
+        try fh.seek(toOffset: baseOff + rootTreePaddr * blockSize)
+        var rootNode = try #require(try fh.read(upToCount: Int(blockSize)))
+        // Zero obj_phys_t header (bytes 0..<32) and set BTNODE_HASHED (0x8) | BTNODE_NOHEADER (0x10).
+        rootNode.replaceSubrange(0 ..< 32, with: Data(repeating: 0, count: 32))
+        let newFlags = readLE16(rootNode, at: 32) | 0x0018
+        rootNode[32] = UInt8(newFlags & 0xFF)
+        rootNode[33] = UInt8((newFlags >> 8) & 0xFF)
+        try fh.seek(toOffset: baseOff + rootTreePaddr * blockSize)
+        try fh.write(contentsOf: rootNode)
+        try fh.synchronize()
+
+        // Reading inodes from a sealed BTNODE_NOHEADER | BTNODE_HASHED tree must succeed.
+        let sealedRead = try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: imageURL, volume: .name("SealedSim"))
+        let got = try #require(sealedRead[targetIno])
+        #expect(got == expected)
+
+        // No-op applyOwnership (nothing dirty) must succeed without mutating sealed leaves.
+        let untouched = try VPhoneAPFSInodeTable.applyOwnership(
+            imageAt: imageURL,
+            volume: .name("SealedSim"),
+            updates: [:],
+            defaultForUnknownOwner: nil,
+        )
+        #expect(untouched == 0)
+
+        // Mutating an inode inside a BTNODE_NOHEADER leaf (e.g. a formerly sealed System
+        // volume after RW mount breaks the seal) updates the inode while keeping the 32-byte
+        // obj_phys_t header zeroed instead of stamping a Fletcher-64 checksum.
+        let mutated = try VPhoneAPFSInodeTable.applyOwnership(
+            imageAt: imageURL,
+            volume: .name("SealedSim"),
+            updates: [targetIno: VPhoneAPFSInodeAttributes(uid: 0, gid: 0, mode: 0o600)],
+            defaultForUnknownOwner: nil,
+        )
+        #expect(mutated == 1)
+        try fh.seek(toOffset: baseOff + rootTreePaddr * blockSize)
+        let afterWrite = try #require(try fh.read(upToCount: Int(blockSize)))
+        #expect(afterWrite.prefix(32).allSatisfy { $0 == 0 })
+        let updated = try #require(
+            try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: imageURL, volume: .name("SealedSim"))[targetIno],
+        )
+        #expect(updated.uid == 0)
+        #expect(updated.gid == 0)
+        #expect(updated.permissionBits == 0o600)
+
+        // A BTNODE_NOHEADER node with a non-zero obj_phys_t header must be rejected.
+        var corruptNode = afterWrite
+        corruptNode[0] = 0xAA
+        try fh.seek(toOffset: baseOff + rootTreePaddr * blockSize)
+        try fh.write(contentsOf: corruptNode)
+        try fh.synchronize()
+        #expect {
+            _ = try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: imageURL, volume: .name("SealedSim"))
+        } throws: { error in
+            if case VPhoneAPFSInodeTableError.corruptedBTree = error {
+                return true
+            }
+            return false
+        }
     }
 }

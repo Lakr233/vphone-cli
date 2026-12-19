@@ -347,6 +347,13 @@ bool vphone_hv_session_get_net_link(vphone_hv_session_t *s) {
     return (s && vphone_hv_g_pci) ? vphone_pci_net_get_link(vphone_hv_g_pci) : false;
 }
 
+void vphone_hv_session_set_battery(vphone_hv_session_t *s, double charge,
+                                   bool external_power, bool is_charging) {
+    if (s && vphone_hv_g_power) {
+        vphone_pci_power_set(vphone_hv_g_power, charge, external_power, is_charging);
+    }
+}
+
 void vphone_hv_session_balloon_query(vphone_hv_session_t *s, uint64_t *out_current_mb,
                                      uint64_t *out_target_mb, uint64_t *out_min_mb,
                                      uint64_t *out_inflated_pages, uint64_t *out_reclaimed_16k,

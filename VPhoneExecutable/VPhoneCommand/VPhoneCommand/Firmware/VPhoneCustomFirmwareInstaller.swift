@@ -1478,7 +1478,7 @@ struct VPhoneCustomFirmwareInstaller {
         for volumeDict: [String: Any]?,
         fallback: VPhoneAPFSVolumeSelector,
     ) -> VPhoneAPFSVolumeSelector {
-        if let uuidText = volumeDict?["VolumeUUID"] as? String,
+        if let uuidText = (volumeDict?["APFSVolumeUUID"] as? String) ?? (volumeDict?["VolumeUUID"] as? String),
            let uuid = UUID(uuidString: uuidText)
         {
             return .uuid(uuid)
@@ -2671,7 +2671,7 @@ struct VPhoneCustomFirmwareInstaller {
             let plugin = "\(gpu)/libAppleParavirtCompilerPluginIOGPUFamily.dylib"
             let stagedName = "gles-depth-compiler.dylib"
             try work.directory.removeItem(stagedName)
-            try system.copyFile(from: plugin, to: stagedName, in: work.directory)
+            try system.copyFile(from: plugin, to: stagedName, in: work.directory, mode: 0o600)
             var data = try Data(contentsOf: work.file(stagedName))
             if try CustomFirmwareGLESDepthConfiguration.configure(&data, enabled: on(depthClip)) {
                 try data.write(to: work.file(stagedName))
@@ -4205,7 +4205,7 @@ struct VPhoneCustomFirmwareInstaller {
             let path = "\(gpu)/\(name)"
             let staged = work.file(name)
             try work.directory.removeItem(name)
-            try system.copyFile(from: path, to: name, in: work.directory)
+            try system.copyFile(from: path, to: name, in: work.directory, mode: 0o600)
             try retargetGuestBinary(at: staged, to: platform)
             try system.replaceFile(path, fromFileAt: staged, mode: 0o755, owner: Self.guestOwner)
         }
@@ -4354,7 +4354,7 @@ struct VPhoneCustomFirmwareInstaller {
             try system.copyFile(from: launchd, to: backup)
         }
         let temp = work.file("launchd.plist")
-        try system.copyFile(from: backup, to: "launchd.plist", in: work.directory)
+        try system.copyFile(from: backup, to: "launchd.plist", in: work.directory, mode: 0o600)
         try CustomFirmwareDaemons.injectDaemon(into: temp, name: "vphoned", from: daemon)
         try system.replaceFile(launchd, fromFileAt: temp, mode: 0o644, owner: Self.guestOwner)
     }
@@ -4372,7 +4372,7 @@ struct VPhoneCustomFirmwareInstaller {
                                mode: 0o644, owner: Self.guestOwner)
         let cache = "System/Library/xpc/launchd.plist"
         let staged = "visionos-preferences-launchd.plist"
-        try system.copyFile(from: cache, to: staged, in: work.directory)
+        try system.copyFile(from: cache, to: staged, in: work.directory, mode: 0o600)
         try CustomFirmwareDaemons.injectDaemon(into: work.file(staged), name: name, from: daemon)
         try system.replaceFile(cache, fromFileAt: work.file(staged), mode: 0o644, owner: Self.guestOwner)
     }
@@ -4402,7 +4402,7 @@ struct VPhoneCustomFirmwareInstaller {
                                mode: 0o644, owner: Self.guestOwner)
         let cache = "System/Library/xpc/launchd.plist"
         let staged = "homepod-setup-launchd.plist"
-        try system.copyFile(from: cache, to: staged, in: work.directory)
+        try system.copyFile(from: cache, to: staged, in: work.directory, mode: 0o600)
         try CustomFirmwareDaemons.injectDaemon(into: work.file(staged), name: name, from: daemon)
         try system.replaceFile(cache, fromFileAt: work.file(staged), mode: 0o644, owner: Self.guestOwner)
     }
@@ -4549,7 +4549,7 @@ struct VPhoneCustomFirmwareInstaller {
             // and CFBundle metadata to agree with the loading process.
             let name = "VPhoneVirtIOSound-tvos"
             try work.directory.removeItem(name)
-            try system.copyFile(from: "\(target)/VPhoneVirtIOSound", to: name, in: work.directory)
+            try system.copyFile(from: "\(target)/VPhoneVirtIOSound", to: name, in: work.directory, mode: 0o600)
             let staged = work.file(name)
             var data = try Data(contentsOf: staged)
             try MachOBuildPlatform.set(MachOBuildPlatform.tvOS, in: &data)
@@ -4632,7 +4632,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let staged = work.file("watchdogd")
         try work.directory.removeItem("watchdogd")
-        try system.copyFile(from: backup, to: "watchdogd", in: work.directory)
+        try system.copyFile(from: backup, to: "watchdogd", in: work.directory, mode: 0o600)
         // The patcher re-attests watchdogd's original CodeDirectory pages.
         // Re-signing it would change Apple's identifier and break launchd's
         // boot-task identity check.
@@ -5281,7 +5281,7 @@ struct VPhoneCustomFirmwareInstaller {
         let name = (path as NSString).lastPathComponent
         let staged = work.file(name)
         try work.directory.removeItem(name)
-        try system.copyFile(from: backup, to: name, in: work.directory)
+        try system.copyFile(from: backup, to: name, in: work.directory, mode: 0o600)
         // Preserve the original CodeDirectory identifier unless explicitly overridden.
         let signingIdentifier: String?
         if let identifier {
@@ -5352,7 +5352,7 @@ struct VPhoneCustomFirmwareInstaller {
             if try !system.exists(backup) { try system.copyFile(from: path, to: backup) }
             let staged = work.file("dyld-tv")
             try work.directory.removeItem("dyld-tv")
-            try system.copyFile(from: backup, to: "dyld-tv", in: work.directory)
+            try system.copyFile(from: backup, to: "dyld-tv", in: work.directory, mode: 0o600)
             if try patchCache(dryRun: true), !hasUndo {
                 throw ValidationError("\(identifier): cached dyld is already modified but has no undo record.")
             }
@@ -5475,7 +5475,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let name = (path as NSString).lastPathComponent
         try work.directory.removeItem(name)
-        try system.copyFile(from: path, to: name, in: work.directory)
+        try system.copyFile(from: path, to: name, in: work.directory, mode: 0o600)
         return work.file(name)
     }
 

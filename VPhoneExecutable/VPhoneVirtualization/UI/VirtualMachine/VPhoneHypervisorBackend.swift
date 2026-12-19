@@ -325,6 +325,13 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         guard rc == 0 else { throw BackendError.networkLinkFailed(rc) }
     }
 
+    // MARK: - Power Source
+
+    func setBattery(charge: Double, externalPower: Bool, isCharging: Bool) {
+        guard let session = activeSession else { return }
+        vphone_hv_session_set_battery(session, charge, externalPower, isCharging)
+    }
+
     // MARK: - Balloon
 
     func balloonQuery() -> BalloonSnapshot {
