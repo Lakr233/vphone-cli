@@ -13,6 +13,39 @@ struct VPhoneMotionReply: Sendable {
     var providerRunning: Bool
 }
 
+// Pressure is the only value sent to the guest. The second field edits the
+// same measurement using ISA pressure altitude, not a GPS elevation.
+enum VPhoneBarometer {
+    static let range = 300.0 ... 1100.0
+    static let standard = 1013.25
+    // Match the editor's six decimal places at both pressure limits.
+    static let heights = roundedHeight(range.upperBound) ... roundedHeight(range.lowerBound)
+
+    private static func roundedHeight(_ pressure: Double) -> Double {
+        (altitude(pressure) * 1e6).rounded() / 1e6
+    }
+
+    static func altitude(_ pressure: Double) -> Double {
+        let metres = 44330.77 * (1 - pow(pressure / standard, 0.190263))
+        // Several heights can map to the same six-decimal pressure. Prefer
+        // the shortest decimal that reproduces the stored pressure exactly.
+        let stored = (pressure * 1e6).rounded()
+        for scale in [1.0, 10, 100, 1000, 10000, 100000] {
+            let candidate = (metres * scale).rounded() / scale
+            if (rawPressure(candidate) * 1e6).rounded() == stored { return candidate }
+        }
+        return metres
+    }
+
+    static func pressure(_ altitude: Double) -> Double {
+        min(range.upperBound, max(range.lowerBound, rawPressure(altitude)))
+    }
+
+    private static func rawPressure(_ altitude: Double) -> Double {
+        standard * pow(1 - altitude / 44330.77, 1 / 0.190263)
+    }
+}
+
 // MARK: - Live Motion Controls
 
 @MainActor
@@ -29,11 +62,15 @@ final class VPhoneMotionModel {
     }
 
     var xText = "0" {
-        didSet { axesChanged() }
+        didSet {
+            if xText != oldValue { axesChanged() }
+        }
     }
 
     var yText = "0" {
-        didSet { axesChanged() }
+        didSet {
+            if yText != oldValue { axesChanged(editingHeight: true) }
+        }
     }
 
     var zText = "0" {
@@ -51,6 +88,7 @@ final class VPhoneMotionModel {
 
     @ObservationIgnored private let read: @MainActor () async throws -> VPhoneMotionReply
     @ObservationIgnored private let write: @MainActor (VPhoneMotionConfiguration) async throws -> VPhoneMotionReply
+    @ObservationIgnored private let barometric: Bool
     @ObservationIgnored private let locale: Locale
     @ObservationIgnored private let ranges: [ClosedRange<Double>]
     @ObservationIgnored private let rejectionMessage: String
@@ -62,16 +100,19 @@ final class VPhoneMotionModel {
     init(
         locale: Locale = .current,
         ranges: [ClosedRange<Double>] = [-1000 ... 1000, -1000 ... 1000, -1000 ... 1000],
+        barometric: Bool = false,
         rejectionMessage: String = "Guest did not apply the gyroscope configuration",
         read: @escaping @MainActor () async throws -> VPhoneMotionReply,
         write: @escaping @MainActor (VPhoneMotionConfiguration) async throws -> VPhoneMotionReply,
     ) {
         self.locale = locale
+        self.barometric = barometric
         precondition(ranges.count == 3)
         self.ranges = ranges
         self.rejectionMessage = rejectionMessage
         self.read = read
         self.write = write
+        if barometric { applyFields(VPhoneMotionConfiguration(x: VPhoneBarometer.standard)) }
     }
 
     var canEdit: Bool {
@@ -93,7 +134,7 @@ final class VPhoneMotionModel {
     }
 
     var yValue: Double {
-        get { number(yText, range: ranges[1]) ?? configuration.y }
+        get { number(yText, range: ranges[1]) ?? (barometric ? VPhoneBarometer.altitude(configuration.x) : configuration.y) }
         set { yText = formatted(newValue) }
     }
 
@@ -116,10 +157,19 @@ final class VPhoneMotionModel {
     private var parsedConfiguration: VPhoneMotionConfiguration? {
         guard let x = number(xText, range: ranges[0]), let y = number(yText, range: ranges[1]),
               let z = number(zText, range: ranges[2]) else { return nil }
-        return VPhoneMotionConfiguration(enabled: enabled, x: x, y: y, z: z)
+        return VPhoneMotionConfiguration(enabled: enabled, x: x, y: barometric ? 0 : y, z: z)
     }
 
-    private func axesChanged() {
+    private func axesChanged(editingHeight: Bool = false) {
+        if barometric, !applyingGuest {
+            applyingGuest = true
+            if editingHeight, let metres = number(yText, range: ranges[1]) {
+                xText = formatted(VPhoneBarometer.pressure(metres))
+            } else if !editingHeight, let pressure = number(xText, range: ranges[0]) {
+                yText = formatted(VPhoneBarometer.altitude(pressure))
+            }
+            applyingGuest = false
+        }
         guard !applyingGuest, let value = parsedConfiguration, value != configuration else { return }
         enqueue(value)
     }
@@ -129,14 +179,14 @@ final class VPhoneMotionModel {
         defer { applyingGuest = false }
         enabled = value.enabled
         xText = formatted(value.x)
-        yText = formatted(value.y)
+        yText = formatted(barometric ? VPhoneBarometer.altitude(value.x) : value.y)
         zText = formatted(value.z)
         configuration = value
     }
 
     func reset() {
         guard canEdit else { return }
-        let zero = VPhoneMotionConfiguration(enabled: enabled)
+        let zero = VPhoneMotionConfiguration(enabled: enabled, x: barometric ? VPhoneBarometer.standard : 0)
         applyFields(zero)
         enqueue(zero)
     }
