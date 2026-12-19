@@ -16,7 +16,7 @@ LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c
               vphone_hv_mmu.c vphone_hv_trap.c vphone_hv_vcpu.c vphone_hv_session.c \
               vphone_hv_cli.c vphone_hv_fw.c vphone_hv_shadow.c \
               vphone_hv_pci.c vphone_hv_pci_blk.c vphone_hv_pci_net.c vphone_hv_pci_media.c \
-              vphone_hv_pci_fs.c \
+              vphone_hv_pci_fs.c vphone_hv_pci_power.c \
               vphone_hv_periph.c vphone_hv_sep.c vphone_hv_sep_vcpu.c vphone_hv_psci.c \
               vphone_hv_gdb.c \
               vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c \
@@ -34,7 +34,7 @@ HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_periph.h \
               vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_usb_internal.h vphone_hv_embed.h \
               vphone_hv_unix.h
 
-.PHONY: all clean loc
+.PHONY: all clean loc test-power-source
 
 all: $(LIB) $(TARGET)
 
@@ -60,6 +60,12 @@ endif
 
 loc:
 	wc -l vphone_hv.h vphone_hv_embed.h $(LIB_C_SRCS) $(LIB_M_SRCS) $(MAIN_SRC)
+
+test-power-source:
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -std=c11 \
+		Tests/PowerSourceTests.c vphone_hv_pci_power.c -o $(OUT)/PowerSourceTests
+	@$(OUT)/PowerSourceTests
 
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET)

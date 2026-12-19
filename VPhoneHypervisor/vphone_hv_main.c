@@ -41,6 +41,7 @@ vphone_pl061_t *vphone_hv_g_pl061 = NULL;
 vphone_gdb_t *vphone_hv_g_gdb = NULL;
 vphone_usb_t *vphone_hv_g_usb = NULL;
 vphone_pci_dev_t *vphone_hv_g_usb_dev = NULL;
+vphone_pci_power_t *vphone_hv_g_power = NULL;
 
 hv_vcpu_t vphone_hv_g_ap_vcpus[VPHONE_MAX_AP_CPUS] = {0};
 atomic_int vphone_hv_g_ap_active[VPHONE_MAX_AP_CPUS] = {0};
@@ -154,7 +155,7 @@ void vphone_hv_reset_globals(void) {
     memset(vphone_hv_g_sv_buf, 0, sizeof(vphone_hv_g_sv_buf));
     memset(vphone_hv_g_bmeas_buf, 0, sizeof(vphone_hv_g_bmeas_buf));
     vphone_hv_g_pci = NULL; vphone_hv_g_pg = NULL; vphone_hv_g_sep = NULL; vphone_hv_g_smp = NULL;
-    vphone_hv_g_pl011 = NULL; vphone_hv_g_pl061 = NULL; vphone_hv_g_gdb = NULL; vphone_hv_g_usb = NULL; vphone_hv_g_usb_dev = NULL;
+    vphone_hv_g_pl011 = NULL; vphone_hv_g_pl061 = NULL; vphone_hv_g_gdb = NULL; vphone_hv_g_usb = NULL; vphone_hv_g_usb_dev = NULL; vphone_hv_g_power = NULL;
     memset(vphone_hv_g_ap_vcpus, 0, sizeof(vphone_hv_g_ap_vcpus));
     for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++) {
         atomic_store(&vphone_hv_g_ap_active[c], 0);
@@ -224,6 +225,10 @@ void vphone_hv_teardown_engine(bool print_stats) {
                    as.scaler_op1, as.scaler_op2, as.scaler_errs);
         }
         vphone_pci_destroy(vphone_hv_g_pci); vphone_hv_g_pci = NULL;
+    }
+    if (vphone_hv_g_power) {
+        vphone_pci_power_destroy(vphone_hv_g_power);
+        vphone_hv_g_power = NULL;
     }
     if (vphone_hv_g_pg) {
         vphone_pg_destroy(vphone_hv_g_pg); vphone_hv_g_pg = NULL;
@@ -448,6 +453,9 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         vphone_pci_attach_snd_ex(vphone_hv_g_pci, vphone_hv_g_headless);
         if (!vphone_hv_g_disable_balloon) {
             vphone_pci_attach_balloon(vphone_hv_g_pci, vphone_hv_g_min_dram_size);
+        }
+        if (!vphone_hv_g_dfu_mode) {
+            vphone_hv_g_power = vphone_pci_power_attach(vphone_hv_g_pci);
         }
         if (!vphone_hv_g_dfu_mode && vphone_hv_g_virtio_fs_path && vphone_hv_g_virtio_fs_path[0]) {
             const char *fs_tag = (vphone_hv_g_virtio_fs_tag && vphone_hv_g_virtio_fs_tag[0])

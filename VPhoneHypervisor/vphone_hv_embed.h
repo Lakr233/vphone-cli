@@ -80,6 +80,13 @@ bool                 vphone_hv_session_is_paused(vphone_hv_session_t *s);
 int                  vphone_hv_session_set_net_link(vphone_hv_session_t *s, bool up);
 bool                 vphone_hv_session_get_net_link(vphone_hv_session_t *s);
 
+/* Synthetic battery / power source (AvpPowerSourceDevice 0x106b:0x1a07) */
+void                 vphone_hv_session_set_battery(
+                         vphone_hv_session_t *s,
+                         double charge,
+                         bool external_power,
+                         bool is_charging);
+
 /* VirtIO memory balloon */
 void                 vphone_hv_session_balloon_query(
                          vphone_hv_session_t *s,
