@@ -665,6 +665,24 @@ class VPhoneVirtualMachine: NSObject {
         return balloonStatus
     }
 
+    // MARK: - Battery
+
+    /// Update the synthetic battery charge and connectivity at runtime.
+    /// - Parameters:
+    ///   - charge: Battery percentage (0.0–100.0).
+    ///   - connectivity: 1 = charging/external power, 2 = disconnected.
+    ///   - isCharging: Explicit charging flag when known (e.g. from host IOKit);
+    ///     defaults to charging whenever on external power below 100%.
+    func setBattery(charge: Double, connectivity: Int, isCharging: Bool? = nil) {
+        let externalPower = connectivity == 1
+        let charging = externalPower && (isCharging ?? (charge < 100.0))
+        hypervisorBackend.setBattery(
+            charge: charge,
+            externalPower: externalPower,
+            isCharging: charging,
+        )
+    }
+
     // MARK: - Pause
 
     /// Posted with the VM as object whenever `isPaused` changes: as `pause()`

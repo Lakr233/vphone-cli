@@ -83,6 +83,7 @@ extern vphone_pl061_t *vphone_hv_g_pl061;
 extern vphone_gdb_t *vphone_hv_g_gdb;
 extern vphone_usb_t *vphone_hv_g_usb;
 extern vphone_pci_dev_t *vphone_hv_g_usb_dev;
+extern vphone_pci_power_t *vphone_hv_g_power;
 
 extern hv_vcpu_t vphone_hv_g_ap_vcpus[VPHONE_MAX_AP_CPUS];
 extern atomic_int vphone_hv_g_ap_active[VPHONE_MAX_AP_CPUS];

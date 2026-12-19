@@ -16,6 +16,7 @@ class VPhoneMenuController {
             updatePauseItem()
             hardwareKeyboardItem?.state = vm?.usesHardwareKeyboard == true ? .on : .off
             hardwareKeyboardItem?.isEnabled = vm != nil
+            applyCurrentBatteryState()
         }
     }
 
@@ -136,6 +137,8 @@ class VPhoneMenuController {
     }
     var batterySyncEnabled = false
     var batterySyncStatusItem: NSMenuItem?
+    var batteryLevelMenuItems: [NSMenuItem] = []
+    var batteryConnectivityMenuItems: [NSMenuItem] = []
     var powerSourceRunLoopSource: CFRunLoopSource?
     var powerSourceRetainedPtr: UnsafeMutableRawPointer?
     var lowPowerObserver: (any NSObjectProtocol)?
