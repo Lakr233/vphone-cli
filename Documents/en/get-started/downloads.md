@@ -19,6 +19,9 @@ To open a version that is not notarized, open it once, then go to **System Setti
 
 | Series | Notarized | Not Notarized |
 | --- | --- | --- |
+| 2.21 | — | 2.21.0 |
+| 2.20 | — | 2.20.0 |
+| 2.19 | 2.19.0 | — |
 | 2.18 | 2.18.0 | — |
 | 2.17 | 2.17.0, 2.17.1, 2.17.2 | — |
 | 2.16 | — | 2.16.0, 2.16.1 |
@@ -43,10 +46,14 @@ There is no 2.0.7 or 2.10.0 release.
 
 ## Matching Launchpad and VPhone.bundle
 
-Use a `VPhone.bundle` from the same series as Launchpad. The series is the first two numbers of the version: Launchpad 2.2.3 belongs to 2.2 and works with any `VPhone.bundle` 2.2.x.
+Use a `VPhone.bundle` from the same series as Launchpad. The series is the first two numbers of the version: Launchpad 3.0.0 belongs to 3.0 and works with any `VPhone.bundle` 3.0.x.
 
 | Launchpad | VPhone.bundle |
 | --- | --- |
+| 3.0.x | 3.0.x |
+| 2.21.x | 2.21.x |
+| 2.20.x | 2.20.x |
+| 2.19.x | 2.19.x |
 | 2.18.x | 2.18.x |
 | 2.17.x | 2.17.x |
 | 2.16.x | 2.16.x |
@@ -69,7 +76,7 @@ Use a `VPhone.bundle` from the same series as Launchpad. The series is the first
 
 Within a series, install the newest `VPhone.bundle`. Patch releases fix problems without changing how Launchpad and the bundle work together.
 
-Launchpad refuses a `VPhone.bundle` that is too old for it, but it may still list bundles from a newer series. Do not install those; update Launchpad to that series first.
+From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpad 3.0.y works with every `VPhone.bundle` 3.0.x and refuses every other series, older (2.x) or newer (3.1 and later). Launchpad 2.21 and older check only a minimum version, so they may list and offer `VPhone.bundle` 3.0. Do not install it there; update Launchpad to 3.0 first.
 
 > [!NOTE]
 > Launchpad does not update itself. Download the new version from the release page and replace the old app.
@@ -78,9 +85,14 @@ Launchpad refuses a `VPhone.bundle` that is too old for it, but it may still lis
 
 | Series | Adds | Note |
 | --- | --- | --- |
+| 3.0 | `vphone-hv` as the default backend, so SIP stays fully enabled. See [Host Setup](host-setup.md). | Launchpad 3.0 needs a 3.0 bundle. |
 | 2.15 | HomeView | Use Launchpad 2.15 with its bundle so New Machine selects the `homeview` preset for `HomeAccessory17,1` and `HomeAccessory17,2`. |
 | 2.14 | Patch presets from a file: **Other…** in the preset picker, or `--preset <path>` | Launchpad 2.14 needs a 2.14 bundle. |
 | 2.13 | Apple TV 4K (4th generation) | Use Launchpad 2.13 with its bundle so New Machine selects the `tvos-4k` preset for `AppleTV18,1`. |
+
+## Version 2.x
+
+Machines created by 2.x keep their configuration and boot in 3.0. They have no recorded backend, so they start with `vphone-hv`. Templates are kept per series, so 3.0 does not reuse 2.x templates: the first machine you create for each device and iOS version builds a new one.
 
 ## Version 1.x
 

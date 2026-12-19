@@ -4,10 +4,12 @@ Find the symptom or error message you see, then follow the fix under it. For net
 
 ## `vphone-vm` is killed before the VM opens
 
-1. Run the host preflight:
+This happens only on the PV=3 backend (`--backend pv3`). `vphone-hv`, the default backend, needs no AMFI admission.
+
+1. Run the host preflight for PV=3:
 
    ```sh
-   vphone-cli host preflight
+   vphone-cli host preflight --backend pv3
    ```
 
    The CLI is unentitled, so it keeps running and can explain an AMFI refusal of its signed `vphone-vm` companion.
@@ -15,7 +17,7 @@ Find the symptom or error message you see, then follow the fix under it. For net
 
 ## `Virtualization is not available on this hardware`
 
-PV=3 guests cannot be nested. Boot on an Apple Silicon Mac, not inside another macOS VM.
+Neither backend runs nested. Boot on a physical Apple Silicon Mac, not inside another macOS VM.
 
 ## `vm create` printed vphoned success, but no VM is running
 

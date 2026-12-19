@@ -12,13 +12,13 @@ Each Launchpad machine runs with one installed `VPhone.bundle` version, its Core
      -derivedDataPath .build/XcodeBundle build
    ```
 
-2. Install it. It installs as `<version>-local.<hash>`, becomes the default, gets the execution policy exception, has the new `vphone-vm` cdhash allowed, and runs host preflight:
+2. Install it. It installs as `<version>-local.<hash>`, becomes the default, gets the execution policy exception, and runs host preflight:
 
    ```sh
    vphone-launchpad-cli bundle install-local .build/XcodeBundle/Build/Products/Debug/VPhone.bundle
    ```
 
-   The exact version is in the install result and in `bundle list`.
+   The exact version is in the install result and in `bundle list`. A machine on the PV=3 backend also needs the new `vphone-vm` cdhash allowed; see [Legacy Host Setup](../get-started/legacy-sip-host-setup.md).
 
 3. Move an existing machine to it. `--update-environment` also redeploys the new vphoned and hook dylibs, and needs the machine to be stopped:
 
@@ -71,7 +71,7 @@ A machine is made of three layers, each taken from a bundle at a different time:
 
 | Layer | What | Comes from |
 | --- | --- | --- |
-| Host Programs | `vphone-cli`, `vphone-vm` | The bound bundle, on every command. A new binding applies at the next start. |
+| Host Programs | `vphone-cli`, `vphone-hv`, `vphone-vm` | The bound bundle, on every command. A new binding applies at the next start. |
 | Guest Environment | vphoned and the hook dylibs | `cfw install` at creation, and `cfw update-environment` (stopped machine) later. |
 | Boot Chain | Patched firmware, restore, CFW patches | `fw patch`, `restore` and `cfw install` at creation. |
 
@@ -97,7 +97,7 @@ The **default** bundle (formerly "active") decides only:
 - which version `vm create` binds when `--bundle` is not given;
 - what `exec` and library-wide commands run with.
 
-A new install becomes the default unless you pass `--keep-default`. The first start of a machine in a Launchpad session checks its bundle once (execution policy exception, AMFI, host preflight).
+A new install becomes the default unless you pass `--keep-default`. The first start of a machine in a Launchpad session checks its bundle once (execution policy exception and host preflight).
 
 ## Version names
 

@@ -19,6 +19,9 @@
 
 | 系列 | 已公证 | 未公证 |
 | --- | --- | --- |
+| 2.21 | — | 2.21.0 |
+| 2.20 | — | 2.20.0 |
+| 2.19 | 2.19.0 | — |
 | 2.18 | 2.18.0 | — |
 | 2.17 | 2.17.0, 2.17.1, 2.17.2 | — |
 | 2.16 | — | 2.16.0, 2.16.1 |
@@ -43,10 +46,14 @@
 
 ## 匹配 Launchpad 与 VPhone.bundle
 
-请使用与 Launchpad 同一系列的 `VPhone.bundle`。系列是版本号的前两个数字：Launchpad 2.2.3 属于 2.2 系列，可以与任何 `VPhone.bundle` 2.2.x 配合使用。
+请使用与 Launchpad 同一系列的 `VPhone.bundle`。系列是版本号的前两个数字：Launchpad 3.0.0 属于 3.0 系列，可以与任何 `VPhone.bundle` 3.0.x 配合使用。
 
 | Launchpad | VPhone.bundle |
 | --- | --- |
+| 3.0.x | 3.0.x |
+| 2.21.x | 2.21.x |
+| 2.20.x | 2.20.x |
+| 2.19.x | 2.19.x |
 | 2.18.x | 2.18.x |
 | 2.17.x | 2.17.x |
 | 2.16.x | 2.16.x |
@@ -69,7 +76,7 @@
 
 在同一系列中，请安装最新的 `VPhone.bundle`。补丁版本只修复问题，不会改变 Launchpad 与 bundle 的配合方式。
 
-Launchpad 会拒绝对它来说过旧的 `VPhone.bundle`，但仍可能列出更新系列的 bundle。不要安装这些 bundle；请先把 Launchpad 更新到该系列。
+从 3.0 起，Launchpad 只接受与自己同一系列的 `VPhone.bundle`。Launchpad 3.0.y 可以与所有 `VPhone.bundle` 3.0.x 配合使用，并拒绝其他任何系列，无论更旧（2.x）还是更新（3.1 及以后）。Launchpad 2.21 及更早版本只检查最低版本，因此可能会列出并提供 `VPhone.bundle` 3.0。不要在这些版本中安装它；请先把 Launchpad 更新到 3.0。
 
 > [!NOTE]
 > Launchpad 不会自动更新。请从版本页面下载新版本，替换旧的 App。
@@ -78,9 +85,14 @@ Launchpad 会拒绝对它来说过旧的 `VPhone.bundle`，但仍可能列出更
 
 | 系列 | 新增 | 说明 |
 | --- | --- | --- |
+| 3.0 | 以 `vphone-hv` 作为默认后端，SIP 可以保持完全启用。请参阅[宿主机设置](host-setup.md)。 | Launchpad 3.0 需要 3.0 的 bundle。 |
 | 2.15 | HomeView | 请将 Launchpad 2.15 与同系列的 bundle 搭配使用，这样 New Machine 会为 `HomeAccessory17,1` 和 `HomeAccessory17,2` 选择 `homeview` 预设。 |
 | 2.14 | 从文件载入补丁预设：预设选择器中的 **Other…**，或 `--preset <path>` | Launchpad 2.14 需要 2.14 的 bundle。 |
 | 2.13 | Apple TV 4K（第 4 代） | 请将 Launchpad 2.13 与同系列的 bundle 搭配使用，这样 New Machine 会为 `AppleTV18,1` 选择 `tvos-4k` 预设。 |
+
+## 2.x 版本
+
+2.x 创建的虚拟机会保留原有配置，并能在 3.0 中启动。它们没有记录后端，因此会使用 `vphone-hv` 启动。模板按系列区分，3.0 不会复用 2.x 的模板：为每种设备和 iOS 版本创建第一台虚拟机时，会构建一个新模板。
 
 ## 1.x 版本
 

@@ -13,7 +13,7 @@ Launchpad 会下载固件、打补丁、恢复系统并启动虚拟机。要使�
 
 ## 让 Agent 代劳
 
-如果你在这台 Mac 上使用编程 Agent（Claude Code、Codex 等），可以直接粘贴下面的提示词，不必手动操作。Agent 会读取 vphone skill，检查哪些已经设置好，安装 Launchpad 和 `VPhone.bundle`；遇到需要你处理的步骤（例如输入管理员密码，或在 macOS 恢复中进行更改）时会停下来询问。
+如果你在这台 Mac 上使用编程 Agent（Claude Code、Codex 等），可以直接粘贴下面的提示词，不必手动操作。Agent 会读取 vphone skill，检查哪些已经设置好，安装 Launchpad 和 `VPhone.bundle`；遇到需要你处理的步骤（例如输入管理员密码）时会停下来询问。
 
 ```text
 在这台 Mac 上设置 vphone。先阅读这个 skill：

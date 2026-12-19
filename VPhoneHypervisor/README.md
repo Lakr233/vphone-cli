@@ -19,7 +19,7 @@ Standalone, Full-SIP ARM64 `Hypervisor.framework` virtual machine monitor for Ap
 
 ## Build (Full SIP, Zero External Dependencies)
 
-Requires only Apple Command Line Tools / Xcode (`clang`, `codesign`) on Apple Silicon macOS 15+ (verified on macOS 27.2.1 & 27.3 across Apple M3 Ultra, M4 [CLT-only], M5 Pro, and M6):
+Requires only Apple Command Line Tools / Xcode (`clang`, `codesign`) on Apple Silicon (M3 or newer) with macOS 15.2+ (verified on macOS 27.2.1 & 27.3 across Apple M3 Ultra, M4 [CLT-only], M5 Pro, and M6):
 
 ```sh
 cd VPhoneHypervisor
@@ -76,4 +76,4 @@ curl --unix-socket /tmp/vphone_vsock.sock http://localhost/v1/health
 
 ## `VPhone.bundle` & `vphone-cli` Integration
 
-`VPhone.bundle` builds and stages `Contents/MacOS/vphone-hv` (ad hoc signed with **only** `com.apple.security.hypervisor = true`, enforced by `ValidateBundle.sh`) as the default backend (`--backend hypervisor`) for `vphone-cli` (`host preflight`, `vm new`, `vm config`, `vm launch`, `vm create --template`, `vm template setup`, `vm stop`, and `cfw install`), while keeping `VPhoneHypervisor/` self-contained for standalone builds and preserving `vphone-vm` (`--backend pv3`) for advanced PV=3 research workflows.
+`VPhone.bundle` builds and stages `Contents/MacOS/vphone-hv` (ad hoc signed with **only** `com.apple.security.hypervisor = true`, enforced by `ValidateBundle.sh`) as the default `vphone-cli` backend (`--backend hypervisor`). It is used by `vm create` (from IPSWs or `--template`), `vm launch`, DFU restore (`vm launch --dfu`, then `restore`), `vm template setup`, `host preflight` and `vm stop`; `vm new` and `vm config` record the backend per machine. `cfw install` does not boot a guest: it mounts the guest disk on the host as root. `VPhoneHypervisor/` stays self-contained for standalone builds, and `vphone-vm` (`--backend pv3`) remains for PV=3 research workflows.

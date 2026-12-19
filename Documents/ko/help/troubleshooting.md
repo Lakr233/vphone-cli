@@ -4,10 +4,12 @@
 
 ## 가상 머신이 열리기 전에 `vphone-vm`이 종료됨
 
-1. 호스트 사전 점검을 실행합니다.
+이 문제는 PV=3 백엔드(`--backend pv3`)에서만 발생합니다. 기본 백엔드인 `vphone-hv`에는 AMFI 허용이 필요하지 않습니다.
+
+1. PV=3용 호스트 사전 점검을 실행합니다.
 
    ```sh
-   vphone-cli host preflight
+   vphone-cli host preflight --backend pv3
    ```
 
    CLI에는 권한이 없으므로 계속 실행되며, 서명된 짝 프로그램 `vphone-vm`을 AMFI가 거부한 이유를 설명할 수 있습니다.
@@ -15,7 +17,7 @@
 
 ## `Virtualization is not available on this hardware`
 
-PV=3 게스트는 중첩할 수 없습니다. 다른 macOS 가상 머신 안이 아니라 Apple Silicon Mac에서 실행하세요.
+두 백엔드 모두 중첩 실행되지 않습니다. 다른 macOS 가상 머신 안이 아니라 물리 Apple Silicon Mac에서 실행하세요.
 
 ## `vm create`가 vphoned 성공을 출력했지만 실행 중인 가상 머신이 없음
 

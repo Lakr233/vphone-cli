@@ -19,10 +19,10 @@ vphone-cli はセキュリティ研究、リバースエンジニアリング、
 
 ## 必要なもの
 
-- macOS 15 以降を搭載した物理 Apple Silicon Mac。macOS の仮想マシン上では動作しません。
+- M3 チップ以降を搭載し、macOS 15.2 以降が動作する物理 Apple Silicon Mac。macOS の仮想マシン上では動作しません。M1 と M2 はテストしていません。
 - 空きディスク容量。仮想マシンごとに標準で 64 GB の仮想ディスクを使い、ファームウェアにも別途容量が必要です。
 - ネットワーク接続。システムの復元時に署名チケットをオンラインで取得します。
-- **Full SIP にそのまま対応：** `VPhoneHypervisor` を使えば `csrutil status: enabled` のまま動作します（公開エンタイトルメント `com.apple.security.hypervisor` のみ。macOS 復旧や AMFI 許可リストは不要）。詳しくは[ホストの設定](host-setup.md)をご覧ください。旧 `Virtualization.framework` PV=3（`vphone-vm`）バックエンドの手順は[旧ホスト設定](legacy-sip-host-setup.md)にアーカイブされています。
+- ホストのセキュリティ設定の変更は不要です。SIP は完全に有効なままで、macOS 復旧での手順も AMFI 許可リストも必要ありません。詳しくは[ホストの設定](host-setup.md)をご覧ください。SIP の緩和が必要なのは、オプションの PV=3 バックエンド（`vphone-vm`）だけです。[旧ホスト設定](legacy-sip-host-setup.md)をご覧ください。
 
 ## 5 つのプログラム
 

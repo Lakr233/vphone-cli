@@ -19,10 +19,10 @@ vphone-cli runs iOS and cloudOS on Apple Silicon Macs for security research, rev
 
 ## Requirements
 
-- A physical Apple Silicon Mac running macOS 15 or newer. It does not work in a macOS VM.
+- A physical Apple Silicon Mac with an M3 chip or newer, running macOS 15.2 or newer. It does not work in a macOS VM. M1 and M2 are not tested.
 - Free disk space. Each VM has a 64 GB virtual disk by default, and firmware takes more.
 - A network connection. Restoring the system fetches signing tickets online.
-- **Full SIP supported:** Keep `csrutil status: enabled` with `VPhoneHypervisor` (public `com.apple.security.hypervisor` entitlement only — no macOS Recovery changes or AMFI allowlist needed). See [Host Setup](host-setup.md). For the legacy `Virtualization.framework` PV=3 (`vphone-vm`) backend, see [Legacy Host Setup](legacy-sip-host-setup.md).
+- No host security changes. SIP stays fully enabled, with no macOS Recovery step and no AMFI allowlist. See [Host Setup](host-setup.md). Only the optional PV=3 backend (`vphone-vm`) needs SIP relaxed; see [Legacy Host Setup](legacy-sip-host-setup.md).
 
 ## The five programs
 

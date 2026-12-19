@@ -9,7 +9,7 @@ Run a virtual iPhone on an Apple Silicon Mac.
 
 ![Virtual iPhone running on macOS](Documents/demo.jpeg)
 
-vphone-cli runs iOS and cloudOS on Apple Silicon Macs for security research, reverse engineering, and debugging — now supporting **Full System Integrity Protection (`csrutil status: enabled`)** via [`VPhoneHypervisor`](VPhoneHypervisor/README.md) (`Hypervisor.framework`, public `com.apple.security.hypervisor` entitlement only), alongside the archived legacy `Virtualization.framework` PV=3 (`vphone-vm`) backend.
+vphone-cli runs iOS and cloudOS on Apple Silicon Macs for security research, reverse engineering, and debugging. From 3.0 it runs guests with [`VPhoneHypervisor`](VPhoneHypervisor/README.md) on Apple's public `Hypervisor.framework`, so System Integrity Protection stays fully enabled. The PV=3 backend (`vphone-vm`), which needs SIP relaxed, remains available as an option.
 
 ## Documentation
 
@@ -25,7 +25,7 @@ The sources of the site are in [`Documents/`](Documents/) and [`Research/`](Rese
 
 ## Let an Agent Install It
 
-If you use a coding agent (Claude Code, Codex, or similar) on this Mac, paste the prompt below instead of following the steps by hand. The agent reads the vphone skill, checks what is already set up, installs Launchpad and `VPhone.bundle`, and stops to ask when a step needs you, such as an administrator password or a change in macOS Recovery.
+If you use a coding agent (Claude Code, Codex, or similar) on this Mac, paste the prompt below instead of following the steps by hand. The agent reads the vphone skill, checks what is already set up, installs Launchpad and `VPhone.bundle`, and stops to ask when a step needs you, such as an administrator password.
 
 ```text
 Set up vphone on this Mac. Read the skill at

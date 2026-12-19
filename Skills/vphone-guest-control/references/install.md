@@ -14,13 +14,21 @@ already shows as done. Steps 1 and 2 happen once per Mac, by the Mac's owner.
 
 ## Host requirements
 
-- Apple Silicon, macOS 15 or newer. It does not run inside another macOS VM,
-  because PV=3 guests do not run in a nested macOS VM.
-- The entitled `vphone-vm` must be admitted by AMFI. The owner picks the host
-  configuration in macOS Recovery; see `Documents/en/get-started/host-setup.md`.
-- Launchpad's Host Setup page checks these, Developer Tools access and the root
-  helper. When the allowlist is the only thing missing, Launchpad applies it
-  through its helper, per bundle signature.
+- Apple Silicon M3 or newer (checked on M3, M4, M5 and M6; M1 and M2 are not
+  tested), macOS 15.2 or newer, on a physical Mac. The default backend,
+  `vphone-hv`, does not run inside another macOS VM.
+- From 3.0, SIP stays fully enabled. The default backend uses Apple's public
+  `Hypervisor.framework` and needs no macOS Recovery step, no `csrutil`, no
+  boot-args, no AMFI allowlist and no Research Guests; see
+  `Documents/en/get-started/host-setup.md`. Only a machine switched to PV=3
+  (`--backend pv3`, `vphone-vm`) needs the SIP relaxation and the
+  `vphone-escalator` allowlist in
+  `Documents/en/get-started/legacy-sip-host-setup.md`.
+- Launchpad's Host Setup page checks Developer Tools access and the root
+  helper.
+- Creating a machine from IPSWs asks for an administrator password once,
+  because `cfw install` mounts the guest disk as root (Launchpad does this
+  through its helper). Cloning from an existing template needs no root.
 
 Do not change SIP, boot-args or nvram yourself. They need a reboot into
 Recovery and are the owner's call. Say which check failed and stop.
@@ -62,8 +70,10 @@ machine.
 Launchpad and the bundle must share a **series**: the first two numbers of the
 version. Launchpad X.Y.z works with any X.Y.w bundle, and the reverse. Patch
 releases inside a series stay interchangeable, so take the newest in the series.
-Launchpad refuses a bundle that is too old, but it may still list bundles from a
-newer series; do not install those, update Launchpad first.
+From 3.0, Launchpad refuses every bundle outside its own series, older or
+newer. Launchpad 2.21 and older check only a minimum version, so they may list
+and offer `VPhone.bundle` 3.0; do not install it there, update Launchpad to 3.0
+first.
 
 ```sh
 vphone-launchpad-cli bundle install-release X.Y.z       # an explicit version of Launchpad's series
@@ -105,7 +115,9 @@ vphone-launchpad-cli bundle install-local .build/XcodeBundle/Build/Products/Debu
 `install-local` takes a folder or a `.zip`, installs it as
 `<version>-local.<hash>` (from the code-signature seal, so each build is its own
 version), makes it the default unless `--keep-default`, adds the execution
-policy exception, allows the new `vphone-vm` cdhash and runs preflight. Relative
+policy exception and runs preflight. A machine on PV=3 also needs the new
+`vphone-vm` cdhash allowed (`vphone-cli host preflight --backend pv3` prints
+the command). Relative
 paths are resolved by the CLI. Installing does not move existing machines: bind
 one with `vm set-bundle <name> <version> --update-environment`, or create one
 with `vm create <name> --bundle <version>`. Each rebuild installs as a new
