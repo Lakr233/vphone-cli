@@ -42,6 +42,13 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
     /// The CDHashes of each binary the merge signed again, mapped to the ones
     /// it had in the IPSW, so it keeps Apple's constraint category.
     var resignedCDHashes: [Data: [Data]] = [:]
+    /// Active ownership ledger while mutating an unprivileged (`geteuid() != 0`)
+    /// `noowners` APFS target volume. Applied offline onto the raw image after
+    /// detach via `VPhoneAPFSInodeTable.applyLedger`.
+    var targetOwnershipLedger: VPhoneAPFSOwnershipLedger?
+    /// `st_dev` of the mounted target volume while `targetOwnershipLedger` is
+    /// active, so host-side temp file operations never pollute the guest ledger.
+    var targetMountDevice: dev_t?
 
     // MARK: - Init
 
@@ -177,6 +184,16 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         rebuiltData!
     }
 
+    /// Pin the mounted target volume, attaching `targetOwnershipLedger` when
+    /// running unprivileged so every confined directory operation records true
+    /// guest POSIX ownership and permissions.
+    func pinTargetMount(_ targetMount: String) throws -> VPhoneConfinedDirectory {
+        try VPhoneConfinedDirectory.pin(
+            absolutePath: targetMount,
+            ownershipLedger: targetOwnershipLedger,
+        )
+    }
+
     /// mergeFilesystems merges the main OS filesystem with the Cryptexes filesystems.
     /// It returns the path of the merged image (plain and encrypted)
     func mergeFilesystems() throws -> (URL, URL) {
@@ -184,17 +201,42 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         let osDmgPath = try decryptAeaFile(restoreDir.appending(path: osPath))
         let newDmgPath = restoreDir.appending(path: "new-filesystem.dmg")
 
-        print("- Converting OS image…")
         let tmpDir = try createTmpDir()
         let targetImagePath = tmpDir.appending(path: "disk.dmg")
+        let targetLedger: VPhoneAPFSOwnershipLedger? = geteuid() == 0
+            ? nil
+            : VPhoneAPFSOwnershipLedger(defaultOwner: (0, 0))
         do {
-            try convertToRawImage(input: osDmgPath, output: targetImagePath)
-            // The decrypted OS image is only the conversion's input. Gone now,
-            // its ~7 GB are free for the merge, which on a nearly full disk
-            // otherwise runs out of room (iOS 18.6 22G86 with 24 GB free).
-            try? FileManager.default.removeItem(at: osDmgPath)
-            let (targetDevice, targetMount) = try attachImage(path: targetImagePath, forceRW: true)
-            defer { try? detachImage(deviceNode: targetDevice) }
+            let targetDevice: String
+            let targetMount: String
+            if let targetLedger {
+                print("- Preparing unsealed OS image…")
+                (targetDevice, targetMount) = try prepareUnsealedTargetImage(
+                    from: osDmgPath,
+                    to: targetImagePath,
+                    targetLedger: targetLedger,
+                )
+            } else {
+                print("- Converting OS image…")
+                try convertToRawImage(input: osDmgPath, output: targetImagePath)
+                // The decrypted OS image is only the conversion's input. Gone now,
+                // its ~7 GB are free for the merge, which on a nearly full disk
+                // otherwise runs out of room (iOS 18.6 22G86 with 24 GB free).
+                try? FileManager.default.removeItem(at: osDmgPath)
+                (targetDevice, targetMount) = try attachImage(path: targetImagePath, forceRW: true)
+            }
+            targetOwnershipLedger = targetLedger
+            if targetLedger != nil {
+                var mountInfo = stat()
+                if stat(targetMount, &mountInfo) == 0 {
+                    targetMountDevice = mountInfo.st_dev
+                }
+            }
+            defer {
+                targetOwnershipLedger = nil
+                targetMountDevice = nil
+                try? detachImage(deviceNode: targetDevice)
+            }
 
             if guestFamily != .watch {
                 print("- Merging App OS cryptex…")
@@ -265,6 +307,15 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
 
         print("- Finalizing merged image…")
         try shrinkImage(dmg: targetImagePath)
+        if let targetLedger {
+            print("- Applying POSIX ownership and permissions to APFS inodes…")
+            let patchedInodes = try VPhoneAPFSInodeTable.applyLedger(
+                targetLedger,
+                imageAt: targetImagePath,
+                volume: .first,
+            )
+            print("  [+] Updated \(patchedInodes) APFS inodes")
+        }
         try convertToUDRWImage(input: targetImagePath, output: newDmgPath)
         try? FileManager.default.removeItem(at: targetImagePath)
         let metadata = try getAeaMetadata(restoreDir.appending(path: osPath))
@@ -291,14 +342,25 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         }
         // The System OS image is a decrypted copy; drop it once detached.
         defer { if systemOS { try? FileManager.default.removeItem(at: osPath) } }
+        let sourceLedger: VPhoneAPFSOwnershipLedger? = if targetOwnershipLedger != nil {
+            VPhoneAPFSOwnershipLedger(originalInodes: try readVolumeInodes(fromDiskImage: osPath))
+        } else {
+            nil
+        }
         let (osDevice, osMount) = try attachImage(path: osPath, readonly: true)
         defer { try? detachImage(deviceNode: osDevice) }
 
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         let relative = appOS ? "System/Cryptexes/App" : "System/Cryptexes/OS"
         try target.removeItem(relative)
-        try target.directory(relative, create: true)
-        try copyImageContents(source: URL(filePath: osMount), destination: URL(filePath: targetMount).appending(path: relative))
+        _ = try target.directory(relative, create: true)
+        try copyImageContents(
+            source: URL(filePath: osMount),
+            destination: URL(filePath: targetMount).appending(path: relative),
+            sourceLedger: sourceLedger,
+            targetLedger: targetOwnershipLedger,
+            clearSetID: false,
+        )
     }
 
     func createTmpDir() throws -> URL {

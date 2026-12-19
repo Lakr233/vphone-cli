@@ -29,8 +29,8 @@ struct VPhoneVirtualMachineCreateBulkCommand: ParsableCommand {
         with the same template key clone the template the first built. The \
         first failure stops the run.
 
-        Run it with sudo when a machine needs a build: as vm create, cfw \
-        install needs root.
+        No sudo or root privileges are required, whether building new machines \
+        or cloning from a template.
         """,
     )
 

@@ -101,7 +101,7 @@ public struct VPhoneVirtualMachineCreator {
     /// template the options resolve to, built first into `.templates` when
     /// there is none (the default); or a clone of a template named by its
     /// identifier. A clone takes a fraction of a second and needs neither
-    /// root nor an IPSW.
+    /// an IPSW nor a restore.
     public func run(_ options: Options) throws {
         // Fail fast on a nested-VM host — vphone-hv cannot run there, and the whole
         // create pipeline (download + patch + restore) is wasted otherwise. Mirrors

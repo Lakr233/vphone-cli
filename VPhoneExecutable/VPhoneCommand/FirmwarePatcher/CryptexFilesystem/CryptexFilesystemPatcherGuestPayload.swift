@@ -68,7 +68,7 @@ extension CryptexFilesystemPatcher {
     }
 
     func injectLaunchDaemons(targetMount: String) throws {
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         let source = resources.guestResources.appendingPathComponent("vphoned.plist")
         try target.replaceFile("System/Library/LaunchDaemons/vphoned.plist", fromFileAt: source, mode: 0o644, owner: (0, 0))
         try editGuestFile(CustomFirmwareDetachedSignature.launchdCachePath, targetMount: targetMount, mode: 0o644) { file in
@@ -113,7 +113,7 @@ extension CryptexFilesystemPatcher {
     /// static trust cache gives both cdhashes of its `launchd.plist.sig`
     /// category 2 (iOS 18.6 22G86).
     func resignLaunchdCache(targetMount: String) throws {
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         let original = try target.exists(CustomFirmwareDetachedSignature.launchdCacheSignaturePath)
             ? CustomFirmwareDetachedSignature.codeDirectoryHashes(
                 in: target.readData(CustomFirmwareDetachedSignature.launchdCacheSignaturePath),
@@ -146,7 +146,7 @@ extension CryptexFilesystemPatcher {
         try stageVphoned(to: vphonedBin)
         defer { try? FileManager.default.removeItem(at: vphonedBin) }
 
-        let confined = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let confined = try pinTargetMount(targetMount)
         if guestFamily == .iPhone || guestFamily == .iPad {
             // Included in createTrustcache's scan of the finished filesystem.
             _ = try confined.directory("usr/lib/vphone", create: true)
@@ -178,7 +178,7 @@ extension CryptexFilesystemPatcher {
                 "cryptexctl is missing: \(staged.path). This restore tree was prepared without it; turn the trusted darwinOS environment on (fw set-patches --allow filesystem-exp-trusted_darwinos) and run fw prepare again.",
             )
         }
-        let confined = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let confined = try pinTargetMount(targetMount)
         try confined.replaceFile(VPhonePCCCryptexctl.guestPath, fromFileAt: staged, mode: 0o755, owner: (0, 0))
         print("  [+] /\(VPhonePCCCryptexctl.guestPath)")
     }
@@ -187,14 +187,16 @@ extension CryptexFilesystemPatcher {
     /// override keeps every other process on customer behaviour
     /// (CustomFirmwareInternalReleaseType).
     func markInternalReleaseType(targetMount: String) throws {
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         var edited = 0
         for relative in CustomFirmwareInternalReleaseType.systemVersionPaths where try target.isRegularFile(relative) {
             if let data = try CustomFirmwareInternalReleaseType.patched(systemVersion: target.readData(relative)),
                let original = try target.status(relative)
             {
                 // The edit keeps the file's own mode and owner.
-                try target.writeFile(relative, contents: data, mode: original.st_mode & 0o7777, owner: (original.st_uid, original.st_gid))
+                let attrs = targetOwnershipLedger?.effectiveAttributes(for: original)
+                    ?? VPhoneAPFSInodeAttributes(uid: original.st_uid, gid: original.st_gid, mode: original.st_mode)
+                try target.writeFile(relative, contents: data, mode: attrs.permissionBits, owner: (attrs.uid, attrs.gid))
             }
             print("  [+] /\(relative): \(CustomFirmwareInternalReleaseType.key) \(CustomFirmwareInternalReleaseType.value)")
             edited += 1
@@ -217,7 +219,7 @@ extension CryptexFilesystemPatcher {
                 "PCC GPU driver is missing: \(staged.path). Re-run fw prepare with the PCC IPSW.",
             )
         }
-        let confined = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let confined = try pinTargetMount(targetMount)
         let relative = "System/Library/Extensions/AppleParavirtGPUMetalIOGPUFamily.bundle"
         try confined.removeItem(relative)
         let source = try VPhoneConfinedDirectory.pin(absolutePath: staged.path)
@@ -267,7 +269,7 @@ extension CryptexFilesystemPatcher {
     /// any-user file. The restore copies the image's /private/var into the
     /// data volume, so the preferences are written there.
     func addCoreAnimationDefaults(targetMount: String) throws {
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         let directory = try target.directory("private/var/preferences", create: true)
         let plist = ".GlobalPreferences.plist"
         var preferences: [String: Any] = [:]
@@ -326,7 +328,7 @@ extension CryptexFilesystemPatcher {
     }
 
     func addDyldSymlinks(targetMount: String) throws {
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         try target.createSymlink(target: "../../../System/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
                                  at: "System/Library/Caches/com.apple.dyld")
         try target.createSymlink(target: "../../../../System/Cryptexes/OS/System/DriverKit/System/Library/dyld",
@@ -341,7 +343,7 @@ extension CryptexFilesystemPatcher {
     /// the Developer disk image). Running and attaching also need kernel and TXM
     /// patches; ``FirmwarePatchSetCatalog/userspaceDebugging`` groups them.
     func patchDebugserver(targetMount: String) throws {
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         let relative = CustomFirmwareDebugserver.guestPath
         guard try target.isRegularFile(relative) else {
             print("  [!] debugserver absent in the merged image; re-sign skipped")
@@ -369,7 +371,7 @@ extension CryptexFilesystemPatcher {
     /// Path-based patchers only see this private copy. Guest symlinks cannot
     /// redirect their reads or writes into the host filesystem.
     func editGuestFile(_ relative: String, targetMount: String, mode: mode_t, edit: (URL) throws -> Void) throws {
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         let data = try target.readData(relative)
         let file = try createTmpDir().appending(path: "payload")
         try data.write(to: file)
