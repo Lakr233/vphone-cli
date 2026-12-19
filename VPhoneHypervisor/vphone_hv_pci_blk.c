@@ -402,7 +402,7 @@ int vphone_pci_attach_blk_ex(
         }
     }
     g_blk_meta[slot].base_offset = base_offset;
-    uint64_t feats = VIRTIO_F_VERSION_1 | VIRTIO_BLK_F_SEG_MAX |
+    uint64_t feats = VIRTIO_F_VERSION_1 | VIRTIO_RING_F_INDIRECT_DESC | VIRTIO_BLK_F_SEG_MAX |
                      VIRTIO_BLK_F_BLK_SIZE | VIRTIO_BLK_F_FLUSH |
                      (read_only ? VIRTIO_BLK_F_RO : VIRTIO_BLK_F_DISCARD);
     uint64_t bar0_64 = VPHONE_PCIE_MMIO_BASE + (uint64_t)(slot - 1U) * 0x20000ULL;
