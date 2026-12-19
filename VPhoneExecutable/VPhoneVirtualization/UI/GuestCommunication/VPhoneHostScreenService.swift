@@ -73,7 +73,7 @@ final class VPhoneHostScreenService {
     nonisolated func attach(_ context: ChannelHandlerContext, admitted: Data) throws {
         let service = self
         let upgrader = NIOWebSocketServerUpgrader(
-            maxFrameSize: 1 << 16,
+            maxFrameSize: 1 << 22,
             shouldUpgrade: { channel, request in
                 // A client that gave the proxy its token as a subprotocol
                 // expects the server to select that protocol, as vphoned does.
@@ -91,7 +91,7 @@ final class VPhoneHostScreenService {
                         NIOWebSocketFrameAggregator(
                             minNonFinalFragmentSize: 1,
                             maxAccumulatedFrameCount: 8,
-                            maxAccumulatedFrameSize: 1 << 16,
+                            maxAccumulatedFrameSize: 1 << 22,
                         ),
                         HostScreenSocket(service: service),
                     ])
