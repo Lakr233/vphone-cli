@@ -584,13 +584,21 @@ nonisolated struct VPhoneLaunchpadTemplateNotice: Identifiable, Hashable, Sendab
 nonisolated struct VPhoneLaunchpadServiceProfile: Equatable, Sendable {
     var profile: String
     var supported: Bool
-    /// The groups and allowed labels the guest's record holds, passed back
-    /// when the profile is applied again so `--accounts-off` stays.
+    /// The groups, allowed labels and extra labels the guest's record holds,
+    /// passed back when the profile is applied again so `--accounts-off` and
+    /// a caller's `allow` / `disable` choices stay.
     var groups: [String]
     var allow: [String]
+    var extra: [String]
     /// Labels the profile turned off that still run until the guest restarts.
     var running: Int
     var rebootRequired: Bool
+    /// An older list can still own a disabled job the current list protects.
+    private var hasProtectedOverrides: Bool
+    /// The daemon's list and the list the record was applied with. They differ
+    /// after vphoned's trim list changes, and Apply sends the same choices again.
+    private var listVersion: Int
+    private var recordedListVersion: Int
 
     init(_ result: [String: Any]) {
         profile = result["profile"] as? String ?? "none"
@@ -598,8 +606,19 @@ nonisolated struct VPhoneLaunchpadServiceProfile: Equatable, Sendable {
         let record = result["record"] as? [String: Any]
         groups = record?["groups"] as? [String] ?? []
         allow = record?["allow"] as? [String] ?? []
+        extra = record?["extra"] as? [String] ?? []
         running = (result["running"] as? [Any])?.count ?? 0
         rebootRequired = result["reboot_required"] as? Bool ?? false
+        let disabled = Set(result["disabled"] as? [String] ?? [])
+        hasProtectedOverrides = !disabled.isDisjoint(with: result["never_disable"] as? [String] ?? [])
+        listVersion = result["list_version"] as? Int ?? 0
+        recordedListVersion = record?["list_version"] as? Int ?? 0
+    }
+
+    func canApply(_ choice: String) -> Bool {
+        if choice == "none" { return profile != choice }
+        let staleList = recordedListVersion != listVersion
+        return choice == "trimmed" && supported && (profile != choice || hasProtectedOverrides || staleList)
     }
 }
 
