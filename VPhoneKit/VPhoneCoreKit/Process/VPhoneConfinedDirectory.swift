@@ -99,8 +99,13 @@ public final class VPhoneConfinedFile: Sendable {
 public final class VPhoneConfinedDirectory: Sendable {
     public let descriptor: Int32
     public let device: dev_t
+    public let ownershipLedger: VPhoneAPFSOwnershipLedger?
 
-    private init(adopting descriptor: Int32, name: String) throws {
+    private init(
+        adopting descriptor: Int32,
+        name: String,
+        ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws {
         var metadata = stat()
         guard fstat(descriptor, &metadata) == 0 else {
             let code = errno
@@ -113,16 +118,29 @@ public final class VPhoneConfinedDirectory: Sendable {
         }
         self.descriptor = descriptor
         device = metadata.st_dev
+        self.ownershipLedger = ownershipLedger
     }
 
     /// Open `path` as the confinement root. Only the last component is
     /// checked for a symbolic link; use `pin` when the whole path matters.
-    public convenience init(root path: String) throws {
+    public convenience init(
+        root path: String,
+        ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws {
         let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else {
             throw VPhoneConfinedDirectoryError.from(errno, path)
         }
-        try self.init(adopting: descriptor, name: path)
+        try self.init(adopting: descriptor, name: path, ownershipLedger: ownershipLedger)
+    }
+
+    /// Duplicate this directory descriptor with `ledger` attached.
+    public func withOwnershipLedger(_ ledger: VPhoneAPFSOwnershipLedger?) throws -> VPhoneConfinedDirectory {
+        let duplicated = fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
+        guard duplicated >= 0 else {
+            throw VPhoneConfinedDirectoryError.system(".", errno)
+        }
+        return try VPhoneConfinedDirectory(adopting: duplicated, name: ".", ownershipLedger: ledger)
     }
 
     deinit {
@@ -133,7 +151,11 @@ public final class VPhoneConfinedDirectory: Sendable {
     /// refusing a symbolic link anywhere in it. Pass a `realpath` result.
     /// Volume changes are allowed on the way down (the Data volume, external
     /// disks), but not below the returned directory.
-    public static func pin(absolutePath: String, requireOwner owner: uid_t? = nil) throws -> VPhoneConfinedDirectory {
+    public static func pin(
+        absolutePath: String,
+        requireOwner owner: uid_t? = nil,
+        ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws -> VPhoneConfinedDirectory {
         guard absolutePath.hasPrefix("/"), !absolutePath.contains("\0") else {
             throw VPhoneConfinedDirectoryError.invalidPath(absolutePath)
         }
@@ -149,6 +171,9 @@ public final class VPhoneConfinedDirectory: Sendable {
             guard metadata.st_uid == owner else {
                 throw VPhoneConfinedDirectoryError.foreignOwner(absolutePath, metadata.st_uid)
             }
+        }
+        if let ownershipLedger {
+            return try current.withOwnershipLedger(ownershipLedger)
         }
         return current
     }
@@ -208,7 +233,10 @@ public final class VPhoneConfinedDirectory: Sendable {
 
     /// Open the root of a volume mounted on the direct child `name`. This is
     /// the one walk that expects the device to change; check `mountedFrom()`.
-    public func mountedVolume(_ name: String) throws -> VPhoneConfinedDirectory {
+    public func mountedVolume(
+        _ name: String,
+        ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws -> VPhoneConfinedDirectory {
         let components = try Self.components(of: name)
         guard components.count == 1 else {
             throw VPhoneConfinedDirectoryError.invalidPath(name)
@@ -216,6 +244,9 @@ public final class VPhoneConfinedDirectory: Sendable {
         let volume = try openChild(name, create: false, mode: 0, sameDevice: false, path: name)
         guard volume.device != device else {
             throw VPhoneConfinedDirectoryError.missing("a volume mounted on \(name)")
+        }
+        if let ownershipLedger {
+            return try volume.withOwnershipLedger(ownershipLedger)
         }
         return volume
     }
@@ -622,7 +653,11 @@ public final class VPhoneConfinedDirectory: Sendable {
             }
             throw VPhoneConfinedDirectoryError.from(code, path)
         }
-        let directory = try VPhoneConfinedDirectory(adopting: child, name: path)
+        let directory = try VPhoneConfinedDirectory(
+            adopting: child,
+            name: path,
+            ownershipLedger: sameDevice ? ownershipLedger : nil,
+        )
         if sameDevice, directory.device != device {
             throw VPhoneConfinedDirectoryError.crossesDevice(path)
         }
