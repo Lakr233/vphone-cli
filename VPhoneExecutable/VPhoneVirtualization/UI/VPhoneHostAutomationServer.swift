@@ -49,6 +49,7 @@ import VPhoneCoreKit
 ///   {"t":"pull","path":"/abs/guest/file","local":"/abs/host/file"}
 ///                                               → streams a guest file to the host; `local` may be a
 ///                                                 directory. The file replaces `local` only once complete
+///   {"t":"network.conditioner","settings":{"enabled":true,"inbound_ms":50}} → omit settings to read
 ///   {"t":"network"}                             → the NIC's state, in `"result"`
 ///   {"t":"network","link":"down"}               → unplug (`up` replugs); not saved
 ///   {"t":"balloon"}                             → VirtIO memory balloon telemetry in `"result"`
@@ -80,7 +81,7 @@ import VPhoneCoreKit
 ///                                                 `resume_error` when the dump was saved but the guest
 ///                                                 could not be resumed
 ///
-/// All commands except "screenshot", "rpc", "push", "pull", "network", "balloon",
+/// All commands except "screenshot", "rpc", "push", "pull", "network", "network.conditioner", "balloon",
 /// "memory.dump" and "process.dump" wait briefly then capture a compact screen image returned as
 /// `"image":"<base64>"` in the response.
 /// Pass `"screen":false` to skip the capture; "rpc" captures only when sent
@@ -381,6 +382,17 @@ class VPhoneHostAutomationServer {
                 }
                 let size = try await connectedControl().pullFile(path, to: destination)
                 return Self.reply(ok: true, result: ["path": path, "local": destination.path, "size": size])
+
+            case "network.conditioner":
+                guard let conditioner = virtualMachine?.networkConditioner else {
+                    return Self.reply(ok: false, error: "no active network device")
+                }
+                if let raw = json["settings"] {
+                    guard let settings = raw as? [String: Any], conditioner.update(settings) else {
+                        return Self.reply(ok: false, error: "invalid network conditioner settings")
+                    }
+                }
+                return Self.reply(ok: true, result: conditioner.status)
 
             case "network":
                 guard let virtualMachine else {
