@@ -39,17 +39,17 @@ bundled ROMs too.
 ## The build
 
 `make PLATFORM=vresearch1 build/OpenSEP.bin` at the pinned commit, with no
-patches. The pin, `8b1633f`, is the head of owngoal-dev/OpenSEP#1, which
-fixed the warm-boot check and the DART walk below. `vresearch1` is OpenSEP's default and the row of its handoff table
+patches. The pin is `main` at `bcb8aad`, past the head of owngoal-dev/OpenSEP#1
+(`8b1633f`), which fixed the warm-boot check and the DART walk below. `vresearch1` is OpenSEP's default and the row of its handoff table
 that stands in for Virtualization.framework's AVPSEPBooter: the SEPOS runtime
 is entered at the runtime region's base (`0x06000000`) with the handoff pointer
 in `x0`, `x1` zero, and the firmware building its own translation tables. The
-other row, `t8110`, is for the iphone-cli QEMU machine and is not built here.
+other row, `t8110`, is for another machine and is not built here.
 OpenSEP's `docs/platforms.md` cites the AVPSEPBooter addresses each value of
 the `vresearch1` row was read from (macOS 26's image, SHA-256 `86d008eb…`, the
 one this Mac's Virtualization.framework ships).
 
-The image is 147512 bytes and builds byte for byte the same from a fresh clone
+The image is 147576 bytes and builds byte for byte the same from a fresh clone
 (`UpdateOpenSEP.sh` with no argument).
 
 ## What changes on the boot chain
@@ -188,7 +188,10 @@ Not covered: iPad guests, other iOS versions, and the Mac fleet's own hosts
 ## Upstream
 
 Both fixes above are upstream in owngoal-dev/OpenSEP#1, and vphone carries no
-patch. The pin is the PR's head, `8b1633f`, which `main` reaches through the
-merge `74b2359` (same tree). A change upstream has not taken yet goes in
+patch. The pin was the PR's head, `8b1633f`, until 2026-12-19; it is now
+`main` at `bcb8aad`, which adds four boot and mailbox milestones to the SEP
+event ring (same ring, records and mailbox messages; no new output) and
+Makefile fixes. That update is validated by the 3.0 worker regression, which
+restores and boots every product with it. A change upstream has not taken yet goes in
 `Resources/OpenSEP/patches/` as a `git format-patch` file until it is merged;
 `UpdateOpenSEP.sh` refuses a patch that no longer applies.
