@@ -6,6 +6,7 @@
 //   owners (501:501, 25:25, 0:80), setuid/setgid/sticky/zero modes, and `/usr/sbin/mtree`
 //   parser validation.
 // - Unprivileged blank RAW APFS disk image creation, RW attach/write/detach,
+//   case-sensitive formatting of both GPT and partitionless images,
 //   `diskutil info -plist` parsing, shrink, and ledger recording for `copyImageContents`,
 //   `chownRecursively`, and `setMode`.
 
@@ -425,5 +426,55 @@ struct CryptexRootlessMergeTests {
         #expect(mtreeText.contains("uid=0 gid=0"))
         #expect(mtreeText.contains("uid=501 gid=501"))
         #expect(mtreeText.contains("mode=04755"))
+    }
+
+    // MARK: - Case-sensitive blank images
+
+    @Test func `the format target is the GPT image's Apple_APFS partition or the partitionless whole disk`() throws {
+        // `diskutil image attach -noMount` of a GPT image from
+        // `diskutil image create blank -fs APFS`.
+        let gpt = """
+        /dev/disk14  \tGUID_partition_scheme
+        /dev/disk14s1\tApple_APFS
+        /dev/disk15  \tApple_APFS_Container
+        /dev/disk15s1\tApple_APFS_Volume
+        """
+        let fromGPT = try #require(CryptexFilesystemPatcher.blankImageFormatTarget(attachOutput: gpt, partitioned: true))
+        #expect(fromGPT.device == "/dev/disk14s1")
+        #expect(fromGPT.wholeDisk == "/dev/disk14")
+
+        let whole = "/dev/disk16\n"
+        let fromWhole = try #require(CryptexFilesystemPatcher.blankImageFormatTarget(attachOutput: whole, partitioned: false))
+        #expect(fromWhole.device == "/dev/disk16")
+        #expect(fromWhole.wholeDisk == "/dev/disk16")
+
+        #expect(CryptexFilesystemPatcher.blankImageFormatTarget(attachOutput: whole, partitioned: true) == nil)
+        #expect(CryptexFilesystemPatcher.blankImageFormatTarget(attachOutput: "", partitioned: false) == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func `a blank merge image is case-sensitive like an iOS system volume`(partitioned: Bool) throws {
+        let scratch = try makeScratch()
+        let patcher = makePatcher(scratch)
+        defer {
+            for device in Array(patcher.attachedDevices) {
+                try? patcher.detachImage(deviceNode: device)
+            }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+
+        let imageURL = scratch.appendingPathComponent(partitioned ? "gpt.raw" : "whole.raw")
+        try patcher.createBlankAPFSImage(at: imageURL, size: 64 << 20, volumeName: "System", partitioned: partitioned)
+
+        let (device, mount) = try patcher.attachImage(path: imageURL, readonly: false, forceRW: false)
+        let details = try patcher.queryVolumeDetails(deviceNode: device)
+        #expect(details.partitioned == partitioned)
+        #expect(details.volumeName == "System")
+        let root = URL(fileURLWithPath: mount)
+        try Data("upper".utf8).write(to: root.appendingPathComponent("Name"))
+        try Data("lower".utf8).write(to: root.appendingPathComponent("name"))
+        let names = try FileManager.default.contentsOfDirectory(atPath: mount).filter { $0.lowercased() == "name" }
+        #expect(names.sorted() == ["Name", "name"])
+        try patcher.detachImage(deviceNode: device)
     }
 }
