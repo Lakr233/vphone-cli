@@ -1086,7 +1086,7 @@ struct VPhoneLaunchpadControlCommands {
         return try await VPhoneLaunchpadGuestSocket.send(object, in: machine.url)
     }
 
-    /// `guest push` and `guest pull`: vphone-vm streams the file between the
+    /// `guest push` and `guest pull`: vphone-hv streams the file between the
     /// Mac and vphoned's `/v1/files/content`, so neither the 1 MiB limit on a
     /// vphone.sock line nor one on a JSON body applies.
     private func transferFile(_ request: VPhoneLaunchpadControlRequest, push: Bool) async throws -> Any {
@@ -1098,7 +1098,7 @@ struct VPhoneLaunchpadControlCommands {
             object["mode"] = mode
         }
         do {
-            // As long as vphone-vm's own limit on one transfer.
+            // As long as vphone-hv's own limit on one transfer.
             return try await VPhoneLaunchpadGuestSocket.send(object, in: machine.url, timeout: 2 * 60 * 60)
         } catch let error as VPhoneLaunchpadError where error.detail?.hasPrefix("unknown command: p") == true {
             throw VPhoneLaunchpadError(
@@ -1188,7 +1188,7 @@ final nonisolated class VPhoneLaunchpadLogFollower: @unchecked Sendable {
 // MARK: - Guest socket
 
 /// One request to a running machine's control socket, `vphone.sock`
-/// (newline-delimited JSON served identically by both `vphone-hv` and `vphone-vm`).
+/// (newline-delimited JSON served by `vphone-hv`).
 nonisolated enum VPhoneLaunchpadGuestSocket {
     /// Sends a request to `<machine>/vphone.sock`.
     static func send(_ object: [String: Any], in bundleURL: URL, timeout: Int = 120) async throws -> Any {
@@ -1196,7 +1196,7 @@ nonisolated enum VPhoneLaunchpadGuestSocket {
         return try await send(object, socketPath: controlPath, timeout: timeout)
     }
 
-    /// `timeout` is how long to wait for the reply, in seconds. vphone-vm
+    /// `timeout` is how long to wait for the reply, in seconds. vphone-hv
     /// waits on vphoned for up to its own limit, and an rpc such as a package
     /// install can take a while, so the default is long.
     static func send(_ object: [String: Any], socketPath: String, timeout: Int = 120) async throws -> Any {

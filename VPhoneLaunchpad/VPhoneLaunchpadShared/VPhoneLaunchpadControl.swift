@@ -160,7 +160,7 @@ nonisolated struct VPhoneLaunchpadControlCommand: Sendable {
         Self(name: "bundle.use", arguments: ["version"], options: [], flags: [],
              summary: "The old name of bundle set-default."),
         Self(name: "bundle.verify", arguments: ["version"], options: [], flags: [],
-             summary: "Add the execution policy exception, allow vphone-vm if AMFI refuses it, and run host preflight."),
+             summary: "Add the execution policy exception and run host preflight."),
         Self(name: "bundle.accept", arguments: ["version"], options: [], flags: ["off"],
              summary: "Use a version even though its checks failed (--off takes that back)."),
         Self(name: "bundle.remove", arguments: ["version"], options: [], flags: [],

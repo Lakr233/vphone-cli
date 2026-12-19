@@ -28,7 +28,7 @@ extension VPhoneGuestDeviceNameError: CustomStringConvertible, LocalizedError {
 // MARK: - Device Name
 
 /// The guest shows the VM's name as its device name: what Xcode's device list
-/// and `xcrun devicectl list devices` report. vphone-vm hands it to vphoned
+/// and `xcrun devicectl list devices` report. vphone-hv hands it to vphoned
 /// (`device.name.set`) after every connect; vphoned stores it where guest hooks
 /// read it, so configd publishes it and lockdownd refuses to change it, from
 /// that moment and from the start of every later boot. A VM name that cannot

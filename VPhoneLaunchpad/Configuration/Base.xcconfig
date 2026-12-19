@@ -19,11 +19,12 @@ CODE_SIGNING_ALLOWED = NO
 // builds and runs, and Host Setup reports that the helper cannot be installed.
 VPHONE_LAUNCHPAD_TEAM =
 
-// vphone runs only on Apple silicon (PV=3 guests), so an Intel slice would be
+// vphone runs only on Apple silicon (M3 or newer), so an Intel slice would be
 // a binary that can never do its job.
 ARCHS = arm64
 SDKROOT = macosx
-// vphone-cli's own floor: Sequoia.
+// Launchpad opens on any Sequoia, so Host Setup can tell the user that
+// vphone-hv needs macOS 15.2 or later instead of the app refusing to start.
 MACOSX_DEPLOYMENT_TARGET = 15.0
 
 // Xcode warns that traditional headermaps are no longer supported. There is

@@ -128,9 +128,9 @@ public struct VPhoneInterceptEndpoint: Sendable, Equatable {
 
 /// Addressing for the userspace network.
 ///
-/// The default subnet deliberately differs from vmnet's `192.168.64.0/24` so
-/// `tunnel` and `nat` can coexist on one host without their DHCP servers
-/// answering each other. It also sits inside `192.168.0.0/16`, which every
+/// The default subnet deliberately differs from vmnet's `192.168.64.0/24`, so a
+/// machine still run by a 2.x bundle and one run by vphone-hv do not share
+/// addresses on one host. It also sits inside `192.168.0.0/16`, which every
 /// mainstream VPN keeps out of its tunnel. A VM's `ipv4` setting replaces it.
 public struct VPhoneUserspaceNetworkConfiguration: Sendable, Equatable {
     /// The address the host answers ARP for, serves DHCP from, and later

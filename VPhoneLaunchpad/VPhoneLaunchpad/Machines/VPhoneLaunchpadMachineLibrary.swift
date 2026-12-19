@@ -476,7 +476,7 @@ final class VPhoneLaunchpadMachineLibrary {
     // MARK: - Start and stop
 
     /// Starts a machine with its own bundle, after checking that bundle in
-    /// this session (policy exception, host preflight and AMFI admission).
+    /// this session (policy exception and host preflight).
     func start(_ machine: Path, headless: Bool = false) async {
         guard let version = bundleVersion(for: machine) else {
             actionError = VPhoneLaunchpadError(String(localized: "No Core Bundle version is installed. Install one in Core Bundle."))
@@ -723,10 +723,11 @@ final class VPhoneLaunchpadMachineLibrary {
         launched[machine]?.interrupt()
     }
 
-    /// Kills the machine's VM processes, `vphone-vm` and Virtualization's VM
-    /// service, without asking the guest or `vphone-cli`: for a guest that
-    /// hangs or ignores a stop. They run as this user, so no helper is
-    /// needed. The `vphone-cli` that launched it exits once they are gone.
+    /// Kills the machine's VM processes (`vphone-hv`, or `vphone-vm` and
+    /// Virtualization's VM service from an older bundle) without asking the
+    /// guest or `vphone-cli`: for a guest that hangs or ignores a stop. They
+    /// run as this user, so no helper is needed. The `vphone-cli` that
+    /// launched it exits once they are gone.
     func forceStop(_ machine: Path) async {
         activities[machine] = String(localized: "Force stopping…")
         defer { activities[machine] = nil }
@@ -797,7 +798,6 @@ final class VPhoneLaunchpadMachineLibrary {
         cpu: Int?,
         memoryMB: Int?,
         network: String?,
-        bridgeInterface: String?,
         networkArguments: [String] = [],
         unlocksAtStartup: Bool? = nil,
         syncsHostLocation: Bool? = nil,
@@ -811,9 +811,6 @@ final class VPhoneLaunchpadMachineLibrary {
         }
         if let network {
             arguments += ["--network", network]
-        }
-        if let bridgeInterface, !bridgeInterface.isEmpty {
-            arguments += ["--bridge-interface", bridgeInterface]
         }
         arguments += networkArguments
         if let unlocksAtStartup {
@@ -1485,7 +1482,7 @@ final class VPhoneLaunchpadMachineLibrary {
             machines = VPhoneLaunchpadPreview.machines
             hasListed = true
             diskHolders = [VPhoneLaunchpadPreview.path("research-01"): [
-                VPhoneLaunchpadDiskHolder(pid: 4101, executablePath: "/Library/Application Support/vphone-launchpad/Bundles/2.9.0/VPhone.bundle/Contents/MacOS/vphone-vm"),
+                VPhoneLaunchpadDiskHolder(pid: 4101, executablePath: "/Library/Application Support/vphone-launchpad/Bundles/2.9.0/VPhone.bundle/Contents/MacOS/vphone-hv"),
             ]]
             startedAt = [VPhoneLaunchpadPreview.path("research-01"): Date().addingTimeInterval(-6130)]
             creations = [creation.machine: creation]

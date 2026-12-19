@@ -1,18 +1,8 @@
 import Foundation
-import Virtualization
 
-/// `VPhoneMemoryDump.save` names only these; the real VM needs the whole stack.
+/// `VPhoneMemoryDump` names only the type; the real VM needs the whole stack.
 @MainActor
-final class VPhoneVirtualMachine {
-    let virtualMachine: VZVirtualMachine?
-    let hypervisorBackend: AnyObject? = nil
-    let memorySize: UInt64 = 0
-    let cpuCount = 0
-
-    init(virtualMachine: VZVirtualMachine) {
-        self.virtualMachine = virtualMachine
-    }
-}
+final class VPhoneVirtualMachine {}
 
 @main
 enum MemoryDumpTests {
@@ -82,8 +72,8 @@ enum MemoryDumpTests {
         expect((try? FileManager.default.attributesOfItem(atPath: empty.path)[.size] as? Int) == block * 4,
                "an all-zero core keeps its length")
 
-        expect(VPhoneMemoryDump.fileName(forCore: "AP") == "AP.core", "AP")
-        expect(VPhoneMemoryDump.fileName(forCore: "SEP-coproc") == "SEP-coproc.core", "SEP")
+        expect(VPhoneMemoryDump.fileName(forCore: "launchd") == "launchd.core", "a process name")
+        expect(VPhoneMemoryDump.fileName(forCore: "com.apple.WebKit-1") == "com.apple.WebKit-1.core", "dots and dashes kept")
         expect(VPhoneMemoryDump.fileName(forCore: "../x y") == "core.._x_y.core", "no path or space survives")
         expect(VPhoneMemoryDump.fileName(forCore: "") == "core.core", "an empty name")
 
@@ -94,8 +84,8 @@ enum MemoryDumpTests {
         expect(VPhoneMemoryDump.folderName(machine: "myphone", date: date) == "myphone Memory 2026-11-19 at 15.20.11",
                "the folder is named for the machine and the local time")
 
-        expect(VPhoneMemoryDump.spaceNeeded(memorySize: 8 << 30) > 8_579_268_608,
-               "the estimate covers an 8 GiB guest's AP core")
+        expect(VPhoneMemoryDump.spaceNeeded(memorySize: 8 << 30) == (8 << 30) + (256 << 20),
+               "the estimate covers an 8 GiB guest's RAM and room for its description")
         expect(VPhoneMemoryDump.tenths(14.300000000000001).stringValue == "14.3", "tenths")
         let json = try JSONSerialization.data(withJSONObject: ["s": VPhoneMemoryDump.tenths(8.66)])
         expect(String(decoding: json, as: UTF8.self) == "{\"s\":8.7}", "tenths stay exact in JSON")

@@ -1,14 +1,11 @@
 import Foundation
 import os
-import Virtualization
 
 // MARK: - Errors
 
 public enum VPhoneUserspaceNetworkError: Error, Equatable {
     /// `socketpair(2)` failed.
     case socketPairFailed(errno: Int32)
-    /// The attachment was asked for before `start()`, or after `stop()`.
-    case notRunning
 }
 
 extension VPhoneUserspaceNetworkError: CustomStringConvertible, LocalizedError {
@@ -16,8 +13,6 @@ extension VPhoneUserspaceNetworkError: CustomStringConvertible, LocalizedError {
         switch self {
         case let .socketPairFailed(errno):
             "Could not create the network device socket pair (errno \(errno))."
-        case .notRunning:
-            "The userspace network is not running."
         }
     }
 
@@ -30,14 +25,14 @@ extension VPhoneUserspaceNetworkError: CustomStringConvertible, LocalizedError {
 
 /// A guest NIC backed entirely by this process.
 ///
-/// `VZFileHandleNetworkDeviceAttachment` hands frames to us untouched — it
-/// performs no DHCP, no ARP, no translation — so everything the guest expects a
-/// network to do is implemented on this side, in `VPhoneUserspaceNetworkResponder`.
+/// `vphone-hv` hands the guest's frames over a datagram socket pair untouched —
+/// it performs no DHCP, no ARP, no translation — so everything the guest
+/// expects a network to do is implemented on this side, in
+/// `VPhoneUserspaceNetworkResponder`.
 ///
-/// The point of the mode is egress: replies leave through ordinary host sockets,
-/// so they follow the host's routing table and therefore a VPN, with no root, no
-/// interface, and no change to the host's configuration. `nat` cannot do that
-/// because vmnet's masquerade is pinned to a physical interface.
+/// Egress is the point: replies leave through ordinary host sockets, so they
+/// follow the host's routing table and therefore a VPN, with no root, no
+/// interface, no vmnet entitlement, and no change to the host's configuration.
 ///
 /// Threading: every field is touched only on `queue`, a serial queue. Frame reads
 /// arrive as `DispatchSource` events on that queue, and `stop()` hops onto it
@@ -46,15 +41,15 @@ extension VPhoneUserspaceNetworkError: CustomStringConvertible, LocalizedError {
 public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     public let configuration: VPhoneUserspaceNetworkConfiguration
 
-    /// Our end of the socket pair. The other end belongs to the attachment.
+    /// Our end of the socket pair. The other end belongs to the guest.
     private let socket: Int32
-    /// Held so the attachment (and therefore the VZ device tree) outlives us.
-    /// `nil` when initialized for an external guest process via
-    /// `init(configuration:guestFileDescriptorOut:)`.
-    private let attachment: VZFileHandleNetworkDeviceAttachment?
-    /// Raw guest-end `SOCK_DGRAM` file descriptor when not owned by
-    /// `VZFileHandleNetworkDeviceAttachment`.
-    public let guestSocketFileDescriptor: Int32?
+    /// The guest's end of the socket pair, a `SOCK_DGRAM` descriptor.
+    public let guestSocketFileDescriptor: Int32
+    /// Whether `stop()` closes `guestSocketFileDescriptor`, as it does for the
+    /// descriptor handed to the hypervisor. A test that adopted a pair keeps
+    /// writing to the guest's end after `stop()`, so it stays open until
+    /// deinit there.
+    private let closesGuestSocketOnStop: Bool
     /// Tracks whether `guestSocketFileDescriptor` has been closed.
     private var guestSocketClosed = false
     /// Tracks whether `socket` (host end) has been closed directly (when
@@ -127,18 +122,13 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     /// jumbo-sized IP packet; the guest is expected to stay within `mtu`.
     private static let frameCapacity = 9216
 
-    public convenience init(configuration: VPhoneUserspaceNetworkConfiguration = .default) throws {
-        try self.init(configuration: configuration, resolveProxy: VPhoneHostResolver.resolveIPv4, resolveDeadline: 5)
-    }
-
     /// Creates a userspace network whose guest end is returned as a raw
-    /// `AF_UNIX` `SOCK_DGRAM` file descriptor instead of a
-    /// `VZFileHandleNetworkDeviceAttachment`, for out-of-process backends such
-    /// as `vphone-hv --net-fd`.
+    /// `AF_UNIX` `SOCK_DGRAM` file descriptor, for `vphone-hv`'s VirtIO-net
+    /// device.
     ///
     /// The returned descriptor has `FD_CLOEXEC` cleared so it can be inherited
     /// across `posix_spawn`, while the host end has `FD_CLOEXEC` set. Ownership
-    /// of the parent's copy stays with this instance and is closed on `stop()`.
+    /// of this process's copy stays with this instance and is closed on `stop()`.
     public convenience init(
         configuration: VPhoneUserspaceNetworkConfiguration = .default,
         guestFileDescriptorOut: inout Int32,
@@ -155,7 +145,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             configuration: configuration,
             guestDescriptor: descriptors[0],
             hostDescriptor: descriptors[1],
-            wrapGuestInVZAttachment: false,
+            closesGuestSocketOnStop: true,
             resolveProxy: VPhoneHostResolver.resolveIPv4,
             resolveDeadline: 5,
             resolutionLog: nil,
@@ -163,7 +153,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         guestFileDescriptorOut = descriptors[0]
     }
 
-    /// Test seam: the public initialiser plus an injectable proxy resolver, its
+    /// Test seam: a fresh socket pair plus an injectable proxy resolver, its
     /// deadline, and a log sink, so resolution can be driven without a DNS lookup
     /// or a real 5 s wait and its single failure line can be asserted.
     convenience init(
@@ -197,7 +187,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         configuration: VPhoneUserspaceNetworkConfiguration,
         guestDescriptor: Int32,
         hostDescriptor: Int32,
-        wrapGuestInVZAttachment: Bool = true,
+        closesGuestSocketOnStop: Bool = false,
         resolveProxy: @escaping @Sendable (String) -> [VPhoneIPv4Address] = VPhoneHostResolver.resolveIPv4,
         resolveDeadline: TimeInterval = 5,
         resolutionLog: (@Sendable (String) -> Void)? = nil,
@@ -216,35 +206,21 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             // is waiting for a reply, so the reply is never read. The symptom is
             // a guest whose DNS queries leave but whose answers never arrive.
             _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL, 0) | O_NONBLOCK)
-            // VZ closes its end when the device goes away; a frame sent after that
-            // must fail with EPIPE, not kill the VM process with SIGPIPE.
+            // The guest's end closes when its device goes away; a frame sent
+            // after that must fail with EPIPE, not kill the VM process with
+            // SIGPIPE.
             _ = fcntl(descriptor, F_SETNOSIGPIPE, 1)
         }
 
         socket = hostDescriptor
-        if wrapGuestInVZAttachment {
-            attachment = VZFileHandleNetworkDeviceAttachment(
-                fileHandle: FileHandle(fileDescriptor: guestDescriptor, closeOnDealloc: true),
-            )
-            guestSocketFileDescriptor = nil
-        } else {
-            attachment = nil
-            guestSocketFileDescriptor = guestDescriptor
-        }
+        guestSocketFileDescriptor = guestDescriptor
+        self.closesGuestSocketOnStop = closesGuestSocketOnStop
         queue = DispatchQueue(label: "com.vphone.userspace-network")
         responder = VPhoneUserspaceNetworkResponder(configuration: configuration)
         self.configuration = configuration
         self.resolveProxy = resolveProxy
         self.resolveDeadline = resolveDeadline
         self.resolutionLog = resolutionLog ?? { line in Self.log.error("\(line, privacy: .public)") }
-    }
-
-    /// The object to hand to `VZVirtioNetworkDeviceConfiguration.attachment`.
-    public var networkAttachment: VZNetworkDeviceAttachment {
-        guard let attachment else {
-            preconditionFailure("VPhoneUserspaceNetwork was initialized without a VZFileHandleNetworkDeviceAttachment")
-        }
-        return attachment
     }
 
     /// Begin draining the guest's frames. Idempotent, and a no-op after `stop()`.
@@ -255,7 +231,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
             source.setEventHandler { [weak self] in self?.drain() }
             // Closing the source closes the descriptor, but only once no handler
-            // is running; VZ holds its own end of the pair until the device goes.
+            // is running; the guest's end stays open until its own owner closes it.
             source.setCancelHandler { close(descriptor) }
             source.resume()
             self.source = source
@@ -286,9 +262,9 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
                 hostSocketClosed = true
                 close(socket)
             }
-            if let guestFD = guestSocketFileDescriptor, !guestSocketClosed {
+            if closesGuestSocketOnStop, !guestSocketClosed {
                 guestSocketClosed = true
-                close(guestFD)
+                close(guestSocketFileDescriptor)
             }
             forwarder.stop()
             tcpForwarder.stop()
@@ -303,8 +279,8 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         } else if !hostSocketClosed {
             close(socket)
         }
-        if let guestFD = guestSocketFileDescriptor, !guestSocketClosed {
-            close(guestFD)
+        if !guestSocketClosed {
+            close(guestSocketFileDescriptor)
         }
     }
 

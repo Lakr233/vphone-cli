@@ -3,151 +3,107 @@ import Foundation
 
 // MARK: - Guest Physical Memory
 
-/// A read-only view of the guest's RAM, taken from the Virtualization
-/// service process that runs the application processor.
-///
-/// Virtualization keeps guest memory in that process as `VM_MEMORY` tag 240
-/// regions: one for DRAM and a small one for the firmware carve-outs below
-/// it. This maps them into `vphone-vm` read-only with `mach_vm_remap`, without
-/// a copy, so a read is a plain memory access. Getting the service's task port
-/// needs `com.apple.security.cs.debugger`, which `vphone-vm` carries, on a Mac
-/// whose SIP debugging restrictions are off, as vphone requires anyway.
+/// A read-only view of the guest's RAM, which vphone-hv holds in its own
+/// process: a read is a plain memory access, without a copy.
 ///
 /// The view is live: while the guest runs, its memory changes under it.
 /// Callers that need one consistent state pause the VM first.
 final class VPhoneGuestPhysicalMemory: @unchecked Sendable {
     struct Region: @unchecked Sendable {
-        /// The guest physical address, when it is known.
+        /// The guest physical address.
         let guestAddress: UInt64
         let size: UInt64
         /// Where the region is mapped in this process.
         let base: UnsafeRawPointer
-        /// Where the region is in the service process, when it came from one.
-        var serviceAddress: mach_vm_address_t?
     }
 
     enum Failure: LocalizedError, CustomStringConvertible {
-        case serviceUnknown
-        case taskPort(kern_return_t)
         case noGuestMemory
-        case remap(kern_return_t)
-        case protect(kern_return_t)
 
         var errorDescription: String? {
             switch self {
-            case .serviceUnknown:
-                "Virtualization did not name the process that runs this VM."
-            case let .taskPort(code):
-                "vphone-vm cannot read the VM's memory (task_for_pid: \(code)). This needs SIP's debugging "
-                    + "restrictions off, as described in Host Setup."
             case .noGuestMemory:
                 "The VM's process holds no guest memory."
-            case let .remap(code):
-                "Unable to map the guest's memory (mach_vm_remap: \(code))."
-            case let .protect(code):
-                "Unable to make the view of the guest's memory read-only (mach_vm_protect: \(code))."
             }
         }
 
         var description: String { errorDescription ?? "guest memory unavailable" }
     }
 
-    /// `VM_MEMORY` tag of the hypervisor-mapped guest memory in the service.
-    static let guestMemoryTag: UInt32 = 240
     static let pageSize: UInt64 = 0x4000
 
     let dram: Region
-    /// The firmware carve-out block directly below DRAM, if one was found.
-    let carveOut: Region?
-    /// The DRAM bases `placed(kernel:)` tries, in order: `usualDRAMBase`,
-    /// then every other `dram-base` value found in guest RAM. Apps get pages
-    /// below the device tree and can write the property there, so a value
-    /// found need not be the device tree's; only the kernel's registers
-    /// tell.
+    /// The DRAM bases `placed(kernel:)` tries, in order: the one the
+    /// hypervisor placed DRAM at, then every other `dram-base` value found in
+    /// guest RAM. Apps get pages below the device tree and can write the
+    /// property there, so a value found need not be the device tree's; only
+    /// the kernel's registers tell.
     let dramBases: [UInt64]
     /// Every `dram-base` value found in guest RAM, in the order found and
     /// without repeats (at most `deviceTreeMatchLimit`).
     let dramCandidates: [UInt64]
-    /// The host mappings and the task port, shared by every placement.
-    private let owner: Owner
-    /// The device tree's carve-outs and the service's other guest memory
-    /// regions, to find the carve-out block below another DRAM base.
-    private let carveOutSources: (carveOuts: [CarveOut], regions: [Region])
+    /// The task that holds the RAM, for asking which pages exist; null when
+    /// that cannot be asked.
+    private let task: mach_port_t
+    /// Retains the RAM's owner (`VPhoneHypervisorBackend`), so the pointer
+    /// stays valid for as long as this view, or a placement of it, lives.
+    private let keepAlive: AnyObject?
 
     init(
         dram: Region,
-        carveOut: Region?,
-        mappings: [(address: mach_vm_address_t, size: mach_vm_size_t)],
         task: mach_port_t = mach_port_t(MACH_PORT_NULL),
-        ownsTask: Bool = true,
         ownerKeepAlive: AnyObject? = nil,
         dramBases: [UInt64]? = nil,
         dramCandidates: [UInt64]? = nil,
-        carveOuts: [CarveOut] = [],
-        otherRegions: [Region] = [],
     ) {
         self.dram = dram
-        self.carveOut = carveOut
         self.dramBases = dramBases ?? [dram.guestAddress]
         self.dramCandidates = dramCandidates ?? [dram.guestAddress]
-        owner = Owner(mappings: mappings, task: task, ownsTask: ownsTask, keepAlive: ownerKeepAlive)
-        carveOutSources = (carveOuts, otherRegions)
+        self.task = task
+        keepAlive = ownerKeepAlive
     }
 
     private init(placing other: VPhoneGuestPhysicalMemory, at base: UInt64) {
-        let sources = other.carveOutSources
-        dram = Region(
-            guestAddress: base, size: other.dram.size, base: other.dram.base, serviceAddress: other.dram.serviceAddress,
-        )
-        carveOut = Self.carveOut(below: base, carveOuts: sources.carveOuts, regions: sources.regions)
+        dram = Region(guestAddress: base, size: other.dram.size, base: other.dram.base)
         dramBases = other.dramBases
         dramCandidates = other.dramCandidates
-        owner = other.owner
-        carveOutSources = sources
+        task = other.task
+        keepAlive = other.keepAlive
     }
 
-    /// Owns what the view is made of; the placements of one view share it.
-    private final class Owner {
-        let mappings: [(address: mach_vm_address_t, size: mach_vm_size_t)]
-        /// The service's (or self's) task port, for asking which pages exist.
-        let task: mach_port_t
-        let ownsTask: Bool
-        /// Retains an in-process backing owner (e.g. `VPhoneHypervisorBackend`)
-        /// so a non-owning direct RAM pointer stays valid for this view's lifetime.
-        let keepAlive: AnyObject?
-
-        init(
-            mappings: [(address: mach_vm_address_t, size: mach_vm_size_t)],
-            task: mach_port_t,
-            ownsTask: Bool = true,
-            keepAlive: AnyObject? = nil,
-        ) {
-            self.mappings = mappings
-            self.task = task
-            self.ownsTask = ownsTask
-            self.keepAlive = keepAlive
+    /// A view of guest RAM that vphone-hv maps in this process at `base`,
+    /// with DRAM at `dramBase`. The view never deallocates the mapping;
+    /// `ownerKeepAlive` keeps its owner alive.
+    static func mapDirect(
+        dramBase: UInt64,
+        base: UnsafeRawPointer,
+        size: UInt64,
+        ownerKeepAlive: AnyObject? = nil,
+    ) -> VPhoneGuestPhysicalMemory {
+        let address = mach_vm_address_t(UInt(bitPattern: base))
+        let runs = usedRuns(usedPages(task: mach_task_self_, address: address, size: size), size: size)
+        let found = deviceTreeValues("dram-base", in: base, size: size, runs: runs) {
+            $0 & (pageSize - 1) == 0 && !$0.addingReportingOverflow(size).overflow
         }
-
-        deinit {
-            for (address, size) in mappings {
-                mach_vm_deallocate(mach_task_self_, address, size)
-            }
-            if ownsTask, task != MACH_PORT_NULL {
-                mach_port_deallocate(mach_task_self_, task)
-            }
-        }
+        return VPhoneGuestPhysicalMemory(
+            dram: Region(guestAddress: dramBase, size: size, base: base),
+            task: mach_task_self_,
+            ownerKeepAlive: ownerKeepAlive,
+            dramBases: [dramBase] + found.filter { $0 != dramBase },
+            dramCandidates: found.isEmpty ? [dramBase] : found,
+        )
     }
 
-    /// For each 16 KB page of `region`, whether the service has ever given it
-    /// memory, resident or paged out. A page it never did reads as zeros, but
-    /// reading it through the mapping would make the host allocate it. Nil
-    /// when the service cannot be asked; then every page counts as used.
+    /// For each 16 KB page of `region`, whether it was ever given memory,
+    /// resident or paged out. A page that never was reads as zeros, but
+    /// reading it would make the host allocate it. Nil when that cannot be
+    /// asked; then every page counts as used.
     func usedPages(of region: Region) -> [Bool]? {
-        Self.usedPages(task: owner.task, address: region.serviceAddress, size: region.size)
+        Self.usedPages(task: task, address: mach_vm_address_t(UInt(bitPattern: region.base)), size: region.size)
     }
 
-    static func usedPages(task: mach_port_t, address: mach_vm_address_t?, size: UInt64) -> [Bool]? {
-        guard task != MACH_PORT_NULL, let address else { return nil }
+    static func usedPages(task: mach_port_t, address: mach_vm_address_t, size: UInt64) -> [Bool]? {
+        guard task != MACH_PORT_NULL else { return nil }
         let pages = Int(size / Self.pageSize)
         var dispositions = [Int32](repeating: 0, count: pages)
         let chunk = 65536
@@ -189,24 +145,6 @@ final class VPhoneGuestPhysicalMemory: @unchecked Sendable {
 
     // MARK: - Placing DRAM
 
-    /// Where Virtualization has put DRAM on every guest so far (iOS 18.6,
-    /// 26.5 and 27.2, 8 GB each), right above its 10 MB of firmware
-    /// carve-outs. Tried first, so values an app plants in its pages do not
-    /// decide whether the device tree's is reached; still taken only when
-    /// the kernel's registers agree.
-    static let usualDRAMBase: UInt64 = 0x70A0_0000
-
-    /// The bases to try with the kernel's registers, and the one to use
-    /// without them: `usualDRAMBase` when the device tree search found it,
-    /// found nothing, or stopped at `deviceTreeMatchLimit` (then values were
-    /// planted, and the device tree's may not have been reached), else the
-    /// first value found.
-    static func dramBases(found: [UInt64]) -> (tried: [UInt64], unverified: UInt64) {
-        let tried = [usualDRAMBase] + found.filter { $0 != usualDRAMBase }
-        let usual = found.isEmpty || found.count >= deviceTreeMatchLimit || found.contains(usualDRAMBase)
-        return (tried, usual ? usualDRAMBase : found[0])
-    }
-
     /// This view with DRAM at the first of `dramBases` that the kernel's
     /// registers agree with: the root table (`TTBR1_EL1`) lies in DRAM and
     /// the exception vectors (`VBAR_EL1`) translate through it into DRAM. An
@@ -224,37 +162,16 @@ final class VPhoneGuestPhysicalMemory: @unchecked Sendable {
         return nil
     }
 
-    /// The service region directly below `base` that holds every carve-out
-    /// the device tree places below it.
-    static func carveOut(below base: UInt64, carveOuts: [CarveOut], regions: [Region]) -> Region? {
-        let below = carveOuts.filter { $0.base < base }
-        guard !below.isEmpty else { return nil }
-        for region in regions where region.size < base {
-            let low = base - region.size
-            // Written without a sum of guest values.
-            if below.allSatisfy({ low <= $0.base && $0.size <= base - $0.base }) {
-                return Region(guestAddress: low, size: region.size, base: region.base, serviceAddress: region.serviceAddress)
-            }
-        }
-        return nil
-    }
-
     // MARK: - Reading
 
     /// A pointer to `count` bytes at a guest physical address, or nil when
-    /// they are not all in one mapped region.
+    /// they are not all in guest RAM. No sum of guest values: an address
+    /// near 2^64 must not trap.
     func pointer(physical address: UInt64, count: Int = 8) -> UnsafeRawPointer? {
-        guard count >= 0 else { return nil }
-        return Self.pointer(address, count: UInt64(count), in: dram)
-            ?? carveOut.flatMap { Self.pointer(address, count: UInt64(count), in: $0) }
-    }
-
-    /// No sum of guest values: an address near 2^64 must not trap.
-    private static func pointer(_ address: UInt64, count: UInt64, in region: Region) -> UnsafeRawPointer? {
-        guard address >= region.guestAddress else { return nil }
-        let offset = address - region.guestAddress
-        guard offset <= region.size, count <= region.size - offset else { return nil }
-        return region.base + Int(offset)
+        guard count >= 0, address >= dram.guestAddress else { return nil }
+        let offset = address - dram.guestAddress
+        guard offset <= dram.size, UInt64(count) <= dram.size - offset else { return nil }
+        return dram.base + Int(offset)
     }
 
     func read64(physical address: UInt64) -> UInt64? {
@@ -265,53 +182,16 @@ final class VPhoneGuestPhysicalMemory: @unchecked Sendable {
         address >= dram.guestAddress && address - dram.guestAddress < dram.size
     }
 
-    // MARK: - Regions
-
-    struct HostRegion {
-        let address: mach_vm_address_t
-        let size: mach_vm_size_t
-    }
-
-    /// The service's guest memory, with adjacent regions of one mapping joined:
-    /// DRAM is one hypervisor mapping split into many VM entries.
-    static func guestRegions(task: mach_port_t) -> [HostRegion] {
-        var regions: [(address: mach_vm_address_t, size: mach_vm_size_t, protection: vm_prot_t)] = []
-        var address: mach_vm_address_t = 0
-        while true {
-            var size: mach_vm_size_t = 0
-            var depth: natural_t = 64
-            var info = vm_region_submap_info_data_64_t()
-            var count = mach_msg_type_number_t(
-                MemoryLayout<vm_region_submap_info_data_64_t>.size / MemoryLayout<natural_t>.size,
-            )
-            let status = withUnsafeMutablePointer(to: &info) { pointer in
-                pointer.withMemoryRebound(to: Int32.self, capacity: Int(count)) {
-                    mach_vm_region_recurse(task, &address, &size, &depth, $0, &count)
-                }
-            }
-            guard status == KERN_SUCCESS else { break }
-            if info.user_tag == guestMemoryTag {
-                if let last = regions.last, last.address + last.size == address, last.protection == info.protection {
-                    regions[regions.count - 1].size += size
-                } else {
-                    regions.append((address, size, info.protection))
-                }
-            }
-            address += size
-        }
-        return regions.map { HostRegion(address: $0.address, size: $0.size) }
-    }
-
     // MARK: - Device Tree
 
     /// Where the device tree sits, among the first pages of DRAM.
     private static let deviceTreeSearchLimit: UInt64 = 512 << 20
     /// How many distinct values of a property are kept. Any app can write
-    /// these patterns into its own pages; the real device tree has one
-    /// `dram-base` and a few dozen carve-outs. Only well-formed properties
-    /// with a new value count, so stray matches cannot use the limit up;
-    /// planted well-formed ones still can, which is why `usualDRAMBase` is
-    /// tried first and every base is checked against the kernel's registers.
+    /// this pattern into its own pages; the real device tree has one
+    /// `dram-base`. Only well-formed properties with a new value count, so
+    /// stray matches cannot use the limit up; planted well-formed ones still
+    /// can, which is why the hypervisor's DRAM base is tried first and every
+    /// base is checked against the kernel's registers.
     static let deviceTreeMatchLimit = 4096
 
     /// The values of a property of the flattened Apple device tree in guest
@@ -338,38 +218,6 @@ final class VPhoneGuestPhysicalMemory: @unchecked Sendable {
             return values.count < deviceTreeMatchLimit
         }
         return values
-    }
-
-    struct CarveOut: Hashable {
-        let base: UInt64
-        let size: UInt64
-    }
-
-    /// The device tree's `region-id-N` properties: (base, size) of each
-    /// firmware carve-out, without duplicates and without any whose end
-    /// would pass 2^64. Only the byte ranges in `runs` are searched.
-    static func deviceTreeCarveOuts(in base: UnsafeRawPointer, size: UInt64, runs: [Range<UInt64>]? = nil) -> [CarveOut] {
-        let limit = Int(min(size, deviceTreeSearchLimit))
-        var result: [CarveOut] = []
-        var seen: Set<CarveOut> = []
-        forEachOccurrence(of: Array("region-id-".utf8), in: base, count: limit, runs: runs) { offset in
-            guard offset % 4 == 0, offset + 52 <= limit else { return true }
-            let name = UnsafeRawBufferPointer(start: base + offset, count: 32)
-            guard let end = name.firstIndex(of: 0), end > 10,
-                  name[10 ..< end].allSatisfy({ $0 >= 0x30 && $0 <= 0x39 })
-            else { return true }
-            let length = (base + offset + 32).loadUnaligned(as: UInt32.self) & 0x7FFF_FFFF
-            guard length == 16 else { return true }
-            let carveOut = CarveOut(
-                base: (base + offset + 36).loadUnaligned(as: UInt64.self),
-                size: (base + offset + 44).loadUnaligned(as: UInt64.self),
-            )
-            if !carveOut.base.addingReportingOverflow(carveOut.size).overflow, seen.insert(carveOut).inserted {
-                result.append(carveOut)
-            }
-            return result.count < deviceTreeMatchLimit
-        }
-        return result
     }
 
     /// Calls `body` with the offset of each match of `needle` in the first

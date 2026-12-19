@@ -1,6 +1,6 @@
 # OpenSEP
 
-`OpenSEP.bin` is the SEP boot ROM new machines run instead of Apple's
+`OpenSEP.bin` is the SEP boot ROM every machine runs, in place of Apple's
 `AVPSEPBooter.vresearch1.bin`. It is
 [OpenSEP](https://github.com/owngoal-dev/OpenSEP), an open-source SEP boot ROM
 compatible with AVPSEPBooter, built from source for the `vresearch1` platform.

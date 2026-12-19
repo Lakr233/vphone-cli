@@ -45,7 +45,7 @@ extension VPhoneMenuController {
         menu.addItem(devModeStatus)
 
         // Saved to this machine and applied at once: Xcode and Instruments see
-        // the guest online while vphone-vm holds its CoreDevice tunnel.
+        // the guest online while vphone-hv holds its CoreDevice tunnel.
         let tunnel = makeItem("Keep Developer Tunnel Open", action: #selector(toggleDeveloperTunnel))
         tunnel.toolTip = VPhoneLocalization.text(
             "Hold the guest's CoreDevice tunnel open, so Xcode and Instruments list it as online.",

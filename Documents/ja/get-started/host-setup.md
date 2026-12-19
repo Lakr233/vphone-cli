@@ -1,23 +1,22 @@
 # ホストの設定
 
-Mac で vphone を実行できるかを確認します。3.0 以降、vphone は Apple 公開の `Hypervisor.framework` を使う `vphone-hv` でゲストを実行するため、システム整合性保護（SIP）は完全に有効なままです。
+Mac で vphone を実行できるかを確認します。vphone は Apple 公開の `Hypervisor.framework` を使う `vphone-hv` でゲストを実行するため、システム整合性保護（SIP）は完全に有効なままです。
 
 ## 要件
 
-- M3 チップ以降を搭載した Apple Silicon Mac。vphone は M3、M4、M5、M6 で検証しています。M1 と M2 はテストしていません。
+- M3 チップ以降を搭載した Apple Silicon Mac。vphone は M3、M4、M5、M6 で検証しています。
 - macOS 15.2 以降。
 - 物理 Mac。`vphone-hv` は macOS の仮想マシン内では動作しません。
 
-ホストのセキュリティ設定は何も変更しません。macOS 復旧、`csrutil`、boot-args、AMFI 許可リストはいずれも不要です。Research Guests は無効のままでかまいません。
+ホストのセキュリティ設定は何も変更しません。macOS 復旧、`csrutil`、boot-args はいずれも不要です。
 
-## デフォルトのバックエンド
+## M1 または M2 搭載の Mac
 
-`vphone-hv` は `VPhone.bundle/Contents/MacOS` に同梱され、公開エンタイトルメント `com.apple.security.hypervisor` だけを持ちます。次の操作では、これがデフォルトのバックエンド（`--backend hypervisor`）です。
+vphone 3.0 は M1 と M2 では動作しません。これらの Mac では 2.x のリリースを引き続き使ってください。2.x のリリースは引き続きダウンロードできます。[ダウンロード](downloads.md#バージョン-2x)をご覧ください。2.x では SIP の緩和が必要です。手順は [2.21 のマニュアルのホストの設定](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/ja/get-started/host-setup.md)にあります。
 
-- `vphone-cli vm create` と `vphone-cli vm launch`
-- DFU 復元：`vphone-cli vm launch --dfu` の後に `vphone-cli restore`
-- テンプレートの作成
-- Launchpad の **New Machine**
+## Mac を確認する
+
+`vphone-hv` は `VPhone.bundle/Contents/MacOS` に同梱され、公開エンタイトルメント `com.apple.security.hypervisor` だけを持ちます。すべてのマシンはこれで動作します。`vm create`、`vm launch`、DFU 復元、テンプレートの作成、Launchpad の **New Machine** も同じです。
 
 この Mac で起動できるかを確認します。
 
@@ -25,11 +24,11 @@ Mac で vphone を実行できるかを確認します。3.0 以降、vphone は
 vphone-cli host preflight
 ```
 
-Mac 自体が仮想マシンである場合や、`vphone-hv` にエンタイトルメントがない場合、事前チェックは失敗します。
+Mac が M1 または M2 搭載の場合、Mac の macOS が 15.2 より古い場合、Mac 自体が仮想マシンである場合、`vphone-hv` にエンタイトルメントがない場合、事前チェックは失敗します。
 
 ## 管理者パスワード
 
-IPSW からマシンを作成するときは、`cfw install` がゲストのディスクを root でマウントするため、管理者パスワードを一度求められます。Launchpad はこれをヘルパーで行います。既存のテンプレートからマシンを複製する場合、root は不要です。どちらの手順も SIP には関係しません。
+IPSW からマシンを作成するときは、`cfw install` がゲストのディスクを root でマウントするため、管理者パスワードを一度求められます。Launchpad はこれをヘルパーで行います。既存のテンプレートからマシンを複製する場合とマシンを実行する場合、root は不要です。
 
 ## vphone-hv を単体でビルドする
 
@@ -49,20 +48,9 @@ com.apple.security.hypervisor = true
 
 配置したファームウェアで単体のバイナリを実行する方法は、[`VPhoneHypervisor` README](../../../VPhoneHypervisor/README.md) を参照してください。テストマトリクスは [Full-SIP 検証レポート](../../../Research/Host/sip_free_hypervisor_vphone600_verification.md)にあります。
 
-## PV=3 バックエンド
-
-PV=3 バックエンドの `vphone-vm` は、Apple 非公開の `Virtualization.framework` エンタイトルメントを使います。macOS 復旧での SIP の緩和、Research Guests の有効化、`vphone-escalator` の許可リストが必要なのは、このバックエンドだけです。1 台のマシンでこのバックエンドを使うには、次のようにします。
-
-```sh
-vphone-cli vm config myphone --backend pv3        # use vphone-vm
-vphone-cli vm config myphone --backend hypervisor # back to vphone-hv
-```
-
-先に[旧ホスト設定（SIP 緩和 / PV=3）](legacy-sip-host-setup.md)の説明に従ってホストを設定してください。
-
 ## 関連項目
 
-- [旧ホスト設定（SIP 緩和 / PV=3）](legacy-sip-host-setup.md)
 - [クイックスタート](quick-start.md)
+- [ダウンロード](downloads.md)
 - [仮想マシンの作成と実行](../machines/create-and-run.md)
 - [トラブルシューティング](../help/troubleshooting.md)

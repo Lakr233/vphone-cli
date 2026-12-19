@@ -4,8 +4,8 @@ import Testing
 
 /// Which SEP ROM a machine starts its SEP from, and how it gets there.
 ///
-/// New machines copy OpenSEP and keep it as `OpenSEP.bin`; Apple's keeps
-/// `AVPSEPBooter.vresearch1.bin`. Changing SEP ROM only repoints
+/// New machines copy this bundle's OpenSEP and keep it as `OpenSEP.bin`;
+/// Apple's keeps `AVPSEPBooter.vresearch1.bin`. Changing SEP ROM only repoints
 /// `romImages.avpSEPBooter`, leaves the boot ROM alone and keeps the other SEP
 /// ROM in the folder.
 struct SEPROMTests {
@@ -28,12 +28,12 @@ struct SEPROMTests {
         return url
     }
 
-    private func newMachine(seprom: URL, in root: URL) throws -> VPhoneBundle {
-        let rom = root.appendingPathComponent("rom.bin")
-        try Data([0x01]).write(to: rom)
-        return try VPhoneBundleOperations.create(
-            .init(name: "phone", cpuCount: 2, memoryMB: 2048, diskSizeGB: 1, romSource: rom, sepromSource: seprom),
+    /// A machine created from `resources`, by default the ROM fixture.
+    private func newMachine(in root: URL, resources: VPhoneResources? = nil) throws -> VPhoneBundle {
+        try VPhoneBundleOperations.create(
+            .init(name: "phone", cpuCount: 2, memoryMB: 2048, diskSizeGB: 1),
             in: VPhoneLibrary(root: root.appendingPathComponent("library")),
+            resources: resources ?? .romFixture(in: root),
         )
     }
 
@@ -57,37 +57,26 @@ struct SEPROMTests {
         #expect(size > 0 && size <= 0x29000)
     }
 
-    @Test func `the framework's SEP ROM is recognised as Apple's`() throws {
-        try #require(FileManager.default.fileExists(atPath: VPhoneSEPROM.appleSource.path))
-        #expect(VPhoneSEPROM.kind(at: VPhoneSEPROM.appleSource) == .apple)
-    }
-
     // MARK: - vm new
 
-    @Test func `a new machine keeps each SEP ROM under the name of its kind`() throws {
+    @Test func `a new machine records this bundle's OpenSEP under its name`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let openSEP = try newMachine(seprom: seprom(.openSEP, in: root), in: root)
-        #expect(openSEP.manifest.romImages?.avpSEPBooter == "OpenSEP.bin")
-        #expect(FileManager.default.fileExists(atPath: openSEP.url.appendingPathComponent("OpenSEP.bin").path))
-        #expect(!FileManager.default.fileExists(atPath: openSEP.url.appendingPathComponent("AVPSEPBooter.vresearch1.bin").path))
-        #expect(VPhoneSEPROM.kind(ofMachineAt: openSEP.url) == .openSEP)
-        #expect(VPhoneBundleReport(bundle: openSEP).sepROM == "opensep")
-
-        let other = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: other) }
-        let apple = try newMachine(seprom: seprom(.apple, in: other), in: other)
-        #expect(apple.manifest.romImages?.avpSEPBooter == "AVPSEPBooter.vresearch1.bin")
-        #expect(VPhoneSEPROM.kind(ofMachineAt: apple.url) == .apple)
-        #expect(VPhoneBundleReport(bundle: apple).sepROM == "apple")
+        let machine = try newMachine(in: root)
+        #expect(machine.manifest.romImages?.avpSEPBooter == "OpenSEP.bin")
+        #expect(try Data(contentsOf: machine.url.appendingPathComponent("OpenSEP.bin")) == VPhoneResources.openSEPStandIn)
+        #expect(!FileManager.default.fileExists(atPath: machine.url.appendingPathComponent("AVPSEPBooter.vresearch1.bin").path))
+        #expect(VPhoneSEPROM.kind(ofMachineAt: machine.url) == .openSEP)
     }
 
-    @Test func `a new machine refuses a SEP ROM it cannot read`() throws {
+    @Test func `a new machine refuses a bundle without a readable OpenSEP`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
+        let resources = try VPhoneResources.romFixture(in: root)
+        try FileManager.default.removeItem(at: resources.base.appendingPathComponent("OpenSEP/OpenSEP.bin"))
         #expect(throws: (any Error).self) {
-            try newMachine(seprom: root.appendingPathComponent("missing.bin"), in: root)
+            try newMachine(in: root, resources: resources)
         }
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("library/phone").path))
     }
@@ -97,7 +86,8 @@ struct SEPROMTests {
     @Test func `changing SEP ROM repoints the manifest and keeps the boot ROM and the other SEP ROM`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let apple = try newMachine(seprom: seprom(.apple, in: root, tag: 7), in: root)
+        let machine = try newMachine(in: root)
+        let apple = try VPhoneBundleOperations.installSEPROM(from: seprom(.apple, in: root, tag: 7), in: machine)
         let bootROM = apple.manifest.romImages?.avpBooter
         let appleImage = try Data(contentsOf: apple.url.appendingPathComponent("AVPSEPBooter.vresearch1.bin"))
 
@@ -119,12 +109,12 @@ struct SEPROMTests {
     @Test func `changing boot ROM leaves the SEP ROM alone`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let machine = try newMachine(seprom: seprom(.openSEP, in: root), in: root)
-        let openAVB = root.appendingPathComponent("openavb.bin")
-        try Data("OpenBootROM: SEP bootstrap complete\n".utf8).write(to: openAVB)
+        let machine = try newMachine(in: root)
+        let appleROM = root.appendingPathComponent("avpbooter.bin")
+        try Data([0x1F, 0x20, 0x03, 0xD5]).write(to: appleROM)
 
-        let switched = try VPhoneBundleOperations.installBootROM(from: openAVB, in: machine)
-        #expect(switched.manifest.romImages?.avpBooter == "OpenAVB.bin")
+        let switched = try VPhoneBundleOperations.installBootROM(from: appleROM, in: machine)
+        #expect(switched.manifest.romImages?.avpBooter == "AVPBooter.vresearch1.bin")
         #expect(switched.manifest.romImages?.avpSEPBooter == "OpenSEP.bin")
         #expect(VPhoneSEPROM.kind(ofMachineAt: switched.url) == .openSEP)
     }
@@ -132,7 +122,7 @@ struct SEPROMTests {
     @Test func `installing OpenSEP again replaces the copy in the folder`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let machine = try newMachine(seprom: seprom(.openSEP, in: root, tag: 1), in: root)
+        let machine = try newMachine(in: root)
         let newer = try seprom(.openSEP, in: root, tag: 2)
 
         try VPhoneBundleOperations.installSEPROM(from: newer, in: machine)

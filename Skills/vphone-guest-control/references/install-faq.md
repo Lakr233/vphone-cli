@@ -46,22 +46,21 @@ user on an ad hoc build must reset after every switch. `status` →
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `csrutil: invalid command` for `allow-research-guests` (#226, also "does it work on Intel / hackintosh", #227, #253) | From 3.0 the default backend needs no `csrutil` step; only PV=3 (`--backend pv3`) needs Research Guests. Check the spelling first. If it is right, the Mac is not Apple silicon: there is no workaround, vphone needs an Apple silicon Mac (M3 or newer for the default backend) on macOS 15.2 or newer |
+| `csrutil: invalid command` for `allow-research-guests` (#226, also "does it work on Intel / hackintosh", #227, #253) | 3.0 needs no `csrutil` step. That command comes from 2.x instructions, which M1 and M2 Macs still follow. Check the spelling first. If it is right, the Mac is not Apple silicon: there is no workaround, vphone needs an Apple silicon Mac (M3 or newer for 3.0) on macOS 15.2 or newer |
 | Host preflight says "This computer has several macOS installations … Pick a macOS installation" (#503, #511) | Dual-boot or an extra macOS volume. Fixed by PR #512; update Launchpad and the bundle within the series |
-| `vphone-vm` is killed before a window opens (`zsh: killed`) | Only on PV=3 (`--backend pv3`); the default `vphone-hv` needs no AMFI admission. AMFI refused the entitled `vphone-vm`; `vphone-cli` itself is unentitled. `vphone-cli host preflight --backend pv3` prints the exact `vphone-escalator allow` command. If SIP is on, the user needs the relaxation from `Documents/en/get-started/legacy-sip-host-setup.md` (Option A keeps SIP enabled with only debugging restrictions off; Option B disables SIP and AMFI). Do not suggest `csrutil disable` as a first step |
-| "Can I keep SIP on?" (#445) | Yes. From 3.0 SIP stays fully enabled with the default backend, `vphone-hv`, and nothing changes in Recovery. Only PV=3 needs `csrutil enable --without debug` plus `csrutil allow-research-guests enable` in Recovery and the `vphone-escalator` allowlist |
+| "Can I keep SIP on?" (#445) | Yes. From 3.0 SIP stays fully enabled and nothing changes in Recovery. On M1 and M2, which stay on 2.x, SIP still has to be relaxed as that release's manual says |
 
 ## The host cannot run vphone at all
 
 - Running inside another macOS VM or Parallels (#166) is not supported; the
   guests need physical Apple silicon.
-- M1 and M2 Macs are not tested with the default backend. Say so instead of
-  promising that they work.
+- 3.0 does not run on M1 or M2 Macs. They stay on a 2.x release, which is
+  still downloadable; point the owner to `Documents/en/get-started/downloads.md`.
 - 1.x machines (#483, #495) do not start in 2.x and there is no in-place
   upgrade. Create a new machine and do not follow 1.x instructions.
-- Machines created by 2.x boot in 3.0 with `vphone-hv`. Templates are kept per
-  series, so the first 3.0 creation for each device and iOS version builds a
-  new template.
+- Machines created by 2.x boot in 3.0, on the bundle's OpenAVB and OpenSEP.
+  Templates are kept per series, so the first 3.0 creation for each device and
+  iOS version builds a new template.
 
 ## Creating a machine
 

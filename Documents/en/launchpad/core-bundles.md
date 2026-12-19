@@ -18,7 +18,7 @@ Each Launchpad machine runs with one installed `VPhone.bundle` version, its Core
    vphone-launchpad-cli bundle install-local .build/XcodeBundle/Build/Products/Debug/VPhone.bundle
    ```
 
-   The exact version is in the install result and in `bundle list`. A machine on the PV=3 backend also needs the new `vphone-vm` cdhash allowed; see [Legacy Host Setup](../get-started/legacy-sip-host-setup.md).
+   The exact version is in the install result and in `bundle list`.
 
 3. Move an existing machine to it. `--update-environment` also redeploys the new vphoned and hook dylibs, and needs the machine to be stopped:
 
@@ -71,7 +71,7 @@ A machine is made of three layers, each taken from a bundle at a different time:
 
 | Layer | What | Comes from |
 | --- | --- | --- |
-| Host Programs | `vphone-cli`, `vphone-hv`, `vphone-vm` | The bound bundle, on every command. A new binding applies at the next start. |
+| Host Programs | `vphone-cli`, `vphone-hv` | The bound bundle, on every command. A new binding applies at the next start. |
 | Guest Environment | vphoned and the hook dylibs | `cfw install` at creation, and `cfw update-environment` (stopped machine) later. |
 | Boot Chain | Patched firmware, restore, CFW patches | `fw patch`, `restore` and `cfw install` at creation. |
 

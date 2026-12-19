@@ -24,8 +24,8 @@ struct NewVirtualMachineManifestTests {
         #expect(m.diskImage == "Disk.img")
         #expect(m.nvramStorage == "nvram.bin")
         #expect(m.sepStorage == "SEPStorage")
-        #expect(m.romImages?.avpBooter == "AVPBooter.vresearch1.bin")
-        #expect(m.romImages?.avpSEPBooter == "AVPSEPBooter.vresearch1.bin")
+        #expect(m.romImages?.avpBooter == "OpenAVB.bin")
+        #expect(m.romImages?.avpSEPBooter == "OpenSEP.bin")
         #expect(m.screenConfig.width == 1290)
         #expect(m.screenConfig.height == 2796)
         #expect(m.screenConfig.pixelsPerInch == 460)
@@ -63,7 +63,6 @@ struct NewVirtualMachineManifestTests {
 
         // Absent, not null: the host OS decides when the key is missing.
         #expect(parsed?["platformFusing"] == nil)
-        #expect(parsed?["bridgeInterface"] == nil)
     }
 
     @Test

@@ -30,12 +30,7 @@ nonisolated enum VPhoneLaunchpadBundleStore {
 
     /// The Mach-O files whose cdhash the receipt records at install time and
     /// the helper checks again before running anything as root.
-    static let pinnedExecutables = ["vphone-cli", "vphone-vm"]
-
-    /// Executables introduced in newer bundle series (e.g. `vphone-hv` in
-    /// 2.21+) that are pinned in the receipt whenever present in the bundle,
-    /// without rejecting older compatible bundles.
-    static let optionalPinnedExecutables = ["vphone-hv"]
+    static let pinnedExecutables = ["vphone-cli", "vphone-hv"]
 }
 
 // MARK: - Receipt
@@ -82,8 +77,8 @@ nonisolated enum VPhoneLaunchpadNames {
     /// VPhone.bundle 3.0.x and no other series, older or newer. Patch
     /// releases within a series stay interchangeable in both directions; a
     /// change Launchpad relies on starts a new series on both sides.
-    /// Series 3.0: `vphone-hv` is the default backend and creation runs under
-    /// Full SIP; a 2.x bundle would create PV=3 machines.
+    /// Series 3.0: `vphone-hv` is the only VM process and every machine runs
+    /// under Full SIP.
     /// A build without a readable version drives nothing.
     static let bundleSeries: Series? = series(of: Bundle.main.object(
         forInfoDictionaryKey: "CFBundleShortVersionString",

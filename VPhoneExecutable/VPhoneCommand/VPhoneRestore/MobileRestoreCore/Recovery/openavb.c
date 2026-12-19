@@ -56,7 +56,7 @@ enum {
 	IBOOT_LINK_BASE_LOAD = 0x8,
 	IBOOT_LINK_BASE_OFFSET = 0x300,
 	/* An iBSS runs at EL2 where the CPU offers it; the ROM keeps EL1 on its
-	 * own when it was entered at EL1, as it is under Virtualization.framework. */
+	 * own when it was entered at EL1, as it is under vphone-hv. */
 	IBOOT_ENTRY_EXCEPTION_LEVEL = 2,
 	/* Far beyond any iBoot; only bounds the decode buffer. */
 	IBOOT_MAX_RAW_SIZE = 64 << 20,

@@ -305,7 +305,7 @@ final class VPhoneLaunchpadCoreBundle {
     /// Versions checked since Launchpad started that passed, or were
     /// accepted. The default is checked at launch; another version is
     /// checked the first time a machine needs it, since its policy exception
-    /// or AMFI admission may be gone after a restart.
+    /// may be gone after a restart.
     private var checkedThisSession: Set<String> = []
     private var checks: [String: Task<Void, Never>] = [:]
 
@@ -407,8 +407,8 @@ final class VPhoneLaunchpadCoreBundle {
         }
     }
 
-    /// Adds the execution policy exception, allows an AMFI-refused VM through
-    /// the root helper, and runs host preflight again for confirmation.
+    /// Adds the execution policy exception, then runs the bundle's host
+    /// preflight.
     /// Without `showsProgress`, a bundle that passed before is not marked
     /// running meanwhile.
     func verify(_ version: String, showsProgress: Bool = true) async {
@@ -446,12 +446,7 @@ final class VPhoneLaunchpadCoreBundle {
             history: history,
         )
         do {
-            var result = try await commandLine.run(["host", "preflight", "--quiet"])
-            if result.lines.contains(where: { $0.hasPrefix("Error: AMFI blocked vphone-vm") }) {
-                try await Task.detached { try VPhoneLaunchpadHostPolicy.requireReady() }.value
-                try await helper.allowVirtualMachine(bundleVersion: version)
-                result = try await commandLine.run(["host", "preflight", "--quiet"])
-            }
+            let result = try await commandLine.run(["host", "preflight", "--quiet"])
             let failure = result.lines.joined(separator: "\n")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             update(version) {
@@ -736,7 +731,7 @@ final class VPhoneLaunchpadCoreBundle {
             progress.steps = [.download: .passed, .verify: .passed, .install: .passed, .policy: .passed, .preflight: .failed]
             progress.error = VPhoneLaunchpadError(
                 String(localized: "Host preflight failed. Fix the issue and retry, or skip to use this version anyway."),
-                detail: "AMFI blocked vphone-vm",
+                detail: "This Mac needs Apple M3 or newer to run vphone-hv.",
             )
             self.progress = progress
             installed = VPhoneLaunchpadPreview.releases.dropFirst().map { release in

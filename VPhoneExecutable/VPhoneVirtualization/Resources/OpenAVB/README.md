@@ -1,6 +1,6 @@
 # OpenAVB
 
-`OpenAVB.bin` is the boot ROM new machines run instead of Apple's
+`OpenAVB.bin` is the boot ROM every machine runs, in place of Apple's
 `AVPBooter.vresearch1.bin`. It is
 [OpenAVB](https://github.com/owngoal-dev/OpenAVB), an open-source AArch64
 boot ROM compatible with AVPBooter, built from source. `StageBundle.sh` copies

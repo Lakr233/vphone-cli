@@ -7,13 +7,9 @@ import VPhoneCoreKit
 /// can take it, takes Esc for the guest's back gesture, and carries the keys the
 /// virtual keyboard cannot.
 ///
-/// `capturesSystemKeys` makes `VZVirtualMachineView` install a local event
-/// monitor that sends every key to the guest and swallows it. AppKit runs
-/// local monitors in the order they were added, and the view adds its own
-/// again each time it becomes first responder or its window becomes key, so
-/// a monitor of ours always runs after it. `sendEvent(_:)` runs before any
-/// local monitor, so the menu lookup, the Esc handling and the dropped keys
-/// all live here.
+/// The VM view sends every key it is given to the guest. `sendEvent(_:)` runs
+/// before the window hands it the key, so the menu lookup, the Esc handling
+/// and the dropped keys all live here.
 final class VPhoneApplication: NSApplication {
     /// Keys whose key-down a menu item took. Their key-up is dropped too, so
     /// the guest never sees a release without a press.
@@ -76,8 +72,8 @@ final class VPhoneApplication: NSApplication {
         if !view.hardwareKeyboardEnabled || view.isGuestPaused {
             // Keep host menu shortcuts available, including the keyboard toggle.
             // Do not synthesize dropped keys through vphoned while disconnected.
-            // A paused guest takes no new key: Virtualization would hold them
-            // and hand them over together at the resume.
+            // A paused guest takes no new key: it would get them all together
+            // at the resume.
             if event.type == .keyDown, mainMenu?.performKeyEquivalent(with: event) == true {
                 menuKeyCodes.insert(event.keyCode)
             } else if event.type == .keyUp {
@@ -193,7 +189,7 @@ final class VPhoneApplication: NSApplication {
     }
 
     /// Sends a key through vphoned instead of the virtual keyboard: a key
-    /// `_VZKeyboard` would drop — the JIS input-mode and character keys,
+    /// the virtual keyboard would drop — the JIS input-mode and character keys,
     /// Context Menu, Insert, volume — and, while 🌐 is held, every key, so the
     /// guest sees 🌐 and the key from one keyboard and combines them (🌐H, 🌐A,
     /// 🌐←). Returns whether the event went this way; it then goes no further.

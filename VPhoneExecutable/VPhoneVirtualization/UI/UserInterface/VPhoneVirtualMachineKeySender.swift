@@ -1,7 +1,5 @@
 import AppKit
-import Dynamic
 import Foundation
-import Virtualization
 import VPhoneCoreKit
 
 // MARK: - Key Helper
@@ -11,14 +9,6 @@ class VPhoneVirtualMachineKeySender {
     private weak var vm: VPhoneVirtualMachine?
     private let control: VPhoneGuestControl
     weak var window: NSWindow?
-
-    /// First _VZKeyboard from the VM's internal keyboard array (used by typeString on PV=3).
-    private var firstKeyboard: AnyObject? {
-        guard let vz = vm?.virtualMachine,
-              let arr = Dynamic(vz)._keyboards.asObject as? NSArray, arr.count > 0
-        else { return nil }
-        return arr.object(at: 0) as AnyObject
-    }
 
     init(vm: VPhoneVirtualMachine, control: VPhoneGuestControl) {
         self.vm = vm
@@ -53,19 +43,12 @@ class VPhoneVirtualMachineKeySender {
     /// The TV's Back/Menu key through the same native keyboard as arrows and
     /// Return. This works without the guest daemon, including during setup.
     func sendTVBack() {
-        guard !control.isGuestPaused else { return }
-        if let keyboard = firstKeyboard {
-            for type in [0, 1] {
-                if let event = Dynamic._VZKeyEvent(type: type, keyCode: UInt16(0x35)).asAnyObject {
-                    Dynamic(keyboard).sendKeyEvents([event] as NSArray)
-                }
-            }
-        } else if let hv = vm?.hypervisorBackend,
-                  let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: 0x35)
-        {
-            hv.sendKey(evdevCode: code, down: true)
-            hv.sendKey(evdevCode: code, down: false)
-        }
+        guard !control.isGuestPaused,
+              let hv = vm?.hypervisorBackend,
+              let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: 0x35)
+        else { return }
+        hv.sendKey(evdevCode: code, down: true)
+        hv.sendKey(evdevCode: code, down: false)
     }
 
     func sendHome() {
@@ -143,9 +126,7 @@ class VPhoneVirtualMachineKeySender {
             print("[keys] The guest is paused; nothing typed")
             return
         }
-        let keyboard = firstKeyboard
-        let hv = vm?.hypervisorBackend
-        guard keyboard != nil || hv != nil else {
+        guard let hv = vm?.hypervisorBackend else {
             print("[keys] No keyboard found")
             return
         }
@@ -160,34 +141,12 @@ class VPhoneVirtualMachineKeySender {
             }
 
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                if let keyboard {
-                    var events: [AnyObject] = []
-                    if needsShift {
-                        if let obj = Dynamic._VZKeyEvent(type: 0, keyCode: UInt16(0x38)).asAnyObject {
-                            events.append(obj)
-                        }
-                    }
-                    if let obj = Dynamic._VZKeyEvent(type: 0, keyCode: keyCode).asAnyObject {
-                        events.append(obj)
-                    }
-                    if let obj = Dynamic._VZKeyEvent(type: 1, keyCode: keyCode).asAnyObject {
-                        events.append(obj)
-                    }
-                    if needsShift {
-                        if let obj = Dynamic._VZKeyEvent(type: 1, keyCode: UInt16(0x38)).asAnyObject {
-                            events.append(obj)
-                        }
-                    }
-                    Dynamic(keyboard).sendKeyEvents(events as NSArray)
-                } else if let hv,
-                          let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: keyCode)
-                {
-                    let shiftCode = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: 0x38)
-                    if needsShift, let shiftCode { hv.sendKey(evdevCode: shiftCode, down: true) }
-                    hv.sendKey(evdevCode: code, down: true)
-                    hv.sendKey(evdevCode: code, down: false)
-                    if needsShift, let shiftCode { hv.sendKey(evdevCode: shiftCode, down: false) }
-                }
+                guard let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: keyCode) else { return }
+                let shiftCode = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: 0x38)
+                if needsShift, let shiftCode { hv.sendKey(evdevCode: shiftCode, down: true) }
+                hv.sendKey(evdevCode: code, down: true)
+                hv.sendKey(evdevCode: code, down: false)
+                if needsShift, let shiftCode { hv.sendKey(evdevCode: shiftCode, down: false) }
             }
 
             delay += interval

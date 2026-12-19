@@ -5,9 +5,10 @@ import Foundation
 /// image, and whether it runs the machine, judged by its executable.
 ///
 /// Many processes open a disk image without running it: `tail`, Spotlight, a
-/// backup tool, a `vm template trim` attaching it. Only `vphone-vm` (from any
-/// copy of the bundle) and Virtualization's VM service, which holds the disk
-/// for it, make a machine running. This is the CLI's `VPhoneProcessHolder`
+/// backup tool, a `vm template trim` attaching it. Only `vphone-hv` (from any
+/// copy of the bundle) makes a machine running, and so do `vphone-vm` and
+/// Virtualization's VM service, which held the disk for it, for a machine
+/// still running under an older bundle. This is the CLI's `VPhoneProcessHolder`
 /// (VPhoneCoreKit, which Launchpad does not link), and the two must judge a
 /// path the same way: `vm stop` signals only the holders the CLI calls VM
 /// processes, and Launchpad offers Stop only for a machine it calls running.
@@ -50,7 +51,7 @@ nonisolated struct VPhoneLaunchpadDiskHolder: Hashable, Sendable, CustomStringCo
         "\(pid) \(name)"
     }
 
-    /// `410 vphone-vm, 12925 tail`.
+    /// `410 vphone-hv, 12925 tail`.
     static func describe(_ holders: [VPhoneLaunchpadDiskHolder]) -> String {
         holders.map(\.description).joined(separator: ", ")
     }

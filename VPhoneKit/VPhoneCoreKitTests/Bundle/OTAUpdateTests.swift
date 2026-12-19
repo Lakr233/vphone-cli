@@ -37,11 +37,9 @@ struct OTAUpdateTests {
     private func fixture() throws -> (URL, VPhoneBundle) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let rom = root.appendingPathComponent("rom.bin")
-        try Data([0xAA]).write(to: rom)
         let bundle = try VPhoneBundleOperations.create(
-            .init(name: "test", cpuCount: 2, memoryMB: 4096, diskSizeGB: 1, romSource: rom, sepromSource: rom),
-            in: VPhoneLibrary(root: root))
+            .init(name: "test", cpuCount: 2, memoryMB: 4096, diskSizeGB: 1),
+            in: VPhoneLibrary(root: root), resources: .romFixture(in: root))
         for name in ["Disk.img", "SEPStorage", "nvram.bin", "PatchPlan.plist", "PatchSelection.plist"] {
             try Data("old-\(name)".utf8).write(to: bundle.url.appendingPathComponent(name))
         }
@@ -64,7 +62,7 @@ struct OTAUpdateTests {
         try VPhoneOTAUpdate.write(record, of: bundle)
         try VPhoneOTAUpdate.beginPreparation(of: bundle)
         #expect(!FileManager.default.fileExists(atPath: oldTree.path))
-        for name in ["Disk.img", "SEPStorage", "nvram.bin", "config.plist", "PatchPlan.plist", "PatchSelection.plist", "OpenAVB.bin"] {
+        for name in ["Disk.img", "SEPStorage", "nvram.bin", "config.plist", "PatchPlan.plist", "PatchSelection.plist", "AVPBooter.vresearch1.bin"] {
             try Data("new".utf8).write(to: bundle.url.appendingPathComponent(name))
         }
         try VPhoneOTAUpdate.rollback(of: bundle)
@@ -73,7 +71,7 @@ struct OTAUpdateTests {
             #expect(try Data(contentsOf: bundle.url.appendingPathComponent(name)) == Data("old-\(name)".utf8))
         }
         #expect(try String(contentsOf: oldTree.appendingPathComponent("kernel"), encoding: .utf8) == "original kernel")
-        #expect(!FileManager.default.fileExists(atPath: bundle.url.appendingPathComponent("OpenAVB.bin").path))
+        #expect(!FileManager.default.fileExists(atPath: bundle.url.appendingPathComponent("AVPBooter.vresearch1.bin").path))
         #expect(try VPhoneOTAUpdate.read(of: bundle).phase == .rolledBack)
         try VPhoneOTAUpdate.rollback(of: bundle)
         #expect(try VPhoneMachineSnapshots.list(of: bundle).count == 1)

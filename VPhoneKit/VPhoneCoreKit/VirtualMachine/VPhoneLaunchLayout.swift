@@ -65,16 +65,17 @@ public enum VPhoneLsof {
 ///
 /// Many processes open a machine's `Disk.img` without running it: Launchpad's
 /// disk meter maps its extents for a moment every half minute, Spotlight and
-/// backup tools read it, and `vm template trim` or a rebase attach it. Only two
-/// kinds of process run a machine: `vphone-vm` (from any copy of the bundle)
-/// and Virtualization's VM service, which holds the disk for it. Those are the
-/// only ones `vm stop` may signal; every other holder is reported by name.
+/// backup tools read it, and `vm template trim` or a rebase attach it. Only
+/// these run a machine: `vphone-hv` (from any copy of the bundle), and for a
+/// machine an older bundle still runs, its `vphone-vm` and Virtualization's VM
+/// service, which holds the disk for it. Those are the only ones `vm stop` may
+/// signal; every other holder is reported by name.
 public struct VPhoneProcessHolder: Equatable, Sendable, CustomStringConvertible {
     public enum Kind: Equatable, Sendable {
-        /// `vphone-vm`, which runs the machine.
+        /// `vphone-hv`, or an older bundle's `vphone-vm`, which runs the machine.
         case virtualMachine
         /// `com.apple.Virtualization.VirtualMachine`, the XPC service that
-        /// holds the machine's disk for its `vphone-vm`.
+        /// holds the machine's disk for an older bundle's `vphone-vm`.
         case virtualizationService
         /// Anything else that has the file open.
         case other
@@ -115,10 +116,10 @@ public struct VPhoneProcessHolder: Equatable, Sendable, CustomStringConvertible 
 
     static let virtualizationServiceName = "com.apple.Virtualization.VirtualMachine"
 
-    /// What an executable path is. `vphone-vm` counts from any folder: every
-    /// installed bundle has its own copy. The VM service counts only from
-    /// inside Virtualization.framework, so another program that takes its name
-    /// is still `other`.
+    /// What an executable path is. `vphone-hv` and `vphone-vm` count from any
+    /// folder: every installed bundle has its own copy. The VM service counts
+    /// only from inside Virtualization.framework, so another program that takes
+    /// its name is still `other`.
     ///
     /// Launchpad, which does not link this kit, judges the holders its own
     /// `lsof` finds with a copy (`VPhoneLaunchpadDiskHolder.runsMachine`).
@@ -144,7 +145,7 @@ public struct VPhoneProcessHolder: Equatable, Sendable, CustomStringConvertible 
         return (sorted.filter(\.runsMachine), sorted.filter { !$0.runsMachine })
     }
 
-    /// `123 vphone-vm, 456 mds_stores`.
+    /// `123 vphone-hv, 456 mds_stores`.
     public static func describe(_ holders: [VPhoneProcessHolder]) -> String {
         holders.map(\.description).joined(separator: ", ")
     }
@@ -173,15 +174,17 @@ public struct VPhoneProcessHolder: Equatable, Sendable, CustomStringConvertible 
 
 // MARK: - VPhoneGuestProcesses
 
-/// Finds the `vphone-vm` that runs one machine.
+/// Finds the `vphone-hv`, or an older bundle's `vphone-vm`, that runs one
+/// machine.
 ///
-/// The disk image is held open only by Virtualization's own XPC service, not
-/// by `vphone-vm`, so the processes `lsof` names for it are the wrong ones to
-/// stop: a SIGINT ends the service, and `vphone-vm` then sees its machine stop
-/// with an error. `vphone-vm` is told which machine to run by `--config`, and
-/// that argument is how it is found here.
+/// An older bundle's machine has its disk image held open only by
+/// Virtualization's own XPC service, not by `vphone-vm`, so the processes
+/// `lsof` names for it are the wrong ones to stop: a SIGINT ends the service,
+/// and `vphone-vm` then sees its machine stop with an error. Either process is
+/// told which machine to run by `--config`, and that argument is how it is
+/// found here.
 public enum VPhoneGuestProcesses {
-    /// Every `vphone-vm` of this user whose `--config` is `config`, compared
+    /// Every VM process of this user whose `--config` is `config`, compared
     /// after resolving symbolic links on both sides.
     public static func virtualMachinePIDs(config: URL) -> [Int32] {
         let target = config.resolvingSymlinksInPath().standardizedFileURL.path

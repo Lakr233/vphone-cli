@@ -21,7 +21,7 @@ typedef struct vphone_hv_config {
     const char *disk_path;
     /* Optional NVRAM storage path. */
     const char *nvram_path;
-    /* Optional SEP ROM path (OpenSEP.bin or AVPSEPBooter). */
+    /* Optional SEP ROM path (OpenSEP.bin). */
     const char *sep_rom_path;
     /* Optional SEP storage path (SEPStorage). */
     const char *sep_storage_path;

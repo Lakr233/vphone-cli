@@ -10,8 +10,7 @@ root="$(cd "${0:a:h}/../../.." && pwd)"
 catalog="$root/VPhoneExecutable/VPhoneVirtualization/Resources/Localizable.xcstrings"
 objects="${CONFIGURATION_TEMP_DIR:?}"
 
-data_files=("$objects"/VPhoneVirtualMachineKit.build/Objects-normal/*/*.stringsdata(N)
-    "$objects"/vphone-vm.build/Objects-normal/*/*.stringsdata(N))
+data_files=("$objects"/VPhoneVirtualMachineKit.build/Objects-normal/*/*.stringsdata(N))
 if (( ${#data_files} )); then
     arguments=()
     for file in "${data_files[@]}"; do

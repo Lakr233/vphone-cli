@@ -2,22 +2,15 @@
 
 Find the symptom or error message you see, then follow the fix under it. For network problems, see [Networking](../networking/overview.md).
 
-## `vphone-vm` is killed before the VM opens
+## `host preflight` fails, or the VM does not start
 
-This happens only on the PV=3 backend (`--backend pv3`). `vphone-hv`, the default backend, needs no AMFI admission.
+vphone runs only on a physical Mac with an M3 chip or newer and macOS 15.2 or newer. Run the preflight from the `VPhone.bundle` you use:
 
-1. Run the host preflight for PV=3:
+```sh
+vphone-cli host preflight
+```
 
-   ```sh
-   vphone-cli host preflight --backend pv3
-   ```
-
-   The CLI is unentitled, so it keeps running and can explain an AMFI refusal of its signed `vphone-vm` companion.
-2. If you rebuilt the bundle, the cdhash changed. Allow the new binaries with the bundled helper as described in [Legacy Host Setup](../get-started/legacy-sip-host-setup.md).
-
-## `Virtualization is not available on this hardware`
-
-Neither backend runs nested. Boot on a physical Apple Silicon Mac, not inside another macOS VM.
+It names what is missing. `vphone-hv` cannot run on a Mac with M1 or M2 or inside a macOS VM. On M1 and M2, use a 2.x release; see [Downloads](../get-started/downloads.md#version-2x). A `vphone-hv` without its `com.apple.security.hypervisor` entitlement comes from a damaged or re-signed bundle; install the bundle again.
 
 ## `vm create` printed vphoned success, but no VM is running
 
@@ -53,7 +46,7 @@ The first-boot check times out after 300 seconds. Creation uses a GUI boot becau
 
 CoreDevice pairs a guest as a wired device, but keeps its tunnel up only while a program holds it. Without the tunnel, `xcrun xctrace list devices` lists the guest under "Devices Offline", and `xctrace record --device <UDID>` waits for the device to boot and gives up after about 30 seconds. Instruments offers to connect only network devices, never a wired one.
 
-Have `vphone-vm` hold the tunnel open while the guest runs:
+Have `vphone-hv` hold the tunnel open while the guest runs:
 
 - In the VM window, choose **Diagnostics > Keep Developer Tunnel Open**. It applies at once and is saved to the machine.
 - Or, from Terminal:
@@ -64,7 +57,7 @@ Have `vphone-vm` hold the tunnel open while the guest runs:
 
   This applies from the next start. `vm info` shows the setting as `developer tunnel`.
 
-Once vphoned answers, `vphone-vm` runs `/usr/bin/devicectl` against the guest and starts it again whenever it exits. On a Mac without `/usr/bin/devicectl`, the VM log shows one `[developer-tunnel]` line and the tunnel is not held.
+Once vphoned answers, `vphone-hv` runs `/usr/bin/devicectl` against the guest and starts it again whenever it exits. On a Mac without `/usr/bin/devicectl`, the VM log shows one `[developer-tunnel]` line and the tunnel is not held.
 
 A bundle without this setting can hold the tunnel from Terminal instead. Take the guest's UDID from `vphone-cli vm info <name>` and leave the command running:
 

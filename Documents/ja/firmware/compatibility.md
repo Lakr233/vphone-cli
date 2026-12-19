@@ -102,9 +102,6 @@ Apple TV 4K（第 4 世代）、`AppleTV18,1` / `J265AP` は、立ち上げ作�
 
 cloudOS 26.7（23H20）には組み合わせられる iPhone のリリースがありません。iOS 26.6.2 のユーザランドで準備すると、ミックスはリンクでき 28 個の kernelcache パッチも適用されますが、CFW パッチ `_vm_fault_enter_prepare` がそのカーネルで適用箇所を見つけられません。起動はしていません。
 
-> [!TIP]
-> `vphone-escalator` は許可リストを amfid のメモリに保持するため、amfid が再起動すると許可リストは失われます。これらのホストでも、実行中に一度そうなりました。Launchpad は、AMFI がバンドルを拒否すると再び許可します。CLI からの場合は、`host preflight` が表示する `vphone-escalator allow` コマンドをもう一度実行してください。
-
 ## その他の iPhone モデル
 
 iPhone17,3 以外のモデルについては[その他の iPhone モデル](iphone-models.md)をご覧ください。

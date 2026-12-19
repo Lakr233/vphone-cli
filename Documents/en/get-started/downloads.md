@@ -85,14 +85,16 @@ From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpa
 
 | Series | Adds | Note |
 | --- | --- | --- |
-| 3.0 | `vphone-hv` as the default backend, so SIP stays fully enabled. See [Host Setup](host-setup.md). | Launchpad 3.0 needs a 3.0 bundle. |
+| 3.0 | One configuration: `vphone-hv` with SIP fully enabled. It needs a Mac with M3 or newer and macOS 15.2 or newer. See [Host Setup](host-setup.md). | Launchpad 3.0 needs a 3.0 bundle. Macs with M1 or M2 stay on 2.x. |
 | 2.15 | HomeView | Use Launchpad 2.15 with its bundle so New Machine selects the `homeview` preset for `HomeAccessory17,1` and `HomeAccessory17,2`. |
 | 2.14 | Patch presets from a file: **Other…** in the preset picker, or `--preset <path>` | Launchpad 2.14 needs a 2.14 bundle. |
 | 2.13 | Apple TV 4K (4th generation) | Use Launchpad 2.13 with its bundle so New Machine selects the `tvos-4k` preset for `AppleTV18,1`. |
 
 ## Version 2.x
 
-Machines created by 2.x keep their configuration and boot in 3.0. They have no recorded backend, so they start with `vphone-hv`. Templates are kept per series, so 3.0 does not reuse 2.x templates: the first machine you create for each device and iOS version builds a new one.
+3.0 runs only on Macs with M3 or newer. On a Mac with M1 or M2, keep using 2.x: 2.x releases stay on the [releases page](https://github.com/Lakr233/vphone-cli/releases) with their Launchpad and `VPhone.bundle`, and need the SIP setup in [the 2.21 manual's Host Setup](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/en/get-started/host-setup.md).
+
+Machines created by 2.x keep their configuration and boot in 3.0 on a Mac with M3 or newer. A machine that 2.x set to Apple's boot ROMs starts with the bundle's OpenAVB and OpenSEP instead. Templates are kept per series, so 3.0 does not reuse 2.x templates: the first machine you create for each device and iOS version builds a new one.
 
 ## Version 1.x
 

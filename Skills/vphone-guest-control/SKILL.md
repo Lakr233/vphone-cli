@@ -46,7 +46,7 @@ on); install apps as in [rpc-methods](references/rpc-methods.md#installing-an-ap
    | Call a vphoned method: apps, files, logs, UI tree, processes | [references/rpc-methods.md](references/rpc-methods.md) |
    | Installing an IPA | [references/rpc-methods.md](references/rpc-methods.md#installing-an-app) |
    | roothide vs rootless, installing the bootstrap, ssh, `/rootfs`, handing files to vphoned, `.deb` | [references/guest-layout.md](references/guest-layout.md) |
-   | Black screen, timeouts, AMFI, "guest not connected" (客户机未连接) | [references/troubleshooting.md](references/troubleshooting.md) |
+   | Black screen, timeouts, failed preflight, "guest not connected" (客户机未连接) | [references/troubleshooting.md](references/troubleshooting.md) |
    | A symptom the above does not cover; which research note or source explains it | [references/finding-docs.md](references/finding-docs.md) |
 
 3. **Verify with the guest, not with assumptions.** After an input, take a

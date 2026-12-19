@@ -8,7 +8,7 @@ import Observation
 
 struct VPhoneLaunchpadHostCheck: Identifiable, Equatable {
     enum Kind: String {
-        case appleSilicon
+        case chip
         case macOS
         case physicalMac
         case libraryVolume
@@ -34,8 +34,8 @@ struct VPhoneLaunchpadHostCheck: Identifiable, Equatable {
 @Observable
 final class VPhoneLaunchpadHostSetup {
     private(set) var checks: [VPhoneLaunchpadHostCheck] = [
-        .init(kind: .appleSilicon, title: String(localized: "Apple silicon")),
-        .init(kind: .macOS, title: String(localized: "macOS 15 or later")),
+        .init(kind: .chip, title: String(localized: "Apple M3 or newer")),
+        .init(kind: .macOS, title: String(localized: "macOS 15.2 or later")),
         .init(kind: .physicalMac, title: String(localized: "Physical Mac")),
         .init(kind: .libraryVolume, title: String(localized: "Library on APFS")),
         .init(kind: .developerTools, title: String(localized: "Developer Tools access")),
@@ -128,7 +128,7 @@ final class VPhoneLaunchpadHostSetup {
     /// The checks that need no helper. They run at init, so the
     /// first frame already shows them.
     private func checkLocally() {
-        update(.appleSilicon, Self.appleSilicon())
+        update(.chip, Self.chip())
         update(.macOS, Self.macOSVersion())
         update(.physicalMac, Self.physicalMac())
         update(.libraryVolume, Self.libraryVolume(libraryRoot))
@@ -276,14 +276,48 @@ final class VPhoneLaunchpadHostSetup {
         return Int(value)
     }
 
-    private nonisolated static func appleSilicon() -> (VPhoneLaunchpadStatus, String) {
-        sysctlInt("hw.optional.arm64") == 1 ? (.passed, "arm64") : (.failed, String(localized: "Intel Macs are not supported"))
+    nonisolated static func sysctlString(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else {
+            return nil
+        }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else {
+            return nil
+        }
+        return String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    /// The `hw.cpufamily` of every Apple chip in a Mac before M3: the A12Z of
+    /// the Developer Transition Kit, then M1 and M2 with their Pro, Max and
+    /// Ultra parts. Any other family passes, so a chip newer than this
+    /// Launchpad does too; the bundle's own preflight still checks the host.
+    private nonisolated static let familiesBeforeM3: Set<UInt32> = [
+        UInt32(CPUFAMILY_ARM_VORTEX_TEMPEST),
+        UInt32(CPUFAMILY_ARM_FIRESTORM_ICESTORM),
+        UInt32(CPUFAMILY_ARM_BLIZZARD_AVALANCHE),
+    ]
+
+    private nonisolated static func chip() -> (VPhoneLaunchpadStatus, String) {
+        guard sysctlInt("hw.optional.arm64") == 1 else {
+            return (.failed, String(localized: "Intel Macs are not supported"))
+        }
+        let name = sysctlString("machdep.cpu.brand_string") ?? "arm64"
+        if let family = sysctlInt("hw.cpufamily").map({ UInt32(truncatingIfNeeded: $0) }),
+           familiesBeforeM3.contains(family)
+        {
+            return (.failed, String(localized: "\(name) is not supported. Use vphone 2.x."))
+        }
+        return (.passed, name)
     }
 
     private nonisolated static func macOSVersion() -> (VPhoneLaunchpadStatus, String) {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         let text = "\(version.majorVersion).\(version.minorVersion)"
-        return version.majorVersion >= 15 ? (.passed, text) : (.failed, String(localized: "macOS \(text) is not supported"))
+        let floor = OperatingSystemVersion(majorVersion: 15, minorVersion: 2, patchVersion: 0)
+        return ProcessInfo.processInfo.isOperatingSystemAtLeast(floor)
+            ? (.passed, text)
+            : (.failed, String(localized: "macOS \(text) is not supported"))
     }
 
     private nonisolated static func physicalMac() -> (VPhoneLaunchpadStatus, String) {
@@ -321,7 +355,7 @@ final class VPhoneLaunchpadHostSetup {
 #if DEBUG
     extension VPhoneLaunchpadHostSetup {
         func applyPreview(blocked: Bool) {
-            update(.appleSilicon, (.passed, "arm64"))
+            update(.chip, (.passed, "Apple M4 Pro"))
             update(.macOS, (.passed, "27.0"))
             update(.physicalMac, (.passed, String(localized: "Not a virtual machine")))
             update(.libraryVolume, (.passed, "~/.vphone/machines"))

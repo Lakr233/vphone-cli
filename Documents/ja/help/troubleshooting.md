@@ -2,22 +2,15 @@
 
 表示されている症状やエラーメッセージを探し、その下の対処方法に従ってください。ネットワークの問題については[ネットワーク](../networking/overview.md)をご覧ください。
 
-## 仮想マシンが開く前に `vphone-vm` が強制終了される
+## `host preflight` が失敗する、または仮想マシンが起動しない
 
-これは PV=3 バックエンド（`--backend pv3`）でのみ起こります。デフォルトのバックエンドである `vphone-hv` には、AMFI での許可は不要です。
+vphone は、M3 チップ以降を搭載し macOS 15.2 以降が動作する物理 Mac でのみ動作します。使用している `VPhone.bundle` から事前チェックを実行します。
 
-1. PV=3 用にホストの事前チェックを実行します。
+```sh
+vphone-cli host preflight
+```
 
-   ```sh
-   vphone-cli host preflight --backend pv3
-   ```
-
-   CLI はエンタイトルメントを持たないため強制終了されずに動作を続け、署名された `vphone-vm` を AMFI が拒否した理由を説明できます。
-2. バンドルをビルドし直した場合は、cdhash が変わっています。[旧ホスト設定](../get-started/legacy-sip-host-setup.md)の説明に従い、同梱のヘルパーで新しいバイナリを許可してください。
-
-## `Virtualization is not available on this hardware`
-
-どちらのバックエンドも入れ子では動作しません。別の macOS 仮想マシンの中ではなく、物理 Apple Silicon Mac で直接起動してください。
+足りないものが表示されます。`vphone-hv` は M1 または M2 搭載の Mac や macOS の仮想マシン内では動作しません。M1 と M2 では 2.x のリリースを使ってください。[ダウンロード](../get-started/downloads.md#バージョン-2x)をご覧ください。`com.apple.security.hypervisor` エンタイトルメントのない `vphone-hv` は、破損したバンドルか署名し直されたバンドルのものです。バンドルをインストールし直してください。
 
 ## `vm create` が vphoned の成功を表示したのに、仮想マシンが実行されていない
 
@@ -53,7 +46,7 @@ vphone-cli vm launch <name>
 
 CoreDevice はゲストを有線デバイスとしてペアリングしますが、そのトンネルを維持するのは、いずれかのプログラムがトンネルを使っている間だけです。トンネルがないと、`xcrun xctrace list devices` ではゲストが「Devices Offline」に表示され、`xctrace record --device <UDID>` はデバイスの起動を待ち、約 30 秒であきらめます。Instruments が接続を提案するのはネットワークデバイスだけで、有線デバイスには提案しません。
 
-ゲストの実行中は `vphone-vm` にトンネルを開いたままにさせます。
+ゲストの実行中は `vphone-hv` にトンネルを開いたままにさせます。
 
 - 仮想マシンのウィンドウで **Diagnostics > Keep Developer Tunnel Open** を選びます。すぐに適用され、マシンに保存されます。
 - または、ターミナルで次を実行します。
@@ -64,7 +57,7 @@ CoreDevice はゲストを有線デバイスとしてペアリングしますが
 
   次回の起動から適用されます。`vm info` ではこの設定が `developer tunnel` として表示されます。
 
-vphoned が応答すると、`vphone-vm` はゲストに対して `/usr/bin/devicectl` を実行し、終了するたびに起動し直します。`/usr/bin/devicectl` のない Mac では、仮想マシンのログに `[developer-tunnel]` の行が 1 行表示され、トンネルは維持されません。
+vphoned が応答すると、`vphone-hv` はゲストに対して `/usr/bin/devicectl` を実行し、終了するたびに起動し直します。`/usr/bin/devicectl` のない Mac では、仮想マシンのログに `[developer-tunnel]` の行が 1 行表示され、トンネルは維持されません。
 
 この設定のない bundle では、代わりにターミナルからトンネルを維持できます。`vphone-cli vm info <name>` でゲストの UDID を確認し、次のコマンドを実行したままにします。
 

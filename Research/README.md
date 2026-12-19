@@ -8,12 +8,13 @@ This directory keeps the evidence behind firmware patches, restore and the self-
 
 - `vphone-launchpad`: a Mac app that downloads and installs `VPhone.bundle` and sets up the host. Released separately.
 - `vphone-cli`: prepares firmware, patches it, restores the system, and manages VMs.
-- `vphone-vm`: runs the VM and shows its window.
+- `vphone-hv`: runs the VM on `Hypervisor.framework`, with SIP fully enabled, and shows its window.
 - `vphoned`: the control service inside the VM. The window's features and the API work through it.
 
 | Path | Contents |
 | --- | --- |
-| [`VPhoneExecutable/`](../VPhoneExecutable/) | `vphone-cli`, `vphone-vm`, firmware patching and restore |
+| [`VPhoneExecutable/`](../VPhoneExecutable/) | `vphone-cli`, `vphone-hv`, firmware patching and restore |
+| [`VPhoneHypervisor/`](../VPhoneHypervisor/) | The `Hypervisor.framework` VMM inside `vphone-hv` |
 | [`VPhoneKit/`](../VPhoneKit/) | Shared host libraries and API client |
 | [`VPhoneDaemon/`](../VPhoneDaemon/) | `vphoned` |
 | [`VPhoneGuestComponents/`](../VPhoneGuestComponents/) | Hooks and helper programs inside the VM |

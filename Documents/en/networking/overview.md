@@ -1,15 +1,16 @@
 # Networking
 
-Each VM has one network mode. This page shows how to pick it and how to unplug a running VM's network; the other pages in this section cover tunnel mode, addresses, port forwarding, names and machines reaching each other.
+Each VM has one network mode. This page shows how to pick it and how to unplug a running VM's network; the other pages in this section cover tunnel mode, addresses, port forwarding and names.
 
 ## Network modes
 
 | Mode | How the guest reaches the internet | Use it when |
 | --- | --- | --- |
-| `nat` | Virtualization.framework's built-in NAT | The default. The Mac has no VPN, or the VPN does not need to carry the guest. |
-| `bridged` | Directly on a physical interface of the Mac, with its own address on that network | The guest has to be reachable from other machines on the LAN. |
-| [`tunnel`](tunnel.md) | Through ordinary connections that `vphone-vm` opens on the Mac | The Mac's traffic goes through a VPN or a proxy app, and the guest's traffic must follow it. |
+| `nat` | Through ordinary connections that `vphone-hv` opens on the Mac | The default. |
+| [`tunnel`](tunnel.md) | The same way, and the guest's connections can also go through a SOCKS5 proxy | A tool on the Mac has to observe or filter the guest's connections. |
 | `none` | No network device | The guest must stay offline. |
+
+In `nat` and `tunnel` the guest's network card is implemented inside `vphone-hv`, and the guest's connections follow the Mac's routing table like any other app's, so a VPN or a proxy app on the Mac carries them. See [How it works](tunnel.md#how-it-works).
 
 The mode is stored in the VM's `config.plist` and read when the VM starts, so a change applies from the next launch.
 
@@ -46,12 +47,12 @@ vphone-cli vm network <name> --link up     # plug it back in
 The guest sees the link drop and come back. The same request is available on `vphone.sock` as `{"t":"network"}`, with `"link":"down"` or `"link":"up"`.
 
 > [!NOTE]
-> A running VM cannot move to another network. Virtualization accepts the change and then stops the VM with an internal error, so `vm network` only ever puts back the network the VM started on. To change the mode, use `vm config` and restart the VM.
+> A running VM cannot move to another network: `vm network` only plugs the cable back into the network the VM started on. To change the mode, use `vm config` and restart the VM.
 
 ## See also
 
 - [Optional guest SOCKS5 server](../../../Addons/SOCKS5/README.md) for TCP connections and UDP datagrams through a NAT guest.
-- [Tunnel mode](tunnel.md): a Mac behind a VPN or proxy app
-- [MAC and IP addresses](addresses.md): the saved MAC, leases held by old MACs, fixed addresses
+- [Tunnel mode](tunnel.md): guest connections through a SOCKS5 proxy
+- [MAC and IP addresses](addresses.md): the saved MAC and fixed addresses
 - [Port forwarding](port-forwarding.md): carry a port on the Mac into the guest
-- [Names on the network](names.md) and [Machines reaching each other](peers.md)
+- [Names on the network](names.md): the guest's `.local` name and the Mac's name in the guest

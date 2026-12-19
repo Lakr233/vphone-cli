@@ -282,7 +282,7 @@ public enum VPhoneBundleTransfer {
         return info.st_mode & S_IFMT
     }
 
-    /// A VM export never needs a link that leaves the bundle, and vphone-vm
+    /// A VM export never needs a link that leaves the bundle, and vphone-hv
     /// and vphone-cli open, overwrite and chmod the bundle's files, so an
     /// absolute or escaping link would reach host files as the importing user.
     /// Relative links that stay inside, such as those in an unpacked

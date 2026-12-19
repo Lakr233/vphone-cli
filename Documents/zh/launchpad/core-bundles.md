@@ -18,7 +18,7 @@
    vphone-launchpad-cli bundle install-local .build/XcodeBundle/Build/Products/Debug/VPhone.bundle
    ```
 
-   确切的版本号见安装结果和 `bundle list`。使用 PV=3 后端的虚拟机还需要允许新的 `vphone-vm` cdhash，请参阅[旧版宿主机设置](../get-started/legacy-sip-host-setup.md)。
+   确切的版本号见安装结果和 `bundle list`。
 
 3. 把现有虚拟机迁移到该版本。`--update-environment` 还会重新部署新的 vphoned 和 hook dylib，并要求虚拟机处于停止状态：
 
@@ -71,7 +71,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 
 | 层 | 内容 | 来源 |
 | --- | --- | --- |
-| Host Programs（宿主机程序） | `vphone-cli`、`vphone-hv`、`vphone-vm` | 每条命令都取自绑定的 bundle。新的绑定在下次启动时生效。 |
+| Host Programs（宿主机程序） | `vphone-cli`、`vphone-hv` | 每次执行命令时都使用绑定的 bundle。新的绑定在下次启动时生效。 |
 | Guest Environment（客户机环境） | vphoned 和 hook dylib | 创建时由 `cfw install` 安装，之后由 `cfw update-environment`（虚拟机须停止）更新。 |
 | Boot Chain（启动链） | 打过补丁的固件、恢复、CFW 补丁 | 创建时由 `fw patch`、`restore` 和 `cfw install` 生成。 |
 

@@ -401,30 +401,60 @@ struct ManifestTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let net = VPhoneVirtualMachineManifest.NetworkConfig(mode: .bridged, macAddress: "", bridgeInterface: "en0")
+        let net = VPhoneVirtualMachineManifest.NetworkConfig(mode: .tunnel, macAddress: "02:11:22:33:44:55")
         let url = dir.appendingPathComponent("config.plist")
         try sampleManifest().updating(networkConfig: net).write(to: url)
         let loaded = try VPhoneVirtualMachineManifest.load(from: url)
 
-        #expect(loaded.networkConfig.mode == .bridged)
-        #expect(loaded.networkConfig.bridgeInterface == "en0")
+        #expect(loaded.networkConfig.mode == .tunnel)
+        #expect(loaded.networkConfig.macAddress == "02:11:22:33:44:55")
     }
 
-    /// Manifests written before bridgeInterface existed omit that key; they must
-    /// still decode, with bridgeInterface defaulting to nil.
-    @Test func `decodes manifest without bridge interface key`() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+    /// A 2.x configuration may still carry the backend it ran on, bridged
+    /// networking with its interface, and the nat peers flag. It loads: the
+    /// backend and the flags are ignored, bridged becomes nat, and the Apple
+    /// ROMs it names stay named until `adoptBundledROMs` replaces them.
+    @Test func `decodes a 2.x manifest with a backend and bridged networking`() throws {
+        let data = try PropertyListEncoder().encode(sampleManifest())
+        var plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        plist["backend"] = "pv3"
+        var net = try #require(plist["networkConfig"] as? [String: Any])
+        net["mode"] = "bridged"
+        net["bridgeInterface"] = "en0"
+        net["reachesPeers"] = true
+        net["ipv4"] = ["address": "203.0.113.50", "prefixLength": 24, "router": "203.0.113.1", "dns": ["203.0.113.2"]]
+        plist["networkConfig"] = net
+        let legacy = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
 
-        let url = dir.appendingPathComponent("config.plist")
-        try sampleManifest().write(to: url) // default network → bridgeInterface nil
-        let text = try String(contentsOf: url, encoding: .utf8)
-        #expect(!text.contains("bridgeInterface")) // nil optional is omitted from the plist
+        let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: legacy)
+        #expect(loaded.networkConfig.mode == .nat)
+        #expect(loaded.networkConfig.ipv4 == nil, "the LAN address bridged used is dropped")
+        #expect(loaded.cpuCount == 8)
+        #expect(loaded.romImages?.avpBooter == "AVPBooter.vresearch1.bin")
+        #expect(loaded.romImages?.avpSEPBooter == "AVPSEPBooter.vresearch1.bin")
 
-        let loaded = try VPhoneVirtualMachineManifest.load(from: url)
-        #expect(loaded.networkConfig.bridgeInterface == nil)
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .xml
+        let rewritten = try #require(String(data: encoder.encode(loaded), encoding: .utf8))
+        for key in ["backend", "bridgeInterface", "reachesPeers", "bridged"] {
+            #expect(!rewritten.contains(key))
+        }
+    }
+
+    /// Only a bridged configuration loses its fixed address; nat keeps it.
+    @Test func `a nat configuration keeps its fixed address`() throws {
+        let loaded = try decodeManifest(networkConfig: [
+            "mode": "nat", "macAddress": "",
+            "ipv4": ["address": "192.168.127.20", "prefixLength": 24, "router": "192.168.127.1"],
+        ])
+        #expect(loaded.networkConfig.ipv4?.address == "192.168.127.20")
+        #expect(loaded.networkConfig.ipv4?.router == "192.168.127.1")
+    }
+
+    @Test func `an unknown network mode still fails to decode`() throws {
+        #expect(throws: DecodingError.self) {
+            try decodeManifest(networkConfig: ["mode": "vmnet-host"])
+        }
     }
 
     // MARK: - File names
@@ -644,23 +674,6 @@ struct ManifestTests {
         #expect(again.networkConfig.interceptDNS == "1.1.1.1")
     }
 
-    @Test func `backend defaults to hypervisor and round-trips through plist and edits`() throws {
-        let legacy = sampleManifest()
-        #expect(legacy.backend == nil)
-        #expect(legacy.effectiveBackend == .hypervisor)
-
-        for choice in VPhoneBackend.allCases {
-            let original = sampleManifest().updating(backend: choice)
-            let data = try PropertyListEncoder().encode(original)
-            let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
-            #expect(loaded.backend == choice)
-            #expect(loaded.effectiveBackend == choice)
-            #expect(loaded.updating(cpuCount: 4).backend == choice)
-            #expect(loaded.updating(guestDevice: .default).backend == choice)
-            #expect(loaded.updating(romImages: .default).backend == choice)
-        }
-    }
-
     @Test func `hypervisor boot planner stages Preboot firmware and exposes stagedFirmwareDirectory`() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let preboot = root.appendingPathComponent("preboot", isDirectory: true)
@@ -709,7 +722,7 @@ struct ManifestTests {
         #expect(VPhoneHypervisorBootPlanner.readBootManifestHash(in: bundleDir) == hash)
     }
 
-    @Test func `boot command forwards unified arguments for both hypervisor and pv3`() throws {
+    @Test func `boot command forwards its arguments to vphone-hv`() throws {
         let configURL = URL(fileURLWithPath: "/tmp/vm/config.plist")
         let ipaURL = URL(fileURLWithPath: "/tmp/app.ipa")
         let hvBoot = VPhoneBootCommand(
@@ -720,7 +733,6 @@ struct ManifestTests {
             kernelDebugPort: 6500,
             vphonedBin: "/tmp/custom.vphoned",
             installIPA: ipaURL,
-            backend: .hypervisor,
         )
         #expect(hvBoot.bootArguments == [
             "--config", configURL.path,
@@ -730,29 +742,15 @@ struct ManifestTests {
             "--vphoned-bin", "/tmp/custom.vphoned",
             "--kernel-debug-port", "6500",
             "--install-ipa", ipaURL.path,
-            "--backend", "hypervisor",
         ])
 
         let hvDFUBoot = VPhoneBootCommand(
             config: configURL,
             dfu: true,
-            backend: .hypervisor,
         )
         #expect(hvDFUBoot.bootArguments == [
             "--config", configURL.path,
             "--dfu",
-            "--backend", "hypervisor",
-        ])
-
-        let pv3Boot = VPhoneBootCommand(
-            config: configURL,
-            dfu: true,
-            backend: .pv3,
-        )
-        #expect(pv3Boot.bootArguments == [
-            "--config", configURL.path,
-            "--dfu",
-            "--backend", "pv3",
         ])
     }
 

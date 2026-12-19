@@ -5,7 +5,7 @@ import Foundation
 ///
 /// A machine is made of three layers that come from a bundle at different
 /// times:
-/// - the host programs (`vphone-cli`, `vphone-vm`), taken from `bundle` on
+/// - the host programs (`vphone-cli`, `vphone-hv`), taken from `bundle` on
 ///   every command, so changing it takes effect on the next start;
 /// - the guest environment (vphoned and the hook dylibs), copied in by
 ///   `cfw install` and again by `cfw update-environment`;

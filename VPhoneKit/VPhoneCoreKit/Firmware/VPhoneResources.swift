@@ -42,11 +42,10 @@ public struct VPhoneResources: Sendable {
     ///
     /// Foundation's version standardizes as well as resolves, and on macOS that
     /// means dropping a leading `/private`: a binary that really lives at
-    /// `/private/tmp/x/vphone-vm` comes back as `/tmp/x/vphone-vm`. Both open
-    /// the same file, but only one is the path the kernel records — and an AMFI
-    /// allowlist is matched against the kernel's spelling, so the other one
-    /// silently allows nothing. `realpath` resolves every component and keeps
-    /// `/private`.
+    /// `/private/tmp/x/vphone-hv` comes back as `/tmp/x/vphone-hv`. Both open
+    /// the same file, but only one is the path the kernel records, which is
+    /// what a process path from `proc_pidpath` is compared against. `realpath`
+    /// resolves every component and keeps `/private`.
     ///
     /// A path that does not resolve (it does not exist yet) is returned as it
     /// came in; the caller is better placed to say what is missing.
@@ -56,7 +55,7 @@ public struct VPhoneResources: Sendable {
         return URL(fileURLWithPath: String(cString: resolved))
     }
 
-    /// A companion binary shipped beside this one — today only `vphone-vm`.
+    /// A companion binary shipped beside this one, such as `vphone-hv`.
     ///
     /// The layout is the same in both places we ever run from — `.build/release`
     /// during development and `Contents/MacOS` in the bundle — so resolving a

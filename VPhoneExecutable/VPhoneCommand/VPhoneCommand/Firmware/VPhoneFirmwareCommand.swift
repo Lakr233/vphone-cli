@@ -532,10 +532,8 @@ struct VPhoneFirmwareSetPatchesCommand: ParsableCommand {
         lists each patch whose new state has not reached the guest, by where it
         lands and the step that delivers it:
 
-          AVPBooter                     `fw patch`; read at the next boot. Needs
-                                        the restore tree (`--keep-artifacts`).
-                                        A machine booting OpenAVB has no
-                                        AVPBooter to patch.
+          AVPBooter                     nothing: every machine boots the
+                                        bundle's OpenAVB, which is not patched.
           kernelcache                   `cfw update-kernel` (root), which keeps the
                                         guest's data (no restore). On a VM whose
                                         system was customised before its

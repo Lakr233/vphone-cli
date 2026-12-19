@@ -7,36 +7,29 @@ public enum VPhoneBundleOperations {
         public let cpuCount: UInt
         public let memoryMB: UInt64
         public let diskSizeGB: UInt64
-        public let romSource: URL
-        public let sepromSource: URL
         public let networkConfig: VPhoneVirtualMachineManifest.NetworkConfig
-        public let backend: VPhoneBackend?
 
         public init(
             name: String,
             cpuCount: UInt,
             memoryMB: UInt64,
             diskSizeGB: UInt64,
-            romSource: URL,
-            sepromSource: URL,
             networkConfig: VPhoneVirtualMachineManifest.NetworkConfig = .default,
-            backend: VPhoneBackend? = nil,
         ) {
             self.name = name; self.cpuCount = cpuCount; self.memoryMB = memoryMB
-            self.diskSizeGB = diskSizeGB; self.romSource = romSource; self.sepromSource = sepromSource
+            self.diskSizeGB = diskSizeGB
             self.networkConfig = networkConfig
-            self.backend = backend
         }
     }
 
-    /// The boot ROM new machines get: this bundle's OpenAVB.
-    public static func defaultROMSource() -> URL {
-        VPhoneBootROM.openAVBSource()
+    /// The boot ROM machines get: this bundle's OpenAVB.
+    public static func defaultROMSource(resources: VPhoneResources = .resolve()) -> URL {
+        VPhoneBootROM.openAVBSource(resources: resources)
     }
 
-    /// The SEP ROM new machines get: this bundle's OpenSEP.
-    public static func defaultSEPROMSource() -> URL {
-        VPhoneSEPROM.openSEPSource()
+    /// The SEP ROM machines get: this bundle's OpenSEP.
+    public static func defaultSEPROMSource(resources: VPhoneResources = .resolve()) -> URL {
+        VPhoneSEPROM.openSEPSource(resources: resources)
     }
 
     /// Public because `vm import` validates the name it is about to place into
@@ -47,7 +40,12 @@ public enum VPhoneBundleOperations {
         }
     }
 
-    public static func create(_ spec: NewBundleConfiguration, in library: VPhoneLibrary) throws -> VPhoneBundle {
+    /// A new machine in `library`, with the ROMs from `resources`.
+    public static func create(
+        _ spec: NewBundleConfiguration,
+        in library: VPhoneLibrary,
+        resources: VPhoneResources = .resolve(),
+    ) throws -> VPhoneBundle {
         try requireValidName(spec.name)
         let fm = FileManager.default
         let dir = library.url(forName: spec.name)
@@ -80,12 +78,14 @@ public enum VPhoneBundleOperations {
             // SEP storage: 512 KB of initialized zero bytes.
             try Data(count: 512 * 1024).write(to: dir.appendingPathComponent("SEPStorage"))
 
-            // ROMs. Each keeps the name of its kind, so `fw patch` finds an
-            // Apple boot ROM to patch and leaves OpenAVB alone.
-            let romName = try bootROMKind(of: spec.romSource).fileName
-            let sepromName = try sepROMKind(of: spec.sepromSource).fileName
-            try fm.copyItem(at: spec.romSource, to: dir.appendingPathComponent(romName))
-            try fm.copyItem(at: spec.sepromSource, to: dir.appendingPathComponent(sepromName))
+            // ROMs: this bundle's OpenAVB and OpenSEP, each under the name of
+            // its kind.
+            let romSource = defaultROMSource(resources: resources)
+            let sepromSource = defaultSEPROMSource(resources: resources)
+            let romName = try bootROMKind(of: romSource).fileName
+            let sepromName = try sepROMKind(of: sepromSource).fileName
+            try fm.copyItem(at: romSource, to: dir.appendingPathComponent(romName))
+            try fm.copyItem(at: sepromSource, to: dir.appendingPathComponent(sepromName))
 
             // Manifest.
             let manifest = VPhoneVirtualMachineManifest(
@@ -93,7 +93,6 @@ public enum VPhoneBundleOperations {
                 memorySize: spec.memoryMB * 1024 * 1024,
                 networkConfig: spec.networkConfig,
                 romImages: .init(avpBooter: romName, avpSEPBooter: sepromName),
-                backend: spec.backend,
             )
             try manifest.write(to: dir.appendingPathComponent("config.plist"))
 
@@ -119,17 +118,13 @@ public enum VPhoneBundleOperations {
 
     /// Makes `source` the machine's boot ROM: copies it into the folder under
     /// the name of its kind, unless it is already that file, and points
-    /// `romImages.avpBooter` at it. vphone-vm reads the ROM when the machine
-    /// starts, so a running machine takes it from its next start.
+    /// `romImages.avpBooter` at it, from the machine's next start.
     ///
     /// The ROM it replaces stays in the folder. An Apple ROM there carries the
-    /// digest patch `fw patch` applied, which a fresh copy from the framework
-    /// would not, so going back to it needs only this call again.
-    ///
-    /// Only normal boot reads the ROM after a restore, and both ROMs load the
-    /// same patched LLB, so a restored machine can change ROM without another
-    /// restore. A restore through OpenAVB needs a bundle that uploads the iBSS
-    /// identity, which bundles from before OpenAVB do not.
+    /// digest patch `fw patch` applied. Boot only ever uses OpenAVB
+    /// (`VPhoneHypervisorBootPlanner.resolveOpenAVB`), and both ROMs load the
+    /// same patched LLB, so a restored machine changes ROM without another
+    /// restore.
     @discardableResult
     public static func installBootROM(from source: URL, in bundle: VPhoneBundle) throws -> VPhoneBundle {
         let name = try bootROMKind(of: source).fileName
@@ -172,6 +167,38 @@ public enum VPhoneBundleOperations {
         return try write(romImages: images, to: bundle)
     }
 
+    // MARK: - Adopting the bundle's ROMs
+
+    /// Makes this bundle's OpenAVB and OpenSEP the machine's ROMs wherever its
+    /// manifest names another kind, as a machine created by 2.x with Apple's
+    /// ROMs does, or names none or a file that cannot be read. Boot uses the
+    /// open ROMs either way (`VPhoneHypervisorBootPlanner.resolveOpenAVB` and
+    /// `resolveOpenSEP`); this records them in the folder, so the manifest
+    /// names what boots. The files it replaces stay in the folder, and a
+    /// machine that already names both comes back unchanged, without a write.
+    @discardableResult
+    public static func adoptBundledROMs(in bundle: VPhoneBundle, resources: VPhoneResources = .resolve()) throws -> VPhoneBundle {
+        var adopted = bundle
+        if recordedROM(adopted.manifest.romImages?.avpBooter, in: adopted).flatMap(VPhoneBootROM.kind(at:)) != .openAVB {
+            // An OpenAVB already in the folder is named, not replaced.
+            let own = adopted.url.appendingPathComponent(VPhoneBootROM.openAVB.fileName)
+            let source = VPhoneBootROM.kind(at: own) == .openAVB ? own : defaultROMSource(resources: resources)
+            adopted = try installBootROM(from: source, in: adopted)
+        }
+        if recordedROM(adopted.manifest.romImages?.avpSEPBooter, in: adopted).flatMap(VPhoneSEPROM.kind(at:)) != .openSEP {
+            let own = adopted.url.appendingPathComponent(VPhoneSEPROM.openSEP.fileName)
+            let source = VPhoneSEPROM.kind(at: own) == .openSEP ? own : defaultSEPROMSource(resources: resources)
+            adopted = try installSEPROM(from: source, in: adopted)
+        }
+        return adopted
+    }
+
+    /// The ROM file `name` in the machine folder, or nil when the manifest
+    /// names none or a name that is not one plain file name.
+    private static func recordedROM(_ name: String?, in bundle: VPhoneBundle) -> URL? {
+        name.flatMap { try? bundle.manifest.resolve(path: $0, in: bundle.url) }
+    }
+
     /// Copies `source` into the folder as `name`, unless it is already that
     /// file, replacing an earlier copy in one step.
     private static func placeROM(from source: URL, named name: String, in bundle: VPhoneBundle) throws {
@@ -210,19 +237,16 @@ public enum VPhoneBundleOperations {
         memoryMB: UInt64?,
         minimumMemoryMB: UInt64?? = nil,
         networkMode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode? = nil,
-        bridgeInterface: String? = nil,
         networkEdit: VPhoneNetworkEdit = VPhoneNetworkEdit(),
         unlocksAtStartup: Bool? = nil,
         syncsHostLocation: Bool? = nil,
         holdsDeveloperTunnel: Bool? = nil,
         hardwareBluetooth: Bool? = nil,
         bluetoothCapture: Bool? = nil,
-        backend: VPhoneBackend? = nil,
     ) throws -> VPhoneBundle {
         let bundle = try library.bundle(named: name)
         var edit = networkEdit
         edit.mode = networkMode ?? edit.mode
-        edit.bridgeInterface = bridgeInterface ?? edit.bridgeInterface
         let network = edit.isEmpty
             ? nil
             : try VPhoneNetworking.merge(into: bundle.manifest.networkConfig, edit: edit)
@@ -239,7 +263,6 @@ public enum VPhoneBundleOperations {
             holdsDeveloperTunnel: holdsDeveloperTunnel,
             hardwareBluetooth: hardwareBluetooth,
             bluetoothCapture: bluetoothCapture,
-            backend: backend,
         )
         try updated.write(to: bundle.configURL)
         try VPhoneHostFilePermissions.makeAccessible(at: bundle.configURL)
@@ -451,7 +474,7 @@ public enum VPhoneBundleOperations {
     /// Give a copied bundle a new identity on its next start.
     ///
     /// The identity is the ECID, kept in `config.plist` as `machineIdentifier`.
-    /// `vphone-vm` creates a new one, and a new MAC address, when either is
+    /// `vphone-hv` creates a new one, and a new MAC address, when either is
     /// empty, and the guest derives its UDID, Wi-Fi/Bluetooth MACs and USB
     /// serial from that ECID at boot. `udid-prediction.txt` only records the
     /// old one and is rewritten on every start.

@@ -18,7 +18,7 @@ Launchpad의 각 머신은 설치된 `VPhone.bundle` 버전 하나, 즉 코어 �
    vphone-launchpad-cli bundle install-local .build/XcodeBundle/Build/Products/Debug/VPhone.bundle
    ```
 
-   정확한 버전은 설치 결과와 `bundle list`에 표시됩니다. PV=3 백엔드를 사용하는 머신은 새 `vphone-vm` cdhash도 허용해야 합니다. [구버전 호스트 설정](../get-started/legacy-sip-host-setup.md)을 참고하세요.
+   정확한 버전은 설치 결과와 `bundle list`에 표시됩니다.
 
 3. 기존 머신을 그 빌드로 옮깁니다. `--update-environment`는 새 vphoned와 훅 dylib도 다시 배포하며, 머신이 중지되어 있어야 합니다.
 
@@ -71,7 +71,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 
 | 계층 | 내용 | 출처 |
 | --- | --- | --- |
-| Host Programs(호스트 프로그램) | `vphone-cli`, `vphone-hv`, `vphone-vm` | 명령을 실행할 때마다 연결된 번들에서. 새 연결은 다음 시작부터 적용됩니다. |
+| Host Programs(호스트 프로그램) | `vphone-cli`, `vphone-hv` | 명령을 실행할 때마다 연결된 번들에서. 새 연결은 다음 시작부터 적용됩니다. |
 | Guest Environment(게스트 환경) | vphoned와 훅 dylib | 생성 시 `cfw install`, 이후에는 `cfw update-environment`(중지된 머신). |
 | Boot Chain(부트 체인) | 패치된 펌웨어, 복원, CFW 패치 | 생성 시 `fw patch`, `restore`, `cfw install`. |
 

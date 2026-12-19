@@ -1,8 +1,9 @@
-// vphone-hv — the Full-SIP Hypervisor.framework virtual iPhone process.
+// vphone-hv — the process that runs a guest on Hypervisor.framework.
 //
-// Carries ONLY the public `com.apple.security.hypervisor` entitlement (zero
-// private virtualization entitlements), and shares 100% of host services and
-// AppKit/SwiftUI UI with `vphone-vm` through `VPhoneVirtualMachineKit`.
+// Carries only the public `com.apple.security.hypervisor` entitlement, so it
+// runs with SIP fully enabled. The unentitled vphone-cli starts this process
+// for the boot; the VMM itself is `libvphone_hv.a`, and the host services and
+// AppKit/SwiftUI UI are `VPhoneVirtualMachineKit`.
 
 import ArgumentParser
 import Darwin
@@ -24,37 +25,17 @@ if CommandLine.arguments.dropFirst().contains("--fw-dir") {
     exit(vphone_hv_cli_main(CommandLine.argc, CommandLine.unsafeArgv))
 }
 
-// 3. Shared VPhoneVirtualMachineKit host services + GUI/headless launch.
+// 3. Host services + GUI/headless launch.
+
+// This process writes to sockets and pipes whose far end can vanish at any time:
+// the guest network's host connections, vphone.sock clients, the camera and
+// control channels. A write to a closed one raises SIGPIPE, whose default action
+// kills the process and the guest with it. Ignore it once for the whole process
+// so every such write fails with EPIPE, which each caller already handles.
 signal(SIGPIPE, SIG_IGN)
+
+// One line at a time when redirected to a file or pipe too, so a launch log is
+// readable while the guest runs instead of only after the process exits.
 setvbuf(stdout, nil, _IOLBF, 0)
 
-let hypervisorHooks = VPhoneHypervisorHooks(
-    sessionCreate: vphone_hv_session_create,
-    sessionStart: vphone_hv_session_start,
-    sessionStop: vphone_hv_session_stop,
-    sessionDestroy: vphone_hv_session_destroy,
-    sessionIsRunning: vphone_hv_session_is_running,
-    sessionPause: vphone_hv_session_pause,
-    sessionResume: vphone_hv_session_resume,
-    sessionIsPaused: vphone_hv_session_is_paused,
-    sessionSetNetLink: vphone_hv_session_set_net_link,
-    sessionGetNetLink: vphone_hv_session_get_net_link,
-    sessionBalloonQuery: vphone_hv_session_balloon_query,
-    sessionBalloonConfigure: vphone_hv_session_balloon_configure,
-    sessionGetGdbPort: vphone_hv_session_get_gdb_port,
-    sessionGetRamView: vphone_hv_session_get_ram_view,
-    sessionSetMetalLayer: vphone_hv_session_set_metal_layer,
-    sessionSetUIVisible: vphone_hv_session_set_ui_visible,
-    sessionPresentExistingFrame: vphone_hv_session_present_existing_frame,
-    sessionCopyCGImage: vphone_hv_session_copy_cgimage,
-    sessionGetDisplaySize: vphone_hv_session_get_display_size,
-    sessionGetFrameCount: vphone_hv_session_get_frame_count,
-    sessionSendTouch: vphone_hv_session_send_touch,
-    sessionSendKey: vphone_hv_session_send_key,
-)
-
-VPhoneGuestApp.run(
-    VPhoneBootCommand.parseOrExit(),
-    defaultBackend: .hypervisor,
-    hypervisorHooks: hypervisorHooks,
-)
+VPhoneGuestApp.run(VPhoneBootCommand.parseOrExit())

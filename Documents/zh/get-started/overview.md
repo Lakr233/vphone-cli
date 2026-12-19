@@ -7,7 +7,7 @@ vphone-cli 在 Apple Silicon Mac 上运行虚拟 iPhone。本页介绍它能做�
 
 ![在 macOS 上运行的虚拟 iPhone](../../demo.jpeg)
 
-vphone-cli 在 Apple Silicon Mac 上运行 iOS 与 cloudOS，适用于安全研究、逆向工程和调试。使用 [`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md)（`vphone-hv`）时，可直接基于 Apple 公开的 `Hypervisor.framework` 在 **Full SIP（`csrutil status: enabled`）** 下运行；旧版 `Virtualization.framework` PV=3（`vphone-vm`）后端仍保留在 `VPhone.bundle` 中。
+vphone-cli 在 Apple Silicon Mac 上运行 iOS 与 cloudOS，适用于安全研究、逆向工程和调试。通过 [`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md)（`vphone-hv`），它直接基于 Apple 公开的 `Hypervisor.framework`，在**系统完整性保护（SIP）完全启用**（`csrutil status: enabled`）的状态下运行。
 
 ## 功能
 
@@ -19,22 +19,21 @@ vphone-cli 在 Apple Silicon Mac 上运行 iOS 与 cloudOS，适用于安全研�
 
 ## 系统要求
 
-- 一台搭载 M3 或更新芯片的实体 Apple Silicon Mac，运行 macOS 15.2 或更新版本。无法在 macOS 虚拟机中使用。M1 和 M2 未经测试。
+- 一台搭载 M3 或更新芯片的实体 Apple Silicon Mac，运行 macOS 15.2 或更新版本。无法在 macOS 虚拟机中使用。搭载 M1 或 M2 的 Mac 请使用 2.x 版本，见[下载](downloads.md#2x-版本)。
 - 足够的磁盘空间。每台虚拟机默认使用 64 GB 虚拟磁盘，固件另外占用空间。
 - 网络连接。恢复系统时需要在线获取签名票据。
-- 无需更改宿主机安全设置。SIP 保持完全启用，不用进入 macOS 恢复环境，也不用配置 AMFI 允许列表。请参阅[宿主机设置](host-setup.md)。只有可选的 PV=3 后端（`vphone-vm`）需要放宽 SIP，请参阅[旧版宿主机设置](legacy-sip-host-setup.md)。
+- 无需更改宿主机安全设置。SIP 保持完全启用，不用进入 macOS 恢复环境。请参阅[宿主机设置](host-setup.md)。
 
-## 五个程序
+## 四个程序
 
 | 程序 | 作用 |
 | --- | --- |
-| `vphone-hv` | 默认 Full SIP `Hypervisor.framework` 虚拟机监控程序（`VPhoneHypervisor`），仅需 `com.apple.security.hypervisor`（已内置于 `VPhone.bundle`，也支持独立编译）。 |
+| `vphone-hv` | 虚拟机与窗口进程。它基于 Apple 公开的 `Hypervisor.framework` 运行客户机，仅携带 `com.apple.security.hypervisor` 授权（`VPhoneHypervisor`，也可单独构建）。 |
 | `vphone-launchpad` | Mac App，负责下载和安装 `VPhone.bundle` 并管理虚拟机。单独发布。 |
 | `vphone-cli` | 准备固件、打补丁、恢复系统、管理虚拟机。 |
-| `vphone-vm` | 可选的 `Virtualization.framework` PV=3 高级安全研究虚拟机与窗口进程（`--backend pv3`）。 |
 | `vphoned` | 虚拟机中的控制服务。窗口中的功能和 API 都通过它实现。 |
 
-`vphone-cli`、`vphone-hv`、`vphone-vm` 和 `vphoned` 一起包含在 `VPhone.bundle` 中。Launchpad 通过该 bundle 中的 `vphone-cli` 管理每台虚拟机；你也可以在终端中直接运行 `vphone-cli`。
+`vphone-cli`、`vphone-hv` 和 `vphoned` 一起包含在 `VPhone.bundle` 中。Launchpad 通过该 bundle 中的 `vphone-cli` 管理每台虚拟机；你也可以在终端中直接运行 `vphone-cli`。
 
 ## 另请参阅
 

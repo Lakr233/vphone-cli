@@ -1,6 +1,6 @@
 # 터널 모드
 
-Mac의 트래픽이 VPN이나 프록시 앱을 거치고 게스트의 트래픽도 같은 경로를 따라야 할 때 `tunnel` 모드를 사용하세요. `nat`와 `bridged`에서는 게스트의 패킷이 VPN을 우회합니다.
+게스트의 연결을 SOCKS5 프록시로 보내 Mac의 도구가 그 연결을 관찰하거나 걸러 내게 하려면 `tunnel` 모드를 사용하세요. 그 밖에는 `nat`와 같게 동작합니다. 두 모드 모두 게스트의 네트워크를 `vphone-hv` 안에서 실행하므로, 어느 모드에서든 게스트의 트래픽은 Mac의 VPN이나 프록시 앱을 따릅니다. 게스트에서 보이는 것, 제한 사항, 동작 원리에 관한 섹션은 `nat`에도 그대로 적용됩니다.
 
 ## 켜기
 
@@ -28,10 +28,10 @@ Launchpad에서는 머신의 Settings…에 있는 Network 섹션에서 `tunnel`
    vphone-launchpad-cli guest rpc <name> apps.open_url '{"url":"https://example.com"}'
    ```
 
-4. Mac에서 연결이 `vphone-vm`에 속하고 VPN의 주소를 사용하는지 확인합니다.
+4. Mac에서 연결이 `vphone-hv`에 속하고 VPN의 주소를 사용하는지 확인합니다.
 
    ```sh
-   lsof -nP -a -i -p "$(pgrep -f 'vphone-vm.*<name>')"
+   lsof -nP -a -i -p "$(pgrep -f 'vphone-hv.*<name>')"
    ```
 
 ## 게스트에서 보이는 것
@@ -99,13 +99,11 @@ Launchpad에서 시작한 VM은 Launchpad의 환경을 받으며, 여기에는 �
 - **IPv4만 지원합니다.** 게스트는 IPv6 주소를 받지 않으며, IPv6 트래픽은 버려집니다.
 - **포워딩된 포트를 제외하면 아웃바운드만 가능합니다.** [포트 포워딩](port-forwarding.md)에 나열된 포트 외에는 Mac이나 LAN의 어떤 것도 이 네트워크로 게스트에 접근할 수 없습니다. USB 접근(`iproxy`, `ideviceinstaller`)과 `vphone.sock`은 게스트 네트워크를 사용하지 않으므로 계속 동작합니다. `.local` 이름도 USB 링크로 게스트에 도달합니다. [네트워크상의 이름](names.md)을 참고하세요.
 - **ping은 게이트웨이까지만 도달합니다.** 인터넷으로의 ICMP는 전달되지 않으므로, TCP와 UDP가 동작하더라도 게스트에서 `ping 1.1.1.1`은 실패합니다.
-- **처리량은 `vphone-vm`에 의해 제한됩니다.** 모든 패킷이 그 프로세스에서 처리됩니다. 다운로드와 동영상은 동작하지만, VPN이 없다면 `nat`가 더 빠릅니다.
+- **처리량은 `vphone-hv`에 의해 제한됩니다.** 모든 패킷이 그 프로세스에서 처리됩니다. 다운로드와 동영상은 동작합니다.
 
 ## 동작 원리
 
-VPN이 Mac의 기본 경로를 차지하고 있으면(WireGuard, Cloudflare WARP, 또는 Surge나 Clash처럼 TUN 모드로 동작하는 프록시 앱), `nat`와 `bridged`가 물리 인터페이스로 내보내는 패킷은 VPN을 건너뜁니다. 그 패킷은 암호화되지 않은 채 나가거나 아예 나가지 못합니다.
-
-`tunnel` 모드에서는 게스트의 네트워크 카드가 `vphone-vm` 안에 구현됩니다. 게이트웨이에 대한 DHCP, ARP, ping에 응답하고, 게스트의 각 TCP 연결과 UDP 흐름을 Mac의 일반 소켓으로 바꿉니다. 이 소켓은 다른 앱과 마찬가지로 Mac의 라우팅 테이블을 따르므로 VPN이 이를 전달합니다. root 권한, 새 네트워크 인터페이스, Mac의 네트워크 설정 변경이 모두 필요하지 않습니다.
+`nat`와 `tunnel` 모드에서는 게스트의 네트워크 카드가 `vphone-hv` 안에 구현됩니다. 게이트웨이에 대한 DHCP, ARP, ping에 응답하고, 게스트의 각 TCP 연결과 UDP 흐름을 Mac의 일반 소켓으로 바꿉니다. 이 소켓은 다른 앱과 마찬가지로 Mac의 라우팅 테이블을 따르므로, Mac의 기본 경로를 차지한 VPN(WireGuard, Cloudflare WARP, 또는 Surge나 Clash처럼 TUN 모드로 동작하는 프록시 앱)이 이를 전달합니다. root 권한, 새 네트워크 인터페이스, Mac의 네트워크 설정 변경이 모두 필요하지 않습니다.
 
 ## 함께 보기
 

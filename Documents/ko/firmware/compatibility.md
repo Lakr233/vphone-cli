@@ -102,9 +102,6 @@ Apple TV 4K(4세대), `AppleTV18,1` / `J265AP`는 초기 구동(bring-up) 용도
 
 cloudOS 26.7(23H20)에는 짝을 이룰 iPhone 릴리스가 없습니다. iOS 26.6.2의 사용자 영역으로 준비하면 믹스가 링크되고 kernelcache 패치 28개가 적용되지만, CFW 패치 `_vm_fault_enter_prepare`가 그 커널에서 적용 위치를 찾지 못합니다. 아직 부팅되지 않았습니다.
 
-> [!TIP]
-> `vphone-escalator`는 허용 목록을 amfid의 메모리에 보관하므로, amfid가 재시작되면 허용 목록이 사라집니다. 이 호스트에서도 실행 도중 한 번 그런 일이 있었습니다. Launchpad는 AMFI가 번들을 거부하면 다시 허용합니다. CLI에서는 `host preflight`가 출력하는 `vphone-escalator allow` 명령을 다시 실행하세요.
-
 ## 다른 iPhone 모델
 
 iPhone17,3 이외의 모델은 [다른 iPhone 모델](iphone-models.md)에서 설명합니다.

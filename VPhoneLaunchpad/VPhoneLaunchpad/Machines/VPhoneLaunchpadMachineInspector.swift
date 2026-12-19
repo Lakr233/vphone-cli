@@ -39,7 +39,7 @@ struct VPhoneLaunchpadMachineStateLabel: View {
             } icon: {
                 VPhoneLaunchpadStatusIcon(status: status)
             }
-            .help(isDamaged && state == .stopped ? String(localized: "Its Core Bundle is not installed. Choose Change Core Bundle… to run it with another version.") : "")
+            .help(isDamaged && state == .stopped ? String(localized: "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version.") : "")
         }
     }
 }
@@ -252,7 +252,7 @@ struct VPhoneLaunchpadMachineInspector: View {
                 "Host Programs",
                 version ?? String(localized: "Unknown"),
                 warning: isInstalled ? nil : version.map { String(localized: "VPhone.bundle \($0) is not installed.") },
-                help: String(localized: "vphone-cli and vphone-vm come from this bundle at every start."),
+                help: String(localized: "vphone-cli and vphone-hv come from this bundle at every start."),
             )
             layer(
                 "Guest Environment",

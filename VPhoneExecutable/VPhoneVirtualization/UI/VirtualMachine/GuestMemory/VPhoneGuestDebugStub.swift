@@ -3,8 +3,8 @@ import Foundation
 
 // MARK: - Kernel Debug Stub
 
-/// The guest's vCPU registers, read through Virtualization's kernel GDB stub
-/// while Virtualization holds the guest paused: where the kernel is, and
+/// The guest's vCPU registers, read through vphone-hv's kernel GDB stub
+/// while the hypervisor holds the guest paused: where the kernel is, and
 /// the live registers of the threads running user code.
 ///
 /// vphone configures the stub on every VM (`VPhoneVirtualMachine`); it
@@ -15,9 +15,9 @@ import Foundation
 /// - after `QThreadSuffixSupported`, `p<n>;thread:<cpu>;` reads register `n`
 ///   of one vCPU.
 ///
-/// Connecting halts the vCPUs; while Virtualization holds the guest paused
+/// Connecting halts the vCPUs; while the hypervisor holds the guest paused
 /// they are halted already, and the `D` that ends the session does not let
-/// the guest run before Virtualization resumes it. See "Kernel registers" in
+/// the guest run before the hypervisor resumes it. See "Kernel registers" in
 /// Research/Host/process_memory_dump.md.
 enum VPhoneGuestDebugStub {
     /// Where the kernel is: the same on every vCPU once it has booted, and
@@ -77,21 +77,6 @@ enum VPhoneGuestDebugStub {
     static let generalNames = (0 ... 28).map { "x\($0)" } + ["fp", "lr", "sp", "pc"]
     static let neonNames = (0 ... 31).map { "v\($0)" } + ["fpsr", "fpcr"]
     static let identityNames = ["cpsr", "ttbr0_el1", "tpidr_el1"]
-
-    /// The port Virtualization's AP stub listens on: the running VM's
-    /// `_VZGDBDebugStub` (private). Its configuration holds only the port
-    /// asked for, 0 when the system assigns one.
-    @MainActor
-    static func port(of machine: NSObject) -> Int? {
-        let debugStub = NSSelectorFromString("_debugStub")
-        guard machine.responds(to: debugStub),
-              let stub = machine.perform(debugStub)?.takeUnretainedValue() as? NSObject,
-              stub.responds(to: NSSelectorFromString("port")),
-              let port = stub.value(forKey: "port") as? Int,
-              (1 ... 65535).contains(port)
-        else { return nil }
-        return port
-    }
 
     /// What one session read: where the kernel is, and the vCPUs.
     struct Reading: Sendable {

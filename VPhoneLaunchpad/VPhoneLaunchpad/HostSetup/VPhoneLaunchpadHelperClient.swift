@@ -227,24 +227,6 @@ final class VPhoneLaunchpadHelperClient {
         }
     }
 
-    func allowVirtualMachine(bundleVersion: String) async throws {
-        await refresh()
-        if case .outdated = state {
-            try await install()
-        }
-        guard case .ready = state else {
-            throw VPhoneLaunchpadError(
-                String(localized: "Update the privileged helper in Host Setup, then run preflight again."),
-            )
-        }
-        let authorization = try await authorizationSession.externalForm()
-        try await call { proxy, done in
-            proxy.allowVirtualMachine(authorization: authorization, bundleVersion: bundleVersion) { message in
-                done(message.map { VPhoneLaunchpadError($0) })
-            }
-        }
-    }
-
     /// Runs `cfw install` as root. Output lines go to `onLine`, on the XPC
     /// connection's queue.
     func installCustomFirmware(

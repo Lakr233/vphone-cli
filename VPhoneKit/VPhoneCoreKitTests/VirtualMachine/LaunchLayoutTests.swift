@@ -276,7 +276,7 @@ struct LaunchLayoutTests {
         #expect(staged == Data([9, 9, 9, 9]))
     }
 
-    @Test func `hypervisor launch planner verifies public hypervisor entitlement without AMFI probe`() throws {
+    @Test func `launch planner requires vphone-hv with the public hypervisor entitlement`() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -284,7 +284,7 @@ struct LaunchLayoutTests {
         // Missing binary -> missingCompanion
         let missing = root.appendingPathComponent("vphone-hv")
         #expect(throws: VPhoneGuestLaunchError.self) {
-            _ = try VPhoneGuestLaunchPlanner(backend: .hypervisor, executable: missing)
+            _ = try VPhoneGuestLaunchPlanner(executable: missing)
         }
 
         // Unentitled binary -> missingEntitlements
@@ -295,7 +295,7 @@ struct LaunchLayoutTests {
             ["--force", "--sign", "-", unentitled.path],
         )
         #expect(throws: VPhoneGuestLaunchError.self) {
-            _ = try VPhoneGuestLaunchPlanner(backend: .hypervisor, executable: unentitled)
+            _ = try VPhoneGuestLaunchPlanner(executable: unentitled)
         }
 
         // Signed with ONLY com.apple.security.hypervisor -> passes under Full SIP
@@ -313,8 +313,9 @@ struct LaunchLayoutTests {
         )
         try #require(sign.succeeded)
 
-        let planner = try VPhoneGuestLaunchPlanner(backend: .hypervisor, executable: entitled)
-        #expect(planner.backend == .hypervisor)
+        let planner = try VPhoneGuestLaunchPlanner(executable: entitled)
         #expect(planner.guestExecutable == entitled)
+        #expect(planner.plan(["--config", "c"]).executable == entitled)
+        #expect(planner.plan(["--config", "c"]).arguments == ["--config", "c"])
     }
 }

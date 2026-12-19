@@ -57,41 +57,15 @@ enum VPhoneRuntimeVersion {
         return version
     }
 
-    /// Schema version 2 is read by every vphone from 2.0 on: 3.0 changed the
-    /// default backend, not the VM configuration.
+    /// Schema version 2 is read by every vphone from 2.0 on. 3.0 dropped the
+    /// settings it no longer has (the backend, bridged networking) without a
+    /// new schema: a configuration that still carries them loads.
     static func requireSchema2Reader() throws {
         let parts = current.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count >= 2, let major = Int(parts[0]), major >= 2,
               parts.dropFirst().allSatisfy({ Int($0) != nil })
         else {
             throw VPhoneManifestError.unsupportedRuntimeVersion(current)
-        }
-    }
-}
-
-/// The virtualization backend used to boot a VM.
-///
-/// `hypervisor` (`vphone-hv`) is the default Full-SIP backend requiring only
-/// the public `com.apple.security.hypervisor` entitlement. `pv3` (`vphone-vm`)
-/// is the legacy Virtualization.framework PV=3 backend for DFU restore and
-/// advanced security-research modes.
-public enum VPhoneBackend: String, Codable, CaseIterable, Sendable {
-    case hypervisor
-    case pv3
-
-    public static let `default`: VPhoneBackend = .hypervisor
-
-    public var executableName: String {
-        switch self {
-        case .hypervisor: "vphone-hv"
-        case .pv3: "vphone-vm"
-        }
-    }
-
-    public var displayName: String {
-        switch self {
-        case .hypervisor: "Hypervisor (vphone-hv, Full-SIP)"
-        case .pv3: "Virtualization PV=3 (vphone-vm)"
         }
     }
 }
@@ -142,7 +116,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
 
     // MARK: - Startup
 
-    /// Whether vphone-vm wakes the guest and dismisses its Lock Screen each
+    /// Whether vphone-hv wakes the guest and dismisses its Lock Screen each
     /// time it connects to a freshly started vphoned. Missing in older
     /// manifests, which leave the guest at the Lock Screen.
     public let unlocksAtStartup: Bool?
@@ -151,7 +125,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         unlocksAtStartup ?? false
     }
 
-    /// Whether vphone-vm forwards the Mac's location to the guest while it
+    /// Whether vphone-hv forwards the Mac's location to the guest while it
     /// runs. Missing in older manifests, which keep the Mac's location to
     /// itself.
     public let syncsHostLocation: Bool?
@@ -162,7 +136,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
 
     // MARK: - Developer
 
-    /// Whether vphone-vm holds the guest's CoreDevice tunnel open while it
+    /// Whether vphone-hv holds the guest's CoreDevice tunnel open while it
     /// runs, so Xcode and Instruments see the guest online. Missing in older
     /// manifests, which leave the tunnel to whoever asks for it.
     public let holdsDeveloperTunnel: Bool?
@@ -173,7 +147,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
 
     // MARK: - Bluetooth
 
-    /// Whether vphone-vm gives the guest a USB Bluetooth dongle from the Mac
+    /// Whether vphone-hv gives the guest a USB Bluetooth dongle from the Mac
     /// at boot. Missing in older manifests, which leave it off.
     public let hardwareBluetooth: Bool?
 
@@ -181,7 +155,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         hardwareBluetooth ?? false
     }
 
-    /// Whether vphone-vm records the guest's Bluetooth HCI traffic to
+    /// Whether vphone-hv records the guest's Bluetooth HCI traffic to
     /// `bluetooth-hci.btsnoop`. Missing in older manifests, which leave it off.
     public let bluetoothCapture: Bool?
 
@@ -215,7 +189,9 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
 
     // MARK: - ROMs
 
-    /// ROM image paths
+    /// The boot and SEP ROM files in the VM folder. A 2.x machine may still
+    /// name Apple's ROMs here; boot uses OpenAVB and OpenSEP either way (see
+    /// `VPhoneHypervisorBootPlanner.resolveOpenAVB`).
     public let romImages: ROMImages?
 
     // MARK: - SEP
@@ -233,16 +209,6 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
     /// The guest device `fw patch` presents in the device tree.
     public var guestDevice: VPhoneGuestDevice {
         VPhoneGuestDevice.named(guestProductType) ?? .default
-    }
-
-    // MARK: - Backend
-
-    /// Virtualization backend (`hypervisor` or `pv3`). Absent in manifests
-    /// created before `vphone-hv` existed, which default to `.hypervisor`.
-    public let backend: VPhoneBackend?
-
-    public var effectiveBackend: VPhoneBackend {
-        backend ?? .default
     }
 
     // MARK: - Nested Types
@@ -283,8 +249,6 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         /// generates one and saves it here, so the guest keeps one identity
         /// (and one DHCP lease) across launches.
         public let macAddress: String
-        /// Host interface identifier to bridge (bridged mode only); nil otherwise.
-        public let bridgeInterface: String?
         /// A fixed guest address; nil leaves the address to DHCP. How each mode
         /// realizes it is in `VPhoneNetworking.plan`.
         public let ipv4: IPv4Config?
@@ -297,12 +261,6 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         /// reaches the Mac at, through a record vphoned registers with the
         /// guest's mDNSResponder. Nil means yes; see `VPhoneNetworking.plan`.
         public let resolvesMacName: Bool?
-        /// Whether, in `nat`, the guest reaches the other machines on the Mac's
-        /// shared network and they reach it, as a watch and the phone it pairs
-        /// with must. Nil means yes, except for a fixed address on the first
-        /// shared network, set before this existed; false keeps vmnet's
-        /// isolation, where each guest reaches only the Mac and beyond.
-        public let reachesPeers: Bool?
         /// An explicit host SOCKS5 endpoint `host:port` that tunnel-mode guest
         /// TCP is transparently redirected through. Nil disables interception.
         /// Never sourced from the Mac's system proxy. Valid only in `tunnel`
@@ -324,31 +282,68 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         /// `interceptUDP` with absent meaning false.
         public var udp: Bool { interceptUDP ?? false }
 
+        /// Both modes with a NIC carry it in this process, as a userspace
+        /// network whose egress leaves through ordinary host sockets, so it
+        /// follows the host's routing table and therefore a VPN.
         public enum NetworkMode: String, Codable, Sendable {
             case nat
-            case bridged
+            /// Not supported: `VPhoneNetworking.plan` refuses it. It decodes so
+            /// a configuration that names it still loads and says why it
+            /// cannot boot.
             case hostOnly
-            /// The guest's NIC is carried by this process. Egress leaves through
-            /// ordinary host sockets, so it follows the host's routing table —
-            /// and therefore a VPN — which vmnet's `nat` cannot do because its
-            /// masquerade is pinned to a physical interface.
+            /// `nat` that can also carry the guest's traffic through a SOCKS5
+            /// proxy (`intercept`).
             case tunnel
             /// No network device. Named `off` (not `none`) so a `NetworkMode?`
             /// literal `.none` can't silently bind to `Optional.none`.
             case off = "none"
+
+            /// 2.x also had `bridged`, which needed Virtualization.framework.
+            /// A configuration that still names it loads as `nat`.
+            public init(from decoder: Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                let raw = try container.decode(String.self)
+                guard let mode = NetworkMode(rawValue: raw == "bridged" ? NetworkMode.nat.rawValue : raw) else {
+                    throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown network mode '\(raw)'.")
+                }
+                self = mode
+            }
         }
 
         public static let `default` = NetworkConfig(mode: .nat, macAddress: "")
 
+        private enum CodingKeys: String, CodingKey {
+            case mode, macAddress, ipv4, portForwards, localHostName, resolvesMacName
+            case intercept, interceptBlockQUIC, interceptUDP, interceptDNS
+        }
+
+        /// A 2.x `bridged` configuration loads as `nat` without its fixed
+        /// address: that address, router and DNS were the LAN's, and on the
+        /// in-process network they would take over the Mac's own subnet (or,
+        /// when public, stop the machine from booting). DHCP hands out one
+        /// instead.
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let bridged = (try? container.decode(String.self, forKey: .mode)) == "bridged"
+            mode = try container.decode(NetworkMode.self, forKey: .mode)
+            macAddress = try container.decode(String.self, forKey: .macAddress)
+            ipv4 = bridged ? nil : try container.decodeIfPresent(IPv4Config.self, forKey: .ipv4)
+            portForwards = try container.decodeIfPresent([PortForward].self, forKey: .portForwards)
+            localHostName = try container.decodeIfPresent(String.self, forKey: .localHostName)
+            resolvesMacName = try container.decodeIfPresent(Bool.self, forKey: .resolvesMacName)
+            intercept = try container.decodeIfPresent(String.self, forKey: .intercept)
+            interceptBlockQUIC = try container.decodeIfPresent(Bool.self, forKey: .interceptBlockQUIC)
+            interceptUDP = try container.decodeIfPresent(Bool.self, forKey: .interceptUDP)
+            interceptDNS = try container.decodeIfPresent(String.self, forKey: .interceptDNS)
+        }
+
         public init(
             mode: NetworkMode,
             macAddress: String,
-            bridgeInterface: String? = nil,
             ipv4: IPv4Config? = nil,
             portForwards: [PortForward]? = nil,
             localHostName: String? = nil,
             resolvesMacName: Bool? = nil,
-            reachesPeers: Bool? = nil,
             intercept: String? = nil,
             interceptBlockQUIC: Bool? = nil,
             interceptUDP: Bool? = nil,
@@ -356,12 +351,10 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         ) {
             self.mode = mode
             self.macAddress = macAddress
-            self.bridgeInterface = bridgeInterface
             self.ipv4 = ipv4
             self.portForwards = portForwards
             self.localHostName = localHostName
             self.resolvesMacName = resolvesMacName
-            self.reachesPeers = reachesPeers
             self.intercept = intercept
             self.interceptBlockQUIC = interceptBlockQUIC
             self.interceptUDP = interceptUDP
@@ -372,12 +365,10 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         public func with(
             mode: NetworkMode? = nil,
             macAddress: String? = nil,
-            bridgeInterface: String?? = nil,
             ipv4: IPv4Config?? = nil,
             portForwards: [PortForward]?? = nil,
             localHostName: String?? = nil,
             resolvesMacName: Bool?? = nil,
-            reachesPeers: Bool?? = nil,
             intercept: String?? = nil,
             interceptBlockQUIC: Bool? = nil,
             interceptUDP: Bool? = nil,
@@ -386,12 +377,10 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             NetworkConfig(
                 mode: mode ?? self.mode,
                 macAddress: macAddress ?? self.macAddress,
-                bridgeInterface: bridgeInterface ?? self.bridgeInterface,
                 ipv4: ipv4 ?? self.ipv4,
                 portForwards: portForwards ?? self.portForwards,
                 localHostName: localHostName ?? self.localHostName,
                 resolvesMacName: resolvesMacName ?? self.resolvesMacName,
-                reachesPeers: reachesPeers ?? self.reachesPeers,
                 intercept: intercept ?? self.intercept,
                 interceptBlockQUIC: interceptBlockQUIC ?? self.interceptBlockQUIC,
                 interceptUDP: interceptUDP ?? self.interceptUDP,
@@ -550,10 +539,11 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         public let avpBooter: String
         public let avpSEPBooter: String
 
-        /// The names `vm create` copies the ROMs in as.
+        /// The names `vm create` copies the ROMs in as: the bundle's OpenAVB
+        /// and OpenSEP.
         public static let `default` = ROMImages(
-            avpBooter: "AVPBooter.vresearch1.bin",
-            avpSEPBooter: "AVPSEPBooter.vresearch1.bin",
+            avpBooter: VPhoneBootROM.openAVB.fileName,
+            avpSEPBooter: VPhoneSEPROM.openSEP.fileName,
         )
 
         public init(avpBooter: String, avpSEPBooter: String) {
@@ -585,7 +575,6 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         hardwareBluetooth: Bool? = nil,
         bluetoothCapture: Bool? = nil,
         cameraSources: [VPhoneCameraSource]? = nil,
-        backend: VPhoneBackend? = nil,
     ) {
         schemaVersion = Self.currentSchemaVersion
         self.platformType = platformType
@@ -608,7 +597,6 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         self.hardwareBluetooth = hardwareBluetooth
         self.bluetoothCapture = bluetoothCapture
         self.cameraSources = cameraSources
-        self.backend = backend
     }
 
     // MARK: - Creation
@@ -626,14 +614,12 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         cpuCount: UInt = 8,
         memoryMB: UInt64 = 8192,
         platformFusing: PlatformFusing? = nil,
-        backend: VPhoneBackend? = nil,
     ) -> VPhoneVirtualMachineManifest {
         VPhoneVirtualMachineManifest(
             platformFusing: platformFusing,
             cpuCount: cpuCount,
             memorySize: memoryMB * 1024 * 1024,
             romImages: .default,
-            backend: backend,
         )
     }
 
@@ -709,7 +695,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
     }
 
     /// Every file the manifest names must sit directly in the VM folder. An
-    /// imported config.plist is untrusted, and vphone-vm overwrites the NVRAM
+    /// imported config.plist is untrusted, and vphone-hv overwrites the NVRAM
     /// file and attaches the disk read-write, so a `../` name would reach any
     /// file the user can write.
     func validateFileNames(configPath: String) throws {
@@ -758,9 +744,8 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
     }
 
     /// Throws unless the entry at `url` is missing or a regular file, and
-    /// returns whether it exists. Checked before a VM file is handed to
-    /// Virtualization, which opens, creates and overwrites through symbolic
-    /// links.
+    /// returns whether it exists. Checked before a VM file is handed to the
+    /// VM process, which opens, creates and overwrites through symbolic links.
     @discardableResult
     public static func requireRegularFileIfPresent(at url: URL) throws -> Bool {
         switch fileKind(at: url) {
@@ -785,7 +770,6 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         hardwareBluetooth: Bool? = nil,
         bluetoothCapture: Bool? = nil,
         cameraSources: [VPhoneCameraSource]? = nil,
-        backend: VPhoneBackend? = nil,
     ) -> VPhoneVirtualMachineManifest {
         VPhoneVirtualMachineManifest(
             platformType: platformType,
@@ -808,7 +792,6 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             hardwareBluetooth: hardwareBluetooth ?? self.hardwareBluetooth,
             bluetoothCapture: bluetoothCapture ?? self.bluetoothCapture,
             cameraSources: cameraSources ?? self.cameraSources,
-            backend: backend ?? self.backend,
         )
     }
 
@@ -835,7 +818,6 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             hardwareBluetooth: hardwareBluetooth,
             bluetoothCapture: bluetoothCapture,
             cameraSources: cameraSources,
-            backend: backend,
         )
     }
 
@@ -864,7 +846,6 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             hardwareBluetooth: hardwareBluetooth,
             bluetoothCapture: bluetoothCapture,
             cameraSources: cameraSources,
-            backend: backend,
         )
     }
 }

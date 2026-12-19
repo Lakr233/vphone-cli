@@ -44,7 +44,7 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
 
         /// Whether this guest OS family attaches the VirtIO memory balloon.
         /// Only iOS and iPadOS attach the balloon; tvOS, HomePod, HomeView,
-        /// watchOS, and visionOS exclude it identically on PV=3 and Hypervisor.
+        /// watchOS, and visionOS exclude it.
         public var supportsVirtioMemoryBalloon: Bool {
             switch self {
             case .iPhone, .iPad: true

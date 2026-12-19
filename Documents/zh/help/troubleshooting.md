@@ -2,22 +2,15 @@
 
 找到你看到的症状或错误信息，然后按照其下方的方法处理。网络问题请参阅[网络](../networking/overview.md)。
 
-## `vphone-vm` 在虚拟机打开前被终止
+## `host preflight` 失败，或虚拟机无法启动
 
-这只会发生在 PV=3 后端（`--backend pv3`）上。默认后端 `vphone-hv` 不需要 AMFI 准入。
+vphone 只能在搭载 M3 或更新芯片、运行 macOS 15.2 或更新版本的实体 Mac 上运行。从你使用的 `VPhone.bundle` 中运行预检：
 
-1. 针对 PV=3 运行宿主机预检：
+```sh
+vphone-cli host preflight
+```
 
-   ```sh
-   vphone-cli host preflight --backend pv3
-   ```
-
-   CLI 不带授权，因此它会继续运行，并能说明 AMFI 为何拒绝与它配套的已签名 `vphone-vm`。
-2. 如果你重新构建了 bundle，cdhash 就会改变。请按照[旧版宿主机设置](../get-started/legacy-sip-host-setup.md)中的说明，用 bundle 自带的辅助程序允许新的二进制文件。
-
-## `Virtualization is not available on this hardware`
-
-两种后端都不能嵌套运行。请在实体 Apple Silicon Mac 上直接启动，而不是在另一个 macOS 虚拟机中。
+它会指出缺少什么。`vphone-hv` 无法在搭载 M1 或 M2 的 Mac 上运行，也无法在 macOS 虚拟机中运行。搭载 M1 或 M2 的 Mac 请使用 2.x 版本，见[下载](../get-started/downloads.md#2x-版本)。如果 `vphone-hv` 缺少 `com.apple.security.hypervisor` 授权，说明 bundle 已损坏或被重新签名；请重新安装 bundle。
 
 ## `vm create` 打印了 vphoned 成功信息，但没有虚拟机在运行
 
@@ -53,7 +46,7 @@ vphone-cli vm launch <name>
 
 CoreDevice 把客户机配对为有线设备，但只在有程序占用隧道时才让它保持连接。没有隧道时，`xcrun xctrace list devices` 会把客户机列在“Devices Offline”下，`xctrace record --device <UDID>` 会等待设备启动，约 30 秒后放弃。Instruments 只会提出连接网络设备，不会连接有线设备。
 
-让 `vphone-vm` 在客户机运行期间保持隧道开启：
+让 `vphone-hv` 在客户机运行期间保持隧道开启：
 
 - 在虚拟机窗口中选择 **Diagnostics > Keep Developer Tunnel Open**。设置立即生效，并保存到这台虚拟机。
 - 或者在终端中运行：
@@ -64,7 +57,7 @@ CoreDevice 把客户机配对为有线设备，但只在有程序占用隧道时
 
   这会从下次启动起生效。`vm info` 会以 `developer tunnel` 显示这项设置。
 
-vphoned 响应后，`vphone-vm` 会针对客户机运行 `/usr/bin/devicectl`，它每次退出都会重新启动。如果 Mac 上没有 `/usr/bin/devicectl`，虚拟机日志会显示一行 `[developer-tunnel]`，隧道不会被保持。
+vphoned 响应后，`vphone-hv` 会针对客户机运行 `/usr/bin/devicectl`，并在该进程每次退出时重新启动它。如果 Mac 上没有 `/usr/bin/devicectl`，虚拟机日志会显示一行 `[developer-tunnel]`，且不会保持隧道开启。
 
 不支持这项设置的 bundle 可以改在终端中保持隧道。从 `vphone-cli vm info <name>` 取得客户机的 UDID，然后让下面的命令一直运行：
 

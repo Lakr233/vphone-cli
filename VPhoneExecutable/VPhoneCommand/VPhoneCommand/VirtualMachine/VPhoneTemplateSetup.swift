@@ -56,7 +56,7 @@ struct VPhoneTemplateSlimmingOptions: ParsableArguments {
 
 // MARK: - The VM a setup boot drives
 
-/// `vphone-hv` or `vphone-vm` started for a setup boot, driven through its `vphone.sock`.
+/// `vphone-hv` started for a setup boot, driven through its `vphone.sock`.
 /// Booted the way `vm launch` boots: refused for a frozen template or a
 /// running machine, with this bundle's vphoned staged, and through the same
 /// `VPhoneBootCommand` validation the VM process repeats.
@@ -83,11 +83,9 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
     func start() throws {
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
         try VPhoneBundleActivity.requireStopped(bundle)
-        var boot = VPhoneBootCommand(config: bundle.configURL, headless: headless, backend: launcher.backend)
+        var boot = VPhoneBootCommand(config: bundle.configURL, headless: headless)
         try boot.validate()
-        if launcher.backend == .hypervisor {
-            try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
-        }
+        try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: bundle)
         let (executable, arguments) = launcher.plan(boot.bootArguments)
         if verbosity.tracesInternals {
@@ -104,7 +102,7 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
         case .matched:
             return "the guest panicked"
         case let .exited(code):
-            return "\(launcher.backend.executableName) exited with status \(code)"
+            return "\(VPhoneGuestLaunchPlanner.executableName) exited with status \(code)"
         case .timedOut:
             return nil
         }
@@ -127,8 +125,8 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
     }
 
     /// Asks the guest to shut down cleanly and waits up to `timeout`.
-    /// `SIGINT` makes both `vphone-hv` and `vphone-vm` request guest shutdown
-    /// and exit once it has (turning the guest off after 15 s if unresponsive).
+    /// `SIGINT` makes `vphone-hv` request guest shutdown and exit once it has
+    /// (turning the guest off after 15 s if unresponsive).
     func stop(timeout: TimeInterval) -> Bool {
         guard let process else { return true }
         defer {

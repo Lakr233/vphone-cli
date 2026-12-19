@@ -77,7 +77,7 @@ public enum VPhoneUSBSocketScope {
     /// endpoints scoped around the call, restoring both on exit.
     ///
     /// When `usbmuxdSocketURL` is `nil`, `USBMUXD_SOCKET_ADDRESS` is not touched
-    /// at all so PV=3 and physical-device restores remain completely unaffected.
+    /// at all, so a restore without that socket is unaffected.
     public static func withSockets<T>(
         usbSocketURL: URL?,
         usbmuxdSocketURL: URL?,

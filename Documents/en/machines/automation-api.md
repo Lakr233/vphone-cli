@@ -10,7 +10,7 @@ Add `--api-listen` when you launch the VM:
 vphone-cli vm launch myphone --api-listen 127.0.0.1:8765
 ```
 
-After the VM starts, `vphone-vm` prints the address and a token:
+After the VM starts, `vphone-hv` prints the address and a token:
 
 ```text
 [api] HTTP/WebSocket API: http://127.0.0.1:8765
@@ -28,7 +28,7 @@ After the VM starts, `vphone-vm` prints the address and a token:
 
 ## The token
 
-The token is new for each launch: 32 random bytes, in hex. To use a fixed token, set `VPHONE_API_TOKEN` before launching; `vphone-cli vm launch` passes its environment through to `vphone-vm`. The value must be 16 to 256 characters of `A-Z a-z 0-9 - . _ ~`; any other non-empty value stops the launch.
+The token is new for each launch: 32 random bytes, in hex. To use a fixed token, set `VPHONE_API_TOKEN` before launching; `vphone-cli vm launch` passes its environment through to `vphone-hv`. The value must be 16 to 256 characters of `A-Z a-z 0-9 - . _ ~`; any other non-empty value stops the launch.
 
 Send the token in any of these forms:
 

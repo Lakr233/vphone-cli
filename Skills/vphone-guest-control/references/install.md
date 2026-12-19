@@ -14,16 +14,14 @@ already shows as done. Steps 1 and 2 happen once per Mac, by the Mac's owner.
 
 ## Host requirements
 
-- Apple Silicon M3 or newer (checked on M3, M4, M5 and M6; M1 and M2 are not
-  tested), macOS 15.2 or newer, on a physical Mac. The default backend,
-  `vphone-hv`, does not run inside another macOS VM.
-- From 3.0, SIP stays fully enabled. The default backend uses Apple's public
-  `Hypervisor.framework` and needs no macOS Recovery step, no `csrutil`, no
-  boot-args, no AMFI allowlist and no Research Guests; see
-  `Documents/en/get-started/host-setup.md`. Only a machine switched to PV=3
-  (`--backend pv3`, `vphone-vm`) needs the SIP relaxation and the
-  `vphone-escalator` allowlist in
-  `Documents/en/get-started/legacy-sip-host-setup.md`.
+- Apple Silicon M3 or newer (checked on M3, M4, M5 and M6), macOS 15.2 or
+  newer, on a physical Mac. `vphone-hv`, the VM process, does not run inside
+  another macOS VM. 3.0 does not run on M1 or M2: those Macs stay on a 2.x
+  release (still downloadable), with the SIP setup in that release's manual.
+  Tell the owner instead of trying 3.0 there.
+- SIP stays fully enabled. `vphone-hv` uses Apple's public
+  `Hypervisor.framework` and needs no macOS Recovery step, no `csrutil` and no
+  boot-args; see `Documents/en/get-started/host-setup.md`.
 - Launchpad's Host Setup page checks Developer Tools access and the root
   helper.
 - Creating a machine from IPSWs asks for an administrator password once,
@@ -115,9 +113,7 @@ vphone-launchpad-cli bundle install-local .build/XcodeBundle/Build/Products/Debu
 `install-local` takes a folder or a `.zip`, installs it as
 `<version>-local.<hash>` (from the code-signature seal, so each build is its own
 version), makes it the default unless `--keep-default`, adds the execution
-policy exception and runs preflight. A machine on PV=3 also needs the new
-`vphone-vm` cdhash allowed (`vphone-cli host preflight --backend pv3` prints
-the command). Relative
+policy exception and runs preflight. Relative
 paths are resolved by the CLI. Installing does not move existing machines: bind
 one with `vm set-bundle <name> <version> --update-environment`, or create one
 with `vm create <name> --bundle <version>`. Each rebuild installs as a new

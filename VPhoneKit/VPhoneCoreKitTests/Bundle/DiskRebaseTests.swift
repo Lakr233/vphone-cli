@@ -65,13 +65,13 @@ struct DiskRebaseTests {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let rom = root.appendingPathComponent("rom.bin")
-        try Data([0xAA]).write(to: rom)
+        let resources = try VPhoneResources.romFixture(in: root)
         let library = VPhoneLibrary(root: root)
         func make(_ name: String) throws -> VPhoneBundle {
             let bundle = try VPhoneBundleOperations.create(
-                .init(name: name, cpuCount: 2, memoryMB: 1024, diskSizeGB: 1, romSource: rom, sepromSource: rom),
+                .init(name: name, cpuCount: 2, memoryMB: 1024, diskSizeGB: 1),
                 in: library,
+                resources: resources,
             )
             try Data([4, 5, 6]).write(to: bundle.url.appendingPathComponent("nvram.bin"))
             return bundle
@@ -420,7 +420,7 @@ struct DiskRebaseTests {
         defer { close(fd) }
 
         // The gate scans the live, system-wide process table, so under parallel
-        // test load a concurrent test's `vphone-vm` stand-in can momentarily
+        // test load a concurrent test's `vphone-hv` stand-in can momentarily
         // hold a state file by device+inode and enlarge the holder set. Assert
         // only this process's own, guaranteed hold — both plan and rebase refuse
         // with `.running` naming the held machine and listing this process —
