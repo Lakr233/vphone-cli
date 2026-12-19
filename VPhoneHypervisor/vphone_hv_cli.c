@@ -1,6 +1,9 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_main_internal.h"
 
+#include "vphone_hv_blkio.h"
+#include "vphone_hv_embed.h"
+
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -98,7 +101,7 @@ static void print_usage(const char *prog) {
            "  --dram-mb <MB>              Guest DRAM in MiB, >=512 (default: 2048)\n"
            "  --min-dram-mb <MB>          VirtIO balloon elastic floor in MiB (default: 0=off)\n"
            "  --boot-disk                 Boot directly from VirtIO-blk (rd=disk0s1)\n"
-           "  --disk <path>               VirtIO-blk image (default: virtio_apfs_root.img)\n"
+           "  --disk <path|url>           VirtIO-blk image or remote disk, see below (default: virtio_apfs_root.img)\n"
            "  --cmdline <str>             Override Darwin boot-args\n"
            "  --boot-manifest-hash <hex>  96-hex-char /chosen/boot-manifest-hash\n"
            "  --sepos-preboot             Boot real Apple SEPOS in TZ0 (relocates AP GIC)\n"
@@ -123,7 +126,7 @@ static void print_usage(const char *prog) {
            "  --config <path>             Machine config.plist path tag (for vphone-cli process tracking)\n"
            "  --wd <sec>                  Bounded watchdog seconds, 0 disables (default: 14)\n"
            "  -v, --verbose               Verbose VMM exit diagnostics\n"
-           "  -h, --help                  Show this help\n", prog, VPHONE_MAX_AP_CPUS);
+           "  -h, --help                  Show this help\n%s", prog, VPHONE_MAX_AP_CPUS, vphone_blkio_options_help());
 }
 
 int vphone_hv_cli_main(int argc, char **argv) {
@@ -145,6 +148,11 @@ int vphone_hv_cli_main(int argc, char **argv) {
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = (i + 1 < argc) ? argv[i + 1] : NULL;
+        int used = vphone_blkio_parse_option(&vphone_hv_g_disk_io, a, v);
+        if (used < 0) { fprintf(stderr, "[VMM] Invalid value for %s\n", a); return 1; }
+        if (used > 0) { i += used - 1; continue; }
+        if (!strcmp(a, "--disk-trace-summary") && v) return vphone_blktrace_summarize(v);
+        if (!strncmp(a, "--disk-", 7)) { fprintf(stderr, "[VMM] Unknown option %s\n", a); return 1; }
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) { print_usage(argv[0]); return 0; }
         else if (!strcmp(a, "--dfu")) vphone_hv_g_dfu_mode = true;
         else if (!strcmp(a, "--boot-disk")) vphone_hv_g_boot_disk = true;
@@ -237,5 +245,6 @@ int vphone_hv_cli_main(int argc, char **argv) {
     }
     pthread_join(wd_th, NULL);
     vphone_hv_teardown_engine(true);
+    if (c0.rc == 0 && vphone_hv_last_disk_error() != 0) return 3; /* Acknowledged writes were lost */
     return c0.rc;
 }

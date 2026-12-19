@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vphone_hv_blkio.h"
 #include "vphone_hv_periph.h"
 
 #include <AudioToolbox/AudioToolbox.h>
@@ -186,6 +187,8 @@ struct vphone_pci_dev {
             int fd; bool read_only; uint64_t size_bytes; struct virtio_blk_config cfg;
             pthread_cond_t cond; pthread_t thread; bool thread_running, stop;
             _Atomic uint32_t kicked, sleeping;
+            struct vphone_pci_blkio *engine; /* Serves the disk instead of fd when set */
+            vphone_blktrace_t *trace; uint32_t inject_read_us, inject_write_us; /* Plain images only */
         } blk;
         struct {
             struct virtio_vsock_config cfg;
@@ -261,8 +264,19 @@ uint32_t vphone_pci_int_iov_copy(const iov_seg_t *segs, uint32_t nseg, uint32_t 
 
 /* VirtIO-blk, VirtIO-rng & VirtIO-balloon backend entrypoints (vphone_hv_pci_blk.c) */
 void vphone_pci_int_blk_wakeup_worker(vphone_pci_dev_t *dev);
+const char *vphone_pci_int_blk_id(uint8_t apple_role);
 void vphone_pci_int_rng_handle_queue_locked(vphone_pci_dev_t *dev, pending_irq_t *irq);
 void vphone_pci_int_balloon_handle_queue_locked(vphone_pci_dev_t *dev, uint16_t qid, pending_irq_t *irq);
+
+/* VirtIO-blk on the asynchronous engine: remote disks (vphone_hv_pci_blkio.c) */
+struct vphone_pci_blkio *vphone_pci_int_blkio_open(const char *url, bool read_only, const vphone_blkio_options_t *opts,
+                                                   uint64_t *out_bytes);
+void  vphone_pci_int_blkio_bind(vphone_pci_dev_t *dev, struct vphone_pci_blkio *b);
+void *vphone_pci_int_blkio_worker(void *arg);
+void  vphone_pci_int_blkio_on_reset_locked(vphone_pci_dev_t *dev);
+void  vphone_pci_int_blkio_wake_locked(vphone_pci_dev_t *dev);
+void  vphone_pci_int_blkio_close(struct vphone_pci_blkio *b);
+void  vphone_pci_int_blk_measure(vphone_pci_dev_t *dev, const vq_chain_t *ch, uint64_t t_pop, uint8_t status, uint32_t depth);
 
 /* VirtIO-vsock & VirtIO-net backend entrypoints (vphone_hv_pci_net.c) */
 void vphone_pci_int_vsock_close_conn_locked(vsock_conn_t *c);

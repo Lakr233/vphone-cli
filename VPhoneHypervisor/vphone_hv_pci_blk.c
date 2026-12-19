@@ -22,6 +22,11 @@ typedef struct {
 
 static blk_dev_meta_t g_blk_meta[MAX_PCI_SLOTS];
 
+/* The same for a local and a remote disk: the guest must not see the difference. */
+const char *vphone_pci_int_blk_id(uint8_t apple_role) {
+    return apple_role == 1U ? "root" : apple_role == 2U ? "util" : "VirtIO Block";
+}
+
 static uint8_t blk_io_exact(int fd, uint8_t *buf, uint32_t len, uint64_t off, bool do_write) {
     for (uint32_t done = 0; done < len;) {
         ssize_t n = do_write ? pwrite(fd, buf + done, len - done, (off_t)(off + done))
@@ -294,12 +299,9 @@ static void blk_exec_chain(
             status = BLK_S_OK;
         }
     } else if (hdr.type == BLK_T_GET_ID) {
-        const char *tag = (apple_role == 1U) ? "root"
-                        : (apple_role == 2U) ? "util"
-                                             : "VirtIO Block";
         char id[20];
         memset(id, 0, sizeof(id));
-        snprintf(id, sizeof(id), "%s", tag);
+        snprintf(id, sizeof(id), "%s", vphone_pci_int_blk_id(apple_role));
         uint32_t clen = data_w < sizeof(id) ? data_w : (uint32_t)sizeof(id);
         vphone_pci_int_iov_copy(chain->w, chain->nw, 0U, id, clen, true); used_len = clen + 1U;
     } else status = BLK_S_UNSUPP;
@@ -347,8 +349,12 @@ static void *blk_worker_main(void *arg) {
             uint8_t role = dev->u.blk.cfg.apple_role;
             pthread_mutex_unlock(&dev->lock);
 
-            for (uint32_t i = 0; i < n; i++)
+            bool measure = dev->u.blk.trace || dev->u.blk.inject_read_us || dev->u.blk.inject_write_us;
+            uint64_t t_pop = measure ? vphone_blktrace_now() : 0ULL;
+            for (uint32_t i = 0; i < n; i++) {
                 blk_exec_chain(dev->bus, fd, ro, boff, bsz, role, &batch[i].chain, &batch[i].status, &batch[i].used_len);
+                if (measure) vphone_pci_int_blk_measure(dev, &batch[i].chain, t_pop, batch[i].status, i + 1U);
+            }
 
             pending_irq_t irq = {0};
             pthread_mutex_lock(&dev->lock);
@@ -379,16 +385,21 @@ void vphone_pci_int_blk_wakeup_worker(vphone_pci_dev_t *dev) {
     }
 }
 
-int vphone_pci_attach_blk_ex(
+int vphone_pci_attach_blk_opts(
     vphone_pci_bus_t *bus,
     uint8_t slot,
     const char *img_path,
     bool read_only,
-    uint8_t apple_role
+    uint8_t apple_role,
+    const vphone_blkio_options_t *opts
 ) {
     if (!bus || !img_path || slot == 0U || slot >= MAX_PCI_SLOTS || bus->slots[slot].attached) return -1;
-    int fd = open(img_path, read_only ? O_RDONLY : O_RDWR);
-    if (fd < 0) return -1;
+    struct vphone_pci_blkio *engine = NULL;
+    uint64_t engine_bytes = 0ULL;
+    if (vphone_blkio_is_url(img_path) &&
+        !(engine = vphone_pci_int_blkio_open(img_path, read_only, opts, &engine_bytes))) return -1;
+    int fd = engine ? -1 : open(img_path, read_only ? O_RDONLY : O_RDWR);
+    if (fd < 0 && !engine) return -1;
     struct stat st; off_t end = 0;
     uint64_t bytes = (fstat(fd, &st) == 0 && st.st_size > 0) ? (uint64_t)st.st_size
                    : ((end = lseek(fd, 0, SEEK_END)) > 0 ? (uint64_t)end : 0ULL);
@@ -424,6 +435,7 @@ int vphone_pci_attach_blk_ex(
         feats
     );
     vphone_pci_dev_t *dev = &bus->slots[slot];
+    if (engine) bytes = engine_bytes;
     if (apple_role) {
         dev->vendor_id = 0x106bU;
         dev->subsystem_vendor_id = 0x106bU;
@@ -440,15 +452,28 @@ int vphone_pci_attach_blk_ex(
     }
     dev->u.blk.cfg.apple_role = apple_role;
     dev->dev_cfg = &dev->u.blk.cfg; dev->dev_cfg_len = sizeof(dev->u.blk.cfg);
+    if (engine) {
+        vphone_pci_int_blkio_bind(dev, engine);
+    } else if (opts) {
+        dev->u.blk.inject_read_us = opts->inject_read_us;
+        dev->u.blk.inject_write_us = opts->inject_write_us;
+        if (opts->trace_path && opts->trace_path[0]) dev->u.blk.trace = vphone_blktrace_open(opts->trace_path, bytes);
+    }
     pthread_cond_init(&dev->u.blk.cond, NULL);
-    if (pthread_create(&dev->u.blk.thread, NULL, blk_worker_main, dev) != 0) {
+    if (pthread_create(&dev->u.blk.thread, NULL, engine ? vphone_pci_int_blkio_worker : blk_worker_main, dev) != 0) {
         pthread_cond_destroy(&dev->u.blk.cond);
-        close(fd);
+        if (engine) vphone_pci_int_blkio_close(engine);
+        else close(fd);
+        vphone_blktrace_close(dev->u.blk.trace);
         dev->attached = false; pthread_mutex_destroy(&dev->lock);
         return -1;
     }
     dev->u.blk.thread_running = true;
     return 0;
+}
+
+int vphone_pci_attach_blk_ex(vphone_pci_bus_t *bus, uint8_t slot, const char *img_path, bool read_only, uint8_t apple_role) {
+    return vphone_pci_attach_blk_opts(bus, slot, img_path, read_only, apple_role, NULL);
 }
 
 int vphone_pci_attach_blk(vphone_pci_bus_t *bus, const char *img_path, bool read_only) {

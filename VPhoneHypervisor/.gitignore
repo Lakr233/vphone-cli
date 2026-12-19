@@ -5,3 +5,6 @@ vphone-hv
 *.img
 fw/
 fw-*/
+libvphone_hv.a
+blkio-*
+blkbench

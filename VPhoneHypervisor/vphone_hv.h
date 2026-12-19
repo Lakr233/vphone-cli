@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "vphone_hv_blkio_options.h"
+
 /* Core physical memory constants (vphone600ap / vresearch101ap) */
 #define VPHONE_DRAM_BASE        0x80000000ULL
 #define VPHONE_PAGE_SZ          0x4000ULL
@@ -68,6 +70,15 @@ int      vphone_pci_attach_blk_ex(
     const char *img_path,
     bool read_only,
     uint8_t apple_role
+);
+/* img_path may also be a URL served by the asynchronous engine (vphone_hv_blkio.h); opts may be NULL. */
+int      vphone_pci_attach_blk_opts(
+    vphone_pci_bus_t *bus,
+    uint8_t slot,
+    const char *img_path,
+    bool read_only,
+    uint8_t apple_role,
+    const vphone_blkio_options_t *opts
 );
 int      vphone_pci_attach_vsock(vphone_pci_bus_t *bus, uint64_t guest_cid, const char *unix_sock);
 int      vphone_pci_attach_net(vphone_pci_bus_t *bus, const uint8_t mac[6]);

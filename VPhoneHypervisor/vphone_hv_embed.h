@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <CoreGraphics/CGImage.h>
 
+#include "vphone_hv_blkio_options.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -17,7 +19,7 @@ typedef void (*vphone_hv_exit_cb)(int exit_code, const char *reason, void *ctx);
 typedef struct vphone_hv_config {
     /* Firmware directory containing staged kernelcache, DeviceTree, StaticTrustCache, optional ramdisk/sep-firmware. */
     const char *fw_dir;
-    /* Raw guest disk image (Disk.img). */
+    /* Raw guest disk image (Disk.img), or a remote disk: nbd://host[:port]/export[,nbd://host2[:port]/export]. */
     const char *disk_path;
     /* Optional NVRAM storage path. */
     const char *nvram_path;
@@ -62,6 +64,7 @@ typedef struct vphone_hv_config {
     uint32_t screen_scale;    /* Display backing scale factor (0 = default 2) */
     const char *virtio_fs_tag;  /* Optional VirtIO-fs mount tag (defaults to "shared" when virtio_fs_path is set) */
     const char *virtio_fs_path; /* Optional host directory exported read-only via VirtIO-fs + BAR2 DAX */
+    vphone_blkio_options_t disk_io; /* Remote disk tuning, trace and latency injection */
 } vphone_hv_config_t;
 
 /* Lifecycle */
@@ -75,6 +78,10 @@ bool                 vphone_hv_session_is_running(vphone_hv_session_t *s);
 int                  vphone_hv_session_pause(vphone_hv_session_t *s);
 int                  vphone_hv_session_resume(vphone_hv_session_t *s);
 bool                 vphone_hv_session_is_paused(vphone_hv_session_t *s);
+
+/* errno of the last session whose remote disk could not write everything back, or 0. Valid after
+ * vphone_hv_session_destroy; a value means writes the guest saw succeed are missing on the server. */
+int                  vphone_hv_last_disk_error(void);
 
 /* Network link */
 int                  vphone_hv_session_set_net_link(vphone_hv_session_t *s, bool up);
