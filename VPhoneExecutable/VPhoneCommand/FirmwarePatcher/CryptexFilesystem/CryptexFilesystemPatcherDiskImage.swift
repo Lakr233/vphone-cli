@@ -8,20 +8,227 @@ import Foundation
 import VPhoneCoreKit
 
 extension CryptexFilesystemPatcher {
-    func copyImageContents(source: URL, destination: URL) throws {
-        let input = try VPhoneConfinedDirectory.pin(absolutePath: source.path)
-        let output = try VPhoneConfinedDirectory.pin(absolutePath: destination.path)
+    func copyImageContents(
+        source: URL,
+        destination: URL,
+        sourceLedger: VPhoneAPFSOwnershipLedger? = nil,
+        targetLedger: VPhoneAPFSOwnershipLedger? = nil,
+        clearSetID: Bool = true,
+    ) throws {
+        let input = try VPhoneConfinedDirectory.pin(absolutePath: source.path, ownershipLedger: sourceLedger)
+        let output = try VPhoneConfinedDirectory.pin(absolutePath: destination.path, ownershipLedger: targetLedger)
+        if let targetLedger {
+            let srcMeta = try input.metadata()
+            let dstMeta = try output.metadata()
+            let attrs = sourceLedger?.effectiveAttributes(for: srcMeta)
+                ?? VPhoneAPFSInodeAttributes(uid: srcMeta.st_uid, gid: srcMeta.st_gid, mode: srcMeta.st_mode)
+            var perm = attrs.permissionBits
+            if clearSetID {
+                perm &= ~(S_ISUID | S_ISGID)
+            }
+            targetLedger.record(
+                inode: UInt64(dstMeta.st_ino),
+                uid: attrs.uid,
+                gid: attrs.gid,
+                mode: S_IFDIR | perm,
+            )
+            try? output.setPermissions(mode: perm)
+        }
         // The caller just created the empty destination. Preserve guest links
         // without following them and refuse special files.
         for name in try input.entries() {
             if try input.isDirectory(name) {
-                try output.copyTree(from: input.directory(name), to: name)
+                try output.copyTree(from: input.directory(name), to: name, clearSetID: clearSetID)
             } else if let link = try input.readLink(name) {
                 try output.createSymlink(target: link, at: name)
+                if let targetLedger,
+                   let srcMeta = try input.status(name),
+                   let dstMeta = try output.status(name)
+                {
+                    let attrs = sourceLedger?.effectiveAttributes(for: srcMeta)
+                        ?? VPhoneAPFSInodeAttributes(uid: srcMeta.st_uid, gid: srcMeta.st_gid, mode: srcMeta.st_mode)
+                    targetLedger.record(
+                        inode: UInt64(dstMeta.st_ino),
+                        uid: attrs.uid,
+                        gid: attrs.gid,
+                        mode: S_IFLNK | attrs.permissionBits,
+                    )
+                }
+            } else if geteuid() != 0,
+                      let srcMeta = try input.status(name),
+                      srcMeta.st_mode & S_IFMT == S_IFREG,
+                      srcMeta.st_size == 0,
+                      (srcMeta.st_mode & 0o444) == 0
+            {
+                // Apple's system root ships 0-byte mode-0000 markers such as
+                // `/.file` (volfs anchor). Non-root cannot open(O_RDONLY) a
+                // mode-0 file, so recreate the empty file directly and record
+                // its true on-disk ownership and permissions.
+                let attrs = sourceLedger?.effectiveAttributes(for: srcMeta)
+                    ?? VPhoneAPFSInodeAttributes(uid: srcMeta.st_uid, gid: srcMeta.st_gid, mode: srcMeta.st_mode)
+                var perm = attrs.permissionBits
+                if clearSetID {
+                    perm &= ~(S_ISUID | S_ISGID)
+                }
+                try output.writeFile(name, contents: Data(), mode: perm, owner: nil)
+                if let targetLedger, let dstMeta = try output.status(name) {
+                    targetLedger.record(
+                        inode: UInt64(dstMeta.st_ino),
+                        uid: attrs.uid,
+                        gid: attrs.gid,
+                        mode: S_IFREG | perm,
+                    )
+                }
             } else {
                 try input.copyFile(from: name, to: name, in: output)
+                if let targetLedger,
+                   let srcMeta = try input.status(name),
+                   let dstMeta = try output.status(name)
+                {
+                    let attrs = sourceLedger?.effectiveAttributes(for: srcMeta)
+                        ?? VPhoneAPFSInodeAttributes(uid: srcMeta.st_uid, gid: srcMeta.st_gid, mode: srcMeta.st_mode)
+                    var perm = attrs.permissionBits
+                    if clearSetID {
+                        perm &= ~(S_ISUID | S_ISGID)
+                    }
+                    targetLedger.record(
+                        inode: UInt64(dstMeta.st_ino),
+                        uid: attrs.uid,
+                        gid: attrs.gid,
+                        mode: S_IFREG | perm,
+                    )
+                }
             }
         }
+    }
+
+    // MARK: - Rootless Unsealed Target Image
+
+    /// Read true on-disk APFS inode attributes from `imagePath`. If `imagePath`
+    /// is a UDIF/compressed DMG rather than a raw APFS image, convert it to a
+    /// temporary RAW copy first and delete the temporary copy immediately after.
+    func readVolumeInodes(fromDiskImage imagePath: URL) throws -> [UInt64: VPhoneAPFSInodeAttributes] {
+        do {
+            return try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: imagePath, volume: .first)
+        } catch VPhoneAPFSInodeTableError.invalidContainer {
+            let tempRaw = try createTmpDir().appending(path: "inodes-source.dmg")
+            defer { try? FileManager.default.removeItem(at: tempRaw) }
+            try convertToUDRWImage(input: imagePath, output: tempRaw)
+            return try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: tempRaw, volume: .first)
+        }
+    }
+
+    /// Unprivileged counterpart to `convertToRawImage` + `mount -u -w`:
+    /// Apple's `OS.dmg` is a sealed APFS volume, which non-root cannot remount
+    /// read-write. Instead, read its true on-disk inode attributes, create a
+    /// fresh unsealed blank RAW APFS image with matching volume name and merge
+    /// headroom, attach it read-write without root, copy the OS tree while
+    /// recording true ownership and modes into `targetLedger`, then eject and
+    /// delete the decrypted OS input before merging cryptexes.
+    func prepareUnsealedTargetImage(
+        from osDmgPath: URL,
+        to targetImagePath: URL,
+        targetLedger: VPhoneAPFSOwnershipLedger,
+    ) throws -> (device: String, mount: String) {
+        let osInodes = try readVolumeInodes(fromDiskImage: osDmgPath)
+        let osLedger = VPhoneAPFSOwnershipLedger(originalInodes: osInodes)
+
+        let (osDevice, osMount) = try attachImage(path: osDmgPath, readonly: true)
+        let volumeInfo: (volumeName: String, totalSize: Int64)
+        do {
+            volumeInfo = try queryVolumeInfo(deviceNode: osDevice)
+        } catch {
+            try? detachImage(deviceNode: osDevice)
+            throw error
+        }
+
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: osDmgPath.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let targetSize = Self.blankImageSize(volumeTotalSize: volumeInfo.totalSize, sourceFileSize: fileSize)
+        do {
+            try createBlankAPFSImage(at: targetImagePath, size: targetSize, volumeName: volumeInfo.volumeName)
+        } catch {
+            try? detachImage(deviceNode: osDevice)
+            throw error
+        }
+
+        let (targetDevice, targetMount): (String, String)
+        do {
+            (targetDevice, targetMount) = try attachImage(path: targetImagePath, readonly: false, forceRW: false)
+        } catch {
+            try? detachImage(deviceNode: osDevice)
+            throw error
+        }
+
+        do {
+            print("- Copying OS filesystem into unsealed image…")
+            try copyImageContents(
+                source: URL(filePath: osMount),
+                destination: URL(filePath: targetMount),
+                sourceLedger: osLedger,
+                targetLedger: targetLedger,
+                clearSetID: false,
+            )
+            try detachImage(deviceNode: osDevice)
+            try? FileManager.default.removeItem(at: osDmgPath)
+        } catch {
+            try? detachImage(deviceNode: osDevice)
+            try? detachImage(deviceNode: targetDevice)
+            throw error
+        }
+
+        return (targetDevice, targetMount)
+    }
+
+    /// Create a fresh, unsealed blank RAW APFS disk image that can be mounted
+    /// read-write without root privileges.
+    func createBlankAPFSImage(at output: URL, size: Int64, volumeName: String) throws {
+        if FileManager.default.fileExists(atPath: output.path) {
+            try FileManager.default.removeItem(at: output)
+        }
+        let resolvedName = volumeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try runProcess("/usr/sbin/diskutil", [
+            "image", "create", "blank",
+            "-size", String(size),
+            "-volumeName", resolvedName.isEmpty ? "System" : resolvedName,
+            "-fs", "APFS",
+            "-format", "RAW",
+            output.path,
+        ])
+    }
+
+    /// Compute the sparse RAW size for a blank merge target image, aligned up
+    /// to a 4 KiB sector boundary.
+    static func blankImageSize(volumeTotalSize: Int64, sourceFileSize: Int64) -> Int64 {
+        let base = max(volumeTotalSize, sourceFileSize)
+        let raw = base + mergeHeadroom
+        let blockSize: Int64 = 4096
+        return ((raw + blockSize - 1) / blockSize) * blockSize
+    }
+
+    func queryVolumeInfo(deviceNode: String) throws -> (volumeName: String, totalSize: Int64) {
+        let output = try runProcess("/usr/sbin/diskutil", ["info", "-plist", deviceNode])
+        return try Self.volumeInfo(fromDiskutilInfoPlist: output)
+    }
+
+    /// Parse `VolumeName` and `TotalSize` from `diskutil info -plist`, tolerant
+    /// of any warning text preceding the XML declaration.
+    static func volumeInfo(fromDiskutilInfoPlist output: String) throws -> (volumeName: String, totalSize: Int64) {
+        let body = output.range(of: "<?xml").map { String(output[$0.lowerBound...]) } ?? output
+        guard let data = body.data(using: .utf8),
+              let root = try? PropertyListSerialization.propertyList(
+                  from: data,
+                  options: [],
+                  format: nil,
+              ) as? [String: Any]
+        else {
+            throw ProcessError.failed(0, "diskutil info did not return a plist:\n\(output)")
+        }
+        let rawName = (root["VolumeName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let volumeName = rawName.isEmpty ? "System" : rawName
+        let totalSize = (root["TotalSize"] as? NSNumber)?.int64Value
+            ?? (root["Size"] as? NSNumber)?.int64Value
+            ?? 0
+        return (volumeName, totalSize)
     }
 
     func convertToRawImage(input: URL, output: URL) throws {
@@ -194,7 +401,7 @@ extension CryptexFilesystemPatcher {
     /// ("mtree: cannot generate the XML dictionary"). Deleting the directory on
     /// the mounted volume also stops fseventsd writing it again for this mount.
     func removeHostEventLog(mount: String) throws {
-        let directory = try VPhoneConfinedDirectory.pin(absolutePath: mount)
+        let directory = try pinTargetMount(mount)
         try directory.removeItem(".fseventsd")
     }
 
