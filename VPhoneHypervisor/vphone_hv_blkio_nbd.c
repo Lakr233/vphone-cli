@@ -49,6 +49,7 @@ enum {
 #define NBD_SOCKBUF     (4 * 1024 * 1024)
 #define NBD_STEP_MS     3000  /* One connect attempt or handshake step */
 #define NBD_RETIRE_MS   250
+#define NBD_EARLY_REPLY_MS 1000U /* How long a sender may take to note that a request has gone out */
 #define NS_PER_S        1000000000ULL
 
 struct nbd_ep {
@@ -551,11 +552,15 @@ static void *rx_main(void *arg) {
         pthread_mutex_lock(&n->lock);
         struct nbd_slot *sl = s < NBD_SLOTS ? &c->slots[s] : NULL;
         bool known = get32(h) == NBD_REPLY_MAGIC && sl && sl->op && sl->serial == (uint32_t)(cookie >> 32);
-        /* A reply may overtake the sender's bookkeeping, but never the request itself. */
+        /* A reply may overtake the sender's bookkeeping, but never the request itself. The condition is
+         * shared, so being woken says nothing about the sender; only time does. */
+        uint64_t limit = 0ULL;
         while (known && !sl->sent && c->tx_busy && c->cur_slot == s && c->cur == sl->op && !n->broken) {
-            size_t before = c->cur_sent;
-            pthread_cond_wait(&c->cond, &n->lock);
-            if (!sl->sent && c->cur_sent == before && c->cur == sl->op) break;
+            uint64_t now = blkio_now_ns();
+            if (limit == 0ULL) limit = now + NBD_EARLY_REPLY_MS * 1000000ULL;
+            if (now >= limit) break;
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 50L * 1000000L };
+            (void)pthread_cond_timedwait_relative_np(&c->cond, &n->lock, &ts);
         }
         if (n->broken || !known || !sl->sent) {
             session_break_locked(n, "malformed reply");
