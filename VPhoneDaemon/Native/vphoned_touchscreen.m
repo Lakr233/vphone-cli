@@ -1,14 +1,21 @@
 #import "Include/VphonedNative.h"
 
+#include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <unistd.h>
 
-// 20G81 backboardd routes accessibility digitizer events through its main
-// touchscreen. The VZ touchscreen's newer DriverKit driver cannot start on
-// this base, leaving that service absent. Register a HID touchscreen so the
-// normal, unchanged touch/edge/multi-finger injection has a native route.
-// No reports are synthesized here; the device exists for vphoned's lifetime.
-static CFTypeRef gIOS16Touchscreen;
+// backboardd routes the digitizer events vphoned injects (vphoned_touch.m)
+// through the guest's main touchscreen, and drops them as missing-digitizer
+// when there is none. An iPhone or iPad guest under vphone-hv has none: the
+// session's virtio input device is driven by AppleVirtIOInput, which knows
+// keyboards, mice and trackpads and publishes this one as a mouse (Generic
+// Desktop page, usage 2), and there is no USB touchscreen. iOS 16.6 (20G81)
+// lacked it for another reason: Virtualization.framework's touchscreen needs a
+// DriverKit driver that cannot start on that base. Registering a HID
+// touchscreen gives the unchanged touch, edge and multi-finger injection a
+// native route. No reports are synthesized; the device exists for vphoned's
+// lifetime.
+static CFTypeRef gTouchscreen;
 static const uint8_t touchscreenDescriptor[] = {
     0x05, 0x0d, 0x09, 0x04, 0xa1, 0x01, 0x85, 0x01, // Touchscreen, report 1.
     0x09, 0x22, 0xa1, 0x02,                         // Finger.
@@ -24,10 +31,9 @@ static const uint8_t touchscreenDescriptor[] = {
     0x75, 0x08, 0x95, 0x01, 0x81, 0x02, 0xc0,       // Contact count.
 };
 
-void vp_ios16_touchscreen_start(void) {
-    NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
-    if (version.majorVersion != 16 || version.minorVersion != 6 ||
-        access("/usr/lib/vphone-ios16-touchscreen", F_OK) != 0) return;
+/// Registers the touchscreen unless the guest already has one (Digitizer
+/// page 13, usage 4), once per vphoned.
+static void register_touchscreen_once(NSString *product) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         void *ioKit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
@@ -53,12 +59,32 @@ void vp_ios16_touchscreen_start(void) {
         NSDictionary *properties = @{
             @"ReportDescriptor": [NSData dataWithBytes:touchscreenDescriptor length:sizeof(touchscreenDescriptor)],
             @"VendorID": @0x05ac, @"ProductID": @0x7651,
-            @"Product": @"vphone iOS 16 lab touchscreen",
+            @"Product": product,
             @"SerialNumber": [NSString stringWithFormat:@"%d", getpid()],
             @"Transport": @"USB", @"PrimaryUsagePage": @13, @"PrimaryUsage": @4,
             @"Built-In": @YES, @"DisplayIntegrated": @YES,
         };
-        gIOS16Touchscreen = createDevice(kCFAllocatorDefault, (__bridge CFDictionaryRef)properties);
-        NSLog(@"vphoned: iOS 16 lab touchscreen %@", gIOS16Touchscreen ? @"registered" : @"unavailable");
+        gTouchscreen = createDevice(kCFAllocatorDefault, (__bridge CFDictionaryRef)properties);
+        NSLog(@"vphoned: %@ %@", product, gTouchscreen ? @"registered" : @"unavailable");
     });
+}
+
+void vp_touchscreen_start(void) {
+#if TARGET_OS_TV
+    // Apple TV and HomePod have no touchscreen to stand in for.
+    return;
+#else
+    // iOS and iPadOS only: the watchOS agent is this binary retagged, and a
+    // watch guest's touch input has not been checked against it.
+    NSString *product = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"][@"ProductName"];
+    if (![product isEqualToString:@"iPhone OS"]) return;
+    register_touchscreen_once(@"vphone touchscreen");
+#endif
+}
+
+void vp_ios16_touchscreen_start(void) {
+    NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+    if (version.majorVersion != 16 || version.minorVersion != 6 ||
+        access("/usr/lib/vphone-ios16-touchscreen", F_OK) != 0) return;
+    register_touchscreen_once(@"vphone iOS 16 lab touchscreen");
 }
