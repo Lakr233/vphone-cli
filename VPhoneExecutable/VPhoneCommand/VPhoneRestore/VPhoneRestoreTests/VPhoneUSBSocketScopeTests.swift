@@ -123,6 +123,33 @@ struct VPhoneUSBSocketScopeTests {
         #expect(VPhoneUSBSocketScope.usbmuxdSocketAddress(for: muxURL) == "UNIX:/tmp/example-vm/vphone-usbmuxd.sock")
     }
 
+    @Test func `withSockets gives libusbmuxd a short path to a socket past sun_path`() throws {
+        let muxEnvBefore = rawUSBMuxdEnvValue()
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(".templates/.building-0123456789ab-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("0123456789ab", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        let muxURL = VPhoneUSBSocketScope.usbmuxdSocketURL(in: folder)
+        #expect(FileManager.default.createFile(atPath: muxURL.path, contents: Data("mux".utf8)))
+        #expect(muxURL.path.utf8.count >= 104)
+
+        var linkFolder: String?
+        VPhoneUSBSocketScope.withSockets(usbSocketURL: nil, usbmuxdSocketURL: muxURL) {
+            let value = rawUSBMuxdEnvValue() ?? ""
+            #expect(value.hasPrefix("UNIX:/tmp/vphone."))
+            let path = String(value.dropFirst("UNIX:".count))
+            #expect(path.utf8.count < 104)
+            #expect(path.hasSuffix("/vphone-usbmuxd.sock"))
+            #expect(FileManager.default.contents(atPath: path) == Data("mux".utf8))
+            linkFolder = ((path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+        }
+
+        #expect(rawUSBMuxdEnvValue() == muxEnvBefore)
+        let removed = try #require(linkFolder)
+        #expect(!FileManager.default.fileExists(atPath: removed))
+    }
+
     @Test func `withSockets scopes USB override and USBMUXD_SOCKET_ADDRESS with UNIX prefix and restores on exit and throw`() {
         let usbEnvBefore = rawEnvValue()
         let muxEnvBefore = rawUSBMuxdEnvValue()

@@ -255,13 +255,49 @@ const char *vphone_usb_socket_get_path(void) {
     return vphone_usb_socket_copy_path(tls_path, sizeof(tls_path)) ? tls_path : NULL;
 }
 
-int vphone_usb_socket_connect(const char *path) {
-    if (!path || path[0] == '\0') return -1;
+/*
+ * Connects `fd` to the socket at `path`. A path that does not fit `sun_path`
+ * is reached through a symbolic link to its folder, made in a private (0700)
+ * folder under /tmp and removed right after the call; the kernel follows the
+ * link. A machine in a template build lives in
+ * `.templates/.building-<key>-<uuid>/<key>/`, past the 104 bytes, and its
+ * VirtualUSB socket is there. vphone-hv binds it the same way
+ * (`vphone_hv_unix_bind`), as the Swift side does in
+ * `VPhoneUnixSocket.withAddressablePath`.
+ */
+static int vphone_usb_socket_connect_path(int fd, const char *path) {
     struct sockaddr_un sa;
     memset(&sa, 0, sizeof(sa));
     sa.sun_family = AF_UNIX;
-    if (strlen(path) >= sizeof(sa.sun_path)) return -1;
-    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", path);
+    size_t length = strlen(path);
+    if (length < sizeof(sa.sun_path)) {
+        memcpy(sa.sun_path, path, length + 1U);
+        return connect(fd, (struct sockaddr *)&sa, sizeof(sa));
+    }
+    const char *slash = strrchr(path, '/');
+    if (!slash || slash == path || slash[1] == '\0') return -1;
+    char *folder_path = strndup(path, (size_t)(slash - path));
+    if (!folder_path) return -1;
+    char scratch[] = "/tmp/vphone.XXXXXX";
+    int rc = -1;
+    if (mkdtemp(scratch)) {
+        char link[sizeof(scratch) + 2U];
+        snprintf(link, sizeof(link), "%s/d", scratch);
+        if (symlink(folder_path, link) == 0) {
+            int n = snprintf(sa.sun_path, sizeof(sa.sun_path), "%s%s", link, slash);
+            if (n > 0 && (size_t)n < sizeof(sa.sun_path)) {
+                rc = connect(fd, (struct sockaddr *)&sa, sizeof(sa));
+            }
+            unlink(link);
+        }
+        rmdir(scratch);
+    }
+    free(folder_path);
+    return rc;
+}
+
+int vphone_usb_socket_connect(const char *path) {
+    if (!path || path[0] == '\0') return -1;
 
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return -1;
@@ -269,7 +305,7 @@ int vphone_usb_socket_connect(const char *path) {
     int one = 1;
     (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
-    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+    if (vphone_usb_socket_connect_path(fd, path) != 0) {
         close(fd);
         return -1;
     }
