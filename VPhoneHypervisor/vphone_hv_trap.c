@@ -11,6 +11,17 @@ static pthread_mutex_t g_vbar_lock = PTHREAD_MUTEX_INITIALIZER;
 static vbar_hook_t g_vbar_hooks[8];
 static int g_vbar_hook_cnt;
 
+typedef struct {
+    uint64_t saved_pac_bits;
+    bool     has_saved_pac_bits;
+    uint64_t cached_tt1;
+    uint64_t cached_nopac_va;
+    uint64_t cached_nopac_pa;
+    bool     cached_nopac_valid;
+} nopac_vcpu_state_t;
+
+static nopac_vcpu_state_t g_nopac_vcpu[VPHONE_MAX_AP_CPUS];
+
 #define MAX_PREEMPTED_PT_TIDS 128U
 static atomic_uint_fast64_t g_preempted_pt_tids[MAX_PREEMPTED_PT_TIDS];
 static atomic_int g_preempted_pt_count = 0;
@@ -750,8 +761,30 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sct);
                 hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, &vb);
                 hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR1_EL1, &tt1);
-                if ((sct & 1ULL) && vphone_hv_va_to_pa(tt1, vctx->nopac_vbar_va) == vctx->nopac_vbar_pa) {
+                uint32_t cid = vphone_hv_t_cpu->cpu_id;
+                nopac_vcpu_state_t *nc = (cid < VPHONE_MAX_AP_CPUS) ? &g_nopac_vcpu[cid] : NULL;
+                uint64_t resolved_pa = 0ULL;
+                if (sct & 1ULL) {
+                    if (nc && nc->cached_nopac_valid &&
+                        nc->cached_tt1 == tt1 &&
+                        nc->cached_nopac_va == vctx->nopac_vbar_va) {
+                        resolved_pa = nc->cached_nopac_pa;
+                    } else {
+                        resolved_pa = vphone_hv_va_to_pa(tt1, vctx->nopac_vbar_va);
+                        if (nc && resolved_pa == vctx->nopac_vbar_pa) {
+                            nc->cached_tt1 = tt1;
+                            nc->cached_nopac_va = vctx->nopac_vbar_va;
+                            nc->cached_nopac_pa = resolved_pa;
+                            nc->cached_nopac_valid = true;
+                        }
+                    }
+                }
+                if ((sct & 1ULL) && resolved_pa == vctx->nopac_vbar_pa) {
                     if (vb != vctx->nopac_vbar_va) gxf->normal_vbar_el1 = vb;
+                    if (nc && !gxf->hw_pac_off) {
+                        nc->saved_pac_bits = sct & 0xc8002000ULL;
+                        nc->has_saved_pac_bits = true;
+                    }
                     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, vctx->nopac_vbar_va);
                     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, sct & ~0xc8002000ULL);
                     gxf->hw_pac_off = 1;
@@ -761,8 +794,11 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         }
     } else if (imm >= 0x5060U && imm < 0x5070U) {
         uint32_t slot = imm - 0x5060U;
+        uint32_t cid = vphone_hv_t_cpu->cpu_id;
+        nopac_vcpu_state_t *nc = (cid < VPHONE_MAX_AP_CPUS) ? &g_nopac_vcpu[cid] : NULL;
+        uint64_t pac_bits = (nc && nc->has_saved_pac_bits) ? nc->saved_pac_bits : 0xc8002000ULL;
         uint64_t sct = 0; hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sct);
-        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, sct | 0xc8002000ULL);
+        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, (sct & ~0xc8002000ULL) | pac_bits);
         if (gxf->normal_vbar_el1) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, gxf->normal_vbar_el1);
         gxf->hw_pac_off = 0;
         hv_vcpu_set_reg(vcpu, HV_REG_PC, gxf->normal_vbar_el1 + (uint64_t)slot * 0x80ULL);
@@ -888,6 +924,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
 void vphone_hv_trap_reset(void) {
     memset(g_vbar_hooks, 0, sizeof(g_vbar_hooks));
     g_vbar_hook_cnt = 0;
+    memset(g_nopac_vcpu, 0, sizeof(g_nopac_vcpu));
     for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++)
         atomic_store_explicit(&g_preempted_pt_tids[i], 0ULL, memory_order_relaxed);
     atomic_store_explicit(&g_preempted_pt_count, 0, memory_order_relaxed);

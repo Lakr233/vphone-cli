@@ -84,7 +84,9 @@ extension GuestAPI {
         case .networkIpv4Get:
             return try networkIPv4(interface: optionalString(params, "interface") ?? "en0", set: nil)
         case .networkIpv4Set:
-            return try networkIPv4(interface: optionalString(params, "interface") ?? "en0", set: params)
+            let updated = try networkIPv4(interface: optionalString(params, "interface") ?? "en0", set: params)
+            invalidateNetworkAddressCache()
+            return updated
         case .networkResolve:
             let port = (params["port"] as? NSNumber).map(\.intValue)
             let family: Int32 = switch optionalString(params, "family") {
@@ -164,7 +166,10 @@ extension GuestAPI {
         case .displayRotation:
             rotationLock.lock()
             defer { rotationLock.unlock() }
-            if let orientation = optionalString(params, "orientation"), vp_hinge_get()["enabled"] as? Bool == true {
+            if let orientation = optionalString(params, "orientation"),
+               vp_devicehub_is_foldable(),
+               vp_hinge_get()["enabled"] as? Bool == true
+            {
                 return try setFoldableRotation(orientation)
             }
             if let orientation = optionalString(params, "orientation") {
@@ -304,6 +309,7 @@ extension GuestAPI {
     /// The angle the virtual hinge holds, which every fold leaves it at; nil
     /// on a guest whose hinge was never configured.
     private static func settledFoldAngle() -> Double? {
+        guard vp_devicehub_is_foldable() else { return nil }
         let hinge = vp_hinge_get()
         guard hinge["enabled"] as? Bool == true else { return nil }
         return (hinge["angle"] as? NSNumber)?.doubleValue

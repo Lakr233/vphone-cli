@@ -11,6 +11,17 @@
 #include <unistd.h>
 
 /* ---- VirtIO-blk Backend ---- */
+#define VZ_AUX_STORAGE_MAGIC       0x271dad97feb3d5a5ULL
+#define VZ_AUX_STORAGE_DATA_OFFSET 0x4000ULL
+#define BLK_T_APPLE_IN_EXT         0x100U
+#define BLK_T_APPLE_OUT_EXT        0x101U
+
+typedef struct {
+    uint64_t base_offset;
+} blk_dev_meta_t;
+
+static blk_dev_meta_t g_blk_meta[MAX_PCI_SLOTS];
+
 static uint8_t blk_io_exact(int fd, uint8_t *buf, uint32_t len, uint64_t off, bool do_write) {
     for (uint32_t done = 0; done < len;) {
         ssize_t n = do_write ? pwrite(fd, buf + done, len - done, (off_t)(off + done))
@@ -162,6 +173,7 @@ static void blk_exec_chain(
     vphone_pci_bus_t *bus,
     int fd,
     bool read_only,
+    uint64_t base_offset,
     uint64_t blk_size,
     uint8_t apple_role,
     const vq_chain_t *chain,
@@ -176,13 +188,24 @@ static void blk_exec_chain(
     struct virtio_blk_req_hdr hdr;
     vphone_pci_int_iov_copy(chain->r, chain->nr, 0U, &hdr, (uint32_t)sizeof(hdr), false);
     uint8_t status = BLK_S_OK; uint32_t data_w = chain->w_bytes - 1U, used_len = 1U;
-    if (hdr.type == BLK_T_IN) {
-        if (hdr.sector > blk_size / 512ULL || (uint64_t)data_w > blk_size - hdr.sector * 512ULL) {
+    if (hdr.type == BLK_T_IN || hdr.type == BLK_T_APPLE_IN_EXT) {
+        bool ext_layout_ok = true, ext_encrypted = false;
+        if (hdr.type == BLK_T_APPLE_IN_EXT) {
+            ext_layout_ok = (chain->r_bytes <= 96U && (data_w & 0x1ffU) == 0U);
+            if (ext_layout_ok && chain->r_bytes > 0x11U) {
+                uint8_t enc_flag = 0U;
+                vphone_pci_int_iov_copy(chain->r, chain->nr, 0x11U, &enc_flag, 1U, false);
+                ext_encrypted = (enc_flag != 0U);
+            }
+        }
+        if (ext_encrypted) {
+            status = BLK_S_UNSUPP;
+        } else if (!ext_layout_ok || hdr.sector > blk_size / 512ULL || (uint64_t)data_w > blk_size - hdr.sector * 512ULL) {
             status = BLK_S_IOERR;
         } else {
             blk_io_seg_t segs[VIRTIO_MAX_IOV];
             uint32_t nseg = 0U;
-            uint64_t base_off = hdr.sector * 512ULL;
+            uint64_t base_off = base_offset + hdr.sector * 512ULL;
             for (uint32_t i = 0, woff = 0; i < chain->nw && woff < data_w; i++) {
                 uint32_t chunk = chain->w[i].len;
                 if (chunk > data_w - woff) chunk = data_w - woff;
@@ -200,15 +223,29 @@ static void blk_exec_chain(
             }
             used_len = data_w + 1U;
         }
-    } else if (hdr.type == BLK_T_OUT) {
-        uint64_t data_r = (uint64_t)chain->r_bytes - sizeof(hdr);
-        if (read_only || hdr.sector > blk_size / 512ULL || data_r > blk_size - hdr.sector * 512ULL) {
+    } else if (hdr.type == BLK_T_OUT || hdr.type == BLK_T_APPLE_OUT_EXT) {
+        uint32_t hdr_len = (uint32_t)sizeof(hdr);
+        bool ext_ok = true, ext_encrypted = false;
+        if (hdr.type == BLK_T_APPLE_OUT_EXT) {
+            hdr_len = chain->r_bytes & 0x1ffU;
+            if (chain->w_bytes != 1U || hdr_len < sizeof(hdr) || hdr_len > 96U) {
+                ext_ok = false;
+            } else if (hdr_len > 0x11U) {
+                uint8_t enc_flag = 0U;
+                vphone_pci_int_iov_copy(chain->r, chain->nr, 0x11U, &enc_flag, 1U, false);
+                ext_encrypted = (enc_flag != 0U);
+            }
+        }
+        uint64_t data_r = (chain->r_bytes >= hdr_len) ? ((uint64_t)chain->r_bytes - hdr_len) : 0ULL;
+        if (ext_encrypted) {
+            status = BLK_S_UNSUPP;
+        } else if (!ext_ok || read_only || hdr.sector > blk_size / 512ULL || data_r > blk_size - hdr.sector * 512ULL) {
             status = BLK_S_IOERR;
         } else {
             blk_io_seg_t segs[VIRTIO_MAX_IOV];
             uint32_t nseg = 0U;
-            uint64_t base_off = hdr.sector * 512ULL;
-            uint32_t skip = (uint32_t)sizeof(hdr), woff = 0;
+            uint64_t base_off = base_offset + hdr.sector * 512ULL;
+            uint32_t skip = hdr_len, woff = 0;
             for (uint32_t i = 0; i < chain->nr; i++) {
                 uint32_t slen = chain->r[i].len;
                 if (skip >= slen) { skip -= slen; continue; }
@@ -239,7 +276,7 @@ static void blk_exec_chain(
             for (uint32_t off = 0; off + sizeof(seg) <= data_r; off += (uint32_t)sizeof(seg)) {
                 vphone_pci_int_iov_copy(chain->r, chain->nr, (uint32_t)sizeof(hdr) + off, &seg, (uint32_t)sizeof(seg), false);
                 if (seg.sector <= total_sectors && (uint64_t)seg.num_sectors <= total_sectors - seg.sector) {
-                    uint64_t off_bytes = seg.sector * 512ULL;
+                    uint64_t off_bytes = base_offset + seg.sector * 512ULL;
                     uint64_t len_bytes = (uint64_t)seg.num_sectors * 512ULL;
                     uint64_t a_start = (off_bytes + 4095ULL) & ~4095ULL;
                     uint64_t a_end = (off_bytes + len_bytes) & ~4095ULL;
@@ -304,12 +341,14 @@ static void *blk_worker_main(void *arg) {
             if (!n) break;
             int fd = dev->u.blk.fd;
             bool ro = dev->u.blk.read_only;
+            size_t slot_idx = (size_t)(dev - dev->bus->slots);
+            uint64_t boff = (slot_idx < MAX_PCI_SLOTS) ? g_blk_meta[slot_idx].base_offset : 0ULL;
             uint64_t bsz = dev->u.blk.size_bytes;
             uint8_t role = dev->u.blk.cfg.apple_role;
             pthread_mutex_unlock(&dev->lock);
 
             for (uint32_t i = 0; i < n; i++)
-                blk_exec_chain(dev->bus, fd, ro, bsz, role, &batch[i].chain, &batch[i].status, &batch[i].used_len);
+                blk_exec_chain(dev->bus, fd, ro, boff, bsz, role, &batch[i].chain, &batch[i].status, &batch[i].used_len);
 
             pending_irq_t irq = {0};
             pthread_mutex_lock(&dev->lock);
@@ -353,6 +392,16 @@ int vphone_pci_attach_blk_ex(
     struct stat st; off_t end = 0;
     uint64_t bytes = (fstat(fd, &st) == 0 && st.st_size > 0) ? (uint64_t)st.st_size
                    : ((end = lseek(fd, 0, SEEK_END)) > 0 ? (uint64_t)end : 0ULL);
+    uint64_t base_offset = 0ULL;
+    if (bytes >= VZ_AUX_STORAGE_DATA_OFFSET) {
+        uint64_t magic = 0ULL;
+        if (pread(fd, &magic, sizeof(magic), 0) == (ssize_t)sizeof(magic) &&
+            magic == VZ_AUX_STORAGE_MAGIC) {
+            base_offset = VZ_AUX_STORAGE_DATA_OFFSET;
+            bytes -= VZ_AUX_STORAGE_DATA_OFFSET;
+        }
+    }
+    g_blk_meta[slot].base_offset = base_offset;
     uint64_t feats = VIRTIO_F_VERSION_1 | VIRTIO_BLK_F_SEG_MAX |
                      VIRTIO_BLK_F_BLK_SIZE | VIRTIO_BLK_F_FLUSH |
                      (read_only ? VIRTIO_BLK_F_RO : VIRTIO_BLK_F_DISCARD);

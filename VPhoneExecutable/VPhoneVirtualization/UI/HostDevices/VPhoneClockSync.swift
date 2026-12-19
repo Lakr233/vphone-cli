@@ -79,7 +79,7 @@ class VPhoneClockSync {
     /// beside it, so the old time can never be the last one the guest takes.
     private func send(afterPause: Bool = false) {
         // A paused guest is set when it resumes (`guestResumedNotification`).
-        guard !control.isGuestPaused else { return }
+        guard control.isConnected, !control.isGuestPaused else { return }
         // Otherwise a send still out carries a time as good as a new one would.
         guard sending == nil else {
             if afterPause { resendsAfterSending = true }

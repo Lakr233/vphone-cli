@@ -384,11 +384,12 @@ static void *snd_cap_worker_main(void *arg) {
         pthread_mutex_lock(&dev->lock);
         while (!dev->u.snd.stop &&
                (!dev->u.snd.streams[1].running || !dev->vqs[3].enable || !vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[3]))) {
-            struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += 50000000L;
-            if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-            pthread_cond_timedwait(&dev->u.snd.cap_cv, &dev->lock, &ts);
+            if (!dev->u.snd.streams[1].running) {
+                pthread_cond_wait(&dev->u.snd.cap_cv, &dev->lock);
+            } else {
+                struct timespec rel = { .tv_sec = 0, .tv_nsec = 50000000L };
+                pthread_cond_timedwait_relative_np(&dev->u.snd.cap_cv, &dev->lock, &rel);
+            }
         }
         if (dev->u.snd.stop) { pthread_mutex_unlock(&dev->lock); break; }
 

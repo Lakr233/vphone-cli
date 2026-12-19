@@ -13,10 +13,14 @@
 #include <time.h>
 #include <unistd.h>
 
+#define VZ_AUX_STORAGE_MAGIC       0x271dad97feb3d5a5ULL
+#define VZ_AUX_STORAGE_DATA_OFFSET 0x4000ULL
+
 typedef struct {
     int fd;
     bool read_only;
     bool virtual_zero;
+    uint64_t base_offset;
     uint64_t size_bytes;
     uint32_t enable;
     uint32_t status;
@@ -33,9 +37,25 @@ static pthread_mutex_t g_mmio_lock = PTHREAD_MUTEX_INITIALIZER, g_pg_lock = PTHR
 static pthread_t g_sep_boot_th;
 static bool g_sep_boot_th_on;
 static struct {
+    bool enabled;
     uint32_t ctrl, irq_st, irq_en, water, key_cmd, cmd_buf[8], cmd_idx, cmd_need, fval, hw_flag, spi_id;
     uint64_t flag_pa; uint8_t iv[16];
 } g_aes;
+static uint32_t g_sio_aes_disable = 0U;
+static struct {
+    uint64_t lower;
+    uint64_t upper;
+    uint64_t ctrl;
+} g_avp_ctrr[16];
+static struct {
+    bool initialized;
+    uint32_t mr;
+    uint32_t lr;
+    int64_t offset_sec;
+    uint32_t cr;
+    uint32_t imsc;
+    uint32_t ris;
+} g_pl031 = { .cr = 1U };
 static struct {
     bool initialized;
     uint64_t boot_wall_us;
@@ -127,6 +147,195 @@ static void avp_rtc_write_locked(uint64_t off, uint64_t val) {
     }
 }
 
+static const uint8_t k_pl031_id[8] = {
+    0x31U, 0x10U, 0x04U, 0x00U, 0x0dU, 0xf0U, 0x05U, 0xb1U,
+};
+
+static void pl031_ensure_init_locked(void) {
+    if (g_pl031.initialized) return;
+    g_pl031.mr = 0U;
+    g_pl031.lr = 0U;
+    g_pl031.offset_sec = 0LL;
+    g_pl031.cr = 1U;
+    g_pl031.imsc = 0U;
+    g_pl031.ris = 0U;
+    g_pl031.initialized = true;
+}
+
+static uint64_t pl031_read_locked(uint64_t off) {
+    pl031_ensure_init_locked();
+    if (off >= 0xfe0ULL && off < 0x1000ULL && ((off & 3ULL) == 0ULL)) {
+        return k_pl031_id[(off - 0xfe0ULL) >> 2];
+    }
+    switch (off) {
+    case 0x000ULL: /* RTCDR */
+        return (g_pl031.cr & 1U) ? (uint32_t)((int64_t)time(NULL) + g_pl031.offset_sec) : g_pl031.lr;
+    case 0x004ULL: /* RTCMR */
+        return g_pl031.mr;
+    case 0x008ULL: /* RTCLR */
+        return g_pl031.lr;
+    case 0x00cULL: /* RTCCR */
+        return g_pl031.cr;
+    case 0x010ULL: /* RTCIMSC */
+        return g_pl031.imsc;
+    case 0x014ULL: /* RTCRIS */
+        return g_pl031.ris;
+    case 0x018ULL: /* RTCMIS */
+        return g_pl031.ris & g_pl031.imsc;
+    case 0x01cULL: /* RTCICR (write-only) */
+    default:
+        return 0ULL;
+    }
+}
+
+static void pl031_write_locked(uint64_t off, uint64_t val) {
+    pl031_ensure_init_locked();
+    switch (off) {
+    case 0x004ULL: /* RTCMR */
+        g_pl031.mr = (uint32_t)val;
+        break;
+    case 0x008ULL: /* RTCLR */
+        g_pl031.lr = (uint32_t)val;
+        g_pl031.offset_sec = (int64_t)(uint32_t)val - (int64_t)time(NULL);
+        break;
+    case 0x00cULL: /* RTCCR */
+        g_pl031.cr = (uint32_t)(val & 1ULL);
+        break;
+    case 0x010ULL: /* RTCIMSC */
+        g_pl031.imsc = (uint32_t)(val & 1ULL);
+        break;
+    case 0x01cULL: /* RTCICR */
+        g_pl031.ris &= ~(uint32_t)(val & 1ULL);
+        break;
+    default:
+        break;
+    }
+}
+
+static uint64_t avp_ctrr_read_locked(uint64_t off) {
+    if (off >= 0x40ULL && off < 0x240ULL) {
+        uint32_t slot = (uint32_t)((off - 0x40ULL) >> 5);
+        uint32_t foff = (uint32_t)(off & 0x1fULL);
+        if (foff == 0x00U) return g_avp_ctrr[slot].lower;
+        if (foff == 0x08U) return g_avp_ctrr[slot].upper;
+        if (foff == 0x10U) return g_avp_ctrr[slot].ctrl;
+        return 0ULL;
+    }
+    switch (off) {
+    case 0x00ULL:
+        return 0x63747272ULL; /* 'ctrr' */
+    case 0x04ULL:
+        return 1ULL;
+    case 0x08ULL:
+        return (vphone_hv_g_smp_cpus >= 32U) ? 0xffffffffULL : ((1ULL << vphone_hv_g_smp_cpus) - 1ULL);
+    case 0x0cULL:
+        return 16ULL;
+    case 0x10ULL:
+        return 14ULL;
+    case 0x20ULL:
+        return vphone_hv_g_dram_base;
+    case 0x28ULL:
+        return (vphone_hv_g_dram_size >= 0x4000ULL)
+            ? (vphone_hv_g_dram_base + vphone_hv_g_dram_size - 0x4000ULL)
+            : vphone_hv_g_dram_base;
+    default:
+        return 0ULL;
+    }
+}
+
+static void avp_ctrr_write_locked(uint64_t off, uint64_t val) {
+    if (off < 0x40ULL || off >= 0x240ULL) return;
+    uint32_t slot = (uint32_t)((off - 0x40ULL) >> 5);
+    uint32_t foff = (uint32_t)(off & 0x1fULL);
+    if ((g_avp_ctrr[slot].ctrl & 1ULL) != 0ULL) return;
+    if (foff == 0x00U) {
+        if ((g_avp_ctrr[slot].ctrl & 2ULL) == 0ULL) g_avp_ctrr[slot].lower = val;
+    } else if (foff == 0x08U) {
+        if ((g_avp_ctrr[slot].ctrl & 2ULL) == 0ULL) g_avp_ctrr[slot].upper = val;
+    } else if (foff == 0x10U) {
+        if (val < 8ULL) g_avp_ctrr[slot].ctrl = val;
+    }
+}
+
+static inline bool avp_cfg_byte_writable(uint64_t off) {
+    return (off >= 0x028ULL && off <= 0x02bULL) ||
+           (off >= 0x034ULL && off <= 0x037ULL) ||
+           (off >= 0x064ULL && off <= 0x073ULL) ||
+           (off >= 0x300ULL && off <= 0x4ffULL) ||
+           (off >= 0x60cULL && off <= 0x64fULL);
+}
+
+static void handle_avp_cfg_dma_write_locked(uint64_t req_gpa) {
+    if (!vphone_hv_boot_ensure_ram_writable(req_gpa, 0x18U)) return;
+    uint8_t *req_p = vphone_hv_gpa_to_host(req_gpa, 0x18U);
+    if (!req_p) return;
+    atomic_thread_fence(memory_order_acquire);
+    uint16_t ver = 0U;
+    uint8_t dir = 0U;
+    uint32_t target = 0U;
+    uint64_t buf_gpa = 0ULL, buf_len = 0ULL;
+    memcpy(&ver, req_p + 0x00, 2);
+    memcpy(&dir, req_p + 0x02, 1);
+    memcpy(&target, req_p + 0x04, 4);
+    memcpy(&buf_gpa, req_p + 0x08, 8);
+    memcpy(&buf_len, req_p + 0x10, 8);
+    if (ver != 1U || dir < 1U || dir > 3U) return;
+
+    const uint64_t done_hdr = ((uint64_t)0x100U << 16) | 1ULL; /* 0x01000001U */
+    uint8_t *buf_p = NULL;
+    if (buf_len > 0ULL) {
+        if (buf_len <= (uint64_t)SIZE_MAX) {
+            buf_p = vphone_hv_gpa_to_host(buf_gpa, (size_t)buf_len);
+        }
+        if (!buf_p) {
+            uint64_t err = 14ULL; /* EFAULT */
+            uint64_t zero = 0ULL;
+            memcpy(req_p + 0x08, &err, 8);
+            memcpy(req_p + 0x10, &zero, 8);
+            atomic_thread_fence(memory_order_release);
+            memcpy(req_p + 0x00, &done_hdr, 8);
+            return;
+        }
+    }
+
+    uint64_t err = 0ULL;
+    uint64_t actual_len = 0ULL;
+    if (target == 3U) {
+        uint32_t feats[3];
+        uint32_t nfeats = 0U;
+        if (vphone_hv_g_has_csv2_2) {
+            feats[nfeats++] = 0x90e0111dU;
+        }
+        feats[nfeats++] = 0x5f8c73e6U;
+        feats[nfeats++] = 0xb49fa878U;
+        uint64_t feat_bytes = (uint64_t)nfeats * sizeof(uint32_t);
+        if (dir == 1U) {
+            actual_len = feat_bytes;
+            if (buf_len < feat_bytes) {
+                err = 12ULL; /* ENOMEM */
+            } else if (buf_p) {
+                if (!vphone_hv_boot_ensure_ram_writable(buf_gpa, (size_t)feat_bytes)) {
+                    err = 14ULL; /* EFAULT */
+                    actual_len = 0ULL;
+                } else {
+                    memcpy(buf_p, feats, (size_t)feat_bytes);
+                }
+            }
+        } else {
+            err = 22ULL; /* EINVAL */
+        }
+    } else if (target == 1U) {
+        err = (dir == 1U) ? 2ULL /* ENOENT */ : 22ULL /* EINVAL */;
+    } else {
+        err = 45ULL; /* ENOTSUP */
+    }
+
+    memcpy(req_p + 0x08, &err, 8);
+    memcpy(req_p + 0x10, &actual_len, 8);
+    atomic_thread_fence(memory_order_release);
+    memcpy(req_p + 0x00, &done_hdr, 8);
+}
+
 static inline uint64_t apply_sse_sf(uint64_t v, uint32_t sz, uint32_t sse, uint32_t sf) {
     if (sz < 8) v &= (1ULL << (sz * 8)) - 1ULL;
     if (sse && sz < 8 && (v & (1ULL << (sz * 8 - 1)))) v |= ~((1ULL << (sz * 8)) - 1ULL);
@@ -151,20 +360,42 @@ void vphone_hv_spi_cb(uint32_t spi, bool lvl, void *ctx) {
     if (lvl) vphone_hv_vcpu_notify_irq();
 }
 
+static uint32_t aes_resolve_spi_locked(void) {
+    if (!g_aes.spi_id) {
+        uint64_t en1 = 0ULL, en2 = 0ULL;
+        if (hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER1, &en1) == HV_SUCCESS &&
+            hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER2, &en2) == HV_SUCCESS) {
+            g_aes.spi_id = (en1 & (1ULL << 18)) ? VPHONE_SPI_AES : ((en2 & (1ULL << 18)) ? 82U : 0U);
+        }
+    }
+    return g_aes.spi_id;
+}
+
+static void aes_sync_irq_locked(void) {
+    uint32_t spi = aes_resolve_spi_locked();
+    if (!spi) return;
+    uint32_t st = __atomic_load_n(&g_aes.irq_st, __ATOMIC_ACQUIRE);
+    uint32_t en = __atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE);
+    bool lvl = (st & en) != 0U;
+    hv_gic_set_spi(spi, lvl);
+    if (lvl) vphone_hv_vcpu_notify_irq();
+}
+
 static void handle_aes_write(uint64_t off, uint64_t val) {
     pthread_mutex_lock(&g_aes_lock);
-    if (off == 0x08) g_aes.ctrl = (uint32_t)val;
-    else if (off == 0x18) {
-        uint32_t st = __atomic_and_fetch(&g_aes.irq_st, ~(uint32_t)val, __ATOMIC_ACQ_REL);
-        if (g_aes.spi_id && !(st & __atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE))) hv_gic_set_spi(g_aes.spi_id, false);
+    if (off == 0x08) {
+        g_aes.ctrl = (uint32_t)val;
+        if (val & 1ULL) g_aes.enabled = true;
+        if (val & 2ULL) g_aes.enabled = false;
+    } else if (off == 0x18) {
+        (void)__atomic_and_fetch(&g_aes.irq_st, ~(uint32_t)val, __ATOMIC_ACQ_REL);
+        aes_sync_irq_locked();
     } else if (off == 0x1c) {
         __atomic_store_n(&g_aes.irq_en, (uint32_t)val, __ATOMIC_RELEASE);
-        if (g_aes.spi_id) {
-            uint32_t st = __atomic_load_n(&g_aes.irq_st, __ATOMIC_ACQUIRE);
-            hv_gic_set_spi(g_aes.spi_id, (st & (uint32_t)val) != 0U);
-        }
-    } else if (off == 0x20) g_aes.water = (uint32_t)val;
-    else if (off == 0x200) {
+        aes_sync_irq_locked();
+    } else if (off == 0x20) {
+        g_aes.water = (uint32_t)val;
+    } else if (off == 0x200) {
         uint32_t w = (uint32_t)val;
         if (!g_aes.cmd_need) { uint32_t op = (w >> 28) & 0xfU; g_aes.cmd_buf[0] = w; g_aes.cmd_idx = 1;
             g_aes.cmd_need = (op == 2) ? 5 : (op == 5) ? 4 : (op == 6) ? 2 : 1; }
@@ -185,23 +416,14 @@ static void handle_aes_write(uint64_t off, uint64_t val) {
                 }
             } else if (op == 6) { g_aes.flag_pa = ((uint64_t)(c0 & 0xfU) << 32) | g_aes.cmd_buf[1]; g_aes.fval = c0 & 0x3ffU; }
             else if (op == 8 && (c0 & 0xff000000U) == 0x88000000U) {
-                if (!g_aes.spi_id) {
-                    uint64_t en1 = 0, en2 = 0; hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER1, &en1);
-                    hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER2, &en2);
-                    g_aes.spi_id = (en1 & (1ULL << 18)) ? VPHONE_SPI_AES : ((en2 & (1ULL << 18)) ? 82U : 0U);
-                }
                 /* Complete synchronously under g_aes_lock so DMA flag writes, hw_flag
                  * updates, and level-triggered SPI assertions are strictly ordered with
                  * guest IRQ ACKs (off=0x18) under SMP. */
                 uint8_t *fp = vphone_hv_gpa_to_host(g_aes.flag_pa, 4);
                 if (fp) __atomic_store_n((uint32_t *)fp, g_aes.fval, __ATOMIC_RELEASE);
                 __atomic_store_n(&g_aes.hw_flag, c0 & 0xffU, __ATOMIC_RELEASE);
-                uint32_t st = __atomic_or_fetch(&g_aes.irq_st, (1U << 5), __ATOMIC_ACQ_REL);
-                if ((__atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE) & (1U << 5))
-                    && g_aes.spi_id && (st & (1U << 5))) {
-                    hv_gic_set_spi(g_aes.spi_id, true);
-                    vphone_hv_vcpu_notify_irq();
-                }
+                (void)__atomic_or_fetch(&g_aes.irq_st, (1U << 5), __ATOMIC_ACQ_REL);
+                aes_sync_irq_locked();
             }
             g_aes.cmd_need = 0;
         }
@@ -249,6 +471,7 @@ static void simple_blk_destroy(simple_blk_t *b) {
     if (b->fd >= 0) { close(b->fd); b->fd = -1; }
     b->read_only = false;
     b->virtual_zero = false;
+    b->base_offset = 0ULL;
     b->size_bytes = 0ULL;
     b->enable = 0U;
     b->status = 0U;
@@ -279,9 +502,18 @@ static void simple_blk_init(simple_blk_t *b, const char *path, bool fallback_vir
         if (fd >= 0) {
             struct stat st;
             if (fstat(fd, &st) == 0 && st.st_size > 0) {
+                uint64_t base_off = 0ULL;
+                if ((uint64_t)st.st_size >= VZ_AUX_STORAGE_DATA_OFFSET) {
+                    uint64_t magic = 0ULL;
+                    if (pread(fd, &magic, sizeof(magic), 0) == (ssize_t)sizeof(magic) &&
+                        magic == VZ_AUX_STORAGE_MAGIC) {
+                        base_off = VZ_AUX_STORAGE_DATA_OFFSET;
+                    }
+                }
                 b->fd = fd;
                 b->read_only = ro;
-                sz = (uint64_t)st.st_size;
+                b->base_offset = base_off;
+                sz = (uint64_t)st.st_size - base_off;
             } else {
                 close(fd);
             }
@@ -335,7 +567,9 @@ static void simple_blk_submit_locked(simple_blk_t *b, uint64_t desc_gpa) {
     if (!first_desc || n < 2U || chain[0].len < sizeof(simple_blk_req_hdr_t)) return;
 
     const simple_blk_req_hdr_t *hdr = (const simple_blk_req_hdr_t *)vphone_hv_gpa_to_host(chain[0].addr, sizeof(*hdr));
-    uint8_t *status_ptr = (uint8_t *)vphone_hv_gpa_to_host(chain[n - 1U].addr, 1);
+    uint8_t *status_ptr = vphone_hv_boot_ensure_ram_writable(chain[n - 1U].addr, 1U)
+        ? (uint8_t *)vphone_hv_gpa_to_host(chain[n - 1U].addr, 1)
+        : NULL;
     uint8_t status = 1U; /* VIRTIO_BLK_S_IOERR */
 
     if (hdr) {
@@ -350,6 +584,10 @@ static void simple_blk_submit_locked(simple_blk_t *b, uint64_t desc_gpa) {
                 for (uint32_t i = 1U; i + 1U < n; i++) {
                     uint32_t dlen = chain[i].len;
                     if (dlen == 0U) continue;
+                    if (!vphone_hv_boot_ensure_ram_writable(chain[i].addr, dlen)) {
+                        status = 1U;
+                        break;
+                    }
                     uint8_t *dst = vphone_hv_gpa_to_host(chain[i].addr, dlen);
                     if (!dst || off > b->size_bytes || dlen > b->size_bytes - off) {
                         status = 1U;
@@ -358,7 +596,7 @@ static void simple_blk_submit_locked(simple_blk_t *b, uint64_t desc_gpa) {
                     if (b->fd >= 0) {
                         size_t done = 0;
                         while (done < dlen) {
-                            ssize_t r = pread(b->fd, dst + done, dlen - done, (off_t)(off + done));
+                            ssize_t r = pread(b->fd, dst + done, dlen - done, (off_t)(b->base_offset + off + done));
                             if (r < 0) { if (errno == EINTR) continue; status = 1U; break; }
                             if (r == 0) { memset(dst + done, 0, dlen - done); done = dlen; break; }
                             done += (size_t)r;
@@ -390,7 +628,7 @@ static void simple_blk_submit_locked(simple_blk_t *b, uint64_t desc_gpa) {
                     if (b->fd >= 0) {
                         size_t done = 0;
                         while (done < dlen) {
-                            ssize_t w = pwrite(b->fd, src + done, dlen - done, (off_t)(off + done));
+                            ssize_t w = pwrite(b->fd, src + done, dlen - done, (off_t)(b->base_offset + off + done));
                             if (w < 0) { if (errno == EINTR) continue; status = 1U; break; }
                             done += (size_t)w;
                         }
@@ -410,7 +648,9 @@ static void simple_blk_submit_locked(simple_blk_t *b, uint64_t desc_gpa) {
 
     if (status_ptr) *status_ptr = status;
     atomic_thread_fence(memory_order_release);
-    first_desc->flags = 0x8000U;
+    if (vphone_hv_boot_ensure_ram_writable(desc_gpa, sizeof(*first_desc))) {
+        first_desc->flags = 0x8000U;
+    }
 }
 
 static void simple_blk_write(simple_blk_t *b, uint64_t off, uint64_t val) {
@@ -422,20 +662,21 @@ static void simple_blk_write(simple_blk_t *b, uint64_t off, uint64_t val) {
     pthread_mutex_unlock(&b->lock);
 }
 
-static uint32_t pl_id_read(uint32_t id0, uint64_t off) {
-    static const uint32_t tail[7] = {0x10, 0x14, 0x00, 0x0d, 0xf0, 0x05, 0xb1};
-    uint32_t idx = (uint32_t)((off - 0xfe0U) >> 2); return idx == 0 ? id0 : tail[idx - 1];
+static uint32_t pl_id_read(uint32_t id0, uint32_t id2, uint64_t off) {
+    static const uint32_t tail[7] = {0x10U, 0x00U, 0x00U, 0x0dU, 0xf0U, 0x05U, 0xb1U};
+    uint32_t idx = (uint32_t)((off - 0xfe0ULL) >> 2);
+    return (idx == 0U) ? id0 : (idx == 2U) ? id2 : tail[idx - 1U];
 }
 
 static uint64_t mmio_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz) {
-    if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x10000ULL) {
+    if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x1000ULL) {
         if (vphone_hv_g_sep) { ensure_sep_started(vctx); return vphone_sep_mmio_read(vphone_hv_g_sep, ipa, sz); }
         return 0;
     }
     if (ipa >= VPHONE_PCIE_ECAM_BASE && ipa < VPHONE_PCIE_MMIO_BASE + VPHONE_PCIE_MMIO_SIZE)
         return (vphone_hv_g_pci && vphone_pci_handles_ipa(vphone_hv_g_pci, ipa)) ? vphone_pci_mmio_read(vphone_hv_g_pci, ipa, sz) : (sz >= 8 ? ~0ULL : (1ULL << (sz * 8)) - 1ULL);
-    if (vphone_hv_g_pl011 && ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x1000ULL) {
-        return vphone_pl011_read(vphone_hv_g_pl011, ipa & 0xfffULL);
+    if (vphone_hv_g_pl011 && ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
+        return vphone_pl011_read(vphone_hv_g_pl011, ipa - VPHONE_UART0_BASE);
     }
     if (vphone_hv_g_pg && vphone_pg_handles_ipa(ipa)) {
         pthread_mutex_lock(&g_pg_lock);
@@ -453,30 +694,45 @@ static uint64_t mmio_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_
         return simple_blk_read(&g_sblk_util, ipa - VPHONE_SIMPLE_BLK_UTIL_BASE, sz);
     }
     pthread_mutex_lock(&g_mmio_lock);
-    uint64_t ret = 0, off = ipa & 0xfffULL;
-    if (ipa == 0x400038ULL) {
+    uint64_t ret = 0ULL;
+    if (ipa == 0x400038ULL || ipa == 0x40003cULL) {
         ret = ((uint64_t)arc4random() << 32) | (uint64_t)arc4random();
-    } else if (ipa >= 0x400000ULL && ipa + sz <= 0x500000ULL) {
+    } else if (ipa >= 0x400000ULL && ipa + sz <= 0x4ffff8ULL) {
         memcpy(&ret, vphone_hv_g_sv_buf + (ipa - 0x400000ULL), sz <= 8 ? sz : 8);
+    } else if (ipa >= 0x4ffff8ULL && ipa < 0x500000ULL) {
+        ret = 0ULL;
     } else if (ipa >= 0x600000ULL && ipa + sz <= 0x604000ULL) {
         memcpy(&ret, vphone_hv_g_bmeas_buf + (ipa - 0x600000ULL), sz <= 8 ? sz : 8);
-    }
-    else if (ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x1000ULL)
-        ret = (off == 0x18) ? 0x90 : (off == 0x30) ? 0x301 : (off >= 0xfe0 && off <= 0xffc) ? pl_id_read(0x11, off) : 0;
-    else if (ipa >= VPHONE_PL031_BASE && ipa < VPHONE_PL031_BASE + 0x1000ULL)
-        ret = (off == 0x00) ? (uint32_t)time(NULL) : (off == 0x0c) ? 1 : (off >= 0xfe0 && off <= 0xffc) ? pl_id_read(0x31, off) : 0;
-    else if (ipa >= VPHONE_PL061_BASE && ipa < VPHONE_PL061_BASE + 0x1000ULL)
-        ret = vphone_hv_g_pl061 ? vphone_pl061_read(vphone_hv_g_pl061, off) : ((off >= 0xfe0 && off <= 0xffc) ? pl_id_read(0x61, off) : 0);
-    else if (ipa >= VPHONE_PVPANIC_BASE && ipa < VPHONE_PVPANIC_BASE + 0x1000ULL)
-        ret = vphone_pvpanic_read(off);
-    else if (ipa >= VPHONE_AVP_RTC_BASE && ipa < VPHONE_AVP_RTC_BASE + 0x10000ULL)
+    } else if (ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
+        uint64_t uoff = ipa - VPHONE_UART0_BASE;
+        ret = (uoff == 0x18ULL) ? 0x90ULL : (uoff == 0x30ULL) ? 0x301ULL :
+              (uoff >= 0xfe0ULL && uoff < 0x1000ULL && !(uoff & 3ULL)) ? pl_id_read(0x11U, 0x14U, uoff) : 0ULL;
+    } else if (ipa >= VPHONE_PL031_BASE && ipa < VPHONE_PL031_BASE + 0x10000ULL) {
+        ret = pl031_read_locked(ipa - VPHONE_PL031_BASE);
+    } else if (ipa >= VPHONE_PL061_BASE && ipa < VPHONE_PL061_BASE + 0x10000ULL) {
+        uint64_t goff = ipa - VPHONE_PL061_BASE;
+        ret = vphone_hv_g_pl061 ? vphone_pl061_read(vphone_hv_g_pl061, goff) :
+              ((goff >= 0xfe0ULL && goff < 0x1000ULL && !(goff & 3ULL)) ? pl_id_read(0x61U, 0x04U, goff) : 0ULL);
+    } else if (ipa >= VPHONE_PVPANIC_BASE && ipa < VPHONE_PVPANIC_BASE + 0x1000ULL) {
+        ret = vphone_pvpanic_read(ipa - VPHONE_PVPANIC_BASE);
+    } else if (ipa >= VPHONE_AVP_RTC_BASE && ipa < VPHONE_AVP_RTC_BASE + 0x10000ULL) {
         ret = avp_rtc_read_locked(ipa - VPHONE_AVP_RTC_BASE);
-    else if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x10000ULL) {
+    } else if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x4000ULL) {
+        uint64_t aes_off = ipa - VPHONE_AES_BASE;
         pthread_mutex_lock(&g_aes_lock);
-        ret = (off == 0x08) ? g_aes.ctrl : (off == 0x0c) ? 0x3f80ULL : (off == 0x18) ? __atomic_load_n(&g_aes.irq_st, __ATOMIC_ACQUIRE) :
-              (off == 0x1c) ? __atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE) : (off == 0x20) ? g_aes.water :
-              (off == 0x24) ? 2ULL : (off == 0x30) ? __atomic_load_n(&g_aes.hw_flag, __ATOMIC_ACQUIRE) : 0;
+        ret = (aes_off == 0x08ULL) ? 0ULL :
+              (aes_off == 0x0cULL) ? (g_aes.enabled ? 0x3fc0ULL : 0x3f80ULL) :
+              (aes_off == 0x18ULL) ? (uint64_t)__atomic_load_n(&g_aes.irq_st, __ATOMIC_ACQUIRE) :
+              (aes_off == 0x1cULL) ? (uint64_t)__atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE) :
+              (aes_off == 0x20ULL) ? (uint64_t)g_aes.water :
+              (aes_off == 0x24ULL) ? (g_aes.cmd_need ? ((uint64_t)g_aes.cmd_idx << 8) : 2ULL) :
+              (aes_off == 0x30ULL) ? (uint64_t)__atomic_load_n(&g_aes.hw_flag, __ATOMIC_ACQUIRE) : 0ULL;
         pthread_mutex_unlock(&g_aes_lock);
+    } else if (ipa >= VPHONE_PMGR_AON_SEC_BASE && ipa < VPHONE_PMGR_AON_SEC_BASE + 0x4000ULL) {
+        uint64_t sec_off = ipa - VPHONE_PMGR_AON_SEC_BASE;
+        ret = (sec_off == 0x00ULL) ? (uint64_t)g_sio_aes_disable : 0ULL;
+    } else if (ipa >= VPHONE_AVP_CTRR_BASE && ipa < VPHONE_AVP_CTRR_BASE + 0x10000ULL) {
+        ret = avp_ctrr_read_locked(ipa - VPHONE_AVP_CTRR_BASE);
     } else if (vphone_hv_g_verbose && vphone_hv_g_dfu_mode) {
         uint64_t cpc = 0; if (vphone_hv_t_cpu) hv_vcpu_get_reg(vphone_hv_t_cpu->vcpu, HV_REG_PC, &cpc);
         fprintf(stderr, "[DFU UNHANDLED R] ipa=0x%llx sz=%u pc=0x%llx\n", ipa, sz, cpc);
@@ -486,15 +742,15 @@ static uint64_t mmio_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_
 }
 
 static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t sz, uint64_t val, uint64_t pc, uint32_t cpu_id) {
-    if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x10000ULL) {
+    if (ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x1000ULL) {
         if (vphone_hv_g_sep) { ensure_sep_started(vctx); vphone_sep_mmio_write(vphone_hv_g_sep, ipa, sz, val);
-            if ((ipa & 0xfffULL) == 0x18 && (val & 0x10U)) vphone_sep_repulse_irq(vphone_hv_g_sep); }
+            if ((ipa - VPHONE_SEP_MBOX_BASE) == 0x18ULL && (val & 0x10U)) vphone_sep_repulse_irq(vphone_hv_g_sep); }
         return;
     }
     if (vphone_hv_g_pci && vphone_pci_handles_ipa(vphone_hv_g_pci, ipa)) { vphone_pci_mmio_write(vphone_hv_g_pci, ipa, sz, val); return; }
-    if (vphone_hv_g_pl011 && ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x1000ULL) {
+    if (vphone_hv_g_pl011 && ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
         bool tx = false;
-        vphone_pl011_write(vphone_hv_g_pl011, ipa & 0xfffULL, val, &tx);
+        vphone_pl011_write(vphone_hv_g_pl011, ipa - VPHONE_UART0_BASE, val, &tx);
         if (tx) atomic_fetch_add(&vphone_hv_g_uart_w_cnt, 1);
         return;
     }
@@ -516,26 +772,97 @@ static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t s
         simple_blk_write(&g_sblk_util, ipa - VPHONE_SIMPLE_BLK_UTIL_BASE, val);
         return;
     }
+    bool trigger_pvpanic = false;
     pthread_mutex_lock(&g_mmio_lock);
-    if (ipa >= 0x400000ULL && ipa + sz <= 0x500000ULL) {
-        memcpy(vphone_hv_g_sv_buf + (ipa - 0x400000ULL), &val, sz <= 8 ? sz : 8);
+    if (ipa == 0x4ffff8ULL && sz == 8U) {
+        handle_avp_cfg_dma_write_locked(val);
+    } else if (ipa >= 0x400000ULL && ipa < 0x500000ULL) {
+        uint64_t cfg_off = ipa - 0x400000ULL;
+        uint32_t wlen = (sz <= 8U) ? sz : 8U;
+        if (cfg_off == 0x028ULL && wlen == 4U) {
+            uint32_t b34 = 0U;
+            memcpy(&b34, vphone_hv_g_sv_buf + 0x034ULL, 4);
+            b34 = (b34 & ~1U) | (((uint32_t)val != 0U) ? 1U : 0U);
+            uint32_t b28 = b34 & 1U;
+            memcpy(vphone_hv_g_sv_buf + 0x034ULL, &b34, 4);
+            memcpy(vphone_hv_g_sv_buf + 0x028ULL, &b28, 4);
+        } else if (cfg_off == 0x034ULL && wlen == 4U) {
+            uint32_t b34 = (uint32_t)val;
+            uint32_t b28 = b34 & 1U;
+            memcpy(vphone_hv_g_sv_buf + 0x034ULL, &b34, 4);
+            memcpy(vphone_hv_g_sv_buf + 0x028ULL, &b28, 4);
+        } else if (cfg_off + wlen <= 0x0ffff8ULL) {
+            uint8_t raw[8];
+            memcpy(raw, &val, 8);
+            for (uint32_t b = 0U; b < wlen; b++) {
+                if (avp_cfg_byte_writable(cfg_off + b)) {
+                    vphone_hv_g_sv_buf[cfg_off + b] = raw[b];
+                }
+            }
+        }
     } else if (ipa >= 0x600000ULL && ipa + sz <= 0x604000ULL) {
         memcpy(vphone_hv_g_bmeas_buf + (ipa - 0x600000ULL), &val, sz <= 8 ? sz : 8);
-    }
-    else if (ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x1000ULL) {
-        if ((ipa & 0xfffULL) == 0x00) { atomic_fetch_add(&vphone_hv_g_uart_w_cnt, 1); putchar((int)(val & 0xff)); }
-    } else if (ipa >= VPHONE_PL061_BASE && ipa < VPHONE_PL061_BASE + 0x1000ULL) {
-        if (vphone_hv_g_pl061) vphone_pl061_write(vphone_hv_g_pl061, ipa & 0xfffULL, val);
+    } else if (ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
+        if ((ipa - VPHONE_UART0_BASE) == 0x00ULL) { atomic_fetch_add(&vphone_hv_g_uart_w_cnt, 1); putchar((int)(val & 0xff)); }
+    } else if (ipa >= VPHONE_PL031_BASE && ipa < VPHONE_PL031_BASE + 0x10000ULL) {
+        pl031_write_locked(ipa - VPHONE_PL031_BASE, val);
+    } else if (ipa >= VPHONE_PL061_BASE && ipa < VPHONE_PL061_BASE + 0x10000ULL) {
+        if (vphone_hv_g_pl061) vphone_pl061_write(vphone_hv_g_pl061, ipa - VPHONE_PL061_BASE, val);
     } else if (ipa >= VPHONE_PVPANIC_BASE && ipa < VPHONE_PVPANIC_BASE + 0x1000ULL) {
-        vphone_pvpanic_write(ipa & 0xfffULL, val);
-        fprintf(stderr, "[CPU%u PVPANIC] ipa=0x%llx val=0x%llx PC=0x%llx\n", cpu_id, ipa, val, pc);
+        uint64_t poff = ipa - VPHONE_PVPANIC_BASE;
+        if (poff == 0ULL && (val & 1ULL) != 0ULL) {
+            vphone_pvpanic_write(poff, val);
+            fprintf(stderr, "[CPU%u PVPANIC] ipa=0x%llx val=0x%llx PC=0x%llx\n", cpu_id, ipa, val, pc);
+            trigger_pvpanic = true;
+        }
     } else if (ipa >= VPHONE_AVP_RTC_BASE && ipa < VPHONE_AVP_RTC_BASE + 0x10000ULL) {
         avp_rtc_write_locked(ipa - VPHONE_AVP_RTC_BASE, val);
-    } else if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x10000ULL) handle_aes_write(ipa & 0xfffULL, val);
-    else if (vphone_hv_g_verbose && vphone_hv_g_dfu_mode) {
+    } else if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x4000ULL) {
+        handle_aes_write(ipa - VPHONE_AES_BASE, val);
+    } else if (ipa >= VPHONE_PMGR_AON_SEC_BASE && ipa < VPHONE_PMGR_AON_SEC_BASE + 0x4000ULL) {
+        if ((ipa - VPHONE_PMGR_AON_SEC_BASE) == 0x00ULL) {
+            g_sio_aes_disable |= (uint32_t)(val & 0xfULL);
+        }
+    } else if (ipa >= VPHONE_AVP_CTRR_BASE && ipa < VPHONE_AVP_CTRR_BASE + 0x10000ULL) {
+        avp_ctrr_write_locked(ipa - VPHONE_AVP_CTRR_BASE, val);
+    } else if (vphone_hv_g_verbose && vphone_hv_g_dfu_mode) {
         fprintf(stderr, "[DFU UNHANDLED W] ipa=0x%llx sz=%u val=0x%llx pc=0x%llx\n", ipa, sz, val, pc);
     }
     pthread_mutex_unlock(&g_mmio_lock);
+    if (trigger_pvpanic) {
+        atomic_store_explicit(&vphone_hv_g_wd_fired, 1, memory_order_release);
+        vphone_hv_vcpu_wake_waiters();
+    }
+}
+
+static void simd_mmio_load(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t rt, uint64_t ipa, uint32_t esize) {
+    hv_simd_fp_uchar16_t qv = {0};
+    if (esize == 16U) {
+        uint64_t lo = mmio_read(vctx, ipa, 8U);
+        uint64_t hi = mmio_read(vctx, ipa + 8ULL, 8U);
+        memcpy(&qv, &lo, 8);
+        memcpy(((uint8_t *)&qv) + 8, &hi, 8);
+    } else if (esize <= 8U) {
+        uint64_t v = mmio_read(vctx, ipa, esize);
+        memcpy(&qv, &v, esize);
+    }
+    hv_vcpu_set_simd_fp_reg(vcpu, (hv_simd_fp_reg_t)(HV_SIMD_FP_REG_Q0 + rt), qv);
+}
+
+static void simd_mmio_store(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t rt, uint64_t ipa, uint32_t esize, uint64_t pc) {
+    hv_simd_fp_uchar16_t qv = {0};
+    hv_vcpu_get_simd_fp_reg(vcpu, (hv_simd_fp_reg_t)(HV_SIMD_FP_REG_Q0 + rt), &qv);
+    if (esize == 16U) {
+        uint64_t lo = 0ULL, hi = 0ULL;
+        memcpy(&lo, &qv, 8);
+        memcpy(&hi, ((const uint8_t *)&qv) + 8, 8);
+        mmio_write(vctx, ipa, 8U, lo, pc, vphone_hv_t_cpu->cpu_id);
+        mmio_write(vctx, ipa + 8ULL, 8U, hi, pc, vphone_hv_t_cpu->cpu_id);
+    } else if (esize <= 8U) {
+        uint64_t v = 0ULL;
+        memcpy(&v, &qv, esize);
+        mmio_write(vctx, ipa, esize, v, pc, vphone_hv_t_cpu->cpu_id);
+    }
 }
 
 bool vphone_hv_boot_handle_ro_write_fault(uint64_t ipa);
@@ -557,24 +884,117 @@ void vphone_hv_handle_mmio_trap(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu,
         const uint8_t *ip = vphone_hv_gpa_to_host_const(ipc, 4);
         uint32_t insn = 0;
         if (ip) memcpy(&insn, ip, 4);
-        if (vphone_hv_g_sep && ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x10000ULL) {
+        if (vphone_hv_g_sep && ipa >= VPHONE_SEP_MBOX_BASE && ipa < VPHONE_SEP_MBOX_BASE + 0x1000ULL) {
             ensure_sep_started(vctx);
             if (vphone_sep_handle_isv0(vphone_hv_g_sep, vcpu, ipa, insn)) { hv_vcpu_set_reg(vcpu, HV_REG_PC, pc + 4); return; }
         }
-        if ((insn & 0x3b200000U) == 0x38000000U) {
-            uint32_t size = (insn >> 30) & 3U, opc = (insn >> 22) & 3U, rt = insn & 0x1fU, sz = 1U << size;
-            if (!opc) mmio_write(vctx, ipa, sz, vphone_hv_get_gpr(rt), pc, vphone_hv_t_cpu->cpu_id);
-            else vphone_hv_set_gpr(rt, apply_sse_sf(mmio_read(vctx, ipa, sz), sz, opc >= 2, size == 3 || opc == 2));
-            if ((insn & 0x3b200400U) == 0x38000400U) {
-                uint32_t m = (insn >> 10) & 3U, rn = (insn >> 5) & 0x1fU;
-                if ((m == 1 || m == 3) && rn != 31) vphone_hv_set_gpr(rn, vphone_hv_get_gpr(rn) + (int64_t)(((int32_t)((insn >> 12) & 0x1ffU) << 23) >> 23));
+        bool is_simd = (insn & (1U << 26)) != 0U;
+        if (!is_simd && ((insn & 0x3f200000U) == 0x38000000U ||
+                         (insn & 0x3f000000U) == 0x39000000U ||
+                         (insn & 0x3f200c00U) == 0x38200800U)) {
+            /* GP single-register load/store (unscaled/pre/post, unsigned scaled immediate, register offset) */
+            uint32_t size = (insn >> 30) & 3U, opc = (insn >> 22) & 3U, rt = insn & 0x1fU, rn = (insn >> 5) & 0x1fU;
+            bool is_unscaled_wb = ((insn & 0x3f200000U) == 0x38000000U) && ((((insn >> 10) & 3U) == 1U) || (((insn >> 10) & 3U) == 3U));
+            if (!((size == 3U && opc >= 2U) || (size == 2U && opc == 3U))) {
+                /* Skip PRFM / PRFUM (size==3, opc==2) and unallocated encodings without clobbering GPR[rt]. */
+                uint32_t sz = 1U << size;
+                uint64_t rn_base = (is_unscaled_wb && rn != 31U) ? vphone_hv_get_gpr((int)rn) : 0ULL;
+                if (opc == 0U) {
+                    mmio_write(vctx, ipa, sz, vphone_hv_get_gpr((int)rt), pc, vphone_hv_t_cpu->cpu_id);
+                } else {
+                    uint32_t sse = (opc >= 2U) ? 1U : 0U;
+                    uint32_t sf = (opc == 2U || (opc == 1U && size == 3U)) ? 1U : 0U;
+                    vphone_hv_set_gpr((int)rt, apply_sse_sf(mmio_read(vctx, ipa, sz), sz, sse, sf));
+                }
+                if (is_unscaled_wb && rn != 31U) {
+                    int64_t wb = (int64_t)(((int32_t)(((insn >> 12) & 0x1ffU) << 23)) >> 23);
+                    vphone_hv_set_gpr((int)rn, (uint64_t)((int64_t)rn_base + wb));
+                }
             }
-        } else if ((insn & 0x3a000000U) == 0x28000000U && !(insn & (1U << 26))) {
-            uint32_t opc = (insn >> 30) & 3U, l = (insn >> 22) & 1U, rt = insn & 0x1fU, rt2 = (insn >> 10) & 0x1fU, sz = (opc & 2) ? 8U : 4U;
-            if (!l) { mmio_write(vctx, ipa, sz, vphone_hv_get_gpr(rt), pc, vphone_hv_t_cpu->cpu_id); mmio_write(vctx, ipa + sz, sz, vphone_hv_get_gpr(rt2), pc, vphone_hv_t_cpu->cpu_id); }
-            else { vphone_hv_set_gpr(rt, apply_sse_sf(mmio_read(vctx, ipa, sz), sz, opc == 1, opc != 0)); vphone_hv_set_gpr(rt2, apply_sse_sf(mmio_read(vctx, ipa + sz, sz), sz, opc == 1, opc != 0)); }
-            uint32_t m = (insn >> 23) & 3U, rn = (insn >> 5) & 0x1fU;
-            if ((m == 1 || m == 3) && rn != 31) vphone_hv_set_gpr(rn, vphone_hv_get_gpr(rn) + (int64_t)(((int32_t)((insn >> 15) & 0x7fU) << 25) >> 25) * (int64_t)sz);
+        } else if (!is_simd && (insn & 0x3f000000U) == 0x08000000U) {
+            /* Exclusive / Load-Acquire / Store-Release (LDAR/STLR/LDXR/STXR/LDXP/STXP) */
+            uint32_t size = (insn >> 30) & 3U, o2 = (insn >> 23) & 1U, l = (insn >> 22) & 1U, o1 = (insn >> 21) & 1U;
+            uint32_t rs = (insn >> 16) & 0x1fU, rt2 = (insn >> 10) & 0x1fU, rt = insn & 0x1fU;
+            if (o1 == 0U) {
+                uint32_t sz = 1U << size;
+                if (!l) {
+                    mmio_write(vctx, ipa, sz, vphone_hv_get_gpr((int)rt), pc, vphone_hv_t_cpu->cpu_id);
+                    if (o2 == 0U) vphone_hv_set_gpr((int)rs, 0ULL);
+                } else {
+                    vphone_hv_set_gpr((int)rt, apply_sse_sf(mmio_read(vctx, ipa, sz), sz, 0U, (size == 3U) ? 1U : 0U));
+                }
+            } else if ((size & 2U) != 0U && o2 == 0U) {
+                uint32_t sz = (size & 1U) ? 8U : 4U;
+                uint32_t sf = (sz == 8U) ? 1U : 0U;
+                if (!l) {
+                    mmio_write(vctx, ipa, sz, vphone_hv_get_gpr((int)rt), pc, vphone_hv_t_cpu->cpu_id);
+                    mmio_write(vctx, ipa + sz, sz, vphone_hv_get_gpr((int)rt2), pc, vphone_hv_t_cpu->cpu_id);
+                    vphone_hv_set_gpr((int)rs, 0ULL);
+                } else {
+                    vphone_hv_set_gpr((int)rt, apply_sse_sf(mmio_read(vctx, ipa, sz), sz, 0U, sf));
+                    vphone_hv_set_gpr((int)rt2, apply_sse_sf(mmio_read(vctx, ipa + sz, sz), sz, 0U, sf));
+                }
+            }
+        } else if (!is_simd && (insn & 0x3a000000U) == 0x28000000U) {
+            /* GP load/store pair (LDP/STP/LDPSW/LDNP/STNP) */
+            uint32_t opc = (insn >> 30) & 3U, m = (insn >> 23) & 3U, l = (insn >> 22) & 1U;
+            uint32_t rt = insn & 0x1fU, rn = (insn >> 5) & 0x1fU, rt2 = (insn >> 10) & 0x1fU;
+            if (opc != 3U && !(opc == 1U && (!l || m == 0U))) {
+                uint32_t sz = (opc & 2U) ? 8U : 4U;
+                bool do_wb = (m == 1U || m == 3U) && rn != 31U;
+                uint64_t rn_base = do_wb ? vphone_hv_get_gpr((int)rn) : 0ULL;
+                if (!l) {
+                    mmio_write(vctx, ipa, sz, vphone_hv_get_gpr((int)rt), pc, vphone_hv_t_cpu->cpu_id);
+                    mmio_write(vctx, ipa + sz, sz, vphone_hv_get_gpr((int)rt2), pc, vphone_hv_t_cpu->cpu_id);
+                } else {
+                    uint32_t sse = (opc == 1U) ? 1U : 0U;
+                    uint32_t sf = (opc != 0U) ? 1U : 0U;
+                    vphone_hv_set_gpr((int)rt, apply_sse_sf(mmio_read(vctx, ipa, sz), sz, sse, sf));
+                    vphone_hv_set_gpr((int)rt2, apply_sse_sf(mmio_read(vctx, ipa + sz, sz), sz, sse, sf));
+                }
+                if (do_wb) {
+                    int64_t wb = (int64_t)(((int32_t)(((insn >> 15) & 0x7fU) << 25)) >> 25) * (int64_t)sz;
+                    vphone_hv_set_gpr((int)rn, (uint64_t)((int64_t)rn_base + wb));
+                }
+            }
+        } else if (is_simd && ((insn & 0x3f200000U) == 0x3c000000U ||
+                               (insn & 0x3f000000U) == 0x3d000000U ||
+                               (insn & 0x3f200c00U) == 0x3c200800U)) {
+            /* SIMD/FP single-register load/store (Bt/Ht/St/Dt/Qt: unscaled/pre/post, scaled immediate, register offset) */
+            uint32_t size = (insn >> 30) & 3U, opc = (insn >> 22) & 3U, rt = insn & 0x1fU, rn = (insn >> 5) & 0x1fU;
+            uint32_t esize = (opc < 2U) ? (1U << size) : ((size == 0U) ? 16U : 0U);
+            bool is_unscaled = ((insn & 0x3f200000U) == 0x3c000000U);
+            uint32_t m = (insn >> 10) & 3U;
+            if (esize > 0U && (!is_unscaled || m != 2U)) {
+                bool do_wb = is_unscaled && (m == 1U || m == 3U) && rn != 31U;
+                uint64_t rn_base = do_wb ? vphone_hv_get_gpr((int)rn) : 0ULL;
+                if ((opc & 1U) == 0U) simd_mmio_store(vctx, vcpu, rt, ipa, esize, pc);
+                else simd_mmio_load(vctx, vcpu, rt, ipa, esize);
+                if (do_wb) {
+                    int64_t wb = (int64_t)(((int32_t)(((insn >> 12) & 0x1ffU) << 23)) >> 23);
+                    vphone_hv_set_gpr((int)rn, (uint64_t)((int64_t)rn_base + wb));
+                }
+            }
+        } else if (is_simd && (insn & 0x3e000000U) == 0x2c000000U) {
+            /* SIMD/FP load/store pair (LDP/STP/LDNP/STNP St/Dt/Qt) */
+            uint32_t opc = (insn >> 30) & 3U, m = (insn >> 23) & 3U, l = (insn >> 22) & 1U;
+            uint32_t rt = insn & 0x1fU, rn = (insn >> 5) & 0x1fU, rt2 = (insn >> 10) & 0x1fU;
+            if (opc <= 2U) {
+                uint32_t esize = 4U << opc; /* 4, 8, or 16 */
+                bool do_wb = (m == 1U || m == 3U) && rn != 31U;
+                uint64_t rn_base = do_wb ? vphone_hv_get_gpr((int)rn) : 0ULL;
+                if (!l) {
+                    simd_mmio_store(vctx, vcpu, rt, ipa, esize, pc);
+                    simd_mmio_store(vctx, vcpu, rt2, ipa + esize, esize, pc);
+                } else {
+                    simd_mmio_load(vctx, vcpu, rt, ipa, esize);
+                    simd_mmio_load(vctx, vcpu, rt2, ipa + esize, esize);
+                }
+                if (do_wb) {
+                    int64_t wb = (int64_t)(((int32_t)(((insn >> 15) & 0x7fU) << 25)) >> 25) * (int64_t)esize;
+                    vphone_hv_set_gpr((int)rn, (uint64_t)((int64_t)rn_base + wb));
+                }
+            }
         }
     }
     hv_vcpu_set_reg(vcpu, HV_REG_PC, pc + 4);
@@ -593,8 +1013,14 @@ void vphone_hv_mmio_reset(void) {
     simple_blk_destroy(&g_sblk_root);
     simple_blk_destroy(&g_sblk_util);
     g_sep_boot_th_on = false;
+    pthread_mutex_lock(&g_aes_lock);
     memset(&g_aes, 0, sizeof(g_aes));
+    pthread_mutex_unlock(&g_aes_lock);
     pthread_mutex_lock(&g_mmio_lock);
+    g_sio_aes_disable = 0U;
+    memset(g_avp_ctrr, 0, sizeof(g_avp_ctrr));
+    memset(&g_pl031, 0, sizeof(g_pl031));
+    g_pl031.cr = 1U;
     memset(&g_avp_rtc, 0, sizeof(g_avp_rtc));
     pthread_mutex_unlock(&g_mmio_lock);
 }

@@ -56,6 +56,20 @@ static bool pl011_eval_irq_locked(vphone_pl011_t *u, bool *out_level) {
     return false;
 }
 
+static void pl011_sync_irq(vphone_pl011_t *u) {
+    bool notify = false, level = false;
+    vphone_spi_fn cb = NULL;
+    void *ctx = NULL;
+    uint32_t spi = 0U;
+    pthread_mutex_lock(&u->lock);
+    notify = pl011_eval_irq_locked(u, &level);
+    cb = u->spi_cb;
+    ctx = u->spi_ctx;
+    spi = u->spi_intid;
+    pthread_mutex_unlock(&u->lock);
+    if (notify && cb && spi >= 32U && spi < 1020U) cb(spi, level, ctx);
+}
+
 static void *pl011_stdin_worker(void *arg) {
     vphone_pl011_t *u = (vphone_pl011_t *)arg;
     uint8_t buf[64];
@@ -64,7 +78,7 @@ static void *pl011_stdin_worker(void *arg) {
             { .fd = u->wake_pipe[0], .events = POLLIN },
             { .fd = STDIN_FILENO,    .events = POLLIN },
         };
-        int prc = poll(pfds, 2U, 200);
+        int prc = poll(pfds, 2U, -1);
         if (prc < 0) {
             if (errno == EINTR) continue;
             break;
@@ -214,6 +228,10 @@ void vphone_pl011_write(vphone_pl011_t *u, uint64_t off, uint64_t val, bool *out
     if (off == 0x00ULL) {
         putchar((int)(val & 0xffU));
         if (out_tx_byte) *out_tx_byte = true;
+        pthread_mutex_lock(&u->lock);
+        u->tx_ris |= 0x20U;
+        pthread_mutex_unlock(&u->lock);
+        pl011_sync_irq(u);
         return;
     }
 
@@ -425,7 +443,7 @@ uint64_t vphone_pvpanic_read(uint64_t off) {
 }
 
 void vphone_pvpanic_write(uint64_t off, uint64_t val) {
-    (void)off;
+    if (off != 0ULL || (val & 1ULL) == 0ULL) return;
     fprintf(stderr, "[VMM] pvpanic event: 0x%llx\n", (unsigned long long)val);
     fflush(stderr);
 }

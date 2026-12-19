@@ -274,6 +274,7 @@ void vphone_hv_populate_platform_cfg(void) {
     memcpy(vphone_hv_g_sv_buf + 0x18, &ecid_lo, 4);
     memcpy(vphone_hv_g_sv_buf + 0x1c, &ecid_hi, 4);
     memcpy(vphone_hv_g_sv_buf + 0x20, &vphone_hv_g_dram_size, 8);
+    memcpy(vphone_hv_g_sv_buf + 0x28, &force_dfu, 4);
     memcpy(vphone_hv_g_sv_buf + 0x2c, &sec_dom, 4);
     memcpy(vphone_hv_g_sv_buf + 0x30, &boot_cfg, 4);
     memcpy(vphone_hv_g_sv_buf + 0x34, &force_dfu, 4);

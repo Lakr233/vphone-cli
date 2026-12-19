@@ -3,6 +3,7 @@
 #include "vphone_hv_sep_internal.h"
 
 #include <errno.h>
+#include <mach/mach_time.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,13 +41,90 @@ typedef struct {
     int cmd_rd, evt_wr;
     pthread_mutex_t wake_lock, spi_lock;
     pthread_cond_t rx_sep_cv, rx_ap_cv;
+    atomic_uint_fast64_t kick_gen;
     hv_vcpu_t vcpu;
-    bool vcpu_ok, th_on, phase2_done, sep_spi52, sep_spi53;
+    bool vcpu_ok, th_on, phase2_done, sep_spi52, sep_spi53, paused, quit;
     pthread_t th;
     uint32_t cfg_sink[0x400], plat_regs[0x400], vstr_en, vstr_done;
     mmio_pg_t pages[MAX_MMIO_PAGES];
     sysreg_t sregs[MAX_SYSREG_SLOTS];
 } sep_child_t;
+
+static mach_timebase_info_data_t g_sep_tb_info;
+static pthread_once_t g_sep_tb_once = PTHREAD_ONCE_INIT;
+
+static void sep_init_timebase_once(void) {
+    if (mach_timebase_info(&g_sep_tb_info) != KERN_SUCCESS || g_sep_tb_info.denom == 0U) {
+        g_sep_tb_info.numer = 125U;
+        g_sep_tb_info.denom = 3U;
+    }
+}
+
+static inline uint64_t sep_ticks_to_ns_capped(uint64_t ticks, uint64_t cap_ns) {
+    pthread_once(&g_sep_tb_once, sep_init_timebase_once);
+    if (ticks > 0x0000ffffffffffffULL) return cap_ns;
+    uint64_t ns = (ticks * (uint64_t)g_sep_tb_info.numer) / (uint64_t)g_sep_tb_info.denom;
+    return (ns < cap_ns) ? ns : cap_ns;
+}
+
+static bool sep_vcpu_has_pending_irq(sep_child_t *c, hv_vcpu_t v) {
+    uint64_t cntv_ctl = 0ULL, cntp_ctl = 0ULL, pend = 0ULL, en = 0ULL;
+    if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_CNTV_CTL_EL0, &cntv_ctl) == HV_SUCCESS &&
+        (cntv_ctl & 7ULL) == 5ULL)
+        return true;
+    if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_CNTP_CTL_EL0, &cntp_ctl) == HV_SUCCESS &&
+        (cntp_ctl & 7ULL) == 5ULL)
+        return true;
+    if (hv_gic_get_redistributor_reg(v, HV_GIC_REDISTRIBUTOR_REG_GICR_ISPENDR0, &pend) == HV_SUCCESS &&
+        pend != 0ULL &&
+        hv_gic_get_redistributor_reg(v, HV_GIC_REDISTRIBUTOR_REG_GICR_ISENABLER0, &en) == HV_SUCCESS &&
+        (pend & en) != 0ULL)
+        return true;
+    pend = 0ULL; en = 0ULL;
+    if (hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISPENDR1, &pend) == HV_SUCCESS &&
+        pend != 0ULL &&
+        hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER1, &en) == HV_SUCCESS &&
+        (pend & en) != 0ULL)
+        return true;
+    (void)c;
+    return false;
+}
+
+static uint64_t sep_compute_wfi_ns(hv_vcpu_t v, uint64_t vtimer_off, uint64_t syn) {
+    const uint64_t k_max_idle_ns = 50000000ULL; /* 50 ms ceiling */
+    uint64_t wait_ns = k_max_idle_ns;
+    uint64_t now_cnt = __builtin_arm_rsr64("cntvct_el0") - vtimer_off;
+
+    uint64_t cntv_ctl = 0ULL;
+    if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_CNTV_CTL_EL0, &cntv_ctl) == HV_SUCCESS &&
+        (cntv_ctl & 3ULL) == 1ULL) {
+        if ((cntv_ctl & 4ULL) != 0ULL) return 0ULL;
+        uint64_t cntv_cval = 0ULL;
+        if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_CNTV_CVAL_EL0, &cntv_cval) == HV_SUCCESS) {
+            if (cntv_cval <= now_cnt) return 0ULL;
+            wait_ns = sep_ticks_to_ns_capped(cntv_cval - now_cnt, wait_ns);
+        }
+    }
+
+    uint64_t cntp_ctl = 0ULL;
+    if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_CNTP_CTL_EL0, &cntp_ctl) == HV_SUCCESS &&
+        (cntp_ctl & 3ULL) == 1ULL) {
+        if ((cntp_ctl & 4ULL) != 0ULL) return 0ULL;
+        uint64_t cntp_cval = 0ULL;
+        if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_CNTP_CVAL_EL0, &cntp_cval) == HV_SUCCESS) {
+            if (cntp_cval <= now_cnt) return 0ULL;
+            wait_ns = sep_ticks_to_ns_capped(cntp_cval - now_cnt, wait_ns);
+        }
+    }
+
+    if ((syn & 3ULL) == 2ULL) {
+        uint64_t wfit_cval = get_g(v, (int)((syn >> 5) & 0x1fULL));
+        if (wfit_cval <= now_cnt) return 0ULL;
+        wait_ns = sep_ticks_to_ns_capped(wfit_cval - now_cnt, wait_ns);
+    }
+
+    return wait_ns;
+}
 
 static void child_sync_spi(sep_child_t *c) {
     if (!atomic_load(&c->shm->in_tz0)) return;
@@ -225,6 +303,8 @@ static void *sep_vcpu_thread(void *arg) {
     hv_ipa_t rb = 0; (void)hv_gic_get_redistributor_base(v, &rb);
     hv_vcpu_set_reg(v, HV_REG_PC, SEP_ROM_IPA);
     hv_vcpu_set_reg(v, HV_REG_CPSR, 0x3c5ULL);
+    uint64_t vtimer_off = 0ULL;
+    (void)hv_vcpu_get_vtimer_offset(v, &vtimer_off);
 
     pthread_mutex_lock(&c->wake_lock);
     c->vcpu = v; c->vcpu_ok = true;
@@ -232,21 +312,22 @@ static void *sep_vcpu_thread(void *arg) {
     atomic_store(&c->shm->start_rc, 0);
     atomic_store(&c->shm->started, 1);
 
-    while (!atomic_load(&c->shm->stop)) {
+    while (!atomic_load_explicit(&c->shm->stop, memory_order_acquire)) {
         if (atomic_load_explicit(&c->shm->paused_req, memory_order_acquire)) {
-            atomic_store_explicit(&c->shm->paused_ack, 1, memory_order_release);
             pthread_mutex_lock(&c->wake_lock);
-            while (atomic_load_explicit(&c->shm->paused_req, memory_order_acquire) &&
-                   !atomic_load_explicit(&c->shm->stop, memory_order_acquire)) {
-                struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-                ts.tv_nsec += 50000000L;
-                if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-                pthread_cond_timedwait(&c->rx_sep_cv, &c->wake_lock, &ts);
+            atomic_store_explicit(&c->shm->paused_ack, 1, memory_order_release);
+            while (!c->quit &&
+                   !atomic_load_explicit(&c->shm->stop, memory_order_acquire) &&
+                   (c->paused || atomic_load_explicit(&c->shm->paused_req, memory_order_acquire))) {
+                pthread_cond_wait(&c->rx_sep_cv, &c->wake_lock);
             }
-            pthread_mutex_unlock(&c->wake_lock);
+            bool exited = c->quit || atomic_load_explicit(&c->shm->stop, memory_order_acquire);
             atomic_store_explicit(&c->shm->paused_ack, 0, memory_order_release);
+            pthread_mutex_unlock(&c->wake_lock);
+            if (exited) break;
             continue;
         }
+        uint64_t pre_kick_gen = atomic_load_explicit(&c->kick_gen, memory_order_acquire);
         if (hv_vcpu_run(v) != HV_SUCCESS) break;
         uint64_t pc = 0; hv_vcpu_get_reg(v, HV_REG_PC, &pc);
         atomic_store(&c->shm->last_pc, pc);
@@ -263,19 +344,35 @@ static void *sep_vcpu_thread(void *arg) {
         uint32_t ec = (uint32_t)((syn >> 26) & 0x3fULL);
         if (ec == 0x01) {
             hv_vcpu_set_reg(v, HV_REG_PC, pc + 4);
-            child_sync_spi(c);
-            pthread_mutex_lock(&c->wake_lock);
-            shm_lock(c->shm);
-            int cnt = c->shm->mbox[1].count;
-            shm_unlock(c->shm);
-            if (!atomic_load(&c->shm->stop) && cnt == 0) {
-                struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-                ts.tv_nsec += 2000000L;
-                if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-                pthread_cond_timedwait(&c->rx_sep_cv, &c->wake_lock, &ts);
+            if ((syn & 1ULL) != 0ULL) {
+                if (!atomic_load_explicit(&c->shm->stop, memory_order_acquire) &&
+                    !atomic_load_explicit(&c->shm->paused_req, memory_order_acquire)) {
+                    sched_yield();
+                }
+            } else {
+                child_sync_spi(c);
+                uint64_t wait_ns = sep_vcpu_has_pending_irq(c, v) ? 0ULL : sep_compute_wfi_ns(v, vtimer_off, syn);
+                if (wait_ns > 0ULL) {
+                    pthread_mutex_lock(&c->wake_lock);
+                    shm_lock(c->shm);
+                    int cnt = c->shm->mbox[1].count;
+                    shm_unlock(c->shm);
+                    if (!c->quit &&
+                        !atomic_load_explicit(&c->shm->stop, memory_order_acquire) &&
+                        !c->paused &&
+                        !atomic_load_explicit(&c->shm->paused_req, memory_order_acquire) &&
+                        atomic_load_explicit(&c->kick_gen, memory_order_relaxed) == pre_kick_gen &&
+                        cnt == 0) {
+                        struct timespec rel = {
+                            .tv_sec = (time_t)(wait_ns / 1000000000ULL),
+                            .tv_nsec = (long)(wait_ns % 1000000000ULL),
+                        };
+                        pthread_cond_timedwait_relative_np(&c->rx_sep_cv, &c->wake_lock, &rel);
+                    }
+                    pthread_mutex_unlock(&c->wake_lock);
+                    child_sync_spi(c);
+                }
             }
-            pthread_mutex_unlock(&c->wake_lock);
-            child_sync_spi(c);
         } else if (ec == 0x16) {
             set_g(v, 0, 0);
         } else if (ec == 0x17) {
@@ -379,7 +476,8 @@ static int child_rpc(sep_child_t *c, uint8_t seq, uint8_t op, uint8_t arg, uint3
     uint64_t req = 0xffULL | ((uint64_t)seq << 8) | ((uint64_t)op << 16) | ((uint64_t)arg << 24) | ((uint64_t)pay << 32);
     vphone_sep_int_shm_mbox_push(c->shm, 1, req, 0);
     pthread_mutex_lock(&c->wake_lock);
-    pthread_cond_signal(&c->rx_sep_cv);
+    atomic_fetch_add_explicit(&c->kick_gen, 1ULL, memory_order_release);
+    pthread_cond_broadcast(&c->rx_sep_cv);
     hv_vcpu_t sv = c->vcpu; bool ok = c->vcpu_ok;
     pthread_mutex_unlock(&c->wake_lock);
     if (ok) hv_vcpus_exit(&sv, 1);
@@ -451,7 +549,10 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
     if (c.ap_ram && hv_vm_map(c.ap_ram, c.ap_base, c.ap_size, HV_MEMORY_READ | HV_MEMORY_WRITE) != HV_SUCCESS) _exit(1);
 
     char cmd = 0;
-    while (read(cmd_rd, &cmd, 1) == 1) {
+    for (;;) {
+        ssize_t rr = read(cmd_rd, &cmd, 1);
+        if (rr < 0 && errno == EINTR) continue;
+        if (rr != 1) break;
         if (cmd == 'Q') break;
         if (cmd == 'S') {
             child_start_vcpu(&c);
@@ -488,29 +589,37 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
         } else if (cmd == 'K') {
             child_sync_spi(&c);
             pthread_mutex_lock(&c.wake_lock);
-            pthread_cond_signal(&c.rx_sep_cv);
+            atomic_fetch_add_explicit(&c.kick_gen, 1ULL, memory_order_release);
+            pthread_cond_broadcast(&c.rx_sep_cv);
             hv_vcpu_t sv = c.vcpu; bool ok = c.vcpu_ok;
             pthread_mutex_unlock(&c.wake_lock);
             if (ok) hv_vcpus_exit(&sv, 1);
         } else if (cmd == 'H') {
-            atomic_store_explicit(&c.shm->paused_req, 1, memory_order_release);
             pthread_mutex_lock(&c.wake_lock);
+            c.paused = true;
+            atomic_store_explicit(&c.shm->paused_req, 1, memory_order_release);
+            atomic_fetch_add_explicit(&c.kick_gen, 1ULL, memory_order_release);
             pthread_cond_broadcast(&c.rx_sep_cv);
             hv_vcpu_t sv = c.vcpu; bool ok = c.vcpu_ok;
             pthread_mutex_unlock(&c.wake_lock);
             if (ok) hv_vcpus_exit(&sv, 1);
             else atomic_store_explicit(&c.shm->paused_ack, 1, memory_order_release);
         } else if (cmd == 'R') {
+            pthread_mutex_lock(&c.wake_lock);
+            c.paused = false;
             atomic_store_explicit(&c.shm->paused_req, 0, memory_order_release);
             atomic_store_explicit(&c.shm->paused_ack, 0, memory_order_release);
-            pthread_mutex_lock(&c.wake_lock);
+            atomic_fetch_add_explicit(&c.kick_gen, 1ULL, memory_order_release);
             pthread_cond_broadcast(&c.rx_sep_cv);
             pthread_mutex_unlock(&c.wake_lock);
         }
     }
 
-    atomic_store(&c.shm->stop, 1);
     pthread_mutex_lock(&c.wake_lock);
+    c.quit = true;
+    c.paused = false;
+    atomic_store_explicit(&c.shm->stop, 1, memory_order_release);
+    atomic_fetch_add_explicit(&c.kick_gen, 1ULL, memory_order_release);
     pthread_cond_broadcast(&c.rx_sep_cv); pthread_cond_broadcast(&c.rx_ap_cv);
     hv_vcpu_t sv = c.vcpu; bool ok = c.vcpu_ok;
     pthread_mutex_unlock(&c.wake_lock);

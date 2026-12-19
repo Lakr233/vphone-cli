@@ -292,6 +292,12 @@ __attribute__((constructor)) static void vpLogProcess(void) {
         close(fd);
     }
 
+    // Virtual iPhones/iPads use VirtIO block storage with no AppleNVMePanicLog.
+    // DumpPanic otherwise waits 120s and triggers _os_crash (SIGTRAP) in a
+    // perpetual 2-minute KeepAlive.Crashed loop. Exiting 0 satisfies RunAtLoad.
+    if (!vpInXPCProxy && getpid() != 1 && strcmp(path, "/usr/libexec/DumpPanic") == 0)
+        _exit(0);
+
     if (vpInXPCProxy || getpid() == 1 || vpInjectionDisabled(*_NSGetEnviron()))
         return;
     if (vpPathHasSuffix(path, "/MobileSafari.app/MobileSafari") &&
