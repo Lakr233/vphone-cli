@@ -15,7 +15,9 @@ int  vphone_pci_attach_input_kbd(vphone_pci_bus_t *bus);
 int  vphone_pci_attach_snd(vphone_pci_bus_t *bus);
 int  vphone_pci_attach_snd_ex(vphone_pci_bus_t *bus, bool headless);
 int  vphone_pci_attach_balloon(vphone_pci_bus_t *bus, uint64_t min_dram_bytes);
+int  vphone_pci_attach_fs(vphone_pci_bus_t *bus, const char *tag, const char *root_path);
 int  vphone_pci_vsock_add_port(vphone_pci_bus_t *bus, uint32_t guest_port, const char *unix_sock);
+bool vphone_hv_boot_map_dram(void);
 
 int  vphone_pci_net_set_link(vphone_pci_bus_t *bus, bool up);
 bool vphone_pci_net_get_link(vphone_pci_bus_t *bus);
@@ -48,6 +50,7 @@ void vphone_pci_input_key(vphone_pci_bus_t *bus, uint16_t keycode, bool down);
 #define VPHONE_PCI_SLOT_SCALER      10U
 #define VPHONE_PCI_SLOT_USB         11U
 #define VPHONE_PCI_SLOT_UTIL_BLK    12U
+#define VPHONE_PCI_SLOT_FS          13U
 
 #define VPHONE_PCI_MAX_IOV          128U
 

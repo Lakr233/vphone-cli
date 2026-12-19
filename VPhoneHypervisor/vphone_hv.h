@@ -180,29 +180,47 @@ void              vphone_dt_populate_nvram(vphone_dt_node_t *chosen);
 size_t            vphone_dt_serialize(const vphone_dt_node_t *root, uint8_t *out);
 
 /* ---------- Track 3B: O(1) Dirty-VA Incremental Shadow TTBR0 (vphone_hv_shadow.c) ---------- */
-#define VPHONE_SHADOW_ARENA_SZ  (64ULL * 1024 * 1024)
+#define VPHONE_SHADOW_ARENA_SZ  (256ULL * 1024 * 1024)
 #define VPHONE_SHADOW_PAGES     (VPHONE_SHADOW_ARENA_SZ / VPHONE_PAGE_SZ)
 #define VPHONE_DIRTY_RING_SZ    16U
+
+#define VPHONE_SHADOW_INV_L1     (1U << 0)
+#define VPHONE_SHADOW_INV_L2     (1U << 1)
+#define VPHONE_SHADOW_INV_L3     (1U << 2)
+#define VPHONE_SHADOW_INV_SHARED (1U << 3)
 
 typedef struct vphone_shadow vphone_shadow_t;
 
 vphone_shadow_t *vphone_shadow_create(uint8_t *guest_ram, uint64_t dram_base, uint64_t dram_size,
                                       uint64_t shadow_ipa_base);
 void     vphone_shadow_destroy(vphone_shadow_t *sh);
+void     vphone_shadow_set_bank_switch_cb(vphone_shadow_t *sh, void (*cb)(void));
 uint64_t vphone_shadow_sync_full(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                  uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
-bool     vphone_shadow_sync_sprr(vphone_shadow_t *sh, uint64_t guest_l1_pa,
-                                 uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
+uint64_t vphone_shadow_sync_full_coherent(vphone_shadow_t *sh, uint64_t guest_l1_pa,
+                                          uint64_t sprr_el0, uint64_t sprr_el1,
+                                          uint64_t root_ep, uint64_t nf_seq,
+                                          uint64_t root_va, uint64_t shared_va, bool *out_tlbi);
 uint64_t vphone_shadow_arena_gen(const vphone_shadow_t *sh);
 void     vphone_shadow_mark_known_root(uint64_t guest_l1_pa);
 bool     vphone_shadow_is_known_root(uint64_t guest_l1_pa);
 uint64_t vphone_shadow_get_l2_owner(uint64_t g_l2_pa);
 void     vphone_shadow_mark_shared_l2(uint64_t g_l2_pa);
 void     vphone_shadow_bump_shared_l2_gen(void);
+void     vphone_shadow_bump_l3_dirty_gen(void);
 bool     vphone_shadow_sync_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va,
                                uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
 bool     vphone_shadow_sync_range(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t start_va,
                                   uint32_t npages, uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
+bool     vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
+                                             uint64_t start_va, uint32_t npages,
+                                             uint64_t prev_rv, uint64_t new_rv,
+                                             bool *out_tlbi, uint64_t *out_agen);
+bool     vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
+                                          uint64_t start_va, uint32_t npages,
+                                          uint64_t prev_sv, uint64_t new_sv,
+                                          bool *out_tlbi, uint64_t *out_agen);
+uint32_t vphone_shadow_invalidate_pa(vphone_shadow_t *sh, uint64_t guest_pa, uint64_t *out_owner_l1);
 void     vphone_shadow_reset_globals(void);
 void     vphone_shadow_get_stats(const vphone_shadow_t *sh, uint32_t *roots, uint64_t *pages,
                                  uint64_t *full_syncs, uint64_t *va_syncs,

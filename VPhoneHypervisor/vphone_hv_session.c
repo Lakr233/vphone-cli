@@ -30,6 +30,8 @@ struct vphone_hv_session {
     char               *usb_sock_owned;
     char               *usbmuxd_sock_owned;
     char               *cmdline_owned;
+    char               *virtio_fs_tag_owned;
+    char               *virtio_fs_path_owned;
 };
 
 static vphone_hv_session_t *g_active_session = NULL;
@@ -112,6 +114,20 @@ static void session_free_owned_strings(vphone_hv_session_t *s) {
     free(s->usb_sock_owned);    s->usb_sock_owned = NULL;
     free(s->usbmuxd_sock_owned); s->usbmuxd_sock_owned = NULL;
     free(s->cmdline_owned);     s->cmdline_owned = NULL;
+    free(s->virtio_fs_tag_owned);  s->virtio_fs_tag_owned = NULL;
+    free(s->virtio_fs_path_owned); s->virtio_fs_path_owned = NULL;
+}
+
+static bool session_dup_str(const char *src, char **owned_out, const char **global_out,
+                            char *err_buf, size_t err_cap) {
+    char *dup = strdup(src);
+    if (!dup) {
+        vphone_hv_set_err(err_buf, err_cap, "out of memory");
+        return false;
+    }
+    *owned_out = dup;
+    if (global_out) *global_out = dup;
+    return true;
 }
 
 vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, char *err_buf, size_t err_cap) {
@@ -149,22 +165,18 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
 
     vphone_hv_g_dfu_mode = cfg->dfu_mode;
     if (cfg->fw_dir && cfg->fw_dir[0]) {
-        s->fw_dir_owned = strdup(cfg->fw_dir);
-        vphone_hv_g_fw_dir = s->fw_dir_owned;
+        if (!session_dup_str(cfg->fw_dir, &s->fw_dir_owned, &vphone_hv_g_fw_dir, err_buf, err_cap)) goto fail;
     } else {
         vphone_hv_g_fw_dir = NULL;
     }
     if (cfg->rom_path && cfg->rom_path[0]) {
-        s->rom_path_owned = strdup(cfg->rom_path);
-        vphone_hv_g_rom_path = s->rom_path_owned;
+        if (!session_dup_str(cfg->rom_path, &s->rom_path_owned, &vphone_hv_g_rom_path, err_buf, err_cap)) goto fail;
     }
     if (cfg->nvram_path && cfg->nvram_path[0]) {
-        s->nvram_path_owned = strdup(cfg->nvram_path);
-        vphone_hv_g_nvram_path = s->nvram_path_owned;
+        if (!session_dup_str(cfg->nvram_path, &s->nvram_path_owned, &vphone_hv_g_nvram_path, err_buf, err_cap)) goto fail;
     }
     if (cfg->disk_path && cfg->disk_path[0]) {
-        s->disk_path_owned = strdup(cfg->disk_path);
-        vphone_hv_g_disk_path = s->disk_path_owned;
+        if (!session_dup_str(cfg->disk_path, &s->disk_path_owned, &vphone_hv_g_disk_path, err_buf, err_cap)) goto fail;
         vphone_hv_g_disk_explicit = true;
         vphone_hv_g_boot_disk = (!cfg->boot_args || !strstr(cfg->boot_args, "rd=md0"));
     } else {
@@ -173,30 +185,46 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
         vphone_hv_g_boot_disk = false;
     }
     if (cfg->sep_rom_path && cfg->sep_rom_path[0]) {
-        s->sep_rom_owned = strdup(cfg->sep_rom_path);
-        vphone_hv_g_opensep_path = s->sep_rom_owned;
+        if (!session_dup_str(cfg->sep_rom_path, &s->sep_rom_owned, &vphone_hv_g_opensep_path, err_buf, err_cap)) goto fail;
     }
     if (cfg->sep_storage_path && cfg->sep_storage_path[0]) {
-        s->sep_storage_owned = strdup(cfg->sep_storage_path);
-        vphone_hv_g_sep_storage_path = s->sep_storage_owned;
+        if (!session_dup_str(cfg->sep_storage_path, &s->sep_storage_owned, &vphone_hv_g_sep_storage_path, err_buf, err_cap)) goto fail;
     }
     if (cfg->vsock_control_sock && cfg->vsock_control_sock[0]) {
-        s->vsock_sock_owned = strdup(cfg->vsock_control_sock);
-        vphone_hv_g_vsock_sock = s->vsock_sock_owned;
+        if (!session_dup_str(cfg->vsock_control_sock, &s->vsock_sock_owned, &vphone_hv_g_vsock_sock, err_buf, err_cap)) goto fail;
     } else {
         vphone_hv_g_vsock_sock = NULL;
     }
     if (cfg->vsock_camera_sock && cfg->vsock_camera_sock[0]) {
-        s->camera_sock_owned = strdup(cfg->vsock_camera_sock);
-        vphone_hv_g_camera_sock = s->camera_sock_owned;
+        if (!session_dup_str(cfg->vsock_camera_sock, &s->camera_sock_owned, &vphone_hv_g_camera_sock, err_buf, err_cap)) goto fail;
     }
     if (cfg->usb_sock && cfg->usb_sock[0]) {
-        s->usb_sock_owned = strdup(cfg->usb_sock);
-        vphone_hv_g_usb_sock = s->usb_sock_owned;
+        if (!session_dup_str(cfg->usb_sock, &s->usb_sock_owned, &vphone_hv_g_usb_sock, err_buf, err_cap)) goto fail;
     }
     if (cfg->usbmuxd_sock && cfg->usbmuxd_sock[0]) {
-        s->usbmuxd_sock_owned = strdup(cfg->usbmuxd_sock);
-        vphone_hv_g_usbmuxd_sock = s->usbmuxd_sock_owned;
+        if (!session_dup_str(cfg->usbmuxd_sock, &s->usbmuxd_sock_owned, &vphone_hv_g_usbmuxd_sock, err_buf, err_cap)) goto fail;
+    }
+    if (cfg->virtio_fs_path && cfg->virtio_fs_path[0]) {
+        const char *tag_src = (cfg->virtio_fs_tag && cfg->virtio_fs_tag[0]) ? cfg->virtio_fs_tag : "shared";
+        if (!session_dup_str(cfg->virtio_fs_path, &s->virtio_fs_path_owned, &vphone_hv_g_virtio_fs_path, err_buf, err_cap) ||
+            !session_dup_str(tag_src, &s->virtio_fs_tag_owned, &vphone_hv_g_virtio_fs_tag, err_buf, err_cap)) {
+            goto fail;
+        }
+    } else {
+        const char *env_fs = getenv("VPHONE_VIRTIO_FS");
+        if (env_fs && env_fs[0]) {
+            const char *colon = strchr(env_fs, ':');
+            if (colon && colon > env_fs && colon[1]) {
+                s->virtio_fs_tag_owned = strndup(env_fs, (size_t)(colon - env_fs));
+                s->virtio_fs_path_owned = strdup(colon + 1);
+                if (!s->virtio_fs_tag_owned || !s->virtio_fs_path_owned) {
+                    vphone_hv_set_err(err_buf, err_cap, "out of memory");
+                    goto fail;
+                }
+                vphone_hv_g_virtio_fs_tag = s->virtio_fs_tag_owned;
+                vphone_hv_g_virtio_fs_path = s->virtio_fs_path_owned;
+            }
+        }
     }
     if (cfg->mac_address && cfg->mac_address[0]) {
         if (!vphone_hv_parse_mac(cfg->mac_address, vphone_hv_g_mac)) {
@@ -207,19 +235,14 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     if (cfg->boot_args && cfg->boot_args[0]) {
         char buf[1024];
         const char *base = vphone_hv_g_boot_disk
-            ? "rd=disk0s1 serial=3 debug=0x14e -v keepsyms=1 aprr_jit=0"
-            : "rd=md0 serial=3 debug=0x14e -v keepsyms=1 aprr_jit=0";
+            ? "rd=disk0s1 serial=3 debug=0x14e -v keepsyms=1"
+            : "rd=md0 serial=3 debug=0x14e -v keepsyms=1";
         if (strstr(cfg->boot_args, "rd=")) {
-            if (strstr(cfg->boot_args, "aprr_jit=")) {
-                snprintf(buf, sizeof(buf), "%s", cfg->boot_args);
-            } else {
-                snprintf(buf, sizeof(buf), "%s aprr_jit=0", cfg->boot_args);
-            }
+            snprintf(buf, sizeof(buf), "%s", cfg->boot_args);
         } else {
             snprintf(buf, sizeof(buf), "%s %s", base, cfg->boot_args);
         }
-        s->cmdline_owned = strdup(buf);
-        vphone_hv_g_cmdline = s->cmdline_owned;
+        if (!session_dup_str(buf, &s->cmdline_owned, &vphone_hv_g_cmdline, err_buf, err_cap)) goto fail;
     }
     if (cfg->ecid) vphone_hv_g_ecid = cfg->ecid;
     uint32_t cpus = cfg->cpu_count ? cfg->cpu_count : 2U;
@@ -248,6 +271,7 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     return s;
 
 fail:
+    vphone_hv_reset_globals();
     session_free_owned_strings(s);
     pthread_mutex_lock(&g_session_lock);
     if (g_active_session == s) g_active_session = NULL;

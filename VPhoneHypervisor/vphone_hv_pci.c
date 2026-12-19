@@ -280,6 +280,7 @@ static void common_cfg_write_locked(vphone_pci_dev_t *dev, uint32_t off, uint32_
                 if (v8 & 0x04U) {
                     if (dev->kind == DEV_KIND_VSOCK) vphone_pci_int_vsock_wakeup_worker(dev);
                     else if (dev->kind == DEV_KIND_NET) vphone_pci_int_net_wakeup_worker(dev);
+                    else if (dev->kind == DEV_KIND_FS) vphone_pci_int_fs_wakeup_worker(dev);
                 }
             }
             cur++;
@@ -317,6 +318,10 @@ static uint64_t bar0_read(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz) {
 static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_t val) {
     if (dev->kind == DEV_KIND_BLK && off >= BAR0_NOTIFY && off < BAR0_NOTIFY + 4U) {
         vphone_pci_int_blk_wakeup_worker(dev);
+        return;
+    }
+    if (dev->kind == DEV_KIND_FS && off >= BAR0_NOTIFY && off < BAR0_NOTIFY + 8U) {
+        vphone_pci_int_fs_wakeup_worker(dev);
         return;
     }
     pending_irq_t irqs[VSOCK_MAX_CONNS * 2]; uint32_t nirq = 0;
@@ -384,6 +389,7 @@ static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_
     pthread_mutex_unlock(&dev->lock);
     if (dispose_aq) vphone_pci_int_snd_aq_dispose_list(dispose_aq);
     vphone_pci_int_dispatch_irqs(dev->bus, irqs, nirq);
+    if (custom_reset && dev->kind == DEV_KIND_FS) vphone_pci_int_fs_on_reset(dev);
     if (custom_reset && custom_reset_fn) custom_reset_fn(dev, custom_ctx);
     if (custom_status_changed && custom_status_fn) custom_status_fn(dev, custom_status, custom_ctx);
     if (custom_notify_fn) custom_notify_fn(dev, custom_notify_qid, custom_ctx);
@@ -433,7 +439,21 @@ static const uint32_t k_virtio_caps[17] = {
 };
 
 static uint32_t pci_cfg_read32_locked(const vphone_pci_dev_t *dev, uint32_t a) {
+    if (a == 0x84U && dev->bar_size[2] > 0U) {
+        return (4U << 24) | (16U << 16) | (0x94U << 8) | PCI_CAP_VNDR;
+    }
     if (a >= 0x50U && a <= 0x90U) return k_virtio_caps[(a - 0x50U) / 4U];
+    if (dev->bar_size[2] > 0U && a >= 0x94U && a <= 0xa8U) {
+        switch (a) {
+        case 0x94U: return ((uint32_t)VIRTIO_PCI_CAP_SHARED_MEMORY_CFG << 24) | (24U << 16) | (0x00U << 8) | PCI_CAP_VNDR;
+        case 0x98U: return 0x00000002U; /* bar = 2, id = 0 (VIRTIO_FS_SHMCAP_ID_CACHE) */
+        case 0x9cU: return 0U;          /* offset_lo */
+        case 0xa0U: return dev->bar_size[2]; /* length_lo */
+        case 0xa4U: return 0U;          /* offset_hi */
+        case 0xa8U: return 0U;          /* length_hi */
+        default:    return 0U;
+        }
+    }
     switch (a) {
     case 0x00U: return ((uint32_t)dev->device_id << 16U) | dev->vendor_id;
     case 0x04U: return (((uint32_t)(PCI_STATUS_CAP_LIST |
@@ -441,6 +461,7 @@ static uint32_t pci_cfg_read32_locked(const vphone_pci_dev_t *dev, uint32_t a) {
     case 0x08U: return (dev->class_code << 8U) | dev->revision_id;
     case 0x0cU: return dev->cache_line_size;
     case 0x10U: case 0x14U: return dev->bar[(a - 0x10U) >> 2U];
+    case 0x18U: return dev->bar_size[2] ? dev->bar[2] : 0U;
     case 0x2cU: return ((uint32_t)dev->subsystem_id << 16U) | dev->subsystem_vendor_id;
     case 0x34U: return 0x40U;
     case 0x3cU: return (1U << 8U) | dev->irq_line;
@@ -457,8 +478,8 @@ static void pci_cfg_write32_locked(vphone_pci_dev_t *dev, uint32_t aligned, uint
     for (uint32_t b = 0; b < 4U; b++) if (be & (1U << b)) mask |= (0xffU << (b * 8U));
     if (aligned == 0x04U) dev->pci_cmd = (uint16_t)(((dev->pci_cmd & ~mask) | (val & mask)) & PCI_CMD_WRITABLE_MASK);
     else if (aligned == 0x0cU && (be & 1U)) dev->cache_line_size = (uint8_t)val;
-    else if (aligned == 0x10U || aligned == 0x14U) {
-        uint32_t bidx = (aligned == 0x10U) ? 0U : 1U;
+    else if (aligned == 0x10U || aligned == 0x14U || (aligned == 0x18U && dev->bar_size[2] > 0U)) {
+        uint32_t bidx = (aligned - 0x10U) >> 2U;
         dev->bar[bidx] = ((dev->bar[bidx] & ~mask) | (val & mask)) & ~(dev->bar_size[bidx] - 1U);
     } else if (aligned == 0x3cU && (be & 1U)) dev->irq_line = (uint8_t)val;
     else if (aligned == 0x40U && (mask >> 16U)) {
@@ -573,6 +594,8 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
                 if (!dev->u.blk.read_only) fsync(dev->u.blk.fd);
                 close(dev->u.blk.fd);
             }
+        } else if (dev->kind == DEV_KIND_FS) {
+            vphone_pci_int_fs_destroy(dev);
         } else if (dev->kind == DEV_KIND_CUSTOM) {
             if (dev->u.custom.ops.on_destroy) {
                 dev->u.custom.ops.on_destroy(dev, dev->u.custom.ctx);
@@ -619,6 +642,7 @@ void vphone_pci_mmio_write(vphone_pci_bus_t *bus, uint64_t ipa, uint32_t sz, uin
         uint32_t reg = 0; vphone_pci_dev_t *dev = ecam_slot(bus, ipa - VPHONE_PCIE_ECAM_BASE, &reg);
         if (!dev) return;
         pending_irq_t irqs[NUM_MSIX_VECTORS]; uint32_t nirq = 0;
+        bool sync_dax = false;
         pthread_mutex_lock(&dev->lock);
         for (uint32_t cur = 0; cur < sz;) {
             uint32_t aligned = (reg + cur) & ~3U, dw = 0; uint8_t be = 0;
@@ -628,8 +652,10 @@ void vphone_pci_mmio_write(vphone_pci_bus_t *bus, uint64_t ipa, uint32_t sz, uin
                 be |= (uint8_t)(1U << boff);
             }
             pci_cfg_write32_locked(dev, aligned, dw, be, irqs, &nirq);
+            if (dev->bar_size[2] > 0U && (aligned == 0x04U || aligned == 0x18U)) sync_dax = true;
         }
         pthread_mutex_unlock(&dev->lock);
+        if (sync_dax && dev->kind == DEV_KIND_FS) vphone_pci_int_fs_sync_dax(dev);
         vphone_pci_int_dispatch_irqs(bus, irqs, nirq);
     } else if (ipa >= VPHONE_PCIE_MMIO_BASE && ipa < VPHONE_PCIE_MMIO_BASE + VPHONE_PCIE_MMIO_SIZE) {
         atomic_fetch_add_explicit(&bus->w_cnt, 1ULL, memory_order_relaxed);

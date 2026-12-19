@@ -18,6 +18,12 @@ typedef struct {
     uint64_t vbar_el1;
     uint64_t tpidr_el1;
     uint64_t sctlr_el1;
+    uint64_t elr_el1;
+    uint64_t esr_el1;
+    uint64_t far_el1;
+    uint64_t tcr_el1;
+    uint64_t spsr_el1;
+    uint64_t hw_ttbr0_el1;
 } vphone_gdb_vcpu_regs_t;
 
 typedef struct {

@@ -44,11 +44,21 @@ static inline uint64_t apply_sse_sf(uint64_t v, uint32_t sz, uint32_t sse, uint3
 
 void vphone_hv_pci_msi_cb(uint64_t a, uint32_t d, uint32_t fb, void *ctx) {
     (void)ctx;
-    if (a && hv_gic_send_msi(a, d) == HV_SUCCESS) return;
-    if (fb >= 32U && fb < 1020U) hv_gic_set_spi(fb, true);
+    if (a && hv_gic_send_msi(a, d) == HV_SUCCESS) {
+        vphone_hv_vcpu_notify_irq();
+        return;
+    }
+    if (fb >= 32U && fb < 1020U) {
+        hv_gic_set_spi(fb, true);
+        vphone_hv_vcpu_notify_irq();
+    }
 }
 
-void vphone_hv_spi_cb(uint32_t spi, bool lvl, void *ctx) { (void)ctx; hv_gic_set_spi(spi, lvl); }
+void vphone_hv_spi_cb(uint32_t spi, bool lvl, void *ctx) {
+    (void)ctx;
+    hv_gic_set_spi(spi, lvl);
+    if (lvl) vphone_hv_vcpu_notify_irq();
+}
 
 static void handle_aes_write(uint64_t off, uint64_t val) {
     pthread_mutex_lock(&g_aes_lock);
@@ -99,6 +109,7 @@ static void handle_aes_write(uint64_t off, uint64_t val) {
                 if ((__atomic_load_n(&g_aes.irq_en, __ATOMIC_ACQUIRE) & (1U << 5))
                     && g_aes.spi_id && (st & (1U << 5))) {
                     hv_gic_set_spi(g_aes.spi_id, true);
+                    vphone_hv_vcpu_notify_irq();
                 }
             }
             g_aes.cmd_need = 0;
@@ -433,7 +444,15 @@ static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t s
     pthread_mutex_unlock(&g_mmio_lock);
 }
 
+bool vphone_hv_boot_handle_ro_write_fault(uint64_t ipa);
+
 void vphone_hv_handle_mmio_trap(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint64_t syn, uint64_t ipa, uint64_t pc) {
+    uint32_t dfsc = (uint32_t)(syn & 0x3fU);
+    if ((syn & (1ULL << 6)) != 0ULL &&
+        ((dfsc & 0x3cU) == 0x04U || (dfsc & 0x3cU) == 0x0cU) &&
+        vphone_hv_valid_dram(ipa, 1)) {
+        if (vphone_hv_boot_handle_ro_write_fault(ipa)) return;
+    }
     vphone_hv_t_cpu->mmio_cnt++;
     if ((syn >> 24) & 1U) {
         uint32_t sz = 1U << ((syn >> 22) & 3U), srt = (uint32_t)((syn >> 16) & 0x1fU);
