@@ -74,6 +74,9 @@
 }
 - (CMMagneticField)magneticField { return _field; }
 - (NSTimeInterval)timestamp { return _sampleTime; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"x %f y %f z %f @ %f", _field.x, _field.y, _field.z, _sampleTime];
+}
 - (id)copyWithZone:(NSZone *)zone { return self; }
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)coder {
@@ -122,6 +125,10 @@
 }
 - (CMAttitude *)attitude { return self.pose; }
 - (NSTimeInterval)timestamp { return self.sampleTime; }
+- (NSString *)description {
+    return [NSString stringWithFormat:@"roll %f pitch %f yaw %f @ %f",
+            self.pose.roll, self.pose.pitch, self.pose.yaw, self.sampleTime];
+}
 - (CMAcceleration)gravity {
     CMRotationMatrix m = self.pose.rotationMatrix;
     return (CMAcceleration){-m.m13, -m.m23, -m.m33};

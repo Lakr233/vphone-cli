@@ -94,6 +94,10 @@ static void checkMotionSnapshot(void) {
     CMMagneticField field = turn.magneticField.field;
     NSError *error = nil;
     VPhoneMagnetometerSample *raw = [[VPhoneMagnetometerSample alloc] initWithField:field timestamp:123];
+    assert(raw.description.length > 0);
+    assert(turn.description.length > 0);
+    assert(([[NSString stringWithFormat:@"%@", raw] isEqualToString:raw.description]));
+    assert(([[NSString stringWithFormat:@"%@", turn] isEqualToString:turn.description]));
     NSData *archive = [NSKeyedArchiver archivedDataWithRootObject:[raw copy] requiringSecureCoding:YES error:&error];
     assert(archive && !error);
     CMMagnetometerData *decodedField = [NSKeyedUnarchiver unarchivedObjectOfClass:VPhoneMagnetometerSample.class fromData:archive error:&error];
