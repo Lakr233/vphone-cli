@@ -12,6 +12,7 @@ LDFLAGS   := $(ARCHFLAGS) -framework Hypervisor -framework ParavirtualizedGraphi
 
 LIB        := $(OUT)/libvphone_hv.a
 TARGET     := $(OUT)/vphone-hv
+BLKBENCH   := $(OUT)/blkbench
 BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c vphone_hv_blkio_nbd.c \
               vphone_hv_blkio_cache.c vphone_hv_blkio_file.c vphone_hv_blkio_options.c vphone_hv_blktrace.c
 LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c \
@@ -44,7 +45,7 @@ BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
 BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
 BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
 
-.PHONY: all clean loc test-power-source test-blkio
+.PHONY: all clean loc test-power-source test-blkio blkbench
 
 all: $(LIB) $(TARGET)
 
@@ -67,6 +68,11 @@ $(TARGET): $(MAIN_OBJ) $(LIB)
 ifeq ($(CODESIGN),1)
 	codesign -s - --entitlements entitlements.plist -f $@
 endif
+
+blkbench: $(BLKBENCH)
+
+$(BLKBENCH): $(OUT)/vphone_hv_blkbench.o $(addprefix $(OUT)/,$(BLKIO_SRCS:.c=.o))
+	$(CC) $(ARCHFLAGS) $^ -o $@
 
 $(OUT)/blkio-tests: $(BLKIO_TDEPS)
 	@mkdir -p $(OUT)
@@ -106,6 +112,6 @@ test-power-source:
 	@$(OUT)/PowerSourceTests
 
 clean:
-	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) \
+	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
 	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM)

@@ -7,3 +7,4 @@ fw/
 fw-*/
 libvphone_hv.a
 blkio-*
+blkbench
