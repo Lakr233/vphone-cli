@@ -58,11 +58,11 @@ vphone-cli vm config myphone --backend pv3        # vphone-vm 사용
 vphone-cli vm config myphone --backend hypervisor # vphone-hv로 복귀
 ```
 
-먼저 [구버전 호스트 설정(SIP 완화 / PV=3, 보관됨)](legacy-sip-host-setup.md)에 설명된 대로 호스트를 설정하세요.
+먼저 [구버전 호스트 설정(SIP 완화 / PV=3)](legacy-sip-host-setup.md)에 설명된 대로 호스트를 설정하세요.
 
 ## 함께 보기
 
-- [구버전 호스트 설정(SIP 완화 / PV=3, 보관됨)](legacy-sip-host-setup.md)
+- [구버전 호스트 설정(SIP 완화 / PV=3)](legacy-sip-host-setup.md)
 - [빠른 시작](quick-start.md)
 - [가상 머신 생성 및 실행](../machines/create-and-run.md)
 - [문제 해결](../help/troubleshooting.md)

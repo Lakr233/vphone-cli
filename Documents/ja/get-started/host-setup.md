@@ -58,11 +58,11 @@ vphone-cli vm config myphone --backend pv3        # use vphone-vm
 vphone-cli vm config myphone --backend hypervisor # back to vphone-hv
 ```
 
-先に[旧ホスト設定（SIP 緩和 / PV=3・アーカイブ）](legacy-sip-host-setup.md)の説明に従ってホストを設定してください。
+先に[旧ホスト設定（SIP 緩和 / PV=3）](legacy-sip-host-setup.md)の説明に従ってホストを設定してください。
 
 ## 関連項目
 
-- [旧ホスト設定（SIP 緩和 / PV=3・アーカイブ）](legacy-sip-host-setup.md)
+- [旧ホスト設定（SIP 緩和 / PV=3）](legacy-sip-host-setup.md)
 - [クイックスタート](quick-start.md)
 - [仮想マシンの作成と実行](../machines/create-and-run.md)
 - [トラブルシューティング](../help/troubleshooting.md)

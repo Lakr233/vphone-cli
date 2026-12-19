@@ -58,11 +58,11 @@ vphone-cli vm config myphone --backend pv3        # 使用 vphone-vm
 vphone-cli vm config myphone --backend hypervisor # 切回 vphone-hv
 ```
 
-请先按照[旧版宿主机设置（放宽 SIP / PV=3，已归档）](legacy-sip-host-setup.md)设置宿主机。
+请先按照[旧版宿主机设置（放宽 SIP / PV=3）](legacy-sip-host-setup.md)设置宿主机。
 
 ## 另请参阅
 
-- [旧版宿主机设置（放宽 SIP / PV=3，已归档）](legacy-sip-host-setup.md)
+- [旧版宿主机设置（放宽 SIP / PV=3）](legacy-sip-host-setup.md)
 - [快速开始](quick-start.md)
 - [创建与运行虚拟机](../machines/create-and-run.md)
 - [故障排查](../help/troubleshooting.md)
