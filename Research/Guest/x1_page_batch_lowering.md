@@ -13,7 +13,8 @@ lowered one instruction per exception on one thread. Standalone executables
 are not statically lowered, and each process gets its own private copy of a
 page, so every process pays again for every site it runs.
 
-An instrumented hook logged every exception of one boot of a jb guest (3.1.0bundle, M4 worker):
+An instrumented hook logged every exception of one boot of a jb guest
+(3.1.0 bundle, M4 worker):
 
 | | 3.1.0 |
 | --- | --- |
