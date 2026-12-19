@@ -127,4 +127,6 @@ while (( $# )); do
     done
 done
 LC_ALL=C /usr/bin/sort -u "$manifest" -o "$manifest"
+# In-place sort on macOS can replace the manifest with a mode-0600 file.
+/bin/chmod 0644 "$manifest"
 "$0" --check "$destination"
