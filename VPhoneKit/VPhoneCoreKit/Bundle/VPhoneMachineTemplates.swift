@@ -695,7 +695,7 @@ public enum VPhoneMachineTemplates {
             throw VPhoneMachineTemplateError.alreadyExists(identifier)
         }
         let staging = directory(in: library)
-            .appendingPathComponent("\(stagingPrefix)\(identifier)-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(stagingPrefix)\(identifier)-\(String(UUID().uuidString.prefix(6)))", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
         try VPhoneHostFilePermissions.makeDirectoryAccessible(at: staging)
         return VPhoneMachineTemplateBuild(identifier: identifier, stagingURL: staging)
