@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -35,6 +36,96 @@ static struct {
     uint32_t ctrl, irq_st, irq_en, water, key_cmd, cmd_buf[8], cmd_idx, cmd_need, fval, hw_flag, spi_id;
     uint64_t flag_pa; uint8_t iv[16];
 } g_aes;
+static struct {
+    bool initialized;
+    uint64_t boot_wall_us;
+    uint64_t boot_mono_us;
+    uint64_t load_reg;
+    uint64_t time_offset_us;
+    uint64_t imsc;
+    uint64_t ris;
+    uint64_t ctrl;
+} g_avp_rtc;
+
+static uint64_t avp_rtc_mono_us(void) {
+    struct timespec ts = {0, 0};
+    (void)clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
+}
+
+static void avp_rtc_ensure_init_locked(void) {
+    if (g_avp_rtc.initialized) return;
+    struct timeval tv = {0, 0};
+    (void)gettimeofday(&tv, NULL);
+    g_avp_rtc.boot_wall_us = (uint64_t)tv.tv_sec * 1000000ULL + (uint64_t)tv.tv_usec;
+    g_avp_rtc.boot_mono_us = avp_rtc_mono_us();
+    g_avp_rtc.load_reg = 0ULL;
+    g_avp_rtc.time_offset_us = 0ULL;
+    g_avp_rtc.imsc = 0ULL;
+    g_avp_rtc.ris = 0ULL;
+    g_avp_rtc.ctrl = 1ULL;
+    g_avp_rtc.initialized = true;
+}
+
+static void avp_rtc_update_irq_locked(void) {
+    bool lvl = (g_avp_rtc.imsc & g_avp_rtc.ris) != 0ULL;
+    hv_gic_set_spi(VPHONE_SPI_AVP_RTC, lvl);
+    if (lvl) vphone_hv_vcpu_notify_irq();
+}
+
+static uint64_t avp_rtc_read_locked(uint64_t off) {
+    avp_rtc_ensure_init_locked();
+    if ((off & 7ULL) != 0ULL) return 0ULL;
+    switch (off) {
+    case 0x00ULL: /* RTCDR: microseconds since Unix epoch */
+        return g_avp_rtc.boot_wall_us + (avp_rtc_mono_us() - g_avp_rtc.boot_mono_us) + g_avp_rtc.time_offset_us;
+    case 0x08ULL: /* RTCMR */
+        return 0ULL;
+    case 0x10ULL: /* RTCLR */
+        return g_avp_rtc.load_reg;
+    case 0x18ULL: /* RTCCR */
+        return g_avp_rtc.ctrl;
+    case 0x20ULL: /* RTCIMSC */
+        return g_avp_rtc.imsc;
+    case 0x28ULL: /* RTCRIS */
+        return g_avp_rtc.ris;
+    case 0x30ULL: /* RTCMIS */
+        return g_avp_rtc.imsc & g_avp_rtc.ris;
+    case 0x38ULL: /* RTCICR (write-only) */
+        return 0ULL;
+    case 0x40ULL: /* AVP_RTC_VERSION */
+        return 0xf001ULL;
+    default:
+        return 0ULL;
+    }
+}
+
+static void avp_rtc_write_locked(uint64_t off, uint64_t val) {
+    avp_rtc_ensure_init_locked();
+    if ((off & 7ULL) != 0ULL) return;
+    switch (off) {
+    case 0x08ULL: /* RTCMR */
+        break;
+    case 0x10ULL: { /* RTCLR */
+        uint64_t base_us = g_avp_rtc.boot_wall_us + (avp_rtc_mono_us() - g_avp_rtc.boot_mono_us);
+        g_avp_rtc.load_reg = val;
+        g_avp_rtc.time_offset_us = val - base_us;
+        break;
+    }
+    case 0x20ULL: /* RTCIMSC */
+        g_avp_rtc.imsc = (g_avp_rtc.imsc & ~7ULL) | (val & 7ULL);
+        avp_rtc_update_irq_locked();
+        break;
+    case 0x38ULL: /* RTCICR */
+        if ((val & 7ULL) != 0ULL) {
+            g_avp_rtc.ris &= ~(val & 7ULL);
+            avp_rtc_update_irq_locked();
+        }
+        break;
+    default:
+        break;
+    }
+}
 
 static inline uint64_t apply_sse_sf(uint64_t v, uint32_t sz, uint32_t sse, uint32_t sf) {
     if (sz < 8) v &= (1ULL << (sz * 8)) - 1ULL;
@@ -378,7 +469,8 @@ static uint64_t mmio_read(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_
         ret = vphone_hv_g_pl061 ? vphone_pl061_read(vphone_hv_g_pl061, off) : ((off >= 0xfe0 && off <= 0xffc) ? pl_id_read(0x61, off) : 0);
     else if (ipa >= VPHONE_PVPANIC_BASE && ipa < VPHONE_PVPANIC_BASE + 0x1000ULL)
         ret = vphone_pvpanic_read(off);
-    else if (ipa >= VPHONE_AVP_RTC_BASE && ipa < VPHONE_AVP_RTC_BASE + 0x1000ULL) ret = (off == 0 || off == 8) ? (uint64_t)time(NULL) : 0;
+    else if (ipa >= VPHONE_AVP_RTC_BASE && ipa < VPHONE_AVP_RTC_BASE + 0x10000ULL)
+        ret = avp_rtc_read_locked(ipa - VPHONE_AVP_RTC_BASE);
     else if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x10000ULL) {
         pthread_mutex_lock(&g_aes_lock);
         ret = (off == 0x08) ? g_aes.ctrl : (off == 0x0c) ? 0x3f80ULL : (off == 0x18) ? __atomic_load_n(&g_aes.irq_st, __ATOMIC_ACQUIRE) :
@@ -437,6 +529,8 @@ static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t s
     } else if (ipa >= VPHONE_PVPANIC_BASE && ipa < VPHONE_PVPANIC_BASE + 0x1000ULL) {
         vphone_pvpanic_write(ipa & 0xfffULL, val);
         fprintf(stderr, "[CPU%u PVPANIC] ipa=0x%llx val=0x%llx PC=0x%llx\n", cpu_id, ipa, val, pc);
+    } else if (ipa >= VPHONE_AVP_RTC_BASE && ipa < VPHONE_AVP_RTC_BASE + 0x10000ULL) {
+        avp_rtc_write_locked(ipa - VPHONE_AVP_RTC_BASE, val);
     } else if (ipa >= VPHONE_AES_BASE && ipa < VPHONE_AES_BASE + 0x10000ULL) handle_aes_write(ipa & 0xfffULL, val);
     else if (vphone_hv_g_verbose && vphone_hv_g_dfu_mode) {
         fprintf(stderr, "[DFU UNHANDLED W] ipa=0x%llx sz=%u val=0x%llx pc=0x%llx\n", ipa, sz, val, pc);
@@ -500,6 +594,9 @@ void vphone_hv_mmio_reset(void) {
     simple_blk_destroy(&g_sblk_util);
     g_sep_boot_th_on = false;
     memset(&g_aes, 0, sizeof(g_aes));
+    pthread_mutex_lock(&g_mmio_lock);
+    memset(&g_avp_rtc, 0, sizeof(g_avp_rtc));
+    pthread_mutex_unlock(&g_mmio_lock);
 }
 
 void vphone_hv_mmio_join_sep_boot(void) {
