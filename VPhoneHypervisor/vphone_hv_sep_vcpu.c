@@ -3,6 +3,7 @@
 #include "vphone_hv_sep_internal.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <mach/mach_time.h>
 #include <signal.h>
 #include <stdio.h>
@@ -37,7 +38,7 @@ typedef struct {
     uint8_t *ap_ram, *rom, *ram, *tz0, *img4, *storage;
     uint64_t ap_base, ap_size;
     size_t img4_len;
-    char *storage_path;
+    int storage_fd;
     int cmd_rd, evt_wr;
     pthread_mutex_t wake_lock, spi_lock;
     pthread_cond_t rx_sep_cv, rx_ap_cv;
@@ -195,6 +196,43 @@ static mmio_pg_t *find_pg(sep_child_t *c, uint64_t page) {
     return empty;
 }
 
+/* The guest's disk refers to what SEPOS stores here (xART). If the process is killed or the host loses
+ * power while the file is behind the disk, sks panics on every later boot, so a write completes only
+ * once it is on the medium. */
+static bool storage_write(sep_child_t *c, uint64_t off, const uint8_t *data, uint32_t len) {
+    if (c->storage_fd >= 0) {
+        for (uint32_t done = 0; done < len;) {
+            ssize_t n = pwrite(c->storage_fd, data + done, len - done, (off_t)(off + done));
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { fprintf(stderr, "[SEP] storage write failed: %s\n", strerror(errno)); return false; }
+            done += (uint32_t)n;
+        }
+        if (fcntl(c->storage_fd, F_FULLFSYNC) != 0 && fsync(c->storage_fd) != 0) {
+            fprintf(stderr, "[SEP] storage flush failed: %s\n", strerror(errno));
+            return false;
+        }
+    }
+    memcpy(c->storage + off, data, len);
+    return true;
+}
+
+static void storage_open(sep_child_t *c, const char *path) {
+    c->storage = calloc(1, SEP_STORAGE_SIZE);
+    if (!c->storage) return;
+    bool created = access(path, F_OK) != 0;
+    c->storage_fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (c->storage_fd < 0) {
+        fprintf(stderr, "[SEP] cannot open %s for writing, changes will be lost: %s\n", path, strerror(errno));
+        int rd = open(path, O_RDONLY | O_CLOEXEC);
+        if (rd >= 0) { (void)pread(rd, c->storage, SEP_STORAGE_SIZE, 0); close(rd); }
+        return;
+    }
+    if (created) (void)fchmod(c->storage_fd, 0666);
+    (void)pread(c->storage_fd, c->storage, SEP_STORAGE_SIZE, 0);
+    struct stat st;
+    if (fstat(c->storage_fd, &st) == 0 && st.st_size < (off_t)SEP_STORAGE_SIZE) (void)ftruncate(c->storage_fd, SEP_STORAGE_SIZE);
+}
+
 static void vstr_exec(sep_child_t *c, uint64_t ring_pa) {
     typedef struct __attribute__((packed)) { uint64_t addr; uint32_t len; uint16_t cnt; uint16_t flags; } vd_t;
     uint8_t *rp = child_ipa_range(c, ring_pa, sizeof(vd_t) * 3, false);
@@ -211,8 +249,7 @@ static void vstr_exec(sep_child_t *c, uint64_t ring_pa) {
             uint64_t off = sec * 512ULL;
             if (d[1].len <= SEP_STORAGE_SIZE - off) {
                 if (op == 0) memcpy(buf, c->storage + off, d[1].len);
-                else memcpy(c->storage + off, buf, d[1].len);
-                rc = 0;
+                if (op == 0 || storage_write(c, off, buf, d[1].len)) rc = 0;
             }
         }
     }
@@ -534,12 +571,8 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
     if (c.rom == MAP_FAILED || c.ram == MAP_FAILED || c.tz0 == MAP_FAILED) _exit(1);
     memcpy(c.rom, rdata, rlen); free(rdata);
     if (sepfw_path) c.img4 = vphone_sep_int_wrap_im4p_as_img4(sepfw_path, &c.img4_len);
-    if (storage_path) {
-        c.storage_path = strdup(storage_path);
-        c.storage = calloc(1, SEP_STORAGE_SIZE);
-        FILE *f = fopen(storage_path, "rb");
-        if (f && c.storage) { (void)fread(c.storage, 1, SEP_STORAGE_SIZE, f); fclose(f); }
-    }
+    c.storage_fd = -1;
+    if (storage_path) storage_open(&c, storage_path);
 
     if (hv_vm_create(NULL) != HV_SUCCESS) _exit(1);
     hv_gic_config_t gcfg = hv_gic_config_create();
@@ -628,26 +661,6 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
     pthread_mutex_unlock(&c.wake_lock);
     if (ok) hv_vcpus_exit(&sv, 1);
     if (c.th_on) pthread_join(c.th, NULL);
-    if (c.storage && c.storage_path) {
-        size_t plen = strlen(c.storage_path);
-        char *tmp = malloc(plen + 5);
-        if (tmp) {
-            snprintf(tmp, plen + 5, "%s.tmp", c.storage_path);
-            FILE *f = fopen(tmp, "wb");
-            if (f) {
-                bool ok = (fwrite(c.storage, 1, SEP_STORAGE_SIZE, f) == SEP_STORAGE_SIZE) &&
-                          (fflush(f) == 0) && (fsync(fileno(f)) == 0);
-                if (fclose(f) != 0) ok = false;
-                if (ok) {
-                    (void)chmod(tmp, 0666);
-                    if (rename(tmp, c.storage_path) != 0) unlink(tmp);
-                } else {
-                    unlink(tmp);
-                }
-            }
-            free(tmp);
-        }
-    }
     hv_vm_destroy();
     _exit(0);
 }
