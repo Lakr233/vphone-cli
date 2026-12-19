@@ -1,5 +1,6 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_pci_internal.h"
+#include "vphone_hv_unix.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -354,10 +355,8 @@ void vphone_pci_int_vsock_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t 
 static int vsock_bind_unix(const char *unix_sock) {
     int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (lfd < 0) return -1;
-    struct sockaddr_un sa = { .sun_family = AF_UNIX };
-    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", unix_sock);
     unlink(unix_sock);
-    if (bind(lfd, (struct sockaddr *)&sa, sizeof(sa)) == 0 && listen(lfd, 32) == 0) {
+    if (vphone_hv_unix_bind(lfd, unix_sock) == 0 && listen(lfd, 32) == 0) {
         int fl = fcntl(lfd, F_GETFL, 0);
         if (fl >= 0) fcntl(lfd, F_SETFL, fl | O_NONBLOCK);
         return lfd;
