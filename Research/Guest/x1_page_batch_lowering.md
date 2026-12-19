@@ -49,21 +49,30 @@ lowered too (`vp_x1_lower_paired_page`, `LaunchHook/VPhoneX1Lowering.c`).
 - A pair is an immediate-form epilogue (`RETAASPPCi`, `RETABSPPCi`,
   `AUTIASPPCi`, `AUTIBSPPCi`) whose label, `PC - imm16 * 4`, holds a prologue
   of the same key (`PACIASPPC`, `PACNBIASPPC`, `PACIBSPPC`, `PACNBIBSPPC`).
-  Both words are lowered with the existing table. The pair is the proof that
-  both are code; a word that only looks like one X1 instruction is left to
-  its own exception, as are register forms and CPA.
+  Both words are lowered with the existing table. The pair is strong
+  evidence that both are code; a word that only looks like one X1
+  instruction is left to its own exception, as are register forms and CPA.
+  It is not proof: in a 16 KB page that mixes `__text` with `__const`, a
+  data word shaped like an immediate epilogue whose label lands on a real
+  prologue of its key would be rewritten. For a random word that is about
+  1e-7, but it is fixed per OS build rather than random per boot.
 - The pages on either side are read too, so a pair that crosses a page
   boundary still lowers the half on the faulting page. An unreadable
   neighbour reads as zeros (UDF), which pair with nothing.
 - The page is read after the target is stopped, so it cannot change between
-  read and write. If it cannot be read, or the faulting word is no longer
-  there, the server lowers the faulting word alone as before.
+  read and write. If it cannot be read, the server lowers the faulting word
+  alone as before. If it reads but the faulting word has changed since the
+  first read, nothing is written and the thread runs what is there now.
+- Batching runs only when the launch probe found PAuth_LR missing. The
+  probe tests PAuth_LR and CPA separately; on a host with native PAuth_LR
+  but no CPA, CPA faults lower their own word alone, so no PAuth_LR pair is
+  rewritten while its other half runs natively.
 - The buffers are allocated once when the server starts, so nothing is
   allocated while launchd's own threads are suspended.
 
 Lowering a pair early is safe for the same reason lowering on demand is: when
-lowering is enabled the host cannot run any X1 instruction natively, so a
-prologue and its epilogue are never mixed between X1 and plain PAC. In the
+PAuth_LR traps, no PAuth_LR instruction runs natively, so a prologue and its
+epilogue are never mixed between X1 and plain PAC. In the
 3.1.0 trace, 84,446 of 84,447 immediate epilogues followed a fault on a
 same-key prologue at their label (the last one's prologue ran before logging
 started); none named a prologue of the other key.

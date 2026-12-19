@@ -71,7 +71,7 @@ static void test_paired_page(void) {
     window[PAGE + 4] = 0xDAC1A7FE;
     assert(lower(window, page) == 0);
 
-    // An epilogue on the next page proves a prologue on this one, but only
+    // An epilogue on the next page pairs with a prologue on this one, but only
     // this page is written.
     fill(window);
     window[PAGE + 14] = 0xDAC1A7FE;
@@ -79,7 +79,7 @@ static void test_paired_page(void) {
     assert(lower(window, page) == 1);
     assert(page[14] == 0xD503237F);
 
-    // A prologue on the previous page proves an epilogue on this one.
+    // A prologue on the previous page pairs with an epilogue on this one.
     fill(window);
     window[PAGE - 2] = 0xDAC1A3FE;     // PACIASPPC
     window[PAGE + 1] = retaa(3);

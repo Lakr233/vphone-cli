@@ -164,6 +164,7 @@ size_t vp_x1_lower_paired_page(const uint32_t *window, size_t window_count,
         count > window_count - first) {
         return 0;
     }
+    // A pair is strong evidence of code, not proof; see the header.
     size_t rewrites = 0;
     // Epilogues before the page cannot name a prologue inside it.
     for (size_t index = first; index < window_count; index++) {

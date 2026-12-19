@@ -27,6 +27,9 @@ extern const struct mach_header *_NSGetMachExecuteHeader(void);
 static mach_port_t vp_original_exception_port = MACH_PORT_NULL;
 static mach_port_t vp_exception_port = MACH_PORT_NULL;
 static bool vp_enable_x1_lowering = false;
+// Batching lowers PAuth_LR pairs found next to any fault, CPA ones included,
+// which is safe only when no PAuth_LR word can run natively.
+static bool vp_batch_pauth_pairs = false;
 static bool vp_enable_simd_emulation = false;
 static sigjmp_buf vp_probe_jump;
 // The single exception-server thread owns these: the faulting page with the
@@ -140,21 +143,29 @@ static void vp_read_neighbour(mach_port_t task, vm_address_t address,
 // xpcproxy runs tens of thousands of sites as it starts, which kept this
 // server saturated for the first minute of boot and starved processes
 // past their watchdogs. One private copy can carry every site on the page
-// that is proven to be code, so later sites on it never fault. Called with
-// the target stopped, so the page cannot change between read and write.
-static bool vp_prepare_page(mach_port_t task, vm_address_t page,
+// that pairs up as code, so later sites on it never fault. Called with the
+// target stopped, so the page cannot change between read and write.
+typedef enum {
+    VP_PAGE_UNREADABLE,
+    VP_PAGE_READY,
+    VP_PAGE_CHANGED,
+} VPPageState;
+
+static VPPageState vp_prepare_page(mach_port_t task, vm_address_t page,
     vm_address_t pc, uint32_t fault_word, uint32_t replacement) {
     vm_size_t page_size = vm_page_size;
-    if (vp_page_window == NULL || vp_page_buffer_size != page_size) return false;
+    if (vp_page_window == NULL || vp_page_buffer_size != page_size) {
+        return VP_PAGE_UNREADABLE;
+    }
     size_t words = page_size / sizeof(uint32_t);
     uint32_t *faulting = vp_page_window + words;
     vm_size_t read = 0;
     if (vm_read_overwrite(task, page, page_size, (vm_address_t)faulting,
             &read) != KERN_SUCCESS || read != page_size) {
-        return false;
+        return VP_PAGE_UNREADABLE;
     }
     size_t index = (size_t)(pc - page) / sizeof(uint32_t);
-    if (faulting[index] != fault_word) return false;
+    if (faulting[index] != fault_word) return VP_PAGE_CHANGED;
     // Neighbouring pages only supply the other half of a pair.
     vp_read_neighbour(task, page - page_size, page >= page_size, page_size,
         vp_page_window);
@@ -164,7 +175,7 @@ static bool vp_prepare_page(mach_port_t task, vm_address_t page,
     vp_page_lowered[index] = replacement;
     (void)vp_x1_lower_paired_page(vp_page_window, 3 * words, words, words,
         vp_page_lowered);
-    return true;
+    return VP_PAGE_READY;
 }
 
 static bool vp_patch_fault(mach_port_t thread, mach_port_t task,
@@ -204,11 +215,20 @@ static bool vp_patch_fault(mach_port_t thread, mach_port_t task,
     }
     vm_size_t page_size = vm_page_size;
     vm_address_t page = pc & ~(page_size - 1);
-    // Without a readable page, lower the faulting word alone.
+    // Without batching or a readable page, lower the faulting word alone.
     vm_address_t write_address = pc;
     vm_offset_t write_data = (vm_offset_t)&replacement;
     mach_msg_type_number_t write_size = sizeof(replacement);
-    if (vp_prepare_page(task, page, pc, fault_word, replacement)) {
+    VPPageState page_state = vp_batch_pauth_pairs ?
+        vp_prepare_page(task, page, pc, fault_word, replacement) :
+        VP_PAGE_UNREADABLE;
+    if (page_state == VP_PAGE_CHANGED) {
+        // The word changed after the first read. Write nothing and let the
+        // thread run what is there now; an X1 word faults again.
+        vp_resume_target(task, &stopped);
+        return true;
+    }
+    if (page_state == VP_PAGE_READY) {
         write_address = page;
         write_data = (vm_offset_t)vp_page_lowered;
         write_size = (mach_msg_type_number_t)page_size;
@@ -352,21 +372,26 @@ static void vp_probe_sigill(int signal) {
 }
 
 enum {
-    VP_CAP_NATIVE_X1 = 1u << 0,
+    VP_CAP_NATIVE_PAUTH_LR = 1u << 0,
     VP_CAP_NATIVE_GFNI = 1u << 1,
+    VP_CAP_NATIVE_CPA = 1u << 2,
 };
 
-static void vp_probe_native_capabilities(bool *native_x1, bool *native_gfni) {
-    *native_x1 = false;
+// Returns whether the probe ran; when it did not, every feature reads as
+// missing.
+static bool vp_probe_native_capabilities(bool *native_pauth_lr,
+    bool *native_cpa, bool *native_gfni) {
+    *native_pauth_lr = false;
+    *native_cpa = false;
     *native_gfni = false;
     // Probe in a child; any setup or wait failure selects compatibility.
     int result_pipe[2];
-    if (pipe(result_pipe) != 0) return;
+    if (pipe(result_pipe) != 0) return false;
     pid_t child = fork();
     if (child < 0) {
         close(result_pipe[0]);
         close(result_pipe[1]);
-        return;
+        return false;
     }
     if (child == 0) {
         close(result_pipe[0]);
@@ -376,10 +401,13 @@ static void vp_probe_native_capabilities(bool *native_x1, bool *native_gfni) {
         if (sigaction(SIGILL, &action, NULL) != 0) _exit(2);
         unsigned char caps = 0;
         if (sigsetjmp(vp_probe_jump, 1) == 0) {
-            uintptr_t marker = 0;
             vp_probe_pauth_lr();
+            caps |= VP_CAP_NATIVE_PAUTH_LR;
+        }
+        if (sigsetjmp(vp_probe_jump, 1) == 0) {
+            uintptr_t marker = 0;
             (void)vp_probe_cpa(0, (uintptr_t)&marker, 0);
-            caps |= VP_CAP_NATIVE_X1;
+            caps |= VP_CAP_NATIVE_CPA;
         }
         if (sigsetjmp(vp_probe_jump, 1) == 0) {
             vp_probe_gfni();
@@ -403,10 +431,11 @@ static void vp_probe_native_capabilities(bool *native_x1, bool *native_gfni) {
         waited = waitpid(child, &status, 0);
     } while (waited < 0 && errno == EINTR);
     bool reaped = waited == child || (waited < 0 && errno == ECHILD);
-    if (bytes == sizeof(caps) && reaped) {
-        *native_x1 = (caps & VP_CAP_NATIVE_X1) != 0;
-        *native_gfni = (caps & VP_CAP_NATIVE_GFNI) != 0;
-    }
+    if (bytes != sizeof(caps) || !reaped) return false;
+    *native_pauth_lr = (caps & VP_CAP_NATIVE_PAUTH_LR) != 0;
+    *native_cpa = (caps & VP_CAP_NATIVE_CPA) != 0;
+    *native_gfni = (caps & VP_CAP_NATIVE_GFNI) != 0;
+    return true;
 }
 
 static void vp_allocate_page_buffers(void) {
@@ -448,10 +477,13 @@ static void vp_dispose_exception_service(void) {
 
 void vp_x1_exception_install(void) {
     if (getpid() != 1 || !vp_is_x1_launchd()) return;
-    bool native_x1 = false;
+    bool native_pauth_lr = false;
+    bool native_cpa = false;
     bool native_gfni = false;
-    vp_probe_native_capabilities(&native_x1, &native_gfni);
-    vp_enable_x1_lowering = !native_x1;
+    bool probed = vp_probe_native_capabilities(
+        &native_pauth_lr, &native_cpa, &native_gfni);
+    vp_enable_x1_lowering = !native_pauth_lr || !native_cpa;
+    vp_batch_pauth_pairs = probed && !native_pauth_lr;
     vp_enable_simd_emulation = !native_gfni;
     if (!vp_enable_x1_lowering && !vp_enable_simd_emulation) return;
 
@@ -491,7 +523,7 @@ void vp_x1_exception_install(void) {
     }
     pthread_t server;
     if (result == KERN_SUCCESS) {
-        if (vp_enable_x1_lowering) vp_allocate_page_buffers();
+        if (vp_batch_pauth_pairs) vp_allocate_page_buffers();
         result = pthread_create(&server, NULL, vp_exception_server,
             (void *)(uintptr_t)vp_exception_port);
         if (result == 0) {
