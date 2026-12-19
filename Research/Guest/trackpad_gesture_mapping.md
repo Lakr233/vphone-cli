@@ -30,13 +30,21 @@ writes through to the window's view; persisted as `trackpadGesturesEnabled`
 
 ## Injection paths
 
-`sendTouchEvent(phase:localPoints:swipeAim:allowOutside:timestamp:)` fans out to
-whichever touch channel the running base uses:
+`sendTouchEvent(phase:localPoints:swipeAim:allowOutside:)` picks the channel
+when the finger goes down and keeps it until the lift:
 
-| Base                              | Channel                                                          |
-| --------------------------------- | ---------------------------------------------------------------- |
-| iOS 18 (`useGuestTouchInjection`) | vphoned `input.touch` (one finger, icli) / `input.touch2` (two fingers, `vp_hid_touch2` in `VPhoneDaemon/Native/vphoned_touch.m`) |
-| iOS 26                            | Native VZ `_VZTouch(view:index:phase:location:swipeAim:timestamp:)` × N inside one `_VZMultiTouchEvent` |
+| When                                          | Channel                                                          |
+| --------------------------------------------- | ---------------------------------------------------------------- |
+| vphoned answers (`supportsGuestTouch`), any iOS | vphoned `input.touch` (one finger, icli, edge flags with `touch_edge`) / `input.touch2` (two fingers, `vp_hid_touch2` in `VPhoneDaemon/Native/vphoned_touch.m`) |
+| vphoned not up yet                            | the session's virtio-input touchscreen (`vphone_hv_session_send_touch`, PCI `00:05.0`) |
+
+The virtio touchscreen is only a fallback. The guest's `AppleVirtIOInput`
+(`AppleVirtIO.kext`, matching `IOVirtIOPrimaryMatch` `0x00121af4`) publishes
+`AppleVirtIOInputKeyboard`, `AppleVirtIOInputMouse` and
+`AppleVirtIOInputTrackpad` and nothing for a direct-touch device, so iOS takes
+no tap from it. 2.x on Virtualization.framework had a USB touchscreen for 26.x
+and later; when 3.0 left vphone-hv as the only VM process, clicks sent to the
+virtio device stopped reaching 26.x and 27.x guests (#1097).
 
 A guest that predates `touch2` advertises no `touch2` capability
 (`VPhoneGuestControl.supportsMultiTouch`), so pinch degrades to a single-finger

@@ -299,11 +299,13 @@ final class VPhoneGuestControl {
         }
     }
 
-    var useGuestTouchInjection: Bool {
-        guard isConnected, guestCapabilities.contains("touch"),
-              let major = guestIOSVersion.flatMap({ Int($0.split(separator: ".").first ?? "") })
-        else { return false }
-        return major < 26
+    /// Whether vphoned injects touches as digitizer events (`input.touch`).
+    /// The VM window sends every touch this way whatever the iOS version:
+    /// the guest's AppleVirtIOInput drives only keyboards, mice and
+    /// trackpads, so the session's virtio touchscreen is no touchscreen to
+    /// iOS and a tap sent to it never arrives.
+    var supportsGuestTouch: Bool {
+        isConnected && guestCapabilities.contains("touch")
     }
 
     func connect(transport: VPhoneGuestTransport) {
