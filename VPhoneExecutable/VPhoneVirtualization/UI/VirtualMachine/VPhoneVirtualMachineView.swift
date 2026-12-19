@@ -138,10 +138,10 @@ class VPhoneVirtualMachineView: NSView {
     }
 
     private var currentTouchSwipeAim: Int = 0
-    /// The touch in flight started at a screen edge and goes through vphoned,
-    /// which can mark it as an edge touch. Decided when the finger goes down and
-    /// kept until it lifts, so one touch never switches injection path.
-    private var edgeTouchViaGuest = false
+    /// The touch in flight goes through vphoned. Decided when the finger goes
+    /// down and kept until it lifts, so one touch never switches injection
+    /// path when vphoned connects or drops in the middle of it.
+    private var touchViaGuest = false
     private var isDragHighlightVisible = false
 
     /// Synthetic guest finger driven by an in-flight trackpad scroll gesture.
@@ -1230,8 +1230,8 @@ var panel = normalizeCoordinate(localPoint)
     /// reads a drag as the back gesture when the touch *begins* in the
     /// screen-edge zone. It goes through `injectSwipe`, which is always a
     /// touch, even where a Mac click is the guest pointer's, and follows
-    /// whichever injection path the running base uses (vphoned on iOS 18, the
-    /// session's touchscreen on 26 and later).
+    /// the same injection path as a click: vphoned, or the session's
+    /// touchscreen while vphoned is not up.
     /// True while a back swipe is in flight. A second press during one cannot
     /// stack another gesture on top of it, which is what made a double press
     /// look like nothing happened.
@@ -1284,7 +1284,7 @@ var panel = normalizeCoordinate(localPoint)
     }
 
     /// Inject one or more fingers at `localPoints` (view coordinates) in a single
-    /// touch event. Guest-side injection carries at most two fingers; the
+    /// touch event. vphoned's injection carries at most two fingers; the
     /// session's touchscreen takes one.
     ///
     /// `allowOutside` forwards coordinates that fall beyond the view instead of
@@ -1297,22 +1297,22 @@ var panel = normalizeCoordinate(localPoint)
         guard !localPoints.isEmpty else { return false }
         let normalized = localPoints.map { normalizeCoordinate($0, allowOutside: allowOutside) }
 
-        // A single finger that starts at a screen edge goes through vphoned
-        // when the guest can flag it as an edge touch. The session's touchscreen
-        // cannot: its report has no field for it, so UIKit's edge-pan
-        // recognizers (SpringBoard's home gesture) never begin. The choice is made on the down and kept until
-        // the lift.
+        // Every touch goes through vphoned once it answers, which injects it as
+        // a digitizer event and can flag one that starts at a screen edge, as
+        // UIKit's edge-pan recognizers (SpringBoard's home gesture) require.
+        // The session's virtio touchscreen is left for a guest whose vphoned
+        // is not up yet: iOS drives it as no touchscreen (see
+        // `VPhoneGuestControl.supportsGuestTouch`), and its report has no
+        // edge field either.
         if phase == 0 {
-            edgeTouchViaGuest = localPoints.count == 1 && swipeAim != 0
-                && control?.supportsEdgeTouch == true
+            touchViaGuest = control?.supportsGuestTouch == true
+                || (localPoints.count == 1 && swipeAim != 0 && control?.supportsEdgeTouch == true)
         }
         defer {
-            if phase == 3 { edgeTouchViaGuest = false }
+            if phase == 3 { touchViaGuest = false }
         }
 
-        // iOS 18 bases route touches through vphoned's guest-side HID injection;
-        // 26.x bases use the session's touchscreen below.
-        if let control, control.useGuestTouchInjection || edgeTouchViaGuest {
+        if let control, touchViaGuest {
             if normalized.count >= 2, control.supportsMultiTouch {
                 control.sendTouch2(
                     phase: phase,
