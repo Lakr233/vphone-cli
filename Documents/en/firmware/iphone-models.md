@@ -17,7 +17,7 @@ vphone-launchpad-cli vm create iphone17pro --device iPhone18,1
 With `vphone-cli`, pass the model's IPSW and the cloudOS:
 
 ```sh
-sudo vphone-cli vm create iphone17pro \
+vphone-cli vm create iphone17pro \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/f768ecdf-e037-44e6-bfa6-949b6d127c4f/iPhone18,1_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 ```

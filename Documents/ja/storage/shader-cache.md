@@ -35,8 +35,8 @@ Core Bundle の紐付けを変えるだけでは、インストールされた�
 マシンの電源を切った状態で、新しいバンドルのコマンドを root 権限で実行します。
 
 ```sh
-sudo vphone-cli cfw update-environment Lychee
-sudo vphone-cli cfw update-kernel Lychee
+vphone-cli cfw update-environment Lychee
+vphone-cli cfw update-kernel Lychee
 ```
 
 `vphone-cli fw patches Lychee` で保留中のパッチを確認できます。どちらの更新コマンドも、ほかに保留中のゲストやカーネルの変更も含め、マシンの現在の選択を適用します。

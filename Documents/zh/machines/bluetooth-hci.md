@@ -19,7 +19,7 @@
 2. 写入客户机磁盘：
 
    ```sh
-   sudo vphone-cli cfw update-environment myphone
+   vphone-cli cfw update-environment myphone
    ```
 
 3. 为这台机器开启硬件蓝牙，或在创建时给 `vm create` 加上 `--hardware-bluetooth`：
@@ -76,7 +76,7 @@ vphone-cli vm config myphone --bluetooth-capture
 2. 写入客户机：
 
    ```sh
-   sudo vphone-cli cfw update-environment myphone
+   vphone-cli cfw update-environment myphone
    ```
 
 3. 关闭硬件蓝牙：

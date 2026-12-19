@@ -21,12 +21,12 @@ The **Device** menu appears only with a Core Bundle whose catalog lists iPads. F
 Pass the iPad restore IPSW where the iPhone one would go. The cloudOS is the same one an iPhone guest of that release would use.
 
 ```sh
-sudo vphone-cli vm create ipad-mini \
+vphone-cli vm create ipad-mini \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/cf7db64d-5866-4bf2-bfff-50a32f58bec3/iPad16,1,iPad16,2_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 
 # The 13-inch iPad Pro (M5), from the IPSW that also carries the 11-inch
-sudo vphone-cli vm create ipad-pro-13 --device iPad17,3 \
+vphone-cli vm create ipad-pro-13 --device iPad17,3 \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/<…>/iPad17,1,iPad17,2,iPad17,3,iPad17,4_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 ```

@@ -18,7 +18,7 @@
 ### 仮想マシンの作成時にインストールする
 
 ```sh
-sudo vphone-cli vm create myphone --bootstrap roothide ...
+vphone-cli vm create myphone --bootstrap roothide ...
 ```
 
 `--bootstrap roothide` は、新しいマシンの初回起動中に手順 1 と 2 を行います。Irisin をインストールし、Irisin が推奨するリポジトリから `irisin-cli` を通じて `owngoal-bootstrap-vphone` を Bootstrap Install でインストールします。手順 2 には、`irisin-cli install` が `--repository` と `--bootstrap-install` に対応している Irisin が必要です。

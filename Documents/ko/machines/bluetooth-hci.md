@@ -19,7 +19,7 @@ iOS 26 이상의 iPhone 게스트와 표준 USB Bluetooth 동글이 필요합니
 2. 게스트 디스크에 기록합니다.
 
    ```sh
-   sudo vphone-cli cfw update-environment myphone
+   vphone-cli cfw update-environment myphone
    ```
 
 3. 머신의 하드웨어 Bluetooth를 켭니다. 만들 때 `vm create`에 `--hardware-bluetooth`를 넘겨도 됩니다.
@@ -76,7 +76,7 @@ vphone-cli vm config myphone --bluetooth-capture
 2. 게스트에 기록합니다.
 
    ```sh
-   sudo vphone-cli cfw update-environment myphone
+   vphone-cli cfw update-environment myphone
    ```
 
 3. 하드웨어 Bluetooth를 끕니다.

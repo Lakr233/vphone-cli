@@ -9,7 +9,7 @@ vphone-cli vm create-bulk list.plist --dry-run   # print each machine's vm creat
 vphone-cli vm create-bulk list.plist
 ```
 
-`vm create`와 마찬가지로, 빌드가 필요한 머신이 있으면 `sudo`로 실행하세요.
+`vm create`와 마찬가지로 `sudo` 없이 사용자 권한으로 실행됩니다.
 
 ## 목록 작성하기
 

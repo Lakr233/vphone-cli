@@ -37,7 +37,7 @@ A cloudOS after the 26.4 beta has no vphone600 components, so the research board
 
 3. Continue with `fw patch`, which takes the mix from the cache. `fw patch` also builds the mix itself when it runs as you; as root it only takes it from the cache.
 
-`vm create` under `sudo` builds the mix itself, as the user who ran `sudo`, before the restore.
+`vm create` builds the mix itself before the restore; under `sudo` it builds it as the user who ran `sudo`.
 
 ## The kmutil that links the mix
 
