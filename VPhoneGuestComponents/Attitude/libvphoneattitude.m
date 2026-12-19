@@ -283,6 +283,7 @@ __attribute__((constructor)) static void VPhoneAttitudeInstall(void) {
         if (_NSGetExecutablePath(path, &length) != 0 || !vpAttitudeAllowsProcess(path)) return;
         configurationLock = [NSRecursiveLock new];
         sessions = [NSHashTable weakObjectsHashTable];
+        VPhoneRawMotionInstall();
         Class cls = NSClassFromString(@VP_ATTITUDE_MANAGER_CLASS);
         // Validate the entire ABI before installing any part of the hook.
         SEL selectors[] = {@selector(startDeviceMotionUpdates), @selector(startDeviceMotionUpdatesUsingReferenceFrame:),

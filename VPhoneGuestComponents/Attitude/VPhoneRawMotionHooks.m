@@ -1,9 +1,6 @@
 #import "VPhoneRawMotionSample.h"
 #import "VPhoneAttitudeSample.h"
-#include "../Shared/AttitudeProcess.h"
 #import <objc/runtime.h>
-#include <limits.h>
-#include <mach-o/dyld.h>
 #include <notify.h>
 #include <os/lock.h>
 
@@ -23,7 +20,7 @@ typedef struct {
 } RawSensor;
 
 static RawSensor accelerometer, gyroscope, magnetometer;
-static int poseToken, gyroToken, linearToken, fieldToken;
+typedef NS_ENUM(unsigned, MotionKind) { MotionPose, MotionGyro, MotionLinear, MotionField };
 static os_unfair_lock stateLock = OS_UNFAIR_LOCK_INIT;
 static NSHashTable *subscriptions;
 static VPhoneAttitudeState pose;
@@ -218,18 +215,20 @@ static VPhoneRawSubscription *subscription(id manager, RawSensor *sensor) {
     return session;
 }
 
-static void readConfiguration(int token) {
+static void readConfiguration(MotionKind kind, int token) {
     uint64_t state;
     if (notify_get_state(token, &state) != NOTIFY_STATUS_OK) return;
     os_unfair_lock_lock(&stateLock);
     BOOL wasEnabled = deviceMotionEnabledLocked();
-    if (token == gyroToken) rates = VPhoneGyroscopeUnpack(state);
-    else if (token == linearToken) linear = VPhoneGyroscopeUnpack(state);
-    else if (token == fieldToken) field = VPhoneGyroscopeUnpack(state);
-    else pose = VPhoneAttitudeUnpack(state);
+    switch (kind) {
+        case MotionPose: pose = VPhoneAttitudeUnpack(state); break;
+        case MotionGyro: rates = VPhoneGyroscopeUnpack(state); break;
+        case MotionLinear: linear = VPhoneGyroscopeUnpack(state); break;
+        case MotionField: field = VPhoneGyroscopeUnpack(state); break;
+    }
     BOOL availabilityChanged = wasEnabled != deviceMotionEnabledLocked();
     os_unfair_lock_unlock(&stateLock);
-    if (token == poseToken || availabilityChanged) VPhoneRefreshAttitude();
+    if (kind == MotionPose || availabilityChanged) VPhoneRefreshAttitude();
     NSArray *live;
     @synchronized (subscriptions) { live = subscriptions.allObjects; }
     // Configuration changes must not generate extra samples between timer ticks.
@@ -281,41 +280,42 @@ static void installSensor(Class cls, RawSensor *s) {
 #undef VP_RAW_HOOK
 }
 
-__attribute__((constructor)) static void VPhoneRawMotionInstall(void) {
-    @autoreleasepool {
-        char path[PATH_MAX];
-        uint32_t length = sizeof(path);
-        if (_NSGetExecutablePath(path, &length) != 0 || !vpAttitudeAllowsProcess(path)) return;
-        Class cls = NSClassFromString(@VP_RAW_MOTION_MANAGER_CLASS);
-        if (!cls) return;
-        subscriptions = [NSHashTable weakObjectsHashTable];
-        dispatch_queue_t queue = dispatch_queue_create("com.vphone.motion.raw", DISPATCH_QUEUE_SERIAL);
-        if (notify_register_dispatch(VP_LINEAR_NOTIFICATION, &linearToken, queue,
-            ^(int token) { readConfiguration(token); }) == NOTIFY_STATUS_OK) readConfiguration(linearToken);
-        if (notify_register_dispatch(VP_FIELD_NOTIFICATION, &fieldToken, queue,
-            ^(int token) { readConfiguration(token); }) == NOTIFY_STATUS_OK) readConfiguration(fieldToken);
-        if (notify_register_dispatch(VP_ATTITUDE_NOTIFICATION, &poseToken, queue,
-            ^(int token) { readConfiguration(token); }) == NOTIFY_STATUS_OK) {
-            readConfiguration(poseToken);
-            accelerometer = (RawSensor){
-                .start = @selector(startAccelerometerUpdates), @selector(startAccelerometerUpdatesToQueue:withHandler:),
-                @selector(stopAccelerometerUpdates), @selector(accelerometerUpdateInterval), @selector(setAccelerometerUpdateInterval:),
-                @selector(isAccelerometerAvailable), @selector(isAccelerometerActive), @selector(accelerometerData)};
-            magnetometer = (RawSensor){
-                .start = @selector(startMagnetometerUpdates), @selector(startMagnetometerUpdatesToQueue:withHandler:),
-                @selector(stopMagnetometerUpdates), @selector(magnetometerUpdateInterval), @selector(setMagnetometerUpdateInterval:),
-                @selector(isMagnetometerAvailable), @selector(isMagnetometerActive), @selector(magnetometerData)};
-            installSensor(cls, &accelerometer);
-            installSensor(cls, &magnetometer);
-        }
-        if (notify_register_dispatch(VP_GYRO_NOTIFICATION, &gyroToken, queue,
-            ^(int token) { readConfiguration(token); }) == NOTIFY_STATUS_OK) {
-            readConfiguration(gyroToken);
-            gyroscope = (RawSensor){
-                .start = @selector(startGyroUpdates), @selector(startGyroUpdatesToQueue:withHandler:),
-                @selector(stopGyroUpdates), @selector(gyroUpdateInterval), @selector(setGyroUpdateInterval:),
-                @selector(isGyroAvailable), @selector(isGyroActive), @selector(gyroData)};
-            installSensor(cls, &gyroscope);
-        }
+static BOOL observeMotion(dispatch_queue_t queue, const char *name, MotionKind kind) {
+    int token;
+    if (notify_register_dispatch(name, &token, queue, ^(int updatedToken) {
+        readConfiguration(kind, updatedToken);
+    }) != NOTIFY_STATUS_OK) return NO;
+    readConfiguration(kind, token);
+    return YES;
+}
+
+void VPhoneRawMotionInstall(void) {
+    Class cls = NSClassFromString(@VP_RAW_MOTION_MANAGER_CLASS);
+    if (!cls) return;
+    subscriptions = [NSHashTable weakObjectsHashTable];
+    // Hold callbacks until all initial reads and hook installations are complete.
+    dispatch_queue_t queue = dispatch_queue_create("com.vphone.motion.raw",
+        dispatch_queue_attr_make_initially_inactive(DISPATCH_QUEUE_SERIAL));
+    observeMotion(queue, VP_LINEAR_NOTIFICATION, MotionLinear);
+    observeMotion(queue, VP_FIELD_NOTIFICATION, MotionField);
+    if (observeMotion(queue, VP_ATTITUDE_NOTIFICATION, MotionPose)) {
+        accelerometer = (RawSensor){
+            .start = @selector(startAccelerometerUpdates), @selector(startAccelerometerUpdatesToQueue:withHandler:),
+            @selector(stopAccelerometerUpdates), @selector(accelerometerUpdateInterval), @selector(setAccelerometerUpdateInterval:),
+            @selector(isAccelerometerAvailable), @selector(isAccelerometerActive), @selector(accelerometerData)};
+        magnetometer = (RawSensor){
+            .start = @selector(startMagnetometerUpdates), @selector(startMagnetometerUpdatesToQueue:withHandler:),
+            @selector(stopMagnetometerUpdates), @selector(magnetometerUpdateInterval), @selector(setMagnetometerUpdateInterval:),
+            @selector(isMagnetometerAvailable), @selector(isMagnetometerActive), @selector(magnetometerData)};
+        installSensor(cls, &accelerometer);
+        installSensor(cls, &magnetometer);
     }
+    if (observeMotion(queue, VP_GYRO_NOTIFICATION, MotionGyro)) {
+        gyroscope = (RawSensor){
+            .start = @selector(startGyroUpdates), @selector(startGyroUpdatesToQueue:withHandler:),
+            @selector(stopGyroUpdates), @selector(gyroUpdateInterval), @selector(setGyroUpdateInterval:),
+            @selector(isGyroAvailable), @selector(isGyroActive), @selector(gyroData)};
+        installSensor(cls, &gyroscope);
+    }
+    dispatch_activate(queue);
 }

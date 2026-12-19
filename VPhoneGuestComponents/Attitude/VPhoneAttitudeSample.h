@@ -13,6 +13,7 @@
 @end
 
 BOOL VPhoneDeviceMotionEnabled(void);
+void VPhoneRawMotionInstall(void);
 void VPhoneRefreshAttitude(void);
 CMDeviceMotion *VPhoneLiveMotion(void);
 
