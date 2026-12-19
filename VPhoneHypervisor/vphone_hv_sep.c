@@ -203,7 +203,7 @@ uint32_t vphone_sep_int_shm_reg_r(sep_shm_t *shm, int side, uint64_t off) {
     else if (off == 0x14) v = m->raw_status;
     else if (off == 0x18) v = m->irq_en;
     else if (off == 0x1c) v = (m->count == 0) ? (1u << 17) : ((uint32_t)(m->count < 15 ? m->count : 15) << 20);
-    else if (off == 0x20) v = (p->count >= MBOX_Q_CAP) ? (1u << 16) : (1u << 17);
+    else if (off == 0x20) v = (p->count >= MBOX_Q_CAP) ? ((1u << 16) | (15u << 20)) : (1u << 17);
     shm_unlock(shm);
     return v;
 }
@@ -529,6 +529,7 @@ bool vphone_sep_handle_isv0(vphone_sep_t *s, hv_vcpu_t ap, uint64_t ipa, uint32_
     if (!vphone_sep_int_decode_isv0(insn, &op)) return false;
     atomic_fetch_add(&s->shm->isv0_cnt, 1);
     uint64_t off = ipa - VPHONE_SEP_MBOX_BASE;
+    uint64_t rn_base = (op.wb && op.rn < 31) ? get_g(ap, op.rn) : 0ULL;
     if (op.pair && op.sz == 8 && op.load && off == 0x100) {
         uint64_t lo = 0, hi = 0; vphone_sep_int_shm_mbox_pop(s->shm, 0, &lo, &hi);
         set_g(ap, op.rt1, lo); set_g(ap, op.rt2, hi);
@@ -541,7 +542,7 @@ bool vphone_sep_handle_isv0(vphone_sep_t *s, hv_vcpu_t ap, uint64_t ipa, uint32_
     } else {
         return false;
     }
-    if (op.wb && op.rn < 31) set_g(ap, op.rn, (uint64_t)((int64_t)get_g(ap, op.rn) + op.wb));
+    if (op.wb && op.rn < 31) set_g(ap, op.rn, (uint64_t)((int64_t)rn_base + op.wb));
     return true;
 }
 

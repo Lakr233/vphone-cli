@@ -38,6 +38,26 @@ void cfx_track_vcam_session(id __unsafe_unretained candidate) {
   dispatch_async(dispatch_get_main_queue(), ^{ cfx_preview_start_timer(); });
 }
 
+void cfx_untrack_vcam_session(id __unsafe_unretained candidate) {
+  id session = cfx_load_live_session(candidate);
+  if (!session) return;
+  pthread_mutex_lock(&cfx_vcam_sessions_lock);
+  [cfx_vcam_sessions removeObject:session];
+  pthread_mutex_unlock(&cfx_vcam_sessions_lock);
+}
+
+BOOL cfx_has_vcam_sessions(void) {
+  pthread_mutex_lock(&cfx_vcam_sessions_lock);
+  NSArray *sessions = cfx_vcam_sessions.allObjects;
+  pthread_mutex_unlock(&cfx_vcam_sessions_lock);
+  for (AVCaptureSession *sess in sessions) {
+    if (!cfx_session_is_client_stopped(sess) && cfx_session_vcam_index(sess) >= 0) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 // MARK: - per-connection frame shape
 
 // The pixel format the client asked for; the data plane produces BGRA or

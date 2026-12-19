@@ -198,29 +198,32 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
 
     while (!atomic_load(&usb->stop)) {
         pthread_mutex_lock(&usb->lock);
-        bool want_enum = (usb->transport == USB_TRANSPORT_PCI) &&
-                         usb->guest_present && !usb->disabled && !usb->connected;
-        uint8_t ep_in = usb->mux_ep_in;
-        uint8_t ep_out = usb->mux_ep_out;
-        bool has_stream = false;
-        for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
-            if (usb->usbmux_clients[i].active &&
-                usb->usbmux_clients[i].mode == USBMUX_CLI_STREAM &&
-                !usb->usbmux_clients[i].close_after_flush) {
-                has_stream = true;
-                break;
+        bool want_enum = false;
+        bool active = false;
+        uint8_t ep_in = 0;
+        uint8_t ep_out = 0;
+        while (!atomic_load(&usb->stop)) {
+            want_enum = (usb->transport == USB_TRANSPORT_PCI) &&
+                        usb->guest_present && !usb->disabled && !usb->connected;
+            ep_in = usb->mux_ep_in;
+            ep_out = usb->mux_ep_out;
+            bool has_stream = false;
+            for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
+                if (usb->usbmux_clients[i].active &&
+                    usb->usbmux_clients[i].mode == USBMUX_CLI_STREAM &&
+                    !usb->usbmux_clients[i].close_after_flush) {
+                    has_stream = true;
+                    break;
+                }
             }
+            active = vphone_usb_int_is_usbmux_device_locked(usb) && ep_in != 0 && ep_out != 0 &&
+                     (has_stream || (usb->mux_config_val != 0 && usb->cur_config == usb->mux_config_val));
+            if (want_enum || active) break;
+            pthread_cond_wait(&usb->mux_rx_cv, &usb->lock);
         }
-        bool active = vphone_usb_int_is_usbmux_device_locked(usb) && ep_in != 0 && ep_out != 0 &&
-                      (has_stream || (usb->mux_config_val != 0 && usb->cur_config == usb->mux_config_val));
-        if (!want_enum && !active) {
-            struct timespec ts;
-            vphone_usb_int_abs_timeout_ms(&ts, 200);
-            pthread_cond_timedwait(&usb->mux_rx_cv, &usb->lock, &ts);
-            pthread_mutex_unlock(&usb->lock);
-            continue;
-        }
+        bool stopping = atomic_load(&usb->stop);
         pthread_mutex_unlock(&usb->lock);
+        if (stopping) break;
 
         if (want_enum) {
             if (!vphone_usb_int_ensure_enumerated(usb)) {
@@ -455,7 +458,7 @@ void *vphone_usb_int_usbmuxd_server_main(void *arg) {
             if (close_fds[i] >= 0) close(close_fds[i]);
         }
 
-        int pr = poll(pfds, nfds, any_zero_wnd ? zwp_backoff_ms : 250);
+        int pr = poll(pfds, nfds, any_zero_wnd ? zwp_backoff_ms : -1);
         if (pr < 0) {
             if (errno == EINTR) continue;
             break;
