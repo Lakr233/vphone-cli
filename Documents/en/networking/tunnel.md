@@ -10,7 +10,7 @@ Stop the machine, then:
 vphone-cli vm config <name> --network tunnel
 ```
 
-In Launchpad, pick `tunnel` in the Network section of the machine's Settings…. The bundle must list `tunnel` in `vphone-cli vm config --help`; an older bundle rejects it.
+In Launchpad, pick `tunnel` in the Network section of the machine's Settings….
 
 ## Check that it works
 
@@ -74,7 +74,7 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --int
 
 Both flags require `--intercept` in `tunnel` mode. Each guest UDP flow costs one proxy association. Interception fails closed: if the proxy refuses or cannot be reached for an association, the datagram is dropped and is never sent through a direct socket. `vphone-cli vm info <name>` shows `udp` and `dns <ip>` when active. Turn them off with `--no-intercept-udp` and `--no-intercept-dns`; `--no-intercept` also clears both.
 
-A bundle older than 2.17.2 ignores `intercept` and connects the guest directly, so the guest's traffic skips the proxy without an error. `vm config` from such a bundle also drops the setting from the VM manifest when it saves. Use 2.17.2 or later with an intercepted machine.
+vphone 2.x releases before 2.17.2 ignore `intercept` and drop it from the VM manifest when they save; do not open an intercepted machine with one.
 
 ### Credentials
 
@@ -97,7 +97,7 @@ A VM started from Launchpad gets Launchpad's environment, which does not have th
 ## Limits
 
 - **IPv4 only.** The guest gets no IPv6 address, and IPv6 traffic is dropped.
-- **Outbound only, apart from forwarded ports.** Nothing on the Mac or the LAN can reach the guest through this network except the ports listed under [Port forwarding](port-forwarding.md). USB access (`iproxy`, `ideviceinstaller`) and `vphone.sock` do not use the guest network, so they still work. A `.local` name also reaches the guest over its USB link; see [Names on the network](names.md).
+- **Outbound only, apart from forwarded ports.** Nothing on the Mac or the LAN can reach the guest through this network except the ports listed under [Port forwarding](port-forwarding.md). USB access (`iproxy`, `ideviceinstaller`) and `vphone.sock` do not use the guest network, so they still work. The guest is not on the Mac's own usbmuxd: point those tools at the machine's with `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock`, which `vphone-cli vm info <name>` prints while the machine runs.
 - **Ping reaches the gateway only.** ICMP to the internet is not forwarded, so `ping 1.1.1.1` in the guest fails even while TCP and UDP work.
 - **Throughput is limited by `vphone-hv`.** Every packet is handled in that process. Downloads and video work.
 

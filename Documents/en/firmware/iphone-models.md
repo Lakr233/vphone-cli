@@ -17,7 +17,7 @@ vphone-launchpad-cli vm create iphone17pro --device iPhone18,1
 With `vphone-cli`, pass the model's IPSW and the cloudOS:
 
 ```sh
-vphone-cli vm create iphone17pro \
+sudo vphone-cli vm create iphone17pro \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/f768ecdf-e037-44e6-bfa6-949b6d127c4f/iPhone18,1_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 ```
@@ -59,7 +59,7 @@ The iPhone 17 Pro, 17 Pro Max and 18 Pro have recorded boot validation; see [Com
 Everything listed under [What changes for an iPad](ipados.md#what-changes-for-an-ipad) applies, with two differences:
 
 - The board's `/product` values replace the vphone600 placeholders the same way, but an iPhone board keeps its phone properties: Dynamic Island, reachability, OLED, volume-button geometry, CarPlay and Watch pairing come from the board instead of being removed. The patch IDs are the `devicetree-cfw-ipad_*` ones; they were named before iPhones used them.
-- LLB is not patched for the display scale. The paravirtual display's boot video word says 3x, which is already an iPhone's scale.
+- LLB is not patched for the display scale. `vphone-hv` writes the model's own scale, 3x, from `screenConfig`.
 
 ## See also
 

@@ -18,7 +18,7 @@ If the first installation fails, do not repair it in place. Choose **Apps > Unin
 ### Install while creating the VM
 
 ```sh
-vphone-cli vm create myphone --bootstrap roothide ...
+sudo vphone-cli vm create myphone --bootstrap roothide ...
 ```
 
 `--bootstrap roothide` does steps 1 and 2 during the new machine's first boot: it installs Irisin, then `owngoal-bootstrap-vphone` with Bootstrap Install through `irisin-cli`, from the repositories Irisin recommends. Step 2 needs an Irisin whose `irisin-cli install` has `--repository` and `--bootstrap-install`.

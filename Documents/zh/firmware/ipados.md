@@ -21,12 +21,12 @@
 在原本填 iPhone 恢复 IPSW 的地方传入 iPad 的恢复 IPSW。cloudOS 与同版本的 iPhone 客户机所用的相同。
 
 ```sh
-vphone-cli vm create ipad-mini \
+sudo vphone-cli vm create ipad-mini \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/cf7db64d-5866-4bf2-bfff-50a32f58bec3/iPad16,1,iPad16,2_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 
 # The 13-inch iPad Pro (M5), from the IPSW that also carries the 11-inch
-vphone-cli vm create ipad-pro-13 --device iPad17,3 \
+sudo vphone-cli vm create ipad-pro-13 --device iPad17,3 \
   --iphone-source 'https://updates.cdn-apple.com/2026SummerFCS/<…>/iPad17,1,iPad17,2,iPad17,3,iPad17,4_26.6.2_23G90_Restore.ipsw' \
   --cloudos-source 'https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64'
 ```
@@ -79,11 +79,11 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
   - 移除仅适用于手机的 `syscfg` 占位项（灵动岛、便捷访问、响铃开关、音量按钮布局、CarPlay、Apple Watch 配对）。
 
   虚拟硬件保留 vphone600 的描述：GPU 功能集、帧缓冲区、内存等级和启动标志。
-- **LLB** 在 iPad 客户机上多一个补丁 `llb-cfw-display_scale`。LLB 会根据半虚拟化显示器的启动视频字填写 `/chosen/display-scale`，而该值始终表示 3x；MobileGestalt 会把这个属性转换为屏幕缩放比例，因此 iPad 会得到一块 496x755 点的画布。该补丁让 LLB 写入 iPad 自己的缩放比例（2x，iPad mini 为 744x1133 点）。
+- **显示缩放比例。** MobileGestalt 会把 `/chosen/display-scale` 转换为屏幕缩放比例。`vphone-hv` 每次启动时都会根据虚拟机的 `screenConfig` 写入该属性，因此 iPad 客户机会得到它自己的缩放比例（2x，iPad mini 为 744x1133 点），而不是 3x 和一块 496x755 点的画布。`fw patch` 仍会应用 `llb-cfw-display_scale`，但正常启动不会运行 LLB。
 - **`cfw install`** 不改动已安装的设备树。iPad 客户机会跳过 iPhone17,3 恢复后的身份改写（`preboot-exp-devicetree_identity`）。
 - **虚拟机窗口**遵循 `screenConfig`，因此会按 iPad 的宽高比打开。
 
-<img src="../../ipados/display-scale-3x-before.jpg" alt="打 LLB 补丁之前，以 3x 显示缩放比例运行的 iPad 客户机" width="240" />
+<img src="../../ipados/display-scale-3x-before.jpg" alt="修正缩放比例之前，以 3x 显示缩放比例运行的 iPad 客户机" width="240" />
 
 ## 添加其他 iPad
 

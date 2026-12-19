@@ -18,7 +18,7 @@ You need an iPhone17,3 restore IPSW and a compatible PCC/cloudOS IPSW, as local 
 
 ```sh
 vphone-cli host preflight
-vphone-cli vm create myphone \
+sudo vphone-cli vm create myphone \
   --iphone-source /path/to/iPhone17,3_Restore.ipsw \
   --cloudos-source /path/to/cloudOS.ipsw
 ```
@@ -26,7 +26,7 @@ vphone-cli vm create myphone \
 Creation runs these stages: prepare, firmware patch, online DFU restore, host-mounted CFW installation, first GUI boot.
 
 - It needs network access for the restore ticket.
-- CFW installation needs root. The bundle has no authorization dialog or privilege helper, so you provide root yourself.
+- CFW installation needs root. The bundle has no authorization dialog or privilege helper, so run `vm create` with `sudo` when it builds a template or a machine. A clone of an existing template needs no root.
 - The default virtual disk is 64 GB.
 
 Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created; vphoned connected. Guest user environment is untouched.` The VM is then stopped: the ping proves that vphoned answered during that boot, and no running VM is left behind.
@@ -52,7 +52,7 @@ Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created;
 
 ### Templates
 
-By default the pipeline builds a [template](../storage/templates.md) and clones the VM from it. The next `vm create` for the same device, iOS and cloudOS builds, preset and disk size clones from that template instead of restoring again. Pass `--no-template` to build the VM on its own.
+By default the pipeline builds a [template](../storage/templates.md) and clones the VM from it. The next `vm create` for the same device, iOS and cloudOS builds, preset, disk size and `VPhone.bundle` series clones from that template instead of restoring again; a new series, such as 3.0 after 2.x, builds a new template. Pass `--no-template` to build the VM on its own.
 
 ### Patches and firmware preparation
 
@@ -127,7 +127,7 @@ vphone-cli vm launch myphone --dfu &
 vphone-cli restore myphone
 vphone-cli vm stop myphone
 
-vphone-cli cfw install myphone
+sudo vphone-cli cfw install myphone
 vphone-cli vm launch myphone
 ```
 

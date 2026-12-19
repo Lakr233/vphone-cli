@@ -19,6 +19,7 @@ To open a version that is not notarized, open it once, then go to **System Setti
 
 | Series | Notarized | Not Notarized |
 | --- | --- | --- |
+| 3.0 | — | 3.0.0 |
 | 2.21 | — | 2.21.0 |
 | 2.20 | — | 2.20.0 |
 | 2.19 | 2.19.0 | — |
@@ -94,7 +95,7 @@ From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpa
 
 3.0 runs only on Macs with M3 or newer. On a Mac with M1 or M2, keep using 2.x: 2.x releases stay on the [releases page](https://github.com/Lakr233/vphone-cli/releases) with their Launchpad and `VPhone.bundle`, and need the SIP setup in [the 2.21 manual's Host Setup](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/en/get-started/host-setup.md).
 
-Machines created by 2.x keep their configuration and boot in 3.0 on a Mac with M3 or newer. A machine that 2.x set to Apple's boot ROMs starts with the bundle's OpenAVB and OpenSEP instead. Templates are kept per series, so 3.0 does not reuse 2.x templates: the first machine you create for each device and iOS version builds a new one.
+Machines created by 2.x boot in 3.0 on a Mac with M3 or newer. In Launchpad, bind each one to a 3.0 bundle first (`vphone-launchpad-cli vm set-bundle <name> <version>`); Launchpad does not start a machine bound to a 2.x bundle. A machine that 2.x set to Apple's boot ROMs starts with the bundle's OpenAVB and OpenSEP instead. A machine set to `bridged` networking, which 3.0 no longer has, runs with NAT and gets its address from DHCP. Templates are kept per series, so 3.0 does not reuse 2.x templates: the first machine you create for each device and iOS version builds a new one.
 
 ## Version 1.x
 

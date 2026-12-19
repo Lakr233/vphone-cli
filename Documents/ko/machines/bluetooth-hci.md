@@ -6,7 +6,7 @@
 
 iOS 26 이상의 iPhone 게스트와 표준 USB Bluetooth 동글이 필요합니다. 기본값은 꺼짐이며, 사용하지 않는 게스트는 바뀌지 않습니다.
 
-`virtualBluetooth`와 함께 선택할 수 없습니다. 충돌하는 Bluetooth 패치(예: `system-bluetoothd-cfw-btvc_le_connection`)와 함께 선택하면 설치 프로그램이 거부합니다. 필요 없는 쪽을 `fw set-patches`로 차단하세요.
+`system-bluetoothd-cfw-btvc_le_connection`과 함께 선택할 수 없습니다. 설치 프로그램이 그 조합을 거부하므로, 필요 없는 쪽을 `fw set-patches`로 차단하세요.
 
 ## 켜기
 

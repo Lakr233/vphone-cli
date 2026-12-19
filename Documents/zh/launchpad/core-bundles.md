@@ -23,7 +23,7 @@
 3. 把现有虚拟机迁移到该版本。`--update-environment` 还会重新部署新的 vphoned 和 hook dylib，并要求虚拟机处于停止状态：
 
    ```sh
-   vphone-launchpad-cli vm set-bundle research-01 2.4.0-local.1a2b3c4d --update-environment
+   vphone-launchpad-cli vm set-bundle research-01 3.0.0-local.1a2b3c4d --update-environment
    ```
 
    环境更新需要该虚拟机记录的 `PatchPlan.plist`。如果文件缺失、无法读取或无法解码，更新会在打开 `Disk.img` 前停止。如果该虚拟机的备份中有对应的补丁计划，可恢复该计划后重试。从未记录补丁计划的旧虚拟机无法执行此项更新。
@@ -38,7 +38,7 @@
    vphone-launchpad-cli vm stop research-01
    ```
 
-辅助程序的授权有效期为五分钟。授权过期后，第一个需要辅助程序的步骤会像窗口中一样，在 Mac 上要求输入管理员密码。
+第一个需要辅助程序的步骤会像窗口中一样，在 Mac 上要求输入管理员密码。Launchpad 会保留该授权，直到退出。
 
 要为现有虚拟机进行一次性的内核和客户机更新以启用持久着色器缓存，请参阅[持久着色器缓存](../storage/shader-cache.md)。
 
@@ -51,14 +51,14 @@ vphone-launchpad-cli bundle install-local /path/to/A/VPhone.bundle --keep-defaul
 vphone-launchpad-cli bundle install-local /path/to/B/VPhone.bundle --keep-default
 vphone-launchpad-cli bundle list        # note both versions
 
-vphone-launchpad-cli vm create cmp-a --bundle 2.4.0-local.aaaaaaaa
-vphone-launchpad-cli vm create cmp-b --bundle 2.4.0-local.bbbbbbbb
+vphone-launchpad-cli vm create cmp-a --bundle 3.0.0-local.aaaaaaaa
+vphone-launchpad-cli vm create cmp-b --bundle 3.0.0-local.bbbbbbbb
 ```
 
 这样创建的虚拟机在全部三层上都不同（见下文）。如果只想在同一条启动链上比较宿主机程序和客户机环境，请在窗口中克隆一台虚拟机，然后重新绑定副本：
 
 ```sh
-vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environment
+vphone-launchpad-cli vm set-bundle cmp-b 3.0.0-local.bbbbbbbb --update-environment
 ```
 
 `vm list` 会显示每一层来自哪个 bundle。有虚拟机绑定到某个版本时，`bundle remove` 会拒绝删除该版本；请先重新绑定或删除这些虚拟机。
@@ -82,8 +82,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 | 补丁 | 应用方式 |
 | --- | --- |
 | 客户机补丁 | 下一次 `cfw update-environment` |
-| AVPBooter | 下一次 `fw patch` |
-| 内核补丁 | `cfw update-kernel`（保留数据，不需要恢复目录） |
+| 内核补丁 | `cfw update-kernel`（保留数据，不需要恢复目录）；以定制系统恢复的虚拟机（`minimal`）只能重新恢复 |
 | 启动链的其余部分（TXM、DeviceTree、LLB） | 只能重新恢复，这会抹掉客户机 |
 
 `cfw install` 和 `cfw update-kernel` 会在打开 `Disk.img` 前检查已记录的 `PatchPlan.plist`。补丁计划必须可读，且包含 `Preset` 和 `EnabledPatches` 两个字段。如果补丁计划缺失，只有在 `PatchSelection.plist`、`PatchReceipt.plist` 和 `PatchPreset.plist` 均不存在时，这两个命令才能继续执行。

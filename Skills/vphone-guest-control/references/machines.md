@@ -76,8 +76,7 @@ vphone-launchpad-cli vm create myphone [--bundle <version>] \
   through a SOCKS5 proxy with `--intercept`) or `none`. In `nat` and `tunnel`
   the guest's traffic goes through connections `vphone-hv` opens on the Mac,
   so it follows a VPN or proxy app. Change it later on a stopped machine with
-  `vphone-launchpad-cli exec vm config <name> --network tunnel`; an older
-  bundle that does not list `tunnel` in `vphone-cli vm config --help` rejects it.
+  `vphone-launchpad-cli exec vm config <name> --network tunnel`.
 - **Name:** letters, digits, `.`, `-`, `_`. Keep it short: the machine path must
   fit a Unix socket path, and the command says so if it does not.
 - **`--no-wait`** returns at once with a report; otherwise the CLI streams the
@@ -156,7 +155,7 @@ never moves a machine. Three layers come from a bundle at different times:
 | --- | --- | --- |
 | Host programs (`vphone-cli`, `vphone-hv`) | `bundle` | At the next start after `vm set-bundle` |
 | Guest environment (vphoned, hook dylibs) | `guestEnvironmentBundle` | `cfw install`, `cfw update-environment` |
-| Boot chain and patches | `bootChainBundle` | Never; create a new machine |
+| Boot chain and patches | `bootChainBundle` | Kernel patches with `cfw update-kernel`; TXM, DeviceTree and LLB only with a new machine |
 
 ```sh
 vphone-launchpad-cli vm set-bundle myphone X.Y.z --update-environment

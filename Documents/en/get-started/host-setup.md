@@ -28,7 +28,7 @@ The preflight fails when the Mac has an M1 or M2 chip, runs a macOS older than 1
 
 ## Administrator password
 
-Creating a machine from IPSWs asks for an administrator password once, because `cfw install` mounts the guest disk as root. Launchpad does this through its helper. Cloning a machine from an existing template and running a machine need no root.
+Creating a machine from IPSWs asks for an administrator password once, because `cfw install` mounts the guest disk as root. Launchpad does this through its helper. Cloning a machine from an existing template needs no root unless it overrides guest patches, and running a machine needs none.
 
 ## Build vphone-hv on its own
 

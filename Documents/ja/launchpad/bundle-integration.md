@@ -26,10 +26,14 @@ xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
 | `Contents/MacOS/vphone-cli` | エンタイトルメントを持たないコマンドのエントリポイント |
 | `Contents/MacOS/vphone-hv` | `Hypervisor.framework` 上の仮想マシンとウィンドウのプロセス。公開エンタイトルメント `com.apple.security.hypervisor` のみを持ちます |
 | `Contents/MacOS/libswiftCompatibilitySpan.vphone.dylib` | macOS 15 上の `vphone-hv` 用の Swift バックデプロイライブラリ |
-| `Contents/Resources/guest-resources/vphoned` | 独自のエンタイトルメントを持つ署名済みのゲストデーモン。バンドルに未署名のコピーは含まれません |
+| `Contents/MacOS/libvphone-kmutil-shim.dylib` | root なしで kernelcache ミックスをリンクする、アドホック署名された `kmutil` に挿入されます |
+| `Contents/Frameworks/VPhonePatchKit.framework` | `vphone-cli` とインポートされたパッチセットがリンクするパッチ API |
+| `Contents/Helpers/VPhoneLocation.app` | macOS に Mac の位置情報を求め、ゲストに渡します |
+| `Contents/Resources/OpenAVB/OpenAVB.bin`、`Contents/Resources/OpenSEP/OpenSEP.bin` | すべてのマシンが起動に使うブート ROM と SEP ROM |
+| `Contents/Resources/guest-resources/vphoned` | 独自のエンタイトルメントを持つ署名済みのゲストデーモン。隣に `vphoned-tvos`、`vphoned-watchos`、`vphoned-visionos` があります。バンドルに未署名のコピーは含まれません |
 | `Contents/Resources/guest-resources/*.dylib` | ゲストライブラリ：launchd フック、SystemHook、カメラフック、GPU コンパイラプラグイン、[`VPhoneGuestComponents`](../../../VPhoneGuestComponents/README.md) に記載された修正とデバイスアダプタ |
 | `Contents/Resources/guest-resources/*.plist` | ゲストの launch daemon の構成、カメラフックと MISFix のフィルタ |
-| `Contents/Resources` | ローカライズされた文字列。署名スクリプトやエンタイトルメントファイルは同梱されません |
+| `Contents/Resources` | ローカライズされた文字列とライセンス。署名スクリプトやエンタイトルメントファイルは同梱されません |
 
 `Contents/MacOS` には Mac 上で動作するプログラムだけが入ります。`guest-resources` にはゲストにインストールされるファイルだけが入り、その中の Mach-O はすべて iOS 向けにビルドされています。`ValidateBundle.sh` がこの 2 つの規則を強制します。
 

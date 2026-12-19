@@ -12,7 +12,7 @@
 
 在 `nat` 和 `tunnel` 模式下，客户机的网卡在 `vphone-hv` 内部实现，客户机的连接像其他 App 的连接一样遵循 Mac 的路由表，因此 Mac 上的 VPN 或代理 App 会承载它们。见[工作原理](tunnel.md#工作原理)。
 
-网络模式保存在虚拟机的 `config.plist` 中，在虚拟机启动时读取，因此更改会在下次启动时生效。
+网络模式保存在虚拟机的 `config.plist` 中，在虚拟机启动时读取，因此更改会在下次启动时生效。在 2.x 中设为 `bridged` 的虚拟机会以 `nat` 启动，它的固定地址会被丢弃，因为那是局域网中的地址；如有需要，请用 `vm config --ip` 重新设置一个。
 
 ## 选择模式
 
@@ -31,8 +31,6 @@ vphone-cli vm config <name> --network tunnel
 # or through Launchpad
 vphone-launchpad-cli exec vm config <name> --network tunnel
 ```
-
-`tunnel` 需要在 `vphone-cli vm config --help` 中列出了该模式的 `VPhone.bundle`。较旧的 bundle 会拒绝这项设置。
 
 ## 为运行中的虚拟机断开网络
 

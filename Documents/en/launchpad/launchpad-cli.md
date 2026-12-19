@@ -69,11 +69,11 @@ These run through Launchpad's helper on a stopped machine, with the machine's ow
 | --- | --- |
 | `cfw install <name>` | Install CFW. The helper puts temporary work files on the VM library's external volume when applicable |
 | `cfw update-environment <name>` | Redeploy the bundle's guest resources (vphoned, hook dylibs); nothing else changes |
-| `cfw update-kernel <name>` | Re-patch the kernelcache from the machine's current patch selection and swap it into Preboot, keeping the data. This is the data-preserving way to change a kernel patch on an installed VM; no restore tree is needed |
+| `cfw update-kernel <name>` | Re-patch the kernelcache from the machine's current patch selection and swap it into Preboot, keeping the data. This is the data-preserving way to change a kernel patch on an installed VM; no restore tree is needed. A machine restored with a customised system (`minimal`) changes its kernel only with a restore |
 
 ### Guest
 
-`guest` commands and `--wait` go through the machine's `vphone.sock`, which every launch serves. Bundles up to 2.0.9 serve it only for machines launched with a window.
+`guest` commands and `--wait` go through the machine's `vphone.sock`, which every launch serves.
 
 | Command | Does |
 | --- | --- |
@@ -91,7 +91,7 @@ These run through Launchpad's helper on a stopped machine, with the machine's ow
 
 ## Create a machine
 
-`vm create` runs the New Machine pipeline, bound to `--bundle <version>` or to the default bundle. The machine is cloned from a template, which is built first when missing (2.9), or restored on its own with `--no-template`.
+`vm create` runs the New Machine pipeline, bound to `--bundle <version>` or to the default bundle. The machine is cloned from a template, which is built first when missing, or restored on its own with `--no-template`.
 
 ```sh
 vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
@@ -101,7 +101,7 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | --- | --- |
 | `--bundle <version>` | Bind the machine to this installed version instead of the default |
 | `--device <product-type>` | Make another device; see [Other devices](#other-devices) |
-| `--preset <preset>` | A preset name, or the path of a preset plist (2.14), which the machine keeps a copy of |
+| `--preset <preset>` | A preset name, or the path of a preset plist, which the machine keeps a copy of |
 | `--block <patch>`, `--allow <patch>` | Turn one patch of the preset off or on; repeatable. See [Patch overrides](#patch-overrides) |
 | `--no-template` | Restore the machine on its own instead of cloning a template. Of the slimming switches only `--slim` applies: `on` (the default) gives the machine a setup boot of its own, which skips Setup Assistant; `off` starts it at Setup Assistant |
 | `--slim on\|off`, `--trim …`, `--keep-languages …`, `--service-profile …`, `--remove-apps …`, `--keep-apps …` | The slimming switches of `vphone-cli vm create`. Apple Account goes with the trimmed service profile, as in New Machine |
@@ -120,12 +120,12 @@ The result names the template, whether this creation built it, and the patches i
 | An iPad product type | iPadOS | See [iPadOS guests](../firmware/ipados.md) |
 | `AppleTV5,3` | Apple TV HD | Always restored on its own without slimming; takes the `tvos` preset unless `--preset` names another |
 | `AppleTV14,1` | Apple TV 4K (3rd generation) | The same, with the `tvos-4k` preset and its userland from the catalog's OTA |
-| `AppleTV18,1` | Apple TV 4K (4th generation) | Needs Launchpad and Core Bundle 2.13. Selects `tvos-4k`, restores independently without slimming, and takes tvOS 27.2 beta (`24K120`) from its full OTA over the Apple TV HD base. Creation requires macOS 27. A live boot is still pending; see the [bring-up notes](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation) |
+| `AppleTV18,1` | Apple TV 4K (4th generation) | Selects `tvos-4k`, restores independently without slimming, and takes tvOS 27.2 beta (`24K120`) from its full OTA over the Apple TV HD base. Creation requires macOS 27. A live boot is still pending; see the [bring-up notes](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation) |
 
 Two more cases run steps as root through the helper:
 
 - `--preset minimal` (Minimal: a stock boot chain, kernel and TXM, with the system customized before the restore) is also restored on its own without slimming, and its `fw patch` runs as root through the helper. Its Userspace debugging box (`userspace-debugging` under Features in `vphone-cli fw patches`) is an `--allow` for each patch it lists. Developer Mode is the guest's own switch, as on an iPhone: Settings › Privacy & Security › Developer Mode, restart, and confirm on the screen the guest shows while it starts (`llb-exp-nvram_scrub_bypass` lets that request, and the rest of NVRAM, through LLB, as on an iPhone). An app a free personal team builds with Xcode then installs and runs without Apple's servers (`filesystem-exp-internal_release_type`, iPhone and iPad). Its Trusted darwinOS environment box (`trusted-darwinos`, which is `--allow filesystem-exp-trusted_darwinos`) restores an iPhone or iPad as trusted darwinOS with cloudOS's cryptexctl, so a cryptex can be installed while it runs (Apps › Install Cryptex… in the VM window; see [Cryptexes](../machines/cryptexes.md)), and the box's summary says what it changes. The guest then enforces Restricted Execution Mode, and Developer Mode does not work in it: TXM runs only platform code there, so apps built with Xcode do not launch. Changing the box takes effect only with a new restore.
-- For a machine whose cloudOS has no vphone600 components (its release's own cloudOS, a watch, an iOS 18 guest), `fw kernelcache` builds the kernelcache mix as you. With Core Bundles up to 2.17 it only stages it, and the helper links it as root.
+- For a machine whose cloudOS has no vphone600 components (its release's own cloudOS, a watch, an iOS 18 guest), `fw kernelcache` builds the kernelcache mix as you.
 
 ### Patch overrides
 
@@ -137,7 +137,7 @@ vphone-launchpad-cli exec fw patches --preset <preset>
 
 Launchpad reads that catalog from the creation's bundle, refuses an identifier no patch set declares or one both blocked and allowed, and keeps only what differs from the preset, as `fw set-patches` does. It then splits them the way New Machine does:
 
-- **Boot-chain patches** (AVPBooter, iBSS, iBEC, LLB, TXM, kernelcache, DeviceTree …) are part of the template's key. Find Template looks for a template built with them, and a template build records them with `fw set-patches` before `fw patch`.
+- **Boot-chain patches** (iBSS, iBEC, LLB, TXM, kernelcache, DeviceTree …) are part of the template's key. Find Template looks for a template built with them, and a template build records them with `fw set-patches` before `fw patch`.
 - **Guest patches** stay out of the template. The clone records them with `fw set-patches`, and the Apply Guest Patches step writes them with `cfw update-environment` through the helper before the first boot. A guest override alone therefore reuses the plain template.
 
 The result's `patches` object holds the preset, the `blocked` and `allowed` overrides, and the `guest` ones applied to the clone. With `--no-template` every override goes into the machine's own restore. `--from` refuses `--block` and `--allow`: a retry keeps the creation's patches.

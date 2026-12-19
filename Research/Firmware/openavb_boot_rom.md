@@ -38,7 +38,10 @@ component (`FirmwarePipelineComponents.swift`), logging
 planned, which is what the machine behaves as, so `fw patches` shows no drift
 for it.
 
-**Normal boot.** OpenAVB reads LLB from the firmware block device, checks the
+**Normal boot.** vphone 3.0 does not use this path: `vphone-hv` boots an
+installed machine without a ROM, loading the firmware staged from Preboot
+directly (`vphone_hv_boot_load_direct_fw`), and runs OpenAVB only for DFU
+restore. On its own, OpenAVB reads LLB from the firmware block device, checks the
 IMG4 container and that a manifest is present, publishes the manifest's
 SHA-384 for iBoot's LocalPolicy path and hands off. A plaintext payload (what
 `fw patch` writes for LLB) is copied to its resident window at `0x70074000`

@@ -77,7 +77,7 @@ The row counts the settings that differ from the defaults and names anything the
 
 ### Firmware that rebuilds the kernelcache
 
-Under **Firmware**, a release that also runs on its own cloudOS (`fw catalog`'s third column) offers that cloudOS beside the recommended one. The creation then builds the kernelcache mix as you, linked by the kmutil the release's kernelcache was built with (see [Firmware preparation](../firmware/firmware-preparation.md#the-kmutil-that-links-the-mix)). With Core Bundles up to 2.17, the helper links it as root instead, which asks for authorization once.
+Under **Firmware**, a release that also runs on its own cloudOS (`fw catalog`'s third column) offers that cloudOS beside the recommended one. The creation then builds the kernelcache mix as you, linked by the kmutil the release's kernelcache was built with (see [Firmware preparation](../firmware/firmware-preparation.md#the-kmutil-that-links-the-mix)).
 
 The iPhone XS Max runs iOS 18.1 to 18.7.2, each on its own release's cloudOS, with no template and the Minimal preset by default; Standard works as well (checked on 18.6). Its pairings always rebuild the kernelcache, on any macOS, with the kmutil of macOS 15.
 

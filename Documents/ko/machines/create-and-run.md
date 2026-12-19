@@ -18,7 +18,7 @@ iPhone17,3 복원 IPSW와 호환되는 PCC/cloudOS IPSW가 로컬 경로나 URL�
 
 ```sh
 vphone-cli host preflight
-vphone-cli vm create myphone \
+sudo vphone-cli vm create myphone \
   --iphone-source /path/to/iPhone17,3_Restore.ipsw \
   --cloudos-source /path/to/cloudOS.ipsw
 ```
@@ -26,7 +26,7 @@ vphone-cli vm create myphone \
 생성은 준비, 펌웨어 패치, 온라인 DFU 복원, 호스트에서 마운트한 CFW 설치, 첫 GUI 부팅 순서로 진행됩니다.
 
 - 복원 티켓을 받기 위해 네트워크 연결이 필요합니다.
-- CFW 설치에는 root 권한이 필요합니다. 번들에는 인증 대화상자나 권한 도우미가 없으므로 root 권한은 사용자가 직접 제공해야 합니다.
+- CFW 설치에는 root 권한이 필요합니다. 번들에는 인증 대화상자나 권한 도우미가 없으므로, 템플릿이나 머신을 빌드할 때는 `vm create`를 `sudo`로 실행하세요. 기존 템플릿의 복제본에는 root 권한이 필요하지 않습니다.
 - 기본 가상 디스크 크기는 64 GB입니다.
 
 성공하면 `[+] First boot: vphoned ping succeeded.`와 `CFW VM created; vphoned connected. Guest user environment is untouched.`가 출력되며 끝납니다. 그런 다음 가상 머신은 중지됩니다. ping은 그 부팅 중에 vphoned가 응답했다는 것을 확인하며, 실행 중인 가상 머신은 남지 않습니다.
@@ -52,7 +52,7 @@ vphone-cli vm create myphone \
 
 ### 템플릿
 
-기본적으로 파이프라인은 [템플릿](../storage/templates.md)을 만들고 그 템플릿에서 가상 머신을 복제합니다. 이후 기기, iOS 및 cloudOS 빌드, 프리셋, 디스크 크기가 같은 `vm create`는 다시 복원하지 않고 그 템플릿에서 복제합니다. 가상 머신을 단독으로 만들려면 `--no-template`을 넘기세요.
+기본적으로 파이프라인은 [템플릿](../storage/templates.md)을 만들고 그 템플릿에서 가상 머신을 복제합니다. 이후 기기, iOS 및 cloudOS 빌드, 프리셋, 디스크 크기, `VPhone.bundle` 시리즈가 같은 `vm create`는 다시 복원하지 않고 그 템플릿에서 복제합니다. 2.x 다음의 3.0처럼 새 시리즈에서는 새 템플릿을 빌드합니다. 가상 머신을 단독으로 만들려면 `--no-template`을 넘기세요.
 
 ### 패치와 펌웨어 준비
 
@@ -127,7 +127,7 @@ vphone-cli vm launch myphone --dfu &
 vphone-cli restore myphone
 vphone-cli vm stop myphone
 
-vphone-cli cfw install myphone
+sudo vphone-cli cfw install myphone
 vphone-cli vm launch myphone
 ```
 

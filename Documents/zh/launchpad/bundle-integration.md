@@ -26,10 +26,14 @@ xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
 | `Contents/MacOS/vphone-cli` | 不带授权的命令入口 |
 | `Contents/MacOS/vphone-hv` | 基于 `Hypervisor.framework` 的虚拟机与窗口进程；仅携带公开的 `com.apple.security.hypervisor` 授权 |
 | `Contents/MacOS/libswiftCompatibilitySpan.vphone.dylib` | `vphone-hv` 在 macOS 15 上使用的 Swift 向后部署库 |
-| `Contents/Resources/guest-resources/vphoned` | 预先签名、带有自己授权的客户机守护进程；bundle 中没有未签名的副本 |
+| `Contents/MacOS/libvphone-kmutil-shim.dylib` | 注入到经过 ad hoc 签名的 `kmutil` 中，这个 `kmutil` 无需 root 即可链接 kernelcache 组合 |
+| `Contents/Frameworks/VPhonePatchKit.framework` | `vphone-cli` 和导入的补丁集所链接的补丁 API |
+| `Contents/Helpers/VPhoneLocation.app` | 向 macOS 请求 Mac 的位置并转交给客户机 |
+| `Contents/Resources/OpenAVB/OpenAVB.bin`、`Contents/Resources/OpenSEP/OpenSEP.bin` | 每台虚拟机启动所用的启动 ROM 和 SEP ROM |
+| `Contents/Resources/guest-resources/vphoned` | 预先签名、带有自己授权的客户机守护进程，旁边还有 `vphoned-tvos`、`vphoned-watchos` 和 `vphoned-visionos`；bundle 中没有未签名的副本 |
 | `Contents/Resources/guest-resources/*.dylib` | 客户机库：launchd hook、SystemHook、相机 hook、GPU 编译器插件，以及 [`VPhoneGuestComponents`](../../../VPhoneGuestComponents/README.md) 中列出的修复和设备适配 |
 | `Contents/Resources/guest-resources/*.plist` | 客户机启动守护进程配置、相机 hook 和 MISFix 过滤规则 |
-| `Contents/Resources` | 本地化字符串；不附带签名脚本或授权文件 |
+| `Contents/Resources` | 本地化字符串和许可证；不附带签名脚本或授权文件 |
 
 `Contents/MacOS` 只包含在 Mac 上运行的程序。`guest-resources` 只包含安装到客户机中的文件，其中每个 Mach-O 都是为 iOS 构建的。`ValidateBundle.sh` 会强制执行这两条规则。
 

@@ -6,7 +6,7 @@
 
 iOS 26 以降の iPhone ゲストと、標準的な USB Bluetooth ドングルが必要です。既定ではオフで、使わないゲストには影響しません。
 
-`virtualBluetooth` と同時に選択することはできません。競合する Bluetooth パッチ（たとえば `system-bluetoothd-cfw-btvc_le_connection`）と一緒に選ぶと、インストーラが拒否します。不要な方を `fw set-patches` でブロックしてください。
+`system-bluetoothd-cfw-btvc_le_connection` と同時に選択することはできません。インストーラはこの組み合わせを拒否するため、不要な方を `fw set-patches` でブロックしてください。
 
 ## オンにする
 

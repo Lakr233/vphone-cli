@@ -26,10 +26,14 @@ xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
 | `Contents/MacOS/vphone-cli` | 권한이 없는 명령 진입점 |
 | `Contents/MacOS/vphone-hv` | `Hypervisor.framework` 기반 가상 머신 및 창 프로세스. 공개 `com.apple.security.hypervisor` 권한만 보유 |
 | `Contents/MacOS/libswiftCompatibilitySpan.vphone.dylib` | macOS 15에서 `vphone-hv`가 사용하는 Swift 백디플로이먼트 라이브러리 |
-| `Contents/Resources/guest-resources/vphoned` | 자체 권한으로 미리 서명된 게스트 데몬. 번들에 서명되지 않은 사본은 없습니다 |
+| `Contents/MacOS/libvphone-kmutil-shim.dylib` | root 권한 없이 kernelcache 믹스를 링크하는 애드혹 서명 `kmutil`에 삽입됨 |
+| `Contents/Frameworks/VPhonePatchKit.framework` | `vphone-cli`와 가져온 패치 세트가 링크하는 패치 API |
+| `Contents/Helpers/VPhoneLocation.app` | macOS에 Mac의 위치를 요청하여 게스트에 전달 |
+| `Contents/Resources/OpenAVB/OpenAVB.bin`, `Contents/Resources/OpenSEP/OpenSEP.bin` | 모든 머신이 시작하는 부트 ROM과 SEP ROM |
+| `Contents/Resources/guest-resources/vphoned` | 자체 권한으로 미리 서명된 게스트 데몬. 옆에 `vphoned-tvos`, `vphoned-watchos`, `vphoned-visionos`가 있습니다. 번들에 서명되지 않은 사본은 없습니다 |
 | `Contents/Resources/guest-resources/*.dylib` | 게스트 라이브러리: launchd 훅, SystemHook, 카메라 훅, GPU 컴파일러 플러그인, 그리고 [`VPhoneGuestComponents`](../../../VPhoneGuestComponents/README.md)에 나열된 수정 사항과 기기 어댑터 |
 | `Contents/Resources/guest-resources/*.plist` | 게스트 launch daemon 구성, 카메라 훅 및 MISFix 필터 |
-| `Contents/Resources` | 현지화된 문자열. 서명 스크립트나 권한 파일은 포함되지 않습니다 |
+| `Contents/Resources` | 현지화된 문자열과 라이선스. 서명 스크립트나 권한 파일은 포함되지 않습니다 |
 
 `Contents/MacOS`에는 Mac에서 실행되는 프로그램만 있습니다. `guest-resources`에는 게스트에 설치되는 파일만 있으며, 그 안의 모든 Mach-O는 iOS용으로 빌드됩니다. `ValidateBundle.sh`가 두 규칙을 모두 강제합니다.
 
