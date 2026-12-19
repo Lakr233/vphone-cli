@@ -187,6 +187,12 @@ extension CryptexFilesystemPatcher {
     /// Create a fresh, unsealed blank RAW APFS disk image that can be mounted
     /// read-write without root privileges, preserving whether the source OS
     /// image uses a GPT partition map or a whole-file APFS container.
+    ///
+    /// The volume is case-sensitive, as an iOS system volume is: APFS
+    /// incompatible features 0x8 (normalization-insensitive), to which the
+    /// seal adds 0x20. `diskutil image create blank` makes only
+    /// case-insensitive APFS, so a GPT image has its APFS partition
+    /// reformatted with `newfs_apfs -e`, which also formats the whole-file one.
     func createBlankAPFSImage(
         at output: URL,
         size: Int64,
@@ -207,21 +213,41 @@ extension CryptexFilesystemPatcher {
                 "-format", "RAW",
                 output.path,
             ])
-            return
+        } else {
+            FileManager.default.createFile(atPath: output.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: output)
+            try handle.truncate(atOffset: UInt64(size))
+            try handle.close()
         }
-        FileManager.default.createFile(atPath: output.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: output)
-        try handle.truncate(atOffset: UInt64(size))
-        try handle.close()
         let attached = try runProcess("/usr/sbin/diskutil", ["image", "attach", "-noMount", output.path])
-        guard let range = attached.range(of: #"/dev/disk[0-9]+"#, options: .regularExpression) else {
+        guard let target = Self.blankImageFormatTarget(attachOutput: attached, partitioned: partitioned) else {
             detachReportedImage(in: attached)
-            throw ProcessError.failed(0, "diskutil did not report a whole disk for \(output.lastPathComponent):\n\(attached)")
+            let expected = partitioned ? "an Apple_APFS partition" : "a whole disk"
+            throw ProcessError.failed(0, "diskutil did not report \(expected) for \(output.lastPathComponent):\n\(attached)")
         }
-        let wholeDisk = String(attached[range])
-        attachedDevices.insert(wholeDisk)
-        defer { try? detachImage(deviceNode: wholeDisk) }
-        _ = try runProcess("/sbin/newfs_apfs", ["-v", finalName, wholeDisk])
+        attachedDevices.insert(target.wholeDisk)
+        defer { try? detachImage(deviceNode: target.wholeDisk) }
+        _ = try runProcess("/sbin/newfs_apfs", ["-e", "-v", finalName, target.device])
+    }
+
+    /// The device `createBlankAPFSImage` formats, read from the output of
+    /// `diskutil image attach -noMount`, and the whole disk to detach after:
+    /// the `Apple_APFS` partition of a GPT image, or the whole disk of a
+    /// partitionless one.
+    static func blankImageFormatTarget(attachOutput: String, partitioned: Bool) -> (device: String, wholeDisk: String)? {
+        let rows = attachOutput.split(whereSeparator: \.isNewline).map {
+            $0.split(whereSeparator: \.isWhitespace).map(String.init)
+        }
+        let wholeDisk = rows.lazy.compactMap(\.first).first {
+            $0.range(of: #"^/dev/disk[0-9]+$"#, options: .regularExpression) != nil
+        }
+        guard let wholeDisk else { return nil }
+        guard partitioned else { return (wholeDisk, wholeDisk) }
+        let partition = rows.first { row in
+            row.count >= 2 && row[1] == "Apple_APFS" && row[0].hasPrefix(wholeDisk + "s")
+        }
+        guard let device = partition?.first else { return nil }
+        return (device, wholeDisk)
     }
 
     /// Compute the sparse RAW size for a blank merge target image, aligned up
