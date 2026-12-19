@@ -24,6 +24,13 @@ static nopac_vcpu_state_t g_nopac_vcpu[VPHONE_MAX_AP_CPUS];
 
 #define MAX_PREEMPTED_PT_TIDS 128U
 static atomic_uint_fast64_t g_preempted_pt_tids[MAX_PREEMPTED_PT_TIDS];
+/* What the interrupted operation of each thread was asked to do. Only the thread itself marks, reads and
+ * clears its slot, on whichever vCPU it runs. `op` is 0 when that is not known. */
+typedef struct {
+    atomic_uint op;
+    uint64_t    x0, x1, x2;
+} preempted_pt_op_t;
+static preempted_pt_op_t g_preempted_pt_ops[MAX_PREEMPTED_PT_TIDS];
 static atomic_int g_preempted_pt_count = 0;
 static atomic_int g_preempted_pt_zero = 0;
 static atomic_int g_preempted_pt_overflow = 0;
@@ -32,6 +39,12 @@ static inline bool is_pt_modifying_sptm_op(uint32_t op) {
     /* Op 13 is sptm_switch_root (TTBR0_EL1 write only); op 16 is sptm_sign_user_pointer. */
     return (op >= 1U && op <= 15U && op != 13U) ||
            op == 21U || op == 39U || op == 43U || op == 44U;
+}
+
+/* Operations that name every entry they change, so that publishing the same range again after an
+ * interrupted one has finished is all it takes. */
+static inline bool is_range_sptm_op(uint32_t op) {
+    return (op >= 2U && op <= 8U) || op == 21U || op == 43U || op == 44U;
 }
 
 static void atomic_dec_positive(atomic_int *ctr) {
@@ -43,28 +56,46 @@ static void atomic_dec_positive(atomic_int *ctr) {
     }
 }
 
-static void preempted_pt_mark(uint64_t tid) {
+static void preempted_pt_mark(uint64_t tid, uint32_t op, uint64_t x0, uint64_t x1, uint64_t x2) {
     if (!tid) {
         atomic_fetch_add_explicit(&g_preempted_pt_zero, 1, memory_order_acq_rel);
         return;
     }
     if (atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire)) return;
     for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
-        if (atomic_load_explicit(&g_preempted_pt_tids[i], memory_order_acquire) == tid) return;
+        if (atomic_load_explicit(&g_preempted_pt_tids[i], memory_order_acquire) != tid) continue;
+        /* A second operation before the first one finished: one slot cannot describe both. */
+        preempted_pt_op_t *o = &g_preempted_pt_ops[i];
+        if (atomic_load_explicit(&o->op, memory_order_acquire) != op || o->x0 != x0 || o->x1 != x1 || o->x2 != x2)
+            atomic_store_explicit(&o->op, 0U, memory_order_release);
+        return;
     }
     atomic_fetch_add_explicit(&g_preempted_pt_count, 1, memory_order_acq_rel);
     for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
         uint64_t exp = 0ULL;
         if (atomic_compare_exchange_strong_explicit(&g_preempted_pt_tids[i], &exp, tid,
-                                                    memory_order_release, memory_order_acquire))
-            return;
-        if (exp == tid) {
-            atomic_dec_positive(&g_preempted_pt_count);
+                                                    memory_order_release, memory_order_acquire)) {
+            preempted_pt_op_t *o = &g_preempted_pt_ops[i];
+            o->x0 = x0; o->x1 = x1; o->x2 = x2;
+            atomic_store_explicit(&o->op, op, memory_order_release);
             return;
         }
     }
     atomic_store_explicit(&g_preempted_pt_overflow, 1, memory_order_release);
     atomic_dec_positive(&g_preempted_pt_count);
+}
+
+/* The interrupted operation of `tid`, or 0 when only a full resync will do. */
+static uint32_t preempted_pt_get(uint64_t tid, uint64_t *x0, uint64_t *x1, uint64_t *x2) {
+    if (!tid || atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire) != 0) return 0U;
+    for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
+        if (atomic_load_explicit(&g_preempted_pt_tids[i], memory_order_acquire) != tid) continue;
+        const preempted_pt_op_t *o = &g_preempted_pt_ops[i];
+        uint32_t op = atomic_load_explicit(&o->op, memory_order_acquire);
+        if (op) { *x0 = o->x0; *x1 = o->x1; *x2 = o->x2; }
+        return op;
+    }
+    return 0U;
 }
 
 static inline bool preempted_pt_any_active(void) {
@@ -89,6 +120,8 @@ static void preempted_pt_clear(uint64_t tid) {
     }
     for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
         uint64_t exp = tid;
+        if (atomic_load_explicit(&g_preempted_pt_tids[i], memory_order_acquire) != tid) continue;
+        atomic_store_explicit(&g_preempted_pt_ops[i].op, 0U, memory_order_relaxed);
         if (atomic_compare_exchange_strong_explicit(&g_preempted_pt_tids[i], &exp, 0ULL,
                                                     memory_order_acq_rel, memory_order_relaxed)) {
             atomic_dec_positive(&g_preempted_pt_count);
@@ -517,7 +550,21 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
              * tag the thread so its subsequent sptm_resume_from_exception (genter #1) resyncs. */
             uint64_t tid = 0;
             hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
-            preempted_pt_mark(tid);
+            preempted_pt_mark(tid, pop, vphone_hv_t_cpu->pending_x0, vphone_hv_t_cpu->pending_x1, vphone_hv_t_cpu->pending_x2);
+        }
+        if (pop == 0xffU) {
+            /* A resumed operation has run on. What it wrote after the interruption was published by nobody. */
+            uint64_t tid = 0, x0 = 0, x1 = 0, x2 = 0;
+            hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
+            uint32_t was = preempted_pt_get(tid, &x0, &x1, &x2);
+            bool still_delegated = (gxf->el1_saved[1] != 0ULL &&
+                                    elr_gl1 >= gxf->el1_saved[1] &&
+                                    elr_gl1 < gxf->el1_saved[1] + 0x800ULL);
+            if (!still_delegated) preempted_pt_clear(tid);
+            if (is_range_sptm_op(was)) {
+                pop = was; vphone_hv_t_cpu->pending_x16 = was;
+                vphone_hv_t_cpu->pending_x0 = x0; vphone_hv_t_cpu->pending_x1 = x1; vphone_hv_t_cpu->pending_x2 = x2;
+            }
         }
         if (pop == 2U && vphone_hv_t_cpu->pending_x16 == 2ULL) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1;
@@ -575,6 +622,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 kick_bcast = true;
             } else if (al1) {
                 vphone_shadow_bump_l3_dirty_gen();
+                vphone_shadow_bump_shared_l2_gen();
                 atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(al1)], 1, memory_order_release);
                 kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, al1);
             }
@@ -676,23 +724,17 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         } else if (pop == 12U && vphone_hv_t_cpu->pending_x16 == 12ULL) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0;
             vphone_shadow_bump_l3_dirty_gen();
+            vphone_shadow_bump_shared_l2_gen();
             if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
                 atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
                 kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
             }
         } else if (pop == 0xffU) {
             vphone_shadow_bump_l3_dirty_gen();
+            vphone_shadow_bump_shared_l2_gen();
             atomic_fetch_add_explicit(&vphone_hv_g_nested_full_seq, 1ULL, memory_order_release);
             kick_bcast = true;
             vphone_hv_tlbi_merge(&gxf->deferred_tlbi, &gxf->deferred_tlbi_va, TLBI_ALL, 0);
-            bool still_delegated = (gxf->el1_saved[1] != 0ULL &&
-                                    elr_gl1 >= gxf->el1_saved[1] &&
-                                    elr_gl1 < gxf->el1_saved[1] + 0x800ULL);
-            if (!still_delegated) {
-                uint64_t tid = 0;
-                hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
-                preempted_pt_clear(tid);
-            }
         } else if ((pop == 3U || pop == 4U || pop == 43U || pop == 44U) && vphone_hv_t_cpu->pending_x16 == pop) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1;
             bool leaf_bulk = (pop == 43U || pop == 44U);
@@ -706,10 +748,10 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         } else if ((pop == 11U || pop == 14U || pop == 15U) && vphone_hv_t_cpu->pending_x16 == pop) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0;
             vphone_shadow_bump_l3_dirty_gen();
+            vphone_shadow_bump_shared_l2_gen();
             if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
                 bool is_nested = atomic_load_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x0)], memory_order_acquire) != 0;
                 if (is_nested) {
-                    vphone_shadow_bump_shared_l2_gen();
                     atomic_fetch_add_explicit(&vphone_hv_g_nested_full_seq, 1, memory_order_release);
                     kick_bcast = true;
                 } else {
@@ -925,8 +967,10 @@ void vphone_hv_trap_reset(void) {
     memset(g_vbar_hooks, 0, sizeof(g_vbar_hooks));
     g_vbar_hook_cnt = 0;
     memset(g_nopac_vcpu, 0, sizeof(g_nopac_vcpu));
-    for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++)
+    for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
         atomic_store_explicit(&g_preempted_pt_tids[i], 0ULL, memory_order_relaxed);
+        atomic_store_explicit(&g_preempted_pt_ops[i].op, 0U, memory_order_relaxed);
+    }
     atomic_store_explicit(&g_preempted_pt_count, 0, memory_order_relaxed);
     atomic_store_explicit(&g_preempted_pt_zero, 0, memory_order_relaxed);
     atomic_store_explicit(&g_preempted_pt_overflow, 0, memory_order_release);
