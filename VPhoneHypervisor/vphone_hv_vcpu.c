@@ -107,7 +107,7 @@ static uint64_t vcpu_compute_wfi_deadline_ns(hv_vcpu_t vcpu, uint64_t vtimer_off
         }
     }
 
-    if ((syn & 3ULL) == 2ULL) {
+    if ((syn & 2ULL) != 0ULL) {
         uint32_t rt = (uint32_t)((syn >> 5) & 0x1fULL);
         uint64_t wfit_cval = vphone_hv_get_gpr((int)rt);
         if (wfit_cval <= now_cnt) return 0ULL;
