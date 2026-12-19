@@ -75,12 +75,38 @@ nonisolated struct VPhoneLaunchpadBundleReceipt: Codable, Equatable, Sendable {
 /// checks them to give an early message; the helper checks them because it
 /// must not trust the app.
 nonisolated enum VPhoneLaunchpadNames {
-    /// Minimum bundle version for Launchpad's CLI and receipt contract.
-    /// Series 2.14: `--preset` takes the path of a preset plist.
-    /// Series 2.16: `vm create` of an Apple Vision Pro selects the `visionos` preset.
-    private static let minimumBundleComponents = (2, 16, 0)
-    static let minimumBundleVersion =
-        "\(minimumBundleComponents.0).\(minimumBundleComponents.1).\(minimumBundleComponents.2)"
+    /// The bundle series this Launchpad drives: the first two numbers of its
+    /// own version, which both the app and the helper carry as
+    /// `CFBundleShortVersionString` (`MARKETING_VERSION` in
+    /// `Configuration/Version.xcconfig`). Launchpad 3.0.y drives every
+    /// VPhone.bundle 3.0.x and no other series, older or newer. Patch
+    /// releases within a series stay interchangeable in both directions; a
+    /// change Launchpad relies on starts a new series on both sides.
+    /// Series 3.0: `vphone-hv` is the default backend and creation runs under
+    /// Full SIP; a 2.x bundle would create PV=3 machines.
+    /// A build without a readable version drives nothing.
+    static let bundleSeries: Series? = series(of: Bundle.main.object(
+        forInfoDictionaryKey: "CFBundleShortVersionString",
+    ) as? String ?? "")
+
+    /// What messages print for the supported versions, such as `3.0.x`.
+    static var supportedBundleVersions: String {
+        bundleSeries.map { "\($0.major).\($0.minor).x" } ?? "?"
+    }
+
+    struct Series: Equatable, Sendable {
+        let major: Int
+        let minor: Int
+    }
+
+    /// The series of a plain `major.minor.patch` version.
+    static func series(of version: String) -> Series? {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              let major = Int(parts[0]), let minor = Int(parts[1]), Int(parts[2]) != nil
+        else { return nil }
+        return Series(major: major, minor: minor)
+    }
 
     static func isValidVersion(_ value: String) -> Bool {
         matches(value, "^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$") && !value.contains("..")
@@ -108,13 +134,11 @@ nonisolated enum VPhoneLaunchpadNames {
         value.range(of: localSuffixPattern, options: .regularExpression) != nil
     }
 
-    static func isCompatibleBundleVersion(_ value: String) -> Bool {
-        guard isValidVersion(value) else { return false }
-        let parts = bundleVersion(of: value).split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 3,
-              let major = Int(parts[0]), let minor = Int(parts[1]), let patch = Int(parts[2])
-        else { return false }
-        return (major, minor, patch) >= minimumBundleComponents
+    /// A store name or release tag whose version is in `series`, this
+    /// Launchpad's own unless a test passes another.
+    static func isCompatibleBundleVersion(_ value: String, series: Series? = bundleSeries) -> Bool {
+        guard isValidVersion(value), let series else { return false }
+        return Self.series(of: bundleVersion(of: value)) == series
     }
 
     static func isValidMachineName(_ value: String) -> Bool {

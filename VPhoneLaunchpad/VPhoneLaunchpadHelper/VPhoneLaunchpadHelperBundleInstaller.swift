@@ -6,7 +6,7 @@ import Foundation
 enum VPhoneLaunchpadHelperBundleInstaller {
     static func install(version: String, archive: FileHandle, sha256: String) throws {
         guard VPhoneLaunchpadNames.isCompatibleBundleVersion(version) else {
-            throw VPhoneLaunchpadHelperError("VPhone.bundle \(version) is not supported. Use \(VPhoneLaunchpadNames.minimumBundleVersion) or newer.")
+            throw VPhoneLaunchpadHelperError("VPhone.bundle \(version) is not supported. Use \(VPhoneLaunchpadNames.supportedBundleVersions).")
         }
         let expected = sha256.lowercased().replacingOccurrences(of: "sha256:", with: "")
         guard expected.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
