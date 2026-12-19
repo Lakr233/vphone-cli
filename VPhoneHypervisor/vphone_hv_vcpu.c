@@ -4,8 +4,10 @@
 #include <libkern/OSCacheControl.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <pthread/qos.h>
 #include <sched.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -529,7 +531,19 @@ const vphone_gdb_ops_t *vphone_hv_vcpu_get_gdb_ops(void) {
     return &gops;
 }
 
+static void apply_vcpu_qos(void) {
+    const char *env = getenv("VPHONE_HV_VCPU_QOS");
+    if (!env || !env[0]) return;
+    qos_class_t qc = QOS_CLASS_UNSPECIFIED;
+    if (!strcmp(env, "background")) qc = QOS_CLASS_BACKGROUND;
+    else if (!strcmp(env, "utility")) qc = QOS_CLASS_UTILITY;
+    else if (!strcmp(env, "default")) qc = QOS_CLASS_DEFAULT;
+    else if (!strcmp(env, "user_initiated")) qc = QOS_CLASS_USER_INITIATED;
+    if (qc != QOS_CLASS_UNSPECIFIED) (void)pthread_set_qos_class_self_np(qc, 0);
+}
+
 void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, uint64_t entry_pa, uint64_t ctx_id, void *user_ctx) {
+    apply_vcpu_qos();
     vphone_hv_vmm_ctx_t *vctx = (vphone_hv_vmm_ctx_t *)user_ctx;
     vphone_hv_t_cpu = &vphone_hv_g_cpu_ctxs[cpu_id]; vphone_hv_t_cpu->cpu_id = cpu_id; vphone_hv_t_cpu->vcpu = vcpu; vphone_hv_t_cpu->ex = ex;
     memset(&vphone_hv_t_cpu->gxf, 0, sizeof(vphone_hv_t_cpu->gxf));
