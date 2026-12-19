@@ -1,3 +1,8 @@
+#include "vphone_hv_snap.h"
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/clonefile.h>
+#include <sys/stat.h>
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_periph.h"
 
@@ -446,4 +451,124 @@ void vphone_pvpanic_write(uint64_t off, uint64_t val) {
     if (off != 0ULL || (val & 1ULL) == 0ULL) return;
     fprintf(stderr, "[VMM] pvpanic event: 0x%llx\n", (unsigned long long)val);
     fflush(stderr);
+}
+
+typedef struct {
+    uint32_t ibrd, fbrd, lcr_h, cr, ifls, imsc, tx_ris;
+} pl011_snap_t;
+
+int vphone_pl011_save_state(const struct vphone_pl011 *u, void *buf, size_t *io_len) {
+    if (!u || !io_len) return -1;
+    if (!buf || *io_len < sizeof(pl011_snap_t)) { *io_len = sizeof(pl011_snap_t); return -1; }
+    pl011_snap_t st;
+    pthread_mutex_lock((pthread_mutex_t *)&u->lock);
+    st.ibrd = u->ibrd; st.fbrd = u->fbrd; st.lcr_h = u->lcr_h;
+    st.cr = u->cr; st.ifls = u->ifls; st.imsc = u->imsc; st.tx_ris = u->tx_ris;
+    pthread_mutex_unlock((pthread_mutex_t *)&u->lock);
+    memcpy(buf, &st, sizeof(st));
+    *io_len = sizeof(st);
+    return 0;
+}
+
+int vphone_pl011_load_state(struct vphone_pl011 *u, const void *buf, size_t len) {
+    if (!u || !buf || len < sizeof(pl011_snap_t)) return -1;
+    pl011_snap_t st;
+    memcpy(&st, buf, sizeof(st));
+    pthread_mutex_lock(&u->lock);
+    u->ibrd = st.ibrd; u->fbrd = st.fbrd; u->lcr_h = st.lcr_h;
+    u->cr = st.cr; u->ifls = st.ifls; u->imsc = st.imsc; u->tx_ris = st.tx_ris;
+    pthread_mutex_unlock(&u->lock);
+    return 0;
+}
+
+typedef struct {
+    uint8_t data, in, dir, is, ibe, iev, ie, ris, afsel, irq_level;
+} pl061_snap_t;
+
+int vphone_pl061_save_state(const struct vphone_pl061 *g, void *buf, size_t *io_len) {
+    if (!g || !io_len) return -1;
+    if (!buf || *io_len < sizeof(pl061_snap_t)) { *io_len = sizeof(pl061_snap_t); return -1; }
+    pl061_snap_t st;
+    pthread_mutex_lock((pthread_mutex_t *)&g->lock);
+    st.data = g->data; st.in = g->in; st.dir = g->dir;
+    st.is = g->is; st.ibe = g->ibe; st.iev = g->iev;
+    st.ie = g->ie; st.ris = g->ris; st.afsel = g->afsel;
+    st.irq_level = g->irq_level ? 1U : 0U;
+    pthread_mutex_unlock((pthread_mutex_t *)&g->lock);
+    memcpy(buf, &st, sizeof(st));
+    *io_len = sizeof(st);
+    return 0;
+}
+
+int vphone_pl061_load_state(struct vphone_pl061 *g, const void *buf, size_t len) {
+    if (!g || !buf || len < sizeof(pl061_snap_t)) return -1;
+    pl061_snap_t st;
+    memcpy(&st, buf, sizeof(st));
+    pthread_mutex_lock(&g->lock);
+    g->data = st.data; g->in = st.in; g->dir = st.dir;
+    g->is = st.is; g->ibe = st.ibe; g->iev = st.iev;
+    g->ie = st.ie; g->ris = st.ris; g->afsel = st.afsel;
+    g->irq_level = (st.irq_level != 0U);
+    pthread_mutex_unlock(&g->lock);
+    return 0;
+}
+
+int vphone_snap_clone_or_copy_file(const char *src, const char *dst) {
+    if (!src || !dst) return -1;
+    struct stat st;
+    if (lstat(src, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
+    unlink(dst);
+    if (clonefile(src, dst, CLONE_NOFOLLOW) == 0) {
+        (void)chmod(dst, 0600);
+        return 0;
+    }
+    int sfd = open(src, O_RDONLY | O_NOFOLLOW);
+    if (sfd < 0) return -1;
+    int dfd = open(dst, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
+    if (dfd < 0) { close(sfd); return -1; }
+    uint8_t buf[65536];
+    ssize_t n;
+    int rc = 0;
+    while ((n = read(sfd, buf, sizeof(buf))) > 0) {
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(dfd, buf + off, (size_t)(n - off));
+            if (w <= 0) { rc = -1; break; }
+            off += w;
+        }
+        if (rc != 0) break;
+    }
+    if (n < 0) rc = -1;
+    close(dfd);
+    close(sfd);
+    return rc;
+}
+
+int vphone_snap_fsync_dir(const char *dir_path) {
+    if (!dir_path || !dir_path[0]) return -1;
+    int fd = open(dir_path, O_RDONLY | O_DIRECTORY);
+    if (fd < 0) return -1;
+    int rc = fsync(fd);
+    close(fd);
+    return rc;
+}
+
+int vphone_snap_remove_tree(const char *path) {
+    if (!path || !path[0]) return -1;
+    DIR *d = opendir(path);
+    if (!d) return (unlink(path) == 0 || errno == ENOENT) ? 0 : -1;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        char child[1280];
+        snprintf(child, sizeof(child), "%s/%s", path, ent->d_name);
+        struct stat st;
+        if (lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
+            (void)vphone_snap_remove_tree(child);
+        } else {
+            (void)unlink(child);
+        }
+    }
+    closedir(d);
+    return rmdir(path);
 }

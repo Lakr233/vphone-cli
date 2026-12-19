@@ -132,6 +132,8 @@ uint64_t vphone_sep_mmio_read(vphone_sep_t *sep, uint64_t ipa, uint32_t sz);
 void     vphone_sep_mmio_write(vphone_sep_t *sep, uint64_t ipa, uint32_t sz, uint64_t val);
 bool     vphone_sep_handle_isv0(vphone_sep_t *sep, hv_vcpu_t ap_vcpu, uint64_t ipa, uint32_t insn);
 void     vphone_sep_repulse_irq(vphone_sep_t *sep);
+int      vphone_sep_save_snapshot(vphone_sep_t *sep, const char *snap_dir);
+int      vphone_sep_load_snapshot(vphone_sep_t *sep, const char *snap_dir);
 void     vphone_sep_get_stats(const vphone_sep_t *sep, uint64_t *r_cnt, uint64_t *w_cnt,
                               uint64_t *isv0_cnt, uint64_t *msgs, bool *in_tz0, uint64_t *last_pc);
 

@@ -61,14 +61,16 @@ extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdl
                   *vphone_hv_g_vsock_sock, *vphone_hv_g_camera_sock, *vphone_hv_g_usb_sock, *vphone_hv_g_usbmuxd_sock,
                   *vphone_hv_g_sep_storage_path, *vphone_hv_g_opensep_path, *vphone_hv_g_config_path,
                   *vphone_hv_g_rom_path, *vphone_hv_g_nvram_path,
-                  *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path;
+                  *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path, *vphone_hv_g_snapshot_load_dir;
 extern int vphone_hv_g_ram_fd;
 extern uint8_t vphone_hv_g_mac[6];
 extern uint32_t vphone_hv_g_smp_cpus, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale;
 extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dram_size, vphone_hv_g_ecid, vphone_hv_g_boot_cntvct;
 extern int vphone_hv_g_wd_sec, vphone_hv_g_net_fd, vphone_hv_g_gdb_port;
 extern bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci, vphone_hv_g_use_pg, vphone_hv_g_sepos_preboot, vphone_hv_g_verbose,
-            vphone_hv_g_disk_explicit, vphone_hv_g_headless, vphone_hv_g_enable_stdin_rx, vphone_hv_g_close_net_fd, vphone_hv_g_disable_balloon;
+            vphone_hv_g_disk_explicit, vphone_hv_g_headless, vphone_hv_g_enable_stdin_rx, vphone_hv_g_close_net_fd, vphone_hv_g_disable_balloon,
+            vphone_hv_g_snap_restoring;
+extern const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx;
 extern bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_mdccint;
 extern atomic_int vphone_hv_g_use_sep, vphone_hv_g_wd_fired, vphone_hv_g_clean_exit, vphone_hv_g_reboot_requested, vphone_hv_g_sep_ie_pulsed, vphone_hv_g_sptm_rewritten;
 extern vphone_blkio_options_t vphone_hv_g_disk_io;
@@ -254,3 +256,11 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
 bool vphone_hv_intercept_ibec_sptm_handoff(vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint64_t pc);
 bool vphone_hv_try_handoff_and_rewrite_pc(vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint64_t pc);
 void vphone_hv_populate_platform_cfg(void);
+
+int  vphone_hv_snapshot_save_impl(const char *snap_dir, char *err_buf, size_t err_cap);
+int  vphone_hv_snapshot_load_ap_meta(const char *snap_dir, vphone_hv_vmm_ctx_t *vctx);
+int  vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id);
+size_t vphone_hv_trap_save_vbar(void *dst, size_t cap, int *out_cnt);
+void vphone_hv_trap_load_vbar(const void *src, size_t len, int cnt);
+size_t vphone_hv_mmio_save_aes(void *dst, size_t cap);
+void vphone_hv_mmio_load_aes(const void *src, size_t len);

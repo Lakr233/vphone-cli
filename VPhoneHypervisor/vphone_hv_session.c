@@ -33,6 +33,7 @@ struct vphone_hv_session {
     char               *virtio_fs_tag_owned;
     char               *virtio_fs_path_owned;
     char               *disk_io_owned[4];
+    char               *snapshot_load_dir_owned;
 };
 
 static vphone_hv_session_t *g_active_session = NULL;
@@ -118,6 +119,7 @@ static void session_free_owned_strings(vphone_hv_session_t *s) {
     free(s->cmdline_owned);     s->cmdline_owned = NULL;
     free(s->virtio_fs_tag_owned);  s->virtio_fs_tag_owned = NULL;
     free(s->virtio_fs_path_owned); s->virtio_fs_path_owned = NULL;
+    free(s->snapshot_load_dir_owned); s->snapshot_load_dir_owned = NULL;
     for (size_t i = 0; i < sizeof(s->disk_io_owned) / sizeof(s->disk_io_owned[0]); i++) {
         free(s->disk_io_owned[i]); s->disk_io_owned[i] = NULL;
     }
@@ -269,6 +271,9 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     vphone_hv_g_height = cfg->screen_height ? cfg->screen_height : 2266U;
     vphone_hv_g_ppi = cfg->screen_ppi ? cfg->screen_ppi : 326U;
     vphone_hv_g_scale = (cfg->screen_scale >= 1U && cfg->screen_scale <= 4U) ? cfg->screen_scale : 2U;
+    if (cfg->snapshot_load_dir && cfg->snapshot_load_dir[0]) {
+        if (!session_dup_str(cfg->snapshot_load_dir, &s->snapshot_load_dir_owned, &vphone_hv_g_snapshot_load_dir, err_buf, err_cap)) goto fail;
+    }
     vphone_hv_g_net_fd = cfg->net_fd;
     vphone_hv_g_close_net_fd = false; /* Caller retains ownership of cfg->net_fd */
     vphone_hv_g_gdb_port = cfg->gdb_port;
@@ -436,4 +441,9 @@ void vphone_hv_session_send_touch(vphone_hv_session_t *s, uint16_t abs_x, uint16
 
 void vphone_hv_session_send_key(vphone_hv_session_t *s, uint16_t evdev_code, bool down) {
     if (s && vphone_hv_g_pci) vphone_pci_input_key(vphone_hv_g_pci, evdev_code, down);
+}
+
+int vphone_hv_session_snapshot_save(vphone_hv_session_t *s, const char *snap_dir, char *err_buf, size_t err_cap) {
+    if (!s || !snap_dir) return -1;
+    return vphone_hv_snapshot_save_impl(snap_dir, err_buf, err_cap);
 }

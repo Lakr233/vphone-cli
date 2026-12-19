@@ -68,6 +68,10 @@ class VPhoneVirtualMachine: NSObject {
     /// memory dump's own short pause does not count. True from the moment
     /// `pause()` is called.
     private(set) var isPaused = false
+
+    func snapshotSave(to path: String) throws {
+        try hypervisorBackend.snapshotSave(to: path)
+    }
     /// When `pause()` last stopped the guest, for the log line at the resume.
     private var pausedSince: Date?
     /// A pause or resume is on its way through the session.
@@ -92,6 +96,7 @@ class VPhoneVirtualMachine: NSObject {
         var kernelDebugPort: Int?
         var isDFU = false
         var headless = false
+        var snapshotLoadDir: String? = nil
         var guestFamily: VPhoneGuestDevice.Family = .iPhone
         /// The guest runs iPadOS: Esc is a key there, not the back gesture.
         var isPadGuest = false

@@ -187,6 +187,9 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.screen_height = UInt32(max(1, options.screenHeight))
         cfg.screen_ppi = UInt32(max(1, options.screenPPI))
         cfg.screen_scale = UInt32(max(1, Int(options.screenScale.rounded())))
+        let snapLoadCStr = options.snapshotLoadDir.flatMap { strdup($0) }
+        defer { if let p = snapLoadCStr { free(p) } }
+        cfg.snapshot_load_dir = snapLoadCStr.map { UnsafePointer($0) }
         cfg.net_fd = sessionNetFD
         cfg.gdb_port = options.kernelDebugPort.map(Int32.init) ?? -1
         cfg.headless = headless
@@ -298,6 +301,18 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     var isPaused: Bool {
         guard let session = activeSession else { return false }
         return vphone_hv_session_is_paused(session)
+    }
+
+    func snapshotSave(to path: String) throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
+        var errBuf = [CChar](repeating: 0, count: 512)
+        let rc = path.withCString { cpath in
+            vphone_hv_session_snapshot_save(session, cpath, &errBuf, errBuf.count)
+        }
+        if rc != 0 {
+            let msg = String(cString: errBuf)
+            throw BackendError.createFailed(msg.isEmpty ? "snapshotSave failed (\(rc))" : msg)
+        }
     }
 
     func pause() throws {
