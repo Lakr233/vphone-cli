@@ -727,7 +727,7 @@ extension GuestAPI {
     /// `devicectl`) reads the name once per handshake and the DHCP lease keeps
     /// the host name it was requested with, so both show the new name only
     /// after the guest restarts. A clone of a template boots with the
-    /// template's pin until `vphone-vm` connects and sets its own.
+    /// template's pin until `vphone-hv` connects and sets its own.
     static func setDeviceName(_ name: String?) throws -> [String: Any] {
         if let name {
             try validateDeviceName(name)

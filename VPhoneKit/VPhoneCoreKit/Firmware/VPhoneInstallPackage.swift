@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// What counts as an installable package. This lives in the shared layer
 /// because both sides need the same answer: `vphone-cli` rejects a bad
-/// `--install-ipa` before it launches anything, and `vphone-vm` applies the
+/// `--install-ipa` before it launches anything, and `vphone-hv` applies the
 /// same rule to a file dropped on the VM window.
 public enum VPhoneInstallPackage {
     public static let allowedContentTypes: [UTType] = [

@@ -1,6 +1,6 @@
 # Port forwarding
 
-Use `--forward` to carry a port on the Mac into the guest in `nat` and `tunnel` modes. `bridged` puts the guest on the LAN with its own address, so it needs no forwards.
+Use `--forward` to carry a port on the Mac into the guest in `nat` and `tunnel` modes.
 
 ## Add and remove forwards
 
@@ -28,9 +28,8 @@ Repeat `--forward` for more ports. In Launchpad, the machine's Settings… has a
 
 ## How forwards behave
 
-- `vphone-vm` opens the listeners when the VM starts and closes them when it stops.
-- In `nat` mode it connects to the guest's address: the [fixed one](addresses.md#fixed-address), or the one vphoned reports.
-- In `tunnel` mode the connection reaches the guest as if it came from the gateway.
+- `vphone-hv` opens the listeners when the VM starts and closes them when it stops.
+- The connection reaches the guest as if it came from the gateway.
 - A port that is already taken on the Mac is reported in the VM's log and skipped; the other forwards still work.
 
 ## See also

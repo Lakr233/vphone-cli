@@ -39,17 +39,13 @@ enum VPhonePCCGPURecovery {
         let library = VPhoneLibrary(root: temporaryLibrary)
         let name = "pcc-\(UUID().uuidString.lowercased())"
         // The restore runs over the virtual USB device, so the machine needs no
-        // NIC. With the default nat one, the Mac's shared vmnet network and its
-        // DHCP service came up between the end of the restore and the stop.
-        // Apple's ROMs: this restores Apple-signed PCC firmware, which OpenAVB
-        // and OpenSEP have not been tried with.
+        // NIC. It restores like every other machine: vphone-hv with this
+        // bundle's OpenAVB and OpenSEP.
         let vm = try VPhoneBundleOperations.create(.init(
             name: name,
             cpuCount: restoreCPUCount(platformVersion: expectedPlatformVersion),
             memoryMB: 8192,
             diskSizeGB: 64,
-            romSource: VPhoneBootROM.appleSource,
-            sepromSource: VPhoneSEPROM.appleSource,
             networkConfig: .init(mode: .off, macAddress: ""),
         ), in: library)
         var diskMayBeAttached = false
@@ -66,8 +62,10 @@ enum VPhonePCCGPURecovery {
         // machine so restore reads only from that machine's directory.
         try fm.moveItem(at: cloudOSDirectory, to: temporaryRestore)
         try acceptVirtualDevice(manifest: temporaryRestore.appending(path: "BuildManifest.plist"))
-        let launcher = try VPhoneGuestLaunchPlanner(backend: .pv3)
-        let (executable, arguments) = launcher.plan(["--config", vm.configURL.path, "--dfu"])
+        let launcher = try VPhoneGuestLaunchPlanner()
+        let (executable, arguments) = launcher.plan(
+            VPhoneBootCommand(config: vm.configURL, dfu: true).bootArguments,
+        )
         let dfu = VPhoneManagedProcess(executable, arguments, cwd: vm.url, echo: false)
         try dfu.start()
         defer { dfu.terminate(); _ = dfu.waitUntilExit() }
@@ -86,7 +84,7 @@ enum VPhonePCCGPURecovery {
         guard let ecid else { throw Error.identityTimedOut }
         var reachable = false
         for _ in 1 ... 90 {
-            if (try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 2)) != nil {
+            if (try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 2, vmDir: vm.url)) != nil {
                 reachable = true
                 break
             }
@@ -118,7 +116,8 @@ enum VPhonePCCGPURecovery {
     /// vCPUs stops Virtualization.framework 308 (macOS 27.2) with a trap on a
     /// vCPU thread right after it is sent, so the device never enters restore
     /// mode (issue #901: cloudOS 18.6 failed 2 of 2 with 8 vCPUs and passed 2
-    /// of 2 with 1). cloudOS 26 restores with 8.
+    /// of 2 with 1). cloudOS 26 restores with 8. Measured on the 2.x backend
+    /// and kept for vphone-hv until measured there.
     static func restoreCPUCount(platformVersion: String) -> UInt {
         guard let major = Int(platformVersion.prefix { $0 != "." }), major < 26 else { return 8 }
         return 1

@@ -1,6 +1,6 @@
 # OpenAVB boot ROM
 
-New machines boot [OpenAVB](https://github.com/owngoal-dev/OpenAVB), an
+Every machine boots [OpenAVB](https://github.com/owngoal-dev/OpenAVB), an
 open-source AArch64 boot ROM compatible with AVPBooter, instead of Apple's
 `AVPBooter.vresearch1.bin` from Virtualization.framework. This page is
 vphone's side of OpenAVB's host contract (`docs/external-contract.md` in its
@@ -20,12 +20,13 @@ in OpenAVB to run under Virtualization.framework, and how it was validated.
 `vm new` copies the bundle's OpenAVB (`VPhoneBundleOperations.defaultROMSource`).
 A machine cloned from a template gets the creating bundle's OpenAVB too
 (`VPhoneVirtualMachineCreator.cloneFromTemplate`): the ROM is not part of a
-template's key, because it changes without a restore. `vm config --rom
-openavb|apple|<file>` switches an existing machine from its next start; the ROM
-it replaces stays in the folder, so an Apple ROM keeps its digest patch. `vm
-new --rom apple` still creates a machine on Apple's ROM. The PCC GPU recovery
-machine (`VPhonePCCGPURecovery`) keeps Apple's ROM: it restores Apple-signed
-PCC firmware, which OpenAVB has not been tried with.
+template's key, because it changes without a restore. From 3.0 there is no ROM
+choice: `--rom` is gone from `vm new` and `vm config`, `vphone-hv` resolves the
+bundle's OpenAVB at boot (`VPhoneHypervisorBootPlanner.resolveOpenAVB`), and a
+machine whose recorded ROM is Apple's gets the bundled OpenAVB installed into
+its folder (`VPhoneBundleOperations.adoptBundledROMs`); the ROM it replaces
+stays in the folder. The PCC GPU recovery machine (`VPhonePCCGPURecovery`) runs
+on `vphone-hv` with the bundle's OpenAVB and OpenSEP as well.
 
 ## What changes on the boot chain
 

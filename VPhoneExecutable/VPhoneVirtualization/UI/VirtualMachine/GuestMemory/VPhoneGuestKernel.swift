@@ -5,7 +5,7 @@ import Foundation
 /// The guest's kernel, read from guest memory: where its kernelcache sits,
 /// its page tables, and its process list.
 ///
-/// - Two registers of the vCPUs, read through Virtualization's kernel debug
+/// - Two registers of the vCPUs, read through the hypervisor's kernel debug
 ///   stub (`VPhoneGuestDebugStub.KernelRegisters`), place it: `TTBR1_EL1` is
 ///   the root of its translation tables, and `VBAR_EL1`, its exception
 ///   vectors, lies in the kernelcache, whose `MH_FILESET` header is the first
@@ -174,8 +174,7 @@ final class VPhoneGuestKernel: @unchecked Sendable {
     /// The bytes at a kernel address that are mapped contiguously in guest
     /// RAM, up to 1 MB: enough for any header `loadCommands` reads. Each
     /// further page must follow on both in guest physical memory and in
-    /// this process: the carve-outs end where DRAM starts, but the two are
-    /// separate mappings on the host.
+    /// this process.
     static func mapped(_ tables: VPhoneGuestPageTables, at address: UInt64) -> (pointer: UnsafeRawPointer, available: UInt64)? {
         guard let physical = tables.translate(address),
               let pointer = tables.memory.pointer(physical: physical, count: 1)

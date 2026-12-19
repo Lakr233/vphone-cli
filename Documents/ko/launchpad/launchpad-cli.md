@@ -52,11 +52,11 @@ Launchpad가 실행 중이 아니면 CLI가 Launchpad를 시작합니다. CLI가
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | 콘솔 로그 읽기 |
 | `vm create <name> [options]` | New Machine 파이프라인. 아래의 '머신 만들기'를 참고하세요 |
 | `vm set-bundle <name> <version> [--update-environment]` | 머신을 설치된 다른 버전에 연결 |
-| `vm leases [--release]` | 공유 NAT 네트워크의 DHCP 임대와 각 임대를 소유한 머신. `--release`는 어느 보관함의 머신도 사용하지 않는 임대를 도우미를 통해 해제합니다([MAC 및 IP 주소](../networking/addresses.md)의 '이전 MAC이 차지하고 있는 주소' 참고) |
+| `vm leases [--release]` | 2.x 머신이 Mac의 공유 NAT 네트워크에 남긴 DHCP 임대와 각 임대를 소유한 머신. `--release`는 어느 보관함의 머신도 사용하지 않는 임대를 도우미를 통해 해제합니다 |
 
 참고:
 
-- `vm list`에서 머신을 `running`으로 만드는 것은 디스크를 붙잡고 있는 가상 머신 프로세스(`vphone-vm` 또는 Virtualization의 가상 머신 서비스)뿐입니다. 디스크를 열고 있는 다른 프로세스(`tail`, Spotlight, 백업 도구)는 `diskOpenIn`에 표시되며(예: `12925 tail`), 머신은 `stopped`로 남습니다.
+- `vm list`에서 머신을 `running`으로 만드는 것은 디스크를 붙잡고 있는 가상 머신 프로세스(`vphone-hv`, 또는 2.x 번들의 `vphone-vm`과 Virtualization의 가상 머신 서비스)뿐입니다. 디스크를 열고 있는 다른 프로세스(`tail`, Spotlight, 백업 도구)는 `diskOpenIn`에 표시되며(예: `12925 tail`), 머신은 `stopped`로 남습니다.
 - `vm start`는 `vphone-cli vm launch`와 마찬가지로 디스크를 열고만 있는 프로세스 때문에 거부되지 않으며, 그 프로세스의 이름을 담은 메모를 출력합니다.
 - `vm start --wait`와 `vm wait`는 `--timeout`도 받습니다.
 - `vm set-bundle --update-environment`는 해당 버전의 게스트 환경도 다시 배포하며, 머신이 중지되어 있어야 합니다. 다른 프로세스가 디스크를 열고 있으면 연결을 바꾸기 전에 그 프로세스의 이름을 표시하며 거부합니다. 업데이트 자체가 실패하면 머신은 새 버전에 연결된 상태로 남고 `vm list`는 여전히 이전 `guestEnvironmentBundle`을 표시합니다. 마무리하려면 `cfw update-environment`를 실행하세요.

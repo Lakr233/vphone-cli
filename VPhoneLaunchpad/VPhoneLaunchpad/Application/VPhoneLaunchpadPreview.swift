@@ -324,7 +324,7 @@
               {"name":"ios27-rc","cpuCount":8,"memoryMB":12288,"diskSizeBytes":128000000000,
                "network":{"mode":"nat","macAddress":"5a:94:ef:12:30:02"}},
               {"name":"frida-lab","cpuCount":6,"memoryMB":8192,"diskSizeBytes":64000000000,
-               "network":{"mode":"bridged","macAddress":"5a:94:ef:12:30:03","bridgeInterface":"en0"},
+               "network":{"mode":"tunnel","macAddress":"5a:94:ef:12:30:03"},
                "restoreInfo":{"ios":{"version":"26.6.2","build":"23G90"},"cloudOS":{"version":"26.4","build":"23E224"},"variant":"jb","device":"iPhone99,11"},
                "udid":"00008140-0011223344556677",
                "template":"2246f982776c","templateMatch":"current"}
@@ -479,7 +479,8 @@
 
         static let console = [
             "[vphone] Loaded VM manifest from ~/.vphone/machines/research-01/config.plist",
-            "[vphone] Starting guest (PV=3, 8 CPU, 8192 MB)",
+            "[vphone] Starting...",
+            "[vphone] VM started - booting normally",
             "[vphone] Guest control connected on vsock 1339",
             "[vphoned] ping ok",
             "[vphone] Display 1179x2556 @ 460 ppi",

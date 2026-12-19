@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import Virtualization
 import VPhoneCoreKit
 
 /// Host-side virtual-camera server.
@@ -95,7 +94,7 @@ final class VPhoneCameraServer {
         connectionAttemptToken &+= 1
         stopStreaming()
         connectionFD = -1
-        // The connection owns the underlying descriptor (either VZ or Unix FD).
+        // The connection owns the underlying descriptor.
         // Pending frame sends use their own dup.
         connection?.close()
         connection = nil

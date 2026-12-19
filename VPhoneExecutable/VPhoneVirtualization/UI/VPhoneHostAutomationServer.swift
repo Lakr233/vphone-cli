@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import ImageIO
-import Virtualization
 import VPhoneCoreKit
 
 // MARK: - Host Control Socket
@@ -61,13 +60,11 @@ import VPhoneCoreKit
 ///                                                 screen image. `"result"` has `paused`, and `paused_seconds`
 ///                                                 while paused
 ///   {"t":"memory.dump","path":"/abs/new/folder"}
-///                                               → saves the guest's memory cores (see `VPhoneMemoryDump`)
-///                                                 into a new folder; the guest pauses while they are
-///                                                 taken. `"result"` lists each core's `file`, `bytes` and
-///                                                 `stored_bytes`, with `capture_seconds` and `write_seconds`
-///   {"t":"memory.dump","path":"/abs/new/folder","physical":true}
 ///                                               → saves the guest's RAM by guest physical address as
-///                                                 `physical.elf` (see `VPhonePhysicalMemoryDump`)
+///                                                 `physical.elf` in a new folder (see
+///                                                 `VPhonePhysicalMemoryDump`); the guest pauses while it
+///                                                 is written. `"result"` has `file`, `bytes`,
+///                                                 `stored_bytes` and `paused_seconds`
 ///   {"t":"process.dump","pid":123,"path":"/abs/new/folder","name":"SpringBoard"}
 ///                                               → saves one guest process's resident memory as a Mach-O
 ///                                                 core, read from the host through the guest kernel's page
@@ -79,7 +76,7 @@ import VPhoneCoreKit
 ///                                                 `live_threads` (threads with the registers of the vCPU
 ///                                                 running them), with `live_registers_error` when the
 ///                                                 kernel debug stub could not be read
-///                                               → with `physical`, and for `process.dump`, `"result"` also has
+///                                               → for both dumps, `"result"` also has
 ///                                                 `resume_error` when the dump was saved but the guest
 ///                                                 could not be resumed
 ///
@@ -440,36 +437,17 @@ class VPhoneHostAutomationServer {
                     )
                 }
                 let machine = URL(fileURLWithPath: socketPath).deletingLastPathComponent().lastPathComponent
-                if json["physical"] as? Bool == true {
-                    let dump = try await VPhonePhysicalMemoryDump.save(
-                        from: virtualMachine,
-                        machineName: machine,
-                        to: URL(fileURLWithPath: path).standardizedFileURL,
-                    )
-                    return Self.reply(ok: true, path: dump.folder.path, result: [
-                        "file": dump.file.path,
-                        "bytes": dump.bytes,
-                        "stored_bytes": dump.storedBytes,
-                        "paused_seconds": VPhoneMemoryDump.tenths(dump.pausedSeconds),
-                    ].merging(dump.resumeFailure.map { ["resume_error": $0] } ?? [:]) { $1 })
-                }
-                let dump = try await VPhoneMemoryDump.save(
+                let dump = try await VPhonePhysicalMemoryDump.save(
                     from: virtualMachine,
                     machineName: machine,
                     to: URL(fileURLWithPath: path).standardizedFileURL,
                 )
                 return Self.reply(ok: true, path: dump.folder.path, result: [
-                    "cores": dump.cores.map { core in
-                        [
-                            "name": core.name,
-                            "file": core.file.path,
-                            "bytes": core.bytes,
-                            "stored_bytes": core.storedBytes,
-                        ] as [String: Any]
-                    },
-                    "capture_seconds": VPhoneMemoryDump.tenths(dump.captureSeconds),
-                    "write_seconds": VPhoneMemoryDump.tenths(dump.writeSeconds),
-                ])
+                    "file": dump.file.path,
+                    "bytes": dump.bytes,
+                    "stored_bytes": dump.storedBytes,
+                    "paused_seconds": VPhoneMemoryDump.tenths(dump.pausedSeconds),
+                ].merging(dump.resumeFailure.map { ["resume_error": $0] } ?? [:]) { $1 })
 
             case "process.dump":
                 guard let virtualMachine else {
@@ -642,14 +620,6 @@ class VPhoneHostAutomationServer {
         let jpeg: Data
         let frame: CGImage
         let source: DisplaySource?
-    }
-
-    private var screenshotDisplay: VZGraphicsDisplay? {
-        windowedView?.recordingGraphicsDisplay ?? virtualMachine?.virtualMachine?.graphicsDevices.first?.displays.first
-    }
-
-    private var graphicsDisplays: [VZGraphicsDisplay] {
-        virtualMachine?.virtualMachine?.graphicsDevices.flatMap(\.displays) ?? []
     }
 
     private func screenshotReply(_ json: [String: Any]) async throws -> Data {
@@ -868,44 +838,11 @@ class VPhoneHostAutomationServer {
     private func losslessScreenshot() async throws -> LosslessCaptureOutcome {
         let before = try await automationInputGeometry()
         guard before.active == before.panel, before.orientation == .portrait else { return .fallback }
-        if let hv = virtualMachine?.hypervisorBackend {
-            let (w, h) = hv.displaySize
-            guard CGSize(width: w, height: h) == before.panel else { return .fallback }
-            let sourceBefore = await standardDisplaySource(panel: before.panel, displayed: before.panel, requirePortraitMode: true)
-            let frame = hv.captureDisplayCGImage()
-            let verifiedSource: DisplaySource?
-            if let sourceBefore {
-                guard let sourceAfter = await standardDisplaySource(
-                    panel: before.panel,
-                    displayed: before.panel,
-                    requirePortraitMode: true,
-                ), sourceBefore == sourceAfter else {
-                    throw HostControlError.inputGeometryUnavailable
-                }
-                verifiedSource = sourceAfter
-            } else {
-                verifiedSource = nil
-            }
-            let after = try await automationInputGeometry()
-            guard before == after else {
-                throw HostControlError.inputGeometryUnavailable
-            }
-            guard let frame else { return .fallback }
-            guard frame.width == Int(before.panel.width), frame.height == Int(before.panel.height) else {
-                throw HostControlError.inputGeometryUnavailable
-            }
-            return .captured(frame: frame, source: verifiedSource)
-        }
-        guard let display = screenshotDisplay else { return .fallback }
-        func soleDisplay() -> Bool {
-            let displays = graphicsDisplays
-            return displays.count == 1 && displays.first === display && display === screenshotDisplay
-                && display.sizeInPixels == before.panel
-        }
-        guard soleDisplay() else { return .fallback }
+        guard let hv = virtualMachine?.hypervisorBackend else { return .fallback }
+        let (w, h) = hv.displaySize
+        guard CGSize(width: w, height: h) == before.panel else { return .fallback }
         let sourceBefore = await standardDisplaySource(panel: before.panel, displayed: before.panel, requirePortraitMode: true)
-        guard soleDisplay() else { throw HostControlError.inputGeometryUnavailable }
-        let frame = await VPhoneGraphicsDisplayCapture.capture(display)
+        let frame = hv.captureDisplayCGImage()
         let verifiedSource: DisplaySource?
         if let sourceBefore {
             guard let sourceAfter = await standardDisplaySource(
@@ -920,7 +857,7 @@ class VPhoneHostAutomationServer {
             verifiedSource = nil
         }
         let after = try await automationInputGeometry()
-        guard before == after, soleDisplay() else {
+        guard before == after else {
             throw HostControlError.inputGeometryUnavailable
         }
         guard let frame else { return .fallback }
@@ -931,7 +868,6 @@ class VPhoneHostAutomationServer {
     }
 
     private func automationScreenshotCapture() async throws -> JPEGScreenCapture {
-        let display = screenshotDisplay
         let before = try await automationInputGeometry()
         let sourceBefore = before.active == before.panel
             ? await standardDisplaySource(
@@ -955,7 +891,7 @@ class VPhoneHostAutomationServer {
             verifiedSource = nil
         }
         let after = try await automationInputGeometry()
-        guard before == after, display === screenshotDisplay else {
+        guard before == after else {
             throw HostControlError.inputGeometryUnavailable
         }
         guard let imageSource = CGImageSourceCreateWithData(jpeg as CFData, nil),

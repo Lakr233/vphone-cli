@@ -1,18 +1,9 @@
 import Foundation
-import Virtualization
 
 /// The dump types name only these; the real VM needs the whole stack.
 @MainActor
 final class VPhoneVirtualMachine {
-    let virtualMachine: VZVirtualMachine?
-    let hypervisorBackend: AnyObject? = nil
-    let memorySize: UInt64 = 0
-    let cpuCount = 0
     var gdbDebugPort: Int? { nil }
-
-    init(virtualMachine: VZVirtualMachine) {
-        self.virtualMachine = virtualMachine
-    }
 
     func withGuestPaused<T: Sendable>(
         _ body: @escaping @Sendable () throws -> T,
@@ -21,7 +12,7 @@ final class VPhoneVirtualMachine {
     }
 
     func mapPhysicalMemory() async throws -> VPhoneGuestPhysicalMemory {
-        throw VPhoneGuestPhysicalMemory.Failure.serviceUnknown
+        throw VPhoneGuestPhysicalMemory.Failure.noGuestMemory
     }
 }
 
@@ -58,7 +49,6 @@ enum GuestMemoryTests {
         }
         let memory = VPhoneGuestPhysicalMemory(
             dram: .init(guestAddress: dramBase, size: UInt64(64 * page), base: UnsafeRawPointer(ram)),
-            carveOut: nil, mappings: [],
         )
 
         // Root (page 1) → level 2 (page 2) → level 3 (page 3).
@@ -108,7 +98,7 @@ enum GuestMemoryTests {
         expect(u64(second + 24) == address + 0x4000 && u32(second + 56) == 5, "second segment")
         expect(u64(Int(u64(second + 40)) + 8) == 8 | 0xB000, "second segment's bytes")
 
-        // Device tree: an 8-byte property and two carve-outs.
+        // Device tree: an 8-byte property.
         func property(_ name: String, at offset: Int, value: [UInt64]) {
             let bytes = Array(name.utf8)
             for (index, byte) in bytes.enumerated() {
@@ -120,17 +110,11 @@ enum GuestMemoryTests {
             }
         }
         property("dram-base", at: 0x40, value: [0x8000_0000])
-        property("region-id-12", at: 0x100, value: [0x7F00_0000, 0x4000])
-        property("region-id-3", at: 0x200, value: [0x7F80_0000, 0x8000])
-        property("region-id-x", at: 0x300, value: [1, 2])
         let size = UInt64(64 * page)
         expect(VPhoneGuestPhysicalMemory.deviceTreeValues("dram-base", in: ram, size: size) == [0x8000_0000], "dram-base")
         expect(VPhoneGuestPhysicalMemory.deviceTreeValues("dram-size", in: ram, size: size).isEmpty, "absent property")
         expect(VPhoneGuestPhysicalMemory.deviceTreeValues("dram-base", in: ram, size: size, runs: [0 ..< UInt64(20 * page)])
             .isEmpty, "unused pages not searched")
-        let carveOuts = VPhoneGuestPhysicalMemory.deviceTreeCarveOuts(in: ram, size: size)
-        expect(carveOuts.map(\.base) == [0x7F00_0000, 0x7F80_0000] && carveOuts.map(\.size) == [0x4000, 0x8000],
-               "carve-outs")
 
         // Used pages become runs; unknown use means the whole region.
         let p = UInt64(page)
@@ -225,53 +209,19 @@ extension GuestMemoryTests {
         ram.initializeMemory(as: UInt8.self, repeating: 0, count: 64 * page)
         let memory = VPhoneGuestPhysicalMemory(
             dram: .init(guestAddress: dramBase, size: UInt64(64 * page), base: UnsafeRawPointer(ram)),
-            carveOut: nil, mappings: [],
         )
         expect(memory.read64(physical: .max) == nil && memory.read64(physical: .max - 4) == nil, "address near 2^64")
         expect(memory.pointer(physical: dramBase + UInt64(64 * page) - 4, count: 8) == nil, "read across the end")
         expect(memory.pointer(physical: dramBase, count: .max) == nil, "huge count")
 
-        // Device tree: a carve-out whose end passes 2^64 is dropped, a
-        // repeated one is kept once, and a property at the very end of the
-        // searched range is not read past it.
-        func property(_ name: String, at offset: Int, value: [UInt64]) {
-            for (index, byte) in Array(name.utf8).enumerated() {
-                ram.storeBytes(of: byte, toByteOffset: offset + index, as: UInt8.self)
-            }
-            ram.storeBytes(of: UInt32(value.count * 8), toByteOffset: offset + 32, as: UInt32.self)
-            for (index, word) in value.enumerated() {
-                ram.storeBytes(of: word, toByteOffset: offset + 36 + index * 8, as: UInt64.self)
-            }
-        }
-        property("region-id-1", at: 0x100, value: [0x7000_0000, .max])
-        property("region-id-2", at: 0x200, value: [0x7F00_0000, 0x4000])
-        property("region-id-3", at: 0x300, value: [0x7F00_0000, 0x4000])
+        // Device tree: a property at the very end of the searched range is
+        // not read past it.
         let tail = 64 * page - 40
-        for (index, byte) in Array("region-id-9".utf8).enumerated() {
+        for (index, byte) in (Array("dram-base".utf8) + [0]).enumerated() {
             ram.storeBytes(of: byte, toByteOffset: tail + index, as: UInt8.self)
         }
-        let carveOuts = VPhoneGuestPhysicalMemory.deviceTreeCarveOuts(in: ram, size: UInt64(64 * page))
-        expect(carveOuts == [.init(base: 0x7F00_0000, size: 0x4000)], "carve-outs: overflow dropped, duplicate once")
-
-        // Thousands of planted names: the search stops at its limit.
-        let sprayed = guarded(16 << 20)
-        sprayed.initializeMemory(as: UInt8.self, repeating: 0, count: 16 << 20)
-        let entry = Array("region-id-7".utf8) + [0]
-        var planted = 0
-        for offset in stride(from: 0, to: (16 << 20) - 64, by: 64) {
-            for (index, byte) in entry.enumerated() {
-                sprayed.storeBytes(of: byte, toByteOffset: offset + index, as: UInt8.self)
-            }
-            sprayed.storeBytes(of: UInt32(16), toByteOffset: offset + 32, as: UInt32.self)
-            sprayed.storeBytes(of: UInt64(planted) << 14, toByteOffset: offset + 36, as: UInt64.self)
-            sprayed.storeBytes(of: UInt64(0x4000), toByteOffset: offset + 44, as: UInt64.self)
-            planted += 1
-        }
-        let started = Date()
-        let found = VPhoneGuestPhysicalMemory.deviceTreeCarveOuts(in: sprayed, size: 16 << 20)
-        expect(found.count == VPhoneGuestPhysicalMemory.deviceTreeMatchLimit && planted > found.count,
-               "sprayed carve-outs capped: \(found.count) of \(planted)")
-        expect(Date().timeIntervalSince(started) < 1, "sprayed carve-outs fast")
+        expect(VPhoneGuestPhysicalMemory.deviceTreeValues("dram-base", in: ram, size: UInt64(64 * page)).isEmpty,
+               "a property at the end is not read past it")
 
         // dram-base: stray matches (wrong length, misaligned value) in front
         // of the device tree do not count, however many there are.
@@ -286,40 +236,33 @@ extension GuestMemoryTests {
             memory.storeBytes(of: value, toByteOffset: offset + 36, as: UInt64.self)
         }
         let strayEnd = (16 << 20) - 4096
+        let deviceTreeBase: UInt64 = 0x70A0_0000
         var strayCount = 0
         for offset in stride(from: 0, to: strayEnd, by: 64) {
             plantDRAMBase(in: strays, at: offset, length: strayCount % 2 == 0 ? 4 : 8, value: UInt64(strayCount) << 14 | 0x123)
             strayCount += 1
         }
-        plantDRAMBase(in: strays, at: strayEnd, length: 8, value: VPhoneGuestPhysicalMemory.usualDRAMBase)
+        plantDRAMBase(in: strays, at: strayEnd, length: 8, value: deviceTreeBase)
         let strayStarted = Date()
         let pastStrays = VPhoneGuestPhysicalMemory.deviceTreeValues("dram-base", in: strays, size: 16 << 20) {
             $0 & 0x3FFF == 0
         }
-        expect(strayCount > 4 * VPhoneGuestPhysicalMemory.deviceTreeMatchLimit
-            && pastStrays == [VPhoneGuestPhysicalMemory.usualDRAMBase],
-            "dram-base found past \(strayCount) stray matches")
+        expect(strayCount > 4 * VPhoneGuestPhysicalMemory.deviceTreeMatchLimit && pastStrays == [deviceTreeBase],
+               "dram-base found past \(strayCount) stray matches")
         expect(Date().timeIntervalSince(strayStarted) < 1, "stray matches fast")
 
-        // Well-formed planted values can still fill the limit; the usual base
-        // is tried first regardless, and the unverified one is never a planted
-        // value when the usual base was found.
+        // Well-formed planted values can still fill the limit; the base the
+        // hypervisor placed DRAM at is tried first regardless.
         for offset in stride(from: 0, to: strayEnd, by: 64) {
             plantDRAMBase(in: strays, at: offset, length: 8, value: UInt64(offset + 1) << 14)
         }
         let filled = VPhoneGuestPhysicalMemory.deviceTreeValues("dram-base", in: strays, size: 16 << 20)
-        expect(filled.count == VPhoneGuestPhysicalMemory.deviceTreeMatchLimit
-            && !filled.contains(VPhoneGuestPhysicalMemory.usualDRAMBase), "planted values fill the limit")
-        let usual = VPhoneGuestPhysicalMemory.usualDRAMBase
-        let fromFilled = VPhoneGuestPhysicalMemory.dramBases(found: filled)
-        expect(fromFilled.tried.first == usual && fromFilled.tried.count == filled.count + 1
-            && fromFilled.unverified == usual, "usual base tried first, and unverified when the search was capped")
-        let fromFew = VPhoneGuestPhysicalMemory.dramBases(found: [0x4000, 0x8000])
-        expect(fromFew.tried == [usual, 0x4000, 0x8000] && fromFew.unverified == 0x4000,
-               "another base: unverified is the first found")
-        let withUsual = VPhoneGuestPhysicalMemory.dramBases(found: [0x4000, usual, 0x8000])
-        expect(withUsual.tried == [usual, 0x4000, 0x8000] && withUsual.unverified == usual, "usual base found: used")
-        expect(VPhoneGuestPhysicalMemory.dramBases(found: []) == ([usual], usual), "nothing found: usual base")
+        expect(filled.count == VPhoneGuestPhysicalMemory.deviceTreeMatchLimit && !filled.contains(deviceTreeBase),
+               "planted values fill the limit")
+        let direct = VPhoneGuestPhysicalMemory.mapDirect(dramBase: deviceTreeBase, base: strays, size: 16 << 20)
+        expect(direct.dram.guestAddress == deviceTreeBase && direct.dramBases.first == deviceTreeBase
+            && direct.dramBases.count == filled.count + 1 && direct.dramCandidates == filled,
+            "the hypervisor's base first, then every value found")
 
         // Mach-O: commands too short for their fields, or a header with
         // fewer than 32 bytes left, are skipped without reading past them.
@@ -471,7 +414,6 @@ extension GuestMemoryTests {
         func physical(_ index: Int) -> UInt64 { dramBase + UInt64(index * page) }
         let memory = VPhoneGuestPhysicalMemory(
             dram: .init(guestAddress: dramBase, size: UInt64(pages * page), base: UnsafeRawPointer(ram)),
-            carveOut: nil, mappings: [],
         )
 
         // Root (page 1) → level 2 (page 2) → level 3 (page 3), one 32 MB
@@ -539,34 +481,26 @@ extension GuestMemoryTests {
         // a page off, where the vectors do not translate.
         let decoyed = VPhoneGuestPhysicalMemory(
             dram: .init(guestAddress: 0x1_0000_0000, size: UInt64(pages * page), base: UnsafeRawPointer(ram)),
-            carveOut: nil, mappings: [], dramBases: [0x1_0000_0000, dramBase + 0x4000, dramBase],
+            dramBases: [0x1_0000_0000, dramBase + 0x4000, dramBase],
         )
         let placed = try VPhoneGuestKernel.locate(in: decoyed, registers: registers, symbolsRoot: recipes)
         expect(placed.memory.dram.guestAddress == dramBase && placed.kernelcachePhysical == physical(10),
                "decoy dram-base values passed over")
         let onlyDecoys = VPhoneGuestPhysicalMemory(
             dram: .init(guestAddress: 0x1_0000_0000, size: UInt64(pages * page), base: UnsafeRawPointer(ram)),
-            carveOut: nil, mappings: [], dramBases: [0x1_0000_0000, dramBase + 0x4000],
+            dramBases: [0x1_0000_0000, dramBase + 0x4000],
         )
         expect(onlyDecoys.placed(kernel: registers) == nil, "no dram-base agrees")
 
-        // Contiguous in guest physical memory but not on the host: the last
-        // carve-out page, then DRAM's first page, are separate mappings.
-        let carvePage = guarded(page)
-        carvePage.initializeMemory(as: UInt8.self, repeating: 0, count: page)
-        let split = VPhoneGuestPhysicalMemory(
-            dram: .init(guestAddress: dramBase, size: UInt64(pages * page), base: UnsafeRawPointer(ram)),
-            carveOut: .init(guestAddress: dramBase - UInt64(page), size: UInt64(page), base: UnsafeRawPointer(carvePage)),
-            mappings: [],
-        )
+        // Contiguous in the kernel's address space, but the next page is
+        // past the end of guest RAM: the mapped bytes stop at DRAM's end.
         let straddle = kernelBase + 0x20_0000
-        ram.storeBytes(of: (dramBase - UInt64(page)) | 3, toByteOffset: 3 * page + Int((straddle >> 14) & 0x7FF) * 8,
-                       as: UInt64.self)
-        map(straddle + UInt64(page), to: 0)
-        let straddled = VPhoneGuestKernel.mapped(VPhoneGuestPageTables(memory: split, root: physical(1)), at: straddle)
-        expect(straddled?.pointer == UnsafeRawPointer(carvePage) && straddled?.available == UInt64(page),
-               "mapped bytes stop at the carve-out's end")
-        let within = VPhoneGuestKernel.mapped(VPhoneGuestPageTables(memory: split, root: physical(1)), at: kernelBase)
+        map(straddle, to: pages - 1)
+        map(straddle + UInt64(page), to: pages)
+        let straddled = VPhoneGuestKernel.mapped(VPhoneGuestPageTables(memory: memory, root: physical(1)), at: straddle)
+        expect(straddled?.pointer == UnsafeRawPointer(ram + (pages - 1) * page) && straddled?.available == UInt64(page),
+               "mapped bytes stop at DRAM's end")
+        let within = VPhoneGuestKernel.mapped(VPhoneGuestPageTables(memory: memory, root: physical(1)), at: kernelBase)
         expect(within?.available ?? 0 > UInt64(page), "mapped bytes go on within DRAM")
 
         // The physical image's note without the kernel: the base is unverified,
@@ -574,7 +508,7 @@ extension GuestMemoryTests {
         let unverifiedNote = VPhonePhysicalMemoryDump.kernelDescription(
             memory: VPhoneGuestPhysicalMemory(
                 dram: .init(guestAddress: 0x1_0000_0000, size: UInt64(pages * page), base: UnsafeRawPointer(ram)),
-                carveOut: nil, mappings: [], dramBases: [VPhoneGuestPhysicalMemory.usualDRAMBase, 0x1_0000_0000], dramCandidates: [0x1_0000_0000, dramBase],
+                dramBases: [0x1_0000_0000, dramBase], dramCandidates: [0x1_0000_0000, dramBase],
             ),
             kernel: .failure(VPhoneGuestDebugStub.Failure.unavailable("test")), machineName: "test",
         )
@@ -720,7 +654,7 @@ extension GuestMemoryTests {
 
 // MARK: - Fake Debug Stub
 
-/// A kernel debug stub as Virtualization's answers: vCPUs as threads,
+/// A kernel debug stub as vphone-hv's answers: vCPUs as threads,
 /// `qRegisterInfo`, per-thread `p` reads, `D`. Runs on its own thread over
 /// one end of a socket pair.
 final class FakeDebugStub: @unchecked Sendable {

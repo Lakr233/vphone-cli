@@ -208,10 +208,10 @@ enum VPhoneUserspaceNetworkOutcome {
 /// Turns a frame from the guest into at most one frame back.
 ///
 /// Everything here is deliberately pure apart from `guestMAC`, which is learned
-/// from the traffic: Virtualization.framework assigns the MAC and does not
-/// expose it, so the first frame the guest sends is the only place to find out
-/// what it is. That makes the type stateful, which is why the caller owns it
-/// behind a serial queue rather than treating it as a free function.
+/// from the traffic: the NIC's MAC is not handed to this side, so the first
+/// frame the guest sends is the only place to find out what it is. That makes
+/// the type stateful, which is why the caller owns it behind a serial queue
+/// rather than treating it as a free function.
 final class VPhoneUserspaceNetworkResponder {
     private let configuration: VPhoneUserspaceNetworkConfiguration
     private(set) var guestMAC: VPhoneMACAddress?

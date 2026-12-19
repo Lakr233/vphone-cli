@@ -52,11 +52,11 @@ Launchpad が実行されていない場合は、CLI が Launchpad を起動し�
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | コンソールログを読み取ります |
 | `vm create <name> [options]` | New Machine の処理です。下記の「マシンを作成する」をご覧ください |
 | `vm set-bundle <name> <version> [--update-environment]` | マシンを別のインストール済みバージョンに紐付けます |
-| `vm leases [--release]` | 共有 NAT ネットワーク上の DHCP リースと、それぞれを所有するマシン。`--release` は、どのライブラリのどのマシンも使っていないリースをヘルパーを通じて解放します（[MAC アドレスと IP アドレス](../networking/addresses.md)の「古い MAC が保持しているアドレス」をご覧ください） |
+| `vm leases [--release]` | 2.x のマシンが Mac の共有 NAT ネットワーク上に残した DHCP リースと、それぞれを所有するマシン。`--release` は、どのライブラリのどのマシンも使っていないリースをヘルパーを通じて解放します |
 
 注意：
 
-- `vm list` でマシンが `running` になるのは、ディスクを保持しているのが仮想マシンのプロセス（`vphone-vm`、または Virtualization の仮想マシンサービス）の場合だけです。ディスクを開いているほかのプロセス（`tail`、Spotlight、バックアップツール）は `diskOpenIn` に表示され（例：`12925 tail`）、マシンは `stopped` のままです。
+- `vm list` でマシンが `running` になるのは、ディスクを保持しているのが仮想マシンのプロセス（`vphone-hv`、または 2.x のバンドルの `vphone-vm` と Virtualization の仮想マシンサービス）の場合だけです。ディスクを開いているほかのプロセス（`tail`、Spotlight、バックアップツール）は `diskOpenIn` に表示され（例：`12925 tail`）、マシンは `stopped` のままです。
 - `vm start` は、`vphone-cli vm launch` と同じく、ディスクを開いているだけのプロセスがあっても拒否されません。そのプロセスの名前を示すメモが表示されます。
 - `vm start --wait` と `vm wait` は `--timeout` も受け付けます。
 - `vm set-bundle --update-environment` は、そのバージョンのゲスト環境も配置し直すため、マシンを停止しておく必要があります。ほかのプロセスがディスクを開いている場合は、紐付けを変更する前に、そのプロセスの名前を示して拒否されます。更新自体が失敗した場合、マシンは新しいバージョンに紐付いたままで、`vm list` には古い `guestEnvironmentBundle` が表示されたままになります。`cfw update-environment` を実行して完了させてください。

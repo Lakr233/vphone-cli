@@ -26,7 +26,7 @@ private enum VPhoneVirtualMachineCreationError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .nestedVirtualization:
-            "Guest boot is unavailable inside a VM. Run vm create on a macOS 15 or later host that is not itself a VM."
+            "Guest boot is unavailable inside a VM. Run vm create on a Mac that is not itself a VM."
         case let .identityTimedOut(path):
             "Device identity file not found: \(path.path). Run vm create again to regenerate it."
         case let .invalidUDID(v):
@@ -79,7 +79,7 @@ public struct VPhoneVirtualMachineCreator {
     private let library: VPhoneLibrary
     private let resources: VPhoneResources
     /// How to start the guest. A create boots in DFU and once for verification,
-    /// so the AMFI probe runs once before the multi-stage create pipeline. Nil
+    /// so the host preflight runs once before the multi-stage pipeline. Nil
     /// only for a clone from a named template whose first boot is skipped,
     /// which starts no guest.
     private let launcher: VPhoneGuestLaunchPlanner?
@@ -103,7 +103,7 @@ public struct VPhoneVirtualMachineCreator {
     /// identifier. A clone takes a fraction of a second and needs neither
     /// root nor an IPSW.
     public func run(_ options: Options) throws {
-        // Fail fast on a nested-VM host — PV=3 guest boot can't nest, and the whole
+        // Fail fast on a nested-VM host — vphone-hv cannot run there, and the whole
         // create pipeline (download + patch + restore) is wasted otherwise. Mirrors
         // the host preflight that precedes VM launch.
         let startsGuest: Bool = switch options.template {
@@ -171,9 +171,6 @@ public struct VPhoneVirtualMachineCreator {
             cpuCount: options.cpuCount,
             memoryMB: options.memoryMB,
             diskSizeGB: options.diskSizeGB,
-            romSource: VPhoneBundleOperations.defaultROMSource(),
-            sepromSource: VPhoneBundleOperations.defaultSEPROMSource(),
-            backend: options.backend,
         )
         let bundle = try VPhoneBundleOperations.create(spec, in: library)
         outputs.add(bundle.url)
@@ -242,13 +239,12 @@ public struct VPhoneVirtualMachineCreator {
             in: library,
             cpuCount: options.cpuCount,
             memoryMB: options.memoryMB,
-            networkMode: options.networkMode,
+            networkEdit: VPhoneNetworkEdit(mode: options.networkMode),
             unlocksAtStartup: options.unlocksAtStartup,
             hardwareBluetooth: options.hardwareBluetooth,
-            backend: options.backend,
         )
         let manifest = bundle.manifest
-        print("[+] \(bundle.name): backend \(manifest.effectiveBackend.rawValue), \(manifest.cpuCount) CPU, \(manifest.memorySize / (1024 * 1024)) MB, "
+        print("[+] \(bundle.name): \(manifest.cpuCount) CPU, \(manifest.memorySize / (1024 * 1024)) MB, "
             + "network \(manifest.networkConfig.mode.rawValue), unlock at startup \(manifest.unlocksScreenAtStartup ? "on" : "off")")
     }
 
@@ -374,8 +370,6 @@ public struct VPhoneVirtualMachineCreator {
                 cpuCount: 8,
                 memoryMB: 8192,
                 diskSizeGB: options.diskSizeGB,
-                romSource: VPhoneBundleOperations.defaultROMSource(),
-                sepromSource: VPhoneBundleOperations.defaultSEPROMSource(),
             )
             let bundle = try VPhoneBundleOperations.create(spec, in: build.library)
             print("created \(bundle.url.path)")
@@ -460,7 +454,7 @@ public struct VPhoneVirtualMachineCreator {
         outputs.add(clone.url)
         do {
             // The ROMs are not part of a template's key: they change without a
-            // restore. A template built before OpenAVB or OpenSEP still starts
+            // restore. A template built before OpenAVB or OpenSEP still names
             // Apple's, so the machine gets this bundle's ROMs, as a `vm new`
             // would.
             let booted = try VPhoneBundleOperations.installBootROM(from: VPhoneBundleOperations.defaultROMSource(), in: clone)
@@ -480,7 +474,7 @@ public struct VPhoneVirtualMachineCreator {
 
     private func requireLauncher() throws -> VPhoneGuestLaunchPlanner {
         guard let launcher else {
-            throw ValidationError("This create starts the guest, but the VM backend launcher was not resolved.")
+            throw ValidationError("This create starts the guest, but the host preflight did not run.")
         }
         return launcher
     }
@@ -497,7 +491,7 @@ public struct VPhoneVirtualMachineCreator {
     // MARK: - nested-VM preflight
 
     /// True when running inside an Apple VM (`kern.hv_vmm_present == 1`),
-    /// where Virtualization.framework PV=3 guest boot is unavailable.
+    /// where vphone-hv cannot start a guest.
     ///
     /// Read with `sysctlbyname`. It used to spawn `/usr/sbin/sysctl -n` and
     /// match its stdout against "1" — a process and a string parser for one int
@@ -581,7 +575,7 @@ public struct VPhoneVirtualMachineCreator {
         // Guest serial is never teed during `vm create` (echo: false); the
         // managed process still reads it internally for panic/prompt matching.
         let dfuLauncher = try requireLauncher()
-        let dfuBoot = VPhoneBootCommand(config: configURL, dfu: true, backend: dfuLauncher.backend)
+        let dfuBoot = VPhoneBootCommand(config: configURL, dfu: true)
         let (dfuExe, dfuArgs) = dfuLauncher.plan(dfuBoot.bootArguments)
         trace("spawn \(dfuExe.path) \(dfuArgs.joined(separator: " ")) (guest serial: off)", v)
         let socketPath = bundleURL.appendingPathComponent("vphone.sock").path
@@ -599,7 +593,7 @@ public struct VPhoneVirtualMachineCreator {
         let (udid, ecid) = try loadDeviceIdentity(bundleURL: bundleURL)
         print("[+] Device identity loaded: UDID=\(udid) ECID=0x\(ecid)")
         // `loadDeviceIdentity` has already held this to ^[0-9A-F]{16}$, so the
-        // parse cannot fail; it is here because the backend takes the number.
+        // parse cannot fail; it is here because the restore takes the number.
         let ecidValue = try VPhoneRestoreIdentity.parseECID(ecid)
 
         try waitForRecovery(ecid: ecidValue, bundleURL: bundleURL, verbosity: v)
@@ -749,16 +743,14 @@ public struct VPhoneVirtualMachineCreator {
         let bundle = try VPhoneBundle.load(at: bundleURL)
         let configURL = bundle.configURL
         let bootLauncher = try requireLauncher()
-        if bootLauncher.backend == .hypervisor {
-            try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
-        }
+        try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         // A newly restored guest may need its first graphical session to
         // finish setup before vphoned accepts a connection. A headless first
         // boot timed out on 26.6.2, while the same disk reached vphoned in
         // GUI mode; later headless boots then connected normally.
         // A clone carries the template's vphoned; boot this bundle's, as vm launch does.
         _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: bundle)
-        let boot = VPhoneBootCommand(config: configURL, backend: bootLauncher.backend)
+        let boot = VPhoneBootCommand(config: configURL)
         let (vmExe, vmArgs) = bootLauncher.plan(boot.bootArguments)
         trace("spawn \(vmExe.path) \(vmArgs.joined(separator: " ")) (guest serial: off)", v)
         let socketPath = bundleURL.appendingPathComponent("vphone.sock").path

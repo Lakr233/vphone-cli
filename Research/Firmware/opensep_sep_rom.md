@@ -1,6 +1,6 @@
 # OpenSEP SEP ROM
 
-New machines start their SEP core from
+Every machine starts its SEP core from
 [OpenSEP](https://github.com/owngoal-dev/OpenSEP), an open-source SEP boot ROM
 compatible with AVPSEPBooter, instead of Apple's `AVPSEPBooter.vresearch1.bin`
 from Virtualization.framework. It goes with [OpenAVB](openavb_boot_rom.md) on
@@ -28,12 +28,13 @@ ROM window (`0x29000` bytes, the size of Apple's image).
 A machine cloned from a template gets the creating bundle's OpenSEP too
 (`VPhoneVirtualMachineCreator.cloneFromTemplate`), as it gets OpenAVB: the SEP
 ROM is not part of a template's key, and a machine changes SEP ROM without a
-restore (see Validation). `vm new --seprom apple` still creates a machine on
-Apple's ROM, and
-`vm config --seprom opensep|apple|<file>` switches an existing machine from its
-next start; the ROM it replaces stays in the folder. `vm info` prints
-`seprom:` and its JSON carries `sepROM`. The PCC GPU recovery machine
-(`VPhonePCCGPURecovery`) keeps both of Apple's ROMs.
+restore (see Validation). From 3.0 there is no SEP ROM choice: `--seprom` is
+gone from `vm new` and `vm config`, `vphone-hv` loads the bundle's OpenSEP
+(`VPhoneHypervisorBootPlanner.resolveOpenSEP`), a machine whose recorded SEP ROM
+is Apple's gets the bundled OpenSEP installed into its folder
+(`VPhoneBundleOperations.adoptBundledROMs`), and `vm info` no longer reports
+either ROM. The PCC GPU recovery machine (`VPhonePCCGPURecovery`) uses the
+bundled ROMs too.
 
 ## The build
 

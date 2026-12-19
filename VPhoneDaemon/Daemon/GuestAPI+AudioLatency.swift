@@ -5,7 +5,7 @@ import IcliKit
 
 /// What the Mac's output device adds after its mixer, which the sound plugin
 /// adds to the speaker's output latency so a guest player holds its picture
-/// back by as much as the sound is late. vphone-vm reads it from CoreAudio
+/// back by as much as the sound is late. vphone-hv reads it from CoreAudio
 /// and sends it after every connect and whenever the Mac's output changes.
 ///
 /// It is stored as `VPhoneVirtIOSoundHostLatency` in `com.apple.coreaudio`

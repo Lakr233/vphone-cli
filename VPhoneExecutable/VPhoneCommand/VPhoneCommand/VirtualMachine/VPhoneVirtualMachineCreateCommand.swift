@@ -11,8 +11,8 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         abstract: "Create a VM end-to-end (prepare → patch → restore → CFW → first boot)",
         discussion: """
         Runs the full custom-firmware pipeline for a new VM. Requires an internet connection \
-        to download IPSWs, a macOS host that is not itself a VM, and sudo to install custom \
-        firmware.
+        to download IPSWs, a Mac that passes host preflight (macOS 15.2 or later, an Apple M3 \
+        chip or newer, not itself a VM), and sudo to install custom firmware.
 
         By default the pipeline builds a template instead of the VM: a machine in \
         <library>/.templates that never boots, keyed by the guest device, the iOS and cloudOS \
@@ -73,13 +73,11 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
     var preset: String?
     @Option(name: .long, help: "CPU cores (default 8)") var cpu: UInt?
     @Option(name: .long, help: "Memory (MB, default 8192)") var memory: UInt64?
-    @Option(name: [.customShort("n"), .long], help: "Network mode: nat (default) | bridged | tunnel | none")
+    @Option(name: [.customShort("n"), .long], help: "Network mode: nat (default) | tunnel | none")
     var network: String?
     @Option(name: .long, help: "Unlock the guest when it starts: on | off (default)")
     var unlockAtStartup: String?
     @Flag(name: .long, help: "Give the guest a USB Bluetooth dongle from the Mac at boot") var hardwareBluetooth = false
-    @Option(name: .long, help: "Virtualization backend: hypervisor (default, Full-SIP) | pv3 (Virtualization.framework PV=3)")
-    var backend: VPhoneBackend?
     @Option(help: ArgumentHelp("Clone the VM from this template (vm template list)", valueName: "id"))
     var template: String?
     @Flag(help: "Build the VM on its own, with SEP and Data volume keys of its own, instead of from a template")
@@ -243,17 +241,14 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
             .automatic
         }
 
-        let selectedBackend = backend ?? .default
-
-        // Resolve the boot launcher up front for the target backend (default
-        // `hypervisor` = Full-SIP `vphone-hv`, needing zero PV=3/AMFI checks
-        // for both DFU restore and normal boot).
-        // A clone from a named template that skips its first boot starts no
-        // guest at all.
+        // The host preflight runs up front, before any download or restore:
+        // the DFU restore and the first boot both start the guest in
+        // `vphone-hv`. A clone from a named template that skips its first
+        // boot starts no guest at all.
         let launcher: VPhoneGuestLaunchPlanner? = if case .identifier = templateUse, skipFirstBoot {
             nil
         } else {
-            try VPhoneGuestLaunchPlanner(backend: selectedBackend)
+            try VPhoneHostPreflight.check()
         }
 
         var sources = VPhoneFirmwareSources(iphoneSource: nil, cloudosSource: nil)
@@ -322,7 +317,6 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
             skipsFirstBoot: skipFirstBoot,
             bootstrapLayout: bootstrap,
             slimming: slimming.resolve(),
-            backend: selectedBackend,
         ))
         if let created = try? lib.library.bundle(named: name) {
             VPhonePatchPresetStore.warnOnBluetoothMismatch(created)

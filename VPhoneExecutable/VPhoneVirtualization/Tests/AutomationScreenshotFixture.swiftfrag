@@ -2,34 +2,31 @@ import AppKit
 import Foundation
 import ImageIO
 
-@MainActor final class FixtureDisplay {
-    let frame: CGImage
-    var sizeInPixels: CGSize { CGSize(width: frame.width, height: frame.height) }
-    var onCapture: (() -> Void)?
-    init(_ frame: CGImage) { self.frame = frame }
-}
-
-@MainActor enum VPhoneGraphicsDisplayCapture {
-    static func capture(_ display: FixtureDisplay) async -> CGImage? {
-        display.onCapture?()
-        return display.frame
-    }
-}
-
 @MainActor final class FixtureHypervisorBackend {
-    var displaySize: (Int, Int) = (0, 0)
-    func captureDisplayCGImage() -> CGImage? { nil }
+    var frame: CGImage?
+    var displaySize: (Int, Int)
+    var onCapture: (() -> Void)?
+
+    init(_ frame: CGImage) {
+        self.frame = frame
+        displaySize = (frame.width, frame.height)
+    }
+
+    func captureDisplayCGImage() -> CGImage? {
+        onCapture?()
+        return frame
+    }
 }
 
 @MainActor final class FixtureVirtualMachine {
     var displayPixelSize: CGSize?
-    var hypervisorBackend: FixtureHypervisorBackend?
+    let hypervisorBackend: FixtureHypervisorBackend
+    init(_ hypervisorBackend: FixtureHypervisorBackend) { self.hypervisorBackend = hypervisorBackend }
 }
 
 @MainActor final class FixtureView {
     var activePanelPixels: CGSize?
-    var recordingGraphicsDisplay: FixtureDisplay?
-    var displayPixelSize: CGSize? { recordingGraphicsDisplay?.sizeInPixels }
+    var displayPixelSize: CGSize?
     var displayedOrientation = VPhoneDisplayOrientation.portrait
     var tapPoint: CGPoint?
     var swipePoints: [CGPoint] = []
@@ -96,14 +93,10 @@ import ImageIO
     let control: FixtureControl?
     var windowedView: FixtureView?
     var virtualMachine: FixtureVirtualMachine?
-    var graphicsDisplays: [FixtureDisplay]
-    var screenshotDisplay: FixtureDisplay?
     let screenRecorder: FixtureRecorder
 
     init(frame: CGImage, directory: URL) {
-        let display = FixtureDisplay(frame)
-        graphicsDisplays = [display]
-        screenshotDisplay = display
+        virtualMachine = FixtureVirtualMachine(FixtureHypervisorBackend(frame))
         screenWidth = frame.width
         screenHeight = frame.height
         screenRecorder = FixtureRecorder(directory: directory)
@@ -116,7 +109,7 @@ import ImageIO
         return control
     }
 
-    func captureScreenImage() async -> CGImage? { screenshotDisplay?.frame }
+    func captureScreenImage() async -> CGImage? { virtualMachine?.hypervisorBackend.frame }
     func touchControl() throws -> FixtureControl { try connectedControl() }
 }
 

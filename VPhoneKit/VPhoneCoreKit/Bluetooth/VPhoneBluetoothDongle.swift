@@ -92,7 +92,7 @@ public struct VPhoneUSBRegistryEntry: Sendable, Equatable {
     }
 }
 
-/// What vphone-vm does at boot with the dongles that are plugged in.
+/// What vphone-hv does at boot with the dongles that are plugged in.
 public enum VPhoneBluetoothDongleChoice: Sendable, Equatable {
     case use(VPhoneBluetoothDongle), choose([VPhoneBluetoothDongle]), confirmClaimed([VPhoneBluetoothDongle]), confirmNone, fail(String)
 

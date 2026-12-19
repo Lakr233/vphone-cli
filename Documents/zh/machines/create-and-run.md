@@ -41,8 +41,7 @@ vphone-cli vm create myphone \
 | `--preset` | 补丁预设名称，或预设 plist 的路径（默认 `standard`）。运行 `fw patches` 查看每个预设应用哪些补丁。 |
 | `--cpu` | CPU 核心数（默认 8）。 |
 | `--memory` | 内存，单位为 MB（默认 8192）。 |
-| `--backend` | 虚拟化后端：`hypervisor`（默认，Full SIP `vphone-hv`）或 `pv3`（高级安全研究 `vphone-vm`）。 |
-| `--network` | `nat`（默认）、`bridged`、`tunnel` 或 `none`。 |
+| `--network` | `nat`（默认）、`tunnel` 或 `none`。 |
 | `--unlock-at-startup` | `on` 或 `off`（默认）。 |
 | `--no-template` | 单独构建虚拟机，不从模板克隆。 |
 | `--skip-first-boot` | 跳过最后的启动，适用于由调用方自行启动虚拟机的情况。 |
@@ -73,14 +72,16 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 `vm launch --detach [--timeout <seconds>]` 会在独立的会话中启动虚拟机，因此关闭终端不会停止它，并会等待 vphoned。它会打印 `pid <n>` 和 `log <path>`，把虚拟机的输出追加到 `~/Library/Logs/vphone-launchpad/<name>.log`（非默认库使用 `<name>-<digest>.log`；该文件在每次启动时都会被截断，也就是 `vphone-launchpad-cli vm log <name>` 读取的文件），随后打印 `vphoned answered after <n>s` 并以 0 退出。如果虚拟机先退出，或日志显示内核 panic，或在 vphoned 响应之前超过 `--timeout`（默认 300），它会以 1 退出。panic 或超时会让虚拟机继续运行；请用 `vphone-cli vm stop <name>` 停止它。已在使用中的虚拟机会被拒绝并以 1 退出，而且 `--detach` 不能与 `--dfu` 一起使用。
 
-`vphone-cli vm stop` 在两个后端（`--backend hypervisor` 和 `--backend pv3`）上都会先通过 vphoned 请求客户机正常关机（`system.shutdown`），如果超时仍未退出，再向虚拟机进程发送信号。
+以下操作都会正常关闭客户机（vphoned `system.shutdown`）：
 
-关闭窗口或按快捷键时的行为取决于后端：
+- 关闭虚拟机窗口
+- ⌘Q
+- `vm stop`
+- 在运行 `vm launch` 的终端中按 Control-C
 
-- **`vphone-hv`（`--backend hypervisor`，默认）：**关闭 GUI 窗口、按 ⌘Q 或在 `vm launch` 终端中按 Control-C 会直接停止 `Hypervisor.framework` VMM（并在退出时刷盘）。如需先通过 `vphoned` 执行客户机正常关机（`system.shutdown`），请运行 `vphone-cli vm stop <name>`。
-- **`vphone-vm`（`--backend pv3`）：**关闭虚拟机窗口、按 ⌘Q、`vm stop` 以及在 `vm launch` 终端中按 Control-C 都会先发送 vphoned `system.shutdown`。客户机停止后虚拟机即结束；如果 15 秒后仍未停止，也会结束。vphoned 无法代为响应的客户机（例如处于 DFU 或仍在启动中）会像拔掉电源一样立即关闭。再按一次 Control-C 会直接关闭，不再等待。
+客户机停止后虚拟机即结束；如果 15 秒后仍未停止，也会结束。vphoned 无法代为响应的客户机（例如处于 DFU 或仍在启动中）会像拔掉电源一样立即关闭。再按一次 Control-C 会直接关闭，不再等待。
 
-`vm stop` 只向虚拟机自己的进程发送信号，即 `vphone-hv`、`vphone-vm` 和 Virtualization 的虚拟机服务。其他打开了磁盘的程序（例如正在计算磁盘大小的 Launchpad、聚焦或备份工具）会被列出名称，但不会被终止。无论虚拟机是正常关机、因 SIGINT 退出还是被强制终止，`vm stop` 随后都会等待约 3 秒（另加每次查找所用的时间），让它的进程退出，并释放该虚拟机的磁盘、SEP 存储和 nvram 文件以及控制套接字。如果仍有这样的进程未退出，或控制套接字仍在使用中，`vm stop` 会在标准错误中列出它并以 1 退出；否则输出 `stopped` 并以 0 退出。
+`vm stop` 只向虚拟机自己的进程发送信号：`vphone-hv`，以及仍在 2.x bundle 下运行的虚拟机的 `vphone-vm` 和 Virtualization 的虚拟机服务。其他打开了磁盘的程序（例如正在计算磁盘大小的 Launchpad、聚焦或备份工具）会被列出名称，但不会被终止。无论虚拟机是正常关机、因 SIGINT 退出还是被强制终止，`vm stop` 随后都会等待约 3 秒（另加每次查找所用的时间），让它的进程退出，并释放该虚拟机的磁盘、SEP 存储和 nvram 文件以及控制套接字。如果仍有这样的进程未退出，或控制套接字仍存在，`vm stop` 会在标准错误中列出它并以 1 退出；否则输出 `stopped` 并以 0 退出。
 
 ## 控制套接字
 

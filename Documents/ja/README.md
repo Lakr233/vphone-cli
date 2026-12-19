@@ -8,8 +8,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | --- | --- |
 | [概要](get-started/overview.md) | vphone の概要、必要な環境、同梱されるプログラム |
 | [クイックスタート](get-started/quick-start.md) | Launchpad またはコーディングエージェントで最初の仮想マシンを作る |
-| [ホストの設定](get-started/host-setup.md) | `VPhoneHypervisor` による Full SIP 設定（`com.apple.security.hypervisor` のみ） |
-| [旧ホスト設定（SIP / PV=3）](get-started/legacy-sip-host-setup.md) | 旧 `vphone-vm` 向け SIP 緩和と `vphone-escalator` のアーカイブ |
+| [ホストの設定](get-started/host-setup.md) | Mac に必要なもの：M3 以降、macOS 15.2 以降、SIP は有効のまま |
 | [ダウンロード](get-started/downloads.md) | 公証済みの Launchpad バージョンと対応する `VPhone.bundle` バージョン |
 
 ## マシン
@@ -17,13 +16,12 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | ページ | 内容 |
 | --- | --- |
 | [作成と実行](machines/create-and-run.md) | ターミナルでの仮想マシンの作成、起動、停止 |
-| [ブート ROM](machines/boot-roms.md) | OpenAVB/OpenSEP と Apple の ROM の切り替え |
 | [自動化 API](machines/automation-api.md) | 任意で有効にできるローカルの HTTP と WebSocket インターフェース |
 | [Bluetooth HCI トランスポート](machines/bluetooth-hci.md) | Mac に接続した USB Bluetooth ドングルでゲストに本物の Bluetooth を与える |
 | [デバイス名と時計](machines/device-name-and-clock.md) | ゲストが仮想マシン名と Mac の時計から受け取るもの |
 | [パッケージ環境](machines/package-environment.md) | ゲストへのパッケージマネージャのインストールと削除 |
 | [Cryptex](machines/cryptexes.md) | trusted darwinOS ゲストへの独自プログラムの cryptex としてのインストール |
-| [メモリダンプ](machines/memory-dumps.md) | 実行中のゲストのメモリとレジスタ、物理 RAM、または 1 つのプロセスのメモリを LLDB やオフライン解析用に保存する |
+| [メモリダンプ](machines/memory-dumps.md) | 実行中のゲストの物理 RAM、または 1 つのプロセスのメモリを LLDB やオフライン解析用に保存する |
 
 ## ファームウェアとデバイス
 
@@ -51,12 +49,11 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | ページ | 内容 |
 | --- | --- |
 | [ネットワークモード](networking/overview.md) | モードの選択、実行中の仮想マシンのネットワーク切断 |
-| [トンネルモード](networking/tunnel.md) | VPN やプロキシアプリを使っている Mac |
-| [MAC アドレスと IP アドレス](networking/addresses.md) | 保存された MAC、古いリース、固定アドレス |
+| [トンネルモード](networking/tunnel.md) | SOCKS5 プロキシを経由するゲストの接続と、ゲストのネットワークの仕組み |
+| [MAC アドレスと IP アドレス](networking/addresses.md) | 保存された MAC と固定アドレス |
 | [ポート転送](networking/port-forwarding.md) | Mac のポートをゲストに転送する |
 | [カスタム CA 証明書](networking/custom-ca.md) | `vm ca` でゲストにルート CA を信頼させる |
 | [ネットワーク上の名前](networking/names.md) | ゲストの `.local` 名と、ゲスト内での Mac の名前 |
-| [マシン同士の通信](networking/peers.md) | 1 つの共有ネットワーク上の `nat` マシン |
 
 ## Launchpad とバンドル
 

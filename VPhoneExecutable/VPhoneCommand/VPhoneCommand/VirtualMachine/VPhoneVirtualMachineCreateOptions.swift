@@ -56,9 +56,6 @@ public extension VPhoneVirtualMachineCreator {
         /// What a template built for this create is slimmed of; part of the
         /// key it is looked up by.
         public var slimming: VPhoneMachineTemplateSlimming
-        /// Virtualization backend for the created machine (`hypervisor` by default,
-        /// requiring only public `com.apple.security.hypervisor`, or `pv3`).
-        public var backend: VPhoneBackend
 
         public init(
             name: String,
@@ -84,7 +81,6 @@ public extension VPhoneVirtualMachineCreator {
             skipsFirstBoot: Bool = false,
             bootstrapLayout: String? = nil,
             slimming: VPhoneMachineTemplateSlimming = VPhoneTemplateSlimmingRequest.defaultSlimming,
-            backend: VPhoneBackend = .default,
         ) {
             self.name = name
             self.iphoneSource = iphoneSource
@@ -109,7 +105,6 @@ public extension VPhoneVirtualMachineCreator {
             self.skipsFirstBoot = skipsFirstBoot
             self.bootstrapLayout = bootstrapLayout
             self.slimming = slimming
-            self.backend = backend
         }
     }
 }

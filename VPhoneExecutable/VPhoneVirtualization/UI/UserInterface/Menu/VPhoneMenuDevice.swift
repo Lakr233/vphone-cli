@@ -1,5 +1,4 @@
 import AppKit
-import LocalAuthentication
 import VPhoneCoreKit
 
 // MARK: - Device Menu
@@ -170,18 +169,7 @@ extension VPhoneMenuController {
         // guest presented in the last second.
         let frameRateItem = makeItem("Show Frame Rate", action: #selector(toggleFrameRateDisplay))
         frameRateItem.state = VPhoneFrameRateDisplay.isEnabled ? .on : .off
-        frameRateItem.isEnabled = VPhoneFrameRateMeter.isSupported
         menu.addItem(frameRateItem)
-        let tidItem = makeItem("Touch ID Home Forwarding", action: #selector(toggleTouchIDForwarding))
-        if hasTouchID {
-            let tidEnabled = !UserDefaults.standard.bool(forKey: "touchIDForwardingDisabled")
-            tidItem.state = tidEnabled ? .on : .off
-        } else {
-            tidItem.isEnabled = false
-            tidItem.state = .off
-        }
-        touchIDMenuItem = tidItem
-        menu.addItem(tidItem)
         menu.addItem(NSMenuItem.separator())
         addUDIDItems(to: menu)
         menu.addItem(NSMenuItem.separator())
@@ -565,13 +553,6 @@ extension VPhoneMenuController {
         }
     }
 
-    @objc func toggleTouchIDForwarding() {
-        guard let monitor = touchIDMonitor, let item = touchIDMenuItem else { return }
-        monitor.isEnabled.toggle()
-        item.state = monitor.isEnabled ? .on : .off
-        UserDefaults.standard.set(!monitor.isEnabled, forKey: "touchIDForwardingDisabled")
-    }
-
     // MARK: - visionOS Environment
 
     func buildVisionOSImmersionMenu() -> NSMenuItem {
@@ -625,13 +606,5 @@ extension VPhoneMenuController {
             }
             updateVisionOSImmersionMenuState()
         }
-    }
-}
-
-private extension VPhoneMenuController {
-    var hasTouchID: Bool {
-        let ctx = LAContext()
-        ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        return ctx.biometryType == .touchID
     }
 }

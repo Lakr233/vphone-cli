@@ -236,7 +236,7 @@
                 expectedDisplayID: 23, expectedPointScale: 3,
                 savedPath: landscapePNG, expectedFileType: "public.png",
             )
-            // Landscape cannot use raw portrait VZ display capture, so lossless is omitted.
+            // Landscape cannot use the raw portrait display capture, so lossless is omitted.
             precondition((landscapePNGReply["result"] as! [String: Any])["lossless"] == nil)
         }
 
@@ -318,11 +318,12 @@
         }
         control.modes = modes
 
-        let display = server.screenshotDisplay!
-        let other = FixtureDisplay(original)
-        for inventory in [[other, display], [other]] {
-            server.graphicsDisplays = inventory
-            display.onCapture = { preconditionFailure("ambiguous host display was captured") }
+        // A host display of another size than the panel, or no host frame, falls back to the guest's JPEG.
+        let display = server.virtualMachine!.hypervisorBackend
+        for (size, image) in [((2796, 1290), original), ((1290, 2796), nil)] as [((Int, Int), CGImage?)] {
+            display.displaySize = size
+            display.frame = image
+            display.onCapture = image == nil ? nil : { preconditionFailure("a host display of another size was captured") }
             var usedGuest = false
             control.onScreenshotJPEG = { usedGuest = true }
             let fallback = await response(pngRequest)
@@ -332,7 +333,8 @@
         }
         display.onCapture = nil
         control.onScreenshotJPEG = nil
-        server.graphicsDisplays = [display]
+        display.displaySize = (1290, 2796)
+        display.frame = original
 
         // 8. Mid-capture display or orientation changes MUST fail closed on both PNG and JPEG paths.
         func requireRejected(_ request: [String: Any]) async {
@@ -341,25 +343,16 @@
             precondition((reply["error"] as? String)?.contains("geometry") == true)
         }
 
-        // 8a. PNG path: host display list changes mid-capture.
-        display.onCapture = { server.graphicsDisplays = [display, other] }
+        // 8a. PNG path: the host frame changes size mid-capture.
+        display.onCapture = { display.frame = landscapeImage }
         await requireRejected(pngRequest)
-        server.graphicsDisplays = [display]
+        display.frame = original
 
-        // Display inventory must remain unique even without guest metadata.
+        // 8b. The host frame must still match the panel without guest metadata.
         control.metrics = [:]
         await requireRejected(pngRequest)
         control.metrics = metrics
-        server.graphicsDisplays = [display]
-
-        // 8b. PNG path: host display switches mid-capture.
-        display.onCapture = {
-            server.graphicsDisplays = [other]
-            server.screenshotDisplay = other
-        }
-        await requireRejected(pngRequest)
-        server.graphicsDisplays = [display]
-        server.screenshotDisplay = display
+        display.frame = original
 
         // 8c. PNG path: orientation rotates mid-capture.
         display.onCapture = {
@@ -413,15 +406,6 @@
         control.jpegData = landscapeJPEG
         await requireRejected(["t": "screenshot", "save": false])
         control.jpegData = jpegData(for: original)
-
-        let transitions: [(FixtureDisplay?, FixtureDisplay?)] = [(display, other), (display, nil), (nil, display)]
-        for (before, after) in transitions {
-            server.screenshotDisplay = before
-            control.onScreenshotJPEG = { server.screenshotDisplay = after }
-            await requireRejected(["t": "screenshot", "save": false])
-        }
-        server.screenshotDisplay = display
-        control.onScreenshotJPEG = nil
 
         // 9. Cropped active viewport reports cropped geometry and omits display_id.
         let croppedSize = CGSize(width: 900, height: 1800)

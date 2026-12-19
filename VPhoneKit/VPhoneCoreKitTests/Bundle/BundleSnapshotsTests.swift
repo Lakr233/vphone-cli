@@ -13,11 +13,10 @@ struct BundleSnapshotsTests {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let rom = root.appendingPathComponent("rom.bin")
-        try Data([0xAA]).write(to: rom)
         let bundle = try VPhoneBundleOperations.create(
-            .init(name: "vm", cpuCount: 2, memoryMB: 1024, diskSizeGB: 1, romSource: rom, sepromSource: rom),
+            .init(name: "vm", cpuCount: 2, memoryMB: 1024, diskSizeGB: 1),
             in: VPhoneLibrary(root: root),
+            resources: .romFixture(in: root),
         )
         try write([1, 2, 3], to: "Disk.img", in: bundle)
         try write([4, 5, 6], to: "SEPStorage", in: bundle)

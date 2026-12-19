@@ -10,7 +10,7 @@
 vphone-cli vm launch myphone --api-listen 127.0.0.1:8765
 ```
 
-가상 머신이 시작되면 `vphone-vm`이 주소와 token을 출력합니다.
+가상 머신이 시작되면 `vphone-hv`가 주소와 token을 출력합니다.
 
 ```text
 [api] HTTP/WebSocket API: http://127.0.0.1:8765
@@ -28,7 +28,7 @@ vphone-cli vm launch myphone --api-listen 127.0.0.1:8765
 
 ## token
 
-token은 시작할 때마다 새로 만들어지며, 32바이트 난수를 16진수로 표현한 값입니다. 고정된 token을 사용하려면 시작하기 전에 `VPHONE_API_TOKEN`을 설정하세요. `vphone-cli vm launch`는 자신의 환경 변수를 `vphone-vm`에 그대로 넘깁니다. 값은 `A-Z a-z 0-9 - . _ ~`로 이루어진 16~256자여야 하며, 비어 있지 않은 다른 값이면 시작이 중단됩니다.
+token은 시작할 때마다 새로 만들어지며, 32바이트 난수를 16진수로 표현한 값입니다. 고정된 token을 사용하려면 시작하기 전에 `VPHONE_API_TOKEN`을 설정하세요. `vphone-cli vm launch`는 자신의 환경 변수를 `vphone-hv`에 그대로 넘깁니다. 값은 `A-Z a-z 0-9 - . _ ~`로 이루어진 16~256자여야 하며, 비어 있지 않은 다른 값이면 시작이 중단됩니다.
 
 token은 다음 중 어느 형식으로든 보낼 수 있습니다.
 

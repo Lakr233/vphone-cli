@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 import os
-import Virtualization
 import VPhoneCoreKit
 
 /// The VM UI's direct HTTP client over VSOCK. It does not open a host TCP
@@ -85,8 +84,7 @@ final class VPhoneGuestControl {
     /// gives the guest its own back.
     @ObservationIgnored var guestDeviceName: String?
     /// Names the guest resolves locally, worked out on each connect (the Mac's
-    /// name or a bridged address can change while the VM runs). Nil sends
-    /// nothing.
+    /// name can change while the VM runs). Nil sends nothing.
     @ObservationIgnored var guestStaticNames: (() -> [VPhoneNetworking.StaticName])?
     /// Whether to wake the guest and dismiss its Lock Screen when a vphoned
     /// that has just started connects, from the manifest. Read at each connect,
@@ -530,7 +528,7 @@ final class VPhoneGuestControl {
         }
     }
 
-    /// `edge` is the screen edge the touch started at, in `_VZTouch` swipeAim
+    /// `edge` is the screen edge the touch started at, in swipeAim
     /// encoding (1 top, 2 bottom, 4 right, 8 left, 0 none). A guest with
     /// `touch_edge` injects such a touch with the digitizer edge flags UIKit's
     /// screen-edge gestures (home, Control Center) require.
@@ -548,10 +546,8 @@ final class VPhoneGuestControl {
         enqueueInput("input.touch", params: params)
     }
 
-    /// Whether the guest can inject a touch carrying screen-edge flags. The
-    /// VZ USB touchscreen cannot: its HID report has no field for them, so
-    /// `_VZTouch`'s swipeAim never reaches the guest and SpringBoard's
-    /// bottom-edge home gesture does not start.
+    /// Whether the guest can inject a touch carrying screen-edge flags, which
+    /// SpringBoard's bottom-edge home gesture needs.
     var supportsEdgeTouch: Bool {
         isConnected && guestCapabilities.contains("touch_edge")
     }

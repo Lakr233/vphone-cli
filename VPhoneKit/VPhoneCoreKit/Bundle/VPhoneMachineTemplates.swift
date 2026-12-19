@@ -420,7 +420,7 @@ public struct VPhoneMachineTemplateBuild: Sendable {
 ///
 /// A template must never boot once it is frozen: a clone made before such a
 /// boot would diverge from it in every block the boot wrote, and every clone
-/// made after it would inherit that boot's state. `vphone-vm` and `vm launch`
+/// made after it would inherit that boot's state. `vphone-hv` and `vm launch`
 /// refuse a frozen template.
 public enum VPhoneMachineTemplates {
     public static let directoryName = ".templates"

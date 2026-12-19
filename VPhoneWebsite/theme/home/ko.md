@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: vphone
   text: Mac에서 가상 iPhone 실행하기
-  tagline: Apple Silicon에서 Full SIP(Hypervisor.framework) 또는 구버전 PV=3으로 iOS와 cloudOS를 실행합니다. 보안 연구, 리버스 엔지니어링, 디버깅에 사용합니다.
+  tagline: Apple Silicon(M3 이상)에서 SIP를 완전히 활성화한 채 Hypervisor.framework로 iOS와 cloudOS를 실행합니다. 보안 연구, 리버스 엔지니어링, 디버깅에 사용합니다.
   actions:
     - theme: brand
       text: 빠른 시작
@@ -18,7 +18,7 @@ hero:
 
 features:
   - title: 설정
-    details: VPhoneHypervisor 기반 Full SIP 호스트 설정, 요구 사항 및 구버전 PV=3 보관 안내.
+    details: 요구 사항과 Launchpad에서 진행하는 네 단계. SIP는 완전히 활성화된 상태로 유지됩니다.
     link: /ko/get-started/quick-start
   - title: 기본 사용법
     details: VM 생성, 시작, 백업, 펌웨어 선택, 네트워크 설정.

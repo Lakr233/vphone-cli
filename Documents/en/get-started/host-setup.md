@@ -1,29 +1,38 @@
 # Host Setup
 
-Boot existing or template-based `vphone` VMs (`vm create --template`, `vm launch`) on an Apple Silicon Mac with **Full System Integrity Protection (`csrutil status: enabled`)** via `vphone-hv` — no macOS Recovery changes, no `csrutil` flags, no `nvram boot-args`, and no AMFI allowlist required. Restoring a brand-new VM from raw IPSWs (DFU restore via `vphone-vm --dfu`) currently still uses the legacy PV=3 backend; see [Legacy Host Setup (SIP Relaxation / PV=3)](legacy-sip-host-setup.md) for that workflow.
+Check that your Mac can run vphone. vphone runs guests with `vphone-hv`, which uses Apple's public `Hypervisor.framework`, so System Integrity Protection (SIP) stays fully enabled.
 
-You need an Apple Silicon Mac (M3 / M4 / M5 / M6 verified) running macOS 15 or newer.
+## Requirements
 
-## Recommended: Full SIP with `VPhoneHypervisor` (`vphone-hv`, default backend)
+- An Apple Silicon Mac with an M3 chip or newer. vphone is checked on M3, M4, M5 and M6.
+- macOS 15.2 or newer.
+- A physical Mac. `vphone-hv` does not run inside a macOS VM.
 
-`VPhoneHypervisor` ships inside `VPhone.bundle/Contents/MacOS/vphone-hv` as the default `vphone-cli` backend (`--backend hypervisor`) and also builds standalone. It runs unmodified Apple `vresearch1` / `vphone600` (`SPTM -> TXM -> XNU -> arm64e EL0`) stacks directly on Apple's public `Hypervisor.framework` using **only** the public `com.apple.security.hypervisor` entitlement. Booting existing or template-based VMs runs entirely under Full SIP, while DFU restore from raw IPSWs continues to use `vphone-vm --dfu` (`--backend pv3`).
+You do not change any host security setting: no macOS Recovery, no `csrutil` and no boot-args.
 
-### Requirements
+## Macs with M1 or M2
 
-- **Full SIP enabled** (`csrutil status` reports `System Integrity Protection status: enabled.`).
-- **Xcode Command Line Tools** (`xcode-select --install`) for standalone builds — full Xcode, Python, and Homebrew are not required at runtime.
+vphone 3.0 does not run on M1 or M2. Keep using a 2.x release on those Macs. 2.x releases stay available for download; see [Downloads](downloads.md#version-2x). They need SIP relaxed, as described in [the 2.21 manual's Host Setup](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/en/get-started/host-setup.md).
 
-### Using `vphone-cli` under Full SIP
+## Check the Mac
+
+`vphone-hv` ships in `VPhone.bundle/Contents/MacOS` and carries only the public `com.apple.security.hypervisor` entitlement. Every machine runs on it: `vm create`, `vm launch`, DFU restore, template setup and **New Machine** in Launchpad.
+
+Check that it can start on this Mac:
 
 ```sh
-vphone-cli host preflight                         # verifies vphone-hv (hypervisor) under Full SIP
-vphone-cli vm create myphone --template <id>      # clones and boots from a template under Full SIP
-vphone-cli vm launch myphone                      # launches with vphone-hv (default backend)
-vphone-cli vm config myphone --backend pv3        # switch one VM to PV=3 advanced research mode
-vphone-cli vm config myphone --backend hypervisor # switch back to Full-SIP hypervisor backend
+vphone-cli host preflight
 ```
 
-### Standalone build and entitlement check
+The preflight fails when the Mac has an M1 or M2 chip, runs a macOS older than 15.2, or is itself a VM, or when `vphone-hv` is missing its entitlement.
+
+## Administrator password
+
+Creating a machine from IPSWs asks for an administrator password once, because `cfw install` mounts the guest disk as root. Launchpad does this through its helper. Cloning a machine from an existing template and running a machine need no root.
+
+## Build vphone-hv on its own
+
+`VPhoneHypervisor` also builds outside the Xcode workspace. It needs only the Xcode Command Line Tools (`xcode-select --install`):
 
 ```sh
 cd VPhoneHypervisor
@@ -31,42 +40,17 @@ make clean && make
 codesign -d --entitlements - ./vphone-hv
 ```
 
-The signed binary carries only:
+The only entitlement listed is:
 
 ```xml
 com.apple.security.hypervisor = true
 ```
 
-### Run a guest under Full SIP
-
-Stage firmware files (`.im4p`, `.img4`, or unwrapped `.raw` — auto-detected) plus `OpenSEP.bin` into a directory (e.g. `./fw`), then run:
-
-```sh
-# Dual-core CloudOS boot (VirtIO-PCI + Metal ParavirtualizedGraphics + OpenSEP)
-./vphone-hv --fw-dir ./fw --smp 2 --png frame.png --wd 16
-
-# Quad-core AP SMP (4 AP vCPUs + OpenSEP = 5 concurrent vCPUs)
-./vphone-hv --fw-dir ./fw --smp 4 --png frame.png --wd 14
-
-# Concurrent real Apple SEPOS in TZ0 alongside dual-core XNU
-./vphone-hv --fw-dir ./fw --smp 2 --sepos-preboot --png frame.png --wd 16
-
-# Direct PCIe VirtIO-blk APFS root boot (4 GiB DRAM, no RAMDisk)
-./vphone-hv --fw-dir ./fw --smp 2 --dram-mb 4096 --boot-disk \
-  --disk /path/to/Disk.img --boot-manifest-hash <96-hex-char-uuid> --wd 30
-```
-
-See the [`VPhoneHypervisor` manual](../../../VPhoneHypervisor/README.md) and the [Full-SIP verification report](../../../Research/Host/sip_free_hypervisor_vphone600_verification.md) for architecture details and the multi-generation Apple Silicon compatibility matrix.
-
-## Legacy backend: `Virtualization.framework` PV=3 (`vphone-vm`)
-
-The older `VPhone.bundle` (`vphone-vm`) and Launchpad PV=3 backend relies on Apple-private `Virtualization.framework` entitlements, which require booting into macOS Recovery (`csrutil enable --without debug` and `csrutil allow-research-guests enable`) plus `vphone-escalator` allowlisting.
-
-Those instructions are preserved in **[Legacy Host Setup (SIP Relaxation / PV=3)](legacy-sip-host-setup.md)**.
+To run the standalone binary on staged firmware, see the [`VPhoneHypervisor` manual](../../../VPhoneHypervisor/README.md). The [Full-SIP verification report](../../../Research/Host/sip_free_hypervisor_vphone600_verification.md) has the test matrix.
 
 ## See also
 
-- [Legacy Host Setup (SIP Relaxation / PV=3)](legacy-sip-host-setup.md)
 - [Quick Start](quick-start.md)
+- [Downloads](downloads.md)
 - [Create and Run a VM](../machines/create-and-run.md)
 - [Troubleshooting](../help/troubleshooting.md)

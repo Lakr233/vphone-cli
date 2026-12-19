@@ -1,22 +1,11 @@
 import Foundation
 import SystemConfiguration
-import Virtualization
 
 // MARK: - Errors
 
 public enum VPhoneNetworkingError: Error, Equatable {
-    /// hostOnly has no native Virtualization.framework attachment.
+    /// No mode realizes hostOnly.
     case hostOnlyUnsupported
-    case peerNATUnsupported
-    /// A bridge interface was requested but no such interface exists on the host.
-    case bridgeInterfaceNotFound(requested: String, available: [String])
-    /// bridged mode was selected but the host exposes no bridgeable interfaces.
-    case noBridgeInterfaces
-    /// bridged mode was selected, no interface was named, and this process is
-    /// not the one that can enumerate them.
-    case bridgeInterfaceMustBeNamed
-    /// `--bridge-interface` was given without selecting bridged mode.
-    case bridgeInterfaceWithoutBridgedMode
     /// A field that must be a dotted IPv4 address is not one.
     case invalidAddress(field: String, value: String)
     case invalidPrefixLength(Int)
@@ -26,11 +15,6 @@ public enum VPhoneNetworkingError: Error, Equatable {
     case addressNotPrivate(address: String, mode: String)
     case routerNotAssignable(router: String, subnet: String)
     case routerIsGuestAddress(String)
-    /// On a vmnet network the host owns the gateway address; the guest cannot
-    /// pick another one.
-    case natRouterFixed(expected: String, subnet: String)
-    /// A `nat` address has to be on the Mac's shared NAT network.
-    case natAddressOffSharedNetwork(address: String, shared: String)
     case tooManyDNSServers(Int)
     /// `--gateway` or `--dns` was given while the address is left to DHCP.
     case settingWithoutAddress(String)
@@ -59,17 +43,7 @@ extension VPhoneNetworkingError: CustomStringConvertible, LocalizedError {
     public var description: String {
         switch self {
         case .hostOnlyUnsupported:
-            "Network mode 'hostOnly' is not supported. Use nat, bridged, tunnel, or none."
-        case .peerNATUnsupported:
-            "This macOS cannot let NAT machines reach each other. Set --nat-peers off and use an address on the isolated NAT network, or use bridged networking."
-        case let .bridgeInterfaceNotFound(requested, available):
-            "Bridge interface '\(requested)' not found. Available: \(available.isEmpty ? "none" : available.joined(separator: ", "))."
-        case .noBridgeInterfaces:
-            "Bridged mode needs a host network interface, but none are available. Use nat instead."
-        case .bridgeInterfaceMustBeNamed:
-            "Bridged mode requires an interface name because vphone-cli cannot list host interfaces. Pass one with --bridge-interface, for example --bridge-interface en0."
-        case .bridgeInterfaceWithoutBridgedMode:
-            "--bridge-interface is only valid with --network bridged."
+            "Network mode 'hostOnly' is not supported. Use nat, tunnel, or none."
         case let .invalidAddress(field, value):
             "'\(value)' is not a valid IPv4 address for \(field). Use the dotted form, for example 192.168.70.10."
         case let .invalidPrefixLength(length):
@@ -82,14 +56,10 @@ extension VPhoneNetworkingError: CustomStringConvertible, LocalizedError {
             "Gateway \(router) is not a usable address on \(subnet)."
         case let .routerIsGuestAddress(address):
             "The gateway and the guest cannot both be \(address)."
-        case let .natRouterFixed(expected, subnet):
-            "In nat mode the Mac is the gateway on \(subnet), at \(expected). Leave --gateway out, or set it to \(expected)."
-        case let .natAddressOffSharedNetwork(address, shared):
-            "\(address) is not on the Mac's shared NAT network \(shared), which nat mode uses for this machine (a machine that reaches the other NAT machines is on vmnet's second one; see --nat-peers). Pick an address on it, or use tunnel mode for another subnet."
         case let .tooManyDNSServers(count):
             "\(count) DNS servers is more than the guest takes. Give at most 4."
         case let .settingWithoutAddress(option):
-            "\(option) needs a fixed address. Set one with --ip, for example --ip 192.168.65.50/24."
+            "\(option) needs a fixed address. Set one with --ip, for example --ip 192.168.127.50/24."
         case let .invalidMACAddress(value):
             "'\(value)' is not a usable MAC address. Use aa:bb:cc:dd:ee:ff with the multicast bit clear, or 'random'."
         case let .invalidPortForward(value):
@@ -119,59 +89,6 @@ extension VPhoneNetworkingError: CustomStringConvertible, LocalizedError {
 
     public var errorDescription: String? {
         description
-    }
-}
-
-// MARK: - Host
-
-/// What the host contributes to a network plan, separated out so tests can
-/// describe a host other than the one they run on.
-public struct VPhoneNetworkHost: Equatable, Sendable {
-    /// The shared network vmnet runs for `VZNATNetworkDeviceAttachment`.
-    public var sharedNATSubnet: VPhoneIPv4Subnet
-    /// The Mac's own address on it: the guest's gateway and DNS proxy.
-    public var sharedNATHost: VPhoneIPv4Address
-
-    public init(sharedNATSubnet: VPhoneIPv4Subnet, sharedNATHost: VPhoneIPv4Address) {
-        self.sharedNATSubnet = sharedNATSubnet
-        self.sharedNATHost = sharedNATHost
-    }
-
-    /// The network vmnet runs for the machines that reach each other
-    /// (`reachesPeers`): a NAT attachment without interface isolation joins a
-    /// second shared network, the block right after the first one (192.168.65.0/24
-    /// beside 192.168.64.0/24), with the Mac at its first host.
-    public var peerNATSubnet: VPhoneIPv4Subnet {
-        VPhoneIPv4Subnet(containing: VPhoneIPv4Address(sharedNATSubnet.broadcast.raw &+ 1), prefixLength: sharedNATSubnet.prefixLength)
-            ?? sharedNATSubnet
-    }
-
-    public var peerNATHost: VPhoneIPv4Address {
-        peerNATSubnet.firstHost
-    }
-
-    /// The network a `nat` guest is on, and the Mac's address there.
-    public func natNetwork(reachesPeers: Bool) -> (subnet: VPhoneIPv4Subnet, host: VPhoneIPv4Address) {
-        reachesPeers ? (peerNATSubnet, peerNATHost) : (sharedNATSubnet, sharedNATHost)
-    }
-
-    /// vmnet's own default, used unless the host's preferences move it.
-    public static let defaultSharedNATHost = VPhoneIPv4Address(192, 168, 64, 1)
-
-    /// This Mac. The shared network can be moved with `Shared_Net_Address`
-    /// and `Shared_Net_Mask` in vmnet's preferences, so they are read rather
-    /// than assumed.
-    public static var current: VPhoneNetworkHost {
-        let plist = URL(fileURLWithPath: "/Library/Preferences/SystemConfiguration/com.apple.vmnet.plist")
-        let values = (try? Data(contentsOf: plist))
-            .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
-        let host = (values?["Shared_Net_Address"] as? String).flatMap(VPhoneIPv4Address.init(dotted:))
-            ?? defaultSharedNATHost
-        let mask = (values?["Shared_Net_Mask"] as? String).flatMap(VPhoneIPv4Address.init(dotted:))
-            ?? VPhoneIPv4Address(255, 255, 255, 0)
-        let subnet = VPhoneIPv4Subnet(containing: host, mask: mask)
-            ?? VPhoneIPv4Subnet(containing: host, prefixLength: 24)!
-        return VPhoneNetworkHost(sharedNATSubnet: subnet, sharedNATHost: host)
     }
 }
 
@@ -213,20 +130,20 @@ public enum VPhoneGuestIPv4Setting: Equatable, Sendable, CustomStringConvertible
 // MARK: - Plan
 
 /// Everything boot needs to build the guest's network, decided from the
-/// manifest without touching Virtualization so it can be tested.
+/// manifest without starting anything so it can be tested.
 public struct VPhoneNetworkPlan: Equatable, Sendable {
     public typealias PortForward = VPhoneVirtualMachineManifest.NetworkConfig.PortForward
 
     public enum Attachment: Equatable, Sendable {
         case none
-        /// `VZNATNetworkDeviceAttachment`, the Mac's shared vmnet network.
+        /// `nat`: the userspace network `VPhoneNetworking.userspaceConfiguration`
+        /// describes, without interception.
         case sharedNAT
-        case bridged(interface: String)
         case tunnel(VPhoneUserspaceNetworkConfiguration)
     }
 
     public let attachment: Attachment
-    /// Nil leaves the MAC to Virtualization.
+    /// Nil leaves the MAC to the VM process, which generates one.
     public let macAddress: VPhoneMACAddress?
     /// Nil when there is no NIC to configure.
     public let guestIPv4: VPhoneGuestIPv4Setting?
@@ -239,13 +156,8 @@ public struct VPhoneNetworkPlan: Equatable, Sendable {
     /// Whether vphoned registers this Mac's `.local` name with the guest's
     /// mDNSResponder, pointing at `macAddressForGuest`.
     public let resolvesMacName: Bool
-    /// In `nat`: whether the guest and the other machines on the shared
-    /// network reach each other (vmnet's interface isolation off).
-    public var reachesPeers = false
-    /// The address the guest reaches this Mac at: the shared network's host
-    /// address in `nat`, the gateway in `tunnel` (which carries it to the
-    /// Mac's loopback). Nil in `bridged`, where it is the Mac's address on the
-    /// bridged interface and only known at boot, and without a NIC.
+    /// The address the guest reaches this Mac at: the gateway, which carries
+    /// it to the Mac's loopback. Nil without a NIC.
     public let macAddressForGuest: VPhoneIPv4Address?
     /// Where forwarded ports go in `nat`: the fixed address, or nil to use
     /// whatever the guest reports. In `tunnel` the guest's lease.
@@ -274,7 +186,6 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
     }
 
     public var mode: NetworkMode?
-    public var bridgeInterface: String?
     public var mac: MACChange?
     public var address: AddressChange?
     /// `.some(nil)` returns the gateway to its default.
@@ -285,8 +196,6 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
     public var localHostName: String??
     /// Turn the guest's local record for the Mac's name on or off.
     public var resolvesMacName: Bool?
-    /// Let the guest reach the other machines on the shared network, or not.
-    public var reachesPeers: Bool?
     /// `.some(nil)` clears interception; `.some("host:port")` sets it. The
     /// string's grammar is the CLI's to validate.
     public var intercept: String??
@@ -304,14 +213,12 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
 
     public init(
         mode: NetworkMode? = nil,
-        bridgeInterface: String? = nil,
         mac: MACChange? = nil,
         address: AddressChange? = nil,
         router: String?? = nil,
         dns: [String]?? = nil,
         localHostName: String?? = nil,
         resolvesMacName: Bool? = nil,
-        reachesPeers: Bool? = nil,
         intercept: String?? = nil,
         interceptBlockQUIC: Bool? = nil,
         interceptUDP: Bool? = nil,
@@ -321,14 +228,12 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
         clearForwards: Bool = false,
     ) {
         self.mode = mode
-        self.bridgeInterface = bridgeInterface
         self.mac = mac
         self.address = address
         self.router = router
         self.dns = dns
         self.localHostName = localHostName
         self.resolvesMacName = resolvesMacName
-        self.reachesPeers = reachesPeers
         self.intercept = intercept
         self.interceptBlockQUIC = interceptBlockQUIC
         self.interceptUDP = interceptUDP
@@ -346,8 +251,8 @@ public struct VPhoneNetworkEdit: Equatable, Sendable {
 // MARK: - Networking helpers
 
 /// Host-side helpers for validating and realizing a VM's `NetworkConfig`.
-/// Shared between config-time editing (`VPhoneBundleOperations.updateConfig`) and boot-time
-/// device construction so both agree on validation and interface resolution.
+/// Shared between config-time editing (`VPhoneBundleOperations.updateConfig`)
+/// and boot so both agree on validation.
 public enum VPhoneNetworking {
     /// Reject `--intercept-udp`/`--no-intercept-udp` and
     /// `--intercept-dns`/`--no-intercept-dns` given together.
@@ -369,49 +274,6 @@ public enum VPhoneNetworking {
 
     /// More than iOS keeps, and more than one DHCP option carries comfortably.
     static let maximumDNSServers = 4
-
-    /// Identifiers of host interfaces available for bridging (empty without the
-    /// `com.apple.vm.networking` entitlement, e.g. in unsigned test binaries).
-    public static func availableBridgeInterfaces() -> [String] {
-        VZBridgedNetworkInterface.networkInterfaces.map(\.identifier)
-    }
-
-    /// Resolve the concrete bridge interface to persist for bridged mode.
-    /// - `requested`: an explicit `--bridge-interface`, validated against the host.
-    /// - `current`: the interface already stored on the bundle, kept if still present.
-    /// - otherwise the first available interface is auto-picked.
-    public static func resolveBridgeInterface(requested: String?, current: String?) throws -> String {
-        let available = availableBridgeInterfaces()
-
-        // An empty list is ambiguous: either the host really has nothing
-        // bridgeable, or this process is not entitled to ask. Since vphone-cli
-        // deliberately carries no entitlements, the second case is now the
-        // normal one, and rejecting a perfectly good interface name on the
-        // strength of a list we know is unreliable would break bridged mode
-        // outright. So when we cannot enumerate, we record what we were told
-        // and let vphone-vm — which is entitled — decide at boot, where the
-        // error can name the real problem.
-        guard !available.isEmpty else {
-            if let requested {
-                return requested
-            }
-            if let current {
-                return current
-            }
-            throw VPhoneNetworkingError.bridgeInterfaceMustBeNamed
-        }
-
-        if let requested {
-            guard available.contains(requested) else {
-                throw VPhoneNetworkingError.bridgeInterfaceNotFound(requested: requested, available: available)
-            }
-            return requested
-        }
-        if let current, available.contains(current) {
-            return current
-        }
-        return available[0] // non-empty, guarded above
-    }
 
     // MARK: - Parsing
 
@@ -509,23 +371,6 @@ public enum VPhoneNetworking {
         SCDynamicStoreCopyLocalHostName(nil) as String?
     }
 
-    /// The first IPv4 address of a host interface, for `bridged`.
-    public static func ipv4Address(ofInterface name: String) -> VPhoneIPv4Address? {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return nil }
-        defer { freeifaddrs(list) }
-        var entry = list
-        while let interface = entry {
-            defer { entry = interface.pointee.ifa_next }
-            guard String(cString: interface.pointee.ifa_name) == name,
-                  let address = interface.pointee.ifa_addr, address.pointee.sa_family == UInt8(AF_INET)
-            else { continue }
-            let raw = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
-            return VPhoneIPv4Address(UInt32(bigEndian: raw))
-        }
-        return nil
-    }
-
     /// The names vphoned should have the guest resolve locally: this Mac's
     /// `<LocalHostName>.local` at the address the guest reaches it at. Empty
     /// when the plan does not resolve the Mac's name or no address is known,
@@ -535,13 +380,9 @@ public enum VPhoneNetworking {
     /// also hears the Mac on the virtual iPhone's USB link, where the Mac has
     /// no IPv4 address and answers "no such record", and the fastest answer
     /// wins. See Research/Host/network_fixed_address.md.
-    public static func macStaticNames(
-        plan: VPhoneNetworkPlan,
-        macName: String?,
-        bridgedAddress: VPhoneIPv4Address? = nil,
-    ) -> [StaticName] {
+    public static func macStaticNames(plan: VPhoneNetworkPlan, macName: String?) -> [StaticName] {
         guard plan.resolvesMacName, let macName, !macName.isEmpty,
-              let address = plan.macAddressForGuest ?? bridgedAddress
+              let address = plan.macAddressForGuest
         else { return [] }
         return [StaticName(address: address, names: ["\(macName).local"])]
     }
@@ -549,36 +390,11 @@ public enum VPhoneNetworking {
     // MARK: - Editing
 
     /// Merge partial edits onto an existing config, validating the result.
-    /// A nil argument leaves that field unchanged.
-    public static func merge(
-        into current: NetworkConfig,
-        mode: NetworkMode?,
-        bridgeInterface: String?,
-        resolvesMacName: Bool? = nil,
-    ) throws -> NetworkConfig {
-        try merge(
-            into: current,
-            edit: VPhoneNetworkEdit(mode: mode, bridgeInterface: bridgeInterface, resolvesMacName: resolvesMacName),
-        )
-    }
-
-    public static func merge(
-        into current: NetworkConfig,
-        edit: VPhoneNetworkEdit,
-        host: VPhoneNetworkHost = .current,
-    ) throws -> NetworkConfig {
+    /// A nil field of `edit` leaves that field unchanged.
+    public static func merge(into current: NetworkConfig, edit: VPhoneNetworkEdit) throws -> NetworkConfig {
         let newMode = edit.mode ?? current.mode
         if newMode == .hostOnly {
             throw VPhoneNetworkingError.hostOnlyUnsupported
-        }
-        let newBridge: String?
-        if newMode == .bridged {
-            newBridge = try resolveBridgeInterface(requested: edit.bridgeInterface, current: current.bridgeInterface)
-        } else {
-            if edit.bridgeInterface != nil {
-                throw VPhoneNetworkingError.bridgeInterfaceWithoutBridgedMode
-            }
-            newBridge = current.bridgeInterface
         }
 
         let mac: String = switch edit.mac {
@@ -653,20 +469,17 @@ public enum VPhoneNetworking {
         let merged = try NetworkConfig(
             mode: newMode,
             macAddress: mac,
-            bridgeInterface: newBridge,
             ipv4: ipv4,
             portForwards: forwards.isEmpty ? nil : forwards,
             localHostName: edit.localHostName.map { try $0.map(validLocalHostName) } ?? current.localHostName,
             // On is the default, so it is stored as an absent key.
             resolvesMacName: edit.resolvesMacName.map { $0 ? nil : false } ?? current.resolvesMacName,
-            // Stored as set: its default depends on the address.
-            reachesPeers: edit.reachesPeers ?? current.reachesPeers,
             intercept: interceptEdit.intercept,
             interceptBlockQUIC: interceptEdit.interceptBlockQUIC ? true : nil,
             interceptUDP: interceptEdit.interceptUDP ? true : nil,
             interceptDNS: interceptEdit.interceptDNS,
         )
-        try validate(merged, host: host)
+        try validate(merged)
         return merged
     }
 
@@ -813,26 +626,12 @@ public enum VPhoneNetworking {
         let dns: [VPhoneIPv4Address]
     }
 
-    /// Whether `cfg` fixes the guest's address on the first shared network.
-    /// Such a machine keeps the isolation it was configured under unless it
-    /// asks to reach its peers: those are on vmnet's second shared network,
-    /// where its address does not exist.
-    static func hasFixedSharedAddress(_ cfg: NetworkConfig, host: VPhoneNetworkHost) -> Bool {
-        guard let address = cfg.ipv4.flatMap({ VPhoneIPv4Address(dotted: $0.address) }) else { return false }
-        return host.sharedNATSubnet.contains(address)
-    }
-
-    /// Whether a `nat` guest of `cfg` reaches the other NAT machines.
-    public static func reachesPeers(_ cfg: NetworkConfig, host: VPhoneNetworkHost = .current) -> Bool {
-        cfg.mode == .nat && (cfg.reachesPeers ?? !hasFixedSharedAddress(cfg, host: host))
-    }
-
     /// One line for `vm info` and the `vm config` summary: mode, then whatever
     /// is set beyond it. The intercept password is redacted. `block-quic` is
     /// shown whenever it is stored, with or without an intercept, because the
     /// UDP forwarder drops guest UDP/443 either way.
     public static func describe(_ net: NetworkConfig) -> String {
-        var parts = [net.mode == .bridged ? "bridged(\(net.bridgeInterface ?? "?"))" : net.mode.rawValue]
+        var parts = [net.mode.rawValue]
         if !net.macAddress.isEmpty {
             parts.append("mac \(net.macAddress)")
         }
@@ -855,9 +654,6 @@ public enum VPhoneNetworking {
         if net.resolvesMacName == false {
             parts.append("mac-name off")
         }
-        if net.mode == .nat, !reachesPeers(net) {
-            parts.append("nat-peers off")
-        }
         if let intercept = net.intercept {
             parts.append("intercept \(NetworkConfig.redactIntercept(intercept))")
         }
@@ -873,7 +669,7 @@ public enum VPhoneNetworking {
         return parts.joined(separator: ", ")
     }
 
-    static func resolve(_ ipv4: IPv4Config, mode: NetworkMode, host: VPhoneNetworkHost, reachesPeers: Bool = false) throws -> ResolvedIPv4 {
+    static func resolve(_ ipv4: IPv4Config, mode: NetworkMode) throws -> ResolvedIPv4 {
         guard let address = VPhoneIPv4Address(dotted: ipv4.address) else {
             throw VPhoneNetworkingError.invalidAddress(field: "the guest address", value: ipv4.address)
         }
@@ -889,25 +685,6 @@ public enum VPhoneNetworking {
             throw VPhoneNetworkingError.addressNotPrivate(address: ipv4.address, mode: mode.rawValue)
         }
 
-        // `nat` stays on the Mac's shared network, the one
-        // `VZNATNetworkDeviceAttachment` uses, where the Mac is the gateway. A
-        // vmnet network of the VM's own (`vmnet_network_create`, macOS 26)
-        // would allow any subnet, but InternetSharing keeps such a subnet
-        // reserved after the VM process exits, and later launches on it fail
-        // (still 40 minutes on); see Research/Host/network_fixed_address.md.
-        // A guest that reaches its peers is on vmnet's second shared network.
-        var defaultRouter = subnet.firstHost
-        if mode == .nat {
-            let network = host.natNetwork(reachesPeers: reachesPeers)
-            guard subnet == network.subnet else {
-                throw VPhoneNetworkingError.natAddressOffSharedNetwork(
-                    address: ipv4.address,
-                    shared: network.subnet.description,
-                )
-            }
-            defaultRouter = network.host
-        }
-
         let router: VPhoneIPv4Address
         if let text = ipv4.router {
             guard let parsed = VPhoneIPv4Address(dotted: text) else {
@@ -915,10 +692,7 @@ public enum VPhoneNetworking {
             }
             router = parsed
         } else {
-            router = defaultRouter
-        }
-        if mode == .nat, router != defaultRouter {
-            throw VPhoneNetworkingError.natRouterFixed(expected: defaultRouter.description, subnet: subnet.description)
+            router = subnet.firstHost
         }
         guard subnet.isAssignable(router) else {
             throw VPhoneNetworkingError.routerNotAssignable(router: router.description, subnet: subnet.description)
@@ -940,11 +714,11 @@ public enum VPhoneNetworking {
         return ResolvedIPv4(address: address, subnet: subnet, router: router, dns: dns)
     }
 
-    /// Throws when `cfg` cannot be realized on `host`. Runs when a config is
-    /// edited and again at boot, because a hand-edited or imported
-    /// `config.plist` reaches boot without going through an edit.
-    public static func validate(_ cfg: NetworkConfig, host: VPhoneNetworkHost = .current) throws {
-        _ = try plan(cfg, host: host)
+    /// Throws when `cfg` cannot be realized. Runs when a config is edited and
+    /// again at boot, because a hand-edited or imported `config.plist` reaches
+    /// boot without going through an edit.
+    public static func validate(_ cfg: NetworkConfig) throws {
+        _ = try plan(cfg)
     }
 
     static func validatePortForwards(_ forwards: [PortForward], mode: NetworkMode) throws {
@@ -974,15 +748,14 @@ public enum VPhoneNetworking {
 
     // MARK: - Planning
 
-    /// Decide how `cfg` is realized on `host`.
+    /// Decide how `cfg` is realized.
     ///
-    /// The fixed address reaches the guest one of two ways. `tunnel` serves it
-    /// over its own DHCP, so the guest stays on DHCP. Everywhere else the host
-    /// has no say in the DHCP server, so vphoned writes the address into the
-    /// guest's network preferences (`guestIPv4`).
+    /// Both modes with a NIC are a userspace network in the VM process
+    /// (`userspaceConfiguration`), which serves a fixed address over its own
+    /// DHCP. In `nat` vphoned also writes the address into the guest's
+    /// network preferences (`guestIPv4`); `tunnel` leaves the guest on DHCP.
     public static func plan(
         _ cfg: NetworkConfig,
-        host: VPhoneNetworkHost = .current,
         vmName: String = "",
         vmID: String? = nil,
     ) throws -> VPhoneNetworkPlan {
@@ -1004,21 +777,11 @@ public enum VPhoneNetworking {
         let mac: VPhoneMACAddress? = cfg.macAddress.isEmpty
             ? nil
             : try VPhoneMACAddress(string: normalizeMACAddress(cfg.macAddress))
-        let reachesPeers = reachesPeers(cfg, host: host)
-        let resolved = try cfg.ipv4.map { try resolve($0, mode: cfg.mode, host: host, reachesPeers: reachesPeers) }
+        let resolved = try cfg.ipv4.map { try resolve($0, mode: cfg.mode) }
         let forwards = cfg.portForwards ?? []
         try validatePortForwards(forwards, mode: cfg.mode)
         let localHostName = try cfg.localHostName.map(validLocalHostName)
         let resolvesMacName = cfg.resolvesMacName ?? true
-
-        func manual(_ ipv4: ResolvedIPv4) -> VPhoneGuestIPv4Setting {
-            .manual(
-                address: ipv4.address,
-                subnet: ipv4.subnet,
-                router: ipv4.router,
-                dns: ipv4.dns.isEmpty ? [ipv4.router] : ipv4.dns,
-            )
-        }
 
         switch cfg.mode {
         case .hostOnly:
@@ -1029,41 +792,19 @@ public enum VPhoneNetworking {
                                      resolvesMacName: false, macAddressForGuest: nil, forwardingAddress: nil)
 
         case .nat:
-            let natHost = host.natNetwork(reachesPeers: reachesPeers).host
-            guard let resolved else {
-                return VPhoneNetworkPlan(
-                    attachment: .sharedNAT, macAddress: mac, guestIPv4: .dhcp,
-                    portForwards: forwards, localHostName: localHostName,
-                    resolvesMacName: resolvesMacName, reachesPeers: reachesPeers,
-                    macAddressForGuest: natHost, forwardingAddress: nil,
-                )
-            }
+            let configuration = userspaceNetwork(resolved, vmName: vmName, vmID: vmID)
+            let guestIPv4: VPhoneGuestIPv4Setting = resolved.map {
+                .manual(address: $0.address, subnet: $0.subnet, router: $0.router, dns: $0.dns.isEmpty ? [$0.router] : $0.dns)
+            } ?? .dhcp
             return VPhoneNetworkPlan(
-                attachment: .sharedNAT, macAddress: mac, guestIPv4: manual(resolved),
+                attachment: .sharedNAT, macAddress: mac, guestIPv4: guestIPv4,
                 portForwards: forwards, localHostName: localHostName,
-                resolvesMacName: resolvesMacName, reachesPeers: reachesPeers,
-                macAddressForGuest: natHost, forwardingAddress: resolved.address,
-            )
-
-        case .bridged:
-            guard let interface = cfg.bridgeInterface else {
-                throw VPhoneNetworkingError.noBridgeInterfaces
-            }
-            return VPhoneNetworkPlan(
-                attachment: .bridged(interface: interface), macAddress: mac,
-                guestIPv4: resolved.map(manual) ?? .dhcp, portForwards: [], localHostName: localHostName,
-                resolvesMacName: resolvesMacName, macAddressForGuest: nil, forwardingAddress: nil,
+                resolvesMacName: resolvesMacName,
+                macAddressForGuest: configuration.hostAddress, forwardingAddress: resolved?.address,
             )
 
         case .tunnel:
-            var configuration = resolved.map {
-                VPhoneUserspaceNetworkConfiguration(
-                    hostAddress: $0.router,
-                    guestAddress: $0.address,
-                    prefixLength: $0.subnet.prefixLength,
-                    dnsServers: $0.dns,
-                )
-            } ?? .default
+            var configuration = userspaceNetwork(resolved, vmName: vmName, vmID: vmID)
             // A set intercept MUST parse: on any reject plan() throws the
             // already-redacted parse error rather than failing open.
             // A nil upstream means "intercept absent" only — a set-but-
@@ -1074,10 +815,6 @@ public enum VPhoneNetworking {
             configuration.blockQUIC = cfg.blockQUIC
             configuration.interceptUDP = cfg.udp
             configuration.interceptDNS = interceptDNS
-            // `${vm.name}`/`${vm.id}` are substituted at start() from these; the
-            // caller holds the bundle, so the names are threaded in here.
-            configuration.vmName = vmName
-            configuration.vmID = vmID
             return VPhoneNetworkPlan(
                 attachment: .tunnel(configuration), macAddress: mac, guestIPv4: .dhcp,
                 portForwards: forwards, localHostName: localHostName,
@@ -1086,117 +823,38 @@ public enum VPhoneNetworking {
         }
     }
 
-    // MARK: - Devices
-
-    /// The guest's NIC and whatever has to outlive it.
-    public struct NetworkDevice {
-        /// Nil for `.off`: no NIC at all.
-        public let configuration: VZVirtioNetworkDeviceConfiguration?
-        /// Non-nil only for `.tunnel`, where the network is implemented in this
-        /// process. Its sockets live as long as the last holder, so the caller
-        /// must keep it for the whole time the VM runs, and `start()` it once
-        /// the VM does.
-        public let userspaceNetwork: VPhoneUserspaceNetwork?
+    /// The userspace network for a guest at `resolved`, or the default one for
+    /// a guest on DHCP. `${vm.name}`/`${vm.id}` in an intercept are substituted
+    /// at start() from the names; the caller holds the bundle, so they are
+    /// threaded in here.
+    private static func userspaceNetwork(_ resolved: ResolvedIPv4?, vmName: String, vmID: String?) -> VPhoneUserspaceNetworkConfiguration {
+        var configuration = resolved.map {
+            VPhoneUserspaceNetworkConfiguration(
+                hostAddress: $0.router,
+                guestAddress: $0.address,
+                prefixLength: $0.subnet.prefixLength,
+                dnsServers: $0.dns,
+            )
+        } ?? .default
+        configuration.vmName = vmName
+        configuration.vmID = vmID
+        return configuration
     }
 
-    /// vmnet isolates each guest on the shared network from the others, and
-    /// Virtualization has no public switch for it. A VM with isolation off
-    /// shares the bridge with the others without its private flag, so they
-    /// reach each other directly (Bonjour included). A Virtualization without
-    /// the private setter cannot realize the peer network; fail before boot
-    /// rather than use the isolated network with the peer network's addresses.
-    static func setInterfaceIsolation(_ enabled: Bool, of attachment: VZNATNetworkDeviceAttachment) throws {
-        let selector = NSSelectorFromString("_setInterfaceIsolationEnabled:")
-        guard attachment.responds(to: selector), let method = class_getInstanceMethod(type(of: attachment), selector) else {
-            throw VPhoneNetworkingError.peerNATUnsupported
-        }
-        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-        unsafeBitCast(method_getImplementation(method), to: Setter.self)(attachment, selector, enabled)
-    }
-
-    /// Build the VZ network device for a config, or nil for `.off` (no NIC).
-    /// Throws if the config cannot be realized (missing bridge interface, hostOnly).
-    public static func makeNetworkDevice(_ cfg: NetworkConfig) throws
-        -> (device: VZVirtioNetworkDeviceConfiguration?, backend: VPhoneUserspaceNetwork?)
-    {
-        let device = try makeNetworkDevice(plan(cfg))
-        return (device.configuration, device.userspaceNetwork)
-    }
-
-    public static func makeNetworkDevice(_ plan: VPhoneNetworkPlan) throws -> NetworkDevice {
-        let attachment: VZNetworkDeviceAttachment
-        var userspaceNetwork: VPhoneUserspaceNetwork?
-
-        switch plan.attachment {
-        case .none:
-            return NetworkDevice(configuration: nil, userspaceNetwork: nil)
-        case .sharedNAT:
-            let nat = VZNATNetworkDeviceAttachment()
-            if plan.reachesPeers {
-                try setInterfaceIsolation(false, of: nat)
-            }
-            attachment = nat
-        case let .tunnel(configuration):
-            let network = try VPhoneUserspaceNetwork(configuration: configuration)
-            userspaceNetwork = network
-            attachment = network.networkAttachment
-        case let .bridged(id):
-            guard let iface = VZBridgedNetworkInterface.networkInterfaces.first(where: { $0.identifier == id }) else {
-                throw VPhoneNetworkingError.bridgeInterfaceNotFound(
-                    requested: id,
-                    available: availableBridgeInterfaces(),
-                )
-            }
-            attachment = VZBridgedNetworkDeviceAttachment(interface: iface)
-        }
-
-        let device = VZVirtioNetworkDeviceConfiguration()
-        device.attachment = attachment
-        if let mac = plan.macAddress, let address = VZMACAddress(string: mac.description) {
-            device.macAddress = address
-        }
-        return NetworkDevice(configuration: device, userspaceNetwork: userspaceNetwork)
-    }
-
-    /// Derives a `VPhoneUserspaceNetworkConfiguration` for out-of-process
-    /// Full-SIP `vphone-hv --net-fd` launches, where vmnet is unavailable.
-    ///
-    /// Returns `nil` when `cfg.mode == .off`. Both `.tunnel` and `.nat` (and
-    /// `.bridged`) map cleanly onto `VPhoneUserspaceNetwork` with zero root and
-    /// zero `vmnet` entitlement.
+    /// The userspace network that carries the guest's NIC in `vphone-hv`, or
+    /// nil for `.off`. Needs no root and no vmnet entitlement.
     public static func userspaceConfiguration(
         for cfg: NetworkConfig,
-        host: VPhoneNetworkHost = .current,
         vmName: String = "",
         vmID: String? = nil,
     ) throws -> VPhoneUserspaceNetworkConfiguration? {
-        switch cfg.mode {
-        case .off:
-            return nil
-        case .hostOnly:
-            throw VPhoneNetworkingError.hostOnlyUnsupported
-        case .tunnel:
-            let planned = try plan(cfg, host: host, vmName: vmName, vmID: vmID)
-            if case let .tunnel(configuration) = planned.attachment {
-                return configuration
-            }
-            return .default
-        case .nat, .bridged:
-            var configuration: VPhoneUserspaceNetworkConfiguration
-            if let ipv4 = cfg.ipv4 {
-                let resolved = try resolve(ipv4, mode: .tunnel, host: host)
-                configuration = VPhoneUserspaceNetworkConfiguration(
-                    hostAddress: resolved.router,
-                    guestAddress: resolved.address,
-                    prefixLength: resolved.subnet.prefixLength,
-                    dnsServers: resolved.dns,
-                )
-            } else {
-                configuration = .default
-            }
-            configuration.vmName = vmName
-            configuration.vmID = vmID
-            return configuration
+        switch try plan(cfg, vmName: vmName, vmID: vmID).attachment {
+        case .none:
+            nil
+        case .sharedNAT:
+            try userspaceNetwork(cfg.ipv4.map { try resolve($0, mode: .nat) }, vmName: vmName, vmID: vmID)
+        case let .tunnel(configuration):
+            configuration
         }
     }
 }

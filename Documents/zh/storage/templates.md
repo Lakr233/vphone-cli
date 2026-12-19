@@ -75,7 +75,7 @@ CPU、内存、屏幕和网络不属于该键。
 4. 移除系统 App（`apps.remove_system`，备份保留在客户机中）；
 5. 应用服务配置（`services.profile.apply`），其中包括关闭登录后续操作守护进程（`followupd`、`appleidsetupd`）；
 6. 重启，然后检查：没有残留快照、设置已完成、配置中的服务都未运行、已移除的 App 不存在、vphoned 有响应；
-7. 清除 `vphone-vm` 在这次启动中固定的设备名称，然后正常关闭客户机。
+7. 清除 `vphone-hv` 在这次启动中固定的设备名称，然后正常关闭客户机。
 
 每一步都有时限。某一步失败时，虚拟机会停止，不记录任何内容，构建也不会被冻结；`vm create` 会指出是哪一步以及如何重试。
 
@@ -134,7 +134,7 @@ vphone-cli vm template delete <id>
 
 ### 已冻结的模板永远不会启动
 
-`vm launch` 和 `vphone-vm` 会拒绝已冻结的模板，DFU 模式也一样。任何虚拟机名称都无法指向 `.templates` 中的内容，因此 `vm launch`、`clone`、`export`、`rename` 和 `delete` 不会意外选中模板。冻结后又启动过的模板会把状态写入之后每个克隆都会继承的块中，而此前创建的克隆将不再与它共享这些块。
+`vm launch` 和 `vphone-hv` 会拒绝已冻结的模板，DFU 模式也一样。任何虚拟机名称都无法指向 `.templates` 中的内容，因此 `vm launch`、`clone`、`export`、`rename` 和 `delete` 不会意外选中模板。冻结后又启动过的模板会把状态写入之后每个克隆都会继承的块中，而此前创建的克隆将不再与它共享这些块。
 
 ### 使用模板的虚拟机
 

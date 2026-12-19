@@ -52,11 +52,11 @@ To install a local build, move a machine to it, or compare two builds, see [Core
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | Read a console log |
 | `vm create <name> [options]` | The New Machine pipeline; see [Create a machine](#create-a-machine) |
 | `vm set-bundle <name> <version> [--update-environment]` | Bind a machine to another installed version |
-| `vm leases [--release]` | DHCP leases on the shared NAT network and the machine that owns each. `--release` frees the ones no machine in any library uses, through the helper (see [Addresses held by old MACs](../networking/addresses.md#addresses-held-by-old-macs)) |
+| `vm leases [--release]` | DHCP leases that 2.x machines left on the Mac's shared NAT network, and the machine that owns each. `--release` frees the ones no machine in any library uses, through the helper |
 
 Notes:
 
-- In `vm list`, only a VM process holding the disk (`vphone-vm`, or Virtualization's VM service) makes a machine `running`. Any other process that has the disk open (`tail`, Spotlight, a backup tool) is listed in `diskOpenIn` (for example `12925 tail`) and leaves the machine `stopped`.
+- In `vm list`, only a VM process holding the disk (`vphone-hv`, or `vphone-vm` and Virtualization's VM service from a 2.x bundle) makes a machine `running`. Any other process that has the disk open (`tail`, Spotlight, a backup tool) is listed in `diskOpenIn` (for example `12925 tail`) and leaves the machine `stopped`.
 - `vm start`, like `vphone-cli vm launch`, is not refused by a process that only has the disk open; it prints a note naming that process.
 - `vm start --wait` and `vm wait` also take `--timeout`.
 - `vm set-bundle --update-environment` also redeploys that version's guest environment and needs a stopped machine. A disk another process has open refuses it, naming that process, before the binding changes. If the update itself fails, the machine stays bound to the new version and `vm list` still shows the old `guestEnvironmentBundle`; run `cfw update-environment` to finish.

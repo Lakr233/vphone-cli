@@ -3,7 +3,7 @@
 # NOT part of the guest-independent suite: it needs a VM, so run it by hand:
 #   zsh VPhoneDaemon/Tests/run-methods-live.zsh
 # Prerequisites (this script builds nothing and never runs sudo): the VPhone bundle is built
-# (AGENTS.md Quick Reference: the xcodebuild line) and the operator has AMFI-allowlisted its vphone-vm.
+# (AGENTS.md Quick Reference: the xcodebuild line) and `vphone-cli host preflight` passes on this Mac.
 # Configuration:
 #   VPHONE_BUNDLE       path of VPhone.bundle; default <repo>/.build/XcodeBundle/Build/Products/Debug/VPhone.bundle;
 #                       a path without Contents/MacOS/vphone-cli -> UNAVAILABLE, exit 2
@@ -218,9 +218,9 @@ tests=$root/VPhoneDaemon/Tests/run-methods-tests.sh
 n_specs=$(zsh "$tests" --specs | wc -l | tr -d ' ')
 n_forces=$(zsh "$tests" --forces | wc -l | tr -d ' ')
 [ -x "$cli" ] || { echo "UNAVAILABLE: no built bundle at $bundle; build the bundle (AGENTS.md Quick Reference) or set VPHONE_BUNDLE"; exit 2; }
-"$cli" host preflight >/dev/null 2>&1 || { echo "UNAVAILABLE: preflight failed; operator must run: sudo $bundle/Contents/MacOS/vphone-escalator allow $bundle/Contents/MacOS/vphone-vm"; exit 2; }
+"$cli" host preflight >/dev/null 2>&1 || { echo "UNAVAILABLE: host preflight failed; run $cli host preflight for the reason"; exit 2; }
 
-is_running() { pgrep -fl vphone-vm | grep -qF "$lib/$1/"; }
+is_running() { pgrep -fl vphone-hv | grep -qF "$lib/$1/"; }
 valid_name() { print -r -- "$1" | grep -qE '^[A-Za-z0-9._-]+$'; }
 vm=${VPHONE_VM:-}
 if [ -z "$vm" ]; then

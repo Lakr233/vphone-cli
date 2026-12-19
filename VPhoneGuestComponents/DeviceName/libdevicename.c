@@ -17,7 +17,7 @@
 // ## The channel
 //
 // The name is `DeviceName` in /var/db/vphone/devicename.plist. vphoned writes
-// it, in one rename, when the host calls `device.name.set`, which vphone-vm
+// it, in one rename, when the host calls `device.name.set`, which vphone-hv
 // does after every connect with the VM's name, and removes it for a null name.
 // The file survives a reboot, so configd's first publication at boot already
 // carries the name, before lockdownd first reads it. Both daemons check the

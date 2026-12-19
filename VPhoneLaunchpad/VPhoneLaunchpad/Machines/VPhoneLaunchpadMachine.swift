@@ -50,7 +50,6 @@ nonisolated struct VPhoneLaunchpadMachine: Decodable, Hashable, Identifiable, Se
 
         let mode: String
         let macAddress: String
-        let bridgeInterface: String?
         /// Nil from a bundle older than fixed addresses, and when DHCP decides.
         let ipv4: IPv4?
         let portForwards: [PortForward]?
@@ -58,8 +57,6 @@ nonisolated struct VPhoneLaunchpadMachine: Decodable, Hashable, Identifiable, Se
         let localHostName: String?
         /// False when the guest is not given this Mac's name locally.
         let resolvesMacName: Bool?
-        /// False when a nat guest is kept from the other nat machines.
-        let reachesPeers: Bool?
     }
 
     struct OSVersion: Decodable, Hashable, Sendable {
@@ -83,10 +80,10 @@ nonisolated struct VPhoneLaunchpadMachine: Decodable, Hashable, Identifiable, Se
     /// `false` when the last CFW install did not finish, `nil` when unknown.
     let customFirmwareInstalled: Bool?
     let udid: String?
-    /// Whether vphone-vm unlocks the guest each time it starts. Nil from a
+    /// Whether vphone-hv unlocks the guest each time it starts. Nil from a
     /// bundle older than the setting.
     let unlocksAtStartup: Bool?
-    /// Whether vphone-vm forwards the Mac's location to the guest. Nil from a
+    /// Whether vphone-hv forwards the Mac's location to the guest. Nil from a
     /// bundle older than the setting.
     let syncsHostLocation: Bool?
     /// The template the machine was cloned from, or nil.
@@ -209,7 +206,6 @@ nonisolated struct VPhoneLaunchpadMachine: Decodable, Hashable, Identifiable, Se
     var networkDescription: String {
         switch network.mode {
         case "nat": String(localized: "NAT")
-        case "bridged": network.bridgeInterface.map { String(localized: "Bridged to \($0)") } ?? String(localized: "Bridged")
         case "tunnel": String(localized: "Tunnel")
         case "hostOnly": String(localized: "Host only")
         default: String(localized: "None")

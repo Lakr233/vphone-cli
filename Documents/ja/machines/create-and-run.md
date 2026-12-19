@@ -41,8 +41,7 @@ vphone-cli vm create myphone \
 | `--preset` | パッチプリセットの名前、またはプリセットの plist のパス（標準は `standard`）。各プリセットが適用するパッチは `fw patches` で確認できます。 |
 | `--cpu` | CPU コア数（標準は 8）。 |
 | `--memory` | メモリ（MB、標準は 8192）。 |
-| `--backend` | 仮想化バックエンド：`hypervisor`（標準、Full SIP `vphone-hv`）または `pv3`（高度な研究向け `vphone-vm`）。 |
-| `--network` | `nat`（標準）、`bridged`、`tunnel`、`none` のいずれか。 |
+| `--network` | `nat`（標準）、`tunnel`、`none` のいずれか。 |
 | `--unlock-at-startup` | `on` または `off`（標準）。 |
 | `--no-template` | テンプレートから複製せず、仮想マシンを単独で作成します。 |
 | `--skip-first-boot` | 最後の起動を省きます。呼び出し側が自分で仮想マシンを起動する場合に使います。 |
@@ -73,14 +72,16 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 `vm launch --detach [--timeout <seconds>]` は仮想マシンを独自のセッションで起動するため、ターミナルを閉じても停止せず、vphoned を待ちます。`pid <n>` と `log <path>` を表示し、仮想マシンの出力を `~/Library/Logs/vphone-launchpad/<name>.log`（デフォルト以外のライブラリでは `<name>-<digest>.log`。起動のたびに切り詰められ、`vphone-launchpad-cli vm log <name>` が読むファイルです）に追記し、その後 `vphoned answered after <n>s` を表示して 0 で終了します。仮想マシンが先に終了した場合、ログにカーネルパニックが表示された場合、または vphoned が応答する前に `--timeout`（デフォルト 300）が過ぎた場合は 1 で終了します。パニックやタイムアウトでは仮想マシンは動作したままになります。`vphone-cli vm stop <name>` で停止してください。すでに使用中のマシンは拒否されて 1 で終了し、`--detach` は `--dfu` と併用できません。
 
-`vphone-cli vm stop` は、どちらのバックエンド（`--backend hypervisor` および `--backend pv3`）でも最初に vphoned 経由でゲストの正常終了（`system.shutdown`）を要求し、待機時間内に終了しない場合に仮想マシンプロセスへシグナルを送ります。
+次のどの操作でも、ゲストは正常にシステム終了します（vphoned の `system.shutdown`）。
 
-ウィンドウやターミナル操作による終了挙動はバックエンドによって異なります。
+- 仮想マシンのウィンドウを閉じる
+- ⌘Q
+- `vm stop`
+- `vm launch` を実行したターミナルで Control-C
 
-- **`vphone-hv`（`--backend hypervisor`・デフォルト）：**GUI ウィンドウを閉じる、⌘Q、または `vm launch` ターミナルでの Control-C は、`Hypervisor.framework` の VMM を直接停止します（終了時にストレージをフラッシュします）。先に `vphoned` でゲストの正常な `system.shutdown` を行いたい場合は、`vphone-cli vm stop <name>` を使用してください。
-- **`vphone-vm`（`--backend pv3`）：**仮想マシンのウィンドウを閉じる、⌘Q、`vm stop`、`vm launch` ターミナルでの Control-C はすべて先に vphoned の `system.shutdown` を送信します。仮想マシンは、ゲストが停止した時点、または停止しない場合は 15 秒後に終了します。DFU 中や起動途中など、vphoned が応答できない状態のゲストは、電源を抜いたときのようにすぐに電源が切られます。Control-C をもう一度押すと、待たずに電源を切ります。
+仮想マシンは、ゲストが停止した時点、または停止しない場合は 15 秒後に終了します。DFU 中や起動途中など、vphoned が応答できない状態のゲストは、電源を抜いたときのようにすぐに電源が切られます。Control-C をもう一度押すと、待たずに電源を切ります。
 
-`vm stop` がシグナルを送るのは、そのマシン自身のプロセス、つまり `vphone-hv`、`vphone-vm`、および Virtualization の仮想マシンサービスだけです。サイズを計測中の Launchpad、Spotlight、バックアップツールなど、ディスクを開いているほかのプログラムは、名前が表示されるだけで実行されたままになります。マシンが正常終了した場合も、SIGINT で終了した場合も、強制終了された場合も、`vm stop` はその後、マシンのプロセスが終了してディスク、SEP ストレージ、nvram のファイルと制御ソケットを解放するまで、約 3 秒（それに加えて毎回の確認にかかる時間）待ちます。そのようなプロセスがまだ残っているか、制御ソケットがまだ使用中であれば、`vm stop` は標準エラーにそれを表示して 1 で終了します。そうでなければ `stopped` と表示して 0 で終了します。
+`vm stop` がシグナルを送るのは、そのマシン自身のプロセスだけです。つまり `vphone-hv` と、2.x のバンドルでまだ動作しているマシンの場合は `vphone-vm` と Virtualization の仮想マシンサービスです。サイズを計測中の Launchpad、Spotlight、バックアップツールなど、ディスクを開いているほかのプログラムは、名前が表示されるだけで実行されたままになります。マシンが正常終了した場合も、SIGINT で終了した場合も、強制終了された場合も、`vm stop` はその後、マシンのプロセスが終了してディスク、SEP ストレージ、nvram のファイルと制御ソケットを解放するまで、約 3 秒（それに加えて毎回の確認にかかる時間）待ちます。そのようなプロセスがまだ残っているか、制御ソケットがまだ使用中であれば、`vm stop` は標準エラーにそれを表示して 1 で終了します。そうでなければ `stopped` と表示して 0 で終了します。
 
 ## 制御ソケット
 

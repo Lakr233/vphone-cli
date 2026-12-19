@@ -17,7 +17,7 @@ import Foundation
 public enum VPhoneAPIRequestGate {
     /// The largest request head the proxy buffers before refusing.
     public static let maximumHeadLength = 16 * 1024
-    /// The environment variable that supplies a fixed token to `vphone-vm`
+    /// The environment variable that supplies a fixed token to `vphone-hv`
     /// and to `VPhoneAPIClient`.
     public static let environmentKey = "VPHONE_API_TOKEN"
     public static let webSocketProtocolPrefix = "vphone-token."

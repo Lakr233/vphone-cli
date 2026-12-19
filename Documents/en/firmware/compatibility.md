@@ -102,9 +102,6 @@ Apple TV 4K (4th generation), `AppleTV18,1` / `J265AP`, is available for bring-u
 
 cloudOS 26.7 (23H20) has no iPhone release to pair with. Staged with iOS 26.6.2's userland, its mix links and its 28 kernelcache patches apply, but the CFW patch `_vm_fault_enter_prepare` finds no site in that kernel. It has not booted.
 
-> [!TIP]
-> `vphone-escalator` keeps its allowlist in amfid's memory, so the allowlist is lost when amfid restarts, as happened once on these hosts mid-run. Launchpad allows the bundle again when AMFI refuses it. From the CLI, run the `vphone-escalator allow` command that `host preflight` prints again.
-
 ## Other iPhone models
 
 Models other than iPhone17,3 are described in [Other iPhone models](iphone-models.md).

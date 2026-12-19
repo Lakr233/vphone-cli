@@ -7,7 +7,7 @@ import Testing
 struct HypervisorFamilyAndSocketTests {
     // MARK: - All 7 Guest Families on Hypervisor
 
-    @Test func `all seven guest families resolve screen, PPI, balloon eligibility, backend, and sockets on hypervisor`() throws {
+    @Test func `all seven guest families resolve screen, PPI, balloon eligibility, and sockets on hypervisor`() throws {
         // Guard against adding a new Family without updating this matrix.
         #expect(VPhoneGuestDevice.Family.allCases.count == 7)
 
@@ -74,7 +74,7 @@ struct HypervisorFamilyAndSocketTests {
             #expect(VPhoneResources.vphonedName(for: entry.family) == entry.expectedVphoned)
 
             let manifest = VPhoneVirtualMachineManifest
-                .newVM(cpuCount: 4, memoryMB: 4096, backend: .hypervisor)
+                .newVM(cpuCount: 4, memoryMB: 4096)
                 .updating(guestDevice: entry.device)
 
             let vmDir = root.appendingPathComponent(entry.family.rawValue, isDirectory: true)
@@ -83,7 +83,6 @@ struct HypervisorFamilyAndSocketTests {
             try manifest.write(to: configURL)
 
             let loaded = try VPhoneVirtualMachineManifest.load(from: configURL)
-            #expect(loaded.effectiveBackend == .hypervisor)
             #expect(loaded.guestDevice == entry.device)
             #expect(loaded.guestDevice.family == entry.family)
             #expect(loaded.guestDevice.supportsVirtioMemoryBalloon == entry.expectedBalloon)
@@ -100,13 +99,11 @@ struct HypervisorFamilyAndSocketTests {
     }
 
     @Test func `non-iOS variants (Apple TV 4K and foldable iPhone Duo) preserve exact screen geometry on hypervisor`() throws {
-        let tv4k = VPhoneVirtualMachineManifest.newVM(backend: .hypervisor).updating(guestDevice: .appleTV14_1)
-        #expect(tv4k.effectiveBackend == .hypervisor)
+        let tv4k = VPhoneVirtualMachineManifest.newVM().updating(guestDevice: .appleTV14_1)
         #expect(tv4k.screenConfig == .init(width: 3840, height: 2160, pixelsPerInch: 144, scale: 2.0))
         #expect(!tv4k.guestDevice.supportsVirtioMemoryBalloon)
 
-        let duo = VPhoneVirtualMachineManifest.newVM(backend: .hypervisor).updating(guestDevice: .iPhone19_4)
-        #expect(duo.effectiveBackend == .hypervisor)
+        let duo = VPhoneVirtualMachineManifest.newVM().updating(guestDevice: .iPhone19_4)
         #expect(duo.screenConfig == .init(width: 1398, height: 2034, pixelsPerInch: 460, scale: 3.0))
         #expect(duo.guestDevice.supportsVirtioMemoryBalloon)
     }
@@ -143,7 +140,7 @@ struct HypervisorFamilyAndSocketTests {
         for (device, expectedName) in devices {
             let vmDir = root.appendingPathComponent(device.productType, isDirectory: true)
             try FileManager.default.createDirectory(at: vmDir, withIntermediateDirectories: true)
-            let manifest = VPhoneVirtualMachineManifest.newVM(backend: .hypervisor).updating(guestDevice: device)
+            let manifest = VPhoneVirtualMachineManifest.newVM().updating(guestDevice: device)
             let bundle = VPhoneBundle(url: vmDir, manifest: manifest)
             #expect(try layout.stageVphoned(into: bundle) == true)
             let staged = try Data(contentsOf: vmDir.appendingPathComponent(".vphoned.signed"))
@@ -176,11 +173,11 @@ struct HypervisorFamilyAndSocketTests {
         defer { try? FileManager.default.removeItem(at: vmDir) }
 
         let configURL = vmDir.appendingPathComponent("config.plist")
-        try VPhoneVirtualMachineManifest.newVM(backend: .hypervisor).write(to: configURL)
+        try VPhoneVirtualMachineManifest.newVM().write(to: configURL)
 
-        var boot = VPhoneBootCommand(config: configURL, dfu: true, backend: .hypervisor)
+        var boot = VPhoneBootCommand(config: configURL, dfu: true)
         #expect(boot.noGraphics)
-        #expect(boot.bootArguments == ["--config", configURL.path, "--dfu", "--backend", "hypervisor"])
+        #expect(boot.bootArguments == ["--config", configURL.path, "--dfu"])
         try boot.validate()
     }
 

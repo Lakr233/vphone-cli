@@ -25,7 +25,6 @@ xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
     -I "$out/stub" -L "$out/stub" -lVPhoneCoreKit \
     "$sources/VPhoneMemoryDump.swift" \
     "$sources/GuestMemory/VPhoneGuestPhysicalMemory.swift" \
-    "$sources/GuestMemory/VPhoneGuestPhysicalMemory+VirtualMachine.swift" \
     "$sources/GuestMemory/VPhoneGuestKernel.swift" \
     "$sources/GuestMemory/VPhoneGuestThreads.swift" \
     "$sources/GuestMemory/VPhoneGuestDebugStub.swift" \

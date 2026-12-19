@@ -5,9 +5,9 @@ import Foundation
 /// metadata changes. The change time is included so an in-place rewrite is
 /// noticed even when it keeps the same size and modification timestamp.
 ///
-/// `vphone-vm` compares the bundled vphoned with the guest's on every health
+/// `vphone-hv` compares the bundled vphoned with the guest's on every health
 /// probe, every three seconds while connected. Reading and hashing the 9 MB
-/// binary each time was most of an idle VM window's CPU in `vphone-vm`,
+/// binary each time was most of an idle VM window's CPU in `vphone-hv`,
 /// although the file in an installed bundle never changes while it runs.
 public struct VPhoneFileDigestCache: Sendable {
     struct Stamp: Equatable {

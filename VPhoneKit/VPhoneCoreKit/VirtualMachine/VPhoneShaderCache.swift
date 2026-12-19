@@ -54,8 +54,8 @@ public enum VPhoneShaderCache {
         }
     }
 
-    /// Also called by the parent CLI after vphone-vm exits, so its final copy
-    /// includes writes completed while Virtualization tears down the devices.
+    /// Also called by the parent CLI after vphone-hv exits, so its final copy
+    /// includes writes completed while the VM tears down its devices.
     public static func checkpoint(machineDirectory: URL) throws {
         let cache = machineDirectory.appendingPathComponent("ShaderCache", isDirectory: true)
         guard try kind(cache) != nil else { return }

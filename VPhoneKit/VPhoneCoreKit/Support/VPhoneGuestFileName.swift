@@ -121,7 +121,7 @@ public final class VPhoneHostDownloadDirectory: Sendable {
 
     /// Tags guest data written to the host as a download, so Gatekeeper
     /// checks it before it is opened or run. Best effort.
-    public static func markQuarantined(_ url: URL, agent: String = "vphone-vm") {
+    public static func markQuarantined(_ url: URL, agent: String = "vphone-hv") {
         var url = url
         var values = URLResourceValues()
         values.quarantineProperties = [

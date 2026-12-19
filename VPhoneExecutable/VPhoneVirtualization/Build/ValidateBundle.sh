@@ -38,19 +38,17 @@ require_signed_macho() {
     }
 }
 
-for name in vphone-vm vphone-hv vphone-cli vphone-escalator libswiftCompatibilitySpan.vphone.dylib libvphone-kmutil-shim.dylib; do
+for name in vphone-hv vphone-cli libswiftCompatibilitySpan.vphone.dylib libvphone-kmutil-shim.dylib; do
     require_signed_macho "$macos/$name"
 done
 x1_probe="${TMPDIR:-/tmp}/vp-validate-x1.$$.o"
 if /usr/bin/xcrun clang -arch arm64e.x1 -x c -c /dev/null -o "$x1_probe" 2>/dev/null; then
     /bin/rm -f "$x1_probe"
-    for name in vphone-escalator libvphone-kmutil-shim.dylib; do
-        archs=" $(/usr/bin/lipo -archs "$macos/$name") "
-        [[ "$archs" == *" arm64e "* && "$archs" == *" arm64e.x1 "* ]] || {
-            print -u2 "Missing arm64e or arm64e.x1 slice in Contents/MacOS/$name:$archs"
-            exit 1
-        }
-    done
+    archs=" $(/usr/bin/lipo -archs "$macos/libvphone-kmutil-shim.dylib") "
+    [[ "$archs" == *" arm64e "* && "$archs" == *" arm64e.x1 "* ]] || {
+        print -u2 "Missing arm64e or arm64e.x1 slice in Contents/MacOS/libvphone-kmutil-shim.dylib:$archs"
+        exit 1
+    }
 fi
 /bin/rm -f "$x1_probe"
 require_signed_macho "$frameworks/VPhonePatchKit.framework/Versions/A/VPhonePatchKit"
@@ -86,7 +84,7 @@ for language in en zh-Hans ja ko vi; do
         exit 1
     }
 done
-# The host microphone is opened by vphone-vm itself, so macOS prompts for this
+# The host microphone is opened by vphone-hv itself, so macOS prompts for this
 # bundle and refuses the microphone to one with no usage description.
 /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$bundle/Contents/Info.plist" >/dev/null 2>&1 || {
     print -u2 "VPhone.bundle has no microphone usage description"
@@ -161,8 +159,8 @@ for component in MobileRecoveryCore MobileRestoreCore; do
         exit 1
     }
 done
-[[ -s "$resources/Licenses/vendor/VPhoneEscalator/LICENSE" && -s "$resources/Licenses/vphone-cli.txt" ]] || {
-    print -u2 "Missing bundle or escalator licence"
+[[ -s "$resources/Licenses/vphone-cli.txt" ]] || {
+    print -u2 "Missing bundle licence"
     exit 1
 }
 # New machines copy this ROM. Without it vm new would fail, and OpenAVB is
@@ -247,7 +245,7 @@ require_signed_macho "$guest/VPhoneVirtIOSound.driver/VPhoneVirtIOSound"
 }
 [[ ! -e "$guest/libvlocation.dylib" ]] || { print -u2 "Obsolete guest library: libvlocation.dylib"; exit 1; }
 
-for name in vphoned vphoned.signed vphone-app VPhoneAMFIAllow VPhoneEscalator vphone-archive icli vpregister \
+for name in vphone-vm vphone-escalator vphoned vphoned.signed vphone-app VPhoneAMFIAllow VPhoneEscalator vphone-archive icli vpregister \
     vphone-ask-for-permission libcamfix.dylib libvlocation.dylib libvcamcaptured.dylib launchdhook-vphone.dylib \
     SystemHook-vphone.dylib libmisfix.dylib libAppleParavirtCompilerPluginIOGPUFamily.dylib; do
     [[ ! -e "$macos/$name" ]] || { print -u2 "Obsolete binary: Contents/MacOS/$name"; exit 1; }
@@ -305,15 +303,6 @@ bundle_entitlements="$(/usr/bin/codesign -d --entitlements - --xml "$bundle" 2>/
     print -u2 "The bundle must not carry private virtualization entitlements"
     exit 1
 }
-vm_entitlements="$(/usr/bin/codesign -d --entitlements - --xml "$macos/vphone-vm" 2>/dev/null)"
-[[ "$vm_entitlements" == *'com.apple.private.virtualization'* ]] || {
-    print -u2 "VM private entitlements are missing"
-    exit 1
-}
-[[ "$vm_entitlements" != *'com.apple.CommCenter.fine-grained'* ]] || {
-    print -u2 "Guest daemon entitlements leaked into vphone-vm"
-    exit 1
-}
 hv_entitlements="$(/usr/bin/codesign -d --entitlements - --xml "$macos/vphone-hv" 2>/dev/null)"
 [[ "$hv_entitlements" == *'com.apple.security.hypervisor'* ]] || {
     print -u2 "vphone-hv public hypervisor entitlement is missing"
@@ -343,7 +332,7 @@ for daemon in vphoned vphoned-tvos vphoned-watchos vphoned-visionos; do
         exit 1
     }
 done
-for name in vphone-cli vphone-escalator ../Helpers/VPhoneLocation.app/Contents/MacOS/vphone-location; do
+for name in vphone-cli ../Helpers/VPhoneLocation.app/Contents/MacOS/vphone-location; do
     process_entitlements="$(/usr/bin/codesign -d --entitlements - --xml "$macos/$name" 2>/dev/null || true)"
     [[ "$process_entitlements" != *'com.apple.private.virtualization'* &&
         "$process_entitlements" != *'com.apple.CommCenter.fine-grained'* ]] || {
@@ -352,7 +341,7 @@ for name in vphone-cli vphone-escalator ../Helpers/VPhoneLocation.app/Contents/M
     }
 done
 
-for name in vphone-vm vphone-hv vphone-cli vphone-escalator ../Helpers/VPhoneLocation.app/Contents/MacOS/vphone-location; do
+for name in vphone-hv vphone-cli ../Helpers/VPhoneLocation.app/Contents/MacOS/vphone-location; do
     /usr/bin/otool -L "$macos/$name" | /usr/bin/awk 'NR > 1 {print $1}' |
     while IFS= read -r dependency; do
         case "$dependency" in

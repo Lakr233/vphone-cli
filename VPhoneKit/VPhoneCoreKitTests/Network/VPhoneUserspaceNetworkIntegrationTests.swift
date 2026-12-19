@@ -17,10 +17,11 @@ struct VPhoneUserspaceNetworkIntegrationTests {
     private let guestMAC = VPhoneMACAddress([0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE])
     private let broadcastMAC = VPhoneMACAddress([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])
 
-    // MARK: - Standing in for the attachment
+    // MARK: - Standing in for the guest's NIC
 
     /// The guest's end of the socket pair, plus the network under test. Playing
-    /// the attachment is all this has to do: write frames in, read frames out.
+    /// vphone-hv's VirtIO-net device is all this has to do: write frames in,
+    /// read frames out.
     private final class GuestLink: @unchecked Sendable {
         let descriptor: Int32
         private let network: VPhoneUserspaceNetwork
@@ -31,8 +32,8 @@ struct VPhoneUserspaceNetworkIntegrationTests {
                 throw GuestLinkError.socketPairFailed(errno: errno)
             }
             descriptor = pair[0]
-            // The network takes ownership of the guest's end through the
-            // attachment; we keep using the same descriptor.
+            // The network owns the guest's end and closes it when it goes
+            // away, not on stop(); we keep using the same descriptor.
             network = try VPhoneUserspaceNetwork(
                 configuration: configuration,
                 guestDescriptor: pair[0],
@@ -48,7 +49,7 @@ struct VPhoneUserspaceNetworkIntegrationTests {
             network.stop()
         }
 
-        /// Put a frame on the wire the way the attachment would.
+        /// Put a frame on the wire the way the guest's NIC would.
         func write(_ frame: [UInt8]) {
             _ = frame.withUnsafeBytes { Darwin.send(descriptor, $0.baseAddress, $0.count, 0) }
         }
@@ -300,7 +301,9 @@ struct VPhoneUserspaceNetworkIntegrationTests {
         #expect(link.read(timeout: 0.5) == nil, "still answering after stop()")
     }
 
-    @Test func `external guest descriptor mode answers ARP without VZ attachment`() throws {
+    /// The production path: the guest's end is the descriptor handed to
+    /// vphone-hv, inheritable across `posix_spawn` and closed on `stop()`.
+    @Test func `the descriptor handed to vphone-hv answers ARP and closes on stop`() throws {
         var guestFD: Int32 = -1
         let network = try VPhoneUserspaceNetwork(
             configuration: configuration,

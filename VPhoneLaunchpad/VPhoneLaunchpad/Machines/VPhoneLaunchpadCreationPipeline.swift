@@ -21,10 +21,9 @@ import VPhoneCoreKit
 /// `vm template trim`, `vm template setup` and `vm template adopt`. The
 /// helper's root surface stays `cfw install`: it runs on that temporary
 /// machine before it is adopted, and the trim, the setup boot and the adopt
-/// run as the user. The setup boot's guest process (`vphone-hv` by default,
-/// or `vphone-vm` for PV=3) is started by `vphone-cli`, a child of Launchpad
-/// like the DFU boot, not through the launcher, so it is Launchpad's
-/// responsibility while it runs, headless.
+/// run as the user. The setup boot's guest process, `vphone-hv`, is started
+/// by `vphone-cli`, a child of Launchpad like the DFU boot, not through the
+/// launcher, so it is Launchpad's responsibility while it runs, headless.
 ///
 /// The template is built with the boot-chain patch overrides only. Guest
 /// patch overrides are recorded on the clone with `fw set-patches` and
@@ -278,11 +277,10 @@ final class VPhoneLaunchpadCreationPipeline {
             statuses[step] = .running
             let began = Date()
             do {
-                // Launching the bundle (including Full-SIP `vm launch --dfu`
-                // on `vphone-hv`, or `vphone-vm` when PV=3 is selected) needs
-                // the bundle's execution policy exception prepared first, so
-                // the version is checked before any step runs. A failure shows
-                // on the step that was about to run.
+                // Launching the bundle (including `vm launch --dfu` on
+                // `vphone-hv`) needs the bundle's execution policy exception
+                // prepared first, so the version is checked before any step
+                // runs. A failure shows on the step that was about to run.
                 if step == first {
                     try await prepareBundle()
                 }

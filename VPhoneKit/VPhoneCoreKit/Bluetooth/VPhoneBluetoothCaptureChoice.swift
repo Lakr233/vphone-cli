@@ -1,6 +1,6 @@
 import Foundation
 
-/// What vphone-vm does at boot when capture is on and the capture file cannot be created.
+/// What vphone-hv does at boot when capture is on and the capture file cannot be created.
 public enum VPhoneBluetoothCaptureChoice: Sendable, Equatable {
     case continueWithoutCapture, cancel, fail
 

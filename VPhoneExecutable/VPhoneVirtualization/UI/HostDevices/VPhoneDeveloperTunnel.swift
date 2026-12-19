@@ -18,7 +18,7 @@ import Foundation
 final class VPhoneDeveloperTunnel {
     static let devicectlURL = URL(fileURLWithPath: "/usr/bin/devicectl")
     /// devicectl requires the session timeout below the command's timeout.
-    /// It also bounds a session left behind by a vphone-vm that was killed.
+    /// It also bounds a session left behind by a vphone-hv that was killed.
     private static let sessionSeconds = 3500
     private static let timeoutSeconds = 3600
     /// A session that lasted this long ran its course and is replaced at once.
@@ -148,7 +148,7 @@ final class VPhoneDeveloperTunnel {
 
 // MARK: - Exit Cleanup
 
-/// The running session's pid. `guestDidStop` ends vphone-vm with `exit()`,
+/// The running session's pid. The guest's stop ends vphone-hv with `exit()`,
 /// which skips `applicationWillTerminate` but runs atexit handlers.
 private nonisolated(unsafe) var developerTunnelSessionPID: pid_t = 0
 

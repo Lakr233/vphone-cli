@@ -68,7 +68,7 @@ public enum VPhoneAPIMessage: Sendable {
 /// An unentitled client for the optional host proxy. vphone-ui can import this
 /// product without linking Virtualization.framework or running the Command.
 ///
-/// The proxy admits a connection only with the token `vphone-vm` prints at
+/// The proxy admits a connection only with the token `vphone-hv` prints at
 /// launch (`[api] token: …`). Pass it as `token`, or set `VPHONE_API_TOKEN`
 /// in this process's environment.
 public struct VPhoneAPIClient: Sendable {

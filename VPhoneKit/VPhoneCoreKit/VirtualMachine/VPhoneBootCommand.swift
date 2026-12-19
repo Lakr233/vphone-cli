@@ -8,19 +8,17 @@ import Foundation
 /// the type: the manifest is a data model and has no other reason to know that
 /// a command line exists.
 extension VPhoneVirtualMachineManifest.PlatformFusing: ExpressibleByArgument {}
-extension VPhoneBackend: ExpressibleByArgument {}
 
 // MARK: - VPhoneBootCommand
 
 /// The options for booting a guest.
 ///
-/// `vphone-hv` (Full-SIP Hypervisor), `vphone-vm` (Virtualization.framework PV=3),
-/// and `vphone-cli` all share this declaration. `vphone-hv` and `vphone-vm` link
-/// `VPhoneVirtualMachineKit` and run it directly; `vphone-cli` forwards it through
-/// `bootArguments` to the selected companion binary.
+/// `vphone-hv` and `vphone-cli` share this declaration. `vphone-hv` links
+/// `VPhoneVirtualMachineKit` and runs it directly; `vphone-cli` forwards it
+/// through `bootArguments` to `vphone-hv`.
 ///
-/// Keeping one declaration ensures `vphone-cli boot --help`, `vphone-hv --help`,
-/// and `vphone-vm --help` cannot drift apart.
+/// Keeping one declaration ensures `vphone-cli boot --help` and
+/// `vphone-hv --help` cannot drift apart.
 ///
 /// Note it has no `run()` that boots. `vphone-cli`'s entry point recognises
 /// this command type and spawns instead, so `run()` here would only ever be a
@@ -31,12 +29,11 @@ public struct VPhoneBootCommand: ParsableCommand {
         abstract: "Boot a virtual iPhone",
         discussion: """
         Boots a virtual iPhone from a manifest plist that describes all paths
-        and hardware, using `vphone-hv` (Full-SIP Hypervisor.framework, default)
-        or `vphone-vm` (Virtualization.framework PV=3). Both backends support
-        normal and `--dfu` boots.
+        and hardware, using `vphone-hv` (Hypervisor.framework, with SIP fully
+        enabled). It supports normal and `--dfu` boots.
 
         `vphone-cli` carries no entitlements itself, so it launches normally
-        and starts the selected companion binary for you.
+        and starts `vphone-hv` for you.
 
         Example:
           vphone-cli boot --config ./config.plist
@@ -74,9 +71,6 @@ public struct VPhoneBootCommand: ParsableCommand {
     )
     public var installIPA: URL?
 
-    @Option(help: "Virtualization backend override: hypervisor (default, Full-SIP) | pv3 (Virtualization.framework PV=3)")
-    public var backend: VPhoneBackend?
-
     public init() {}
 
     /// Construct a forwarding command without leaving any ArgumentParser
@@ -90,7 +84,6 @@ public struct VPhoneBootCommand: ParsableCommand {
         kernelDebugPort: Int? = nil,
         vphonedBin: String = ".vphoned.signed",
         installIPA: URL? = nil,
-        backend: VPhoneBackend? = nil,
     ) {
         self.config = config
         self.dfu = dfu
@@ -100,7 +93,6 @@ public struct VPhoneBootCommand: ParsableCommand {
         self.kernelDebugPort = kernelDebugPort
         self.vphonedBin = vphonedBin
         self.installIPA = installIPA
-        self.backend = backend
     }
 
     /// DFU mode is always headless.
@@ -170,7 +162,7 @@ public struct VPhoneBootCommand: ParsableCommand {
 
     // MARK: - Forwarding
 
-    /// This command rendered back into arguments for `vphone-hv` or `vphone-vm`.
+    /// This command rendered back into arguments for `vphone-hv`.
     ///
     /// Several callers used to hand-build this list — the launch command, and
     /// four sites in the create orchestrator — each spelling the flags out
@@ -178,9 +170,8 @@ public struct VPhoneBootCommand: ParsableCommand {
     /// the spelling in the same file as the declaration, so adding an option
     /// cannot silently fail to reach the guest.
     ///
-    /// The subcommand name is deliberately omitted: both `vphone-hv` and
-    /// `vphone-vm` *are* the boot command, so their arguments start at the first
-    /// option.
+    /// The subcommand name is deliberately omitted: `vphone-hv` *is* the boot
+    /// command, so its arguments start at the first option.
     public var bootArguments: [String] {
         var args = ["--config", config.path]
         if dfu {
@@ -204,9 +195,6 @@ public struct VPhoneBootCommand: ParsableCommand {
         if let ipa = installIPA {
             args += ["--install-ipa", ipa.path]
         }
-        if let backend {
-            args += ["--backend", backend.rawValue]
-        }
         return args
     }
 
@@ -223,8 +211,8 @@ public struct VPhoneBootCommand: ParsableCommand {
 
 // MARK: - VPhoneHypervisorBootPlanner
 
-/// Direct-boot firmware staging for `vphone-hv`, the Full-SIP
-/// `Hypervisor.framework` backend.
+/// Direct-boot firmware staging for `vphone-hv`, the `Hypervisor.framework`
+/// VM process.
 ///
 /// `vphone-hv` boots SPTM, TXM, XNU, DeviceTree, TrustCache, and OpenSEP/SEPOS
 /// directly without AVPBooter or private Virtualization.framework entitlements.
@@ -276,7 +264,7 @@ public enum VPhoneHypervisorBootPlanner {
     }
 
     /// Canonical staged direct-boot firmware directory for `bundleURL` (`<bundle>/hv-fw/`).
-    /// Shared by `vphone-cli` and `VPhoneVirtualMachineKit`'s hypervisor backend.
+    /// Shared by `vphone-cli` and `VPhoneVirtualMachineKit`.
     public static func stagedFirmwareDirectory(for bundleURL: URL) -> URL {
         firmwareDirectory(in: bundleURL)
     }
@@ -417,6 +405,20 @@ public enum VPhoneHypervisorBootPlanner {
                 ? nil
                 : group.label
         }
+    }
+
+    /// Resolves `OpenAVB.bin` for `vphone-hv`: prefers the machine's own copy
+    /// when it is OpenAVB, falling back to the bundle's shipped `OpenAVB.bin`.
+    /// A machine that still names Apple's AVPBooter boots OpenAVB too.
+    public static func resolveOpenAVB(for bundle: VPhoneBundle, resources: VPhoneResources = .resolve()) -> URL? {
+        if let name = bundle.manifest.romImages?.avpBooter,
+           let candidate = try? bundle.manifest.resolve(path: name, in: bundle.url),
+           VPhoneBootROM.kind(at: candidate) == .openAVB
+        {
+            return candidate
+        }
+        let fallback = VPhoneBootROM.openAVBSource(resources: resources)
+        return FileManager.default.isReadableFile(atPath: fallback.path) ? fallback : nil
     }
 
     /// Resolves `OpenSEP.bin` for `vphone-hv`: prefers the machine's own copy

@@ -989,6 +989,40 @@
         }
       }
     },
+    "%@ is not supported. Use vphone 2.x." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is not supported. Use vphone 2.x."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ はサポートされていません。vphone 2.x を使用してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@은(는) 지원되지 않습니다. vphone 2.x를 사용하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ không được hỗ trợ. Hãy dùng vphone 2.x."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不支持 %@。请使用 vphone 2.x。"
+          }
+        }
+      }
+    },
     "%@ is on %@, not APFS" : {
       "localizations" : {
         "en" : {
@@ -2693,6 +2727,40 @@
         }
       }
     },
+    "Apple M3 or newer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple M3 or newer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple M3 以降"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple M3 이상"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple M3 trở lên"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple M3 或更新的芯片"
+          }
+        }
+      }
+    },
     "Apple TV" : {
       "localizations" : {
         "en" : {
@@ -2819,40 +2887,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apple Watch"
-          }
-        }
-      }
-    },
-    "Apple silicon" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple silicon"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple シリコン"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple 실리콘"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple silicon"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple 芯片"
           }
         }
       }
@@ -3261,74 +3295,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以 DFU 模式启动"
-          }
-        }
-      }
-    },
-    "Bridged" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bridged"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ブリッジ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "브리지"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cầu nối"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "桥接"
-          }
-        }
-      }
-    },
-    "Bridged to %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bridged to %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ にブリッジ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@에 브리지"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cầu nối tới %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "桥接到 %@"
           }
         }
       }
@@ -7927,40 +7893,6 @@
         }
       }
     },
-    "First available" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "First available"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最初に利用可能なもの"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "첫 번째 사용 가능한 인터페이스"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Giao diện khả dụng đầu tiên"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "第一个可用接口"
-          }
-        }
-      }
-    },
     "First boot" : {
       "localizations" : {
         "en" : {
@@ -10107,40 +10039,6 @@
         }
       }
     },
-    "Interface" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Interface"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "インターフェイス"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "인터페이스"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Giao diện mạng"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "接口"
-          }
-        }
-      }
-    },
     "Irisin's Apple TV package has no irisin-cli, so this guest takes the bootstrap without its packages." : {
       "localizations" : {
         "en" : {
@@ -10243,36 +10141,36 @@
         }
       }
     },
-    "Its Core Bundle is not installed. Choose Change Core Bundle… to run it with another version." : {
+    "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its Core Bundle is not installed. Choose Change Core Bundle… to run it with another version."
+            "value" : "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この Core Bundle はインストールされていません。「Core Bundle を変更…」で別のバージョンを選ぶと実行できます。"
+            "value" : "この Core Bundle はインストールされていないか、このバージョンの Launchpad では使用できません。「Core Bundle を変更…」で別のバージョンを選ぶと実行できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "해당 Core Bundle이 설치되어 있지 않습니다. 'Core Bundle 변경…'에서 다른 버전을 선택하면 실행할 수 있습니다."
+            "value" : "해당 Core Bundle이 설치되어 있지 않거나 이 버전의 Launchpad에서 사용할 수 없습니다. 'Core Bundle 변경…'에서 다른 버전을 선택하면 실행할 수 있습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Core Bundle của máy chưa được cài đặt. Chọn Thay đổi Core Bundle… để chạy bằng phiên bản khác."
+            "value" : "Core Bundle của máy chưa được cài đặt hoặc không dùng được với phiên bản Launchpad này. Chọn Thay đổi Core Bundle… để chạy bằng phiên bản khác."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "它的核心 Bundle 未安装。请选择“更改核心 Bundle…”，改用其他版本运行。"
+            "value" : "它的核心 Bundle 未安装，或无法用于此版本的 Launchpad。请选择“更改核心 Bundle…”，改用其他版本运行。"
           }
         }
       }
@@ -10647,6 +10545,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "资料库位于 APFS"
+          }
+        }
+      }
+    },
+    "Like NAT, and the guest's TCP can also be sent through a SOCKS5 proxy on the Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Like NAT, and the guest's TCP can also be sent through a SOCKS5 proxy on the Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NAT と同様ですが、ゲストの TCP を Mac 上の SOCKS5 プロキシ経由で送ることもできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NAT와 같으며, 게스트의 TCP를 Mac의 SOCKS5 프록시를 거쳐 보낼 수도 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giống NAT, và còn có thể gửi TCP của máy khách qua proxy SOCKS5 trên Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与 NAT 相同，还可以让客户机的 TCP 流量经过 Mac 上的 SOCKS5 代理。"
           }
         }
       }
@@ -14863,34 +14795,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "退出会停止所有进行中的导入和导出，并移除它们已写入的内容。"
-          }
-        }
-      }
-    },
-    "Reach other NAT machines" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "访问其他 NAT 虚拟机"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ほかの NAT マシンにアクセス"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다른 NAT 머신에 접근"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Truy cập các máy NAT khác"
           }
         }
       }
@@ -19674,40 +19578,6 @@
         }
       }
     },
-    "The guest joins the network of one of this Mac's interfaces with an address of its own, so other devices on that network can reach it." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The guest joins the network of one of this Mac's interfaces with an address of its own, so other devices on that network can reach it."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゲストはこの Mac のいずれかのインターフェイスのネットワークに独自のアドレスで参加するため、そのネットワーク上の他のデバイスからアクセスできます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "게스트는 이 Mac의 인터페이스 중 하나의 네트워크에 자체 주소로 참여하므로 해당 네트워크의 다른 기기가 접근할 수 있습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Máy khách tham gia mạng của một giao diện trên Mac này với địa chỉ riêng, nên các thiết bị khác trên mạng đó có thể truy cập nó."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "客户机以自己的地址加入这台 Mac 某个网络接口所在的网络，该网络上的其他设备可以访问它。"
-          }
-        }
-      }
-    },
     "The guest refused to install the bootstrap packages. Uninstall the bootstrap and install it again; Bootstrap Install only works on a guest that has none of them." : {
       "localizations" : {
         "en" : {
@@ -19776,36 +19646,36 @@
         }
       }
     },
-    "The guest shares this Mac's connection through Virtualization's built-in NAT. Its traffic skips a VPN on the Mac." : {
+    "The guest shares this Mac's connection, and its traffic follows the Mac's VPN." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The guest shares this Mac's connection through Virtualization's built-in NAT. Its traffic skips a VPN on the Mac."
+            "value" : "The guest shares this Mac's connection, and its traffic follows the Mac's VPN."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲストは Virtualization の内蔵 NAT を通じてこの Mac の接続を共有します。そのトラフィックは Mac の VPN を経由しません。"
+            "value" : "ゲストはこの Mac の接続を共有し、そのトラフィックは Mac の VPN を経由します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "게스트는 Virtualization의 내장 NAT를 통해 이 Mac의 연결을 공유합니다. 트래픽은 Mac의 VPN을 거치지 않습니다."
+            "value" : "게스트는 이 Mac의 연결을 공유하며, 트래픽은 Mac의 VPN을 따릅니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Máy khách dùng chung kết nối của Mac này qua NAT tích hợp của Virtualization. Lưu lượng của nó không đi qua VPN trên Mac."
+            "value" : "Máy khách dùng chung kết nối của Mac này, và lưu lượng của nó đi theo VPN của Mac."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "客户机通过 Virtualization 内建的 NAT 共享这台 Mac 的网络连接，其流量不经过 Mac 上的 VPN。"
+            "value" : "客户机共享这台 Mac 的网络连接，其流量会经过 Mac 的 VPN。"
           }
         }
       }
@@ -20384,6 +20254,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虚拟机的磁盘、固件和设置都将被移除。此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "The machine's own network hands this address to the guest. Any private subnet works." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The machine's own network hands this address to the guest. Any private subnet works."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアドレスはマシン自身のネットワークがゲストに割り当てます。任意のプライベートサブネットを使用できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 주소는 머신 자체 네트워크가 게스트에 할당합니다. 어떤 사설 서브넷이든 사용할 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mạng riêng của máy ảo cấp địa chỉ này cho máy khách. Có thể dùng bất kỳ mạng con riêng nào."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个地址由虚拟机自己的网络分配给客户机，可以使用任意私有子网。"
           }
         }
       }
@@ -21031,40 +20935,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此模式不支持端口转发，存储后将移除现有的端口转发。"
-          }
-        }
-      }
-    },
-    "Traffic leaves through this Mac's own connections, so it follows the Mac's VPN." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traffic leaves through this Mac's own connections, so it follows the Mac's VPN."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通信はこの Mac 自身の接続から送られるため、Mac の VPN を経由します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "트래픽이 이 Mac의 자체 연결로 나가므로 Mac의 VPN을 따릅니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lưu lượng đi qua các kết nối của chính máy Mac này, nên sẽ đi theo VPN của máy Mac."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "流量从这台 Mac 自己的连接发出，因此会经过 Mac 的 VPN。"
           }
         }
       }
@@ -23017,40 +22887,6 @@
         }
       }
     },
-    "Update the privileged helper in Host Setup, then run preflight again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Update the privileged helper in Host Setup, then run preflight again."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「ホスト設定」で特権ヘルパーをアップデートしてから、事前チェックを再実行してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "호스트 설정에서 권한 있는 도우미를 업데이트한 후 사전 점검을 다시 실행하십시오."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hãy cập nhật trình trợ giúp đặc quyền trong Thiết lập máy chủ, rồi chạy lại kiểm tra trước."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请在“主机设置”中更新特权 Helper，然后再次运行预检。"
-          }
-        }
-      }
-    },
     "Update the privileged helper in Host Setup, then try again." : {
       "localizations" : {
         "en" : {
@@ -23353,40 +23189,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不经预检直接使用"
-          }
-        }
-      }
-    },
-    "Use an address on the Mac's shared NAT network, usually 192.168.64.0/24. For another subnet, use Tunnel." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Use an address on the Mac's shared NAT network, usually 192.168.64.0/24. For another subnet, use Tunnel."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac の共有 NAT ネットワーク（通常は 192.168.64.0/24）上のアドレスを使用してください。ほかのサブネットにはトンネルを使用します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac의 공유 NAT 네트워크(보통 192.168.64.0/24)의 주소를 사용하세요. 다른 서브넷에는 터널을 사용하세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hãy dùng địa chỉ trên mạng NAT dùng chung của máy Mac, thường là 192.168.64.0/24. Với mạng con khác, hãy dùng Đường hầm."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请使用 Mac 共享 NAT 网络上的地址，通常是 192.168.64.0/24。其他子网请使用隧道模式。"
           }
         }
       }
@@ -25157,36 +24959,36 @@
         }
       }
     },
-    "macOS 15 or later" : {
+    "macOS 15.2 or later" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 15 or later"
+            "value" : "macOS 15.2 or later"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 15 以降"
+            "value" : "macOS 15.2 以降"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 15 이상"
+            "value" : "macOS 15.2 이상"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 15 trở lên"
+            "value" : "macOS 15.2 trở lên"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 15 或更高版本"
+            "value" : "macOS 15.2 或更高版本"
           }
         }
       }
@@ -25259,36 +25061,36 @@
         }
       }
     },
-    "vphone-cli and vphone-vm come from this bundle at every start." : {
+    "vphone-cli and vphone-hv come from this bundle at every start." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "vphone-cli and vphone-vm come from this bundle at every start."
+            "value" : "vphone-cli and vphone-hv come from this bundle at every start."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "vphone-cli と vphone-vm は起動のたびにこのバンドルから読み込まれます。"
+            "value" : "vphone-cli と vphone-hv は起動のたびにこのバンドルから読み込まれます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "vphone-cli와 vphone-vm은 시작할 때마다 이 번들에서 실행됩니다."
+            "value" : "vphone-cli와 vphone-hv는 시작할 때마다 이 번들에서 실행됩니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "vphone-cli và vphone-vm được lấy từ bundle này mỗi lần khởi động."
+            "value" : "vphone-cli và vphone-hv được lấy từ bundle này mỗi lần khởi động."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每次启动时都使用此 Bundle 中的 vphone-cli 和 vphone-vm。"
+            "value" : "每次启动时都使用此 Bundle 中的 vphone-cli 和 vphone-hv。"
           }
         }
       }
@@ -25391,40 +25193,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 上的 vphoned 没有响应。请启动虚拟机后重试此步骤。"
-          }
-        }
-      }
-    },
-    "vphoned sets this address in the guest. Use your network's gateway and DNS servers." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "vphoned sets this address in the guest. Use your network's gateway and DNS servers."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "vphoned がゲスト内にこのアドレスを設定します。ネットワークのゲートウェイと DNS サーバを指定してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "vphoned가 게스트에 이 주소를 설정합니다. 네트워크의 게이트웨이와 DNS 서버를 입력하세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "vphoned đặt địa chỉ này trong máy khách. Hãy dùng cổng mặc định và máy chủ DNS của mạng bạn."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "vphoned 会在客户机内设置这个地址。请填写所在网络的网关和 DNS 服务器。"
           }
         }
       }

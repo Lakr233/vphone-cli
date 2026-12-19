@@ -36,18 +36,9 @@ enum VPhoneLaunchpadHelperBundleInstaller {
         try runTool("/usr/bin/ditto", ["-x", "-k", "--noqtn", archiveURL.path, extracted.path])
         let bundle = extracted.appendingPathComponent("VPhone.bundle", isDirectory: true)
         try requireDirectory(bundle, "The download does not contain VPhone.bundle. Download it again.")
-        for name in VPhoneLaunchpadBundleStore.pinnedExecutables + ["vphone-escalator"] {
+        for name in VPhoneLaunchpadBundleStore.pinnedExecutables {
             let executable = bundle.appendingPathComponent("Contents/MacOS/\(name)")
             try requireRegularFile(executable, "VPhone.bundle is missing \(name). Download it again.")
-        }
-        var presentOptionalExecutables: [String] = []
-        for name in VPhoneLaunchpadBundleStore.optionalPinnedExecutables {
-            let executable = bundle.appendingPathComponent("Contents/MacOS/\(name)")
-            var info = stat()
-            if lstat(executable.path, &info) == 0 {
-                try requireRegularFile(executable, "VPhone.bundle has an invalid \(name). Download it again.")
-                presentOptionalExecutables.append(name)
-            }
         }
 
         try VPhoneLaunchpadHelperCodeCheck.requireValidBundle(bundle)
@@ -60,7 +51,7 @@ enum VPhoneLaunchpadHelperBundleInstaller {
             throw VPhoneLaunchpadHelperError("VPhone.bundle version does not match \(version). Download it again.")
         }
         var cdhashes: [String: String] = [:]
-        for name in VPhoneLaunchpadBundleStore.pinnedExecutables + presentOptionalExecutables {
+        for name in VPhoneLaunchpadBundleStore.pinnedExecutables {
             cdhashes[name] = try VPhoneLaunchpadHelperCodeCheck.cdhash(
                 of: bundle.appendingPathComponent("Contents/MacOS/\(name)"),
             )

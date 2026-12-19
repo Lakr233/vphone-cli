@@ -102,9 +102,6 @@ Apple TV 4K（第 4 代），即 `AppleTV18,1` / `J265AP`，目前仅供早期�
 
 cloudOS 26.7（23H20）没有可以搭配的 iPhone 版本。使用 iOS 26.6.2 的用户空间准备时，它的组合可以链接，28 个 kernelcache 补丁也都能应用，但 CFW 补丁 `_vm_fault_enter_prepare` 在该内核中找不到补丁位置。它尚未启动过。
 
-> [!TIP]
-> `vphone-escalator` 把允许列表保存在 amfid 的内存中，因此 amfid 重启时允许列表会丢失；这些宿主机在测试中途就发生过一次。AMFI 拒绝 bundle 时，Launchpad 会重新允许它。使用 CLI 时，请再次运行 `host preflight` 打印的 `vphone-escalator allow` 命令。
-
 ## 其他 iPhone 机型
 
 iPhone17,3 以外的机型见[其他 iPhone 机型](iphone-models.md)。

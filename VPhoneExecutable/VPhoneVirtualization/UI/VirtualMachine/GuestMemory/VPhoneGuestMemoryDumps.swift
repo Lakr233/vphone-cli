@@ -1,14 +1,13 @@
 import Foundation
-import Virtualization
 import VPhoneCoreKit
 
 // MARK: - Pausing
 
-/// Runs `body` while Virtualization holds the guest paused, so the memory it
+/// Runs `body` while the hypervisor holds the guest paused, so the memory it
 /// reads is one consistent state, and lets the guest run again afterwards
 /// even when `body` fails. A VM the user had paused stays paused.
 ///
-/// If Virtualization cannot resume the guest, even on a second try, a dump
+/// If the hypervisor cannot resume the guest, even on a second try, a dump
 /// that was saved is still returned, with `resumeFailure` saying so; a dump
 /// that failed throws `VPhoneGuestStillPaused`.
 @MainActor
@@ -60,16 +59,15 @@ func vphoneFindGuestKernel(
 }
 
 func vphoneDebugStubPort(_ port: Int?) throws -> Int {
-    guard let port else { throw VPhoneGuestDebugStub.Failure.unavailable("Virtualization did not report its port") }
+    guard let port else { throw VPhoneGuestDebugStub.Failure.unavailable("the hypervisor did not report its port") }
     return port
 }
 
 // MARK: - Physical Memory
 
 /// Guest RAM by guest physical address, as an ELF core: a `PT_LOAD` for
-/// DRAM and one for the firmware carve-outs below it, with `p_paddr` and
-/// `p_vaddr` the guest physical address, and a `VPHONE` note (type 0x5650)
-/// holding JSON about the guest and its kernel.
+/// DRAM, with `p_paddr` and `p_vaddr` the guest physical address, and a
+/// `VPHONE` note (type 0x5650) holding JSON about the guest and its kernel.
 struct VPhonePhysicalMemoryDump {
     let folder: URL
     let file: URL
@@ -87,21 +85,19 @@ struct VPhonePhysicalMemoryDump {
         defer { VPhoneMemoryDump.endSaving(vm) }
         let mapped = try await vm.mapPhysicalMemory()
         let stubPort = vm.gdbDebugPort
-        let size = [mapped.carveOut, mapped.dram].compactMap(\.self).reduce(0) { $0 + $1.size }
-        try VPhoneMemoryDump.prepare(folder, needed: size + (256 << 20))
+        try VPhoneMemoryDump.prepare(folder, needed: VPhoneMemoryDump.spaceNeeded(memorySize: mapped.dram.size))
         let file = folder.appendingPathComponent("physical.elf")
         do {
             print("[memdump] Saving the guest's physical memory to \(folder.path)")
             let ((stored, memory, verified), seconds, resumeFailure) = try await vphoneWithGuestPaused(vm) {
                 // The kernel's registers place DRAM; without them its base is
-                // unverified (`VPhoneGuestPhysicalMemory.dramBases(found:)`).
+                // the hypervisor's, unverified.
                 let (memory, kernel) = vphoneFindGuestKernel(mapped, stubPort: stubPort)
-                let regions = [memory.carveOut, memory.dram].compactMap(\.self)
-                let stored = try write(memory: memory, regions: regions, kernel: kernel, machineName: machineName, to: file)
+                let stored = try write(memory: memory, regions: [memory.dram], kernel: kernel, machineName: machineName, to: file)
                 return (stored, memory, (try? kernel.get()) != nil)
             }
             let dump = Self(
-                folder: folder, file: file, bytes: [memory.carveOut, memory.dram].compactMap(\.self).reduce(0) { $0 + $1.size },
+                folder: folder, file: file, bytes: memory.dram.size,
                 storedBytes: stored, pausedSeconds: seconds, resumeFailure: resumeFailure,
             )
             try dump.writeInfo(machineName: machineName, memory: memory, dramBaseVerified: verified)
@@ -197,16 +193,12 @@ struct VPhonePhysicalMemoryDump {
             "created": ISO8601DateFormatter().string(from: Date()),
             "dram": ["guest_address": hex(memory.dram.guestAddress), "size": memory.dram.size],
         ]
-        if let carveOut = memory.carveOut {
-            json["carve_out"] = ["guest_address": hex(carveOut.guestAddress), "size": carveOut.size]
-        }
         let verified = (try? kernel?.get()) != nil
         json["dram_base"] = [
             "verified": verified,
             "how": verified
                 ? "the kernel's TTBR1_EL1 and VBAR_EL1 lie in DRAM at this base"
-                : "unverified: without the kernel's registers, 0x70a00000 if the device tree search found "
-                + "it, found nothing or was capped, else the first value found, which an app can plant",
+                : "unverified: without the kernel's registers, the base the hypervisor placed DRAM at",
             "candidates": memory.dramCandidates.map(hex),
             "candidates_capped": memory.dramCandidates.count >= VPhoneGuestPhysicalMemory.deviceTreeMatchLimit,
         ] as [String: Any]
@@ -724,7 +716,7 @@ struct VPhoneProcessMemoryDump {
                 + "the thread last entered it (general, exception and NEON registers), in queue order; "
                 + "\"threads\" lists them in the same order. A thread that was running user code on a vCPU "
                 + "when the guest was paused (at most one per vCPU) has that vCPU's registers instead, read "
-                + "through Virtualization's kernel debug stub, and is marked \"live\", with the saved pc, lr, "
+                + "through the hypervisor's kernel debug stub, and is marked \"live\", with the saved pc, lr, "
                 + "sp, esr and far under \"saved\"; its own esr and far are zero, as no exception is pending. "
                 + "If the vCPUs' registers could not be read, \"live_registers_error\" says why, "
                 + "and such a thread has its registers from its last entry into the kernel.",

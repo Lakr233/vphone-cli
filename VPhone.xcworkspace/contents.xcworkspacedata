@@ -17,9 +17,6 @@
       location = "group:VPhoneDaemon/VPhoneDaemon.xcodeproj">
    </FileRef>
    <FileRef
-      location = "group:VPhoneExecutable/VPhoneEscalator/VPhoneEscalator.xcodeproj">
-   </FileRef>
-   <FileRef
       location = "group:VPhoneLaunchpad/VPhoneLaunchpad.xcodeproj">
    </FileRef>
 </Workspace>

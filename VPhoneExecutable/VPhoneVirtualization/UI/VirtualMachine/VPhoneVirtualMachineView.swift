@@ -1,8 +1,6 @@
 import AppKit
-import Dynamic
 import Foundation
 import QuartzCore
-import Virtualization
 import VPhoneCoreKit
 
 /// Pass-through host view holding the `CAMetalLayer` presented by `libvphone_hv.a`.
@@ -12,10 +10,10 @@ private final class VPhoneMetalHostView: NSView {
     }
 }
 
-class VPhoneVirtualMachineView: VZVirtualMachineView {
+class VPhoneVirtualMachineView: NSView {
     var keySender: VPhoneVirtualMachineKeySender?
     weak var control: VPhoneGuestControl?
-    /// Non-nil when running on the Full-SIP Hypervisor backend (`vphone-hv`).
+    /// The session whose display this view shows and whose input it takes.
     weak var hypervisorBackend: VPhoneHypervisorBackend? {
         didSet {
             if oldValue !== hypervisorBackend {
@@ -35,9 +33,9 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
     /// mouse only while the mouse is captured.
     var isPadGuest = false
     var hardwareKeyboardEnabled = true
-    /// While `VPhoneVirtualMachine.pause()` holds the guest, Virtualization
-    /// keeps the input it is given and hands it over all at once at the
-    /// resume, where a swipe arrives as a tap. The view takes no mouse input
+    /// While `VPhoneVirtualMachine.pause()` holds the guest, input sent to it
+    /// waits and arrives all at once at the resume, where a swipe arrives as
+    /// a tap. The view takes no mouse input
     /// then (keys: `VPhoneApplication.takeKeyEvent`), gives up a captured
     /// mouse, and its display dims.
     var isGuestPaused = false {
@@ -237,47 +235,12 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
     /// longer hold that starts Home Screen editing.
     private static let secondaryClickHoldDuration: TimeInterval = 0.6
 
-    // MARK: - Private API Accessors
-
-    /// https://github.com/wh1te4ever/super-tart-vphone-writeup/blob/main/contents/ScreenSharingVNC.swift
-    private var multiTouchDevice: AnyObject? {
-        guard let vm = virtualMachine else { return nil }
-        guard let devices = Dynamic(vm)._multiTouchDevices.asObject as? NSArray,
-              devices.count > 0
-        else {
-            return nil
-        }
-        return devices.object(at: 0) as AnyObject
-    }
-
-    var recordingGraphicsDisplay: VZGraphicsDisplay? {
-        if let display = Dynamic(self)._graphicsDisplay.asObject as? VZGraphicsDisplay {
-            return display
-        }
-        return virtualMachine?.graphicsDevices.first?.displays.first
-    }
-
     var displayPixelSize: CGSize? {
-        if let display = recordingGraphicsDisplay {
-            return display.sizeInPixels
-        }
-        if let hv = hypervisorBackend {
-            let (w, h) = hv.displaySize
-            if w > 0, h > 0 {
-                return CGSize(width: w, height: h)
-            }
-        }
-        return nil
+        guard let size = hypervisorBackend?.displaySize, size.0 > 0, size.1 > 0 else { return nil }
+        return CGSize(width: size.0, height: size.1)
     }
 
-    func captureDisplayCGImage() async -> CGImage? {
-        if let display = recordingGraphicsDisplay {
-            return await VPhoneGraphicsDisplayCapture.capture(display)
-        }
-        return hypervisorBackend?.captureDisplayCGImage()
-    }
-
-    // MARK: - Hypervisor Metal Display
+    // MARK: - Metal Display
 
     private func configureHypervisorDisplay() {
         guard let hv = hypervisorBackend else {
@@ -287,6 +250,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
             return
         }
         if metalHostView == nil {
+            wantsLayer = true
             let hostView = VPhoneMetalHostView(frame: bounds)
             hostView.autoresizingMask = [.width, .height]
             hostView.wantsLayer = true
@@ -323,13 +287,9 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
         }
     }
 
-    // MARK: - Hypervisor Keyboard Forwarding
+    // MARK: - Keyboard Forwarding
 
     override func keyDown(with event: NSEvent) {
-        if virtualMachine != nil {
-            super.keyDown(with: event)
-            return
-        }
         guard let hv = hypervisorBackend, hardwareKeyboardEnabled, !isGuestPaused else { return }
         if let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: event.keyCode) {
             hv.sendKey(evdevCode: code, down: true)
@@ -337,10 +297,6 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
     }
 
     override func keyUp(with event: NSEvent) {
-        if virtualMachine != nil {
-            super.keyUp(with: event)
-            return
-        }
         guard let hv = hypervisorBackend, hardwareKeyboardEnabled else { return }
         if let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: event.keyCode) {
             hv.sendKey(evdevCode: code, down: false)
@@ -348,10 +304,6 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
     }
 
     override func flagsChanged(with event: NSEvent) {
-        if virtualMachine != nil {
-            super.flagsChanged(with: event)
-            return
-        }
         guard let hv = hypervisorBackend, hardwareKeyboardEnabled else { return }
         guard let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: event.keyCode) else { return }
         let pressed: Bool = switch event.keyCode {
@@ -465,7 +417,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
         if guestPointerFollowsMouse {
             NSCursor.arrow.set()
         }
-        if beginTouch(at: localPoint, timestamp: event.timestamp) {
+        if beginTouch(at: localPoint) {
             return
         }
         super.mouseDown(with: event)
@@ -474,7 +426,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
     override func mouseDragged(with event: NSEvent) {
         if isMouseCaptured { advanceCapturedMouse(event) }
         let localPoint = convert(event.locationInWindow, from: nil)
-        if dragPointer(to: localPoint) || sendTouchEvent(phase: 1, localPoint: localPoint, timestamp: event.timestamp) {
+        if dragPointer(to: localPoint) || sendTouchEvent(phase: 1, localPoint: localPoint) {
             return
         }
         super.mouseDragged(with: event)
@@ -488,7 +440,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
             }
             return
         }
-        if !endTouch(at: localPoint, timestamp: event.timestamp) {
+        if !endTouch(at: localPoint) {
             super.mouseUp(with: event)
         }
         // Bring the guest's pointer back where the finger lifted.
@@ -524,7 +476,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
         releaseSecondaryPress()
         // A hold is never an edge swipe, wherever it lands.
         currentTouchSwipeAim = 0
-        guard sendTouchEvent(phase: 0, localPoint: localPoint, timestamp: event.timestamp) else {
+        guard sendTouchEvent(phase: 0, localPoint: localPoint) else {
             super.rightMouseDown(with: event)
             return
         }
@@ -543,7 +495,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
         }
         let localPoint = convert(event.locationInWindow, from: nil)
         secondaryPressPoint = localPoint
-        sendTouchEvent(phase: 1, localPoint: localPoint, timestamp: event.timestamp)
+        sendTouchEvent(phase: 1, localPoint: localPoint)
     }
 
     override func rightMouseUp(with event: NSEvent) {
@@ -575,7 +527,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
         secondaryReleaseWork = nil
         guard let point = secondaryPressPoint else { return }
         secondaryPressPoint = nil
-        sendTouchEvent(phase: 3, localPoint: point, timestamp: ProcessInfo.processInfo.systemUptime)
+        sendTouchEvent(phase: 3, localPoint: point)
     }
 
     // MARK: - Pointer Clicks
@@ -630,7 +582,7 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
     /// Puts a finger down at `localPoint`, after ending every other input that
     /// would fight it for the same slot. False when there is no touch path.
     @discardableResult
-    private func beginTouch(at localPoint: NSPoint, timestamp: TimeInterval) -> Bool {
+    private func beginTouch(at localPoint: NSPoint) -> Bool {
         finishScrollTouch()
         if nativeScrollActive {
             endNativeScroll()
@@ -638,13 +590,13 @@ class VPhoneVirtualMachineView: VZVirtualMachineView {
         }
         releaseSecondaryPress()
         currentTouchSwipeAim = hitTestEdge(at: localPoint)
-        return sendTouchEvent(phase: 0, localPoint: localPoint, timestamp: timestamp)
+        return sendTouchEvent(phase: 0, localPoint: localPoint)
     }
 
     @discardableResult
-    private func endTouch(at localPoint: NSPoint, timestamp: TimeInterval) -> Bool {
+    private func endTouch(at localPoint: NSPoint) -> Bool {
         defer { currentTouchSwipeAim = 0 }
-        return sendTouchEvent(phase: 3, localPoint: localPoint, timestamp: timestamp)
+        return sendTouchEvent(phase: 3, localPoint: localPoint)
     }
 
     // MARK: - Trackpad Gestures
@@ -926,9 +878,7 @@ var panel = normalizeCoordinate(localPoint)
         let start = clampedTouchPoint(point)
         scrollTouchPoint = start
         scrollLastSend = 0
-        if !sendTouchEvent(
-            phase: 0, localPoint: start, timestamp: ProcessInfo.processInfo.systemUptime,
-        ) {
+        if !sendTouchEvent(phase: 0, localPoint: start) {
             scrollTouchPoint = nil
         }
     }
@@ -965,7 +915,7 @@ var panel = normalizeCoordinate(localPoint)
         let now = ProcessInfo.processInfo.systemUptime
         guard now - scrollLastSend >= Self.scrollMinSendInterval else { return }
         scrollLastSend = now
-        sendTouchEvent(phase: 1, localPoint: target, allowOutside: true, timestamp: now)
+        sendTouchEvent(phase: 1, localPoint: target, allowOutside: true)
     }
 
     /// Lift the finger where it ran out of window and press it back down near
@@ -1000,10 +950,7 @@ var panel = normalizeCoordinate(localPoint)
         scrollTouchPoint = nil
         scrollRebasePoint = landing
         scrollRebaseTime = ProcessInfo.processInfo.systemUptime
-        sendTouchEvent(
-            phase: 3, localPoint: clampedTouchPoint(current),
-            timestamp: ProcessInfo.processInfo.systemUptime,
-        )
+        sendTouchEvent(phase: 3, localPoint: clampedTouchPoint(current))
         // The re-press lands inside the window: an ordinary touch.
         currentTouchSwipeAim = 0
     }
@@ -1034,10 +981,7 @@ var panel = normalizeCoordinate(localPoint)
         scrollTouchPoint = nil
         // Release where the finger actually is, even if that is off-screen, so
         // the guest does not see it snap back to the edge on the way up.
-        sendTouchEvent(
-            phase: 3, localPoint: point, allowOutside: true,
-            timestamp: ProcessInfo.processInfo.systemUptime,
-        )
+        sendTouchEvent(phase: 3, localPoint: point, allowOutside: true)
         currentTouchSwipeAim = 0
     }
 
@@ -1070,10 +1014,7 @@ var panel = normalizeCoordinate(localPoint)
             clampedTouchPoint(NSPoint(x: center.x - offset.x, y: center.y - offset.y)),
             clampedTouchPoint(NSPoint(x: center.x + offset.x, y: center.y + offset.y)),
         ]
-        sendTouchEvent(
-            phase: phase, localPoints: points, swipeAim: 0,
-            timestamp: ProcessInfo.processInfo.systemUptime,
-        )
+        sendTouchEvent(phase: phase, localPoints: points, swipeAim: 0)
     }
 
     private static func initialPinchRadius(in bounds: CGRect) -> CGFloat {
@@ -1230,9 +1171,9 @@ var panel = normalizeCoordinate(localPoint)
             screenWidth: screenWidth,
             screenHeight: screenHeight,
         )
-        beginTouch(at: localPoint, timestamp: ProcessInfo.processInfo.systemUptime)
+        beginTouch(at: localPoint)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            self?.endTouch(at: localPoint, timestamp: ProcessInfo.processInfo.systemUptime)
+            self?.endTouch(at: localPoint)
         }
     }
 
@@ -1257,7 +1198,7 @@ var panel = normalizeCoordinate(localPoint)
         let steps = max(10, durationMs / 16)
         let stepInterval = Double(durationMs) / Double(steps) / 1000.0
 
-        beginTouch(at: startLocal, timestamp: ProcessInfo.processInfo.systemUptime)
+        beginTouch(at: startLocal)
 
         for i in 1 ... steps {
             let t = Double(i) / Double(steps)
@@ -1267,11 +1208,10 @@ var panel = normalizeCoordinate(localPoint)
             )
             DispatchQueue.main.asyncAfter(deadline: .now() + stepInterval * Double(i)) { [weak self] in
                 guard let self else { return }
-                let now = ProcessInfo.processInfo.systemUptime
                 if i < steps {
-                    sendTouchEvent(phase: 1, localPoint: pt, timestamp: now)
+                    sendTouchEvent(phase: 1, localPoint: pt)
                 } else {
-                    endTouch(at: pt, timestamp: now)
+                    endTouch(at: pt)
                 }
             }
         }
@@ -1291,7 +1231,7 @@ var panel = normalizeCoordinate(localPoint)
     /// screen-edge zone. It goes through `injectSwipe`, which is always a
     /// touch, even where a Mac click is the guest pointer's, and follows
     /// whichever injection path the running base uses (vphoned on iOS 18, the
-    /// native VZ multitouch path on 26 and later).
+    /// session's touchscreen on 26 and later).
     /// True while a back swipe is in flight. A second press during one cannot
     /// stack another gesture on top of it, which is what made a double press
     /// look like nothing happened.
@@ -1331,21 +1271,21 @@ var panel = normalizeCoordinate(localPoint)
         )
     }
 
-    // MARK: - Legacy Touch Injection (macOS 15)
+    // MARK: - Touch Injection
 
     @discardableResult
     private func sendTouchEvent(
-        phase: Int, localPoint: NSPoint, allowOutside: Bool = false, timestamp: TimeInterval,
+        phase: Int, localPoint: NSPoint, allowOutside: Bool = false,
     ) -> Bool {
         sendTouchEvent(
             phase: phase, localPoints: [localPoint], swipeAim: currentTouchSwipeAim,
-            allowOutside: allowOutside, timestamp: timestamp,
+            allowOutside: allowOutside,
         )
     }
 
     /// Inject one or more fingers at `localPoints` (view coordinates) in a single
-    /// touch event. Guest-side injection carries at most two fingers; the native
-    /// VZ multitouch path numbers them by array index.
+    /// touch event. Guest-side injection carries at most two fingers; the
+    /// session's touchscreen takes one.
     ///
     /// `allowOutside` forwards coordinates that fall beyond the view instead of
     /// clamping them, which the scroll gesture uses to keep a swipe alive after
@@ -1353,16 +1293,14 @@ var panel = normalizeCoordinate(localPoint)
     @discardableResult
     private func sendTouchEvent(
         phase: Int, localPoints: [NSPoint], swipeAim: Int, allowOutside: Bool = false,
-        timestamp: TimeInterval,
     ) -> Bool {
         guard !localPoints.isEmpty else { return false }
         let normalized = localPoints.map { normalizeCoordinate($0, allowOutside: allowOutside) }
 
         // A single finger that starts at a screen edge goes through vphoned
-        // when the guest can flag it as an edge touch. The native path cannot:
-        // VZ forwards `swipeAim` to its USB touchscreen, whose HID report has
-        // no field for it, so UIKit's edge-pan recognizers (SpringBoard's home
-        // gesture) never begin. The choice is made on the down and kept until
+        // when the guest can flag it as an edge touch. The session's touchscreen
+        // cannot: its report has no field for it, so UIKit's edge-pan
+        // recognizers (SpringBoard's home gesture) never begin. The choice is made on the down and kept until
         // the lift.
         if phase == 0 {
             edgeTouchViaGuest = localPoints.count == 1 && swipeAim != 0
@@ -1372,9 +1310,8 @@ var panel = normalizeCoordinate(localPoint)
             if phase == 3 { edgeTouchViaGuest = false }
         }
 
-        // iOS 18 bases: the VZ USB touchscreen dext emits no digitizer events on
-        // the 26.x kernel, so route touches through vphoned's guest-side HID
-        // injection. 26.x bases fall through to the native VZ multitouch path.
+        // iOS 18 bases route touches through vphoned's guest-side HID injection;
+        // 26.x bases use the session's touchscreen below.
         if let control, control.useGuestTouchInjection || edgeTouchViaGuest {
             if normalized.count >= 2, control.supportsMultiTouch {
                 control.sendTouch2(
@@ -1394,49 +1331,22 @@ var panel = normalizeCoordinate(localPoint)
             return true
         }
 
-        if virtualMachine == nil, let hv = hypervisorBackend {
-            if normalized.count >= 2, let control, control.isConnected, control.supportsMultiTouch {
-                control.sendTouch2(
-                    phase: phase,
-                    x1: Double(normalized[0].x), y1: Double(normalized[0].y),
-                    x2: Double(normalized[1].x), y2: Double(normalized[1].y),
-                )
-                return true
-            }
-            let point = normalized[0]
-            let clampedX = min(max(Double(point.x), 0.0), 1.0)
-            let clampedY = min(max(Double(point.y), 0.0), 1.0)
-            let absX = UInt16((clampedX * 32767.0).rounded())
-            let absY = UInt16((clampedY * 32767.0).rounded())
-            let down = (phase != 3 && phase != 4)
-            hv.sendTouch(absX: absX, absY: absY, down: down)
+        guard let hv = hypervisorBackend else { return false }
+        if normalized.count >= 2, let control, control.isConnected, control.supportsMultiTouch {
+            control.sendTouch2(
+                phase: phase,
+                x1: Double(normalized[0].x), y1: Double(normalized[0].y),
+                x2: Double(normalized[1].x), y2: Double(normalized[1].y),
+            )
             return true
         }
-
-        guard let device = multiTouchDevice,
-              virtualMachine != nil
-        else { return false }
-
-        let touches = normalized.enumerated().compactMap { index, point in
-            Dynamic._VZTouch(
-                view: self,
-                index: index,
-                phase: phase,
-                location: point,
-                swipeAim: swipeAim,
-                timestamp: timestamp,
-            ).asObject
-        }
-
-        guard touches.count == normalized.count else {
-            print("[vphone] Error: Failed to create _VZTouch")
-            return false
-        }
-
-        let touchEvent = Dynamic._VZMultiTouchEvent(touches: touches)
-        guard let eventObj = touchEvent.asObject else { return false }
-
-        Dynamic(device).sendMultiTouchEvents([eventObj] as NSArray)
+        let point = normalized[0]
+        let clampedX = min(max(Double(point.x), 0.0), 1.0)
+        let clampedY = min(max(Double(point.y), 0.0), 1.0)
+        let absX = UInt16((clampedX * 32767.0).rounded())
+        let absY = UInt16((clampedY * 32767.0).rounded())
+        let down = (phase != 3 && phase != 4)
+        hv.sendTouch(absX: absX, absY: absY, down: down)
         return true
     }
 

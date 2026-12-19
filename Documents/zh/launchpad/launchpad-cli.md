@@ -52,11 +52,11 @@ Launchpad 未运行时，CLI 会启动它。由 CLI 启动的 Launchpad 会隐�
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | 读取控制台日志 |
 | `vm create <name> [options]` | New Machine 流程；见下文“创建虚拟机” |
 | `vm set-bundle <name> <version> [--update-environment]` | 把虚拟机绑定到另一个已安装的版本 |
-| `vm leases [--release]` | 共享 NAT 网络上的 DHCP 租约及各自所属的虚拟机。`--release` 通过辅助程序释放任何资料库中都没有虚拟机使用的租约（见[旧 MAC 地址占用的地址](../networking/addresses.md)） |
+| `vm leases [--release]` | 2.x 虚拟机在 Mac 共享 NAT 网络上留下的 DHCP 租约及各自所属的虚拟机。`--release` 通过辅助程序释放任何资料库中都没有虚拟机使用的租约 |
 
 说明：
 
-- 在 `vm list` 中，只有持有磁盘的虚拟机进程（`vphone-vm` 或 Virtualization 的虚拟机服务）才会让虚拟机显示为 `running`。其他打开了磁盘的进程（`tail`、聚焦、备份工具）会列在 `diskOpenIn` 中（例如 `12925 tail`），虚拟机仍显示为 `stopped`。
+- 在 `vm list` 中，只有持有磁盘的虚拟机进程（`vphone-hv`，或来自 2.x bundle 的 `vphone-vm` 和 Virtualization 的虚拟机服务）才会让虚拟机显示为 `running`。其他打开了磁盘的进程（`tail`、聚焦、备份工具）会列在 `diskOpenIn` 中（例如 `12925 tail`），虚拟机仍显示为 `stopped`。
 - 与 `vphone-cli vm launch` 一样，`vm start` 不会因为某个进程只是打开了磁盘而拒绝启动；它会打印一条提示，指出该进程。
 - `vm start --wait` 和 `vm wait` 也接受 `--timeout`。
 - `vm set-bundle --update-environment` 还会重新部署该版本的客户机环境，并要求虚拟机处于停止状态。如果有其他进程打开了磁盘，它会在更改绑定之前拒绝执行并指出该进程。如果更新本身失败，虚拟机仍会绑定到新版本，`vm list` 仍显示旧的 `guestEnvironmentBundle`；请运行 `cfw update-environment` 完成更新。

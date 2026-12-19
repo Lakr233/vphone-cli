@@ -6,7 +6,7 @@ import Foundation
 /// Whether a machine is in use, for operations that read or replace its state
 /// files and need them to stand still: cloning, snapshotting and reverting.
 ///
-/// A running `vphone-vm` keeps the disk image, `SEPStorage` and `nvram.bin`
+/// A running `vphone-hv` keeps the disk image, `SEPStorage` and `nvram.bin`
 /// open, and they move together: the SEP's anti-replay counters and the xART
 /// gigalocker on the disk advance as a pair. A copy of a running machine can
 /// take one at a different moment from the other, and the guest then panics in
@@ -72,13 +72,13 @@ public enum VPhoneBundleActivity {
     /// it quit on SIGINT or was killed): wait until the launch gate would let
     /// the machine start again, then report the outcome. A signal only
     /// requests termination and the kernel reaps asynchronously, so the VM
-    /// service can hold the state files, or `vphone-vm` its control socket,
-    /// for a short tail after the signals, and an immediate `vm launch` would
-    /// be refused on it.
+    /// process can hold the state files and its control socket for a short
+    /// tail after the signals, and an immediate `vm launch` would be refused
+    /// on it.
     ///
     /// Waits on the processes that run a machine and hold a state file,
-    /// this machine's `vphone-vm` (found by `--config`; it binds `vphone.sock`
-    /// and holds none of the files), and the control socket. Returns
+    /// this machine's VM process (found by `--config`; it binds `vphone.sock`),
+    /// and the control socket. Returns
     /// `(message: "<name>: stopped", isError: false)` once all are gone, or
     /// an error naming what is left after `maxSleeps` sleeps of `interval`.
     public static func confirmStopped(
@@ -117,7 +117,7 @@ public enum VPhoneBundleActivity {
     ) -> (message: String, isError: Bool) {
         var sleeps = 0
         while true {
-            // PID order; a vphone-vm found both ways is named once.
+            // PID order; a VM process found both ways is named once.
             var seen = Set<pid_t>()
             let machine = holders()
                 .filter(\.runsMachine)

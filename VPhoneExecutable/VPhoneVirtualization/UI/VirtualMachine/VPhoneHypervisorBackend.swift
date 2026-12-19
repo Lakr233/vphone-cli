@@ -7,116 +7,6 @@ import QuartzCore
 import VPhoneCoreKit
 import VPhoneHypervisorEmbed
 
-// MARK: - Hypervisor C ABI Hooks
-
-/// Function table bridging `VPhoneVirtualMachineKit` to `libvphone_hv.a`
-/// (`VPhoneHypervisor/vphone_hv_embed.h`).
-///
-/// Keeping the C symbols in a hook table populated by `vphone-hv`'s `main.swift`
-/// lets `VPhoneVirtualMachineKit` contain 100% of the shared Hypervisor backend
-/// logic without forcing `vphone-vm` (PV=3) to link `libvphone_hv.a` or
-/// `Hypervisor.framework`.
-public struct VPhoneHypervisorHooks: @unchecked Sendable {
-    public typealias Session = OpaquePointer
-
-    public let sessionCreate: @convention(c) (UnsafePointer<vphone_hv_config_t>?, UnsafeMutablePointer<CChar>?, Int) -> Session?
-    public let sessionStart: @convention(c) (Session?) -> Int32
-    public let sessionStop: @convention(c) (Session?) -> Void
-    public let sessionDestroy: @convention(c) (Session?) -> Void
-    public let sessionIsRunning: @convention(c) (Session?) -> Bool
-    public let sessionPause: @convention(c) (Session?) -> Int32
-    public let sessionResume: @convention(c) (Session?) -> Int32
-    public let sessionIsPaused: @convention(c) (Session?) -> Bool
-    public let sessionSetNetLink: @convention(c) (Session?, Bool) -> Int32
-    public let sessionGetNetLink: @convention(c) (Session?) -> Bool
-    public let sessionBalloonQuery: @convention(c) (
-        Session?,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<Bool>?,
-    ) -> Void
-    public let sessionBalloonConfigure: @convention(c) (Session?, Int64, Int64, Int32) -> Int32
-    public let sessionGetGdbPort: @convention(c) (Session?) -> Int32
-    public let sessionGetRamView: @convention(c) (
-        Session?,
-        UnsafeMutablePointer<UInt64>?,
-        UnsafeMutablePointer<UnsafeRawPointer?>?,
-        UnsafeMutablePointer<UInt64>?,
-    ) -> Bool
-    public let sessionSetMetalLayer: @convention(c) (Session?, UnsafeMutableRawPointer?) -> Void
-    public let sessionSetUIVisible: @convention(c) (Session?, Bool) -> Void
-    public let sessionPresentExistingFrame: @convention(c) (Session?) -> Void
-    public let sessionCopyCGImage: @convention(c) (Session?) -> Unmanaged<CGImage>?
-    public let sessionGetDisplaySize: @convention(c) (Session?, UnsafeMutablePointer<UInt32>?, UnsafeMutablePointer<UInt32>?) -> Void
-    public let sessionGetFrameCount: @convention(c) (Session?) -> UInt64
-    public let sessionSendTouch: @convention(c) (Session?, UInt16, UInt16, Bool) -> Void
-    public let sessionSendKey: @convention(c) (Session?, UInt16, Bool) -> Void
-
-    public init(
-        sessionCreate: @escaping @convention(c) (UnsafePointer<vphone_hv_config_t>?, UnsafeMutablePointer<CChar>?, Int) -> Session?,
-        sessionStart: @escaping @convention(c) (Session?) -> Int32,
-        sessionStop: @escaping @convention(c) (Session?) -> Void,
-        sessionDestroy: @escaping @convention(c) (Session?) -> Void,
-        sessionIsRunning: @escaping @convention(c) (Session?) -> Bool,
-        sessionPause: @escaping @convention(c) (Session?) -> Int32,
-        sessionResume: @escaping @convention(c) (Session?) -> Int32,
-        sessionIsPaused: @escaping @convention(c) (Session?) -> Bool,
-        sessionSetNetLink: @escaping @convention(c) (Session?, Bool) -> Int32,
-        sessionGetNetLink: @escaping @convention(c) (Session?) -> Bool,
-        sessionBalloonQuery: @escaping @convention(c) (
-            Session?,
-            UnsafeMutablePointer<UInt64>?,
-            UnsafeMutablePointer<UInt64>?,
-            UnsafeMutablePointer<UInt64>?,
-            UnsafeMutablePointer<UInt64>?,
-            UnsafeMutablePointer<UInt64>?,
-            UnsafeMutablePointer<Bool>?,
-        ) -> Void,
-        sessionBalloonConfigure: @escaping @convention(c) (Session?, Int64, Int64, Int32) -> Int32,
-        sessionGetGdbPort: @escaping @convention(c) (Session?) -> Int32,
-        sessionGetRamView: @escaping @convention(c) (
-            Session?,
-            UnsafeMutablePointer<UInt64>?,
-            UnsafeMutablePointer<UnsafeRawPointer?>?,
-            UnsafeMutablePointer<UInt64>?,
-        ) -> Bool,
-        sessionSetMetalLayer: @escaping @convention(c) (Session?, UnsafeMutableRawPointer?) -> Void,
-        sessionSetUIVisible: @escaping @convention(c) (Session?, Bool) -> Void,
-        sessionPresentExistingFrame: @escaping @convention(c) (Session?) -> Void,
-        sessionCopyCGImage: @escaping @convention(c) (Session?) -> Unmanaged<CGImage>?,
-        sessionGetDisplaySize: @escaping @convention(c) (Session?, UnsafeMutablePointer<UInt32>?, UnsafeMutablePointer<UInt32>?) -> Void,
-        sessionGetFrameCount: @escaping @convention(c) (Session?) -> UInt64,
-        sessionSendTouch: @escaping @convention(c) (Session?, UInt16, UInt16, Bool) -> Void,
-        sessionSendKey: @escaping @convention(c) (Session?, UInt16, Bool) -> Void,
-    ) {
-        self.sessionCreate = sessionCreate
-        self.sessionStart = sessionStart
-        self.sessionStop = sessionStop
-        self.sessionDestroy = sessionDestroy
-        self.sessionIsRunning = sessionIsRunning
-        self.sessionPause = sessionPause
-        self.sessionResume = sessionResume
-        self.sessionIsPaused = sessionIsPaused
-        self.sessionSetNetLink = sessionSetNetLink
-        self.sessionGetNetLink = sessionGetNetLink
-        self.sessionBalloonQuery = sessionBalloonQuery
-        self.sessionBalloonConfigure = sessionBalloonConfigure
-        self.sessionGetGdbPort = sessionGetGdbPort
-        self.sessionGetRamView = sessionGetRamView
-        self.sessionSetMetalLayer = sessionSetMetalLayer
-        self.sessionSetUIVisible = sessionSetUIVisible
-        self.sessionPresentExistingFrame = sessionPresentExistingFrame
-        self.sessionCopyCGImage = sessionCopyCGImage
-        self.sessionGetDisplaySize = sessionGetDisplaySize
-        self.sessionGetFrameCount = sessionGetFrameCount
-        self.sessionSendTouch = sessionSendTouch
-        self.sessionSendKey = sessionSendKey
-    }
-}
-
 // MARK: - Hypervisor Backend
 
 /// Narrow Swift wrapper around `vphone_hv_session_t` from `libvphone_hv.a`.
@@ -125,7 +15,6 @@ public struct VPhoneHypervisorHooks: @unchecked Sendable {
 /// shared host services / AppKit UI and the Full-SIP `Hypervisor.framework` VMM.
 final class VPhoneHypervisorBackend: @unchecked Sendable {
     enum BackendError: LocalizedError, CustomStringConvertible {
-        case hooksUnavailable
         case createFailed(String)
         case startFailed(Int32)
         case pauseFailed(Int32)
@@ -137,8 +26,6 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .hooksUnavailable:
-                "The Hypervisor backend is only available inside the vphone-hv binary."
             case let .createFailed(detail):
                 "Could not initialize Hypervisor session: \(detail)"
             case let .startFailed(code):
@@ -199,7 +86,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     let isDFU: Bool
 
     private struct SessionHandle: @unchecked Sendable {
-        let raw: VPhoneHypervisorHooks.Session
+        let raw: OpaquePointer
     }
 
     private struct LifecycleState: @unchecked Sendable {
@@ -209,7 +96,6 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     }
 
     private let memoryMB: UInt64
-    private let hooks: VPhoneHypervisorHooks
     private var ownedCStrings: [UnsafeMutablePointer<CChar>]
     private var exitContext: Unmanaged<ExitContext>?
     private let lifecycleLock: OSAllocatedUnfairLock<LifecycleState>
@@ -222,7 +108,6 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     }
 
     init(
-        hooks: VPhoneHypervisorHooks,
         options: VPhoneVirtualMachine.Options,
         manifest: VPhoneVirtualMachineManifest,
         netFD: Int32?,
@@ -237,7 +122,6 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         headless: Bool,
         onExit: @escaping @Sendable (Int32, String?) -> Void,
     ) throws {
-        self.hooks = hooks
         controlSocketPath = controlSockPath
         cameraSocketPath = cameraSockPath
         usbSocketPath = usbSockPath
@@ -254,11 +138,8 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         }
 
-        let resolvedBootROM = options.romURL.flatMap {
-            FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil
-        }
+        let resolvedBootROM = VPhoneHypervisorBootPlanner.resolveOpenAVB(for: bundle)
         let resolvedSEPRom = VPhoneHypervisorBootPlanner.resolveOpenSEP(for: bundle)
-            ?? options.sepRomURL.flatMap { FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil }
 
         let tier4Plan = Tier4SessionPlan(
             disableBalloon: !balloonEnabled,
@@ -316,7 +197,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
         var errBuf = [CChar](repeating: 0, count: 512)
         let created = errBuf.withUnsafeMutableBufferPointer { buf in
-            hooks.sessionCreate(&cfg, buf.baseAddress, buf.count)
+            vphone_hv_session_create(&cfg, buf.baseAddress, buf.count)
         }
         guard let created else {
             if sessionNetFD >= 0 {
@@ -365,7 +246,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
     // MARK: - Lifecycle
 
-    private var activeSession: VPhoneHypervisorHooks.Session? {
+    private var activeSession: OpaquePointer? {
         lifecycleLock.withLock { state -> SessionHandle? in
             state.destroyed ? nil : state.session
         }?.raw
@@ -373,7 +254,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
     func start() throws {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
-        let rc = hooks.sessionStart(session)
+        let rc = vphone_hv_session_start(session)
         guard rc == 0 else { throw BackendError.startFailed(rc) }
     }
 
@@ -384,7 +265,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             return state.session
         }
         guard let sessionToStop else { return }
-        hooks.sessionStop(sessionToStop.raw)
+        vphone_hv_session_stop(sessionToStop.raw)
     }
 
     /// Stops and destroys the underlying C session immediately (idempotent),
@@ -400,7 +281,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             return s
         }
         guard let sessionToDestroy else { return }
-        hooks.sessionDestroy(sessionToDestroy.raw)
+        vphone_hv_session_destroy(sessionToDestroy.raw)
         exitContext?.release()
         exitContext = nil
         for ptr in ownedCStrings {
@@ -411,23 +292,23 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
     var isRunning: Bool {
         guard let session = activeSession else { return false }
-        return hooks.sessionIsRunning(session)
+        return vphone_hv_session_is_running(session)
     }
 
     var isPaused: Bool {
         guard let session = activeSession else { return false }
-        return hooks.sessionIsPaused(session)
+        return vphone_hv_session_is_paused(session)
     }
 
     func pause() throws {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
-        let rc = hooks.sessionPause(session)
+        let rc = vphone_hv_session_pause(session)
         guard rc == 0 else { throw BackendError.pauseFailed(rc) }
     }
 
     func resume() throws {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
-        let rc = hooks.sessionResume(session)
+        let rc = vphone_hv_session_resume(session)
         guard rc == 0 else { throw BackendError.resumeFailed(rc) }
     }
 
@@ -435,12 +316,12 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
     var isNetworkLinkUp: Bool {
         guard let session = activeSession else { return false }
-        return hooks.sessionGetNetLink(session)
+        return vphone_hv_session_get_net_link(session)
     }
 
     func setNetworkLink(up: Bool) throws {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
-        let rc = hooks.sessionSetNetLink(session, up)
+        let rc = vphone_hv_session_set_net_link(session, up)
         guard rc == 0 else { throw BackendError.networkLinkFailed(rc) }
     }
 
@@ -463,7 +344,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         var inflatedPages: UInt64 = 0
         var reclaimed16K: UInt64 = 0
         var autoMode = false
-        hooks.sessionBalloonQuery(
+        vphone_hv_session_balloon_query(
             session,
             &currentMB,
             &targetMB,
@@ -487,7 +368,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             throw BackendError.balloonDisabled
         }
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
-        let rc = hooks.sessionBalloonConfigure(session, targetMB, minMB, auto)
+        let rc = vphone_hv_session_balloon_configure(session, targetMB, minMB, auto)
         guard rc == 0 else { throw BackendError.balloonConfigureFailed(rc) }
     }
 
@@ -495,7 +376,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
     var gdbDebugPort: Int? {
         guard let session = activeSession else { return nil }
-        let port = hooks.sessionGetGdbPort(session)
+        let port = vphone_hv_session_get_gdb_port(session)
         return port > 0 ? Int(port) : nil
     }
 
@@ -504,7 +385,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         var dramBase: UInt64 = 0
         var ptr: UnsafeRawPointer?
         var size: UInt64 = 0
-        guard hooks.sessionGetRamView(session, &dramBase, &ptr, &size),
+        guard vphone_hv_session_get_ram_view(session, &dramBase, &ptr, &size),
               let ptr, size > 0
         else { return nil }
         return (dramBase, ptr, size)
@@ -516,47 +397,47 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     func attachMetalLayer(_ layer: CAMetalLayer?) {
         guard let session = activeSession else { return }
         let raw = layer.map { Unmanaged.passUnretained($0).toOpaque() }
-        hooks.sessionSetMetalLayer(session, raw)
+        vphone_hv_session_set_metal_layer(session, raw)
     }
 
     @MainActor
     func setUIVisible(_ visible: Bool) {
         guard let session = activeSession else { return }
-        hooks.sessionSetUIVisible(session, visible)
+        vphone_hv_session_set_ui_visible(session, visible)
     }
 
     @MainActor
     func presentExistingFrame() {
         guard let session = activeSession else { return }
-        hooks.sessionPresentExistingFrame(session)
+        vphone_hv_session_present_existing_frame(session)
     }
 
     func captureDisplayCGImage() -> CGImage? {
         guard let session = activeSession else { return nil }
-        return hooks.sessionCopyCGImage(session)?.takeRetainedValue()
+        return vphone_hv_session_copy_cgimage(session)?.takeRetainedValue()
     }
 
     var displaySize: (Int, Int) {
         guard let session = activeSession else { return (0, 0) }
         var w: UInt32 = 0
         var h: UInt32 = 0
-        hooks.sessionGetDisplaySize(session, &w, &h)
+        vphone_hv_session_get_display_size(session, &w, &h)
         return (Int(w), Int(h))
     }
 
     var frameCount: UInt64 {
         guard let session = activeSession else { return 0 }
-        return hooks.sessionGetFrameCount(session)
+        return vphone_hv_session_get_frame_count(session)
     }
 
     func sendTouch(absX: UInt16, absY: UInt16, down: Bool) {
         guard let session = activeSession else { return }
-        hooks.sessionSendTouch(session, absX, absY, down)
+        vphone_hv_session_send_touch(session, absX, absY, down)
     }
 
     func sendKey(evdevCode: UInt16, down: Bool) {
         guard let session = activeSession else { return }
-        hooks.sessionSendKey(session, evdevCode, down)
+        vphone_hv_session_send_key(session, evdevCode, down)
     }
 
     // MARK: - Keycode Mapping

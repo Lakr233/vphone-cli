@@ -24,10 +24,18 @@ struct BundleTransferTests {
         return dir
     }
 
-    private func fakeROM() throws -> URL {
-        let f = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bin")
-        try Data([0xAA, 0xBB, 0xCC]).write(to: f)
-        return f
+    /// A resources folder with stand-ins for the bundle's OpenAVB and OpenSEP,
+    /// which `create` copies into a new machine. Any image with OpenAVB's
+    /// console prefix is OpenAVB, and any without Apple's SEP version string
+    /// is OpenSEP.
+    private func makeROMResources() throws -> VPhoneResources {
+        let base = try makeRoot()
+        let fm = FileManager.default
+        try fm.createDirectory(at: base.appendingPathComponent("OpenAVB"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: base.appendingPathComponent("OpenSEP"), withIntermediateDirectories: true)
+        try Data("OpenBootROM: stand-in\n".utf8).write(to: base.appendingPathComponent("OpenAVB/OpenAVB.bin"))
+        try Data("OpenSEP stand-in\n".utf8).write(to: base.appendingPathComponent("OpenSEP/OpenSEP.bin"))
+        return VPhoneResources(base: base)
     }
 
     @discardableResult
@@ -36,21 +44,17 @@ struct BundleTransferTests {
         cpuCount: UInt = 2,
         in library: VPhoneLibrary,
     ) throws -> VPhoneBundle {
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer {
-            try? FileManager.default.removeItem(at: rom)
-            try? FileManager.default.removeItem(at: seprom)
-        }
+        let resources = try makeROMResources()
+        defer { try? FileManager.default.removeItem(at: resources.base) }
         return try VPhoneBundleOperations.create(
             .init(
                 name: name,
                 cpuCount: cpuCount,
                 memoryMB: 2048,
                 diskSizeGB: 1,
-                romSource: rom,
-                sepromSource: seprom,
             ),
             in: library,
+            resources: resources,
         )
     }
 
@@ -464,7 +468,7 @@ struct BundleTransferTests {
 
     // MARK: - Links and file names from someone else's export
 
-    /// vphone-vm overwrites nvram.bin, attaches Disk.img read-write and
+    /// vphone-hv overwrites nvram.bin, attaches Disk.img read-write and
     /// rewrites config.plist, so a link from any of them to a host file would
     /// let an archive write outside its bundle.
     @Test(arguments: ["nvram.bin", "config.plist", "Disk.img"])
