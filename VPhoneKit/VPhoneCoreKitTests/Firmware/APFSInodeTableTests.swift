@@ -758,4 +758,35 @@ struct APFSInodeTableTests {
             try VPhoneAPFSInodeTable.fileSystemChildOID(stored: .max, in: sealed, rootTreeOID: 98181)
         }
     }
+
+    // MARK: - Volume selection
+
+    @Test
+    func `roles match flags by bit and enumerated roles exactly`() {
+        // apfs_role values of an iOS guest's volumes.
+        let system: UInt16 = 0x0001, data: UInt16 = 0x0040, xart: UInt16 = 0x0100
+        let hardware: UInt16 = 0x0140, preboot: UInt16 = 0x0010, update: UInt16 = 0x00C0
+        #expect(VPhoneAPFSInodeTable.volumeRole(system, matches: VPhoneAPFSInodeTable.roleSystem))
+        #expect(VPhoneAPFSInodeTable.volumeRole(preboot, matches: VPhoneAPFSInodeTable.rolePreboot))
+        #expect(VPhoneAPFSInodeTable.volumeRole(xart, matches: VPhoneAPFSInodeTable.roleXART))
+        #expect(!VPhoneAPFSInodeTable.volumeRole(hardware, matches: VPhoneAPFSInodeTable.roleXART))
+        #expect(VPhoneAPFSInodeTable.volumeRole(hardware, matches: VPhoneAPFSInodeTable.roleHardware))
+        #expect(VPhoneAPFSInodeTable.volumeRole(data, matches: VPhoneAPFSInodeTable.roleData))
+        #expect(!VPhoneAPFSInodeTable.volumeRole(update, matches: VPhoneAPFSInodeTable.roleData))
+        #expect(!VPhoneAPFSInodeTable.volumeRole(update, matches: VPhoneAPFSInodeTable.roleBaseband))
+        #expect(!VPhoneAPFSInodeTable.volumeRole(system, matches: VPhoneAPFSInodeTable.roleXART))
+    }
+
+    @Test
+    func `a diskutil apfs list volume entry selects its volume by APFSVolumeUUID`() throws {
+        let text = "61706673-7575-6964-0100-766F6C756D02"
+        let selector = VPhoneAPFSVolumeSelector(diskutilVolume: [
+            "APFSVolumeUUID": text,
+            "DeviceIdentifier": "disk11s3",
+            "Name": "xART",
+        ])
+        #expect(selector == .uuid(try #require(UUID(uuidString: text))))
+        #expect(VPhoneAPFSVolumeSelector(diskutilVolume: ["VolumeUUID": text]) == nil)
+        #expect(VPhoneAPFSVolumeSelector(diskutilVolume: nil) == nil)
+    }
 }

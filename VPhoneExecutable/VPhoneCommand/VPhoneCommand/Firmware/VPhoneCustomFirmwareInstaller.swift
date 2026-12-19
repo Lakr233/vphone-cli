@@ -1473,17 +1473,12 @@ struct VPhoneCustomFirmwareInstaller {
     }
 
     /// Resolves a volume selector from a `diskutil apfs list -plist` volume
-    /// entry's `VolumeUUID`, falling back to `fallback` when absent.
+    /// entry's `APFSVolumeUUID`, falling back to `fallback` when absent.
     private static func volumeSelector(
         for volumeDict: [String: Any]?,
         fallback: VPhoneAPFSVolumeSelector,
     ) -> VPhoneAPFSVolumeSelector {
-        if let uuidText = volumeDict?["VolumeUUID"] as? String,
-           let uuid = UUID(uuidString: uuidText)
-        {
-            return .uuid(uuid)
-        }
-        return fallback
+        VPhoneAPFSVolumeSelector(diskutilVolume: volumeDict) ?? fallback
     }
 
     /// Guest volumes are untrusted: a restored or imported Disk.img can carry

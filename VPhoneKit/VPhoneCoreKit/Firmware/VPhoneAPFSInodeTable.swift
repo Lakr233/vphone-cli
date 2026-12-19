@@ -29,12 +29,22 @@ public enum VPhoneAPFSVolumeSelector: Equatable, Sendable {
     case first
     /// 0-based index into the container's volume array.
     case index(Int)
-    /// Match `apfs_vol_role` bitmask.
+    /// Match `apfs_role`: a flag role (System, Preboot, ...) by bit, an
+    /// enumerated role (Data, xART, Hardware, ...) exactly.
     case role(UInt16)
     /// Exact match on `apfs_volname`.
     case name(String)
-    /// Exact match on `apfs_vol_uuid` (`VolumeUUID` in `diskutil apfs list -plist`).
+    /// Exact match on `apfs_vol_uuid` (`APFSVolumeUUID` in `diskutil apfs list -plist`).
     case uuid(UUID)
+
+    /// The selector for a volume entry of `diskutil apfs list -plist`, by its
+    /// `APFSVolumeUUID`; nil when the entry has none.
+    public init?(diskutilVolume: [String: Any]?) {
+        guard let text = diskutilVolume?["APFSVolumeUUID"] as? String,
+              let uuid = UUID(uuidString: text)
+        else { return nil }
+        self = .uuid(uuid)
+    }
 }
 
 // MARK: - VPhoneAPFSOwnershipLedger
@@ -183,7 +193,24 @@ public enum VPhoneAPFSInodeTable {
     public static let roleInstaller: UInt16 = 0x0020
     public static let roleData: UInt16 = 0x0040
     public static let roleBaseband: UInt16 = 0x0080
-    public static let roleXART: UInt16 = 0x0200
+    /// `VOL_ROLE_XART`, 4 << `VOL_ROLE_SHIFT` (6). Roles from Data up are
+    /// enumerated values in the bits above the six flag bits, not flags.
+    public static let roleXART: UInt16 = 0x0100
+    public static let roleHardware: UInt16 = 0x0140
+
+    /// Whether a volume's `apfs_role` matches a role selector. The low six
+    /// bits are flags (System, User, Recovery, VM, Preboot, Installer) and
+    /// match by bit; the bits above hold one enumerated role (Data 0x40,
+    /// Baseband 0x80, Update 0xC0, xART 0x100, Hardware 0x140, ...), which
+    /// must match exactly, so xART does not select Hardware.
+    public static func volumeRole(_ role: UInt16, matches selector: UInt16) -> Bool {
+        guard selector != 0 else { return role == 0 }
+        let flagBits: UInt16 = 0x003F
+        if selector & ~flagBits != 0 {
+            return role & ~flagBits == selector & ~flagBits
+        }
+        return role & selector != 0
+    }
 
     public static let unknownUID: uid_t = 99
     public static let unknownGID: gid_t = 99
@@ -939,7 +966,7 @@ private extension VPhoneAPFSInodeTable {
         case let .index(idx):
             (idx >= 0 && idx < volumes.count) ? volumes[idx] : nil
         case let .role(mask):
-            volumes.first { mask == 0 ? $0.role == 0 : ($0.role & mask) != 0 }
+            volumes.first { VPhoneAPFSInodeTable.volumeRole($0.role, matches: mask) }
         case let .name(name):
             volumes.first { $0.name == name }
         case let .uuid(uuid):
