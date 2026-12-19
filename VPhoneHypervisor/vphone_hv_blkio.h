@@ -8,8 +8,10 @@
  *  - A completed write is visible to every later read, whatever its source.
  *  - FLUSH completes only after every write submitted before it was answered by the server and an
  *    NBD FLUSH sent after those answers was answered too.
- *  - BARRIER completes at once, but no write submitted after it is sent to the server before every
+ *  - BARRIER completes at once, but nothing submitted after it is sent to the server before every
  *    write submitted before it is durable there (answered, then covered by an NBD FLUSH).
+ *  - TRIM is a hint. FLUSH and BARRIER hold it back but do not wait for it. It keeps its place among
+ *    the writes that overlap it.
  *  - Writes the server answered but has not flushed stay in host memory and are sent again after a
  *    reconnect, so a server that lost its volatile cache cannot lose them.
  *  - A write that fails after the guest was told it succeeded makes the engine fail for good: the
@@ -98,8 +100,8 @@ void            vphone_blkio_submit(vphone_blkio_t *e, vphone_blkio_req_t *req);
 void            vphone_blkio_kick(vphone_blkio_t *e);
 void            vphone_blkio_get_stats(vphone_blkio_t *e, vphone_blkio_stats_t *out);
 
-/* Waits for outstanding requests, writes everything back, flushes, and frees the engine. Returns 0,
- * or an errno value when acknowledged writes did not reach the server. */
+/* Waits for outstanding requests, writes everything back, flushes, sends the remaining trims, and
+ * frees the engine. Returns 0, or an errno value when acknowledged writes did not reach the server. */
 int             vphone_blkio_close(vphone_blkio_t *e);
 
 /* ---- Request traces (vphone_hv_blktrace.c) ---- */

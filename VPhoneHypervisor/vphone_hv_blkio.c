@@ -131,7 +131,7 @@ void vphone_blkio_submit(vphone_blkio_t *e, vphone_blkio_req_t *req) {
     int err = 0;
     if (write || req->op == VPHONE_BLKIO_READ) {
         if (((req->offset | req->length) & (BLKIO_SECTOR - 1U)) || req->length > e->size ||
-            req->offset > e->size - req->length || req->length > (1ULL << 30)) {
+            req->offset > e->size - req->length || req->length > (1ULL << REQ_MAX_SHIFT)) {
             err = EINVAL;
         }
         if (write && e->read_only) err = EROFS;
@@ -232,10 +232,11 @@ vphone_blkio_t *vphone_blkio_open(const char *url, bool read_only, const vphone_
     TAILQ_INIT(&e->lru);
     TAILQ_INIT(&e->admit);
     TAILQ_INIT(&e->wqueue);
+    TAILQ_INIT(&e->tqueue);
     TAILQ_INIT(&e->unacked);
     TAILQ_INIT(&e->acked);
     TAILQ_INIT(&e->flushing);
-    TAILQ_INIT(&e->trims);
+    for (uint32_t i = 0; i < TRIM_BUCKETS; i++) TAILQ_INIT(&e->trims[i]);
     TAILQ_INIT(&e->flushes);
     for (uint32_t i = 0; i < PRIO_COUNT; i++) TAILQ_INIT(&e->rqueue[i]);
 
@@ -323,6 +324,7 @@ int vphone_blkio_close(vphone_blkio_t *e) {
     pthread_mutex_unlock(&e->lock);
 
     int status = 0;
+    bool flushed = false;
     /* Both outlive the wait below, which ends after the engine's last access to them. */
     struct sync_wait w = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER };
     vphone_blkio_req_t req = { .op = VPHONE_BLKIO_FLUSH, .done = sync_done, .user = &w };
@@ -333,12 +335,14 @@ int vphone_blkio_close(vphone_blkio_t *e) {
         while (!w.done) pthread_cond_wait(&w.cond, &w.lock);
         pthread_mutex_unlock(&w.lock);
         status = w.status;
+        flushed = status == 0;
     }
     pthread_mutex_lock(&e->lock);
     while (e->active > 0U || e->nloads > 0U || e->njobs > 0U || e->nops > 0U || (!e->failed && e->nrecs > 0ULL)) {
         pthread_cond_wait(&e->idle, &e->lock);
     }
-    if (e->failed && !status) status = e->failed;
+    /* With the last flush done only trims can be left, and losing those loses no data. */
+    if (e->failed && !status && !flushed) status = e->failed;
     e->stop = true;
     pthread_cond_broadcast(&e->delay_rd.cond);
     pthread_cond_broadcast(&e->delay_wr.cond);
@@ -364,10 +368,12 @@ int vphone_blkio_close(vphone_blkio_t *e) {
             free(c);
         }
     }
-    struct rec *t;
-    while ((t = TAILQ_FIRST(&e->trims))) {
-        TAILQ_REMOVE(&e->trims, t, c_link);
-        free(t);
+    for (uint32_t i = 0; i < TRIM_BUCKETS; i++) {
+        struct rec *t;
+        while ((t = TAILQ_FIRST(&e->trims[i]))) {
+            TAILQ_REMOVE(&e->trims[i], t, c_link);
+            free(t);
+        }
     }
     while (e->free_bufs) {
         struct buf *b = e->free_bufs;

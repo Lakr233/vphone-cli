@@ -196,6 +196,7 @@ static uint32_t execute(struct fake_conn *c, struct fake_op *op) {
         else st->writes++;
         st->write_bytes += op->type == 1U ? op->len : 0U;
         if (st->on_write && op->type != 4U) st->on_write(st->ctx, op->off, op->len, st->vol + op->off);
+        if (st->on_trim && op->type == 4U) st->on_trim(st->ctx, op->off, op->len);
         if (op->flags & 1U) stabilize_locked(st, op->off, op->len);
         break;
     case 3: /* FLUSH */
@@ -258,6 +259,7 @@ static void *worker_main(void *arg) {
         if (op) STAILQ_REMOVE_HEAD(&c->ops, link);
         pthread_mutex_unlock(&c->lock);
         if (!op) return NULL;
+        while (op->type == 4U && atomic_load(&c->s->hold_trims) && !atomic_load(&c->dead)) usleep(200);
         pause_random(c->s);
         bool dead = atomic_load(&c->dead);
         /* A dying server has carried out some of what it received, in no particular order. */

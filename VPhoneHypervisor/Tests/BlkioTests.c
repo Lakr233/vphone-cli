@@ -45,6 +45,7 @@ static uint64_t rng(void) {
 static uint64_t ms_now(void) { return blkio_now_ns() / 1000000ULL; }
 
 static _Atomic bool g_slow_cache;
+static uint32_t     g_more_trims; /* Percentage of extra trims in the stress tests */
 
 void blkio_test_cache_io(void) {
     if (atomic_load(&g_slow_cache) && arc4random() % 4U == 0U) usleep(arc4random() % 6000U);
@@ -94,6 +95,11 @@ static int finish(struct sync *s) {
     while (!s->done) pthread_cond_wait(&s->cond, &s->lock);
     pthread_mutex_unlock(&s->lock);
     return s->status; /* Leaked on purpose: the engine may still be leaving the callback */
+}
+
+static bool done_within(struct sync *s, uint32_t ms) {
+    for (uint64_t end = ms_now() + ms; !is_done(s) && ms_now() < end;) usleep(500);
+    return is_done(s);
 }
 
 static int io(vphone_blkio_t *e, uint8_t op, uint64_t off, void *buf, uint64_t len) {
@@ -290,6 +296,7 @@ static void run_stress(struct model *m, vphone_blkio_t *e, uint32_t ops, uint64_
         uint32_t dice = (uint32_t)(rng() % 100U);
         uint8_t op = dice < 48U ? VPHONE_BLKIO_READ : dice < 86U ? VPHONE_BLKIO_WRITE : dice < 90U ? VPHONE_BLKIO_FLUSH
                    : dice < 93U ? VPHONE_BLKIO_BARRIER : dice < 96U ? VPHONE_BLKIO_TRIM : VPHONE_BLKIO_WRITE_ZEROES;
+        if (dice < g_more_trims) op = VPHONE_BLKIO_TRIM;
         static const uint32_t k_len[] = { 512U, 1024U, 4096U, 4096U, 4096U, 8192U, 16384U, 65536U, 131072U, 300U * 1024U };
         uint64_t len = k_len[rng() % 10U];
         uint64_t off;
@@ -449,6 +456,14 @@ static void test_stress_late_answers(void) {
     g_inject_us = 0U;
 }
 
+static void test_stress_trims(void) {
+    g_more_trims = 30U;
+    for (int fault = FAULT_NONE; fault <= FAULT_CRASH; fault++) {
+        for (uint32_t f = 0; f <= F_ALL; f += 5U) stress_once(f, fault, 1U + f % 2U, FAKE_FLAGS_ALL, stress_ops());
+    }
+    g_more_trims = 0U;
+}
+
 static void test_stress_failover(void) {
     for (uint32_t f = 0; f <= F_ALL; f += 5U) stress_once(f, FAULT_FAILOVER, 1U, FAKE_FLAGS_ALL, stress_ops());
 }
@@ -528,21 +543,32 @@ struct barrier_ctx {
     uint32_t durable[BAR_IDS];
     uint8_t  pending[BAR_IDS], is_durable[BAR_IDS];
     uint32_t epoch_of[BAR_IDS];
-    uint32_t violations, seen;
+    uint32_t violations, seen, trims;
     fake_store_t *st;
 };
+
+static void barrier_check(struct barrier_ctx *b, uint64_t k) {
+    for (uint32_t ep = 0; ep < b->epoch_of[k]; ep++) {
+        if (b->durable[ep] != b->submitted[ep]) { b->violations++; break; }
+    }
+}
 
 /* Each write goes to its own 4 KiB block and carries its epoch. */
 static void barrier_on_write(void *ctx, uint64_t off, uint32_t len, const uint8_t *data) {
     struct barrier_ctx *b = ctx;
     (void)data;
     for (uint64_t k = off / 4096U; k < (off + len) / 4096U; k++) {
-        for (uint32_t ep = 0; ep < b->epoch_of[k]; ep++) {
-            if (b->durable[ep] != b->submitted[ep]) { b->violations++; break; }
-        }
+        barrier_check(b, k);
         b->pending[k] = 1;
         b->seen++;
     }
+}
+
+/* So does each trim, but no epoch waits for it. */
+static void barrier_on_trim(void *ctx, uint64_t off, uint32_t len) {
+    (void)len;
+    barrier_check(ctx, off / 4096U);
+    ((struct barrier_ctx *)ctx)->trims++;
 }
 
 static void barrier_on_flush(void *ctx) {
@@ -563,13 +589,14 @@ static void barrier_run(int fault, bool write_behind) {
     b->st = &st;
     st.ctx = b;
     st.on_write = barrier_on_write;
+    st.on_trim = barrier_on_trim;
     st.on_flush = barrier_on_flush;
     fake_server_t *s = fake_server_start(&st, tmp_path("b.sock"), FAKE_FLAGS_ALL, 200U);
     vphone_blkio_options_t o = { .no_write_behind = !write_behind, .nbd_connections = 2U };
     vphone_blkio_t *e = open_engine(s->url, &o);
     struct chaos ch = { .a = s, .crash = true, .seed = rng() };
     if (fault) pthread_create(&ch.th, NULL, chaos_main, &ch);
-    uint32_t epoch = 0;
+    uint32_t epoch = 0, trims = 0;
     static uint8_t buf[4096];
     struct sync *w[BAR_IDS];
     for (uint32_t i = 0; i < BAR_IDS / 4U; i++) {
@@ -583,6 +610,13 @@ static void barrier_run(int fault, bool write_behind) {
             CHECK(is_done(x), "a barrier must not wait for the server");
             epoch++;
         }
+        if (rng() % 4U == 0U) {
+            uint32_t k = BAR_IDS / 2U + trims++;
+            pthread_mutex_lock(&st.lock);
+            b->epoch_of[k] = epoch;
+            pthread_mutex_unlock(&st.lock);
+            (void)start(e, VPHONE_BLKIO_TRIM, 0, k * 4096U, NULL, 4096U);
+        }
     }
     for (uint32_t i = 0; i < BAR_IDS / 4U; i++) CHECK(finish(w[i]) == 0, "write failed");
     if (fault) {
@@ -591,7 +625,8 @@ static void barrier_run(int fault, bool write_behind) {
     }
     CHECK(vphone_blkio_close(e) == 0, "close failed");
     CHECK(b->seen >= BAR_IDS / 4U, "server saw %u writes", b->seen);
-    CHECK(b->violations == 0U, "%u writes reached the server before an earlier epoch was durable", b->violations);
+    CHECK(b->trims >= trims, "server saw %u of %u trims", b->trims, trims);
+    CHECK(b->violations == 0U, "%u writes and trims reached the server before an earlier epoch was durable", b->violations);
     fake_server_stop(s);
     fake_store_free(&st);
     free(b);
@@ -618,6 +653,202 @@ static void test_barrier_is_flush(void) {
     CHECK(has_pattern(st.stable + 8192U, 8192U, 4096U, 3U), "barrier returned before the write was durable");
     pthread_mutex_unlock(&st.lock);
     CHECK(vphone_blkio_close(e) == 0, "close");
+    fake_server_stop(s);
+    fake_store_free(&st);
+}
+
+/* ---- Trims ---- */
+
+#define TRIMS 3000U
+
+static uint64_t store_count(fake_store_t *st, const uint64_t *counter) {
+    pthread_mutex_lock(&st->lock);
+    uint64_t v = *counter;
+    pthread_mutex_unlock(&st->lock);
+    return v;
+}
+
+static bool on_stable(fake_store_t *st, uint64_t off, uint32_t len, uint32_t tag) {
+    pthread_mutex_lock(&st->lock);
+    bool ok = has_pattern(st->stable + off, off, len, tag);
+    pthread_mutex_unlock(&st->lock);
+    return ok;
+}
+
+static void start_trims(vphone_blkio_t *e, uint64_t off, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) (void)start(e, VPHONE_BLKIO_TRIM, 0, off + i * 8192ULL, NULL, 4096U);
+}
+
+static void test_flush_passes_trims(void) {
+    fake_store_t st;
+    fake_store_init(&st, 32U << 20);
+    fake_server_t *s = fake_server_start(&st, tmp_path("t.sock"), FAKE_FLAGS_ALL, 100U);
+    vphone_blkio_t *e = open_engine(s->url, NULL);
+    static uint8_t buf[4096];
+    atomic_store(&s->hold_trims, true);
+    start_trims(e, 1U << 20, TRIMS);
+    for (uint32_t i = 0; i < 8U; i++) {
+        pattern(buf, i * 4096U, 4096U, i + 1U);
+        CHECK(io(e, VPHONE_BLKIO_WRITE, i * 4096U, buf, 4096U) == 0, "write");
+        CHECK(io(e, i & 1U ? VPHONE_BLKIO_FLUSH : VPHONE_BLKIO_BARRIER, 0, NULL, 0) == 0, "barrier or flush");
+        if (i & 1U) CHECK(on_stable(&st, (i - 1U) * 4096U, 4096U, i) && on_stable(&st, i * 4096U, 4096U, i + 1U), "write %u", i);
+    }
+    CHECK(store_count(&st, &st.trims) == 0U && stats(e).buffered_bytes >= TRIMS * 512U, "the trims are gone already");
+
+    /* A write into a trimmed range, and a flush behind it, wait for that trim alone. */
+    uint64_t last = (1U << 20) + (TRIMS - 1U) * 8192ULL;
+    pattern(buf, last, 4096U, 99U);
+    CHECK(io(e, VPHONE_BLKIO_WRITE, last, buf, 4096U) == 0, "write");
+    struct sync *f = start(e, VPHONE_BLKIO_FLUSH, 0, 0, NULL, 0);
+    usleep(50000);
+    CHECK(!is_done(f), "flush did not wait for a write that waits for a trim");
+    atomic_store(&s->hold_trims, false);
+    CHECK(finish(f) == 0 && on_stable(&st, last, 4096U, 99U), "flush");
+    uint64_t done = store_count(&st, &st.trims);
+    CHECK(done < TRIMS / 2U, "%llu trims went ahead of the one a write waited for", done);
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    CHECK(st.trims == TRIMS && st.overlaps == 0U, "%llu trims, %llu overlaps", st.trims, st.overlaps);
+    CHECK(on_stable(&st, last, 4096U, 99U), "wiped by its trim");
+    fake_server_stop(s);
+    fake_store_free(&st);
+}
+
+/* More trims than the buffer has room for. */
+static void test_trims_fill_the_buffer(void) {
+    fake_store_t st;
+    fake_store_init(&st, 32U << 20);
+    fake_server_t *s = fake_server_start(&st, tmp_path("t.sock"), FAKE_FLAGS_ALL, 0U);
+    vphone_blkio_options_t o = { .write_buffer_kb = 256U };
+    vphone_blkio_t *e = open_engine(s->url, &o);
+    static uint8_t buf[65536];
+    CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "flush");
+    atomic_store(&s->hold_trims, true);
+    start_trims(e, 1U << 20, TRIMS);
+    struct sync *f = start(e, VPHONE_BLKIO_FLUSH, 0, 0, NULL, 0);
+    CHECK(done_within(f, 1000U) && f->status == 0, "flush waits for trims that wait for room");
+    pattern(buf, 0, sizeof(buf), 1U);
+    struct sync *w = start(e, VPHONE_BLKIO_WRITE, 0, 0, buf, sizeof(buf));
+    f = start(e, VPHONE_BLKIO_FLUSH, 0, 0, NULL, 0);
+    usleep(20000);
+    CHECK(!is_done(w) && !is_done(f), "a write went past the limit of the buffer");
+    atomic_store(&s->hold_trims, false);
+    CHECK(finish(w) == 0 && finish(f) == 0 && on_stable(&st, 0, sizeof(buf), 1U), "write behind the trims");
+    CHECK(stats(e).peak_buffered_bytes <= 256U * 1024U, "buffer grew to %llu", stats(e).peak_buffered_bytes);
+    CHECK(vphone_blkio_close(e) == 0 && st.trims == TRIMS, "close, %llu trims", st.trims);
+    fake_server_stop(s);
+    fake_store_free(&st);
+}
+
+/* The trim's connection goes away: before and after it was carried out, before and after a flush
+ * that did not wait for it. The write behind it must survive in every case. */
+static void test_trim_order_across_reconnect(void) {
+    for (uint32_t round = 0; round < 24U; round++) {
+        bool flush_first = round & 1U, crash = round & 2U;
+        fake_store_t st;
+        fake_store_init(&st, (1ULL << 30) + (1U << 20));
+        st.rng ^= rng();
+        fake_server_t *s = fake_server_start(&st, tmp_path("t.sock"), FAKE_FLAGS_ALL, 100U);
+        vphone_blkio_options_t o = { .no_memory_cache = (round & 4U) != 0U, .nbd_connections = 1U + (round >> 3 & 1U) };
+        vphone_blkio_t *e = open_engine(s->url, &o);
+        /* Across a chunk border and across the border between two trim buckets. */
+        const uint64_t trim = (1ULL << 30) - 65536U, len = 131072U, in[2] = { (1ULL << 30) + 4096U, trim + 8192U };
+        static uint8_t buf[131072], r[4096];
+        pattern(buf, trim, sizeof(buf), 1U);
+        CHECK(io(e, VPHONE_BLKIO_WRITE, trim, buf, len) == 0 && io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "old data");
+        atomic_store(&s->hold_trims, true);
+        CHECK(io(e, VPHONE_BLKIO_TRIM, trim, NULL, len) == 0, "trim");
+        if (flush_first) {
+            pattern(buf, 0, 4096U, 2U);
+            CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, 4096U) == 0 && io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "flush");
+            CHECK(on_stable(&st, 0, 4096U, 2U) && store_count(&st, &st.trims) == 0U, "flush waited for the trim");
+            fake_server_kill(s, crash, false);
+        }
+        uint64_t writes = store_count(&st, &st.writes);
+        for (uint32_t i = 0; i < 2U; i++) {
+            pattern(buf, in[i], 4096U, 3U + i);
+            CHECK(io(e, VPHONE_BLKIO_WRITE, in[i], buf, 4096U) == 0, "write");
+        }
+        struct sync *f = start(e, VPHONE_BLKIO_FLUSH, 0, 0, NULL, 0);
+        usleep(10000);
+        for (uint32_t i = 0; i < 2U; i++) {
+            fake_server_kill(s, crash, false); /* A coin decides whether the trim was carried out */
+            usleep((useconds_t)(rng() % 20000U));
+            CHECK(store_count(&st, &st.writes) == writes, "a write overtook the trim before it");
+            CHECK(io(e, VPHONE_BLKIO_READ, in[i], r, 4096U) == 0 && has_pattern(r, in[i], 4096U, 3U + i), "read");
+        }
+        CHECK(!is_done(f), "flush done before the writes");
+        atomic_store(&s->hold_trims, false);
+        if (round & 16U) fake_server_kill(s, crash, false);
+        CHECK(finish(f) == 0, "flush");
+        for (uint32_t i = 0; i < 2U; i++) CHECK(on_stable(&st, in[i], 4096U, 3U + i), "round %u: write %u wiped by a trim", round, i);
+        CHECK(!flush_first || on_stable(&st, 0, 4096U, 2U), "flushed write lost");
+        CHECK(vphone_blkio_close(e) == 0, "close");
+        CHECK(on_stable(&st, in[0], 4096U, 3U) && on_stable(&st, in[1], 4096U, 4U), "round %u: wiped later", round);
+        CHECK(st.trims >= 1U && st.overlaps == 0U, "%llu trims, %llu overlaps", st.trims, st.overlaps);
+        fake_server_stop(s);
+        fake_store_free(&st);
+    }
+}
+
+enum { CLOSE_ANSWERED, CLOSE_OUTAGE, CLOSE_LOST, CLOSE_KINDS };
+struct close_plan { fake_server_t *s; int kind; };
+
+static void *close_main(void *arg) {
+    struct close_plan *p = arg;
+    if (p->kind == CLOSE_LOST) usleep(200000); /* After the last flush: that one has to succeed */
+    if (p->kind != CLOSE_ANSWERED) fake_server_kill(p->s, false, true);
+    if (p->kind == CLOSE_LOST) return NULL;
+    usleep(300000);
+    atomic_store(&p->s->hold_trims, false);
+    fake_server_revive(p->s);
+    return NULL;
+}
+
+static void test_close_waits_for_trims(void) {
+    fake_store_t st;
+    fake_store_init(&st, 4U << 20);
+    fake_server_t *s = fake_server_start(&st, tmp_path("t.sock"), FAKE_FLAGS_ALL, 0U);
+    for (int kind = 0; kind < CLOSE_KINDS; kind++) {
+        vphone_blkio_options_t o = { .reconnect_timeout_s = kind == CLOSE_LOST ? 1U : 20U };
+        vphone_blkio_t *e = open_engine(s->url, &o);
+        static uint8_t buf[4096];
+        pattern(buf, 0, 4096U, 1U + (uint32_t)kind);
+        atomic_store(&s->hold_trims, true);
+        uint64_t before = store_count(&st, &st.trims);
+        start_trims(e, 1U << 20, 100U);
+        CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, 4096U) == 0 && io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "write");
+        struct close_plan p = { s, kind };
+        pthread_t th;
+        pthread_create(&th, NULL, close_main, &p);
+        uint64_t t0 = ms_now();
+        /* When the server never comes back for them, nothing is lost but the hint. */
+        CHECK(vphone_blkio_close(e) == 0, "close %d: unfinished trims reported as data loss", kind);
+        CHECK(ms_now() - t0 >= 250U, "close %d did not wait", kind);
+        pthread_join(th, NULL);
+        CHECK(kind == CLOSE_LOST || st.trims >= before + 100U, "close %d: %llu of 100 trims", kind, st.trims - before);
+        CHECK(on_stable(&st, 0, 4096U, 1U + (uint32_t)kind), "write lost");
+        fake_server_revive(s);
+    }
+    fake_server_stop(s);
+    fake_store_free(&st);
+}
+
+/* With write-through a trim carries its request until the server answers. */
+static void test_trims_end_with_the_engine(void) {
+    fake_store_t st;
+    fake_store_init(&st, 1U << 20);
+    fake_server_t *s = fake_server_start(&st, tmp_path("t.sock"), FAKE_FLAGS_ALL, 0U);
+    vphone_blkio_options_t o = { .reconnect_timeout_s = 1U, .no_write_behind = true };
+    vphone_blkio_t *e = open_engine(s->url, &o);
+    atomic_store(&s->hold_trims, true);
+    struct sync *t[20];
+    for (uint32_t i = 0; i < 20U; i++) t[i] = start(e, VPHONE_BLKIO_TRIM, 0, i * 4096U, NULL, 4096U);
+    usleep(20000);
+    for (uint32_t i = 0; i < 20U; i++) CHECK(!is_done(t[i]), "trim %u done without an answer", i);
+    fake_server_kill(s, false, true);
+    for (uint32_t i = 0; i < 20U; i++) CHECK(finish(t[i]) != 0, "trim %u succeeded without a server", i);
+    CHECK(stats(e).failed && stats(e).lost_bytes == 0U, "lost %llu", stats(e).lost_bytes);
+    CHECK(vphone_blkio_close(e) != 0, "close");
     fake_server_stop(s);
     fake_store_free(&st);
 }
@@ -1253,10 +1484,11 @@ static void test_qemu_nbd(void) {
 
 #define T(name) { #name, test_##name }
 static const struct { const char *name; void (*fn)(void); } k_tests[] = {
-    T(options), T(bad_requests), T(stress_features), T(stress_drop), T(stress_crash), T(stress_late_answers), T(stress_failover),
-    T(stress_multi_conn), T(stress_server_flags), T(flush_waits), T(flush_survives_server_crash), T(barrier_order),
-    T(barrier_is_flush), T(acked_but_unflushed_is_replayed), T(outage_gives_up), T(close_during_outage), T(failover),
-    T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_eviction),
+    T(options), T(bad_requests), T(stress_features), T(stress_drop), T(stress_crash), T(stress_late_answers), T(stress_trims),
+    T(stress_failover), T(stress_multi_conn), T(stress_server_flags), T(flush_waits), T(flush_survives_server_crash),
+    T(barrier_order), T(barrier_is_flush), T(flush_passes_trims), T(trims_fill_the_buffer), T(trim_order_across_reconnect),
+    T(close_waits_for_trims), T(trims_end_with_the_engine), T(acked_but_unflushed_is_replayed), T(outage_gives_up),
+    T(close_during_outage), T(failover), T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_eviction),
     T(read_ahead), T(boot_set), T(trace_and_injection), T(qemu_nbd),
 };
 

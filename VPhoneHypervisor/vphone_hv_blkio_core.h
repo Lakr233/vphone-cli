@@ -17,8 +17,12 @@
  * data. Records that overlap are never on their way to the server at the same time. Those two rules
  * make resending after a reconnect safe: the newest data always lands last.
  *
- * Barriers split writes into epochs. Nothing of an epoch is sent before all earlier epochs were
- * answered and an NBD FLUSH after that was answered as well.
+ * Barriers split writes into epochs. Nothing of an epoch is sent before the writes of all earlier
+ * epochs were answered and an NBD FLUSH after that was answered as well.
+ *
+ * A trim is a hint. It takes its place among overlapping records and behind barriers, but neither
+ * flushes nor barriers wait for it, and it is forgotten once answered. Until then no newer record
+ * that overlaps it is sent, so a trim repeated after a reconnect finds only data older than itself.
  */
 
 enum { PRIO_DEMAND = 0, PRIO_AHEAD = 1, PRIO_BOOT = 2, PRIO_COUNT = 3 };
@@ -28,6 +32,8 @@ enum { LOAD_QUEUED = 0, LOAD_RUNNING };
 #define HASH_SIZE       4096U /* Matches the shift in blkio_chunk_slot */
 #define RA_STREAMS      8U
 #define RECORD_OVERHEAD 512U /* Charged to the write buffer for each record */
+#define REQ_MAX_SHIFT   30U  /* No request is longer; also the span of a trim bucket */
+#define TRIM_BUCKETS    128U
 
 struct buf {
     _Atomic uint32_t refs;
@@ -40,13 +46,15 @@ struct chunk;
 
 /* One write, trim or zeroing. Data and zero records lie within a chunk; trims span any range. */
 struct rec {
-    TAILQ_ENTRY(rec) c_link;  /* chunk->recs, or e->trims */
-    TAILQ_ENTRY(rec) s_link;  /* e->unacked, e->acked or e->flushing */
-    TAILQ_ENTRY(rec) q_link;  /* e->wqueue while QUEUED */
+    TAILQ_ENTRY(rec) c_link;  /* chunk->recs, or a list of e->trims */
+    TAILQ_ENTRY(rec) s_link;  /* e->unacked, e->acked or e->flushing; not used by trims */
+    TAILQ_ENTRY(rec) q_link;  /* e->wqueue or e->tqueue while QUEUED */
     uint64_t       seq, epoch, off, len, stable_tick;
     struct chunk  *c;
     struct buf    *data;
     vphone_blkio_req_t *req;  /* Waits for the server's answer (write-through, FUA) */
+    struct rec    *behind;    /* Writes in e->wqueue: the unanswered trim found to be in the way */
+    uint32_t       holds;     /* Trims: how many writes have it as their behind */
     uint8_t        op, state;
     bool           fua, in_file;
 };
@@ -127,13 +135,14 @@ struct vphone_blkio {
     TAILQ_HEAD(, vphone_blkio_req) admit; /* Writes not yet copied into the buffer */
     vphone_blkio_req_t *admitting;        /* The first of them, while its data is being copied */
     bool            admit_busy;
-    struct rec_list wqueue;     /* To be sent, in sequence order */
-    struct rec_list unacked;    /* Queued and in flight, in sequence order */
+    struct rec_list wqueue;     /* Writes to be sent, in sequence order */
+    struct rec_list tqueue;     /* Trims to be sent, in sequence order */
+    struct rec_list unacked;    /* Writes queued and in flight, in sequence order */
     struct rec_list acked;      /* Answered, not flushed */
     struct rec_list flushing;   /* Covered by the flush on its way */
-    struct rec_list trims;      /* Unanswered trims */
+    struct rec_list trims[TRIM_BUCKETS]; /* Unanswered trims by where they start, in sequence order */
     uint64_t        nrecs, wb_bytes, wb_limit, acked_bytes;
-    uint32_t        wr_ops;
+    uint32_t        wr_ops, trim_ops;
     uint64_t        wr_bytes;
 
     struct flush_list flushes;
@@ -171,6 +180,10 @@ static inline bool ranges_overlap(uint64_t a, uint64_t alen, uint64_t b, uint64_
     return a < b + blen && b < a + alen;
 }
 
+static inline struct rec_list *trim_bucket(vphone_blkio_t *e, uint64_t off) {
+    return &e->trims[(off >> REQ_MAX_SHIFT) % TRIM_BUCKETS];
+}
+
 /* Buffers, chunks, records and reads (vphone_hv_blkio_read.c) */
 struct buf *blkio_buf_new(uint32_t cap);
 struct buf *blkio_buf_chunk_locked(vphone_blkio_t *e);
@@ -184,6 +197,7 @@ void blkio_rec_overlay(const struct rec *r, struct buf *b, uint32_t lo, uint32_t
 void blkio_file_apply_locked(vphone_blkio_t *e, struct chunk *c);
 void blkio_file_drop_locked(vphone_blkio_t *e, struct chunk *c);
 void blkio_rec_free(vphone_blkio_t *e, struct rec *r);
+struct rec *blkio_trim_find_locked(vphone_blkio_t *e, uint64_t off, uint64_t len, uint64_t before);
 bool blkio_chunk_release(vphone_blkio_t *e, struct chunk *c);
 void blkio_req_finish(vphone_blkio_t *e, vphone_blkio_req_t *req);
 bool blkio_req_part_done_locked(vphone_blkio_req_t *req, int error);

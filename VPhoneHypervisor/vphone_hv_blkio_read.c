@@ -237,6 +237,20 @@ void blkio_rec_free(vphone_blkio_t *e, struct rec *r) {
     if (e->nrecs == 0ULL) pthread_cond_broadcast(&e->idle);
 }
 
+/* An unanswered trim that overlaps the range and is older than `before`, or NULL. */
+struct rec *blkio_trim_find_locked(vphone_blkio_t *e, uint64_t off, uint64_t len, uint64_t before) {
+    /* A trim is no longer than a bucket's span, so one that starts two spans earlier cannot reach us. */
+    uint64_t k = off >> REQ_MAX_SHIFT, last = (off + len - 1ULL) >> REQ_MAX_SHIFT;
+    for (k = k ? k - 1ULL : 0ULL; k <= last; k++) {
+        struct rec *t;
+        TAILQ_FOREACH(t, trim_bucket(e, k << REQ_MAX_SHIFT), c_link) {
+            if (t->seq >= before) break;
+            if (ranges_overlap(t->off, t->len, off, len)) return t;
+        }
+    }
+    return NULL;
+}
+
 /* Drops records nothing needs any more; see the rules at the top. May free the chunk. */
 bool blkio_chunk_release(vphone_blkio_t *e, struct chunk *c) {
     bool freed = false, tracked = file_tracks(e, c);
@@ -352,14 +366,6 @@ static void load_queue_locked(vphone_blkio_t *e, struct load *l, bool front) {
     else TAILQ_INSERT_TAIL(&e->rqueue[l->prio], l, q_link);
 }
 
-static bool trim_pending_locked(vphone_blkio_t *e, uint64_t off, uint64_t len) {
-    struct rec *t;
-    TAILQ_FOREACH(t, &e->trims, c_link) {
-        if (ranges_overlap(t->off, t->len, off, len)) return true;
-    }
-    return false;
-}
-
 /* The data of a load arrived (or not). Takes ownership of the load. */
 void blkio_load_complete(vphone_blkio_t *e, struct load *l, int error) {
     struct chunk *c = l->c;
@@ -385,7 +391,7 @@ void blkio_load_complete(vphone_blkio_t *e, struct load *l, int error) {
         TAILQ_FOREACH(r, &c->recs, c_link) blkio_rec_overlay(r, l->buf, l->lo, l->hi);
         uint32_t clen = chunk_len(e, c->idx);
         if (!l->from_file && e->caching && l->lo == 0U && l->hi == clen && !l->no_insert && !c->ram &&
-            !trim_pending_locked(e, c->idx << BLKIO_CHUNK_SHIFT, clen)) {
+            !blkio_trim_find_locked(e, c->idx << BLKIO_CHUNK_SHIFT, clen, UINT64_MAX)) {
             c->ram = blkio_buf_ref(l->buf);
             TAILQ_INSERT_TAIL(&e->lru, c, lru);
             e->ram_count++;

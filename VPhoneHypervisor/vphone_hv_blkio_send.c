@@ -10,6 +10,7 @@
 /* qemu-nbd works on 16 requests per connection; leave enough of them to guest reads. */
 #define WRITE_OPS_PER_CONN   6U
 #define WRITE_BYTES_PER_CONN (2U * 1024U * 1024U)
+#define TRIM_OPS_PER_CONN    2U
 #define AHEAD_OPS_PER_CONN   4U
 #define BOOT_OPS_PER_CONN    4U
 #define SCAN_LIMIT           512U
@@ -43,7 +44,8 @@ static int write_build(vphone_blkio_req_t *req, struct rec_list *out) {
 }
 
 static void trim_publish_locked(vphone_blkio_t *e, struct rec *r) {
-    TAILQ_INSERT_TAIL(&e->trims, r, c_link);
+    TAILQ_INSERT_TAIL(&e->tqueue, r, q_link);
+    TAILQ_INSERT_TAIL(trim_bucket(e, r->off), r, c_link);
     if (!e->caching) return;
     /* What a trimmed range reads as is up to the server. Forget our copies so that every later
      * read agrees with it, including those of chunks the range only touches. */
@@ -72,12 +74,12 @@ static void write_publish_locked(vphone_blkio_t *e, vphone_blkio_req_t *req, str
             req->pending++;
         }
         r->state = REC_QUEUED;
-        TAILQ_INSERT_TAIL(&e->wqueue, r, q_link);
-        TAILQ_INSERT_TAIL(&e->unacked, r, s_link);
         if (r->op == VPHONE_BLKIO_TRIM) {
             trim_publish_locked(e, r);
             continue;
         }
+        TAILQ_INSERT_TAIL(&e->wqueue, r, q_link);
+        TAILQ_INSERT_TAIL(&e->unacked, r, s_link);
         struct chunk *c = blkio_chunk_get(e, r->off >> BLKIO_CHUNK_SHIFT);
         r->c = c;
         TAILQ_INSERT_TAIL(&c->recs, r, c_link);
@@ -147,9 +149,11 @@ void blkio_admit_run(vphone_blkio_t *e) {
 
 /* ---- Flushes and barriers ---- */
 
+/* Of writes only: nobody is promised that a trim has been carried out. */
 static uint64_t min_unacked_seq_locked(const vphone_blkio_t *e) {
     const struct rec *r = TAILQ_FIRST(&e->unacked);
     const vphone_blkio_req_t *q = TAILQ_FIRST(&e->admit); /* Includes the one being copied */
+    while (q && q->op == VPHONE_BLKIO_TRIM) q = TAILQ_NEXT(q, link);
     uint64_t a = r ? r->seq : UINT64_MAX, b = q ? q->seq : UINT64_MAX;
     return a < b ? a : b;
 }
@@ -181,6 +185,15 @@ static void finish_reqs(vphone_blkio_t *e, struct piece_list *list, int error) {
 
 /* ---- Failure ---- */
 
+/* Requests of records on their way end with the operation that carries them. */
+static void rec_give_up_locked(struct rec *r, struct piece_list *reqs) {
+    if (!r->req || r->state != REC_QUEUED) return;
+    struct piece *p = blkio_xcalloc(sizeof(*p));
+    p->req = r->req;
+    r->req = NULL;
+    STAILQ_INSERT_TAIL(reqs, p, link);
+}
+
 /* From here on nothing reaches the server and every request fails. */
 void blkio_engine_fail(vphone_blkio_t *e, int error) {
     struct piece_list reqs = STAILQ_HEAD_INITIALIZER(reqs), waiters = STAILQ_HEAD_INITIALIZER(waiters);
@@ -196,15 +209,12 @@ void blkio_engine_fail(vphone_blkio_t *e, int error) {
     for (uint32_t i = 0; i < 3U; i++) {
         struct rec *r;
         TAILQ_FOREACH(r, lists[i], s_link) {
-            if (r->op != VPHONE_BLKIO_TRIM && !r->req) lost += r->len;
-            if (r->req && r->state == REC_QUEUED) {
-                struct piece *p = blkio_xcalloc(sizeof(*p));
-                p->req = r->req;
-                r->req = NULL;
-                STAILQ_INSERT_TAIL(&reqs, p, link);
-            }
+            if (!r->req) lost += r->len;
+            rec_give_up_locked(r, &reqs);
         }
     }
+    struct rec *t;
+    TAILQ_FOREACH(t, &e->tqueue, q_link) rec_give_up_locked(t, &reqs);
     e->st.lost_bytes = lost;
     vphone_blkio_req_t *q = TAILQ_FIRST(&e->admit), *next;
     for (; q; q = next) {
@@ -286,31 +296,42 @@ static blkio_op_t *read_op_locked(vphone_blkio_t *e, uint8_t prio) {
     return op;
 }
 
-/* Nothing older that overlaps may still be on its way to, or waiting for, the server. */
-static bool rec_sendable_locked(vphone_blkio_t *e, const struct rec *r) {
+/* Nothing older that overlaps may still be on its way to, or waiting for, the server. These two
+ * look for such writes and for such trims. */
+static bool behind_write_locked(vphone_blkio_t *e, const struct rec *r) {
     const struct rec *o;
     if (r->op == VPHONE_BLKIO_TRIM) {
         TAILQ_FOREACH(o, &e->unacked, s_link) {
-            if (o->seq >= r->seq) return true;
-            if (ranges_overlap(o->off, o->len, r->off, r->len)) return false;
+            if (o->seq >= r->seq) break;
+            if (ranges_overlap(o->off, o->len, r->off, r->len)) return true;
         }
-        return true;
+        return false;
     }
     TAILQ_FOREACH(o, &r->c->recs, c_link) {
         if (o == r) break;
         if (o->state == REC_DURABLE || !ranges_overlap(o->off, o->len, r->off, r->len)) continue;
-        if (o->state <= REC_INFLIGHT) return false;
+        if (o->state <= REC_INFLIGHT) return true;
         if (r->fua) {
             /* A FUA write is durable at once and never sent again. If an older write below it were,
              * after a reconnect, the old data would win. So flush the older one first. */
             if (o->state == REC_ACKED) e->flush_wanted = true;
-            return false;
+            return true;
         }
     }
-    TAILQ_FOREACH(o, &e->trims, c_link) {
-        if (o->seq < r->seq && ranges_overlap(o->off, o->len, r->off, r->len)) return false;
+    return false;
+}
+
+/* The trim a write has to wait for, if any. Remembered, so that waiting costs no further search. */
+static struct rec *behind_trim_locked(vphone_blkio_t *e, struct rec *r) {
+    if (!r->behind) {
+        r->behind = blkio_trim_find_locked(e, r->off, r->len, r->seq);
+        if (r->behind) r->behind->holds++;
     }
-    return true;
+    return r->behind;
+}
+
+static bool trim_sendable_locked(vphone_blkio_t *e, const struct rec *r) {
+    return !behind_write_locked(e, r) && !blkio_trim_find_locked(e, r->off, r->len, r->seq);
 }
 
 static blkio_op_t *write_op_locked(vphone_blkio_t *e, struct rec *r, struct rec **next_out) {
@@ -323,9 +344,9 @@ static blkio_op_t *write_op_locked(vphone_blkio_t *e, struct rec *r, struct rec 
         r->state = REC_INFLIGHT;
         op_add(op, r, r->data ? r->data->data : NULL, (uint32_t)r->len);
         *next_out = next;
-        if (!next || r->op == VPHONE_BLKIO_TRIM || next->op != r->op || next->epoch != r->epoch || next->fua != r->fua ||
+        if (!next || next->op != r->op || next->epoch != r->epoch || next->fua != r->fua ||
             next->off != op->offset + op->length || op->length + next->len > limit || op->nparts == BLKIO_OP_PARTS ||
-            !rec_sendable_locked(e, next)) {
+            behind_write_locked(e, next) || behind_trim_locked(e, next)) {
             break;
         }
         r = next;
@@ -341,12 +362,19 @@ static blkio_op_t *write_op_locked(vphone_blkio_t *e, struct rec *r, struct rec 
     }
     e->wr_ops++;
     e->wr_bytes += op->iovcnt ? op->length : 0U;
-    if (op->kind == VPHONE_BLKIO_TRIM) {
-        e->st.backend_trims++;
-    } else {
-        e->st.backend_writes++;
-        e->st.backend_write_bytes += op->length;
-    }
+    e->st.backend_writes++;
+    e->st.backend_write_bytes += op->length;
+    return op;
+}
+
+static blkio_op_t *trim_op_locked(vphone_blkio_t *e, struct rec *r) {
+    blkio_op_t *op = op_new(VPHONE_BLKIO_TRIM, r->off);
+    op->fua = r->fua && e->be->can_fua;
+    TAILQ_REMOVE(&e->tqueue, r, q_link);
+    r->state = REC_INFLIGHT;
+    op_add(op, r, NULL, (uint32_t)r->len);
+    e->trim_ops++;
+    e->st.backend_trims++;
     return op;
 }
 
@@ -399,7 +427,10 @@ again:
         }
         bool admit_stuck = !e->admit_busy && !TAILQ_EMPTY(&e->admit) && !admit;
         flush_op_locked(e, admit_stuck, &ops);
-        struct rec *r = TAILQ_FIRST(&e->wqueue), *next;
+        /* Trims can wait as long as nobody waits for them, or for the room they take up. */
+        bool hurry = admit_stuck || e->closing || !e->write_behind;
+        uint32_t trim_max = (hurry ? WRITE_OPS_PER_CONN : TRIM_OPS_PER_CONN) * e->nconn;
+        struct rec *r = TAILQ_FIRST(&e->wqueue), *next, *trim;
         for (uint32_t scanned = 0; r && scanned < SCAN_LIMIT; r = next, scanned++) {
             next = TAILQ_NEXT(r, q_link);
             if (r->epoch > e->open_epoch) break;
@@ -407,8 +438,19 @@ again:
                 (e->wr_ops && e->wr_bytes >= (uint64_t)WRITE_BYTES_PER_CONN * e->nconn)) {
                 break;
             }
-            if (!rec_sendable_locked(e, r)) continue;
-            op = write_op_locked(e, r, &next);
+            if (behind_write_locked(e, r)) continue;
+            if (!(trim = behind_trim_locked(e, r))) {
+                op = write_op_locked(e, r, &next);
+            } else if (trim->state == REC_QUEUED && e->trim_ops < trim_max && trim_sendable_locked(e, trim)) {
+                op = trim_op_locked(e, trim); /* Ahead of the other trims: this write needs it done */
+            } else {
+                continue;
+            }
+            TAILQ_INSERT_TAIL(&ops, op, link);
+        }
+        while ((r = TAILQ_FIRST(&e->tqueue)) && r->epoch <= e->open_epoch && e->trim_ops < trim_max &&
+               trim_sendable_locked(e, r)) {
+            op = trim_op_locked(e, r);
             TAILQ_INSERT_TAIL(&ops, op, link);
         }
         if (e->flush_wanted) flush_op_locked(e, false, &ops);
@@ -474,13 +516,18 @@ static void write_finish(vphone_blkio_t *e, blkio_op_t *op, int error) {
         error = 0;
     }
     if (error == BLKIO_RETRY && e->failed) error = e->failed;
-    e->wr_ops--;
-    e->wr_bytes -= op->iovcnt ? op->length : 0U;
+    if (trim) {
+        e->trim_ops--;
+    } else {
+        e->wr_ops--;
+        e->wr_bytes -= op->iovcnt ? op->length : 0U;
+    }
+    struct rec_list *queue = trim ? &e->tqueue : &e->wqueue;
     for (uint32_t i = 0; i < op->nparts; i++) {
         struct rec *r = op->parts[i];
         if (error == BLKIO_RETRY) {
             r->state = REC_QUEUED;
-            requeue_sorted(&e->wqueue, r);
+            requeue_sorted(queue, r);
             e->st.replayed_writes++;
             continue;
         }
@@ -488,10 +535,10 @@ static void write_finish(vphone_blkio_t *e, blkio_op_t *op, int error) {
             /* The guest believes this is written. Keep the record; engine_fail counts it. */
             fatal = error;
             r->state = REC_QUEUED;
-            requeue_sorted(&e->wqueue, r);
+            requeue_sorted(queue, r);
             continue;
         }
-        TAILQ_REMOVE(&e->unacked, r, s_link);
+        if (!trim) TAILQ_REMOVE(&e->unacked, r, s_link);
         bool wait_flush = r->req && r->fua && !e->be->can_fua && !trim && !error;
         if (r->req && !wait_flush) {
             struct piece *p = blkio_xcalloc(sizeof(*p));
@@ -507,7 +554,12 @@ static void write_finish(vphone_blkio_t *e, blkio_op_t *op, int error) {
                 struct load *l;
                 if (c) TAILQ_FOREACH(l, &c->loads, c_link) l->no_insert = true;
             }
-            TAILQ_REMOVE(&e->trims, r, c_link);
+            for (struct rec *w = TAILQ_FIRST(&e->wqueue); w && r->holds; w = TAILQ_NEXT(w, q_link)) {
+                if (w->behind != r) continue;
+                w->behind = NULL;
+                r->holds--;
+            }
+            TAILQ_REMOVE(trim_bucket(e, r->off), r, c_link);
             blkio_rec_free(e, r);
             continue;
         }

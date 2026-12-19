@@ -17,8 +17,9 @@ typedef struct {
     pthread_mutex_t lock;
     uint8_t  *vol, *stable, *dirty; /* dirty: one byte per sector */
     uint64_t  size;
-    /* Called with the lock held, when data reaches vol, and after a flush. */
+    /* Called with the lock held, when data reaches vol, on a trim, and after a flush. */
     void    (*on_write)(void *ctx, uint64_t off, uint32_t len, const uint8_t *data);
+    void    (*on_trim)(void *ctx, uint64_t off, uint32_t len);
     void    (*on_flush)(void *ctx);
     void     *ctx;
     uint64_t  overlaps, reads, writes, flushes, trims, read_bytes, write_bytes;
@@ -48,6 +49,7 @@ struct fake_server {
     _Atomic int     mode;      /* FAKE_*; applies to every connection until changed */
     _Atomic int     mode_once; /* Same, but reset to FAKE_OK after one use */
     _Atomic int     fail_read, fail_write, fail_flush, fail_trim; /* NBD error for the next operation, one shot */
+    _Atomic bool    hold_trims; /* Trims are neither carried out nor answered while this is set */
     _Atomic bool    stop, paused;
     _Atomic uint32_t accepted;
     pthread_t       thread;
