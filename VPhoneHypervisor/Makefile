@@ -45,7 +45,7 @@ BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
 BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
 BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
 
-.PHONY: all clean loc test-power-source test-blkio blkbench
+.PHONY: all clean loc test-power-source test-shadow-tlbi test-blkio blkbench
 
 all: $(LIB) $(TARGET)
 
@@ -111,7 +111,14 @@ test-power-source:
 		Tests/PowerSourceTests.c vphone_hv_pci_power.c -o $(OUT)/PowerSourceTests
 	@$(OUT)/PowerSourceTests
 
+test-shadow-tlbi: $(LIB)
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/ShadowTLBITests.c $(LIB) $(LDFLAGS) -o $(OUT)/ShadowTLBITests
+	@$(OUT)/ShadowTLBITests
+
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
+	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
 	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM)

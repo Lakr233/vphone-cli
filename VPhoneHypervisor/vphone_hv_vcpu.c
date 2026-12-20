@@ -625,6 +625,11 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     vphone_hv_t_cpu->gxf.sprr_perm_el0 = vphone_hv_t_cpu->gxf.normal_sprr_perm_el0; vphone_hv_t_cpu->gxf.sprr_perm_el1 = vphone_hv_t_cpu->gxf.normal_sprr_perm_el1;
     vphone_hv_t_cpu->gxf.hw_sprr0 = vphone_hv_t_cpu->gxf.normal_sprr_perm_el0; vphone_hv_t_cpu->gxf.hw_sprr1 = vphone_hv_t_cpu->gxf.normal_sprr_perm_el1;
     vphone_hv_t_cpu->pending_op = 0;
+    if (++vphone_hv_t_cpu->asid_tlb_epoch == 0U) {
+        memset(vphone_hv_t_cpu->asid_tlb_state, 0, sizeof(vphone_hv_t_cpu->asid_tlb_state));
+        vphone_hv_t_cpu->asid_tlb_epoch = 1U;
+    }
+    vphone_hv_t_cpu->asid_arena_gen = vphone_hv_t_cpu->shadow ? vphone_shadow_arena_gen(vphone_hv_t_cpu->shadow) : 0ULL;
     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_CPACR_EL1, 0x300000ULL);
     if (vphone_hv_g_has_afsr0) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_AFSR0_EL1, 0ULL);
     else if (vphone_hv_g_has_mdccint) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_MDCCINT_EL1, 0ULL);
