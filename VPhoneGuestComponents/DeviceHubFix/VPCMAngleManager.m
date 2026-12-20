@@ -32,7 +32,9 @@
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "../Hinge/VPhoneHingeState.h"
 #include <dlfcn.h>
+#include <notify.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -57,26 +59,61 @@ static void vpMotionLog(NSString *format, ...) {
 
 // MARK: - The provider's newest sample
 
+static int vpSampleNotifyToken(void) {
+    static int token = -1;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (notify_register_check(VP_HINGE_SAMPLE_NOTIFICATION, &token) != NOTIFY_STATUS_OK)
+            token = -1;
+    });
+    return token;
+}
+
+static BOOL vpReadLiveSample(VPhoneHingeLiveSample *out) {
+    int token = vpSampleNotifyToken();
+    if (token < 0)
+        return NO;
+    uint64_t packed = 0;
+    if (notify_get_state(token, &packed) != NOTIFY_STATUS_OK)
+        return NO;
+    return VPhoneHingeSampleUnpack(packed, out);
+}
+
 static NSDictionary *vpLatestSample(void) {
-    CFPreferencesSynchronize(CFSTR("com.apple.backboardd"), CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPropertyListRef value = CFPreferencesCopyValue(CFSTR("VPhoneHingeLatest"),
-                                                     CFSTR("com.apple.backboardd"),
+    VPhoneHingeLiveSample live;
+    if (vpReadLiveSample(&live)) {
+        return @{
+            @"angle": @(live.angle),
+            @"mechanical_angle": @(live.angle),
+            @"velocity": @(live.velocity),
+            @"state": @(live.state),
+            @"event_phase": @(live.phase),
+            @"orientation": @(live.orientation),
+            @"timestamp": @(NSDate.date.timeIntervalSince1970),
+        };
+    }
+    CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPropertyListRef value = CFPreferencesCopyValue(CFSTR(VP_HINGE_LATEST),
+                                                     CFSTR(VP_HINGE_DOMAIN),
                                                      CFSTR("mobile"), kCFPreferencesAnyHost);
     id sample = CFBridgingRelease(value);
     return [sample isKindOfClass:NSDictionary.class] ? sample : nil;
 }
 
-// The provider republishes its status through cfprefsd. Freshness is NOT part
-// of the test: the status heartbeat only runs while samples flow, so with no
-// HID subscriber the stamp goes stale though the provider is alive. The pid is
-// backboardd's, a launchd-critical process the guest reboots without — but
-// dtdeviceinfod (mobile) cannot signal backboardd (root), so kill answers
-// EPERM for a LIVE process; that counts as alive. Anything else that fails
-// (ESRCH) really is gone.
+// The provider republishes its status through cfprefsd and seeds live notify
+// state once enumerated. Freshness is NOT part of the test: the status
+// heartbeat only runs while samples flow, so with no HID subscriber the stamp
+// goes stale though the provider is alive. The pid is backboardd's, a
+// launchd-critical process the guest reboots without — but dtdeviceinfod
+// (mobile) cannot signal backboardd (root), so kill answers EPERM for a LIVE
+// process; that counts as alive. Anything else that fails (ESRCH) is gone.
 static BOOL vpProviderIsRunning(void) {
-    CFPreferencesSynchronize(CFSTR("com.apple.backboardd"), CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPropertyListRef status = CFPreferencesCopyValue(CFSTR("VPhoneHingeStatus"),
-                                                      CFSTR("com.apple.backboardd"),
+    VPhoneHingeLiveSample live;
+    if (vpReadLiveSample(&live) && live.enumerated)
+        return YES;
+    CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPropertyListRef status = CFPreferencesCopyValue(CFSTR(VP_HINGE_STATUS),
+                                                      CFSTR(VP_HINGE_DOMAIN),
                                                       CFSTR("mobile"), kCFPreferencesAnyHost);
     CFDictionaryRef dict = status && CFGetTypeID(status) == CFDictionaryGetTypeID()
                                ? (CFDictionaryRef)status : NULL;
@@ -359,12 +396,14 @@ typedef struct {
 
 static VPDeviceState vpDeviceStateFromSample(NSDictionary *latest) {
     long long hinge = [latest[@"state"] longLongValue];
-    // vphoned publishes the device orientation beside the sample (portrait
-    // until a rotation or DeviceHub's orientation picker sets one); the
-    // domain was just synchronized by vpLatestSample.
-    id published = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("VPhoneDeviceOrientation"),
-        CFSTR("com.apple.backboardd"), CFSTR("mobile"), kCFPreferencesAnyHost));
-    long long orientation = [published isKindOfClass:NSNumber.class] ? [published longLongValue] : 1;
+    long long orientation = [latest[@"orientation"] longLongValue];
+    if (orientation < 1 || orientation > 6) {
+        // vphoned publishes the device orientation beside the sample (portrait
+        // until a rotation or DeviceHub's orientation picker sets one).
+        id published = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("VPhoneDeviceOrientation"),
+            CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
+        orientation = [published isKindOfClass:NSNumber.class] ? [published longLongValue] : 1;
+    }
     // The provider's state follows SpringBoard's table; open (4) is open
     // flat to CoreMotion, which has no wider state.
     return (VPDeviceState){MIN(MAX(orientation, 1), 6), MIN(MAX(hinge, 0), 3), 0};
@@ -385,12 +424,20 @@ static id vpDeviceStateEvent(VPDeviceState state) {
 @property (nonatomic, strong) id deliveryQueue;
 @property (nonatomic, copy) void (^handler)(id event, NSError *error);
 @property (nonatomic, strong) dispatch_source_t timer;
+@property (nonatomic) int notifyToken;
 @property (nonatomic) VPDeviceState delivered;
 @property (nonatomic) BOOL hasDelivered;
 @end
 
 @implementation VPDeviceStateSession
+- (instancetype)init {
+    self = [super init];
+    _notifyToken = -1;
+    return self;
+}
 - (void)dealloc {
+    if (_notifyToken >= 0)
+        notify_cancel(_notifyToken);
     if (_timer)
         dispatch_source_cancel(_timer);
 }
@@ -436,28 +483,57 @@ static void vpSwizzledStartStateUpdates(id self, SEL selector, id queue, id hand
         session = [VPDeviceStateSession new];
         objc_setAssociatedObject(self, &vpStateSessionKey, session, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (session.timer)
+    if (session.notifyToken >= 0) {
+        notify_cancel(session.notifyToken);
+        session.notifyToken = -1;
+    }
+    if (session.timer) {
         dispatch_source_cancel(session.timer);
+        session.timer = nil;
+    }
     session.deliveryQueue = queue;
     session.handler = handler;
     session.hasDelivered = NO;
-    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, vpTimerQueue());
-    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
     __weak VPDeviceStateSession *weakSession = session;
-    dispatch_source_set_event_handler(timer, ^{
+    int token = -1;
+    if (notify_register_dispatch(VP_HINGE_SAMPLE_NOTIFICATION, &token, vpTimerQueue(), ^(int unused) {
+        (void)unused;
         @autoreleasepool {
             VPDeviceStateSession *alive = weakSession;
             if (alive)
                 vpDeliverDeviceState(alive);
         }
-    });
-    dispatch_resume(timer);
-    session.timer = timer;
+    }) == NOTIFY_STATUS_OK) {
+        session.notifyToken = token;
+        dispatch_async(vpTimerQueue(), ^{
+            @autoreleasepool {
+                VPDeviceStateSession *alive = weakSession;
+                if (alive)
+                    vpDeliverDeviceState(alive);
+            }
+        });
+    } else {
+        dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, vpTimerQueue());
+        dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(timer, ^{
+            @autoreleasepool {
+                VPDeviceStateSession *alive = weakSession;
+                if (alive)
+                    vpDeliverDeviceState(alive);
+            }
+        });
+        dispatch_resume(timer);
+        session.timer = timer;
+    }
 }
 
 static void vpSwizzledStopStateUpdates(id self, SEL selector) {
     VPDeviceStateSession *session = objc_getAssociatedObject(self, &vpStateSessionKey);
     session.handler = nil;
+    if (session.notifyToken >= 0) {
+        notify_cancel(session.notifyToken);
+        session.notifyToken = -1;
+    }
     if (session.timer) {
         dispatch_source_cancel(session.timer);
         session.timer = nil;

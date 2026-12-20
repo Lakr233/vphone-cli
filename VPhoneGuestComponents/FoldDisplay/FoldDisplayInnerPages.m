@@ -219,8 +219,28 @@ static VPSurfaceRef vpCopyShownPage(void) {
 // MARK: - the context SpringBoard hosts
 
 static id vpPagesContext, vpPagesLayer;
+static dispatch_queue_t vpPagesQueue;
 static dispatch_source_t vpPagesTimer;
 static VPSurfaceRef vpShownPage;
+static uint64_t vpPagesCurrentIntervalNs;
+static unsigned int vpPagesIdleTicks;
+static int vpPagesWakeToken = -1;
+
+static void vpSetPagesCadence(uint64_t intervalNs, uint64_t leewayNs) {
+    if (!vpPagesTimer || vpPagesCurrentIntervalNs == intervalNs)
+        return;
+    vpPagesCurrentIntervalNs = intervalNs;
+    dispatch_source_set_timer(vpPagesTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)intervalNs), intervalNs, leewayNs);
+}
+
+void vpInnerPagesWake(void) {
+    if (!vpPagesQueue || !vpPagesTimer)
+        return;
+    dispatch_async(vpPagesQueue, ^{
+        vpPagesIdleTicks = 0;
+        vpSetPagesCadence(NSEC_PER_SEC / 120, NSEC_PER_SEC / 1200);
+    });
+}
 
 static void vpPublishPagesContext(uint32_t contextId) {
     int token;
@@ -230,9 +250,15 @@ static void vpPublishPagesContext(uint32_t contextId) {
     notify_post(vpInnerPagesNotification);
 }
 
-// On the pages queue, at the inner display's top rate. The context is
-// published with its first page, so a host never shows it empty.
+// On the pages queue, adapting from 120 Hz while animating down to low-power
+// polling when idle or folded closed so backboardd never acquires the render
+// server mutex 120 times/sec while the inner display is dark.
 static void vpShowNewestPage(void) {
+    if (!vpInnerPanelIsActive()) {
+        vpPagesIdleTicks = 0;
+        vpSetPagesCadence(250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
+        return;
+    }
     VPSurfaceRef page = vpCopyShownPage();
     if (vpSurfaceGetterFailed) {
         dispatch_source_cancel(vpPagesTimer);
@@ -240,8 +266,16 @@ static void vpShowNewestPage(void) {
     }
     if (!page || page == vpShownPage) {
         if (page) CFRelease(page);
+        if (vpPagesIdleTicks < 240)
+            vpPagesIdleTicks++;
+        if (vpPagesIdleTicks >= 120)
+            vpSetPagesCadence(50 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
+        else if (vpPagesIdleTicks >= 60)
+            vpSetPagesCadence(NSEC_PER_SEC / 30, 4 * NSEC_PER_MSEC);
         return;
     }
+    vpPagesIdleTicks = 0;
+    vpSetPagesCadence(NSEC_PER_SEC / 120, NSEC_PER_SEC / 1200);
     Class transaction = objc_getClass("CATransaction");
     ((void (*)(id, SEL))objc_msgSend)(transaction, sel_registerName("begin"));
     ((void (*)(id, SEL, BOOL))objc_msgSend)(transaction, sel_registerName("setDisableActions:"), YES);
@@ -281,11 +315,18 @@ void vpShareInnerDisplayPages(id display) {
     vpPagesLayer = [objc_getClass("CALayer") new];
     ((void (*)(id, SEL, CGRect))objc_msgSend)(vpPagesLayer, sel_registerName("setFrame:"), (CGRect){CGPointZero, bounds.size});
     ((void (*)(id, SEL, id))objc_msgSend)(vpPagesContext, sel_registerName("setLayer:"), vpPagesLayer);
-    dispatch_queue_t queue = dispatch_queue_create("com.vphone.folddisplay.inner-pages", DISPATCH_QUEUE_SERIAL);
-    vpPagesTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-    dispatch_source_set_timer(vpPagesTimer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 120, NSEC_PER_SEC / 1200);
+    vpPagesQueue = dispatch_queue_create("com.vphone.folddisplay.inner-pages", DISPATCH_QUEUE_SERIAL);
+    vpPagesTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, vpPagesQueue);
+    vpPagesCurrentIntervalNs = NSEC_PER_SEC / 120;
+    dispatch_source_set_timer(vpPagesTimer, DISPATCH_TIME_NOW, vpPagesCurrentIntervalNs, NSEC_PER_SEC / 1200);
     dispatch_source_set_event_handler(vpPagesTimer, ^{ vpShowNewestPage(); });
     dispatch_resume(vpPagesTimer);
+    notify_register_dispatch(vpPanelDarkNotification, &vpPagesWakeToken, vpPagesQueue, ^(int unused) {
+        (void)unused;
+        vpPagesIdleTicks = 0;
+        vpSetPagesCadence(NSEC_PER_SEC / 120, NSEC_PER_SEC / 1200);
+        vpShowNewestPage();
+    });
     vpFoldDisplayLog([NSString stringWithFormat:@"inner pages: sharing {%.0f, %.0f}, %lu context options",
         bounds.size.width, bounds.size.height, (unsigned long)options.count]);
 }

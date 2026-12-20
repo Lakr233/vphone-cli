@@ -5,6 +5,14 @@
 #include <ptrauth.h>
 
 static id vpInnerRenderDisplay;
+static NSString *vpInnerDisplayUniqueId;
+static SEL vpSelEnabled;
+static SEL vpSelIsBlanked;
+static SEL vpSelUniqueId;
+static BOOL vpInnerDisplayFastSelectorsChecked;
+static BOOL vpInnerDisplayHasFastEnabled;
+static BOOL vpInnerDisplayHasFastBlanked;
+static BOOL vpInnerDisplayHasFastUniqueId;
 
 // MARK: - the render display
 
@@ -184,13 +192,28 @@ static BOOL vpAddInnerRenderDisplayToServer(id server) {
             ((void (*)(id, SEL, BOOL))objc_msgSend)(display, setEnabled, YES);
         vpTagRenderDisplay(display, @"unknown");
         vpInnerRenderDisplay = display;
+        vpSelEnabled = sel_registerName("enabled");
+        vpSelIsBlanked = sel_registerName("isBlanked");
+        vpSelUniqueId = sel_registerName("uniqueId");
+        Class displayClass = object_getClass(display);
+        Method enabledMethod = class_getInstanceMethod(displayClass, vpSelEnabled);
+        Method blankedMethod = class_getInstanceMethod(displayClass, vpSelIsBlanked);
+        Method uniqueMethod = class_getInstanceMethod(displayClass, vpSelUniqueId);
+        vpInnerDisplayHasFastEnabled = enabledMethod && strcmp(method_getTypeEncoding(enabledMethod), "B16@0:8") == 0;
+        vpInnerDisplayHasFastBlanked = blankedMethod && strcmp(method_getTypeEncoding(blankedMethod), "B16@0:8") == 0;
+        vpInnerDisplayHasFastUniqueId = uniqueMethod && strcmp(method_getTypeEncoding(uniqueMethod), "@16@0:8") == 0;
+        vpInnerDisplayFastSelectorsChecked = YES;
+        id uid = vpInnerDisplayHasFastUniqueId
+            ? ((id (*)(id, SEL))objc_msgSend)(display, vpSelUniqueId)
+            : ([display respondsToSelector:vpSelUniqueId] ? [display valueForKey:@"uniqueId"] : nil);
+        vpInnerDisplayUniqueId = [uid isKindOfClass:NSString.class] ? [uid copy] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             vpSetInnerDisplayPointScale(0);
             vpShareInnerDisplayPages(display);
         });
         vpPrepareExternalRenderDisplays(server);
         vpFoldDisplayLog([NSString stringWithFormat:@"inner display: render display added %@ uniqueId=%@", display,
-            [display respondsToSelector:sel_registerName("uniqueId")] ? [display valueForKey:@"uniqueId"] : @"-"]);
+            vpInnerDisplayUniqueId ?: @"-"]);
         return YES;
     } @catch (NSException *exception) {
         vpFoldDisplayLog([NSString stringWithFormat:@"inner display: render display exception %@", exception.reason]);
@@ -297,7 +320,21 @@ static BOOL vpLoggedDigitizerSwitch;
 
 static BOOL vpInnerPanelLit(void) {
     id inner = vpInnerRenderDisplay;
-    return inner && [[inner valueForKey:@"enabled"] boolValue] && ![[inner valueForKey:@"isBlanked"] boolValue];
+    if (!inner)
+        return NO;
+    BOOL enabled = vpInnerDisplayFastSelectorsChecked && vpInnerDisplayHasFastEnabled
+        ? ((BOOL (*)(id, SEL))objc_msgSend)(inner, vpSelEnabled)
+        : [[inner valueForKey:@"enabled"] boolValue];
+    if (!enabled)
+        return NO;
+    BOOL blanked = vpInnerDisplayFastSelectorsChecked && vpInnerDisplayHasFastBlanked
+        ? ((BOOL (*)(id, SEL))objc_msgSend)(inner, vpSelIsBlanked)
+        : [[inner valueForKey:@"isBlanked"] boolValue];
+    return !blanked;
+}
+
+BOOL vpInnerPanelIsActive(void) {
+    return vpInnerPanelLit();
 }
 
 // Whether a render display of this backboardd has the UUID. A digitizer can
@@ -305,9 +342,16 @@ static BOOL vpInnerPanelLit(void) {
 // display, a UUID no display has now: the CoreDevice touchscreen that icli and
 // vphoned inject through did, and every injected touch then hit nothing.
 static BOOL vpLiveDisplayUUID(id uuid) {
+    if (vpInnerDisplayUniqueId && [vpInnerDisplayUniqueId isEqual:uuid])
+        return YES;
     id server = ((id (*)(id, SEL))objc_msgSend)(objc_getClass("CAWindowServer"), sel_registerName("serverIfRunning"));
-    for (id display in vpReadObject(server, "displays") ?: @[])
-        if ([[display valueForKey:@"uniqueId"] isEqual:uuid]) return YES;
+    for (id display in vpReadObject(server, "displays") ?: @[]) {
+        id displayId = vpInnerDisplayHasFastUniqueId && [display respondsToSelector:vpSelUniqueId]
+            ? ((id (*)(id, SEL))objc_msgSend)(display, vpSelUniqueId)
+            : [display valueForKey:@"uniqueId"];
+        if ([displayId isEqual:uuid])
+            return YES;
+    }
     return NO;
 }
 
@@ -315,7 +359,16 @@ static id vpInnerDigitizerDisplayUUID(id self, SEL selector, id service) {
     id uuid = ((id (*)(id, SEL, id))vpOriginalDigitizerDisplayUUID)(self, selector, service);
     if ([uuid length] && !vpLiveDisplayUUID(uuid)) uuid = nil;
     if ([uuid length] || !vpInnerPanelLit()) return uuid;
-    id inner = [vpInnerRenderDisplay valueForKey:@"uniqueId"];
+    id inner = vpInnerDisplayUniqueId;
+    if (![inner length] && vpInnerRenderDisplay) {
+        id uid = vpInnerDisplayHasFastUniqueId
+            ? ((id (*)(id, SEL))objc_msgSend)(vpInnerRenderDisplay, vpSelUniqueId)
+            : [vpInnerRenderDisplay valueForKey:@"uniqueId"];
+        if ([uid isKindOfClass:NSString.class]) {
+            vpInnerDisplayUniqueId = [uid copy];
+            inner = vpInnerDisplayUniqueId;
+        }
+    }
     return [inner length] ? inner : uuid;
 }
 

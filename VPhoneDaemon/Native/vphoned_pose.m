@@ -45,13 +45,18 @@ typedef struct {
 
 bool vp_device_pose_set(int deviceOrientation, int hingeState, int tabletopPose) {
     static Class service;
+    static SEL selector;
+    static bool abiValid;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW);
         service = NSClassFromString(@"SBSTestAutomationService");
+        selector = NSSelectorFromString(@"setDevicePoseOverride:");
+        Method method = service ? class_getInstanceMethod(service, selector) : NULL;
+        const char *encoding = method ? method_getTypeEncoding(method) : NULL;
+        abiValid = encoding && (strcmp(encoding, "v40@0:8{?=qiii}16") == 0 || strstr(encoding, "{?=qiii}") != NULL);
     });
-    SEL selector = NSSelectorFromString(@"setDevicePoseOverride:");
-    if (!service || ![service instancesRespondToSelector:selector]) return false;
+    if (!service || !abiValid) return false;
     id client = [service new];
     VPDevicePoseOverride pose = {deviceOrientation, deviceOrientation, hingeState, tabletopPose};
     ((void (*)(id, SEL, VPDevicePoseOverride))objc_msgSend)(client, selector, pose);
@@ -130,13 +135,34 @@ NSDictionary<NSString *, id> *vp_device_pose_get(void) {
 static pthread_mutex_t s_hinge_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool s_hinge_token_registered;
 static int s_hinge_token = -1;
+static int s_hinge_sample_token = -1;
+static int s_hinge_ack_token = -1;
 static bool s_hinge_dirty = true;
 static bool s_hinge_ever_written;
 static uint64_t s_hinge_last_sync_ns;
 static pid_t s_hinge_pid;
 static bool s_hinge_running;
 static bool s_hinge_flowing;
+static int s_hinge_orientation_cached;
+static bool s_hinge_orientation_loaded;
 static NSDictionary *s_hinge_cached;
+static dispatch_queue_t s_hinge_note_queue;
+static dispatch_source_t s_hinge_note_timer;
+static bool s_hinge_note_pending;
+static double s_hinge_note_angle;
+static int s_hinge_note_orientation;
+
+static void vp_hinge_tokens_init_locked(void) {
+    if (s_hinge_token_registered)
+        return;
+    s_hinge_token_registered = true;
+    if (notify_register_check(VP_HINGE_NOTIFICATION, &s_hinge_token) != NOTIFY_STATUS_OK)
+        s_hinge_token = -1;
+    if (notify_register_check(VP_HINGE_SAMPLE_NOTIFICATION, &s_hinge_sample_token) != NOTIFY_STATUS_OK)
+        s_hinge_sample_token = -1;
+    if (notify_register_check(VP_HINGE_ACK_NOTIFICATION, &s_hinge_ack_token) != NOTIFY_STATUS_OK)
+        s_hinge_ack_token = -1;
+}
 
 /* The virtual hinge publishes one coherent preference dictionary per update. */
 NSDictionary *vp_hinge_get(void) {
@@ -145,12 +171,7 @@ NSDictionary *vp_hinge_get(void) {
         pthread_mutex_unlock(&s_hinge_lock);
         return @{@"angle": @0.0, @"enabled": @NO, @"provider_running": @NO, @"provider": NSNull.null};
     }
-    if (!s_hinge_token_registered) {
-        s_hinge_token_registered = true;
-        if (notify_register_check(VP_HINGE_NOTIFICATION, &s_hinge_token) != NOTIFY_STATUS_OK) {
-            s_hinge_token = -1;
-        }
-    }
+    vp_hinge_tokens_init_locked();
     int changed = 0;
     if (s_hinge_token >= 0) {
         notify_check(s_hinge_token, &changed);
@@ -205,6 +226,18 @@ NSDictionary *vp_hinge_get(void) {
 }
 
 static bool vp_hinge_publish(NSDictionary *configuration, double expectedAngle) {
+    uint16_t beforeGen = 0;
+    bool haveBeforeAck = false;
+    pthread_mutex_lock(&s_hinge_lock);
+    vp_hinge_tokens_init_locked();
+    int ackToken = s_hinge_ack_token;
+    pthread_mutex_unlock(&s_hinge_lock);
+    if (ackToken >= 0) {
+        uint64_t packed = 0;
+        if (notify_get_state(ackToken, &packed) == NOTIFY_STATUS_OK)
+            haveBeforeAck = VPhoneHingeAckUnpack(packed, NULL, NULL, &beforeGen);
+    }
+
     CFPreferencesSetValue(CFSTR(VP_HINGE_CONFIGURATION), (__bridge CFDictionaryRef)configuration,
                           CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
     if (!CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost))
@@ -213,18 +246,53 @@ static bool vp_hinge_publish(NSDictionary *configuration, double expectedAngle) 
     s_hinge_ever_written = true;
     s_hinge_dirty = true;
     pthread_mutex_unlock(&s_hinge_lock);
-    if (notify_post(VP_HINGE_NOTIFICATION) != NOTIFY_STATUS_OK)
+
+    dispatch_semaphore_t acked = dispatch_semaphore_create(0);
+    int waitToken = -1;
+    dispatch_queue_t waitQueue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    bool registeredWait = notify_register_dispatch(VP_HINGE_ACK_NOTIFICATION, &waitToken, waitQueue, ^(int token) {
+        uint64_t packed = 0;
+        double ackAngle = 0;
+        uint16_t ackGen = 0;
+        if (notify_get_state(token, &packed) == NOTIFY_STATUS_OK &&
+            VPhoneHingeAckUnpack(packed, NULL, &ackAngle, &ackGen) &&
+            (!haveBeforeAck || ackGen != beforeGen) &&
+            fabs(ackAngle - expectedAngle) < 0.5) {
+            dispatch_semaphore_signal(acked);
+        }
+    }) == NOTIFY_STATUS_OK;
+
+    if (notify_post(VP_HINGE_NOTIFICATION) != NOTIFY_STATUS_OK) {
+        if (registeredWait && waitToken >= 0)
+            notify_cancel(waitToken);
         return false;
-    for (int attempt = 0; attempt < 15; attempt++) {
-        usleep(20000);
-        CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
-        id status = CFBridgingRelease(CFPreferencesCopyValue(CFSTR(VP_HINGE_STATUS),
-            CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
-        id reported = [status isKindOfClass:NSDictionary.class] ? status[@"configuration"] : nil;
-        if ([reported isKindOfClass:NSDictionary.class] &&
-            [reported[@"angle"] isKindOfClass:NSNumber.class] &&
-            fabs([reported[@"angle"] doubleValue] - expectedAngle) < 0.5)
-            break;
+    }
+
+    if (registeredWait) {
+        // Re-check once in case the provider already acked before registration.
+        uint64_t packed = 0;
+        double ackAngle = 0;
+        uint16_t ackGen = 0;
+        bool matched = ackToken >= 0 && notify_get_state(ackToken, &packed) == NOTIFY_STATUS_OK &&
+            VPhoneHingeAckUnpack(packed, NULL, &ackAngle, &ackGen) &&
+            (!haveBeforeAck || ackGen != beforeGen) &&
+            fabs(ackAngle - expectedAngle) < 0.5;
+        if (!matched)
+            dispatch_semaphore_wait(acked, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC));
+        if (waitToken >= 0)
+            notify_cancel(waitToken);
+    } else {
+        for (int attempt = 0; attempt < 15; attempt++) {
+            usleep(20000);
+            CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+            id status = CFBridgingRelease(CFPreferencesCopyValue(CFSTR(VP_HINGE_STATUS),
+                CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
+            id reported = [status isKindOfClass:NSDictionary.class] ? status[@"configuration"] : nil;
+            if ([reported isKindOfClass:NSDictionary.class] &&
+                [reported[@"angle"] isKindOfClass:NSNumber.class] &&
+                fabs([reported[@"angle"] doubleValue] - expectedAngle) < 0.5)
+                break;
+        }
     }
     pthread_mutex_lock(&s_hinge_lock);
     s_hinge_dirty = true;
@@ -233,22 +301,62 @@ static bool vp_hinge_publish(NSDictionary *configuration, double expectedAngle) 
 }
 
 /// The orientation to store: the requested one, or the stored one for 0, so
-/// a later angle-only request does not drop it.
+/// a later angle-only request does not drop it. Cached in memory to avoid
+/// repeated CFPreferencesSynchronize calls on high-rate slider updates.
 static int vp_hinge_orientation(int requested) {
-    if (requested)
+    pthread_mutex_lock(&s_hinge_lock);
+    if (requested) {
+        s_hinge_orientation_cached = requested;
+        s_hinge_orientation_loaded = true;
+        pthread_mutex_unlock(&s_hinge_lock);
         return requested;
+    }
+    if (s_hinge_orientation_loaded) {
+        int cached = s_hinge_orientation_cached;
+        pthread_mutex_unlock(&s_hinge_lock);
+        return cached;
+    }
+    pthread_mutex_unlock(&s_hinge_lock);
     if (vp_devicehub_is_foldable()) {
         CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
     }
     id stored = CFBridgingRelease(CFPreferencesCopyValue(CFSTR(VP_HINGE_CONFIGURATION),
         CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
     VPhoneHingeState state;
-    return VPhoneHingeDecode(stored, &state) ? state.orientation : 0;
+    int resolved = VPhoneHingeDecode(stored, &state) ? state.orientation : 0;
+    pthread_mutex_lock(&s_hinge_lock);
+    if (!s_hinge_orientation_loaded) {
+        s_hinge_orientation_cached = resolved;
+        s_hinge_orientation_loaded = true;
+    }
+    int result = s_hinge_orientation_cached;
+    pthread_mutex_unlock(&s_hinge_lock);
+    return result;
+}
+
+static void vp_hinge_flush_note_locked(void) {
+    if (!s_hinge_note_pending)
+        return;
+    double angle = s_hinge_note_angle;
+    int orientation = s_hinge_note_orientation;
+    s_hinge_note_pending = false;
+    s_hinge_ever_written = true;
+    s_hinge_dirty = true;
+    pthread_mutex_unlock(&s_hinge_lock);
+    VPhoneHingeState state = {true, false, angle, 0, 0, orientation, true};
+    CFPreferencesSetValue(CFSTR(VP_HINGE_CONFIGURATION), (__bridge CFDictionaryRef)VPhoneHingeEncode(state),
+                          CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+    if (CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost))
+        notify_post(VP_HINGE_NOTIFICATION);
+    pthread_mutex_lock(&s_hinge_lock);
 }
 
 bool vp_hinge_set(double angleDegrees, int orientation) {
     if (!isfinite(angleDegrees) || angleDegrees < 0 || angleDegrees > 180 || orientation < 0 || orientation > 6)
         return false;
+    pthread_mutex_lock(&s_hinge_lock);
+    s_hinge_note_pending = false;
+    pthread_mutex_unlock(&s_hinge_lock);
     VPhoneHingeState state = {true, false, angleDegrees, 0, 0, vp_hinge_orientation(orientation)};
     return vp_hinge_publish(VPhoneHingeEncode(state), angleDegrees);
 }
@@ -256,16 +364,45 @@ bool vp_hinge_set(double angleDegrees, int orientation) {
 bool vp_hinge_note(double angleDegrees) {
     if (!isfinite(angleDegrees) || angleDegrees < 0 || angleDegrees > 180)
         return false;
-    VPhoneHingeState state = {true, false, angleDegrees, 0, 0, vp_hinge_orientation(0), true};
-    CFPreferencesSetValue(CFSTR(VP_HINGE_CONFIGURATION), (__bridge CFDictionaryRef)VPhoneHingeEncode(state),
-                          CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
-    if (!CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost))
-        return false;
+    int orientation = vp_hinge_orientation(0);
     pthread_mutex_lock(&s_hinge_lock);
+    vp_hinge_tokens_init_locked();
+    if (s_hinge_sample_token >= 0) {
+        VPhoneHingeLiveSample live = {
+            .enabled = YES,
+            .enumerated = s_hinge_running,
+            .phase = 2,
+            .state = VPhoneHingeStateForAngle(angleDegrees),
+            .orientation = orientation,
+            .angle = angleDegrees,
+            .velocity = 0,
+        };
+        notify_set_state(s_hinge_sample_token, VPhoneHingeSamplePack(live));
+    }
     s_hinge_ever_written = true;
     s_hinge_dirty = true;
+    s_hinge_note_angle = angleDegrees;
+    s_hinge_note_orientation = orientation;
+    s_hinge_note_pending = true;
+    if (!s_hinge_note_queue) {
+        s_hinge_note_queue = dispatch_queue_create("vphoned.hinge-note-flush", DISPATCH_QUEUE_SERIAL);
+        s_hinge_note_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, s_hinge_note_queue);
+        dispatch_source_set_event_handler(s_hinge_note_timer, ^{
+            @autoreleasepool {
+                pthread_mutex_lock(&s_hinge_lock);
+                vp_hinge_flush_note_locked();
+                pthread_mutex_unlock(&s_hinge_lock);
+            }
+        });
+        dispatch_source_set_timer(s_hinge_note_timer, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+        dispatch_resume(s_hinge_note_timer);
+    }
+    // Debounce preference persistence to 120 ms so 60 Hz DeviceHub slider
+    // frames do not trigger 240 cfprefsd disk barriers per second.
+    dispatch_source_set_timer(s_hinge_note_timer, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC),
+                              DISPATCH_TIME_FOREVER, 20 * NSEC_PER_MSEC);
     pthread_mutex_unlock(&s_hinge_lock);
-    return notify_post(VP_HINGE_NOTIFICATION) == NOTIFY_STATUS_OK;
+    return true;
 }
 
 bool vp_hinge_sweep(double targetDegrees, double durationMs, int profile, int orientation) {
@@ -274,6 +411,9 @@ bool vp_hinge_sweep(double targetDegrees, double durationMs, int profile, int or
         (profile != VPhoneHingeProfileContinuous && profile != VPhoneHingeProfileFade) ||
         orientation < 0 || orientation > 6)
         return false;
+    pthread_mutex_lock(&s_hinge_lock);
+    s_hinge_note_pending = false;
+    pthread_mutex_unlock(&s_hinge_lock);
     VPhoneHingeState state = {true, true, targetDegrees, durationMs, profile, vp_hinge_orientation(orientation)};
     return vp_hinge_publish(VPhoneHingeEncode(state), targetDegrees);
 }
