@@ -792,6 +792,7 @@ static bool dispatch_fuse_request(struct vphone_pci_fs_state *st, const vq_chain
 static void *fs_worker_main(void *arg) {
     struct vphone_pci_fs_state *st = (struct vphone_pci_fs_state *)arg;
     for (;;) {
+        vphone_pci_worker_quiesce_point(st->dev->bus);
         bool did_work = false;
         for (uint16_t qid = 0U; qid < 2U; qid++) {
             uint16_t head = 0U; vphone_vq_chain_t ch;

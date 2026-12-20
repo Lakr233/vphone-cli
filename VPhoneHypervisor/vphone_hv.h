@@ -132,6 +132,8 @@ uint64_t vphone_sep_mmio_read(vphone_sep_t *sep, uint64_t ipa, uint32_t sz);
 void     vphone_sep_mmio_write(vphone_sep_t *sep, uint64_t ipa, uint32_t sz, uint64_t val);
 bool     vphone_sep_handle_isv0(vphone_sep_t *sep, hv_vcpu_t ap_vcpu, uint64_t ipa, uint32_t insn);
 void     vphone_sep_repulse_irq(vphone_sep_t *sep);
+int      vphone_sep_save_snapshot(vphone_sep_t *sep, const char *snap_dir);
+int      vphone_sep_load_snapshot(vphone_sep_t *sep, const char *snap_dir);
 void     vphone_sep_get_stats(const vphone_sep_t *sep, uint64_t *r_cnt, uint64_t *w_cnt,
                               uint64_t *isv0_cnt, uint64_t *msgs, bool *in_tz0, uint64_t *last_pc);
 
@@ -214,12 +216,15 @@ uint64_t vphone_shadow_sync_full_coherent(vphone_shadow_t *sh, uint64_t guest_l1
                                           uint64_t root_ep, uint64_t nf_seq,
                                           uint64_t root_va, uint64_t shared_va, bool *out_tlbi);
 uint64_t vphone_shadow_arena_gen(const vphone_shadow_t *sh);
+uint16_t vphone_shadow_root_tag(const vphone_shadow_t *sh, uint64_t shadow_root_pa);
 void     vphone_shadow_mark_known_root(uint64_t guest_l1_pa);
 bool     vphone_shadow_is_known_root(uint64_t guest_l1_pa);
 uint64_t vphone_shadow_get_l2_owner(uint64_t g_l2_pa);
+void     vphone_shadow_clear_l2_owner(uint64_t g_l2_pa);
 void     vphone_shadow_mark_shared_l2(uint64_t g_l2_pa);
 void     vphone_shadow_bump_shared_l2_gen(void);
 void     vphone_shadow_bump_l3_dirty_gen(void);
+bool     vphone_shadow_resync_root_variants(vphone_shadow_t *sh, uint64_t guest_l1_pa, bool *out_tlbi);
 bool     vphone_shadow_sync_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va,
                                uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
 bool     vphone_shadow_sync_range(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t start_va,

@@ -1,3 +1,4 @@
+#include "vphone_hv_snap.h"
 #import "vphone_hv_avp_accel_internal.h"
 
 #import <CoreFoundation/CoreFoundation.h>
@@ -282,7 +283,7 @@ static void vt_handle_vq0(vphone_pci_dev_t *dev, avp_vt_ctx_t *ctx) {
                             uint32_t box_sz = OSSwapBigToHostInt32(box_sz_be);
                             if (chain.r_bytes >= box_sz && box_sz == 0x30U &&
                                 memcmp(dst + 4, "subs", 4U) == 0) {
-                                id ioDev = vphone_avp_int_get_iosurface_host_device(ctx->pg);
+                                id ioDev = (__bridge_transfer id)vphone_hv_copy_current_iosurface_host_device();
                                 for (uint32_t i = 0U; i < VT_MAX_SUBS_SURFACES; i++) {
                                     uint64_t mid_be = 0ULL;
                                     memcpy(&mid_be, dst + 8U + i * 8U, 8U);

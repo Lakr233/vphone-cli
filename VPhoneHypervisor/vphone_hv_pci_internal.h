@@ -243,6 +243,10 @@ struct vphone_pci_dev {
 };
 
 struct vphone_pci_bus {
+    atomic_bool quiesce_req;
+    atomic_int  workers_paused;
+    pthread_mutex_t quiesce_lock;
+    pthread_cond_t  quiesce_cv;
     uint8_t *guest_ram; uint64_t dram_base, dram_size;
     int ram_fd;
     vphone_msi_fn msi_cb; void *msi_ctx;
@@ -300,3 +304,16 @@ void vphone_pci_int_fs_wakeup_worker(vphone_pci_dev_t *dev);
 void vphone_pci_int_fs_on_reset(vphone_pci_dev_t *dev);
 void vphone_pci_int_fs_sync_dax(vphone_pci_dev_t *dev);
 void vphone_pci_int_fs_destroy(vphone_pci_dev_t *dev);
+
+static inline void vphone_pci_worker_quiesce_point(vphone_pci_bus_t *bus) {
+    if (!bus || !atomic_load_explicit(&bus->quiesce_req, memory_order_acquire)) return;
+    pthread_mutex_lock(&bus->quiesce_lock);
+    atomic_fetch_add_explicit(&bus->workers_paused, 1, memory_order_acq_rel);
+    while (atomic_load_explicit(&bus->quiesce_req, memory_order_acquire)) {
+        pthread_cond_wait(&bus->quiesce_cv, &bus->quiesce_lock);
+    }
+    atomic_fetch_sub_explicit(&bus->workers_paused, 1, memory_order_acq_rel);
+    pthread_mutex_unlock(&bus->quiesce_lock);
+}
+
+void vphone_pci_int_snd_restore_queues(vphone_pci_dev_t *d);

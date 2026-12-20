@@ -1,9 +1,41 @@
 #import "Include/VphonedNative.h"
+#import "../../VPhoneGuestComponents/Attitude/VPhoneAltimeterState.h"
 #import "../../VPhoneGuestComponents/Attitude/VPhoneAttitudeState.h"
 #import "../../VPhoneGuestComponents/Gyroscope/VPhoneGyroscopeState.h"
 #include <simd/simd.h>
 #include <notify.h>
 #include <unistd.h>
+
+static BOOL publishPressure(VPhonePressure state, BOOL post) {
+    static int token, status;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ status = notify_register_check(VP_PRESSURE_NOTIFICATION, &token); });
+    return status == NOTIFY_STATUS_OK &&
+        notify_set_state(token, VPhonePressurePack(state)) == NOTIFY_STATUS_OK &&
+        (!post || notify_post(VP_PRESSURE_NOTIFICATION) == NOTIFY_STATUS_OK);
+}
+
+static VPhonePressure readPressure(void) {
+    id stored = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("VPhoneBarometer"),
+        CFSTR(VP_ATTITUDE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
+    return VPhonePressureDecode(stored);
+}
+
+NSDictionary *vp_altimeter_get(void) {
+    CFPreferencesSynchronize(CFSTR(VP_ATTITUDE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+    VPhonePressure state = readPressure();
+    BOOL ready = publishPressure(state, NO) && access("/usr/lib/libvphoneattitude.dylib", R_OK) == 0;
+    return @{@"enabled": @(state.enabled), @"pressure_hpa": @(state.hpa), @"provider_running": @(ready)};
+}
+
+BOOL vp_altimeter_set(double pressure, bool enabled) {
+    if (!VPhonePressureValid(pressure)) return NO;
+    NSDictionary *value = @{@"enabled": @(enabled), @"pressure_hpa": @(pressure)};
+    CFPreferencesSetValue(CFSTR("VPhoneBarometer"), (__bridge CFDictionaryRef)value,
+        CFSTR(VP_ATTITUDE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+    return CFPreferencesSynchronize(CFSTR(VP_ATTITUDE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost) &&
+        publishPressure((VPhonePressure){enabled, pressure}, YES);
+}
 
 static CFStringRef vectorKey(bool magnetic) {
     return magnetic ? CFSTR("VPhoneMagneticField") : CFSTR("VPhoneLinearAcceleration");
@@ -93,5 +125,6 @@ __attribute__((constructor)) static void VPhoneAttitudeInitialize(void) {
         VPhoneAttitudePublish(state);
         publishVector(false, readVector(false), NO);
         publishVector(true, readVector(true), NO);
+        publishPressure(readPressure(), NO);
     }
 }

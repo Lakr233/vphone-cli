@@ -1,3 +1,4 @@
+#include "vphone_hv_snap.h"
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_pci_internal.h"
 
@@ -316,6 +317,7 @@ static void *blk_worker_main(void *arg) {
     vphone_pci_dev_t *dev = arg;
     blk_req_t batch[BLK_BATCH_MAX];
     while (1) {
+        vphone_pci_worker_quiesce_point(dev->bus);
         /* Brief adaptive spin before condvar sleep so queue-depth-1 APFS metadata bursts wake in <1 us. */
         bool got = false;
         for (uint32_t spin = 0; spin < 256U; spin++) {
@@ -324,9 +326,13 @@ static void *blk_worker_main(void *arg) {
         }
         pthread_mutex_lock(&dev->lock);
         if (!got) {
-            while (!atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) && !dev->u.blk.stop) {
+            while (!atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) &&
+                   !dev->u.blk.stop &&
+                   !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
                 atomic_store_explicit(&dev->u.blk.sleeping, 1U, memory_order_seq_cst);
-                if (atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) || dev->u.blk.stop) {
+                if (atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) ||
+                    dev->u.blk.stop ||
+                    atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
                     atomic_store_explicit(&dev->u.blk.sleeping, 0U, memory_order_seq_cst);
                     break;
                 }
@@ -335,7 +341,11 @@ static void *blk_worker_main(void *arg) {
             }
         }
         if (dev->u.blk.stop) { pthread_mutex_unlock(&dev->lock); break; }
-        while (!dev->u.blk.stop) {
+        if (atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
+            pthread_mutex_unlock(&dev->lock);
+            continue;
+        }
+        while (!dev->u.blk.stop && !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) {
             atomic_store_explicit(&dev->u.blk.kicked, 0U, memory_order_seq_cst);
             virtq_t *vq = &dev->vqs[0];
             uint32_t n = 0;
@@ -634,4 +644,20 @@ int vphone_pci_balloon_configure(vphone_pci_bus_t *bus, int64_t target_mb,
     pthread_mutex_unlock(&dev->lock);
     vphone_pci_int_dispatch_irqs(bus, &irq, 1U);
     return 0;
+}
+
+int vphone_pci_flush_blk(struct vphone_pci_bus *bus) {
+    if (!bus) return -1;
+    vphone_pci_dev_t *d = &bus->slots[VPHONE_PCI_SLOT_BLK];
+    if (!d->attached || d->kind != DEV_KIND_BLK) return -1;
+    pthread_mutex_lock(&d->lock);
+    int rc = -1;
+    if (d->u.blk.engine) {
+        /* Remote nbd:// disks are not supported for local warm snapshots */
+        rc = -1;
+    } else if (d->u.blk.fd >= 0) {
+        rc = (fcntl(d->u.blk.fd, F_FULLFSYNC) == 0 || fsync(d->u.blk.fd) == 0) ? 0 : -1;
+    }
+    pthread_mutex_unlock(&d->lock);
+    return rc;
 }

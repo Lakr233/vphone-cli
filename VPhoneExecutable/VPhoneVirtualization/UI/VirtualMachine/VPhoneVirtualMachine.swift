@@ -53,8 +53,13 @@ class VPhoneVirtualMachine: NSObject {
     /// How the manifest's network was realized: attachment, MAC, the address
     /// vphoned should hold the guest to, and the ports forwarded into it.
     private(set) var networkPlan: VPhoneNetworkPlan?
-    /// Guest OS family for this VM (drives balloon eligibility & diagnostics).
+    /// Guest OS family for this VM (drives balloon & power-source eligibility).
     private let guestFamily: VPhoneGuestDevice.Family
+    /// Whether this guest presents an internal battery (`false` on Apple TV,
+    /// HomePod, and HomeView mains appliances).
+    let hasInternalBattery: Bool
+    /// Whether this guest supports Low Power Mode synchronization via `vphoned`.
+    let supportsLowPowerModeSync: Bool
     /// Whether this guest OS family is eligible for the VirtIO memory balloon
     /// (`iPhone` and `iPad` only; excluded on `tvOS`, `HomePod`, `HomeView`,
     /// `watchOS`, and `visionOS`).
@@ -69,6 +74,21 @@ class VPhoneVirtualMachine: NSObject {
     /// memory dump's own short pause does not count. True from the moment
     /// `pause()` is called.
     private(set) var isPaused = false
+
+    @MainActor
+    func snapshotSave(to path: String, overwrite: Bool = false, keepPausedForExit: Bool = false) async throws {
+        guard !isChangingPause else { throw PauseError.busy }
+        try VPhoneMemoryDump.beginSaving(self)
+        defer { VPhoneMemoryDump.endSaving(self) }
+        let backend = hypervisorBackend
+        let wasPaused = isPaused
+        try await Task.detached(priority: .userInitiated) {
+            try backend.snapshotSave(to: path, overwrite: overwrite, keepPausedForExit: keepPausedForExit)
+        }.value
+        if !wasPaused && !keepPausedForExit {
+            NotificationCenter.default.post(name: VPhoneMemoryDump.guestResumedNotification, object: nil)
+        }
+    }
     /// When `pause()` last stopped the guest, for the log line at the resume.
     private var pausedSince: Date?
     /// A pause or resume is on its way through the session.
@@ -93,6 +113,7 @@ class VPhoneVirtualMachine: NSObject {
         var kernelDebugPort: Int?
         var isDFU = false
         var headless = false
+        var snapshotLoadDir: String? = nil
         var guestFamily: VPhoneGuestDevice.Family = .iPhone
         /// The guest runs iPadOS: Esc is a key there, not the back gesture.
         var isPadGuest = false
@@ -114,6 +135,14 @@ class VPhoneVirtualMachine: NSObject {
         /// visionOS).
         var supportsVirtioMemoryBalloon: Bool {
             guestFamily.supportsVirtioMemoryBalloon && !usesTVOS && !isWatchGuest && !isVisionOSGuest
+        }
+
+        var hasInternalBattery: Bool {
+            guestFamily.hasInternalBattery && !usesTVOS
+        }
+
+        var supportsLowPowerModeSync: Bool {
+            guestFamily.supportsLowPowerModeSync && !usesTVOS && !isWatchGuest && !isVisionOSGuest
         }
     }
 
@@ -184,6 +213,8 @@ class VPhoneVirtualMachine: NSObject {
         cameraSources = manifest.cameraSources ?? []
         usesHardwareKeyboard = manifest.usesHardwareKeyboard
         guestFamily = options.guestFamily
+        hasInternalBattery = options.hasInternalBattery
+        supportsLowPowerModeSync = options.supportsLowPowerModeSync
         balloonEligibleForGuestFamily = options.supportsVirtioMemoryBalloon
 
         if let kernelDebugPort = options.kernelDebugPort {
@@ -670,19 +701,28 @@ class VPhoneVirtualMachine: NSObject {
 
     // MARK: - Battery
 
-    /// Update the synthetic battery charge and connectivity at runtime.
-    /// - Parameters:
-    ///   - charge: Battery percentage (0.0–100.0).
-    ///   - connectivity: 1 = charging/external power, 2 = disconnected.
-    ///   - isCharging: Explicit charging flag when known (e.g. from host IOKit);
-    ///     defaults to charging whenever on external power below 100%.
-    func setBattery(charge: Double, connectivity: Int, isCharging: Bool? = nil) {
-        let externalPower = connectivity == 1
-        let charging = externalPower && (isCharging ?? (charge < 100.0))
+    /// Update the synthetic battery charge and power state at runtime.
+    func setBattery(charge: Double, externalPower: Bool, isCharging: Bool) {
+        guard hasInternalBattery else { return }
         hypervisorBackend.setBattery(
             charge: charge,
             externalPower: externalPower,
-            isCharging: charging,
+            isCharging: externalPower && isCharging,
+        )
+    }
+
+    /// Update the synthetic battery charge and connectivity tag at runtime.
+    /// - Parameters:
+    ///   - charge: Battery percentage (0.0–100.0).
+    ///   - connectivity: 1 = charging, 2 = unplugged, 3 = plugged in (not charging).
+    ///   - isCharging: Explicit charging flag override when known.
+    func setBattery(charge: Double, connectivity: Int, isCharging: Bool? = nil) {
+        let externalPower = connectivity == 1 || connectivity == 3
+        let defaultCharging = connectivity == 1 && charge < 100.0
+        setBattery(
+            charge: charge,
+            externalPower: externalPower,
+            isCharging: isCharging ?? defaultCharging,
         )
     }
 

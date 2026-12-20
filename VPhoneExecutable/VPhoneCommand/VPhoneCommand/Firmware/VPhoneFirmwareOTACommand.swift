@@ -312,9 +312,14 @@ struct VPhoneFirmwareOTACommand: ParsableCommand {
         }
         let profile = source["profile"] as? [String: Any] ?? [:]
         let saved = profile["record"] as? [String: Any] ?? [:]
-        let result = try call(bundle, "services.profile.apply", [
-            "profile": saved["profile"] ?? "none", "groups": saved["groups"] ?? [], "allow": saved["allow"] ?? [], "force": true,
-        ])
+        var profileParams: [String: Any] = [
+            "profile": saved["profile"] ?? "none", "groups": saved["groups"] ?? [],
+            "allow": saved["allow"] ?? [], "force": true,
+        ]
+        if let extra = saved["extra"] as? [String], !extra.isEmpty {
+            profileParams["disable"] = extra
+        }
+        let result = try call(bundle, "services.profile.apply", profileParams)
         guard (result["failed"] as? [[String: Any]])?.isEmpty == true else {
             throw ValidationError("Migration passed but the saved service profile could not be restored.")
         }

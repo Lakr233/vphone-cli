@@ -545,6 +545,21 @@ void vphone_ui_run_window(vphone_pg_bridge_t *pg, const char *title,
     }
 }
 
+void vphone_ui_rebind_pg(vphone_pg_bridge_t *pg) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    void (^apply)(void) = ^{
+        VPhoneUIController *ctrl = g_ui_controller;
+        if (!ctrl) return;
+        ctrl->_pg = obj;
+        if (ctrl->_view) ctrl->_view->_pg = obj;
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
+}
+
 void vphone_ui_stop(void) {
     atomic_store_explicit(&g_ui_stop_requested, true, memory_order_release);
     dispatch_async(dispatch_get_main_queue(), ^{

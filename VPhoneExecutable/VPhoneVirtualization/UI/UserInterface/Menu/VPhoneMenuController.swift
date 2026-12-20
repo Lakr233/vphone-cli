@@ -21,7 +21,7 @@ class VPhoneMenuController {
             updatePauseItem()
             hardwareKeyboardItem?.state = vm?.usesHardwareKeyboard == true ? .on : .off
             hardwareKeyboardItem?.isEnabled = vm != nil
-            applyCurrentBatteryState()
+            refreshBatteryMenuState()
         }
     }
 
@@ -142,25 +142,33 @@ class VPhoneMenuController {
             }
         }
     }
-    var batterySyncEnabled = false
+    let batteryController: VPhoneBatteryController?
+    var batterySyncMenuItem: NSMenuItem?
     var batterySyncStatusItem: NSMenuItem?
     var batteryLevelMenuItems: [NSMenuItem] = []
     var batteryConnectivityMenuItems: [NSMenuItem] = []
-    var powerSourceRunLoopSource: CFRunLoopSource?
-    var powerSourceRetainedPtr: UnsafeMutableRawPointer?
-    var lowPowerObserver: (any NSObjectProtocol)?
 
     /// The machine's folder, which holds its config.plist.
     let machine: URL
 
-    init(keySender: VPhoneVirtualMachineKeySender, control: VPhoneGuestControl, machine: URL) {
+    init(
+        keySender: VPhoneVirtualMachineKeySender,
+        control: VPhoneGuestControl,
+        machine: URL,
+        batteryController: VPhoneBatteryController? = nil,
+    ) {
         self.keySender = keySender
         self.control = control
         self.machine = machine
+        self.batteryController = batteryController
         socks5Menu = VPhoneSOCKS5Menu(machine: machine)
         guestToolsWindowController = VPhoneGuestToolsWindowController(control: control)
         guestPanelsWindowController = VPhoneGuestPanelsWindowController(control: control)
         setupMenuBar()
+        batteryController?.onStateChange = { [weak self] in
+            self?.refreshBatteryMenuState()
+        }
+        refreshBatteryMenuState()
         guestPanelsWindowController.onDumpProcess = { [weak self] pid, name in
             self?.dumpProcessMemory(pid: pid, name: name)
         }

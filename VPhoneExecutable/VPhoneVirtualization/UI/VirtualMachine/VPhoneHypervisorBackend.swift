@@ -71,6 +71,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     /// `usbmuxd_sock`, `rom_path`) in `applyTier4Config(_:to:own:)` in 5 lines.
     struct Tier4SessionPlan: Sendable {
         let disableBalloon: Bool
+        let acPowerOnly: Bool
         let dfuMode: Bool
         let usbSocketPath: String
         let usbmuxdSocketPath: String
@@ -83,6 +84,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     let usbmuxdSocketPath: String
     let hasNetworkDevice: Bool
     let isBalloonEnabled: Bool
+    let isACPowerOnly: Bool
     let isDFU: Bool
 
     private struct SessionHandle: @unchecked Sendable {
@@ -128,14 +130,17 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         usbmuxdSocketPath = usbmuxdSockPath
         hasNetworkDevice = (netFD ?? -1) >= 0
         isBalloonEnabled = balloonEnabled
+        isACPowerOnly = !options.hasInternalBattery
         isDFU = options.isDFU
         memoryMB = options.memorySize / (1024 * 1024)
 
         let bundleURL = options.configURL.deletingLastPathComponent()
         let bundle = VPhoneBundle(url: bundleURL, manifest: manifest)
         let fwDir = VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundleURL)
-        if !options.isDFU {
+        if !options.isDFU && options.snapshotLoadDir == nil {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
+        } else if options.snapshotLoadDir != nil {
+            try? FileManager.default.createDirectory(at: fwDir, withIntermediateDirectories: true)
         }
 
         let resolvedBootROM = VPhoneHypervisorBootPlanner.resolveOpenAVB(for: bundle)
@@ -143,6 +148,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
         let tier4Plan = Tier4SessionPlan(
             disableBalloon: !balloonEnabled,
+            acPowerOnly: !options.hasInternalBattery,
             dfuMode: options.isDFU,
             usbSocketPath: usbSockPath,
             usbmuxdSocketPath: usbmuxdSockPath,
@@ -187,6 +193,9 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.screen_height = UInt32(max(1, options.screenHeight))
         cfg.screen_ppi = UInt32(max(1, options.screenPPI))
         cfg.screen_scale = UInt32(max(1, Int(options.screenScale.rounded())))
+        let snapLoadCStr = options.snapshotLoadDir.flatMap { strdup($0) }
+        defer { if let p = snapLoadCStr { free(p) } }
+        cfg.snapshot_load_dir = snapLoadCStr.map { UnsafePointer($0) }
         cfg.net_fd = sessionNetFD
         cfg.gdb_port = options.kernelDebugPort.map(Int32.init) ?? -1
         cfg.headless = headless
@@ -210,6 +219,11 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
                 return String(cString: base)
             }
             throw BackendError.createFailed(message.isEmpty ? "vphone_hv_session_create returned NULL" : message)
+        }
+
+        if options.snapshotLoadDir != nil {
+            try? FileManager.default.removeItem(at: fwDir)
+            try? FileManager.default.createDirectory(at: fwDir, withIntermediateDirectories: true)
         }
 
         lifecycleLock = OSAllocatedUnfairLock(initialState: LifecycleState(session: SessionHandle(raw: created)))
@@ -238,6 +252,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             cfg.min_memory_bytes = 0
         }
         cfg.disable_balloon = plan.disableBalloon
+        cfg.ac_power_only = plan.acPowerOnly
         cfg.dfu_mode = plan.dfuMode
         cfg.usb_sock = own(plan.usbSocketPath)
         cfg.usbmuxd_sock = own(plan.usbmuxdSocketPath)
@@ -298,6 +313,18 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     var isPaused: Bool {
         guard let session = activeSession else { return false }
         return vphone_hv_session_is_paused(session)
+    }
+
+    func snapshotSave(to path: String, overwrite: Bool = false, keepPausedForExit: Bool = false) throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
+        var errBuf = [CChar](repeating: 0, count: 512)
+        let rc = path.withCString { cpath in
+            vphone_hv_session_snapshot_save(session, cpath, overwrite, keepPausedForExit, &errBuf, errBuf.count)
+        }
+        if rc != 0 {
+            let msg = String(decoding: errBuf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            throw BackendError.createFailed(msg.isEmpty ? "snapshotSave failed (\(rc))" : msg)
+        }
     }
 
     func pause() throws {

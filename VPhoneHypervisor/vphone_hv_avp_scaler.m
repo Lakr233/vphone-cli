@@ -1,3 +1,4 @@
+#include "vphone_hv_snap.h"
 #import "vphone_hv_avp_accel_internal.h"
 
 #import <CoreFoundation/CoreFoundation.h>
@@ -169,7 +170,7 @@ static void scaler_handle_op2(vphone_pci_dev_t *dev, avp_scaler_ctx_t *ctx,
 
     IOSurfaceRef src_surf = NULL, dst_surf = NULL;
     @autoreleasepool {
-        id ioDev = vphone_avp_int_get_iosurface_host_device(ctx->pg);
+        id ioDev = (__bridge_transfer id)vphone_hv_copy_current_iosurface_host_device();
         if (ioDev) {
             if (src_mid != 0ULL) src_surf = vphone_avp_int_retain_surface(ioDev, src_mid);
             if (dst_mid != 0ULL) dst_surf = vphone_avp_int_retain_surface(ioDev, dst_mid);
