@@ -38,6 +38,8 @@ static preempted_pt_op_t g_preempted_pt_ops[MAX_PREEMPTED_PT_TIDS];
 static atomic_int g_preempted_pt_count = 0;
 static atomic_int g_preempted_pt_zero = 0;
 static atomic_int g_preempted_pt_overflow = 0;
+/* Where SPTM hands an interrupted call to XNU. It is not in XNU's vector table at VBAR_EL1. */
+static _Atomic uint64_t g_sptm_delegate_pc = 0;
 
 static inline bool is_pt_modifying_sptm_op(uint32_t op) {
     /* Op 13 is sptm_switch_root (TTBR0_EL1 write only); op 16 is sptm_sign_user_pointer. */
@@ -563,20 +565,20 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         uint32_t pop = vphone_hv_t_cpu->pending_op; vphone_hv_t_cpu->pending_op = 0;
         uint64_t elr_gl1 = get_elr_gl1(vcpu, gxf);
         if (is_pt_modifying_sptm_op(pop) && gxf->genter_imm == 0U && elr_gl1 != gxf->genter_ret_pc) {
-            /* This PT-modifying SPTM call was interrupted and delegated to XNU's exception vector;
+            /* This PT-modifying SPTM call was interrupted and delegated to XNU;
              * tag the thread so its subsequent sptm_resume_from_exception (genter #1) resyncs. */
             uint64_t tid = 0;
             hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
             preempted_pt_mark(tid, pop, vphone_hv_t_cpu->pending_x0, vphone_hv_t_cpu->pending_x1, vphone_hv_t_cpu->pending_x2);
+            atomic_store_explicit(&g_sptm_delegate_pc, elr_gl1, memory_order_relaxed);
         }
         if (pop == 0xffU) {
             /* A resumed operation has run on. What it wrote after the interruption was published by nobody. */
             uint64_t tid = 0, x0 = 0, x1 = 0, x2 = 0;
             hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
             uint32_t was = preempted_pt_get(tid, &x0, &x1, &x2);
-            bool still_delegated = (gxf->el1_saved[1] != 0ULL &&
-                                    elr_gl1 >= gxf->el1_saved[1] &&
-                                    elr_gl1 < gxf->el1_saved[1] + 0x800ULL);
+            /* Interrupted again before it finished: its completion must still be published. */
+            bool still_delegated = elr_gl1 == atomic_load_explicit(&g_sptm_delegate_pc, memory_order_relaxed);
             if (!still_delegated) preempted_pt_clear(tid);
             if (is_range_sptm_op(was)) {
                 pop = was; vphone_hv_t_cpu->pending_x16 = was;
