@@ -65,6 +65,7 @@ typedef struct vphone_hv_config {
     const char *virtio_fs_tag;  /* Optional VirtIO-fs mount tag (defaults to "shared" when virtio_fs_path is set) */
     const char *virtio_fs_path; /* Optional host directory exported read-only via VirtIO-fs + BAR2 DAX */
     vphone_blkio_options_t disk_io; /* Remote disk tuning, trace and latency injection */
+    bool ac_power_only;         /* Present AvpPowerSourceDevice as AC-only (BatteryInstalled = false) */
 } vphone_hv_config_t;
 
 /* Lifecycle */

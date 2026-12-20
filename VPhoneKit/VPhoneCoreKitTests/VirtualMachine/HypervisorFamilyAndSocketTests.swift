@@ -19,6 +19,8 @@ struct HypervisorFamilyAndSocketTests {
             let expectedPPI: Int
             let expectedScale: Double
             let expectedBalloon: Bool
+            let expectedBattery: Bool
+            let expectedLowPowerSync: Bool
             let expectedVphoned: String
         }
 
@@ -26,37 +28,37 @@ struct HypervisorFamilyAndSocketTests {
             Case(
                 family: .iPhone, device: .iPhone17_3,
                 expectedWidth: 1179, expectedHeight: 2556, expectedPPI: 460, expectedScale: 3.0,
-                expectedBalloon: true, expectedVphoned: "vphoned",
+                expectedBalloon: true, expectedBattery: true, expectedLowPowerSync: true, expectedVphoned: "vphoned",
             ),
             Case(
                 family: .iPad, device: .iPad16_1,
                 expectedWidth: 1488, expectedHeight: 2266, expectedPPI: 326, expectedScale: 2.0,
-                expectedBalloon: true, expectedVphoned: "vphoned",
+                expectedBalloon: true, expectedBattery: true, expectedLowPowerSync: true, expectedVphoned: "vphoned",
             ),
             Case(
                 family: .appleTV, device: .appleTV5_3,
                 expectedWidth: 1920, expectedHeight: 1080, expectedPPI: 72, expectedScale: 1.0,
-                expectedBalloon: false, expectedVphoned: "vphoned-tvos",
+                expectedBalloon: false, expectedBattery: false, expectedLowPowerSync: false, expectedVphoned: "vphoned-tvos",
             ),
             Case(
                 family: .homePod, device: .audioAccessory5_1,
                 expectedWidth: 320, expectedHeight: 320, expectedPPI: 72, expectedScale: 1.0,
-                expectedBalloon: false, expectedVphoned: "vphoned-tvos",
+                expectedBalloon: false, expectedBattery: false, expectedLowPowerSync: false, expectedVphoned: "vphoned-tvos",
             ),
             Case(
                 family: .homeView, device: .homeAccessory17_1,
                 expectedWidth: 1088, expectedHeight: 1088, expectedPPI: 264, expectedScale: 2.0,
-                expectedBalloon: false, expectedVphoned: "vphoned-tvos",
+                expectedBalloon: false, expectedBattery: false, expectedLowPowerSync: false, expectedVphoned: "vphoned-tvos",
             ),
             Case(
                 family: .watch, device: .watch7_18,
                 expectedWidth: 416, expectedHeight: 496, expectedPPI: 326, expectedScale: 2.0,
-                expectedBalloon: false, expectedVphoned: "vphoned-watchos",
+                expectedBalloon: false, expectedBattery: true, expectedLowPowerSync: false, expectedVphoned: "vphoned-watchos",
             ),
             Case(
                 family: .vision, device: .realityDevice14_1,
                 expectedWidth: 1280, expectedHeight: 720, expectedPPI: 72, expectedScale: 1.0,
-                expectedBalloon: false, expectedVphoned: "vphoned-visionos",
+                expectedBalloon: false, expectedBattery: true, expectedLowPowerSync: false, expectedVphoned: "vphoned-visionos",
             ),
         ]
 
@@ -71,6 +73,10 @@ struct HypervisorFamilyAndSocketTests {
             #expect(entry.device.family == entry.family)
             #expect(entry.family.supportsVirtioMemoryBalloon == entry.expectedBalloon)
             #expect(entry.device.supportsVirtioMemoryBalloon == entry.expectedBalloon)
+            #expect(entry.family.hasInternalBattery == entry.expectedBattery)
+            #expect(entry.device.hasInternalBattery == entry.expectedBattery)
+            #expect(entry.family.supportsLowPowerModeSync == entry.expectedLowPowerSync)
+            #expect(entry.device.supportsLowPowerModeSync == entry.expectedLowPowerSync)
             #expect(VPhoneResources.vphonedName(for: entry.family) == entry.expectedVphoned)
 
             let manifest = VPhoneVirtualMachineManifest

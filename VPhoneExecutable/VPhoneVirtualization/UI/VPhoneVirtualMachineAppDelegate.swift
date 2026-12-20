@@ -14,6 +14,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     private var keychainWindowController: VPhoneKeychainWindowController?
     private var appWindowController: VPhoneAppWindowController?
     private var locationProvider: VPhoneLocationProvider?
+    private var batteryController: VPhoneBatteryController?
     private var timeZoneSync: VPhoneTimeZoneSync?
     private var clockSync: VPhoneClockSync?
     private var hostAudioLatencySync: VPhoneHostAudioLatencySync?
@@ -141,6 +142,34 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             clockSync = VPhoneClockSync(control: control)
             hostAudioLatencySync = VPhoneHostAudioLatencySync(control: control)
             vm.startBalloonMonitoring()
+            let battery: VPhoneBatteryController
+            if let existing = batteryController,
+               existing.hasInternalBattery == vm.hasInternalBattery,
+               existing.supportsLowPowerModeSync == vm.supportsLowPowerModeSync {
+                battery = existing
+            } else {
+                batteryController?.stop()
+                battery = VPhoneBatteryController(
+                    hasInternalBattery: vm.hasInternalBattery,
+                    supportsLowPowerModeSync: vm.supportsLowPowerModeSync,
+                )
+                batteryController = battery
+            }
+            battery.bind(
+                applyToVM: { [weak vm] reading in
+                    vm?.setBattery(
+                        charge: reading.charge,
+                        externalPower: reading.externalPower,
+                        isCharging: reading.isCharging,
+                    )
+                },
+                isGuestConnected: { [weak control] in
+                    control?.isConnected == true
+                },
+                applyLowPowerModeToGuest: { [weak control] enabled in
+                    try await control?.lowPowerMode(enabled: enabled)
+                },
+            )
             developerTunnel = VPhoneDeveloperTunnel(udid: vm.udid, isEnabled: vm.holdsDeveloperTunnel)
 
             // The visionOS guest agent has no host camera endpoint.
@@ -265,7 +294,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             }
 
             let mc = VPhoneMenuController(
-                keySender: keySender, control: control, machine: options.configURL.deletingLastPathComponent(),
+                keySender: keySender,
+                control: control,
+                machine: options.configURL.deletingLastPathComponent(),
+                batteryController: batteryController,
             )
             mc.guestPanelsWindowController.displayWindow = wc.displayWindow
             mc.vm = vm
@@ -390,8 +422,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 } else {
                     print("[location] guest does not support location simulation")
                 }
-                mc?.syncBatteryFromHost()
-                mc?.syncLowPowerModeFromHost()
+                self?.batteryController?.guestDidConnect()
                 if caps.contains("timezone") {
                     timeZoneSync?.start()
                 }
@@ -443,6 +474,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 } else if control?.syncsHostLocation == true {
                     provider?.startForwarding()
                 }
+                self?.batteryController?.guestDidConnect()
                 if caps.contains("timezone") {
                     timeZoneSync?.start()
                 }
@@ -484,6 +516,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             vm.setControlSocketPath(socketPath)
         }
         server.virtualMachine = vm
+        server.batteryController = batteryController
         hostAutomationServer = server
     }
 
@@ -840,6 +873,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         cameraServer?.disconnect()
         bluetoothHCIServer?.stop()
         menuController?.stopBatteryMonitoring()
+        batteryController?.unbindForRestart()
         menuController?.guestPanelsWindowController.closeAttitudeDials()
         menuController?.tvRemoteWindowController.close()
         windowController?.closeForRestart()
@@ -926,6 +960,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        batteryController?.stop()
         stopControlServices()
         vm?.stopHostDevices()
     }
