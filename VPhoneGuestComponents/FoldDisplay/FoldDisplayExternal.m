@@ -113,6 +113,7 @@ static void vpInspectExternalScenePolicy(void) {
         report[@"error"] = exception.reason ?: exception.name;
     }
     [report writeToFile:@"/var/mobile/Library/Caches/vphone-external-display.springboard.plist" atomically:YES];
+    notify_post("com.vphone.external-display.inspected");
 }
 
 void vpPrepareExternalRenderDisplays(id server) {

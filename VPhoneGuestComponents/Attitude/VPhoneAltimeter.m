@@ -54,7 +54,19 @@ static BOOL (*nativeAvailable)(id, SEL);
 static void (*nativeStart)(id, SEL, NSOperationQueue *, AltitudeHandler);
 static void (*nativeStop)(id, SEL);
 static int pressureToken;
+static int pressureNotifyToken;
 static char sessionKey;
+static os_unfair_lock activeManagersLock = OS_UNFAIR_LOCK_INIT;
+static NSHashTable *activeManagers;
+
+static void trackActiveManager(id manager, BOOL active) {
+    if (!manager) return;
+    os_unfair_lock_lock(&activeManagersLock);
+    if (!activeManagers) activeManagers = [NSHashTable weakObjectsHashTable];
+    if (active) [activeManagers addObject:manager];
+    else [activeManagers removeObject:manager];
+    os_unfair_lock_unlock(&activeManagersLock);
+}
 
 static VPhonePressure currentPressure(void) {
     uint64_t bits = 0;
@@ -138,6 +150,7 @@ static VPhoneAltitudeSession *sessionForManager(id manager) {
 }
 
 static void stopLocked(VPhoneAltitudeSession *session, id manager, SEL cmd) {
+    trackActiveManager(manager, NO);
     session.generation++;
     if (session.timer) dispatch_source_cancel(session.timer);
     session.timer = nil;
@@ -159,12 +172,67 @@ static void stop(id manager, SEL cmd) {
     }
 }
 
+static void armSyntheticTimerLocked(VPhoneAltitudeSession *session, id manager) {
+    session.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+        dispatch_queue_create("com.vphone.altimeter", DISPATCH_QUEUE_SERIAL));
+    __weak VPhoneAltitudeSession *weakSession = session;
+    __weak id weakManager = manager;
+    NSUInteger generation = session.generation;
+    dispatch_source_set_event_handler(session.timer, ^{
+        @autoreleasepool { [weakSession tick:weakManager generation:generation]; }
+    });
+    dispatch_source_set_timer(session.timer, DISPATCH_TIME_NOW, NSEC_PER_SEC, NSEC_PER_MSEC * 20);
+    dispatch_activate(session.timer);
+}
+
+static void handlePressureChange(void) {
+    os_unfair_lock_lock(&activeManagersLock);
+    NSArray *managers = activeManagers.allObjects ?: @[];
+    os_unfair_lock_unlock(&activeManagersLock);
+    BOOL enabled = currentPressure().enabled;
+    for (id manager in managers) {
+        VPhoneAltitudeSession *session = objc_getAssociatedObject(manager, &sessionKey);
+        if (!session) continue;
+        NSUInteger generation = 0;
+        BOOL triggerTick = NO;
+        @synchronized (session) {
+            if (session.timer) {
+                if (enabled) {
+                    generation = session.generation;
+                    triggerTick = YES;
+                }
+            } else if (enabled && session.nativeActive && session.queue && session.handler) {
+                CMAuthorizationStatus status = [[manager class] authorizationStatus];
+                BOOL syntheticOnly = status == CMAuthorizationStatusNotDetermined &&
+                    !nativeAvailable([manager class], @selector(isRelativeAltitudeAvailable));
+#if !TARGET_OS_OSX
+                syntheticOnly = syntheticOnly && [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMotionUsageDescription"] != nil;
+#endif
+                if (status == CMAuthorizationStatusAuthorized || syntheticOnly) {
+                    session.nativeActive = NO;
+                    nativeStop(manager, @selector(stopRelativeAltitudeUpdates));
+                    session.syntheticOnly = syntheticOnly;
+                    armSyntheticTimerLocked(session, manager);
+                }
+            }
+        }
+        if (triggerTick) {
+            [session tick:manager generation:generation];
+        }
+    }
+}
+
 static void start(id manager, SEL cmd, NSOperationQueue *queue, AltitudeHandler handler) {
     VPhoneAltitudeSession *session = sessionForManager(manager);
     @synchronized (session) {
         stopLocked(session, manager, @selector(stopRelativeAltitudeUpdates));
         if (!currentPressure().enabled || !queue || !handler) {
             session.nativeActive = YES;
+            if (queue && handler) {
+                session.queue = queue;
+                session.handler = handler;
+                trackActiveManager(manager, YES);
+            }
             nativeStart(manager, cmd, queue, handler);
             return;
         }
@@ -185,16 +253,8 @@ static void start(id manager, SEL cmd, NSOperationQueue *queue, AltitudeHandler 
         session.handler = handler;
         session.queue = queue;
         session.syntheticOnly = syntheticOnly;
-        session.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-            dispatch_queue_create("com.vphone.altimeter", DISPATCH_QUEUE_SERIAL));
-        __weak VPhoneAltitudeSession *weakSession = session;
-        __weak id weakManager = manager;
-        NSUInteger generation = session.generation;
-        dispatch_source_set_event_handler(session.timer, ^{
-            @autoreleasepool { [weakSession tick:weakManager generation:generation]; }
-        });
-        dispatch_source_set_timer(session.timer, DISPATCH_TIME_NOW, NSEC_PER_SEC, NSEC_PER_MSEC * 20);
-        dispatch_activate(session.timer);
+        trackActiveManager(manager, YES);
+        armSyntheticTimerLocked(session, manager);
     }
 }
 
@@ -205,6 +265,11 @@ void VPhoneAltimeterInstall(void) {
     Method end = class_getInstanceMethod(cls, @selector(stopRelativeAltitudeUpdates));
     if (!query || !begin || !end || !class_getClassMethod(cls, @selector(authorizationStatus)) ||
         notify_register_check(VP_PRESSURE_NOTIFICATION, &pressureToken) != NOTIFY_STATUS_OK) return;
+    notify_register_dispatch(VP_PRESSURE_NOTIFICATION, &pressureNotifyToken,
+        dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(int token) {
+            (void)token;
+            @autoreleasepool { handlePressureChange(); }
+        });
     nativeAvailable = (void *)method_getImplementation(query);
     nativeStart = (void *)method_getImplementation(begin);
     nativeStop = (void *)method_getImplementation(end);

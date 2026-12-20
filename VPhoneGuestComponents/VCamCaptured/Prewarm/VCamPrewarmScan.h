@@ -14,6 +14,12 @@
 // The instructions the scan matches and the one the patch writes.
 #define VCC_A64_NOP 0xD503201Fu
 #define VCC_A64_PACIBSP 0xD503237Fu
+#define VCC_A64_PACIBSPPC 0xDAC1A7FEu
+#define VCC_A64_PACNBIBSPPC 0xDAC187FEu
+
+static inline int vcc_a64_is_pac_prologue(uint32_t w) {
+  return w == VCC_A64_PACIBSP || w == VCC_A64_PACIBSPPC || w == VCC_A64_PACNBIBSPPC;
+}
 
 // An image's __text: `words` as readable memory, `addr` the address the
 // code runs at (the same as `words` in the guest; anything in a test).

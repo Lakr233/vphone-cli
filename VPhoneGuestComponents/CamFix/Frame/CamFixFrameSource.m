@@ -4,6 +4,7 @@
 
 #import "CamFixPrivate.h"
 #include <fcntl.h>
+#include <stdatomic.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <Accelerate/Accelerate.h>
@@ -45,39 +46,69 @@ static BOOL cfx_shm_open(int cam) {
   return mapped;
 }
 
-// One owner for "map the frame and check it is usable": opens camera cam's
-// shm, rejects a zeroed header, and rejects pixel data that runs past the
-// mapping. Planar 4:2:0 frames carry a chroma plane after luma, and the
-// data plane reads it, so it counts toward the checked length. On success
-// fills *frame with the header fields and a pointer into the mapping.
-// Returns NO when the frame cannot be read.
-static BOOL cfx_shm_frame(int cam, vcc_frame_desc_t *frame) {
+// Seqlock-protected snapshot of camera cam's shared frame. When copy_pixels is
+// YES, allocates and returns a tear-free pixel copy in frame->pixels (caller
+// must free). When NO, only validates and populates header metadata.
+static BOOL cfx_shm_snapshot(int cam, vcc_frame_desc_t *frame, BOOL copy_pixels) {
   if (!vphone_vcam_index_valid(cam)) return NO;
   if (!cfx_shm_open(cam)) return NO;
   const uint8_t *base = cfx_shm_base[cam];
   const vphone_vcam_shm_header_t *hdr = (const vphone_vcam_shm_header_t *)base;
-  uint32_t w = hdr->width, h = hdr->height, bpr = hdr->bytes_per_row;
-  uint32_t fmt = hdr->pixel_format;
-  if (!w || !h || !bpr) {
-    cfxlog(@"shm header zeros");
-    return NO;
+  const _Atomic uint64_t *seq_ptr = (const _Atomic uint64_t *)&hdr->seq;
+  uint8_t *pixels = NULL;
+  size_t pixels_cap = 0;
+
+  for (int attempt = 0; attempt < 4; attempt++) {
+    uint64_t seq0 = atomic_load_explicit(seq_ptr, memory_order_acquire);
+    if (seq0 & 1ull) {
+      usleep(500);
+      continue;
+    }
+    uint32_t w = hdr->width, h = hdr->height, bpr = hdr->bytes_per_row;
+    uint32_t fmt = hdr->pixel_format;
+    uint64_t ts = hdr->timestamp_ns;
+    uint64_t idx = hdr->frame_index;
+    if (!w || !h || !bpr) {
+      free(pixels);
+      cfxlog(@"shm header zeros");
+      return NO;
+    }
+    size_t len = (size_t)bpr * h;
+    if (vcc_is_planar_yuv(fmt)) len += (size_t)(2u * (w / 2)) * (h / 2);
+    if ((size_t)VPHONE_VCAM_SHM_HEADER_SIZE + len > cfx_shm_size[cam]) {
+      free(pixels);
+      cfxlog(@"shm: pixel range exceeds mapping");
+      return NO;
+    }
+    if (copy_pixels) {
+      if (len > pixels_cap) {
+        uint8_t *nb = realloc(pixels, len);
+        if (!nb) {
+          free(pixels);
+          return NO;
+        }
+        pixels = nb;
+        pixels_cap = len;
+      }
+      memcpy(pixels, base + VPHONE_VCAM_SHM_HEADER_SIZE, len);
+    }
+    atomic_thread_fence(memory_order_acquire);
+    uint64_t seq1 = atomic_load_explicit(seq_ptr, memory_order_acquire);
+    if (seq1 == seq0 && !(seq1 & 1ull)) {
+      memset(frame, 0, sizeof(*frame));
+      frame->width = w;
+      frame->height = h;
+      frame->bytes_per_row = bpr;
+      frame->pixel_format = fmt;
+      frame->timestamp_ns = ts;
+      frame->frame_index = idx;
+      frame->pixels = copy_pixels ? pixels : (base + VPHONE_VCAM_SHM_HEADER_SIZE);
+      frame->pixels_length = len;
+      return YES;
+    }
   }
-  size_t len = (size_t)bpr * h;
-  if (vcc_is_planar_yuv(fmt)) len += (size_t)(2u * (w / 2)) * (h / 2);
-  if ((size_t)VPHONE_VCAM_SHM_HEADER_SIZE + len > cfx_shm_size[cam]) {
-    cfxlog(@"shm: pixel range exceeds mapping");
-    return NO;
-  }
-  memset(frame, 0, sizeof(*frame));
-  frame->width = w;
-  frame->height = h;
-  frame->bytes_per_row = bpr;
-  frame->pixel_format = fmt;
-  frame->timestamp_ns = hdr->timestamp_ns;
-  frame->frame_index = hdr->frame_index;
-  frame->pixels = base + VPHONE_VCAM_SHM_HEADER_SIZE;
-  frame->pixels_length = len;
-  return YES;
+  free(pixels);
+  return NO;
 }
 
 static void cfx_cg_release_data(void *info, const void *data, size_t size) {
@@ -92,10 +123,12 @@ static void cfx_cg_release_data(void *info, const void *data, size_t size) {
 static uint8_t *cfx_bgra_from_shm(int cam, uint32_t *outW, uint32_t *outH) {
   if (!vphone_vcam_index_valid(cam)) return NULL;
   vcc_frame_desc_t frame;
-  if (!cfx_shm_frame(cam, &frame)) return NULL;
+  if (!cfx_shm_snapshot(cam, &frame, YES)) return NULL;
   uint8_t *bgra = NULL;
   uint32_t bpr = 0;
-  if (vcc_bgra_bytes_from_frame(&frame, &bgra, &bpr) != 0) return NULL;
+  int rc = vcc_bgra_bytes_from_frame(&frame, &bgra, &bpr);
+  free((void *)frame.pixels);
+  if (rc != 0) return NULL;
   *outW = frame.width;
   *outH = frame.height;
   return bgra;
@@ -127,17 +160,13 @@ static vcc_timing_state_t *cfx_cmsb_timing_locked(int cam) {
 CMSampleBufferRef cfx_build_cmsb(int cam) {
   if (!vphone_vcam_index_valid(cam)) return NULL;
   vcc_frame_desc_t frame;
-  if (!cfx_shm_frame(cam, &frame)) return NULL;
-  uint8_t *pixels = malloc(frame.pixels_length);
-  if (!pixels) return NULL;
-  memcpy(pixels, frame.pixels, frame.pixels_length);
-  frame.pixels = pixels;
+  if (!cfx_shm_snapshot(cam, &frame, YES)) return NULL;
 
   pthread_mutex_lock(&cfx_cmsb_lock);
   CMSampleBufferRef sb =
       vcc_cmsb_from_frame(&frame, VCC_FMT_BGRA, cfx_cmsb_timing_locked(cam));
   pthread_mutex_unlock(&cfx_cmsb_lock);
-  free(pixels);
+  free((void *)frame.pixels);
   if (!sb) cfxlog(@"build_cmsb: shared data plane returned NULL");
   return sb;
 }
@@ -148,7 +177,7 @@ CMSampleBufferRef cfx_build_cmsb(int cam) {
 BOOL cfx_shm_frame_size(int cam, uint32_t *w, uint32_t *h) {
   if (!vphone_vcam_index_valid(cam)) return NO;
   vcc_frame_desc_t frame;
-  if (!cfx_shm_frame(cam, &frame)) return NO;
+  if (!cfx_shm_snapshot(cam, &frame, NO)) return NO;
   *w = frame.width;
   *h = frame.height;
   return YES;

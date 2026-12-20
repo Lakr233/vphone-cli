@@ -10,7 +10,7 @@ MACH_EXC_DEFS := $(MACOS_SDK)/usr/include/mach/mach_exc.defs
 LAUNCHHOOK_GENERATED := $(OUT)/generated/launchhook
 MACHPORTS_GENERATED := $(OUT)/generated/machports
 MACHPORTS_STAMP := $(MACHPORTS_GENERATED)/.stamp
-GUEST_C_FLAGS := -arch arm64e -miphoneos-version-min=26.0 -Os
+GUEST_C_FLAGS := -arch arm64e -miphoneos-version-min=18.0 -Os
 COMMON_FLAGS := $(GUEST_C_FLAGS) -fobjc-arc
 
 # Sources and headers are discovered under a component's folders at any
@@ -70,7 +70,7 @@ BATTERYHEALTHFIX_INCLUDES := $(wildcard BatteryHealthFix/*.h)
 # the hinge and device motion state streams from.
 DEVICEHUBFIX := $(STAGE)/devicehubfix/libdevicehubfix.dylib
 DEVICEHUBFIX_SOURCES := $(sort $(wildcard DeviceHubFix/*.c) $(wildcard DeviceHubFix/*.m))
-DEVICEHUBFIX_INCLUDES := $(wildcard DeviceHubFix/*.h)
+DEVICEHUBFIX_INCLUDES := $(wildcard DeviceHubFix/*.h) Hinge/VPhoneHingeState.h Hinge/VPhoneHingeSweep.h
 DEVICEHUBFIX_DYNAMIC_LOOKUP_SYMS := \
 	'-Wl,-U,_$$s19CoreDeviceUtilities28MediaStreamSupportedFeaturesV7currentACvgZ' \
 	'-Wl,-U,_$$s19CoreDeviceUtilities07CurrentB0V20isCustomerRestrictedSbvg'
@@ -381,7 +381,7 @@ $(STAGE)/camfix $(STAGE)/vcamcaptured $(STAGE)/launchhook $(STAGE)/systemhook $(
 	@mkdir -p $@
 
 $(CAMFIX): $(CAMFIX_SOURCES) $(CAMFIX_INPUTS) | $(STAGE)/camfix
-	$(CLANG) $(COMMON_FLAGS) $(CAMFIX_INCLUDE_FLAGS) -dynamiclib \
+	$(CLANG) $(COMMON_FLAGS) -Wall -Wextra -Wno-unused-parameter $(CAMFIX_INCLUDE_FLAGS) -dynamiclib \
 		-install_name @rpath/libcamfix.dylib \
 		-o $@ $(CAMFIX_SOURCES) \
 		-framework Foundation -framework AVFoundation -framework ImageIO \
@@ -390,7 +390,7 @@ $(CAMFIX): $(CAMFIX_SOURCES) $(CAMFIX_INPUTS) | $(STAGE)/camfix
 	@codesign --force --sign - $@
 
 $(VCAMCAPTURED): $(VCAMCAPTURED_SOURCES) $(VCAMCAPTURED_INPUTS) | $(STAGE)/vcamcaptured
-	$(CLANG) $(COMMON_FLAGS) $(VCAMCAPTURED_INCLUDE_FLAGS) -dynamiclib \
+	$(CLANG) $(COMMON_FLAGS) -Wall -Wextra -Wno-unused-parameter $(VCAMCAPTURED_INCLUDE_FLAGS) -dynamiclib \
 		-install_name @rpath/libvcamcaptured.dylib \
 		-o $@ $(VCAMCAPTURED_SOURCES) \
 		-framework Foundation -framework CoreMedia -framework CoreVideo \

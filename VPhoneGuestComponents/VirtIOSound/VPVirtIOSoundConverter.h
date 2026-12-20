@@ -46,4 +46,15 @@ uint32_t VPVirtIOSoundConverterInputFrames(const VPVirtIOSoundConverter *convert
 void VPVirtIOSoundConverterProcess(VPVirtIOSoundConverter *converter,
     const float *input, float *output, uint32_t outputFrames);
 
+/// Push-mode reset: begins with a zeroed previous frame and zero phase for
+/// converting incoming HAL blocks into a scratch buffer.
+void VPVirtIOSoundConverterResetPush(VPVirtIOSoundConverter *converter,
+    uint32_t inputRate, uint32_t outputRate, uint32_t channels);
+
+/// Push-mode conversion: converts `inputFrames` interleaved float frames into
+/// up to `outputCapacity` output frames, returning the produced frame count.
+/// Real-time safe.
+uint32_t VPVirtIOSoundConverterProcessPush(VPVirtIOSoundConverter *converter,
+    const float *input, uint32_t inputFrames, float *output, uint32_t outputCapacity);
+
 #endif /* VPVirtIOSoundConverter_h */

@@ -109,11 +109,29 @@ static void testGoesUpAsWellAsDown(void) {
     CHECK(taken >= 44100 && taken <= 44100 + 520);
 }
 
+static void testPushModeMatchesRateRatio(void) {
+    for (uint32_t channels = 1; channels <= 2; channels++) {
+        VPVirtIOSoundConverter converter;
+        VPVirtIOSoundConverterResetPush(&converter, 44100, 48000, channels);
+        float input[512 * 2];
+        float output[1024 * 2];
+        uint64_t totalOut = 0;
+        for (uint32_t blk = 0; blk < 100; blk++) {
+            fillRamp(input, blk * 441, 441, channels);
+            uint32_t got = VPVirtIOSoundConverterProcessPush(&converter, input, 441, output, 1024);
+            CHECK(got >= 479 && got <= 481);
+            totalOut += got;
+        }
+        CHECK(totalOut == 48000);
+    }
+}
+
 int main(void) {
     testFirstFrameIsTheFirstWireFrame();
     testTakesWireFramesAtTheRatioOfTheRates();
     testSameFramesWhateverTheBlockSize();
     testGoesUpAsWellAsDown();
+    testPushModeMatchesRateRatio();
     if (failures) {
         fprintf(stderr, "VirtIOSoundConverterTests: %d failure(s)\n", failures);
         return 1;

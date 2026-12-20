@@ -71,8 +71,10 @@
  */
 
 #import "CamFixPrivate.h"
+#include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
+#include <stdatomic.h>
 
 // When libcamfix is loaded as an LC_LOAD_DYLIB dependency of AVFoundation
 // (via the DSC patch cfw_patch_avf_load_dylib.py), our constructor fires
@@ -83,9 +85,11 @@
 // guarantees its classes are registered. Idempotent: install at most once.
 
 static dispatch_once_t cfx_install_once_token;
+static _Atomic bool cfx_hooks_installed = false;
 
 static void cfx_install_all_hooks(void) {
   dispatch_once(&cfx_install_once_token, ^{
+    atomic_store_explicit(&cfx_hooks_installed, true, memory_order_release);
     cfxlog(@"installing hooks (process=%@, pid=%d)",
            NSProcessInfo.processInfo.processName ?: @"?", getpid());
     cfx_install_setActiveFormat_hook();
@@ -111,21 +115,14 @@ static void cfx_install_all_hooks(void) {
 }
 
 static BOOL cfx_image_is_avfcapture(const struct mach_header *mh) {
-  // dyld add-image callback gives us only the load address; recover the
-  // install path via dyld_image_count + dyld_get_image_header iteration.
-  uint32_t count = _dyld_image_count();
-  for (uint32_t i = 0; i < count; i++) {
-    if (_dyld_get_image_header(i) != mh) continue;
-    const char *name = _dyld_get_image_name(i);
-    if (!name) return NO;
-    // AVFCapture lives at .../PrivateFrameworks/AVFCapture.framework/AVFCapture
-    return strstr(name, "/AVFCapture.framework/AVFCapture") != NULL;
-  }
-  return NO;
+  Dl_info info;
+  if (!dladdr(mh, &info) || !info.dli_fname) return NO;
+  return strstr(info.dli_fname, "/AVFCapture.framework/AVFCapture") != NULL;
 }
 
 static void cfx_on_add_image(const struct mach_header *mh, intptr_t slide) {
   (void)slide;
+  if (atomic_load_explicit(&cfx_hooks_installed, memory_order_acquire)) return;
   if (cfx_image_is_avfcapture(mh)) cfx_install_all_hooks();
 }
 

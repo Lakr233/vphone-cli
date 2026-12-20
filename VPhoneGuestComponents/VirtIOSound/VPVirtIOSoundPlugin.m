@@ -169,7 +169,25 @@ static os_log_t VPLog(void) {
 /// the path with `/var/mobile/vpprobe.log`).
 static void VPLogToFile(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
+static BOOL VPVirtIOSoundDebugLogEnabled(void) {
+    static BOOL enabled = NO;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (access("/var/mobile/vpquery.enable", F_OK) == 0) {
+            enabled = YES;
+            return;
+        }
+        Boolean valid = false;
+        Boolean pref = CFPreferencesGetAppBooleanValue(CFSTR("VPhoneVirtIOSoundDebugLog"), kSettingsDomain, &valid);
+        enabled = valid && pref;
+    });
+    return enabled;
+}
+
 static void VPLogToFile(const char *format, ...) {
+    if (!VPVirtIOSoundDebugLogEnabled()) {
+        return;
+    }
     static const char *kPath = "/var/mobile/vpquery.log";
     static const off_t kCap = 4 * 1024 * 1024;
     struct stat st;
@@ -213,6 +231,9 @@ static NSString *VPFourCC(UInt32 code) {
 }
 
 static void VPLogSelectorQuery(const char *operation, const AudioObjectPropertyAddress *address) {
+    if (!VPVirtIOSoundDebugLogEnabled()) {
+        return;
+    }
     static NSMutableSet *seen;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -437,46 +458,6 @@ static double VPNominalRateOverride(void) {
 /// virtio stream always runs SET_PARAMS at 48000, but a ringtone-preview
 /// aggregate runs the device at 44100; `writeMixBlock` then hands over
 /// 44100-frame blocks that must become 48000 frames in the ring. Plain
-/// linear interpolation is enough — a preview tone has no content near
-/// Nyquist worth protecting.
-typedef struct {
-    /// The last input frame, the interpolation partner of the next block's
-    /// first frame.
-    float lastFrame[2];
-    /// Where the next output frame falls between the previous and the
-    /// current input frame, in input frames.
-    double phase;
-} VPResampler;
-
-static void VPResamplerReset(VPResampler *resampler) {
-    resampler->lastFrame[0] = 0;
-    resampler->lastFrame[1] = 0;
-    resampler->phase = 0;
-}
-
-/// Converts one interleaved stereo float block into `scratch`, returning the
-/// output frame count. Outputs land `rateIn / rateOut` input frames apart,
-/// so each input frame emits one or two.
-static uint32_t VPResamplerProcess(VPResampler *resampler, const float *input, uint32_t inputFrames,
-    double rateIn, double rateOut, float *scratch, uint32_t scratchFrames) {
-    const double step = rateIn / rateOut;
-    uint32_t outputFrames = 0;
-    for (uint32_t i = 0; i < inputFrames; i++) {
-        const float *current = input + i * 2;
-        while (resampler->phase < 1.0 && outputFrames < scratchFrames) {
-            float *output = scratch + outputFrames * 2;
-            output[0] = resampler->lastFrame[0] + (current[0] - resampler->lastFrame[0]) * (float)resampler->phase;
-            output[1] = resampler->lastFrame[1] + (current[1] - resampler->lastFrame[1]) * (float)resampler->phase;
-            outputFrames++;
-            resampler->phase += step;
-        }
-        resampler->phase -= 1.0;
-        resampler->lastFrame[0] = current[0];
-        resampler->lastFrame[1] = current[1];
-    }
-    return outputFrames;
-}
-
 /// Input frames per resampler pass; 512 in at 44100→48000 produces at most
 /// 559 out, so a 1024-frame scratch bounds the allocation.
 static const uint32_t kResampleChunkFrames = 512;
@@ -488,10 +469,11 @@ static const uint32_t kResampleScratchFrames = 1024;
 typedef struct {
     VPVirtIOSoundRing *ring;
     _Atomic uint32_t *halRate;
-    VPResampler *resampler;
+    VPVirtIOSoundConverter *resampler;
     float *scratch;
     uint32_t bytesPerFrame;
     uint32_t wireRate;
+    uint32_t channels;
     /// The gain the device's volume and mute controls ask for, as the bits
     /// of a float; and the gain the last block ended at, the I/O thread's
     /// own. Applied to float samples only, which is what the device offers.
@@ -582,15 +564,18 @@ static int VPMixWrite(VPMixState *mix, void *buffer, UInt32 frameCount) {
         VPMixRingWrite(mix, buffer, frameCount * mix->bytesPerFrame);
         return kAudioHardwareNoError;
     }
+    if (mix->resampler->inputRate != halRate || mix->resampler->outputRate != mix->wireRate) {
+        VPVirtIOSoundConverterResetPush(mix->resampler, halRate, mix->wireRate, mix->channels);
+    }
     uint32_t done = 0;
     while (done < frameCount) {
         uint32_t chunk = frameCount - done;
         if (chunk > kResampleChunkFrames) {
             chunk = kResampleChunkFrames;
         }
-        uint32_t converted = VPResamplerProcess(mix->resampler,
+        uint32_t converted = VPVirtIOSoundConverterProcessPush(mix->resampler,
             (const float *)((uint8_t *)buffer + done * mix->bytesPerFrame), chunk,
-            halRate, mix->wireRate, mix->scratch, kResampleScratchFrames);
+            mix->scratch, kResampleScratchFrames);
         VPMixRingWrite(mix, mix->scratch, converted * mix->bytesPerFrame);
         done += chunk;
     }
@@ -862,7 +847,7 @@ static void VPWriteCompleted(void *refcon, IOReturn result, void **arguments, UI
     (void)arguments;
     (void)argumentCount;
     VPTransfer *transfer = refcon;
-    VPVirtIOSoundOutputStream *stream = (__bridge VPVirtIOSoundOutputStream *)transfer->stream;
+    VPVirtIOSoundOutputStream *stream = CFBridgingRelease(transfer->stream);
     uint32_t length = transfer->length;
     free(transfer);
     [stream transferCompletedWithLength:length result:result];
@@ -904,7 +889,7 @@ static void VPWriteCompleted(void *refcon, IOReturn result, void **arguments, UI
     /// 44100 aggregate switches the device. The mix block reads it, the rate
     /// change writes it, both lock-free.
     _Atomic uint32_t _halRate;
-    VPResampler _resampler;
+    VPVirtIOSoundConverter _resampler;
     float *_resampleScratch;
     VPMixState _mix;
 }
@@ -963,8 +948,9 @@ static void VPWriteCompleted(void *refcon, IOReturn result, void **arguments, UI
         }
     }
 
-    atomic_init(&_halRate, nominalRate > 0 ? (uint32_t)nominalRate : (uint32_t)format.sampleRate);
-    VPResamplerReset(&_resampler);
+    uint32_t initialHalRate = nominalRate > 0 ? (uint32_t)nominalRate : (uint32_t)format.sampleRate;
+    atomic_init(&_halRate, initialHalRate);
+    VPVirtIOSoundConverterResetPush(&_resampler, initialHalRate, (uint32_t)format.sampleRate, format.channels);
     _mix = (VPMixState){
         .ring = &_ring,
         .halRate = &_halRate,
@@ -972,6 +958,7 @@ static void VPWriteCompleted(void *refcon, IOReturn result, void **arguments, UI
         .scratch = _resampleScratch,
         .bytesPerFrame = format.bytesPerFrame,
         .wireRate = (uint32_t)format.sampleRate,
+        .channels = format.channels,
         .isFloat = format.isFloat,
         .appliedGain = 1.0f,
     };
@@ -1019,7 +1006,6 @@ static void VPWriteCompleted(void *refcon, IOReturn result, void **arguments, UI
     uint32_t previous = atomic_load(&_halRate);
     if (rate > 0 && (uint32_t)rate != previous) {
         atomic_store(&_halRate, (uint32_t)rate);
-        VPResamplerReset(&_resampler);
         os_log(VPLog(), "stream %u: device rate %.0f -> %.0f, physical format %.0f Hz",
             _streamID, (double)previous, rate, self.physicalFormat.sampleRate);
     }
@@ -1197,7 +1183,7 @@ static void VPWriteCompleted(void *refcon, IOReturn result, void **arguments, UI
         if (!transfer) {
             return;
         }
-        transfer->stream = (__bridge void *)self;
+        transfer->stream = (void *)CFBridgingRetain(self);
         transfer->offset = offset;
         transfer->length = length;
         uint64_t reference[kOSAsyncRef64Count] = {0};
@@ -1224,6 +1210,7 @@ static void VPWriteCompleted(void *refcon, IOReturn result, void **arguments, UI
             reference, kAsyncReferenceCount, &scalar, 1, _ring.bytes + offset, length, NULL, NULL, NULL, NULL);
         if (result != KERN_SUCCESS) {
             // Nothing will complete this one, so return its space now.
+            CFBridgingRelease(transfer->stream);
             free(transfer);
             [self transferCompletedWithLength:length result:result];
         }
@@ -1337,7 +1324,7 @@ static void VPWriteCompleted(void *refcon, IOReturn result, void **arguments, UI
 /// here, once.
 static void VPReadCompleted(void *refcon, IOReturn result, void *argument) {
     VPTransfer *transfer = refcon;
-    VPVirtIOSoundInputStream *stream = (__bridge VPVirtIOSoundInputStream *)transfer->stream;
+    VPVirtIOSoundInputStream *stream = CFBridgingRelease(transfer->stream);
     uint32_t offset = transfer->offset;
     free(transfer);
     [stream readCompletedAtOffset:offset result:result argument:(uint64_t)(uintptr_t)argument];
@@ -1643,7 +1630,7 @@ static void VPCaptureRead(VPCaptureState *capture, void *buffer, UInt32 frameCou
         if (!transfer) {
             break;
         }
-        transfer->stream = (__bridge void *)self;
+        transfer->stream = (void *)CFBridgingRetain(self);
         transfer->offset = offset;
         transfer->length = _periodBytes;
         uint64_t reference[kOSAsyncRef64Count] = {0};
@@ -1656,6 +1643,7 @@ static void VPCaptureRead(VPCaptureState *capture, void *buffer, UInt32 frameCou
             reference, kAsyncReferenceCount, &scalar, 1, NULL, 0, NULL, NULL, _ring.bytes + offset, &size);
         if (result != KERN_SUCCESS) {
             // Nothing will complete this one, so return its slot now.
+            CFBridgingRelease(transfer->stream);
             free(transfer);
             [self readCompletedAtOffset:offset result:result argument:0];
             return;
@@ -2359,7 +2347,7 @@ typedef struct {
         return YES;
     }
     if (VPIsDeviceMuteAddress(address, _direction)) {
-        if (dataSize == NULL || *dataSize < sizeof(UInt32)) {
+        if (dataSize == NULL || *dataSize < sizeof(UInt32) || data == NULL) {
             return NO;
         }
         *(UInt32 *)data = _muteState;

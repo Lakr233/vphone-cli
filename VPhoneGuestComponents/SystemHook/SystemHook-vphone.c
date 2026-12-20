@@ -80,6 +80,9 @@ static int vpIsInjectionTarget(const char *path) {
 // and every app looked as though they never carried the hook. The owner makes
 // it world-writable on each open; for anyone else fchmod fails harmlessly.
 static int vpOpenLog(const char *name) {
+    static int logDenied = 0;
+    if (__atomic_load_n(&logDenied, __ATOMIC_RELAXED))
+        return -1;
     char path[PATH_MAX];
     int used = snprintf(path, sizeof(path), "/var/mobile/Library/Caches/%s", name);
     int fd = used > 0 && (size_t)used < sizeof(path)
@@ -89,15 +92,24 @@ static int vpOpenLog(const char *name) {
         fchmod(fd, 0666);
         return fd;
     }
+    int firstErrno = errno;
     const char *home = getenv("CFFIXED_USER_HOME");
     if (!home)
         home = getenv("HOME");
-    if (!home)
+    if (!home) {
+        if (firstErrno == EPERM || firstErrno == EACCES || firstErrno == EROFS)
+            __atomic_store_n(&logDenied, 1, __ATOMIC_RELAXED);
         return -1;
+    }
     used = snprintf(path, sizeof(path), "%s/Library/Caches/%s", home, name);
-    return used > 0 && (size_t)used < sizeof(path)
-               ? open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644)
-               : -1;
+    fd = used > 0 && (size_t)used < sizeof(path)
+             ? open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644)
+             : -1;
+    if (fd < 0 && (firstErrno == EPERM || firstErrno == EACCES || firstErrno == EROFS) &&
+        (errno == EPERM || errno == EACCES || errno == EROFS)) {
+        __atomic_store_n(&logDenied, 1, __ATOMIC_RELAXED);
+    }
+    return fd;
 }
 
 static void vpLogSpawn(const char *path, const char *decision) {
@@ -339,7 +351,9 @@ __attribute__((constructor)) static void vpLogProcess(void) {
     }
     // SpringBoard needs the haptics swizzle before UIKit first asks for an
     // engine, even though attitude simulation excludes this system UI app.
-    if (vpIsSpringBoard(path)) {
+    int isSpringBoard = vpIsSpringBoard(path);
+    int isPreferences = vpIsPreferences(path);
+    if (isSpringBoard) {
         vpLoadLibrary("haptics-fix", VP_HAPTICS_FIX);
         vpLoadLibrary("cellular-status", VP_CELLULAR_HOOK);
         vpLoadLibrary("accelerometer-hook", VP_ACCELEROMETER_HOOK);
@@ -350,20 +364,21 @@ __attribute__((constructor)) static void vpLogProcess(void) {
     }
     // Loaded before the app gate too: the swizzle must be in place before
     // Settings builds its follow-up section.
-    if (vpIsPreferences(path))
+    if (isPreferences)
         vpLoadLibrary("prefs-fix", VP_PREFS_FIX);
     if (!vpInBootstrap && !vpIsAppPath(path))
         return;
-    // Every app gets the sign-in suppressor; it self-gates on the sign-in
-    // presentation classes being present (daemons are excluded by the app gate
-    // above, so background AuthKit auth is untouched).
-    if (vpIsAppPath(path))
+    // Every user/system app except SpringBoard and Preferences gets the
+    // sign-in suppressor; camera hook only loads into apps that link
+    // AVFoundation (excluding SpringBoard/Preferences).
+    if (vpIsAppPath(path) && !isSpringBoard && !isPreferences)
         vpLoadLibrary("signin-fix", VP_SIGNIN_FIX);
     if (vpIsAppPath(path) && vpAttitudeAllowsProcess(path))
         vpLoadLibrary("attitude-hook", VP_ATTITUDE_HOOK);
     if (vpIsAppPath(path) && strstr(path, "/Bundle/Application/") && !strstr(path, ".appex/"))
         vpLoadLibrary("cellular-hook", VP_CELLULAR_HOOK);
-    if (vpIsAppPath(path) && dlopen(VP_AVFOUNDATION, RTLD_LAZY | RTLD_NOLOAD))
+    if (vpIsAppPath(path) && !isSpringBoard && !isPreferences &&
+        dlopen(VP_AVFOUNDATION, RTLD_LAZY | RTLD_NOLOAD))
         vpLoadLibrary("camera-hook", VP_CAMERA_APP_HOOK);
     const char *root = getenv("VPHONE_JB_ROOT");
     if (!root || !*root)
