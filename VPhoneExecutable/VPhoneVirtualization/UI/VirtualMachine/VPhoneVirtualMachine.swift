@@ -13,7 +13,7 @@ class VPhoneVirtualMachine: NSObject {
 
     let hypervisorBackend: VPhoneHypervisorBackend
     /// Weak exit-callback bridge for the session, cleared on stop/restart.
-    private let exitForwarder: ExitForwarder
+    let exitForwarder: ExitForwarder
     /// The configuration actually used by this VM, rather than a pending preference.
     let usesHardwareKeyboard: Bool
     /// Guest RAM and vCPUs as the VM was configured with them.
@@ -35,26 +35,26 @@ class VPhoneVirtualMachine: NSObject {
     let ecidHex: String
     /// The guest's UDID as CoreDevice lists it, from the ECID.
     let udid: String
-    private nonisolated let shaderCache: VPhoneShaderCache.Session?
+    nonisolated let shaderCache: VPhoneShaderCache.Session?
     /// Bound `vphone.sock` path to unlink before exit handlers call `exit(_:)`,
     /// which bypasses `applicationWillTerminate`.
-    private nonisolated let controlSocketPath = OSAllocatedUnfairLock<String?>(initialState: nil)
+    nonisolated let controlSocketPath = OSAllocatedUnfairLock<String?>(initialState: nil)
     /// Suppresses process exit in the session exit callback during an intentional
     /// stop (e.g., rebuilding the VM for a hardware keyboard toggle).
-    private nonisolated let suppressExitCallback = OSAllocatedUnfairLock<Bool>(initialState: false)
+    nonisolated let suppressExitCallback = OSAllocatedUnfairLock<Bool>(initialState: false)
     /// Invoked when the guest triggers `PSCI_SYSTEM_RESET` (`reason == "reboot"`)
     /// during a normal boot (e.g. template setup boot, `fw ota`, or "Restart
     /// Guest"), restarting the session in-place instead of exiting the process.
-    private nonisolated let hypervisorRebootHandler = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    nonisolated let hypervisorRebootHandler = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
     /// The in-process network carrying the guest's NIC. Held because the
     /// sockets live only as long as this reference does.
-    private var userspaceNetwork: VPhoneUserspaceNetwork?
+    var userspaceNetwork: VPhoneUserspaceNetwork?
     lazy var networkConditioner = userspaceNetwork.map { VPhoneNetworkConditioner($0) }
     /// How the manifest's network was realized: attachment, MAC, the address
     /// vphoned should hold the guest to, and the ports forwarded into it.
     private(set) var networkPlan: VPhoneNetworkPlan?
     /// Guest OS family for this VM (drives balloon & power-source eligibility).
-    private let guestFamily: VPhoneGuestDevice.Family
+    let guestFamily: VPhoneGuestDevice.Family
     /// Whether this guest presents an internal battery (`false` on Apple TV,
     /// HomePod, and HomeView mains appliances).
     let hasInternalBattery: Bool
@@ -63,17 +63,17 @@ class VPhoneVirtualMachine: NSObject {
     /// Whether this guest OS family is eligible for the VirtIO memory balloon
     /// (`iPhone` and `iPad` only; excluded on `tvOS`, `HomePod`, `HomeView`,
     /// `watchOS`, and `visionOS`).
-    private let balloonEligibleForGuestFamily: Bool
+    let balloonEligibleForGuestFamily: Bool
     /// Whether `PatchReceipt.plist` confirmed `kernel-cfw-virtio_balloon` (and
     /// the guest family allows the balloon).
-    private let balloonSupported: Bool
+    let balloonSupported: Bool
     /// Host memory pressure monitor for balloon telemetry.
-    private var hostPressureSource: DispatchSourceMemoryPressure?
-    private var hostPressure: VPhoneVirtioMemoryBalloonDevice.HostPressureLevel = .normal
+    var hostPressureSource: DispatchSourceMemoryPressure?
+    var hostPressure: VPhoneVirtioMemoryBalloonDevice.HostPressureLevel = .normal
     /// Paused with `pause()`, from the menu, `vphone.sock` or `vm pause`. A
     /// memory dump's own short pause does not count. True from the moment
     /// `pause()` is called.
-    private(set) var isPaused = false
+    var isPaused = false
 
     @MainActor
     func snapshotSave(to path: String, overwrite: Bool = false, keepPausedForExit: Bool = false) async throws {
@@ -90,9 +90,9 @@ class VPhoneVirtualMachine: NSObject {
         }
     }
     /// When `pause()` last stopped the guest, for the log line at the resume.
-    private var pausedSince: Date?
+    var pausedSince: Date?
     /// A pause or resume is on its way through the session.
-    private var isChangingPause = false
+    var isChangingPause = false
     /// Run by `pause()` while the guest still answers: lets go of keys and
     /// buttons held through vphoned, whose release would be refused while
     /// paused and leave them held in the guest after the resume.
@@ -146,7 +146,7 @@ class VPhoneVirtualMachine: NSObject {
         }
     }
 
-    private struct DeviceIdentity {
+    struct DeviceIdentity {
         let ecid: UInt64
         let cpidHex: String
         let ecidHex: String
@@ -155,7 +155,7 @@ class VPhoneVirtualMachine: NSObject {
 
     /// Weak bridge populated after `super.init()` so C exit callbacks reach `self`
     /// without retaining `VPhoneVirtualMachine` through `hypervisorBackend`.
-    private final class ExitForwarder: @unchecked Sendable {
+    final class ExitForwarder: @unchecked Sendable {
         private final class WeakBox: @unchecked Sendable {
             weak var value: VPhoneVirtualMachine?
         }
@@ -445,7 +445,7 @@ class VPhoneVirtualMachine: NSObject {
     /// else's export, so an entry that exists must be a regular file in the
     /// bundle itself. A missing NVRAM or SEP storage is fine, because it is
     /// created; a missing disk is not.
-    private static func checkBundleFiles(_ options: Options) throws {
+    static func checkBundleFiles(_ options: Options) throws {
         guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: options.configURL) else {
             throw VPhoneManifestError.loadFailed(path: options.configURL.path)
         }
@@ -457,14 +457,14 @@ class VPhoneVirtualMachine: NSObject {
         }
     }
 
-    private static func makeDeviceIdentity(ecid: UInt64) -> DeviceIdentity {
+    static func makeDeviceIdentity(ecid: UInt64) -> DeviceIdentity {
         let cpidHex = String(format: "%08X", udidChipID)
         let ecidHex = String(format: "%016llX", ecid)
         let udid = "\(cpidHex)-\(ecidHex)"
         return DeviceIdentity(ecid: ecid, cpidHex: cpidHex, ecidHex: ecidHex, udid: udid)
     }
 
-    private static func readECIDFromMachineIdentifierData(_ data: Data) -> UInt64? {
+    static func readECIDFromMachineIdentifierData(_ data: Data) -> UInt64? {
         guard !data.isEmpty,
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let number = plist["ECID"] as? NSNumber
@@ -472,7 +472,7 @@ class VPhoneVirtualMachine: NSObject {
         return number.uint64Value
     }
 
-    private static func encodeMachineIdentifierData(ecid: UInt64) throws -> Data {
+    static func encodeMachineIdentifierData(ecid: UInt64) throws -> Data {
         try PropertyListSerialization.data(
             fromPropertyList: ["ECID": NSNumber(value: ecid)],
             format: .binary,
@@ -480,7 +480,7 @@ class VPhoneVirtualMachine: NSObject {
         )
     }
 
-    private static func prepareIdentityArtifacts(
+    static func prepareIdentityArtifacts(
         identity: DeviceIdentity,
         machineDirectory: URL,
     ) -> VPhoneShaderCache.Session? {
@@ -507,7 +507,7 @@ class VPhoneVirtualMachine: NSObject {
         return preparedShaderCache
     }
 
-    private static func writeUDIDPrediction(identity: DeviceIdentity, to outputURL: URL) throws {
+    static func writeUDIDPrediction(identity: DeviceIdentity, to outputURL: URL) throws {
         let content = """
         UDID=\(identity.udid)
         CPID=0x\(identity.cpidHex)
@@ -564,376 +564,4 @@ class VPhoneVirtualMachine: NSObject {
         print("[vphone] Network link \(up ? "up" : "down")")
     }
 
-    // MARK: - Memory Balloon
-
-    /// VirtIO memory balloon activation rule.
-    private static func isBalloonActive(options: Options, bundleURL: URL) -> Bool {
-        !options.isDFU
-            && options.supportsVirtioMemoryBalloon
-            && VPhoneVirtioMemoryBalloonDevice.bundleSupportsPatchedBalloon(at: bundleURL)
-    }
-
-    enum BalloonUnavailableError: LocalizedError, CustomStringConvertible {
-        case notConfigured(UInt64)
-        case unsupportedGuestFamily(VPhoneGuestDevice.Family)
-
-        var errorDescription: String? {
-            switch self {
-            case let .notConfigured(memBytes):
-                "VirtIO memory balloon is not active on this VM (max \(memBytes / (1024 * 1024)) MB; "
-                    + "run `vphone-cli cfw update-kernel` to install \(VPhoneVirtioMemoryBalloonDevice.kernelPatchIdentifier))."
-            case let .unsupportedGuestFamily(family):
-                "VirtIO memory balloon is not supported for \(family.osName) guests."
-            }
-        }
-
-        var description: String { errorDescription ?? "VirtIO memory balloon unavailable" }
-    }
-
-    func startBalloonMonitoring() {
-        guard balloonSupported, hostPressureSource == nil else { return }
-        let source = DispatchSource.makeMemoryPressureSource(
-            eventMask: [.normal, .warning, .critical],
-            queue: .main,
-        )
-        source.setEventHandler { [weak self, weak source] in
-            guard let self, let source else { return }
-            let data = source.data
-            let level: VPhoneVirtioMemoryBalloonDevice.HostPressureLevel = if data.contains(.critical) {
-                .critical
-            } else if data.contains(.warning) {
-                .warning
-            } else {
-                .normal
-            }
-            if self.hostPressure != level {
-                self.hostPressure = level
-                print("[balloon] Host memory pressure -> \(level.rawValue)")
-            }
-        }
-        source.activate()
-        hostPressureSource = source
-    }
-
-    func stopBalloonMonitoring() {
-        hostPressureSource?.cancel()
-        hostPressureSource = nil
-    }
-
-    var balloonStatus: [String: Any] {
-        if balloonSupported {
-            let hv = hypervisorBackend
-            let snap = hv.balloonQuery()
-            let totalMB = Int(memorySize / (1024 * 1024))
-            let inflatedBytes = snap.inflatedPages * VPhoneVirtioMemoryBalloonDevice.virtioPageSize
-            let inflatedMB = Double(inflatedBytes) / Double(1024 * 1024)
-            var dict: [String: Any] = [
-                "supported": true,
-                "driver_ready": hv.isRunning,
-                "auto": snap.autoMode,
-                "memory_mb": totalMB,
-                "target_mb": Int(snap.targetMB),
-                "actual_guest_mb": Int(snap.currentMB),
-                "inflated_mb": inflatedMB,
-                "actual_pfns": Int(snap.inflatedPages),
-                "inflated_pages_16k": Int(snap.inflatedPages / VPhoneVirtioMemoryBalloonDevice.pfnsPerHostPage),
-                "madvise_free_pages_16k": snap.reclaimed16K,
-                "host_pressure": hostPressure.rawValue,
-            ]
-            if snap.minMB > 0 {
-                dict["min_mb"] = Int(snap.minMB)
-            }
-            return dict
-        }
-        let reason = if !balloonEligibleForGuestFamily {
-            "VirtIO memory balloon is disabled for \(guestFamily.osName) guests"
-        } else {
-            "kernel-cfw-virtio_balloon not present in PatchReceipt.plist (run `vphone-cli cfw update-kernel`)"
-        }
-        return [
-            "supported": false,
-            "driver_ready": false,
-            "memory_mb": Int(memorySize / (1024 * 1024)),
-            "reason": reason,
-        ]
-    }
-
-    func applyBalloonControl(
-        targetMB: Int?,
-        minMB: Int?,
-        clearMin: Bool,
-        auto: Bool?,
-        reclaimNow _: Bool,
-    ) async throws -> [String: Any] {
-        guard balloonEligibleForGuestFamily else {
-            throw BalloonUnavailableError.unsupportedGuestFamily(guestFamily)
-        }
-        guard balloonSupported else {
-            throw BalloonUnavailableError.notConfigured(memorySize)
-        }
-        let maxMB = Int(memorySize / (1024 * 1024))
-        let minAllowedMB = Int(VPhoneVirtualMachineManifest.minimumAllowedElasticMemorySize / (1024 * 1024))
-        if let targetMB, targetMB < minAllowedMB || targetMB > maxMB {
-            throw VPhoneVirtioMemoryBalloonDevice.BalloonControlError.invalidTargetMB(
-                targetMB, minMB: minAllowedMB, maxMB: maxMB,
-            )
-        }
-        if let minMB, minMB != 0, minMB < minAllowedMB || minMB > maxMB {
-            throw VPhoneVirtioMemoryBalloonDevice.BalloonControlError.invalidFloorMB(
-                minMB, minMB: minAllowedMB, maxMB: maxMB,
-            )
-        }
-        let resolvedTarget: Int64 = targetMB.map { Int64($0) } ?? -1
-        let resolvedMin: Int64 = if clearMin || minMB == 0 {
-            0
-        } else if let minMB {
-            Int64(minMB)
-        } else {
-            -1
-        }
-        let resolvedAuto: Int32 = if let auto {
-            auto ? 1 : 0
-        } else if targetMB != nil {
-            0
-        } else if minMB != nil || clearMin {
-            1
-        } else {
-            -1
-        }
-        try hypervisorBackend.balloonConfigure(targetMB: resolvedTarget, minMB: resolvedMin, auto: resolvedAuto)
-        return balloonStatus
-    }
-
-    // MARK: - Battery
-
-    /// Update the synthetic battery charge and power state at runtime.
-    func setBattery(charge: Double, externalPower: Bool, isCharging: Bool) {
-        guard hasInternalBattery else { return }
-        hypervisorBackend.setBattery(
-            charge: charge,
-            externalPower: externalPower,
-            isCharging: externalPower && isCharging,
-        )
-    }
-
-    /// Update the synthetic battery charge and connectivity tag at runtime.
-    /// - Parameters:
-    ///   - charge: Battery percentage (0.0–100.0).
-    ///   - connectivity: 1 = charging, 2 = unplugged, 3 = plugged in (not charging).
-    ///   - isCharging: Explicit charging flag override when known.
-    func setBattery(charge: Double, connectivity: Int, isCharging: Bool? = nil) {
-        let externalPower = connectivity == 1 || connectivity == 3
-        let defaultCharging = connectivity == 1 && charge < 100.0
-        setBattery(
-            charge: charge,
-            externalPower: externalPower,
-            isCharging: isCharging ?? defaultCharging,
-        )
-    }
-
-    // MARK: - Pause
-
-    /// Posted with the VM as object whenever `isPaused` changes: as `pause()`
-    /// starts, and once `resume()` has let the guest run.
-    static let pauseDidChangeNotification = Notification.Name("VPhoneVirtualMachinePauseDidChange")
-
-    enum PauseError: LocalizedError, CustomStringConvertible {
-        case notRunning
-        case busy
-        case memoryDump
-
-        var errorDescription: String? {
-            switch self {
-            case .notRunning: "The guest is not running, so it cannot be paused."
-            case .busy: "The guest is already being paused or resumed."
-            case .memoryDump: "A memory dump of this machine is being saved. Try again once it has finished."
-            }
-        }
-
-        var description: String { errorDescription ?? "pause failed" }
-    }
-
-    private var canPauseSession: Bool {
-        hypervisorBackend.isRunning && !hypervisorBackend.isPaused
-    }
-
-    /// Stops every vCPU and the guest's devices; nothing in the guest runs
-    /// until `resume()`. Its clocks stand still too, so no watchdog sees the
-    /// time go by. Pausing a paused guest does nothing.
-    func pause() async throws {
-        // Checked first: `isPaused` is already set while a pause is on its way.
-        guard !isChangingPause else { throw PauseError.busy }
-        guard !isPaused else { return }
-        guard !VPhoneMemoryDump.isSaving(self) else { throw PauseError.memoryDump }
-        guard canPauseSession else { throw PauseError.notRunning }
-        isChangingPause = true
-        defer { isChangingPause = false }
-        await releasesHeldInputBeforePause?()
-        guard canPauseSession else { throw PauseError.notRunning }
-        // Guest requests are refused from here, before the vCPUs stop: one
-        // sent in between would wait out the whole pause.
-        isPaused = true
-        NotificationCenter.default.post(name: Self.pauseDidChangeNotification, object: self)
-        do {
-            let hv = hypervisorBackend
-            try await Task.detached(priority: .userInitiated) { try hv.pause() }.value
-        } catch {
-            isPaused = false
-            NotificationCenter.default.post(name: Self.pauseDidChangeNotification, object: self)
-            throw error
-        }
-        pausedSince = Date()
-        print("[vphone] Guest paused")
-    }
-
-    /// Lets a guest paused with `pause()` run on where it stopped. Resuming
-    /// a guest that runs does nothing.
-    func resume() async throws {
-        guard !isChangingPause else { throw PauseError.busy }
-        guard isPaused else { return }
-        guard !VPhoneMemoryDump.isSaving(self) else { throw PauseError.memoryDump }
-        isChangingPause = true
-        defer { isChangingPause = false }
-        let hv = hypervisorBackend
-        try await Task.detached(priority: .userInitiated) { try hv.resume() }.value
-        isPaused = false
-        let seconds = pausedSince.map { Date().timeIntervalSince($0) } ?? 0
-        pausedSince = nil
-        print(String(format: "[vphone] Guest resumed after %.1f s", seconds))
-        NotificationCenter.default.post(name: Self.pauseDidChangeNotification, object: self)
-        NotificationCenter.default.post(name: VPhoneMemoryDump.guestResumedNotification, object: nil)
-    }
-
-    /// `resume()` for a stop, restart or shutdown that needs the guest to
-    /// answer: a pause or resume on its way, or a memory dump, is waited for
-    /// first instead of refused. A dump is not cut short by the stop that
-    /// follows: the guest cannot shut down while the dump holds it paused.
-    func resumeWhenSettled() async throws {
-        if VPhoneMemoryDump.isSaving(self) {
-            print("[vphone] Waiting for the memory dump to finish")
-        }
-        while isChangingPause || VPhoneMemoryDump.isSaving(self) {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        try await resume()
-    }
-
-    /// `pause` and `resume` as the control socket reports them.
-    var pauseStatus: [String: Any] {
-        var status: [String: Any] = ["paused": isPaused]
-        if let pausedSince {
-            status["paused_seconds"] = VPhoneMemoryDump.tenths(Date().timeIntervalSince(pausedSince))
-        }
-        return status
-    }
-
-    static func describe(_ plan: VPhoneNetworkPlan) -> String {
-        var parts = switch plan.attachment {
-        case .none: ["none"]
-        case .sharedNAT: ["nat"]
-        case let .tunnel(configuration):
-            ["tunnel(\(configuration.guestAddress)/\(configuration.prefixLength) via \(configuration.hostAddress))"]
-        }
-        if let mac = plan.macAddress {
-            parts.append("mac \(mac)")
-        }
-        if case .manual = plan.guestIPv4 {
-            parts.append("guest \(plan.guestIPv4!)")
-        }
-        if !plan.portForwards.isEmpty {
-            parts.append("forwards \(plan.portForwards.map(\.description).joined(separator: ", "))")
-        }
-        if let name = plan.localHostName {
-            parts.append("mdns \(name).local")
-        }
-        return parts.joined(separator: "  ")
-    }
-
-    // MARK: - Start
-
-    @MainActor
-    func start(forceDFU: Bool) async throws {
-        // Start draining before the VM touches the NIC, or the guest's first
-        // DHCP request is sent into a socket nobody is reading.
-        userspaceNetwork?.start()
-
-        let hv = hypervisorBackend
-        print("[vphone] Starting\(forceDFU ? " DFU" : "")...")
-        try hv.start()
-        if forceDFU {
-            print("[vphone] VM started in DFU mode - \(VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable)=\(hv.usbSocketPath)")
-        } else {
-            print("[vphone] VM started - booting normally")
-        }
-        if FileManager.default.fileExists(atPath: hv.usbmuxdSocketPath) {
-            let assignment = VPhoneHypervisorBootPlanner.usbmuxdEnvironmentAssignment(
-                in: URL(fileURLWithPath: hv.usbmuxdSocketPath).deletingLastPathComponent(),
-            )
-            print("[vphone] Full-SIP usbmuxd: \(assignment)")
-        }
-        if let port = hv.gdbDebugPort {
-            print("[vphone] Kernel GDB debug stub listening on tcp://127.0.0.1:\(port)")
-        }
-    }
-
-    // MARK: - Exit Handling
-
-    nonisolated func setControlSocketPath(_ path: String?) {
-        controlSocketPath.withLock { $0 = path }
-    }
-
-    nonisolated func setHypervisorRebootHandler(_ handler: (@Sendable () -> Void)?) {
-        hypervisorRebootHandler.withLock { $0 = handler }
-    }
-
-    private nonisolated func unlinkControlSocket() {
-        let path = controlSocketPath.withLock { path -> String? in
-            defer { path = nil }
-            return path
-        }
-        if let path {
-            _ = unlink(path)
-        }
-    }
-
-    /// A guest that stops by itself (PSCI SYSTEM_OFF) ends the process in
-    /// `handleHypervisorExit` without destroying the session, and destroying it
-    /// is what unlinks the vsock listener sockets. Left behind by a VM that ran
-    /// under sudo (`vm create`'s first boot), a 0755 root socket refuses this
-    /// user's `connect` with EACCES, which the launch gate takes for a VM still
-    /// running (`VPhoneBundleActivity.controlSocketIsLive`).
-    private nonisolated func unlinkGuestSockets() {
-        _ = unlink(hypervisorBackend.controlSocketPath)
-        _ = unlink(hypervisorBackend.cameraSocketPath)
-        _ = unlink(hypervisorBackend.usbSocketPath)
-        _ = unlink(hypervisorBackend.usbmuxdSocketPath)
-    }
-
-    private nonisolated func handleHypervisorExit(code: Int32, reason: String?) {
-        guard !suppressExitCallback.withLock({ $0 }) else { return }
-        if code == 0, reason == "reboot", let handler = hypervisorRebootHandler.withLock({ $0 }) {
-            print("[vphone] Guest requested reboot (PSCI_SYSTEM_RESET); restarting Hypervisor session...")
-            handler()
-            return
-        }
-        unlinkControlSocket()
-        unlinkGuestSockets()
-        finishShaderCache()
-        if code == 0 {
-            print("[vphone] Guest stopped\(reason.map { " (\($0))" } ?? "")")
-            exit(EXIT_SUCCESS)
-        } else {
-            print("[vphone] Stopped with error (code \(code))\(reason.map { ": \($0)" } ?? "")")
-            exit(EXIT_FAILURE)
-        }
-    }
-
-    private nonisolated func finishShaderCache(releaseLock: Bool = false) {
-        guard let shaderCache else { return }
-        do { try shaderCache.checkpoint() }
-        catch { print("[vphone] Cannot save shader cache: \(error)") }
-        if releaseLock {
-            shaderCache.close()
-        }
-    }
 }
