@@ -204,7 +204,9 @@ uint32_t vphone_sep_int_shm_reg_r(sep_shm_t *shm, int side, uint64_t off) {
     mbox_side_t *m = &shm->mbox[side], *p = &shm->mbox[side ^ 1];
     uint32_t v = 0;
     if (off == 0x10) v = m->ctrl;
-    else if (off == 0x14) v = m->raw_status;
+    else if (off == 0x14) v = (m->raw_status & ~(3u << 4)) |
+                              ((m->count > 0) ? (1u << 4) : 0u) |
+                              ((p->count == 0) ? (1u << 5) : 0u);
     else if (off == 0x18) v = m->irq_en;
     else if (off == 0x1c) v = (m->count == 0) ? (1u << 17) : ((uint32_t)(m->count < 15 ? m->count : 15) << 20);
     else if (off == 0x20) v = (p->count >= MBOX_Q_CAP) ? ((1u << 16) | (15u << 20)) : (1u << 17);
