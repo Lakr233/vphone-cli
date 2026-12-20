@@ -329,7 +329,7 @@ static bool emulate_vbar_slot(vphone_hv_gxf_state_t *gxf, uint32_t slot) {
     } else if ((w & 0xffd00000U) == 0xd5100000U) {
         uint32_t key = w & ~0x1fU, rt = w & 0x1fU, is_r = (w >> 21) & 1U;
         hv_sys_reg_t sr = 0;
-        if      (key == 0xd53001c0U || key == 0xd51001c0U) sr = HV_SYS_REG_DBGWVR1_EL1;
+        if      (key == 0xd53003c0U || key == 0xd51003c0U) sr = HV_SYS_REG_DBGWVR3_EL1;
         else if (vphone_hv_g_has_dbg45 && (key == 0xd5300480U || key == 0xd5100480U)) sr = HV_SYS_REG_DBGBVR4_EL1;
         else if (vphone_hv_g_has_dbg45 && (key == 0xd5300580U || key == 0xd5100580U)) sr = HV_SYS_REG_DBGBVR5_EL1;
         else if (vphone_hv_g_has_amair && (key == 0xd538a300U || key == 0xd518a300U)) sr = HV_SYS_REG_AMAIR_EL1;

@@ -751,6 +751,13 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
         uint8_t tlbi_k = 0U; uint64_t tlbi_va = 0ULL;
         vphone_hv_check_asid_tlb_on_load(cpu, cpu->gxf.guest_ttbr0_el1, sr, &tlbi_k, &tlbi_va);
     }
+    /* Keep reserved GXF scratch slots disarmed across snapshot restore. */
+    (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGWCR2_EL1, 0ULL);
+    (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGWCR3_EL1, 0ULL);
+    if (vphone_hv_g_has_dbg45) {
+        (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGBCR4_EL1, 0ULL);
+        (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGBCR5_EL1, 0ULL);
+    }
     vphone_hv_update_dbgbvr0(cpu->vcpu, &cpu->gxf);
     return 0;
 }
@@ -1546,6 +1553,8 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     if (vphone_hv_g_has_dbg45) {
         hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBVR4_EL1, 0ULL);
         hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBVR5_EL1, 0ULL);
+        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBCR4_EL1, 0ULL);
+        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBCR5_EL1, 0ULL);
     }
     if (vphone_hv_g_has_csv2_2) {
         if (__builtin_available(macOS 15.2, *)) {
@@ -1553,8 +1562,10 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
             hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL0, vphone_hv_t_cpu->gxf.normal_sprr_perm_el0);
         }
     }
-    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR0_EL1, 0ULL);
-    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR1_EL1, 0ULL);
+    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR2_EL1, 0ULL);
+    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR3_EL1, 0ULL);
+    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWCR2_EL1, 0ULL);
+    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWCR3_EL1, 0ULL);
     if (cpu_id > 0 && entry_pa) { hv_vcpu_set_reg(vcpu, HV_REG_PC, entry_pa); hv_vcpu_set_reg(vcpu, HV_REG_X0, ctx_id); hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); }
     if (vphone_hv_g_boot_cntvct != 0ULL) {
         (void)hv_vcpu_set_vtimer_offset(vcpu, vphone_hv_g_boot_cntvct);
@@ -1812,6 +1823,8 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
 void vphone_hv_probe_hw_scratch_regs(void) {
     const uint64_t probe_ipa = 0x40000ULL;
     const uint64_t sentinel = 0x2020a52a302abaf5ULL;
+    const uint64_t wvr2_sentinel = 0x1cULL;
+    const uint64_t wvr3_sentinel = 0xfffffe00302abaf8ULL;
     vphone_hv_g_has_amair = false;
     vphone_hv_g_has_afsr0 = false;
     vphone_hv_g_has_mdccint = false;
@@ -1823,6 +1836,9 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     code[n++] = 0xd5385102U; /* mrs x2, AFSR0_EL1 */
     code[n++] = 0xd5100200U; /* msr MDCCINT_EL1, x0 */
     code[n++] = 0xd5300205U; /* mrs x5, MDCCINT_EL1 */
+    code[n++] = 0xd53002ccU; /* mrs x12, DBGWVR2_EL1 */
+    code[n++] = 0xd51003ceU; /* msr DBGWVR3_EL1, x14 */
+    code[n++] = 0xd53003cfU; /* mrs x15, DBGWVR3_EL1 */
     if (vphone_hv_g_has_dbg45) {
         code[n++] = 0xd5100480U; /* msr DBGBVR4_EL1, x0 */
         code[n++] = 0xd5300483U; /* mrs x3, DBGBVR4_EL1 */
@@ -1833,6 +1849,8 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     code[n++] = 0xd538a306U; /* mrs x6, AMAIR_EL1 (post-exit persistence) */
     code[n++] = 0xd5385107U; /* mrs x7, AFSR0_EL1 */
     code[n++] = 0xd5300208U; /* mrs x8, MDCCINT_EL1 */
+    code[n++] = 0xd53002cdU; /* mrs x13, DBGWVR2_EL1 */
+    code[n++] = 0xd53003d0U; /* mrs x16, DBGWVR3_EL1 */
     if (vphone_hv_g_has_dbg45) {
         code[n++] = 0xd5300489U; /* mrs x9, DBGBVR4_EL1 */
         code[n++] = 0xd530058aU; /* mrs x10, DBGBVR5_EL1 */
@@ -1853,13 +1871,20 @@ void vphone_hv_probe_hw_scratch_regs(void) {
         hv_vcpu_set_reg(v, HV_REG_PC, probe_ipa);
         hv_vcpu_set_reg(v, HV_REG_CPSR, 0x3c5ULL);
         hv_vcpu_set_reg(v, HV_REG_X0, sentinel);
-        for (int r = 1; r <= 10; r++) hv_vcpu_set_reg(v, (hv_reg_t)(HV_REG_X0 + r), 0ULL);
+        for (int r = 1; r <= 16; r++) hv_vcpu_set_reg(v, (hv_reg_t)(HV_REG_X0 + r), 0ULL);
+        hv_vcpu_set_reg(v, HV_REG_X14, wvr3_sentinel);
         hv_vcpu_set_sys_reg(v, HV_SYS_REG_AMAIR_EL1, sentinel);
         hv_vcpu_set_sys_reg(v, HV_SYS_REG_AFSR0_EL1, 0ULL);
         hv_vcpu_set_sys_reg(v, HV_SYS_REG_MDCCINT_EL1, 0ULL);
+        hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGWVR2_EL1, wvr2_sentinel);
+        hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGWVR3_EL1, 0ULL);
+        hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGWCR2_EL1, 0ULL);
+        hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGWCR3_EL1, 0ULL);
         if (vphone_hv_g_has_dbg45) {
             hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGBVR4_EL1, 0ULL);
             hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGBVR5_EL1, 0ULL);
+            hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGBCR4_EL1, 0ULL);
+            hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGBCR5_EL1, 0ULL);
         }
         int exits = 0;
         for (int i = 0; i < 8 && exits < 2; i++) {
@@ -1873,16 +1898,24 @@ void vphone_hv_probe_hw_scratch_regs(void) {
         }
         if (exits == 2) {
             uint64_t x1 = 0, x2 = 0, x3 = 0, x4 = 0, x5 = 0, x6 = 0, x7 = 0, x8 = 0, x9 = 0, x10 = 0;
+            uint64_t x12 = 0, x13 = 0, x15 = 0, x16 = 0;
             uint64_t host_amair = 0, host_afsr0 = 0, host_mdccint = 0, host_dbg4 = 0, host_dbg5 = 0;
+            uint64_t host_wvr2 = 0, host_wvr3 = 0;
             hv_vcpu_get_reg(v, HV_REG_X1, &x1);
             hv_vcpu_get_reg(v, HV_REG_X2, &x2);
             hv_vcpu_get_reg(v, HV_REG_X5, &x5);
             hv_vcpu_get_reg(v, HV_REG_X6, &x6);
             hv_vcpu_get_reg(v, HV_REG_X7, &x7);
             hv_vcpu_get_reg(v, HV_REG_X8, &x8);
+            hv_vcpu_get_reg(v, HV_REG_X12, &x12);
+            hv_vcpu_get_reg(v, HV_REG_X13, &x13);
+            hv_vcpu_get_reg(v, HV_REG_X15, &x15);
+            hv_vcpu_get_reg(v, HV_REG_X16, &x16);
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_AMAIR_EL1, &host_amair);
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_AFSR0_EL1, &host_afsr0);
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_MDCCINT_EL1, &host_mdccint);
+            hv_vcpu_get_sys_reg(v, HV_SYS_REG_DBGWVR2_EL1, &host_wvr2);
+            hv_vcpu_get_sys_reg(v, HV_SYS_REG_DBGWVR3_EL1, &host_wvr3);
             vphone_hv_g_has_amair = (x1 == sentinel) && (x6 == sentinel) && (host_amair == sentinel);
             vphone_hv_g_has_afsr0 = ((x2 & 0xffffffffULL) == (sentinel & 0xffffffffULL)) &&
                                     ((x7 & 0xffffffffULL) == (sentinel & 0xffffffffULL)) &&
@@ -1890,6 +1923,17 @@ void vphone_hv_probe_hw_scratch_regs(void) {
             vphone_hv_g_has_mdccint = ((x5 & 0xffffffffULL) == (sentinel & 0xffffffffULL)) &&
                                       ((x8 & 0xffffffffULL) == (sentinel & 0xffffffffULL)) &&
                                       ((host_mdccint & 0xffffffffULL) == (sentinel & 0xffffffffULL));
+            if (!(x12 == wvr2_sentinel && x13 == wvr2_sentinel && host_wvr2 == wvr2_sentinel &&
+                  x15 == wvr3_sentinel && x16 == wvr3_sentinel && host_wvr3 == wvr3_sentinel)) {
+                fprintf(stderr,
+                        "[VMM] WARNING: DBGWVR2/3_EL1 scratch probe failed "
+                        "(wvr2=0x%llx/0x%llx/0x%llx want 0x%llx, "
+                        "wvr3=0x%llx/0x%llx/0x%llx want 0x%llx)\n",
+                        (unsigned long long)x12, (unsigned long long)x13, (unsigned long long)host_wvr2,
+                        (unsigned long long)wvr2_sentinel,
+                        (unsigned long long)x15, (unsigned long long)x16, (unsigned long long)host_wvr3,
+                        (unsigned long long)wvr3_sentinel);
+            }
             if (vphone_hv_g_has_dbg45) {
                 hv_vcpu_get_reg(v, HV_REG_X3, &x3);
                 hv_vcpu_get_reg(v, HV_REG_X4, &x4);
@@ -1903,6 +1947,9 @@ void vphone_hv_probe_hw_scratch_regs(void) {
             }
         } else {
             vphone_hv_g_has_dbg45 = false;
+            fprintf(stderr,
+                    "[VMM] WARNING: hardware scratch probe exited early (%d/2 exits); DBGWVR2/3_EL1 unverified\n",
+                    exits);
         }
         hv_vcpu_destroy(v);
     } else {
