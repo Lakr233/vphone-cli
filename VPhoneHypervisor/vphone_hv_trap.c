@@ -22,6 +22,10 @@ typedef struct {
 
 static nopac_vcpu_state_t g_nopac_vcpu[VPHONE_MAX_AP_CPUS];
 
+#define SHARED_CACHE_BASE 0x180000000ULL
+#define SHARED_CACHE_END  0x300000000ULL
+#define SCTLR_TSCXT (1ULL << 20) /* EL0 may not use SCXTNUM_EL0 */
+
 #define MAX_PREEMPTED_PT_TIDS 128U
 static atomic_uint_fast64_t g_preempted_pt_tids[MAX_PREEMPTED_PT_TIDS];
 /* What the interrupted operation of each thread was asked to do. Only the thread itself marks, reads and
@@ -201,7 +205,7 @@ static inline void sync_hw_sprr(hv_vcpu_t vcpu, vphone_hv_gxf_state_t *gxf) {
     uint64_t s0 = gxf->guarded ? gxf->sprr_perm_el0 : gxf->normal_sprr_perm_el0;
     uint64_t s1 = gxf->guarded ? gxf->sprr_perm_el1 : gxf->normal_sprr_perm_el1;
     if (s0 != gxf->hw_sprr0) {
-        if (vphone_hv_g_has_csv2_2) {
+        if (vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum0) {
             if (__builtin_available(macOS 15.2, *)) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL0, s0);
         }
         gxf->hw_sprr0 = s0;
@@ -492,11 +496,13 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             }
             nv |= 0xc8002000ULL; gxf->hw_pac_off = 0;
         }
+        if (vphone_hv_g_has_scxtnum0) { gxf->sctlr_tscxt = raw & SCTLR_TSCXT; nv &= ~SCTLR_TSCXT; }
         hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, nv);
         uint64_t cp = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp); if (cp & (1ULL << 22)) hv_vcpu_set_reg(vcpu, HV_REG_CPSR, cp & ~(1ULL << 22));
     } else if (imm >= 0x4560U && imm < 0x4580U) {
         uint64_t cv = 0; hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &cv);
         if (gxf->want_el0_nopac) cv &= ~0xc8002000ULL;
+        if (vphone_hv_g_has_scxtnum0) cv = (cv & ~SCTLR_TSCXT) | gxf->sctlr_tscxt;
         vphone_hv_set_gpr(imm & 0x1fU, cv);
     } else if (imm == 0x5057U) {
         atomic_fetch_add(&vphone_hv_g_tlbi_cnt, 1);
@@ -954,6 +960,12 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             if (!is_r && is_el0_sprr && gxf->active_shadow_guest_l1 &&
                 vphone_hv_t_cpu->last_sprr0 != gxf->normal_sprr_perm_el0) {
                 vphone_hv_sync_cpu_shadow_sprr(vphone_hv_t_cpu, gxf->active_shadow_guest_l1, &el0_tlbi_k, &el0_tlbi_va);
+            }
+            /* Code outside the shared cache is left alone: a program may look at its own. */
+            if (is_r && is_el0_sprr && vphone_hv_g_has_scxtnum0 && gxf->active_shadow_guest_l1 &&
+                upc >= SHARED_CACHE_BASE && upc < SHARED_CACHE_END &&
+                vphone_shadow_copy_code(vphone_hv_t_cpu->shadow, gxf->active_shadow_guest_l1, upc, upa)) {
+                el0_tlbi_k = TLBI_VA; el0_tlbi_va = upc;
             }
             ram_wr64(st_pc_pa, upc + 4ULL);
             hv_vcpu_set_reg(vcpu, HV_REG_X0, st_va); hv_vcpu_set_reg(vcpu, HV_REG_X1, upc + 4);

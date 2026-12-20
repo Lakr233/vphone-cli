@@ -38,7 +38,7 @@ typedef struct {
     uint8_t deferred_tlbi;
     uint32_t genter_imm;
     bool pending_tlbi_restore_x0;
-    uint64_t genter_ret_pc, sp_gl1, normal_vbar_el1, el1_saved[6], sprr_perm_el0, sprr_perm_el1, normal_sprr_perm_el0, normal_sprr_perm_el1, hw_sprr0, hw_sprr1,
+    uint64_t genter_ret_pc, sp_gl1, normal_vbar_el1, sctlr_tscxt, el1_saved[6], sprr_perm_el0, sprr_perm_el1, normal_sprr_perm_el0, normal_sprr_perm_el1, hw_sprr0, hw_sprr1,
              guest_ttbr0_el1, active_shadow_guest_l1, active_shadow_root_pa, deferred_tlbi_va, pending_tlbi_ret_pc, pending_tlbi_cpsr, pending_tlbi_x0, s3_shadow[8][16][8];
 } vphone_hv_gxf_state_t;
 
@@ -84,6 +84,7 @@ extern bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci, vp
             vphone_hv_g_ac_power_only, vphone_hv_g_snap_restoring;
 extern const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx;
 extern bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_mdccint;
+extern bool vphone_hv_g_has_scxtnum0;
 extern atomic_int vphone_hv_g_use_sep, vphone_hv_g_wd_fired, vphone_hv_g_clean_exit, vphone_hv_g_reboot_requested, vphone_hv_g_sep_ie_pulsed, vphone_hv_g_sptm_rewritten;
 extern vphone_blkio_options_t vphone_hv_g_disk_io;
 extern uint8_t vphone_hv_g_bmh[48];

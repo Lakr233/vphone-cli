@@ -35,6 +35,8 @@ bool vphone_hv_g_boot_disk = false, vphone_hv_g_dfu_mode = false, vphone_hv_g_us
      vphone_hv_g_ac_power_only = false, vphone_hv_g_snap_restoring = false;
 const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx = NULL;
 bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_has_amair = false, vphone_hv_g_has_afsr0 = false, vphone_hv_g_has_mdccint = false;
+/* SCXTNUM_EL0 holds a copy of SPRR_PERM_EL0 that EL1 and EL0 can read. */
+bool vphone_hv_g_has_scxtnum0 = false;
 atomic_int vphone_hv_g_use_sep = 3, vphone_hv_g_wd_fired = 0, vphone_hv_g_clean_exit = 0, vphone_hv_g_reboot_requested = 0, vphone_hv_g_sep_ie_pulsed = 0, vphone_hv_g_sptm_rewritten = 1;
 uint8_t vphone_hv_g_bmh[48] = {0};
 uint8_t *vphone_hv_g_ram = NULL, *vphone_hv_g_rom = NULL, vphone_hv_g_sv_buf[0x100000] = {0}, vphone_hv_g_bmeas_buf[0x4000] = {0};
@@ -194,7 +196,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_disable_balloon = false;
     vphone_hv_g_ac_power_only = false;
     vphone_avp_accel_reset_stats();
-    vphone_hv_g_has_csv2_2 = vphone_hv_g_has_dbg45 = vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = false;
+    vphone_hv_g_has_csv2_2 = vphone_hv_g_has_dbg45 = vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = vphone_hv_g_has_scxtnum0 = false;
     g_hv_vm_created = false;
     atomic_store(&vphone_hv_g_use_sep, 3);
     atomic_store(&vphone_hv_g_wd_fired, 0);
@@ -238,17 +240,17 @@ void vphone_hv_teardown_engine(bool print_stats) {
 
     if (print_stats) {
         uint64_t hvc=0, ge=0, gx=0, er=0, vb=0, mm=0, t0w=0, pgs=0, full=0, va=0, ptes=0, tlbis=0;
-        uint32_t roots = 0;
+        uint32_t roots = 0, copies = 0;
         for (uint32_t c = 0; c < vphone_hv_g_smp_cpus; c++) {
             vphone_hv_ap_cpu_t *cc = &vphone_hv_g_cpu_ctxs[c];
             hvc+=cc->hvc_cnt; ge+=cc->genter_cnt; gx+=cc->gexit_cnt; er+=cc->eret_cnt; vb+=cc->vbar_cnt; mm+=cc->mmio_cnt; t0w+=cc->ttbr0_wr_cnt;
         }
         if (vphone_hv_g_cpu_ctxs[0].shadow) {
-            vphone_shadow_get_stats(vphone_hv_g_cpu_ctxs[0].shadow, &roots, &pgs, &full, &va, &ptes, &tlbis);
+            vphone_shadow_get_stats(vphone_hv_g_cpu_ctxs[0].shadow, &roots, &pgs, &full, &va, &ptes, &tlbis, &copies);
         }
         printf("[STATS] smp=%u psci_on=%llu wfi=%llu uart=%llu hvc=%llu (ge=%llu gx=%llu er=%llu vbar=%llu) mmio=%llu ttbr0_w=%llu\n",
                vphone_hv_g_smp_cpus,(unsigned long long)atomic_load(&vphone_hv_g_psci_on_cnt),(unsigned long long)atomic_load(&vphone_hv_g_wfi_cnt),(unsigned long long)atomic_load(&vphone_hv_g_uart_w_cnt),hvc,ge,gx,er,vb,mm,t0w);
-        printf("[SHADOW] roots=%u pages=%llu full=%llu va=%llu ptes=%llu tlbis=%llu stub_tlbi=%llu\n", roots, pgs, full, va, ptes, tlbis, (unsigned long long)atomic_load(&vphone_hv_g_tlbi_cnt));
+        printf("[SHADOW] roots=%u pages=%llu full=%llu va=%llu ptes=%llu tlbis=%llu stub_tlbi=%llu code_copies=%u\n", roots, pgs, full, va, ptes, tlbis, (unsigned long long)atomic_load(&vphone_hv_g_tlbi_cnt), copies);
     }
     uint64_t a=0, b=0, d=0, e=0, f0=0, f1=0; bool tz0 = false;
     if (vphone_hv_g_pg && print_stats) {

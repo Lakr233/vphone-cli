@@ -227,10 +227,10 @@ int vphone_hv_cli_main(int argc, char **argv) {
     }
 
     bool run_gui = !vphone_hv_g_headless && vphone_hv_g_use_pg && vphone_hv_g_pg != NULL && vphone_hv_g_wd_sec == 0 && vphone_hv_g_png_path == NULL;
-    printf("[VMM] smp=%u dram=%lluMB entry=0x%llx ec0=0x%llx sign=0x%llx ret=0x%llx wd=%ds gui=%d net_fd=%d gdb_port=%d hw_regs=dbg45:%d,csv2_2:%d,amair:%d,afsr0:%d,mdccint:%d\n",
+    printf("[VMM] smp=%u dram=%lluMB entry=0x%llx ec0=0x%llx sign=0x%llx ret=0x%llx wd=%ds gui=%d net_fd=%d gdb_port=%d hw_regs=dbg45:%d,csv2_2:%d,amair:%d,afsr0:%d,mdccint:%d,scxtnum0:%d\n",
            vphone_hv_g_smp_cpus, vphone_hv_g_dram_size >> 20, sptm_entry_pa, vctx.hooks.el0_ec0_hook_va, vctx.hooks.ml_sign_state_va, vctx.hooks.el0_ec0_ret_va, vphone_hv_g_wd_sec, run_gui ? 1 : 0, orig_net_fd,
            vphone_hv_g_gdb ? vphone_gdb_get_port(vphone_hv_g_gdb) : -1,
-           vphone_hv_g_has_dbg45 ? 1 : 0, vphone_hv_g_has_csv2_2 ? 1 : 0, vphone_hv_g_has_amair ? 1 : 0, vphone_hv_g_has_afsr0 ? 1 : 0, vphone_hv_g_has_mdccint ? 1 : 0);
+           vphone_hv_g_has_dbg45 ? 1 : 0, vphone_hv_g_has_csv2_2 ? 1 : 0, vphone_hv_g_has_amair ? 1 : 0, vphone_hv_g_has_afsr0 ? 1 : 0, vphone_hv_g_has_mdccint ? 1 : 0, vphone_hv_g_has_scxtnum0 ? 1 : 0);
 
     pthread_t wd_th; pthread_create(&wd_th, NULL, watchdog, NULL);
     cpu0_worker_arg_t c0 = { .vctx = &vctx, .entry_pa = sptm_entry_pa, .ba_pa = ba_pa, .stop_ui = run_gui, .rc = 0 };
