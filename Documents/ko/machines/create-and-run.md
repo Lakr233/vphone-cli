@@ -95,6 +95,8 @@ printf '%s\n' '{"t":"rpc","method":"device.info","params":{}}' | nc -U ~/.vphone
 
 예를 들어 `input.key`에 `{"name":"cmd+v"}`를 보내면 붙여 넣고, `input.type`은 텍스트를 입력합니다. 이 작업 흐름은 SSH나 VNC 엔드포인트를 설치하지 않습니다. HTTP와 WebSocket으로 접근하려면 [자동화 API](automation-api.md)를 참고하세요. 게스트의 메모리를 저장하려면 `memory.dump`를 보냅니다. [메모리 덤프](memory-dumps.md)를 참고하세요.
 
+iOS 18 이상에서 메모리 경고 패치를 설치하고 UIKit 앱을 연 다음 **기기 > 메모리 경고 시뮬레이션**을 선택합니다. 자동화하려면 앱이 입력에 응답할 때까지 기다린 후 `vphone-cli vm memory-warning myphone --json`을 실행하거나 `vphone.sock`으로 `memory.warning`을 보냅니다. 성공하면 경고를 처리한 앱을 반환합니다. 메모리 부하를 높이거나 jetsam을 시뮬레이션하지 않습니다. 경고 전달에는 호환되는 UIKit 핸들러가 필요하며 iOS 27.2에서 확인했습니다.
+
 ## 일시 정지 및 재개
 
 일시 정지하면 게스트가 그 자리에서 멈춥니다. 앱, 시계, 네트워크 연결은 재개할 때까지 기다리며, 그동안 Mac의 프로세서는 쓰이지 않습니다. 게스트는 메모리를 유지하지만 가상 머신이 실행되는 동안에만 그렇습니다. 일시 정지 상태는 저장되지 않습니다.

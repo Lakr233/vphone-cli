@@ -95,6 +95,8 @@ printf '%s\n' '{"t":"rpc","method":"device.info","params":{}}' | nc -U ~/.vphone
 
 For example, `input.key` with `{"name":"cmd+v"}` pastes, and `input.type` types text. This workflow installs no SSH or VNC endpoint. For HTTP and WebSocket access, see [Automation API](automation-api.md). To save the guest's memory, send `memory.dump`; see [Memory Dumps](memory-dumps.md).
 
+On iOS 18 or later with the memory warning patch installed, open a UIKit app and choose **Device > Simulate Memory Warning**. For automation, wait for the app’s UI to become responsive, then use `vphone-cli vm memory-warning myphone --json` or send `memory.warning` over `vphone.sock`. A successful reply identifies the app that handled the warning. This does not increase memory pressure or simulate jetsam. Delivery requires a compatible UIKit handler and has been verified on iOS 27.2.
+
 ## Pause and resume
 
 Pausing stops the guest where it is: its apps, its clock and its network connections wait until you resume it, and the Mac's processors are free meanwhile. The guest keeps its memory, but only for as long as the VM runs; a pause is not saved.

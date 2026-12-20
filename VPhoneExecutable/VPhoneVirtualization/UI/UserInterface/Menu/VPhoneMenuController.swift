@@ -110,6 +110,7 @@ class VPhoneMenuController {
     var appsOpenURLItem: NSMenuItem?
     var settingsGetItem: NSMenuItem?
     var settingsSetItem: NSMenuItem?
+    var memoryWarningItem: NSMenuItem?
     var restartGuestItem: NSMenuItem?
     var shutDownGuestItem: NSMenuItem?
     var setUDIDItem: NSMenuItem?
