@@ -160,10 +160,17 @@ extension VPhoneMenuController {
         let externalItem = NSMenuItem(title: "External Display", action: nil, keyEquivalent: "")
         let externalMenu = NSMenu(title: "External Display")
         externalMenu.autoenablesItems = false
-        externalMenu.addItem(makeItem("Connect 1080p (1920 × 1080)", action: #selector(connectExternal1080p)))
-        externalMenu.addItem(makeItem("Connect 4K (3840 × 2160)", action: #selector(connectExternal4K)))
-        externalMenu.addItem(makeItem("Disconnect", action: #selector(disconnectExternalDisplay)))
+        for child in [
+            makeItem("Connect 1080p (1920 × 1080)", action: #selector(connectExternal1080p)),
+            makeItem("Connect 4K (3840 × 2160)", action: #selector(connectExternal4K)),
+            makeItem("Disconnect", action: #selector(disconnectExternalDisplay)),
+        ] {
+            child.isEnabled = false
+            externalMenu.addItem(child)
+        }
         externalItem.submenu = externalMenu
+        externalItem.isEnabled = false
+        externalDisplayItem = externalItem
         menu.addItem(externalItem)
         // Off unless asked for: the window subtitle then carries the frames the
         // guest presented in the last second.
@@ -437,6 +444,15 @@ extension VPhoneMenuController {
 
     @objc func releaseMouseCapture() {
         captureView?.setMouseCaptured(false)
+    }
+
+    func updateExternalDisplayAvailability(available: Bool) {
+        let enabled = available && supportsExternalDisplay
+        externalDisplayItem?.isHidden = !supportsExternalDisplay
+        externalDisplayItem?.isEnabled = enabled
+        for item in externalDisplayItem?.submenu?.items ?? [] {
+            item.isEnabled = enabled
+        }
     }
 
     @objc func connectExternal1080p() { connectExternalDisplay(width: 1920, height: 1080) }

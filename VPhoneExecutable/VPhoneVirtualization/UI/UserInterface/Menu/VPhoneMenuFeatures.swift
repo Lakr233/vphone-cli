@@ -12,7 +12,9 @@ extension VPhoneMenuController {
         if batteryController?.hasInternalBattery == true {
             sections.append(buildBatterySubmenu())
         }
-        sections.append(buildCameraSubmenu())
+        if supportsCamera {
+            sections.append(buildCameraSubmenu())
+        }
         for section in sections {
             if menu.numberOfItems > 0 {
                 menu.addItem(NSMenuItem.separator())

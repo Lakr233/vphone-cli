@@ -117,7 +117,7 @@ class VPhoneHostAutomationServer {
     )
 
     private weak var captureView: VPhoneVirtualMachineView?
-    private var screenRecorder = VPhoneScreenRecorder()
+    private var screenRecorder: VPhoneScreenRecorder!
     private weak var control: VPhoneGuestControl?
     /// For the `network` command; nil until the VM exists.
     weak var virtualMachine: VPhoneVirtualMachine?
@@ -743,7 +743,7 @@ class VPhoneHostAutomationServer {
                     "lossless": true,
                     "screen": screenDescriptor(width: frame.width, height: frame.height, source: source),
                 ]
-                return Self.reply(ok: true, path: url.path, image: compactJPEG(frame), result: result)
+                return Self.reply(ok: true, path: url.path, image: await compactJPEG(frame), result: result)
             case .fallback:
                 break
             }
@@ -766,7 +766,7 @@ class VPhoneHostAutomationServer {
         let result: [String: Any] = [
             "screen": screenDescriptor(width: capture.frame.width, height: capture.frame.height, source: capture.source),
         ]
-        return Self.reply(ok: true, path: url?.path, image: compactJPEG(capture.frame), result: result)
+        return Self.reply(ok: true, path: url?.path, image: await compactJPEG(capture.frame), result: result)
     }
 
     /// `scale` is the host compact JPEG preview downsampling factor (`width / scale`).
@@ -995,48 +995,51 @@ class VPhoneHostAutomationServer {
     /// Capture current screen as a small color JPEG, returned as base64.
     private func captureCompactScreenshot() async -> String? {
         guard let cgImage = await captureScreenImage() else { return nil }
-        return compactJPEG(cgImage)
+        return await compactJPEG(cgImage)
     }
 
-    private func compactJPEG(_ cgImage: CGImage) -> String? {
-        let dstW = cgImage.width / Self.compactScale
-        let dstH = cgImage.height / Self.compactScale
+    private func compactJPEG(_ cgImage: CGImage) async -> String? {
+        let scale = Self.compactScale
+        return await Task.detached(priority: .userInitiated) {
+            let dstW = cgImage.width / scale
+            let dstH = cgImage.height / scale
 
-        // Draw into an sRGB context; JPEG has no alpha, so none is kept
-        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
-                  data: nil,
-                  width: dstW,
-                  height: dstH,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: sRGB,
-                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue,
-              )
-        else { return nil }
+            // Draw into an sRGB context; JPEG has no alpha, so none is kept
+            guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+                  let ctx = CGContext(
+                      data: nil,
+                      width: dstW,
+                      height: dstH,
+                      bitsPerComponent: 8,
+                      bytesPerRow: 0,
+                      space: sRGB,
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue,
+                  )
+            else { return nil }
 
-        ctx.setShouldAntialias(true)
-        ctx.interpolationQuality = .high
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
+            ctx.setShouldAntialias(true)
+            ctx.interpolationQuality = .high
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
 
-        guard let scaledImage = ctx.makeImage() else { return nil }
+            guard let scaledImage = ctx.makeImage() else { return nil }
 
-        // Encode as low-quality JPEG
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else {
-            return nil
-        }
-        let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.35]
-        CGImageDestinationAddImage(dest, scaledImage, options as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { return nil }
+            // Encode as low-quality JPEG
+            let data = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else {
+                return nil
+            }
+            let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.35]
+            CGImageDestinationAddImage(dest, scaledImage, options as CFDictionary)
+            guard CGImageDestinationFinalize(dest) else { return nil }
 
-        return (data as Data).base64EncodedString()
+            return (data as Data).base64EncodedString()
+        }.value
     }
 
     /// The display capture with a window; the guest's own screenshot headless.
     private func captureScreenImage() async -> CGImage? {
-        if let view = windowedView {
-            return try? await screenRecorder.captureStillImage(from: view)
+        if let view = windowedView, let recorder = screenRecorder {
+            return try? await recorder.captureStillImage(from: view)
         }
         guard let control, control.isConnected,
               let jpeg = try? await control.screenshotJPEG(),

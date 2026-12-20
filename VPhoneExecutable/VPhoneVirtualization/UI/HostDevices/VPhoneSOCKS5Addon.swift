@@ -56,6 +56,8 @@ struct VPhoneSOCKS5Addon: Sendable {
 final class VPhoneSOCKS5Menu: NSObject, NSMenuDelegate {
     private let addon: VPhoneSOCKS5Addon
     private let item = NSMenuItem(title: "Guest SOCKS5 Server", action: #selector(toggle), keyEquivalent: "")
+    private var refreshGeneration: UInt64 = 0
+    private var isToggling = false
 
     init(machine: URL) {
         addon = VPhoneSOCKS5Addon(machine: machine)
@@ -71,17 +73,47 @@ final class VPhoneSOCKS5Menu: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) { refresh() }
 
     @objc private func toggle() {
-        do {
-            try addon.setEnabled(!addon.isEnabled())
-        } catch {
-            VPhoneAlert.present(title: "Guest SOCKS5 Server", message: error.localizedDescription, style: .warning)
+        guard !isToggling else { return }
+        isToggling = true
+        item.isEnabled = false
+        let addon = addon
+        Task { @MainActor [weak self] in
+            let result: Result<Bool, Error> = await Task.detached(priority: .userInitiated) {
+                Result {
+                    let target = try !addon.isEnabled()
+                    try addon.setEnabled(target)
+                    return try addon.isEnabled()
+                }
+            }.value
+            guard let self else { return }
+            self.isToggling = false
+            self.item.isEnabled = true
+            switch result {
+            case let .success(enabled):
+                self.item.state = enabled ? .on : .off
+            case let .failure(error):
+                VPhoneAlert.present(
+                    title: "Guest SOCKS5 Server",
+                    message: error.localizedDescription,
+                    style: .warning,
+                )
+                self.refresh()
+            }
         }
-        refresh()
     }
 
     private func refresh() {
         item.isHidden = !addon.installed
         guard !item.isHidden else { return }
-        item.state = (try? addon.isEnabled()) == true ? .on : .off
+        refreshGeneration &+= 1
+        let generation = refreshGeneration
+        let addon = addon
+        Task { @MainActor [weak self] in
+            let enabled = await Task.detached(priority: .utility) {
+                (try? addon.isEnabled()) == true
+            }.value
+            guard let self, self.refreshGeneration == generation else { return }
+            self.item.state = enabled ? .on : .off
+        }
     }
 }

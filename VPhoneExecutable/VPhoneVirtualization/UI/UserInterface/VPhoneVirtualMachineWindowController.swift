@@ -56,6 +56,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         control: VPhoneGuestControl,
         name: String,
         sceneIdentifier: String,
+        guestFamily: VPhoneGuestDevice.Family = .iPhone,
         homePodGuest: Bool = false,
         usesTVOS: Bool = false,
         visionOSGuest: Bool = false,
@@ -65,12 +66,14 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         virtualMachine = vm
         self.control = control
         self.homePodGuest = homePodGuest
-        guestOSName = if visionOSGuest {
-            VPhoneGuestDevice.Family.vision.osName
+        if visionOSGuest {
+            guestOSName = VPhoneGuestDevice.Family.vision.osName
         } else if homePodGuest {
-            "HomePod"
+            guestOSName = VPhoneGuestDevice.Family.homePod.osName
+        } else if usesTVOS && guestFamily == .iPhone {
+            guestOSName = VPhoneGuestDevice.Family.appleTV.osName
         } else {
-            usesTVOS ? "tvOS" : "iOS"
+            guestOSName = guestFamily.osName
         }
         self.restoredVisionOSVersion = restoredVisionOSVersion
         self.foldableGuest = foldableGuest
@@ -193,13 +196,13 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
             window.makeFirstResponder(view)
         }
 
-        // Poll vphoned status for the Home button and the subtitle
+        // Refresh the Home button and subtitle on connection changes right away.
+        guestConnectionChanged(connected: control.isConnected)
+        // Keep the subtitle fresh if the guest's IP address or version changes after connect.
         timers.append(Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let control = self.control else { return }
-                self.updateHomeButton(connected: control.isConnected)
                 self.updateSubtitle(control: control)
-                self.captureView?.clipboardSync?.connectionChanged(connected: control.isConnected)
             }
         })
 
@@ -295,6 +298,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// Disconnect the old display and input devices before rebuilding the VM.
     func closeForRestart() {
         clearHomePodDisplay()
+        captureView?.setMouseCaptured(false)
         timers.forEach { $0.invalidate() }
         timers.removeAll()
         frameRateTimer?.invalidate()
@@ -310,6 +314,14 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         windowController = nil
         homePodDisplayView = nil
         VPhoneHostHotKeys.shared.resume()
+    }
+
+    func guestConnectionChanged(connected: Bool) {
+        updateHomeButton(connected: connected)
+        if let control {
+            updateSubtitle(control: control)
+        }
+        captureView?.clipboardSync?.connectionChanged(connected: connected)
     }
 
     // MARK: - Orientation
@@ -353,7 +365,9 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// turn.
     private func pollOrientation() {
         guard !orientationPollInFlight,
-              windowController?.window?.isMiniaturized != true,
+              let window = windowController?.window,
+              window.occlusionState.contains(.visible),
+              !window.isMiniaturized,
               let control, control.isConnected, !control.isChangingOrientation,
               control.guestCapabilities.contains("display_orientation")
         else { return }

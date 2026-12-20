@@ -530,6 +530,14 @@ final class VPhoneGuestControl {
         }
     }
 
+    private final class PendingTouch {
+        var params: [String: Any]
+        init(params: [String: Any]) { self.params = params }
+    }
+
+    @ObservationIgnored private var openTouch: PendingTouch?
+    @ObservationIgnored private var openTouch2: PendingTouch?
+
     /// `edge` is the screen edge the touch started at, in swipeAim
     /// encoding (1 top, 2 bottom, 4 right, 8 left, 0 none). A guest with
     /// `touch_edge` injects such a touch with the digitizer edge flags UIKit's
@@ -545,6 +553,26 @@ final class VPhoneGuestControl {
         if edge != 0, supportsEdgeTouch {
             params["edge"] = edge
         }
+        if phase == 1 {
+            if let open = openTouch {
+                open.params = params
+                return
+            }
+            let open = PendingTouch(params: params)
+            openTouch = open
+            let previous = orderedInput
+            orderedInput = Task {
+                await previous?.value
+                if openTouch === open {
+                    openTouch = nil
+                }
+                guard !Task.isCancelled else { return }
+                do { _ = try await call("input.touch", params: open.params) }
+                catch { print("[control] input.touch: \(error)") }
+            }
+            return
+        }
+        openTouch = nil
         enqueueInput("input.touch", params: params)
     }
 
@@ -570,9 +598,30 @@ final class VPhoneGuestControl {
             case 1: "move"
             default: "up"
             }
-        enqueueInput("input.touch2", params: [
+        let params: [String: Any] = [
             "phase": name, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "normalized": true,
-        ])
+        ]
+        if phase == 1 {
+            if let open = openTouch2 {
+                open.params = params
+                return
+            }
+            let open = PendingTouch(params: params)
+            openTouch2 = open
+            let previous = orderedInput
+            orderedInput = Task {
+                await previous?.value
+                if openTouch2 === open {
+                    openTouch2 = nil
+                }
+                guard !Task.isCancelled else { return }
+                do { _ = try await call("input.touch2", params: open.params) }
+                catch { print("[control] input.touch2: \(error)") }
+            }
+            return
+        }
+        openTouch2 = nil
+        enqueueInput("input.touch2", params: params)
     }
 
     /// Whether the guest scrolls under a virtual pointer (`input.pointer`,
@@ -1575,6 +1624,7 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
             if isReusedConnection { throw StaleConnectionError() }
             throw VPhoneGuestControl.ControlError.notConnected
         }
+        lastRcvTimeout = timeout
         let source = try upload.map { try FileHandle(forReadingFrom: $0) }
         defer { try? source?.close() }
         let bodyLength: Int64 = if let source { Int64(try source.seekToEnd()) } else { Int64(body.count) }
@@ -1713,6 +1763,8 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
         }
     }
 
+    private var lastRcvTimeout: timeval?
+
     private func readMore(_ fd: Int32, into data: inout Data) throws {
         // Each read waits at most until the overall deadline.
         let remaining = ContinuousClock.now.duration(to: deadline)
@@ -1720,8 +1772,11 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
             throw VPhoneGuestControl.ControlError.protocolError("HTTP response timed out")
         }
         var timeout = Self.socketTimeval(min(remaining, Self.socketTimeout))
-        guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
-            throw VPhoneGuestControl.ControlError.notConnected
+        if lastRcvTimeout?.tv_sec != timeout.tv_sec || lastRcvTimeout?.tv_usec != timeout.tv_usec {
+            guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
+                throw VPhoneGuestControl.ControlError.notConnected
+            }
+            lastRcvTimeout = timeout
         }
         var bytes = [UInt8](repeating: 0, count: 32 * 1024)
         var count = 0

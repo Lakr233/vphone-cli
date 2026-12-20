@@ -355,6 +355,11 @@ class VPhoneVirtualMachine: NSObject {
         hypervisorBackend.captureDisplayCGImage()
     }
 
+    /// Monotonic count of frames presented by the guest display.
+    var displayFrameCount: UInt64 {
+        hypervisorBackend.frameCount
+    }
+
     /// Maps guest physical RAM for physical or process memory dumps: the
     /// session's `vm->ram`, read in-process.
     func mapPhysicalMemory() async throws -> VPhoneGuestPhysicalMemory {
@@ -900,6 +905,8 @@ class VPhoneVirtualMachine: NSObject {
     private nonisolated func unlinkGuestSockets() {
         _ = unlink(hypervisorBackend.controlSocketPath)
         _ = unlink(hypervisorBackend.cameraSocketPath)
+        _ = unlink(hypervisorBackend.usbSocketPath)
+        _ = unlink(hypervisorBackend.usbmuxdSocketPath)
     }
 
     private nonisolated func handleHypervisorExit(code: Int32, reason: String?) {

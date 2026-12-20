@@ -34,6 +34,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     private var isConfirmingStop = false
     /// The guest was asked to shut down and the process waits for it to stop.
     private var isShuttingDownGuest = false
+    private var guestShutdownTimeoutTask: Task<Void, Never>?
     /// The next quit ends the process, and the virtual machine with it.
     private var powersOffOnQuit = false
     /// How long a quit waits for the guest to shut down before turning it
@@ -125,9 +126,12 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         control.isHomeViewGuest = options.isHomeViewGuest
         self.control = control
         observePause(of: vm)
+        let isMobileIOSOrIPadOS =
+            (options.guestFamily == .iPhone || options.guestFamily == .iPad)
+            && !options.usesTVOS && !options.isWatchGuest && !options.isVisionOSGuest
         if !command.dfu {
             control.unlocksAtStartup = vm.unlocksAtStartup
-            control.syncsGuestEnvironment = !options.usesTVOS
+            control.syncsGuestEnvironment = isMobileIOSOrIPadOS
             control.syncsHostLocation = vm.syncsHostLocation
             control.guestDeviceName = Self.guestDeviceName(forConfig: options.configURL)
             startNetworkServices(vm: vm, control: control)
@@ -172,8 +176,8 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             )
             developerTunnel = VPhoneDeveloperTunnel(udid: vm.udid, isEnabled: vm.holdsDeveloperTunnel)
 
-            // The visionOS guest agent has no host camera endpoint.
-            if !options.isVisionOSGuest {
+            // Virtual camera injection is supported only on iOS and iPadOS guests.
+            if isMobileIOSOrIPadOS {
                 let server = VPhoneCameraServer()
                 server.setSources(VPhoneCameraSourceList(vm.cameraSources))
                 cameraServer = server
@@ -205,6 +209,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                         else { return nil }
                         return (result["degrees"] as? NSNumber)?.intValue
                     },
+                    frameCount: { [weak vm] in vm?.displayFrameCount ?? 0 },
                 )
                 let proxy = try VPhoneAPIProxy(transport: transport, listen: listen, hostScreen: hostScreen)
                 let (url, token) = try await proxy.start()
@@ -233,6 +238,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                     .standardizedFileURL
                     .resolvingSymlinksInPath()
                     .path,
+                guestFamily: options.guestFamily,
                 homePodGuest: options.isHomePodGuest,
                 usesTVOS: options.usesTVOS,
                 visionOSGuest: options.isVisionOSGuest,
@@ -298,7 +304,9 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 control: control,
                 machine: options.configURL.deletingLastPathComponent(),
                 batteryController: batteryController,
+                supportsCamera: isMobileIOSOrIPadOS,
             )
+            mc.supportsExternalDisplay = isMobileIOSOrIPadOS
             mc.guestPanelsWindowController.displayWindow = wc.displayWindow
             mc.vm = vm
             if bluetoothIdentity != nil {
@@ -397,8 +405,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             menuController = mc
 
             // Wire location toggle through onConnect/onDisconnect
-            control.onConnect = { [weak self, weak mc, weak provider = locationProvider, weak timeZoneSync, weak clockSync, weak hostAudioLatencySync, weak developerTunnel] caps in
+            control.onConnect = { [weak self, weak mc, weak wc, weak provider = locationProvider, weak timeZoneSync, weak clockSync, weak hostAudioLatencySync, weak developerTunnel] caps in
+                wc?.guestConnectionChanged(connected: true)
                 mc?.updateConnectAvailability(available: true)
+                mc?.updateExternalDisplayAvailability(available: true)
                 mc?.updateInstallAvailability(available: caps.contains("ipa_install"))
                 mc?.updateCryptexAvailability(available: caps.contains("cryptex"))
                 mc?.updateBootstrapAvailability(available: caps.contains("bootstrap_install"))
@@ -438,11 +448,13 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                     await self?.installPackageIfRequested(caps: caps)
                 }
             }
-            control.onDisconnect = { [weak self, weak mc, weak provider = locationProvider, weak timeZoneSync, weak clockSync, weak hostAudioLatencySync] in
+            control.onDisconnect = { [weak self, weak mc, weak wc, weak provider = locationProvider, weak timeZoneSync, weak clockSync, weak hostAudioLatencySync] in
+                wc?.guestConnectionChanged(connected: false)
                 // A captured mouse drives a pointer that is gone; the Mac's
                 // cursor comes back instead of staying hidden and held.
                 mc?.captureView?.setMouseCaptured(false)
                 mc?.updateConnectAvailability(available: false)
+                mc?.updateExternalDisplayAvailability(available: false)
                 mc?.updateSoftwareKeyboardAvailability(available: false)
                 mc?.updateVisionOSImmersionAvailability(connected: false, capabilities: [])
                 mc?.updateInstallAvailability(available: false)
@@ -839,10 +851,20 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func stopControlServices() {
+    private func stopAllHostPeripherals() {
+        guestShutdownTimeoutTask?.cancel()
+        guestShutdownTimeoutTask = nil
         homePodDisplayTask?.cancel()
         homePodDisplayTask = nil
         windowController?.clearHomePodDisplay()
+        locationProvider?.stopForwarding()
+        locationProvider?.stopReplay()
+        timeZoneSync?.stop()
+        clockSync?.stop()
+        hostAudioLatencySync?.stop()
+        cameraServer?.disconnect()
+        bluetoothIdentity?.cancel()
+        bluetoothHCIServer?.stop()
         vm?.setControlSocketPath(nil)
         hostAutomationServer?.stop()
         portForwarder?.stop()
@@ -867,14 +889,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         }
         vm?.stopHostDevices()
         (NSApp as? VPhoneApplication)?.resetGuestKeyState()
-        stopControlServices()
-        locationProvider?.stopForwarding()
-        locationProvider?.stopReplay()
-        timeZoneSync?.stop()
-        clockSync?.stop()
-        hostAudioLatencySync?.stop()
-        cameraServer?.disconnect()
-        bluetoothHCIServer?.stop()
+        stopAllHostPeripherals()
         menuController?.stopBatteryMonitoring()
         batteryController?.unbindForRestart()
         menuController?.guestPanelsWindowController.closeAttitudeDials()
@@ -968,6 +983,17 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        if let recorder = menuController?.screenRecorder, recorder.isRecording {
+            var finished = false
+            Task { @MainActor in
+                _ = await recorder.stopRecording()
+                finished = true
+            }
+            let deadline = Date(timeIntervalSinceNow: 5.0)
+            while !finished, Date() < deadline {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+        }
         if let currentVM = vm {
             let deadline = Date(timeIntervalSinceNow: 10.0)
             while VPhoneMemoryDump.isSaving(currentVM), Date() < deadline {
@@ -975,7 +1001,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         batteryController?.stop()
-        stopControlServices()
+        stopAllHostPeripherals()
         vm?.stopHostDevices()
     }
 
@@ -1078,8 +1104,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 self?.powerOff()
                 return
             }
-            Task { @MainActor [weak self] in
+            self?.guestShutdownTimeoutTask?.cancel()
+            self?.guestShutdownTimeoutTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: Self.guestShutdownTimeout)
+                guard !Task.isCancelled else { return }
                 print("[vphone] Guest still running after \(Self.guestShutdownTimeout); turning it off")
                 self?.powerOff()
             }
@@ -1097,6 +1125,8 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func powerOff() {
+        guestShutdownTimeoutTask?.cancel()
+        guestShutdownTimeoutTask = nil
         powersOffOnQuit = true
         NSApp.terminate(nil)
     }

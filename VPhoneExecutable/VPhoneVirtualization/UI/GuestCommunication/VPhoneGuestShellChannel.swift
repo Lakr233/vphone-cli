@@ -122,60 +122,30 @@ final class VPhoneGuestShellChannel: @unchecked Sendable {
         // No receive timeout on purpose: a terminal waiting for someone to
         // type is the normal state, and every other route's 120 seconds would
         // read as a broken session.
-        var key = Data(count: 16)
-        key.withUnsafeMutableBytes { buffer in
-            if let base = buffer.bindMemory(to: UInt8.self).baseAddress {
-                for index in 0 ..< buffer.count { base[index] = UInt8.random(in: 0 ... 255) }
-            }
-        }
-        let nonce = key.base64EncodedString()
-
         var query = ["cols=\(max(1, min(options.columns, 9999)))", "rows=\(max(1, min(options.rows, 9999)))"]
         if let program = options.program, !program.isEmpty {
             let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~/"))
             query.insert("program=\(program.addingPercentEncoding(withAllowedCharacters: allowed) ?? program)", at: 0)
         }
-        // `Host` has to be a name vphoned reads as local, and no `Origin`:
-        // together they are what tells it this is not a web page. Over VSOCK
-        // there is no token, which is the host proxy's concern alone.
-        let request = """
-        GET /v1/shell?\(query.joined(separator: "&")) HTTP/1.1\r
-        Host: vphoned\r
-        Upgrade: websocket\r
-        Connection: Upgrade\r
-        Sec-WebSocket-Key: \(nonce)\r
-        Sec-WebSocket-Version: 13\r
-        \r
-
-        """
-        try writeAll(Data(request.utf8))
+        let path = "/v1/shell?\(query.joined(separator: "&"))"
+        let (request, nonce) = VPhoneGuestWebSocket.upgradeRequest(path: path)
+        try writeAll(request)
 
         var head = Data()
-        while head.range(of: Data("\r\n\r\n".utf8)) == nil {
+        let delimiter = Data("\r\n\r\n".utf8)
+        while head.range(of: delimiter) == nil {
             guard head.count < 16384, let more = readSome() else {
                 throw ChannelError.handshakeFailed("it closed the connection without answering")
             }
             head.append(more)
         }
-        guard let separator = head.range(of: Data("\r\n\r\n".utf8)),
-              let text = String(data: head[head.startIndex ..< separator.lowerBound], encoding: .utf8)
-        else {
+        guard let separator = head.range(of: delimiter) else {
             throw ChannelError.handshakeFailed("its answer was not a readable HTTP response")
         }
-        let lines = text.components(separatedBy: "\r\n")
-        guard let status = lines.first, status.contains(" 101 ") else {
-            throw ChannelError.handshakeFailed(lines.first ?? "it sent no status line")
-        }
-        let expected = Data(Insecure.SHA1.hash(
-            data: Data((nonce + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8),
-        )).base64EncodedString()
-        let accepted = lines.contains { line in
-            let parts = line.split(separator: ":", maxSplits: 1)
-            guard parts.count == 2, parts[0].lowercased() == "sec-websocket-accept" else { return false }
-            return parts[1].trimmingCharacters(in: .whitespaces) == expected
-        }
-        guard accepted else {
-            throw ChannelError.handshakeFailed("its Sec-WebSocket-Accept did not match this request")
+        let headerData = Data(head[head.startIndex ..< separator.lowerBound])
+        guard VPhoneGuestWebSocket.validateUpgradeResponse(headerData, key: nonce) else {
+            let status = String(decoding: headerData, as: UTF8.self).components(separatedBy: "\r\n").first
+            throw ChannelError.handshakeFailed(status ?? "its Sec-WebSocket-Accept did not match this request")
         }
         // Whatever arrived with the response head is already session output.
         pending = Data(head[separator.upperBound...])
@@ -241,10 +211,8 @@ final class VPhoneGuestShellChannel: @unchecked Sendable {
                 mask = read
             }
             guard var body = length > 0 ? readExactly(length) : Data() else { break }
-            if masked, !mask.isEmpty {
-                for index in 0 ..< body.count {
-                    body[body.startIndex + index] ^= mask[mask.startIndex + index % 4]
-                }
+            if masked, mask.count == 4 {
+                VPhoneGuestWebSocket.applyMask(&body, key: Array(mask))
             }
 
             switch opcode {
@@ -310,34 +278,7 @@ final class VPhoneGuestShellChannel: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !closing, !finished else { return }
-        try? writeAll(Self.frame(opcode: opcode, payload: payload))
-    }
-
-    /// One frame, masked as a client's frames must be.
-    private static func frame(opcode: UInt8, payload: Data) -> Data {
-        var out = Data([0x80 | opcode])
-        let count = payload.count
-        if count < 126 {
-            out.append(0x80 | UInt8(count))
-        } else if count <= 0xFFFF {
-            out.append(0x80 | 126)
-            out.append(UInt8(count >> 8))
-            out.append(UInt8(count & 0xFF))
-        } else {
-            out.append(0x80 | 127)
-            for shift in stride(from: 56, through: 0, by: -8) {
-                out.append(UInt8((count >> shift) & 0xFF))
-            }
-        }
-        var mask = [UInt8](repeating: 0, count: 4)
-        for index in 0 ..< 4 { mask[index] = UInt8.random(in: 0 ... 255) }
-        out.append(contentsOf: mask)
-        var masked = payload
-        for index in 0 ..< masked.count {
-            masked[masked.startIndex + index] ^= mask[index % 4]
-        }
-        out.append(masked)
-        return out
+        try? writeAll(VPhoneGuestWebSocket.frame(opcode: opcode, payload: payload))
     }
 
     private func writeAll(_ data: Data) throws {
@@ -368,7 +309,7 @@ final class VPhoneGuestShellChannel: @unchecked Sendable {
         guard !alreadyClosing else { return }
         // A close frame is the polite half; the shutdown is what ends a guest
         // that would otherwise keep the terminal open.
-        try? writeAll(Self.frame(opcode: 0x8, payload: Data([0x03, 0xE8])))
+        try? writeAll(VPhoneGuestWebSocket.controlFrame(opcode: 0x8, payload: Data([0x03, 0xE8])))
         shutdown(descriptor, SHUT_WR)
     }
 
