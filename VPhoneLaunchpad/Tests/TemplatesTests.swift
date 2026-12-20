@@ -395,6 +395,33 @@ struct TemplatesTests {
         precondition(!trimmed.canApply("trimmed") && trimmed.canApply("none"), "No change on the current list")
         precondition(profile.canApply("trimmed") && !profile.canApply("none"), "None can switch to Trimmed")
 
+        let trimmedParams = trimmed.applyParams(for: "trimmed")
+        precondition(trimmedParams["profile"] as? String == "trimmed" && trimmedParams["force"] as? Bool == true
+            && trimmedParams["groups"] as? [String] == ["base", "accounts"]
+            && trimmedParams["allow"] as? [String] == ["com.apple.x"]
+            && trimmedParams["disable"] as? [String] == ["com.apple.exampled"],
+                     "Non-empty extra is sent as disable")
+        let noneParams = trimmed.applyParams(for: "none")
+        precondition(noneParams["profile"] as? String == "none" && noneParams["force"] as? Bool == true
+            && noneParams["groups"] == nil && noneParams["allow"] == nil && noneParams["disable"] == nil,
+                     "None sends only profile and force")
+        let emptyExtra = VPhoneLaunchpadServiceProfile([
+            "profile": "trimmed", "supported": true,
+            "record": ["groups": ["base"], "allow": ["com.apple.x"], "extra": []],
+        ])
+        let emptyExtraParams = emptyExtra.applyParams(for: "trimmed")
+        precondition(emptyExtraParams["groups"] as? [String] == ["base"]
+            && emptyExtraParams["allow"] as? [String] == ["com.apple.x"]
+            && !emptyExtraParams.keys.contains("disable"),
+                     "Empty extra omits disable for older vphoned")
+        let legacyRecord = VPhoneLaunchpadServiceProfile([
+            "profile": "trimmed", "supported": true,
+            "record": ["groups": ["base"], "allow": []],
+        ])
+        precondition(!legacyRecord.applyParams(for: "trimmed").keys.contains("disable")
+            && !profile.applyParams(for: "trimmed").keys.contains("disable"),
+                     "Absent extra omits disable for older vphoned")
+
         // An older list can still own a disabled job the current list protects.
         // Apply trimmed again to release it without switching to None, which
         // would discard the account group and the caller's exceptions.

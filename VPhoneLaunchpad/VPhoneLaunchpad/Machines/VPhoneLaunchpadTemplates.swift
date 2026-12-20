@@ -620,6 +620,20 @@ nonisolated struct VPhoneLaunchpadServiceProfile: Equatable, Sendable {
         let staleList = recordedListVersion != listVersion
         return choice == "trimmed" && supported && (profile != choice || hasProtectedOverrides || staleList)
     }
+
+    /// Params for `services.profile.apply`. Omits `disable` when `extra` is
+    /// empty so older `vphoned` daemons that do not declare it admit the call.
+    func applyParams(for choice: String) -> [String: Any] {
+        var params: [String: Any] = ["profile": choice, "force": true]
+        if choice == "trimmed" {
+            params["groups"] = groups
+            params["allow"] = allow
+            if !extra.isEmpty {
+                params["disable"] = extra
+            }
+        }
+        return params
+    }
 }
 
 /// A service profile change waiting for its guest to restart.

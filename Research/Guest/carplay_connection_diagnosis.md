@@ -23,13 +23,12 @@ vphone-launchpad-cli guest rpc "$machine" services.profile '{}' > profile-before
 jq -e --slurpfile keep Research/Guest/carplay-service-allow.json '
   .result.record as $record |
   if $record == null then error("No recorded profile; inspect services.profile first")
-  else {
+  else ({
     profile: $record.profile,
     groups: $record.groups,
     allow: ((($record.allow // []) + $keep[0]) | unique),
-    disable: ($record.extra // []),
     force: true
-  } end
+  } + (if ($record.extra // []) | length > 0 then {disable: $record.extra} else {} end)) end
 ' profile-before.json > carplay-profile.json
 ```
 
