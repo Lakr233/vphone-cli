@@ -580,6 +580,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             /* Interrupted again before it finished: its completion must still be published. */
             bool still_delegated = elr_gl1 == atomic_load_explicit(&g_sptm_delegate_pc, memory_order_relaxed);
             if (!still_delegated) preempted_pt_clear(tid);
+            else was = 0U;
             if (is_range_sptm_op(was)) {
                 pop = was; vphone_hv_t_cpu->pending_x16 = was;
                 vphone_hv_t_cpu->pending_x0 = x0; vphone_hv_t_cpu->pending_x1 = x1; vphone_hv_t_cpu->pending_x2 = x2;
