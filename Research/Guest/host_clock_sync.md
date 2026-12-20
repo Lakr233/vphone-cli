@@ -187,8 +187,8 @@ at the middle of the round trip.
 The RTC's offset, 2026-12-20. Each guest's clock was set once, then the guest
 was shut down and started again some 10 to 40 s later; the numbers are the
 guest's clock less the Mac's when vphoned first answered, or shortly after,
-before the Mac's time was offered. "Before" is the same build with the
-variable's name misspelt.
+before the Mac's time was offered. "Before" is the engine without the variable
+on the M6, and the same build with its name misspelt on the M3 Ultra.
 
 | Guest, cloudOS, Mac | Before | With the offset |
 | --- | --- | --- |
