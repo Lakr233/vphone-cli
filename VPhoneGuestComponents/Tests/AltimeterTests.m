@@ -38,6 +38,47 @@ static void testInvalidSample(double pressure, double metres, double timestamp) 
     assert(![NSKeyedUnarchiver unarchivedObjectOfClass:[sample class] fromData:data error:nil]);
 }
 
+static void testLifecycle(void) {
+    VPhoneTestAltimeter *manager = [VPhoneTestAltimeter new];
+    NSOperationQueue *queue = [NSOperationQueue new];
+    dispatch_semaphore_t signal = dispatch_semaphore_create(0);
+    void (^handler)(id, NSError *) = ^(id sample, NSError *error) {
+        dispatch_semaphore_signal(signal);
+    };
+    [manager stopRelativeAltitudeUpdates];
+    assert(starts == 0 && stops == 0);
+
+    publish(YES, 1013.25);
+    [manager startRelativeAltitudeUpdatesToQueue:queue withHandler:handler];
+    waitSample(signal);
+    [manager stopRelativeAltitudeUpdates];
+    [manager stopRelativeAltitudeUpdates];
+    assert(starts == 0 && stops == 0);
+
+    publish(NO, 1013.25);
+    [manager startRelativeAltitudeUpdatesToQueue:queue withHandler:handler];
+    assert(starts == 1 && stops == 0);
+    publish(YES, 1013.25);
+    [manager startRelativeAltitudeUpdatesToQueue:queue withHandler:handler];
+    assert(starts == 1 && stops == 1);
+    waitSample(signal);
+    [manager stopRelativeAltitudeUpdates];
+    assert(starts == 1 && stops == 1);
+    publish(NO, 1013.25);
+    // Race the first session lookup and subsequent native starts/stops.
+    VPhoneTestAltimeter *shared = [VPhoneTestAltimeter new];
+    dispatch_group_t group = dispatch_group_create();
+    for (int i = 0; i < 64; i++) {
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            [shared startRelativeAltitudeUpdatesToQueue:queue withHandler:handler];
+            [shared stopRelativeAltitudeUpdates];
+        });
+    }
+    assert(!dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)));
+    assert(starts == 65 && stops == 65);
+    starts = stops = 0;
+}
+
 int main(void) {
     @autoreleasepool {
         assert(!VPhonePressureDecode(@{@"enabled": @YES, @"pressure_hpa": @299}).enabled);
@@ -51,6 +92,7 @@ int main(void) {
         testInvalidSample(1101, 0, 1);
         testInvalidSample(1013.25, NAN, 1);
         testInvalidSample(1013.25, 0, INFINITY);
+        testLifecycle();
         assert(!VPhoneTestAltimeter.isRelativeAltitudeAvailable);
         VPhoneTestAltimeter *a = [VPhoneTestAltimeter new], *b = [VPhoneTestAltimeter new];
         NSOperationQueue *queue = [NSOperationQueue new];

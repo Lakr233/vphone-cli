@@ -2,6 +2,7 @@
 #import <CoreMotion/CoreMotion.h>
 #import <objc/runtime.h>
 #include <notify.h>
+#include <os/lock.h>
 
 // Core Motion marks CMAltitudeData unavailable on macOS. Exercise the same
 // subscription code against a stand-in manager in the host tests.
@@ -66,40 +67,53 @@ static VPhonePressure currentPressure(void) {
 @property(nonatomic, weak) NSOperation *pending;
 @property(nonatomic, strong) NSOperationQueue *queue;
 @property(nonatomic, copy) AltitudeHandler handler;
+@property(nonatomic) BOOL nativeActive;
+@property(nonatomic) NSUInteger generation;
 @property(nonatomic) BOOL syntheticOnly;
 @property(nonatomic) NSNumber *reference;
 @end
 
 @implementation VPhoneAltitudeSession
 - (void)dealloc {
-    dispatch_source_cancel(_timer);
+    if (_timer) dispatch_source_cancel(_timer);
     [_pending cancel];
 }
-- (void)tick:(id)manager {
+- (void)tick:(id)manager generation:(NSUInteger)generation {
     if (!manager || !currentPressure().enabled) return;
-    NSOperation *pending = self.pending;
-    if (pending && !pending.finished) return;
     __weak id weakManager = manager;
     __weak typeof(self) weakSession = self;
     NSBlockOperation *delivery = [NSBlockOperation blockOperationWithBlock:^{
         VPhoneAltitudeSession *session = weakSession;
         id owner = weakManager;
-        if (!session || !owner || objc_getAssociatedObject(owner, &sessionKey) != session) return;
+        if (!session || !owner) return;
         CMAuthorizationStatus status = [[owner class] authorizationStatus];
-        if (status != CMAuthorizationStatusAuthorized &&
-            !(session.syntheticOnly && status == CMAuthorizationStatusNotDetermined)) return;
-        VPhonePressure pressure = currentPressure();
-        if (!pressure.enabled) return;
-        double altitude = VPhonePressureAltitude(pressure.hpa);
-        if (!session.reference) session.reference = @(altitude);
-        VPhoneAltitudeSample *sample = [VPhoneAltitudeSample new];
-        sample.hpa = pressure.hpa;
-        sample.metres = altitude - session.reference.doubleValue;
-        sample.sampleTime = NSProcessInfo.processInfo.systemUptime;
-        session.handler(sample, nil);
+        AltitudeHandler handler;
+        VPhoneAltitudeSample *sample;
+        @synchronized (session) {
+            if (session.generation != generation) return;
+            if (status != CMAuthorizationStatusAuthorized &&
+                !(session.syntheticOnly && status == CMAuthorizationStatusNotDetermined)) return;
+            VPhonePressure pressure = currentPressure();
+            if (!pressure.enabled) return;
+            double altitude = VPhonePressureAltitude(pressure.hpa);
+            if (!session.reference) session.reference = @(altitude);
+            sample = [VPhoneAltitudeSample new];
+            sample.hpa = pressure.hpa;
+            sample.metres = altitude - session.reference.doubleValue;
+            sample.sampleTime = NSProcessInfo.processInfo.systemUptime;
+            handler = session.handler;
+        }
+        handler(sample, nil);
     }];
-    self.pending = delivery;
-    [self.queue addOperation:delivery];
+    NSOperationQueue *queue;
+    @synchronized (self) {
+        if (self.generation != generation) return;
+        NSOperation *pending = self.pending;
+        if (pending && !pending.finished) return;
+        self.pending = delivery;
+        queue = self.queue;
+    }
+    [queue addOperation:delivery];
 }
 @end
 
@@ -107,44 +121,81 @@ static BOOL available(id cls, SEL cmd) {
     return currentPressure().enabled || nativeAvailable(cls, cmd);
 }
 
-static void stop(id manager, SEL cmd) {
+// Only protect creation here. Never use the Core Motion manager as a monitor.
+static VPhoneAltitudeSession *sessionForManager(id manager) {
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
     VPhoneAltitudeSession *session = objc_getAssociatedObject(manager, &sessionKey);
-    objc_setAssociatedObject(manager, &sessionKey, nil, OBJC_ASSOCIATION_RETAIN);
-    if (!session) nativeStop(manager, cmd);
+    if (session) return session;
+    VPhoneAltitudeSession *created = [VPhoneAltitudeSession new];
+    os_unfair_lock_lock(&lock);
+    session = objc_getAssociatedObject(manager, &sessionKey);
+    if (!session) {
+        session = created;
+        objc_setAssociatedObject(manager, &sessionKey, session, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    os_unfair_lock_unlock(&lock);
+    return session;
+}
+
+static void stopLocked(VPhoneAltitudeSession *session, id manager, SEL cmd) {
+    session.generation++;
+    if (session.timer) dispatch_source_cancel(session.timer);
+    session.timer = nil;
+    [session.pending cancel];
+    session.pending = nil;
+    session.handler = nil;
+    session.queue = nil;
+    session.reference = nil;
+    if (session.nativeActive) {
+        session.nativeActive = NO;
+        nativeStop(manager, cmd);
+    }
+}
+
+static void stop(id manager, SEL cmd) {
+    VPhoneAltitudeSession *session = sessionForManager(manager);
+    @synchronized (session) {
+        stopLocked(session, manager, cmd);
+    }
 }
 
 static void start(id manager, SEL cmd, NSOperationQueue *queue, AltitudeHandler handler) {
-    if (objc_getAssociatedObject(manager, &sessionKey))
-        stop(manager, @selector(stopRelativeAltitudeUpdates));
-    if (!currentPressure().enabled || !queue || !handler) {
-        nativeStart(manager, cmd, queue, handler);
-        return;
-    }
-    CMAuthorizationStatus status = [[manager class] authorizationStatus];
-    // A sensorless VM can stay notDetermined indefinitely. In that case
-    // deliver only the panel's synthetic values. Do not query real motion
-    // data, change authorization, or override a denial or restriction.
-    BOOL syntheticOnly = status == CMAuthorizationStatusNotDetermined &&
-        !nativeAvailable([manager class], @selector(isRelativeAltitudeAvailable));
+    VPhoneAltitudeSession *session = sessionForManager(manager);
+    @synchronized (session) {
+        stopLocked(session, manager, @selector(stopRelativeAltitudeUpdates));
+        if (!currentPressure().enabled || !queue || !handler) {
+            session.nativeActive = YES;
+            nativeStart(manager, cmd, queue, handler);
+            return;
+        }
+        CMAuthorizationStatus status = [[manager class] authorizationStatus];
+        // A sensorless VM can stay notDetermined indefinitely. In that case
+        // deliver only the panel's synthetic values. Do not query real motion
+        // data, change authorization, or override a denial or restriction.
+        BOOL syntheticOnly = status == CMAuthorizationStatusNotDetermined &&
+            !nativeAvailable([manager class], @selector(isRelativeAltitudeAvailable));
 #if !TARGET_OS_OSX
-    syntheticOnly = syntheticOnly && [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMotionUsageDescription"] != nil;
+        syntheticOnly = syntheticOnly && [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMotionUsageDescription"] != nil;
 #endif
-    if (status != CMAuthorizationStatusAuthorized && !syntheticOnly) {
-        nativeStart(manager, cmd, queue, handler);
-        return;
+        if (status != CMAuthorizationStatusAuthorized && !syntheticOnly) {
+            session.nativeActive = YES;
+            nativeStart(manager, cmd, queue, handler);
+            return;
+        }
+        session.handler = handler;
+        session.queue = queue;
+        session.syntheticOnly = syntheticOnly;
+        session.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+            dispatch_queue_create("com.vphone.altimeter", DISPATCH_QUEUE_SERIAL));
+        __weak VPhoneAltitudeSession *weakSession = session;
+        __weak id weakManager = manager;
+        NSUInteger generation = session.generation;
+        dispatch_source_set_event_handler(session.timer, ^{
+            @autoreleasepool { [weakSession tick:weakManager generation:generation]; }
+        });
+        dispatch_source_set_timer(session.timer, DISPATCH_TIME_NOW, NSEC_PER_SEC, NSEC_PER_MSEC * 20);
+        dispatch_activate(session.timer);
     }
-    VPhoneAltitudeSession *session = [VPhoneAltitudeSession new];
-    session.handler = handler;
-    session.queue = queue;
-    session.syntheticOnly = syntheticOnly;
-    session.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-        dispatch_queue_create("com.vphone.altimeter", DISPATCH_QUEUE_SERIAL));
-    __weak VPhoneAltitudeSession *weakSession = session;
-    __weak id weakManager = manager;
-    dispatch_source_set_event_handler(session.timer, ^{ [weakSession tick:weakManager]; });
-    dispatch_source_set_timer(session.timer, DISPATCH_TIME_NOW, NSEC_PER_SEC, NSEC_PER_MSEC * 20);
-    objc_setAssociatedObject(manager, &sessionKey, session, OBJC_ASSOCIATION_RETAIN);
-    dispatch_activate(session.timer);
 }
 
 void VPhoneAltimeterInstall(void) {
