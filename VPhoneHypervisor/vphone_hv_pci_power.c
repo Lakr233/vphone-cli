@@ -78,7 +78,7 @@ static struct vphone_avp_power_packet power_make_packet(double charge,
 }
 
 static void power_deliver_locked(vphone_pci_power_t *p) {
-    if (!p || !p->pending || p->destroyed || !p->dev) return;
+    if (!p || !p->pending || p->destroyed || !p->dev || vphone_pci_dev_is_quiesced(p->dev)) return;
 
     uint16_t head = 0U;
     vphone_vq_chain_t chain;
@@ -198,6 +198,13 @@ void vphone_pci_power_set(vphone_pci_power_t *p,
         p->pending = true;
         power_deliver_locked(p);
     }
+    pthread_mutex_unlock(&p->lock);
+}
+
+void vphone_pci_power_flush_pending(vphone_pci_power_t *p) {
+    if (!p) return;
+    pthread_mutex_lock(&p->lock);
+    power_deliver_locked(p);
     pthread_mutex_unlock(&p->lock);
 }
 

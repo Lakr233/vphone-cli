@@ -48,6 +48,10 @@ static void *session_cpu0_worker(void *arg) {
     int rc = 0;
     const char *reason = "guest_exit";
     if (hv_vcpu_create(&cpu0, &cpu0_ex, NULL) != HV_SUCCESS) {
+        if (vphone_hv_g_snap_restoring) {
+            if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
+            vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
+        }
         rc = 1;
         reason = "hv_vcpu_create_failed";
     } else {
@@ -60,8 +64,14 @@ static void *session_cpu0_worker(void *arg) {
         hv_vcpu_set_reg(cpu0, HV_REG_X0, s->ba_pa);
         vphone_hv_ap_vcpu_run(0, cpu0, cpu0_ex, s->sptm_entry_pa, s->ba_pa, &s->vctx);
         hv_vcpu_destroy(cpu0);
-        if (atomic_load_explicit(&vphone_hv_g_reboot_requested, memory_order_acquire)) reason = "reboot";
-        else if (atomic_load_explicit(&vphone_hv_g_clean_exit, memory_order_acquire)) reason = "stopped";
+        if (vphone_hv_snapshot_gic_failed()) {
+            rc = 1;
+            reason = "gic_restore_failed";
+        } else if (atomic_load_explicit(&vphone_hv_g_reboot_requested, memory_order_acquire)) {
+            reason = "reboot";
+        } else if (atomic_load_explicit(&vphone_hv_g_clean_exit, memory_order_acquire)) {
+            reason = "stopped";
+        }
     }
     atomic_store_explicit(&vphone_hv_g_wd_fired, 1, memory_order_release);
     vphone_hv_kick_all_ap();

@@ -730,7 +730,9 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
     memset(cpu->root_cache, 0, sizeof(cpu->root_cache));
     memset(cpu->root_cache_rr, 0, sizeof(cpu->root_cache_rr));
     ap_restore_vcpu_arch(cpu, &g_snap_loaded->vcpus[cpu_id]);
-    if (cpu->gxf.guest_ttbr0_el1 != 0ULL && cpu->shadow) {
+    uint64_t sctlr = 0ULL;
+    (void)hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SCTLR_EL1, &sctlr);
+    if ((sctlr & 1ULL) != 0ULL && cpu->gxf.guest_ttbr0_el1 != 0ULL && cpu->shadow) {
         uint64_t l1 = cpu->gxf.guest_ttbr0_el1 & 0x0000ffffffffc000ULL;
         uint64_t asid = cpu->gxf.guest_ttbr0_el1 & 0xffff000000000000ULL;
         uint64_t sr = 0ULL;
@@ -1160,6 +1162,7 @@ int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep
     if (!stay_paused) {
         if (usb_quiesced && vphone_hv_g_usb) vphone_usb_resume(vphone_hv_g_usb);
         if (pci_quiesced && vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
+        if (vphone_hv_g_power) vphone_pci_power_flush_pending(vphone_hv_g_power);
         atomic_store_explicit(&vphone_hv_g_snap_input_blocked, false, memory_order_release);
         if (!was_paused) {
             if (vphone_hv_g_sep) vphone_sep_resume(vphone_hv_g_sep);
@@ -1591,6 +1594,8 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
                 if (gr != HV_SUCCESS) {
                     fprintf(stderr, "[VMM] ERROR: hv_gic_set_state failed: 0x%x\n", (unsigned)gr);
                     g_snap_gic_failed = true;
+                    if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
+                    vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
                     atomic_store(&vphone_hv_g_wd_fired, 1);
                 } else {
                     vphone_snap_tx_commit(&vphone_hv_g_snap_tx);
@@ -1623,7 +1628,9 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
             if (vphone_hv_g_sep && atomic_load(&vphone_hv_g_use_sep) != 0) {
                 vphone_sep_resume(vphone_hv_g_sep);
             }
-            if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci); g_snap_go = true;
+            if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
+            if (vphone_hv_g_power) vphone_pci_power_flush_pending(vphone_hv_g_power);
+            g_snap_go = true;
             pthread_cond_broadcast(&g_snap_bar_cv);
         } else {
             while (!g_snap_go && !atomic_load(&vphone_hv_g_wd_fired) && !atomic_load(&vphone_hv_g_clean_exit)) {

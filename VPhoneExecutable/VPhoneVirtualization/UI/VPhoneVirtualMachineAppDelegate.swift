@@ -517,6 +517,9 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         }
         server.virtualMachine = vm
         server.batteryController = batteryController
+        server.onRequestImmediateExit = { [weak self] in
+            self?.powerOff()
+        }
         hostAutomationServer = server
     }
 
