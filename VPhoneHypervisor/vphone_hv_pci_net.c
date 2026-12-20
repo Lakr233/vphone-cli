@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -107,7 +108,10 @@ static uint64_t vsock_now_ms(void) {
 }
 
 static void *vsock_worker_main(void *arg) {
-    vphone_pci_dev_t *dev = arg; uint8_t buf[4096];
+    vphone_pci_dev_t *dev = arg;
+    const size_t rxbuf_sz = 65536U;
+    uint8_t *buf = malloc(rxbuf_sz);
+    if (!buf) return NULL;
     while (1) {
         vphone_pci_worker_quiesce_point(dev->bus);
         struct pollfd pfds[VSOCK_MAX_CONNS + VSOCK_MAX_LISTENERS + 2];
@@ -141,11 +145,15 @@ static void *vsock_worker_main(void *arg) {
                 }
             }
         }
-        /* Always poll listeners so connections arriving before guest DRIVER_OK get rejected immediately instead of hanging in backlog. */
-        for (int li = 0; li < VSOCK_MAX_LISTENERS; li++) {
-            if (dev->u.vsock.listeners[li].active && dev->u.vsock.listeners[li].listen_fd >= 0) {
-                pfds[nfds] = (struct pollfd){ .fd = dev->u.vsock.listeners[li].listen_fd, .events = POLLIN };
-                conn_idx[nfds++] = -2 - li;
+        /* Poll listeners when guest RX is ready OR before guest DRIVER_OK (so pre-boot connections fail fast instead of hanging in backlog).
+         * When guest is running with a momentarily full RX VQ, skip polling listeners rather than stalling all active connections in usleep(). */
+        bool guest_up = (dev->device_status & 0x04U) && dev->vqs[0].enable && dev->vqs[1].enable;
+        if (!guest_up || rx_ready) {
+            for (int li = 0; li < VSOCK_MAX_LISTENERS; li++) {
+                if (dev->u.vsock.listeners[li].active && dev->u.vsock.listeners[li].listen_fd >= 0) {
+                    pfds[nfds] = (struct pollfd){ .fd = dev->u.vsock.listeners[li].listen_fd, .events = POLLIN };
+                    conn_idx[nfds++] = -2 - li;
+                }
             }
         }
         for (int i = 0; i < VSOCK_MAX_CONNS; i++) {
@@ -183,13 +191,6 @@ static void *vsock_worker_main(void *arg) {
                     uint32_t gport = ls->guest_port;
                     int fl = fcntl(cfd, F_GETFL, 0); if (fl >= 0) fcntl(cfd, F_SETFL, fl | O_NONBLOCK);
                     int nosig = 1; setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
-                    if ((dev->device_status & 0x04U) && dev->vqs[0].enable && dev->vqs[1].enable) {
-                        for (int wait_ms = 0; wait_ms < 50 && !dev->u.vsock.stop && !vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[0]); wait_ms += 2) {
-                            pthread_mutex_unlock(&dev->lock);
-                            usleep(2000);
-                            pthread_mutex_lock(&dev->lock);
-                        }
-                    }
                     vsock_conn_t *nc = NULL;
                     bool guest_ready = !dev->u.vsock.stop && (dev->device_status & 0x04U) &&
                                        dev->vqs[0].enable && dev->vqs[1].enable &&
@@ -219,30 +220,71 @@ static void *vsock_worker_main(void *arg) {
                     continue;
                 }
             }
-            if ((pfds[p].revents & (POLLIN | POLLHUP | POLLERR)) && vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[0])) {
-                size_t want = sizeof(buf);
-                if (c->peer_buf_alloc > 0U) {
-                    uint32_t inflight = (uint32_t)(c->tx_cnt - c->peer_fwd_cnt);
-                    if (inflight >= c->peer_buf_alloc) continue;
-                    uint32_t avail = c->peer_buf_alloc - inflight;
-                    if (avail < want) want = avail;
-                }
-                ssize_t n = read(c->fd, buf, want);
-                if (n > 0) {
-                    c->tx_cnt += (uint32_t)n;
-                    vsock_send_reply_locked(dev, c->peer_cid, c->local_cid, c->peer_port, c->local_port,
-                                            VSOCK_OP_RW, 0U, c->rx_cnt, buf, (uint32_t)n, irqs, &nirq, max_irqs);
-                } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-                    vsock_send_reply_locked(dev, c->peer_cid, c->local_cid, c->peer_port, c->local_port,
-                                            (n == 0) ? VSOCK_OP_SHUT : VSOCK_OP_RST, (n == 0) ? 3U : 0U,
-                                            c->rx_cnt, NULL, 0U, irqs, &nirq, max_irqs);
-                    vphone_pci_int_vsock_close_conn_locked(c);
+            if (pfds[p].revents & (POLLIN | POLLHUP | POLLERR)) {
+                virtq_t *rxq = &dev->vqs[0];
+                for (int burst = 0; burst < 8 && vphone_pci_int_vq_has_avail(dev->bus, rxq); burst++) {
+                    size_t credit = rxbuf_sz;
+                    if (c->peer_buf_alloc > 0U) {
+                        uint32_t inflight = (uint32_t)(c->tx_cnt - c->peer_fwd_cnt);
+                        if (inflight >= c->peer_buf_alloc) break;
+                        uint32_t avail = c->peer_buf_alloc - inflight;
+                        if (avail < credit) credit = avail;
+                    }
+                    uint16_t saved_avail = rxq->last_avail_idx;
+                    uint16_t head = 0;
+                    vq_chain_t chain;
+                    if (!vphone_pci_int_vq_pop(dev->bus, rxq, &head, &chain)) break;
+                    if (chain.w_bytes <= sizeof(struct virtio_vsock_hdr)) {
+                        vphone_pci_int_vq_push(dev->bus, rxq, head, 0U, NULL);
+                        break;
+                    }
+                    size_t max_payload = chain.w_bytes - sizeof(struct virtio_vsock_hdr);
+                    size_t want = (credit < max_payload) ? credit : max_payload;
+                    ssize_t n = read(c->fd, buf, want);
+                    if (n > 0) {
+                        c->tx_cnt += (uint32_t)n;
+                        struct virtio_vsock_hdr rhdr = {
+                            c->peer_cid, c->local_cid, c->peer_port, c->local_port,
+                            (uint32_t)n, VSOCK_STREAM, VSOCK_OP_RW, 0U, VSOCK_BUF_ALLOC, c->rx_cnt
+                        };
+                        uint32_t total = (uint32_t)sizeof(rhdr) + (uint32_t)n;
+                        vphone_pci_int_iov_copy(chain.w, chain.nw, 0U, &rhdr, (uint32_t)sizeof(rhdr), true);
+                        vphone_pci_int_iov_copy(chain.w, chain.nw, (uint32_t)sizeof(rhdr), buf, (uint32_t)n, true);
+                        bool notify = false;
+                        vphone_pci_int_vq_push(dev->bus, rxq, head, total, &notify);
+                        if (notify && nirq < max_irqs) {
+                            pending_irq_t irq = {0};
+                            vphone_pci_int_dev_prepare_irq_locked(dev, rxq->msix_vector, 1U, &irq);
+                            if (irq.fire) irqs[nirq++] = irq;
+                        }
+                        if ((size_t)n < want) break;
+                    } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                        struct virtio_vsock_hdr rhdr = {
+                            c->peer_cid, c->local_cid, c->peer_port, c->local_port,
+                            0U, VSOCK_STREAM, (uint16_t)((n == 0) ? VSOCK_OP_SHUT : VSOCK_OP_RST),
+                            (n == 0) ? 3U : 0U, VSOCK_BUF_ALLOC, c->rx_cnt
+                        };
+                        vphone_pci_int_iov_copy(chain.w, chain.nw, 0U, &rhdr, (uint32_t)sizeof(rhdr), true);
+                        bool notify = false;
+                        vphone_pci_int_vq_push(dev->bus, rxq, head, (uint32_t)sizeof(rhdr), &notify);
+                        if (notify && nirq < max_irqs) {
+                            pending_irq_t irq = {0};
+                            vphone_pci_int_dev_prepare_irq_locked(dev, rxq->msix_vector, 1U, &irq);
+                            if (irq.fire) irqs[nirq++] = irq;
+                        }
+                        vphone_pci_int_vsock_close_conn_locked(c);
+                        break;
+                    } else {
+                        rxq->last_avail_idx = saved_avail;
+                        break;
+                    }
                 }
             }
         }
         pthread_mutex_unlock(&dev->lock);
         vphone_pci_int_dispatch_irqs(dev->bus, irqs, nirq);
     }
+    free(buf);
     return NULL;
 }
 
@@ -546,19 +588,30 @@ static void *net_worker_main(void *arg) {
 
 void vphone_pci_int_net_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t *irq) {
     virtq_t *txq = &dev->vqs[1]; uint16_t head = 0; vq_chain_t chain; bool notify = false;
-    uint8_t sbuf[4096];
+    struct iovec iovs[VIRTIO_MAX_IOV];
     while (vphone_pci_int_vq_pop(dev->bus, txq, &head, &chain)) {
         dev->u.net.tx_packets++;
         if ((dev->u.net.cfg.status & NET_S_LINK_UP) &&
             dev->u.net.dgram_fd >= 0 && chain.r_bytes > sizeof(struct virtio_net_hdr_v1)) {
-            uint32_t flen = chain.r_bytes - (uint32_t)sizeof(struct virtio_net_hdr_v1);
+            uint32_t skip = (uint32_t)sizeof(struct virtio_net_hdr_v1);
+            uint32_t flen = chain.r_bytes - skip;
             if (flen <= 65536U) {
-                uint8_t *frame = (flen <= sizeof(sbuf)) ? sbuf : malloc(flen);
-                if (frame) {
-                    vphone_pci_int_iov_copy(chain.r, chain.nr, (uint32_t)sizeof(struct virtio_net_hdr_v1), frame, flen, false);
-                    ssize_t ignored = send(dev->u.net.dgram_fd, frame, flen, MSG_DONTWAIT);
+                int niov = 0;
+                for (uint32_t i = 0; i < chain.nr && niov < VIRTIO_MAX_IOV; i++) {
+                    uint32_t slen = chain.r[i].len;
+                    if (skip >= slen) { skip -= slen; continue; }
+                    iovs[niov].iov_base = chain.r[i].base + skip;
+                    iovs[niov].iov_len = slen - skip;
+                    niov++;
+                    skip = 0U;
+                }
+                if (niov > 0) {
+                    struct msghdr msg;
+                    memset(&msg, 0, sizeof(msg));
+                    msg.msg_iov = iovs;
+                    msg.msg_iovlen = niov;
+                    ssize_t ignored = sendmsg(dev->u.net.dgram_fd, &msg, MSG_DONTWAIT);
                     (void)ignored;
-                    if (frame != sbuf) free(frame);
                 }
             }
         }

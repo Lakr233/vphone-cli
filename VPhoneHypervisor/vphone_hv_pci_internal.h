@@ -184,9 +184,10 @@ struct vphone_pci_dev {
     pthread_mutex_t lock;
     union {
         struct {
-            int fd; bool read_only; uint64_t size_bytes; struct virtio_blk_config cfg;
+            int fd; bool read_only; uint64_t base_offset, size_bytes; struct virtio_blk_config cfg;
             pthread_cond_t cond; pthread_t thread; bool thread_running, stop;
             _Atomic uint32_t kicked, sleeping;
+            void *batch;
             struct vphone_pci_blkio *engine; /* Serves the disk instead of fd when set */
             vphone_blktrace_t *trace; uint32_t inject_read_us, inject_write_us; /* Plain images only */
         } blk;
@@ -213,7 +214,7 @@ struct vphone_pci_dev {
             snd_aq_ctx_t *out_aq;
             snd_aq_ctx_t *in_aq;
             pthread_mutex_t cap_lock;
-            uint8_t cap_ring[SND_CAP_RING_SZ];
+            uint8_t *cap_ring;
             uint32_t cap_head, cap_tail, cap_count;
             uint64_t cap_last_ns, cap_budget_rem_ns;
             uint64_t cap_budget_bytes;

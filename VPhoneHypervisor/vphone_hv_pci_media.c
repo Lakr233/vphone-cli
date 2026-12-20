@@ -263,6 +263,8 @@ static void snd_aq_enqueue_chain(snd_aq_ctx_t *ctx, const vq_chain_t *chain, uin
     }
 }
 
+_Static_assert((SND_CAP_RING_SZ & (SND_CAP_RING_SZ - 1U)) == 0U, "SND_CAP_RING_SZ must be power of two");
+
 static void snd_aq_in_callback(void *user_data, AudioQueueRef aq, AudioQueueBufferRef buf,
                                const AudioTimeStamp *inStartTime, UInt32 inNumPackets,
                                const AudioStreamPacketDescription *inPacketDesc) {
@@ -272,16 +274,27 @@ static void snd_aq_in_callback(void *user_data, AudioQueueRef aq, AudioQueueBuff
     uint32_t n = buf->mAudioDataByteSize;
     if (n > 0U && ctx->cap_lock && ctx->cap_ring && ctx->cap_head && ctx->cap_tail && ctx->cap_count) {
         const uint8_t *src = (const uint8_t *)buf->mAudioData;
-        pthread_mutex_lock(ctx->cap_lock);
-        for (uint32_t i = 0; i < n; i++) {
-            if (*ctx->cap_count >= SND_CAP_RING_SZ) {
-                *ctx->cap_head = (*ctx->cap_head + 1U) % SND_CAP_RING_SZ;
-                (*ctx->cap_count)--;
-            }
-            ctx->cap_ring[*ctx->cap_tail] = src[i];
-            *ctx->cap_tail = (*ctx->cap_tail + 1U) % SND_CAP_RING_SZ;
-            (*ctx->cap_count)++;
+        const uint32_t mask = SND_CAP_RING_SZ - 1U;
+        if (n > SND_CAP_RING_SZ) {
+            src += (n - SND_CAP_RING_SZ);
+            n = SND_CAP_RING_SZ;
         }
+        pthread_mutex_lock(ctx->cap_lock);
+        uint32_t count = *ctx->cap_count;
+        uint32_t head = *ctx->cap_head;
+        uint32_t tail = *ctx->cap_tail;
+        if (count + n > SND_CAP_RING_SZ) {
+            uint32_t drop = (count + n) - SND_CAP_RING_SZ;
+            head = (head + drop) & mask;
+            count -= drop;
+        }
+        uint32_t first = SND_CAP_RING_SZ - tail;
+        if (first > n) first = n;
+        memcpy(ctx->cap_ring + tail, src, first);
+        if (n > first) memcpy(ctx->cap_ring, src + first, n - first);
+        *ctx->cap_head = head;
+        *ctx->cap_tail = (tail + n) & mask;
+        *ctx->cap_count = count + n;
         pthread_mutex_unlock(ctx->cap_lock);
     }
     AudioQueueEnqueueBuffer(aq, buf, 0U, NULL);
@@ -434,11 +447,16 @@ static void *snd_cap_worker_main(void *arg) {
                     for (uint32_t off = 0; off < pcm_len;) {
                         uint32_t chunk = (pcm_len - off < sizeof(pbuf)) ? (pcm_len - off) : (uint32_t)sizeof(pbuf);
                         pthread_mutex_lock(&dev->u.snd.cap_lock);
-                        uint32_t got = 0U;
-                        while (got < chunk && dev->u.snd.cap_count > 0U) {
-                            pbuf[got++] = dev->u.snd.cap_ring[dev->u.snd.cap_head];
-                            dev->u.snd.cap_head = (dev->u.snd.cap_head + 1U) % SND_CAP_RING_SZ;
-                            dev->u.snd.cap_count--;
+                        uint32_t avail = dev->u.snd.cap_count;
+                        uint32_t got = (avail < chunk) ? avail : chunk;
+                        if (got > 0U && dev->u.snd.cap_ring) {
+                            uint32_t head_pos = dev->u.snd.cap_head;
+                            uint32_t first = SND_CAP_RING_SZ - head_pos;
+                            if (first > got) first = got;
+                            memcpy(pbuf, dev->u.snd.cap_ring + head_pos, first);
+                            if (got > first) memcpy(pbuf + first, dev->u.snd.cap_ring, got - first);
+                            dev->u.snd.cap_head = (head_pos + got) & (SND_CAP_RING_SZ - 1U);
+                            dev->u.snd.cap_count = avail - got;
                         }
                         pthread_mutex_unlock(&dev->u.snd.cap_lock);
                         if (got < chunk) memset(pbuf + got, 0, chunk - got);
@@ -456,9 +474,18 @@ static void *snd_cap_worker_main(void *arg) {
             vphone_pci_int_vq_push(dev->bus, rxq, head, wlen, &notify);
         }
         if (notify) vphone_pci_int_dev_prepare_irq_locked(dev, rxq->msix_vector, 1U, &irq);
+        if (irq.fire) {
+            pthread_mutex_unlock(&dev->lock);
+            vphone_pci_int_dispatch_irqs(dev->bus, &irq, 1U);
+            pthread_mutex_lock(&dev->lock);
+        }
+        if (!dev->u.snd.stop &&
+            !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire) &&
+            dev->u.snd.streams[1].running) {
+            struct timespec rel = { .tv_sec = 0, .tv_nsec = 5000000L };
+            pthread_cond_timedwait_relative_np(&dev->u.snd.cap_cv, &dev->lock, &rel);
+        }
         pthread_mutex_unlock(&dev->lock);
-        vphone_pci_int_dispatch_irqs(dev->bus, &irq, 1U);
-        usleep(5000);
     }
     return NULL;
 }
@@ -664,6 +691,12 @@ int vphone_pci_attach_snd_ex(vphone_pci_bus_t *bus, bool headless) {
     }
     dev->dev_cfg     = &dev->u.snd.cfg;
     dev->dev_cfg_len = sizeof(dev->u.snd.cfg);
+    dev->u.snd.cap_ring = calloc(1U, SND_CAP_RING_SZ);
+    if (!dev->u.snd.cap_ring) {
+        dev->attached = false;
+        pthread_mutex_destroy(&dev->lock);
+        return -1;
+    }
     pthread_mutex_init(&dev->u.snd.cap_lock, NULL);
     pthread_cond_init(&dev->u.snd.cap_cv, NULL);
     if (pthread_create(&dev->u.snd.cap_thread, NULL, snd_cap_worker_main, dev) == 0) {

@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 enum {
@@ -28,7 +29,7 @@ enum {
     FUSE_ERR_EMFILE = 24, FUSE_ERR_EROFS = 30, FUSE_ERR_ERANGE = 34, FUSE_ERR_ENAMETOOLONG = 36,
     FUSE_ERR_ENOSYS = 38, FUSE_ERR_ENOTEMPTY = 39, FUSE_ERR_ELOOP = 40, FUSE_ERR_ENODATA = 61,
     FUSE_ERR_EOVERFLOW = 75, FUSE_ERR_EOPNOTSUPP = 95,
-    FS_MAX_INODES = 8192, FS_MAX_HANDLES = 512, FS_MAX_IO_SZ = 1048576,
+    FS_MAX_INODES = 8192, FS_INODE_HASH_SZ = 16384, FS_MAX_HANDLES = 512, FS_MAX_IO_SZ = 1048576,
     DAX_MAX_EXTENTS = 64,
 };
 
@@ -67,6 +68,7 @@ struct vphone_pci_fs_state {
     vphone_pci_dev_t *dev; int root_fd, free_head;
     pthread_mutex_t fs_lock, dax_lock, wake_lock; pthread_cond_t wake_cv;
     fs_inode_t *inodes; uint32_t inode_cnt, inode_cap;
+    int32_t *inode_hash; uint32_t inode_hash_tombstones;
     uint64_t next_nodeid, dax_gpa, ino_salt;
     fs_handle_t handles[FS_MAX_HANDLES]; uint8_t *dax_hva;
     bool dax_mapped, thread_running, stop;
@@ -150,8 +152,77 @@ static void fill_fuse_attr(const struct vphone_pci_fs_state *st, const struct st
     };
 }
 
+static inline uint32_t fs_nodeid_hash(uint64_t nodeid) {
+    return (uint32_t)(((nodeid * 11400714819323198485ULL) >> 50U) & (FS_INODE_HASH_SZ - 1U));
+}
+
+static void fs_inode_hash_rebuild_locked(struct vphone_pci_fs_state *st) {
+    if (!st->inode_hash) return;
+    for (uint32_t i = 0; i < FS_INODE_HASH_SZ; i++) st->inode_hash[i] = -1;
+    st->inode_hash_tombstones = 0U;
+    for (uint32_t i = 0; i < st->inode_cnt; i++) {
+        uint64_t nid = st->inodes[i].nodeid;
+        if (nid == 0ULL) continue;
+        uint32_t h = fs_nodeid_hash(nid);
+        while (st->inode_hash[h] >= 0) h = (h + 1U) & (FS_INODE_HASH_SZ - 1U);
+        st->inode_hash[h] = (int32_t)i;
+    }
+}
+
+static void fs_inode_hash_insert_locked(struct vphone_pci_fs_state *st, uint64_t nodeid, uint32_t slot) {
+    if (!st->inode_hash || nodeid == 0ULL) return;
+    if (st->inode_hash_tombstones > FS_INODE_HASH_SZ / 4U) {
+        fs_inode_hash_rebuild_locked(st);
+    }
+    uint32_t h = fs_nodeid_hash(nodeid);
+    int32_t first_tomb = -1;
+    for (uint32_t probe = 0; probe < FS_INODE_HASH_SZ; probe++) {
+        int32_t cur = st->inode_hash[h];
+        if (cur == -1) {
+            uint32_t dst = (first_tomb >= 0) ? (uint32_t)first_tomb : h;
+            if (first_tomb >= 0 && st->inode_hash_tombstones > 0U) st->inode_hash_tombstones--;
+            st->inode_hash[dst] = (int32_t)slot;
+            return;
+        }
+        if (cur == -2) {
+            if (first_tomb < 0) first_tomb = (int32_t)h;
+        } else if (st->inodes[cur].nodeid == nodeid) {
+            st->inode_hash[h] = (int32_t)slot;
+            return;
+        }
+        h = (h + 1U) & (FS_INODE_HASH_SZ - 1U);
+    }
+}
+
+static void fs_inode_hash_remove_locked(struct vphone_pci_fs_state *st, uint64_t nodeid) {
+    if (!st->inode_hash || nodeid == 0ULL) return;
+    uint32_t h = fs_nodeid_hash(nodeid);
+    for (uint32_t probe = 0; probe < FS_INODE_HASH_SZ; probe++) {
+        int32_t cur = st->inode_hash[h];
+        if (cur == -1) return;
+        if (cur >= 0 && st->inodes[cur].nodeid == nodeid) {
+            st->inode_hash[h] = -2;
+            st->inode_hash_tombstones++;
+            return;
+        }
+        h = (h + 1U) & (FS_INODE_HASH_SZ - 1U);
+    }
+}
+
 static fs_inode_t *find_inode_locked(struct vphone_pci_fs_state *st, uint64_t nodeid) {
     if (nodeid == 0ULL) return NULL;
+    if (st->inode_hash) {
+        uint32_t h = fs_nodeid_hash(nodeid);
+        for (uint32_t probe = 0; probe < FS_INODE_HASH_SZ; probe++) {
+            int32_t cur = st->inode_hash[h];
+            if (cur == -1) return NULL;
+            if (cur >= 0 && (uint32_t)cur < st->inode_cnt && st->inodes[cur].nodeid == nodeid) {
+                return &st->inodes[cur];
+            }
+            h = (h + 1U) & (FS_INODE_HASH_SZ - 1U);
+        }
+        return NULL;
+    }
     for (uint32_t i = 0; i < st->inode_cnt; i++) if (st->inodes[i].nodeid == nodeid) return &st->inodes[i];
     return NULL;
 }
@@ -162,6 +233,7 @@ static void forget_inode_locked(struct vphone_pci_fs_state *st, uint64_t nodeid,
     if (!nd) return;
     if (nlookup >= nd->nlookup) {
         uint32_t idx = (uint32_t)(nd - st->inodes);
+        fs_inode_hash_remove_locked(st, nodeid);
         free(nd->rel_path); *nd = (fs_inode_t){ .next_free = st->free_head }; st->free_head = (int32_t)idx;
     } else nd->nlookup -= nlookup;
 }
@@ -280,6 +352,7 @@ static int32_t resolve_child_at_dirfd(struct vphone_pci_fs_state *st, uint64_t p
     }
     uint64_t nid = st->next_nodeid++;
     st->inodes[slot] = (fs_inode_t){ nid, parent_id, 1ULL, lst.st_dev, lst.st_ino, dup_rel, -1 };
+    fs_inode_hash_insert_locked(st, nid, slot);
     *out_nodeid = nid; *out_st = lst;
     pthread_mutex_unlock(&st->fs_lock);
     return 0;
@@ -311,6 +384,7 @@ static void fs_clear_handles_and_nonroot_inodes_locked(struct vphone_pci_fs_stat
     for (uint32_t i = 1; i < st->inode_cnt; i++) { free(st->inodes[i].rel_path); st->inodes[i] = (fs_inode_t){0}; }
     if (st->inode_cnt > 1U) st->inode_cnt = 1U;
     st->free_head = -1;
+    fs_inode_hash_rebuild_locked(st);
 }
 
 /* ---- Contiguous-Extent BAR2 DAX Stage-2 Management (stays within AppleHV VMA limits) ---- */
@@ -719,23 +793,53 @@ static bool dispatch_fuse_request(struct vphone_pci_fs_state *st, const vq_chain
         }
         int32_t ferr = 0; int fd = dup_handle_fd(st, rin.fh, false, &ferr);
         if (fd < 0) { *out_wlen = write_fuse_reply(ch, hdr.unique, ferr, NULL, 0U); return true; }
-        uint32_t want = rin.size, cap = ch->w_bytes - (uint32_t)sizeof(struct fuse_out_header);
+        uint32_t hdr_sz = (uint32_t)sizeof(struct fuse_out_header);
+        uint32_t want = rin.size, cap = ch->w_bytes - hdr_sz;
         if (want > cap) want = cap;
         if (want > FS_MAX_IO_SZ) want = FS_MAX_IO_SZ;
         if ((uint64_t)want > (uint64_t)INT64_MAX - rin.offset) want = (uint32_t)((uint64_t)INT64_MAX - rin.offset);
-        uint8_t *buf = (want > 0U) ? malloc(want) : NULL;
-        if (want > 0U && !buf) { close(fd); *out_wlen = write_fuse_reply(ch, hdr.unique, -FUSE_ERR_ENOMEM, NULL, 0U); return true; }
+        struct iovec iovs[VIRTIO_MAX_IOV];
+        int niov = 0;
+        uint32_t skip = hdr_sz, rem = want;
+        for (uint32_t i = 0; i < ch->nw && rem > 0U && niov < VIRTIO_MAX_IOV; i++) {
+            uint32_t slen = ch->w[i].len;
+            if (skip >= slen) { skip -= slen; continue; }
+            uint32_t take = slen - skip;
+            if (take > rem) take = rem;
+            iovs[niov].iov_base = ch->w[i].base + skip;
+            iovs[niov].iov_len = take;
+            niov++;
+            rem -= take;
+            skip = 0U;
+        }
         size_t got = 0U; int read_err = 0;
-        while (got < want) {
-            ssize_t r = pread(fd, buf + got, want - got, (off_t)(rin.offset + got));
+        int cur_iov = 0;
+        while (cur_iov < niov) {
+            ssize_t r = preadv(fd, iovs + cur_iov, niov - cur_iov, (off_t)(rin.offset + got));
             if (r < 0) { if (errno == EINTR) continue; read_err = errno; break; }
             if (r == 0) break;
-            got += (size_t)r;
+            size_t adv = (size_t)r;
+            got += adv;
+            while (cur_iov < niov && adv > 0U) {
+                if (adv >= iovs[cur_iov].iov_len) {
+                    adv -= iovs[cur_iov].iov_len;
+                    cur_iov++;
+                } else {
+                    iovs[cur_iov].iov_base = (uint8_t *)iovs[cur_iov].iov_base + adv;
+                    iovs[cur_iov].iov_len -= adv;
+                    adv = 0U;
+                }
+            }
         }
         close(fd);
-        *out_wlen = read_err ? write_fuse_reply(ch, hdr.unique, darwin_to_fuse_err(read_err), NULL, 0U)
-                             : write_fuse_reply(ch, hdr.unique, 0, buf, (uint32_t)got);
-        free(buf); return true;
+        if (read_err) {
+            *out_wlen = write_fuse_reply(ch, hdr.unique, darwin_to_fuse_err(read_err), NULL, 0U);
+        } else {
+            struct fuse_out_header oh = { hdr_sz + (uint32_t)got, 0, hdr.unique };
+            (void)vphone_pci_int_iov_copy(ch->w, ch->nw, 0U, &oh, hdr_sz, true);
+            *out_wlen = hdr_sz + (uint32_t)got;
+        }
+        return true;
     }
     case FUSE_READDIR:     *out_wlen = handle_readdir_common(st, &hdr, ch, false); return true;
     case FUSE_READDIRPLUS: *out_wlen = handle_readdir_common(st, &hdr, ch, true);  return true;
@@ -841,6 +945,7 @@ void vphone_pci_int_fs_destroy(vphone_pci_dev_t *dev) {
     fs_clear_handles_and_nonroot_inodes_locked(st);
     if (st->inode_cnt > 0U) free(st->inodes[0].rel_path);
     free(st->inodes); st->inodes = NULL; st->inode_cnt = st->inode_cap = 0U;
+    free(st->inode_hash); st->inode_hash = NULL;
     if (st->root_fd >= 0) { close(st->root_fd); st->root_fd = -1; }
     pthread_mutex_unlock(&st->fs_lock);
     pthread_mutex_lock(&st->dax_lock);
@@ -874,17 +979,20 @@ int vphone_pci_attach_fs(vphone_pci_bus_t *bus, const char *tag, const char *roo
     pthread_mutex_init(&st->fs_lock, NULL); pthread_mutex_init(&st->dax_lock, NULL);
     pthread_mutex_init(&st->wake_lock, NULL); pthread_cond_init(&st->wake_cv, NULL);
     for (uint32_t i = 0; i < FS_MAX_HANDLES; i++) st->handles[i].fd = -1;
-    st->inodes = calloc(256U, sizeof(*st->inodes)); char *root_rel = strdup("");
+    st->inodes = calloc(256U, sizeof(*st->inodes));
+    st->inode_hash = malloc(FS_INODE_HASH_SZ * sizeof(*st->inode_hash));
+    char *root_rel = strdup("");
     void *dax = mmap(NULL, BAR2_DAX_SIZE, PROT_READ, MAP_ANON | MAP_PRIVATE, -1, 0);
-    if (!st->inodes || !root_rel || dax == MAP_FAILED) {
+    if (!st->inodes || !st->inode_hash || !root_rel || dax == MAP_FAILED) {
         if (dax != MAP_FAILED) munmap(dax, BAR2_DAX_SIZE);
-        free(root_rel); free(st->inodes); close(st->root_fd);
+        free(root_rel); free(st->inode_hash); free(st->inodes); close(st->root_fd);
         pthread_cond_destroy(&st->wake_cv); pthread_mutex_destroy(&st->wake_lock);
         pthread_mutex_destroy(&st->dax_lock); pthread_mutex_destroy(&st->fs_lock);
         free(st); return -1;
     }
     st->inode_cap = 256U; st->inode_cnt = 1U; st->next_nodeid = 2ULL;
     st->inodes[0] = (fs_inode_t){ FUSE_ROOT_ID, FUSE_ROOT_ID, 1ULL, root_st.st_dev, root_st.st_ino, root_rel, -1 };
+    fs_inode_hash_rebuild_locked(st);
     st->dax_hva = (uint8_t *)dax;
     uint32_t bar0 = (uint32_t)(VPHONE_PCIE_MMIO_BASE + (uint64_t)(slot - 1U) * 0x20000ULL);
     vphone_pci_int_dev_init_common(bus, slot, DEV_KIND_FS, VIRTIO_DEV_FS, VIRTIO_SUB_FS, VIRTIO_CLASS_FS,

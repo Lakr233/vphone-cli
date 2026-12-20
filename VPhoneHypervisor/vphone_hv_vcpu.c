@@ -130,6 +130,10 @@ static void vphone_hv_vcpu_wait_for_irq(hv_vcpu_t vcpu, uint64_t pre_irq_gen,
     static const uint64_t k_peer_backoff_ns[4] = {
         50000ULL, 200000ULL, 500000ULL, 1500000ULL
     };
+    if (vphone_hv_vcpu_has_pending_irq(vcpu)) {
+        *wfi_streak = 0U;
+        return;
+    }
     uint64_t start_host_cnt = mach_absolute_time();
 
     pthread_mutex_lock(&g_wfi_lock);
@@ -141,8 +145,7 @@ static void vphone_hv_vcpu_wait_for_irq(hv_vcpu_t vcpu, uint64_t pre_irq_gen,
         if (atomic_load_explicit(&g_pause_requested, memory_order_acquire) ||
             atomic_load_explicit(&vphone_hv_g_wd_fired, memory_order_acquire) ||
             atomic_load_explicit(&vphone_hv_g_clean_exit, memory_order_acquire) ||
-            atomic_load_explicit(&g_irq_gen, memory_order_seq_cst) != pre_irq_gen ||
-            vphone_hv_vcpu_has_pending_irq(vcpu)) {
+            atomic_load_explicit(&g_irq_gen, memory_order_seq_cst) != pre_irq_gen) {
             woke_for_event = true;
             break;
         }
@@ -174,6 +177,21 @@ static void vphone_hv_vcpu_wait_for_irq(hv_vcpu_t vcpu, uint64_t pre_irq_gen,
 
         if (rc == 0) {
             *wfi_streak = 0U;
+            if (atomic_load_explicit(&g_irq_gen, memory_order_seq_cst) != pre_irq_gen ||
+                atomic_load_explicit(&g_pause_requested, memory_order_acquire) ||
+                atomic_load_explicit(&vphone_hv_g_wd_fired, memory_order_acquire) ||
+                atomic_load_explicit(&vphone_hv_g_clean_exit, memory_order_acquire)) {
+                woke_for_event = true;
+                break;
+            }
+            /* Check GIC pending state without holding g_wfi_lock so waking vCPUs do not serialize. */
+            pthread_mutex_unlock(&g_wfi_lock);
+            bool has_irq = vphone_hv_vcpu_has_pending_irq(vcpu);
+            pthread_mutex_lock(&g_wfi_lock);
+            if (has_irq) {
+                woke_for_event = true;
+                break;
+            }
             continue;
         }
 
@@ -181,6 +199,13 @@ static void vphone_hv_vcpu_wait_for_irq(hv_vcpu_t vcpu, uint64_t pre_irq_gen,
         bool post_all_parked = (g_wfi_active_cpus > 0U && (uint32_t)post_waiters >= g_wfi_active_cpus);
         if (!post_all_parked) {
             if (*wfi_streak < 3U) (*wfi_streak)++;
+            break;
+        }
+        pthread_mutex_unlock(&g_wfi_lock);
+        bool has_irq = vphone_hv_vcpu_has_pending_irq(vcpu);
+        pthread_mutex_lock(&g_wfi_lock);
+        if (has_irq) {
+            woke_for_event = true;
             break;
         }
     }

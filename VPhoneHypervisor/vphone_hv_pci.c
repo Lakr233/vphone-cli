@@ -153,7 +153,10 @@ bool vphone_pci_int_vq_pop(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t *out_hea
     if (avail->idx == vq->last_avail_idx) return false;
     uint16_t head = avail->ring[vq->last_avail_idx++ % vq->size];
     if (head >= vq->size) return false;
-    memset(out, 0, sizeof(*out));
+    out->nr = 0U;
+    out->nw = 0U;
+    out->r_bytes = 0U;
+    out->w_bytes = 0U;
     uint64_t r_total = 0, w_total = 0;
     uint16_t idx = head, limit = vq->size;
     const struct vring_desc *tbl = desc_tbl;
@@ -505,6 +508,21 @@ static vphone_pci_dev_t *ecam_slot(vphone_pci_bus_t *bus, uint64_t off, uint32_t
 }
 
 static vphone_pci_dev_t *find_bar_dev(vphone_pci_bus_t *bus, uint64_t ipa, uint32_t *ob, uint32_t *oo) {
+    if (ipa >= VPHONE_PCIE_MMIO_BASE && ipa < VPHONE_PCIE_MMIO_BASE + VPHONE_PCIE_MMIO_SIZE) {
+        uint32_t fast_slot = (uint32_t)(((ipa - VPHONE_PCIE_MMIO_BASE) >> 17U) + 1U);
+        if (fast_slot < MAX_PCI_SLOTS) {
+            vphone_pci_dev_t *dev = &bus->slots[fast_slot];
+            if (dev->attached && (dev->pci_cmd & PCI_CMD_MEMORY)) {
+                for (uint32_t b = 0; b < 2U; b++) {
+                    uint64_t base = dev->bar[b], sz = dev->bar_size[b];
+                    if (ipa >= base && ipa < base + sz) {
+                        *ob = b; *oo = (uint32_t)(ipa - base);
+                        return dev;
+                    }
+                }
+            }
+        }
+    }
     for (uint32_t s = 0; s < MAX_PCI_SLOTS; s++) {
         vphone_pci_dev_t *dev = &bus->slots[s];
         if (!dev->attached || !(dev->pci_cmd & PCI_CMD_MEMORY)) continue;
@@ -587,6 +605,8 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
             if (dev->u.snd.cap_thread_running) pthread_join(dev->u.snd.cap_thread, NULL);
             if (out_aq) vphone_pci_int_snd_aq_dispose_list(out_aq);
             if (in_aq) vphone_pci_int_snd_aq_dispose_list(in_aq);
+            free(dev->u.snd.cap_ring);
+            dev->u.snd.cap_ring = NULL;
             pthread_cond_destroy(&dev->u.snd.cap_cv);
             pthread_mutex_destroy(&dev->u.snd.cap_lock);
         } else if (dev->kind == DEV_KIND_BALLOON) {
@@ -599,6 +619,8 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
             vphone_pci_int_blkio_wake_locked(dev);
             pthread_mutex_unlock(&dev->lock);
             if (dev->u.blk.thread_running) pthread_join(dev->u.blk.thread, NULL);
+            free(dev->u.blk.batch);
+            dev->u.blk.batch = NULL;
             pthread_cond_destroy(&dev->u.blk.cond);
             if (dev->u.blk.engine) vphone_pci_int_blkio_close(dev->u.blk.engine);
             vphone_blktrace_close(dev->u.blk.trace);
@@ -620,6 +642,8 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
         close(bus->ram_fd);
         bus->ram_fd = -1;
     }
+    pthread_cond_destroy(&bus->quiesce_cv);
+    pthread_mutex_destroy(&bus->quiesce_lock);
     free(bus);
 }
 
