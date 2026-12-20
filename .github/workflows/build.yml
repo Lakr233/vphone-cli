@@ -371,6 +371,7 @@ jobs:
             "Process output capture regressions|VPhoneDaemon/Tests/run-process-output-tests.sh"
             "VSOCK outbound packet bound regressions|VPhoneDaemon/Tests/run-vsock-write-tests.sh"
             "VSOCK listener regressions|VPhoneDaemon/Tests/run-vsock-listener-tests.sh"
+            "Memory warning delivery regressions|VPhoneDaemon/Tests/run-memory-warning-tests.sh"
             "Guest method declaration regressions|VPhoneDaemon/Tests/run-methods-tests.sh"
           )
           typeset -a pids=() labels=() logs=()

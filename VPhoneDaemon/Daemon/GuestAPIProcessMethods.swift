@@ -9,6 +9,7 @@ enum ProcessMethod: String, GuestMethod {
     case processesKill = "processes.kill"
     case memoryJetsam = "memory.jetsam"
     case memoryPressure = "memory.pressure"
+    case memoryWarning = "memory.warning"
 
     var spec: MethodSpec {
         switch self {
@@ -40,6 +41,8 @@ enum ProcessMethod: String, GuestMethod {
                            return "send SIG\(r.name) to \(r.pid)"
                        }, result: [.required("pid", .integer), .required("signal", .string)])
         case .memoryJetsam: MethodSpec(summary: "Read guest memory totals, pressure level, jetsam priority list and memorystatus properties.", result: [.required("memory", .object), .optional("priorities", .array), .optional("priorities_error", .string), .required("properties", .object).open()])
+        case .memoryWarning:
+            MethodSpec(summary: "Simulate a UIKit memory warning in the active app without increasing memory pressure.", result: [.required("bundle_id", .string), .required("pid", .integer)])
         case .memoryPressure: MethodSpec(summary: "Read guest total memory, free level and pressure level; cheaper than memory.jetsam for polling.", result: [.required("memory", .object)])
         }
     }

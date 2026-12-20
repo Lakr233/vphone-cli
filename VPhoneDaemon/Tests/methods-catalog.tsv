@@ -127,6 +127,7 @@ logs.crashes	never	bundle_id:string,limit:integer,cursor:string	-	count:integer,
 logs.syslog	never	seconds:number,process:string,level:string,max_lines:integer,subsystem:string,category:string,message_contains:string	-	count:integer?,entries:array?,error:string~,seconds:number?,source:string?,truncated:boolean?	excluded:streams for a time window
 memory.jetsam	never	-	-	memory:object,priorities:array?,priorities_error:string?,properties:object*	read
 memory.pressure	never	-	-	memory:object	read
+memory.warning	never	-	-	bundle_id:string,pid:integer	mutating
 methods.list	never	-	-	methods:array	read
 motion.accelerometer.get	never	-	-	enabled:boolean,provider_running:boolean,units:string,x:number,y:number,z:number	read
 motion.accelerometer.set	never	x:number!,y:number!,z:number!,enabled:boolean	-	enabled:boolean,provider_running:boolean,units:string,x:number,y:number,z:number	mutating

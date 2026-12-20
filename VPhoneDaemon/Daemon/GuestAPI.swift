@@ -131,7 +131,8 @@ enum GuestAPI {
     ]
 
     static let cachedIOSSuffixCapabilities: [String] =
-        scriptCapabilities() + GuestHomePodDisplay.capabilities
+        (GuestMemoryWarning.installed ? ["memory_warning"] : [])
+            + scriptCapabilities() + GuestHomePodDisplay.capabilities
             + GuestHomePodDebug.capabilities + GuestHomeViewDistance.capabilities + GuestCryptex.capabilities
 
     static let cachedIOSCapabilitiesWithoutPointer: [String] =
