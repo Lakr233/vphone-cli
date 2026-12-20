@@ -4,23 +4,54 @@
 #include <dlfcn.h>
 #include <notify.h>
 
-static int stateToken;
+static int stateToken = NOTIFY_TOKEN_INVALID;
 static _Atomic bool showCellular;
-static int requestToken;
+static int requestToken = NOTIFY_TOKEN_INVALID;
 
 static VPCellularState configuration(void) {
-    uint64_t bits;
-    if (notify_get_state(stateToken, &bits) == NOTIFY_STATUS_OK) return VPCellularUnpack(bits);
-    return (VPCellularState){0};
+    return VPCellularResolveNotifyState(stateToken, true);
 }
 
 // Preferences caches its sidebar on launch. Keep the route available for
 // that process lifetime or tapping a cached row opens a blank screen.
 // The virtual rows themselves always follow the live simulation flag.
 extern bool MobileGestalt_get_cellularDataCapability(void *device) __attribute__((weak_import));
+extern Boolean MGGetBoolAnswer(CFStringRef key) __attribute__((weak_import));
+extern CFTypeRef MGCopyAnswer(CFStringRef key, CFDictionaryRef options) __attribute__((weak_import));
+extern CFTypeRef MGCopyAnswerWithError(CFStringRef key, CFDictionaryRef options, uint32_t *error) __attribute__((weak_import));
+
+static bool vpIsCellularDataGestaltKey(CFStringRef key) {
+    if (!key || CFGetTypeID(key) != CFStringGetTypeID()) return false;
+    return CFEqual(key, CFSTR("cellular-data")) ||
+           CFEqual(key, CFSTR("L5al7b+7JATD/izSJeH0aQ")) ||
+           CFEqual(key, CFSTR("CellularDataCapability")) ||
+           CFEqual(key, CFSTR("k0rC7smY1sjVXxjCLHVeJA")) ||
+           CFEqual(key, CFSTR("DeviceSupportsCellularData")) ||
+           CFEqual(key, CFSTR("1XTI1JXdKEHzj7ADoteAHw")) ||
+           CFEqual(key, CFSTR("contains-cellular-radio")) ||
+           CFEqual(key, CFSTR("yRZv0s7Dpj8ZBk0S+0+nMA"));
+}
 
 static bool supportsData(void *device) {
     return showCellular || (MobileGestalt_get_cellularDataCapability && MobileGestalt_get_cellularDataCapability(device));
+}
+
+static Boolean vpMGGetBoolAnswer(CFStringRef key) {
+    if (showCellular && vpIsCellularDataGestaltKey(key)) return true;
+    return MGGetBoolAnswer ? MGGetBoolAnswer(key) : false;
+}
+
+static CFTypeRef vpMGCopyAnswer(CFStringRef key, CFDictionaryRef options) {
+    if (showCellular && vpIsCellularDataGestaltKey(key)) return CFRetain(kCFBooleanTrue);
+    return MGCopyAnswer ? MGCopyAnswer(key, options) : NULL;
+}
+
+static CFTypeRef vpMGCopyAnswerWithError(CFStringRef key, CFDictionaryRef options, uint32_t *error) {
+    if (showCellular && vpIsCellularDataGestaltKey(key)) {
+        if (error) *error = 0;
+        return CFRetain(kCFBooleanTrue);
+    }
+    return MGCopyAnswerWithError ? MGCopyAnswerWithError(key, options, error) : NULL;
 }
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
@@ -28,6 +59,9 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void *replacee;
 } capabilities[] = {
     {(const void *)supportsData, (const void *)MobileGestalt_get_cellularDataCapability},
+    {(const void *)vpMGGetBoolAnswer, (const void *)MGGetBoolAnswer},
+    {(const void *)vpMGCopyAnswer, (const void *)MGCopyAnswer},
+    {(const void *)vpMGCopyAnswerWithError, (const void *)MGCopyAnswerWithError},
 };
 
 @protocol VPPlan <NSObject>
@@ -35,8 +69,13 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
     cachedPhoneNumber:(NSString *)cached label:(id)label isLocalTransferToeSIMSupported:(BOOL)transfer
     isTransferred:(BOOL)transferred transferredStatus:(NSInteger)status transferredToDeviceDisplayName:(NSString *)device
     supportedTransferOption:(NSUInteger)opt settingsMode:(NSInteger)mode;
+- (instancetype)initWithIccid:(NSString *)iccid uuid:(NSString *)uuid name:(NSString *)name phoneNumber:(NSString *)number
+    cachedPhoneNumber:(NSString *)cached label:(id)label isLocalTransferToeSIMSupported:(BOOL)transfer
+    isTransferred:(BOOL)transferred transferredStatus:(NSInteger)status transferredToDeviceDisplayName:(NSString *)device
+    settingsMode:(NSInteger)mode;
 - (instancetype)initWithLabel:(NSString *)label;
 - (instancetype)initWithUUID:(NSUUID *)uuid andSlot:(NSInteger)slot;
+- (instancetype)initWithSlot:(NSInteger)slot;
 - (void)reloadSpecifiers;
 - (id)specifierAtIndexPath:(NSIndexPath *)index;
 - (NSString *)name;
@@ -55,8 +94,17 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 
 extern NSString *const kCTSIMSupportSIMStatusReady;
 
+static void vpSafeSetValue(id target, id value, NSString *key) {
+    if (!target || !key) return;
+    @try {
+        [target setValue:value forKey:key];
+    } @catch (__unused NSException *e) {
+    }
+}
+
 @interface VPSubscriptions : NSObject
 @property(nonatomic) VPCellularState state;
+@property(nonatomic, copy) NSArray<NSString *> *carriers;
 @property(nonatomic, copy) NSArray *plans;
 @property(nonatomic, copy) NSArray *contexts;
 @property(nonatomic, strong) id info;
@@ -70,26 +118,78 @@ extern NSString *const kCTSIMSupportSIMStatusReady;
 - (instancetype)initWithState:(VPCellularState)state {
     if (!(self = [super init])) return nil;
     _state = state;
+    _carriers = [VPCellularReadCarriers() copy];
+    Class labelCls = NSClassFromString(@"CTUserLabel");
+    Class planCls = NSClassFromString(@"CTCellularPlanItem");
+    Class ctxCls = NSClassFromString(@"CTXPCServiceSubscriptionContext");
+    if (!planCls || !ctxCls) return nil;
+    SEL init12 = @selector(initWithIccid:uuid:name:phoneNumber:cachedPhoneNumber:label:isLocalTransferToeSIMSupported:isTransferred:transferredStatus:transferredToDeviceDisplayName:supportedTransferOption:settingsMode:);
+    SEL init11 = @selector(initWithIccid:uuid:name:phoneNumber:cachedPhoneNumber:label:isLocalTransferToeSIMSupported:isTransferred:transferredStatus:transferredToDeviceDisplayName:settingsMode:);
     NSMutableArray *plans = [NSMutableArray array], *contexts = [NSMutableArray array];
     NSMutableArray *activeContexts = [NSMutableArray array];
     for (unsigned i = 0; i < 2; i++) {
         if (!state.radio[i]) continue;
         NSString *title = [NSString stringWithFormat:@"Line %u", i + 1];
+        NSString *iccid = i ? @"8900000000000000002" : @"8900000000000000001";
         NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:i ? @"00000002-0000-4000-8000-000000000002"
                                                             : @"00000001-0000-4000-8000-000000000001"];
-        id label = [(id<VPPlan>)[NSClassFromString(@"CTUserLabel") alloc] initWithLabel:title];
-        id item = [(id<VPPlan>)[NSClassFromString(@"CTCellularPlanItem") alloc]
-            initWithIccid:i ? @"8900000000000000002" : @"8900000000000000001" uuid:uuid.UUIDString name:title
-            phoneNumber:nil cachedPhoneNumber:nil label:label isLocalTransferToeSIMSupported:NO
-            isTransferred:NO transferredStatus:0 transferredToDeviceDisplayName:nil supportedTransferOption:0 settingsMode:0];
+        id label = nil;
+        if (labelCls) {
+            if ([labelCls instancesRespondToSelector:@selector(initWithLabel:)]) {
+                label = [(id<VPPlan>)[labelCls alloc] initWithLabel:title];
+            } else {
+                label = [labelCls new];
+                vpSafeSetValue(label, title, @"label");
+            }
+        }
+        id item = nil;
+        if ([planCls instancesRespondToSelector:init12]) {
+            item = [(id<VPPlan>)[planCls alloc]
+                initWithIccid:iccid uuid:uuid.UUIDString name:title
+                phoneNumber:nil cachedPhoneNumber:nil label:label isLocalTransferToeSIMSupported:NO
+                isTransferred:NO transferredStatus:0 transferredToDeviceDisplayName:nil
+                supportedTransferOption:0 settingsMode:0];
+        } else if ([planCls instancesRespondToSelector:init11]) {
+            item = [(id<VPPlan>)[planCls alloc]
+                initWithIccid:iccid uuid:uuid.UUIDString name:title
+                phoneNumber:nil cachedPhoneNumber:nil label:label isLocalTransferToeSIMSupported:NO
+                isTransferred:NO transferredStatus:0 transferredToDeviceDisplayName:nil
+                settingsMode:0];
+        } else {
+            item = [planCls new];
+            vpSafeSetValue(item, iccid, @"_iccid");
+            vpSafeSetValue(item, uuid.UUIDString, @"_uuid");
+            vpSafeSetValue(item, title, @"_name");
+            vpSafeSetValue(item, title, @"_label");
+            vpSafeSetValue(item, label, @"userLabel");
+        }
         BOOL powered = VPCellularRadio(state, i) != 0;
         BOOL active = state.data == i + 1;
-        [item setValuesForKeysWithDictionary:@{@"type": @0, @"isSelectedOverride": @(powered),
-                @"isActiveDataPlan": @(active), @"isDefaultVoice": @(state.voice == i + 1)}];
-        id context = [(id<VPPlan>)[NSClassFromString(@"CTXPCServiceSubscriptionContext") alloc]
-            initWithUUID:uuid andSlot:i + 1];
-        [context setValuesForKeysWithDictionary:@{@"label": title, @"isSimGood": @(powered), @"isSimPresent": @YES,
-                @"userDataPreferred": @(active), @"userDefaultVoice": @(state.voice == i + 1)}];
+        vpSafeSetValue(item, @0, @"type");
+        vpSafeSetValue(item, @(powered), @"isSelectedOverride");
+        vpSafeSetValue(item, @(active), @"isActiveDataPlan");
+        vpSafeSetValue(item, @(state.voice == i + 1), @"isDefaultVoice");
+        vpSafeSetValue(item, @YES, @"_isSimStateValid");
+        vpSafeSetValue(item, @YES, @"_isSelectable");
+        vpSafeSetValue(item, @YES, @"_shouldDisplay");
+
+        id context = nil;
+        if ([ctxCls instancesRespondToSelector:@selector(initWithUUID:andSlot:)]) {
+            context = [(id<VPPlan>)[ctxCls alloc] initWithUUID:uuid andSlot:(NSInteger)(i + 1)];
+        } else if ([ctxCls instancesRespondToSelector:@selector(initWithSlot:)]) {
+            context = [(id<VPPlan>)[ctxCls alloc] initWithSlot:(NSInteger)(i + 1)];
+            vpSafeSetValue(context, uuid, @"_uuid");
+        } else {
+            context = [ctxCls new];
+            vpSafeSetValue(context, uuid, @"_uuid");
+            vpSafeSetValue(context, @(i + 1), @"_slotID");
+        }
+        vpSafeSetValue(context, title, @"label");
+        vpSafeSetValue(context, @(powered), @"isSimGood");
+        vpSafeSetValue(context, @YES, @"isSimPresent");
+        vpSafeSetValue(context, @(active), @"userDataPreferred");
+        vpSafeSetValue(context, @(state.voice == i + 1), @"userDefaultVoice");
+
         if (!item || !context) return nil;
         if (powered) [activeContexts addObject:context];
         if (state.voice == i + 1) _voice = context;
@@ -101,8 +201,9 @@ extern NSString *const kCTSIMSupportSIMStatusReady;
     _plans = [plans copy];
     _contexts = [contexts copy];
     _info = [NSClassFromString(@"CTXPCServiceSubscriptionInfo") new];
-    [_info setValuesForKeysWithDictionary:@{@"subscriptions": _contexts, @"subscriptionsInUse": _active,
-                                          @"subscriptionsValid": _contexts}];
+    vpSafeSetValue(_info, _contexts, @"subscriptions");
+    vpSafeSetValue(_info, _active, @"subscriptionsInUse");
+    vpSafeSetValue(_info, _contexts, @"subscriptionsValid");
     return self;
 }
 @end
@@ -330,7 +431,6 @@ static void installGroups(Class cls) {
 }
 
 static void installPage(void) {
-    dlopen("/System/Library/PrivateFrameworks/SettingsCellularUI.framework/SettingsCellularUI", RTLD_LAZY);
     Class cls = NSClassFromString(@"PSUICellularController");
     Class cache = NSClassFromString(@"PSUICellularPlanManagerCache");
     Class sim = NSClassFromString(@"PSSimStatusCache");
@@ -342,7 +442,11 @@ static void installPage(void) {
     id (^hasSIM)(VPSubscriptions *) = ^id(VPSubscriptions *s) { return @(s.plans.count > 0); };
     id (^yes)(__unused VPSubscriptions *) = ^id(__unused VPSubscriptions *s) { return @YES; };
     id (^no)(__unused VPSubscriptions *) = ^id(__unused VPSubscriptions *s) { return @NO; };
+    id (^empty)(__unused VPSubscriptions *) = ^id(__unused VPSubscriptions *s) { return @[]; };
     overrideGetter(cache, @"planItems", ^id(VPSubscriptions *s) { return s.plans; });
+    overrideGetter(cache, @"danglingPlanItems", empty);
+    overrideGetter(cache, @"plansPendingTransfer", empty);
+    overrideGetter(cache, @"embeddedPlanItems", ^id(VPSubscriptions *s) { return s.plans; });
     overrideGetter(cache, @"selectedPlanItem", ^id(VPSubscriptions *s) { return s.selected; });
     overrideGetter(cache, @"hasSubscriptions", hasSIM);
     overrideGetter(cache, @"isMultipleDataPlanSupportAvailable", yes);
@@ -365,11 +469,24 @@ static void installPage(void) {
     installPicker(@"PSUICellularDataListItemsController", NO);
     installPicker(@"PSUIDefaultVoiceLineListItemsController", YES);
     installGroups(cls);
+    SEL voiceGroupSel = NSSelectorFromString(@"setUpDefaultVoiceGroup:");
+    Method voiceGroupMethod = class_getInstanceMethod(cls, voiceGroupSel);
+    if (voiceGroupMethod && !strcmp(method_getTypeEncoding(voiceGroupMethod), "v24@0:8@16")) {
+        void (*orig)(id, SEL, id) = (void *)method_getImplementation(voiceGroupMethod);
+        method_setImplementation(voiceGroupMethod, imp_implementationWithBlock(^(id controller, id group) {
+            if (snapshot() && !VPCellularDeviceIsPhone()) return;
+            orig(controller, voiceGroupSel, group);
+        }));
+    }
     overrideGetter(cls, @"shouldShowNoSIMsOrActivatePlansUI", ^id(VPSubscriptions *s) { return @(!s.plans.count); });
     for (NSString *key in @[@"planFromReference:", @"planFromReferenceSafe:", @"planItemForSubscriptionContext:"])
         mapPlan(cache,key,^id(VPSubscriptions *s, NSUInteger i) { return s.plans[i]; });
     mapPlan(NSClassFromString(@"PSUICoreTelephonyRegistrationCache"), @"localizedOperatorName:",
-        ^id(VPSubscriptions *s, NSUInteger i) { return [s.plans[i] valueForKey:@"label"]; });
+        ^id(VPSubscriptions *s, NSUInteger i) {
+            unsigned slot = [[s.contexts[i] valueForKey:@"slotID"] unsignedIntValue];
+            if (slot >= 1 && slot <= s.carriers.count) return s.carriers[slot - 1];
+            return [s.plans[i] valueForKey:@"label"];
+        });
     mapPlan(NSClassFromString(@"PSUICoreTelephonySubscriberCache"), @"shortLabel:",
         ^id(VPSubscriptions *s, NSUInteger i) { return [[s.contexts[i] valueForKey:@"slotID"] stringValue]; });
     SEL lookup = NSSelectorFromString(@"subscriptionContextForPlanItem:cachedSubscriptionContexts:");
@@ -405,11 +522,42 @@ static void installPage(void) {
     });
 }
 
+static id launchObserver;
+
+static BOOL ensurePageInstalled(void) {
+    if (launchObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:launchObserver];
+        launchObserver = nil;
+    }
+    static dispatch_once_t once;
+    __block BOOL installedNow = NO;
+    dispatch_once(&once, ^{
+        dlopen("/System/Library/PrivateFrameworks/SettingsCellular.framework/SettingsCellular", RTLD_LAZY);
+        dlopen("/System/Library/PrivateFrameworks/SettingsCellularUI.framework/SettingsCellularUI", RTLD_LAZY);
+        installPage();
+        installedNow = YES;
+    });
+    return installedNow;
+}
+
 void VPInstallCellularSettings(void) {
     if (notify_register_check(VP_CELLULAR_REQUEST, &requestToken) != NOTIFY_STATUS_OK) return;
     if (notify_register_dispatch(VP_CELLULAR_NOTIFICATION, &stateToken, dispatch_get_main_queue(), ^(__unused int token) {
-        if (showCellular) refresh();
+        if (showCellular || configuration().enabled) {
+            showCellular = true;
+            if (!ensurePageInstalled()) refresh();
+        }
     }) != NOTIFY_STATUS_OK) return;
     showCellular = configuration().enabled;
-    if (showCellular) dispatch_async(dispatch_get_main_queue(), ^{ installPage(); });
+    if (showCellular) {
+        launchObserver = [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidFinishLaunchingNotification
+                        object:nil
+                         queue:nil
+                    usingBlock:^(__unused NSNotification *note) {
+            if (NSThread.isMainThread) ensurePageInstalled();
+            else dispatch_async(dispatch_get_main_queue(), ^{ ensurePageInstalled(); });
+        }];
+        dispatch_async(dispatch_get_main_queue(), ^{ ensurePageInstalled(); });
+    }
 }

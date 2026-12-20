@@ -23,9 +23,24 @@ enum VPhoneCellularPanelTests {
             }
         }
 
-        // Carrier name sanitization edge cases.
-        let fallback = "Test Carrier 1"
-        assert(VPhoneCellularConfiguration.sanitizedCarrierName("Test Carrier 2", fallback: fallback) == "Test Carrier 2")
+        // Default configurations and carrier name sanitization edge cases.
+        let defaults = VPhoneCellularConfiguration()
+        assert(defaults.carrier1 == "Carrier")
+        assert(defaults.carrier2 == "Carrier 2")
+        let enabledDefault = VPhoneCellularConfiguration.defaultConfiguration(enabled: true)
+        assert(enabledDefault.enabled)
+        assert(enabledDefault.first == .nr && enabledDefault.second == .off)
+        assert(enabledDefault.firstOn && !enabledDefault.secondOn)
+        assert(enabledDefault.data == 1 && enabledDefault.voice == 1)
+        assert(enabledDefault.carrier1 == "Carrier" && enabledDefault.carrier2 == "Carrier 2")
+        let disabledDefault = VPhoneCellularConfiguration.defaultConfiguration(enabled: false)
+        assert(!disabledDefault.enabled)
+        assert(disabledDefault.first == .off && disabledDefault.second == .off)
+        assert(!disabledDefault.firstOn && !disabledDefault.secondOn)
+        assert(disabledDefault.data == 0 && disabledDefault.voice == 0)
+        assert(disabledDefault.carrier1 == "Carrier" && disabledDefault.carrier2 == "Carrier 2")
+        let fallback = VPhoneCellularConfiguration.defaultCarrier1
+        assert(VPhoneCellularConfiguration.sanitizedCarrierName("Carrier 2", fallback: fallback) == "Carrier 2")
         assert(VPhoneCellularConfiguration.sanitizedCarrierName("", fallback: fallback) == fallback)
         assert(VPhoneCellularConfiguration.sanitizedCarrierName("   \t\n\r  ", fallback: fallback) == fallback)
         assert(VPhoneCellularConfiguration.sanitizedCarrierName("\u{0000}\u{0007}\u{001B}", fallback: fallback) == fallback)

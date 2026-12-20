@@ -154,13 +154,19 @@ struct BoardDeviceTreeTests {
         // Not an archive at all, and a partial download.
         try Data("not an ipsw".utf8).write(to: cache.appendingPathComponent("b.ipsw"))
         try makeIPSW(".c.ipsw.partial", in: cache)
-        // The one, cellular model only in its product list.
-        let right = try makeIPSW("z.ipsw", in: cache, productTypes: ["iPad16,2"])
+        // The one, matching both Wi-Fi and cellular models under an unrelated file name.
+        let right = try makeIPSW("z.ipsw", in: cache, productTypes: ["iPad16,1", "iPad16,2"])
 
         let source = try #require(VPhoneBoardDeviceTree.find(miniFirmware, in: [root.appendingPathComponent("missing"), cache]))
         #expect(source.archive == right)
         #expect(source.member == "Firmware/all_flash/DeviceTree.j410ap.im4p")
         #expect(source.contents == Data("tree j410ap".utf8))
+
+        let cellularFirmware = VPhoneBoardDeviceTree.Firmware(device: .iPad16_2, version: "26.6.2", build: "23G90")
+        let cellularSource = try #require(VPhoneBoardDeviceTree.find(cellularFirmware, in: [cache]))
+        #expect(cellularSource.archive == right)
+        #expect(cellularSource.member == "Firmware/all_flash/DeviceTree.j411ap.im4p")
+        #expect(cellularSource.contents == Data("tree j411ap".utf8))
     }
 
     @Test func `no IPSW is found when none carries the board tree`() throws {

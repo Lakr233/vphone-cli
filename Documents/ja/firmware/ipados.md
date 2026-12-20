@@ -57,15 +57,23 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
 | 製品 | モデル | ボード | パネル | ポイント @2x |
 | --- | --- | --- | --- | --- |
 | `iPad16,1` | iPad mini（A17 Pro） | J410AP | 1488x2266 @ 326 ppi | 744x1133 |
+| `iPad16,2` | iPad mini（A17 Pro、Wi-Fi + Cellular） | J411AP | 1488x2266 @ 326 ppi | 744x1133 |
 | `iPad15,7` | iPad（A16） | J481AP | 1640x2360 @ 264 ppi | 820x1180 |
+| `iPad15,8` | iPad（A16、Wi-Fi + Cellular） | J482AP | 1640x2360 @ 264 ppi | 820x1180 |
 | `iPad15,3` | 11 インチ iPad Air（M3） | J607AP | 1640x2360 @ 264 ppi | 820x1180 |
+| `iPad15,4` | 11 インチ iPad Air（M3、Wi-Fi + Cellular） | J608AP | 1640x2360 @ 264 ppi | 820x1180 |
 | `iPad15,5` | 13 インチ iPad Air（M3） | J637AP | 2048x2732 @ 264 ppi | 1024x1366 |
+| `iPad15,6` | 13 インチ iPad Air（M3、Wi-Fi + Cellular） | J638AP | 2048x2732 @ 264 ppi | 1024x1366 |
 | `iPad16,3` | 11 インチ iPad Pro（M4） | J717AP | 1668x2420 @ 264 ppi | 834x1210 |
+| `iPad16,4` | 11 インチ iPad Pro（M4、Wi-Fi + Cellular） | J718AP | 1668x2420 @ 264 ppi | 834x1210 |
 | `iPad16,5` | 13 インチ iPad Pro（M4） | J720AP | 2064x2752 @ 264 ppi | 1032x1376 |
+| `iPad16,6` | 13 インチ iPad Pro（M4、Wi-Fi + Cellular） | J721AP | 2064x2752 @ 264 ppi | 1032x1376 |
 | `iPad17,1` | 11 インチ iPad Pro（M5） | J817AP | 1668x2420 @ 264 ppi | 834x1210 |
+| `iPad17,2` | 11 インチ iPad Pro（M5、Wi-Fi + Cellular） | J818AP | 1668x2420 @ 264 ppi | 834x1210 |
 | `iPad17,3` | 13 インチ iPad Pro（M5） | J820AP | 2064x2752 @ 264 ppi | 1032x1376 |
+| `iPad17,4` | 13 インチ iPad Pro（M5、Wi-Fi + Cellular） | J821AP | 2064x2752 @ 264 ppi | 1032x1376 |
 
-セルラーモデル（`iPad16,2`、`iPad15,4`、`iPad15,6`、`iPad16,4`、`iPad16,6`、`iPad17,2`、`iPad17,4`）は、対応する Wi-Fi モデルと IPSW を共有し、そのモデルとして動作します。仮想マシンにはベースバンドがありません。`iPad15,8` は Wi-Fi モデルのボードを含まない独自の IPSW で配布されており、サポートされていません。
+8 つの Wi-Fi + Cellular モデルはすべて、独自のボードデバイスツリーを使う個別の `--device` ターゲットとしてサポートされます（独自の IPSW で配布される `iPad15,8` を除き、対応する Wi-Fi モデルと IPSW を共有します）。仮想マシンには物理ベースバンドがないため、Cellular iPad ゲストではデフォルトでモバイルデータ通信のシミュレーションが有効になります（回線 1 は 5G SA、通信経路は変わりません）。Wi-Fi モデルではデフォルトでオフのままです。
 
 テスト済みの組み合わせは[互換性](compatibility.md)にあります。
 
