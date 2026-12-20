@@ -120,6 +120,13 @@ static void refuses_an_address_that_moved(void) {
     CHECK(shadow_at(SPRR0, VA) == PA(CODE) && copy_count() == 0U);
 }
 
+static void ignores_page_without_sprr_read(void) {
+    for (uint32_t i = 0; i < VPHONE_PAGE_SZ / 4U; i++) insns(PA(OTHER))[i] = 0x91000000U + i;
+    map_at(VA, PA(OTHER)); changed(VA);
+    CHECK(!vphone_shadow_copy_code(sh, PA(L1), VA, PA(OTHER)));
+    CHECK(shadow_at(SPRR0, VA) == PA(OTHER) && copy_count() == 0U);
+}
+
 static void code_still_runs_when_there_is_no_room(void) {
     uint32_t made = 0;
     for (uint32_t i = 0; i < 300U; i++) {
@@ -138,7 +145,8 @@ int main(void) {
     if (!ram) return 1;
     void (*tests[])(void) = {
         guest_page_stays_as_it_is, only_what_el0_may_run_leads_to_the_copy, page_used_for_something_else_loses_its_copy,
-        same_contents_share_a_copy, refuses_an_address_that_moved, code_still_runs_when_there_is_no_room,
+        same_contents_share_a_copy, refuses_an_address_that_moved, ignores_page_without_sprr_read,
+        code_still_runs_when_there_is_no_room,
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) { setup(); tests[i](); vphone_shadow_destroy(sh); }
     free(ram);

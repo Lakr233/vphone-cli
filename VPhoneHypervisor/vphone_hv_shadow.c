@@ -1022,6 +1022,12 @@ static uint16_t find_or_make_code_copy(vphone_shadow_t *sh, const void *page) {
     for (uint32_t i = 0; i < sh->copy_cnt; i++)
         if (memcmp(page, sh->code_orig + (size_t)i * VPHONE_PAGE_SZ, VPHONE_PAGE_SZ) == 0) return (uint16_t)(i + 1U);
     if (sh->copy_cnt == CODE_COPY_MAX) return 0U;
+    const uint32_t *words = (const uint32_t *)page;
+    bool has_read = false;
+    for (uint32_t i = 0; i < VPHONE_PAGE_SZ / 4U; i++) {
+        if ((words[i] & ~0x1fU) == 0xd53ef1a0U) { has_read = true; break; }
+    }
+    if (!has_read) return 0U;
     size_t off = (size_t)sh->copy_cnt * VPHONE_PAGE_SZ;
     uint32_t *copy = (uint32_t *)(void *)(sh->code_copy + off);
     memcpy(sh->code_orig + off, page, VPHONE_PAGE_SZ);

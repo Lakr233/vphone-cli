@@ -334,6 +334,40 @@ static void test_publish_dir_atomic_replace_and_rollback(void) {
     printf("[PASS] test_publish_dir_atomic_replace_and_rollback\n");
 }
 
+static void test_snapshot_version_and_hw_regs_mask(void) {
+    assert(VPHONE_SNAP_VERSION == 6U);
+    bool prev_dbg45 = vphone_hv_g_has_dbg45;
+    bool prev_csv2_2 = vphone_hv_g_has_csv2_2;
+    bool prev_scxtnum0 = vphone_hv_g_has_scxtnum0;
+    bool prev_amair = vphone_hv_g_has_amair;
+    bool prev_afsr0 = vphone_hv_g_has_afsr0;
+    bool prev_mdccint = vphone_hv_g_has_mdccint;
+
+    vphone_hv_g_has_dbg45 = vphone_hv_g_has_csv2_2 = vphone_hv_g_has_scxtnum0 = false;
+    vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = false;
+    assert(vphone_hv_snap_current_hw_regs_mask() == 0U);
+
+    vphone_hv_g_has_dbg45 = true;
+    assert(vphone_hv_snap_current_hw_regs_mask() == VPHONE_SNAP_HW_DBG45);
+    vphone_hv_g_has_csv2_2 = true;
+    assert(vphone_hv_snap_current_hw_regs_mask() == (VPHONE_SNAP_HW_DBG45 | VPHONE_SNAP_HW_CSV2_2));
+    vphone_hv_g_has_scxtnum0 = true;
+    vphone_hv_g_has_amair = true;
+    vphone_hv_g_has_afsr0 = true;
+    vphone_hv_g_has_mdccint = true;
+    assert(vphone_hv_snap_current_hw_regs_mask() ==
+           (VPHONE_SNAP_HW_DBG45 | VPHONE_SNAP_HW_CSV2_2 | VPHONE_SNAP_HW_SCXTNUM0 |
+            VPHONE_SNAP_HW_AMAIR | VPHONE_SNAP_HW_AFSR0 | VPHONE_SNAP_HW_MDCCINT));
+
+    vphone_hv_g_has_dbg45 = prev_dbg45;
+    vphone_hv_g_has_csv2_2 = prev_csv2_2;
+    vphone_hv_g_has_scxtnum0 = prev_scxtnum0;
+    vphone_hv_g_has_amair = prev_amair;
+    vphone_hv_g_has_afsr0 = prev_afsr0;
+    vphone_hv_g_has_mdccint = prev_mdccint;
+    printf("[PASS] test_snapshot_version_and_hw_regs_mask\n");
+}
+
 int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
@@ -343,6 +377,7 @@ int main(void) {
     test_preflight_protects_target_files_on_failure();
     test_tx_swap_rollback_and_crash_journal_recovery();
     test_publish_dir_atomic_replace_and_rollback();
+    test_snapshot_version_and_hw_regs_mask();
     printf("ALL SNAPSHOT TESTS PASSED\n");
     return 0;
 }

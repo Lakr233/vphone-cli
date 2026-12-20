@@ -85,6 +85,8 @@ extern bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci, vp
 extern const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx;
 extern bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_mdccint;
 extern bool vphone_hv_g_has_scxtnum0;
+extern bool vphone_hv_g_hw_regs_probed;
+uint32_t vphone_hv_snap_current_hw_regs_mask(void);
 extern atomic_int vphone_hv_g_use_sep, vphone_hv_g_wd_fired, vphone_hv_g_clean_exit, vphone_hv_g_reboot_requested, vphone_hv_g_sep_ie_pulsed, vphone_hv_g_sptm_rewritten;
 extern vphone_blkio_options_t vphone_hv_g_disk_io;
 extern uint8_t vphone_hv_g_bmh[48];

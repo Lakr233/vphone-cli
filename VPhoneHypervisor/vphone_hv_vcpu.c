@@ -290,6 +290,7 @@ typedef struct {
     uint32_t vctx_size;
     uint32_t vcpu_size;
     char     host_os_build[32];
+    uint32_t host_hw_regs;
     uint32_t num_cpus;
     uint32_t use_sep;
     uint32_t ac_power_only;
@@ -492,25 +493,58 @@ static void snap_resolve_sep_storage_path(char *out, size_t cap) {
         snprintf(out, cap, "%s/sep_storage.bin", vphone_hv_g_fw_dir);
 }
 
-static bool snap_validate_ap_hdr(const ap_snap_hdr_t *hdr) {
+uint32_t vphone_hv_snap_current_hw_regs_mask(void) {
+    uint32_t mask = 0U;
+    if (vphone_hv_g_has_dbg45)    mask |= VPHONE_SNAP_HW_DBG45;
+    if (vphone_hv_g_has_csv2_2)   mask |= VPHONE_SNAP_HW_CSV2_2;
+    if (vphone_hv_g_has_scxtnum0) mask |= VPHONE_SNAP_HW_SCXTNUM0;
+    if (vphone_hv_g_has_amair)    mask |= VPHONE_SNAP_HW_AMAIR;
+    if (vphone_hv_g_has_afsr0)    mask |= VPHONE_SNAP_HW_AFSR0;
+    if (vphone_hv_g_has_mdccint)  mask |= VPHONE_SNAP_HW_MDCCINT;
+    return mask;
+}
+
+static bool snap_validate_ap_hdr(const ap_snap_hdr_t *hdr, bool check_hw_regs, char *err_buf, size_t err_cap) {
     char cur_os_build[32] = {0};
     size_t osb_len = sizeof(cur_os_build) - 1;
     (void)sysctlbyname("kern.osversion", cur_os_build, &osb_len, NULL, 0);
-    return hdr->magic == VPHONE_SNAP_MAGIC &&
-           hdr->version == VPHONE_SNAP_VERSION &&
-           hdr->hdr_size == (uint32_t)sizeof(*hdr) &&
-           hdr->vctx_size == (uint32_t)sizeof(vphone_hv_vmm_ctx_t) &&
-           hdr->vcpu_size == (uint32_t)sizeof(vphone_hv_vcpu_arch_snap_t) &&
-           hdr->num_cpus == vphone_hv_g_smp_cpus &&
-           hdr->dram_size == vphone_hv_g_dram_size &&
-           (hdr->use_sep != 0U) == (atomic_load(&vphone_hv_g_use_sep) != 0) &&
-           (hdr->ac_power_only != 0U) == vphone_hv_g_ac_power_only &&
-           hdr->width == vphone_hv_g_width &&
-           hdr->height == vphone_hv_g_height &&
-           hdr->ppi == vphone_hv_g_ppi &&
-           hdr->scale == vphone_hv_g_scale &&
-           hdr->gic_size > 0U &&
-           strncmp(hdr->host_os_build, cur_os_build, sizeof(hdr->host_os_build)) == 0;
+    if (!(hdr->magic == VPHONE_SNAP_MAGIC &&
+          hdr->version == VPHONE_SNAP_VERSION &&
+          hdr->hdr_size == (uint32_t)sizeof(*hdr) &&
+          hdr->vctx_size == (uint32_t)sizeof(vphone_hv_vmm_ctx_t) &&
+          hdr->vcpu_size == (uint32_t)sizeof(vphone_hv_vcpu_arch_snap_t) &&
+          hdr->num_cpus == vphone_hv_g_smp_cpus &&
+          hdr->dram_size == vphone_hv_g_dram_size &&
+          (hdr->use_sep != 0U) == (atomic_load(&vphone_hv_g_use_sep) != 0) &&
+          (hdr->ac_power_only != 0U) == vphone_hv_g_ac_power_only &&
+          hdr->width == vphone_hv_g_width &&
+          hdr->height == vphone_hv_g_height &&
+          hdr->ppi == vphone_hv_g_ppi &&
+          hdr->scale == vphone_hv_g_scale &&
+          hdr->gic_size > 0U &&
+          strncmp(hdr->host_os_build, cur_os_build, sizeof(hdr->host_os_build)) == 0)) {
+        return false;
+    }
+    if (check_hw_regs) {
+        uint32_t cur_hw = vphone_hv_snap_current_hw_regs_mask();
+        if (hdr->host_hw_regs != cur_hw) {
+            char msg[256];
+            snprintf(msg, sizeof(msg),
+                     "snapshot host CPU hardware capability mismatch: snapshot=0x%x host=0x%x "
+                     "(dbg45=%u/%u csv2_2=%u/%u scxtnum0=%u/%u amair=%u/%u afsr0=%u/%u mdccint=%u/%u)",
+                     hdr->host_hw_regs, cur_hw,
+                     (hdr->host_hw_regs & VPHONE_SNAP_HW_DBG45) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_DBG45) ? 1U : 0U,
+                     (hdr->host_hw_regs & VPHONE_SNAP_HW_CSV2_2) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_CSV2_2) ? 1U : 0U,
+                     (hdr->host_hw_regs & VPHONE_SNAP_HW_SCXTNUM0) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_SCXTNUM0) ? 1U : 0U,
+                     (hdr->host_hw_regs & VPHONE_SNAP_HW_AMAIR) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_AMAIR) ? 1U : 0U,
+                     (hdr->host_hw_regs & VPHONE_SNAP_HW_AFSR0) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_AFSR0) ? 1U : 0U,
+                     (hdr->host_hw_regs & VPHONE_SNAP_HW_MDCCINT) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_MDCCINT) ? 1U : 0U);
+            fprintf(stderr, "[VMM] %s\n", msg);
+            vphone_hv_set_err(err_buf, err_cap, msg);
+            return false;
+        }
+    }
+    return true;
 }
 
 int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err_cap) {
@@ -541,7 +575,9 @@ int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err
     }
     ap_snap_hdr_t *hdr = calloc(1, sizeof(*hdr));
     if (!hdr) { fclose(f); return -1; }
-    bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) && snap_validate_ap_hdr(hdr);
+    char hdr_err[256] = {0};
+    bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
+              snap_validate_ap_hdr(hdr, vphone_hv_g_hw_regs_probed, hdr_err, sizeof(hdr_err));
     fclose(f);
     if (ok) {
         uint64_t expected_ap_sz = (uint64_t)sizeof(*hdr) + hdr->gic_size + hdr->pl011_size + hdr->pl061_size +
@@ -556,7 +592,8 @@ int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err
     uint64_t exp_pg = hdr->pg_size, exp_iosfc = hdr->iosfc_size, exp_pci = hdr->pci_size, exp_sep = hdr->sep_size;
     free(hdr);
     if (!ok) {
-        vphone_hv_set_err(err_buf, err_cap, "snapshot preflight failed: ap.bin header or VM config mismatch");
+        vphone_hv_set_err(err_buf, err_cap,
+                          hdr_err[0] ? hdr_err : "snapshot preflight failed: ap.bin header or VM config mismatch");
         return -1;
     }
     char fpath[1280];
@@ -631,7 +668,8 @@ int vphone_hv_snapshot_load_ap_meta(const char *snap_dir, vphone_hv_vmm_ctx_t *v
     if (!f) return -1;
     ap_snap_hdr_t *hdr = calloc(1, sizeof(*hdr));
     if (!hdr) { fclose(f); return -1; }
-    bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) && snap_validate_ap_hdr(hdr);
+    bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
+              snap_validate_ap_hdr(hdr, true, NULL, 0);
     void *gic_buf = NULL;
     uint8_t pl011_buf[128], pl061_buf[128];
     if (ok && hdr->gic_size > 0) {
@@ -984,6 +1022,7 @@ int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep
             hdr->vcpu_size = (uint32_t)sizeof(vphone_hv_vcpu_arch_snap_t);
             size_t osb_len = sizeof(hdr->host_os_build) - 1;
             (void)sysctlbyname("kern.osversion", hdr->host_os_build, &osb_len, NULL, 0);
+            hdr->host_hw_regs = vphone_hv_snap_current_hw_regs_mask();
             hdr->num_cpus = vphone_hv_g_smp_cpus;
             hdr->use_sep = (uint32_t)atomic_load(&vphone_hv_g_use_sep);
             hdr->ac_power_only = vphone_hv_g_ac_power_only ? 1U : 0U;
@@ -1815,8 +1854,15 @@ static bool probe_scxtnum0(void) {
     code[0] = 0xd53bd0e1U; /* mrs x1, SCXTNUM_EL0, at EL0 */
     code[1] = 0xd4000001U; /* svc #0 */
     for (uint32_t off = 0x800U; off < 0x1000U; off += 0x80U) {
-        code[off / 4U] = 0xd53bd0e2U;      /* mrs x2, SCXTNUM_EL0, at EL1 */
-        code[off / 4U + 1U] = 0xd4000002U; /* hvc #0 */
+        if (off == 0xc00U) {
+            /* Lower-EL AArch64 Sync (VBAR_EL1 + 0x400): probe EL1 read then exit to EL2. */
+            code[off / 4U] = 0xd53bd0e2U;      /* mrs x2, SCXTNUM_EL0, at EL1 */
+            code[off / 4U + 1U] = 0xd4000002U; /* hvc #0 */
+        } else {
+            /* Any secondary trap (e.g. EL1h UNDEF at VBAR_EL1 + 0x200) must exit immediately
+             * instead of re-executing mrs SCXTNUM_EL0 in an infinite hardware trap loop. */
+            code[off / 4U] = 0xd4000002U;      /* hvc #0 */
+        }
     }
     sys_icache_invalidate(code, VPHONE_PAGE_SZ);
     if (hv_vm_map(code, ipa, VPHONE_PAGE_SZ, HV_MEMORY_READ | HV_MEMORY_EXEC) == HV_SUCCESS) {
@@ -1835,13 +1881,15 @@ static bool probe_scxtnum0(void) {
                 for (int i = 0; set && i < 8; i++) {
                     if (hv_vcpu_run(v) != HV_SUCCESS) break;
                     if (ex->reason == HV_EXIT_REASON_CANCELED) continue;
-                    uint64_t esr = 0, x1 = 0, x2 = 0, back = 0;
+                    uint64_t esr = 0, x1 = 0, x2 = 0, back = 0, pc = 0;
                     hv_vcpu_get_sys_reg(v, HV_SYS_REG_ESR_EL1, &esr);
                     hv_vcpu_get_sys_reg(v, HV_SYS_REG_SCXTNUM_EL0, &back);
+                    hv_vcpu_get_reg(v, HV_REG_PC, &pc);
                     hv_vcpu_get_reg(v, HV_REG_X1, &x1);
                     hv_vcpu_get_reg(v, HV_REG_X2, &x2);
                     ok = ex->reason == HV_EXIT_REASON_EXCEPTION && ((ex->exception.syndrome >> 26) & 0x3fU) == 0x16U &&
-                         ((esr >> 26) & 0x3fU) == 0x15U && x1 == sentinel && x2 == sentinel && back == sentinel;
+                         pc == ipa + 0xc08ULL && ((esr >> 26) & 0x3fU) == 0x15U &&
+                         x1 == sentinel && x2 == sentinel && back == sentinel;
                     break;
                 }
             }
@@ -1859,6 +1907,7 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     vphone_hv_g_has_amair = false;
     vphone_hv_g_has_afsr0 = false;
     vphone_hv_g_has_mdccint = false;
+    vphone_hv_g_has_scxtnum0 = false;
     uint32_t *code = mmap(NULL, VPHONE_PAGE_SZ, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     if (code == MAP_FAILED) { vphone_hv_g_has_dbg45 = false; return; }
     uint32_t n = 0;
@@ -1955,6 +2004,7 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     hv_vm_unmap(probe_ipa, VPHONE_PAGE_SZ);
     munmap(code, VPHONE_PAGE_SZ);
     vphone_hv_g_has_scxtnum0 = probe_scxtnum0();
+    vphone_hv_g_hw_regs_probed = true;
 }
 
 void vphone_hv_vcpu_reset(void) {

@@ -37,6 +37,7 @@ const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx = NULL;
 bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_has_amair = false, vphone_hv_g_has_afsr0 = false, vphone_hv_g_has_mdccint = false;
 /* SCXTNUM_EL0 holds a copy of SPRR_PERM_EL0 that EL1 and EL0 can read. */
 bool vphone_hv_g_has_scxtnum0 = false;
+bool vphone_hv_g_hw_regs_probed = false;
 atomic_int vphone_hv_g_use_sep = 3, vphone_hv_g_wd_fired = 0, vphone_hv_g_clean_exit = 0, vphone_hv_g_reboot_requested = 0, vphone_hv_g_sep_ie_pulsed = 0, vphone_hv_g_sptm_rewritten = 1;
 uint8_t vphone_hv_g_bmh[48] = {0};
 uint8_t *vphone_hv_g_ram = NULL, *vphone_hv_g_rom = NULL, vphone_hv_g_sv_buf[0x100000] = {0}, vphone_hv_g_bmeas_buf[0x4000] = {0};
@@ -197,6 +198,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_ac_power_only = false;
     vphone_avp_accel_reset_stats();
     vphone_hv_g_has_csv2_2 = vphone_hv_g_has_dbg45 = vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = vphone_hv_g_has_scxtnum0 = false;
+    vphone_hv_g_hw_regs_probed = false;
     g_hv_vm_created = false;
     atomic_store(&vphone_hv_g_use_sep, 3);
     atomic_store(&vphone_hv_g_wd_fired, 0);
@@ -472,6 +474,10 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         }
     }
     vphone_hv_probe_hw_scratch_regs();
+    if (vphone_hv_g_snap_restoring && vphone_hv_g_snapshot_load_dir &&
+        vphone_hv_snapshot_preflight(vphone_hv_g_snapshot_load_dir, err_buf, err_cap) != 0) {
+        goto fail;
+    }
     hv_gic_config_t gcfg = hv_gic_config_create();
     hv_gic_config_set_distributor_base(gcfg, VPHONE_GICD_BASE); hv_gic_config_set_redistributor_base(gcfg, VPHONE_GICR_BASE);
     hv_gic_config_set_msi_region_base(gcfg, VPHONE_GICM_BASE); hv_gic_config_set_msi_interrupt_range(gcfg, VPHONE_GICM_SPI_BASE, VPHONE_GICM_SPI_COUNT);
