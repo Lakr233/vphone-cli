@@ -318,3 +318,8 @@ static inline void vphone_pci_worker_quiesce_point(vphone_pci_bus_t *bus) {
 }
 
 void vphone_pci_int_snd_restore_queues(vphone_pci_dev_t *d);
+
+/* Virtqueue & reset helpers (vphone_hv_pci_vq.c) */
+void *vphone_pci_int_gpa_to_host(vphone_pci_bus_t *bus, uint64_t gpa, uint64_t len);
+void vphone_pci_int_dev_flush_pending_msix_locked(vphone_pci_dev_t *dev, pending_irq_t *out, uint32_t *cnt);
+void vphone_pci_int_dev_virtio_reset_locked(vphone_pci_dev_t *dev, snd_aq_ctx_t **dispose_aq);
