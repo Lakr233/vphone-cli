@@ -13,7 +13,8 @@ LDFLAGS   := $(ARCHFLAGS) -framework Hypervisor -framework ParavirtualizedGraphi
 LIB        := $(OUT)/libvphone_hv.a
 TARGET     := $(OUT)/vphone-hv
 BLKBENCH   := $(OUT)/blkbench
-BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c vphone_hv_blkio_nbd.c \
+BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c \
+              vphone_hv_blkio_nbd.c vphone_hv_blkio_nbd_proto.c \
               vphone_hv_blkio_cache.c vphone_hv_blkio_file.c vphone_hv_blkio_options.c vphone_hv_blktrace.c
 LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c \
               vphone_hv_simple_blk.c vphone_hv_avp_periph.c \
@@ -27,9 +28,9 @@ LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c
               vphone_hv_periph.c vphone_hv_snap.c vphone_hv_sep.c vphone_hv_sep_vcpu.c vphone_hv_psci.c \
               vphone_hv_gdb.c \
               vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c \
-              vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_mux.c \
+              vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_mux_proto.c vphone_hv_usb_mux.c \
               vphone_hv_unix.c
-LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_ui.m \
+LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_gpu_display.m vphone_hv_ui.m \
               vphone_hv_avp_accel.m vphone_hv_avp_vt.m vphone_hv_avp_scaler.m
 LIB_OBJS   := $(addprefix $(OUT)/,$(LIB_C_SRCS:.c=.o) $(LIB_M_SRCS:.m=.o))
 MAIN_SRC   := vphone_hv_standalone_main.c
@@ -40,7 +41,8 @@ HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_mmio_internal.h vp
               vphone_hv_avp_accel.h vphone_hv_avp_accel_internal.h \
               vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_usb_internal.h vphone_hv_embed.h \
               vphone_hv_unix.h \
-              vphone_hv_blkio.h vphone_hv_blkio_options.h vphone_hv_blkio_internal.h vphone_hv_blkio_core.h
+              vphone_hv_blkio.h vphone_hv_blkio_options.h vphone_hv_blkio_internal.h vphone_hv_blkio_core.h \
+              vphone_hv_blkio_nbd_internal.h
 
 # Disk engine tests. They need no entitlement and no guest:
 #   make test-blkio            plain build, then ASan+UBSan and TSan
