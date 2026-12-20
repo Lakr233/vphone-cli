@@ -44,7 +44,7 @@ extension GuestAPI {
                 expected = token
             }
             let result = try vp_cellular_set(expected, flag.boolValue, first, second, index, slot, a, b,
-                                             carrier("carrier1", "Test Carrier 1"), carrier("carrier2", "Test Carrier 2"))
+                                             carrier("carrier1", "Carrier"), carrier("carrier2", "Carrier 2"))
             guard result >= 0 else { throw GuestAPIError.operationFailed("Cellular settings changed. Refresh and retry.") }
             guard result > 0 else { throw GuestAPIError.operationFailed("Could not publish cellular services") }
         }

@@ -1238,7 +1238,7 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: cellular,
                 title: "Cellular services simulation",
-                summary: "Simulates two cellular services in apps without changing network routing. On iOS 27.2 this also updates Settings and the status bar.",
+                summary: "Simulates up to two cellular services across apps, Settings and the status bar on iOS and iPadOS 18+, enabled by default on iPhone and cellular iPad models without changing network routing.",
                 target: .guestFile(path: "/usr/lib/libvphonecellular.dylib"),
                 applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 18, minor: 0)),
             ),

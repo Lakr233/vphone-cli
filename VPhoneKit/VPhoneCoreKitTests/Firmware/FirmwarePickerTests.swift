@@ -169,11 +169,28 @@ struct FirmwarePickerTests {
         #expect(out.cloudosSource == "custom.dmg")
     }
 
+    @Test func `cellular i pad device offers its i pad OS builds`() throws {
+        var lines: [String] = []
+        let pairings = VPhoneFirmwareCatalog.pairings(for: "iPad15,8")
+        let out = try VPhoneFirmwarePicker.resolve(
+            iphone: nil,
+            cloudos: "custom.dmg",
+            device: "iPad15,8",
+            isInteractive: true,
+            read: reader([String(pairings.count)]),
+            write: { lines.append($0) },
+        )
+        #expect(lines.first == "Select an iPadOS firmware to download:")
+        #expect(lines.filter { $0.hasPrefix("  [") }.count == pairings.count)
+        #expect(out.iphoneSource == pairings.last?.iosURL)
+        #expect(out.cloudosSource == "custom.dmg")
+    }
+
     @Test func `unknown device passes through without prompting`() throws {
         let out = try VPhoneFirmwarePicker.resolve(
             iphone: nil,
             cloudos: nil,
-            device: "iPad15,8",
+            device: "iPad13,1",
             isInteractive: true,
             read: { Issue.record("prompted"); return nil },
             write: { _ in },

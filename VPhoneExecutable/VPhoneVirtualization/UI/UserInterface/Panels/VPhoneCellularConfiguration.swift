@@ -5,6 +5,9 @@ enum VPhoneCellularRadio: String, CaseIterable {
 }
 
 struct VPhoneCellularConfiguration: Equatable {
+    static let defaultCarrier1 = "Carrier"
+    static let defaultCarrier2 = "Carrier 2"
+
     var enabled = false
     var first = VPhoneCellularRadio.off
     var second = VPhoneCellularRadio.off
@@ -12,8 +15,23 @@ struct VPhoneCellularConfiguration: Equatable {
     var voice = 0
     var firstOn = false
     var secondOn = false
-    var carrier1 = "Test Carrier 1"
-    var carrier2 = "Test Carrier 2"
+    var carrier1 = defaultCarrier1
+    var carrier2 = defaultCarrier2
+
+    static func defaultConfiguration(enabled: Bool) -> Self {
+        guard enabled else { return Self(enabled: false) }
+        return Self(
+            enabled: true,
+            first: .nr,
+            second: .off,
+            data: 1,
+            voice: 1,
+            firstOn: true,
+            secondOn: false,
+            carrier1: defaultCarrier1,
+            carrier2: defaultCarrier2
+        )
+    }
 
     static func sanitizedCarrierName(_ raw: String, fallback: String) -> String {
         let disallowed = CharacterSet.controlCharacters.union(.newlines)

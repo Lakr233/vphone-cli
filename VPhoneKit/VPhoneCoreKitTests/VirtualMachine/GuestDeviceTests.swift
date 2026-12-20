@@ -68,8 +68,12 @@ struct GuestDeviceTests {
     func `a restore manifest names its device`() {
         #expect(VPhoneGuestDevice.detect(buildManifest: ["SupportedProductTypes": ["iPhone17,3"]]) == .iPhone17_3)
         #expect(VPhoneGuestDevice.detect(buildManifest: ["SupportedProductTypes": ["iPad16,1", "iPad16,2"]]) == .iPad16_1)
-        // The cellular model shares the Wi-Fi one's IPSW and identity.
-        #expect(VPhoneGuestDevice.detect(buildManifest: ["SupportedProductTypes": ["iPad16,2"]]) == .iPad16_1)
+        #expect(VPhoneGuestDevice.detect(buildManifest: ["SupportedProductTypes": ["iPad16,1", "iPad16,2"]], preferring: "iPad16,2") == .iPad16_2)
+        // Cellular iPads have their own board identity and cellular capability.
+        let miniCellular = VPhoneGuestDevice.detect(buildManifest: ["SupportedProductTypes": ["iPad16,2"]])
+        #expect(miniCellular == .iPad16_2)
+        #expect(miniCellular?.deviceClass == "j411ap")
+        #expect(miniCellular?.hasCellular == true)
         #expect(VPhoneGuestDevice.detect(buildManifest: ["SupportedProductTypes": ["iPad13,1"]]) == nil)
         #expect(VPhoneGuestDevice.isPadManifest(["SupportedProductTypes": ["iPad13,1"]]))
     }
@@ -211,11 +215,35 @@ struct GuestDeviceTests {
         let air = ["SupportedProductTypes": ["iPad15,3", "iPad15,4", "iPad15,5", "iPad15,6"]]
         #expect(VPhoneGuestDevice.detect(buildManifest: air) == .iPad15_3)
         #expect(VPhoneGuestDevice.detect(buildManifest: air, preferring: "iPad15,5") == .iPad15_5)
-        // A cellular model maps onto its Wi-Fi twin.
-        #expect(VPhoneGuestDevice.detect(buildManifest: air, preferring: "iPad15,6") == .iPad15_5)
+        // A cellular model keeps its own product type and board identity.
+        let air13Cellular = VPhoneGuestDevice.detect(buildManifest: air, preferring: "iPad15,6")
+        #expect(air13Cellular == .iPad15_6)
+        #expect(air13Cellular?.deviceClass == "j638ap")
+        #expect(air13Cellular?.hasCellular == true)
         // A model the IPSW does not cover is not invented.
         #expect(VPhoneGuestDevice.detect(buildManifest: air, preferring: "iPad17,3") == .iPad15_3)
-        #expect(VPhoneGuestDevice.covered(by: air) == [.iPad15_3, .iPad15_5])
+        #expect(VPhoneGuestDevice.covered(by: air) == [.iPad15_3, .iPad15_4, .iPad15_5, .iPad15_6])
+    }
+
+    @Test
+    func `hasCellular distinguishes iPhones and cellular iPads from Wi-Fi and non-cellular devices`() {
+        let cellularIPads: Set<String> = [
+            "iPad16,2", "iPad15,8",
+            "iPad15,4", "iPad15,6",
+            "iPad16,4", "iPad16,6",
+            "iPad17,2", "iPad17,4",
+        ]
+        for device in VPhoneGuestDevice.known {
+            switch device.family {
+            case .iPhone:
+                #expect(device.hasCellular, "\(device.productType)")
+            case .iPad:
+                #expect(device.hasCellular == cellularIPads.contains(device.productType), "\(device.productType)")
+            case .appleTV, .homePod, .homeView, .watch, .vision:
+                #expect(!device.hasCellular, "\(device.productType)")
+            }
+        }
+        #expect(VPhoneGuestDevice.known.filter { $0.isPad && $0.hasCellular }.count == cellularIPads.count)
     }
 
     @Test

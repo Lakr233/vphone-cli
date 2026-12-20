@@ -1852,15 +1852,21 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > 26.6.2 and 27.0.1); the factor's float or double encoding is read from the
 > method. Still no system executable, kernel or DSC byte change.
 
-> **Cellular services:** The iOS 18+ Guest System patch
-> `system-apps-cfw-cellular` loads a separate library in installed apps
-> for Core Telephony radio and data-line simulation. On iOS 27.2, SpringBoard uses
-> the display adapter for the status bar. On that release Settings checks cellular data
-> capability at launch. When enabled, Settings uses simulated plans and subscription
-> contexts for the native Cellular page. The panel and Settings share line
-> power, data and voice selections. Carrier names are status bar labels.
-> Relaunch Settings to refresh the root list.
-> The modem, provisioning and routing are unchanged.
+> **Cellular services:** The iOS/iPadOS 18+ Guest System patch
+> `system-apps-cfw-cellular` loads `/usr/lib/libvphonecellular.dylib` across
+> iOS and iPadOS 18, 26, and 27 for Core Telephony (`CTTelephonyNetworkInfo`
+> and `CTCellularData`) radio and data-line simulation, SpringBoard status bar
+> indicators, and the Settings Cellular / Cellular Data page (with voice-line
+> controls suppressed on iPad). On iPhone and cellular iPad boards (`iPad16,2`,
+> `iPad15,8`, `iPad15,4`, `iPad15,6`, `iPad16,4`, `iPad16,6`, `iPad17,2`,
+> `iPad17,4`), simulation is enabled by default with Line 1 on 5G SA (`nr`)
+> and carrier name `"Carrier"` (`"Carrier 2"` for Line 2); Wi-Fi-only iPads
+> remain disabled by default. Settings checks cellular data capability at
+> launch and uses simulated plans and subscription contexts for the native
+> Cellular page when enabled. The host panel and Settings share line power,
+> data and voice selections; carrier names are status bar labels. Relaunch
+> Settings to refresh the root list. The modem, provisioning and network
+> routing remain unchanged.
 
 > **Device attitude (2026-10-08; guest acceptance pending):**
 > `system-apps-cfw-attitude` in Guest System is selected by both presets on

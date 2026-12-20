@@ -1,5 +1,8 @@
 #pragma once
 #import <Foundation/Foundation.h>
+#include <notify.h>
+#include <string.h>
+#include <sys/sysctl.h>
 
 #ifndef VP_CELLULAR_NOTIFICATION
 #define VP_CELLULAR_NOTIFICATION "com.vphone.cellular.changed"
@@ -15,8 +18,12 @@ typedef struct {
 
 #define VP_CELLULAR_BITS 13
 #define VP_CELLULAR_MASK ((1ULL << VP_CELLULAR_BITS) - 1)
+#define VP_CELLULAR_NOTIFY_SEEDED (1ULL << VP_CELLULAR_BITS)
 #define VP_CELLULAR_DOMAIN CFSTR("com.apple.backboardd"), CFSTR("mobile"), kCFPreferencesAnyHost
+#define VP_CELLULAR_STATE_KEY CFSTR("VPhoneCellularServices")
 #define VP_CELLULAR_NAMES CFSTR("VPhoneCellularCarriers")
+#define VP_CELLULAR_DEFAULT_CARRIER_1 @"Carrier"
+#define VP_CELLULAR_DEFAULT_CARRIER_2 @"Carrier 2"
 
 static inline uint8_t VPCellularRadio(VPCellularState s, unsigned index) {
     return index < 2 && !(s.disabled & (1 << index)) ? s.radio[index] : 0;
@@ -55,6 +62,135 @@ static inline VPCellularState VPCellularUnpack(uint64_t bits) {
                          (bits >> 9) & 3, (bits >> 11) & 3};
     if (bits > VP_CELLULAR_MASK || !VPCellularValid(s)) return (VPCellularState){0};
     return s;
+}
+
+static inline uint64_t VPCellularEncodeNotify(VPCellularState s) {
+    return VPCellularPack(s) | VP_CELLULAR_NOTIFY_SEEDED;
+}
+
+static inline bool VPCellularDecodeNotify(uint64_t raw, VPCellularState *out) {
+    if ((raw & VP_CELLULAR_NOTIFY_SEEDED) == 0) return false;
+    uint64_t bits = raw & ~VP_CELLULAR_NOTIFY_SEEDED;
+    if (bits > VP_CELLULAR_MASK) return false;
+    VPCellularState s = {bits & 1, {(bits >> 1) & 7, (bits >> 4) & 7}, (bits >> 7) & 3,
+                         (bits >> 9) & 3, (bits >> 11) & 3};
+    if (!VPCellularValid(s)) return false;
+    if (out) *out = s;
+    return true;
+}
+
+static inline bool VPCellularMachineIsPhone(const char *machine) {
+    return machine != NULL && strncmp(machine, "iPhone", 6) == 0;
+}
+
+static inline bool VPCellularMachineIsCellularPad(const char *machine) {
+    if (!machine) return false;
+    static const char *const kCellularPads[] = {
+        "iPad13,19",
+        "iPad14,2",
+        "iPad14,4",
+        "iPad14,6",
+        "iPad14,9",
+        "iPad14,11",
+        "iPad15,4",
+        "iPad15,6",
+        "iPad15,8",
+        "iPad16,2",
+        "iPad16,4",
+        "iPad16,6",
+        "iPad16,9",
+        "iPad16,11",
+        "iPad17,2",
+        "iPad17,4",
+    };
+    for (size_t i = 0; i < sizeof(kCellularPads) / sizeof(kCellularPads[0]); i++) {
+        if (strcmp(machine, kCellularPads[i]) == 0) return true;
+    }
+    return false;
+}
+
+static inline bool VPCellularMachineSupportsCellular(const char *machine) {
+    return VPCellularMachineIsPhone(machine) || VPCellularMachineIsCellularPad(machine);
+}
+
+static inline VPCellularState VPCellularDefaultStateForMachine(const char *machine) {
+    if (!VPCellularMachineSupportsCellular(machine)) return (VPCellularState){0};
+    return (VPCellularState){ .enabled = true, .radio = {4, 0}, .data = 1, .disabled = 0, .voice = 1 };
+}
+
+static inline const char *VPCellularCurrentMachine(void) {
+    static char machine[64];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        size_t size = sizeof(machine);
+        if (sysctlbyname("hw.machine", machine, &size, NULL, 0) != 0 || size == 0) {
+            machine[0] = '\0';
+        } else {
+            machine[sizeof(machine) - 1] = '\0';
+        }
+    });
+    return machine;
+}
+
+static inline bool VPCellularDeviceIsPhone(void) {
+    return VPCellularMachineIsPhone(VPCellularCurrentMachine());
+}
+
+static inline VPCellularState VPCellularDefaultState(void) {
+    return VPCellularDefaultStateForMachine(VPCellularCurrentMachine());
+}
+
+static inline VPCellularState VPCellularReadStoredOrDefault(VPCellularState fallback) {
+    CFPreferencesSynchronize(VP_CELLULAR_DOMAIN);
+    id stored = CFBridgingRelease(CFPreferencesCopyValue(VP_CELLULAR_STATE_KEY, VP_CELLULAR_DOMAIN));
+    if (![stored isKindOfClass:NSNumber.class] ||
+        CFGetTypeID((__bridge CFTypeRef)stored) == CFBooleanGetTypeID() ||
+        CFNumberIsFloatType((__bridge CFNumberRef)stored)) {
+        return fallback;
+    }
+    uint64_t bits = [(NSNumber *)stored unsignedLongLongValue];
+    // Older local builds stored just the radios and the data selection.
+    if (bits < 512) bits |= (uint64_t)((bits & 14) ? 1 : (bits & 112) ? 2 : 0) << 11;
+    if (bits > VP_CELLULAR_MASK) return fallback;
+    VPCellularState s = {bits & 1, {(bits >> 1) & 7, (bits >> 4) & 7}, (bits >> 7) & 3,
+                         (bits >> 9) & 3, (bits >> 11) & 3};
+    return VPCellularValid(s) ? s : fallback;
+}
+
+static inline VPCellularState VPCellularResolveNotifyState(int token, bool allowPreferencesFallback) {
+    uint64_t raw = 0;
+    VPCellularState state;
+    if (notify_get_state(token, &raw) == NOTIFY_STATUS_OK && VPCellularDecodeNotify(raw, &state)) {
+        return state;
+    }
+    VPCellularState fallback = VPCellularDefaultState();
+    return allowPreferencesFallback ? VPCellularReadStoredOrDefault(fallback) : fallback;
+}
+
+static inline NSString *VPCellularValidatedCarrier(id value, NSString *fallback) {
+    if (![value isKindOfClass:NSString.class]) return fallback;
+    NSString *name = (NSString *)value;
+    if (!name.length || name.length > 32) return fallback;
+    NSCharacterSet *whitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    if (![[name stringByTrimmingCharactersInSet:whitespace] isEqualToString:name]) return fallback;
+    static NSCharacterSet *disallowed;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableCharacterSet *set = [NSCharacterSet.controlCharacterSet mutableCopy];
+        [set formUnionWithCharacterSet:NSCharacterSet.newlineCharacterSet];
+        disallowed = [set copy];
+    });
+    if ([name rangeOfCharacterFromSet:disallowed].location != NSNotFound) return fallback;
+    return name;
+}
+
+static inline NSArray<NSString *> *VPCellularReadCarriers(void) {
+    CFPreferencesSynchronize(VP_CELLULAR_DOMAIN);
+    id stored = CFBridgingRelease(CFPreferencesCopyValue(VP_CELLULAR_NAMES, VP_CELLULAR_DOMAIN));
+    NSArray *pair = [stored isKindOfClass:NSArray.class] && [(NSArray *)stored count] == 2 ? (NSArray *)stored : nil;
+    NSString *carrier1 = VPCellularValidatedCarrier(pair ? pair[0] : nil, VP_CELLULAR_DEFAULT_CARRIER_1);
+    NSString *carrier2 = VPCellularValidatedCarrier(pair ? pair[1] : nil, VP_CELLULAR_DEFAULT_CARRIER_2);
+    return @[carrier1, carrier2];
 }
 
 #define VP_CELLULAR_REQUEST "com.vphone.cellular.settings.request"

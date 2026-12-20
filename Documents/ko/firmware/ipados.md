@@ -57,15 +57,23 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
 | 제품 | 모델 | 보드 | 패널 | 포인트 @2x |
 | --- | --- | --- | --- | --- |
 | `iPad16,1` | iPad mini(A17 Pro) | J410AP | 1488x2266 @ 326 ppi | 744x1133 |
+| `iPad16,2` | iPad mini(A17 Pro, Wi-Fi + Cellular) | J411AP | 1488x2266 @ 326 ppi | 744x1133 |
 | `iPad15,7` | iPad(A16) | J481AP | 1640x2360 @ 264 ppi | 820x1180 |
+| `iPad15,8` | iPad(A16, Wi-Fi + Cellular) | J482AP | 1640x2360 @ 264 ppi | 820x1180 |
 | `iPad15,3` | iPad Air 11형(M3) | J607AP | 1640x2360 @ 264 ppi | 820x1180 |
+| `iPad15,4` | iPad Air 11형(M3, Wi-Fi + Cellular) | J608AP | 1640x2360 @ 264 ppi | 820x1180 |
 | `iPad15,5` | iPad Air 13형(M3) | J637AP | 2048x2732 @ 264 ppi | 1024x1366 |
+| `iPad15,6` | iPad Air 13형(M3, Wi-Fi + Cellular) | J638AP | 2048x2732 @ 264 ppi | 1024x1366 |
 | `iPad16,3` | iPad Pro 11형(M4) | J717AP | 1668x2420 @ 264 ppi | 834x1210 |
+| `iPad16,4` | iPad Pro 11형(M4, Wi-Fi + Cellular) | J718AP | 1668x2420 @ 264 ppi | 834x1210 |
 | `iPad16,5` | iPad Pro 13형(M4) | J720AP | 2064x2752 @ 264 ppi | 1032x1376 |
+| `iPad16,6` | iPad Pro 13형(M4, Wi-Fi + Cellular) | J721AP | 2064x2752 @ 264 ppi | 1032x1376 |
 | `iPad17,1` | iPad Pro 11형(M5) | J817AP | 1668x2420 @ 264 ppi | 834x1210 |
+| `iPad17,2` | iPad Pro 11형(M5, Wi-Fi + Cellular) | J818AP | 1668x2420 @ 264 ppi | 834x1210 |
 | `iPad17,3` | iPad Pro 13형(M5) | J820AP | 2064x2752 @ 264 ppi | 1032x1376 |
+| `iPad17,4` | iPad Pro 13형(M5, Wi-Fi + Cellular) | J821AP | 2064x2752 @ 264 ppi | 1032x1376 |
 
-셀룰러 모델(`iPad16,2`, `iPad15,4`, `iPad15,6`, `iPad16,4`, `iPad16,6`, `iPad17,2`, `iPad17,4`)은 대응하는 Wi-Fi 모델과 IPSW를 공유하며 그 모델로 실행됩니다. 가상 머신에는 베이스밴드가 없습니다. `iPad15,8`은 Wi-Fi 보드가 없는 별도의 IPSW로 배포되며 지원되지 않습니다.
+8종의 Wi-Fi + Cellular 모델 모두 자체 보드 디바이스 트리를 사용하는 독립적인 `--device` 대상으로 지원됩니다(전용 IPSW가 배포되는 `iPad15,8`을 제외하고 대응하는 Wi-Fi 모델과 IPSW를 공유합니다). 가상 머신에는 물리적 베이스밴드가 없으므로 셀룰러 iPad 게스트에서는 시뮬레이션된 셀룰러 데이터가 기본적으로 활성화되며(회선 1은 5G SA, 네트워크 경로는 유지), Wi-Fi 모델에서는 셀룰러 시뮬레이션이 기본적으로 꺼져 있습니다.
 
 테스트된 조합은 [호환성](compatibility.md)의 'iPadOS' 절에 있습니다.
 

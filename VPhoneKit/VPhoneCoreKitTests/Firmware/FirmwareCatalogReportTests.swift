@@ -320,10 +320,24 @@ struct FirmwareCatalogReportTests {
         #expect(devices.allSatisfy { $0.kernelcacheLayout == nil })
     }
 
-    @Test func `cellular i pad gets its wi fi model's pairings`() {
-        #expect(VPhoneFirmwareCatalog.pairings(for: "iPad17,4") == VPhoneFirmwareCatalog.pairings(for: "iPad17,3"))
-        #expect(VPhoneFirmwareCatalog.pairings(for: "iPad17,3").first?.device == "iPad17,3")
-        #expect(VPhoneFirmwareCatalog.pairings(for: "iPad15,8").isEmpty)
+    @Test func `cellular i pads have their own pairings`() {
+        let wifi = VPhoneFirmwareCatalog.pairings(for: "iPad17,3")
+        let cellular = VPhoneFirmwareCatalog.pairings(for: "iPad17,4")
+        #expect(!cellular.isEmpty)
+        #expect(cellular.allSatisfy { $0.device == "iPad17,4" })
+        #expect(cellular.map(\.iosURL) == wifi.map(\.iosURL))
+        #expect(cellular.map(\.iosName) == wifi.map(\.iosName))
+        #expect(cellular.map(\.cloudosURL) == wifi.map(\.cloudosURL))
+        #expect(wifi.first?.device == "iPad17,3")
+
+        let a16Cellular = VPhoneFirmwareCatalog.pairings(for: "iPad15,8")
+        #expect(a16Cellular.count == 17)
+        #expect(a16Cellular.allSatisfy { $0.device == "iPad15,8" })
+        #expect(a16Cellular.allSatisfy {
+            let name = ($0.iosURL as NSString).lastPathComponent
+            return name.hasPrefix("iPad15,8_") && name.hasSuffix("_Restore.ipsw")
+        })
+        #expect(VPhoneFirmwareCatalog.pairings(for: "iPad13,1").isEmpty)
         #expect(VPhoneFirmwareCatalog.pairings(for: "iPhone17,3") == VPhoneFirmwareCatalog.pairings)
     }
 

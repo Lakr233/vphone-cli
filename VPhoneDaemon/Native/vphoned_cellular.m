@@ -3,8 +3,6 @@
 #include <notify.h>
 #include <unistd.h>
 
-#define VP_KEY CFSTR("VPhoneCellularServices")
-
 static NSObject *cellularLock;
 
 static NSArray<NSString *> *radios(void) {
@@ -15,41 +13,17 @@ static BOOL publish(VPCellularState state, BOOL post) {
     static int token, status;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ status = notify_register_check(VP_CELLULAR_NOTIFICATION, &token); });
-    return status == NOTIFY_STATUS_OK && notify_set_state(token, VPCellularPack(state)) == NOTIFY_STATUS_OK &&
+    return status == NOTIFY_STATUS_OK && notify_set_state(token, VPCellularEncodeNotify(state)) == NOTIFY_STATUS_OK &&
         (!post || notify_post(VP_CELLULAR_NOTIFICATION) == NOTIFY_STATUS_OK);
 }
 
 static VPCellularState readState(void) {
-    CFPreferencesSynchronize(VP_CELLULAR_DOMAIN);
-    id stored = CFBridgingRelease(CFPreferencesCopyValue(VP_KEY, VP_CELLULAR_DOMAIN));
-    if (![stored isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)stored) == CFBooleanGetTypeID()
-        || CFNumberIsFloatType((__bridge CFNumberRef)stored)) return (VPCellularState){0};
-    uint64_t bits = [stored unsignedLongLongValue];
-    // Older local builds stored just the radios and the data selection.
-    if (bits < 512) bits |= (uint64_t)((bits & 14) ? 1 : (bits & 112) ? 2 : 0) << 11;
-    return VPCellularUnpack(bits);
+    return VPCellularReadStoredOrDefault(VPCellularDefaultState());
 }
 
 static BOOL storeState(VPCellularState state) {
-    CFPreferencesSetValue(VP_KEY, (__bridge CFNumberRef)@(VPCellularPack(state)), VP_CELLULAR_DOMAIN);
+    CFPreferencesSetValue(VP_CELLULAR_STATE_KEY, (__bridge CFNumberRef)@(VPCellularPack(state)), VP_CELLULAR_DOMAIN);
     return CFPreferencesSynchronize(VP_CELLULAR_DOMAIN) && publish(state, YES);
-}
-
-static NSString *validatedCarrier(id value, NSString *fallback) {
-    if (![value isKindOfClass:NSString.class]) return fallback;
-    NSString *name = (NSString *)value;
-    if (!name.length || name.length > 32) return fallback;
-    NSCharacterSet *whitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-    if (![[name stringByTrimmingCharactersInSet:whitespace] isEqualToString:name]) return fallback;
-    static NSCharacterSet *disallowed;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSMutableCharacterSet *set = [NSCharacterSet.controlCharacterSet mutableCopy];
-        [set formUnionWithCharacterSet:NSCharacterSet.newlineCharacterSet];
-        disallowed = [set copy];
-    });
-    if ([name rangeOfCharacterFromSet:disallowed].location != NSNotFound) return fallback;
-    return name;
 }
 
 __attribute__((constructor)) static void seedCellular(void) {
@@ -75,11 +49,8 @@ NSDictionary *vp_cellular_get(void) {
         VPCellularState state = readState();
         NSArray *names = radios();
         BOOL ready = publish(state, NO) && access("/usr/lib/libvphonecellular.dylib", R_OK) == 0;
-        id stored = CFBridgingRelease(CFPreferencesCopyValue(VP_CELLULAR_NAMES, VP_CELLULAR_DOMAIN));
-        NSArray *pair = [stored isKindOfClass:NSArray.class] && [(NSArray *)stored count] == 2 ? (NSArray *)stored : nil;
-        NSString *carrier1 = validatedCarrier(pair ? pair[0] : nil, @"Test Carrier 1");
-        NSString *carrier2 = validatedCarrier(pair ? pair[1] : nil, @"Test Carrier 2");
-        return @{@"state": @(VPCellularPack(state)), @"carrier1": carrier1, @"carrier2": carrier2, @"voice_line": @(state.voice),
+        NSArray<NSString *> *carriers = VPCellularReadCarriers();
+        return @{@"state": @(VPCellularPack(state)), @"carrier1": carriers[0], @"carrier2": carriers[1], @"voice_line": @(state.voice),
                  @"line1_enabled": @(VPCellularRadio(state, 0) != 0), @"line2_enabled": @(VPCellularRadio(state, 1) != 0),
                  @"enabled": @(state.enabled), @"line1": names[state.radio[0]], @"line2": names[state.radio[1]],
                  @"data_line": @(state.data), @"provider_running": @(ready)};
