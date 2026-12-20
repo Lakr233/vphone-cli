@@ -274,6 +274,14 @@ Extending `VPhoneHypervisor/` from CloudOS restore ramdisks and early `dyld[1]` 
 
 1. **Zero-Trap Hardware-Backed GXF Register File (`vphone_hv_main.c`)**:
    - Rewrote the 5 highest-frequency `S3_6_c15_*` GXF registers directly to unused VM-exit-persistent hardware EL1 system registers (`TPIDR_GL1` -> `DBGBVR1_EL1`, `S3_6_c15_c3_0` -> `SCXTNUM_EL0`, `GXF_STATUS_EL1` -> `AFSR1_EL1`, `SPSR_GL1` -> `SCXTNUM_EL1`, `ASPSR_GL1` -> `CONTEXTIDR_EL1`) while keeping `ELR_GL1` in software `s3_shadow` for full 64-bit PAC pointer preservation.
+   - Later change: `TPIDR_GL1` lives in `DBGWVR1_EL1` and the GXF flags that the ERET trampolines read live in `DBGWVR0_EL1`
+     (watchpoint value registers) instead of `DBGBVR1_EL1` / `DBGBVR0_EL1`, and the guest kernel's own `msr DBGWVR0/1_EL1`
+     become NOPs instead of its `msr DBGBVR0/1_EL1`. XNU loads a thread's `ARM_DEBUG_STATE64` breakpoint values into
+     `DBGBVR<n>_EL1` on context switch, so with those writes dropped a user-space hardware breakpoint in slots 0/1 never
+     fired, and Frida's spawn (which arms dyld breakpoints in slots 0–3) timed out. Breakpoint slots 0–3 are the
+     guest's again; guest watchpoint slots 0/1 are given up. `DBGBVR4/5_EL1` (`ELR_GL1` / `SPSR_GL1` when
+     `vphone_hv_g_has_dbg45`) stay reserved. Checked on M3 Max: breakpoint slots 0–3 hit 10/10, watchpoint slots 2/3
+     hit 10/10, `frida -f` and spawn gating work, guests boot and run as before.
    - Reduced CloudOS 18.7.2–27.2 14-second HVC trap counts by **2.1x–2.8x** (e.g. `14.2M -> 4.88M` on CloudOS 27.2 `--smp 2`).
 2. **Nested-Pmap (`shared_region_pmap`) O(1) Shadow TTBR0 Sync (`vphone_hv_main.c`)**:
    - Real iOS/iPadOS userland maps the dyld shared cache via nested pmaps (`pmap_nest` / `shared_region_pmap`), which previously caused `dyld[1]` to loop indefinitely on L3 translation faults.

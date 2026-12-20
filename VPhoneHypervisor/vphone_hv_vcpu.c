@@ -1553,8 +1553,8 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
             hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL0, vphone_hv_t_cpu->gxf.normal_sprr_perm_el0);
         }
     }
-    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBVR0_EL1, 0ULL);
-    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBVR1_EL1, 0ULL);
+    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR0_EL1, 0ULL);
+    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR1_EL1, 0ULL);
     if (cpu_id > 0 && entry_pa) { hv_vcpu_set_reg(vcpu, HV_REG_PC, entry_pa); hv_vcpu_set_reg(vcpu, HV_REG_X0, ctx_id); hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); }
     if (vphone_hv_g_boot_cntvct != 0ULL) {
         (void)hv_vcpu_set_vtimer_offset(vcpu, vphone_hv_g_boot_cntvct);

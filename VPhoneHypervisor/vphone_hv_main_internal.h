@@ -153,11 +153,11 @@ static inline void vphone_hv_set_gpr(int r, uint64_t v) {
 }
 
 static inline void vphone_hv_update_dbgbvr0(hv_vcpu_t vcpu, const vphone_hv_gxf_state_t *gxf) {
-    /* DBGBVR0_EL1[1:0] are RES0 (4-byte aligned VA), so flags use bits 4, 3, 2. */
+    /* DBGWVR0_EL1[1:0] are RES0 (4-byte aligned VA), so flags use bits 4, 3, 2. */
     uint64_t f = (gxf->deferred_tlbi != TLBI_NONE ? 16ULL : 0ULL) |
                  (gxf->guarded ? 8ULL : 0ULL) |
                  (gxf->want_el0_nopac ? 4ULL : 0ULL);
-    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBVR0_EL1, f);
+    hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR0_EL1, f);
 }
 
 static inline void vphone_hv_tlbi_merge(uint8_t *kind, uint64_t *va, uint8_t add_kind, uint64_t add_va) {
