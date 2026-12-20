@@ -71,6 +71,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     /// `usbmuxd_sock`, `rom_path`) in `applyTier4Config(_:to:own:)` in 5 lines.
     struct Tier4SessionPlan: Sendable {
         let disableBalloon: Bool
+        let acPowerOnly: Bool
         let dfuMode: Bool
         let usbSocketPath: String
         let usbmuxdSocketPath: String
@@ -83,6 +84,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     let usbmuxdSocketPath: String
     let hasNetworkDevice: Bool
     let isBalloonEnabled: Bool
+    let isACPowerOnly: Bool
     let isDFU: Bool
 
     private struct SessionHandle: @unchecked Sendable {
@@ -128,6 +130,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         usbmuxdSocketPath = usbmuxdSockPath
         hasNetworkDevice = (netFD ?? -1) >= 0
         isBalloonEnabled = balloonEnabled
+        isACPowerOnly = !options.hasInternalBattery
         isDFU = options.isDFU
         memoryMB = options.memorySize / (1024 * 1024)
 
@@ -143,6 +146,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
         let tier4Plan = Tier4SessionPlan(
             disableBalloon: !balloonEnabled,
+            acPowerOnly: !options.hasInternalBattery,
             dfuMode: options.isDFU,
             usbSocketPath: usbSockPath,
             usbmuxdSocketPath: usbmuxdSockPath,
@@ -238,6 +242,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             cfg.min_memory_bytes = 0
         }
         cfg.disable_balloon = plan.disableBalloon
+        cfg.ac_power_only = plan.acPowerOnly
         cfg.dfu_mode = plan.dfuMode
         cfg.usb_sock = own(plan.usbSocketPath)
         cfg.usbmuxd_sock = own(plan.usbmuxdSocketPath)

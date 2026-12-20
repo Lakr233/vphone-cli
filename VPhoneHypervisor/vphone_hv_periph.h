@@ -58,11 +58,13 @@ void vphone_pci_input_key(vphone_pci_bus_t *bus, uint16_t keycode, bool down);
 typedef struct vphone_pci_power vphone_pci_power_t;
 
 vphone_pci_power_t *vphone_pci_power_attach(vphone_pci_bus_t *bus);
+vphone_pci_power_t *vphone_pci_power_attach_ex(vphone_pci_bus_t *bus, bool ac_only);
 void                vphone_pci_power_destroy(vphone_pci_power_t *p);
 void                vphone_pci_power_set(vphone_pci_power_t *p,
                                          double charge,
                                          bool external_power,
                                          bool is_charging);
+bool                vphone_pci_power_is_ac_only(const vphone_pci_power_t *p);
 uint64_t            vphone_pci_power_updates_sent(const vphone_pci_power_t *p);
 
 #define VPHONE_PCI_MAX_IOV          128U

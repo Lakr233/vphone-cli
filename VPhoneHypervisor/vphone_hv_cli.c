@@ -108,6 +108,7 @@ static void print_usage(const char *prog) {
            "  --no-sep | --sep-early | --sep-lazy   OpenSEP startup mode (default: lazy)\n"
            "  --no-pci | --no-pg          Disable VirtIO-PCI or ParavirtualizedGraphics\n"
            "  --no-balloon                Disable VirtIO memory balloon device\n"
+           "  --ac-only                   Present power source as AC-only (no internal battery)\n"
            "  --headless                  Run without an interactive GUI window\n"
            "  --stdin-rx                  Enable PL011 UART stdin reader\n"
            "  --gdb-port <port>           Enable loopback GDB RSP stub (0=ephemeral, >0=fixed)\n"
@@ -163,6 +164,7 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--no-pci")) vphone_hv_g_use_pci = false;
         else if (!strcmp(a, "--no-pg")) vphone_hv_g_use_pg = false;
         else if (!strcmp(a, "--no-balloon")) vphone_hv_g_disable_balloon = true;
+        else if (!strcmp(a, "--ac-only")) vphone_hv_g_ac_power_only = true;
         else if (!strcmp(a, "--headless")) vphone_hv_g_headless = true;
         else if (!strcmp(a, "--stdin-rx")) vphone_hv_g_enable_stdin_rx = true;
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) vphone_hv_g_verbose = true;

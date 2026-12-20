@@ -28,7 +28,8 @@ uint64_t vphone_hv_g_dram_base = VPHONE_DRAM_BASE, vphone_hv_g_dram_size = 2048U
          vphone_hv_g_boot_cntvct = 0ULL;
 int vphone_hv_g_wd_sec = 14, vphone_hv_g_net_fd = -1, vphone_hv_g_gdb_port = -1, vphone_hv_g_ram_fd = -1;
 bool vphone_hv_g_boot_disk = false, vphone_hv_g_dfu_mode = false, vphone_hv_g_use_pci = true, vphone_hv_g_use_pg = true, vphone_hv_g_sepos_preboot = false, vphone_hv_g_verbose = false,
-     vphone_hv_g_disk_explicit = false, vphone_hv_g_headless = false, vphone_hv_g_enable_stdin_rx = false, vphone_hv_g_close_net_fd = false, vphone_hv_g_disable_balloon = false;
+     vphone_hv_g_disk_explicit = false, vphone_hv_g_headless = false, vphone_hv_g_enable_stdin_rx = false, vphone_hv_g_close_net_fd = false, vphone_hv_g_disable_balloon = false,
+     vphone_hv_g_ac_power_only = false;
 bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_has_amair = false, vphone_hv_g_has_afsr0 = false, vphone_hv_g_has_mdccint = false;
 atomic_int vphone_hv_g_use_sep = 3, vphone_hv_g_wd_fired = 0, vphone_hv_g_clean_exit = 0, vphone_hv_g_reboot_requested = 0, vphone_hv_g_sep_ie_pulsed = 0, vphone_hv_g_sptm_rewritten = 1;
 uint8_t vphone_hv_g_bmh[48] = {0};
@@ -142,6 +143,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_enable_stdin_rx = false;
     vphone_hv_g_close_net_fd = false;
     vphone_hv_g_disable_balloon = false;
+    vphone_hv_g_ac_power_only = false;
     vphone_avp_accel_reset_stats();
     vphone_hv_g_has_csv2_2 = vphone_hv_g_has_dbg45 = vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = false;
     g_hv_vm_created = false;
@@ -464,7 +466,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             vphone_pci_attach_balloon(vphone_hv_g_pci, vphone_hv_g_min_dram_size);
         }
         if (!vphone_hv_g_dfu_mode) {
-            vphone_hv_g_power = vphone_pci_power_attach(vphone_hv_g_pci);
+            vphone_hv_g_power = vphone_pci_power_attach_ex(vphone_hv_g_pci, vphone_hv_g_ac_power_only);
         }
         if (!vphone_hv_g_dfu_mode && vphone_hv_g_virtio_fs_path && vphone_hv_g_virtio_fs_path[0]) {
             const char *fs_tag = (vphone_hv_g_virtio_fs_tag && vphone_hv_g_virtio_fs_tag[0])
