@@ -280,6 +280,7 @@ static bool ctx_start(struct blk_ctx *c) {
 }
 
 void *vphone_pci_int_blkio_worker(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_pci_dev_t *dev = arg;
     struct vphone_pci_blkio *b = dev->u.blk.engine;
     struct blk_ctx *batch[BATCH_MAX];

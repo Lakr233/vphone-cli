@@ -17,6 +17,7 @@ static void on_sig(int sig) { (void)sig; atomic_store_explicit(&vphone_hv_g_wd_f
 
 static void *watchdog(void *arg) {
     (void)arg;
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY);
     struct timespec end_ts = {0};
     bool wd_expired = false;
     if (vphone_hv_g_wd_sec > 0) { clock_gettime(CLOCK_MONOTONIC, &end_ts); end_ts.tv_sec += vphone_hv_g_wd_sec; }
@@ -119,6 +120,8 @@ static void print_usage(const char *prog) {
            "  --gdb-port <port>           Enable loopback GDB RSP stub (0=ephemeral, >0=fixed)\n"
            "  --width <W> --height <H>    PGDisplay dimensions (default: 1488x2266)\n"
            "  --png <path>                Export rendered PGDisplay frame to PNG on exit\n"
+           "  --bench-json <path>         Write structured VMM telemetry JSON on exit\n"
+           "  --no-aot-cache              Disable persistent AOT firmware translation cache\n"
            "  --vsock-sock <path>         Host Unix socket bridged to guest CID 3:1339 (default: /tmp/vphone_vsock.sock)\n"
            "  --camera-sock <path>        Optional host Unix socket bridged to guest CID 3:1338\n"
            "  --usb-sock <path>           Optional AF_UNIX socket for VirtualUSB DFU/Recovery RPC\n"
@@ -171,6 +174,7 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--no-balloon")) vphone_hv_g_disable_balloon = true;
         else if (!strcmp(a, "--ac-only")) vphone_hv_g_ac_power_only = true;
         else if (!strcmp(a, "--headless")) vphone_hv_g_headless = true;
+        else if (!strcmp(a, "--no-aot-cache")) vphone_hv_g_no_aot_cache = true;
         else if (!strcmp(a, "--snapshot-load") && v) vphone_hv_g_snapshot_load_dir = argv[++i];
         else if (!strcmp(a, "--stdin-rx")) vphone_hv_g_enable_stdin_rx = true;
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) vphone_hv_g_verbose = true;
@@ -180,6 +184,7 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--nvram")) vphone_hv_g_nvram_path = argv[++i];
         else if (!strcmp(a, "--cmdline")) vphone_hv_g_cmdline = argv[++i];
         else if (!strcmp(a, "--png")) vphone_hv_g_png_path = argv[++i];
+        else if (!strcmp(a, "--bench-json")) vphone_hv_g_bench_json_path = argv[++i];
         else if (!strcmp(a, "--disk")) { vphone_hv_g_disk_path = argv[++i]; vphone_hv_g_disk_explicit = true; }
         else if (!strcmp(a, "--vsock-sock")) vphone_hv_g_vsock_sock = argv[++i];
         else if (!strcmp(a, "--camera-sock")) vphone_hv_g_camera_sock = argv[++i];
@@ -227,10 +232,12 @@ int vphone_hv_cli_main(int argc, char **argv) {
     }
 
     bool run_gui = !vphone_hv_g_headless && vphone_hv_g_use_pg && vphone_hv_g_pg != NULL && vphone_hv_g_wd_sec == 0 && vphone_hv_g_png_path == NULL;
-    printf("[VMM] smp=%u dram=%lluMB entry=0x%llx ec0=0x%llx sign=0x%llx ret=0x%llx wd=%ds gui=%d net_fd=%d gdb_port=%d hw_regs=dbg45:%d,csv2_2:%d,amair:%d,afsr0:%d,mdccint:%d,scxtnum0:%d\n",
+    char qos_sum[64] = {0};
+    vphone_hv_qos_summary(qos_sum, sizeof(qos_sum));
+    printf("[VMM] smp=%u dram=%lluMB entry=0x%llx ec0=0x%llx sign=0x%llx ret=0x%llx wd=%ds gui=%d net_fd=%d gdb_port=%d qos=%s hw_regs=dbg45:%d,csv2_2:%d,amair:%d,afsr0:%d,mdccint:%d,scxtnum0:%d,scxtnum1:%d\n",
            vphone_hv_g_smp_cpus, vphone_hv_g_dram_size >> 20, sptm_entry_pa, vctx.hooks.el0_ec0_hook_va, vctx.hooks.ml_sign_state_va, vctx.hooks.el0_ec0_ret_va, vphone_hv_g_wd_sec, run_gui ? 1 : 0, orig_net_fd,
-           vphone_hv_g_gdb ? vphone_gdb_get_port(vphone_hv_g_gdb) : -1,
-           vphone_hv_g_has_dbg45 ? 1 : 0, vphone_hv_g_has_csv2_2 ? 1 : 0, vphone_hv_g_has_amair ? 1 : 0, vphone_hv_g_has_afsr0 ? 1 : 0, vphone_hv_g_has_mdccint ? 1 : 0, vphone_hv_g_has_scxtnum0 ? 1 : 0);
+           vphone_hv_g_gdb ? vphone_gdb_get_port(vphone_hv_g_gdb) : -1, qos_sum,
+           vphone_hv_g_has_dbg45 ? 1 : 0, vphone_hv_g_has_csv2_2 ? 1 : 0, vphone_hv_g_has_amair ? 1 : 0, vphone_hv_g_has_afsr0 ? 1 : 0, vphone_hv_g_has_mdccint ? 1 : 0, vphone_hv_g_has_scxtnum0 ? 1 : 0, vphone_hv_g_has_scxtnum1 ? 1 : 0);
 
     pthread_t wd_th; pthread_create(&wd_th, NULL, watchdog, NULL);
     cpu0_worker_arg_t c0 = { .vctx = &vctx, .entry_pa = sptm_entry_pa, .ba_pa = ba_pa, .stop_ui = run_gui, .rc = 0 };

@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 /* ---- VirtIO-blk Backend ---- */
@@ -60,6 +61,37 @@ static bool blk_hva_to_gpa(const vphone_pci_bus_t *bus, const uint8_t *hva, uint
     return true;
 }
 
+static uint8_t blk_io_iov_exact(int fd, struct iovec *iov, int iovcnt, uint64_t off, bool do_write) {
+    while (iovcnt > 0) {
+        ssize_t n = do_write ? pwritev(fd, iov, iovcnt, (off_t)off)
+                             : preadv(fd, iov, iovcnt, (off_t)off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return BLK_S_IOERR;
+        if (n == 0) {
+            if (!do_write) {
+                for (int i = 0; i < iovcnt; i++) {
+                    if (iov[i].iov_len > 0) memset(iov[i].iov_base, 0, iov[i].iov_len);
+                }
+            }
+            break;
+        }
+        size_t rem = (size_t)n;
+        off += (uint64_t)rem;
+        while (iovcnt > 0 && rem > 0) {
+            if (rem >= iov[0].iov_len) {
+                rem -= iov[0].iov_len;
+                iov++;
+                iovcnt--;
+            } else {
+                iov[0].iov_base = (uint8_t *)iov[0].iov_base + rem;
+                iov[0].iov_len -= rem;
+                rem = 0;
+            }
+        }
+    }
+    return BLK_S_OK;
+}
+
 static uint8_t blk_io_guest_segment(
     vphone_pci_bus_t *bus,
     int blk_fd,
@@ -74,6 +106,9 @@ static uint8_t blk_io_guest_segment(
         return BLK_S_IOERR;
     }
     uint64_t rel = gpa - bus->dram_base;
+    if (bus->ram_shared) {
+        return blk_io_exact(blk_fd, bus->ram_shared + rel, len, disk_off, is_write);
+    }
     if (bus->ram_fd >= 0) {
         uint64_t aligned_off = rel & ~(VPHONE_PAGE_SZ - 1ULL);
         uint64_t pad = rel - aligned_off;
@@ -106,13 +141,46 @@ static uint8_t blk_io_guest_segments(
 ) {
     if (nseg == 0U) return BLK_S_OK;
     if (!bus) return BLK_S_IOERR;
-    if (bus->ram_fd < 0) {
-        for (uint32_t i = 0; i < nseg; i++) {
-            uint8_t st = blk_io_guest_segment(bus, blk_fd, segs[i].gpa, segs[i].len, segs[i].disk_off, is_write);
+    uint8_t *direct_base = bus->ram_shared ? bus->ram_shared : ((bus->ram_fd < 0) ? bus->guest_ram : NULL);
+    if (direct_base) {
+        struct iovec iov[VIRTIO_MAX_IOV];
+        for (uint32_t i = 0; i < nseg;) {
+            if (segs[i].len == 0U) { i++; continue; }
+            if (segs[i].gpa < bus->dram_base ||
+                (uint64_t)segs[i].len > bus->dram_size ||
+                (segs[i].gpa - bus->dram_base) > bus->dram_size - (uint64_t)segs[i].len) {
+                return BLK_S_IOERR;
+            }
+            uint64_t run_off = segs[i].disk_off;
+            uint64_t run_bytes = (uint64_t)segs[i].len;
+            int niov = 0;
+            iov[niov].iov_base = direct_base + (segs[i].gpa - bus->dram_base);
+            iov[niov].iov_len = segs[i].len;
+            niov++;
+            uint32_t j = i + 1U;
+            while (j < nseg && niov < VIRTIO_MAX_IOV) {
+                if (segs[j].len == 0U) { j++; continue; }
+                if (segs[j].disk_off != run_off + run_bytes) break;
+                if (segs[j].gpa < bus->dram_base ||
+                    (uint64_t)segs[j].len > bus->dram_size ||
+                    (segs[j].gpa - bus->dram_base) > bus->dram_size - (uint64_t)segs[j].len) {
+                    return BLK_S_IOERR;
+                }
+                iov[niov].iov_base = direct_base + (segs[j].gpa - bus->dram_base);
+                iov[niov].iov_len = segs[j].len;
+                niov++;
+                run_bytes += (uint64_t)segs[j].len;
+                j++;
+            }
+            uint8_t st = (niov == 1)
+                ? blk_io_exact(blk_fd, (uint8_t *)iov[0].iov_base, (uint32_t)iov[0].iov_len, run_off, is_write)
+                : blk_io_iov_exact(blk_fd, iov, niov, run_off, is_write);
             if (st != BLK_S_OK) return st;
+            i = j;
         }
         return BLK_S_OK;
     }
+    if (bus->ram_fd < 0) return BLK_S_IOERR;
     for (uint32_t i = 0; i < nseg;) {
         if (segs[i].len == 0U) { i++; continue; }
         if (segs[i].gpa < bus->dram_base ||
@@ -314,6 +382,7 @@ static void blk_exec_chain(
 typedef struct { uint16_t head; vq_chain_t chain; uint8_t status; uint32_t used_len; } blk_req_t;
 
 static void *blk_worker_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_pci_dev_t *dev = arg;
     blk_req_t batch[BLK_BATCH_MAX];
     while (1) {

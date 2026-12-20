@@ -28,6 +28,7 @@ apps.unregister_dir	always	directory:string!	unregister every app in `<directory
 apps.url_schemes	never	-	-	schemes:object*	read
 audio.host_latency	never	seconds:number	-	changed:boolean?,seconds:number	read
 audio.state	never	-	-	active_category:string?,active_muted:boolean?,active_volume:number?,error:string~	read
+benchmark.run	never	profile:string	-	cpu:object,duration_sec:number,gpu:object,guest:object,profile:string,storage:object	excluded:long benchmark
 audio.volume	never	value:number,category:string	-	category:string,volume:number	read
 bootstrap.firmware	never	-	-	dpkg_database_updated:boolean,firmware_version:string,jbroot:string,layout:string	excluded:needs an installed bootstrap
 bootstrap.inspect	never	-	-	installed:boolean,jbroot:string?,layout:string?,roots:array	read

@@ -11,6 +11,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
+#import <mach/mach_time.h>
 #import <stdatomic.h>
 #import <stdlib.h>
 
@@ -361,7 +362,11 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
                     s->_frameDirty = true;
                 }
                 pthread_mutex_unlock(&s->_frameLock);
-                atomic_fetch_add_explicit(&s->_frameCount, 1ULL, memory_order_relaxed);
+                if (atomic_fetch_add_explicit(&s->_frameCount, 1ULL, memory_order_relaxed) == 0ULL) {
+                    uint64_t zero = 0ULL;
+                    atomic_compare_exchange_strong_explicit(&s->_firstFrameTicks, &zero, mach_absolute_time(),
+                                                            memory_order_release, memory_order_relaxed);
+                }
             }
         };
 
@@ -482,6 +487,11 @@ void vphone_pg_mmio_write(vphone_pg_bridge_t *pg, uint64_t ipa, uint32_t sz, uin
 uint64_t vphone_pg_frame_count(const vphone_pg_bridge_t *pg) {
     VPhonePGBridgeObj *obj = pg_obj(pg);
     return obj ? atomic_load_explicit(&obj->_frameCount, memory_order_relaxed) : 0ULL;
+}
+
+uint64_t vphone_pg_first_frame_ticks(const vphone_pg_bridge_t *pg) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    return obj ? atomic_load_explicit(&obj->_firstFrameTicks, memory_order_acquire) : 0ULL;
 }
 
 static void vphone_pg_free_pixels(void *info, const void *data, size_t size) {

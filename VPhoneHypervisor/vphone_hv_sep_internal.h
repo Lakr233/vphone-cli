@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vphone_hv.h"
+#include "vphone_hv_qos.h"
 
 #include <sched.h>
 #include <stdatomic.h>

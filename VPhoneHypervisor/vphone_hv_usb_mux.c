@@ -192,6 +192,7 @@ bool vphone_usb_int_mux_send_tcp_packet(
 }
 
 void *vphone_usb_int_mux_rx_worker_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_usb_t *usb = (vphone_usb_t *)arg;
     uint8_t *rx = (uint8_t *)malloc(MUX_BULK_BUF_SZ);
     if (!rx) return NULL;
@@ -389,6 +390,7 @@ static void usbmux_reset_and_close_client(vphone_usb_t *usb, usbmux_client_t *cl
 }
 
 void *vphone_usb_int_usbmuxd_server_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_usb_t *usb = (vphone_usb_t *)arg;
     int zwp_backoff_ms = 1;
 

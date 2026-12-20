@@ -35,6 +35,7 @@ extension GuestAPI {
             .make(VisionOSImmersionMethod.self, executeVisionOSImmersion),
             .make(ScriptMethod.self, executeScript),
             .make(CryptexMethod.self, executeCryptex),
+            .make(BenchmarkMethod.self, executeBenchmark),
         ]
     }
 }

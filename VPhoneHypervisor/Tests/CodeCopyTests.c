@@ -2,13 +2,14 @@
  * vphone_hv_shadow.c; the two Hypervisor calls it makes are replaced, so no VM is needed. */
 #define _DARWIN_C_SOURCE
 #include "../vphone_hv.h"
+#include "../vphone_hv_xlat.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define DRAM      0x80000000ULL
-#define PAGES     1024U
+#define PAGES     3072U
 #define PA(n)     (DRAM + (uint64_t)(n) * VPHONE_PAGE_SZ)
 #define PA_MASK   0x0000ffffffffc000ULL
 #define VA        0x180400000ULL
@@ -16,6 +17,12 @@
 #define SPRR0_RO  0x2ULL /* index 0: EL0 may only read */
 #define READ_SPRR 0xd53ef1a3U /* mrs x3, SPRR_PERM_EL0 */
 #define READ_COPY 0xd53bd0e3U /* mrs x3, SCXTNUM_EL0 */
+#define X1_PACIB  0xdac1a7feU /* pacibsppc */
+#define X1_RETAB  (0x5520001fU | (4U << 5)) /* retabsppc #-16 (4 words back) */
+#define X1_ADDPT  0x9a022020U /* addpt x0, x1, x2 */
+#define N_PACIB   0xd503237fU /* pacibsp */
+#define N_RETAB   0xd65f0fffU /* retab */
+#define N_ADDX    0x8b020020U /* add x0, x1, x2 */
 
 enum { L1 = 1, L2, L3, CODE, OTHER };
 
@@ -30,8 +37,12 @@ hv_return_t fake_vm_map(void *addr, uint64_t ipa, size_t size, hv_memory_flags_t
 hv_return_t fake_vm_unmap(uint64_t ipa, size_t size);
 hv_return_t fake_vm_map(void *addr, uint64_t ipa, size_t size, hv_memory_flags_t flags) {
     (void)size;
-    if (flags & HV_MEMORY_EXEC) { CHECK(!(flags & HV_MEMORY_WRITE)); copies = addr; copies_ipa = ipa; }
-    else if (!arena) arena = addr;
+    if (flags & HV_MEMORY_EXEC) {
+        CHECK(!(flags & HV_MEMORY_WRITE));
+        if (!copies) { copies = addr; copies_ipa = ipa; }
+    } else if (!arena) {
+        arena = addr;
+    }
     return HV_SUCCESS;
 }
 hv_return_t fake_vm_unmap(uint64_t ipa, size_t size) { (void)ipa; (void)size; return HV_SUCCESS; }
@@ -129,15 +140,63 @@ static void ignores_page_without_sprr_read(void) {
 
 static void code_still_runs_when_there_is_no_room(void) {
     uint32_t made = 0;
-    for (uint32_t i = 0; i < 300U; i++) {
+    for (uint32_t i = 0; i < 2100U; i++) {
         uint64_t va = VA + (uint64_t)i * VPHONE_PAGE_SZ, pa = PA(16U + i);
         fill_code(pa, 4096U * (i + 1U));
-        map_at(va, pa); changed(va);
+        if (((va >> 25) & 0x7ffU) != ((VA >> 25) & 0x7ffU)) {
+            uint64_t l3_pa = PA(2500U + ((va >> 25) & 0xfU));
+            page(PA(L2))[(va >> 25) & 0x7ffU] = l3_pa | 3ULL;
+            page(l3_pa)[(va >> 14) & 0x7ffU] = pa | 3ULL;
+        } else {
+            map_at(va, pa);
+        }
+        changed(va);
         bool ok = vphone_shadow_copy_code(sh, PA(L1), va, pa);
         made += ok;
         CHECK(ok ? shadow_at(SPRR0, va) >= copies_ipa : shadow_at(SPRR0, va) == pa);
     }
-    CHECK(made == copy_count() && made > 0U && made < 300U);
+    CHECK(made == copy_count() && made == 2048U);
+}
+
+static void x1_paired_and_standalone_lowering_leaves_guest_untouched(void) {
+    for (uint32_t i = 0; i < VPHONE_PAGE_SZ / 4U; i++) insns(PA(OTHER))[i] = 0x91000000U + i;
+    insns(PA(OTHER))[10] = X1_PACIB;
+    insns(PA(OTHER))[14] = X1_RETAB;
+    insns(PA(OTHER))[20] = X1_ADDPT;
+    insns(PA(OTHER))[25] = READ_SPRR;
+    uint8_t before[VPHONE_PAGE_SZ];
+    memcpy(before, page(PA(OTHER)), sizeof(before));
+    map_at(VA, PA(OTHER)); changed(VA);
+    /* First fault hits PACIBSPPC at index 10 -> lowers pair (10, 14) and SPRR read (25). */
+    CHECK(vphone_shadow_copy_x1_code(sh, PA(L1), VA + 40U, PA(OTHER) + 40U, 10U, true));
+    CHECK(memcmp(before, page(PA(OTHER)), sizeof(before)) == 0);
+    uint64_t at = shadow_at(SPRR0, VA);
+    CHECK(at >= copies_ipa && copy_count() == 1U);
+    CHECK(insn_at(at, 10) == N_PACIB && insn_at(at, 14) == N_RETAB && insn_at(at, 25) == READ_COPY);
+    CHECK(insn_at(at, 20) == X1_ADDPT);
+    /* Second fault on standalone ADDPT at index 20 updates the SAME copy slot in-place. */
+    CHECK(vphone_shadow_copy_x1_code(sh, PA(L1), VA + 80U, PA(OTHER) + 80U, 20U, true));
+    CHECK(shadow_at(SPRR0, VA) == at && copy_count() == 1U);
+    CHECK(insn_at(at, 20) == N_ADDX);
+    CHECK(memcmp(before, page(PA(OTHER)), sizeof(before)) == 0);
+}
+
+static void gfni_emulation_matches_gf2p8(void) {
+    uint8_t vd[16] = {0x57, 0x01, 0x02, 0x00, 0xff, 0x80, 0x13, 0x53, 0xaa, 0x55, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+    uint8_t vn[16] = {0x83, 0x01, 0x02, 0xff, 0x01, 0x02, 0x00, 0xca, 0x01, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01};
+    CHECK(vphone_xlat_is_gfni_insn(0x00201C20U));
+    CHECK(vphone_xlat_emulate_gfni(0x00201C20U, vd, vn));
+    /* AES field: 0x57 * 0x83 = 0xc1, 0x53 * 0xca = 0x01, 0x80 * 0x02 = 0x1b */
+    CHECK(vd[0] == 0xc1U && vd[1] == 0x01U && vd[2] == 0x04U && vd[3] == 0x00U && vd[5] == 0x1bU && vd[7] == 0x01U);
+    /* Identity matrix affine transform preserves input bytes. */
+    uint8_t idmat[16] = {0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01,
+                         0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01};
+    uint8_t x[16] = {0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0,
+                     0x0f, 0xed, 0xcb, 0xa9, 0x87, 0x65, 0x43, 0x21};
+    uint8_t orig_x[16];
+    memcpy(orig_x, x, 16);
+    CHECK(vphone_xlat_emulate_gfni(0x00201820U, x, idmat));
+    CHECK(memcmp(x, orig_x, 16) == 0);
 }
 
 int main(void) {
@@ -146,7 +205,8 @@ int main(void) {
     void (*tests[])(void) = {
         guest_page_stays_as_it_is, only_what_el0_may_run_leads_to_the_copy, page_used_for_something_else_loses_its_copy,
         same_contents_share_a_copy, refuses_an_address_that_moved, ignores_page_without_sprr_read,
-        code_still_runs_when_there_is_no_room,
+        code_still_runs_when_there_is_no_room, x1_paired_and_standalone_lowering_leaves_guest_untouched,
+        gfni_emulation_matches_gf2p8,
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) { setup(); tests[i](); vphone_shadow_destroy(sh); }
     free(ram);

@@ -80,14 +80,50 @@ static bool verify_cache_fd(int fd, const uint8_t *expected, size_t len) {
     return match;
 }
 
-static bool map_cached_ro_range(int dir_fd, uint64_t gpa, const uint8_t *buf, uint64_t len) {
+static bool map_cached_ro_fd(int fd, uint64_t gpa, uint64_t len) {
+    if (fd < 0 || !len || len > (uint64_t)UINT32_MAX || g_ro_seg_cnt >= MAX_RO_CACHE_SEGS ||
+        (gpa & (VPHONE_PAGE_SZ - 1ULL)) != 0ULL || (len & (VPHONE_PAGE_SZ - 1ULL)) != 0ULL) {
+        return false;
+    }
+    size_t npages = (size_t)(len / VPHONE_PAGE_SZ);
+    uint16_t *promoted = calloc(npages ? npages : 1U, sizeof(*promoted));
+    if (!promoted) return false;
+
+    uint64_t ram_off = gpa - vphone_hv_g_dram_base;
+    /* XNU AppleHV requires MAP_PRIVATE (VM_INHERIT_COPY) on O_RDONLY file vnodes for Stage-2
+     * hv_vm_map(HV_MEMORY_READ | HV_MEMORY_EXEC), and ParavirtualizedGraphics / Metal IOGPUMemory
+     * requires PROT_READ | PROT_WRITE across the full [ram, ram + dram_size] host range. Physical
+     * vnode UBC pages remain 100% Clean (0 B Dirty) and shared host-wide across VMs because
+     * Stage-2 omits HV_MEMORY_WRITE (trapping any guest write to CoW) and the VMM never writes them. */
+    void *m = mmap(vphone_hv_g_ram + ram_off, (size_t)len, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE, fd, 0);
+    if (m == MAP_FAILED) {
+        free(promoted);
+        if (vphone_hv_g_ram_fd >= 0) {
+            (void)mmap(vphone_hv_g_ram + ram_off, (size_t)len, PROT_READ | PROT_WRITE,
+                       MAP_FIXED | MAP_SHARED, vphone_hv_g_ram_fd, (off_t)ram_off);
+        }
+        return false;
+    }
+    sys_icache_invalidate(vphone_hv_g_ram + ram_off, (size_t)len);
+
+    /* Defer Stage-2 mapping to vphone_hv_boot_map_dram() as a single contiguous RX extent per
+     * segment so we stay well within AppleHV's per-VM Stage-2 VMA table capacity. */
+    pthread_mutex_lock(&g_ro_cache_lock);
+    g_ro_segs[g_ro_seg_cnt++] = (ro_cache_seg_t){ gpa, len, promoted, false };
+    pthread_mutex_unlock(&g_ro_cache_lock);
+    return true;
+}
+
+static bool map_cached_ro_range(int dir_fd, uint64_t gpa, const uint8_t *buf, uint64_t len,
+                                char out_fname[72]) {
+    if (out_fname) out_fname[0] = '\0';
     if (dir_fd < 0 || !len || len > (uint64_t)UINT32_MAX || g_ro_seg_cnt >= MAX_RO_CACHE_SEGS ||
         (gpa & (VPHONE_PAGE_SZ - 1ULL)) != 0ULL || (len & (VPHONE_PAGE_SZ - 1ULL)) != 0ULL) {
         return false;
     }
     uint8_t digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(buf, (CC_LONG)len, digest);
-    char fname[80];
+    char fname[72];
     static const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
         fname[i * 2] = hex[(digest[i] >> 4) & 0xfU];
@@ -118,50 +154,54 @@ static bool map_cached_ro_range(int dir_fd, uint64_t gpa, const uint8_t *buf, ui
     }
     if (fd < 0) return false;
 
-    size_t npages = (size_t)(len / VPHONE_PAGE_SZ);
-    uint16_t *promoted = calloc(npages ? npages : 1U, sizeof(*promoted));
-    if (!promoted) { close(fd); return false; }
-
-    uint64_t ram_off = gpa - vphone_hv_g_dram_base;
-    /* XNU AppleHV requires MAP_PRIVATE (VM_INHERIT_COPY) on O_RDONLY file vnodes for Stage-2
-     * hv_vm_map(HV_MEMORY_READ | HV_MEMORY_EXEC), and ParavirtualizedGraphics / Metal IOGPUMemory
-     * requires PROT_READ | PROT_WRITE across the full [ram, ram + dram_size] host range. Physical
-     * vnode UBC pages remain 100% Clean (0 B Dirty) and shared host-wide across VMs because
-     * Stage-2 omits HV_MEMORY_WRITE (trapping any guest write to CoW) and the VMM never writes them. */
-    void *m = mmap(vphone_hv_g_ram + ram_off, (size_t)len, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE, fd, 0);
+    bool mapped = map_cached_ro_fd(fd, gpa, len);
     close(fd);
-    if (m == MAP_FAILED) {
-        free(promoted);
-        if (vphone_hv_g_ram_fd >= 0) {
-            (void)mmap(vphone_hv_g_ram + ram_off, (size_t)len, PROT_READ | PROT_WRITE,
-                       MAP_FIXED | MAP_SHARED, vphone_hv_g_ram_fd, (off_t)ram_off);
-        }
-        return false;
-    }
-    sys_icache_invalidate(vphone_hv_g_ram + ram_off, (size_t)len);
-
-    /* Defer Stage-2 mapping to vphone_hv_boot_map_dram() as a single contiguous RX extent per
-     * segment so we stay well within AppleHV's per-VM Stage-2 VMA table capacity. */
-    pthread_mutex_lock(&g_ro_cache_lock);
-    g_ro_segs[g_ro_seg_cnt++] = (ro_cache_seg_t){ gpa, len, promoted, false };
-    pthread_mutex_unlock(&g_ro_cache_lock);
-    return true;
+    if (mapped && out_fname) memcpy(out_fname, fname, 69);
+    return mapped;
 }
 
-static void stage_ro_segment(int dir_fd, uint64_t seg_pa, const uint8_t *seg_buf, uint64_t seg_sz) {
+typedef struct {
+    uint64_t gpa;
+    uint64_t len;
+    uint64_t head_len;
+    uint64_t al_start;
+    uint64_t al_len;
+    uint64_t tail_pa;
+    uint64_t tail_len;
+    uint64_t head_mut_off;
+    uint64_t tail_mut_off;
+    char     seg_fname[72];
+} aot_ro_desc_t;
+
+static void stage_ro_segment(int dir_fd, uint64_t seg_pa, const uint8_t *seg_buf, uint64_t seg_sz,
+                             aot_ro_desc_t *out_desc, bool *out_all_cached) {
+    if (out_desc) memset(out_desc, 0, sizeof(*out_desc));
     if (!seg_buf || seg_sz == 0ULL) return;
     uint64_t db = vphone_hv_g_dram_base;
     uint64_t al_start = VPHONE_ALIGN16K(seg_pa);
     uint64_t al_end = (seg_pa + seg_sz) & ~(uint64_t)(VPHONE_PAGE_SZ - 1ULL);
+    if (out_desc) {
+        out_desc->gpa = seg_pa;
+        out_desc->len = seg_sz;
+    }
 
     if (al_start > seg_pa) {
         uint64_t head_len = (al_start < seg_pa + seg_sz) ? (al_start - seg_pa) : seg_sz;
         memcpy(vphone_hv_g_ram + (seg_pa - db), seg_buf, (size_t)head_len);
+        if (out_desc) out_desc->head_len = head_len;
     }
     if (al_end > al_start) {
         uint64_t al_len = al_end - al_start;
         const uint8_t *al_buf = seg_buf + (al_start - seg_pa);
-        if (!map_cached_ro_range(dir_fd, al_start, al_buf, al_len)) {
+        char fname[72];
+        if (map_cached_ro_range(dir_fd, al_start, al_buf, al_len, fname)) {
+            if (out_desc) {
+                out_desc->al_start = al_start;
+                out_desc->al_len = al_len;
+                memcpy(out_desc->seg_fname, fname, sizeof(fname));
+            }
+        } else {
+            if (out_all_cached) *out_all_cached = false;
             memcpy(vphone_hv_g_ram + (al_start - db), al_buf, (size_t)al_len);
             sys_icache_invalidate(vphone_hv_g_ram + (al_start - db), (size_t)al_len);
         }
@@ -169,6 +209,10 @@ static void stage_ro_segment(int dir_fd, uint64_t seg_pa, const uint8_t *seg_buf
     if (al_end >= al_start && seg_pa + seg_sz > al_end) {
         uint64_t tail_len = (seg_pa + seg_sz) - al_end;
         memcpy(vphone_hv_g_ram + (al_end - db), seg_buf + (al_end - seg_pa), (size_t)tail_len);
+        if (out_desc) {
+            out_desc->tail_pa = al_end;
+            out_desc->tail_len = tail_len;
+        }
     }
 }
 
@@ -365,6 +409,7 @@ static void rewrite_gxf_insns(uint8_t *buf, size_t len, uint32_t flags) {
                  (vphone_hv_g_has_amair && (w & 0xffffffe0U) == 0xd518a300U) ||
                  (w & 0xffffffe0U) == 0xd518d020U ||
                  (vphone_hv_g_has_scxtnum0 && (w & 0xffffffe0U) == 0xd51bd0e0U) ||
+                 (vphone_hv_g_has_dbg45 && vphone_hv_g_has_scxtnum1 && (w & 0xffffffe0U) == 0xd518d0e0U) ||
                  (vphone_hv_g_has_csv2_2 && ((w & 0xffffffe0U) == 0xd51bd0e0U || (!vphone_hv_g_has_dbg45 && (w & 0xffffffe0U) == 0xd518d0e0U))) ||
                  (vphone_hv_g_has_dbg45 && ((w & 0xffffffe0U) == 0xd5100480U || (w & 0xffffffe0U) == 0xd5100580U ||
                   (w & 0xffffffe0U) == 0xd51004a0U || (w & 0xffffffe0U) == 0xd51005a0U)))) nw = 0xd503201fU;
@@ -378,6 +423,7 @@ static void rewrite_gxf_insns(uint8_t *buf, size_t len, uint32_t flags) {
             else if (vphone_hv_g_has_mdccint && key == 0xd51efa80U) nw = 0xd5100200U | rt; /* MSR ASPSR_GL1 -> MDCCINT_EL1 */
             else if ((vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum0) && key == 0xd53ef1a0U) nw = 0xd53bd0e0U | rt; /* MRS SPRR_PERM_EL0 -> SCXTNUM_EL0 */
             else if (vphone_hv_g_has_amair && key == 0xd53ef1c0U) nw = 0xd538a300U | rt; /* MRS SPRR_PERM_EL1 -> AMAIR_EL1 */
+            else if (vphone_hv_scxt1_backs_sprr1() && key == 0xd53ef1c0U) nw = 0xd538d0e0U | rt; /* MRS SPRR_PERM_EL1 -> SCXTNUM_EL1 */
             else if (key == 0xd53cf080U) nw = 0xd2800220U | rt; /* MRS S3_4_c15_c0_4 -> MOVZ Xt, #0x11 */
             else if (key == 0xd51cf080U) nw = 0xd503201fU;      /* MSR S3_4_c15_c0_4 -> NOP */
             else if (vphone_hv_g_has_dbg45 && key == 0xd53efa60U) nw = 0xd5300580U | rt; /* MRS SPSR_GL1 -> DBGBVR5_EL1 */
@@ -395,6 +441,10 @@ static void rewrite_gxf_insns(uint8_t *buf, size_t len, uint32_t flags) {
                 if (idx == vphone_hv_g_s3_desc_cnt && vphone_hv_g_s3_desc_cnt < MAX_S3_DESCS) vphone_hv_g_s3_descs[vphone_hv_g_s3_desc_cnt++] = key;
                 nw = 0xd4000002U | ((0x8000U | (idx << 5) | rt) << 5);
             }
+        } else if ((flags & RW_TTBR0) && vphone_hv_scxt1_backs_ttbr0() && (w & 0xffffffe0U) == 0xd5382000U) {
+            nw = 0xd538d0e0U | (w & 0x1fU); /* MRS TTBR0_EL1 -> SCXTNUM_EL1 */
+        } else if ((flags & RW_TTBR0) && vphone_hv_g_has_dbg45 && vphone_hv_g_has_scxtnum1 && (w & 0xffffffe0U) == 0xd518d0e0U) {
+            nw = 0xd503201fU; /* MSR SCXTNUM_EL1 -> NOP */
         } else for (size_t i = 0; i < sizeof(tbl) / sizeof(tbl[0]); i++) {
             if ((flags & tbl[i].flag) && (w & tbl[i].mask) == tbl[i].match) { nw = 0xd4000002U | ((tbl[i].hvc_base + (w & 0x1fU)) << 5); break; }
         }
@@ -766,6 +816,327 @@ bool vphone_hv_boot_load_dfu_rom(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_
     return true;
 }
 
+/* ==================== Rosetta-Style Persistent AOT Firmware Cache ==================== */
+
+#define VPHONE_AOT_MAGIC     0x313030544f415056ULL /* "VPAOT001" */
+#define VPHONE_AOT_ABI_VER   1U
+#define VPHONE_AOT_RO_COUNT  7U
+#define VPHONE_AOT_MUT_COUNT 9U
+
+typedef struct {
+    uint64_t magic;
+    uint32_t abi_ver;
+    uint32_t hw_mask;
+    uint64_t dram_base;
+    uint64_t dt_slot;
+    uint64_t rd_slot;
+    uint64_t entry_pa;
+    uint64_t ba_pa;
+    uint64_t sep_stage;
+    uint64_t top_of_k;
+    uint64_t rd_pa;
+    uint64_t tc_sz;
+    uint64_t dt_pa;
+    vphone_macho_layout_t sm, tm, km;
+    uint64_t txm_ro, txm_rx, txm_bx, tc_pa;
+    uint64_t kc_rx, kc_bx, kc_ro, kc_rs;
+    uint64_t sptm_ro, sptm_rx, sptm_rw, sptm_le;
+    uint64_t txm_rw, txm_le, kc_rw, kc_le;
+    vphone_hv_vmm_ctx_t vctx;
+    uint32_t s3_desc_cnt;
+    uint32_t _pad0;
+    uint32_t s3_descs[MAX_S3_DESCS];
+    aot_ro_desc_t ro[VPHONE_AOT_RO_COUNT];
+    struct {
+        uint64_t gpa;
+        uint64_t len;
+        uint64_t mut_off;
+    } mut[VPHONE_AOT_MUT_COUNT];
+    uint64_t mut_file_size;
+} vphone_aot_manifest_t;
+
+static uint32_t aot_current_hw_mask(void) {
+    return (vphone_hv_g_has_dbg45    ? (1U << 0) : 0U) |
+           (vphone_hv_g_has_csv2_2   ? (1U << 1) : 0U) |
+           (vphone_hv_g_has_amair    ? (1U << 2) : 0U) |
+           (vphone_hv_g_has_afsr0    ? (1U << 3) : 0U) |
+           (vphone_hv_g_has_mdccint  ? (1U << 4) : 0U) |
+           (vphone_hv_g_has_scxtnum0 ? (1U << 5) : 0U) |
+           (vphone_hv_g_has_scxtnum1 ? (1U << 6) : 0U);
+}
+
+static bool resolve_fw_candidate(const char *const *names, char *out_path, size_t cap) {
+    for (size_t i = 0; names[i] != NULL; i++) {
+        int n = snprintf(out_path, cap, "%s/%s", vphone_hv_g_fw_dir, names[i]);
+        if (n > 0 && (size_t)n < cap && access(out_path, R_OK) == 0) return true;
+    }
+    return false;
+}
+
+static bool sha256_update_file(CC_SHA256_CTX *ctx, const char *path) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
+        close(fd);
+        return false;
+    }
+    uint64_t fsz = (uint64_t)st.st_size;
+    CC_SHA256_Update(ctx, &fsz, sizeof(fsz));
+    if (fsz > 0ULL) {
+        void *m = mmap(NULL, (size_t)fsz, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (m != MAP_FAILED) {
+            const uint8_t *p = (const uint8_t *)m;
+            size_t rem = (size_t)fsz;
+            while (rem > 0) {
+                CC_LONG chunk = (rem > (size_t)0x40000000U) ? (CC_LONG)0x40000000U : (CC_LONG)rem;
+                CC_SHA256_Update(ctx, p, chunk);
+                p += chunk;
+                rem -= (size_t)chunk;
+            }
+            munmap(m, (size_t)fsz);
+        } else {
+            uint8_t buf[65536];
+            uint64_t got = 0;
+            while (got < fsz) {
+                ssize_t r = read(fd, buf, sizeof(buf));
+                if (r < 0) { if (errno == EINTR) continue; close(fd); return false; }
+                if (r == 0) break;
+                CC_SHA256_Update(ctx, buf, (CC_LONG)r);
+                got += (uint64_t)r;
+            }
+            if (got != fsz) { close(fd); return false; }
+        }
+    }
+    close(fd);
+    return true;
+}
+
+static bool aot_compute_key(const char *sptm_p, const char *txm_p, const char *kc_p, const char *tc_p,
+                            uint64_t dram_base, uint64_t dt_slot, uint64_t rd_slot, char out_hex[65]) {
+    CC_SHA256_CTX ctx;
+    CC_SHA256_Init(&ctx);
+    uint64_t magic = VPHONE_AOT_MAGIC;
+    uint32_t ver = VPHONE_AOT_ABI_VER;
+    uint32_t hw_mask = aot_current_hw_mask();
+    CC_SHA256_Update(&ctx, &magic, sizeof(magic));
+    CC_SHA256_Update(&ctx, &ver, sizeof(ver));
+    CC_SHA256_Update(&ctx, &hw_mask, sizeof(hw_mask));
+    CC_SHA256_Update(&ctx, &dram_base, sizeof(dram_base));
+    CC_SHA256_Update(&ctx, &dt_slot, sizeof(dt_slot));
+    CC_SHA256_Update(&ctx, &rd_slot, sizeof(rd_slot));
+    if (!sha256_update_file(&ctx, sptm_p) ||
+        !sha256_update_file(&ctx, txm_p) ||
+        !sha256_update_file(&ctx, kc_p) ||
+        !sha256_update_file(&ctx, tc_p)) {
+        return false;
+    }
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(digest, &ctx);
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+        out_hex[i * 2]     = hex[(digest[i] >> 4) & 0xfU];
+        out_hex[i * 2 + 1] = hex[digest[i] & 0xfU];
+    }
+    out_hex[64] = '\0';
+    return true;
+}
+
+static bool write_fd_all(int fd, const void *buf, size_t len) {
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t done = 0;
+    while (done < len) {
+        ssize_t w = write(fd, p + done, len - done);
+        if (w < 0) { if (errno == EINTR) continue; return false; }
+        done += (size_t)w;
+    }
+    return true;
+}
+
+static bool aot_try_load(int dir_fd, const char key_hex[65], uint64_t dram_base,
+                         uint64_t dt_slot, uint64_t rd_slot, vphone_aot_manifest_t *out_man) {
+    if (dir_fd < 0 || !key_hex[0]) return false;
+    char aot_name[80], mut_name[80];
+    snprintf(aot_name, sizeof(aot_name), "%s.aot", key_hex);
+    snprintf(mut_name, sizeof(mut_name), "%s.mut", key_hex);
+
+    int afd = openat(dir_fd, aot_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (afd < 0) return false;
+    struct stat ast;
+    if (fstat(afd, &ast) != 0 || !S_ISREG(ast.st_mode) || ast.st_uid != getuid() ||
+        ast.st_nlink != 1 || (uint64_t)ast.st_size != sizeof(*out_man)) {
+        close(afd);
+        return false;
+    }
+    size_t got = 0;
+    uint8_t *mp = (uint8_t *)out_man;
+    while (got < sizeof(*out_man)) {
+        ssize_t r = read(afd, mp + got, sizeof(*out_man) - got);
+        if (r <= 0) { if (r < 0 && errno == EINTR) continue; close(afd); return false; }
+        got += (size_t)r;
+    }
+    close(afd);
+
+    if (out_man->magic != VPHONE_AOT_MAGIC ||
+        out_man->abi_ver != VPHONE_AOT_ABI_VER ||
+        out_man->hw_mask != aot_current_hw_mask() ||
+        out_man->dram_base != dram_base ||
+        out_man->dt_slot != dt_slot ||
+        out_man->rd_slot != rd_slot ||
+        out_man->s3_desc_cnt > MAX_S3_DESCS ||
+        !vphone_hv_valid_dram(out_man->ba_pa, 0x4000ULL) ||
+        !vphone_hv_valid_dram(out_man->sep_stage, 0x400000ULL) ||
+        (rd_slot > 0ULL && !vphone_hv_valid_dram(out_man->rd_pa, (size_t)rd_slot))) {
+        return false;
+    }
+
+    int mfd = -1;
+    void *mut_map = NULL;
+    if (out_man->mut_file_size > 0ULL) {
+        mfd = openat(dir_fd, mut_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (mfd < 0) return false;
+        struct stat mst;
+        if (fstat(mfd, &mst) != 0 || !S_ISREG(mst.st_mode) || mst.st_uid != getuid() ||
+            mst.st_nlink != 1 || (uint64_t)mst.st_size != out_man->mut_file_size) {
+            close(mfd);
+            return false;
+        }
+        mut_map = mmap(NULL, (size_t)out_man->mut_file_size, PROT_READ, MAP_PRIVATE, mfd, 0);
+        close(mfd);
+        if (mut_map == MAP_FAILED) return false;
+    }
+
+    /* Validate all 7 RO segment files before modifying vphone_hv_g_ram. */
+    int seg_fds[VPHONE_AOT_RO_COUNT];
+    for (uint32_t i = 0; i < VPHONE_AOT_RO_COUNT; i++) seg_fds[i] = -1;
+    bool all_ok = true;
+    for (uint32_t i = 0; i < VPHONE_AOT_RO_COUNT; i++) {
+        const aot_ro_desc_t *r = &out_man->ro[i];
+        if (r->head_len > 0ULL &&
+            (!vphone_hv_valid_dram(r->gpa, (size_t)r->head_len) ||
+             r->head_mut_off + r->head_len > out_man->mut_file_size)) { all_ok = false; break; }
+        if (r->tail_len > 0ULL &&
+            (!vphone_hv_valid_dram(r->tail_pa, (size_t)r->tail_len) ||
+             r->tail_mut_off + r->tail_len > out_man->mut_file_size)) { all_ok = false; break; }
+        if (r->al_len > 0ULL) {
+            if (!r->seg_fname[0] || !vphone_hv_valid_dram(r->al_start, (size_t)r->al_len)) {
+                all_ok = false; break;
+            }
+            int sfd = openat(dir_fd, r->seg_fname, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (sfd < 0) { all_ok = false; break; }
+            struct stat sst;
+            if (fstat(sfd, &sst) != 0 || !S_ISREG(sst.st_mode) || sst.st_uid != getuid() ||
+                sst.st_nlink != 1 || (uint64_t)sst.st_size != r->al_len) {
+                close(sfd);
+                all_ok = false;
+                break;
+            }
+            seg_fds[i] = sfd;
+        }
+    }
+    for (uint32_t i = 0; i < VPHONE_AOT_MUT_COUNT && all_ok; i++) {
+        uint64_t len = out_man->mut[i].len;
+        if (len > 0ULL) {
+            if (!vphone_hv_valid_dram(out_man->mut[i].gpa, (size_t)len) ||
+                out_man->mut[i].mut_off + len > out_man->mut_file_size) {
+                all_ok = false;
+            }
+        }
+    }
+    if (!all_ok) {
+        for (uint32_t i = 0; i < VPHONE_AOT_RO_COUNT; i++) if (seg_fds[i] >= 0) close(seg_fds[i]);
+        if (mut_map) munmap(mut_map, (size_t)out_man->mut_file_size);
+        return false;
+    }
+
+    /* Fast-path populate DRAM: mmap all 7 .seg files + memcpy mutable segments from .mut. */
+    const uint8_t *mb = (const uint8_t *)mut_map;
+    for (uint32_t i = 0; i < VPHONE_AOT_MUT_COUNT; i++) {
+        uint64_t len = out_man->mut[i].len;
+        if (len > 0ULL) {
+            memcpy(vphone_hv_g_ram + (out_man->mut[i].gpa - dram_base),
+                   mb + out_man->mut[i].mut_off, (size_t)len);
+        }
+    }
+    bool map_ok = true;
+    for (uint32_t i = 0; i < VPHONE_AOT_RO_COUNT; i++) {
+        const aot_ro_desc_t *r = &out_man->ro[i];
+        if (r->head_len > 0ULL) {
+            memcpy(vphone_hv_g_ram + (r->gpa - dram_base), mb + r->head_mut_off, (size_t)r->head_len);
+        }
+        if (r->al_len > 0ULL) {
+            if (!map_cached_ro_fd(seg_fds[i], r->al_start, r->al_len)) map_ok = false;
+            close(seg_fds[i]);
+            seg_fds[i] = -1;
+        }
+        if (r->tail_len > 0ULL) {
+            memcpy(vphone_hv_g_ram + (r->tail_pa - dram_base), mb + r->tail_mut_off, (size_t)r->tail_len);
+        }
+    }
+    for (uint32_t i = 0; i < VPHONE_AOT_RO_COUNT; i++) if (seg_fds[i] >= 0) close(seg_fds[i]);
+    if (mut_map) munmap(mut_map, (size_t)out_man->mut_file_size);
+    if (!map_ok) {
+        vphone_hv_boot_reset_ro_cache();
+        return false;
+    }
+    if (out_man->tm.bx_sz) sys_icache_invalidate(vphone_hv_g_ram + (out_man->txm_bx - dram_base), (size_t)out_man->tm.bx_sz);
+    if (out_man->km.bx_sz) sys_icache_invalidate(vphone_hv_g_ram + (out_man->kc_bx - dram_base), (size_t)out_man->km.bx_sz);
+    return true;
+}
+
+static void aot_save(int dir_fd, const char key_hex[65], vphone_aot_manifest_t *man) {
+    if (dir_fd < 0 || !key_hex[0]) return;
+    uint64_t db = man->dram_base;
+    char aot_name[80], mut_name[80], aot_tmp[112], mut_tmp[112];
+    snprintf(aot_name, sizeof(aot_name), "%s.aot", key_hex);
+    snprintf(mut_name, sizeof(mut_name), "%s.mut", key_hex);
+    snprintf(mut_tmp, sizeof(mut_tmp), ".mut.%s.%u.%u", key_hex, (unsigned)getpid(), arc4random());
+    snprintf(aot_tmp, sizeof(aot_tmp), ".aot.%s.%u.%u", key_hex, (unsigned)getpid(), arc4random());
+
+    /* Stream all mutable segments + unaligned RO heads/tails into .mut first. */
+    int mfd = openat(dir_fd, mut_tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0400);
+    if (mfd < 0) return;
+    uint64_t off = 0ULL;
+    bool ok = true;
+    for (uint32_t i = 0; i < VPHONE_AOT_MUT_COUNT && ok; i++) {
+        man->mut[i].mut_off = off;
+        if (man->mut[i].len > 0ULL) {
+            ok = write_fd_all(mfd, vphone_hv_g_ram + (man->mut[i].gpa - db), (size_t)man->mut[i].len);
+            off += man->mut[i].len;
+        }
+    }
+    for (uint32_t i = 0; i < VPHONE_AOT_RO_COUNT && ok; i++) {
+        if (man->ro[i].head_len > 0ULL) {
+            man->ro[i].head_mut_off = off;
+            ok = write_fd_all(mfd, vphone_hv_g_ram + (man->ro[i].gpa - db), (size_t)man->ro[i].head_len);
+            off += man->ro[i].head_len;
+        }
+        if (ok && man->ro[i].tail_len > 0ULL) {
+            man->ro[i].tail_mut_off = off;
+            ok = write_fd_all(mfd, vphone_hv_g_ram + (man->ro[i].tail_pa - db), (size_t)man->ro[i].tail_len);
+            off += man->ro[i].tail_len;
+        }
+    }
+    man->mut_file_size = off;
+    if (ok) {
+        (void)fchmod(mfd, 0400);
+        if (renameat(dir_fd, mut_tmp, dir_fd, mut_name) != 0) ok = false;
+    }
+    if (!ok) (void)unlinkat(dir_fd, mut_tmp, 0);
+    close(mfd);
+    if (!ok) return;
+
+    int afd = openat(dir_fd, aot_tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0400);
+    if (afd < 0) return;
+    bool aok = write_fd_all(afd, man, sizeof(*man));
+    if (aok) {
+        (void)fchmod(afd, 0400);
+        if (renameat(dir_fd, aot_tmp, dir_fd, aot_name) != 0) aok = false;
+    }
+    if (!aok) (void)unlinkat(dir_fd, aot_tmp, 0);
+    close(afd);
+}
+
 bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
                                    uint64_t *out_sep_stage, char *err_buf, size_t err_cap) {
     static const char *const k_sptm_names[] = { "sptm.raw", "sptm.im4p", "sptm.img4", NULL };
@@ -777,135 +1148,225 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
 
     vphone_hv_boot_reset_ro_cache();
     vphone_hv_populate_platform_cfg();
+    vphone_hv_g_aot_cache_hit = false;
+    vphone_hv_g_s3_desc_cnt = 0U;
 
-    size_t sptm_sz = 0, txm_sz = 0, kc_sz = 0, dt_sz = 0, tc_sz_raw = 0, rd_sz_raw = 0;
-    uint8_t *sptm_raw = load_fw_candidates(k_sptm_names, &sptm_sz),
-            *txm_raw  = load_fw_candidates(k_txm_names, &txm_sz),
-            *kc_raw   = load_fw_candidates(k_kc_names, &kc_sz),
-            *dt_raw   = load_fw_candidates(k_dt_names, &dt_sz),
-            *tc_raw   = load_fw_candidates(k_tc_names, &tc_sz_raw),
-            *rd_raw   = vphone_hv_g_boot_disk ? NULL : load_fw_candidates(k_rd_names, &rd_sz_raw);
-    vphone_macho_layout_t sm, tm, km;
-    if (!sptm_raw || !txm_raw || !kc_raw || !dt_raw || !tc_raw || (!vphone_hv_g_boot_disk && !rd_raw)) {
-        free(sptm_raw); free(txm_raw); free(kc_raw); free(dt_raw); free(tc_raw); free(rd_raw);
+    uint64_t db = vphone_hv_g_dram_base;
+    size_t dt_sz = 0, rd_sz_raw = 0;
+    uint8_t *dt_raw = load_fw_candidates(k_dt_names, &dt_sz);
+    uint8_t *rd_raw = vphone_hv_g_boot_disk ? NULL : load_fw_candidates(k_rd_names, &rd_sz_raw);
+    if (!dt_raw || (!vphone_hv_g_boot_disk && !rd_raw)) {
+        free(dt_raw); free(rd_raw);
         malloc_zone_pressure_relief(NULL, 0);
         vphone_hv_set_err(err_buf, err_cap, "missing required firmware images in fw_dir");
         return false;
     }
-    if (!vphone_fw_parse_macho(sptm_raw, sptm_sz, &sm) ||
-        !vphone_fw_parse_macho(txm_raw, txm_sz, &tm) ||
-        !vphone_fw_parse_macho(kc_raw, kc_sz, &km)) {
-        fprintf(stderr, "[VMM] Mach-O parse failed (sptm=%zu txm=%zu kc=%zu)\n", sptm_sz, txm_sz, kc_sz);
-        free(sptm_raw); free(txm_raw); free(kc_raw); free(dt_raw); free(tc_raw); free(rd_raw);
-        malloc_zone_pressure_relief(NULL, 0);
-        vphone_hv_set_err(err_buf, err_cap, "Mach-O parse failed for sptm/txm/kernelcache");
-        return false;
+
+    uint64_t dt_slot = VPHONE_ALIGN16K((uint64_t)dt_sz + 0x40000ULL);
+    uint64_t rd_slot = (!vphone_hv_g_boot_disk && rd_raw) ? VPHONE_ALIGN16K((uint64_t)rd_sz_raw) : 0ULL;
+
+    char sptm_p[1024], txm_p[1024], kc_p[1024], tc_p[1024];
+    char aot_key[65] = {0};
+    int cache_dfd = open_ro_cache_dir();
+    bool have_aot_key = false;
+    if (!vphone_hv_g_no_aot_cache && cache_dfd >= 0 &&
+        resolve_fw_candidate(k_sptm_names, sptm_p, sizeof(sptm_p)) &&
+        resolve_fw_candidate(k_txm_names, txm_p, sizeof(txm_p)) &&
+        resolve_fw_candidate(k_kc_names, kc_p, sizeof(kc_p)) &&
+        resolve_fw_candidate(k_tc_names, tc_p, sizeof(tc_p))) {
+        have_aot_key = aot_compute_key(sptm_p, txm_p, kc_p, tc_p, db, dt_slot, rd_slot, aot_key);
     }
 
-    uint64_t db = vphone_hv_g_dram_base;
-    uint64_t cur = db + 0x04000000ULL, dt_slot = VPHONE_ALIGN16K((uint64_t)dt_sz + 0x40000ULL);
+    vphone_macho_layout_t sm, tm, km;
     uint64_t txm_ro = 0, txm_rx = 0, txm_bx = 0, kc_rx = 0, kc_bx = 0, kc_ro = 0, kc_rs = 0;
     uint64_t sptm_ro = 0, sptm_rx = 0, sptm_rw = 0, sptm_le = 0, txm_rw = 0, txm_le = 0, kc_rw = 0, kc_le = 0, rd_pa = 0;
-    uint64_t tc_pa = 0, tc_sz = VPHONE_ALIGN16K(8ULL + (uint64_t)tc_sz_raw), dt_pa = 0;
+    uint64_t tc_pa = 0, tc_sz = 0, dt_pa = 0, ba_pa = 0, sep_stage = 0, top_of_k = 0;
+    uint64_t elog_pa = db + 0x02000000ULL;
 
-    bool seg_ok = advance_seg(&cur, tm.ro_sz, &txm_ro) &&
-                  advance_seg(&cur, tm.rx_sz, &txm_rx) &&
-                  advance_seg(&cur, tm.bx_sz, &txm_bx) &&
-                  (tc_sz >= 8ULL + (uint64_t)tc_sz_raw) &&
-                  advance_seg(&cur, tc_sz, &tc_pa) &&
-                  advance_seg(&cur, km.rx_sz, &kc_rx) &&
-                  advance_seg(&cur, km.bx_sz, &kc_bx) &&
-                  advance_seg(&cur, km.ro_sz, &kc_ro) &&
-                  advance_seg(&cur, km.rs_sz, &kc_rs) &&
-                  advance_seg(&cur, dt_slot, &dt_pa) &&
-                  advance_seg(&cur, sm.ro_sz, &sptm_ro) &&
-                  advance_seg(&cur, sm.rx_sz, &sptm_rx) &&
-                  advance_seg(&cur, sm.rw_sz, &sptm_rw) &&
-                  advance_seg(&cur, sm.le_sz, &sptm_le) &&
-                  advance_seg(&cur, tm.rw_sz, &txm_rw) &&
-                  advance_seg(&cur, tm.le_sz, &txm_le) &&
-                  advance_seg(&cur, km.rw_sz, &kc_rw) &&
-                  advance_seg(&cur, km.le_sz, &kc_le);
-    if (seg_ok && !vphone_hv_g_boot_disk && rd_raw) {
-        uint64_t rd_slot = VPHONE_ALIGN16K((uint64_t)rd_sz_raw);
-        seg_ok = advance_seg(&cur, rd_slot, &rd_pa);
+    vphone_aot_manifest_t aot_man;
+    bool aot_hit = have_aot_key && aot_try_load(cache_dfd, aot_key, db, dt_slot, rd_slot, &aot_man);
+    if (aot_hit) {
+        if (cache_dfd >= 0) close(cache_dfd);
+        sm = aot_man.sm; tm = aot_man.tm; km = aot_man.km;
+        txm_ro = aot_man.txm_ro; txm_rx = aot_man.txm_rx; txm_bx = aot_man.txm_bx;
+        tc_pa = aot_man.tc_pa; tc_sz = aot_man.tc_sz;
+        kc_rx = aot_man.kc_rx; kc_bx = aot_man.kc_bx; kc_ro = aot_man.kc_ro; kc_rs = aot_man.kc_rs;
+        dt_pa = aot_man.dt_pa;
+        sptm_ro = aot_man.sptm_ro; sptm_rx = aot_man.sptm_rx; sptm_rw = aot_man.sptm_rw; sptm_le = aot_man.sptm_le;
+        txm_rw = aot_man.txm_rw; txm_le = aot_man.txm_le; kc_rw = aot_man.kc_rw; kc_le = aot_man.kc_le;
+        rd_pa = aot_man.rd_pa; ba_pa = aot_man.ba_pa; sep_stage = aot_man.sep_stage; top_of_k = aot_man.top_of_k;
+        *vctx = aot_man.vctx;
+        vphone_hv_g_s3_desc_cnt = aot_man.s3_desc_cnt;
+        memcpy(vphone_hv_g_s3_descs, aot_man.s3_descs, sizeof(vphone_hv_g_s3_descs));
+        if (!vphone_hv_g_boot_disk && rd_raw) {
+            memcpy(vphone_hv_g_ram + (rd_pa - db), rd_raw, rd_sz_raw);
+        }
+        free(rd_raw); rd_raw = NULL;
+        __asm__ volatile("dsb ish" ::: "memory");
+        atomic_store_explicit(&vphone_hv_g_sptm_rewritten, 1, memory_order_release);
+        vphone_hv_g_aot_cache_hit = true;
+    } else {
+        size_t sptm_sz = 0, txm_sz = 0, kc_sz = 0, tc_sz_raw = 0;
+        uint8_t *sptm_raw = load_fw_candidates(k_sptm_names, &sptm_sz),
+                *txm_raw  = load_fw_candidates(k_txm_names, &txm_sz),
+                *kc_raw   = load_fw_candidates(k_kc_names, &kc_sz),
+                *tc_raw   = load_fw_candidates(k_tc_names, &tc_sz_raw);
+        if (!sptm_raw || !txm_raw || !kc_raw || !tc_raw) {
+            if (cache_dfd >= 0) close(cache_dfd);
+            free(sptm_raw); free(txm_raw); free(kc_raw); free(dt_raw); free(tc_raw); free(rd_raw);
+            malloc_zone_pressure_relief(NULL, 0);
+            vphone_hv_set_err(err_buf, err_cap, "missing required firmware images in fw_dir");
+            return false;
+        }
+        if (!vphone_fw_parse_macho(sptm_raw, sptm_sz, &sm) ||
+            !vphone_fw_parse_macho(txm_raw, txm_sz, &tm) ||
+            !vphone_fw_parse_macho(kc_raw, kc_sz, &km)) {
+            fprintf(stderr, "[VMM] Mach-O parse failed (sptm=%zu txm=%zu kc=%zu)\n", sptm_sz, txm_sz, kc_sz);
+            if (cache_dfd >= 0) close(cache_dfd);
+            free(sptm_raw); free(txm_raw); free(kc_raw); free(dt_raw); free(tc_raw); free(rd_raw);
+            malloc_zone_pressure_relief(NULL, 0);
+            vphone_hv_set_err(err_buf, err_cap, "Mach-O parse failed for sptm/txm/kernelcache");
+            return false;
+        }
+
+        uint64_t cur = db + 0x04000000ULL;
+        tc_sz = VPHONE_ALIGN16K(8ULL + (uint64_t)tc_sz_raw);
+
+        bool seg_ok = advance_seg(&cur, tm.ro_sz, &txm_ro) &&
+                      advance_seg(&cur, tm.rx_sz, &txm_rx) &&
+                      advance_seg(&cur, tm.bx_sz, &txm_bx) &&
+                      (tc_sz >= 8ULL + (uint64_t)tc_sz_raw) &&
+                      advance_seg(&cur, tc_sz, &tc_pa) &&
+                      advance_seg(&cur, km.rx_sz, &kc_rx) &&
+                      advance_seg(&cur, km.bx_sz, &kc_bx) &&
+                      advance_seg(&cur, km.ro_sz, &kc_ro) &&
+                      advance_seg(&cur, km.rs_sz, &kc_rs) &&
+                      advance_seg(&cur, dt_slot, &dt_pa) &&
+                      advance_seg(&cur, sm.ro_sz, &sptm_ro) &&
+                      advance_seg(&cur, sm.rx_sz, &sptm_rx) &&
+                      advance_seg(&cur, sm.rw_sz, &sptm_rw) &&
+                      advance_seg(&cur, sm.le_sz, &sptm_le) &&
+                      advance_seg(&cur, tm.rw_sz, &txm_rw) &&
+                      advance_seg(&cur, tm.le_sz, &txm_le) &&
+                      advance_seg(&cur, km.rw_sz, &kc_rw) &&
+                      advance_seg(&cur, km.le_sz, &kc_le);
+        if (seg_ok && !vphone_hv_g_boot_disk && rd_raw) {
+            seg_ok = advance_seg(&cur, rd_slot, &rd_pa);
+        }
+        ba_pa = cur;
+        sep_stage = cur + 0x4000ULL;
+        top_of_k = sep_stage + 0x400000ULL;
+        if (!seg_ok || !vphone_hv_valid_dram(ba_pa, 0x4000ULL) || !vphone_hv_valid_dram(sep_stage, 0x400000ULL)) {
+            if (cache_dfd >= 0) close(cache_dfd);
+            free(sptm_raw); free(txm_raw); free(kc_raw); free(dt_raw); free(tc_raw); free(rd_raw);
+            malloc_zone_pressure_relief(NULL, 0);
+            vphone_hv_set_err(err_buf, err_cap, "firmware layout exceeds guest DRAM");
+            return false;
+        }
+
+        /* Write mutable / boot-reclaimable segments directly to guest DRAM. */
+        copy_seg_to_ram(txm_bx,  txm_raw,  txm_sz,  tm.bx_off, tm.bx_sz);
+        copy_seg_to_ram(kc_bx,   kc_raw,   kc_sz,   km.bx_off, km.bx_sz);
+        copy_seg_to_ram(kc_rs,   kc_raw,   kc_sz,   km.rs_off, km.rs_sz);
+        copy_seg_to_ram(sptm_rw, sptm_raw, sptm_sz, sm.rw_off, sm.rw_sz);
+        copy_seg_to_ram(sptm_le, sptm_raw, sptm_sz, sm.le_off, sm.le_sz);
+        copy_seg_to_ram(txm_rw,  txm_raw,  txm_sz,  tm.rw_off, tm.rw_sz);
+        copy_seg_to_ram(txm_le,  txm_raw,  txm_sz,  tm.le_off, tm.le_sz);
+        copy_seg_to_ram(kc_rw,   kc_raw,   kc_sz,   km.rw_off, km.rw_sz);
+        copy_seg_to_ram(kc_le,   kc_raw,   kc_sz,   km.le_off, km.le_sz);
+        if (!vphone_hv_g_boot_disk && rd_raw) {
+            memcpy(vphone_hv_g_ram + (rd_pa - db), rd_raw, rd_sz_raw);
+        }
+
+        /* Stage immutable read-only/exec segments in temporary buffers and free raw images immediately. */
+        free(rd_raw); rd_raw = NULL;
+        uint8_t *txm_ro_buf  = alloc_seg_buf(txm_raw,  txm_sz,  tm.ro_off, tm.ro_sz);
+        uint8_t *txm_rx_buf  = alloc_seg_buf(txm_raw,  txm_sz,  tm.rx_off, tm.rx_sz);
+        free(txm_raw); txm_raw = NULL;
+        uint8_t *tc_buf      = tc_sz ? calloc(1U, (size_t)tc_sz) : NULL;
+        if (tc_buf) {
+            uint32_t tc_hdr[2] = { 1U, 8U };
+            memcpy(tc_buf, tc_hdr, sizeof(tc_hdr));
+            memcpy(tc_buf + 8, tc_raw, tc_sz_raw);
+        }
+        free(tc_raw); tc_raw = NULL;
+        uint8_t *kc_rx_buf   = alloc_seg_buf(kc_raw,   kc_sz,   km.rx_off, km.rx_sz);
+        uint8_t *kc_ro_buf   = alloc_seg_buf(kc_raw,   kc_sz,   km.ro_off, km.ro_sz);
+        free(kc_raw); kc_raw = NULL;
+        uint8_t *sptm_ro_buf = alloc_seg_buf(sptm_raw, sptm_sz, sm.ro_off, sm.ro_sz);
+        uint8_t *sptm_rx_buf = alloc_seg_buf(sptm_raw, sptm_sz, sm.rx_off, sm.rx_sz);
+        free(sptm_raw); sptm_raw = NULL;
+
+        if ((tm.ro_sz && !txm_ro_buf) || (tm.rx_sz && !txm_rx_buf) || (tc_sz && !tc_buf) ||
+            (km.rx_sz && !kc_rx_buf) || (km.ro_sz && !kc_ro_buf) ||
+            (sm.ro_sz && !sptm_ro_buf) || (sm.rx_sz && !sptm_rx_buf)) {
+            if (cache_dfd >= 0) close(cache_dfd);
+            free(txm_ro_buf); free(txm_rx_buf); free(tc_buf);
+            free(kc_rx_buf); free(kc_ro_buf); free(sptm_ro_buf); free(sptm_rx_buf); free(dt_raw);
+            malloc_zone_pressure_relief(NULL, 0);
+            vphone_hv_set_err(err_buf, err_cap, "out of memory staging firmware segments");
+            return false;
+        }
+
+        patch_images_in_buffers(
+            vctx, top_of_k, 0xfffffe0000000000ULL, sptm_ro, sptm_rx,
+            sptm_rx_buf, sm.rx_sz, txm_rx_buf, tm.rx_sz,
+            tm.bx_sz ? (vphone_hv_g_ram + (txm_bx - db)) : NULL, tm.bx_sz,
+            kc_rx_buf, km.rx_sz,
+            km.bx_sz ? (vphone_hv_g_ram + (kc_bx - db)) : NULL, km.bx_sz,
+            km.virt_base + km.rx_off, false
+        );
+        if (tm.bx_sz) sys_icache_invalidate(vphone_hv_g_ram + (txm_bx - db), (size_t)tm.bx_sz);
+        if (km.bx_sz) sys_icache_invalidate(vphone_hv_g_ram + (kc_bx - db), (size_t)km.bx_sz);
+
+        /* Map immutable segments in strictly ascending GPA order via host-wide RO cache. */
+        memset(&aot_man, 0, sizeof(aot_man));
+        bool all_ro_cached = true;
+        stage_ro_segment(cache_dfd, txm_ro,  txm_ro_buf,  tm.ro_sz, &aot_man.ro[0], &all_ro_cached); free(txm_ro_buf);
+        stage_ro_segment(cache_dfd, txm_rx,  txm_rx_buf,  tm.rx_sz, &aot_man.ro[1], &all_ro_cached); free(txm_rx_buf);
+        stage_ro_segment(cache_dfd, tc_pa,   tc_buf,      tc_sz,    &aot_man.ro[2], &all_ro_cached); free(tc_buf);
+        stage_ro_segment(cache_dfd, kc_rx,   kc_rx_buf,   km.rx_sz, &aot_man.ro[3], &all_ro_cached); free(kc_rx_buf);
+        stage_ro_segment(cache_dfd, kc_ro,   kc_ro_buf,   km.ro_sz, &aot_man.ro[4], &all_ro_cached); free(kc_ro_buf);
+        stage_ro_segment(cache_dfd, sptm_ro, sptm_ro_buf, sm.ro_sz, &aot_man.ro[5], &all_ro_cached); free(sptm_ro_buf);
+        stage_ro_segment(cache_dfd, sptm_rx, sptm_rx_buf, sm.rx_sz, &aot_man.ro[6], &all_ro_cached); free(sptm_rx_buf);
+
+        if (have_aot_key && all_ro_cached && cache_dfd >= 0) {
+            aot_man.magic = VPHONE_AOT_MAGIC;
+            aot_man.abi_ver = VPHONE_AOT_ABI_VER;
+            aot_man.hw_mask = aot_current_hw_mask();
+            aot_man.dram_base = db;
+            aot_man.dt_slot = dt_slot;
+            aot_man.rd_slot = rd_slot;
+            aot_man.entry_pa = sptm_ro + (sm.entry_va - sm.virt_base);
+            aot_man.ba_pa = ba_pa;
+            aot_man.sep_stage = sep_stage;
+            aot_man.top_of_k = top_of_k;
+            aot_man.rd_pa = rd_pa;
+            aot_man.tc_sz = tc_sz;
+            aot_man.dt_pa = dt_pa;
+            aot_man.sm = sm; aot_man.tm = tm; aot_man.km = km;
+            aot_man.txm_ro = txm_ro; aot_man.txm_rx = txm_rx; aot_man.txm_bx = txm_bx; aot_man.tc_pa = tc_pa;
+            aot_man.kc_rx = kc_rx; aot_man.kc_bx = kc_bx; aot_man.kc_ro = kc_ro; aot_man.kc_rs = kc_rs;
+            aot_man.sptm_ro = sptm_ro; aot_man.sptm_rx = sptm_rx; aot_man.sptm_rw = sptm_rw; aot_man.sptm_le = sptm_le;
+            aot_man.txm_rw = txm_rw; aot_man.txm_le = txm_le; aot_man.kc_rw = kc_rw; aot_man.kc_le = kc_le;
+            aot_man.vctx = *vctx;
+            aot_man.s3_desc_cnt = vphone_hv_g_s3_desc_cnt;
+            memcpy(aot_man.s3_descs, vphone_hv_g_s3_descs, sizeof(aot_man.s3_descs));
+            const struct { uint64_t gpa; uint64_t len; } muts[VPHONE_AOT_MUT_COUNT] = {
+                { txm_bx,  tm.bx_sz }, { kc_bx,   km.bx_sz }, { kc_rs,   km.rs_sz },
+                { sptm_rw, sm.rw_sz }, { sptm_le, sm.le_sz }, { txm_rw,  tm.rw_sz },
+                { txm_le,  tm.le_sz }, { kc_rw,   km.rw_sz }, { kc_le,   km.le_sz },
+            };
+            for (uint32_t i = 0; i < VPHONE_AOT_MUT_COUNT; i++) {
+                aot_man.mut[i].gpa = muts[i].gpa;
+                aot_man.mut[i].len = muts[i].len;
+            }
+            aot_save(cache_dfd, aot_key, &aot_man);
+        }
+        if (cache_dfd >= 0) close(cache_dfd);
+        __asm__ volatile("dsb ish" ::: "memory");
+        atomic_store_explicit(&vphone_hv_g_sptm_rewritten, 1, memory_order_release);
     }
-    uint64_t ba_pa = cur;
-    uint64_t sep_stage = cur + 0x4000ULL;
-    uint64_t top_of_k = sep_stage + 0x400000ULL, elog_pa = db + 0x02000000ULL;
-    if (!seg_ok || !vphone_hv_valid_dram(ba_pa, 0x4000ULL) || !vphone_hv_valid_dram(sep_stage, 0x400000ULL)) {
-        free(sptm_raw); free(txm_raw); free(kc_raw); free(dt_raw); free(tc_raw); free(rd_raw);
-        malloc_zone_pressure_relief(NULL, 0);
-        vphone_hv_set_err(err_buf, err_cap, "firmware layout exceeds guest DRAM");
-        return false;
-    }
-
-    /* Write mutable / boot-reclaimable segments directly to guest DRAM. */
-    copy_seg_to_ram(txm_bx,  txm_raw,  txm_sz,  tm.bx_off, tm.bx_sz);
-    copy_seg_to_ram(kc_bx,   kc_raw,   kc_sz,   km.bx_off, km.bx_sz);
-    copy_seg_to_ram(kc_rs,   kc_raw,   kc_sz,   km.rs_off, km.rs_sz);
-    copy_seg_to_ram(sptm_rw, sptm_raw, sptm_sz, sm.rw_off, sm.rw_sz);
-    copy_seg_to_ram(sptm_le, sptm_raw, sptm_sz, sm.le_off, sm.le_sz);
-    copy_seg_to_ram(txm_rw,  txm_raw,  txm_sz,  tm.rw_off, tm.rw_sz);
-    copy_seg_to_ram(txm_le,  txm_raw,  txm_sz,  tm.le_off, tm.le_sz);
-    copy_seg_to_ram(kc_rw,   kc_raw,   kc_sz,   km.rw_off, km.rw_sz);
-    copy_seg_to_ram(kc_le,   kc_raw,   kc_sz,   km.le_off, km.le_sz);
-    if (!vphone_hv_g_boot_disk && rd_raw) {
-        memcpy(vphone_hv_g_ram + (rd_pa - db), rd_raw, rd_sz_raw);
-    }
-
-    /* Stage immutable read-only/exec segments in temporary buffers and free raw images immediately. */
-    free(rd_raw); rd_raw = NULL;
-    uint8_t *txm_ro_buf  = alloc_seg_buf(txm_raw,  txm_sz,  tm.ro_off, tm.ro_sz);
-    uint8_t *txm_rx_buf  = alloc_seg_buf(txm_raw,  txm_sz,  tm.rx_off, tm.rx_sz);
-    free(txm_raw); txm_raw = NULL;
-    uint8_t *tc_buf      = tc_sz ? calloc(1U, (size_t)tc_sz) : NULL;
-    if (tc_buf) {
-        uint32_t tc_hdr[2] = { 1U, 8U };
-        memcpy(tc_buf, tc_hdr, sizeof(tc_hdr));
-        memcpy(tc_buf + 8, tc_raw, tc_sz_raw);
-    }
-    free(tc_raw); tc_raw = NULL;
-    uint8_t *kc_rx_buf   = alloc_seg_buf(kc_raw,   kc_sz,   km.rx_off, km.rx_sz);
-    uint8_t *kc_ro_buf   = alloc_seg_buf(kc_raw,   kc_sz,   km.ro_off, km.ro_sz);
-    free(kc_raw); kc_raw = NULL;
-    uint8_t *sptm_ro_buf = alloc_seg_buf(sptm_raw, sptm_sz, sm.ro_off, sm.ro_sz);
-    uint8_t *sptm_rx_buf = alloc_seg_buf(sptm_raw, sptm_sz, sm.rx_off, sm.rx_sz);
-    free(sptm_raw); sptm_raw = NULL;
-
-    if ((tm.ro_sz && !txm_ro_buf) || (tm.rx_sz && !txm_rx_buf) || (tc_sz && !tc_buf) ||
-        (km.rx_sz && !kc_rx_buf) || (km.ro_sz && !kc_ro_buf) ||
-        (sm.ro_sz && !sptm_ro_buf) || (sm.rx_sz && !sptm_rx_buf)) {
-        free(txm_ro_buf); free(txm_rx_buf); free(tc_buf);
-        free(kc_rx_buf); free(kc_ro_buf); free(sptm_ro_buf); free(sptm_rx_buf); free(dt_raw);
-        malloc_zone_pressure_relief(NULL, 0);
-        vphone_hv_set_err(err_buf, err_cap, "out of memory staging firmware segments");
-        return false;
-    }
-
-    patch_images_in_buffers(
-        vctx, top_of_k, 0xfffffe0000000000ULL, sptm_ro, sptm_rx,
-        sptm_rx_buf, sm.rx_sz, txm_rx_buf, tm.rx_sz,
-        tm.bx_sz ? (vphone_hv_g_ram + (txm_bx - db)) : NULL, tm.bx_sz,
-        kc_rx_buf, km.rx_sz,
-        km.bx_sz ? (vphone_hv_g_ram + (kc_bx - db)) : NULL, km.bx_sz,
-        km.virt_base + km.rx_off, false
-    );
-    if (tm.bx_sz) sys_icache_invalidate(vphone_hv_g_ram + (txm_bx - db), (size_t)tm.bx_sz);
-    if (km.bx_sz) sys_icache_invalidate(vphone_hv_g_ram + (kc_bx - db), (size_t)km.bx_sz);
-
-    /* Map immutable segments in strictly ascending GPA order via host-wide RO cache. */
-    int cache_dfd = open_ro_cache_dir();
-    stage_ro_segment(cache_dfd, txm_ro,  txm_ro_buf,  tm.ro_sz); free(txm_ro_buf);
-    stage_ro_segment(cache_dfd, txm_rx,  txm_rx_buf,  tm.rx_sz); free(txm_rx_buf);
-    stage_ro_segment(cache_dfd, tc_pa,   tc_buf,      tc_sz);    free(tc_buf);
-    stage_ro_segment(cache_dfd, kc_rx,   kc_rx_buf,   km.rx_sz); free(kc_rx_buf);
-    stage_ro_segment(cache_dfd, kc_ro,   kc_ro_buf,   km.ro_sz); free(kc_ro_buf);
-    stage_ro_segment(cache_dfd, sptm_ro, sptm_ro_buf, sm.ro_sz); free(sptm_ro_buf);
-    stage_ro_segment(cache_dfd, sptm_rx, sptm_rx_buf, sm.rx_sz); free(sptm_rx_buf);
-    if (cache_dfd >= 0) close(cache_dfd);
-    __asm__ volatile("dsb ish" ::: "memory");
-    atomic_store_explicit(&vphone_hv_g_sptm_rewritten, 1, memory_order_release);
 
     vphone_dt_node_t *root = vphone_dt_parse(dt_raw, dt_sz);
     free(dt_raw); dt_raw = NULL;

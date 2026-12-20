@@ -107,6 +107,7 @@ static uint64_t vsock_now_ms(void) {
 }
 
 static void *vsock_worker_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_pci_dev_t *dev = arg; uint8_t buf[4096];
     while (1) {
         vphone_pci_worker_quiesce_point(dev->bus);
@@ -461,6 +462,7 @@ void vphone_pci_int_net_wakeup_worker(vphone_pci_dev_t *dev) {
 }
 
 static void *net_worker_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_pci_dev_t *dev = arg;
     uint8_t *rxbuf = malloc(65536U);
     if (!rxbuf) return NULL;

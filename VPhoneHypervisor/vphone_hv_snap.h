@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define VPHONE_SNAP_MAGIC       0x5650534E50303031ULL /* "VPSNP001" */
-#define VPHONE_SNAP_VERSION     6U
+#define VPHONE_SNAP_VERSION     7U
 
 #define VPHONE_SNAP_SYSREG_COUNT 104U
 #define VPHONE_SNAP_ICCREG_COUNT 9U
@@ -17,6 +17,7 @@
 #define VPHONE_SNAP_HW_AMAIR    (1U << 3)
 #define VPHONE_SNAP_HW_AFSR0    (1U << 4)
 #define VPHONE_SNAP_HW_MDCCINT  (1U << 5)
+#define VPHONE_SNAP_HW_SCXTNUM1 (1U << 6)
 
 static const hv_sys_reg_t k_vphone_snap_sysregs[VPHONE_SNAP_SYSREG_COUNT] = {
     HV_SYS_REG_SP_EL0,

@@ -377,6 +377,7 @@ static void snd_drain_rxq_locked(vphone_pci_dev_t *dev, pending_irq_t *irq) {
 }
 
 static void *snd_cap_worker_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_pci_dev_t *dev = arg;
     uint8_t pbuf[4096];
     while (1) {

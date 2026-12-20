@@ -441,6 +441,7 @@ static void handle_aes_write(uint64_t off, uint64_t val) {
 }
 
 static void *sepos_async_boot(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY);
     vphone_sep_bootstrap_sepos(vphone_hv_g_sep, (uint64_t)(uintptr_t)arg);
     return NULL;
 }
@@ -760,7 +761,10 @@ static void mmio_write(const vphone_hv_vmm_ctx_t *vctx, uint64_t ipa, uint32_t s
     if (vphone_hv_g_pl011 && ipa >= VPHONE_UART0_BASE && ipa < VPHONE_UART0_BASE + 0x10000ULL) {
         bool tx = false;
         vphone_pl011_write(vphone_hv_g_pl011, ipa - VPHONE_UART0_BASE, val, &tx);
-        if (tx) atomic_fetch_add(&vphone_hv_g_uart_w_cnt, 1);
+        if (tx) {
+            atomic_fetch_add(&vphone_hv_g_uart_w_cnt, 1);
+            vphone_hv_uart_observe_char((char)(val & 0xffU));
+        }
         return;
     }
     if (vphone_hv_g_pg && vphone_pg_handles_ipa(ipa)) {

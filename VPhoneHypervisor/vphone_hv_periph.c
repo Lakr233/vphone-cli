@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_periph.h"
+#include "vphone_hv_qos.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -76,6 +77,7 @@ static void pl011_sync_irq(vphone_pl011_t *u) {
 }
 
 static void *pl011_stdin_worker(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY);
     vphone_pl011_t *u = (vphone_pl011_t *)arg;
     uint8_t buf[64];
     while (!u->stop) {

@@ -5,6 +5,7 @@
 #include "vphone_hv_embed.h"
 #include "vphone_hv_gdb.h"
 #include "vphone_hv_periph.h"
+#include "vphone_hv_qos.h"
 #include "vphone_hv_ui.h"
 #include "vphone_hv_usb.h"
 
@@ -55,7 +56,11 @@ typedef struct {
     uint16_t asid_tlb_epoch;
     uint64_t asid_arena_gen;
     uint32_t pending_op; uint64_t pending_x0, pending_x1, pending_x2, pending_x16;
+    uint64_t hw_dbgwvr2;
+    bool hw_dbgwvr2_valid;
     uint64_t last_root_epoch, last_nested_full_seq, last_va_seq, last_root_va_seq, last_shared_va_seq, last_sprr0, last_sprr1, sprr_gen, tlbi_stub_tt1, hvc_cnt, mmio_cnt, genter_cnt, gexit_cnt, eret_cnt, vbar_cnt, ttbr0_wr_cnt, ttbr0_rd_cnt;
+    uint64_t sctlr_wr_cnt, sctlr_rd_cnt, exc_reg_cnt, pan_cnt, txm_svc_cnt, uart_putc_cnt, tlbi_stub_cnt, el0_ec0_cnt, nopac_cnt, s3_hvc_cnt, el0_x1_cnt, el0_gfni_cnt;
+    uint64_t s3_desc_hits[MAX_S3_DESCS];
     vphone_gdb_vcpu_regs_t gdb_regs;
     bool gdb_regs_dirty, stepping;
     uint64_t saved_mdscr;
@@ -70,6 +75,7 @@ typedef struct {
 
 /* ---------- Shared Engine Globals (defined in vphone_hv_main.c) ---------- */
 extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdline, *vphone_hv_g_png_path,
+                  *vphone_hv_g_bench_json_path,
                   *vphone_hv_g_vsock_sock, *vphone_hv_g_camera_sock, *vphone_hv_g_usb_sock, *vphone_hv_g_usbmuxd_sock,
                   *vphone_hv_g_sep_storage_path, *vphone_hv_g_opensep_path, *vphone_hv_g_config_path,
                   *vphone_hv_g_rom_path, *vphone_hv_g_nvram_path,
@@ -81,11 +87,23 @@ extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dr
 extern int vphone_hv_g_wd_sec, vphone_hv_g_net_fd, vphone_hv_g_gdb_port;
 extern bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci, vphone_hv_g_use_pg, vphone_hv_g_sepos_preboot, vphone_hv_g_verbose,
             vphone_hv_g_disk_explicit, vphone_hv_g_headless, vphone_hv_g_enable_stdin_rx, vphone_hv_g_close_net_fd, vphone_hv_g_disable_balloon,
-            vphone_hv_g_ac_power_only, vphone_hv_g_snap_restoring;
+            vphone_hv_g_ac_power_only, vphone_hv_g_snap_restoring, vphone_hv_g_no_aot_cache;
+extern bool vphone_hv_g_aot_cache_hit;
+extern uint64_t vphone_hv_g_t_boot_start, vphone_hv_g_t_fw_loaded;
+extern atomic_uint_fast64_t vphone_hv_g_t_first_uart, vphone_hv_g_t_mount_root, vphone_hv_g_t_launchd;
 extern const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx;
 extern bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_mdccint;
 extern bool vphone_hv_g_has_scxtnum0;
+extern bool vphone_hv_g_has_scxtnum1;
 extern bool vphone_hv_g_hw_regs_probed;
+
+static inline bool vphone_hv_scxt1_backs_sprr1(void) {
+    return vphone_hv_g_has_dbg45 && vphone_hv_g_has_scxtnum1 && !vphone_hv_g_has_amair;
+}
+
+static inline bool vphone_hv_scxt1_backs_ttbr0(void) {
+    return vphone_hv_g_has_dbg45 && vphone_hv_g_has_scxtnum1 && vphone_hv_g_has_amair;
+}
 uint32_t vphone_hv_snap_current_hw_regs_mask(void);
 extern atomic_int vphone_hv_g_use_sep, vphone_hv_g_wd_fired, vphone_hv_g_clean_exit, vphone_hv_g_reboot_requested, vphone_hv_g_sep_ie_pulsed, vphone_hv_g_sptm_rewritten;
 extern vphone_blkio_options_t vphone_hv_g_disk_io;
@@ -161,7 +179,15 @@ static inline void vphone_hv_update_dbgbvr0(hv_vcpu_t vcpu, const vphone_hv_gxf_
     uint64_t f = (gxf->deferred_tlbi != TLBI_NONE ? 16ULL : 0ULL) |
                  (gxf->guarded ? 8ULL : 0ULL) |
                  (gxf->want_el0_nopac ? 4ULL : 0ULL);
+    if (vphone_hv_t_cpu && vphone_hv_t_cpu->vcpu == vcpu &&
+        vphone_hv_t_cpu->hw_dbgwvr2_valid && vphone_hv_t_cpu->hw_dbgwvr2 == f) {
+        return;
+    }
     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR2_EL1, f);
+    if (vphone_hv_t_cpu && vphone_hv_t_cpu->vcpu == vcpu) {
+        vphone_hv_t_cpu->hw_dbgwvr2 = f;
+        vphone_hv_t_cpu->hw_dbgwvr2_valid = true;
+    }
 }
 
 static inline void vphone_hv_tlbi_merge(uint8_t *kind, uint64_t *va, uint8_t add_kind, uint64_t add_va) {
@@ -246,6 +272,8 @@ void vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, uint3
                                 uint32_t op0, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint64_t pc);
 bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t imm, uint64_t pc);
 void vphone_hv_trap_reset(void);
+void vphone_hv_uart_flush(void);
+void vphone_hv_uart_observe_char(char ch);
 
 /* vphone_hv_vcpu.c */
 void vphone_hv_kick_all_ap(void);

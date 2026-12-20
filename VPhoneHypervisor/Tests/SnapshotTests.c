@@ -335,15 +335,16 @@ static void test_publish_dir_atomic_replace_and_rollback(void) {
 }
 
 static void test_snapshot_version_and_hw_regs_mask(void) {
-    assert(VPHONE_SNAP_VERSION == 6U);
+    assert(VPHONE_SNAP_VERSION == 7U);
     bool prev_dbg45 = vphone_hv_g_has_dbg45;
     bool prev_csv2_2 = vphone_hv_g_has_csv2_2;
     bool prev_scxtnum0 = vphone_hv_g_has_scxtnum0;
+    bool prev_scxtnum1 = vphone_hv_g_has_scxtnum1;
     bool prev_amair = vphone_hv_g_has_amair;
     bool prev_afsr0 = vphone_hv_g_has_afsr0;
     bool prev_mdccint = vphone_hv_g_has_mdccint;
 
-    vphone_hv_g_has_dbg45 = vphone_hv_g_has_csv2_2 = vphone_hv_g_has_scxtnum0 = false;
+    vphone_hv_g_has_dbg45 = vphone_hv_g_has_csv2_2 = vphone_hv_g_has_scxtnum0 = vphone_hv_g_has_scxtnum1 = false;
     vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = false;
     assert(vphone_hv_snap_current_hw_regs_mask() == 0U);
 
@@ -352,16 +353,19 @@ static void test_snapshot_version_and_hw_regs_mask(void) {
     vphone_hv_g_has_csv2_2 = true;
     assert(vphone_hv_snap_current_hw_regs_mask() == (VPHONE_SNAP_HW_DBG45 | VPHONE_SNAP_HW_CSV2_2));
     vphone_hv_g_has_scxtnum0 = true;
+    vphone_hv_g_has_scxtnum1 = true;
     vphone_hv_g_has_amair = true;
     vphone_hv_g_has_afsr0 = true;
     vphone_hv_g_has_mdccint = true;
     assert(vphone_hv_snap_current_hw_regs_mask() ==
            (VPHONE_SNAP_HW_DBG45 | VPHONE_SNAP_HW_CSV2_2 | VPHONE_SNAP_HW_SCXTNUM0 |
-            VPHONE_SNAP_HW_AMAIR | VPHONE_SNAP_HW_AFSR0 | VPHONE_SNAP_HW_MDCCINT));
+            VPHONE_SNAP_HW_AMAIR | VPHONE_SNAP_HW_AFSR0 | VPHONE_SNAP_HW_MDCCINT |
+            VPHONE_SNAP_HW_SCXTNUM1));
 
     vphone_hv_g_has_dbg45 = prev_dbg45;
     vphone_hv_g_has_csv2_2 = prev_csv2_2;
     vphone_hv_g_has_scxtnum0 = prev_scxtnum0;
+    vphone_hv_g_has_scxtnum1 = prev_scxtnum1;
     vphone_hv_g_has_amair = prev_amair;
     vphone_hv_g_has_afsr0 = prev_afsr0;
     vphone_hv_g_has_mdccint = prev_mdccint;

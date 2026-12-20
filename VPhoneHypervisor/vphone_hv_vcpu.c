@@ -369,7 +369,8 @@ static void ap_capture_vcpu_arch(vphone_hv_ap_cpu_t *cpu, vphone_hv_vcpu_arch_sn
         if ((vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum0) &&
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_SCXTNUM_EL0, &out->scxtnum_el0) == HV_SUCCESS)
             out->scxtnum_el0_valid = 1U;
-        if (vphone_hv_g_has_csv2_2 && hv_vcpu_get_sys_reg(v, HV_SYS_REG_SCXTNUM_EL1, &out->scxtnum_el1) == HV_SUCCESS)
+        if ((vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum1) &&
+            hv_vcpu_get_sys_reg(v, HV_SYS_REG_SCXTNUM_EL1, &out->scxtnum_el1) == HV_SUCCESS)
             out->scxtnum_el1_valid = 1U;
     }
 #ifdef HV_SYS_REG_TPIDR2_EL0
@@ -466,7 +467,7 @@ static void ap_restore_vcpu_arch(vphone_hv_ap_cpu_t *cpu, const vphone_hv_vcpu_a
     if (__builtin_available(macOS 15.2, *)) {
         if ((vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum0) && in->scxtnum_el0_valid)
             (void)hv_vcpu_set_sys_reg(v, HV_SYS_REG_SCXTNUM_EL0, in->scxtnum_el0);
-        if (vphone_hv_g_has_csv2_2 && in->scxtnum_el1_valid)
+        if ((vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum1) && in->scxtnum_el1_valid)
             (void)hv_vcpu_set_sys_reg(v, HV_SYS_REG_SCXTNUM_EL1, in->scxtnum_el1);
     }
 #ifdef HV_SYS_REG_TPIDR2_EL0
@@ -501,6 +502,7 @@ uint32_t vphone_hv_snap_current_hw_regs_mask(void) {
     if (vphone_hv_g_has_amair)    mask |= VPHONE_SNAP_HW_AMAIR;
     if (vphone_hv_g_has_afsr0)    mask |= VPHONE_SNAP_HW_AFSR0;
     if (vphone_hv_g_has_mdccint)  mask |= VPHONE_SNAP_HW_MDCCINT;
+    if (vphone_hv_g_has_scxtnum1) mask |= VPHONE_SNAP_HW_SCXTNUM1;
     return mask;
 }
 
@@ -531,14 +533,15 @@ static bool snap_validate_ap_hdr(const ap_snap_hdr_t *hdr, bool check_hw_regs, c
             char msg[256];
             snprintf(msg, sizeof(msg),
                      "snapshot host CPU hardware capability mismatch: snapshot=0x%x host=0x%x "
-                     "(dbg45=%u/%u csv2_2=%u/%u scxtnum0=%u/%u amair=%u/%u afsr0=%u/%u mdccint=%u/%u)",
+                     "(dbg45=%u/%u csv2_2=%u/%u scxtnum0=%u/%u amair=%u/%u afsr0=%u/%u mdccint=%u/%u scxtnum1=%u/%u)",
                      hdr->host_hw_regs, cur_hw,
                      (hdr->host_hw_regs & VPHONE_SNAP_HW_DBG45) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_DBG45) ? 1U : 0U,
                      (hdr->host_hw_regs & VPHONE_SNAP_HW_CSV2_2) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_CSV2_2) ? 1U : 0U,
                      (hdr->host_hw_regs & VPHONE_SNAP_HW_SCXTNUM0) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_SCXTNUM0) ? 1U : 0U,
                      (hdr->host_hw_regs & VPHONE_SNAP_HW_AMAIR) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_AMAIR) ? 1U : 0U,
                      (hdr->host_hw_regs & VPHONE_SNAP_HW_AFSR0) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_AFSR0) ? 1U : 0U,
-                     (hdr->host_hw_regs & VPHONE_SNAP_HW_MDCCINT) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_MDCCINT) ? 1U : 0U);
+                     (hdr->host_hw_regs & VPHONE_SNAP_HW_MDCCINT) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_MDCCINT) ? 1U : 0U,
+                     (hdr->host_hw_regs & VPHONE_SNAP_HW_SCXTNUM1) ? 1U : 0U, (cur_hw & VPHONE_SNAP_HW_SCXTNUM1) ? 1U : 0U);
             fprintf(stderr, "[VMM] %s\n", msg);
             vphone_hv_set_err(err_buf, err_cap, msg);
             return false;
@@ -793,6 +796,7 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
         (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGBCR4_EL1, 0ULL);
         (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGBCR5_EL1, 0ULL);
     }
+    cpu->hw_dbgwvr2_valid = false;
     vphone_hv_update_dbgbvr0(cpu->vcpu, &cpu->gxf);
     return 0;
 }
@@ -1552,19 +1556,8 @@ const vphone_gdb_ops_t *vphone_hv_vcpu_get_gdb_ops(void) {
     return &gops;
 }
 
-static void apply_vcpu_qos(void) {
-    const char *env = getenv("VPHONE_HV_VCPU_QOS");
-    if (!env || !env[0]) return;
-    qos_class_t qc = QOS_CLASS_UNSPECIFIED;
-    if (!strcmp(env, "background")) qc = QOS_CLASS_BACKGROUND;
-    else if (!strcmp(env, "utility")) qc = QOS_CLASS_UTILITY;
-    else if (!strcmp(env, "default")) qc = QOS_CLASS_DEFAULT;
-    else if (!strcmp(env, "user_initiated")) qc = QOS_CLASS_USER_INITIATED;
-    if (qc != QOS_CLASS_UNSPECIFIED) (void)pthread_set_qos_class_self_np(qc, 0);
-}
-
 void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, uint64_t entry_pa, uint64_t ctx_id, void *user_ctx) {
-    apply_vcpu_qos();
+    vphone_hv_qos_apply_vcpu(cpu_id);
     vphone_hv_vmm_ctx_t *vctx = (vphone_hv_vmm_ctx_t *)user_ctx;
     vphone_hv_t_cpu = &vphone_hv_g_cpu_ctxs[cpu_id]; vphone_hv_t_cpu->cpu_id = cpu_id; vphone_hv_t_cpu->vcpu = vcpu; vphone_hv_t_cpu->ex = ex;
     memset(&vphone_hv_t_cpu->gxf, 0, sizeof(vphone_hv_t_cpu->gxf));
@@ -1575,6 +1568,8 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     vphone_hv_t_cpu->gxf.sprr_perm_el0 = vphone_hv_t_cpu->gxf.normal_sprr_perm_el0; vphone_hv_t_cpu->gxf.sprr_perm_el1 = vphone_hv_t_cpu->gxf.normal_sprr_perm_el1;
     vphone_hv_t_cpu->gxf.hw_sprr0 = vphone_hv_t_cpu->gxf.normal_sprr_perm_el0; vphone_hv_t_cpu->gxf.hw_sprr1 = vphone_hv_t_cpu->gxf.normal_sprr_perm_el1;
     vphone_hv_t_cpu->pending_op = 0;
+    vphone_hv_t_cpu->hw_dbgwvr2_valid = false;
+    vphone_hv_t_cpu->hw_dbgwvr2 = 0ULL;
     if (++vphone_hv_t_cpu->asid_tlb_epoch == 0U) {
         memset(vphone_hv_t_cpu->asid_tlb_state, 0, sizeof(vphone_hv_t_cpu->asid_tlb_state));
         vphone_hv_t_cpu->asid_tlb_epoch = 1U;
@@ -1593,7 +1588,10 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
         hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGBCR5_EL1, 0ULL);
     }
     if (__builtin_available(macOS 15.2, *)) {
-        if (vphone_hv_g_has_csv2_2) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL1, 0ULL);
+        if (vphone_hv_scxt1_backs_sprr1())
+            hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL1, vphone_hv_t_cpu->gxf.normal_sprr_perm_el1);
+        else if (vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum1)
+            hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL1, 0ULL);
         if (vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum0)
             hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL0, vphone_hv_t_cpu->gxf.normal_sprr_perm_el0);
     }
@@ -1738,6 +1736,7 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
                 if (!atomic_load_explicit(&g_pause_requested, memory_order_acquire)) sched_yield();
             } else {
                 atomic_fetch_add_explicit(&vphone_hv_g_wfi_cnt, 1ULL, memory_order_relaxed);
+                vphone_hv_uart_flush();
                 if (!atomic_load_explicit(&g_pause_requested, memory_order_acquire) &&
                     atomic_load_explicit(&g_irq_gen, memory_order_acquire) == pre_irq_gen) {
                     uint64_t deadline_ns = vcpu_compute_wfi_deadline_ns(vcpu, vtimer_off, syn);
@@ -1912,6 +1911,62 @@ static bool probe_scxtnum0(void) {
     return ok;
 }
 
+/* Whether EL1 can read/write 64-bit SCXTNUM_EL1 and retain its value across VM exits. */
+static bool probe_scxtnum1(void) {
+    const uint64_t ipa = 0x40000ULL, sentinel = 0x2020a52a302abaf5ULL;
+    bool ok = false;
+    uint32_t *code = mmap(NULL, VPHONE_PAGE_SZ, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (code == MAP_FAILED) return false;
+    code[0] = 0xd518d0e0U; /* msr SCXTNUM_EL1, x0 */
+    code[1] = 0xd538d0e1U; /* mrs x1, SCXTNUM_EL1 */
+    code[2] = 0xd4000002U; /* hvc #0 (exit 1) */
+    code[3] = 0xd538d0e2U; /* mrs x2, SCXTNUM_EL1 (post-exit persistence) */
+    code[4] = 0xd4000002U; /* hvc #0 (exit 2) */
+    for (uint32_t off = 0x800U; off < 0x1000U; off += 0x80U) {
+        code[off / 4U] = 0xd4000002U; /* hvc #0 on any unexpected trap */
+    }
+    sys_icache_invalidate(code, VPHONE_PAGE_SZ);
+    if (hv_vm_map(code, ipa, VPHONE_PAGE_SZ, HV_MEMORY_READ | HV_MEMORY_EXEC) == HV_SUCCESS) {
+        hv_vcpu_t v = 0; hv_vcpu_exit_t *ex = NULL;
+        if (hv_vcpu_create(&v, &ex, NULL) == HV_SUCCESS) {
+            if (__builtin_available(macOS 15.2, *)) {
+                bool set = (hv_vcpu_set_sys_reg(v, HV_SYS_REG_SCXTNUM_EL1, 0ULL) == HV_SUCCESS);
+                hv_vcpu_set_sys_reg(v, HV_SYS_REG_VBAR_EL1, ipa + 0x800ULL);
+                hv_vcpu_set_reg(v, HV_REG_PC, ipa);
+                hv_vcpu_set_reg(v, HV_REG_CPSR, 0x3c5ULL);
+                hv_vcpu_set_reg(v, HV_REG_X0, sentinel);
+                hv_vcpu_set_reg(v, HV_REG_X1, 0ULL);
+                hv_vcpu_set_reg(v, HV_REG_X2, 0ULL);
+                int exits = 0;
+                for (int i = 0; set && i < 8 && exits < 2; i++) {
+                    if (hv_vcpu_run(v) != HV_SUCCESS) break;
+                    if (ex->reason == HV_EXIT_REASON_CANCELED) continue;
+                    if (ex->reason == HV_EXIT_REASON_EXCEPTION && ((ex->exception.syndrome >> 26) & 0x3fU) == 0x16U) {
+                        uint64_t pc = 0;
+                        hv_vcpu_get_reg(v, HV_REG_PC, &pc);
+                        if (pc != ipa + 12ULL && pc != ipa + 20ULL) break;
+                        exits++;
+                        continue;
+                    }
+                    break;
+                }
+                if (exits == 2) {
+                    uint64_t x1 = 0, x2 = 0, back = 0, pc = 0;
+                    hv_vcpu_get_reg(v, HV_REG_X1, &x1);
+                    hv_vcpu_get_reg(v, HV_REG_X2, &x2);
+                    hv_vcpu_get_reg(v, HV_REG_PC, &pc);
+                    hv_vcpu_get_sys_reg(v, HV_SYS_REG_SCXTNUM_EL1, &back);
+                    ok = (pc == ipa + 20ULL && x1 == sentinel && x2 == sentinel && back == sentinel);
+                }
+            }
+            hv_vcpu_destroy(v);
+        }
+        hv_vm_unmap(ipa, VPHONE_PAGE_SZ);
+    }
+    munmap(code, VPHONE_PAGE_SZ);
+    return ok;
+}
+
 void vphone_hv_probe_hw_scratch_regs(void) {
     const uint64_t probe_ipa = 0x40000ULL;
     const uint64_t sentinel = 0x2020a52a302abaf5ULL;
@@ -1921,6 +1976,7 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     vphone_hv_g_has_afsr0 = false;
     vphone_hv_g_has_mdccint = false;
     vphone_hv_g_has_scxtnum0 = false;
+    vphone_hv_g_has_scxtnum1 = false;
     uint32_t *code = mmap(NULL, VPHONE_PAGE_SZ, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     if (code == MAP_FAILED) { vphone_hv_g_has_dbg45 = false; return; }
     uint32_t n = 0;
@@ -2051,6 +2107,7 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     hv_vm_unmap(probe_ipa, VPHONE_PAGE_SZ);
     munmap(code, VPHONE_PAGE_SZ);
     vphone_hv_g_has_scxtnum0 = probe_scxtnum0();
+    vphone_hv_g_has_scxtnum1 = probe_scxtnum1();
     vphone_hv_g_hw_regs_probed = true;
 }
 
