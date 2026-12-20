@@ -68,6 +68,7 @@ public enum FirmwareGuestSystemPatchSet {
     public static let hinge = "system-backboardd-cfw-hinge"
     public static let foldGuard = "system-springboard-cfw-fold_guard"
     public static let foldDisplay = "system-springboard-cfw-fold_display"
+    public static let memoryWarning = "system-apps-cfw-memory_warning"
     public static let attitude = "system-apps-cfw-attitude"
     public static let cellular = "system-apps-cfw-cellular"
     public static let followUpGroups = "system-preferences-cfw-followup_groups"
@@ -1225,6 +1226,14 @@ public enum FirmwareGuestSystemPatchSet {
                 """,
                 target: .guestFile(path: "/usr/lib/libvphonefolddisplay.dylib"),
                 applicability: VPhonePatchApplicability(iOSBase: .major(27)),
+            ),
+
+            VPhonePatchDeclaration(
+                identifier: memoryWarning,
+                title: "Simulate Memory Warning",
+                summary: "Delivers a UIKit memory warning to the active app without increasing memory pressure.",
+                target: .guestFile(path: "/usr/lib/libvphonememorywarning.dylib"),
+                applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 18, minor: 0)),
             ),
 
             VPhonePatchDeclaration(

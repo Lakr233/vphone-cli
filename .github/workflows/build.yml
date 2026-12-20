@@ -433,6 +433,7 @@ jobs:
         run: |
           make -j4 -C VPhoneGuestComponents \
             test-attitude \
+            test-memory-warning \
             test-raw-motion \
             test-cellular \
             test-gyroscope \
