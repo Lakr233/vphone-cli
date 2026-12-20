@@ -144,7 +144,10 @@ extension GuestAPI {
         case .bootstrapInstall:
             let layout = try string(params, "layout")
             if GuestRuntimePlatform.isVisionOS, layout != "rootless" {
-                throw GuestAPIError.invalidRequest("visionOS currently supports the rootless Irisin layout only", hint: "Pass layout: rootless")
+                throw GuestAPIError.invalidRequest(
+                    "visionOS currently supports the rootless Irisin layout only",
+                    hint: "Pass layout: rootless"
+                )
             }
             return try GuestIrisinInstaller.install(
                 jailbreak: jailbreakInfo(),
@@ -218,7 +221,11 @@ extension GuestAPI {
                 if flag.boolValue {
                     guard (0...65535).contains(page), (0...65535).contains(usage),
                           let down = params["down"] as? NSNumber, CFGetTypeID(down) == CFBooleanGetTypeID()
-                    else { throw GuestAPIError.invalidRequest("long_press requires a boolean down and 16-bit page and usage") }
+                    else {
+                        throw GuestAPIError.invalidRequest(
+                            "long_press requires a boolean down and 16-bit page and usage"
+                        )
+                    }
                     guard vp_hid_keyboard_hold(UInt16(page), UInt16(usage), down.boolValue) else {
                         throw GuestAPIError.unavailable("HID long-press injection is unavailable")
                     }
@@ -337,7 +344,12 @@ extension GuestAPI {
             let next = cache + ".next"
             let data = try Data(contentsOf: URL(fileURLWithPath: next), options: .mappedIfSafe)
             let actual = sha256Hex(data)
-            guard actual == expected else { throw GuestAPIError.invalidRequest("The update is damaged. Try again.", hint: "Upload the update again, then repeat with its SHA-256") }
+            guard actual == expected else {
+                throw GuestAPIError.invalidRequest(
+                    "The update is damaged. Try again.",
+                    hint: "Upload the update again, then repeat with its SHA-256"
+                )
+            }
             guard chmod(next, 0o755) == 0 else {
                 throw GuestAPIError.operationFailed("Could not make update executable")
             }

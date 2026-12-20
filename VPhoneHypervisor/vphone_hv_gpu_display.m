@@ -79,7 +79,9 @@ CGImageRef vphone_pg_copy_cgimage(vphone_pg_bridge_t *pg) {
         }
         id<MTLCommandBuffer> pending = obj->_lastCmdBuf;
         obj->_lastCmdBuf = nil;
-        if (pending && pending.status != MTLCommandBufferStatusCompleted && pending.status != MTLCommandBufferStatusError) {
+        if (pending &&
+            pending.status != MTLCommandBufferStatusCompleted &&
+            pending.status != MTLCommandBufferStatusError) {
             [pending waitUntilCompleted];
         }
         id<MTLTexture> tex = obj->_frameTex;
@@ -115,7 +117,9 @@ int vphone_pg_save_png(vphone_pg_bridge_t *pg, const char *png_path) {
         int rc = -1;
         NSString *pstr = [NSString stringWithUTF8String:png_path];
         NSURL *url = pstr ? [NSURL fileURLWithPath:pstr] : nil;
-        CGImageDestinationRef dst = url ? CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, NULL) : NULL;
+        CGImageDestinationRef dst = url
+            ? CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, NULL)
+            : NULL;
         if (dst) {
             CGImageDestinationAddImage(dst, img, NULL);
             if (CGImageDestinationFinalize(dst)) rc = 0;

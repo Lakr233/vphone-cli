@@ -45,7 +45,10 @@ extension GuestAPI {
                              reaching turned: (Int?) -> Bool) throws -> Bool {
         let relayed = vp_core_motion_hinge()
         if relayed, deviceOrientation == 2 {
-            throw GuestAPIError.invalidRequest("the host controls have no upside-down orientation", hint: "Use ambiguous, portrait, landscape-left, landscape-right, face-up or face-down")
+            throw GuestAPIError.invalidRequest(
+                "the host controls have no upside-down orientation",
+                hint: "Use ambiguous, portrait, landscape-left, landscape-right, face-up or face-down"
+            )
         }
         let previous = (vp_device_pose_get()["device_orientation"] as? NSNumber)?.int32Value
         if relayed {

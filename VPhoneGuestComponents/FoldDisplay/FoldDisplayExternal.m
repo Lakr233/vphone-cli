@@ -76,7 +76,10 @@ static void vpInspectExternalScenePolicy(void) {
                 @"windows": [vpReadObject(scene, "windows") description] ?: @""}];
         }
         report[@"scenes"] = scenes;
-        report[@"sceneManager"] = [vpReadObject(vpReadObject(objc_getClass("FBSceneManager"), "sharedInstance"), "debugDescription") description] ?: @"unavailable";
+        report[@"sceneManager"] = [vpReadObject(
+            vpReadObject(objc_getClass("FBSceneManager"), "sharedInstance"),
+            "debugDescription"
+        ) description] ?: @"unavailable";
         NSMutableDictionary *owners = [NSMutableDictionary dictionary];
         for (Class cls = [app class]; cls; cls = class_getSuperclass(cls)) {
             unsigned int count = 0;
@@ -84,7 +87,9 @@ static void vpInspectExternalScenePolicy(void) {
             for (unsigned int i = 0; i < count; i++) {
                 const char *name = ivar_getName(ivars[i]);
                 const char *type = ivar_getTypeEncoding(ivars[i]);
-                if (type[0] != '@' || (!strcasestr(name, "display") && !strcasestr(name, "mirror") && !strcasestr(name, "airplay"))) continue;
+                if (type[0] != '@' ||
+                    (!strcasestr(name, "display") && !strcasestr(name, "mirror") && !strcasestr(name, "airplay")))
+                    continue;
                 id value = object_getIvar(app, ivars[i]);
                 if (value) owners[@(name)] = [value description] ?: @"";
             }
@@ -96,13 +101,18 @@ static void vpInspectExternalScenePolicy(void) {
         NSMutableDictionary *surface = [NSMutableDictionary dictionary];
         for (unsigned int i = 0; i < count; i++) {
             const char *name = class_getName(classes[i]);
-            if (strncmp(name, "SB", 2) || (!strstr(name, "ExternalDisplay") && !strstr(name, "AirPlay") && !strstr(name, "Mirroring"))) continue;
+            if (strncmp(name, "SB", 2) ||
+                (!strstr(name, "ExternalDisplay") && !strstr(name, "AirPlay") && !strstr(name, "Mirroring")))
+                continue;
             NSMutableArray *methods = [NSMutableArray array];
             for (int meta = 0; meta < 2; meta++) {
                 unsigned int methodCount = 0;
                 Method *list = class_copyMethodList(meta ? object_getClass(classes[i]) : classes[i], &methodCount);
                 for (unsigned int j = 0; j < methodCount; j++)
-                    [methods addObject:[NSString stringWithFormat:@"%s%s %s", meta ? "+" : "-", sel_getName(method_getName(list[j])), method_getTypeEncoding(list[j])]];
+                    [methods addObject:[NSString stringWithFormat:@"%s%s %s",
+                                                                  meta ? "+" : "-",
+                                                                  sel_getName(method_getName(list[j])),
+                                                                  method_getTypeEncoding(list[j])]];
                 free(list);
             }
             surface[@(name)] = methods;
@@ -148,7 +158,10 @@ static void vpApplyExternalRequest(void) {
     NSMutableDictionary *status = [request mutableCopy];
     @try {
         id server = vpReadObject(objc_getClass("CAWindowServer"), "serverIfRunning");
-        if (!server) @throw [NSException exceptionWithName:@"ExternalDisplay" reason:@"Render server unavailable" userInfo:nil];
+        if (!server)
+            @throw [NSException exceptionWithName:@"ExternalDisplay"
+                                           reason:@"Render server unavailable"
+                                         userInfo:nil];
         for (id display in @[vpExternal1080Display ?: NSNull.null, vpExternal4KDisplay ?: NSNull.null]) {
             if (display == NSNull.null) continue;
             // Stable render objects are enumerated before SpringBoard starts.
@@ -160,16 +173,24 @@ static void vpApplyExternalRequest(void) {
         if ([request[@"enabled"] boolValue]) {
             NSInteger width = [request[@"width"] integerValue], height = [request[@"height"] integerValue];
             if (!((width == 1920 && height == 1080) || (width == 3840 && height == 2160)))
-                @throw [NSException exceptionWithName:@"ExternalDisplay" reason:@"Only 1080p and 4K are supported" userInfo:nil];
+                @throw [NSException exceptionWithName:@"ExternalDisplay"
+                                               reason:@"Only 1080p and 4K are supported"
+                                             userInfo:nil];
             id display = width == 3840 ? vpExternal4KDisplay : vpExternal1080Display;
-            if (!display) @throw [NSException exceptionWithName:@"ExternalDisplay" reason:@"External render display was not prepared at boot" userInfo:nil];
+            if (!display)
+                @throw [NSException exceptionWithName:@"ExternalDisplay"
+                                               reason:@"External render display was not prepared at boot"
+                                             userInfo:nil];
             // FrontBoard clears a non-always-connected source with no tag.
             // Publish the source before native external-role classification.
             vpTagRenderDisplay(display, @"AirPlay");
             ((void (*)(id, SEL, BOOL))objc_msgSend)(display, sel_registerName("setEnabled:"), YES);
             vpExternalRenderDisplay = display;
             status[@"name"] = width == 3840 ? @"VPhone External 4K" : @"VPhone External 1080p";
-            vpFoldDisplayLog([NSString stringWithFormat:@"external display: connected %ldx%ld %@", (long)width, (long)height, display]);
+            vpFoldDisplayLog(
+                [NSString stringWithFormat:@"external display: connected %ldx%ld %@",
+                                           (long)width, (long)height, display]
+            );
         } else {
             vpFoldDisplayLog(@"external display: disconnected");
         }
@@ -189,7 +210,12 @@ void vpInstallExternalDisplay(BOOL serverProcess) {
     const char *names[] = {"displayType", "pointScale", "isExternal", "isCloningSupported"};
     const char *types[] = {"q16@0:8", "Q16@0:8", "B16@0:8", "B16@0:8"};
     IMP replacements[] = {(IMP)vpExternalType, (IMP)vpExternalScale, (IMP)vpExternalIsExternal, (IMP)vpExternalCloning};
-    IMP *originals[] = {&vpExternalOriginalType, &vpExternalOriginalScale, &vpExternalOriginalExternal, &vpExternalOriginalCloning};
+    IMP *originals[] = {
+        &vpExternalOriginalType,
+        &vpExternalOriginalScale,
+        &vpExternalOriginalExternal,
+        &vpExternalOriginalCloning
+    };
     for (int i = 0; i < 4; i++) {
         Method method = class_getInstanceMethod(cls, sel_registerName(names[i]));
         if (!method || strcmp(method_getTypeEncoding(method), types[i]) != 0) {

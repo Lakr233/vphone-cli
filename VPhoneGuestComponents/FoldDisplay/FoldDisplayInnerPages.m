@@ -126,7 +126,10 @@ static BOOL vpResolveInnerDisplay(id display) {
         vpFoldDisplayLog([NSString stringWithFormat:@"inner pages: impl layout unavailable (%.120s)", implType]);
         return NO;
     }
-    Method acquire = class_getInstanceMethod(objc_getClass("CAWindowServerDisplay"), sel_registerName("acquireFrozenSurface"));
+    Method acquire = class_getInstanceMethod(
+        objc_getClass("CAWindowServerDisplay"),
+        sel_registerName("acquireFrozenSurface")
+    );
     if (!acquire || strcmp(method_getTypeEncoding(acquire), "^{__IOSurface=}16@0:8") != 0) {
         vpFoldDisplayLog(@"inner pages: acquireFrozenSurface unavailable");
         return NO;
@@ -158,7 +161,9 @@ static BOOL vpResolveInnerDisplay(id display) {
     for (; slot < 512 && vpVirtualSlot(table, slot); slot++)
         if (vpDisplayedSurfaceBody(vpCode(table[slot]))) { found = slot; matches++; }
     if (matches != 1) {
-        vpFoldDisplayLog([NSString stringWithFormat:@"inner pages: %d displayed-surface functions in %d slots", matches, slot]);
+        vpFoldDisplayLog(
+            [NSString stringWithFormat:@"inner pages: %d displayed-surface functions in %d slots", matches, slot]
+        );
         return NO;
     }
     vpImplLock = (pthread_mutex_t *)impl;
@@ -196,7 +201,9 @@ static BOOL vpResolveSurfaceGetter(void *surface) {
         return NO;
     }
     vpSurfaceIOSurface = object;
-    vpFoldDisplayLog([NSString stringWithFormat:@"inner pages: surface getters at slots %d and %d", objectSlot, identifierSlot]);
+    vpFoldDisplayLog(
+        [NSString stringWithFormat:@"inner pages: surface getters at slots %d and %d", objectSlot, identifierSlot]
+    );
     return YES;
 }
 
@@ -230,7 +237,9 @@ static void vpSetPagesCadence(uint64_t intervalNs, uint64_t leewayNs) {
     if (!vpPagesTimer || vpPagesCurrentIntervalNs == intervalNs)
         return;
     vpPagesCurrentIntervalNs = intervalNs;
-    dispatch_source_set_timer(vpPagesTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)intervalNs), intervalNs, leewayNs);
+    dispatch_source_set_timer(
+        vpPagesTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)intervalNs), intervalNs, leewayNs
+    );
 }
 
 void vpInnerPagesWake(void) {
@@ -309,11 +318,15 @@ void vpShareInnerDisplayPages(id display) {
     NSMutableDictionary *options = [NSMutableDictionary dictionary];
     if (displayable) options[(__bridge NSString *)*displayable] = @NO;
     if (ignoresHitTest) options[(__bridge NSString *)*ignoresHitTest] = @YES;
-    vpPagesContext = ((id (*)(id, SEL, id))objc_msgSend)(objc_getClass("CAContext"), sel_registerName("remoteContextWithOptions:"), options);
+    vpPagesContext = ((id (*)(id, SEL, id))objc_msgSend)(
+        objc_getClass("CAContext"), sel_registerName("remoteContextWithOptions:"), options
+    );
     // In the inner display's pixels; SpringBoard's host scales and turns them.
     CGRect bounds = ((CGRect (*)(id, SEL))objc_msgSend)(display, sel_registerName("bounds"));
     vpPagesLayer = [objc_getClass("CALayer") new];
-    ((void (*)(id, SEL, CGRect))objc_msgSend)(vpPagesLayer, sel_registerName("setFrame:"), (CGRect){CGPointZero, bounds.size});
+    ((void (*)(id, SEL, CGRect))objc_msgSend)(
+        vpPagesLayer, sel_registerName("setFrame:"), (CGRect){CGPointZero, bounds.size}
+    );
     ((void (*)(id, SEL, id))objc_msgSend)(vpPagesContext, sel_registerName("setLayer:"), vpPagesLayer);
     vpPagesQueue = dispatch_queue_create("com.vphone.folddisplay.inner-pages", DISPATCH_QUEUE_SERIAL);
     vpPagesTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, vpPagesQueue);

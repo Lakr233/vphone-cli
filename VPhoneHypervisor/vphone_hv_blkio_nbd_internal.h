@@ -92,11 +92,21 @@ struct nbd {
 };
 
 static inline void blkio_nbd_put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
-static inline void blkio_nbd_put32(uint8_t *p, uint32_t v) { blkio_nbd_put16(p, (uint16_t)(v >> 16)); blkio_nbd_put16(p + 2, (uint16_t)v); }
-static inline void blkio_nbd_put64(uint8_t *p, uint64_t v) { blkio_nbd_put32(p, (uint32_t)(v >> 32)); blkio_nbd_put32(p + 4, (uint32_t)v); }
+static inline void blkio_nbd_put32(uint8_t *p, uint32_t v) {
+    blkio_nbd_put16(p, (uint16_t)(v >> 16));
+    blkio_nbd_put16(p + 2, (uint16_t)v);
+}
+static inline void blkio_nbd_put64(uint8_t *p, uint64_t v) {
+    blkio_nbd_put32(p, (uint32_t)(v >> 32));
+    blkio_nbd_put32(p + 4, (uint32_t)v);
+}
 static inline uint16_t blkio_nbd_get16(const uint8_t *p) { return (uint16_t)((p[0] << 8) | p[1]); }
-static inline uint32_t blkio_nbd_get32(const uint8_t *p) { return ((uint32_t)blkio_nbd_get16(p) << 16) | blkio_nbd_get16(p + 2); }
-static inline uint64_t blkio_nbd_get64(const uint8_t *p) { return ((uint64_t)blkio_nbd_get32(p) << 32) | blkio_nbd_get32(p + 4); }
+static inline uint32_t blkio_nbd_get32(const uint8_t *p) {
+    return ((uint32_t)blkio_nbd_get16(p) << 16) | blkio_nbd_get16(p + 2);
+}
+static inline uint64_t blkio_nbd_get64(const uint8_t *p) {
+    return ((uint64_t)blkio_nbd_get32(p) << 32) | blkio_nbd_get32(p + 4);
+}
 
 bool blkio_nbd_parse_endpoint(const char *s, size_t len, struct nbd_ep *ep);
 int  blkio_nbd_wait_fd(int fd, short events, uint64_t deadline);

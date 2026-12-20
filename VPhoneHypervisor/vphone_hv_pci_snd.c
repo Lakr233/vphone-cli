@@ -241,7 +241,8 @@ static void *snd_cap_worker_main(void *arg) {
         pthread_mutex_lock(&dev->lock);
         while (!dev->u.snd.stop &&
                !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire) &&
-               (!dev->u.snd.streams[1].running || !dev->vqs[3].enable || !vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[3]))) {
+               (!dev->u.snd.streams[1].running || !dev->vqs[3].enable ||
+                !vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[3]))) {
             if (!dev->u.snd.streams[1].running) {
                 pthread_cond_wait(&dev->u.snd.cap_cv, &dev->lock);
             } else {
@@ -273,7 +274,8 @@ static void *snd_cap_worker_main(void *arg) {
 
         virtq_t *rxq = &dev->vqs[3];
         bool notify = false;
-        while (!dev->u.snd.stop && dev->u.snd.streams[1].running && rxq->enable && vphone_pci_int_vq_has_avail(dev->bus, rxq)) {
+        while (!dev->u.snd.stop && dev->u.snd.streams[1].running &&
+               rxq->enable && vphone_pci_int_vq_has_avail(dev->bus, rxq)) {
             uint32_t period = dev->u.snd.streams[1].period_bytes ? dev->u.snd.streams[1].period_bytes : 4096U;
             if (dev->u.snd.cap_budget_bytes < period) break;
             uint16_t head = 0; vq_chain_t chain;
@@ -555,11 +557,15 @@ int vphone_pci_attach_snd(vphone_pci_bus_t *bus) {
 void vphone_pci_int_snd_restore_queues(vphone_pci_dev_t *d) {
     if (!d) return;
     if (d->u.snd.streams[0].running && !d->u.snd.out_aq) {
-        d->u.snd.out_aq = snd_aq_open(d->u.snd.streams[0].format, d->u.snd.streams[0].rate, d->u.snd.streams[0].channels);
+        d->u.snd.out_aq = snd_aq_open(
+            d->u.snd.streams[0].format, d->u.snd.streams[0].rate, d->u.snd.streams[0].channels
+        );
     }
     if (d->u.snd.streams[1].running) {
         if (!d->u.snd.headless && !d->u.snd.in_aq) {
-            d->u.snd.in_aq = snd_aq_open_input(d->u.snd.streams[1].format, d->u.snd.streams[1].rate, d->u.snd.streams[1].channels, d);
+            d->u.snd.in_aq = snd_aq_open_input(
+                d->u.snd.streams[1].format, d->u.snd.streams[1].rate, d->u.snd.streams[1].channels, d
+            );
         }
         pthread_cond_broadcast(&d->u.snd.cap_cv);
     }

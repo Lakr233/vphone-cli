@@ -276,7 +276,8 @@ static void blk_exec_chain(
         }
         if (ext_encrypted) {
             status = BLK_S_UNSUPP;
-        } else if (!ext_layout_ok || hdr.sector > blk_size / 512ULL || (uint64_t)data_w > blk_size - hdr.sector * 512ULL) {
+        } else if (!ext_layout_ok || hdr.sector > blk_size / 512ULL ||
+                   (uint64_t)data_w > blk_size - hdr.sector * 512ULL) {
             status = BLK_S_IOERR;
         } else {
             blk_io_seg_t segs[VIRTIO_MAX_IOV];
@@ -350,7 +351,9 @@ static void blk_exec_chain(
             uint32_t data_r = (chain->r_bytes > sizeof(hdr)) ? (chain->r_bytes - (uint32_t)sizeof(hdr)) : 0U;
             uint64_t total_sectors = blk_size / 512ULL;
             for (uint32_t off = 0; off + sizeof(seg) <= data_r; off += (uint32_t)sizeof(seg)) {
-                vphone_pci_int_iov_copy(chain->r, chain->nr, (uint32_t)sizeof(hdr) + off, &seg, (uint32_t)sizeof(seg), false);
+                vphone_pci_int_iov_copy(
+                    chain->r, chain->nr, (uint32_t)sizeof(hdr) + off, &seg, (uint32_t)sizeof(seg), false
+                );
                 if (seg.sector <= total_sectors && (uint64_t)seg.num_sectors <= total_sectors - seg.sector) {
                     uint64_t off_bytes = base_offset + seg.sector * 512ULL;
                     uint64_t len_bytes = (uint64_t)seg.num_sectors * 512ULL;
@@ -432,7 +435,9 @@ static void *blk_worker_main(void *arg) {
             bool measure = dev->u.blk.trace || dev->u.blk.inject_read_us || dev->u.blk.inject_write_us;
             uint64_t t_pop = measure ? vphone_blktrace_now() : 0ULL;
             for (uint32_t i = 0; i < n; i++) {
-                blk_exec_chain(dev->bus, fd, ro, boff, bsz, role, &batch[i].chain, &batch[i].status, &batch[i].used_len);
+                blk_exec_chain(
+                    dev->bus, fd, ro, boff, bsz, role, &batch[i].chain, &batch[i].status, &batch[i].used_len
+                );
                 if (measure) vphone_pci_int_blk_measure(dev, &batch[i].chain, t_pop, batch[i].status, i + 1U);
             }
 
@@ -442,7 +447,10 @@ static void *blk_worker_main(void *arg) {
                 bool notify = false;
                 for (uint32_t i = 0; i < n; i++) {
                     if (batch[i].chain.w_bytes >= 1U)
-                        vphone_pci_int_iov_copy(batch[i].chain.w, batch[i].chain.nw, batch[i].chain.w_bytes - 1U, &batch[i].status, 1U, true);
+                        vphone_pci_int_iov_copy(
+                            batch[i].chain.w, batch[i].chain.nw,
+                            batch[i].chain.w_bytes - 1U, &batch[i].status, 1U, true
+                        );
                     vphone_pci_int_vq_push(dev->bus, &dev->vqs[0], batch[i].head, batch[i].used_len, &notify);
                 }
                 if (notify) vphone_pci_int_dev_prepare_irq_locked(dev, dev->vqs[0].msix_vector, 1U, &irq);
@@ -566,7 +574,13 @@ int vphone_pci_attach_blk_opts(
     return 0;
 }
 
-int vphone_pci_attach_blk_ex(vphone_pci_bus_t *bus, uint8_t slot, const char *img_path, bool read_only, uint8_t apple_role) {
+int vphone_pci_attach_blk_ex(
+    vphone_pci_bus_t *bus,
+    uint8_t slot,
+    const char *img_path,
+    bool read_only,
+    uint8_t apple_role
+) {
     return vphone_pci_attach_blk_opts(bus, slot, img_path, read_only, apple_role, NULL);
 }
 

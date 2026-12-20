@@ -168,7 +168,10 @@ enum GuestAPI {
         let cached: (ip: String?, generation: UInt64) = healthCache.lock.withLock {
             if !healthCache.networkNotifyRegistered {
                 healthCache.networkNotifyRegistered = true
-                if notify_register_check("com.apple.system.config.network_change", &healthCache.networkNotifyToken) != 0 {
+                if notify_register_check(
+                    "com.apple.system.config.network_change",
+                    &healthCache.networkNotifyToken
+                ) != 0 {
                     healthCache.networkNotifyToken = -1
                 }
             }
@@ -393,10 +396,14 @@ enum GuestAPI {
         else { return false }
         let selector = NSSelectorFromString("initWithBundleIdentifier:allowPlaceholder:error:")
         guard allocated.responds(to: selector) else { return false }
-        typealias Init = @convention(c) (AnyObject, Selector, NSString, Bool, UnsafeMutablePointer<NSError?>?) -> Unmanaged<AnyObject>?
+        typealias Init = @convention(c) (
+            AnyObject, Selector, NSString, Bool, UnsafeMutablePointer<NSError?>?
+        ) -> Unmanaged<AnyObject>?
         let imp = unsafeBitCast(class_getMethodImplementation(type(of: allocated), selector), to: Init.self)
         var error: NSError?
-        guard let record = imp(allocated, selector, bundleID as NSString, false, &error)?.takeRetainedValue() as? NSObject,
+        guard let record = imp(
+            allocated, selector, bundleID as NSString, false, &error
+        )?.takeRetainedValue() as? NSObject,
               error == nil
         else { return false }
         return record.value(forKey: "isAppleInternal") as? Bool ?? false

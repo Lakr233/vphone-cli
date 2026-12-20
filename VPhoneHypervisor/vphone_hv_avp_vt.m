@@ -67,10 +67,18 @@ static bool avp_load_vt_syms(void) {
         g_vt_syms.cm_get_ptr             = (cm_bb_get_ptr_fn)dlsym(cm, "CMBlockBufferGetDataPointer");
         g_vt_syms.cm_get_len             = (cm_bb_get_len_fn)dlsym(cm, "CMBlockBufferGetDataLength");
         g_vt_syms.vt_create              = (vt_session_create_fn)dlsym(vt, "VTParavirtualizationHostSessionCreate");
-        g_vt_syms.vt_deliver             = (vt_session_deliver_fn)dlsym(vt, "VTParavirtualizationHostSessionDeliverMessageFromGuest");
-        g_vt_syms.vt_terminate_msg       = (vt_session_terminate_msg_fn)dlsym(vt, "VTParavirtualizationHostSessionCreateTerminateAllSessionsMessage");
-        g_vt_syms.vt_invalidate          = (vt_session_invalidate_fn)dlsym(vt, "VTParavirtualizationHostSessionInvalidate");
-        g_vt_syms.vt_complete_invalidate = (vt_session_complete_invalidate_fn)dlsym(vt, "VTParavirtualizationHostSessionCompleteInvalidate");
+        g_vt_syms.vt_deliver = (vt_session_deliver_fn)dlsym(
+            vt, "VTParavirtualizationHostSessionDeliverMessageFromGuest"
+        );
+        g_vt_syms.vt_terminate_msg = (vt_session_terminate_msg_fn)dlsym(
+            vt, "VTParavirtualizationHostSessionCreateTerminateAllSessionsMessage"
+        );
+        g_vt_syms.vt_invalidate = (vt_session_invalidate_fn)dlsym(
+            vt, "VTParavirtualizationHostSessionInvalidate"
+        );
+        g_vt_syms.vt_complete_invalidate = (vt_session_complete_invalidate_fn)dlsym(
+            vt, "VTParavirtualizationHostSessionCompleteInvalidate"
+        );
         g_vt_syms.ready = g_vt_syms.cm_create && g_vt_syms.cm_get_ptr && g_vt_syms.cm_get_len &&
                           g_vt_syms.vt_create && g_vt_syms.vt_deliver && g_vt_syms.vt_terminate_msg &&
                           g_vt_syms.vt_invalidate && g_vt_syms.vt_complete_invalidate;

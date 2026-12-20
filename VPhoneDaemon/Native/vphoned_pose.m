@@ -110,7 +110,9 @@ int vp_display_swap(double position, double durationSeconds, int deviceOrientati
     ((void (*)(id, SEL, VPDisplaySwapSettings, void (^)(void)))objc_msgSend)(client, selector, settings, ^{
         dispatch_semaphore_signal(replied);
     });
-    long waited = dispatch_semaphore_wait(replied, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeoutSeconds * NSEC_PER_SEC)));
+    long waited = dispatch_semaphore_wait(
+        replied, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeoutSeconds * NSEC_PER_SEC))
+    );
     ((void (*)(id, SEL))objc_msgSend)(client, NSSelectorFromString(@"invalidate"));
     return waited == 0 ? 1 : 0;
 }
@@ -425,8 +427,11 @@ bool vp_core_motion_hinge(void) {
         dlopen("/System/Library/Frameworks/CoreMotion.framework/CoreMotion", RTLD_NOW);
         SEL selector = sel_registerName("isAvailable");
         Class angle = NSClassFromString(@"CMAngleManager"), deviceState = NSClassFromString(@"CMDeviceStateManager");
-        available = angle && deviceState && [angle respondsToSelector:selector] && [deviceState respondsToSelector:selector] &&
-            ((BOOL (*)(id, SEL))objc_msgSend)(angle, selector) && ((BOOL (*)(id, SEL))objc_msgSend)(deviceState, selector);
+        available = angle && deviceState &&
+            [angle respondsToSelector:selector] &&
+            [deviceState respondsToSelector:selector] &&
+            ((BOOL (*)(id, SEL))objc_msgSend)(angle, selector) &&
+            ((BOOL (*)(id, SEL))objc_msgSend)(deviceState, selector);
     });
     return available;
 }

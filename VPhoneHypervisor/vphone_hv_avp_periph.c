@@ -380,7 +380,8 @@ void vphone_aes_write(uint64_t off, uint64_t val) {
             else if (op == 2) memcpy(g_aes.iv, &g_aes.cmd_buf[1], 16);
             else if (op == 5) {
                 uint32_t len = c0 & 0xffffffU, hi = g_aes.cmd_buf[1];
-                uint64_t spa = ((uint64_t)(hi & 0xfU) << 32) | g_aes.cmd_buf[2], dpa = ((uint64_t)((hi >> 16) & 0xfU) << 32) | g_aes.cmd_buf[3];
+                uint64_t spa = ((uint64_t)(hi & 0xfU) << 32) | g_aes.cmd_buf[2],
+                         dpa = ((uint64_t)((hi >> 16) & 0xfU) << 32) | g_aes.cmd_buf[3];
                 const uint8_t *sp = vphone_hv_gpa_to_host_const(spa, len);
                 uint8_t *dp = (len > 0U && vphone_hv_boot_ensure_ram_writable(dpa, len))
                     ? vphone_hv_gpa_to_host(dpa, len)
@@ -391,7 +392,10 @@ void vphone_aes_write(uint64_t off, uint64_t val) {
                     CCCrypt((g_aes.key_cmd & 0x00010000U) ? kCCEncrypt : kCCDecrypt, kCCAlgorithmAES, 0,
                             key, 16, g_aes.iv, sp, len, dp, len, &ol);
                 }
-            } else if (op == 6) { g_aes.flag_pa = ((uint64_t)(c0 & 0xfU) << 32) | g_aes.cmd_buf[1]; g_aes.fval = c0 & 0x3ffU; }
+            } else if (op == 6) {
+                g_aes.flag_pa = ((uint64_t)(c0 & 0xfU) << 32) | g_aes.cmd_buf[1];
+                g_aes.fval = c0 & 0x3ffU;
+            }
             else if (op == 8 && (c0 & 0xff000000U) == 0x88000000U) {
                 /* Complete synchronously under g_aes_lock so DMA flag writes, hw_flag
                  * updates, and level-triggered SPI assertions are strictly ordered with

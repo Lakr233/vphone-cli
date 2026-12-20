@@ -84,7 +84,10 @@ static void vsock_send_reply_locked(vphone_pci_dev_t *dev, uint64_t sc, uint64_t
     uint32_t total = (uint32_t)sizeof(rhdr) + len;
     if (chain.w_bytes < total) { vphone_pci_int_vq_push(dev->bus, rxq, head, 0U, NULL); return; }
     vphone_pci_int_iov_copy(chain.w, chain.nw, 0U, &rhdr, (uint32_t)sizeof(rhdr), true);
-    if (len > 0 && payload) vphone_pci_int_iov_copy(chain.w, chain.nw, (uint32_t)sizeof(rhdr), (void *)(uintptr_t)payload, len, true);
+    if (len > 0 && payload)
+        vphone_pci_int_iov_copy(
+            chain.w, chain.nw, (uint32_t)sizeof(rhdr), (void *)(uintptr_t)payload, len, true
+        );
     bool notify = false;
     vphone_pci_int_vq_push(dev->bus, rxq, head, total, &notify);
     if (notify && *nirq < max_irqs) {
@@ -194,7 +197,8 @@ static void *vsock_worker_main(void *arg) {
                                        dev->vqs[0].enable && dev->vqs[1].enable &&
                                        vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[0]);
                     if (guest_ready) {
-                        for (int i = 0; i < VSOCK_MAX_CONNS; i++) if (!dev->u.vsock.conns[i].active) { nc = &dev->u.vsock.conns[i]; break; }
+                        for (int i = 0; i < VSOCK_MAX_CONNS; i++)
+                            if (!dev->u.vsock.conns[i].active) { nc = &dev->u.vsock.conns[i]; break; }
                     }
                     if (nc) {
                         uint32_t hport = 40000U + (dev->u.vsock.next_host_port++ & 0x3fffU);
@@ -286,10 +290,18 @@ static void *vsock_worker_main(void *arg) {
     return NULL;
 }
 
-void vphone_pci_int_vsock_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t *irqs, uint32_t *nirq, uint32_t max_irqs) {
+void vphone_pci_int_vsock_handle_tx_locked(
+    vphone_pci_dev_t *dev,
+    pending_irq_t *irqs,
+    uint32_t *nirq,
+    uint32_t max_irqs
+) {
     virtq_t *txq = &dev->vqs[1]; uint16_t head = 0; vq_chain_t chain; bool notify_tx = false;
     while (vphone_pci_int_vq_pop(dev->bus, txq, &head, &chain)) {
-        if (chain.r_bytes < sizeof(struct virtio_vsock_hdr)) { vphone_pci_int_vq_push(dev->bus, txq, head, 0U, &notify_tx); continue; }
+        if (chain.r_bytes < sizeof(struct virtio_vsock_hdr)) {
+            vphone_pci_int_vq_push(dev->bus, txq, head, 0U, &notify_tx);
+            continue;
+        }
         struct virtio_vsock_hdr hdr;
         vphone_pci_int_iov_copy(chain.r, chain.nr, 0U, &hdr, (uint32_t)sizeof(hdr), false);
         uint32_t pavail = chain.r_bytes - (uint32_t)sizeof(hdr), plen = hdr.len < pavail ? hdr.len : pavail;
@@ -303,7 +315,8 @@ void vphone_pci_int_vsock_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t 
                 if (!c->is_loopback) vphone_pci_int_vsock_wakeup_worker(dev);
                 vphone_pci_int_vsock_close_conn_locked(c);
             }
-            for (int i = 0; i < VSOCK_MAX_CONNS && !c; i++) if (!dev->u.vsock.conns[i].active) c = &dev->u.vsock.conns[i];
+            for (int i = 0; i < VSOCK_MAX_CONNS && !c; i++)
+                if (!dev->u.vsock.conns[i].active) c = &dev->u.vsock.conns[i];
             bool ok = false;
             if (c && hdr.dst_cid == hdr.src_cid) {
                 *c = (vsock_conn_t){ .active = true, .fd = -1, .is_loopback = true,
@@ -459,7 +472,10 @@ int vphone_pci_vsock_add_port(vphone_pci_bus_t *bus, uint32_t guest_port, const 
     if (!dup_path) return -1;
     int lfd = vsock_bind_unix(unix_sock);
     if (lfd < 0) {
-        fprintf(stderr, "[PCI] vsock failed to bind Unix socket %s (port %u): %s\n", unix_sock, guest_port, strerror(errno));
+        fprintf(
+            stderr, "[PCI] vsock failed to bind Unix socket %s (port %u): %s\n",
+            unix_sock, guest_port, strerror(errno)
+        );
         free(dup_path);
         return -1;
     }

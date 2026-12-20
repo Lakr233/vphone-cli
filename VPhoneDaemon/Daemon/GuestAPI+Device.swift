@@ -94,7 +94,9 @@ extension GuestAPI {
             let height = params["height"] as? Int ?? 1080
             let result = vp_external_display_configure(enabled, width, height)
             guard result["ok"] as? Bool == true else {
-                throw GuestAPIError.operationFailed(result["error"] as? String ?? "External display configuration failed")
+                throw GuestAPIError.operationFailed(
+                    result["error"] as? String ?? "External display configuration failed"
+                )
             }
             return result
         case .displayExternalFrame:
@@ -301,17 +303,26 @@ extension GuestAPI {
         func value(_ key: String, names: [String: Int], range: ClosedRange<Int>, default fallback: Int?) throws -> Int {
             if let name = params[key] as? String {
                 guard let value = names[name.lowercased()] else {
-                    throw GuestAPIError.invalidRequest("\(key) must be one of \(names.keys.sorted().joined(separator: ", "))")
+                    throw GuestAPIError.invalidRequest(
+                        "\(key) must be one of \(names.keys.sorted().joined(separator: ", "))"
+                    )
                 }
                 return value
             }
             if let number = params[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
                 guard range.contains(number.intValue), Double(number.intValue) == number.doubleValue else {
-                    throw GuestAPIError.invalidRequest("\(key) must be an integer in \(range.lowerBound)...\(range.upperBound)")
+                    throw GuestAPIError.invalidRequest(
+                        "\(key) must be an integer in \(range.lowerBound)...\(range.upperBound)"
+                    )
                 }
                 return number.intValue
             }
-            guard params[key] == nil, let fallback else { throw GuestAPIError.invalidRequest("\(key) is required", hint: "Pass \(key) as an integer in \(range.lowerBound)...\(range.upperBound)") }
+            guard params[key] == nil, let fallback else {
+                throw GuestAPIError.invalidRequest(
+                    "\(key) is required",
+                    hint: "Pass \(key) as an integer in \(range.lowerBound)...\(range.upperBound)"
+                )
+            }
             return fallback
         }
 
@@ -367,7 +378,10 @@ extension GuestAPI {
         }
         let relayed = vp_core_motion_hinge()
         if relayed, orientation == 2 {
-            throw GuestAPIError.invalidRequest("the host controls have no upside-down orientation", hint: "Use ambiguous, portrait, landscape-left, landscape-right, face-up or face-down")
+            throw GuestAPIError.invalidRequest(
+                "the host controls have no upside-down orientation",
+                hint: "Use ambiguous, portrait, landscape-left, landscape-right, face-up or face-down"
+            )
         }
         foldLock.lock()
         defer { foldLock.unlock() }
@@ -376,7 +390,9 @@ extension GuestAPI {
         defer { GuestFoldPose.finishExplicitRequest(settledHinge: springBoardSwept ? Int32(hinge) : nil) }
         let published: Bool
         if relayed {
-            if let current = vp_hinge_get()["angle"] as? Double, hingeState(for: current) == 1, hingeState(for: angle!) != 1 {
+            if let current = vp_hinge_get()["angle"] as? Double,
+               hingeState(for: current) == 1,
+               hingeState(for: angle!) != 1 {
                 // Opening a closed device wakes it; the hinge sensor's own wake
                 // flag does that on hardware, and the host controls cannot set
                 // it. SpringBoard's pose provider publishes a pose in motion only
@@ -453,7 +469,12 @@ extension GuestAPI {
     /// to the target, and an old angle lingering through the sweep sent its
     /// slider back there, folding the guest again. A fold that does not run
     /// puts the old angle back.
-    private static func springBoardFold(to angle: Double, seconds: Double, orientation: Int32, profile: Int32) throws -> Bool {
+    private static func springBoardFold(
+        to angle: Double,
+        seconds: Double,
+        orientation: Int32,
+        profile: Int32
+    ) throws -> Bool {
         let current = (vp_hinge_get()["angle"] as? NSNumber)?.doubleValue
         let moves = current.map { abs($0 - angle) >= 1 } ?? true
         var ran = false
@@ -488,7 +509,10 @@ extension GuestAPI {
             "portrait-upside-down": 180, "270": 270, "landscape-right": 270, "right": 270,
         ]
         guard let degrees = degreesByName[spec.lowercased()] else {
-            throw GuestAPIError.invalidRequest("unknown rotation: \(spec)", hint: "Valid rotations: \(degreesByName.keys.sorted().joined(separator: ", "))")
+            throw GuestAPIError.invalidRequest(
+                "unknown rotation: \(spec)",
+                hint: "Valid rotations: \(degreesByName.keys.sorted().joined(separator: ", "))"
+            )
         }
         let pose = vp_device_pose_get()
         guard pose["available"] as? Bool == true, let readHinge = (pose["hinge"] as? NSNumber)?.int32Value,

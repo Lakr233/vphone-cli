@@ -58,7 +58,9 @@ static void vpDeviceHubEvent(void *target, void *refcon, void *sender, VPHIDEven
     uint8_t *data = vpEventData(event, field | 4);
     if (!data || length <= 0) return;
     @autoreleasepool {
-        id control = CFBridgingRelease(vpUnserializeBinary((const char *)data, (size_t)length, kCFAllocatorDefault, 0, NULL));
+        id control = CFBridgingRelease(
+            vpUnserializeBinary((const char *)data, (size_t)length, kCFAllocatorDefault, 0, NULL)
+        );
         if ([control isKindOfClass:NSDictionary.class] &&
             [control[@"provider"] isEqual:@"com.apple.Virtualization.VirtualMachines"])
             vpControlHandler(control);

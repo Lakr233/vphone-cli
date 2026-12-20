@@ -51,7 +51,8 @@ bool blkio_nbd_parse_endpoint(const char *s, size_t len, struct nbd_ep *ep) {
         size_t qlen = len - (size_t)(q - s);
         if (qlen <= sizeof(k_sock) - 1U || memcmp(q, k_sock, sizeof(k_sock) - 1U) != 0) return false;
         if (!url_decode(s + 1, (size_t)(q - s) - 1U, ep->name, sizeof(ep->name))) return false;
-        if (!url_decode(q + sizeof(k_sock) - 1U, qlen - (sizeof(k_sock) - 1U), ep->sock, sizeof(ep->sock))) return false;
+        if (!url_decode(q + sizeof(k_sock) - 1U, qlen - (sizeof(k_sock) - 1U), ep->sock, sizeof(ep->sock)))
+            return false;
         snprintf(ep->label, sizeof(ep->label), "unix:%s", ep->sock);
         return true;
     }

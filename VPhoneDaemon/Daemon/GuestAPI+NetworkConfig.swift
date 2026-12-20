@@ -113,7 +113,10 @@ extension GuestAPI {
     /// character.
     private static func validateDeviceName(_ name: String) throws {
         if let problem = GuestDeviceNameRule.problem(name) {
-            throw GuestAPIError.invalidRequest(problem, hint: "Use a non-blank name of at most 255 UTF-8 bytes with no control characters")
+            throw GuestAPIError.invalidRequest(
+                problem,
+                hint: "Use a non-blank name of at most 255 UTF-8 bytes with no control characters"
+            )
         }
     }
 
@@ -130,7 +133,9 @@ extension GuestAPI {
     private static func writeDeviceName(_ name: String?) throws {
         guard let name else {
             if unlink(deviceNameConfigPath) != 0, errno != ENOENT {
-                throw GuestAPIError.operationFailed("Could not remove \(deviceNameConfigPath): \(String(cString: strerror(errno)))")
+                throw GuestAPIError.operationFailed(
+                    "Could not remove \(deviceNameConfigPath): \(String(cString: strerror(errno)))"
+                )
             }
             return
         }
@@ -146,7 +151,9 @@ extension GuestAPI {
             )
             try data.write(to: URL(fileURLWithPath: deviceNameConfigPath), options: .atomic)
         } catch {
-            throw GuestAPIError.operationFailed("Could not write \(deviceNameConfigPath): \(error.localizedDescription)")
+            throw GuestAPIError.operationFailed(
+                "Could not write \(deviceNameConfigPath): \(error.localizedDescription)"
+            )
         }
         // World-readable: the hooks only ever read it.
         chmod(deviceNameConfigPath, 0o644)
@@ -186,7 +193,13 @@ extension GuestAPI {
     /// local address the guest used, which names the interface it went out of.
     /// For diagnosing names that resolve slowly, or to an address the guest
     /// cannot reach.
-    static func resolveHost(_ host: String, family: Int32, port: Int?, firstOnly: Bool, timeout: Double) throws -> [String: Any] {
+    static func resolveHost(
+        _ host: String,
+        family: Int32,
+        port: Int?,
+        firstOnly: Bool,
+        timeout: Double
+    ) throws -> [String: Any] {
         let started = Date()
         let result = ResolutionResult()
         let finished = DispatchSemaphore(value: 0)
@@ -241,7 +254,9 @@ extension GuestAPI {
 
     private static func numericHost(_ address: UnsafePointer<sockaddr>, length: socklen_t) -> String {
         var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-        guard getnameinfo(address, length, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { return "?" }
+        guard getnameinfo(address, length, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else {
+            return "?"
+        }
         return String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 

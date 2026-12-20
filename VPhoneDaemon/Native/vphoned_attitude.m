@@ -152,7 +152,8 @@ NSDictionary *vp_vector_get(bool magnetic) {
     pthread_mutex_unlock(&g_attitude_lock);
     NSMutableDictionary *reply = [VPhoneGyroscopeEncode(value) mutableCopy];
     reply[@"units"] = magnetic ? @"µT" : @"g";
-    reply[@"provider_running"] = publishVector(magnetic, value, NO) && access("/usr/lib/libvphoneattitude.dylib", R_OK) == 0 ? @YES : @NO;
+    reply[@"provider_running"] =
+        publishVector(magnetic, value, NO) && access("/usr/lib/libvphoneattitude.dylib", R_OK) == 0 ? @YES : @NO;
     return reply;
 }
 

@@ -6,7 +6,11 @@ import VPhoneCoreKit
 // MARK: - Peripherals & Diagnostics
 
 extension VPhoneGuestControl {
-    func spawnDiagnostic(executable: String, arguments: [String] = [], timeout: Double = 3) async throws -> [String: Any] {
+    func spawnDiagnostic(
+        executable: String,
+        arguments: [String] = [],
+        timeout: Double = 3
+    ) async throws -> [String: Any] {
         // The names from before the renames, which every vphoned answers:
         // a machine keeps its older vphoned until it is redeployed.
         try await call("process.spawn", params: [
@@ -29,7 +33,8 @@ extension VPhoneGuestControl {
             let fields = line.split(maxSplits: 2, whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
             guard fields.count == 3, let pid = Int(fields[0]), let ppid = Int(fields[1]) else { return nil }
             let command = fields[2]
-            guard command.localizedCaseInsensitiveContains("poster") || command.localizedCaseInsensitiveContains("wallpaper") else { return nil }
+            guard command.localizedCaseInsensitiveContains("poster") ||
+                  command.localizedCaseInsensitiveContains("wallpaper") else { return nil }
             return ["pid": pid, "ppid": ppid, "command": command]
         }
     }
@@ -43,7 +48,10 @@ extension VPhoneGuestControl {
     /// `callAfterQueuedInput`, but a refusal from vphoned is thrown as
     /// `GuestRPCFailure` with its whole error object, for a caller that passes
     /// it on (`vphone.sock`'s `rpc`).
-    func homePodDisplaySnapshot() async throws -> (geometry: VPhoneHomePodDisplayGeometry, frame: VPhoneHomePodDisplayFrame)? {
+    func homePodDisplaySnapshot() async throws -> (
+        geometry: VPhoneHomePodDisplayGeometry,
+        frame: VPhoneHomePodDisplayFrame
+    )? {
         let state = try await rpc("homepod.display.state", params: [:], limits: .homePodDisplay)
         guard state["available"] as? Bool == true else { return nil }
         guard let geometry = state["geometry"] as? [String: Any],
@@ -55,15 +63,21 @@ extension VPhoneGuestControl {
               let plus = state["plus"] as? Double, let minus = state["minus"] as? Double,
               let generation = state["generation"] as? UInt64
         else { throw ControlError.protocolError("invalid HomePod display snapshot") }
-        let layout = try VPhoneHomePodDisplayGeometry(xCoordinates: x, yCoordinates: y, rings: rings, bitDepth: bitDepth, hardwareVersion: version)
+        let layout = try VPhoneHomePodDisplayGeometry(
+            xCoordinates: x, yCoordinates: y, rings: rings, bitDepth: bitDepth, hardwareVersion: version
+        )
         let banks = try displays.map { display -> [[Double]] in
             guard let pixels = display["pixels"] as? [[Double]] else {
                 throw ControlError.protocolError("missing HomePod LED bank")
             }
             return pixels
         }
-        let frame = try VPhoneHomePodDisplayFrame(banks: banks, plusBrightness: plus, minusBrightness: minus, generation: generation)
-        guard frame.matches(layout) else { throw ControlError.protocolError("HomePod display frame does not match its geometry") }
+        let frame = try VPhoneHomePodDisplayFrame(
+            banks: banks, plusBrightness: plus, minusBrightness: minus, generation: generation
+        )
+        guard frame.matches(layout) else {
+            throw ControlError.protocolError("HomePod display frame does not match its geometry")
+        }
         return (layout, frame)
     }
 
