@@ -249,4 +249,82 @@ struct VPhoneUserspaceNetworkResolveTests {
         #expect(VPhoneHostResolver.resolveIPv4("::1").isEmpty)
         #expect(VPhoneHostResolver.resolveIPv4("[::1]").isEmpty)
     }
+
+    @Test func `setCondition before start does not bypass a fail-closed SOCKS5 proxy`() throws {
+        // Bind a real loopback listener so a bypassed direct connect would answer SYN-ACK.
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        try #require(listener >= 0)
+        defer { close(listener) }
+        var reuse: Int32 = 1
+        _ = setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: UInt32(0x7F00_0001).bigEndian)
+        let bound = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        try #require(bound == 0)
+        try #require(listen(listener, 4) == 0)
+        var assigned = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &assigned) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(listener, $0, &len)
+            }
+        }
+        let port = UInt16(bigEndian: assigned.sin_port)
+
+        let endpoint = VPhoneInterceptEndpoint(host: "proxy.invalid", port: 1080)
+        let network = try network(intercept: endpoint, resolveProxy: { _ in [] })
+        defer { network.stop() }
+
+        var condition = VPhoneNetworkCondition()
+        condition.enabled = true
+        condition.downloadMbps = 1
+        // Must not instantiate lazy tcpForwarder before start() resolves upstream to .failed.
+        network.setCondition(condition)
+        network.start()
+
+        let guestIP = network.configuration.guestAddress
+        let destIP = VPhoneIPv4Address(127, 0, 0, 1)
+        let syn = VPhoneTCPSegment(
+            sourcePort: 53001,
+            destinationPort: port,
+            sequenceNumber: 1000,
+            acknowledgmentNumber: 0,
+            flags: VPhoneTCPFlags.syn,
+            windowSize: 65535,
+            maximumSegmentSize: 1460,
+        )
+        let ip = VPhoneIPv4Packet(
+            source: guestIP,
+            destination: destIP,
+            proto: .tcp,
+            payload: syn.bytes(source: guestIP, destination: destIP),
+        )
+        let frame = VPhoneEthernetFrame(
+            destination: .gateway,
+            source: VPhoneMACAddress([0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE]),
+            etherType: .ipv4,
+            payload: ip.bytes,
+        ).bytes
+
+        let guestFD = network.guestSocketFileDescriptor
+        let sent = frame.withUnsafeBytes { send(guestFD, $0.baseAddress, $0.count, 0) }
+        try #require(sent == frame.count)
+
+        var pfd = pollfd(fd: guestFD, events: Int16(POLLIN), revents: 0)
+        try #require(poll(&pfd, 1, 2000) == 1)
+        var buf = [UInt8](repeating: 0, count: 2048)
+        let received = buf.withUnsafeMutableBytes { recv(guestFD, $0.baseAddress, $0.count, 0) }
+        try #require(received > 0)
+        let replyEth = try #require(VPhoneEthernetFrame(bytes: Array(buf[0 ..< received])))
+        let replyIP = try #require(VPhoneIPv4Packet(bytes: replyEth.payload))
+        let replyTCP = try #require(VPhoneTCPSegment(bytes: replyIP.payload))
+        #expect(replyTCP.hasRST && !replyTCP.hasSYN, "pre-start setCondition bypassed fail-closed SOCKS5 proxy")
+    }
 }

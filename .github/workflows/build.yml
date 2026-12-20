@@ -20,6 +20,7 @@ jobs:
       guest_components: ${{ steps.filter.outputs.guest_components }}
       virtualization: ${{ steps.filter.outputs.virtualization }}
       scripts: ${{ steps.filter.outputs.scripts }}
+      launchpad: ${{ steps.filter.outputs.launchpad }}
       any_checks: ${{ steps.filter.outputs.any_checks }}
     steps:
       - name: Classify changed paths
@@ -33,7 +34,7 @@ jobs:
 
           # Always run the full regression gate on main pushes and manual runs.
           if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            for key in bundle firmware_patcher daemon guest_components virtualization scripts any_checks; do
+            for key in bundle firmware_patcher daemon guest_components virtualization scripts launchpad any_checks; do
               echo "${key}=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
@@ -51,6 +52,7 @@ jobs:
           guest_components=false
           virtualization=false
           scripts=false
+          launchpad=false
 
           # Fail open to the full suite if the file list is empty or huge.
           if [[ "$count" -eq 0 || "$count" -ge 300 ]]; then
@@ -107,6 +109,12 @@ jobs:
                 scripts=true
                 ;;
             esac
+
+            case "$f" in
+              VPhoneLaunchpad/*)
+                launchpad=true
+                ;;
+            esac
           done <<< "$files"
 
           if [[ "$run_all" == "true" ]]; then
@@ -116,10 +124,11 @@ jobs:
             guest_components=true
             virtualization=true
             scripts=true
+            launchpad=true
           fi
 
           any_checks=false
-          if [[ "$daemon" == "true" || "$guest_components" == "true" || "$virtualization" == "true" || "$scripts" == "true" ]]; then
+          if [[ "$daemon" == "true" || "$guest_components" == "true" || "$virtualization" == "true" || "$scripts" == "true" || "$launchpad" == "true" ]]; then
             any_checks=true
           fi
 
@@ -130,6 +139,7 @@ jobs:
           guest_components=${guest_components}
           virtualization=${virtualization}
           scripts=${scripts}
+          launchpad=${launchpad}
           any_checks=${any_checks}
           EOF
 
@@ -340,6 +350,10 @@ jobs:
             fi
           done
           exit "$rc"
+
+      - name: Launchpad regressions
+        if: needs.changes.outputs.launchpad == 'true'
+        run: zsh VPhoneLaunchpad/Tests/MachineRefreshTests.sh
 
       - name: Daemon regressions
         if: needs.changes.outputs.daemon == 'true'

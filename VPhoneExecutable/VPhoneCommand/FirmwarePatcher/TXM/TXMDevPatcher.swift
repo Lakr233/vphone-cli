@@ -21,11 +21,13 @@ public final class TXMDevPatcher: TXMPatcher {
         patches = []
         // The pre-check force-admit and native classification are mutually
         // exclusive. txm-exp-precheck_admission passes the selector-24 walk as
-        // type 10 before classification runs, so txm-cfw-executable_remap's
-        // classifier rewrites would be dead code behind it. When both are
-        // selected, precheck takes precedence and executable_remap is not
-        // emitted, so `--allow txm-exp-precheck_admission` alone is enough and
-        // the patch receipt does not list a patch that never runs.
+        // type 0xa (26.x/27.x TXM) or 0x8 (cloudOS 18.x TXM) before
+        // classification runs, so txm-cfw-executable_remap's classifier rewrites
+        // would be dead code behind it. When both are selected, precheck takes
+        // precedence and executable_remap is not emitted (and the pipeline marks
+        // executable_remap not applicable), so `--allow txm-exp-precheck_admission`
+        // alone is enough and the patch receipt does not list a patch that never
+        // runs.
         let precheckEnabled = gate.isEnabled(Self.precheckAdmissionID)
         do {
             if gate.isEnabled(Self.executableRemapID), !precheckEnabled {
@@ -290,14 +292,20 @@ public final class TXMDevPatcher: TXMPatcher {
     /// walk's PASS exit admits at the top of the ladder, before any of those
     /// branches run. See Research/Firmware/txm_selector24_cms_gate.md.
     ///
-    /// Anchor: the walk is the only function that invokes its policy
-    /// callbacks with PAC selector `0x7e51` (`mov x17, #0x7e51` immediately
-    /// followed by `blraa x8, x17`) after walking a policy table with a
-    /// post-indexed `ldr x22, [x20], #0x40`. The patch replaces the first
-    /// four body instructions with:
+    /// Anchor: the walk invokes its policy callbacks with PAC selector `0x7e51`
+    /// (`mov x17, #0x7e51` immediately followed by `blraa`). That selector also
+    /// appears in an unrelated TXM helper, so the policy-table `ldr x22` load
+    /// (plus body prologue and frame-restore epilogue) disambiguates the walk.
+    /// Two layouts are supported:
+    ///   - 26.x/27.x TXM: post-indexed `ldr x22, [x20], #0x40`, body opens with
+    ///     `mov x19, x1 ; mov x20, x0`, tolerated validation-type byte `0xa`.
+    ///   - cloudOS 18.x TXM: `ldr x22, [x0]`, body opens with `mov x19, x1`
+    ///     (`x20` is a stack slot via `csel`), admitted type byte `0x8`.
     ///
-    ///     mov  w8, #0xa          ; tolerated validation-type byte
-    ///     strb w8, [x19]         ; *out = 0xa, as the tolerated path writes
+    /// The patch replaces the first four body instructions with:
+    ///
+    ///     mov  w8, #0xa|#0x8     ; tolerated validation-type byte
+    ///     strb w8, [x19]         ; *out = typeByte
     ///     mov  w0, #0x90         ; the walk's PASS status
     ///     b    <epilogue>
     func patchPrecheckForcePass() {
@@ -327,58 +335,79 @@ public final class TXMDevPatcher: TXMPatcher {
 
             guard let funcStart = findFuncStart(off) else { continue }
 
-            // The walk dereferences the policy table through a writeback
-            // load (`ldr x22, [x20], #0x40`, the only three-operand ldr in
-            // the function); confirm it is here before trusting the site.
-            // The operand string is matched whole — as `patchSelector24ForcePass`
-            // matches its own anchors — because capstone reports post-index
-            // loads with an operand-shape that varies by version.
-            var sawTableWalk = false
+            // The walk dereferences the policy table before invoking the
+            // 0x7e51 callbacks. Two known layouts, told apart by that load:
+            //   - 26.x/27.x TXM: post-indexed `ldr x22, [x20], #0x40`; body
+            //     opens `mov x19, x1 ; mov x20, x0`; tolerated type byte 0xa.
+            //   - cloudOS 18.x TXM: `ldr x22, [x0]` and the callback is
+            //     reloaded from `[x22, #0x18]`; body opens `mov x19, x1`
+            //     (x20 is a stack slot via csel). The genuine PASS writes a
+            //     byte from a fixed {01,08,02,07} type table, so admit as 0x8.
+            var classicWalk = false
+            var v18Walk = false
             var scan = funcStart
             while scan + 4 <= off {
-                if let i = disasm.disassembleOne(in: buffer.data, at: scan),
-                   i.mnemonic == "ldr",
-                   i.operandString == "x22, [x20], #0x40"
-                {
-                    sawTableWalk = true
-                    break
+                if let i = disasm.disassembleOne(in: buffer.data, at: scan) {
+                    if isPrecheckClassicTableLoad(i) { classicWalk = true; break }
+                    if isPrecheckV18TableLoad(i) { v18Walk = true }
                 }
                 scan += 4
             }
-            guard sawTableWalk else { continue }
+            guard classicWalk || v18Walk else { continue }
 
-            // Body starts after the two argument-register moves that open it.
+            // Body starts just after x19 (the out-type pointer) is set. On
+            // 26.x/27.x TXM both `mov x19, x1` and `mov x20, x0` open the body;
+            // on cloudOS 18.x TXM only `mov x19, x1` does.
             var body: Int? = nil
+            var typeByte: UInt16 = 0xA
             var p = funcStart
-            while p + 8 <= off {
+            while p + 4 <= off {
                 guard
                     let a = disasm.disassembleOne(in: buffer.data, at: p),
-                    let b = disasm.disassembleOne(in: buffer.data, at: p + 4)
+                    a.mnemonic == "mov", let aops = a.detail?.operands, aops.count == 2,
+                    aops[0].type == .register, aops[0].reg == .x(19),
+                    aops[1].type == .register, aops[1].reg == .x(1)
                 else { p += 4; continue }
-                if a.mnemonic == "mov", let aops = a.detail?.operands, aops.count == 2,
-                   aops[0].reg == .x(19), aops[1].reg == .x(1),
-                   b.mnemonic == "mov", let bops = b.detail?.operands, bops.count == 2,
-                   bops[0].reg == .x(20), bops[1].reg == .x(0)
-                {
-                    body = p + 8
-                    break
+                if classicWalk {
+                    if p + 8 <= off,
+                       let b = disasm.disassembleOne(in: buffer.data, at: p + 4),
+                       b.mnemonic == "mov", let bops = b.detail?.operands, bops.count == 2,
+                       bops[0].type == .register, bops[0].reg == .x(20),
+                       bops[1].type == .register, bops[1].reg == .x(0)
+                    {
+                        body = p + 8
+                        break
+                    }
+                    p += 4
+                    continue
                 }
-                p += 4
+                body = p + 4
+                typeByte = 0x8
+                break
             }
             guard let bodyStart = body else {
-                log("  [-] TXM: pre-check walk body start not found")
-                return
+                log("  [-] TXM: pre-check walk candidate at \(String(format: "0x%X", funcStart)) has no body start; continuing")
+                continue
             }
 
             // Epilogue: the walk's retab, back to its frame restore.
+            // Stop at the start of the next function (`pacibsp`) so a candidate
+            // without a `retab` cannot borrow the following function's epilogue.
             var epilogue: Int? = nil
             var r = off
             while r < min(off + 0x200, size) {
-                if let ri = disasm.disassembleOne(in: buffer.data, at: r), ri.mnemonic == "retab" {
+                guard let ri = disasm.disassembleOne(in: buffer.data, at: r) else {
+                    r += 4
+                    continue
+                }
+                if ri.mnemonic == "pacibsp" {
+                    break
+                }
+                if ri.mnemonic == "retab" {
                     var e = r - 4
                     while e > max(r - 0x40, funcStart) {
                         if let ei = disasm.disassembleOne(in: buffer.data, at: e),
-                           ei.mnemonic == "ldp", ei.operandString.contains("x29, x30")
+                           isFrameRestoreLdp(ei)
                         {
                             epilogue = e
                             break
@@ -390,26 +419,81 @@ public final class TXMDevPatcher: TXMPatcher {
                 r += 4
             }
             guard let epilogueOff = epilogue else {
-                log("  [-] TXM: pre-check walk epilogue not found")
-                return
+                log("  [-] TXM: pre-check walk candidate at \(String(format: "0x%X", funcStart)) has no epilogue; continuing")
+                continue
+            }
+            guard bodyStart + 16 <= epilogueOff else {
+                log("  [-] TXM: pre-check walk candidate at \(String(format: "0x%X", funcStart)) is too short for 4-instruction patch; continuing")
+                continue
             }
 
-            emit(bodyStart, ARM64.movW8_0xA, patchID: "txm-exp-precheck_admission.mark_type",
-                 description: "pre-check admission: mov w8, #0xa (tolerated type)")
-            emit(bodyStart + 4, ARM64.strbW8X19, patchID: "txm-exp-precheck_admission.store_type",
-                 description: "pre-check admission: strb w8, [x19]")
-            emit(bodyStart + 8, ARM64.movW0_0x90, patchID: "txm-exp-precheck_admission.pass",
-                 description: "pre-check admission: mov w0, #0x90 (PASS)")
+            let markType: Data
+            if typeByte == 0xA {
+                markType = ARM64.movW8_0xA
+            } else {
+                guard let encoded = ARM64Encoder.encodeMovzW(rd: 8, imm16: typeByte) else {
+                    log("  [-] TXM: pre-check admission type-byte encoding failed")
+                    return
+                }
+                markType = encoded
+            }
             guard let bInsn = ARM64Encoder.encodeB(from: bodyStart + 12, to: epilogueOff) else {
                 log("  [-] TXM: pre-check admission branch encoding failed")
                 return
             }
+            emit(bodyStart, markType, patchID: "txm-exp-precheck_admission.mark_type",
+                 description: "pre-check admission: mov w8, #0x\(String(typeByte, radix: 16)) (tolerated type)")
+            emit(bodyStart + 4, ARM64.strbW8X19, patchID: "txm-exp-precheck_admission.store_type",
+                 description: "pre-check admission: strb w8, [x19]")
+            emit(bodyStart + 8, ARM64.movW0_0x90, patchID: "txm-exp-precheck_admission.pass",
+                 description: "pre-check admission: mov w0, #0x90 (PASS)")
             emit(bodyStart + 12, bInsn, patchID: "txm-exp-precheck_admission.branch",
                  description: "pre-check admission: b epilogue")
             return
         }
 
         log("  [-] TXM: pre-check walk (selector 0x7e51 policy callbacks) not found")
+    }
+
+    private func isPrecheckClassicTableLoad(_ insn: ARM64Instruction) -> Bool {
+        guard insn.mnemonic == "ldr",
+              let detail = insn.detail,
+              detail.writeback, detail.postIndex
+        else { return false }
+        let ops = detail.operands
+        guard ops.count >= 2,
+              ops[0].type == .register, ops[0].reg == .x(22),
+              ops[1].type == .memory, ops[1].mem.base == .x(20), ops[1].mem.index == .invalid
+        else { return false }
+        let postStep: Int64? = if ops.count == 3, ops[2].type == .immediate, ops[1].mem.disp == 0 {
+            ops[2].imm
+        } else if ops.count == 2 {
+            Int64(ops[1].mem.disp)
+        } else {
+            nil
+        }
+        return postStep == 0x40
+    }
+
+    private func isPrecheckV18TableLoad(_ insn: ARM64Instruction) -> Bool {
+        guard insn.mnemonic == "ldr",
+              let detail = insn.detail,
+              !detail.writeback, !detail.postIndex
+        else { return false }
+        let ops = detail.operands
+        return ops.count == 2
+            && ops[0].type == .register && ops[0].reg == .x(22)
+            && ops[1].type == .memory && ops[1].mem.base == .x(0)
+            && ops[1].mem.index == .invalid && ops[1].mem.disp == 0
+    }
+
+    private func isFrameRestoreLdp(_ insn: ARM64Instruction) -> Bool {
+        guard insn.mnemonic == "ldp",
+              let ops = insn.detail?.operands, ops.count >= 3
+        else { return false }
+        return ops[0].type == .register && ops[0].reg == .x(29)
+            && ops[1].type == .register && ops[1].reg == .x(30)
+            && ops[2].type == .memory && ops[2].mem.base == .sp
     }
 
 
