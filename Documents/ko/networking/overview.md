@@ -47,6 +47,28 @@ vphone-cli vm network <name> --link up     # plug it back in
 > [!NOTE]
 > 실행 중인 가상 머신은 다른 네트워크로 옮길 수 없습니다. `vm network`는 가상 머신이 시작할 때의 네트워크에 케이블을 다시 꽂을 뿐입니다. 모드를 바꾸려면 `vm config`를 사용하고 가상 머신을 다시 시작하세요.
 
+## 네트워크 조절기
+
+실행 중인 NAT 또는 터널 가상 머신에서 **기능 → 네트워크 조절기**를 엽니다. 설정은 DNS와 DHCP를 포함해 해당 가상 머신의 양방향 이더넷 트래픽에 적용됩니다. Mac, 다른 가상 머신, 게스트 제어 소켓은 계속 연결할 수 있습니다. 설정은 가상 머신이 중지될 때까지 유지됩니다.
+
+```sh
+vphone-cli vm network Clementine --profile poor-wifi
+vphone-cli vm network Clementine --download 5 --upload 1 --latency 100 --jitter 20
+vphone-cli vm network Clementine --inbound-loss 2 --outbound-loss 1
+vphone-cli vm network Clementine --json
+vphone-cli vm network Clementine --offline
+vphone-cli vm network Clementine --online
+vphone-cli vm network Clementine --disable-conditioner
+vphone-cli vm network Clementine --enable-conditioner
+vphone-cli vm network Clementine --reset-conditioner
+```
+
+프로필은 모든 제한 값을 대체하고 오프라인 모드를 해제합니다. 개별 옵션은 해당 프로필을 덮어쓰거나 현재 제한 값을 갱신합니다. 속도는 Mbps 단위(0은 무제한)이며, 지연 시간은 편도 밀리초 단위입니다. `--latency`를 방향별로 덮어쓰려면 `--inbound-latency` 또는 `--outbound-latency`를 사용하고, 양방향에 같은 패킷 손실률을 적용하려면 `--loss`를 사용하세요. 프로필 ID는 `vm network --help`에서 확인할 수 있습니다.
+
+`--offline`은 링크를 유지한 채 프레임을 버립니다. 어댑터를 분리하려면 `--link down`을 별도로 사용하세요. 조절을 비활성화해도 값은 유지되며, 재설정하면 초기화됩니다. 설정을 바꾸더라도 큐에 대기 중인 프레임의 전달 시각은 유지되지만, 연결을 끊거나 비활성화하면 큐가 비워집니다.
+
+Launchpad에서는 `vphone-launchpad-cli exec --bundle <version> vm network Clementine --profile edge`를 사용합니다. 자동화 클라이언트는 `vphone.sock`으로 `{"t":"network.conditioner","settings":{"profile":"edge","enabled":true,"offline":false}}`를 보낼 수 있으며, `settings`를 생략하면 현재 값을 읽어 옵니다.
+
 ## 함께 보기
 
 - [터널 모드](tunnel.md): SOCKS5 프록시를 거치는 게스트 연결
