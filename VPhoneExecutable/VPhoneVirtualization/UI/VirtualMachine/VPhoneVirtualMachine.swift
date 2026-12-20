@@ -49,6 +49,7 @@ class VPhoneVirtualMachine: NSObject {
     /// The in-process network carrying the guest's NIC. Held because the
     /// sockets live only as long as this reference does.
     private var userspaceNetwork: VPhoneUserspaceNetwork?
+    lazy var networkConditioner = userspaceNetwork.map { VPhoneNetworkConditioner($0) }
     /// How the manifest's network was realized: attachment, MAC, the address
     /// vphoned should hold the guest to, and the ports forwarded into it.
     private(set) var networkPlan: VPhoneNetworkPlan?
@@ -541,6 +542,7 @@ class VPhoneVirtualMachine: NSObject {
             return status
         }
         status["device"] = true
+        status["conditioner"] = networkConditioner?.status
         status["link"] = hypervisorBackend.isNetworkLinkUp ? "up" : "down"
         status["attachment"] = "tunnel"
         return status
@@ -553,6 +555,7 @@ class VPhoneVirtualMachine: NSObject {
             throw NetworkControlError.noNetworkDevice
         }
         try hypervisorBackend.setNetworkLink(up: up)
+        if !up { userspaceNetwork?.clearPendingFrames() }
         print("[vphone] Network link \(up ? "up" : "down")")
     }
 

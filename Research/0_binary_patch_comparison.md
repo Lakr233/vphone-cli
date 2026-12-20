@@ -2113,8 +2113,8 @@ Apple's ROM and this patch. See `Firmware/openavb_boot_rom.md`.
 | 15  | CMS-less installer research tolerance             | Redirect only the absent CMS wrapper branch to the existing path-dependent fallback; retain SuperBlob validation, present-CMS failures and the second policy restriction | - | Y | Y |
 | 16  | Temporary ordinary-library Team-ID tolerance      | Skip only absent/mismatched Team-ID comparison for framework/dylib types 3–5; retain signature admission, category ordering, context/role and mapping checks | - | Y | Y |
 | 17  | Missing-profile compatibility with AMFI bypass    | Waive only the type-4 null-profile error when AMFI trust-cache bypass skips association; retain type 4 and checks of present profiles | - | Y | Y |
-| 18  | Pre-check admission: `mov w8, #0xa`               | Selector-24 pre-check walk body: tolerated validation-type byte | - | opt | opt |
-| 19  | Pre-check admission: `strb w8, [x19]`             | Write type 10 to the walk's out parameter | - | opt | opt |
+| 18  | Pre-check admission: `mov w8, #0xa` (`#0x8` on 18.x) | Selector-24 pre-check walk body: tolerated validation-type byte (`0xa` on 26.x/27.x TXM, `0x8` on cloudOS 18.x TXM) | - | opt | opt |
+| 19  | Pre-check admission: `strb w8, [x19]`             | Write type `0xa` (`0x8` on 18.x) to the walk's out parameter | - | opt | opt |
 | 20  | Pre-check admission: `mov w0, #0x90`              | Return the walk's PASS status before classification | - | opt | opt |
 | 21  | Pre-check admission: `b <epilogue>`               | Skip the policy table walk | - | opt | opt |
 
@@ -2144,15 +2144,18 @@ Apple's ROM and this patch. See `Firmware/openavb_boot_rom.md`.
 
 > **Pre-check admission (selectable, rows 18–21):** `txm-exp-precheck_admission`
 > restores the force-admit that #831 removed as `txm-boot-precheck_admission`.
-> It rewrites the selector-24 pre-check walk (anchor: the only `mov x17, #0x7e51`
-> + `blraa` after a post-indexed `ldr x22, [x20], #0x40` table walk) so the walk
-> writes type 10 and returns PASS before ad-hoc, CMS and fallback classification
-> run. iOS 27 only, off by default (`opt`: blocked in every shipped preset and in
-> the catalog's manual-only set). Select it when the guest injects CS_ADHOC code:
-> `--allow txm-exp-precheck_admission`. It supersedes rows 13–17 — the patcher
-> skips `txm-cfw-executable_remap` when precheck is on (they are mutually
-> exclusive) and runs the base trust-cache bypass instead — so `--block
-> txm-cfw-executable_remap` is optional.
+> It rewrites the selector-24 pre-check walk (anchor: `mov x17, #0x7e51`
+> + `blraa` after either a post-indexed `ldr x22, [x20], #0x40` table walk on
+> 26.x/27.x TXM or `ldr x22, [x0]` on cloudOS 18.x TXM) so the walk
+> writes the tolerated validation type (`0xa` on 26.x/27.x, `0x8` on cloudOS 18.x)
+> and returns PASS before ad-hoc, CMS and fallback classification
+> run. iOS 18 and 27 only, off by default (`opt`: blocked in every shipped preset and in
+> the catalog's manual-only set). Select it when the guest injects CS_ADHOC code, or on
+> iOS 18 / cloudOS 18 pairings whose TXM lacks native classification sites:
+> `--allow txm-exp-precheck_admission`. It supersedes rows 13–17 — the pipeline
+> marks `txm-cfw-executable_remap` not applicable and the patcher skips it when
+> precheck is on (they are mutually exclusive), running the base trust-cache bypass
+> instead — so `--block txm-cfw-executable_remap` is optional.
 >
 > Why it is needed: with rows 13–17, a CS_ADHOC dylib injected into one of
 > Apple's ad-hoc apps never reaches RX. ellekit/roothide inject `roothideinit.dylib`,
@@ -2177,9 +2180,29 @@ Apple's ROM and this patch. See `Firmware/openavb_boot_rom.md`.
 > self-remap independently of the legacy-bypass cause rows 13–17 fix. So the two
 > are a genuine either/or (injection XOR self-remap); the patcher enforces this
 > by skipping rows 13–17 when precheck is selected, so enabling both is precheck
-> alone, not a dormant mix. iOS 26 is out of scope (rows 18–21 are iOS-27 gated). The
+> alone, not a dormant mix. iOS 26 is out of scope (rows 18–21 are gated to iOS 18 and 27). The
 > standard default stays rows 13–17; flipping it trades the injection regression
 > for a self-remap regression and is a policy choice. Historical evidence: `Research/Firmware/txm_selector24_cms_gate.md`.
+>
+> **iOS 18 (kernel-first pairings):** the declaration also applies to iOS 18.x. Unlike iOS 18
+> paired with cloudOS 26.x (which uses cloudOS 26's TXM), cloudOS 18's TXM has none of rows
+> 13–17's native-classification sites, so `standard` cannot admit the ad-hoc-signed SSH-ramdisk
+> and `cfw install` tools on kernel-first iOS 18 / cloudOS 18 pairings; where `minimal` cannot
+> be used (it reseals the system with Apple's macOS seal tool, so a Linux host has no `minimal`),
+> `standard` with `--allow txm-exp-precheck_admission` admits them and automatically supersedes
+> `txm-cfw-executable_remap` (the pipeline records `txm-cfw-executable_remap` as not applicable
+> and skips rows 13–17, so `--block txm-cfw-executable_remap` is optional, not required to avoid
+> `"patch site not found"`). The cloudOS 18 walk has a different shape from 26.x/27.x's: the
+> policy table is loaded with `ldr x22, [x0]` (no post-index; the body opens with `mov x19, x1`
+> only, `x20` being a stack slot via `csel`), and the admitted type is `0x8` rather than `0xa`.
+> `TXMDevPatcher.patchPrecheckForcePass` recognizes both shapes and writes the per-layout type
+> before forcing PASS.
+>
+> Evidence (2026-12-17): iPhone11,6 / iOS 18.6 (22G86) / cloudOS 18.6, created on a Linux host
+> (vphone-linux) with `--preset standard --allow txm-exp-precheck_admission --block txm-cfw-executable_remap`:
+> the restore, `cfw install` and first boot complete, the
+> guest boots to the Home screen and vphoned reports `setup_done`. Without the patch the
+> customized system does not get past cryptex ignition.
 >
 > Test only on a freshly restored machine: `cfw install` and environment updates
 > never rewrite the booted TXM (`fw set-patches`: "LLB, TXM, DeviceTree: only a
