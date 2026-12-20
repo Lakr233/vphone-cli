@@ -193,13 +193,18 @@ on the M6, and the same build with its name misspelt on the M3 Ultra.
 | Guest, cloudOS, Mac | Before | With the offset |
 | --- | --- | --- |
 | iPadOS 27.0.1 (24A446), 26.4, M6 | −12.3 s; −5959 s from a state saved earlier | within 0.64 s over 10 boots |
+| iOS 18.6 (22G86), 18.6, M3 Ultra | −36.4 s | −0.3 s, +0.3 s |
+| iOS 18.6.2 (22G100), 26.1, M3 Ultra | −38.1 s | 0.0 s, +0.4 s |
+| iOS 26.1 (23B85), 26.1, M3 Ultra | −36.6 s | 0.0 s, +0.9 s |
 | iOS 26.6.2 (23G90), 26.4, M3 Ultra | −34.4 s | 0.0 s, −0.7 s |
 | iOS 27.2 (24B91020), 26.4, M3 Ultra | −38.6 s | +0.4 s, +0.2 s |
+| iOS 27.2 (24B91020), 27.2, M3 Ultra | −42.4 s | +0.3 s, −0.6 s |
 
 What is left is how far the state itself was off: the host leaves a guest within
 1 s alone. The restore kernels of cloudOS 18.6, 26.1 and 27.2, booted directly
-with their ramdisk, log `Failed to read AvpRtc NVRAM variable` before and not
-after; no installed guest was run on them.
+with their ramdisk, also log `Failed to read AvpRtc NVRAM variable` before and
+not after. The installed guests on cloudOS 18.6, 26.1 and 27.2 above were built
+with #1138, #1139 and #1141.
 
 A guest whose saved state named another host was put back 12.3 s and was on the
 Mac's time again when the next of the first sends had gone out.
