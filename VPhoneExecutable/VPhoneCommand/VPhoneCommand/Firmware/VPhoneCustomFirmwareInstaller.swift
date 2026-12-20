@@ -1608,6 +1608,7 @@ struct VPhoneCustomFirmwareInstaller {
                     && identifier != FirmwareGuestSystemPatchSet.gyroscope
                     && identifier != FirmwareGuestSystemPatchSet.accelerometer
                     && identifier != FirmwareGuestSystemPatchSet.attitude
+                    && identifier != FirmwareGuestSystemPatchSet.cellular
                     && identifier != FirmwareGuestSystemPatchSet.hinge
                     && identifier != FirmwareGuestSystemPatchSet.bluetoothHCITransport
                     && identifier != FirmwareGuestSystemPatchSet.homeViewCampoDisplay
@@ -2211,6 +2212,7 @@ struct VPhoneCustomFirmwareInstaller {
             (FirmwareGuestSystemPatchSet.gyroscope, "libvphonegyro.dylib"),
             (FirmwareGuestSystemPatchSet.accelerometer, "libvphoneaccelerometer.dylib"),
             (FirmwareGuestSystemPatchSet.attitude, "libvphoneattitude.dylib"),
+            (FirmwareGuestSystemPatchSet.cellular, "libvphonecellular.dylib"),
             (FirmwareGuestSystemPatchSet.hinge, "libvphonehinge.dylib"),
             (FirmwareGuestSystemPatchSet.foldGuard, "libvphonefoldguard.dylib"),
             (FirmwareGuestSystemPatchSet.foldDisplay, "libvphonefolddisplay.dylib"),

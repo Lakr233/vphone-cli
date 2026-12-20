@@ -12,6 +12,7 @@ enum VPhoneGuestPanel: CaseIterable {
     case crashLogs
     case services
     case controls
+    case cellular
     case accelerometer, magnetometer, altimeter
     case gyroscope
     case attitude
@@ -26,6 +27,7 @@ enum VPhoneGuestPanel: CaseIterable {
         case .console, .crashLogs: "logs"
         case .services: "services"
         case .controls: "display"
+        case .cellular: "cellular_services"
         case .accelerometer, .magnetometer: "motion_vectors"
         case .altimeter: "motion_altimeter"
         case .gyroscope: "motion_gyroscope_toggle"
@@ -114,6 +116,13 @@ final class VPhoneGuestPanelsWindowController {
                 size: NSSize(width: 1000, height: 680),
                 minSize: NSSize(width: 760, height: 480),
             ) { VPhoneServicesView(model: model) }
+        case .cellular:
+            return VPhoneGuestToolWindow(
+                title: VPhoneLocalization.text("Cellular Services"),
+                autosaveName: "vphone-panel-cellular",
+                size: NSSize(width: 460, height: 620),
+                minSize: NSSize(width: 400, height: 440),
+            ) { VPhoneCellularView(control: control) }
         case .controls:
             let model = VPhoneControlsModel(control: control)
             return VPhoneGuestToolWindow(

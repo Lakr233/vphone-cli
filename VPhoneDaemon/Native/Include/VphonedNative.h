@@ -293,6 +293,8 @@ bool vp_hinge_note(double angleDegrees);
 /// out-of-range request.
 BOOL vp_hinge_sweep(double targetDegrees, double durationMs, int profile, int orientation);
 NSDictionary * _Null_unspecified vp_attitude_get(void);
+NSDictionary * _Null_unspecified vp_cellular_get(void);
+int vp_cellular_set(int expected, bool enabled, NSString * _Nonnull line1, NSString * _Nonnull line2, int dataLine, int voiceLine, bool firstOn, bool secondOn, NSString * _Nonnull carrier1, NSString * _Nonnull carrier2);
 NSDictionary * _Null_unspecified vp_altimeter_get(void);
 BOOL vp_altimeter_set(double pressure, bool enabled);
 NSDictionary * _Null_unspecified vp_vector_get(bool magnetic);

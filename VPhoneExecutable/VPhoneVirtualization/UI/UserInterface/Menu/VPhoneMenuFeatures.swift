@@ -26,6 +26,7 @@ extension VPhoneMenuController {
             }
         }
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(makePanelItem(.cellular, "Cellular Services", keyEquivalent: "", symbol: "antenna.radiowaves.left.and.right"))
         let conditioner = NSMenuItem(title: "Network Conditioner", action: #selector(openNetworkConditioner), keyEquivalent: "")
         conditioner.target = self
         conditioner.image = NSImage(systemSymbolName: "network", accessibilityDescription: nil)

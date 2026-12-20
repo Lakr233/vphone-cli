@@ -25,6 +25,7 @@ extension GuestAPI {
             .make(ClockMethod.self, executeClock),
             .make(AudioLatencyMethod.self, executeAudioLatency),
             .make(GyroscopeMethod.self, executeGyroscope),
+            .make(CellularMethod.self, executeCellular),
             .make(AttitudeMethod.self, executeAttitude),
             .make(MotionVectorMethod.self, executeVector),
             .make(AltimeterMethod.self, executeAltimeter),

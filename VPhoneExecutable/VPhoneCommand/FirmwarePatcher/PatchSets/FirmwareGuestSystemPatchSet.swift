@@ -69,6 +69,7 @@ public enum FirmwareGuestSystemPatchSet {
     public static let foldGuard = "system-springboard-cfw-fold_guard"
     public static let foldDisplay = "system-springboard-cfw-fold_display"
     public static let attitude = "system-apps-cfw-attitude"
+    public static let cellular = "system-apps-cfw-cellular"
     public static let followUpGroups = "system-preferences-cfw-followup_groups"
     public static let signInSheets = "system-apps-cfw-signin_sheets"
     public static let videoDecoderFlow = "system-videocodecd-cfw-pv_decoder_flow"
@@ -1231,6 +1232,14 @@ public enum FirmwareGuestSystemPatchSet {
                 title: "Device attitude simulation",
                 summary: "Installs libvphoneattitude.dylib, loaded by SystemHook into apps outside system UI services such as SpringBoard. Supplies a stationary Core Motion pose configured through vphoned, with polling and callback updates in all four attitude reference frames. The motion panels control linear acceleration, angular velocity and the reference magnetic field for raw and fused samples. Disabling motion simulation restores native motion. CMAltimeter supplies barometric pressure and relative altitude from the first sample of each simulated subscription. Removing the library reverts the hook on app relaunch.",
                 target: .guestFile(path: "/usr/lib/libvphoneattitude.dylib"),
+                applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 18, minor: 0)),
+            ),
+
+            VPhonePatchDeclaration(
+                identifier: cellular,
+                title: "Cellular services simulation",
+                summary: "Simulates two cellular services in apps without changing network routing. On iOS 27.2 this also updates Settings and the status bar.",
+                target: .guestFile(path: "/usr/lib/libvphonecellular.dylib"),
                 applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 18, minor: 0)),
             ),
 

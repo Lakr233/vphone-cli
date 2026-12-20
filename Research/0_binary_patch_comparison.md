@@ -1852,6 +1852,16 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > 26.6.2 and 27.0.1); the factor's float or double encoding is read from the
 > method. Still no system executable, kernel or DSC byte change.
 
+> **Cellular services:** The iOS 18+ Guest System patch
+> `system-apps-cfw-cellular` loads a separate library in installed apps
+> for Core Telephony radio and data-line simulation. On iOS 27.2, SpringBoard uses
+> the display adapter for the status bar. On that release Settings checks cellular data
+> capability at launch. When enabled, Settings uses simulated plans and subscription
+> contexts for the native Cellular page. The panel and Settings share line
+> power, data and voice selections. Carrier names are status bar labels.
+> Relaunch Settings to refresh the root list.
+> The modem, provisioning and routing are unchanged.
+
 > **Device attitude (2026-10-08; guest acceptance pending):**
 > `system-apps-cfw-attitude` in Guest System is selected by both presets on
 > iOS 18+. It adds `/usr/lib/libvphoneattitude.dylib`, loaded by SystemHook

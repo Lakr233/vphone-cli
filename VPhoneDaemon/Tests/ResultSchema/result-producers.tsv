@@ -35,6 +35,8 @@ bootstrap.install	VPhoneDaemon/Daemon/Bootstrap/GuestIrisinInstaller.swift#perfo
 bootstrap.packages	VPhoneDaemon/Daemon/Bootstrap/GuestIrisinInstaller+InitialPackages.swift#installPackages
 bootstrap.status	sink:VPhoneDaemon/Daemon/Bootstrap/GuestIrisinInstaller.swift#setProgress
 bootstrap.uninstall	VPhoneDaemon/Daemon/Bootstrap/GuestIrisinInstaller.swift#uninstall
+cellular.get	VPhoneDaemon/Daemon/GuestAPI+Cellular.swift#executeCellular
+cellular.set	VPhoneDaemon/Daemon/GuestAPI+Cellular.swift#executeCellular
 clipboard.clear	VPhoneDaemon/Daemon/GuestAPI.swift#executeCore
 clipboard.get	VPhoneDaemon/Daemon/GuestAPI.swift#executeCore
 clipboard.set	icli:IcliKit/Clipboard.swift#setClipboard

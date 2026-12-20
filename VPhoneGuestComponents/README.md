@@ -23,6 +23,7 @@ hook and MISFix filter plists, and the GPU provenance note:
 | Foldable SpringBoard guard | `foldguard/libvphonefoldguard.dylib` |
 | Foldable inner display | `folddisplay/libvphonefolddisplay.dylib` |
 | Device attitude | `attitude/libvphoneattitude.dylib` |
+| Cellular services | `cellular/libvphonecellular.dylib` |
 | HomePod display identity | `homepoddisplay/libvphonehomepoddisplay.dylib` |
 | HomePod cryptex staging | `cryptexstaging/libvphonecryptexstaging.dylib` |
 | HomePod install persona | `homepodpersona/libvphoneinstallpersona.dylib` |

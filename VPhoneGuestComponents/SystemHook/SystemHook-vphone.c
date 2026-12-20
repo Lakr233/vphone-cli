@@ -341,6 +341,7 @@ __attribute__((constructor)) static void vpLogProcess(void) {
     // engine, even though attitude simulation excludes this system UI app.
     if (vpIsSpringBoard(path)) {
         vpLoadLibrary("haptics-fix", VP_HAPTICS_FIX);
+        vpLoadLibrary("cellular-status", VP_CELLULAR_HOOK);
         vpLoadLibrary("accelerometer-hook", VP_ACCELEROMETER_HOOK);
         // Inert without the foldable product identity; with it, the guard
         // keeps the secure-indicator raise from crash-looping SpringBoard.
@@ -360,6 +361,8 @@ __attribute__((constructor)) static void vpLogProcess(void) {
         vpLoadLibrary("signin-fix", VP_SIGNIN_FIX);
     if (vpIsAppPath(path) && vpAttitudeAllowsProcess(path))
         vpLoadLibrary("attitude-hook", VP_ATTITUDE_HOOK);
+    if (vpIsAppPath(path) && strstr(path, "/Bundle/Application/") && !strstr(path, ".appex/"))
+        vpLoadLibrary("cellular-hook", VP_CELLULAR_HOOK);
     if (vpIsAppPath(path) && dlopen(VP_AVFOUNDATION, RTLD_LAZY | RTLD_NOLOAD))
         vpLoadLibrary("camera-hook", VP_CAMERA_APP_HOOK);
     const char *root = getenv("VPHONE_JB_ROOT");

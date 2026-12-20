@@ -433,6 +433,7 @@ jobs:
           make -j4 -C VPhoneGuestComponents \
             test-attitude \
             test-raw-motion \
+            test-cellular \
             test-gyroscope \
             test-hinge-sweep \
             test-bthci \

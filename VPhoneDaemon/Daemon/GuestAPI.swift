@@ -123,6 +123,7 @@ enum GuestAPI {
         "audio_host_latency",
         "motion_gyroscope",
         "motion_gyroscope_toggle",
+        "cellular_services",
         "motion_attitude",
         "motion_vectors",
         "motion_altimeter",

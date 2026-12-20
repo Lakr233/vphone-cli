@@ -35,6 +35,8 @@ bootstrap.install	never	layout:string!,package_path:string	-	app_path:string:nul
 bootstrap.packages	never	-	-	jbroot:string?,packages:array,repositories:array?,skipped:string?	excluded:needs an installed bootstrap
 bootstrap.status	never	-	-	downloaded_bytes:integer?,error:string?,jbroot:string?,layout:string?,message:string?,packages:array?,phase:string,tag:string?,total_bytes:integer?,version:string?	read
 bootstrap.uninstall	always	roots:array,jbroot:string,reboot:boolean	uninstall the bootstrap	deleted:boolean,reboot_scheduled:boolean,roots:array	mutating
+cellular.get	never	-	-	carrier1:string,carrier2:string,data_line:integer,enabled:boolean,line1:string,line1_enabled:boolean,line2:string,line2_enabled:boolean,provider_running:boolean,state:integer,voice_line:integer	read
+cellular.set	never	enabled:boolean!,line1:string!,line2:string!,data_line:integer!,line1_enabled:boolean,line2_enabled:boolean,voice_line:integer,carrier1:string,carrier2:string,expected_state:integer	-	carrier1:string,carrier2:string,data_line:integer,enabled:boolean,line1:string,line1_enabled:boolean,line2:string,line2_enabled:boolean,provider_running:boolean,state:integer,voice_line:integer	mutating
 clipboard.clear	never	-	-	change_count:integer,has_image:boolean,has_text:boolean,image:object?,items:integer,method:string,text:string,types:array	mutating
 clipboard.get	never	-	-	change_count:integer,has_image:boolean,has_text:boolean,image:object?,items:integer,method:string,text:string,types:array	read
 clipboard.set	never	text:string!	-	change_count:integer,has_image:boolean,has_text:boolean,image:object?,items:integer,method:string,text:string,types:array	mutating
