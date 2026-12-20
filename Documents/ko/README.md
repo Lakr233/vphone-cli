@@ -8,7 +8,7 @@ vphone이 처음이라면 [개요](get-started/overview.md)를 읽은 뒤 [빠�
 | --- | --- |
 | [개요](get-started/overview.md) | vphone이 무엇이고, 무엇이 필요하며, 어떤 프로그램이 포함되는지 |
 | [빠른 시작](get-started/quick-start.md) | Launchpad 또는 코딩 에이전트로 첫 가상 머신 만들기 |
-| [호스트 설정](get-started/host-setup.md) | Mac에 필요한 것: M3 이상, macOS 15.2 이상, SIP는 켠 상태 |
+| [호스트 설정](get-started/host-setup.md) | Mac에 필요한 것: M2 이상, macOS 15.2 이상, SIP는 켠 상태 |
 | [다운로드](get-started/downloads.md) | 공증된 Launchpad 버전과 그에 맞는 `VPhone.bundle` 버전 |
 
 ## 머신

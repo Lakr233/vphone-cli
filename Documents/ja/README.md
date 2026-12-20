@@ -8,7 +8,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | --- | --- |
 | [概要](get-started/overview.md) | vphone の概要、必要な環境、同梱されるプログラム |
 | [クイックスタート](get-started/quick-start.md) | Launchpad またはコーディングエージェントで最初の仮想マシンを作る |
-| [ホストの設定](get-started/host-setup.md) | Mac に必要なもの：M3 以降、macOS 15.2 以降、SIP は有効のまま |
+| [ホストの設定](get-started/host-setup.md) | Mac に必要なもの：M2 以降、macOS 15.2 以降、SIP は有効のまま |
 | [ダウンロード](get-started/downloads.md) | 公証済みの Launchpad バージョンと対応する `VPhone.bundle` バージョン |
 
 ## マシン

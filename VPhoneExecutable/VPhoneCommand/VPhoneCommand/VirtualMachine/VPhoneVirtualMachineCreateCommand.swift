@@ -11,7 +11,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         abstract: "Create a VM end-to-end (prepare → patch → restore → CFW → first boot)",
         discussion: """
         Runs the full custom-firmware pipeline for a new VM. Requires an internet connection \
-        to download IPSWs and a Mac that passes host preflight (macOS 15.2 or later, an Apple M3 \
+        to download IPSWs and a Mac that passes host preflight (macOS 15.2 or later, an Apple M2 \
         chip or newer, not itself a VM). No sudo or root privileges are required.
 
         By default the pipeline builds a template instead of the VM: a machine in \
