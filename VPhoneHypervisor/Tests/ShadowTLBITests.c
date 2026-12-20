@@ -237,6 +237,76 @@ static void test_per_asid_shadow_root_tracking(vphone_shadow_t *sh) {
     assert(cpu->asid_arena_gen == vphone_shadow_arena_gen(sh));
 }
 
+static void test_sptm_preempted_pt_resume_27_2(void) {
+    vphone_hv_trap_reset();
+    vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[0];
+    memset(cpu, 0, sizeof(*cpu));
+
+    const uint64_t tid_a = 0xfffffe1000012340ULL;
+    const uint64_t vbar = 0xfffffe0008d18000ULL;
+    const uint64_t exc_ret_27_2 = vbar + 0x3a80ULL; /* outside [VBAR_EL1, VBAR_EL1 + 0x800) */
+    const uint64_t orig_ret_pc = 0xfffffe0009001234ULL;
+    const uint64_t resume_pc = 0xfffffe0008d1ba74ULL;
+    const uint64_t op6_x0 = 0x1111ULL, op6_x1 = k_dram_base + 0x80000ULL, op6_x2 = 3ULL;
+    cpu->gxf.el1_saved[1] = vbar;
+
+    /* 1. cloudOS 27.2+: op 6 preempted on a TXM user thread, fleh ack (0x0200<<48), then 0x0500<<48
+     *    resumed, preempted a second time to vbar+0x3a80, then resumed again to completion. */
+    vphone_hv_sptm_on_genter(cpu, 0U, orig_ret_pc, tid_a, 6ULL, op6_x0, op6_x1, op6_x2);
+    assert(cpu->pending_op == 6U);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 6U);
+
+    /* fleh exception-entry acknowledgement (0x0200<<48) must NOT arm 0xff or clear tid_a. */
+    vphone_hv_sptm_on_genter(cpu, 0U, vbar + 0x200ULL, tid_a, 0x0200000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, vbar + 0x200ULL) == 0U);
+
+    /* First 0x0500<<48 resume interrupted again -> replays op 6 and keeps tid_a marked. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 6U);
+    assert(cpu->pending_x0 == op6_x0 && cpu->pending_x1 == op6_x1 && cpu->pending_x2 == op6_x2);
+
+    /* Second 0x0500<<48 resume returns to orig_ret_pc -> replays op 6 and clears tid_a. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, orig_ret_pc) == 6U);
+    assert(cpu->pending_x0 == op6_x0 && cpu->pending_x1 == op6_x1 && cpu->pending_x2 == op6_x2);
+
+    /* tid_a is now cleared: a subsequent resume must leave pending_op == 0. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+
+    /* 2. Verify 0x0400<<48, 0x0600<<48, and legacy genter #1 resume paths as well. */
+    const struct { uint32_t gimm; uint64_t x16; uint64_t deleg_elr; } cases[] = {
+        { 0U, 0x0400000000000000ULL, exc_ret_27_2 },
+        { 0U, 0x0600000000000000ULL, exc_ret_27_2 },
+        { 1U, 0ULL,                  vbar + 0x280ULL },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        vphone_hv_sptm_on_genter(cpu, 0U, orig_ret_pc, tid_a, 2ULL, op6_x0, op6_x1, 1ULL);
+        assert(vphone_hv_sptm_on_gexit(cpu, tid_a, cases[i].deleg_elr) == 2U);
+
+        vphone_hv_sptm_on_genter(cpu, cases[i].gimm, resume_pc, tid_a, cases[i].x16, 0ULL, 0ULL, 0ULL);
+        assert(cpu->pending_op == 0xffU);
+        assert(vphone_hv_sptm_on_gexit(cpu, tid_a, cases[i].deleg_elr) == 2U);
+
+        vphone_hv_sptm_on_genter(cpu, cases[i].gimm, resume_pc, tid_a, cases[i].x16, 0ULL, 0ULL, 0ULL);
+        assert(cpu->pending_op == 0xffU);
+        assert(vphone_hv_sptm_on_gexit(cpu, tid_a, orig_ret_pc) == 2U);
+
+        vphone_hv_sptm_on_genter(cpu, cases[i].gimm, resume_pc, tid_a, cases[i].x16, 0ULL, 0ULL, 0ULL);
+        assert(cpu->pending_op == 0U);
+    }
+
+    /* 3. Non-PT TXM call interrupted and resumed via 0x0500<<48 must leave pending_op == 0. */
+    vphone_hv_sptm_on_genter(cpu, 0U, orig_ret_pc, tid_a, (0x0002ULL << 48) | 1ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 0U);
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     uint8_t *ram = calloc(1U, (size_t)k_dram_size);
@@ -253,6 +323,7 @@ int main(void) {
     test_l2_owner_retype_reset(ram, sh);
     test_resync_variants_and_publish_shootdown(ram, sh);
     test_per_asid_shadow_root_tracking(sh);
+    test_sptm_preempted_pt_resume_27_2();
 
     vphone_shadow_destroy(sh);
     free(ram);
