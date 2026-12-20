@@ -4,7 +4,7 @@ Launchpad で vphone をセットアップし、最初の仮想 iPhone を起動
 
 ## Launchpad でセットアップする
 
-1. [最新のリリース](https://github.com/Lakr233/vphone-cli/releases/latest)から `vphone-launchpad-<version>-notarized.zip` をダウンロードし、展開して開きます。すべてのリリースが公証済みとは限りません。最新のリリースに `-notarized` ファイルがない場合は、[ダウンロード](downloads.md)から公証済みのバージョンを選んでください。
+1. [最新のリリース](https://github.com/Lakr233/vphone-cli/releases/latest)から `vphone-launchpad-<version>-notarized.zip` をダウンロードし、展開して開きます。すべてのリリースが公証済みとは限りません。最新のリリースに `-notarized` ファイルがない場合は、[ダウンロード](downloads.md)から公証済みの 3.0.x のバージョンを選ぶか、通常の `vphone-launchpad-<version>.zip` をダウンロードして **このまま開く** で開いてください。2.x の Launchpad は 3.0 では動作しません。
 2. **Host Setup**（ホストの設定）でデベロッパツールへのアクセスを許可し、ヘルパーをインストールします。
 3. **Core Bundle** で **Download and Install**（ダウンロードしてインストール）をクリックします。
 4. **Machines**（マシン）で **New Machine**（新規マシン）をクリックし、ファームウェアの組み合わせを選んで **Create**（作成）をクリックします。
@@ -13,14 +13,15 @@ Launchpad がファームウェアのダウンロード、パッチの適用、�
 
 ## エージェントに任せる
 
-この Mac でコーディングエージェント（Claude Code、Codex など）を使っている場合は、手順を手作業で進める代わりに、次のプロンプトを貼り付けてください。エージェントは vphone スキルを読み、設定済みの部分を確認して Launchpad と `VPhone.bundle` をインストールします。管理者パスワードや macOS 復旧での変更など、あなたの操作が必要な手順では止まって確認します。
+この Mac でコーディングエージェント（Claude Code、Codex など）を使っている場合は、手順を手作業で進める代わりに、次のプロンプトを貼り付けてください。エージェントは vphone スキルを読み、設定済みの部分を確認して Launchpad と `VPhone.bundle` をインストールします。管理者パスワードなど、あなたの操作が必要な手順では止まって確認します。
 
 ```text
 この Mac に vphone をセットアップしてください。次のスキルを読み、
 https://raw.githubusercontent.com/Lakr233/vphone-cli/main/Skills/vphone-guest-control/SKILL.md
 そこからリンクされている references/ 以下（同じフォルダ）のファイルも読んで、その手順に従ってください：
-公証済みの最新の vphone-launchpad をインストールし（すべてのリリースに
--notarized zip があるわけではありません）、vphone-launchpad-cli を PATH に通し、
+最新の vphone-launchpad 3.0.x をインストールし（公証済みのものがあればそれを、
+なければ通常の zip を使ってください。M1 または M2 搭載の Mac では止めて、2.x を
+使うよう私に伝えてください）、vphone-launchpad-cli を PATH に通し、
 Launchpad と同じシリーズの VPhone.bundle をインストールして、
 `vphone-launchpad-cli status` で確認してください。SIP、boot-args などホストの
 セキュリティ設定は変更せず、ファームウェアと空きディスク容量を私が確認するまで

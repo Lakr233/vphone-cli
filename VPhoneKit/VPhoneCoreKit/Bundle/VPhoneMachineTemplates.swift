@@ -420,7 +420,7 @@ public struct VPhoneMachineTemplateBuild: Sendable {
 ///
 /// A template must never boot once it is frozen: a clone made before such a
 /// boot would diverge from it in every block the boot wrote, and every clone
-/// made after it would inherit that boot's state. `vphone-vm` and `vm launch`
+/// made after it would inherit that boot's state. `vphone-hv` and `vm launch`
 /// refuse a frozen template.
 public enum VPhoneMachineTemplates {
     public static let directoryName = ".templates"
@@ -695,7 +695,7 @@ public enum VPhoneMachineTemplates {
             throw VPhoneMachineTemplateError.alreadyExists(identifier)
         }
         let staging = directory(in: library)
-            .appendingPathComponent("\(stagingPrefix)\(identifier)-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(stagingPrefix)\(identifier)-\(String(UUID().uuidString.prefix(6)))", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
         try VPhoneHostFilePermissions.makeDirectoryAccessible(at: staging)
         return VPhoneMachineTemplateBuild(identifier: identifier, stagingURL: staging)
@@ -734,6 +734,7 @@ public enum VPhoneMachineTemplates {
         let destination = url(of: build.identifier, in: build.libraryRoot)
         do {
             try removeIfPresent(build.bundleURL.appendingPathComponent("vphone.sock"))
+            try removeIfPresent(build.bundleURL.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName))
             try renameExclusive(build.bundleURL, to: destination, identifier: build.identifier)
         } catch {
             record.frozen = false
@@ -816,6 +817,7 @@ public enum VPhoneMachineTemplates {
             // the machine while the record was written.
             try VPhoneBundleActivity.requireStopped(bundle)
             try removeIfPresent(bundle.url.appendingPathComponent("vphone.sock"))
+            try removeIfPresent(bundle.url.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName))
             try renameExclusive(bundle.url, to: destination, identifier: record.identifier)
         } catch {
             if let previous {

@@ -1,6 +1,6 @@
 # トンネルモード
 
-Mac の通信が VPN やプロキシアプリを経由していて、ゲストの通信も同じ経路を通る必要がある場合は、`tunnel` モードを使います。`nat` と `bridged` では、ゲストのパケットは VPN を経由しません。
+ゲストの接続を SOCKS5 プロキシ経由にして、Mac 上のツールで観察またはフィルタするには、`tunnel` モードを使います。それ以外は `nat` と同じように動作します。どちらもゲストのネットワークを `vphone-hv` の内部で実行するため、どちらのモードでもゲストの通信は Mac 上の VPN やプロキシアプリを経由します。ゲストから見える内容、制限、仕組みの各セクションは `nat` にも当てはまります。
 
 ## 有効にする
 
@@ -10,7 +10,7 @@ Mac の通信が VPN やプロキシアプリを経由していて、ゲスト�
 vphone-cli vm config <name> --network tunnel
 ```
 
-Launchpad では、マシンの Settings… の Network セクションで `tunnel` を選びます。バンドルの `vphone-cli vm config --help` に `tunnel` が表示される必要があります。古いバンドルはこの設定を拒否します。
+Launchpad では、マシンの Settings… の Network セクションで `tunnel` を選びます。
 
 ## 動作を確認する
 
@@ -28,10 +28,10 @@ Launchpad では、マシンの Settings… の Network セクションで `tunn
    vphone-launchpad-cli guest rpc <name> apps.open_url '{"url":"https://example.com"}'
    ```
 
-4. Mac で、接続が `vphone-vm` に属し、VPN のアドレスを使っていることを確認します。
+4. Mac で、接続が `vphone-hv` に属し、VPN のアドレスを使っていることを確認します。
 
    ```sh
-   lsof -nP -a -i -p "$(pgrep -f 'vphone-vm.*<name>')"
+   lsof -nP -a -i -p "$(pgrep -f 'vphone-hv.*<name>')"
    ```
 
 ## ゲストから見える内容
@@ -74,7 +74,7 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --int
 
 どちらのフラグも `tunnel` モードで `--intercept` が必要です。ゲストの UDP フロー 1 つにつき、プロキシのアソシエーションを 1 つ使います。フェイルクローズで動作し、プロキシがアソシエーションを拒否した場合や到達できない場合、データグラムは破棄され、直接ソケットで送られることはありません。有効な場合、`vphone-cli vm info <name>` に `udp` と `dns <ip>` が表示されます。無効にするには `--no-intercept-udp` と `--no-intercept-dns` を使います。`--no-intercept` は両方も解除します。
 
-2.17.2 より古い bundle は `intercept` を無視してゲストを直接接続するため、ゲストの通信はエラーなしでプロキシを迂回します。そうした bundle の `vm config` は、保存時にこの設定を VM マニフェストから削除します。インターセプトを使うマシンでは 2.17.2 以降を使ってください。
+2.17.2 より前の vphone 2.x リリースは `intercept` を無視し、保存時にこの設定を VM マニフェストから削除します。インターセプトを使うマシンをそれらで開かないでください。
 
 ### 認証情報
 
@@ -97,15 +97,13 @@ Launchpad から起動した VM には Launchpad の環境が渡され、この�
 ## 制限
 
 - **IPv4 のみ。** ゲストには IPv6 アドレスが割り当てられず、IPv6 の通信は破棄されます。
-- **転送したポートを除き、外向きのみ。** [ポート転送](port-forwarding.md)で指定したポート以外では、Mac や LAN からこのネットワークを通じてゲストに到達することはできません。USB 経由のアクセス（`iproxy`、`ideviceinstaller`）と `vphone.sock` はゲストのネットワークを使わないため、引き続き動作します。`.local` 名でも USB リンク経由でゲストに到達できます。[ネットワーク上の名前](names.md)をご覧ください。
+- **転送したポートを除き、外向きのみ。** [ポート転送](port-forwarding.md)で指定したポート以外では、Mac や LAN からこのネットワークを通じてゲストに到達することはできません。USB 経由のアクセス（`iproxy`、`ideviceinstaller`）と `vphone.sock` はゲストのネットワークを使わないため、引き続き動作します。ゲストは Mac 自身の usbmuxd には現れません。これらのツールには `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock` でマシンの usbmuxd を指定してください。このパスは、マシンの実行中に `vphone-cli vm info <name>` が表示します。
 - **ping はゲートウェイにしか届きません。** インターネットへの ICMP は転送されないため、TCP と UDP が動作していても、ゲストでの `ping 1.1.1.1` は失敗します。
-- **スループットは `vphone-vm` によって制限されます。** すべてのパケットはこのプロセスで処理されます。ダウンロードやビデオは問題なく動作しますが、VPN が関係しない場合は `nat` のほうが高速です。
+- **スループットは `vphone-hv` によって制限されます。** すべてのパケットはこのプロセスで処理されます。ダウンロードやビデオは問題なく動作します。
 
 ## 仕組み
 
-VPN が Mac のデフォルトルートを握っている場合（WireGuard、Cloudflare WARP、または Surge や Clash などの TUN モードのプロキシアプリ）、`nat` と `bridged` が物理インターフェースから送り出すパケットは VPN を経由しません。暗号化されないまま送られるか、まったく送られません。
-
-`tunnel` モードでは、ゲストのネットワークカードは `vphone-vm` の内部で実装されます。ゲートウェイとして DHCP、ARP、ping に応答し、ゲストの各 TCP 接続と UDP フローを Mac 上の通常のソケットに変換します。それらのソケットはほかのアプリと同じく Mac のルーティングテーブルに従うため、VPN がそれらを運びます。root 権限も、新しいネットワークインターフェースも、Mac のネットワーク設定の変更も必要ありません。
+`nat` と `tunnel` モードでは、ゲストのネットワークカードは `vphone-hv` の内部で実装されます。ゲートウェイとして DHCP、ARP、ping に応答し、ゲストの各 TCP 接続と UDP フローを Mac 上の通常のソケットに変換します。それらのソケットはほかのアプリと同じく Mac のルーティングテーブルに従うため、Mac のデフォルトルートを握っている VPN（WireGuard、Cloudflare WARP、または Surge や Clash などの TUN モードのプロキシアプリ）がそれらを運びます。root 権限も、新しいネットワークインターフェースも、Mac のネットワーク設定の変更も必要ありません。
 
 ## 関連項目
 

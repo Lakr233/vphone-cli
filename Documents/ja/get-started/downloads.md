@@ -19,6 +19,11 @@
 
 | シリーズ | 公証済み | 未公証 |
 | --- | --- | --- |
+| 3.1 | 3.1.1 | 3.1.0 |
+| 3.0 | 3.0.0, 3.0.1 | — |
+| 2.21 | — | 2.21.0 |
+| 2.20 | — | 2.20.0 |
+| 2.19 | 2.19.0 | — |
 | 2.18 | 2.18.0 | — |
 | 2.17 | 2.17.0, 2.17.1, 2.17.2 | — |
 | 2.16 | — | 2.16.0, 2.16.1 |
@@ -43,10 +48,15 @@
 
 ## Launchpad と VPhone.bundle の対応
 
-Launchpad と同じシリーズの `VPhone.bundle` を使います。シリーズとはバージョンの最初の 2 つの数字のことです。Launchpad 2.2.3 は 2.2 シリーズに属し、どの `VPhone.bundle` 2.2.x とも動作します。
+Launchpad と同じシリーズの `VPhone.bundle` を使います。シリーズとはバージョンの最初の 2 つの数字のことです。Launchpad 3.1.0 は 3.1 シリーズに属し、どの `VPhone.bundle` 3.1.x とも動作します。
 
 | Launchpad | VPhone.bundle |
 | --- | --- |
+| 3.1.x | 3.1.x |
+| 3.0.x | 3.0.x |
+| 2.21.x | 2.21.x |
+| 2.20.x | 2.20.x |
+| 2.19.x | 2.19.x |
 | 2.18.x | 2.18.x |
 | 2.17.x | 2.17.x |
 | 2.16.x | 2.16.x |
@@ -69,7 +79,7 @@ Launchpad と同じシリーズの `VPhone.bundle` を使います。シリー�
 
 同じシリーズの中では、最新の `VPhone.bundle` をインストールしてください。パッチリリースは、Launchpad とバンドルの連携方法を変えずに問題を修正するものです。
 
-Launchpad は古すぎる `VPhone.bundle` を拒否しますが、新しいシリーズのバンドルを一覧に表示することはあります。それらはインストールせず、先に Launchpad をそのシリーズに更新してください。
+3.0 以降、Launchpad は自身と同じシリーズの `VPhone.bundle` だけを受け入れます。Launchpad 3.1.y はどの `VPhone.bundle` 3.1.x とも動作し、それ以外のシリーズは、古いもの（3.0 と 2.x）も新しいもの（3.2 以降）もすべて拒否します。Launchpad 2.21 以前は最小バージョンしか確認しないため、3.x の `VPhone.bundle` を一覧に表示し、インストールを勧めることがあります。その Launchpad ではインストールせず、先に Launchpad を更新してください。
 
 > [!NOTE]
 > Launchpad は自動では更新されません。リリースページから新しいバージョンをダウンロードし、古いアプリと置き換えてください。
@@ -78,9 +88,17 @@ Launchpad は古すぎる `VPhone.bundle` を拒否しますが、新しいシ�
 
 | シリーズ | 追加 | 備考 |
 | --- | --- | --- |
+| 3.1 | `vphone-cli` が `sudo` なしで、あなたのユーザ権限でマシンを作成、更新します。 | Launchpad 3.1 には 3.1 のバンドルが必要です。 |
+| 3.0 | 構成は 1 つだけです：SIP を完全に有効にしたままの `vphone-hv`。M3 以降の Mac と macOS 15.2 以降が必要です。[ホストの設定](host-setup.md)をご覧ください。 | Launchpad 3.0 には 3.0 のバンドルが必要です。M1 または M2 搭載の Mac は 2.x を使い続けます。 |
 | 2.15 | HomeView | New Machine が `HomeAccessory17,1` と `HomeAccessory17,2` に `homeview` プリセットを選ぶよう、Launchpad 2.15 は同じシリーズのバンドルと組み合わせて使います。 |
 | 2.14 | ファイルからのパッチプリセット：プリセットの選択メニューの **Other…**、または `--preset <path>` | Launchpad 2.14 には 2.14 のバンドルが必要です。 |
 | 2.13 | Apple TV 4K（第 4 世代） | New Machine が `AppleTV18,1` に `tvos-4k` プリセットを選ぶよう、Launchpad 2.13 は同じシリーズのバンドルと組み合わせて使います。 |
+
+## バージョン 2.x
+
+3.0 は M3 以降の Mac でのみ動作します。M1 または M2 搭載の Mac では 2.x を引き続き使ってください。2.x のリリースは Launchpad と `VPhone.bundle` とともに[リリースページ](https://github.com/Lakr233/vphone-cli/releases)に残っており、[2.21 のマニュアルのホストの設定](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/ja/get-started/host-setup.md)にある SIP の設定が必要です。
+
+2.x で作成したマシンは、M3 以降の Mac では 3.0 で起動します。Launchpad では、まずそれぞれを 3.0 のバンドルに紐付けてください（`vphone-launchpad-cli vm set-bundle <name> <version>`）。Launchpad は 2.x のバンドルに紐付けられたマシンを起動しません。2.x で Apple のブート ROM を使うよう設定したマシンは、代わりにバンドルの OpenAVB と OpenSEP で起動します。3.0 にはもうない `bridged` ネットワークに設定したマシンは、NAT で動作し、アドレスは DHCP で取得します。テンプレートはシリーズごとに保存されるため、3.0 は 2.x のテンプレートを再利用しません。デバイスと iOS バージョンの組み合わせごとに、最初にマシンを作成するときに新しいテンプレートが作られます。
 
 ## バージョン 1.x
 

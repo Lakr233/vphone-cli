@@ -31,3 +31,53 @@ enum AttitudeMethod: String, GuestMethod {
         }
     }
 }
+
+enum MotionVectorMethod: String, GuestMethod {
+    case accelerometerGet = "motion.accelerometer.get"
+    case accelerometerSet = "motion.accelerometer.set"
+    case magnetometerGet = "motion.magnetometer.get"
+    case magnetometerSet = "motion.magnetometer.set"
+
+    var spec: MethodSpec {
+        let vector: [ResultKey] = [
+            .required("enabled", .boolean), .required("provider_running", .boolean),
+            .required("units", .string), .required("x", .number), .required("y", .number), .required("z", .number),
+        ]
+        let limit: Double = self == .accelerometerSet ? 16 : 1000
+        return switch self {
+        case .accelerometerGet, .magnetometerGet:
+            MethodSpec(summary: "Read the motion vector override and its units.", result: vector)
+        case .accelerometerSet, .magnetometerSet:
+            MethodSpec(
+                .required("x", .number, "X component", min: -limit, max: limit),
+                .required("y", .number, "Y component", min: -limit, max: limit),
+                .required("z", .number, "Z component", min: -limit, max: limit),
+                .optional("enabled", .boolean, "Apply the override", default: true),
+                summary: "Set device linear acceleration in g or the reference magnetic field in µT.",
+                result: vector,
+            )
+        }
+    }
+}
+
+enum AltimeterMethod: String, GuestMethod {
+    case get = "motion.altimeter.get"
+    case set = "motion.altimeter.set"
+
+    var spec: MethodSpec {
+        let result: [ResultKey] = [
+            .required("enabled", .boolean), .required("pressure_hpa", .number),
+            .required("provider_running", .boolean),
+        ]
+        return switch self {
+        case .get:
+            MethodSpec(summary: "Read the simulated barometric pressure.", result: result)
+        case .set:
+            MethodSpec(
+                .required("pressure_hpa", .number, "Barometric pressure in hPa", min: 300, max: 1100),
+                .optional("enabled", .boolean, "Apply the override", default: true),
+                summary: "Set pressure for relative altitude updates.", result: result,
+            )
+        }
+    }
+}

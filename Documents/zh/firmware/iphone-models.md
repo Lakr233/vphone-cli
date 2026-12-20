@@ -59,7 +59,7 @@ iPhone 17 Pro、17 Pro Max 和 18 Pro 有启动验证记录；见[兼容性](com
 [iPad 有哪些不同](ipados.md)中列出的内容全部适用，但有两点区别：
 
 - 主板的 `/product` 值同样会替换 vphone600 的占位值，但 iPhone 主板保留手机特有的属性：灵动岛、便捷访问、OLED、音量按钮布局、CarPlay 和 Apple Watch 配对都取自主板，而不会被移除。补丁 ID 仍是 `devicetree-cfw-ipad_*`；它们是在 iPhone 使用之前命名的。
-- 不会为显示缩放比例给 LLB 打补丁。半虚拟化显示器的启动视频字表示 3x，这本来就是 iPhone 的缩放比例。
+- 不会为显示缩放比例给 LLB 打补丁。`vphone-hv` 会根据 `screenConfig` 写入该机型自己的缩放比例 3x。
 
 ## 另请参阅
 

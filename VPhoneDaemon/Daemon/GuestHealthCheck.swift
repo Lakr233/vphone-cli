@@ -17,7 +17,6 @@ final class GuestHealthCheck: @unchecked Sendable {
         let deadline: DispatchTime
         var completions: [Completion]
         var expired = false
-        var timer: DispatchSourceTimer?
 
         init(deadline: DispatchTime, completion: @escaping Completion) {
             self.deadline = deadline
@@ -26,8 +25,11 @@ final class GuestHealthCheck: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private let worker = DispatchQueue(label: "vphoned.health.producer", qos: .utility)
-    private let deadlines = DispatchQueue(label: "vphoned.health.deadlines", qos: .utility)
+    // A booting guest keeps every CPU busy for tens of seconds. At utility priority the first report
+    // could miss its deadline over and over there, and the host took the guest for not booted.
+    private let worker = DispatchQueue(label: "vphoned.health.producer", qos: .userInitiated)
+    private let deadlines = DispatchQueue(label: "vphoned.health.deadlines", qos: .userInitiated)
+    private let timer: DispatchSourceTimer
     private let timeout: DispatchTimeInterval
     private let maximumWaiters: Int
     private var current: Attempt?
@@ -36,6 +38,15 @@ final class GuestHealthCheck: @unchecked Sendable {
         precondition(maximumWaiters > 0)
         self.timeout = timeout
         self.maximumWaiters = maximumWaiters
+        timer = DispatchSource.makeTimerSource(queue: deadlines)
+        timer.schedule(deadline: .distantFuture)
+        timer.setEventHandler { [weak self] in self?.expireIfDue() }
+        timer.activate()
+    }
+
+    deinit {
+        timer.setEventHandler {}
+        timer.cancel()
     }
 
     func request(produce: @escaping @Sendable () -> [String: Any], completion: @escaping Completion) {
@@ -52,11 +63,7 @@ final class GuestHealthCheck: @unchecked Sendable {
         }
         let attempt = Attempt(deadline: .now() + timeout, completion: completion)
         current = attempt
-        let timer = DispatchSource.makeTimerSource(queue: deadlines)
-        timer.setEventHandler { self.expire(attempt) }
         timer.schedule(deadline: attempt.deadline)
-        attempt.timer = timer
-        timer.activate()
         lock.unlock()
 
         worker.async {
@@ -68,17 +75,21 @@ final class GuestHealthCheck: @unchecked Sendable {
         }
     }
 
-    private func expire(_ attempt: Attempt) {
+    private func expireIfDue() {
         lock.lock()
-        guard current === attempt, !attempt.expired else {
+        guard let attempt = current, !attempt.expired else {
+            lock.unlock()
+            return
+        }
+        guard DispatchTime.now() >= attempt.deadline else {
+            timer.schedule(deadline: attempt.deadline)
             lock.unlock()
             return
         }
         attempt.expired = true
         let completions = attempt.completions
         attempt.completions.removeAll()
-        attempt.timer?.cancel()
-        attempt.timer = nil
+        timer.schedule(deadline: .distantFuture)
         lock.unlock()
         for completion in completions { completion(.timedOut) }
     }
@@ -90,8 +101,7 @@ final class GuestHealthCheck: @unchecked Sendable {
             return
         }
         current = nil
-        attempt.timer?.cancel()
-        attempt.timer = nil
+        timer.schedule(deadline: .distantFuture)
         let completions = attempt.completions
         attempt.completions.removeAll()
         let expired = attempt.expired || DispatchTime.now() >= attempt.deadline

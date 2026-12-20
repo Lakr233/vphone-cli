@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// offered when one is selected, on pages of their own.
 struct VPhoneLaunchpadMachineSettingsView: View {
     private enum Field {
-        case cpu, memory, network, address, mac, forwards, mdns, macName, natPeers, unlock, location
+        case cpu, memory, network, address, mac, forwards, mdns, macName, unlock, location
     }
 
     enum Page: Hashable {
@@ -25,7 +25,6 @@ struct VPhoneLaunchpadMachineSettingsView: View {
     @State private var cpu: Int
     @State private var memoryMB: Int
     @State private var network: String
-    @State private var bridgeInterface: String
     @State private var manualAddress: Bool
     @State private var address: String
     @State private var gateway: String
@@ -34,7 +33,6 @@ struct VPhoneLaunchpadMachineSettingsView: View {
     @State private var forwards: [String]
     @State private var advertisesName: Bool
     @State private var resolvesMacName: Bool
-    @State private var reachesPeers: Bool
     @State private var unlocksAtStartup: Bool
     @State private var syncsHostLocation: Bool
     @State private var newTransport = "tcp"
@@ -49,7 +47,6 @@ struct VPhoneLaunchpadMachineSettingsView: View {
         _cpu = State(initialValue: first?.cpuCount ?? 8)
         _memoryMB = State(initialValue: first?.memoryMB ?? 8192)
         _network = State(initialValue: first.map { $0.network.mode == "hostOnly" ? "none" : $0.network.mode } ?? "nat")
-        _bridgeInterface = State(initialValue: first?.network.bridgeInterface ?? "")
         let ipv4 = first?.network.ipv4
         _manualAddress = State(initialValue: ipv4 != nil)
         _address = State(initialValue: ipv4.map { "\($0.address)/\($0.prefixLength)" } ?? "")
@@ -59,7 +56,6 @@ struct VPhoneLaunchpadMachineSettingsView: View {
         _forwards = State(initialValue: first?.network.portForwards?.map(\.argument) ?? [])
         _advertisesName = State(initialValue: first?.network.localHostName != nil)
         _resolvesMacName = State(initialValue: first?.network.resolvesMacName != false)
-        _reachesPeers = State(initialValue: first?.network.reachesPeers != false)
         _unlocksAtStartup = State(initialValue: first?.unlocksAtStartup == true)
         _syncsHostLocation = State(initialValue: first?.syncsHostLocation == true)
     }
@@ -96,7 +92,7 @@ struct VPhoneLaunchpadMachineSettingsView: View {
         return label.isEmpty ? "vphone" : label
     }
 
-    /// Bridged and none have no port forwarding; switching to them drops it.
+    /// None has no port forwarding; switching to it drops it.
     private var dropsForwards: Bool {
         single && !forwardsSupported && !forwards.isEmpty
     }
@@ -155,7 +151,6 @@ struct VPhoneLaunchpadMachineSettingsView: View {
         .onChange(of: cpu) { edited.insert(.cpu) }
         .onChange(of: memoryMB) { edited.insert(.memory) }
         .onChange(of: network) { edited.insert(.network) }
-        .onChange(of: bridgeInterface) { edited.insert(.network) }
         .onChange(of: manualAddress) { edited.insert(.address) }
         .onChange(of: address) { edited.insert(.address) }
         .onChange(of: gateway) { edited.insert(.address) }
@@ -164,7 +159,6 @@ struct VPhoneLaunchpadMachineSettingsView: View {
         .onChange(of: forwards) { edited.insert(.forwards) }
         .onChange(of: advertisesName) { edited.insert(.mdns) }
         .onChange(of: resolvesMacName) { edited.insert(.macName) }
-        .onChange(of: reachesPeers) { edited.insert(.natPeers) }
         .onChange(of: unlocksAtStartup) { edited.insert(.unlock) }
         .onChange(of: syncsHostLocation) { edited.insert(.location) }
         #if DEBUG
@@ -211,15 +205,8 @@ struct VPhoneLaunchpadMachineSettingsView: View {
         Section {
             Picker("Mode", selection: $network) {
                 Text("NAT").tag("nat")
-                Text("Bridged").tag("bridged")
                 Text("Tunnel").tag("tunnel")
                 Text("None").tag("none")
-            }
-            if network == "bridged" {
-                TextField("Interface", text: $bridgeInterface, prompt: Text("First available"))
-            }
-            if network == "nat" {
-                Toggle("Reach other NAT machines", isOn: $reachesPeers)
             }
         } header: {
             if !single {
@@ -247,7 +234,7 @@ struct VPhoneLaunchpadMachineSettingsView: View {
                     Text("Manually").tag(true)
                 }
                 if manualAddress {
-                    TextField("Address", text: $address, prompt: Text(verbatim: network == "tunnel" ? "192.168.127.3/24" : "192.168.64.50/24"))
+                    TextField("Address", text: $address, prompt: Text(verbatim: "192.168.127.3/24"))
                     TextField("Gateway", text: $gateway, prompt: Text("Automatic"))
                     TextField("DNS Servers", text: $dns, prompt: Text("Automatic"))
                 }
@@ -265,14 +252,12 @@ struct VPhoneLaunchpadMachineSettingsView: View {
         } footer: {
             Group {
                 switch network {
-                case "none":
-                    EmptyView()
                 case "nat":
-                    Text("Use an address on the Mac's shared NAT network, usually 192.168.64.0/24. For another subnet, use Tunnel.")
+                    Text("The machine's own network hands this address to the guest. Any private subnet works.")
                 case "tunnel":
                     Text("The tunnel hands this address to the guest itself.")
                 default:
-                    Text("vphoned sets this address in the guest. Use your network's gateway and DNS servers.")
+                    EmptyView()
                 }
             }
             .foregroundStyle(.secondary)
@@ -357,7 +342,6 @@ struct VPhoneLaunchpadMachineSettingsView: View {
         let cpu = edited.contains(.cpu) ? cpu : nil
         let memoryMB = edited.contains(.memory) ? memoryMB : nil
         let network = edited.contains(.network) ? network : nil
-        let bridgeInterface = network == "bridged" ? bridgeInterface : nil
         let unlocksAtStartup = edited.contains(.unlock) ? unlocksAtStartup : nil
         let syncsHostLocation = edited.contains(.location) ? syncsHostLocation : nil
         var networkArguments: [String] = []
@@ -377,9 +361,6 @@ struct VPhoneLaunchpadMachineSettingsView: View {
             }
             if edited.contains(.macName) {
                 networkArguments += ["--mac-name", resolvesMacName ? "on" : "off"]
-            }
-            if edited.contains(.natPeers) {
-                networkArguments += ["--nat-peers", reachesPeers ? "on" : "off"]
             }
             if edited.contains(.mdns) {
                 networkArguments += ["--mdns", advertisesName ? "on" : "off"]
@@ -403,7 +384,6 @@ struct VPhoneLaunchpadMachineSettingsView: View {
                     cpu: cpu,
                     memoryMB: memoryMB,
                     network: network,
-                    bridgeInterface: bridgeInterface,
                     networkArguments: networkArguments,
                     unlocksAtStartup: unlocksAtStartup,
                     syncsHostLocation: syncsHostLocation,

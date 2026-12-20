@@ -2,9 +2,8 @@
 
 ## Core boundary (2026-10-08)
 
-The core adds raw three-axis angular velocity, in **radians per second**. It
-does not represent Euler angles or synthesize accelerometer, compass, attitude,
-or fused `CMDeviceMotion`.
+The core adds raw three-axis angular velocity, in **radians per second**. The
+configured rates do not change the stationary Device Attitude pose.
 
 `vphoned` exposes `motion.gyroscope.set {x,y,z,enabled?}`, `motion.gyroscope.get`, and
 `motion.gyroscope.clear` over the existing VSOCK 1339 RPC transport. Set requires
@@ -16,10 +15,25 @@ keeps the configured axes but makes the provider emit stationary samples.
 
 One dictionary, `VPhoneGyroscopeConfiguration`, is written through cfprefsd to
 the mobile user's `com.apple.backboardd` domain and then
-`com.vphone.motion.gyroscope.changed` is posted. This avoids a separate port or
-new daemon sandbox file permissions. A running provider reads the whole
-dictionary on its serial queue; malformed stored state becomes stationary.
+`com.vphone.motion.gyroscope.changed` is posted with a 64-bit packed state
+(`VPhoneGyroscopePack`, 0.002 rad/s resolution in [-1000, 1000]). This avoids a
+separate port or new daemon sandbox file permissions, lets `backboardd`'s HID
+provider read the full dictionary, and lets sandboxed apps read the latest
+state atomically via `notify_get_state`. `vphoned` seeds notifyd at startup.
 Configuration persists across guest restarts until changed or cleared.
+
+In addition to the `backboardd` HID provider, `/usr/lib/libvphoneattitude.dylib`
+(loaded into non-system apps) hooks `CMMotionManager`'s public raw gyroscope
+API (`isGyroAvailable`, `isGyroActive`, `gyroData`, `gyroUpdateInterval`,
+`startGyroUpdates`, `startGyroUpdatesToQueue:withHandler:`, `stopGyroUpdates`)
+using `com.vphone.motion.gyroscope.changed`, following the same lock-order,
+native-stop guard, and bounded-queue rules as device attitude simulation.
+Use matching host and guest builds. An older running vphoned posts the
+notification without setting its payload, so apps can see a stale rate even
+when the HID configuration changes. In phyphox, choose “Switch to raw
+gyroscope” to read CMGyroData. Calibrated mode reads the same rates through
+CMDeviceMotion even when Device Attitude is off. In that case the pose stays
+face up and the saved editor angles are ignored.
 
 As with the camera daemon hook, SystemHook loads a guest dylib without ElleKit
 or a bootstrap. `/usr/lib/libvphonegyro.dylib` is loaded only into
@@ -71,7 +85,7 @@ and uses `isReleasedWhenClosed = false`.
 
 The shared `VPhoneMotionModel` / `VPhoneMotionView` also powers the independent
 degree-based attitude editor; see `virtual_attitude.md`. Gyro configuration
-remains raw rad/s and does not drive the attitude simulation.
+uses rad/s in device axes.
 
 The model test harness (`zsh VPhoneExecutable/VPhoneVirtualization/Tests/run-gyroscope-tests.sh`)
 exercises delayed acknowledgements, coalescing, reset/disable while a write is

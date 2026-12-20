@@ -1,5 +1,4 @@
 import AppKit
-import Dynamic
 import Foundation
 import VPhoneCoreKit
 
@@ -17,10 +16,7 @@ class VPhoneMenuController {
             updatePauseItem()
             hardwareKeyboardItem?.state = vm?.usesHardwareKeyboard == true ? .on : .off
             hardwareKeyboardItem?.isEnabled = vm != nil
-            if let vm, let item = hardwareKeyboardItem {
-                let count = (Dynamic(vm.virtualMachine)._keyboards.asObject as? NSArray)?.count
-                print("[keyboard] Menu checked: \(item.state == .on), active keyboards: \(count.map(String.init) ?? "unknown")")
-            }
+            refreshBatteryMenuState()
         }
     }
 
@@ -111,11 +107,6 @@ class VPhoneMenuController {
     var skipSetupAssistantItem: NSMenuItem?
     var panelMenuItems: [VPhoneGuestPanel: NSMenuItem] = [:]
     var rotateMenuItems: [NSMenuItem] = []
-    var touchIDMonitor: VPhoneTouchIDMonitor? {
-        didSet { touchIDMonitor?.isEnabled = touchIDMenuItem?.state == .on }
-    }
-
-    var touchIDMenuItem: NSMenuItem?
     var trackpadGesturesItem: NSMenuItem?
     var mouseCaptureItem: NSMenuItem?
     var mouseModeItems: [NSMenuItem] = []
@@ -144,25 +135,33 @@ class VPhoneMenuController {
             }
         }
     }
-    var batterySyncEnabled = false
+    let batteryController: VPhoneBatteryController?
+    var batterySyncMenuItem: NSMenuItem?
     var batterySyncStatusItem: NSMenuItem?
     var batteryLevelMenuItems: [NSMenuItem] = []
     var batteryConnectivityMenuItems: [NSMenuItem] = []
-    var powerSourceRunLoopSource: CFRunLoopSource?
-    var powerSourceRetainedPtr: UnsafeMutableRawPointer?
-    var lowPowerObserver: (any NSObjectProtocol)?
 
     /// The machine's folder, which holds its config.plist.
     let machine: URL
 
-    init(keySender: VPhoneVirtualMachineKeySender, control: VPhoneGuestControl, machine: URL) {
+    init(
+        keySender: VPhoneVirtualMachineKeySender,
+        control: VPhoneGuestControl,
+        machine: URL,
+        batteryController: VPhoneBatteryController? = nil,
+    ) {
         self.keySender = keySender
         self.control = control
         self.machine = machine
+        self.batteryController = batteryController
         socks5Menu = VPhoneSOCKS5Menu(machine: machine)
         guestToolsWindowController = VPhoneGuestToolsWindowController(control: control)
         guestPanelsWindowController = VPhoneGuestPanelsWindowController(control: control)
         setupMenuBar()
+        batteryController?.onStateChange = { [weak self] in
+            self?.refreshBatteryMenuState()
+        }
+        refreshBatteryMenuState()
         guestPanelsWindowController.onDumpProcess = { [weak self] pid, name in
             self?.dumpProcessMemory(pid: pid, name: name)
         }
@@ -246,7 +245,7 @@ class VPhoneMenuController {
     }
 
     /// "2.3.2 (26, 735927f)": the bundle version, its build number and the
-    /// commit `StageBundle.sh` stamped into the Info.plist. vphone-vm runs from
+    /// commit `StageBundle.sh` stamped into the Info.plist. vphone-hv runs from
     /// `VPhone.bundle/Contents/MacOS`, so `Bundle.main` is that bundle.
     static func buildDescription() -> String {
         func value(_ key: String) -> String? {

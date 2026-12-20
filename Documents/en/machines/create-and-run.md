@@ -26,7 +26,7 @@ vphone-cli vm create myphone \
 Creation runs these stages: prepare, firmware patch, online DFU restore, host-mounted CFW installation, first GUI boot.
 
 - It needs network access for the restore ticket.
-- CFW installation needs root. The bundle has no authorization dialog or privilege helper, so you provide root yourself.
+- `vm create` runs as you, without `sudo`. It mounts the guest disk without root and, once the disk is unmounted, writes the guest's file owners and modes back into the image. A run under `sudo` still works.
 - The default virtual disk is 64 GB.
 
 Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created; vphoned connected. Guest user environment is untouched.` The VM is then stopped: the ping proves that vphoned answered during that boot, and no running VM is left behind.
@@ -41,7 +41,7 @@ Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created;
 | `--preset` | Patch preset name, or path to a preset plist (default `standard`). Run `fw patches` to see what each one applies. |
 | `--cpu` | CPU cores (default 8). |
 | `--memory` | Memory in MB (default 8192). |
-| `--network` | `nat` (default), `bridged`, `tunnel` or `none`. |
+| `--network` | `nat` (default), `tunnel` or `none`. |
 | `--unlock-at-startup` | `on` or `off` (default). |
 | `--no-template` | Build the VM on its own instead of cloning it from a template. |
 | `--skip-first-boot` | Leave out the final boot, for a caller that boots the VM itself. |
@@ -52,7 +52,7 @@ Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created;
 
 ### Templates
 
-By default the pipeline builds a [template](../storage/templates.md) and clones the VM from it. The next `vm create` for the same device, iOS and cloudOS builds, preset and disk size clones from that template instead of restoring again. Pass `--no-template` to build the VM on its own.
+By default the pipeline builds a [template](../storage/templates.md) and clones the VM from it. The next `vm create` for the same device, iOS and cloudOS builds, preset, disk size and `VPhone.bundle` series clones from that template instead of restoring again; a new series, such as 3.0 after 2.x, builds a new template. Pass `--no-template` to build the VM on its own.
 
 ### Patches and firmware preparation
 
@@ -81,7 +81,7 @@ These all shut the guest down cleanly (vphoned `system.shutdown`):
 
 The VM ends once the guest has stopped, or after 15 seconds if it has not. A guest vphoned cannot answer for, such as one in DFU or still starting up, is turned off at once, as pulling the power would. A second Control-C turns it off without waiting.
 
-`vm stop` only signals the machine's own processes, `vphone-vm` and Virtualization's VM service. Another program that has the disk open, such as Launchpad measuring its size, Spotlight or a backup tool, is named and left running. Whether the machine quit on SIGINT or was killed, `vm stop` then waits about 3 seconds, plus the time each lookup takes, for its processes to exit and release the machine's disk, SEP storage and nvram files and its control socket. If one of those processes or the control socket is still there, `vm stop` names it on stderr and exits 1; otherwise it prints `stopped` and exits 0.
+`vm stop` only signals the machine's own processes: `vphone-hv`, and for a machine still running under a 2.x bundle, `vphone-vm` and Virtualization's VM service. Another program that has the disk open, such as Launchpad measuring its size, Spotlight or a backup tool, is named and left running. Whether the machine quit cleanly, exited on SIGINT, or was killed, `vm stop` then waits about 3 seconds, plus the time each lookup takes, for its processes to exit and release the machine's disk, SEP storage and nvram files and its control socket. If one of those processes or the control socket is still there, `vm stop` names it on stderr and exits 1; otherwise it prints `stopped` and exits 0.
 
 ## Control socket
 

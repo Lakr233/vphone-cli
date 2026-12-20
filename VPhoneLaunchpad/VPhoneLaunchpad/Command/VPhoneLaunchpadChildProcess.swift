@@ -18,13 +18,13 @@ import VPhoneCoreKit
 ///   What is started detached is `vphone-launchpad-launcher` from the app's
 ///   Contents/MacOS, with `vphone-cli` and its arguments after it. The
 ///   launcher is responsible for itself and starts `vphone-cli` without
-///   disclaiming, so it is responsible for `vphone-vm` and its Virtualization
-///   service. macOS ties a privacy permission (microphone, location) to the
-///   responsible process's signature. `vphone-cli` is signed ad hoc, so every
-///   bundle build would be asked again. A tool in the app's Contents/MacOS
-///   is attributed to the app, so the request is the app's and is asked
-///   once for its Developer ID signature; under the hardened runtime the app
-///   needs the matching entitlement (Resources/VPhoneLaunchpad.entitlements).
+///   disclaiming, so it is responsible for `vphone-hv`. macOS ties a privacy
+///   permission (microphone, location) to the responsible process's
+///   signature. `vphone-cli` is signed ad hoc, so every bundle build would
+///   be asked again. A tool in the app's Contents/MacOS is attributed to the
+///   app, so the request is the app's and is asked once for its Developer ID
+///   signature; under the hardened runtime the app needs the matching
+///   entitlement (Resources/VPhoneLaunchpad.entitlements).
 ///   Without the launcher (previews, a build that lacks it) or for a
 ///   `vphone-cli` it would refuse, Launchpad starts `vphone-cli` directly,
 ///   responsible for itself as before.

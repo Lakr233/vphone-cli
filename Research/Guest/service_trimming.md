@@ -44,7 +44,7 @@ load a disabled job at the next boot. It is the same mechanism
 
 | Group | Default | Labels | Why they can go |
 | --- | --- | --- | --- |
-| `base` | on | 133 | Appendix A of the measurement below, less `siriactionsd` (list version 2), `passd` and `financed` (list version 3), `generativeexperiencesd` (list version 4). Nothing in vphone, IcliKit or the guest hooks talks to them |
+| `base` | on | 133 on iOS 27, 127 on iOS 26 | Appendix A of the measurement below, less `siriactionsd` (list version 2), `passd` and `financed` (list version 3), `generativeexperiencesd` (list version 4). Nothing in vphone, IcliKit or the guest hooks talks to them |
 | `app_store` | on | `com.apple.appstored`, `com.apple.itunesstored` | Off with the App Store and iTunes Store apps a template removes. `appstorecomponentsd` is already in `base` |
 | `signin_followup` | on | `com.apple.followupd`, `com.apple.appleidsetupd` | The sign-in follow-up and Apple Account setup prompts. They complement `libsigninfix`'s pane suppression. A guest that went through `setup.skip` has no follow-up items, so no orphaned badge is left |
 | `accounts` | off, `groups: ["accounts"]` | `com.apple.akd`, `com.apple.amsaccountsd`, `com.apple.appleaccountd` | Only for guests that never sign in: with these off, the guest cannot sign in to an Apple Account |
@@ -53,7 +53,7 @@ The `base` group, by area:
 
 | Area | Examples | Kind |
 | --- | --- | --- |
-| Siri and intelligence | assistantd, siriinferenced, intelligenceflowd, modelmanagerd, corespeechd | Not used. corespeechd and modelmanagerd serve dictation. siriactionsd and generativeexperiencesd stay: see below |
+| Siri and intelligence | assistantd, siriinferenced, intelligenceflowd, corespeechd, modelmanagerd | Dictation uses corespeechd. The profile keeps siriactionsd and generativeexperiencesd. modelmanagerd is trimmed; pass it in `allow` for Photos Spatial Scene. |
 | Photos and media analysis | mediaanalysisd, photoanalysisd, photosface | mediaanalysisd alone wrote 79 MiB in a 15-minute idle window |
 | Ads, content and recommendations | amsengagementd, promotedcontentd, tipsd, weatherd, gamed | amsengagementd was the top idle CPU and write consumer |
 | Find My | findmydeviced, searchpartyd, findmylocated, fmflocatord | No Apple Account |
@@ -102,6 +102,16 @@ per 10 seconds, the VM 17% or less, and generativeexperiencesd stayed quiet
 ([#791](https://github.com/Lakr233/vphone-cli/issues/791)). It is now in
 `neverDisable`, on 26 as well as 27.
 
+**modelmanagerd stays trimmed by default.** Photos uses the
+`com.apple.modelmanager` XPC service to resolve its Spatial Scene assets.
+With the job disabled, bootstrap lookup failed with ModelManager error 1008
+on iOS 27.0.1 ([#1002](https://github.com/Lakr233/vphone-cli/issues/1002)).
+A research VM that does not load those assets should not keep the daemon by
+default. To keep it, apply `trimmed` with the same groups and
+`allow: ["com.apple.modelmanagerd"]`. [Photos Spatial Scene](photos_spatial_scene.md)
+also needs asset personalization and ANE support; keeping the daemon does
+not by itself make Spatial Scene work.
+
 Some of these are only optional: Shortcuts, dictation, HomeKit, Maps,
 Mail, Reminders, iMessage and Safari bookmark sync. A research target that
 uses one of those frameworks needs its daemon back. Pass that label in `allow`
@@ -114,6 +124,38 @@ the major version alone, so an iPadOS guest of those versions gets the iPhone
 list. An iPad16,1 template builds with it on 26.6.2 and on 27.0.1
 ([iOS 27 and DisableAllowed](#ios-27-and-disableallowed)); its idle cost was
 not measured there. Any other version gets "No trimmed service list".
+
+## Choosing labels
+
+`services.profile.apply` takes two lists on top of the groups:
+
+- `allow` names labels the selected groups would trim and that should keep
+  running. A label that is not in those groups is ignored. Jobs in
+  `neverDisable` are already left running.
+- `disable` names extra launchd labels to trim beyond the selected groups.
+  Each entry has to be a launchd label. A label in `neverDisable` is refused
+  and left running. A label that is also in `allow` stays running. A label
+  the selected groups already trim is unchanged.
+
+The record stores the allowed catalog labels (`Allow`) and the extra labels
+that were not already in the chosen groups (`Extra`). A later apply is the
+whole choice, so omitting an allow trims that label again and omitting an
+extra turns it back on when the profile owns it. Launchpad's Guest System
+sheet sends the recorded groups, allow and extra (omitting `disable` when
+`extra` is empty), and offers Apply again when the daemon's list version
+differs from the record, so an update can pick up a list change without
+dropping a customization. `profile: "none"` turns back on every label the
+profile owns, extras included, and ignores `allow` and `disable`.
+
+Keep ModelManager and also trim one more label:
+
+```sh
+vphone-launchpad-cli guest rpc <vm> services.profile.apply \
+  '{"profile":"trimmed","allow":["com.apple.modelmanagerd"],"disable":["com.apple.exampled"],"force":true}'
+```
+
+`groups` stays optional. Omit it for the default groups. After the call,
+reboot the guest.
 
 ## Never disabled
 
@@ -227,10 +269,12 @@ How it was derived:
    as well the host's idle CPU did not move (2.69% of a core either way), so
    it stays on.
 
-So `trimmed` on 26 disables 131 + 2 + 2 = 135 labels (`GuestServiceProfile.base26`,
-`notLoadedOn26`). The never-disabled set needed nothing new: no job of the
-list made the guest worse when off, and the traps of 27 are kept on 26 as
-on 27 without being measured again.
+The original measurement used 131 + 2 + 2 = 135 labels; with the four
+services removed in list versions 2–4 (`siriactionsd`, `passd`, `financed`,
+`generativeexperiencesd`), list version 4 selects 127 + 2 + 2 = 131 on
+iOS 26 (`GuestServiceProfile.base26`, `notLoadedOn26`). The never-disabled
+set needed nothing new: no job of the list made the guest worse when off,
+and the traps of 27 are kept on 26 as on 27 without being measured again.
 
 | After 17 minutes idle | Untrimmed | Trimmed (131 + store + follow-up) | Change |
 | --- | --- | --- | --- |

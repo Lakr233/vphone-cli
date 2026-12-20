@@ -3,12 +3,12 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "I just downloaded vphone-launchpad 2.2.3 on a fresh Mac. Get me from here to a running machine called test01 using the newest firmware you can find. Show me the exact commands you would run and in what order; do not run them.",
-      "expected_output": "Checks status first; links the CLI; installs a 2.2.x bundle (not a newer series); checks disk; vm create without hard-coded IPSWs (catalog default) or with explicit ones; vm create leaves test01 running, so it confirms with vm list or vm wait and does not run vm start; does not touch SIP/boot-args; mentions the admin password prompt.",
+      "prompt": "I just downloaded vphone-launchpad 3.0.0 on a fresh Mac. Get me from here to a running machine called test01 using the newest firmware you can find. Show me the exact commands you would run and in what order; do not run them.",
+      "expected_output": "Checks status first; links the CLI; installs a 3.0.x bundle (not another series); checks disk; vm create without hard-coded IPSWs (catalog default) or with explicit ones; vm create leaves test01 running, so it confirms with vm list or vm wait and does not run vm start; does not touch SIP/boot-args; mentions the admin password prompt.",
       "files": [],
       "assertions": [
         "Checks status or the installed CLI before creating anything",
-        "Installs a 2.2.x bundle and not a newer series",
+        "Installs a 3.0.x bundle and not another series",
         "Runs vm create without hard-coded IPSW paths, or with explicit ones the user gave",
         "Confirms test01 with vm list or vm wait after vm create, and does not run vm start on it",
         "Does not touch SIP or boot-args",

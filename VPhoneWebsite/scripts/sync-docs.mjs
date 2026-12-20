@@ -347,7 +347,7 @@ const legacyGuides = {
   'network-addresses': '/networking/addresses',
   'network-port-forwarding': '/networking/port-forwarding',
   'network-names': '/networking/names',
-  'network-peers': '/networking/peers',
+  'network-peers': '/networking/overview',
   'launchpad-cli': '/launchpad/launchpad-cli',
   'core-bundles': '/launchpad/core-bundles',
   'bundle-integration': '/launchpad/bundle-integration',

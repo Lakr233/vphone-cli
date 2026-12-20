@@ -15,7 +15,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>LSMinimumSystemVersion</key>
-	<string>15.0</string>
+	<string>15.2</string>
 	<!-- Localized by InfoPlist.xcstrings, compiled into this app by StageBundle.sh. -->
 	<key>NSLocationUsageDescription</key>
 	<string>Shares your location with the virtual iPhone so apps running inside it see the same location.</string>

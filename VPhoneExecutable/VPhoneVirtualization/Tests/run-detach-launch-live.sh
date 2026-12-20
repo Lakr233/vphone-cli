@@ -35,7 +35,7 @@ probe_tool=""
 
 # ---- helpers ---------------------------------------------------------------
 
-vm_pids() { pgrep -f "vphone-vm --config $config" 2>/dev/null || true; }
+vm_pids() { pgrep -f "vphone-hv --config $config" 2>/dev/null || true; }
 
 # ping_ok: 0 = vphoned answered, 1 = no answer. A missing probe helper is a
 # hard error (exit 2), never read as "no answer".
@@ -125,7 +125,7 @@ if [[ "${VPHONE_LIVE_DESTRUCTIVE:-}" != "$name" ]]; then
     print -u2 "############################################################"
     print -u2 "# REFUSING to run: this is a DESTRUCTIVE live test on VM '$name'."
     print -u2 "# Against VM '$name' it will:"
-    print -u2 "#   - kill this VM's processes (vphone-vm/vphone-cli for '$name')"
+    print -u2 "#   - kill this VM's processes (vphone-hv/vphone-cli for '$name')"
     print -u2 "#   - truncate this VM's console log: $log"
     if [[ -z "${VPHONE_LIVE_DESTRUCTIVE:-}" ]]; then
         print -u2 "# VPHONE_LIVE_DESTRUCTIVE is not set."
@@ -318,7 +318,7 @@ launch_bg c6
 first=$lastbg
 vm_pids_up() { [[ -n "$(vm_pids)" ]]; }
 if wait_for 120 vm_pids_up && ! ping_ok; then
-    # The spawned pid is the vphone-cli that runs vphone-vm (it relays the VM's
+    # The spawned pid is the vphone-cli that runs vphone-hv (it relays the VM's
     # exit status), so kill both to make the spawned pid die by the signal.
     vmpid="$(vm_pids | head -1)"
     kill -9 "$(ps -o ppid= -p "$vmpid" | tr -d ' ')" "$vmpid" 2>/dev/null || true

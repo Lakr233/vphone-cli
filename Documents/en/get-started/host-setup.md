@@ -1,112 +1,56 @@
 # Host Setup
 
-Prepare your Mac so it can run the entitled VM process, `vphone-vm`. Do this once per Mac, and repeat the allowlist step whenever the `vphone-vm` signature changes.
+Check that your Mac can run vphone. vphone runs guests with `vphone-hv`, which uses Apple's public `Hypervisor.framework`, so System Integrity Protection (SIP) stays fully enabled.
 
-You need an Apple Silicon Mac running macOS 15 or newer. PV=3 research guests do not run inside a nested macOS VM.
+## Requirements
 
-## Check the host
+- An Apple Silicon Mac with an M3 chip or newer. vphone is checked on M3, M4, M5 and M6.
+- macOS 15.2 or newer.
+- A physical Mac. `vphone-hv` does not run inside a macOS VM.
 
-Run the preflight from the `VPhone.bundle` you use:
+You do not change any host security setting: no macOS Recovery, no `csrutil` and no boot-args.
+
+## Macs with M1 or M2
+
+vphone 3.0 does not run on M1 or M2. Keep using a 2.x release on those Macs. 2.x releases stay available for download; see [Downloads](downloads.md#version-2x). They need SIP relaxed, as described in [the 2.21 manual's Host Setup](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/en/get-started/host-setup.md).
+
+## Check the Mac
+
+`vphone-hv` ships in `VPhone.bundle/Contents/MacOS` and carries only the public `com.apple.security.hypervisor` entitlement. Every machine runs on it: `vm create`, `vm launch`, DFU restore, template setup and **New Machine** in Launchpad.
+
+Check that it can start on this Mac:
 
 ```sh
 vphone-cli host preflight
 ```
 
-It checks the entitled `vphone-vm` before any VM starts. If AMFI refuses `vphone-vm`, the error prints the exact `sudo .../vphone-escalator allow .../vphone-vm` command for that bundle.
+The preflight fails when the Mac has an M1 or M2 chip, runs a macOS older than 15.2, or is itself a VM, or when `vphone-hv` is missing its entitlement.
 
-## Choose a security configuration
+## Administrator password
 
-`vphone-vm` carries Apple-private virtualization entitlements, so macOS must accept it. Both options below need Research Guests enabled in Recovery. Choose one.
+`vphone-cli` creates, updates and runs machines as you, without `sudo`. Launchpad asks for an administrator password once, to install the helper that runs `cfw install` and its other firmware steps as root.
 
-### Option A: Keep SIP enabled with debugging restrictions relaxed
+## Build vphone-hv on its own
 
-1. Boot into macOS Recovery, open Terminal, and run:
-
-   ```sh
-   csrutil enable --without debug
-   csrutil allow-research-guests enable
-   ```
-
-2. Restart into macOS.
-3. Allowlist the current `vphone-vm`. With a distributed bundle, run `vphone-cli host preflight` and run the command it prints. From a source checkout:
-
-   ```sh
-   bundle=.build/XcodeBundle/Build/Products/Debug/VPhone.bundle
-   sudo "$bundle/Contents/MacOS/vphone-escalator" allow "$bundle/Contents/MacOS/vphone-vm"
-   "$bundle/Contents/MacOS/vphone-escalator" status
-   "$bundle/Contents/MacOS/vphone-cli" host preflight
-   ```
-
-> [!WARNING]
-> Repeat the `allow` command after every build, including a rebuild that only changes the signature. The allowlist holds the `vphone-vm` cdhash, and a new signature has a new one.
-
-To undo the allowlist:
+`VPhoneHypervisor` also builds outside the Xcode workspace. It needs only the Xcode Command Line Tools (`xcode-select --install`):
 
 ```sh
-sudo "$bundle/Contents/MacOS/vphone-escalator" off
+cd VPhoneHypervisor
+make clean && make
+codesign -d --entitlements - ./vphone-hv
 ```
 
-`off` removes only the hashes `vphone-escalator` added and restarts amfid. It keeps the preference and its other values.
+The only entitlement listed is:
 
-You can pass more signed host binaries to the same `allow` command when they need restricted entitlements. The unentitled `vphone-cli` does not need it.
-
-### Option B: Disable SIP and AMFI
-
-This is the more permissive configuration.
-
-1. Boot into macOS Recovery, open Terminal, and run:
-
-   ```sh
-   csrutil disable
-   csrutil allow-research-guests enable
-   ```
-
-2. Restart into macOS, set the boot argument, and restart again:
-
-   ```sh
-   sudo nvram boot-args="amfi_get_out_of_my_way=1 -v"
-   ```
-
-> [!WARNING]
-> This replaces any existing `boot-args`. Check them with `nvram boot-args` first.
-
-## With Launchpad
-
-Launchpad's bundle preflight checks that SIP debugging restrictions are disabled (or SIP is fully disabled) and that Research Guests is enabled. You do not run `vphone-escalator` yourself:
-
-- If AMFI blocks the installed `vphone-vm`, Launchpad's helper checks those host settings again, verifies the root-owned bundle and its recorded cdhash, runs that bundle's `vphone-escalator allow` as root, and Launchpad repeats preflight.
-- Each new bundle signature is checked and allowed separately.
-- When a newer Launchpad includes a newer helper, it asks for administrator authorization to update the helper at startup.
-
-The standalone `vphone-cli` still reports the manual command.
-
-## Build from source
-
-A distributed `VPhone.bundle` needs no Homebrew, Python, or Xcode at runtime. Building from source needs Xcode and its iPhoneOS SDK, which compiles `vphoned`. From a checkout:
-
-```sh
-xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
-  -configuration Debug -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath .build/XcodeBundle build
-.build/XcodeBundle/Build/Products/Debug/VPhone.bundle/Contents/MacOS/vphone-cli host preflight
+```xml
+com.apple.security.hypervisor = true
 ```
 
-The `VPhone` scheme produces the ad hoc signed bundle with all its programs. With Option A, allowlist each new build.
-
-## What the allowlist changes
-
-`vphone-escalator allow` creates the AMFI code-requirements preference if it is absent. If it exists, it appends the current `vphone-vm` cdhash to its `Entitlements` requirement, keeping other cdhashes and preference keys, and skips hashes already there. It leaves an existing `AllowUnsafeDynamicLinking` value untouched and writes `false` only when that key is absent. It makes amfid consult the requirement by changing one byte in amfid's heap.
-
-## What the bundle contains
-
-- `vphone-cli` orchestrates the work without private entitlements and handles archives through `vphone-cli archive`.
-- `vphone-vm` is the signed, entitled VM and window process.
-- `vphoned` is compiled for iOS at build time and installed into each created guest.
-
-For the implementation history, see the [research notes on the binary split](../../../Research/Host/host_binary_split.md).
+To run the standalone binary on staged firmware, see the [`VPhoneHypervisor` manual](../../../VPhoneHypervisor/README.md). The [Full-SIP verification report](../../../Research/Host/sip_free_hypervisor_vphone600_verification.md) has the test matrix.
 
 ## See also
 
 - [Quick Start](quick-start.md)
+- [Downloads](downloads.md)
 - [Create and Run a VM](../machines/create-and-run.md)
 - [Troubleshooting](../help/troubleshooting.md)

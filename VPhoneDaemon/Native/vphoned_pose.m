@@ -28,7 +28,9 @@
 #include <notify.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <signal.h>
+#include <time.h>
 #include <unistd.h>
 
 /// The override `-[SBSTestAutomationService setDevicePoseOverride:]` takes, as
@@ -125,8 +127,46 @@ NSDictionary<NSString *, id> *vp_device_pose_get(void) {
         @"tabletop": @(pose.tabletopPose)};
 }
 
+static pthread_mutex_t s_hinge_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool s_hinge_token_registered;
+static int s_hinge_token = -1;
+static bool s_hinge_dirty = true;
+static bool s_hinge_ever_written;
+static uint64_t s_hinge_last_sync_ns;
+static pid_t s_hinge_pid;
+static bool s_hinge_running;
+static bool s_hinge_flowing;
+static NSDictionary *s_hinge_cached;
+
 /* The virtual hinge publishes one coherent preference dictionary per update. */
 NSDictionary *vp_hinge_get(void) {
+    pthread_mutex_lock(&s_hinge_lock);
+    if (!vp_devicehub_is_foldable() && !s_hinge_ever_written) {
+        pthread_mutex_unlock(&s_hinge_lock);
+        return @{@"angle": @0.0, @"enabled": @NO, @"provider_running": @NO, @"provider": NSNull.null};
+    }
+    if (!s_hinge_token_registered) {
+        s_hinge_token_registered = true;
+        if (notify_register_check(VP_HINGE_NOTIFICATION, &s_hinge_token) != NOTIFY_STATUS_OK) {
+            s_hinge_token = -1;
+        }
+    }
+    int changed = 0;
+    if (s_hinge_token >= 0) {
+        notify_check(s_hinge_token, &changed);
+    }
+    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    bool pid_alive = s_hinge_pid > 1 && (kill(s_hinge_pid, 0) == 0 || errno == EPERM);
+    bool need_sync = !s_hinge_cached || s_hinge_dirty || changed != 0 ||
+        (s_hinge_running && !pid_alive) ||
+        (!s_hinge_running && (now_ns - s_hinge_last_sync_ns >= 5ULL * NSEC_PER_SEC)) ||
+        (s_hinge_running && s_hinge_flowing && (now_ns - s_hinge_last_sync_ns >= 5ULL * NSEC_PER_SEC));
+    if (!need_sync) {
+        NSDictionary *cached = s_hinge_cached;
+        pthread_mutex_unlock(&s_hinge_lock);
+        return cached;
+    }
+
     CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
     id configuration = CFBridgingRelease(CFPreferencesCopyValue(CFSTR(VP_HINGE_CONFIGURATION),
         CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
@@ -135,23 +175,33 @@ NSDictionary *vp_hinge_get(void) {
     id status = CFBridgingRelease(CFPreferencesCopyValue(CFSTR(VP_HINGE_STATUS),
         CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
     BOOL running = NO;
+    BOOL flowing = NO;
+    pid_t pid = 0;
     if ([status isKindOfClass:NSDictionary.class] &&
         [status[@"pid"] isKindOfClass:NSNumber.class] &&
         [status[@"updated_at"] isKindOfClass:NSNumber.class] &&
         [status[@"enumerated"] isKindOfClass:NSNumber.class] &&
         [status[@"report_interval_us"] isKindOfClass:NSNumber.class]) {
-        pid_t pid = [status[@"pid"] intValue];
+        pid = [status[@"pid"] intValue];
         BOOL alive = pid > 1 && (kill(pid, 0) == 0 || errno == EPERM);
         double age = NSDate.date.timeIntervalSince1970 - [status[@"updated_at"] doubleValue];
-        BOOL flowing = [status[@"report_interval_us"] unsignedLongLongValue] > 0;
+        flowing = [status[@"report_interval_us"] unsignedLongLongValue] > 0;
         BOOL fresh = age >= 0 && age < 10;
         running = [status[@"enumerated"] boolValue] && alive && (fresh || !flowing);
     } else {
         status = NSNull.null;
     }
-    return @{@"angle": @(valid && state.enabled ? state.angle : 0.0),
+    NSDictionary *result = @{@"angle": @(valid && state.enabled ? state.angle : 0.0),
              @"enabled": @(valid && state.enabled),
              @"provider_running": @(running), @"provider": status};
+    s_hinge_cached = result;
+    s_hinge_pid = pid;
+    s_hinge_running = running;
+    s_hinge_flowing = flowing;
+    s_hinge_dirty = false;
+    s_hinge_last_sync_ns = now_ns;
+    pthread_mutex_unlock(&s_hinge_lock);
+    return result;
 }
 
 static bool vp_hinge_publish(NSDictionary *configuration, double expectedAngle) {
@@ -159,6 +209,10 @@ static bool vp_hinge_publish(NSDictionary *configuration, double expectedAngle) 
                           CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
     if (!CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost))
         return false;
+    pthread_mutex_lock(&s_hinge_lock);
+    s_hinge_ever_written = true;
+    s_hinge_dirty = true;
+    pthread_mutex_unlock(&s_hinge_lock);
     if (notify_post(VP_HINGE_NOTIFICATION) != NOTIFY_STATUS_OK)
         return false;
     for (int attempt = 0; attempt < 15; attempt++) {
@@ -172,6 +226,9 @@ static bool vp_hinge_publish(NSDictionary *configuration, double expectedAngle) 
             fabs([reported[@"angle"] doubleValue] - expectedAngle) < 0.5)
             break;
     }
+    pthread_mutex_lock(&s_hinge_lock);
+    s_hinge_dirty = true;
+    pthread_mutex_unlock(&s_hinge_lock);
     return true;
 }
 
@@ -180,7 +237,9 @@ static bool vp_hinge_publish(NSDictionary *configuration, double expectedAngle) 
 static int vp_hinge_orientation(int requested) {
     if (requested)
         return requested;
-    CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+    if (vp_devicehub_is_foldable()) {
+        CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+    }
     id stored = CFBridgingRelease(CFPreferencesCopyValue(CFSTR(VP_HINGE_CONFIGURATION),
         CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
     VPhoneHingeState state;
@@ -200,8 +259,13 @@ bool vp_hinge_note(double angleDegrees) {
     VPhoneHingeState state = {true, false, angleDegrees, 0, 0, vp_hinge_orientation(0), true};
     CFPreferencesSetValue(CFSTR(VP_HINGE_CONFIGURATION), (__bridge CFDictionaryRef)VPhoneHingeEncode(state),
                           CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
-    return CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost) &&
-           notify_post(VP_HINGE_NOTIFICATION) == NOTIFY_STATUS_OK;
+    if (!CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost))
+        return false;
+    pthread_mutex_lock(&s_hinge_lock);
+    s_hinge_ever_written = true;
+    s_hinge_dirty = true;
+    pthread_mutex_unlock(&s_hinge_lock);
+    return notify_post(VP_HINGE_NOTIFICATION) == NOTIFY_STATUS_OK;
 }
 
 bool vp_hinge_sweep(double targetDegrees, double durationMs, int profile, int orientation) {

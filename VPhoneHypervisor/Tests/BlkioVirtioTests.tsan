@@ -1,0 +1,7 @@
+# Guest memory is shared with the guest by fences, which ThreadSanitizer does not follow. Only the
+# functions that touch it are exempt; the device's own state is still checked.
+race:vphone_pci_int_vq_push
+race:vphone_pci_int_vq_pop
+race:vphone_pci_int_iov_copy
+race:window_copy
+race:blk_io_exact

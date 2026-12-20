@@ -20,7 +20,7 @@ struct VPhoneLaunchpadHelperLeasesRequest {
 
     init(bundleVersion: String, libraryRoots: [String], callerUID: uid_t, callerGID: gid_t) throws {
         guard VPhoneLaunchpadNames.isCompatibleBundleVersion(bundleVersion) else {
-            throw VPhoneLaunchpadHelperError("VPhone.bundle \(bundleVersion) is not supported. Use \(VPhoneLaunchpadNames.minimumBundleVersion) or newer.")
+            throw VPhoneLaunchpadHelperError("VPhone.bundle \(bundleVersion) is not supported. Use \(VPhoneLaunchpadNames.supportedBundleVersions).")
         }
         guard let receipt = VPhoneLaunchpadBundleReceipt.load(version: bundleVersion) else {
             throw VPhoneLaunchpadHelperError("VPhone.bundle \(bundleVersion) is not installed. Install it in Core Bundle, then try again.")

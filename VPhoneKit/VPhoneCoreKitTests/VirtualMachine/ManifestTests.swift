@@ -401,30 +401,60 @@ struct ManifestTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let net = VPhoneVirtualMachineManifest.NetworkConfig(mode: .bridged, macAddress: "", bridgeInterface: "en0")
+        let net = VPhoneVirtualMachineManifest.NetworkConfig(mode: .tunnel, macAddress: "02:11:22:33:44:55")
         let url = dir.appendingPathComponent("config.plist")
         try sampleManifest().updating(networkConfig: net).write(to: url)
         let loaded = try VPhoneVirtualMachineManifest.load(from: url)
 
-        #expect(loaded.networkConfig.mode == .bridged)
-        #expect(loaded.networkConfig.bridgeInterface == "en0")
+        #expect(loaded.networkConfig.mode == .tunnel)
+        #expect(loaded.networkConfig.macAddress == "02:11:22:33:44:55")
     }
 
-    /// Manifests written before bridgeInterface existed omit that key; they must
-    /// still decode, with bridgeInterface defaulting to nil.
-    @Test func `decodes manifest without bridge interface key`() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+    /// A 2.x configuration may still carry the backend it ran on, bridged
+    /// networking with its interface, and the nat peers flag. It loads: the
+    /// backend and the flags are ignored, bridged becomes nat, and the Apple
+    /// ROMs it names stay named until `adoptBundledROMs` replaces them.
+    @Test func `decodes a 2.x manifest with a backend and bridged networking`() throws {
+        let data = try PropertyListEncoder().encode(sampleManifest())
+        var plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        plist["backend"] = "pv3"
+        var net = try #require(plist["networkConfig"] as? [String: Any])
+        net["mode"] = "bridged"
+        net["bridgeInterface"] = "en0"
+        net["reachesPeers"] = true
+        net["ipv4"] = ["address": "203.0.113.50", "prefixLength": 24, "router": "203.0.113.1", "dns": ["203.0.113.2"]]
+        plist["networkConfig"] = net
+        let legacy = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
 
-        let url = dir.appendingPathComponent("config.plist")
-        try sampleManifest().write(to: url) // default network → bridgeInterface nil
-        let text = try String(contentsOf: url, encoding: .utf8)
-        #expect(!text.contains("bridgeInterface")) // nil optional is omitted from the plist
+        let loaded = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: legacy)
+        #expect(loaded.networkConfig.mode == .nat)
+        #expect(loaded.networkConfig.ipv4 == nil, "the LAN address bridged used is dropped")
+        #expect(loaded.cpuCount == 8)
+        #expect(loaded.romImages?.avpBooter == "AVPBooter.vresearch1.bin")
+        #expect(loaded.romImages?.avpSEPBooter == "AVPSEPBooter.vresearch1.bin")
 
-        let loaded = try VPhoneVirtualMachineManifest.load(from: url)
-        #expect(loaded.networkConfig.bridgeInterface == nil)
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .xml
+        let rewritten = try #require(String(data: encoder.encode(loaded), encoding: .utf8))
+        for key in ["backend", "bridgeInterface", "reachesPeers", "bridged"] {
+            #expect(!rewritten.contains(key))
+        }
+    }
+
+    /// Only a bridged configuration loses its fixed address; nat keeps it.
+    @Test func `a nat configuration keeps its fixed address`() throws {
+        let loaded = try decodeManifest(networkConfig: [
+            "mode": "nat", "macAddress": "",
+            "ipv4": ["address": "192.168.127.20", "prefixLength": 24, "router": "192.168.127.1"],
+        ])
+        #expect(loaded.networkConfig.ipv4?.address == "192.168.127.20")
+        #expect(loaded.networkConfig.ipv4?.router == "192.168.127.1")
+    }
+
+    @Test func `an unknown network mode still fails to decode`() throws {
+        #expect(throws: DecodingError.self) {
+            try decodeManifest(networkConfig: ["mode": "vmnet-host"])
+        }
     }
 
     // MARK: - File names
@@ -642,5 +672,239 @@ struct ManifestTests {
         let again = try PropertyListDecoder().decode(VPhoneVirtualMachineManifest.self, from: data)
         #expect(again.networkConfig.udp)
         #expect(again.networkConfig.interceptDNS == "1.1.1.1")
+    }
+
+    @Test func `hypervisor boot planner stages Preboot firmware and exposes stagedFirmwareDirectory`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let preboot = root.appendingPathComponent("preboot", isDirectory: true)
+        let bundleDir = root.appendingPathComponent("vm", isDirectory: true)
+        try FileManager.default.createDirectory(at: preboot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        #expect(
+            VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundleDir)
+                == VPhoneHypervisorBootPlanner.firmwareDirectory(in: bundleDir),
+        )
+
+        let hash = String(repeating: "ab", count: 48)
+        let fud = preboot.appendingPathComponent("\(hash)/usr/standalone/firmware/FUD", isDirectory: true)
+        let kcDir = preboot.appendingPathComponent("\(hash)/System/Library/Caches/com.apple.kernelcaches", isDirectory: true)
+        try FileManager.default.createDirectory(at: fud, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: kcDir, withIntermediateDirectories: true)
+
+        func fakeIMG4(_ fourcc: String) -> Data {
+            var data = Data([0x30, 0x20, 0x16, 0x04])
+            data.append(contentsOf: "IMG4".utf8)
+            data.append(contentsOf: [0x30, 0x14, 0x16, 0x04])
+            data.append(contentsOf: "IM4P".utf8)
+            data.append(contentsOf: [0x16, 0x04])
+            data.append(contentsOf: fourcc.utf8)
+            return data
+        }
+
+        try fakeIMG4("sptm").write(to: fud.appendingPathComponent("Ap,SecurePageTableMonitor.img4"))
+        try fakeIMG4("trxm").write(to: fud.appendingPathComponent("Ap,TrustedExecutionMonitor.img4"))
+        try fakeIMG4("krnl").write(to: kcDir.appendingPathComponent("kernelcache"))
+        try fakeIMG4("dtre").write(to: preboot.appendingPathComponent("\(hash)/usr/standalone/firmware/devicetree.img4"))
+        try fakeIMG4("trst").write(to: fud.appendingPathComponent("StaticTrustCache.img4"))
+        try fakeIMG4("sepi").write(to: preboot.appendingPathComponent("\(hash)/usr/standalone/firmware/sep-firmware.img4"))
+
+        let prebootConfined = try VPhoneConfinedDirectory(root: preboot.path)
+        let stagedDir = VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundleDir)
+        let stagedHash = try VPhoneHypervisorBootPlanner.stageFirmware(
+            fromPreboot: prebootConfined,
+            into: stagedDir,
+        )
+        #expect(stagedHash == hash)
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+        #expect(VPhoneHypervisorBootPlanner.missingRequiredFirmware(in: stagedDir).isEmpty)
+        #expect(VPhoneHypervisorBootPlanner.readBootManifestHash(in: bundleDir) == hash)
+    }
+
+    @Test func `boot command forwards its arguments to vphone-hv`() throws {
+        let configURL = URL(fileURLWithPath: "/tmp/vm/config.plist")
+        let ipaURL = URL(fileURLWithPath: "/tmp/app.ipa")
+        let hvBoot = VPhoneBootCommand(
+            config: configURL,
+            headless: true,
+            apiListen: "127.0.0.1:8765",
+            bluetoothSerial: "/dev/cu.usbserial-1",
+            kernelDebugPort: 6500,
+            vphonedBin: "/tmp/custom.vphoned",
+            installIPA: ipaURL,
+        )
+        #expect(hvBoot.bootArguments == [
+            "--config", configURL.path,
+            "--headless",
+            "--api-listen", "127.0.0.1:8765",
+            "--bluetooth-serial", "/dev/cu.usbserial-1",
+            "--vphoned-bin", "/tmp/custom.vphoned",
+            "--kernel-debug-port", "6500",
+            "--install-ipa", ipaURL.path,
+        ])
+
+        let hvDFUBoot = VPhoneBootCommand(
+            config: configURL,
+            dfu: true,
+        )
+        #expect(hvDFUBoot.bootArguments == [
+            "--config", configURL.path,
+            "--dfu",
+        ])
+    }
+
+    @Test func `userspace network configuration for hypervisor maps off nat and tunnel`() throws {
+        #expect(try VPhoneNetworking.userspaceConfiguration(for: .init(mode: .off, macAddress: "")) == nil)
+
+        let natConfig = try #require(
+            try VPhoneNetworking.userspaceConfiguration(for: .init(mode: .nat, macAddress: ""), vmName: "phone1"),
+        )
+        #expect(natConfig.hostAddress == VPhoneUserspaceNetworkConfiguration.default.hostAddress)
+        #expect(natConfig.guestAddress == VPhoneUserspaceNetworkConfiguration.default.guestAddress)
+        #expect(natConfig.vmName == "phone1")
+
+        let tunnelManifestConfig = VPhoneVirtualMachineManifest.NetworkConfig(
+            mode: .tunnel,
+            macAddress: "02:11:22:33:44:55",
+            ipv4: .init(address: "10.42.0.9", prefixLength: 24, router: "10.42.0.1", dns: ["1.1.1.1"]),
+        )
+        let tunnelConfig = try #require(
+            try VPhoneNetworking.userspaceConfiguration(for: tunnelManifestConfig, vmName: "phone2", vmID: "udid-1"),
+        )
+        #expect(tunnelConfig.hostAddress == VPhoneIPv4Address(10, 42, 0, 1))
+        #expect(tunnelConfig.guestAddress == VPhoneIPv4Address(10, 42, 0, 9))
+        #expect(tunnelConfig.dnsServers == [VPhoneIPv4Address(1, 1, 1, 1)])
+        #expect(tunnelConfig.vmName == "phone2")
+        #expect(tunnelConfig.vmID == "udid-1")
+    }
+
+    @Test func `hypervisor boot planner clears stale shadow files and validates staged manifest`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vphone-hv-stale-\(UUID().uuidString)")
+        let preboot = root.appendingPathComponent("preboot", isDirectory: true)
+        let bundleDir = root.appendingPathComponent("vm", isDirectory: true)
+        let fwDir = VPhoneHypervisorBootPlanner.firmwareDirectory(in: bundleDir)
+        try FileManager.default.createDirectory(at: preboot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fwDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let hash = String(repeating: "cd", count: 48)
+        let fud = preboot.appendingPathComponent("\(hash)/usr/standalone/firmware/FUD", isDirectory: true)
+        let kcDir = preboot.appendingPathComponent("\(hash)/System/Library/Caches/com.apple.kernelcaches", isDirectory: true)
+        try FileManager.default.createDirectory(at: fud, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: kcDir, withIntermediateDirectories: true)
+
+        func fakeIMG4(_ fourcc: String) -> Data {
+            var data = Data([0x30, 0x20, 0x16, 0x04])
+            data.append(contentsOf: "IMG4".utf8)
+            data.append(contentsOf: [0x30, 0x14, 0x16, 0x04])
+            data.append(contentsOf: "IM4P".utf8)
+            data.append(contentsOf: [0x16, 0x04])
+            data.append(contentsOf: fourcc.utf8)
+            return data
+        }
+
+        try fakeIMG4("sptm").write(to: fud.appendingPathComponent("Ap,SecurePageTableMonitor.img4"))
+        try fakeIMG4("trxm").write(to: fud.appendingPathComponent("Ap,TrustedExecutionMonitor.img4"))
+        try fakeIMG4("krnl").write(to: kcDir.appendingPathComponent("kernelcache"))
+        try fakeIMG4("dtre").write(to: preboot.appendingPathComponent("\(hash)/usr/standalone/firmware/devicetree.img4"))
+        try fakeIMG4("trst").write(to: fud.appendingPathComponent("StaticTrustCache.img4"))
+
+        // Plant stale .raw / .im4p shadow files before staging.
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("kc.raw"))
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("kc.im4p"))
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("dt.raw"))
+
+        let prebootConfined = try VPhoneConfinedDirectory(root: preboot.path)
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+
+        #expect(!FileManager.default.fileExists(atPath: fwDir.appendingPathComponent("kc.raw").path))
+        #expect(!FileManager.default.fileExists(atPath: fwDir.appendingPathComponent("kc.im4p").path))
+        #expect(!FileManager.default.fileExists(atPath: fwDir.appendingPathComponent("dt.raw").path))
+        #expect(VPhoneHypervisorBootPlanner.readStagedManifestHash(in: bundleDir) == hash)
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // A stale kc.raw shadowing staged kernelcache.img4 invalidates the cache.
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("kc.raw"))
+        #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+        try FileManager.default.removeItem(at: fwDir.appendingPathComponent("kc.raw"))
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // A mismatched .staged-manifest invalidates the cache.
+        let otherHash = String(repeating: "ef", count: 48)
+        try Data("boot-manifest-hash=\(otherHash)\n".utf8).write(
+            to: fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.stagedManifestFileName),
+        )
+        #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // This Preboot has no root hash: staging records that, and the cache holds.
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+        let rootHash = fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.rootHashFileName)
+        #expect(!FileManager.default.fileExists(atPath: rootHash.path))
+        #expect(VPhoneHypervisorBootPlanner.readStagedManifestValue("system-volume-root-hash", in: bundleDir) == "none")
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+    }
+
+    @Test func `hypervisor boot planner stages the system volume root hash and restages firmware staged without it`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vphone-hv-roothash-\(UUID().uuidString)")
+        let preboot = root.appendingPathComponent("preboot", isDirectory: true)
+        let bundleDir = root.appendingPathComponent("vm", isDirectory: true)
+        let fwDir = VPhoneHypervisorBootPlanner.firmwareDirectory(in: bundleDir)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let hash = String(repeating: "ab", count: 48)
+        let firmware = preboot.appendingPathComponent("\(hash)/usr/standalone/firmware", isDirectory: true)
+        let fud = firmware.appendingPathComponent("FUD", isDirectory: true)
+        let kcDir = preboot.appendingPathComponent("\(hash)/System/Library/Caches/com.apple.kernelcaches", isDirectory: true)
+        try FileManager.default.createDirectory(at: fud, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: kcDir, withIntermediateDirectories: true)
+
+        func fakeIMG4(_ fourcc: String) -> Data {
+            var data = Data([0x30, 0x20, 0x16, 0x04])
+            data.append(contentsOf: "IMG4".utf8)
+            data.append(contentsOf: [0x30, 0x14, 0x16, 0x04])
+            data.append(contentsOf: "IM4P".utf8)
+            data.append(contentsOf: [0x16, 0x04])
+            data.append(contentsOf: fourcc.utf8)
+            return data
+        }
+
+        // The layout a restore leaves on Preboot.
+        try fakeIMG4("sptm").write(to: fud.appendingPathComponent("Ap,SecurePageTableMonitor.img4"))
+        try fakeIMG4("trxm").write(to: fud.appendingPathComponent("Ap,TrustedExecutionMonitor.img4"))
+        try fakeIMG4("trst").write(to: fud.appendingPathComponent("StaticTrustCache.img4"))
+        try fakeIMG4("krnl").write(to: kcDir.appendingPathComponent("kernelcache"))
+        try fakeIMG4("dtre").write(to: firmware.appendingPathComponent("devicetree.img4"))
+        try fakeIMG4("isys").write(to: firmware.appendingPathComponent("root_hash.img4"))
+
+        let prebootConfined = try VPhoneConfinedDirectory(root: preboot.path)
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+
+        let rootHash = fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.rootHashFileName)
+        #expect(try Data(contentsOf: rootHash) == fakeIMG4("isys"))
+        #expect(VPhoneHypervisorBootPlanner.readStagedManifestValue("system-volume-root-hash", in: bundleDir) == "root_hash.img4")
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // The staged root hash gone: stage again.
+        try FileManager.default.removeItem(at: rootHash)
+        #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // Firmware staged before the root hash was (3.1.0): the manifest has no
+        // root hash line, so it is staged again.
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+        try FileManager.default.removeItem(at: rootHash)
+        try Data("boot-manifest-hash=\(hash)\n".utf8).write(
+            to: fwDir.appendingPathComponent(VPhoneHypervisorBootPlanner.stagedManifestFileName),
+        )
+        #expect(VPhoneHypervisorBootPlanner.readStagedManifestHash(in: bundleDir) == hash)
+        #expect(!VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
+
+        // A shadow `.im4p` of the root hash would win over the staged `.img4`
+        // in `vphone-hv`; staging removes it.
+        try Data("stale".utf8).write(to: fwDir.appendingPathComponent("root_hash.im4p"))
+        _ = try VPhoneHypervisorBootPlanner.stageFirmware(fromPreboot: prebootConfined, into: fwDir)
+        #expect(!FileManager.default.fileExists(atPath: fwDir.appendingPathComponent("root_hash.im4p").path))
+        #expect(VPhoneHypervisorBootPlanner.hasStagedFirmware(in: bundleDir))
     }
 }

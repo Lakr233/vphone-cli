@@ -120,3 +120,63 @@ bool vp_x1_lower_instruction(uint32_t instruction, uint32_t *replacement) {
         vp_checked_add_sub(instruction, replacement) ||
         vp_checked_madd_sub(instruction, replacement);
 }
+
+// MARK: - Paired PAuth_LR lowering
+
+// An immediate-form epilogue names its prologue: the label is
+// PC - imm16 * 4, the address whose PC the prologue signed with.
+static bool vp_pac_epilogue(uint32_t instruction, size_t *distance, bool *key_b) {
+    switch (instruction & 0xFFE0001F) {
+    case 0x5500001F: // RETAASPPCi
+    case 0xF380001F: // AUTIASPPCi
+        *key_b = false;
+        break;
+    case 0x5520001F: // RETABSPPCi
+    case 0xF3A0001F: // AUTIBSPPCi
+        *key_b = true;
+        break;
+    default:
+        return false;
+    }
+    *distance = (instruction >> 5) & 0xFFFF;
+    return true;
+}
+
+static bool vp_pac_prologue(uint32_t instruction, bool key_b) {
+    if (key_b) return instruction == 0xDAC1A7FE || instruction == 0xDAC187FE;
+    return instruction == 0xDAC1A3FE || instruction == 0xDAC183FE;
+}
+
+static size_t vp_lower_in_page(const uint32_t *window, size_t index,
+    size_t first, size_t count, uint32_t *page) {
+    if (index < first || index - first >= count) return 0;
+    // Each word is lowered from the original window, once.
+    if (page[index - first] != window[index]) return 0;
+    uint32_t replacement;
+    if (!vp_x1_lower_instruction(window[index], &replacement)) return 0;
+    page[index - first] = replacement;
+    return 1;
+}
+
+size_t vp_x1_lower_paired_page(const uint32_t *window, size_t window_count,
+    size_t first, size_t count, uint32_t *page) {
+    if (window == NULL || page == NULL || first > window_count ||
+        count > window_count - first) {
+        return 0;
+    }
+    // A pair is strong evidence of code, not proof; see the header.
+    size_t rewrites = 0;
+    // Epilogues before the page cannot name a prologue inside it.
+    for (size_t index = first; index < window_count; index++) {
+        size_t distance;
+        bool key_b;
+        if (!vp_pac_epilogue(window[index], &distance, &key_b) ||
+            distance == 0 || distance > index ||
+            !vp_pac_prologue(window[index - distance], key_b)) {
+            continue;
+        }
+        rewrites += vp_lower_in_page(window, index, first, count, page);
+        rewrites += vp_lower_in_page(window, index - distance, first, count, page);
+    }
+    return rewrites;
+}

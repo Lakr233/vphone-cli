@@ -14,7 +14,7 @@ set -euo pipefail
 #   VPHONE_IPHONE_VERSION  guest iOS version for the VM (default 27.0.1); the cloudOS defaults to the recommended one
 #   VPHONE_KEEP_VM=1       keep the VM after the run (its name is printed)
 # Only the VM this run created is ever stopped or deleted.
-# The AMFI allowlist step is not run here: when host preflight fails, the sudo command to run is printed (exit 2).
+# When host preflight fails, the run stops with exit 2; run `vphone-cli host preflight` from the bundle for the reason.
 # Exit: the exit code of run-methods-live.zsh (0 pass, 1 failure, 2 unavailable), or 2 for a setup problem here.
 
 root=${0:a:h:h:h}
@@ -30,7 +30,7 @@ fi
 cli=$bundle/Contents/MacOS/vphone-cli
 [ -x "$cli" ] || { print -u2 "no built bundle at $bundle"; exit 2; }
 "$cli" host preflight > /dev/null 2>&1 || {
-  print -u2 "preflight failed; operator must run: sudo $bundle/Contents/MacOS/vphone-escalator allow $bundle/Contents/MacOS/vphone-vm"
+  print -u2 "host preflight failed; run $cli host preflight for the reason"
   exit 2
 }
 

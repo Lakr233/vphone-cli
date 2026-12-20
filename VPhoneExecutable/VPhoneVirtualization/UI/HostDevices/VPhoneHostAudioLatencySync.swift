@@ -44,11 +44,11 @@ struct VPhoneHostAudioLatency: Equatable {
 /// player in the guest keeps its picture with the sound also on a Bluetooth
 /// output. See Research/Guest/virtio_sound.md §6 (Picture against sound).
 ///
-/// The VM's `VZHostAudioOutputStreamSink` plays to "the same device that
-/// AudioQueueNewOutput uses" (its header), and an output queue created
-/// without a device UID plays to the default output device: that is the
-/// device measured here. Virtualization's own buffering before the mixer is
-/// not in this figure; the plugin measures that part itself.
+/// The session plays the guest's sound through an output queue created
+/// without a device UID (`vphone_hv_pci_media.c`), which plays to the default
+/// output device: that is the device measured here. The session's own
+/// buffering before the mixer is not in this figure; the plugin measures that
+/// part itself.
 ///
 /// Call `start()` when the guest reports the "audio_host_latency" capability,
 /// on every connect: it sends the current figure, then again whenever the

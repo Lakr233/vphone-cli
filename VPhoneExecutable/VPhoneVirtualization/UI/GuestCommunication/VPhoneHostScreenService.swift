@@ -1,8 +1,8 @@
+import CoreGraphics
 import Foundation
 import NIOCore
 import NIOHTTP1
 import NIOWebSocket
-import Virtualization
 import VPhoneCoreKit
 
 // MARK: - Host Screen Service
@@ -13,7 +13,7 @@ import VPhoneCoreKit
 /// once a second while a stream runs.
 @MainActor
 final class VPhoneHostScreenService {
-    private let display: @MainActor () -> VZGraphicsDisplay?
+    private let captureImage: @MainActor () async -> CGImage?
     private let interfaceDegrees: @MainActor () async -> Int?
     /// Image pixels per interface point of the upright display.
     nonisolated let scale: Double
@@ -26,18 +26,18 @@ final class VPhoneHostScreenService {
 
     init(
         scale: Double,
-        display: @escaping @MainActor () -> VZGraphicsDisplay?,
+        captureImage: @escaping @MainActor () async -> CGImage?,
         interfaceDegrees: @escaping @MainActor () async -> Int?,
     ) {
         self.scale = scale
-        self.display = display
+        self.captureImage = captureImage
         self.interfaceDegrees = interfaceDegrees
     }
 
     /// The current frame and how far it turns clockwise to stand upright.
     func capture() async -> (image: CGImage, turn: Int)? {
         await refreshOrientation()
-        guard let display = display(), let image = await VPhoneGraphicsDisplayCapture.capture(display) else {
+        guard let image = await captureImage() else {
             return nil
         }
         return (image, VPhoneHostScreenProtocol.clockwiseTurn(forInterfaceDegrees: degrees))
@@ -73,7 +73,7 @@ final class VPhoneHostScreenService {
     nonisolated func attach(_ context: ChannelHandlerContext, admitted: Data) throws {
         let service = self
         let upgrader = NIOWebSocketServerUpgrader(
-            maxFrameSize: 1 << 16,
+            maxFrameSize: 1 << 22,
             shouldUpgrade: { channel, request in
                 // A client that gave the proxy its token as a subprotocol
                 // expects the server to select that protocol, as vphoned does.
@@ -91,7 +91,7 @@ final class VPhoneHostScreenService {
                         NIOWebSocketFrameAggregator(
                             minNonFinalFragmentSize: 1,
                             maxAccumulatedFrameCount: 8,
-                            maxAccumulatedFrameSize: 1 << 16,
+                            maxAccumulatedFrameSize: 1 << 22,
                         ),
                         HostScreenSocket(service: service),
                     ])
@@ -240,7 +240,7 @@ private final class HostScreenSocket: ChannelInboundHandler, @unchecked Sendable
             let started = DispatchTime.now().uptimeNanoseconds
             let captured = await service.capture()
             let captureMicroseconds = Int((DispatchTime.now().uptimeNanoseconds - started) / 1000)
-            nonisolated(unsafe) let image = captured?.image
+            let image = captured?.image
             let turn = captured?.turn ?? 0
             self.work.async {
                 self.answer(request, image: image, turn: turn, captureMicroseconds: captureMicroseconds)

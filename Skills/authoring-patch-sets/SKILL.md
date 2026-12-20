@@ -253,9 +253,10 @@ bundle itself. Blocking a boot-essential patch is allowed; it warns on stderr.
 A selection reaches the guest only through the step that owns the bytes, which
 depends on where the patch lands; changing it on a machine that already exists is
 covered in `Research/Firmware/post_creation_patch_changes.md`. In short: the
-boot chain follows the plan and reaches the guest only through a restore (or,
-for AVPBooter, the next `fw patch`); guest-side patches follow the *current*
-selection, and `cfw install` and `cfw update-environment` apply them both ways —
+boot chain follows the plan and reaches the guest only through a restore (OpenAVB
+replaces AVPBooter, so no AVPBooter patch applies); guest-side patches follow
+the *current* selection, and `cfw install` and `cfw update-environment` apply
+them both ways —
 on, or reverted when turned off — and record the `Guest` part of the receipt.
 `vphone-cli fw patches <vm>` compares all three records.
 

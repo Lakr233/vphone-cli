@@ -28,23 +28,28 @@ public enum VPhoneRestoreRunner {
         onEvent: @escaping VPhoneRestoreEventHandler = { _ in },
     ) throws {
         let sink = VPhoneRestoreEventSink(onEvent)
-        let result = options.withCOptions { base -> Int32 in
-            var c = base
-            c.context = Unmanaged.passUnretained(sink).toOpaque()
-            c.log_cb = { level, message, context in
-                guard let context, let message else { return }
-                let sink = Unmanaged<VPhoneRestoreEventSink>.fromOpaque(context).takeUnretainedValue()
-                sink.handler(.log(
-                    level: VPhoneRestoreLogLevel(clamping: level),
-                    message: String(cString: message),
-                ))
+        let result = VPhoneUSBSocketScope.withSockets(
+            usbSocketURL: options.usbSocketURL,
+            usbmuxdSocketURL: options.usbmuxdSocketURL,
+        ) {
+            options.withCOptions { base -> Int32 in
+                var c = base
+                c.context = Unmanaged.passUnretained(sink).toOpaque()
+                c.log_cb = { level, message, context in
+                    guard let context, let message else { return }
+                    let sink = Unmanaged<VPhoneRestoreEventSink>.fromOpaque(context).takeUnretainedValue()
+                    sink.handler(.log(
+                        level: VPhoneRestoreLogLevel(clamping: level),
+                        message: String(cString: message),
+                    ))
+                }
+                c.progress_cb = { step, fraction, context in
+                    guard let context else { return }
+                    let sink = Unmanaged<VPhoneRestoreEventSink>.fromOpaque(context).takeUnretainedValue()
+                    sink.handler(.progress(step: VPhoneRestoreStep(rawValue: step), fraction: fraction))
+                }
+                return vphone_restore_run(&c)
             }
-            c.progress_cb = { step, fraction, context in
-                guard let context else { return }
-                let sink = Unmanaged<VPhoneRestoreEventSink>.fromOpaque(context).takeUnretainedValue()
-                sink.handler(.progress(step: VPhoneRestoreStep(rawValue: step), fraction: fraction))
-            }
-            return vphone_restore_run(&c)
         }
         // `sink` is passed unretained, so it has to outlive the C call. It
         // does — `withCOptions` returns first — but say so, or a release build

@@ -55,11 +55,21 @@ extension CryptexFilesystemPatcher {
 
     private func identifyApfsSealvolume() throws -> URL {
         let iosVersion = try getProductVersion()
-        // The optional filesystem merge reads a seal tool staged inside the VM.
-        let sealDir = geteuid() == 0 ? restoreDir.appendingPathComponent(".tools")
-            : ProcessInfo.processInfo.environment["VPHONE_SEAL_DIR"].map { URL(fileURLWithPath: $0) }
-                ?? restoreDir.appendingPathComponent(".tools")
-        let path = sealDir.appendingPathComponent("apfs_sealvolume_\(iosVersion)")
+        let toolName = "apfs_sealvolume_\(iosVersion)"
+        let defaultPath = restoreDir.appendingPathComponent(".tools").appendingPathComponent(toolName)
+        // As root, never execute a tool from an environment override. When
+        // unprivileged, honor `VPHONE_SEAL_DIR` if it contains this version
+        // and otherwise fall back to the tool staged in `restoreDir/.tools`.
+        let path: URL
+        if geteuid() != 0,
+           let envDir = ProcessInfo.processInfo.environment["VPHONE_SEAL_DIR"],
+           !envDir.isEmpty
+        {
+            let envPath = URL(fileURLWithPath: envDir).appendingPathComponent(toolName)
+            path = FileManager.default.fileExists(atPath: envPath.path) ? envPath : defaultPath
+        } else {
+            path = defaultPath
+        }
         guard FileManager.default.fileExists(atPath: path.path) else {
             throw FirmwareManifest.ManifestError.fileNotFound(path.path)
         }
@@ -196,6 +206,10 @@ extension CryptexFilesystemPatcher {
     }
 
     func createMtree(filesystem: URL) throws -> URL {
+        let trueInodes: [UInt64: VPhoneAPFSInodeAttributes]? = geteuid() == 0
+            ? nil
+            : try VPhoneAPFSInodeTable.readVolumeInodes(imageAt: filesystem, volume: .first)
+
         let (device, mount) = try attachImage(path: filesystem, readonly: true)
         defer { try? detachImage(deviceNode: device) }
 
@@ -206,31 +220,370 @@ extension CryptexFilesystemPatcher {
             "-c",
             "-p", mount,
         ], output: mtreeFile)
+
+        if let trueInodes {
+            let rawText = try String(contentsOf: mtreeFile, encoding: .utf8)
+            let rewritten = Self.rewriteMtreeOwnership(
+                mtreeText: rawText,
+                mountPath: mount,
+                trueInodes: trueInodes,
+            )
+            try rewritten.write(to: mtreeFile, atomically: true, encoding: .utf8)
+        }
         return mtreeFile
     }
 
-    func removeSpecificSystemFiles(filesystem: URL) throws -> Bool {
-        let (device, mount) = try attachImage(path: filesystem, forceRW: true)
-        defer { try? detachImage(deviceNode: device) }
+    // MARK: - Rootless Mtree Ownership Reconstruction
 
-        let removedPaths = [
-            "private/var/MobileAsset/PreinstalledAssets",
-            "private/var/MobileAsset/PreinstalledAssetsV2",
-            "private/var/staged_system_apps",
-        ]
-        try removeHostEventLog(mount: mount)
-        let directory = try VPhoneConfinedDirectory.pin(absolutePath: mount)
-        var didEdit = false
-        for path in removedPaths {
-            do {
-                if try directory.exists(path) {
-                    try directory.removeItem(path)
-                    didEdit = true
-                }
-            } catch VPhoneConfinedDirectoryError.missing {
-                // Some guest families have no MobileAsset directory at all.
+    /// Rewrite BSD `mtree -c` output produced on an unprivileged `noowners`
+    /// mount so `/set` defaults use `uid=0 gid=0` and every entry carries the
+    /// true on-disk `(uid, gid, mode)` from `trueInodes` (keyed by `st_ino`).
+    static func rewriteMtreeOwnership(
+        mtreeText: String,
+        mountPath: String,
+        trueInodes: [UInt64: VPhoneAPFSInodeAttributes],
+    ) -> String {
+        let normalizedMount = mountPath.hasSuffix("/") && mountPath.count > 1
+            ? String(mountPath.dropLast())
+            : mountPath
+        let rawLines = mtreeText.split(separator: "\n", omittingEmptySubsequences: false)
+        var outputLines: [String] = []
+        outputLines.reserveCapacity(rawLines.count)
+
+        var dirStack: [String] = []
+        var setType: String?
+        var setUID: uid_t?
+        var setGID: gid_t?
+        var setMode: mode_t?
+
+        var index = 0
+        while index < rawLines.count {
+            let firstLine = rawLines[index]
+            let firstTrimmed = firstLine.drop(while: { $0 == " " || $0 == "\t" })
+            if firstTrimmed.isEmpty || firstTrimmed.hasPrefix("#") {
+                outputLines.append(String(firstLine))
+                index += 1
                 continue
             }
+
+            var logical = String(firstLine)
+            while logical.hasSuffix("\\"), index + 1 < rawLines.count {
+                logical.removeLast()
+                index += 1
+                let continuation = rawLines[index].drop(while: { $0 == " " || $0 == "\t" })
+                if !continuation.isEmpty {
+                    if !logical.isEmpty, let last = logical.last, last != " ", last != "\t" {
+                        logical.append(" ")
+                    }
+                    logical.append(contentsOf: continuation)
+                }
+            }
+            index += 1
+
+            let indent = String(logical.prefix(while: { $0 == " " || $0 == "\t" }))
+            let body = logical.dropFirst(indent.count)
+            let tokens = splitASCIIWhitespace(body)
+            guard let firstToken = tokens.first else {
+                outputLines.append(logical)
+                continue
+            }
+
+            if firstToken == "..", tokens.count == 1 {
+                if !dirStack.isEmpty {
+                    dirStack.removeLast()
+                }
+                outputLines.append(logical)
+                continue
+            }
+
+            if firstToken == "/set" {
+                var rebuilt = ["/set"]
+                for token in tokens.dropFirst() {
+                    if token.hasPrefix("uid=") {
+                        setUID = 0
+                        rebuilt.append("uid=0")
+                    } else if token.hasPrefix("gid=") {
+                        setGID = 0
+                        rebuilt.append("gid=0")
+                    } else if token.hasPrefix("type=") {
+                        setType = String(token.dropFirst("type=".count))
+                        rebuilt.append(token)
+                    } else if token.hasPrefix("mode=") {
+                        let rawMode = token.dropFirst("mode=".count)
+                        if let parsed = UInt32(rawMode, radix: 8) {
+                            setMode = mode_t(parsed & 0o7777)
+                        }
+                        rebuilt.append(token)
+                    } else {
+                        rebuilt.append(token)
+                    }
+                }
+                outputLines.append(indent + rebuilt.joined(separator: " "))
+                continue
+            }
+
+            if firstToken == "/unset" {
+                for token in tokens.dropFirst() {
+                    switch token {
+                    case "all":
+                        setType = nil
+                        setUID = nil
+                        setGID = nil
+                        setMode = nil
+                    case "type":
+                        setType = nil
+                    case "uid":
+                        setUID = nil
+                    case "gid":
+                        setGID = nil
+                    case "mode":
+                        setMode = nil
+                    default:
+                        break
+                    }
+                }
+                outputLines.append(logical)
+                continue
+            }
+
+            let attributes = tokens.dropFirst()
+            var explicitType: String?
+            var explicitMode: mode_t?
+            var remainingAttributes: [String] = []
+            remainingAttributes.reserveCapacity(attributes.count)
+
+            for token in attributes {
+                if token.hasPrefix("type=") {
+                    explicitType = String(token.dropFirst("type=".count))
+                } else if token.hasPrefix("uid=") || token.hasPrefix("gid=") {
+                    continue
+                } else if token.hasPrefix("mode=") {
+                    let rawMode = token.dropFirst("mode=".count)
+                    if let parsed = UInt32(rawMode, radix: 8) {
+                        explicitMode = mode_t(parsed & 0o7777)
+                    }
+                } else {
+                    remainingAttributes.append(token)
+                }
+            }
+
+            let entryType = explicitType ?? setType ?? "file"
+            let fullPath: String
+            if firstToken == "." {
+                fullPath = normalizedMount
+            } else {
+                let decodedName = decodeMtreeVis(firstToken)
+                if dirStack.isEmpty {
+                    fullPath = normalizedMount + "/" + decodedName
+                } else {
+                    fullPath = normalizedMount + "/" + dirStack.joined(separator: "/") + "/" + decodedName
+                }
+                if entryType == "dir" {
+                    dirStack.append(decodedName)
+                }
+            }
+
+            var st = stat()
+            let hasStat = lstat(fullPath, &st) == 0
+            let trueUID: uid_t
+            let trueGID: gid_t
+            let trueMode: mode_t?
+            if hasStat, let attrs = trueInodes[UInt64(st.st_ino)] {
+                trueUID = attrs.uid
+                trueGID = attrs.gid
+                trueMode = attrs.permissionBits
+            } else if hasStat {
+                trueUID = 0
+                trueGID = 0
+                trueMode = explicitMode ?? (mode_t(st.st_mode) & 0o7777)
+            } else {
+                trueUID = 0
+                trueGID = 0
+                trueMode = explicitMode ?? setMode
+            }
+
+            var rebuiltTokens: [String] = [firstToken]
+            rebuiltTokens.reserveCapacity(remainingAttributes.count + 5)
+            if let explicitType {
+                rebuiltTokens.append("type=\(explicitType)")
+            }
+            if setUID != trueUID {
+                rebuiltTokens.append("uid=\(trueUID)")
+            }
+            if setGID != trueGID {
+                rebuiltTokens.append("gid=\(trueGID)")
+            }
+            if let trueMode, setMode != trueMode {
+                rebuiltTokens.append("mode=\(formatMtreeMode(trueMode))")
+            }
+            rebuiltTokens.append(contentsOf: remainingAttributes)
+            outputLines.append(indent + rebuiltTokens.joined(separator: " "))
+        }
+
+        return outputLines.joined(separator: "\n")
+    }
+
+    /// Format a POSIX permission mode the way BSD `mtree -c` prints it:
+    /// `0` for zero, 4-digit `0NNN` for `0001...0777`, 5-digit `0NNNN` when
+    /// setuid/setgid/sticky bits are set.
+    static func formatMtreeMode(_ mode: mode_t) -> String {
+        let bits = mode & 0o7777
+        if bits == 0 {
+            return "0"
+        }
+        if bits > 0o777 {
+            return String(format: "0%04o", bits)
+        }
+        return String(format: "0%03o", bits)
+    }
+
+    /// Decode BSD `vis(3)` escapes emitted by `/usr/sbin/mtree -c` (3-digit
+    /// octal byte sequences including UTF-8 bytes, `\s`, `\t`, `\n`, `\\`,
+    /// `\xHH`, `\^X`, `\M-X`, `\M^X`) back to the raw filename string.
+    static func decodeMtreeVis(_ encoded: String) -> String {
+        let utf8 = Array(encoded.utf8)
+        guard utf8.contains(0x5C) else { return encoded }
+
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(utf8.count)
+        var i = 0
+        while i < utf8.count {
+            let b = utf8[i]
+            guard b == 0x5C, i + 1 < utf8.count else {
+                bytes.append(b)
+                i += 1
+                continue
+            }
+            let next = utf8[i + 1]
+            // 3-digit octal escape `\OOO`
+            if i + 3 < utf8.count,
+               let d0 = octalDigit(next),
+               let d1 = octalDigit(utf8[i + 2]),
+               let d2 = octalDigit(utf8[i + 3])
+            {
+                let value = (UInt16(d0) << 6) | (UInt16(d1) << 3) | UInt16(d2)
+                bytes.append(UInt8(value & 0xFF))
+                i += 4
+                continue
+            }
+            // Hex escape `\xHH`
+            if next == 0x78, i + 3 < utf8.count,
+               let h0 = hexDigit(utf8[i + 2]),
+               let h1 = hexDigit(utf8[i + 3])
+            {
+                bytes.append((h0 << 4) | h1)
+                i += 4
+                continue
+            }
+            // Control escape `\^X`
+            if next == 0x5E, i + 2 < utf8.count {
+                let c = utf8[i + 2]
+                bytes.append(c == 0x3F ? 0x7F : (c & 0x1F))
+                i += 3
+                continue
+            }
+            // Meta escapes `\M-X` and `\M^X`
+            if next == 0x4D, i + 3 < utf8.count {
+                let kind = utf8[i + 2]
+                let c = utf8[i + 3]
+                if kind == 0x2D {
+                    bytes.append(c | 0x80)
+                    i += 4
+                    continue
+                }
+                if kind == 0x5E {
+                    bytes.append((c == 0x3F ? 0x7F : (c & 0x1F)) | 0x80)
+                    i += 4
+                    continue
+                }
+            }
+            switch next {
+            case 0x5C: bytes.append(0x5C) // \\
+            case 0x73: bytes.append(0x20) // \s
+            case 0x74: bytes.append(0x09) // \t
+            case 0x6E: bytes.append(0x0A) // \n
+            case 0x72: bytes.append(0x0D) // \r
+            case 0x62: bytes.append(0x08) // \b
+            case 0x66: bytes.append(0x0C) // \f
+            case 0x61: bytes.append(0x07) // \a
+            case 0x76: bytes.append(0x0B) // \v
+            case 0x30: bytes.append(0x00) // \0
+            default: bytes.append(next)
+            }
+            i += 2
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    private static func octalDigit(_ byte: UInt8) -> UInt8? {
+        byte >= 0x30 && byte <= 0x37 ? byte - 0x30 : nil
+    }
+
+    private static func hexDigit(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x30 ... 0x39: byte - 0x30
+        case 0x41 ... 0x46: byte - 0x41 + 10
+        case 0x61 ... 0x66: byte - 0x61 + 10
+        default: nil
+        }
+    }
+
+    private static func splitASCIIWhitespace(_ text: Substring) -> [String] {
+        var result: [String] = []
+        var start: Substring.Index?
+        var index = text.startIndex
+        while index < text.endIndex {
+            let ch = text[index]
+            if ch == " " || ch == "\t" {
+                if let tokenStart = start {
+                    result.append(String(text[tokenStart ..< index]))
+                    start = nil
+                }
+            } else if start == nil {
+                start = index
+            }
+            index = text.index(after: index)
+        }
+        if let tokenStart = start {
+            result.append(String(text[tokenStart ..< text.endIndex]))
+        }
+        return result
+    }
+
+    func removeSpecificSystemFiles(filesystem: URL) throws -> Bool {
+        let didEdit: Bool
+        do {
+            let (device, mount) = try attachImage(path: filesystem, forceRW: geteuid() == 0)
+            defer { try? detachImage(deviceNode: device) }
+
+            let removedPaths = [
+                "private/var/MobileAsset/PreinstalledAssets",
+                "private/var/MobileAsset/PreinstalledAssetsV2",
+                "private/var/staged_system_apps",
+            ]
+            try removeHostEventLog(mount: mount)
+            let directory = try VPhoneConfinedDirectory.pin(absolutePath: mount)
+            var removed = false
+            for path in removedPaths {
+                do {
+                    if try directory.exists(path) {
+                        try directory.removeItem(path)
+                        removed = true
+                    }
+                } catch VPhoneConfinedDirectoryError.missing {
+                    // Some guest families have no MobileAsset directory at all.
+                    continue
+                }
+            }
+            didEdit = removed
+        }
+        if geteuid() != 0 {
+            try VPhoneAPFSInodeTable.applyOwnership(
+                imageAt: filesystem,
+                volume: .first,
+                updates: [:],
+                defaultForUnknownOwner: (0, 0),
+            )
         }
         return didEdit
     }

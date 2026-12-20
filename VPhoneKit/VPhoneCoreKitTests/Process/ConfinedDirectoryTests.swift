@@ -303,5 +303,9 @@ struct ConfinedDirectoryTests {
         #expect(try root.directory("a").entries() == ["b", "moved"])
         try root.setMode("a/moved", 0o600)
         #expect(mode(tree.root.appendingPathComponent("a/moved")) & 0o7777 == 0o600)
+
+        try root.writeFile("a/readonly", contents: Data("ro".utf8), mode: 0o555)
+        try root.copyFile(from: "a/readonly", to: "a/writable", mode: 0o600)
+        #expect(mode(tree.root.appendingPathComponent("a/writable")) & 0o7777 == 0o600)
     }
 }

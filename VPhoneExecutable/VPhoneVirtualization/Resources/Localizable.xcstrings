@@ -3098,6 +3098,496 @@
         }
       }
     },
+    "Accelerometer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accelerometer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加速度计"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加速度センサー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가속도계"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gia tốc kế"
+          }
+        }
+      }
+    },
+    "Barometer & Altimeter" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Barometer & Altimeter"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "气压计与高度计"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "気圧計と高度計"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기압계 및 고도계"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khí áp kế và cao độ kế"
+          }
+        }
+      }
+    },
+    "Pressure" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pressure"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "气压"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "気圧"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기압"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Áp suất"
+          }
+        }
+      }
+    },
+    "Pressure Altitude" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pressure Altitude"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "气压高度"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "気圧高度"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기압 고도"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Độ cao khí áp"
+          }
+        }
+      }
+    },
+    "Reset to 1013.25 hPa" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset to 1013.25 hPa"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置为 1013.25 hPa"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1013.25 hPa にリセット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1013.25 hPa로 재설정"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đặt lại về 1013,25 hPa"
+          }
+        }
+      }
+    },
+    "Enable simulation before opening the app. Relative altitude starts at zero when the app starts updates." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable simulation before opening the app. Relative altitude starts at zero when the app starts updates."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先启用模拟，再打开应用。应用开始接收更新时，相对高度从零开始。"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリを開く前にシミュレーションを有効にしてください。アプリが更新を開始すると相対高度はゼロから始まります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 열기 전에 시뮬레이션을 켜세요. 앱이 업데이트를 시작하면 상대 고도가 0에서 시작됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật mô phỏng trước khi mở ứng dụng. Độ cao tương đối bắt đầu từ 0 khi ứng dụng bắt đầu nhận dữ liệu."
+          }
+        }
+      }
+    },
+    "Enter a pressure from 300 to 1100 hPa or its equivalent altitude." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a pressure from 300 to 1100 hPa or its equivalent altitude."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入 300 到 1100 hPa 的气压或相应高度。"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "300〜1100 hPa の気圧または対応する高度を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "300~1100 hPa의 기압 또는 해당 고도를 입력하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhập áp suất từ 300 đến 1100 hPa hoặc độ cao tương ứng."
+          }
+        }
+      }
+    },
+    "Magnetometer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Magnetometer"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁力计"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁力計"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자력계"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Từ kế"
+          }
+        }
+      }
+    },
+    "Linear Acceleration" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear Acceleration"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "线性加速度"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直線加速度"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선형 가속도"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gia tốc tuyến tính"
+          }
+        }
+      }
+    },
+    "Magnetic Field" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Magnetic Field"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁场"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁場"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자기장"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Từ trường"
+          }
+        }
+      }
+    },
+    "Enter a number from -16 to 16 for each axis." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a number from -16 to 16 for each axis."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每个轴请输入 -16 到 16 之间的数字。"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "各軸に -16 から 16 の数値を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "각 축에 -16에서 16 사이의 숫자를 입력하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhập số từ -16 đến 16 cho mỗi trục."
+          }
+        }
+      }
+    },
+    "Guest did not apply the sensor configuration" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guest did not apply the sensor configuration"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客体未应用传感器配置"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストにセンサー設定が反映されませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트가 센서 설정을 적용하지 않았습니다"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy khách chưa áp dụng cấu hình cảm biến"
+          }
+        }
+      }
+    },
+    "Acceleration adds to gravity in phone axes. Enable Device Attitude to simulate tilt." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acceleration adds to gravity in phone axes. Enable Device Attitude to simulate tilt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加速度将沿手机各轴叠加到重力上。启用设备姿态以模拟倾斜。"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端末の各軸で重力に加速度を加えます。傾きはデバイス姿勢で設定します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기 각 축의 중력에 가속도를 더합니다. 기기 자세를 켜서 기울기를 설정하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gia tốc cộng vào trọng lực theo trục điện thoại. Bật tư thế thiết bị để mô phỏng độ nghiêng."
+          }
+        }
+      }
+    },
+    "Device Attitude rotates this reference field into phone axes." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device Attitude rotates this reference field into phone axes."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备姿态将参考磁场转换到手机坐标系。"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイス姿勢に応じて基準磁場を端末座標に変換します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기 자세에 따라 기준 자기장을 기기 축으로 변환합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tư thế thiết bị xoay từ trường tham chiếu theo trục điện thoại."
+          }
+        }
+      }
+    },
     "Device Attitude" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -30869,40 +31359,6 @@
         }
       }
     },
-    "Touch ID Home Forwarding" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Touch ID Home Forwarding"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Touch ID ホーム操作を転送"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Touch ID 홈 동작 전달"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chuyển tiếp nút Home Touch ID"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "转发触控 ID 主屏幕按钮"
-          }
-        }
-      }
-    },
     "Transferring…" : {
       "localizations" : {
         "en" : {
@@ -34985,6 +35441,12 @@
     },
     "Unplugged" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unplugged"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -35001,6 +35463,142 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Không cắm sạc"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未接电源"
+          }
+        }
+      }
+    },
+    "Plugged In (Not Charging)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plugged In (Not Charging)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電源接続（充電なし）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전원 연결됨(충전 안 함)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cắm nguồn (Không sạc)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已接电源（未充电）"
+          }
+        }
+      }
+    },
+    "plugged in, full" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "plugged in, full"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電源接続、充電完了"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전원 연결됨, 충전 완료"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đã cắm nguồn, đầy pin"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已接电源，已充满"
+          }
+        }
+      }
+    },
+    "plugged in, not charging" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "plugged in, not charging"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電源接続、充電していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전원 연결됨, 충전 중 아님"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đã cắm nguồn, không sạc"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已接电源，未充电"
+          }
+        }
+      }
+    },
+    "unplugged" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "unplugged"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電源未接続"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전원 연결 안 됨"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không cắm sạc"
           }
         },
         "zh-Hans" : {
@@ -37951,70 +38549,36 @@
         }
       }
     },
-    "Physical memory image" : {
+    "Save all of the guest's RAM, kernel and every process, at its physical addresses, as an ELF core." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Physical memory image"
+            "value" : "Save all of the guest's RAM, kernel and every process, at its physical addresses, as an ELF core."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "物理メモリイメージ"
+            "value" : "カーネルとすべてのプロセスを含むゲストの RAM 全体を、物理アドレスのまま ELF コアとして保存します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "물리 메모리 이미지"
+            "value" : "커널과 모든 프로세스를 포함한 게스트 RAM 전체를 물리 주소 기준의 ELF 코어로 저장합니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ảnh bộ nhớ vật lý"
+            "value" : "Lưu toàn bộ RAM của máy khách, gồm nhân và mọi tiến trình, theo địa chỉ vật lý, thành một tệp core ELF."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "物理内存映像"
-          }
-        }
-      }
-    },
-    "Save all of the guest's RAM, kernel and every process, at its physical addresses, instead of the cores of the kernel and the vCPUs." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Save all of the guest's RAM, kernel and every process, at its physical addresses, instead of the cores of the kernel and the vCPUs."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "カーネルと vCPU のコアの代わりに、カーネルとすべてのプロセスを含むゲストの RAM 全体を物理アドレスで保存します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "커널과 vCPU 코어 대신, 커널과 모든 프로세스를 포함한 게스트 RAM 전체를 물리 주소로 저장합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lưu toàn bộ RAM của máy khách, gồm nhân và mọi tiến trình, theo địa chỉ vật lý, thay cho các tệp core của nhân và các vCPU."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按物理地址存储客户机的全部 RAM（包括内核和所有进程），而不是内核与 vCPU 的核心文件。"
+            "value" : "按物理地址将客户机的全部 RAM（包括内核和所有进程）存储为 ELF 核心文件。"
           }
         }
       }
@@ -38152,41 +38716,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内存转储"
-          }
-        }
-      }
-    },
-    "Save the guest's memory and every vCPU's registers as Mach-O cores that LLDB opens." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Save the guest's memory and every vCPU's registers as Mach-O cores that LLDB opens."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゲストのメモリとすべての vCPU のレジスタを、LLDB で開ける Mach-O コアとして保存します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "게스트의 메모리와 모든 vCPU의 레지스터를 LLDB에서 열 수 있는 Mach-O 코어로 저장합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lưu bộ nhớ của máy khách và thanh ghi của mọi vCPU dưới dạng tệp core Mach-O mà LLDB mở được."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将客户机的内存和每个 vCPU 的寄存器存储为 LLDB 可以打开的 Mach-O 核心文件。"
           }
         }
       }

@@ -2,14 +2,8 @@
 //
 // This binary carries no entitlements at all, which is the whole point: it
 // launches normally on any host, so it is always available to explain what is
-// wrong and to arrange whatever the actual work needs. The private
-// virtualization entitlements live on `vphone-vm`, which this starts as a
-// child when a boot is asked for.
-//
-// Booting used to happen right here — the process parsed `boot` and then
-// became the NSApplication itself, which is why the top-level binary had to
-// carry the entitlements and could not start without an AMFI bypass already
-// running.
+// wrong. The hypervisor entitlement lives on `vphone-hv`, which this starts as
+// a child when a boot is asked for.
 
 import ArgumentParser
 import Foundation
@@ -29,8 +23,16 @@ do {
     switch command {
     case let boot as VPhoneBootCommand:
         // `boot` is a request for a guest, not work this process does. Hand it
-        // to vphone-vm and report back whatever the guest exits with.
-        let status = try VPhoneGuestLaunchPlanner().run(boot.bootArguments)
+        // to `vphone-hv` and report back whatever it exits with.
+        let manifest = try VPhoneVirtualMachineManifest.load(from: boot.config)
+        let bundle = VPhoneBundle(url: boot.config.deletingLastPathComponent(), manifest: manifest)
+        if let snapDir = boot.snapshotLoad, !snapDir.isEmpty {
+            try VPhoneBundleActivity.requireStopped(bundle)
+        } else if !boot.dfu {
+            try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
+        }
+        let cwd: URL? = boot.vphonedBin == ".vphoned.signed" ? bundle.url : nil
+        let status = try VPhoneGuestLaunchPlanner().run(boot.bootArguments, cwd: cwd)
         if status != 0 {
             throw ExitCode(status)
         }

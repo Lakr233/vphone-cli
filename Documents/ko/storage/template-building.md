@@ -77,7 +77,7 @@ New Machine은 짧은 페이지로 열립니다. 이름, 펌웨어 카탈로그�
 
 ### kernelcache를 다시 빌드하는 펌웨어
 
-**Firmware**에서 자체 cloudOS에서도 실행되는 릴리스(`fw catalog`의 세 번째 열)는 권장 cloudOS 옆에 그 cloudOS를 제공합니다. 이 경우 생성 작업은 사용자 권한으로 kernelcache 믹스를 빌드하고, 그 릴리스의 kernelcache를 빌드할 때 사용된 kmutil로 링크합니다([펌웨어 준비](../firmware/firmware-preparation.md#믹스를-링크하는-kmutil) 참고). Core Bundle 2.17 이하에서는 대신 도우미가 root로 링크하며, 이때 인증을 한 번 요청합니다.
+**Firmware**에서 자체 cloudOS에서도 실행되는 릴리스(`fw catalog`의 세 번째 열)는 권장 cloudOS 옆에 그 cloudOS를 제공합니다. 이 경우 생성 작업은 사용자 권한으로 kernelcache 믹스를 빌드하고, 그 릴리스의 kernelcache를 빌드할 때 사용된 kmutil로 링크합니다([펌웨어 준비](../firmware/firmware-preparation.md#믹스를-링크하는-kmutil) 참고).
 
 iPhone XS Max는 iOS 18.1~18.7.2를 각 릴리스 자체의 cloudOS에서 템플릿 없이 실행하며, 기본 프리셋은 Minimal입니다. Standard도 동작합니다(18.6에서 확인). 이 조합은 항상 kernelcache를 다시 빌드하며, 어떤 macOS에서든 macOS 15의 kmutil로 링크합니다.
 

@@ -1,6 +1,6 @@
 # OpenSEP
 
-`OpenSEP.bin` is the SEP boot ROM new machines run instead of Apple's
+`OpenSEP.bin` is the SEP boot ROM every machine runs, in place of Apple's
 `AVPSEPBooter.vresearch1.bin`. It is
 [OpenSEP](https://github.com/owngoal-dev/OpenSEP), an open-source SEP boot ROM
 compatible with AVPSEPBooter, built from source for the `vresearch1` platform.
@@ -11,12 +11,12 @@ each new machine folder.
 | | |
 | --- | --- |
 | Source | `https://github.com/owngoal-dev/OpenSEP` |
-| Commit | `8b1633f7e6606f0bc9e1422c93e8d2e056154d2f` |
+| Commit | `bcb8aadee76e90c4318550d278f1921bd0d28c62` |
 | Patches | `patches/*.patch`, applied in order (none) |
 | Target | `make PLATFORM=vresearch1 build/OpenSEP.bin` |
-| Toolchain | Homebrew LLVM 23.1.3 (`clang`, `llvm-objcopy`), Homebrew LLD 23.1.3 |
-| SHA-256 | `92690b9c7e900ec0054271dbbc0444ee2d8567c8d41d3a2e491ba011e2b08b12` |
-| Size | 147512 bytes (the SEP ROM window is `0x29000`, 167936) |
+| Toolchain | Homebrew LLVM 23.1.4 (`clang`, `llvm-objcopy`), Homebrew LLD 23.1.4 |
+| SHA-256 | `c4941d3447fe76850a91149667f21b565d196ef437a398355a55a8c067af5f05` |
+| Size | 147576 bytes (the SEP ROM window is `0x29000`, 167936) |
 
 The image is checked in rather than built by the `VPhone` scheme, so building
 the bundle needs no cross toolchain. To move to another commit, or to check
@@ -33,8 +33,11 @@ or more: the warm-boot mark at `0x2_3D2E_4804`, which stopped DFU, and the
 DART at `0x2_5D2C_0000`, which broke a restore after NORData. vphone carried
 both fixes until upstream took them in
 [owngoal-dev/OpenSEP#1](https://github.com/owngoal-dev/OpenSEP/pull/1). The pin
-is that PR's head, `8b1633f`, which `main` reaches through the merge `74b2359`
-(same tree). `Research/Firmware/opensep_sep_rom.md` has the evidence.
+is `main` at `bcb8aad`. Since that PR's head `8b1633f`, the previous pin, `main`
+has gained four boot and mailbox milestones in the SEP event ring (no new
+output, mailbox messages unchanged) and Makefile fixes for switching platforms
+and finding Homebrew's LLVM. `Research/Firmware/opensep_sep_rom.md` has the
+evidence.
 
 If vphone needs a change upstream has not taken yet, put it in
 `patches/` as a `git format-patch` file. `UpdateOpenSEP.sh` applies patches in

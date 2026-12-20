@@ -12,27 +12,17 @@ struct BundleOperationsTests {
         return dir
     }
 
-    private func fakeROM() throws -> URL {
-        let f = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bin")
-        try Data([0xAA, 0xBB, 0xCC]).write(to: f)
-        return f
-    }
-
     @Test func `creates bundle with sparse disk and manifest`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
 
         let spec = VPhoneBundleOperations.NewBundleConfiguration(
             name: "newvm",
             cpuCount: 8,
             memoryMB: 8192,
             diskSizeGB: 64,
-            romSource: rom,
-            sepromSource: seprom,
         )
-        let bundle = try VPhoneBundleOperations.create(spec, in: VPhoneLibrary(root: root))
+        let bundle = try VPhoneBundleOperations.create(spec, in: VPhoneLibrary(root: root), resources: .romFixture(in: root))
 
         #expect(bundle.manifest.cpuCount == 8)
         #expect(bundle.manifest.memorySize == 8192 * 1024 * 1024)
@@ -40,16 +30,14 @@ struct BundleOperationsTests {
         let size = try (FileManager.default.attributesOfItem(atPath: disk.path)[.size] as? NSNumber)?.int64Value
         #expect(size == Int64(64 * 1_000_000_000))
         #expect(FileManager.default.fileExists(atPath: bundle.url.appendingPathComponent("SEPStorage").path))
-        #expect(
-            FileManager.default.fileExists(atPath: bundle.url.appendingPathComponent("AVPBooter.vresearch1.bin").path),
-        )
+        // This bundle's OpenAVB and OpenSEP, each under the name of its kind.
+        #expect(try Data(contentsOf: bundle.url.appendingPathComponent("OpenAVB.bin")) == VPhoneResources.openAVBStandIn)
+        #expect(try Data(contentsOf: bundle.url.appendingPathComponent("OpenSEP.bin")) == VPhoneResources.openSEPStandIn)
     }
 
     @Test func `creates bundle with the requested network`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
 
         let offline = try VPhoneBundleOperations.create(
@@ -58,22 +46,22 @@ struct BundleOperationsTests {
                 cpuCount: 2,
                 memoryMB: 2048,
                 diskSizeGB: 1,
-                romSource: rom,
-                sepromSource: seprom,
                 networkConfig: .init(mode: .off, macAddress: ""),
             ),
             in: lib,
+            resources: .romFixture(in: root),
         )
         #expect(offline.manifest.networkConfig.mode == .off)
         // Persisted, and realized as no NIC at all.
         let saved = try lib.bundle(named: "offline").manifest.networkConfig
         #expect(saved.mode == .off)
-        #expect(try VPhoneNetworking.makeNetworkDevice(saved).device == nil)
+        #expect(try VPhoneNetworking.userspaceConfiguration(for: saved) == nil)
 
         // Left out, it is the default.
         let plain = try VPhoneBundleOperations.create(
-            .init(name: "plain", cpuCount: 2, memoryMB: 2048, diskSizeGB: 1, romSource: rom, sepromSource: seprom),
+            .init(name: "plain", cpuCount: 2, memoryMB: 2048, diskSizeGB: 1),
             in: lib,
+            resources: .romFixture(in: root),
         )
         #expect(plain.manifest.networkConfig.mode == .nat)
     }
@@ -81,28 +69,24 @@ struct BundleOperationsTests {
     @Test func `rejects duplicate name`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let spec = VPhoneBundleOperations.NewBundleConfiguration(
             name: "dup",
             cpuCount: 2,
             memoryMB: 2048,
             diskSizeGB: 1,
-            romSource: rom,
-            sepromSource: seprom,
         )
-        _ = try VPhoneBundleOperations.create(spec, in: VPhoneLibrary(root: root))
+        let resources = try VPhoneResources.romFixture(in: root)
+        _ = try VPhoneBundleOperations.create(spec, in: VPhoneLibrary(root: root), resources: resources)
         #expect(throws: VPhoneLibraryError.self) {
-            _ = try VPhoneBundleOperations.create(spec, in: VPhoneLibrary(root: root))
+            _ = try VPhoneBundleOperations.create(spec, in: VPhoneLibrary(root: root), resources: resources)
         }
     }
 
     @Test func `rejects invalid names`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
+        let resources = try VPhoneResources.romFixture(in: root)
         for bad in ["", "a/b", ".hidden"] {
             #expect(throws: VPhoneLibraryError.self) {
                 _ = try VPhoneBundleOperations.create(
@@ -111,10 +95,9 @@ struct BundleOperationsTests {
                         cpuCount: 2,
                         memoryMB: 2048,
                         diskSizeGB: 1,
-                        romSource: rom,
-                        sepromSource: seprom,
                     ),
                     in: lib,
+                    resources: resources,
                 )
             }
         }
@@ -124,9 +107,8 @@ struct BundleOperationsTests {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let lib = VPhoneLibrary(root: root)
-        // A non-existent ROM source makes copyItem fail AFTER the dir is created.
-        let missingRom = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString + ".bin")
+        // Resources without the ROMs make the copy fail AFTER the dir is created.
+        let empty = VPhoneResources(base: root.appendingPathComponent("Resources", isDirectory: true))
         #expect(throws: (any Error).self) {
             _ = try VPhoneBundleOperations.create(
                 .init(
@@ -134,10 +116,9 @@ struct BundleOperationsTests {
                     cpuCount: 2,
                     memoryMB: 2048,
                     diskSizeGB: 1,
-                    romSource: missingRom,
-                    sepromSource: missingRom,
                 ),
                 in: lib,
+                resources: empty,
             )
         }
         // The half-built directory must be removed so the name is reusable.
@@ -147,8 +128,6 @@ struct BundleOperationsTests {
     @Test func `update config persists fields`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         _ = try VPhoneBundleOperations.create(
             .init(
@@ -156,10 +135,9 @@ struct BundleOperationsTests {
                 cpuCount: 8,
                 memoryMB: 8192,
                 diskSizeGB: 1,
-                romSource: rom,
-                sepromSource: seprom,
             ),
             in: lib,
+            resources: .romFixture(in: root),
         )
 
         let updated = try VPhoneBundleOperations.updateConfig(bundleNamed: "cfg", in: lib, cpuCount: 4, memoryMB: nil)
@@ -175,12 +153,11 @@ struct BundleOperationsTests {
     @Test func `update config persists unlock at startup`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         _ = try VPhoneBundleOperations.create(
-            .init(name: "unlock", cpuCount: 8, memoryMB: 8192, diskSizeGB: 1, romSource: rom, sepromSource: seprom),
+            .init(name: "unlock", cpuCount: 8, memoryMB: 8192, diskSizeGB: 1),
             in: lib,
+            resources: .romFixture(in: root),
         )
         #expect(try VPhoneBundleReport(bundle: lib.bundle(named: "unlock")).unlocksAtStartup == false)
 
@@ -201,12 +178,11 @@ struct BundleOperationsTests {
     @Test func `update config persists host location sync`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         _ = try VPhoneBundleOperations.create(
-            .init(name: "location", cpuCount: 8, memoryMB: 8192, diskSizeGB: 1, romSource: rom, sepromSource: seprom),
+            .init(name: "location", cpuCount: 8, memoryMB: 8192, diskSizeGB: 1),
             in: lib,
+            resources: .romFixture(in: root),
         )
         #expect(try VPhoneBundleReport(bundle: lib.bundle(named: "location")).syncsHostLocation == false)
 
@@ -229,12 +205,11 @@ struct BundleOperationsTests {
     @Test func `update config persists the developer tunnel`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         _ = try VPhoneBundleOperations.create(
-            .init(name: "tunnel", cpuCount: 8, memoryMB: 8192, diskSizeGB: 1, romSource: rom, sepromSource: seprom),
+            .init(name: "tunnel", cpuCount: 8, memoryMB: 8192, diskSizeGB: 1),
             in: lib,
+            resources: .romFixture(in: root),
         )
         #expect(try VPhoneBundleReport(bundle: lib.bundle(named: "tunnel")).holdsDeveloperTunnel == false)
 
@@ -257,8 +232,6 @@ struct BundleOperationsTests {
     @Test func `update config persists network`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         _ = try VPhoneBundleOperations.create(
             .init(
@@ -266,10 +239,9 @@ struct BundleOperationsTests {
                 cpuCount: 8,
                 memoryMB: 8192,
                 diskSizeGB: 1,
-                romSource: rom,
-                sepromSource: seprom,
             ),
             in: lib,
+            resources: .romFixture(in: root),
         )
 
         let updated = try VPhoneBundleOperations.updateConfig(
@@ -289,8 +261,6 @@ struct BundleOperationsTests {
     @Test func `update config rejects bad network`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         _ = try VPhoneBundleOperations.create(
             .init(
@@ -298,10 +268,9 @@ struct BundleOperationsTests {
                 cpuCount: 2,
                 memoryMB: 2048,
                 diskSizeGB: 1,
-                romSource: rom,
-                sepromSource: seprom,
             ),
             in: lib,
+            resources: .romFixture(in: root),
         )
 
         #expect(throws: VPhoneNetworkingError.hostOnlyUnsupported) {
@@ -321,12 +290,11 @@ struct BundleOperationsTests {
     @Test func `update config saves address and forwards`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         _ = try VPhoneBundleOperations.create(
-            .init(name: "fixed", cpuCount: 2, memoryMB: 2048, diskSizeGB: 1, romSource: rom, sepromSource: seprom),
+            .init(name: "fixed", cpuCount: 2, memoryMB: 2048, diskSizeGB: 1),
             in: lib,
+            resources: .romFixture(in: root),
         )
 
         _ = try VPhoneBundleOperations.updateConfig(
@@ -350,13 +318,12 @@ struct BundleOperationsTests {
     @Test func `rename carries a derived mDNS name`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         for name in ["lab_a", "lab_b"] {
             _ = try VPhoneBundleOperations.create(
-                .init(name: name, cpuCount: 2, memoryMB: 2048, diskSizeGB: 1, romSource: rom, sepromSource: seprom),
+                .init(name: name, cpuCount: 2, memoryMB: 2048, diskSizeGB: 1),
                 in: lib,
+                resources: .romFixture(in: root),
             )
         }
         _ = try VPhoneBundleOperations.updateConfig(
@@ -375,8 +342,6 @@ struct BundleOperationsTests {
     @Test func `rename then delete`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         _ = try VPhoneBundleOperations.create(
             .init(
@@ -384,10 +349,9 @@ struct BundleOperationsTests {
                 cpuCount: 2,
                 memoryMB: 2048,
                 diskSizeGB: 1,
-                romSource: rom,
-                sepromSource: seprom,
             ),
             in: lib,
+            resources: .romFixture(in: root),
         )
 
         let renamed = try VPhoneBundleOperations.rename(bundleNamed: "old", to: "shiny", in: lib)
@@ -401,8 +365,6 @@ struct BundleOperationsTests {
     @Test func `rename rejects existing target`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         for n in ["a", "b"] {
             _ = try VPhoneBundleOperations.create(
@@ -411,10 +373,9 @@ struct BundleOperationsTests {
                     cpuCount: 2,
                     memoryMB: 2048,
                     diskSizeGB: 1,
-                    romSource: rom,
-                    sepromSource: seprom,
                 ),
                 in: lib,
+                resources: .romFixture(in: root),
             )
         }
         #expect(throws: VPhoneLibraryError.alreadyExists(name: "b")) {
@@ -425,8 +386,6 @@ struct BundleOperationsTests {
     @Test func `clone preserves bundle contents and keeps copy independent`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         let src = try VPhoneBundleOperations.create(
             .init(
@@ -434,10 +393,9 @@ struct BundleOperationsTests {
                 cpuCount: 8,
                 memoryMB: 4096,
                 diskSizeGB: 1,
-                romSource: rom,
-                sepromSource: seprom,
             ),
             in: lib,
+            resources: .romFixture(in: root),
         )
         // Simulate a booted/restored VM with identity artifacts.
         let fm = FileManager.default
@@ -451,7 +409,7 @@ struct BundleOperationsTests {
 
         // Copy happened (disk + ROMs present in the clone).
         #expect(fm.fileExists(atPath: clone.url.appendingPathComponent("Disk.img").path))
-        #expect(fm.fileExists(atPath: clone.url.appendingPathComponent("AVPBooter.vresearch1.bin").path))
+        #expect(fm.fileExists(atPath: clone.url.appendingPathComponent("OpenAVB.bin").path))
         // A clone has the same boot identity and state as the source.
         #expect(try Data(contentsOf: clone.url.appendingPathComponent("nvram.bin")) == Data([1, 2, 3]))
         #expect(try Data(contentsOf: clone.url.appendingPathComponent("udid-prediction.txt")) == Data([4]))
@@ -467,8 +425,6 @@ struct BundleOperationsTests {
     @Test func `clone rejects existing target`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rom = try fakeROM(); let seprom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom); try? FileManager.default.removeItem(at: seprom) }
         let lib = VPhoneLibrary(root: root)
         for n in ["a", "b"] {
             _ = try VPhoneBundleOperations.create(
@@ -477,10 +433,9 @@ struct BundleOperationsTests {
                     cpuCount: 2,
                     memoryMB: 2048,
                     diskSizeGB: 1,
-                    romSource: rom,
-                    sepromSource: seprom,
                 ),
                 in: lib,
+                resources: .romFixture(in: root),
             )
         }
         #expect(throws: VPhoneLibraryError.alreadyExists(name: "b")) {
@@ -494,11 +449,10 @@ struct BundleOperationsTests {
     /// distinct bytes, an identity, fixed network settings, a stale control
     /// socket and a snapshot.
     private func makeBootedSource(named name: String, in lib: VPhoneLibrary) throws -> VPhoneBundle {
-        let rom = try fakeROM()
-        defer { try? FileManager.default.removeItem(at: rom) }
         let created = try VPhoneBundleOperations.create(
-            .init(name: name, cpuCount: 8, memoryMB: 4096, diskSizeGB: 1, romSource: rom, sepromSource: rom),
+            .init(name: name, cpuCount: 8, memoryMB: 4096, diskSizeGB: 1),
             in: lib,
+            resources: .romFixture(in: lib.root),
         )
         let url = created.url
         // A small disk image keeps the byte comparisons cheap.
@@ -566,7 +520,7 @@ struct BundleOperationsTests {
         #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("udid-prediction.txt").path))
         #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("vphone.sock").path))
         #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("Snapshots").path))
-        for name in ["Disk.img", "SEPStorage", "nvram.bin", "launchpad.json", "AVPBooter.vresearch1.bin"] {
+        for name in ["Disk.img", "SEPStorage", "nvram.bin", "launchpad.json", "OpenAVB.bin", "OpenSEP.bin"] {
             #expect(try Data(contentsOf: clone.url.appendingPathComponent(name))
                 == Data(contentsOf: src.url.appendingPathComponent(name)))
         }

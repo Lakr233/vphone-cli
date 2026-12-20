@@ -77,7 +77,7 @@ New Machine は短いページで開きます：名前、ファームウェア�
 
 ### kernelcache を作り直すファームウェア
 
-**Firmware** では、そのリリース自身の cloudOS でも動作するリリース（`fw catalog` の 3 列目）について、推奨の cloudOS と並べてその cloudOS が選べます。作成処理では、kernelcache ミックスをあなたのユーザ権限で作成し、そのリリースの kernelcache のビルドに使われた kmutil でリンクします（[ファームウェアの準備](../firmware/firmware-preparation.md#ミックスをリンクする-kmutil)をご覧ください）。Core Bundle 2.17 以前では、代わりにヘルパーが root としてリンクし、その際に一度だけ認証を求めます。
+**Firmware** では、そのリリース自身の cloudOS でも動作するリリース（`fw catalog` の 3 列目）について、推奨の cloudOS と並べてその cloudOS が選べます。作成処理では、kernelcache ミックスをあなたのユーザ権限で作成し、そのリリースの kernelcache のビルドに使われた kmutil でリンクします（[ファームウェアの準備](../firmware/firmware-preparation.md#ミックスをリンクする-kmutil)をご覧ください）。
 
 iPhone XS Max は iOS 18.1〜18.7.2 を、それぞれのリリース自身の cloudOS 上で、テンプレートなしで、既定では Minimal プリセットで実行します。Standard も動作します（18.6 で確認）。これらの組み合わせでは常に kernelcache を作り直し、どの macOS 上でも macOS 15 の kmutil でリンクします。
 

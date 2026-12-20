@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import Virtualization
+import os
 import VPhoneCoreKit
 
 /// The VM UI's direct HTTP client over VSOCK. It does not open a host TCP
@@ -57,7 +57,8 @@ final class VPhoneGuestControl {
     }
 
     // Windows observe the connection state below; transport state is not UI.
-    @ObservationIgnored private weak var device: VZVirtioSocketDevice?
+    @ObservationIgnored private var transport: VPhoneGuestTransport?
+    @ObservationIgnored private let connectionPool = VPhoneHTTPConnectionPool()
     @ObservationIgnored private var monitor: Task<Void, Never>?
     @ObservationIgnored private var orderedInput: Task<Void, Never>?
     @ObservationIgnored private var orderedLocation: Task<Void, Never>?
@@ -83,8 +84,7 @@ final class VPhoneGuestControl {
     /// gives the guest its own back.
     @ObservationIgnored var guestDeviceName: String?
     /// Names the guest resolves locally, worked out on each connect (the Mac's
-    /// name or a bridged address can change while the VM runs). Nil sends
-    /// nothing.
+    /// name can change while the VM runs). Nil sends nothing.
     @ObservationIgnored var guestStaticNames: (() -> [VPhoneNetworking.StaticName])?
     /// Whether to wake the guest and dismiss its Lock Screen when a vphoned
     /// that has just started connects, from the manifest. Read at each connect,
@@ -299,15 +299,18 @@ final class VPhoneGuestControl {
         }
     }
 
-    var useGuestTouchInjection: Bool {
-        guard isConnected, guestCapabilities.contains("touch"),
-              let major = guestIOSVersion.flatMap({ Int($0.split(separator: ".").first ?? "") })
-        else { return false }
-        return major < 26
+    /// Whether vphoned injects touches as digitizer events (`input.touch`).
+    /// The VM window sends every touch this way whatever the iOS version:
+    /// the guest's AppleVirtIOInput drives only keyboards, mice and
+    /// trackpads, so the session's virtio touchscreen is no touchscreen to
+    /// iOS and a tap sent to it never arrives.
+    var supportsGuestTouch: Bool {
+        isConnected && guestCapabilities.contains("touch")
     }
 
-    func connect(device: VZVirtioSocketDevice) {
-        self.device = device
+    func connect(transport: VPhoneGuestTransport) {
+        connectionPool.reset()
+        self.transport = transport
         monitor?.cancel()
         monitor = Task { [weak self] in
             while !Task.isCancelled {
@@ -328,7 +331,8 @@ final class VPhoneGuestControl {
         heldPointerButtons = 0
         orderedLocation?.cancel()
         orderedLocation = nil
-        device = nil
+        connectionPool.reset()
+        transport = nil
         setDisconnected()
         forgetOrientation()
     }
@@ -430,6 +434,7 @@ final class VPhoneGuestControl {
     }
 
     private func setDisconnected() {
+        connectionPool.reset()
         guard isConnected || !guestCapabilities.isEmpty || guestIPAddress != nil || guestIOSVersion != nil
         else { return }
         let wasConnected = isConnected
@@ -525,7 +530,7 @@ final class VPhoneGuestControl {
         }
     }
 
-    /// `edge` is the screen edge the touch started at, in `_VZTouch` swipeAim
+    /// `edge` is the screen edge the touch started at, in swipeAim
     /// encoding (1 top, 2 bottom, 4 right, 8 left, 0 none). A guest with
     /// `touch_edge` injects such a touch with the digitizer edge flags UIKit's
     /// screen-edge gestures (home, Control Center) require.
@@ -543,10 +548,8 @@ final class VPhoneGuestControl {
         enqueueInput("input.touch", params: params)
     }
 
-    /// Whether the guest can inject a touch carrying screen-edge flags. The
-    /// VZ USB touchscreen cannot: its HID report has no field for them, so
-    /// `_VZTouch`'s swipeAim never reaches the guest and SpringBoard's
-    /// bottom-edge home gesture does not start.
+    /// Whether the guest can inject a touch carrying screen-edge flags, which
+    /// SpringBoard's bottom-edge home gesture needs.
     var supportsEdgeTouch: Bool {
         isConnected && guestCapabilities.contains("touch_edge")
     }
@@ -1268,12 +1271,9 @@ final class VPhoneGuestControl {
     /// time. `VPhoneGuestShellChannel` is the only caller.
     func openGuestStream() async throws -> VPhoneGuestStream {
         guard !isGuestPaused else { throw ControlError.guestPaused }
-        guard let device else { throw ControlError.notConnected }
-        let socket = await withCheckedContinuation {
-            (continuation: CheckedContinuation<VPhoneSocketResult, Never>) in
-            device.connect(toPort: 1339) { continuation.resume(returning: VPhoneSocketResult($0)) }
-        }
-        return VPhoneGuestStream(connection: try socket.result.get())
+        guard let transport else { throw ControlError.notConnected }
+        let connection = try await transport.connect(toPort: 1339)
+        return VPhoneGuestStream(connection: connection)
     }
 
     private func httpError(_ response: VPhoneHTTPResponse) throws -> ControlError {
@@ -1292,12 +1292,80 @@ final class VPhoneGuestControl {
         download: FileHandle? = nil,
     ) async throws -> VPhoneHTTPResponse {
         guard !isGuestPaused else { throw ControlError.guestPaused }
-        guard let device else { throw ControlError.notConnected }
-        let socket = await withCheckedContinuation {
-            (continuation: CheckedContinuation<VPhoneSocketResult, Never>) in
-            device.connect(toPort: 1339) { continuation.resume(returning: VPhoneSocketResult($0)) }
+        guard let transport else { throw ControlError.notConnected }
+        let canKeepAlive = upload == nil
+            && download == nil
+            && !path.hasPrefix("/v1/files/content")
+            && path != "/v1/clipboard/image"
+
+        if canKeepAlive, let (pooled, generation) = connectionPool.checkout() {
+            do {
+                let (response, reusable) = try await executeTransaction(
+                    connection: pooled,
+                    method: method,
+                    path: path,
+                    body: body,
+                    contentType: contentType,
+                    limits: limits,
+                    upload: nil,
+                    download: nil,
+                    keepAlive: true,
+                    isReusedConnection: true,
+                )
+                if reusable {
+                    connectionPool.checkin(pooled, generation: generation)
+                } else {
+                    pooled.close()
+                }
+                return response
+            } catch is VPhoneHTTPTransaction.StaleConnectionError {
+                pooled.close()
+                // Transparently retry once on a fresh connection below.
+            } catch {
+                pooled.close()
+                throw error
+            }
         }
-        let connection = try socket.result.get()
+
+        let generation = connectionPool.currentGeneration
+        let connection = try await transport.connect(toPort: 1339)
+        do {
+            let (response, reusable) = try await executeTransaction(
+                connection: connection,
+                method: method,
+                path: path,
+                body: body,
+                contentType: contentType,
+                limits: limits,
+                upload: upload,
+                download: download,
+                keepAlive: canKeepAlive,
+                isReusedConnection: false,
+            )
+            if canKeepAlive, reusable {
+                connectionPool.checkin(connection, generation: generation)
+            } else {
+                connection.close()
+            }
+            return response
+        } catch {
+            connection.close()
+            throw error
+        }
+    }
+
+    private nonisolated func executeTransaction(
+        connection: VPhoneGuestSocketConnection,
+        method: String,
+        path: String,
+        body: Data,
+        contentType: String,
+        limits: VPhoneHTTPLimits,
+        upload: URL?,
+        download: FileHandle?,
+        keepAlive: Bool,
+        isReusedConnection: Bool,
+    ) async throws -> (VPhoneHTTPResponse, Bool) {
         let transaction = VPhoneHTTPTransaction(
             connection: connection,
             method: method,
@@ -1307,14 +1375,104 @@ final class VPhoneGuestControl {
             limits: limits,
             upload: upload,
             download: download,
+            keepAlive: keepAlive,
+            isReusedConnection: isReusedConnection,
         )
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                do { try continuation.resume(returning: transaction.run()) } catch {
+                do {
+                    let response = try transaction.run()
+                    continuation.resume(returning: (response, transaction.canReuseConnection))
+                } catch {
                     continuation.resume(throwing: error)
                 }
             }
         }
+    }
+}
+
+private final class VPhoneHTTPConnectionPool: @unchecked Sendable {
+    private struct IdleEntry {
+        let connection: VPhoneGuestSocketConnection
+        let checkedInAt: ContinuousClock.Instant
+    }
+
+    private struct State {
+        var generation: UInt64 = 0
+        var idle: [IdleEntry] = []
+    }
+
+    private static let maxIdleConnections = 4
+    private static let maxIdleAge: Duration = .seconds(25)
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    var currentGeneration: UInt64 {
+        state.withLock { $0.generation }
+    }
+
+    func checkout() -> (VPhoneGuestSocketConnection, UInt64)? {
+        let now = ContinuousClock.now
+        while true {
+            let (candidate, expired): ((VPhoneGuestSocketConnection, UInt64)?, [VPhoneGuestSocketConnection]) =
+                state.withLock { state in
+                    var stale: [VPhoneGuestSocketConnection] = []
+                    while let first = state.idle.first, first.checkedInAt.duration(to: now) >= Self.maxIdleAge {
+                        stale.append(state.idle.removeFirst().connection)
+                    }
+                    guard let entry = state.idle.popLast() else {
+                        return (nil, stale)
+                    }
+                    return ((entry.connection, state.generation), stale)
+                }
+            for stale in expired {
+                stale.close()
+            }
+            guard let (connection, generation) = candidate else {
+                return nil
+            }
+            if Self.isReusableIdleSocket(connection.fileDescriptor) {
+                return (connection, generation)
+            }
+            connection.close()
+        }
+    }
+
+    func checkin(_ connection: VPhoneGuestSocketConnection, generation: UInt64) {
+        let now = ContinuousClock.now
+        let rejected: VPhoneGuestSocketConnection? = state.withLock { state in
+            guard state.generation == generation, connection.fileDescriptor >= 0 else {
+                return connection
+            }
+            if state.idle.count >= Self.maxIdleConnections {
+                let evicted = state.idle.removeFirst().connection
+                state.idle.append(IdleEntry(connection: connection, checkedInAt: now))
+                return evicted
+            }
+            state.idle.append(IdleEntry(connection: connection, checkedInAt: now))
+            return nil
+        }
+        rejected?.close()
+    }
+
+    func reset() {
+        let drained: [VPhoneGuestSocketConnection] = state.withLock { state in
+            state.generation &+= 1
+            let connections = state.idle.map(\.connection)
+            state.idle.removeAll()
+            return connections
+        }
+        for connection in drained {
+            connection.close()
+        }
+    }
+
+    /// An idle HTTP/1.1 client socket must have no pending readable bytes,
+    /// EOF, hangup or error before sending the next request.
+    private static func isReusableIdleSocket(_ fd: Int32) -> Bool {
+        guard fd >= 0 else { return false }
+        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        let rc = Darwin.poll(&pfd, 1, 0)
+        return rc == 0 && pfd.revents == 0
     }
 }
 
@@ -1349,17 +1507,12 @@ private struct VPhoneHTTPLimits: Sendable {
     static let fileTransfer = VPhoneHTTPLimits(maxBodyLength: 64 * 1024 * 1024, deadline: .seconds(2 * 60 * 60))
 }
 
-private struct VPhoneSocketResult: @unchecked Sendable {
-    let result: Result<VZVirtioSocketConnection, any Error>
-    init(_ result: Result<VZVirtioSocketConnection, any Error>) {
-        self.result = result
-    }
-}
-
 // MARK: - Transaction
 
 private final class VPhoneHTTPTransaction: @unchecked Sendable {
-    let connection: VZVirtioSocketConnection
+    struct StaleConnectionError: Error {}
+
+    let connection: VPhoneGuestSocketConnection
     let method: String
     let path: String
     let body: Data
@@ -1369,13 +1522,16 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
     let upload: URL?
     /// Where a 200 response body goes in place of memory.
     let download: FileHandle?
+    let keepAlive: Bool
+    let isReusedConnection: Bool
+    private(set) var canReuseConnection = false
     private let deadline: ContinuousClock.Instant
 
     /// Per-read and per-write socket timeout.
     private static let socketTimeout: Duration = .seconds(120)
 
     init(
-        connection: VZVirtioSocketConnection,
+        connection: VPhoneGuestSocketConnection,
         method: String,
         path: String,
         body: Data,
@@ -1383,6 +1539,8 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
         limits: VPhoneHTTPLimits,
         upload: URL? = nil,
         download: FileHandle? = nil,
+        keepAlive: Bool = false,
+        isReusedConnection: Bool = false,
     ) {
         self.connection = connection
         self.upload = upload
@@ -1392,15 +1550,15 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
         self.body = body
         self.contentType = contentType
         self.limits = limits
+        self.keepAlive = keepAlive
+        self.isReusedConnection = isReusedConnection
         deadline = ContinuousClock.now + limits.deadline
     }
 
     func run() throws -> VPhoneHTTPResponse {
-        // vphoned waits for this side to close before it releases the
-        // connection, because its own close would reset unsent reply bytes.
-        defer { connection.close() }
         let fd = connection.fileDescriptor
-        guard fcntl(fd, F_SETNOSIGPIPE, 1) != -1 else {
+        guard fd >= 0, fcntl(fd, F_SETNOSIGPIPE, 1) != -1 else {
+            if isReusedConnection { throw StaleConnectionError() }
             throw VPhoneGuestControl.ControlError.notConnected
         }
         var timeout = Self.socketTimeval(Self.socketTimeout)
@@ -1414,25 +1572,38 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
                 socklen_t(MemoryLayout<timeval>.size),
             ) == 0
         else {
+            if isReusedConnection { throw StaleConnectionError() }
             throw VPhoneGuestControl.ControlError.notConnected
         }
         let source = try upload.map { try FileHandle(forReadingFrom: $0) }
         defer { try? source?.close() }
         let bodyLength: Int64 = if let source { Int64(try source.seekToEnd()) } else { Int64(body.count) }
         try source?.seek(toOffset: 0)
+        let connectionHeader = keepAlive ? "keep-alive" : "close"
         let headers =
-            "\(method) \(path) HTTP/1.1\r\nHost: vphoned\r\nConnection: close\r\nContent-Type: \(contentType)\r\nContent-Length: \(bodyLength)\r\n\r\n"
-        try write(fd, data: Data(headers.utf8))
-        if let source {
-            var sent: Int64 = 0
-            while sent < bodyLength {
-                guard let chunk = try source.read(upToCount: Int(min(1 << 20, bodyLength - sent))), !chunk.isEmpty
-                else { throw VPhoneGuestControl.ControlError.protocolError("the file shrank while it was sent") }
-                try write(fd, data: chunk)
-                sent += Int64(chunk.count)
+            "\(method) \(path) HTTP/1.1\r\nHost: vphoned\r\nConnection: \(connectionHeader)\r\nContent-Type: \(contentType)\r\nContent-Length: \(bodyLength)\r\n\r\n"
+        do {
+            if let source {
+                try write(fd, data: Data(headers.utf8))
+                var sent: Int64 = 0
+                while sent < bodyLength {
+                    guard let chunk = try source.read(upToCount: Int(min(1 << 20, bodyLength - sent))), !chunk.isEmpty
+                    else { throw VPhoneGuestControl.ControlError.protocolError("the file shrank while it was sent") }
+                    try write(fd, data: chunk)
+                    sent += Int64(chunk.count)
+                }
+            } else if body.isEmpty {
+                try write(fd, data: Data(headers.utf8))
+            } else if body.count <= 32 * 1024 {
+                var combined = Data(headers.utf8)
+                combined.append(body)
+                try write(fd, data: combined)
+            } else {
+                try write(fd, data: Data(headers.utf8))
+                try write(fd, data: body)
             }
-        } else if !body.isEmpty {
-            try write(fd, data: body)
+        } catch VPhoneGuestControl.ControlError.notConnected where isReusedConnection {
+            throw StaleConnectionError()
         }
 
         var received = Data()
@@ -1441,7 +1612,11 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
             guard received.count < 64 * 1024 else {
                 throw VPhoneGuestControl.ControlError.protocolError("HTTP headers too large")
             }
-            try readMore(fd, into: &received)
+            do {
+                try readMore(fd, into: &received)
+            } catch VPhoneGuestControl.ControlError.notConnected where isReusedConnection && received.isEmpty {
+                throw StaleConnectionError()
+            }
         }
         let boundary = received.range(of: marker)!
         let header = String(decoding: received[..<boundary.lowerBound], as: UTF8.self)
@@ -1449,7 +1624,10 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
         guard let first = lines.first, let status = Int(first.split(separator: " ").dropFirst().first ?? "") else {
             throw VPhoneGuestControl.ControlError.protocolError("invalid HTTP status")
         }
-        let length = try Self.contentLength(lines.dropFirst())
+        let headerLines = lines.dropFirst()
+        let length = try Self.contentLength(headerLines)
+        let serverAllowsKeepAlive = first.uppercased().hasPrefix("HTTP/1.1 ")
+            && Self.responseAllowsKeepAlive(headerLines)
         if let download, status == 200 {
             var payload = Data(received[boundary.upperBound...])
             var written: Int64 = 0
@@ -1473,7 +1651,23 @@ private final class VPhoneHTTPTransaction: @unchecked Sendable {
         guard payload.count == length else {
             throw VPhoneGuestControl.ControlError.protocolError("HTTP body length mismatch")
         }
+        canReuseConnection = keepAlive && serverAllowsKeepAlive
         return VPhoneHTTPResponse(status: status, body: payload)
+    }
+
+    private static func responseAllowsKeepAlive(_ lines: ArraySlice<String>) -> Bool {
+        for line in lines {
+            guard let colon = line.firstIndex(of: ":"),
+                  line[..<colon].trimmingCharacters(in: .whitespaces).lowercased() == "connection"
+            else { continue }
+            let tokens = line[line.index(after: colon)...]
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            if tokens.contains("close") {
+                return false
+            }
+        }
+        return true
     }
 
     /// The single Content-Length of a response. A missing, malformed, negative

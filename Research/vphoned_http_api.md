@@ -594,9 +594,11 @@ request carries `"force": true`.
 | Files | `files.list {limit?, cursor?}`, `mkdir`, `remove`, `rename`, `read {binary?, limit?, offset?}`, `write`, `find {limit?, cursor?}`, `copy`, `symlink`, `chmod`, `chown`, `plist`, `plist_set {value \| remove}` |
 | APFS snapshots | `apfs.snapshots {mount?, limit?, cursor?}`, `apfs.snapshot.delete {mount?, name? \| prefix?}` **force** (only `orig-fs.disabled.rn-*`, see below) |
 | Preferences, clipboard, location | `settings.get/set/delete`, `clipboard.get/set/clear`, `location.set/clear/current/services {enabled?}` |
-| Motion | `motion.gyroscope.get`, `motion.gyroscope.set {x,y,z,enabled?}`, `motion.gyroscope.clear` (capability `motion_gyroscope`; finite JSON numbers in [-1000,1000] rad/s, all axes required; `enabled` defaults to true and must be a JSON Boolean; capability `motion_gyroscope_toggle` supports disabling while retaining configured axes; HID provider status is not proof of CoreMotion app delivery) |
+| Motion | `motion.gyroscope.get`, `motion.gyroscope.set {x,y,z,enabled?}`, `motion.gyroscope.clear` (capability `motion_gyroscope`; finite JSON numbers in [-1000,1000] rad/s, all axes required; `enabled` defaults to true and must be a JSON Boolean; capability `motion_gyroscope_toggle` supports disabling while retaining configured axes; libvphoneattitude.dylib delivers raw Core Motion gyroscope updates at 0.002 rad/s resolution independently of HID) |
 | Keychain | `keychain.list {class?}`, `add`, `delete`, `get`, `update`, `database` |
-| Device attitude | `motion.attitude.get`, `motion.attitude.set {roll,pitch,yaw,enabled?}`, `motion.attitude.clear` (capability `motion_attitude`; degrees: roll/yaw [-180,180], pitch [-90,90], all finite JSON numbers required; `enabled` defaults to true, false retains angles; clear disables and zeros; stationary XArbitraryZVertical Core Motion pose; library presence does not prove app delivery; see `Guest/virtual_attitude.md`) |
+| Barometer and altimeter | With `motion_altimeter`, use `motion.altimeter.get/set`. Set requires `pressure_hpa` (300–1100 hPa). Optional `enabled` defaults to true. Each relative altitude subscription starts at zero metres. |
+| Motion vectors | With `motion_vectors`, use `motion.accelerometer.get/set` (device linear acceleration, ±16 g) and `motion.magnetometer.get/set` (reference field, ±1000 µT). Set requires finite x, y, z. Optional enabled defaults to true. False retains axes and removes the override. |
+| Device attitude | `motion.attitude.get`, `motion.attitude.set {roll,pitch,yaw,enabled?}`, `motion.attitude.clear` (capability `motion_attitude`; degrees: roll/yaw [-180,180], pitch [-90,90], all finite JSON numbers required; `enabled` defaults to true, false retains angles; clear disables and zeros; stationary Core Motion pose in all four reference frames with independent raw sensor switches, `reference_frame` reports the default (`xArbitraryZVertical`), yaw from the frame's X axis (north in the north frames); library presence does not prove app delivery; see `Guest/virtual_attitude.md`) |
 | Packages (read-only) | `packages.list`, `status`, `info {path}`, `compare`, `tweaks`, `repos` |
 | Bootstrap | `bootstrap.install {layout}`, `bootstrap.status`, `bootstrap.inspect`, `bootstrap.uninstall {jbroot, force}`, `bootstrap.firmware` (see above) |
 | Environment | `environment.status`, `environment.install {libraries: [{name, sha256}]}` (see below) |
@@ -913,28 +915,34 @@ and `services.profile.apply` **force** applies one
 (`VPhoneDaemon/Daemon/GuestAPI+ServiceProfile.swift`, lists in
 `GuestServiceProfile.swift`). A profile is a set of launchd jobs turned off
 with the same override as `services.disable`; launchd honors it from the next
-boot, so the guest has to restart. `apply {profile, groups?, allow?}`:
+boot, so the guest has to restart. `apply {profile, groups?, allow?, disable?}`:
 
 - `profile: "trimmed"` disables the default groups of the list for the
-  guest's iOS major version (`base`, the 133 labels measured on iOS 27.0, or
-  on iOS 26 the 127 of them 26.6.2 loads;
-  `app_store`, appstored and itunesstored; `signin_followup`, followupd and
-  appleidsetupd), plus the optional groups named in `groups` (`accounts`:
-  akd, amsaccountsd, appleaccountd, after which the guest cannot sign in to an
-  Apple Account), minus the labels in `allow`. Only iOS 26 and 27 have a
-  list; on another version it fails with "No trimmed service list for iOS N".
+  guest's iOS major version (`base` has 133 labels on iOS 27 and 127 on iOS 26,
+  including `modelmanagerd`; `app_store`, appstored and itunesstored;
+  `signin_followup`, followupd and appleidsetupd), plus the optional groups
+  named in `groups` (`accounts`: akd, amsaccountsd, appleaccountd, after which
+  the guest cannot sign in to an Apple Account), plus the launchd labels in
+  `disable`, minus the labels in `allow`. `allow` keeps a selected label,
+  such as `com.apple.modelmanagerd` for Photos Spatial Scene. `disable` trims
+  a label the groups do not name; an invalid label is refused, and a label
+  in both lists stays. Only iOS 26 and 27 have a list; on another version it
+  fails with "No trimmed service list for iOS N".
 - `profile: "none"` turns back on only the labels the profile disabled, on any
-  version.
+  version. `allow` and `disable` are ignored.
 - A label already disabled by somebody else (the OTA block, a user in the
   Services panel) is skipped and never recorded, so `none` leaves it disabled.
   A recorded label the profile no longer selects is turned back on. The jobs
   in `GuestServiceProfile.neverDisable` (sleepd, generativeexperiencesd,
   CommCenter and its helpers,
   cloudd, NanoRegistry, mobileassetd, storekitd, vphoned, and what vphone's
-  features use) are refused whatever names them.
+  features use) are refused whatever names them, including `disable`.
 - The labels the profile owns go to `/var/db/vphoned/service-profile.plist`
-  (`Profile`, `ListVersion`, `iOSMajor`, `Groups`, `Allow`, `Labels`,
-  `Updated`). A second apply with the same arguments changes nothing.
+  (`Profile`, `ListVersion`, `iOSMajor`, `Groups`, `Allow`, `Extra`, `Labels`,
+  `Updated`). `Allow` is the catalog labels `allow` kept. `Extra` is the
+  `disable` labels that were not already in the chosen groups. The result's
+  `allowed` and `extra` are those lists. A second apply with the same
+  arguments changes nothing.
 - In the result `disabled` and `enabled` are what this call changed, `kept` what was already the profile's, `owned` how many labels the
   record holds. `reboot_required` is true when this call changed something or
   a label the profile owns is still running. A failure on one label is listed

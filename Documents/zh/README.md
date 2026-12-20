@@ -8,7 +8,7 @@
 | --- | --- |
 | [概览](get-started/overview.md) | vphone 是什么、需要什么，以及随附的各个程序 |
 | [快速开始](get-started/quick-start.md) | 用 Launchpad 或编程 Agent 创建第一台虚拟机 |
-| [宿主机设置](get-started/host-setup.md) | Mac 上的 SIP、AMFI 和 Research Guests 设置 |
+| [宿主机设置](get-started/host-setup.md) | Mac 需要满足的条件：M3 或更新芯片、macOS 15.2 或更新版本、SIP 保持开启 |
 | [下载](get-started/downloads.md) | 已公证的 Launchpad 版本及匹配的 `VPhone.bundle` 版本 |
 
 ## 虚拟机
@@ -16,13 +16,12 @@
 | 页面 | 用途 |
 | --- | --- |
 | [创建与运行](machines/create-and-run.md) | 在终端中创建、启动和停止虚拟机 |
-| [启动 ROM](machines/boot-roms.md) | 在 OpenAVB/OpenSEP 与 Apple 的 ROM 之间切换 |
 | [自动化 API](machines/automation-api.md) | 可选的本机 HTTP 和 WebSocket 接口 |
 | [蓝牙 HCI 传输](machines/bluetooth-hci.md) | 通过插在 Mac 上的 USB 蓝牙适配器为客户机提供真实蓝牙 |
 | [设备名称与时钟](machines/device-name-and-clock.md) | 客户机从虚拟机名称和 Mac 时钟获取哪些信息 |
 | [软件包环境](machines/package-environment.md) | 在客户机中安装和删除软件包管理器 |
 | [Cryptex](machines/cryptexes.md) | 以 cryptex 形式在 trusted darwinOS 客户机中安装你自己的程序 |
-| [内存转储](machines/memory-dumps.md) | 存储运行中客户机的内存和寄存器、物理 RAM 或单个进程的内存，供 LLDB 和离线分析使用 |
+| [内存转储](machines/memory-dumps.md) | 存储运行中客户机的物理 RAM 或单个进程的内存，供 LLDB 和离线分析使用 |
 
 ## 固件与设备
 
@@ -50,12 +49,11 @@
 | 页面 | 用途 |
 | --- | --- |
 | [网络模式](networking/overview.md) | 选择模式，为运行中的虚拟机断开网络 |
-| [隧道模式](networking/tunnel.md) | Mac 使用 VPN 或代理 App 时 |
-| [MAC 与 IP 地址](networking/addresses.md) | 保存的 MAC 地址、旧租约、固定地址 |
+| [隧道模式](networking/tunnel.md) | 通过 SOCKS5 代理转发客户机连接，以及客户机网络的工作方式 |
+| [MAC 与 IP 地址](networking/addresses.md) | 保存的 MAC 地址、固定地址 |
 | [端口转发](networking/port-forwarding.md) | 把 Mac 上的端口转发到客户机 |
 | [自定义 CA 证书](networking/custom-ca.md) | 用 `vm ca` 让客户机信任根 CA |
 | [网络上的名称](networking/names.md) | 客户机的 `.local` 名称，以及客户机中 Mac 的名称 |
-| [虚拟机互访](networking/peers.md) | 位于同一共享网络中的 `nat` 虚拟机 |
 
 ## Launchpad 与 Bundle
 

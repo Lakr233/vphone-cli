@@ -7,7 +7,7 @@
      runtime it refuses microphone, camera or location access to an app without the
      matching entitlement, without asking. The microphone is used by guest
      audio input; camera by the optional System Camera frame source;
-     location by VPhoneLocation.app, which vphone-vm starts as a
+     location by VPhoneLocation.app, which vphone-hv starts as a
      child when Sync Host Location is on. The helper, the command line tool
      and the launcher get no entitlements. -->
 <plist version="1.0">

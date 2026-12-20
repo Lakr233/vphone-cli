@@ -2,20 +2,15 @@
 
 表示されている症状やエラーメッセージを探し、その下の対処方法に従ってください。ネットワークの問題については[ネットワーク](../networking/overview.md)をご覧ください。
 
-## 仮想マシンが開く前に `vphone-vm` が強制終了される
+## `host preflight` が失敗する、または仮想マシンが起動しない
 
-1. ホストの事前チェックを実行します。
+vphone は、M3 チップ以降を搭載し macOS 15.2 以降が動作する物理 Mac でのみ動作します。使用している `VPhone.bundle` から事前チェックを実行します。
 
-   ```sh
-   vphone-cli host preflight
-   ```
+```sh
+vphone-cli host preflight
+```
 
-   CLI はエンタイトルメントを持たないため強制終了されずに動作を続け、署名された `vphone-vm` を AMFI が拒否した理由を説明できます。
-2. バンドルをビルドし直した場合は、cdhash が変わっています。[ホストの設定](../get-started/host-setup.md)の説明に従い、同梱のヘルパーで新しいバイナリを許可してください。
-
-## `Virtualization is not available on this hardware`
-
-PV=3 のゲストは入れ子にできません。別の macOS 仮想マシンの中ではなく、Apple Silicon Mac で直接起動してください。
+足りないものが表示されます。`vphone-hv` は M1 または M2 搭載の Mac や macOS の仮想マシン内では動作しません。M1 と M2 では 2.x のリリースを使ってください。[ダウンロード](../get-started/downloads.md#バージョン-2x)をご覧ください。`com.apple.security.hypervisor` エンタイトルメントのない `vphone-hv` は、破損したバンドルか署名し直されたバンドルのものです。バンドルをインストールし直してください。
 
 ## `vm create` が vphoned の成功を表示したのに、仮想マシンが実行されていない
 
@@ -33,7 +28,7 @@ vphone-cli vm launch <name>
 
 ## アプリが `EXC_GUARD` / `GUARD_TYPE_MACH_PORT` で終了する
 
-カーネルパッチ `kernel-boot-thread_guard_violation` は、致命的な Mach ポートガードの通知を止めます。このパッチは起動に必要な iOS 18 ベースでのみ適用され、そこではすべてのプリセットでオンになっています。ほかのベースでは選択できないため、26.x ベースでこのガードに引っかかるアプリは引き続き終了します。[issue #291](https://github.com/Lakr233/vphone-cli/issues/291) をご覧ください。
+カーネルパッチ `kernel-boot-thread_guard_violation` は、致命的な Mach ポートガードの通知を止めます。このパッチは iOS 16、17、18 ベースでのみ適用されます。iOS 18 ベースでは起動に必要で、そこではすべてのプリセットでオンになっています。ほかのベースでは選択できないため、26.x ベースでこのガードに引っかかるアプリは引き続き終了します。[issue #291](https://github.com/Lakr233/vphone-cli/issues/291) をご覧ください。
 
 ## 復元または初回起動に失敗する
 
@@ -51,7 +46,7 @@ vphone-cli vm launch <name>
 
 CoreDevice はゲストを有線デバイスとしてペアリングしますが、そのトンネルを維持するのは、いずれかのプログラムがトンネルを使っている間だけです。トンネルがないと、`xcrun xctrace list devices` ではゲストが「Devices Offline」に表示され、`xctrace record --device <UDID>` はデバイスの起動を待ち、約 30 秒であきらめます。Instruments が接続を提案するのはネットワークデバイスだけで、有線デバイスには提案しません。
 
-ゲストの実行中は `vphone-vm` にトンネルを開いたままにさせます。
+ゲストの実行中は `vphone-hv` にトンネルを開いたままにさせます。
 
 - 仮想マシンのウィンドウで **Diagnostics > Keep Developer Tunnel Open** を選びます。すぐに適用され、マシンに保存されます。
 - または、ターミナルで次を実行します。
@@ -62,7 +57,7 @@ CoreDevice はゲストを有線デバイスとしてペアリングしますが
 
   次回の起動から適用されます。`vm info` ではこの設定が `developer tunnel` として表示されます。
 
-vphoned が応答すると、`vphone-vm` はゲストに対して `/usr/bin/devicectl` を実行し、終了するたびに起動し直します。`/usr/bin/devicectl` のない Mac では、仮想マシンのログに `[developer-tunnel]` の行が 1 行表示され、トンネルは維持されません。
+vphoned が応答すると、`vphone-hv` はゲストに対して `/usr/bin/devicectl` を実行し、終了するたびに起動し直します。`/usr/bin/devicectl` のない Mac では、仮想マシンのログに `[developer-tunnel]` の行が 1 行表示され、トンネルは維持されません。
 
 この設定のない bundle では、代わりにターミナルからトンネルを維持できます。`vphone-cli vm info <name>` でゲストの UDID を確認し、次のコマンドを実行したままにします。
 

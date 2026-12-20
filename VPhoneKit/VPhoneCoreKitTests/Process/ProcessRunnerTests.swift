@@ -85,4 +85,21 @@ struct ProcessRunnerTests {
             URL(fileURLWithPath: "/bin/sh"), ["-c", "echo noise >&2; exit 7"], echo: false,
         ) == 7)
     }
+
+    @Test func `run foreground passes inherited file descriptors to child`() throws {
+        var pair: [Int32] = [-1, -1]
+        #expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0)
+        defer {
+            close(pair[0])
+            close(pair[1])
+        }
+        let childFD = pair[0]
+        let status = try VPhoneProcessRunner.runForeground(
+            URL(fileURLWithPath: "/bin/sh"),
+            ["-c", "test -e /dev/fd/\(childFD)"],
+            echo: false,
+            inheritedFileDescriptors: [childFD],
+        )
+        #expect(status == 0)
+    }
 }

@@ -14,7 +14,7 @@ import ArgumentParser
 import FirmwarePatcher
 import Foundation
 
-/// Run by the matching vphone-vm on a private copy of the running guest's
+/// Run by the matching vphone-hv on a private copy of the running guest's
 /// Preboot tree. Keep Image4 parsing in the unentitled firmware tool.
 struct VPhoneCustomFirmwareBluetoothAddressCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "sync-bluetooth-address", shouldDisplay: false)

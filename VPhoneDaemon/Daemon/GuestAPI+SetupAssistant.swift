@@ -66,14 +66,37 @@ extension GuestAPI {
         )
     }
 
+    private final class SetupAssistantMemo: @unchecked Sendable {
+        let lock = NSLock()
+        var completed = false
+    }
+
+    private static let setupAssistantMemo = SetupAssistantMemo()
+
+    static func invalidateSetupAssistantCache() {
+        setupAssistantMemo.lock.withLock { setupAssistantMemo.completed = false }
+    }
+
     /// Native preference policy, cheap enough for `/v1/health`. PineBoard
     /// requires the TV version and completion flag, not BYBuddyIOSCurrentVersion.
-    static func setupAssistantPending() -> Bool { setupAssistantState.pending }
+    static func setupAssistantPending() -> Bool {
+        if setupAssistantMemo.lock.withLock({ setupAssistantMemo.completed }) {
+            return false
+        }
+        let pending = setupAssistantState.pending
+        if !pending {
+            setupAssistantMemo.lock.withLock { setupAssistantMemo.completed = true }
+        }
+        return pending
+    }
 
     private static func setupAssistantStatus() throws -> [String: Any] {
         let processes = try listProcesses(filter: "Setup")["processes"] as? [[String: Any]] ?? []
         let pid = processes.first { $0["executable"] as? String == "/Applications/Setup.app/Setup" }?["pid"]
         let state = setupAssistantState
+        if !state.pending {
+            setupAssistantMemo.lock.withLock { setupAssistantMemo.completed = true }
+        }
         return [
             "pending": state.pending,
             "running": pid != nil,

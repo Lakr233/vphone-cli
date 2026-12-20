@@ -1,18 +1,17 @@
 import AppKit
 import Foundation
-import Virtualization
 import VPhoneCoreKit
 
 @MainActor
 class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     private var windowController: NSWindowController?
+    private weak var virtualMachine: VPhoneVirtualMachine?
     private weak var control: VPhoneGuestControl?
     private weak var virtualMachineView: VPhoneVirtualMachineView?
     private(set) var homePodDisplayView: VPhoneHomePodDisplayView?
     private var homePodGuest = false
     private var guestOSName = "iOS"
     private var restoredVisionOSVersion: String?
-    private(set) var touchIDMonitor: VPhoneTouchIDMonitor?
     private var homeButton: NSButton?
     private var foldButton: NSButton?
     /// An Apple TV's TV button: holding the titlebar button holds it in the
@@ -37,6 +36,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     private var keyStateObservers: [NSObjectProtocol] = []
     private var frameRateTimer: Timer?
     private var frameRateSampledAt: CFTimeInterval = 0
+    private var lastFrameCount: UInt64 = 0
     /// The guest's frame rate over the last second; nil while the display is off.
     private var frameRate: Int?
 
@@ -47,7 +47,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     var displayWindow: NSWindow? { windowController?.window }
 
     func showWindow(
-        for vm: VZVirtualMachine,
+        for vm: VPhoneVirtualMachine,
         screenWidth: Int,
         screenHeight: Int,
         screenScale: Double,
@@ -62,6 +62,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         restoredVisionOSVersion: String? = nil,
         foldableGuest: Bool = false,
     ) {
+        virtualMachine = vm
         self.control = control
         self.homePodGuest = homePodGuest
         guestOSName = if visionOSGuest {
@@ -78,9 +79,8 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         foldButton = nil
 
         let view = VPhoneVirtualMachineView()
-        view.virtualMachine = vm
+        view.hypervisorBackend = vm.hypervisorBackend
         view.hardwareKeyboardEnabled = hardwareKeyboardEnabled
-        view.capturesSystemKeys = hardwareKeyboardEnabled && !homePodGuest
         view.keySender = keySender
         view.control = control
         view.screenScale = CGFloat(screenScale)
@@ -191,9 +191,6 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
             homePodDisplayView.focusControls()
         } else {
             window.makeFirstResponder(view)
-            let monitor = VPhoneTouchIDMonitor()
-            monitor.start(control: control, window: window)
-            touchIDMonitor = monitor
         }
 
         // Poll vphoned status for the Home button and the subtitle
@@ -276,6 +273,25 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         return false
     }
 
+    func windowDidMiniaturize(_: Notification) {
+        virtualMachine?.hypervisorBackend.setUIVisible(false)
+    }
+
+    func windowDidDeminiaturize(_: Notification) {
+        virtualMachine?.hypervisorBackend.setUIVisible(true)
+        pollOrientation()
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        let visible = window.occlusionState.contains(.visible) && !window.isMiniaturized
+        virtualMachine?.hypervisorBackend.setUIVisible(visible)
+    }
+
+    func windowDidResize(_: Notification) {
+        virtualMachine?.hypervisorBackend.presentExistingFrame()
+    }
+
     /// Disconnect the old display and input devices before rebuilding the VM.
     func closeForRestart() {
         clearHomePodDisplay()
@@ -286,9 +302,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         keyStateObservers.forEach { NotificationCenter.default.removeObserver($0) }
         keyStateObservers.removeAll()
         NotificationCenter.default.removeObserver(self)
-        touchIDMonitor?.stop()
-        touchIDMonitor = nil
-        captureView?.virtualMachine = nil
+        captureView?.hypervisorBackend = nil
         captureView?.keySender = nil
         captureView?.control = nil
         captureView?.clipboardSync = nil
@@ -339,6 +353,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// turn.
     private func pollOrientation() {
         guard !orientationPollInFlight,
+              windowController?.window?.isMiniaturized != true,
               let control, control.isConnected, !control.isChangingOrientation,
               control.guestCapabilities.contains("display_orientation")
         else { return }
@@ -569,8 +584,8 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         frameRateTimer?.invalidate()
         frameRateTimer = nil
         frameRate = nil
-        if enabled, !homePodGuest, VPhoneFrameRateMeter.isAvailable {
-            _ = VPhoneFrameRateMeter.takeFrameCount()
+        if enabled, !homePodGuest, let hv = virtualMachine?.hypervisorBackend {
+            lastFrameCount = hv.frameCount
             frameRateSampledAt = CACurrentMediaTime()
             frameRate = 0
             frameRateTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -583,11 +598,14 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     }
 
     private func sampleFrameRate() {
-        guard frameRate != nil, let control else { return }
+        guard frameRate != nil, let control, let hv = virtualMachine?.hypervisorBackend else { return }
         let now = CACurrentMediaTime()
         let elapsed = now - frameRateSampledAt
         guard elapsed > 0 else { return }
-        frameRate = Int((Double(VPhoneFrameRateMeter.takeFrameCount()) / elapsed).rounded())
+        let current = hv.frameCount
+        let delta = Double(current >= lastFrameCount ? current - lastFrameCount : 0)
+        lastFrameCount = current
+        frameRate = Int((delta / elapsed).rounded())
         frameRateSampledAt = now
         updateSubtitle(control: control)
     }

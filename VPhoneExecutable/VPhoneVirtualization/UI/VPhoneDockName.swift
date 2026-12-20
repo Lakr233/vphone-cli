@@ -3,7 +3,7 @@ import Foundation
 
 /// Tells one guest's process from another's in the menu bar and the Dock.
 ///
-/// Every guest is a `vphone-vm` inside the same `VPhone.bundle`, so by default
+/// Every guest is a `vphone-hv` inside the same `VPhone.bundle`, so by default
 /// they all look and read alike.
 enum VPhoneDockName {
     private typealias CurrentASN = @convention(c) () -> Unmanaged<CFTypeRef>?

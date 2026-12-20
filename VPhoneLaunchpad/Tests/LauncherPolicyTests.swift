@@ -21,7 +21,7 @@ struct LauncherPolicyTests {
         let macOS = store + "/2.4.0/VPhone.bundle/Contents/MacOS"
         let cli = macOS + "/vphone-cli"
         try make(cli)
-        try make(macOS + "/vphone-vm")
+        try make(macOS + "/vphone-hv")
         try make(store + "/2.4.0/vphone-cli")
         try make(store + "/a/b/VPhone.bundle/Contents/MacOS/vphone-cli")
         try make(base + "/outside/VPhone.bundle/Contents/MacOS/vphone-cli")
@@ -87,7 +87,7 @@ struct LauncherPolicyTests {
         }
 
         // Only the vphone-cli of a bundle directly in the store.
-        for path in [base + "/outside/VPhone.bundle/Contents/MacOS/vphone-cli", macOS + "/vphone-vm",
+        for path in [base + "/outside/VPhone.bundle/Contents/MacOS/vphone-cli", macOS + "/vphone-hv",
                      store + "/2.4.0/vphone-cli", store + "/a/b/VPhone.bundle/Contents/MacOS/vphone-cli",
                      store + "/2.5.0/VPhone.bundle/Contents/MacOS/vphone-cli", "/bin/sh"]
         {

@@ -5,11 +5,12 @@ import Foundation
 /// The SEP boot ROM a machine starts its SEP core from: the file
 /// `romImages.avpSEPBooter` names.
 ///
-/// New machines run OpenSEP, an open-source ROM compatible with AVPSEPBooter
-/// that ships in `VPhone.bundle/Contents/Resources/OpenSEP/`. Machines created
-/// before it keep Apple's `AVPSEPBooter.vresearch1.bin`. Neither is patched:
-/// both load the personalised SEP firmware the restore sends and hand over to
-/// it (see `Research/Firmware/opensep_sep_rom.md`).
+/// Machines start their SEP from OpenSEP, an open-source ROM compatible with
+/// AVPSEPBooter that ships in `VPhone.bundle/Contents/Resources/OpenSEP/`.
+/// Machines created by 2.x may still name Apple's `AVPSEPBooter.vresearch1.bin`;
+/// boot resolves OpenSEP for them (`VPhoneHypervisorBootPlanner.resolveOpenSEP`).
+/// Neither is patched: both load the personalised SEP firmware the restore
+/// sends and hand over to it (see `Research/Firmware/opensep_sep_rom.md`).
 public enum VPhoneSEPROM: String, CaseIterable, Sendable {
     case openSEP = "opensep"
     case apple
@@ -48,9 +49,8 @@ public enum VPhoneSEPROM: String, CaseIterable, Sendable {
         return kind(of: image)
     }
 
-    /// The SEP ROM a machine folder boots: what its manifest names, or nil
-    /// when the manifest names none (vphone-vm then uses the framework's
-    /// built-in ROM) or the file cannot be read.
+    /// The SEP ROM a machine folder names: what its manifest records, or nil
+    /// when the manifest names none or the file cannot be read.
     public static func kind(ofMachineAt url: URL) -> VPhoneSEPROM? {
         guard let manifest = try? VPhoneVirtualMachineManifest.load(from: url.appendingPathComponent("config.plist")),
               let name = manifest.romImages?.avpSEPBooter,
@@ -61,10 +61,6 @@ public enum VPhoneSEPROM: String, CaseIterable, Sendable {
 
     // MARK: - Sources
 
-    /// Apple's SEP ROM, from Virtualization.framework.
-    public static let appleSource = URL(fileURLWithPath:
-        "/System/Library/Frameworks/Virtualization.framework/Versions/A/Resources/AVPSEPBooter.vresearch1.bin")
-
     /// The OpenSEP image in this bundle's resources. A source build outside
     /// the bundle reads the checked-in copy.
     public static func openSEPSource(resources: VPhoneResources = .resolve()) -> URL {
@@ -74,13 +70,5 @@ public enum VPhoneSEPROM: String, CaseIterable, Sendable {
         }
         return resources.base.appendingPathComponent(
             "VPhoneExecutable/VPhoneVirtualization/Resources/OpenSEP/OpenSEP.bin")
-    }
-
-    /// Where `vm new` copies this ROM from.
-    public func source(resources: VPhoneResources = .resolve()) -> URL {
-        switch self {
-        case .openSEP: Self.openSEPSource(resources: resources)
-        case .apple: Self.appleSource
-        }
     }
 }

@@ -273,13 +273,13 @@ jobs:
             | xcbeautify --quiet --disable-logging --renderer github-actions
 
       # Xcode before 27 drops arm64e.x1 without a warning, and M6 hosts need
-      # that slice of the AMFI allowlist tool and the kmutil shim.
+      # that slice of the kmutil shim.
       - name: Verify arm64e.x1 host slices
         if: needs.changes.outputs.bundle == 'true'
         run: |
           set -euo pipefail
           macos=.build/XcodeBundle/Build/Products/Debug/VPhone.bundle/Contents/MacOS
-          for name in vphone-escalator libvphone-kmutil-shim.dylib; do
+          for name in libvphone-kmutil-shim.dylib; do
             archs=" $(lipo -archs "$macos/$name") "
             echo "$name:$archs"
             for arch in arm64e arm64e.x1; do
@@ -417,10 +417,14 @@ jobs:
         if: needs.changes.outputs.guest_components == 'true'
         run: |
           make -j4 -C VPhoneGuestComponents \
+            test-attitude \
+            test-raw-motion \
+            test-gyroscope \
             test-hinge-sweep \
             test-bthci \
             test-mach-ports-compat \
             test-x1-task-exceptions \
+            test-x1-emulation \
             test-ios16-surface \
             test-ios18-gpu \
             test-ios16-lab-policy \

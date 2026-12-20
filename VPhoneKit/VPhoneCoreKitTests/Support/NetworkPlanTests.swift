@@ -1,20 +1,16 @@
 import Foundation
 import Testing
-import Virtualization
 @testable import VPhoneCoreKit
 
 /// Editing, validating and planning a VM's network: fixed addresses, MACs and
-/// port forwards, per mode and per host.
+/// port forwards, per mode.
 struct NetworkPlanTests {
     typealias NetworkConfig = VPhoneVirtualMachineManifest.NetworkConfig
     typealias IPv4Config = NetworkConfig.IPv4Config
     typealias PortForward = NetworkConfig.PortForward
 
-    private static let sharedSubnet = VPhoneIPv4Subnet(containing: VPhoneIPv4Address(192, 168, 64, 1), prefixLength: 24)!
-    private let host = VPhoneNetworkHost(sharedNATSubnet: sharedSubnet, sharedNATHost: VPhoneIPv4Address(192, 168, 64, 1))
-
     private func config(_ mode: NetworkConfig.NetworkMode, ip: IPv4Config? = nil, forwards: [PortForward]? = nil, mac: String = "") -> NetworkConfig {
-        NetworkConfig(mode: mode, macAddress: mac, bridgeInterface: mode == .bridged ? "en0" : nil, ipv4: ip, portForwards: forwards)
+        NetworkConfig(mode: mode, macAddress: mac, ipv4: ip, portForwards: forwards)
     }
 
     // MARK: - Parsing
@@ -65,71 +61,75 @@ struct NetworkPlanTests {
 
     // MARK: - nat
 
-    /// On the shared network the guest keeps the shared gateway, and vphoned
-    /// is asked to hold the address; no network of its own is needed.
-    @Test func `a nat address on the shared network is set in the guest`() throws {
-        let plan = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "192.168.64.50", prefixLength: 24)), host: host)
+    /// The userspace network serves the address over its own DHCP, and
+    /// vphoned is asked to hold it in the guest as well.
+    @Test func `a fixed nat address is set in the guest`() throws {
+        let plan = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "192.168.70.10", prefixLength: 24)))
         #expect(plan.attachment == .sharedNAT)
-        #expect(plan.forwardingAddress == VPhoneIPv4Address(192, 168, 64, 50))
+        #expect(plan.forwardingAddress == VPhoneIPv4Address(192, 168, 70, 10))
         guard case let .manual(address, subnet, router, dns) = plan.guestIPv4 else {
             Issue.record("expected a manual setting, got \(String(describing: plan.guestIPv4))")
             return
         }
-        #expect(address == VPhoneIPv4Address(192, 168, 64, 50))
+        #expect(address == VPhoneIPv4Address(192, 168, 70, 10))
         #expect(subnet.mask == VPhoneIPv4Address(255, 255, 255, 0))
-        #expect(router == VPhoneIPv4Address(192, 168, 64, 1))
+        #expect(router == VPhoneIPv4Address(192, 168, 70, 1))
         #expect(dns == [router])
     }
 
-    /// Only the shared network: a subnet of the VM's own stays reserved after
-    /// the VM exits, so it would work for one launch. A machine that reaches
-    /// its peers is held to vmnet's second shared network.
-    @Test func `a nat address off the shared network is refused`() {
-        #expect(throws: VPhoneNetworkingError.natAddressOffSharedNetwork(address: "192.168.70.10", shared: "192.168.65.0/24")) {
-            _ = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "192.168.70.10", prefixLength: 24)), host: host)
+    /// No vmnet shared network to stay on: any private subnet will do, with
+    /// the gateway at its first host.
+    @Test func `a nat address may be on any private subnet`() throws {
+        #expect(throws: Never.self) {
+            try VPhoneNetworking.validate(config(.nat, ip: IPv4Config(address: "10.0.0.5", prefixLength: 24)))
         }
-        #expect(throws: VPhoneNetworkingError.natAddressOffSharedNetwork(address: "192.168.64.50", shared: "192.168.64.0/24")) {
-            _ = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "192.168.64.50", prefixLength: 16)), host: host)
-        }
-    }
-
-    /// A Mac whose shared network was moved in vmnet's preferences.
-    @Test func `a moved shared network is followed`() throws {
-        let moved = try VPhoneNetworkHost(
-            sharedNATSubnet: #require(VPhoneIPv4Subnet(containing: VPhoneIPv4Address(10, 0, 5, 1), prefixLength: 24)),
-            sharedNATHost: VPhoneIPv4Address(10, 0, 5, 1),
-        )
-        let plan = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "10.0.5.20", prefixLength: 24)), host: moved)
-        guard case let .manual(_, _, router, _) = plan.guestIPv4 else {
+        let plan = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "192.168.64.50", prefixLength: 16)))
+        guard case let .manual(_, subnet, router, _) = plan.guestIPv4 else {
             Issue.record("expected a manual setting")
             return
         }
-        #expect(router == VPhoneIPv4Address(10, 0, 5, 1))
+        #expect(subnet.description == "192.168.0.0/16")
+        #expect(router == VPhoneIPv4Address(192, 168, 0, 1))
     }
 
-    @Test func `nat refuses a gateway the host does not hold`() {
-        #expect(throws: VPhoneNetworkingError.natRouterFixed(expected: "192.168.64.1", subnet: "192.168.64.0/24")) {
-            _ = try VPhoneNetworking.plan(
-                config(.nat, ip: IPv4Config(address: "192.168.64.50", prefixLength: 24, router: "192.168.64.2")),
-                host: host,
-            )
+    /// The gateway is the userspace network's own address, so any usable one
+    /// on the subnet will do.
+    @Test func `nat takes the gateway it is given`() throws {
+        let cfg = config(.nat, ip: IPv4Config(address: "192.168.70.10", prefixLength: 24, router: "192.168.70.2"))
+        let plan = try VPhoneNetworking.plan(cfg)
+        guard case let .manual(_, _, router, dns) = plan.guestIPv4 else {
+            Issue.record("expected a manual setting")
+            return
         }
+        #expect(router == VPhoneIPv4Address(192, 168, 70, 2))
+        #expect(dns == [router])
+        #expect(try VPhoneNetworking.userspaceConfiguration(for: cfg)?.hostAddress == router)
+    }
+
+    /// The guest reaches the Mac at the userspace network's gateway, which
+    /// carries it to the Mac's loopback.
+    @Test func `a nat guest reaches the Mac at the userspace gateway`() throws {
+        let dhcp = try VPhoneNetworking.plan(config(.nat))
+        #expect(dhcp.macAddressForGuest == VPhoneUserspaceNetworkConfiguration.default.hostAddress)
+        #expect(dhcp.macAddressForGuest == VPhoneIPv4Address(192, 168, 127, 1))
+        let fixed = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "10.0.0.5", prefixLength: 24)))
+        #expect(fixed.macAddressForGuest == VPhoneIPv4Address(10, 0, 0, 1))
     }
 
     @Test func `nat refuses public and unusable addresses`() {
         #expect(throws: VPhoneNetworkingError.addressNotPrivate(address: "8.8.8.8", mode: "nat")) {
-            _ = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "8.8.8.8", prefixLength: 24)), host: host)
+            _ = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "8.8.8.8", prefixLength: 24)))
         }
         #expect(throws: VPhoneNetworkingError.addressNotAssignable(address: "192.168.64.255", subnet: "192.168.64.0/24")) {
-            _ = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "192.168.64.255", prefixLength: 24)), host: host)
+            _ = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "192.168.64.255", prefixLength: 24)))
         }
         #expect(throws: VPhoneNetworkingError.routerIsGuestAddress("192.168.64.1")) {
-            _ = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "192.168.64.1", prefixLength: 24)), host: host)
+            _ = try VPhoneNetworking.plan(config(.nat, ip: IPv4Config(address: "192.168.64.1", prefixLength: 24)))
         }
     }
 
     @Test func `nat without an address stays on DHCP`() throws {
-        let plan = try VPhoneNetworking.plan(config(.nat, forwards: [PortForward(hostPort: 8022, guestPort: 22)]), host: host)
+        let plan = try VPhoneNetworking.plan(config(.nat, forwards: [PortForward(hostPort: 8022, guestPort: 22)]))
         #expect(plan.attachment == .sharedNAT)
         #expect(plan.guestIPv4 == .dhcp)
         // Forwards follow the address the guest reports.
@@ -137,13 +137,12 @@ struct NetworkPlanTests {
         #expect(plan.portForwards.count == 1)
     }
 
-    // MARK: - tunnel, bridged, none
+    // MARK: - tunnel, none
 
     /// The tunnel serves the address itself, so the guest stays on DHCP.
     @Test func `a tunnel address is served by the tunnel's DHCP`() throws {
         let plan = try VPhoneNetworking.plan(
             config(.tunnel, ip: IPv4Config(address: "10.20.0.5", prefixLength: 16, dns: ["1.1.1.1"])),
-            host: host,
         )
         guard case let .tunnel(configuration) = plan.attachment else {
             Issue.record("expected tunnel")
@@ -158,32 +157,15 @@ struct NetworkPlanTests {
     }
 
     @Test func `a tunnel without an address keeps the default`() throws {
-        let plan = try VPhoneNetworking.plan(config(.tunnel), host: host)
+        let plan = try VPhoneNetworking.plan(config(.tunnel))
         #expect(plan.attachment == .tunnel(.default))
         #expect(VPhoneUserspaceNetworkConfiguration.default.advertisedDNSServers == [VPhoneIPv4Address(192, 168, 127, 1)])
     }
 
-    @Test func `bridged takes any address and the gateway it is given`() throws {
-        let plan = try VPhoneNetworking.plan(
-            config(.bridged, ip: IPv4Config(address: "203.0.113.20", prefixLength: 24, router: "203.0.113.254", dns: ["203.0.113.53"])),
-            host: host,
-        )
-        #expect(plan.attachment == .bridged(interface: "en0"))
-        guard case let .manual(_, _, router, dns) = plan.guestIPv4 else {
-            Issue.record("expected a manual setting")
-            return
-        }
-        #expect(router == VPhoneIPv4Address(203, 0, 113, 254))
-        #expect(dns == [VPhoneIPv4Address(203, 0, 113, 53)])
-    }
-
     @Test func `forwards are refused where they cannot work`() {
         let forward = [PortForward(hostPort: 8022, guestPort: 22)]
-        #expect(throws: VPhoneNetworkingError.portForwardUnsupported(mode: "bridged")) {
-            _ = try VPhoneNetworking.plan(config(.bridged, forwards: forward), host: host)
-        }
         #expect(throws: VPhoneNetworkingError.portForwardUnsupported(mode: "none")) {
-            _ = try VPhoneNetworking.plan(config(.off, forwards: forward), host: host)
+            _ = try VPhoneNetworking.plan(config(.off, forwards: forward))
         }
     }
 
@@ -193,17 +175,17 @@ struct NetworkPlanTests {
             PortForward(hostAddress: "0.0.0.0", hostPort: 8022, guestPort: 2222),
         ]
         #expect(throws: VPhoneNetworkingError.duplicatePortForward("tcp:8022")) {
-            _ = try VPhoneNetworking.plan(config(.nat, forwards: clashing), host: host)
+            _ = try VPhoneNetworking.plan(config(.nat, forwards: clashing))
         }
         let distinct = [
             PortForward(hostPort: 8022, guestPort: 22),
             PortForward(transport: .udp, hostPort: 8022, guestPort: 22),
         ]
-        #expect(throws: Never.self) { _ = try VPhoneNetworking.plan(config(.nat, forwards: distinct), host: host) }
+        #expect(throws: Never.self) { _ = try VPhoneNetworking.plan(config(.nat, forwards: distinct)) }
     }
 
     @Test func `none plans no device`() throws {
-        let plan = try VPhoneNetworking.plan(config(.off, ip: IPv4Config(address: "192.168.64.50", prefixLength: 24)), host: host)
+        let plan = try VPhoneNetworking.plan(config(.off, ip: IPv4Config(address: "192.168.64.50", prefixLength: 24)))
         #expect(plan.attachment == .none)
         #expect(plan.guestIPv4 == nil)
     }
@@ -214,7 +196,6 @@ struct NetworkPlanTests {
         var current = try VPhoneNetworking.merge(
             into: .default,
             edit: VPhoneNetworkEdit(address: .fixed(address: "192.168.64.50", prefixLength: 24), dns: .some(["1.1.1.1"])),
-            host: host,
         )
         #expect(current.ipv4 == IPv4Config(address: "192.168.64.50", prefixLength: 24, dns: ["1.1.1.1"]))
 
@@ -222,41 +203,39 @@ struct NetworkPlanTests {
         current = try VPhoneNetworking.merge(
             into: current,
             edit: VPhoneNetworkEdit(address: .fixed(address: "192.168.64.60", prefixLength: 24)),
-            host: host,
         )
         #expect(current.ipv4?.dns == ["1.1.1.1"])
 
-        // A new subnet drops them (tunnel, which takes any private subnet).
+        // A new subnet drops them.
         current = try VPhoneNetworking.merge(
             into: current,
-            edit: VPhoneNetworkEdit(mode: .tunnel, address: .fixed(address: "192.168.70.10", prefixLength: 24)),
-            host: host,
+            edit: VPhoneNetworkEdit(address: .fixed(address: "192.168.70.10", prefixLength: 24)),
         )
         #expect(current.ipv4?.dns == nil)
 
-        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(address: .dhcp), host: host)
+        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(address: .dhcp))
         #expect(current.ipv4 == nil)
     }
 
     @Test func `gateway and DNS need an address`() {
         #expect(throws: VPhoneNetworkingError.settingWithoutAddress("--gateway")) {
-            _ = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(router: .some("192.168.64.1")), host: host)
+            _ = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(router: .some("192.168.64.1")))
         }
         #expect(throws: VPhoneNetworkingError.settingWithoutAddress("--dns")) {
-            _ = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(dns: .some(["1.1.1.1"])), host: host)
+            _ = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(dns: .some(["1.1.1.1"])))
         }
     }
 
     /// `--gateway auto` and `--dns auto` on a DHCP machine have nothing to undo.
     @Test func `returning the gateway and DNS to their defaults needs no address`() throws {
         let edit = VPhoneNetworkEdit(router: .some(nil), dns: .some(nil))
-        #expect(try VPhoneNetworking.merge(into: .default, edit: edit, host: host) == .default)
+        #expect(try VPhoneNetworking.merge(into: .default, edit: edit) == .default)
     }
 
     @Test func `a forward that is already there is not added again`() throws {
         let forward = PortForward(hostPort: 8022, guestPort: 22)
-        let once = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(addForwards: [forward]), host: host)
-        let twice = try VPhoneNetworking.merge(into: once, edit: VPhoneNetworkEdit(addForwards: [forward, forward]), host: host)
+        let once = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(addForwards: [forward]))
+        let twice = try VPhoneNetworking.merge(into: once, edit: VPhoneNetworkEdit(addForwards: [forward, forward]))
         #expect(twice.portForwards == [forward])
     }
 
@@ -267,28 +246,27 @@ struct NetworkPlanTests {
                 PortForward(hostPort: 8022, guestPort: 22),
                 PortForward(transport: .udp, hostPort: 5353, guestPort: 53),
             ]),
-            host: host,
         )
         #expect(current.portForwards?.count == 2)
 
-        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(removeForwards: ["8022"]), host: host)
+        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(removeForwards: ["8022"]))
         #expect(current.portForwards == [PortForward(transport: .udp, hostPort: 5353, guestPort: 53)])
 
         #expect(throws: VPhoneNetworkingError.portForwardNotFound("9999")) {
-            _ = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(removeForwards: ["9999"]), host: host)
+            _ = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(removeForwards: ["9999"]))
         }
 
-        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(clearForwards: true), host: host)
+        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(clearForwards: true))
         #expect(current.portForwards == nil)
     }
 
     @Test func `edits set and reset the MAC`() throws {
-        var current = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(mac: .fixed("02:AA:BB:CC:DD:EE")), host: host)
+        var current = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(mac: .fixed("02:AA:BB:CC:DD:EE")))
         #expect(current.macAddress == "02:aa:bb:cc:dd:ee")
-        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(mac: .random), host: host)
+        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(mac: .random))
         #expect(current.macAddress != "02:aa:bb:cc:dd:ee")
         #expect(VPhoneMACAddress(string: current.macAddress)?.isUnicast == true)
-        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(mac: .automatic), host: host)
+        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(mac: .automatic))
         #expect(current.macAddress.isEmpty)
     }
 
@@ -313,101 +291,46 @@ struct NetworkPlanTests {
     }
 
     @Test func `edits set and clear the mDNS name`() throws {
-        var current = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(localHostName: .some("lab-phone.local")), host: host)
+        var current = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(localHostName: .some("lab-phone.local")))
         #expect(current.localHostName == "lab-phone")
-        let plan = try VPhoneNetworking.plan(current, host: host)
+        let plan = try VPhoneNetworking.plan(current)
         #expect(plan.localHostName == "lab-phone")
-        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(localHostName: .some(nil)), host: host)
+        current = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(localHostName: .some(nil)))
         #expect(current.localHostName == nil)
         #expect(throws: VPhoneNetworkingError.invalidLocalHostName("lab_phone")) {
-            _ = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(localHostName: .some("lab_phone")), host: host)
+            _ = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(localHostName: .some("lab_phone")))
         }
     }
 
     /// The guest also announces over its USB link to the Mac, so the name
     /// applies without a NIC too.
     @Test func `a VM without a NIC keeps its mDNS name`() throws {
-        let plan = try VPhoneNetworking.plan(NetworkConfig(mode: .off, macAddress: "", localHostName: "lab-phone"), host: host)
+        let plan = try VPhoneNetworking.plan(NetworkConfig(mode: .off, macAddress: "", localHostName: "lab-phone"))
         #expect(plan.localHostName == "lab-phone")
     }
 
     // MARK: - The Mac's name in the guest
 
     @Test func `the Mac's name points where the guest reaches the Mac`() throws {
-        // A nat guest reaches its peers by default, on vmnet's second network.
-        let nat = try VPhoneNetworking.plan(config(.nat), host: host)
+        let nat = try VPhoneNetworking.plan(config(.nat))
         #expect(VPhoneNetworking.macStaticNames(plan: nat, macName: "Lab-Mac") == [
-            .init(address: VPhoneIPv4Address(192, 168, 65, 1), names: ["Lab-Mac.local"]),
+            .init(address: VPhoneIPv4Address(192, 168, 127, 1), names: ["Lab-Mac.local"]),
         ])
-        let tunnel = try VPhoneNetworking.plan(config(.tunnel), host: host)
+        let tunnel = try VPhoneNetworking.plan(config(.tunnel))
         #expect(VPhoneNetworking.macStaticNames(plan: tunnel, macName: "Lab-Mac").first?.address == VPhoneIPv4Address(192, 168, 127, 1))
-        let bridged = try VPhoneNetworking.plan(config(.bridged), host: host)
-        #expect(VPhoneNetworking.macStaticNames(plan: bridged, macName: "Lab-Mac").isEmpty)
-        #expect(VPhoneNetworking.macStaticNames(plan: bridged, macName: "Lab-Mac", bridgedAddress: VPhoneIPv4Address(10, 0, 0, 7)).first?.address == VPhoneIPv4Address(10, 0, 0, 7))
-        let none = try VPhoneNetworking.plan(config(.off), host: host)
+        let none = try VPhoneNetworking.plan(config(.off))
         #expect(VPhoneNetworking.macStaticNames(plan: none, macName: "Lab-Mac").isEmpty)
         #expect(VPhoneNetworking.macStaticNames(plan: nat, macName: nil).isEmpty)
     }
 
     /// On by default and stored as an absent key, so only `off` reaches the plist.
     @Test func `the Mac's name can be turned off`() throws {
-        let off = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(resolvesMacName: false), host: host)
+        let off = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(resolvesMacName: false))
         #expect(off.resolvesMacName == false)
-        #expect(try VPhoneNetworking.macStaticNames(plan: VPhoneNetworking.plan(off, host: host), macName: "Lab-Mac").isEmpty)
-        let on = try VPhoneNetworking.merge(into: off, edit: VPhoneNetworkEdit(resolvesMacName: true), host: host)
+        #expect(try VPhoneNetworking.macStaticNames(plan: VPhoneNetworking.plan(off), macName: "Lab-Mac").isEmpty)
+        let on = try VPhoneNetworking.merge(into: off, edit: VPhoneNetworkEdit(resolvesMacName: true))
         #expect(on.resolvesMacName == nil)
-        #expect(try VPhoneNetworking.plan(on, host: host).resolvesMacName)
-    }
-
-    /// NAT machines reach each other unless one opts out; the switch is
-    /// stored like the Mac's name, and only `nat` has it.
-    @Test func `nat machines reach each other unless one opts out`() throws {
-        #expect(try VPhoneNetworking.plan(.default, host: host).reachesPeers)
-        let off = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(reachesPeers: false), host: host)
-        #expect(off.reachesPeers == false)
-        #expect(try !VPhoneNetworking.plan(off, host: host).reachesPeers)
-        let on = try VPhoneNetworking.merge(into: off, edit: VPhoneNetworkEdit(reachesPeers: true), host: host)
-        #expect(on.reachesPeers == true)
-        let tunnel = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(mode: .tunnel), host: host)
-        #expect(try !VPhoneNetworking.plan(tunnel, host: host).reachesPeers)
-    }
-
-    /// Peers are on vmnet's second shared network, the block after the first.
-    @Test func `a machine that reaches its peers is on the second shared network`() throws {
-        #expect(host.peerNATSubnet.description == "192.168.65.0/24")
-        #expect(host.peerNATHost == VPhoneIPv4Address(192, 168, 65, 1))
-        #expect(try VPhoneNetworking.plan(.default, host: host).macAddressForGuest == host.peerNATHost)
-        let off = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(reachesPeers: false), host: host)
-        #expect(try VPhoneNetworking.plan(off, host: host).macAddressForGuest == host.sharedNATHost)
-
-        // A fixed address follows: on the second network with peers, on the
-        // first without.
-        let peer = try VPhoneNetworking.merge(
-            into: .default, edit: VPhoneNetworkEdit(address: .fixed(address: "192.168.65.50", prefixLength: 24)), host: host,
-        )
-        #expect(try VPhoneNetworking.plan(peer, host: host).reachesPeers)
-        #expect(throws: VPhoneNetworkingError.self) {
-            try VPhoneNetworking.merge(into: off, edit: VPhoneNetworkEdit(address: .fixed(address: "192.168.65.50", prefixLength: 24)), host: host)
-        }
-
-        // A fixed address on the first network, set before peers existed,
-        // keeps that machine isolated, unless it asks for its peers.
-        let shared = try VPhoneNetworking.merge(
-            into: .default, edit: VPhoneNetworkEdit(address: .fixed(address: "192.168.64.50", prefixLength: 24)), host: host,
-        )
-        #expect(try !VPhoneNetworking.plan(shared, host: host).reachesPeers)
-        #expect(!VPhoneNetworking.reachesPeers(shared, host: host))
-        #expect(throws: VPhoneNetworkingError.self) {
-            try VPhoneNetworking.merge(into: shared, edit: VPhoneNetworkEdit(reachesPeers: true), host: host)
-        }
-    }
-
-    @Test func `a NAT attachment can drop its isolation`() throws {
-        let nat = VZNATNetworkDeviceAttachment()
-        #expect(nat.responds(to: NSSelectorFromString("_setInterfaceIsolationEnabled:")))
-        try VPhoneNetworking.setInterfaceIsolation(false, of: nat)
-        let device = try VPhoneNetworking.makeNetworkDevice(VPhoneNetworking.plan(.default, host: host))
-        #expect(device.configuration?.attachment is VZNATNetworkDeviceAttachment)
+        #expect(try VPhoneNetworking.plan(on).resolvesMacName)
     }
 
     // MARK: - Guest setting
@@ -461,13 +384,13 @@ struct NetworkPlanTests {
     // MARK: - intercept is tunnel-only
 
     @Test func `intercept outside tunnel mode is rejected`() throws {
-        for mode in [NetworkConfig.NetworkMode.nat, .bridged, .off] {
+        for mode in [NetworkConfig.NetworkMode.nat, .off] {
             let withEndpoint = config(mode).with(intercept: "127.0.0.1:1080")
             #expect(throws: VPhoneNetworkingError.self) {
-                _ = try VPhoneNetworking.plan(withEndpoint, host: host)
+                _ = try VPhoneNetworking.plan(withEndpoint)
             }
             do {
-                _ = try VPhoneNetworking.plan(withEndpoint, host: host)
+                _ = try VPhoneNetworking.plan(withEndpoint)
                 Issue.record("expected plan() to throw for intercept in \(mode)")
             } catch let error as VPhoneNetworkingError {
                 #expect(error.description.contains("tunnel mode"))
@@ -476,7 +399,7 @@ struct NetworkPlanTests {
             // interceptBlockQUIC alone (no intercept) is equally tunnel-only.
             let withQUIC = config(mode).with(interceptBlockQUIC: true)
             do {
-                _ = try VPhoneNetworking.plan(withQUIC, host: host)
+                _ = try VPhoneNetworking.plan(withQUIC)
                 Issue.record("expected plan() to throw for interceptBlockQUIC in \(mode)")
             } catch let error as VPhoneNetworkingError {
                 #expect(error.description.contains("tunnel mode"))
@@ -487,27 +410,27 @@ struct NetworkPlanTests {
 
     @Test func `intercept in tunnel mode is accepted`() throws {
         let cfg = config(.tunnel).with(intercept: "127.0.0.1:1080", interceptBlockQUIC: true)
-        #expect(throws: Never.self) { _ = try VPhoneNetworking.plan(cfg, host: host) }
+        #expect(throws: Never.self) { _ = try VPhoneNetworking.plan(cfg) }
     }
 
     /// A set-but-unparseable `intercept` on a tunnel manifest throws the
     /// already-redacted `networkConfig.intercept:` error — it NEVER fails open
-    /// to a nil upstream / direct connect, and builds no userspace network.
+    /// to a nil upstream / direct connect, and yields no userspace network.
     /// The redacted message never leaks a literal password (`s3cret`).
     @Test func `unparseable intercept in tunnel mode fails closed`() throws {
         for bad in ["http://h:1", "socks5://${bogus}@h:1", "socks5://u:s3cret@h:0"] {
             let cfg = config(.tunnel).with(intercept: bad)
             do {
-                _ = try VPhoneNetworking.plan(cfg, host: host)
+                _ = try VPhoneNetworking.plan(cfg)
                 Issue.record("expected plan() to throw for intercept \"\(bad)\"")
             } catch let error as VPhoneVirtualMachineManifest.NetworkConfig.InterceptParseError {
                 #expect(error.description.contains("networkConfig.intercept:"))
                 #expect(!error.description.contains("s3cret"))
             }
-            // A fail-open path would still build the tunnel device; assert it
-            // throws instead, so no userspace network / forwarder is created.
+            // A fail-open path would still hand vphone-hv a userspace network;
+            // assert it throws instead, so no network / forwarder is created.
             #expect(throws: VPhoneVirtualMachineManifest.NetworkConfig.InterceptParseError.self) {
-                _ = try VPhoneNetworking.makeNetworkDevice(cfg)
+                _ = try VPhoneNetworking.userspaceConfiguration(for: cfg)
             }
         }
     }
@@ -518,13 +441,13 @@ struct NetworkPlanTests {
     /// and an edit that touches neither leaves it as it was.
     @Test func `an edit sets and clears the intercept endpoint`() throws {
         let base = config(.tunnel)
-        let set = try VPhoneNetworking.merge(into: base, edit: VPhoneNetworkEdit(intercept: .some("127.0.0.1:1080")), host: host)
+        let set = try VPhoneNetworking.merge(into: base, edit: VPhoneNetworkEdit(intercept: .some("127.0.0.1:1080")))
         #expect(set.intercept == "127.0.0.1:1080")
 
-        let cleared = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(intercept: .some(nil)), host: host)
+        let cleared = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(intercept: .some(nil)))
         #expect(cleared.intercept == nil)
 
-        let untouched = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(), host: host)
+        let untouched = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit())
         #expect(untouched.intercept == "127.0.0.1:1080")
     }
 
@@ -532,13 +455,13 @@ struct NetworkPlanTests {
     /// edit that touches neither leaves it.
     @Test func `an edit toggles QUIC blocking`() throws {
         let base = config(.tunnel)
-        let on = try VPhoneNetworking.merge(into: base, edit: VPhoneNetworkEdit(interceptBlockQUIC: true), host: host)
+        let on = try VPhoneNetworking.merge(into: base, edit: VPhoneNetworkEdit(interceptBlockQUIC: true))
         #expect(on.blockQUIC)
 
-        let off = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(interceptBlockQUIC: false), host: host)
+        let off = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(interceptBlockQUIC: false))
         #expect(!off.blockQUIC)
 
-        let untouched = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(), host: host)
+        let untouched = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit())
         #expect(untouched.blockQUIC)
     }
 
@@ -573,13 +496,13 @@ struct NetworkPlanTests {
     @Test func `the edit path accepts a credentialed URL and rejects bad schemes and tokens`() throws {
         let base = config(.tunnel)
         let set = try VPhoneNetworking.merge(
-            into: base, edit: VPhoneNetworkEdit(intercept: .some("socks5://u:p@127.0.0.1:1080")), host: host,
+            into: base, edit: VPhoneNetworkEdit(intercept: .some("socks5://u:p@127.0.0.1:1080")),
         )
         #expect(set.intercept == "socks5://u:p@127.0.0.1:1080")
 
         for bad in ["http://h:1", "socks5://${bogus}@h:1"] {
             #expect(throws: (any Error).self) {
-                _ = try VPhoneNetworking.merge(into: base, edit: VPhoneNetworkEdit(intercept: .some(bad)), host: host)
+                _ = try VPhoneNetworking.merge(into: base, edit: VPhoneNetworkEdit(intercept: .some(bad)))
             }
             // The config is unchanged: the throwing merge produced no value.
             #expect(base.intercept == nil)
@@ -635,7 +558,7 @@ struct NetworkPlanTests {
     @Test func `leaving tunnel mode clears interception and signals it`() throws {
         let set = config(.tunnel).with(intercept: "127.0.0.1:1080", interceptBlockQUIC: true)
 
-        let toNat = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(mode: .nat), host: host)
+        let toNat = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(mode: .nat))
         #expect(toNat.intercept == nil)
         #expect(!toNat.blockQUIC)
 
@@ -646,7 +569,7 @@ struct NetworkPlanTests {
         #expect(signal.intercept == nil)
         #expect(!signal.interceptBlockQUIC)
 
-        let stayTunnel = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(mode: .tunnel), host: host)
+        let stayTunnel = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(mode: .tunnel))
         #expect(stayTunnel.intercept == "127.0.0.1:1080")
         #expect(stayTunnel.blockQUIC)
     }
@@ -654,7 +577,7 @@ struct NetworkPlanTests {
     /// Setting `--intercept` or `--intercept-block-quic` while the resulting mode
     /// is not tunnel is a usage error naming the remedy; on tunnel it is accepted.
     @Test func `setting interception off tunnel is rejected and on tunnel accepted`() throws {
-        for mode in [NetworkConfig.NetworkMode.nat, .bridged, .off] {
+        for mode in [NetworkConfig.NetworkMode.nat, .off] {
             let base = config(mode)
             for edit in [VPhoneNetworkEdit(intercept: .some("127.0.0.1:1080")), VPhoneNetworkEdit(interceptBlockQUIC: true)] {
                 do {
@@ -666,7 +589,7 @@ struct NetworkPlanTests {
                 }
                 // merge rejects the same way, leaving the config untouched.
                 #expect(throws: VPhoneNetworkingError.self) {
-                    _ = try VPhoneNetworking.merge(into: base, edit: edit, host: host)
+                    _ = try VPhoneNetworking.merge(into: base, edit: edit)
                 }
                 #expect(base.intercept == nil)
                 #expect(!base.blockQUIC)
@@ -675,10 +598,10 @@ struct NetworkPlanTests {
 
         let tunnel = config(.tunnel)
         let withEndpoint = try VPhoneNetworking.merge(
-            into: tunnel, edit: VPhoneNetworkEdit(intercept: .some("127.0.0.1:1080")), host: host,
+            into: tunnel, edit: VPhoneNetworkEdit(intercept: .some("127.0.0.1:1080")),
         )
         #expect(withEndpoint.intercept == "127.0.0.1:1080")
-        let withQUIC = try VPhoneNetworking.merge(into: tunnel, edit: VPhoneNetworkEdit(interceptBlockQUIC: true), host: host)
+        let withQUIC = try VPhoneNetworking.merge(into: tunnel, edit: VPhoneNetworkEdit(interceptBlockQUIC: true))
         #expect(withQUIC.blockQUIC)
     }
 
@@ -686,7 +609,7 @@ struct NetworkPlanTests {
     /// changed intercept field signals that it takes effect on the next VM start.
     @Test func `the edit layer reports the tunnel conflict and the next-start signal`() throws {
         let conflict = "interception requires tunnel mode; set --network tunnel"
-        for mode in [NetworkConfig.NetworkMode.nat, .bridged, .off] {
+        for mode in [NetworkConfig.NetworkMode.nat, .off] {
             do {
                 _ = try VPhoneNetworking.resolveInterceptEdit(
                     current: config(mode), edit: VPhoneNetworkEdit(intercept: .some("127.0.0.1:1080")), newMode: mode,
@@ -713,7 +636,7 @@ struct NetworkPlanTests {
     /// `--no-intercept` clears only `intercept` and leaves `interceptBlockQUIC`.
     @Test func `clearing intercept leaves QUIC blocking alone`() throws {
         let set = config(.tunnel).with(intercept: "127.0.0.1:1080", interceptBlockQUIC: true)
-        let cleared = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(intercept: .some(nil)), host: host)
+        let cleared = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(intercept: .some(nil)))
         #expect(cleared.intercept == nil)
         #expect(cleared.blockQUIC)
     }
@@ -725,7 +648,7 @@ struct NetworkPlanTests {
     @Test func `UDP and DNS flags round-trip through the edit layer`() throws {
         let tunnel = config(.tunnel).with(intercept: "127.0.0.1:1080")
         let on = try VPhoneNetworking.merge(
-            into: tunnel, edit: VPhoneNetworkEdit(interceptUDP: true, interceptDNS: .some("1.1.1.1")), host: host,
+            into: tunnel, edit: VPhoneNetworkEdit(interceptUDP: true, interceptDNS: .some("1.1.1.1")),
         )
         #expect(on.udp)
         #expect(on.interceptDNS == "1.1.1.1")
@@ -736,12 +659,12 @@ struct NetworkPlanTests {
         #expect(resolution.interceptDNS == "1.1.1.1")
         #expect(resolution.takesEffectNextStart)
 
-        let untouched = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit(), host: host)
+        let untouched = try VPhoneNetworking.merge(into: on, edit: VPhoneNetworkEdit())
         #expect(untouched.udp)
         #expect(untouched.interceptDNS == "1.1.1.1")
 
         let off = try VPhoneNetworking.merge(
-            into: on, edit: VPhoneNetworkEdit(interceptUDP: false, interceptDNS: .some(nil)), host: host,
+            into: on, edit: VPhoneNetworkEdit(interceptUDP: false, interceptDNS: .some(nil)),
         )
         #expect(!off.udp)
         #expect(off.interceptUDP == nil)
@@ -777,7 +700,7 @@ struct NetworkPlanTests {
                 Issue.record("unexpected error \(error)")
             }
             #expect(throws: VPhoneNetworkingError.self) {
-                _ = try VPhoneNetworking.merge(into: config(.tunnel), edit: edit, host: host)
+                _ = try VPhoneNetworking.merge(into: config(.tunnel), edit: edit)
             }
         }
         // Setting them in the same edit as --no-intercept has no proxy either.
@@ -790,7 +713,7 @@ struct NetworkPlanTests {
     }
 
     @Test func `UDP or DNS outside tunnel mode is rejected by the edit layer and plan`() {
-        for mode in [NetworkConfig.NetworkMode.nat, .bridged, .off] {
+        for mode in [NetworkConfig.NetworkMode.nat, .off] {
             for edit in [VPhoneNetworkEdit(interceptUDP: true), VPhoneNetworkEdit(interceptDNS: .some("1.1.1.1"))] {
                 do {
                     _ = try VPhoneNetworking.resolveInterceptEdit(current: config(mode), edit: edit, newMode: mode)
@@ -803,7 +726,7 @@ struct NetworkPlanTests {
             }
             for cfg in [config(mode).with(interceptUDP: true), config(mode).with(interceptDNS: .some("1.1.1.1"))] {
                 do {
-                    _ = try VPhoneNetworking.plan(cfg, host: host)
+                    _ = try VPhoneNetworking.plan(cfg)
                     Issue.record("expected plan() to throw in \(mode)")
                 } catch let error as VPhoneNetworkingError {
                     #expect(error.description == "interception requires tunnel mode; set --network tunnel")
@@ -816,14 +739,14 @@ struct NetworkPlanTests {
 
     @Test func `plan rejects UDP or DNS without a proxy and a stored non-IPv4 resolver`() throws {
         do {
-            _ = try VPhoneNetworking.plan(config(.tunnel).with(interceptUDP: true), host: host)
+            _ = try VPhoneNetworking.plan(config(.tunnel).with(interceptUDP: true))
             Issue.record("expected plan() to throw without a proxy")
         } catch let error as VPhoneNetworkingError {
             #expect(error.description == needsProxy)
         }
         do {
             _ = try VPhoneNetworking.plan(
-                config(.tunnel).with(intercept: "127.0.0.1:1080", interceptDNS: .some("banana")), host: host,
+                config(.tunnel).with(intercept: "127.0.0.1:1080", interceptDNS: .some("banana")),
             )
             Issue.record("expected plan() to throw for a bad stored resolver")
         } catch let error as VPhoneNetworkingError {
@@ -833,14 +756,14 @@ struct NetworkPlanTests {
 
     @Test func `plan hands UDP and DNS to the userspace configuration`() throws {
         let cfg = config(.tunnel).with(intercept: "127.0.0.1:1080", interceptUDP: true, interceptDNS: .some("1.1.1.1"))
-        guard case let .tunnel(configuration) = try VPhoneNetworking.plan(cfg, host: host).attachment else {
+        guard case let .tunnel(configuration) = try VPhoneNetworking.plan(cfg).attachment else {
             Issue.record("expected a tunnel attachment")
             return
         }
         #expect(configuration.interceptUDP)
         #expect(configuration.interceptDNS == VPhoneIPv4Address(1, 1, 1, 1))
 
-        guard case let .tunnel(plain) = try VPhoneNetworking.plan(config(.tunnel), host: host).attachment else {
+        guard case let .tunnel(plain) = try VPhoneNetworking.plan(config(.tunnel)).attachment else {
             Issue.record("expected a tunnel attachment")
             return
         }
@@ -851,13 +774,13 @@ struct NetworkPlanTests {
     @Test func `no-intercept and leaving tunnel clear UDP and DNS`() throws {
         let set = config(.tunnel).with(intercept: "127.0.0.1:1080", interceptBlockQUIC: true, interceptUDP: true, interceptDNS: .some("1.1.1.1"))
 
-        let cleared = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(intercept: .some(nil)), host: host)
+        let cleared = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(intercept: .some(nil)))
         #expect(cleared.intercept == nil)
         #expect(!cleared.udp)
         #expect(cleared.interceptDNS == nil)
         #expect(cleared.blockQUIC)
 
-        let toNat = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(mode: .nat), host: host)
+        let toNat = try VPhoneNetworking.merge(into: set, edit: VPhoneNetworkEdit(mode: .nat))
         #expect(!toNat.udp)
         #expect(toNat.interceptDNS == nil)
     }

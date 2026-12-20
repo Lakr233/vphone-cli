@@ -13,7 +13,7 @@ struct MachineTemplatesTests {
     private struct Fixture {
         let root: URL
         let library: VPhoneLibrary
-        let rom: URL
+        let resources: VPhoneResources
 
         func cleanUp() {
             try? FileManager.default.removeItem(at: root)
@@ -24,17 +24,20 @@ struct MachineTemplatesTests {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let rom = root.appendingPathComponent("rom.bin")
-        try Data([0xAA]).write(to: rom)
-        return Fixture(root: root, library: VPhoneLibrary(root: root.appendingPathComponent("machines")), rom: rom)
+        return try Fixture(
+            root: root,
+            library: VPhoneLibrary(root: root.appendingPathComponent("machines")),
+            resources: .romFixture(in: root),
+        )
     }
 
     /// A stopped machine with the files a created one has.
     @discardableResult
     private func makeMachine(_ name: String, in fixture: Fixture, library: VPhoneLibrary? = nil) throws -> VPhoneBundle {
         let bundle = try VPhoneBundleOperations.create(
-            .init(name: name, cpuCount: 4, memoryMB: 4096, diskSizeGB: 1, romSource: fixture.rom, sepromSource: fixture.rom),
+            .init(name: name, cpuCount: 4, memoryMB: 4096, diskSizeGB: 1),
             in: library ?? fixture.library,
+            resources: fixture.resources,
         )
         try Data([0xD1, 0x5C, 0x00, 0x01]).write(to: bundle.url.appendingPathComponent("Disk.img"))
         try Data([0x5E, 0x90]).write(to: bundle.url.appendingPathComponent("SEPStorage"))

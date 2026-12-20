@@ -3,7 +3,7 @@ import Foundation
 
 /// The host screen API, `GET /v1/host/screen` on the `--api-listen` proxy.
 ///
-/// The VM's own display is captured and encoded by `vphone-vm` itself, so the
+/// The VM's own display is captured and encoded by `vphone-hv` itself, so the
 /// guest does no work for it: no screenshot, no JPEG, no base64. The client
 /// pulls one frame per request, which keeps its own pacing and flow control.
 ///

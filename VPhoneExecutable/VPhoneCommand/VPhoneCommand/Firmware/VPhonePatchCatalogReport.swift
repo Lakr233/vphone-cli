@@ -450,7 +450,7 @@ public struct VPhonePatchCatalogReport: Sendable {
                 "run `vphone-cli fw patch \(vm)`; it takes effect at the next boot."
                     + " It needs the VM's restore tree (kept with `--keep-artifacts`)."
             case .updateKernel:
-                "run `sudo vphone-cli cfw update-kernel \(vm)` with the machine off;"
+                "run `vphone-cli cfw update-kernel \(vm)` with the machine off;"
                     + " it re-patches the kernelcache and keeps the guest's data (no restore)."
             case .restore where part == VPhoneFirmwareComponent.iBSS.rawValue
                 || part == VPhoneFirmwareComponent.iBEC.rawValue:
@@ -458,7 +458,7 @@ public struct VPhonePatchCatalogReport: Sendable {
             case .restore:
                 "only a restore writes \(part), and a restore erases the guest's data: there is no in-place one."
             case .updateEnvironment:
-                "run `sudo vphone-cli cfw update-environment \(vm)`"
+                "run `vphone-cli cfw update-environment \(vm)`"
                     + " (in Launchpad: Update Guest Environment), with the machine off."
             }
             lines.append("  \(part): \(step)")

@@ -10,7 +10,7 @@
 vphone-cli vm launch myphone --api-listen 127.0.0.1:8765
 ```
 
-虚拟机启动后，`vphone-vm` 会打印地址和 token：
+虚拟机启动后，`vphone-hv` 会打印地址和 token：
 
 ```text
 [api] HTTP/WebSocket API: http://127.0.0.1:8765
@@ -28,7 +28,7 @@ vphone-cli vm launch myphone --api-listen 127.0.0.1:8765
 
 ## Token
 
-每次启动都会生成新的 token：32 个随机字节，以十六进制表示。要使用固定的 token，请在启动前设置 `VPHONE_API_TOKEN`；`vphone-cli vm launch` 会把自己的环境变量传给 `vphone-vm`。该值必须是 16 到 256 个 `A-Z a-z 0-9 - . _ ~` 中的字符；其他非空值都会导致启动中止。
+每次启动都会生成新的 token：32 个随机字节，以十六进制表示。要使用固定的 token，请在启动前设置 `VPHONE_API_TOKEN`；`vphone-cli vm launch` 会把自己的环境变量传给 `vphone-hv`。该值必须是 16 到 256 个 `A-Z a-z 0-9 - . _ ~` 中的字符；其他非空值都会导致启动中止。
 
 token 可以用以下任意一种方式发送：
 

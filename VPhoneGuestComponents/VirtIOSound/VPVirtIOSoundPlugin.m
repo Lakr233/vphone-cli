@@ -36,7 +36,7 @@
 // and one that vphoned keeps, read at load, again when vphoned posts
 // `com.vphone.audio.host-latency`, and at each speaker start:
 //   VPhoneVirtIOSoundHostLatency     seconds the Mac's output device adds after
-//                                    its mixer (vphone-vm sends it with
+//                                    its mixer (vphone-hv sends it with
 //                                    `audio.host_latency`), added to the
 //                                    speaker's output latency; 0 to 1
 

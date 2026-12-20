@@ -106,7 +106,8 @@ Two routes with different meaning. Not `devicectl`: `xcrun devicectl device
 install app` times out against vphone guests.
 
 - **Through installd** (what Xcode does; exercises the install gate):
-  `ideviceinstaller -u <UDID> install App.ipa`. UDID: `idevice_id -l` or `vm list`.
+  `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock ideviceinstaller -u <UDID> install App.ipa`.
+  The guest is not on the Mac's own usbmuxd. UDID: `vm list`.
 - **Through vphoned:** `apps.install '{"path":"/private/var/tmp/App.ipa"}'`,
   optional `registration:"System"` and `cert_path`. `path` is a **guest** path
   and vphoned **deletes the file after installing**. It re-signs the bundle,

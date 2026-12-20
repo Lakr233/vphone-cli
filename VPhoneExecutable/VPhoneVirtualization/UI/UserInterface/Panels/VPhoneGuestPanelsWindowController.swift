@@ -12,6 +12,7 @@ enum VPhoneGuestPanel: CaseIterable {
     case crashLogs
     case services
     case controls
+    case accelerometer, magnetometer, altimeter
     case gyroscope
     case attitude
     case foldPosture
@@ -25,6 +26,8 @@ enum VPhoneGuestPanel: CaseIterable {
         case .console, .crashLogs: "logs"
         case .services: "services"
         case .controls: "display"
+        case .accelerometer, .magnetometer: "motion_vectors"
+        case .altimeter: "motion_altimeter"
         case .gyroscope: "motion_gyroscope_toggle"
         case .attitude: "motion_attitude"
         case .foldPosture: "device_pose"
@@ -119,6 +122,34 @@ final class VPhoneGuestPanelsWindowController {
                 size: NSSize(width: 480, height: 640),
                 minSize: NSSize(width: 460, height: 400),
             ) { VPhoneControlsView(model: model) }
+        case .altimeter:
+            let model = VPhoneMotionModel(
+                ranges: VPhoneMotionSensor.altimeter.ranges,
+                barometric: true,
+                rejectionMessage: "Guest did not apply the sensor configuration",
+                read: { try await control.altimeter() },
+                write: { try await control.altimeter($0) },
+            )
+            return VPhoneGuestToolWindow(
+                title: VPhoneLocalization.text("Barometer & Altimeter"),
+                autosaveName: "vphone-panel-altimeter",
+                size: NSSize(width: 460, height: 380),
+                minSize: NSSize(width: 400, height: 340),
+            ) { VPhoneMotionView(model: model, sensor: .altimeter, connected: { control.isConnected }) }
+        case .accelerometer, .magnetometer:
+            let sensor: VPhoneMotionSensor = panel == .accelerometer ? .accelerometer : .magnetometer
+            let model = VPhoneMotionModel(
+                ranges: sensor.ranges,
+                rejectionMessage: "Guest did not apply the sensor configuration",
+                read: { try await control.motionVector(sensor.identifier) },
+                write: { try await control.motionVector(sensor.identifier, value: $0) },
+            )
+            return VPhoneGuestToolWindow(
+                title: VPhoneLocalization.text(panel == .accelerometer ? "Accelerometer" : "Magnetometer"),
+                autosaveName: "vphone-panel-" + sensor.identifier,
+                size: NSSize(width: 460, height: 440),
+                minSize: NSSize(width: 400, height: 380),
+            ) { VPhoneMotionView(model: model, sensor: sensor, connected: { control.isConnected }) }
         case .gyroscope:
             let model = VPhoneMotionModel(
                 read: { try await control.readGyroscope() },

@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import ImageIO
-import Virtualization
 import VPhoneCoreKit
 
 // MARK: - Host Control Socket
@@ -55,19 +54,21 @@ import VPhoneCoreKit
 ///   {"t":"balloon"}                             → VirtIO memory balloon telemetry in `"result"`
 ///   {"t":"balloon","target_mb":4096}            → set target guest RAM in MiB (pauses auto unless `"auto":true`)
 ///   {"t":"balloon","min_mb":4096,"auto":true}   → set elastic floor in MiB and enable closed-loop watermark control
+///   {"t":"battery"}                             → synthetic battery / power-source status in `"result"`
+///   {"t":"battery","sync":true}                 → re-enable host Mac battery & Low Power Mode sync
+///   {"t":"battery","charge":80,"external_power":true,"charging":false}
+///                                               → set manual battery override (0..100%, AC/battery, charging/hold)
 ///   {"t":"pause"}                               → stops the guest where it is (see `VPhoneVirtualMachine.pause()`);
 ///                                                 requests that need the guest fail until `{"t":"resume"}`.
 ///                                                 Both do nothing when the guest is already so, and send no
 ///                                                 screen image. `"result"` has `paused`, and `paused_seconds`
 ///                                                 while paused
 ///   {"t":"memory.dump","path":"/abs/new/folder"}
-///                                               → saves the guest's memory cores (see `VPhoneMemoryDump`)
-///                                                 into a new folder; the guest pauses while they are
-///                                                 taken. `"result"` lists each core's `file`, `bytes` and
-///                                                 `stored_bytes`, with `capture_seconds` and `write_seconds`
-///   {"t":"memory.dump","path":"/abs/new/folder","physical":true}
 ///                                               → saves the guest's RAM by guest physical address as
-///                                                 `physical.elf` (see `VPhonePhysicalMemoryDump`)
+///                                                 `physical.elf` in a new folder (see
+///                                                 `VPhonePhysicalMemoryDump`); the guest pauses while it
+///                                                 is written. `"result"` has `file`, `bytes`,
+///                                                 `stored_bytes` and `paused_seconds`
 ///   {"t":"process.dump","pid":123,"path":"/abs/new/folder","name":"SpringBoard"}
 ///                                               → saves one guest process's resident memory as a Mach-O
 ///                                                 core, read from the host through the guest kernel's page
@@ -79,12 +80,12 @@ import VPhoneCoreKit
 ///                                                 `live_threads` (threads with the registers of the vCPU
 ///                                                 running them), with `live_registers_error` when the
 ///                                                 kernel debug stub could not be read
-///                                               → with `physical`, and for `process.dump`, `"result"` also has
+///                                               → for both dumps, `"result"` also has
 ///                                                 `resume_error` when the dump was saved but the guest
 ///                                                 could not be resumed
 ///
-/// All commands except "screenshot", "rpc", "push", "pull", "network", "balloon",
-/// "memory.dump" and "process.dump" wait briefly then capture a compact screen image returned as
+/// All commands except "screenshot", "rpc", "push", "pull", "network", "balloon", "battery",
+/// "pause", "resume", "memory.dump" and "process.dump" wait briefly then capture a compact screen image returned as
 /// `"image":"<base64>"` in the response.
 /// Pass `"screen":false` to skip the capture; "rpc" captures only when sent
 /// `"screen":true`.
@@ -106,6 +107,8 @@ class VPhoneHostAutomationServer {
 
     private let socketPath: String
     private var listenFD: Int32 = -1
+    private var isStopped = false
+    private var inFlightTasks: [UUID: Task<Void, Never>] = [:]
     private let acceptQueue = DispatchQueue(label: "vphone.hostcontrol.accept")
     private nonisolated static let clientQueue = DispatchQueue(
         label: "vphone.hostcontrol.client",
@@ -117,6 +120,11 @@ class VPhoneHostAutomationServer {
     private weak var control: VPhoneGuestControl?
     /// For the `network` command; nil until the VM exists.
     weak var virtualMachine: VPhoneVirtualMachine?
+    /// For the `battery` command; nil in DFU mode or before the VM exists.
+    weak var batteryController: VPhoneBatteryController?
+    /// Powers off the process cleanly after `snapshot.save` with `"exit": true`,
+    /// bypassing the interactive quit prompt and guest VSOCK shutdown wait.
+    var onRequestImmediateExit: (() -> Void)?
 
     /// Matches vphoned's JSON body limit, so an `rpc` line is never refused
     /// here that the guest would accept.
@@ -148,6 +156,7 @@ class VPhoneHostAutomationServer {
         self.screenWidth = screenWidth
         self.screenHeight = screenHeight
 
+        isStopped = false
         unlink(socketPath)
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -205,6 +214,7 @@ class VPhoneHostAutomationServer {
     }
 
     func stop() {
+        isStopped = true
         if listenFD >= 0 {
             // Wake the blocked accept before a VM restart creates a new socket.
             shutdown(listenFD, SHUT_RDWR)
@@ -212,6 +222,36 @@ class VPhoneHostAutomationServer {
             listenFD = -1
         }
         unlink(socketPath)
+    }
+
+    /// Stops accepting new connections and awaits any in-flight command tasks
+    /// (e.g. screenshots or direct-mapped memory dumps) before tearing down the VM.
+    func stopAndDrain() async {
+        stop()
+        while !inFlightTasks.isEmpty {
+            let pending = Array(inFlightTasks.values)
+            for task in pending {
+                await task.value
+            }
+        }
+    }
+
+    private func handleClientCommand(fd: Int32, line: String) {
+        let taskID = UUID()
+        let task = Task { @MainActor [weak self] in
+            defer { self?.inFlightTasks.removeValue(forKey: taskID) }
+            let response: Data
+            if let self, !self.isStopped {
+                response = await self.respond(to: line)
+            } else {
+                response = Self.reply(ok: false, error: "host control stopped")
+            }
+            Self.clientQueue.async {
+                Self.write(response, to: fd)
+                close(fd)
+            }
+        }
+        inFlightTasks[taskID] = task
     }
 
     // MARK: - Commands
@@ -384,6 +424,27 @@ class VPhoneHostAutomationServer {
                 }
                 return Self.reply(ok: true, result: virtualMachine.balloonStatus)
 
+            case "battery":
+                guard virtualMachine != nil else {
+                    return Self.reply(ok: false, error: "the VM is not running")
+                }
+                guard let batteryController else {
+                    let hasMutation = json["sync"] != nil
+                        || json["charge"] != nil
+                        || json["external_power"] != nil
+                        || json["charging"] != nil
+                    if hasMutation {
+                        return Self.reply(ok: false, error: "synthetic battery control is unavailable in DFU mode")
+                    }
+                    return Self.reply(ok: true, result: [
+                        "has_battery": false,
+                        "dfu": true,
+                        "sync_with_host": false,
+                    ])
+                }
+                let updated = try batteryController.applyAutomationCommand(json)
+                return Self.reply(ok: true, result: updated)
+
             case "pause", "resume":
                 guard let virtualMachine else {
                     return Self.reply(ok: false, error: "the VM is not running")
@@ -394,6 +455,28 @@ class VPhoneHostAutomationServer {
                     try await virtualMachine.resume()
                 }
                 return Self.reply(ok: true, result: virtualMachine.pauseStatus)
+
+            case "snapshot.save":
+                guard let virtualMachine else {
+                    return Self.reply(ok: false, error: "the VM is not running")
+                }
+                guard let path = json["path"] as? String, path.hasPrefix("/") else {
+                    return Self.reply(ok: false, error: "snapshot.save requires an absolute path")
+                }
+                let exitAfter = (json["exit"] as? Bool) ?? false
+                let overwrite = (json["overwrite"] as? Bool) ?? false
+                try await virtualMachine.snapshotSave(to: path, overwrite: overwrite, keepPausedForExit: exitAfter)
+                if exitAfter {
+                    let requestExit = onRequestImmediateExit
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        if let requestExit {
+                            requestExit()
+                        } else {
+                            NSApp.terminate(nil)
+                        }
+                    }
+                }
+                return Self.reply(ok: true, result: ["path": path, "exit": exitAfter, "overwrite": overwrite])
 
             case "memory.dump":
                 guard let virtualMachine else {
@@ -406,36 +489,17 @@ class VPhoneHostAutomationServer {
                     )
                 }
                 let machine = URL(fileURLWithPath: socketPath).deletingLastPathComponent().lastPathComponent
-                if json["physical"] as? Bool == true {
-                    let dump = try await VPhonePhysicalMemoryDump.save(
-                        from: virtualMachine,
-                        machineName: machine,
-                        to: URL(fileURLWithPath: path).standardizedFileURL,
-                    )
-                    return Self.reply(ok: true, path: dump.folder.path, result: [
-                        "file": dump.file.path,
-                        "bytes": dump.bytes,
-                        "stored_bytes": dump.storedBytes,
-                        "paused_seconds": VPhoneMemoryDump.tenths(dump.pausedSeconds),
-                    ].merging(dump.resumeFailure.map { ["resume_error": $0] } ?? [:]) { $1 })
-                }
-                let dump = try await VPhoneMemoryDump.save(
+                let dump = try await VPhonePhysicalMemoryDump.save(
                     from: virtualMachine,
                     machineName: machine,
                     to: URL(fileURLWithPath: path).standardizedFileURL,
                 )
                 return Self.reply(ok: true, path: dump.folder.path, result: [
-                    "cores": dump.cores.map { core in
-                        [
-                            "name": core.name,
-                            "file": core.file.path,
-                            "bytes": core.bytes,
-                            "stored_bytes": core.storedBytes,
-                        ] as [String: Any]
-                    },
-                    "capture_seconds": VPhoneMemoryDump.tenths(dump.captureSeconds),
-                    "write_seconds": VPhoneMemoryDump.tenths(dump.writeSeconds),
-                ])
+                    "file": dump.file.path,
+                    "bytes": dump.bytes,
+                    "stored_bytes": dump.storedBytes,
+                    "paused_seconds": VPhoneMemoryDump.tenths(dump.pausedSeconds),
+                ].merging(dump.resumeFailure.map { ["resume_error": $0] } ?? [:]) { $1 })
 
             case "process.dump":
                 guard let virtualMachine else {
@@ -581,7 +645,7 @@ class VPhoneHostAutomationServer {
         }
         // A native VM view can still receive input while vphoned starts.
         let view = windowedView
-        let panel = view?.recordingGraphicsDisplay?.sizeInPixels ?? CGSize(width: screenWidth, height: screenHeight)
+        let panel = view?.displayPixelSize ?? virtualMachine?.displayPixelSize ?? CGSize(width: screenWidth, height: screenHeight)
         guard let orientation = guestOrientation ?? view?.displayedOrientation,
               let viewport = VPhoneDisplayViewport(
                   panel: panel, active: view?.activePanelPixels ?? panel, orientation: orientation,
@@ -608,14 +672,6 @@ class VPhoneHostAutomationServer {
         let jpeg: Data
         let frame: CGImage
         let source: DisplaySource?
-    }
-
-    private var screenshotDisplay: VZGraphicsDisplay? {
-        windowedView?.recordingGraphicsDisplay ?? virtualMachine?.virtualMachine.graphicsDevices.first?.displays.first
-    }
-
-    private var graphicsDisplays: [VZGraphicsDisplay] {
-        virtualMachine?.virtualMachine.graphicsDevices.flatMap(\.displays) ?? []
     }
 
     private func screenshotReply(_ json: [String: Any]) async throws -> Data {
@@ -833,18 +889,12 @@ class VPhoneHostAutomationServer {
     /// changes while the frame is being captured.
     private func losslessScreenshot() async throws -> LosslessCaptureOutcome {
         let before = try await automationInputGeometry()
-        guard before.active == before.panel, before.orientation == .portrait,
-              let display = screenshotDisplay
-        else { return .fallback }
-        func soleDisplay() -> Bool {
-            let displays = graphicsDisplays
-            return displays.count == 1 && displays.first === display && display === screenshotDisplay
-                && display.sizeInPixels == before.panel
-        }
-        guard soleDisplay() else { return .fallback }
+        guard before.active == before.panel, before.orientation == .portrait else { return .fallback }
+        guard let hv = virtualMachine?.hypervisorBackend else { return .fallback }
+        let (w, h) = hv.displaySize
+        guard CGSize(width: w, height: h) == before.panel else { return .fallback }
         let sourceBefore = await standardDisplaySource(panel: before.panel, displayed: before.panel, requirePortraitMode: true)
-        guard soleDisplay() else { throw HostControlError.inputGeometryUnavailable }
-        let frame = await VPhoneGraphicsDisplayCapture.capture(display)
+        let frame = hv.captureDisplayCGImage()
         let verifiedSource: DisplaySource?
         if let sourceBefore {
             guard let sourceAfter = await standardDisplaySource(
@@ -859,7 +909,7 @@ class VPhoneHostAutomationServer {
             verifiedSource = nil
         }
         let after = try await automationInputGeometry()
-        guard before == after, soleDisplay() else {
+        guard before == after else {
             throw HostControlError.inputGeometryUnavailable
         }
         guard let frame else { return .fallback }
@@ -870,7 +920,6 @@ class VPhoneHostAutomationServer {
     }
 
     private func automationScreenshotCapture() async throws -> JPEGScreenCapture {
-        let display = screenshotDisplay
         let before = try await automationInputGeometry()
         let sourceBefore = before.active == before.panel
             ? await standardDisplaySource(
@@ -894,7 +943,7 @@ class VPhoneHostAutomationServer {
             verifiedSource = nil
         }
         let after = try await automationInputGeometry()
-        guard before == after, display === screenshotDisplay else {
+        guard before == after else {
             throw HostControlError.inputGeometryUnavailable
         }
         guard let imageSource = CGImageSourceCreateWithData(jpeg as CFData, nil),
@@ -1030,11 +1079,14 @@ class VPhoneHostAutomationServer {
             return
         }
         Task { @MainActor in
-            let response = await controller?.respond(to: line)
-                ?? reply(ok: false, error: "host control stopped")
-            clientQueue.async {
-                write(response, to: fd)
-                close(fd)
+            if let controller {
+                controller.handleClientCommand(fd: fd, line: line)
+            } else {
+                let response = reply(ok: false, error: "host control stopped")
+                clientQueue.async {
+                    write(response, to: fd)
+                    close(fd)
+                }
             }
         }
     }

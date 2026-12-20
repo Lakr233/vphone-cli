@@ -37,7 +37,7 @@ bundle 中还附带一个 arm64e GPU 编译器插件。`fw prepare` 会在打补
 
 3. 继续运行 `fw patch`，它会从缓存中取用组合。以你的身份运行时，`fw patch` 也会自行构建组合；以 root 身份运行时，它只从缓存中取用。
 
-通过 `sudo` 运行的 `vm create` 会在恢复之前，以运行 `sudo` 的用户身份自行构建组合。
+`vm create` 会在恢复之前自行构建组合；通过 `sudo` 运行时，以运行 `sudo` 的用户身份构建。
 
 ## 链接组合的 kmutil
 

@@ -15,7 +15,7 @@ import Foundation
 /// keeps in the restore tree. What a device tree does not say — the panel's
 /// size and density — is recorded here.
 public struct VPhoneGuestDevice: Sendable, Equatable {
-    public enum Family: String, Codable, Sendable {
+    public enum Family: String, Codable, CaseIterable, Sendable {
         case iPhone
         case iPad
         case appleTV
@@ -40,6 +40,35 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         /// filesystem layout. Their user interfaces and device idioms differ.
         public var usesTVOS: Bool {
             self == .appleTV || self == .homePod || self == .homeView
+        }
+
+        /// Whether this guest OS family attaches the VirtIO memory balloon.
+        /// Only iOS and iPadOS attach the balloon; tvOS, HomePod, HomeView,
+        /// watchOS, and visionOS exclude it.
+        public var supportsVirtioMemoryBalloon: Bool {
+            switch self {
+            case .iPhone, .iPad: true
+            case .appleTV, .homePod, .homeView, .watch, .vision: false
+            }
+        }
+
+        /// Whether hardware in this guest family carries an internal battery.
+        /// Apple TV, HomePod, and HomeView are mains-powered AC appliances
+        /// (`BatteryInstalled = false` on `AvpPowerSourceDevice`).
+        public var hasInternalBattery: Bool {
+            switch self {
+            case .iPhone, .iPad, .watch, .vision: true
+            case .appleTV, .homePod, .homeView: false
+            }
+        }
+
+        /// Whether this guest OS family supports Low Power Mode synchronization
+        /// through `vphoned` (`_PMLowPowerMode` on iOS and iPadOS).
+        public var supportsLowPowerModeSync: Bool {
+            switch self {
+            case .iPhone, .iPad: true
+            case .appleTV, .homePod, .homeView, .watch, .vision: false
+            }
         }
     }
 
@@ -73,6 +102,18 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
 
     public var usesTVOS: Bool {
         family.usesTVOS
+    }
+
+    public var supportsVirtioMemoryBalloon: Bool {
+        family.supportsVirtioMemoryBalloon
+    }
+
+    public var hasInternalBattery: Bool {
+        family.hasInternalBattery
+    }
+
+    public var supportsLowPowerModeSync: Bool {
+        family.supportsLowPowerModeSync
     }
 
     /// Accessory restore assets keep their cache directly on System. They do

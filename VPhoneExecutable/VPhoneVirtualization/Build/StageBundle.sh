@@ -116,7 +116,8 @@ build_project -project "$root/VPhoneExecutable/VPhoneCommand/VPhoneCommand.xcode
 build_project -project "$root/VPhoneDaemon/VPhoneDaemon.xcodeproj" \
     -scheme vphoned -configuration "$configuration" \
     -sdk iphoneos \
-    -derivedDataPath "$root/.build/XcodeDaemon" CODE_SIGNING_ALLOWED=NO \
+    -derivedDataPath "$root/.build/XcodeDaemon" \
+    ARCHS="arm64 arm64e" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
     SUPPORTS_MACCATALYST=NO EFFECTIVE_PLATFORM_NAME=-iphoneos build
 
 # Apple TV and HomePod guests run vphoned built against the AppleTVOS SDK, so
@@ -139,14 +140,10 @@ fi
 build_project -project "$root/VPhoneDaemon/VPhoneDaemon.xcodeproj" \
     -scheme vphoned -configuration "$configuration" \
     -sdk appletvos \
-    -derivedDataPath "$root/.build/XcodeDaemon" CODE_SIGNING_ALLOWED=NO \
+    -derivedDataPath "$root/.build/XcodeDaemon" \
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
     SUPPORTS_MACCATALYST=NO EFFECTIVE_PLATFORM_NAME=-appletvos \
     FRAMEWORK_SEARCH_PATHS="$tvos_frameworks" build
-
-build_project -project "$root/VPhoneExecutable/VPhoneEscalator/VPhoneEscalator.xcodeproj" \
-    -scheme VPhoneEscalator -configuration "$configuration" \
-    -derivedDataPath "$root/.build/XcodeAMFIAllow" \
-    ARCHS="arm64e arm64e.x1" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
 
 guest_jobs="${VPHONE_XCODE_JOBS:-$(/usr/sbin/sysctl -n hw.ncpu)}"
 /usr/bin/make -j"$guest_jobs" -C "$root/VPhoneGuestComponents" OUT="$root/.build/guest-components" all
@@ -154,7 +151,6 @@ guest_jobs="${VPHONE_XCODE_JOBS:-$(/usr/sbin/sysctl -n hw.ncpu)}"
 command_products="$root/.build/XcodeCommand/Build/Products/$configuration"
 daemon_products="$root/.build/XcodeDaemon/Build/Products/$configuration-iphoneos"
 tvos_daemon_products="$root/.build/XcodeDaemon/Build/Products/$configuration-appletvos"
-amfi_products="$root/.build/XcodeAMFIAllow/Build/Products/$configuration"
 guest_products="$root/.build/guest-components/stage"
 
 # The 26.x guest Swift runtimes lack this symbol, and Swift 6.4 can import it
@@ -170,17 +166,16 @@ done
 /bin/mkdir -p "$macos" "$guest" "$frameworks"
 /bin/rm -rf "$frameworks/VPhonePatchKit.framework"
 /bin/cp -R "$command_products/VPhonePatchKit.framework" "$frameworks/VPhonePatchKit.framework"
-/bin/cp "$TARGET_BUILD_DIR/vphone-vm" "$macos/vphone-vm"
+/bin/cp "$TARGET_BUILD_DIR/vphone-hv" "$macos/vphone-hv"
 # The terminal window's resources. libghostty is a static library, so nothing
 # is embedded for it, but GhosttyTerminal reads its Ghostty directory and its
 # compiled terminfo through Bundle.module. That searches Bundle.main's
-# resources and then its root, and for vphone-vm Bundle.main is VPhone.bundle,
+# resources and then its root, and for vphone-hv Bundle.main is VPhone.bundle,
 # not Contents/MacOS, so a copy beside the executable is never found. Without
 # this the window traps the moment a session is opened.
 /bin/cp -R "$TARGET_BUILD_DIR/GhosttyKit_GhosttyTerminal.bundle" \
     "$resources/GhosttyKit_GhosttyTerminal.bundle"
 /bin/cp "$command_products/vphone-cli" "$macos/vphone-cli"
-/bin/cp "$amfi_products/vphone-escalator" "$macos/vphone-escalator"
 # kmutil of another macOS, inserted into its ad hoc signed copy to link a
 # kernelcache mix as the user (KernelCollectionToolchain). Universal arm64e +
 # arm64e.x1 when Xcode supports arm64e.x1, so M6 / macOS 27 X1-only hosts can
@@ -258,7 +253,7 @@ guest_compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
 # its _CodeSignature still matches.
 /bin/cp -R "$guest_products/virtiosound/VPhoneVirtIOSound.driver" "$guest/VPhoneVirtIOSound.driver"
 
-# The commit this bundle was built from, shown in vphone-vm's app menu next to
+# The commit this bundle was built from, shown in vphone-hv's app menu next to
 # CFBundleShortVersionString and CFBundleVersion. A tree with uncommitted
 # tracked changes is marked dirty. Outside a git checkout the key is removed,
 # so an incremental build never keeps a stale hash.
@@ -324,9 +319,6 @@ for component in MobileRecoveryCore MobileRestoreCore; do
     /bin/cp "$root/VPhoneExecutable/VPhoneCommand/VPhoneRestore/$component/COPYING" \
         "$resources/Licenses/vendor/$component/COPYING"
 done
-/bin/mkdir -p "$resources/Licenses/vendor/VPhoneEscalator"
-/bin/cp "$root/VPhoneExecutable/VPhoneEscalator/VPhoneEscalator/LICENSE" \
-    "$resources/Licenses/vendor/VPhoneEscalator/LICENSE"
 
 "${0:a:h}/SyncStrings.sh"
 /usr/bin/xcrun xcstringstool compile \
@@ -337,7 +329,7 @@ done
     "$root/VPhoneExecutable/VPhoneVirtualization/Resources/InfoPlist.xcstrings" \
     --output-directory "$resources"
 
-# locationd ignores a client inside a generic bundle, so vphone-vm reads the
+# locationd ignores a client inside a generic bundle, so vphone-hv reads the
 # host location through this app. Its InfoPlist.strings translate the
 # location prompt.
 /bin/rm -rf "$location_app"
@@ -349,14 +341,14 @@ done
     "$root/VPhoneExecutable/VPhoneVirtualization/Resources/InfoPlist.xcstrings" \
     --output-directory "$location_app/Contents/Resources"
 
-# vphone-vm needs Swift's span back-deployment library on macOS 15. Xcode's
+# vphone-hv needs Swift's span back-deployment library on macOS 15. Xcode's
 # generic bundle has no main executable. Use a private load name for the VM child.
 compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
-    --scan-executable "$macos/vphone-vm" --platform macosx | \
+    --scan-executable "$macos/vphone-hv" --platform macosx | \
     /usr/bin/grep '/libswiftCompatibilitySpan.dylib$')"
 /bin/cp "$compatibility_library" "$macos/libswiftCompatibilitySpan.vphone.dylib"
 /usr/bin/install_name_tool -change @rpath/libswiftCompatibilitySpan.dylib \
-    @loader_path/libswiftCompatibilitySpan.vphone.dylib "$macos/vphone-vm"
+    @loader_path/libswiftCompatibilitySpan.vphone.dylib "$macos/vphone-hv"
 /bin/rm -f "$frameworks/libswiftCompatibilitySpan.dylib"
 
 /usr/bin/codesign --force --sign - "$frameworks/VPhonePatchKit.framework"
@@ -367,10 +359,9 @@ compatibility_library="$(/usr/bin/xcrun swift-stdlib-tool --print \
 "$macos/vphone-cli" sign "$guest/vphoned-visionos" --apple-adhoc --merge \
     --entitlements "$root/VPhoneDaemon/Configuration/VPhoneVisionOS.entitlements"
 /usr/bin/codesign --force --sign - --entitlements "$root/VPhoneDaemon/Configuration/VPhoneDaemon.entitlements" "$guest/vphoned-watchos"
-/usr/bin/codesign --force --sign - "$macos/vphone-escalator"
 /usr/bin/codesign --force --sign - "$macos/libswiftCompatibilitySpan.vphone.dylib"
 /usr/bin/codesign --force --sign - "$macos/libvphone-kmutil-shim.dylib"
-/usr/bin/codesign --force --sign - --entitlements "$root/VPhoneExecutable/VPhoneVirtualization/Resources/VPhoneVirtualization.entitlements" "$macos/vphone-vm"
+/usr/bin/codesign --force --sign - --entitlements "$root/VPhoneHypervisor/entitlements.plist" "$macos/vphone-hv"
 # locationd keeps the requirement a client first registered with and turns
 # away a client with another one while that one still runs. An ad hoc
 # signature's implicit requirement is its cdhash, so each build would be a

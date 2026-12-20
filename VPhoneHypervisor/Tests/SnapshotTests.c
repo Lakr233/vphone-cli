@@ -1,0 +1,348 @@
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../vphone_hv_main_internal.h"
+#include "../vphone_hv_snap.h"
+
+static void write_bytes(const char *path, const char *data) {
+    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    assert(fd >= 0);
+    size_t len = strlen(data);
+    assert(write(fd, data, len) == (ssize_t)len);
+    close(fd);
+}
+
+static void write_snap_magic_ap(const char *dir) {
+    char ap[512];
+    snprintf(ap, sizeof(ap), "%s/ap.bin", dir);
+    uint64_t magic = VPHONE_SNAP_MAGIC;
+    int fd = open(ap, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    assert(fd >= 0);
+    assert(write(fd, &magic, sizeof(magic)) == (ssize_t)sizeof(magic));
+    close(fd);
+}
+
+static void assert_file_equals(const char *path, const char *expected) {
+    int fd = open(path, O_RDONLY);
+    assert(fd >= 0);
+    char buf[256] = {0};
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    assert(n == (ssize_t)strlen(expected));
+    assert(memcmp(buf, expected, (size_t)n) == 0);
+}
+
+static void test_write_clone_and_permissions(void) {
+    char dir[] = "/tmp/vphone-snap-test-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+
+    char src[512], dst[512], sym[512], wfile[512];
+    snprintf(src, sizeof(src), "%s/src.bin", dir);
+    snprintf(dst, sizeof(dst), "%s/dst.bin", dir);
+    snprintf(sym, sizeof(sym), "%s/sym.bin", dir);
+    snprintf(wfile, sizeof(wfile), "%s/w0600.bin", dir);
+
+    const char payload[] = "VPSNP001-test-payload";
+    assert(vphone_snap_write_file_0600(wfile, payload, sizeof(payload)) == 0);
+    struct stat wst;
+    assert(lstat(wfile, &wst) == 0);
+    assert((wst.st_mode & 0777) == 0600);
+    assert(vphone_snap_write_file_0600(wfile, payload, sizeof(payload)) != 0);
+
+    int fd = open(src, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    assert(fd >= 0);
+    assert(write(fd, payload, sizeof(payload)) == (ssize_t)sizeof(payload));
+    close(fd);
+
+    assert(vphone_snap_clone_or_copy_file(src, dst) == 0);
+    struct stat st;
+    assert(lstat(dst, &st) == 0);
+    assert((st.st_mode & 0777) == 0600);
+
+    assert(symlink(src, sym) == 0);
+    char dst2[512];
+    snprintf(dst2, sizeof(dst2), "%s/dst2.bin", dir);
+    assert(vphone_snap_clone_or_copy_file(sym, dst2) != 0);
+    assert(access(dst2, F_OK) != 0);
+
+    assert(vphone_snap_remove_tree(dir) == 0);
+    assert(access(dir, F_OK) != 0);
+    printf("[PASS] test_write_clone_and_permissions\n");
+}
+
+static void test_nbd_rejection(void) {
+    const char *prev_disk = vphone_hv_g_disk_path;
+    vphone_hv_g_disk_path = "nbd://127.0.0.1:10809/export";
+    char err[256] = {0};
+    (void)vphone_snap_remove_tree("/tmp/vphone-snap-nbd-should-not-exist");
+    int rc = vphone_hv_snapshot_save_impl("/tmp/vphone-snap-nbd-should-not-exist", false, false, err, sizeof(err));
+    assert(rc != 0);
+    assert(strstr(err, "nbd://") != NULL);
+    assert(access("/tmp/vphone-snap-nbd-should-not-exist", F_OK) != 0);
+    vphone_hv_g_disk_path = prev_disk;
+    vphone_hv_g_virtio_fs_path = "/tmp/shared-fs";
+    err[0] = '\0';
+    assert(vphone_hv_snapshot_save_impl("/tmp/unused-fs-snap", false, false, err, sizeof(err)) != 0);
+    assert(strstr(err, "virtio-fs") != NULL);
+    err[0] = '\0';
+    assert(vphone_hv_snapshot_preflight("/tmp/unused-fs-snap", err, sizeof(err)) != 0);
+    assert(strstr(err, "virtio-fs") != NULL);
+    vphone_hv_g_virtio_fs_path = NULL;
+    printf("[PASS] test_nbd_and_virtio_fs_rejection (%s)\n", err);
+}
+
+static void test_normalize_and_overwrite_safety(void) {
+    char norm[256];
+    assert(vphone_snap_normalize_dir("/tmp/foo/bar///", norm, sizeof(norm)) == 0);
+    assert(strcmp(norm, "/tmp/foo/bar") == 0);
+    assert(vphone_snap_normalize_dir("/", norm, sizeof(norm)) != 0);
+    assert(vphone_snap_normalize_dir("///", norm, sizeof(norm)) != 0);
+
+    char dir[] = "/tmp/vphone-snap-ow-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+
+    /* Non-snapshot directory with test-only.txt must NEVER be deleted even with overwrite=true */
+    char non_snap[512], marker[512];
+    snprintf(non_snap, sizeof(non_snap), "%s/important-user-dir", dir);
+    assert(mkdir(non_snap, 0700) == 0);
+    snprintf(marker, sizeof(marker), "%s/test-only.txt", non_snap);
+    write_bytes(marker, "DO-NOT-DELETE");
+
+    char err[256] = {0};
+    assert(vphone_hv_snapshot_save_impl(non_snap, false, false, err, sizeof(err)) != 0);
+    assert_file_equals(marker, "DO-NOT-DELETE");
+    assert(vphone_hv_snapshot_save_impl(non_snap, true, false, err, sizeof(err)) != 0);
+    assert(strstr(err, "non-snapshot") != NULL);
+    assert_file_equals(marker, "DO-NOT-DELETE");
+
+    /* Directory with ap.bin magic PLUS an unknown test-only.txt must ALSO be refused */
+    write_snap_magic_ap(non_snap);
+    assert(vphone_hv_snapshot_save_impl(non_snap, true, false, err, sizeof(err)) != 0);
+    assert(strstr(err, "non-snapshot") != NULL);
+    assert_file_equals(marker, "DO-NOT-DELETE");
+
+    /* Existing valid snapshot directory with overwrite=false must be refused */
+    char valid_snap[512];
+    snprintf(valid_snap, sizeof(valid_snap), "%s/valid-snap", dir);
+    assert(mkdir(valid_snap, 0700) == 0);
+    write_snap_magic_ap(valid_snap);
+    assert(vphone_hv_snapshot_save_impl(valid_snap, false, false, err, sizeof(err)) != 0);
+    assert(strstr(err, "overwrite") != NULL);
+
+    char d3[256], ap3[300], sym3[300];
+    snprintf(d3, sizeof(d3), "%s/sym-snap", dir);
+    assert(mkdir(d3, 0700) == 0);
+    snprintf(ap3, sizeof(ap3), "%s/ap.bin", d3);
+    uint64_t sym_magic = VPHONE_SNAP_MAGIC;
+    assert(vphone_snap_write_file_0600(ap3, &sym_magic, sizeof(sym_magic)) == 0);
+    snprintf(sym3, sizeof(sym3), "%s/pg.bin", d3);
+    assert(symlink(ap3, sym3) == 0);
+    assert(!vphone_snap_is_snapshot_dir(d3));
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_normalize_and_overwrite_safety\n");
+}
+
+static void test_load_validation_rejects_bad_header(void) {
+    char dir[] = "/tmp/vphone-snap-bad-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+
+    char ap[512];
+    snprintf(ap, sizeof(ap), "%s/ap.bin", dir);
+    uint8_t garbage[64];
+    memset(garbage, 0xAA, sizeof(garbage));
+    assert(vphone_snap_write_file_0600(ap, garbage, sizeof(garbage)) == 0);
+
+    vphone_hv_vmm_ctx_t vctx;
+    memset(&vctx, 0, sizeof(vctx));
+    assert(vphone_hv_snapshot_load_ap_meta(dir, &vctx) != 0);
+
+    char err[256] = {0};
+    assert(vphone_hv_snapshot_preflight(dir, err, sizeof(err)) != 0);
+
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_load_validation_rejects_bad_header\n");
+}
+
+static void test_truncated_pci_and_sep_validators(void) {
+    char dir[] = "/tmp/vphone-snap-trunc-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+
+    char pcip[512], sepp[512];
+    snprintf(pcip, sizeof(pcip), "%s/pci.bin", dir);
+    snprintf(sepp, sizeof(sepp), "%s/sep.bin", dir);
+
+    write_bytes(pcip, "X");
+    write_bytes(sepp, "Y");
+    assert(vphone_pci_validate_state_file(pcip) != 0);
+    assert(vphone_sep_validate_snapshot_file(sepp) != 0);
+
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_truncated_pci_and_sep_validators\n");
+}
+
+static void test_preflight_protects_target_files_on_failure(void) {
+    char dir[] = "/tmp/vphone-snap-p02-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+
+    char snap[512], target_disk[512], target_nv[512], target_sep[512];
+    snprintf(snap, sizeof(snap), "%s/snap", dir);
+    assert(mkdir(snap, 0700) == 0);
+    snprintf(target_disk, sizeof(target_disk), "%s/Disk.img", dir);
+    snprintf(target_nv, sizeof(target_nv), "%s/nvram.bin", dir);
+    snprintf(target_sep, sizeof(target_sep), "%s/SEPStorage", dir);
+
+    write_bytes(target_disk, "ORIGINAL-DISK-CONTENT");
+    write_bytes(target_nv, "ORIGINAL-NVRAM-CONTENT");
+    write_bytes(target_sep, "ORIGINAL-SEP-CONTENT");
+
+    char sd[512], sn[512], ss[512], sap[512], spci[512], ssep[512];
+    snprintf(sd, sizeof(sd), "%s/disk.img", snap);
+    snprintf(sn, sizeof(sn), "%s/nvram.base", snap);
+    snprintf(ss, sizeof(ss), "%s/sep_storage.base", snap);
+    snprintf(sap, sizeof(sap), "%s/ap.bin", snap);
+    snprintf(spci, sizeof(spci), "%s/pci.bin", snap);
+    snprintf(ssep, sizeof(ssep), "%s/sep.bin", snap);
+    write_bytes(sd, "X");
+    write_bytes(sn, "Y");
+    write_bytes(ss, "Z");
+    write_bytes(sap, "BAD-AP-HEADER");
+    write_bytes(spci, "X");
+    write_bytes(ssep, "Y");
+
+    const char *prev_snap = vphone_hv_g_snapshot_load_dir;
+    const char *prev_disk = vphone_hv_g_disk_path;
+    const char *prev_nv = vphone_hv_g_nvram_path;
+    const char *prev_sep = vphone_hv_g_sep_storage_path;
+
+    vphone_hv_g_snapshot_load_dir = snap;
+    vphone_hv_g_disk_path = target_disk;
+    vphone_hv_g_nvram_path = target_nv;
+    vphone_hv_g_sep_storage_path = target_sep;
+
+    vphone_hv_vmm_ctx_t vctx;
+    memset(&vctx, 0, sizeof(vctx));
+    uint64_t entry = 0, ba = 0;
+    char err[256] = {0};
+    assert(vphone_hv_init_engine(&vctx, &entry, &ba, err, sizeof(err)) != 0);
+
+    assert_file_equals(target_disk, "ORIGINAL-DISK-CONTENT");
+    assert_file_equals(target_nv, "ORIGINAL-NVRAM-CONTENT");
+    assert_file_equals(target_sep, "ORIGINAL-SEP-CONTENT");
+
+    vphone_hv_g_snapshot_load_dir = prev_snap;
+    vphone_hv_g_disk_path = prev_disk;
+    vphone_hv_g_nvram_path = prev_nv;
+    vphone_hv_g_sep_storage_path = prev_sep;
+
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_preflight_protects_target_files_on_failure (%s)\n", err);
+}
+
+static void test_tx_swap_rollback_and_crash_journal_recovery(void) {
+    char dir[] = "/tmp/vphone-snap-tx-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+
+    char src_disk[512], src_nv[512], src_sep[512];
+    char dst_disk[512], dst_nv[512], dst_sep[512];
+    snprintf(src_disk, sizeof(src_disk), "%s/snap-disk.img", dir);
+    snprintf(src_nv, sizeof(src_nv), "%s/snap-nvram.base", dir);
+    snprintf(src_sep, sizeof(src_sep), "%s/snap-sep.base", dir);
+    snprintf(dst_disk, sizeof(dst_disk), "%s/Disk.img", dir);
+    snprintf(dst_nv, sizeof(dst_nv), "%s/nvram.bin", dir);
+    snprintf(dst_sep, sizeof(dst_sep), "%s/SEPStorage", dir);
+
+    write_bytes(src_disk, "SNAP-DISK-V2");
+    write_bytes(src_nv, "SNAP-NVRAM-V2");
+    write_bytes(src_sep, "SNAP-SEP-V2");
+    write_bytes(dst_disk, "ORIG-DISK-V1");
+    write_bytes(dst_nv, "ORIG-NVRAM-V1");
+    write_bytes(dst_sep, "ORIG-SEP-V1");
+
+    /* 1. Mid-swap rename failure rolls back item 0 */
+    vphone_snap_tx_t tx;
+    vphone_snap_tx_init(&tx);
+    assert(vphone_snap_tx_stage(&tx, src_disk, dst_disk) == 0);
+    assert(vphone_snap_tx_stage(&tx, src_nv, dst_nv) == 0);
+    assert(vphone_snap_tx_stage(&tx, src_sep, dst_sep) == 0);
+    tx.fail_swap_idx = 1;
+    assert(vphone_snap_tx_swap(&tx) != 0);
+    assert_file_equals(dst_disk, "ORIG-DISK-V1");
+    assert_file_equals(dst_nv, "ORIG-NVRAM-V1");
+    assert_file_equals(dst_sep, "ORIG-SEP-V1");
+
+    /* 2. Simulate SIGKILL right after swap (without commit or rollback) -> journal recovers all 3! */
+    vphone_snap_tx_init(&tx);
+    assert(vphone_snap_tx_stage(&tx, src_disk, dst_disk) == 0);
+    assert(vphone_snap_tx_stage(&tx, src_nv, dst_nv) == 0);
+    assert(vphone_snap_tx_stage(&tx, src_sep, dst_sep) == 0);
+    assert(vphone_snap_tx_swap(&tx) == 0);
+    assert_file_equals(dst_disk, "SNAP-DISK-V2");
+    /* Abandon tx without commit/rollback (simulating SIGKILL) and invoke startup recovery */
+    assert(vphone_snap_tx_recover_journal(dir) == 1);
+    assert_file_equals(dst_disk, "ORIG-DISK-V1");
+    assert_file_equals(dst_nv, "ORIG-NVRAM-V1");
+    assert_file_equals(dst_sep, "ORIG-SEP-V1");
+    assert(vphone_snap_tx_recover_journal(dir) == 0);
+
+    /* 3. Normal commit keeps V2, removes .bak and journal, and preserves 0777 mode */
+    vphone_snap_tx_init(&tx);
+    assert(vphone_snap_tx_stage(&tx, src_disk, dst_disk) == 0);
+    assert(vphone_snap_tx_stage(&tx, src_nv, dst_nv) == 0);
+    assert(vphone_snap_tx_stage(&tx, src_sep, dst_sep) == 0);
+    assert(vphone_snap_tx_swap(&tx) == 0);
+    vphone_snap_tx_commit(&tx);
+    assert_file_equals(dst_disk, "SNAP-DISK-V2");
+    struct stat st;
+    assert(lstat(dst_disk, &st) == 0);
+    assert((st.st_mode & 0777) == 0777);
+
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_tx_swap_rollback_and_crash_journal_recovery\n");
+}
+
+static void test_publish_dir_atomic_replace_and_rollback(void) {
+    char dir[] = "/tmp/vphone-snap-pub-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+
+    char snap[512], tmp1[512], f_old[512], f_new[512];
+    snprintf(snap, sizeof(snap), "%s/snap", dir);
+    snprintf(tmp1, sizeof(tmp1), "%s/snap.tmp.1", dir);
+    assert(mkdir(snap, 0700) == 0);
+    write_snap_magic_ap(snap);
+    snprintf(f_old, sizeof(f_old), "%s/ram.base", snap);
+    write_bytes(f_old, "OLD-SNAPSHOT");
+
+    assert(mkdir(tmp1, 0700) == 0);
+    snprintf(f_new, sizeof(f_new), "%s/ram.base", tmp1);
+    write_bytes(f_new, "NEW-SNAPSHOT");
+    assert(vphone_snap_publish_dir(tmp1, snap, false) != 0);
+    assert_file_equals(f_old, "OLD-SNAPSHOT");
+
+    char snap_slash[540];
+    snprintf(snap_slash, sizeof(snap_slash), "%s///", snap);
+    assert(vphone_snap_publish_dir(tmp1, snap_slash, true) == 0);
+    assert_file_equals(f_old, "NEW-SNAPSHOT");
+    assert(access(tmp1, F_OK) != 0);
+
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_publish_dir_atomic_replace_and_rollback\n");
+}
+
+int main(void) {
+    test_write_clone_and_permissions();
+    test_nbd_rejection();
+    test_normalize_and_overwrite_safety();
+    test_load_validation_rejects_bad_header();
+    test_truncated_pci_and_sep_validators();
+    test_preflight_protects_target_files_on_failure();
+    test_tx_swap_rollback_and_crash_journal_recovery();
+    test_publish_dir_atomic_replace_and_rollback();
+    printf("ALL SNAPSHOT TESTS PASSED\n");
+    return 0;
+}

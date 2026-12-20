@@ -1,6 +1,6 @@
 # OpenAVB
 
-`OpenAVB.bin` is the boot ROM new machines run instead of Apple's
+`OpenAVB.bin` is the boot ROM every machine runs, in place of Apple's
 `AVPBooter.vresearch1.bin`. It is
 [OpenAVB](https://github.com/owngoal-dev/OpenAVB), an open-source AArch64
 boot ROM compatible with AVPBooter, built from source. `StageBundle.sh` copies
@@ -10,11 +10,11 @@ the image into each new machine folder.
 | | |
 | --- | --- |
 | Source | `https://github.com/owngoal-dev/OpenAVB` |
-| Commit | `65a776e9ae00b2e1de22b18cbbad1359945d7277` |
-| Patches | `0001-entropy-descriptor-set-has-data.patch` (`patches/*.patch`, applied in order) |
+| Commit | `07a75a39ee020e13dfd6f8aa5f3ce9497cd024a9` |
+| Patches | `patches/*.patch`, applied in order (none) |
 | Target | `make build/OpenAVB.bin` |
-| Toolchain | Homebrew LLVM 23.1.3 (`clang`, `llvm-objcopy`), Homebrew LLD 23.1.3 |
-| SHA-256 | `35793a60f35beade7bef5b845fa207265cbe82f41f45ce8b56a109e999e71eb3` |
+| Toolchain | Homebrew LLVM 23.1.4 (`clang`, `llvm-objcopy`), Homebrew LLD 23.1.4 |
+| SHA-256 | `21079f77262b2c53d9f7a11cce493f0438cde46d82a0cd8b5c58fc8d53068dcd` |
 | Size | 460057 bytes |
 
 The image is checked in rather than built by the `VPhone` scheme, so building
@@ -26,15 +26,7 @@ header). It clones and builds outside the repository and needs
 
 ## Patches
 
-`0001-entropy-descriptor-set-has-data.patch` lets an iOS 27 LLB boot. The
-ROM hands LLB its entropy request over the descriptor transport, which has a
-fifth operation, SET_HAS_DATA, that marks a written request as holding data.
-AVPBooter sends it after every write; OpenAVB did not. LLB up to iOS 26 read
-the request without asking, but the iOS 27 LLB asks HAS_DATA first, finds
-nothing, and panics (`iBoot Panic: …:73`). With the patch, a 27.2 LLB logs the
-same lines as under AVPBooter and the kernel boots. Not upstream yet.
-
-Earlier changes are all upstream. OpenAVB's first commit, `54b67bf`, did not run under
+None: every change vphone needed is upstream. OpenAVB's first commit, `54b67bf`, did not run under
 Virtualization.framework. Five changes found on live machines made it boot and
 restore, and upstream took them in
 [owngoal-dev/OpenAVB#1](https://github.com/owngoal-dev/OpenAVB/pull/1), now
@@ -47,9 +39,18 @@ seventh lets a guest with less than about 7.5 GiB of memory boot: the ROM
 published the LLB manifest digest into the t8110 SIDP block at `0x2_3D2E_0044`,
 which Virtualization.framework does not back there, and now skips it when the
 chip ID register reads 0. Upstream took it in
-[owngoal-dev/OpenAVB#3](https://github.com/owngoal-dev/OpenAVB/pull/3). The pin
-is that PR's head, `65a776e`, which `main` reaches through the merge `234a080`
-(same tree), rather than the merge itself.
+[owngoal-dev/OpenAVB#3](https://github.com/owngoal-dev/OpenAVB/pull/3). An
+eighth lets an iOS 27 LLB boot: the ROM hands LLB its entropy request over the
+descriptor transport, whose fifth operation, SET_HAS_DATA, marks a written
+request as holding data. AVPBooter sends it after every write and OpenAVB did
+not; the iOS 27 LLB asks HAS_DATA first, finds nothing, and panics
+(`iBoot Panic: …:73`). vphone carried this as a patch until upstream took it in
+[owngoal-dev/OpenAVB#4](https://github.com/owngoal-dev/OpenAVB/pull/4).
+
+The pin is `main` at that PR's merge, `07a75a3`. Since `65a776e`, the previous
+pin, `main` has also gained boot-stage and failure lines on the ROM's UART
+(eight more `OpenBootROM:` lines in a DFU boot) and changes to the device-tree
+edits the ROM makes at the SPTM handoff, so no PR head carries everything.
 `Research/Firmware/openavb_boot_rom.md` has the evidence for each change.
 
 If vphone needs a change upstream has not taken yet, put it in `patches/` as a

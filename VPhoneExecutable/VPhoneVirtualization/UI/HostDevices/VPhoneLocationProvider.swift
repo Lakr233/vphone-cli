@@ -109,7 +109,7 @@ class VPhoneLocationProvider: NSObject {
     private func launchHelper() throws {
         let process = Process()
         process.executableURL = Self.helperURL
-        // The helper exits when this pipe closes, including when vphone-vm dies.
+        // The helper exits when this pipe closes, including when vphone-hv dies.
         let input = Pipe()
         let output = Pipe()
         process.standardInput = input

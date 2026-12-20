@@ -66,18 +66,6 @@ final class VPhoneLaunchpadHelperService: NSObject, VPhoneLaunchpadHelperProtoco
         }
     }
 
-    func allowVirtualMachine(authorization: Data, bundleVersion: String, reply: @escaping @Sendable (String?) -> Void) {
-        work.async {
-            do {
-                try VPhoneLaunchpadHelperAuthorization.require(authorization)
-                try VPhoneLaunchpadHelperAMFI.allow(bundleVersion: bundleVersion)
-                reply(nil)
-            } catch {
-                reply(error.localizedDescription)
-            }
-        }
-    }
-
     // MARK: - CFW install
 
     func installCustomFirmware(

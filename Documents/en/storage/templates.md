@@ -26,7 +26,7 @@ Before anything is restored, `vm create` works out a template key from its optio
 - the guest device;
 - the iOS and cloudOS versions and builds;
 - the patch preset and the boot-chain patches it resolves to. For a preset the bundle does not ship (a preset file, or one in `~/.vphone/patches_presets`), every patch it resolves to counts, guest ones included, because such a preset can change under the same identifier and a clone keeps its template's guest patches;
-- the bundle series (`2.9` for 2.9.x);
+- the bundle series (`3.0` for 3.0.x), so a template built by 2.x is not reused by 3.0;
 - the disk size;
 - what is trimmed from the guest's System volume (`--trim`) and the kept languages;
 - the slimming switches below.
@@ -75,7 +75,7 @@ The setup boot finishes the template the way every clone should start. It boots 
 4. removes the system apps (`apps.remove_system`, backups kept in the guest);
 5. applies the service profile (`services.profile.apply`), which includes turning off the sign-in follow-up daemons (`followupd`, `appleidsetupd`);
 6. reboots, then checks: no snapshot left, Setup done, none of the profile's services running, the removed apps gone, vphoned answering;
-7. clears the device name `vphone-vm` pinned for this boot, and shuts the guest down cleanly.
+7. clears the device name `vphone-hv` pinned for this boot, and shuts the guest down cleanly.
 
 Every step has a deadline. A failed step stops the VM, records nothing and leaves the build unfrozen; `vm create` names the step and how to retry it.
 
@@ -134,7 +134,7 @@ Adopt a VM straight after its setup boot: every clone inherits what its guest ha
 
 ### Frozen templates never boot
 
-`vm launch` and `vphone-vm` refuse a frozen template, in DFU too. No machine name reaches into `.templates`, so `vm launch`, `clone`, `export`, `rename` and `delete` cannot pick one up by accident. A template that booted after being frozen would write state into the blocks every later clone inherits, and the clones made before it would stop sharing them.
+`vm launch` and `vphone-hv` refuse a frozen template, in DFU too. No machine name reaches into `.templates`, so `vm launch`, `clone`, `export`, `rename` and `delete` cannot pick one up by accident. A template that booted after being frozen would write state into the blocks every later clone inherits, and the clones made before it would stop sharing them.
 
 ### Machines using a template
 

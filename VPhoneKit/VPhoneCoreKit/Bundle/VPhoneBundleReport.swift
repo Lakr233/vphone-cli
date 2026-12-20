@@ -12,7 +12,7 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
     /// `false` when the last `cfw install` did not finish; `nil` when unknown.
     public let customFirmwareInstalled: Bool?
     public let udid: String?
-    /// Whether vphone-vm unlocks the guest each time it starts. Always
+    /// Whether vphone-hv unlocks the guest each time it starts. Always
     /// present, so a client can tell a bundle that knows the setting from one
     /// that does not.
     public let unlocksAtStartup: Bool
@@ -25,23 +25,16 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
     /// (``VPhoneMachineTemplateSource/isClone(of:)``) has one home. Added in
     /// 2.9.0.
     public let templateMatch: VPhoneMachineTemplateMatch?
-    /// Whether vphone-vm forwards the Mac's location to the guest. Always
+    /// Whether vphone-hv forwards the Mac's location to the guest. Always
     /// present, like `unlocksAtStartup`.
     public let syncsHostLocation: Bool
-    /// Whether vphone-vm holds the guest's CoreDevice tunnel open. Always
+    /// Whether vphone-hv holds the guest's CoreDevice tunnel open. Always
     /// present, like `unlocksAtStartup`.
     public let holdsDeveloperTunnel: Bool
-    /// Whether vphone-vm gives the guest a USB Bluetooth dongle. Always present.
+    /// Whether vphone-hv gives the guest a USB Bluetooth dongle. Always present.
     public let usesHardwareBluetooth: Bool
-    /// Whether vphone-vm records the guest's Bluetooth HCI traffic. Always present.
+    /// Whether vphone-hv records the guest's Bluetooth HCI traffic. Always present.
     public let capturesBluetooth: Bool
-    /// The boot ROM the machine starts from: `openavb` or `apple`. Nil when the
-    /// manifest names none (the framework's built-in ROM) or it cannot be
-    /// read. Added with OpenAVB.
-    public let bootROM: String?
-    /// The SEP ROM the machine starts its SEP from: `opensep` or `apple`, nil
-    /// as for `bootROM`. Added with OpenSEP.
-    public let sepROM: String?
 
     public init(bundle: VPhoneBundle) {
         name = bundle.name
@@ -49,15 +42,10 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
         memoryMB = Int(bundle.manifest.memorySize / (1024 * 1024))
         minimumMemoryMB = bundle.manifest.minimumMemorySize.map { Int($0 / (1024 * 1024)) }
         diskSizeBytes = bundle.diskSizeBytes
-        // Report the effective setting so clients do not have to duplicate the
-        // legacy fixed-address exception when the manifest has no explicit flag.
-        let configuredNetwork = bundle.manifest.networkConfig
-        let effectiveNetwork = configuredNetwork.mode == .nat
-            ? configuredNetwork.with(reachesPeers: .some(VPhoneNetworking.reachesPeers(configuredNetwork)))
-            : configuredNetwork
         // The JSON goes to scripts and logs; carry the intercept with its
         // password redacted, as `vm info` prints it.
-        network = effectiveNetwork.with(intercept: .some(effectiveNetwork.intercept.map(
+        let configuredNetwork = bundle.manifest.networkConfig
+        network = configuredNetwork.with(intercept: .some(configuredNetwork.intercept.map(
             VPhoneVirtualMachineManifest.NetworkConfig.redactIntercept,
         )))
         restoreInfo = VPhoneRestoreInfo.load(fromBundle: bundle)
@@ -73,7 +61,5 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
         holdsDeveloperTunnel = bundle.manifest.keepsDeveloperTunnelOpen
         usesHardwareBluetooth = bundle.manifest.usesHardwareBluetooth
         capturesBluetooth = bundle.manifest.capturesBluetooth
-        bootROM = VPhoneBootROM.kind(ofMachineAt: bundle.url)?.rawValue
-        sepROM = VPhoneSEPROM.kind(ofMachineAt: bundle.url)?.rawValue
     }
 }
