@@ -22,5 +22,23 @@ enum VPhoneCellularPanelTests {
                 }
             }
         }
+
+        // Carrier name sanitization edge cases.
+        let fallback = "Test Carrier 1"
+        assert(VPhoneCellularConfiguration.sanitizedCarrierName("Test Carrier 2", fallback: fallback) == "Test Carrier 2")
+        assert(VPhoneCellularConfiguration.sanitizedCarrierName("", fallback: fallback) == fallback)
+        assert(VPhoneCellularConfiguration.sanitizedCarrierName("   \t\n\r  ", fallback: fallback) == fallback)
+        assert(VPhoneCellularConfiguration.sanitizedCarrierName("\u{0000}\u{0007}\u{001B}", fallback: fallback) == fallback)
+        assert(VPhoneCellularConfiguration.sanitizedCarrierName("My\u{0000}\n\r\tCarrier\u{0007}", fallback: fallback) == "MyCarrier")
+
+        // Leading spaces + 32 chars should preserve all 32 characters after trimming.
+        let thirtyTwo = String(repeating: "x", count: 32)
+        assert(VPhoneCellularConfiguration.sanitizedCarrierName("   " + thirtyTwo, fallback: fallback) == thirtyTwo)
+
+        // A space at character 32 must be trimmed after truncation, never leaving trailing whitespace.
+        let thirtyOne = String(repeating: "a", count: 31)
+        assert(VPhoneCellularConfiguration.sanitizedCarrierName(thirtyOne + " b", fallback: fallback) == thirtyOne)
+        let thirty = String(repeating: "b", count: 30)
+        assert(VPhoneCellularConfiguration.sanitizedCarrierName("  " + thirty + "   z", fallback: fallback) == thirty)
     }
 }

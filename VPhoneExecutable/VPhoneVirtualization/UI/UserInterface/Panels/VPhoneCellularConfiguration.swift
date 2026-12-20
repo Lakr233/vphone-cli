@@ -1,3 +1,5 @@
+import Foundation
+
 enum VPhoneCellularRadio: String, CaseIterable {
     case off, wcdma, lte, nrnsa, nr
 }
@@ -12,6 +14,14 @@ struct VPhoneCellularConfiguration: Equatable {
     var secondOn = false
     var carrier1 = "Test Carrier 1"
     var carrier2 = "Test Carrier 2"
+
+    static func sanitizedCarrierName(_ raw: String, fallback: String) -> String {
+        let disallowed = CharacterSet.controlCharacters.union(.newlines)
+        let filtered = String(raw.unicodeScalars.filter { !disallowed.contains($0) })
+        let trimmed = filtered.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bounded = String(trimmed.prefix(32)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return bounded.isEmpty ? fallback : bounded
+    }
 
     var registered: [Int] {
         [firstOn ? 1 : nil, secondOn ? 2 : nil].compactMap { $0 }

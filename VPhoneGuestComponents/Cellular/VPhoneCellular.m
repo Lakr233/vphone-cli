@@ -10,23 +10,36 @@ void VPInstallCellularSettings(void);
 static _Atomic(uint64_t) current;
 static NSHashTable<CTTelephonyNetworkInfo *> *observers;
 static NSDictionary *(*nativeRadios)(id, SEL);
+static NSString *(*nativeCurrentRadio)(id, SEL);
 static NSString *(*nativeData)(id, SEL);
 static void (*nativeSetDelegate)(id, SEL, id);
 
 static NSString *service(unsigned line) {
-    return line == 1 ? @"0000000100000001" : @"0000000200000002";
+    return VPCellularServiceIdentifier(line);
+}
+
+static NSString *radioType(unsigned radio) {
+    NSString *const types[] = {nil, CTRadioAccessTechnologyWCDMA, CTRadioAccessTechnologyLTE,
+                               CTRadioAccessTechnologyNRNSA, CTRadioAccessTechnologyNR};
+    return radio <= 4 ? types[radio] : nil;
 }
 
 static NSDictionary *radios(CTTelephonyNetworkInfo *info, SEL cmd) {
     VPCellularState state = VPCellularUnpack(atomic_load(&current));
     if (!state.enabled) return nativeRadios(info, cmd);
-    NSString *types[] = {nil, CTRadioAccessTechnologyWCDMA, CTRadioAccessTechnologyLTE,
-                         CTRadioAccessTechnologyNRNSA, CTRadioAccessTechnologyNR};
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     for (unsigned i = 0; i < 2; i++) {
-        if (VPCellularRadio(state, i)) result[service(i + 1)] = types[VPCellularRadio(state, i)];
+        NSString *technology = radioType(VPCellularRadio(state, i));
+        NSString *identifier = service(i + 1);
+        if (technology && identifier) result[identifier] = technology;
     }
     return result.count ? [result copy] : nil;
+}
+
+static NSString *currentRadio(CTTelephonyNetworkInfo *info, SEL cmd) {
+    VPCellularState state = VPCellularUnpack(atomic_load(&current));
+    if (!state.enabled) return nativeCurrentRadio ? nativeCurrentRadio(info, cmd) : nil;
+    return state.data ? radioType(VPCellularRadio(state, state.data - 1)) : nil;
 }
 
 static NSString *dataService(CTTelephonyNetworkInfo *info, SEL cmd) {
@@ -51,9 +64,20 @@ static void refresh(int token, bool deliver) {
     if (!deliver || (!old.enabled && !next.enabled)) return;
 
     for (unsigned i = 0; i < 2; i++) {
-        if (old.enabled == next.enabled && VPCellularRadio(old, i) == VPCellularRadio(next, i)) continue;
+        unsigned oldRadio = old.enabled ? VPCellularRadio(old, i) : 0;
+        unsigned nextRadio = next.enabled ? VPCellularRadio(next, i) : 0;
+        if (oldRadio == nextRadio) continue;
         [NSNotificationCenter.defaultCenter postNotificationName:CTServiceRadioAccessTechnologyDidChangeNotification
                                                          object:service(i + 1)];
+    }
+    unsigned oldDataRadio = (old.enabled && old.data) ? VPCellularRadio(old, old.data - 1) : 0;
+    unsigned nextDataRadio = (next.enabled && next.data) ? VPCellularRadio(next, next.data - 1) : 0;
+    if (oldDataRadio != nextDataRadio) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [NSNotificationCenter.defaultCenter postNotificationName:CTRadioAccessTechnologyDidChangeNotification
+                                                         object:radioType(nextDataRadio)];
+#pragma clang diagnostic pop
     }
     if (old.enabled == next.enabled && old.data == next.data) return;
     NSArray *clients;
@@ -85,6 +109,10 @@ __attribute__((constructor)) static void installCellular(void) {
         }
         Class cls = CTTelephonyNetworkInfo.class;
         Method r = class_getInstanceMethod(cls, @selector(serviceCurrentRadioAccessTechnology));
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        Method c = class_getInstanceMethod(cls, @selector(currentRadioAccessTechnology));
+#pragma clang diagnostic pop
         Method d = class_getInstanceMethod(cls, @selector(dataServiceIdentifier));
         Method s = class_getInstanceMethod(cls, @selector(setDelegate:));
         if (!r || !d || !s) return;
@@ -99,9 +127,11 @@ __attribute__((constructor)) static void installCellular(void) {
         observers = [NSHashTable weakObjectsHashTable];
         refresh(token, false);
         nativeRadios = (void *)method_getImplementation(r);
+        if (c) nativeCurrentRadio = (void *)method_getImplementation(c);
         nativeData = (void *)method_getImplementation(d);
         nativeSetDelegate = (void *)method_getImplementation(s);
         method_setImplementation(r, (IMP)radios);
+        if (c) method_setImplementation(c, (IMP)currentRadio);
         method_setImplementation(d, (IMP)dataService);
         method_setImplementation(s, (IMP)setDelegate);
         dispatch_activate(queue);

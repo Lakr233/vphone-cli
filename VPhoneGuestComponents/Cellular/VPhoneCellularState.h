@@ -84,3 +84,94 @@ static inline bool VPCellularAcceptEdit(VPCellularState current, uint64_t reques
     *next = value;
     return true;
 }
+
+static inline NSString *VPCellularServiceIdentifier(unsigned line) {
+    if (line == 1) return @"0000000100000001";
+    if (line == 2) return @"0000000100000002";
+    return nil;
+}
+
+@protocol VPCellularIdentifiable <NSObject>
+@optional
+- (id)uuid;
+- (id)iccid;
+- (NSInteger)slotID;
+@end
+
+static inline NSString *VPCellularUUIDString(id value) {
+    if ([value isKindOfClass:NSUUID.class]) return [(NSUUID *)value UUIDString].uppercaseString;
+    if ([value isKindOfClass:NSString.class]) {
+        NSString *text = (NSString *)value;
+        return text.length ? text.uppercaseString : nil;
+    }
+    return nil;
+}
+
+static inline NSUInteger VPCellularContextIndex(NSArray *contexts, id context) {
+    if (!contexts.count || !context) return NSNotFound;
+    for (NSUInteger i = 0; i < contexts.count; i++) {
+        if (contexts[i] == context) return i;
+    }
+    NSString *targetUUID = [context respondsToSelector:@selector(uuid)]
+                               ? VPCellularUUIDString([(id<VPCellularIdentifiable>)context uuid])
+                               : nil;
+    if (targetUUID) {
+        for (NSUInteger i = 0; i < contexts.count; i++) {
+            id candidate = contexts[i];
+            NSString *candidateUUID = [candidate respondsToSelector:@selector(uuid)]
+                                          ? VPCellularUUIDString([(id<VPCellularIdentifiable>)candidate uuid])
+                                          : nil;
+            if (candidateUUID && [candidateUUID isEqualToString:targetUUID]) return i;
+        }
+    }
+    Class contextClass = NSClassFromString(@"CTXPCServiceSubscriptionContext");
+    if ((!contextClass || [context isKindOfClass:contextClass]) && [context respondsToSelector:@selector(slotID)]) {
+        NSInteger targetSlot = [(id<VPCellularIdentifiable>)context slotID];
+        if (targetSlot >= 1 && targetSlot <= 2) {
+            for (NSUInteger i = 0; i < contexts.count; i++) {
+                id candidate = contexts[i];
+                if ([candidate respondsToSelector:@selector(slotID)] &&
+                    [(id<VPCellularIdentifiable>)candidate slotID] == targetSlot) {
+                    return i;
+                }
+            }
+        }
+    }
+    return NSNotFound;
+}
+
+static inline NSUInteger VPCellularPlanIndex(NSArray *plans, id item) {
+    if (!plans.count || !item) return NSNotFound;
+    for (NSUInteger i = 0; i < plans.count; i++) {
+        if (plans[i] == item) return i;
+    }
+    NSString *targetUUID = [item respondsToSelector:@selector(uuid)]
+                               ? VPCellularUUIDString([(id<VPCellularIdentifiable>)item uuid])
+                               : nil;
+    if (targetUUID) {
+        for (NSUInteger i = 0; i < plans.count; i++) {
+            id plan = plans[i];
+            NSString *planUUID = [plan respondsToSelector:@selector(uuid)]
+                                     ? VPCellularUUIDString([(id<VPCellularIdentifiable>)plan uuid])
+                                     : nil;
+            if (planUUID && [planUUID isEqualToString:targetUUID]) return i;
+        }
+    }
+    id rawIccid = [item respondsToSelector:@selector(iccid)] ? [(id<VPCellularIdentifiable>)item iccid] : nil;
+    NSString *targetIccid = [rawIccid isKindOfClass:NSString.class] && [(NSString *)rawIccid length]
+                                ? (NSString *)rawIccid
+                                : nil;
+    if (targetIccid) {
+        for (NSUInteger i = 0; i < plans.count; i++) {
+            id plan = plans[i];
+            id planRawIccid = [plan respondsToSelector:@selector(iccid)]
+                                  ? [(id<VPCellularIdentifiable>)plan iccid]
+                                  : nil;
+            if ([planRawIccid isKindOfClass:NSString.class] &&
+                [(NSString *)planRawIccid isEqualToString:targetIccid]) {
+                return i;
+            }
+        }
+    }
+    return NSNotFound;
+}

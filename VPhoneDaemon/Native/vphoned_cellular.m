@@ -35,9 +35,27 @@ static BOOL storeState(VPCellularState state) {
     return CFPreferencesSynchronize(VP_CELLULAR_DOMAIN) && publish(state, YES);
 }
 
+static NSString *validatedCarrier(id value, NSString *fallback) {
+    if (![value isKindOfClass:NSString.class]) return fallback;
+    NSString *name = (NSString *)value;
+    if (!name.length || name.length > 32) return fallback;
+    NSCharacterSet *whitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    if (![[name stringByTrimmingCharactersInSet:whitespace] isEqualToString:name]) return fallback;
+    static NSCharacterSet *disallowed;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableCharacterSet *set = [NSCharacterSet.controlCharacterSet mutableCopy];
+        [set formUnionWithCharacterSet:NSCharacterSet.newlineCharacterSet];
+        disallowed = [set copy];
+    });
+    if ([name rangeOfCharacterFromSet:disallowed].location != NSNotFound) return fallback;
+    return name;
+}
+
 __attribute__((constructor)) static void seedCellular(void) {
     @autoreleasepool {
         cellularLock = [NSObject new];
+        if (vp_native_process_mode() != 1) return;
         publish(readState(), YES);
         int token;
         notify_register_dispatch(VP_CELLULAR_REQUEST, &token, dispatch_get_main_queue(), ^(int t) {
@@ -57,10 +75,11 @@ NSDictionary *vp_cellular_get(void) {
         VPCellularState state = readState();
         NSArray *names = radios();
         BOOL ready = publish(state, NO) && access("/usr/lib/libvphonecellular.dylib", R_OK) == 0;
-        NSArray *carriers = CFBridgingRelease(CFPreferencesCopyValue(VP_CELLULAR_NAMES, VP_CELLULAR_DOMAIN));
-        if (![carriers isKindOfClass:NSArray.class] || carriers.count != 2)
-            carriers = @[@"Test Carrier 1", @"Test Carrier 2"];
-        return @{@"state": @(VPCellularPack(state)), @"carrier1": carriers[0], @"carrier2": carriers[1], @"voice_line": @(state.voice),
+        id stored = CFBridgingRelease(CFPreferencesCopyValue(VP_CELLULAR_NAMES, VP_CELLULAR_DOMAIN));
+        NSArray *pair = [stored isKindOfClass:NSArray.class] && [(NSArray *)stored count] == 2 ? (NSArray *)stored : nil;
+        NSString *carrier1 = validatedCarrier(pair ? pair[0] : nil, @"Test Carrier 1");
+        NSString *carrier2 = validatedCarrier(pair ? pair[1] : nil, @"Test Carrier 2");
+        return @{@"state": @(VPCellularPack(state)), @"carrier1": carrier1, @"carrier2": carrier2, @"voice_line": @(state.voice),
                  @"line1_enabled": @(VPCellularRadio(state, 0) != 0), @"line2_enabled": @(VPCellularRadio(state, 1) != 0),
                  @"enabled": @(state.enabled), @"line1": names[state.radio[0]], @"line2": names[state.radio[1]],
                  @"data_line": @(state.data), @"provider_running": @(ready)};

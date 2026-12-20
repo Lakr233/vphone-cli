@@ -177,6 +177,22 @@ static void insertsSeveralLibraries(void) {
     vpFreeEnvironment(&result);
 }
 
+// All five distinct inserted libraries fit within VP_INSERTED_LIBRARIES_MAX.
+static void insertsFiveDistinctLibraries(void) {
+    char *env[] = {"HOME=/var/mobile", NULL};
+    const VPInsertedLibraries libraries = {
+        {VP_MIS_FIX, VP_BATTERY_HEALTH_FIX, VP_CELLULAR_HOOK, VP_DEVICEHUB_FIX, VP_DEVICE_NAME},
+        5
+    };
+    VPInjectionEnvironment result = vpInsertHooksFor(env, NULL, &libraries);
+    assert(result.values);
+    assert(count(result.values) == 2);
+    assert(strcmp(value(result.values, "DYLD_INSERT_LIBRARIES"),
+                  VP_SYSTEM_HOOK ":" VP_MIS_FIX ":" VP_BATTERY_HEALTH_FIX ":"
+                  VP_CELLULAR_HOOK ":" VP_DEVICEHUB_FIX ":" VP_DEVICE_NAME) == 0);
+    vpFreeEnvironment(&result);
+}
+
 // An environment that already carries SystemHook and libmisfix — launchd's
 // own, or one from before libdevicename existed — gains only the missing one.
 static void addsOnlyTheMissingLibrary(void) {
@@ -240,6 +256,7 @@ int main(void) {
     namesTheDeviceNameTargets();
     selectsEveryLibraryOfATarget();
     insertsSeveralLibraries();
+    insertsFiveDistinctLibraries();
     addsOnlyTheMissingLibrary();
     skipsRepeatedLibraries();
     ignoresAnEmptyRoot();

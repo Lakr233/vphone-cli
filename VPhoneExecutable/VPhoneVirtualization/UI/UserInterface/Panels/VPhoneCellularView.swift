@@ -20,57 +20,121 @@ struct VPhoneCellularView: View {
     @State private var syncing = false
     @State private var error: String?
     @State private var generation = 0
+    @State private var draftCarrier1 = "Test Carrier 1"
+    @State private var draftCarrier2 = "Test Carrier 2"
+    @FocusState private var editingCarrier1: Bool
+    @FocusState private var editingCarrier2: Bool
+    @State private var inFlightConfiguration: VPhoneCellularConfiguration?
+    @State private var pendingConfiguration: VPhoneCellularConfiguration?
+
+    private var currentConfiguration: VPhoneCellularConfiguration {
+        pendingConfiguration ?? inFlightConfiguration ?? configuration
+    }
+
+    private func flushingDrafts(into base: VPhoneCellularConfiguration) -> VPhoneCellularConfiguration {
+        var next = base
+        let c1 = VPhoneCellularConfiguration.sanitizedCarrierName(
+            draftCarrier1,
+            fallback: base.carrier1.isEmpty ? "Test Carrier 1" : base.carrier1
+        )
+        let c2 = VPhoneCellularConfiguration.sanitizedCarrierName(
+            draftCarrier2,
+            fallback: base.carrier2.isEmpty ? "Test Carrier 2" : base.carrier2
+        )
+        if !editingCarrier1 { draftCarrier1 = c1 }
+        if !editingCarrier2 { draftCarrier2 = c2 }
+        next.carrier1 = c1
+        next.carrier2 = c2
+        return next
+    }
+
+    private func commitCarriers() {
+        save(flushingDrafts(into: currentConfiguration))
+    }
 
     private func binding<Value>(_ key: WritableKeyPath<VPhoneCellularConfiguration, Value>) -> Binding<Value> {
-        Binding(get: { configuration[keyPath: key] }, set: { value in
-            save(configuration.changing(key, to: value))
+        Binding(get: { currentConfiguration[keyPath: key] }, set: { value in
+            save(flushingDrafts(into: currentConfiguration).changing(key, to: value))
         })
     }
 
     private func save(_ next: VPhoneCellularConfiguration) {
-        guard loaded, stateToken != nil, !syncing, next != configuration else { return }
+        guard loaded, stateToken != nil, next != currentConfiguration else { return }
+        if syncing {
+            pendingConfiguration = next
+            return
+        }
         generation += 1
         syncing = true
+        inFlightConfiguration = next
         let request = generation
         Task { await sync(next, request: request) }
     }
 
     @MainActor private func sync(_ next: VPhoneCellularConfiguration?, request: Int, background: Bool = false) async {
         guard generation == request else { return }
-        if !background { syncing = true }
-        if !background { error = nil }
-        defer { if generation == request { syncing = false } }
-        do {
-            var params = next?.parameters ?? [:]
-            if next != nil { params["expected_state"] = stateToken }
-            let result = try await control.call(next == nil ? "cellular.get" : "cellular.set", params: params)
+        if !background {
+            syncing = true
+            error = nil
+        }
+        var currentNext = next
+        while true {
             guard generation == request else { return }
-            guard result.bool("provider_running") == true else {
+            do {
+                var params = currentNext?.parameters ?? [:]
+                if currentNext != nil { params["expected_state"] = stateToken }
+                let result = try await control.call(currentNext == nil ? "cellular.get" : "cellular.set", params: params)
+                guard generation == request else { return }
+                guard result.bool("provider_running") == true else {
+                    loaded = false
+                    inFlightConfiguration = nil
+                    pendingConfiguration = nil
+                    if !background { syncing = false }
+                    error = "Enable the Cellular Services patch and relaunch the guest app."
+                    return
+                }
+                guard let token = result.int("state"), let enabled = result.bool("enabled"), let data = result.int("data_line"),
+                      let voice = result.int("voice_line"), let a = result.bool("line1_enabled"),
+                      let b = result.bool("line2_enabled"), let c1 = result.string("carrier1"), let c2 = result.string("carrier2"),
+                      let first = VPhoneCellularRadio(rawValue: result.string("line1") ?? ""),
+                      let second = VPhoneCellularRadio(rawValue: result.string("line2") ?? "")
+                else { throw VPhoneGuestControl.ControlError.protocolError("Invalid cellular configuration") }
+                let value = VPhoneCellularConfiguration(enabled: enabled, first: first, second: second, data: data,
+                                                        voice: voice, firstOn: a, secondOn: b, carrier1: c1, carrier2: c2)
+                guard data == 0 || value.registered.contains(data)
+                else { throw VPhoneGuestControl.ControlError.protocolError("Invalid cellular configuration") }
+                stateToken = token
+                if configuration != value {
+                    configuration = value
+                    error = nil
+                }
+                loaded = true
+                if !background, let queued = pendingConfiguration {
+                    pendingConfiguration = nil
+                    if queued != value {
+                        inFlightConfiguration = queued
+                        currentNext = queued
+                        continue
+                    }
+                }
+                inFlightConfiguration = nil
+                if !editingCarrier1 { draftCarrier1 = value.carrier1 }
+                if !editingCarrier2 { draftCarrier2 = value.carrier2 }
+                if !background { syncing = false }
+                return
+            } catch {
+                guard generation == request else { return }
                 loaded = false
-                error = "Enable the Cellular Services patch and relaunch the guest app."
+                inFlightConfiguration = nil
+                pendingConfiguration = nil
+                if currentNext != nil {
+                    await sync(nil, request: request)
+                    guard generation == request else { return }
+                }
+                if !background { syncing = false }
+                self.error = String(describing: error)
                 return
             }
-            guard let token = result.int("state"), let enabled = result.bool("enabled"), let data = result.int("data_line"),
-                  let voice = result.int("voice_line"), let a = result.bool("line1_enabled"),
-                  let b = result.bool("line2_enabled"), let c1 = result.string("carrier1"), let c2 = result.string("carrier2"),
-                  let first = VPhoneCellularRadio(rawValue: result.string("line1") ?? ""),
-                  let second = VPhoneCellularRadio(rawValue: result.string("line2") ?? "")
-            else { throw VPhoneGuestControl.ControlError.protocolError("Invalid cellular configuration") }
-            let value = VPhoneCellularConfiguration(enabled: enabled, first: first, second: second, data: data,
-                                              voice: voice, firstOn: a, secondOn: b, carrier1: c1, carrier2: c2)
-            guard data == 0 || value.registered.contains(data)
-            else { throw VPhoneGuestControl.ControlError.protocolError("Invalid cellular configuration") }
-            stateToken = token
-            if configuration != value { configuration = value; error = nil }
-            loaded = true
-        } catch {
-            guard generation == request else { return }
-            loaded = false
-            if next != nil {
-                await sync(nil, request: request)
-                guard generation == request else { return }
-            }
-            self.error = String(describing: error)
         }
     }
 
@@ -84,12 +148,20 @@ struct VPhoneCellularView: View {
 
     private func line(_ title: String, _ technology: WritableKeyPath<VPhoneCellularConfiguration, VPhoneCellularRadio>,
                       _ power: WritableKeyPath<VPhoneCellularConfiguration, Bool>,
-                      _ carrier: WritableKeyPath<VPhoneCellularConfiguration, String>) -> some View {
+                      draft: Binding<String>, editing: FocusState<Bool>.Binding) -> some View {
         Section {
             radio(title, technology)
-            if configuration[keyPath: technology] != .off {
+            if currentConfiguration[keyPath: technology] != .off {
                 Toggle(VPhoneLocalization.text("Turn On This Line"), isOn: binding(power))
-                VPhoneCarrierField(name: binding(carrier))
+                TextField(VPhoneLocalization.text("Carrier Name"), text: draft)
+                    .focused(editing)
+                    .onSubmit {
+                        editing.wrappedValue = false
+                        commitCarriers()
+                    }
+                    .onChange(of: editing.wrappedValue) { _, focused in
+                        if !focused { commitCarriers() }
+                    }
             }
         }
     }
@@ -106,24 +178,30 @@ struct VPhoneCellularView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                line("Line 1", \.first, \.firstOn, \.carrier1)
-                line("Line 2", \.second, \.secondOn, \.carrier2)
+                line("Line 1", \.first, \.firstOn, draft: $draftCarrier1, editing: $editingCarrier1)
+                line("Line 2", \.second, \.secondOn, draft: $draftCarrier2, editing: $editingCarrier2)
                 Section {
                     Picker(VPhoneLocalization.text("Default Voice Line"), selection: binding(\.voice)) {
-                        if configuration.registered.isEmpty { Text(VPhoneLocalization.text("None")).tag(0) }
-                        ForEach(configuration.registered, id: \.self) { index in
+                        if currentConfiguration.registered.isEmpty { Text(VPhoneLocalization.text("None")).tag(0) }
+                        ForEach(currentConfiguration.registered, id: \.self) { index in
                             Text(VPhoneLocalization.text(index == 1 ? "Line 1" : "Line 2")).tag(index)
                         }
                     }
-                    .disabled(configuration.registered.count < 2)
+                    .disabled(currentConfiguration.registered.count < 2)
                     Picker(VPhoneLocalization.text("Cellular Data"), selection: binding(\.data)) {
                         Text(VPhoneLocalization.text("Off")).tag(0)
-                        ForEach(configuration.registered, id: \.self) { index in
+                        ForEach(currentConfiguration.registered, id: \.self) { index in
                             Text(VPhoneLocalization.text(index == 1 ? "Line 1" : "Line 2")).tag(index)
                         }
                     }
-                    .disabled(configuration.registered.isEmpty)
-                    Button { save(VPhoneCellularConfiguration(enabled: configuration.enabled)) } label: {
+                    .disabled(currentConfiguration.registered.isEmpty)
+                    Button {
+                        editingCarrier1 = false
+                        editingCarrier2 = false
+                        draftCarrier1 = "Test Carrier 1"
+                        draftCarrier2 = "Test Carrier 2"
+                        save(VPhoneCellularConfiguration(enabled: currentConfiguration.enabled))
+                    } label: {
                         Label {
                             Text("Reset", bundle: VPhoneLocalization.bundle)
                         } icon: { Image(systemName: "arrow.counterclockwise") }
@@ -133,7 +211,7 @@ struct VPhoneCellularView: View {
                 }
             }
             .formStyle(.grouped)
-            .disabled(!control.isConnected || !loaded || syncing)
+            .disabled(!control.isConnected || !loaded)
             Divider()
             HStack {
                 if !control.isConnected {
@@ -143,7 +221,11 @@ struct VPhoneCellularView: View {
                     Text("Syncing…", bundle: VPhoneLocalization.bundle)
                 } else if let error {
                     Text(VPhoneLocalization.text(error)).foregroundStyle(.orange)
-                    Button { Task { await sync(nil, request: generation) } } label: {
+                    Button {
+                        generation += 1
+                        let request = generation
+                        Task { await sync(nil, request: request) }
+                    } label: {
                         Text("Retry", bundle: VPhoneLocalization.bundle)
                     }
                 } else if loaded {
@@ -160,33 +242,17 @@ struct VPhoneCellularView: View {
             loaded = false
             stateToken = nil
             syncing = false
+            inFlightConfiguration = nil
+            pendingConfiguration = nil
             guard control.isConnected else { return }
             await sync(nil, request: generation)
             // Settings can edit the lines while this panel stays open.
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                if loaded, !syncing { await sync(nil, request: generation, background: true) }
+                if loaded, !syncing, pendingConfiguration == nil {
+                    await sync(nil, request: generation, background: true)
+                }
             }
         }
-    }
-}
-
-private struct VPhoneCarrierField: View {
-    @Binding var name: String
-    @State private var draft = ""
-    @FocusState private var editing: Bool
-
-    private func apply() {
-        let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !value.isEmpty { name = String(value.prefix(32)) }
-        draft = name
-    }
-
-    var body: some View {
-        TextField(VPhoneLocalization.text("Carrier Name"), text: $draft)
-            .focused($editing)
-            .onSubmit { editing = false }
-            .onChange(of: editing) { _, focused in if !focused { apply() } }
-            .onChange(of: name, initial: true) { _, value in if !editing { draft = value } }
     }
 }

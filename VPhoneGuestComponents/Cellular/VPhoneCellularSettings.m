@@ -31,7 +31,7 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 };
 
 @protocol VPPlan <NSObject>
-- (instancetype)initWithIccid:(NSString *)iccid uuid:(NSUUID *)uuid name:(NSString *)name phoneNumber:(NSString *)number
+- (instancetype)initWithIccid:(NSString *)iccid uuid:(NSString *)uuid name:(NSString *)name phoneNumber:(NSString *)number
     cachedPhoneNumber:(NSString *)cached label:(id)label isLocalTransferToeSIMSupported:(BOOL)transfer
     isTransferred:(BOOL)transferred transferredStatus:(NSInteger)status transferredToDeviceDisplayName:(NSString *)device
     supportedTransferOption:(NSUInteger)opt settingsMode:(NSInteger)mode;
@@ -46,6 +46,9 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 - (void)clearStoredSpecifiers;
 - (void)setGroupSpecifierTitle:(NSString *)title;
 - (NSInteger)cellType;
+- (id)uuid;
+- (id)planReference;
+- (id)subscriptionContext;
 - (id)iccid;
 - (NSInteger)slotID;
 @end
@@ -76,7 +79,7 @@ extern NSString *const kCTSIMSupportSIMStatusReady;
                                                             : @"00000001-0000-4000-8000-000000000001"];
         id label = [(id<VPPlan>)[NSClassFromString(@"CTUserLabel") alloc] initWithLabel:title];
         id item = [(id<VPPlan>)[NSClassFromString(@"CTCellularPlanItem") alloc]
-            initWithIccid:i ? @"8900000000000000002" : @"8900000000000000001" uuid:uuid name:title
+            initWithIccid:i ? @"8900000000000000002" : @"8900000000000000001" uuid:uuid.UUIDString name:title
             phoneNumber:nil cachedPhoneNumber:nil label:label isLocalTransferToeSIMSupported:NO
             isTransferred:NO transferredStatus:0 transferredToDeviceDisplayName:nil supportedTransferOption:0 settingsMode:0];
         BOOL powered = VPCellularRadio(state, i) != 0;
@@ -195,6 +198,14 @@ static void overrideGetter(Class cls, NSString *name, id (^value)(VPSubscription
         method_setImplementation(method, replacement);
 }
 
+static NSUInteger contextIndex(VPSubscriptions *s, id context) {
+    return s ? VPCellularContextIndex(s.contexts, context) : NSNotFound;
+}
+
+static NSUInteger planIndex(VPSubscriptions *s, id item) {
+    return s ? VPCellularPlanIndex(s.plans, item) : NSNotFound;
+}
+
 static void mapPlan(Class cls, NSString *name, id (^value)(VPSubscriptions *, NSUInteger)) {
     SEL sel = NSSelectorFromString(name);
     Method m = class_getInstanceMethod(cls, sel);
@@ -203,9 +214,8 @@ static void mapPlan(Class cls, NSString *name, id (^value)(VPSubscriptions *, NS
     method_setImplementation(m, imp_implementationWithBlock(^id(id obj, id key) {
         VPSubscriptions *s = snapshot();
         if (s && key) {
-            NSUInteger index = [s.contexts indexOfObject:key];
-            if (index == NSNotFound && [key respondsToSelector:NSSelectorFromString(@"iccid")])
-                index = [[s.plans valueForKey:@"iccid"] indexOfObject:[key valueForKey:@"iccid"]];
+            NSUInteger index = contextIndex(s, key);
+            if (index == NSNotFound) index = planIndex(s, key);
             if (index != NSNotFound) return value(s, index);
         }
         return orig(obj,sel,key);
@@ -287,12 +297,17 @@ static void installEdits(void) {
     });
     installSelection(@"PSUITurnOnThisLineSpecifier", @"setPlanEnabled:specifier:",
                      ^(VPSubscriptions *s, id spec, id enabled) {
-        id iccid = [spec valueForKeyPath:@"planReference.iccid"];
-        NSUInteger index = [[s.plans valueForKey:@"iccid"] indexOfObject:iccid];
+        NSUInteger index = NSNotFound;
+        if ([spec respondsToSelector:@selector(subscriptionContext)])
+            index = contextIndex(s, [(id<VPPlan>)spec subscriptionContext]);
+        if (index == NSNotFound && [spec respondsToSelector:@selector(planReference)])
+            index = planIndex(s, [(id<VPPlan>)spec planReference]);
+        if (index == NSNotFound) index = planIndex(s, spec);
         if (index == NSNotFound) return;
-        unsigned slot = [[s.contexts[index] valueForKey:@"slotID"] unsignedIntValue];
+        id<VPPlan> context = s.contexts[index];
+        NSInteger slot = [context respondsToSelector:@selector(slotID)] ? [context slotID] : 0;
         if (slot < 1 || slot > 2) return;
-        publish(s, VPCellularToggle(s.state, slot, [enabled boolValue]));
+        publish(s, VPCellularToggle(s.state, (unsigned)slot, [enabled boolValue]));
     });
 }
 
@@ -363,7 +378,7 @@ static void installPage(void) {
         id (*orig)(id,SEL,id,id) = (void *)method_getImplementation(mapping);
         method_setImplementation(mapping, imp_implementationWithBlock(^id(id obj, id item, id contexts) {
             VPSubscriptions *s = snapshot();
-            NSUInteger index = s ? [s.plans indexOfObject:item] : NSNotFound;
+            NSUInteger index = planIndex(s, item);
             return index != NSNotFound ? s.contexts[index] : orig(obj,lookup,item,contexts);
         }));
     }
@@ -380,7 +395,7 @@ static void installPage(void) {
     if (m && !strcmp(method_getTypeEncoding(m), "@24@0:8@16")) {
         id (*orig)(id,SEL,id) = (void *)method_getImplementation(m);
         method_setImplementation(m, imp_implementationWithBlock(^id(id obj, id context) {
-            return [snapshot().contexts containsObject:context] ? kCTSIMSupportSIMStatusReady : orig(obj,status,context);
+            return contextIndex(snapshot(), context) != NSNotFound ? kCTSIMSupportSIMStatusReady : orig(obj,status,context);
         }));
     }
     onAppearance(cls, ^(UIViewController *controller) {

@@ -35,14 +35,14 @@ static id entry(unsigned line, BOOL modern) {
     if (modern) {
         Class<VPStatusEntry> cls = NSClassFromString(@"STStatusBarDataCellularEntry");
         if (!radio) return [cls disabledEntry];
-        return [cls entryWithType:(state.data ? types[radio] : 0) stringValue:name crossfadeStringValue:nil
+        return [cls entryWithType:(state.data == line ? types[radio] : 0) stringValue:name crossfadeStringValue:nil
                  badgeStringValue:badge wifiCalling:NO callForwarding:NO showsSOSWhenDisabled:NO
                  sosAvailable:NO isBootstrapCellular:NO status:5 lowDataMode:NO
                  rawValue:-75 displayValue:4 displayRawValue:NO];
     }
     id value = [NSClassFromString(@"_UIStatusBarDataCellularEntry") new];
     if (radio) {
-        [value setValuesForKeysWithDictionary:@{@"enabled": @YES, @"type": @(state.data ? types[radio] : 0),
+        [value setValuesForKeysWithDictionary:@{@"enabled": @YES, @"type": @(state.data == line ? types[radio] : 0),
             @"string": name, @"badgeString": badge, @"status": @5, @"displayValue": @4}];
     } else {
         [value setValue:@NO forKey:@"enabled"];

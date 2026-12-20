@@ -119,7 +119,8 @@ static const char *vpDeviceHubFixFor(const char *path) {
 
 // configd publishes the name into the dynamic store, and lockdownd is where a
 // host or Settings renames the device. lockdownd also takes libmisfix, so it
-// is the one process that gets two libraries.
+// gets two libraries (just as Preferences takes libbatteryhealthfix and
+// libvphonecellular).
 static int vpIsDeviceNameTarget(const char *path) {
     return path && (vpPathHasSuffix(path, "/usr/libexec/configd") ||
                     vpPathHasSuffix(path, "/usr/libexec/lockdownd"));
@@ -135,7 +136,7 @@ static const char *vpDeviceNameFor(const char *path) {
 #endif
 
 // The most libraries one process takes beside SystemHook.
-#define VP_INSERTED_LIBRARIES_MAX 4
+#define VP_INSERTED_LIBRARIES_MAX 5
 
 typedef struct {
     const char *paths[VP_INSERTED_LIBRARIES_MAX];
@@ -144,8 +145,9 @@ typedef struct {
 
 // The libraries the spawn hooks insert beside SystemHook for `path`, in
 // insertion order. Each is listed only when it is installed. The MIS, battery
-// health and DeviceHub targets do not overlap; the device name targets overlap
-// the MIS ones at lockdownd, which gets libmisfix and then libdevicename.
+// health and DeviceHub targets do not overlap; Preferences takes
+// libbatteryhealthfix and then libvphonecellular, and lockdownd takes
+// libmisfix and then libdevicename.
 static VPInsertedLibraries vpInsertedLibrariesFor(const char *path) {
     VPInsertedLibraries result = {{0}, 0};
     const char *const candidates[] = {
