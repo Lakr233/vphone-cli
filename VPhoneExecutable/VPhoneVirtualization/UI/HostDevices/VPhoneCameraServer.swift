@@ -65,8 +65,12 @@ final class VPhoneCameraServer {
     }
 
     private var transport: VPhoneGuestTransport?
-    private var connection: VPhoneGuestSocketConnection?
     private var connectionFD: Int32 = -1
+    /// Connection and descriptor owned strictly by `producerQueue`, eliminating
+    /// per-frame `dup`/`close` and `setsockopt` while serializing teardown
+    /// behind any in-flight `writev`.
+    private nonisolated(unsafe) var producerConnection: VPhoneGuestSocketConnection?
+    private nonisolated(unsafe) var producerFD: Int32 = -1
     /// Source index -> its producer, only for sources holding a side.
     private var producers: [Int: Slot] = [:]
     private var timer: DispatchSourceTimer?
@@ -93,11 +97,14 @@ final class VPhoneCameraServer {
     func disconnect() {
         connectionAttemptToken &+= 1
         stopStreaming()
+        producers.removeAll()
         connectionFD = -1
-        // The connection owns the underlying descriptor.
-        // Pending frame sends use their own dup.
-        connection?.close()
-        connection = nil
+        producerQueue.async { [weak self] in
+            guard let self else { return }
+            self.producerFD = -1
+            self.producerConnection?.close()
+            self.producerConnection = nil
+        }
         if isConnected {
             isConnected = false
             onConnectionStateChange?(false)
@@ -232,33 +239,25 @@ final class VPhoneCameraServer {
                 producers[index].map { ($0.producer, sourceList.sources[index].cams) }
             }
             guard !jobs.isEmpty, !framePending, connectionFD >= 0 else { return }
-            let sourceFD = connectionFD
-            let fd = dup(sourceFD)
-            guard fd >= 0 else { handleDisconnect(); return }
-            var timeout = timeval(tv_sec: 5, tv_usec: 0)
-            guard fcntl(fd, F_SETNOSIGPIPE, 1) != -1,
-                  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout,
-                             socklen_t(MemoryLayout<timeval>.size)) == 0
-            else {
-                close(fd)
-                handleDisconnect()
-                return
-            }
+            let expectedFD = connectionFD
             framePending = true
             let connectionToken = connectionAttemptToken
             let q = producerQueue
             q.async { [weak self] in
-                var ok = true
-                for (producer, cams) in jobs where ok {
-                    if let frame = producer.nextFrame() {
-                        ok = Self.send(fd: fd, frame: frame, cams: cams)
+                guard let self else { return }
+                let fd = self.producerFD
+                var ok = (fd >= 0 && fd == expectedFD)
+                if ok {
+                    for (producer, cams) in jobs where ok {
+                        if let frame = producer.nextFrame() {
+                            ok = Self.send(fd: fd, frame: frame, cams: cams)
+                        }
                     }
                 }
-                close(fd)
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     framePending = false
-                    if !ok, connectionAttemptToken == connectionToken, connectionFD == sourceFD {
+                    if !ok, connectionAttemptToken == connectionToken, connectionFD == expectedFD {
                         handleDisconnect()
                     }
                 }
@@ -292,8 +291,12 @@ final class VPhoneCameraServer {
     private func handleDisconnect() {
         print("[camera] disconnect detected, will reconnect")
         connectionFD = -1
-        connection?.close()
-        connection = nil
+        producerQueue.async { [weak self] in
+            guard let self else { return }
+            self.producerFD = -1
+            self.producerConnection?.close()
+            self.producerConnection = nil
+        }
         if isConnected {
             isConnected = false
             onConnectionStateChange?(false)
@@ -316,8 +319,29 @@ final class VPhoneCameraServer {
                 guard self.connectionAttemptToken == attemptToken else { return }
                 switch result {
                 case let .success(conn):
-                    self.connection = conn
-                    self.connectionFD = conn.fileDescriptor
+                    let fd = conn.fileDescriptor
+                    var timeout = timeval(tv_sec: 5, tv_usec: 0)
+                    guard fd >= 0,
+                          fcntl(fd, F_SETNOSIGPIPE, 1) != -1,
+                          setsockopt(
+                              fd, SOL_SOCKET, SO_SNDTIMEO, &timeout,
+                              socklen_t(MemoryLayout<timeval>.size),
+                          ) == 0
+                    else {
+                        conn.close()
+                        self.handleDisconnect()
+                        return
+                    }
+                    self.connectionFD = fd
+                    self.producerQueue.async { [weak self] in
+                        guard let self else {
+                            conn.close()
+                            return
+                        }
+                        self.producerConnection?.close()
+                        self.producerConnection = conn
+                        self.producerFD = fd
+                    }
                     self.isConnected = true
                     print("[camera] connected on vsock port \(Self.vsockPort)")
                     self.onConnectionStateChange?(true)
@@ -355,39 +379,47 @@ final class VPhoneCameraServer {
         else { return false }
         let totalLen = UInt32(4 + headerData.count + frame.pixels.count)
         let headerLen = UInt32(headerData.count)
-        var prefix = Data()
-        prefix.append(contentsOf: withUnsafeBytes(of: totalLen.littleEndian) { Array($0) })
-        prefix.append(contentsOf: withUnsafeBytes(of: headerLen.littleEndian) { Array($0) })
-        // Concat all into one buffer to make a single write — short frames
-        // are cheap; large ones (1280*720*4 ≈ 3.5 MB) still fit comfortably
-        // in a vsock send buffer and a single write keeps frame integrity
-        // even if a future reader uses non-buffered I/O.
-        var out = Data(capacity: Int(totalLen) + 4)
-        out.append(prefix)
-        out.append(headerData)
-        out.append(frame.pixels)
-        var ok = true
-        out.withUnsafeBytes { bytes in
-            guard let base = bytes.baseAddress else { ok = false; return }
-            var remaining = bytes.count
-            var cursor = base
-            while remaining > 0 {
-                let n = write(fd, cursor, remaining)
-                if n < 0 {
-                    if errno == EINTR {
-                        continue
+        var prefix = (totalLen.littleEndian, headerLen.littleEndian)
+        return withUnsafeBytes(of: &prefix) { prefixBytes in
+            headerData.withUnsafeBytes { headerBytes in
+                frame.pixels.withUnsafeBytes { pixelBytes in
+                    guard let prefixBase = prefixBytes.baseAddress,
+                          let headerBase = headerBytes.baseAddress,
+                          let pixelBase = pixelBytes.baseAddress
+                    else { return false }
+                    var iovs: [iovec] = [
+                        iovec(iov_base: UnsafeMutableRawPointer(mutating: prefixBase), iov_len: prefixBytes.count),
+                        iovec(iov_base: UnsafeMutableRawPointer(mutating: headerBase), iov_len: headerBytes.count),
+                        iovec(iov_base: UnsafeMutableRawPointer(mutating: pixelBase), iov_len: pixelBytes.count),
+                    ]
+                    var iovIndex = 0
+                    while iovIndex < iovs.count {
+                        let written = iovs.withUnsafeMutableBufferPointer { buf in
+                            Darwin.writev(fd, buf.baseAddress!.advanced(by: iovIndex), Int32(buf.count - iovIndex))
+                        }
+                        if written < 0 {
+                            if errno == EINTR { continue }
+                            print("[camera] writev errno=\(errno)")
+                            return false
+                        }
+                        if written == 0 {
+                            return false
+                        }
+                        var advance = written
+                        while iovIndex < iovs.count, advance > 0 {
+                            if advance >= iovs[iovIndex].iov_len {
+                                advance -= iovs[iovIndex].iov_len
+                                iovIndex += 1
+                            } else {
+                                iovs[iovIndex].iov_base = iovs[iovIndex].iov_base.advanced(by: advance)
+                                iovs[iovIndex].iov_len -= advance
+                                advance = 0
+                            }
+                        }
                     }
-                    print("[camera] write errno=\(errno)")
-                    ok = false
-                    return
+                    return true
                 }
-                if n == 0 {
-                    ok = false; return
-                }
-                remaining -= n
-                cursor = cursor.advanced(by: n)
             }
         }
-        return ok
     }
 }

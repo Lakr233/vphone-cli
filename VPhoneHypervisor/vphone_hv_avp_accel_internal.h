@@ -21,5 +21,4 @@ typedef struct {
 
 extern vphone_avp_int_stats_t vphone_avp_int_stats;
 
-id           vphone_avp_int_get_iosurface_host_device(const vphone_pg_bridge_t *pg);
 IOSurfaceRef vphone_avp_int_retain_surface(id ioSurfaceDev, uint64_t mapping_id);

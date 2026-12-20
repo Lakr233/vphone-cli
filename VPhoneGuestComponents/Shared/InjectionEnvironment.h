@@ -1,10 +1,31 @@
 #ifndef VPHONE_INJECTION_ENVIRONMENT_H
 #define VPHONE_INJECTION_ENVIRONMENT_H
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+// Cache positive /usr/lib dylib presence per process so repeated spawns in
+// launchd/xpcproxy avoid redundant access() calls while preserving hot-install
+// (negative checks still re-probe) and host test dynamic unlink().
+static int vpLibraryReadable(uint32_t bit, const char *path) {
+#ifndef VP_TEST_LIBRARY_DIR
+    static uint32_t presentMask;
+    uint32_t mask = __atomic_load_n(&presentMask, __ATOMIC_RELAXED);
+    if (mask & bit)
+        return 1;
+    if (access(path, R_OK) == 0) {
+        __atomic_fetch_or(&presentMask, bit, __ATOMIC_RELAXED);
+        return 1;
+    }
+    return 0;
+#else
+    (void)bit;
+    return access(path, R_OK) == 0;
+#endif
+}
 
 #define VP_SYSTEM_HOOK "/usr/lib/SystemHook-vphone.dylib"
 
@@ -63,7 +84,7 @@ static int vpIsMISFixTarget(const char *path) {
 // when the dylib is not installed, so a guest without it never gets a
 // DYLD_INSERT_LIBRARIES entry naming a missing file.
 static const char *vpMISFixFor(const char *path) {
-    return vpIsMISFixTarget(path) && access(VP_MIS_FIX, R_OK) == 0 ? VP_MIS_FIX : NULL;
+    return vpIsMISFixTarget(path) && vpLibraryReadable(1u << 0, VP_MIS_FIX) ? VP_MIS_FIX : NULL;
 }
 
 // The battery health hook, which fills in the health half of the internal
@@ -82,7 +103,7 @@ static int vpIsBatteryHealthFixTarget(const char *path) {
 }
 
 static const char *vpBatteryHealthFixFor(const char *path) {
-    return vpIsBatteryHealthFixTarget(path) && access(VP_BATTERY_HEALTH_FIX, R_OK) == 0
+    return vpIsBatteryHealthFixTarget(path) && vpLibraryReadable(1u << 1, VP_BATTERY_HEALTH_FIX)
                ? VP_BATTERY_HEALTH_FIX
                : NULL;
 }
@@ -106,7 +127,7 @@ static int vpIsDeviceHubFixTarget(const char *path) {
 }
 
 static const char *vpDeviceHubFixFor(const char *path) {
-    return vpIsDeviceHubFixTarget(path) && access(VP_DEVICEHUB_FIX, R_OK) == 0 ? VP_DEVICEHUB_FIX : NULL;
+    return vpIsDeviceHubFixTarget(path) && vpLibraryReadable(1u << 2, VP_DEVICEHUB_FIX) ? VP_DEVICEHUB_FIX : NULL;
 }
 
 // The device name hook, which pins the name the host chose; see
@@ -127,7 +148,7 @@ static int vpIsDeviceNameTarget(const char *path) {
 }
 
 static const char *vpDeviceNameFor(const char *path) {
-    return vpIsDeviceNameTarget(path) && access(VP_DEVICE_NAME, R_OK) == 0 ? VP_DEVICE_NAME : NULL;
+    return vpIsDeviceNameTarget(path) && vpLibraryReadable(1u << 3, VP_DEVICE_NAME) ? VP_DEVICE_NAME : NULL;
 }
 
 // Preferences needs the cellular capability override before its imports bind.
@@ -153,7 +174,10 @@ static VPInsertedLibraries vpInsertedLibrariesFor(const char *path) {
     const char *const candidates[] = {
         vpMISFixFor(path),
         vpBatteryHealthFixFor(path),
-        path && vpPathHasSuffix(path, "/Preferences.app/Preferences") && access(VP_CELLULAR_HOOK, R_OK) == 0 ? VP_CELLULAR_HOOK : NULL,
+        path && vpPathHasSuffix(path, "/Preferences.app/Preferences") &&
+                vpLibraryReadable(1u << 4, VP_CELLULAR_HOOK)
+            ? VP_CELLULAR_HOOK
+            : NULL,
         vpDeviceHubFixFor(path),
         vpDeviceNameFor(path),
     };

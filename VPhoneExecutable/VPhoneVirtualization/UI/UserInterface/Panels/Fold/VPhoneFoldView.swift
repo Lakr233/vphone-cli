@@ -8,7 +8,10 @@ struct VPhoneFoldView: View {
 
     var body: some View {
         VPhoneFoldEditor(model: model)
-            .task { await model.run() }
+            .onAppear { model.syncFromGuest() }
+            .onChange(of: model.control.foldAngle) { _, _ in
+                model.syncFromGuest()
+            }
     }
 }
 
@@ -31,6 +34,24 @@ private struct VPhoneFoldEditor: View {
                     .onChange(of: model.position) { _, target in
                         Task { await model.set(target) }
                     }
+                    Slider(
+                        value: $model.angle,
+                        in: 0 ... 180,
+                        step: 1,
+                    ) {
+                        Text("Hinge Angle", bundle: VPhoneLocalization.bundle)
+                    } minimumValueLabel: {
+                        Text(verbatim: "0°").font(.caption).foregroundStyle(.secondary)
+                    } maximumValueLabel: {
+                        Text(verbatim: "180°").font(.caption).foregroundStyle(.secondary)
+                    } onEditingChanged: { editing in
+                        if !editing {
+                            let target = model.angle
+                            Task { await model.setAngle(target) }
+                        }
+                    }
+                    .disabled(!model.canFold)
+                    .accessibilityIdentifier("fold-angle")
                     Button {
                         Task { await model.set(model.position) }
                     } label: {
@@ -50,6 +71,13 @@ private struct VPhoneFoldEditor: View {
                     .toggleStyle(.checkbox)
                     .accessibilityIdentifier("fold-animate")
                     if model.animates {
+                        Picker(String(localized: "Profile", bundle: VPhoneLocalization.bundle), selection: $model.profile) {
+                            ForEach(VPhoneFoldProfile.allCases, id: \.self) { profile in
+                                Text(verbatim: profile.title).tag(profile)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("fold-profile")
                         Slider(
                             value: $model.duration,
                             in: 0.5 ... 10,
@@ -67,7 +95,7 @@ private struct VPhoneFoldEditor: View {
                     Text("Sweep", bundle: VPhoneLocalization.bundle)
                 }
                 Section {
-                    foldRow("Angle", model.reply.map { "\(Int($0.angle.rounded()))°" })
+                    foldRow("Angle", (model.reply?.angle ?? model.control.foldAngle).map { "\(Int($0.rounded()))°" })
                     foldRow("Hinge State", model.reply.map(\.hinge.title))
                     foldRow("Hinge Service", model.reply.map {
                         $0.providerRunning ? "running" : ($0.applied ? "not running" : "absent")

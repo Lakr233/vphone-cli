@@ -201,14 +201,6 @@ uintptr_t vcc_find_filter_chain(const vcc_image_t *img,
   return 0;
 }
 
-static int vcc_addr_in_data(const vcc_image_t *img, uintptr_t addr) {
-  for (unsigned i = 0; i < img->data_range_count; i++) {
-    if (addr >= img->data_ranges[i].start &&
-        addr <  img->data_ranges[i].end) return 1;
-  }
-  return 0;
-}
-
 // Decode ARM64 ADRP immediate from the instruction word.
 // Returns the absolute page-aligned target of `adrp Xn, <page>`.
 uintptr_t vcc_adrp_target(uintptr_t adrp_pc, uint32_t adrp) {
@@ -217,76 +209,6 @@ uintptr_t vcc_adrp_target(uintptr_t adrp_pc, uint32_t adrp) {
   int64_t imm = (immhi << 2) | immlo;
   if (imm & (1LL << 20)) imm |= ~((1LL << 21) - 1);
   return (adrp_pc & ~(uintptr_t)0xfffULL) + (uintptr_t)(imm << 12);
-}
-
-// Find a global by scanning __text for `adrp Xn, page; ldr Xm, [Xn, #offset]`.
-// Tallies hits per resolved target address; accepts only candidates that
-// fall inside one of CMCapture's writable data segments. Returns the
-// most-hit candidate, or 0 if no candidate qualifies / there is a tie.
-//
-// `offset` is the byte offset within the page (must be a multiple of 8).
-static uintptr_t vcc_find_data_xref(const vcc_image_t *img, unsigned offset) {
-  if (!img->text || !img->text_words) return 0;
-  if ((offset & 7) || offset > 0x7FF8) return 0;
-  uint32_t scaled_imm = (offset / 8) & 0xfff;
-
-  enum { MAX_CANDS = 16 };
-  struct { uintptr_t addr; unsigned hits; } cands[MAX_CANDS];
-  unsigned n_cands = 0;
-
-  for (size_t i = 1; i < img->text_words; i++) {
-    uint32_t ldr = img->text[i];
-    // 64-bit LDR (immediate, unsigned offset): bits 31..22 = 1111100101
-    if ((ldr & 0xFFC00000u) != 0xF9400000u) continue;
-    if (((ldr >> 10) & 0xfff) != scaled_imm) continue;
-    uint32_t rn = (ldr >> 5) & 0x1f;
-    uint32_t adrp = img->text[i - 1];
-    // ADRP: bits 31..24 fixed = 1xx10000 (mask 0x9F000000 == 0x90000000)
-    if ((adrp & 0x9F000000u) != 0x90000000u) continue;
-    if ((adrp & 0x1f) != rn) continue;
-    uintptr_t adrp_pc = (uintptr_t)&img->text[i - 1];
-    uintptr_t target = vcc_adrp_target(adrp_pc, adrp) + offset;
-    if (!vcc_addr_in_data(img, target)) continue;
-
-    unsigned k;
-    for (k = 0; k < n_cands; k++) {
-      if (cands[k].addr == target) { cands[k].hits++; break; }
-    }
-    if (k == n_cands && n_cands < MAX_CANDS) {
-      cands[n_cands].addr = target;
-      cands[n_cands].hits = 1;
-      n_cands++;
-    }
-  }
-
-  unsigned best = 0, best_hits = 0;
-  int tie = 0;
-  for (unsigned i = 0; i < n_cands; i++) {
-    if (cands[i].hits > best_hits) {
-      best_hits = cands[i].hits;
-      best = i;
-      tie = 0;
-    } else if (cands[i].hits == best_hits) {
-      tie = 1;
-    }
-  }
-  if (best_hits == 0) {
-    vcc_log(@"  xref scan #%u: no in-data candidates", offset);
-    return 0;
-  }
-  if (tie) {
-    vcc_log(@"  xref scan #%u: %u candidates tied at %u hits — refusing to pick",
-            offset,
-            n_cands,
-            best_hits);
-    return 0;
-  }
-  vcc_log(@"  xref scan #%u: %u candidates, winner 0x%lx with %u hits",
-          offset,
-          n_cands,
-          (unsigned long)cands[best].addr,
-          best_hits);
-  return cands[best].addr;
 }
 
 // arm64e ISA class-pointer mask, per libobjc's objc-private.h:

@@ -194,10 +194,26 @@ static void test_refusals(void) {
   CHECK(scan(AT(kEntry), &site) == -4, "callee without a prologue");
 }
 
+static void test_pauth_lr_prologues(void) {
+  const uint32_t prologues[] = {VCC_A64_PACIBSPPC, VCC_A64_PACNBIBSPPC};
+  for (size_t i = 0; i < sizeof(prologues) / sizeof(prologues[0]); i++) {
+    build_text();
+    g_text[kInternal] = prologues[i];
+    g_text[kBlock] = prologues[i];
+    g_text[kNext] = prologues[i];
+    g_text[kPrewarm] = prologues[i];
+    vcc_prewarm_site_t site;
+    int rc = scan(AT(kEntry), &site);
+    CHECK(rc == 0 && site.call_site == AT(kPrewarmCall) && site.prewarm == AT(kPrewarm),
+          "PAuth_LR prologue 0x%08x: rc=%d", prologues[i], rc);
+  }
+}
+
 int main(void) {
   test_encodings_match_the_cache();
   test_finds_the_call();
   test_entry_that_is_the_function();
+  test_pauth_lr_prologues();
   test_refusals();
   printf("%d checks, %d failures\n", g_checks, g_fails);
   return g_fails ? 1 : 0;

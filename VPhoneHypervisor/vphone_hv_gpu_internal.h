@@ -31,6 +31,7 @@
     __weak CAMetalLayer *_metalLayer;
     void (^_modeChangeBlock)(uint32_t w, uint32_t h);
 }
+- (bool)renderCurrentFrameLocked;
 - (void)presentExistingFrame;
 @end
 

@@ -113,17 +113,16 @@ __attribute__((constructor)) static void vcc_init(void) {
                        vcc_install_pipelines_addStill_observation();
                        vcc_install_parsed_cfg_observation();
                        vcc_install_csp_requires_master_clock_hook();
-                       vcc_install_session_init_capture();
-                       vcc_construct_still_sink();
-                       // Probe: drive our manually-installed handler 15s
-                       // after install. Gives time for vphoned to produce
-                       // shm frames our reader can wrap into a CMSampleBuffer.
-                       dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                                     (int64_t)(15 * NSEC_PER_SEC)),
-                                      dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-                                      ^{ @autoreleasepool { vcc_drive_still_sink_once(); }});
                        vcc_install_viewfinder_hooks();
-                       vcc_dump_sink_node_methods();
+                       if (access("/var/mobile/Library/Caches/vphone-vcam-debug", F_OK) == 0) {
+                         vcc_install_session_init_capture();
+                         vcc_construct_still_sink();
+                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                                       (int64_t)(15 * NSEC_PER_SEC)),
+                                        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                                        ^{ @autoreleasepool { vcc_drive_still_sink_once(); }});
+                         vcc_dump_sink_node_methods();
+                       }
                        // Signature corrected against the observed type
                        // encoding @40@0:8@16i24B28^i32 (clientPID is int,
                        // err is int*). Hook is currently observe-only —

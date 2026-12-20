@@ -40,8 +40,7 @@ final class VPhoneControlsModel {
     }
 
     let control: VPhoneGuestControl
-    /// Mirrors `control.isConnected`, which is not observable; `run()` keeps it current.
-    var isConnected: Bool
+    var isConnected: Bool { control.isConnected }
     private(set) var activity: Activity?
     private(set) var status: VPhoneGuestToolStatus?
 
@@ -98,64 +97,85 @@ final class VPhoneControlsModel {
 
     init(control: VPhoneGuestControl) {
         self.control = control
-        isConnected = control.isConnected
-    }
-
-    // MARK: - Connection
-
-    /// Reads the guest now and again whenever it reconnects. Runs until the
-    /// view's task is cancelled.
-    func run() async {
-        var observed = control.isConnected
-        if observed {
-            isConnected = true
-            await refresh()
-        }
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(1))
-            let connected = control.isConnected
-            guard connected != observed else { continue }
-            observed = connected
-            isConnected = connected
-            if connected {
-                await refresh()
-            }
-        }
     }
 
     // MARK: - Read
 
     func refresh() async {
         guard activity == nil else { return }
-        isConnected = control.isConnected
         guard isConnected else {
-            fail(String(localized: "The guest is not connected. Wait for vphoned to start, then refresh.", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "The guest is not connected. Wait for vphoned to start, then refresh.",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
             return
         }
         activity = .reading
         defer { activity = nil }
 
-        var failures = 0
-        let reads: [(String, [String: Any], @MainActor ([String: Any]) -> Void)] = [
-            ("display.brightness", [:], { self.apply(brightnessResult: $0) }),
-            ("display.rotation", [:], { self.apply(rotationResult: $0) }),
-            ("audio.volume", ["category": volumeCategory.rawValue], { self.apply(volumeResult: $0) }),
-            ("power.low_power_mode", [:], { self.apply(lowPowerModeResult: $0) }),
-        ]
-        for (method, params, apply) in reads {
+        let category = volumeCategory.rawValue
+        let brightnessTask = Task { @MainActor () -> Bool in
             do {
-                try await apply(control.call(method, params: params))
+                self.apply(brightnessResult: try await self.control.call("display.brightness"))
+                return true
             } catch {
-                failures += 1
+                return false
+            }
+        }
+        let rotationTask = Task { @MainActor () -> Bool in
+            do {
+                self.apply(rotationResult: try await self.control.call("display.rotation"))
+                return true
+            } catch {
+                return false
+            }
+        }
+        let volumeTask = Task { @MainActor () -> Bool in
+            do {
+                self.apply(volumeResult: try await self.control.call("audio.volume", params: ["category": category]))
+                return true
+            } catch {
+                return false
+            }
+        }
+        let lowPowerTask = Task { @MainActor () -> Bool in
+            do {
+                self.apply(lowPowerModeResult: try await self.control.call("power.low_power_mode"))
+                return true
+            } catch {
+                return false
             }
         }
         // audio.state fails when no audio session is active; that is a readout, not a failure.
-        await readAudioState()
+        let audioStateTask = Task { @MainActor in
+            await self.readAudioState()
+        }
 
-        if failures == reads.count {
-            fail(String(localized: "Unable to read the guest controls. Check the connection, then try again.", bundle: VPhoneLocalization.bundle))
+        let succeeded = await [
+            brightnessTask.value,
+            rotationTask.value,
+            volumeTask.value,
+            lowPowerTask.value,
+        ]
+        await audioStateTask.value
+        let failures = succeeded.filter { !$0 }.count
+
+        if failures == succeeded.count {
+            fail(
+                String(
+                    localized: "Unable to read the guest controls. Check the connection, then try again.",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         } else if failures > 0 {
-            fail(String(localized: "Unable to read some guest controls. Controls without a value are unavailable.", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "Unable to read some guest controls. Controls without a value are unavailable.",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         } else {
             status = nil
         }
@@ -217,7 +237,10 @@ final class VPhoneControlsModel {
         guard value != guestBrightness else { return }
         await write(.brightness, method: "display.brightness", params: ["value": value]) { result in
             self.apply(brightnessResult: result)
-            return String(localized: "Brightness set to \(VPhonePanelFormat.percent(self.guestBrightness)).", bundle: VPhoneLocalization.bundle)
+            return String(
+                localized: "Brightness set to \(VPhonePanelFormat.percent(self.guestBrightness)).",
+                bundle: VPhoneLocalization.bundle
+            )
         } revert: {
             self.brightness = self.guestBrightness ?? 0
         }
@@ -254,10 +277,15 @@ final class VPhoneControlsModel {
         let value = (volume * 100).rounded() / 100
         guard value != guestVolume else { return }
         let category = volumeCategory
-        await write(.volume, method: "audio.volume", params: ["value": value, "category": category.rawValue]) { result in
+        await write(
+            .volume, method: "audio.volume", params: ["value": value, "category": category.rawValue]
+        ) { result in
             self.apply(volumeResult: result)
             await self.readAudioState()
-            return String(localized: "\(category.title) volume set to \(VPhonePanelFormat.percent(self.guestVolume)).", bundle: VPhoneLocalization.bundle)
+            return String(
+                localized: "\(category.title) volume set to \(VPhonePanelFormat.percent(self.guestVolume)).",
+                bundle: VPhoneLocalization.bundle
+            )
         } revert: {
             self.volume = self.guestVolume ?? 0
         }
@@ -275,7 +303,12 @@ final class VPhoneControlsModel {
             status = nil
         } catch {
             volumeCategory = previous
-            fail(String(localized: "Unable to read the \(category.title) volume. \(Self.guestMessage(error))", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "Unable to read the \(category.title) volume. \(Self.guestMessage(error))",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         }
     }
 
@@ -311,7 +344,12 @@ final class VPhoneControlsModel {
             succeed(String(localized: "Pressed \(button.title).", bundle: VPhoneLocalization.bundle))
         } catch {
             activity = nil
-            fail(String(localized: "Unable to press \(button.title). \(Self.guestMessage(error))", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "Unable to press \(button.title). \(Self.guestMessage(error))",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         }
     }
 
@@ -333,7 +371,12 @@ final class VPhoneControlsModel {
             succeed(String(localized: "Sent \(name).", bundle: VPhoneLocalization.bundle))
         } catch {
             activity = nil
-            fail(String(localized: "Unable to send \(name). \(Self.guestMessage(error))", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "Unable to send \(name). \(Self.guestMessage(error))",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         }
     }
 
@@ -345,10 +388,20 @@ final class VPhoneControlsModel {
         do {
             let result = try await control.call("input.type", params: ["text": text, "delay_ms": 30])
             activity = nil
-            succeed(String(localized: "Typed \(result.int("sent") ?? text.count) characters.", bundle: VPhoneLocalization.bundle))
+            succeed(
+                String(
+                    localized: "Typed \(result.int("sent") ?? text.count) characters.",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         } catch {
             activity = nil
-            fail(String(localized: "Unable to type the text. \(Self.guestMessage(error))", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "Unable to type the text. \(Self.guestMessage(error))",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         }
     }
 
@@ -360,10 +413,20 @@ final class VPhoneControlsModel {
         do {
             let result = try await control.call("input.paste", params: ["text": text])
             activity = nil
-            succeed(String(localized: "Pasted \(result.int("sent") ?? text.count) characters.", bundle: VPhoneLocalization.bundle))
+            succeed(
+                String(
+                    localized: "Pasted \(result.int("sent") ?? text.count) characters.",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         } catch {
             activity = nil
-            fail(String(localized: "Unable to paste the text. \(Self.guestMessage(error))", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "Unable to paste the text. \(Self.guestMessage(error))",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         }
     }
 
@@ -376,7 +439,12 @@ final class VPhoneControlsModel {
         let name = trimmedNotificationName
         let stateText = notificationState.trimmingCharacters(in: .whitespaces)
         guard stateText.isEmpty || UInt64(stateText) != nil else {
-            fail(String(localized: "The state must be a whole number from 0 to \(String(UInt64.max)).", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "The state must be a whole number from 0 to \(String(UInt64.max)).",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
             return
         }
         var params: [String: Any] = ["name": name]
@@ -393,7 +461,12 @@ final class VPhoneControlsModel {
                 : String(localized: "Posted \(name) with state \(stateText).", bundle: VPhoneLocalization.bundle))
         } catch {
             activity = nil
-            fail(String(localized: "Unable to post \(name). \(Self.guestMessage(error))", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "Unable to post \(name). \(Self.guestMessage(error))",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         }
     }
 
@@ -410,7 +483,12 @@ final class VPhoneControlsModel {
             succeed(String(localized: "The state of \(name) is \(state).", bundle: VPhoneLocalization.bundle))
         } catch {
             activity = nil
-            fail(String(localized: "Unable to read \(name). \(Self.guestMessage(error))", bundle: VPhoneLocalization.bundle))
+            fail(
+                String(
+                    localized: "Unable to read \(name). \(Self.guestMessage(error))",
+                    bundle: VPhoneLocalization.bundle
+                )
+            )
         }
     }
 
@@ -452,7 +530,9 @@ final class VPhoneControlsModel {
             case .orientation, .rotationLock:
                 try await apply(rotationResult: control.call("display.rotation"))
             case .volume:
-                try await apply(volumeResult: control.call("audio.volume", params: ["category": volumeCategory.rawValue]))
+                try await apply(
+                    volumeResult: control.call("audio.volume", params: ["category": volumeCategory.rawValue])
+                )
             case .lowPowerMode:
                 try await apply(lowPowerModeResult: control.call("power.low_power_mode"))
             }

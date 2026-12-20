@@ -52,7 +52,6 @@ static bool avp_load_scaler_syms(void) {
 
 typedef struct {
     vphone_pci_dev_t         *pci_dev;
-    const vphone_pg_bridge_t *pg;
     CFTypeRef                 accel;
     uint32_t                  cfg_version;
 } avp_scaler_ctx_t;
@@ -330,7 +329,7 @@ int vphone_pci_attach_avp_scaler(vphone_pci_bus_t *bus, const vphone_pg_bridge_t
         CFRelease(accel);
         return -1;
     }
-    ctx->pg = pg;
+    (void)pg;
     ctx->accel = accel;
     ctx->cfg_version = 1U;
 

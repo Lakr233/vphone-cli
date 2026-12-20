@@ -15,6 +15,7 @@ import VPhoneCoreKit
 final class VPhoneHostScreenService {
     private let captureImage: @MainActor () async -> CGImage?
     private let interfaceDegrees: @MainActor () async -> Int?
+    private let frameCount: (@MainActor () -> UInt64)?
     /// Image pixels per interface point of the upright display.
     nonisolated let scale: Double
 
@@ -28,19 +29,42 @@ final class VPhoneHostScreenService {
         scale: Double,
         captureImage: @escaping @MainActor () async -> CGImage?,
         interfaceDegrees: @escaping @MainActor () async -> Int?,
+        frameCount: (@MainActor () -> UInt64)? = nil,
     ) {
         self.scale = scale
         self.captureImage = captureImage
         self.interfaceDegrees = interfaceDegrees
+        self.frameCount = frameCount
+    }
+
+    enum CaptureResult {
+        case frame(image: CGImage, turn: Int, generation: UInt64?)
+        case unchanged(turn: Int, generation: UInt64)
+        case unavailable
     }
 
     /// The current frame and how far it turns clockwise to stand upright.
-    func capture() async -> (image: CGImage, turn: Int)? {
+    /// When `unchangedIfGeneration` matches the display's monotonic frame count
+    /// and `unchangedIfTurn` matches the current turn, skips capturing an
+    /// 11 MB `CGImage` altogether.
+    func capture(
+        unchangedIfGeneration: UInt64? = nil,
+        unchangedIfTurn: Int? = nil,
+    ) async -> CaptureResult {
         await refreshOrientation()
-        guard let image = await captureImage() else {
-            return nil
+        let turn = VPhoneHostScreenProtocol.clockwiseTurn(forInterfaceDegrees: degrees)
+        let currentGen = frameCount?()
+        if let currentGen, currentGen != 0,
+           let expectedGen = unchangedIfGeneration,
+           currentGen == expectedGen,
+           unchangedIfTurn == turn
+        {
+            return .unchanged(turn: turn, generation: currentGen)
         }
-        return (image, VPhoneHostScreenProtocol.clockwiseTurn(forInterfaceDegrees: degrees))
+        guard let image = await captureImage() else {
+            return .unavailable
+        }
+        return .frame(image: image, turn: turn, generation: currentGen)
     }
 
     /// The guest is asked at most once a second, behind the frames. Only the
@@ -158,6 +182,8 @@ private final class HostScreenSocket: ChannelInboundHandler, @unchecked Sendable
     private var busy = false
     private var closed = false
     private var channel: Channel?
+    private var lastFrameGeneration: UInt64?
+    private var lastFrameTurn: Int?
 
     init(service: VPhoneHostScreenService) {
         self.service = service
@@ -236,49 +262,95 @@ private final class HostScreenSocket: ChannelInboundHandler, @unchecked Sendable
         }
         guard let request else { return }
         let service = service
+        let (skipGen, skipTurn) = lock.withLock { () -> (UInt64?, Int?) in
+            guard !request.key else { return (nil, nil) }
+            return (lastFrameGeneration, lastFrameTurn)
+        }
         Task { @MainActor in
             let started = DispatchTime.now().uptimeNanoseconds
-            let captured = await service.capture()
+            let captured = await service.capture(
+                unchangedIfGeneration: skipGen,
+                unchangedIfTurn: skipTurn,
+            )
             let captureMicroseconds = Int((DispatchTime.now().uptimeNanoseconds - started) / 1000)
-            let image = captured?.image
-            let turn = captured?.turn ?? 0
             self.work.async {
-                self.answer(request, image: image, turn: turn, captureMicroseconds: captureMicroseconds)
+                self.answer(request, captured: captured, captureMicroseconds: captureMicroseconds)
                 self.next()
             }
         }
     }
 
-    private func answer(_ request: VPhoneHostScreenProtocol.Request, image: CGImage?, turn: Int, captureMicroseconds: Int) {
-        guard let image else {
+    private func answer(
+        _ request: VPhoneHostScreenProtocol.Request,
+        captured: VPhoneHostScreenService.CaptureResult,
+        captureMicroseconds: Int,
+    ) {
+        switch captured {
+        case let .unchanged(turn, _):
+            if let result = encoder.unchangedResultIfCompatible(request: request, turn: turn) {
+                sendResult(result, requestID: request.id, captureMicroseconds: captureMicroseconds)
+                return
+            }
+            // Encoder parameters (codec/box/bitrate) changed since the last frame;
+            // capture a fresh image on the next pass by re-requesting without skip.
+            let service = service
+            Task { @MainActor in
+                let started = DispatchTime.now().uptimeNanoseconds
+                let fresh = await service.capture()
+                let us = Int((DispatchTime.now().uptimeNanoseconds - started) / 1000)
+                self.work.async {
+                    self.answer(request, captured: fresh, captureMicroseconds: us)
+                }
+            }
+            return
+        case .unavailable:
             send(VPhoneHostScreenProtocol.errorMessage(id: request.id, code: "display_unavailable",
                                                        message: "the VM display returned no frame"))
             return
-        }
-        do {
-            let result = try encoder.encode(image, request: request, turn: turn)
-            var header: [String: Any] = [
-                "id": request.id,
-                "status": result.status.rawValue,
-                "session": result.session,
-                "key": result.key,
-                "width": result.width,
-                "height": result.height,
-                "sourceWidth": result.sourceWidth,
-                "sourceHeight": result.sourceHeight,
-                "scale": service.scale,
-                "captureUs": captureMicroseconds,
-                "encodeUs": result.encodeMicroseconds,
-            ]
-            if let record = result.record {
-                header["record"] = record.base64EncodedString()
+        case let .frame(image, turn, generation):
+            do {
+                let result = try encoder.encode(image, request: request, turn: turn)
+                if result.status == .frame || result.status == .unchanged {
+                    lock.withLock {
+                        lastFrameGeneration = (generation != 0) ? generation : nil
+                        lastFrameTurn = turn
+                    }
+                }
+                sendResult(result, requestID: request.id, captureMicroseconds: captureMicroseconds)
+            } catch {
+                // The next request starts a fresh session.
+                encoder.close()
+                lock.withLock {
+                    lastFrameGeneration = nil
+                    lastFrameTurn = nil
+                }
+                send(VPhoneHostScreenProtocol.errorMessage(id: request.id, code: error.code, message: error.description))
             }
-            send(VPhoneHostScreenProtocol.message(header: header, payload: result.payload))
-        } catch {
-            // The next request starts a fresh session.
-            encoder.close()
-            send(VPhoneHostScreenProtocol.errorMessage(id: request.id, code: error.code, message: error.description))
         }
+    }
+
+    private func sendResult(
+        _ result: VPhoneHostScreenEncoder.Result,
+        requestID: UInt64,
+        captureMicroseconds: Int,
+    ) {
+        var header: [String: Any] = [
+            "id": requestID,
+            "status": result.status.rawValue,
+            "session": result.session,
+            "key": result.key,
+            "width": result.width,
+            "height": result.height,
+            "sourceWidth": result.sourceWidth,
+            "sourceHeight": result.sourceHeight,
+            "scale": service.scale,
+            "captureUs": captureMicroseconds,
+            "encodeUs": result.encodeMicroseconds,
+        ]
+        if let record = result.record {
+            header["record"] = record.base64EncodedString()
+        }
+        send(VPhoneHostScreenProtocol.message(header: header, payload: result.payload))
     }
 
     private func send(_ message: Data) {

@@ -15,6 +15,10 @@ enum GuestDeviceHubControl {
     private final class Pending: @unchecked Sendable {
         /// Owned by `queue`.
         var generation = 0
+        /// Owned by `wakeLock`.
+        let wakeLock = NSLock()
+        var lastKnownState: Int?
+        var lastWakeUptime: TimeInterval = 0
     }
 
     private static let pending = Pending()
@@ -91,8 +95,18 @@ enum GuestDeviceHubControl {
     /// commits a moving pose only on display frames, and a sleeping cover
     /// left the inner display black.
     private static func follow(_ angle: Double) {
-        if let held = (vp_hinge_get()["angle"] as? NSNumber)?.doubleValue,
-           GuestAPI.hingeState(for: held) == 1, GuestAPI.hingeState(for: angle) != 1 {
+        let nextState = GuestAPI.hingeState(for: angle)
+        let shouldWake = pending.wakeLock.withLock { () -> Bool in
+            let previousState = pending.lastKnownState
+                ?? (vp_hinge_get()["angle"] as? NSNumber).map { GuestAPI.hingeState(for: $0.doubleValue) }
+            pending.lastKnownState = nextState
+            guard previousState == 1, nextState != 1 else { return false }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - pending.lastWakeUptime >= 0.5 else { return false }
+            pending.lastWakeUptime = now
+            return true
+        }
+        if shouldWake {
             wake.async { GuestScreenUnlock.wakeDisplay() }
         }
         _ = vp_hinge_note(angle)

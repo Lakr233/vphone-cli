@@ -184,9 +184,10 @@ struct vphone_pci_dev {
     pthread_mutex_t lock;
     union {
         struct {
-            int fd; bool read_only; uint64_t size_bytes; struct virtio_blk_config cfg;
+            int fd; bool read_only; uint64_t base_offset, size_bytes; struct virtio_blk_config cfg;
             pthread_cond_t cond; pthread_t thread; bool thread_running, stop;
             _Atomic uint32_t kicked, sleeping;
+            void *batch;
             struct vphone_pci_blkio *engine; /* Serves the disk instead of fd when set */
             vphone_blktrace_t *trace; uint32_t inject_read_us, inject_write_us; /* Plain images only */
         } blk;
@@ -213,7 +214,7 @@ struct vphone_pci_dev {
             snd_aq_ctx_t *out_aq;
             snd_aq_ctx_t *in_aq;
             pthread_mutex_t cap_lock;
-            uint8_t cap_ring[SND_CAP_RING_SZ];
+            uint8_t *cap_ring;
             uint32_t cap_head, cap_tail, cap_count;
             uint64_t cap_last_ns, cap_budget_rem_ns;
             uint64_t cap_budget_bytes;
@@ -317,3 +318,8 @@ static inline void vphone_pci_worker_quiesce_point(vphone_pci_bus_t *bus) {
 }
 
 void vphone_pci_int_snd_restore_queues(vphone_pci_dev_t *d);
+
+/* Virtqueue & reset helpers (vphone_hv_pci_vq.c) */
+void *vphone_pci_int_gpa_to_host(vphone_pci_bus_t *bus, uint64_t gpa, uint64_t len);
+void vphone_pci_int_dev_flush_pending_msix_locked(vphone_pci_dev_t *dev, pending_irq_t *out, uint32_t *cnt);
+void vphone_pci_int_dev_virtio_reset_locked(vphone_pci_dev_t *dev, snd_aq_ctx_t **dispose_aq);

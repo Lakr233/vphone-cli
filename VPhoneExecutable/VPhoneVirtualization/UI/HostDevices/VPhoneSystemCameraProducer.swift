@@ -43,6 +43,7 @@ final class VPhoneSystemCameraProducer: NSObject, VPhoneFrameProducer,
     private let context = CIContext()
     private let width: Int
     private let height: Int
+    private var pixelBufferPool: CVPixelBufferPool?
 
     init(width: Int, height: Int, deviceID: String? = nil, rotation: VPhoneCameraRotation = .upright) throws {
         self.width = width
@@ -119,10 +120,19 @@ final class VPhoneSystemCameraProducer: NSObject, VPhoneFrameProducer,
         let currentRotation = rotation
         lock.unlock()
         guard let buffer else { return nil }
-        var destination: CVPixelBuffer?
-        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height,
-                                  kCVPixelFormatType_32BGRA, nil, &destination) == kCVReturnSuccess,
-              let destination else { return nil }
+        let destination: CVPixelBuffer
+        if let pool = ensurePixelBufferPool() {
+            var pooled: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pooled) == kCVReturnSuccess,
+                  let pooled else { return nil }
+            destination = pooled
+        } else {
+            var created: CVPixelBuffer?
+            guard CVPixelBufferCreate(kCFAllocatorDefault, width, height,
+                                      kCVPixelFormatType_32BGRA, nil, &created) == kCVReturnSuccess,
+                  let created else { return nil }
+            destination = created
+        }
         let rawSource = CIImage(cvPixelBuffer: buffer)
         let source = (currentRotation == .upright) ? rawSource : rawSource.oriented(currentRotation.orientation)
         let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
@@ -140,6 +150,20 @@ final class VPhoneSystemCameraProducer: NSObject, VPhoneFrameProducer,
         return VPhoneCameraFrame(width: width, height: height, bytesPerRow: stride,
             timestampNS: UInt64(ProcessInfo.processInfo.systemUptime * 1e9),
             pixels: Data(bytes: base, count: stride * height))
+    }
+
+    private func ensurePixelBufferPool() -> CVPixelBufferPool? {
+        if let pixelBufferPool { return pixelBufferPool }
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey: width,
+            kCVPixelBufferHeightKey: height,
+        ]
+        var pool: CVPixelBufferPool?
+        if CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attrs as CFDictionary, &pool) == kCVReturnSuccess {
+            pixelBufferPool = pool
+        }
+        return pixelBufferPool
     }
 
     private static func error(_ message: String) -> NSError {

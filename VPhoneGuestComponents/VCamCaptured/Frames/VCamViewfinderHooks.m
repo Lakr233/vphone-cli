@@ -59,7 +59,7 @@ static bool vcc_drive_sinks_once(void) {
   }
   CFRelease(cmsb);
   vcc_sink_drive_count++;
-  if ((vcc_sink_drive_count & 59) == 1) {
+  if ((vcc_sink_drive_count & 63) == 1) {
     vcc_log(@"  [SINK drive] frames=%llu sinks=%lu ok=%llu",
             (unsigned long long)vcc_sink_drive_count,
             (unsigned long)sinks.count,
@@ -120,18 +120,23 @@ static void vcc_vfs_close_hook(id self, SEL _cmd) {
 // Serializes builds because a timing state advances per buffer and the
 // viewfinder drive queue and the still-image drive run on different
 // threads.
+// Separate timing streams for viewfinder (420v) vs sink (BGRA) delivery so
+// driving both on the same 30 Hz tick never advances the other's PTS.
 static pthread_mutex_t vcc_delivery_lock = PTHREAD_MUTEX_INITIALIZER;
-static vcc_timing_state_t vcc_delivery_timing[VPHONE_VCAM_CAMERA_COUNT];
+static vcc_timing_state_t vcc_delivery_timing[2][VPHONE_VCAM_CAMERA_COUNT];
 static pthread_once_t vcc_delivery_timing_once = PTHREAD_ONCE_INIT;
 
 static void vcc_delivery_timing_init(void) {
-  for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
-    vcc_timing_init(&vcc_delivery_timing[cam]);
+  for (int lane = 0; lane < 2; lane++) {
+    for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
+      vcc_timing_init(&vcc_delivery_timing[lane][cam]);
+    }
   }
 }
 
 CMSampleBufferRef vcc_build_cmsb_from_shm_fmt(int cam, uint32_t fmt_out) {
   if (!vphone_vcam_index_valid(cam)) return NULL;
+  int lane = (fmt_out == VCC_FMT_420V) ? 0 : 1;
   pthread_mutex_lock(&vcc_delivery_lock);
   pthread_once(&vcc_delivery_timing_once, vcc_delivery_timing_init);
 
@@ -163,7 +168,7 @@ CMSampleBufferRef vcc_build_cmsb_from_shm_fmt(int cam, uint32_t fmt_out) {
   }
 
   CMSampleBufferRef cmsb = vcc_cmsb_from_frame(&frame, fmt_out,
-                                               &vcc_delivery_timing[cam]);
+                                               &vcc_delivery_timing[lane][cam]);
   free(pixels);
   pthread_mutex_unlock(&vcc_delivery_lock);
   return cmsb;
@@ -191,7 +196,7 @@ static bool vcc_vf_drive_once(void) {
         stream, sel, cmsb);
     vcc_vf_enqueue_count++;
     if (ret == 0) vcc_vf_enqueue_success++;
-    if ((vcc_vf_enqueue_count & 29) == 1) {
+    if ((vcc_vf_enqueue_count & 31) == 1) {
       vcc_log(@"  [VFS drive] enqueue ret=%d (count=%llu ok=%llu)",
               ret,
               (unsigned long long)vcc_vf_enqueue_count,

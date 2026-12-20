@@ -42,6 +42,13 @@
 }
 
 - (void)readConfiguration {
+    uint64_t bits = 0;
+    if (self.notificationToken > 0 &&
+        notify_get_state(self.notificationToken, &bits) == NOTIFY_STATUS_OK &&
+        (bits & (UINT64_C(1) << 63))) {
+        self.state = VPhoneGyroscopeUnpack(bits);
+        return;
+    }
     CFPreferencesSynchronize(CFSTR(VP_GYRO_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
     id value = CFBridgingRelease(CFPreferencesCopyValue(CFSTR(VP_GYRO_CONFIGURATION),
                                   CFSTR(VP_GYRO_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
@@ -134,7 +141,6 @@
         // this delegate, so one client's stop cannot stop other subscribers.
         @"HIDDefaultSensorControlOptions": @7, @"SensorPropertySupported": @3,
     } mutableCopy];
-    [self readConfiguration];
     int status = notify_register_dispatch(VP_GYRO_NOTIFICATION, &_notificationToken, self.queue,
                                           ^(int token) { [self readConfiguration]; });
     if (status != NOTIFY_STATUS_OK) {
@@ -142,6 +148,8 @@
         [self publishStatus];
         return;
     }
+    [self readConfiguration];
+    [self publishStatus];
     self.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.queue);
     dispatch_source_set_event_handler(self.timer, ^{
         @autoreleasepool {
@@ -169,6 +177,8 @@
 }
 
 - (BOOL)setProperty:(id)value forKey:(NSString *)key forService:(id)service {
+    if (service != self.service)
+        return NO;
     if ([key isEqualToString:@"ReportInterval"]) {
         self.interval = VPhoneGyroscopeInterval(value);
         self.properties[key] = @(self.interval);
@@ -183,7 +193,7 @@
 
 - (id)copyEventMatching:(NSDictionary *)matching forService:(id)service {
     NSNumber *type = matching[@"EventType"];
-    return self.enumerated && (!type || type.unsignedIntValue == 0x14) ? [self sample] : nil;
+    return service == self.service && self.enumerated && (!type || type.unsignedIntValue == 0x14) ? [self sample] : nil;
 }
 
 - (BOOL)setOutputEvent:(id)event forService:(id)service {

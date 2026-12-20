@@ -2,6 +2,9 @@
 // section reads backboardd, SpringBoard and FrontBoard objects through.
 
 #import "FoldDisplayPrivate.h"
+#include <stdio.h>
+#include <sys/stat.h>
+#include <time.h>
 
 NSString *const vpInnerDisplayName = @"VPhone Duo Inner";
 const char *const vpInnerPagesNotification = "com.vphone.folddisplay.inner-pages";
@@ -11,11 +14,17 @@ void vpFoldDisplayLog(NSString *line) {
     int fd = open("/var/mobile/Library/Caches/vphone-folddisplay.log", O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0666);
     if (fd < 0)
         return;
-    NSString *stamp = [NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle
-                                                     timeStyle:NSDateFormatterMediumStyle];
-    const char *bytes = [NSString stringWithFormat:@"%@ %@\n", stamp, line].UTF8String;
+    // backboardd runs as root while SpringBoard runs as mobile; keep the log
+    // world-writable so root creation never silences SpringBoard.
+    fchmod(fd, 0666);
+    time_t now = time(NULL);
+    struct tm local = {0};
+    localtime_r(&now, &local);
+    char stamp[16];
+    snprintf(stamp, sizeof(stamp), "%02d:%02d:%02d", local.tm_hour, local.tm_min, local.tm_sec);
+    const char *bytes = line.UTF8String;
     if (bytes)
-        write(fd, bytes, strlen(bytes));
+        dprintf(fd, "%s %s\n", stamp, bytes);
     close(fd);
 }
 

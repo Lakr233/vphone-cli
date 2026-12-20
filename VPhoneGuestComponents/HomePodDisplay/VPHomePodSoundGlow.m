@@ -1,6 +1,8 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#include <os/lock.h>
+#include <sys/stat.h>
 
 // 24K120 adds native artwork extraction and CAPAnimationEffect.media to
 // NowPlayingCap. Its Home accessory setting defaults to off on an unpaired VM.
@@ -14,7 +16,38 @@ static BOOL VPSoundGlowEnabled(void) {
     extern BOOL VPSoundGlowTestEnabled;
     return VPSoundGlowTestEnabled;
 #else
-    return [[NSDictionary dictionaryWithContentsOfFile:@"/usr/share/vphone/HomePodSoundGlow.plist"][@"Enabled"] isEqual:@YES];
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    static BOOL initialized = NO;
+    static BOOL cachedEnabled = NO;
+    static BOOL cachedExists = NO;
+    static struct timespec cachedMtime = {0, 0};
+    static off_t cachedSize = -1;
+    static const char *kPlistPath = "/usr/share/vphone/HomePodSoundGlow.plist";
+
+    struct stat st;
+    BOOL exists = (stat(kPlistPath, &st) == 0);
+    os_unfair_lock_lock(&lock);
+    if (initialized && exists == cachedExists &&
+        (!exists || (st.st_mtimespec.tv_sec == cachedMtime.tv_sec &&
+                     st.st_mtimespec.tv_nsec == cachedMtime.tv_nsec &&
+                     st.st_size == cachedSize))) {
+        BOOL result = cachedEnabled;
+        os_unfair_lock_unlock(&lock);
+        return result;
+    }
+    os_unfair_lock_unlock(&lock);
+
+    BOOL enabled = exists
+        ? [[NSDictionary dictionaryWithContentsOfFile:@(kPlistPath)][@"Enabled"] isEqual:@YES]
+        : NO;
+    os_unfair_lock_lock(&lock);
+    initialized = YES;
+    cachedExists = exists;
+    cachedEnabled = enabled;
+    cachedMtime = exists ? st.st_mtimespec : (struct timespec){0, 0};
+    cachedSize = exists ? st.st_size : -1;
+    os_unfair_lock_unlock(&lock);
+    return enabled;
 #endif
 }
 

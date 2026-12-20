@@ -184,8 +184,6 @@ void vcc_install_synthetic(void) {
   // across iOS revisions. The static-init function naming convention
   // (`<class>_initializeStatics_block_invoke`) has been used by Apple
   // since the iOS 14 era and persists through 26.x.
-  uintptr_t fnCFArrayCreate = (uintptr_t)dlsym(RTLD_DEFAULT,
-                                                "CFArrayCreateMutable");
   // The on-device nlist exports static text symbols with leading
   // underscores. Block-invoke names take one extra underscore vs the
   // outer C symbol — try the canonical first, plus a triple-_ variant

@@ -28,20 +28,6 @@ void vphone_avp_accel_reset_stats(void) {
 }
 
 /* ---------- Shared PGIOSurfaceHostDevice Helper ---------- */
-id vphone_avp_int_get_iosurface_host_device(const vphone_pg_bridge_t *pg) {
-    Class cls = NSClassFromString(@"PGIOSurfaceHostDevice");
-    SEL sel = NSSelectorFromString(@"ioSurfaceHostDevice");
-    if (cls && [cls respondsToSelector:sel]) {
-        id dev = ((id (*)(id, SEL))objc_msgSend)(cls, sel);
-        if (dev) return dev;
-    }
-    if (pg) {
-        void *raw = vphone_pg_get_iosurface_host_device(pg);
-        if (raw) return (__bridge id)raw;
-    }
-    return nil;
-}
-
 IOSurfaceRef vphone_avp_int_retain_surface(id ioSurfaceDev, uint64_t mapping_id) {
     if (!ioSurfaceDev || mapping_id == 0ULL) return NULL;
     SEL sel = NSSelectorFromString(@"retainSurfaceWithMappingID:");
