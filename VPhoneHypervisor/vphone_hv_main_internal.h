@@ -22,7 +22,15 @@
 #define ROOT_CACHE_SETS 256U
 #define ROOT_CACHE_WAYS 4U
 
-enum { TLBI_NONE = 0, TLBI_VA = 1, TLBI_ASID = 2, TLBI_ALL = 3 };
+enum {
+    TLBI_NONE    = 0,
+    TLBI_VA      = 1, /* local:     TLBI VAE1, X0 (asid | va>>12) */
+    TLBI_ASID    = 2, /* local:     TLBI ASIDE1, X0 (asid) */
+    TLBI_ALL     = 3, /* local:     TLBI VMALLE1 */
+    TLBI_VAA_IS  = 4, /* broadcast: TLBI VAAE1IS, X0 (va>>12, all ASIDs) */
+    TLBI_ASID_IS = 5, /* broadcast: TLBI ASIDE1IS, X0 (asid) */
+    TLBI_ALL_IS  = 6, /* broadcast: TLBI VMALLE1IS */
+};
 enum { RW_ERET = 1, RW_SVC = 2, RW_VBAR = 4, RW_S3 = 8, RW_EXC = 16, RW_PAN = 32, RW_TTBR0 = 64 };
 
 typedef struct {
@@ -42,6 +50,10 @@ typedef struct {
     uint32_t cpu_id; hv_vcpu_t vcpu; hv_vcpu_exit_t *ex; vphone_hv_gxf_state_t gxf; vphone_shadow_t *shadow;
     vphone_hv_root_cache_ent_t root_cache[ROOT_CACHE_SETS][ROOT_CACHE_WAYS];
     uint8_t root_cache_rr[ROOT_CACHE_SETS];
+    /* Per-16-bit-ASID local TLB root tracking: (asid_tlb_epoch << 16) | root_tag. */
+    uint32_t asid_tlb_state[65536];
+    uint16_t asid_tlb_epoch;
+    uint64_t asid_arena_gen;
     uint32_t pending_op; uint64_t pending_x0, pending_x1, pending_x2, pending_x16;
     uint64_t last_root_epoch, last_nested_full_seq, last_va_seq, last_root_va_seq, last_shared_va_seq, last_sprr0, last_sprr1, sprr_gen, tlbi_stub_tt1, hvc_cnt, mmio_cnt, genter_cnt, gexit_cnt, eret_cnt, vbar_cnt, ttbr0_wr_cnt, ttbr0_rd_cnt;
     vphone_gdb_vcpu_regs_t gdb_regs;
@@ -149,9 +161,25 @@ static inline void vphone_hv_update_dbgbvr0(hv_vcpu_t vcpu, const vphone_hv_gxf_
 static inline void vphone_hv_tlbi_merge(uint8_t *kind, uint64_t *va, uint8_t add_kind, uint64_t add_va) {
     if (add_kind == TLBI_NONE) return;
     if (*kind == TLBI_NONE) { *kind = add_kind; *va = add_va; return; }
-    if (*kind == TLBI_VA && add_kind == TLBI_VA && *va == add_va) return;
-    if (*kind != TLBI_ALL && add_kind != TLBI_ALL) { *kind = TLBI_ASID; return; }
-    *kind = TLBI_ALL;
+    if (*kind == TLBI_ALL_IS || add_kind == TLBI_ALL_IS) { *kind = TLBI_ALL_IS; return; }
+    if (*kind <= TLBI_ALL && add_kind <= TLBI_ALL) {
+        if (*kind == TLBI_VA && add_kind == TLBI_VA && *va == add_va) return;
+        if (*kind == TLBI_ALL || add_kind == TLBI_ALL) { *kind = TLBI_ALL; return; }
+        *kind = TLBI_ASID;
+        return;
+    }
+    if (*kind == TLBI_ALL || add_kind == TLBI_ALL) { *kind = TLBI_ALL_IS; return; }
+    if (((*kind == TLBI_VAA_IS && (add_kind == TLBI_VAA_IS || add_kind == TLBI_VA)) ||
+         (add_kind == TLBI_VAA_IS && *kind == TLBI_VA)) && *va == add_va) {
+        *kind = TLBI_VAA_IS;
+        return;
+    }
+    if ((*kind == TLBI_ASID_IS && (add_kind == TLBI_ASID_IS || add_kind == TLBI_ASID || add_kind == TLBI_VA)) ||
+        (add_kind == TLBI_ASID_IS && (*kind == TLBI_ASID || *kind == TLBI_VA))) {
+        *kind = TLBI_ASID_IS;
+        return;
+    }
+    *kind = TLBI_ALL_IS;
 }
 
 static inline uint64_t vphone_hv_guest_l1_to_l2(uint64_t l1_pa, uint64_t va) {
@@ -194,7 +222,12 @@ uint64_t vphone_hv_va_to_pa_tcr(uint64_t ttbr, uint64_t tcr, uint64_t va);
 uint64_t vphone_hv_guest_va_to_pa_raw(hv_vcpu_t vcpu, uint64_t guest_ttbr0, uint64_t va);
 void     vphone_hv_kick_peer_cpus_for_l1(uint32_t self_id, uint64_t target_l1, bool broadcast);
 void     vphone_hv_kick_peer_cpus_for_l1s(uint32_t self_id, const uint64_t *targets, uint32_t ntargets, bool broadcast);
-void     vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages, uint64_t al1, uint64_t *kick_l1, bool *kick_bcast);
+void     vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages, uint64_t al1,
+                                      uint64_t *kick_l1, bool *kick_bcast, uint8_t *out_tlbi, uint64_t *out_tlbi_va);
+void     vphone_hv_resync_active_roots_for_shootdown(vphone_shadow_t *sh, uint64_t extra_root,
+                                                     bool all_active, uint8_t *out_tlbi, uint64_t *out_tlbi_va);
+void     vphone_hv_check_asid_tlb_on_load(vphone_hv_ap_cpu_t *cpu, uint64_t guest_ttbr0,
+                                          uint64_t shadow_root_pa, uint8_t *out_tlbi, uint64_t *out_va);
 uint64_t vphone_hv_sync_cpu_shadow_full(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, bool *out_tlbi);
 bool     vphone_hv_drain_va_ring_for_root(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, uint64_t from_seq, uint64_t to_seq, uint8_t *out_tlbi, uint64_t *out_va);
 void     vphone_hv_sync_cpu_shadow_incremental(vphone_hv_ap_cpu_t *cpu, uint64_t al1, uint8_t *out_tlbi, uint64_t *out_va);
