@@ -147,6 +147,10 @@ struct VPhoneTCPForwarderTests {
             queue.sync { forwarder.receive(segment, for: flow) }
         }
 
+        func applyCondition(window: Int?, roundTrip: TimeInterval) {
+            queue.sync { forwarder.applyCondition(window: window, roundTrip: roundTrip) }
+        }
+
         func start() {
             queue.sync { forwarder.start() }
         }
@@ -341,6 +345,31 @@ struct VPhoneTCPForwarderTests {
     /// The window is a promise about how much the guest can take. Sending past
     /// it is how a download stalls halfway: the extra segments are discarded,
     /// nothing is sent again, and both ends sit waiting.
+    @Test func `a slow conditioned download limits the first burst before the guest window fills`() async throws {
+        var settings = VPhoneNetworkCondition()
+        settings.downloadMbps = 0.1
+        #expect(settings.tcpWindow == nil)
+        settings.enabled = true
+        let limit = try #require(settings.tcpWindow)
+        #expect(limit == 4096)
+        let server = try LoopbackServer { client, server in
+            var buffer = [UInt8](repeating: 0, count: 16384)
+            _ = recv(client, &buffer, buffer.count, 0)
+            _ = buffer.withUnsafeBytes { send(client, $0.baseAddress, $0.count, 0) }
+            server.drain(client)
+        }
+        defer { server.stop() }
+        let harness = Harness(guestPort: 51111, destinationPort: server.port)
+        harness.forwarder.conditionedWindow = limit
+        harness.start()
+        defer { harness.stop() }
+        let isn = try handshake(harness, window: 65535, mss: 1024)
+        request(harness, acknowledged: isn &+ 1)
+        try #require(harness.waitUntil("conditioned burst") { harness.sentDataBytes >= limit })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(harness.sentDataBytes == limit)
+    }
+
     @Test func `a transfer does not outrun the window the guest advertises`() async throws {
         let total = 5000
         let payload = [UInt8](repeating: 0x5A, count: total)
@@ -1652,5 +1681,226 @@ struct VPhoneTCPForwarderTests {
             harness.forwarder.hostReadEventCount == wakeupsAfterDrain,
             "flushToGuest resumed a host-closed read source (\(harness.forwarder.hostReadEventCount - wakeupsAfterDrain) extra wakeups)",
         )
+    }
+
+    // MARK: - Packet loss and high-RTT conditioning
+
+    @Test func `dropped outbound SYN-ACK recovers and first ACK delivers piggybacked payload`() async throws {
+        let payload = Array("GET / HTTP/1.1\r\n\r\n".utf8)
+        let server = try LoopbackServer { client, server in
+            var received: [UInt8] = []
+            var buffer = [UInt8](repeating: 0, count: 256)
+            while received.count < payload.count {
+                let n = buffer.withUnsafeMutableBytes { recv(client, $0.baseAddress, $0.count, 0) }
+                if n <= 0 { break }
+                received += buffer[0 ..< n]
+            }
+            _ = received.withUnsafeBytes { send(client, $0.baseAddress, $0.count, 0) }
+            server.drain(client)
+        }
+        defer { server.stop() }
+
+        let harness = Harness(guestPort: 52201, destinationPort: server.port)
+        harness.start()
+        defer { harness.stop() }
+
+        let syn = VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1000,
+            acknowledgmentNumber: 0,
+            flags: VPhoneTCPFlags.syn,
+            windowSize: 65535,
+            maximumSegmentSize: 1460,
+        )
+        harness.feed(syn)
+        try #require(harness.waitUntil("initial SYN-ACK") {
+            harness.sent.filter { $0.hasSYN && $0.hasACK }.count == 1
+        })
+        let isn = try #require(harness.ourISN)
+
+        // Retransmitted guest SYN immediately prompts a re-delivered SYN-ACK with the same ISN.
+        harness.feed(syn)
+        try #require(harness.waitUntil("SYN-ACK on guest SYN retry") {
+            harness.sent.filter { $0.hasSYN && $0.hasACK }.count == 2
+        })
+        #expect(harness.sent.filter { $0.hasSYN && $0.hasACK }.allSatisfy {
+            $0.sequenceNumber == isn && $0.acknowledgmentNumber == 1001
+        })
+
+        // Without a guest ACK, the outbound SYN-ACK timer also retransmits.
+        try #require(harness.waitUntil("timer-driven SYN-ACK retry", timeout: 4) {
+            harness.sent.filter { $0.hasSYN && $0.hasACK }.count >= 3
+        })
+        #expect(harness.sent.filter { $0.hasSYN && $0.hasACK }.allSatisfy {
+            $0.sequenceNumber == isn && $0.acknowledgmentNumber == 1001
+        })
+
+        // Dropped bare handshake ACK followed by PSH+ACK delivers piggybacked payload.
+        harness.feed(VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1001,
+            acknowledgmentNumber: isn &+ 1,
+            flags: VPhoneTCPFlags.ack | VPhoneTCPFlags.psh,
+            windowSize: 65535,
+            payload: payload,
+        ))
+        #expect(harness.waitUntil("echoed piggybacked payload") {
+            harness.deliveredPayload == payload
+        })
+    }
+
+    @Test func `dropped outbound FIN retransmits and half-closed flow waits for guest ACK`() throws {
+        let reply = Array("final-response".utf8)
+        let server = try LoopbackServer { client, server in
+            server.drain(client)
+            _ = reply.withUnsafeBytes { send(client, $0.baseAddress, $0.count, 0) }
+            shutdown(client, SHUT_WR)
+        }
+        defer { server.stop() }
+
+        let harness = Harness(guestPort: 52202, destinationPort: server.port)
+        harness.start()
+        defer { harness.stop() }
+
+        let isn = try handshake(harness)
+        // Guest half-closes before server responds.
+        harness.feed(VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1001,
+            acknowledgmentNumber: isn &+ 1,
+            flags: VPhoneTCPFlags.ack | VPhoneTCPFlags.fin,
+            windowSize: 65535,
+        ))
+
+        try #require(harness.waitUntil("server reply and FIN") {
+            harness.deliveredPayload == reply && harness.sent.contains { $0.hasFIN }
+        })
+        // Must stay alive until guest ACKs both reply data and outbound FIN.
+        #expect(harness.connectionCount == 1)
+
+        let finSequence = isn &+ 1 &+ UInt32(reply.count)
+        // Guest ACKs the reply bytes only (simulating a dropped outbound FIN).
+        harness.feed(VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1002,
+            acknowledgmentNumber: finSequence,
+            flags: VPhoneTCPFlags.ack,
+            windowSize: 65535,
+        ))
+        #expect(harness.connectionCount == 1)
+
+        try #require(harness.waitUntil("retransmitted outbound FIN", timeout: 4) {
+            harness.sent.filter { $0.hasFIN }.count >= 2
+        })
+        #expect(harness.sent.filter { $0.hasFIN }.allSatisfy { $0.sequenceNumber == finSequence })
+        #expect(harness.connectionCount == 1)
+
+        // Guest ACKs our FIN; now teardown completes.
+        harness.feed(VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1002,
+            acknowledgmentNumber: finSequence &+ 1,
+            flags: VPhoneTCPFlags.ack,
+            windowSize: 65535,
+        ))
+        #expect(harness.waitUntil("connection closed after FIN ACK") { harness.connectionCount == 0 })
+    }
+
+    @Test func `out-of-order guest FIN waits for missing data and retransmitted guest FIN is re-ACKed`() throws {
+        let payload = Array("data".utf8)
+        let server = try LoopbackServer { client, server in
+            server.drain(client)
+        }
+        defer { server.stop() }
+
+        let harness = Harness(guestPort: 52203, destinationPort: server.port)
+        harness.start()
+        defer { harness.stop() }
+
+        let isn = try handshake(harness)
+
+        // Out-of-order bare FIN behind a lost 4-byte guest segment.
+        harness.feed(VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1005,
+            acknowledgmentNumber: isn &+ 1,
+            flags: VPhoneTCPFlags.ack | VPhoneTCPFlags.fin,
+            windowSize: 65535,
+        ))
+        usleep(100_000)
+        #expect(!server.isFinished)
+        #expect(harness.sent.contains { $0.hasACK && !$0.hasSYN && $0.acknowledgmentNumber == 1001 })
+        #expect(!harness.sent.contains { $0.acknowledgmentNumber == 1006 })
+
+        // Missing data arrives.
+        harness.feed(VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1001,
+            acknowledgmentNumber: isn &+ 1,
+            flags: VPhoneTCPFlags.ack | VPhoneTCPFlags.psh,
+            windowSize: 65535,
+            payload: payload,
+        ))
+        try #require(harness.waitUntil("missing data delivered") { server.bytesReceived == payload.count })
+        #expect(!server.isFinished)
+
+        // In-order guest FIN now closes the host write half.
+        let guestFin = VPhoneTCPSegment(
+            sourcePort: harness.guestPort,
+            destinationPort: server.port,
+            sequenceNumber: 1005,
+            acknowledgmentNumber: isn &+ 1,
+            flags: VPhoneTCPFlags.ack | VPhoneTCPFlags.fin,
+            windowSize: 65535,
+        )
+        harness.feed(guestFin)
+        try #require(harness.waitUntil("host observed guest FIN") { server.isFinished })
+        try #require(harness.waitUntil("ACK for guest FIN") {
+            harness.sent.contains { $0.hasACK && $0.acknowledgmentNumber == 1006 }
+        })
+
+        // Retransmitted guest FIN (after a dropped ACK) is re-ACKed.
+        let acksBefore = harness.sent.filter { $0.hasACK && $0.acknowledgmentNumber == 1006 }.count
+        harness.feed(guestFin)
+        #expect(harness.waitUntil("re-ACK for retransmitted guest FIN") {
+            harness.sent.filter { $0.hasACK && $0.acknowledgmentNumber == 1006 }.count > acksBefore
+        })
+    }
+
+    @Test func `widening conditioned window flushes queued bytes and high RTT delays retransmission`() async throws {
+        let total = 16384
+        let server = try LoopbackServer { client, server in
+            var buffer = [UInt8](repeating: 0, count: total)
+            _ = recv(client, &buffer, buffer.count, 0)
+            _ = buffer.withUnsafeBytes { send(client, $0.baseAddress, $0.count, 0) }
+            server.drain(client)
+        }
+        defer { server.stop() }
+
+        let harness = Harness(guestPort: 52204, destinationPort: server.port)
+        harness.applyCondition(window: 4096, roundTrip: 2.2)
+        harness.start()
+        defer { harness.stop() }
+
+        let isn = try handshake(harness, window: 65535, mss: 1024)
+        request(harness, acknowledged: isn &+ 1)
+        try #require(harness.waitUntil("initial conditioned window") { harness.sentDataBytes == 4096 })
+        let dataSegmentsBefore = harness.sent.filter { !$0.payload.isEmpty }.count
+
+        // Wait past the default 1.5s retransmit interval; 2.2s RTT (+ 0.5s margin) must prevent early retry.
+        try await Task.sleep(for: .milliseconds(1800))
+        #expect(harness.sent.filter { !$0.payload.isEmpty }.count == dataSegmentsBefore)
+        #expect(harness.sentDataBytes == 4096)
+
+        // Widening the conditioned window flushes queued bytes immediately without a new guest ACK.
+        harness.applyCondition(window: nil, roundTrip: 0)
+        #expect(harness.waitUntil("queued bytes flushed on window widen") { harness.sentDataBytes == total })
     }
 }

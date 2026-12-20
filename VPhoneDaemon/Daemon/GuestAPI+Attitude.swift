@@ -7,6 +7,23 @@ import VphonedNative
 extension GuestAPI {
     private static let attitudeLock = NSLock()
 
+    static func executeAltimeter(_ method: AltimeterMethod, _ params: [String: Any]) throws -> [String: Any] {
+        attitudeLock.lock()
+        defer { attitudeLock.unlock() }
+        if method == .set {
+            guard let pressure = params["pressure_hpa"] as? NSNumber,
+                  CFGetTypeID(pressure) != CFBooleanGetTypeID(),
+                  (300 ... 1100).contains(pressure.doubleValue)
+            else { throw GuestAPIError.invalidRequest("pressure_hpa must be between 300 and 1100") }
+            guard let enabled = (params["enabled"] ?? true) as? NSNumber,
+                  CFGetTypeID(enabled) == CFBooleanGetTypeID()
+            else { throw GuestAPIError.invalidRequest("enabled must be a boolean") }
+            guard vp_altimeter_set(pressure.doubleValue, enabled.boolValue)
+            else { throw GuestAPIError.operationFailed("Could not publish barometric pressure") }
+        }
+        return vp_altimeter_get() as? [String: Any] ?? [:]
+    }
+
     static func executeVector(_ m: MotionVectorMethod, _ params: [String: Any]) throws -> [String: Any] {
         attitudeLock.lock()
         defer { attitudeLock.unlock() }

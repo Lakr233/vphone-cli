@@ -184,15 +184,10 @@ extension GuestIrisinInstaller {
                 guard isMachO(path) else { continue }
                 let url = URL(fileURLWithPath: path)
                 guard VPhoneSigner.needsAdHocLibraryResign(fileAt: url) else { continue }
-                let identifier = try? VPhoneSigner.identifier(ofFileAt: url)
-                let options = VPhoneSignOptions(
-                    identifier: identifier,
-                    mergesExisting: true,
-                    style: .appleAdHoc,
-                )
                 do {
-                    try VPhoneSigner.sign(fileAt: url, options: options)
-                    resigned.append("/" + relative)
+                    if try VPhoneSigner.upgradeAdHocLibrary(fileAt: url) {
+                        resigned.append("/" + relative)
+                    }
                 } catch {
                     NSLog("vphoned: could not ad-hoc re-sign %@: %@", path, String(describing: error))
                 }

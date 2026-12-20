@@ -123,6 +123,21 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
     /// One read at a time from the host. Larger than an MSS on purpose: fewer
     /// syscalls, and the split into segments happens below anyway.
     private static let readCapacity = 65536
+
+    /// A throttled NIC needs backpressure before the guest's advertised window
+    /// fills. Leave the normal forwarding path unrestricted when bypassed.
+    var conditionedWindow: Int?
+    /// Estimated conditioned round-trip delay in seconds, used to keep
+    /// retransmission and handshake timers above the emulated link RTT.
+    var conditionedRTT: TimeInterval = 0
+
+    private var effectiveRetransmitInterval: TimeInterval {
+        max(Self.retransmitInterval, conditionedRTT + 0.5)
+    }
+
+    private var effectiveHandshakeInterval: TimeInterval {
+        max(Self.handshakeInterval, conditionedRTT + 0.5)
+    }
     /// Cap on data buffered for a guest whose window is closed. The host socket's
     /// own receive buffer applies backpressure beyond this: we stop draining it,
     /// so the kernel stops acknowledging the server and the server stops sending.
@@ -228,6 +243,15 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
         var pendingToGuest: [UInt8] = []
         /// A FIN queued behind `pendingToGuest`.
         var pendingFIN = false
+        /// Sequence number assigned to our outbound FIN, once emitted.
+        var finSequence: UInt32?
+        /// Number of times we have transmitted our outbound FIN.
+        var finAttempts = 0
+        /// True while our outbound FIN has been sent but not yet acknowledged.
+        var hasUnackedFIN: Bool {
+            guard let finSequence else { return false }
+            return VPhoneTCPForwarder.isAfter(finSequence &+ 1, sendUna)
+        }
         /// Everything sent toward the guest that it has not acknowledged, oldest
         /// first, with the sequence number the first byte went out under.
         ///
@@ -399,6 +423,31 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
         connections.removeAll()
     }
 
+    /// Update link conditioning parameters on `queue` and immediately flush
+    /// any active connections unblocked by a wider window.
+    func applyCondition(window: Int?, roundTrip: TimeInterval) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let previousWindow = conditionedWindow
+        conditionedWindow = window
+        conditionedRTT = max(0, roundTrip)
+
+        let windowWidened: Bool
+        switch (previousWindow, window) {
+        case (.some, nil):
+            windowWidened = true
+        case let (.some(old), .some(new)):
+            windowWidened = new > old
+        default:
+            windowWidened = false
+        }
+
+        if windowWidened {
+            for connection in Array(connections.values) where !connection.isClosed {
+                flushToGuest(connection)
+            }
+        }
+    }
+
     /// Handle one segment from the guest. On `queue`.
     func receive(_ segment: VPhoneTCPSegment, for flow: VPhoneTCPFlow) {
         dispatchPrecondition(condition: .onQueue(queue))
@@ -419,6 +468,24 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
         }
 
         if segment.hasSYN, !segment.hasACK {
+            if let existing = connections[flow.key] {
+                switch existing.state {
+                case .connecting, .socksHandshake:
+                    return
+                case .synAcknowledged:
+                    if segment.sequenceNumber == existing.remoteSequence &- 1 {
+                        existing.lastActivity = Date()
+                        resendSynAcknowledgment(existing)
+                        armOutboundSynAckTimer(existing)
+                    }
+                    return
+                case .closing where existing.guestClosed && existing.hostClosed:
+                    finish(existing)
+                case .established, .closing, .synSent:
+                    sendAcknowledgment(existing)
+                    return
+                }
+            }
             openConnection(for: flow, segment: segment)
             return
         }
@@ -444,13 +511,17 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
 
         case .synAcknowledged:
             guard segment.hasACK, segment.acknowledgmentNumber == connection.localSequence else { return }
+            connection.handshakeTimer?.cancel()
+            connection.handshakeTimer = nil
             connection.state = connection.hostClosed ? .closing : .established
             connection.sendWindowRight = segment.acknowledgmentNumber &+ Self.expand(segment.windowSize, by: connection.peerWindowScale)
             connection.sendUna = segment.acknowledgmentNumber
+            connection.sentNotAckedSequence = segment.acknowledgmentNumber
+            connection.lastAckAdvance = Date()
             flushPending(connection)
-            // A proxied flow may already hold server data that arrived in the
-            // same burst as the CONNECT reply; with the window now open, send it.
-            flushToGuest(connection)
+            // Flush any queued server data (e.g. a proxied banner behind CONNECT)
+            // and also process payload or FIN piggybacked on this first ACK.
+            consume(segment, connection: connection)
 
         case .synSent:
             completeInbound(connection, segment: segment)
@@ -828,9 +899,11 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
         // only thing that tells the send side how much room there is. Reading it
         // here is what keeps a transfer moving instead of stalling after the
         // first burst.
+        var ackAdvanced = false
         if segment.hasACK {
             connection.sendWindowRight = segment.acknowledgmentNumber &+ Self.expand(segment.windowSize, by: connection.peerWindowScale)
             if Self.isAfter(segment.acknowledgmentNumber, connection.sendUna) {
+                ackAdvanced = true
                 connection.sendUna = segment.acknowledgmentNumber
                 connection.lastAckAdvance = Date()
             }
@@ -842,55 +915,63 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
                 connection.sentNotAcked.removeFirst(drop)
                 connection.sentNotAckedSequence &+= UInt32(drop)
             }
+            if ackAdvanced {
+                connection.retransmitTimer?.cancel()
+                connection.retransmitTimer = nil
+            }
             flushToGuest(connection)
-        }
-
-        if !segment.payload.isEmpty {
-            if segment.sequenceNumber == connection.remoteSequence {
-                writeToHost(segment.payload, connection: connection)
-                connection.remoteSequence &+= UInt32(segment.payload.count)
-                // Acknowledge what we just took, so the guest can send more.
-                send(.init(
-                    sourcePort: connection.flow.destinationPort,
-                    destinationPort: connection.flow.sourcePort,
-                    sequenceNumber: connection.localSequence,
-                    acknowledgmentNumber: connection.remoteSequence,
-                    flags: VPhoneTCPFlags.ack,
-                    windowSize: advertisedWindowField(connection),
-                ), connection: connection)
-            } else {
-                // Already seen (a duplicate) or out of order. The link to us is a
-                // socketpair and does not reorder, so re-acknowledging what we do
-                // expect is the right answer to both.
-                send(.init(
-                    sourcePort: connection.flow.destinationPort,
-                    destinationPort: connection.flow.sourcePort,
-                    sequenceNumber: connection.localSequence,
-                    acknowledgmentNumber: connection.remoteSequence,
-                    flags: VPhoneTCPFlags.ack,
-                    windowSize: advertisedWindowField(connection),
-                ), connection: connection)
+            if ackAdvanced {
+                armRetransmission(connection)
             }
         }
 
-        if segment.hasFIN, !connection.guestClosed {
-            connection.guestClosed = true
-            connection.remoteSequence &+= 1
-            // Half-close: the guest is done sending, but still wants our data.
-            shutdown(connection.socket, SHUT_WR)
-            sendAcknowledgment(connection)
-            connection.state = .closing
+        let payloadEndSequence = segment.sequenceNumber &+ UInt32(segment.payload.count)
+        if !segment.payload.isEmpty {
+            if segment.sequenceNumber == connection.remoteSequence {
+                writeToHost(segment.payload, connection: connection)
+                guard !connection.isClosed else { return }
+                connection.remoteSequence &+= UInt32(segment.payload.count)
+                // Acknowledge what we just took, so the guest can send more.
+                sendAcknowledgment(connection)
+            } else {
+                // Already seen (a duplicate) or out of order. Re-acknowledging
+                // what we expect prompts fast recovery of any lost segment.
+                sendAcknowledgment(connection)
+            }
+        }
+
+        if segment.hasFIN {
+            if connection.guestClosed {
+                if segment.payload.isEmpty {
+                    sendAcknowledgment(connection)
+                }
+            } else if payloadEndSequence == connection.remoteSequence {
+                connection.guestClosed = true
+                connection.remoteSequence &+= 1
+                // Half-close: the guest is done sending, but still wants our data.
+                shutdown(connection.socket, SHUT_WR)
+                sendAcknowledgment(connection)
+                connection.state = .closing
+                finishIfBothClosed(connection)
+            } else if segment.payload.isEmpty {
+                sendAcknowledgment(connection)
+            }
+        }
+
+        if ackAdvanced, !connection.isClosed {
             finishIfBothClosed(connection)
         }
     }
 
-    /// Tear down only once neither side has anything left to deliver.
+    /// Tear down only once neither side has anything left to deliver or
+    /// acknowledge.
     ///
     /// The earlier version closed as soon as a FIN was seen in both directions,
-    /// which threw away data still queued for the guest.
+    /// which threw away data still queued for the guest or unacknowledged.
     private func finishIfBothClosed(_ connection: Connection) {
         guard connection.hostClosed, connection.guestClosed else { return }
         guard connection.pendingToGuest.isEmpty, !connection.pendingFIN else { return }
+        guard connection.sentNotAcked.isEmpty, !connection.hasUnackedFIN else { return }
         finish(connection)
     }
 
@@ -907,7 +988,10 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
         guard connection.state == .established || connection.state == .closing else { return }
 
         while !connection.pendingToGuest.isEmpty {
-            let room = Int(Int32(bitPattern: connection.sendWindowRight &- connection.localSequence))
+            var room = Int(Int32(bitPattern: connection.sendWindowRight &- connection.localSequence))
+            if let conditionedWindow {
+                room = min(room, conditionedWindow - connection.unacknowledgedBytes)
+            }
             guard room > 0 else { break }
             let chunk = min(room, min(connection.peerMSS, connection.pendingToGuest.count))
             let data = Array(connection.pendingToGuest.prefix(chunk))
@@ -926,6 +1010,8 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
 
         if connection.pendingToGuest.isEmpty, connection.pendingFIN {
             connection.pendingFIN = false
+            connection.finSequence = connection.localSequence
+            connection.finAttempts = 1
             send(.init(
                 sourcePort: connection.flow.destinationPort,
                 destinationPort: connection.flow.sourcePort,
@@ -1103,17 +1189,47 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
 
     // MARK: - Emitting
 
-    private func sendSynAcknowledgment(_ connection: Connection) {
-        send(.init(
+    private func makeSynAcknowledgmentSegment(_ connection: Connection, sequenceNumber: UInt32) -> VPhoneTCPSegment {
+        VPhoneTCPSegment(
             sourcePort: connection.flow.destinationPort,
             destinationPort: connection.flow.sourcePort,
-            sequenceNumber: connection.localSequence,
+            sequenceNumber: sequenceNumber,
             acknowledgmentNumber: connection.remoteSequence,
             flags: VPhoneTCPFlags.syn | VPhoneTCPFlags.ack,
             windowSize: advertisedWindowField(connection),
             advertisedMSS: Self.ourMSS,
             advertisedWindowScale: connection.windowScaleNegotiated ? Self.ourWindowScaleShift : nil,
-        ), connection: connection)
+        )
+    }
+
+    private func sendSynAcknowledgment(_ connection: Connection) {
+        connection.handshakeAttempts = 1
+        send(makeSynAcknowledgmentSegment(connection, sequenceNumber: connection.localSequence), connection: connection)
+        armOutboundSynAckTimer(connection)
+    }
+
+    private func resendSynAcknowledgment(_ connection: Connection) {
+        deliver(connection.flow, makeSynAcknowledgmentSegment(connection, sequenceNumber: connection.sendUna))
+    }
+
+    private func armOutboundSynAckTimer(_ connection: Connection) {
+        connection.handshakeTimer?.cancel()
+        connection.handshakeTimer = nil
+        guard connection.state == .synAcknowledged, !connection.isClosed else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + effectiveHandshakeInterval)
+        timer.setEventHandler { [weak self, weak connection] in
+            guard let self, let connection, connection.state == .synAcknowledged, !connection.isClosed else { return }
+            if connection.handshakeAttempts >= Self.handshakeAttempts {
+                finish(connection)
+            } else {
+                connection.handshakeAttempts += 1
+                resendSynAcknowledgment(connection)
+                armOutboundSynAckTimer(connection)
+            }
+        }
+        timer.resume()
+        connection.handshakeTimer = timer
     }
 
     private func sendAcknowledgment(_ connection: Connection) {
@@ -1138,6 +1254,9 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
         }
         if segment.hasSYN || segment.hasFIN {
             connection.localSequence &+= 1
+        }
+        if segment.hasFIN {
+            armRetransmission(connection)
         }
         deliver(connection.flow, segment)
     }
@@ -1167,21 +1286,47 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
     private func retransmit(_ connection: Connection) {
         connection.retransmitTimer?.cancel()
         connection.retransmitTimer = nil
-        guard !connection.isClosed, !connection.sentNotAcked.isEmpty else { return }
+        guard !connection.isClosed else { return }
 
-        let count = min(connection.peerMSS, connection.sentNotAcked.count)
-        Self.log.info(
-            "nudging :\(connection.flow.sourcePort, privacy: .public) with \(count, privacy: .public)B, \(connection.sentNotAcked.count, privacy: .public)B unacknowledged for \(String(format: "%.1f", Date().timeIntervalSince(connection.lastAckAdvance)), privacy: .public)s",
-        )
-        resend(Array(connection.sentNotAcked[0 ..< count]), sequence: connection.sentNotAckedSequence, connection: connection)
-        armRetransmission(connection)
+        if !connection.sentNotAcked.isEmpty {
+            let count = min(connection.peerMSS, connection.sentNotAcked.count)
+            Self.log.info(
+                "nudging :\(connection.flow.sourcePort, privacy: .public) with \(count, privacy: .public)B, \(connection.sentNotAcked.count, privacy: .public)B unacknowledged for \(String(format: "%.1f", Date().timeIntervalSince(connection.lastAckAdvance)), privacy: .public)s",
+            )
+            resend(Array(connection.sentNotAcked[0 ..< count]), sequence: connection.sentNotAckedSequence, connection: connection)
+            armRetransmission(connection)
+            return
+        }
+
+        if connection.hasUnackedFIN, let finSequence = connection.finSequence {
+            if connection.finAttempts >= Self.handshakeAttempts {
+                if connection.guestClosed {
+                    finish(connection)
+                }
+                return
+            }
+            connection.finAttempts += 1
+            deliver(connection.flow, VPhoneTCPSegment(
+                sourcePort: connection.flow.destinationPort,
+                destinationPort: connection.flow.sourcePort,
+                sequenceNumber: finSequence,
+                acknowledgmentNumber: connection.remoteSequence,
+                flags: VPhoneTCPFlags.ack | VPhoneTCPFlags.fin,
+                windowSize: advertisedWindowField(connection),
+            ))
+            armRetransmission(connection)
+        }
     }
 
     private func armRetransmission(_ connection: Connection) {
-        guard connection.retransmitTimer == nil, !connection.sentNotAcked.isEmpty, !connection.isClosed else { return }
+        guard connection.retransmitTimer == nil, !connection.isClosed else { return }
+        guard !connection.sentNotAcked.isEmpty || connection.hasUnackedFIN else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + Self.retransmitInterval)
-        timer.setEventHandler { [weak self] in self?.retransmit(connection) }
+        timer.schedule(deadline: .now() + effectiveRetransmitInterval)
+        timer.setEventHandler { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            self.retransmit(connection)
+        }
         timer.resume()
         connection.retransmitTimer = timer
     }
@@ -1266,8 +1411,9 @@ final class VPhoneTCPForwarder: @unchecked Sendable {
     /// Internal, with `now`, so tests can run it as if time had passed.
     func reapIdle(now: Date = Date()) {
         dispatchPrecondition(condition: .onQueue(queue))
+        let nonEstablishedLimit = max(Self.idleTimeout, effectiveHandshakeInterval * Double(Self.handshakeAttempts + 1))
         for (key, connection) in connections {
-            let limit = connection.state == .established ? Self.establishedIdleTimeout : Self.idleTimeout
+            let limit = connection.state == .established ? Self.establishedIdleTimeout : nonEstablishedLimit
             guard now.timeIntervalSince(connection.lastActivity) >= limit else { continue }
             close(connection)
             connections[key] = nil
@@ -1397,7 +1543,7 @@ extension VPhoneTCPForwarder {
 
         connection.handshakeTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + Self.handshakeInterval)
+        timer.schedule(deadline: .now() + effectiveHandshakeInterval)
         timer.setEventHandler { [weak self, weak connection] in
             guard let self, let connection, connection.state == .synSent, !connection.isClosed else { return }
             if connection.handshakeAttempts >= Self.handshakeAttempts {

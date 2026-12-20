@@ -47,6 +47,28 @@ The guest sees the link drop and come back. The same request is available on `vp
 > [!NOTE]
 > A running VM cannot move to another network: `vm network` only plugs the cable back into the network the VM started on. To change the mode, use `vm config` and restart the VM.
 
+## Network Conditioner
+
+Open **Features → Network Conditioner** on a running NAT or tunnel VM. The settings apply to both directions of that VM's Ethernet traffic, including DNS and DHCP. The Mac, other VMs and the guest control socket stay reachable. Settings last until the VM stops.
+
+```sh
+vphone-cli vm network Clementine --profile poor-wifi
+vphone-cli vm network Clementine --download 5 --upload 1 --latency 100 --jitter 20
+vphone-cli vm network Clementine --inbound-loss 2 --outbound-loss 1
+vphone-cli vm network Clementine --json
+vphone-cli vm network Clementine --offline
+vphone-cli vm network Clementine --online
+vphone-cli vm network Clementine --disable-conditioner
+vphone-cli vm network Clementine --enable-conditioner
+vphone-cli vm network Clementine --reset-conditioner
+```
+
+A profile replaces all limits and clears offline mode. Individual options override that profile or update the current limits. Speeds are in Mbps (0 means unlimited). Delay is one way in milliseconds. Use `--inbound-latency` or `--outbound-latency` to override `--latency` and `--loss` for the same percentage in both directions. See `vm network --help` for profile IDs.
+
+`--offline` drops frames while keeping the link up. Use `--link down` separately to unplug the adapter. Disabling conditioning keeps the values. Reset clears them. Queued frames keep their delivery times across edits. Disconnecting or disabling clears the queues.
+
+With Launchpad, use `vphone-launchpad-cli exec --bundle <version> vm network Clementine --profile edge`. Automation clients can send `{"t":"network.conditioner","settings":{"profile":"edge","enabled":true,"offline":false}}` over `vphone.sock`. Omit `settings` to read the current values.
+
 ## See also
 
 - [Optional guest SOCKS5 server](../../../Addons/SOCKS5/README.md) for TCP connections and UDP datagrams through a NAT guest.

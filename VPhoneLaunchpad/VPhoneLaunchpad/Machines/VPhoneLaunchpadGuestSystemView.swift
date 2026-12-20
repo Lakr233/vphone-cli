@@ -122,7 +122,7 @@ struct VPhoneLaunchpadGuestSystemView: View {
                         .disabled(isWorking)
                     }
                     Button("Apply") { Task { await applyProfile() } }
-                        .disabled(isWorking || chosenProfile == profile.profile || (!profile.supported && chosenProfile == "trimmed"))
+                        .disabled(isWorking || !profile.canApply(chosenProfile))
                 }
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity)
@@ -232,11 +232,7 @@ struct VPhoneLaunchpadGuestSystemView: View {
         }
         isWorking = true
         defer { isWorking = false }
-        var params: [String: Any] = ["profile": chosenProfile, "force": true]
-        if chosenProfile == "trimmed" {
-            params["groups"] = profile.groups
-            params["allow"] = profile.allow
-        }
+        let params = profile.applyParams(for: chosenProfile)
         // The boot the change is made in, to tell when the guest has restarted.
         let boot = await library.guestBoot(machine)
         do {

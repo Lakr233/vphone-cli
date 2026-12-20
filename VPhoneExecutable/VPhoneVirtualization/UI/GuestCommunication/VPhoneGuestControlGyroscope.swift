@@ -22,6 +22,28 @@ extension VPhoneGuestControl {
         return try vectorReply(result)
     }
 
+    func altimeter(_ value: VPhoneMotionConfiguration? = nil) async throws -> VPhoneMotionReply {
+        guard guestCapabilities.contains("motion_altimeter") else {
+            throw ControlError.unsupportedCapability("motion_altimeter")
+        }
+        let result: [String: Any]
+        if let value {
+            result = try await call("motion.altimeter.set", params: [
+                "enabled": value.enabled, "pressure_hpa": value.x,
+            ])
+        } else {
+            result = try await call("motion.altimeter.get")
+        }
+        guard let enabled = result["enabled"] as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID(),
+              let pressure = result["pressure_hpa"] as? NSNumber, CFGetTypeID(pressure) != CFBooleanGetTypeID(),
+              VPhoneBarometer.range.contains(pressure.doubleValue)
+        else { throw ControlError.protocolError("invalid barometric pressure") }
+        return VPhoneMotionReply(
+            configuration: VPhoneMotionConfiguration(enabled: enabled.boolValue, x: pressure.doubleValue),
+            providerRunning: result.bool("provider_running") ?? false,
+        )
+    }
+
     func motionVector(_ sensor: String, value: VPhoneMotionConfiguration? = nil) async throws -> VPhoneMotionReply {
         guard guestCapabilities.contains("motion_vectors") else {
             throw ControlError.unsupportedCapability("motion_vectors")
