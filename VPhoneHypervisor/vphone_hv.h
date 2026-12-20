@@ -237,8 +237,9 @@ bool     vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1
                                           uint64_t start_va, uint32_t npages,
                                           uint64_t prev_sv, uint64_t new_sv,
                                           bool *out_tlbi, uint64_t *out_agen);
+bool     vphone_shadow_copy_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va, uint64_t pa);
 uint32_t vphone_shadow_invalidate_pa(vphone_shadow_t *sh, uint64_t guest_pa, uint64_t *out_owner_l1);
 void     vphone_shadow_reset_globals(void);
 void     vphone_shadow_get_stats(const vphone_shadow_t *sh, uint32_t *roots, uint64_t *pages,
                                  uint64_t *full_syncs, uint64_t *va_syncs,
-                                 uint64_t *ptes, uint64_t *tlbis);
+                                 uint64_t *ptes, uint64_t *tlbis, uint32_t *code_copies);

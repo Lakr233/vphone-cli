@@ -301,11 +301,10 @@ static void handle_avp_cfg_dma_write_locked(uint64_t req_gpa) {
     uint64_t err = 0ULL;
     uint64_t actual_len = 0ULL;
     if (target == 3U) {
-        uint32_t feats[3];
+        uint32_t feats[2];
         uint32_t nfeats = 0U;
-        if (vphone_hv_g_has_csv2_2) {
-            feats[nfeats++] = 0x90e0111dU;
-        }
+        /* Do not advertise FEAT_CSV2_2 (0x90e0111dU): when csv2_2 or scxtnum0 is active,
+         * SCXTNUM_EL0 backs SPRR_PERM_EL0 and is not free for guest CSV2_2 use. */
         feats[nfeats++] = 0x5f8c73e6U;
         feats[nfeats++] = 0xb49fa878U;
         uint64_t feat_bytes = (uint64_t)nfeats * sizeof(uint32_t);
