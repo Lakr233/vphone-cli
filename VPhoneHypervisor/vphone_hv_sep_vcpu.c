@@ -1,6 +1,8 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_embed.h"
 #include "vphone_hv_sep_internal.h"
+#include "vphone_hv_snap.h"
+#include <os/object.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -49,6 +51,11 @@ typedef struct {
     uint32_t cfg_sink[0x400], plat_regs[0x400], vstr_en, vstr_done;
     mmio_pg_t pages[MAX_MMIO_PAGES];
     sysreg_t sregs[MAX_SYSREG_SLOTS];
+    bool snap_load_mode;
+    bool has_paused_cntvct;
+    bool reanchor_cntvct_on_resume;
+    uint64_t paused_cntvct;
+    uint64_t loaded_cntvct;
 } sep_child_t;
 
 static mach_timebase_info_data_t g_sep_tb_info;
@@ -326,6 +333,205 @@ static void child_push_to_ap(sep_child_t *c, uint64_t lo, uint64_t hi) {
     poke_fd(c->evt_wr, 'I');
 }
 
+typedef struct {
+    uint64_t magic;
+    uint32_t version;
+    uint32_t in_tz0;
+    uint32_t phase2_done;
+    uint32_t sep_spi52;
+    uint32_t sep_spi53;
+    uint32_t vstr_en;
+    uint32_t vstr_done;
+    uint32_t gic_size;
+    mbox_side_t mbox[2];
+    uint32_t cfg_sink[0x400];
+    uint32_t plat_regs[0x400];
+    mmio_pg_t pages[MAX_MMIO_PAGES];
+    sysreg_t sregs[MAX_SYSREG_SLOTS];
+    bool snap_load_mode;
+    vphone_hv_vcpu_arch_snap_t vcpu;
+} sep_snap_hdr_t;
+
+static void sep_capture_vcpu_regs(const sep_child_t *c, hv_vcpu_t v, vphone_hv_vcpu_arch_snap_t *out) {
+    memset(out, 0, sizeof(*out));
+    out->active = 1U;
+    for (uint32_t r = 0; r < 31U; r++)
+        (void)hv_vcpu_get_reg(v, (hv_reg_t)(HV_REG_X0 + r), &out->gprs[r]);
+    (void)hv_vcpu_get_reg(v, HV_REG_PC, &out->pc);
+    (void)hv_vcpu_get_reg(v, HV_REG_CPSR, &out->cpsr);
+    (void)hv_vcpu_get_reg(v, HV_REG_FPCR, &out->fpcr);
+    (void)hv_vcpu_get_reg(v, HV_REG_FPSR, &out->fpsr);
+    for (uint32_t q = 0; q < 32U; q++)
+        (void)hv_vcpu_get_simd_fp_reg(v, (hv_simd_fp_reg_t)(HV_SIMD_FP_REG_Q0 + q), &out->simd[q]);
+    for (uint32_t i = 0; i < VPHONE_SNAP_SYSREG_COUNT; i++) {
+        if (hv_vcpu_get_sys_reg(v, k_vphone_snap_sysregs[i], &out->sysregs[i]) == HV_SUCCESS)
+            out->sysreg_valid[i] = 1U;
+    }
+    for (uint32_t i = 0; i < VPHONE_SNAP_ICCREG_COUNT; i++) {
+        if (hv_gic_get_icc_reg(v, k_vphone_snap_iccregs[i], &out->icc_regs[i]) == HV_SUCCESS)
+            out->icc_valid[i] = 1U;
+    }
+    if (c && c->has_paused_cntvct) {
+        out->saved_cntvct = c->paused_cntvct;
+    } else {
+        uint64_t voff = 0;
+        (void)hv_vcpu_get_vtimer_offset(v, &voff);
+        out->saved_cntvct = mach_absolute_time() - voff;
+    }
+    bool vmask = false;
+    (void)hv_vcpu_get_vtimer_mask(v, &vmask);
+    out->vtimer_masked = vmask ? 1U : 0U;
+}
+
+static void sep_restore_vcpu_regs(hv_vcpu_t v, const vphone_hv_vcpu_arch_snap_t *in) {
+    for (uint32_t r = 0; r < 31U; r++)
+        (void)hv_vcpu_set_reg(v, (hv_reg_t)(HV_REG_X0 + r), in->gprs[r]);
+    (void)hv_vcpu_set_reg(v, HV_REG_PC, in->pc);
+    (void)hv_vcpu_set_reg(v, HV_REG_CPSR, in->cpsr);
+    (void)hv_vcpu_set_reg(v, HV_REG_FPCR, in->fpcr);
+    (void)hv_vcpu_set_reg(v, HV_REG_FPSR, in->fpsr);
+    for (uint32_t q = 0; q < 32U; q++)
+        (void)hv_vcpu_set_simd_fp_reg(v, (hv_simd_fp_reg_t)(HV_SIMD_FP_REG_Q0 + q), in->simd[q]);
+    uint64_t new_off = mach_absolute_time() - in->saved_cntvct;
+    (void)hv_vcpu_set_vtimer_offset(v, new_off);
+    for (uint32_t i = 0; i < VPHONE_SNAP_SYSREG_COUNT; i++) {
+        if (in->sysreg_valid[i])
+            (void)hv_vcpu_set_sys_reg(v, k_vphone_snap_sysregs[i], in->sysregs[i]);
+    }
+    for (uint32_t i = 0; i < VPHONE_SNAP_ICCREG_COUNT; i++) {
+        if (in->icc_valid[i])
+            (void)hv_gic_set_icc_reg(v, k_vphone_snap_iccregs[i], in->icc_regs[i]);
+    }
+    (void)hv_vcpu_set_vtimer_mask(v, in->vtimer_masked != 0U);
+}
+
+int vphone_sep_validate_snapshot_file(const char *path) {
+    if (!path || !path[0]) return -1;
+    struct stat st;
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) ||
+        (size_t)st.st_size < sizeof(sep_snap_hdr_t)) {
+        return -1;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    sep_snap_hdr_t *hdr = calloc(1, sizeof(*hdr));
+    if (!hdr) { fclose(f); return -1; }
+    bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
+              hdr->magic == VPHONE_SNAP_MAGIC &&
+              hdr->version == VPHONE_SNAP_VERSION &&
+              hdr->gic_size > 0U;
+    uint64_t expected_sz = (uint64_t)sizeof(*hdr) + (uint64_t)hdr->gic_size +
+                           (uint64_t)SEP_RAM_SIZE + (uint64_t)SEP_TZ0_SIZE;
+    if (ok && (uint64_t)st.st_size != expected_sz) ok = false;
+    fclose(f);
+    free(hdr);
+    return ok ? 0 : -1;
+}
+
+static int sep_do_save_snapshot(sep_child_t *c, hv_vcpu_t v) {
+    char sep_path[1280];
+    snprintf(sep_path, sizeof(sep_path), "%s/sep.bin", c->shm->snap_dir);
+
+    sep_snap_hdr_t *hdr = calloc(1, sizeof(*hdr));
+    if (!hdr) return -1;
+    hdr->magic = VPHONE_SNAP_MAGIC;
+    hdr->version = VPHONE_SNAP_VERSION;
+    hdr->in_tz0 = (uint32_t)atomic_load(&c->shm->in_tz0);
+    hdr->phase2_done = c->phase2_done ? 1U : 0U;
+    hdr->sep_spi52 = c->sep_spi52 ? 1U : 0U;
+    hdr->sep_spi53 = c->sep_spi53 ? 1U : 0U;
+    hdr->vstr_en = c->vstr_en;
+    hdr->vstr_done = c->vstr_done;
+    shm_lock(c->shm);
+    memcpy(hdr->mbox, c->shm->mbox, sizeof(hdr->mbox));
+    shm_unlock(c->shm);
+    memcpy(hdr->cfg_sink, c->cfg_sink, sizeof(hdr->cfg_sink));
+    memcpy(hdr->plat_regs, c->plat_regs, sizeof(hdr->plat_regs));
+    memcpy(hdr->pages, c->pages, sizeof(hdr->pages));
+    memcpy(hdr->sregs, c->sregs, sizeof(hdr->sregs));
+    sep_capture_vcpu_regs(c, v, &hdr->vcpu);
+
+    void *gic_buf = NULL;
+    size_t gic_sz = 0;
+    hv_gic_state_t gs = hv_gic_state_create();
+    if (!gs) { free(hdr); return -1; }
+    if (hv_gic_state_get_size(gs, &gic_sz) != HV_SUCCESS || gic_sz == 0) {
+        os_release(gs); free(hdr); return -1;
+    }
+    gic_buf = malloc(gic_sz);
+    if (!gic_buf || hv_gic_state_get_data(gs, gic_buf) != HV_SUCCESS) {
+        os_release(gs); free(gic_buf); free(hdr); return -1;
+    }
+    os_release(gs);
+    hdr->gic_size = (uint32_t)gic_sz;
+
+    int sfd = open(sep_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
+    FILE *f = (sfd >= 0) ? fdopen(sfd, "wb") : NULL;
+    if (!f) {
+        if (sfd >= 0) close(sfd);
+        free(gic_buf); free(hdr); return -1;
+    }
+    bool ok = (fwrite(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
+              (fwrite(gic_buf, 1, gic_sz, f) == gic_sz) &&
+              (fwrite(c->ram, 1, SEP_RAM_SIZE, f) == SEP_RAM_SIZE) &&
+              (fwrite(c->tz0, 1, SEP_TZ0_SIZE, f) == SEP_TZ0_SIZE) &&
+              (fflush(f) == 0) &&
+              (fsync(fileno(f)) == 0);
+    if (fclose(f) != 0) ok = false;
+    if (!ok) (void)unlink(sep_path);
+    free(gic_buf);
+    free(hdr);
+
+
+    return ok ? 0 : -1;
+}
+
+static int sep_do_load_snapshot(sep_child_t *c, hv_vcpu_t v) {
+    char sep_path[1024];
+    snprintf(sep_path, sizeof(sep_path), "%s/sep.bin", c->shm->snap_dir);
+    FILE *f = fopen(sep_path, "rb");
+    if (!f) return -1;
+    sep_snap_hdr_t *hdr = calloc(1, sizeof(*hdr));
+    if (!hdr) { fclose(f); return -1; }
+    bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
+              hdr->magic == VPHONE_SNAP_MAGIC && hdr->version == VPHONE_SNAP_VERSION;
+    void *gic_buf = NULL;
+    if (ok && hdr->gic_size > 0) {
+        gic_buf = malloc(hdr->gic_size);
+        if (!gic_buf || fread(gic_buf, 1, hdr->gic_size, f) != hdr->gic_size) ok = false;
+    }
+    if (ok) ok = (fread(c->ram, 1, SEP_RAM_SIZE, f) == SEP_RAM_SIZE);
+    if (ok) ok = (fread(c->tz0, 1, SEP_TZ0_SIZE, f) == SEP_TZ0_SIZE);
+    fclose(f);
+    if (!ok) { free(gic_buf); free(hdr); return -1; }
+
+    shm_lock(c->shm);
+    memcpy(c->shm->mbox, hdr->mbox, sizeof(hdr->mbox));
+    shm_unlock(c->shm);
+    atomic_store(&c->shm->in_tz0, (int)hdr->in_tz0);
+    c->phase2_done = (hdr->phase2_done != 0U);
+    c->sep_spi52 = (hdr->sep_spi52 != 0U);
+    c->sep_spi53 = (hdr->sep_spi53 != 0U);
+    c->vstr_en = hdr->vstr_en;
+    c->vstr_done = hdr->vstr_done;
+    memcpy(c->cfg_sink, hdr->cfg_sink, sizeof(c->cfg_sink));
+    memcpy(c->plat_regs, hdr->plat_regs, sizeof(c->plat_regs));
+    memcpy(c->pages, hdr->pages, sizeof(c->pages));
+    memcpy(c->sregs, hdr->sregs, sizeof(c->sregs));
+
+    if (gic_buf && hdr->gic_size > 0) {
+        if (hv_gic_set_state(gic_buf, hdr->gic_size) != HV_SUCCESS) { free(gic_buf); free(hdr); return -1; }
+    }
+    sep_restore_vcpu_regs(v, &hdr->vcpu);
+    c->loaded_cntvct = hdr->vcpu.saved_cntvct;
+    c->reanchor_cntvct_on_resume = true;
+    c->sep_spi52 = false; c->sep_spi53 = false;
+    child_sync_spi(c);
+    free(gic_buf);
+    free(hdr);
+    return 0;
+}
+
 static void *sep_vcpu_thread(void *arg) {
     sep_child_t *c = (sep_child_t *)arg;
     hv_vcpu_t v = 0; hv_vcpu_exit_t *ex = NULL;
@@ -341,9 +547,21 @@ static void *sep_vcpu_thread(void *arg) {
     (void)hv_vcpu_set_vtimer_offset(v, boot_cntvct);
     hv_vcpu_set_sys_reg(v, HV_SYS_REG_MPIDR_EL1, 0x80000000ULL);
     hv_ipa_t rb = 0; (void)hv_gic_get_redistributor_base(v, &rb);
-    hv_vcpu_set_reg(v, HV_REG_PC, SEP_ROM_IPA);
-    hv_vcpu_set_reg(v, HV_REG_CPSR, 0x3c5ULL);
     uint64_t vtimer_off = 0ULL;
+    if (c->snap_load_mode) {
+        int lrc = sep_do_load_snapshot(c, v);
+        atomic_store(&c->shm->snap_rc, lrc);
+        atomic_store(&c->shm->snap_done, 1);
+        if (lrc != 0) {
+            hv_vcpu_destroy(v);
+            atomic_store(&c->shm->start_rc, -1);
+            atomic_store(&c->shm->started, 1);
+            return NULL;
+        }
+    } else {
+        hv_vcpu_set_reg(v, HV_REG_PC, SEP_ROM_IPA);
+        hv_vcpu_set_reg(v, HV_REG_CPSR, 0x3c5ULL);
+    }
     (void)hv_vcpu_get_vtimer_offset(v, &vtimer_off);
 
     pthread_mutex_lock(&c->wake_lock);
@@ -354,17 +572,43 @@ static void *sep_vcpu_thread(void *arg) {
 
     while (!atomic_load_explicit(&c->shm->stop, memory_order_acquire)) {
         if (atomic_load_explicit(&c->shm->paused_req, memory_order_acquire)) {
+            if (c->reanchor_cntvct_on_resume) {
+                c->paused_cntvct = c->loaded_cntvct;
+                c->has_paused_cntvct = true;
+            } else {
+                uint64_t cur_voff = 0ULL;
+                (void)hv_vcpu_get_vtimer_offset(v, &cur_voff);
+                c->paused_cntvct = mach_absolute_time() - cur_voff;
+                c->has_paused_cntvct = true;
+            }
             pthread_mutex_lock(&c->wake_lock);
             atomic_store_explicit(&c->shm->paused_ack, 1, memory_order_release);
             while (!c->quit &&
                    !atomic_load_explicit(&c->shm->stop, memory_order_acquire) &&
                    (c->paused || atomic_load_explicit(&c->shm->paused_req, memory_order_acquire))) {
-                pthread_cond_wait(&c->rx_sep_cv, &c->wake_lock);
+                if (atomic_exchange_explicit(&c->shm->snap_save_req, 0, memory_order_acq_rel) != 0) {
+                    pthread_mutex_unlock(&c->wake_lock);
+                    int src_rc = sep_do_save_snapshot(c, v);
+                    atomic_store_explicit(&c->shm->snap_rc, src_rc, memory_order_release);
+                    atomic_store_explicit(&c->shm->snap_done, 1, memory_order_release);
+                    pthread_mutex_lock(&c->wake_lock);
+                    continue;
+                }
+                struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+                ts.tv_nsec += 50000000L;
+                if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+                pthread_cond_timedwait(&c->rx_sep_cv, &c->wake_lock, &ts);
             }
             bool exited = c->quit || atomic_load_explicit(&c->shm->stop, memory_order_acquire);
             atomic_store_explicit(&c->shm->paused_ack, 0, memory_order_release);
             pthread_mutex_unlock(&c->wake_lock);
+            c->has_paused_cntvct = false;
             if (exited) break;
+            if (c->reanchor_cntvct_on_resume) {
+                vtimer_off = mach_absolute_time() - c->loaded_cntvct;
+                (void)hv_vcpu_set_vtimer_offset(v, vtimer_off);
+                c->reanchor_cntvct_on_resume = false;
+            }
             continue;
         }
         uint64_t pre_kick_gen = atomic_load_explicit(&c->kick_gen, memory_order_acquire);
@@ -648,6 +892,20 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
             atomic_fetch_add_explicit(&c.kick_gen, 1ULL, memory_order_release);
             pthread_cond_broadcast(&c.rx_sep_cv);
             pthread_mutex_unlock(&c.wake_lock);
+        } else if (cmd == 'D') {
+            atomic_store_explicit(&c.shm->snap_done, 0, memory_order_release);
+            atomic_store_explicit(&c.shm->snap_save_req, 1, memory_order_release);
+            pthread_mutex_lock(&c.wake_lock);
+            pthread_cond_broadcast(&c.rx_sep_cv);
+            pthread_mutex_unlock(&c.wake_lock);
+        } else if (cmd == 'L') {
+            atomic_store_explicit(&c.shm->paused_req, 1, memory_order_release);
+            atomic_store_explicit(&c.shm->snap_done, 0, memory_order_release);
+            c.snap_load_mode = true;
+            if (!c.th_on) {
+                c.th_on = true;
+                pthread_create(&c.th, NULL, sep_vcpu_thread, &c);
+            }
         }
     }
 

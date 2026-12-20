@@ -72,19 +72,63 @@ public enum VPhoneSigner {
 
     // MARK: Signing
 
-    /// Signs the file in place, keeping its mode.
+    /// Replace the file atomically, retaining its mode and, when permitted, its ownership.
     @discardableResult
     public static func sign(fileAt url: URL, options: VPhoneSignOptions = .init()) throws -> Data {
         var options = options
         options.identifier = options.identifier ?? url.lastPathComponent
+        let (data, original) = try readSource(url)
+        let signed = try sign(data, options: options)
+        try replace(url, with: signed, preserving: original)
+        return signed
+    }
+
+    /// Keep existing CMS and ad-hoc signatures intact when another slice
+    /// needs upgrading. A no-op leaves the file and its inode untouched.
+    @discardableResult
+    public static func upgradeAdHocLibrary(fileAt url: URL) throws -> Bool {
+        let (data, original) = try readSource(url)
+        let file = try VPhoneMachOFile(data: data)
+        let upgraded = try signSlices(in: file, digests: [.sha256]) { slice in
+            guard slice.needsAdHocLibraryUpgrade else { return nil }
+            let identifier = (try? slice.embeddedIdentifier()) ?? url.lastPathComponent
+            return (identifier, VPhoneSignOptions(mergesExisting: true, style: .appleAdHoc))
+        }
+        guard let upgraded else { return false }
+        try replace(url, with: upgraded, preserving: original)
+        return true
+    }
+
+    // Read the metadata and bytes from the same inode even if another
+    // signer renames a new file over the path while we are reading.
+    private static func readSource(_ url: URL) throws -> (Data, stat) {
         // Mapping is safe HERE specifically, and only because of how the write
         // below works: a temporary beside the file, then `rename(2)`. Rename
         // does not truncate the original inode, and a mapping keeps that inode
         // alive, so nothing pulls the bytes out from under this buffer. A
         // patcher that wrote back with `Data.write(to:)` could not map — see
         // FirmwarePatcher's InPlaceRewrite.swift.
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let signed = try sign(data, options: options)
+        // A FIFO must not block open before fstat. Reject a final symlink:
+        // rename would replace the link after reading a different file.
+        let input = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+        guard input >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        let source = FileHandle(fileDescriptor: input, closeOnDealloc: true)
+        var original = stat()
+        guard fstat(source.fileDescriptor, &original) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        guard (original.st_mode & S_IFMT) == S_IFREG else { throw POSIXError(.EINVAL) }
+        let data: Data
+        let size = Int(original.st_size)
+        if size > 0,
+           let bytes = mmap(nil, size, PROT_READ, MAP_PRIVATE, source.fileDescriptor, 0), bytes != MAP_FAILED {
+            data = Data(bytesNoCopy: bytes, count: size, deallocator: .unmap)
+        } else {
+            data = try source.readToEnd() ?? Data()
+        }
+        try source.close()
+        return (data, original)
+    }
+
+    private static func replace(_ url: URL, with rewritten: Data, preserving original: stat) throws {
         // The same path ldid takes: a temporary beside the file, its mode
         // copied over, then rename(2). It has to be rename and not
         // replaceItemAt because a great many of the files this signs are
@@ -92,21 +136,28 @@ public enum VPhoneSigner {
         // one needs write permission on the file, where renaming over it
         // needs it only on the directory. It is also why an interrupted run
         // leaves the original untouched rather than half written.
-        let temporary = url.deletingLastPathComponent()
-            .appendingPathComponent(".\(url.lastPathComponent).vphonesign.\(getpid()).\(UUID().uuidString)")
-        try signed.write(to: temporary, options: .atomic)
-        var info = stat()
-        if lstat(url.path, &info) == 0 {
-            _ = chmod(temporary.path, info.st_mode & 0o7777)
-            // Preserve ownership when running as root (e.g. vphoned); ignore EPERM otherwise.
-            _ = chown(temporary.path, info.st_uid, info.st_gid)
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".vphonesign.\(UUID().uuidString)")
+        let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: rewritten)
+            var mode = original.st_mode & 0o7777
+            if fchown(fd, original.st_uid, original.st_gid) != 0 {
+                let code = errno
+                guard code == EPERM, geteuid() != 0 else { throw POSIXError(.init(rawValue: code) ?? .EIO) }
+                // Do not transfer set-ID bits to a different owner or group.
+                mode &= ~mode_t(S_ISUID | S_ISGID)
+            }
+            guard fchmod(fd, mode) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            try handle.close()
+            guard rename(temporary.path, url.path) == 0 else {
+                throw VPhoneSignError.signingFailed("cannot replace \(url.path): \(String(cString: strerror(errno)))")
+            }
+        } catch {
+            unlink(temporary.path)
+            throw error
         }
-        guard rename(temporary.path, url.path) == 0 else {
-            let reason = String(cString: strerror(errno))
-            try? FileManager.default.removeItem(at: temporary)
-            throw VPhoneSignError.signingFailed("cannot replace \(url.path): \(reason)")
-        }
-        return signed
     }
 
     /// Signs `data`. `options.identifier` must be set; the file-based entry
@@ -123,10 +174,26 @@ public enum VPhoneSigner {
         // that decision however new its own deployment target is. Preserved
         // legacy ARM slices do not participate in signing or digest choice.
         let digests = options.style == .appleAdHoc ? [.sha256] : file.slices[0].digests
+        return try signSlices(in: file, digests: digests) { _ in (identifier, options) } ?? data
+    }
+
+    /// A nil selection copies that slice verbatim. Skip rebuilding the fat
+    /// container entirely when none of the slices was selected.
+    private static func signSlices(
+        in file: VPhoneMachOFile,
+        digests: [VPhoneCodeSignature.Digest],
+        select: (VPhoneMachOImage) -> (String, VPhoneSignOptions)?,
+    ) throws -> Data? {
+        var changed = false
         let architectures = file.architectures?.filter { $0.preservedImage == nil }
 
         var images: [Data] = []
         for (index, slice) in file.slices.enumerated() {
+            guard let (identifier, options) = select(slice) else {
+                images.append(slice.image)
+                continue
+            }
+            changed = true
             let alignment = architectures.map { Int($0[index].alignment) } ?? slice.linkeditAlignment
             let signature = try signature(
                 for: slice,
@@ -148,7 +215,7 @@ public enum VPhoneSigner {
                 },
             ))
         }
-        return try file.assembled(images)
+        return changed ? try file.assembled(images) : nil
     }
 
     private static func cmsBuilder(

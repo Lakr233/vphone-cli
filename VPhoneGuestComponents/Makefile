@@ -754,6 +754,11 @@ test-attitude:
 test-raw-motion:
 	@mkdir -p $(OUT)
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.altimeter.host-test"' \
+		-o $(OUT)/AltimeterTests Tests/AltimeterTests.m Attitude/VPhoneAltimeter.m \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/AltimeterTests
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
 		-o $(OUT)/RawMotionTests Tests/RawMotionTests.m Attitude/VPhoneAttitudeSample.m Attitude/VPhoneRawMotionSample.m \
 		-framework Foundation -framework CoreMotion
 	@$(OUT)/RawMotionTests

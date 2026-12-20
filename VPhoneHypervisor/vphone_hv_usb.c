@@ -400,3 +400,15 @@ void vphone_usb_get_stats(const vphone_usb_t *usb, vphone_usb_stats_t *out) {
     out->generation = usb->generation;
     pthread_mutex_unlock((pthread_mutex_t *)&usb->lock);
 }
+
+void vphone_usb_quiesce(vphone_usb_t *usb) {
+    if (!usb) return;
+    pthread_mutex_lock(&usb->vq0_drain_lock);
+    pthread_mutex_lock(&usb->lock);
+}
+
+void vphone_usb_resume(vphone_usb_t *usb) {
+    if (!usb) return;
+    pthread_mutex_unlock(&usb->lock);
+    pthread_mutex_unlock(&usb->vq0_drain_lock);
+}

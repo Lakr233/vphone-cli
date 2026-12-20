@@ -137,7 +137,8 @@ never call native Core Motion stop before native start.
 Removing the selected library and relaunching apps reverts the hook.
 `make test-attitude` checks samples and the actual host Core Motion subscription
 runtime. Run `make test-raw-motion` for the independent accelerometer,
-gyroscope and magnetometer streams. On iOS 27.2 with PV3, phyphox received
+gyroscope and magnetometer streams. It also checks barometric pressure and
+per-session relative altitude. On iOS 27.2 with PV3, phyphox received
 updates from all three panels at launch and during recording. See
 `Research/Guest/virtual_attitude.md` for the manual checks.
 

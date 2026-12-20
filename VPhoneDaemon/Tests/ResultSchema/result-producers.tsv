@@ -130,6 +130,8 @@ memory.pressure	VPhoneDaemon/Daemon/GuestAPI+Process.swift#executeProcess
 methods.list	VPhoneDaemon/Daemon/GuestMethodSpec.swift#catalog
 motion.accelerometer.get	VPhoneDaemon/Daemon/GuestAPI+Attitude.swift#executeVector
 motion.accelerometer.set	VPhoneDaemon/Daemon/GuestAPI+Attitude.swift#executeVector
+motion.altimeter.get	VPhoneDaemon/Daemon/GuestAPI+Attitude.swift#executeAltimeter
+motion.altimeter.set	VPhoneDaemon/Daemon/GuestAPI+Attitude.swift#executeAltimeter
 motion.attitude.clear	VPhoneDaemon/Daemon/GuestAPI+Attitude.swift#executeAttitude
 motion.attitude.get	VPhoneDaemon/Daemon/GuestAPI+Attitude.swift#executeAttitude
 motion.attitude.set	VPhoneDaemon/Daemon/GuestAPI+Attitude.swift#executeAttitude

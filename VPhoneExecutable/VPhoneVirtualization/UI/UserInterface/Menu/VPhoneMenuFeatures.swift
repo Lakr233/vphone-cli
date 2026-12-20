@@ -8,7 +8,12 @@ extension VPhoneMenuController {
         let item = NSMenuItem(title: "Features", action: nil, keyEquivalent: "")
         let menu = NSMenu(title: "Features")
         menu.autoenablesItems = false
-        for section in [buildLocationSubmenu(), buildBatterySubmenu(), buildCameraSubmenu()] {
+        var sections = [buildLocationSubmenu()]
+        if batteryController?.hasInternalBattery == true {
+            sections.append(buildBatterySubmenu())
+        }
+        sections.append(buildCameraSubmenu())
+        for section in sections {
             if menu.numberOfItems > 0 {
                 menu.addItem(NSMenuItem.separator())
             }

@@ -28,6 +28,7 @@ extension GuestAPI {
             .make(CellularMethod.self, executeCellular),
             .make(AttitudeMethod.self, executeAttitude),
             .make(MotionVectorMethod.self, executeVector),
+            .make(AltimeterMethod.self, executeAltimeter),
             .make(HomePodDisplayMethod.self, executeHomePodDisplay),
             .make(HomePodDebugMethod.self, executeHomePodDebug),
             .make(HomeViewDistanceMethod.self, executeHomeViewDistance),

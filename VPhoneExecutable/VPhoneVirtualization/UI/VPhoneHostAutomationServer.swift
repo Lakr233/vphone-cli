@@ -54,6 +54,10 @@ import VPhoneCoreKit
 ///   {"t":"balloon"}                             → VirtIO memory balloon telemetry in `"result"`
 ///   {"t":"balloon","target_mb":4096}            → set target guest RAM in MiB (pauses auto unless `"auto":true`)
 ///   {"t":"balloon","min_mb":4096,"auto":true}   → set elastic floor in MiB and enable closed-loop watermark control
+///   {"t":"battery"}                             → synthetic battery / power-source status in `"result"`
+///   {"t":"battery","sync":true}                 → re-enable host Mac battery & Low Power Mode sync
+///   {"t":"battery","charge":80,"external_power":true,"charging":false}
+///                                               → set manual battery override (0..100%, AC/battery, charging/hold)
 ///   {"t":"pause"}                               → stops the guest where it is (see `VPhoneVirtualMachine.pause()`);
 ///                                                 requests that need the guest fail until `{"t":"resume"}`.
 ///                                                 Both do nothing when the guest is already so, and send no
@@ -80,8 +84,8 @@ import VPhoneCoreKit
 ///                                                 `resume_error` when the dump was saved but the guest
 ///                                                 could not be resumed
 ///
-/// All commands except "screenshot", "rpc", "push", "pull", "network", "balloon",
-/// "memory.dump" and "process.dump" wait briefly then capture a compact screen image returned as
+/// All commands except "screenshot", "rpc", "push", "pull", "network", "balloon", "battery",
+/// "pause", "resume", "memory.dump" and "process.dump" wait briefly then capture a compact screen image returned as
 /// `"image":"<base64>"` in the response.
 /// Pass `"screen":false` to skip the capture; "rpc" captures only when sent
 /// `"screen":true`.
@@ -116,6 +120,11 @@ class VPhoneHostAutomationServer {
     private weak var control: VPhoneGuestControl?
     /// For the `network` command; nil until the VM exists.
     weak var virtualMachine: VPhoneVirtualMachine?
+    /// For the `battery` command; nil in DFU mode or before the VM exists.
+    weak var batteryController: VPhoneBatteryController?
+    /// Powers off the process cleanly after `snapshot.save` with `"exit": true`,
+    /// bypassing the interactive quit prompt and guest VSOCK shutdown wait.
+    var onRequestImmediateExit: (() -> Void)?
 
     /// Matches vphoned's JSON body limit, so an `rpc` line is never refused
     /// here that the guest would accept.
@@ -415,6 +424,27 @@ class VPhoneHostAutomationServer {
                 }
                 return Self.reply(ok: true, result: virtualMachine.balloonStatus)
 
+            case "battery":
+                guard virtualMachine != nil else {
+                    return Self.reply(ok: false, error: "the VM is not running")
+                }
+                guard let batteryController else {
+                    let hasMutation = json["sync"] != nil
+                        || json["charge"] != nil
+                        || json["external_power"] != nil
+                        || json["charging"] != nil
+                    if hasMutation {
+                        return Self.reply(ok: false, error: "synthetic battery control is unavailable in DFU mode")
+                    }
+                    return Self.reply(ok: true, result: [
+                        "has_battery": false,
+                        "dfu": true,
+                        "sync_with_host": false,
+                    ])
+                }
+                let updated = try batteryController.applyAutomationCommand(json)
+                return Self.reply(ok: true, result: updated)
+
             case "pause", "resume":
                 guard let virtualMachine else {
                     return Self.reply(ok: false, error: "the VM is not running")
@@ -425,6 +455,28 @@ class VPhoneHostAutomationServer {
                     try await virtualMachine.resume()
                 }
                 return Self.reply(ok: true, result: virtualMachine.pauseStatus)
+
+            case "snapshot.save":
+                guard let virtualMachine else {
+                    return Self.reply(ok: false, error: "the VM is not running")
+                }
+                guard let path = json["path"] as? String, path.hasPrefix("/") else {
+                    return Self.reply(ok: false, error: "snapshot.save requires an absolute path")
+                }
+                let exitAfter = (json["exit"] as? Bool) ?? false
+                let overwrite = (json["overwrite"] as? Bool) ?? false
+                try await virtualMachine.snapshotSave(to: path, overwrite: overwrite, keepPausedForExit: exitAfter)
+                if exitAfter {
+                    let requestExit = onRequestImmediateExit
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        if let requestExit {
+                            requestExit()
+                        } else {
+                            NSApp.terminate(nil)
+                        }
+                    }
+                }
+                return Self.reply(ok: true, result: ["path": path, "exit": exitAfter, "overwrite": overwrite])
 
             case "memory.dump":
                 guard let virtualMachine else {

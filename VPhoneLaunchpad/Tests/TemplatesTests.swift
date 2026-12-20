@@ -383,10 +383,80 @@ struct TemplatesTests {
 
         let trimmed = VPhoneLaunchpadServiceProfile([
             "profile": "trimmed", "supported": true, "running": ["a", "b"], "reboot_required": true,
-            "record": ["groups": ["base", "accounts"], "allow": ["com.apple.x"]],
+            "list_version": 4,
+            "record": [
+                "groups": ["base", "accounts"], "allow": ["com.apple.x"], "extra": ["com.apple.exampled"],
+                "list_version": 4,
+            ],
         ])
-        precondition(trimmed.rebootRequired && trimmed.running == 2 && trimmed.groups == ["base", "accounts"] && trimmed.allow == ["com.apple.x"],
+        precondition(trimmed.rebootRequired && trimmed.running == 2 && trimmed.groups == ["base", "accounts"]
+            && trimmed.allow == ["com.apple.x"] && trimmed.extra == ["com.apple.exampled"],
                      "Trimmed profile")
+        precondition(!trimmed.canApply("trimmed") && trimmed.canApply("none"), "No change on the current list")
+        precondition(profile.canApply("trimmed") && !profile.canApply("none"), "None can switch to Trimmed")
+
+        let trimmedParams = trimmed.applyParams(for: "trimmed")
+        precondition(trimmedParams["profile"] as? String == "trimmed" && trimmedParams["force"] as? Bool == true
+            && trimmedParams["groups"] as? [String] == ["base", "accounts"]
+            && trimmedParams["allow"] as? [String] == ["com.apple.x"]
+            && trimmedParams["disable"] as? [String] == ["com.apple.exampled"],
+                     "Non-empty extra is sent as disable")
+        let noneParams = trimmed.applyParams(for: "none")
+        precondition(noneParams["profile"] as? String == "none" && noneParams["force"] as? Bool == true
+            && noneParams["groups"] == nil && noneParams["allow"] == nil && noneParams["disable"] == nil,
+                     "None sends only profile and force")
+        let emptyExtra = VPhoneLaunchpadServiceProfile([
+            "profile": "trimmed", "supported": true,
+            "record": ["groups": ["base"], "allow": ["com.apple.x"], "extra": []],
+        ])
+        let emptyExtraParams = emptyExtra.applyParams(for: "trimmed")
+        precondition(emptyExtraParams["groups"] as? [String] == ["base"]
+            && emptyExtraParams["allow"] as? [String] == ["com.apple.x"]
+            && !emptyExtraParams.keys.contains("disable"),
+                     "Empty extra omits disable for older vphoned")
+        let legacyRecord = VPhoneLaunchpadServiceProfile([
+            "profile": "trimmed", "supported": true,
+            "list_version": 4,
+            "record": ["groups": ["base"], "allow": [], "list_version": 4],
+        ])
+        precondition(!legacyRecord.canApply("trimmed"), "Existing v4 trimmed guest is not marked stale")
+        precondition(!legacyRecord.applyParams(for: "trimmed").keys.contains("disable")
+            && !profile.applyParams(for: "trimmed").keys.contains("disable"),
+                     "Absent extra omits disable for older vphoned")
+
+        // An older list can still own a disabled job the current list protects.
+        // Apply trimmed again to release it without switching to None, which
+        // would discard the account group and the caller's exceptions.
+        var state: [String: Any] = [
+            "profile": "trimmed", "supported": true,
+            "list_version": 4,
+            "disabled": ["com.apple.generativeexperiencesd", "com.apple.weatherd"],
+            "never_disable": ["com.apple.generativeexperiencesd"],
+            "record": [
+                "groups": ["base", "accounts"], "allow": ["com.apple.x"], "extra": ["com.apple.exampled"],
+                "list_version": 4,
+            ],
+        ]
+        let previous = VPhoneLaunchpadServiceProfile(state)
+        precondition(previous.canApply("trimmed") && previous.groups == trimmed.groups && previous.allow == trimmed.allow
+            && previous.extra == trimmed.extra,
+                     "Apply the updated list with the same choices")
+        state["supported"] = false
+        precondition(!VPhoneLaunchpadServiceProfile(state).canApply("trimmed"), "No trimmed list for this iOS")
+        state["supported"] = true
+        state["disabled"] = ["com.apple.weatherd"]
+        precondition(!VPhoneLaunchpadServiceProfile(state).canApply("trimmed"), "Nothing protected left to restore")
+        // A guest trimmed with an older list version (for example version 3
+        // before version 4) can apply trimmed again, keeping its recorded
+        // groups, allow and extra choices without switching to None.
+        state["record"] = [
+            "groups": ["base", "accounts"], "allow": ["com.apple.modelmanagerd"], "extra": ["com.apple.exampled"],
+            "list_version": 3,
+        ]
+        let stale = VPhoneLaunchpadServiceProfile(state)
+        precondition(stale.canApply("trimmed") && stale.groups == ["base", "accounts"]
+            && stale.allow == ["com.apple.modelmanagerd"] && stale.extra == ["com.apple.exampled"],
+                     "A newer trim list can be applied with the recorded choices")
         print("Guest restart tests passed")
     }
 

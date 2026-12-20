@@ -120,12 +120,15 @@ static inline void mark_l2_owner(uint64_t g_l2_pa, uint64_t guest_l1_pa) {
                                                          memory_order_acq_rel, memory_order_acquire) &&
                 cur_pa != g_l2_pa) continue;
         } else if (cur_pa != g_l2_pa) continue;
-        uint64_t cur = atomic_load_explicit(&g_l2_owner[slot].owner, memory_order_acquire), exp = 0ULL;
+        uint64_t cur = atomic_load_explicit(&g_l2_owner[slot].owner, memory_order_acquire);
         if (cur == guest_l1_pa || cur == 1ULL) return;
-        if (cur == 0ULL && (atomic_compare_exchange_strong_explicit(&g_l2_owner[slot].owner, &exp, guest_l1_pa,
-                                                                    memory_order_release, memory_order_acquire) ||
-                            exp == guest_l1_pa || exp == 1ULL))
-            return;
+        if (cur == 0ULL || cur == 2ULL) {
+            uint64_t exp = cur;
+            if (atomic_compare_exchange_strong_explicit(&g_l2_owner[slot].owner, &exp, guest_l1_pa,
+                                                        memory_order_release, memory_order_acquire) ||
+                exp == guest_l1_pa || exp == 1ULL)
+                return;
+        }
         atomic_store_explicit(&g_l2_owner[slot].owner, 1ULL, memory_order_release);
         vphone_shadow_bump_shared_l2_gen();
         return;
@@ -148,10 +151,29 @@ uint64_t vphone_shadow_get_l2_owner(uint64_t g_l2_pa) {
                 __asm__ volatile("yield" ::: "memory");
                 own = atomic_load_explicit(&g_l2_owner[slot].owner, memory_order_acquire);
             }
-            return own;
+            return (own == 2ULL) ? 0ULL : own;
         }
     }
     return 1ULL;
+}
+
+void vphone_shadow_clear_l2_owner(uint64_t g_l2_pa) {
+    if (!g_l2_pa || is_exact_shared_l2(g_l2_pa) ||
+        atomic_load_explicit(&g_l2_owner_overflow, memory_order_acquire))
+        return;
+    uint32_t h = l2_owner_idx(g_l2_pa);
+    for (uint32_t p = 0; p < L2_OWNER_PROBE_MAX; p++) {
+        uint32_t slot = (h + p) & (L2_OWNER_SZ - 1U);
+        uint64_t cur_pa = atomic_load_explicit(&g_l2_owner[slot].l2_pa, memory_order_acquire);
+        if (cur_pa == 0ULL) return;
+        if (cur_pa == g_l2_pa) {
+            uint64_t own = atomic_load_explicit(&g_l2_owner[slot].owner, memory_order_acquire);
+            if (own != 0ULL) {
+                atomic_store_explicit(&g_l2_owner[slot].owner, 2ULL, memory_order_release);
+            }
+            return;
+        }
+    }
 }
 
 // MARK: - Unified VM-Wide Shadow Pool Data Structures
@@ -887,6 +909,44 @@ bool vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
     return true;
 }
 
+bool vphone_shadow_resync_root_variants(vphone_shadow_t *sh, uint64_t guest_l1_pa, bool *out_tlbi) {
+    if (out_tlbi) *out_tlbi = false;
+    if (!sh || !valid_pa(sh, guest_l1_pa)) return false;
+    os_unfair_lock_lock(&sh->lock);
+    uint32_t l1_vars[SHADOW_MAX_VARS];
+    uint32_t nl1 = collect_gpa_variants(sh, guest_l1_pa, 1U, true, l1_vars, SHADOW_MAX_VARS);
+    if (nl1 > SHADOW_MAX_VARS) {
+        vphone_shadow_bump_l3_dirty_gen();
+        vphone_shadow_bump_shared_l2_gen();
+        sh->tlbis++;
+        if (out_tlbi) *out_tlbi = true;
+        os_unfair_lock_unlock(&sh->lock);
+        return false;
+    }
+    if (nl1 == 0U) {
+        os_unfair_lock_unlock(&sh->lock);
+        return true;
+    }
+    bool tlbi = false, reset = false;
+    for (uint32_t v = 0; v < nl1 && !reset; v++) {
+        shadow_page_meta_t *m = &sh->meta[l1_vars[v]];
+        m->tag_valid = 0U;
+        sprr_lut_t lut;
+        build_sprr_lut(&lut, m->sprr0, m->sprr1);
+        sync_l1_tree(sh, guest_l1_pa, l1_vars[v], m->sprr0, m->sprr1, &lut, ++sh->sync_seq, &tlbi, &reset);
+    }
+    if (reset) {
+        vphone_shadow_bump_l3_dirty_gen();
+        vphone_shadow_bump_shared_l2_gen();
+        tlbi = true;
+    }
+    __asm__ volatile("dsb ishst" ::: "memory");
+    if (tlbi) sh->tlbis++;
+    if (out_tlbi) *out_tlbi = tlbi;
+    os_unfair_lock_unlock(&sh->lock);
+    return !reset;
+}
+
 bool vphone_shadow_sync_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va,
                            uint64_t sprr0, uint64_t sprr1, bool *out_tlbi) {
     if (!sh || !valid_pa(sh, guest_l1_pa)) return false;
@@ -1055,6 +1115,13 @@ uint64_t vphone_shadow_arena_gen(const vphone_shadow_t *sh) {
     return sh ? atomic_load_explicit((const atomic_uint_fast64_t *)(uintptr_t)&sh->arena_gen, memory_order_acquire) : 0ULL;
 }
 
+uint16_t vphone_shadow_root_tag(const vphone_shadow_t *sh, uint64_t shadow_root_pa) {
+    if (!shadow_root_pa) return 0xffffU;
+    if (sh && shadow_root_pa >= sh->ipa_base && (shadow_root_pa - sh->ipa_base) < VPHONE_SHADOW_ARENA_SZ)
+        return (uint16_t)(((shadow_root_pa - sh->ipa_base) >> 14) + 1U);
+    return 0xffffU;
+}
+
 void vphone_shadow_reset_globals(void) {
     for (uint32_t i = 0; i < L2_OWNER_SZ; i++) {
         atomic_store_explicit(&g_l2_owner[i].l2_pa, 0ULL, memory_order_relaxed);
@@ -1080,4 +1147,46 @@ void vphone_shadow_get_stats(const vphone_shadow_t *sh, uint32_t *roots, uint64_
     if (ptes) *ptes = sh->ptes;
     if (tlbis) *tlbis = sh->tlbis;
     os_unfair_lock_unlock(lk);
+}
+
+typedef struct {
+    uint64_t l2_pa[L2_OWNER_SZ];
+    uint64_t owner[L2_OWNER_SZ];
+    uint64_t shared_l2_pas[MAX_SHARED_L2_PAS];
+    uint64_t shared_l2_gen;
+    int32_t  l2_owner_overflow;
+    int32_t  _pad;
+} vphone_shadow_l2_snap_t;
+
+size_t vphone_shadow_save_shared_l2(void *buf, size_t cap) {
+    if (!buf || cap < sizeof(vphone_shadow_l2_snap_t)) return sizeof(vphone_shadow_l2_snap_t);
+    vphone_shadow_l2_snap_t *st = calloc(1, sizeof(*st));
+    if (!st) return 0;
+    for (uint32_t i = 0; i < L2_OWNER_SZ; i++) {
+        st->l2_pa[i] = atomic_load_explicit(&g_l2_owner[i].l2_pa, memory_order_acquire);
+        st->owner[i] = atomic_load_explicit(&g_l2_owner[i].owner, memory_order_acquire);
+    }
+    for (uint32_t i = 0; i < MAX_SHARED_L2_PAS; i++) {
+        st->shared_l2_pas[i] = atomic_load_explicit(&g_shared_l2_pas[i], memory_order_acquire);
+    }
+    st->shared_l2_gen = atomic_load_explicit(&g_shared_l2_gen, memory_order_acquire);
+    st->l2_owner_overflow = atomic_load_explicit(&g_l2_owner_overflow, memory_order_acquire);
+    memcpy(buf, st, sizeof(*st));
+    free(st);
+    return sizeof(vphone_shadow_l2_snap_t);
+}
+
+int vphone_shadow_load_shared_l2(const void *buf, size_t len) {
+    if (!buf || len != sizeof(vphone_shadow_l2_snap_t)) return -1;
+    const vphone_shadow_l2_snap_t *st = (const vphone_shadow_l2_snap_t *)buf;
+    for (uint32_t i = 0; i < L2_OWNER_SZ; i++) {
+        atomic_store_explicit(&g_l2_owner[i].l2_pa, st->l2_pa[i], memory_order_release);
+        atomic_store_explicit(&g_l2_owner[i].owner, st->owner[i], memory_order_release);
+    }
+    for (uint32_t i = 0; i < MAX_SHARED_L2_PAS; i++) {
+        atomic_store_explicit(&g_shared_l2_pas[i], st->shared_l2_pas[i], memory_order_release);
+    }
+    atomic_store_explicit(&g_l2_owner_overflow, st->l2_owner_overflow, memory_order_release);
+    atomic_store_explicit(&g_shared_l2_gen, st->shared_l2_gen + 1ULL, memory_order_release);
+    return 0;
 }

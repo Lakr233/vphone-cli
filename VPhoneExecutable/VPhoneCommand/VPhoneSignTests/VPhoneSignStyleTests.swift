@@ -118,6 +118,76 @@ struct VPhoneSignStyleTests {
         #expect(fromSlice == fromCopy)
     }
 
+    @Test
+    func `directories and symbolic links are rejected before signing`() throws {
+        let manager = FileManager.default
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? manager.removeItem(at: directory) }
+        let file = try VPhoneSignFixtures.copy(VPhoneSignFixtures.url("hello-arm64"), into: directory, as: "binary")
+        let original = try Data(contentsOf: file)
+        let link = directory.appendingPathComponent("link")
+        try manager.createSymbolicLink(at: link, withDestinationURL: file)
+
+        #expect(throws: POSIXError(.EINVAL)) { try VPhoneSigner.sign(fileAt: directory) }
+        #expect(throws: POSIXError(.ELOOP)) { try VPhoneSigner.sign(fileAt: link) }
+        #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == file.path)
+        #expect(try Data(contentsOf: file) == original)
+        #expect(try manager.contentsOfDirectory(atPath: directory.path).sorted() == ["binary", "link"])
+    }
+
+    @Test
+    func `a FIFO is rejected without waiting for a writer`() throws {
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fifo = directory.appendingPathComponent("pipe")
+        try #require(mkfifo(fifo.path, 0o600) == 0)
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            defer { done.signal() }
+            #expect(throws: POSIXError(.EINVAL)) { try VPhoneSigner.sign(fileAt: fifo) }
+        }
+        if done.wait(timeout: .now() + 3) == .timedOut {
+            Issue.record("signing blocked while opening or reading the FIFO")
+            // Release a blocking reader even when testing a regressed implementation.
+            let writer = open(fifo.path, O_WRONLY | O_NONBLOCK)
+            if writer >= 0 { close(writer) }
+            _ = done.wait(timeout: .now() + 3)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["pipe"])
+    }
+
+    @Test
+    func `failed rename removes only the temporary created by this signing operation`() throws {
+        let manager = FileManager.default
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? manager.removeItem(at: directory) }
+        let file = try VPhoneSignFixtures.copy(VPhoneSignFixtures.url("hello-arm64"), into: directory, as: "binary")
+        let original = try Data(contentsOf: file)
+        let saved = directory.appendingPathComponent("original")
+        let sibling = directory.appendingPathComponent(".vphonesign.keep")
+        let sentinel = Data("unrelated".utf8)
+        try sentinel.write(to: sibling)
+        // Change the destination after the signer reads the source. A regular
+        // file cannot be renamed over a directory, even when running as root.
+        let identity = FakeCMSIdentity {
+            let manager = FileManager.default
+            if !manager.fileExists(atPath: saved.path) {
+                try manager.moveItem(at: file, to: saved)
+                try manager.createDirectory(at: file, withIntermediateDirectories: false)
+            }
+        }
+        do {
+            try VPhoneSigner.sign(fileAt: file, options: .init(style: .ldid, identity: identity))
+            Issue.record("rename unexpectedly succeeded")
+        } catch VPhoneSignError.signingFailed(let reason) {
+            #expect(reason.hasPrefix("cannot replace \(file.path):"))
+        }
+        #expect(try Data(contentsOf: saved) == original)
+        #expect(try Data(contentsOf: sibling) == sentinel)
+        #expect(try manager.contentsOfDirectory(atPath: file.path).isEmpty)
+        #expect(try manager.contentsOfDirectory(atPath: directory.path).sorted() == [".vphonesign.keep", "binary", "original"])
+    }
+
     /// Signing a read-only file is the normal case, not the exception:
     /// everything unpacked out of an IPSW is mode 444, and the whole CFW
     /// pipeline signs those in place.
@@ -133,14 +203,154 @@ struct VPhoneSignStyleTests {
             as: "binary",
         )
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        let before = try FileManager.default.attributesOfItem(atPath: file.path)
 
         try VPhoneSigner.sign(fileAt: file, options: .init(identifier: "binary"))
-        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
+        let after = try FileManager.default.attributesOfItem(atPath: file.path)
+        let mode = after[.posixPermissions] as? NSNumber
         #expect(mode?.int16Value == 0o444)
+        for key in [FileAttributeKey.ownerAccountID, .groupOwnerAccountID] {
+            #expect(try #require(after[key] as? NSNumber) == #require(before[key] as? NSNumber))
+        }
         #expect(try VPhoneSignBlobs(fileAt: file).slices.allSatisfy { $0[0] != nil })
         // nothing left beside it
         let left = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         #expect(left == ["binary"], "a temporary was left behind: \(left)")
+    }
+
+    @Test
+    func `signing a long filename leaves unrelated siblings alone`() throws {
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let name = String(repeating: "a", count: 220)
+        let file = try VPhoneSignFixtures.copy(VPhoneSignFixtures.url("hello-arm64"), into: directory, as: name)
+        let sibling = directory.appendingPathComponent(".\(name).vphonesign")
+        let contents = Data("existing sibling".utf8)
+        try contents.write(to: sibling)
+
+        try VPhoneSigner.sign(fileAt: file)
+
+        #expect(try Data(contentsOf: sibling) == contents)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == [sibling.lastPathComponent, name])
+    }
+
+    @Test
+    func `concurrent signers each publish a complete file`() async throws {
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = try VPhoneSignFixtures.copy(VPhoneSignFixtures.url("hello-arm64"), into: directory, as: "binary")
+        let results = try await withThrowingTaskGroup(of: Data.self) { group in
+            for i in 0 ..< 8 {
+                group.addTask { try VPhoneSigner.sign(fileAt: file, options: .init(identifier: "candidate-\(i)")) }
+            }
+            var results: [Data] = []
+            for try await signed in group { results.append(signed) }
+            return results
+        }
+        #expect(Set(results).count == 8)
+        #expect(try results.contains(Data(contentsOf: file)))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["binary"])
+    }
+
+    // MARK: - RootHide library upgrades
+
+    @Test(arguments: [false, true])
+    func `upgrading a universal library preserves the CMS slice and the other slice's identifier`(
+        cmsFirst: Bool,
+    ) throws {
+        let dylib = try Data(contentsOf: VPhoneSignFixtures.url("hello-dylib"))
+        var arm64e = dylib
+        arm64e.storeLittleEndian(UInt32(CPU_SUBTYPE_ARM64E), at: 8)
+        let cms = try VPhoneSigner.sign(
+            arm64e, options: .init(identifier: "com.example.cms", identity: FakeCMSIdentity()),
+        )
+        let entitlements = try PropertyListSerialization.data(
+            fromPropertyList: ["com.example.fixture": true], format: .xml, options: 0,
+        )
+        let ldid = try VPhoneSigner.sign(
+            dylib, options: .init(identifier: "com.example.library", entitlements: entitlements),
+        )
+        let expected = try VPhoneSigner.sign(
+            ldid, options: .init(identifier: "com.example.library", mergesExisting: true, style: .appleAdHoc),
+        )
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("mixed.dylib")
+        try VPhoneSignFatSliceTests.fat(cmsFirst ? [cms, ldid] : [ldid, cms]).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        try #require(VPhoneSigner.needsAdHocLibraryResign(fileAt: file))
+        #expect(try VPhoneSigner.upgradeAdHocLibrary(fileAt: file))
+        #expect(!VPhoneSigner.needsAdHocLibraryResign(fileAt: file))
+        let upgraded = try Data(contentsOf: file)
+        #expect(try VPhoneSigner.entitlements(in: upgraded) == VPhoneSigner.entitlements(in: ldid))
+        let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+        #expect((attrs[.posixPermissions] as? NSNumber)?.int16Value == 0o444)
+        #expect(try !VPhoneSigner.upgradeAdHocLibrary(fileAt: file))
+        let after = try FileManager.default.attributesOfItem(atPath: file.path)
+        #expect(try #require(attrs[.systemFileNumber] as? NSNumber) == #require(after[.systemFileNumber] as? NSNumber))
+        #expect(try Data(contentsOf: file) == upgraded)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["mixed.dylib"])
+        // Let lipo independently verify the rebuilt architecture table.
+        for (arch, image) in [("arm64e", cms), ("arm64", expected)] {
+            let extracted = directory.appendingPathComponent(arch)
+            let result = try VPhoneSignFixtures.run(
+                URL(fileURLWithPath: "/usr/bin/lipo"), [file.path, "-thin", arch, "-output", extracted.path],
+            )
+            try #require(result.status == 0, "\(result.error)")
+            #expect(try Data(contentsOf: extracted) == image, "\(arch) slice")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func `upgrade keeps non-library and already ad-hoc slices intact`(executable: Bool) throws {
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("mixed")
+        let dylib = try Data(contentsOf: VPhoneSignFixtures.url("hello-dylib"))
+        let ldid = try VPhoneSigner.sign(dylib, options: .init(identifier: "library"))
+        var other = try Data(contentsOf: VPhoneSignFixtures.url(executable ? "hello-arm64" : "hello-dylib"))
+        other.storeLittleEndian(UInt32(CPU_SUBTYPE_ARM64E), at: 8)
+        let preserved = try VPhoneSigner.sign(
+            other, options: .init(identifier: "preserved", style: executable ? .ldid : .appleAdHoc),
+        )
+        let legacy = VPhoneSignFatSliceTests.thin32(CPU_TYPE_ARM64_32)
+        let expected = try VPhoneSigner.sign(ldid, options: .init(identifier: "library", style: .appleAdHoc))
+        let input = executable ? [legacy, ldid, preserved] : [preserved, ldid, legacy]
+        let output = executable ? [legacy, expected, preserved] : [preserved, expected, legacy]
+        try VPhoneSignFatSliceTests.fat(input).write(to: file)
+        #expect(try VPhoneSigner.upgradeAdHocLibrary(fileAt: file))
+        #expect(try Data(contentsOf: file) == VPhoneSignFatSliceTests.fat(output))
+    }
+
+    @Test
+    func `two library slices keep distinct identifiers when both need upgrading`() throws {
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("two-libraries")
+        let dylib = try Data(contentsOf: VPhoneSignFixtures.url("hello-dylib"))
+        var bundle = dylib
+        bundle.storeLittleEndian(UInt32(CPU_SUBTYPE_ARM64E), at: 8)
+        bundle.storeLittleEndian(UInt32(MH_BUNDLE), at: 12)
+        let inputs = try [dylib, bundle].enumerated().map { index, image in
+            try VPhoneSigner.sign(image, options: .init(identifier: "slice-\(index)"))
+        }
+        try VPhoneSignFatSliceTests.fat(inputs).write(to: file)
+        #expect(try VPhoneSigner.upgradeAdHocLibrary(fileAt: file))
+        let slices = try VPhoneMachOFile(data: Data(contentsOf: file)).slices
+        #expect(try slices.map { try $0.embeddedIdentifier() } == ["slice-0", "slice-1"])
+        #expect(!VPhoneSigner.needsAdHocLibraryResign(fileAt: file))
+    }
+
+    @Test
+    func `a malformed library leaves the source and its directory intact`() throws {
+        let directory = try VPhoneSignFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("truncated")
+        let data = try Data(contentsOf: VPhoneSignFixtures.url("hello-dylib")).prefix(32)
+        try data.write(to: file)
+        #expect(throws: VPhoneSignError.self) { try VPhoneSigner.upgradeAdHocLibrary(fileAt: file) }
+        #expect(try Data(contentsOf: file) == data)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["truncated"])
     }
 
     // MARK: - RootHide library ad-hoc upgrade detection
@@ -148,8 +358,10 @@ struct VPhoneSignStyleTests {
     private struct FakeCMSIdentity: VPhoneSigningIdentity {
         let commonName = "Test Signer"
         let teamIdentifier = "TEAM123456"
+        var beforeSigning: @Sendable () throws -> Void = {}
         func cms(codeDirectory _: Data, cdHashes _: [Data]) throws -> Data {
-            Data(repeating: 0x30, count: 64)
+            try beforeSigning()
+            return Data(repeating: 0x30, count: 64)
         }
     }
 

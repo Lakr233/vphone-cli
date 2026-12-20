@@ -126,6 +126,7 @@ enum GuestAPI {
         "cellular_services",
         "motion_attitude",
         "motion_vectors",
+        "motion_altimeter",
         "methods",
     ]
 

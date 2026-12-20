@@ -3,6 +3,7 @@
 
 #include "vphone_hv_blkio.h"
 #include "vphone_hv_embed.h"
+#include "vphone_hv_snap.h"
 
 #include <pthread.h>
 #include <signal.h>
@@ -71,6 +72,10 @@ static void *cpu0_worker(void *arg) {
     cpu0_worker_arg_t *c0 = (cpu0_worker_arg_t *)arg;
     hv_vcpu_t cpu0 = 0; hv_vcpu_exit_t *cpu0_ex = NULL;
     if (hv_vcpu_create(&cpu0, &cpu0_ex, NULL) != HV_SUCCESS) {
+        if (vphone_hv_g_snap_restoring) {
+            if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
+            vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
+        }
         c0->rc = 1;
         if (c0->stop_ui) vphone_ui_stop();
         return NULL;
@@ -84,7 +89,7 @@ static void *cpu0_worker(void *arg) {
     hv_vcpu_set_reg(cpu0, HV_REG_X0, c0->ba_pa);
     vphone_hv_ap_vcpu_run(0, cpu0, cpu0_ex, c0->entry_pa, c0->ba_pa, (void *)c0->vctx);
     hv_vcpu_destroy(cpu0);
-    c0->rc = 0;
+    c0->rc = vphone_hv_snapshot_gic_failed() ? 1 : 0;
     if (c0->stop_ui) vphone_ui_stop();
     return NULL;
 }
@@ -108,6 +113,7 @@ static void print_usage(const char *prog) {
            "  --no-sep | --sep-early | --sep-lazy   OpenSEP startup mode (default: lazy)\n"
            "  --no-pci | --no-pg          Disable VirtIO-PCI or ParavirtualizedGraphics\n"
            "  --no-balloon                Disable VirtIO memory balloon device\n"
+           "  --ac-only                   Present power source as AC-only (no internal battery)\n"
            "  --headless                  Run without an interactive GUI window\n"
            "  --stdin-rx                  Enable PL011 UART stdin reader\n"
            "  --gdb-port <port>           Enable loopback GDB RSP stub (0=ephemeral, >0=fixed)\n"
@@ -163,7 +169,9 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--no-pci")) vphone_hv_g_use_pci = false;
         else if (!strcmp(a, "--no-pg")) vphone_hv_g_use_pg = false;
         else if (!strcmp(a, "--no-balloon")) vphone_hv_g_disable_balloon = true;
+        else if (!strcmp(a, "--ac-only")) vphone_hv_g_ac_power_only = true;
         else if (!strcmp(a, "--headless")) vphone_hv_g_headless = true;
+        else if (!strcmp(a, "--snapshot-load") && v) vphone_hv_g_snapshot_load_dir = argv[++i];
         else if (!strcmp(a, "--stdin-rx")) vphone_hv_g_enable_stdin_rx = true;
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) vphone_hv_g_verbose = true;
         else if (!v) continue;

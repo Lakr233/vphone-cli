@@ -51,6 +51,25 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
             case .appleTV, .homePod, .homeView, .watch, .vision: false
             }
         }
+
+        /// Whether hardware in this guest family carries an internal battery.
+        /// Apple TV, HomePod, and HomeView are mains-powered AC appliances
+        /// (`BatteryInstalled = false` on `AvpPowerSourceDevice`).
+        public var hasInternalBattery: Bool {
+            switch self {
+            case .iPhone, .iPad, .watch, .vision: true
+            case .appleTV, .homePod, .homeView: false
+            }
+        }
+
+        /// Whether this guest OS family supports Low Power Mode synchronization
+        /// through `vphoned` (`_PMLowPowerMode` on iOS and iPadOS).
+        public var supportsLowPowerModeSync: Bool {
+            switch self {
+            case .iPhone, .iPad: true
+            case .appleTV, .homePod, .homeView, .watch, .vision: false
+            }
+        }
     }
 
     public let family: Family
@@ -87,6 +106,14 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
 
     public var supportsVirtioMemoryBalloon: Bool {
         family.supportsVirtioMemoryBalloon
+    }
+
+    public var hasInternalBattery: Bool {
+        family.hasInternalBattery
+    }
+
+    public var supportsLowPowerModeSync: Bool {
+        family.supportsLowPowerModeSync
     }
 
     /// Accessory restore assets keep their cache directly on System. They do

@@ -540,13 +540,16 @@ static void patch_images_in_buffers(
             vctx->el0_ec0_fallback_va = (uint64_t)((int64_t)vctx->hooks.el0_ec0_hook_va + bl_off);
         }
     }
-    if (has_sptm_rx && sptm_rx_sz >= 0x60ULL) {
-        for (size_t o = (size_t)sptm_rx_sz - 0x60; o >= (size_t)sptm_rx_sz / 2; o -= 16) {
-            static const uint8_t z[60] = {0};
-            static const uint32_t stub[15] = {
-                /* +0:  TLBI VMALLE1   */ 0xd5033a9fU, 0xd508871fU, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
-                /* +20: TLBI VAE1, X0  */ 0xd5033a9fU, 0xd5088720U, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
-                /* +40: TLBI ASIDE1,X0 */ 0xd5033a9fU, 0xd5088740U, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
+    if (has_sptm_rx && sptm_rx_sz >= 0x80ULL) {
+        for (size_t o = (size_t)sptm_rx_sz - 0x80; o >= (size_t)sptm_rx_sz / 2; o -= 16) {
+            static const uint8_t z[120] = {0};
+            static const uint32_t stub[30] = {
+                /* +0:   TLBI VMALLE1     */ 0xd5033a9fU, 0xd508871fU, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
+                /* +20:  TLBI VAE1, X0    */ 0xd5033a9fU, 0xd5088720U, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
+                /* +40:  TLBI ASIDE1, X0  */ 0xd5033a9fU, 0xd5088740U, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
+                /* +60:  TLBI VMALLE1IS   */ 0xd5033a9fU, 0xd508831fU, 0xd5033b9fU, 0xd5033fdfU, 0xd40a0ae2U,
+                /* +80:  TLBI VAAE1IS, X0 */ 0xd5033a9fU, 0xd5088360U, 0xd5033b9fU, 0xd5033fdfU, 0xd40a0ae2U,
+                /* +100: TLBI ASIDE1IS,X0 */ 0xd5033a9fU, 0xd5088340U, 0xd5033b9fU, 0xd5033fdfU, 0xd40a0ae2U,
             };
             if (memcmp(srx + o, z, sizeof(z))) continue;
             memcpy(srx + o, stub, sizeof(stub));

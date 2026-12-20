@@ -295,6 +295,8 @@ BOOL vp_hinge_sweep(double targetDegrees, double durationMs, int profile, int or
 NSDictionary * _Null_unspecified vp_attitude_get(void);
 NSDictionary * _Null_unspecified vp_cellular_get(void);
 int vp_cellular_set(int expected, bool enabled, NSString * _Nonnull line1, NSString * _Nonnull line2, int dataLine, int voiceLine, bool firstOn, bool secondOn, NSString * _Nonnull carrier1, NSString * _Nonnull carrier2);
+NSDictionary * _Null_unspecified vp_altimeter_get(void);
+BOOL vp_altimeter_set(double pressure, bool enabled);
 NSDictionary * _Null_unspecified vp_vector_get(bool magnetic);
 BOOL vp_vector_set(bool magnetic, double x, double y, double z, bool enabled);
 BOOL vp_attitude_set(double roll, double pitch, double yaw, bool enabled);
