@@ -42,6 +42,7 @@
         _hpa = [coder decodeDoubleForKey:@"hpa"];
         _metres = [coder decodeDoubleForKey:@"metres"];
         _sampleTime = [coder decodeDoubleForKey:@"timestamp"];
+        if (!VPhonePressureValid(_hpa) || !isfinite(_metres) || !isfinite(_sampleTime)) return nil;
     }
     return self;
 }

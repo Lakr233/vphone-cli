@@ -27,6 +27,17 @@ static void waitSample(dispatch_semaphore_t signal) {
     assert(!dispatch_semaphore_wait(signal, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
 }
 
+static void testInvalidSample(double pressure, double metres, double timestamp) {
+    id sample = [NSClassFromString(@"VPhoneAltitudeSample") new];
+    assert(sample);
+    [sample setValue:@(pressure) forKey:@"hpa"];
+    [sample setValue:@(metres) forKey:@"metres"];
+    [sample setValue:@(timestamp) forKey:@"sampleTime"];
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:sample requiringSecureCoding:YES error:nil];
+    assert(data);
+    assert(![NSKeyedUnarchiver unarchivedObjectOfClass:[sample class] fromData:data error:nil]);
+}
+
 int main(void) {
     @autoreleasepool {
         assert(!VPhonePressureDecode(@{@"enabled": @YES, @"pressure_hpa": @299}).enabled);
@@ -36,6 +47,10 @@ int main(void) {
         assert(notify_register_check(VP_PRESSURE_NOTIFICATION, &token) == NOTIFY_STATUS_OK);
         publish(NO, 1013.25);
         VPhoneAltimeterInstall();
+        testInvalidSample(299, 0, 1);
+        testInvalidSample(1101, 0, 1);
+        testInvalidSample(1013.25, NAN, 1);
+        testInvalidSample(1013.25, 0, INFINITY);
         assert(!VPhoneTestAltimeter.isRelativeAltitudeAvailable);
         VPhoneTestAltimeter *a = [VPhoneTestAltimeter new], *b = [VPhoneTestAltimeter new];
         NSOperationQueue *queue = [NSOperationQueue new];
