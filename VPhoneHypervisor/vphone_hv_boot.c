@@ -358,17 +358,19 @@ static void rewrite_gxf_insns(uint8_t *buf, size_t len, uint32_t flags) {
         else if ((flags & RW_SVC) && (w & 0xffe0001fU) == 0xd4000001U) nw = 0xd4000002U | ((0x4800U + ((w >> 5) & 0xffffU)) << 5);
         else if ((flags & RW_PAN) && (w & 0xffffffe0U) == 0xd5384260U) nw = 0xd2a00800U | (w & 0x1fU); /* MRS Xt, PAN -> MOVZ Xt, #0x40, LSL #16 */
         else if ((flags & RW_PAN) && (w == 0xd500409fU || w == 0xd500419fU)) nw = 0xd503201fU; /* MSR PAN, #0/#1 -> NOP */
-        else if ((flags & RW_S3) && ((w & 0xffffffe0U) == 0xd5100080U || (w & 0xffffffe0U) == 0xd5100180U ||
+        else if ((flags & RW_S3) && ((w & 0xffffffe0U) == 0xd51002c0U || (w & 0xffffffe0U) == 0xd51003c0U ||
+                 (w & 0xffffffe0U) == 0xd51002e0U || (w & 0xffffffe0U) == 0xd51003e0U ||
                  (vphone_hv_g_has_afsr0 && (w & 0xffffffe0U) == 0xd5185100U) ||
                  (!vphone_hv_g_has_afsr0 && vphone_hv_g_has_mdccint && (w & 0xffffffe0U) == 0xd5100200U) ||
                  (vphone_hv_g_has_amair && (w & 0xffffffe0U) == 0xd518a300U) ||
                  (w & 0xffffffe0U) == 0xd518d020U ||
                  (vphone_hv_g_has_csv2_2 && ((w & 0xffffffe0U) == 0xd51bd0e0U || (!vphone_hv_g_has_dbg45 && (w & 0xffffffe0U) == 0xd518d0e0U))) ||
-                 (vphone_hv_g_has_dbg45 && ((w & 0xffffffe0U) == 0xd5100480U || (w & 0xffffffe0U) == 0xd5100580U)))) nw = 0xd503201fU;
+                 (vphone_hv_g_has_dbg45 && ((w & 0xffffffe0U) == 0xd5100480U || (w & 0xffffffe0U) == 0xd5100580U ||
+                  (w & 0xffffffe0U) == 0xd51004a0U || (w & 0xffffffe0U) == 0xd51005a0U)))) nw = 0xd503201fU;
         else if ((flags & RW_S3) && (w & 0xffd00000U) == 0xd5100000U && ((w >> 12) & 0xfU) == 15U) {
             uint32_t key = w & ~0x1fU, rt = w & 0x1fU;
-            if      (key == 0xd53efa20U) nw = 0xd5300180U | rt; /* MRS TPIDR_GL1  -> DBGBVR1_EL1 */
-            else if (key == 0xd51efa20U) nw = 0xd5100180U | rt; /* MSR TPIDR_GL1  -> DBGBVR1_EL1 */
+            if      (key == 0xd53efa20U) nw = 0xd53003c0U | rt; /* MRS TPIDR_GL1  -> DBGWVR3_EL1 */
+            else if (key == 0xd51efa20U) nw = 0xd51003c0U | rt; /* MSR TPIDR_GL1  -> DBGWVR3_EL1 */
             else if (vphone_hv_g_has_afsr0 && key == 0xd53efa80U) nw = 0xd5385100U | rt; /* MRS ASPSR_GL1  -> AFSR0_EL1 */
             else if (vphone_hv_g_has_afsr0 && key == 0xd51efa80U) nw = 0xd5185100U | rt; /* MSR ASPSR_GL1  -> AFSR0_EL1 */
             else if (vphone_hv_g_has_mdccint && key == 0xd53efa80U) nw = 0xd5300200U | rt; /* MRS ASPSR_GL1 -> MDCCINT_EL1 */
@@ -462,7 +464,7 @@ static void patch_images_in_buffers(
                 int64_t rel = ((int64_t)stramp - (int64_t)(p - 4)) / 4;
                 if (rel >= -(1LL << 25) && rel < (1LL << 25)) {
                     static const uint32_t tramp[6] = {
-                        0xd5300081U, 0xb5000061U, 0xa9400400U,
+                        0xd53002c1U, 0xb5000061U, 0xa9400400U,
                         0xd69f03e0U, 0xa9400400U, 0xd408ec22U,
                     };
                     uint32_t br = 0x14000000U | ((uint32_t)rel & 0x03ffffffU), nop = 0xd503201fU;
@@ -487,7 +489,7 @@ static void patch_images_in_buffers(
             memcpy(&w1, srx + o + 4, 4);
             memcpy(&w2, srx + o + 8, 4);
             memcpy(&w3, srx + o + 12, 4);
-            if (w0 == 0xd5300081U && w1 == 0xb5000061U && w2 == 0xa9400400U && w3 == 0xd408ec22U) {
+            if (w0 == 0xd53002c1U && w1 == 0xb5000061U && w2 == 0xa9400400U && w3 == 0xd408ec22U) {
                 uint32_t er = 0xd69f03e0U; memcpy(srx + o + 12, &er, 4); break;
             }
         }
@@ -507,7 +509,7 @@ static void patch_images_in_buffers(
                 int64_t rel = ((int64_t)tramp_off - (int64_t)(p - 4)) / 4;
                 if (rel >= -(1LL << 25) && rel < (1LL << 25)) {
                     static const uint32_t tramp[6] = {
-                        0xd5300081U, 0xb5000061U, 0xa9408400U,
+                        0xd53002c1U, 0xb5000061U, 0xa9408400U,
                         0xd69f03e0U, 0xa9408400U, 0xd408ec22U,
                     };
                     uint32_t br = 0x14000000U | ((uint32_t)rel & 0x03ffffffU);
