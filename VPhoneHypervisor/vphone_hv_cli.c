@@ -166,6 +166,7 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--no-balloon")) vphone_hv_g_disable_balloon = true;
         else if (!strcmp(a, "--ac-only")) vphone_hv_g_ac_power_only = true;
         else if (!strcmp(a, "--headless")) vphone_hv_g_headless = true;
+        else if (!strcmp(a, "--snapshot-load") && v) vphone_hv_g_snapshot_load_dir = argv[++i];
         else if (!strcmp(a, "--stdin-rx")) vphone_hv_g_enable_stdin_rx = true;
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) vphone_hv_g_verbose = true;
         else if (!v) continue;

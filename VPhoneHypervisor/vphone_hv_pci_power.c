@@ -208,3 +208,37 @@ bool vphone_pci_power_is_ac_only(const vphone_pci_power_t *p) {
 uint64_t vphone_pci_power_updates_sent(const vphone_pci_power_t *p) {
     return p ? atomic_load_explicit(&p->updates_sent, memory_order_relaxed) : 0ULL;
 }
+
+typedef struct {
+    struct vphone_avp_power_packet state;
+    uint8_t pending;
+    uint8_t _pad[3];
+} vphone_pci_power_snap_t;
+
+int vphone_pci_power_save_state(const struct vphone_pci_power *pw, void *buf, size_t *io_len) {
+    if (!pw || !io_len) return -1;
+    if (!buf || *io_len < sizeof(vphone_pci_power_snap_t)) {
+        *io_len = sizeof(vphone_pci_power_snap_t);
+        return -1;
+    }
+    vphone_pci_power_snap_t st;
+    memset(&st, 0, sizeof(st));
+    pthread_mutex_lock((pthread_mutex_t *)&pw->lock);
+    st.state = pw->state;
+    st.pending = pw->pending ? 1U : 0U;
+    pthread_mutex_unlock((pthread_mutex_t *)&pw->lock);
+    memcpy(buf, &st, sizeof(st));
+    *io_len = sizeof(st);
+    return 0;
+}
+
+int vphone_pci_power_load_state(struct vphone_pci_power *pw, const void *buf, size_t len) {
+    if (!pw || !buf || len < sizeof(vphone_pci_power_snap_t)) return -1;
+    vphone_pci_power_snap_t st;
+    memcpy(&st, buf, sizeof(st));
+    pthread_mutex_lock(&pw->lock);
+    pw->state = st.state;
+    pw->pending = !pw->ac_only && (st.pending != 0U);
+    pthread_mutex_unlock(&pw->lock);
+    return 0;
+}

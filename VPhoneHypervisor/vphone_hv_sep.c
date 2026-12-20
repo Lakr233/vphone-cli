@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_main_internal.h"
 #include "vphone_hv_sep_internal.h"
+#include "vphone_hv_snap.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -428,6 +429,7 @@ int vphone_sep_pause(vphone_sep_t *s) {
 
 int vphone_sep_resume(vphone_sep_t *s) {
     if (!s || !s->shm) return -1;
+    ap_sync_spi(s);
     atomic_store_explicit(&s->shm->paused_req, 0, memory_order_release);
     poke_fd(s->cmd_wr, 'R');
     return 0;
@@ -582,4 +584,29 @@ void vphone_sep_get_stats(const vphone_sep_t *s, uint64_t *r_cnt, uint64_t *w_cn
     if (msgs) *msgs = atomic_load(&s->shm->msgs);
     if (in_tz0) *in_tz0 = (atomic_load(&s->shm->in_tz0) != 0);
     if (last_pc) *last_pc = atomic_load(&s->shm->last_pc);
+}
+
+int vphone_sep_save_snapshot(vphone_sep_t *s, const char *snap_dir) {
+    if (!s || !s->shm || !snap_dir) return -1;
+    snprintf(s->shm->snap_dir, sizeof(s->shm->snap_dir), "%s", snap_dir);
+    atomic_store_explicit(&s->shm->snap_done, 0, memory_order_release);
+    atomic_store_explicit(&s->shm->snap_rc, -1, memory_order_release);
+    poke_fd(s->cmd_wr, 'D');
+    for (int i = 0; i < 600 && !atomic_load_explicit(&s->shm->snap_done, memory_order_acquire); i++)
+        usleep(5000);
+    return atomic_load_explicit(&s->shm->snap_done, memory_order_acquire)
+         ? atomic_load_explicit(&s->shm->snap_rc, memory_order_acquire) : -1;
+}
+
+int vphone_sep_load_snapshot(vphone_sep_t *s, const char *snap_dir) {
+    if (!s || !s->shm || !snap_dir) return -1;
+    ap_ensure_evt_thread(s);
+    snprintf(s->shm->snap_dir, sizeof(s->shm->snap_dir), "%s", snap_dir);
+    atomic_store_explicit(&s->shm->snap_done, 0, memory_order_release);
+    atomic_store_explicit(&s->shm->snap_rc, -1, memory_order_release);
+    poke_fd(s->cmd_wr, 'L');
+    for (int i = 0; i < 600 && !atomic_load_explicit(&s->shm->snap_done, memory_order_acquire); i++)
+        usleep(5000);
+    return atomic_load_explicit(&s->shm->snap_done, memory_order_acquire)
+         ? atomic_load_explicit(&s->shm->snap_rc, memory_order_acquire) : -1;
 }

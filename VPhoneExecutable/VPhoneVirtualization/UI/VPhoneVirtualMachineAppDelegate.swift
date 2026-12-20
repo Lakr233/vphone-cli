@@ -3,7 +3,7 @@ import Foundation
 import VPhoneCoreKit
 
 class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
-    private let command: VPhoneBootCommand
+    private var command: VPhoneBootCommand
     private var vm: VPhoneVirtualMachine?
     private var control: VPhoneGuestControl?
     private var windowController: VPhoneVirtualMachineWindowController?
@@ -906,6 +906,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         guard !isRestartingVirtualMachine else { return }
         isRestartingVirtualMachine = true
         defer { isRestartingVirtualMachine = false }
+        command.snapshotLoad = nil
 
         await teardownForRestart()
         do {
@@ -933,6 +934,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         guard !isRestartingVirtualMachine else { return }
         isRestartingVirtualMachine = true
         defer { isRestartingVirtualMachine = false }
+        command.snapshotLoad = nil
+        while let currentVM = vm, VPhoneMemoryDump.isSaving(currentVM) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         try stopForHardwareKeyboardChange(enabled)
 
         await teardownForRestart()
@@ -960,6 +965,12 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        if let currentVM = vm {
+            let deadline = Date(timeIntervalSinceNow: 10.0)
+            while VPhoneMemoryDump.isSaving(currentVM), Date() < deadline {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+        }
         batteryController?.stop()
         stopControlServices()
         vm?.stopHostDevices()

@@ -26,3 +26,4 @@ void vphone_ui_run_window(vphone_pg_bridge_t *pg, const char *title,
                           vphone_ui_touch_fn touch_cb, vphone_ui_key_fn key_cb,
                           vphone_ui_button_fn btn_cb, vphone_ui_close_fn close_cb, void *ctx);
 void vphone_ui_stop(void);
+void vphone_ui_rebind_pg(vphone_pg_bridge_t *pg);

@@ -30,7 +30,7 @@ LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_ui.m \
 LIB_OBJS   := $(addprefix $(OUT)/,$(LIB_C_SRCS:.c=.o) $(LIB_M_SRCS:.m=.o))
 MAIN_SRC   := vphone_hv_standalone_main.c
 MAIN_OBJ   := $(OUT)/vphone_hv_standalone_main.o
-HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_periph.h \
+HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_periph.h vphone_hv_snap.h \
               vphone_hv_pci_internal.h vphone_hv_sep_internal.h \
               vphone_hv_gpu_internal.h vphone_hv_ui.h \
               vphone_hv_avp_accel.h vphone_hv_avp_accel_internal.h \
@@ -45,7 +45,7 @@ BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
 BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
 BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
 
-.PHONY: all clean loc test-power-source test-shadow-tlbi test-blkio blkbench
+.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-blkio blkbench
 
 all: $(LIB) $(TARGET)
 
@@ -122,3 +122,7 @@ clean:
 	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
 	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM)
+
+test-snapshot: $(OUT)/libvphone_hv.a Tests/SnapshotTests.c
+	$(CC) $(CFLAGS) Tests/SnapshotTests.c $(OUT)/libvphone_hv.a $(LDFLAGS) -o $(OUT)/snapshot_tests
+	$(OUT)/snapshot_tests

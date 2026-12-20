@@ -1047,3 +1047,48 @@ void vphone_hv_mmio_destroy_blks(void) {
     simple_blk_destroy(&g_sblk_root);
     simple_blk_destroy(&g_sblk_util);
 }
+
+size_t vphone_hv_mmio_save_aes(void *dst, size_t cap) {
+    pthread_mutex_lock(&g_aes_lock);
+    size_t n = sizeof(g_aes);
+    if (dst && cap >= n) memcpy(dst, &g_aes, n);
+    pthread_mutex_unlock(&g_aes_lock);
+    return n;
+}
+
+void vphone_hv_mmio_load_aes(const void *src, size_t len) {
+    pthread_mutex_lock(&g_aes_lock);
+    if (src && len == sizeof(g_aes)) memcpy(&g_aes, src, len);
+    pthread_mutex_unlock(&g_aes_lock);
+}
+
+typedef struct {
+    uint32_t sio_aes_disable;
+    uint32_t _pad;
+    uint8_t  ctrr[sizeof(g_avp_ctrr)];
+    uint8_t  avp_rtc[sizeof(g_avp_rtc)];
+    uint8_t  pl031[sizeof(g_pl031)];
+} vphone_mmio_ext_snap_t;
+
+size_t vphone_hv_mmio_save_ext(void *buf, size_t cap) {
+    if (!buf || cap < sizeof(vphone_mmio_ext_snap_t)) return sizeof(vphone_mmio_ext_snap_t);
+    vphone_mmio_ext_snap_t st;
+    memset(&st, 0, sizeof(st));
+    st.sio_aes_disable = g_sio_aes_disable;
+    memcpy(st.ctrr, g_avp_ctrr, sizeof(g_avp_ctrr));
+    memcpy(st.avp_rtc, &g_avp_rtc, sizeof(g_avp_rtc));
+    memcpy(st.pl031, &g_pl031, sizeof(g_pl031));
+    memcpy(buf, &st, sizeof(st));
+    return sizeof(st);
+}
+
+int vphone_hv_mmio_load_ext(const void *buf, size_t len) {
+    if (!buf || len != sizeof(vphone_mmio_ext_snap_t)) return -1;
+    vphone_mmio_ext_snap_t st;
+    memcpy(&st, buf, sizeof(st));
+    g_sio_aes_disable = st.sio_aes_disable;
+    memcpy(g_avp_ctrr, st.ctrr, sizeof(g_avp_ctrr));
+    memcpy(&g_avp_rtc, st.avp_rtc, sizeof(g_avp_rtc));
+    memcpy(&g_pl031, st.pl031, sizeof(g_pl031));
+    return 0;
+}

@@ -62,6 +62,7 @@ typedef struct vphone_hv_config {
     const char *usbmuxd_sock; /* Optional AF_UNIX socket path for user-space usbmuxd bridge */
     const char *rom_path;     /* OpenAVB boot ROM path (required when dfu_mode is true) */
     uint32_t screen_scale;    /* Display backing scale factor (0 = default 2) */
+    const char *snapshot_load_dir; /* Optional warm snapshot directory to restore from */
     const char *virtio_fs_tag;  /* Optional VirtIO-fs mount tag (defaults to "shared" when virtio_fs_path is set) */
     const char *virtio_fs_path; /* Optional host directory exported read-only via VirtIO-fs + BAR2 DAX */
     vphone_blkio_options_t disk_io; /* Remote disk tuning, trace and latency injection */
@@ -79,6 +80,7 @@ bool                 vphone_hv_session_is_running(vphone_hv_session_t *s);
 int                  vphone_hv_session_pause(vphone_hv_session_t *s);
 int                  vphone_hv_session_resume(vphone_hv_session_t *s);
 bool                 vphone_hv_session_is_paused(vphone_hv_session_t *s);
+int                  vphone_hv_session_snapshot_save(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, char *err_buf, size_t err_cap);
 
 /* errno of the last session whose remote disk could not write everything back, or 0. Valid after
  * vphone_hv_session_destroy; a value means writes the guest saw succeed are missing on the server. */
