@@ -79,6 +79,26 @@ Native stop is forwarded only for a subscription previously forwarded to
 native start. A new or purely simulated subscription never initializes native
 Core Motion by stopping it; repeated stops remain local after native shutdown.
 
+### Barometric pressure and relative altitude
+
+**Features → Motion Sensors → Barometer & Altimeter** links pressure and
+altitude using the ISA troposphere model. The `motion_altimeter` capability
+exposes `motion.altimeter.get` and `motion.altimeter.set`. The latter accepts
+`pressure_hpa` from 300 to 1100 and an optional Boolean `enabled`.
+
+Each simulated CMAltimeter subscription reports pressure in kPa once per
+second. Its first delivered sample sets the zero point for relative altitude
+in metres. Disabling simulation pauses delivery. Re-enabling it preserves
+that reference until the app restarts the subscription.
+
+Start and stop serialize on a private session per manager. Restart stops an
+active native subscription before switching to simulated delivery. Stop
+cancels the timer and pending operation immediately. A generation check
+rejects stale work after restart. The app handler runs outside the lock.
+
+Run `make -C VPhoneGuestComponents test-raw-motion` to check the baseline,
+authorization, secure decoding, pending callbacks and native start/stop balance.
+
 ### Lock order
 
 The original app gate matched every path containing `.app/`, so SpringBoard
