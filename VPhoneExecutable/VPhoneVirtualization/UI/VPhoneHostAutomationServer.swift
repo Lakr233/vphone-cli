@@ -122,6 +122,9 @@ class VPhoneHostAutomationServer {
     weak var virtualMachine: VPhoneVirtualMachine?
     /// For the `battery` command; nil in DFU mode or before the VM exists.
     weak var batteryController: VPhoneBatteryController?
+    /// Powers off the process cleanly after `snapshot.save` with `"exit": true`,
+    /// bypassing the interactive quit prompt and guest VSOCK shutdown wait.
+    var onRequestImmediateExit: (() -> Void)?
 
     /// Matches vphoned's JSON body limit, so an `rpc` line is never refused
     /// here that the guest would accept.
@@ -464,8 +467,13 @@ class VPhoneHostAutomationServer {
                 let overwrite = (json["overwrite"] as? Bool) ?? false
                 try await virtualMachine.snapshotSave(to: path, overwrite: overwrite, keepPausedForExit: exitAfter)
                 if exitAfter {
+                    let requestExit = onRequestImmediateExit
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        NSApp.terminate(nil)
+                        if let requestExit {
+                            requestExit()
+                        } else {
+                            NSApp.terminate(nil)
+                        }
                     }
                 }
                 return Self.reply(ok: true, result: ["path": path, "exit": exitAfter, "overwrite": overwrite])

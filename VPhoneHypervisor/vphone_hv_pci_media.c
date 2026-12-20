@@ -682,6 +682,9 @@ void vphone_pci_int_snd_restore_queues(vphone_pci_dev_t *d) {
         d->u.snd.out_aq = snd_aq_open(d->u.snd.streams[0].format, d->u.snd.streams[0].rate, d->u.snd.streams[0].channels);
     }
     if (d->u.snd.streams[1].running) {
+        if (!d->u.snd.headless && !d->u.snd.in_aq) {
+            d->u.snd.in_aq = snd_aq_open_input(d->u.snd.streams[1].format, d->u.snd.streams[1].rate, d->u.snd.streams[1].channels, d);
+        }
         pthread_cond_broadcast(&d->u.snd.cap_cv);
     }
 }

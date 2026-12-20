@@ -787,6 +787,10 @@ uint8_t vphone_pci_dev_status(vphone_pci_dev_t *dev) {
     return st;
 }
 
+bool vphone_pci_dev_is_quiesced(const vphone_pci_dev_t *dev) {
+    return dev && dev->bus && atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire);
+}
+
 void *vphone_pci_gpa_to_hva(vphone_pci_dev_t *dev, uint64_t gpa, uint64_t len) {
     if (!dev || !dev->bus) return NULL;
     return gpa_to_host(dev->bus, gpa, len);

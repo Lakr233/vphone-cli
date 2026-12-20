@@ -52,6 +52,10 @@ typedef struct {
     mmio_pg_t pages[MAX_MMIO_PAGES];
     sysreg_t sregs[MAX_SYSREG_SLOTS];
     bool snap_load_mode;
+    bool has_paused_cntvct;
+    bool reanchor_cntvct_on_resume;
+    uint64_t paused_cntvct;
+    uint64_t loaded_cntvct;
 } sep_child_t;
 
 static mach_timebase_info_data_t g_sep_tb_info;
@@ -348,7 +352,7 @@ typedef struct {
     vphone_hv_vcpu_arch_snap_t vcpu;
 } sep_snap_hdr_t;
 
-static void sep_capture_vcpu_regs(hv_vcpu_t v, vphone_hv_vcpu_arch_snap_t *out) {
+static void sep_capture_vcpu_regs(const sep_child_t *c, hv_vcpu_t v, vphone_hv_vcpu_arch_snap_t *out) {
     memset(out, 0, sizeof(*out));
     out->active = 1U;
     for (uint32_t r = 0; r < 31U; r++)
@@ -367,9 +371,13 @@ static void sep_capture_vcpu_regs(hv_vcpu_t v, vphone_hv_vcpu_arch_snap_t *out) 
         if (hv_gic_get_icc_reg(v, k_vphone_snap_iccregs[i], &out->icc_regs[i]) == HV_SUCCESS)
             out->icc_valid[i] = 1U;
     }
-    uint64_t voff = 0;
-    (void)hv_vcpu_get_vtimer_offset(v, &voff);
-    out->saved_cntvct = mach_absolute_time() - voff;
+    if (c && c->has_paused_cntvct) {
+        out->saved_cntvct = c->paused_cntvct;
+    } else {
+        uint64_t voff = 0;
+        (void)hv_vcpu_get_vtimer_offset(v, &voff);
+        out->saved_cntvct = mach_absolute_time() - voff;
+    }
     bool vmask = false;
     (void)hv_vcpu_get_vtimer_mask(v, &vmask);
     out->vtimer_masked = vmask ? 1U : 0U;
@@ -441,7 +449,7 @@ static int sep_do_save_snapshot(sep_child_t *c, hv_vcpu_t v) {
     memcpy(hdr->plat_regs, c->plat_regs, sizeof(hdr->plat_regs));
     memcpy(hdr->pages, c->pages, sizeof(hdr->pages));
     memcpy(hdr->sregs, c->sregs, sizeof(hdr->sregs));
-    sep_capture_vcpu_regs(v, &hdr->vcpu);
+    sep_capture_vcpu_regs(c, v, &hdr->vcpu);
 
     void *gic_buf = NULL;
     size_t gic_sz = 0;
@@ -515,6 +523,8 @@ static int sep_do_load_snapshot(sep_child_t *c, hv_vcpu_t v) {
         if (hv_gic_set_state(gic_buf, hdr->gic_size) != HV_SUCCESS) { free(gic_buf); free(hdr); return -1; }
     }
     sep_restore_vcpu_regs(v, &hdr->vcpu);
+    c->loaded_cntvct = hdr->vcpu.saved_cntvct;
+    c->reanchor_cntvct_on_resume = true;
     c->sep_spi52 = false; c->sep_spi53 = false;
     child_sync_spi(c);
     free(gic_buf);
@@ -562,6 +572,15 @@ static void *sep_vcpu_thread(void *arg) {
 
     while (!atomic_load_explicit(&c->shm->stop, memory_order_acquire)) {
         if (atomic_load_explicit(&c->shm->paused_req, memory_order_acquire)) {
+            if (c->reanchor_cntvct_on_resume) {
+                c->paused_cntvct = c->loaded_cntvct;
+                c->has_paused_cntvct = true;
+            } else {
+                uint64_t cur_voff = 0ULL;
+                (void)hv_vcpu_get_vtimer_offset(v, &cur_voff);
+                c->paused_cntvct = mach_absolute_time() - cur_voff;
+                c->has_paused_cntvct = true;
+            }
             pthread_mutex_lock(&c->wake_lock);
             atomic_store_explicit(&c->shm->paused_ack, 1, memory_order_release);
             while (!c->quit &&
@@ -583,7 +602,13 @@ static void *sep_vcpu_thread(void *arg) {
             bool exited = c->quit || atomic_load_explicit(&c->shm->stop, memory_order_acquire);
             atomic_store_explicit(&c->shm->paused_ack, 0, memory_order_release);
             pthread_mutex_unlock(&c->wake_lock);
+            c->has_paused_cntvct = false;
             if (exited) break;
+            if (c->reanchor_cntvct_on_resume) {
+                vtimer_off = mach_absolute_time() - c->loaded_cntvct;
+                (void)hv_vcpu_set_vtimer_offset(v, vtimer_off);
+                c->reanchor_cntvct_on_resume = false;
+            }
             continue;
         }
         uint64_t pre_kick_gen = atomic_load_explicit(&c->kick_gen, memory_order_acquire);

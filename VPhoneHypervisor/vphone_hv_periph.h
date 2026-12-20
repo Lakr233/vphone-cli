@@ -64,6 +64,7 @@ void                vphone_pci_power_set(vphone_pci_power_t *p,
                                          double charge,
                                          bool external_power,
                                          bool is_charging);
+void                vphone_pci_power_flush_pending(vphone_pci_power_t *p);
 bool                vphone_pci_power_is_ac_only(const vphone_pci_power_t *p);
 uint64_t            vphone_pci_power_updates_sent(const vphone_pci_power_t *p);
 
@@ -128,6 +129,7 @@ void     vphone_vq_complete(vphone_pci_dev_t *dev, uint16_t qid, uint16_t head, 
 void     vphone_pci_dev_notify_config(vphone_pci_dev_t *dev);
 uint64_t vphone_pci_dev_driver_features(vphone_pci_dev_t *dev);
 uint8_t  vphone_pci_dev_status(vphone_pci_dev_t *dev);
+bool     vphone_pci_dev_is_quiesced(const vphone_pci_dev_t *dev);
 void    *vphone_pci_gpa_to_hva(vphone_pci_dev_t *dev, uint64_t gpa, uint64_t len);
 
 /* Access active PGIOSurfaceHostDevice (id) held by vphone_pg_bridge_t (vphone_hv_gpu.m) */

@@ -26,6 +26,12 @@ typedef struct {
 static mock_desc_t g_q[16];
 static int g_q_head = 0;
 static int g_q_tail = 0;
+static bool g_mock_quiesced = false;
+
+bool vphone_pci_dev_is_quiesced(const vphone_pci_dev_t *dev) {
+    assert(dev == &g_dev);
+    return g_mock_quiesced;
+}
 
 static void mock_push_avail(uint16_t head, uint32_t cap) {
     assert(g_q_tail < (int)(sizeof(g_q) / sizeof(g_q[0])));
@@ -150,6 +156,18 @@ int main(void) {
     mock_push_avail(8U, 12U);
     vphone_pci_power_set(p, 150.0, false, false);
     assert_packet(g_q[7].buf, 100.0, 0U, 0U, 0U);
+
+    /* While bus is quiesced (save or pre-GIC restore), updates remain pending until flushed. */
+    g_mock_quiesced = true;
+    mock_push_avail(9U, 12U);
+    vphone_pci_power_set(p, 62.0, false, false);
+    assert(!g_q[8].completed);
+    vphone_pci_power_flush_pending(p);
+    assert(!g_q[8].completed);
+    g_mock_quiesced = false;
+    vphone_pci_power_flush_pending(p);
+    assert(g_q[8].completed && g_q[8].used_len == 12U);
+    assert_packet(g_q[8].buf, 62.0, 0U, 0U, 0U);
 
     /* Destroy detaches safely; subsequent set calls become no-ops. */
     g_ops.on_destroy(&g_dev, g_ctx);
