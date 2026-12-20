@@ -2,10 +2,15 @@
 /// that request. A scan already in progress may have captured stale holders.
 @MainActor
 final class VPhoneLaunchpadMachineRefresh {
+    private let scan: @MainActor () async -> Void
     private var active: Task<Void, Never>?
     private var pending: Task<Void, Never>?
 
-    func schedule(periodic: Bool = false, _ scan: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    init(_ scan: @escaping @MainActor () async -> Void) {
+        self.scan = scan
+    }
+
+    func schedule(periodic: Bool = false) -> Task<Void, Never> {
         if let pending { return pending }
         if periodic, let active { return active }
 

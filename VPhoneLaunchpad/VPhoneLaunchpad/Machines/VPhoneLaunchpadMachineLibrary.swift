@@ -50,7 +50,10 @@ final class VPhoneLaunchpadMachineLibrary {
     /// The last `cfw install` or update run on each machine this session,
     /// kept once it ends so its sheet and the inspector can say how it went.
     private(set) var maintenance: [Path: VPhoneLaunchpadMaintenanceRun] = [:]
-    private let refreshQueue = VPhoneLaunchpadMachineRefresh()
+    @ObservationIgnored
+    private lazy var refreshQueue = VPhoneLaunchpadMachineRefresh { [weak self] in
+        await self?.refreshOnce()
+    }
     private var timer: Timer?
 
     private static let addedRootsKey = "VPhoneLaunchpadLibraryRoots"
@@ -199,7 +202,7 @@ final class VPhoneLaunchpadMachineLibrary {
     }
 
     func refresh(periodic: Bool = false) async {
-        await refreshQueue.schedule(periodic: periodic) { await self.refreshOnce() }.value
+        await refreshQueue.schedule(periodic: periodic).value
     }
 
     private func refreshOnce() async {
@@ -721,8 +724,16 @@ final class VPhoneLaunchpadMachineLibrary {
             await refresh()
             return
         }
-        await perform(String(localized: "Stopping…"), on: machine, ["vm", "stop", machine.name] + machine.libraryArguments)
+        let stopped = await perform(String(localized: "Stopping…"), on: machine, ["vm", "stop", machine.name] + machine.libraryArguments)
         launched[machine]?.interrupt()
+        guard stopped else {
+            return
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, await isMachineRunning(machine) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        await refresh()
     }
 
     /// Kills the machine's VM processes (`vphone-hv`, or `vphone-vm` and
