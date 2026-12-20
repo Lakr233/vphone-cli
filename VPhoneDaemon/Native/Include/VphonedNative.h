@@ -46,6 +46,11 @@ int vp_native_process_mode(void);
 int vp_native_run_proxy(void);
 int vp_native_watch_proxy(void);
 
+/// Listen for connections from the host on a vsock port. Returns the socket, or
+/// -1 with errno set. Unlike a plain bind() and listen(), it notices when the
+/// kernel has dropped the socket in between, and opens another.
+int vp_vsock_listen(uint32_t port, int backlog);
+
 // MARK: - Scripting Sessions
 
 /// Lead a process group of the session's own, and take its terminal, when it

@@ -38,8 +38,9 @@ let eventPublisher = GuestEventPublisher(hub: hub)
 let vsockSendBufferLimit: SocketOptionValue = 64 * 1024
 
 do {
+    let listener = vp_vsock_listen(1339, 128)
+    guard listener >= 0 else { throw IOError(errnoCode: errno, reason: "listen on vsock 1339") }
     let server = try ServerBootstrap(group: group)
-        .serverChannelOption(ChannelOptions.backlog, value: 128)
         // Bound Darwin's mbuf chains to the 64 KiB payload limit used by
         // virtio-vsock backends, even when sosend coalesces a small remainder.
         // The value is not read back: the cloudOS 26.4 kernel sets a VSOCK
@@ -115,7 +116,7 @@ do {
                 )
             }.flatMap { channel.pipeline.addHandler(http) }
         }
-        .bind(to: VsockAddress(cid: .any, port: 1339))
+        .withBoundSocket(listener)
         .wait()
     try server.pipeline.addHandler(GuestAcceptErrorLogger()).wait()
     vp_native_confirm_cached_binary()
