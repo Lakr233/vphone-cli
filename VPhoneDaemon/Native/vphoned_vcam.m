@@ -15,6 +15,7 @@
  */
 
 #import "vphoned_vcam.h"
+#include "Include/VphonedNative.h"
 #include "../../VPhoneGuestComponents/VCamCaptured/VCamCameraIndex.h"
 
 #include <errno.h>
@@ -355,30 +356,11 @@ static void *listener_thread(__unused void *unused) {
     s_notify_token = -1;
   }
 
-  int srv = socket(AF_VSOCK, SOCK_STREAM, 0);
+  int srv = vp_vsock_listen(VPHONED_VCAM_VSOCK_PORT, 2);
   if (srv < 0) {
-    vvc_logf("vphoned_vcam: socket(AF_VSOCK) failed: %s", strerror(errno));
-    return NULL;
-  }
-  int one = 1;
-  setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-
-  struct sockaddr_vm addr = {
-      .svm_len    = sizeof(addr),
-      .svm_family = AF_VSOCK,
-      .svm_port   = VPHONED_VCAM_VSOCK_PORT,
-      .svm_cid    = VMADDR_CID_ANY,
-  };
-  if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-    vvc_logf("vphoned_vcam: bind(%d) failed: %s",
+    vvc_logf("vphoned_vcam: cannot listen on vsock %d: %s",
           VPHONED_VCAM_VSOCK_PORT,
           strerror(errno));
-    close(srv);
-    return NULL;
-  }
-  if (listen(srv, 2) < 0) {
-    vvc_logf("vphoned_vcam: listen failed: %s", strerror(errno));
-    close(srv);
     return NULL;
   }
   vvc_logf("vphoned_vcam: listening on vsock %d, shm=%s %s",
