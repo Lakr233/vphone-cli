@@ -59,3 +59,25 @@ enum MotionVectorMethod: String, GuestMethod {
         }
     }
 }
+
+enum AltimeterMethod: String, GuestMethod {
+    case get = "motion.altimeter.get"
+    case set = "motion.altimeter.set"
+
+    var spec: MethodSpec {
+        let result: [ResultKey] = [
+            .required("enabled", .boolean), .required("pressure_hpa", .number),
+            .required("provider_running", .boolean),
+        ]
+        return switch self {
+        case .get:
+            MethodSpec(summary: "Read the simulated barometric pressure.", result: result)
+        case .set:
+            MethodSpec(
+                .required("pressure_hpa", .number, "Barometric pressure in hPa", min: 300, max: 1100),
+                .optional("enabled", .boolean, "Apply the override", default: true),
+                summary: "Set pressure for relative altitude updates.", result: result,
+            )
+        }
+    }
+}

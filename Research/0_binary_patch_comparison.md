@@ -1859,7 +1859,9 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > CMMotionManager methods supply a stationary pose in all four reference frames through
 > polling/callbacks. The same library provides independent raw accelerometer,
 > gyroscope and magnetometer streams. Angular velocity does not change the pose.
-> vphoned publishes the pose and sensor vectors as packed Darwin notification
+> The same library supplies CMAltimeter with barometric pressure in kPa and
+> relative altitude in metres, starting at zero for each simulated subscription.
+> vphoned publishes the pose, sensor vectors and pressure as packed Darwin notification
 > states. Apps receive radians, quaternion, matrix and matching gravity.
 > Disabling restores the native path; removing the library and relaunching apps
 > reverts injection. Live sync cannot reinstall an absent selected library.
