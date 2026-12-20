@@ -12,24 +12,24 @@ that report on an M5 Pro running macOS 26.7.3.
 Photos looks up `com.apple.modelmanager` to resolve its
 `SpatialPhotosRelive` assets. The iOS 27.0.1 guest reported ModelManager
 error 1008 when the [trimmed profile](service_trimming.md) disabled
-`com.apple.modelmanagerd`. List version 5 kept the job on both iOS 26 and
-27. List version 6 trims it again by default. Pass
+`com.apple.modelmanagerd`. The default trimmed profile disables
+`com.apple.modelmanagerd` on both iOS 26 and 27; pass
 `com.apple.modelmanagerd` in `allow` to keep it. An independent launchd
 disable override, one the profile does not own, is left alone.
 
-For a trimmed guest, check `services.profile` after updating vphoned.
-The top-level `list_version` describes the running daemon. The version in
-`record` describes the last apply. To keep the job, call
+For a trimmed guest, check `services.profile` first. The top-level
+`list_version` describes the running daemon, and the version in `record`
+describes the last apply. To keep ModelManager, call
 `services.profile.apply` with `profile` set to `trimmed`, `force` set to
-`true`, the recorded `groups` and `extra` (as `disable`), and `allow` set
-to the recorded allow list plus `com.apple.modelmanagerd`. Guest System →
-Trimmed → Apply sends the recorded groups, allow and extra again. When the
-record's list version differs from the daemon's, that Apply is available
-on an already trimmed guest, so the new default can be taken without
-dropping those choices. A version 5 record that no longer owns the job
-disables it on that apply unless `allow` names it. Check `enabled`,
-`disabled` and `failed`, then restart the guest. Verify that the service
-lookup succeeds on demand. An idle daemon need not have a running process.
+`true`, the recorded `groups`, any non-empty recorded `extra` (as
+`disable`), and `allow` set to the recorded allow list plus
+`com.apple.modelmanagerd`. Launchpad's Guest System → Trimmed → Apply
+preserves the recorded groups, allow and extra (omitting `disable` when
+`extra` is empty), and becomes available on an already trimmed guest
+whenever the daemon's list version differs from the record. Check
+`enabled`, `disabled` and `failed`, then restart the guest. Verify that
+the service lookup succeeds on demand. An idle daemon need not have a
+running process.
 
 ## Other failure points
 

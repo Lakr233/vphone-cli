@@ -383,10 +383,10 @@ struct TemplatesTests {
 
         let trimmed = VPhoneLaunchpadServiceProfile([
             "profile": "trimmed", "supported": true, "running": ["a", "b"], "reboot_required": true,
-            "list_version": 6,
+            "list_version": 4,
             "record": [
                 "groups": ["base", "accounts"], "allow": ["com.apple.x"], "extra": ["com.apple.exampled"],
-                "list_version": 6,
+                "list_version": 4,
             ],
         ])
         precondition(trimmed.rebootRequired && trimmed.running == 2 && trimmed.groups == ["base", "accounts"]
@@ -416,8 +416,10 @@ struct TemplatesTests {
                      "Empty extra omits disable for older vphoned")
         let legacyRecord = VPhoneLaunchpadServiceProfile([
             "profile": "trimmed", "supported": true,
-            "record": ["groups": ["base"], "allow": []],
+            "list_version": 4,
+            "record": ["groups": ["base"], "allow": [], "list_version": 4],
         ])
+        precondition(!legacyRecord.canApply("trimmed"), "Existing v4 trimmed guest is not marked stale")
         precondition(!legacyRecord.applyParams(for: "trimmed").keys.contains("disable")
             && !profile.applyParams(for: "trimmed").keys.contains("disable"),
                      "Absent extra omits disable for older vphoned")
@@ -427,12 +429,12 @@ struct TemplatesTests {
         // would discard the account group and the caller's exceptions.
         var state: [String: Any] = [
             "profile": "trimmed", "supported": true,
-            "list_version": 6,
+            "list_version": 4,
             "disabled": ["com.apple.generativeexperiencesd", "com.apple.weatherd"],
             "never_disable": ["com.apple.generativeexperiencesd"],
             "record": [
                 "groups": ["base", "accounts"], "allow": ["com.apple.x"], "extra": ["com.apple.exampled"],
-                "list_version": 6,
+                "list_version": 4,
             ],
         ]
         let previous = VPhoneLaunchpadServiceProfile(state)
@@ -444,15 +446,16 @@ struct TemplatesTests {
         state["supported"] = true
         state["disabled"] = ["com.apple.weatherd"]
         precondition(!VPhoneLaunchpadServiceProfile(state).canApply("trimmed"), "Nothing protected left to restore")
-        // List version 6 trims modelmanagerd again. A version 5 record can be
-        // applied again, with the same groups, allow and extra, so the job
-        // returns to the trim without discarding those choices.
+        // A guest trimmed with an older list version (for example version 3
+        // before version 4) can apply trimmed again, keeping its recorded
+        // groups, allow and extra choices without switching to None.
         state["record"] = [
             "groups": ["base", "accounts"], "allow": ["com.apple.modelmanagerd"], "extra": ["com.apple.exampled"],
-            "list_version": 5,
+            "list_version": 3,
         ]
         let stale = VPhoneLaunchpadServiceProfile(state)
-        precondition(stale.canApply("trimmed") && stale.allow == ["com.apple.modelmanagerd"] && stale.extra == ["com.apple.exampled"],
+        precondition(stale.canApply("trimmed") && stale.groups == ["base", "accounts"]
+            && stale.allow == ["com.apple.modelmanagerd"] && stale.extra == ["com.apple.exampled"],
                      "A newer trim list can be applied with the recorded choices")
         print("Guest restart tests passed")
     }

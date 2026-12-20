@@ -45,7 +45,7 @@ enum LogicTests {
         profileCatalog26()
         profileSelection()
         customServiceSelection()
-        modelManagerProfileUpgrade()
+        modelManagerAllowReconciliation()
         neverDisableEnforcement()
         reconciliation()
         noneRestoresOnlyRecorded()
@@ -1074,7 +1074,8 @@ enum LogicTests {
 
     static func profileCatalog() {
         let groups = GuestServiceProfile.groups27
-        expectEqual(GuestServiceProfile.base27.count, 133, "appendix A less the four services kept since version 1")
+        expectEqual(GuestServiceProfile.listVersion, 4, "default trim lists remain at version 4")
+        expectEqual(GuestServiceProfile.base27.count, 133, "appendix A less siriactionsd, passd, financed and generativeexperiencesd")
         expectEqual(Set(GuestServiceProfile.base27).count, 133, "appendix A has no duplicates")
         expect(GuestServiceProfile.base27.contains("com.apple.modelmanagerd"), "modelmanagerd is trimmed by default")
         expectEqual(GuestServiceProfile.base27, GuestServiceProfile.base27.sorted(), "base stays sorted")
@@ -1223,7 +1224,7 @@ enum LogicTests {
         }
     }
 
-    static func modelManagerProfileUpgrade() {
+    static func modelManagerAllowReconciliation() {
         let service = "com.apple.modelmanagerd"
         expect(GuestServiceProfile.base27.contains(service) && GuestServiceProfile.base26.contains(service), "both lists trim ModelManager")
         expect(!GuestServiceProfile.neverDisable.contains(service), "ModelManager stays trimmable")
@@ -1232,12 +1233,12 @@ enum LogicTests {
                 return expect(false, "trimmed selects on iOS \(major)")
             }
             expect(selection.labels.contains(service), "the default profile trims ModelManager")
-            // List version 5 turned it back on and dropped it from the record.
+            // A prior apply that kept it with allow does not own it; reapplying without allow trims it.
             let previous = selection.labels.filter { $0 != service }
             let overrides = Dictionary(uniqueKeysWithValues: previous.map { ($0, true) })
-            let upgrade = GuestServiceProfile.reconcile(target: selection.labels, owned: previous, overrides: overrides)
-            expectEqual(upgrade.disable, [service], "reapplying trims ModelManager again")
-            expectEqual(upgrade.keep, previous, "unrelated overrides stay in place")
+            let reapply = GuestServiceProfile.reconcile(target: selection.labels, owned: previous, overrides: overrides)
+            expectEqual(reapply.disable, [service], "reapplying without allow trims ModelManager")
+            expectEqual(reapply.keep, previous, "unrelated overrides stay in place")
             var manual = overrides
             manual[service] = true
             let external = GuestServiceProfile.reconcile(target: selection.labels, owned: previous, overrides: manual)
@@ -1340,7 +1341,7 @@ enum LogicTests {
         let path = directory + "/db/service-profile.plist"
         expect(GuestServiceProfile.readRecord(at: path) == nil, "no record yet")
         let record = GuestServiceProfile.Record(
-            profile: "trimmed", listVersion: 6, iosMajor: 27, groups: ["base"], allow: ["com.apple.weatherd"],
+            profile: "trimmed", listVersion: 4, iosMajor: 27, groups: ["base"], allow: ["com.apple.weatherd"],
             extra: ["com.apple.exampled"], labels: ["com.apple.exampled", "com.apple.tipsd"],
             updated: Date(timeIntervalSince1970: 1_791_331_200),
         )
@@ -1350,6 +1351,13 @@ enum LogicTests {
             return expect(false, "write: \(error)")
         }
         expectEqual(GuestServiceProfile.readRecord(at: path), record, "record round-trips")
+        let legacy = GuestServiceProfile.Record(propertyList: [
+            "Profile": "trimmed", "ListVersion": 4, "iOSMajor": 27,
+            "Groups": ["base"], "Allow": [], "Labels": ["com.apple.tipsd"],
+            "Updated": Date(timeIntervalSince1970: 1_791_331_200),
+        ])
+        expectEqual(legacy?.listVersion, 4, "existing v4 record keeps version 4")
+        expectEqual(legacy?.extra, [], "existing v4 record without Extra decodes empty extra")
         expect(GuestServiceProfile.Record(propertyList: ["Profile": "none"]) == nil, "a record needs Labels")
         expectEqual(record.json["updated"] as? String, "2026-10-07T00:00:00Z")
     }

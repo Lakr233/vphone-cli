@@ -21,7 +21,7 @@ import Foundation
 enum GuestServiceProfile {
     /// Raised whenever a label list changes, and kept in the record, so a
     /// guest shows which list its overrides came from.
-    static let listVersion = 6
+    static let listVersion = 4
     static let recordPath = "/var/db/vphoned/service-profile.plist"
     static let trimmed = "trimmed"
     static let none = "none"
@@ -81,11 +81,10 @@ enum GuestServiceProfile {
 
     /// Appendix A of the 2026-10-07 measurement on `svctest-a` (iPhone, 27.0
     /// 24A435): the LaunchDaemons that were loaded at boot and stayed unloaded
-    /// after the override, with four traps already taken out: 137, less
-    /// siriactionsd since list version 2, passd and financed since list
+    /// after the override, with the four traps below already taken out: 137,
+    /// less siriactionsd since list version 2, passd and financed since list
     /// version 3 and generativeexperiencesd since list version 4 (see
-    /// `neverDisable`). modelmanagerd left the list in version 5 and returned
-    /// in version 6; pass it in `allow` to keep it.
+    /// `neverDisable`).
     static let base27: [String] = [
         "com.apple.CallHistorySyncHelper",
         "com.apple.Maps.mapspushd",
