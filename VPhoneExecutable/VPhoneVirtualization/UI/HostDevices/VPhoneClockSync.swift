@@ -20,6 +20,10 @@ class VPhoneClockSync {
     /// Nothing tells the host that a guest's clock moved, so it asks. An
     /// answer of "close enough" costs the guest one read of its clock.
     private static let interval: Duration = .seconds(60)
+    /// The first sends after a connect follow each other closely. vphoned can
+    /// answer before timed has started, and timed may put the clock back then:
+    /// a clone's does, as its saved state names the machine it was cloned from.
+    private static let firstIntervals: [Duration] = [.seconds(2), .seconds(3), .seconds(5), .seconds(10), .seconds(20)]
 
     private let control: VPhoneGuestControl
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -53,9 +57,10 @@ class VPhoneClockSync {
         lastOutcome = nil
         ticking?.cancel()
         ticking = Task { [weak self] in
+            var first = Self.firstIntervals.makeIterator()
             while !Task.isCancelled {
                 self?.send()
-                try? await Task.sleep(for: Self.interval)
+                try? await Task.sleep(for: first.next() ?? Self.interval)
             }
         }
     }
