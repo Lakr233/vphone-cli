@@ -282,6 +282,14 @@ public final class FirmwarePipeline {
         {
             notApplicablePatches.insert(x1KernelPatch)
         }
+        // Pre-check admission supersedes native executable-remap classification;
+        // mark executable_remap not applicable so PatchPlan.plist and
+        // PatchReceipt.plist do not claim a patch that TXMDevPatcher skips.
+        if plan?.isEnabled(TXMDevPatcher.precheckAdmissionID) == true,
+           plan?.isEnabled(TXMDevPatcher.executableRemapID) == true
+        {
+            notApplicablePatches.insert(TXMDevPatcher.executableRemapID)
+        }
         let sealPatch = RestoreRamDiskSealPatcher.patchIdentifier
         let sealSelected = plan?.isEnabled(sealPatch)
             ?? (iOSBase?.major == 27 && cloudOS?.major == 26 && cloudOS?.minor == 4)
