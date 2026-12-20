@@ -3,6 +3,7 @@
 #import <IOKit/IOKitLib.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <unistd.h>
 
 // IOHIDUserDevice is exported by iOS IOKit, but not declared by its SDK.
 // Signatures follow Apple's IOHIDFamily/IOHIDLib/IOHIDUserDevice.h.
@@ -147,7 +148,9 @@ void vp_homepod_display_start(void) {
     });
 }
 
-bool vp_homepod_display_is_configured(void) { return VPHomePodConfigured; }
+bool vp_homepod_display_is_configured(void) {
+    return VPHomePodConfigured || access("/usr/share/vphone/HomePodDisplay.plist", F_OK) == 0;
+}
 
 char *vp_homepod_display_copy_json(void) {
     @autoreleasepool {

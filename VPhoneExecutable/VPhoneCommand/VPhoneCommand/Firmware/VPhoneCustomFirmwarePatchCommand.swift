@@ -14,6 +14,30 @@ import ArgumentParser
 import FirmwarePatcher
 import Foundation
 
+/// Run by the matching vphone-hv on a private copy of the running guest's
+/// Preboot tree. Keep Image4 parsing in the unentitled firmware tool.
+struct VPhoneCustomFirmwareBluetoothAddressCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "sync-bluetooth-address", shouldDisplay: false)
+
+    @Argument(transform: URL.init(fileURLWithPath:)) var machine: URL
+    @Argument(transform: URL.init(fileURLWithPath:)) var deviceTree: URL
+    @Option var controller: String?
+
+    func run() throws {
+        var address: Data?
+        if let controller {
+            guard VPhonePatchPresetStore.bluetoothHCITransportSelected(forVM: machine) else {
+                throw ValidationError("Bluetooth HCI transport is not selected for this guest.")
+            }
+            guard let value = Data(base64Encoded: controller), value.count == 6 else {
+                throw ValidationError("Expected a six-byte Bluetooth address.")
+            }
+            address = value
+        }
+        try CustomFirmwarePostRestoreDeviceTree.synchronizeBluetooth(at: deviceTree, address: address)
+    }
+}
+
 // MARK: - cryptex-paths
 
 struct VPhoneCustomFirmwareCryptexPathsCommand: ParsableCommand {
@@ -236,9 +260,13 @@ struct VPhoneCustomFirmwarePatchTVSetupCommand: ParsableCommand {
     @Flag(name: .customLong("dry-run"))
     var dryRun = false
 
+    @Flag(name: .customLong("homeview-widgets"))
+    var homeViewWidgets = false
+
     func run() throws {
-        let changed = try CustomFirmwareTVSetup.patch(at: plist, dryRun: dryRun)
-        print("  [\(changed ? "+" : ".")] TVSetupV2 / TVSetupV2HW = false\(dryRun ? " (dry-run)" : "")")
+        let changed = try CustomFirmwareTVSetup.patch(at: plist, dryRun: dryRun, homeViewWidgets: homeViewWidgets)
+        let target = homeViewWidgets ? "widgetSmartStacks" : "TVSetupV2 / TVSetupV2HW"
+        print("  [\(changed ? "+" : ".")] \(target) = false\(dryRun ? " (dry-run)" : "")")
     }
 }
 

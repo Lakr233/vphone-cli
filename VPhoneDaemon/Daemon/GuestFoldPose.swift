@@ -101,6 +101,8 @@ enum GuestFoldPose {
     private static let attemptDelays: [TimeInterval] = [8, 12, 15, 20, 30, 45, 60, 90]
 
     static func startOnStartup() {
+        guard vp_devicehub_is_foldable() else { return }
+        guard !restoration.lock.withLock({ restoration.cancelled }) else { return }
         let hinge = vp_hinge_get()
         guard hinge["enabled"] as? Bool == true, let angle = hinge["angle"] as? Double else { return }
         // With CoreMotion's relay the hinge provider hands locationd the

@@ -178,6 +178,9 @@ public enum VPhoneArchiveExtractor {
                 && mode_t(archive_entry_filetype(entry)) == S_IFREG
                 && archive_entry_hardlink(entry) == nil
             var sparseRanges = trackHoles ? SparseRanges() : nil
+            if trackHoles {
+                try SparseRanges.prepareEmptyFile(atPath: targetPath, size: logicalSize)
+            }
             if logicalSize > 0 {
                 bytes += try copyData(
                     from: reader,
@@ -307,6 +310,23 @@ public enum VPhoneArchiveExtractor {
     /// Tracks verified zero ranges in the decompressed stream, without a
     /// second read of a VM disk. GNU tar exports may have no sparse map.
     private struct SparseRanges {
+        // Extending a partially written VM disk across a long gap can allocate
+        // the gap before finish() has a chance to reclaim it. Establish the
+        // sparse length while the new file is empty, after libarchive has
+        // checked the path. Leave other volumes and non-reopenable files alone.
+        static func prepareEmptyFile(atPath path: String, size: Int64) throws {
+            let fd = open(path, O_WRONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { return }
+            defer { close(fd) }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  info.st_nlink == 1, info.st_size == 0,
+                  fpathconf(fd, _PC_MIN_HOLE_SIZE) > 0 else { return }
+            guard ftruncate(fd, size) == 0 else {
+                throw VPhoneArchiveError.writeFailed(path: path, reason: String(cString: strerror(errno)))
+            }
+        }
+
         static let zeros = Data(count: 4096)
         var ranges: [Range<Int64>] = []
         var end: Int64 = 0

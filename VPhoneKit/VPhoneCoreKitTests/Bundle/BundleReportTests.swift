@@ -3,20 +3,16 @@ import Testing
 @testable import VPhoneCoreKit
 
 struct BundleReportTests {
-    @Test func `reports effective peers for a legacy fixed NAT address`() throws {
-        let fixed = VPhoneNetworking.reachesPeers(.default)
-        let address = VPhoneNetworkHost.current.sharedNATSubnet.firstHost
+    @Test func `reports the configured network as stored`() throws {
         let network = VPhoneVirtualMachineManifest.NetworkConfig(
             mode: .nat, macAddress: "00:11:22:33:44:55",
-            ipv4: .init(address: VPhoneIPv4Address(address.raw + 10).description, prefixLength: VPhoneNetworkHost.current.sharedNATSubnet.prefixLength)
+            ipv4: .init(address: "192.168.64.10", prefixLength: 24),
         )
         let manifest = VPhoneVirtualMachineManifest(cpuCount: 2, memorySize: 2 << 30, networkConfig: network, romImages: nil)
         let report = VPhoneBundleReport(bundle: VPhoneBundle(url: URL(fileURLWithPath: "/tmp/report"), manifest: manifest))
-        #expect(network.reachesPeers == nil)
-        #expect(report.network.reachesPeers == false)
-        #expect(fixed)
+        #expect(report.network == network)
         let decoded = try JSONDecoder().decode(VPhoneBundleReport.self, from: JSONEncoder().encode(report))
-        #expect(decoded.network.reachesPeers == false)
+        #expect(decoded.network == network)
     }
 
     @Test func `maps manifest fields`() {
@@ -38,9 +34,9 @@ struct BundleReportTests {
 
     @Test func `carries network config`() throws {
         let net = VPhoneVirtualMachineManifest.NetworkConfig(
-            mode: .bridged,
+            mode: .tunnel,
             macAddress: "00:11:22:33:44:55",
-            bridgeInterface: "en0",
+            portForwards: [.init(hostPort: 2222, guestPort: 22)],
         )
         let manifest = VPhoneVirtualMachineManifest(
             cpuCount: 2,
@@ -49,8 +45,8 @@ struct BundleReportTests {
             romImages: .init(avpBooter: "a", avpSEPBooter: "b"),
         )
         let report = VPhoneBundleReport(bundle: VPhoneBundle(url: URL(fileURLWithPath: "/tmp/b"), manifest: manifest))
-        #expect(report.network.mode == .bridged)
-        #expect(report.network.bridgeInterface == "en0")
+        #expect(report.network.mode == .tunnel)
+        #expect(report.network.portForwards == net.portForwards)
 
         let back = try JSONDecoder().decode(VPhoneBundleReport.self, from: JSONEncoder().encode(report))
         #expect(back.network == net)

@@ -474,12 +474,12 @@ __attribute__((constructor)) static void VPhoneHingeStart(void) {
     char product[64] = {0};
     size_t size = sizeof(product);
     BOOL foldable = sysctlbyname("hw.machine", product, &size, NULL, 0) == 0 && strcmp(product, "iPhone19,4") == 0;
+    if (!foldable)
+        return;
     if (strcmp(getprogname(), "locationd") == 0) {
-        if (foldable) {
-            BOOL installed = VPhoneHingeInstallRelayResend(NSClassFromString(@"CMDeviceStateRelayManager"),
-                                                           NSClassFromString(@"CMAngleInterpolator"));
-            NSLog(@"[vphone-hinge] relay resends an unchanged angle: %@", installed ? @"yes" : @"no, not 27.2's relay");
-        }
+        BOOL installed = VPhoneHingeInstallRelayResend(NSClassFromString(@"CMDeviceStateRelayManager"),
+                                                       NSClassFromString(@"CMAngleInterpolator"));
+        NSLog(@"[vphone-hinge] relay resends an unchanged angle: %@", installed ? @"yes" : @"no, not 27.2's relay");
         return;
     }
     // Only backboardd creates the HID service. Starting asynchronously avoids
@@ -490,10 +490,8 @@ __attribute__((constructor)) static void VPhoneHingeStart(void) {
     static VPhoneHingeProvider *provider;
     provider = [VPhoneHingeProvider new];
     provider.queue = dispatch_queue_create("com.vphone.motion.hinge", DISPATCH_QUEUE_SERIAL);
-    if (foldable) {
-        VPhoneHingeClientProvider = provider;
-        provider.clientDispatch = VPhoneHingeAcceptClientDispatches();
-        NSLog(@"[vphone-hinge] client hinge values: %@", provider.clientDispatch);
-    }
+    VPhoneHingeClientProvider = provider;
+    provider.clientDispatch = VPhoneHingeAcceptClientDispatches();
+    NSLog(@"[vphone-hinge] client hinge values: %@", provider.clientDispatch);
     dispatch_async(provider.queue, ^{ [provider start]; });
 }

@@ -79,11 +79,11 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
   - iPhone 전용 `syscfg` 자리 표시자(Dynamic Island, 간편 접근, 벨소리 스위치, 음량 버튼 형상, CarPlay, Watch 페어링)는 제거됩니다.
 
   가상 하드웨어는 vphone600 설명을 유지합니다. GPU 기능 세트, 프레임버퍼, 메모리 등급, 부트 플래그가 그대로입니다.
-- **LLB**는 iPad 게스트에서 `llb-cfw-display_scale` 패치를 하나 더 받습니다. LLB는 반가상화 디스플레이의 부트 비디오 워드로 `/chosen/display-scale`을 채우는데, 이 값은 항상 3x이고 MobileGestalt가 이 속성을 화면 배율로 사용하므로, iPad는 496x755 포인트 캔버스를 받게 됩니다. 이 패치는 LLB가 iPad 자체의 배율(2x, iPad mini는 744x1133 포인트)을 쓰도록 합니다.
+- **디스플레이 배율.** MobileGestalt는 `/chosen/display-scale`을 화면 배율로 사용합니다. `vphone-hv`가 부팅할 때마다 머신의 `screenConfig`에서 이 값을 쓰므로, iPad 게스트는 3x와 496x755 포인트 캔버스 대신 자체 배율(2x, iPad mini는 744x1133 포인트)을 받습니다. `fw patch`는 여전히 `llb-cfw-display_scale`을 적용하지만, 일반 부팅에서는 LLB가 실행되지 않습니다.
 - **`cfw install`**은 설치된 디바이스 트리를 건드리지 않습니다. iPhone17,3의 복원 후 식별 정보 재작성(`preboot-exp-devicetree_identity`)은 iPad 게스트에서 건너뜁니다.
 - **머신 창**은 `screenConfig`를 따르므로 iPad의 화면비로 열립니다.
 
-<img src="../../ipados/display-scale-3x-before.jpg" alt="LLB 패치 전, 3x 디스플레이 배율의 iPad 게스트" width="240" />
+<img src="../../ipados/display-scale-3x-before.jpg" alt="배율 수정 전, 3x 디스플레이 배율의 iPad 게스트" width="240" />
 
 ## 다른 iPad 추가하기
 

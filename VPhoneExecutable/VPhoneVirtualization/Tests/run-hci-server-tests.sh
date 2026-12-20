@@ -11,6 +11,7 @@ xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
     -target arm64-apple-macos15.0 -module-cache-path "$standin/module-cache" \
     -I "$standin" -L "$standin" -lVPhoneCoreKit \
     "$devices/VPhoneBluetoothHCIServer.swift" \
+    "$devices/VPhoneSerialHCIBackend.swift" \
     "$devices/VPhoneGuestWebSocket.swift" \
     "${0:a:h}/HCIServerTests.swift" -o "$out/HCIServerTests"
-"$out/HCIServerTests"
+"$out/HCIServerTests" "$@"

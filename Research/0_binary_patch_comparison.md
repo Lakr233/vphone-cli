@@ -262,6 +262,16 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > and Intents workarounds. Full SystemHook runtime deployment remains separate.
 > See [failure, policy and validation boundaries](Guest/x1_exception_actions.md).
 
+> **X1 lowering a page at a time (2026-12-19).** LaunchHook's X1 exception
+> server now writes the faulting page with every PAuth_LR prologue and
+> immediate-form epilogue pair on it lowered, not only the faulting word. On
+> iPhone19,4 27.2 (24B91020) on an M4 host the one-word server ran 90 % busy for
+> the first 70 s of boot, and `locationd` (16–21 thousand exceptions to start)
+> missed vphoned's 10-second watchdog and was killed in a loop (#1112). With
+> page batches a boot takes 18,310 exceptions instead of 182,922 and
+> `locationd` 1,947. No firmware patch, preset or system-library instruction
+> changes. See [measurements and pairing rule](Guest/x1_page_batch_lowering.md).
+
 > **Legacy Duo TXM remap evidence (2026-11-06).** A guest with Core Bundle and
 > environment 2.15.2 still had the flashed 2.13.8 TXM receipt containing
 > `precheck_admission` and `trustcache_bypass`. A same-task fixed private 16 KiB
@@ -306,6 +316,34 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > Playback sessions still fail MediaExperience's power budget, which this does not
 > address. Existing guests need a restore; other presets and the remaining broad
 > audio patches are unchanged. See [watch audio](Guest/watch_audio.md).
+
+> **HomeView 27.3 (24V669, 2026-12-14).** The native J490/J491 IPSW
+> supplies its own System volume. The recorded plan marks
+> `system-tv-exp-ota_userland` inapplicable for that restore. HomeView
+> 27.2 still requires it over Apple TV HD. The existing BreadBoard and
+> userprofilesd lookup declarations cover 27.2 and 27.3. Native setup stays
+> on by default and distance simulation remains limited to 27.2.
+> The HomeView preset pairs `dyld-exp-homeview_swapend` with
+> `dyld-boot-iomfb_force_kern` on 27.3 / cloudOS 26.4. In the existing
+> method-5 call, align the input to connection +0x58 and pass 0x6e0
+> bytes. A size-only change from 0x830 lost every swap with a zero ID.
+> Both edits share one undo group. The kernel and other presets keep
+> their previous display behavior.
+> On 24V669 `system-breadboard-exp-mach_lookup` also admits the
+> `com.apple.iconservices` endpoint. Without it the grid shows generic
+> icons and BreadBoard reports Cocoa error 4099. The separate
+> `system-campo-exp-homeview_display` declaration applies Campo's display
+> service list to its HomeView executable in `/Applications/Siri AI.app`.
+> It does not inherit BreadBoard's IconServices or Metal compiler lookups.
+> On the same pairing, `system-breadboard-exp-wired_network` adapts the
+> shell's Wi-Fi-only status monitor to the VM network path. It shares
+> BreadBoard's executable backup with the display lookup patch.
+> `system-breadboard-exp-widget_fallback` disables `widgetSmartStacks` in
+> BreadBoard and selects Calendar Month for the guest grid's local tile.
+> `system-breadboard-exp-home_gesture` tracks foreground app scenes to switch
+> the bottom edge between DismissApp and ShowAppDrawer. These selections
+> use a single BreadBoard library with independent policy keys.
+> See [HomeView firmware sources](Firmware/homeview_bringup.md#firmware-sources).
 
 > **HomeView distance simulation (2026-10-30, runtime validation pending).**
 > `dyld-exp-homeview_environment_service` opens only BreadBoardServices'
@@ -511,7 +549,7 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > vphoned's service profile ([service trimming](Guest/service_trimming.md)).
 
 > **CSSC kernel compatibility experiment (2026-10-25).**
-> `kernel-boot-cssc_emulation` targets iOS 27 with cloudOS 26.4. It reuses the
+> `kernel-boot-cssc_emulation` targets iOS 27 with cloudOS 26.4 or 27.x. It reuses the
 > kernel's undefined-instruction copyin, PAC-safe interrupt helpers and
 > signed-state check/sign ABI. Only known EL0 scalar CSSC words are evaluated;
 > unknown faults retain native triage. The single baseline-A64 payload occupies
@@ -1818,9 +1856,13 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > `system-apps-cfw-attitude` in Guest System is selected by both presets on
 > iOS 18+. It adds `/usr/lib/libvphoneattitude.dylib`, loaded by SystemHook
 > into apps, with no system executable, kernel or DSC byte change. Public
-> CMMotionManager methods supply a stationary XArbitraryZVertical pose through
-> polling/callbacks. vphoned persists degrees and publishes one packed Darwin
-> notify state; apps receive radians, quaternion, matrix and matching gravity.
+> CMMotionManager methods supply a stationary pose in all four reference frames through
+> polling/callbacks. The same library provides independent raw accelerometer,
+> gyroscope and magnetometer streams. Angular velocity does not change the pose.
+> The same library supplies CMAltimeter with barometric pressure in kPa and
+> relative altitude in metres, starting at zero for each simulated subscription.
+> vphoned publishes the pose, sensor vectors and pressure as packed Darwin notification
+> states. Apps receive radians, quaternion, matrix and matching gravity.
 > Disabling restores the native path; removing the library and relaunching apps
 > reverts injection. Live sync cannot reinstall an absent selected library.
 > Features → Motion Sensors → Device Attitude provides live angle editing,
@@ -7547,7 +7589,10 @@ shipped presets and the no-plan path leave them disabled. See
   PreBoard no longer owns the shell. Restore pre-ephemeral snapshots to undo
   guest data effects; restoring device-tree bits alone is insufficient.
 - `system-vphoned-exp-ios16_touchscreen` registers a built-in HID touchscreen
-  only when none exists. With desktop startup selected, native backlight-state
+  only when none exists. Since 3.0, vphoned registers the same touchscreen
+  on every iOS and iPadOS guest that has none (`vp_touchscreen_start`), because
+  vphone-hv gives them no touchscreen at all; the marker no longer changes
+  whether it exists. With desktop startup selected, native backlight-state
   changes also publish the legacy HID factor. Real mouse swipes and clicks now
   reach the guest rather than being dropped as missing-digitizer/display-off.
 - `system-springboard-exp-ios16_keybagless_ui` is restricted to a fresh ephemeral
@@ -8573,6 +8618,19 @@ callbacks that carry H4 over the UNIX socket `/private/var/mobile/vphone-bthci.s
 | --- | --- | --- |
 | `system-bluetoothd-exp-hci_transport` | `/usr/sbin/bluetoothd` | The `mov w1, #0x1770` before the chipset constructor call becomes `mov w1, #0` (24A446: file offset `0x50a1a4`, `01ee8252` to `01008052`) |
 
+### Controller identity during hardware Bluetooth boots (2026-12-15)
+
+The runtime part of `system-bluetoothd-exp-hci_transport` also synchronizes
+the installed Preboot device tree after the selected controller answers
+Read BD_ADDR. The identity is unknown during restore. The same HCI patch
+selection and installed receipt govern the change. On 24A446 both
+`/chosen/mac-address-bluetooth0` and `/arm-io/bluetooth/local-mac-address`
+go from flagged SysCfg placeholders to six literal bytes in display order.
+The Bluetooth node gains `vphone-bt-address` to identify that exact edit.
+The reverse operation requires both values to match the marker. A round
+trip on the personalized iPhone14,5 tree restored the original 78,910-byte
+IMG4 byte for byte. See [Bluetooth identity](Guest/bluetooth_hci_transport.md#controller-identity).
+
 ## AppleFSCompression LZ4 decmpfs fallback on 26.x / 18.x kernels (2026-12-08)
 
 `dyld-cfw-afsc_lz4_fallback` (`DyldSharedCacheAFSCLZ4FallbackPatcher`, verb
@@ -8652,3 +8710,149 @@ SplashBoard writes uncompressed files and calls `APFSIOC_MARK_PURGEABLE`
 (`0xc0084a44`), and pre-27 `AppleFSCompression` (`get_compression_info` capped
 at `1..14`) matches the 10-type `AppleFSCompressionTypeZlib.kext` table shipped
 in 18.6 and 26.1–26.6 kernels.
+
+## ARM64E_X1 exception port under the cloudOS 27 IPC policy (2026-12-15)
+
+`kernel-boot-x1_exception_port` (`patchX1ExceptionPort`,
+`Kernel/CustomFirmwarePatches/Process/KernelCustomFirmwarePatchX1ExceptionPort.swift`)
+is boot-essential, gated to `iOSBase: .major(27)` with `cloudOS: .major(27)`,
+and blocked in the Apple TV, HomeView and HomePod presets.
+
+**Symptom.** iOS 27.2 on the cloudOS 27.2 kernel mix (`27.2_24B119`) panics
+during boot on iPhone19,2 and iPhone19,4 in `bank_get_value`
+(`SEND_PREPROCESS`, `BANK_DEFAULT_TASK_VALUE`) on a NULL `task->bank_context`,
+on calaccessd's first voucher send.
+
+**Cause.** launchdhook registers an `EXC_MASK_BAD_INSTRUCTION` port for
+ARM64E_X1 lowering and propagates it to children with
+`posix_spawnattr_setexceptionports_np`. The cloudOS 27 exception-port policy
+in `set_exception_behavior_allowed` rejects that port with
+`KERN_INVALID_RIGHT` (0x11). posix_spawn then fails with `EINVAL` after the
+exec point of no return: `proc_transstart` and `task_bank_init` are skipped
+on a task whose bank context was already reset, and the next voucher send
+dereferences it.
+
+**Reveal procedure.**
+1. Find the string `com.apple.security.only-one-exception-port` and its
+   ADRP+ADD references in `__TEXT_EXEC`.
+2. Bound each referencing function by the nearest B-key PAC prologue
+   (`pacibsp`, `pacibsppc`, `pacnbibsppc`) before and after the reference.
+3. In that range, decode with `ARM64Disassembler` and match
+   `cbnz wN, <target>` with `target` inside the function and before the
+   branch, followed by `mov w0, #0x11`.
+4. Require exactly one site, and replace the `cbnz` with
+   `b <target>` (`ARM64Encoder.encodeB`), so the policy reject falls through
+   to the accept path.
+
+**Verified kernels.**
+
+| Kernel | File offset | VA |
+| --- | --- | --- |
+| cloudOS 27.2 `24B119` kernelcache mix (`27.2_24B119`) | `0x1d6b1ec` | `0xfffffe0008d6f1ec` |
+| cloudOS 27.2 `24B115` | `0x1cdb1ec` | |
+
+The same shape resolves uniquely in the cloudOS 26.4 vphone600 kernel
+(`0x1bff620`), which the gate leaves alone.
+
+**Validation.** `KernelX1ExceptionPortTests` covers the gate, a synthetic
+Mach-O (unique site, duplicate rejection, forward `cbnz`, `pacibsppc`
+bounding) and, with `VPHONE_EXCEPTION_PORT_KERNEL` set to a raw kernel, the
+real site. With this patch and `kernel-boot-cssc_emulation`, `vm create` of
+iOS 27.2 on cloudOS 27.2 for iPhone19,2 and iPhone19,4 boots to SpringBoard
+without the panic.
+
+## iOS 27.3 (`24C69`) on cloudOS 26.4 hybrid guests (2026-12-16)
+
+iOS 27.3 (`24C69`, `iPhone17,3`) runs without new patches on the recommended
+cloudOS 27.2 (`24B115`) research-board kernel. When paired with the cloudOS
+26.4 (`23E5207q`) kernel, two guest-side compatibility patches are required,
+both gated to `iOSBase: .atLeast(major: 27, minor: 3)` with `cloudOS: .major(26)`
+and enabled in `standard`:
+
+1. **`dyld-boot-iomfb_swapend` (extended applicability).** In iOS 27.3
+   `IOMobileFramebuffer`'s `_kern_SwapEnd` grew from `0x6E0` to `0x830` bytes
+   and shifted the token/layer fields `+0x40` bytes (`connection +0xf0/+0xf4`),
+   matching HomeView 27.3 (`24V669`). On cloudOS 26.4, `KernelCustomFirmwarePatchIomfbSwap`
+   retargets `swap_submit` to `0x6E0`, so `VPhoneCustomFirmwareInstaller` now
+   runs `patch-iomfb-swapend --target-size 0x6e0` for non-HomeView iOS 27.3+
+   guests on cloudOS 26.x, reusing `homeViewInputAdjustment` (`add x2, x19,
+   #0x18 -> #0x58` and `mov w3, #0x830 -> #0x6e0`, verified at `0x22FEB7350/58`
+   on `iPhone17,3` `24C69`). On cloudOS 27.2 the patch is gated off.
+
+2. **`system-backboardd-boot-wirelessperception_lookup` (new, boot-essential).**
+   During `backboardd` startup, `_AWStartStandaloneServer` ->
+   `-[AWAttentionAwareService getSupportedEvents]` synchronously queries
+   `WirelessPerception` (`com.apple.wirelessperception.session`, served by
+   `/usr/libexec/wirelessperceptiond`) on the main thread under a
+   `dispatch_group_wait`. The cloudOS 26.4 kernel's built-in platform sandbox
+   profile for `backboardd` predates this service (`Sandbox: backboardd deny(1)
+   mach-lookup com.apple.wirelessperception.session`), invalidating the XPC
+   connection and leaving `backboardd` wedged in `_dispatch_group_wait_slow`
+   before `CARenderServer` or `com.apple.backboard.display.services` check in
+   (stalling `com.apple.datamigrator` and `SpringBoard`).
+   `BackboardWirelessPerception.h` in `launchdhook-vphone.dylib` mirrors
+   `InstallCoordinationPersona.h`: when the root-owned marker
+   `/usr/lib/vphone-backboardd-wirelessperception-lookup` is present,
+   `vpSandboxCheckByAuditToken` allows `mach-lookup` (name filters 2, 3, 12)
+   for `com.apple.wirelessperception.session` only when the requesting audit
+   token resolves via `proc_pidpath` and `csops_audittoken` (`CS_OPS_IDENTITY`)
+   to `/usr/libexec/backboardd` (`com.apple.backboardd`). Blocked in the Apple
+   TV, HomeView, HomePod and visionOS presets.
+
+**Validation.** Unit-tested by `BackboardWirelessPerceptionTests` (`make -C
+VPhoneGuestComponents test-backboard-wirelessperception`) and
+`FirmwarePatchSetCatalogTests`. Boot-tested end-to-end on `uozi-m6-01` (Apple
+M6, macOS 27.2.1) for `iPhone17,3` `27.3 (24C69)` on both `cloudOS 27.2 (24B115)`
+(full `vm create`, 236 patches, SplashBoard `.ktx` `decmpfs` type 16 read, Home,
+Settings, Safari) and `cloudOS 26.4 (23E5207q)` (`cfw install` with both
+patches, `vm template setup --strict` settling in 10s, Home & Settings at
+1179×2556 @3x, `vphone-launchdhook-sandbox.log` recording `allow mach-lookup
+com.apple.wirelessperception.session`, zero panics).
+
+## `minimal` under `vphone-hv`: the root hash iBoot forwarded (2026-12-19)
+
+Every machine on the Minimal preset panicked at its first boot since 3.0
+(#1110), created as the user or under `sudo`:
+
+```
+import_iboot_forwarded_roothash:4051: importing root hash (basesystem ? 0)...
+apfs_extract_root_hash_arm:14739: could not retrieve system-volume-auth-blob from device tree
+panic: "Failed to find the root snapshot. Rooting from the live fs of a sealed volume is not allowed on a RELEASE build" @apfs_vfsops.c:2913
+```
+
+A normal boot runs no iBoot, and iBoot is what hands the kernel the System
+volume's root hash. What APFS reads, from `kernelcache.release.vphone600`
+(cloudOS 26.4, apfs-2811.100.177):
+
+- `import_iboot_forwarded_roothash` calls `apfs_extract_root_hash_arm` for
+  `system-volume-auth-blob`, which copies `/chosen/system-volume-auth-blob` as
+  it is. `handle_eval_roothash` reads it as the `isys` payload: the hash length
+  at `+0xc`, the hash from `+0x10`. The kernel does not authenticate the blob
+  again; the image4 checks in the kext (`validate_payload_and_manifest`) are
+  for mobile-asset root hashes.
+- `fs_lookup_root_snapshot_name` takes the root snapshot's name from
+  `/chosen/root-snapshot-name` (at most `0x100` bytes, a C string). Without it,
+  `apfs_find_named_root_snapshot_xid` finds no default root snapshot and the
+  mount panics as above. With the root hash alone the guest still panicked,
+  after `fs_lookup_root_snapshot_name:375: disk1s1 failed to get
+  root-snapshot-name from DT`.
+- The restore writes the personalized root hash to Preboot as
+  `<boot-manifest-hash>/usr/standalone/firmware/root_hash.img4` (`isys`; a
+  208-byte payload: version 2, hash type 1, length `0x20`, the hash) and names
+  the System volume's sealed root snapshot `com.apple.os.update-` followed by
+  the hash in uppercase hex (`diskutil apfs listSnapshots` on the restored
+  volume: `com.apple.os.update-B723638D…5570A8`, the payload's 32 bytes).
+
+`vphone-hv` now does what iBoot does. `forward_system_volume_root_hash`
+(`vphone_hv_boot.c`) reads `root_hash.img4` from the staged firmware, checks the
+header, and sets `system-volume-auth-blob` to the payload and
+`root-snapshot-name` to `com.apple.os.update-<HEX>`. Staging
+(`VPhoneHypervisorBootPlanner.stageFirmware`) copies `root_hash.img4` from
+Preboot and records `system-volume-root-hash=` in `.staged-manifest`. Firmware
+staged before (3.1.0) has no such line, so the next launch stages it again.
+
+Checked on an M4 with iPhone17,3, iOS 26.6.2 (23G90) on cloudOS 26.4
+(23E5207q), Minimal: the machine 3.1.0 had made, launched with this build,
+restaged its firmware (`system-volume-root-hash=root_hash.img4`), logged
+`authenticate_root_hash:699: disk1s1 successfully validated on-disk root hash`
+and had vphoned answering after 17 s.

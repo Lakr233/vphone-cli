@@ -18,6 +18,44 @@ import VPhonePatchKit
 
 @Suite("Bundled patch set catalogue")
 struct FirmwarePatchSetCatalogTests {
+    @Test func `iOS 27 point 3 hybrid-kernel display and WirelessPerception patches apply only on cloudOS 26`() throws {
+        let cases: [(ios: String, cloudOS: String, expected: Bool)] = [
+            ("27.3", "26.4", true),
+            ("27.3", "27.2", false),
+            ("27.2", "26.4", false),
+            ("27.0.1", "26.4", false),
+        ]
+        for c in cases {
+            let plan = try VPhonePatchPlan.resolve(
+                preset: FirmwarePatchSetCatalog.standardPreset,
+                patchSets: FirmwarePatchSetCatalog.bundled,
+                iOSBase: VPhoneVersion(c.ios), cloudOS: VPhoneVersion(c.cloudOS),
+            )
+            #expect(
+                plan.isEnabled("dyld-boot-iomfb_swapend") == c.expected,
+                "swapend for iOS \(c.ios) on cloudOS \(c.cloudOS)",
+            )
+            #expect(
+                plan.isEnabled(FirmwareGuestSystemPatchSet.backboardWirelessPerception) == c.expected,
+                "wirelessperception for iOS \(c.ios) on cloudOS \(c.cloudOS)",
+            )
+        }
+        for preset in [
+            FirmwarePatchSetCatalog.tvOSPreset,
+            FirmwarePatchSetCatalog.tvOS4KPreset,
+            FirmwarePatchSetCatalog.homeViewPreset,
+            FirmwarePatchSetCatalog.homePodMiniPreset,
+            FirmwarePatchSetCatalog.visionOSPreset,
+        ] {
+            let plan = try VPhonePatchPlan.resolve(
+                preset: preset,
+                patchSets: FirmwarePatchSetCatalog.bundled,
+                iOSBase: VPhoneVersion("27.3"), cloudOS: VPhoneVersion("26.4"),
+            )
+            #expect(!plan.isEnabled(FirmwareGuestSystemPatchSet.backboardWirelessPerception), "\(preset.identifier)")
+        }
+    }
+
     @Test func `Legacy startup compatibility is opt in and scoped to iOS 16`() throws {
         for id in [FirmwareGuestSystemPatchSet.ios16KeybaglessUI, FirmwareGuestSystemPatchSet.ios16Touchscreen, FirmwareGuestSystemPatchSet.ios16EphemeralStorage, FirmwareGuestSystemPatchSet.ios16Framebuffer, FirmwareGuestSystemPatchSet.ios16Surface, FirmwareGuestSystemPatchSet.ios16MachPorts, FirmwareGuestSystemPatchSet.ios16PortsLookup, FirmwareGuestSystemPatchSet.ios16Desktop, FirmwareGuestSystemPatchSet.ios16Keybag, FirmwareGuestSystemPatchSet.ios16Migration] {
             for version in ["16.6.1", "17.7", "18.6.2", "26.1", "27.1"] {
@@ -575,7 +613,7 @@ struct FirmwarePatchSetCatalogTests {
 
     @Test
     func `Extended adds the applicable manual patches except device-specific repairs`() throws {
-        for base in ["18.6.2", "26.4", "27.0", "27.1", "27.2"] {
+        for base in ["18.6.2", "26.4", "27.0", "27.1", "27.2", "27.3"] {
             let version = VPhoneVersion(base)
             let cloud = VPhoneVersion("26.4")
             let standard = try VPhonePatchPlan.resolve(
@@ -594,6 +632,11 @@ struct FirmwarePatchSetCatalogTests {
                 FirmwarePatchSetCatalog.manualOnlyPatches.contains($0.identifier)
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewProfileLookup
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewDisplayLookups
+                    && $0.identifier != FirmwareGuestDisplayPatchSet.homeViewSwapEnd
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewCampoDisplay
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewNetwork
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewWidgetFallback
+                    && $0.identifier != FirmwareGuestSystemPatchSet.homeViewHomeGesture
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewSetupBypass
                     && $0.identifier != FirmwareGuestSystemPatchSet.homeViewEnvironmentService
                     && $0.identifier != FirmwareGuestSystemPatchSet.visionOSNonfatalServices

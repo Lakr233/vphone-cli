@@ -17,6 +17,7 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
 
     public static let tvTPROPagers = "kernel-exp-tv_tpro_pagers"
     public static let cssc = "kernel-boot-cssc_emulation"
+    public static let x1ExceptionPort = "kernel-boot-x1_exception_port"
 
     /// Only applies to an iOS 27 userland.
     private static let ios27 = VPhonePatchApplicability(iOSBase: .major(27))
@@ -246,7 +247,16 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "CSSC instruction compatibility",
                 summary: "Emulates scalar CSSC instructions in user-mode exception handling, including before launchd starts, on hosts without native CSSC.",
                 target: .firmware(.kernelcache),
-                applicability: VPhonePatchApplicability(iOSBase: .major(27), cloudOS: .release(major: 26, minor: 4)),
+                applicability: VPhonePatchApplicability(iOSBase: .major(27), cloudOS: .oneOf([.release(major: 26, minor: 4), .major(27)])),
+                bootEssential: true,
+            ),
+
+            VPhonePatchDeclaration(
+                identifier: x1ExceptionPort,
+                title: "ARM64E_X1 exception port",
+                summary: "Lets launchd's ARM64E_X1 bad-instruction port pass the IPC exception-port policy in spawn port actions, so a spawn does not fail after exec and leave the task without a bank context.",
+                target: .firmware(.kernelcache),
+                applicability: VPhonePatchApplicability(iOSBase: .major(27), cloudOS: .major(27)),
                 bootEssential: true,
             ),
 

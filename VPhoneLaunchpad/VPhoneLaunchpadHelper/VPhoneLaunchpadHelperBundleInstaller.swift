@@ -6,7 +6,7 @@ import Foundation
 enum VPhoneLaunchpadHelperBundleInstaller {
     static func install(version: String, archive: FileHandle, sha256: String) throws {
         guard VPhoneLaunchpadNames.isCompatibleBundleVersion(version) else {
-            throw VPhoneLaunchpadHelperError("VPhone.bundle \(version) is not supported. Use \(VPhoneLaunchpadNames.minimumBundleVersion) or newer.")
+            throw VPhoneLaunchpadHelperError("VPhone.bundle \(version) is not supported. Use \(VPhoneLaunchpadNames.supportedBundleVersions).")
         }
         let expected = sha256.lowercased().replacingOccurrences(of: "sha256:", with: "")
         guard expected.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
@@ -36,7 +36,7 @@ enum VPhoneLaunchpadHelperBundleInstaller {
         try runTool("/usr/bin/ditto", ["-x", "-k", "--noqtn", archiveURL.path, extracted.path])
         let bundle = extracted.appendingPathComponent("VPhone.bundle", isDirectory: true)
         try requireDirectory(bundle, "The download does not contain VPhone.bundle. Download it again.")
-        for name in VPhoneLaunchpadBundleStore.pinnedExecutables + ["vphone-escalator"] {
+        for name in VPhoneLaunchpadBundleStore.pinnedExecutables {
             let executable = bundle.appendingPathComponent("Contents/MacOS/\(name)")
             try requireRegularFile(executable, "VPhone.bundle is missing \(name). Download it again.")
         }

@@ -59,7 +59,7 @@ The iPhone 17 Pro, 17 Pro Max and 18 Pro have recorded boot validation; see [Com
 Everything listed under [What changes for an iPad](ipados.md#what-changes-for-an-ipad) applies, with two differences:
 
 - The board's `/product` values replace the vphone600 placeholders the same way, but an iPhone board keeps its phone properties: Dynamic Island, reachability, OLED, volume-button geometry, CarPlay and Watch pairing come from the board instead of being removed. The patch IDs are the `devicetree-cfw-ipad_*` ones; they were named before iPhones used them.
-- LLB is not patched for the display scale. The paravirtual display's boot video word says 3x, which is already an iPhone's scale.
+- LLB is not patched for the display scale. `vphone-hv` writes the model's own scale, 3x, from `screenConfig`.
 
 ## See also
 

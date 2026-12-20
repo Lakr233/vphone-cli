@@ -5,15 +5,16 @@ import os
 
 /// Host ports carried into the guest, for the forwards in a VM's manifest.
 ///
-/// Listening happens here, in `vphone-vm`, as an ordinary unprivileged
+/// Listening happens here, in `vphone-hv`, as an ordinary unprivileged
 /// process: no pf rules, no root, and nothing left behind when the VM stops.
 /// Where an accepted client goes depends on the network:
 ///
-/// - `nat`: the Mac reaches the guest by address over the vmnet network, so a
-///   TCP client is relayed over a second socket to the guest, and a UDP client
-///   gets a connected socket of its own.
-/// - `tunnel`: no host route reaches the guest, so the client is handed to the
-///   userspace network, which presents it to the guest as a peer at the gateway.
+/// - `direct`: the Mac reaches the guest by address, so a TCP client is relayed
+///   over a second socket to the guest, and a UDP client gets a connected
+///   socket of its own.
+/// - `tunnel`: no host route reaches the guest, as in vphone-hv's `nat` and
+///   `tunnel`, so the client is handed to the userspace network, which presents
+///   it to the guest as a peer at the gateway.
 ///
 /// Threading: every field is touched only on `queue`. That is the invariant
 /// behind `@unchecked Sendable`.

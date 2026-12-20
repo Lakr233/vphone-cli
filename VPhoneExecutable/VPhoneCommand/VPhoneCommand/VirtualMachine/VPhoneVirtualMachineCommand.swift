@@ -173,13 +173,17 @@ struct VPhoneVirtualMachineInfoCommand: ParsableCommand {
             print("location: \(report.syncsHostLocation ? "on" : "off")")
             print("developer tunnel: \(report.holdsDeveloperTunnel ? "on" : "off")")
             print("hardware bluetooth: \(report.usesHardwareBluetooth ? "on" : "off")\(report.capturesBluetooth ? ", capture" : "")")
-            print("rom:   \(VPhoneBootROMOption.describe(bundle))")
-            print("seprom: \(VPhoneSEPROMOption.describe(bundle))")
             if let snapshots = try? VPhoneMachineSnapshots.list(of: bundle), !snapshots.isEmpty {
                 print("snapshots: \(snapshots.count)")
             }
             if let udid = report.udid {
                 print("udid:  \(udid)")
+            }
+            if VPhoneHypervisorBootPlanner.liveUSBMuxdSocketURL(in: bundle.url) != nil {
+                print("usbmuxd: \(VPhoneHypervisorBootPlanner.usbmuxdEnvironmentAssignment(in: bundle.url))")
+            }
+            if let usb = VPhoneHypervisorBootPlanner.liveUSBSocketURL(in: bundle.url) {
+                print("usb:   \(VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable)=\(usb.path)")
             }
             if let template = report.template {
                 print("template: \(template)")
@@ -208,8 +212,6 @@ struct VPhoneVirtualMachineNewCommand: ParsableCommand {
     @Option(name: .shortAndLong, help: "CPU cores") var cpu: UInt = 8
     @Option(name: .shortAndLong, help: "Memory (MB)") var memory: UInt64 = 8192
     @Option(name: .shortAndLong, help: "Disk size (GB)") var diskSize: UInt64 = 64
-    @Option(name: .shortAndLong, help: VPhoneBootROMOption.help) var rom: String?
-    @Option(name: .shortAndLong, help: VPhoneSEPROMOption.help) var seprom: String?
 
     func run() throws {
         let spec = VPhoneBundleOperations.NewBundleConfiguration(
@@ -217,8 +219,6 @@ struct VPhoneVirtualMachineNewCommand: ParsableCommand {
             cpuCount: cpu,
             memoryMB: memory,
             diskSizeGB: diskSize,
-            romSource: VPhoneBootROMOption.source(for: rom),
-            sepromSource: VPhoneSEPROMOption.source(for: seprom),
         )
         let bundle = try VPhoneBundleOperations.create(spec, in: lib.library)
         print("created \(bundle.url.path)")
@@ -230,14 +230,11 @@ struct VPhoneVirtualMachineNewCommand: ParsableCommand {
 struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "config",
-        abstract: "Edit VM manifest fields (cpu/memory/network/startup/rom/seprom)",
+        abstract: "Edit VM manifest fields (cpu/memory/network/startup)",
         discussion: """
         Network settings are read when the VM starts, so a change applies from the next launch.
 
-        --ip fixes the guest's address. In nat mode it must be on the Mac's shared NAT network \
-        (usually 192.168.65.0/24; 192.168.64.0/24 with --nat-peers off), and vphoned writes it into the guest. In tunnel mode, any \
-        private subnet, handed out by the VM's own DHCP. In bridged mode vphoned writes it into \
-        the guest, so give --gateway and --dns for the LAN.
+        --ip fixes the guest's address: any private subnet, handed out by the VM's own DHCP.
 
         --forward carries a host port into the guest (nat and tunnel): tcp:8022:22 listens on \
         127.0.0.1:8022, tcp:0.0.0.0:8022:22 on every address. Repeat it for more ports.
@@ -247,37 +244,23 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         this Mac. --mdns off puts the guest's own name back.
 
         --mac-name (on by default) has the guest resolve this Mac's <LocalHostName>.local \
-        at once, to the address the guest reaches the Mac at (nat: the shared network's host \
-        address, usually 192.168.65.1; tunnel: the gateway, which leads to the Mac's loopback; \
-        bridged: the Mac's address on that interface), instead of racing mDNS answers. \
-        --mac-name off withdraws it. Applied each time vphone-vm connects to the guest.
+        at once, to the address the guest reaches the Mac at (the gateway, which leads to the \
+        Mac's loopback), instead of racing mDNS answers. --mac-name off withdraws it. Applied \
+        each time vphone-hv connects to the guest.
 
-        --nat-peers (on by default) lets a nat guest and the other nat machines on this Mac \
-        reach each other, as a watch and the phone it pairs with must. --nat-peers off keeps \
-        the guest isolated: it reaches only this Mac and beyond. Applies from the next launch.
-
-        --unlock-at-startup on has vphone-vm wake the guest and dismiss its Lock Screen each time \
+        --unlock-at-startup on has vphone-hv wake the guest and dismiss its Lock Screen each time \
         vphoned starts in it: after the VM starts and after the guest reboots. Applies from the \
         next connect.
 
-        --sync-host-location on has vphone-vm forward this Mac's location to the guest while it \
+        --sync-host-location on has vphone-hv forward this Mac's location to the guest while it \
         runs, as a simulated location; macOS asks once for permission. The guest's own Location \
         Services switch is left alone: with it off, apps in the guest get no location. Applies \
         from the next start; in a VM window, Location > Sync Host Location changes it at once.
 
-        --developer-tunnel on has vphone-vm hold the guest's CoreDevice tunnel open while it runs, \
+        --developer-tunnel on has vphone-hv hold the guest's CoreDevice tunnel open while it runs, \
         by running /usr/bin/devicectl against it, so Xcode and Instruments list the guest as \
         online instead of offline. Applies from the next start; in a VM window, Diagnostics > \
         Keep Developer Tunnel Open changes it at once.
-
-        --rom openavb makes the bundle's OpenAVB the boot ROM, --rom apple Virtualization.framework's \
-        AVPBooter (the machine's own patched copy when it has one), --rom <file> any other ROM. \
-        Applies from the next start, without a restore: both ROMs load the same patched LLB. \
-        Restoring a machine that boots OpenAVB needs a bundle with OpenAVB support.
-
-        --seprom opensep makes the bundle's OpenSEP the SEP ROM, --seprom apple Virtualization.framework's \
-        AVPSEPBooter, --seprom <file> any other SEP ROM. Applies from the next start, without a \
-        restore: both load the SEP firmware the restore installed.
         """,
     )
 
@@ -287,9 +270,7 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     @Option(name: .shortAndLong, help: "Memory (MB)") var memory: UInt64?
     @Option(name: .long, help: "Elastic VirtIO balloon memory floor in MB (>= 2048, <= memory), or off")
     var memoryMin: String?
-    @Option(name: [.customShort("n"), .long], help: "Network mode: nat | bridged | tunnel | none") var network: String?
-    @Option(name: .long, help: "Host interface to bridge (bridged mode; auto-picks first if omitted)")
-    var bridgeInterface: String?
+    @Option(name: [.customShort("n"), .long], help: "Network mode: nat | tunnel | none") var network: String?
     @Option(name: .long, help: "Guest NIC MAC address: aa:bb:cc:dd:ee:ff | random | auto (a new one at next boot)")
     var mac: String?
     @Option(name: .long, help: "Fixed guest IPv4 address, address[/prefix] (default /24), or dhcp")
@@ -308,18 +289,12 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     var mdns: String?
     @Option(name: .long, help: "Have the guest resolve this Mac's .local name locally: on (default) | off")
     var macName: String?
-    @Option(name: .long, help: "Let this nat guest and the other nat machines reach each other: on (default) | off")
-    var natPeers: String?
     @Option(name: .long, help: "Unlock the guest when it starts: on | off (default)")
     var unlockAtStartup: String?
     @Option(name: .long, help: "Forward this Mac's location to the guest: on | off (default)")
     var syncHostLocation: String?
     @Option(name: .long, help: "Hold the guest's CoreDevice tunnel open for Xcode and Instruments: on | off (default)")
     var developerTunnel: String?
-    @Option(name: .long, help: VPhoneBootROMOption.help)
-    var rom: String?
-    @Option(name: .long, help: VPhoneSEPROMOption.help)
-    var seprom: String?
     @Option(name: .long, help: "Redirect tunnel-mode guest TCP through a SOCKS5 proxy: socks5://user:pass@host:port")
     var intercept: String?
     @Flag(name: .long, help: "Stop redirecting guest TCP through a proxy")
@@ -397,15 +372,6 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
             hardwareBluetooth: bluetooth.hardware,
             bluetoothCapture: bluetooth.capture,
         )
-        var current = updated
-        if let rom {
-            current = try VPhoneBootROMOption.install(rom, in: current)
-            print("boot ROM: \(VPhoneBootROMOption.describe(current)), from the next start")
-        }
-        if let seprom {
-            current = try VPhoneSEPROMOption.install(seprom, in: current)
-            print("SEP ROM: \(VPhoneSEPROMOption.describe(current)), from the next start")
-        }
         let m = updated.manifest
         // Leaving tunnel mode dropped a prior intercept rather than failing.
         if interceptResult.proxyingDisabled {
@@ -438,7 +404,6 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     private func networkEdit(vmName: String) throws -> VPhoneNetworkEdit {
         var edit = try VPhoneNetworkEdit(
             mode: network.map(Self.parseMode),
-            bridgeInterface: bridgeInterface,
             removeForwards: removeForward,
             clearForwards: clearForwards,
         )
@@ -472,12 +437,6 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         case "on": edit.resolvesMacName = true
         case "off": edit.resolvesMacName = false
         default: throw ValidationError("--mac-name takes on or off.")
-        }
-        switch natPeers?.lowercased() {
-        case nil: break
-        case "on": edit.reachesPeers = true
-        case "off": edit.reachesPeers = false
-        default: throw ValidationError("--nat-peers takes on or off.")
         }
         switch mdns?.lowercased() {
         case nil: break
@@ -566,13 +525,14 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
     {
         switch s.lowercased() {
         case "nat": return .nat
-        case "bridged": return .bridged
         case "tunnel": return .tunnel
         case "none", "off": return .off
         case "hostonly", "host-only":
-            throw ValidationError("Host-only networking is not supported. Use nat, bridged, tunnel, or none.")
+            throw ValidationError("Host-only networking is not supported. Use nat, tunnel, or none.")
+        case "bridged":
+            throw ValidationError("Bridged networking was removed in vphone 3.0. Use nat, which reaches the network through the Mac and any VPN, with --forward for ports.")
         default:
-            throw ValidationError("Unknown network mode '\(s)'. Use nat, bridged, tunnel, or none.")
+            throw ValidationError("Unknown network mode '\(s)'. Use nat, tunnel, or none.")
         }
     }
 }

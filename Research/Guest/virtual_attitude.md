@@ -15,12 +15,14 @@ and zero reset preserving the checkbox. The gyro panel is in the same submenu.
 Both share the serialized/coalesced writer and retry/reconnect model.
 UI/RPC use degrees; Core Motion uses radians. Zero is face-up, gravity (0,0,-1)
 g. Pitch is about X, roll about Y, yaw about Z: R = Rz(yaw) Rx(pitch) Ry(roll).
+The quaternion represents R. Core Motion's rotation matrix maps reference
+vectors into device coordinates using the transpose of R. Its negative third
+column gives gravity in g.
 Pitch ±90° makes Euler roll/yaw singular; quaternion/matrix remain well-defined.
 
-This is a stationary pose, independent of raw gyro simulation. Device motion
-supplies attitude, corresponding gravity, zero rotation rate/user acceleration,
-an uncalibrated zero magnetic field and invalid heading (-1). Changing angles
-does not synthesize angular velocity or UIKit/display orientation changes.
+The pose stays fixed until the editor changes it. Gyroscope updates supply
+rotationRate independently and never integrate into the pose. Heading remains
+invalid (-1). No UIKit/display orientation changes are sent.
 
 ## Injection and transport
 
@@ -37,10 +39,33 @@ DSC bytes change. This intercepts the app's public Core Motion boundary;
 it does not claim that raw gyro HID events are fused attitude samples.
 
 All four CMMotionManager device-motion start methods, stop, interval, polling,
-availability, active state and reference-frame getters are covered. Only
-XArbitraryZVertical is simulated/advertised. Corrected/magnetic/true-north
-requests keep the native path. Enable simulation before launching an app whose
+availability, active state and reference-frame getters are covered. All four
+frames (arbitrary, arbitrary corrected, magnetic north, true north) are
+simulated and advertised with the same pose. Yaw counts from the frame's X
+axis, which points north in the two north frames. Magnetic and true north
+coincide because the simulation has no declination model. Heading stays
+invalid. Other values, including combinations of frames, keep the native path.
+Enable simulation before launching an app whose
 availability check would otherwise prevent subscription.
+
+### Raw sensors
+
+Each raw sensor requires its own simulation switch. Device Attitude alone
+supplies a stationary pose and gravity (0, 0, −1 g face up). With the panel
+off, the simulated pose is face up. The Accelerometer panel adds device-axis
+acceleration to gravity. The Magnetometer panel sets the reference field.
+At +90° yaw, (20, 0, −40) µT becomes (0, −20, −40) µT. When disabled, the
+magnetometer contributes an uncalibrated zero field to CMDeviceMotion.
+
+Any one of the four panels enables CMDeviceMotion so apps can read linear
+acceleration and calibrated rates or fields independently. Disabling all four
+restores native availability. SpringBoard orientation and Core Location heading are independent.
+
+The Gyroscope panel controls body rates, via
+`com.vphone.motion.gyroscope.changed`. Each raw sensor supports polling and
+callbacks with a separate subscription per manager. Configuration writes
+change the next sample without generating extra timer ticks. Run
+`make -C VPhoneGuestComponents test-raw-motion` to exercise all three.
 
 Per-manager timers honor intervals at 1–200 Hz (unset: 60 Hz). Callbacks run on
 the app's NSOperationQueue, outside session locks. At most one simulated
@@ -53,6 +78,26 @@ retained native implementations, including native availability when disabled.
 Native stop is forwarded only for a subscription previously forwarded to
 native start. A new or purely simulated subscription never initializes native
 Core Motion by stopping it; repeated stops remain local after native shutdown.
+
+### Barometric pressure and relative altitude
+
+**Features → Motion Sensors → Barometer & Altimeter** links pressure and
+altitude using the ISA troposphere model. The `motion_altimeter` capability
+exposes `motion.altimeter.get` and `motion.altimeter.set`. The latter accepts
+`pressure_hpa` from 300 to 1100 and an optional Boolean `enabled`.
+
+Each simulated CMAltimeter subscription reports pressure in kPa once per
+second. Its first delivered sample sets the zero point for relative altitude
+in metres. Disabling simulation pauses delivery. Re-enabling it preserves
+that reference until the app restarts the subscription.
+
+Start and stop serialize on a private session per manager. Restart stops an
+active native subscription before switching to simulated delivery. Stop
+cancels the timer and pending operation immediately. A generation check
+rejects stale work after restart. The app handler runs outside the lock.
+
+Run `make -C VPhoneGuestComponents test-raw-motion` to check the baseline,
+authorization, secure decoding, pending callbacks and native start/stop balance.
 
 ### Lock order
 

@@ -104,16 +104,47 @@ public final class KernelCacheMixer {
 
     /// Throws what `mix` would for `restoreDir`, without building anything.
     /// `vm create` asks as soon as `fw prepare` finds the recipe, not at
-    /// `fw patch` after the restores.
+    /// `fw patch` after the restores. Under sudo the mix is built first, as
+    /// the invoking user (`fw kernelcache --kernelcache`), as Launchpad does.
     public static func checkMixable(restoreTree restoreDir: URL) throws {
         let input = try Self.input(forRestoreTree: restoreDir)
         let mixer = try KernelCacheMixer(recipes: .locate(), verbose: false)
         let state = try mixer.state(for: input)
         guard state != .mixed else { return }
         guard geteuid() != 0 else {
-            throw PatcherError.invalidFormat(linkInstructions)
+            guard let user = VPhoneInvokingUser.current else {
+                throw PatcherError.invalidFormat(linkInstructions)
+            }
+            try mixAsInvokingUser(user, restoreTree: restoreDir, guest: input.guest)
+            guard try mixer.state(for: input) == .mixed else {
+                throw PatcherError.invalidFormat("the kernelcache mix built as uid \(user.uid) is not in \(mixer.cacheDirectory.path)")
+            }
+            return
         }
         _ = try mixer.toolchainSource(for: input)
+    }
+
+    /// Runs this vphone-cli as the sudo user to mix `restoreDir`'s kernelcache
+    /// into that user's cache; root never runs the user's toolchain.
+    static func mixAsInvokingUser(_ user: VPhoneInvokingUser, restoreTree restoreDir: URL, guest: String) throws {
+        let kernelcache = try restoreDir.appending(path: FirmwarePipeline.manifestComponentPath("RestoreKernelCache", in: restoreDir))
+        var arguments = ["-H", "-u", "#\(user.uid)", "--", "/usr/bin/env"]
+        // sudo resets the environment; keep the override that places the cache.
+        if let root = ProcessInfo.processInfo.environment["VPHONE_ROOT"], !root.isEmpty {
+            arguments.append("VPHONE_ROOT=\(root)")
+        }
+        arguments += [VPhoneResources.runningExecutable().path, "fw", "kernelcache", "--kernelcache", kernelcache.path, "--guest", guest]
+        print("[*] Building the kernelcache mix as uid \(user.uid)")
+        fflush(stdout)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw PatcherError.invalidFormat("building the kernelcache mix as uid \(user.uid) failed with exit code \(process.terminationStatus)")
+        }
     }
 
     /// Where the kmutil that links `input` comes from; throws when none does.

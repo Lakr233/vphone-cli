@@ -52,11 +52,11 @@ Launchpad が実行されていない場合は、CLI が Launchpad を起動し�
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | コンソールログを読み取ります |
 | `vm create <name> [options]` | New Machine の処理です。下記の「マシンを作成する」をご覧ください |
 | `vm set-bundle <name> <version> [--update-environment]` | マシンを別のインストール済みバージョンに紐付けます |
-| `vm leases [--release]` | 共有 NAT ネットワーク上の DHCP リースと、それぞれを所有するマシン。`--release` は、どのライブラリのどのマシンも使っていないリースをヘルパーを通じて解放します（[MAC アドレスと IP アドレス](../networking/addresses.md)の「古い MAC が保持しているアドレス」をご覧ください） |
+| `vm leases [--release]` | 2.x のマシンが Mac の共有 NAT ネットワーク上に残した DHCP リースと、それぞれを所有するマシン。`--release` は、どのライブラリのどのマシンも使っていないリースをヘルパーを通じて解放します |
 
 注意：
 
-- `vm list` でマシンが `running` になるのは、ディスクを保持しているのが仮想マシンのプロセス（`vphone-vm`、または Virtualization の仮想マシンサービス）の場合だけです。ディスクを開いているほかのプロセス（`tail`、Spotlight、バックアップツール）は `diskOpenIn` に表示され（例：`12925 tail`）、マシンは `stopped` のままです。
+- `vm list` でマシンが `running` になるのは、ディスクを保持しているのが仮想マシンのプロセス（`vphone-hv`、または 2.x のバンドルの `vphone-vm` と Virtualization の仮想マシンサービス）の場合だけです。ディスクを開いているほかのプロセス（`tail`、Spotlight、バックアップツール）は `diskOpenIn` に表示され（例：`12925 tail`）、マシンは `stopped` のままです。
 - `vm start` は、`vphone-cli vm launch` と同じく、ディスクを開いているだけのプロセスがあっても拒否されません。そのプロセスの名前を示すメモが表示されます。
 - `vm start --wait` と `vm wait` は `--timeout` も受け付けます。
 - `vm set-bundle --update-environment` は、そのバージョンのゲスト環境も配置し直すため、マシンを停止しておく必要があります。ほかのプロセスがディスクを開いている場合は、紐付けを変更する前に、そのプロセスの名前を示して拒否されます。更新自体が失敗した場合、マシンは新しいバージョンに紐付いたままで、`vm list` には古い `guestEnvironmentBundle` が表示されたままになります。`cfw update-environment` を実行して完了させてください。
@@ -69,11 +69,11 @@ Launchpad が実行されていない場合は、CLI が Launchpad を起動し�
 | --- | --- |
 | `cfw install <name>` | CFW をインストールします。該当する場合、ヘルパーは一時的な作業ファイルを仮想マシンのライブラリの外部ボリュームに置きます |
 | `cfw update-environment <name>` | バンドルのゲストリソース（vphoned、フック用の dylib）を配置し直します。ほかには何も変わりません |
-| `cfw update-kernel <name>` | マシンの現在のパッチの選択で kernelcache にパッチを適用し直し、データを保持したまま Preboot の kernelcache と入れ替えます。インストール済みの仮想マシンでデータを保持したままカーネルパッチを変更する方法です。復元ツリーは必要ありません |
+| `cfw update-kernel <name>` | マシンの現在のパッチの選択で kernelcache にパッチを適用し直し、データを保持したまま Preboot の kernelcache と入れ替えます。インストール済みの仮想マシンでデータを保持したままカーネルパッチを変更する方法です。復元ツリーは必要ありません。システムをカスタマイズして復元したマシン（`minimal`）では、復元によってのみカーネルを変更できます |
 
 ### ゲスト
 
-`guest` コマンドと `--wait` は、マシンの `vphone.sock` を通じて動作します。このソケットはすべての起動で提供されます。2.0.9 までのバンドルでは、ウィンドウ付きで起動したマシンでのみ提供されます。
+`guest` コマンドと `--wait` は、マシンの `vphone.sock` を通じて動作します。このソケットはすべての起動で提供されます。
 
 | コマンド | 内容 |
 | --- | --- |
@@ -91,7 +91,7 @@ Launchpad が実行されていない場合は、CLI が Launchpad を起動し�
 
 ## マシンを作成する
 
-`vm create` は、`--bundle <version>` または標準のバンドルに紐付けて New Machine の処理を実行します。マシンはテンプレートから複製され、テンプレートがない場合は先に作成されます（2.9）。`--no-template` を指定すると単独で復元されます。
+`vm create` は、`--bundle <version>` または標準のバンドルに紐付けて New Machine の処理を実行します。マシンはテンプレートから複製され、テンプレートがない場合は先に作成されます。`--no-template` を指定すると単独で復元されます。
 
 ```sh
 vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
@@ -101,7 +101,7 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | --- | --- |
 | `--bundle <version>` | 標準のバンドルの代わりに、このインストール済みバージョンにマシンを紐付けます |
 | `--device <product-type>` | 別のデバイスを作成します。下記の「その他のデバイス」をご覧ください |
-| `--preset <preset>` | プリセットの名前、またはプリセットの plist のパス（2.14）。マシンはそのコピーを保持します |
+| `--preset <preset>` | プリセットの名前、またはプリセットの plist のパス。マシンはそのコピーを保持します |
 | `--block <patch>`、`--allow <patch>` | プリセットのパッチを 1 つオフまたはオンにします。繰り返し指定できます。下記の「パッチの上書き設定」をご覧ください |
 | `--no-template` | テンプレートを複製せず、マシンを単独で復元します。軽量化のスイッチのうち `--slim` だけが使えます。`on`（標準）ではマシン自身が初回セットアップ起動を行い、設定アシスタントを省略します。`off` では設定アシスタントから始まります |
 | `--slim on\|off`、`--trim …`、`--keep-languages …`、`--service-profile …`、`--remove-apps …`、`--keep-apps …` | `vphone-cli vm create` の軽量化のスイッチ。New Machine と同じく、Apple アカウントは trimmed のサービスプロファイルに従います |
@@ -120,12 +120,12 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | iPad の製品タイプ | iPadOS | [iPadOS ゲスト](../firmware/ipados.md)をご覧ください |
 | `AppleTV5,3` | Apple TV HD | 常に軽量化なしで単独で復元されます。`--preset` で別のプリセットを指定しない限り、`tvos` プリセットを使います |
 | `AppleTV14,1` | Apple TV 4K（第 3 世代） | 同様で、`tvos-4k` プリセットを使い、ユーザランドはカタログの OTA から取得します |
-| `AppleTV18,1` | Apple TV 4K（第 4 世代） | Launchpad と Core Bundle 2.13 が必要です。`tvos-4k` を選び、軽量化なしで単独で復元し、Apple TV HD のベースに重ねたフル OTA から tvOS 27.2 ベータ（`24K120`）を取得します。作成には macOS 27 が必要です。実際の起動はまだ確認されていません。[立ち上げの記録](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation)をご覧ください |
+| `AppleTV18,1` | Apple TV 4K（第 4 世代） | `tvos-4k` を選び、軽量化なしで単独で復元し、Apple TV HD のベースに重ねたフル OTA から tvOS 27.2 ベータ（`24K120`）を取得します。作成には macOS 27 が必要です。実際の起動はまだ確認されていません。[立ち上げの記録](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation)をご覧ください |
 
 さらに 2 つの場合では、ヘルパーを通じて root として手順が実行されます。
 
 - `--preset minimal`（Minimal：未変更のブートチェーン、カーネル、TXM を使い、復元前にシステムをカスタマイズします）も軽量化なしで単独で復元され、その `fw patch` はヘルパーを通じて root として実行されます。Userspace debugging のボックス（`vphone-cli fw patches` の Features にある `userspace-debugging`）は、そこに記載された各パッチに対する `--allow` です。デベロッパモードは iPhone と同じくゲスト自身で切り替えます。設定 › プライバシーとセキュリティ › デベロッパモードで再起動し、ゲストの起動中に表示される画面で確定します（`llb-exp-nvram_scrub_bypass` がこの要求を LLB に通します）。その後、無料の個人チームが Xcode でビルドした App は、Apple のサーバなしでインストールして実行できます（`filesystem-exp-internal_release_type`、iPhone と iPad）。Trusted darwinOS environment のボックス（`trusted-darwinos`、つまり `--allow filesystem-exp-trusted_darwinos`）は、iPhone または iPad を trusted darwinOS として復元し、cloudOS の cryptexctl を追加します。これにより、ゲストの実行中に cryptex をインストールできます（VM ウインドウの Apps › Install Cryptex…。[Cryptex](../machines/cryptexes.md) を参照）。ボックスの説明に、その影響が記載されています。ゲストでは Restricted Execution Mode が強制され、デベロッパモードは使えません。TXM はそこではプラットフォームコードしか実行しないため、Xcode でビルドした App は起動しません。このボックスの変更は、復元をやり直したときにのみ反映されます。
-- cloudOS に vphone600 のコンポーネントがないマシン（そのリリース自身の cloudOS、Watch、iOS 18 ゲスト）では、`fw kernelcache` があなたのユーザ権限で kernelcache ミックスを作成します。Core Bundle 2.17 以前では準備だけを行い、ヘルパーが root としてリンクします。
+- cloudOS に vphone600 のコンポーネントがないマシン（そのリリース自身の cloudOS、Watch、iOS 18 ゲスト）では、`fw kernelcache` があなたのユーザ権限で kernelcache ミックスを作成します。
 
 ### パッチの上書き設定
 
@@ -137,7 +137,7 @@ vphone-launchpad-cli exec fw patches --preset <preset>
 
 Launchpad は作成処理のバンドルからそのカタログを読み込み、どのパッチセットにも宣言されていない識別子や、ブロックと許可の両方に指定された識別子を拒否し、`fw set-patches` と同じく、プリセットと異なるものだけを保持します。その後、New Machine と同じ方法でそれらを分けます。
 
-- **ブートチェーンのパッチ**（AVPBooter、iBSS、iBEC、LLB、TXM、kernelcache、DeviceTree …）はテンプレートのキーに含まれます。Find Template はそれを適用して作られたテンプレートを探し、テンプレートの作成処理は `fw patch` の前に `fw set-patches` でそれを記録します。
+- **ブートチェーンのパッチ**（iBSS、iBEC、LLB、TXM、kernelcache、DeviceTree …）はテンプレートのキーに含まれます。Find Template はそれを適用して作られたテンプレートを探し、テンプレートの作成処理は `fw patch` の前に `fw set-patches` でそれを記録します。
 - **ゲストパッチ**はテンプレートに含まれません。複製は `fw set-patches` でそれを記録し、Apply Guest Patches の手順で、初回起動の前にヘルパーを通じて `cfw update-environment` で書き込みます。そのため、ゲストの上書き設定だけであれば、通常のテンプレートが再利用されます。
 
 結果の `patches` オブジェクトには、プリセット、`blocked` と `allowed` の上書き設定、複製に適用された `guest` の上書き設定が含まれます。`--no-template` の場合、すべての上書き設定はマシン自身の復元に反映されます。`--from` は `--block` と `--allow` を拒否します。やり直す場合は、作成処理のパッチがそのまま使われます。

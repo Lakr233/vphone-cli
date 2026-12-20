@@ -11,16 +11,69 @@ jobs:
     runs-on: xcode-27
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Toolchain versions
+        id: toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+          ncpu=$(sysctl -n hw.ncpu)
+          jobs=$(( ncpu > 8 ? 8 : (ncpu < 4 ? 4 : ncpu) ))
+          xcode_id=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{printf "%s-%s", v, b}')
+          echo "xcode_id=$xcode_id" >> "$GITHUB_OUTPUT"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+
+      - name: Cache SwiftPM SourcePackages
+        id: spm-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            .build/SourcePackages
+            .build/XcodeLaunchpad/SourcePackages
+          key: spm-packages-all-v1-${{ runner.os }}-${{ hashFiles('VPhone.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'VPhoneExecutable/**/Package.resolved', 'VPhoneDaemon/VPhoneDaemon.xcodeproj/**/Package.resolved', 'VPhoneKit/**/Package.resolved', 'VPhoneLaunchpad/**/Package.resolved') }}
+          restore-keys: |
+            spm-packages-all-v1-${{ runner.os }}-
+            spm-packages-v1-${{ runner.os }}-
+
+      - name: Restore Xcode compilation cache
+        id: cas-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/xcode-cas-release
+          key: xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ github.sha }}
+          restore-keys: |
+            xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-
 
       - name: Build VPhone.bundle
         env:
-          SWIFT_JOBS: "4"
+          SWIFT_JOBS: ${{ steps.toolchain.outputs.jobs }}
+          VPHONE_XCODE_JOBS: ${{ steps.toolchain.outputs.jobs }}
+          VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-release
         run: |
           set -o pipefail
+          spm_dir="$PWD/.build/SourcePackages"
+          mkdir -p .build "$spm_dir" "$VPHONE_CAS_PATH"
           xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
             -configuration Release -destination 'platform=macOS,arch=arm64' \
-            -derivedDataPath .build/XcodeBundle -jobs 4 build \
+            -derivedDataPath .build/XcodeBundle \
+            -clonedSourcePackagesDirPath "$spm_dir" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -jobs "$VPHONE_XCODE_JOBS" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$VPHONE_CAS_PATH" \
+            COMPILATION_CACHE_LIMIT_SIZE=3G \
+            SWIFT_ENABLE_PREFIX_MAPPING=YES \
+            SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+            CLANG_ENABLE_PREFIX_MAPPING=YES \
+            CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+            SWIFT_OTHER_PREFIX_MAPPINGS="$spm_dir=/^spm $PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
+            CLANG_OTHER_PREFIX_MAPPINGS="$spm_dir=/^spm $PWD/.build/XcodeBundle=/^dd $PWD=/^wt" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            INDEX_ENABLE_DATA_STORE=NO \
+            VPHONE_CLONED_SOURCE_PACKAGES_PATH="$spm_dir" \
+            VPHONE_XCODE_JOBS="$VPHONE_XCODE_JOBS" \
+            build \
             2>&1 | tee vphone-build.log
 
       - name: Validate and package VPhone.bundle
@@ -30,8 +83,8 @@ jobs:
           zsh VPhoneExecutable/VPhoneVirtualization/Build/ValidateBundle.sh "$bundle"
           zsh scripts/stage-package-notices.zsh --check "$bundle/Contents/Resources/Licenses/packages" --require-notices
           # Xcode before 27 drops arm64e.x1 without a warning, and M6 hosts
-          # need that slice of the AMFI allowlist tool and the kmutil shim.
-          for name in vphone-escalator libvphone-kmutil-shim.dylib; do
+          # need that slice of the kmutil shim.
+          for name in libvphone-kmutil-shim.dylib; do
             archs=" $(lipo -archs "$bundle/Contents/MacOS/$name") "
             for arch in arm64e arm64e.x1; do
               [[ "$archs" == *" $arch "* ]] || { echo "::error::$name lacks $arch"; exit 1; }
@@ -40,12 +93,30 @@ jobs:
           ditto -c -k --keepParent "$bundle" "VPhone-${GITHUB_SHA}.zip"
 
       - name: Build vphone-launchpad.app
+        env:
+          VPHONE_XCODE_JOBS: ${{ steps.toolchain.outputs.jobs }}
+          VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-release
         run: |
           set -o pipefail
+          mkdir -p .build "$VPHONE_CAS_PATH"
           xcodebuild -project VPhoneLaunchpad/VPhoneLaunchpad.xcodeproj \
             -scheme VPhoneLaunchpad -configuration Release \
             -destination 'platform=macOS,arch=arm64' \
-            -derivedDataPath .build/XcodeLaunchpad build \
+            -derivedDataPath .build/XcodeLaunchpad \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -jobs "$VPHONE_XCODE_JOBS" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$VPHONE_CAS_PATH" \
+            COMPILATION_CACHE_LIMIT_SIZE=3G \
+            SWIFT_ENABLE_PREFIX_MAPPING=YES \
+            SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+            CLANG_ENABLE_PREFIX_MAPPING=YES \
+            CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+            SWIFT_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeLaunchpad/SourcePackages=/^spm $PWD/.build/XcodeLaunchpad=/^dd $PWD=/^wt" \
+            CLANG_OTHER_PREFIX_MAPPINGS="$PWD/.build/XcodeLaunchpad/SourcePackages=/^spm $PWD/.build/XcodeLaunchpad=/^dd $PWD=/^wt" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            INDEX_ENABLE_DATA_STORE=NO \
+            build \
             2>&1 | tee launchpad-build.log
 
       - name: Package unsigned vphone-launchpad.app
@@ -56,7 +127,7 @@ jobs:
           ditto -c -k --keepParent "$app" "vphone-launchpad-${GITHUB_SHA}.zip"
 
       - name: Upload Release packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vphone-release-${{ github.sha }}
           path: |
@@ -65,9 +136,26 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Prune Xcode compilation cache
+        if: steps.cas-cache.outputs.cache-hit != 'true'
+        env:
+          VPHONE_CAS_PATH: ${{ runner.temp }}/xcode-cas-release
+        run: |
+          for sub in builtin generic; do
+            [ -d "$VPHONE_CAS_PATH/$sub" ] && xcrun llvm-cas --cas "$VPHONE_CAS_PATH/$sub" --prune || true
+          done
+
+      - name: Save Xcode compilation cache
+        if: steps.cas-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/xcode-cas-release
+          key: xcode-cas-release-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-${{ github.sha }}
+
       - name: Upload build logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vphone-package-logs-${{ github.sha }}
           path: |

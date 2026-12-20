@@ -110,6 +110,9 @@ char * _Null_unspecified vp_visionos_immersion_copy_json(double level, bool appl
 /// safe to call more than once; returns false (injection then stays a no-op)
 /// on bases that do not expose the private symbols.
 bool vp_hid_load(void);
+/// Register a HID touchscreen on an iPhone or iPad guest that has none, the
+/// route backboardd needs for injected touches (vphoned_touchscreen.m).
+void vp_touchscreen_start(void);
 /// Register the opt-in iOS 16 lab's missing main touchscreen service.
 void vp_ios16_touchscreen_start(void);
 /// Maintain the explicitly selected fresh ephemeral lab's UI-only lease.
@@ -150,6 +153,8 @@ int vp_display_swap(double position, double durationSeconds, int deviceOrientati
 /// Publish the device orientation (1 portrait … 4 landscape-right) for the
 /// device state DeviceHub reads (libdevicehubfix in dtdeviceinfod).
 void vp_device_orientation_publish(int deviceOrientation);
+/// Whether this guest is a foldable product (iPhone Duo).
+bool vp_devicehub_is_foldable(void);
 /// Whether this guest's CoreMotion has a foldable's angle and device-state
 /// capabilities (the foldable product-id). Then locationd relays the virtual
 /// hinge's host controls into CoreMotion and SpringBoard reads its pose from
@@ -288,6 +293,10 @@ bool vp_hinge_note(double angleDegrees);
 /// out-of-range request.
 BOOL vp_hinge_sweep(double targetDegrees, double durationMs, int profile, int orientation);
 NSDictionary * _Null_unspecified vp_attitude_get(void);
+NSDictionary * _Null_unspecified vp_altimeter_get(void);
+BOOL vp_altimeter_set(double pressure, bool enabled);
+NSDictionary * _Null_unspecified vp_vector_get(bool magnetic);
+BOOL vp_vector_set(bool magnetic, double x, double y, double z, bool enabled);
 BOOL vp_attitude_set(double roll, double pitch, double yaw, bool enabled);
 
 /// Snapshot-local nested accessibility tree, using actual private iOS child links.

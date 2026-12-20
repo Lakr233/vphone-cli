@@ -1,6 +1,6 @@
 # Tunnel mode
 
-Use `tunnel` mode when the Mac's traffic goes through a VPN or a proxy app and the guest's traffic must go the same way. In `nat` and `bridged`, the guest's packets bypass the VPN.
+Use `tunnel` mode to send the guest's connections through a SOCKS5 proxy, so a tool on the Mac can observe or filter them. Otherwise it works like `nat`: both run the guest's network inside `vphone-hv`, so in either mode the guest's traffic follows a VPN or proxy app on the Mac. The sections on what the guest sees, the limits and how it works apply to `nat` as well.
 
 ## Turn it on
 
@@ -10,7 +10,7 @@ Stop the machine, then:
 vphone-cli vm config <name> --network tunnel
 ```
 
-In Launchpad, pick `tunnel` in the Network section of the machine's Settings…. The bundle must list `tunnel` in `vphone-cli vm config --help`; an older bundle rejects it.
+In Launchpad, pick `tunnel` in the Network section of the machine's Settings….
 
 ## Check that it works
 
@@ -28,10 +28,10 @@ In Launchpad, pick `tunnel` in the Network section of the machine's Settings….
    vphone-launchpad-cli guest rpc <name> apps.open_url '{"url":"https://example.com"}'
    ```
 
-4. On the Mac, check that the connections belong to `vphone-vm` and use the VPN's address:
+4. On the Mac, check that the connections belong to `vphone-hv` and use the VPN's address:
 
    ```sh
-   lsof -nP -a -i -p "$(pgrep -f 'vphone-vm.*<name>')"
+   lsof -nP -a -i -p "$(pgrep -f 'vphone-hv.*<name>')"
    ```
 
 ## What the guest sees
@@ -74,7 +74,7 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --int
 
 Both flags require `--intercept` in `tunnel` mode. Each guest UDP flow costs one proxy association. Interception fails closed: if the proxy refuses or cannot be reached for an association, the datagram is dropped and is never sent through a direct socket. `vphone-cli vm info <name>` shows `udp` and `dns <ip>` when active. Turn them off with `--no-intercept-udp` and `--no-intercept-dns`; `--no-intercept` also clears both.
 
-A bundle older than 2.17.2 ignores `intercept` and connects the guest directly, so the guest's traffic skips the proxy without an error. `vm config` from such a bundle also drops the setting from the VM manifest when it saves. Use 2.17.2 or later with an intercepted machine.
+vphone 2.x releases before 2.17.2 ignore `intercept` and drop it from the VM manifest when they save; do not open an intercepted machine with one.
 
 ### Credentials
 
@@ -97,15 +97,13 @@ A VM started from Launchpad gets Launchpad's environment, which does not have th
 ## Limits
 
 - **IPv4 only.** The guest gets no IPv6 address, and IPv6 traffic is dropped.
-- **Outbound only, apart from forwarded ports.** Nothing on the Mac or the LAN can reach the guest through this network except the ports listed under [Port forwarding](port-forwarding.md). USB access (`iproxy`, `ideviceinstaller`) and `vphone.sock` do not use the guest network, so they still work. A `.local` name also reaches the guest over its USB link; see [Names on the network](names.md).
+- **Outbound only, apart from forwarded ports.** Nothing on the Mac or the LAN can reach the guest through this network except the ports listed under [Port forwarding](port-forwarding.md). USB access (`iproxy`, `ideviceinstaller`) and `vphone.sock` do not use the guest network, so they still work. The guest is not on the Mac's own usbmuxd: point those tools at the machine's with `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock`, which `vphone-cli vm info <name>` prints while the machine runs.
 - **Ping reaches the gateway only.** ICMP to the internet is not forwarded, so `ping 1.1.1.1` in the guest fails even while TCP and UDP work.
-- **Throughput is limited by `vphone-vm`.** Every packet is handled in that process. Downloads and video work, but `nat` is faster when no VPN is involved.
+- **Throughput is limited by `vphone-hv`.** Every packet is handled in that process. Downloads and video work.
 
 ## How it works
 
-When a VPN owns the Mac's default route (WireGuard, Cloudflare WARP, or a proxy app in TUN mode such as Surge or Clash), packets that `nat` and `bridged` send out through a physical interface skip the VPN. They leave unencrypted, or not at all.
-
-In `tunnel` mode the guest's network card is implemented inside `vphone-vm`. It answers DHCP, ARP and ping for the gateway, and turns each guest TCP connection and UDP flow into a normal socket on the Mac. Those sockets follow the Mac's routing table like any other app's, so the VPN carries them. It needs no root, no new network interface and no change to the Mac's network settings.
+In `nat` and `tunnel` modes the guest's network card is implemented inside `vphone-hv`. It answers DHCP, ARP and ping for the gateway, and turns each guest TCP connection and UDP flow into a normal socket on the Mac. Those sockets follow the Mac's routing table like any other app's, so a VPN that owns the Mac's default route (WireGuard, Cloudflare WARP, or a proxy app in TUN mode such as Surge or Clash) carries them. It needs no root, no new network interface and no change to the Mac's network settings.
 
 ## See also
 

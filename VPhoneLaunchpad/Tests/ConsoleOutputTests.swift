@@ -10,11 +10,11 @@ struct ConsoleOutputTests {
         precondition(condition, "line \(line): \(message())")
     }
 
-    static func main() {
+    static func main() async throws {
         splitter()
         panicLines()
         newlines()
-        writer()
+        try await writer()
         print("Console output tests passed: line splitting, panic lines, newline translation, log writer")
     }
 
@@ -232,25 +232,23 @@ struct ConsoleOutputTests {
 
     /// The writer keeps every line, in order, however many arrive at once,
     /// and the last twelve for error details.
-    static func writer() {
+    static func writer() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("console-output-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("create.log")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("previous restore failed\n".utf8).write(to: url)
         let writer = VPhoneLaunchpadLogWriter(url: url)
+        expect(await writer.flush(), "the replacement log is ready")
+        expect(try Data(contentsOf: url).isEmpty, "a follower cannot read the earlier restore")
         let count = 20000
         DispatchQueue.concurrentPerform(iterations: 4) { worker in
             for index in 0 ..< count / 4 {
                 writer.write("\(worker) \(index)")
             }
         }
-        var text = ""
-        for _ in 0 ..< 500 {
-            text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-            if text.split(separator: "\n").count == count {
-                break
-            }
-            Thread.sleep(forTimeInterval: 0.01)
-        }
+        expect(await writer.flush(), "the last batch is ready")
+        let text = try String(contentsOf: url, encoding: .utf8)
         let lines = text.split(separator: "\n")
         expect(lines.count == count, "\(lines.count) of \(count) lines written")
         expect(text.hasSuffix("\n"), "every line ends with a line feed")

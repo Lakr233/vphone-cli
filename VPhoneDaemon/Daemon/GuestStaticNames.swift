@@ -45,6 +45,7 @@ final class GuestStaticNames: @unchecked Sendable {
     private let queue = DispatchQueue(label: "vphoned.static-names")
     private var connection: DNSServiceRef?
     private var entries: [Entry] = []
+    private var explicitlyConfigured = false
     /// On the data volume, which survives reboots; the system volume is sealed.
     private static let savePath = "/var/root/Library/Preferences/com.vphone.vphoned.static-names.plist"
 
@@ -55,6 +56,10 @@ final class GuestStaticNames: @unchecked Sendable {
     /// Replace every record with `entries` (`[{address, names}]`, IPv4 only).
     /// An empty list withdraws them all.
     func set(_ list: [[String: Any]]) throws -> [String: Any] {
+        try apply(list, isStartupRestore: false)
+    }
+
+    private func apply(_ list: [[String: Any]], isStartupRestore: Bool) throws -> [String: Any] {
         var wanted: [Entry] = []
         for item in list {
             guard let address = item["address"] as? String, Self.ipv4Bytes(address) != nil,
@@ -69,6 +74,12 @@ final class GuestStaticNames: @unchecked Sendable {
         }
 
         return try lock.withLock {
+            if isStartupRestore, explicitlyConfigured {
+                return ["entries": entries.map { ["address": $0.address, "names": $0.names] }, "changed": false]
+            }
+            if !isStartupRestore {
+                explicitlyConfigured = true
+            }
             guard wanted != entries else {
                 return ["entries": list, "changed": false]
             }
@@ -115,12 +126,13 @@ final class GuestStaticNames: @unchecked Sendable {
     /// Register the saved names at startup. mDNSResponder can come up after
     /// vphoned, so a failure is retried for a few minutes.
     func restoreOnStartup(attempt: Int = 0) {
+        if lock.withLock({ explicitlyConfigured }) { return }
         guard let data = FileManager.default.contents(atPath: Self.savePath),
               let list = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [[String: Any]],
               !list.isEmpty
         else { return }
         do {
-            _ = try set(list)
+            _ = try apply(list, isStartupRestore: true)
             NSLog("vphoned: %d static names restored", list.count)
         } catch {
             guard attempt < 60 else {

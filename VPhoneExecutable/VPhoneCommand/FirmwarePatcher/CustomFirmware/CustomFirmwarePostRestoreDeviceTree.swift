@@ -66,6 +66,74 @@ public enum CustomFirmwarePostRestoreDeviceTree {
 
     // MARK: - File-level patching
 
+    /// Runtime part of system-bluetoothd-exp-hci_transport. The controller
+    /// is selected at boot, long after the guest image was installed.
+    @discardableResult
+    public static func synchronizeBluetooth(at url: URL, address: Data?) throws -> Outcome {
+        try rewrite(at: url, dryRun: false, verbose: false) { blob in
+            let (updated, delta) = try withBluetoothAddress(blob, address: address)
+            guard updated != blob else { return (blob, [], blob.count) }
+            let change = Change(property: "Bluetooth address", before: "previous", after: address == nil ? "syscfg" : "controller")
+            return (updated, [change], blob.count + delta)
+        }
+    }
+
+    /// Only claim the two known vphone600 placeholders together. A marker
+    /// lets us distinguish an override we own from a board's fixed address.
+    static func withBluetoothAddress(_ blob: Data, address: Data?) throws -> (Data, Int) {
+        let root = try parseTree(blob, label: "Bluetooth DT")
+        let marker = "vphone-bt-address"
+        let chosenKey = "mac-address-bluetooth0"
+        let localKey = "local-mac-address"
+        let chosenSource = Data("macaddr/btaddr,syscfg/BMac/6\0".utf8)
+        let localSource = Data("syscfg/BMac/6,zeroes/6\0".utf8)
+        func child(_ parent: DeviceTreePatcher.DTNode, _ name: String) throws -> DeviceTreePatcher.DTNode {
+            let nodes = parent.children.filter { nodeName($0) == name }
+            guard nodes.count == 1 else { throw PatcherError.patchSiteNotFound("Expected one DT node \(name)") }
+            return nodes[0]
+        }
+        let chosen = try child(root, "chosen")
+        let bluetooth = try child(child(root, "arm-io"), "bluetooth")
+        let markers = bluetooth.properties.filter { $0.name == marker }
+        if address == nil, markers.isEmpty { return (blob, 0) }
+        let invalid = PatcherError.patchVerificationFailed("Unexpected Bluetooth device tree properties")
+        guard chosen.properties.filter({ $0.name == chosenKey }).count == 1,
+              bluetooth.properties.filter({ $0.name == localKey }).count == 1,
+              markers.count <= 1 else { throw invalid }
+        let first = try property(chosen, named: chosenKey)
+        let second = try property(bluetooth, named: localKey)
+        if let current = markers.first {
+            guard current.flags == 0, current.length == 6,
+                  first.flags == 0, first.value == current.value,
+                  second.flags == 0, second.value == current.value else { throw invalid }
+            if current.value == address { return (blob, 0) }
+        } else {
+            guard first.flags == 0x8000, first.value == chosenSource,
+                  second.flags == 0x8000, second.value == localSource else { throw invalid }
+        }
+        let delta = 36 + 3 * align4(6) - align4(chosenSource.count) - align4(localSource.count)
+        if let address {
+            guard address.count == 6, !address.allSatisfy({ $0 == 0 }), !address.allSatisfy({ $0 == 0xff })
+            else { throw PatcherError.invalidFormat("Invalid Bluetooth controller address") }
+            first.flags = 0
+            second.flags = 0
+            first.value = address
+            second.value = address
+            if let current = markers.first {
+                current.value = address
+            } else {
+                bluetooth.properties.append(.init(name: marker, flags: 0, value: address, valueOffset: 0))
+            }
+            return (serializeNode(root), markers.isEmpty ? delta : 0)
+        }
+        first.flags = 0x8000
+        first.value = chosenSource
+        second.flags = 0x8000
+        second.value = localSource
+        bluetooth.properties.removeAll { $0.name == marker }
+        return (serializeNode(root), -delta)
+    }
+
     @discardableResult
     public static func enableVirtualUSBDriverKit(at url: URL, dryRun: Bool = false, verbose: Bool = true) throws -> Outcome {
         try rewrite(at: url, dryRun: dryRun, verbose: verbose) { blob in

@@ -44,15 +44,18 @@ extension GuestAPI {
         ]
     }
 
-    /// `{profile: "trimmed"|"none", groups?, allow?}`. Disables what the
-    /// profile selects and is not yet disabled, turns back on what it disabled
-    /// earlier and no longer selects, records what it owns, and leaves every
-    /// other override alone. Idempotent: a second call changes nothing.
+    /// `{profile: "trimmed"|"none", groups?, allow?, disable?}`. Disables what
+    /// the profile selects and is not yet disabled, turns back on what it
+    /// disabled earlier and no longer selects, records what it owns, and leaves
+    /// every other override alone. `allow` keeps labels; `disable` trims labels
+    /// outside the selected groups. Idempotent: a second call with the same
+    /// arguments changes nothing.
     static func applyServiceProfile(_ params: [String: Any]) throws -> [String: Any] {
         let profile = try string(params, "profile")
         let extraGroups = try stringList(params, "groups")
         let allow = try stringList(params, "allow")
-        for label in allow {
+        let disable = try stringList(params, "disable")
+        for label in allow + disable {
             try validateServiceLabel(label)
         }
 
@@ -63,10 +66,13 @@ extension GuestAPI {
         let selection: GuestServiceProfile.Selection
         do {
             selection = try GuestServiceProfile.select(
-                profile: profile, iosMajor: major, extraGroups: extraGroups, allow: allow,
+                profile: profile, iosMajor: major, extraGroups: extraGroups, allow: allow, disable: disable,
             )
         } catch let failure as GuestServiceProfile.Failure {
-            throw GuestAPIError.invalidRequest(failure.description, hint: "profile is trimmed or none; group names must be in the trimmed service list for this iOS version")
+            throw GuestAPIError.invalidRequest(
+                failure.description,
+                hint: "profile is trimmed or none; group names must be in the trimmed service list for this iOS version; disable entries must be launchd labels",
+            )
         }
         let previous = GuestServiceProfile.readRecord()
         let overrides = try disabledServiceOverrides()["disabled"] as? [String: Bool] ?? [:]
@@ -101,7 +107,7 @@ extension GuestAPI {
         let owned = GuestServiceProfile.owned(after: change, failedDisable: failedDisable, failedEnable: failedEnable)
         let record = GuestServiceProfile.Record(
             profile: profile, listVersion: GuestServiceProfile.listVersion, iosMajor: major,
-            groups: selection.groups, allow: selection.allowed, labels: owned, updated: Date(),
+            groups: selection.groups, allow: selection.allowed, extra: selection.extra, labels: owned, updated: Date(),
         )
         do {
             try GuestServiceProfile.writeRecord(record)
@@ -126,6 +132,7 @@ extension GuestAPI {
                 GuestServiceProfile.Skip(label: $0, reason: GuestServiceProfile.neverDisabledReason)
             }).map { ["label": $0.label, "reason": $0.reason] },
             "allowed": selection.allowed,
+            "extra": selection.extra,
             "failed": failed,
             "owned": owned.count,
             "reboot_required": !disabled.isEmpty || !enabled.isEmpty || !pending.isEmpty,

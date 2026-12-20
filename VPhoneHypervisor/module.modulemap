@@ -1,0 +1,4 @@
+module VPhoneHypervisorEmbed {
+    header "vphone_hv_embed.h"
+    export *
+}

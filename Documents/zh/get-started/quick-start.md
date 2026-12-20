@@ -4,7 +4,7 @@
 
 ## 用 Launchpad 设置
 
-1. 从[最新版本](https://github.com/Lakr233/vphone-cli/releases/latest)下载 `vphone-launchpad-<version>-notarized.zip`，解压并打开。并非每个版本都经过公证。如果最新版本没有 `-notarized` 文件，请在[下载](downloads.md)中选择一个已公证的版本。
+1. 从[最新版本](https://github.com/Lakr233/vphone-cli/releases/latest)下载 `vphone-launchpad-<version>-notarized.zip`，解压并打开。并非每个版本都经过公证。如果最新版本没有 `-notarized` 文件，请在[下载](downloads.md)中选择一个已公证的 3.0.x 版本，或者下载普通的 `vphone-launchpad-<version>.zip`，并通过**仍要打开**打开它。2.x 的 Launchpad 无法与 3.0 搭配使用。
 2. 在 **Host Setup**（宿主机设置）中授予开发者工具权限，并安装辅助程序。
 3. 在 **Core Bundle** 中点击 **Download and Install**（下载并安装）。
 4. 在 **Machines**（虚拟机）中点击 **New Machine**（新建虚拟机），选择固件组合，然后点击 **Create**（创建）。
@@ -13,13 +13,14 @@ Launchpad 会下载固件、打补丁、恢复系统并启动虚拟机。要使�
 
 ## 让 Agent 代劳
 
-如果你在这台 Mac 上使用编程 Agent（Claude Code、Codex 等），可以直接粘贴下面的提示词，不必手动操作。Agent 会读取 vphone skill，检查哪些已经设置好，安装 Launchpad 和 `VPhone.bundle`；遇到需要你处理的步骤（例如输入管理员密码，或在 macOS 恢复中进行更改）时会停下来询问。
+如果你在这台 Mac 上使用编程 Agent（Claude Code、Codex 等），可以直接粘贴下面的提示词，不必手动操作。Agent 会读取 vphone skill，检查哪些已经设置好，安装 Launchpad 和 `VPhone.bundle`；遇到需要你处理的步骤（例如输入管理员密码）时会停下来询问。
 
 ```text
 在这台 Mac 上设置 vphone。先阅读这个 skill：
 https://raw.githubusercontent.com/Lakr233/vphone-cli/main/Skills/vphone-guest-control/SKILL.md
 以及它在 references/（同一目录）下链接的文件，然后照着做：
-安装最新的已公证 vphone-launchpad（并非每个 release 都有 -notarized 压缩包），
+安装最新的 vphone-launchpad 3.0.x，有已公证版本就用已公证版本（否则用普通压缩包；
+如果是 M1 或 M2 的 Mac，就停下来告诉我改用 2.x），
 把 vphone-launchpad-cli 加到 PATH，安装与 Launchpad 系列一致的 VPhone.bundle，
 并运行 `vphone-launchpad-cli status` 检查。不要修改 SIP、boot-args 或任何其他
 宿主机安全设置；在我确认固件和可用磁盘空间之前，不要创建虚拟机。遇到需要我

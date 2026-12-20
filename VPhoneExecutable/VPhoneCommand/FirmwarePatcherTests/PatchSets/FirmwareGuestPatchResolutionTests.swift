@@ -212,14 +212,21 @@ struct FirmwareGuestPatchResolutionTests {
         }
     }
 
-    @Test func `HomeView keeps native setup and its bypass is an explicit reversible selection`() throws {
+    @Test(arguments: ["27.2", "27.3"])
+    func `HomeView keeps native setup and its bypass is an explicit reversible selection`(version: String) throws {
         let plan = try VPhonePatchPlan.resolve(
             preset: FirmwarePatchSetCatalog.homeViewPreset, patchSets: FirmwarePatchSetCatalog.bundled,
-            iOSBase: VPhoneVersion("27.2"), cloudOS: VPhoneVersion("26.4")
+            iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4")
         )
         #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewProfileLookup))
         #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewDisplayLookups))
-        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.tvOTAUserland))
+        #expect(plan.isEnabled("dyld-boot-iomfb_force_kern"))
+        #expect(plan.isEnabled(FirmwareGuestDisplayPatchSet.homeViewSwapEnd) == (version == "27.3"))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewCampoDisplay) == (version == "27.3"))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewNetwork) == (version == "27.3"))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewWidgetFallback) == (version == "27.3"))
+        #expect(plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewHomeGesture) == (version == "27.3"))
+        #expect(plan.isEnabled("devicetree-cfw-homeview_touch"))
         #expect(plan.isEnabled("system-extensions-boot-gpu_bundle"))
         #expect(!plan.isEnabled(FirmwareGuestSystemPatchSet.homeViewSetupBypass))
         #expect(FirmwareGuestPatchResolution.unvalidatedHomeViewGuestPatches(enabled: plan.enabled).isEmpty)
@@ -435,7 +442,7 @@ struct FirmwareGuestPatchResolutionTests {
             (FirmwarePatchSetCatalog.homePodMiniPreset, { FirmwareGuestPatchResolution.unvalidatedHomePodGuestPatches(enabled: $0) }),
         ]
         for (preset, unvalidated) in gates {
-            for version in ["26.5", "26.6", "27.0", "27.2"] {
+            for version in ["26.5", "26.6", "27.0", "27.2", "27.3"] {
                 let plan = try VPhonePatchPlan.resolve(
                     preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
                     iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4"),

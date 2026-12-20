@@ -107,7 +107,7 @@ struct KernelCSSCTests {
     #endif
 
     @Test func `gate is narrow and presets retain their exclusions`() throws {
-        for (base, cloud, expected) in [("27.1", "26.4", true), ("26.7", "26.4", false), ("27.1", "26.5", false)] {
+        for (base, cloud, expected) in [("27.1", "26.4", true), ("27.2", "27.2", true), ("26.7", "26.4", false), ("27.1", "26.5", false), ("26.7", "27.2", false)] {
             let plan = try VPhonePatchPlan.resolve(preset: FirmwarePatchSetCatalog.standardPreset,
                 patchSets: FirmwarePatchSetCatalog.bundled, iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion(cloud))
             #expect(plan.isEnabled(FirmwareKernelCustomFirmwarePatchSet.cssc) == expected)

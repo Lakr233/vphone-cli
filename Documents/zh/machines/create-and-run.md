@@ -26,7 +26,7 @@ vphone-cli vm create myphone \
 创建过程依次经过以下阶段：准备、固件补丁、在线 DFU 恢复、在宿主机上装载并安装 CFW、首次图形界面启动。
 
 - 需要联网获取恢复票据。
-- 安装 CFW 需要 root 权限。bundle 不带授权对话框或提权辅助程序，因此需要你自己提供 root 权限。
+- `vm create` 以你的身份运行，不需要 `sudo`。它不以 root 挂载客户机磁盘，卸载磁盘后再把客户机文件的所有者和权限写回磁盘映像。用 `sudo` 运行也仍然可以。
 - 默认虚拟磁盘为 64 GB。
 
 成功时会以 `[+] First boot: vphoned ping succeeded.` 和 `CFW VM created; vphoned connected. Guest user environment is untouched.` 结束。之后虚拟机会停止：这次 ping 证明 vphoned 在该次启动中作出了响应，同时不会留下运行中的虚拟机。
@@ -41,7 +41,7 @@ vphone-cli vm create myphone \
 | `--preset` | 补丁预设名称，或预设 plist 的路径（默认 `standard`）。运行 `fw patches` 查看每个预设应用哪些补丁。 |
 | `--cpu` | CPU 核心数（默认 8）。 |
 | `--memory` | 内存，单位为 MB（默认 8192）。 |
-| `--network` | `nat`（默认）、`bridged`、`tunnel` 或 `none`。 |
+| `--network` | `nat`（默认）、`tunnel` 或 `none`。 |
 | `--unlock-at-startup` | `on` 或 `off`（默认）。 |
 | `--no-template` | 单独构建虚拟机，不从模板克隆。 |
 | `--skip-first-boot` | 跳过最后的启动，适用于由调用方自行启动虚拟机的情况。 |
@@ -52,7 +52,7 @@ vphone-cli vm create myphone \
 
 ### 模板
 
-默认情况下，流程会先构建一个[模板](../storage/templates.md)，再从模板克隆出虚拟机。之后对同一设备、同一 iOS 和 cloudOS 构建版本、同一预设和磁盘大小运行 `vm create` 时，会直接从该模板克隆，不再重新恢复。传入 `--no-template` 可单独构建虚拟机。
+默认情况下，流程会先构建一个[模板](../storage/templates.md)，再从模板克隆出虚拟机。之后对同一设备、同一 iOS 和 cloudOS 构建版本、同一预设、磁盘大小和 `VPhone.bundle` 系列运行 `vm create` 时，会直接从该模板克隆，不再重新恢复；换了新系列（例如从 2.x 换到 3.0）则会构建新模板。传入 `--no-template` 可单独构建虚拟机。
 
 ### 补丁与固件准备
 
@@ -81,7 +81,7 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 客户机停止后虚拟机即结束；如果 15 秒后仍未停止，也会结束。vphoned 无法代为响应的客户机（例如处于 DFU 或仍在启动中）会像拔掉电源一样立即关闭。再按一次 Control-C 会直接关闭，不再等待。
 
-`vm stop` 只向虚拟机自己的进程发送信号，即 `vphone-vm` 和 Virtualization 的虚拟机服务。其他打开了磁盘的程序（例如正在计算磁盘大小的 Launchpad、聚焦或备份工具）会被列出名称，但不会被终止。无论虚拟机是因 SIGINT 退出还是被强制终止，`vm stop` 随后都会等待约 3 秒（另加每次查找所用的时间），让它的进程退出，并释放该虚拟机的磁盘、SEP 存储和 nvram 文件以及控制套接字。如果仍有这样的进程未退出，或控制套接字仍在使用中，`vm stop` 会在标准错误中列出它并以 1 退出；否则输出 `stopped` 并以 0 退出。
+`vm stop` 只向虚拟机自己的进程发送信号：`vphone-hv`，以及仍在 2.x bundle 下运行的虚拟机的 `vphone-vm` 和 Virtualization 的虚拟机服务。其他打开了磁盘的程序（例如正在计算磁盘大小的 Launchpad、聚焦或备份工具）会被列出名称，但不会被终止。无论虚拟机是正常关机、因 SIGINT 退出还是被强制终止，`vm stop` 随后都会等待约 3 秒（另加每次查找所用的时间），让它的进程退出，并释放该虚拟机的磁盘、SEP 存储和 nvram 文件以及控制套接字。如果仍有这样的进程未退出，或控制套接字仍存在，`vm stop` 会在标准错误中列出它并以 1 退出；否则输出 `stopped` 并以 0 退出。
 
 ## 控制套接字
 

@@ -87,8 +87,8 @@ struct ResourcesTests {
     /// the property that made the interpreter ladder removable.
     @Test func `sibling executable sits beside the running image`() {
         let me = VPhoneResources.runningExecutable()
-        let sibling = VPhoneResources.siblingExecutable("vphone-vm")
+        let sibling = VPhoneResources.siblingExecutable("vphone-hv")
         #expect(sibling.deletingLastPathComponent().path == me.deletingLastPathComponent().path)
-        #expect(sibling.lastPathComponent == "vphone-vm")
+        #expect(sibling.lastPathComponent == "vphone-hv")
     }
 }

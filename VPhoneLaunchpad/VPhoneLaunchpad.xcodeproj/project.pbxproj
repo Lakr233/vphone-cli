@@ -47,7 +47,7 @@
 /* End PBXFileReference section */
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		5A10000000000000000000CE /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (VPhoneLaunchpadControl.swift, VPhoneLaunchpadLauncherPolicy.swift, ); target = 5A1000000000000000000012 /* VPhoneLaunchpadHelper */; };
-		5A10000000000000000000EE /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (VPhoneLaunchpadControl.swift, VPhoneLaunchpadHelperProtocol.swift, VPhoneLaunchpadHostPolicy.swift, VPhoneLaunchpadLineReader.swift, ); target = 5A10000000000000000000E4 /* VPhoneLaunchpadLauncher */; };
+		5A10000000000000000000EE /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (VPhoneLaunchpadControl.swift, VPhoneLaunchpadHelperProtocol.swift, VPhoneLaunchpadLineReader.swift, ); target = 5A10000000000000000000E4 /* VPhoneLaunchpadLauncher */; };
 		5A10000000000000000000EF /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (VPhoneLaunchpadLauncherPolicy.swift, ); target = 5A10000000000000000000C4 /* VPhoneLaunchpadCLI */; };
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 /* Begin PBXFileSystemSynchronizedRootGroup section */

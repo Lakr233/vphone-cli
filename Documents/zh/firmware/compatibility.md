@@ -19,6 +19,8 @@ vphone-cli fw catalog
 | --- | --- | --- | --- |
 | PR #486 | `17,3_26.6.2_23G90` | `26.4-23E5207q` | JB 补丁、恢复、CFW、启动、vphoned ping |
 | PR #486 | `17,3_27.0_24A435` | `26.4-23E5207q` | JB 补丁、恢复、CFW、启动、vphoned ping |
+| Launchpad CLI | `17,3_27.3_24C69` | `27.2-24B115` | standard 预设（2026-12-16）：基于 cloudOS 27.2 种子内核的 kernelcache 组合、恢复、CFW、初始化设置、启动、vphoned；已检查主屏幕、设置、Safari 与 SplashBoard `type 16` `.ktx` 读取（也已在 `26.4-23E5207q` 上配合 `dyld-boot-iomfb_swapend` 和 `system-backboardd-boot-wirelessperception_lookup` 验证） |
+| Launchpad CLI | `17,3_27.0.1_24A446` | `27.2-24B115` | standard 预设（2026-12-01）：基于 cloudOS 27.2 种子内核的 kernelcache 组合、恢复、CFW、启动、vphoned；打开 556 个 type 16 文件并读取 SplashBoard 快照；仅限 standard 预设 |
 | 研究主板 | `17,3_26.6_23G71` | `26.6-23G71` | 从 CLI 使用 standard 和 Minimal 预设，从 Launchpad 使用 standard 预设（2026-10-20）：转换设备树和 SEP、kernelcache 组合、恢复、CFW、启动、vphoned ping |
 | 研究主板 | `17,3_26.5_23F77` | `26.5-23F75` | 从 CLI 使用 standard 预设（2026-10-20）：GPU 驱动取自临时 cloudOS 恢复、kernelcache 组合、恢复、CFW、启动、vphoned ping |
 | 研究主板 | `17,3_26.4_23E246` | `26.4-23E244` | 从 CLI 使用 standard 预设（2026-10-20）：GPU 驱动取自临时 cloudOS 恢复、kernelcache 组合、恢复、CFW、启动、vphoned ping |
@@ -31,14 +33,14 @@ vphone-cli fw catalog
 
 ### 使用哪个 cloudOS
 
-除非有特别的理由，请使用 cloudOS 26.4 beta（`26.4-23E5207q`）。它是包含 `vphone600ap` 的最新 cloudOS，客户机的内核、SEP 和设备树都来自这一身份，而且除了 `vphone-cli` 之外不需要任何其他东西。
+除非有特别的理由，请使用 cloudOS 26.4 beta（`26.4-23E5207q`）。它是包含 `vphone600ap` 的最新 cloudOS，客户机的内核、SEP 和设备树都来自这一身份，而且除了 `vphone-cli` 之外不需要任何其他东西。例外：运行 iOS 27.0 及更高版本的 iPhone17,3 使用 cloudOS 27.2（`27.2-24B115`），因为 iOS 27 会写入 decmpfs `type 16`（LZ4）文件（例如 SplashBoard 快照），而 26.4 内核无法打开它们（`EIO`）。在 26.4 内核上创建的客户机必须重建才能读取这些文件。
 
 之后的所有 cloudOS（2026-10-03 核查）都只列出 PCC 主板和 `vresearch101ap`：`SupportedProductTypes` 中已没有 `iPhone99,11`，也没有 `kernelcache.*.vphone600`、`sep-firmware.vphone600` 或 `DeviceTree.vphone600ap`。在这类 cloudOS 上由研究主板代替（Research Board 补丁集）：
 
 - `fw patch` 把研究主板的设备树和 SEP 转换为 vphone600 的版本，并按照该 kernelcache 的配方，用 vphone600 的虚拟化 kext 重新构建它的 kernelcache。
 - KDK 提取和链接都以你的身份运行（`vphone-cli fw kernelcache`），链接使用构建该 kernelcache 时所用的 kmutil。见[kernelcache 配方](../../../VPhoneExecutable/VPhoneVirtualization/Resources/kernelcache_recipes/README.md)和[固件准备](firmware-preparation.md)。
 - 没有配方覆盖的 cloudOS 会被 `fw prepare` 拒绝。
-- `fw catalog` 会在推荐的 cloudOS 旁列出每个 iOS 版本自己的 cloudOS，Launchpad 在 **Firmware**（固件）下提供它。Launchpad（New Machine 和 `vphone-launchpad-cli vm create`）默认使用推荐的 cloudOS，只有 iOS 或 iPadOS 27 及以后的 Minimal 预设例外：`fw prepare` 和 `fw patch` 会拒绝在原版 cloudOS 26 内核上使用该预设。目录中有该版本自己的 cloudOS 时（iPhone，iOS 27.2），Launchpad 会使用它；没有时，New Machine 会提示只能使用 standard 预设。`vphone-cli vm create` 仍使用推荐的 cloudOS，有该版本自己的 cloudOS 时，拒绝信息会给出它。
+- `fw catalog` 会在推荐的 cloudOS 旁列出每个 iOS 版本自己的 cloudOS，Launchpad 在 **Firmware**（固件）下提供它。Launchpad（New Machine 和 `vphone-launchpad-cli vm create`）默认使用推荐的 cloudOS（iPhone17,3 的 iOS 27.0 及更高版本为 27.2，其余为 26.4），只有 iOS 或 iPadOS 27 及以后的 Minimal 预设例外：`fw prepare` 和 `fw patch` 会拒绝在原版 cloudOS 26 内核上使用该预设。目录中有该版本自己的 cloudOS 时（iPhone，iOS 27.2），Launchpad 会使用它；没有时，New Machine 会提示只能使用 standard 预设。`vphone-cli vm create` 仍使用推荐的 cloudOS，有该版本自己的 cloudOS 时，拒绝信息会给出它。
 
 | cloudOS | `vresearch101ap` | `vphone600ap` | kernelcache 配方 |
 | --- | --- | --- | --- |
@@ -99,9 +101,6 @@ tvOS 27.0（24J361）和 HomePod 软件 27.2（24K120）的 OTA 使用 LZRAVEN �
 Apple TV 4K（第 4 代），即 `AppleTV18,1` / `J265AP`，目前仅供早期适配，使用 tvOS 27.2 beta（`24K120`）：它的完整 OTA 叠加在 Apple TV HD 26.6 恢复基础和 cloudOS 26.4 beta（`23E5207q`）之上。它需要 macOS 27 和 `tvos-4k` 预设。2026-10-24，一台虚拟机完成了恢复和自定义固件安装，并两次冷启动到 vphoned 和旧版 TVSetup 的 4K 语言屏幕；设置本身没有完成。它不在上面的测试表中。见[适配记录](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation)。
 
 cloudOS 26.7（23H20）没有可以搭配的 iPhone 版本。使用 iOS 26.6.2 的用户空间准备时，它的组合可以链接，28 个 kernelcache 补丁也都能应用，但 CFW 补丁 `_vm_fault_enter_prepare` 在该内核中找不到补丁位置。它尚未启动过。
-
-> [!TIP]
-> `vphone-escalator` 把允许列表保存在 amfid 的内存中，因此 amfid 重启时允许列表会丢失；这些宿主机在测试中途就发生过一次。AMFI 拒绝 bundle 时，Launchpad 会重新允许它。使用 CLI 时，请再次运行 `host preflight` 打印的 `vphone-escalator allow` 命令。
 
 ## 其他 iPhone 机型
 

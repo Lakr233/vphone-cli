@@ -79,11 +79,11 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
   - iPhone 専用の `syscfg` のプレースホルダ（Dynamic Island、簡易アクセス、着信/サイレントスイッチ、音量ボタンの配置、CarPlay、Apple Watch のペアリング）は削除されます。
 
   仮想ハードウェアは vphone600 の記述のままです：GPU の機能セット、フレームバッファ、メモリクラス、ブートフラグ。
-- **LLB** には、iPad ゲストの場合にもう 1 つのパッチ `llb-cfw-display_scale` が適用されます。LLB は準仮想化ディスプレイのブートビデオのワードから `/chosen/display-scale` を設定しますが、この値は常に 3x を示します。MobileGestalt はこのプロパティを画面のスケールとして使うため、iPad では 496x755 ポイントのキャンバスになってしまいます。このパッチで、LLB が iPad 本来のスケール（iPad mini の場合は 2x、744x1133 ポイント）を書き込むようにします。
+- **ディスプレイスケール。** MobileGestalt は `/chosen/display-scale` を画面のスケールとして使います。`vphone-hv` は起動のたびにマシンの `screenConfig` からこの値を書き込むため、iPad ゲストは 3x と 496x755 ポイントのキャンバスではなく、iPad 本来のスケール（iPad mini の場合は 2x、744x1133 ポイント）になります。`fw patch` は引き続き `llb-cfw-display_scale` を適用しますが、通常の起動では LLB は実行されません。
 - **`cfw install`** は、インストールされたデバイスツリーに手を加えません。iPhone17,3 の復元後のアイデンティティ書き換え（`preboot-exp-devicetree_identity`）は、iPad ゲストでは省かれます。
 - **マシンのウィンドウ**は `screenConfig` に従うため、iPad の縦横比で開きます。
 
-<img src="../../ipados/display-scale-3x-before.jpg" alt="LLB パッチ適用前の、3x のディスプレイスケールで表示された iPad ゲスト" width="240" />
+<img src="../../ipados/display-scale-3x-before.jpg" alt="スケール修正前の、3x のディスプレイスケールで表示された iPad ゲスト" width="240" />
 
 ## iPad を追加する
 

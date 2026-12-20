@@ -26,7 +26,7 @@ vphone-cli vm create myphone \
 생성은 준비, 펌웨어 패치, 온라인 DFU 복원, 호스트에서 마운트한 CFW 설치, 첫 GUI 부팅 순서로 진행됩니다.
 
 - 복원 티켓을 받기 위해 네트워크 연결이 필요합니다.
-- CFW 설치에는 root 권한이 필요합니다. 번들에는 인증 대화상자나 권한 도우미가 없으므로 root 권한은 사용자가 직접 제공해야 합니다.
+- `vm create`는 `sudo` 없이 사용자 권한으로 실행됩니다. root 권한 없이 게스트 디스크를 마운트하고, 디스크를 마운트 해제한 뒤 게스트 파일의 소유자와 모드를 이미지에 다시 기록합니다. `sudo`로 실행해도 됩니다.
 - 기본 가상 디스크 크기는 64 GB입니다.
 
 성공하면 `[+] First boot: vphoned ping succeeded.`와 `CFW VM created; vphoned connected. Guest user environment is untouched.`가 출력되며 끝납니다. 그런 다음 가상 머신은 중지됩니다. ping은 그 부팅 중에 vphoned가 응답했다는 것을 확인하며, 실행 중인 가상 머신은 남지 않습니다.
@@ -41,7 +41,7 @@ vphone-cli vm create myphone \
 | `--preset` | 패치 프리셋 이름 또는 프리셋 plist 경로(기본값 `standard`). 각 프리셋이 적용하는 패치는 `fw patches`로 확인하세요. |
 | `--cpu` | CPU 코어 수(기본값 8). |
 | `--memory` | 메모리(MB, 기본값 8192). |
-| `--network` | `nat`(기본값), `bridged`, `tunnel`, `none`. |
+| `--network` | `nat`(기본값), `tunnel`, `none`. |
 | `--unlock-at-startup` | `on` 또는 `off`(기본값). |
 | `--no-template` | 템플릿에서 복제하지 않고 가상 머신을 단독으로 만듭니다. |
 | `--skip-first-boot` | 마지막 부팅을 생략합니다. 호출하는 쪽에서 가상 머신을 직접 부팅할 때 사용합니다. |
@@ -52,7 +52,7 @@ vphone-cli vm create myphone \
 
 ### 템플릿
 
-기본적으로 파이프라인은 [템플릿](../storage/templates.md)을 만들고 그 템플릿에서 가상 머신을 복제합니다. 이후 기기, iOS 및 cloudOS 빌드, 프리셋, 디스크 크기가 같은 `vm create`는 다시 복원하지 않고 그 템플릿에서 복제합니다. 가상 머신을 단독으로 만들려면 `--no-template`을 넘기세요.
+기본적으로 파이프라인은 [템플릿](../storage/templates.md)을 만들고 그 템플릿에서 가상 머신을 복제합니다. 이후 기기, iOS 및 cloudOS 빌드, 프리셋, 디스크 크기, `VPhone.bundle` 시리즈가 같은 `vm create`는 다시 복원하지 않고 그 템플릿에서 복제합니다. 2.x 다음의 3.0처럼 새 시리즈에서는 새 템플릿을 빌드합니다. 가상 머신을 단독으로 만들려면 `--no-template`을 넘기세요.
 
 ### 패치와 펌웨어 준비
 
@@ -81,7 +81,7 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 가상 머신은 게스트가 멈추면 종료되며, 15초가 지나도 멈추지 않으면 그때 종료됩니다. DFU 상태이거나 아직 시작 중인 게스트처럼 vphoned가 응답할 수 없는 게스트는 전원을 뽑은 것처럼 즉시 꺼집니다. Control-C를 한 번 더 누르면 기다리지 않고 끕니다.
 
-`vm stop`은 머신 자신의 프로세스인 `vphone-vm`과 Virtualization의 가상 머신 서비스에만 신호를 보냅니다. 크기를 측정하는 Launchpad, Spotlight, 백업 도구처럼 디스크를 열고 있는 다른 프로그램은 이름만 표시하고 그대로 둡니다. 머신이 SIGINT로 종료되었든 강제로 종료되었든, `vm stop`은 그 뒤 머신의 프로세스가 종료되어 디스크, SEP 저장소, nvram 파일과 제어 소켓을 놓을 때까지 약 3초(여기에 매번 확인하는 데 걸리는 시간이 더해집니다) 기다립니다. 그런 프로세스가 아직 남아 있거나 제어 소켓이 아직 사용 중이면 `vm stop`은 표준 오류에 그것을 표시하고 1로 종료하며, 그렇지 않으면 `stopped`를 출력하고 0으로 종료합니다.
+`vm stop`은 머신 자신의 프로세스에만 신호를 보냅니다. `vphone-hv`, 그리고 아직 2.x 번들로 실행 중인 머신이라면 `vphone-vm`과 Virtualization의 가상 머신 서비스입니다. 크기를 측정하는 Launchpad, Spotlight, 백업 도구처럼 디스크를 열고 있는 다른 프로그램은 이름만 표시하고 그대로 둡니다. 머신이 정상 종료되었든, SIGINT로 종료되었든, 강제로 종료되었든, `vm stop`은 그 뒤 머신의 프로세스가 종료되어 디스크, SEP 저장소, nvram 파일과 제어 소켓을 놓을 때까지 약 3초(여기에 매번 확인하는 데 걸리는 시간이 더해집니다) 기다립니다. 그런 프로세스가 아직 남아 있거나 제어 소켓이 아직 사용 중이면 `vm stop`은 표준 오류에 그것을 표시하고 1로 종료하며, 그렇지 않으면 `stopped`를 출력하고 0으로 종료합니다.
 
 ## 제어 소켓
 

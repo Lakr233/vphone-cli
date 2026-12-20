@@ -12,7 +12,7 @@ Launchpad의 각 머신은 설치된 `VPhone.bundle` 버전 하나, 즉 코어 �
      -derivedDataPath .build/XcodeBundle build
    ```
 
-2. 설치합니다. `<version>-local.<hash>`로 설치되어 기본 번들이 되고, 실행 정책 예외를 받고, 새 `vphone-vm` cdhash가 허용되며, 호스트 사전 점검이 실행됩니다.
+2. 설치합니다. `<version>-local.<hash>`로 설치되어 기본 번들이 되고, 실행 정책 예외를 받고, 호스트 사전 점검이 실행됩니다.
 
    ```sh
    vphone-launchpad-cli bundle install-local .build/XcodeBundle/Build/Products/Debug/VPhone.bundle
@@ -23,7 +23,7 @@ Launchpad의 각 머신은 설치된 `VPhone.bundle` 버전 하나, 즉 코어 �
 3. 기존 머신을 그 빌드로 옮깁니다. `--update-environment`는 새 vphoned와 훅 dylib도 다시 배포하며, 머신이 중지되어 있어야 합니다.
 
    ```sh
-   vphone-launchpad-cli vm set-bundle research-01 2.4.0-local.1a2b3c4d --update-environment
+   vphone-launchpad-cli vm set-bundle research-01 3.0.0-local.1a2b3c4d --update-environment
    ```
 
    환경을 업데이트하려면 이 가상 머신에 기록된 `PatchPlan.plist`가 필요합니다. 파일이 없거나 읽거나 디코딩할 수 없으면 `Disk.img`를 열기 전에 업데이트가 중단됩니다. 이 가상 머신의 백업에 해당 패치 계획이 있으면 복원한 뒤 다시 시도하세요. 패치 계획을 기록한 적이 없는 이전 가상 머신에서는 이 업데이트를 실행할 수 없습니다.
@@ -38,7 +38,7 @@ Launchpad의 각 머신은 설치된 `VPhone.bundle` 버전 하나, 즉 코어 �
    vphone-launchpad-cli vm stop research-01
    ```
 
-도우미의 인증은 5분 동안 유지됩니다. 만료된 뒤 도우미가 필요한 첫 단계에서는 창에서와 마찬가지로 Mac에서 관리자 암호를 묻습니다.
+도우미가 필요한 첫 단계에서는 창에서와 마찬가지로 Mac에서 관리자 암호를 묻습니다. Launchpad는 종료될 때까지 그 인증을 유지합니다.
 
 기존 가상 머신에서 영구 셰이더 캐시를 활성화하기 위한 일회성 커널 및 게스트 업데이트는 [영구 셰이더 캐시](../storage/shader-cache.md)를 참고하세요.
 
@@ -51,14 +51,14 @@ vphone-launchpad-cli bundle install-local /path/to/A/VPhone.bundle --keep-defaul
 vphone-launchpad-cli bundle install-local /path/to/B/VPhone.bundle --keep-default
 vphone-launchpad-cli bundle list        # note both versions
 
-vphone-launchpad-cli vm create cmp-a --bundle 2.4.0-local.aaaaaaaa
-vphone-launchpad-cli vm create cmp-b --bundle 2.4.0-local.bbbbbbbb
+vphone-launchpad-cli vm create cmp-a --bundle 3.0.0-local.aaaaaaaa
+vphone-launchpad-cli vm create cmp-b --bundle 3.0.0-local.bbbbbbbb
 ```
 
 이렇게 만든 머신은 세 계층 모두가 다릅니다(아래 참고). 같은 부트 체인에서 호스트 프로그램과 게스트 환경만 비교하려면, 창에서 머신을 복제하고 사본을 다른 번들에 다시 연결하세요.
 
 ```sh
-vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environment
+vphone-launchpad-cli vm set-bundle cmp-b 3.0.0-local.bbbbbbbb --update-environment
 ```
 
 `vm list`는 각 계층이 어느 번들에서 왔는지 표시합니다. `bundle remove`는 머신이 연결된 버전을 거부하므로, 먼저 그 머신을 다른 번들에 연결하거나 삭제하세요.
@@ -71,7 +71,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 
 | 계층 | 내용 | 출처 |
 | --- | --- | --- |
-| Host Programs(호스트 프로그램) | `vphone-cli`, `vphone-vm` | 명령을 실행할 때마다 연결된 번들에서. 새 연결은 다음 시작부터 적용됩니다. |
+| Host Programs(호스트 프로그램) | `vphone-cli`, `vphone-hv` | 명령을 실행할 때마다 연결된 번들에서. 새 연결은 다음 시작부터 적용됩니다. |
 | Guest Environment(게스트 환경) | vphoned와 훅 dylib | 생성 시 `cfw install`, 이후에는 `cfw update-environment`(중지된 머신). |
 | Boot Chain(부트 체인) | 패치된 펌웨어, 복원, CFW 패치 | 생성 시 `fw patch`, `restore`, `cfw install`. |
 
@@ -82,8 +82,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 | 패치 | 적용 방법 |
 | --- | --- |
 | 게스트 패치 | 다음 `cfw update-environment` |
-| AVPBooter | 다음 `fw patch` |
-| 커널 패치 | `cfw update-kernel`(데이터 유지, 복원 트리 불필요) |
+| 커널 패치 | `cfw update-kernel`(데이터 유지, 복원 트리 불필요). 사용자화한 시스템으로 복원한 머신(`minimal`)에서는 복원으로만 가능 |
 | 나머지 부트 체인(TXM, DeviceTree, LLB) | 게스트를 지우는 복원으로만 가능 |
 
 `cfw install`과 `cfw update-kernel`은 `Disk.img`를 열기 전에 기록된 `PatchPlan.plist`를 확인합니다. 패치 계획은 읽을 수 있어야 하며 `Preset`과 `EnabledPatches`를 모두 포함해야 합니다. 패치 계획이 없으면 `PatchSelection.plist`, `PatchReceipt.plist`, `PatchPreset.plist`가 모두 없을 때만 두 명령을 계속 실행할 수 있습니다.
@@ -97,7 +96,7 @@ vphone-launchpad-cli vm set-bundle cmp-b 2.4.0-local.bbbbbbbb --update-environme
 - `--bundle`을 지정하지 않았을 때 `vm create`가 연결할 버전
 - `exec`와 보관함 전체에 적용되는 명령이 실행될 번들
 
-`--keep-default`를 넘기지 않으면 새로 설치한 번들이 기본 번들이 됩니다. Launchpad 세션에서 머신을 처음 시작할 때 번들을 한 번 확인합니다(실행 정책 예외, AMFI, 호스트 사전 점검).
+`--keep-default`를 넘기지 않으면 새로 설치한 번들이 기본 번들이 됩니다. Launchpad 세션에서 머신을 처음 시작할 때 번들을 한 번 확인합니다(실행 정책 예외와 호스트 사전 점검).
 
 ## 버전 이름
 

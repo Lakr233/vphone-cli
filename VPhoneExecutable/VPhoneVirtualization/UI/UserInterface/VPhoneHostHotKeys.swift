@@ -6,9 +6,9 @@ import Carbon.HIToolbox
 /// Holds back the Mac's own keyboard shortcuts while a VM window is key.
 ///
 /// macOS handles its symbolic hot keys — Spotlight, input-source switching,
-/// the 🌐 shortcuts — in the window server, before the VM window's event
-/// monitor sees the key, and `capturesSystemKeys` does not reach them: ⌃Space
-/// in an iPad guest opened Spotlight on the Mac, and 🌐H showed its desktop.
+/// the 🌐 shortcuts — in the window server, before the VM window sees the
+/// key: ⌃Space in an iPad guest opened Spotlight on the Mac, and 🌐H showed
+/// its desktop.
 ///
 /// `PushSymbolicHotKeyMode` asks the window server to ignore them while this
 /// process is frontmost. The Mac's settings are never changed: the mode lapses

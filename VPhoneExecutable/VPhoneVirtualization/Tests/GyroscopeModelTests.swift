@@ -169,6 +169,55 @@ struct VPhoneMotionModelTests {
         await waitFor { !decimal.hasLocalChanges }
         assert(decimal.configuration.x == 1.25)
 
+        var persisted = VPhoneMotionConfiguration(x: 1013.25)
+        var pressureWrites = 0
+        let barometer = VPhoneMotionModel(
+            locale: Locale(identifier: "de_DE"),
+            ranges: [VPhoneBarometer.range, VPhoneBarometer.heights, 0 ... 0],
+            barometric: true,
+            read: { VPhoneMotionReply(configuration: persisted, providerRunning: true) },
+            write: {
+                persisted = $0
+                pressureWrites += 1
+                return VPhoneMotionReply(configuration: persisted, providerRunning: true)
+            },
+        )
+        await barometer.connectionChanged(true)
+        assert(barometer.xText == "1013,25" && barometer.yValue == 0)
+        barometer.enabled = true
+        barometer.yText = "1000"
+        assert(abs(barometer.configuration.x - 898.75) < 0.1)
+        for height in ["1000", "875,5", "-12,25", "0", "9160,125"] {
+            barometer.yText = height
+            await waitFor { !barometer.hasLocalChanges }
+            let writes = pressureWrites
+            let pressureText = barometer.xText
+            // SwiftUI can write the displayed pressure back when focus moves.
+            barometer.xText = pressureText
+            assert(barometer.yText == height)
+            await barometer.connectionChanged(false)
+            await barometer.connectionChanged(true)
+            assert(barometer.yText == height && barometer.xText == pressureText)
+            assert(pressureWrites == writes && !barometer.hasLocalChanges)
+        }
+        for pressure in [300.0, 300.000001, 1099.999999, 1100, 1013.249999, 1013.250001, 1000] {
+            barometer.xValue = pressure
+            assert(!barometer.hasInvalidAxes && barometer.configuration.x == pressure)
+            assert(abs(VPhoneBarometer.pressure(barometer.yValue) - pressure) < 0.000001)
+        }
+        // Every integer metre in the panel range survives a guest round trip.
+        for metres in Int(ceil(VPhoneBarometer.heights.lowerBound)) ... Int(floor(VPhoneBarometer.heights.upperBound)) {
+            let pressure = (VPhoneBarometer.pressure(Double(metres)) * 1e6).rounded() / 1e6
+            assert(VPhoneBarometer.altitude(pressure) == Double(metres))
+        }
+        barometer.xText = "299,9"
+        assert(barometer.hasInvalidAxes && barometer.configuration.x == 1000)
+        barometer.yText = "12000"
+        assert(barometer.hasInvalidAxes && barometer.configuration.x == 1000)
+        barometer.reset()
+        await waitFor { !barometer.hasLocalChanges }
+        assert(barometer.configuration == .init(enabled: true, x: 1013.25) && barometer.yValue == 0)
+
         let attitude = VPhoneMotionModel(
             ranges: [-180 ... 180, -90 ... 90, -180 ... 180],
             read: { VPhoneMotionReply(configuration: VPhoneMotionConfiguration(), providerRunning: true) },

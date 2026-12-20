@@ -124,6 +124,7 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         if applyIOS27 {
             patchIoucFailedSandbox()
             try patchCSSC()
+            try patchX1ExceptionPort()
             if gate.isEnabled("kernel-boot-arm64e_x1"), !patchArm64eX1Admission() {
                 throw PatcherError.invalidFormat("cannot validate required ARM64E_X1 kernel admission")
             }

@@ -1,6 +1,6 @@
 # 隧道模式
 
-当 Mac 的流量经过 VPN 或代理 App，而客户机的流量也必须走同样的路径时，请使用 `tunnel` 模式。在 `nat` 和 `bridged` 模式下，客户机的数据包会绕过 VPN。
+要让客户机的连接经过 SOCKS5 代理，以便 Mac 上的工具观察或过滤它们，请使用 `tunnel` 模式。除此之外，它与 `nat` 的工作方式相同：两者都在 `vphone-hv` 内部运行客户机网络，因此无论哪种模式，客户机的流量都会经过 Mac 上的 VPN 或代理 App。关于客户机看到的网络、限制和工作原理的几节同样适用于 `nat`。
 
 ## 开启
 
@@ -10,7 +10,7 @@
 vphone-cli vm config <name> --network tunnel
 ```
 
-在 Launchpad 中，在虚拟机 Settings…（设置）的 Network（网络）部分选择 `tunnel`。bundle 必须在 `vphone-cli vm config --help` 中列出 `tunnel`；较旧的 bundle 会拒绝该设置。
+在 Launchpad 中，在虚拟机 Settings…（设置）的 Network（网络）部分选择 `tunnel`。
 
 ## 检查是否生效
 
@@ -28,10 +28,10 @@ vphone-cli vm config <name> --network tunnel
    vphone-launchpad-cli guest rpc <name> apps.open_url '{"url":"https://example.com"}'
    ```
 
-4. 在 Mac 上确认这些连接属于 `vphone-vm`，并且使用的是 VPN 的地址：
+4. 在 Mac 上确认这些连接属于 `vphone-hv`，并且使用的是 VPN 的地址：
 
    ```sh
-   lsof -nP -a -i -p "$(pgrep -f 'vphone-vm.*<name>')"
+   lsof -nP -a -i -p "$(pgrep -f 'vphone-hv.*<name>')"
    ```
 
 ## 客户机看到的网络
@@ -74,7 +74,7 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --int
 
 这两个选项都要求在 `tunnel` 模式下同时设置 `--intercept`。客户机的每个 UDP 流都会占用一个代理关联。拦截采用失败即关闭：如果代理拒绝或无法连接该关联，数据报会被丢弃，绝不会通过直连套接字发送。启用后，`vphone-cli vm info <name>` 会显示 `udp` 和 `dns <ip>`。用 `--no-intercept-udp` 和 `--no-intercept-dns` 关闭；`--no-intercept` 也会同时清除这两项。
 
-早于 2.17.2 的 bundle 会忽略 `intercept`，让客户机直接连接，客户机的流量会绕过代理且不会报错。这类 bundle 的 `vm config` 在保存时还会把这项设置从虚拟机清单中删掉。开启拦截的机器请使用 2.17.2 或更高版本。
+早于 2.17.2 的 vphone 2.x 版本会忽略 `intercept`，并在保存时把它从虚拟机清单中删掉；不要用这类版本打开开启了拦截的虚拟机。
 
 ### 凭据
 
@@ -97,15 +97,13 @@ PROXY_PASS="$(security find-generic-password -s <item> -w)" vphone-cli vm launch
 ## 限制
 
 - **仅支持 IPv4。** 客户机不会获得 IPv6 地址，IPv6 流量会被丢弃。
-- **除转发端口外，只能向外连接。** Mac 或局域网上的任何设备都无法通过这个网络访问客户机，[端口转发](port-forwarding.md)中列出的端口除外。USB 访问（`iproxy`、`ideviceinstaller`）和 `vphone.sock` 不使用客户机网络，因此仍可正常使用。`.local` 名称也能通过 USB 链路访问客户机；见[网络上的名称](names.md)。
+- **除转发端口外，只能向外连接。** Mac 或局域网上的任何设备都无法通过这个网络访问客户机，[端口转发](port-forwarding.md)中列出的端口除外。USB 访问（`iproxy`、`ideviceinstaller`）和 `vphone.sock` 不使用客户机网络，因此仍可正常使用。客户机不在 Mac 自己的 usbmuxd 上：请用 `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock` 让这些工具指向该虚拟机自己的 usbmuxd，虚拟机运行时 `vphone-cli vm info <name>` 会输出这个地址。
 - **ping 只能到达网关。** 发往互联网的 ICMP 不会被转发，因此即使 TCP 和 UDP 正常，在客户机中运行 `ping 1.1.1.1` 也会失败。
-- **吞吐量受限于 `vphone-vm`。** 每个数据包都在该进程中处理。下载和视频都能正常使用，但不涉及 VPN 时 `nat` 更快。
+- **吞吐量受限于 `vphone-hv`。** 每个数据包都在该进程中处理。下载和视频都能正常使用。
 
 ## 工作原理
 
-当 VPN 接管了 Mac 的默认路由（WireGuard、Cloudflare WARP，或者以 TUN 模式运行的代理 App，如 Surge 或 Clash）时，`nat` 和 `bridged` 通过物理接口发出的数据包会绕过 VPN。它们要么以未加密的形式发出，要么根本发不出去。
-
-在 `tunnel` 模式下，客户机的网卡在 `vphone-vm` 内部实现。它为网关响应 DHCP、ARP 和 ping，并把客户机的每个 TCP 连接和 UDP 流转换为 Mac 上的普通套接字。这些套接字像其他 App 的套接字一样遵循 Mac 的路由表，因此会由 VPN 承载。它不需要 root 权限，不需要新的网络接口，也不需要更改 Mac 的网络设置。
+在 `nat` 和 `tunnel` 模式下，客户机的网卡在 `vphone-hv` 内部实现。它为网关响应 DHCP、ARP 和 ping，并把客户机的每个 TCP 连接和 UDP 流转换为 Mac 上的普通套接字。这些套接字像其他 App 的套接字一样遵循 Mac 的路由表，因此接管了 Mac 默认路由的 VPN（WireGuard、Cloudflare WARP，或者以 TUN 模式运行的代理 App，如 Surge 或 Clash）会承载它们。它不需要 root 权限，不需要新的网络接口，也不需要更改 Mac 的网络设置。
 
 ## 另请参阅
 

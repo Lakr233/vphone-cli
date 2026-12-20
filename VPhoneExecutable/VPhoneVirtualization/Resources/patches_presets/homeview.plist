@@ -100,6 +100,7 @@
 			<string>dyld-exp-settings_software_update_row</string>
 			<string>kernel-boot-arm64e_x1</string>
 			<string>kernel-boot-cssc_emulation</string>
+			<string>kernel-boot-x1_exception_port</string>
 			<string>kernel-cfw-paravirt_gpu_task3</string>
 			<string>kernel-cfw-paravirt_gles_renderer</string>
 			<string>kernel-cfw-virtio_balloon</string>
@@ -127,6 +128,7 @@
 			<string>restoreramdisk-boot-apfs_sha3_hash</string>
 			<string>system-apps-cfw-attitude</string>
 			<string>system-apps-cfw-signin_sheets</string>
+			<string>system-backboardd-boot-wirelessperception_lookup</string>
 			<string>system-backboardd-cfw-accelerometer</string>
 			<string>system-backboardd-cfw-gyroscope</string>
 			<string>system-backboardd-cfw-hinge</string>
@@ -261,7 +263,7 @@
 		</array>
 	</dict>
 	<key>Summary</key>
-	<string>Research: HomeView's own arm64e tvOS OTA over the Apple TV HD restore base, with its donor board identity, touch display, vphoned and paravirtual GPU. Native setup is retained by default.</string>
+	<string>Research: HomeView from its native 27.3 IPSW or the 27.2 OTA over Apple TV HD, with its own board identity, touch display, vphoned and paravirtual GPU. Native setup is retained by default.</string>
 	<key>Title</key>
 	<string>HomeView</string>
 </dict>

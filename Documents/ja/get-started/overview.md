@@ -7,7 +7,7 @@ vphone-cli は Apple Silicon Mac で仮想 iPhone を実行します。このペ
 
 ![macOS 上で動作する仮想 iPhone](../../demo.jpeg)
 
-vphone-cli は Apple の Virtualization.framework と PCC 研究用仮想マシンを使って iOS を実行します。セキュリティ研究、リバースエンジニアリング、デバッグのためのツールです。
+vphone-cli はセキュリティ研究、リバースエンジニアリング、デバッグ向けに Apple Silicon Mac 上で iOS と cloudOS を実行します。[`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md)（`vphone-hv`）により、Apple 公開の `Hypervisor.framework` 上で **システム整合性保護（SIP）が完全に有効（`csrutil status: enabled`）な状態**で直接動作します。
 
 ## 機能
 
@@ -19,28 +19,21 @@ vphone-cli は Apple の Virtualization.framework と PCC 研究用仮想マシ�
 
 ## 必要なもの
 
-- macOS 15 以降を搭載した物理 Apple Silicon Mac。macOS の仮想マシン上では動作しません。
+- M3 チップ以降を搭載し、macOS 15.2 以降が動作する物理 Apple Silicon Mac。macOS の仮想マシン上では動作しません。M1 または M2 搭載の Mac では 2.x のリリースを使ってください。[ダウンロード](downloads.md#バージョン-2x)をご覧ください。
 - 空きディスク容量。仮想マシンごとに標準で 64 GB の仮想ディスクを使い、ファームウェアにも別途容量が必要です。
 - ネットワーク接続。システムの復元時に署名チケットをオンラインで取得します。
-- セキュリティ設定の変更。macOS 復旧で起動し、ターミナルで次のコマンドを実行してから再起動します。
-
-  ```sh
-  csrutil enable --without debug
-  csrutil allow-research-guests enable
-  ```
-
-  SIP は有効のまま、デバッグの制限だけを緩和します。詳しくは[ホストの設定](host-setup.md)をご覧ください。
+- ホストのセキュリティ設定の変更は不要です。SIP は完全に有効なままで、macOS 復旧での手順も必要ありません。詳しくは[ホストの設定](host-setup.md)をご覧ください。
 
 ## 4 つのプログラム
 
 | プログラム | 役割 |
 | --- | --- |
-| `vphone-launchpad` | `VPhone.bundle` のダウンロードとインストール、ホストの設定を行う Mac アプリです。別途配布されます。 |
+| `vphone-hv` | 仮想マシンとウィンドウのプロセスです。`com.apple.security.hypervisor` エンタイトルメントだけで、Apple 公開の `Hypervisor.framework` 上でゲストを実行します（`VPhoneHypervisor`。単体でもビルドできます）。 |
+| `vphone-launchpad` | `VPhone.bundle` のダウンロードとインストール、マシン管理を行う Mac アプリです。別途配布されます。 |
 | `vphone-cli` | ファームウェアの準備、パッチの適用、システムの復元、仮想マシンの管理を行います。 |
-| `vphone-vm` | 仮想マシンを実行し、そのウィンドウを表示します。 |
 | `vphoned` | 仮想マシン内の制御サービスです。ウィンドウの機能と API はこれを通じて動作します。 |
 
-`vphone-cli`、`vphone-vm`、`vphoned` は `VPhone.bundle` にまとめて同梱されています。Launchpad はこのバンドル内の `vphone-cli` を使って各仮想マシンを操作します。ターミナルから `vphone-cli` を直接実行することもできます。
+`vphone-cli`、`vphone-hv`、`vphoned` は `VPhone.bundle` にまとめて同梱されています。Launchpad はこのバンドル内の `vphone-cli` を使って各仮想マシンを操作します。ターミナルから `vphone-cli` を直接実行することもできます。
 
 ## 関連項目
 

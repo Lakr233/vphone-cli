@@ -21,9 +21,9 @@ import VPhoneCoreKit
 /// `vm template trim`, `vm template setup` and `vm template adopt`. The
 /// helper's root surface stays `cfw install`: it runs on that temporary
 /// machine before it is adopted, and the trim, the setup boot and the adopt
-/// run as the user. The setup boot's `vphone-vm` is started by `vphone-cli`,
-/// a child of Launchpad like the DFU boot, not through the launcher, so it
-/// is Launchpad's responsibility while it runs, headless.
+/// run as the user. The setup boot's guest process, `vphone-hv`, is started
+/// by `vphone-cli`, a child of Launchpad like the DFU boot, not through the
+/// launcher, so it is Launchpad's responsibility while it runs, headless.
 ///
 /// The template is built with the boot-chain patch overrides only. Guest
 /// patch overrides are recorded on the clone with `fw set-patches` and
@@ -159,6 +159,10 @@ final class VPhoneLaunchpadCreationPipeline {
         log.url
     }
 
+    func flushLog() async -> Bool {
+        await log.flush()
+    }
+
     /// The machine asked for.
     var machine: VPhoneLaunchpadMachinePath {
         options.machine
@@ -273,8 +277,9 @@ final class VPhoneLaunchpadCreationPipeline {
             statuses[step] = .running
             let began = Date()
             do {
-                // `vm launch --dfu` needs the bundle's policy exception and
-                // AMFI admission, so the version is checked before any step
+                // Launching the bundle (including `vm launch --dfu` on
+                // `vphone-hv`) needs the bundle's execution policy exception
+                // prepared first, so the version is checked before any step
                 // runs. A failure shows on the step that was about to run.
                 if step == first {
                     try await prepareBundle()
@@ -534,9 +539,14 @@ final class VPhoneLaunchpadCreationPipeline {
             for attempt in 1 ... 90 {
                 try Task.checkCancellation()
                 try requireDFURunning()
+                var probeEnvironment: [String: String] = [:]
+                if let usbSocket = VPhoneHypervisorBootPlanner.liveUSBSocketURL(in: bundle) {
+                    probeEnvironment[VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable] = usbSocket.path
+                }
                 let result = try await commandLine.run(
                     ["recovery-probe", "--ecid", ecid, "--timeout", "2"],
                     recordInHistory: attempt == 1,
+                    environment: probeEnvironment,
                 )
                 if result.succeeded {
                     append("device endpoint is reachable")
@@ -653,7 +663,7 @@ final class VPhoneLaunchpadCreationPipeline {
     /// left running by First boot, as `vm create --bootstrap` runs them.
     /// Returns the line to log.
     private func runBootstrap(_ method: String, layout: String?, within seconds: Int) async throws -> String {
-        let socketPath = machine.url.appendingPathComponent("vphone.sock").path
+        let bundleURL = machine.url
         let name = options.name
         // The machine First boot left running. Nil when Launchpad did not
         // start it, which leaves the panic check alone to notice a dead guest.
@@ -672,7 +682,7 @@ final class VPhoneLaunchpadCreationPipeline {
                 Thread.detachNewThread {
                     do {
                         continuation.resume(returning: try Self.bootstrap(
-                            method, layout: layout, machine: name, socketPath: socketPath, within: seconds,
+                            method, layout: layout, machine: name, bundleURL: bundleURL, within: seconds,
                             cancelled: { cancelled.withLock { $0 } }, stopped: stopped,
                         ))
                     } catch {
@@ -698,14 +708,14 @@ final class VPhoneLaunchpadCreationPipeline {
         _ method: String,
         layout: String?,
         machine: String,
-        socketPath: String,
+        bundleURL: URL,
         within seconds: Int,
         cancelled: @Sendable () -> Bool,
         stopped: @Sendable () -> Bool,
     ) throws -> String {
         // A step is retried on its own, by which time the machine First boot
         // left running may have been stopped.
-        guard VPhoneControlSocket.ping(socketPath: socketPath) else {
+        guard VPhoneControlSocket.pingAny(in: bundleURL) else {
             throw VPhoneLaunchpadError(String(localized: "vphoned does not answer on \(machine). Start the machine, then retry this step."))
         }
         let params: [String: Any] = layout.map { ["layout": $0] } ?? [:]
@@ -713,7 +723,7 @@ final class VPhoneLaunchpadCreationPipeline {
         // the packages.
         let isPackages = method == "bootstrap.packages"
         do {
-            return summary(try VPhoneControlSocket.rpc(method, params: params, socketPath: socketPath, timeout: seconds))
+            return summary(try VPhoneControlSocket.rpcAny(method, params: params, in: bundleURL, timeout: seconds))
         } catch let error as VPhoneGuestCallError where error.kind == .refused {
             guard error.code == Self.alreadyInstalledCode
                 || error.message.hasPrefix("Irisin bootstrap already completed")
@@ -738,7 +748,7 @@ final class VPhoneLaunchpadCreationPipeline {
             if stopped() {
                 throw VPhoneLaunchpadError(String(localized: "\(machine) stopped while the bootstrap was installing."))
             }
-            if let status = try? VPhoneControlSocket.rpc("bootstrap.status", params: [:], socketPath: socketPath, timeout: 10),
+            if let status = try? VPhoneControlSocket.rpcAny("bootstrap.status", params: [:], in: bundleURL, timeout: 10),
                (status["packages"] != nil) == isPackages
             {
                 switch status["phase"] as? String {
@@ -898,11 +908,11 @@ final class VPhoneLaunchpadCreationPipeline {
         guard let child = library.launchedProcess(machine) else {
             throw VPhoneLaunchpadError(String(localized: "\(name) could not be started."))
         }
-        let socket = machine.url.appendingPathComponent("vphone.sock").path
+        let bundleURL = machine.url
         append("waiting for vphoned")
         let machine = machine
         let outcome = await Self.waitForGuest(
-            socketPath: socket,
+            bundleURL: bundleURL,
             budget: .attempts(300),
             pollInterval: 1,
             panicked: { DispatchQueue.main.sync { MainActor.assumeIsolated { library.panicked.contains(machine) } } },
@@ -968,7 +978,7 @@ final class VPhoneLaunchpadCreationPipeline {
     /// state through `DispatchQueue.main.sync`; cancelling the calling task stops
     /// the wait at its next poll.
     nonisolated static func waitForGuest(
-        socketPath: String,
+        bundleURL: URL,
         budget: VPhoneGuestWait.Budget,
         pollInterval: TimeInterval,
         panicked: @escaping @Sendable () -> Bool,
@@ -984,7 +994,7 @@ final class VPhoneLaunchpadCreationPipeline {
                     continuation.resume(returning: VPhoneGuestWait.run(
                         budget: budget,
                         pollInterval: pollInterval,
-                        ping: { VPhoneControlSocket.ping(socketPath: socketPath) },
+                        ping: { VPhoneControlSocket.pingAny(in: bundleURL) },
                         exited: exited,
                         panicked: panicked,
                         cancelled: { cancelled.withLock { $0 } },

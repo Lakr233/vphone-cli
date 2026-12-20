@@ -8,7 +8,7 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | --- | --- |
 | [Overview](get-started/overview.md) | What vphone is, what it needs, and the programs it ships |
 | [Quick Start](get-started/quick-start.md) | Your first VM with Launchpad, or with a coding agent |
-| [Host Setup](get-started/host-setup.md) | SIP, AMFI and Research Guests settings on the Mac |
+| [Host Setup](get-started/host-setup.md) | What your Mac needs: M3 or newer, macOS 15.2 or newer, SIP left on |
 | [Downloads](get-started/downloads.md) | Notarized Launchpad versions and matching `VPhone.bundle` versions |
 
 ## Machines
@@ -16,13 +16,12 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | Page | Use it for |
 | --- | --- |
 | [Create and Run](machines/create-and-run.md) | Creating, starting and stopping a VM from Terminal |
-| [Boot ROMs](machines/boot-roms.md) | Switching between OpenAVB/OpenSEP and Apple's ROMs |
 | [Automation API](machines/automation-api.md) | The optional local HTTP and WebSocket interface |
 | [Device Name and Clock](machines/device-name-and-clock.md) | What the guest takes from the VM name and the Mac's clock |
 | [Package Environment](machines/package-environment.md) | Installing and removing a package manager in the guest |
 | [Cryptexes](machines/cryptexes.md) | Installing your own programs in a trusted darwinOS guest as a cryptex |
 | [Bluetooth HCI Transport](machines/bluetooth-hci.md) | Giving a guest real Bluetooth through a USB Bluetooth dongle plugged into the Mac |
-| [Memory Dumps](machines/memory-dumps.md) | Saving a running guest's memory and registers, its physical RAM, or one process's memory, for LLDB and offline analysis |
+| [Memory Dumps](machines/memory-dumps.md) | Saving a running guest's physical RAM, or one process's memory, for LLDB and offline analysis |
 
 ## Firmware and Devices
 
@@ -50,12 +49,11 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | Page | Use it for |
 | --- | --- |
 | [Network Modes](networking/overview.md) | Choosing a mode, unplugging a running VM |
-| [Tunnel Mode](networking/tunnel.md) | A Mac behind a VPN or proxy app |
-| [MAC and IP Addresses](networking/addresses.md) | The saved MAC, old leases, fixed addresses |
+| [Tunnel Mode](networking/tunnel.md) | Guest connections through a SOCKS5 proxy, and how the guest network works |
+| [MAC and IP Addresses](networking/addresses.md) | The saved MAC and fixed addresses |
 | [Port Forwarding](networking/port-forwarding.md) | Carrying a port on the Mac into the guest |
 | [Custom CA Certificates](networking/custom-ca.md) | Trusting a root CA in the guest with `vm ca` |
 | [Names on the Network](networking/names.md) | The guest's `.local` name and the Mac's name in the guest |
-| [Machines Reaching Each Other](networking/peers.md) | `nat` machines on one shared network |
 
 ## Launchpad and Bundles
 

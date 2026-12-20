@@ -55,7 +55,7 @@ public struct VPhoneGuestCallError: Error, CustomStringConvertible, Sendable {
 }
 
 /// The VM a setup boot drives. `VPhoneCommand` implements it over
-/// `vphone-vm` and its `vphone.sock`; tests implement it with a scripted
+/// `vphone-hv` and its `vphone.sock`; tests implement it with a scripted
 /// guest.
 public protocol VPhoneTemplateSetupMachine: AnyObject {
     /// Starts the VM process. Refuses a frozen template.
@@ -64,7 +64,7 @@ public protocol VPhoneTemplateSetupMachine: AnyObject {
     /// guest panicked), or nil while it runs.
     func failure() -> String?
     /// Whether the VM process has exited with status 0 and no guest panic,
-    /// as vphone-vm does when the guest powers the virtual machine off.
+    /// as vphone-hv does when the guest powers the virtual machine off.
     func exitedCleanly() -> Bool
     /// Whether vphoned answers through the VM's control socket.
     func ping() -> Bool
@@ -163,7 +163,7 @@ public struct VPhoneTemplateSetupPlan: Equatable, Sendable {
     /// (`vm template setup --strict`) adopts under the key `vm template find`
     /// gave. Otherwise a machine to be adopted gets a key from what was done.
     public var requiresEveryApp: Bool
-    /// Clear the device name `vphone-vm` pinned during this boot, so a clone
+    /// Clear the device name `vphone-hv` pinned during this boot, so a clone
     /// does not show the template's name before its own VM pins its name.
     public var clearsDeviceName: Bool
     /// Delete the crash reports the template's own boots left (above all the
@@ -981,7 +981,7 @@ public final class VPhoneTemplateSetupBoot {
         }
 
         // A guest that powers off instead of restarting stops the virtual
-        // machine, and vphone-vm exits with status 0 (guestDidStop). Start it
+        // machine, and vphone-hv exits with status 0 (guestDidStop). Start it
         // again once for the second boot; any other exit still fails the step.
         var relaunched = false
         while true {
@@ -1141,7 +1141,7 @@ public final class VPhoneTemplateSetupBoot {
         return "\(names.count) crash report(s): \(parts.joined(separator: ", "))"
     }
 
-    /// `vphone-vm` pinned the device name to this machine's name on connect.
+    /// `vphone-hv` pinned the device name to this machine's name on connect.
     /// A clone would carry that pin until its own VM pins its name, so the
     /// pin goes; the guest's own name (`iPhone`) shows in between.
     private func clearDeviceName() {

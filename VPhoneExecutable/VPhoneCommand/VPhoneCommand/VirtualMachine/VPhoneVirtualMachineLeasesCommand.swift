@@ -5,15 +5,19 @@ import VPhoneCoreKit
 
 // MARK: - leases
 
-/// The Mac's DHCP leases on vmnet's shared network, and who owns each. bootpd
-/// keeps an address bound to a MAC after the lease runs out, so a guest that
-/// left with its MAC still holds one; `--release-orphans` frees those.
+/// The Mac's DHCP leases on vmnet's shared networks, and who owns each. 2.x
+/// machines took them there; vphone-hv carries a guest's network itself and
+/// takes none. bootpd keeps an address bound to a MAC after the lease runs
+/// out, so a guest that left with its MAC still holds one;
+/// `--release-orphans` frees those.
 struct VPhoneVirtualMachineLeasesCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "leases",
-        abstract: "Show the nat network's DHCP leases, or release the ones no machine owns",
+        abstract: "Show the DHCP leases 2.x machines took on vmnet's network, or release the ones no machine owns",
         discussion: """
-        The Mac's DHCP server keeps each address bound to the guest MAC it was given to, \
+        Machines a 2.x bundle ran with nat networking took their addresses from the Mac's DHCP \
+        server on vmnet's shared network; vphone-hv takes none. That server keeps each address \
+        bound to the guest MAC it was given to, \
         even after the lease runs out. A deleted machine, a replaced MAC, or a launch from \
         before MACs were saved leaves its address held by a MAC no machine uses any more, so \
         new guests take ever higher addresses, towards the fixed ones picked high in the range.
@@ -42,9 +46,9 @@ struct VPhoneVirtualMachineLeasesCommand: ParsableCommand {
             throw ValidationError("Releasing leases changes \(VPhoneDHCPLeaseList.path), which needs root. Run this command with sudo.")
         }
         let machines = try machineMACs()
-        let host = VPhoneNetworkHost.current
+        let vmnet = Self.vmnetSubnets()
         let audit = { (list: VPhoneDHCPLeaseList) in
-            VPhoneDHCPLeaseAudit(list, machines: machines, sharedSubnet: host.sharedNATSubnet, peerSubnet: host.peerNATSubnet)
+            VPhoneDHCPLeaseAudit(list, machines: machines, sharedSubnet: vmnet.shared, peerSubnet: vmnet.second)
         }
 
         if releaseOrphans {
@@ -77,7 +81,7 @@ struct VPhoneVirtualMachineLeasesCommand: ParsableCommand {
             return
         }
         guard !entries.isEmpty else {
-            print("No guest leases on \(host.sharedNATSubnet) or \(host.peerNATSubnet).")
+            print("No guest leases on \(vmnet.shared) or \(vmnet.second).")
             return
         }
         let now = Date()
@@ -97,6 +101,29 @@ struct VPhoneVirtualMachineLeasesCommand: ParsableCommand {
         if orphans > 0 {
             print("\n\(orphans) orphaned lease\(orphans == 1 ? "" : "s"). Release with: sudo vphone-cli vm leases --release-orphans")
         }
+    }
+
+    // MARK: - vmnet
+
+    /// vmnet's shared network, which its preferences can move from
+    /// 192.168.64.0/24, and the block right after it, the one 2.x machines
+    /// that reached each other were on.
+    private static func vmnetSubnets() -> (shared: VPhoneIPv4Subnet, second: VPhoneIPv4Subnet) {
+        let preferences = URL(fileURLWithPath: "/Library/Preferences/SystemConfiguration/com.apple.vmnet.plist")
+        let values = (try? Data(contentsOf: preferences))
+            .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+        func address(_ key: String) -> VPhoneIPv4Address? {
+            var parsed = in_addr()
+            guard let text = values?[key] as? String, inet_pton(AF_INET, text, &parsed) == 1 else { return nil }
+            return VPhoneIPv4Address(UInt32(bigEndian: parsed.s_addr))
+        }
+        let host = address("Shared_Net_Address") ?? VPhoneIPv4Address(192, 168, 64, 1)
+        let mask = address("Shared_Net_Mask") ?? VPhoneIPv4Address(255, 255, 255, 0)
+        let shared = VPhoneIPv4Subnet(containing: host, mask: mask)
+            ?? VPhoneIPv4Subnet(containing: host, prefixLength: 24)!
+        let second = VPhoneIPv4Subnet(containing: VPhoneIPv4Address(shared.broadcast.raw &+ 1), prefixLength: shared.prefixLength)
+            ?? shared
+        return (shared, second)
     }
 
     // MARK: - Machines

@@ -59,7 +59,7 @@ private final class FakeGuest: VPhoneTemplateSetupMachine {
     /// (`.notConnected`) rather than dropping the connection (`.transport`):
     /// the reboot is still in flight and the step must tolerate it.
     var rebootAnswersNotConnected = false
-    /// `system.reboot` powers the virtual machine off, so vphone-vm exits
+    /// `system.reboot` powers the virtual machine off, so vphone-hv exits
     /// with status 0 and the guest comes back only through another start.
     var rebootPowersOff = false
     /// Starting the VM again after it powered off fails.
@@ -129,7 +129,7 @@ private final class FakeGuest: VPhoneTemplateSetupMachine {
 
     func start() throws {
         if poweredOff, relaunchFails {
-            throw VPhoneGuestCallError(kind: .transport, message: "vphone-vm did not start")
+            throw VPhoneGuestCallError(kind: .transport, message: "vphone-hv did not start")
         }
         poweredOff = false
         starts += 1
@@ -138,9 +138,9 @@ private final class FakeGuest: VPhoneTemplateSetupMachine {
 
     func failure() -> String? {
         if poweredOff {
-            return "vphone-vm exited with status 0"
+            return "vphone-hv exited with status 0"
         }
-        return exitsAfterStart && started ? "vphone-vm exited with status 1" : nil
+        return exitsAfterStart && started ? "vphone-hv exited with status 1" : nil
     }
 
     func exitedCleanly() -> Bool {
@@ -1106,15 +1106,14 @@ struct TemplateSetupRecordingTests {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let rom = root.appendingPathComponent("rom.bin")
-        try Data([0xAA]).write(to: rom)
         let library = VPhoneLibrary(root: root.appendingPathComponent("machines"))
         let key = MachineTemplateKeyTests.key(slimming: slimming)
         let lock = try VPhoneMachineTemplates.lock(key.identifier, in: library, wait: false)
         let build = try VPhoneMachineTemplates.beginBuild(key, in: library)
         let bundle = try VPhoneBundleOperations.create(
-            .init(name: key.identifier, cpuCount: 4, memoryMB: 4096, diskSizeGB: 1, romSource: rom, sepromSource: rom),
+            .init(name: key.identifier, cpuCount: 4, memoryMB: 4096, diskSizeGB: 1),
             in: build.library,
+            resources: .romFixture(in: root),
         )
         try Data([0xD1]).write(to: bundle.url.appendingPathComponent("Disk.img"))
         try VPhoneMachineTemplates.writeRecord(VPhoneMachineTemplateRecord(key: key, sourceMachine: "p4-a"), inBundle: build.bundleURL)

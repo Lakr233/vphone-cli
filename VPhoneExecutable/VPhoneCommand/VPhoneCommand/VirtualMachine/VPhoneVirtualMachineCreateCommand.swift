@@ -11,14 +11,14 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         abstract: "Create a VM end-to-end (prepare → patch → restore → CFW → first boot)",
         discussion: """
         Runs the full custom-firmware pipeline for a new VM. Requires an internet connection \
-        to download IPSWs, a macOS host that is not itself a VM, and sudo to install custom \
-        firmware.
+        to download IPSWs and a Mac that passes host preflight (macOS 15.2 or later, an Apple M3 \
+        chip or newer, not itself a VM). No sudo or root privileges are required.
 
         By default the pipeline builds a template instead of the VM: a machine in \
         <library>/.templates that never boots, keyed by the guest device, the iOS and cloudOS \
         builds, the preset and the disk size. The VM is then cloned from it with a new identity, \
         and every later create with the same key clones from the same template in a fraction \
-        of a second, without root, an IPSW download or a restore, sharing every unchanged block \
+        of a second, without an IPSW download or a restore, sharing every unchanged block \
         on disk. Such machines share the template's SEP root secret and Data volume keys; \
         --no-template builds the VM on its own, with keys of its own, as before. \
         --template <id> clones from a template listed by vm template list.
@@ -73,7 +73,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
     var preset: String?
     @Option(name: .long, help: "CPU cores (default 8)") var cpu: UInt?
     @Option(name: .long, help: "Memory (MB, default 8192)") var memory: UInt64?
-    @Option(name: [.customShort("n"), .long], help: "Network mode: nat (default) | bridged | tunnel | none")
+    @Option(name: [.customShort("n"), .long], help: "Network mode: nat (default) | tunnel | none")
     var network: String?
     @Option(name: .long, help: "Unlock the guest when it starts: on | off (default)")
     var unlockAtStartup: String?
@@ -174,7 +174,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
             throw ValidationError("The slimming switches shape a template; --no-template builds the VM without one.")
         }
         if otaSource != nil || otaKey != nil,
-           VPhoneGuestDevice.named(device)?.restoreBase == nil,
+           VPhoneGuestDevice.named(device)?.otaRestoreBase == nil,
            VPhoneGuestDevice.named(device)?.family != .homePod {
             throw ValidationError("--ota-source and --ota-key require an OTA userland device, such as --device AppleTV14,1 or AudioAccessory5,1.")
         }
@@ -241,14 +241,14 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
             .automatic
         }
 
-        // Resolved up front: a create boots the guest four times, and this is
-        // also where a missing vphone-vm should be reported — before any of the
-        // long-running download and patch work, not after it. A clone from a
-        // named template that skips its first boot starts no guest at all.
+        // The host preflight runs up front, before any download or restore:
+        // the DFU restore and the first boot both start the guest in
+        // `vphone-hv`. A clone from a named template that skips its first
+        // boot starts no guest at all.
         let launcher: VPhoneGuestLaunchPlanner? = if case .identifier = templateUse, skipFirstBoot {
             nil
         } else {
-            try VPhoneGuestLaunchPlanner()
+            try VPhoneHostPreflight.check()
         }
 
         var sources = VPhoneFirmwareSources(iphoneSource: nil, cloudosSource: nil)

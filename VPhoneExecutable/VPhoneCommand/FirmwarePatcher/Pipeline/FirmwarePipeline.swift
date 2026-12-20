@@ -264,6 +264,12 @@ public final class FirmwarePipeline {
         plan: VPhonePatchPlan?,
     ) throws {
         notApplicablePatches = []
+        // A native HomeView IPSW already supplied System. Keep this decision
+        // in the plan for environment updates after the restore tree is gone.
+        let tvOTA = FirmwareGuestSystemPatchSet.tvOTAUserland
+        if plan?.isEnabled(tvOTA) == true, Self.guestFamily(restoreDir: restoreDir) == VPhoneGuestDevice.Family.homeView.rawValue {
+            notApplicablePatches.insert(tvOTA)
+        }
         // The research board patches convert what a cloudOS without vphone600
         // components supplies; any other restore tree has nothing for them.
         if !Self.researchBoardStandsIn(restoreDir: restoreDir) {

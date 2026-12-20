@@ -28,7 +28,6 @@ struct VPhoneLaunchpadNewMachineAdvancedView: View {
     static var networkModes: [(tag: String, title: String)] {
         [
             ("nat", String(localized: "NAT")),
-            ("bridged", String(localized: "Bridged")),
             ("tunnel", String(localized: "Tunnel")),
             ("none", String(localized: "None")),
         ]
@@ -37,9 +36,8 @@ struct VPhoneLaunchpadNewMachineAdvancedView: View {
     /// What `mode` does, for the footer under its picker.
     static func networkDescription(_ mode: String) -> String {
         switch mode {
-        case "nat": String(localized: "The guest shares this Mac's connection through Virtualization's built-in NAT. Its traffic skips a VPN on the Mac.")
-        case "bridged": String(localized: "The guest joins the network of one of this Mac's interfaces with an address of its own, so other devices on that network can reach it.")
-        case "tunnel": String(localized: "Traffic leaves through this Mac's own connections, so it follows the Mac's VPN.")
+        case "nat": String(localized: "The guest shares this Mac's connection, and its traffic follows the Mac's VPN.")
+        case "tunnel": String(localized: "Like NAT, and the guest's TCP can also be sent through a SOCKS5 proxy on the Mac.")
         case "none": String(localized: "The guest has no network device and stays offline.")
         default: ""
         }

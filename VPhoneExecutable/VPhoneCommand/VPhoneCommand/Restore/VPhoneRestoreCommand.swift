@@ -129,6 +129,7 @@ struct VPhoneRestoreCommand: ParsableCommand {
             debugLevel: v.restoreDebugLevel,
             onEvent: onEvent,
         )
+        VPhoneHypervisorBootPlanner.invalidateStagedFirmware(in: bundle.url)
         recordRestoreVersions(bundle: bundle)
         recordRestoredPatches(bundle: bundle)
     }
@@ -264,6 +265,7 @@ struct VPhoneCustomFirmwareCommand: ParsableCommand {
             VPhoneCustomFirmwarePatchFoldableProductIdCommand.self,
             VPhoneCustomFirmwarePatchFoldableDisplaysCommand.self,
             VPhoneCustomFirmwarePatchHapticsCommand.self,
+            VPhoneCustomFirmwareBluetoothAddressCommand.self,
             VPhoneCustomFirmwarePatchIOS16EphemeralCommand.self,
             VPhoneCustomFirmwarePatchMicrophoneArrayCommand.self,
         ] + VPhoneCustomFirmwareMachOVerbs.all + VPhoneCustomFirmwareDyldSharedCacheVerbs.all,

@@ -75,7 +75,9 @@ public enum VPhoneBundleTransfer {
         compression: ExportCompression = .fast,
         in library: VPhoneLibrary,
         progress: ((Int64, Int64) -> Void)? = nil,
+        isCancelled: (() -> Bool)? = nil,
     ) throws -> URL {
+        if isCancelled?() == true { throw VPhoneArchiveError.cancelled }
         _ = try library.bundle(named: name) // validate it exists
         var isDir: ObjCBool = false
         let outFile = FileManager.default.fileExists(atPath: outFile.path, isDirectory: &isDir)
@@ -95,7 +97,7 @@ public enum VPhoneBundleTransfer {
         }
 
         let total = progress != nil
-            ? archivedLogicalSize(bundleDir: bundleDir, includeIPSW: includeIPSW)
+            ? try archivedLogicalSize(bundleDir: bundleDir, includeIPSW: includeIPSW, isCancelled: isCancelled)
             : 0
 
         // gnutar, not the pax default: pax extended headers used to break the
@@ -113,6 +115,7 @@ public enum VPhoneBundleTransfer {
             compression: compression.archiveCompression,
             excluding: excludes,
             bytesPacked: progress.map { report in { done in report(done, total) } },
+            isCancelled: isCancelled,
         )
         return outFile
     }
@@ -126,7 +129,9 @@ public enum VPhoneBundleTransfer {
     /// reference, so those later names contribute nothing to `bytesPacked`.
     /// Adding each name's size here made the total larger than anything that
     /// could ever be packed, and the bar could not reach 100%.
-    private static func archivedLogicalSize(bundleDir: URL, includeIPSW: Bool) -> Int64 {
+    private static func archivedLogicalSize(
+        bundleDir: URL, includeIPSW: Bool, isCancelled: (() -> Bool)?,
+    ) throws -> Int64 {
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .linkCountKey]
         let fm = FileManager.default
         guard let en = fm.enumerator(at: bundleDir, includingPropertiesForKeys: keys)
@@ -135,6 +140,7 @@ public enum VPhoneBundleTransfer {
         var total: Int64 = 0
         var countedInodes = Set<Inode>()
         for case let url as URL in en {
+            if isCancelled?() == true { throw VPhoneArchiveError.cancelled }
             guard url.path.count > prefix else { continue }
             let rel = String(url.path.dropFirst(prefix))
             let originals = VPhoneBundleOperations.firmwareOriginalsDirectoryName
@@ -276,7 +282,7 @@ public enum VPhoneBundleTransfer {
         return info.st_mode & S_IFMT
     }
 
-    /// A VM export never needs a link that leaves the bundle, and vphone-vm
+    /// A VM export never needs a link that leaves the bundle, and vphone-hv
     /// and vphone-cli open, overwrite and chmod the bundle's files, so an
     /// absolute or escaping link would reach host files as the importing user.
     /// Relative links that stay inside, such as those in an unpacked

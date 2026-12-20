@@ -64,6 +64,7 @@ struct VPhoneVirtualMachineExportCommand: ParsableCommand {
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let compression: VPhoneBundleTransfer.ExportCompression = max ? .max : .fast
         let bar = VPhoneProgressBar(label: "exporting \(name)")
+        let stop = VPhoneTransferInterruption()
         let outURL = try VPhoneBundleTransfer.export(
             bundleNamed: name,
             to: URL(fileURLWithPath: out),
@@ -71,6 +72,7 @@ struct VPhoneVirtualMachineExportCommand: ParsableCommand {
             compression: compression,
             in: lib.library,
             progress: { done, total in bar.update(done: done, total: total) },
+            isCancelled: { stop.isRequested },
         )
         try VPhoneHostFilePermissions.makeAccessible(at: outURL)
         bar.finish()
@@ -93,7 +95,7 @@ struct VPhoneVirtualMachineImportCommand: ParsableCommand {
         // SIGINT (Ctrl-C, or vphone-launchpad stopping the import) and SIGTERM
         // stop the extraction between blocks, so the staging folder is removed
         // rather than left in the library at the size it had reached.
-        let stop = VPhoneImportInterruption()
+        let stop = VPhoneTransferInterruption()
         let bundle = try VPhoneBundleTransfer.importArchive(
             from: URL(fileURLWithPath: input),
             name: name,
@@ -111,11 +113,9 @@ struct VPhoneVirtualMachineImportCommand: ParsableCommand {
 
 // MARK: - Interruption
 
-/// Turns SIGINT and SIGTERM into a flag the import polls. The signals are
-/// ignored for the rest of the process: once the extraction has returned, the
-/// remaining steps are a rename and permission changes, quicker to finish
-/// than to undo.
-private final class VPhoneImportInterruption: @unchecked Sendable {
+/// A transfer command owns the process until exit. Poll for SIGINT and
+/// SIGTERM between blocks so the transfer can remove its staging files.
+private final class VPhoneTransferInterruption: @unchecked Sendable {
     private let lock = NSLock()
     private var requested = false
     private var sources: [DispatchSourceSignal] = []

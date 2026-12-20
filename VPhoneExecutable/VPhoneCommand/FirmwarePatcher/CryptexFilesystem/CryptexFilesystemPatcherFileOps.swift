@@ -33,11 +33,21 @@ extension CryptexFilesystemPatcher {
     /// `chmod <mode> <path>`.
     ///
     /// Follows symlinks, which is what chmod(1) does without `-h`.
+    /// When mutating an unprivileged target volume, also records the mode into
+    /// `targetOwnershipLedger` so offline APFS inode rewriting preserves it.
     func setMode(_ mode: Int, at url: URL) throws {
         try FileManager.default.setAttributes(
             [.posixPermissions: mode],
             ofItemAtPath: url.path,
         )
+        if let ledger = targetOwnershipLedger {
+            var info = stat()
+            if stat(url.path, &info) == 0,
+               targetMountDevice == nil || info.st_dev == targetMountDevice
+            {
+                ledger.recordMode(inode: UInt64(info.st_ino), mode: mode_t(mode))
+            }
+        }
     }
 
     /// `chown -R <uid>:<gid> <path>`, numerically.
@@ -46,7 +56,28 @@ extension CryptexFilesystemPatcher {
     /// symlink's own ownership changes and its target's does not. FileManager's
     /// `.ownerAccountID` attribute would follow the link instead, so it is not
     /// used here.
+    ///
+    /// When running unprivileged with an active `targetOwnershipLedger`,
+    /// records every inode's desired `(uid, gid)` into the ledger instead of
+    /// calling `lchown` (which fails with `EPERM` for non-root).
     func chownRecursively(uid: uid_t, gid: gid_t, at url: URL) throws {
+        if geteuid() != 0, let ledger = targetOwnershipLedger {
+            for entry in [url] + entriesBelow(url).map(\.url) {
+                var info = stat()
+                guard lstat(entry.path, &info) == 0 else {
+                    throw CryptexFileOperationError.chown(path: entry.path, code: errno)
+                }
+                if targetMountDevice == nil || info.st_dev == targetMountDevice {
+                    ledger.recordOwner(
+                        inode: UInt64(info.st_ino),
+                        uid: uid,
+                        gid: gid,
+                        fallbackMode: info.st_mode,
+                    )
+                }
+            }
+            return
+        }
         for entry in [url] + entriesBelow(url).map(\.url) {
             guard lchown(entry.path, uid, gid) == 0 else {
                 throw CryptexFileOperationError.chown(path: entry.path, code: errno)

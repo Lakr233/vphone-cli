@@ -4,7 +4,7 @@ import VPhoneCoreKit
 
 /// The kit's entry point: turn parsed boot options into a running guest.
 ///
-/// This exists so `vphone-vm`'s `main.swift` stays a parse and a call. The
+/// This exists so `vphone-hv`'s `main.swift` stays a parse and a call. The
 /// NSApplication wiring is an implementation detail of running a guest, not
 /// something an entry point should be spelling out, and keeping it here means
 /// `VPhoneVirtualMachineAppDelegate` does not have to be public — which in turn keeps every

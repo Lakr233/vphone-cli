@@ -15,7 +15,7 @@ import Foundation
 /// keeps in the restore tree. What a device tree does not say — the panel's
 /// size and density — is recorded here.
 public struct VPhoneGuestDevice: Sendable, Equatable {
-    public enum Family: String, Codable, Sendable {
+    public enum Family: String, Codable, CaseIterable, Sendable {
         case iPhone
         case iPad
         case appleTV
@@ -40,6 +40,35 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         /// filesystem layout. Their user interfaces and device idioms differ.
         public var usesTVOS: Bool {
             self == .appleTV || self == .homePod || self == .homeView
+        }
+
+        /// Whether this guest OS family attaches the VirtIO memory balloon.
+        /// Only iOS and iPadOS attach the balloon; tvOS, HomePod, HomeView,
+        /// watchOS, and visionOS exclude it.
+        public var supportsVirtioMemoryBalloon: Bool {
+            switch self {
+            case .iPhone, .iPad: true
+            case .appleTV, .homePod, .homeView, .watch, .vision: false
+            }
+        }
+
+        /// Whether hardware in this guest family carries an internal battery.
+        /// Apple TV, HomePod, and HomeView are mains-powered AC appliances
+        /// (`BatteryInstalled = false` on `AvpPowerSourceDevice`).
+        public var hasInternalBattery: Bool {
+            switch self {
+            case .iPhone, .iPad, .watch, .vision: true
+            case .appleTV, .homePod, .homeView: false
+            }
+        }
+
+        /// Whether this guest OS family supports Low Power Mode synchronization
+        /// through `vphoned` (`_PMLowPowerMode` on iOS and iPadOS).
+        public var supportsLowPowerModeSync: Bool {
+            switch self {
+            case .iPhone, .iPad: true
+            case .appleTV, .homePod, .homeView, .watch, .vision: false
+            }
         }
     }
 
@@ -73,6 +102,18 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
 
     public var usesTVOS: Bool {
         family.usesTVOS
+    }
+
+    public var supportsVirtioMemoryBalloon: Bool {
+        family.supportsVirtioMemoryBalloon
+    }
+
+    public var hasInternalBattery: Bool {
+        family.hasInternalBattery
+    }
+
+    public var supportsLowPowerModeSync: Bool {
+        family.supportsLowPowerModeSync
     }
 
     /// Accessory restore assets keep their cache directly on System. They do
@@ -253,7 +294,7 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         screen: .init(width: 3840, height: 2160, pixelsPerInch: 144, scale: 2.0),
     )
 
-    /// HomeView's two OTA board identities. The square 1088-pixel canvas is
+    /// HomeView's two board identities. The square 1088-pixel canvas is
     /// provisional; the donor tree supplies the home idiom and 2x artwork scale.
     public static let homeAccessory17_1 = VPhoneGuestDevice(
         family: .homeView,
@@ -308,13 +349,22 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         productType.hasPrefix("iPhone19,")
     }
 
-    /// The device whose IPSW is restored under this one, for a device Apple
-    /// ships no IPSW for: the Apple TV HD under the Apple TV 4K, whose own
-    /// device tree and userland `fw prepare` takes from its OTA. HomeView uses
-    /// the same restore base with its own board tree and full OTA. Nil for every
-    /// device restored from its own IPSW.
+    /// The mandatory base for devices without a native restore IPSW.
     public var restoreBase: VPhoneGuestDevice? {
-        self == .appleTV14_1 || self == .appleTV18_1 || family == .homeView ? .appleTV5_3 : nil
+        self == .appleTV14_1 || self == .appleTV18_1 ? .appleTV5_3 : nil
+    }
+
+    /// HomeView 27.2 uses the HD base for its OTA. Its 27.3 IPSW covers
+    /// both boards directly, so neither board requires that base.
+    public var otaRestoreBase: VPhoneGuestDevice? {
+        family == .homeView ? .appleTV5_3 : restoreBase
+    }
+
+    /// Prefer the guest's own identity when the supplied IPSW covers it.
+    public func restoreDevice(for productTypes: [String]) -> VPhoneGuestDevice {
+        guard !productTypes.contains(productType), let base = otaRestoreBase,
+              productTypes.contains(base.productType) else { return self }
+        return base
     }
 
     /// Initial headless bring-up canvas, not the physical stereo display.

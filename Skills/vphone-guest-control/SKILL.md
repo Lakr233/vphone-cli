@@ -5,8 +5,9 @@ description: "Drive vphone virtual iPhones on a Mac with vphone-launchpad-cli: i
 
 # Driving vphone
 
-vphone runs a virtual iPhone on an Apple Silicon Mac through
-Virtualization.framework. Two pieces matter to you:
+vphone runs a virtual iPhone on an Apple Silicon Mac (M3 or newer) through
+Apple's public Hypervisor.framework, with SIP fully enabled. Two pieces matter
+to you:
 
 | Piece | Role |
 | --- | --- |
@@ -14,11 +15,10 @@ Virtualization.framework. Two pieces matter to you:
 | `vphone-launchpad-cli` | A stateless client of the running app. Every command also appears in the app's window and history. |
 
 Use `vphone-launchpad-cli` for everything. The app does the privileged and
-signed work for you; a second route (sudo, a copy of `vphone-cli`) either lacks
-the entitlements or bypasses the checks the app records. `devicectl` is a
-different problem: `xcrun devicectl device install app` times out against
-these guests (pairing and `device process launch` work once Developer Mode is
-on); install apps as in [rpc-methods](references/rpc-methods.md#installing-an-app).
+signed work for you; a second route (sudo, a loose copy of `vphone-cli`) either
+cannot find the `vphone-hv` it needs beside it or bypasses the cdhash and
+preflight checks the app records. Do not use `devicectl` to install apps;
+install them as in [rpc-methods](references/rpc-methods.md#installing-an-app).
 
 ## How a session should go
 
@@ -46,7 +46,7 @@ on); install apps as in [rpc-methods](references/rpc-methods.md#installing-an-ap
    | Call a vphoned method: apps, files, logs, UI tree, processes | [references/rpc-methods.md](references/rpc-methods.md) |
    | Installing an IPA | [references/rpc-methods.md](references/rpc-methods.md#installing-an-app) |
    | roothide vs rootless, installing the bootstrap, ssh, `/rootfs`, handing files to vphoned, `.deb` | [references/guest-layout.md](references/guest-layout.md) |
-   | Black screen, timeouts, AMFI, "guest not connected" (客户机未连接) | [references/troubleshooting.md](references/troubleshooting.md) |
+   | Black screen, timeouts, failed preflight, "guest not connected" (客户机未连接) | [references/troubleshooting.md](references/troubleshooting.md) |
    | A symptom the above does not cover; which research note or source explains it | [references/finding-docs.md](references/finding-docs.md) |
 
 3. **Verify with the guest, not with assumptions.** After an input, take a

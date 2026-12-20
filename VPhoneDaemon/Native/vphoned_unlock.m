@@ -53,6 +53,7 @@ typedef void (*VPHIDEventCallback)(void *target, void *refcon, void *sender, VPH
 #define VP_FIELD_DIGITIZER_TOUCH ((VP_HID_EVENT_DIGITIZER << 16) | 9u)
 
 static VPHIDClientRef (*pCreateWithType)(CFAllocatorRef, int, CFDictionaryRef);
+static void (*pSetMatching)(VPHIDClientRef, CFDictionaryRef);
 static void (*pRegisterCallback)(VPHIDClientRef, VPHIDEventCallback, void *, void *);
 static void (*pSchedule)(VPHIDClientRef, dispatch_queue_t);
 static void (*pUnschedule)(VPHIDClientRef, dispatch_queue_t);
@@ -99,6 +100,9 @@ static void update_monitor(void) {
         NSLog(@"vphoned: tap to wake: no HID monitor client");
         return;
     }
+    if (pSetMatching) {
+        pSetMatching(gTapWakeMonitor, (__bridge CFDictionaryRef)@{@"PrimaryUsagePage": @0x0D});
+    }
     pRegisterCallback(gTapWakeMonitor, tap_wake_event, NULL, NULL);
     pSchedule(gTapWakeMonitor, gTapWakeQueue);
 }
@@ -108,6 +112,7 @@ void vp_tap_to_wake_start(void (*touched)(void)) {
     void *ioKit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
     if (ioKit) {
         pCreateWithType = dlsym(ioKit, "IOHIDEventSystemClientCreateWithType");
+        pSetMatching = dlsym(ioKit, "IOHIDEventSystemClientSetMatching");
         pRegisterCallback = dlsym(ioKit, "IOHIDEventSystemClientRegisterEventCallback");
         pSchedule = dlsym(ioKit, "IOHIDEventSystemClientScheduleWithDispatchQueue");
         pUnschedule = dlsym(ioKit, "IOHIDEventSystemClientUnscheduleFromDispatchQueue");

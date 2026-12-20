@@ -17,6 +17,7 @@
 
 #include <dlfcn.h>
 #include <mach/mach_time.h>
+#include <pthread.h>
 
 typedef void *IOHIDEventSystemClientRef;
 typedef void *IOHIDEventRef;
@@ -98,37 +99,61 @@ NSDictionary<NSString *, id> *vp_hid_input_devices(void) {
 #define VP_FIELD_IS_DISPLAY_INTEGRATED ((((uint32_t)11) << 16) | 25)
 
 bool vp_hid_load(void) {
-    if (gTouchClient) return true;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static bool symbolsFatal = false;
+    static void *ioKit = NULL;
 
-    void *ioKit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+    pthread_mutex_lock(&lock);
+    if (gTouchClient) {
+        pthread_mutex_unlock(&lock);
+        return true;
+    }
+    if (symbolsFatal) {
+        pthread_mutex_unlock(&lock);
+        return false;
+    }
     if (!ioKit) {
-        NSLog(@"vphoned: dlopen IOKit failed, touch injection disabled");
-        return false;
+        ioKit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        if (!ioKit) {
+            NSLog(@"vphoned: dlopen IOKit failed, touch injection disabled");
+            symbolsFatal = true;
+            pthread_mutex_unlock(&lock);
+            return false;
+        }
+
+        pCreate = dlsym(ioKit, "IOHIDEventSystemClientCreate");
+        pSetSender = dlsym(ioKit, "IOHIDEventSetSenderID");
+        pDispatch = dlsym(ioKit, "IOHIDEventSystemClientDispatchEvent");
+        pDigitizer = dlsym(ioKit, "IOHIDEventCreateDigitizerEvent");
+        pFinger = dlsym(ioKit, "IOHIDEventCreateDigitizerFingerEvent");
+        pAppend = dlsym(ioKit, "IOHIDEventAppendEvent");
+        pSetInt = dlsym(ioKit, "IOHIDEventSetIntegerValue");
+        pKeyboard = dlsym(ioKit, "IOHIDEventCreateKeyboardEvent");
+
+        if (!pCreate || !pSetSender || !pDispatch || !pDigitizer || !pFinger || !pAppend || !pSetInt) {
+            NSLog(@"vphoned: digitizer symbols missing, touch injection disabled");
+            symbolsFatal = true;
+            pthread_mutex_unlock(&lock);
+            return false;
+        }
     }
 
-    pCreate = dlsym(ioKit, "IOHIDEventSystemClientCreate");
-    pSetSender = dlsym(ioKit, "IOHIDEventSetSenderID");
-    pDispatch = dlsym(ioKit, "IOHIDEventSystemClientDispatchEvent");
-    pDigitizer = dlsym(ioKit, "IOHIDEventCreateDigitizerEvent");
-    pFinger = dlsym(ioKit, "IOHIDEventCreateDigitizerFingerEvent");
-    pAppend = dlsym(ioKit, "IOHIDEventAppendEvent");
-    pSetInt = dlsym(ioKit, "IOHIDEventSetIntegerValue");
-    pKeyboard = dlsym(ioKit, "IOHIDEventCreateKeyboardEvent");
-
-    if (!pCreate || !pSetSender || !pDispatch || !pDigitizer || !pFinger || !pAppend || !pSetInt) {
-        NSLog(@"vphoned: digitizer symbols missing, touch injection disabled");
-        return false;
-    }
-
-    gTouchClient = pCreate(kCFAllocatorDefault);
-    if (!gTouchClient) {
+    // Retryable on subsequent calls if backboardd's HID event system is still
+    // starting up early in boot.
+    IOHIDEventSystemClientRef client = pCreate(kCFAllocatorDefault);
+    if (!client) {
         NSLog(@"vphoned: IOHIDEventSystemClientCreate returned NULL");
+        pthread_mutex_unlock(&lock);
         return false;
     }
 
-    dispatch_queue_attr_t attributes = dispatch_queue_attr_make_with_qos_class(
-        DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
-    gTouchQueue = dispatch_queue_create("com.vphone.vphoned.touch", attributes);
+    if (!gTouchQueue) {
+        dispatch_queue_attr_t attributes = dispatch_queue_attr_make_with_qos_class(
+            DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+        gTouchQueue = dispatch_queue_create("com.vphone.vphoned.touch", attributes);
+    }
+    gTouchClient = client;
+    pthread_mutex_unlock(&lock);
     return true;
 }
 

@@ -1,0 +1,61 @@
+# Emulate Apple proprietary GFNI SIMD instructions under `vphone-hv`
+
+## Failure and reproduction
+
+Booting an iPhone Duo (`iPhone19,4`, iOS 27.2 `24B91020`, `arm64e.x1`) guest on
+`vphone-hv` (`Hypervisor.framework`) causes `promotedcontentd` to crash-loop on
+startup with `EXC_BAD_INSTRUCTION (SIGILL)`:
+
+- Faulting site: `APFoundation + 0xe4424` (`0x00201AC0`), followed in the same
+  function by `0x00201CA1` (`+0xe444c`).
+- `ESR_EL1 = 0x02000000` (`EC = 0x00`, unknown / undefined instruction).
+- `termination`: `Illegal instruction: 4`, `byProc: exc handler`, `byPid: 1`.
+
+Scanning the `iPhone19,4` `dyld_shared_cache_arm64e_x1` executable mappings
+finds the same two proprietary Apple Silicon instruction encodings across
+multiple `arm64e.x1` system frameworks (absent from `arm64e` iPadOS 27.0.1):
+
+| Instruction family | Encoding | Operation | Example counts in `24B91020` cache |
+| --- | --- | --- | --- |
+| `0x00201800..0x00201BFF` | `0x00201800 \| (rn << 5) \| rd` | `GF2P8AFFINEQB` (`imm8 = 0`, 8×8 GF(2) bit-matrix affine transform per 64-bit lane) | `CoreALD` (1,513), `APFoundation` (163), `AppleMediaServices` (163), `AppleMediaServicesKitInternal` (163) |
+| `0x00201C00..0x00201FFF` | `0x00201C00 \| (rn << 5) \| rd` | `GF2P8MULB` (byte-wise GF(2^8) multiplication mod `x^8 + x^4 + x^3 + x + 1`) | `CoreALD` (3,450), `APFoundation` (205), `AppleMediaServices` (205), `AppleMediaServicesKitInternal` (205) |
+
+Both instructions execute natively on Apple Silicon macOS hosts (verified
+against Apple M5 Pro hardware with 0 mismatches across all 65,536 byte pairs
+for `0x00201C00` and 160,000 random bytes for `0x00201800`). Under public
+`Hypervisor.framework` (`hv_vcpu_run`), EL2 disables this proprietary
+`0x00201800..0x00201FFF` space (`ACTLR_EL1` cannot enable it) and delivers
+`ESR_EL1 = 0x02000000` directly to guest EL1.
+
+## Change and boundaries
+
+`VPhoneGuestComponents/LaunchHook` now emulates `0x00201800..0x00201FFF` inside
+PID 1's `EXC_BAD_INSTRUCTION` handler (`VPhoneX1Exception.c`) via a standalone,
+host-testable module (`VPhoneX1Emulation.c`):
+
+- `vp_probe_native_capabilities` probes both X1 (`PACIBSPPC` + `ADDPT`) and
+  Apple GFNI (`0x00201820` + `0x00201C20`) independently in the startup `fork()`
+  child. Either missing capability enables the PID 1 exception service (so
+  GFNI emulation stays active under `vphone-hv` even on hosts with native
+  `FEAT_PAuth_LR` + `FEAT_CPA`, and disables automatically if native).
+- On a matching `EXC_BAD_INSTRUCTION` fault whose `code[1]` matches the word
+  read at `pc`, `vp_emulate_simd_fault` reads `ARM_NEON_STATE64`, updates
+  `v[rd]`, writes `ARM_NEON_STATE64` back, and advances `pc` by 4 bytes via
+  `thread_convert_thread_state` (`TO_SELF` → `arm_thread_state64_set_pc_fptr`
+  → `FROM_SELF`) and `thread_set_state`.
+- No firmware patch declaration or preset is added. Non-X1 guests are
+  untouched. Unrelated instructions continue through `vp_forward`.
+
+## Validation
+
+- `make -C VPhoneGuestComponents test-x1-emulation test-x1-lowering test-x1-task-exceptions`:
+  ASan + UBSan host tests pass, including exhaustive 65,536-pair `GF2P8MULB`
+  checks, `rd == rn` aliasing checks, decoder rejection boundaries, and a
+  2,000-iteration cross-check against native Apple Silicon hardware.
+- Full `VPhone` Debug bundle build + `Build/ValidateBundle.sh`: passed.
+- Live verification on `iPhone19,4` (iOS 27.2 `24B91020` / cloudOS 26.4
+  `23E5207q`) under `vphone-hv`:
+  - Before fix: `promotedcontentd` crash-looped continuously (`last_exit_status: 4`,
+    8+ crashes in ~2 minutes at `APFoundation + 0xe4424`, `0x00201AC0`).
+  - After fix: `promotedcontentd` stayed alive (`last_exit_status: 0`, stable
+    PID) with 0 crashes across ~75 seconds of boot and steady-state operation.

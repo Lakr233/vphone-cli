@@ -26,7 +26,7 @@ private enum VPhoneVirtualMachineCreationError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .nestedVirtualization:
-            "Guest boot is unavailable inside a VM. Run vm create on a macOS 15 or later host that is not itself a VM."
+            "Guest boot is unavailable inside a VM. Run vm create on a Mac that is not itself a VM."
         case let .identityTimedOut(path):
             "Device identity file not found: \(path.path). Run vm create again to regenerate it."
         case let .invalidUDID(v):
@@ -79,7 +79,7 @@ public struct VPhoneVirtualMachineCreator {
     private let library: VPhoneLibrary
     private let resources: VPhoneResources
     /// How to start the guest. A create boots in DFU and once for verification,
-    /// so the AMFI probe runs once before the multi-stage create pipeline. Nil
+    /// so the host preflight runs once before the multi-stage pipeline. Nil
     /// only for a clone from a named template whose first boot is skipped,
     /// which starts no guest.
     private let launcher: VPhoneGuestLaunchPlanner?
@@ -101,9 +101,9 @@ public struct VPhoneVirtualMachineCreator {
     /// template the options resolve to, built first into `.templates` when
     /// there is none (the default); or a clone of a template named by its
     /// identifier. A clone takes a fraction of a second and needs neither
-    /// root nor an IPSW.
+    /// an IPSW nor a restore.
     public func run(_ options: Options) throws {
-        // Fail fast on a nested-VM host — PV=3 guest boot can't nest, and the whole
+        // Fail fast on a nested-VM host — vphone-hv cannot run there, and the whole
         // create pipeline (download + patch + restore) is wasted otherwise. Mirrors
         // the host preflight that precedes VM launch.
         let startsGuest: Bool = switch options.template {
@@ -171,8 +171,6 @@ public struct VPhoneVirtualMachineCreator {
             cpuCount: options.cpuCount,
             memoryMB: options.memoryMB,
             diskSizeGB: options.diskSizeGB,
-            romSource: VPhoneBundleOperations.defaultROMSource(),
-            sepromSource: VPhoneBundleOperations.defaultSEPROMSource(),
         )
         let bundle = try VPhoneBundleOperations.create(spec, in: library)
         outputs.add(bundle.url)
@@ -241,7 +239,7 @@ public struct VPhoneVirtualMachineCreator {
             in: library,
             cpuCount: options.cpuCount,
             memoryMB: options.memoryMB,
-            networkMode: options.networkMode,
+            networkEdit: VPhoneNetworkEdit(mode: options.networkMode),
             unlocksAtStartup: options.unlocksAtStartup,
             hardwareBluetooth: options.hardwareBluetooth,
         )
@@ -372,8 +370,6 @@ public struct VPhoneVirtualMachineCreator {
                 cpuCount: 8,
                 memoryMB: 8192,
                 diskSizeGB: options.diskSizeGB,
-                romSource: VPhoneBundleOperations.defaultROMSource(),
-                sepromSource: VPhoneBundleOperations.defaultSEPROMSource(),
             )
             let bundle = try VPhoneBundleOperations.create(spec, in: build.library)
             print("created \(bundle.url.path)")
@@ -458,7 +454,7 @@ public struct VPhoneVirtualMachineCreator {
         outputs.add(clone.url)
         do {
             // The ROMs are not part of a template's key: they change without a
-            // restore. A template built before OpenAVB or OpenSEP still starts
+            // restore. A template built before OpenAVB or OpenSEP still names
             // Apple's, so the machine gets this bundle's ROMs, as a `vm new`
             // would.
             let booted = try VPhoneBundleOperations.installBootROM(from: VPhoneBundleOperations.defaultROMSource(), in: clone)
@@ -478,7 +474,7 @@ public struct VPhoneVirtualMachineCreator {
 
     private func requireLauncher() throws -> VPhoneGuestLaunchPlanner {
         guard let launcher else {
-            throw ValidationError("This create starts the guest, but vphone-vm was not resolved.")
+            throw ValidationError("This create starts the guest, but the host preflight did not run.")
         }
         return launcher
     }
@@ -495,7 +491,7 @@ public struct VPhoneVirtualMachineCreator {
     // MARK: - nested-VM preflight
 
     /// True when running inside an Apple VM (`kern.hv_vmm_present == 1`),
-    /// where Virtualization.framework PV=3 guest boot is unavailable.
+    /// where vphone-hv cannot start a guest.
     ///
     /// Read with `sysctlbyname`. It used to spawn `/usr/sbin/sysctl -n` and
     /// match its stdout against "1" — a process and a string parser for one int
@@ -578,23 +574,29 @@ public struct VPhoneVirtualMachineCreator {
         print("[*] Starting DFU boot in background...")
         // Guest serial is never teed during `vm create` (echo: false); the
         // managed process still reads it internally for panic/prompt matching.
-        let (dfuExe, dfuArgs) = try requireLauncher().plan(["--config", configURL.path, "--dfu"])
+        let dfuLauncher = try requireLauncher()
+        let dfuBoot = VPhoneBootCommand(config: configURL, dfu: true)
+        let (dfuExe, dfuArgs) = dfuLauncher.plan(dfuBoot.bootArguments)
         trace("spawn \(dfuExe.path) \(dfuArgs.joined(separator: " ")) (guest serial: off)", v)
         let socketPath = bundleURL.appendingPathComponent("vphone.sock").path
+        let usbSocketPath = VPhoneHypervisorBootPlanner.usbSocketURL(in: bundleURL).path
+        let usbmuxdSocketPath = VPhoneHypervisorBootPlanner.usbmuxdSocketURL(in: bundleURL).path
         let dfu = VPhoneManagedProcess(dfuExe, dfuArgs, cwd: bundleURL, echo: false)
         try dfu.start()
         defer {
             dfu.terminate()
             _ = unlink(socketPath)
+            _ = unlink(usbSocketPath)
+            _ = unlink(usbmuxdSocketPath)
         }
 
         let (udid, ecid) = try loadDeviceIdentity(bundleURL: bundleURL)
         print("[+] Device identity loaded: UDID=\(udid) ECID=0x\(ecid)")
         // `loadDeviceIdentity` has already held this to ^[0-9A-F]{16}$, so the
-        // parse cannot fail; it is here because the backend takes the number.
+        // parse cannot fail; it is here because the restore takes the number.
         let ecidValue = try VPhoneRestoreIdentity.parseECID(ecid)
 
-        try waitForRecovery(ecid: ecidValue, verbosity: v)
+        try waitForRecovery(ecid: ecidValue, bundleURL: bundleURL, verbosity: v)
 
         // Online restore fetches its own signing ticket. Running a separate
         // SHSH request first would initialize and tear down libirecovery twice
@@ -618,6 +620,7 @@ public struct VPhoneVirtualMachineCreator {
             throw VPhoneVirtualMachineCreationError.restoreUpdateFailed("\(error)")
         }
 
+        VPhoneHypervisorBootPlanner.invalidateStagedFirmware(in: bundleURL)
         recordRestoreVersions(bundleURL: bundleURL)
 
         // wait_for_post_restore_reboot: a plain case-insensitive 'panic' grep —
@@ -702,10 +705,10 @@ public struct VPhoneVirtualMachineCreator {
     /// between — the cadence `setup_machine.sh`'s `wait_for_recovery` set, kept
     /// to the attempt. What is gone is the python process per attempt: the same
     /// wait is now one `irecv_open_with_ecid_and_attempts` poll per round.
-    private func waitForRecovery(ecid: UInt64?, verbosity v: VPhoneVerbosity) throws {
+    private func waitForRecovery(ecid: UInt64?, bundleURL: URL, verbosity v: VPhoneVerbosity) throws {
         print("[*] Waiting for recovery/DFU endpoint...")
         for _ in 1 ... 90 {
-            if let device = try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 2) {
+            if let device = try? VPhoneRestoreService.recoveryProbe(ecid: ecid, timeout: 2, vmDir: bundleURL) {
                 print("[+] Device endpoint is reachable")
                 trace("recovery-probe: \(device.productType ?? "device") in \(device.mode)", v)
                 return
@@ -737,14 +740,18 @@ public struct VPhoneVirtualMachineCreator {
     // MARK: - first boot check
 
     private func runBootAnalysis(bundleURL: URL, bootstrapLayout: String?, verbosity v: VPhoneVerbosity) throws {
-        let configURL = bundleURL.appendingPathComponent("config.plist")
+        let bundle = try VPhoneBundle.load(at: bundleURL)
+        let configURL = bundle.configURL
+        let bootLauncher = try requireLauncher()
+        try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         // A newly restored guest may need its first graphical session to
         // finish setup before vphoned accepts a connection. A headless first
         // boot timed out on 26.6.2, while the same disk reached vphoned in
         // GUI mode; later headless boots then connected normally.
         // A clone carries the template's vphoned; boot this bundle's, as vm launch does.
-        _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: VPhoneBundle.load(at: bundleURL))
-        let (vmExe, vmArgs) = try requireLauncher().plan(["--config", configURL.path])
+        _ = try VPhoneLaunchLayout(resources: resources).stageVphoned(into: bundle)
+        let boot = VPhoneBootCommand(config: configURL)
+        let (vmExe, vmArgs) = bootLauncher.plan(boot.bootArguments)
         trace("spawn \(vmExe.path) \(vmArgs.joined(separator: " ")) (guest serial: off)", v)
         let socketPath = bundleURL.appendingPathComponent("vphone.sock").path
         let vm = VPhoneManagedProcess(vmExe, vmArgs, cwd: bundleURL, echo: false)
@@ -765,10 +772,10 @@ public struct VPhoneVirtualMachineCreator {
             case .timedOut:
                 break
             }
-            if VPhoneControlSocket.ping(socketPath: socketPath) {
+            if VPhoneControlSocket.pingAny(in: bundleURL) {
                 print("[+] First boot: vphoned ping succeeded.")
                 if let bootstrapLayout {
-                    try installBootstrap(layout: bootstrapLayout, socketPath: socketPath)
+                    try installBootstrap(layout: bootstrapLayout, in: bundleURL)
                     if !vm.interrupt(waitingUpTo: 30) {
                         print("warning: the guest did not shut down within 30 s; stopping it")
                     }
@@ -783,9 +790,9 @@ public struct VPhoneVirtualMachineCreator {
 
     /// vphoned's `bootstrap.install`, then `bootstrap.packages`: Irisin, then
     /// the first packages through irisin-cli's Bootstrap Install.
-    private func installBootstrap(layout: String, socketPath: String) throws {
+    private func installBootstrap(layout: String, in bundleURL: URL) throws {
         print("\n=== Bootstrap (\(layout)) ===")
-        let irisin = try followBootstrap("bootstrap.install", params: ["layout": layout], socketPath: socketPath, within: 900) {
+        let irisin = try followBootstrap("bootstrap.install", params: ["layout": layout], in: bundleURL, within: 900) {
             $0["packages"] == nil
         }
         print("[+] Irisin \(irisin["version"] as? String ?? "") installed in \(irisin["jbroot"] as? String ?? "")")
@@ -794,7 +801,7 @@ public struct VPhoneVirtualMachineCreator {
         }
 
         print("\n=== Bootstrap packages ===")
-        let packages = try followBootstrap("bootstrap.packages", params: [:], socketPath: socketPath, within: 1800) {
+        let packages = try followBootstrap("bootstrap.packages", params: [:], in: bundleURL, within: 1800) {
             $0["packages"] != nil
         }
         if let skipped = packages["skipped"] as? String {
@@ -810,20 +817,20 @@ public struct VPhoneVirtualMachineCreator {
     private func followBootstrap(
         _ method: String,
         params: [String: Any],
-        socketPath: String,
+        in bundleURL: URL,
         within seconds: Int,
         isThisCall: ([String: Any]) -> Bool,
     ) throws -> [String: Any] {
         let deadline = Date().addingTimeInterval(TimeInterval(seconds))
         do {
-            return try VPhoneHostAutomationProbe.rpc(method, params: params, socketPath: socketPath, timeout: seconds)
+            return try VPhoneHostAutomationProbe.rpc(method, params: params, in: bundleURL, timeout: seconds)
         } catch let error as VPhoneGuestCallError where error.kind == .refused {
             throw VPhoneVirtualMachineCreationError.bootstrapFailed(error.message)
         } catch let error as VPhoneGuestCallError {
             print("    no reply yet (\(error.message)); waiting for the guest to finish")
         }
         while Date() < deadline {
-            if let status = try? VPhoneHostAutomationProbe.rpc("bootstrap.status", params: [:], socketPath: socketPath, timeout: 10),
+            if let status = try? VPhoneHostAutomationProbe.rpc("bootstrap.status", params: [:], in: bundleURL, timeout: 10),
                isThisCall(status)
             {
                 switch status["phase"] as? String {

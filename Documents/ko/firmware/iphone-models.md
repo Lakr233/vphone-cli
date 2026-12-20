@@ -59,7 +59,7 @@ iPhone 17 Pro, 17 Pro Max, 18 Pro는 부팅 검증 기록이 있습니다. [호�
 [iPadOS 게스트](ipados.md)의 'iPad에서 달라지는 점'에 나열된 내용이 모두 적용되며, 두 가지가 다릅니다.
 
 - 보드의 `/product` 값이 같은 방식으로 vphone600 자리 표시자를 대체하지만, iPhone 보드는 iPhone 속성을 유지합니다. Dynamic Island, 간편 접근, OLED, 음량 버튼 형상, CarPlay, Watch 페어링은 제거되지 않고 보드에서 가져옵니다. 패치 ID는 `devicetree-cfw-ipad_*`입니다. iPhone에서 사용하기 전에 이름이 정해졌기 때문입니다.
-- LLB는 디스플레이 배율 패치를 받지 않습니다. 반가상화 디스플레이의 부트 비디오 워드는 3x이며, 이는 이미 iPhone의 배율입니다.
+- LLB는 디스플레이 배율 패치를 받지 않습니다. `vphone-hv`가 `screenConfig`에서 모델 자체의 배율인 3x를 씁니다.
 
 ## 함께 보기
 

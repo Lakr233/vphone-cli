@@ -1,4 +1,4 @@
-// vphone-location — reads the Mac's location for vphone-vm.
+// vphone-location — reads the Mac's location for vphone-hv.
 //
 // locationd never answers a client whose executable sits in a generic bundle:
 // from VPhone.bundle/Contents/MacOS, requestWhenInUseAuthorization neither
@@ -6,9 +6,9 @@
 // StageBundle.sh wraps this program in Contents/Helpers/VPhoneLocation.app with
 // the usage descriptions and their translations.
 //
-// vphone-vm starts it when Sync Host Location is turned on. It writes one JSON
+// vphone-hv starts it when Sync Host Location is turned on. It writes one JSON
 // object per line to stdout: the authorization status whenever it changes, then
-// each fix. It exits when vphone-vm closes its stdin.
+// each fix. It exits when vphone-hv closes its stdin.
 
 import AppKit
 import CoreLocation

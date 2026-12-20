@@ -601,9 +601,9 @@ struct VPhoneCustomFirmwarePatchIOMFBSwapEndCommand: ParsableCommand {
         whose SwapEnd no longer has that shape is an error, not a silent skip.
 
         --target-size takes the size the base kernel accepts, in any base
-        `int(x, 0)` reads (the installers pass 0x560). Default is 0x588, the
-        26.4 base's. iOS 27 is not patched this way at all — see
-        `patch-iomfb-force-kern`.
+        `int(x, 0)` reads. Default is 0x588 for a stock 26.4 base. Legacy
+        installs pass 0x560. HomeView 27.3 uses 0x6e0 together with
+        `patch-iomfb-force-kern` and the 27 kernel swap handler.
 
         Already-correct is a no-op that still re-attests, so re-running over a
         patched cache is safe.

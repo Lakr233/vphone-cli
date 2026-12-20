@@ -20,7 +20,7 @@ struct VPhoneCommand: ParsableCommand {
     )
 }
 
-// VPhoneBootCommand now lives in VPhoneCoreKit, shared with vphone-vm. This binary
+// VPhoneBootCommand lives in VPhoneCoreKit, shared with vphone-hv. This binary
 // only forwards it — see main.swift.
 
 struct PatchFirmwareCommand: ParsableCommand {
@@ -59,6 +59,12 @@ struct PatchFirmwareCommand: ParsableCommand {
             throw ValidationError(
                 "Unknown patch preset '\(preset)'. Available: \(available.joined(separator: ", "))",
             )
+        }
+        // A machine created by 2.x for Apple's ROMs boots the bundle's OpenAVB
+        // and OpenSEP; record them first, so the pipeline patches what boots
+        // and has no Apple ROM to look for.
+        if let machine = try? VPhoneBundle.load(at: vmDirectory) {
+            try VPhoneBundleOperations.adoptBundledROMs(in: machine)
         }
         let pipeline = FirmwarePipeline(
             vmDirectory: vmDirectory,

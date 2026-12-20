@@ -478,7 +478,7 @@ final class VPhoneLaunchpadMachineLibrary {
     // MARK: - Start and stop
 
     /// Starts a machine with its own bundle, after checking that bundle in
-    /// this session (policy exception, host preflight and AMFI admission).
+    /// this session (policy exception and host preflight).
     func start(_ machine: Path, headless: Bool = false) async {
         guard let version = bundleVersion(for: machine) else {
             actionError = VPhoneLaunchpadError(String(localized: "No Core Bundle version is installed. Install one in Core Bundle."))
@@ -725,10 +725,11 @@ final class VPhoneLaunchpadMachineLibrary {
         launched[machine]?.interrupt()
     }
 
-    /// Kills the machine's VM processes, `vphone-vm` and Virtualization's VM
-    /// service, without asking the guest or `vphone-cli`: for a guest that
-    /// hangs or ignores a stop. They run as this user, so no helper is
-    /// needed. The `vphone-cli` that launched it exits once they are gone.
+    /// Kills the machine's VM processes (`vphone-hv`, or `vphone-vm` and
+    /// Virtualization's VM service from an older bundle) without asking the
+    /// guest or `vphone-cli`: for a guest that hangs or ignores a stop. They
+    /// run as this user, so no helper is needed. The `vphone-cli` that
+    /// launched it exits once they are gone.
     func forceStop(_ machine: Path) async {
         activities[machine] = String(localized: "Force stopping…")
         defer { activities[machine] = nil }
@@ -765,9 +766,8 @@ final class VPhoneLaunchpadMachineLibrary {
         activities[machine] = String(localized: "Shutting down…")
         defer { activities[machine] = nil }
         let request: [String: Any] = ["t": "rpc", "method": "system.shutdown", "params": ["force": true]]
-        let socket = machine.url.appendingPathComponent("vphone.sock").path
         do {
-            _ = try await VPhoneLaunchpadGuestSocket.send(request, socketPath: socket, timeout: 10)
+            _ = try await VPhoneLaunchpadGuestSocket.send(request, in: machine.url, timeout: 10)
         } catch {
             return await !isMachineRunning(machine)
         }
@@ -800,7 +800,6 @@ final class VPhoneLaunchpadMachineLibrary {
         cpu: Int?,
         memoryMB: Int?,
         network: String?,
-        bridgeInterface: String?,
         networkArguments: [String] = [],
         unlocksAtStartup: Bool? = nil,
         syncsHostLocation: Bool? = nil,
@@ -814,9 +813,6 @@ final class VPhoneLaunchpadMachineLibrary {
         }
         if let network {
             arguments += ["--network", network]
-        }
-        if let bridgeInterface, !bridgeInterface.isEmpty {
-            arguments += ["--bridge-interface", bridgeInterface]
         }
         arguments += networkArguments
         if let unlocksAtStartup {
@@ -1081,13 +1077,14 @@ final class VPhoneLaunchpadMachineLibrary {
 
     // MARK: - Guest
 
-    /// One vphoned call over the running machine's `vphone.sock`, as
-    /// `vphone-launchpad-cli guest rpc` makes it. The reply's `result`.
+    /// One vphoned call over the running machine's control socket (`vphone.sock`),
+    /// as `vphone-launchpad-cli guest rpc` makes it.
+    /// The reply's `result`.
     func guestCall(_ machine: Path, _ method: String, _ params: [String: Any] = [:], timeout: Int = 120) async throws -> [String: Any] {
         let request: [String: Any] = ["t": "rpc", "method": method, "params": params, "screen": false]
         let reply = try await VPhoneLaunchpadGuestSocket.send(
             request,
-            socketPath: machine.url.appendingPathComponent("vphone.sock").path,
+            in: machine.url,
             timeout: timeout,
         )
         return (reply as? [String: Any])?["result"] as? [String: Any] ?? [:]
@@ -1487,7 +1484,7 @@ final class VPhoneLaunchpadMachineLibrary {
             machines = VPhoneLaunchpadPreview.machines
             hasListed = true
             diskHolders = [VPhoneLaunchpadPreview.path("research-01"): [
-                VPhoneLaunchpadDiskHolder(pid: 4101, executablePath: "/Library/Application Support/vphone-launchpad/Bundles/2.9.0/VPhone.bundle/Contents/MacOS/vphone-vm"),
+                VPhoneLaunchpadDiskHolder(pid: 4101, executablePath: "/Library/Application Support/vphone-launchpad/Bundles/2.9.0/VPhone.bundle/Contents/MacOS/vphone-hv"),
             ]]
             startedAt = [VPhoneLaunchpadPreview.path("research-01"): Date().addingTimeInterval(-6130)]
             creations = [creation.machine: creation]

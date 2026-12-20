@@ -4,6 +4,27 @@ import Testing
 
 @Suite("TV setup feature flags")
 struct CustomFirmwareTVSetupTests {
+    @Test func homeViewSelectsSingleWidgetsWithoutConflictingSelectors() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let root: [String: Any] = [
+            "widgetSmartStacks": ["DevelopmentPhase": "FeatureComplete", "Metadata": "kept"],
+            "appDrawerWidgetInteraction": ["Enabled": true],
+        ]
+        let input = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        try input.write(to: url)
+        #expect(try CustomFirmwareTVSetup.patch(at: url, dryRun: true, homeViewWidgets: true))
+        #expect(try Data(contentsOf: url) == input)
+        #expect(try CustomFirmwareTVSetup.patch(at: url, homeViewWidgets: true))
+        let data = try Data(contentsOf: url)
+        let output = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: [String: Any]])
+        #expect(output["widgetSmartStacks"]?["Enabled"] as? Bool == false)
+        #expect(output["widgetSmartStacks"]?["DevelopmentPhase"] == nil)
+        #expect(output["widgetSmartStacks"]?["Metadata"] as? String == "kept")
+        #expect(output["appDrawerWidgetInteraction"]?["Enabled"] as? Bool == true)
+        #expect(try !CustomFirmwareTVSetup.patch(at: url, homeViewWidgets: true))
+    }
+
     @Test(arguments: [PropertyListSerialization.PropertyListFormat.xml, .binary])
     func preservesMetadataAndEncoding(format: PropertyListSerialization.PropertyListFormat) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -127,7 +127,7 @@ FOLDDISPLAY_SOURCES := $(call find_sources,FoldDisplay)
 FOLDDISPLAY_INPUTS := $(call find_headers,FoldDisplay) $(call find_folders,FoldDisplay) MISFix/MISFixDetour.h
 ATTITUDE := $(STAGE)/attitude/libvphoneattitude.dylib
 ATTITUDE_SOURCES := $(call find_sources,Attitude)
-ATTITUDE_INPUTS := $(call find_headers,Attitude) $(call find_folders,Attitude) Shared/AttitudeProcess.h
+ATTITUDE_INPUTS := $(call find_headers,Attitude) $(call find_folders,Attitude) Shared/AttitudeProcess.h Gyroscope/VPhoneGyroscopeState.h
 HOMEPODDISPLAY := $(STAGE)/homepoddisplay/libvphonehomepoddisplay.dylib
 HOMEPODDISPLAY_SOURCES := $(call find_sources,HomePodDisplay)
 HOMEPODDISPLAY_INPUTS := $(call find_headers,HomePodDisplay) $(call find_folders,HomePodDisplay)
@@ -147,6 +147,7 @@ HOMEPODSETUP_INPUTS := $(call find_headers,HomePodSetup) HomePodSetup/com.vphone
 VISIONOSPREFERENCES := $(STAGE)/visionospreferences/vphone-visionos-preferences
 VISIONOSPREFERENCES_SOURCES := $(call find_sources,VisionOSPreferences)
 VISIONOSPREFERENCES_INPUTS := $(call find_headers,VisionOSPreferences) VisionOSPreferences/com.vphone.visionos-preferences.plist
+HOMEVIEW := $(STAGE)/homeview/libvphonehomeview.dylib
 TVSETUPFOCUS := $(STAGE)/tvsetupfocus/libvphonetvsetupfocus.dylib
 TVSETUPFOCUS_SOURCES := $(call find_sources,TVSetupFocus)
 TVSETUPFOCUS_INPUTS := $(call find_headers,TVSetupFocus) $(call find_folders,TVSetupFocus)
@@ -239,14 +240,14 @@ GPU_DYNAMIC_LOOKUP_SYMS := \
 VIRTIOSOUND := $(STAGE)/virtiosound/VPhoneVirtIOSound.driver
 VIRTIOSOUND_SOURCES := $(wildcard VirtIOSound/*.m VirtIOSound/*.c)
 VIRTIOSOUND_INCLUDES := $(wildcard VirtIOSound/*.h) VirtIOSound/Info.plist VirtIOSound/AudioServerDriver.tbd
-ARTIFACTS := $(IOS16DESKTOP) $(IOS16MIGRATION) $(IOS17DESKTOP) $(CAMFIX) $(VCAMCAPTURED) $(LAUNCHHOOK) $(SYSTEMHOOK) $(MISFIX) $(HAPTICSFIX) $(BATTERYHEALTHFIX) $(DEVICEHUBFIX) $(DEVICENAME) $(PREFSFIX) $(SIGNINFIX) $(GYROSCOPE) $(ACCELEROMETER) $(HINGE) $(BTHCI) $(FOLDGUARD) $(FOLDDISPLAY) $(ATTITUDE) $(VIDEODECODE) $(HOMEPODDISPLAY) $(CRYPTEXSTAGING) $(HOMEPODPERSONA) $(HOMEPODMISFIX) $(HOMEPODSETUP) $(TVSETUPFOCUS) $(GPU_PLUGIN) $(VIRTIOSOUND) $(VISIONOSIPC) $(VISIONOSPREFERENCES)
+ARTIFACTS := $(IOS16DESKTOP) $(IOS16MIGRATION) $(IOS17DESKTOP) $(CAMFIX) $(VCAMCAPTURED) $(LAUNCHHOOK) $(SYSTEMHOOK) $(MISFIX) $(HAPTICSFIX) $(BATTERYHEALTHFIX) $(DEVICEHUBFIX) $(DEVICENAME) $(PREFSFIX) $(SIGNINFIX) $(GYROSCOPE) $(ACCELEROMETER) $(HINGE) $(BTHCI) $(FOLDGUARD) $(FOLDDISPLAY) $(ATTITUDE) $(VIDEODECODE) $(HOMEPODDISPLAY) $(CRYPTEXSTAGING) $(HOMEPODPERSONA) $(HOMEPODMISFIX) $(HOMEPODSETUP) $(TVSETUPFOCUS) $(HOMEVIEW) $(GPU_PLUGIN) $(VIRTIOSOUND) $(VISIONOSIPC) $(VISIONOSPREFERENCES)
 PLISTS := $(STAGE)/camfix/libcamfix.plist $(STAGE)/vcamcaptured/libvcamcaptured.plist \
 	$(STAGE)/misfix/libmisfix.plist
 GPU_PROVENANCE := $(STAGE)/gpu/README.md
 
 # Directory timestamps also catch files removed from the wildcard inputs.
 
-.PHONY: all gpu package test-loader-links test-roothide-dylib-signature test-injection-environment test-devicename test-vcam-dataplane test-virtiosound test-x1-lowering clean
+.PHONY: all gpu package test-loader-links test-roothide-dylib-signature test-injection-environment test-devicename test-vcam-dataplane test-virtiosound test-x1-lowering test-x1-emulation clean
 
 all: $(ARTIFACTS) $(PLISTS) $(GPU_PROVENANCE)
 
@@ -285,7 +286,7 @@ gpu: $(GPU_PLUGIN)
 
 package: all
 	@rm -f $(ARCHIVE)
-	@/usr/bin/tar -cf $(ARCHIVE) -C $(STAGE) ios16desktop ios16migration ios17desktop camfix vcamcaptured launchhook systemhook misfix hapticsfix batteryhealthfix devicehubfix devicename prefsfix signinfix gyroscope accelerometer hinge bthci foldguard attitude videodecode homepoddisplay cryptexstaging homepodpersona homepodmisfix homepodsetup tvsetupfocus gpu virtiosound folddisplay visionosipc visionospreferences
+	@/usr/bin/tar -cf $(ARCHIVE) -C $(STAGE) ios16desktop ios16migration ios17desktop camfix vcamcaptured launchhook systemhook misfix hapticsfix batteryhealthfix devicehubfix devicename prefsfix signinfix gyroscope accelerometer hinge bthci foldguard attitude videodecode homepoddisplay cryptexstaging homepodpersona homepodmisfix homepodsetup tvsetupfocus homeview gpu virtiosound folddisplay visionosipc visionospreferences
 	@echo "Packaged $(ARCHIVE)"
 
 test-loader-links:
@@ -312,6 +313,12 @@ test-x1-lowering:
 	xcrun --sdk macosx clang -Wall -Wextra -Werror -ILaunchHook \
 		-o $(OUT)/X1LoweringTests Tests/X1LoweringTests.c LaunchHook/VPhoneX1Lowering.c
 	@$(OUT)/X1LoweringTests
+
+test-x1-emulation:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -ILaunchHook \
+		-o $(OUT)/X1EmulationTests Tests/X1EmulationTests.c LaunchHook/VPhoneX1Emulation.c
+	@$(OUT)/X1EmulationTests
 
 # Host proof harness for the compiler plugin's OpenGL ES path: the AIR modules
 # AppleMetalGLRenderer hands it, through the plugin and into the host's Metal.
@@ -643,6 +650,13 @@ test-cryptex-staging:
 		-o $(OUT)/CryptexStagingTests Tests/CryptexStagingTests.c -framework CoreFoundation
 	@$(OUT)/CryptexStagingTests
 
+$(HOMEVIEW): HomeView/libvphonehomeview.m
+	@mkdir -p $(STAGE)/homeview
+	xcrun --sdk appletvos clang -arch arm64e -mtvos-version-min=27.0 -Os -fobjc-arc \
+		-Wall -Wextra -Werror -dynamiclib -install_name /usr/lib/vphome \
+		-o $@ $< -framework Network -framework Foundation -Wl,-not_for_dyld_shared_cache
+	@codesign --force --sign - $@
+
 $(TVSETUPFOCUS): $(TVSETUPFOCUS_SOURCES) $(TVSETUPFOCUS_INPUTS)
 	@mkdir -p $(STAGE)/tvsetupfocus
 	xcrun --sdk appletvos clang -arch arm64e -mtvos-version-min=27.2 -Os -fobjc-arc \
@@ -690,7 +704,7 @@ test-homepod-setup:
 		-o $(OUT)/HomePodAirPlayTests Tests/HomePodAirPlayTests.m HomePodSetup/HomePodSetupState.m HomePodSetup/HomePodSetupProcesses.m -framework Foundation
 	@$(OUT)/HomePodAirPlayTests
 
-.PHONY: test-attitude
+.PHONY: test-attitude test-raw-motion
 test-attitude:
 	@mkdir -p $(OUT)
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
@@ -699,16 +713,19 @@ test-attitude:
 	@$(OUT)/AttitudeTests
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
 		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.attitude.host-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.gyroscope.attitude-host-test"' \
 		-o $(OUT)/AttitudeHookTests Tests/AttitudeHookTests.m $(ATTITUDE_SOURCES) \
 		-framework Foundation -framework CoreMotion
 	@$(OUT)/AttitudeHookTests
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
 		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.attitude.lock-order-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.gyroscope.attitude-lock-order-test"' \
 		-o $(OUT)/AttitudeLockOrderTests Tests/AttitudeLockOrderTests.m $(ATTITUDE_SOURCES) \
 		-framework Foundation -framework CoreMotion
 	@$(OUT)/AttitudeLockOrderTests
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
 		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.attitude.lifecycle-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.gyroscope.attitude-lifecycle-test"' \
 		-DVP_ATTITUDE_MANAGER_CLASS='"VPhoneTestMotionManager"' \
 		-o $(OUT)/AttitudeLifecycleTests Tests/AttitudeLifecycleTests.m $(ATTITUDE_SOURCES) \
 		-framework Foundation -framework CoreMotion
@@ -716,6 +733,40 @@ test-attitude:
 	@mkdir -p $(OUT)/attitude-scope/System/Library/CoreServices/SpringBoard.app
 	@cp $(OUT)/AttitudeLifecycleTests $(OUT)/attitude-scope/System/Library/CoreServices/SpringBoard.app/SpringBoard
 	@$(OUT)/attitude-scope/System/Library/CoreServices/SpringBoard.app/SpringBoard
+
+test-raw-motion:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.altimeter.host-test"' \
+		-o $(OUT)/AltimeterTests Tests/AltimeterTests.m Attitude/VPhoneAltimeter.m \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/AltimeterTests
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-o $(OUT)/RawMotionTests Tests/RawMotionTests.m Attitude/VPhoneAttitudeSample.m Attitude/VPhoneRawMotionSample.m \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/RawMotionTests
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.raw.attitude-host-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.raw.gyro-host-test"' \
+		-o $(OUT)/RawMotionHookTests Tests/RawMotionHookTests.m $(ATTITUDE_SOURCES) \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/RawMotionHookTests
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.raw.attitude-lock-order-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.raw.gyro-lock-order-test"' \
+		-o $(OUT)/RawMotionLockOrderTests Tests/RawMotionLockOrderTests.m $(ATTITUDE_SOURCES) \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/RawMotionLockOrderTests
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAttitude \
+		-DVP_ATTITUDE_NOTIFICATION='"com.vphone.motion.raw.attitude-lifecycle-test"' \
+		-DVP_GYRO_NOTIFICATION='"com.vphone.motion.raw.gyro-lifecycle-test"' \
+		-DVP_RAW_MOTION_MANAGER_CLASS='"VPhoneTestRawMotionManager"' \
+		-o $(OUT)/RawMotionLifecycleTests Tests/RawMotionLifecycleTests.m $(ATTITUDE_SOURCES) \
+		-framework Foundation -framework CoreMotion
+	@$(OUT)/RawMotionLifecycleTests
+	@mkdir -p $(OUT)/raw-motion-scope/System/Library/CoreServices/SpringBoard.app
+	@cp $(OUT)/RawMotionLifecycleTests $(OUT)/raw-motion-scope/System/Library/CoreServices/SpringBoard.app/SpringBoard
+	@$(OUT)/raw-motion-scope/System/Library/CoreServices/SpringBoard.app/SpringBoard
 
 test-gyroscope:
 	@mkdir -p $(OUT)
@@ -814,6 +865,13 @@ test-installcoordination-persona:
 	xcrun --sdk macosx clang -arch arm64 -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-o $(OUT)/InstallCoordinationPersonaTests Tests/InstallCoordinationPersonaTests.c
 	@$(OUT)/InstallCoordinationPersonaTests
+
+.PHONY: test-backboard-wirelessperception
+test-backboard-wirelessperception:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -arch arm64 -O1 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-o $(OUT)/BackboardWirelessPerceptionTests Tests/BackboardWirelessPerceptionTests.c
+	@$(OUT)/BackboardWirelessPerceptionTests
 
 .PHONY: test-boot-root
 test-boot-root:

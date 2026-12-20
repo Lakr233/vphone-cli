@@ -76,6 +76,11 @@
 			<string>system-videocodecd-cfw-pv_decoder_flow</string>
 			<string>system-userprofilesd-exp-keybag_lookup</string>
 			<string>system-breadboard-exp-mach_lookup</string>
+			<string>dyld-exp-homeview_swapend</string>
+			<string>system-campo-exp-homeview_display</string>
+			<string>system-breadboard-exp-wired_network</string>
+			<string>system-breadboard-exp-widget_fallback</string>
+			<string>system-breadboard-exp-home_gesture</string>
 			<string>system-homeview-exp-setup_bypass</string>
 			<string>dyld-exp-homeview_environment_service</string>
 			<string>system-tv-exp-legacy_setup</string>
@@ -181,6 +186,7 @@
 			<string>system-gputoolsdiagnostics-cfw-arm64e_x1</string>
 			<string>kernel-boot-arm64e_x1</string>
 			<string>kernel-boot-cssc_emulation</string>
+			<string>kernel-boot-x1_exception_port</string>
 			<string>preboot-cfw-devicetree_board_audio</string>
 			<string>preboot-cfw-devicetree_haptics</string>
 			<string>preboot-cfw-devicetree_iphone_product</string>
@@ -193,6 +199,7 @@
 			<string>system-apps-cfw-attitude</string>
 			<string>system-apps-cfw-signin_sheets</string>
 			<string>system-preferences-cfw-followup_groups</string>
+			<string>system-backboardd-boot-wirelessperception_lookup</string>
 			<string>system-backboardd-cfw-gyroscope</string>
 			<string>system-backboardd-cfw-accelerometer</string>
 			<string>system-campo-cfw-entitlements</string>

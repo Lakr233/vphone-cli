@@ -79,11 +79,11 @@ Tested pairings are in [Compatibility](compatibility.md#ipados).
   - phone-only `syscfg` placeholders (Dynamic Island, reachability, ringer switch, volume-button geometry, CarPlay, Watch pairing) are removed.
 
   The virtual hardware keeps its vphone600 description: GPU feature set, framebuffer, memory class and boot flags.
-- **LLB** gets one more patch on an iPad guest, `llb-cfw-display_scale`. LLB fills `/chosen/display-scale` from the paravirtual display's boot video word, which always says 3x, and MobileGestalt turns that property into the screen scale, so an iPad would get a 496x755-point canvas. The patch makes LLB write the iPad's own scale (2x, 744x1133 points for the iPad mini).
+- **The display scale.** MobileGestalt turns `/chosen/display-scale` into the screen scale. `vphone-hv` writes it from the machine's `screenConfig` at every boot, so an iPad guest gets its own scale (2x, 744x1133 points for the iPad mini) instead of 3x and a 496x755-point canvas. `fw patch` still applies `llb-cfw-display_scale`, but a normal boot does not run LLB.
 - **`cfw install`** leaves the installed device tree alone. The iPhone17,3 post-restore identity rewrite (`preboot-exp-devicetree_identity`) is skipped on an iPad guest.
 - **The machine window** follows `screenConfig`, so it opens at the iPad's aspect ratio.
 
-<img src="../../ipados/display-scale-3x-before.jpg" alt="iPad guest at 3x display scale, before the LLB patch" width="240" />
+<img src="../../ipados/display-scale-3x-before.jpg" alt="iPad guest at 3x display scale, before the scale fix" width="240" />
 
 ## Adding another iPad
 

@@ -53,3 +53,15 @@ static inline VPhoneAttitudeState VPhoneAttitudeUnpack(uint64_t value) {
     return (VPhoneAttitudeState){(value >> 56) & 1, r / 1000.0 - 180,
                                 p / 1000.0 - 90, y / 1000.0 - 180};
 }
+
+#define VP_LINEAR_NOTIFICATION VP_ATTITUDE_NOTIFICATION ".linear"
+#define VP_FIELD_NOTIFICATION VP_ATTITUDE_NOTIFICATION ".field"
+
+#include <simd/simd.h>
+
+static inline simd_quatd VPhonePoseQuaternion(VPhoneAttitudeState pose) {
+    double k = M_PI / 180;
+    return simd_mul(simd_mul(simd_quaternion(pose.yaw*k, (simd_double3){0,0,1}),
+                             simd_quaternion(pose.pitch*k, (simd_double3){1,0,0})),
+                    simd_quaternion(pose.roll*k, (simd_double3){0,1,0}));
+}

@@ -118,7 +118,7 @@ nonisolated struct VPhoneLaunchpadLocalBundle: Sendable {
         }
         let version = shortVersion + suffix
         guard VPhoneLaunchpadNames.isCompatibleBundleVersion(version) else {
-            throw VPhoneLaunchpadError(String(localized: "VPhone.bundle \(shortVersion) is not supported. Use version \(VPhoneLaunchpadNames.minimumBundleVersion) or newer."))
+            throw VPhoneLaunchpadError(String(localized: "VPhone.bundle \(shortVersion) is not supported. Use version \(VPhoneLaunchpadNames.supportedBundleVersions)."))
         }
         return version
     }

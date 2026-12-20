@@ -21,6 +21,8 @@ public enum FirmwareGuestSystemPatchSet {
 
     public static let installCoordinationPersona = "system-installcoordination_proxy-cfw-persona_lookup"
     public static let installCoordinationPersonaMarker = "/usr/lib/vphone-installcoordination-persona-lookup"
+    public static let backboardWirelessPerception = "system-backboardd-boot-wirelessperception_lookup"
+    public static let backboardWirelessPerceptionMarker = "/usr/lib/vphone-backboardd-wirelessperception-lookup"
     public static let homePodInstallPersonaLibrary = "/usr/lib/libvphoneinstallpersona.dylib"
     public static let homePodAdHocInstall = "system-installd-exp-homepod_adhoc"
     public static let homePodMISFixLibrary = "/usr/lib/libvphonehomepodmisfix.dylib"
@@ -192,6 +194,12 @@ public enum FirmwareGuestSystemPatchSet {
     public static let jetsamDisableAllowed = "system-jetsamproperties-cfw-disable_allowed"
     public static let homeViewProfileLookup = "system-userprofilesd-exp-keybag_lookup"
     public static let homeViewDisplayLookups = "system-breadboard-exp-mach_lookup"
+    public static let homeViewCampoDisplay = "system-campo-exp-homeview_display"
+    public static let homeViewNetwork = "system-breadboard-exp-wired_network"
+    public static let homeViewWidgetFallback = "system-breadboard-exp-widget_fallback"
+    public static let homeViewHomeGesture = "system-breadboard-exp-home_gesture"
+    public static let homeViewLibrary = "/usr/lib/vphome"
+    public static let homeViewPolicy = "/usr/share/vphone/HomeView.plist"
     public static let homeViewSetupBypass = "system-homeview-exp-setup_bypass"
     public static let homeViewEnvironmentService = "dyld-exp-homeview_environment_service"
     public static let homeViewSetupPath = "/usr/share/vphone/HomeViewSetup.plist"
@@ -244,6 +252,9 @@ public enum FirmwareGuestSystemPatchSet {
     ]
 
     private static let ios27 = VPhonePatchApplicability(iOSBase: .major(27))
+    private static let homeViewServices = VPhonePatchApplicability(
+        iOSBase: .oneOf([.release(major: 27, minor: 2), .release(major: 27, minor: 3)]),
+    )
     private static let visionOSDisplayServices = VPhonePatchApplicability(
         iOSBase: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
         cloudOS: .oneOf([.release(major: 26, minor: 4), .release(major: 27, minor: 2)]),
@@ -371,7 +382,7 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: bluetoothHCITransport,
                 title: "Bluetooth raw-HCI transport",
-                summary: "Makes bluetoothd's virtual-machine branch construct chipset 0, so its virtual transports carry raw HCI to the host through the guest shim, over a UNIX socket in the guest that vphoned relays to the host. Selected only by an explicit allow, iPhone guests only, and cannot be combined with the Bonjour virtual-controller patch. Reversible from the bluetoothd backup and off by default.",
+                summary: "Makes bluetoothd use chipset 0 and carry raw HCI through the guest shim and vphoned to the host. At runtime the host synchronizes both Preboot Bluetooth address properties with the selected controller. A changed address takes effect on restart. Turning off hardware Bluetooth restores the VM address on the next synchronization. Requires explicit selection on an iPhone guest and excludes the Bonjour virtual controller.",
                 target: .guestExecutable(path: bluetoothHCITransportPath),
                 applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 26, minor: 0)),
             ),
@@ -470,14 +481,42 @@ public enum FirmwareGuestSystemPatchSet {
                 title: "HomeView guest profile keybag access",
                 summary: "Adds only the native Keybag/UserManager Mach service lookup to userprofilesd's temporary sandbox so its guest-profile request can reach the service on the older research kernel. Preserves authorization checks and original entitlements; reversible from backup.",
                 target: .guestExecutable(path: "/System/Library/PrivateFrameworks/UserProfilesDaemon.framework/Support/userprofilesd"),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
+                applicability: homeViewServices,
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewDisplayLookups,
                 title: "HomeView shell display access",
-                summary: "Adds backboard/frontboard and Metal compiler Mach service lookups to BreadBoard's temporary sandbox for the older research kernel. Preserves its existing entitlements and keeps an executable backup for deselection.",
+                summary: "Adds backboard/frontboard and Metal compiler lookups to BreadBoard, plus IconServices on 27.3. Preserves its existing entitlements and keeps an executable backup for deselection.",
                 target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 27, minor: 2)),
+                applicability: homeViewServices,
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewNetwork,
+                title: "HomeView wired connectivity",
+                summary: "Lets BreadBoard observe the VM's network path when there is no Wi-Fi radio. The indicator follows connection changes.",
+                target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
+                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewWidgetFallback,
+                title: "HomeView widget fallback",
+                summary: "Uses the single-widget layout and a local Calendar Month tile on the guest app grid.",
+                target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
+                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewHomeGesture,
+                title: "HomeView app dismissal",
+                summary: "Routes bottom-edge swipes to HomeView’s app dismissal gesture while an app is in the foreground.",
+                target: .guestExecutable(path: "/System/Library/CoreServices/BreadBoard.app/BreadBoard"),
+                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: homeViewCampoDisplay,
+                title: "HomeView Siri display access",
+                summary: "Lets the Siri AI app initialize its display using Campo’s backboard and frontboard services on HomeView 27.3.",
+                target: .guestExecutable(path: "/Applications/Siri AI.app/Siri AI"),
+                applicability: VPhonePatchApplicability(iOSBase: FirmwareGuestDisplayPatchSet.homeView273, cloudOS: .release(major: 26, minor: 4)),
             ),
             VPhonePatchDeclaration(
                 identifier: homeViewSetupBypass,
@@ -901,6 +940,14 @@ public enum FirmwareGuestSystemPatchSet {
                 applicability: ios27,
             ),
             VPhonePatchDeclaration(
+                identifier: backboardWirelessPerception,
+                title: "Backboard WirelessPerception lookup",
+                summary: "Allows backboardd to look up com.apple.wirelessperception.session through launchd on an iOS 27.3+ userland over a cloudOS 26.x kernel.",
+                target: .guestFile(path: backboardWirelessPerceptionMarker),
+                applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 27, minor: 3), cloudOS: .major(26)),
+                bootEssential: true,
+            ),
+            VPhonePatchDeclaration(
                 identifier: metalCacheReuse,
                 title: "Keep Metal shader caches",
                 summary: """
@@ -1182,7 +1229,7 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: attitude,
                 title: "Device attitude simulation",
-                summary: "Installs libvphoneattitude.dylib, loaded by SystemHook into apps outside system UI services such as SpringBoard. Supplies a stationary Core Motion pose configured through vphoned, with polling and callback updates in the arbitrary vertical reference frame. Disabling simulation restores native motion; removing the library reverts the hook on app relaunch.",
+                summary: "Installs libvphoneattitude.dylib, loaded by SystemHook into apps outside system UI services such as SpringBoard. Supplies a stationary Core Motion pose configured through vphoned, with polling and callback updates in all four attitude reference frames. The motion panels control linear acceleration, angular velocity and the reference magnetic field for raw and fused samples. Disabling motion simulation restores native motion. CMAltimeter supplies barometric pressure and relative altitude from the first sample of each simulated subscription. Removing the library reverts the hook on app relaunch.",
                 target: .guestFile(path: "/usr/lib/libvphoneattitude.dylib"),
                 applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 18, minor: 0)),
             ),

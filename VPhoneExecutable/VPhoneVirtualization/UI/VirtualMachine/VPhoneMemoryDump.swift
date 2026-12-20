@@ -1,59 +1,25 @@
 import Foundation
-import Virtualization
 import VPhoneCoreKit
 
 // MARK: - Memory Dump
 
-/// Saves the memory of a running guest through Virtualization's own core
-/// writer, `-[VZVirtualMachine _createCoresWithCompletionHandler:]`.
+/// What the physical and process memory dumps share: one dump of a machine
+/// at a time, the checks made before the guest is paused, the sparse file
+/// writer, and the folder and `info.json` conventions.
 ///
-/// Virtualization pauses the guest, writes one Mach-O core (`MH_CORE`) for the
-/// application processor and one for each coprocessor into shared memory, and
-/// lets the guest carry on before it calls back. Its own pause and resume
-/// keep the guest's devices and the SEP in step, so nothing outside the
-/// framework halts a vCPU or suspends the VM service.
-///
-/// - `AP`: guest RAM as the kernel maps it (kernel virtual addresses), plus
-///   `ARM_THREAD_STATE64` for every vCPU and an `addrable bits` note. LLDB opens
-///   it with the guest's kernelcache: `lldb kernelcache -c AP.core`.
-/// - `SEP-coproc`: the SEP's address space, about 20 MB.
-///
-/// The cores are copied out of shared memory into one folder, without the
-/// all-zero 16 KiB blocks, so on APFS each file takes only the space of its
-/// data. See Research/Host/memory_dump.md.
-struct VPhoneMemoryDump {
-    struct Core {
-        /// Virtualization's name for the processor, such as `AP` or `SEP-coproc`.
-        let name: String
-        let file: URL
-        /// The core's length; its file has this logical size.
-        let bytes: UInt64
-        /// The bytes written: the core without its all-zero blocks.
-        let storedBytes: UInt64
-    }
-
-    let folder: URL
-    let cores: [Core]
-    /// From the request to Virtualization's reply. The guest is paused for
-    /// most of it.
-    let captureSeconds: Double
-    let writeSeconds: Double
-
+/// Files are written without their all-zero 16 KiB blocks, so on APFS each
+/// takes only the space of its data. See Research/Host/memory_dump.md.
+enum VPhoneMemoryDump {
     enum Failure: LocalizedError, CustomStringConvertible {
-        case unsupported
         case notRunning
         case busy
         case destinationExists(String)
         case parentMissing(String)
         case insufficientSpace(needed: UInt64, available: UInt64)
-        case captureFailed(String)
-        case unexpectedReply(String)
         case writeFailed(String, String)
 
         var errorDescription: String? {
             switch self {
-            case .unsupported:
-                "This version of macOS does not offer Virtualization's core writer."
             case .notRunning:
                 "The guest is not running. Start it or resume it, then try again."
             case .busy:
@@ -65,10 +31,6 @@ struct VPhoneMemoryDump {
             case let .insufficientSpace(needed, available):
                 "The memory dump needs up to \(Self.gigabytes(needed)) of free space, and the volume has "
                     + "\(Self.gigabytes(available)). Free some space or choose another volume."
-            case let .captureFailed(reason):
-                "Virtualization could not create the memory dump: \(reason)"
-            case let .unexpectedReply(reason):
-                "Virtualization replied with something other than memory cores: \(reason)"
             case let .writeFailed(path, reason):
                 "Unable to write \(path): \(reason)"
             }
@@ -82,7 +44,7 @@ struct VPhoneMemoryDump {
         }
     }
 
-    // MARK: - Capture
+    // MARK: - Saving
 
     /// Posted once the guest runs again after a dump's pause or
     /// `VPhoneVirtualMachine.resume()`. The guest's clock stood still while it
@@ -90,112 +52,32 @@ struct VPhoneMemoryDump {
     /// `VPhoneClockSync` sets it again at once.
     static let guestResumedNotification = Notification.Name("VPhoneMemoryDumpGuestResumed")
 
-    private static let createCores = NSSelectorFromString("_createCoresWithCompletionHandler:")
-    private static let canCreateCore = NSSelectorFromString("_canCreateCore")
     @MainActor private static var savingMachines: Set<ObjectIdentifier> = []
 
     /// A dump of this VM is being taken; it is paused or about to be.
     @MainActor
-    static func isSaving(_ virtualMachine: VZVirtualMachine) -> Bool {
-        savingMachines.contains(ObjectIdentifier(virtualMachine))
+    static func isSaving(_ vm: VPhoneVirtualMachine) -> Bool {
+        savingMachines.contains(ObjectIdentifier(vm))
     }
 
-    /// Whether this macOS has the core writer at all. The guest must still be
-    /// running or paused for a dump to start.
-    @MainActor
-    static func isSupported(by virtualMachine: VZVirtualMachine) -> Bool {
-        virtualMachine.responds(to: createCores)
-    }
-
-    /// Creates `folder`, which must not exist yet, and saves the guest's
-    /// memory cores and an `info.json` describing them into it. On failure
-    /// nothing is left behind.
-    @MainActor
-    static func save(
-        from vm: VPhoneVirtualMachine,
-        machineName: String,
-        to folder: URL,
-    ) async throws -> VPhoneMemoryDump {
-        let virtualMachine = vm.virtualMachine
-        guard isSupported(by: virtualMachine) else { throw Failure.unsupported }
-        // Virtualization refuses itself when the VM is not running or paused;
-        // asking first leaves the guest alone instead of reaching the service.
-        guard virtualMachine.state == .running || virtualMachine.state == .paused,
-              canCreateCoreValue(virtualMachine)
-        else { throw Failure.notRunning }
-        try beginSaving(virtualMachine)
-        defer { endSaving(virtualMachine) }
-
-        try prepare(folder, needed: spaceNeeded(memorySize: vm.memorySize))
-        do {
-            let started = Date()
-            print("[memdump] Saving the guest's memory to \(folder.path)")
-            let cores = try await captureCores(virtualMachine)
-            let captureSeconds = Date().timeIntervalSince(started)
-            // A guest paused with `VPhoneVirtualMachine.pause()` stays paused.
-            if virtualMachine.state == .running {
-                NotificationCenter.default.post(name: guestResumedNotification, object: nil)
-            }
-            print("[memdump] Virtualization returned \(cores.map(\.name).joined(separator: ", ")) "
-                + String(format: "in %.1f s", captureSeconds))
-
-            let writeStarted = Date()
-            let written = try await Task.detached(priority: .userInitiated) {
-                try cores.map { core in
-                    try write(core, into: folder)
-                }
-            }.value
-            let dump = VPhoneMemoryDump(
-                folder: folder,
-                cores: written,
-                captureSeconds: captureSeconds,
-                writeSeconds: Date().timeIntervalSince(writeStarted),
-            )
-            try dump.writeInfo(machineName: machineName, memorySize: vm.memorySize, cpuCount: vm.cpuCount)
-            try VPhoneHostFilePermissions.makeAccessible(at: folder)
-            for core in written {
-                try VPhoneHostFilePermissions.makeAccessible(at: core.file)
-            }
-            print("[memdump] Saved " + written.map {
-                "\($0.file.lastPathComponent) (\(Failure.gigabytes($0.bytes)), \(Failure.gigabytes($0.storedBytes)) stored)"
-            }.joined(separator: ", ") + String(format: "; written in %.1f s", dump.writeSeconds))
-            return dump
-        } catch {
-            try? FileManager.default.removeItem(at: folder)
-            print("[memdump] Failed: \(error.localizedDescription)")
-            throw error
-        }
-    }
-
-    /// `_canCreateCore` returns a BOOL, which `perform` cannot carry; read it
-    /// through its implementation instead. A macOS without it is not refused
-    /// here: the core writer itself reports a VM it cannot dump.
-    @MainActor
-    private static func canCreateCoreValue(_ virtualMachine: VZVirtualMachine) -> Bool {
-        typealias Function = @convention(c) (AnyObject, Selector) -> Bool
-        guard let method = class_getInstanceMethod(type(of: virtualMachine), canCreateCore) else { return true }
-        let function = unsafeBitCast(method_getImplementation(method), to: Function.self)
-        return function(virtualMachine, canCreateCore)
-    }
-
-    /// The most a dump of a guest with this much RAM can take. The AP core is
-    /// a little larger than guest RAM (8.58 GB for 8 GiB); most of RAM is
-    /// usually in use, so the zero blocks left out cannot be counted on.
+    /// The most a physical dump of `memorySize` bytes of guest RAM can take:
+    /// the RAM, and room for the note and `info.json`. Most of RAM is usually
+    /// in use, so the zero blocks left out cannot be counted on.
     static func spaceNeeded(memorySize: UInt64) -> UInt64 {
-        memorySize + memorySize / 16 + (256 << 20)
+        memorySize + (256 << 20)
     }
 
     /// One dump of a machine at a time, of either kind.
     @MainActor
-    static func beginSaving(_ virtualMachine: VZVirtualMachine) throws {
-        let key = ObjectIdentifier(virtualMachine)
+    static func beginSaving(_ vm: VPhoneVirtualMachine) throws {
+        let key = ObjectIdentifier(vm)
         guard !savingMachines.contains(key) else { throw Failure.busy }
         savingMachines.insert(key)
     }
 
     @MainActor
-    static func endSaving(_ virtualMachine: VZVirtualMachine) {
-        savingMachines.remove(ObjectIdentifier(virtualMachine))
+    static func endSaving(_ vm: VPhoneVirtualMachine) {
+        savingMachines.remove(ObjectIdentifier(vm))
     }
 
     /// Checks the destination before the guest is paused, so a dump that
@@ -236,42 +118,6 @@ struct VPhoneMemoryDump {
         }
     }
 
-    /// One core in shared memory, still owned by Virtualization's reply.
-    private struct CapturedCore: @unchecked Sendable {
-        let name: String
-        let data: NSData
-    }
-
-    @MainActor
-    private static func captureCores(_ virtualMachine: VZVirtualMachine) async throws -> [CapturedCore] {
-        try await withCheckedThrowingContinuation { continuation in
-            typealias Handler = @convention(block) (AnyObject?, NSError?) -> Void
-            let handler: Handler = { reply, error in
-                if let error {
-                    continuation.resume(throwing: Failure.captureFailed(error.localizedDescription))
-                    return
-                }
-                guard let dictionary = reply as? NSDictionary, dictionary.count > 0 else {
-                    let kind = reply.map { String(describing: type(of: $0)) } ?? "nothing"
-                    continuation.resume(throwing: Failure.unexpectedReply(kind))
-                    return
-                }
-                var cores: [CapturedCore] = []
-                for case let (name as String, data as NSData) in dictionary {
-                    cores.append(CapturedCore(name: name, data: data))
-                }
-                guard cores.count == dictionary.count else {
-                    continuation.resume(throwing: Failure.unexpectedReply("\(dictionary.allKeys)"))
-                    return
-                }
-                // The application processor first, then the coprocessors by name.
-                cores.sort { ($0.name == "AP" ? 0 : 1, $0.name) < ($1.name == "AP" ? 0 : 1, $1.name) }
-                continuation.resume(returning: cores)
-            }
-            virtualMachine.perform(createCores, with: unsafeBitCast(handler, to: AnyObject.self))
-        }
-    }
-
     // MARK: - Writing
 
     /// "myphone Memory 2026-11-19 at 15.20.11", in the Mac's local time, as
@@ -287,19 +133,12 @@ struct VPhoneMemoryDump {
     /// Contiguous data is written in runs of up to this many bytes.
     private static let maximumRun = 16 << 20
 
-    /// `AP` becomes `AP.core`. Anything but letters, digits, `-`, `_` and `.`
-    /// in a coprocessor's name becomes `_`.
+    /// A process named `launchd` becomes `launchd.core`. Anything but letters,
+    /// digits, `-`, `_` and `.` becomes `_`.
     static func fileName(forCore name: String) -> String {
         let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
         let safe = String(name.map { allowed.contains($0) ? $0 : "_" })
         return (safe.isEmpty || safe.hasPrefix(".") ? "core" + safe : safe) + ".core"
-    }
-
-    private static func write(_ core: CapturedCore, into folder: URL) throws -> Core {
-        let url = folder.appendingPathComponent(fileName(forCore: core.name))
-        let length = core.data.length
-        let stored = try writeSparse(core.data.bytes, length: length, to: url)
-        return Core(name: core.name, file: url, bytes: UInt64(length), storedBytes: stored)
     }
 
     /// Writes `length` bytes to a new file, leaving holes for the all-zero
@@ -379,43 +218,5 @@ struct VPhoneMemoryDump {
     /// JSONSerialization as 14.300000000000001.
     static func tenths(_ seconds: Double) -> NSDecimalNumber {
         NSDecimalNumber(string: String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), seconds))
-    }
-
-    /// `info.json` beside the cores: where they came from and how to open them.
-    private func writeInfo(machineName: String, memorySize: UInt64, cpuCount: Int) throws {
-        let bundle = Bundle.main
-        let info: [String: Any] = [
-            "format": "vphone-memory-dump/1",
-            "machine": machineName,
-            "created": ISO8601DateFormatter().string(from: Date()),
-            "vphone": [
-                "version": bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
-                "build": bundle.object(forInfoDictionaryKey: "VPhoneBuildHash") as? String ?? "",
-            ],
-            "host_os": ProcessInfo.processInfo.operatingSystemVersionString,
-            "guest_memory_bytes": memorySize,
-            "cpu_count": cpuCount,
-            "capture_seconds": Self.tenths(captureSeconds),
-            "write_seconds": Self.tenths(writeSeconds),
-            "cores": cores.map { core in
-                [
-                    "name": core.name,
-                    "file": core.file.lastPathComponent,
-                    "bytes": core.bytes,
-                    "stored_bytes": core.storedBytes,
-                ] as [String: Any]
-            },
-            "notes": "Mach-O MH_CORE files written by Virtualization.framework "
-                + "(-[VZVirtualMachine _createCoresWithCompletionHandler:]). AP holds guest RAM at the "
-                + "kernel's virtual addresses and the general registers of every vCPU; open it with "
-                + "`lldb <kernelcache> -c AP.core`. All-zero 16 KiB blocks are holes in the files.",
-        ]
-        let data = try JSONSerialization.data(
-            withJSONObject: info,
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes],
-        )
-        let url = folder.appendingPathComponent("info.json")
-        try data.write(to: url)
-        try VPhoneHostFilePermissions.makeAccessible(at: url)
     }
 }

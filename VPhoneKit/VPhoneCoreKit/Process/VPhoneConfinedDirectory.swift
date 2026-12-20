@@ -99,8 +99,13 @@ public final class VPhoneConfinedFile: Sendable {
 public final class VPhoneConfinedDirectory: Sendable {
     public let descriptor: Int32
     public let device: dev_t
+    public let ownershipLedger: VPhoneAPFSOwnershipLedger?
 
-    private init(adopting descriptor: Int32, name: String) throws {
+    private init(
+        adopting descriptor: Int32,
+        name: String,
+        ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws {
         var metadata = stat()
         guard fstat(descriptor, &metadata) == 0 else {
             let code = errno
@@ -113,16 +118,29 @@ public final class VPhoneConfinedDirectory: Sendable {
         }
         self.descriptor = descriptor
         device = metadata.st_dev
+        self.ownershipLedger = ownershipLedger
     }
 
     /// Open `path` as the confinement root. Only the last component is
     /// checked for a symbolic link; use `pin` when the whole path matters.
-    public convenience init(root path: String) throws {
+    public convenience init(
+        root path: String,
+        ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws {
         let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else {
             throw VPhoneConfinedDirectoryError.from(errno, path)
         }
-        try self.init(adopting: descriptor, name: path)
+        try self.init(adopting: descriptor, name: path, ownershipLedger: ownershipLedger)
+    }
+
+    /// Duplicate this directory descriptor with `ledger` attached.
+    public func withOwnershipLedger(_ ledger: VPhoneAPFSOwnershipLedger?) throws -> VPhoneConfinedDirectory {
+        let duplicated = fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
+        guard duplicated >= 0 else {
+            throw VPhoneConfinedDirectoryError.system(".", errno)
+        }
+        return try VPhoneConfinedDirectory(adopting: duplicated, name: ".", ownershipLedger: ledger)
     }
 
     deinit {
@@ -133,7 +151,11 @@ public final class VPhoneConfinedDirectory: Sendable {
     /// refusing a symbolic link anywhere in it. Pass a `realpath` result.
     /// Volume changes are allowed on the way down (the Data volume, external
     /// disks), but not below the returned directory.
-    public static func pin(absolutePath: String, requireOwner owner: uid_t? = nil) throws -> VPhoneConfinedDirectory {
+    public static func pin(
+        absolutePath: String,
+        requireOwner owner: uid_t? = nil,
+        ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws -> VPhoneConfinedDirectory {
         guard absolutePath.hasPrefix("/"), !absolutePath.contains("\0") else {
             throw VPhoneConfinedDirectoryError.invalidPath(absolutePath)
         }
@@ -144,6 +166,9 @@ public final class VPhoneConfinedDirectory: Sendable {
             }
             current = try current.openChild(component, create: false, mode: 0, sameDevice: false, path: absolutePath)
         }
+        if let ownershipLedger {
+            current = try current.withOwnershipLedger(ownershipLedger)
+        }
         if let owner {
             let metadata = try current.metadata()
             guard metadata.st_uid == owner else {
@@ -151,6 +176,18 @@ public final class VPhoneConfinedDirectory: Sendable {
             }
         }
         return current
+    }
+
+    private var activeLedger: VPhoneAPFSOwnershipLedger? {
+        geteuid() == 0 ? nil : ownershipLedger
+    }
+
+    static func overlay(_ ledger: VPhoneAPFSOwnershipLedger?, onto metadata: inout stat) {
+        guard let ledger else { return }
+        let effective = ledger.effectiveAttributes(for: metadata)
+        metadata.st_uid = effective.uid
+        metadata.st_gid = effective.gid
+        metadata.st_mode = (metadata.st_mode & S_IFMT) | (effective.mode & 0o7777)
     }
 
     // MARK: - Identity
@@ -174,6 +211,7 @@ public final class VPhoneConfinedDirectory: Sendable {
         guard fstat(descriptor, &metadata) == 0 else {
             throw VPhoneConfinedDirectoryError.system(".", errno)
         }
+        Self.overlay(activeLedger, onto: &metadata)
         return metadata
     }
 
@@ -208,7 +246,10 @@ public final class VPhoneConfinedDirectory: Sendable {
 
     /// Open the root of a volume mounted on the direct child `name`. This is
     /// the one walk that expects the device to change; check `mountedFrom()`.
-    public func mountedVolume(_ name: String) throws -> VPhoneConfinedDirectory {
+    public func mountedVolume(
+        _ name: String,
+        ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws -> VPhoneConfinedDirectory {
         let components = try Self.components(of: name)
         guard components.count == 1 else {
             throw VPhoneConfinedDirectoryError.invalidPath(name)
@@ -216,6 +257,9 @@ public final class VPhoneConfinedDirectory: Sendable {
         let volume = try openChild(name, create: false, mode: 0, sameDevice: false, path: name)
         guard volume.device != device else {
             throw VPhoneConfinedDirectoryError.missing("a volume mounted on \(name)")
+        }
+        if let ownershipLedger {
+            return try volume.withOwnershipLedger(ownershipLedger)
         }
         return volume
     }
@@ -255,6 +299,7 @@ public final class VPhoneConfinedDirectory: Sendable {
             }
             throw VPhoneConfinedDirectoryError.from(errno, relative)
         }
+        Self.overlay(parent.directory.activeLedger, onto: &metadata)
         return metadata
     }
 
@@ -308,6 +353,7 @@ public final class VPhoneConfinedDirectory: Sendable {
             close(file)
             throw VPhoneConfinedDirectoryError.from(code, relative)
         }
+        Self.overlay(directory.activeLedger, onto: &metadata)
         let opened = VPhoneConfinedFile(descriptor: file, metadata: metadata)
         guard metadata.st_mode & S_IFMT == S_IFREG else {
             throw VPhoneConfinedDirectoryError.notRegularFile(relative)
@@ -434,9 +480,15 @@ public final class VPhoneConfinedDirectory: Sendable {
     }
 
     /// Copy the regular file `source` to `destination`, in this directory or
-    /// in `target`, keeping its mode and (when running as root) its owner.
+    /// in `target`, keeping its mode (unless `mode` is supplied) and (when
+    /// running as root or recording into a ledger) its owner.
     /// The destination must not exist yet.
-    public func copyFile(from source: String, to destination: String, in target: VPhoneConfinedDirectory? = nil) throws {
+    public func copyFile(
+        from source: String,
+        to destination: String,
+        in target: VPhoneConfinedDirectory? = nil,
+        mode: mode_t? = nil,
+    ) throws {
         let input = try openRegularFile(source)
         let (directory, leaf) = try (target ?? self).parent(of: destination)
         let output = openat(directory.descriptor, leaf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -446,10 +498,17 @@ public final class VPhoneConfinedDirectory: Sendable {
         defer { close(output) }
         do {
             try Self.copyContents(from: input.descriptor, to: output, path: destination)
+            let targetLedger = directory.activeLedger
+            let targetOwner: (uid: uid_t, gid: gid_t)? = if geteuid() == 0 || targetLedger != nil {
+                (input.owner, input.group)
+            } else {
+                nil
+            }
             try Self.applyAttributes(
                 to: output,
-                owner: geteuid() == 0 ? (input.owner, input.group) : nil,
-                mode: input.mode & 0o7777,
+                owner: targetOwner,
+                mode: (mode ?? input.mode) & 0o7777,
+                ledger: targetLedger,
                 path: destination,
             )
         } catch {
@@ -470,13 +529,25 @@ public final class VPhoneConfinedDirectory: Sendable {
                 throw VPhoneConfinedDirectoryError.from(errno, relative)
             }
         }
+        if let ledger = directory.activeLedger {
+            var metadata = stat()
+            if fstatat(directory.descriptor, leaf, &metadata, AT_SYMLINK_NOFOLLOW) == 0 {
+                ledger.record(
+                    inode: UInt64(metadata.st_ino),
+                    uid: ledger.defaultOwner.uid,
+                    gid: ledger.defaultOwner.gid,
+                    mode: (metadata.st_mode & S_IFMT) | (file.mode & 0o7777),
+                )
+            }
+        }
         return true
     }
 
     /// Stream an already verified open file into a new file in this directory.
     public func copy(_ file: VPhoneConfinedFile, to relative: String, mode: mode_t = 0o600) throws {
         let (directory, leaf) = try parent(of: relative)
-        let output = openat(directory.descriptor, leaf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
+        let openMode = directory.activeLedger != nil ? (mode & 0o0777) : mode
+        let output = openat(directory.descriptor, leaf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, openMode)
         guard output >= 0 else {
             throw VPhoneConfinedDirectoryError.from(errno, relative)
         }
@@ -486,6 +557,15 @@ public final class VPhoneConfinedDirectory: Sendable {
         }
         do {
             try Self.copyContents(from: file.descriptor, to: output, path: relative)
+            if let ledger = directory.activeLedger {
+                try Self.applyAttributes(
+                    to: output,
+                    owner: nil,
+                    mode: mode,
+                    ledger: ledger,
+                    path: relative,
+                )
+            }
         } catch {
             unlinkat(directory.descriptor, leaf, 0)
             throw error
@@ -498,6 +578,18 @@ public final class VPhoneConfinedDirectory: Sendable {
         _ = try Self.removeEntry(in: directory.descriptor, named: leaf, device: directory.device, path: relative)
         guard symlinkat(target, directory.descriptor, leaf) == 0 else {
             throw VPhoneConfinedDirectoryError.from(errno, relative)
+        }
+        if let ledger = directory.activeLedger {
+            var metadata = stat()
+            guard fstatat(directory.descriptor, leaf, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
+                throw VPhoneConfinedDirectoryError.from(errno, relative)
+            }
+            ledger.record(
+                inode: UInt64(metadata.st_ino),
+                uid: ledger.defaultOwner.uid,
+                gid: ledger.defaultOwner.gid,
+                mode: (metadata.st_mode & S_IFMT) | (metadata.st_mode & 0o7777),
+            )
         }
     }
 
@@ -512,6 +604,24 @@ public final class VPhoneConfinedDirectory: Sendable {
 
     public func setMode(_ relative: String, _ mode: mode_t) throws {
         let (directory, leaf) = try parent(of: relative)
+        if let ledger = directory.activeLedger {
+            var metadata = stat()
+            guard fstatat(directory.descriptor, leaf, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
+                throw VPhoneConfinedDirectoryError.from(errno, relative)
+            }
+            if metadata.st_mode & S_IFMT != S_IFLNK {
+                guard fchmodat(directory.descriptor, leaf, mode & 0o0777, AT_SYMLINK_NOFOLLOW) == 0 else {
+                    throw VPhoneConfinedDirectoryError.from(errno, relative)
+                }
+            } else {
+                _ = fchmodat(directory.descriptor, leaf, mode & 0o0777, AT_SYMLINK_NOFOLLOW)
+            }
+            ledger.recordMode(
+                inode: UInt64(metadata.st_ino),
+                mode: (metadata.st_mode & S_IFMT) | (mode & 0o7777),
+            )
+            return
+        }
         guard fchmodat(directory.descriptor, leaf, mode, AT_SYMLINK_NOFOLLOW) == 0 else {
             throw VPhoneConfinedDirectoryError.from(errno, relative)
         }
@@ -520,11 +630,46 @@ public final class VPhoneConfinedDirectory: Sendable {
     /// Change this pinned directory itself, without resolving its path again.
     /// A writable ancestor may have been renamed since it was opened.
     public func setPermissions(mode: mode_t, owner: (uid: uid_t, gid: gid_t)? = nil) throws {
-        try Self.applyAttributes(to: descriptor, owner: owner, mode: mode, path: path)
+        let resolvedPath = try path
+        if let ledger = activeLedger {
+            guard fchmod(descriptor, mode & 0o0777) == 0 else {
+                throw VPhoneConfinedDirectoryError.system(resolvedPath, errno)
+            }
+            var metadata = stat()
+            guard fstat(descriptor, &metadata) == 0 else {
+                throw VPhoneConfinedDirectoryError.system(resolvedPath, errno)
+            }
+            let fullMode = (metadata.st_mode & S_IFMT) | (mode & 0o7777)
+            if let owner {
+                ledger.record(
+                    inode: UInt64(metadata.st_ino),
+                    uid: owner.uid,
+                    gid: owner.gid,
+                    mode: fullMode,
+                )
+            } else {
+                ledger.recordMode(inode: UInt64(metadata.st_ino), mode: fullMode)
+            }
+            return
+        }
+        try Self.applyAttributes(to: descriptor, owner: owner, mode: mode, path: resolvedPath)
     }
 
     public func setOwner(_ relative: String, uid: uid_t, gid: gid_t) throws {
         let (directory, leaf) = try parent(of: relative)
+        if let ledger = directory.activeLedger {
+            var metadata = stat()
+            guard fstatat(directory.descriptor, leaf, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
+                throw VPhoneConfinedDirectoryError.from(errno, relative)
+            }
+            ledger.recordOwner(
+                inode: UInt64(metadata.st_ino),
+                uid: uid,
+                gid: gid,
+                fallbackMode: metadata.st_mode,
+            )
+            return
+        }
         guard fchownat(directory.descriptor, leaf, uid, gid, AT_SYMLINK_NOFOLLOW) == 0 else {
             throw VPhoneConfinedDirectoryError.from(errno, relative)
         }
@@ -580,6 +725,8 @@ public final class VPhoneConfinedDirectory: Sendable {
             sourceOwner: sourceOwner,
             owner: owner,
             clearSetID: clearSetID,
+            sourceLedger: source.activeLedger,
+            destinationLedger: destination.activeLedger,
         )
         try options.copyContents(of: source.descriptor, into: destination.descriptor, path: relative)
         try options.finish(destination.descriptor, like: rootMetadata, path: relative)
@@ -606,8 +753,14 @@ public final class VPhoneConfinedDirectory: Sendable {
         sameDevice: Bool,
         path: String,
     ) throws -> VPhoneConfinedDirectory {
-        if create, mkdirat(descriptor, name, mode) != 0, errno != EEXIST {
-            throw VPhoneConfinedDirectoryError.from(errno, path)
+        var created = false
+        if create {
+            let hostMode = activeLedger != nil ? (mode & 0o0777) : mode
+            if mkdirat(descriptor, name, hostMode) == 0 {
+                created = true
+            } else if errno != EEXIST {
+                throw VPhoneConfinedDirectoryError.from(errno, path)
+            }
         }
         let child = openat(descriptor, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard child >= 0 else {
@@ -622,9 +775,25 @@ public final class VPhoneConfinedDirectory: Sendable {
             }
             throw VPhoneConfinedDirectoryError.from(code, path)
         }
-        let directory = try VPhoneConfinedDirectory(adopting: child, name: path)
+        let directory = try VPhoneConfinedDirectory(
+            adopting: child,
+            name: path,
+            ownershipLedger: sameDevice ? ownershipLedger : nil,
+        )
         if sameDevice, directory.device != device {
             throw VPhoneConfinedDirectoryError.crossesDevice(path)
+        }
+        if created, let ledger = directory.activeLedger {
+            var metadata = stat()
+            guard fstat(directory.descriptor, &metadata) == 0 else {
+                throw VPhoneConfinedDirectoryError.system(path, errno)
+            }
+            ledger.record(
+                inode: UInt64(metadata.st_ino),
+                uid: ledger.defaultOwner.uid,
+                gid: ledger.defaultOwner.gid,
+                mode: (metadata.st_mode & S_IFMT) | (mode & 0o7777),
+            )
         }
         return directory
     }
@@ -673,7 +842,13 @@ public final class VPhoneConfinedDirectory: Sendable {
             }
         }
         try write(file)
-        try Self.applyAttributes(to: file, owner: owner, mode: mode, path: relative)
+        try Self.applyAttributes(
+            to: file,
+            owner: owner,
+            mode: mode,
+            ledger: directory.activeLedger,
+            path: relative,
+        )
         guard fsync(file) == 0 else {
             throw VPhoneConfinedDirectoryError.system(relative, errno)
         }
@@ -713,7 +888,13 @@ public final class VPhoneConfinedDirectory: Sendable {
             throw VPhoneConfinedDirectoryError.from(errno, relative)
         }
         defer { close(file) }
-        try Self.applyAttributes(to: file, owner: owner, mode: mode, path: relative)
+        try Self.applyAttributes(
+            to: file,
+            owner: owner,
+            mode: mode,
+            ledger: directory.activeLedger,
+            path: relative,
+        )
         guard fsync(file) == 0 else {
             throw VPhoneConfinedDirectoryError.system(relative, errno)
         }
@@ -725,7 +906,30 @@ public final class VPhoneConfinedDirectory: Sendable {
     }
 
     /// Owner first: chown clears set-ID bits, so the mode has to come after.
-    static func applyAttributes(to file: Int32, owner: (uid: uid_t, gid: gid_t)?, mode: mode_t, path: String) throws {
+    static func applyAttributes(
+        to file: Int32,
+        owner: (uid: uid_t, gid: gid_t)?,
+        mode: mode_t,
+        ledger: VPhoneAPFSOwnershipLedger? = nil,
+        path: String,
+    ) throws {
+        if let ledger, geteuid() != 0 {
+            guard fchmod(file, mode & 0o0777) == 0 else {
+                throw VPhoneConfinedDirectoryError.system(path, errno)
+            }
+            var metadata = stat()
+            guard fstat(file, &metadata) == 0 else {
+                throw VPhoneConfinedDirectoryError.system(path, errno)
+            }
+            let resolvedOwner = owner ?? ledger.defaultOwner
+            ledger.record(
+                inode: UInt64(metadata.st_ino),
+                uid: resolvedOwner.uid,
+                gid: resolvedOwner.gid,
+                mode: (metadata.st_mode & S_IFMT) | (mode & 0o7777),
+            )
+            return
+        }
         if let owner, fchown(file, owner.uid, owner.gid) != 0 {
             throw VPhoneConfinedDirectoryError.system(path, errno)
         }
@@ -794,6 +998,8 @@ private struct TreeCopy {
     let sourceOwner: uid_t?
     let owner: (uid: uid_t, gid: gid_t)?
     let clearSetID: Bool
+    let sourceLedger: VPhoneAPFSOwnershipLedger?
+    let destinationLedger: VPhoneAPFSOwnershipLedger?
 
     func copyContents(of source: Int32, into destination: Int32, path: String) throws {
         for name in try VPhoneConfinedDirectory.entries(of: source, path: path) {
@@ -802,6 +1008,7 @@ private struct TreeCopy {
             guard fstatat(source, name, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
                 throw VPhoneConfinedDirectoryError.from(errno, entryPath)
             }
+            VPhoneConfinedDirectory.overlay(sourceLedger, onto: &metadata)
             if let sourceOwner, metadata.st_uid != sourceOwner {
                 throw VPhoneConfinedDirectoryError.foreignOwner(entryPath, metadata.st_uid)
             }
@@ -823,10 +1030,18 @@ private struct TreeCopy {
         if clearSetID {
             mode &= ~(S_ISUID | S_ISGID)
         }
+        let resolvedOwner: (uid: uid_t, gid: gid_t)? = if let owner {
+            owner
+        } else if geteuid() == 0 || destinationLedger != nil {
+            (metadata.st_uid, metadata.st_gid)
+        } else {
+            nil
+        }
         try VPhoneConfinedDirectory.applyAttributes(
             to: file,
-            owner: owner ?? (geteuid() == 0 ? (metadata.st_uid, metadata.st_gid) : nil),
+            owner: resolvedOwner,
             mode: mode,
+            ledger: destinationLedger,
             path: path,
         )
     }
@@ -895,6 +1110,24 @@ private struct TreeCopy {
         buffer[count] = 0
         guard symlinkat(buffer, destination, name) == 0 else {
             throw VPhoneConfinedDirectoryError.from(errno, path)
+        }
+        if let destinationLedger, geteuid() != 0 {
+            var linkMeta = stat()
+            guard fstatat(destination, name, &linkMeta, AT_SYMLINK_NOFOLLOW) == 0 else {
+                throw VPhoneConfinedDirectoryError.from(errno, path)
+            }
+            let linkOwner = owner ?? (metadata.st_uid, metadata.st_gid)
+            var mode = metadata.st_mode & 0o7777
+            if clearSetID {
+                mode &= ~(S_ISUID | S_ISGID)
+            }
+            destinationLedger.record(
+                inode: UInt64(linkMeta.st_ino),
+                uid: linkOwner.uid,
+                gid: linkOwner.gid,
+                mode: (linkMeta.st_mode & S_IFMT) | mode,
+            )
+            return
         }
         let linkOwner = owner ?? (geteuid() == 0 ? (metadata.st_uid, metadata.st_gid) : nil)
         if let linkOwner, fchownat(destination, name, linkOwner.uid, linkOwner.gid, AT_SYMLINK_NOFOLLOW) != 0 {

@@ -1,7 +1,9 @@
+import AppleArchive
 import ArgumentParser
 import Darwin
 import FirmwarePatcher
 import Foundation
+import System
 import VPhoneArchiveKit
 import VPhoneCoreKit
 import VPhonePatchKit
@@ -10,18 +12,17 @@ import VPhoneSign
 /// Host-side JB system installation. The VM must be off: all writes go to its
 /// mounted Disk.img, while the source IPSWs and any other VM stay untouched.
 ///
-/// This runs as root, under sudo or from the Launchpad helper, against a VM
-/// folder the caller controls (0777 by workstation policy) and a Disk.img
-/// whose volumes hold whatever the guest or an import left there. So:
+/// Runs unprivileged by default using `diskutil` (`noowners`) mounts plus
+/// `VPhoneAPFSInodeTable` offline APFS inode ownership restoration, and stays
+/// compatible with legacy root invocations (`sudo` or the Launchpad helper):
 /// - the bundle is pinned once by descriptor and never rebuilt from its path;
 /// - Disk.img, the restore tree and the Cryptex images must be regular,
-///   single-link files owned by the caller, and only private copies of them
-///   in a root-only work folder are attached;
+///   single-link files (and owned by the caller when running as root), and
+///   only private copies of them in a private 0700 work folder are attached;
 /// - the guest volumes are mounted inside that 0700 folder, and every guest
 ///   read and write is descriptor relative (`VPhoneConfinedDirectory`), so a
-///   symbolic link inside the guest can never point root at a host path;
-/// - root hands back only the files it created, by descriptor. It never walks
-///   the caller's folder to chown or chmod it.
+///   symbolic link inside the guest can never point at a host path;
+/// - under root, only newly created host files are handed back by descriptor.
 struct VPhoneCustomFirmwareInstaller {
     /// What a run does to the guest.
     enum Mode: String, Sendable {
@@ -89,32 +90,34 @@ struct VPhoneCustomFirmwareInstaller {
         return build
     }
 
+    private var isPrivileged: Bool {
+        geteuid() == 0
+    }
+
     static func elevate(
         bundle: URL,
         resources: VPhoneResources,
         mode: Mode = .full,
         workParent: String = defaultWorkParent,
     ) throws -> Int32 {
-        if geteuid() == 0 {
-            try VPhoneCustomFirmwareInstaller(
-                bundle: bundle,
-                resources: resources,
-                mode: mode,
-                workParent: workParent,
-            ).run()
-            return 0
-        }
-        throw ValidationError("\(mode.summary.capitalized) needs root. Run this command with sudo.")
+        try VPhoneCustomFirmwareInstaller(
+            bundle: bundle,
+            resources: resources,
+            mode: mode,
+            workParent: workParent,
+        ).run()
+        return 0
     }
 
     // MARK: - Work folder
 
-    /// Root-only scratch space. The guest volumes are mounted here, so no
+    /// Private 0700 scratch space. The guest volumes are mounted here, so no
     /// other account can reach them while they are mounted, and staged copies
     /// can be handed to patch tools by path: nobody else can change a
     /// component of a path under it.
     private struct WorkDirectory {
         let name: String
+        let parentPath: String
         let url: URL
         let directory: VPhoneConfinedDirectory
 
@@ -126,9 +129,6 @@ struct VPhoneCustomFirmwareInstaller {
     // MARK: - Install
 
     func run() throws {
-        guard geteuid() == 0 else {
-            throw ValidationError("\(mode.summary.capitalized) needs root. Run this command with sudo.")
-        }
         // Launchpad's helper reads this through a pipe, where stdout would
         // otherwise be block buffered: a warning printed early in the run
         // would reach the machine's log only with the burst at exit. One line
@@ -139,9 +139,10 @@ struct VPhoneCustomFirmwareInstaller {
             try runKernelUpdate()
             return
         }
-        // Ownership checks apply when the caller is known (SUDO_UID, which
-        // the Launchpad helper also sets). Plain root trusts its own files.
-        let invokingUser = VPhoneInvokingUser.current
+        // Ownership checks apply when running as root with a known caller
+        // (SUDO_UID, which the Launchpad helper also sets). Plain root trusts
+        // its own files; unprivileged runs rely on normal kernel permissions.
+        let invokingUser = isPrivileged ? VPhoneInvokingUser.current : nil
         let callerUID = invokingUser?.uid
 
         let bundleDirectory = try pinBundle(owner: callerUID)
@@ -255,6 +256,16 @@ struct VPhoneCustomFirmwareInstaller {
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewProfileLookup), device.family != .homeView {
             throw ValidationError("HomeView guest-profile keybag access requires a HomeView guest.")
         }
+        if effectiveEnabled.contains(FirmwareGuestDisplayPatchSet.homeViewSwapEnd), device.family != .homeView {
+            throw ValidationError("The HomeView framebuffer layout requires a HomeView guest.")
+        }
+        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewCampoDisplay), device.family != .homeView {
+            throw ValidationError("The Siri AI display adapter requires a HomeView guest.")
+        }
+        if !effectiveEnabled.isDisjoint(with: [FirmwareGuestSystemPatchSet.homeViewNetwork, FirmwareGuestSystemPatchSet.homeViewWidgetFallback, FirmwareGuestSystemPatchSet.homeViewHomeGesture]),
+           device.family != .homeView {
+            throw ValidationError("BreadBoard adapters require a HomeView guest.")
+        }
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewDisplayLookups), device.family != .homeView {
             throw ValidationError("BreadBoard display access is supported only for a HomeView guest.")
         }
@@ -335,6 +346,12 @@ struct VPhoneCustomFirmwareInstaller {
             }
             guard saved else { throw ValidationError("OTA update needs a stopped disk/SEP/NVRAM snapshot.") }
         }
+        // On an environment update the restore tree can be gone. Only an
+        // existing OTA installation should ever reapply the staged payload.
+        let tvOTA = FirmwareGuestSystemPatchSet.tvOTAUserland
+        let nativeHomeView = device.family == .homeView && (mode == .full
+            ? guestDevice(of: restore).family == .homeView
+            : !(receiptGuest ?? priorFallback).contains(tvOTA))
         if device.usesTVOS {
             guard let plan else {
                 throw ValidationError("tvOS installation needs an explicit patch plan. Resolve a TV selection with `fw set-patches` and `fw patch` first.")
@@ -352,14 +369,14 @@ struct VPhoneCustomFirmwareInstaller {
             }
             // Without the swap the base device's userland would boot on this
             // one, which panics at first boot.
-            if mode == .full, let base = device.restoreBase, !plan.enabledPatches.contains(FirmwareGuestSystemPatchSet.tvOTAUserland) {
-                throw ValidationError("\(device.productType) has no IPSW of its own, and \(FirmwareGuestSystemPatchSet.tvOTAUserland) is not in its patch plan, so the \(base.productType) userland would boot on it. Allow it with `fw set-patches`, then run `fw patch` again.")
+            if mode == .full, let base = device.otaRestoreBase, !nativeHomeView, !plan.isEnabled(tvOTA) {
+                throw ValidationError("Restoring \(device.productType) over \(base.productType) requires \(tvOTA). Allow it with `fw set-patches`, then run `fw patch` again.")
             }
         }
         // Before any disk work, so what it says is not buried under it.
         recoverBoardDeviceTree(in: bundleDirectory, restore: restore, plan: plan, invokingUser: invokingUser)
 
-        let work = try makeWorkDirectory()
+        let work = try makeWorkDirectory(forBundlePath: bundlePath)
         defer {
             do {
                 try removeWorkDirectory(work)
@@ -487,6 +504,45 @@ struct VPhoneCustomFirmwareInstaller {
             container,
             physicalStore: "\(baseDisk.dropFirst("/dev/".count))s1",
         )
+        let systemVolume = volumes.first(where: { $0["DeviceIdentifier"] as? String == "\(container)s1" })
+        let xartVolume = volumes.first(where: { $0["DeviceIdentifier"] as? String == "\(container)s3" })
+        let prebootVolume = volumes.first(where: { ($0["Roles"] as? [String])?.contains("Preboot") == true })
+        let systemSelector = Self.volumeSelector(for: systemVolume, fallback: .role(VPhoneAPFSInodeTable.roleSystem))
+        let xartSelector = Self.volumeSelector(for: xartVolume, fallback: .role(VPhoneAPFSInodeTable.roleXART))
+        let prebootSelector = Self.volumeSelector(for: prebootVolume, fallback: .role(VPhoneAPFSInodeTable.rolePreboot))
+
+        // Unprivileged mounts use `noowners`, so read the real on-disk APFS
+        // inode ownership tables before any volume in the container is mounted
+        // read-write.
+        let systemLedger: VPhoneAPFSOwnershipLedger?
+        let xartLedger: VPhoneAPFSOwnershipLedger?
+        let prebootLedger: VPhoneAPFSOwnershipLedger?
+        if isPrivileged {
+            systemLedger = nil
+            xartLedger = nil
+            prebootLedger = nil
+        } else {
+            systemLedger = try VPhoneAPFSOwnershipLedger(
+                originalInodes: VPhoneAPFSInodeTable.readVolumeInodes(
+                    imageAt: image,
+                    volume: systemSelector,
+                ),
+            )
+            xartLedger = try VPhoneAPFSOwnershipLedger(
+                originalInodes: VPhoneAPFSInodeTable.readVolumeInodes(
+                    imageAt: image,
+                    volume: xartSelector,
+                ),
+            )
+            prebootLedger = try prebootVolume != nil
+                ? VPhoneAPFSOwnershipLedger(
+                    originalInodes: VPhoneAPFSInodeTable.readVolumeInodes(
+                        imageAt: image,
+                        volume: prebootSelector,
+                    ),
+                )
+                : nil
+        }
 
         // s3 is the xART volume, which holds the gigalocker. The guest's Data
         // and User volumes are FileVault volumes locked to its SEP; the host
@@ -498,15 +554,11 @@ struct VPhoneCustomFirmwareInstaller {
         var systemMounted = false
         var xartMounted = false
         defer {
-            if xartMounted,
-               (try? tool("/sbin/umount", [xart.path], quiet: true)) == nil
-            {
-                _ = try? tool("/sbin/umount", ["-f", xart.path], quiet: true)
+            if xartMounted {
+                unmountGuestVolumeBestEffort(xart)
             }
-            if systemMounted,
-               (try? tool("/sbin/umount", [system.path], quiet: true)) == nil
-            {
-                _ = try? tool("/sbin/umount", ["-f", system.path], quiet: true)
+            if systemMounted {
+                unmountGuestVolumeBestEffort(system)
             }
         }
         systemMounted = true
@@ -519,6 +571,7 @@ struct VPhoneCustomFirmwareInstaller {
         // it, so what it holds at the end is exactly the `Guest` part.
         var liveGuest = Set<String>()
         var notApplicableGuest = Set<String>()
+        if nativeHomeView { notApplicableGuest.insert(tvOTA) }
         // Resolved once the system volume is mounted (it needs the "was
         // installed" signal there), then used again by the Preboot pass.
         var priorGuest = Set<String>()
@@ -528,7 +581,12 @@ struct VPhoneCustomFirmwareInstaller {
             // is left open to hold the volume busy when it is unmounted. The
             // pool drains what Foundation and MachOKit autorelease here too,
             // such as the guest's shared cache mapped by in-process patchers.
-            let systemRoot = try openGuestVolume("system", device: "\(container)s1", in: work)
+            let systemRoot = try openGuestVolume(
+                "system",
+                device: "\(container)s1",
+                in: work,
+                ownershipLedger: systemLedger,
+            )
             // The library and its cache-bound metadata form one installation.
             // Never update or remove an existing pair without a transaction,
             // even when its receipt is missing. No writes have reached this
@@ -538,7 +596,12 @@ struct VPhoneCustomFirmwareInstaller {
                 || systemRoot.exists(String(FirmwareGuestSystemPatchSet.videoDecoderFlowMarker.dropFirst())) {
                 throw ValidationError("PV video decoder updates need a private APFS disk clone so the library and metadata change together; the original disk was left untouched.")
             }
-            let xartRoot = try openGuestVolume("xart", device: "\(container)s3", in: work)
+            let xartRoot = try openGuestVolume(
+                "xart",
+                device: "\(container)s3",
+                in: work,
+                ownershipLedger: xartLedger,
+            )
             // `launchd.plist.bak` exists only after a full install's first
             // `installVphoned`, so it is the signal that the guest is not
             // pristine. A VM that was never installed has nothing applied, so
@@ -630,7 +693,7 @@ struct VPhoneCustomFirmwareInstaller {
         let buildVersion = plan?.parameters[FirmwareGuestSystemPatchSet.buildVersionParameter] ?? spoofBuild
         // An environment update has no restore tree to read the device from;
         // the VM's configuration says which board repair its tree takes.
-        try liveGuest.formUnion(patchPreboot(
+        let prebootResult = try patchPreboot(
             volumes: volumes,
             work: work,
             plan: plan,
@@ -641,7 +704,10 @@ struct VPhoneCustomFirmwareInstaller {
             buildVersion: buildVersion,
             boardDeviceTree: boardDeviceTree,
             otaRestore: isOTAUpdate ? restore : nil,
-        ))
+            stageHypervisorFirmware: mode == .full || (try? bundleDirectory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)) == true,
+            prebootLedger: prebootLedger,
+        )
+        liveGuest.formUnion(prebootResult.live)
         // Selected patches this guest has nothing for, so the receipt does not
         // report them as missing forever: the board audio repair on an
         // iPhone XS Max, which is not presented as its own board, the iPhone
@@ -674,12 +740,33 @@ struct VPhoneCustomFirmwareInstaller {
         // The snapshot rename is a full install's alone: it has already been
         // done on any VM an environment update is allowed to run against, and
         // this run creates no new snapshot to flip.
-        _ = try tool("/sbin/umount", [xart.path])
+        try unmountGuestVolume(xart)
         xartMounted = false
-        _ = try tool("/sbin/umount", [system.path])
+        try unmountGuestVolume(system)
         systemMounted = false
         _ = try tool("/usr/sbin/diskutil", ["eject", baseDisk], quiet: true)
         diskAttached = false
+        if let systemLedger {
+            try VPhoneAPFSInodeTable.applyLedger(
+                systemLedger,
+                imageAt: image,
+                volume: systemSelector,
+            )
+        }
+        if let xartLedger {
+            try VPhoneAPFSInodeTable.applyLedger(
+                xartLedger,
+                imageAt: image,
+                volume: xartSelector,
+            )
+        }
+        if prebootResult.modified, let prebootLedger {
+            try VPhoneAPFSInodeTable.applyLedger(
+                prebootLedger,
+                imageAt: image,
+                volume: prebootSelector,
+            )
+        }
         if mode == .full, !isOTAUpdate {
             if cloned {
                 try VPhoneAPFSSnapshot.rename(imageAt: image)
@@ -690,7 +777,9 @@ struct VPhoneCustomFirmwareInstaller {
         if cloned {
             // Hand the clone back with the original's owner and mode, then
             // swap it in by rename through the pinned bundle descriptor.
-            try work.directory.setOwner("Disk.img", uid: disk.owner, gid: disk.group)
+            if isPrivileged {
+                try work.directory.setOwner("Disk.img", uid: disk.owner, gid: disk.group)
+            }
             try work.directory.setMode("Disk.img", disk.mode & 0o777)
             try work.directory.rename("Disk.img", to: "Disk.img", in: bundleDirectory)
         }
@@ -708,6 +797,17 @@ struct VPhoneCustomFirmwareInstaller {
                 work: work,
                 owner: invokingUser.map { ($0.uid, $0.gid) },
             )
+        }
+        if try work.directory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName) {
+            try installHypervisorFirmware(
+                in: bundleDirectory,
+                work: work,
+                owner: invokingUser.map { ($0.uid, $0.gid) },
+            )
+        } else if (try? bundleDirectory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)) == true {
+            // Disk.img changed without fresh staged firmware; drop the old
+            // hv-fw cache so the next hypervisor boot re-stages from Preboot.
+            _ = try? bundleDirectory.removeItem(VPhoneHypervisorBootPlanner.firmwareDirectoryName)
         }
         // Record what is live in the guest now. Written through the pinned
         // bundle descriptor as the caller, 0777 like every other host VM
@@ -777,7 +877,7 @@ struct VPhoneCustomFirmwareInstaller {
     /// xART volumes or touch the root snapshot — iBoot reads the kernelcache
     /// from Preboot directly.
     private func runKernelUpdate() throws {
-        let invokingUser = VPhoneInvokingUser.current
+        let invokingUser = isPrivileged ? VPhoneInvokingUser.current : nil
         let callerUID = invokingUser?.uid
         let bundleDirectory = try pinBundle(owner: callerUID)
         let bundlePath = try bundleDirectory.path
@@ -793,7 +893,7 @@ struct VPhoneCustomFirmwareInstaller {
         )
         try Self.requireDiskUnused(lsofOutput: busy.stdout, rerun: "run the kernel update again")
 
-        let work = try makeWorkDirectory()
+        let work = try makeWorkDirectory(forBundlePath: bundlePath)
         defer {
             do { try removeWorkDirectory(work) } catch {
                 fputs("warning: left CFW work directory at \(work.url.path): \(error)\n", stderr)
@@ -866,22 +966,39 @@ struct VPhoneCustomFirmwareInstaller {
         else {
             throw ValidationError("Unable to find the VM's Preboot volume. Restore the VM, then install CFW again.")
         }
+        let prebootSelector = Self.volumeSelector(
+            for: preboot,
+            fallback: .role(VPhoneAPFSInodeTable.rolePreboot),
+        )
+        let prebootLedger: VPhoneAPFSOwnershipLedger? = if isPrivileged {
+            nil
+        } else {
+            try VPhoneAPFSOwnershipLedger(
+                originalInodes: VPhoneAPFSInodeTable.readVolumeInodes(
+                    imageAt: image,
+                    volume: prebootSelector,
+                ),
+            )
+        }
 
         print("[*] \(mode.summary.capitalized): \(bundle.lastPathComponent)")
         let mount = work.file("preboot")
         _ = try work.directory.directory("preboot", create: true, mode: 0o700)
         var prebootMounted = false
         defer {
-            if prebootMounted,
-               (try? tool("/sbin/umount", [mount.path], quiet: true)) == nil
-            {
-                _ = try? tool("/sbin/umount", ["-f", mount.path], quiet: true)
+            if prebootMounted {
+                unmountGuestVolumeBestEffort(mount)
             }
         }
         prebootMounted = true
         try mountGuestVolume(device, at: mount)
         let changed: Bool = try {
-            let root = try openGuestVolume("preboot", device: device, in: work)
+            let root = try openGuestVolume(
+                "preboot",
+                device: device,
+                in: work,
+                ownershipLedger: prebootLedger,
+            )
             // The one kernelcache, reached without a link anywhere on the way.
             let candidates = try root.entries().compactMap { name -> String? in
                 let path = "\(name)/System/Library/Caches/com.apple.kernelcaches/kernelcache"
@@ -910,16 +1027,45 @@ struct VPhoneCustomFirmwareInstaller {
             return true
         }()
 
-        _ = try tool("/sbin/umount", [mount.path])
+        try unmountGuestVolume(mount)
         prebootMounted = false
         _ = try tool("/usr/sbin/diskutil", ["eject", baseDisk], quiet: true)
         diskAttached = false
+        if changed, let prebootLedger {
+            try VPhoneAPFSInodeTable.applyLedger(
+                prebootLedger,
+                imageAt: image,
+                volume: prebootSelector,
+            )
+        }
         // No snapshot rename: the kernelcache is read from Preboot, not from the
         // System volume's root snapshot, so nothing on System changed.
         if cloned, changed {
-            try work.directory.setOwner("Disk.img", uid: disk.owner, gid: disk.group)
+            if isPrivileged {
+                try work.directory.setOwner("Disk.img", uid: disk.owner, gid: disk.group)
+            }
             try work.directory.setMode("Disk.img", disk.mode & 0o777)
             try work.directory.rename("Disk.img", to: "Disk.img", in: bundleDirectory)
+        }
+        if changed,
+           (try? bundleDirectory.isDirectory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)) == true
+        {
+            if (try? work.directory.isRegularFile("kernelcache.new")) == true {
+                let hvDir = try bundleDirectory.directory(VPhoneHypervisorBootPlanner.firmwareDirectoryName)
+                // Remove stale `.raw`/`.im4p` kernelcache files that `vphone-hv`
+                // loads ahead of `kernelcache.img4`.
+                for shadow in VPhoneHypervisorBootPlanner.staleKernelcacheShadowFiles {
+                    _ = try? hvDir.removeItem(shadow)
+                }
+                try hvDir.replaceFile(
+                    "kernelcache.img4",
+                    fromFileAt: work.file("kernelcache.new"),
+                    mode: 0o666,
+                    owner: invokingUser.map { ($0.uid, $0.gid) },
+                )
+            } else {
+                _ = try? bundleDirectory.removeItem(VPhoneHypervisorBootPlanner.firmwareDirectoryName)
+            }
         }
         // Record the selected identifiers even when the bytes were already present.
         recordKernelcacheReceipt(
@@ -1192,7 +1338,7 @@ struct VPhoneCustomFirmwareInstaller {
         do {
             return try VPhoneConfinedDirectory.pin(absolutePath: path, requireOwner: owner)
         } catch {
-            throw ValidationError("The VM folder \(path) cannot be used for a root install: \(error)")
+            throw ValidationError("The VM folder \(path) cannot be used for CFW install: \(error)")
         }
     }
 
@@ -1208,7 +1354,7 @@ struct VPhoneCustomFirmwareInstaller {
         } catch VPhoneConfinedDirectoryError.missing {
             throw ValidationError("The VM disk image is missing: \(path)/Disk.img. Create the VM again, then install CFW.")
         } catch {
-            throw ValidationError("The VM disk image cannot be used for a root install: \(error)")
+            throw ValidationError("The VM disk image cannot be used for CFW install: \(error)")
         }
     }
 
@@ -1326,21 +1472,71 @@ struct VPhoneCustomFirmwareInstaller {
         return volumes
     }
 
+    /// Resolves a volume selector from a `diskutil apfs list -plist` volume
+    /// entry's `VolumeUUID`, falling back to `fallback` when absent.
+    private static func volumeSelector(
+        for volumeDict: [String: Any]?,
+        fallback: VPhoneAPFSVolumeSelector,
+    ) -> VPhoneAPFSVolumeSelector {
+        if let uuidText = (volumeDict?["APFSVolumeUUID"] as? String) ?? (volumeDict?["VolumeUUID"] as? String),
+           let uuid = UUID(uuidString: uuidText)
+        {
+            return .uuid(uuid)
+        }
+        return fallback
+    }
+
     /// Guest volumes are untrusted: a restored or imported Disk.img can carry
     /// set-ID binaries and device nodes. nosuid and nodev keep them inert on
     /// the host while mounted, and nobrowse keeps the volumes out of Finder
-    /// and Spotlight. Ownership stays honoured (no noowners): the guest's
-    /// root:wheel and mobile ownership must survive the install.
+    /// and Spotlight. Under root, ownership stays honoured directly; under a
+    /// normal user, `diskutil mount` mounts with `noowners` and
+    /// `VPhoneAPFSInodeTable` writes the final POSIX ownership and mode bits
+    /// back into the APFS B-tree after eject.
     private func mountGuestVolume(_ device: String, at mountPoint: URL) throws {
-        try tool("/sbin/mount_apfs", ["-o", "rw,nosuid,nodev,nobrowse", "/dev/\(device)", mountPoint.path])
+        if isPrivileged {
+            try tool("/sbin/mount_apfs", ["-o", "rw,nosuid,nodev,nobrowse", "/dev/\(device)", mountPoint.path])
+        } else {
+            try tool("/usr/sbin/diskutil", [
+                "mount", "-mountOptions", "nosuid,nodev,noowners,nobrowse",
+                "-mountPoint", mountPoint.path, device,
+            ], quiet: true)
+        }
+    }
+
+    private func unmountGuestVolume(_ mountPoint: URL) throws {
+        if isPrivileged {
+            _ = try tool("/sbin/umount", [mountPoint.path])
+        } else {
+            do {
+                _ = try tool("/usr/sbin/diskutil", ["unmount", mountPoint.path], quiet: true)
+            } catch {
+                _ = try tool("/usr/sbin/diskutil", ["unmount", "force", mountPoint.path], quiet: true)
+            }
+        }
+    }
+
+    private func unmountGuestVolumeBestEffort(_ mountPoint: URL) {
+        if isPrivileged {
+            if (try? tool("/sbin/umount", [mountPoint.path], quiet: true)) == nil {
+                _ = try? tool("/sbin/umount", ["-f", mountPoint.path], quiet: true)
+            }
+        } else {
+            if (try? tool("/usr/sbin/diskutil", ["unmount", mountPoint.path], quiet: true)) == nil {
+                _ = try? tool("/usr/sbin/diskutil", ["unmount", "force", mountPoint.path], quiet: true)
+            }
+        }
     }
 
     /// Open a mounted guest volume's root and confirm the expected device is
     /// what is mounted there.
-    private func openGuestVolume(_ name: String, device: String, in work: WorkDirectory) throws
-        -> VPhoneConfinedDirectory
-    {
-        let root = try work.directory.mountedVolume(name)
+    private func openGuestVolume(
+        _ name: String,
+        device: String,
+        in work: WorkDirectory,
+        ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws -> VPhoneConfinedDirectory {
+        let root = try work.directory.mountedVolume(name, ownershipLedger: ownershipLedger)
         let source = try root.mountedFrom()
         guard source == "/dev/\(device)" else {
             throw ValidationError("The VM disk image did not attach correctly. Try again.")
@@ -1414,6 +1610,7 @@ struct VPhoneCustomFirmwareInstaller {
                     && identifier != FirmwareGuestSystemPatchSet.attitude
                     && identifier != FirmwareGuestSystemPatchSet.hinge
                     && identifier != FirmwareGuestSystemPatchSet.bluetoothHCITransport
+                    && identifier != FirmwareGuestSystemPatchSet.homeViewCampoDisplay
                     && identifier != FirmwareGuestSystemPatchSet.foldGuard
                     && identifier != FirmwareGuestSystemPatchSet.ios17Desktop
                     && identifier != FirmwareGuestSystemPatchSet.ios16MachPorts
@@ -1501,7 +1698,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
 
         // First, so every later step patches the userland that will boot.
-        if guestDevice.usesTVOS {
+        if guestDevice.usesTVOS, !notApplicable.contains(FirmwareGuestSystemPatchSet.tvOTAUserland) {
             let identifier = guestDevice.family == .homePod
                 ? FirmwareGuestSystemPatchSet.homePodOTAUserland : FirmwareGuestSystemPatchSet.tvOTAUserland
             if on(identifier) {
@@ -1532,6 +1729,7 @@ struct VPhoneCustomFirmwareInstaller {
             try installCryptexes(restore: restore, system: system, work: work, owner: owner, replaceExisting: strict)
         }
         let version = try productVersion(system: system)
+        let homeView273 = guestDevice.family == .homeView && FirmwareGuestDisplayPatchSet.homeView273.matches(VPhoneVersion(version))
         if nativeX1, version.hasPrefix("27.") || !priorGuest.isDisjoint(with: skippedX1) {
             print("  [·] ARM64E_X1 userspace lowering: skipped, this Mac executes FEAT_PAuth_LR and FEAT_CPA natively")
             if version.hasPrefix("27.") {
@@ -2101,6 +2299,14 @@ struct VPhoneCustomFirmwareInstaller {
                 ("dyld-boot-xpc_lwcr", "patch-xpc-lwcr", [dsc]),
                 ("dyld-boot-lockdown_mode", "patch-lockdown-mode", [dsc]),
             ]
+            // 27.3 (24C69 / 24V669) moved the frame token inside a larger 0x830
+            // transaction. Present the aligned 0x6e0 region to the 27 swap handler
+            // on cloudOS 26.4.
+            if homeView273 {
+                dyld.append((FirmwareGuestDisplayPatchSet.homeViewSwapEnd, "patch-iomfb-swapend", [dsc, "--target-size", "0x6e0"]))
+            } else {
+                dyld.append(("dyld-boot-iomfb_swapend", "patch-iomfb-swapend", [dsc, "--target-size", "0x6e0"]))
+            }
         } else if version.hasPrefix("26.0") || version.hasPrefix("18.") || version.hasPrefix("17.") || version.hasPrefix("16.") {
             dyld.append(("dyld-boot-iomfb_swapend", "patch-iomfb-swapend", [dsc, "--target-size", "0x560"]))
         }
@@ -2465,7 +2671,7 @@ struct VPhoneCustomFirmwareInstaller {
             let plugin = "\(gpu)/libAppleParavirtCompilerPluginIOGPUFamily.dylib"
             let stagedName = "gles-depth-compiler.dylib"
             try work.directory.removeItem(stagedName)
-            try system.copyFile(from: plugin, to: stagedName, in: work.directory)
+            try system.copyFile(from: plugin, to: stagedName, in: work.directory, mode: 0o600)
             var data = try Data(contentsOf: work.file(stagedName))
             if try CustomFirmwareGLESDepthConfiguration.configure(&data, enabled: on(depthClip)) {
                 try data.write(to: work.file(stagedName))
@@ -2914,21 +3120,63 @@ struct VPhoneCustomFirmwareInstaller {
             }
         }
 
-        let homeViewDisplay = FirmwareGuestSystemPatchSet.homeViewDisplayLookups
-        isolate([homeViewDisplay]) {
-            let bundle = "System/Library/CoreServices/BreadBoard.app"
-            let executable = "\(bundle)/BreadBoard"
-            if on(homeViewDisplay), guestDevice.family == .homeView {
-                try patchHomeViewMachLookups(system: system, work: work, target: executable,
-                    services: CustomFirmwareMachLookupExceptions.homeViewServices, backupSafe: backupSafe(homeViewDisplay))
-                try sealGuestBundle(system: system, bundle: bundle, preserveEntitlements: true)
-                live.insert(homeViewDisplay)
-            } else if priorGuest.contains(homeViewDisplay) {
-                guard try revertMachO(system: system, work: work, path: executable, bundle: bundle, preserveEntitlements: true) else {
-                    live.insert(homeViewDisplay)
-                    throw ValidationError("BreadBoard has no executable backup; cannot restore its original entitlements.")
+        // HomeView 24V669 ships com.apple.campo as Siri AI. Keep its
+        // service list independent of BreadBoard's compiler and icon lookups.
+        let shellServices = homeView273 ? CustomFirmwareMachLookupExceptions.homeView273Services : CustomFirmwareMachLookupExceptions.homeViewServices
+        let network = FirmwareGuestSystemPatchSet.homeViewNetwork
+        let widgets = FirmwareGuestSystemPatchSet.homeViewWidgetFallback
+        let gesture = FirmwareGuestSystemPatchSet.homeViewHomeGesture
+        for (id, bundle, name, services) in [
+            (FirmwareGuestSystemPatchSet.homeViewDisplayLookups, "System/Library/CoreServices/BreadBoard.app", "BreadBoard", shellServices),
+            (FirmwareGuestSystemPatchSet.homeViewCampoDisplay, "Applications/Siri AI.app", "Siri AI", CustomFirmwareMachLookupExceptions.services),
+        ] {
+            let shell = id == FirmwareGuestSystemPatchSet.homeViewDisplayLookups
+            let selections = shell && homeView273 ? [id, network, widgets, gesture] : [id]
+            isolate(selections) {
+                let executable = "\(bundle)/\(name)"
+                let display = guestDevice.family == .homeView && on(id)
+                let wired = shell && homeView273 && plan?.isEnabled(network) == true
+                let fallback = shell && homeView273 && plan?.isEnabled(widgets) == true
+                let homeGesture = shell && homeView273 && plan?.isEnabled(gesture) == true
+                let installLibrary = wired || fallback || homeGesture
+                let path = String(FirmwareGuestSystemPatchSet.homeViewLibrary.dropFirst())
+                let policy = String(FirmwareGuestSystemPatchSet.homeViewPolicy.dropFirst())
+                if fallback {
+                    try patchCopy(of: CustomFirmwareTVSetup.homeViewPath, in: system, work: work,
+                                  verb: "patch-tv-setup", arguments: ["--homeview-widgets"], backupSafe: true)
+                } else if shell, priorGuest.contains(widgets) {
+                    try revertCopy(of: CustomFirmwareTVSetup.homeViewPath, in: system)
                 }
-                print("  [+] \(homeViewDisplay): restored BreadBoard from backup")
+                if display || installLibrary {
+                    if installLibrary {
+                        let payload = try VPhoneGuestBinaries.resolve("libvphonehomeview.dylib")
+                        try system.replaceFile(path, fromFileAt: payload, mode: 0o755, owner: Self.guestOwner)
+                        _ = try system.directory("usr/share/vphone", create: true, mode: 0o755)
+                        let flags = try PropertyListSerialization.data(fromPropertyList: [
+                            "WiredNetwork": wired, "WidgetFallback": fallback, "HomeGesture": homeGesture,
+                        ], format: .binary, options: 0)
+                        try system.writeFile(policy, contents: flags, mode: 0o644, owner: Self.guestOwner)
+                    }
+                    // Recompose the shared executable from its original on every selection change.
+                    try patchHomeViewMachLookups(system: system, work: work, target: executable,
+                        services: display ? services : [], backupSafe: priorGuest.isDisjoint(with: selections),
+                        rebuildShell: shell && homeView273, installLibrary: installLibrary)
+                    try sealGuestBundle(system: system, bundle: bundle, preserveEntitlements: true)
+                    if display { live.insert(id) }
+                    if wired { live.insert(network) }
+                    if fallback { live.insert(widgets) }
+                    if homeGesture { live.insert(gesture) }
+                } else if !priorGuest.isDisjoint(with: selections) {
+                    guard try revertMachO(system: system, work: work, path: executable, bundle: bundle, preserveEntitlements: true) else {
+                        live.formUnion(priorGuest.intersection(selections))
+                        throw ValidationError("\(name) has no executable backup; cannot restore its original entitlements.")
+                    }
+                    print("  [+] \(id): restored \(name) from backup")
+                }
+                if shell, !installLibrary, !priorGuest.isDisjoint(with: [network, widgets, gesture]) {
+                    try system.removeItem(path)
+                    try system.removeItem(policy)
+                }
             }
         }
 
@@ -3026,6 +3274,18 @@ struct VPhoneCustomFirmwareInstaller {
                 try system.removeItem(personaMarker)
             }
         } }
+
+        let wirelessPerceptionPatch = FirmwareGuestSystemPatchSet.backboardWirelessPerception
+        let wirelessPerceptionMarker = String(FirmwareGuestSystemPatchSet.backboardWirelessPerceptionMarker.dropFirst())
+        isolate([wirelessPerceptionPatch]) {
+            if on(wirelessPerceptionPatch) {
+                try system.writeFile(wirelessPerceptionMarker, contents: Data("1\n".utf8), mode: 0o644, owner: Self.guestOwner)
+                live.insert(wirelessPerceptionPatch)
+                print("  [+] \(wirelessPerceptionPatch): enabled scoped WirelessPerception lookup")
+            } else {
+                try system.removeItem(wirelessPerceptionMarker)
+            }
+        }
 
         // SystemHook sets FS_CACHE_REUSE_ON_REBOOT while this marker exists.
         let metalCachePatch = FirmwareGuestSystemPatchSet.metalCacheReuse
@@ -3379,7 +3639,7 @@ struct VPhoneCustomFirmwareInstaller {
                 named: plan.presetIdentifier,
                 vmCopy: try? bundleDirectory.readData(VPhonePatchPresetStore.vmPresetFileName),
             ),
-            let effective = FirmwareGuestPatchResolution.effectiveEnabled(
+            let selected = FirmwareGuestPatchResolution.effectiveEnabled(
                 preset: preset,
                 planEnabled: Set(plan.enabledPatches),
                 iOSBaseVersion: plan.iOSBaseVersion,
@@ -3391,6 +3651,7 @@ struct VPhoneCustomFirmwareInstaller {
             print("[!] Preset \(plan.presetIdentifier) does not resolve from bundled sets; applying the plan as recorded")
             return plan
         }
+        let effective = selected.subtracting(plan.notApplicablePatches)
         let planEnabled = Set(plan.enabledPatches)
         for added in effective.subtracting(planEnabled).sorted() {
             print("[*] \(added): on in the current selection, newer than this VM's patch plan")
@@ -3487,7 +3748,7 @@ struct VPhoneCustomFirmwareInstaller {
                     // Apple's content for the guest, the guest volume is
                     // mounted nosuid, and the copy never follows a link.
                     try system.removeItem(destination)
-                    try system.copyTree(from: source, to: destination, clearSetID: false)
+                    try system.copyTree(from: source, to: destination, owner: Self.guestOwner, clearSetID: false)
                 }
             }
             try detachImage(at: appMount)
@@ -3569,7 +3830,7 @@ struct VPhoneCustomFirmwareInstaller {
         do {
             image = try restore.openRegularFile(relative, requireOwner: owner, requireSingleLink: true)
         } catch {
-            throw ValidationError("The Cryptex image \(relative) cannot be used for a root install: \(error). Run fw prepare, then install CFW again.")
+            throw ValidationError("The Cryptex image \(relative) cannot be used for CFW install: \(error). Run fw prepare, then install CFW again.")
         }
         if try !work.directory.clone(image, to: name) {
             try work.directory.copy(image, to: name)
@@ -3753,7 +4014,11 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let root = try system.path
         for chunk in chunks {
-            _ = try tool("/usr/bin/aa", ["extract", "-d", root, "-i", work.file(chunk).path])
+            let chunkURL = work.file(chunk)
+            _ = try tool("/usr/bin/aa", ["extract", "-d", root, "-i", chunkURL.path])
+            if let ledger = system.ownershipLedger {
+                try recordArchiveMetadata(from: chunkURL, into: ledger, system: system)
+            }
             try work.directory.removeItem(chunk)
         }
         if let linkList {
@@ -3763,6 +4028,122 @@ struct VPhoneCustomFirmwareInstaller {
         }
         try system.writeFile(marker, contents: chunkList, mode: 0o644, owner: Self.guestOwner)
         print("  [+] \(identifier): userland extracted")
+    }
+
+    /// Reads an extracted Apple Archive payload chunk's headers so unprivileged
+    /// runs preserve the exact guest `UID`, `GID`, and `MOD` bits.
+    ///
+    /// When `/usr/bin/aa extract` runs as a non-root user (with its default
+    /// `-ignore-eperm`), `fchown` fails with `EPERM` on `UID=0` entries and
+    /// `aa` skips `fchmod`, leaving binaries at `0644` instead of `0755`/`4555`.
+    /// Restoring regular-file modes right away keeps subsequent in-mount patch
+    /// steps accurate, while recording `(uid, gid, mode)` into `ledger` lets
+    /// `VPhoneAPFSInodeTable.applyLedger` write exact guest ownership, set-ID
+    /// bits, and directory modes (without making directories read-only mid-run)
+    /// directly into the APFS B-tree after eject.
+    private func recordArchiveMetadata(
+        from chunk: URL,
+        into ledger: VPhoneAPFSOwnershipLedger,
+        system: VPhoneConfinedDirectory,
+    ) throws {
+        let handle = try FileHandle(forReadingFrom: chunk)
+        let magic = try handle.read(upToCount: 4) ?? Data()
+        try handle.close()
+
+        guard let file = ArchiveByteStream.fileStream(
+            path: FilePath(chunk.path),
+            mode: .readOnly,
+            options: [],
+            permissions: FilePermissions(rawValue: 0o644),
+        ) else {
+            throw ValidationError("Unable to open OTA payload chunk \(chunk.lastPathComponent) for metadata inspection.")
+        }
+        var streams: [ArchiveByteStream] = [file]
+        let plain: ArchiveByteStream
+        if magic.prefix(3) == Data("pbz".utf8) {
+            guard let decompressed = ArchiveByteStream.decompressionStream(readingFrom: file) else {
+                try? file.close()
+                throw ValidationError("Unable to decompress OTA payload chunk \(chunk.lastPathComponent) for metadata inspection.")
+            }
+            streams.append(decompressed)
+            plain = decompressed
+        } else {
+            plain = file
+        }
+        guard let archive = ArchiveStream.decodeStream(readingFrom: plain) else {
+            for stream in streams.reversed() { try? stream.close() }
+            throw ValidationError("Unable to decode OTA payload chunk \(chunk.lastPathComponent) for metadata inspection.")
+        }
+
+        let typKey = ArchiveHeader.FieldKey("TYP")
+        let patKey = ArchiveHeader.FieldKey("PAT")
+        let uidKey = ArchiveHeader.FieldKey("UID")
+        let gidKey = ArchiveHeader.FieldKey("GID")
+        let modKey = ArchiveHeader.FieldKey("MOD")
+        let metadataType = UInt64(UInt8(ascii: "M"))
+
+        try withExtendedLifetime(streams) {
+            defer {
+                try? archive.close()
+                for stream in streams.reversed() { try? stream.close() }
+            }
+            while let header = try archive.readHeader() {
+                if case .uint(_, metadataType)? = header.field(forKey: typKey) {
+                    continue
+                }
+                guard case let .string(_, rawPath)? = header.field(forKey: patKey) else {
+                    continue
+                }
+                var path = rawPath
+                while path.hasPrefix("./") { path.removeFirst(2) }
+                while path.hasPrefix("/") { path.removeFirst() }
+                while path.hasSuffix("/") { path.removeLast() }
+
+                let uidValue: UInt64? = if case let .uint(_, value)? = header.field(forKey: uidKey) { value } else { nil }
+                let gidValue: UInt64? = if case let .uint(_, value)? = header.field(forKey: gidKey) { value } else { nil }
+                let modValue: UInt64? = if case let .uint(_, value)? = header.field(forKey: modKey) { value } else { nil }
+
+                let uid = uidValue.map(uid_t.init) ?? Self.guestOwner.uid
+                let gid = gidValue.map(gid_t.init) ?? Self.guestOwner.gid
+
+                if path.isEmpty || path == "." {
+                    if let rootMeta = try? system.metadata() {
+                        let currentMode = rootMeta.st_mode & 0o7777
+                        let targetMode = modValue.map { mode_t($0 & 0o7777) } ?? currentMode
+                        if uid != Self.guestOwner.uid
+                            || gid != Self.guestOwner.gid
+                            || (targetMode & 0o7000) != 0
+                            || (modValue != nil && targetMode != currentMode)
+                        {
+                            ledger.record(inode: UInt64(rootMeta.st_ino), uid: uid, gid: gid, mode: targetMode)
+                        }
+                    }
+                    continue
+                }
+
+                guard VPhoneSystemTrim.isSafeRelativePath(path),
+                      let meta = try? system.status(path)
+                else {
+                    continue
+                }
+
+                let currentMode = meta.st_mode & 0o7777
+                let targetMode = modValue.map { mode_t($0 & 0o7777) } ?? currentMode
+                let fileType = meta.st_mode & S_IFMT
+
+                if fileType == S_IFREG, modValue != nil, targetMode != currentMode {
+                    try? system.setMode(path, targetMode)
+                }
+
+                if uid != Self.guestOwner.uid
+                    || gid != Self.guestOwner.gid
+                    || (targetMode & 0o7000) != 0
+                    || (modValue != nil && targetMode != currentMode)
+                {
+                    ledger.record(inode: UInt64(meta.st_ino), uid: uid, gid: gid, mode: targetMode)
+                }
+            }
+        }
     }
 
     /// The OTA supplies the complete HomePod System; its original 27.0 IPSW
@@ -3824,7 +4205,7 @@ struct VPhoneCustomFirmwareInstaller {
             let path = "\(gpu)/\(name)"
             let staged = work.file(name)
             try work.directory.removeItem(name)
-            try system.copyFile(from: path, to: name, in: work.directory)
+            try system.copyFile(from: path, to: name, in: work.directory, mode: 0o600)
             try retargetGuestBinary(at: staged, to: platform)
             try system.replaceFile(path, fromFileAt: staged, mode: 0o755, owner: Self.guestOwner)
         }
@@ -3973,7 +4354,7 @@ struct VPhoneCustomFirmwareInstaller {
             try system.copyFile(from: launchd, to: backup)
         }
         let temp = work.file("launchd.plist")
-        try system.copyFile(from: backup, to: "launchd.plist", in: work.directory)
+        try system.copyFile(from: backup, to: "launchd.plist", in: work.directory, mode: 0o600)
         try CustomFirmwareDaemons.injectDaemon(into: temp, name: "vphoned", from: daemon)
         try system.replaceFile(launchd, fromFileAt: temp, mode: 0o644, owner: Self.guestOwner)
     }
@@ -3991,7 +4372,7 @@ struct VPhoneCustomFirmwareInstaller {
                                mode: 0o644, owner: Self.guestOwner)
         let cache = "System/Library/xpc/launchd.plist"
         let staged = "visionos-preferences-launchd.plist"
-        try system.copyFile(from: cache, to: staged, in: work.directory)
+        try system.copyFile(from: cache, to: staged, in: work.directory, mode: 0o600)
         try CustomFirmwareDaemons.injectDaemon(into: work.file(staged), name: name, from: daemon)
         try system.replaceFile(cache, fromFileAt: work.file(staged), mode: 0o644, owner: Self.guestOwner)
     }
@@ -4021,7 +4402,7 @@ struct VPhoneCustomFirmwareInstaller {
                                mode: 0o644, owner: Self.guestOwner)
         let cache = "System/Library/xpc/launchd.plist"
         let staged = "homepod-setup-launchd.plist"
-        try system.copyFile(from: cache, to: staged, in: work.directory)
+        try system.copyFile(from: cache, to: staged, in: work.directory, mode: 0o600)
         try CustomFirmwareDaemons.injectDaemon(into: work.file(staged), name: name, from: daemon)
         try system.replaceFile(cache, fromFileAt: work.file(staged), mode: 0o644, owner: Self.guestOwner)
     }
@@ -4037,6 +4418,33 @@ struct VPhoneCustomFirmwareInstaller {
         owner: (uid: uid_t, gid: gid_t)?,
     ) throws {
         try bundle.replaceFile(".vphoned.signed", fromFileAt: work.file("vphoned"), mode: 0o755, owner: owner)
+    }
+
+    /// Hand back the direct-boot firmware staged from Preboot into
+    /// `<bundle>/hv-fw/` with workstation `0777` permissions and caller owner.
+    private func installHypervisorFirmware(
+        in bundle: VPhoneConfinedDirectory,
+        work: WorkDirectory,
+        owner: (uid: uid_t, gid: gid_t)?,
+    ) throws {
+        let dirName = VPhoneHypervisorBootPlanner.firmwareDirectoryName
+        let source = work.file(dirName)
+        let entries = try FileManager.default.contentsOfDirectory(atPath: source.path)
+        let entrySet = Set(entries)
+        let targetDir = try bundle.directory(dirName, create: true, mode: 0o777)
+        if let owner {
+            try? bundle.setOwner(dirName, uid: owner.uid, gid: owner.gid)
+        }
+        try? bundle.setMode(dirName, 0o777)
+        // Clear any stale entries (e.g. outdated `kc.raw`/`kc.im4p` or old
+        // alternate-format files) so `vphone-hv` cannot load them over freshly
+        // staged `.img4` payloads.
+        for existing in (try? targetDir.entries()) ?? [] where !entrySet.contains(existing) {
+            _ = try? targetDir.removeItem(existing)
+        }
+        for entry in entries {
+            try targetDir.replaceFile(entry, fromFileAt: source.appendingPathComponent(entry), mode: 0o666, owner: owner)
+        }
     }
 
     /// The launchd hook, SystemHook and the camera hooks. SystemHook loads the
@@ -4141,7 +4549,7 @@ struct VPhoneCustomFirmwareInstaller {
             // and CFBundle metadata to agree with the loading process.
             let name = "VPhoneVirtIOSound-tvos"
             try work.directory.removeItem(name)
-            try system.copyFile(from: "\(target)/VPhoneVirtIOSound", to: name, in: work.directory)
+            try system.copyFile(from: "\(target)/VPhoneVirtIOSound", to: name, in: work.directory, mode: 0o600)
             let staged = work.file(name)
             var data = try Data(contentsOf: staged)
             try MachOBuildPlatform.set(MachOBuildPlatform.tvOS, in: &data)
@@ -4224,7 +4632,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let staged = work.file("watchdogd")
         try work.directory.removeItem("watchdogd")
-        try system.copyFile(from: backup, to: "watchdogd", in: work.directory)
+        try system.copyFile(from: backup, to: "watchdogd", in: work.directory, mode: 0o600)
         // The patcher re-attests watchdogd's original CodeDirectory pages.
         // Re-signing it would change Apple's identifier and break launchd's
         // boot-task identity check.
@@ -4278,7 +4686,9 @@ struct VPhoneCustomFirmwareInstaller {
         buildVersion: String?,
         boardDeviceTree: URL?,
         otaRestore: VPhoneConfinedDirectory? = nil,
-    ) throws -> Set<String> {
+        stageHypervisorFirmware: Bool = false,
+        prebootLedger: VPhoneAPFSOwnershipLedger? = nil,
+    ) throws -> (live: Set<String>, modified: Bool) {
         var live = Set<String>()
         // Whether a device-tree patch is enabled. A VM with no plan gets every
         // one, which is what it was restored with.
@@ -4361,11 +4771,12 @@ struct VPhoneCustomFirmwareInstaller {
         let buildID = "system-systemversion-cfw-build_version"
 
         // Mount only when there is device-tree work to do, a repair to revert,
-        // or a build spoof to apply or revert.
+        // a build spoof to apply or revert, or direct-boot hv-fw staging.
         let mayRevertRepair = repairGroup.contains { !enabled($0.id) && priorGuest.contains($0.id) }
         let wantsBuild = (buildVersion.map { !$0.isEmpty } ?? false) && enabled(buildID)
         let touchesBuild = wantsBuild || priorGuest.contains(buildID)
-        guard otaRestore != nil || rewriteIdentity || !repairsOn.isEmpty || mayRevertRepair || touchesBuild else { return live }
+        let wantsPrebootEdits = otaRestore != nil || rewriteIdentity || !repairsOn.isEmpty || mayRevertRepair || touchesBuild
+        guard wantsPrebootEdits || stageHypervisorFirmware else { return (live, false) }
 
         guard
             let preboot = volumes.first(where: { ($0["Roles"] as? [String])?.contains("Preboot") == true }),
@@ -4375,12 +4786,23 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let mount = work.file("preboot")
         _ = try work.directory.directory("preboot", create: true, mode: 0o700)
+        var prebootMounted = false
+        defer {
+            if prebootMounted {
+                unmountGuestVolumeBestEffort(mount)
+            }
+        }
+        prebootMounted = true
         try mountGuestVolume(device, at: mount)
-        defer { _ = try? tool("/sbin/umount", [mount.path], quiet: true) }
         // Every descriptor on the Preboot volume lives in this scope, so none
         // is left open to hold it busy when the deferred unmount runs.
         do {
-            let root = try openGuestVolume("preboot", device: device, in: work)
+            let root = try openGuestVolume(
+                "preboot",
+                device: device,
+                in: work,
+                ownershipLedger: prebootLedger,
+            )
             // Each candidate must be reached without a link anywhere on the way;
             // one behind a link is not counted.
             let candidates = try root.entries().compactMap { name -> String? in
@@ -4438,29 +4860,46 @@ struct VPhoneCustomFirmwareInstaller {
                 try replacePayload(path, meta, patched: otaRestore.readData(source), fourcc: "trxm", label: "TXM")
             }
 
-            try buildDeviceTree(
-                deviceTree, in: root, work: work,
-                rewriteIdentity: rewriteIdentity, identity: identity,
-                includeIdentity: includeIdentity, repairGroup: repairGroup, repairsOn: repairsOn,
-                priorGuest: priorGuest, live: &live,
-            )
+            if wantsPrebootEdits {
+                try buildDeviceTree(
+                    deviceTree, in: root, work: work,
+                    rewriteIdentity: rewriteIdentity, identity: identity,
+                    includeIdentity: includeIdentity, repairGroup: repairGroup, repairsOn: repairsOn,
+                    priorGuest: priorGuest, live: &live,
+                )
 
-            // The build-version spoof on the Preboot SystemVersion, its own file
-            // and its own backup. The identifier is shared with the system-volume
-            // copy, which the guest-patch pass already recorded; this keeps the
-            // two copies in step and does not record again. It follows the same
-            // preset parameter / SPOOF_BUILD the system-volume copy does.
-            let version = "Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"
-            if try root.isRegularFile(version) {
-                if wantsBuild, let build = buildVersion {
-                    try patchCopy(of: version, in: root, work: work, verb: "patch-build-version", arguments: [build], backupSafe: !priorGuest.contains(buildID))
-                } else if !enabled(buildID) {
-                    try revertCopy(of: version, in: root)
+                // The build-version spoof on the Preboot SystemVersion, its own file
+                // and its own backup. The identifier is shared with the system-volume
+                // copy, which the guest-patch pass already recorded; this keeps the
+                // two copies in step and does not record again. It follows the same
+                // preset parameter / SPOOF_BUILD the system-volume copy does.
+                let version = "Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"
+                if try root.isRegularFile(version) {
+                    if wantsBuild, let build = buildVersion {
+                        try patchCopy(of: version, in: root, work: work, verb: "patch-build-version", arguments: [build], backupSafe: !priorGuest.contains(buildID))
+                    } else if !enabled(buildID) {
+                        try revertCopy(of: version, in: root)
+                    }
+                }
+            }
+
+            if stageHypervisorFirmware {
+                do {
+                    let bootHash = try VPhoneHypervisorBootPlanner.stageFirmware(
+                        fromPreboot: root,
+                        into: work.file(VPhoneHypervisorBootPlanner.firmwareDirectoryName),
+                    )
+                    print("  [+] Staged hypervisor direct-boot firmware (boot-manifest-hash \(bootHash.prefix(12))…)")
+                } catch {
+                    fputs("warning: could not stage hypervisor firmware from Preboot: \(error)\n", stderr)
                 }
             }
         }
 
-        return live
+        try unmountGuestVolume(mount)
+        prebootMounted = false
+
+        return (live, wantsPrebootEdits)
     }
 
     /// Build the final device tree in staging and write it only if it differs
@@ -4842,7 +5281,7 @@ struct VPhoneCustomFirmwareInstaller {
         let name = (path as NSString).lastPathComponent
         let staged = work.file(name)
         try work.directory.removeItem(name)
-        try system.copyFile(from: backup, to: name, in: work.directory)
+        try system.copyFile(from: backup, to: name, in: work.directory, mode: 0o600)
         // Preserve the original CodeDirectory identifier unless explicitly overridden.
         let signingIdentifier: String?
         if let identifier {
@@ -4913,7 +5352,7 @@ struct VPhoneCustomFirmwareInstaller {
             if try !system.exists(backup) { try system.copyFile(from: path, to: backup) }
             let staged = work.file("dyld-tv")
             try work.directory.removeItem("dyld-tv")
-            try system.copyFile(from: backup, to: "dyld-tv", in: work.directory)
+            try system.copyFile(from: backup, to: "dyld-tv", in: work.directory, mode: 0o600)
             if try patchCache(dryRun: true), !hasUndo {
                 throw ValidationError("\(identifier): cached dyld is already modified but has no undo record.")
             }
@@ -5036,7 +5475,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let name = (path as NSString).lastPathComponent
         try work.directory.removeItem(name)
-        try system.copyFile(from: path, to: name, in: work.directory)
+        try system.copyFile(from: path, to: name, in: work.directory, mode: 0o600)
         return work.file(name)
     }
 
@@ -5076,26 +5515,40 @@ struct VPhoneCustomFirmwareInstaller {
         return true
     }
 
-    /// Returns whether the patch was applied (false when Campo or its
-    /// entitlements are absent, so the caller does not record it live).
-    @discardableResult
-    /// BreadBoard 27.2 traps in BKSDisplayServicesStart under the 26.4
-    /// temporary-sandbox profile; userprofilesd also lacks its keybag lookup.
+    /// BreadBoard and Siri AI can trap in BKSDisplayServicesStart under the
+    /// 26.4 temporary sandbox. Userprofilesd also lacks its keybag lookup.
     /// Merge only the selected service names and retain donor entitlements.
-    private func patchHomeViewMachLookups(system: VPhoneConfinedDirectory, work: WorkDirectory, target: String, services: [String], backupSafe: Bool) throws {
+    private func patchHomeViewMachLookups(system: VPhoneConfinedDirectory, work: WorkDirectory, target: String,
+                                         services: [String], backupSafe: Bool, rebuildShell: Bool = false, installLibrary: Bool = false) throws {
         let name = (target as NSString).lastPathComponent
-        guard let staged = try stageOptional(target, from: system, work: work, label: name),
+        if rebuildShell {
+            try backupEntitlementTarget(target, in: system, backupSafe: backupSafe)
+        }
+        let original = rebuildShell ? target + ".bak" : target
+        guard let staged = try stageOptional(original, from: system, work: work, label: name),
               let source = try VPhoneSigner.entitlements(ofFileAt: staged).first(where: { !$0.isEmpty }) else {
             throw ValidationError("HomeView service access requires \(name) and its original entitlements.")
         }
         let entitlements = work.file("\(name).entitlements")
         try source.write(to: entitlements)
-        try CustomFirmwareMachLookupExceptions.merge(at: entitlements, services: services)
-        try backupEntitlementTarget(target, in: system, backupSafe: backupSafe)
+        if !services.isEmpty {
+            try CustomFirmwareMachLookupExceptions.merge(at: entitlements, services: services)
+        }
+        if !rebuildShell { try backupEntitlementTarget(target, in: system, backupSafe: backupSafe) }
+        if installLibrary {
+            var data = try Data(contentsOf: staged)
+            try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data)
+            let changes = try CustomFirmwareInjectDylib.inject(dylibPath: FirmwareGuestSystemPatchSet.homeViewLibrary, into: &data)
+            for change in changes {
+                print("  [+] BreadBoard: empty data-in-code command and padding -> HomeView library at \(change.loadCommandOffset)")
+            }
+            try data.write(to: staged)
+        }
         try VPhoneSigner.sign(fileAt: staged, options: .init(entitlements: Data(contentsOf: entitlements), style: .appleAdHoc))
         try system.replaceFile(target, fromFileAt: staged, mode: 0o755, owner: Self.guestOwner)
     }
 
+    /// False when Campo or its entitlements are absent.
     private func patchCampo(system: VPhoneConfinedDirectory, work: WorkDirectory, backupSafe: Bool) throws -> Bool {
         let target = "Applications/Campo.app/Campo"
         guard let staged = try stageOptional(target, from: system, work: work, label: "Campo") else { return false }
@@ -5174,15 +5627,54 @@ struct VPhoneCustomFirmwareInstaller {
 
     // MARK: - Cleanup
 
-    private func makeWorkDirectory() throws -> WorkDirectory {
-        let parent = try VPhoneConfinedDirectory.pin(absolutePath: workParent, requireOwner: 0)
-        let parentMode = try parent.metadata().st_mode & 0o7777
-        let privateDirectory = parentMode & 0o077 == 0
-        let stickySharedDirectory = parentMode & 0o1777 == 0o1777
-        guard privateDirectory || stickySharedDirectory else {
-            throw ValidationError("The CFW work folder parent \(workParent) must be root-owned and private or sticky.")
+    private func makeWorkDirectory(forBundlePath bundlePath: String? = nil) throws -> WorkDirectory {
+        var effectiveParent = workParent
+        var useHiddenPrefix = false
+
+        // When unprivileged and using the default work parent, place the 0700
+        // work directory beside the VM bundle if the bundle lives on another
+        // volume (e.g. an external APFS SSD) so APFS clonefile succeeds.
+        if !isPrivileged, workParent == Self.defaultWorkParent, let bundlePath {
+            var bundleStat = stat()
+            var defaultStat = stat()
+            if stat(bundlePath, &bundleStat) == 0,
+               stat(workParent, &defaultStat) == 0,
+               bundleStat.st_dev != defaultStat.st_dev
+            {
+                let siblingParent = (bundlePath as NSString).deletingLastPathComponent
+                var siblingStat = stat()
+                if stat(siblingParent, &siblingStat) == 0,
+                   siblingStat.st_dev == bundleStat.st_dev,
+                   access(siblingParent, W_OK | X_OK) == 0,
+                   (try? VPhoneConfinedDirectory.pin(absolutePath: siblingParent)) != nil
+                {
+                    effectiveParent = siblingParent
+                    useHiddenPrefix = true
+                }
+            }
         }
-        var template = Array("\(workParent)/vphone-cfw.XXXXXXXX".utf8CString)
+
+        let resolvedParent: String
+        if isPrivileged {
+            let parent = try VPhoneConfinedDirectory.pin(absolutePath: effectiveParent, requireOwner: 0)
+            let parentMode = try parent.metadata().st_mode & 0o7777
+            let privateDirectory = parentMode & 0o077 == 0
+            let stickySharedDirectory = parentMode & 0o1777 == 0o1777
+            guard privateDirectory || stickySharedDirectory else {
+                throw ValidationError("The CFW work folder parent \(effectiveParent) must be root-owned and private or sticky.")
+            }
+            resolvedParent = effectiveParent
+        } else {
+            guard let canonical = realpath(effectiveParent, nil) else {
+                throw ValidationError("The CFW work folder parent \(effectiveParent) does not exist.")
+            }
+            resolvedParent = String(cString: canonical)
+            free(canonical)
+            _ = try VPhoneConfinedDirectory.pin(absolutePath: resolvedParent)
+        }
+
+        let prefix = useHiddenPrefix ? ".vphone-cfw.XXXXXXXX" : "vphone-cfw.XXXXXXXX"
+        var template = Array("\(resolvedParent)/\(prefix)".utf8CString)
         // mkdtemp returns a pointer into the template. `&template` lends only a
         // temporary buffer that ends with the call, and the array is dead after
         // it, so read the name while the buffer is still pinned.
@@ -5190,16 +5682,17 @@ struct VPhoneCustomFirmwareInstaller {
             mkdtemp(buffer.baseAddress!).map { String(cString: $0) }
         }
         guard let path = created else {
-            throw ValidationError("Unable to create a private work folder in \(workParent): \(String(cString: strerror(errno)))")
+            throw ValidationError("Unable to create a private work folder in \(resolvedParent): \(String(cString: strerror(errno)))")
         }
-        // mkdtemp creates the folder 0700 for its caller, root. Re-check it
+        // mkdtemp creates the folder 0700 for its caller. Re-check it
         // through a no-follow walk before mounting anything under it.
-        let directory = try VPhoneConfinedDirectory.pin(absolutePath: path, requireOwner: 0)
+        let directory = try VPhoneConfinedDirectory.pin(absolutePath: path, requireOwner: geteuid())
         guard try directory.metadata().st_mode & 0o077 == 0 else {
             throw ValidationError("The CFW work folder \(path) is accessible to other users. Try again.")
         }
         return WorkDirectory(
             name: (path as NSString).lastPathComponent,
+            parentPath: resolvedParent,
             url: URL(fileURLWithPath: path, isDirectory: true),
             directory: directory,
         )
@@ -5224,7 +5717,7 @@ struct VPhoneCustomFirmwareInstaller {
         else {
             throw ValidationError("A CFW volume is still mounted under \(work.url.path). Eject it, then try again.")
         }
-        try VPhoneConfinedDirectory.pin(absolutePath: workParent).removeItem(work.name)
+        try VPhoneConfinedDirectory.pin(absolutePath: work.parentPath).removeItem(work.name)
     }
 
     private func detachImage(at mount: URL) throws {

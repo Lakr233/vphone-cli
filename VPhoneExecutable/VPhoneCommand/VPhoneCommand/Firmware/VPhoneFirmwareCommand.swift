@@ -268,7 +268,7 @@ struct VPhoneFirmwarePrepareCommand: ParsableCommand {
             throw ValidationError("vphone runs \(VPhoneGuestDevice.known.map(\.productType).joined(separator: ", ")) guests, not \(device).")
         }
         if otaSource != nil || otaKey != nil,
-           VPhoneGuestDevice.named(device)?.restoreBase == nil,
+           VPhoneGuestDevice.named(device)?.otaRestoreBase == nil,
            VPhoneGuestDevice.named(device)?.family != .homePod {
             throw ValidationError("--ota-source and --ota-key require an OTA userland device, such as --device AppleTV14,1 or AudioAccessory5,1.")
         }
@@ -381,25 +381,30 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
         let (resolved, presetFile) = try VPhonePatchPresetStore.resolve(preset ?? selection.presetIdentifier, forVM: directory)
         selection.presetIdentifier = resolved.identifier
 
-        // The restore image patches merge and reseal the system image, which
-        // needs root; nothing else here does.
+        // The restore image patches merge and reseal the system image. They run
+        // either unprivileged (using offline APFS inode ownership reconstruction)
+        // or as root (the Launchpad helper's `--restore-image-only` path).
         let mergesRestoreImage = resolved.patchSets.contains { $0.identifier == FirmwareRestoreImagePatchSet.identifier }
             && !selection.blockedPatches.contains(FirmwareRestoreImagePatchSet.cryptexMerge)
         if restoreImageOnly, !mergesRestoreImage {
             throw ValidationError("\(name) is not set to a preset that customises its system before the restore.")
         }
-        if mergesRestoreImage, geteuid() != 0 {
-            throw ValidationError("The \(selection.presetIdentifier) preset rebuilds the system image, which needs root. Run this command with sudo.")
-        }
         if mergesRestoreImage {
-            // Never execute the caller's staged seal tool as root. Fetch it
-            // again from Apple's CDN into this run's private snapshot.
             let restore = try FirmwarePipeline(vmDirectory: directory).findRestoreDirectory()
+            let version = try CryptexFilesystemPatcher(buildManiest: Data(), restoreDir: restore).getProductVersion()
             let tools = restore.appendingPathComponent(".tools", isDirectory: true)
-            try VPhoneFirmwareSealToolCommand.stage(
-                version: try CryptexFilesystemPatcher(buildManiest: Data(), restoreDir: restore).getProductVersion(),
-                into: tools,
-            )
+            let envSealTool = geteuid() == 0
+                ? nil
+                : ProcessInfo.processInfo.environment["VPHONE_SEAL_DIR"]
+                    .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0).appendingPathComponent("apfs_sealvolume_\(version)") }
+            let hasEnvSealTool = envSealTool.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false
+            if !hasEnvSealTool {
+                // Never execute a caller's staged seal tool as root: `restore`
+                // is inside the private snapshot, so staging fetches it again
+                // from Apple's CDN. Unprivileged runs reuse `restore/.tools`
+                // if already staged and otherwise fetch it there.
+                try VPhoneFirmwareSealToolCommand.stage(version: version, into: tools)
+            }
         }
         // A research board kernelcache is mixed as the user (`fw kernelcache`,
         // or here); root only takes the mix from the cache.
@@ -532,10 +537,8 @@ struct VPhoneFirmwareSetPatchesCommand: ParsableCommand {
         lists each patch whose new state has not reached the guest, by where it
         lands and the step that delivers it:
 
-          AVPBooter                     `fw patch`; read at the next boot. Needs
-                                        the restore tree (`--keep-artifacts`).
-                                        A machine booting OpenAVB has no
-                                        AVPBooter to patch.
+          AVPBooter                     nothing: every machine boots the
+                                        bundle's OpenAVB, which is not patched.
           kernelcache                   `cfw update-kernel` (root), which keeps the
                                         guest's data (no restore). On a VM whose
                                         system was customised before its

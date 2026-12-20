@@ -5,8 +5,7 @@
 # <main-worktree-dir> is a checkout of origin/main. <vm-name> is an existing,
 # stopped VM in the default library. The branch under test is the worktree this
 # script lives in. For each build it builds the Launchpad and VPhone schemes,
-# allows the VM binary through AMFI (sudo -n, per CDHash), then runs
-# `vm start --wait`, `vm log`, `vm stop`, checks the responsible process of the
+# then runs `vm start --wait`, `vm log`, `vm stop`, checks the responsible process of the
 # spawned vphone-cli and runs the Launchpad Tests scripts that touch start.
 # The responsible-pid check fails closed: a lookup that cannot answer is FAIL
 # for both builds and no values are compared.
@@ -41,7 +40,7 @@ origin_sha="$(git -C "$head_dir" rev-parse origin/main 2>/dev/null)" || {
 }
 products=".build/XcodeBundle/Build/Products/Debug"
 
-vm_up() { pgrep -f "vphone-vm --config $config" >/dev/null 2>&1; }
+vm_up() { pgrep -f "vphone-hv --config $config" >/dev/null 2>&1; }
 vm_gone() { vm_up && print 0 || print 1; }
 
 # ---- guard 2: destructive opt-in -------------------------------------------
@@ -49,8 +48,8 @@ if [[ "${VPHONE_LIVE_DESTRUCTIVE:-}" != "$name" ]]; then
     print -u2 "############################################################"
     print -u2 "# REFUSING to run: this is a DESTRUCTIVE live test on VM '$name'."
     print -u2 "# Against VM '$name' it will:"
-    print -u2 "#   - start and stop the VM, and kill its processes (vphone-vm/vphone-cli)"
-    print -u2 "#   - launch and quit the Launchpad apps it builds, and AMFI-allow the VM binary"
+    print -u2 "#   - start and stop the VM, and kill its processes (vphone-hv/vphone-cli)"
+    print -u2 "#   - launch and quit the Launchpad apps it builds"
     print -u2 "#   - rebuild into each worktree's .build/XcodeBundle"
     if [[ -z "${VPHONE_LIVE_DESTRUCTIVE:-}" ]]; then
         print -u2 "# VPHONE_LIVE_DESTRUCTIVE is not set."
@@ -122,7 +121,7 @@ cleanup() {
     for p in $launched_app_pids; do kill "$p" 2>/dev/null || true; done
     if (( vm_started )); then
         pkill -f "vphone-cli vm launch $name( |\$)" 2>/dev/null || true
-        pkill -f "vphone-vm --config $config" 2>/dev/null || true
+        pkill -f "vphone-hv --config $config" 2>/dev/null || true
     fi
     /bin/rm -rf "$work" || true
 }
@@ -154,7 +153,7 @@ run_build() {
     local cli="$d/$products/vphone-launchpad.app/Contents/MacOS/vphone-launchpad-cli"
     local bundle="$d/$products/VPhone.bundle/Contents/MacOS"
 
-    if vm_up; then check $build "VM stopped before run" 0 "a vphone-vm for $name is already running"; return; fi
+    if vm_up; then check $build "VM stopped before run" 0 "a vphone-hv for $name is already running"; return; fi
     # The CLI drives whichever Launchpad owns the one control socket, so an app
     # from another build would be measured instead of this one.
     local app_exe="$d/$products/vphone-launchpad.app/Contents/MacOS/vphone-launchpad" other
@@ -174,11 +173,7 @@ run_build() {
         -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$d/.build/XcodeBundle" \
         -disableAutomaticPackageResolution -skipPackageUpdates build >"$work/$build-build-lp.txt" 2>&1 || brc=$?
     check $build "build VPhoneLaunchpad scheme" $(( brc == 0 )) "$work/$build-build-lp.txt"
-    [[ -x "$cli" && -x "$bundle/vphone-vm" ]] || { check $build "build products present" 0 "$cli"; return; }
-
-    local arc=0
-    sudo -n "$bundle/vphone-escalator" allow "$bundle/vphone-vm" >"$work/$build-allow.txt" 2>&1 || arc=$?
-    check $build "AMFI allow" $(( arc == 0 )) "$work/$build-allow.txt"
+    [[ -x "$cli" && -x "$bundle/vphone-hv" ]] || { check $build "build products present" 0 "$cli"; return; }
 
     # vm start --wait, in the background so the cli's own responsible pid can be sampled.
     vm_started=1

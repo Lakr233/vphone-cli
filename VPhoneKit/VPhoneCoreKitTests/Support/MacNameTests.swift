@@ -7,18 +7,15 @@ import Testing
 struct MacNameTests {
     typealias NetworkConfig = VPhoneVirtualMachineManifest.NetworkConfig
 
-    private static let sharedSubnet = VPhoneIPv4Subnet(containing: VPhoneIPv4Address(192, 168, 64, 1), prefixLength: 24)!
-    private let host = VPhoneNetworkHost(sharedNATSubnet: sharedSubnet, sharedNATHost: VPhoneIPv4Address(192, 168, 64, 1))
-
     /// On by default and stored as an absent key, so only `off` reaches the
     /// plist, and changing the mode keeps it.
     @Test func `the Mac's name can be turned off and stays off`() throws {
-        let off = try VPhoneNetworking.merge(into: .default, mode: nil, bridgeInterface: nil, resolvesMacName: false)
+        let off = try VPhoneNetworking.merge(into: .default, edit: VPhoneNetworkEdit(resolvesMacName: false))
         #expect(off.resolvesMacName == false)
-        #expect(try VPhoneNetworking.macStaticNames(plan: VPhoneNetworking.plan(off, host: host), macName: "Lab-Mac").isEmpty)
-        let tunnel = try VPhoneNetworking.merge(into: off, mode: .tunnel, bridgeInterface: nil)
+        #expect(try VPhoneNetworking.macStaticNames(plan: VPhoneNetworking.plan(off), macName: "Lab-Mac").isEmpty)
+        let tunnel = try VPhoneNetworking.merge(into: off, edit: VPhoneNetworkEdit(mode: .tunnel))
         #expect(tunnel.resolvesMacName == false)
-        let on = try VPhoneNetworking.merge(into: tunnel, mode: nil, bridgeInterface: nil, resolvesMacName: true)
+        let on = try VPhoneNetworking.merge(into: tunnel, edit: VPhoneNetworkEdit(resolvesMacName: true))
         #expect(on.resolvesMacName == nil)
     }
 

@@ -3,61 +3,38 @@ import AppKit
 // MARK: - Memory Dump
 
 /// Diagnostics > Save Memory Dump…: asks for a folder, then saves the guest's
-/// memory cores into a new folder named for the machine and the time. A
-/// checkbox in the panel asks for a physical memory image instead. The
+/// physical memory into a new folder named for the machine and the time. The
 /// Processes window saves one process's memory through `dumpProcessMemory`.
 extension VPhoneMenuController {
     private static let memoryDumpFolderKey = "MemoryDumpFolder"
-    private static let physicalDumpKey = "MemoryDumpPhysical"
 
     func buildMemoryDumpItem() -> NSMenuItem {
         let item = makeItem("Save Memory Dump…", action: #selector(saveMemoryDump), symbol: "memorychip")
         item.toolTip = VPhoneLocalization.text(
-            "Save the guest's memory and every vCPU's registers as Mach-O cores that LLDB opens.",
+            "Save all of the guest's RAM, kernel and every process, at its physical addresses, as an ELF core.",
         )
         item.isEnabled = false
         memoryDumpItem = item
         return item
     }
 
-    /// Enabled while a VM exists whose macOS offers the core writer, and no
-    /// dump of it is being saved.
+    /// Enabled while a VM exists and no dump of it is being saved.
     func updateMemoryDumpItem() {
         guard let item = memoryDumpItem else { return }
         item.title = VPhoneLocalization.text(isSavingMemoryDump ? "Saving Memory Dump…" : "Save Memory Dump…")
-        item.isEnabled = !isSavingMemoryDump
-            && vm.map { VPhoneMemoryDump.isSupported(by: $0.virtualMachine) } == true
+        item.isEnabled = !isSavingMemoryDump && vm != nil
     }
 
     @objc func saveMemoryDump() {
-        guard vm != nil, !isSavingMemoryDump else { return }
+        guard let vm, !isSavingMemoryDump else { return }
         let panel = Self.memoryDumpPanel(message: VPhoneLocalization.format(
             "Saves into a new folder here, up to %@. The guest pauses for 10–20 seconds.",
-            VPhoneMemoryDump.Failure.gigabytes(VPhoneMemoryDump.spaceNeeded(memorySize: vm?.memorySize ?? 0)),
+            VPhoneMemoryDump.Failure.gigabytes(VPhoneMemoryDump.spaceNeeded(memorySize: vm.memorySize)),
         ))
-        let defaults = UserDefaults.standard
-        let physical = NSButton(
-            checkboxWithTitle: VPhoneLocalization.text("Physical memory image"),
-            target: nil,
-            action: nil,
-        )
-        physical.state = defaults.bool(forKey: Self.physicalDumpKey) ? .on : .off
-        physical.toolTip = VPhoneLocalization.text(
-            "Save all of the guest's RAM, kernel and every process, at its physical addresses, instead of "
-                + "the cores of the kernel and the vCPUs.",
-        )
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: physical.fittingSize.width + 40, height: 36))
-        physical.frame.origin = NSPoint(x: 20, y: (36 - physical.fittingSize.height) / 2)
-        physical.frame.size = physical.fittingSize
-        accessory.addSubview(physical)
-        panel.accessoryView = accessory
-        panel.isAccessoryViewDisclosed = true
-
         VPhoneAlert.present(panel) { [weak self] response in
             guard let self, response == .OK, let parent = panel.url else { return }
-            defaults.set(parent, forKey: Self.memoryDumpFolderKey)
-            defaults.set(physical.state == .on, forKey: Self.physicalDumpKey)
-            startMemoryDump(in: parent, physical: physical.state == .on)
+            UserDefaults.standard.set(parent, forKey: Self.memoryDumpFolderKey)
+            startMemoryDump(in: parent)
         }
     }
 
@@ -100,17 +77,13 @@ extension VPhoneMenuController {
         return panel
     }
 
-    private func startMemoryDump(in parent: URL, physical: Bool) {
+    private func startMemoryDump(in parent: URL) {
         guard let vm else { return }
         let name = machine.lastPathComponent
         let folder = parent.appendingPathComponent(VPhoneMemoryDump.folderName(machine: name, date: Date()))
         runMemoryDump {
-            if physical {
-                let dump = try await VPhonePhysicalMemoryDump.save(from: vm, machineName: name, to: folder)
-                return (dump.folder, dump.resumeFailure)
-            } else {
-                return try await (VPhoneMemoryDump.save(from: vm, machineName: name, to: folder).folder, nil)
-            }
+            let dump = try await VPhonePhysicalMemoryDump.save(from: vm, machineName: name, to: folder)
+            return (dump.folder, dump.resumeFailure)
         }
     }
 

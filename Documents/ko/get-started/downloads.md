@@ -19,6 +19,11 @@
 
 | 시리즈 | 공증됨 | 공증되지 않음 |
 | --- | --- | --- |
+| 3.1 | 3.1.1 | 3.1.0 |
+| 3.0 | 3.0.0, 3.0.1 | — |
+| 2.21 | — | 2.21.0 |
+| 2.20 | — | 2.20.0 |
+| 2.19 | 2.19.0 | — |
 | 2.18 | 2.18.0 | — |
 | 2.17 | 2.17.0, 2.17.1, 2.17.2 | — |
 | 2.16 | — | 2.16.0, 2.16.1 |
@@ -43,10 +48,15 @@
 
 ## Launchpad와 VPhone.bundle 버전 맞추기
 
-Launchpad와 같은 시리즈의 `VPhone.bundle`을 사용하세요. 시리즈는 버전의 앞 두 숫자입니다. Launchpad 2.2.3은 2.2 시리즈에 속하며 모든 `VPhone.bundle` 2.2.x와 함께 동작합니다.
+Launchpad와 같은 시리즈의 `VPhone.bundle`을 사용하세요. 시리즈는 버전의 앞 두 숫자입니다. Launchpad 3.1.0은 3.1 시리즈에 속하며 모든 `VPhone.bundle` 3.1.x와 함께 동작합니다.
 
 | Launchpad | VPhone.bundle |
 | --- | --- |
+| 3.1.x | 3.1.x |
+| 3.0.x | 3.0.x |
+| 2.21.x | 2.21.x |
+| 2.20.x | 2.20.x |
+| 2.19.x | 2.19.x |
 | 2.18.x | 2.18.x |
 | 2.17.x | 2.17.x |
 | 2.16.x | 2.16.x |
@@ -69,7 +79,7 @@ Launchpad와 같은 시리즈의 `VPhone.bundle`을 사용하세요. 시리즈�
 
 같은 시리즈 안에서는 가장 최신의 `VPhone.bundle`을 설치하세요. 패치 릴리스는 Launchpad와 번들이 함께 동작하는 방식을 바꾸지 않고 문제만 고칩니다.
 
-Launchpad는 자신에게 너무 오래된 `VPhone.bundle`은 거부하지만, 더 새로운 시리즈의 번들은 목록에 표시할 수 있습니다. 그런 번들은 설치하지 말고, 먼저 Launchpad를 해당 시리즈로 업데이트하세요.
+3.0부터 Launchpad는 자신과 같은 시리즈의 `VPhone.bundle`만 받아들입니다. Launchpad 3.1.y는 모든 `VPhone.bundle` 3.1.x와 함께 동작하며, 이전 시리즈(3.0, 2.x)든 이후 시리즈(3.2 이상)든 다른 시리즈는 모두 거부합니다. Launchpad 2.21 이하는 최소 버전만 확인하므로 3.x `VPhone.bundle`을 목록에 표시하고 설치하도록 제안할 수 있습니다. 그런 Launchpad에서는 설치하지 말고, 먼저 Launchpad를 업데이트하세요.
 
 > [!NOTE]
 > Launchpad는 스스로 업데이트하지 않습니다. 릴리스 페이지에서 새 버전을 내려받아 기존 앱을 교체하세요.
@@ -78,9 +88,17 @@ Launchpad는 자신에게 너무 오래된 `VPhone.bundle`은 거부하지만, �
 
 | 시리즈 | 추가된 기능 | 참고 |
 | --- | --- | --- |
+| 3.1 | `vphone-cli`가 `sudo` 없이 사용자 권한으로 머신을 만들고 업데이트합니다. | Launchpad 3.1에는 3.1 번들이 필요합니다. |
+| 3.0 | 하나의 구성: SIP가 완전히 활성화된 상태의 `vphone-hv`. M3 이상의 Mac과 macOS 15.2 이상이 필요합니다. [호스트 설정](host-setup.md)을 참고하세요. | Launchpad 3.0에는 3.0 번들이 필요합니다. M1 또는 M2 Mac은 2.x를 계속 사용합니다. |
 | 2.15 | HomeView | New Machine이 `HomeAccessory17,1`과 `HomeAccessory17,2`에 `homeview` 프리셋을 선택하도록 Launchpad 2.15를 같은 시리즈의 번들과 함께 사용하세요. |
 | 2.14 | 파일에서 패치 프리셋 불러오기: 프리셋 선택기의 **Other…** 또는 `--preset <path>` | Launchpad 2.14에는 2.14 번들이 필요합니다. |
 | 2.13 | Apple TV 4K(4세대) | New Machine이 `AppleTV18,1`에 `tvos-4k` 프리셋을 선택하도록 Launchpad 2.13을 같은 시리즈의 번들과 함께 사용하세요. |
+
+## 2.x 버전
+
+3.0은 M3 이상의 Mac에서만 실행됩니다. M1 또는 M2 Mac에서는 2.x를 계속 사용하세요. 2.x 릴리스는 각 릴리스의 Launchpad 및 `VPhone.bundle`과 함께 [릴리스 페이지](https://github.com/Lakr233/vphone-cli/releases)에 그대로 남아 있으며, [2.21 설명서의 호스트 설정](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/ko/get-started/host-setup.md)에 있는 SIP 설정이 필요합니다.
+
+2.x에서 만든 머신은 M3 이상의 Mac에서 3.0으로 부팅됩니다. Launchpad에서는 먼저 각 머신을 3.0 번들에 연결하세요(`vphone-launchpad-cli vm set-bundle <name> <version>`). Launchpad는 2.x 번들에 연결된 머신을 시작하지 않습니다. 2.x에서 Apple의 부트 ROM을 사용하도록 설정한 머신은 대신 번들의 OpenAVB와 OpenSEP로 시작합니다. 3.0에서 더 이상 제공하지 않는 `bridged` 네트워크로 설정한 머신은 NAT로 실행되며 주소는 DHCP로 받습니다. 템플릿은 시리즈별로 보관되므로 3.0은 2.x 템플릿을 다시 사용하지 않습니다. 기기와 iOS 버전마다 처음 만드는 머신이 새 템플릿을 빌드합니다.
 
 ## 1.x 버전
 

@@ -599,6 +599,26 @@ struct GuestCATests {
             _ = try VPhoneGuestCA.list(vmName: "vm", library: fixture.library, rpc: controlSocketRPC)
         } throws: { ($0 as? VPhoneGuestCA.RuntimeError)?.description == "guest not connected" }
     }
+
+    @Test func `list falls back to vphone-vsock.sock when vphone.sock is absent`() throws {
+        let fixture = try makeLibrary()
+        let vsockPath = URL(fileURLWithPath: fixture.socketPath)
+            .deletingLastPathComponent()
+            .appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName).path
+        let server = try StubSocketServer(
+            path: vsockPath,
+            reply: ["ok": true, "result": ["anchors": [["sha256": sha256A, "subject": "HV Root CA"]]]],
+        )
+        defer { server.stop() }
+
+        var calledSocketPath: String?
+        let output = try VPhoneGuestCA.list(vmName: "vm", library: fixture.library) { method, params, socketPath, timeout in
+            calledSocketPath = socketPath
+            return try controlSocketRPC(method, params, socketPath, timeout)
+        }
+        #expect(calledSocketPath == vsockPath)
+        #expect(output == "\(sha256A)\tHV Root CA\n")
+    }
 }
 
 // MARK: - Stub control socket

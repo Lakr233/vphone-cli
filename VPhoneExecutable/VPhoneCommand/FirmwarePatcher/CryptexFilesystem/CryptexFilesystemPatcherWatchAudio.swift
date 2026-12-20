@@ -20,7 +20,7 @@ extension CryptexFilesystemPatcher {
         let name = "VPhoneVirtIOSound.driver"
         let relative = "System/Library/Audio/Plug-Ins/HAL/\(name)"
 
-        let confined = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let confined = try pinTargetMount(targetMount)
         let source = try VPhoneConfinedDirectory.pin(absolutePath: VPhoneGuestBinaries.resolve(name).path)
 
         try confined.removeItem(relative)
@@ -87,17 +87,20 @@ extension CryptexFilesystemPatcher {
             try VPhoneSigner.sign(fileAt: file, options: guestSigningOptions())
         }
 
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         let bundle = try target.directory(relative)
         _ = try runProcess("/usr/bin/codesign", [
             "-f", "-s", "-", "--timestamp=none", "--preserve-metadata=entitlements", bundle.path,
         ])
+        if targetOwnershipLedger != nil {
+            try chownRecursively(uid: 0, gid: 0, at: URL(filePath: bundle.path))
+        }
     }
 
     func patchWatchAudioGraphs(targetMount: String) throws {
         // The HAL speaker-protection chain requires a physical Speaker device
         // Keep the watch's DSP tunings, but construct them through the generic chain
-        let target = try VPhoneConfinedDirectory.pin(absolutePath: targetMount)
+        let target = try pinTargetMount(targetMount)
         let tunings = try target.directory("Library/Audio/Tunings")
 
         var patched = 0
