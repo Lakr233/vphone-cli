@@ -190,6 +190,20 @@ struct VPhoneUserspaceNetworkIntegrationTests {
         }
     }
 
+    @Test func `selecting a preset clears offline mode unless offline is explicitly set`() throws {
+        let offline = try #require(VPhoneNetworkCondition().updating(["enabled": true, "offline": true]))
+        #expect(offline.offline)
+
+        let cleared = try #require(offline.updating(["profile": "poor-wifi"]))
+        #expect(cleared.profile == "poor-wifi")
+        #expect(!cleared.offline)
+        #expect(cleared.enabled)
+
+        let keptOffline = try #require(VPhoneNetworkCondition().updating(["profile": "poor-wifi", "offline": true]))
+        #expect(keptOffline.profile == "poor-wifi")
+        #expect(keptOffline.offline)
+    }
+
     @Test func `live rate edits preserve queued frames and delivery order`() throws {
         let queue = DispatchQueue(label: "condition.test")
         var frames: [UInt8] = []

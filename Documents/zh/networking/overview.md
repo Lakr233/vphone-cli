@@ -47,6 +47,28 @@ vphone-cli vm network <name> --link up     # plug it back in
 > [!NOTE]
 > 运行中的虚拟机无法切换到其他网络：`vm network` 只会把网线重新接回虚拟机启动时所用的网络。要更改模式，请使用 `vm config` 并重新启动虚拟机。
 
+## 网络调节器
+
+在运行中的 NAT 或隧道虚拟机上打开 **功能 → 网络调节器**。设置会作用于该虚拟机双方向的以太网流量，包括 DNS 和 DHCP。Mac、其他虚拟机以及客户机控制套接字仍可访问。设置会在虚拟机停止前保持有效。
+
+```sh
+vphone-cli vm network Clementine --profile poor-wifi
+vphone-cli vm network Clementine --download 5 --upload 1 --latency 100 --jitter 20
+vphone-cli vm network Clementine --inbound-loss 2 --outbound-loss 1
+vphone-cli vm network Clementine --json
+vphone-cli vm network Clementine --offline
+vphone-cli vm network Clementine --online
+vphone-cli vm network Clementine --disable-conditioner
+vphone-cli vm network Clementine --enable-conditioner
+vphone-cli vm network Clementine --reset-conditioner
+```
+
+选择配置档会替换所有限制并退出离线模式。单独的选项会覆盖该配置档或更新当前限制。速率单位为 Mbps（0 表示不限速）。延迟为单向毫秒值。使用 `--inbound-latency` 或 `--outbound-latency` 可覆盖 `--latency`，使用 `--loss` 可同时设置双方向相同的丢包率。查看 `vm network --help` 以获取配置档 ID。
+
+`--offline` 会在保持链路连接的情况下丢弃所有数据帧；如需拔掉网卡，请单独使用 `--link down`。停用调节器会保留当前数值，重置则会清空它们。修改设置时，已在队列中的数据帧会保留各自的投递时间；断开链路或停用调节器则会清空队列。
+
+通过 Launchpad 使用时，可运行 `vphone-launchpad-cli exec --bundle <version> vm network Clementine --profile edge`。自动化客户端可通过 `vphone.sock` 发送 `{"t":"network.conditioner","settings":{"profile":"edge","enabled":true,"offline":false}}`；省略 `settings` 可读取当前值。
+
 ## 另请参阅
 
 - [隧道模式](tunnel.md)：让客户机连接经过 SOCKS5 代理

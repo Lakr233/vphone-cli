@@ -57,8 +57,8 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
     private var hostSocketClosed = false
     private let queue: DispatchQueue
     private var condition = VPhoneNetworkCondition()
-    private lazy var upload = VPhoneFrameQueue(queue: queue) { [weak self] in self?.handle($0) }
-    private lazy var download = VPhoneFrameQueue(queue: queue) { [weak self] in self?.deliver($0) }
+    private var uploadQueue: VPhoneFrameQueue?
+    private var downloadQueue: VPhoneFrameQueue?
 
     /// Frames already in flight keep their deadlines. Only cut traffic on a
     /// disconnect, total loss in that direction, or a return to bypass mode.
@@ -68,20 +68,56 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             guard !isStopped, condition != value else { return }
             if condition.enabled {
                 let clear = !value.enabled || value.offline
-                if clear || value.outboundLoss == 100 { upload.reset() }
-                if clear || value.inboundLoss == 100 { download.reset() }
+                if clear || value.outboundLoss == 100 { uploadQueue?.reset() }
+                if clear || value.inboundLoss == 100 { downloadQueue?.reset() }
             }
-            tcpForwarder.conditionedWindow = value.tcpWindow
             condition = value
+            if source != nil {
+                syncTCPForwarderCondition()
+            }
         }
     }
 
     public func clearPendingFrames() {
         queue.sync {
-            guard condition.enabled else { return }
-            upload.reset()
-            download.reset()
+            guard !isStopped, condition.enabled else { return }
+            uploadQueue?.reset()
+            downloadQueue?.reset()
         }
+    }
+
+    private func syncTCPForwarderCondition() {
+        tcpForwarder.applyCondition(window: condition.tcpWindow, roundTrip: condition.roundTripSeconds)
+    }
+
+    private func enqueueUpload(_ frame: [UInt8]) {
+        let fifo = uploadQueue ?? {
+            let created = VPhoneFrameQueue(queue: queue) { [weak self] in self?.handle($0) }
+            uploadQueue = created
+            return created
+        }()
+        fifo.submit(
+            frame,
+            mbps: condition.uploadMbps,
+            latency: condition.outboundMS,
+            jitter: condition.jitterMS,
+            loss: condition.outboundLoss,
+        )
+    }
+
+    private func enqueueDownload(_ frame: [UInt8]) {
+        let fifo = downloadQueue ?? {
+            let created = VPhoneFrameQueue(queue: queue) { [weak self] in self?.deliver($0) }
+            downloadQueue = created
+            return created
+        }()
+        fifo.submit(
+            frame,
+            mbps: condition.downloadMbps,
+            latency: condition.inboundMS,
+            jitter: condition.jitterMS,
+            loss: condition.inboundLoss,
+        )
     }
 
     private static let log = Logger(subsystem: "com.vphone.tunnel", category: "frames")
@@ -270,6 +306,7 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             }
             forwarder.start()
             tcpForwarder.start()
+            syncTCPForwarderCondition()
             Self.log.info(
                 "tunnel up: gateway \(String(describing: self.configuration.hostAddress), privacy: .public) guest \(String(describing: self.configuration.guestAddress), privacy: .public) mtu \(self.configuration.mtu, privacy: .public) resolver \(VPhoneHostResolver.preferred()?.description ?? "NONE", privacy: .public)",
             )
@@ -282,10 +319,10 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         queue.sync {
             guard !isStopped else { return }
             isStopped = true
-            if condition.enabled {
-                upload.reset()
-                download.reset()
-            }
+            uploadQueue?.cancel()
+            uploadQueue = nil
+            downloadQueue?.cancel()
+            downloadQueue = nil
             if let source {
                 source.cancel()
                 self.source = nil
@@ -426,13 +463,13 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
             if !condition.enabled {
                 handle(frame)
             } else if !condition.offline {
-                upload.submit(frame, mbps: condition.uploadMbps, latency: condition.outboundMS,
-                              jitter: condition.jitterMS, loss: condition.outboundLoss)
+                enqueueUpload(frame)
             }
         }
     }
 
     private func handle(_ frame: [UInt8]) {
+        guard !isStopped else { return }
         switch responder.handle(frame) {
         case .drop:
             return
@@ -463,12 +500,12 @@ public final class VPhoneUserspaceNetwork: @unchecked Sendable {
         if !condition.enabled {
             deliver(frame)
         } else if !condition.offline {
-            download.submit(frame, mbps: condition.downloadMbps, latency: condition.inboundMS,
-                            jitter: condition.jitterMS, loss: condition.inboundLoss)
+            enqueueDownload(frame)
         }
     }
 
     private func deliver(_ frame: [UInt8]) {
+        guard !isStopped else { return }
         let sent = frame.withUnsafeBytes { raw in
             send(socket, raw.baseAddress, raw.count, 0)
         }

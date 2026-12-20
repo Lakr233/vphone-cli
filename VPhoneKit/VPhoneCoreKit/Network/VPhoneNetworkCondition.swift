@@ -51,6 +51,7 @@ public struct VPhoneNetworkCondition: Equatable, Sendable {
             guard let id = raw as? String else { return nil }
             if id != "custom" {
                 guard let preset = Self.presets.first(where: { $0.id == id }) else { return nil }
+                next.offline = false
                 next.downloadMbps = preset.down
                 next.uploadMbps = preset.up
                 next.inboundMS = preset.delay
@@ -86,6 +87,11 @@ public struct VPhoneNetworkCondition: Equatable, Sendable {
         return max(4096, Int(downloadMbps * 125 * (inboundMS + outboundMS + 250)))
     }
 
+    var roundTripSeconds: TimeInterval {
+        guard enabled, !offline else { return 0 }
+        return (inboundMS + outboundMS + jitterMS * 2) / 1000
+    }
+
     public var isValid: Bool {
         [downloadMbps, uploadMbps].allSatisfy { $0 == 0 || (0.001 ... 10000).contains($0) }
             && [inboundMS, outboundMS, jitterMS].allSatisfy { (0 ... 10000).contains($0) }
@@ -103,9 +109,14 @@ final class VPhoneFrameQueue {
 
     private let timer: DispatchSourceTimer
     private let deliver: ([UInt8]) -> Void
-    private var pending: ArraySlice<Frame> = []
+    private var pending: [Frame?] = []
+    private var head = 0
     private var bytes = 0
     private var available: UInt64 = 0
+    private var isCancelled = false
+
+    private var count: Int { pending.count - head }
+    private var isEmpty: Bool { head >= pending.count }
 
     init(queue: DispatchQueue, deliver: @escaping ([UInt8]) -> Void) {
         self.deliver = deliver
@@ -115,47 +126,76 @@ final class VPhoneFrameQueue {
     }
 
     deinit {
+        if !isCancelled {
+            timer.cancel()
+        }
+    }
+
+    func cancel() {
+        guard !isCancelled else { return }
+        isCancelled = true
         timer.cancel()
+        pending.removeAll(keepingCapacity: false)
+        head = 0
+        bytes = 0
+        available = 0
     }
 
     func reset() {
+        guard !isCancelled else { return }
         timer.schedule(deadline: .distantFuture)
-        pending = []
+        pending.removeAll(keepingCapacity: false)
+        head = 0
         bytes = 0
         available = 0
     }
 
     func submit(_ frame: [UInt8], mbps: Double, latency: Double, jitter: Double, loss: Double) {
+        guard !isCancelled else { return }
         if loss > 0, Double.random(in: 0 ..< 100) < loss { return }
-        if pending.isEmpty, mbps == 0, latency == 0, jitter == 0 {
+        if isEmpty, mbps == 0, latency == 0, jitter == 0 {
             deliver(frame)
             return
         }
 
         // Bound memory and the transmit backlog at very low rates.
         let now = DispatchTime.now().uptimeNanoseconds
-        guard pending.count < 8192, bytes + frame.count <= 8 * 1024 * 1024,
+        guard count < 8192, bytes + frame.count <= 8 * 1024 * 1024,
               bytes < 65536 || available <= now + 1_000_000_000 else { return }
         let duration = mbps == 0 ? 0 : UInt64((Double(frame.count) * 8000 / mbps).rounded(.up))
         available = max(available, now) + duration
         let variation = jitter == 0 ? 0 : Double.random(in: -jitter ... jitter)
         let propagation = UInt64(max(0, latency + variation) * 1_000_000)
-        let deadline = max(pending.last?.deadline ?? 0, available + propagation)
+        let lastDeadline = isEmpty ? 0 : (pending.last??.deadline ?? 0)
+        let deadline = max(lastDeadline, available + propagation)
         pending.append(Frame(deadline: deadline, bytes: frame))
         bytes += frame.count
-        if pending.count == 1 { timer.schedule(deadline: DispatchTime(uptimeNanoseconds: deadline)) }
+        if count == 1 { timer.schedule(deadline: DispatchTime(uptimeNanoseconds: deadline)) }
     }
 
     private func flush() {
-        while let first = pending.first {
+        guard !isCancelled else { return }
+        while head < pending.count, let first = pending[head] {
             if first.deadline > DispatchTime.now().uptimeNanoseconds {
                 timer.schedule(deadline: DispatchTime(uptimeNanoseconds: first.deadline))
+                compactIfNeeded()
                 return
             }
-            pending.removeFirst()
+            pending[head] = nil
+            head += 1
             bytes -= first.bytes.count
+            compactIfNeeded()
             deliver(first.bytes)
+            if isCancelled { return }
         }
-        pending = []
+        pending.removeAll(keepingCapacity: false)
+        head = 0
+    }
+
+    private func compactIfNeeded() {
+        if head >= 512, head * 2 >= pending.count {
+            pending.removeFirst(head)
+            head = 0
+        }
     }
 }

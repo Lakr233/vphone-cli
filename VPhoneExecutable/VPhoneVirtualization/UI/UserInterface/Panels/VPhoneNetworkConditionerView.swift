@@ -135,7 +135,7 @@ struct VPhoneNetworkConditionerView: View {
             .background(.bar)
         }
         .alert(VPhoneLocalization.text("Invalid network setting"), isPresented: $invalid) {
-            Button("OK", role: .cancel) {}
+            Button(VPhoneLocalization.text("OK"), role: .cancel) {}
         } message: {
             Text(VPhoneLocalization.text("Use 0 or 0.001–10000 Mbps, 0–10000 ms, or 0–100% loss."))
         }
