@@ -973,11 +973,12 @@ struct VPhoneLaunchpadCreationView: View {
                     if creation.isRunning {
                         Text("Creation continues if you close this window.").foregroundStyle(.secondary)
                     } else if let failure = creation.failure, let detail = failure.detail {
-                        Text(verbatim: detail)
+                        Text(verbatim: VPhoneLaunchpadLogWriter.compactFailureDetail(detail))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                             .lineLimit(6)
+                            .truncationMode(.head)
                     }
                 }
                 if offersIPSWs {

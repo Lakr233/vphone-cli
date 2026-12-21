@@ -291,11 +291,12 @@ static void test_sptm_preempted_pt_resume_27_2(void) {
     assert(cpu->pending_op == 0xffU);
     assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 0xffU);
 
-    /* Second 0x0500<<48 resume returns to orig_ret_pc -> replays op 6 and clears tid_a. */
+    /* Second 0x0500<<48 resume returns to orig_ret_pc -> op 6 is a disjoint-buffer op whose
+     * per-CPU guest scratch buffer may have been overwritten while preempted, so it must fall
+     * through to full 0xffU dirty-L3 + shared-L2 resync and clear tid_a. */
     vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
     assert(cpu->pending_op == 0xffU);
-    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, orig_ret_pc) == 6U);
-    assert(cpu->pending_x0 == op6_x0 && cpu->pending_x1 == op6_x1 && cpu->pending_x2 == op6_x2);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, orig_ret_pc) == 0xffU);
 
     /* tid_a is now cleared: a subsequent resume must leave pending_op == 0. */
     vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
@@ -343,6 +344,129 @@ static void test_sptm_preempted_pt_resume_27_2(void) {
     assert(vphone_hv_sptm_on_gexit(cpu, 0ULL, orig_ret_pc) == 0xffU);
     vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, 0ULL, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
     assert(cpu->pending_op == 0U);
+
+    /* 5. Snapshot save/load round-trip preserves return-PC stack and g_sptm_delegate_pc, and
+     *    nested interrupted PT calls on the same tid stay tracked until outer ret_pc completes. */
+    const uint64_t ret1 = 0xfffffe002f508348ULL;
+    const uint64_t ret2 = 0xfffffe002f508294ULL;
+    vphone_hv_sptm_on_genter(cpu, 0U, ret1, tid_a, 5ULL, op6_x0, op6_x1, 4ULL);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 5U);
+    vphone_hv_sptm_on_genter(cpu, 0U, ret2, tid_a, 2ULL, op6_x0, op6_x1, 1ULL);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 2U);
+
+    size_t ext_sz = vphone_hv_trap_save_ext(NULL, 0);
+    assert(ext_sz > 0U);
+    void *snap = malloc(ext_sz);
+    assert(snap != NULL);
+    assert(vphone_hv_trap_save_ext(snap, ext_sz) == ext_sz);
+    vphone_hv_trap_reset();
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+    assert(vphone_hv_trap_load_ext(snap, ext_sz) == 0);
+    free(snap);
+
+    /* Interrupted again to an arbitrary GL1 handler address != ret2: must stay tracked at depth 2. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2 + 0x40ULL) == 0xffU);
+
+    /* Inner call finishes at ret2 -> full 0xffU resync, depth 2 -> 1, tid_a stays tracked. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, ret2) == 0xffU);
+
+    /* Outer call finishes at ret1 -> full 0xffU resync, depth 1 -> 0, tid_a cleared. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, ret1) == 0xffU);
+
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+}
+
+static void test_preempted_disjoint_af_resync(uint8_t *ram, vphone_shadow_t *sh) {
+    /* Only register-argument range ops may replay their saved registers on resume.
+     * Disjoint-buffer ops (6, 8, 21) point to mutable per-CPU guest DRAM and must NOT. */
+    const uint32_t range_ops[] = {2U, 3U, 4U, 5U, 7U, 43U, 44U};
+    for (size_t i = 0; i < sizeof(range_ops) / sizeof(range_ops[0]); i++) {
+        assert(vphone_hv_is_range_sptm_op(range_ops[i]));
+    }
+    const uint32_t non_range_ops[] = {0U, 1U, 6U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U, 21U, 39U, 42U};
+    for (size_t i = 0; i < sizeof(non_range_ops) / sizeof(non_range_ops[0]); i++) {
+        assert(!vphone_hv_is_range_sptm_op(non_range_ops[i]));
+    }
+
+    uint64_t l1_a = k_dram_base + 0x080000ULL;
+    uint64_t l1_b = k_dram_base + 0x084000ULL;
+    uint64_t l2_shared = k_dram_base + 0x088000ULL;
+    uint64_t l3_a = k_dram_base + 0x08c000ULL;
+    uint64_t data_p = k_dram_base + 0x090000ULL;
+    uint64_t va = (1ULL << 36) | (0x65dULL << 25) | (0x500ULL << 14);
+
+    vphone_shadow_mark_shared_l2(l2_shared);
+    write_guest_pte(ram, l1_a, 1U, l2_shared | 3ULL);
+    write_guest_pte(ram, l1_b, 1U, l2_shared | 3ULL);
+    write_guest_pte(ram, l2_shared, 0x65dU, l3_a | 3ULL);
+    /* Start with AF=0 in guest L3 (matching the EL0 fast-fault entry state). */
+    write_guest_pte(ram, l3_a, 0x500U, make_leaf_pte(data_p, 7U) & ~(1ULL << 10));
+
+    vphone_hv_ap_cpu_t *cpu0 = &vphone_hv_g_cpu_ctxs[0];
+    vphone_hv_ap_cpu_t *cpu1 = &vphone_hv_g_cpu_ctxs[1];
+    memset(cpu0, 0, sizeof(*cpu0));
+    memset(cpu1, 0, sizeof(*cpu1));
+    cpu0->cpu_id = 0U;
+    cpu0->shadow = sh;
+    cpu0->asid_tlb_epoch = 1U;
+    cpu0->asid_arena_gen = vphone_shadow_arena_gen(sh);
+    cpu0->gxf.normal_sprr_perm_el0 = k_sprr0_rw;
+    cpu0->gxf.normal_sprr_perm_el1 = k_sprr1;
+    cpu0->gxf.guest_ttbr0_el1 = (0x17ULL << 48) | l1_a;
+    cpu1->cpu_id = 1U;
+    cpu1->shadow = sh;
+    cpu1->asid_tlb_epoch = 1U;
+    cpu1->asid_arena_gen = vphone_shadow_arena_gen(sh);
+    cpu1->gxf.normal_sprr_perm_el0 = k_sprr0_rw;
+    cpu1->gxf.normal_sprr_perm_el1 = k_sprr1;
+    cpu1->gxf.guest_ttbr0_el1 = (0x18ULL << 48) | l1_b;
+
+    bool tlbi = false;
+    vphone_hv_t_cpu = cpu0;
+    uint64_t sr_a = vphone_hv_sync_cpu_shadow_full(cpu0, l1_a, &tlbi);
+    assert(sr_a != 0ULL);
+    cpu0->gxf.active_shadow_guest_l1 = l1_a;
+    cpu0->gxf.active_shadow_root_pa = sr_a;
+    atomic_store(&vphone_hv_g_ap_active[0], 1);
+    atomic_store(&vphone_hv_g_ap_active_l1[0], l1_a);
+
+    vphone_hv_t_cpu = cpu1;
+    uint64_t sr_b = vphone_hv_sync_cpu_shadow_full(cpu1, l1_b, &tlbi);
+    assert(sr_b != 0ULL);
+    cpu1->gxf.active_shadow_guest_l1 = l1_b;
+    cpu1->gxf.active_shadow_root_pa = sr_b;
+    atomic_store(&vphone_hv_g_ap_active[1], 1);
+    atomic_store(&vphone_hv_g_ap_active_l1[1], l1_b);
+
+    /* Shadow L3 PTE must initially reflect AF=0. */
+    uint64_t pte_before = vphone_shadow_lookup_pte(sh, sr_a, va);
+    assert((pte_before & 3ULL) == 3ULL);
+    assert((pte_before & (1ULL << 10)) == 0ULL);
+
+    /* SPTM finishes a preempted op=6 (UPDATE_DISJOINT) and sets AF=1 in guest RAM,
+     * while the per-CPU disjoint buffer was overwritten; pop=0xffU runs on resume gexit. */
+    write_guest_pte(ram, l3_a, 0x500U, make_leaf_pte(data_p, 7U));
+    uint8_t tk = TLBI_NONE;
+    uint64_t tva = 0ULL;
+    vphone_shadow_bump_l3_dirty_gen();
+    vphone_shadow_bump_shared_l2_gen();
+    atomic_fetch_add_explicit(&vphone_hv_g_nested_full_seq, 1ULL, memory_order_release);
+    vphone_hv_resync_active_roots_for_shootdown(sh, l1_b, true, &tk, &tva);
+    vphone_hv_t_cpu = cpu0;
+    vphone_hv_sync_cpu_shadow_incremental(cpu0, l1_a, &tk, &tva);
+
+    uint64_t pte_after = vphone_shadow_lookup_pte(sh, cpu0->gxf.active_shadow_root_pa, va);
+    assert((pte_after & 3ULL) == 3ULL);
+    assert((pte_after & (1ULL << 10)) != 0ULL);
+    assert(tk == TLBI_ALL_IS);
 }
 
 int main(void) {
@@ -363,6 +487,7 @@ int main(void) {
     test_per_asid_shadow_root_tracking(sh);
     test_eff_perm_key_dedup(ram, sh);
     test_sptm_preempted_pt_resume_27_2();
+    test_preempted_disjoint_af_resync(ram, sh);
 
     vphone_shadow_destroy(sh);
     free(ram);

@@ -69,4 +69,33 @@ final nonisolated class VPhoneLaunchpadLogWriter: @unchecked Sendable {
     var tail: String {
         lock.withLock { recent.joined(separator: "\n") }
     }
+
+    /// Formats an error detail string for a compact multi-line footer so the
+    /// final error lines at the end of a command log remain visible instead of
+    /// being clipped off below a `lineLimit`. When `detail` begins with a short
+    /// explanation block separated from a log tail by a blank line (`"\n\n"`),
+    /// the explanation's leading lines are kept alongside the end of the tail.
+    static func compactFailureDetail(_ detail: String, maxLines: Int = 6) -> String {
+        guard maxLines > 0 else { return "" }
+        if let separator = detail.range(of: "\n\n") {
+            let lead = String(detail[..<separator.lowerBound])
+            let rest = String(detail[separator.upperBound...])
+            let leadLines = lead.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            let restLines = rest.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            if leadLines.count + 1 + restLines.count <= maxLines {
+                return detail
+            }
+            if leadLines.count + restLines.count <= maxLines {
+                return (leadLines + restLines).joined(separator: "\n")
+            }
+            let leadBudget = min(leadLines.count, max(1, maxLines / 3))
+            let restBudget = max(0, maxLines - leadBudget)
+            let keptLead = Array(leadLines.prefix(leadBudget))
+            let keptRest = restBudget > 0 ? Array(restLines.suffix(restBudget)) : []
+            return (keptLead + keptRest).joined(separator: "\n")
+        }
+        let lines = detail.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard lines.count > maxLines else { return detail }
+        return lines.suffix(maxLines).joined(separator: "\n")
+    }
 }
