@@ -376,7 +376,14 @@ void vphone_pci_int_snd_handle_controlq_locked(vphone_pci_dev_t *dev, pending_ir
                         struct virtio_snd_pcm_info pi;
                         memset(&pi, 0, sizeof(pi));
                         pi.hda_fn_nid = id;
-                        pi.formats      = (1ULL << SND_PCM_FMT_S16);
+                        /*
+                         * Float first: the guest's sound plugin picks float when
+                         * offered, and its resampler (HAL rate != wire rate, e.g.
+                         * 44.1 kHz system sounds) and volume gain assume float
+                         * samples. Offered S16 alone, it resampled int16 frames as
+                         * floats: the left channel became noise.
+                         */
+                        pi.formats      = (1ULL << SND_PCM_FMT_FLOAT) | (1ULL << SND_PCM_FMT_S16);
                         pi.rates        = (1ULL << SND_PCM_RATE_48000);
                         pi.direction    = (id == 0U) ? SND_D_OUTPUT : SND_D_INPUT;
                         pi.channels_min = (id == 0U) ? 2U : 1U;
