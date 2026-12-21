@@ -119,8 +119,6 @@
 #define SEALING_SYSTEM_VOLUME         77
 #define UPDATING_APPLETCON            81
 
-static int restore_finished = 0;
-
 static int restore_device_connected = 0;
 
 int restore_client_new(struct idevicerestore_client_t* client)
@@ -637,6 +635,111 @@ const char* restore_progress_string(unsigned int operation)
 	}
 }
 
+const char* checkpoint_string(uint16_t checkpoint){
+#define CP(id,str) case id: return str
+	switch (checkpoint){
+		CP(0x0104,"handle_new_connections");
+		CP(0x0204,"boot_stage");
+		CP(0x0206,"monitoring_child");
+		CP(0x0207,"wifexited");
+		CP(0x0209,"delete_exit_status");
+		CP(0x0400,"umask");
+		CP(0x0402,"setvbuf");
+		CP(0x0403,"kernel_logger_thread");
+		CP(0x0404,"update_root_mount");
+		CP(0x0405,"disable_watchdog");
+		CP(0x0406,"set_progress_0");
+		CP(0x0407,"start_gasgauge_thread");
+		CP(0x0408,"listen_for_log_client");
+		CP(0x040D,"create_listen_socket");
+		CP(0x040E,"enable_usb");
+		CP(0x0600,"client_protocol_version");
+		CP(0x0601,"copy_restore_options");
+		CP(0x0604,"set_weight_from_options");
+		CP(0x0608,"device_has_hoover");
+		CP(0x0609,"load_sep_os");
+		CP(0x060B,"update_ticket");
+		CP(0x060C,"partition_nand");
+		CP(0x060D,"wait_for_storage");
+		CP(0x060E,"update_s3e_firmware");
+		CP(0x060F,"clear_remap_variable");
+		CP(0x0610,"asp_nand_set_writable");
+		CP(0x0611,"reprobe_storage");
+		CP(0x0612,"reprobe_firmware");
+		CP(0x0613,"find_filesystem_partitions");
+		CP(0x0614,"mount_system_partition");
+		CP(0x0615,"copy_hardware_info");
+		CP(0x0616,"fdr_create");
+		CP(0x0617,"fdr_save_data");
+		CP(0x0618,"store_baseband_migration");
+		CP(0x0619,"check_for_restore_log");
+		CP(0x061A,"check_for_ota_logs");
+		CP(0x061B,"submit_update_stats");
+		CP(0x061D,"unmount_unconditionally");
+		CP(0x061F,"format_effaceable_storage");
+		CP(0x0620,"format_storage_for_lwvm");
+		CP(0x0621,"create_filesystem_partitions");
+		CP(0x0622,"reload_filesystem_partitions");
+		CP(0x0624,"restore_images");
+		CP(0x0625,"find_partitions_after_images");
+		CP(0x0626,"mount_filesystem_if_fdr");
+		CP(0x0627,"fdr_restore_saved_data");
+		CP(0x0628,"install_kernel_cache");
+		CP(0x0634,"fdr_recover");
+		CP(0x0635,"update_device_firmware");
+		CP(0x0639,"persistent_boot_args");
+		CP(0x063C,"verify_fdr_data");
+		CP(0x063D,"fdr_verify_sealed_manifest");
+		CP(0x063E,"resize_system_to_fit_content");
+		CP(0x063F,"set_boot_command");
+		CP(0x0640,"set_autoboot_delay");
+		CP(0x0642,"unmount_filesystems");
+		CP(0x0643,"get_apfs_options");
+		CP(0x0645,"check_not_apfs_mount");
+		CP(0x0647,"cleanup_check_result");
+		CP(0x0648,"cleanup_send_final_status");
+		CP(0x0649,"cleanup_wait_status_received");
+		CP(0x064A,"cleanup_write_restore_log");
+		CP(0x064B,"cleanup_post_restore");
+		CP(0x064C,"cleanup_release");
+		CP(0x064D,"check_mounted");
+		CP(0x064E,"clean_nand");
+		CP(0x064F,"check_apfs_format");
+		CP(0x0651,"cleanup_failure_warning");
+		CP(0x0652,"clear_fips_data_file");
+		CP(0x0653,"create_readwrite_ramdisk");
+		CP(0x0654,"read_previous_os_build_version");
+		CP(0x0655,"is_host_compatible");
+		CP(0x065C,"print_nvram_variables");
+		CP(0x065D,"delete_mobilebackups");
+		CP(0x065E,"update_partitions_for_apfs");
+		CP(0x0900,"baseband_migration_data");
+		CP(0x0901,"check_update");
+		CP(0x0E00,"install_kernel_cache");
+		CP(0x0E01,"install_secure_vault_daemon");
+		CP(0x0E02,"write_ticket");
+		CP(0x0F00,"fixup_var");
+		CP(0x0F01,"restore_ota_logs");
+		CP(0x0F03,"modify_fstab");
+		CP(0x0F04,"create_partition_mountpoints");
+		CP(0x1300,"update_iBoot");
+		CP(0x1301,"update_gas_gauge");
+		CP(0x1302,"update_ir_mcu");
+		CP(0x1303,"update_baseband");
+		CP(0x1304,"update_stockholm");
+		CP(0x1305,"update_swdhid");
+		CP(0x1306,"update_tcon");
+		CP(0x1307,"update_orion");
+		CP(0x1308,"update_madea");
+		CP(0x1309,"update_se");
+		CP(0x130A,"install_fud");
+		CP(0x130B,"update_usbc");
+		CP(0x130C,"update_aht");
+	default: return "unknown";
+	}
+#undef CP
+}
+
 struct restored_service_client {
 
 };
@@ -832,12 +935,18 @@ int restore_handle_status_msg(struct idevicerestore_client_t* client, plist_t ms
 
 	// read status code
 	plist_t node = plist_dict_get_item(msg, "Status");
+	if (!node || plist_get_node_type(node) != PLIST_INT) {
+		logger(LL_WARNING, "Ignoring status message without an integer Status\n");
+		logger_dump_plist(LL_VERBOSE, msg, 1);
+		return 0;
+	}
 	plist_get_uint_val(node, &value);
+	client->final_status = value;
+	client->final_status_received = 1;
 
 	switch(value) {
 		case 0:
 			logger(LL_INFO, "Status: Restore Finished\n");
-			restore_finished = 1;
 			break;
 		case 0xFFFFFFFFFFFFFFFFLL:
 			logger(LL_INFO, "Status: Verification Error\n");
@@ -1224,7 +1333,12 @@ static size_t _curl_write_callback(char* data, size_t size, size_t nmemb, query_
 {
 	size_t total = size * nmemb;
 	if (total != 0) {
-		response->content = realloc(response->content, response->length + total + 1);
+		char* new_content = realloc(response->content, response->length + total + 1);
+		if (!new_content) {
+			/* keep the data received so far; returning a short count makes curl abort the transfer */
+			return 0;
+		}
+		response->content = new_content;
 		memcpy(response->content + response->length, data, total);
 		response->content[response->length + total] = '\0';
 		response->length += total;
@@ -1971,7 +2085,7 @@ static int restore_sign_bbfw(const char* bbfwtmp, plist_t bbtss, const unsigned 
 				logger(LL_ERROR, "can't match element name '%s' to baseband firmware file name.\n", key);
 				goto leave;
 			}
-			char* ext = strrchr(signfn, '.');
+			const char* ext = strrchr(signfn, '.');
 			if (!strcmp(ext, ".fls")) {
 				is_fls = 1;
 			}
@@ -2097,7 +2211,7 @@ static int restore_sign_bbfw(const char* bbfwtmp, plist_t bbtss, const unsigned 
 		const char* fn = zip_get_name(za, i, 0);
 		if (!keep) {
 			if (fn) {
-				char* ext = strrchr(fn, '.');
+				const char* ext = strrchr(fn, '.');
 				if (ext && (!strcmp(ext, ".fls") || !strcmp(ext, ".mbn") || !strcmp(ext, ".elf") || !strcmp(ext, ".bin"))) {
 					keep = 1;
 				}
@@ -2364,7 +2478,7 @@ static int restore_send_baseband_data(struct idevicerestore_client_t* client, pl
 		response = NULL;
 	}
 
-	res = restore_sign_bbfw(bbfwtmp, (client->restore->bbtss) ? client->restore->bbtss : response, bb_nonce, (uint32_t)bb_chip_id);
+	res = restore_sign_bbfw(bbfwtmp, (client->restore->bbtss) ? client->restore->bbtss : response, bb_nonce, bb_chip_id);
 	if (res != 0) {
 		goto leave;
 	}
@@ -3192,10 +3306,10 @@ static plist_t restore_get_veridian_firmware_data(struct idevicerestore_client_t
 	}
 
 	plist_t fw_map = NULL;
-	if (plist_is_binary((const char*)component_data, (uint32_t)component_size)) {
-		plist_from_bin((const char*)component_data, (uint32_t)component_size, &fw_map);
+	if (plist_is_binary((const char*)component_data, component_size)) {
+		plist_from_bin((const char*)component_data, component_size, &fw_map);
 	} else {
-		plist_from_xml((const char*)component_data, (uint32_t)component_size, &fw_map);
+		plist_from_xml((const char*)component_data, component_size, &fw_map);
 	}
 	free(component_data);
 	component_data = NULL;
@@ -3779,12 +3893,19 @@ static int restore_send_firmware_updater_data(struct idevicerestore_client_t* cl
 		const char *fwtype = "Savage";
 		plist_t p_info_yonkers = plist_dict_get_item(p_info, "YonkersDeviceInfo");
 		plist_t p_info_jasmine = plist_dict_get_item(p_info, "JasmineIR1DeviceInfo");
+		plist_t p_info_yonkers_ir = plist_dict_get_item(p_info, "YonkersIR1,DeviceInfo");
+		if (!PLIST_IS_DICT(p_info_yonkers_ir)) {
+			p_info_yonkers_ir = plist_dict_get_item(p_info, "YonkersIR2,DeviceInfo");
+		}
 		if (PLIST_IS_DICT(p_info_yonkers)) {
 			fwtype = "Yonkers";
 			fwdict = restore_get_yonkers_firmware_data(client, p_info_yonkers, arguments);
 		} else if (PLIST_IS_DICT(p_info_jasmine)) {
 			fwtype = "Jasmine";
 			fwdict = restore_get_generic_firmware_data(client, p_info_jasmine, arguments);
+		} else if (PLIST_IS_DICT(p_info_yonkers_ir)) {
+			fwtype = "Yonkers";
+			fwdict = restore_get_generic_firmware_data(client, p_info_yonkers_ir, arguments);
 		} else {
 			fwdict = restore_get_savage_firmware_data(client, p_info, arguments);
 		}
@@ -3957,19 +4078,19 @@ static int cpio_send_file(idevice_connection_t connection, const char *name, str
 	memset(&hdr, '0', sizeof(hdr));
 	memcpy(hdr.c_magic, "070707", 6);
 	octal(hdr.c_dev, 6, st->st_dev);
-	octal(hdr.c_ino, 6, (int)st->st_ino);
+	octal(hdr.c_ino, 6, st->st_ino);
 	octal(hdr.c_mode, 6, st->st_mode);
 	octal(hdr.c_uid, 6, st->st_uid);
 	octal(hdr.c_gid, 6, st->st_gid);
 	octal(hdr.c_nlink, 6, st->st_nlink);
 	octal(hdr.c_rdev, 6, st->st_rdev);
-	octal(hdr.c_mtime, 11, (int)st->st_mtime);
-	octal(hdr.c_namesize, 6, (int)(strlen(name) + 1));
+	octal(hdr.c_mtime, 11, st->st_mtime);
+	octal(hdr.c_namesize, 6, strlen(name) + 1);
 	if (data)
-		octal(hdr.c_filesize, 11, (int)st->st_size);
+		octal(hdr.c_filesize, 11, st->st_size);
 
 	uint32_t bytes = 0;
-	int name_len = (int)(strlen(name) + 1);
+	int name_len = strlen(name) + 1;
 	idevice_error_t device_error;
 
 	device_error = idevice_connection_send(connection, (void *)&hdr, sizeof(hdr), &bytes);
@@ -3985,7 +4106,7 @@ static int cpio_send_file(idevice_connection_t connection, const char *name, str
 	}
 
 	if (st->st_size && data) {
-		device_error = idevice_connection_send(connection, data, (uint32_t)st->st_size, &bytes);
+		device_error = idevice_connection_send(connection, data, st->st_size, &bytes);
 		if (device_error != IDEVICE_E_SUCCESS || bytes != st->st_size) {
 			logger(LL_ERROR, "BootabilityBundle unable to send data. (%d) Sent %u of %lu bytes.\n", device_error, bytes, (long)st->st_size);
 			return -1;
@@ -4366,7 +4487,7 @@ int restore_send_personalized_boot_object_v3(struct idevicerestore_client_t* cli
 
 	int64_t i = size;
 	while (i > 0) {
-		int blob_size = i > 8192 ? 8192 : (int)i;
+		int blob_size = i > 8192 ? 8192 : i;
 		if (_restore_send_file_data(&rctx, ((char*)data + size - i), blob_size, size-i, size) < 0) {
 			free(data);
 			_restore_service_free(service);
@@ -5381,7 +5502,9 @@ int restore_device(struct idevicerestore_client_t* client, plist_t build_identit
 	THREAD_T fdr_thread = THREAD_T_NULL;
 #endif
 
-	restore_finished = 0;
+	if (client) {
+		client->final_status_received = 0;
+	}
 
 	// open our connection to the device and verify we're in restore mode
 	err = restore_open_with_timeout(client);
@@ -5664,6 +5787,9 @@ int restore_device(struct idevicerestore_client_t* client, plist_t build_identit
 	if (client->restore_boot_args) {
 		plist_dict_set_item(opts, "RestoreBootArgs", plist_new_string(client->restore_boot_args));
 	}
+	if (client->post_restore_action) {
+		plist_dict_set_item(opts, "PostRestoreAction", plist_new_string(client->post_restore_action));
+	}
 	plist_t spp = plist_access_path(build_identity, 2, "Info", "SystemPartitionPadding");
 	if (spp) {
 		spp = plist_copy(spp);
@@ -5778,7 +5904,7 @@ int restore_device(struct idevicerestore_client_t* client, plist_t build_identit
 		// process or often to signal an error has been encountered
 		else if (!strcmp(type, "StatusMsg")) {
 			err = restore_handle_status_msg(client, message);
-			if (restore_finished) {
+			if (client->final_status_received && client->final_status == 0) {
 				plist_t dict = plist_new_dict();
 				plist_dict_set_item(dict, "MsgType", plist_new_string("ReceivedFinalStatusMsg"));
 				restored_send(restore, dict);
@@ -5802,7 +5928,7 @@ int restore_device(struct idevicerestore_client_t* client, plist_t build_identit
 			plist_get_uint_val(node, &ckpt_id);
 			// Get checkpoint_name
 			node = plist_dict_get_item(message, "CHECKPOINT_NAME");
-			ckpt_name = (node) ? plist_get_string_ptr(node, NULL) : "unknown";
+			ckpt_name = (node) ? plist_get_string_ptr(node, NULL) : checkpoint_string(ckpt_id);
 			// Get checkpoint result
 			node = plist_dict_get_item(message, "CHECKPOINT_RESULT");
 			if (!node || plist_get_node_type(node) != PLIST_INT) {

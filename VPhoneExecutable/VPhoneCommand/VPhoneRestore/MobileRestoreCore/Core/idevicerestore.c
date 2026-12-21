@@ -236,7 +236,7 @@ static int load_version_data(struct idevicerestore_client_t* client)
 	}
 
 	client->version_data = NULL;
-	plist_from_xml(verbuf, (uint32_t)verlen, &client->version_data);
+	plist_from_xml(verbuf, verlen, &client->version_data);
 	free(verbuf);
 
 	if (!client->version_data) {
@@ -361,6 +361,54 @@ static void irecv_event_cb(const irecv_device_event_t* event, void *userdata)
 
 int build_identity_check_components_in_ipsw(plist_t build_identity, ipsw_archive_t ipsw);
 
+static void refresh_device_version(struct idevicerestore_client_t* client)
+{
+	plist_t pver = normal_get_lockdown_value(client, NULL, "ProductVersion");
+	if (pver) {
+		free(client->device_version);
+		client->device_version = NULL;
+		plist_get_string_val(pver, &client->device_version);
+		plist_free(pver);
+	}
+	pver = normal_get_lockdown_value(client, NULL, "BuildVersion");
+	if (pver) {
+		free(client->device_build);
+		client->device_build = NULL;
+		plist_get_string_val(pver, &client->device_build);
+		plist_free(pver);
+	}
+}
+
+/* The device can reboot (e.g. recovery mode timeout) during long operations such
+ * as the IPSW download. Wait for it to reappear and pick up its current mode. */
+static int resync_device_mode(struct idevicerestore_client_t* client, const struct idevicerestore_mode_t** known_mode)
+{
+	time_t start = time(NULL);
+	mutex_lock(&client->device_event_mutex);
+	while (client->mode == MODE_UNKNOWN && !(client->flags & FLAG_QUIT)) {
+		if (time(NULL) - start >= 60) {
+			break;
+		}
+		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 1000);
+	}
+	if (client->mode == MODE_UNKNOWN || (client->flags & FLAG_QUIT)) {
+		mutex_unlock(&client->device_event_mutex);
+		logger(LL_ERROR, "Device is no longer connected. Please make sure it is attached and try again.\n");
+		return -1;
+	}
+	const struct idevicerestore_mode_t* mode = client->mode;
+	mutex_unlock(&client->device_event_mutex);
+
+	if (mode != *known_mode) {
+		logger(LL_NOTICE, "Device mode changed from %s to %s\n", (*known_mode)->string, mode->string);
+		*known_mode = mode;
+		if (mode == MODE_NORMAL) {
+			refresh_device_version(client);
+		}
+	}
+	return 0;
+}
+
 int idevicerestore_start(struct idevicerestore_client_t* client)
 {
 	int tss_enabled = 0;
@@ -369,6 +417,8 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
 	if (!client) {
 		return -1;
 	}
+
+	client->final_status_received = 0;
 
 	if ((client->flags & FLAG_LATEST) && (client->flags & FLAG_CUSTOM)) {
 		logger(LL_ERROR, "FLAG_LATEST cannot be used with FLAG_CUSTOM.\n");
@@ -443,20 +493,20 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
 			load_version_data(client);
 
 			// Download WTF IPSW
-			char* s_wtfurl = NULL;
+			const char* s_wtfurl = NULL;
 			plist_t wtfurl = plist_access_path(client->version_data, 7, "MobileDeviceSoftwareVersionsByVersion", "5", "RecoverySoftwareVersions", "WTF", "304218112", "5", "FirmwareURL");
-			if (wtfurl && (plist_get_node_type(wtfurl) == PLIST_STRING)) {
-				plist_get_string_val(wtfurl, &s_wtfurl);
+			if (PLIST_IS_STRING(wtfurl)) {
+				s_wtfurl = plist_get_string_ptr(wtfurl, NULL);
 			}
 			if (!s_wtfurl) {
 				logger(LL_INFO, "Using hardcoded x12220000_5_Recovery.ipsw URL\n");
-				s_wtfurl = strdup("http://appldnld.apple.com.edgesuite.net/content.info.apple.com/iPhone/061-6618.20090617.Xse7Y/x12220000_5_Recovery.ipsw");
+				s_wtfurl = "http://appldnld.apple.com.edgesuite.net/content.info.apple.com/iPhone/061-6618.20090617.Xse7Y/x12220000_5_Recovery.ipsw";
 			}
 
 			// make a local file name
-			char* fnpart = strrchr(s_wtfurl, '/');
+			const char* fnpart = strrchr(s_wtfurl, '/');
 			if (!fnpart) {
-				fnpart = (char*)"x12220000_5_Recovery.ipsw";
+				fnpart = "x12220000_5_Recovery.ipsw";
 			} else {
 				fnpart++;
 			}
@@ -525,16 +575,7 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
 	}
 
 	if (client->mode == MODE_NORMAL) {
-		plist_t pver = normal_get_lockdown_value(client, NULL, "ProductVersion");
-		if (pver) {
-			plist_get_string_val(pver, &client->device_version);
-			plist_free(pver);
-		}
-		pver = normal_get_lockdown_value(client, NULL, "BuildVersion");
-		if (pver) {
-			plist_get_string_val(pver, &client->device_build);
-			plist_free(pver);
-		}
+		refresh_device_version(client);
 	}
 	logger(LL_INFO, "Device Product Version: %s\n", (client->device_version) ? client->device_version : "N/A");
 	logger(LL_INFO, "Device Product Build: %s\n", (client->device_build) ? client->device_build : "N/A");
@@ -572,6 +613,8 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
 		}
 #endif
 	}
+
+	const struct idevicerestore_mode_t* detected_mode = client->mode;
 
 	if (client->flags & FLAG_LATEST) {
 		char *fwurl = NULL;
@@ -670,6 +713,10 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
 				return -1;
 			}
 			free(ipsw);
+		}
+		// the download can take long enough for the device to have rebooted
+		if (resync_device_mode(client, &detected_mode) < 0) {
+			return -1;
 		}
 	}
 	idevicerestore_progress(client, RESTORE_STEP_DETECT, 0.6);
@@ -1196,6 +1243,11 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
 				return -1;
 			}
 			client->filesystem = tmpf;
+
+			// the extraction can take long enough for the device to have rebooted
+			if (resync_device_mode(client, &detected_mode) < 0) {
+				return -1;
+			}
 		}
 	}
 
@@ -1583,6 +1635,7 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
 		}
 	}
 
+	idevicerestore_progress_finish();
 	if (result == 0) {
 		logger(LL_INFO, "DONE\n");
 		idevicerestore_progress(client, RESTORE_NUM_STEPS-1, 1.0);
@@ -1656,6 +1709,7 @@ void idevicerestore_client_free(struct idevicerestore_client_t* client)
 	if (client->restore_boot_args) {
 		free(client->restore_boot_args);
 	}
+	free(client->post_restore_action);
 	if (client->cache_dir) {
 		free(client->cache_dir);
 	}
@@ -1713,6 +1767,22 @@ void idevicerestore_set_ipsw(struct idevicerestore_client_t* client, const char*
 	if (path) {
 		client->ipsw = ipsw_open(path);
 	}
+}
+
+int idevicerestore_get_final_status(struct idevicerestore_client_t* client, uint64_t* status)
+{
+	if (!client || !status || !client->final_status_received)
+		return -1;
+	*status = client->final_status;
+	return 0;
+}
+
+void idevicerestore_set_post_restore_action(struct idevicerestore_client_t* client, const char* action)
+{
+	if (!client)
+		return;
+	free(client->post_restore_action);
+	client->post_restore_action = action ? strdup(action) : NULL;
 }
 
 void idevicerestore_set_cache_path(struct idevicerestore_client_t* client, const char* path)
@@ -2347,8 +2417,9 @@ int get_preboard_manifest(struct idevicerestore_client_t* client, plist_t build_
 }
 
 /* vphone: every cloudOS build identity carries `Ap,OSEnvironment` (0x06,
-   trusted darwinOS). libtatsu 1.0.5 copies a fixed list of Ap,* tags into
-   the AP request and this one is not on it, so the ticket never asked for an
+   trusted darwinOS), and libtatsu's fixed tag list does not copy it from the
+   manifest, so the ticket came back without `osen` and iBoot skipped the
+   trusted-darwinOS overlay even when the user's patch selection asked for an
    OS environment. libtatsu copies it since f3641ce (2026-11-11); once the
    AppleMobileDeviceLibrary pin carries that, this sets the same value again
    and can go. iBoot reads it from the ticket and applies the matching
@@ -2432,7 +2503,14 @@ int get_tss_response(struct idevicerestore_client_t* client, plist_t build_ident
 							}
 						}
 						bufsize += readsize;
-						bin = realloc(bin, bufsize);
+						char* newbin = realloc(bin, bufsize);
+						if (!newbin) {
+							logger(LL_ERROR, "Out of memory while decompressing data\n");
+							free(bin);
+							gzclose(zf);
+							exit(EXIT_FAILURE);
+						}
+						bin = newbin;
 						p = bin + blen;
 					} while (!gzeof(zf));
 					gzclose(zf);
@@ -2546,15 +2624,19 @@ int get_tss_response(struct idevicerestore_client_t* client, plist_t build_ident
 				/* add baseband parameters */
 				tss_request_add_baseband_tags(request, parameters, NULL);
 
-				plist_dict_copy_uint(parameters, pinfo, "eUICC,ChipID", "EUICCChipID");
-				if (plist_dict_get_uint(parameters, "eUICC,ChipID") >= 5) {
-					plist_dict_copy_data(parameters, pinfo, "eUICC,EID", "EUICCCSN");
-					plist_dict_copy_data(parameters, pinfo, "eUICC,RootKeyIdentifier", "EUICCCertIdentifier");
-					plist_dict_copy_data(parameters, pinfo, "EUICCGoldNonce", NULL);
-					plist_dict_copy_data(parameters, pinfo, "EUICCMainNonce", NULL);
+				/* only add vinyl tags if the device actually reports an eUICC chip ID;
+				 * otherwise parameters would keep the (possibly >= 5) value from the BuildManifest */
+				if (plist_dict_get_item(pinfo, "EUICCChipID")) {
+					plist_dict_copy_uint(parameters, pinfo, "eUICC,ChipID", "EUICCChipID");
+					if (plist_dict_get_uint(parameters, "eUICC,ChipID") >= 5) {
+						plist_dict_copy_data(parameters, pinfo, "eUICC,EID", "EUICCCSN");
+						plist_dict_copy_data(parameters, pinfo, "eUICC,RootKeyIdentifier", "EUICCCertIdentifier");
+						plist_dict_copy_data(parameters, pinfo, "EUICCGoldNonce", NULL);
+						plist_dict_copy_data(parameters, pinfo, "EUICCMainNonce", NULL);
 
-					/* add vinyl parameters */
-					tss_request_add_vinyl_tags(request, parameters, NULL);
+						/* add vinyl parameters */
+						tss_request_add_vinyl_tags(request, parameters, NULL);
+					}
 				}
 			}
 		}
@@ -3003,7 +3085,7 @@ void build_manifest_get_version_information(plist_t build_manifest, struct idevi
 	}
 	plist_get_string_val(node, &client->build);
 
-	client->build_major = (int)strtoul(client->build, NULL, 10);
+	client->build_major = strtoul(client->build, NULL, 10);
 }
 
 void build_identity_print_information(plist_t build_identity)

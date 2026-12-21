@@ -3,20 +3,14 @@
  *
  * Hand-written stand-in for the config.h that libirecovery's autotools build
  * generates. It is NOT an upstream file: everything else under this target is
- * libirecovery byte for byte, and this is the one file SwiftPM has to supply
- * in autoconf's place.
+ * libirecovery (plus the vphone virtual USB socket transport), and this is the
+ * one file our Xcode build supplies in autoconf's place.
  *
- * The vendored source is upstream `master`, not the 1.3.1 release. That is
- * deliberate and load-bearing: 1.3.1's device table has no entry for the PCC
- * research environment, so `irecv_devices_get_device_by_client` returned
- * nothing for it and idevicerestore stopped at "Unable to discover device
- * type" — the vphone VM was unrestorable. master carries
- *
- *     { "iPhone99,11", "vresearch101ap", 0x90, 0xFE01, "iPhone 99,11" },
- *
- * under a "Private Cloud Compute Research Environment" heading. The version
- * strings below stay at 1.3.1 because that is the last tag master descends
- * from, and it is what upstream's own configure.ac would still report.
+ * The vendored source is upstream `master` (commit d767ca577a, post-1.4.0),
+ * with `devices.c` generated from upstream `data/devices.txt` via
+ * `data/gen-devices.sh`. `IRECV_DATADIR` is intentionally left undefined so
+ * `devicedb.c` relies on the compiled-in table (plus optional user overrides)
+ * with no hardcoded host prefix.
  *
  * Each value below is what `./configure` would have written on macOS, read off
  * upstream's configure.ac and config.h.in rather than guessed:
@@ -57,7 +51,7 @@
 #define PACKAGE_NAME "libirecovery"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "libirecovery 1.3.1"
+#define PACKAGE_STRING "libirecovery 1.4.0"
 
 /* Define to the one symbol short name of this package. */
 #define PACKAGE_TARNAME "libirecovery"
@@ -66,10 +60,10 @@
 #define PACKAGE_URL "https://libimobiledevice.org"
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "1.3.1"
+#define PACKAGE_VERSION "1.4.0"
 
 /* Version number of package */
-#define VERSION "1.3.1"
+#define VERSION "1.4.0"
 
 /* Define if we have IOKit */
 #define HAVE_IOKIT 1

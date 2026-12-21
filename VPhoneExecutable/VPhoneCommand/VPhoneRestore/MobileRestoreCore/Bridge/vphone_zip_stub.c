@@ -234,6 +234,29 @@ void zip_file_error_get(zip_file_t *file, int *zep, int *sep)
     }
 }
 
+struct zip_error {
+    int zip_err;
+    int sys_err;
+};
+
+static struct zip_error g_vphone_zip_error = { 21 /* ZIP_ER_OPNOTSUPP */, 0 };
+
+zip_error_t *zip_file_get_error(zip_file_t *file)
+{
+    (void)file;
+    return &g_vphone_zip_error;
+}
+
+int zip_error_code_zip(const zip_error_t *ze)
+{
+    return ze ? ze->zip_err : 21; /* ZIP_ER_OPNOTSUPP */
+}
+
+int zip_error_code_system(const zip_error_t *ze)
+{
+    return ze ? ze->sys_err : 0;
+}
+
 zip_source_t *zip_source_buffer(zip_t *archive, const void *data, zip_uint64_t len, int freep)
 {
     (void)archive;

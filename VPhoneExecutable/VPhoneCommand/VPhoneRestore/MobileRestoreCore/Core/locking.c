@@ -43,7 +43,7 @@ int lock_file(const char* filename, lock_info_t* lockinfo)
 	lockinfo->ldata.OffsetHigh = 0;
 
 	if (!LockFileEx(lockinfo->fp, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &lockinfo->ldata)) {
-		logger(LL_DEBUG, "ERROR: can't lock file, error %d\n", GetLastError());
+		logger(LL_DEBUG, "ERROR: can't lock file, error %ld\n", (long)GetLastError());
 		CloseHandle(lockinfo->fp);
 		lockinfo->fp = INVALID_HANDLE_VALUE;
 		return -1;
@@ -85,7 +85,7 @@ int unlock_file(lock_info_t* lockinfo)
 	lockinfo->ldata.OffsetHigh = 0;
 
 	if (!UnlockFileEx(lockinfo->fp, 0, 1, 0, &lockinfo->ldata)) {
-		logger(LL_DEBUG, "ERROR: can't unlock file, error %d\n", GetLastError());
+		logger(LL_DEBUG, "ERROR: can't unlock file, error %ld\n", (long)GetLastError());
 		CloseHandle(lockinfo->fp);
 		lockinfo->fp = INVALID_HANDLE_VALUE;
 		return -1;
