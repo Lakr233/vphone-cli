@@ -69,10 +69,12 @@ typedef zip_uint32_t zip_flags_t;
  * types are all upstream needs.
  */
 struct zip;
+struct zip_error;
 struct zip_file;
 struct zip_source;
 
 typedef struct zip zip_t;
+typedef struct zip_error zip_error_t;
 typedef struct zip_file zip_file_t;
 typedef struct zip_source zip_source_t;
 
@@ -134,6 +136,9 @@ zip_int64_t zip_fread(zip_file_t *file, void *buf, zip_uint64_t nbytes);
 zip_int8_t zip_fseek(zip_file_t *file, zip_int64_t offset, int whence);
 zip_int64_t zip_ftell(zip_file_t *file);
 void zip_file_error_get(zip_file_t *file, int *zep, int *sep);
+zip_error_t *zip_file_get_error(zip_file_t *file);
+int zip_error_code_zip(const zip_error_t *ze);
+int zip_error_code_system(const zip_error_t *ze);
 
 zip_source_t *zip_source_buffer(zip_t *archive, const void *data, zip_uint64_t len, int freep);
 void zip_source_free(zip_source_t *source);

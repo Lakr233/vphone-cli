@@ -24,6 +24,7 @@
 #endif
 
 #include <stdio.h>
+#include <dirent.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,7 +61,11 @@
 #ifdef IRECV_STATIC
   #define IRECV_API
 #elif defined(_WIN32)
-  #define IRECV_API __declspec( dllexport )
+  #ifdef DLL_EXPORT
+    #define IRECV_API __declspec( dllexport )
+  #else
+    #define IRECV_API
+  #endif
 #else
   #if __GNUC__ >= 4
     #define IRECV_API __attribute__((visibility("default")))
@@ -70,6 +75,7 @@
 #endif
 
 #include "libirecovery.h"
+#include "devicedb.h"
 #if !defined(USE_DUMMY) && !defined(_WIN32)
 #include "vphone_usb_socket.h"
 #endif
@@ -109,10 +115,17 @@ struct irecv_async_transfer {
  #else
  #ifndef USE_DUMMY
  	enum libusb_transfer_status ret;
+ 	/* set by async_cb; ret can't tell, since LIBUSB_TRANSFER_COMPLETED is 0 */
+ 	int completed;
  #endif
  #endif
 };
 
+#endif
+
+#if !defined(USE_DUMMY) && !defined(HAVE_IOKIT) && !defined(_WIN32)
+#define HAVE_KIS_LINKS 1
+struct kis_link;
 #endif
 
 struct irecv_client_private {
@@ -144,6 +157,12 @@ struct irecv_client_private {
 	irecv_event_cb_t precommand_callback;
 	irecv_event_cb_t postcommand_callback;
 	irecv_event_cb_t disconnected_callback;
+#ifdef HAVE_KIS_LINKS
+	/* Opened through a Debug USB link: KIS DFU, or, with rsm_session set, a
+	 * recovery device tunnelled over RSM. */
+	struct kis_link *kis;
+	unsigned int rsm_session;
+#endif
 #endif
 };
 
@@ -169,6 +188,15 @@ struct irecv_client_private {
 #define debug(...) if (libirecovery_debug) fprintf(stderr, __VA_ARGS__)
 
 static int libirecovery_debug = 0;
+#ifdef HAVE_KIS_LINKS
+static struct collection kis_links;
+static mutex_t kis_links_mutex;
+/* The device event thread runs and takes over links kept across a stage change. */
+static int kis_links_retained;
+static int rsm_control(struct kis_link *link, unsigned int session, uint8_t bm_request_type, uint8_t b_request, uint16_t w_value, uint16_t w_index, unsigned char *data, uint16_t w_length, unsigned int timeout);
+static int rsm_bulk(struct kis_link *link, unsigned int session, unsigned char endpoint, unsigned char *data, int length, int *transferred, unsigned int timeout);
+static int rsm_string(struct kis_link *link, unsigned int session, uint8_t index, unsigned char *buffer, int size);
+#endif
 #ifndef USE_DUMMY
 #ifndef _WIN32
 #ifndef HAVE_IOKIT
@@ -176,364 +204,6 @@ static libusb_context* libirecovery_context = NULL;
 #endif
 #endif
 #endif
-
-static struct irecv_device irecv_devices[] = {
-	/* iPhone */
-	{ "iPhone1,1",   "m68ap",    0x00, 0x8900, "iPhone 2G" },
-	{ "iPhone1,2",   "n82ap",    0x04, 0x8900, "iPhone 3G" },
-	{ "iPhone2,1",   "n88ap",    0x00, 0x8920, "iPhone 3Gs" },
-	{ "iPhone3,1",   "n90ap",    0x00, 0x8930, "iPhone 4 (GSM)" },
-	{ "iPhone3,2",   "n90bap",   0x04, 0x8930, "iPhone 4 (GSM) R2 2012" },
-	{ "iPhone3,3",   "n92ap",    0x06, 0x8930, "iPhone 4 (CDMA)" },
-	{ "iPhone4,1",   "n94ap",    0x08, 0x8940, "iPhone 4s" },
-	{ "iPhone5,1",   "n41ap",    0x00, 0x8950, "iPhone 5 (GSM)" },
-	{ "iPhone5,2",   "n42ap",    0x02, 0x8950, "iPhone 5 (Global)" },
-	{ "iPhone5,3",   "n48ap",    0x0a, 0x8950, "iPhone 5c (GSM)" },
-	{ "iPhone5,4",   "n49ap",    0x0e, 0x8950, "iPhone 5c (Global)" },
-	{ "iPhone6,1",   "n51ap",    0x00, 0x8960, "iPhone 5s (GSM)" },
-	{ "iPhone6,2",   "n53ap",    0x02, 0x8960, "iPhone 5s (Global)" },
-	{ "iPhone7,1",   "n56ap",    0x04, 0x7000, "iPhone 6 Plus" },
-	{ "iPhone7,2",   "n61ap",    0x06, 0x7000, "iPhone 6" },
-	{ "iPhone8,1",   "n71ap",    0x04, 0x8000, "iPhone 6s" },
-	{ "iPhone8,1",   "n71map",   0x04, 0x8003, "iPhone 6s" },
-	{ "iPhone8,2",   "n66ap",    0x06, 0x8000, "iPhone 6s Plus" },
-	{ "iPhone8,2",   "n66map",   0x06, 0x8003, "iPhone 6s Plus" },
-	{ "iPhone8,4",   "n69ap",    0x02, 0x8003, "iPhone SE (1st gen)" },
-	{ "iPhone8,4",   "n69uap",   0x02, 0x8000, "iPhone SE (1st gen)" },
-	{ "iPhone9,1",   "d10ap",    0x08, 0x8010, "iPhone 7 (Global)" },
-	{ "iPhone9,2",   "d11ap",    0x0a, 0x8010, "iPhone 7 Plus (Global)" },
-	{ "iPhone9,3",   "d101ap",   0x0c, 0x8010, "iPhone 7 (GSM)" },
-	{ "iPhone9,4",   "d111ap",   0x0e, 0x8010, "iPhone 7 Plus (GSM)" },
-	{ "iPhone10,1",  "d20ap",    0x02, 0x8015, "iPhone 8 (Global)" },
-	{ "iPhone10,2",  "d21ap",    0x04, 0x8015, "iPhone 8 Plus (Global)" },
-	{ "iPhone10,3",  "d22ap",    0x06, 0x8015, "iPhone X (Global)" },
-	{ "iPhone10,4",  "d201ap",   0x0a, 0x8015, "iPhone 8 (GSM)" },
-	{ "iPhone10,5",  "d211ap",   0x0c, 0x8015, "iPhone 8 Plus (GSM)" },
-	{ "iPhone10,6",  "d221ap",   0x0e, 0x8015, "iPhone X (GSM)" },
-	{ "iPhone11,2",  "d321ap",   0x0e, 0x8020, "iPhone XS" },
-	{ "iPhone11,4",  "d331ap",   0x0a, 0x8020, "iPhone XS Max (China)" },
-	{ "iPhone11,6",  "d331pap",  0x1a, 0x8020, "iPhone XS Max" },
-	{ "iPhone11,8",  "n841ap",   0x0c, 0x8020, "iPhone XR" },
-	{ "iPhone12,1",  "n104ap",   0x04, 0x8030, "iPhone 11" },
-	{ "iPhone12,3",  "d421ap",   0x06, 0x8030, "iPhone 11 Pro" },
-	{ "iPhone12,5",  "d431ap",   0x02, 0x8030, "iPhone 11 Pro Max" },
-	{ "iPhone12,8",  "d79ap",    0x10, 0x8030, "iPhone SE (2nd gen)" },
-	{ "iPhone13,1",  "d52gap",   0x0A, 0x8101, "iPhone 12 mini" },
-	{ "iPhone13,2",  "d53gap",   0x0C, 0x8101, "iPhone 12" },
-	{ "iPhone13,3",  "d53pap",   0x0E, 0x8101, "iPhone 12 Pro" },
-	{ "iPhone13,4",  "d54pap",   0x08, 0x8101, "iPhone 12 Pro Max" },
-	{ "iPhone14,2",  "d63ap",    0x0C, 0x8110, "iPhone 13 Pro" },
-	{ "iPhone14,3",  "d64ap",    0x0E, 0x8110, "iPhone 13 Pro Max" },
-	{ "iPhone14,4",  "d16ap",    0x08, 0x8110, "iPhone 13 mini" },
-	{ "iPhone14,5",  "d17ap",    0x0A, 0x8110, "iPhone 13" },
-	{ "iPhone14,6",  "d49ap",    0x10, 0x8110, "iPhone SE (3rd gen)" },
-	{ "iPhone14,7",	 "d27ap",    0x18, 0x8110, "iPhone 14" },
-	{ "iPhone14,8",	 "d28ap",    0x1A, 0x8110, "iPhone 14 Plus" },
-	{ "iPhone15,2",	 "d73ap",    0x0C, 0x8120, "iPhone 14 Pro" },
-	{ "iPhone15,3",	 "d74ap",    0x0E, 0x8120, "iPhone 14 Pro Max" },
-	{ "iPhone15,4",	 "d37ap",    0x08, 0x8120, "iPhone 15" },
-	{ "iPhone15,5",	 "d38ap",    0x0A, 0x8120, "iPhone 15 Plus" },
-	{ "iPhone16,1",	 "d83ap",    0x04, 0x8130, "iPhone 15 Pro" },
-	{ "iPhone16,2",	 "d84ap",    0x06, 0x8130, "iPhone 15 Pro Max" },
-	{ "iPhone17,1",	 "d93ap",    0x0C, 0x8140, "iPhone 16 Pro" },
-	{ "iPhone17,2",	 "d94ap",    0x0E, 0x8140, "iPhone 16 Pro Max" },
-	{ "iPhone17,3",	 "d47ap",    0x08, 0x8140, "iPhone 16" },
-	{ "iPhone17,4",	 "d48ap",    0x0A, 0x8140, "iPhone 16 Plus" },
-	{ "iPhone17,5",	 "v59ap",    0x04, 0x8140, "iPhone 16e" },
-	{ "iPhone18,1",  "v53ap",    0x0C, 0x8150, "iPhone 17 Pro" },
-	{ "iPhone18,2",  "v54ap",    0x0E, 0x8150, "iPhone 17 Pro Max" },
-	{ "iPhone18,3",  "v57ap",    0x08, 0x8150, "iPhone 17" },
-	{ "iPhone18,4",  "d23ap",    0x0A, 0x8150, "iPhone Air" },
-	{ "iPhone18,5",  "v159ap",   0x16, 0x8150, "iPhone 17e" },
-	{ "iPhone19,2",  "v63ap",    0x0A, 0x8160, "iPhone 18 Pro" },
-	{ "iPhone19,3",  "v64ap",    0x0C, 0x8160, "iPhone 18 Pro Max (US)" },
-	{ "iPhone19,7",  "v64sap",    0x12, 0x8160, "iPhone 18 Pro Max (Global)" },
-	/* iPod */
-	{ "iPod1,1",     "n45ap",    0x02, 0x8900, "iPod Touch (1st gen)" },
-	{ "iPod2,1",     "n72ap",    0x00, 0x8720, "iPod Touch (2nd gen)" },
-	{ "iPod3,1",     "n18ap",    0x02, 0x8922, "iPod Touch (3rd gen)" },
-	{ "iPod4,1",     "n81ap",    0x08, 0x8930, "iPod Touch (4th gen)" },
-	{ "iPod5,1",     "n78ap",    0x00, 0x8942, "iPod Touch (5th gen)" },
-	{ "iPod7,1",     "n102ap",   0x10, 0x7000, "iPod Touch (6th gen)" },
-	{ "iPod9,1",     "n112ap",   0x16, 0x8010, "iPod Touch (7th gen)" },
-	/* iPad */
-	{ "iPad1,1",     "k48ap",    0x02, 0x8930, "iPad" },
-	{ "iPad2,1",     "k93ap",    0x04, 0x8940, "iPad 2 (WiFi)" },
-	{ "iPad2,2",     "k94ap",    0x06, 0x8940, "iPad 2 (GSM)" },
-	{ "iPad2,3",     "k95ap",    0x02, 0x8940, "iPad 2 (CDMA)" },
-	{ "iPad2,4",     "k93aap",   0x06, 0x8942, "iPad 2 (WiFi) R2 2012" },
-	{ "iPad2,5",     "p105ap",   0x0a, 0x8942, "iPad mini (WiFi)" },
-	{ "iPad2,6",     "p106ap",   0x0c, 0x8942, "iPad mini (GSM)" },
-	{ "iPad2,7",     "p107ap",   0x0e, 0x8942, "iPad mini (Global)" },
-	{ "iPad3,1",     "j1ap",     0x00, 0x8945, "iPad (3rd gen, WiFi)" },
-	{ "iPad3,2",     "j2ap",     0x02, 0x8945, "iPad (3rd gen, CDMA)" },
-	{ "iPad3,3",     "j2aap",    0x04, 0x8945, "iPad (3rd gen, GSM)" },
-	{ "iPad3,4",     "p101ap",   0x00, 0x8955, "iPad (4th gen, WiFi)" },
-	{ "iPad3,5",     "p102ap",   0x02, 0x8955, "iPad (4th gen, GSM)" },
-	{ "iPad3,6",     "p103ap",   0x04, 0x8955, "iPad (4th gen, Global)" },
-	{ "iPad4,1",     "j71ap",    0x10, 0x8960, "iPad Air (WiFi)" },
-	{ "iPad4,2",     "j72ap",    0x12, 0x8960, "iPad Air (Cellular)" },
-	{ "iPad4,3",     "j73ap",    0x14, 0x8960, "iPad Air (China)" },
-	{ "iPad4,4",     "j85ap",    0x0a, 0x8960, "iPad mini 2 (WiFi)" },
-	{ "iPad4,5",     "j86ap",    0x0c, 0x8960, "iPad mini 2 (Cellular)" },
-	{ "iPad4,6",     "j87ap",    0x0e, 0x8960, "iPad mini 2 (China)" },
-	{ "iPad4,7",     "j85map",   0x32, 0x8960, "iPad mini 3 (WiFi)" },
-	{ "iPad4,8",     "j86map",   0x34, 0x8960, "iPad mini 3 (Cellular)" },
-	{ "iPad4,9",     "j87map",   0x36, 0x8960, "iPad mini 3 (China)" },
-	{ "iPad5,1",     "j96ap",    0x08, 0x7000, "iPad mini 4 (WiFi)" },
-	{ "iPad5,2",     "j97ap",    0x0A, 0x7000, "iPad mini 4 (Cellular)" },
-	{ "iPad5,3",     "j81ap",    0x06, 0x7001, "iPad Air 2 (WiFi)" },
-	{ "iPad5,4",     "j82ap",    0x02, 0x7001, "iPad Air 2 (Cellular)" },
-	{ "iPad6,3",     "j127ap",   0x08, 0x8001, "iPad Pro 9.7-inch (WiFi)" },
-	{ "iPad6,4",     "j128ap",   0x0a, 0x8001, "iPad Pro 9.7-inch (Cellular)" },
-	{ "iPad6,7",     "j98aap",   0x10, 0x8001, "iPad Pro 12.9-inch (1st gen, WiFi)" },
-	{ "iPad6,8",     "j99aap",   0x12, 0x8001, "iPad Pro 12.9-inch (1st gen, Cellular)" },
-	{ "iPad6,11",    "j71sap",   0x10, 0x8000, "iPad (5th gen, WiFi)" },
-	{ "iPad6,11",    "j71tap",   0x10, 0x8003, "iPad (5th gen, WiFi)" },
-	{ "iPad6,12",    "j72sap",   0x12, 0x8000, "iPad (5th gen, Cellular)" },
-	{ "iPad6,12",    "j72tap",   0x12, 0x8003, "iPad (5th gen, Cellular)" },
-	{ "iPad7,1",     "j120ap",   0x0C, 0x8011, "iPad Pro 12.9-inch (2nd gen, WiFi)" },
-	{ "iPad7,2",     "j121ap",   0x0E, 0x8011, "iPad Pro 12.9-inch (2nd gen, Cellular)" },
-	{ "iPad7,3",     "j207ap",   0x04, 0x8011, "iPad Pro 10.5-inch (WiFi)" },
-	{ "iPad7,4",     "j208ap",   0x06, 0x8011, "iPad Pro 10.5-inch (Cellular)" },
-	{ "iPad7,5",     "j71bap",   0x18, 0x8010, "iPad (6th gen, WiFi)" },
-	{ "iPad7,6",     "j72bap",   0x1A, 0x8010, "iPad (6th gen, Cellular)" },
-	{ "iPad7,11",    "j171ap",   0x1C, 0x8010, "iPad (7th gen, WiFi)" },
-	{ "iPad7,12",    "j172ap",   0x1E, 0x8010, "iPad (7th gen, Cellular)" },
-	{ "iPad8,1",     "j317ap",   0x0C, 0x8027, "iPad Pro 11-inch (1st gen, WiFi)" },
-	{ "iPad8,2",     "j317xap",  0x1C, 0x8027, "iPad Pro 11-inch (1st gen, WiFi, 1TB)" },
-	{ "iPad8,3",     "j318ap",   0x0E, 0x8027, "iPad Pro 11-inch (1st gen, Cellular)" },
-	{ "iPad8,4",     "j318xap",  0x1E, 0x8027, "iPad Pro 11-inch (1st gen, Cellular, 1TB)" },
-	{ "iPad8,5",     "j320ap",   0x08, 0x8027, "iPad Pro 12.9-inch (3rd gen, WiFi)" },
-	{ "iPad8,6",     "j320xap",  0x18, 0x8027, "iPad Pro 12.9-inch (3rd gen, WiFi, 1TB)" },
-	{ "iPad8,7",     "j321ap",   0x0A, 0x8027, "iPad Pro 12.9-inch (3rd gen, Cellular)" },
-	{ "iPad8,8",     "j321xap",  0x1A, 0x8027, "iPad Pro 12.9-inch (3rd gen, Cellular, 1TB)" },
-	{ "iPad8,9",     "j417ap",   0x3C, 0x8027, "iPad Pro 11-inch (2nd gen, WiFi)" },
-	{ "iPad8,10",    "j418ap",   0x3E, 0x8027, "iPad Pro 11-inch (2nd gen, Cellular)" },
-	{ "iPad8,11",    "j420ap",   0x38, 0x8027, "iPad Pro 12.9-inch (4th gen, WiFi)" },
-	{ "iPad8,12",    "j421ap",   0x3A, 0x8027, "iPad Pro 12.9-inch (4th gen, Cellular)" },
-	{ "iPad11,1",    "j210ap",   0x14, 0x8020, "iPad mini (5th gen, WiFi)" },
-	{ "iPad11,2",    "j211ap",   0x16, 0x8020, "iPad mini (5th gen, Cellular)" },
-	{ "iPad11,3",    "j217ap",   0x1C, 0x8020, "iPad Air (3rd gen, WiFi)" },
-	{ "iPad11,4",    "j218ap",   0x1E, 0x8020, "iPad Air (3rd gen, Cellular)" },
-	{ "iPad11,6",    "j171aap",  0x24, 0x8020, "iPad (8th gen, WiFi)" },
-	{ "iPad11,7",    "j172aap",  0x26, 0x8020, "iPad (8th gen, Cellular)" },
-	{ "iPad12,1",    "j181ap",   0x18, 0x8030, "iPad (9th gen, WiFi)" },
-	{ "iPad12,2",    "j182ap",   0x1A, 0x8030, "iPad (9th gen, Cellular)" },
-	{ "iPad13,1",    "j307ap",   0x04, 0x8101, "iPad Air (4th gen, WiFi)" },
-	{ "iPad13,2",    "j308ap",   0x06, 0x8101, "iPad Air (4th gen, Cellular)" },
-	{ "iPad13,4",    "j517ap",   0x08, 0x8103, "iPad Pro 11-inch (3rd gen, WiFi)" },
-	{ "iPad13,5",    "j517xap",  0x0A, 0x8103, "iPad Pro 11-inch (3rd gen, WiFi, 2TB)" },
-	{ "iPad13,6",    "j518ap",   0x0C, 0x8103, "iPad Pro 11-inch (3rd gen, Cellular)" },
-	{ "iPad13,7",    "j518xap",  0x0E, 0x8103, "iPad Pro 11-inch (3rd gen, Cellular, 2TB)" },
-	{ "iPad13,8",    "j522ap",   0x18, 0x8103, "iPad Pro 12.9-inch (5th gen, WiFi)" },
-	{ "iPad13,9",    "j522xap",  0x1A, 0x8103, "iPad Pro 12.9-inch (5th gen, WiFi, 2TB)" },
-	{ "iPad13,10",   "j523ap",   0x1C, 0x8103, "iPad Pro 12.9-inch (5th gen, Cellular)" },
-	{ "iPad13,11",   "j523xap",  0x1E, 0x8103, "iPad Pro 12.9-inch (5th gen, Cellular, 2TB)" },
-	{ "iPad13,16",   "j407ap",   0x10, 0x8103, "iPad Air (5th gen, WiFi)" },
-	{ "iPad13,17",   "j408ap",   0x12, 0x8103, "iPad Air (5th gen, Cellular)" },
-	{ "iPad13,18",   "j271ap",   0x14, 0x8101, "iPad (10th gen, WiFi)" },
-	{ "iPad13,19",   "j272ap",   0x16, 0x8101, "iPad (10th gen, Cellular)" },
-	{ "iPad14,1",    "j310ap",   0x04, 0x8110, "iPad mini (6th gen, WiFi)" },
-	{ "iPad14,2",    "j311ap",   0x06, 0x8110, "iPad mini (6th gen, Cellular)" },
-	{ "iPad14,3",    "j617ap",   0x08, 0x8112, "iPad Pro 11-inch (4th gen, WiFi)" },
-	{ "iPad14,4",    "j618ap",   0x0A, 0x8112, "iPad Pro 11-inch (4th gen, Cellular)" },
-	{ "iPad14,5",    "j620ap",   0x0C, 0x8112, "iPad Pro 12.9-inch (6th gen, WiFi)" },
-	{ "iPad14,6",    "j621ap",   0x0E, 0x8112, "iPad Pro 12.9-inch (6th gen, Cellular)" },
-	{ "iPad14,8",    "j507ap",   0x10, 0x8112, "iPad Air 11-inch (M2, WiFi)" },
-	{ "iPad14,9",    "j508ap",   0x12, 0x8112, "iPad Air 11-inch (M2, Cellular)" },
-	{ "iPad14,10",   "j537ap",   0x14, 0x8112, "iPad Air 13-inch (M2, WiFi)" },
-	{ "iPad14,11",   "j538ap",   0x16, 0x8112, "iPad Air 13-inch (M2, Cellular)" },
-	{ "iPad15,3",    "j607ap",   0x08, 0x8122, "iPad Air 11-inch (M3, WiFi)" },
-	{ "iPad15,4",    "j608ap",   0x0A, 0x8122, "iPad Air 11-inch (M3, Cellular)" },
-	{ "iPad15,5",    "j637ap",   0x0C, 0x8122, "iPad Air 13-inch (M3, WiFi)" },
-	{ "iPad15,6",    "j638ap",   0x0E, 0x8122, "iPad Air 13-inch (M3, Cellular)" },
-	{ "iPad15,7",    "j481ap",   0x10, 0x8120, "iPad (A16, WiFi)" },
-	{ "iPad15,8",    "j482ap",   0x12, 0x8120, "iPad (A16, Cellular)" },
-	{ "iPad16,1",    "j410ap",   0x08, 0x8130, "iPad mini (A17 Pro, WiFi)" },
-	{ "iPad16,2",    "j411ap",   0x0A, 0x8130, "iPad mini (A17 Pro, Cellular)" },
-	{ "iPad16,3",    "j717ap",   0x08, 0x8132, "iPad Pro 11-inch (M4, WiFi)" },
-	{ "iPad16,4",    "j718ap",   0x0A, 0x8132, "iPad Pro 11-inch (M4, Cellular)" },
-	{ "iPad16,5",    "j720ap",   0x0C, 0x8132, "iPad Pro 13-inch (M4, WiFi)" },
-	{ "iPad16,6",    "j721ap",   0x0E, 0x8132, "iPad Pro 13-inch (M4, Cellular)" },
-	{ "iPad16,8",    "j707ap",   0x10, 0x8132, "iPad Air 11-inch (M4, WiFi)" },
-	{ "iPad16,9",    "j708ap",   0x12, 0x8132, "iPad Air 11-inch (M4, Cellular)" },
-	{ "iPad16,10",   "j737ap",   0x14, 0x8132, "iPad Air 13-inch (M4, WiFi)" },
-	{ "iPad16,11",   "j738ap",   0x16, 0x8132, "iPad Air 13-inch (M4, Cellular)" },
-	{ "iPad17,1",    "j817ap",   0x08, 0x8142, "iPad Pro 11-inch (M5, WiFi)" },
-	{ "iPad17,2",    "j818ap",   0x0A, 0x8142, "iPad Pro 11-inch (M5, Cellular)" },
-	{ "iPad17,3",    "j820ap",   0x0C, 0x8142, "iPad Pro 13-inch (M5, WiFi)" },
-	{ "iPad17,4",    "j821ap",   0x0E, 0x8142, "iPad Pro 13-inch (M5, Cellular)" },
-	/* Apple TV */
-	{ "AppleTV2,1",  "k66ap",    0x10, 0x8930, "Apple TV 2" },
-	{ "AppleTV3,1",  "j33ap",    0x08, 0x8942, "Apple TV 3" },
-	{ "AppleTV3,2",  "j33iap",   0x00, 0x8947, "Apple TV 3 (2013)" },
-	{ "AppleTV5,3",  "j42dap",   0x34, 0x7000, "Apple TV 4" },
-	{ "AppleTV6,2",  "j105aap",  0x02, 0x8011, "Apple TV 4K" },
-	{ "AppleTV11,1", "j305ap",   0x08, 0x8020, "Apple TV 4K (2nd gen)" },
-	{ "AppleTV14,1", "j255ap",   0x02, 0x8110, "Apple TV 4K (3rd gen)" },
-	/* HomePod */
-	{ "AudioAccessory1,1",  "b238aap",  0x38, 0x7000, "HomePod (1st gen)" },
-	{ "AudioAccessory1,2",  "b238ap",   0x1A, 0x7000, "HomePod (1st gen)" },
-	{ "AudioAccessory5,1",  "b520ap",   0x22, 0x8006, "HomePod mini" },
-	{ "AudioAccessory6,1",  "b620ap",   0x18, 0x8301, "HomePod (2nd gen)" },
-	/* Apple Watch */
-	{ "Watch1,1",    "n27aap",   0x02, 0x7002, "Apple Watch 38mm (1st gen)" },
-	{ "Watch1,2",    "n28aap",   0x04, 0x7002, "Apple Watch 42mm (1st gen)" },
-	{ "Watch2,6",    "n27dap",  0x02, 0x8002, "Apple Watch Series 1 (38mm)" },
-	{ "Watch2,7",    "n28dap",  0x04, 0x8002, "Apple Watch Series 1 (42mm)" },
-	{ "Watch2,3",    "n74ap",   0x0C, 0x8002, "Apple Watch Series 2 (38mm)" },
-	{ "Watch2,4",    "n75ap",   0x0E, 0x8002, "Apple Watch Series 2 (42mm)" },
-	{ "Watch3,1",    "n111sap", 0x1C, 0x8004, "Apple Watch Series 3 (38mm Cellular)" },
-	{ "Watch3,2",    "n111bap", 0x1E, 0x8004, "Apple Watch Series 3 (42mm Cellular)" },
-	{ "Watch3,3",    "n121sap", 0x18, 0x8004, "Apple Watch Series 3 (38mm)" },
-	{ "Watch3,4",    "n121bap", 0x1A, 0x8004, "Apple Watch Series 3 (42mm)" },
-	{ "Watch4,1",    "n131sap", 0x08, 0x8006, "Apple Watch Series 4 (40mm)" },
-	{ "Watch4,2",    "n131bap", 0x0A, 0x8006, "Apple Watch Series 4 (44mm)" },
-	{ "Watch4,3",    "n141sap", 0x0C, 0x8006, "Apple Watch Series 4 (40mm Cellular)" },
-	{ "Watch4,4",    "n141bap", 0x0E, 0x8006, "Apple Watch Series 4 (44mm Cellular)" },
-	{ "Watch5,1",    "n144sap", 0x10, 0x8006, "Apple Watch Series 5 (40mm)" },
-	{ "Watch5,2",    "n144bap", 0x12, 0x8006, "Apple Watch Series 5 (44mm)" },
-	{ "Watch5,3",    "n146sap", 0x14, 0x8006, "Apple Watch Series 5 (40mm Cellular)" },
-	{ "Watch5,4",    "n146bap", 0x16, 0x8006, "Apple Watch Series 5 (44mm Cellular)" },
-	{ "Watch5,9",    "n140sap", 0x28, 0x8006, "Apple Watch SE (40mm)" },
-	{ "Watch5,10",   "n140bap", 0x2A, 0x8006, "Apple Watch SE (44mm)" },
-	{ "Watch5,11",   "n142sap", 0x2C, 0x8006, "Apple Watch SE (40mm Cellular)" },
-	{ "Watch5,12",   "n142bap", 0x2E, 0x8006, "Apple Watch SE (44mm Cellular)" },
-	{ "Watch6,1",    "n157sap", 0x08, 0x8301, "Apple Watch Series 6 (40mm)" },
-	{ "Watch6,2",    "n157bap", 0x0A, 0x8301, "Apple Watch Series 6 (44mm)" },
-	{ "Watch6,3",    "n158sap", 0x0C, 0x8301, "Apple Watch Series 6 (40mm Cellular)" },
-	{ "Watch6,4",    "n158bap", 0x0E, 0x8301, "Apple Watch Series 6 (44mm Cellular)" },
-	{ "Watch6,6",    "n187sap", 0x10, 0x8301, "Apple Watch Series 7 (41mm)" },
-	{ "Watch6,7",    "n187bap", 0x12, 0x8301, "Apple Watch Series 7 (45mm)" },
-	{ "Watch6,8",    "n188sap", 0x14, 0x8301, "Apple Watch Series 7 (41mm Cellular)" },
-	{ "Watch6,9",    "n188bap", 0x16, 0x8301, "Apple Watch Series 7 (45mm Cellular)" },
-	{ "Watch6,10",   "n143sap", 0x28, 0x8301, "Apple Watch SE 2 (40mm)" },
-	{ "Watch6,11",   "n143bap", 0x2A, 0x8301, "Apple Watch SE 2 (44mm)" },
-	{ "Watch6,12",   "n149sap", 0x2C, 0x8301, "Apple Watch SE 2 (40mm Cellular)" },
-	{ "Watch6,13",   "n149bap", 0x2E, 0x8301, "Apple Watch SE 2 (44mm Cellular)" },
-	{ "Watch6,14",   "n197sap", 0x30, 0x8301, "Apple Watch Series 8 (41mm)" },
-	{ "Watch6,15",   "n197bap", 0x32, 0x8301, "Apple Watch Series 8 (45mm)" },
-	{ "Watch6,16",   "n198sap", 0x34, 0x8301, "Apple Watch Series 8 (41mm Cellular)" },
-	{ "Watch6,17",   "n198bap", 0x36, 0x8301, "Apple Watch Series 8 (45mm Cellular)" },
-	{ "Watch6,18",   "n199ap",  0x26, 0x8301, "Apple Watch Ultra" },
-	{ "Watch7,1",    "n207sap", 0x08, 0x8310, "Apple Watch Series 9 (41mm)" },
-	{ "Watch7,2",    "n207bap", 0x0A, 0x8310, "Apple Watch Series 9 (45mm)" },
-	{ "Watch7,3",    "n208sap", 0x0C, 0x8310, "Apple Watch Series 9 (41mm Cellular)" },
-	{ "Watch7,4",    "n208bap", 0x0E, 0x8310, "Apple Watch Series 9 (45mm Cellular)" },
-	{ "Watch7,5",    "n210ap",  0x02, 0x8310, "Apple Watch Ultra 2" },
-	{ "Watch7,8",    "n217sap", 0x10, 0x8310, "Apple Watch Series 10 (42mm)" },
-	{ "Watch7,9",    "n217bap", 0x12, 0x8310, "Apple Watch Series 10 (46mm)" },
-	{ "Watch7,10",   "n218sap", 0x14, 0x8310, "Apple Watch Series 10 (42mm Cellular)" },
-	{ "Watch7,11",   "n218bap", 0x16, 0x8310, "Apple Watch Series 10 (46mm Cellular)" },
-	{ "Watch7,12",   "n230ap",  0x22, 0x8310, "Apple Watch Ultra 3" },
-	{ "Watch7,13",   "n243sap", 0x28, 0x8310, "Apple Watch SE 3 (40mm)" },
-	{ "Watch7,14",   "n243bap", 0x2A, 0x8310, "Apple Watch SE 3 (44mm)" },
-	{ "Watch7,15",   "n244sap", 0x2C, 0x8310, "Apple Watch SE 3 (40mm Cellular)" },
-	{ "Watch7,16",   "n244bap", 0x2E, 0x8310, "Apple Watch SE 3 (44mm Cellular)" },
-	{ "Watch7,17",   "n227sap", 0x18, 0x8310, "Apple Watch Series 11 (42mm)" },
-	{ "Watch7,18",   "n227bap", 0x1A, 0x8310, "Apple Watch Series 11 (46mm)" },
-	{ "Watch7,19",   "n228sap", 0x1C, 0x8310, "Apple Watch Series 11 (42mm Cellular)" },
-	{ "Watch7,20",   "n228bap", 0x1E, 0x8310, "Apple Watch Series 11 (46mm Cellular)" },
-	{ "Watch8,1",    "n240ap",  0x02, 0x8320, "Apple Watch Ultra 4" },
-	{ "Watch8,2",    "n237sap", 0x08, 0x8320, "Apple Watch Series 12 (42mm)" },
-	{ "Watch8,3",    "n237bap", 0x0A, 0x8320, "Apple Watch Series 12 (46mm)" },
-	{ "Watch8,4",    "n238sap", 0x0C, 0x8320, "Apple Watch Series 12 (42mm Cellular)" },
-	{ "Watch8,5",    "n238bap", 0x0E, 0x8320, "Apple Watch Series 12 (46mm Cellular)" },
-	/* Apple Silicon Macs */
-	{ "ADP3,2",         "j273aap", 0x42, 0x8027, "Developer Transition Kit (2020)" },
-	{ "Macmini9,1",	    "j274ap",  0x22, 0x8103, "Mac mini (M1, 2020)" },
-	{ "MacBookPro17,1", "j293ap",  0x24, 0x8103, "MacBook Pro (M1, 13-inch, 2020)" },
-	{ "MacBookPro18,1", "j316sap", 0x0A, 0x6000, "MacBook Pro (M1 Pro, 16-inch, 2021)" },
-	{ "MacBookPro18,2", "j316cap", 0x0A, 0x6001, "MacBook Pro (M1 Max, 16-inch, 2021)" },
-	{ "MacBookPro18,3", "j314sap", 0x08, 0x6000, "MacBook Pro (M1 Pro, 14-inch, 2021)" },
-	{ "MacBookPro18,4", "j314cap", 0x08, 0x6001, "MacBook Pro (M1 Max, 14-inch, 2021)" },
-	{ "MacBookAir10,1", "j313ap",  0x26, 0x8103, "MacBook Air (M1, 2020)" },
-	{ "iMac21,1",       "j456ap",  0x28, 0x8103, "iMac 24-inch (M1, Two Ports, 2021)" },
-	{ "iMac21,2",       "j457ap",  0x2A, 0x8103, "iMac 24-inch (M1, Four Ports, 2021)" },
-	{ "Mac13,1",        "j375cap", 0x04, 0x6001, "Mac Studio (M1 Max, 2022)" },
-	{ "Mac13,2",        "j375dap", 0x0C, 0x6002, "Mac Studio (M1 Ultra, 2022)" },
-	{ "Mac14,2",        "j413ap",  0x28, 0x8112, "MacBook Air (M2, 2022)" },
-	{ "Mac14,7",        "j493ap",  0x2A, 0x8112, "MacBook Pro (M2, 13-inch, 2022)" },
-	{ "Mac14,3",        "j473ap",  0x24, 0x8112, "Mac mini (M2, 2023)" },
-	{ "Mac14,5",        "j414cap", 0x04, 0x6021, "MacBook Pro (14-inch, M2 Max, 2023)" },
-	{ "Mac14,6",        "j416cap", 0x06, 0x6021, "MacBook Pro (16-inch, M2 Max, 2023)" },
-	{ "Mac14,8",        "j180dap", 0x08, 0x6022, "Mac Pro (2023)" },
-	{ "Mac14,9",        "j414sap", 0x04, 0x6020, "MacBook Pro (14-inch, M2 Pro, 2023)" },
-	{ "Mac14,10",       "j416sap", 0x06, 0x6020, "MacBook Pro (16-inch, M2 Pro, 2023)" },
-	{ "Mac14,12",       "j474sap", 0x02, 0x6020, "Mac mini (M2 Pro, 2023)" },
-	{ "Mac14,13",       "j475cap", 0x0A, 0x6021, "Mac Studio (M2 Max, 2023)" },
-	{ "Mac14,14",       "j475dap", 0x0A, 0x6022, "Mac Studio (M2 Ultra, 2023)" },
-	{ "Mac14,15",       "j415ap",  0x2E, 0x8112, "MacBook Air (M2, 15-inch, 2023)" },
-	{ "Mac15,3",        "j504ap",  0x22, 0x8122, "MacBook Pro (14-inch, M3, Nov 2023)" },
-	{ "Mac15,4",        "j433ap",  0x28, 0x8122, "iMac 24-inch (M3, Two Ports, 2023)" },
-	{ "Mac15,5",        "j434ap",  0x2A, 0x8122, "iMac 24-inch (M3, Four Ports, 2023)" },
-	{ "Mac15,6",        "j514sap", 0x04, 0x6030, "MacBook Pro (14-inch, M3 Pro, Nov 2023)" },
-	{ "Mac15,7",        "j516sap", 0x06, 0x6030, "MacBook Pro (16-inch, M3 Pro, Nov 2023)" },
-	{ "Mac15,8",        "j514cap", 0x44, 0x6031, "MacBook Pro (14-inch, M3 Max, Nov 2023)" },
-	{ "Mac15,9",        "j516cap", 0x46, 0x6031, "MacBook Pro (16-inch, M3 Max, Nov 2023)" },
-	{ "Mac15,10",       "j514map", 0x44, 0x6034, "MacBook Pro (14-inch, M3 Max, Nov 2023)" },
-	{ "Mac15,11",       "j516map", 0x46, 0x6034, "MacBook Pro (16-inch, M3 Max, Nov 2023)" },
-	{ "Mac15,12",       "j613ap",  0x30, 0x8122, "MacBook Air (13-inch, M3, 2024)" },
-	{ "Mac15,13",       "j615ap",  0x32, 0x8122, "MacBook Air (15-inch, M3, 2024)" },
-	{ "Mac15,14",       "j575dap", 0x44, 0x6032, "Mac Studio (M3 Ultra, 2025)" },
-	{ "Mac16,1",        "j604ap",  0x22, 0x8132, "MacBook Pro (14-inch, M4, Nov 2024)" },
-	{ "Mac16,2",        "j623ap",  0x24, 0x8132, "iMac 24-inch (M4, Two Ports, 2024)" },
-	{ "Mac16,3",        "j624ap",  0x26, 0x8132, "iMac 24-inch (M4, Four Ports, 2024)" },
-	{ "Mac16,5",        "j616cap", 0x06, 0x6041, "MacBook Pro (16-inch, M4 Max, Nov 2024)" },
-	{ "Mac16,6",        "j614cap", 0x04, 0x6041, "MacBook Pro (14-inch, M4 Max, Nov 2024)" },
-	{ "Mac16,7",        "j616sap", 0x06, 0x6040, "MacBook Pro (16-inch, M4 Pro, Nov 2024)" },
-	{ "Mac16,8",        "j614sap", 0x04, 0x6040, "MacBook Pro (14-inch, M4 Pro, Nov 2024)" },
-	{ "Mac16,9",        "j575cap", 0x02, 0x6041, "Mac Studio (M4 Max, 2025)" },
-	{ "Mac16,10",       "j773gap", 0x2A, 0x8132, "Mac mini (M4, 2024)" },
-	{ "Mac16,11",       "j773sap", 0x02, 0x6040, "Mac mini (M4 Pro, 2024)" },
-	{ "Mac16,12",       "j713ap",  0x2C, 0x8132, "MacBook Air (13-inch, M4, 2025)" },
-	{ "Mac16,13",       "j715ap",  0x2E, 0x8132, "MacBook Air (15-inch, M4, 2025)" },
-	{ "Mac17,2",        "j704ap",  0x22, 0x8142, "MacBook Pro (14-inch, M5, 2025)" },
-	{ "Mac17,3",        "j813ap",  0x24, 0x8142, "MacBook Air (13-inch, M5, 2026)" },
-	{ "Mac17,4",        "j815ap",  0x26, 0x8142, "MacBook Air (15-inch, M5, 2026)" },
-	{ "Mac17,5",        "j700ap",  0x64, 0x8140, "MacBook Neo" },
-	{ "Mac17,6",        "j716cap", 0x0E, 0x6050, "MacBook Pro (16-inch, M5 Max, 2026)" },
-	{ "Mac17,7",        "j714cap", 0x0A, 0x6050, "MacBook Pro (14-inch, M5 Max, 2026)" },
-	{ "Mac17,8",        "j716sap", 0x0C, 0x6050, "MacBook Pro (16-inch, M5 Pro, 2026)" },
-	{ "Mac17,9",        "j714sap", 0x08, 0x6050, "MacBook Pro (14-inch, M5 Pro, 2026)" },
-	{ "Mac17,14",       "j775cap", 0x10, 0x6050, "Mac Studio (M5 Max, 2026)" },
-	{ "Mac17,15",       "j775dap", 0x12, 0x6050, "Mac Studio (M5 Ultra, 2026)" },
-	{ "Mac17,16",       "j873sap", 0x02, 0x6050, "Mac mini (M5 Pro, 2026)" },
-	{ "Mac18,5",        "j873gap", 0x24, 0x6050, "Mac mini (M6, 2026)" },
-	/* Apple Silicon VMs (supported by Virtualization.framework on macOS 12) */
-	{ "VirtualMac2,1",  "vma2macosap",  0x20, 0xFE00, "Apple Virtual Machine 1" },
-	/* Apple T2 Coprocessor */
-	{ "iBridge2,1",	 "j137ap",   0x0A, 0x8012, "Apple T2 iMacPro1,1 (j137)" },
-	{ "iBridge2,3",	 "j680ap",   0x0B, 0x8012, "Apple T2 MacBookPro15,1 (j680)" },
-	{ "iBridge2,4",	 "j132ap",   0x0C, 0x8012, "Apple T2 MacBookPro15,2 (j132)" },
-	{ "iBridge2,5",	 "j174ap",   0x0E, 0x8012, "Apple T2 Macmini8,1 (j174)" },
-	{ "iBridge2,6",	 "j160ap",   0x0F, 0x8012, "Apple T2 MacPro7,1 (j160)" },
-	{ "iBridge2,7",	 "j780ap",   0x07, 0x8012, "Apple T2 MacBookPro15,3 (j780)" },
-	{ "iBridge2,8",	 "j140kap",  0x17, 0x8012, "Apple T2 MacBookAir8,1 (j140k)" },
-	{ "iBridge2,10", "j213ap",   0x18, 0x8012, "Apple T2 MacBookPro15,4 (j213)" },
-	{ "iBridge2,12", "j140aap",  0x37, 0x8012, "Apple T2 MacBookAir8,2 (j140a)" },
-	{ "iBridge2,14", "j152fap",  0x3A, 0x8012, "Apple T2 MacBookPro16,1 (j152f)" },
-	{ "iBridge2,15", "j230kap",  0x3F, 0x8012, "Apple T2 MacBookAir9,1 (j230k)" },
-	{ "iBridge2,16", "j214kap",  0x3E, 0x8012, "Apple T2 MacBookPro16,2 (j214k)" },
-	{ "iBridge2,19", "j185ap",   0x22, 0x8012, "Apple T2 iMac20,1 (j185)" },
-	{ "iBridge2,20", "j185fap",  0x23, 0x8012, "Apple T2 iMac20,2 (j185f)" },
-	{ "iBridge2,21", "j223ap",   0x3B, 0x8012, "Apple T2 MacBookPro16,3 (j223)" },
-	{ "iBridge2,22", "j215ap",   0x38, 0x8012, "Apple T2 MacBookPro16,4 (j215)" },
-	/* Lightning Video Adapters */
-	{ "iAccy1,1", "b137ap", 0x00, 0x8747, "Lightning Digital AV Adapter" },
-	{ "iAccy1,2", "b165ap", 0x02, 0x8747, "Lightning to VGA Adapter" },
-	/* Apple Displays */
-	{ "AppleDisplay2,1", "j327ap", 0x22, 0x8030, "Studio Display" },
-	{ "AppleDisplay18,1", "j427ap", 0x02, 0x8150, "Studio Display XDR" },
-	{ "AppleDisplay18,2", "j527ap", 0x04, 0x8150, "Studio Display (2026)" },
-	/* Apple Vision Pro */
-	{ "RealityDevice14,1", "n301ap", 0x42, 0x8112, "Apple Vision Pro" },
-	{ "RealityDevice17,1", "n301aap", 0x42, 0x8142, "Apple Vision Pro (M5)" },
-	/* Private Cloud Compute Research Environment */
-	{ "iPhone99,11", "vresearch101ap", 0x90, 0xFE01, "iPhone 99,11" },
-	{ NULL,          NULL,         -1,     -1, NULL }
-};
 
 #ifndef USE_DUMMY
 static unsigned int crc32_lookup_t1[256] = {
@@ -732,6 +402,7 @@ static libusb_context* irecv_hotplug_ctx = NULL;
 
 static void _irecv_deinit(void)
 {
+	irecv_devicedb_cleanup();
 #ifndef USE_DUMMY
 #ifndef _WIN32
 #ifndef HAVE_IOKIT
@@ -748,9 +419,10 @@ static void _irecv_deinit(void)
 
 INITIALIZER(_irecv_init)
 {
+	irecv_devicedb_init();
 	char* dbglvl = getenv("LIBIRECOVERY_DEBUG_LEVEL");
 	if (dbglvl) {
-		libirecovery_debug = (int)strtol(dbglvl, NULL, 0);
+		libirecovery_debug = strtol(dbglvl, NULL, 0);
 		irecv_set_debug_level(libirecovery_debug);
 	}
 #ifndef USE_DUMMY
@@ -761,6 +433,10 @@ INITIALIZER(_irecv_init)
 #endif
 	collection_init(&listeners);
 	mutex_init(&listener_mutex);
+#ifdef HAVE_KIS_LINKS
+	collection_init(&kis_links);
+	mutex_init(&kis_links_mutex);
+#endif
 #endif
 	atexit(_irecv_deinit);
 }
@@ -814,8 +490,52 @@ static int iokit_get_string_descriptor_ascii(irecv_client_t client, uint8_t desc
 }
 #endif
 
+#if !defined(_WIN32) && !defined(HAVE_IOKIT)
+/* Fetch a string descriptor with libirecovery's own USB_TIMEOUT and a few
+ * retries. libusb_get_string_descriptor_ascii() hardcodes a 1 s timeout, which
+ * some parts miss: the Apple T1/iBridge in recovery answers this control
+ * transfer only intermittently and well beyond 1 s, returning
+ * LIBUSB_ERROR_TIMEOUT (-7). Losing that read costs us the device identity AND
+ * the AP/SEP nonces, so it is worth waiting for. */
+static int irecv_get_string_descriptor_ascii_slow(irecv_client_t client, uint8_t desc_index, unsigned char *buffer, int size)
+{
+	unsigned char data[256];
+	int attempt, di, si, ret = -1;
+
+	for (attempt = 0; attempt < 3; attempt++) {
+		memset(data, 0, sizeof(data));
+		memset(buffer, 0, size);
+
+		ret = irecv_usb_control_transfer(client, 0x80, 0x06, (0x03 << 8) | desc_index, 0,
+		                                 data, sizeof(data) - 1, USB_TIMEOUT);
+		if (ret < 0) {
+			debug("%s: attempt %d: control transfer failed (%d)\n", __func__, attempt + 1, ret);
+			continue;
+		}
+		if (data[1] != 0x03 || data[0] > ret) {
+			debug("%s: attempt %d: malformed descriptor\n", __func__, attempt + 1);
+			ret = -1;
+			continue;
+		}
+		for (di = 0, si = 2; si < data[0]; si += 2) {
+			if (di >= (size - 1)) break;
+			buffer[di++] = data[si + 1] ? '?' : data[si];
+		}
+		buffer[di] = 0;
+		debug("%s: got %d bytes on attempt %d\n", __func__, di, attempt + 1);
+		return di;
+	}
+	return ret;
+}
+#endif
+
 static int irecv_get_string_descriptor_ascii(irecv_client_t client, uint8_t desc_index, unsigned char * buffer, int size)
 {
+#ifdef HAVE_KIS_LINKS
+	if (client->rsm_session) {
+		return rsm_string(client->kis, client->rsm_session, desc_index, buffer, size);
+	}
+#endif
 #ifndef _WIN32
 	if (client && client->is_vphone_socket) {
 		unsigned char data[256];
@@ -842,7 +562,10 @@ static int irecv_get_string_descriptor_ascii(irecv_client_t client, uint8_t desc
 #ifdef HAVE_IOKIT
 	return iokit_get_string_descriptor_ascii(client, desc_index, buffer, size);
 #else
-	return libusb_get_string_descriptor_ascii(client->handle, desc_index, buffer, size);
+	int r = libusb_get_string_descriptor_ascii(client->handle, desc_index, buffer, size);
+	if (r >= 0) return r;
+	debug("%s: libusb helper failed (%d); retrying with USB_TIMEOUT\n", __func__, r);
+	return irecv_get_string_descriptor_ascii_slow(client, desc_index, buffer, size);
 #endif
 #else
 	irecv_error_t ret;
@@ -889,8 +612,12 @@ static void irecv_load_device_info_from_iboot_string(irecv_client_t client, cons
 	if (ptr != NULL) {
 		sscanf(ptr, "CPID:%x", &client->device_info.cpid);
 		client->device_info.have_cpid = 1;
-	} else {
-		// early iOS 1 doesn't identify itself
+	} else if (iboot_string[0] != '\0') {
+		// early iOS 1 doesn't identify itself. Only assume that when the
+		// device actually said something; an EMPTY string means the
+		// descriptor read failed, and silently claiming to be an 0x8900
+		// part then mis-identifies every modern device (e.g. an Apple T1
+		// reports CPID:8002 but would come back as an iPhone 2G).
 		client->device_info.cpid = 0x8900;
 	}
 
@@ -974,7 +701,7 @@ static void irecv_load_device_info_from_iboot_string(irecv_client_t client, cons
 
 static void irecv_copy_nonce_with_tag_from_buffer(const char* tag, unsigned char** nonce, unsigned int* nonce_size, const char *buf)
 {
-	int taglen = (int)strlen(tag);
+	int taglen = strlen(tag);
 	int nlen = 0;
 	const char* nonce_string = NULL;
 	const char* p = buf;
@@ -990,9 +717,9 @@ static void irecv_copy_nonce_with_tag_from_buffer(const char* tag, unsigned char
 		if (strncmp(colon-taglen, tag, taglen) == 0) {
 			p = colon+1;
 			if (!space) {
-				nlen = (int)strlen(p);
+				nlen = strlen(p);
 			} else {
-				nlen = (int)(space-p);
+				nlen = space-p;
 			}
 			nonce_string = p;
 			nlen/=2;
@@ -1061,6 +788,1172 @@ static void irecv_copy_nonce_with_tag(irecv_client_t client, const char* tag, un
 	irecv_copy_nonce_with_tag_from_buffer(tag,nonce,nonce_size,buf);
 }
 
+#ifdef HAVE_KIS_LINKS
+/*
+ * Debug USB links, and iBoot recovery over RSM.
+ *
+ * A Mac with Debug USB on its port shows one KIS device (05ac:1881) for as long
+ * as Debug USB stays on, whatever runs on the Mac. Its doorbell block, RSM
+ * portal registers 0x100 to 0x1ff, says what is behind it: the bootrom's DFU
+ * (magic "aDFU", the block irecv_kis_load_device_info parses, which holds the
+ * device's identity) or RSM channels ("RSM1"). An iBoot with no USB device of
+ * its own presents recovery mode as an ordinary iBoot USB device carried by an
+ * RSM channel of type 2. In RSM mode the doorbells hold no identity: the
+ * tunnelled device's serial can only be read through its channel.
+ *
+ * A KIS interface can be claimed by one process at a time, and the doorbells
+ * can only be read while it is claimed. A process has one link per device,
+ * shared by the clients opened on it and by the device event thread, and
+ * holds the claim while a client has the link open. The event thread
+ * otherwise only looks: it claims the device, reads the doorbells and lets go,
+ * passing over a device another process holds (it enables a device once if
+ * its doorbells don't read back). It never writes to a channel;
+ * a recovery stage is announced with the identity this process last read for
+ * the device, from its DFU block or through a client, or not at all.
+ *
+ * When the last client of a link closes after sending requests that can end
+ * the device's stage (uploads, commands), the event thread keeps the claim for
+ * a moment. If the stage ends, it keeps it until a client of this process
+ * opens the next stage, the device leaves recovery, or a deadline passes, so
+ * that no other process opens the next stage's channel in between.
+ *
+ * RSM 1.x, channel c: configuration in doorbell 0x10+c (type in bits 24-31,
+ * ring sizes 0x800 << n with n in bits 4-7 for device to host and 0-3 for host
+ * to device), ring addresses in 0x20+2c (host to device) and 0x40+2c, and the
+ * producers' offsets in 0x60+c (written by the host) and 0x70+c (by the
+ * device): the head in words in bits 0-23, and in bits 24-31 how far the
+ * producer has read the other ring, in 1/256ths of it. A new boot stage
+ * reinitialises its channel, which clears both offsets. A ring holds commands:
+ * a word with the stream in bits 24-31 and the length in bits 0-23, then the
+ * payload padded to a word. A recovery channel opens with an empty command on
+ * stream 0x80. Stream 0x00 is EP0: the host sends the SETUP, then any OUT data
+ * as a command of its own; the device answers an IN request with its data
+ * (possibly none), then any request with a one-byte status (0 done, 1
+ * stalled). Stream 0x04 is bulk OUT to EP 0x04; as on USB, a transfer ends
+ * at a short packet, so an empty command ends one whose length is a multiple
+ * of 512.
+ */
+
+#define KIS_CMD_PCR 0
+#define KIS_CMD_PCW 1
+#define KIS_CMD_PAR 2
+#define KIS_CMD_PAW 3
+#define KIS_HEADER_SIZE 12
+#define KIS_TRAILER_SIZE 8
+#define KIS_ADDRESS_SPACE 0x0D
+#define KIS_MAX_DATA 0x10000
+/* Whole packets, so a read for the longest reply cannot overflow. */
+#define KIS_LINK_BUFFER (KIS_MAX_DATA + 0x400)
+#define KIS_INDEX_PORTALS 0x16
+#define KIS_PORTALS_VAL 0x30000
+#define KIS_DFU_INFO_SIZE 0x300
+/* A look at a device: how long a read may take, and how often to look at a
+ * device no client of this process has open (in event thread polls). */
+#define KIS_LOOK_TIMEOUT 1000
+#define KIS_LOOK_POLLS 5
+/* A client open passes over other processes' looks. */
+#define KIS_OPEN_ATTEMPTS 10
+#define KIS_OPEN_RETRY_MS 50
+/* How long the claim is kept after a client that sent stage-ending requests
+ * closes, and after the stage then ends. */
+#define KIS_LINGER_MS 2000
+#define KIS_HANDOFF_MS 60000
+
+#define RSM_INDEX_TIMEOUT 0x0A
+#define RSM_TIMEOUT_VAL 288000
+#define RSM_DOORBELLS 0x100
+#define RSM_DOORBELL_COUNT 256
+#define RSM_MAGIC 0x52534D31
+#define RSM_TYPE_RECOVERY 2
+#define RSM_STREAM_EP0 0x00
+#define RSM_STREAM_BULK 0x04
+#define RSM_STREAM_OPEN 0x80
+#define RSM_BULK_CHUNK 0x8000
+#define RSM_RX_BUFFER (KIS_MAX_DATA + 0x100)
+#define RSM_CHECK_MS 100
+
+enum kis_state {
+	KIS_STATE_FAILED,   /* the doorbells could not be read */
+	KIS_STATE_EMPTY,    /* nothing behind them, as between boot stages */
+	KIS_STATE_OTHER,    /* neither DFU nor a recovery channel */
+	KIS_STATE_DFU,
+	KIS_STATE_RECOVERY,
+};
+
+/* What the doorbells show. */
+struct kis_look {
+	enum kis_state state;
+	/* KIS_STATE_DFU */
+	uint16_t mode;
+	char serial[256];
+	/* KIS_STATE_RECOVERY: the first recovery channel */
+	unsigned int chan;
+	uint32_t cfg;
+	uint64_t h2d;
+	uint64_t d2h;
+	uint32_t host;
+	uint32_t dev;
+};
+
+struct kis_link {
+	/* Lifetime: under kis_links_mutex. */
+	uint32_t location;
+	int refs;
+	int clients;
+	/* 1: a reference is kept for the event thread across a stage change; 2: it has taken it. */
+	int retained;
+	/* A client sent a request that can end the device's stage. */
+	int drove;
+	/* Transport: one KIS request at a time. */
+	mutex_t lock;
+	int dead; /* set under lock and kis_links_mutex */
+	int enabled;
+	uint16_t seq;
+	uint16_t packet;
+	uint8_t *out;
+	uint8_t *in;
+	libusb_device_handle *handle;
+	/* The recovery session, while session is nonzero: changed under xfer and
+	 * lock, read under either. xfer: one recovery transfer at a time. */
+	mutex_t xfer;
+	unsigned int session;
+	unsigned int sessions;
+	unsigned int chan;
+	uint64_t h2d;
+	uint64_t d2h;
+	uint32_t h2d_len;
+	uint32_t d2h_len;
+	uint32_t head;
+	uint32_t tail;
+	uint32_t bell;
+	uint32_t dev_head;
+	uint32_t dev_cons;
+	uint64_t checked;
+	uint8_t *rx;
+	uint32_t rx_len;
+	uint16_t pid;
+	char serial[256];
+};
+
+static uint32_t kis_get32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void kis_put32(uint8_t *p, uint32_t v)
+{
+	p[0] = v & 0xFF;
+	p[1] = (v >> 8) & 0xFF;
+	p[2] = (v >> 16) & 0xFF;
+	p[3] = (v >> 24) & 0xFF;
+}
+
+static uint64_t kis_now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void kis_sleep_ms(unsigned int ms)
+{
+	usleep(ms * 1000);
+}
+
+/* Caller holds link->lock. */
+static void kis_link_set_dead(struct kis_link *link)
+{
+	mutex_lock(&kis_links_mutex);
+	link->dead = 1;
+	mutex_unlock(&kis_links_mutex);
+}
+
+/* Caller holds link->lock. */
+static irecv_error_t kis_link_bulk(struct kis_link *link, uint8_t ep, uint8_t *buf, int len, int *done, unsigned int timeout)
+{
+	int ret = libusb_bulk_transfer(link->handle, ep, buf, len, done, timeout);
+	switch (ret) {
+	case 0:
+		return IRECV_E_SUCCESS;
+	case LIBUSB_ERROR_TIMEOUT:
+		return IRECV_E_TIMEOUT;
+	case LIBUSB_ERROR_NO_DEVICE:
+		kis_link_set_dead(link);
+		return IRECV_E_NO_DEVICE;
+	default:
+		debug("%s: endpoint %02x: %s\n", __func__, ep, libusb_error_name(ret));
+		if (ret == LIBUSB_ERROR_PIPE) {
+			libusb_clear_halt(link->handle, ep);
+		}
+		return IRECV_E_USB_STATUS;
+	}
+}
+
+/* Send the request built in link->out and read its reply, at most reply_max
+ * bytes, into link->in, passing over replies to earlier requests. The device
+ * takes a transfer as ended by a short packet, so a request that fills its
+ * last packet is followed by an empty one, and a reply that fills its last
+ * packet is read by its length. Caller holds link->lock. */
+static irecv_error_t kis_link_exchange(struct kis_link *link, uint32_t out_len, uint32_t reply_max, uint32_t *in_len, unsigned int timeout)
+{
+	uint8_t portal = link->out[3];
+	uint8_t ep = (portal == KIS_PORTAL_CONFIG) ? 1 : 3;
+	uint16_t seq = ++link->seq;
+	uint32_t want = (reply_max + link->packet - 1) / link->packet * link->packet;
+	int done = 0;
+
+	if (link->dead) {
+		return IRECV_E_NO_DEVICE;
+	}
+	link->out[0] = seq & 0xFF;
+	link->out[1] = seq >> 8;
+	irecv_error_t err = kis_link_bulk(link, ep, link->out, (int)out_len, &done, timeout);
+	if (err != IRECV_E_SUCCESS) {
+		return err;
+	}
+	if ((uint32_t)done != out_len) {
+		return IRECV_E_USB_UPLOAD;
+	}
+	if (out_len % link->packet == 0) {
+		err = kis_link_bulk(link, ep, link->out, 0, &done, timeout);
+		if (err != IRECV_E_SUCCESS) {
+			return err;
+		}
+	}
+	if (want > KIS_LINK_BUFFER) {
+		want = KIS_LINK_BUFFER;
+	}
+	for (;;) {
+		err = kis_link_bulk(link, ep | 0x80, link->in, (int)want, &done, timeout);
+		if (err != IRECV_E_SUCCESS) {
+			return err;
+		}
+		if (done >= KIS_HEADER_SIZE + KIS_TRAILER_SIZE && link->in[3] == portal && (link->in[0] | (link->in[1] << 8)) == seq) {
+			break;
+		}
+		debug("%s: passing over a reply for portal %02x (%d bytes)\n", __func__, done > 3 ? link->in[3] : 0, done);
+	}
+	*in_len = (uint32_t)done;
+	return IRECV_E_SUCCESS;
+}
+
+/* One KIS request, answered with up to reply_data bytes: the reply's data is
+ * at link->in + KIS_HEADER_SIZE, and *size and *status come from its trailer.
+ * Caller holds link->lock. */
+static irecv_error_t kis_link_request(struct kis_link *link, uint8_t portal, uint32_t info, const uint8_t *args, uint32_t args_len, const uint8_t *data, uint32_t data_len, uint32_t reply_data, uint32_t *reply_len, uint32_t *size, uint32_t *status, unsigned int timeout)
+{
+	uint32_t len = args_len + data_len;
+	uint32_t in_len = 0;
+
+	if (KIS_HEADER_SIZE + len > KIS_LINK_BUFFER) {
+		return IRECV_E_INVALID_INPUT;
+	}
+	link->out[2] = 0xA0;
+	link->out[3] = portal;
+	kis_put32(link->out + 4, info);
+	kis_put32(link->out + 8, len);
+	if (args_len) {
+		memcpy(link->out + KIS_HEADER_SIZE, args, args_len);
+	}
+	if (data_len) {
+		memcpy(link->out + KIS_HEADER_SIZE + args_len, data, data_len);
+	}
+	irecv_error_t err = kis_link_exchange(link, KIS_HEADER_SIZE + len, KIS_HEADER_SIZE + reply_data + KIS_TRAILER_SIZE, &in_len, timeout);
+	if (err != IRECV_E_SUCCESS) {
+		return err;
+	}
+	*reply_len = in_len - KIS_HEADER_SIZE - KIS_TRAILER_SIZE;
+	*size = kis_get32(link->in + in_len - 8);
+	*status = kis_get32(link->in + in_len - 4);
+	return IRECV_E_SUCCESS;
+}
+
+/* A request built by the KIS DFU code, with its reply copied back whole. */
+static irecv_error_t kis_link_raw(struct kis_link *link, const void *req, size_t req_size, void *rpl, size_t *rpl_size)
+{
+	uint32_t in_len = 0;
+
+	if (req_size < KIS_HEADER_SIZE || req_size > KIS_LINK_BUFFER) {
+		return IRECV_E_INVALID_INPUT;
+	}
+	mutex_lock(&link->lock);
+	memcpy(link->out, req, req_size);
+	irecv_error_t err = kis_link_exchange(link, (uint32_t)req_size, (uint32_t)*rpl_size, &in_len, USB_TIMEOUT);
+	if (err == IRECV_E_SUCCESS) {
+		if (in_len < *rpl_size) {
+			*rpl_size = in_len;
+		}
+		memcpy(rpl, link->in, *rpl_size);
+	}
+	mutex_unlock(&link->lock);
+	return err;
+}
+
+/* Caller holds link->lock. */
+static irecv_error_t kis_link_write32(struct kis_link *link, uint8_t portal, uint16_t index, uint32_t value)
+{
+	uint8_t arg[4];
+	uint32_t reply_len, size, status;
+
+	kis_put32(arg, value);
+	return kis_link_request(link, portal, KIS_CMD_PCW | ((uint32_t)index << 8) | (1 << 18), arg, 4, NULL, 0, 0, &reply_len, &size, &status, USB_TIMEOUT);
+}
+
+/* Caller holds link->lock. */
+static irecv_error_t rsm_read_regs(struct kis_link *link, uint16_t index, uint32_t count, uint32_t *words, uint32_t *got, unsigned int timeout)
+{
+	uint32_t reply_len, size, status, i;
+
+	irecv_error_t err = kis_link_request(link, KIS_PORTAL_RSM, KIS_CMD_PCR | ((uint32_t)index << 8) | (count << 18), NULL, 0, NULL, 0, 4 * count, &reply_len, &size, &status, timeout);
+	if (err != IRECV_E_SUCCESS) {
+		return err;
+	}
+	*got = reply_len / 4;
+	if (*got > count) {
+		*got = count;
+	}
+	for (i = 0; i < *got; i++) {
+		words[i] = kis_get32(link->in + KIS_HEADER_SIZE + 4 * i);
+	}
+	return IRECV_E_SUCCESS;
+}
+
+/* Caller holds link->lock. */
+static irecv_error_t rsm_access(struct kis_link *link, int write, uint64_t address, uint8_t *data, uint32_t len)
+{
+	uint8_t args[12];
+	uint32_t reply_len, size, status;
+
+	kis_put32(args, (uint32_t)address);
+	kis_put32(args + 4, (uint32_t)(address >> 32));
+	kis_put32(args + 8, len);
+	irecv_error_t err = kis_link_request(link, KIS_PORTAL_RSM, (write ? KIS_CMD_PAW : KIS_CMD_PAR) | (KIS_ADDRESS_SPACE << 8), args, sizeof(args), write ? data : NULL, write ? len : 0, write ? 0 : len, &reply_len, &size, &status, USB_TIMEOUT);
+	if (err != IRECV_E_SUCCESS) {
+		return err;
+	}
+	if (size != len || (!write && reply_len < len)) {
+		debug("%s: %s %u bytes at %#" PRIx64 ": %u done, status %#x\n", __func__, write ? "write" : "read", len, address, size, status);
+		return IRECV_E_USB_STATUS;
+	}
+	if (!write) {
+		memcpy(data, link->in + KIS_HEADER_SIZE, len);
+	}
+	return IRECV_E_SUCCESS;
+}
+
+/* Read the device's offset doorbell. Caller holds link->lock. */
+static irecv_error_t rsm_poll(struct kis_link *link)
+{
+	uint32_t w = 0, got = 0;
+
+	irecv_error_t err = rsm_read_regs(link, RSM_DOORBELLS + 0x70 + link->chan, 1, &w, &got, USB_TIMEOUT);
+	if (err != IRECV_E_SUCCESS) {
+		return err;
+	}
+	if (got != 1 || ((w & 0xFFFFFF) << 2) >= link->d2h_len) {
+		link->session = 0;
+		return IRECV_E_NO_DEVICE;
+	}
+	link->dev_head = (w & 0xFFFFFF) << 2;
+	link->dev_cons = (w >> 24) * (link->h2d_len >> 8);
+	return IRECV_E_SUCCESS;
+}
+
+/* Whether the channel is still the one we opened: a new boot stage
+ * reinitialises it, which clears our offset doorbell. Caller holds link->lock. */
+static int rsm_alive(struct kis_link *link)
+{
+	uint32_t w = 0, got = 0;
+
+	link->checked = kis_now_ms();
+	if (rsm_read_regs(link, RSM_DOORBELLS + 0x60 + link->chan, 1, &w, &got, USB_TIMEOUT) != IRECV_E_SUCCESS || got != 1 || w != link->bell) {
+		debug("%s: channel %u reset\n", __func__, link->chan);
+		link->session = 0;
+		return 0;
+	}
+	return 1;
+}
+
+/* The longest command payload the host to device ring can take. Caller holds
+ * link->lock. */
+static uint32_t rsm_max_payload(struct kis_link *link)
+{
+	uint32_t room = link->h2d_len - (link->h2d_len >> 8);
+	if (room > KIS_MAX_DATA) {
+		room = KIS_MAX_DATA;
+	}
+	return (room - 4) & ~3U;
+}
+
+/* Queue one command for the device. Caller holds link->xfer. */
+static irecv_error_t rsm_send(struct kis_link *link, unsigned int session, uint8_t stream, const uint8_t *data, uint32_t len, unsigned int timeout)
+{
+	uint32_t total = 4 + ((len + 3) & ~3U);
+	uint64_t start = kis_now_ms();
+	unsigned int wait = 1;
+	irecv_error_t err = IRECV_E_SUCCESS;
+
+	if (len > KIS_MAX_DATA) {
+		return IRECV_E_INVALID_INPUT;
+	}
+	uint8_t *cmd = calloc(1, total);
+	if (!cmd) {
+		return IRECV_E_OUT_OF_MEMORY;
+	}
+	kis_put32(cmd, ((uint32_t)stream << 24) | len);
+	if (len) {
+		memcpy(cmd + 4, data, len);
+	}
+
+	mutex_lock(&link->lock);
+	for (;;) {
+		if (link->session != session) {
+			err = IRECV_E_NO_DEVICE;
+			break;
+		}
+		if (len > rsm_max_payload(link)) {
+			err = IRECV_E_INVALID_INPUT;
+			break;
+		}
+		/* A stage that ended while we were idle must not get our next write. */
+		uint64_t now = kis_now_ms();
+		if (now - link->checked >= RSM_CHECK_MS && !rsm_alive(link)) {
+			err = IRECV_E_NO_DEVICE;
+			break;
+		}
+		uint32_t granule = link->h2d_len >> 8;
+		uint32_t used = (link->head + link->h2d_len - link->dev_cons) % link->h2d_len;
+		if (used + total + granule <= link->h2d_len) {
+			break;
+		}
+		uint32_t before = link->dev_cons;
+		err = rsm_poll(link);
+		if (err != IRECV_E_SUCCESS) {
+			break;
+		}
+		if (link->dev_cons != before) {
+			wait = 1;
+			continue;
+		}
+		if (now - start > timeout) {
+			err = IRECV_E_TIMEOUT;
+			break;
+		}
+		mutex_unlock(&link->lock);
+		kis_sleep_ms(wait);
+		if (wait < 8) {
+			wait *= 2;
+		}
+		mutex_lock(&link->lock);
+	}
+	if (err == IRECV_E_SUCCESS) {
+		uint32_t off = link->head;
+		uint32_t first = link->h2d_len - off;
+		if (first > total) {
+			first = total;
+		}
+		err = rsm_access(link, 1, link->h2d + off, cmd, first);
+		if (err == IRECV_E_SUCCESS && first < total) {
+			err = rsm_access(link, 1, link->h2d, cmd + first, total - first);
+		}
+		if (err == IRECV_E_SUCCESS) {
+			uint8_t bell[4];
+			uint32_t reply_len, size, status;
+			link->head = (off + total) % link->h2d_len;
+			link->bell = (link->head >> 2) | ((link->tail / (link->d2h_len >> 8)) << 24);
+			kis_put32(bell, link->bell);
+			err = kis_link_request(link, KIS_PORTAL_RSM, KIS_CMD_PCW | ((uint32_t)(RSM_DOORBELLS + 0x60 + link->chan) << 8) | (1 << 18), bell, 4, NULL, 0, 0, &reply_len, &size, &status, USB_TIMEOUT);
+			if (err == IRECV_E_SUCCESS && size != 4) {
+				err = IRECV_E_USB_STATUS;
+			}
+		}
+		if (err != IRECV_E_SUCCESS) {
+			debug("%s: stream %02x: write failed, error %d\n", __func__, stream, err);
+			link->session = 0;
+		}
+	}
+	mutex_unlock(&link->lock);
+	free(cmd);
+	return err;
+}
+
+/* The next command from the device on any stream. Caller holds link->xfer. */
+static irecv_error_t rsm_recv(struct kis_link *link, unsigned int session, uint8_t *stream, uint8_t *buf, uint32_t cap, uint32_t *len, unsigned int timeout)
+{
+	uint64_t start = kis_now_ms();
+	unsigned int wait = 1;
+	irecv_error_t err = IRECV_E_SUCCESS;
+
+	mutex_lock(&link->lock);
+	for (;;) {
+		if (link->session != session) {
+			err = IRECV_E_NO_DEVICE;
+			break;
+		}
+		if (link->rx_len >= 4) {
+			uint32_t word = kis_get32(link->rx);
+			uint32_t n = word & 0xFFFFFF;
+			uint32_t total = 4 + ((n + 3) & ~3U);
+			if (total > RSM_RX_BUFFER) {
+				err = IRECV_E_USB_STATUS;
+				link->session = 0;
+				break;
+			}
+			if (link->rx_len >= total) {
+				*stream = word >> 24;
+				*len = n;
+				memcpy(buf, link->rx + 4, n < cap ? n : cap);
+				link->rx_len -= total;
+				memmove(link->rx, link->rx + total, link->rx_len);
+				break;
+			}
+		}
+		if (link->tail != link->dev_head) {
+			uint32_t n = (link->dev_head + link->d2h_len - link->tail) % link->d2h_len;
+			if (n > link->d2h_len - link->tail) {
+				n = link->d2h_len - link->tail;
+			}
+			if (n > RSM_RX_BUFFER - link->rx_len) {
+				n = RSM_RX_BUFFER - link->rx_len;
+			}
+			if (n > KIS_MAX_DATA) {
+				n = KIS_MAX_DATA;
+			}
+			err = rsm_access(link, 0, link->d2h + link->tail, link->rx + link->rx_len, n);
+			if (err != IRECV_E_SUCCESS) {
+				link->session = 0;
+				break;
+			}
+			link->rx_len += n;
+			link->tail = (link->tail + n) % link->d2h_len;
+			continue;
+		}
+		err = rsm_poll(link);
+		if (err != IRECV_E_SUCCESS) {
+			break;
+		}
+		if (link->tail != link->dev_head) {
+			wait = 1;
+			continue;
+		}
+		uint64_t now = kis_now_ms();
+		if (now - start > timeout) {
+			err = IRECV_E_TIMEOUT;
+			break;
+		}
+		if (now - link->checked >= RSM_CHECK_MS && !rsm_alive(link)) {
+			err = IRECV_E_NO_DEVICE;
+			break;
+		}
+		mutex_unlock(&link->lock);
+		kis_sleep_ms(wait);
+		if (wait < 8) {
+			wait *= 2;
+		}
+		mutex_lock(&link->lock);
+	}
+	mutex_unlock(&link->lock);
+	return err;
+}
+
+static irecv_error_t rsm_recv_ep0(struct kis_link *link, unsigned int session, uint8_t *buf, uint32_t cap, uint32_t *len, unsigned int timeout)
+{
+	for (;;) {
+		uint8_t stream = 0;
+		irecv_error_t err = rsm_recv(link, session, &stream, buf, cap, len, timeout);
+		if (err != IRECV_E_SUCCESS || stream == RSM_STREAM_EP0) {
+			return err;
+		}
+		debug("%s: passing over %u bytes on stream %02x\n", __func__, *len, stream);
+	}
+}
+
+/* End the session after an EP0 exchange went wrong: a reply that arrives late
+ * would otherwise be taken as the next request's. */
+static void rsm_drop(struct kis_link *link, unsigned int session)
+{
+	mutex_lock(&link->lock);
+	if (link->session == session) {
+		link->session = 0;
+	}
+	mutex_unlock(&link->lock);
+}
+
+/* EP0 on the tunnelled device. Caller holds link->xfer. */
+static int rsm_control_locked(struct kis_link *link, unsigned int session, uint8_t bm_request_type, uint8_t b_request, uint16_t w_value, uint16_t w_index, unsigned char *data, uint16_t w_length, unsigned int timeout)
+{
+	uint8_t setup[8] = { bm_request_type, b_request, w_value & 0xFF, w_value >> 8, w_index & 0xFF, w_index >> 8, w_length & 0xFF, w_length >> 8 };
+	int in = (bm_request_type & 0x80) != 0;
+	uint8_t none[1];
+	uint32_t n = 0, got = 0;
+	uint8_t status = 0xFF;
+
+	if (w_length > 0 && !data) {
+		return IRECV_E_INVALID_INPUT;
+	}
+	irecv_error_t err = rsm_send(link, session, RSM_STREAM_EP0, setup, sizeof(setup), timeout);
+	if (err == IRECV_E_SUCCESS && !in && w_length > 0) {
+		err = rsm_send(link, session, RSM_STREAM_EP0, data, w_length, timeout);
+	}
+	if (err == IRECV_E_SUCCESS && in) {
+		err = rsm_recv_ep0(link, session, w_length ? data : none, w_length, &n, timeout);
+		if (n > w_length) {
+			n = w_length;
+		}
+	}
+	if (err == IRECV_E_SUCCESS) {
+		err = rsm_recv_ep0(link, session, &status, 1, &got, timeout);
+		if (err == IRECV_E_SUCCESS && got != 1) {
+			err = IRECV_E_USB_STATUS;
+		}
+	}
+	if (err != IRECV_E_SUCCESS) {
+		rsm_drop(link, session);
+		return err;
+	}
+	if (status != 0) {
+		return IRECV_E_PIPE;
+	}
+	return in ? (int)n : w_length;
+}
+
+static void kis_link_drove(struct kis_link *link)
+{
+	mutex_lock(&kis_links_mutex);
+	link->drove = 1;
+	mutex_unlock(&kis_links_mutex);
+}
+
+static int rsm_control(struct kis_link *link, unsigned int session, uint8_t bm_request_type, uint8_t b_request, uint16_t w_value, uint16_t w_index, unsigned char *data, uint16_t w_length, unsigned int timeout)
+{
+	if (!(bm_request_type & 0x80) && w_length > 0) {
+		kis_link_drove(link);
+	}
+	mutex_lock(&link->xfer);
+	int ret = rsm_control_locked(link, session, bm_request_type, b_request, w_value, w_index, data, w_length, timeout);
+	mutex_unlock(&link->xfer);
+	return ret;
+}
+
+static int rsm_bulk(struct kis_link *link, unsigned int session, unsigned char endpoint, unsigned char *data, int length, int *transferred, unsigned int timeout)
+{
+	irecv_error_t err = IRECV_E_SUCCESS;
+	int done = 0;
+
+	if (transferred) {
+		*transferred = 0;
+	}
+	if (endpoint != RSM_STREAM_BULK || length < 0) {
+		return IRECV_E_UNSUPPORTED;
+	}
+	kis_link_drove(link);
+	mutex_lock(&link->xfer);
+	mutex_lock(&link->lock);
+	int chunk = (int)rsm_max_payload(link);
+	mutex_unlock(&link->lock);
+	if (chunk > RSM_BULK_CHUNK) {
+		chunk = RSM_BULK_CHUNK;
+	}
+	/* The tunnel keeps USB's packet rule: a transfer ends at a short packet,
+	 * and an empty command is the zero-length one. */
+	if (length == 0) {
+		err = rsm_send(link, session, RSM_STREAM_BULK, NULL, 0, timeout);
+	}
+	while (done < length) {
+		int n = length - done;
+		if (n > chunk) {
+			n = chunk;
+		}
+		err = rsm_send(link, session, RSM_STREAM_BULK, data + done, (uint32_t)n, timeout);
+		if (err != IRECV_E_SUCCESS) {
+			break;
+		}
+		done += n;
+	}
+	mutex_unlock(&link->xfer);
+	if (transferred) {
+		*transferred = done;
+	}
+	return err;
+}
+
+/* A string descriptor as ASCII, like libusb_get_string_descriptor_ascii.
+ * Caller holds link->xfer. */
+static int rsm_string_locked(struct kis_link *link, unsigned int session, uint8_t index, unsigned char *buffer, int size)
+{
+	uint8_t desc[255];
+	int i, j = 0;
+
+	int n = rsm_control_locked(link, session, 0x80, 6, 0x0300, 0, desc, sizeof(desc), USB_TIMEOUT);
+	if (n < 4) {
+		return n < 0 ? n : IRECV_E_UNKNOWN_ERROR;
+	}
+	uint16_t langid = desc[2] | (desc[3] << 8);
+	n = rsm_control_locked(link, session, 0x80, 6, 0x0300 | index, langid, desc, sizeof(desc), USB_TIMEOUT);
+	if (n < 2) {
+		return n < 0 ? n : IRECV_E_UNKNOWN_ERROR;
+	}
+	if (desc[1] != 3) {
+		return IRECV_E_UNKNOWN_ERROR;
+	}
+	if (desc[0] < n) {
+		n = desc[0];
+	}
+	for (i = 2; i + 1 < n && j < size - 1; i += 2) {
+		buffer[j++] = desc[i + 1] ? '?' : desc[i];
+	}
+	buffer[j] = '\0';
+	return j;
+}
+
+static int rsm_string(struct kis_link *link, unsigned int session, uint8_t index, unsigned char *buffer, int size)
+{
+	mutex_lock(&link->xfer);
+	int ret = rsm_string_locked(link, session, index, buffer, size);
+	mutex_unlock(&link->xfer);
+	return ret;
+}
+
+static int kis_info_string(const uint8_t *info, uint32_t word, char *buf, size_t size)
+{
+	size_t off = (size_t)word * 4;
+	size_t i, j = 0;
+
+	if (off + 2 > KIS_DFU_INFO_SIZE) {
+		return 0;
+	}
+	size_t len = info[off];
+	if (info[off + 1] != 3 || len < 2 || off + len > KIS_DFU_INFO_SIZE) {
+		return 0;
+	}
+	for (i = 2; i + 1 < len && j + 1 < size; i += 2) {
+		buf[j++] = info[off + i + 1] ? '?' : info[off + i];
+	}
+	buf[j] = '\0';
+	return (int)j;
+}
+
+/* Read the doorbells. Writes nothing. */
+static irecv_error_t kis_link_look(struct kis_link *link, struct kis_look *look, unsigned int timeout)
+{
+	uint32_t w[RSM_DOORBELL_COUNT];
+	uint8_t info[KIS_DFU_INFO_SIZE];
+	uint32_t got = 0;
+	unsigned int c, i;
+
+	memset(look, 0, sizeof(*look));
+	mutex_lock(&link->lock);
+	irecv_error_t err = rsm_read_regs(link, RSM_DOORBELLS, RSM_DOORBELL_COUNT, w, &got, timeout);
+	mutex_unlock(&link->lock);
+	if (err != IRECV_E_SUCCESS) {
+		look->state = KIS_STATE_FAILED;
+		return err;
+	}
+	if (got < RSM_DOORBELL_COUNT) {
+		look->state = KIS_STATE_EMPTY;
+		return IRECV_E_SUCCESS;
+	}
+	look->state = KIS_STATE_OTHER;
+	if (w[0] != RSM_MAGIC) {
+		for (i = 0; i < KIS_DFU_INFO_SIZE / 4; i++) {
+			kis_put32(info + 4 * i, w[i]);
+		}
+		if (kis_info_string(info, info[64 + 16], look->serial, sizeof(look->serial)) && strstr(look->serial, "CPID:")) {
+			look->mode = info[64 + 10] | (info[64 + 11] << 8);
+			look->state = KIS_STATE_DFU;
+		}
+		return IRECV_E_SUCCESS;
+	}
+	/* Only the 1.x layout is known. */
+	if ((w[1] >> 16) != 1) {
+		return IRECV_E_SUCCESS;
+	}
+	for (c = 0; c < 16; c++) {
+		if ((w[0x10 + c] >> 24) == RSM_TYPE_RECOVERY) {
+			look->state = KIS_STATE_RECOVERY;
+			look->chan = c;
+			look->cfg = w[0x10 + c];
+			look->h2d = w[0x20 + 2 * c] | ((uint64_t)w[0x21 + 2 * c] << 32);
+			look->d2h = w[0x40 + 2 * c] | ((uint64_t)w[0x41 + 2 * c] << 32);
+			look->host = w[0x60 + c];
+			look->dev = w[0x70 + c];
+			break;
+		}
+	}
+	return IRECV_E_SUCCESS;
+}
+
+/* Whether the link's session is the stage the doorbells show. */
+static int kis_link_current(struct kis_link *link, const struct kis_look *look)
+{
+	mutex_lock(&link->lock);
+	int current = link->session && look->state == KIS_STATE_RECOVERY && link->chan == look->chan && link->bell == look->host;
+	mutex_unlock(&link->lock);
+	return current;
+}
+
+/* Open the recovery channel the doorbells show, read just now, and read the
+ * device behind it. Caller holds link->xfer. */
+static irecv_error_t rsm_attach(struct kis_link *link, const struct kis_look *look, unsigned int *psession)
+{
+	uint8_t desc[18];
+	char serial[256];
+	unsigned int session;
+
+	*psession = 0;
+	mutex_lock(&link->lock);
+	link->chan = look->chan;
+	link->h2d_len = 0x800U << (look->cfg & 0xF);
+	link->d2h_len = 0x800U << ((look->cfg >> 4) & 0xF);
+	link->h2d = look->h2d;
+	link->d2h = look->d2h;
+	link->bell = look->host;
+	link->head = (look->host & 0xFFFFFF) << 2;
+	/* Pass over anything the device queued before we came. */
+	link->tail = link->dev_head = (look->dev & 0xFFFFFF) << 2;
+	link->dev_cons = (look->dev >> 24) * (link->h2d_len >> 8);
+	link->rx_len = 0;
+	link->checked = kis_now_ms();
+	if (++link->sessions == 0) {
+		link->sessions = 1;
+	}
+	session = link->sessions;
+	link->session = (link->head < link->h2d_len && link->tail < link->d2h_len) ? session : 0;
+	int ok = (link->session == session);
+	mutex_unlock(&link->lock);
+	if (!ok) {
+		return IRECV_E_UNKNOWN_ERROR;
+	}
+
+	debug("%s: channel %u, rings %#" PRIx64 "/%#x and %#" PRIx64 "/%#x, offsets %#x and %#x\n", __func__, look->chan, look->h2d, 0x800U << (look->cfg & 0xF), look->d2h, 0x800U << ((look->cfg >> 4) & 0xF), look->host, look->dev);
+	uint16_t pid = 0;
+	irecv_error_t err = rsm_send(link, session, RSM_STREAM_OPEN, NULL, 0, USB_TIMEOUT);
+	if (err == IRECV_E_SUCCESS) {
+		int n = rsm_control_locked(link, session, 0x80, 6, 0x0100, 0, desc, sizeof(desc), USB_TIMEOUT);
+		uint16_t vid = desc[8] | (desc[9] << 8);
+		pid = desc[10] | (desc[11] << 8);
+		if (n < 0) {
+			err = n;
+		} else if (n != sizeof(desc) || desc[1] != 1 || vid != APPLE_VENDOR_ID || pid < IRECV_K_RECOVERY_MODE_1 || pid > IRECV_K_RECOVERY_MODE_4) {
+			debug("%s: not a recovery device behind channel %u\n", __func__, look->chan);
+			err = IRECV_E_UNSUPPORTED;
+		}
+	}
+	if (err == IRECV_E_SUCCESS) {
+		int n = rsm_string_locked(link, session, desc[16], (unsigned char*)serial, sizeof(serial));
+		if (n < 0) {
+			err = n;
+		}
+	}
+	if (err == IRECV_E_SUCCESS) {
+		int n = rsm_control_locked(link, session, 0x00, 9, 1, 0, NULL, 0, USB_TIMEOUT);
+		if (n < 0) {
+			err = n;
+		}
+	}
+	mutex_lock(&link->lock);
+	if (err == IRECV_E_SUCCESS && link->session == session) {
+		link->pid = pid;
+		memcpy(link->serial, serial, sizeof(link->serial));
+		*psession = session;
+		debug("%s: %04x:%04x %s\n", __func__, APPLE_VENDOR_ID, link->pid, link->serial);
+	} else {
+		if (link->session == session) {
+			link->session = 0;
+		}
+		if (err == IRECV_E_SUCCESS) {
+			err = IRECV_E_NO_DEVICE;
+		}
+	}
+	mutex_unlock(&link->lock);
+	return err;
+}
+
+static void kis_link_free(struct kis_link *link)
+{
+	if (link->handle) {
+		libusb_release_interface(link->handle, 0);
+		libusb_close(link->handle);
+	}
+	mutex_destroy(&link->lock);
+	mutex_destroy(&link->xfer);
+	free(link->out);
+	free(link->in);
+	free(link->rx);
+	free(link);
+}
+
+static struct kis_link* kis_link_new(uint32_t location)
+{
+	struct kis_link *link = calloc(1, sizeof(struct kis_link));
+	if (!link) {
+		return NULL;
+	}
+	link->location = location;
+	link->refs = 1;
+	link->packet = 512;
+	mutex_init(&link->lock);
+	mutex_init(&link->xfer);
+	link->out = malloc(KIS_LINK_BUFFER);
+	link->in = malloc(KIS_LINK_BUFFER);
+	link->rx = malloc(RSM_RX_BUFFER);
+	if (!link->out || !link->in || !link->rx) {
+		kis_link_free(link);
+		return NULL;
+	}
+	return link;
+}
+
+/* Enable the device as libirecovery always has, plus what Apple's host
+ * writes before it reads RSM doorbells. */
+static irecv_error_t kis_link_enable(struct kis_link *link)
+{
+	irecv_error_t err = IRECV_E_SUCCESS;
+
+	mutex_lock(&link->lock);
+	if (!link->enabled) {
+		err = kis_link_write32(link, KIS_PORTAL_CONFIG, KIS_INDEX_ENABLE_A, KIS_ENABLE_A_VAL);
+		if (err == IRECV_E_SUCCESS) {
+			err = kis_link_write32(link, KIS_PORTAL_CONFIG, KIS_INDEX_ENABLE_B, KIS_ENABLE_B_VAL);
+		}
+		if (err == IRECV_E_SUCCESS) {
+			err = kis_link_write32(link, KIS_PORTAL_RSM, RSM_INDEX_TIMEOUT, RSM_TIMEOUT_VAL);
+		}
+		if (err == IRECV_E_SUCCESS) {
+			err = kis_link_write32(link, KIS_PORTAL_CONFIG, KIS_INDEX_PORTALS, KIS_PORTALS_VAL);
+		}
+		link->enabled = (err == IRECV_E_SUCCESS);
+	}
+	mutex_unlock(&link->lock);
+	return err;
+}
+
+static void kis_link_put(struct kis_link *link)
+{
+	if (!link) {
+		return;
+	}
+	mutex_lock(&kis_links_mutex);
+	int last = (--link->refs == 0);
+	if (last) {
+		collection_remove(&kis_links, link);
+	}
+	mutex_unlock(&kis_links_mutex);
+	if (last) {
+		kis_link_free(link);
+	}
+}
+
+/* A client lets go of its link. After requests that can end the device's
+ * stage, its reference goes to the event thread instead, which keeps the
+ * claim across the stage change (see kis_watch_poll). */
+static void kis_link_put_client(struct kis_link *link)
+{
+	mutex_lock(&kis_links_mutex);
+	link->clients--;
+	if (link->clients == 0) {
+		int keep = link->drove && kis_links_retained && !link->retained && !link->dead;
+		link->drove = 0;
+		if (keep) {
+			link->retained = 1;
+			mutex_unlock(&kis_links_mutex);
+			return;
+		}
+	}
+	mutex_unlock(&kis_links_mutex);
+	kis_link_put(link);
+}
+
+/* This process's link to the device at location, with a reference. */
+static struct kis_link* kis_link_find(uint32_t location)
+{
+	struct kis_link *link = NULL;
+
+	mutex_lock(&kis_links_mutex);
+	FOREACH(struct kis_link *l, &kis_links) {
+		if (!l->dead && l->location == location) {
+			l->refs++;
+			link = l;
+			break;
+		}
+	} ENDFOREACH
+	mutex_unlock(&kis_links_mutex);
+	return link;
+}
+
+/* Open and claim the KIS device at bus and address, once. */
+static libusb_device_handle* kis_link_claim(uint8_t bus, uint8_t address, int *err)
+{
+	libusb_device **list = NULL;
+	libusb_device_handle *handle = NULL;
+	int i, count, ret = LIBUSB_ERROR_NO_DEVICE;
+
+	count = libusb_get_device_list(libirecovery_context, &list);
+	for (i = 0; i < count; i++) {
+		if (libusb_get_bus_number(list[i]) == bus && libusb_get_device_address(list[i]) == address) {
+			ret = libusb_open(list[i], &handle);
+			if (ret != 0) {
+				handle = NULL;
+			}
+			break;
+		}
+	}
+	if (count >= 0) {
+		libusb_free_device_list(list, 1);
+	}
+	if (handle) {
+		int config = 0;
+		libusb_get_configuration(handle, &config);
+		if (config != 1) {
+			libusb_set_configuration(handle, 1);
+		}
+		ret = libusb_claim_interface(handle, 0);
+		if (ret != 0) {
+			libusb_close(handle);
+			handle = NULL;
+		}
+	}
+	*err = ret;
+	return handle;
+}
+
+/* The link to the KIS device at bus and address, claiming it when this
+ * process has none. A device another process holds is tried attempts times.
+ * No claim or USB request happens under kis_links_mutex. */
+static struct kis_link* kis_link_get(uint8_t bus, uint8_t address, int attempts, int enable)
+{
+	uint32_t location = ((uint32_t)bus << 16) | address;
+	libusb_device_handle *handle = NULL;
+	struct kis_link *link = NULL;
+	int attempt, ret = 0;
+
+	for (attempt = 0; ; attempt++) {
+		link = kis_link_find(location);
+		if (link) {
+			break;
+		}
+		handle = kis_link_claim(bus, address, &ret);
+		if (handle) {
+			break;
+		}
+		if (ret != LIBUSB_ERROR_BUSY || attempt + 1 >= attempts) {
+			debug("%s: can't claim the KIS device at %u:%u: %s\n", __func__, bus, address, libusb_error_name(ret));
+			return NULL;
+		}
+		kis_sleep_ms(KIS_OPEN_RETRY_MS);
+	}
+	if (!link) {
+		link = kis_link_new(location);
+		if (!link) {
+			libusb_release_interface(handle, 0);
+			libusb_close(handle);
+			return NULL;
+		}
+		int packet = libusb_get_max_packet_size(libusb_get_device(handle), 0x01);
+		if (packet > 0) {
+			link->packet = (uint16_t)packet;
+		}
+		link->handle = handle;
+		struct kis_link *other = NULL;
+		mutex_lock(&kis_links_mutex);
+		FOREACH(struct kis_link *l, &kis_links) {
+			if (!l->dead && l->location == location) {
+				l->refs++;
+				other = l;
+				break;
+			}
+		} ENDFOREACH
+		if (!other) {
+			collection_add(&kis_links, link);
+		}
+		mutex_unlock(&kis_links_mutex);
+		if (other) {
+			kis_link_free(link);
+			link = other;
+		} else {
+			debug("%s: opened the KIS device at %u:%u\n", __func__, bus, address);
+		}
+	}
+	if (enable && kis_link_enable(link) != IRECV_E_SUCCESS) {
+		debug("%s: failed to enable the KIS device\n", __func__);
+		kis_link_put(link);
+		return NULL;
+	}
+	return link;
+}
+
+static uint64_t kis_serial_ecid(const char *serial)
+{
+	const char *p = strstr(serial, "ECID:");
+	return p ? strtoull(p + 5, NULL, 16) : 0;
+}
+
+/* A client for what the link shows: a recovery device, opened here, or KIS
+ * DFU, which the caller finishes opening as before. With ecid nonzero, a
+ * device in DFU is checked against it before anything is opened. Takes the
+ * caller's reference to link. */
+static irecv_error_t kis_link_open_client(irecv_client_t *pclient, struct kis_link *link, uint64_t ecid)
+{
+	struct kis_look look;
+	irecv_client_t client = NULL;
+	unsigned int session = 0;
+	char serial[256];
+	uint16_t pid = 0;
+
+	*pclient = NULL;
+	mutex_lock(&link->xfer);
+	irecv_error_t err = kis_link_look(link, &look, USB_TIMEOUT);
+	if (err == IRECV_E_SUCCESS && look.state == KIS_STATE_DFU) {
+		if (ecid != 0 && kis_serial_ecid(look.serial) != ecid) {
+			err = IRECV_E_NO_DEVICE;
+		}
+	} else if (err == IRECV_E_SUCCESS && look.state == KIS_STATE_RECOVERY) {
+		if (kis_link_current(link, &look)) {
+			mutex_lock(&link->lock);
+			session = link->session;
+			mutex_unlock(&link->lock);
+		} else {
+			err = rsm_attach(link, &look, &session);
+		}
+		mutex_lock(&link->lock);
+		pid = link->pid;
+		memcpy(serial, link->serial, sizeof(serial));
+		mutex_unlock(&link->lock);
+		if (err == IRECV_E_SUCCESS && ecid != 0 && kis_serial_ecid(serial) != ecid) {
+			err = IRECV_E_NO_DEVICE;
+		}
+	} else if (err == IRECV_E_SUCCESS) {
+		err = IRECV_E_UNABLE_TO_CONNECT;
+	}
+	mutex_unlock(&link->xfer);
+
+	if (err == IRECV_E_SUCCESS) {
+		client = (irecv_client_t)calloc(1, sizeof(struct irecv_client_private));
+		if (!client) {
+			err = IRECV_E_OUT_OF_MEMORY;
+		}
+	}
+	if (err != IRECV_E_SUCCESS) {
+		kis_link_put(link);
+		return err;
+	}
+	client->kis = link;
+	client->handle = link->handle;
+	if (look.state == KIS_STATE_DFU) {
+		client->mode = KIS_PRODUCT_ID;
+	} else {
+		client->mode = pid;
+		client->rsm_session = session;
+		irecv_load_device_info_from_iboot_string(client, serial);
+	}
+	mutex_lock(&kis_links_mutex);
+	link->clients++;
+	mutex_unlock(&kis_links_mutex);
+	*pclient = client;
+	return IRECV_E_SUCCESS;
+}
+#endif
+
 #ifndef _WIN32
 static irecv_error_t irecv_kis_request_init(KIS_req_header *hdr, uint8_t portal, uint16_t index, size_t argCount, size_t payloadSize, size_t rplWords)
 {
@@ -1095,6 +1988,11 @@ static irecv_error_t irecv_kis_request_init(KIS_req_header *hdr, uint8_t portal,
 
 static irecv_error_t irecv_kis_request(irecv_client_t client, KIS_req_header *req, size_t reqSize, KIS_req_header *rpl, size_t *rplSize)
 {
+#ifdef HAVE_KIS_LINKS
+	if (client->kis) {
+		return kis_link_raw(client->kis, req, reqSize, rpl, rplSize);
+	}
+#endif
 	int endpoint = 0;
 	switch (req->portal) {
 		case KIS_PORTAL_CONFIG:
@@ -1109,7 +2007,7 @@ static irecv_error_t irecv_kis_request(irecv_client_t client, KIS_req_header *re
 	}
 
 	int sent = 0;
-	irecv_error_t err = irecv_usb_bulk_transfer(client, endpoint, (unsigned char *) req, (int)reqSize, &sent, USB_TIMEOUT);
+	irecv_error_t err = irecv_usb_bulk_transfer(client, endpoint, (unsigned char *) req, reqSize, &sent, USB_TIMEOUT);
 	if (err != IRECV_E_SUCCESS) {
 		debug("[send] irecv_usb_bulk_transfer failed, error %d\n", err);
 		return err;
@@ -1121,7 +2019,7 @@ static irecv_error_t irecv_kis_request(irecv_client_t client, KIS_req_header *re
 	}
 
 	int rcvd = 0;
-	err = irecv_usb_bulk_transfer(client, endpoint | 0x80, (unsigned char *) rpl, (int)*rplSize, &rcvd, USB_TIMEOUT);
+	err = irecv_usb_bulk_transfer(client, endpoint | 0x80, (unsigned char *) rpl, *rplSize, &rcvd, USB_TIMEOUT);
 	if (err != IRECV_E_SUCCESS) {
 		debug("[rcv] irecv_usb_bulk_transfer failed, error %d\n", err);
 		return err;
@@ -1192,8 +2090,52 @@ static int irecv_kis_read_string(KIS_device_info *di, size_t off, char *buf, siz
 }
 #endif
 
+#ifdef _WIN32
+// Device handles are opened with FILE_FLAG_OVERLAPPED, so every ioctl must use an OVERLAPPED
+// and must not return before the driver is done with the buffers, even after a timeout.
+static BOOL win32_device_io_control(HANDLE handle, DWORD code, void* in_buf, DWORD in_size, void* out_buf, DWORD out_size, DWORD* transferred, DWORD timeout)
+{
+	OVERLAPPED overlapped;
+	DWORD count = 0;
+	BOOL ok;
+
+	if (transferred) {
+		*transferred = 0;
+	}
+	memset(&overlapped, 0, sizeof(overlapped));
+	overlapped.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+	if (!overlapped.hEvent) {
+		return FALSE;
+	}
+
+	ok = DeviceIoControl(handle, code, in_buf, in_size, out_buf, out_size, NULL, &overlapped);
+	if (ok) {
+		ok = GetOverlappedResult(handle, &overlapped, &count, FALSE);
+	} else if (GetLastError() == ERROR_IO_PENDING) {
+		if (WaitForSingleObject(overlapped.hEvent, timeout) != WAIT_OBJECT_0) {
+			debug("%s: Device IO control timed out, cancelling IO\n", __func__);
+			CancelIo(handle);
+		}
+		ok = GetOverlappedResult(handle, &overlapped, &count, TRUE);
+	}
+	CloseHandle(overlapped.hEvent);
+
+	if (transferred) {
+		*transferred = count;
+	}
+	return ok;
+}
+#endif
+
 static irecv_error_t irecv_kis_init(irecv_client_t client)
 {
+#ifdef HAVE_KIS_LINKS
+	/* The link enabled the device when it opened it. */
+	if (client->kis) {
+		client->isKIS = 1;
+		return IRECV_E_SUCCESS;
+	}
+#endif
 #ifndef _WIN32
 	irecv_error_t err = irecv_kis_config_write32(client, KIS_PORTAL_CONFIG, KIS_INDEX_ENABLE_A, KIS_ENABLE_A_VAL);
 	if (err != IRECV_E_SUCCESS) {
@@ -1218,7 +2160,7 @@ static irecv_error_t irecv_kis_load_device_info(irecv_client_t client)
 #ifdef _WIN32
 	KIS_device_info kisInfo;
 	DWORD transferred = 0;
-	int ret = DeviceIoControl(client->handle, 0x220004, NULL, 0, &kisInfo, sizeof(kisInfo), (PDWORD)&transferred, NULL);
+	int ret = win32_device_io_control(client->handle, 0x220004, NULL, 0, &kisInfo, sizeof(kisInfo), &transferred, USB_TIMEOUT);
 	if (ret) {
 		debug("Serial: %s\n", kisInfo.serial);
 		irecv_load_device_info_from_iboot_string(client, kisInfo.serial);
@@ -1304,6 +2246,9 @@ static irecv_error_t win32_open_with_ecid(irecv_client_t* client, uint64_t ecid)
 	int found = 0;
 	const GUID *guids[] = { &GUID_DEVINTERFACE_KIS, &GUID_DEVINTERFACE_PORTDFU, &GUID_DEVINTERFACE_DFU, &GUID_DEVINTERFACE_IBOOT, NULL };
 	irecv_client_t _client = (irecv_client_t) malloc(sizeof(struct irecv_client_private));
+	if (_client == NULL) {
+		return IRECV_E_OUT_OF_MEMORY;
+	}
 	memset(_client, 0, sizeof(struct irecv_client_private));
 
 	int k;
@@ -1311,14 +2256,24 @@ static irecv_error_t win32_open_with_ecid(irecv_client_t* client, uint64_t ecid)
 		DWORD i;
 		SP_DEVICE_INTERFACE_DATA currentInterface;
 		HDEVINFO usbDevices = SetupDiGetClassDevs(guids[k], NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+		if (usbDevices == INVALID_HANDLE_VALUE) {
+			continue;
+		}
 		memset(&currentInterface, 0, sizeof(SP_DEVICE_INTERFACE_DATA));
 		currentInterface.cbSize = sizeof(SP_DEVICE_INTERFACE_DATA);
-		for (i = 0; usbDevices && SetupDiEnumDeviceInterfaces(usbDevices, NULL, guids[k], i, &currentInterface); i++) {
+		for (i = 0; SetupDiEnumDeviceInterfaces(usbDevices, NULL, guids[k], i, &currentInterface); i++) {
 			_client->handle = INVALID_HANDLE_VALUE;
 			DWORD requiredSize = 0;
 			PSP_DEVICE_INTERFACE_DETAIL_DATA_A details;
 			SetupDiGetDeviceInterfaceDetailA(usbDevices, &currentInterface, NULL, 0, &requiredSize, NULL);
+			// device may have vanished between enumeration and detail query
+			if (requiredSize < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_A)) {
+				continue;
+			}
 			details = (PSP_DEVICE_INTERFACE_DETAIL_DATA_A) malloc(requiredSize);
+			if (!details) {
+				continue;
+			}
 			details->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_A);
 			if (!SetupDiGetDeviceInterfaceDetailA(usbDevices, &currentInterface, details, requiredSize, NULL, NULL)) {
 				free(details);
@@ -1362,6 +2317,7 @@ static irecv_error_t win32_open_with_ecid(irecv_client_t* client, uint64_t ecid)
 				if (_client->mode != IRECV_K_WTF_MODE) {
 					/* special ecid case, ignore !IRECV_K_WTF_MODE */
 					CloseHandle(_client->handle);
+					_client->handle = INVALID_HANDLE_VALUE;
 					free(details);
 					continue;
 				} else {
@@ -1372,6 +2328,7 @@ static irecv_error_t win32_open_with_ecid(irecv_client_t* client, uint64_t ecid)
 			if ((ecid != 0) && (_client->mode == IRECV_K_WTF_MODE)) {
 				/* we can't get ecid in WTF mode */
 				CloseHandle(_client->handle);
+				_client->handle = INVALID_HANDLE_VALUE;
 				free(details);
 				continue;
 			}
@@ -1390,6 +2347,7 @@ static irecv_error_t win32_open_with_ecid(irecv_client_t* client, uint64_t ecid)
 
 				if (serial_str[0] == '\0') {
 					CloseHandle(_client->handle);
+					_client->handle = INVALID_HANDLE_VALUE;
 					continue;
 				}
 				p = strchr(serial_str, '#');
@@ -1412,6 +2370,12 @@ static irecv_error_t win32_open_with_ecid(irecv_client_t* client, uint64_t ecid)
 			if (ecid != 0 && _client->mode != KIS_PRODUCT_ID) {
 				if (_client->device_info.ecid != ecid) {
 					CloseHandle(_client->handle);
+					_client->handle = INVALID_HANDLE_VALUE;
+					free(_client->device_info.srnm);
+					free(_client->device_info.imei);
+					free(_client->device_info.srtg);
+					free(_client->device_info.serial_string);
+					memset(&_client->device_info, 0, sizeof(_client->device_info));
 					continue;
 				}
 				debug("found device with ECID %016" PRIx64 "\n", (uint64_t)ecid);
@@ -1513,17 +2477,22 @@ int irecv_usb_control_transfer(irecv_client_t client, uint8_t bm_request_type, u
 #ifdef HAVE_IOKIT
 	return iokit_usb_control_transfer(client, bm_request_type, b_request, w_value, w_index, data, w_length, timeout);
 #else
+	if (client->rsm_session) {
+		return rsm_control(client->kis, client->rsm_session, bm_request_type, b_request, w_value, w_index, data, w_length, timeout);
+	}
 	return libusb_control_transfer(client->handle, bm_request_type, b_request, w_value, w_index, data, w_length, timeout);
 #endif
 #else
 	DWORD count = 0;
-	BOOL bRet;
-	OVERLAPPED overlapped;
 
 	if (data == NULL)
 		w_length = 0;
 
-	usb_control_request* packet = (usb_control_request*) malloc(sizeof(usb_control_request) + w_length);
+	DWORD packet_size = sizeof(usb_control_request) + w_length;
+	usb_control_request* packet = (usb_control_request*) malloc(packet_size);
+	if (!packet) {
+		return -1;
+	}
 	packet->bmRequestType = bm_request_type;
 	packet->bRequest = b_request;
 	packet->wValue = w_value;
@@ -1534,19 +2503,16 @@ int irecv_usb_control_transfer(irecv_client_t client, uint8_t bm_request_type, u
 		memcpy(packet->data, data, w_length);
 	}
 
-	memset(&overlapped, 0, sizeof(overlapped));
-	overlapped.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
-	DeviceIoControl(client->handle, 0x2200A0, packet, sizeof(usb_control_request) + w_length, packet, sizeof(usb_control_request) + w_length, NULL, &overlapped);
-	WaitForSingleObject(overlapped.hEvent, timeout);
-	bRet = GetOverlappedResult(client->handle, &overlapped, &count, FALSE);
-	CloseHandle(overlapped.hEvent);
-	if (!bRet) {
-		CancelIo(client->handle);
+	if (!win32_device_io_control(client->handle, 0x2200A0, packet, packet_size, packet, packet_size, &count, timeout)
+	    || count < sizeof(usb_control_request)) {
 		free(packet);
 		return -1;
 	}
 
 	count -= sizeof(usb_control_request);
+	if (count > w_length) {
+		count = w_length;
+	}
 	if (count > 0) {
 		if (bm_request_type >= 0x80) {
 			memcpy(data, packet->data, count);
@@ -1605,13 +2571,19 @@ static void async_cb(struct libusb_transfer* usb_transfer) {
 	struct irecv_async_transfer* transfer = usb_transfer->user_data;
 	transfer->ret = usb_transfer->status;
 	transfer->len += usb_transfer->actual_length;
+	transfer->completed = 1;
 }
 
 #endif
 #endif
 #endif
 
-IRECV_API int irecv_async_usb_control_transfer(irecv_client_t client, uint8_t bm_request_type, uint8_t b_request, uint16_t w_value, uint16_t w_index, unsigned char *data, uint16_t w_length) {
+int irecv_async_usb_control_transfer(irecv_client_t client, uint8_t bm_request_type, uint8_t b_request, uint16_t w_value, uint16_t w_index, unsigned char *data, uint16_t w_length) {
+#ifdef HAVE_KIS_LINKS
+	if (client->kis) {
+		return IRECV_E_UNSUPPORTED;
+	}
+#endif
 #ifdef USE_DUMMY
 	return IRECV_E_UNSUPPORTED;
 #else
@@ -1638,13 +2610,13 @@ IRECV_API int irecv_async_usb_control_transfer(irecv_client_t client, uint8_t bm
 	memcpy((buffer + 8), data, w_length);
 	libusb_fill_control_setup(buffer, bm_request_type, b_request, w_value, w_index, w_length);
 	libusb_fill_control_transfer(usb_transfer, client->handle, buffer, NULL, NULL, 0);
-	usb_transfer->flags |= LIBUSB_TRANSFER_FREE_BUFFER;
+	/* nothing waits for this transfer, so libusb frees it and its buffer on completion */
+	usb_transfer->flags |= LIBUSB_TRANSFER_FREE_BUFFER | LIBUSB_TRANSFER_FREE_TRANSFER;
 	error = libusb_submit_transfer(usb_transfer);
 	if(error != 0) {
-		free(buffer);
+		libusb_free_transfer(usb_transfer);
 		return error;
 	}
-	free(buffer);
 	return IRECV_E_SUCCESS;
 #endif
 #else
@@ -1654,7 +2626,12 @@ IRECV_API int irecv_async_usb_control_transfer(irecv_client_t client, uint8_t bm
 
 }
 
-IRECV_API int irecv_async_usb_control_transfer_with_cancel(irecv_client_t client, uint8_t bm_request_type, uint8_t b_request, uint16_t w_value, uint16_t w_index, unsigned char *data, uint16_t w_length, unsigned int u_time) {
+int irecv_async_usb_control_transfer_with_cancel(irecv_client_t client, uint8_t bm_request_type, uint8_t b_request, uint16_t w_value, uint16_t w_index, unsigned char *data, uint16_t w_length, unsigned int u_time) {
+#ifdef HAVE_KIS_LINKS
+	if (client->kis) {
+		return IRECV_E_UNSUPPORTED;
+	}
+#endif
 #ifdef USE_DUMMY
 	return IRECV_E_UNSUPPORTED;
 #else
@@ -1698,26 +2675,27 @@ IRECV_API int irecv_async_usb_control_transfer_with_cancel(irecv_client_t client
 	memcpy((buffer + 8), data, w_length);
 	libusb_fill_control_setup(buffer, bm_request_type, b_request, w_value, w_index, w_length);
 	libusb_fill_control_transfer(usb_transfer, client->handle, buffer, async_cb, &transfer, 0);
+	/* libusb frees buffer in libusb_free_transfer() */
 	usb_transfer->flags |= LIBUSB_TRANSFER_FREE_BUFFER;
 	error = libusb_submit_transfer(usb_transfer);
 	if(error != 0) {
-		free(buffer);
+		libusb_free_transfer(usb_transfer);
 		return error;
 	}
 
 	usleep(u_time);
 
-	error = libusb_cancel_transfer(usb_transfer);
-	if(error != 0) {
-		free(buffer);
-		return error;
-	}
-	free(buffer);
+	/* LIBUSB_ERROR_NOT_FOUND only means the transfer already finished;
+	   either way the callback has to run before the transfer can be freed */
+	libusb_cancel_transfer(usb_transfer);
 
-	while(transfer.ret != LIBUSB_TRANSFER_CANCELLED){
-		libusb_handle_events_completed(libirecovery_context, NULL);
+	while(!transfer.completed) {
+		libusb_handle_events_completed(libirecovery_context, &transfer.completed);
 	}
-	return transfer.len;
+
+	int transferred = (int)transfer.len;
+	libusb_free_transfer(usb_transfer);
+	return transferred;
 #endif
 #else
 	return IRECV_E_UNSUPPORTED;
@@ -1886,14 +2864,21 @@ int irecv_usb_bulk_transfer(irecv_client_t client,
 #ifdef HAVE_IOKIT
 	return iokit_usb_bulk_transfer(client, endpoint, data, length, transferred, timeout);
 #else
+	if (client->rsm_session) {
+		return rsm_bulk(client->kis, client->rsm_session, endpoint, data, length, transferred, timeout);
+	}
 	ret = libusb_bulk_transfer(client->handle, endpoint, data, length, transferred, timeout);
-	if (ret < 0) {
+	if (ret == LIBUSB_ERROR_PIPE) {
 		libusb_clear_halt(client->handle, endpoint);
 	}
 #endif
 #else
 	if (endpoint==0x4) {
-		ret = DeviceIoControl(client->handle, 0x2201B6, data, length, data, length, (PDWORD) transferred, NULL);
+		DWORD count = 0;
+		ret = win32_device_io_control(client->handle, 0x2201B6, data, length, data, length, &count, timeout);
+		if (transferred) {
+			*transferred = (int)count;
+		}
 	} else {
 		ret = 0;
 	}
@@ -1904,13 +2889,18 @@ int irecv_usb_bulk_transfer(irecv_client_t client,
 #endif
 }
 
-IRECV_API int irecv_usb_interrupt_transfer(irecv_client_t client,
+int irecv_usb_interrupt_transfer(irecv_client_t client,
 							unsigned char endpoint,
 							unsigned char *data,
 							int length,
 							int *transferred,
 							unsigned int timeout)
 {
+#ifdef HAVE_KIS_LINKS
+	if (client->kis) {
+		return IRECV_E_UNSUPPORTED;
+	}
+#endif
 #ifdef USE_DUMMY
 	return IRECV_E_UNSUPPORTED;
 #else
@@ -2108,6 +3098,66 @@ static irecv_error_t iokit_open_with_ecid(irecv_client_t* pclient, uint64_t ecid
 
 #ifndef _WIN32
 #ifndef HAVE_IOKIT
+
+/* Read the USB serial string the kernel already cached for this device.
+ * Linux only; returns the length, or 0 if unavailable. Never fatal. */
+static int irecv_linux_sysfs_serial(struct libusb_device_handle *handle, char *out, size_t out_len)
+{
+#ifdef __linux__
+	libusb_device *dev;
+	uint8_t bus, addr;
+	DIR *d;
+	struct dirent *e;
+	int got = 0;
+
+	if (!handle || !out || out_len == 0) return 0;
+	dev = libusb_get_device(handle);
+	if (!dev) return 0;
+	bus  = libusb_get_bus_number(dev);
+	addr = libusb_get_device_address(dev);
+
+	d = opendir("/sys/bus/usb/devices");
+	if (!d) return 0;
+	while ((e = readdir(d)) != NULL) {
+		char path[512];
+		FILE *f;
+		int b = -1, a = -1;
+
+		if (e->d_name[0] == '.') continue;
+
+		snprintf(path, sizeof(path), "/sys/bus/usb/devices/%s/busnum", e->d_name);
+		f = fopen(path, "r");
+		if (!f) continue;
+		if (fscanf(f, "%d", &b) != 1) { fclose(f); continue; }
+		fclose(f);
+
+		snprintf(path, sizeof(path), "/sys/bus/usb/devices/%s/devnum", e->d_name);
+		f = fopen(path, "r");
+		if (!f) continue;
+		if (fscanf(f, "%d", &a) != 1) { fclose(f); continue; }
+		fclose(f);
+
+		if (b != (int)bus || a != (int)addr) continue;
+
+		snprintf(path, sizeof(path), "/sys/bus/usb/devices/%s/serial", e->d_name);
+		f = fopen(path, "r");
+		if (!f) break;
+		if (fgets(out, (int)out_len, f)) {
+			size_t n = strlen(out);
+			while (n && (out[n-1] == '\n' || out[n-1] == '\r')) out[--n] = '\0';
+			got = (int)n;
+		}
+		fclose(f);
+		break;
+	}
+	closedir(d);
+	return got;
+#else
+	(void)handle; (void)out; (void)out_len;
+	return 0;
+#endif
+}
+
 static irecv_error_t libusb_usb_open_handle_with_descriptor_and_ecid(irecv_client_t *pclient, struct libusb_device_handle *usb_handle, struct libusb_device_descriptor *usb_descriptor, uint64_t ecid)
 {
 	irecv_client_t client = (irecv_client_t) malloc(sizeof(struct irecv_client_private));
@@ -2123,8 +3173,21 @@ static irecv_error_t libusb_usb_open_handle_with_descriptor_and_ecid(irecv_clien
 
 	if (client->mode != KIS_PRODUCT_ID) {
 		char serial_str[256];
+		int slen;
 		memset(serial_str, 0, sizeof(serial_str));
-		irecv_get_string_descriptor_ascii(client, usb_descriptor->iSerialNumber, (unsigned char*)serial_str, sizeof(serial_str)-1);
+		slen = irecv_get_string_descriptor_ascii(client, usb_descriptor->iSerialNumber, (unsigned char*)serial_str, sizeof(serial_str)-1);
+		if (slen <= 0 || strstr(serial_str, "CPID:") == NULL) {
+			/* Some parts (observed on the Apple T1/iBridge in recovery) do
+			 * not answer the string-descriptor control transfer here even
+			 * though the kernel enumerated the very same string at attach.
+			 * Fall back to the kernel's cached copy rather than proceeding
+			 * with an unidentified device. */
+			debug("string descriptor read gave %d bytes; trying kernel copy\n", slen);
+			memset(serial_str, 0, sizeof(serial_str));
+			if (irecv_linux_sysfs_serial(usb_handle, serial_str, sizeof(serial_str)) > 0) {
+				debug("recovered serial from kernel\n");
+			}
+		}
 		irecv_load_device_info_from_iboot_string(client, serial_str);
 	}
 
@@ -2180,6 +3243,15 @@ static irecv_error_t libusb_open_with_ecid(irecv_client_t* pclient, uint64_t eci
 
 				debug("opening device %04x:%04x...\n", usb_descriptor.idVendor, usb_descriptor.idProduct);
 
+				if (usb_descriptor.idProduct == KIS_PRODUCT_ID) {
+					struct kis_link *link = kis_link_get(libusb_get_bus_number(usb_device), libusb_get_device_address(usb_device), KIS_OPEN_ATTEMPTS, 1);
+					ret = link ? kis_link_open_client(pclient, link, ecid) : IRECV_E_UNABLE_TO_CONNECT;
+					if (ret == IRECV_E_SUCCESS) {
+						break;
+					}
+					continue;
+				}
+
 				struct libusb_device_handle* usb_handle = NULL;
 				int libusb_error = libusb_open(usb_device, &usb_handle);
 				if (usb_handle == NULL || libusb_error != 0) {
@@ -2207,7 +3279,7 @@ static irecv_error_t libusb_open_with_ecid(irecv_client_t* pclient, uint64_t eci
 #endif
 #endif
 
-#ifndef _WIN32
+#if !defined(USE_DUMMY) && !defined(_WIN32)
 static int vphone_socket_is_supported_pid(uint16_t pid)
 {
 	switch (pid) {
@@ -2330,7 +3402,7 @@ irecv_error_t irecv_open_with_ecid(irecv_client_t* pclient, uint64_t ecid)
 	if (!client->is_vphone_socket) {
 		error = (*client->handle)->CreateDeviceAsyncEventSource(client->handle, &client->async_event_source);
 		if (error != IRECV_E_SUCCESS) {
-			free(client);
+			irecv_close(client);
 			*pclient = NULL;
 			return error;
 		}
@@ -2424,6 +3496,10 @@ irecv_error_t irecv_usb_set_configuration(irecv_client_t client, int configurati
 		return IRECV_E_USB_CONFIGURATION;
 	}
 #else
+	if (client->kis) {
+		client->usb_config = configuration;
+		return IRECV_E_SUCCESS;
+	}
 	int current = 0;
 	libusb_get_configuration(client->handle, &current);
 	if (current != configuration) {
@@ -2546,6 +3622,16 @@ irecv_error_t irecv_usb_set_interface(irecv_client_t client, int usb_interface, 
 		return IRECV_E_USB_INTERFACE;
 	}
 #else
+	if (client->kis) {
+		if (client->rsm_session && usb_interface == 1) {
+			if (rsm_control(client->kis, client->rsm_session, 0x01, 0x0B, usb_alt_interface, usb_interface, NULL, 0, USB_TIMEOUT) < 0) {
+				return IRECV_E_USB_INTERFACE;
+			}
+		}
+		client->usb_interface = usb_interface;
+		client->usb_alt_interface = usb_alt_interface;
+		return IRECV_E_SUCCESS;
+	}
 	if (libusb_claim_interface(client->handle, usb_interface) < 0) {
 		return IRECV_E_USB_INTERFACE;
 	}
@@ -2596,11 +3682,13 @@ irecv_error_t irecv_reset(irecv_client_t client)
 		debug("error re-enumerating device: %#x (ignored)\n", result);
 	}
 #else
-	libusb_reset_device(client->handle);
+	/* Never the Debug USB device. */
+	if (!client->kis) {
+		libusb_reset_device(client->handle);
+	}
 #endif
 #else
-	DWORD count;
-	DeviceIoControl(client->handle, 0x22000C, NULL, 0, NULL, 0, &count, NULL);
+	win32_device_io_control(client->handle, 0x22000C, NULL, 0, NULL, 0, NULL, USB_TIMEOUT);
 #endif
 
 	return IRECV_E_SUCCESS;
@@ -2733,6 +3821,38 @@ struct irecv_iokit_dev_ctx {
 };
 #endif
 #endif
+
+static struct irecv_usb_device_info* _irecv_announce_device(unsigned int mode, int is_kis, const char *serial, uint32_t location)
+{
+	struct irecv_client_private client_loc;
+	memset(&client_loc, 0, sizeof(client_loc));
+	client_loc.mode = mode;
+	client_loc.isKIS = is_kis;
+	irecv_load_device_info_from_iboot_string(&client_loc, serial);
+
+	struct irecv_usb_device_info *usb_dev_info = (struct irecv_usb_device_info*)malloc(sizeof(struct irecv_usb_device_info));
+	memcpy(&(usb_dev_info->device_info), &(client_loc.device_info), sizeof(struct irecv_device_info));
+	usb_dev_info->location = location;
+	usb_dev_info->alive = 1;
+	usb_dev_info->mode = client_loc.mode;
+
+	mutex_lock(&device_mutex);
+	collection_add(&devices, usb_dev_info);
+	mutex_unlock(&device_mutex);
+
+	irecv_device_event_t dev_event;
+	dev_event.type = IRECV_DEVICE_ADD;
+	dev_event.mode = client_loc.mode;
+	dev_event.device_info = &(usb_dev_info->device_info);
+
+	mutex_lock(&listener_mutex);
+	FOREACH(struct irecv_device_event_context* context, &listeners) {
+		context->callback(&dev_event, context->user_data);
+	} ENDFOREACH
+	mutex_unlock(&listener_mutex);
+
+	return usb_dev_info;
+}
 
 static int _irecv_is_recovery_device(void *device)
 {
@@ -2952,10 +4072,23 @@ static void* _irecv_handle_device_add(void *userdata)
 
 		product_id = client->mode;
 	} else {
+		memset(serial_str, 0, sizeof(serial_str));
 		libusb_error = libusb_get_string_descriptor_ascii(usb_handle, devdesc.iSerialNumber, (unsigned char*)serial_str, sizeof(serial_str)-1);
-		if (libusb_error < 0) {
-			debug("%s: Failed to get string descriptor: %s\n", __func__, libusb_error_name(libusb_error));
-			return 0;
+		if (libusb_error < 0 || strstr(serial_str, "CPID:") == NULL) {
+			/* The Apple T1/iBridge in recovery times out on this control
+			 * transfer (LIBUSB_ERROR_TIMEOUT). Bailing out here means no
+			 * IRECV_DEVICE_ADD is ever emitted and callers conclude that no
+			 * device is attached. The kernel already enumerated the same
+			 * string at attach, so fall back to its copy. */
+			debug("%s: string descriptor read failed (%s); trying kernel copy\n",
+			      __func__, libusb_error_name(libusb_error));
+			memset(serial_str, 0, sizeof(serial_str));
+			if (irecv_linux_sysfs_serial(usb_handle, serial_str, sizeof(serial_str)) <= 0) {
+				debug("%s: no kernel copy either; giving up on this device\n", __func__);
+				libusb_close(usb_handle);
+				return 0;
+			}
+			debug("%s: recovered serial from kernel\n", __func__);
 		}
 		libusb_close(usb_handle);
 	}
@@ -3014,34 +4147,18 @@ static void* _irecv_handle_device_add(void *userdata)
 		irecv_close(client);
 	}
 
-	client_loc.mode = product_id;
-	irecv_load_device_info_from_iboot_string(&client_loc, serial_str);
-
-	struct irecv_usb_device_info *usb_dev_info = (struct irecv_usb_device_info*)malloc(sizeof(struct irecv_usb_device_info));
-	memcpy(&(usb_dev_info->device_info), &(client_loc.device_info), sizeof(struct irecv_device_info));
-	usb_dev_info->location = location;
-	usb_dev_info->alive = 1;
-	usb_dev_info->mode = client_loc.mode;
-
-	collection_add(&devices, usb_dev_info);
-
-	irecv_device_event_t dev_event;
-	dev_event.type = IRECV_DEVICE_ADD;
-	dev_event.mode = client_loc.mode;
-	dev_event.device_info = &(usb_dev_info->device_info);
-
-	mutex_lock(&listener_mutex);
-	FOREACH(struct irecv_device_event_context* context, &listeners) {
-		context->callback(&dev_event, context->user_data);
-	} ENDFOREACH
-	mutex_unlock(&listener_mutex);
+	_irecv_announce_device(product_id, client_loc.isKIS, serial_str, location);
 
 	return NULL;
 }
 
+// Caller must not hold device_mutex; listeners are notified without it.
 static void _irecv_handle_device_remove(struct irecv_usb_device_info *devinfo)
 {
 	irecv_device_event_t dev_event;
+	mutex_lock(&device_mutex);
+	collection_remove(&devices, devinfo);
+	mutex_unlock(&device_mutex);
 	dev_event.type = IRECV_DEVICE_REMOVE;
 	dev_event.mode = devinfo->mode;
 	dev_event.device_info = &(devinfo->device_info);
@@ -3059,9 +4176,367 @@ static void _irecv_handle_device_remove(struct irecv_usb_device_info *devinfo)
 	free(devinfo->device_info.serial_string);
 	devinfo->device_info.serial_string = NULL;
 	devinfo->alive = 0;
-	collection_remove(&devices, devinfo);
 	free(devinfo);
 }
+
+#ifdef HAVE_KIS_LINKS
+enum kis_hold {
+	KIS_HOLD_NONE,
+	KIS_HOLD_LINGER,  /* after a client that could end the stage closed */
+	KIS_HOLD_HANDOFF, /* the stage ended: until the next one is opened */
+};
+
+/* A KIS device the event thread watches. Touched only by the event thread. */
+struct kis_watch {
+	uint32_t location;
+	uint8_t bus;
+	uint8_t address;
+	unsigned int polls;
+	int enabled;
+	/* A link kept across a stage change, and until when. */
+	struct kis_link *held;
+	enum kis_hold hold;
+	uint64_t deadline;
+	unsigned int sessions;
+	/* What the device showed last. */
+	enum kis_state state;
+	unsigned int chan;
+	uint32_t host;
+	uint32_t dev;
+	/* The identity read for this device since it arrived, and the recovery
+	 * product id a client of this process read through it. */
+	int known;
+	char serial[256];
+	uint16_t pid;
+	/* The device announced for it. */
+	enum kis_state view;
+	struct irecv_usb_device_info *announced;
+};
+
+static struct collection kis_watches;
+
+static struct kis_watch* kis_watch_find(uint32_t location)
+{
+	FOREACH(struct kis_watch *watch, &kis_watches) {
+		if (watch->location == location) {
+			return watch;
+		}
+	} ENDFOREACH
+	return NULL;
+}
+
+/* Whether link goes to the watched device. Caller holds kis_links_mutex. */
+static int kis_watch_has(const struct kis_watch *watch, const struct kis_link *link)
+{
+	return link->location == watch->location;
+}
+
+/* This process's link to the watched device, with a reference. */
+static struct kis_link* kis_watch_link(const struct kis_watch *watch)
+{
+	struct kis_link *link = NULL;
+
+	mutex_lock(&kis_links_mutex);
+	FOREACH(struct kis_link *l, &kis_links) {
+		if (!l->dead && kis_watch_has(watch, l)) {
+			l->refs++;
+			link = l;
+			break;
+		}
+	} ENDFOREACH
+	mutex_unlock(&kis_links_mutex);
+	return link;
+}
+
+/* A link a client left for the event thread, with that reference. */
+static struct kis_link* kis_watch_take_retained(const struct kis_watch *watch)
+{
+	struct kis_link *link = NULL;
+
+	mutex_lock(&kis_links_mutex);
+	FOREACH(struct kis_link *l, &kis_links) {
+		if (kis_watch_has(watch, l) && l->retained == 1) {
+			l->retained = 2;
+			link = l;
+			break;
+		}
+	} ENDFOREACH
+	mutex_unlock(&kis_links_mutex);
+	return link;
+}
+
+static void kis_link_release_retained(struct kis_link *link)
+{
+	mutex_lock(&kis_links_mutex);
+	link->retained = 0;
+	mutex_unlock(&kis_links_mutex);
+	kis_link_put(link);
+}
+
+static void kis_watch_release(struct kis_watch *watch)
+{
+	if (watch->held) {
+		debug("%s: %08x released\n", __func__, watch->location);
+		kis_link_release_retained(watch->held);
+		watch->held = NULL;
+	}
+	watch->hold = KIS_HOLD_NONE;
+}
+
+static void kis_watch_remove(uint32_t location)
+{
+	struct kis_watch *watch = kis_watch_find(location);
+	struct kis_link *left;
+
+	if (!watch) {
+		return;
+	}
+	collection_remove(&kis_watches, watch);
+	if (watch->announced) {
+		_irecv_handle_device_remove(watch->announced);
+	}
+	kis_watch_release(watch);
+	left = kis_watch_take_retained(watch);
+	if (left) {
+		kis_link_release_retained(left);
+	}
+	free(watch);
+}
+
+/* Keep, or let go of, the link held across a stage change. ended: the stage
+ * the device was in has ended; look: what it shows now. */
+static void kis_watch_hold(struct kis_watch *watch, const struct kis_look *look, int ended, int clients, unsigned int sessions)
+{
+	uint64_t now = kis_now_ms();
+
+	if (watch->hold == KIS_HOLD_LINGER) {
+		if (clients > 0) {
+			watch->deadline = now + KIS_LINGER_MS;
+		}
+		if (ended) {
+			debug("%s: %08x stage ended\n", __func__, watch->location);
+			watch->hold = KIS_HOLD_HANDOFF;
+			watch->deadline = now + KIS_HANDOFF_MS;
+			watch->sessions = sessions;
+		}
+	} else if (watch->hold == KIS_HOLD_HANDOFF) {
+		/* Done once the device is back in DFU or out of recovery, or a client
+		 * here has opened the next stage. */
+		if (look->state == KIS_STATE_DFU || look->state == KIS_STATE_OTHER || (clients > 0 && sessions != watch->sessions)) {
+			watch->deadline = now;
+		}
+	}
+	if (now >= watch->deadline) {
+		kis_watch_release(watch);
+	}
+}
+
+/* Turn what each watched device shows into device events, one per poll, so a
+ * listener sees a removal before the device that replaces it. */
+static void kis_watch_poll(void)
+{
+	FOREACH(struct kis_watch *watch, &kis_watches) {
+		struct kis_link *link;
+		struct kis_look look;
+		int borrowed = 0, clients = 0;
+		unsigned int sessions = 0;
+
+		if (!watch->held) {
+			watch->held = kis_watch_take_retained(watch);
+			if (watch->held) {
+				debug("%s: %08x kept after its client\n", __func__, watch->location);
+				watch->hold = KIS_HOLD_LINGER;
+				watch->deadline = kis_now_ms() + KIS_LINGER_MS;
+			}
+		}
+		link = watch->held;
+		if (!link) {
+			link = kis_watch_link(watch);
+			if (!link) {
+				/* No client here: look now and then, and pass over the device
+				 * while another process has it. */
+				if ((watch->polls++ % KIS_LOOK_POLLS) != 0) {
+					continue;
+				}
+				link = kis_link_get(watch->bus, watch->address, 1, 0);
+				if (!link) {
+					continue;
+				}
+			}
+			borrowed = 1;
+		}
+		kis_link_look(link, &look, KIS_LOOK_TIMEOUT);
+		if ((look.state == KIS_STATE_EMPTY || look.state == KIS_STATE_OTHER) && !watch->enabled) {
+			/* Once per arrival: the doorbells may not read back until the device
+			 * has been enabled, which nobody may have done yet. */
+			watch->enabled = 1;
+			if (kis_link_enable(link) == IRECV_E_SUCCESS) {
+				kis_link_look(link, &look, KIS_LOOK_TIMEOUT);
+			}
+		}
+		if (look.state == KIS_STATE_RECOVERY && kis_link_current(link, &look)) {
+			/* A client here has this stage open: its identity is the device's. */
+			mutex_lock(&link->lock);
+			snprintf(watch->serial, sizeof(watch->serial), "%s", link->serial);
+			watch->pid = link->pid;
+			watch->known = 1;
+			mutex_unlock(&link->lock);
+		}
+		mutex_lock(&link->lock);
+		sessions = link->sessions;
+		mutex_unlock(&link->lock);
+		mutex_lock(&kis_links_mutex);
+		clients = link->clients;
+		mutex_unlock(&kis_links_mutex);
+		if (borrowed) {
+			kis_link_put(link);
+		}
+		if (look.state == KIS_STATE_FAILED) {
+			if (watch->held) {
+				kis_watch_hold(watch, &look, 0, clients, sessions);
+			}
+			continue;
+		}
+
+		/* A stage ends when the device leaves it, or when its channel is
+		 * reinitialised: both offsets back to 0. */
+		int ended = 0;
+		if (watch->state == KIS_STATE_DFU && look.state != KIS_STATE_DFU) {
+			ended = 1;
+		} else if (watch->state == KIS_STATE_RECOVERY && (look.state != KIS_STATE_RECOVERY || look.chan != watch->chan || (look.host == 0 && look.dev == 0 && (watch->host != 0 || watch->dev != 0)))) {
+			ended = 1;
+		}
+		if (look.state != watch->state || ended) {
+			debug("%s: %08x shows %s\n", __func__, watch->location, look.state == KIS_STATE_DFU ? "DFU" : look.state == KIS_STATE_RECOVERY ? "recovery" : look.state == KIS_STATE_EMPTY ? "nothing" : "no DFU or recovery");
+		}
+		watch->state = look.state;
+		watch->chan = look.chan;
+		watch->host = look.host;
+		watch->dev = look.dev;
+		if (look.state == KIS_STATE_DFU) {
+			snprintf(watch->serial, sizeof(watch->serial), "%s", look.serial);
+			watch->known = 1;
+		}
+		if (watch->held) {
+			kis_watch_hold(watch, &look, ended, clients, sessions);
+		}
+
+		enum kis_state view = KIS_STATE_EMPTY;
+		uint16_t mode = 0;
+		if (look.state == KIS_STATE_DFU) {
+			view = KIS_STATE_DFU;
+			mode = look.mode;
+		} else if (look.state == KIS_STATE_RECOVERY && watch->known) {
+			/* The product id is the one read through a client here, if any. */
+			view = KIS_STATE_RECOVERY;
+			mode = watch->pid ? watch->pid : IRECV_K_RECOVERY_MODE_2;
+		}
+		if (watch->announced && (view != watch->view || ended)) {
+			struct irecv_usb_device_info *gone = watch->announced;
+			watch->announced = NULL;
+			_irecv_handle_device_remove(gone);
+			continue;
+		}
+		if (!watch->announced && view != KIS_STATE_EMPTY) {
+			debug("%s: %s %04x %s\n", __func__, view == KIS_STATE_DFU ? "DFU" : "recovery", mode, view == KIS_STATE_DFU ? look.serial : watch->serial);
+			watch->view = view;
+			watch->announced = _irecv_announce_device(mode, view == KIS_STATE_DFU, view == KIS_STATE_DFU ? look.serial : watch->serial, watch->location);
+		}
+	} ENDFOREACH
+}
+
+/* The event thread is ending: let go of every link kept for it. */
+static void kis_watch_clear(void)
+{
+	struct collection kept;
+
+	FOREACH(struct kis_watch *watch, &kis_watches) {
+		collection_remove(&kis_watches, watch);
+		/* The event subscription frees announced devices with the rest. */
+		kis_watch_release(watch);
+		free(watch);
+	} ENDFOREACH
+	collection_init(&kept);
+	mutex_lock(&kis_links_mutex);
+	kis_links_retained = 0;
+	FOREACH(struct kis_link *link, &kis_links) {
+		if (link->retained == 1) {
+			collection_add(&kept, link);
+		}
+	} ENDFOREACH
+	mutex_unlock(&kis_links_mutex);
+	FOREACH(struct kis_link *link, &kept) {
+		kis_link_release_retained(link);
+	} ENDFOREACH
+	collection_free(&kept);
+}
+
+static void kis_watch_start(void)
+{
+	collection_init(&kis_watches);
+	mutex_lock(&kis_links_mutex);
+	kis_links_retained = 1;
+	mutex_unlock(&kis_links_mutex);
+}
+
+static void kis_watch_add(libusb_device *device)
+{
+	uint8_t bus = libusb_get_bus_number(device);
+	uint8_t address = libusb_get_device_address(device);
+	uint32_t location = ((uint32_t)bus << 16) | address;
+	if (kis_watch_find(location)) {
+		return;
+	}
+	struct kis_watch *watch = calloc(1, sizeof(struct kis_watch));
+	if (!watch) {
+		return;
+	}
+	watch->location = location;
+	watch->bus = bus;
+	watch->address = address;
+	watch->state = KIS_STATE_FAILED;
+	watch->view = KIS_STATE_EMPTY;
+	collection_add(&kis_watches, watch);
+}
+#endif
+
+
+#if defined(_WIN32) || (!defined(HAVE_IOKIT) && !defined(HAVE_LIBUSB_HOTPLUG_API))
+static void _irecv_remove_dead_devices(void)
+{
+	struct collection dead;
+	collection_init(&dead);
+	mutex_lock(&device_mutex);
+	FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
+		if (!devinfo->alive) {
+			collection_add(&dead, devinfo);
+		}
+	} ENDFOREACH
+	mutex_unlock(&device_mutex);
+
+	FOREACH(struct irecv_usb_device_info *devinfo, &dead) {
+		debug("%s: removed ecid: %016" PRIx64 ", location: %d\n",__func__, (uint64_t)devinfo->device_info.ecid, devinfo->location);
+		_irecv_handle_device_remove(devinfo);
+	} ENDFOREACH
+	collection_free(&dead);
+}
+#endif
+
+#if !defined(_WIN32) && (defined(HAVE_IOKIT) || defined(HAVE_LIBUSB_HOTPLUG_API))
+static struct irecv_usb_device_info* _irecv_find_device_by_location(uint32_t location)
+{
+	struct irecv_usb_device_info *found = NULL;
+	mutex_lock(&device_mutex);
+	FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
+		if (devinfo->location == location) {
+			found = devinfo;
+			break;
+		}
+	} ENDFOREACH
+	mutex_unlock(&device_mutex);
+	return found;
+}
+#endif
 
 #ifndef _WIN32
 #ifdef HAVE_IOKIT
@@ -3122,12 +4597,10 @@ static void iokit_device_removed(void *refcon, io_iterator_t iterator)
 			continue;
 		}
 
-		FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
-			if (devinfo->location == location) {
-				_irecv_handle_device_remove(devinfo);
-				break;
-			}
-		} ENDFOREACH
+		struct irecv_usb_device_info *devinfo = _irecv_find_device_by_location(location);
+		if (devinfo) {
+			_irecv_handle_device_remove(devinfo);
+		}
 	}
 }
 #else /* !HAVE_IOKIT */
@@ -3135,6 +4608,15 @@ static void iokit_device_removed(void *refcon, io_iterator_t iterator)
 static int _irecv_usb_hotplug_cb(libusb_context *ctx, libusb_device *device, libusb_hotplug_event event, void *user_data)
 {
 	if (!_irecv_is_recovery_device(device)) {
+		return 0;
+	}
+	struct libusb_device_descriptor devdesc;
+	if (libusb_get_device_descriptor(device, &devdesc) == 0 && devdesc.idProduct == KIS_PRODUCT_ID) {
+		if (event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED) {
+			kis_watch_add(device);
+		} else if (event == LIBUSB_HOTPLUG_EVENT_DEVICE_LEFT) {
+			kis_watch_remove(((uint32_t)libusb_get_bus_number(device) << 16) | libusb_get_device_address(device));
+		}
 		return 0;
 	}
 	if (event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED) {
@@ -3148,12 +4630,10 @@ static int _irecv_usb_hotplug_cb(libusb_context *ctx, libusb_device *device, lib
 		uint8_t bus = libusb_get_bus_number(device);
 		uint8_t address = libusb_get_device_address(device);
 		uint32_t location = (bus << 16) | address;
-		FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
-			if (devinfo->location == location) {
-				_irecv_handle_device_remove(devinfo);
-				break;
-			}
-		} ENDFOREACH
+		struct irecv_usb_device_info *devinfo = _irecv_find_device_by_location(location);
+		if (devinfo) {
+			_irecv_handle_device_remove(devinfo);
+		}
 	}
 
 	return 0;
@@ -3187,15 +4667,16 @@ static void *_irecv_event_handler(void* data)
 		DWORD i;
 		int k;
 
+		mutex_lock(&device_mutex);
 		FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
 			devinfo->alive = 0;
 		} ENDFOREACH
+		mutex_unlock(&device_mutex);
 
 		for (k = 0; guids[k]; k++) {
 			usbDevices = SetupDiGetClassDevs(guids[k], NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-			if (!usbDevices) {
+			if (usbDevices == INVALID_HANDLE_VALUE) {
 				debug("%s: ERROR: SetupDiGetClassDevs failed\n", __func__);
-				// cleanup/free newDevices
 				FOREACH(struct irecv_win_dev_ctx *win_ctx, &newDevices) {
 					free(win_ctx->details);
 					collection_remove(&newDevices, win_ctx);
@@ -3205,14 +4686,20 @@ static void *_irecv_event_handler(void* data)
 				return NULL;
 			}
 
-
 			memset(&currentInterface, 0, sizeof(SP_DEVICE_INTERFACE_DATA));
 			currentInterface.cbSize = sizeof(SP_DEVICE_INTERFACE_DATA);
-			for (i = 0; usbDevices && SetupDiEnumDeviceInterfaces(usbDevices, NULL, guids[k], i, &currentInterface); i++) {
+			for (i = 0; SetupDiEnumDeviceInterfaces(usbDevices, NULL, guids[k], i, &currentInterface); i++) {
 				DWORD requiredSize = 0;
 				PSP_DEVICE_INTERFACE_DETAIL_DATA_A details;
-				SetupDiGetDeviceInterfaceDetail(usbDevices, &currentInterface, NULL, 0, &requiredSize, NULL);
+				SetupDiGetDeviceInterfaceDetailA(usbDevices, &currentInterface, NULL, 0, &requiredSize, NULL);
+				// device may have vanished between enumeration and detail query
+				if (requiredSize < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_A)) {
+					continue;
+				}
 				details = (PSP_DEVICE_INTERFACE_DETAIL_DATA_A) malloc(requiredSize);
+				if (!details) {
+					continue;
+				}
 				details->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_A);
 				SP_DEVINFO_DATA devinfodata;
 				devinfodata.cbSize = sizeof(SP_DEVINFO_DATA);
@@ -3246,6 +4733,7 @@ static void *_irecv_event_handler(void* data)
 				memcpy(&location, p, 4);
 				int found = 0;
 
+				mutex_lock(&device_mutex);
 				FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
 					if (devinfo->location == location) {
 						devinfo->alive = 1;
@@ -3253,6 +4741,7 @@ static void *_irecv_event_handler(void* data)
 						break;
 					}
 				} ENDFOREACH
+				mutex_unlock(&device_mutex);
 
 				unsigned int pid = 0;
 				unsigned int vid = 0;
@@ -3289,12 +4778,7 @@ static void *_irecv_event_handler(void* data)
 			SetupDiDestroyDeviceInfoList(usbDevices);
 		}
 
-		FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
-			if (!devinfo->alive) {
-				debug("%s: removed ecid: %016" PRIx64 ", location: %d\n",__func__, (uint64_t)devinfo->device_info.ecid, devinfo->location);
-				_irecv_handle_device_remove(devinfo);
-			}
-		} ENDFOREACH
+		_irecv_remove_dead_devices();
 
 		// handle newly added devices and remove from local list
 		FOREACH(struct irecv_win_dev_ctx *win_ctx, &newDevices) {
@@ -3364,7 +4848,9 @@ static void *_irecv_event_handler(void* data)
 					usb_dev_info->location = 0x56505553U;
 					usb_dev_info->alive = 1;
 					usb_dev_info->mode = client_loc.mode;
+					mutex_lock(&device_mutex);
 					collection_add(&devices, usb_dev_info);
+					mutex_unlock(&device_mutex);
 					active_dev = usb_dev_info;
 					added = 1;
 					last_gen = sinfo.generation;
@@ -3437,6 +4923,7 @@ static void *_irecv_event_handler(void* data)
 #else /* !HAVE_IOKIT */
 #ifdef HAVE_LIBUSB_HOTPLUG_API
 	static libusb_hotplug_callback_handle usb_hotplug_cb_handle;
+	kis_watch_start();
 	libusb_hotplug_register_callback(irecv_hotplug_ctx, LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED | LIBUSB_HOTPLUG_EVENT_DEVICE_LEFT, LIBUSB_HOTPLUG_ENUMERATE, APPLE_VENDOR_ID, LIBUSB_HOTPLUG_MATCH_ANY, LIBUSB_HOTPLUG_MATCH_ANY, _irecv_usb_hotplug_cb, NULL, &usb_hotplug_cb_handle);
 	int running = 1;
 
@@ -3448,6 +4935,7 @@ static void *_irecv_event_handler(void* data)
 		struct timeval tv;
 		tv.tv_sec = tv.tv_usec = 0;
 		libusb_handle_events_timeout(irecv_hotplug_ctx, &tv);
+		kis_watch_poll();
 
 		mutex_lock(&listener_mutex);
 		if (collection_count(&listeners) == 0) {
@@ -3458,6 +4946,8 @@ static void *_irecv_event_handler(void* data)
 		usleep(100000);
 	} while (running);
 	libusb_hotplug_deregister_callback(irecv_hotplug_ctx, usb_hotplug_cb_handle);
+	kis_watch_clear();
+	collection_free(&kis_watches);
 #else /* !HAVE_LIBUSB_HOTPLUG_API */
 	int i, cnt;
 	libusb_device **devs;
@@ -3474,9 +4964,11 @@ static void *_irecv_event_handler(void* data)
 			return NULL;
 		}
 
+		mutex_lock(&device_mutex);
 		FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
 			devinfo->alive = 0;
 		} ENDFOREACH
+		mutex_unlock(&device_mutex);
 
 		for (i = 0; i < cnt; i++) {
 			libusb_device *dev = devs[i];
@@ -3487,6 +4979,7 @@ static void *_irecv_event_handler(void* data)
 			uint8_t address = libusb_get_device_address(dev);
 			uint32_t location = (bus << 16) | address;
 			int found = 0;
+			mutex_lock(&device_mutex);
 			FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
 				if (devinfo->location == location) {
 					devinfo->alive = 1;
@@ -3494,16 +4987,13 @@ static void *_irecv_event_handler(void* data)
 					break;
 				}
 			} ENDFOREACH
+			mutex_unlock(&device_mutex);
 			if (!found) {
 				_irecv_handle_device_add(dev);
 			}
 		}
 
-		FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
-			if (!devinfo->alive) {
-				_irecv_handle_device_remove(devinfo);
-			}
-		} ENDFOREACH
+		_irecv_remove_dead_devices();
 
 		libusb_free_device_list(devs, 1);
 
@@ -3563,6 +5053,7 @@ irecv_error_t irecv_device_event_subscribe(irecv_device_event_context_t *context
 		mutex_destroy(&info.startup_mutex);
 	} else {
 		/* send DEVICE_ADD events to the new listener */
+		mutex_lock(&device_mutex);
 		FOREACH(struct irecv_usb_device_info *devinfo, &devices) {
 			if (devinfo && devinfo->alive) {
 				irecv_device_event_t ev;
@@ -3572,6 +5063,7 @@ irecv_error_t irecv_device_event_subscribe(irecv_device_event_context_t *context
 				_context->callback(&ev, _context->user_data);
 			}
 		} ENDFOREACH
+		mutex_unlock(&device_mutex);
 		mutex_unlock(&listener_mutex);
 	}
 
@@ -3670,8 +5162,14 @@ static irecv_error_t irecv_cleanup(irecv_client_t client)
 			if(client->async_event_source) {
 				CFRunLoopRemoveSource(CFRunLoopGetCurrent(), client->async_event_source, kCFRunLoopDefaultMode);
 				CFRelease(client->async_event_source);
+				client->async_event_source = NULL;
 			}
 #else
+			if (client->kis) {
+				kis_link_put_client(client->kis);
+				client->kis = NULL;
+				client->handle = NULL;
+			}
 			if (client->handle != NULL) {
 				if ((client->mode != IRECV_K_DFU_MODE) && (client->mode != IRECV_K_PORT_DFU_MODE) && (client->mode != IRECV_K_WTF_MODE) && (client->isKIS == 0)) {
 					libusb_release_interface(client->handle, client->usb_interface);
@@ -3682,7 +5180,10 @@ static irecv_error_t irecv_cleanup(irecv_client_t client)
 #endif
 		}
 #else
-		CloseHandle(client->handle);
+		if (client->handle != NULL && client->handle != INVALID_HANDLE_VALUE) {
+			CloseHandle(client->handle);
+		}
+		client->handle = INVALID_HANDLE_VALUE;
 #endif
 		free(client->device_info.srnm);
 		free(client->device_info.imei);
@@ -3690,6 +5191,13 @@ static irecv_error_t irecv_cleanup(irecv_client_t client)
 		free(client->device_info.serial_string);
 		free(client->device_info.ap_nonce);
 		free(client->device_info.sep_nonce);
+		// irecv_reconnect() may clean up a client that is later closed again
+		client->device_info.srnm = NULL;
+		client->device_info.imei = NULL;
+		client->device_info.srtg = NULL;
+		client->device_info.serial_string = NULL;
+		client->device_info.ap_nonce = NULL;
+		client->device_info.sep_nonce = NULL;
 	}
 
 	return IRECV_E_SUCCESS;
@@ -3710,6 +5218,7 @@ irecv_error_t irecv_close(irecv_client_t client)
 void irecv_set_debug_level(int level)
 {
 	libirecovery_debug = level;
+	irecv_devicedb_set_debug(level);
 #ifndef USE_DUMMY
 #ifndef _WIN32
 #ifndef HAVE_IOKIT
@@ -3734,10 +5243,85 @@ const char* irecv_version()
 }
 
 
+int irecv_command_is_breq(const char* command)
+{
+	static const char* const commands[] = { "go", "bootx", "reboot", "memboot" };
+	size_t token_length;
+	size_t i;
+
+	if (command == NULL) {
+		return 0;
+	}
+
+	command += strspn(command, " \t\r\n");
+	token_length = strcspn(command, " \t\r\n");
+	for (i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		if (strlen(commands[i]) == token_length
+			&& strncmp(command, commands[i], token_length) == 0) {
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
 #ifndef USE_DUMMY
+static int irecv_command_error_is_accepted(irecv_error_t error, const char* command)
+{
+	if (error == IRECV_E_PIPE) {
+		return 1;
+	}
+
+	return irecv_command_is_breq(command)
+		&& (error == IRECV_E_NO_DEVICE
+			|| error == IRECV_E_TIMEOUT
+			|| error == IRECV_E_USB_STATUS);
+}
+
+static irecv_error_t irecv_control_transfer_error(int result)
+{
+#ifdef HAVE_IOKIT
+	/* The IOKit backend already returns public irecv_error_t values. */
+	switch (result) {
+	case IRECV_E_NO_DEVICE:
+	case IRECV_E_OUT_OF_MEMORY:
+	case IRECV_E_UNABLE_TO_CONNECT:
+	case IRECV_E_INVALID_INPUT:
+	case IRECV_E_FILE_NOT_FOUND:
+	case IRECV_E_USB_UPLOAD:
+	case IRECV_E_USB_STATUS:
+	case IRECV_E_USB_INTERFACE:
+	case IRECV_E_USB_CONFIGURATION:
+	case IRECV_E_PIPE:
+	case IRECV_E_TIMEOUT:
+	case IRECV_E_UNSUPPORTED:
+	case IRECV_E_UNKNOWN_ERROR:
+		return (irecv_error_t)result;
+	default:
+		return IRECV_E_USB_STATUS;
+	}
+#elif defined(_WIN32)
+	/* The Windows backend exposes only an undifferentiated negative result. */
+	return IRECV_E_USB_STATUS;
+#else
+	switch (result) {
+	case LIBUSB_ERROR_PIPE:
+		return IRECV_E_PIPE;
+	case LIBUSB_ERROR_TIMEOUT:
+		return IRECV_E_TIMEOUT;
+	case LIBUSB_ERROR_NO_DEVICE:
+		return IRECV_E_NO_DEVICE;
+	case LIBUSB_ERROR_NO_MEM:
+		return IRECV_E_OUT_OF_MEMORY;
+	default:
+		return IRECV_E_USB_STATUS;
+	}
+#endif
+}
+
 static irecv_error_t irecv_send_command_raw(irecv_client_t client, const char* command, uint8_t b_request)
 {
-	unsigned int length = (unsigned int)strlen(command);
+	unsigned int length = strlen(command);
 	if (length >= 0x100) {
 		return IRECV_E_INVALID_INPUT;
 	}
@@ -3772,7 +5356,13 @@ static irecv_error_t irecv_send_command_raw(irecv_client_t client, const char* c
 	}
 
 	if (length > 0) {
-		irecv_usb_control_transfer(client, 0x40, b_request, 0, 0, (unsigned char*) command, length + 1, USB_TIMEOUT);
+		int transferred = irecv_usb_control_transfer(client, 0x40, b_request, 0, 0, (unsigned char*) command, length + 1, USB_TIMEOUT);
+		if (transferred < 0) {
+			return irecv_control_transfer_error(transferred);
+		}
+		if ((unsigned int)transferred != length + 1) {
+			return IRECV_E_USB_STATUS;
+		}
 	}
 
 	return IRECV_E_SUCCESS;
@@ -3789,7 +5379,7 @@ irecv_error_t irecv_send_command_breq(irecv_client_t client, const char* command
 	if (check_context(client) != IRECV_E_SUCCESS)
 		return IRECV_E_NO_DEVICE;
 
-	unsigned int length = (unsigned int)strlen(command);
+	unsigned int length = strlen(command);
 	if (length >= 0x100) {
 		return IRECV_E_INVALID_INPUT;
 	}
@@ -3807,8 +5397,9 @@ irecv_error_t irecv_send_command_breq(irecv_client_t client, const char* command
 	error = irecv_send_command_raw(client, command, b_request);
 	if (error != IRECV_E_SUCCESS) {
 		debug("Failed to send command %s\n", command);
-		if (error != IRECV_E_PIPE)
+		if (!irecv_command_error_is_accepted(error, command)) {
 			return error;
+		}
 	}
 
 	if (client->postcommand_callback != NULL) {
@@ -3894,6 +5485,11 @@ static irecv_error_t irecv_kis_send_buffer(irecv_client_t client, unsigned char*
 	if (client->mode != IRECV_K_DFU_MODE) {
 		return IRECV_E_UNSUPPORTED;
 	}
+#ifdef HAVE_KIS_LINKS
+	if (client->kis) {
+		kis_link_drove(client->kis);
+	}
+#endif
 
 	unsigned long origLen = length;
 
@@ -3917,13 +5513,13 @@ static irecv_error_t irecv_kis_send_buffer(irecv_client_t client, unsigned char*
 		}
 
 		chunk->address = address;
-		chunk->size    = (uint32_t)toUpload;
+		chunk->size    = toUpload;
 		memcpy(chunk->data, buffer, toUpload);
 #endif
 
 #ifdef _WIN32
 		DWORD transferred = 0;
-		int ret = DeviceIoControl(client->handle, 0x220008, chunk, sizeof(*chunk), NULL, 0, (PDWORD)&transferred, NULL);
+		int ret = win32_device_io_control(client->handle, 0x220008, chunk, sizeof(*chunk), NULL, 0, &transferred, USB_TIMEOUT);
 		irecv_error_t error = (ret) ? IRECV_E_SUCCESS : IRECV_E_USB_UPLOAD;
 #else
 		KIS_generic_reply reply;
@@ -3945,7 +5541,7 @@ static irecv_error_t irecv_kis_send_buffer(irecv_client_t client, unsigned char*
 			event.progress = ((double) (origLen - length) / (double) origLen) * 100.0;
 			event.type = IRECV_PROGRESS;
 			event.data = (char*)"Uploading";
-			event.size = (int)(origLen - length);
+			event.size = origLen - length;
 			client->progress_callback(client, &event);
 		} else {
 			debug("Sent: %lu bytes - %lu of %lu\n", toUpload, origLen - length, origLen);
@@ -3957,10 +5553,10 @@ static irecv_error_t irecv_kis_send_buffer(irecv_client_t client, unsigned char*
 #ifdef _WIN32
 		DWORD amount = (DWORD)origLen;
 		DWORD transferred = 0;
-		int ret = DeviceIoControl(client->handle, 0x22000C, &amount, 4, NULL, 0, (PDWORD)&transferred, NULL);
+		int ret = win32_device_io_control(client->handle, 0x22000C, &amount, 4, NULL, 0, &transferred, USB_TIMEOUT);
 		irecv_error_t error = (ret) ? IRECV_E_SUCCESS : IRECV_E_USB_UPLOAD;
 #else
-		irecv_error_t error = irecv_kis_config_write32(client, KIS_PORTAL_RSM, KIS_INDEX_BOOT_IMG, (uint32_t)origLen);
+		irecv_error_t error = irecv_kis_config_write32(client, KIS_PORTAL_RSM, KIS_INDEX_BOOT_IMG, origLen);
 #endif
 		if (error != IRECV_E_SUCCESS) {
 			debug("Failed to boot image, error %d\n", error);
@@ -4020,7 +5616,7 @@ irecv_error_t irecv_send_buffer(irecv_client_t client, unsigned char* buffer, un
 		dfu_crc = 0;
 	}
 	int last = length % packet_size;
-	int packets = (int)(length / packet_size);
+	int packets = length / packet_size;
 
 	if (last != 0) {
 		packets++;
@@ -4175,7 +5771,7 @@ irecv_error_t irecv_send_buffer(irecv_client_t client, unsigned char* buffer, un
 			event.progress = ((double) count/ (double) length) * 100.0;
 			event.type = IRECV_PROGRESS;
 			event.data = (char*)"Uploading";
-			event.size = (int)count;
+			event.size = count;
 			client->progress_callback(client, &event);
 		} else {
 			debug("Sent: %d bytes - %lu of %lu\n", bytes, count, length);
@@ -4280,10 +5876,6 @@ irecv_error_t irecv_getenv(irecv_client_t client, const char* variable, char** v
 	memset(command, 0, sizeof(command));
 	snprintf(command, sizeof(command)-1, "getenv %s", variable);
 	irecv_error_t error = irecv_send_command_raw(client, command, 0);
-	if (error == IRECV_E_PIPE) {
-		return IRECV_E_SUCCESS;
-	}
-
 	if (error != IRECV_E_SUCCESS) {
 		return error;
 	}
@@ -4294,9 +5886,18 @@ irecv_error_t irecv_getenv(irecv_client_t client, const char* variable, char** v
 		return IRECV_E_OUT_OF_MEMORY;
 	}
 
-	memset(response, 0, rsize);
-	irecv_usb_control_transfer(client, 0xC0, 0, 0, 0, (unsigned char*) response, rsize-1, USB_TIMEOUT);
+	int received = irecv_usb_control_transfer(client, 0xC0, 0, 0, 0, (unsigned char*) response, rsize-1, USB_TIMEOUT);
+	if (received < 0) {
+		free(response);
+		return irecv_control_transfer_error(received);
+	}
+	if (received >= rsize) {
+		free(response);
+		return IRECV_E_USB_STATUS;
+	}
+	response[received] = '\0';
 
+	/* A zero-length response is a successful getenv with an empty value. */
 	*value = response;
 
 	return IRECV_E_SUCCESS;
@@ -4378,6 +5979,11 @@ irecv_error_t irecv_trigger_limera1n_exploit(irecv_client_t client)
 #else
 	if (check_context(client) != IRECV_E_SUCCESS)
 		return IRECV_E_NO_DEVICE;
+#ifdef HAVE_KIS_LINKS
+	if (client->kis) {
+		return IRECV_E_UNSUPPORTED;
+	}
+#endif
 
 #ifdef HAVE_IOKIT
 	if (client->is_vphone_socket) {
@@ -4530,7 +6136,7 @@ irecv_error_t irecv_reboot(irecv_client_t client)
 	return IRECV_E_UNSUPPORTED;
 #else
 	irecv_error_t error = irecv_send_command_raw(client, "reboot", 0);
-	if (error != IRECV_E_SUCCESS) {
+	if (error != IRECV_E_SUCCESS && !irecv_command_error_is_accepted(error, "reboot")) {
 		return error;
 	}
 
@@ -4615,7 +6221,7 @@ irecv_error_t irecv_recv_buffer(irecv_client_t client, char* buffer, unsigned lo
 
 	int packet_size = recovery_mode ? 0x2000: 0x800;
 	int last = length % packet_size;
-	int packets = (int)(length / packet_size);
+	int packets = length / packet_size;
 	if (last != 0) {
 		packets++;
 	} else {
@@ -4639,7 +6245,7 @@ irecv_error_t irecv_recv_buffer(irecv_client_t client, char* buffer, unsigned lo
 			event.progress = ((double) count/ (double) length) * 100.0;
 			event.type = IRECV_PROGRESS;
 			event.data = (char*)"Downloading";
-			event.size = (int)count;
+			event.size = count;
 			client->progress_callback(client, &event);
 		} else {
 			debug("Sent: %d bytes - %lu of %lu\n", bytes, count, length);
@@ -4675,7 +6281,7 @@ irecv_error_t irecv_finish_transfer(irecv_client_t client)
 
 irecv_device_t irecv_devices_get_all(void)
 {
-	return irecv_devices;
+	return irecv_devicedb_get();
 }
 
 irecv_error_t irecv_devices_get_device_by_client(irecv_client_t client, irecv_device_t* device)
@@ -4684,6 +6290,7 @@ irecv_error_t irecv_devices_get_device_by_client(irecv_client_t client, irecv_de
 	return IRECV_E_UNSUPPORTED;
 #else
 	int i = 0;
+	irecv_device_t table = irecv_devicedb_get();
 
 	if (!client || !device)
 		return IRECV_E_INVALID_INPUT;
@@ -4701,9 +6308,9 @@ irecv_error_t irecv_devices_get_device_by_client(irecv_client_t client, irecv_de
 		bdid_match = (client->device_info.bdid >> 24) & 0xFF;
 	}
 
-	for (i = 0; irecv_devices[i].hardware_model != NULL; i++) {
-		if (irecv_devices[i].chip_id == cpid_match && irecv_devices[i].board_id == bdid_match) {
-			*device = &irecv_devices[i];
+	for (i = 0; table[i].hardware_model != NULL; i++) {
+		if (table[i].chip_id == cpid_match && table[i].board_id == bdid_match) {
+			*device = &table[i];
 			return IRECV_E_SUCCESS;
 		}
 	}
@@ -4715,15 +6322,16 @@ irecv_error_t irecv_devices_get_device_by_client(irecv_client_t client, irecv_de
 irecv_error_t irecv_devices_get_device_by_product_type(const char* product_type, irecv_device_t* device)
 {
 	int i = 0;
+	irecv_device_t table = irecv_devicedb_get();
 
 	if (!product_type || !device)
 		return IRECV_E_INVALID_INPUT;
 
 	*device = NULL;
 
-	for (i = 0; irecv_devices[i].product_type != NULL; i++) {
-		if (!strcmp(product_type, irecv_devices[i].product_type)) {
-			*device = &irecv_devices[i];
+	for (i = 0; table[i].product_type != NULL; i++) {
+		if (!strcmp(product_type, table[i].product_type)) {
+			*device = &table[i];
 			return IRECV_E_SUCCESS;
 		}
 	}
@@ -4734,15 +6342,16 @@ irecv_error_t irecv_devices_get_device_by_product_type(const char* product_type,
 irecv_error_t irecv_devices_get_device_by_hardware_model(const char* hardware_model, irecv_device_t* device)
 {
 	int i = 0;
+	irecv_device_t table = irecv_devicedb_get();
 
 	if (!hardware_model || !device)
 		return IRECV_E_INVALID_INPUT;
 
 	*device = NULL;
 
-	for (i = 0; irecv_devices[i].hardware_model != NULL; i++) {
-		if (!strcasecmp(hardware_model, irecv_devices[i].hardware_model)) {
-			*device = &irecv_devices[i];
+	for (i = 0; table[i].hardware_model != NULL; i++) {
+		if (!strcasecmp(hardware_model, table[i].hardware_model)) {
+			*device = &table[i];
 			return IRECV_E_SUCCESS;
 		}
 	}

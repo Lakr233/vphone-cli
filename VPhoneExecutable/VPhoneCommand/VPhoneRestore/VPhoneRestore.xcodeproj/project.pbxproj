@@ -349,6 +349,7 @@
 					"HAVE_CONFIG_H=1",
 					"IRECV_STATIC=1",
 				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(PROJECT_DIR)/MobileRecoveryCore",
 					"$(PROJECT_DIR)/MobileRecoveryCore/Include",
@@ -374,6 +375,7 @@
 					"HAVE_CONFIG_H=1",
 					"IRECV_STATIC=1",
 				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(PROJECT_DIR)/MobileRecoveryCore",
 					"$(PROJECT_DIR)/MobileRecoveryCore/Include",
@@ -400,6 +402,7 @@
 					"IRECV_STATIC=1",
 					"IDEVICERESTORE_NOMAIN=1",
 				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(PROJECT_DIR)/MobileRestoreCore",
 					"$(PROJECT_DIR)/MobileRestoreCore/Core",
@@ -434,6 +437,7 @@
 					"IRECV_STATIC=1",
 					"IDEVICERESTORE_NOMAIN=1",
 				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(PROJECT_DIR)/MobileRestoreCore",
 					"$(PROJECT_DIR)/MobileRestoreCore/Core",

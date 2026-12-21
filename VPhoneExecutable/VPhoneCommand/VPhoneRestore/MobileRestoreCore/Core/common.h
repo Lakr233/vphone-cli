@@ -112,6 +112,7 @@ struct idevicerestore_client_t {
 	char* device_build;
 	int build_major;
 	char* restore_boot_args;
+	char* post_restore_action;
 	char* cache_dir;
 	unsigned char* root_ticket;
 	int root_ticket_len;
@@ -128,6 +129,9 @@ struct idevicerestore_client_t {
 	char* filesystem;
 	int delete_fs;
 	int async_err;
+	/* The Status of the last StatusMsg the restore OS sent, once one did. */
+	int final_status_received;
+	uint64_t final_status;
 };
 
 extern int global_quit_flag;
@@ -144,7 +148,7 @@ struct progress_info_entry {
 	uint32_t tag;
 	char* label;
 	double progress;
-	int lastprog;
+	double lastprog;
 };
 void set_update_progress_func(void (*func)(struct progress_info_entry** list, int count));
 void set_progress_granularity(double granularity);
@@ -154,6 +158,8 @@ void register_progress(uint32_t tag, const char* label);
 void set_progress(uint32_t tag, double progress);
 void finalize_progress(uint32_t tag);
 void print_progress_bar(const char* prefix, double progress);
+void progress_display_suspend(void);
+void progress_display_resume(void);
 
 struct tuple {
 	int idx;
@@ -197,6 +203,7 @@ int mkdir_with_parents(const char *dir, int mode);
 char *get_temp_filename(const char *prefix);
 
 void idevicerestore_progress(struct idevicerestore_client_t* client, int step, double progress);
+void idevicerestore_progress_finish(void);
 
 #ifndef HAVE_STRSEP
 char* strsep(char** strp, const char* delim);
