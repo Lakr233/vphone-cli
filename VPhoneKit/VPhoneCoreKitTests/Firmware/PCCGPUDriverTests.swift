@@ -91,4 +91,72 @@ struct PCCGPUDriverTests {
         #expect(fm.isExecutableFile(atPath: staged.path))
         #expect(try Data(contentsOf: staged) == Data([0xCF, 0xFA, 0xED, 0xFE]))
     }
+
+    @Test func `staging from an unencrypted system image stages GPU driver and cryptexctl and cleans mount`() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "pcc-system-image-\(UUID().uuidString)")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let imageRoot = root.appending(path: "image-root")
+        let extensionsDir = imageRoot.appending(path: "System/Library/Extensions")
+        let binDir = imageRoot.appending(path: "usr/bin")
+        try fm.createDirectory(at: extensionsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: binDir, withIntermediateDirectories: true)
+
+        let stubDriver = try Self.bundle(version: "26.4")
+        defer { try? fm.removeItem(at: stubDriver.deletingLastPathComponent()) }
+        try fm.copyItem(at: stubDriver, to: extensionsDir.appending(path: VPhonePCCGPUDriver.name))
+
+        let stubCryptexctl = binDir.appending(path: VPhonePCCCryptexctl.name)
+        let cryptexctlBytes = Data([0xCF, 0xFA, 0xED, 0xFE, 0x01, 0x02])
+        try cryptexctlBytes.write(to: stubCryptexctl)
+        try fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: stubCryptexctl.path)
+
+        let dmg = root.appending(path: "System.dmg")
+        let created = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/usr/bin/hdiutil"),
+            ["create", "-fs", "HFS+", "-format", "UDRO", "-srcfolder", imageRoot.path, "-volname", "StubPCC", dmg.path],
+        )
+        try #require(created.succeeded, "hdiutil create failed: \(created.stderr)")
+
+        let restoreDir = root.appending(path: "iPhone_Restore")
+        try fm.createDirectory(at: restoreDir, withIntermediateDirectories: true)
+        let staged = try VPhonePCCGPUDriver.stage(
+            fromSystemImage: dmg,
+            into: restoreDir,
+            expectedPlatformVersion: "26.4",
+            stageCryptexctl: true,
+        )
+        #expect(staged)
+
+        let stagedDriver = VPhonePCCGPUDriver.stagedBundle(in: restoreDir)
+        try VPhonePCCGPUDriver.validateBundle(at: stagedDriver, expectedPlatformVersion: "26.4")
+        let stagedCryptexctl = VPhonePCCCryptexctl.staged(in: restoreDir)
+        #expect(fm.isExecutableFile(atPath: stagedCryptexctl.path))
+        #expect(try Data(contentsOf: stagedCryptexctl) == cryptexctlBytes)
+
+        // Also exercise VPhonePCCCryptexctl.stage(cloudOSDirectory:into:) through the shared mount helper.
+        let cloudOSDir = root.appending(path: "cloudOS")
+        try fm.createDirectory(at: cloudOSDir, withIntermediateDirectories: true)
+        try fm.copyItem(at: dmg, to: cloudOSDir.appending(path: "System.dmg"))
+        let manifest: [String: Any] = [
+            "BuildIdentities": [
+                ["Manifest": ["OS": ["Info": ["Path": "System.dmg"]]]],
+            ],
+        ]
+        try PropertyListSerialization.data(fromPropertyList: manifest, format: .xml, options: 0)
+            .write(to: cloudOSDir.appending(path: "BuildManifest.plist"))
+
+        let cryptexRestoreDir = root.appending(path: "iPhone_Restore_Cryptexctl")
+        try fm.createDirectory(at: cryptexRestoreDir, withIntermediateDirectories: true)
+        try VPhonePCCCryptexctl.stage(cloudOSDirectory: cloudOSDir, into: cryptexRestoreDir)
+        let stagedCryptexctlDirect = VPhonePCCCryptexctl.staged(in: cryptexRestoreDir)
+        #expect(fm.isExecutableFile(atPath: stagedCryptexctlDirect.path))
+        #expect(try Data(contentsOf: stagedCryptexctlDirect) == cryptexctlBytes)
+
+        // Confirm detach succeeded and no .pcc-system-* mount directory was left behind.
+        let entries = try fm.contentsOfDirectory(atPath: root.path)
+        #expect(!entries.contains { $0.hasPrefix(".pcc-system-") })
+    }
 }

@@ -84,99 +84,144 @@ bool vphone_hv_parse_mac(const char *s, uint8_t out[6]) {
     return true;
 }
 
+void vphone_hv_snap_restore_abort(void) {
+    if (!vphone_hv_g_snap_restoring) return;
+    if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
+    vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
+}
+
+static bool vmm_normalize_dir(const char *dir, char *out, size_t cap) {
+    if (!dir || !dir[0] || !out || cap == 0) return false;
+    int n = snprintf(out, cap, "%s", dir);
+    if (n < 0 || (size_t)n >= cap) return false;
+    size_t len = (size_t)n;
+    while (len > 1U && out[len - 1U] == '/') out[--len] = '\0';
+    return true;
+}
+
+static bool vmm_parent_dir(const char *path, char *out, size_t cap) {
+    if (!path || !path[0] || !out || cap == 0) return false;
+    const char *sl = strrchr(path, '/');
+    if (!sl) {
+        int n = snprintf(out, cap, ".");
+        return n >= 0 && (size_t)n < cap;
+    }
+    size_t dir_len = (sl == path) ? 1U : (size_t)(sl - path);
+    while (dir_len > 1U && path[dir_len - 1U] == '/') dir_len--;
+    if (dir_len >= cap) return false;
+    memcpy(out, path, dir_len);
+    out[dir_len] = '\0';
+    return true;
+}
+
+static bool vmm_resolve_tmp_dir(char *out, size_t cap) {
+    const char *td = getenv("TMPDIR");
+    return vmm_normalize_dir((td && td[0]) ? td : "/tmp", out, cap);
+}
+
+static bool vmm_resolve_local_dir(char *out, size_t cap) {
+    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0] &&
+        (vphone_hv_g_disk_explicit || access(vphone_hv_g_disk_path, F_OK) == 0) &&
+        !vphone_blkio_is_url(vphone_hv_g_disk_path)) {
+        if (vmm_parent_dir(vphone_hv_g_disk_path, out, cap)) return true;
+    }
+    if (vphone_hv_g_nvram_path && vphone_hv_g_nvram_path[0] &&
+        !vphone_blkio_is_url(vphone_hv_g_nvram_path)) {
+        if (vmm_parent_dir(vphone_hv_g_nvram_path, out, cap)) return true;
+    }
+    return vmm_resolve_tmp_dir(out, cap);
+}
+
+static int vmm_open_retry(const char *path, int oflag, mode_t mode) {
+    int fd;
+    do {
+        fd = open(path, oflag, mode);
+    } while (fd < 0 && errno == EINTR);
+    return fd;
+}
+
+static int vmm_ftruncate_retry(int fd, off_t sz) {
+    int rc;
+    do {
+        rc = ftruncate(fd, sz);
+    } while (rc != 0 && errno == EINTR);
+    return rc;
+}
+
+static uint8_t *vmm_mmap_ram_fd(int fd, uint64_t size, int *out_fd) {
+    void *p = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) {
+        close(fd);
+        return NULL;
+    }
+    if (out_fd) *out_fd = fd;
+    else close(fd);
+    return (uint8_t *)p;
+}
+
 static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
     static atomic_uint g_ram_seq = 0;
     if (out_fd) *out_fd = -1;
     if (vphone_hv_g_snapshot_load_dir && vphone_hv_g_snapshot_load_dir[0]) {
-        char base_path[1024];
-        snprintf(base_path, sizeof(base_path), "%s/ram.base", vphone_hv_g_snapshot_load_dir);
+        char base_path[1024], cow_dir[1024];
+        int bn = snprintf(base_path, sizeof(base_path), "%s/ram.base", vphone_hv_g_snapshot_load_dir);
+        if (bn < 0 || (size_t)bn >= sizeof(base_path)) return NULL;
+        if (!vmm_resolve_local_dir(cow_dir, sizeof(cow_dir))) return NULL;
+        const char *cow_prefix = (strcmp(cow_dir, "/") == 0) ? "" : cow_dir;
         for (int attempt = 0; attempt < 16; attempt++) {
-            char cow_dir[1024] = {0};
-            const char *anchor = (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) ? vphone_hv_g_disk_path
-                               : (vphone_hv_g_nvram_path && vphone_hv_g_nvram_path[0]) ? vphone_hv_g_nvram_path : NULL;
-            if (anchor) {
-                snprintf(cow_dir, sizeof(cow_dir), "%s", anchor);
-                char *sl = strrchr(cow_dir, '/');
-                if (sl) { if (sl == cow_dir) sl[1] = '\0'; else *sl = '\0'; }
-                else snprintf(cow_dir, sizeof(cow_dir), ".");
-            } else {
-                const char *td = getenv("TMPDIR");
-                snprintf(cow_dir, sizeof(cow_dir), "%s", (td && td[0]) ? td : "/tmp");
-            }
             char cpath[1280];
             unsigned seq = atomic_fetch_add_explicit(&g_ram_seq, 1U, memory_order_relaxed);
-            snprintf(cpath, sizeof(cpath), "%s/.ram.cow.%u.%u.%u", cow_dir,
-                     (unsigned)getpid(), seq, arc4random() & 0xffffU);
-            unlink(cpath);
+            int cn = snprintf(cpath, sizeof(cpath), "%s/.ram.cow.%u.%u.%u", cow_prefix,
+                              (unsigned)getpid(), seq, arc4random() & 0xffffU);
+            if (cn < 0 || (size_t)cn >= sizeof(cpath)) return NULL;
             if (clonefile(base_path, cpath, CLONE_NOFOLLOW) != 0) {
                 if (errno == EEXIST) continue;
                 fprintf(stderr, "[SNAP] clonefile(%s -> %s) failed: %s\n", base_path, cpath, strerror(errno));
                 return NULL;
             }
             (void)fchmodat(AT_FDCWD, cpath, 0600, AT_SYMLINK_NOFOLLOW);
-            int fd = open(cpath, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
-            unlink(cpath);
+            int fd = vmm_open_retry(cpath, O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0);
+            (void)unlink(cpath);
             if (fd < 0) return NULL;
             struct stat st;
             if (fstat(fd, &st) != 0 || (uint64_t)st.st_size < size) {
-                if (ftruncate(fd, (off_t)size) != 0) { close(fd); return NULL; }
+                if (vmm_ftruncate_retry(fd, (off_t)size) != 0) { close(fd); return NULL; }
             }
-            void *p = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-            if (p == MAP_FAILED) { close(fd); return NULL; }
-            if (out_fd) *out_fd = fd;
-            else close(fd);
-            return (uint8_t *)p;
+            return vmm_mmap_ram_fd(fd, size, out_fd);
         }
         return NULL;
     }
-    char ram_dir[1024] = {0}, tmp_dir[1024] = {0};
-    const char *td = getenv("TMPDIR");
-    snprintf(tmp_dir, sizeof(tmp_dir), "%s", (td && td[0]) ? td : "/tmp");
-    size_t td_len = strlen(tmp_dir);
-    while (td_len > 1U && tmp_dir[td_len - 1U] == '/') tmp_dir[--td_len] = '\0';
-    const char *anchor = (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) ? vphone_hv_g_disk_path
-                       : (vphone_hv_g_nvram_path && vphone_hv_g_nvram_path[0]) ? vphone_hv_g_nvram_path : NULL;
-    if (anchor && !vphone_blkio_is_url(anchor)) {
-        snprintf(ram_dir, sizeof(ram_dir), "%s", anchor);
-        char *sl = strrchr(ram_dir, '/');
-        if (sl) { if (sl == ram_dir) sl[1] = '\0'; else *sl = '\0'; }
-        else snprintf(ram_dir, sizeof(ram_dir), ".");
-    } else {
-        snprintf(ram_dir, sizeof(ram_dir), "%s", tmp_dir);
-    }
-    bool use_tmp = false;
+    char ram_dir[1024], tmp_dir[1024];
+    if (!vmm_resolve_tmp_dir(tmp_dir, sizeof(tmp_dir))) return NULL;
+    if (!vmm_resolve_local_dir(ram_dir, sizeof(ram_dir))) return NULL;
+    bool use_tmp = (strcmp(ram_dir, tmp_dir) == 0);
     for (int attempt = 0; attempt < 16; attempt++) {
         const char *dir = use_tmp ? tmp_dir : ram_dir;
+        const char *prefix = (strcmp(dir, "/") == 0) ? "" : dir;
         char rpath[1280];
         unsigned seq = atomic_fetch_add_explicit(&g_ram_seq, 1U, memory_order_relaxed);
-        snprintf(rpath, sizeof(rpath), "%s/.ram.anon.%u.%u.%u", dir,
-                 (unsigned)getpid(), seq, arc4random() & 0xffffU);
-        int fd = open(rpath, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        int rn = snprintf(rpath, sizeof(rpath), "%s/.ram.anon.%u.%u.%u", prefix,
+                          (unsigned)getpid(), seq, arc4random() & 0xffffU);
+        if (rn < 0 || (size_t)rn >= sizeof(rpath)) {
+            if (!use_tmp) { use_tmp = true; continue; }
+            return NULL;
+        }
+        int fd = vmm_open_retry(rpath, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd < 0) {
             if (errno == EEXIST) continue;
-            if (!use_tmp && strcmp(ram_dir, tmp_dir) != 0) {
-                use_tmp = true;
-                continue;
-            }
+            if (!use_tmp) { use_tmp = true; continue; }
             return NULL;
         }
         (void)unlink(rpath);
-        if (ftruncate(fd, (off_t)size) != 0) {
+        if (vmm_ftruncate_retry(fd, (off_t)size) != 0) {
             close(fd);
-            if (!use_tmp && strcmp(ram_dir, tmp_dir) != 0) {
-                use_tmp = true;
-                continue;
-            }
+            if (!use_tmp) { use_tmp = true; continue; }
             return NULL;
         }
-        void *p = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-        if (p == MAP_FAILED) {
-            close(fd);
-            return NULL;
-        }
-        if (out_fd) *out_fd = fd;
-        else close(fd);
-        return (uint8_t *)p;
+        uint8_t *p = vmm_mmap_ram_fd(fd, size, out_fd);
+        if (p) return p;
+        if (!use_tmp) { use_tmp = true; continue; }
+        return NULL;
     }
     return NULL;
 }
@@ -529,13 +574,11 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
                           char *err_buf, size_t err_cap) {
     vphone_hv_qos_init_process();
     vphone_snap_tx_init(&vphone_hv_g_snap_tx);
-    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
+    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0] && !vphone_blkio_is_url(vphone_hv_g_disk_path)) {
         char vm_dir[1024];
-        snprintf(vm_dir, sizeof(vm_dir), "%s", vphone_hv_g_disk_path);
-        char *sl = strrchr(vm_dir, '/');
-        if (sl) { if (sl == vm_dir) sl[1] = '\0'; else *sl = '\0'; }
-        else snprintf(vm_dir, sizeof(vm_dir), ".");
-        (void)vphone_snap_tx_recover_journal(vm_dir);
+        if (vmm_parent_dir(vphone_hv_g_disk_path, vm_dir, sizeof(vm_dir))) {
+            (void)vphone_snap_tx_recover_journal(vm_dir);
+        }
     }
     if (vphone_hv_g_dfu_mode && vphone_hv_g_disk_explicit && vphone_blkio_is_url(vphone_hv_g_disk_path)) {
         /* The boot ROM's SimpleVirtioBlock reads the image as a file. */

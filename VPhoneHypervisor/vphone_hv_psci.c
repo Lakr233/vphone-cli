@@ -2,6 +2,7 @@
 #include "vphone_hv_main_internal.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 /* ==================== Multi-vCPU SMP & PSCI Manager ==================== */
@@ -37,7 +38,7 @@ static void *smp_worker(void *arg) {
     hv_vcpu_t v = 0; hv_vcpu_exit_t *ex = NULL;
     hv_vcpu_config_t cfg = hv_vcpu_config_create();
     hv_return_t r = hv_vcpu_create(&v, &ex, cfg);
-    os_release(cfg);
+    if (cfg) os_release(cfg);
     if (r != HV_SUCCESS) {
         pthread_mutex_lock(&smp->lock);
         if (!smp->err) smp->err = (int)r;
@@ -77,7 +78,15 @@ static void *smp_worker(void *arg) {
     return NULL;
 }
 
+void vphone_smp_unregister_cpu0(vphone_smp_t *smp) {
+    if (!smp) return;
+    pthread_mutex_lock(&smp->lock);
+    smp->c[0].created = false;
+    pthread_mutex_unlock(&smp->lock);
+}
+
 static void smp_stop_secondaries(vphone_smp_t *smp) {
+    vphone_smp_unregister_cpu0(smp);
     atomic_store_explicit(&smp->stop, 1, memory_order_release);
     vphone_smp_kick_all(smp);
     for (uint32_t i = 1; i < smp->ncpus; i++) {
@@ -87,7 +96,6 @@ static void smp_stop_secondaries(vphone_smp_t *smp) {
         }
     }
     pthread_mutex_lock(&smp->lock);
-    smp->c[0].created = false;
     smp->ready = 0;
     pthread_mutex_unlock(&smp->lock);
 }
@@ -136,6 +144,13 @@ int vphone_smp_register_cpu0(vphone_smp_t *smp, hv_vcpu_t vcpu, uint64_t gicr_ba
             return -1;
         }
     }
+    for (uint32_t k = 0; k < smp->ncpus; k++) {
+        uint64_t expected_gicr = VPHONE_GICR_BASE + (uint64_t)k * 0x20000ULL;
+        if (smp->c[k].gicr != expected_gicr) {
+            fprintf(stderr, "[SMP] WARN: cpu%u GICR=0x%llx (expected 0x%llx)\n",
+                    k, (unsigned long long)smp->c[k].gicr, (unsigned long long)expected_gicr);
+        }
+    }
     return 0;
 }
 
@@ -157,10 +172,8 @@ void vphone_smp_kick_all(vphone_smp_t *smp) {
 
 void vphone_smp_destroy(vphone_smp_t *smp) {
     if (!smp) return;
-    atomic_store_explicit(&smp->stop, 1, memory_order_release);
-    vphone_smp_kick_all(smp);
+    smp_stop_secondaries(smp);
     for (uint32_t i = 1; i < smp->ncpus; i++) {
-        if (smp->c[i].th_on) { pthread_join(smp->c[i].th, NULL); smp->c[i].th_on = false; }
         if (smp->c[i].cv_init) { pthread_cond_destroy(&smp->c[i].wake_cv); smp->c[i].cv_init = false; }
     }
     pthread_cond_destroy(&smp->ready_cv); pthread_mutex_destroy(&smp->lock);

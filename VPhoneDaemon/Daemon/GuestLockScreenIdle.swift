@@ -23,15 +23,21 @@ import notify
 ///
 /// `setAutoLockSeconds` changes Auto-Lock through profiled, which applies it
 /// only for a caller holding the `feature-setting.maxInactivity` entitlement,
-/// and confirms the effective value before reporting success.
+/// and confirms the effective value before reporting success. Its wait uses
+/// monotonic `DispatchTime` rather than wall-clock `Date`, so host `time.clock`
+/// synchronization at boot cannot expire the deadline early.
 ///
-/// A guest starts with Auto-Lock at Never: on the first startup that finds it
-/// anything else, vphoned sets it to Never once and records that in
-/// `com.vphone.vphoned` (`AutoLockNeverDefaultApplied`). A value chosen in
-/// Settings afterwards is kept. profiled may not answer this early in boot,
-/// so the attempt repeats every 10 s for 5 minutes. SpringBoard takes the
-/// Lock Screen minimum only when it starts, so on that first boot the Lock
-/// Screen keeps its six seconds until SpringBoard restarts.
+/// On iOS/iPadOS guests only (not tvOS, HomePod, watchOS, or visionOS), a
+/// guest starts with Auto-Lock at Never: on the first startup without
+/// `AutoLockNeverDefaultApplied` in `com.vphone.vphoned`, vphoned sets
+/// Auto-Lock to Never once and records that key. There is no reliable
+/// pre-existing marker distinguishing a freshly restored guest from an
+/// upgraded guest, so this one-time key gates the default; any later choice in
+/// Settings or via `display.auto_lock.set` (which cancels pending retries and
+/// records `AutoLockNeverDefaultApplied`) is kept. profiled may not answer this
+/// early in boot, so the attempt repeats every 10 s for 5 minutes. SpringBoard
+/// takes the Lock Screen minimum only when it starts, so on that first boot
+/// the Lock Screen keeps its six seconds until SpringBoard restarts.
 ///
 /// Measured on iOS 27.0 and iPadOS 26.6.2; see
 /// Research/Guest/lock_screen_idle_timer.md.
@@ -50,34 +56,96 @@ enum GuestLockScreenIdle {
     private static let defaultAppliedKey = "AutoLockNeverDefaultApplied"
     private static let defaultAttempts = 30
 
+    /// Startup-default bookkeeping; every access is confined to `queue`.
+    private final class DefaultState: @unchecked Sendable {
+        var started = false
+        var superseded = false
+        var pendingWorkItem: DispatchWorkItem?
+    }
+
+    private static let defaultState = DefaultState()
+
     static func startOnStartup() {
-        queue.sync { apply(reason: "startup") }
+        #if !os(tvOS) && !os(watchOS)
+        guard GuestRuntimePlatform.isIOS else { return }
+        let shouldStart = queue.sync { () -> Bool in
+            guard !defaultState.started else { return false }
+            defaultState.started = true
+            applyOnQueue(reason: "startup")
+            return true
+        }
+        guard shouldStart else { return }
         var token: Int32 = 0
         let status = notify_register_dispatch(changedNotification, &token, queue) { _ in
-            apply(reason: "settings changed")
+            applyOnQueue(reason: "settings changed")
         }
         if status != 0 {
             NSLog("vphoned: lock screen idle: cannot observe Auto-Lock changes (notify status %u)", status)
         }
-        queue.async { applyNeverDefault(attempt: 1) }
+        queue.sync {
+            scheduleNeverDefaultOnQueue(attempt: 1, delay: nil)
+        }
+        #endif
+    }
+
+    private static func isDefaultApplied() -> Bool {
+        let applied = CFPreferencesCopyValue(
+            defaultAppliedKey as CFString,
+            defaultDomain as CFString,
+            "mobile" as CFString,
+            kCFPreferencesAnyHost,
+        )
+        return (applied as? Bool) == true
+    }
+
+    private static func markDefaultAppliedOnQueue() {
+        guard !isDefaultApplied() else { return }
+        do {
+            _ = try writePreference(domain: defaultDomain, key: defaultAppliedKey, value: .bool(true))
+        } catch {
+            NSLog(
+                "vphoned: lock screen idle: cannot record %@: %@",
+                defaultAppliedKey,
+                String(describing: error),
+            )
+        }
+    }
+
+    private static func scheduleNeverDefaultOnQueue(attempt: Int, delay: DispatchTimeInterval?) {
+        guard !defaultState.superseded else { return }
+        defaultState.pendingWorkItem?.cancel()
+        let item = DispatchWorkItem {
+            applyNeverDefaultOnQueue(attempt: attempt)
+        }
+        defaultState.pendingWorkItem = item
+        if let delay {
+            queue.asyncAfter(deadline: .now() + delay, execute: item)
+        } else {
+            queue.async(execute: item)
+        }
     }
 
     /// Sets Auto-Lock to Never once per guest, then never again.
-    private static func applyNeverDefault(attempt: Int) {
-        let applied = CFPreferencesCopyValue(defaultAppliedKey as CFString, defaultDomain as CFString, "mobile" as CFString, kCFPreferencesAnyHost)
-        guard (applied as? NSNumber)?.boolValue != true else { return }
+    private static func applyNeverDefaultOnQueue(attempt: Int) {
+        defaultState.pendingWorkItem = nil
+        guard !defaultState.superseded, !isDefaultApplied() else { return }
         do {
-            if autoLockSeconds() != never {
-                _ = try setAutoLockSeconds(0)
+            if (autoLockSeconds() ?? 0) < never {
+                _ = try setAutoLockSecondsOnQueue(0)
                 NSLog("vphoned: lock screen idle: Auto-Lock set to Never as the guest default")
             }
             _ = try writePreference(domain: defaultDomain, key: defaultAppliedKey, value: .bool(true))
         } catch {
+            guard !defaultState.superseded else { return }
             guard attempt < defaultAttempts else {
-                NSLog("vphoned: lock screen idle: Auto-Lock default not applied after %d attempts: %@", attempt, String(describing: error))
+                NSLog(
+                    "vphoned: lock screen idle: Auto-Lock default not applied after %d attempts: %@",
+                    attempt,
+                    String(describing: error),
+                )
                 return
             }
-            queue.asyncAfter(deadline: .now() + 10) { applyNeverDefault(attempt: attempt + 1) }
+            scheduleNeverDefaultOnQueue(attempt: attempt + 1, delay: .seconds(10))
         }
     }
 
@@ -93,7 +161,12 @@ enum GuestLockScreenIdle {
     }
 
     static func lockScreenMinimum() -> Int? {
-        let value = CFPreferencesCopyValue(key as CFString, domain as CFString, "mobile" as CFString, kCFPreferencesAnyHost)
+        let value = CFPreferencesCopyValue(
+            key as CFString,
+            domain as CFString,
+            "mobile" as CFString,
+            kCFPreferencesAnyHost,
+        )
         return (value as? NSNumber)?.intValue
     }
 
@@ -115,16 +188,27 @@ enum GuestLockScreenIdle {
         guard seconds >= 0, seconds <= never else {
             throw IcliError.failed("Auto-Lock seconds must be between 0 and Int32.max")
         }
+        return try queue.sync {
+            let result = try setAutoLockSecondsOnQueue(seconds)
+            defaultState.superseded = true
+            defaultState.pendingWorkItem?.cancel()
+            defaultState.pendingWorkItem = nil
+            markDefaultAppliedOnQueue()
+            return result
+        }
+    }
+
+    private static func setAutoLockSecondsOnQueue(_ seconds: Int) throws -> [String: Any] {
         let target = seconds == 0 ? never : seconds
         try commitThroughProfiled(target)
-        let deadline = Date().addingTimeInterval(3)
+        let deadline = DispatchTime.now() + .seconds(3)
         while autoLockSeconds() != target {
-            guard Date() < deadline else {
+            guard DispatchTime.now() < deadline else {
                 throw IcliError.failed("profiled did not apply the Auto-Lock change")
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
-        apply(reason: "requested Auto-Lock \(seconds)s")
+        applyOnQueue(reason: "requested Auto-Lock \(seconds)s")
         var result = describe()
         result["requested_auto_lock_seconds"] = seconds
         return result
@@ -152,7 +236,7 @@ enum GuestLockScreenIdle {
         imp(conn, selector, params, false, true, nil)
     }
 
-    private static func apply(reason: String) {
+    private static func applyOnQueue(reason: String) {
         guard let autoLock = autoLockSeconds() else {
             NSLog("vphoned: lock screen idle (%@): Auto-Lock is not readable, nothing changed", reason)
             return

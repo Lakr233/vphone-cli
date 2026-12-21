@@ -1665,8 +1665,7 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
                 if (gr != HV_SUCCESS) {
                     fprintf(stderr, "[VMM] ERROR: hv_gic_set_state failed: 0x%x\n", (unsigned)gr);
                     g_snap_gic_failed = true;
-                    if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
-                    vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
+                    vphone_hv_snap_restore_abort();
                     atomic_store(&vphone_hv_g_wd_fired, 1);
                 } else {
                     vphone_snap_tx_commit(&vphone_hv_g_snap_tx);

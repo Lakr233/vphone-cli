@@ -73,10 +73,7 @@ static void *cpu0_worker(void *arg) {
     cpu0_worker_arg_t *c0 = (cpu0_worker_arg_t *)arg;
     hv_vcpu_t cpu0 = 0; hv_vcpu_exit_t *cpu0_ex = NULL;
     if (hv_vcpu_create(&cpu0, &cpu0_ex, NULL) != HV_SUCCESS) {
-        if (vphone_hv_g_snap_restoring) {
-            if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
-            vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
-        }
+        vphone_hv_snap_restore_abort();
         c0->rc = 1;
         if (c0->stop_ui) vphone_ui_stop();
         return NULL;
@@ -86,10 +83,7 @@ static void *cpu0_worker(void *arg) {
     hv_ipa_t rbase = 0; hv_gic_get_redistributor_base(cpu0, &rbase);
     if (vphone_smp_register_cpu0(vphone_hv_g_smp, cpu0, rbase) != 0) {
         hv_vcpu_destroy(cpu0);
-        if (vphone_hv_g_snap_restoring) {
-            if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
-            vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
-        }
+        vphone_hv_snap_restore_abort();
         c0->rc = 1;
         if (c0->stop_ui) vphone_ui_stop();
         return NULL;
@@ -98,6 +92,7 @@ static void *cpu0_worker(void *arg) {
     hv_vcpu_set_reg(cpu0, HV_REG_CPSR, 0x3c5);
     hv_vcpu_set_reg(cpu0, HV_REG_X0, c0->ba_pa);
     vphone_hv_ap_vcpu_run(0, cpu0, cpu0_ex, c0->entry_pa, c0->ba_pa, (void *)c0->vctx);
+    vphone_smp_unregister_cpu0(vphone_hv_g_smp);
     hv_vcpu_destroy(cpu0);
     c0->rc = vphone_hv_snapshot_gic_failed() ? 1 : 0;
     if (c0->stop_ui) vphone_ui_stop();

@@ -274,5 +274,60 @@ struct ConsoleOutputTests {
             VPhoneLaunchpadLogWriter.compactFailureDetail(shortDetail) == shortDetail,
             "short details are returned unchanged",
         )
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail(tailLines, maxLines: 0).isEmpty
+                && VPhoneLaunchpadLogWriter.compactFailureDetail(tailLines, maxLines: -3).isEmpty,
+            "non-positive maxLines returns an empty string",
+        )
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail(tailLines, maxLines: 1) == "line 12",
+            "maxLines == 1 keeps the final line of a plain tail",
+        )
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail("Explanation.\n\n" + tailLines, maxLines: 1) == "Explanation.",
+            "maxLines == 1 keeps the leading summary when separated by a blank line",
+        )
+        let exactPlain = (1 ... 6).map { "line \($0)" }.joined(separator: "\n")
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail(exactPlain, maxLines: 6) == exactPlain,
+            "exact maxLines plain detail fits unchanged",
+        )
+        let exactWithBlank = "Explanation.\n\nline 1\nline 2\nline 3\nline 4"
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail(exactWithBlank, maxLines: 6) == exactWithBlank,
+            "exact maxLines detail including separator fits unchanged",
+        )
+        let exactWithoutBlank = "Explanation.\n\nline 1\nline 2\nline 3\nline 4\nline 5"
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail(exactWithoutBlank, maxLines: 6)
+                == "Explanation.\nline 1\nline 2\nline 3\nline 4\nline 5",
+            "detail that fits once the blank separator is removed keeps all content lines",
+        )
+        let longLeadShortRest = "lead 1\nlead 2\nlead 3\nlead 4\nlead 5\n\ntail 1\ntail 2"
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail(longLeadShortRest, maxLines: 6)
+                == "lead 1\nlead 2\nlead 3\nlead 4\ntail 1\ntail 2",
+            "unused rest budget is reassigned to lead lines",
+        )
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail((1 ... 8).map { "line \($0)" }.joined(separator: "\n") + "\n\n", maxLines: 6)
+                == (3 ... 8).map { "line \($0)" }.joined(separator: "\n"),
+            "trailing blank lines do not drop trailing error lines or append blank lines",
+        )
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail("\n\n" + (1 ... 8).map { "line \($0)" }.joined(separator: "\n"), maxLines: 6)
+                == (3 ... 8).map { "line \($0)" }.joined(separator: "\n"),
+            "leading blank lines do not steal footer budget",
+        )
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail("line 1\nline 2\n\n", maxLines: 1) == "line 2",
+            "maxLines == 1 ignores trailing blank lines",
+        )
+        let blankInsideRawTail = "line 1\nline 2\nline 3\nline 4\nline 5\n \nline 6\nline 7\n\n   "
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail(blankInsideRawTail, maxLines: 6)
+                == "line 2\nline 3\nline 4\nline 5\nline 6\nline 7",
+            "whitespace-only blank lines inside or after a raw tail are skipped",
+        )
     }
 }

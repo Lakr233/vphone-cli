@@ -22,11 +22,37 @@ static void snd_aq_callback(void *user_data, AudioQueueRef aq, AudioQueueBufferR
     }
 }
 
+static void snd_fill_asbd(AudioStreamBasicDescription *desc, uint8_t format, uint8_t rate_idx,
+                          uint8_t channels, double *out_srate) {
+    double srate = (rate_idx < 14U) ? k_snd_rates[rate_idx] : 48000.0;
+    uint32_t ch = (channels >= 1U && channels <= 2U) ? channels : 2U;
+    uint32_t bits = 16U;
+    bool is_float = false;
+    if (format == SND_PCM_FMT_FLOAT) { bits = 32U; is_float = true; }
+    else if (format == SND_PCM_FMT_S32) { bits = 32U; }
+
+    memset(desc, 0, sizeof(*desc));
+    desc->mSampleRate       = srate;
+    desc->mFormatID         = kAudioFormatLinearPCM;
+    desc->mFormatFlags      = is_float
+        ? (kLinearPCMFormatFlagIsFloat | kLinearPCMFormatFlagIsPacked)
+        : (kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked);
+    desc->mBitsPerChannel   = bits;
+    desc->mChannelsPerFrame = ch;
+    desc->mFramesPerPacket  = 1U;
+    desc->mBytesPerFrame    = (bits / 8U) * ch;
+    desc->mBytesPerPacket   = desc->mBytesPerFrame;
+    if (out_srate) *out_srate = srate;
+}
+
+static void snd_aq_stop_and_dispose(AudioQueueRef aq) {
+    if (!aq) return;
+    AudioQueueStop(aq, true);
+    AudioQueueDispose(aq, true);
+}
+
 static void snd_aq_free(snd_aq_ctx_t *ctx) {
-    if (ctx->aq) {
-        AudioQueueStop(ctx->aq, true);
-        AudioQueueDispose(ctx->aq, true);
-    }
+    snd_aq_stop_and_dispose(ctx->aq);
     free(ctx);
 }
 
@@ -41,34 +67,78 @@ static void snd_aq_free(snd_aq_ctx_t *ctx) {
  *
  * The guest decides how often that happens, so it is bounded: at most
  * SND_AQ_MAX_DRAINING queues drain at once (beyond that a STOP cuts as
- * before), and a timer disposes a queue whose listener has not, after what
- * its buffers can hold has had time to play (at most SND_AQ_DRAIN_MAX_SEC).
+ * before), and a cancellable timer disposes a queue whose listener has not,
+ * after what its buffers can hold has had time to play (at most
+ * SND_AQ_DRAIN_MAX_SEC).
  *
- * A draining ctx has two references, the disposer's and the timer's. The
- * disposer (listener or timer, whichever claims `disposing` first) drops its
- * reference only after AudioQueueDispose returns, so no listener call can
- * reach a freed ctx.
+ * `drain_state` serializes AudioQueueStop(false) against disposal: while the
+ * caller is in STARTING, a listener or timer observing completion records
+ * STOPPED_EARLY instead of disposing concurrently; once the caller transitions
+ * STARTING -> ACTIVE, the first of listener or timer to claim ACTIVE -> DISPOSING
+ * runs snd_aq_dispose_drained. When a timer is armed, both ctx and the timer
+ * carry two references (one for the disposer, one for the timer cancel handler).
+ * The drain slot is released as soon as AudioQueueDispose returns and the timer
+ * is cancelled immediately.
  */
-enum { SND_AQ_MAX_DRAINING = 4, SND_AQ_DRAIN_MAX_SEC = 10 };
+enum {
+    SND_AQ_MAX_DRAINING = 4,
+    SND_AQ_DRAIN_MAX_SEC = 10,
+    SND_DRAIN_STARTING = 0,
+    SND_DRAIN_STOPPED_EARLY = 1,
+    SND_DRAIN_ACTIVE = 2,
+    SND_DRAIN_DISPOSING = 3,
+};
 static _Atomic uint32_t g_snd_aq_draining;
 
 static void snd_aq_unref(snd_aq_ctx_t *ctx) {
-    if (atomic_fetch_sub_explicit(&ctx->refs, 1U, memory_order_acq_rel) != 1U) return;
-    free(ctx);
-    atomic_fetch_sub_explicit(&g_snd_aq_draining, 1U, memory_order_relaxed);
+    if (atomic_fetch_sub_explicit(&ctx->refs, 1U, memory_order_acq_rel) == 1U) {
+        free(ctx);
+    }
+}
+
+static void snd_aq_drain_timer_cancel(void *context) {
+    snd_aq_ctx_t *ctx = context;
+    dispatch_source_t timer = ctx->drain_timer;
+    if (timer) dispatch_release(timer);
+    snd_aq_unref(ctx);
 }
 
 static void snd_aq_dispose_drained(void *context) {
     snd_aq_ctx_t *ctx = context;
-    AudioQueueStop(ctx->aq, true);
-    AudioQueueDispose(ctx->aq, true);
+    snd_aq_stop_and_dispose(ctx->aq);
+    atomic_fetch_sub_explicit(&g_snd_aq_draining, 1U, memory_order_acq_rel);
+    dispatch_source_t timer = ctx->drain_timer;
+    if (timer) {
+        dispatch_source_cancel(timer);
+        dispatch_release(timer);
+    }
     snd_aq_unref(ctx);
+}
+
+static bool snd_aq_claim_drain_disposal(snd_aq_ctx_t *ctx) {
+    uint32_t state = atomic_load_explicit(&ctx->drain_state, memory_order_acquire);
+    for (;;) {
+        if (state == SND_DRAIN_STARTING) {
+            if (atomic_compare_exchange_weak_explicit(&ctx->drain_state, &state, SND_DRAIN_STOPPED_EARLY,
+                                                      memory_order_acq_rel, memory_order_acquire)) {
+                return false;
+            }
+        } else if (state == SND_DRAIN_ACTIVE) {
+            if (atomic_compare_exchange_weak_explicit(&ctx->drain_state, &state, SND_DRAIN_DISPOSING,
+                                                      memory_order_acq_rel, memory_order_acquire)) {
+                return true;
+            }
+        } else {
+            return false;
+        }
+    }
 }
 
 static void snd_aq_drain_timeout(void *context) {
     snd_aq_ctx_t *ctx = context;
-    if (!atomic_exchange_explicit(&ctx->disposing, true, memory_order_acq_rel)) snd_aq_dispose_drained(ctx);
-    snd_aq_unref(ctx);
+    if (snd_aq_claim_drain_disposal(ctx)) {
+        snd_aq_dispose_drained(ctx);
+    }
 }
 
 /* Runs on the queue's own thread; disposing there could wait on itself. */
@@ -78,33 +148,71 @@ static void snd_aq_running_changed(void *user_data, AudioQueueRef aq, AudioQueue
     UInt32 running = 1U;
     UInt32 size = sizeof(running);
     if (AudioQueueGetProperty(aq, kAudioQueueProperty_IsRunning, &running, &size) != noErr || running) return;
-    if (atomic_exchange_explicit(&ctx->disposing, true, memory_order_acq_rel)) return;
-    dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ctx, snd_aq_dispose_drained);
+    if (snd_aq_claim_drain_disposal(ctx)) {
+        dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ctx, snd_aq_dispose_drained);
+    }
 }
 
 static void snd_aq_drain(snd_aq_ctx_t *ctx) {
-    if (atomic_fetch_add_explicit(&g_snd_aq_draining, 1U, memory_order_relaxed) >= SND_AQ_MAX_DRAINING) {
-        atomic_fetch_sub_explicit(&g_snd_aq_draining, 1U, memory_order_relaxed);
+    if (atomic_fetch_add_explicit(&g_snd_aq_draining, 1U, memory_order_acq_rel) >= SND_AQ_MAX_DRAINING) {
+        atomic_fetch_sub_explicit(&g_snd_aq_draining, 1U, memory_order_acq_rel);
         snd_aq_free(ctx);
         return;
     }
-    atomic_store_explicit(&ctx->refs, 2U, memory_order_relaxed);
+    atomic_store_explicit(&ctx->drain_state, SND_DRAIN_STARTING, memory_order_release);
+    atomic_store_explicit(&ctx->refs, 1U, memory_order_release);
+    ctx->drain_timer = NULL;
+
+    dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    OSStatus err = AudioQueueAddPropertyListener(ctx->aq, kAudioQueueProperty_IsRunning, snd_aq_running_changed, ctx);
+    if (err == noErr) {
+        err = AudioQueueStop(ctx->aq, false);
+    }
+    UInt32 running = 1U;
+    UInt32 size = sizeof(running);
+    bool stopped = (err != noErr) ||
+                   (atomic_load_explicit(&ctx->drain_state, memory_order_acquire) == SND_DRAIN_STOPPED_EARLY) ||
+                   (AudioQueueGetProperty(ctx->aq, kAudioQueueProperty_IsRunning, &running, &size) == noErr && !running);
+    if (stopped) {
+        atomic_exchange_explicit(&ctx->drain_state, SND_DRAIN_DISPOSING, memory_order_acq_rel);
+        dispatch_async_f(q, ctx, snd_aq_dispose_drained);
+        return;
+    }
+
     uint64_t held = (uint64_t)SND_AQ_BUFS * SND_AQ_BUF_SZ;
     uint64_t secs = ctx->bytes_per_sec ? held / ctx->bytes_per_sec + 1U : SND_AQ_DRAIN_MAX_SEC;
     if (secs > SND_AQ_DRAIN_MAX_SEC) secs = SND_AQ_DRAIN_MAX_SEC;
-    if (AudioQueueAddPropertyListener(ctx->aq, kAudioQueueProperty_IsRunning, snd_aq_running_changed, ctx) != noErr ||
-        AudioQueueStop(ctx->aq, false) != noErr) {
-        /* The timer below disposes at once instead. */
-        secs = 0U;
+
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    if (!timer) {
+        atomic_exchange_explicit(&ctx->drain_state, SND_DRAIN_DISPOSING, memory_order_acq_rel);
+        dispatch_async_f(q, ctx, snd_aq_dispose_drained);
+        return;
     }
-    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)),
-                     dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ctx, snd_aq_drain_timeout);
+    ctx->drain_timer = timer;
+    dispatch_retain(timer);
+    atomic_store_explicit(&ctx->refs, 2U, memory_order_release);
+    dispatch_set_context(timer, ctx);
+    dispatch_source_set_event_handler_f(timer, snd_aq_drain_timeout);
+    dispatch_source_set_cancel_handler_f(timer, snd_aq_drain_timer_cancel);
+    dispatch_source_set_timer(timer,
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)),
+                              DISPATCH_TIME_FOREVER,
+                              NSEC_PER_SEC / 10ULL);
+    dispatch_resume(timer);
+
+    uint32_t expected = SND_DRAIN_STARTING;
+    if (!atomic_compare_exchange_strong_explicit(&ctx->drain_state, &expected, SND_DRAIN_ACTIVE,
+                                                 memory_order_acq_rel, memory_order_acquire)) {
+        atomic_store_explicit(&ctx->drain_state, SND_DRAIN_DISPOSING, memory_order_release);
+        dispatch_async_f(q, ctx, snd_aq_dispose_drained);
+    }
 }
 
 void vphone_pci_int_snd_aq_dispose_list(snd_aq_ctx_t *list) {
     while (list) {
         snd_aq_ctx_t *next = list->next;
-        if (list->drain && !list->is_input && list->aq) {
+        if (list->drain && list->enqueued && !list->is_input && list->aq) {
             snd_aq_drain(list);
         } else {
             snd_aq_free(list);
@@ -114,25 +222,9 @@ void vphone_pci_int_snd_aq_dispose_list(snd_aq_ctx_t *list) {
 }
 
 static snd_aq_ctx_t *snd_aq_open(uint8_t format, uint8_t rate_idx, uint8_t channels) {
-    double srate = (rate_idx < 14U) ? k_snd_rates[rate_idx] : 48000.0;
-    uint32_t ch = (channels >= 1U && channels <= 2U) ? channels : 2U;
-    uint32_t bits = 16U;
-    bool is_float = false;
-    if (format == SND_PCM_FMT_FLOAT) { bits = 32U; is_float = true; }
-    else if (format == SND_PCM_FMT_S32) { bits = 32U; }
-
     AudioStreamBasicDescription desc;
-    memset(&desc, 0, sizeof(desc));
-    desc.mSampleRate       = srate;
-    desc.mFormatID         = kAudioFormatLinearPCM;
-    desc.mFormatFlags      = is_float
-        ? (kLinearPCMFormatFlagIsFloat | kLinearPCMFormatFlagIsPacked)
-        : (kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked);
-    desc.mBitsPerChannel   = bits;
-    desc.mChannelsPerFrame = ch;
-    desc.mFramesPerPacket  = 1U;
-    desc.mBytesPerFrame    = (bits / 8U) * ch;
-    desc.mBytesPerPacket   = desc.mBytesPerFrame;
+    double srate = 0.0;
+    snd_fill_asbd(&desc, format, rate_idx, channels, &srate);
 
     snd_aq_ctx_t *ctx = calloc(1, sizeof(*ctx));
     if (!ctx) return NULL;
@@ -183,6 +275,7 @@ static void snd_aq_enqueue_chain(snd_aq_ctx_t *ctx, const vq_chain_t *chain, uin
             atomic_fetch_or_explicit(&ctx->free_mask, (uint32_t)(1U << idx), memory_order_release);
             break;
         }
+        ctx->enqueued = true;
         off += chunk;
     }
 }
@@ -225,25 +318,8 @@ static void snd_aq_in_callback(void *user_data, AudioQueueRef aq, AudioQueueBuff
 }
 
 static snd_aq_ctx_t *snd_aq_open_input(uint8_t format, uint8_t rate_idx, uint8_t channels, vphone_pci_dev_t *dev) {
-    double srate = (rate_idx < 14U) ? k_snd_rates[rate_idx] : 48000.0;
-    uint32_t ch = (channels >= 1U && channels <= 2U) ? channels : 2U;
-    uint32_t bits = 16U;
-    bool is_float = false;
-    if (format == SND_PCM_FMT_FLOAT) { bits = 32U; is_float = true; }
-    else if (format == SND_PCM_FMT_S32) { bits = 32U; }
-
     AudioStreamBasicDescription desc;
-    memset(&desc, 0, sizeof(desc));
-    desc.mSampleRate       = srate;
-    desc.mFormatID         = kAudioFormatLinearPCM;
-    desc.mFormatFlags      = is_float
-        ? (kLinearPCMFormatFlagIsFloat | kLinearPCMFormatFlagIsPacked)
-        : (kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked);
-    desc.mBitsPerChannel   = bits;
-    desc.mChannelsPerFrame = ch;
-    desc.mFramesPerPacket  = 1U;
-    desc.mBytesPerFrame    = (bits / 8U) * ch;
-    desc.mBytesPerPacket   = desc.mBytesPerFrame;
+    snd_fill_asbd(&desc, format, rate_idx, channels, NULL);
 
     snd_aq_ctx_t *ctx = calloc(1, sizeof(*ctx));
     if (!ctx) return NULL;
@@ -281,10 +357,10 @@ static uint64_t snd_mono_ns(void) {
 }
 
 static uint32_t snd_stream_bytes_per_sec(const snd_stream_state_t *st) {
-    double srate = (st->rate < 14U) ? k_snd_rates[st->rate] : 48000.0;
-    uint32_t ch = (st->channels >= 1U && st->channels <= 2U) ? st->channels : 2U;
-    uint32_t bps = (st->format == SND_PCM_FMT_S32 || st->format == SND_PCM_FMT_FLOAT) ? 4U : 2U;
-    return (uint32_t)(srate * (double)(ch * bps));
+    AudioStreamBasicDescription desc;
+    double srate = 0.0;
+    snd_fill_asbd(&desc, st->format, st->rate, st->channels, &srate);
+    return (uint32_t)(srate * (double)desc.mBytesPerFrame);
 }
 
 static void snd_drain_rxq_locked(vphone_pci_dev_t *dev, pending_irq_t *irq) {

@@ -213,6 +213,9 @@ enum VPhoneFirmwarePreparer {
             try PropertyListSerialization.data(fromPropertyList: version, format: .xml, options: 0)
                 .write(to: phoneTree.appendingPathComponent(FirmwarePipeline.otaVersionFileName))
         }
+        let wantsCryptexctl = plan.isEnabled(FirmwareRestoreImagePatchSet.cryptexMerge)
+            && (device.family == .iPhone || device.family == .iPad)
+
         // A plain-arm64 Apple TV cannot load the arm64e paravirtual GPU driver.
         // `cfw install` installs the driver after the restore, the restore image
         // (the `minimal` preset) before it; both take it from here.
@@ -246,29 +249,14 @@ enum VPhoneFirmwarePreparer {
             )) != nil {
                 print("[+] GPU driver reused from cloudOS \(cloud.version) (\(cloud.build)) cache")
             } else {
-                let image = cloudTree.appending(path: try FirmwarePipeline.manifestComponentPath("OS", in: cloudTree))
-                print("[*] Trying the cloudOS \(cloud.version) (\(cloud.build)) OS image for its GPU driver...")
-                if try VPhonePCCGPUDriver.stage(
-                    fromSystemImage: image,
+                try stageGPUDriverFromCloudOS(
+                    cloudOSDirectory: cloudTree,
                     into: phoneTree,
                     expectedPlatformVersion: cloud.version,
-                    stageCryptexctl: true,
-                ) {
-                    print("[+] GPU driver extracted from the PCC OS image without a temporary restore")
-                } else {
-                    print("[*] Restoring cloudOS in a temporary vphone VM to extract its GPU driver...")
-                    try VPhonePCCGPURecovery.stage(
-                        cloudOSDirectory: cloudTree,
-                        into: phoneTree,
-                        expectedPlatformVersion: cloud.version,
-                    )
-                }
-                // Every later machine on this cloudOS build skips the restore.
-                do {
-                    try storeGPUDriver(VPhonePCCGPUDriver.stagedBundle(in: phoneTree), at: cachedDriver)
-                } catch {
-                    fputs("warning: could not cache the GPU driver at \(cachedDriver.path): \(error.localizedDescription)\n", stderr)
-                }
+                    label: "cloudOS \(cloud.version) (\(cloud.build))",
+                    cachedDestination: cachedDriver,
+                    stageCryptexctl: wantsCryptexctl,
+                )
             }
 
             let source = resources.gpuCompilerPlugin
@@ -300,9 +288,7 @@ enum VPhoneFirmwarePreparer {
         // already (Launchpad records the build's overrides before this step)
         // needs it to succeed, and only for one does a failed key fetch cost
         // a cloudOS restore in a temporary VM.
-        if plan.isEnabled(FirmwareRestoreImagePatchSet.cryptexMerge),
-           device.family == .iPhone || device.family == .iPad
-        {
+        if wantsCryptexctl {
             let required = plan.isEnabled(FirmwareRestoreImagePatchSet.trustedDarwinOS)
             let staged = VPhonePCCCryptexctl.staged(in: phoneTree)
             // Kept beside this cloudOS build's GPU driver, since its key comes
@@ -576,19 +562,60 @@ enum VPhoneFirmwarePreparer {
         let tree = staging.appendingPathComponent("cloudOS-\(release)", isDirectory: true)
         try fm.createDirectory(at: tree, withIntermediateDirectories: false)
         try VPhoneArchiveExtractor.extract(archive.file, into: tree, options: .intoHostDirectory)
-        let image = tree.appending(path: try FirmwarePipeline.manifestComponentPath("OS", in: tree))
-        print("[*] Trying the \(option.name) OS image for its GPU driver...")
-        if try VPhonePCCGPUDriver.stage(fromSystemImage: image, into: phoneTree, expectedPlatformVersion: archive.version) {
-            print("[+] GPU driver extracted from the PCC OS image without a temporary restore")
-        } else {
-            print("[*] Restoring \(option.name) in a temporary vphone VM to extract its GPU driver...")
-            try VPhonePCCGPURecovery.stage(cloudOSDirectory: tree, into: phoneTree, expectedPlatformVersion: archive.version)
-        }
-        let cached = cachedGPUDriver(for: archive, in: cacheDirectory)
+        try stageGPUDriverFromCloudOS(
+            cloudOSDirectory: tree,
+            into: phoneTree,
+            expectedPlatformVersion: archive.version,
+            label: option.name,
+            cachedDestination: cachedGPUDriver(for: archive, in: cacheDirectory),
+        )
+    }
+
+    /// Resolves the cloudOS OS image for direct driver extraction, falling back
+    /// to a temporary cloudOS restore when the manifest has multiple OS images
+    /// or the AEA image carries no embedded key, then caches the staged driver.
+    private static func stageGPUDriverFromCloudOS(
+        cloudOSDirectory: URL,
+        into phoneTree: URL,
+        expectedPlatformVersion: String,
+        label: String,
+        cachedDestination: URL,
+        stageCryptexctl: Bool = false,
+    ) throws {
+        var stagedDirectly = false
+        let osPath: String?
         do {
-            try storeGPUDriver(VPhonePCCGPUDriver.stagedBundle(in: phoneTree), at: cached)
+            osPath = try FirmwarePipeline.manifestComponentPath("OS", in: cloudOSDirectory)
         } catch {
-            fputs("warning: could not cache the GPU driver at \(cached.path): \(error.localizedDescription)\n", stderr)
+            print("[*] Could not resolve a unique OS image in \(label) (\(error.localizedDescription)); falling back to temporary restore...")
+            osPath = nil
+        }
+        if let osPath {
+            let image = cloudOSDirectory.appending(path: osPath)
+            print("[*] Trying the \(label) OS image for its GPU driver...")
+            if try VPhonePCCGPUDriver.stage(
+                fromSystemImage: image,
+                into: phoneTree,
+                expectedPlatformVersion: expectedPlatformVersion,
+                stageCryptexctl: stageCryptexctl,
+            ) {
+                print("[+] GPU driver extracted from the PCC OS image without a temporary restore")
+                stagedDirectly = true
+            }
+        }
+        if !stagedDirectly {
+            print("[*] Restoring \(label) in a temporary vphone VM to extract its GPU driver...")
+            try VPhonePCCGPURecovery.stage(
+                cloudOSDirectory: cloudOSDirectory,
+                into: phoneTree,
+                expectedPlatformVersion: expectedPlatformVersion,
+            )
+        }
+        // Every later machine on this cloudOS build skips the restore.
+        do {
+            try storeGPUDriver(VPhonePCCGPUDriver.stagedBundle(in: phoneTree), at: cachedDestination)
+        } catch {
+            fputs("warning: could not cache the GPU driver at \(cachedDestination.path): \(error.localizedDescription)\n", stderr)
         }
     }
 

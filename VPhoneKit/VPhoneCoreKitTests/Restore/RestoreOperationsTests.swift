@@ -172,4 +172,86 @@ struct RestoreOperationsTests {
         #expect(matched.vmDir?.standardizedFileURL == beta.standardizedFileURL)
         #expect(matched.ecidText == "aabbccddeeff00")
     }
+
+    @Test func `recovery probe target explicit name overrides environment socket`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vmDir = try writeLibraryBundle("iPadmini", ecid: "0x1122334455667788", in: root)
+        let library = VPhoneLibrary(root: root)
+
+        let target = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+            name: "iPadmini",
+            explicitECID: nil,
+            in: library,
+            environmentUSBSocket: "/tmp/other/vphone-usb.sock",
+            hasLiveUSBSocket: { _ in false },
+        )
+        #expect(target.vmDir?.standardizedFileURL == vmDir.standardizedFileURL)
+        #expect(target.ecidText == "0x1122334455667788")
+    }
+
+    @Test func `recovery probe target throws notFound for unknown explicit name`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try writeLibraryBundle("alpha", ecid: "0x0001", in: root)
+        let library = VPhoneLibrary(root: root)
+
+        #expect(throws: VPhoneLibraryError.notFound(name: "missing")) {
+            _ = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+                name: "missing",
+                explicitECID: nil,
+                in: library,
+                environmentUSBSocket: nil,
+                hasLiveUSBSocket: { _ in false },
+            )
+        }
+    }
+
+    @Test func `recovery probe target rejects duplicate live bundles sharing explicit ECID`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let alpha = try writeLibraryBundle("alpha", ecid: "0x00AABBCCDDEEFF00", in: root)
+        let beta = try writeLibraryBundle("beta", ecid: "aabbccddeeff00", in: root)
+        let library = VPhoneLibrary(root: root)
+
+        let singleLive = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+            name: nil,
+            explicitECID: "0xAABBCCDDEEFF00",
+            in: library,
+            environmentUSBSocket: nil,
+            hasLiveUSBSocket: { $0.standardizedFileURL == beta.standardizedFileURL },
+        )
+        #expect(singleLive.vmDir?.standardizedFileURL == beta.standardizedFileURL)
+        #expect(singleLive.ecidText == "0xAABBCCDDEEFF00")
+
+        #expect(throws: VPhoneRestoreError.ambiguousRecoveryProbe(["alpha", "beta"])) {
+            _ = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+                name: nil,
+                explicitECID: "0xAABBCCDDEEFF00",
+                in: library,
+                environmentUSBSocket: nil,
+                hasLiveUSBSocket: {
+                    $0.standardizedFileURL == alpha.standardizedFileURL
+                        || $0.standardizedFileURL == beta.standardizedFileURL
+                },
+            )
+        }
+    }
+
+    @Test func `recovery probe target falls back to sole bundle when no socket is live`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sole = try writeLibraryBundle("sole", ecid: "0x0011223344556677", in: root)
+        let library = VPhoneLibrary(root: root)
+
+        let target = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+            name: nil,
+            explicitECID: nil,
+            in: library,
+            environmentUSBSocket: nil,
+            hasLiveUSBSocket: { _ in false },
+        )
+        #expect(target.vmDir?.standardizedFileURL == sole.standardizedFileURL)
+        #expect(target.ecidText == "0x0011223344556677")
+    }
 }

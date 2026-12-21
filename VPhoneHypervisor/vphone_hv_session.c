@@ -48,10 +48,7 @@ static void *session_cpu0_worker(void *arg) {
     int rc = 0;
     const char *reason = "guest_exit";
     if (hv_vcpu_create(&cpu0, &cpu0_ex, NULL) != HV_SUCCESS) {
-        if (vphone_hv_g_snap_restoring) {
-            if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
-            vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
-        }
+        vphone_hv_snap_restore_abort();
         rc = 1;
         reason = "hv_vcpu_create_failed";
     } else {
@@ -60,10 +57,7 @@ static void *session_cpu0_worker(void *arg) {
         hv_ipa_t rbase = 0; hv_gic_get_redistributor_base(cpu0, &rbase);
         if (vphone_smp_register_cpu0(vphone_hv_g_smp, cpu0, rbase) != 0) {
             hv_vcpu_destroy(cpu0);
-            if (vphone_hv_g_snap_restoring) {
-                if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
-                vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
-            }
+            vphone_hv_snap_restore_abort();
             rc = 1;
             reason = "smp_secondary_create_failed";
         } else {
@@ -71,6 +65,7 @@ static void *session_cpu0_worker(void *arg) {
             hv_vcpu_set_reg(cpu0, HV_REG_CPSR, 0x3c5);
             hv_vcpu_set_reg(cpu0, HV_REG_X0, s->ba_pa);
             vphone_hv_ap_vcpu_run(0, cpu0, cpu0_ex, s->sptm_entry_pa, s->ba_pa, &s->vctx);
+            vphone_smp_unregister_cpu0(vphone_hv_g_smp);
             hv_vcpu_destroy(cpu0);
             if (vphone_hv_snapshot_gic_failed()) {
                 rc = 1;

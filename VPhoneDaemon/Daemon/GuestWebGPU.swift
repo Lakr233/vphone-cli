@@ -16,6 +16,8 @@ import IcliKit
 /// (`com.apple.WebKit.GPU`) is never the file it reads. It does read the
 /// global domain of user mobile, which is where the key goes.
 ///
+/// Only on iOS/iPadOS guests with the paravirtual GPU driver installed:
+/// tvOS, HomePod, watchOS, and visionOS do not ship MobileSafari WebGPU here.
 /// A value already there is left alone, so writing NO by hand turns WebGPU off
 /// again. The GPU process reads the key when it starts; one already running
 /// keeps its answer until it exits.
@@ -24,17 +26,32 @@ import IcliKit
 /// architecture `apple`, not a fallback adapter, maxBufferLength 4 GiB;
 /// the WebGPU samples (helloTriangle, rotatingCube, computeBoids) render.
 enum GuestWebGPU {
+    private static let paravirtGPUDriver =
+        "/System/Library/Extensions/AppleParavirtGPUMetalIOGPUFamily.bundle"
     private static let domain = ".GlobalPreferences"
     private static let key = "WebKitAllowWebGPUOnVMs"
 
     static func allowOnStartup() {
-        let stored = CFPreferencesCopyValue(key as CFString, kCFPreferencesAnyApplication, "mobile" as CFString, kCFPreferencesAnyHost)
+        #if !os(tvOS) && !os(watchOS)
+        guard GuestRuntimePlatform.isIOS,
+              FileManager.default.fileExists(atPath: paravirtGPUDriver)
+        else { return }
+        let stored = CFPreferencesCopyValue(
+            key as CFString,
+            domain as CFString,
+            "mobile" as CFString,
+            kCFPreferencesAnyHost,
+        )
         guard stored == nil else { return }
         do {
             _ = try writePreference(domain: domain, key: key, value: .bool(true))
-            NSLog("vphoned: WebGPU: %@ stored YES; the WebKit GPU process reads it at its next launch", key)
+            NSLog(
+                "vphoned: WebGPU: %@ stored YES; the WebKit GPU process reads it at its next launch",
+                key,
+            )
         } catch {
             NSLog("vphoned: WebGPU: %@: %@", key, String(describing: error))
         }
+        #endif
     }
 }

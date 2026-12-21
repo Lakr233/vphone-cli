@@ -248,8 +248,8 @@ extension VPhoneVirtualMachineAppDelegate {
     /// once it has, or when it has not within `guestShutdownTimeout`. A guest
     /// that cannot be asked (in DFU, still starting up, or a vphoned without
     /// `system.shutdown`) is turned off at once. A quit from the window or ⌘Q
-    /// asks first while the VM runs; a SIGINT stop and a headless VM do not.
-    /// A second SIGINT while the guest shuts down, as a second Control-C,
+    /// asks first while the VM runs; a SIGINT/SIGTERM stop and a headless VM do not.
+    /// A second SIGINT or SIGTERM while the guest shuts down, as a second Control-C,
     /// turns it off without waiting.
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
         afterMemoryDump(quitReply())
@@ -295,7 +295,7 @@ extension VPhoneVirtualMachineAppDelegate {
             style: .warning,
             buttons: ["Stop", "Cancel"],
         ) { [weak self] response in
-            // A SIGINT that came while the question was up has answered it.
+            // A SIGINT or SIGTERM that came while the question was up has answered it.
             guard let self, isConfirmingStop else { return }
             isConfirmingStop = false
             guard response == .alertFirstButtonReturn else {
@@ -307,7 +307,7 @@ extension VPhoneVirtualMachineAppDelegate {
         return .terminateLater
     }
 
-    /// Answers a quit waiting on the stop question, as a SIGINT does.
+    /// Answers a quit waiting on the stop question, as a SIGINT or SIGTERM does.
     @MainActor
     func answerStopQuestion() {
         isConfirmingStop = false

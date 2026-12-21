@@ -5,6 +5,7 @@
 #include "vphone_hv_qos.h"
 
 #include <AudioToolbox/AudioToolbox.h>
+#include <dispatch/dispatch.h>
 #include <stdatomic.h>
 
 enum {
@@ -156,10 +157,12 @@ typedef struct snd_aq_ctx {
     bool is_input;
     /* Output only: play out what is queued before disposing (guest STOP). */
     bool drain;
-    _Atomic bool disposing;
+    bool enqueued;
+    _Atomic uint32_t drain_state;
     _Atomic uint32_t refs;
     uint32_t bytes_per_sec;
     AudioQueueRef aq;
+    dispatch_source_t drain_timer;
     AudioQueueBufferRef bufs[SND_AQ_BUFS];
     _Atomic uint32_t free_mask;
     pthread_mutex_t *cap_lock;

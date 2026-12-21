@@ -276,6 +276,7 @@ void vphone_hv_set_err(char *buf, size_t cap, const char *msg);
 bool vphone_hv_parse_mac(const char *s, uint8_t out[6]);
 void vphone_hv_reset_globals(void);
 void vphone_hv_teardown_engine(bool print_stats);
+void vphone_hv_snap_restore_abort(void);
 int  vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
                            char *err_buf, size_t err_cap);
 
@@ -370,7 +371,5 @@ int  vphone_hv_snapshot_load_ap_meta(const char *snap_dir, vphone_hv_vmm_ctx_t *
 int  vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id);
 size_t vphone_hv_trap_save_vbar(void *dst, size_t cap, int *out_cnt);
 void vphone_hv_trap_load_vbar(const void *src, size_t len, int cnt);
-size_t vphone_hv_trap_save_ext(void *buf, size_t cap);
-int vphone_hv_trap_load_ext(const void *buf, size_t len);
 size_t vphone_hv_mmio_save_aes(void *dst, size_t cap);
 void vphone_hv_mmio_load_aes(const void *src, size_t len);

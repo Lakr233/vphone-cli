@@ -239,14 +239,81 @@ struct VPhoneUSBSocketScopeTests {
     }
 
     @Test func `recoveryProbe with vmDir scopes canonical socket path even before socket exists`() throws {
+        let envBefore = rawEnvValue()
         let vmDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("vp-probe-scope-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: vmDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: vmDir) }
 
+        let expectedPath = VPhoneUSBSocketScope.socketURL(in: vmDir).path
         #expect(VPhoneUSBSocketScope.liveSocketURL(in: vmDir) == nil)
-        #expect(throws: VPhoneRestoreBackendError.recoveryProbeTimedOut(mode: "dfu/recovery")) {
-            _ = try VPhoneRestoreService.recoveryProbe(ecid: nil, timeout: 0, vmDir: vmDir)
+
+        final class Observer: @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            private var observed: String?
+
+            func stop() {
+                lock.lock()
+                done = true
+                lock.unlock()
+            }
+
+            func isDone() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return done
+            }
+
+            func record(_ path: String) {
+                lock.lock()
+                if observed == nil {
+                    observed = path
+                }
+                lock.unlock()
+            }
+
+            func result() -> String? {
+                lock.lock()
+                defer { lock.unlock() }
+                return observed
+            }
         }
+
+        let observer = Observer()
+        let group = DispatchGroup()
+        group.enter()
+        Thread.detachNewThread {
+            defer { group.leave() }
+            var buf = [CChar](repeating: 0, count: 1024)
+            while !observer.isDone() {
+                let copied = buf.withUnsafeMutableBufferPointer { ptr in
+                    test_vphone_usb_socket_copy_path(ptr.baseAddress, ptr.count)
+                }
+                if copied {
+                    let seen = buf.withUnsafeBufferPointer { ptr in
+                        String(cString: ptr.baseAddress!)
+                    }
+                    if seen == expectedPath {
+                        observer.record(seen)
+                        return
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+        defer {
+            observer.stop()
+            group.wait()
+        }
+
+        #expect(throws: VPhoneRestoreBackendError.recoveryProbeTimedOut(mode: "dfu/recovery")) {
+            _ = try VPhoneRestoreService.recoveryProbe(ecid: nil, timeout: 2, vmDir: vmDir)
+        }
+        observer.stop()
+        group.wait()
+
+        #expect(observer.result() == expectedPath)
+        #expect(VPhoneUSBSocketScope.currentResolvedPath() == envBefore)
     }
 }

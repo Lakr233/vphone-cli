@@ -188,7 +188,7 @@ final class VPhoneLaunchpadCreationPipeline {
 
     /// The step a retry starts from: the failed step, or `bootDFU` when a step
     /// that depended on the torn-down DFU process failed.
-    var failedStep: Step? {
+    var retryStep: Step? {
         guard let failed = steps.first(where: { statuses[$0] == .failed }) else {
             return nil
         }
@@ -242,9 +242,10 @@ final class VPhoneLaunchpadCreationPipeline {
     // MARK: - Control
 
     func start(from first: Step? = nil) {
-        guard !isRunning, let first = first ?? steps.first else {
+        guard !isRunning, let requested = first ?? steps.first else {
             return
         }
+        let first = dfu?.isRunning == true ? requested : plan.retryStep(forFailedStep: requested)
         failure = nil
         // Find again decides what follows it.
         if first <= .findTemplate {
@@ -398,10 +399,20 @@ final class VPhoneLaunchpadCreationPipeline {
             let result = try await commandLine.run(arguments, onLine: onLine)
             try Task.checkCancellation()
             guard result.succeeded else {
+                let tail = result.tail
                 let reason = VPhoneLaunchpadTemplateCommands.failureLine(result.lines)
+                let tailEndsWithReason = reason.map {
+                    result.lines.last == "Error: \($0)" || result.lines.last == $0
+                } ?? false
+                let parts: [String] = if tailEndsWithReason {
+                    tail.isEmpty ? [] : [tail]
+                } else {
+                    [reason, tail.isEmpty ? nil : tail].compactMap(\.self)
+                }
+                let detail = parts.joined(separator: "\n\n")
                 throw VPhoneLaunchpadError(
                     String(localized: "\(step.title) failed."),
-                    detail: [reason, result.tail].compactMap(\.self).joined(separator: "\n\n"),
+                    detail: detail.isEmpty ? nil : detail,
                 )
             }
             return result
@@ -545,14 +556,14 @@ final class VPhoneLaunchpadCreationPipeline {
 
         case .waitDFU:
             let ecid = try Self.ecid(in: bundle)
+            let probeEnvironment = [
+                VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable:
+                    VPhoneHypervisorBootPlanner.usbSocketURL(in: bundle).path,
+            ]
             append("$ vphone-cli recovery-probe --ecid \(ecid) --timeout 2  (up to 90 attempts)")
             for attempt in 1 ... 90 {
                 try Task.checkCancellation()
                 try requireDFURunning()
-                var probeEnvironment: [String: String] = [:]
-                if let usbSocket = VPhoneHypervisorBootPlanner.liveUSBSocketURL(in: bundle) {
-                    probeEnvironment[VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable] = usbSocket.path
-                }
                 let result = try await commandLine.run(
                     ["recovery-probe", "--ecid", ecid, "--timeout", "2"],
                     recordInHistory: attempt == 1,
@@ -910,21 +921,34 @@ final class VPhoneLaunchpadCreationPipeline {
     /// state after a failure or cancellation so `vphone-hv` is not left holding
     /// the disk or stale DFU state into a retry.
     private func stopFailedDFU(at step: Step) async {
-        let hadDFU = dfu != nil
-        if let runningDFU = dfu {
-            runningDFU.interrupt()
-            runningDFU.terminate()
-            dfu = nil
-        }
+        let runningDFU = dfu
+        dfu = nil
+        runningDFU?.interrupt()
         let isDFUStep = step == .bootDFU || step == .waitDFU || step == .restore || step == .stopDFU
-        guard hadDFU || isDFUStep,
-              let commandLine = bundles.commandLine(version: options.bundleVersion)
-        else {
+        guard runningDFU != nil || isDFUStep else {
             return
         }
-        let target = path(for: step)
+        let commandLine = bundles.commandLine(version: options.bundleVersion)
+        let target = path(for: .bootDFU)
         let arguments = ["vm", "stop", target.name, "--timeout", "10"] + target.libraryArguments
-        _ = try? await commandLine.run(arguments, recordInHistory: false)
+        // Run teardown on an unstructured Task so parent cancellation does not
+        // cancel `vm stop` or interrupt waiting for the DFU child to exit.
+        await Task {
+            if let commandLine {
+                _ = try? await commandLine.run(arguments, recordInHistory: false)
+            }
+            guard let runningDFU, runningDFU.isRunning else {
+                return
+            }
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            while runningDFU.isRunning, clock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            if runningDFU.isRunning {
+                runningDFU.terminate()
+            }
+        }.value
     }
 
     /// Boots with a window, as `vm create` does, and waits for vphoned to
