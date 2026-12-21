@@ -163,6 +163,7 @@ static void x1_paired_and_standalone_lowering_leaves_guest_untouched(void) {
     insns(PA(OTHER))[10] = X1_PACIB;
     insns(PA(OTHER))[14] = X1_RETAB;
     insns(PA(OTHER))[20] = X1_ADDPT;
+    insns(PA(OTHER))[22] = 0x00201820U;
     insns(PA(OTHER))[25] = READ_SPRR;
     uint8_t before[VPHONE_PAGE_SZ];
     memcpy(before, page(PA(OTHER)), sizeof(before));
@@ -178,6 +179,10 @@ static void x1_paired_and_standalone_lowering_leaves_guest_untouched(void) {
     CHECK(vphone_shadow_copy_x1_code(sh, PA(L1), VA + 80U, PA(OTHER) + 80U, 20U, true));
     CHECK(shadow_at(SPRR0, VA) == at && copy_count() == 1U);
     CHECK(insn_at(at, 20) == N_ADDX);
+    /* A non-X1 fault (GFNI 0x00201820 at index 22) on the already-copied page must return false
+     * so el0_ec0 falls through to GFNI emulation instead of livelocking on el0_x1. */
+    CHECK(!vphone_shadow_copy_x1_code(sh, PA(L1), VA + 88U, PA(OTHER) + 88U, 22U, true));
+    CHECK(shadow_at(SPRR0, VA) == at && copy_count() == 1U);
     CHECK(memcmp(before, page(PA(OTHER)), sizeof(before)) == 0);
 }
 

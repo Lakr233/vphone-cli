@@ -1155,6 +1155,10 @@ static uint16_t find_or_make_code_copy(vphone_shadow_t *sh, const void *page) {
 
 static uint16_t find_or_make_x1_code_copy(vphone_shadow_t *sh, const void *page,
                                           uint32_t fault_word_idx, bool also_sprr_scxtnum0) {
+    const uint32_t *orig_page = (const uint32_t *)page;
+    uint32_t rep = 0U;
+    if (fault_word_idx >= VPHONE_PAGE_SZ / 4U || !vphone_xlat_lower_x1_insn(orig_page[fault_word_idx], &rep))
+        return 0U;
     uint64_t h = page_hash_16k_neon(page);
     uint16_t existing = find_existing_code_copy(sh, page, h);
     if (existing) {
@@ -1169,10 +1173,6 @@ static uint16_t find_or_make_x1_code_copy(vphone_shadow_t *sh, const void *page,
         return existing;
     }
     if (sh->copy_cnt == CODE_COPY_MAX) return 0U;
-    const uint32_t *orig = (const uint32_t *)page;
-    uint32_t rep = 0U;
-    if (fault_word_idx >= VPHONE_PAGE_SZ / 4U || !vphone_xlat_lower_x1_insn(orig[fault_word_idx], &rep))
-        return 0U;
     if (!ensure_code_copy_chunk(sh, sh->copy_cnt)) return 0U;
     size_t off = (size_t)sh->copy_cnt * VPHONE_PAGE_SZ;
     uint32_t *copy = (uint32_t *)(void *)(sh->code_copy + off);
