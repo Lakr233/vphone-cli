@@ -25,6 +25,14 @@ import notify
 /// only for a caller holding the `feature-setting.maxInactivity` entitlement,
 /// and confirms the effective value before reporting success.
 ///
+/// A guest starts with Auto-Lock at Never: on the first startup that finds it
+/// anything else, vphoned sets it to Never once and records that in
+/// `com.vphone.vphoned` (`AutoLockNeverDefaultApplied`). A value chosen in
+/// Settings afterwards is kept. profiled may not answer this early in boot,
+/// so the attempt repeats every 10 s for 5 minutes. SpringBoard takes the
+/// Lock Screen minimum only when it starts, so on that first boot the Lock
+/// Screen keeps its six seconds until SpringBoard restarts.
+///
 /// Measured on iOS 27.0 and iPadOS 26.6.2; see
 /// Research/Guest/lock_screen_idle_timer.md.
 enum GuestLockScreenIdle {
@@ -38,6 +46,9 @@ enum GuestLockScreenIdle {
     /// What Settings stores for "Never", in seconds.
     private static let never = Int(Int32.max)
     private static let queue = DispatchQueue(label: "vphoned.lock-screen-idle", qos: .utility)
+    private static let defaultDomain = "com.vphone.vphoned"
+    private static let defaultAppliedKey = "AutoLockNeverDefaultApplied"
+    private static let defaultAttempts = 30
 
     static func startOnStartup() {
         queue.sync { apply(reason: "startup") }
@@ -47,6 +58,26 @@ enum GuestLockScreenIdle {
         }
         if status != 0 {
             NSLog("vphoned: lock screen idle: cannot observe Auto-Lock changes (notify status %u)", status)
+        }
+        queue.async { applyNeverDefault(attempt: 1) }
+    }
+
+    /// Sets Auto-Lock to Never once per guest, then never again.
+    private static func applyNeverDefault(attempt: Int) {
+        let applied = CFPreferencesCopyValue(defaultAppliedKey as CFString, defaultDomain as CFString, "mobile" as CFString, kCFPreferencesAnyHost)
+        guard (applied as? NSNumber)?.boolValue != true else { return }
+        do {
+            if autoLockSeconds() != never {
+                _ = try setAutoLockSeconds(0)
+                NSLog("vphoned: lock screen idle: Auto-Lock set to Never as the guest default")
+            }
+            _ = try writePreference(domain: defaultDomain, key: defaultAppliedKey, value: .bool(true))
+        } catch {
+            guard attempt < defaultAttempts else {
+                NSLog("vphoned: lock screen idle: Auto-Lock default not applied after %d attempts: %@", attempt, String(describing: error))
+                return
+            }
+            queue.asyncAfter(deadline: .now() + 10) { applyNeverDefault(attempt: attempt + 1) }
         }
     }
 
