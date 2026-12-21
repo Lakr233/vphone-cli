@@ -10,7 +10,7 @@ Historically, `vphone-cli` required `sudo` (and `vphone-launchpad` required its 
 4. **Read-only PCC GPU & `cryptexctl` extraction (`VPhonePCCGPURecovery`)** — migrated from `/sbin/mount_apfs -o rdonly` to unprivileged `diskutil mount -readOnly -mountOptions nobrowse`.
 5. **Guest APFS filesystem installation, environment/kernel updates, and `minimal` preset sealing (`cfw install`, `cfw update-environment`, `cfw update-kernel`, `fw patch --preset minimal`)** — migrated to unprivileged `diskutil` (`noowners`) mounts paired with offline APFS B-tree `J_OBJ_TYPE_INODE` ownership restoration (`VPhoneAPFSInodeTable` + `VPhoneAPFSOwnershipLedger`).
 
-With these changes, every non-PV=3 `vphone-cli` workflow (`vm create`, `vm create-bulk`, `fw prepare`, `fw patch` including `--preset minimal`, `fw kernelcache`, `restore`, `cfw install`, `cfw update-environment`, `cfw update-kernel`, `host recover-pcc-gpu`, and `vm launch`) runs start-to-finish as an ordinary macOS user (`geteuid() != 0`) under **Full SIP** without `sudo`. Legacy `geteuid() == 0` invocations remain supported for backward compatibility with existing `vphone-launchpad` 2.21.x helper builds until the PV=3 backend is removed.
+With these changes, every `vphone-cli` workflow (`vm create`, `vm create-bulk`, `fw prepare`, `fw patch` including `--preset minimal`, `fw kernelcache`, `restore`, `cfw install`, `cfw update-environment`, `cfw update-kernel`, `host recover-pcc-gpu`, and `vm launch`) runs start-to-finish as an ordinary macOS user (`geteuid() != 0`) under **Full SIP** without `sudo`. `geteuid() == 0` invocations remain supported because `vphone-launchpad` continues to drive bundle installation and firmware steps through its `SMJobBless` helper, and manual `sudo` runs still work.
 
 ---
 
@@ -44,10 +44,10 @@ Rather than reimplementing APFS block allocation, B-tree balancing, or space-man
 
 ---
 
-## Next Phase: Post-PV=3 Privilege Surface Removal
+## Launchpad Helper Retention and Fully `sudo`-less Usage
 
-Once the legacy `Virtualization.framework` PV=3 backend (`vphone-vm`) is retired in a new minor/major series:
+The legacy `Virtualization.framework` PV=3 backend (`vphone-vm`) and `vphone-escalator` were retired in 3.0, and `vphone-cli` itself no longer needs root for machine creation, patching, restore, or updates. Even so, `vphone-launchpad` intentionally keeps its `SMJobBless` helper (`com.vphone.launchpad.helper`) and root-owned bundle store (`/Library/Application Support/vphone-launchpad/Bundles`):
 
-1. Remove `vphone-vm`, `VPhoneEscalator` (`vphone-escalator`), and `vm leases`.
-2. Remove `VPhoneLaunchpadHelper` (`SMJobBless` `com.vphone.launchpad.helper`), relocate `VPhoneLaunchpadBundleStore` from `/Library/Application Support/vphone-launchpad/Bundles` to `~/Library/Application Support/vphone-launchpad/Bundles` (`0700`), and invoke `vphone-cli cfw ...` / `fw patch` directly as the logged-in user.
-3. Sign and notarize official `VPhone.bundle` releases with Developer ID (`vphone-hv` requires only `com.apple.security.hypervisor`), updating `VPhoneLaunchpadLauncherPolicy` to verify Team ID code signatures via `SecStaticCode` rather than root-owned directory residency.
+1. **Launcher trust boundary (`VPhoneLaunchpadLauncherPolicy`)**: `vphone-launchpad-launcher` runs `vphone-cli` / `vphone-hv` under the Developer ID–signed Launchpad app's responsibility so guests reuse Launchpad's microphone, camera, and location grants. Because any local process can execute `vphone-launchpad-launcher`, it must verify that the target binary cannot be modified by an unprivileged user; that guarantee comes from root-only ownership of `/Library/Application Support/vphone-launchpad/Bundles`.
+2. **Why `VPhone.bundle` is not submitted for notarization**: Replacing root-owned directory checks with `SecStaticCode` Team ID verification would require signing and notarizing `VPhone.bundle` releases with Developer ID. `VPhone.bundle` is deliberately **not** submitted for Apple notarization because it ships firmware/kernel patchers and binary modifications targeting Apple system components, which are prone to antivirus and security-scanner false positives. `VPhone.bundle` therefore stays ad hoc signed, and Launchpad keeps its root-owned store and `SMJobBless` helper rather than removing them.
+3. **Fully `sudo`-less / zero-root workflow**: If you want a completely unprivileged setup with no helper installation and no administrator password or Touch ID prompts, skip Launchpad and invoke `VPhone.bundle/Contents/MacOS/vphone-cli` directly from a downloaded or locally built `VPhone.bundle`.

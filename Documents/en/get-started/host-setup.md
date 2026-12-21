@@ -28,7 +28,9 @@ The preflight fails when the Mac has an M1 chip, runs a macOS older than 15.2, o
 
 ## Administrator password
 
-`vphone-cli` creates, updates and runs machines as you, without `sudo`. Launchpad asks for an administrator password once, to install the helper that runs `cfw install` and its other firmware steps as root.
+`vphone-cli` creates, updates and runs machines as you, without `sudo`. For a completely `sudo`-less workflow with no administrator password or Touch ID prompt at all, download `VPhone.bundle` and invoke `VPhone.bundle/Contents/MacOS/vphone-cli` by hand (see [Create and Run a VM](../machines/create-and-run.md)).
+
+Launchpad intentionally keeps its `SMJobBless` privileged helper and asks for an administrator password or Touch ID when installing the helper and authorizing privileged operations. `vphone-launchpad-launcher` lets guests reuse Launchpad's microphone, camera and location permissions, so Launchpad stores Core Bundles in a root-owned directory (`/Library/Application Support/vphone-launchpad/Bundles`) to prevent local unprivileged processes from replacing bundle binaries and borrowing those permissions. Replacing that root-owned store with Developer ID signature verification would require submitting `VPhone.bundle` for Apple notarization, which is unsuitable because `VPhone.bundle` contains code that patches firmware and system components and is prone to antivirus false positives. `VPhone.bundle` therefore stays ad hoc signed, and Launchpad keeps its helper architecture.
 
 ## Build vphone-hv on its own
 

@@ -39,7 +39,9 @@ xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
 
 ## 署名
 
-実行可能なペイロードはすべてアドホックのコード署名を使います。`vphone-hv` は公開エンタイトルメント `com.apple.security.hypervisor` を、`vphoned` はゲスト用の独自のエンタイトルメントを持ちます。非公開のエンタイトルメントを持つホストのプログラムはありません。バンドルには `CFBundleExecutable`、アプリランチャー、SMJobBless ヘルパー、インストーラ、パスワード入力、自動的な root 権限の取得のいずれもありません。
+実行可能なペイロードはすべてアドホックのコード署名を使っており、意図的に Apple の公証へ提出していません。`VPhone.bundle` にはファームウェアやゲストのシステムコンポーネントを書き換えるコードが含まれており、公証のためにアップロードするとウイルス対策ソフトに誤検出されやすいためです。`vphone-hv` は公開エンタイトルメント `com.apple.security.hypervisor` を、`vphoned` はゲスト用の独自のエンタイトルメントを持ちます。非公開のエンタイトルメントを持つホストのプログラムはありません。バンドルには `CFBundleExecutable`、アプリランチャー、SMJobBless ヘルパー、インストーラ、パスワード入力、自動的な root 権限の取得のいずれもありません。
+
+`VPhone.bundle` がアドホック署名のままであるため、`vphone-launchpad` は `SMJobBless` ヘルパーと root 所有のバンドルストアを維持し、`vphone-launchpad-launcher` が Launchpad のプライバシー許可を共有する前にバンドルのパスを信頼できるようにしています。ヘルパーや管理者確認を一切使わない完全な `sudo` レス構成が必要な場合は、Launchpad を介さずに `VPhone.bundle/Contents/MacOS/vphone-cli` を直接手動で呼び出してください。
 
 ## プライバシーの許可
 

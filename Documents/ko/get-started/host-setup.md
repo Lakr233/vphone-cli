@@ -28,7 +28,9 @@ Mac이 M1 칩을 탑재했거나, macOS가 15.2보다 오래되었거나, Mac �
 
 ## 관리자 암호
 
-`vphone-cli`는 `sudo` 없이 사용자 권한으로 머신을 만들고, 업데이트하고, 실행합니다. Launchpad는 `cfw install`과 그 밖의 펌웨어 단계를 root로 실행하는 도우미를 설치하기 위해 관리자 암호를 한 번 묻습니다.
+`vphone-cli`는 `sudo` 없이 사용자 권한으로 머신을 만들고, 업데이트하고, 실행합니다. 관리자 암호나 Touch ID 확인이 전혀 없는 완전한 `sudo`-less 워크플로가 필요하다면 `VPhone.bundle`을 직접 내려받아 `VPhone.bundle/Contents/MacOS/vphone-cli`를 수동으로 실행하세요([가상 머신 생성 및 실행](../machines/create-and-run.md) 참고).
+
+Launchpad는 `SMJobBless` 권한 도우미를 의도적으로 유지하며, 도우미를 설치하거나 권한이 필요한 작업을 승인할 때 관리자 암호나 Touch ID를 요청합니다. `vphone-launchpad-launcher`는 게스트가 Launchpad의 마이크, 카메라, 위치 권한을 함께 사용하도록 하므로, 로컬의 비권한 프로세스가 번들 바이너리를 바꿔치기해 해당 권한을 빌려 쓰는 것을 막기 위해 Launchpad는 코어 번들을 root 소유 디렉터리(`/Library/Application Support/vphone-launchpad/Bundles`)에 보관합니다. 이 root 소유 저장소를 Developer ID 서명 검증으로 대체하려면 `VPhone.bundle`을 Apple 공증에 제출해야 하지만, `VPhone.bundle`에는 펌웨어와 시스템 구성 요소를 수정하는 코드가 포함되어 있어 백신 소프트웨어의 오탐을 유발하기 쉬우므로 공증에 적합하지 않습니다. 따라서 `VPhone.bundle`은 애드혹 서명 상태를 유지하고, Launchpad도 현재의 도우미 구조를 그대로 유지합니다.
 
 ## vphone-hv 단독 빌드
 
