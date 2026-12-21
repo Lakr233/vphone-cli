@@ -129,19 +129,44 @@ static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
         }
         return NULL;
     }
+    char ram_dir[1024] = {0}, tmp_dir[1024] = {0};
+    const char *td = getenv("TMPDIR");
+    snprintf(tmp_dir, sizeof(tmp_dir), "%s", (td && td[0]) ? td : "/tmp");
+    size_t td_len = strlen(tmp_dir);
+    while (td_len > 1U && tmp_dir[td_len - 1U] == '/') tmp_dir[--td_len] = '\0';
+    const char *anchor = (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) ? vphone_hv_g_disk_path
+                       : (vphone_hv_g_nvram_path && vphone_hv_g_nvram_path[0]) ? vphone_hv_g_nvram_path : NULL;
+    if (anchor && !vphone_blkio_is_url(anchor)) {
+        snprintf(ram_dir, sizeof(ram_dir), "%s", anchor);
+        char *sl = strrchr(ram_dir, '/');
+        if (sl) { if (sl == ram_dir) sl[1] = '\0'; else *sl = '\0'; }
+        else snprintf(ram_dir, sizeof(ram_dir), ".");
+    } else {
+        snprintf(ram_dir, sizeof(ram_dir), "%s", tmp_dir);
+    }
+    bool use_tmp = false;
     for (int attempt = 0; attempt < 16; attempt++) {
-        char name[32];
+        const char *dir = use_tmp ? tmp_dir : ram_dir;
+        char rpath[1280];
         unsigned seq = atomic_fetch_add_explicit(&g_ram_seq, 1U, memory_order_relaxed);
-        snprintf(name, sizeof(name), "/vpr_%u_%u_%u", (unsigned)getpid() & 0xffffU, seq & 0xffU, arc4random() & 0xfffU);
-        int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+        snprintf(rpath, sizeof(rpath), "%s/.ram.anon.%u.%u.%u", dir,
+                 (unsigned)getpid(), seq, arc4random() & 0xffffU);
+        int fd = open(rpath, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd < 0) {
             if (errno == EEXIST) continue;
+            if (!use_tmp && strcmp(ram_dir, tmp_dir) != 0) {
+                use_tmp = true;
+                continue;
+            }
             return NULL;
         }
-        (void)shm_unlink(name);
-        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+        (void)unlink(rpath);
         if (ftruncate(fd, (off_t)size) != 0) {
             close(fd);
+            if (!use_tmp && strcmp(ram_dir, tmp_dir) != 0) {
+                use_tmp = true;
+                continue;
+            }
             return NULL;
         }
         void *p = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
