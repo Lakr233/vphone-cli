@@ -195,10 +195,12 @@ static NSString *VPhoneHingeAcceptClientDispatches(void) {
     // values are therefore sent again every few seconds once configured, which
     // also hands the angle to a CoreMotion client started since (on 27.2 with
     // the relay's resend; see VPhoneHingeRelayResend.h).
-    BOOL active = self.enumerated && (self.state.enabled || self.clientControls > 0);
-    uint64_t period = active ? VP_HINGE_REPUSH_SECONDS * NSEC_PER_SEC : DISPATCH_TIME_FOREVER;
-    dispatch_source_set_timer(self.timer, period == DISPATCH_TIME_FOREVER ? DISPATCH_TIME_FOREVER : DISPATCH_TIME_NOW,
-                              period, NSEC_PER_MSEC);
+    if (self.timer) {
+        BOOL active = self.enumerated && (self.state.enabled || self.clientControls > 0);
+        uint64_t period = active ? VP_HINGE_REPUSH_SECONDS * NSEC_PER_SEC : DISPATCH_TIME_FOREVER;
+        dispatch_source_set_timer(self.timer, period == DISPATCH_TIME_FOREVER ? DISPATCH_TIME_FOREVER : DISPATCH_TIME_NOW,
+                                  period, NSEC_PER_MSEC);
+    }
     [self updateHeartbeat];
 }
 
