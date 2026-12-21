@@ -21,7 +21,27 @@ public enum VPhoneUnixSocket {
     /// A connected descriptor, which the caller closes. A path too long for
     /// `sun_path` is reached through ``withAddressablePath(_:_:)``.
     public static func connect(to path: String) -> Result<Int32, ConnectError> {
-        withAddressablePath(path) { connectDirectly(to: $0) }
+        connect(to: path, deadline: nil)
+    }
+
+    /// With a deadline, connect without blocking and keep the returned socket
+    /// nonblocking for the rest of the timed request.
+    static func connect(to path: String, deadline: ContinuousClock.Instant?) -> Result<Int32, ConnectError> {
+        withAddressablePath(path) { connectDirectly(to: $0, deadline: deadline) }
+    }
+
+    static func wait(for fd: Int32, events: Int16, until deadline: ContinuousClock.Instant) -> Bool {
+        var descriptor = pollfd(fd: fd, events: events, revents: 0)
+        while true {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return false }
+            // These deadlines cover a ping of at most two seconds. Round up the
+            // fractional millisecond; recheck the clock after poll returns.
+            let milliseconds = (remaining / .milliseconds(1)).rounded(.up)
+            let result = poll(&descriptor, 1, Int32(milliseconds))
+            if result < 0, errno == EINTR { continue }
+            return result > 0 && ContinuousClock.now < deadline
+        }
     }
 
     /// The bytes `sun_path` holds, terminating NUL included.
@@ -54,7 +74,7 @@ public enum VPhoneUnixSocket {
         return try body(link + "/" + (path as NSString).lastPathComponent)
     }
 
-    private static func connectDirectly(to path: String) -> Result<Int32, ConnectError> {
+    private static func connectDirectly(to path: String, deadline: ContinuousClock.Instant?) -> Result<Int32, ConnectError> {
         let bytes = path.utf8CString
         var address = sockaddr_un()
         guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else {
@@ -68,16 +88,27 @@ public enum VPhoneUnixSocket {
         }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return .failure(.socket(errno)) }
+        if deadline != nil, fcntl(fd, F_SETFL, O_NONBLOCK) == -1 {
+            let failure = errno
+            close(fd)
+            return .failure(.socket(failure))
+        }
         let connected = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard connected == 0 else {
-            let failure = errno
-            close(fd)
-            return .failure(.connect(failure))
+        if connected == 0 { return .success(fd) }
+        var failure = errno
+        if let deadline, failure == EINPROGRESS {
+            failure = ETIMEDOUT
+            if wait(for: fd, events: Int16(POLLOUT), until: deadline) {
+                var length = socklen_t(MemoryLayout<Int32>.size)
+                if getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &length) == -1 { failure = errno }
+                if failure == 0 { return .success(fd) }
+            }
         }
-        return .success(fd)
+        close(fd)
+        return .failure(.connect(failure))
     }
 }

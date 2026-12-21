@@ -173,7 +173,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         let outcome = VPhoneGuestWait.run(
             budget: .seconds(timeoutSeconds),
             pollInterval: 1,
-            ping: { VPhoneControlSocket.pingAny(in: bundle.url) },
+            pingWithin: { VPhoneControlSocket.pingAny(in: bundle.url, within: $0) },
             exited: {
                 if status == nil { status = VPhoneDetachedProcess.exitStatus(pid: pid) }
                 return status != nil

@@ -6,7 +6,22 @@ import Foundation
 /// `vm network` drives the NIC through it.
 public enum VPhoneControlSocket {
     public static func ping(socketPath: String) -> Bool {
-        send(["t": "ping", "screen": false], socketPath: socketPath)?["ok"] as? Bool == true
+        ping(socketPath: socketPath, within: nil)
+    }
+
+    /// Connect, send and receive one complete reply in at most two seconds,
+    /// shortened to the remaining wait budget when one is supplied.
+    public static func ping(socketPath: String, within remaining: TimeInterval?) -> Bool {
+        let seconds = min(remaining ?? 2, 2)
+        guard seconds > 0 else { return false }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        return ping(socketPath: socketPath, until: deadline)
+    }
+
+    private static func ping(socketPath: String, until deadline: ContinuousClock.Instant) -> Bool {
+        let reply = send(["t": "ping", "screen": false], socketPath: socketPath,
+                         timeout: 2, maximumReply: 1 << 20, deadline: deadline)
+        return ContinuousClock.now < deadline && reply?["ok"] as? Bool == true
     }
 
     /// One request, one reply line. Nil when the socket is not there or the
@@ -18,7 +33,17 @@ public enum VPhoneControlSocket {
         timeout seconds: Int = 2,
         maximumReply: Int = 1 << 20,
     ) -> [String: Any]? {
-        guard case let .success(fd) = VPhoneUnixSocket.connect(to: socketPath) else { return nil }
+        send(request, socketPath: socketPath, timeout: seconds, maximumReply: maximumReply, deadline: nil)
+    }
+
+    private static func send(
+        _ request: [String: Any],
+        socketPath: String,
+        timeout seconds: Int,
+        maximumReply: Int,
+        deadline: ContinuousClock.Instant?,
+    ) -> [String: Any]? {
+        guard case let .success(fd) = VPhoneUnixSocket.connect(to: socketPath, deadline: deadline) else { return nil }
         defer { close(fd) }
 
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)
@@ -31,6 +56,7 @@ public enum VPhoneControlSocket {
         }
         guard var request = try? JSONSerialization.data(withJSONObject: request) else { return nil }
         request.append(0x0A)
+        if let deadline, !VPhoneUnixSocket.wait(for: fd, events: Int16(POLLOUT), until: deadline) { return nil }
         let written = request.withUnsafeBytes { bytes in
             Darwin.write(fd, bytes.baseAddress, bytes.count)
         }
@@ -39,6 +65,7 @@ public enum VPhoneControlSocket {
         var reply = Data()
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while reply.count < maximumReply {
+            if let deadline, !VPhoneUnixSocket.wait(for: fd, events: Int16(POLLIN), until: deadline) { return nil }
             let count = buffer.withUnsafeMutableBytes { bytes in
                 Darwin.read(fd, bytes.baseAddress, bytes.count)
             }
@@ -57,24 +84,35 @@ public enum VPhoneControlSocket {
 public extension VPhoneControlSocket {
     /// Probe `vphone.sock` (served by `vphone-hv`) first,
     /// falling back to `vphone-vsock.sock` only for legacy standalone runs.
-    static func pingAny(in bundleURL: URL) -> Bool {
+    /// Both probes share the remaining launch budget, including fragmented reads.
+    static func pingAny(in bundleURL: URL, within remaining: TimeInterval? = nil) -> Bool {
+        let seconds = min(remaining ?? 2, 2)
+        guard seconds > 0 else { return false }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         let control = bundleURL.appendingPathComponent("vphone.sock").path
-        if ping(socketPath: control) {
+        if ping(socketPath: control, until: deadline) {
             return true
         }
+        guard ContinuousClock.now < deadline else { return false }
         let vsock = bundleURL.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName).path
-        return pingVsock(socketPath: vsock)
+        return pingVsock(socketPath: vsock, timeout: 2, deadline: deadline)
     }
 
     /// Probe `vphoned` directly over `vphone-hv`'s VirtIO-vsock Unix bridge (`GET /v1/health`).
     static func pingVsock(socketPath: String, timeout seconds: Int = 2) -> Bool {
+        guard seconds > 0 else { return false }
+        return pingVsock(socketPath: socketPath, timeout: seconds, deadline: .now.advanced(by: .seconds(seconds)))
+    }
+
+    private static func pingVsock(socketPath: String, timeout seconds: Int, deadline: ContinuousClock.Instant) -> Bool {
         let request = "GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
         guard let response = httpExchange(
             Data(request.utf8),
             socketPath: socketPath,
             timeout: seconds,
             maximumReply: 1 << 20,
-        ), response.status == 200 else {
+            deadline: deadline,
+        ), response.status == 200, ContinuousClock.now < deadline else {
             return false
         }
         if let json = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any],
@@ -129,8 +167,9 @@ public extension VPhoneControlSocket {
         socketPath: String,
         timeout seconds: Int,
         maximumReply: Int,
+        deadline: ContinuousClock.Instant? = nil,
     ) -> (status: Int, body: Data)? {
-        guard case let .success(fd) = VPhoneUnixSocket.connect(to: socketPath) else { return nil }
+        guard case let .success(fd) = VPhoneUnixSocket.connect(to: socketPath, deadline: deadline) else { return nil }
         defer { close(fd) }
 
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)
@@ -147,6 +186,7 @@ public extension VPhoneControlSocket {
 
         var sent = 0
         while sent < request.count {
+            if let deadline, !VPhoneUnixSocket.wait(for: fd, events: Int16(POLLOUT), until: deadline) { return nil }
             let written = request.withUnsafeBytes { bytes in
                 Darwin.write(fd, bytes.baseAddress!.advanced(by: sent), request.count - sent)
             }
@@ -159,6 +199,7 @@ public extension VPhoneControlSocket {
         let separator = Data([0x0D, 0x0A, 0x0D, 0x0A])
         var expectedTotal: Int?
         while reply.count < maximumReply {
+            if let deadline, !VPhoneUnixSocket.wait(for: fd, events: Int16(POLLIN), until: deadline) { return nil }
             let count = buffer.withUnsafeMutableBytes { bytes in
                 Darwin.read(fd, bytes.baseAddress, bytes.count)
             }
@@ -174,9 +215,9 @@ public extension VPhoneControlSocket {
                 for line in headerText.split(separator: "\r\n").dropFirst() {
                     if line.lowercased().hasPrefix("content-length:") {
                         let rawLen = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                        if let contentLength = Int(rawLen), contentLength >= 0 {
-                            expectedTotal = headerEnd.upperBound + contentLength
-                        }
+                        guard let contentLength = Int(rawLen), contentLength >= 0,
+                              contentLength <= maximumReply - headerEnd.upperBound else { return nil }
+                        expectedTotal = headerEnd.upperBound + contentLength
                         break
                     }
                 }
@@ -185,6 +226,7 @@ public extension VPhoneControlSocket {
                 break
             }
         }
+        if let expectedTotal, reply.count < expectedTotal { return nil }
         guard let headerEnd = reply.range(of: separator) else { return nil }
         let headerText = String(decoding: reply[..<headerEnd.lowerBound], as: UTF8.self)
         guard let statusLine = headerText.split(separator: "\r\n", maxSplits: 1).first else { return nil }
