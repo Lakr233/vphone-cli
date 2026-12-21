@@ -203,8 +203,10 @@ typedef struct {
     bool swapped;
 } vphone_snap_tx_item_t;
 
+#define VPHONE_SNAP_TX_MAX_ITEMS 8
+
 typedef struct {
-    vphone_snap_tx_item_t items[3];
+    vphone_snap_tx_item_t items[VPHONE_SNAP_TX_MAX_ITEMS];
     int count;
     int fail_swap_idx; /* -1 normally; >= 0 injects a rename failure for unit tests */
     char journal_path[1152];

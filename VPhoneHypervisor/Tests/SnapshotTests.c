@@ -302,6 +302,24 @@ static void test_tx_swap_rollback_and_crash_journal_recovery(void) {
     assert(lstat(dst_disk, &st) == 0);
     assert((st.st_mode & 0777) == 0777);
 
+    /* 4. Multi-file transaction (>3 items, up to VPHONE_SNAP_TX_MAX_ITEMS = 8) + overflow guard */
+    char extra_src[VPHONE_SNAP_TX_MAX_ITEMS][512], extra_dst[VPHONE_SNAP_TX_MAX_ITEMS][512];
+    vphone_snap_tx_init(&tx);
+    for (int i = 0; i < VPHONE_SNAP_TX_MAX_ITEMS; i++) {
+        snprintf(extra_src[i], sizeof(extra_src[i]), "%s/extra_src_%d", dir, i);
+        snprintf(extra_dst[i], sizeof(extra_dst[i]), "%s/extra_dst_%d", dir, i);
+        write_bytes(extra_src[i], "SNAP-EXTRA-V2");
+        write_bytes(extra_dst[i], "ORIG-EXTRA-V1");
+        assert(vphone_snap_tx_stage(&tx, extra_src[i], extra_dst[i]) == 0);
+    }
+    assert(vphone_snap_tx_stage(&tx, src_disk, dst_disk) != 0); /* 9th item rejected */
+    assert(vphone_snap_tx_swap(&tx) == 0);
+    assert_file_equals(extra_dst[3], "SNAP-EXTRA-V2");
+    assert_file_equals(extra_dst[7], "SNAP-EXTRA-V2");
+    assert(vphone_snap_tx_recover_journal(dir) == 1);
+    assert_file_equals(extra_dst[3], "ORIG-EXTRA-V1");
+    assert_file_equals(extra_dst[7], "ORIG-EXTRA-V1");
+
     assert(vphone_snap_remove_tree(dir) == 0);
     printf("[PASS] test_tx_swap_rollback_and_crash_journal_recovery\n");
 }
