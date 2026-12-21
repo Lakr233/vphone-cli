@@ -91,6 +91,8 @@ extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdl
                   *vphone_hv_g_rom_path, *vphone_hv_g_nvram_path,
                   *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path, *vphone_hv_g_snapshot_load_dir;
 extern int vphone_hv_g_ram_fd;
+extern _Atomic int vphone_hv_g_fast_nopac_armed;
+extern atomic_uint_fast64_t vphone_hv_g_fast_nopac_normal_vbar;
 extern uint8_t vphone_hv_g_mac[6];
 extern uint32_t vphone_hv_g_smp_cpus, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale;
 extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dram_size, vphone_hv_g_ecid, vphone_hv_g_boot_cntvct;
@@ -207,9 +209,12 @@ static inline void vphone_hv_sync_fast_vcpu_state(uint32_t cpu_id, const vphone_
 static inline void vphone_hv_update_dbgbvr0(hv_vcpu_t vcpu, const vphone_hv_gxf_state_t *gxf) {
     /* GXF ERET-trampoline flags live in DBGWVR2_EL1 (top watchpoint slot; bits [1:0] are RES0,
      * so flags use bits 4, 3, 2). Function name retained to minimize churn. */
+    uint64_t np_flag = gxf->want_el0_nopac
+        ? (atomic_load_explicit(&vphone_hv_g_fast_nopac_armed, memory_order_acquire) ? 4ULL : 36ULL)
+        : 0ULL;
     uint64_t f = (gxf->deferred_tlbi != TLBI_NONE ? 16ULL : 0ULL) |
                  (gxf->guarded ? 8ULL : 0ULL) |
-                 (gxf->want_el0_nopac ? 4ULL : 0ULL);
+                 np_flag;
     if (vphone_hv_t_cpu && vphone_hv_t_cpu->vcpu == vcpu &&
         vphone_hv_t_cpu->hw_dbgwvr2_valid && vphone_hv_t_cpu->hw_dbgwvr2 == f) {
         return;
@@ -335,6 +340,7 @@ void vphone_hv_vcpu_leave_remap_trap(void);
 void vphone_hv_vcpu_pause_peers_for_remap(void);
 void vphone_hv_vcpu_resume_peers_after_remap(void);
 const vphone_gdb_ops_t *vphone_hv_vcpu_get_gdb_ops(void);
+void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr1_el1, uint64_t normal_vbar_el1, uint64_t pac_bits);
 
 /* vphone_hv_boot.c */
 bool vphone_hv_boot_ensure_ram_writable(uint64_t gpa, size_t len);

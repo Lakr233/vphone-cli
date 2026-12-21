@@ -510,6 +510,42 @@ static inline uint32_t enc_add_imm64(uint32_t rd, uint32_t rn, uint32_t imm12) {
     return 0x91000000U | ((imm12 & 0xfffU) << 10) | ((rn & 31U) << 5) | (rd & 31U);
 }
 
+static bool fast_nopac_enabled(void) {
+    const char *ev = getenv("VPHONE_FAST_NOPAC");
+    return !ev || strcmp(ev, "0") != 0;
+}
+
+static void emit_fast_eret_tramp(uint32_t out[21], uint64_t npv_va, uint32_t ldp_insn, bool enable_fast_np) {
+    if (!enable_fast_np || npv_va == 0ULL) {
+        /* Legacy 6-insn fallback padded with NOPs */
+        out[0] = 0xd53002c1U; out[1] = 0xb5000061U; out[2] = ldp_insn;
+        out[3] = 0xd69f03e0U; out[4] = ldp_insn;    out[5] = 0xd408ec22U;
+        for (int i = 6; i < 21; i++) out[i] = 0xd503201fU;
+        return;
+    }
+    out[0]  = 0xd53002c1U; /* mrs  x1, dbgwvr2_el1 */
+    out[1]  = 0xb4000201U; /* cbz  x1, Lfast_eret (+16 insns) */
+    out[2]  = 0xd27e0021U; /* eor  x1, x1, #0x4 */
+    out[3]  = 0xb5000201U; /* cbnz x1, Lslow_hvc  (+16 insns) */
+    out[4]  = 0xd5384001U; /* mrs  x1, spsr_el1 */
+    out[5]  = 0x37000181U; /* tbnz w1, #0, Lfast_eret (+12 insns) */
+    out[6]  = 0x37100161U; /* tbnz w1, #2, Lfast_eret (+11 insns) */
+    out[7]  = 0xd2800001U | (((uint32_t)((npv_va >>  0) & 0xffffULL)) << 5);
+    out[8]  = 0xf2a00001U | (((uint32_t)((npv_va >> 16) & 0xffffULL)) << 5);
+    out[9]  = 0xf2c00001U | (((uint32_t)((npv_va >> 32) & 0xffffULL)) << 5);
+    out[10] = 0xf2e00001U | (((uint32_t)((npv_va >> 48) & 0xffffULL)) << 5);
+    out[11] = 0xd518c001U; /* msr  vbar_el1, x1 */
+    out[12] = 0xd5381001U; /* mrs  x1, sctlr_el1 */
+    out[13] = 0x9260f421U; /* bic  x1, x1, #0xc0000000 */
+    out[14] = 0x9264f821U; /* bic  x1, x1, #0x08000000 */
+    out[15] = 0x9272f821U; /* bic  x1, x1, #0x00002000 */
+    out[16] = 0xd5181001U; /* msr  sctlr_el1, x1 */
+    out[17] = ldp_insn;    /* Lfast_eret: ldp x0, x1, [x0, ...] */
+    out[18] = 0xd69f03e0U; /* eret */
+    out[19] = ldp_insn;    /* Lslow_hvc:  ldp x0, x1, [x0, ...] */
+    out[20] = 0xd408ec22U; /* hvc #0x4761 */
+}
+
 static int pure_overwrite_gpr(uint32_t w, uint32_t *out_read_mask) {
     *out_read_mask = 0U;
     uint32_t rd = w & 31U;
@@ -701,26 +737,25 @@ static void patch_images_in_buffers(
         {srx, sptm_rx_sz, RW_ERET | RW_VBAR | RW_S3 | RW_EXC | RW_TTBR0},
     };
 
+    bool can_fast_nopac = fast_nopac_enabled();
+    size_t stramp = 0;
+    bool stramp_used = false;
     if (has_sptm_rx && sptm_rx_sz >= 0x80ULL) {
-        size_t stramp = 0;
         for (size_t o = (size_t)sptm_rx_sz - 0x80; o >= (size_t)sptm_rx_sz / 2; o -= 16) {
-            static const uint8_t z[24] = {0};
-            if (!memcmp(srx + o, z, 24)) { stramp = o; break; }
+            static const uint8_t z[96] = {0};
+            if (!memcmp(srx + o, z, sizeof(z))) { stramp = o; break; }
         }
         for (size_t p = 4; p + 4 <= (size_t)sptm_rx_sz && stramp; p += 4) {
-            if (p >= stramp && p < stramp + 24) continue;
+            if (p >= stramp && p < stramp + 96) continue;
             uint32_t w = 0, pw = 0; memcpy(&w, srx + p, 4); memcpy(&pw, srx + p - 4, 4);
             if (w == 0xd69f03e0U && pw == 0xa9400400U) {
                 int64_t rel = ((int64_t)stramp - (int64_t)(p - 4)) / 4;
                 if (rel >= -(1LL << 25) && rel < (1LL << 25)) {
-                    static const uint32_t tramp[6] = {
-                        0xd53002c1U, 0xb5000061U, 0xa9400400U,
-                        0xd69f03e0U, 0xa9400400U, 0xd408ec22U,
-                    };
                     uint32_t br = 0x14000000U | ((uint32_t)rel & 0x03ffffffU), nop = 0xd503201fU;
-                    memcpy(srx + stramp, tramp, sizeof(tramp));
+                    for (uint32_t k = 0; k < 21U; k++) memcpy(srx + stramp + k * 4U, &nop, 4);
                     memcpy(srx + p - 4, &br, 4);
                     memcpy(srx + p, &nop, 4);
+                    stramp_used = true;
                 }
             }
         }
@@ -732,40 +767,48 @@ static void patch_images_in_buffers(
         }
     }
 
-    if (has_sptm_rx && sptm_rx_sz >= 0x80ULL) {
-        for (size_t o = (size_t)sptm_rx_sz - 0x80; o >= (size_t)sptm_rx_sz / 2; o -= 16) {
-            uint32_t w0 = 0, w1 = 0, w2 = 0, w3 = 0;
-            memcpy(&w0, srx + o, 4);
-            memcpy(&w1, srx + o + 4, 4);
-            memcpy(&w2, srx + o + 8, 4);
-            memcpy(&w3, srx + o + 12, 4);
-            if (w0 == 0xd53002c1U && w1 == 0xb5000061U && w2 == 0xa9400400U && w3 == 0xd408ec22U) {
-                uint32_t er = 0xd69f03e0U; memcpy(srx + o + 12, &er, 4); break;
+    /* Allocate No-PAC VBAR in SPTM-rx before emitting final ERET trampolines. */
+    if (has_sptm_rx && sptm_rx_sz >= 0x800ULL) {
+        for (size_t o = (((size_t)sptm_rx_sz - 0x800) & ~0x7ffULL); o >= (size_t)sptm_rx_sz / 2; o -= 0x800) {
+            uint8_t *p = srx + o;
+            bool ok = true; for (size_t k = 0; k < 0x800; k++) if (p[k]) { ok = false; break; }
+            if (!ok) continue;
+            for (uint32_t s = 0; s < 16U; s++) {
+                uint32_t w = 0xd4000002U | ((0x5060U + s) << 5);
+                memcpy(p + s * 0x80U, &w, 4);
             }
+            vctx->nopac_vbar_pa = sptm_rx_pa + o;
+            vctx->nopac_vbar_va = vb + (vctx->nopac_vbar_pa - vphone_hv_g_dram_base);
+            break;
         }
     }
+    if (!vctx->nopac_vbar_va) fprintf(stderr, "[VMM] WARN: no free 2 KiB-aligned slot in SPTM-rx for No-PAC VBAR\n");
 
-    if (has_kc_rx && kc_rx_sz >= 0x40ULL) {
+    if (stramp_used) {
+        uint32_t srx_tramp[21];
+        emit_fast_eret_tramp(srx_tramp, vctx->nopac_vbar_va, 0xa9400400U, false);
+        memcpy(srx + stramp, srx_tramp, sizeof(srx_tramp));
+    }
+
+    if (has_kc_rx && kc_rx_sz >= 0x80ULL) {
         size_t tramp_off = 0, tramp_eret_skip = 0;
-        for (size_t o = (size_t)kc_rx_sz - 0x40; o >= (size_t)kc_rx_sz / 2; o -= 16) {
-            static const uint8_t z[24] = {0};
-            if (!memcmp(krx + o, z, 24)) { tramp_off = o; break; }
+        for (size_t o = (size_t)kc_rx_sz - 0x80; o >= (size_t)kc_rx_sz / 2; o -= 16) {
+            static const uint8_t z[96] = {0};
+            if (!memcmp(krx + o, z, sizeof(z))) { tramp_off = o; break; }
         }
         for (size_t p = 4; p + 4 <= (size_t)kc_rx_sz; p += 4) {
-            if (tramp_off && p >= tramp_off && p < tramp_off + 24) continue;
+            if (tramp_off && p >= tramp_off && p < tramp_off + 96) continue;
             uint32_t w = 0, pw = 0; memcpy(&w, krx + p, 4); memcpy(&pw, krx + p - 4, 4);
             if (w != 0xd69f03e0U || (tramp_eret_skip && p == tramp_eret_skip)) continue;
             if (pw == 0xa9408400U && tramp_off) {
                 int64_t rel = ((int64_t)tramp_off - (int64_t)(p - 4)) / 4;
                 if (rel >= -(1LL << 25) && rel < (1LL << 25)) {
-                    static const uint32_t tramp[6] = {
-                        0xd53002c1U, 0xb5000061U, 0xa9408400U,
-                        0xd69f03e0U, 0xa9408400U, 0xd408ec22U,
-                    };
                     uint32_t br = 0x14000000U | ((uint32_t)rel & 0x03ffffffU);
                     if (!tramp_eret_skip) {
-                        memcpy(krx + tramp_off, tramp, sizeof(tramp));
-                        tramp_eret_skip = tramp_off + 12;
+                        uint32_t krx_tramp[21];
+                        emit_fast_eret_tramp(krx_tramp, vctx->nopac_vbar_va, 0xa9408400U, can_fast_nopac);
+                        memcpy(krx + tramp_off, krx_tramp, sizeof(krx_tramp));
+                        tramp_eret_skip = tramp_off + (can_fast_nopac && vctx->nopac_vbar_va ? 18U * 4U : 3U * 4U);
                     }
                     memcpy(krx + p - 4, &br, 4);
                 }
@@ -811,21 +854,6 @@ static void patch_images_in_buffers(
         }
     }
     if (!vctx->tlbi_stub_pa) fprintf(stderr, "[VMM] WARN: no free space in SPTM-rx for TLBI stub\n");
-    if (has_sptm_rx && sptm_rx_sz >= 0x800ULL) {
-        for (size_t o = (((size_t)sptm_rx_sz - 0x800) & ~0x7ffULL); o >= (size_t)sptm_rx_sz / 2; o -= 0x800) {
-            uint8_t *p = srx + o;
-            bool ok = true; for (size_t k = 0; k < 0x800; k++) if (p[k]) { ok = false; break; }
-            if (!ok) continue;
-            for (uint32_t s = 0; s < 16U; s++) {
-                uint32_t w = 0xd4000002U | ((0x5060U + s) << 5);
-                memcpy(p + s * 0x80U, &w, 4);
-            }
-            vctx->nopac_vbar_pa = sptm_rx_pa + o;
-            vctx->nopac_vbar_va = vb + (vctx->nopac_vbar_pa - vphone_hv_g_dram_base);
-            break;
-        }
-    }
-    if (!vctx->nopac_vbar_va) fprintf(stderr, "[VMM] WARN: no free 2 KiB-aligned slot in SPTM-rx for No-PAC VBAR\n");
 
     /* Emit kc_rx per-vCPU fast-state table, EL1 MRS stubs, and (!scxtnum0) EL0 shared-cache SPRR0 trampoline. */
     if (has_kc_rx && kc_rx_pa != 0ULL && kc_rx_pa != ~0ULL) {
@@ -1168,7 +1196,7 @@ bool vphone_hv_boot_load_dfu_rom(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_
 /* ==================== Rosetta-Style Persistent AOT Firmware Cache ==================== */
 
 #define VPHONE_AOT_MAGIC     0x313030544f415056ULL /* "VPAOT001" */
-#define VPHONE_AOT_ABI_VER   2U
+#define VPHONE_AOT_ABI_VER   3U
 #define VPHONE_AOT_RO_COUNT  7U
 #define VPHONE_AOT_MUT_COUNT 9U
 
@@ -1211,7 +1239,8 @@ static uint32_t aot_current_hw_mask(void) {
            (vphone_hv_g_has_afsr0    ? (1U << 3) : 0U) |
            (vphone_hv_g_has_mdccint  ? (1U << 4) : 0U) |
            (vphone_hv_g_has_scxtnum0 ? (1U << 5) : 0U) |
-           (vphone_hv_g_has_scxtnum1 ? (1U << 6) : 0U);
+           (vphone_hv_g_has_scxtnum1 ? (1U << 6) : 0U) |
+           (fast_nopac_enabled()     ? (1U << 7) : 0U);
 }
 
 static bool resolve_fw_candidate(const char *const *names, char *out_path, size_t cap) {
