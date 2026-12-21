@@ -42,6 +42,10 @@ vphone-cli vm launch <name>
 
 首次启动检查会在 300 秒后超时。创建流程使用图形界面启动，因为新恢复的客户机在首次无界面启动时可能不会启动 vphoned。成功标记能证明什么，请参阅[创建与运行](../machines/create-and-run.md)。
 
+## `Mounting the guest volume … did not finish`
+
+创建虚拟机、`cfw install` 和 `cfw update-environment` 会从磁盘映像挂载客户机的卷。macOS 把这个映像当作可移除的宗卷；如果这台 Mac 还没有允许 VPhone 访问可移除的宗卷，macOS 会弹出隐私授权窗口，并在有人回应之前一直挂起这次挂载。挂载超过 120 秒仍未完成时，vphone 会停止它并报告这个错误。请在弹窗中允许 VPhone，或在“系统设置 > 隐私与安全性 > 文件与文件夹”中为 VPhone 打开“可移除的宗卷”，然后重新运行命令。如果这台 Mac 只能远程访问，请先在它的屏幕前或通过屏幕共享授权一次，再无人值守地运行这些命令。
+
 ## Xcode 或 Instruments 把客户机列为离线
 
 CoreDevice 把客户机配对为有线设备，但只在有程序占用隧道时才让它保持连接。没有隧道时，`xcrun xctrace list devices` 会把客户机列在“Devices Offline”下，`xctrace record --device <UDID>` 会等待设备启动，约 30 秒后放弃。Instruments 只会提出连接网络设备，不会连接有线设备。

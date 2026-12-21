@@ -20,6 +20,22 @@ public struct VPhoneProcessResult: Sendable {
     }
 }
 
+// MARK: - VPhoneProcessTimeout
+
+/// A `runCapturing` call with a `timeout` whose child did not exit in time.
+/// The child was sent SIGTERM and then SIGKILL; `stdout` and `stderr` hold
+/// what it printed before that, when its pipes closed.
+public struct VPhoneProcessTimeout: Error, CustomStringConvertible, Sendable {
+    public let executable: String
+    public let seconds: TimeInterval
+    public let stdout: String
+    public let stderr: String
+
+    public var description: String {
+        "\(executable) did not finish within \(Int(seconds.rounded())) seconds and was stopped"
+    }
+}
+
 // MARK: - VPhoneProcessRunner
 
 public enum VPhoneProcessRunner {
@@ -50,11 +66,18 @@ public enum VPhoneProcessRunner {
     ///
     /// Both pipes are drained concurrently. Blocking readers observe EOF
     /// independently of FileHandle readability-handler notifications.
+    ///
+    /// `timeout` bounds the run for a child that can wait on something no one
+    /// may ever answer, such as a privacy prompt on the screen of an
+    /// unattended Mac. When it elapses the child gets SIGTERM, then SIGKILL,
+    /// and the call throws `VPhoneProcessTimeout`. nil waits as long as the
+    /// child runs.
     public static func runCapturing(
         _ executable: URL,
         _ args: [String],
         cwd: URL? = nil,
         env: [String: String]? = nil,
+        timeout: TimeInterval? = nil,
     ) throws -> VPhoneProcessResult {
         let process = Process()
         process.executableURL = executable
@@ -71,6 +94,11 @@ public enum VPhoneProcessRunner {
         process.standardOutput = outPipe
         process.standardError = errPipe
 
+        let exited = DispatchSemaphore(value: 0)
+        if timeout != nil {
+            process.terminationHandler = { _ in exited.signal() }
+        }
+
         let outBox = DataBox()
         let errBox = DataBox()
         let group = DispatchGroup()
@@ -84,6 +112,22 @@ public enum VPhoneProcessRunner {
                 box.read(from: handle)
                 group.leave()
             }
+        }
+        if let timeout, exited.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            if exited.wait(timeout: .now() + 5) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + 5)
+            }
+            // A child that outlives SIGKILL is stuck in the kernel and keeps
+            // its pipes open, so the readers are not waited for past a second.
+            let drained = group.wait(timeout: .now() + 1) == .success
+            throw VPhoneProcessTimeout(
+                executable: executable.lastPathComponent,
+                seconds: timeout,
+                stdout: drained ? String(decoding: (try? outBox.take()) ?? Data(), as: UTF8.self) : "",
+                stderr: drained ? String(decoding: (try? errBox.take()) ?? Data(), as: UTF8.self) : "",
+            )
         }
         process.waitUntilExit()
         group.wait()

@@ -42,6 +42,10 @@ The kernel patch `kernel-boot-thread_guard_violation` stops fatal Mach port guar
 
 The first-boot check times out after 300 seconds. Creation uses a GUI boot because a newly restored guest may not bring up vphoned during its first headless boot. See [Create and run](../machines/create-and-run.md) for what the success marker proves.
 
+## `Mounting the guest volume … did not finish`
+
+Creating a machine, `cfw install` and `cfw update-environment` mount the guest's volumes from its disk image. macOS treats that image as a removable volume, and on a Mac where VPhone has not been allowed to access removable volumes it shows a privacy prompt and holds the mount until someone answers. vphone stops a mount that has not finished after 120 seconds and reports this error. Allow VPhone in the prompt, or turn on Removable Volumes for VPhone in System Settings > Privacy & Security > Files and Folders, then run the command again. On a Mac you reach only remotely, allow it once at its screen or over Screen Sharing before you run these commands unattended.
+
 ## Xcode or Instruments lists the guest as offline
 
 CoreDevice pairs a guest as a wired device, but keeps its tunnel up only while a program holds it. Without the tunnel, `xcrun xctrace list devices` lists the guest under "Devices Offline", and `xctrace record --device <UDID>` waits for the device to boot and gives up after about 30 seconds. Instruments offers to connect only network devices, never a wired one.

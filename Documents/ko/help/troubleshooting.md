@@ -42,6 +42,10 @@ vphone-cli vm launch <name>
 
 첫 부팅 확인은 300초 후 시간 초과됩니다. 새로 복원한 게스트는 첫 헤드리스 부팅에서 vphoned를 띄우지 못할 수 있으므로, 생성 과정에서는 GUI 부팅을 사용합니다. 성공 표시가 무엇을 확인하는지는 [생성 및 실행](../machines/create-and-run.md)을 참고하세요.
 
+## `Mounting the guest volume … did not finish`
+
+가상 머신 생성, `cfw install`, `cfw update-environment`는 디스크 이미지에서 게스트 볼륨을 마운트합니다. macOS는 이 이미지를 제거 가능한 볼륨으로 취급하므로, VPhone에 제거 가능한 볼륨 접근을 허용하지 않은 Mac에서는 개인정보 보호 확인 창을 띄우고 누군가 응답할 때까지 마운트를 멈춰 둡니다. vphone은 120초가 지나도 끝나지 않은 마운트를 중지하고 이 오류를 보고합니다. 확인 창에서 VPhone을 허용하거나 "시스템 설정 > 개인정보 보호 및 보안 > 파일 및 폴더"에서 VPhone의 "제거 가능한 볼륨"을 켠 다음 명령을 다시 실행하세요. 원격으로만 접근하는 Mac이라면 무인으로 실행하기 전에 그 화면 앞에서나 화면 공유로 한 번 허용해 두세요.
+
 ## Xcode나 Instruments에서 게스트가 오프라인으로 표시됨
 
 CoreDevice는 게스트를 유선 기기로 페어링하지만, 어떤 프로그램이 터널을 붙잡고 있는 동안에만 터널을 유지합니다. 터널이 없으면 `xcrun xctrace list devices`는 게스트를 "Devices Offline" 아래에 표시하고, `xctrace record --device <UDID>`는 기기가 부팅되기를 기다리다가 약 30초 후 포기합니다. Instruments는 네트워크 기기에만 연결을 제안하며 유선 기기에는 제안하지 않습니다.

@@ -40,6 +40,49 @@ struct ProcessRunnerTests {
         }
     }
 
+    @Test func `a timeout leaves a child that finishes in time alone`() throws {
+        let r = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/bin/sh"), ["-c", "printf output; printf error >&2; exit 3"], timeout: 30,
+        )
+        #expect(r.exitCode == 3)
+        #expect(r.stdout == "output")
+        #expect(r.stderr == "error")
+    }
+
+    @Test func `a timeout stops a child that does not exit`() throws {
+        let started = Date()
+        var timedOut: VPhoneProcessTimeout?
+        do {
+            _ = try VPhoneProcessRunner.runCapturing(
+                URL(fileURLWithPath: "/bin/sh"), ["-c", "echo $$; exec /bin/sleep 60"], timeout: 1,
+            )
+        } catch let error as VPhoneProcessTimeout {
+            timedOut = error
+        }
+        let error = try #require(timedOut)
+        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(error.executable == "sh")
+        #expect(error.seconds == 1)
+        let pid = try #require(pid_t(error.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    }
+
+    @Test func `a timeout kills a child that ignores SIGTERM`() throws {
+        // SIG_IGN survives exec, so sleep keeps ignoring SIGTERM and only the
+        // SIGKILL that follows it ends the child.
+        var timedOut: VPhoneProcessTimeout?
+        do {
+            _ = try VPhoneProcessRunner.runCapturing(
+                URL(fileURLWithPath: "/bin/sh"), ["-c", "trap '' TERM; echo $$; exec /bin/sleep 60"], timeout: 1,
+            )
+        } catch let error as VPhoneProcessTimeout {
+            timedOut = error
+        }
+        let error = try #require(timedOut)
+        let pid = try #require(pid_t(error.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    }
+
     @Test func `throws when the executable cannot be launched`() {
         #expect(throws: (any Error).self) {
             try VPhoneProcessRunner.runCapturing(
