@@ -315,6 +315,7 @@ void vphone_usb_int_usbmux_handle_plist_request(vphone_usb_t *usb, usbmux_client
             cli->connect_tag = tag;
             cli->syn_sent = true;
             cli->established = false;
+            cli->pending_ack = false;
         } else if (cli->active && cli->fd == cfd) {
             vphone_usb_int_usbmux_client_queue_result_locked(cli, tag, USBMUX_RESULT_CONNREFUSED);
         }
@@ -336,15 +337,25 @@ void vphone_usb_int_usbmux_handle_plist_request(vphone_usb_t *usb, usbmux_client
         if (need_ver) {
             (void)vphone_usb_int_mux_send_version_packet(usb, ep_out);
         }
-        if (!vphone_usb_int_mux_send_tcp_packet(usb, ep_out, NULL, -1, sport, dport, MUX_TCP_SYN, NULL, 0)) {
+        if (vphone_usb_int_mux_send_tcp_packet(usb, ep_out, NULL, -1, sport, dport, MUX_TCP_SYN, NULL, 0) != VPHONE_USB_STATUS_OK) {
+            bool need_wakeup = false;
             pthread_mutex_lock(&usb->lock);
             if (cli->active && cli->fd == cfd) {
-                cli->mode = USBMUX_CLI_CONTROL;
-                cli->syn_sent = false;
-                cli->connect_tag = 0;
-                vphone_usb_int_usbmux_client_queue_result_locked(cli, tag, USBMUX_RESULT_CONNREFUSED);
+                cli->pending_ack = false;
+                if (cli->established || cli->close_after_flush) {
+                    cli->close_after_flush = true;
+                    need_wakeup = true;
+                } else {
+                    cli->mode = USBMUX_CLI_CONTROL;
+                    cli->syn_sent = false;
+                    cli->connect_tag = 0;
+                    vphone_usb_int_usbmux_client_queue_result_locked(cli, tag, USBMUX_RESULT_CONNREFUSED);
+                }
             }
             pthread_mutex_unlock(&usb->lock);
+            if (need_wakeup) {
+                vphone_usb_int_wakeup_pipe_signal(usb->usbmuxd_wakeup_pipe[1]);
+            }
             return;
         }
         /* Result(0) is queued by vphone_usb_int_mux_rx_worker_main upon guest SYN-ACK. */
@@ -464,6 +475,7 @@ void vphone_usb_int_usbmux_broadcast_device_state(vphone_usb_t *usb) {
                 vphone_usb_int_usbmux_client_queue_result_locked(c, c->connect_tag, USBMUX_RESULT_CONNREFUSED);
                 c->connect_tag = 0;
             }
+            c->pending_ack = false;
             c->close_after_flush = true;
         }
     }

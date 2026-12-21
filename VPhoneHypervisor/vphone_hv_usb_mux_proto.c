@@ -2,8 +2,10 @@
 #include "vphone_hv_usb_internal.h"
 
 #include <arpa/inet.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* ---------- AppleUSBDeviceMux Wire Framing & RX Worker ---------- */
 
@@ -38,11 +40,12 @@ bool vphone_usb_int_mux_send_version_packet(vphone_usb_t *usb, uint8_t ep_out) {
  * When `cli` is non-NULL, `th.seq` and `th.ack` are sampled atomically under
  * `mux_tx_lock` + `usb->lock` and `cli->tx_seq` is advanced by `payload_len`
  * before releasing `mux_tx_lock`. This guarantees strictly monotonic `th.seq`
- * across concurrent data bursts (usbmuxd_server_main) and ACKs (mux_rx_worker_main),
- * preventing AppleUSBDeviceMux from dropping out-of-order `th_seq` packets.
+ * across data bursts and deferred ACKs, preventing AppleUSBDeviceMux from
+ * dropping out-of-order `th_seq` packets.
  * When `cli` is NULL (initial SYN), `th.seq` and `th.ack` are sent as 0.
+ * Returns a VPHONE_USB_STATUS_* code (VPHONE_USB_STATUS_OK on success).
  */
-bool vphone_usb_int_mux_send_tcp_packet(
+int32_t vphone_usb_int_mux_send_tcp_packet(
     vphone_usb_t *usb,
     uint8_t ep_out,
     usbmux_client_t *cli,
@@ -59,7 +62,7 @@ bool vphone_usb_int_mux_send_tcp_packet(
     uint8_t *buf = stack_buf;
     if (total > sizeof(stack_buf)) {
         heap_buf = (uint8_t *)malloc(total);
-        if (!heap_buf) return false;
+        if (!heap_buf) return VPHONE_USB_STATUS_IO_ERROR;
         buf = heap_buf;
     }
     memset(buf, 0, sizeof(mux_v2_hdr_t) + sizeof(mux_tcp_hdr_t));
@@ -74,11 +77,12 @@ bool vphone_usb_int_mux_send_tcp_packet(
     pthread_mutex_lock(&usb->lock);
     if (cli) {
         if (!cli->active || (expected_fd >= 0 && cli->fd != expected_fd) ||
-            cli->local_port != sport || cli->remote_port != dport) {
+            cli->local_port != sport || cli->remote_port != dport ||
+            (payload_len > 0 && cli->close_after_flush)) {
             pthread_mutex_unlock(&usb->lock);
             pthread_mutex_unlock(&usb->mux_tx_lock);
             free(heap_buf);
-            return false;
+            return VPHONE_USB_STATUS_INVALID;
         }
         seq = cli->tx_seq;
         ack = cli->rx_seq;
@@ -106,7 +110,7 @@ bool vphone_usb_int_mux_send_tcp_packet(
     }
 
     uint32_t sent = 0;
-    int32_t st = vphone_usb_int_do_bulk_transfer(usb, ep_out, buf, total, 10000, &sent);
+    int32_t st = vphone_usb_int_do_bulk_transfer(usb, ep_out, buf, total, 30000, &sent);
     if (st == VPHONE_USB_STATUS_OK) {
         pthread_mutex_lock(&usb->lock);
         usb->mux_tx_pkt_seq++;
@@ -120,7 +124,7 @@ bool vphone_usb_int_mux_send_tcp_packet(
     pthread_mutex_unlock(&usb->mux_tx_lock);
 
     free(heap_buf);
-    return st == VPHONE_USB_STATUS_OK;
+    return st;
 }
 
 void *vphone_usb_int_mux_rx_worker_main(void *arg) {
@@ -128,6 +132,7 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
     vphone_usb_t *usb = (vphone_usb_t *)arg;
     uint8_t *rx = (uint8_t *)malloc(MUX_BULK_BUF_SZ);
     if (!rx) return NULL;
+    uint64_t last_err_log_ns = 0;
 
     while (!atomic_load(&usb->stop)) {
         pthread_mutex_lock(&usb->lock);
@@ -162,9 +167,8 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
             if (!vphone_usb_int_ensure_enumerated(usb)) {
                 pthread_mutex_lock(&usb->lock);
                 if (!atomic_load(&usb->stop) && !usb->connected) {
-                    struct timespec ts;
-                    vphone_usb_int_abs_timeout_ms(&ts, 250);
-                    pthread_cond_timedwait(&usb->mux_rx_cv, &usb->lock, &ts);
+                    uint64_t deadline_ns = vphone_usb_int_monotonic_deadline_ns(250);
+                    (void)vphone_usb_int_cond_timedwait_until(&usb->mux_rx_cv, &usb->lock, deadline_ns);
                 }
                 pthread_mutex_unlock(&usb->lock);
             }
@@ -176,7 +180,19 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
          * churn that could drop an in-flight AppleUSBDeviceMux ACK/window update).
          * vphone_usb_int_disconnect_locked() and vphone_usb_destroy() abort in-flight slots cleanly. */
         int32_t st = vphone_usb_int_do_bulk_transfer(usb, ep_in, rx, MUX_BULK_BUF_SZ, UINT32_MAX, &got);
-        if (st != VPHONE_USB_STATUS_OK || got < sizeof(mux_v2_hdr_t)) {
+        if (st != VPHONE_USB_STATUS_OK) {
+            if (!atomic_load(&usb->stop) && st != VPHONE_USB_STATUS_NO_DEVICE) {
+                uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+                if (last_err_log_ns == 0 || now_ns - last_err_log_ns >= 1000000000ULL) {
+                    fprintf(stderr, "[USB] WARN: mux_rx ep_in transfer failed (st=%d)\n", st);
+                    last_err_log_ns = now_ns;
+                }
+                usleep(5000);
+            }
+            continue;
+        }
+        last_err_log_ns = 0;
+        if (got < sizeof(mux_v2_hdr_t)) {
             continue;
         }
 
@@ -210,10 +226,8 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
         const uint8_t *payload = rx + sizeof(mh) + hdr_bytes;
         uint32_t payload_len = pkt_len - (uint32_t)(sizeof(mh) + hdr_bytes);
 
-        bool send_ack = false;
         bool need_wakeup = false;
-        usbmux_client_t *ack_cli = NULL;
-        int ack_fd = -1;
+        bool log_rst = false;
 
         for (int i = 0; i < USBMUX_MAX_CLIENTS; i++) {
             usbmux_client_t *c = &usb->usbmux_clients[i];
@@ -225,8 +239,10 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
                     vphone_usb_int_usbmux_client_queue_result_locked(c, c->connect_tag, USBMUX_RESULT_CONNREFUSED);
                     c->connect_tag = 0;
                 }
+                c->pending_ack = false;
                 c->close_after_flush = true;
                 need_wakeup = true;
+                log_rst = true;
             } else if ((th.flags & (MUX_TCP_SYN | MUX_TCP_ACK)) == (MUX_TCP_SYN | MUX_TCP_ACK) &&
                        !c->established) {
                 c->rx_seq = ntohl(th.seq) + 1U;
@@ -235,9 +251,7 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
                 c->established = true;
                 vphone_usb_int_usbmux_client_queue_result_locked(c, c->connect_tag, USBMUX_RESULT_OK);
                 c->connect_tag = 0;
-                send_ack = true;
-                ack_cli = c;
-                ack_fd = c->fd;
+                c->pending_ack = true;
                 need_wakeup = true;
             } else if (c->established) {
                 if (th.flags & MUX_TCP_ACK) {
@@ -252,16 +266,12 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
                 if (payload_len > 0) {
                     c->rx_seq += payload_len;
                     (void)vphone_usb_int_usbmux_client_queue_bytes_locked(c, payload, payload_len);
-                    send_ack = true;
-                    ack_cli = c;
-                    ack_fd = c->fd;
+                    c->pending_ack = true;
                     need_wakeup = true;
                 }
                 if (th.flags & MUX_TCP_FIN) {
                     c->rx_seq += 1U;
-                    send_ack = true;
-                    ack_cli = c;
-                    ack_fd = c->fd;
+                    c->pending_ack = true;
                     c->close_after_flush = true;
                     need_wakeup = true;
                 }
@@ -270,18 +280,9 @@ void *vphone_usb_int_mux_rx_worker_main(void *arg) {
         }
         pthread_mutex_unlock(&usb->lock);
 
-        if (send_ack && ack_cli) {
-            (void)vphone_usb_int_mux_send_tcp_packet(
-                usb,
-                ep_out,
-                ack_cli,
-                ack_fd,
-                dport,
-                sport,
-                MUX_TCP_ACK,
-                NULL,
-                0
-            );
+        if (log_rst) {
+            fprintf(stderr, "[USB] mux_rx: guest sent RST (sport=%u dport=%u)\n",
+                    (unsigned)sport, (unsigned)dport);
         }
         if (need_wakeup) {
             vphone_usb_int_wakeup_pipe_signal(usb->usbmuxd_wakeup_pipe[1]);

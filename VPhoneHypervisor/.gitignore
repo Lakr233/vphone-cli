@@ -16,3 +16,4 @@ PowerSourceTests
 ShadowTLBITests
 SepMboxTests
 NvramBankTests
+UsbTransportTests

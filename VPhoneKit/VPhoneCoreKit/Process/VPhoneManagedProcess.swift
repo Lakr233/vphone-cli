@@ -157,6 +157,15 @@ public final class VPhoneManagedProcess: @unchecked Sendable {
         box.snapshotText()
     }
 
+    /// Wait briefly for the combined stdout/stderr readability handler to observe EOF
+    /// after the process exits, so callers reading `outputText` do not miss final bytes.
+    public func drainOutput(timeout: TimeInterval) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !box.hasReachedEOF(), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+    }
+
     /// SIGINT, then waits up to `timeout` for the child to exit on its own.
     /// True when it did; the caller decides what a child still running gets.
     public func interrupt(waitingUpTo timeout: TimeInterval) -> Bool {
