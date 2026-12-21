@@ -6,9 +6,13 @@ import VPhoneCoreKit
 // MARK: - Orientation, Fold & Setup Observers
 
 extension VPhoneGuestControl {
-    func forgetOrientation() {
+    func cancelOrientationExpiry() {
         orientationExpiry?.cancel()
         orientationExpiry = nil
+    }
+
+    func forgetOrientation() {
+        cancelOrientationExpiry()
         interfaceOrientation = nil
         deviceOrientation = nil
     }
@@ -63,15 +67,20 @@ extension VPhoneGuestControl {
     /// A rotation started while another one waits for the guest supersedes
     /// it: the older one's answer, arriving after, changes nothing.
     func rotate(toFirstOf candidates: [VPhoneDisplayOrientation]) async throws {
+        guard isConnected else { throw ControlError.notConnected }
+        let connection = connectionGeneration
         let previous = interfaceOrientation
         let watchesGuest = deviceOrientation != nil
         rotationGeneration &+= 1
         let generation = rotationGeneration
-        let isLatest: @MainActor () -> Bool = { generation == self.rotationGeneration }
+        let isLatest: @MainActor () -> Bool = {
+            generation == self.rotationGeneration && connection == self.connectionGeneration
+        }
         pendingRotations += 1
         defer { pendingRotations -= 1 }
         var refusal: Error = ControlError.protocolError("no orientation to rotate to")
         for orientation in candidates {
+            guard connection == connectionGeneration else { throw ControlError.notConnected }
             var watch: Task<Void, Never>?
             if watchesGuest {
                 deviceOrientation = orientation
