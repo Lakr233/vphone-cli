@@ -175,14 +175,17 @@ struct ProcessRunnerTests {
         // and traps TERM only to wait on it without killing it. The grandchild
         // can receive SIGTERM and exit 42 only when runForeground signals the
         // entire child process group (`kill(-pid, SIGTERM)`).
+        let grandchildScriptFile = dir.appendingPathComponent("grandchild.sh")
+        let grandchildScript = """
+        trap 'printf TERM > "\(markerFile.path)"; exit 42' TERM
+        echo $$ > "\(grandchildPIDTmp.path)"
+        /bin/mv "\(grandchildPIDTmp.path)" "\(grandchildPIDFile.path)"
+        while :; do /bin/sleep 0.05; done
+        """
+        try grandchildScript.write(to: grandchildScriptFile, atomically: true, encoding: .utf8)
         let script = """
         echo $$ > "\(childPIDFile.path)"
-        /bin/sh -c '
-            trap '\''printf TERM > "\(markerFile.path)"; exit 42'\'' TERM
-            echo $$ > "\(grandchildPIDTmp.path)"
-            /bin/mv "\(grandchildPIDTmp.path)" "\(grandchildPIDFile.path)"
-            while :; do /bin/sleep 0.05; done
-        ' &
+        /bin/sh "\(grandchildScriptFile.path)" &
         child=$!
         trap 'wait "$child"; exit $?' TERM
         while [ ! -f "\(grandchildPIDFile.path)" ]; do /bin/sleep 0.01; done
