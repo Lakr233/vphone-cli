@@ -19,6 +19,7 @@ To open a version that is not notarized, open it once, then go to **System Setti
 
 | Series | Notarized | Not Notarized |
 | --- | --- | --- |
+| 3.2 | — | 3.2.0 |
 | 3.1 | 3.1.1 | 3.1.0 |
 | 3.0 | 3.0.0, 3.0.1 | — |
 | 2.21 | — | 2.21.0 |
@@ -48,10 +49,11 @@ There is no 2.0.7 or 2.10.0 release.
 
 ## Matching Launchpad and VPhone.bundle
 
-Use a `VPhone.bundle` from the same series as Launchpad. The series is the first two numbers of the version: Launchpad 3.1.0 belongs to 3.1 and works with any `VPhone.bundle` 3.1.x.
+Use a `VPhone.bundle` from the same series as Launchpad. The series is the first two numbers of the version: Launchpad 3.2.0 belongs to 3.2 and works with any `VPhone.bundle` 3.2.x.
 
 | Launchpad | VPhone.bundle |
 | --- | --- |
+| 3.2.x | 3.2.x |
 | 3.1.x | 3.1.x |
 | 3.0.x | 3.0.x |
 | 2.21.x | 2.21.x |
@@ -79,7 +81,7 @@ Use a `VPhone.bundle` from the same series as Launchpad. The series is the first
 
 Within a series, install the newest `VPhone.bundle`. Patch releases fix problems without changing how Launchpad and the bundle work together.
 
-From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpad 3.1.y works with every `VPhone.bundle` 3.1.x and refuses every other series, older (3.0 and 2.x) or newer (3.2 and later). Launchpad 2.21 and older check only a minimum version, so they may list and offer a 3.x `VPhone.bundle`. Do not install it there; update Launchpad first.
+From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpad 3.2.y works with every `VPhone.bundle` 3.2.x and refuses every other series, older (3.1, 3.0 and 2.x) or newer (3.3 and later). Launchpad 2.21 and older check only a minimum version, so they may list and offer a 3.x `VPhone.bundle`. Do not install it there; update Launchpad first.
 
 > [!NOTE]
 > Launchpad does not update itself. Download the new version from the release page and replace the old app.
@@ -88,6 +90,7 @@ From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpa
 
 | Series | Adds | Note |
 | --- | --- | --- |
+| 3.2 | Runs on Macs with M2 or newer, plus warm snapshots, network conditioning, cellular/barometer/WebGPU support, and hypervisor/restore reliability fixes. | Launchpad 3.2 needs a 3.2 bundle. |
 | 3.1 | `vphone-cli` creates and updates machines as you, without `sudo`. | Launchpad 3.1 needs a 3.1 bundle. |
 | 3.0 | One configuration: `vphone-hv` with SIP fully enabled. It needs a Mac with M3 or newer and macOS 15.2 or newer. See [Host Setup](host-setup.md). | Launchpad 3.0 needs a 3.0 bundle. Macs with M1 or M2 stay on 2.x. |
 | 2.15 | HomeView | Use Launchpad 2.15 with its bundle so New Machine selects the `homeview` preset for `HomeAccessory17,1` and `HomeAccessory17,2`. |

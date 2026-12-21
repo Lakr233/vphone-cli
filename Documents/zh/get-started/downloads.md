@@ -19,6 +19,7 @@
 
 | 系列 | 已公证 | 未公证 |
 | --- | --- | --- |
+| 3.2 | — | 3.2.0 |
 | 3.1 | 3.1.1 | 3.1.0 |
 | 3.0 | 3.0.0, 3.0.1 | — |
 | 2.21 | — | 2.21.0 |
@@ -48,10 +49,11 @@
 
 ## 匹配 Launchpad 与 VPhone.bundle
 
-请使用与 Launchpad 同一系列的 `VPhone.bundle`。系列是版本号的前两个数字：Launchpad 3.1.0 属于 3.1 系列，可以与任何 `VPhone.bundle` 3.1.x 配合使用。
+请使用与 Launchpad 同一系列的 `VPhone.bundle`。系列是版本号的前两个数字：Launchpad 3.2.0 属于 3.2 系列，可以与任何 `VPhone.bundle` 3.2.x 配合使用。
 
 | Launchpad | VPhone.bundle |
 | --- | --- |
+| 3.2.x | 3.2.x |
 | 3.1.x | 3.1.x |
 | 3.0.x | 3.0.x |
 | 2.21.x | 2.21.x |
@@ -79,7 +81,7 @@
 
 在同一系列中，请安装最新的 `VPhone.bundle`。补丁版本只修复问题，不会改变 Launchpad 与 bundle 的配合方式。
 
-从 3.0 起，Launchpad 只接受与自己同一系列的 `VPhone.bundle`。Launchpad 3.1.y 可以与所有 `VPhone.bundle` 3.1.x 配合使用，并拒绝其他任何系列，无论更旧（3.0 和 2.x）还是更新（3.2 及以后）。Launchpad 2.21 及更早版本只检查最低版本，因此可能会列出并提供 3.x 的 `VPhone.bundle`。不要在这些版本中安装它；请先更新 Launchpad。
+从 3.0 起，Launchpad 只接受与自己同一系列的 `VPhone.bundle`。Launchpad 3.2.y 可以与所有 `VPhone.bundle` 3.2.x 配合使用，并拒绝其他任何系列，无论更旧（3.1、3.0 和 2.x）还是更新（3.3 及以后）。Launchpad 2.21 及更早版本只检查最低版本，因此可能会列出并提供 3.x 的 `VPhone.bundle`。不要在这些版本中安装它；请先更新 Launchpad。
 
 > [!NOTE]
 > Launchpad 不会自动更新。请从版本页面下载新版本，替换旧的 App。
@@ -88,6 +90,7 @@
 
 | 系列 | 新增 | 说明 |
 | --- | --- | --- |
+| 3.2 | 支持搭载 M2 或更新芯片的 Mac，并新增热快照、网络弱网调节、蜂窝/气压计/WebGPU 支持以及 Hypervisor 与恢复可靠性修复。 | Launchpad 3.2 需要 3.2 的 bundle。 |
 | 3.1 | `vphone-cli` 以你的身份创建和更新虚拟机，不需要 `sudo`。 | Launchpad 3.1 需要 3.1 的 bundle。 |
 | 3.0 | 只有一种配置：`vphone-hv`，SIP 保持完全启用。需要搭载 M3 或更新芯片、运行 macOS 15.2 或更新版本的 Mac。请参阅[宿主机设置](host-setup.md)。 | Launchpad 3.0 需要 3.0 的 bundle。搭载 M1 或 M2 的 Mac 继续使用 2.x。 |
 | 2.15 | HomeView | 请将 Launchpad 2.15 与同系列的 bundle 搭配使用，这样 New Machine 会为 `HomeAccessory17,1` 和 `HomeAccessory17,2` 选择 `homeview` 预设。 |
