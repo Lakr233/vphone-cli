@@ -150,6 +150,36 @@ int main(void) {
         assert(VPhoneHingeInterval(@(16000)) == 16000);
         assert(VPhoneHingeInterval(@(2e9)) == 1000000);
 
+        // Shared hinge state thresholds and 64-bit notify sample/ack packers.
+        assert(VPhoneHingeStateForAngle(0.0) == 1);
+        assert(VPhoneHingeStateForAngle(4.99) == 1);
+        assert(VPhoneHingeStateForAngle(5.0) == 2);
+        assert(VPhoneHingeStateForAngle(100.0) == 2);
+        assert(VPhoneHingeStateForAngle(169.99) == 2);
+        assert(VPhoneHingeStateForAngle(170.0) == 3);
+        assert(VPhoneHingeStateForAngle(180.0) == 3);
+
+        VPhoneHingeLiveSample unpacked = {0};
+        assert(!VPhoneHingeSampleUnpack(0, &unpacked));
+        VPhoneHingeLiveSample packedIn = {
+            .enabled = YES, .enumerated = YES, .phase = 2, .state = 2,
+            .orientation = 3, .angle = 123.45, .velocity = -245.67,
+        };
+        uint64_t packedWord = VPhoneHingeSamplePack(packedIn);
+        assert(VPhoneHingeSampleUnpack(packedWord, &unpacked));
+        assert(unpacked.enabled && unpacked.enumerated);
+        assert(unpacked.phase == 2 && unpacked.state == 2 && unpacked.orientation == 3);
+        assert(fabs(unpacked.angle - 123.45) < 0.011);
+        assert(fabs(unpacked.velocity - (-245.67)) < 0.011);
+
+        int32_t ackPid = 0;
+        double ackAngle = 0;
+        uint16_t ackGen = 0;
+        uint64_t ackWord = VPhoneHingeAckPack(4242, 100.25, 19);
+        assert(VPhoneHingeAckUnpack(ackWord, &ackPid, &ackAngle, &ackGen));
+        assert(ackPid == 4242 && fabs(ackAngle - 100.25) < 0.011 && ackGen == 19);
+        assert(!VPhoneHingeAckUnpack(0, &ackPid, &ackAngle, &ackGen));
+
         // 27.1's relay has no interpolator and is left as it is.
         assert(!VPhoneHingeInstallRelayResend(Nil, VPhoneTestInterpolator.class));
         assert(!VPhoneHingeInstallRelayResend(VPhoneTestOlderRelay.class, VPhoneTestInterpolator.class));
@@ -228,6 +258,9 @@ int main(void) {
             @"provider": @"com.apple.Virtualization.VirtualMachines", @"source": @"hinge-slider-control",
             @"type": @"range", @"value": @120.0,
         };
+        double parsedAngle = -1;
+        assert(VPhoneHingeClientSliderEventAngle(dispatched(slider, VP_HOST_CONTROLS_USAGE_PAGE), &reader, &parsedAngle));
+        assert(fabs(parsedAngle - 120.0) < 0.001);
         assert(VPhoneHingeClientSliderEvent(dispatched(slider, VP_HOST_CONTROLS_USAGE_PAGE), &reader));
         assert(!VPhoneHingeClientSliderEvent(dispatched(slider, 0xff00), &reader));
         NSArray *refused = @[

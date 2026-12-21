@@ -823,7 +823,9 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
     hv_gic_config_t gcfg = hv_gic_config_create();
     hv_gic_config_set_distributor_base(gcfg, VPHONE_GICD_BASE);
     hv_gic_config_set_redistributor_base(gcfg, VPHONE_GICR_BASE);
-    if (hv_gic_create(gcfg) != HV_SUCCESS) _exit(1);
+    hv_return_t gic_rc = hv_gic_create(gcfg);
+    os_release(gcfg);
+    if (gic_rc != HV_SUCCESS) _exit(1);
     if (hv_vm_map(c.rom, SEP_ROM_IPA, SEP_ROM_SIZE, HV_MEMORY_READ | HV_MEMORY_EXEC) != HV_SUCCESS) _exit(1);
     if (hv_vm_map(c.ram, SEP_RAM_IPA, SEP_RAM_SIZE, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC) != HV_SUCCESS) _exit(1);
     if (hv_vm_map(c.tz0, SEP_TZ0_IPA, SEP_TZ0_SIZE, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC) != HV_SUCCESS) _exit(1);

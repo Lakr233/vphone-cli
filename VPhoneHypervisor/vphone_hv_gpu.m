@@ -90,7 +90,9 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
         _texWidth = _frameTex ? w : 0; _texHeight = _frameTex ? h : 0;
     }
     id<MTLCommandBuffer> cb = _frameTex ? [_cmdQueue commandBuffer] : nil;
-    if (!cb || ![_pgDisplay encodeCurrentFrameToCommandBuffer:cb texture:_frameTex region:MTLRegionMake2D(0, 0, w, h)]) {
+    if (!cb || ![_pgDisplay encodeCurrentFrameToCommandBuffer:cb
+                                                      texture:_frameTex
+                                                       region:MTLRegionMake2D(0, 0, w, h)]) {
         return false;
     }
 
@@ -267,7 +269,11 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
             PGIOSurfaceHostDeviceDescriptor *ioDesc = [[ioDescCls alloc] init];
             ioDesc.mmioLength = VPHONE_PG_MMIO_SIZE;
             ioDesc.memoryMapDescriptor = mmapDesc;
-            ioDesc.raiseInterrupt = ^bool(uint32_t v) { (void)v; [pg_live(weakObj) setSPI:VPHONE_SPI_IOSFC raise:true]; return true; };
+            ioDesc.raiseInterrupt = ^bool(uint32_t v) {
+                (void)v;
+                [pg_live(weakObj) setSPI:VPHONE_SPI_IOSFC raise:true];
+                return true;
+            };
             obj->_iosfcDevice = [[ioDevCls alloc] initWithDescriptor:ioDesc];
             if (iosfc_restore_path && iosfc_restore_path[0]) {
                 NSData *ioData = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:iosfc_restore_path]];
@@ -278,7 +284,8 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
                 }
                 NSError *ioErr = nil;
                 if (![obj->_iosfcDevice restoreWithSavedState:ioData error:&ioErr]) {
-                    fprintf(stderr, "[PG] ERROR: IOSFC restore failed: %s\n", ioErr ? ioErr.localizedDescription.UTF8String : "unknown");
+                    fprintf(stderr, "[PG] ERROR: IOSFC restore failed: %s\n",
+                            ioErr ? ioErr.localizedDescription.UTF8String : "unknown");
                     return NULL;
                 }
             }
@@ -289,7 +296,8 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
         if ([devDesc respondsToSelector:NSSelectorFromString(@"setEnableProcessIsolation:")])
             [devDesc setValue:@NO forKey:@"enableProcessIsolation"];
         if ([devDesc respondsToSelector:@selector(setMemoryMapDescriptor:)]) devDesc.memoryMapDescriptor = mmapDesc;
-        if ([devDesc respondsToSelector:@selector(setUsingIOSurfaceMapper:)]) devDesc.usingIOSurfaceMapper = (obj->_iosfcDevice != nil);
+        if ([devDesc respondsToSelector:@selector(setUsingIOSurfaceMapper:)])
+            devDesc.usingIOSurfaceMapper = (obj->_iosfcDevice != nil);
         devDesc.raiseInterrupt = ^(uint32_t v) { (void)v; [pg_live(weakObj) setSPI:VPHONE_SPI_GFX raise:true]; };
 
         id<PGDevice> pgDev = nil;
@@ -318,7 +326,8 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
             }
             NSError *pgErr = nil;
             if (![(id<VPhonePGDeviceSuspend>)obj->_pgDevice willResumeWithSuspendState:pgData error:&pgErr]) {
-                fprintf(stderr, "[PG] ERROR: PGDevice restore failed: %s\n", pgErr ? pgErr.localizedDescription.UTF8String : "unknown");
+                fprintf(stderr, "[PG] ERROR: PGDevice restore failed: %s\n",
+                        pgErr ? pgErr.localizedDescription.UTF8String : "unknown");
                 [pgDev stop];
                 return NULL;
             }
@@ -379,8 +388,9 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
             if (!disp) usleep(10000);
         }
         if (!disp) { [pgDev stop]; return NULL; }
-        PGDisplayMode *mode = [[PGDisplayMode alloc] initWithSizeInPixels:(PGDisplayCoord_t){(uint16_t)width, (uint16_t)height}
-                                                          refreshRateInHz:60.0];
+        PGDisplayMode *mode = [[PGDisplayMode alloc]
+            initWithSizeInPixels:(PGDisplayCoord_t){(uint16_t)width, (uint16_t)height}
+                 refreshRateInHz:60.0];
         if (mode) disp.modeList = @[mode];
         obj->_pgDisplay = disp;
         if (need_did_resume && [(id)obj->_pgDevice respondsToSelector:@selector(didResume)]) {
@@ -435,9 +445,13 @@ uint64_t vphone_pg_mmio_read(vphone_pg_bridge_t *pg, uint64_t ipa, uint32_t sz) 
             size_t off = (size_t)(ipa - VPHONE_GFX_BASE); uint64_t res = 0;
             atomic_fetch_add_explicit(&obj->_gfxReads, 1ULL, memory_order_relaxed);
             if (off == 0x1018U) [obj setSPI:VPHONE_SPI_GFX raise:false];
-            if (sz == 8U) res = ((uint64_t)[obj->_pgDevice mmioReadAtOffset:off + 4U] << 32) | [obj->_pgDevice mmioReadAtOffset:off];
+            if (sz == 8U)
+                res = ((uint64_t)[obj->_pgDevice mmioReadAtOffset:off + 4U] << 32) |
+                      [obj->_pgDevice mmioReadAtOffset:off];
             else if (sz == 4U) res = [obj->_pgDevice mmioReadAtOffset:off];
-            else if (sz == 2U || sz == 1U) res = ([obj->_pgDevice mmioReadAtOffset:(off & ~(size_t)3U)] >> ((off & 3U) * 8U)) & ((sz == 2U) ? 0xFFFFULL : 0xFFULL);
+            else if (sz == 2U || sz == 1U)
+                res = ([obj->_pgDevice mmioReadAtOffset:(off & ~(size_t)3U)] >> ((off & 3U) * 8U)) &
+                      ((sz == 2U) ? 0xFFFFULL : 0xFFULL);
             return res;
         }
         if (ipa >= VPHONE_IOSFC_BASE && ipa < VPHONE_IOSFC_BASE + VPHONE_PG_MMIO_SIZE) {
@@ -470,7 +484,9 @@ void vphone_pg_mmio_write(vphone_pg_bridge_t *pg, uint64_t ipa, uint32_t sz, uin
                 [obj->_pgDevice mmioWriteAtOffset:off value:(uint32_t)val];
             } else if (sz == 2U || sz == 1U) {
                 size_t aligned = off & ~(size_t)3U;
-                uint32_t cur = [obj->_pgDevice mmioReadAtOffset:aligned], sh = (uint32_t)((off & 3U) * 8U), m = (sz == 2U) ? 0xFFFFU : 0xFFU;
+                uint32_t cur = [obj->_pgDevice mmioReadAtOffset:aligned],
+                         sh = (uint32_t)((off & 3U) * 8U),
+                         m = (sz == 2U) ? 0xFFFFU : 0xFFU;
                 [obj->_pgDevice mmioWriteAtOffset:aligned value:(cur & ~(m << sh)) | (((uint32_t)val & m) << sh)];
             }
         } else if (ipa >= VPHONE_IOSFC_BASE && ipa < VPHONE_IOSFC_BASE + VPHONE_PG_MMIO_SIZE) {
@@ -482,139 +498,6 @@ void vphone_pg_mmio_write(vphone_pg_bridge_t *pg, uint64_t ipa, uint32_t sz, uin
             else if (sz == 4U) [obj->_iosfcDevice mmioWriteAtOffset:off value:(val & 0xFFFFFFFFULL)];
         }
     }
-}
-
-uint64_t vphone_pg_frame_count(const vphone_pg_bridge_t *pg) {
-    VPhonePGBridgeObj *obj = pg_obj(pg);
-    return obj ? atomic_load_explicit(&obj->_frameCount, memory_order_relaxed) : 0ULL;
-}
-
-uint64_t vphone_pg_first_frame_ticks(const vphone_pg_bridge_t *pg) {
-    VPhonePGBridgeObj *obj = pg_obj(pg);
-    return obj ? atomic_load_explicit(&obj->_firstFrameTicks, memory_order_acquire) : 0ULL;
-}
-
-static void vphone_pg_free_pixels(void *info, const void *data, size_t size) {
-    (void)info;
-    (void)size;
-    free((void *)data);
-}
-
-void vphone_pg_set_metal_layer(vphone_pg_bridge_t *pg, void *ca_metal_layer_or_null) {
-    VPhonePGBridgeObj *obj = pg_obj(pg);
-    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) return;
-    @autoreleasepool {
-        CAMetalLayer *ml = ca_metal_layer_or_null ? (__bridge CAMetalLayer *)ca_metal_layer_or_null : nil;
-        pthread_mutex_lock(&obj->_frameLock);
-        if (ml) {
-            if (!ml.device) ml.device = obj->_mtlDevice;
-            ml.pixelFormat = MTLPixelFormatBGRA8Unorm;
-            ml.framebufferOnly = NO;
-            if ((ml.drawableSize.width <= 0.0 || ml.drawableSize.height <= 0.0) &&
-                obj->_width > 0U && obj->_height > 0U) {
-                ml.drawableSize = CGSizeMake((CGFloat)obj->_width, (CGFloat)obj->_height);
-            }
-            obj->_metalLayer = ml;
-        } else {
-            obj->_metalLayer = nil;
-        }
-        pthread_mutex_unlock(&obj->_frameLock);
-        if (ml) [obj presentExistingFrame];
-    }
-}
-
-void vphone_pg_set_ui_visible(vphone_pg_bridge_t *pg, bool visible) {
-    VPhonePGBridgeObj *obj = pg_obj(pg);
-    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) return;
-    atomic_store_explicit(&obj->_uiVisible, visible, memory_order_release);
-    if (visible) [obj presentExistingFrame];
-}
-
-void vphone_pg_present_existing_frame(vphone_pg_bridge_t *pg) {
-    VPhonePGBridgeObj *obj = pg_obj(pg);
-    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) return;
-    [obj presentExistingFrame];
-}
-
-void vphone_pg_get_display_size(const vphone_pg_bridge_t *pg, uint32_t *out_w, uint32_t *out_h) {
-    VPhonePGBridgeObj *obj = pg_obj(pg);
-    uint32_t w = 0U, h = 0U;
-    if (obj && !atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) {
-        pthread_mutex_lock(&obj->_frameLock);
-        w = obj->_width;
-        h = obj->_height;
-        pthread_mutex_unlock(&obj->_frameLock);
-    }
-    if (out_w) *out_w = w;
-    if (out_h) *out_h = h;
-}
-
-CGImageRef vphone_pg_copy_cgimage(vphone_pg_bridge_t *pg) {
-    VPhonePGBridgeObj *obj = pg_obj(pg);
-    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire) || !obj->_pgDisplay) return NULL;
-    @autoreleasepool {
-        pthread_mutex_lock(&obj->_frameLock);
-        if (!obj->_frameTex || obj->_frameDirty) {
-            if ([obj renderCurrentFrameLocked]) obj->_frameDirty = false;
-        }
-        id<MTLCommandBuffer> pending = obj->_lastCmdBuf;
-        obj->_lastCmdBuf = nil;
-        if (pending && pending.status != MTLCommandBufferStatusCompleted && pending.status != MTLCommandBufferStatusError) {
-            [pending waitUntilCompleted];
-        }
-        id<MTLTexture> tex = obj->_frameTex;
-        uint32_t w = obj->_texWidth, h = obj->_texHeight;
-        size_t rowBytes = (size_t)w * 4U, totalBytes = rowBytes * (size_t)h;
-        void *pixels = (tex && w && h) ? malloc(totalBytes) : NULL;
-        if (pixels) [tex getBytes:pixels bytesPerRow:rowBytes fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
-        pthread_mutex_unlock(&obj->_frameLock);
-        if (!pixels) return NULL;
-
-        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        if (!cs) cs = CGColorSpaceCreateDeviceRGB();
-        CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, pixels, totalBytes, vphone_pg_free_pixels);
-        if (!dp) {
-            if (cs) CGColorSpaceRelease(cs);
-            free(pixels);
-            return NULL;
-        }
-        CGImageRef img = cs ? CGImageCreate(w, h, 8U, 32U, rowBytes, cs,
-                                            kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst,
-                                            dp, NULL, false, kCGRenderingIntentDefault) : NULL;
-        CGDataProviderRelease(dp);
-        if (cs) CGColorSpaceRelease(cs);
-        return img;
-    }
-}
-
-int vphone_pg_save_png(vphone_pg_bridge_t *pg, const char *png_path) {
-    if (!pg || !png_path) return -1;
-    @autoreleasepool {
-        CGImageRef img = vphone_pg_copy_cgimage(pg);
-        if (!img) return -1;
-        int rc = -1;
-        NSString *pstr = [NSString stringWithUTF8String:png_path];
-        NSURL *url = pstr ? [NSURL fileURLWithPath:pstr] : nil;
-        CGImageDestinationRef dst = url ? CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, NULL) : NULL;
-        if (dst) {
-            CGImageDestinationAddImage(dst, img, NULL);
-            if (CGImageDestinationFinalize(dst)) rc = 0;
-            CFRelease(dst);
-        }
-        CGImageRelease(img);
-        return rc;
-    }
-}
-
-void vphone_pg_get_stats(const vphone_pg_bridge_t *pg, uint64_t *gfx_r, uint64_t *gfx_w,
-                         uint64_t *iosfc_r, uint64_t *iosfc_w, uint64_t *spi48, uint64_t *spi49) {
-    VPhonePGBridgeObj *obj = pg_obj(pg);
-    if (gfx_r)   *gfx_r   = obj ? atomic_load_explicit(&obj->_gfxReads, memory_order_relaxed) : 0ULL;
-    if (gfx_w)   *gfx_w   = obj ? atomic_load_explicit(&obj->_gfxWrites, memory_order_relaxed) : 0ULL;
-    if (iosfc_r) *iosfc_r = obj ? atomic_load_explicit(&obj->_iosfcReads, memory_order_relaxed) : 0ULL;
-    if (iosfc_w) *iosfc_w = obj ? atomic_load_explicit(&obj->_iosfcWrites, memory_order_relaxed) : 0ULL;
-    if (spi48)   *spi48   = obj ? atomic_load_explicit(&obj->_spi48, memory_order_relaxed) : 0ULL;
-    if (spi49)   *spi49   = obj ? atomic_load_explicit(&obj->_spi49, memory_order_relaxed) : 0ULL;
 }
 
 void *vphone_pg_get_iosurface_host_device(const vphone_pg_bridge_t *pg) {
@@ -634,7 +517,9 @@ vphone_pg_bridge_t *vphone_pg_create_restore(
     uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
     vphone_spi_fn spi_cb, void *spi_ctx,
     const char *pg_path, const char *iosfc_path) {
-    return vphone_pg_create_internal(ram, dram_base, dram_size, width, height, ppi, scale, spi_cb, spi_ctx, pg_path, iosfc_path);
+    return vphone_pg_create_internal(
+        ram, dram_base, dram_size, width, height, ppi, scale, spi_cb, spi_ctx, pg_path, iosfc_path
+    );
 }
 
 int vphone_pg_save_state(vphone_pg_bridge_t *pg, const char *pg_path, const char *iosfc_path) {
@@ -662,36 +547,4 @@ int vphone_pg_save_state(vphone_pg_bridge_t *pg, const char *pg_path, const char
         }
     }
     return 0;
-}
-
-void vphone_pg_extract_ui_state(vphone_pg_bridge_t *pg, void **out_metal_layer,
-                                void **out_mode_cb, bool *out_ui_visible) {
-    if (out_metal_layer) *out_metal_layer = NULL;
-    if (out_mode_cb) *out_mode_cb = NULL;
-    if (out_ui_visible) *out_ui_visible = false;
-    VPhonePGBridgeObj *obj = pg_obj(pg);
-    if (!obj) return;
-    @autoreleasepool {
-        pthread_mutex_lock(&obj->_frameLock);
-        if (out_metal_layer && obj->_metalLayer) *out_metal_layer = (void *)CFBridgingRetain(obj->_metalLayer);
-        if (out_mode_cb && obj->_modeChangeBlock) *out_mode_cb = (void *)CFBridgingRetain(obj->_modeChangeBlock);
-        if (out_ui_visible) *out_ui_visible = atomic_load_explicit(&obj->_uiVisible, memory_order_acquire);
-        pthread_mutex_unlock(&obj->_frameLock);
-    }
-}
-
-void vphone_pg_apply_ui_state(vphone_pg_bridge_t *pg, void *metal_layer,
-                              void *mode_cb, bool ui_visible) {
-    @autoreleasepool {
-        CAMetalLayer *ml = metal_layer ? CFBridgingRelease((CFTypeRef)metal_layer) : nil;
-        void (^cb)(uint32_t, uint32_t) = mode_cb ? CFBridgingRelease((CFTypeRef)mode_cb) : nil;
-        VPhonePGBridgeObj *obj = pg_obj(pg);
-        if (!obj) return;
-        pthread_mutex_lock(&obj->_frameLock);
-        obj->_metalLayer = ml;
-        obj->_modeChangeBlock = cb;
-        atomic_store_explicit(&obj->_uiVisible, ui_visible, memory_order_release);
-        obj->_frameDirty = true;
-        pthread_mutex_unlock(&obj->_frameLock);
-    }
 }

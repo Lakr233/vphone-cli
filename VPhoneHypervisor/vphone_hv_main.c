@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach_time.h>
+#include <os/object.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -417,6 +418,8 @@ void vphone_hv_teardown_engine(bool print_stats) {
         vphone_sep_stop(vphone_hv_g_sep);
         vphone_hv_mmio_join_sep_boot();
         vphone_sep_destroy(vphone_hv_g_sep); vphone_hv_g_sep = NULL;
+    } else {
+        vphone_hv_mmio_join_sep_boot();
     }
     if (print_stats && vphone_hv_g_bench_json_path) {
         write_bench_json_file(vphone_hv_g_bench_json_path, t_end,
@@ -441,6 +444,7 @@ void vphone_hv_teardown_engine(bool print_stats) {
     if (vphone_hv_g_ram)  { munmap(vphone_hv_g_ram, (size_t)vphone_hv_g_dram_size); vphone_hv_g_ram = NULL; }
     if (vphone_hv_g_ram_fd >= 0) { close(vphone_hv_g_ram_fd); vphone_hv_g_ram_fd = -1; }
     vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
+    vphone_hv_vcpu_reset();
     vphone_hv_boot_reset_ro_cache();
     vphone_hv_g_boot_cntvct = 0ULL;
 }
@@ -599,15 +603,19 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             os_release(vcfg);
         }
     }
+    hv_gic_config_t gcfg = hv_gic_config_create();
+    hv_gic_config_set_distributor_base(gcfg, VPHONE_GICD_BASE); hv_gic_config_set_redistributor_base(gcfg, VPHONE_GICR_BASE);
+    hv_gic_config_set_msi_region_base(gcfg, VPHONE_GICM_BASE); hv_gic_config_set_msi_interrupt_range(gcfg, VPHONE_GICM_SPI_BASE, VPHONE_GICM_SPI_COUNT);
+    hv_return_t gic_rc = hv_gic_create(gcfg);
+    os_release(gcfg);
+    if (gic_rc != HV_SUCCESS) { vphone_hv_set_err(err_buf, err_cap, "hv_gic_create failed"); goto fail; }
+    /* Probe with the GIC in place: creating it changes which EL1 registers trap. On M2,
+     * MDCCINT_EL1 keeps its value without a GIC but traps (EC 0x18) once one exists. */
     vphone_hv_probe_hw_scratch_regs();
     if (vphone_hv_g_snap_restoring && vphone_hv_g_snapshot_load_dir &&
         vphone_hv_snapshot_preflight(vphone_hv_g_snapshot_load_dir, err_buf, err_cap) != 0) {
         goto fail;
     }
-    hv_gic_config_t gcfg = hv_gic_config_create();
-    hv_gic_config_set_distributor_base(gcfg, VPHONE_GICD_BASE); hv_gic_config_set_redistributor_base(gcfg, VPHONE_GICR_BASE);
-    hv_gic_config_set_msi_region_base(gcfg, VPHONE_GICM_BASE); hv_gic_config_set_msi_interrupt_range(gcfg, VPHONE_GICM_SPI_BASE, VPHONE_GICM_SPI_COUNT);
-    if (hv_gic_create(gcfg) != HV_SUCCESS) { vphone_hv_set_err(err_buf, err_cap, "hv_gic_create failed"); goto fail; }
     {
         uint64_t shadow_ipa = vphone_hv_g_dram_base + vphone_hv_g_dram_size;
         vphone_shadow_t *sh = vphone_shadow_create(
@@ -734,7 +742,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             }
         }
     }
-    if (vphone_hv_g_use_pg && (!vphone_hv_g_dfu_mode || !vphone_hv_g_headless)) {
+    if (vphone_hv_g_use_pg) {
         if (vphone_hv_g_snap_restoring) {
             char pgp[1024], iop[1024];
             snprintf(pgp, sizeof(pgp), "%s/pg.bin", vphone_hv_g_snapshot_load_dir);

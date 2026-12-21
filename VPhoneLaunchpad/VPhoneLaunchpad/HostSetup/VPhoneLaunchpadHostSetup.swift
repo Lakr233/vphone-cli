@@ -34,7 +34,7 @@ struct VPhoneLaunchpadHostCheck: Identifiable, Equatable {
 @Observable
 final class VPhoneLaunchpadHostSetup {
     private(set) var checks: [VPhoneLaunchpadHostCheck] = [
-        .init(kind: .chip, title: String(localized: "Apple M3 or newer")),
+        .init(kind: .chip, title: String(localized: "Apple M2 or newer")),
         .init(kind: .macOS, title: String(localized: "macOS 15.2 or later")),
         .init(kind: .physicalMac, title: String(localized: "Physical Mac")),
         .init(kind: .libraryVolume, title: String(localized: "Library on APFS")),
@@ -288,14 +288,13 @@ final class VPhoneLaunchpadHostSetup {
         return String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
     }
 
-    /// The `hw.cpufamily` of every Apple chip in a Mac before M3: the A12Z of
-    /// the Developer Transition Kit, then M1 and M2 with their Pro, Max and
-    /// Ultra parts. Any other family passes, so a chip newer than this
-    /// Launchpad does too; the bundle's own preflight still checks the host.
-    private nonisolated static let familiesBeforeM3: Set<UInt32> = [
+    /// The `hw.cpufamily` of every Apple chip in a Mac before M2: the A12Z of
+    /// the Developer Transition Kit, then M1 with its Pro, Max and Ultra parts.
+    /// Any other family passes, so a chip newer than this Launchpad does too;
+    /// the bundle's own preflight still checks the host.
+    private nonisolated static let familiesBeforeM2: Set<UInt32> = [
         UInt32(CPUFAMILY_ARM_VORTEX_TEMPEST),
         UInt32(CPUFAMILY_ARM_FIRESTORM_ICESTORM),
-        UInt32(CPUFAMILY_ARM_BLIZZARD_AVALANCHE),
     ]
 
     private nonisolated static func chip() -> (VPhoneLaunchpadStatus, String) {
@@ -304,7 +303,7 @@ final class VPhoneLaunchpadHostSetup {
         }
         let name = sysctlString("machdep.cpu.brand_string") ?? "arm64"
         if let family = sysctlInt("hw.cpufamily").map({ UInt32(truncatingIfNeeded: $0) }),
-           familiesBeforeM3.contains(family)
+           familiesBeforeM2.contains(family)
         {
             return (.failed, String(localized: "\(name) is not supported. Use vphone 2.x."))
         }

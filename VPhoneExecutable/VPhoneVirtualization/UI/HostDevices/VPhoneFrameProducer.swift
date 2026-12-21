@@ -197,7 +197,9 @@ final class VPhoneVideoFileProducer: VPhoneFrameProducer, @unchecked Sendable {
     private static func loadVideoTrack(from asset: AVURLAsset, url: URL) throws -> LoadedTrack {
         let box = LoadedTrackBox()
         let semaphore = DispatchSemaphore(value: 0)
-        Task {
+        // Detached so an initializer invoked on @MainActor cannot deadlock
+        // waiting on a child Task that tries to resume on @MainActor.
+        Task.detached(priority: .userInitiated) {
             do {
                 if let track = try await asset.loadTracks(withMediaType: .video).first {
                     let (size, transform) = try await track.load(.naturalSize, .preferredTransform)

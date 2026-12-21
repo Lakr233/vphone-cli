@@ -44,7 +44,11 @@ struct VPhoneControlsView: View {
                 Task { await model.typeText() }
             },
         ])
-        .task { await model.run() }
+        .task(id: model.control.isConnected) {
+            if model.control.isConnected {
+                await model.refresh()
+            }
+        }
     }
 
     // MARK: - Display

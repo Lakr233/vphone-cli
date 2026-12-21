@@ -2727,36 +2727,36 @@
         }
       }
     },
-    "Apple M3 or newer" : {
+    "Apple M2 or newer" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M3 or newer"
+            "value" : "Apple M2 or newer"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M3 以降"
+            "value" : "Apple M2 以降"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M3 이상"
+            "value" : "Apple M2 이상"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M3 trở lên"
+            "value" : "Apple M2 trở lên"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M3 或更新的芯片"
+            "value" : "Apple M2 或更新的芯片"
           }
         }
       }

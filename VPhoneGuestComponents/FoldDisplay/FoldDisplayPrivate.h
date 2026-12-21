@@ -36,10 +36,12 @@ id vpReadObjectIvar(id object, const char *name);
 
 void vpInstallInnerRenderDisplay(void);
 void vpTagRenderDisplay(id display, NSString *tagName);
+BOOL vpInnerPanelIsActive(void);
 
 // MARK: - FoldDisplayInnerPages.m
 
 void vpShareInnerDisplayPages(id display);
+void vpInnerPagesWake(void);
 
 // MARK: - FoldDisplayAdapter.m
 

@@ -235,13 +235,11 @@ static id vcc_parsed_cfg_init_hook(id self,
       vcc_log(@"  [ParsedCfg] stillCfgs[0] class=%@ desc=%@",
               NSStringFromClass([stillCfg class]), stillCfg);
       // Dump the still cfg's properties — what does it tell the graph builder?
-      id connConfigs = nil, primaryConnConfig = nil, movieCfg = nil, pointCfg = nil;
+      id connConfigs = nil, primaryConnConfig = nil;
       @try { connConfigs = [stillCfg valueForKey:@"stillImageConnectionConfigurations"]; } @catch (NSException *e) {}
       @try {
         primaryConnConfig = [stillCfg valueForKey:@"primaryStillImageConnectionConfiguration"];
       } @catch (NSException *e) {}
-      @try { movieCfg = [stillCfg valueForKey:@"movieFileVideoConnectionConfiguration"]; } @catch (NSException *e) {}
-      @try { pointCfg = [stillCfg valueForKey:@"pointCloudDataConnectionConfiguration"]; } @catch (NSException *e) {}
       vcc_log(@"  [ParsedCfg] stillCfgs[0].connCfgs=%@",
               connConfigs ?: @"(nil)");
       vcc_log(@"  [ParsedCfg] stillCfgs[0].primary=%@", primaryConnConfig ?: @"(nil)");

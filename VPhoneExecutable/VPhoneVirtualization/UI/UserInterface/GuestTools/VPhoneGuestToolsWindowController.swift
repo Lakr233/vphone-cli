@@ -125,6 +125,9 @@ final class VPhoneGuestToolWindow: NSObject, NSWindowDelegate {
     }
 
     nonisolated func windowWillClose(_: Notification) {
-        MainActor.assumeIsolated { window = nil }
+        MainActor.assumeIsolated {
+            window?.contentViewController = nil
+            window = nil
+        }
     }
 }

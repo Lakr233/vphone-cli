@@ -205,13 +205,16 @@ static id vcc_make_synth_device(NSString *deviceID) {
   void **slot     = (void **)((char *)slotBase + kBWFigCaptureDevice_deviceID_Offset);
   *slot = (void *)CFBridgingRetain(idCopy);
 
-  // Pin so dealloc never runs — diagnostic to isolate the autorelease
-  // pool drain crash. Each session start leaks one synth device.
+  // Pin so dealloc never runs — protects against autorelease pool drain on
+  // uninitialized BWFigCaptureDevice ivars.
+  static pthread_mutex_t vcc_synth_devs_lock = PTHREAD_MUTEX_INITIALIZER;
   static NSMutableArray *vcc_synth_devs_strong_refs = nil;
+  pthread_mutex_lock(&vcc_synth_devs_lock);
   if (!vcc_synth_devs_strong_refs) {
     vcc_synth_devs_strong_refs = [NSMutableArray new];
   }
   [vcc_synth_devs_strong_refs addObject:d];
+  pthread_mutex_unlock(&vcc_synth_devs_lock);
 
   vcc_log(@"  synth-dev: %p deviceID=%@ (slot@+0x%lx=%p)",
           d, idCopy, (long)kBWFigCaptureDevice_deviceID_Offset, *slot);

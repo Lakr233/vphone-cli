@@ -2,6 +2,7 @@
 
 #include "VCamHooks.h"
 #include "VCamImage.h"
+#include "VCamPrewarmScan.h"
 
 // MARK: - BWFigCaptureSession graph callback observation
 //
@@ -78,28 +79,25 @@ void vcc_install_session_graph_observation(void) {
 static IMP vcc_sess_initWithFigSess_orig = NULL;
 typedef id (*VccSessInitWithFigSessFn)(id self, SEL _cmd, void *figSess);
 
-static id vcc_captured_bw_session = nil;       // strong ref to the BWFigCaptureSession
-static id vcc_captured_pipelines = nil;        // its _pipelines ivar value
-
 __attribute__((ns_returns_retained))
 static id vcc_sess_initWithFigSess_hook(id self, SEL _cmd, void *figSess) {
   VccSessInitWithFigSessFn orig =
       (VccSessInitWithFigSessFn)vcc_sess_initWithFigSess_orig;
   id ret = orig(self, _cmd, figSess);
   if (ret) {
-    vcc_captured_bw_session = ret;
+    id pipelines = nil;
     @try {
-      vcc_captured_pipelines = [ret valueForKey:@"pipelines"];
+      pipelines = [ret valueForKey:@"pipelines"];
     } @catch (NSException *e) {
       @try {
-        vcc_captured_pipelines = [ret valueForKey:@"_pipelines"];
+        pipelines = [ret valueForKey:@"_pipelines"];
       } @catch (NSException *e2) {
-        vcc_captured_pipelines = nil;
+        pipelines = nil;
       }
     }
     vcc_log(@"  [BWFigCaptureSession init] -> self=%p figSess=%p _pipelines=%p (class=%@)",
-            ret, figSess, vcc_captured_pipelines,
-            NSStringFromClass([vcc_captured_pipelines class]));
+            ret, figSess, pipelines,
+            NSStringFromClass([pipelines class]));
   }
   return ret;
 }
@@ -171,12 +169,13 @@ void vcc_install_csp_requires_master_clock_hook(void) {
         (void *)reqMC, ptrauth_key_function_pointer);
     uint32_t insn0 = ((const uint32_t *)target)[0];
     uint32_t insn1 = ((const uint32_t *)target)[1];
-    // Sanity anchor: the second prologue insn should be pacibsp on every
-    // arm64e build that signs return addresses. Refuse the patch if it
+    // Sanity anchor: the first or second prologue insn should be a PACIBSP
+    // variant (including ARMv8.9 FEAT_PAuth_LR PACIBSPPC / PACNBIBSPPC) on
+    // every arm64e build that signs return addresses. Refuse the patch if it
     // isn't — we'd rather skip than rewrite an unrelated function.
-    if (insn1 != 0xD503237Fu) {
-      vcc_log(@"  requiresMasterClock @ 0x%lx: insn1=0x%08x != pacibsp; skip",
-              (unsigned long)target, insn1);
+    if (!vcc_a64_is_pac_prologue(insn1) && !vcc_a64_is_pac_prologue(insn0)) {
+      vcc_log(@"  requiresMasterClock @ 0x%lx: insn0=0x%08x insn1=0x%08x not pacibsp; skip",
+              (unsigned long)target, insn0, insn1);
     } else {
       int ok1 = vcc_patch_word(target,     insn0, 0x52800000u);  // mov w0, #0
       int ok2 = vcc_patch_word(target + 4, insn1, 0xd65f03c0u);  // ret

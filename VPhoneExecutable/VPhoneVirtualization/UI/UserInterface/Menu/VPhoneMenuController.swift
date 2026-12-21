@@ -110,6 +110,7 @@ class VPhoneMenuController {
     var appsOpenURLItem: NSMenuItem?
     var settingsGetItem: NSMenuItem?
     var settingsSetItem: NSMenuItem?
+    var memoryWarningItem: NSMenuItem?
     var restartGuestItem: NSMenuItem?
     var shutDownGuestItem: NSMenuItem?
     var setUDIDItem: NSMenuItem?
@@ -123,6 +124,16 @@ class VPhoneMenuController {
     /// After the menu has followed a capture or release of the mouse.
     var onMouseCaptureChange: ((Bool) -> Void)?
     lazy var externalDisplayWindow = VPhoneExternalDisplayWindowController(control: control)
+    var externalDisplayItem: NSMenuItem?
+    var supportsExternalDisplay = true {
+        didSet {
+            externalDisplayItem?.isHidden = !supportsExternalDisplay
+            if !supportsExternalDisplay {
+                externalDisplayItem?.isEnabled = false
+            }
+        }
+    }
+    let supportsCamera: Bool
     var locationProvider: VPhoneLocationProvider?
     var locationMenuItem: NSMenuItem?
     var locationPresetMenuItem: NSMenuItem?
@@ -159,11 +170,13 @@ class VPhoneMenuController {
         control: VPhoneGuestControl,
         machine: URL,
         batteryController: VPhoneBatteryController? = nil,
+        supportsCamera: Bool = true,
     ) {
         self.keySender = keySender
         self.control = control
         self.machine = machine
         self.batteryController = batteryController
+        self.supportsCamera = supportsCamera
         socks5Menu = VPhoneSOCKS5Menu(machine: machine)
         guestToolsWindowController = VPhoneGuestToolsWindowController(control: control)
         guestPanelsWindowController = VPhoneGuestPanelsWindowController(control: control)

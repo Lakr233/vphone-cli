@@ -67,10 +67,18 @@ static bool avp_load_vt_syms(void) {
         g_vt_syms.cm_get_ptr             = (cm_bb_get_ptr_fn)dlsym(cm, "CMBlockBufferGetDataPointer");
         g_vt_syms.cm_get_len             = (cm_bb_get_len_fn)dlsym(cm, "CMBlockBufferGetDataLength");
         g_vt_syms.vt_create              = (vt_session_create_fn)dlsym(vt, "VTParavirtualizationHostSessionCreate");
-        g_vt_syms.vt_deliver             = (vt_session_deliver_fn)dlsym(vt, "VTParavirtualizationHostSessionDeliverMessageFromGuest");
-        g_vt_syms.vt_terminate_msg       = (vt_session_terminate_msg_fn)dlsym(vt, "VTParavirtualizationHostSessionCreateTerminateAllSessionsMessage");
-        g_vt_syms.vt_invalidate          = (vt_session_invalidate_fn)dlsym(vt, "VTParavirtualizationHostSessionInvalidate");
-        g_vt_syms.vt_complete_invalidate = (vt_session_complete_invalidate_fn)dlsym(vt, "VTParavirtualizationHostSessionCompleteInvalidate");
+        g_vt_syms.vt_deliver = (vt_session_deliver_fn)dlsym(
+            vt, "VTParavirtualizationHostSessionDeliverMessageFromGuest"
+        );
+        g_vt_syms.vt_terminate_msg = (vt_session_terminate_msg_fn)dlsym(
+            vt, "VTParavirtualizationHostSessionCreateTerminateAllSessionsMessage"
+        );
+        g_vt_syms.vt_invalidate = (vt_session_invalidate_fn)dlsym(
+            vt, "VTParavirtualizationHostSessionInvalidate"
+        );
+        g_vt_syms.vt_complete_invalidate = (vt_session_complete_invalidate_fn)dlsym(
+            vt, "VTParavirtualizationHostSessionCompleteInvalidate"
+        );
         g_vt_syms.ready = g_vt_syms.cm_create && g_vt_syms.cm_get_ptr && g_vt_syms.cm_get_len &&
                           g_vt_syms.vt_create && g_vt_syms.vt_deliver && g_vt_syms.vt_terminate_msg &&
                           g_vt_syms.vt_invalidate && g_vt_syms.vt_complete_invalidate;
@@ -84,7 +92,6 @@ static bool avp_load_vt_syms(void) {
 
 typedef struct {
     vphone_pci_dev_t         *pci_dev;
-    const vphone_pg_bridge_t *pg;
     pthread_mutex_t           lifecycle_lock;
     pthread_mutex_t           lock;
     CFTypeRef                 session;
@@ -398,9 +405,9 @@ static void vt_on_destroy(vphone_pci_dev_t *dev, void *opaque) {
 int vphone_pci_attach_avp_videotoolbox(vphone_pci_bus_t *bus, const vphone_pg_bridge_t *pg) {
     if (!bus || !avp_load_vt_syms()) return -1;
 
+    (void)pg;
     avp_vt_ctx_t *ctx = calloc(1U, sizeof(*ctx));
     if (!ctx) return -1;
-    ctx->pg = pg;
     pthread_mutex_init(&ctx->lifecycle_lock, NULL);
     pthread_mutex_init(&ctx->lock, NULL);
 

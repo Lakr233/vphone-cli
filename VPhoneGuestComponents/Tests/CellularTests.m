@@ -1,5 +1,6 @@
 #import "../Cellular/VPhoneCellularState.h"
 #include <assert.h>
+#include <unistd.h>
 
 @interface VPMockCellularObject : NSObject <VPCellularIdentifiable>
 @property(nonatomic, strong) id uuid;
@@ -81,6 +82,124 @@ static void testIdentifiersAndMatching(void) {
     assert(VPCellularPlanIndex(plans, nil) == NSNotFound);
 }
 
+static void testMachineClassificationAndDefaults(void) {
+    const char *phones[] = {"iPhone17,3", "iPhone99,11", "iPhone14,6", "iPhone19,4"};
+    for (size_t i = 0; i < sizeof(phones) / sizeof(phones[0]); i++) {
+        assert(VPCellularMachineIsPhone(phones[i]));
+        assert(!VPCellularMachineIsCellularPad(phones[i]));
+        assert(VPCellularMachineSupportsCellular(phones[i]));
+        VPCellularState def = VPCellularDefaultStateForMachine(phones[i]);
+        assert(VPCellularValid(def));
+        assert(def.enabled);
+        assert(def.radio[0] == 4 && def.radio[1] == 0);
+        assert(def.data == 1 && def.voice == 1 && def.disabled == 0);
+    }
+
+    const char *cellularPads[] = {
+        "iPad16,2", "iPad15,8", "iPad15,4", "iPad15,6",
+        "iPad16,4", "iPad16,6", "iPad17,2", "iPad17,4",
+        "iPad13,19", "iPad14,2", "iPad14,4", "iPad14,6",
+        "iPad14,9", "iPad14,11", "iPad16,9", "iPad16,11",
+    };
+    for (size_t i = 0; i < sizeof(cellularPads) / sizeof(cellularPads[0]); i++) {
+        assert(!VPCellularMachineIsPhone(cellularPads[i]));
+        assert(VPCellularMachineIsCellularPad(cellularPads[i]));
+        assert(VPCellularMachineSupportsCellular(cellularPads[i]));
+        VPCellularState def = VPCellularDefaultStateForMachine(cellularPads[i]);
+        assert(VPCellularValid(def));
+        assert(def.enabled);
+        assert(def.radio[0] == 4 && def.radio[1] == 0);
+        assert(def.data == 1 && def.voice == 1 && def.disabled == 0);
+    }
+
+    const char *nonCellular[] = {
+        "iPad16,1", "iPad15,7", "iPad15,3", "iPad15,5",
+        "iPad16,3", "iPad16,5", "iPad17,1", "iPad17,3",
+        "AppleTV5,3", "AudioAccessory5,1", "HomeAccessory17,1",
+        "Watch7,18", "RealityDevice14,1", "", NULL,
+    };
+    for (size_t i = 0; i < sizeof(nonCellular) / sizeof(nonCellular[0]); i++) {
+        assert(!VPCellularMachineIsPhone(nonCellular[i]));
+        assert(!VPCellularMachineIsCellularPad(nonCellular[i]));
+        assert(!VPCellularMachineSupportsCellular(nonCellular[i]));
+        VPCellularState def = VPCellularDefaultStateForMachine(nonCellular[i]);
+        assert(VPCellularValid(def));
+        assert(!def.enabled);
+        assert(def.radio[0] == 0 && def.radio[1] == 0);
+        assert(def.data == 0 && def.voice == 0 && def.disabled == 0);
+    }
+}
+
+static void testNotifySeeding(void) {
+    VPCellularState out = {true, {4, 0}, 1, 0, 1};
+    // Unseeded token state (0) or unseeded packed bits must fail decode.
+    assert(!VPCellularDecodeNotify(0, &out));
+    assert(!VPCellularDecodeNotify(VPCellularPack(out), &out));
+
+    // Seeded disabled state encodes to VP_CELLULAR_NOTIFY_SEEDED and decodes cleanly.
+    VPCellularState disabled = {0};
+    uint64_t encodedDisabled = VPCellularEncodeNotify(disabled);
+    assert(encodedDisabled == VP_CELLULAR_NOTIFY_SEEDED);
+    assert(VPCellularDecodeNotify(encodedDisabled, &out));
+    assert(!out.enabled && out.radio[0] == 0 && out.radio[1] == 0 &&
+           out.data == 0 && out.disabled == 0 && out.voice == 0);
+
+    // Invalid or out-of-range seeded values must fail decode.
+    assert(!VPCellularDecodeNotify(UINT64_MAX, &out));
+    assert(!VPCellularDecodeNotify(VP_CELLULAR_NOTIFY_SEEDED | (1ULL << 14), &out));
+    assert(!VPCellularDecodeNotify(VP_CELLULAR_NOTIFY_SEEDED | VP_CELLULAR_MASK, &out));
+
+    // Exhaustive round-trip of all valid 13-bit states through notify encode/decode.
+    unsigned roundTripped = 0;
+    for (unsigned bits = 0; bits <= VP_CELLULAR_MASK; bits++) {
+        VPCellularState state = VPCellularUnpack(bits);
+        if (VPCellularPack(state) != bits) {
+            assert(!VPCellularDecodeNotify(VP_CELLULAR_NOTIFY_SEEDED | bits, &out));
+            continue;
+        }
+        assert(VPCellularPack(state) <= VP_CELLULAR_MASK);
+        uint64_t encoded = VPCellularEncodeNotify(state);
+        assert((encoded & VP_CELLULAR_NOTIFY_SEEDED) == VP_CELLULAR_NOTIFY_SEEDED);
+        assert((encoded & VP_CELLULAR_MASK) == bits);
+        VPCellularState decoded = {0};
+        assert(VPCellularDecodeNotify(encoded, &decoded));
+        assert(decoded.enabled == state.enabled);
+        assert(decoded.radio[0] == state.radio[0] && decoded.radio[1] == state.radio[1]);
+        assert(decoded.data == state.data && decoded.disabled == state.disabled && decoded.voice == state.voice);
+        roundTripped++;
+    }
+    assert(roundTripped == 402);
+
+    // Default carrier names and validation.
+    assert([VP_CELLULAR_DEFAULT_CARRIER_1 isEqualToString:@"Carrier"]);
+    assert([VP_CELLULAR_DEFAULT_CARRIER_2 isEqualToString:@"Carrier 2"]);
+    assert([VPCellularValidatedCarrier(nil, VP_CELLULAR_DEFAULT_CARRIER_1) isEqualToString:@"Carrier"]);
+    assert([VPCellularValidatedCarrier(@"", VP_CELLULAR_DEFAULT_CARRIER_1) isEqualToString:@"Carrier"]);
+    assert([VPCellularValidatedCarrier(@" Carrier ", VP_CELLULAR_DEFAULT_CARRIER_1) isEqualToString:@"Carrier"]);
+    assert([VPCellularValidatedCarrier(@"Bad\nName", VP_CELLULAR_DEFAULT_CARRIER_2) isEqualToString:@"Carrier 2"]);
+    assert([VPCellularValidatedCarrier(@"Custom 5G", VP_CELLULAR_DEFAULT_CARRIER_1) isEqualToString:@"Custom 5G"]);
+
+    // Resolve helper with sandboxed fallback disabled returns default state when unseeded,
+    // and reads seeded notify state when present regardless of allowPreferencesFallback.
+    VPCellularState unseeded = VPCellularResolveNotifyState(NOTIFY_TOKEN_INVALID, false);
+    VPCellularState hostDefault = VPCellularDefaultState();
+    assert(VPCellularPack(unseeded) == VPCellularPack(hostDefault));
+
+    int token = NOTIFY_TOKEN_INVALID;
+    NSString *testKey = [NSString stringWithFormat:@"com.vphone.cellular.test.%d", getpid()];
+    assert(notify_register_check(testKey.UTF8String, &token) == NOTIFY_STATUS_OK);
+    VPCellularState seededDual = {true, {2, 4}, 2, 0, 1};
+    assert(notify_set_state(token, VPCellularEncodeNotify(seededDual)) == NOTIFY_STATUS_OK);
+    VPCellularState resolvedNoPrefs = VPCellularResolveNotifyState(token, false);
+    VPCellularState resolvedWithPrefs = VPCellularResolveNotifyState(token, true);
+    assert(VPCellularPack(resolvedNoPrefs) == VPCellularPack(seededDual));
+    assert(VPCellularPack(resolvedWithPrefs) == VPCellularPack(seededDual));
+    assert(notify_set_state(token, VPCellularEncodeNotify(disabled)) == NOTIFY_STATUS_OK);
+    assert(!VPCellularResolveNotifyState(token, false).enabled);
+    assert(!VPCellularResolveNotifyState(token, true).enabled);
+    notify_cancel(token);
+}
+
 int main(void) {
     unsigned valid = 0;
     for (unsigned bits = 0; bits <= VP_CELLULAR_MASK; bits++) {
@@ -139,5 +258,7 @@ int main(void) {
     dual.enabled = false;
     assert(!VPCellularAcceptEdit(dual, request & ~(1ULL << VP_CELLULAR_BITS), &next));
     testIdentifiersAndMatching();
+    testMachineClassificationAndDefaults();
+    testNotifySeeding();
     return 0;
 }

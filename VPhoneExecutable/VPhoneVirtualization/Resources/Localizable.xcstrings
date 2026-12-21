@@ -20293,41 +20293,6 @@
         }
       }
     },
-    "On iOS 27.2, relaunch Settings to show or hide Cellular. Network routing stays unchanged." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "On iOS 27.2, relaunch Settings to show or hide Cellular. Network routing stays unchanged."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 iOS 27.2 上，重新启动虚拟机中的“设置”以显示或隐藏“蜂窝网络”。网络路由不变。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS 27.2 で「モバイル通信」の表示を切り替えるには、ゲストの「設定」を再起動してください。通信経路は変わりません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS 27.2에서 셀룰러 항목을 표시하거나 숨기려면 게스트에서 설정 앱을 다시 실행하세요. 네트워크 경로는 유지됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trên iOS 27.2, mở lại Cài đặt trên máy khách để hiện hoặc ẩn mục Di động. Định tuyến mạng không đổi."
-          }
-        }
-      }
-    },
     "Only select a serial device running Bluetooth H4 firmware at 921600 baud. This Mac remembers your choice for this VM." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23801,6 +23766,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在注册 Irisin…"
+          }
+        }
+      }
+    },
+    "Relaunch Settings to show or hide Cellular. Network routing stays unchanged." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relaunch Settings to show or hide Cellular. Network routing stays unchanged."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「モバイル通信」の表示を切り替えるには、ゲストの「設定」を再起動してください。通信経路は変わりません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "셀룰러 항목을 표시하거나 숨기려면 게스트에서 설정 앱을 다시 실행하세요. 네트워크 경로는 유지됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở lại Cài đặt trên máy khách để hiện hoặc ẩn mục Di động. Định tuyến mạng không đổi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新启动虚拟机中的“设置”以显示或隐藏“蜂窝网络”。网络路由不变。"
           }
         }
       }
@@ -28902,6 +28902,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "签名者"
+          }
+        }
+      }
+    },
+    "Simulate Memory Warning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulate Memory Warning"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモリ警告をシミュレート"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모리 경고 시뮬레이션"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mô phỏng cảnh báo bộ nhớ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟内存警告"
           }
         }
       }

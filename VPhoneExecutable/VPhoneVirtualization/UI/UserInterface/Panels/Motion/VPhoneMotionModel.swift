@@ -96,6 +96,8 @@ final class VPhoneMotionModel {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pending: VPhoneMotionConfiguration?
     @ObservationIgnored private var writer: Task<Void, Never>?
+    @ObservationIgnored private var lastWriteAt: ContinuousClock.Instant?
+    private static let minimumWriteInterval: Duration = .milliseconds(33)
 
     init(
         locale: Locale = .current,
@@ -130,17 +132,26 @@ final class VPhoneMotionModel {
     /// Computed key-path bindings let the steppers repair a partially typed axis.
     var xValue: Double {
         get { number(xText, range: ranges[0]) ?? configuration.x }
-        set { xText = formatted(newValue) }
+        set {
+            let next = formatted(newValue)
+            if xText != next { xText = next }
+        }
     }
 
     var yValue: Double {
         get { number(yText, range: ranges[1]) ?? (barometric ? VPhoneBarometer.altitude(configuration.x) : configuration.y) }
-        set { yText = formatted(newValue) }
+        set {
+            let next = formatted(newValue)
+            if yText != next { yText = next }
+        }
     }
 
     var zValue: Double {
         get { number(zText, range: ranges[2]) ?? configuration.z }
-        set { zText = formatted(newValue) }
+        set {
+            let next = formatted(newValue)
+            if zText != next { zText = next }
+        }
     }
 
     private func number(_ text: String, range: ClosedRange<Double>) -> Double? {
@@ -252,9 +263,17 @@ final class VPhoneMotionModel {
             isSending = false
             writer = nil
         }
-        while isConnected, hasLoaded, let value = pending {
+        while isConnected, hasLoaded, pending != nil {
+            if let last = lastWriteAt {
+                let elapsed = last.duration(to: .now)
+                if elapsed < Self.minimumWriteInterval {
+                    try? await Task.sleep(for: Self.minimumWriteInterval - elapsed)
+                }
+            }
+            guard isConnected, hasLoaded, let value = pending else { break }
             pending = nil
             let current = generation
+            lastWriteAt = .now
             do {
                 let reply = try await write(value)
                 guard generation == current, isConnected else { continue }

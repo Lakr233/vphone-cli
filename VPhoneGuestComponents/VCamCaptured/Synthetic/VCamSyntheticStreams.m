@@ -221,12 +221,15 @@ static id vcc_make_synth_stream(NSString *uniqueID,
     *(uint8_t *)((char *)p + kBWFigCaptureStream_streaming_Offset) = 1;
   }
 
-  // Pin so dealloc never runs — diagnostic to isolate the autorelease-
-  // pool-drain crash. Each session start leaks one stream.
+  // Pin so dealloc never runs — protects against autorelease pool drain on
+  // uninitialized BWFigCaptureStream ivars.
+  static pthread_mutex_t vcc_synth_streams_lock = PTHREAD_MUTEX_INITIALIZER;
+  pthread_mutex_lock(&vcc_synth_streams_lock);
   if (!vcc_synth_streams_strong_refs) {
     vcc_synth_streams_strong_refs = [NSMutableArray new];
   }
   [vcc_synth_streams_strong_refs addObject:s];
+  pthread_mutex_unlock(&vcc_synth_streams_lock);
 
   vcc_log(@"  synth-stream: %p uid=%@ port=%@ devID=%@",
           s, uniqueID, portType, deviceID);

@@ -95,6 +95,8 @@ printf '%s\n' '{"t":"rpc","method":"device.info","params":{}}' | nc -U ~/.vphone
 
 例如，`input.key` 配合 `{"name":"cmd+v"}` 可以粘贴，`input.type` 可以输入文本。这个流程不会安装 SSH 或 VNC 端点。需要 HTTP 和 WebSocket 访问时，请参阅[自动化 API](automation-api.md)。要存储客户机的内存，请发送 `memory.dump`，参阅[内存转储](memory-dumps.md)。
 
+在 iOS 18 或更高版本上安装内存警告补丁后，打开 UIKit 应用，选择**设备 > 模拟内存警告**。自动化时请等到应用界面可以交互，再使用 `vphone-cli vm memory-warning myphone --json`，或通过 `vphone.sock` 发送 `memory.warning`。成功时会返回处理警告的应用信息。此操作不会增加内存压力，也不会模拟 jetsam。警告传递需要兼容的 UIKit 处理程序，已在 iOS 27.2 上验证。
+
 ## 暂停与继续
 
 暂停会让客户机停在当前状态：它的 App、时钟和网络连接都会等到你让它继续运行，在此期间 Mac 的处理器不被占用。客户机会保留内存，但仅限于虚拟机运行期间；暂停状态不会被存储。

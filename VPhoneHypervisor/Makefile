@@ -14,31 +14,37 @@ LIB        := $(OUT)/libvphone_hv.a
 TARGET     := $(OUT)/vphone-hv
 BENCH      := $(OUT)/vphone-bench
 BLKBENCH   := $(OUT)/blkbench
-BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c vphone_hv_blkio_nbd.c \
+BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c \
+              vphone_hv_blkio_nbd.c vphone_hv_blkio_nbd_proto.c \
               vphone_hv_blkio_cache.c vphone_hv_blkio_file.c vphone_hv_blkio_options.c vphone_hv_blktrace.c
 LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c \
+              vphone_hv_simple_blk.c vphone_hv_avp_periph.c \
               vphone_hv_mmu.c vphone_hv_trap.c vphone_hv_vcpu.c vphone_hv_session.c \
               vphone_hv_cli.c vphone_hv_fw.c vphone_hv_shadow.c vphone_hv_xlat.c vphone_hv_qos.c \
-              vphone_hv_pci.c vphone_hv_pci_blk.c vphone_hv_pci_net.c vphone_hv_pci_media.c \
-              vphone_hv_pci_fs.c vphone_hv_pci_power.c vphone_hv_pci_blkio.c $(BLKIO_SRCS) \
-              vphone_hv_periph.c vphone_hv_sep.c vphone_hv_sep_vcpu.c vphone_hv_psci.c \
+              vphone_hv_pci.c vphone_hv_pci_vq.c vphone_hv_pci_snap.c \
+              vphone_hv_pci_blk.c vphone_hv_pci_balloon.c \
+              vphone_hv_pci_vsock.c vphone_hv_pci_net.c \
+              vphone_hv_pci_input.c vphone_hv_pci_snd.c \
+              vphone_hv_pci_fs.c vphone_hv_pci_fs_inode.c vphone_hv_pci_power.c vphone_hv_pci_blkio.c $(BLKIO_SRCS) \
+              vphone_hv_periph.c vphone_hv_snap.c vphone_hv_sep.c vphone_hv_sep_vcpu.c vphone_hv_psci.c \
               vphone_hv_gdb.c \
               vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c \
-              vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_mux.c \
+              vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_mux_proto.c vphone_hv_usb_mux.c \
               vphone_hv_unix.c
-LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_ui.m \
+LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_gpu_display.m vphone_hv_ui.m \
               vphone_hv_avp_accel.m vphone_hv_avp_vt.m vphone_hv_avp_scaler.m
 LIB_OBJS   := $(addprefix $(OUT)/,$(LIB_C_SRCS:.c=.o) $(LIB_M_SRCS:.m=.o))
 MAIN_SRC   := vphone_hv_standalone_main.c
 MAIN_OBJ   := $(OUT)/vphone_hv_standalone_main.o
-HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_periph.h vphone_hv_snap.h \
+HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_mmio_internal.h vphone_hv_periph.h vphone_hv_snap.h \
               vphone_hv_xlat.h vphone_hv_qos.h \
-              vphone_hv_pci_internal.h vphone_hv_sep_internal.h \
+              vphone_hv_pci_internal.h vphone_hv_pci_fs_internal.h vphone_hv_sep_internal.h \
               vphone_hv_gpu_internal.h vphone_hv_ui.h \
               vphone_hv_avp_accel.h vphone_hv_avp_accel_internal.h \
               vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_usb_internal.h vphone_hv_embed.h \
               vphone_hv_unix.h \
-              vphone_hv_blkio.h vphone_hv_blkio_options.h vphone_hv_blkio_internal.h vphone_hv_blkio_core.h
+              vphone_hv_blkio.h vphone_hv_blkio_options.h vphone_hv_blkio_internal.h vphone_hv_blkio_core.h \
+              vphone_hv_blkio_nbd_internal.h
 
 # Disk engine tests. They need no entitlement and no guest:
 #   make test-blkio            plain build, then ASan+UBSan and TSan
@@ -47,7 +53,7 @@ BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
 BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
 BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
 
-.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-code-copies test-qos test-blkio blkbench bench
+.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-sep-mbox test-code-copies test-nvram-bank test-qos test-blkio blkbench bench
 
 all: $(LIB) $(TARGET)
 
@@ -128,12 +134,24 @@ test-shadow-tlbi: $(LIB)
 		Tests/ShadowTLBITests.c $(LIB) $(LDFLAGS) -o $(OUT)/ShadowTLBITests
 	@$(OUT)/ShadowTLBITests
 
+test-sep-mbox: $(LIB)
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/SepMboxTests.c $(LIB) $(LDFLAGS) -o $(OUT)/SepMboxTests
+	@$(OUT)/SepMboxTests
+
 test-code-copies:
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -g -fsanitize=address,undefined -std=c11 -mmacosx-version-min=15.2 \
 		-Dhv_vm_map=fake_vm_map -Dhv_vm_unmap=fake_vm_unmap \
 		Tests/CodeCopyTests.c vphone_hv_shadow.c vphone_hv_xlat.c -o $(OUT)/CodeCopyTests
 	@$(OUT)/CodeCopyTests
+
+test-nvram-bank: $(LIB)
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/NvramBankTests.c $(LIB) $(LDFLAGS) -o $(OUT)/NvramBankTests
+	@$(OUT)/NvramBankTests
 
 test-qos:
 	@mkdir -p $(OUT)
@@ -143,7 +161,7 @@ test-qos:
 
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
-	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/CodeCopyTests $(OUT)/QoSTests $(OUT)/snapshot_tests \
+	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/snapshot_tests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
 	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM)
 

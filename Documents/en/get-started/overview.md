@@ -19,7 +19,7 @@ vphone-cli runs iOS and cloudOS on Apple Silicon Macs for security research, rev
 
 ## Requirements
 
-- A physical Apple Silicon Mac with an M3 chip or newer, running macOS 15.2 or newer. It does not work in a macOS VM. On a Mac with M1 or M2, use a 2.x release; see [Downloads](downloads.md#version-2x).
+- A physical Apple Silicon Mac with an M2 chip or newer, running macOS 15.2 or newer. It does not work in a macOS VM. On a Mac with M1, use a 2.x release; see [Downloads](downloads.md#version-2x).
 - Free disk space. Each VM has a 64 GB virtual disk by default, and firmware takes more.
 - A network connection. Restoring the system fetches signing tickets online.
 - No host security changes. SIP stays fully enabled, with no macOS Recovery step. See [Host Setup](host-setup.md).

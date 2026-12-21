@@ -307,6 +307,7 @@ public enum FirmwarePatchSetCatalog {
         RestoreRamDiskSealPatcher.patchIdentifier,
         "system-apps-cfw-attitude",
         "system-apps-cfw-cellular",
+        "system-apps-cfw-memory_warning",
         FirmwareGuestSystemPatchSet.signInSheets,
         FirmwareGuestSystemPatchSet.followUpGroups,
         "system-backboardd-boot-wirelessperception_lookup",

@@ -21,6 +21,7 @@
 #import "../../VPhoneGuestComponents/Hinge/VPhoneHingeState.h"
 
 #include <dlfcn.h>
+#include <notify.h>
 #include <string.h>
 #include <sys/sysctl.h>
 
@@ -57,7 +58,9 @@ static void vpDeviceHubEvent(void *target, void *refcon, void *sender, VPHIDEven
     uint8_t *data = vpEventData(event, field | 4);
     if (!data || length <= 0) return;
     @autoreleasepool {
-        id control = CFBridgingRelease(vpUnserializeBinary((const char *)data, (size_t)length, kCFAllocatorDefault, 0, NULL));
+        id control = CFBridgingRelease(
+            vpUnserializeBinary((const char *)data, (size_t)length, kCFAllocatorDefault, 0, NULL)
+        );
         if ([control isKindOfClass:NSDictionary.class] &&
             [control[@"provider"] isEqual:@"com.apple.Virtualization.VirtualMachines"])
             vpControlHandler(control);
@@ -91,23 +94,55 @@ bool vp_devicehub_controls_start(void (^handler)(NSDictionary *control)) {
     return true;
 }
 
+static int vpDeviceHubSampleToken(void) {
+    static int token = -1;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (notify_register_check(VP_HINGE_SAMPLE_NOTIFICATION, &token) != NOTIFY_STATUS_OK)
+            token = -1;
+    });
+    return token;
+}
+
 void vp_device_orientation_publish(int deviceOrientation) {
     // Beside the virtual hinge's newest sample, where the device state
     // stand-in in dtdeviceinfod reads the hinge.
     CFPreferencesSetValue(CFSTR("VPhoneDeviceOrientation"), (__bridge CFNumberRef)@(deviceOrientation),
-                          CFSTR("com.apple.backboardd"), CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR("com.apple.backboardd"), CFSTR("mobile"), kCFPreferencesAnyHost);
+                          CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
+    int token = vpDeviceHubSampleToken();
+    if (token >= 0) {
+        uint64_t packed = 0;
+        VPhoneHingeLiveSample live = {0};
+        if (notify_get_state(token, &packed) == NOTIFY_STATUS_OK && VPhoneHingeSampleUnpack(packed, &live)) {
+            live.orientation = deviceOrientation;
+            notify_set_state(token, VPhoneHingeSamplePack(live));
+            notify_post(VP_HINGE_SAMPLE_NOTIFICATION);
+        }
+    }
 }
 
 void vp_hinge_reading_publish(double angleDegrees, int hingeState) {
-    // The sample libvphonehinge writes as the hinge moves (phase 2, between
-    // the ends of a sweep); the hinge itself and its configuration are left
-    // alone.
+    // Publish O(1) live telemetry in notifyd shared memory without a disk sync
+    // per 60 Hz slider frame; cfprefsd still gets an in-memory value for legacy readers.
+    int token = vpDeviceHubSampleToken();
+    if (token >= 0) {
+        uint64_t packed = 0;
+        VPhoneHingeLiveSample live = {0};
+        if (notify_get_state(token, &packed) != NOTIFY_STATUS_OK || !VPhoneHingeSampleUnpack(packed, &live))
+            live = (VPhoneHingeLiveSample){.enabled = YES, .enumerated = YES};
+        live.enabled = YES;
+        live.angle = angleDegrees;
+        live.velocity = 0;
+        live.state = hingeState;
+        live.phase = 2;
+        notify_set_state(token, VPhoneHingeSamplePack(live));
+        notify_post(VP_HINGE_SAMPLE_NOTIFICATION);
+    }
     NSDictionary *latest = @{
         @"angle": @(angleDegrees), @"mechanical_angle": @(angleDegrees), @"velocity": @0,
         @"state": @(hingeState), @"event_phase": @2, @"timestamp": @(NSDate.date.timeIntervalSince1970),
     };
     CFPreferencesSetValue(CFSTR(VP_HINGE_LATEST), (__bridge CFDictionaryRef)latest, CFSTR(VP_HINGE_DOMAIN),
                           CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
 }

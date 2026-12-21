@@ -688,6 +688,24 @@ typedef struct {
     char *json_out;
 } vp_bench_run_ctx_t;
 
+static NSDictionary *benchmarkReport(
+    NSString *profile,
+    double totalSec,
+    NSDictionary *guest,
+    NSDictionary *cpu,
+    NSDictionary *gpu,
+    NSDictionary *storage
+) {
+    return @{
+        @"profile": profile,
+        @"duration_sec": @(totalSec),
+        @"guest": guest,
+        @"cpu": cpu,
+        @"gpu": gpu,
+        @"storage": storage,
+    };
+}
+
 static void *vp_benchmark_worker(void *arg) {
     vp_bench_run_ctx_t *ctx = (vp_bench_run_ctx_t *)arg;
     (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
@@ -777,44 +795,40 @@ static void *vp_benchmark_worker(void *arg) {
 
         double total_sec = vp_ticks_to_sec(mach_absolute_time() - t_all_0);
 
-        NSDictionary *result = @{
-            @"profile": isQuick ? @"quick" : @"standard",
-            @"duration_sec": @(total_sec),
-            @"guest": @{
-                @"machine": vp_sysctl_str("hw.machine"),
-                @"model": vp_sysctl_str("hw.model"),
-                @"os_version": vp_sysctl_str("kern.osproductversion"),
-                @"os_build": vp_sysctl_str("kern.osversion"),
-                @"ncpu": @(ncpu),
-                @"mem_mb": @(vp_sysctl_u64("hw.memsize") >> 20),
-            },
-            @"cpu": @{
-                @"single_core_score": @((int)llround(sc_geo)),
-                @"multi_core_score": @((int)llround(mc_geo)),
-                @"scaling_ratio": @((sc_geo > 0.0) ? (mc_geo / sc_geo) : 0.0),
-                @"single_core": @{
-                    @"aes128_ctr_mibs": @(aes_sc),
-                    @"sha256_mibs": @(sha_sc),
-                    @"lz_compress_mibs": @(lz_sc),
-                    @"sort_mkeys_s": @(sort_sc),
-                    @"neon_gemm_gflops": @(gemm_sc),
-                    @"fft_mflops": @(fft_sc),
-                    @"raytrace_mrays_s": @(ray_sc),
-                },
-                @"multi_core": @{
-                    @"aes128_ctr_mibs": @(aes_mc),
-                    @"sha256_mibs": @(sha_mc),
-                    @"neon_gemm_gflops": @(gemm_mc),
-                    @"raytrace_mrays_s": @(ray_mc),
-                },
-                @"memory": @{
-                    @"stream_bw_gibs": @(mem_bw),
-                    @"pointer_chase_ns": @(mem_lat),
-                },
-            },
-            @"gpu": gpu,
-            @"storage": storage,
+        NSDictionary *guest = @{
+            @"machine": vp_sysctl_str("hw.machine"),
+            @"model": vp_sysctl_str("hw.model"),
+            @"os_version": vp_sysctl_str("kern.osproductversion"),
+            @"os_build": vp_sysctl_str("kern.osversion"),
+            @"ncpu": @(ncpu),
+            @"mem_mb": @(vp_sysctl_u64("hw.memsize") >> 20),
         };
+        NSDictionary *cpu = @{
+            @"single_core_score": @((int)llround(sc_geo)),
+            @"multi_core_score": @((int)llround(mc_geo)),
+            @"scaling_ratio": @((sc_geo > 0.0) ? (mc_geo / sc_geo) : 0.0),
+            @"single_core": @{
+                @"aes128_ctr_mibs": @(aes_sc),
+                @"sha256_mibs": @(sha_sc),
+                @"lz_compress_mibs": @(lz_sc),
+                @"sort_mkeys_s": @(sort_sc),
+                @"neon_gemm_gflops": @(gemm_sc),
+                @"fft_mflops": @(fft_sc),
+                @"raytrace_mrays_s": @(ray_sc),
+            },
+            @"multi_core": @{
+                @"aes128_ctr_mibs": @(aes_mc),
+                @"sha256_mibs": @(sha_mc),
+                @"neon_gemm_gflops": @(gemm_mc),
+                @"raytrace_mrays_s": @(ray_mc),
+            },
+            @"memory": @{
+                @"stream_bw_gibs": @(mem_bw),
+                @"pointer_chase_ns": @(mem_lat),
+            },
+        };
+        NSDictionary *result = benchmarkReport(
+            isQuick ? @"quick" : @"standard", total_sec, guest, cpu, gpu, storage);
 
         NSDictionary *envelope = @{ @"ok": @YES, @"result": result };
         NSData *jdata = [NSJSONSerialization dataWithJSONObject:envelope

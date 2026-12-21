@@ -24,6 +24,19 @@ enum VPhoneFoldPosition: String, CaseIterable {
     }
 }
 
+/// Sweep profile passed to `display.posture`.
+enum VPhoneFoldProfile: String, CaseIterable {
+    case continuous
+    case fade
+
+    var title: String {
+        switch self {
+        case .continuous: String(localized: "Continuous", bundle: VPhoneLocalization.bundle)
+        case .fade: String(localized: "Fade", bundle: VPhoneLocalization.bundle)
+        }
+    }
+}
+
 /// The hinge states SpringBoard's pose override reports, by the number
 /// `display.posture` echoes back.
 enum VPhoneFoldHingeState: Int, CaseIterable {
@@ -70,74 +83,140 @@ struct VPhoneFoldReply {
 
 // MARK: - Model
 
-/// The three-state fold control: a posture write panel, in the shape of
-/// Apple's simulator fold chrome. The guest has no read side for the pose —
-/// the state shown is the latest reply.
+/// The fold posture control: quick screen-state buttons, continuous hinge
+/// angle slider, sweep profile/duration controls, and live feedback synced
+/// from the guest's `foldAngle`.
 @MainActor
 @Observable
 final class VPhoneFoldModel {
+    private enum PendingTarget {
+        case position(VPhoneFoldPosition)
+        case angle(Double)
+    }
+
     let control: VPhoneGuestControl
-    /// Mirrors `control.isConnected`, which is not observable; `run()` keeps it current.
-    var isConnected: Bool
     private(set) var isSending = false
     private(set) var reply: VPhoneFoldReply?
     private(set) var status: VPhoneGuestToolStatus?
 
-    /// The screen state the control drives. A pure control, like the
-    /// simulator's fold buttons: it starts at the pose a guest boots in.
-    var position: VPhoneFoldPosition = .open
+    /// The screen state the control drives. Synced with `control.foldPosition`.
+    var position: VPhoneFoldPosition
+    /// Continuous hinge angle in degrees (`0...180`).
+    var angle: Double
     /// Whether the change sweeps through the angles or swaps at once.
     var animates = true
-    /// Sweep length in seconds. The guest's own default (opening faster than
-    /// closing) is what a closed guest still uses; this panel always names one.
+    /// Sweep length in seconds.
     var duration = 3.0
+    /// Sweep easing profile (`continuous` or `fade`).
+    var profile: VPhoneFoldProfile = .continuous
+
+    @ObservationIgnored private var pendingTarget: PendingTarget?
+    @ObservationIgnored private var isSyncingFromGuest = false
+
+    var isConnected: Bool {
+        control.isConnected
+    }
 
     var canFold: Bool {
-        isConnected && !isSending
+        control.isConnected
     }
 
     init(control: VPhoneGuestControl) {
         self.control = control
-        isConnected = control.isConnected
+        let initialAngle = control.foldAngle ?? VPhoneFoldPosition.open.angle
+        self.angle = initialAngle
+        self.position = control.foldPosition
+            ?? VPhoneFoldPosition.allCases.min { abs($0.angle - initialAngle) < abs($1.angle - initialAngle) }
+            ?? .open
     }
 
-    /// Keeps `isConnected` current while the view is open.
-    func run() async {
-        var observed = control.isConnected
-        isConnected = observed
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(1))
-            let connected = control.isConnected
-            guard connected != observed else { continue }
-            observed = connected
-            isConnected = connected
+    /// Mirrors external fold updates (CLI, DeviceHub, WDA) into the panel when
+    /// no local request is in flight.
+    func syncFromGuest() {
+        guard !isSending, pendingTarget == nil, let guestAngle = control.foldAngle else { return }
+        isSyncingFromGuest = true
+        defer { isSyncingFromGuest = false }
+        if abs(angle - guestAngle) >= 0.5 {
+            angle = guestAngle
+        }
+        let nearest = control.foldPosition
+            ?? VPhoneFoldPosition.allCases.min { abs($0.angle - guestAngle) < abs($1.angle - guestAngle) }
+            ?? .open
+        if position != nearest {
+            position = nearest
         }
     }
 
     func set(_ target: VPhoneFoldPosition) async {
-        guard isConnected, !isSending else { return }
-        isSending = true
-        do {
-            let reply = try await control.setFoldPosition(target, duration: animates ? duration : 0)
-            self.reply = reply
-            isSending = false
-            var message = String(
-                localized: "Folded to \(reply.position.title) — \(Int(reply.angle.rounded()))°.",
-                bundle: VPhoneLocalization.bundle
-            )
-            if !reply.providerRunning {
-                message += " " + String(localized: "The hinge service is off; only the pose changed.", bundle: VPhoneLocalization.bundle)
-            }
-            status = VPhoneGuestToolStatus(message: message, isError: false)
-        } catch {
-            isSending = false
-            status = VPhoneGuestToolStatus(
-                message: String(
-                    localized: "Unable to fold. \(VPhoneControlsModel.guestMessage(error))",
+        guard !isSyncingFromGuest, control.isConnected else { return }
+        angle = target.angle
+        await enqueue(.position(target))
+    }
+
+    func setAngle(_ degrees: Double) async {
+        guard !isSyncingFromGuest, control.isConnected else { return }
+        let clamped = min(max(degrees.rounded(), 0), 180)
+        angle = clamped
+        if let nearest = VPhoneFoldPosition.allCases.min(by: { abs($0.angle - clamped) < abs($1.angle - clamped) }) {
+            isSyncingFromGuest = true
+            position = nearest
+            isSyncingFromGuest = false
+        }
+        await enqueue(.angle(clamped))
+    }
+
+    private func enqueue(_ target: PendingTarget) async {
+        pendingTarget = target
+        guard !isSending else { return }
+        await drainPending()
+    }
+
+    private func drainPending() async {
+        while let next = pendingTarget {
+            pendingTarget = nil
+            guard control.isConnected else { break }
+            isSending = true
+            do {
+                let sweepDuration: Double? = animates ? duration : 0
+                let sweepProfile: VPhoneFoldProfile? = animates ? profile : nil
+                let reply: VPhoneFoldReply
+                switch next {
+                case let .position(target):
+                    reply = try await control.setFoldPosition(
+                        target,
+                        duration: sweepDuration,
+                        profile: sweepProfile,
+                    )
+                case let .angle(degrees):
+                    reply = try await control.setFoldAngle(
+                        degrees,
+                        duration: sweepDuration,
+                        profile: sweepProfile,
+                    )
+                }
+                self.reply = reply
+                isSyncingFromGuest = true
+                angle = reply.angle
+                position = reply.position
+                isSyncingFromGuest = false
+                var message = String(
+                    localized: "Folded to \(reply.position.title) — \(Int(reply.angle.rounded()))°.",
                     bundle: VPhoneLocalization.bundle
-                ),
-                isError: true,
-            )
+                )
+                if !reply.providerRunning {
+                    message += " " + String(localized: "The hinge service is off; only the pose changed.", bundle: VPhoneLocalization.bundle)
+                }
+                status = VPhoneGuestToolStatus(message: message, isError: false)
+            } catch {
+                status = VPhoneGuestToolStatus(
+                    message: String(
+                        localized: "Unable to fold. \(VPhoneControlsModel.guestMessage(error))",
+                        bundle: VPhoneLocalization.bundle
+                    ),
+                    isError: true,
+                )
+            }
+            isSending = false
         }
     }
 }

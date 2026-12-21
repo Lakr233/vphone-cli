@@ -42,7 +42,8 @@ typedef struct {
 /// The client's event when it is DeviceHub's hinge slider: a host-control
 /// vendor event whose dictionary names the VM provider, the slider, and a
 /// value of 0–180 degrees. Anything else is nil and left to the server.
-static inline id VPhoneHingeClientSliderEvent(NSData *eventData, const VPhoneHingeEventReader *reader) {
+static inline id VPhoneHingeClientSliderEventAngle(NSData *eventData, const VPhoneHingeEventReader *reader,
+                                                   double *outDegrees) {
     id serialized = [NSPropertyListSerialization propertyListWithData:eventData options:0 format:NULL error:NULL];
     if (![serialized isKindOfClass:NSData.class])
         return nil;
@@ -67,5 +68,13 @@ static inline id VPhoneHingeClientSliderEvent(NSData *eventData, const VPhoneHin
         !VPhoneHingeNumber(control[@"value"]))
         return nil;
     double degrees = [control[@"value"] doubleValue];
-    return isfinite(degrees) && degrees >= 0 && degrees <= 180 ? event : nil;
+    if (!isfinite(degrees) || degrees < 0 || degrees > 180)
+        return nil;
+    if (outDegrees)
+        *outDegrees = degrees;
+    return event;
+}
+
+static inline id VPhoneHingeClientSliderEvent(NSData *eventData, const VPhoneHingeEventReader *reader) {
+    return VPhoneHingeClientSliderEventAngle(eventData, reader, NULL);
 }

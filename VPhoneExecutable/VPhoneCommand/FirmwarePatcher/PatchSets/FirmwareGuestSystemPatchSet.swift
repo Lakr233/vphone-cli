@@ -68,6 +68,7 @@ public enum FirmwareGuestSystemPatchSet {
     public static let hinge = "system-backboardd-cfw-hinge"
     public static let foldGuard = "system-springboard-cfw-fold_guard"
     public static let foldDisplay = "system-springboard-cfw-fold_display"
+    public static let memoryWarning = "system-apps-cfw-memory_warning"
     public static let attitude = "system-apps-cfw-attitude"
     public static let cellular = "system-apps-cfw-cellular"
     public static let followUpGroups = "system-preferences-cfw-followup_groups"
@@ -1228,6 +1229,14 @@ public enum FirmwareGuestSystemPatchSet {
             ),
 
             VPhonePatchDeclaration(
+                identifier: memoryWarning,
+                title: "Simulate Memory Warning",
+                summary: "Delivers a UIKit memory warning to the active app without increasing memory pressure.",
+                target: .guestFile(path: "/usr/lib/libvphonememorywarning.dylib"),
+                applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 18, minor: 0)),
+            ),
+
+            VPhonePatchDeclaration(
                 identifier: attitude,
                 title: "Device attitude simulation",
                 summary: "Installs libvphoneattitude.dylib, loaded by SystemHook into apps outside system UI services such as SpringBoard. Supplies a stationary Core Motion pose configured through vphoned, with polling and callback updates in all four attitude reference frames. The motion panels control linear acceleration, angular velocity and the reference magnetic field for raw and fused samples. Disabling motion simulation restores native motion. CMAltimeter supplies barometric pressure and relative altitude from the first sample of each simulated subscription. Removing the library reverts the hook on app relaunch.",
@@ -1238,7 +1247,7 @@ public enum FirmwareGuestSystemPatchSet {
             VPhonePatchDeclaration(
                 identifier: cellular,
                 title: "Cellular services simulation",
-                summary: "Simulates two cellular services in apps without changing network routing. On iOS 27.2 this also updates Settings and the status bar.",
+                summary: "Simulates up to two cellular services across apps, Settings and the status bar on iOS and iPadOS 18+, enabled by default on iPhone and cellular iPad models without changing network routing.",
                 target: .guestFile(path: "/usr/lib/libvphonecellular.dylib"),
                 applicability: VPhonePatchApplicability(iOSBase: .atLeast(major: 18, minor: 0)),
             ),

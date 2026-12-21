@@ -299,12 +299,15 @@ void     vphone_hv_sync_cpu_shadow_sprr(vphone_hv_ap_cpu_t *cpu, uint64_t root_p
 void     vphone_hv_mmu_reset(void);
 
 /* vphone_hv_trap.c */
-void vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, uint32_t rt,
-                                uint32_t op0, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint64_t pc);
-bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t imm, uint64_t pc);
-void vphone_hv_trap_reset(void);
-void vphone_hv_uart_flush(void);
-void vphone_hv_uart_observe_char(char ch);
+void     vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, uint32_t rt,
+                                    uint32_t op0, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint64_t pc);
+void     vphone_hv_sptm_on_genter(vphone_hv_ap_cpu_t *cpu, uint32_t gimm, uint64_t pc,
+                                  uint64_t tid, uint64_t x16, uint64_t x0, uint64_t x1, uint64_t x2);
+uint32_t vphone_hv_sptm_on_gexit(vphone_hv_ap_cpu_t *cpu, uint64_t tid, uint64_t elr_gl1);
+bool     vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t imm, uint64_t pc);
+void     vphone_hv_trap_reset(void);
+void     vphone_hv_uart_flush(void);
+void     vphone_hv_uart_observe_char(char ch);
 
 /* vphone_hv_vcpu.c */
 void vphone_hv_kick_all_ap(void);

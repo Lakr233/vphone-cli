@@ -81,6 +81,9 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
     public let productName: String
     /// The guest display: a device panel, or a provisional virtual canvas.
     public let screen: VPhoneVirtualMachineManifest.ScreenConfig
+    /// Whether this hardware model includes cellular radio hardware (every iPhone
+    /// and the Wi-Fi + Cellular iPad models).
+    public let hasCellular: Bool
 
     public init(
         family: Family,
@@ -88,12 +91,14 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         deviceClass: String,
         productName: String,
         screen: VPhoneVirtualMachineManifest.ScreenConfig,
+        hasCellular: Bool? = nil,
     ) {
         self.family = family
         self.productType = productType
         self.deviceClass = deviceClass
         self.productName = productName
         self.screen = screen
+        self.hasCellular = hasCellular ?? (family == .iPhone)
     }
 
     public var isPad: Bool {
@@ -232,6 +237,7 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         width: Int,
         height: Int,
         pixelsPerInch: Int = 264,
+        hasCellular: Bool = false,
     ) -> VPhoneGuestDevice {
         VPhoneGuestDevice(
             family: .iPad,
@@ -239,25 +245,42 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
             deviceClass: deviceClass,
             productName: productName,
             screen: .init(width: width, height: height, pixelsPerInch: pixelsPerInch, scale: 2.0),
+            hasCellular: hasCellular,
         )
     }
 
     /// iPad mini (A17 Pro): 8.3-inch, 1488x2266 at 326 ppi, 744x1133 points.
     public static let iPad16_1 = iPad("iPad16,1", "j410ap", "iPad mini (A17 Pro)", width: 1488, height: 2266, pixelsPerInch: 326)
+    /// iPad mini (A17 Pro, Wi-Fi + Cellular): 8.3-inch, 1488x2266 at 326 ppi, 744x1133 points.
+    public static let iPad16_2 = iPad("iPad16,2", "j411ap", "iPad mini (A17 Pro, Wi-Fi + Cellular)", width: 1488, height: 2266, pixelsPerInch: 326, hasCellular: true)
     /// iPad (A16): 11-inch, 1640x2360, 820x1180 points.
     public static let iPad15_7 = iPad("iPad15,7", "j481ap", "iPad (A16)", width: 1640, height: 2360)
+    /// iPad (A16, Wi-Fi + Cellular): 11-inch, 1640x2360, 820x1180 points.
+    public static let iPad15_8 = iPad("iPad15,8", "j482ap", "iPad (A16, Wi-Fi + Cellular)", width: 1640, height: 2360, hasCellular: true)
     /// iPad Air 11-inch (M3): 1640x2360, 820x1180 points.
     public static let iPad15_3 = iPad("iPad15,3", "j607ap", "iPad Air 11-inch (M3)", width: 1640, height: 2360)
+    /// iPad Air 11-inch (M3, Wi-Fi + Cellular): 1640x2360, 820x1180 points.
+    public static let iPad15_4 = iPad("iPad15,4", "j608ap", "iPad Air 11-inch (M3, Wi-Fi + Cellular)", width: 1640, height: 2360, hasCellular: true)
     /// iPad Air 13-inch (M3): 2048x2732, 1024x1366 points.
     public static let iPad15_5 = iPad("iPad15,5", "j637ap", "iPad Air 13-inch (M3)", width: 2048, height: 2732)
+    /// iPad Air 13-inch (M3, Wi-Fi + Cellular): 2048x2732, 1024x1366 points.
+    public static let iPad15_6 = iPad("iPad15,6", "j638ap", "iPad Air 13-inch (M3, Wi-Fi + Cellular)", width: 2048, height: 2732, hasCellular: true)
     /// iPad Pro 11-inch (M4): 1668x2420, 834x1210 points.
     public static let iPad16_3 = iPad("iPad16,3", "j717ap", "iPad Pro 11-inch (M4)", width: 1668, height: 2420)
+    /// iPad Pro 11-inch (M4, Wi-Fi + Cellular): 1668x2420, 834x1210 points.
+    public static let iPad16_4 = iPad("iPad16,4", "j718ap", "iPad Pro 11-inch (M4, Wi-Fi + Cellular)", width: 1668, height: 2420, hasCellular: true)
     /// iPad Pro 13-inch (M4): 2064x2752, 1032x1376 points.
     public static let iPad16_5 = iPad("iPad16,5", "j720ap", "iPad Pro 13-inch (M4)", width: 2064, height: 2752)
+    /// iPad Pro 13-inch (M4, Wi-Fi + Cellular): 2064x2752, 1032x1376 points.
+    public static let iPad16_6 = iPad("iPad16,6", "j721ap", "iPad Pro 13-inch (M4, Wi-Fi + Cellular)", width: 2064, height: 2752, hasCellular: true)
     /// iPad Pro 11-inch (M5): 1668x2420, 834x1210 points.
     public static let iPad17_1 = iPad("iPad17,1", "j817ap", "iPad Pro 11-inch (M5)", width: 1668, height: 2420)
+    /// iPad Pro 11-inch (M5, Wi-Fi + Cellular): 1668x2420, 834x1210 points.
+    public static let iPad17_2 = iPad("iPad17,2", "j818ap", "iPad Pro 11-inch (M5, Wi-Fi + Cellular)", width: 1668, height: 2420, hasCellular: true)
     /// iPad Pro 13-inch (M5): 2064x2752, 1032x1376 points.
     public static let iPad17_3 = iPad("iPad17,3", "j820ap", "iPad Pro 13-inch (M5)", width: 2064, height: 2752)
+    /// iPad Pro 13-inch (M5, Wi-Fi + Cellular): 2064x2752, 1032x1376 points.
+    public static let iPad17_4 = iPad("iPad17,4", "j821ap", "iPad Pro 13-inch (M5, Wi-Fi + Cellular)", width: 2064, height: 2752, hasCellular: true)
 
     /// Apple TV HD donor; the documented 26.4 beta pairing boots
     /// with explicit TV patches. No general catalog pairing is advertised.
@@ -381,28 +404,21 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         iPhone18_3, iPhone18_4, iPhone18_1, iPhone18_2, iPhone18_5,
         iPhone19_2, iPhone19_4,
         iPhone11_6, iPhone14_6, iPhone15_4, iPhone15_2,
-        iPad16_1,
-        iPad15_7,
-        iPad15_3, iPad15_5,
-        iPad16_3, iPad16_5,
-        iPad17_1, iPad17_3,
+        iPad16_1, iPad16_2,
+        iPad15_7, iPad15_8,
+        iPad15_3, iPad15_4, iPad15_5, iPad15_6,
+        iPad16_3, iPad16_4, iPad16_5, iPad16_6,
+        iPad17_1, iPad17_2, iPad17_3, iPad17_4,
         appleTV5_3, appleTV14_1, appleTV18_1,
         audioAccessory5_1, homeAccessory17_1, homeAccessory17_2,
         watch7_18,
         realityDevice14_1,
     ]
 
-    /// Cellular models that ship in the same IPSW as a known Wi-Fi model and map
-    /// onto it: the VM has no baseband, so it gets the Wi-Fi identity.
+    /// Regional hardware variants that ship in the same IPSW as a known model
+    /// and share its identity (China dual-SIM iPhone XS Max).
     static let aliases: [String: String] = [
         "iPhone11,4": "iPhone11,6",
-        "iPad16,2": "iPad16,1",
-        "iPad15,4": "iPad15,3",
-        "iPad15,6": "iPad15,5",
-        "iPad16,4": "iPad16,3",
-        "iPad16,6": "iPad16,5",
-        "iPad17,2": "iPad17,1",
-        "iPad17,4": "iPad17,3",
     ]
 
     /// The device a VM has when its configuration names none: every VM made

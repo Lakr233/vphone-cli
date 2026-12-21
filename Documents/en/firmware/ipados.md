@@ -57,15 +57,23 @@ The manual stages are the same as for an iPhone guest: `vm new`, `fw prepare`, `
 | Product | Model | Board | Panel | Points @2x |
 | --- | --- | --- | --- | --- |
 | `iPad16,1` | iPad mini (A17 Pro) | J410AP | 1488x2266 @ 326 ppi | 744x1133 |
+| `iPad16,2` | iPad mini (A17 Pro, Wi-Fi + Cellular) | J411AP | 1488x2266 @ 326 ppi | 744x1133 |
 | `iPad15,7` | iPad (A16) | J481AP | 1640x2360 @ 264 ppi | 820x1180 |
+| `iPad15,8` | iPad (A16, Wi-Fi + Cellular) | J482AP | 1640x2360 @ 264 ppi | 820x1180 |
 | `iPad15,3` | iPad Air 11-inch (M3) | J607AP | 1640x2360 @ 264 ppi | 820x1180 |
+| `iPad15,4` | iPad Air 11-inch (M3, Wi-Fi + Cellular) | J608AP | 1640x2360 @ 264 ppi | 820x1180 |
 | `iPad15,5` | iPad Air 13-inch (M3) | J637AP | 2048x2732 @ 264 ppi | 1024x1366 |
+| `iPad15,6` | iPad Air 13-inch (M3, Wi-Fi + Cellular) | J638AP | 2048x2732 @ 264 ppi | 1024x1366 |
 | `iPad16,3` | iPad Pro 11-inch (M4) | J717AP | 1668x2420 @ 264 ppi | 834x1210 |
+| `iPad16,4` | iPad Pro 11-inch (M4, Wi-Fi + Cellular) | J718AP | 1668x2420 @ 264 ppi | 834x1210 |
 | `iPad16,5` | iPad Pro 13-inch (M4) | J720AP | 2064x2752 @ 264 ppi | 1032x1376 |
+| `iPad16,6` | iPad Pro 13-inch (M4, Wi-Fi + Cellular) | J721AP | 2064x2752 @ 264 ppi | 1032x1376 |
 | `iPad17,1` | iPad Pro 11-inch (M5) | J817AP | 1668x2420 @ 264 ppi | 834x1210 |
+| `iPad17,2` | iPad Pro 11-inch (M5, Wi-Fi + Cellular) | J818AP | 1668x2420 @ 264 ppi | 834x1210 |
 | `iPad17,3` | iPad Pro 13-inch (M5) | J820AP | 2064x2752 @ 264 ppi | 1032x1376 |
+| `iPad17,4` | iPad Pro 13-inch (M5, Wi-Fi + Cellular) | J821AP | 2064x2752 @ 264 ppi | 1032x1376 |
 
-The cellular models (`iPad16,2`, `iPad15,4`, `iPad15,6`, `iPad16,4`, `iPad16,6`, `iPad17,2`, `iPad17,4`) share their Wi-Fi twin's IPSW and run as it: the VM has no baseband. `iPad15,8` ships in an IPSW of its own without the Wi-Fi board and is not supported.
+All eight Wi-Fi + Cellular models are supported as distinct `--device` targets using their own board device trees (sharing IPSWs with their Wi-Fi counterparts except `iPad15,8`, which ships its own IPSW). Because the VM has no physical baseband, cellular iPad guests enable simulated Cellular Data by default (Line 1 on 5G SA, without changing network routing), whereas Wi-Fi models keep cellular simulation off by default.
 
 Tested pairings are in [Compatibility](compatibility.md#ipados).
 

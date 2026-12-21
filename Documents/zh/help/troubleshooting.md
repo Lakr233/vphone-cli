@@ -4,13 +4,13 @@
 
 ## `host preflight` 失败，或虚拟机无法启动
 
-vphone 只能在搭载 M3 或更新芯片、运行 macOS 15.2 或更新版本的实体 Mac 上运行。从你使用的 `VPhone.bundle` 中运行预检：
+vphone 只能在搭载 M2 或更新芯片、运行 macOS 15.2 或更新版本的实体 Mac 上运行。从你使用的 `VPhone.bundle` 中运行预检：
 
 ```sh
 vphone-cli host preflight
 ```
 
-它会指出缺少什么。`vphone-hv` 无法在搭载 M1 或 M2 的 Mac 上运行，也无法在 macOS 虚拟机中运行。搭载 M1 或 M2 的 Mac 请使用 2.x 版本，见[下载](../get-started/downloads.md#2x-版本)。如果 `vphone-hv` 缺少 `com.apple.security.hypervisor` 授权，说明 bundle 已损坏或被重新签名；请重新安装 bundle。
+它会指出缺少什么。`vphone-hv` 不会在搭载 M1 的 Mac 上启动，也无法在 macOS 虚拟机中运行。搭载 M1 的 Mac 请使用 2.x 版本，见[下载](../get-started/downloads.md#2x-版本)。如果 `vphone-hv` 缺少 `com.apple.security.hypervisor` 授权，说明 bundle 已损坏或被重新签名；请重新安装 bundle。
 
 ## `vm create` 打印了 vphoned 成功信息，但没有虚拟机在运行
 

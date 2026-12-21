@@ -288,25 +288,36 @@ final class VPhoneBatteryController {
         syncLowPowerModeIfConnected()
     }
 
+    private var needsLowPowerSync = false
+
     private func syncLowPowerModeIfConnected() {
         guard hasInternalBattery, syncWithHost, supportsLowPowerModeSync else { return }
-        guard isGuestConnected?() == true, let applyLowPower = applyLowPowerModeToGuest else { return }
-        let enabled = readHostLowPowerMode()
+        guard isGuestConnected?() == true, applyLowPowerModeToGuest != nil else { return }
+        needsLowPowerSync = true
+        guard lowPowerSyncTask == nil else { return }
         let generation = bindGeneration
-        lowPowerSyncTask?.cancel()
         lowPowerSyncTask = Task { @MainActor [weak self] in
-            do {
-                try await applyLowPower(enabled)
-                guard !Task.isCancelled,
-                      let self,
-                      self.bindGeneration == generation,
-                      self.syncWithHost
-                else { return }
-                self.onStateChange?()
-                print("[battery] sync LPM: \(enabled)")
-            } catch {
-                guard !Task.isCancelled else { return }
-                print("[battery] sync LPM failed: \(error)")
+            defer { self?.lowPowerSyncTask = nil }
+            while let self, !Task.isCancelled, self.needsLowPowerSync,
+                  self.bindGeneration == generation,
+                  self.hasInternalBattery, self.syncWithHost,
+                  self.isGuestConnected?() == true,
+                  let applyLowPower = self.applyLowPowerModeToGuest
+            {
+                self.needsLowPowerSync = false
+                let enabled = self.readHostLowPowerMode()
+                do {
+                    try await applyLowPower(enabled)
+                    guard !Task.isCancelled,
+                          self.bindGeneration == generation,
+                          self.syncWithHost
+                    else { return }
+                    self.onStateChange?()
+                    print("[battery] sync LPM: \(enabled)")
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    print("[battery] sync LPM failed: \(error)")
+                }
             }
         }
     }

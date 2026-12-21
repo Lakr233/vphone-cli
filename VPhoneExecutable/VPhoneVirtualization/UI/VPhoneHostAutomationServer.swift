@@ -92,7 +92,7 @@ import VPhoneCoreKit
 /// `"screen":true`.
 @MainActor
 class VPhoneHostAutomationServer {
-    private enum HostControlError: Error, CustomStringConvertible {
+    enum HostControlError: Error, CustomStringConvertible {
         case guestNotConnected
         case guestTouchUnavailable
         case inputGeometryUnavailable
@@ -106,19 +106,19 @@ class VPhoneHostAutomationServer {
         }
     }
 
-    private let socketPath: String
-    private var listenFD: Int32 = -1
-    private var isStopped = false
-    private var inFlightTasks: [UUID: Task<Void, Never>] = [:]
-    private let acceptQueue = DispatchQueue(label: "vphone.hostcontrol.accept")
-    private nonisolated static let clientQueue = DispatchQueue(
+    let socketPath: String
+    var listenFD: Int32 = -1
+    var isStopped = false
+    var inFlightTasks: [UUID: Task<Void, Never>] = [:]
+    let acceptQueue = DispatchQueue(label: "vphone.hostcontrol.accept")
+    nonisolated static let clientQueue = DispatchQueue(
         label: "vphone.hostcontrol.client",
         attributes: .concurrent,
     )
 
-    private weak var captureView: VPhoneVirtualMachineView?
-    private var screenRecorder = VPhoneScreenRecorder()
-    private weak var control: VPhoneGuestControl?
+    weak var captureView: VPhoneVirtualMachineView?
+    var screenRecorder: VPhoneScreenRecorder!
+    weak var control: VPhoneGuestControl?
     /// For the `network` command; nil until the VM exists.
     weak var virtualMachine: VPhoneVirtualMachine?
     /// For the `battery` command; nil in DFU mode or before the VM exists.
@@ -129,135 +129,22 @@ class VPhoneHostAutomationServer {
 
     /// Matches vphoned's JSON body limit, so an `rpc` line is never refused
     /// here that the guest would accept.
-    private nonisolated static let maximumRequestLength = 1 << 20
+    nonisolated static let maximumRequestLength = 1 << 20
 
     /// Screen pixel dimensions for coordinate mapping.
-    private var screenWidth: Int = 1290
-    private var screenHeight: Int = 2796
+    var screenWidth: Int = 1290
+    var screenHeight: Int = 2796
 
     /// Compact screenshot scale factor (1/3 = 430x932).
-    private static let compactScale = 3
+    static let compactScale = 3
 
     init(socketPath: String) {
         self.socketPath = socketPath
     }
 
-    /// `captureView` is nil for a headless launch.
-    @discardableResult
-    func start(
-        captureView: VPhoneVirtualMachineView?,
-        screenRecorder: VPhoneScreenRecorder,
-        control: VPhoneGuestControl,
-        screenWidth: Int,
-        screenHeight: Int,
-    ) -> Bool {
-        self.captureView = captureView
-        self.screenRecorder = screenRecorder
-        self.control = control
-        self.screenWidth = screenWidth
-        self.screenHeight = screenHeight
-
-        isStopped = false
-        unlink(socketPath)
-
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            print("[hostctl] failed to create socket: \(String(cString: strerror(errno)))")
-            return false
-        }
-
-        // A machine deep in the library (a template being built) has a path
-        // longer than sun_path; it is bound through a short link to its folder.
-        let bindResult: Int32? = VPhoneUnixSocket.withAddressablePath(socketPath) { path in
-            var addr = sockaddr_un()
-            addr.sun_family = sa_family_t(AF_UNIX)
-            let pathBytes = path.utf8CString
-            guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return nil }
-            withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-                ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { dst in
-                    for (i, byte) in pathBytes.enumerated() {
-                        dst[i] = byte
-                    }
-                }
-            }
-            let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
-            return withUnsafePointer(to: &addr) { ptr in
-                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                    bind(fd, sockPtr, addrLen)
-                }
-            }
-        }
-        guard let bindResult else {
-            print("[hostctl] socket path too long")
-            close(fd)
-            return false
-        }
-        guard bindResult == 0 else {
-            print("[hostctl] bind failed: \(String(cString: strerror(errno)))")
-            close(fd)
-            return false
-        }
-
-        guard listen(fd, SOMAXCONN) == 0 else {
-            print("[hostctl] listen failed: \(String(cString: strerror(errno)))")
-            close(fd)
-            return false
-        }
-
-        listenFD = fd
-        print("[hostctl] listening on \(socketPath)")
-
-        let capturedFD = fd
-        acceptQueue.async { [weak self] in
-            Self.acceptLoop(listenFD: capturedFD, controller: self)
-        }
-        return true
-    }
-
-    func stop() {
-        isStopped = true
-        if listenFD >= 0 {
-            // Wake the blocked accept before a VM restart creates a new socket.
-            shutdown(listenFD, SHUT_RDWR)
-            close(listenFD)
-            listenFD = -1
-        }
-        unlink(socketPath)
-    }
-
-    /// Stops accepting new connections and awaits any in-flight command tasks
-    /// (e.g. screenshots or direct-mapped memory dumps) before tearing down the VM.
-    func stopAndDrain() async {
-        stop()
-        while !inFlightTasks.isEmpty {
-            let pending = Array(inFlightTasks.values)
-            for task in pending {
-                await task.value
-            }
-        }
-    }
-
-    private func handleClientCommand(fd: Int32, line: String) {
-        let taskID = UUID()
-        let task = Task { @MainActor [weak self] in
-            defer { self?.inFlightTasks.removeValue(forKey: taskID) }
-            let response: Data
-            if let self, !self.isStopped {
-                response = await self.respond(to: line)
-            } else {
-                response = Self.reply(ok: false, error: "host control stopped")
-            }
-            Self.clientQueue.async {
-                Self.write(response, to: fd)
-                close(fd)
-            }
-        }
-        inFlightTasks[taskID] = task
-    }
-
     // MARK: - Commands
 
-    private func respond(to line: String) async -> Data {
+    func respond(to line: String) async -> Data {
         guard let data = line.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = json["t"] as? String
@@ -278,10 +165,6 @@ class VPhoneHostAutomationServer {
 
         do {
             switch type {
-            case "ping":
-                try await connectedControl().sendPing()
-                return Self.reply(ok: true)
-
             case "screenshot":
                 return try await screenshotReply(json)
 
@@ -312,283 +195,38 @@ class VPhoneHostAutomationServer {
                 }
                 try await swipe(x1: x1, y1: y1, x2: x2, y2: y2, durationMs: json["ms"] as? Int ?? 300)
 
-            case "key":
-                guard let name = json["name"] as? String else {
-                    return Self.reply(
-                        ok: false,
-                        error: "key requires name (home/power/volup/voldown, or a keyboard key such as return or cmd+v)",
-                    )
-                }
-                try await pressKey(name)
-
-            case "hostkey":
-                guard let keys = json["keys"] as? String else {
-                    return Self.reply(ok: false, error: "hostkey requires keys, such as ctrl+space, fn, esc or vk:0x66")
-                }
-                guard let view = windowedView else {
-                    return Self.reply(ok: false, error: "hostkey needs a VM window; this launch is headless")
-                }
-                try await VPhoneHostKeyEvents.press(keys, in: view)
-
-            case "type":
-                guard let text = json["text"] as? String else {
-                    return Self.reply(ok: false, error: "type requires text")
-                }
-                try await connectedControl().clipboardSet(text: text)
-                // Not a copy the user made, so leaving the window does not
-                // put it on the Mac clipboard.
-                captureView?.clipboardSync?.adoptGuestClipboard()
-
-            case "rpc":
-                guard let method = json["method"] as? String, !method.isEmpty else {
-                    return Self.reply(ok: false, error: "rpc requires method (a vphoned method such as input.key)")
-                }
-                guard let params = (json["params"] ?? [String: Any]()) as? [String: Any] else {
-                    return Self.reply(ok: false, error: "rpc params must be an object")
-                }
-                let result: [String: Any]
-                do {
-                    result = try await connectedControl().rpcAfterQueuedInput(method, params: params)
-                } catch let failure as VPhoneGuestControl.GuestRPCFailure {
-                    // `error` stays the message older clients read.
-                    return Self.reply(ok: false, error: failure.message, guestError: failure.body)
-                }
-                let wantRPCScreen = json["screen"] as? Bool ?? false
-                let image = wantRPCScreen ? await settledCompactScreenshot(delayMs: screenDelay) : nil
-                return Self.reply(ok: true, image: image, result: result)
-
-            case "push":
-                guard let local = json["local"] as? String, local.hasPrefix("/"),
-                      var path = json["path"] as? String, path.hasPrefix("/")
-                else {
-                    return Self.reply(ok: false, error: "push requires local (an absolute host path) and path (an absolute guest path)")
-                }
-                var status = stat()
-                guard stat(local, &status) == 0, status.st_mode & S_IFMT == S_IFREG else {
-                    return Self.reply(ok: false, error: "push: \(local) is not a readable regular file")
-                }
-                if path.hasSuffix("/") {
-                    path += (local as NSString).lastPathComponent
-                }
-                // The host file's permissions unless the request names others,
-                // so a pushed executable stays executable.
-                let mode = json["mode"] as? String ?? String(status.st_mode & 0o777, radix: 8)
-                let size = try await connectedControl().pushFile(
-                    from: URL(fileURLWithPath: local), to: path, permissions: mode,
-                )
-                return Self.reply(ok: true, result: ["path": path, "local": local, "size": size])
-
-            case "pull":
-                guard let path = json["path"] as? String, path.hasPrefix("/"),
-                      let local = json["local"] as? String, local.hasPrefix("/")
-                else {
-                    return Self.reply(ok: false, error: "pull requires path (an absolute guest path) and local (an absolute host path)")
-                }
-                var destination = URL(fileURLWithPath: local)
-                var isDirectory: ObjCBool = false
-                if FileManager.default.fileExists(atPath: local, isDirectory: &isDirectory), isDirectory.boolValue {
-                    destination.appendPathComponent((path as NSString).lastPathComponent)
-                }
-                let size = try await connectedControl().pullFile(path, to: destination)
-                return Self.reply(ok: true, result: ["path": path, "local": destination.path, "size": size])
-
-            case "network.conditioner":
-                guard let conditioner = virtualMachine?.networkConditioner else {
-                    return Self.reply(ok: false, error: "no active network device")
-                }
-                if let raw = json["settings"] {
-                    guard let settings = raw as? [String: Any], conditioner.update(settings) else {
-                        return Self.reply(ok: false, error: "invalid network conditioner settings")
-                    }
-                }
-                return Self.reply(ok: true, result: conditioner.status)
-
-            case "network":
-                guard let virtualMachine else {
-                    return Self.reply(ok: false, error: "the VM is not running")
-                }
-                if let link = json["link"] as? String {
-                    guard link == "up" || link == "down" else {
-                        return Self.reply(ok: false, error: "link must be up or down")
-                    }
-                    try virtualMachine.setNetworkLink(up: link == "up")
-                }
-                return Self.reply(ok: true, result: virtualMachine.networkStatus)
-
-            case "balloon":
-                guard let virtualMachine else {
-                    return Self.reply(ok: false, error: "the VM is not running")
-                }
-                let targetMB = (json["target_mb"] as? NSNumber)?.intValue
-                let minMB = (json["min_mb"] as? NSNumber)?.intValue
-                let clearMin = (json["clear_min"] as? Bool) ?? false
-                let auto = json["auto"] as? Bool
-                let reclaimNow = (json["reclaim_now"] as? Bool) ?? false
-                if targetMB != nil || minMB != nil || clearMin || auto != nil || reclaimNow {
-                    let updated = try await virtualMachine.applyBalloonControl(
-                        targetMB: targetMB,
-                        minMB: minMB,
-                        clearMin: clearMin,
-                        auto: auto,
-                        reclaimNow: reclaimNow,
-                    )
-                    return Self.reply(ok: true, result: updated)
-                }
-                return Self.reply(ok: true, result: virtualMachine.balloonStatus)
-
-            case "battery":
-                guard virtualMachine != nil else {
-                    return Self.reply(ok: false, error: "the VM is not running")
-                }
-                guard let batteryController else {
-                    let hasMutation = json["sync"] != nil
-                        || json["charge"] != nil
-                        || json["external_power"] != nil
-                        || json["charging"] != nil
-                    if hasMutation {
-                        return Self.reply(ok: false, error: "synthetic battery control is unavailable in DFU mode")
-                    }
-                    return Self.reply(ok: true, result: [
-                        "has_battery": false,
-                        "dfu": true,
-                        "sync_with_host": false,
-                    ])
-                }
-                let updated = try batteryController.applyAutomationCommand(json)
-                return Self.reply(ok: true, result: updated)
-
-            case "pause", "resume":
-                guard let virtualMachine else {
-                    return Self.reply(ok: false, error: "the VM is not running")
-                }
-                if type == "pause" {
-                    try await virtualMachine.pause()
-                } else {
-                    try await virtualMachine.resume()
-                }
-                return Self.reply(ok: true, result: virtualMachine.pauseStatus)
-
-            case "snapshot.save":
-                guard let virtualMachine else {
-                    return Self.reply(ok: false, error: "the VM is not running")
-                }
-                guard let path = json["path"] as? String, path.hasPrefix("/") else {
-                    return Self.reply(ok: false, error: "snapshot.save requires an absolute path")
-                }
-                let exitAfter = (json["exit"] as? Bool) ?? false
-                let overwrite = (json["overwrite"] as? Bool) ?? false
-                try await virtualMachine.snapshotSave(to: path, overwrite: overwrite, keepPausedForExit: exitAfter)
-                if exitAfter {
-                    let requestExit = onRequestImmediateExit
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        if let requestExit {
-                            requestExit()
-                        } else {
-                            NSApp.terminate(nil)
-                        }
-                    }
-                }
-                return Self.reply(ok: true, result: ["path": path, "exit": exitAfter, "overwrite": overwrite])
-
-            case "memory.dump":
-                guard let virtualMachine else {
-                    return Self.reply(ok: false, error: "the VM is not running")
-                }
-                guard let path = json["path"] as? String, path.hasPrefix("/") else {
-                    return Self.reply(
-                        ok: false,
-                        error: "memory.dump requires path (an absolute host path for a new folder)",
-                    )
-                }
-                let machine = URL(fileURLWithPath: socketPath).deletingLastPathComponent().lastPathComponent
-                let dump = try await VPhonePhysicalMemoryDump.save(
-                    from: virtualMachine,
-                    machineName: machine,
-                    to: URL(fileURLWithPath: path).standardizedFileURL,
-                )
-                return Self.reply(ok: true, path: dump.folder.path, result: [
-                    "file": dump.file.path,
-                    "bytes": dump.bytes,
-                    "stored_bytes": dump.storedBytes,
-                    "paused_seconds": VPhoneMemoryDump.tenths(dump.pausedSeconds),
-                ].merging(dump.resumeFailure.map { ["resume_error": $0] } ?? [:]) { $1 })
-
-            case "process.dump":
-                guard let virtualMachine else {
-                    return Self.reply(ok: false, error: "the VM is not running")
-                }
-                guard let pid = (json["pid"] as? NSNumber)?.int32Value, pid > 0,
-                      let path = json["path"] as? String, path.hasPrefix("/")
-                else {
-                    return Self.reply(
-                        ok: false,
-                        error: "process.dump requires pid (above 0) and path (an absolute host path for a new folder)",
-                    )
-                }
-                let machine = URL(fileURLWithPath: socketPath).deletingLastPathComponent().lastPathComponent
-                let dump = try await VPhoneProcessMemoryDump.save(
-                    from: virtualMachine,
-                    machineName: machine,
-                    pid: pid,
-                    expectedName: json["name"] as? String,
-                    to: URL(fileURLWithPath: path).standardizedFileURL,
-                )
-                return Self.reply(ok: true, path: dump.folder.path, result: [
-                    "file": dump.file.path,
-                    "pid": Int(dump.pid),
-                    "name": dump.name,
-                    "segments": dump.segments,
-                    "bytes": dump.bytes,
-                    "unreadable_bytes": dump.unreadableBytes,
-                    "paused_seconds": VPhoneMemoryDump.tenths(dump.pausedSeconds),
-                    "kernel_uuid": dump.kernelUUID,
-                    "symbol_map": dump.symbolMap,
-                    "threads": dump.threads,
-                    "live_threads": dump.liveThreads,
-                ].merging(dump.resumeFailure.map { ["resume_error": $0] } ?? [:]) { $1 }
-                    .merging(dump.threadsError.map { ["threads_error": $0] } ?? [:]) { $1 }
-                    .merging(dump.liveError.map { ["live_registers_error": $0] } ?? [:]) { $1 })
+            case "ping":
+                try await connectedControl().sendPing()
+                return Self.reply(ok: true)
 
             default:
-                return Self.reply(ok: false, error: "unknown command: \(type)")
+                if let response = try await handleExtendedCommand(
+                    type: type, json: json, wantScreen: wantScreen, screenDelay: screenDelay,
+                ) {
+                    return response
+                }
             }
+
+            if wantScreen {
+                return Self.reply(ok: true, image: await settledCompactScreenshot(delayMs: screenDelay))
+            }
+            return Self.reply(ok: true)
         } catch {
             return Self.reply(ok: false, error: "\(error)")
         }
-
-        let image = wantScreen ? await settledCompactScreenshot(delayMs: screenDelay) : nil
-        return Self.reply(ok: true, image: image)
     }
 
-    private func connectedControl() throws -> VPhoneGuestControl {
+    func connectedControl() throws -> VPhoneGuestControl {
         guard let control, control.isConnected else { throw HostControlError.guestNotConnected }
         return control
     }
 
     /// The VM view, when this launch has a window to inject events into.
-    private var windowedView: VPhoneVirtualMachineView? {
+    var windowedView: VPhoneVirtualMachineView? {
         guard let captureView, captureView.window != nil else { return nil }
         return captureView
     }
 
-    private func pressKey(_ name: String) async throws {
-        let control = try connectedControl()
-        let hidKey: (page: UInt32, usage: UInt32)? = switch name {
-        case "home": (0x0C, 0x40)
-        case "power": (0x0C, 0x30)
-        case "side": (0x0C, 0x95) // An Apple Watch's side button.
-        case "volup": (0x0C, 0xE9)
-        case "voldown": (0x0C, 0xEA)
-        default: nil
-        }
-        if let hidKey {
-            control.sendHIDPress(page: hidKey.page, usage: hidKey.usage)
-        } else {
-            // vphoned's `input.key` owns keyboard names and
-            // modifier combinations such as "cmd+v".
-            _ = try await control.callAfterQueuedInput("input.key", params: ["name": name])
-        }
-    }
 
     // MARK: - Touch
 
@@ -743,7 +381,7 @@ class VPhoneHostAutomationServer {
                     "lossless": true,
                     "screen": screenDescriptor(width: frame.width, height: frame.height, source: source),
                 ]
-                return Self.reply(ok: true, path: url.path, image: compactJPEG(frame), result: result)
+                return Self.reply(ok: true, path: url.path, image: await compactJPEG(frame), result: result)
             case .fallback:
                 break
             }
@@ -766,7 +404,7 @@ class VPhoneHostAutomationServer {
         let result: [String: Any] = [
             "screen": screenDescriptor(width: capture.frame.width, height: capture.frame.height, source: capture.source),
         ]
-        return Self.reply(ok: true, path: url?.path, image: compactJPEG(capture.frame), result: result)
+        return Self.reply(ok: true, path: url?.path, image: await compactJPEG(capture.frame), result: result)
     }
 
     /// `scale` is the host compact JPEG preview downsampling factor (`width / scale`).
@@ -987,7 +625,7 @@ class VPhoneHostAutomationServer {
 
     // MARK: - Compact Screenshot
 
-    private func settledCompactScreenshot(delayMs: Int) async -> String? {
+    func settledCompactScreenshot(delayMs: Int) async -> String? {
         try? await Task.sleep(for: .milliseconds(delayMs))
         return await captureCompactScreenshot()
     }
@@ -995,48 +633,51 @@ class VPhoneHostAutomationServer {
     /// Capture current screen as a small color JPEG, returned as base64.
     private func captureCompactScreenshot() async -> String? {
         guard let cgImage = await captureScreenImage() else { return nil }
-        return compactJPEG(cgImage)
+        return await compactJPEG(cgImage)
     }
 
-    private func compactJPEG(_ cgImage: CGImage) -> String? {
-        let dstW = cgImage.width / Self.compactScale
-        let dstH = cgImage.height / Self.compactScale
+    private func compactJPEG(_ cgImage: CGImage) async -> String? {
+        let scale = Self.compactScale
+        return await Task.detached(priority: .userInitiated) {
+            let dstW = cgImage.width / scale
+            let dstH = cgImage.height / scale
 
-        // Draw into an sRGB context; JPEG has no alpha, so none is kept
-        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
-                  data: nil,
-                  width: dstW,
-                  height: dstH,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: sRGB,
-                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue,
-              )
-        else { return nil }
+            // Draw into an sRGB context; JPEG has no alpha, so none is kept
+            guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+                  let ctx = CGContext(
+                      data: nil,
+                      width: dstW,
+                      height: dstH,
+                      bitsPerComponent: 8,
+                      bytesPerRow: 0,
+                      space: sRGB,
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue,
+                  )
+            else { return nil }
 
-        ctx.setShouldAntialias(true)
-        ctx.interpolationQuality = .high
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
+            ctx.setShouldAntialias(true)
+            ctx.interpolationQuality = .high
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
 
-        guard let scaledImage = ctx.makeImage() else { return nil }
+            guard let scaledImage = ctx.makeImage() else { return nil }
 
-        // Encode as low-quality JPEG
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else {
-            return nil
-        }
-        let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.35]
-        CGImageDestinationAddImage(dest, scaledImage, options as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { return nil }
+            // Encode as low-quality JPEG
+            let data = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else {
+                return nil
+            }
+            let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.35]
+            CGImageDestinationAddImage(dest, scaledImage, options as CFDictionary)
+            guard CGImageDestinationFinalize(dest) else { return nil }
 
-        return (data as Data).base64EncodedString()
+            return (data as Data).base64EncodedString()
+        }.value
     }
 
     /// The display capture with a window; the guest's own screenshot headless.
     private func captureScreenImage() async -> CGImage? {
-        if let view = windowedView {
-            return try? await screenRecorder.captureStillImage(from: view)
+        if let view = windowedView, let recorder = screenRecorder {
+            return try? await recorder.captureStillImage(from: view)
         }
         guard let control, control.isConnected,
               let jpeg = try? await control.screenshotJPEG(),
@@ -1045,149 +686,25 @@ class VPhoneHostAutomationServer {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
-    // MARK: - Accept Loop
 
-    private nonisolated static func acceptLoop(listenFD: Int32, controller: VPhoneHostAutomationServer?) {
-        while true {
-            let clientFD = accept(listenFD, nil, nil)
-            guard clientFD >= 0 else {
-                // A client that gives up before accept must not end the loop.
-                if errno == EINTR || errno == ECONNABORTED {
-                    continue
-                }
-                break
-            }
-            guard fcntl(clientFD, F_SETNOSIGPIPE, 1) != -1 else {
-                close(clientFD)
-                continue
-            }
-            var timeout = timeval(tv_sec: 15, tv_usec: 0)
-            guard setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &timeout,
-                             socklen_t(MemoryLayout<timeval>.size)) == 0,
-                setsockopt(clientFD, SOL_SOCKET, SO_SNDTIMEO, &timeout,
-                           socklen_t(MemoryLayout<timeval>.size)) == 0
-            else {
-                close(clientFD)
-                continue
-            }
-            clientQueue.async {
-                serveClient(clientFD, controller: controller)
-            }
-        }
-    }
-
-    /// Socket reads and writes block, so they stay on `clientQueue`; only the
-    /// command itself runs on the main actor, where it awaits without
-    /// holding a thread.
-    private nonisolated static func serveClient(_ fd: Int32, controller: VPhoneHostAutomationServer?) {
-        guard let (line, typedAhead) = readCommand(from: fd) else {
-            close(fd)
-            return
-        }
-        // A shell has no reply: the connection becomes the terminal, so it
-        // leaves the one-line protocol here and never comes back to it.
-        if let request = shellRequest(in: line) {
-            relayShell(fd, request: request, typedAhead: typedAhead, controller: controller)
-            return
-        }
-        Task { @MainActor in
-            if let controller {
-                controller.handleClientCommand(fd: fd, line: line)
-            } else {
-                let response = reply(ok: false, error: "host control stopped")
-                clientQueue.async {
-                    write(response, to: fd)
-                    close(fd)
-                }
-            }
-        }
-    }
-
-    // MARK: - Socket I/O
-
-    /// The command line, and whatever arrived behind it. Only a shell has
-    /// anything behind it: its client starts typing without waiting for a
-    /// reply, and those keystrokes are already the session's input.
-    private nonisolated static func readCommand(from fd: Int32) -> (line: String, rest: Data)? {
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        var accumulated = Data()
-
-        while accumulated.count < maximumRequestLength {
-            let n = read(fd, &buffer, buffer.count)
-            guard n > 0 else { break }
-            accumulated.append(contentsOf: buffer[..<n])
-            if buffer[..<n].contains(0x0A) {
-                break
-            }
-        }
-
-        if let nlRange = accumulated.firstIndex(of: 0x0A) {
-            guard let line = String(data: accumulated[..<nlRange], encoding: .utf8) else { return nil }
-            return (line, Data(accumulated[accumulated.index(after: nlRange)...]))
-        }
-        guard !accumulated.isEmpty, let line = String(data: accumulated, encoding: .utf8) else { return nil }
-        return (line, Data())
-    }
-
-    // MARK: - Interactive Shell
-
-    /// The parsed command when it is `{"t":"shell"}`, or nil for everything
-    /// else, which the one-line protocol answers as it always has.
-    private nonisolated static func shellRequest(in line: String) -> [String: Any]? {
-        guard let data = line.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              json["t"] as? String == "shell"
-        else { return nil }
-        return json
-    }
-
-    /// `{"t":"shell"}` hands the connection to the guest's terminal: every
-    /// byte after the command line is input, everything the session writes
-    /// comes back, and one JSON line at the end says how it finished. So
-    /// `nc -U .../vphone.sock` is a shell in the guest, and the terminal
-    /// window opens the same route.
-    ///
-    /// `program` picks what runs (unset for vphoned's own JavaScript session,
-    /// a bare name from the bootstrap, or an absolute path); `cols` and `rows`
-    /// set the initial terminal size.
-    private nonisolated static func relayShell(
-        _ fd: Int32,
-        request: [String: Any],
-        typedAhead: Data,
-        controller: VPhoneHostAutomationServer?,
-    ) {
-        // A terminal with nobody typing at it is the normal state, so the
-        // read timeout the line protocol wants would end a healthy session.
-        // The send timeout stays: a client that stops reading must not hold
-        // the session's output thread for good.
-        var none = timeval(tv_sec: 0, tv_usec: 0)
-        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, socklen_t(MemoryLayout<timeval>.size))
-        var send = timeval(tv_sec: 30, tv_usec: 0)
-        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send, socklen_t(MemoryLayout<timeval>.size))
-
-        let relay = VPhoneHostShellRelay(descriptor: fd)
-        let options = VPhoneGuestShellChannel.Options(
-            program: request["program"] as? String,
-            columns: (request["cols"] as? NSNumber)?.intValue ?? 80,
-            rows: (request["rows"] as? NSNumber)?.intValue ?? 24,
+    nonisolated static func makeReply(
+        ok: Bool,
+        path: String? = nil,
+        error: String? = nil,
+        image: String? = nil,
+        result: [String: Any]? = nil,
+        guestError: [String: Any]? = nil,
+    ) -> Data {
+        reply(
+            ok: ok,
+            path: path,
+            error: error,
+            image: image,
+            result: result,
+            guestError: guestError,
         )
-        Task { @MainActor in
-            do {
-                guard let controller else { throw HostControlError.guestNotConnected }
-                let channel = try await VPhoneGuestShellChannel.open(
-                    control: try controller.connectedControl(),
-                    options: options,
-                    onOutput: { relay.deliver($0) },
-                    onEnd: { relay.end($0) },
-                )
-                relay.attach(channel, typedAhead: typedAhead)
-            } catch {
-                relay.refuse(String(describing: error))
-            }
-        }
     }
 
-    /// One JSON line, ready to write.
     private nonisolated static func reply(
         ok: Bool,
         path: String? = nil,
@@ -1220,20 +737,4 @@ class VPhoneHostAutomationServer {
         return data
     }
 
-    private nonisolated static func write(_ data: Data, to fd: Int32) {
-        data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            while offset < raw.count {
-                let written = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
-                if written < 0, errno == EINTR {
-                    continue
-                }
-                if written <= 0 {
-                    break
-                }
-                offset += written
-            }
-        }
-    }
 }

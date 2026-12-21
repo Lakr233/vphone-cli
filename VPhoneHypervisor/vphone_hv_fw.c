@@ -452,6 +452,15 @@ static void chrp_part(uint8_t *h, uint16_t blocks, const char *name) {
     h[1] = (uint8_t)s;
 }
 
+/* AppleVirtualPlatform keeps how far the guest's clock is from the virtual RTC
+ * in this variable and reads it back at boot. The bank below is all the NVRAM a
+ * boot starts with, and what the guest writes to it is not kept, so the offset
+ * was missing on every boot. timed takes an RTC without an offset for one that
+ * was reset: it throws its state away and sets the clock to the last time it
+ * saved that state, hours back. The RTC follows the Mac's clock over a restart,
+ * so the saved state does fit, and any offset but zero lets timed use it. */
+static const char k_rtc_offset[] = "com.apple.System.rtc-offset=0x1";
+
 void vphone_dt_populate_nvram(vphone_dt_node_t *chosen) {
     if (!chosen) return;
     uint32_t bsz = 0x2000U, bcnt = 1U, bcur = 0U, gen = 1U, s1 = 1U, s2 = 0U;
@@ -461,6 +470,7 @@ void vphone_dt_populate_nvram(vphone_dt_node_t *chosen) {
     memcpy(nv + 0x14, &gen, 4);
     chrp_part(nv + 0x20, 0x80U, "system");
     chrp_part(nv + 0x820, (uint16_t)((bsz - 0x820U) / 16U), "common");
+    memcpy(nv + 0x830, k_rtc_offset, sizeof(k_rtc_offset));
     for (uint32_t i = 0x14; i < bsz; i++) { s1 = (s1 + nv[i]) % 65521U; s2 = (s2 + s1) % 65521U; }
     uint32_t adler = (s2 << 16) | s1;
     memcpy(nv + 0x10, &adler, 4);

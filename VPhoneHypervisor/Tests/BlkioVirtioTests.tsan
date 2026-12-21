@@ -5,3 +5,5 @@ race:vphone_pci_int_vq_pop
 race:vphone_pci_int_iov_copy
 race:window_copy
 race:blk_io_exact
+race:blk_io_exact_iov
+race:blk_io_run_iovs

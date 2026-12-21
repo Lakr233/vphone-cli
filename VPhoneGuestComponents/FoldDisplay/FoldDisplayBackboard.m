@@ -5,6 +5,14 @@
 #include <ptrauth.h>
 
 static id vpInnerRenderDisplay;
+static NSString *vpInnerDisplayUniqueId;
+static SEL vpSelEnabled;
+static SEL vpSelIsBlanked;
+static SEL vpSelUniqueId;
+static BOOL vpInnerDisplayFastSelectorsChecked;
+static BOOL vpInnerDisplayHasFastEnabled;
+static BOOL vpInnerDisplayHasFastBlanked;
+static BOOL vpInnerDisplayHasFastUniqueId;
 
 // MARK: - the render display
 
@@ -33,7 +41,9 @@ void vpTagRenderDisplay(id display, NSString *tagName) {
     }
     if (!unknown) { vpFoldDisplayLog(@"inner display: no unknown tag bit"); return; }
     ((void (*)(id, SEL, NSInteger))objc_msgSend)(display, setter, (NSInteger)unknown);
-    vpFoldDisplayLog([NSString stringWithFormat:@"inner display: tag %@ (%lu)", describe(unknown), (unsigned long)unknown]);
+    vpFoldDisplayLog(
+        [NSString stringWithFormat:@"inner display: tag %@ (%lu)", describe(unknown), (unsigned long)unknown]
+    );
 }
 
 // The inner panel is a 120 Hz ProMotion panel. A virtual display's mode is
@@ -52,7 +62,12 @@ static void vpSetInnerDisplayProMotionMode(id display) {
         vpFoldDisplayLog(@"inner display: digital modes ABI unavailable, staying at 60 Hz");
         return;
     }
-    NSArray *colors = @[@{@"ID": @1, @"PixelEncoding": @0, @"Depth": @8, @"Colorimetry": @1, @"EOTF": @0, @"DynamicRange": @0}];
+    NSArray *colors = @[
+        @{
+            @"ID": @1, @"PixelEncoding": @0, @"Depth": @8,
+            @"Colorimetry": @1, @"EOTF": @0, @"DynamicRange": @0
+        }
+    ];
     NSArray *timings = @[@{@"ID": @1, @"Score": @1, @"HorizontalAttributes": @{@"Active": @2007},
         @"VerticalAttributes": @{@"Active": @2853, @"PreciseSyncRate": @(120 << 16)}}];
     BOOL set = ((BOOL (*)(id, SEL, id, id))objc_msgSend)(display, setModes, colors, timings);
@@ -84,7 +99,10 @@ static void vpMarkInnerDisplayBuiltIn(id display) {
         vpFoldDisplayLog(@"inner display: display type ABI unavailable, staying virtual");
         return;
     }
-    const uint32_t *code = ptrauth_strip((const uint32_t *)(void *)method_getImplementation(getter), ptrauth_key_function_pointer);
+    const uint32_t *code = ptrauth_strip(
+        (const uint32_t *)(void *)method_getImplementation(getter),
+        ptrauth_key_function_pointer
+    );
     // ldr x8, [x0, #impl]; cbz x8; ldr x8, [x8, #server]; ldr x8, [x8, #display];
     // ldrh w8, [x8, #field]; ubfx w8, w8, #lsb, #(msb - lsb + 1)
     BOOL loads = YES;
@@ -111,7 +129,9 @@ static void vpMarkInnerDisplayBuiltIn(id display) {
     // Other flags share the halfword, and the render server may set one meanwhile.
     uint16_t *bits = (uint16_t *)(cppDisplay + field), mask = (uint16_t)(((1u << (msb - lsb + 1)) - 1) << lsb);
     uint16_t old = __atomic_load_n(bits, __ATOMIC_RELAXED);
-    while (!__atomic_compare_exchange_n(bits, &old, (uint16_t)(old & ~mask), YES, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    while (!__atomic_compare_exchange_n(
+        bits, &old, (uint16_t)(old & ~mask), YES, __ATOMIC_RELAXED, __ATOMIC_RELAXED
+    )) {}
     vpFoldDisplayLog([NSString stringWithFormat:@"inner display: type %lld (display +0x%x bits %u-%u)",
         displayType(display, sel_registerName("displayType")), field, lsb, msb]);
 }
@@ -184,13 +204,28 @@ static BOOL vpAddInnerRenderDisplayToServer(id server) {
             ((void (*)(id, SEL, BOOL))objc_msgSend)(display, setEnabled, YES);
         vpTagRenderDisplay(display, @"unknown");
         vpInnerRenderDisplay = display;
+        vpSelEnabled = sel_registerName("enabled");
+        vpSelIsBlanked = sel_registerName("isBlanked");
+        vpSelUniqueId = sel_registerName("uniqueId");
+        Class displayClass = object_getClass(display);
+        Method enabledMethod = class_getInstanceMethod(displayClass, vpSelEnabled);
+        Method blankedMethod = class_getInstanceMethod(displayClass, vpSelIsBlanked);
+        Method uniqueMethod = class_getInstanceMethod(displayClass, vpSelUniqueId);
+        vpInnerDisplayHasFastEnabled = enabledMethod && strcmp(method_getTypeEncoding(enabledMethod), "B16@0:8") == 0;
+        vpInnerDisplayHasFastBlanked = blankedMethod && strcmp(method_getTypeEncoding(blankedMethod), "B16@0:8") == 0;
+        vpInnerDisplayHasFastUniqueId = uniqueMethod && strcmp(method_getTypeEncoding(uniqueMethod), "@16@0:8") == 0;
+        vpInnerDisplayFastSelectorsChecked = YES;
+        id uid = vpInnerDisplayHasFastUniqueId
+            ? ((id (*)(id, SEL))objc_msgSend)(display, vpSelUniqueId)
+            : ([display respondsToSelector:vpSelUniqueId] ? [display valueForKey:@"uniqueId"] : nil);
+        vpInnerDisplayUniqueId = [uid isKindOfClass:NSString.class] ? [uid copy] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             vpSetInnerDisplayPointScale(0);
             vpShareInnerDisplayPages(display);
         });
         vpPrepareExternalRenderDisplays(server);
         vpFoldDisplayLog([NSString stringWithFormat:@"inner display: render display added %@ uniqueId=%@", display,
-            [display respondsToSelector:sel_registerName("uniqueId")] ? [display valueForKey:@"uniqueId"] : @"-"]);
+            vpInnerDisplayUniqueId ?: @"-"]);
         return YES;
     } @catch (NSException *exception) {
         vpFoldDisplayLog([NSString stringWithFormat:@"inner display: render display exception %@", exception.reason]);
@@ -297,7 +332,21 @@ static BOOL vpLoggedDigitizerSwitch;
 
 static BOOL vpInnerPanelLit(void) {
     id inner = vpInnerRenderDisplay;
-    return inner && [[inner valueForKey:@"enabled"] boolValue] && ![[inner valueForKey:@"isBlanked"] boolValue];
+    if (!inner)
+        return NO;
+    BOOL enabled = vpInnerDisplayFastSelectorsChecked && vpInnerDisplayHasFastEnabled
+        ? ((BOOL (*)(id, SEL))objc_msgSend)(inner, vpSelEnabled)
+        : [[inner valueForKey:@"enabled"] boolValue];
+    if (!enabled)
+        return NO;
+    BOOL blanked = vpInnerDisplayFastSelectorsChecked && vpInnerDisplayHasFastBlanked
+        ? ((BOOL (*)(id, SEL))objc_msgSend)(inner, vpSelIsBlanked)
+        : [[inner valueForKey:@"isBlanked"] boolValue];
+    return !blanked;
+}
+
+BOOL vpInnerPanelIsActive(void) {
+    return vpInnerPanelLit();
 }
 
 // Whether a render display of this backboardd has the UUID. A digitizer can
@@ -305,9 +354,16 @@ static BOOL vpInnerPanelLit(void) {
 // display, a UUID no display has now: the CoreDevice touchscreen that icli and
 // vphoned inject through did, and every injected touch then hit nothing.
 static BOOL vpLiveDisplayUUID(id uuid) {
+    if (vpInnerDisplayUniqueId && [vpInnerDisplayUniqueId isEqual:uuid])
+        return YES;
     id server = ((id (*)(id, SEL))objc_msgSend)(objc_getClass("CAWindowServer"), sel_registerName("serverIfRunning"));
-    for (id display in vpReadObject(server, "displays") ?: @[])
-        if ([[display valueForKey:@"uniqueId"] isEqual:uuid]) return YES;
+    for (id display in vpReadObject(server, "displays") ?: @[]) {
+        id displayId = vpInnerDisplayHasFastUniqueId && [display respondsToSelector:vpSelUniqueId]
+            ? ((id (*)(id, SEL))objc_msgSend)(display, vpSelUniqueId)
+            : [display valueForKey:@"uniqueId"];
+        if ([displayId isEqual:uuid])
+            return YES;
+    }
     return NO;
 }
 
@@ -315,7 +371,16 @@ static id vpInnerDigitizerDisplayUUID(id self, SEL selector, id service) {
     id uuid = ((id (*)(id, SEL, id))vpOriginalDigitizerDisplayUUID)(self, selector, service);
     if ([uuid length] && !vpLiveDisplayUUID(uuid)) uuid = nil;
     if ([uuid length] || !vpInnerPanelLit()) return uuid;
-    id inner = [vpInnerRenderDisplay valueForKey:@"uniqueId"];
+    id inner = vpInnerDisplayUniqueId;
+    if (![inner length] && vpInnerRenderDisplay) {
+        id uid = vpInnerDisplayHasFastUniqueId
+            ? ((id (*)(id, SEL))objc_msgSend)(vpInnerRenderDisplay, vpSelUniqueId)
+            : [vpInnerRenderDisplay valueForKey:@"uniqueId"];
+        if ([uid isKindOfClass:NSString.class]) {
+            vpInnerDisplayUniqueId = [uid copy];
+            inner = vpInnerDisplayUniqueId;
+        }
+    }
     return [inner length] ? inner : uuid;
 }
 
@@ -339,7 +404,9 @@ static void vpInstallInnerDigitizer(void) {
     Method add = class_getInstanceMethod(processor, sel_registerName("_queue_addDigitizerStateForService:"));
     const char *encodings[] = {uuid ? method_getTypeEncoding(uuid) : "missing", state ? method_getTypeEncoding(state) : "missing",
         add ? method_getTypeEncoding(add) : "missing"};
-    if (strcmp(encodings[0], "@24@0:8@16") != 0 || strcmp(encodings[1], "@24@0:8@16") != 0 || strcmp(encodings[2], "@24@0:8@16") != 0) {
+    if (strcmp(encodings[0], "@24@0:8@16") != 0 ||
+        strcmp(encodings[1], "@24@0:8@16") != 0 ||
+        strcmp(encodings[2], "@24@0:8@16") != 0) {
         vpFoldDisplayLog([NSString stringWithFormat:@"inner display: digitizer ABI unavailable (%s, %s, %s)",
             encodings[0], encodings[1], encodings[2]]);
         return;
@@ -353,7 +420,10 @@ static void vpInstallInnerDigitizer(void) {
 
 void vpInstallInnerRenderDisplay(void) {
     vpInstallInnerDigitizer();
-    Method extended = class_getInstanceMethod(objc_getClass("CAWindowServerDisplay"), sel_registerName("extendedProperties"));
+    Method extended = class_getInstanceMethod(
+        objc_getClass("CAWindowServerDisplay"),
+        sel_registerName("extendedProperties")
+    );
     if (extended && strcmp(method_getTypeEncoding(extended), "@16@0:8") == 0)
         vpOriginalExtendedProperties = method_setImplementation(extended, (IMP)vpSurfaceExtendedProperties);
     else

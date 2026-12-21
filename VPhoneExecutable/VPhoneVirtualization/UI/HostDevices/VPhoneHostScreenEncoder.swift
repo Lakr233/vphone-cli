@@ -84,6 +84,33 @@ final class VPhoneHostScreenEncoder: @unchecked Sendable {
         layout = nil
     }
 
+    /// Returns an `.unchanged` result immediately when the display frame count
+    /// did not advance and the request matches the active encoder layout and
+    /// bitrate, avoiding an 11 MB CGImage capture and pixel memcmp.
+    func unchangedResultIfCompatible(
+        request: VPhoneHostScreenProtocol.Request,
+        turn: Int,
+    ) -> Result? {
+        guard !request.key,
+              sentRecord,
+              encoder != nil,
+              let layout,
+              layout.codec == request.codec,
+              layout.turn == turn,
+              layout.boxWidth == request.boxWidth,
+              layout.boxHeight == request.boxHeight,
+              request.bitrate == bitrate
+        else { return nil }
+        return Result(
+            status: .unchanged,
+            session: sessions,
+            width: output.width,
+            height: output.height,
+            sourceWidth: output.sourceWidth,
+            sourceHeight: output.sourceHeight,
+        )
+    }
+
     /// `turn` is how far the panel buffer turns clockwise to stand upright.
     func encode(_ image: CGImage, request: VPhoneHostScreenProtocol.Request, turn: Int) throws(Failure) -> Result {
         guard let data = image.dataProvider?.data, let base = CFDataGetBytePtr(data) else {

@@ -36,9 +36,9 @@ public final class VPhoneAPIProxy {
 
     private let host: String
     private let port: Int
-    private let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
-    private let provider: GuestSocketProvider
+    private let transport: VPhoneGuestTransport
     private let hostScreen: VPhoneHostScreenService?
+    private var group: MultiThreadedEventLoopGroup?
     private var server: Channel?
 
     init(transport: VPhoneGuestTransport, listen: String, hostScreen: VPhoneHostScreenService? = nil) throws {
@@ -49,7 +49,7 @@ public final class VPhoneAPIProxy {
         else { throw ProxyError.invalidListenAddress(listen) }
         self.host = host
         self.port = port
-        provider = GuestSocketProvider(transport: transport, group: group)
+        self.transport = transport
         self.hostScreen = hostScreen
         if !Self.isLoopback(host) {
             print("[api] warning: \(host) is not a loopback address; other machines can reach the guest API with the token")
@@ -68,18 +68,26 @@ public final class VPhoneAPIProxy {
         // The token already admitted the request, so it is always forwarded
         // with `Host: localhost`.
         let forwardedHost = "localhost"
-        let provider = provider
+        let eventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 2)
+        let provider = GuestSocketProvider(transport: transport, group: eventLoopGroup)
         let hostScreen = hostScreen
-        let channel = try await ServerBootstrap(group: group)
-            .serverChannelOption(ChannelOptions.backlog, value: 128)
-            .childChannelOption(ChannelOptions.autoRead, value: false)
-            .childChannelInitializer { channel in
-                channel.pipeline.addHandler(APIAdmission(
-                    token: token, host: forwardedHost, provider: provider, hostScreen: hostScreen,
-                ))
-            }
-            .bind(host: host, port: port)
-            .get()
+        let channel: Channel
+        do {
+            channel = try await ServerBootstrap(group: eventLoopGroup)
+                .serverChannelOption(ChannelOptions.backlog, value: 128)
+                .childChannelOption(ChannelOptions.autoRead, value: false)
+                .childChannelInitializer { channel in
+                    channel.pipeline.addHandler(APIAdmission(
+                        token: token, host: forwardedHost, provider: provider, hostScreen: hostScreen,
+                    ))
+                }
+                .bind(host: host, port: port)
+                .get()
+        } catch {
+            eventLoopGroup.shutdownGracefully { _ in }
+            throw error
+        }
+        group = eventLoopGroup
         server = channel
         let actualPort = channel.localAddress?.port ?? port
         var url = URLComponents()
@@ -92,7 +100,9 @@ public final class VPhoneAPIProxy {
     public func stop() {
         server?.close(promise: nil)
         server = nil
-        group.shutdownGracefully { error in
+        guard let eventLoopGroup = group else { return }
+        group = nil
+        eventLoopGroup.shutdownGracefully { error in
             if let error {
                 print("[api] proxy shutdown: \(error)")
             }

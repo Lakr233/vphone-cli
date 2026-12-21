@@ -220,8 +220,16 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         //    userland newer than the kernel (27 binaries' validation category) →
         //    ip_mac_return != 0 → core daemons die at exec → boot deadlock. 26.x
         //    binaries pass (ip_mac_return == 0), so it is not needed there.
+        //  - VirtIO ANE selector-22 chunking ABI: both cloudOS 26.4 and 27.2_24B119
+        //    carry the 26.4 donor AppleVirtIONeuralEngineDevice.kext (0x1c8 struct),
+        //    while iOS 27's _ANEVirtualClient doubled genericFileName to 512 bytes
+        //    (0x2c8 struct, shifting csIdentity +0x121→+0x221 and overWriteFileName
+        //    +0x1a1→+0x2a1).
         //
         // Shims for the 26.4 kernel, skipped on a 27 one (`applyIOS27LegacyKernel`):
+        //  - AppleImage4 VMA2 Cryptex1 MobileAsset FourCCs: 26.4 AppleImage4 tags the
+        //    VMA2 descriptors 'c1av'/'c1dv' while iOS 27 libimg4/mobileassetd and
+        //    27.2 AppleImage4 unify them as 'c1ma'/'c1md' for nonce slot handle 0x5.
         //  - container-manager exec-upcall force-success: iOS 27 deleted the kernel-side
         //    containermanagerd upcall, so on the 26.4 kernel it fails for every 27 app →
         //    autoboxed into temporary-sandbox → Campo/intelligencetasksd/feedbackd
@@ -235,7 +243,9 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         //    userclient takes 0x6e0 already.
         if applyIOS27 {
             patchExecSecurityPolicyKill()
+            patchVirtIOANEChunkingIOS27()
             if applyIOS27LegacyKernel {
+                patchImage4Cryptex1MobileAssetFourCC()
                 // The fpfs trampoline is a 27-userland fix written with vphone600
                 // struct offsets: it walks TPIDR_EL1 -> uthread +0x3F0 -> proc +0x18
                 // -> p_comm +0x56C to read the process name. A 27 kernel lays those

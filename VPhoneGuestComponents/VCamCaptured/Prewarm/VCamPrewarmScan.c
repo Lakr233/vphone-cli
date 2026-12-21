@@ -85,13 +85,13 @@ static size_t vcc_words_from(const vcc_prewarm_text_t *t, uintptr_t addr) {
 
 static int vcc_is_function(const vcc_prewarm_text_t *t, uintptr_t addr) {
   const uint32_t *w = vcc_word(t, addr);
-  return w && *w == VCC_A64_PACIBSP;
+  return w && vcc_a64_is_pac_prologue(*w);
 }
 
 // Another function starts here: the scans stop at a return or at the next
 // prologue, whichever comes first.
 static int vcc_ends_function(const uint32_t *w, size_t i) {
-  return vcc_is_return(w[i]) || (i > 0 && w[i] == VCC_A64_PACIBSP);
+  return vcc_is_return(w[i]) || (i > 0 && vcc_a64_is_pac_prologue(w[i]));
 }
 
 // MARK: - scan

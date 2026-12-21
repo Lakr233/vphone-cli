@@ -1,5 +1,5 @@
 #pragma once
-#import <Foundation/Foundation.h>
+#import "../Shared/VPhoneHIDVirtualService.h"
 
 // Small ABI surface from Apple's IOHIDFamily HIDVirtualEventService.h and
 // HIDEventAccessors.h. Classes are resolved at runtime, as with the camera
@@ -14,12 +14,5 @@
 @property (readonly) uint64_t timestamp;
 @end
 
-@protocol VPhoneGyroscopeHIDService <NSObject>
-@property (weak) id delegate;
-@property (readonly) uint64_t serviceID;
-- (void)setDispatchQueue:(dispatch_queue_t)queue;
-- (void)setCancelHandler:(dispatch_block_t)handler;
-- (void)activate;
-- (void)cancel;
-- (BOOL)dispatchEvent:(id)event;
+@protocol VPhoneGyroscopeHIDService <VPhoneHIDVirtualEventService>
 @end

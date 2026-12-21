@@ -19,7 +19,7 @@ CODE_SIGNING_ALLOWED = NO
 // builds and runs, and Host Setup reports that the helper cannot be installed.
 VPHONE_LAUNCHPAD_TEAM =
 
-// vphone runs only on Apple silicon (M3 or newer), so an Intel slice would be
+// vphone runs only on Apple silicon (M2 or newer), so an Intel slice would be
 // a binary that can never do its job.
 ARCHS = arm64
 SDKROOT = macosx

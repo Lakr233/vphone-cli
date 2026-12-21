@@ -461,13 +461,12 @@ public enum VPhoneFirmwareCatalog {
         ]),
     ]
 
-    /// iPadOS releases, one entry per iPad IPSW, oldest first. Each IPSW also
-    /// covers the cellular twins, which run as their Wi-Fi model
-    /// (`VPhoneGuestDevice.aliases`), so `devices` lists only the models a guest
-    /// can be. The URLs are AppleDB's; betas and release candidates are left out.
+    /// iPadOS releases, one entry per iPad IPSW, oldest first. Shared IPSWs list
+    /// both Wi-Fi and Wi-Fi + Cellular models; `iPad15,8` has its own IPSW. The
+    /// URLs are AppleDB's; betas and release candidates are left out.
     static let iPadReleases: [(devices: [String], releases: [(version: String, url: String)])] = [
         // iPad mini (A17 Pro)
-        (devices: ["iPad16,1"], releases: [
+        (devices: ["iPad16,1", "iPad16,2"], releases: [
             ("26.0", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-40200/9E916D65-39EF-49BF-9246-0F1190E93B10/iPad16,1,iPad16,2_26.0_23A341_Restore.ipsw"),
             ("26.0.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-44520/43068DEC-6704-4E42-9F06-DB0391F44D69/iPad16,1,iPad16,2_26.0.1_23A355_Restore.ipsw"),
             ("26.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/089-12753/0AC11D64-550A-4C49-A257-7EC00EE9551A/iPad16,1,iPad16,2_26.1_23B85_Restore.ipsw"),
@@ -506,8 +505,28 @@ public enum VPhoneFirmwareCatalog {
             ("27.0", "https://updates.cdn-apple.com/2026FallFCS/cbdb3e7c-6078-4116-81f5-9ca857711975/iPad15,7_27.0_24A437_Restore.ipsw"),
             ("27.0.1", "https://updates.cdn-apple.com/2026FallFCS/224ac70a-6dd1-4fd4-8d3a-45f3c4026600/iPad15,7_27.0.1_24A446_Restore.ipsw"),
         ]),
+        // iPad (A16, Wi-Fi + Cellular)
+        (devices: ["iPad15,8"], releases: [
+            ("26.0", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-41815/907CEE95-DAF9-4392-9006-E469C5160EC1/iPad15,8_26.0_23A341_Restore.ipsw"),
+            ("26.0.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-44777/F8F75692-8B65-454D-BF25-7B0C7F1D2FE9/iPad15,8_26.0.1_23A355_Restore.ipsw"),
+            ("26.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/089-13445/39C4FBAA-06A5-4786-A4A9-DFEFA20EA5A2/iPad15,8_26.1_23B85_Restore.ipsw"),
+            ("26.2", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/089-79700/144F5E49-FD00-4703-A2C4-2B6533E5B661/iPad15,8_26.2_23C55_Restore.ipsw"),
+            ("26.2.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/047-19172/BE883B43-EB62-4573-81FE-8A08D54BA71E/iPad15,8_26.2.1_23C71_Restore.ipsw"),
+            ("26.3", "https://updates.cdn-apple.com/2026WinterFCS/fullrestores/089-64565/168654DB-6070-4A47-AF16-C6834D048C6F/iPad15,8_26.3_23D127_Restore.ipsw"),
+            ("26.3.1", "https://updates.cdn-apple.com/2026WinterFCS/fullrestores/047-90328/B59D98CD-B27F-4309-B3E5-FB02997DAF7E/iPad15,8_26.3.1_23D8133_Restore.ipsw"),
+            ("26.4", "https://updates.cdn-apple.com/2026SpringFCS/fullrestores/122-04122/49E1424F-2FF6-4293-BF0C-A6670BF90079/iPad15,8_26.4_23E246_Restore.ipsw"),
+            ("26.4.1", "https://updates.cdn-apple.com/2026SpringFCS/fullrestores/122-28465/A35179EA-FF37-43C1-9512-FDE315C411C8/iPad15,8_26.4.1_23E254_Restore.ipsw"),
+            ("26.4.2", "https://updates.cdn-apple.com/2026SpringFCS/fullrestores/122-60816/8B039272-FAFD-4A0D-8812-0E1C5D1A8D13/iPad15,8_26.4.2_23E261_Restore.ipsw"),
+            ("26.5", "https://updates.cdn-apple.com/2026SpringFCS/fullrestores/122-37842/7277C67C-42FA-4B0A-8038-8A6C42C3F571/iPad15,8_26.5_23F77_Restore.ipsw"),
+            ("26.5.2", "https://updates.cdn-apple.com/2026SpringFCS/fullrestores/140-27109/B2E2F323-83F9-48C6-A19C-A21A5F3D6741/iPad15,8_26.5.2_23F84_Restore.ipsw"),
+            ("26.6", "https://updates.cdn-apple.com/2026SummerFCS/fullrestores/140-58233/18350CC5-10E4-42BA-B78C-E4BD263AE767/iPad15,8_26.6_23G71_Restore.ipsw"),
+            ("26.6.1", "https://updates.cdn-apple.com/2026SummerFCS/fullrestores/140-74807/6A684439-316B-4A63-A23C-DBCF5CB61B1E/iPad15,8_26.6.1_23G83_Restore.ipsw"),
+            ("26.6.2", "https://updates.cdn-apple.com/2026SummerFCS/0c1943c0-2c70-4410-8ffd-968d1b396fd6/iPad15,8_26.6.2_23G90_Restore.ipsw"),
+            ("27.0", "https://updates.cdn-apple.com/2026FallFCS/a19dfefc-4acb-472a-b250-9b31a5837a83/iPad15,8_27.0_24A437_Restore.ipsw"),
+            ("27.0.1", "https://updates.cdn-apple.com/2026FallFCS/a7f92b43-b83e-43d9-9b50-1182f43f145b/iPad15,8_27.0.1_24A446_Restore.ipsw"),
+        ]),
         // iPad Air (M3), 11- and 13-inch
-        (devices: ["iPad15,3", "iPad15,5"], releases: [
+        (devices: ["iPad15,3", "iPad15,4", "iPad15,5", "iPad15,6"], releases: [
             ("26.0", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-41910/8ED9149B-5FAA-46CA-BFF1-4F1AC5B70E05/iPad15,3,iPad15,4,iPad15,5,iPad15,6_26.0_23A341_Restore.ipsw"),
             ("26.0.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-44466/6E2168C0-561F-40A5-84C0-1E71B0EED75D/iPad15,3,iPad15,4,iPad15,5,iPad15,6_26.0.1_23A355_Restore.ipsw"),
             ("26.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/089-12827/9A6C58AA-2A00-4773-8A69-3CB0D7C21AF6/iPad15,3,iPad15,4,iPad15,5,iPad15,6_26.1_23B85_Restore.ipsw"),
@@ -527,7 +546,7 @@ public enum VPhoneFirmwareCatalog {
             ("27.0.1", "https://updates.cdn-apple.com/2026FallFCS/7cabbf62-92ba-48e9-afaa-d8ec39313fa8/iPad15,3,iPad15,4,iPad15,5,iPad15,6_27.0.1_24A446_Restore.ipsw"),
         ]),
         // iPad Pro (M4), 11- and 13-inch
-        (devices: ["iPad16,3", "iPad16,5"], releases: [
+        (devices: ["iPad16,3", "iPad16,4", "iPad16,5", "iPad16,6"], releases: [
             ("26.0", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-40671/F76C0CC9-322F-4F2B-B2D9-5DA6F0F7C160/iPad_Pro_M4_26.0_23A341_Restore.ipsw"),
             ("26.0.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-45848/6007892D-DB8F-4F7F-BC2A-DFE468C1FB89/iPad_Pro_M4_26.0.1_23A355_Restore.ipsw"),
             ("26.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/089-12294/8B8B66E4-24AC-4D54-BBD3-F9D35832E74D/iPad_Pro_M4_26.1_23B85_Restore.ipsw"),
@@ -547,7 +566,7 @@ public enum VPhoneFirmwareCatalog {
             ("27.0.1", "https://updates.cdn-apple.com/2026FallFCS/7532c1a2-9d94-419d-ad88-bd0e3a0e2bbc/iPad_Pro_M4_27.0.1_24A446_Restore.ipsw"),
         ]),
         // iPad Pro (M5), 11- and 13-inch
-        (devices: ["iPad17,1", "iPad17,3"], releases: [
+        (devices: ["iPad17,1", "iPad17,2", "iPad17,3", "iPad17,4"], releases: [
             ("26.0.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/093-88260/57436729-3132-41A2-89D1-52AB75C7FD2C/iPad17,1,iPad17,2,iPad17,3,iPad17,4_26.0.1_23A8466_Restore.ipsw"),
             ("26.1", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/089-13189/7F17B1CD-05CE-421A-AFEC-AD7F5ED4CF95/iPad17,1,iPad17,2,iPad17,3,iPad17,4_26.1_23B85_Restore.ipsw"),
             ("26.2", "https://updates.cdn-apple.com/2025FallFCS/fullrestores/089-79327/60AAF9BE-FCDB-4478-B5CF-A65E1177346F/iPad17,1,iPad17,2,iPad17,3,iPad17,4_26.2_23C55_Restore.ipsw"),
@@ -734,8 +753,9 @@ public enum VPhoneFirmwareCatalog {
 
     /// The pairings for one guest device, oldest first: the iPhone17,3 list,
     /// or another model's releases with the cloudOS an iPhone17,3 of that
-    /// release uses. A cellular iPad gets its Wi-Fi model's; an Apple TV gets
-    /// cloudOS 26.4, the only kernel its TPRO compatibility patch covers; a
+    /// release uses. Cellular iPads have their own device entries (sharing IPSWs
+    /// with their Wi-Fi twins except `iPad15,8`, which ships its own); an Apple TV
+    /// gets cloudOS 26.4, the only kernel its TPRO compatibility patch covers; a
     /// watch, and a HomePod of a release with one, gets the research board
     /// cloudOS its kernelcache recipe covers, a HomePod otherwise cloudOS 26.4.
     /// OTA releases are merged with the device's native restores. A same-version

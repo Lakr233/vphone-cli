@@ -36,11 +36,19 @@
 @property (nonatomic) uint64_t clientControls;
 @property (nonatomic, copy) NSString *clientDispatch;
 @property (nonatomic) int notificationToken;
+@property (nonatomic) int sampleToken;
+@property (nonatomic) int ackToken;
+@property (nonatomic) uint16_t ackGeneration;
+@property (nonatomic) long lastDispatchedWholeAngle;
+@property (nonatomic) BOOL hasDispatchedWholeAngle;
+@property (nonatomic) int32_t lastNotifiedSampleState;
+@property (nonatomic) long lastNotifiedSampleWholeAngle;
+@property (nonatomic) BOOL hasNotifiedSample;
 @property (nonatomic, copy) NSString *lastError;
 - (void)start;
 - (void)dispatchSample;
 - (void)dispatchAngle:(double)angle velocity:(double)velocity state:(int32_t)state phase:(int32_t)phase;
-- (void)takeClientEvent:(id)event;
+- (void)takeClientEvent:(id)event angle:(double)angle;
 @end
 
 // MARK: - Client-dispatched hinge values
@@ -65,10 +73,11 @@ static kern_return_t VPhoneHingeDispatchEvent(mach_port_t server, vm_offset_t da
     if (provider && data && length && length <= VP_HINGE_CLIENT_EVENT_MAX_DATA) {
         @autoreleasepool {
             NSData *eventData = [NSData dataWithBytes:(const void *)data length:length];
-            id event = VPhoneHingeClientSliderEvent(eventData, &VPhoneHingeReader);
+            double angle = 0;
+            id event = VPhoneHingeClientSliderEventAngle(eventData, &VPhoneHingeReader, &angle);
             if (event) {
                 vm_deallocate(mach_task_self(), data, length);
-                dispatch_async(provider.queue, ^{ [provider takeClientEvent:event]; });
+                dispatch_async(provider.queue, ^{ [provider takeClientEvent:event angle:angle]; });
                 return KERN_SUCCESS;
             }
         }
@@ -117,10 +126,23 @@ static NSString *VPhoneHingeAcceptClientDispatches(void) {
     CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
 }
 
+- (void)publishAck:(double)angle {
+    if (self.ackToken < 0)
+        return;
+    self.ackGeneration++;
+    notify_set_state(self.ackToken, VPhoneHingeAckPack((int32_t)getpid(), angle, self.ackGeneration));
+    notify_post(VP_HINGE_ACK_NOTIFICATION);
+}
+
 - (void)readConfiguration {
     CFPreferencesSynchronize(CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
     id value = CFBridgingRelease(CFPreferencesCopyValue(CFSTR(VP_HINGE_CONFIGURATION),
                                   CFSTR(VP_HINGE_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost));
+    if (!value) {
+        self.lastError = nil;
+        [self publishStatus];
+        return;
+    }
     VPhoneHingeState state;
     if (VPhoneHingeDecode(value, &state)) {
         self.state = state;
@@ -129,13 +151,16 @@ static NSString *VPhoneHingeAcceptClientDispatches(void) {
             [self beginSweep];
         } else {
             [self endSweepTimer];
-            if (state.enabled)
+            if (state.enabled) {
                 self.currentAngle = state.angle;
+                self.hasDispatchedWholeAngle = YES;
+                self.lastDispatchedWholeAngle = lround(state.angle);
+            }
             // The stand-in's sample exists from the first request, before the
             // HID service enumerates and on the rare tick it is down.
             [self publishLatestAngle:self.currentAngle velocity:0
                                state:VPhoneHingeStateForAngle(self.currentAngle) phase:0];
-            if (self.enumerated && !state.quiet)
+            if (self.enumerated && state.enabled && !state.quiet)
                 [self dispatchSample];
         }
         if (state.orientation && state.orientation != self.orientation) {
@@ -143,6 +168,8 @@ static NSString *VPhoneHingeAcceptClientDispatches(void) {
             if (self.enumerated)
                 [self dispatchOrientation];
         }
+        [self updateTimer];
+        [self publishAck:state.enabled ? state.angle : self.currentAngle];
     } else {
         self.lastError = @"Stored hinge angle is malformed; keeping the last one";
     }
@@ -165,10 +192,11 @@ static NSString *VPhoneHingeAcceptClientDispatches(void) {
 - (void)updateTimer {
     // locationd's relay keeps the last value it was sent and never asks for
     // one; when locationd restarts it reseeds 0° and portrait. Stationary
-    // values are therefore sent again every few seconds, which also hands the
-    // angle to a CoreMotion client started since (on 27.2 with the relay's
-    // resend; see VPhoneHingeRelayResend.h).
-    uint64_t period = self.enumerated ? VP_HINGE_REPUSH_SECONDS * NSEC_PER_SEC : DISPATCH_TIME_FOREVER;
+    // values are therefore sent again every few seconds once configured, which
+    // also hands the angle to a CoreMotion client started since (on 27.2 with
+    // the relay's resend; see VPhoneHingeRelayResend.h).
+    BOOL active = self.enumerated && (self.state.enabled || self.clientControls > 0);
+    uint64_t period = active ? VP_HINGE_REPUSH_SECONDS * NSEC_PER_SEC : DISPATCH_TIME_FOREVER;
     dispatch_source_set_timer(self.timer, period == DISPATCH_TIME_FOREVER ? DISPATCH_TIME_FOREVER : DISPATCH_TIME_NOW,
                               period, NSEC_PER_MSEC);
     [self updateHeartbeat];
@@ -183,16 +211,6 @@ static NSString *VPhoneHingeAcceptClientDispatches(void) {
 // every sample. Opening is faster than closing; duration 0 is an instant
 // swap. These methods reproduce that model with a synthetic ease, so no
 // Apple-recorded sample data is shipped.
-
-/// The hinge state (CoreMotion's 0–4 magic-pose hinge values) an angle in
-/// motion or at rest reports.
-static int32_t VPhoneHingeStateForAngle(double angle) {
-    if (angle < 5.0)
-        return 1; // closed
-    if (angle >= 170.0)
-        return 3; // open flat
-    return 2; // partially open, the state a sweep holds throughout
-}
 
 static double VPhoneHingeMillisecondsPerTick(void) {
     static mach_timebase_info_data_t timebase;
@@ -266,10 +284,33 @@ static double VPhoneHingeMillisecondsPerTick(void) {
 }
 
 - (void)publishLatestAngle:(double)angle velocity:(double)velocity state:(int32_t)state phase:(int32_t)phase {
-    // The same sample for the CoreMotion stand-in in dtdeviceinfod, which
-    // reads this instead of driving CoreMotion's own machinery. Phase 0 is a
-    // stationary report, 1 the first tick of a sweep, 2 the ticks between,
-    // 3 the last.
+    // Publish O(1) packed telemetry in notifyd shared memory on every tick so
+    // dtdeviceinfod and vphoned see live samples without cfprefsd IPC storms.
+    if (self.sampleToken >= 0) {
+        VPhoneHingeLiveSample live = {
+            .enabled = self.state.enabled || self.clientControls > 0,
+            .enumerated = self.enumerated,
+            .phase = phase,
+            .state = state,
+            .orientation = self.orientation,
+            .angle = angle,
+            .velocity = velocity,
+        };
+        notify_set_state(self.sampleToken, VPhoneHingeSamplePack(live));
+        long whole = lround(angle);
+        BOOL significant = !self.hasNotifiedSample || phase != 2 ||
+            state != self.lastNotifiedSampleState || whole != self.lastNotifiedSampleWholeAngle;
+        if (significant) {
+            self.hasNotifiedSample = YES;
+            self.lastNotifiedSampleState = state;
+            self.lastNotifiedSampleWholeAngle = whole;
+            notify_post(VP_HINGE_SAMPLE_NOTIFICATION);
+        }
+    }
+    // Persist the plist mirror only at rest / end-of-sweep so 100 Hz ticks do
+    // not send 100 XPC preference writes/sec to cfprefsd.
+    if (phase == 1 || phase == 2)
+        return;
     NSDictionary *latest = @{
         @"angle": @(angle),
         @"mechanical_angle": @(angle),
@@ -304,8 +345,16 @@ static double VPhoneHingeMillisecondsPerTick(void) {
 
 - (void)dispatchAngle:(double)angle velocity:(double)velocity state:(int32_t)state phase:(int32_t)phase {
     // The relay reads the slider's value as whole degrees and derives the
-    // velocity, hinge state and event phase CoreMotion reports itself.
-    [self dispatchControl:@{@"source": @"hinge-slider-control", @"type": @"range", @"value": @((long)lround(angle))}];
+    // velocity, hinge state and event phase CoreMotion reports itself. During
+    // an active sweep, skip duplicate whole-degree HID dispatches so 27.2's
+    // resend hook does not snap the interpolator mid-motion.
+    long whole = lround(angle);
+    BOOL skipHID = (phase == 1 || phase == 2) && self.hasDispatchedWholeAngle && whole == self.lastDispatchedWholeAngle;
+    if (!skipHID) {
+        [self dispatchControl:@{@"source": @"hinge-slider-control", @"type": @"range", @"value": @(whole)}];
+        self.hasDispatchedWholeAngle = YES;
+        self.lastDispatchedWholeAngle = whole;
+    }
     [self publishLatestAngle:angle velocity:velocity state:state phase:phase];
 }
 
@@ -319,11 +368,16 @@ static double VPhoneHingeMillisecondsPerTick(void) {
         [self dispatchControl:@{@"source": @"orientation-picker-control", @"type": @"enum", @"value": name}];
 }
 
-- (void)takeClientEvent:(id)event {
+- (void)takeClientEvent:(id)event angle:(double)angle {
     // The client's own event, unchanged: vphoned follows a dictionary that
     // names the VM provider, as it follows DeviceHub's, and the relay reads it
-    // from this service.
+    // from this service. Update currentAngle immediately so a pending resend
+    // tick cannot snap back to the old angle before vphoned's quiet note lands.
+    [self endSweepTimer];
     self.clientControls++;
+    self.currentAngle = angle;
+    self.hasDispatchedWholeAngle = YES;
+    self.lastDispatchedWholeAngle = lround(angle);
     if (self.enumerated && [self.service dispatchEvent:event]) {
         self.dispatched++;
         self.lastError = nil;
@@ -331,6 +385,8 @@ static double VPhoneHingeMillisecondsPerTick(void) {
         self.failures++;
         self.lastError = @"Client hinge value dispatch failed";
     }
+    [self publishLatestAngle:angle velocity:0 state:VPhoneHingeStateForAngle(angle) phase:0];
+    [self updateTimer];
     [self publishStatus];
 }
 
@@ -373,6 +429,12 @@ static double VPhoneHingeMillisecondsPerTick(void) {
 }
 
 - (void)start {
+    self.sampleToken = -1;
+    self.ackToken = -1;
+    if (notify_register_check(VP_HINGE_SAMPLE_NOTIFICATION, &_sampleToken) != NOTIFY_STATUS_OK)
+        self.sampleToken = -1;
+    if (notify_register_check(VP_HINGE_ACK_NOTIFICATION, &_ackToken) != NOTIFY_STATUS_OK)
+        self.ackToken = -1;
     void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW | RTLD_LOCAL);
     self.factory = (VPhoneHingeVendorEventFactory)dlsym(iokit, "IOHIDEventCreateVendorDefinedEvent");
     self.serialize = (VPhoneHingeSerializer)dlsym(iokit, "IOCFSerialize");
@@ -455,8 +517,13 @@ static double VPhoneHingeMillisecondsPerTick(void) {
         self.enumerated = YES;
         self.lastError = nil;
         NSLog(@"[vphone-hinge] HID service enumerated: %llu", self.service.serviceID);
-        [self dispatchSample];
-        [self dispatchOrientation];
+        if (self.state.enabled || self.clientControls > 0) {
+            [self dispatchSample];
+            [self dispatchOrientation];
+        } else {
+            [self publishLatestAngle:self.currentAngle velocity:0
+                               state:VPhoneHingeStateForAngle(self.currentAngle) phase:0];
+        }
     } else if (type == 11 && !self.cancelling) { // Terminated or reset
         self.enumerated = NO;
         self.cancelling = YES;

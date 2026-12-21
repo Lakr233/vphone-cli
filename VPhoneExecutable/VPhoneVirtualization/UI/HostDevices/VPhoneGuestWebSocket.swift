@@ -42,6 +42,11 @@ enum VPhoneGuestWebSocket {
         }
     }
 
+    /// One masked text frame carrying `payload`.
+    static func textFrame(_ payload: Data) -> Data {
+        frame(opcode: 0x1, payload: payload)
+    }
+
     /// One masked binary frame carrying `payload`.
     static func binaryFrame(_ payload: Data) -> Data {
         frame(opcode: 0x2, payload: payload)
@@ -52,8 +57,38 @@ enum VPhoneGuestWebSocket {
         frame(opcode: opcode, payload: payload)
     }
 
-    private static func frame(opcode: UInt8, payload: Data) -> Data {
-        var out = Data([0x80 | opcode])
+    /// XORs `data` in place with the 4-byte WebSocket mask `key`, processing
+    /// 8 bytes per iteration on the aligned prefix.
+    static func applyMask(_ data: inout Data, key: [UInt8]) {
+        guard key.count == 4, !data.isEmpty else { return }
+        let k0 = UInt64(key[0])
+        let k1 = UInt64(key[1])
+        let k2 = UInt64(key[2])
+        let k3 = UInt64(key[3])
+        let mask32 = k0 | (k1 << 8) | (k2 << 16) | (k3 << 24)
+        let mask64 = mask32 | (mask32 << 32)
+        let count = data.count
+        data.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            let bytes = base.assumingMemoryBound(to: UInt8.self)
+            var index = 0
+            while index + 8 <= count {
+                var word: UInt64 = 0
+                memcpy(&word, bytes.advanced(by: index), 8)
+                word ^= mask64
+                memcpy(bytes.advanced(by: index), &word, 8)
+                index += 8
+            }
+            while index < count {
+                bytes[index] ^= key[index & 3]
+                index += 1
+            }
+        }
+    }
+
+    static func frame(opcode: UInt8, payload: Data) -> Data {
+        var out = Data(capacity: payload.count + 14)
+        out.append(0x80 | opcode)
         if payload.count < 126 {
             out.append(0x80 | UInt8(payload.count))
         } else if payload.count <= 0xFFFF {
@@ -66,7 +101,9 @@ enum VPhoneGuestWebSocket {
         var mask = [UInt8](repeating: 0, count: 4)
         for index in mask.indices { mask[index] = UInt8.random(in: 0 ... 255) }
         out.append(contentsOf: mask)
-        out.append(contentsOf: payload.enumerated().map { $0.element ^ mask[$0.offset % 4] })
+        var masked = payload
+        applyMask(&masked, key: mask)
+        out.append(masked)
         return out
     }
 }
@@ -122,9 +159,7 @@ struct VPhoneGuestWebSocketDecoder {
             cursor += maskLength
             var payload = Data(buffer[cursor ..< cursor + Int(length)])
             if masked {
-                for index in payload.indices {
-                    payload[index] ^= mask[mask.startIndex + (index - payload.startIndex) % 4]
-                }
+                VPhoneGuestWebSocket.applyMask(&payload, key: Array(mask))
             }
             offset = cursor + Int(length)
 

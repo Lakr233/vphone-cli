@@ -20,8 +20,8 @@ struct VPhoneCellularView: View {
     @State private var syncing = false
     @State private var error: String?
     @State private var generation = 0
-    @State private var draftCarrier1 = "Test Carrier 1"
-    @State private var draftCarrier2 = "Test Carrier 2"
+    @State private var draftCarrier1 = VPhoneCellularConfiguration.defaultCarrier1
+    @State private var draftCarrier2 = VPhoneCellularConfiguration.defaultCarrier2
     @FocusState private var editingCarrier1: Bool
     @FocusState private var editingCarrier2: Bool
     @State private var inFlightConfiguration: VPhoneCellularConfiguration?
@@ -35,11 +35,11 @@ struct VPhoneCellularView: View {
         var next = base
         let c1 = VPhoneCellularConfiguration.sanitizedCarrierName(
             draftCarrier1,
-            fallback: base.carrier1.isEmpty ? "Test Carrier 1" : base.carrier1
+            fallback: base.carrier1.isEmpty ? VPhoneCellularConfiguration.defaultCarrier1 : base.carrier1
         )
         let c2 = VPhoneCellularConfiguration.sanitizedCarrierName(
             draftCarrier2,
-            fallback: base.carrier2.isEmpty ? "Test Carrier 2" : base.carrier2
+            fallback: base.carrier2.isEmpty ? VPhoneCellularConfiguration.defaultCarrier2 : base.carrier2
         )
         if !editingCarrier1 { draftCarrier1 = c1 }
         if !editingCarrier2 { draftCarrier2 = c2 }
@@ -174,7 +174,7 @@ struct VPhoneCellularView: View {
                         Text("Enable Simulation", bundle: VPhoneLocalization.bundle)
                     }
                     .toggleStyle(.checkbox)
-                    Text("On iOS 27.2, relaunch Settings to show or hide Cellular. Network routing stays unchanged.", bundle: VPhoneLocalization.bundle)
+                    Text("Relaunch Settings to show or hide Cellular. Network routing stays unchanged.", bundle: VPhoneLocalization.bundle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -198,9 +198,9 @@ struct VPhoneCellularView: View {
                     Button {
                         editingCarrier1 = false
                         editingCarrier2 = false
-                        draftCarrier1 = "Test Carrier 1"
-                        draftCarrier2 = "Test Carrier 2"
-                        save(VPhoneCellularConfiguration(enabled: currentConfiguration.enabled))
+                        draftCarrier1 = VPhoneCellularConfiguration.defaultCarrier1
+                        draftCarrier2 = VPhoneCellularConfiguration.defaultCarrier2
+                        save(VPhoneCellularConfiguration.defaultConfiguration(enabled: currentConfiguration.enabled))
                     } label: {
                         Label {
                             Text("Reset", bundle: VPhoneLocalization.bundle)

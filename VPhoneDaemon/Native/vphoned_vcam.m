@@ -253,6 +253,10 @@ static void publish_frame(int cam,
 static void handle_client(int fd) {
   vvc_logf("vphoned_vcam: client connected fd=%d", fd);
   uint64_t frames = 0;
+  uint8_t *header_buf = NULL;
+  size_t header_cap = 0;
+  uint8_t *pixel_buf = NULL;
+  size_t pixel_cap = 0;
   for (;;) {
     uint32_t total_len = 0, header_len = 0;
     if (read_full(fd, &total_len, 4) <= 0) break;
@@ -264,73 +268,74 @@ static void handle_client(int fd) {
             header_len);
       break;
     }
-    uint8_t *header_buf = (uint8_t *)malloc(header_len);
-    if (!header_buf) break;
-    if (read_full(fd, header_buf, header_len) <= 0) {
-      free(header_buf);
-      break;
+    if (header_len > header_cap) {
+      uint8_t *nb = (uint8_t *)realloc(header_buf, header_len);
+      if (!nb) break;
+      header_buf = nb;
+      header_cap = header_len;
     }
+    if (read_full(fd, header_buf, header_len) <= 0) break;
     size_t pixel_len = (size_t)total_len - 4 - header_len;
-    uint8_t *pixel_buf = (uint8_t *)malloc(pixel_len);
-    if (!pixel_buf) { free(header_buf); break; }
-    if (read_full(fd, pixel_buf, pixel_len) <= 0) {
-      free(header_buf);
-      free(pixel_buf);
-      break;
+    if (pixel_len > pixel_cap) {
+      uint8_t *nb = (uint8_t *)realloc(pixel_buf, pixel_len);
+      if (!nb) break;
+      pixel_buf = nb;
+      pixel_cap = pixel_len;
     }
-    NSData *hd = [NSData dataWithBytesNoCopy:header_buf
-                                       length:header_len
-                                 freeWhenDone:NO];
-    NSError *jerr = nil;
-    NSDictionary *hdict = [NSJSONSerialization JSONObjectWithData:hd
-                                                          options:0
-                                                            error:&jerr];
-    uint32_t w   = (uint32_t)[hdict[@"w"]   unsignedIntValue];
-    uint32_t h   = (uint32_t)[hdict[@"h"]   unsignedIntValue];
-    uint32_t bpr = (uint32_t)[hdict[@"bpr"] unsignedIntValue];
-    uint32_t fmt = (uint32_t)[hdict[@"fmt"] unsignedIntValue];
-    uint64_t ts  = (uint64_t)[hdict[@"ts"]  unsignedLongLongValue];
-    id cams = hdict[@"cams"];
-    free(header_buf);
+    if (read_full(fd, pixel_buf, pixel_len) <= 0) break;
+    @autoreleasepool {
+      NSData *hd = [NSData dataWithBytesNoCopy:header_buf
+                                        length:header_len
+                                  freeWhenDone:NO];
+      NSError *jerr = nil;
+      NSDictionary *hdict = [NSJSONSerialization JSONObjectWithData:hd
+                                                            options:0
+                                                              error:&jerr];
+      uint32_t w   = (uint32_t)[hdict[@"w"]   unsignedIntValue];
+      uint32_t h   = (uint32_t)[hdict[@"h"]   unsignedIntValue];
+      uint32_t bpr = (uint32_t)[hdict[@"bpr"] unsignedIntValue];
+      uint32_t fmt = (uint32_t)[hdict[@"fmt"] unsignedIntValue];
+      uint64_t ts  = (uint64_t)[hdict[@"ts"]  unsignedLongLongValue];
+      id cams = hdict[@"cams"];
 
-    if (!hdict || jerr || w == 0 || h == 0 || bpr == 0 ||
-        pixel_len < (size_t)bpr * h) {
-      vvc_logf("vphoned_vcam: invalid frame w=%u h=%u bpr=%u pixel_len=%zu jerr=%s",
-               w,
-               h,
-               bpr,
-               pixel_len,
-               jerr ? jerr.localizedDescription.UTF8String : "(none)");
-      free(pixel_buf);
-      break;
-    }
-    /* A bad camera list drops this frame only; its bytes are already read,
-     * so the stream stays in step and the connection stays open. */
-    uint32_t mask = 0;
-    if (vphone_vcam_cams_from_json(cams, &mask) < 0) {
-      vvc_logf("vphoned_vcam: dropped frame with invalid cams %s",
-               [cams description].UTF8String ?: "(null)");
-      free(pixel_buf);
-      continue;
-    }
-    for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
-      if (mask & (1u << cam)) publish_frame(cam, w, h, bpr, fmt, ts, pixel_buf, pixel_len);
-    }
-    free(pixel_buf);
-    if (s_notify_token >= 0) {
-      notify_post(VPHONE_VCAM_NOTIFY_NAME);
-    }
+      if (!hdict || jerr || w == 0 || h == 0 || bpr == 0 ||
+          pixel_len < (size_t)bpr * h) {
+        vvc_logf("vphoned_vcam: invalid frame w=%u h=%u bpr=%u pixel_len=%zu jerr=%s",
+                 w,
+                 h,
+                 bpr,
+                 pixel_len,
+                 jerr ? jerr.localizedDescription.UTF8String : "(none)");
+        break;
+      }
+      /* A bad camera list drops this frame only; its bytes are already read,
+       * so the stream stays in step and the connection stays open. */
+      uint32_t mask = 0;
+      if (vphone_vcam_cams_from_json(cams, &mask) < 0) {
+        vvc_logf("vphoned_vcam: dropped frame with invalid cams %s",
+                 [cams description].UTF8String ?: "(null)");
+        continue;
+      }
+      for (int cam = 0; cam < VPHONE_VCAM_CAMERA_COUNT; cam++) {
+        if (mask & (1u << cam)) publish_frame(cam, w, h, bpr, fmt, ts, pixel_buf, pixel_len);
+      }
+      if (s_notify_token >= 0) {
+        notify_post(VPHONE_VCAM_NOTIFY_NAME);
+      }
 
-    frames++;
-    if ((frames & 29) == 1) {
-      vvc_logf("vphoned_vcam: published frame #%llu w=%u h=%u bpr=%u cams=0x%x",
-            (unsigned long long)frames,
-            w,
-            h,
-            bpr,
-            mask);
+      frames++;
+      if ((frames & 31) == 1) {
+        vvc_logf("vphoned_vcam: published frame #%llu w=%u h=%u bpr=%u cams=0x%x",
+              (unsigned long long)frames,
+              w,
+              h,
+              bpr,
+              mask);
+      }
     }
   }
+  free(header_buf);
+  free(pixel_buf);
   vvc_logf("vphoned_vcam: client disconnected (%llu frames)",
         (unsigned long long)frames);
   close(fd);
