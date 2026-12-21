@@ -39,7 +39,9 @@ xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
 
 ## 签名
 
-所有可执行内容都使用 ad hoc 代码签名。`vphone-hv` 携带公开的 `com.apple.security.hypervisor` 授权，`vphoned` 携带它自己的客户机授权；没有任何宿主机程序携带私有授权。bundle 没有 `CFBundleExecutable`、App 启动器、SMJobBless 辅助程序、安装器、密码提示，也不会自动获取 root 权限。
+所有可执行内容都使用 ad hoc 代码签名，且有意不上传 Apple 公证：`VPhone.bundle` 包含修改固件与客户机系统组件的代码，上传公证容易触发杀毒软件误报。`vphone-hv` 携带公开的 `com.apple.security.hypervisor` 授权，`vphoned` 携带它自己的客户机授权；没有任何宿主机程序携带私有授权。bundle 没有 `CFBundleExecutable`、App 启动器、SMJobBless 辅助程序、安装器、密码提示，也不会自动获取 root 权限。
+
+正因为 `VPhone.bundle` 保持 ad hoc 签名，`vphone-launchpad` 保留了它的 `SMJobBless` 辅助程序与 root 所有的 bundle 存储目录，以便 `vphone-launchpad-launcher` 在共享 Launchpad 的隐私权限前确保 bundle 路径不可被普通用户篡改。如果需要彻底无 `sudo`、无辅助程序且不弹管理员授权的环境，直接手动调用 `VPhone.bundle/Contents/MacOS/vphone-cli` 即可，无需经过 Launchpad。
 
 ## 隐私权限
 

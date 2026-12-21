@@ -28,7 +28,9 @@ vphone-cli host preflight
 
 ## 管理员密码
 
-`vphone-cli` 以你的身份创建、更新和运行虚拟机，不需要 `sudo`。Launchpad 会请求一次管理员密码，用于安装以 root 身份运行 `cfw install` 及其他固件步骤的辅助程序。
+`vphone-cli` 以你的身份创建、更新和运行虚拟机，不需要 `sudo`。如果你需要彻底无 `sudo`、完全不弹管理员密码或触控 ID 的工作流，请直接下载 `VPhone.bundle` 并手动调用 `VPhone.bundle/Contents/MacOS/vphone-cli`（参阅[创建与运行虚拟机](../machines/create-and-run.md)）。
+
+Launchpad 有意保留其 `SMJobBless` 特权辅助程序，并在安装辅助程序及执行特权操作时请求管理员密码或触控 ID。`vphone-launchpad-launcher` 会让客户机复用 Launchpad 的麦克风、相机和定位权限，因此 Launchpad 将 Core Bundle 存放在 root 所有的目录（`/Library/Application Support/vphone-launchpad/Bundles`）中，以防本机非特权进程篡改 bundle 二进制文件并借用这些权限。如果要用 Developer ID 签名校验替代这个 root 所有目录，就需要将 `VPhone.bundle` 上传 Apple 公证；但 `VPhone.bundle` 包含修改固件与系统组件的代码，不适合上传公证，容易被杀毒软件或安全扫描误报，因此 `VPhone.bundle` 保持 ad hoc 签名，Launchpad 维持当前的辅助程序架构。
 
 ## 单独构建 vphone-hv
 

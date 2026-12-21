@@ -28,7 +28,9 @@ Mac が M1 搭載の場合、Mac の macOS が 15.2 より古い場合、Mac 自
 
 ## 管理者パスワード
 
-`vphone-cli` は `sudo` なしで、あなたのユーザ権限でマシンを作成、更新、実行します。Launchpad は、`cfw install` などのファームウェア手順を root で実行するヘルパーをインストールするために、管理者パスワードを一度求めます。
+`vphone-cli` は `sudo` なしで、あなたのユーザ権限でマシンを作成、更新、実行します。管理者パスワードや Touch ID の確認を一切使わない完全な `sudo` レスの運用が必要な場合は、`VPhone.bundle` を直接ダウンロードして `VPhone.bundle/Contents/MacOS/vphone-cli` を手動で呼び出してください（[仮想マシンの作成と実行](../machines/create-and-run.md)を参照）。
+
+Launchpad は意図的に `SMJobBless` 特権ヘルパーを残しており、ヘルパーのインストール時および特権操作の認可時に管理者パスワードまたは Touch ID を求めます。`vphone-launchpad-launcher` はゲストが Launchpad のマイク、カメラ、位置情報の許可を共有できるようにするため、ローカルの非特権プロセスがバンドル内のバイナリを差し替えてそれらの権限を借用するのを防ぐ目的で、Launchpad は Core Bundle を root 所有のディレクトリ（`/Library/Application Support/vphone-launchpad/Bundles`）に配置しています。この root 所有ストアを Developer ID 署名の検証に置き換えるには `VPhone.bundle` を Apple の公証へ提出する必要がありますが、`VPhone.bundle` にはファームウェアやシステムコンポーネントを書き換えるコードが含まれており、ウイルス対策ソフトによる誤検出を招きやすいため公証には適していません。そのため `VPhone.bundle` はアドホック署名のまま維持し、Launchpad も現在のヘルパー構成を保ちます。
 
 ## vphone-hv を単体でビルドする
 

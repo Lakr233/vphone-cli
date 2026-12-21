@@ -39,7 +39,9 @@ xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
 
 ## 서명
 
-모든 실행 파일은 애드혹 코드 서명을 사용합니다. `vphone-hv`는 공개 권한 `com.apple.security.hypervisor`를, `vphoned`는 자체 게스트 권한을 가지며, 비공개 권한을 가진 호스트 프로그램은 없습니다. 번들에는 `CFBundleExecutable`, 앱 실행기, SMJobBless 도우미, 설치 프로그램, 암호 입력 창, 자동 root 획득 기능이 없습니다.
+모든 실행 파일은 애드혹 코드 서명을 사용하며 의도적으로 Apple 공증에 제출하지 않습니다. `VPhone.bundle`에는 펌웨어와 게스트 시스템 구성 요소를 수정하는 코드가 들어 있어, 공증을 위해 업로드하면 백신 소프트웨어에 오탐되기 쉽기 때문입니다. `vphone-hv`는 공개 권한 `com.apple.security.hypervisor`를, `vphoned`는 자체 게스트 권한을 가지며, 비공개 권한을 가진 호스트 프로그램은 없습니다. 번들에는 `CFBundleExecutable`, 앱 실행기, SMJobBless 도우미, 설치 프로그램, 암호 입력 창, 자동 root 획득 기능이 없습니다.
+
+`VPhone.bundle`이 애드혹 서명을 유지하기 때문에, `vphone-launchpad`는 `vphone-launchpad-launcher`가 Launchpad의 개인정보 보호 권한을 공유하기 전에 번들 경로를 신뢰할 수 있도록 `SMJobBless` 도우미와 root 소유 번들 저장소를 유지합니다. 도우미나 관리자 확인이 전혀 없는 완전한 `sudo`-less 구성이 필요하다면 Launchpad를 거치지 않고 `VPhone.bundle/Contents/MacOS/vphone-cli`를 직접 수동으로 실행하세요.
 
 ## 개인정보 보호 권한
 

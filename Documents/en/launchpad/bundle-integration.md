@@ -39,7 +39,9 @@ The `VPhone` scheme produces `VPhone.bundle`, and `ValidateBundle.sh` checks it 
 
 ## Signing
 
-All executable payloads use ad hoc code signatures. `vphone-hv` carries the public `com.apple.security.hypervisor` entitlement and `vphoned` its own guest entitlements; no host program carries a private entitlement. The bundle has no `CFBundleExecutable`, app launcher, SMJobBless helper, installer, password prompt, or automatic root acquisition.
+All executable payloads use ad hoc code signatures and are intentionally not submitted for Apple notarization: `VPhone.bundle` contains code that modifies firmware and guest system components, which is prone to antivirus false positives when uploaded for notarization. `vphone-hv` carries the public `com.apple.security.hypervisor` entitlement and `vphoned` its own guest entitlements; no host program carries a private entitlement. The bundle has no `CFBundleExecutable`, app launcher, SMJobBless helper, installer, password prompt, or automatic root acquisition.
+
+Because `VPhone.bundle` stays ad hoc signed, `vphone-launchpad` keeps its `SMJobBless` helper and root-owned bundle store so `vphone-launchpad-launcher` can trust the bundle path before sharing Launchpad's privacy permissions. If you want a completely `sudo`-less setup with no helper or administrator prompt, invoke `VPhone.bundle/Contents/MacOS/vphone-cli` directly instead of going through Launchpad.
 
 ## Privacy permissions
 

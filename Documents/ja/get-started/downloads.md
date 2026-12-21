@@ -10,7 +10,7 @@
 | --- | --- |
 | `vphone-launchpad-<version>-notarized.zip` | Apple による署名と公証を受けた Launchpad です。ある場合はこちらをダウンロードしてください。 |
 | `vphone-launchpad-<version>.zip` | 公証されていない Launchpad です。初めて開くときに macOS にブロックされます。 |
-| `VPhone-<version>.zip` | `VPhone.bundle` です。Launchpad が自動でダウンロードしてインストールするため、このファイルは不要です。 |
+| `VPhone-<version>.zip` | `VPhone.bundle`（アドホック署名、未公証）。Launchpad が自動でダウンロードしてインストールするため通常は不要ですが、Launchpad を使わず手動で `vphone-cli` を呼び出して完全な `sudo` レス運用を行う場合はこちらを直接ダウンロードします。 |
 | `vphone-skills-<version>.zip` | `vphone-guest-control` エージェントスキルです。Claude Code や Codex などのコーディングエージェントが vphone を操作できるようにします。このファイルが追加される前のリリースにはありません。 |
 
 公証されていないバージョンを開くには、一度開いてから **システム設定 > プライバシーとセキュリティ** に移動し、**このまま開く** をクリックします。
