@@ -274,7 +274,7 @@ static void vcpu_capture_regs(vphone_hv_ap_cpu_t *cpu) {
     r.hw_ttbr0_el1 = ttbr0;
     r.ttbr1_el1 = ttbr1;
     if (cpu->gxf.guarded && cpu->gxf.el1_saved[1]) r.vbar_el1 = cpu->gxf.el1_saved[1];
-    else if (cpu->gxf.hw_pac_off && cpu->gxf.normal_vbar_el1) r.vbar_el1 = cpu->gxf.normal_vbar_el1;
+    else if ((cpu->gxf.hw_pac_off || (vphone_hv_g_active_vctx && vbar == vphone_hv_g_active_vctx->nopac_vbar_va)) && cpu->gxf.normal_vbar_el1) r.vbar_el1 = cpu->gxf.normal_vbar_el1;
     else r.vbar_el1 = vbar;
     r.tpidr_el1 = tpidr;
     r.sctlr_el1 = sctlr;
@@ -820,6 +820,18 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
     if (vphone_hv_g_has_dbg45) {
         (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGBCR4_EL1, 0ULL);
         (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGBCR5_EL1, 0ULL);
+    }
+    if (vphone_hv_g_active_vctx && vphone_hv_g_active_vctx->nopac_vbar_pa &&
+        vphone_hv_valid_dram(vphone_hv_g_active_vctx->nopac_vbar_pa, 0x800U)) {
+        const char *fn_env = getenv("VPHONE_FAST_NOPAC");
+        bool want_fn = (!fn_env || strcmp(fn_env, "0") != 0);
+        uint32_t slot8_w0 = 0U;
+        memcpy(&slot8_w0,
+               vphone_hv_g_ram + (vphone_hv_g_active_vctx->nopac_vbar_pa - vphone_hv_g_dram_base) + 8U * 0x80U,
+               sizeof(slot8_w0));
+        if (want_fn && slot8_w0 == 0xf81f03f0U) {
+            atomic_store_explicit(&vphone_hv_g_fast_nopac_armed, 1, memory_order_release);
+        }
     }
     cpu->hw_dbgwvr2_valid = false;
     vphone_hv_update_dbgbvr0(cpu->vcpu, &cpu->gxf);

@@ -39,6 +39,7 @@ bool vphone_hv_g_aot_cache_hit = false;
 uint64_t vphone_hv_g_t_boot_start = 0ULL, vphone_hv_g_t_fw_loaded = 0ULL;
 atomic_uint_fast64_t vphone_hv_g_t_first_uart = 0ULL, vphone_hv_g_t_mount_root = 0ULL, vphone_hv_g_t_launchd = 0ULL;
 const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx = NULL;
+_Atomic int vphone_hv_g_fast_nopac_armed = 0;
 bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_has_amair = false, vphone_hv_g_has_afsr0 = false, vphone_hv_g_has_mdccint = false;
 /* SCXTNUM_EL0 holds a copy of SPRR_PERM_EL0 that EL1 and EL0 can read.
  * SCXTNUM_EL1 holds SPRR_PERM_EL1 when AMAIR_EL1 is unavailable (M6), or guest TTBR0_EL1 otherwise. */
@@ -246,6 +247,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_snapshot_load_dir = NULL;
     vphone_hv_g_snap_restoring = false;
     vphone_hv_g_active_vctx = NULL;
+    atomic_store_explicit(&vphone_hv_g_fast_nopac_armed, 0, memory_order_relaxed);
     if (vphone_hv_g_ram_fd >= 0) { close(vphone_hv_g_ram_fd); vphone_hv_g_ram_fd = -1; }
     vphone_hv_boot_reset_ro_cache();
     static const uint8_t def_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
