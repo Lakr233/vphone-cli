@@ -6,7 +6,19 @@
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+static inline bool x1_xlat_enabled(void) {
+    static atomic_int s_cached = -1;
+    int v = atomic_load_explicit(&s_cached, memory_order_relaxed);
+    if (__builtin_expect(v < 0, 0)) {
+        const char *e = getenv("VPHONE_HV_EXPERIMENTAL_X1_XLAT");
+        v = (e && e[0] == '1' && e[1] == '\0') ? 1 : 0;
+        atomic_store_explicit(&s_cached, v, memory_order_relaxed);
+    }
+    return v != 0;
+}
 
 static inline void record_milestone_once(atomic_uint_fast64_t *slot) {
     if (__builtin_expect(atomic_load_explicit(slot, memory_order_relaxed) == 0ULL, 0)) {
@@ -1152,7 +1164,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             hv_vcpu_set_reg(vcpu, HV_REG_X4, rd_va64(tt1, st_va + 0x88)); hv_vcpu_set_reg(vcpu, HV_REG_X5, rd_va64(tt1, st_va + 0x90));
             hv_vcpu_set_reg(vcpu, HV_REG_LR, vctx->hooks.el0_ec0_ret_va + slide);
             vphone_hv_arm_tlbi_or_jump(vctx, vcpu, el0_tlbi_k, el0_tlbi_va, vctx->hooks.ml_sign_state_va + slide);
-        } else if (vphone_hv_valid_dram(st_pc_pa, 8) && upa && gxf->active_shadow_guest_l1 &&
+        } else if (x1_xlat_enabled() && vphone_hv_valid_dram(st_pc_pa, 8) && upa && gxf->active_shadow_guest_l1 &&
                    vphone_shadow_copy_x1_code(vphone_hv_t_cpu->shadow, gxf->active_shadow_guest_l1, upc, upa,
                                               (uint32_t)((upc & (VPHONE_PAGE_SZ - 1ULL)) >> 2),
                                               vphone_hv_g_has_scxtnum0)) {
