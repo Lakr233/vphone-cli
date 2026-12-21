@@ -169,6 +169,9 @@ enum VPhoneMemoryDump {
         func failure(_ call: String) -> Failure {
             Failure.writeFailed(path, "\(call): \(String(cString: strerror(errno)))")
         }
+        guard length >= 0, offset <= UInt64(Int64.max) - UInt64(length) else {
+            throw Failure.writeFailed(path, "invalid file range")
+        }
         let base = Int64(offset)
 
         let zero = [UInt8](repeating: 0, count: blockSize)
@@ -194,6 +197,7 @@ enum VPhoneMemoryDump {
                     if errno == EINTR { continue }
                     throw failure("pwrite")
                 }
+                guard result > 0 else { throw Failure.writeFailed(path, "pwrite made no progress") }
                 written += result
             }
             stored += UInt64(end - position)
