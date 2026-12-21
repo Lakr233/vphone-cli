@@ -24,6 +24,7 @@ enum GuestMemoryTests {
     static let page = 0x4000
     static let dramBase: UInt64 = 0x8000_0000
 
+    @MainActor
     static func main() throws {
         var checks = 0
         func expect(_ condition: Bool, _ name: String) {
@@ -184,6 +185,7 @@ enum GuestMemoryTests {
         } catch VPhoneKernelSymbols.Failure.unknownKernel {
             expect(true, "unknown kernel refused")
         }
+        testProcessDumpGuards(expect)
 
         try? FileManager.default.removeItem(at: folder)
         print("GuestMemoryTests: \(checks) checks passed (\(maps) symbol maps)")
@@ -1181,5 +1183,78 @@ extension GuestMemoryTests {
         kernellessSession.detach()
         kernelless.done.wait()
         expect((try? VPhoneGuestDebugStub.registers(port: 1) { _ in true }) == nil, "no stub listening")
+    }
+
+    /// Strict PID parsing and exact `p_comm` name matching.
+    @MainActor
+    static func testProcessDumpGuards(_ expect: (Bool, String) -> Void) {
+        func parseJSONPID(_ jsonLiteral: String) -> Int32? {
+            let object = try? JSONSerialization.jsonObject(with: Data("{\"pid\":\(jsonLiteral)}".utf8)) as? [String: Any]
+            return VPhoneProcessMemoryDump.parsePID(object?["pid"])
+        }
+        expect(parseJSONPID("1") == 1, "parsePID accepts 1")
+        expect(parseJSONPID("42") == 42, "parsePID accepts 42")
+        expect(parseJSONPID("2147483647") == Int32.max, "parsePID accepts Int32.max")
+        expect(parseJSONPID("true") == nil, "parsePID rejects boolean true")
+        expect(parseJSONPID("false") == nil, "parsePID rejects boolean false")
+        expect(parseJSONPID("1.9") == nil, "parsePID rejects fractional 1.9")
+        expect(parseJSONPID("1.0") == nil, "parsePID rejects float 1.0")
+        expect(parseJSONPID("0") == nil, "parsePID rejects 0")
+        expect(parseJSONPID("-1") == nil, "parsePID rejects negative")
+        expect(parseJSONPID("2147483648") == nil, "parsePID rejects Int32.max + 1")
+        expect(parseJSONPID("4294967297") == nil, "parsePID rejects 2^32 + 1 wraparound")
+        expect(parseJSONPID("18446744073709551615") == nil, "parsePID rejects UInt64.max")
+        expect(parseJSONPID("\"1\"") == nil, "parsePID rejects string")
+        expect(parseJSONPID("null") == nil, "parsePID rejects null")
+
+        typealias Name = VPhoneProcessMemoryDump.ExpectedName
+        let foo = Name(text: "Foo")!
+        expect(foo.matches(Data("Foo".utf8)), "process name exact match")
+        expect(!foo.matches(Data("FooHelper".utf8)), "rejects a longer prefix-matching process")
+        expect(!Name(text: "FooHelper")!.matches(Data("Foo".utf8)), "rejects a shorter prefix-matching process")
+        let webContent = Name(text: "com.apple.WebKit.WebContent")!
+        expect(webContent.matches(Data("com.apple.WebKit".utf8)), "full name matches 16-byte p_comm")
+        expect(!webContent.matches(Data("com.apple.WebKi".utf8)), "rejects 15-byte mismatch")
+        expect(!foo.matches(Data()), "rejects unreadable p_comm")
+        expect(Name(text: nil) == nil && Name(text: "") == nil, "optional RPC name")
+        expect(Name(listed: "Foo", rawBase64: nil)?.matches(Data("Foo".utf8)) == true, "legacy ASCII list row")
+
+        for length in [14, 15] {
+            let prefix = String(repeating: "a", count: length)
+            let expected = Data((prefix + "中").utf8.prefix(16))
+            let different = Data((prefix + "文").utf8.prefix(16))
+            let display = String(data: expected, encoding: .isoLatin1)!
+            let listed = Name(listed: display, rawBase64: expected.base64EncodedString())!
+            let legacy = Name(listed: display, rawBase64: nil)!
+            let typed = Name(text: prefix + "中")!
+            for name in [listed, legacy, typed] {
+                expect(name.matches(expected), "matches identical truncated p_comm")
+                expect(!name.matches(different), "distinct truncated p_comm bytes do not collide")
+            }
+        }
+
+        let prefix = String(repeating: "a", count: 15)
+        let first = Data((prefix + "中").utf8.prefix(16))
+        let second = Data((prefix + "é").utf8.prefix(16))
+        let displayed = String(data: first, encoding: .isoLatin1)!
+        for field in [first.base64EncodedString(), nil] {
+            let selected = Name(listed: displayed, rawBase64: field)!
+            expect(selected.matches(first) && !selected.matches(second), "selected row rejects reused PID")
+        }
+        let typed = Name(text: displayed)!
+        expect(!typed.matches(first) && typed.matches(second), "text RPC uses only UTF-8")
+        expect(Name(listed: "é", rawBase64: nil) == nil, "ambiguous legacy row cannot select a dump target")
+        // Both byte sequences render as "é" in icli. Only the wire field can
+        // disambiguate these list rows. Exercise the same parser as the panel.
+        let valid = Data("é".utf8)
+        let invalid = Data([0xE9])
+        for (original, other) in [(valid, invalid), (invalid, valid)] {
+            let row = VPhoneProcessRow(["pid": 42, "name": "é", "p_comm_base64": original.base64EncodedString()])
+            expect(row?.dumpName?.matches(original) == true && row?.dumpName?.matches(other) == false,
+                   "Processes panel preserves the exact bytes from the selected row")
+        }
+        for raw in ["", "!", Data(repeating: 65, count: 17).base64EncodedString(), "AA=="] {
+            expect(Name(listed: "Foo", rawBase64: raw) == nil, "invalid raw field cannot fall back to text")
+        }
     }
 }

@@ -31,6 +31,11 @@ final class VPhoneGuestKernel: @unchecked Sendable {
     struct Process {
         let pid: Int32
         let name: String
+        /// Raw `p_comm` bytes from the kernel (before the NUL terminator, up to
+        /// 16 bytes), kept un-decoded so name guards never collide on U+FFFD or
+        /// diverge from `icli`'s Latin-1 fallback when a multi-byte character
+        /// is cut at byte 16.
+        let rawName: Data
         let address: UInt64
         /// The physical address of the process's root translation table.
         let pageTableRoot: UInt64?
@@ -209,13 +214,17 @@ final class VPhoneGuestKernel: @unchecked Sendable {
         return pointer.loadUnaligned(as: UInt32.self)
     }
 
-    func string(virtual address: UInt64, maximum: Int) -> String? {
+    func bytes(virtual address: UInt64, maximum: Int) -> Data? {
         guard let physical = translate(address),
               let pointer = memory.pointer(physical: physical, count: maximum)
         else { return nil }
         let bytes = UnsafeRawBufferPointer(start: pointer, count: maximum)
         guard let end = bytes.firstIndex(of: 0) else { return nil }
-        return String(decoding: bytes[..<end], as: UTF8.self)
+        return Data(bytes[..<end])
+    }
+
+    func string(virtual address: UInt64, maximum: Int) -> String? {
+        bytes(virtual: address, maximum: maximum).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// The runtime address of a symbol of the kernel's map.
@@ -260,9 +269,11 @@ final class VPhoneGuestKernel: @unchecked Sendable {
         let layout = try discoverLayout(list)
         self.layout = layout
         return list.map { address in
-            Process(
+            let rawName = bytes(virtual: address &+ layout.name, maximum: 17) ?? Data()
+            return Process(
                 pid: Int32(bitPattern: read32(virtual: address &+ layout.pid) ?? 0),
-                name: string(virtual: address &+ layout.name, maximum: 17) ?? "",
+                name: String(decoding: rawName, as: UTF8.self),
+                rawName: rawName,
                 address: address,
                 pageTableRoot: pageTableRoot(process: address, map: layout.map, pmap: layout.pmap),
             )

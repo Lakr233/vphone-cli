@@ -42,7 +42,7 @@ extension VPhoneMenuController {
     /// through the guest kernel's page tables. `name` is the process's
     /// `p_comm` as the Processes window last saw it; a different process
     /// under that pid is refused.
-    func dumpProcessMemory(pid: Int32, name: String) {
+    func dumpProcessMemory(pid: Int32, name: VPhoneProcessMemoryDump.ExpectedName) {
         guard vm != nil else { return }
         guard !isSavingMemoryDump else {
             VPhoneAlert.present(
@@ -54,7 +54,7 @@ extension VPhoneMenuController {
         }
         let panel = Self.memoryDumpPanel(message: VPhoneLocalization.format(
             "Saves the memory of %@ (pid %d) into a new folder here. The guest pauses for a few seconds.",
-            name.isEmpty ? VPhoneLocalization.text("the process") : name,
+            name.displayName,
             pid,
         ))
         VPhoneAlert.present(panel) { [weak self] response in
@@ -87,15 +87,15 @@ extension VPhoneMenuController {
         }
     }
 
-    private func startProcessDump(in parent: URL, pid: Int32, name: String) {
+    private func startProcessDump(in parent: URL, pid: Int32, name: VPhoneProcessMemoryDump.ExpectedName) {
         guard let vm else { return }
         let machineName = machine.lastPathComponent
         let folder = parent.appendingPathComponent(VPhoneProcessMemoryDump.folderName(
-            machine: machineName, process: name.isEmpty ? "pid" : name, pid: pid, date: Date(),
+            machine: machineName, process: name.displayName, pid: pid, date: Date(),
         ))
         runMemoryDump {
             let dump = try await VPhoneProcessMemoryDump.save(
-                from: vm, machineName: machineName, pid: pid, expectedName: name.isEmpty ? nil : name, to: folder,
+                from: vm, machineName: machineName, pid: pid, expectedName: name, to: folder,
             )
             return (dump.folder, dump.resumeFailure)
         }

@@ -199,6 +199,7 @@ typedef struct {
     uint64_t footprint_bytes;
     uint64_t resident_bytes;
     bool has_task_info;
+    uint8_t comm[17]; // kinfo_proc.p_comm, including the NUL terminator
 } VPProcessUsage;
 
 /// Identity and resource usage for one process. Returns false when the process is gone.

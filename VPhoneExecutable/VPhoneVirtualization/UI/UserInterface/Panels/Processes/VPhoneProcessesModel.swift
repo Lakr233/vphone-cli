@@ -66,7 +66,9 @@ final class VPhoneProcessesModel {
     func dumpTarget(pids: Set<VPhoneProcessRow.ID>? = nil) -> VPhoneProcessRow? {
         let ids = pids ?? selection
         let rows = visibleRows.filter { ids.contains($0.id) }
-        guard onDumpMemory != nil, rows.count == 1, let row = rows.first, row.pid > 0 else { return nil }
+        guard onDumpMemory != nil, rows.count == 1, let row = rows.first,
+              row.pid > 0, Int32(exactly: row.pid) != nil, row.dumpName != nil
+        else { return nil }
         return row
     }
 

@@ -218,12 +218,12 @@ extension VPhoneHostAutomationServer {
                 guard let virtualMachine else {
                     return Self.makeReply(ok: false, error: "the VM is not running")
                 }
-                guard let pid = (json["pid"] as? NSNumber)?.int32Value, pid > 0,
+                guard let pid = VPhoneProcessMemoryDump.parsePID(json["pid"]),
                       let path = json["path"] as? String, path.hasPrefix("/")
                 else {
                     return Self.makeReply(
                         ok: false,
-                        error: "process.dump requires pid (above 0) and path (an absolute host path for a new folder)",
+                        error: "process.dump requires pid (a positive 32-bit integer) and path (an absolute host path for a new folder)",
                     )
                 }
                 let machine = URL(fileURLWithPath: socketPath).deletingLastPathComponent().lastPathComponent
@@ -231,7 +231,7 @@ extension VPhoneHostAutomationServer {
                     from: virtualMachine,
                     machineName: machine,
                     pid: pid,
-                    expectedName: json["name"] as? String,
+                    expectedName: .init(text: json["name"] as? String),
                     to: URL(fileURLWithPath: path).standardizedFileURL,
                 )
                 return Self.makeReply(ok: true, path: dump.folder.path, result: [
