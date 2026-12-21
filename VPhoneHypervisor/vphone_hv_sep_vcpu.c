@@ -533,6 +533,7 @@ static int sep_do_load_snapshot(sep_child_t *c, hv_vcpu_t v) {
 }
 
 static void *sep_vcpu_thread(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY);
     sep_child_t *c = (sep_child_t *)arg;
     hv_vcpu_t v = 0; hv_vcpu_exit_t *ex = NULL;
     hv_vcpu_config_t cfg = hv_vcpu_config_create();

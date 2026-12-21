@@ -29,6 +29,7 @@ apps.url_schemes	never	-	-	schemes:object*	read
 audio.host_latency	never	seconds:number	-	changed:boolean?,seconds:number	read
 audio.state	never	-	-	active_category:string?,active_muted:boolean?,active_volume:number?,error:string~	read
 audio.volume	never	value:number,category:string	-	category:string,volume:number	read
+benchmark.run	never	profile:string	-	cpu:object,duration_sec:number,gpu:object,guest:object,profile:string,storage:object	excluded:long benchmark
 bootstrap.firmware	never	-	-	dpkg_database_updated:boolean,firmware_version:string,jbroot:string,layout:string	excluded:needs an installed bootstrap
 bootstrap.inspect	never	-	-	installed:boolean,jbroot:string?,layout:string?,roots:array	read
 bootstrap.install	never	layout:string!,package_path:string	-	app_path:string:null,architecture:string,dpkg_database_updated:boolean,firmware_version:string,jbroot:string,layout:string,maintainer_scripts_executed:boolean,registration:object:null,roothide_base:object?,service_load:object,service_start:object?,service_start_warning:string?,service_status:object,tag:string,version:string	mutating

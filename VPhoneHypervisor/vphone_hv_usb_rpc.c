@@ -215,6 +215,7 @@ typedef struct {
 } usb_rpc_client_arg_t;
 
 static void *usb_rpc_client_thread(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     usb_rpc_client_arg_t *ca = (usb_rpc_client_arg_t *)arg;
     vphone_usb_t *usb = ca->usb;
     int cfd = ca->cfd;
@@ -256,6 +257,7 @@ static void *usb_rpc_client_thread(void *arg) {
 }
 
 void *vphone_usb_int_rpc_server_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_usb_t *usb = (vphone_usb_t *)arg;
     while (!atomic_load(&usb->stop)) {
         struct pollfd pfds[2] = {

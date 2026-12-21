@@ -12,6 +12,7 @@ LDFLAGS   := $(ARCHFLAGS) -framework Hypervisor -framework ParavirtualizedGraphi
 
 LIB        := $(OUT)/libvphone_hv.a
 TARGET     := $(OUT)/vphone-hv
+BENCH      := $(OUT)/vphone-bench
 BLKBENCH   := $(OUT)/blkbench
 BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c \
               vphone_hv_blkio_nbd.c vphone_hv_blkio_nbd_proto.c \
@@ -19,7 +20,7 @@ BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c \
 LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c \
               vphone_hv_simple_blk.c vphone_hv_avp_periph.c \
               vphone_hv_mmu.c vphone_hv_trap.c vphone_hv_vcpu.c vphone_hv_session.c \
-              vphone_hv_cli.c vphone_hv_fw.c vphone_hv_shadow.c \
+              vphone_hv_cli.c vphone_hv_fw.c vphone_hv_shadow.c vphone_hv_xlat.c vphone_hv_qos.c \
               vphone_hv_pci.c vphone_hv_pci_vq.c vphone_hv_pci_snap.c \
               vphone_hv_pci_blk.c vphone_hv_pci_balloon.c \
               vphone_hv_pci_vsock.c vphone_hv_pci_net.c \
@@ -36,6 +37,7 @@ LIB_OBJS   := $(addprefix $(OUT)/,$(LIB_C_SRCS:.c=.o) $(LIB_M_SRCS:.m=.o))
 MAIN_SRC   := vphone_hv_standalone_main.c
 MAIN_OBJ   := $(OUT)/vphone_hv_standalone_main.o
 HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_mmio_internal.h vphone_hv_periph.h vphone_hv_snap.h \
+              vphone_hv_xlat.h vphone_hv_qos.h \
               vphone_hv_pci_internal.h vphone_hv_pci_fs_internal.h vphone_hv_sep_internal.h \
               vphone_hv_gpu_internal.h vphone_hv_ui.h \
               vphone_hv_avp_accel.h vphone_hv_avp_accel_internal.h \
@@ -51,7 +53,7 @@ BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
 BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
 BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
 
-.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-sep-mbox test-code-copies test-nvram-bank test-blkio blkbench
+.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-sep-mbox test-code-copies test-nvram-bank test-qos test-blkio blkbench bench
 
 all: $(LIB) $(TARGET)
 
@@ -76,6 +78,15 @@ ifeq ($(CODESIGN),1)
 endif
 
 blkbench: $(BLKBENCH)
+
+bench: $(BENCH)
+
+$(BENCH): $(OUT)/vphone_hv_bench.o $(LIB)
+	@mkdir -p $(OUT)
+	$(CC) $(OUT)/vphone_hv_bench.o $(LIB) $(LDFLAGS) -o $@
+ifeq ($(CODESIGN),1)
+	codesign -s - --entitlements entitlements.plist -f $@
+endif
 
 $(BLKBENCH): $(OUT)/vphone_hv_blkbench.o $(addprefix $(OUT)/,$(BLKIO_SRCS:.c=.o))
 	$(CC) $(ARCHFLAGS) $^ -o $@
@@ -133,7 +144,7 @@ test-code-copies:
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -g -fsanitize=address,undefined -std=c11 -mmacosx-version-min=15.2 \
 		-Dhv_vm_map=fake_vm_map -Dhv_vm_unmap=fake_vm_unmap \
-		Tests/CodeCopyTests.c vphone_hv_shadow.c -o $(OUT)/CodeCopyTests
+		Tests/CodeCopyTests.c vphone_hv_shadow.c vphone_hv_xlat.c -o $(OUT)/CodeCopyTests
 	@$(OUT)/CodeCopyTests
 
 test-nvram-bank: $(LIB)
@@ -142,9 +153,15 @@ test-nvram-bank: $(LIB)
 		Tests/NvramBankTests.c $(LIB) $(LDFLAGS) -o $(OUT)/NvramBankTests
 	@$(OUT)/NvramBankTests
 
+test-qos:
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -g -fsanitize=address,undefined -std=c11 -mmacosx-version-min=15.2 \
+		Tests/QoSTests.c vphone_hv_qos.c -lpthread -o $(OUT)/QoSTests
+	@$(OUT)/QoSTests
+
 clean:
-	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
-	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/NvramBankTests $(OUT)/snapshot_tests \
+	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
+	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/snapshot_tests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
 	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM)
 

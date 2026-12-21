@@ -127,6 +127,7 @@ enum GuestAPI {
         "motion_attitude",
         "motion_vectors",
         "motion_altimeter",
+        "benchmark",
         "methods",
     ]
 

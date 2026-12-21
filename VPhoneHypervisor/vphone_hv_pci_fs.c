@@ -411,6 +411,7 @@ static bool dispatch_fuse_request(struct vphone_pci_fs_state *st, const vq_chain
 /* ---- Worker Thread & Lifecycle ---- */
 
 static void *fs_worker_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     struct vphone_pci_fs_state *st = (struct vphone_pci_fs_state *)arg;
     for (;;) {
         vphone_pci_worker_quiesce_point(st->dev->bus);

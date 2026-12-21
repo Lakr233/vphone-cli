@@ -254,6 +254,7 @@ bool vphone_sep_int_decode_isv0(uint32_t w, isv0_t *o) {
 }
 
 static void *ap_evt_thread(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY);
     vphone_sep_t *s = (vphone_sep_t *)arg;
     char ch = 0;
     while (read(s->evt_rd, &ch, 1) == 1) {

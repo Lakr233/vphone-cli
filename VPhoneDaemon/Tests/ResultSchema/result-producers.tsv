@@ -29,6 +29,7 @@ apps.url_schemes	icli:IcliKit/Apps/Apps.swift#appURLSchemes
 audio.host_latency	VPhoneDaemon/Daemon/GuestAPI+AudioLatency.swift#executeAudioLatency
 audio.state	icli:IcliKit/Device/Device.swift#audioState
 audio.volume	VPhoneDaemon/Daemon/GuestAPI+Device.swift#executeDevice;icli:IcliKit/Device/Device.swift#setVolume
+benchmark.run	VPhoneDaemon/Native/vphoned_benchmark.m#benchmarkReport
 bootstrap.firmware	VPhoneDaemon/Daemon/Bootstrap/GuestIrisinInstaller+Firmware.swift#repairFirmwareRecord
 bootstrap.inspect	VPhoneDaemon/Daemon/Bootstrap/GuestIrisinInstaller.swift#installedBootstrap
 bootstrap.install	VPhoneDaemon/Daemon/Bootstrap/GuestIrisinInstaller.swift#performInstall

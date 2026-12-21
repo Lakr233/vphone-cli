@@ -109,6 +109,7 @@ static uint64_t vsock_now_ms(void) {
 }
 
 static void *vsock_worker_main(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_pci_dev_t *dev = arg;
     const size_t rxbuf_sz = 65536U;
     uint8_t *buf = malloc(rxbuf_sz);

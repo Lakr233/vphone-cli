@@ -14,6 +14,11 @@ uint64_t vphone_pg_frame_count(const vphone_pg_bridge_t *pg) {
     return obj ? atomic_load_explicit(&obj->_frameCount, memory_order_relaxed) : 0ULL;
 }
 
+uint64_t vphone_pg_first_frame_ticks(const vphone_pg_bridge_t *pg) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    return obj ? atomic_load_explicit(&obj->_firstFrameTicks, memory_order_acquire) : 0ULL;
+}
+
 static void vphone_pg_free_pixels(void *info, const void *data, size_t size) {
     (void)info;
     (void)size;

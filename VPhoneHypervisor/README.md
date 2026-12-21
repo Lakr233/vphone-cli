@@ -9,9 +9,11 @@ Standalone, Full-SIP ARM64 `Hypervisor.framework` virtual machine monitor for Ap
 | `vphone_hv.h` | Shared C ABI for platform constants, VirtIO-PCI, Metal GPU, OpenSEP/SEPOS, SMP/PSCI, Firmware/DT, and Shadow MMU |
 | `vphone_hv_periph.h` | Public C ABI for extended VirtIO PCI peripherals (`net` FD bridge, `rng`, `input` touch/kbd, `snd`, multi-port `vsock`) and `PL061` / `pvpanic` MMIO |
 | `vphone_hv_ui.h` | Public C ABI for the interactive AppKit + Metal `CAMetalLayer` GUI window (`vphone_ui_run_window` / `vphone_ui_stop`) |
-| `vphone_hv_main.c` | Hot-path `hv_vcpu_run` trap-and-emulate engine, startup hardware scratchpad register probe (`AMAIR_EL1`, `AFSR0_EL1`, `MDCCINT_EL1`, `DBGBVR4/5_EL1`, `SCXTNUM_EL0`) with zero-trap GXF register file + automatic S3 fallback, nested-pmap + cross-CPU shadow sync kick, split EL1/GL1 PAC + EL0 plain-`arm64` No-PAC trampoline, dynamic `VBAR_GL1` hooking, `AppleS8000AES` DMA + SPI 50, CLI |
+| `vphone_hv_main.c` | Hot-path `hv_vcpu_run` trap-and-emulate engine, startup hardware scratchpad register probe (`AMAIR_EL1`, `AFSR0_EL1`, `MDCCINT_EL1`, `DBGBVR4/5_EL1`, `SCXTNUM_EL0`, dual-mode `SCXTNUM_EL1`) with zero-trap GXF register file + automatic S3 fallback, nested-pmap + cross-CPU shadow sync kick, split EL1/GL1 PAC + EL0 plain-`arm64` No-PAC trampoline, dynamic `VBAR_GL1` hooking, `AppleS8000AES` DMA + SPI 50, CLI |
+| `vphone_hv_xlat.c` | Rosetta 2-style EL0 static binary translator (`ARM64E_X1` PAuth_LR / checked pointer arithmetic page-copy lowering) and Apple `GFNI` SIMD instruction emulator |
+| `vphone_hv_bench.m` | Standalone `vphone-bench` host microbenchmark (`--micro`: HVC latency, `hv_vm_protect`, X1 xlat, GFNI, shadow MMU sync, Metal 3D PBR + Compute) and firmware matrix runner (`--matrix <dir>`) |
 | `vphone_hv_fw.c` | Zero-hardcoded-offset Mach-O (`LC_SEGMENT_64` / `LC_UNIXTHREAD`) loader, DER `IMG4`/`IM4P` + LZFSE/LZSS auto-unwrapper, dynamic kernel/SPTM hook locator, recursive Apple DeviceTree builder |
-| `vphone_hv_shadow.c` | Per-vCPU O(1) dirty-VA + SPRR-delta (`idx_mask`) + 512-entry (256x2 2-way) root-cached `Shadow TTBR0` translating Apple SPRR `EL0` attributes to architectural ARMv8 PTEs while preserving 16-bit ASIDs; where `SCXTNUM_EL0` works, EL0 runs copies of the shared cache pages that read `SPRR_PERM_EL0`, with the reads replaced (`make test-code-copies`) |
+| `vphone_hv_shadow.c` | Per-vCPU O(1) dirty-VA + bijective 64-bit effective SPRR permission key (`vphone_shadow_eff_perm_key`) + SPRR-delta (`idx_mask`) + 512-entry (256x2 2-way) root-cached `Shadow TTBR0` translating Apple SPRR `EL0` attributes to architectural ARMv8 PTEs while preserving 16-bit ASIDs; where `SCXTNUM_EL0` works, EL0 runs copies of the shared cache pages that read `SPRR_PERM_EL0`, while `!scxtnum0` hosts (M3) use a Guest-EL1 inline `el0_ec0` trampoline backed by host-maintained per-vCPU fast-state caves (`make test-code-copies`, `make test-shadow-tlbi`) |
 | `vphone_hv_pci.c` | PCIe ECAM (`0x40000000`), BARs (`0x50000000+`), MSI-X + INTx fallback (`0x1fff0040`), Modern VirtIO 1.0 `blk` (`00:01.0`, `queue_size=512`), dual-port `vsock` (`00:02.0`, `1339` `vphoned` + `1338` camera), `net` (`00:03.0`, userspace `SOCK_DGRAM` FD bridge), `rng` (`00:04.0`), `input` multi-touch (`00:05.0`) + keyboard (`00:06.0`), and `snd` (`00:07.0`, macOS `AudioToolbox` PCM output) |
 | `vphone_hv_blkio.h` | Asynchronous disk engine for remote disks: `vphone_hv_blkio.c` (sessions, lifecycle), `_read.c` (cache tiers, loads, read-ahead), `_send.c` (write-behind, flush, barriers), `_nbd.c` (NBD client), `_cache.c` (cache file, boot set), `_file.c` (local backend, thread pool), and `vphone_hv_blktrace.c` (traces). See [Remote disk](#remote-disk) |
 | `vphone_hv_pci_blkio.c` | VirtIO-blk device on top of that engine |
@@ -68,6 +70,8 @@ curl --unix-socket /tmp/vphone_vsock.sock http://localhost/v1/health
 | `--width <W> --height <H>` | `1488x2266` | `PGDisplay` portrait framebuffer dimensions |
 | `--headless` | off | Run without opening the interactive AppKit + Metal display window (auto-enabled when `--wd > 0` or `--png` is set) |
 | `--png <path>` | none | Export live rendered `PGDisplay` Metal frame to PNG on exit |
+| `--bench-json <path>` | none | Write structured VMM telemetry JSON (boot phase timings, per-category HVC counts, top-12 S3 traps, shadow MMU, PG/PCI/SEP stats) on exit |
+| `--no-aot-cache` | off | Bypass persistent content-addressed AOT firmware translation cache (`~/Library/Caches/com.vphone.hypervisor/`) |
 | `--vsock-sock <path>` | `/tmp/vphone_vsock.sock` | Host Unix socket bridged to guest VirtIO-vsock CID `3` port `1339` (`vphoned`) |
 | `--camera-sock <path>` | none | Optional host Unix socket bridged to guest VirtIO-vsock CID `3` port `1338` (camera) |
 | `--mac <xx:xx:xx:xx:xx:xx>` | `52:54:00:12:34:56` | VirtIO-net (`00:03.0`) guest MAC address |
@@ -122,6 +126,22 @@ make blkbench
 Write-behind, the memory and file caches, read-ahead and boot-set prefetch can each be switched off (`--disk-no-…`, or by leaving out the path). On a plain image the injected latency is added one request after another, as the synchronous worker would meet it.
 
 `make test-blkio` runs the engine against a fake server that delays, reorders, drops, lies and crashes, then repeats it under ASan and TSan. It uses `/opt/homebrew/bin/qemu-nbd` (or `$QEMU_NBD`) for one more test if present.
+
+### S / P / E Core-Tier QoS Scheduling & Benchmarking (`vphone-bench` & `vphone-cli vm benchmark`)
+
+`vphone-hv` automatically detects the host Apple Silicon core topology (`Super` `S`, `Performance` `P`, `Efficiency` `E` via `hw.nperflevels` / `hw.perflevel*.name`), clears any inherited `PRIO_DARWIN_BG` daemon clamp, schedules primary AP vCPUs on `S`/`P` cores (`QOS_CLASS_USER_INTERACTIVE`), fast VirtIO I/O workers on `QOS_CLASS_USER_INTERACTIVE` (`rel = -4`, with a 20 µs post-I/O VirtIO-blk poll), spillover AP vCPUs on `QOS_CLASS_USER_INITIATED`, and steers auxiliary/polling threads (SEP, watchdog, stdin, GDB) to `E` cores (`QOS_CLASS_UTILITY`). On macOS 27+, it also enables topology-aware native `hv_vcpu_invalidate_tlb` (all TLBIs on single-die `<=20`-core hosts; broadcast `IS` ops only on dual-die UltraFusion `>20`-core hosts). Override QoS via `VPHONE_HV_VCPU_QOS=auto|user_interactive|user_initiated|default|utility|background|off`.
+
+```sh
+make test-qos
+make bench
+./vphone-bench --micro --json micro.json
+./vphone-bench --matrix /path/to/fw-matrix --hv ./vphone-hv --md matrix.md --json matrix.json
+
+# Run the in-guest Geekbench 6 + 3DMark native CPU / Metal GPU / VirtIO-blk storage suite on a booted VM:
+vphone-cli vm benchmark <name> --profile standard [--json]
+```
+
+See [Cross-Silicon Benchmark & Static Translation](../Research/Host/cross_silicon_benchmark_and_static_translation.md) for measured Apple M3 Ultra, M4, M5 Pro, and M6 results.
 
 ## `VPhone.bundle` & `vphone-cli` Integration
 

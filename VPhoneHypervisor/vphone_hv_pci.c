@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 static inline uint64_t mask_for_sz(uint32_t sz) {
@@ -349,8 +350,16 @@ void vphone_pci_set_ram_fd(vphone_pci_bus_t *bus, int ram_fd) {
         new_fd = fcntl(ram_fd, F_DUPFD_CLOEXEC, 0);
         if (new_fd < 0) new_fd = -1;
     }
+    if (bus->ram_shared) {
+        (void)munmap(bus->ram_shared, (size_t)bus->dram_size);
+        bus->ram_shared = NULL;
+    }
     if (bus->ram_fd >= 0) close(bus->ram_fd);
     bus->ram_fd = new_fd;
+    if (bus->ram_fd >= 0 && bus->dram_size > 0ULL && bus->dram_size <= (uint64_t)SIZE_MAX) {
+        void *m = mmap(NULL, (size_t)bus->dram_size, PROT_READ | PROT_WRITE, MAP_SHARED, bus->ram_fd, 0);
+        if (m != MAP_FAILED) bus->ram_shared = (uint8_t *)m;
+    }
 }
 
 void vphone_pci_destroy(vphone_pci_bus_t *bus) {
@@ -426,6 +435,10 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
         }
         dev->attached = false;
         pthread_mutex_destroy(&dev->lock);
+    }
+    if (bus->ram_shared) {
+        (void)munmap(bus->ram_shared, (size_t)bus->dram_size);
+        bus->ram_shared = NULL;
     }
     if (bus->ram_fd >= 0) {
         close(bus->ram_fd);

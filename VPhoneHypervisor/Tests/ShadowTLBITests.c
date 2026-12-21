@@ -237,6 +237,31 @@ static void test_per_asid_shadow_root_tracking(vphone_shadow_t *sh) {
     assert(cpu->asid_arena_gen == vphone_shadow_arena_gen(sh));
 }
 
+static void test_eff_perm_key_dedup(uint8_t *ram, vphone_shadow_t *sh) {
+    /* XNU toggles SPRR_PERM_EL1 nibble 2 between 0xa and 0xb (both decode to EL1 RO, NX). */
+    const uint64_t k_sprr1_a = 0x2020a52a302abaf5ULL;
+    const uint64_t k_sprr1_b = 0x2020a52a302abbf5ULL;
+    assert(vphone_shadow_eff_perm_key(k_sprr0_rw, k_sprr1_a) ==
+           vphone_shadow_eff_perm_key(k_sprr0_rw, k_sprr1_b));
+    assert(vphone_shadow_eff_perm_key(k_sprr0_rw, k_sprr1_a) !=
+           vphone_shadow_eff_perm_key(k_sprr0_ro, k_sprr1_a));
+
+    uint64_t l1_p = k_dram_base + 0x060000ULL;
+    uint64_t l2_p = k_dram_base + 0x064000ULL;
+    uint64_t l3_p = k_dram_base + 0x068000ULL;
+    uint64_t data_p = k_dram_base + 0x06c000ULL;
+    write_guest_pte(ram, l1_p, 0U, l2_p | 3ULL);
+    write_guest_pte(ram, l2_p, 0U, l3_p | 3ULL);
+    write_guest_pte(ram, l3_p, 1U, make_leaf_pte(data_p, 7U));
+
+    bool tlbi = false;
+    uint64_t sr_a = vphone_shadow_sync_full(sh, l1_p, k_sprr0_rw, k_sprr1_a, &tlbi);
+    uint64_t sr_b = vphone_shadow_sync_full(sh, l1_p, k_sprr0_rw, k_sprr1_b, &tlbi);
+    uint64_t sr_ro = vphone_shadow_sync_full(sh, l1_p, k_sprr0_ro, k_sprr1_a, &tlbi);
+    assert(sr_a != 0ULL && sr_a == sr_b);
+    assert(sr_ro != 0ULL && sr_ro != sr_a);
+}
+
 static void test_sptm_preempted_pt_resume_27_2(void) {
     vphone_hv_trap_reset();
     vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[0];
@@ -336,6 +361,7 @@ int main(void) {
     test_l2_owner_retype_reset(ram, sh);
     test_resync_variants_and_publish_shootdown(ram, sh);
     test_per_asid_shadow_root_tracking(sh);
+    test_eff_perm_key_dedup(ram, sh);
     test_sptm_preempted_pt_resume_27_2();
 
     vphone_shadow_destroy(sh);

@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_gdb.h"
 #include "vphone_hv.h"
+#include "vphone_hv_qos.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -681,6 +682,7 @@ static void gdb_serve_client(vphone_gdb_t *g, int cfd) {
 }
 
 static void *gdb_server_thread(void *arg) {
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY);
     vphone_gdb_t *g = (vphone_gdb_t *)arg;
     while (!atomic_load_explicit(&g->stop, memory_order_acquire)) {
         struct pollfd pfds[2] = {

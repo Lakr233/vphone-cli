@@ -102,6 +102,7 @@ bool     vphone_pg_handles_ipa(uint64_t ipa);
 uint64_t vphone_pg_mmio_read(vphone_pg_bridge_t *pg, uint64_t ipa, uint32_t sz);
 void     vphone_pg_mmio_write(vphone_pg_bridge_t *pg, uint64_t ipa, uint32_t sz, uint64_t val);
 uint64_t vphone_pg_frame_count(const vphone_pg_bridge_t *pg);
+uint64_t vphone_pg_first_frame_ticks(const vphone_pg_bridge_t *pg);
 int      vphone_pg_save_png(vphone_pg_bridge_t *pg, const char *png_path);
 void     vphone_pg_set_metal_layer(vphone_pg_bridge_t *pg, void *ca_metal_layer_or_null);
 void     vphone_pg_set_ui_visible(vphone_pg_bridge_t *pg, bool visible);
@@ -215,6 +216,7 @@ uint64_t vphone_shadow_sync_full_coherent(vphone_shadow_t *sh, uint64_t guest_l1
                                           uint64_t sprr_el0, uint64_t sprr_el1,
                                           uint64_t root_ep, uint64_t nf_seq,
                                           uint64_t root_va, uint64_t shared_va, bool *out_tlbi);
+uint64_t vphone_shadow_eff_perm_key(uint64_t sprr_el0, uint64_t sprr_el1);
 uint64_t vphone_shadow_arena_gen(const vphone_shadow_t *sh);
 uint16_t vphone_shadow_root_tag(const vphone_shadow_t *sh, uint64_t shadow_root_pa);
 void     vphone_shadow_mark_known_root(uint64_t guest_l1_pa);
@@ -238,6 +240,8 @@ bool     vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1
                                           uint64_t prev_sv, uint64_t new_sv,
                                           bool *out_tlbi, uint64_t *out_agen);
 bool     vphone_shadow_copy_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va, uint64_t pa);
+bool     vphone_shadow_copy_x1_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va, uint64_t pa,
+                                    uint32_t fault_word_idx, bool also_sprr_scxtnum0);
 uint32_t vphone_shadow_invalidate_pa(vphone_shadow_t *sh, uint64_t guest_pa, uint64_t *out_owner_l1);
 void     vphone_shadow_reset_globals(void);
 void     vphone_shadow_get_stats(const vphone_shadow_t *sh, uint32_t *roots, uint64_t *pages,
