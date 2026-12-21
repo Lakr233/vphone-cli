@@ -2,6 +2,7 @@
 #include "vphone_hv_pci_internal.h"
 
 #include <AudioToolbox/AudioQueue.h>
+#include <dispatch/dispatch.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -21,14 +22,93 @@ static void snd_aq_callback(void *user_data, AudioQueueRef aq, AudioQueueBufferR
     }
 }
 
+static void snd_aq_free(snd_aq_ctx_t *ctx) {
+    if (ctx->aq) {
+        AudioQueueStop(ctx->aq, true);
+        AudioQueueDispose(ctx->aq, true);
+    }
+    free(ctx);
+}
+
+/*
+ * The guest sends STOP and RELEASE as soon as its last period is written, but
+ * the queue still holds the lead the guest queued ahead of the host plus the
+ * periods in flight, a few hundred ms on a Bluetooth output. Stopping at once
+ * cut every short sound (a key click is one whole stream) mid-waveform, which
+ * is heard as a crackle. Stop asynchronously instead, so what is queued plays
+ * out, and dispose once the queue reports it is no longer running. A START
+ * meanwhile opens a new queue; the two overlap in the system mixer.
+ *
+ * The guest decides how often that happens, so it is bounded: at most
+ * SND_AQ_MAX_DRAINING queues drain at once (beyond that a STOP cuts as
+ * before), and a timer disposes a queue whose listener has not, after what
+ * its buffers can hold has had time to play (at most SND_AQ_DRAIN_MAX_SEC).
+ *
+ * A draining ctx has two references, the disposer's and the timer's. The
+ * disposer (listener or timer, whichever claims `disposing` first) drops its
+ * reference only after AudioQueueDispose returns, so no listener call can
+ * reach a freed ctx.
+ */
+enum { SND_AQ_MAX_DRAINING = 4, SND_AQ_DRAIN_MAX_SEC = 10 };
+static _Atomic uint32_t g_snd_aq_draining;
+
+static void snd_aq_unref(snd_aq_ctx_t *ctx) {
+    if (atomic_fetch_sub_explicit(&ctx->refs, 1U, memory_order_acq_rel) != 1U) return;
+    free(ctx);
+    atomic_fetch_sub_explicit(&g_snd_aq_draining, 1U, memory_order_relaxed);
+}
+
+static void snd_aq_dispose_drained(void *context) {
+    snd_aq_ctx_t *ctx = context;
+    AudioQueueStop(ctx->aq, true);
+    AudioQueueDispose(ctx->aq, true);
+    snd_aq_unref(ctx);
+}
+
+static void snd_aq_drain_timeout(void *context) {
+    snd_aq_ctx_t *ctx = context;
+    if (!atomic_exchange_explicit(&ctx->disposing, true, memory_order_acq_rel)) snd_aq_dispose_drained(ctx);
+    snd_aq_unref(ctx);
+}
+
+/* Runs on the queue's own thread; disposing there could wait on itself. */
+static void snd_aq_running_changed(void *user_data, AudioQueueRef aq, AudioQueuePropertyID prop) {
+    (void)prop;
+    snd_aq_ctx_t *ctx = user_data;
+    UInt32 running = 1U;
+    UInt32 size = sizeof(running);
+    if (AudioQueueGetProperty(aq, kAudioQueueProperty_IsRunning, &running, &size) != noErr || running) return;
+    if (atomic_exchange_explicit(&ctx->disposing, true, memory_order_acq_rel)) return;
+    dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ctx, snd_aq_dispose_drained);
+}
+
+static void snd_aq_drain(snd_aq_ctx_t *ctx) {
+    if (atomic_fetch_add_explicit(&g_snd_aq_draining, 1U, memory_order_relaxed) >= SND_AQ_MAX_DRAINING) {
+        atomic_fetch_sub_explicit(&g_snd_aq_draining, 1U, memory_order_relaxed);
+        snd_aq_free(ctx);
+        return;
+    }
+    atomic_store_explicit(&ctx->refs, 2U, memory_order_relaxed);
+    uint64_t held = (uint64_t)SND_AQ_BUFS * SND_AQ_BUF_SZ;
+    uint64_t secs = ctx->bytes_per_sec ? held / ctx->bytes_per_sec + 1U : SND_AQ_DRAIN_MAX_SEC;
+    if (secs > SND_AQ_DRAIN_MAX_SEC) secs = SND_AQ_DRAIN_MAX_SEC;
+    if (AudioQueueAddPropertyListener(ctx->aq, kAudioQueueProperty_IsRunning, snd_aq_running_changed, ctx) != noErr ||
+        AudioQueueStop(ctx->aq, false) != noErr) {
+        /* The timer below disposes at once instead. */
+        secs = 0U;
+    }
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)),
+                     dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ctx, snd_aq_drain_timeout);
+}
+
 void vphone_pci_int_snd_aq_dispose_list(snd_aq_ctx_t *list) {
     while (list) {
         snd_aq_ctx_t *next = list->next;
-        if (list->aq) {
-            AudioQueueStop(list->aq, true);
-            AudioQueueDispose(list->aq, true);
+        if (list->drain && !list->is_input && list->aq) {
+            snd_aq_drain(list);
+        } else {
+            snd_aq_free(list);
         }
-        free(list);
         list = next;
     }
 }
@@ -56,6 +136,7 @@ static snd_aq_ctx_t *snd_aq_open(uint8_t format, uint8_t rate_idx, uint8_t chann
 
     snd_aq_ctx_t *ctx = calloc(1, sizeof(*ctx));
     if (!ctx) return NULL;
+    ctx->bytes_per_sec = (uint32_t)(srate * desc.mBytesPerFrame);
     if (AudioQueueNewOutput(&desc, snd_aq_callback, ctx, NULL, NULL, 0U, &ctx->aq) != noErr || !ctx->aq) {
         free(ctx);
         return NULL;
@@ -453,6 +534,7 @@ void vphone_pci_int_snd_handle_controlq_locked(vphone_pci_dev_t *dev, pending_ir
                 if (ph.stream_id == 0U) {
                     dev->u.snd.streams[0].running = false;
                     if (dev->u.snd.out_aq) {
+                        dev->u.snd.out_aq->drain = true;
                         dev->u.snd.out_aq->next = *dispose_aq;
                         *dispose_aq = dev->u.snd.out_aq;
                         dev->u.snd.out_aq = NULL;
