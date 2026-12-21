@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach_time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -381,18 +382,41 @@ static void blk_exec_chain(
 #define BLK_BATCH_MAX 32U
 typedef struct { uint16_t head; vq_chain_t chain; uint8_t status; uint32_t used_len; } blk_req_t;
 
+static uint64_t blk_us_to_ticks(uint64_t us) {
+    static mach_timebase_info_data_t tb;
+    if (tb.denom == 0U) {
+        if (mach_timebase_info(&tb) != KERN_SUCCESS || tb.denom == 0U) {
+            tb.numer = 125U;
+            tb.denom = 3U;
+        }
+    }
+    return (us * 1000ULL * (uint64_t)tb.denom) / (uint64_t)tb.numer;
+}
+
 static void *blk_worker_main(void *arg) {
     vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
     vphone_pci_dev_t *dev = arg;
     blk_req_t batch[BLK_BATCH_MAX];
+    const uint64_t poll_budget_ticks = blk_us_to_ticks(20ULL);
+    bool hot_poll = false;
     while (1) {
         vphone_pci_worker_quiesce_point(dev->bus);
-        /* Brief adaptive spin before condvar sleep so queue-depth-1 APFS metadata bursts wake in <1 us. */
-        bool got = false;
-        for (uint32_t spin = 0; spin < 256U; spin++) {
-            if (atomic_load_explicit(&dev->u.blk.kicked, memory_order_acquire)) { got = true; break; }
-            __asm__ volatile("yield" ::: "memory");
+        /* Time-bounded 20 us adaptive poll right after servicing an I/O batch catches
+         * queue-depth-1 APFS metadata & dyld bursts in <100 ns without condvar wakeups,
+         * while dropping straight to 0% CPU condvar sleep as soon as I/O goes idle. */
+        bool got = atomic_load_explicit(&dev->u.blk.kicked, memory_order_acquire) != 0U;
+        if (!got && hot_poll) {
+            uint64_t deadline = mach_absolute_time() + poll_budget_ticks;
+            while (mach_absolute_time() < deadline) {
+                for (uint32_t s = 0; s < 32U; s++) {
+                    if (atomic_load_explicit(&dev->u.blk.kicked, memory_order_acquire)) { got = true; break; }
+                    __asm__ volatile("yield" ::: "memory");
+                }
+                if (got || dev->u.blk.stop ||
+                    atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) break;
+            }
         }
+        hot_poll = false;
         pthread_mutex_lock(&dev->lock);
         if (!got) {
             while (!atomic_load_explicit(&dev->u.blk.kicked, memory_order_seq_cst) &&
@@ -420,6 +444,7 @@ static void *blk_worker_main(void *arg) {
             uint32_t n = 0;
             while (n < BLK_BATCH_MAX && vphone_pci_int_vq_pop(dev->bus, vq, &batch[n].head, &batch[n].chain)) n++;
             if (!n) break;
+            hot_poll = true;
             int fd = dev->u.blk.fd;
             bool ro = dev->u.blk.read_only;
             size_t slot_idx = (size_t)(dev - dev->bus->slots);

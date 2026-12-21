@@ -189,7 +189,7 @@ void vphone_shadow_clear_l2_owner(uint64_t g_l2_pa) {
 typedef void (*vphone_shadow_bank_switch_fn)(void);
 
 typedef struct {
-    uint64_t guest_pa, sprr0, sprr1, shared_gen, last_sync_seq;
+    uint64_t guest_pa, sprr0, sprr1, eff_key, shared_gen, last_sync_seq;
     uint64_t tag_ep, tag_nf, tag_rv, tag_sv;
     uint32_t refcnt;
     int16_t  parent_idx, next_hash, next_gpa, next_free;
@@ -228,9 +228,9 @@ static inline uint64_t *page_u64(const vphone_shadow_t *sh, uint32_t idx) {
 static inline uint32_t gpa_hash(uint64_t gpa) {
     return (uint32_t)(((gpa >> 14) * 11400714819323198485ULL) >> (64U - SHADOW_GPA_HASH_BITS));
 }
-static inline uint32_t key_hash(uint64_t gpa, uint64_t sprr0, uint64_t sprr1, uint8_t level) {
-    uint64_t x = ((gpa >> 14) * 11400714819323198485ULL) ^ (sprr0 * 14029467366897019727ULL) ^
-                 (sprr1 * 1609587929392839161ULL) ^ ((uint64_t)level * 9650029242287828579ULL);
+static inline uint32_t key_hash(uint64_t gpa, uint64_t eff_key, uint8_t level) {
+    uint64_t x = ((gpa >> 14) * 11400714819323198485ULL) ^ (eff_key * 14029467366897019727ULL) ^
+                 ((uint64_t)level * 9650029242287828579ULL);
     x = (x ^ (x >> 33)) * 0xff51afd7ed558ccdULL;
     return (uint32_t)((x ^ (x >> 33)) & (SHADOW_HASH_SZ - 1U));
 }
@@ -268,6 +268,35 @@ static inline uint64_t decode_sprr_perm_bits(uint32_t n0, uint32_t n1) {
         return (2ULL << 6) | (1ULL << 54) | (1ULL << 53);                /* EL1 RO, NX (0x8 / 0x2) */
     }
     return ~0ULL;
+}
+
+static inline uint32_t decode_sprr_perm_code(uint32_t n0, uint32_t n1) {
+    if (n0 != 0U) {
+        if (n0 == 0x7U || n0 == 0xdU) return 1U;                         /* EL0 RWX, PXN=1 */
+        uint32_t p0 = (n0 & 0x3U) ? (n0 & 0x3U) : ((n0 >> 2) & 0x3U);
+        if (p0 == 3U) return 2U;                                         /* EL0 RW, NX */
+        if (p0 == 1U) return 3U;                                         /* EL0 RX, PXN=1 */
+        return 4U;                                                       /* EL0 RO, NX */
+    }
+    if (n1 != 0U) {
+        uint32_t hi1 = (n1 >> 2) & 0x3U, lo1 = n1 & 0x3U;
+        if ((hi1 == 3U && lo1 == 1U) || (hi1 == 1U && lo1 == 3U)) return 5U; /* EL1 RWX */
+        uint32_t p1 = hi1 ? hi1 : lo1;
+        if (p1 == 3U) return 6U;                                         /* EL1 RW, NX */
+        if (p1 == 1U) return 7U;                                         /* EL1 RX */
+        return 8U;                                                       /* EL1 RO, NX */
+    }
+    return 0U;                                                           /* unmapped */
+}
+
+uint64_t vphone_shadow_eff_perm_key(uint64_t sprr_el0, uint64_t sprr_el1) {
+    uint64_t key = 0ULL;
+    for (uint32_t idx = 0; idx < 16U; idx++) {
+        uint32_t code = decode_sprr_perm_code((uint32_t)((sprr_el0 >> (idx * 4U)) & 0xfULL),
+                                              (uint32_t)((sprr_el1 >> (idx * 4U)) & 0xfULL));
+        key |= ((uint64_t)code << (idx * 4U));
+    }
+    return key;
 }
 
 typedef struct { uint64_t perm[16]; } sprr_lut_t;
@@ -390,10 +419,11 @@ void vphone_shadow_set_bank_switch_cb(vphone_shadow_t *sh, void (*cb)(void)) {
 
 static bool find_or_alloc(vphone_shadow_t *sh, uint64_t gpa, uint64_t sprr0, uint64_t sprr1,
                           uint8_t level, bool alloc, uint32_t *out_idx, bool *out_reset) {
-    uint32_t kh = key_hash(gpa, sprr0, sprr1, level);
+    uint64_t eff_key = vphone_shadow_eff_perm_key(sprr0, sprr1);
+    uint32_t kh = key_hash(gpa, eff_key, level);
     for (int16_t cur = sh->key_heads[kh]; cur >= 0; cur = sh->meta[cur].next_hash) {
         const shadow_page_meta_t *m = &sh->meta[cur];
-        if (m->guest_pa == gpa && m->sprr0 == sprr0 && m->sprr1 == sprr1 && m->level == level) {
+        if (m->guest_pa == gpa && m->eff_key == eff_key && m->level == level) {
             *out_idx = (uint32_t)cur;
             return true;
         }
@@ -417,7 +447,7 @@ static bool find_or_alloc(vphone_shadow_t *sh, uint64_t gpa, uint64_t sprr0, uin
     __asm__ volatile("dsb ishst" ::: "memory");
     shadow_page_meta_t *m = &sh->meta[idx];
     meta_init_empty(m, b);
-    m->guest_pa = gpa; m->sprr0 = sprr0; m->sprr1 = sprr1;
+    m->guest_pa = gpa; m->sprr0 = sprr0; m->sprr1 = sprr1; m->eff_key = eff_key;
     m->level = level; m->in_use = 1U;
     m->next_hash = sh->key_heads[kh]; sh->key_heads[kh] = (int16_t)idx;
     uint32_t gh = gpa_hash(gpa);
@@ -1228,7 +1258,7 @@ uint32_t vphone_shadow_invalidate_pa(vphone_shadow_t *sh, uint64_t guest_pa, uin
         *gprev = next_g;
         m->next_gpa = -1;
 
-        uint32_t kh = key_hash(m->guest_pa, m->sprr0, m->sprr1, m->level);
+        uint32_t kh = key_hash(m->guest_pa, m->eff_key, m->level);
         for (int16_t *kprev = &sh->key_heads[kh]; *kprev >= 0; kprev = &sh->meta[*kprev].next_hash) {
             if ((uint32_t)(*kprev) == idx) { *kprev = m->next_hash; break; }
         }

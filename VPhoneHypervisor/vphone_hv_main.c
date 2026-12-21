@@ -43,6 +43,8 @@ bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_
  * SCXTNUM_EL1 holds SPRR_PERM_EL1 when AMAIR_EL1 is unavailable (M6), or guest TTBR0_EL1 otherwise. */
 bool vphone_hv_g_has_scxtnum0 = false;
 bool vphone_hv_g_has_scxtnum1 = false;
+bool vphone_hv_g_has_host_tlbi = false;
+bool vphone_hv_g_host_tlbi_all = false;
 bool vphone_hv_g_hw_regs_probed = false;
 atomic_int vphone_hv_g_use_sep = 3, vphone_hv_g_wd_fired = 0, vphone_hv_g_clean_exit = 0, vphone_hv_g_reboot_requested = 0, vphone_hv_g_sep_ie_pulsed = 0, vphone_hv_g_sptm_rewritten = 1;
 uint8_t vphone_hv_g_bmh[48] = {0};
@@ -211,7 +213,7 @@ void vphone_hv_reset_globals(void) {
     atomic_store(&vphone_hv_g_t_mount_root, 0ULL);
     atomic_store(&vphone_hv_g_t_launchd, 0ULL);
     vphone_avp_accel_reset_stats();
-    vphone_hv_g_has_csv2_2 = vphone_hv_g_has_dbg45 = vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = vphone_hv_g_has_scxtnum0 = vphone_hv_g_has_scxtnum1 = false;
+    vphone_hv_g_has_csv2_2 = vphone_hv_g_has_dbg45 = vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = vphone_hv_g_has_scxtnum0 = vphone_hv_g_has_scxtnum1 = vphone_hv_g_has_host_tlbi = vphone_hv_g_host_tlbi_all = false;
     vphone_hv_g_hw_regs_probed = false;
     g_hv_vm_created = false;
     atomic_store(&vphone_hv_g_use_sep, 3);
@@ -298,10 +300,10 @@ static void write_bench_json_file(
     fprintf(f, "  \"dram_mb\": %llu,\n", (unsigned long long)(vphone_hv_g_dram_size >> 20));
     fprintf(f, "  \"aot_cache_hit\": %s,\n", vphone_hv_g_aot_cache_hit ? "true" : "false");
     fprintf(f, "  \"qos_policy\": \"%s\",\n", qos_sum);
-    fprintf(f, "  \"hw_regs\": {\"dbg45\": %d, \"csv2_2\": %d, \"amair\": %d, \"afsr0\": %d, \"mdccint\": %d, \"scxtnum0\": %d, \"scxtnum1\": %d},\n",
+    fprintf(f, "  \"hw_regs\": {\"dbg45\": %d, \"csv2_2\": %d, \"amair\": %d, \"afsr0\": %d, \"mdccint\": %d, \"scxtnum0\": %d, \"scxtnum1\": %d, \"host_tlbi\": %d},\n",
             vphone_hv_g_has_dbg45 ? 1 : 0, vphone_hv_g_has_csv2_2 ? 1 : 0, vphone_hv_g_has_amair ? 1 : 0,
             vphone_hv_g_has_afsr0 ? 1 : 0, vphone_hv_g_has_mdccint ? 1 : 0, vphone_hv_g_has_scxtnum0 ? 1 : 0,
-            vphone_hv_g_has_scxtnum1 ? 1 : 0);
+            vphone_hv_g_has_scxtnum1 ? 1 : 0, vphone_hv_g_has_host_tlbi ? 1 : 0);
     fprintf(f, "  \"timings_ms\": {\"fw_load\": %.2f, \"first_uart\": %.2f, \"mount_root\": %.2f, \"launchd\": %.2f, \"first_frame\": %.2f, \"total\": %.2f},\n",
             bench_ticks_to_ms(t0, vphone_hv_g_t_fw_loaded),
             bench_ticks_to_ms(t0, atomic_load_explicit(&vphone_hv_g_t_first_uart, memory_order_acquire)),
@@ -653,6 +655,26 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
     } else if (!vphone_hv_boot_map_dram()) {
         vphone_hv_set_err(err_buf, err_cap, "hv_vm_map(DRAM) failed");
         goto fail;
+    }
+    if (!vphone_hv_g_dfu_mode && !vphone_hv_g_snap_restoring) {
+        vphone_hv_fast_vcpu_t def_slot = {
+            .cur_sprr0    = 0x2010002030100000ULL,
+            .normal_sprr0 = 0x2010002030100000ULL,
+            .guest_ttbr0  = 0ULL,
+            .s3_c15_c3_0  = 0ULL,
+        };
+        if (vctx->kc_fast_state_pa && vphone_hv_boot_ensure_ram_writable(vctx->kc_fast_state_pa, VPHONE_FAST_STATE_SZ)) {
+            for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++) {
+                memcpy(vphone_hv_g_ram + ((vctx->kc_fast_state_pa - vphone_hv_g_dram_base) + (uint64_t)c * sizeof(def_slot)),
+                       &def_slot, sizeof(def_slot));
+            }
+        }
+        if (vctx->sptm_fast_state_pa && vphone_hv_boot_ensure_ram_writable(vctx->sptm_fast_state_pa, VPHONE_FAST_STATE_SZ)) {
+            for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++) {
+                memcpy(vphone_hv_g_ram + ((vctx->sptm_fast_state_pa - vphone_hv_g_dram_base) + (uint64_t)c * sizeof(def_slot)),
+                       &def_slot, sizeof(def_slot));
+            }
+        }
     }
     if (!(vphone_hv_g_smp = vphone_smp_create(vphone_hv_g_smp_cpus, vphone_hv_ap_vcpu_run, vctx))) {
         vphone_hv_set_err(err_buf, err_cap, "vphone_smp_create failed");

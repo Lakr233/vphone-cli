@@ -798,6 +798,7 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
     }
     cpu->hw_dbgwvr2_valid = false;
     vphone_hv_update_dbgbvr0(cpu->vcpu, &cpu->gxf);
+    vphone_hv_sync_fast_vcpu_state(cpu_id, &cpu->gxf);
     return 0;
 }
 
@@ -1599,6 +1600,7 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR3_EL1, 0ULL);
     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWCR2_EL1, 0ULL);
     hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWCR3_EL1, 0ULL);
+    vphone_hv_sync_fast_vcpu_state(cpu_id, &vphone_hv_t_cpu->gxf);
     if (cpu_id > 0 && entry_pa) { hv_vcpu_set_reg(vcpu, HV_REG_PC, entry_pa); hv_vcpu_set_reg(vcpu, HV_REG_X0, ctx_id); hv_vcpu_set_reg(vcpu, HV_REG_CPSR, 0x3c5); }
     if (vphone_hv_g_boot_cntvct != 0ULL) {
         (void)hv_vcpu_set_vtimer_offset(vcpu, vphone_hv_g_boot_cntvct);
@@ -1712,13 +1714,18 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
                 vphone_hv_sync_cpu_shadow_incremental(vphone_hv_t_cpu, al1, &tlbi_k, &tlbi_va);
                 if (tlbi_k != TLBI_NONE) {
                     uint64_t cpsr = 0, cpc = 0;
-                    hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cpsr);
-                    if (cpsr & 0xfULL) {
+                    if (vphone_hv_g_has_host_tlbi) {
                         hv_vcpu_get_reg(vcpu, HV_REG_PC, &cpc);
                         vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, cpc);
                     } else {
-                        vphone_hv_tlbi_merge(&gxf->deferred_tlbi, &gxf->deferred_tlbi_va, tlbi_k, tlbi_va);
-                        vphone_hv_update_dbgbvr0(vcpu, gxf);
+                        hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cpsr);
+                        if (cpsr & 0xfULL) {
+                            hv_vcpu_get_reg(vcpu, HV_REG_PC, &cpc);
+                            vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, cpc);
+                        } else {
+                            vphone_hv_tlbi_merge(&gxf->deferred_tlbi, &gxf->deferred_tlbi_va, tlbi_k, tlbi_va);
+                            vphone_hv_update_dbgbvr0(vcpu, gxf);
+                        }
                     }
                 }
             }
@@ -1822,7 +1829,13 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
             if (!is_r && !gxf->guarded && gxf->active_shadow_guest_l1 &&
                 (vphone_hv_t_cpu->last_sprr0 != gxf->normal_sprr_perm_el0 ||
                  vphone_hv_t_cpu->last_sprr1 != gxf->normal_sprr_perm_el1)) {
-                vphone_hv_sync_cpu_shadow_sprr(vphone_hv_t_cpu, gxf->active_shadow_guest_l1, &s3_tlbi_k, &s3_tlbi_va);
+                if (vphone_shadow_eff_perm_key(vphone_hv_t_cpu->last_sprr0, vphone_hv_t_cpu->last_sprr1) ==
+                    vphone_shadow_eff_perm_key(gxf->normal_sprr_perm_el0, gxf->normal_sprr_perm_el1)) {
+                    vphone_hv_t_cpu->last_sprr0 = gxf->normal_sprr_perm_el0;
+                    vphone_hv_t_cpu->last_sprr1 = gxf->normal_sprr_perm_el1;
+                } else {
+                    vphone_hv_sync_cpu_shadow_sprr(vphone_hv_t_cpu, gxf->active_shadow_guest_l1, &s3_tlbi_k, &s3_tlbi_va);
+                }
             }
             vphone_hv_arm_tlbi_or_jump(vctx, vcpu, s3_tlbi_k, s3_tlbi_va, pc + 4);
         } else if (ec == 0x24U) vphone_hv_handle_mmio_trap(vctx, vcpu, syn, ex->exception.physical_address, pc);
@@ -1967,7 +1980,24 @@ static bool probe_scxtnum1(void) {
     return ok;
 }
 
+static struct {
+    bool valid;
+    bool dbg45, amair, afsr0, mdccint, scxtnum0, scxtnum1, host_tlbi;
+} g_hw_probe_cache;
+
 void vphone_hv_probe_hw_scratch_regs(void) {
+    if (g_hw_probe_cache.valid) {
+        vphone_hv_g_has_dbg45     = vphone_hv_g_has_dbg45 && g_hw_probe_cache.dbg45;
+        vphone_hv_g_has_amair     = g_hw_probe_cache.amair;
+        vphone_hv_g_has_afsr0     = g_hw_probe_cache.afsr0;
+        vphone_hv_g_has_mdccint   = g_hw_probe_cache.mdccint;
+        vphone_hv_g_has_scxtnum0  = g_hw_probe_cache.scxtnum0;
+        vphone_hv_g_has_scxtnum1  = g_hw_probe_cache.scxtnum1;
+        vphone_hv_g_has_host_tlbi = g_hw_probe_cache.host_tlbi;
+        vphone_hv_g_host_tlbi_all = vphone_hv_g_has_host_tlbi && (vphone_hv_qos_get_topology().total_cpus <= 20U);
+        vphone_hv_g_hw_regs_probed = true;
+        return;
+    }
     const uint64_t probe_ipa = 0x40000ULL;
     const uint64_t sentinel = 0x2020a52a302abaf5ULL;
     const uint64_t wvr2_sentinel = 0x1cULL;
@@ -1977,6 +2007,8 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     vphone_hv_g_has_mdccint = false;
     vphone_hv_g_has_scxtnum0 = false;
     vphone_hv_g_has_scxtnum1 = false;
+    vphone_hv_g_has_host_tlbi = false;
+    vphone_hv_g_host_tlbi_all = false;
     uint32_t *code = mmap(NULL, VPHONE_PAGE_SZ, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     if (code == MAP_FAILED) { vphone_hv_g_has_dbg45 = false; return; }
     uint32_t n = 0;
@@ -2100,6 +2132,9 @@ void vphone_hv_probe_hw_scratch_regs(void) {
                     "[VMM] WARNING: hardware scratch probe exited early (%d/2 exits); DBGWVR2/3_EL1 unverified\n",
                     exits);
         }
+        if (__builtin_available(macOS 27.0, *)) {
+            vphone_hv_g_has_host_tlbi = (hv_vcpu_invalidate_tlb(v, HV_TLBI_OP_VMALLE1IS, 0ULL) == HV_SUCCESS);
+        }
         hv_vcpu_destroy(v);
     } else {
         vphone_hv_g_has_dbg45 = false;
@@ -2109,6 +2144,15 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     vphone_hv_g_has_scxtnum0 = probe_scxtnum0();
     vphone_hv_g_has_scxtnum1 = probe_scxtnum1();
     vphone_hv_g_hw_regs_probed = true;
+    g_hw_probe_cache.dbg45     = vphone_hv_g_has_dbg45;
+    g_hw_probe_cache.amair     = vphone_hv_g_has_amair;
+    g_hw_probe_cache.afsr0     = vphone_hv_g_has_afsr0;
+    g_hw_probe_cache.mdccint   = vphone_hv_g_has_mdccint;
+    g_hw_probe_cache.scxtnum0  = vphone_hv_g_has_scxtnum0;
+    g_hw_probe_cache.scxtnum1  = vphone_hv_g_has_scxtnum1;
+    g_hw_probe_cache.host_tlbi = vphone_hv_g_has_host_tlbi;
+    vphone_hv_g_host_tlbi_all  = vphone_hv_g_has_host_tlbi && (vphone_hv_qos_get_topology().total_cpus <= 20U);
+    g_hw_probe_cache.valid     = true;
 }
 
 void vphone_hv_vcpu_reset(void) {

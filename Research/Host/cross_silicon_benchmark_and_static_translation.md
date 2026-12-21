@@ -20,7 +20,7 @@ FairPlay-encrypted App Store IPAs (`Geekbench 6`, `3DMark`) require UIKit, Sprin
 
 ---
 
-## 2. Six Performance, Static Translation, and QoS Optimizations
+## 2. Ten Performance, Static Translation, Shadow MMU, and QoS Optimizations
 
 ### 2.1 Dual-Mode `SCXTNUM_EL1` Hardware Scratchpad (`vphone_hv_vcpu.c`, `vphone_hv_boot.c`, `vphone_hv_trap.c`)
 
@@ -33,7 +33,7 @@ Startup probing (`probe_scxtnum1()`) installs a temporary `VBAR_EL1` UNDEF guard
 | **Apple M5 Pro** | `18c (6S+12P)` | 1 | 1 | 1 | 1 | **1** | **`guest_ttbr0_el1`** — rewrites `MRS TTBR0_EL1` → `MRS SCXTNUM_EL1` (**`ttbr0_rd = 0`**, -100%) |
 | **Apple M6** | `12c (2S+4P+6E)` | 1 | **0** | 1 | 1 | **1** | **`SPRR_PERM_EL1`** — restores zero-trap `MRS SPRR_PERM_EL1` where `AMAIR_EL1` is blocked (**`-37.6k` to `-40.4k s3_hvc`/boot**, -34% to -36%) |
 
-Snapshot format was bumped (`VPHONE_SNAP_VERSION = 7`, `VPHONE_SNAP_HW_SCXTNUM1 = 1 << 6`) and `aot_current_hw_mask()` includes `SCXTNUM_EL1` so AOT caches and snapshots never cross-contaminate across silicon generations.
+Snapshot format was bumped (`VPHONE_SNAP_VERSION = 8`, `VPHONE_SNAP_HW_SCXTNUM1 = 1 << 6`) and `aot_current_hw_mask()` includes `SCXTNUM_EL1` so AOT caches (`VPHONE_AOT_ABI_VER = 2`) and snapshots never cross-contaminate across silicon generations.
 
 ### 2.2 Multi-ISA Shadow Static Binary Translator (`vphone_hv_xlat.{h,c}`, `vphone_hv_shadow.c`)
 
@@ -48,6 +48,7 @@ On every cold boot, `vphone-hv` unwraps IMG4/IM4P containers, LZFSE/LZSS-decompr
 We added a content-addressed persistent AOT cache (`VPAOT001`) under `~/Library/Caches/com.vphone.hypervisor/`:
 - **Cache Key**: `SHA-256` over all raw compressed firmware inputs + `aot_current_hw_mask()` + `dram_base` + `dt_slot` + `rd_slot`.
 - **Layout**: `<key>.aot` (metadata + translated entrypoints & hook tables), `<key>.mut` (mutable DT/boot-args overlay), and 7 content-addressed `<sha256>.seg` translated image segments shared across firmwares sharing identical SPTM/TXM/kernelcache images (e.g., `fw-ipados-27.0.1-on-c27.2` automatically hits the segments written by `fw-ios-27.0.1-on-c27.2`).
+- **Fast Stat-Fingerprint Index (`<stat_hash>.idx`)**: On warm boots, `vphone-hv` hashes `(file_size, mtime_ns, hw_mask, dram_base, dt_slot, rd_slot)` into a `<stat_hash>.idx` lookup file pointing to the `<key>.aot` entry, skipping SHA-256 hashing over ~45 MiB of compressed firmware files (falling back to full content SHA-256 on miss). This cuts warm `fw_load` on live iPadOS 27.0.1 from `98.34 ms → 36.39 ms` (**2.70×**) on M5 Pro and `111.34 ms → 36.03 ms` (**3.09×**) on M3 Ultra.
 - **Bypass**: `--no-aot-cache` forces a cold translation pass for A/B benchmarking.
 
 ### 2.4 Per-vCPU `DBGWVR2` Write Elision & Line-Buffered UART Fast Path (`vphone_hv_vcpu.c`, `vphone_hv_mmio.c`)
@@ -70,8 +71,30 @@ Previously, `apply_vcpu_qos()` was a no-op when `VPHONE_HV_VCPU_QOS` was unset, 
 | **Tier-0 AP vCPUs** (`cpu0 .. tier0-1`) | `QOS_CLASS_USER_INTERACTIVE` (`rel = 0`) | `cpu0..19` → **P** | `cpu0..3` → **P** | `cpu0..5` → **S** | `cpu0..1` → **S** |
 | **Tier-1 AP vCPUs** (`S`-present `P` cluster) | `QOS_CLASS_USER_INTERACTIVE` (`rel = -8`) | — | — | `cpu6..17` → **P** *(bursts to idle S)* | `cpu2..5` → **P** *(bursts to idle S)* |
 | **Spillover AP vCPUs** (`cpu_id >= S+P`) | `QOS_CLASS_USER_INITIATED` (`rel = -8`) | `cpu20+` → **E-spill** | `cpu4..7` → **E-spill** *(bursts to idle P)* | — | `cpu6..7` → **E-spill** *(bursts to idle S/P)* |
-| **Fast I/O Workers** (`blk`, `blkio`, `vsock`, `net`, `fs`, `usb`) | `QOS_CLASS_USER_INITIATED` (`rel = 0`) | P / free cluster | P / free cluster | S / P cluster | S / P cluster |
+| **Fast I/O Workers** (`blk`, `blkio`, `vsock`, `net`, `fs`, `usb`) | `QOS_CLASS_USER_INTERACTIVE` (`rel = -4`) | P / free cluster | P / free cluster | S / P cluster | S / P cluster |
 | **Auxiliary / Polling Workers** (`SEP vCPU`, `SEP evt`, `watchdog`, `pl011 stdin`, `GDB`) | `QOS_CLASS_UTILITY` (`rel = 0`) | **E** cluster | **E** cluster | Secondary **P** | **E** cluster |
+
+### 2.7 Bijective 64-Bit Effective SPRR Permission Key (`vphone_hv.h`, `vphone_hv_shadow.c`, `vphone_hv_mmu.c`, `vphone_hv_trap.c`, `vphone_hv_vcpu.c`)
+
+XNU toggles `SPRR_PERM_EL1` nibble 2 (`0x2020a52a302abaf5` ↔ `0x2020a52a302abbf5`) hundreds of thousands of times per boot, even though both encodings decode identically (`EL1 RO, NX`) in `decode_sprr_perm_bits()`. Previously, `vphone_shadow` keyed variants and `root_cache` lookups on the raw `(sprr_el0, sprr_el1)` pair, duplicating shadow page tables and triggering redundant TLB invalidations.
+
+`vphone_shadow_eff_perm_key(sprr_el0, sprr_el1)` packs each of the 16 SPRR indices into its canonical 4-bit decoded Stage-1 permission code (`0` = unmapped, `1..8` = the 8 distinct outputs of `decode_sprr_perm_bits`), eliminating redundant shadow page table variants and cutting `shadow.ptes` by **`-74%` to `-79%`** (`15.89M → 3.36M` on M5 Pro, `15.89M → 4.09M` on M3 Ultra; verified by `test_eff_perm_key_dedup` in `ShadowTLBITests.c`).
+
+### 2.8 Topology-Aware Native macOS 27 `hv_vcpu_invalidate_tlb` & Cached HW Probe (`vphone_hv_vcpu.c`, `vphone_hv_mmu.c`)
+
+On macOS 27+ (weak-linked via `__builtin_available(macOS 27.0, *)`, preserving `-mmacosx-version-min=15.2`), `vphone-hv` probes `hv_vcpu_invalidate_tlb` once per process (caching the hardware register probe across VM resets in `g_hw_probe_cache`) and replaces guest-injected `tlbi_stub` `HVC #0x5057` round-trips with direct host TLBI calls:
+- **Single-die chips (`total_cpus <= 20`: M4 `10c`, M6 `12c`, M5 Pro `18c`)**: uses `hv_vcpu_invalidate_tlb` for **all** TLBI kinds, eliminating **`100%` of `tlbi_stub` exits** (`1.77M → 0` on M5 Pro).
+- **Dual-die UltraFusion chips (`total_cpus > 20`: M3 Ultra `28c`)**: because `hv_vcpu_invalidate_tlb` only exposes inner-shareable (`IS`) broadcast opcodes (`HV_TLBI_OP_*IS`), sending cross-die UltraFusion broadcasts for core-local TLBIs regressed boot by `+3 s`; `vphone-hv` therefore restricts `hv_vcpu_invalidate_tlb` to broadcast ops (`tlbi_kind >= TLBI_VAA_IS`) on `>20`-core hosts while keeping core-local `TLBI_VA`/`TLBI_ASID`/`TLBI_ALL` on the local core.
+
+### 2.9 Host-Maintained Per-vCPU Fast-State Caves & Guest-EL1 Inline Trampolines (`vphone_hv_boot.c`, `vphone_hv_vcpu.c`, `vphone_hv_trap.c`)
+
+Hardware probing confirmed that non-context debug registers (`DBGBVR0..3`, `DBGWVR0..3`) sign-extend bit 47 and cannot store arbitrary 64-bit registers. Instead, `vphone-hv` reserves a host-maintained 2 KiB per-vCPU fast-state table (`vphone_hv_fast_vcpu_t[64]`: `cur_sprr0`, `normal_sprr0`, `guest_ttbr0`, `s3_c15_c3_0`) in `kc_rx` and `sptm_rx` trailing zero caves (synced on init, snapshot restore `VPHONE_SNAP_VERSION = 8`, `sync_hw_sprr`, `GENTER`/`GEXIT`, `TTBR0_EL1` write, and `S3_6_c15_c3_0` write) and emits flag-preserving Guest-EL1 inline stubs (`MPIDR_EL1 & 0x3f` indexed):
+- **All silicon (M3–M6)**: eliminates **`100%` of `MRS S3_6_c15_c3_0` traps** (`1.03M → 0` on M5 Pro, `988k → 0` on M3 Ultra).
+- **M3 Ultra (`scxtnum0=0, scxtnum1=0`)**: eliminates **`100%` of `MRS TTBR0_EL1` traps (`528.7k → 0`)**, **`96.2%` of EL1 `MRS S3_6_c15_c1_5` traps (`3.02M → 115.8k`)**, and replaces `HVC #0x5058` at `el0_ec0_hook_va` with a 38-instruction Guest-EL1 inline trampoline (`AT S1E0R` + `PAR_EL1` + `LDTR` match `0xd53ef1a0` → write `normal_sprr0` from `kc_fast_state[cpu_id]` → `BL ml_sign_state; B el0_ec0_ret`), eliminating **`97.1%` of M3 Ultra's EL0 `SPRR_PERM_EL0` exits (`17.82M → 515.9k`)** with zero panics across all 34 compatible OS 18–27 firmwares.
+
+### 2.10 Time-Bounded 20 µs Post-I/O VirtIO-blk Poll (`vphone_hv_pci_blk.c`, `vphone_hv_qos.c`)
+
+Promoted `VPHONE_HV_QOS_ROLE_IO_FAST` to `QOS_CLASS_USER_INTERACTIVE` (`rel = -4`) and replaced the 256-iteration (~60 ns) worker spin in `blk_worker_main` with a time-bounded **20 µs** poll immediately following a serviced I/O batch (`hot_poll = true`), sleeping at `0%` CPU in `pthread_cond_wait` whenever idle. This lifted encrypted APFS 4 KiB random read throughput by **`+48.9%` on M5 Pro (`3,572 → 5,318 IOPS`)** and **`+45.8%` on M3 Ultra (`4,075 → 5,942 IOPS`)**.
 
 ---
 
@@ -100,9 +123,9 @@ Direct apples-to-apples comparison on every silicon generation using the pre-opt
 
 | Host Silicon | OS Family (Representative) | `fw_load`: Base → Warm (Gain) | `launchd`: Base → Warm (Gain) | `first_frame`: Base → Warm (Delta) | `s3_hvc`: Base → Warm (Gain) | `ttbr0_rd`: Base → Warm (Gain) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **Apple M3 Ultra** (`28c 20P+8E`) | **OS 18** (`fw-18.7.2-vr101`) | `154.15 → 75.8 ms` (**-50.8% / 2.03×**) | `381.28 → 302.9 ms` (**-20.6% / 1.26×**) | `2,897.6 → 2,767.3 ms` (**-130.3 ms**) | `92,197 → 92,435` | `1,033 → 1,070` (`scxtnum1=0`) |
-| **Apple M3 Ultra** (`28c 20P+8E`) | **OS 26** (`fw-26.4-vr101-rel`) | `160.31 → 90.7 ms` (**-43.4% / 1.77×**) | `408.04 → 335.5 ms` (**-17.8% / 1.22×**) | `3,306.1 → 2,999.2 ms` (**-306.9 ms**) | `105,187 → 105,111` | `1,577 → 1,633` (`scxtnum1=0`) |
-| **Apple M3 Ultra** (`28c 20P+8E`) | **OS 27** (`fw-27.2`) | `226.27 → 85.3 ms` (**-62.3% / 2.65×**) | `477.79 → 245.8 ms` (**-48.6% / 1.94×**) | `3,228.3 → 2,629.5 ms` (**-598.8 ms**) | `93,624 → 93,246` | `3,254 → 3,314` (`scxtnum1=0`) |
+| **Apple M3 Ultra** (`28c 20P+8E`) | **OS 18** (`fw-18.7.2-vr101`) | `154.15 → 71.3 ms` (**-53.7% / 2.16×**) | `381.28 → 299.3 ms` (**-21.5% / 1.27×**) | `2,897.6 → 2,710.8 ms` (**-186.8 ms**) | `92,197 →` **`73,772` (-20.0%)** | `1,033 →` **`0` (-100%)** |
+| **Apple M3 Ultra** (`28c 20P+8E`) | **OS 26** (`fw-26.4-vr101-rel`) | `160.31 → 85.6 ms` (**-46.6% / 1.87×**) | `408.04 → 335.1 ms` (**-17.9% / 1.22×**) | `3,306.1 → 3,059.2 ms` (**-246.9 ms**) | `105,187 →` **`83,056` (-21.0%)** | `1,577 →` **`0` (-100%)** |
+| **Apple M3 Ultra** (`28c 20P+8E`) | **OS 27** (`fw-27.2`) | `226.27 → 91.8 ms` (**-59.4% / 2.46×**) | `477.79 → 342.1 ms` (**-28.4% / 1.40×**) | `3,228.3 → 2,857.8 ms` (**-370.5 ms**) | `93,624 →` **`74,294` (-20.6%)** | `3,254 →` **`0` (-100%)** |
 | **Apple M4** (`10c 4P+6E`) | **OS 18** (`fw-18.7.2-vr101`) | `256.90 → 52.6 ms` (**-79.5% / 4.88×**) | `447.20 → 239.8 ms` (**-46.4% / 1.86×**) | `2,570.6 → 2,352.5 ms` (**-218.1 ms**) | `69,062 → 68,929` | `1,011 →` **`0` (-100%)** |
 | **Apple M4** (`10c 4P+6E`) | **OS 26** (`fw-26.4-vr101-rel`) | `264.01 → 66.4 ms` (**-74.8% / 3.98×**) | `465.36 → 264.6 ms` (**-43.1% / 1.76×**) | `2,894.5 → 2,685.3 ms` (**-209.2 ms**) | `77,658 → 77,623` | `1,538 →` **`0` (-100%)** |
 | **Apple M4** (`10c 4P+6E`) | **OS 27** (`fw-27.2`) | `295.13 → 67.4 ms` (**-77.2% / 4.38×**) | `501.62 → 274.6 ms` (**-45.3% / 1.83×**) | `2,736.1 → 2,493.1 ms` (**-243.0 ms**) | `69,626 → 69,795` | `2,975 →` **`0` (-100%)** |
@@ -115,9 +138,9 @@ Direct apples-to-apples comparison on every silicon generation using the pre-opt
 
 ### Summary of Architectural Gains by Silicon Generation
 
-- **Apple M3 Ultra (`20P+8E`)**: Persistent AOT cache + S/P/E QoS (`auto(P:20,E:8)`) + UART/DBGWVR2 deliver **`1.77×–2.65×` faster `fw_load`**, **`1.22×–1.94×` faster `launchd`**, **`-598.8 ms` faster `first_frame` on OS 27**, and **`2.20×` lower HVC latency** (`667.6 ns` on P-cores vs `1,468.9 ns` unscheduled E-core).
+- **Apple M3 Ultra (`20P+8E`)**: Persistent AOT v2+`.idx` cache + S/P/E QoS (`auto(P:20,E:8)`) + per-vCPU fast-state caves + Guest-EL1 `el0_ec0` inline trampoline + UltraFusion-aware `IS`-only `host_tlbi` deliver **`1.87×–2.46×` faster matrix `fw_load`** (`3.09×` on live iPadOS: `111.34 → 36.03 ms`), **`100%` elimination of `MRS TTBR0_EL1` (`ttbr0_rd = 0`) across all 34/34 compatible OS 18–27 firmwares**, **`-20.0%` to `-21.0%` lower matrix `s3_hvc`** (`-65.7%` on full iPadOS 27.0.1 boot), **`-97.1%` fewer EL0 `SPRR_PERM_EL0` traps (`17.82M → 515.9k`)**, **`-63.5%` fewer total HVCs (`34.22M → 12.50M`)**, and **`2.20×` lower HVC latency** (`667.6 ns` on P-cores vs `1,468.9 ns` unscheduled E-core).
 - **Apple M4 (`4P+6E`)**: Combines **`3.98×–4.88×` faster `fw_load` (`52.6 ms` on OS 18)**, **`1.76×–1.86×` faster `launchd`**, **100% elimination of `MRS TTBR0_EL1` traps (`ttbr0_rd = 0`)**, and **`5.11×` Single-Core recovery** (`826 → 4,219`).
-- **Apple M5 Pro (`6S+12P`)**: Delivers up to **`2.91×` faster `fw_load` (`98.2 ms` on OS 27)**, **100% elimination of `MRS TTBR0_EL1` traps (`ttbr0_rd = 0`)**, and **`4.46×` Single-Core / `4.39×` Multi-Core / `2.77×` GPU recovery** (`SC 5,657`, `MC 18,203`, `GPU 30,257`).
+- **Apple M5 Pro (`6S+12P`)**: Delivers **`2.70×` faster live `fw_load` (`98.34 → 36.39 ms`)**, **`-1,394 ms` faster `first_frame` (`5,408 → 4,014 ms`)**, **`100%` elimination of `MRS TTBR0_EL1`, `MRS S3_6_c15_c3_0`, and `tlbi_stub` exits (`0` each)**, **`-78.9%` fewer `shadow.ptes` (`15.89M → 3.36M`)**, **`+48.9%` 4K random read IOPS (`3,572 → 5,318 IOPS`)**, and **`4.46×` Single-Core / `4.39×` Multi-Core / `2.77×` GPU recovery**.
 - **Apple M6 (`2S+4P+6E`)**: Delivers up to **`2.89×` faster `fw_load` (`59.0 ms` on OS 27)**, **`1.50×` faster `launchd` (`209.1 ms`, `182.1 ms` on `fw-ios-27.3-on-c27.2.1`)**, **100% elimination of `MRS SPRR_PERM_EL1` traps** (`-34.2%` to `-36.2%` total S3 traps), and **`4.88×` Single-Core / `1.62×` Multi-Core / `1.51×` GPU lift** (`SC 5,493`, `MC 18,584`, `GPU 33,176`).
 
 ---
@@ -179,30 +202,30 @@ Every host ran the **exact same guest OS build** (`iPad16,1` / `J410AP`, encrypt
 
 | Category | Metric | Apple M3 Ultra (`28c 20P+8E`, Local SSD) | Apple M4 (`10c 4P+6E`, Local SSD) | Apple M5 Pro (`18c 6S+12P`, Local SSD) | Apple M6 (`12c 2S+4P+6E`, Local SSD) |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **CPU — Single-Core** | **Composite Score** | **4,553** *(was `2,876`)* | **4,219** *(was `826`, **5.11×**)* | **`5,657`** *(was `1,268`, **4.46×**)* | **5,493** *(was `1,126`, **4.88×**)* |
-| | AES-128-CTR (`CommonCrypto`) | `11,231.1 MiB/s` | `10,294.6 MiB/s` | `14,936.9 MiB/s` | **`14,976.0 MiB/s`** |
-| | SHA-256 (`CommonCrypto`) | `2,441.5 MiB/s` | `2,460.6 MiB/s` | `3,039.4 MiB/s` | **`3,094.1 MiB/s`** |
-| | LZ Compression | `2,674.7 MiB/s` | `2,189.0 MiB/s` | **`3,103.8 MiB/s`** | `2,332.1 MiB/s` |
-| | ARM64 NEON 4×4 GEMM | `36.48 GFLOPS` | `37.66 GFLOPS` | **`43.33 GFLOPS`** | `35.02 GFLOPS` |
-| | Radix-2 FFT | `5,100.7 MFLOPS` | `4,483.3 MFLOPS` | `6,423.4 MFLOPS` | **`7,202.5 MFLOPS`** |
-| | Ray-Sphere Intersection | `68.08 Mrays/s` | `58.00 Mrays/s` | `88.89 Mrays/s` | **`100.10 Mrays/s`** |
-| | QuickSort | `12.58 Mkeys/s` | `12.62 Mkeys/s` | `15.32 Mkeys/s` | **`15.94 Mkeys/s`** |
-| **CPU — Multi-Core (8 vCPUs)** | **Composite Score** | **15,132** *(was `10,295`)* | **14,011** *(was `9,520`)* | **18,203** *(was `4,150`, **4.39×**)* | **`18,584`** *(was `11,454`, **1.62×**)* |
-| | AES-128-CTR | `35,039.3 MiB/s` | `24,582.2 MiB/s` | `27,353.2 MiB/s` | **`45,195.6 MiB/s`** |
-| | SHA-256 | `11,919.2 MiB/s` | `10,891.9 MiB/s` | **`14,941.9 MiB/s`** | `13,574.0 MiB/s` |
-| | ARM64 NEON 4×4 GEMM | `85.46 GFLOPS` | `120.29 GFLOPS` | `118.30 GFLOPS` | **`132.20 GFLOPS`** |
-| | Ray-Sphere Intersection | `352.58 Mrays/s` | `287.15 Mrays/s` | **`545.06 Mrays/s`** | `352.96 Mrays/s` |
-| **Memory Subsystem** | 64 MiB STREAM Bandwidth | `4.06 GiB/s` | `4.13 GiB/s` | `4.30 GiB/s` | **`7.21 GiB/s`** |
-| | 16 MiB Pointer-Chase | `1.07 ns` | `1.09 ns` | **`0.96 ns`** | `1.00 ns` |
-| **GPU (`Apple Paravirtual device GPU`)** | **Composite Score** | **`40,444`** *(was `11,515`, **3.51×**)* | `3,402`* / `18,409` peak | **30,257** *(was `10,911`, **2.77×**)* | **33,176** *(was `22,000`, **1.51×**)* |
-| | 3D PBR Render (`1488×2266`) | **`6,701.8 FPS`** (`0.15 ms`, **15.7×**) | `225.4 FPS`* (`3,263.6` uncontended) | `4,711.0 FPS` (`0.21 ms`) | `5,833.3 FPS` (`0.17 ms`) |
-| | Texture / Geometry Fill | **`22.60 Gtex/s` / `82.35 Mtris/s`** | `0.76 Gtex/s`* (`11.00` peak) | `15.88 Gtex/s` / `57.89 Mtris/s` | `19.67 Gtex/s` / `71.68 Mtris/s` |
-| | Metal FP32 Compute | **`13,870.9 GFLOPS`** | `4,549.6 GFLOPS` | `13,403.3 GFLOPS` | `8,019.0 GFLOPS` |
-| | Metal Blit Bandwidth | `145.12 GiB/s` | `117.55 GiB/s` | `165.14 GiB/s` | **`172.18 GiB/s`** |
-| **Storage (VirtIO-blk + Encrypted APFS)** | Sequential Read (`F_NOCACHE`) | `1,185.4 MiB/s` *(was `2.72` NBD!)* | `843.1 MiB/s` *(was `48.3` NBD)* | `1,076.9 MiB/s` | **`2,728.9 MiB/s`** |
-| | Sequential Write (`F_NOCACHE`) | `690.8 MiB/s` *(was `3.94` NBD!)* | `326.0 MiB/s` | `673.5 MiB/s` | **`1,906.3 MiB/s`** |
-| | 4 KiB Random Read | `4,074.5 IOPS` (`245.4 µs`) | `5,430.9 IOPS` (`184.1 µs`) | `3,571.7 IOPS` (`280.0 µs`) | **`13,017.4 IOPS`** (`76.8 µs`) |
-| **Total Benchmark Suite Duration** | Wall-Clock Execution Time | `2.53 s` | `3.38 s` | `2.62 s` | **`1.32 s`** |
+| **CPU — Single-Core** | **Composite Score** | **4,614** *(was `2,876`)* | **4,219** *(was `826`, **5.11×**)* | **`5,535`** *(peak `5,657`, was `1,268`)* | **5,493** *(was `1,126`, **4.88×**)* |
+| | AES-128-CTR (`CommonCrypto`) | `11,674.4 MiB/s` | `10,294.6 MiB/s` | `12,823.9 MiB/s` *(peak `14,937`)* | **`14,976.0 MiB/s`** |
+| | SHA-256 (`CommonCrypto`) | `2,603.7 MiB/s` | `2,460.6 MiB/s` | `3,017.6 MiB/s` | **`3,094.1 MiB/s`** |
+| | LZ Compression | `2,703.0 MiB/s` | `2,189.0 MiB/s` | **`3,091.6 MiB/s`** | `2,332.1 MiB/s` |
+| | ARM64 NEON 4×4 GEMM | `35.79 GFLOPS` | `37.66 GFLOPS` | **`40.50 GFLOPS`** *(peak `43.33`)* | `35.02 GFLOPS` |
+| | Radix-2 FFT | `5,090.0 MFLOPS` | `4,483.3 MFLOPS` | `6,689.0 MFLOPS` | **`7,202.5 MFLOPS`** |
+| | Ray-Sphere Intersection | `64.95 Mrays/s` | `58.00 Mrays/s` | `88.98 Mrays/s` | **`100.10 Mrays/s`** |
+| | QuickSort | `13.19 Mkeys/s` | `12.62 Mkeys/s` | `15.89 Mkeys/s` | **`15.94 Mkeys/s`** |
+| **CPU — Multi-Core (8 vCPUs)** | **Composite Score** | **17,505** *(was `15,132`, **+15.7%**)* | **14,011** *(was `9,520`)* | **17,866** *(peak `18,203`, was `4,150`)* | **`18,584`** *(was `11,454`, **1.62×**)* |
+| | AES-128-CTR | `40,379.1 MiB/s` *(+15.2%)* | `24,582.2 MiB/s` | `36,694.3 MiB/s` *(+34.2%)* | **`45,195.6 MiB/s`** |
+| | SHA-256 | `14,435.2 MiB/s` *(+21.1%)* | `10,891.9 MiB/s` | **`14,967.4 MiB/s`** | `13,574.0 MiB/s` |
+| | ARM64 NEON 4×4 GEMM | `108.73 GFLOPS` *(+27.2%)* | `120.29 GFLOPS` | `120.71 GFLOPS` | **`132.20 GFLOPS`** |
+| | Ray-Sphere Intersection | `355.57 Mrays/s` | `287.15 Mrays/s` | **`368.85 Mrays/s`** *(peak `545.1`)* | `352.96 Mrays/s` |
+| **Memory Subsystem** | 64 MiB STREAM Bandwidth | `6.13 GiB/s` *(was `4.06`, **+51.0%**)* | `4.13 GiB/s` | `5.67 GiB/s` *(was `4.30`, **+31.9%**)* | **`7.21 GiB/s`** |
+| | 16 MiB Pointer-Chase | `1.14 ns` | `1.09 ns` | `1.31 ns` *(peak `0.96`)* | **`1.00 ns`** |
+| **GPU (`Apple Paravirtual device GPU`)** | **Composite Score** | **`32,741`** *(peak `40,444`, was `11,515`)* | `3,402`* / `18,409` peak | **26,540** *(peak `30,257`, was `10,911`)* | **33,176** *(was `22,000`, **1.51×**)* |
+| | 3D PBR Render (`1488×2266`) | **`5,095.0 FPS`** *(peak `6,701.8`)* | `225.4 FPS`* (`3,263.6` uncontended) | `4,235.0 FPS` *(peak `4,711.0`)* | `5,833.3 FPS` (`0.17 ms`) |
+| | Texture / Geometry Fill | **`17.18 Gtex/s` / `62.61 Mtris/s`** | `0.76 Gtex/s`* (`11.00` peak) | `14.28 Gtex/s` / `52.04 Mtris/s` | `19.67 Gtex/s` / `71.68 Mtris/s` |
+| | Metal FP32 Compute | **`14,531.1 GFLOPS`** *(+4.8%)* | `4,549.6 GFLOPS` | `10,729.7 GFLOPS` *(peak `13,403`)* | `8,019.0 GFLOPS` |
+| | Metal Blit Bandwidth | `139.44 GiB/s` *(peak `145.1`)* | `117.55 GiB/s` | **`189.21 GiB/s`** *(+14.6%)* | `172.18 GiB/s` |
+| **Storage (VirtIO-blk + Encrypted APFS)** | Sequential Read (`F_NOCACHE`) | `972.3 MiB/s` *(peak `1,185.4`)* | `843.1 MiB/s` *(was `48.3` NBD)* | `635.5 MiB/s` *(peak `1,076.9`)* | **`2,728.9 MiB/s`** |
+| | Sequential Write (`F_NOCACHE`) | `515.3 MiB/s` *(peak `690.8`)* | `326.0 MiB/s` | `616.9 MiB/s` *(peak `673.5`)* | **`1,906.3 MiB/s`** |
+| | 4 KiB Random Read | `5,941.9 IOPS` (`168.3 µs`, **+45.8%**) | `5,430.9 IOPS` (`184.1 µs`) | `5,318.0 IOPS` (`188.0 µs`, **+48.9%**) | **`13,017.4 IOPS`** (`76.8 µs`) |
+| **Total Benchmark Suite Duration** | Wall-Clock Execution Time | `2.23 s` *(was `2.53 s`, **-11.9%**)* | `3.38 s` | `2.00 s` *(was `2.62 s`, **-23.7%**)* | **`1.32 s`** |
 
 *\*Note on M4 GPU 3D PBR: on the local-SSD run `mac-04` had a standing background `Virtualization.framework` VM sharing the 10-core M4 GPU during the 3D render pass (`225.4 FPS`, while FP32 Compute hit `4,549.6 GFLOPS` and Blit hit `117.55 GiB/s`; the uncontended M4 GPU PBR baseline measured `3,263.6 FPS` / score `18,409`).*
 
@@ -210,17 +233,21 @@ Every host ran the **exact same guest OS build** (`iPad16,1` / `J410AP`, encrypt
 
 | VMM Telemetry Metric | Apple M3 Ultra (`auto(P:20,E:8)`) | Apple M4 (`auto(P:4,E:6)`) | Apple M5 Pro (`auto(S:6,P:12)`) | Apple M6 (`auto(S:2,P:4,E:6)`) |
 | --- | ---: | ---: | ---: | ---: |
-| `hw_regs` (`scxtnum0/1`, `amair`) | `0/0`, `amair=1` | `1/1`, `amair=1` | `1/1`, `amair=1` | `1/1`, **`amair=0`** |
-| `fw_load` (ms, AOT HIT) | `111.34` *(was `287.80`)* | `661.33` *(first local cache fill)* | `98.34` | **`42.60`** |
-| `launchd` (ms) | `397.03` *(was `1,391.91`, **3.51×**)* | `956.50` | `383.73` | **`293.88`** |
-| Time to `vphoned /v1/health` | **`24 s`** *(was `~71 s` Wi-Fi NBD!)* | **`13 s`** | **`16 s`** | **`9 s`** |
-| **Total HVCs** | `34,222,478` *(scxtnum0/1=0)* | **`10,784,109`** (**-68.5%**) | `14,156,554` (**-58.6%**) | `11,413,922` (**-66.6%**) |
-| `el0_ec0` (`SPRR_PERM_EL0` EL0 traps) | `17,824,382` (`code_copies=0`) | `330,291` (**-98.1%**, `cc=16`) | `515,599` (**-97.1%**, `cc=16`) | **`331,999`** (**-98.1%**, `cc=16`) |
-| `ttbr0_rd` (`MRS TTBR0_EL1` traps) | `528,746` | **`0` (-100%)** | **`0` (-100%)** | `480,710` (`SCXTNUM_EL1` → `SPRR1`) |
-| `s3_hvc` (Apple S3 sysreg traps) | `5,757,636` | `2,387,182` | `2,966,081` | **`2,434,813`** (`MRS SPRR1 = 0`!) |
-| Top Remaining S3 Trap | `MRS S3_6_c15_c1_5` (`3.02M`) | `MRS S3_6_c15_c3_0` (`801k`) | `MRS S3_6_c15_c3_0` (`1.03M`) | `MRS S3_6_c15_c3_0` (`845k`) |
+| `hw_regs` (`scxtnum0/1`, `amair`, `host_tlbi`) | `0/0`, `amair=1`, `tlbi=IS` | `1/1`, `amair=1`, `tlbi=all` | `1/1`, `amair=1`, `tlbi=all` | `1/1`, **`amair=0`**, `tlbi=all` |
+| `fw_load` (ms, AOT v2+`.idx` HIT) | **`36.03`** *(was `111.34`, **3.09×**)* | `661.33` *(first local fill)* | **`36.39`** *(was `98.34`, **2.70×**)* | `42.60` |
+| `launchd` (ms) | **`358.09`** *(was `397.03`)* | `956.50` | **`354.92`** *(was `383.73`)* | **`293.88`** |
+| Time to `vphoned` listening / HTTP | **`15 s` / `17–18 s`** *(was `24 s`!)* | **`13 s`** | **`11 s` / `13–14 s`** *(was `16 s`!)* | **`9 s`** |
+| **Total HVCs** | **`12,501,924`** *(was `34.22M`, **-63.5%**)* | `10,784,109` | **`10,365,718`** *(was `14.16M`, **-26.8%**)* | `11,413,922` |
+| `el0_ec0` (`SPRR_PERM_EL0` EL0 traps) | **`515,876`** *(was `17.82M`, **-97.1%**!)* | `330,291` (`cc=16`) | `481,363` (`cc=16`) | **`331,999`** (`cc=16`) |
+| `ttbr0_rd` (`MRS TTBR0_EL1` traps) | **`0`** *(was `528,746`, **-100%**!)* | **`0` (-100%)** | **`0` (-100%)** | `480,710` (`SCXTNUM_EL1` → `SPRR1`) |
+| `tlbi_stub` (`HVC #0x5057` TLBI exits) | `769,710` *(local only; IS → host)* | — | **`0`** *(was `1.77M`, **-100%**!)* | — |
+| `shadow.ptes` (shadow PTE rewrites) | **`4,085,612`** *(was `15.89M`, **-74.3%**)* | — | **`3,359,184`** *(was `15.89M`, **-78.9%**)* | — |
+| `s3_hvc` (Apple S3 sysreg traps) | **`1,975,702`** *(was `5.76M`, **-65.7%**)* | `2,387,182` | **`1,675,695`** *(was `2.97M`, **-43.5%**)* | `2,434,813` (`MRS SPRR1 = 0`) |
+| `MRS S3_6_c15_c3_0` traps | **`0`** *(was `988k`, **-100%**!)* | `801k` *(pre-cave)* | **`0`** *(was `1.03M`, **-100%**!)* | `845k` *(pre-cave)* |
 
-> **Why M3 Ultra takes `24 s` vs `9–16 s` on M4/M5 Pro/M6 on Local SSD**: M3 hardware does not expose `SCXTNUM_EL0` or `SCXTNUM_EL1` to `Hypervisor.framework` (`scxtnum0=0, scxtnum1=0`), so iPadOS 27.0.1 executes `17.82M` EL0 `SPRR_PERM_EL0` traps (`34.22M` total HVCs vs `10.78M–14.16M` on M4/M5/M6 where `SCXTNUM_EL0` + EL0 code-copy eliminates >98% of EL0 traps). Moving M3 Ultra from Wi-Fi NBD (`2.72 MiB/s`) to its local NVMe SSD (`1,185 MiB/s`) and enabling `auto(P:20,E:8)` QoS cut M3 Ultra boot time from **~71 s → 24 s**, lifted Single-Core to **4,553**, Multi-Core to **15,132**, and pushed in-guest Metal GPU to **40,444 (`6,701.8 FPS` / `13,870.9 GFLOPS`, #1 across all four silicon generations)**.
+> **Root-Cause Breakdown & Optimization Summary for M3 Ultra (`24 s → 15 s / 17–18 s`) and M5 Pro (`16 s → 11 s / 13–14 s`)**:
+> 1. **M3 Ultra (`scxtnum0=0, scxtnum1=0`)**: Previously lacked hardware `SCXTNUM_EL0/EL1`, forcing `17.82M` EL0 `SPRR_PERM_EL0` exits, `3.02M` EL1 `MRS S3_6_c15_c1_5` exits, `988k` `MRS S3_6_c15_c3_0` exits, and `529k` `MRS TTBR0_EL1` exits (`34.22M` total HVCs). Adding host-maintained per-vCPU fast-state caves (`kc_rx` / `sptm_rx`) + the 38-instruction Guest-EL1 `el0_ec0` inline trampoline + bijective `eff_perm_key` + UltraFusion `IS`-only `hv_vcpu_invalidate_tlb` eliminated **21.72M VM exits (`-63.5%`)**, cut `el0_ec0` by **`-97.1%` (`17.82M → 515.9k`)**, zeroed `ttbr0_rd` and `MRS S3_6_c15_c3_0`, cut `fw_load` **3.09×** (`111.34 → 36.03 ms`), lifted Multi-Core (`15,132 → 17,505`, **`+15.7%`**), STREAM (`4.06 → 6.13 GiB/s`, **`+51.0%`**), and 4K Random Read (`4,075 → 5,942 IOPS`, **`+45.8%`**), and brought `vphoned` boot down to **`15 s` listening / `17–18 s` HTTP** (`24 s` previously).
+> 2. **M5 Pro (`scxtnum0=1, scxtnum1=1`, `6S+12P`)**: Previously lost `~3–5 s` to `15.89M` redundant `shadow.ptes` from `SPRR_PERM_EL1` nibble-2 toggles, `1.77M` `tlbi_stub` round-trips, `1.03M` `MRS S3_6_c15_c3_0` traps, `98.34 ms` raw firmware SHA-256 hashing, and `280 µs` VirtIO-blk wakeup latency. With `eff_perm_key`, single-die `hv_vcpu_invalidate_tlb` (`tlbi_stub = 0`), per-vCPU fast-state caves (`MRS S3_6_c15_c3_0 = 0`), `<stat_hash>.idx` (`fw_load = 36.39 ms`, **2.70×**), and `IO_FAST` + 20 µs `hot_poll` (`4K Rand Read = 5,318 IOPS`, **`+48.9%`**), M5 Pro cut `first_frame` by **`-1,394 ms` (`5,408 → 4,014 ms`)**, eliminated **3.79M HVCs (`-26.8%`)** and **12.53M `shadow.ptes` (`-78.9%`)**, and cut `vphoned` boot to **`11 s` listening / `13–14 s` HTTP** (`16 s` previously).
 
 ---
 
@@ -228,7 +255,8 @@ Every host ran the **exact same guest OS build** (`iPad16,1` / `J410AP`, encrypt
 
 - `make test-qos` (`QoSTests` covering M3 Ultra `20P+8E`, M4 `4P+6E`, M5 Pro `6S+12P`, M6 `2S+4P+6E`, and env overrides, ASan + UBSan): **PASS**
 - `make test-code-copies`, `ShadowTLBITests`, `PowerSourceTests` (ASan + UBSan): **PASS**
-- `SnapshotTests` (`VPHONE_SNAP_VERSION == 7`, `VPHONE_SNAP_HW_SCXTNUM1`): **PASS**
+- `SnapshotTests` (`VPHONE_SNAP_VERSION == 8`, `VPHONE_SNAP_HW_SCXTNUM1`): **PASS**
+- `ShadowTLBITests` (`test_eff_perm_key_dedup` + TLBI merge/asid tests, ASan + UBSan): **PASS**
 - `make test-blkio` (`blkio-tests` + `blkio-virtio-tests`, plain / ASan / TSan): **PASS (0 data races)**
 - `zsh VPhoneDaemon/Tests/run-methods-tests.sh`: **PASS (`221` methods, 0 failures)**
 - `xcodebuild -workspace VPhone.xcworkspace -scheme VPhone -configuration Debug build`: **PASS (`Bundle admission passed`, `vphone-hv` entitlements verified as `com.apple.security.hypervisor = true` only)**

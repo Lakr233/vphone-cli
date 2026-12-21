@@ -282,6 +282,7 @@ static inline void sync_hw_sprr(hv_vcpu_t vcpu, vphone_hv_gxf_state_t *gxf) {
         }
         gxf->hw_sprr1 = s1;
     }
+    if (vphone_hv_t_cpu) vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
 }
 
 static void install_vbar_gl1_hooks_va(hv_vcpu_t vcpu, uint64_t vbar_va) {
@@ -369,6 +370,9 @@ void vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, uint3
             }
         } else if (!from_el0 || op1 == 4U) {
             *s3_reg_slot(gxf, op1, crm, op2) = v;
+            if (op1 == 6U && crm == 3U && op2 == 0U && vphone_hv_t_cpu) {
+                vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
+            }
             if (op1 == 6 && crm == 10 && op2 == 2) {
                 if (gxf->guarded) hv_vcpu_set_sys_reg(vphone_hv_t_cpu->vcpu, HV_SYS_REG_VBAR_EL1, v);
                 install_vbar_gl1_hooks_va(vphone_hv_t_cpu->vcpu, v);
@@ -440,9 +444,10 @@ static void swap_el1_ctx(hv_vcpu_t vcpu, vphone_hv_gxf_state_t *gxf, bool save) 
 
 static inline vphone_hv_root_cache_ent_t *trap_root_cache_lookup(vphone_hv_ap_cpu_t *cpu, uint64_t r, uint64_t s0, uint64_t s1) {
     uint32_t set = (uint32_t)((r >> 14) & (ROOT_CACHE_SETS - 1U));
+    uint64_t ek = vphone_shadow_eff_perm_key(s0, s1);
     for (uint32_t w = 0; w < ROOT_CACHE_WAYS; w++) {
         vphone_hv_root_cache_ent_t *e = &cpu->root_cache[set][w];
-        if (e->guest_l1 == r && e->sprr0 == s0 && e->sprr1 == s1) return e;
+        if (e->guest_l1 == r && vphone_shadow_eff_perm_key(e->sprr0, e->sprr1) == ek) return e;
     }
     return NULL;
 }
@@ -464,6 +469,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         vphone_hv_t_cpu->ttbr0_wr_cnt++;
         uint64_t v = vphone_hv_get_gpr(imm & 0x1fU), prev = gxf->active_shadow_guest_l1, root = v & 0x0000ffffffffc000ULL, asid = v & 0xffff000000000000ULL, sct = 0;
         gxf->guest_ttbr0_el1 = v;
+        vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
         if (vphone_hv_scxt1_backs_ttbr0()) {
             if (__builtin_available(macOS 15.2, *)) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL1, v);
         }
@@ -483,8 +489,15 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                      sr = gxf->active_shadow_root_pa,
                      prev_sr = sr;
             uint64_t sprr0 = gxf->normal_sprr_perm_el0, sprr1 = gxf->normal_sprr_perm_el1;
+            bool sprr_eff_same = (vphone_hv_t_cpu->last_sprr0 == sprr0 && vphone_hv_t_cpu->last_sprr1 == sprr1) ||
+                                 (vphone_shadow_eff_perm_key(vphone_hv_t_cpu->last_sprr0, vphone_hv_t_cpu->last_sprr1) ==
+                                  vphone_shadow_eff_perm_key(sprr0, sprr1));
+            if (sprr_eff_same) {
+                vphone_hv_t_cpu->last_sprr0 = sprr0;
+                vphone_hv_t_cpu->last_sprr1 = sprr1;
+            }
             if (root == prev && ep == vphone_hv_t_cpu->last_root_epoch && nfseq == vphone_hv_t_cpu->last_nested_full_seq &&
-                vphone_hv_t_cpu->last_sprr0 == sprr0 && vphone_hv_t_cpu->last_sprr1 == sprr1) {
+                sprr_eff_same) {
                 if (vseq != vphone_hv_t_cpu->last_va_seq) {
                     if (r_done == r_pending && r_done == vphone_hv_t_cpu->last_root_va_seq &&
                         s_done == s_pending && s_done == vphone_hv_t_cpu->last_shared_va_seq) {
@@ -896,7 +909,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         if (kick_l1_cnt || kick_bcast)
             vphone_hv_kick_peer_cpus_for_l1s(vphone_hv_t_cpu->cpu_id, kick_l1s, kick_l1_cnt, kick_bcast);
         vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, gxf->deferred_tlbi, gxf->deferred_tlbi_va);
-        if (rcp & 0xfULL) {
+        if ((rcp & 0xfULL) || vphone_hv_g_has_host_tlbi) {
             gxf->deferred_tlbi = TLBI_NONE; gxf->deferred_tlbi_va = 0;
             vphone_hv_update_dbgbvr0(vcpu, gxf);
             vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, elr_gl1);
@@ -979,9 +992,15 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             (is_sprr_perm_el0_reg(op1, crm, op2) || is_sprr_perm_el1_reg(op1, crm, op2)) &&
             !gxf->guarded && gxf->active_shadow_guest_l1 &&
             (vphone_hv_t_cpu->last_sprr0 != gxf->normal_sprr_perm_el0 || vphone_hv_t_cpu->last_sprr1 != gxf->normal_sprr_perm_el1)) {
-            uint8_t tlbi_k = TLBI_NONE; uint64_t tlbi_va = 0;
-            vphone_hv_sync_cpu_shadow_sprr(vphone_hv_t_cpu, gxf->active_shadow_guest_l1, &tlbi_k, &tlbi_va);
-            if (tlbi_k != TLBI_NONE) vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, pc);
+            if (vphone_shadow_eff_perm_key(vphone_hv_t_cpu->last_sprr0, vphone_hv_t_cpu->last_sprr1) ==
+                vphone_shadow_eff_perm_key(gxf->normal_sprr_perm_el0, gxf->normal_sprr_perm_el1)) {
+                vphone_hv_t_cpu->last_sprr0 = gxf->normal_sprr_perm_el0;
+                vphone_hv_t_cpu->last_sprr1 = gxf->normal_sprr_perm_el1;
+            } else {
+                uint8_t tlbi_k = TLBI_NONE; uint64_t tlbi_va = 0;
+                vphone_hv_sync_cpu_shadow_sprr(vphone_hv_t_cpu, gxf->active_shadow_guest_l1, &tlbi_k, &tlbi_va);
+                if (tlbi_k != TLBI_NONE) vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, pc);
+            }
         }
     } else if ((imm >= 0x4600U && imm < 0x4700U) || (imm >= 0x47a0U && imm < 0x47e0U)) {
         vphone_hv_t_cpu->exc_reg_cnt++;
@@ -1014,7 +1033,9 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         vphone_hv_t_cpu->vbar_cnt++; return emulate_vbar_slot(gxf, slot);
     } else if (imm == 0x5058U) {
         vphone_hv_t_cpu->el0_ec0_cnt++;
-        uint64_t slide = (pc - 4) - vctx->hooks.el0_ec0_hook_va, st_va = vphone_hv_get_gpr(19), tt1 = 0;
+        uint64_t hook_base = vctx->el0_ec0_hvc_va ? vctx->el0_ec0_hvc_va : vctx->hooks.el0_ec0_hook_va;
+        uint64_t slide = (pc - 4) - hook_base, st_va = vphone_hv_get_gpr(19), tt1 = 0;
+        uint64_t fallback_lr = vctx->hooks.el0_ec0_hook_va + 4ULL + slide;
         hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR1_EL1, &tt1);
         uint64_t st_pc_pa = vphone_hv_va_to_pa(tt1, st_va + 0x108);
         uint64_t upc = ram_rd64(st_pc_pa);
@@ -1034,18 +1055,26 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 ram_wr64(rpa, rv);
             } else {
                 uint64_t v = ram_rd64(rpa);
-                if (is_el0_sprr) {
-                    if (v != gxf->normal_sprr_perm_el0) { gxf->normal_sprr_perm_el0 = v; vphone_hv_t_cpu->sprr_gen++; }
-                    gxf->sprr_perm_el0 = v;
-                    sync_hw_sprr(vcpu, gxf);
-                } else {
-                    *s3_reg_slot(gxf, op1, crm, op2) = v;
-                }
+                    if (is_el0_sprr) {
+                        if (v != gxf->normal_sprr_perm_el0) { gxf->normal_sprr_perm_el0 = v; vphone_hv_t_cpu->sprr_gen++; }
+                        gxf->sprr_perm_el0 = v;
+                        sync_hw_sprr(vcpu, gxf);
+                    } else {
+                        *s3_reg_slot(gxf, op1, crm, op2) = v;
+                        if (op1 == 6U && crm == 3U && op2 == 0U) {
+                            vphone_hv_sync_fast_vcpu_state(vphone_hv_t_cpu->cpu_id, gxf);
+                        }
+                    }
             }
             uint8_t el0_tlbi_k = TLBI_NONE; uint64_t el0_tlbi_va = 0;
             if (!is_r && is_el0_sprr && gxf->active_shadow_guest_l1 &&
                 vphone_hv_t_cpu->last_sprr0 != gxf->normal_sprr_perm_el0) {
-                vphone_hv_sync_cpu_shadow_sprr(vphone_hv_t_cpu, gxf->active_shadow_guest_l1, &el0_tlbi_k, &el0_tlbi_va);
+                if (vphone_shadow_eff_perm_key(vphone_hv_t_cpu->last_sprr0, vphone_hv_t_cpu->last_sprr1) ==
+                    vphone_shadow_eff_perm_key(gxf->normal_sprr_perm_el0, gxf->normal_sprr_perm_el1)) {
+                    vphone_hv_t_cpu->last_sprr0 = gxf->normal_sprr_perm_el0;
+                } else {
+                    vphone_hv_sync_cpu_shadow_sprr(vphone_hv_t_cpu, gxf->active_shadow_guest_l1, &el0_tlbi_k, &el0_tlbi_va);
+                }
             }
             /* Code outside the shared cache is left alone: a program may look at its own. */
             if ((iw & ~0x1fU) == 0xd53ef1a0U && vphone_hv_g_has_scxtnum0 && gxf->active_shadow_guest_l1 &&
@@ -1088,12 +1117,12 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                     hv_vcpu_set_reg(vcpu, HV_REG_LR, vctx->hooks.el0_ec0_ret_va + slide);
                     vphone_hv_arm_tlbi_or_jump(vctx, vcpu, TLBI_NONE, 0ULL, vctx->hooks.ml_sign_state_va + slide);
                 } else {
-                    hv_vcpu_set_reg(vcpu, HV_REG_LR, pc); hv_vcpu_set_reg(vcpu, HV_REG_PC, vctx->el0_ec0_fallback_va + slide);
+                    hv_vcpu_set_reg(vcpu, HV_REG_LR, fallback_lr); hv_vcpu_set_reg(vcpu, HV_REG_PC, vctx->el0_ec0_fallback_va + slide);
                 }
             } else {
-                hv_vcpu_set_reg(vcpu, HV_REG_LR, pc); hv_vcpu_set_reg(vcpu, HV_REG_PC, vctx->el0_ec0_fallback_va + slide);
+                hv_vcpu_set_reg(vcpu, HV_REG_LR, fallback_lr); hv_vcpu_set_reg(vcpu, HV_REG_PC, vctx->el0_ec0_fallback_va + slide);
             }
-        } else { hv_vcpu_set_reg(vcpu, HV_REG_LR, pc); hv_vcpu_set_reg(vcpu, HV_REG_PC, vctx->el0_ec0_fallback_va + slide); }
+        } else { hv_vcpu_set_reg(vcpu, HV_REG_LR, fallback_lr); hv_vcpu_set_reg(vcpu, HV_REG_PC, vctx->el0_ec0_fallback_va + slide); }
     } else if (imm == 0x5055U) { vphone_hv_t_cpu->uart_putc_cnt++; uart_emit_char((char)(vphone_hv_get_gpr(0) & 0xff)); }
     else if (imm == 0x5056U) {
         uint64_t cp = 0, sp = 0, tt1 = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp);

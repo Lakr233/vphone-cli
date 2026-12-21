@@ -219,7 +219,8 @@ void vphone_hv_qos_apply_role(vphone_hv_qos_role_t role) {
         (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
         break;
     case VPHONE_HV_QOS_ROLE_IO_FAST:
-        (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+        /* Keep VirtIO-blk/vsock workers hot on S/P silicon without preempting rel=0 Tier-0 vCPUs. */
+        (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, -4);
         break;
     case VPHONE_HV_QOS_ROLE_AUX_EFFICIENCY:
         /* Steers polling/auxiliary workers (SEP, watchdog, stdin, GDB) to E cores. */

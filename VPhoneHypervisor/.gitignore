@@ -12,3 +12,5 @@ snapshot_tests
 vphone-bench
 CodeCopyTests
 QoSTests
+PowerSourceTests
+ShadowTLBITests

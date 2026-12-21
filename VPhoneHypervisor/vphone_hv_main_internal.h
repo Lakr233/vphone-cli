@@ -67,9 +67,19 @@ typedef struct {
 } vphone_hv_ap_cpu_t;
 
 typedef struct {
+    uint64_t cur_sprr0;     /* +0x00: guarded ? sprr_perm_el0 : normal_sprr_perm_el0 */
+    uint64_t normal_sprr0;  /* +0x08: normal_sprr_perm_el0 */
+    uint64_t guest_ttbr0;   /* +0x10: guest_ttbr0_el1 */
+    uint64_t s3_c15_c3_0;   /* +0x18: s3_shadow[6][3][0] */
+} vphone_hv_fast_vcpu_t;
+
+#define VPHONE_FAST_STATE_SZ ((size_t)VPHONE_MAX_AP_CPUS * sizeof(vphone_hv_fast_vcpu_t))
+
+typedef struct {
     uint64_t top_of_k, va_base, sptm_ro_pa, sptm_rx_pa, kc_rx_va;
     uint64_t tlbi_stub_pa, tlbi_stub_va, nopac_vbar_pa, nopac_vbar_va;
-    uint64_t el0_ec0_fallback_va, sep_stage_pa;
+    uint64_t el0_ec0_fallback_va, el0_ec0_hvc_va, sep_stage_pa;
+    uint64_t kc_fast_state_pa, sptm_fast_state_pa;
     vphone_dyn_hooks_t hooks;
 } vphone_hv_vmm_ctx_t;
 
@@ -95,6 +105,8 @@ extern const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx;
 extern bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_mdccint;
 extern bool vphone_hv_g_has_scxtnum0;
 extern bool vphone_hv_g_has_scxtnum1;
+extern bool vphone_hv_g_has_host_tlbi;
+extern bool vphone_hv_g_host_tlbi_all;
 extern bool vphone_hv_g_hw_regs_probed;
 
 static inline bool vphone_hv_scxt1_backs_sprr1(void) {
@@ -171,6 +183,25 @@ static inline uint64_t vphone_hv_get_gpr(int r) {
 
 static inline void vphone_hv_set_gpr(int r, uint64_t v) {
     if (r != 31) hv_vcpu_set_reg(vphone_hv_t_cpu->vcpu, (hv_reg_t)(HV_REG_X0 + r), v);
+}
+
+static inline void vphone_hv_sync_fast_vcpu_state(uint32_t cpu_id, const vphone_hv_gxf_state_t *gxf) {
+    if (!gxf || cpu_id >= VPHONE_MAX_AP_CPUS || !vphone_hv_g_active_vctx || !vphone_hv_g_ram) return;
+    vphone_hv_fast_vcpu_t slot = {
+        .cur_sprr0    = gxf->guarded ? gxf->sprr_perm_el0 : gxf->normal_sprr_perm_el0,
+        .normal_sprr0 = gxf->normal_sprr_perm_el0,
+        .guest_ttbr0  = gxf->guest_ttbr0_el1,
+        .s3_c15_c3_0  = gxf->s3_shadow[6][3][0],
+    };
+    uint64_t off = (uint64_t)cpu_id * sizeof(vphone_hv_fast_vcpu_t);
+    uint64_t kpa = vphone_hv_g_active_vctx->kc_fast_state_pa;
+    if (kpa && vphone_hv_valid_dram(kpa + off, sizeof(slot))) {
+        memcpy(vphone_hv_g_ram + ((kpa + off) - vphone_hv_g_dram_base), &slot, sizeof(slot));
+    }
+    uint64_t spa = vphone_hv_g_active_vctx->sptm_fast_state_pa;
+    if (spa && vphone_hv_valid_dram(spa + off, sizeof(slot))) {
+        memcpy(vphone_hv_g_ram + ((spa + off) - vphone_hv_g_dram_base), &slot, sizeof(slot));
+    }
 }
 
 static inline void vphone_hv_update_dbgbvr0(hv_vcpu_t vcpu, const vphone_hv_gxf_state_t *gxf) {
