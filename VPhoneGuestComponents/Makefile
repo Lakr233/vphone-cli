@@ -563,11 +563,18 @@ test-accelerometer:
 # The hinge's transport and, on a Mac whose IOKit has them, the host-control
 # dictionaries serialized, read back and wrapped in a vendor-defined event as
 # the guest library does.
-test-hinge: test-hinge-sweep
+test-hinge: test-hinge-sweep test-hinge-startup
 	@mkdir -p $(OUT)
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -IHinge \
 		-o $(OUT)/HingeTests Tests/HingeTests.m -framework Foundation
 	@$(OUT)/HingeTests
+
+.PHONY: test-hinge-startup
+test-hinge-startup:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-unused-parameter -IHinge \
+		-o $(OUT)/HingeStartupTests Tests/HingeStartupTests.m Hinge/VPhoneHingeSweep.c -framework Foundation
+	@$(OUT)/HingeStartupTests
 
 .PHONY: test-hinge-sweep
 test-hinge-sweep:
