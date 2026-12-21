@@ -92,6 +92,7 @@ extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdl
                   *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path, *vphone_hv_g_snapshot_load_dir;
 extern int vphone_hv_g_ram_fd;
 extern _Atomic int vphone_hv_g_fast_nopac_armed;
+extern atomic_uint_fast64_t vphone_hv_g_fast_nopac_normal_vbar;
 extern uint8_t vphone_hv_g_mac[6];
 extern uint32_t vphone_hv_g_smp_cpus, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale;
 extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dram_size, vphone_hv_g_ecid, vphone_hv_g_boot_cntvct;

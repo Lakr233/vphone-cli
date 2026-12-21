@@ -1064,9 +1064,11 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         uint64_t pac_bits = (nc && nc->has_saved_pac_bits) ? nc->saved_pac_bits : 0xc8002000ULL;
         uint64_t sct = 0; hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sct);
         hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, (sct & ~0xc8002000ULL) | pac_bits);
-        if (gxf->normal_vbar_el1) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, gxf->normal_vbar_el1);
+        uint64_t nvbar = gxf->normal_vbar_el1 ? gxf->normal_vbar_el1
+            : atomic_load_explicit(&vphone_hv_g_fast_nopac_normal_vbar, memory_order_acquire);
+        if (nvbar) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_VBAR_EL1, nvbar);
         gxf->hw_pac_off = 0;
-        hv_vcpu_set_reg(vcpu, HV_REG_PC, gxf->normal_vbar_el1 + (uint64_t)slot * 0x80ULL);
+        hv_vcpu_set_reg(vcpu, HV_REG_PC, nvbar + (uint64_t)slot * 0x80ULL);
     } else if (imm >= 0x8000U) {
         uint32_t s3_idx = (imm - 0x8000U) >> 5;
         vphone_hv_t_cpu->s3_hvc_cnt++;
@@ -1349,7 +1351,7 @@ int vphone_hv_trap_load_ext(const void *buf, size_t len) {
     return 0;
 }
 
-static _Atomic int g_fast_nopac_claiming = 0;
+static pthread_mutex_t g_fast_nopac_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr1_el1, uint64_t normal_vbar_el1, uint64_t pac_bits) {
     if (atomic_load_explicit(&vphone_hv_g_fast_nopac_armed, memory_order_acquire)) return;
@@ -1359,17 +1361,14 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
         !ttbr1_el1 || !normal_vbar_el1 || normal_vbar_el1 == vctx->nopac_vbar_va) return;
     if ((pac_bits & 0xc8002000ULL) == 0ULL) return;
 
-    if (atomic_exchange_explicit(&g_fast_nopac_claiming, 1, memory_order_acq_rel) != 0) return;
-    if (atomic_load_explicit(&vphone_hv_g_fast_nopac_armed, memory_order_acquire)) {
-        atomic_store_explicit(&g_fast_nopac_claiming, 0, memory_order_release);
-        return;
-    }
+    /* Mark this vCPU quiescent before blocking so any concurrent remap pause cannot deadlock,
+     * and serialize peer vCPUs so none enters EL0 on nopac_vbar while it is being patched. */
+    vphone_hv_vcpu_enter_remap_trap();
+    pthread_mutex_lock(&g_fast_nopac_lock);
+    if (atomic_load_explicit(&vphone_hv_g_fast_nopac_armed, memory_order_acquire)) goto out_unlock;
 
     uint64_t vbar_pa = vphone_hv_va_to_pa(ttbr1_el1, normal_vbar_el1);
-    if (!vphone_hv_valid_dram(vbar_pa, 0x800U)) {
-        atomic_store_explicit(&g_fast_nopac_claiming, 0, memory_order_release);
-        return;
-    }
+    if (!vphone_hv_valid_dram(vbar_pa, 0x800U)) goto out_unlock;
 
     /* Verify slots 8..11 (AArch64 EL0 Sync/IRQ/FIQ/SError) at normal_vbar_el1:
      * 1) +0x00 is unconditional B #imm26 whose target begins with `stp x0, x1, [sp, #-16]!` (0xa9bf07e0U),
@@ -1384,32 +1383,30 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
                       (n30 == 0xf85f03f0U && n31 == 0x17ffffe1U);
         if ((br0 >> 26) != 5U || !ok_pad) {
             fprintf(stderr, "[VMM] fast_nopac skip: slot %u header/pad mismatch (%08x %08x %08x)\n", s, br0, n30, n31);
-            atomic_store_explicit(&g_fast_nopac_claiming, 0, memory_order_release);
-            return;
+            goto out_unlock;
         }
         int64_t imm26 = ((int64_t)((int32_t)(br0 << 6) >> 6)) * 4;
         uint64_t tgt_va = (uint64_t)((int64_t)(normal_vbar_el1 + (uint64_t)s * 0x80ULL) + imm26);
         uint64_t tgt_pa = vphone_hv_va_to_pa(ttbr1_el1, tgt_va);
         if (!vphone_hv_valid_dram(tgt_pa, 4U)) {
             fprintf(stderr, "[VMM] fast_nopac skip: slot %u target PA invalid\n", s);
-            atomic_store_explicit(&g_fast_nopac_claiming, 0, memory_order_release);
-            return;
+            goto out_unlock;
         }
         uint32_t tgt_w0 = 0U;
         memcpy(&tgt_w0, vphone_hv_g_ram + (tgt_pa - vphone_hv_g_dram_base), 4);
         if (tgt_w0 != 0xa9bf07e0U) {
             fprintf(stderr, "[VMM] fast_nopac skip: slot %u target insn 0x%08x != stp x0,x1,[sp,#-16]!\n", s, tgt_w0);
-            atomic_store_explicit(&g_fast_nopac_claiming, 0, memory_order_release);
-            return;
+            goto out_unlock;
         }
     }
 
     if (!vphone_hv_boot_ensure_ram_writable(vbar_pa, 0x800U) ||
         !vphone_hv_boot_ensure_ram_writable(vctx->nopac_vbar_pa, 0x800U)) {
         fprintf(stderr, "[VMM] fast_nopac skip: ensure_ram_writable failed\n");
-        atomic_store_explicit(&g_fast_nopac_claiming, 0, memory_order_release);
-        return;
+        goto out_unlock;
     }
+    /* ensure_ram_writable clears remap_trap on return; re-mark quiescent before pausing peers. */
+    vphone_hv_vcpu_enter_remap_trap();
 
     uint32_t orr_ia_ib = 0xd503201fU;
     if ((pac_bits & 0xc0000000ULL) == 0xc0000000ULL) orr_ia_ib = 0xb2620610U;
@@ -1421,6 +1418,8 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
     uint8_t *norm_dst = vphone_hv_g_ram + (vbar_pa - vphone_hv_g_dram_base);
     uint8_t *vbar_dst = vphone_hv_g_ram + (vctx->nopac_vbar_pa - vphone_hv_g_dram_base);
 
+    /* Pause peer vCPUs while rewriting live executable vectors to prevent ARM64 CMODX hazards. */
+    vphone_hv_vcpu_pause_peers_for_remap();
     for (uint32_t s = 8U; s <= 11U; s++) {
         uint32_t tail_insns[2] = {
             0xf85f03f0U, /* ldur x16, [sp, #-16] */
@@ -1429,7 +1428,7 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
         memcpy(norm_dst + (size_t)s * 0x80U + 0x78U, tail_insns, sizeof(tail_insns));
 
         uint32_t add_imm12 = (s * 0x80U + 0x78U) & 0xfffU;
-        uint32_t slot_insns[14] = {
+        uint32_t slot_insns[15] = {
             0xf81f03f0U, /* stur x16, [sp, #-16] */
             0xd5381010U, /* mrs  x16, sctlr_el1 */
             orr_ia_ib,
@@ -1442,6 +1441,7 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
             0xf2c00010U | (((uint32_t)((normal_vbar_el1 >> 32) & 0xffffULL)) << 5),
             0xf2e00010U | (((uint32_t)((normal_vbar_el1 >> 48) & 0xffffULL)) << 5),
             0xd518c010U, /* msr  vbar_el1, x16 */
+            0xd5033fdfU, /* isb */
             0x91000210U | (add_imm12 << 10), /* add x16, x16, #(s*0x80 + 0x78) */
             0xd61f0200U, /* br   x16 */
         };
@@ -1450,8 +1450,13 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
     __asm__ volatile("dsb ish" ::: "memory");
     sys_icache_invalidate(norm_dst, 0x800U);
     sys_icache_invalidate(vbar_dst, 0x800U);
+    atomic_store_explicit(&vphone_hv_g_fast_nopac_normal_vbar, normal_vbar_el1, memory_order_release);
     atomic_store_explicit(&vphone_hv_g_fast_nopac_armed, 1, memory_order_release);
+    vphone_hv_vcpu_resume_peers_after_remap();
     fprintf(stderr, "[VMM] Armed zero-exit EL0 No-PAC VBAR+ERET trampoline (normal_vbar=0x%llx, vbar_pa=0x%llx, pac_bits=0x%llx)\n",
             (unsigned long long)normal_vbar_el1, (unsigned long long)vbar_pa, (unsigned long long)pac_bits);
-    atomic_store_explicit(&g_fast_nopac_claiming, 0, memory_order_release);
+
+out_unlock:
+    pthread_mutex_unlock(&g_fast_nopac_lock);
+    vphone_hv_vcpu_leave_remap_trap();
 }
