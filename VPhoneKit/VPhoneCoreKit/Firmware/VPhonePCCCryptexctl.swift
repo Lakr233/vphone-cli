@@ -45,7 +45,8 @@ public enum VPhonePCCCryptexctl {
         var disk = image
         if image.pathExtension == "aea" {
             disk = work.appending(path: image.deletingPathExtension().lastPathComponent)
-            let key = try vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: image) }
+            let key = try VPhoneAEA.embeddedSymmetricKey(of: image)
+                ?? vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: image) }
             try run("/usr/bin/aea", ["decrypt", "-i", image.path, "-o", disk.path, "-key-value", key])
         }
 

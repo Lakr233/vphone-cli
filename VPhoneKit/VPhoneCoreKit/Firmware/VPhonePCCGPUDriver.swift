@@ -34,6 +34,7 @@ public enum VPhonePCCGPUDriver {
         fromSystemImage image: URL,
         into restoreDirectory: URL,
         expectedPlatformVersion: String,
+        stageCryptexctl: Bool = false,
     ) throws -> Bool {
         let key: String?
         if image.pathExtension == "aea" {
@@ -84,6 +85,15 @@ public enum VPhonePCCGPUDriver {
         guard device != nil else { throw Error.imageToolFailed("hdiutil", "the attached image reported no disk device") }
         try stage(from: mount.appending(path: "System/Library/Extensions/\(name)"),
                   into: restoreDirectory, expectedPlatformVersion: expectedPlatformVersion)
+        if stageCryptexctl {
+            let cryptexctl = mount.appending(path: VPhonePCCCryptexctl.guestPath)
+            let stagedCryptexctl = VPhonePCCCryptexctl.staged(in: restoreDirectory)
+            if !fm.isExecutableFile(atPath: stagedCryptexctl.path),
+               fm.fileExists(atPath: cryptexctl.path)
+            {
+                try VPhonePCCCryptexctl.stage(file: cryptexctl, into: restoreDirectory)
+            }
+        }
         return true
     }
 

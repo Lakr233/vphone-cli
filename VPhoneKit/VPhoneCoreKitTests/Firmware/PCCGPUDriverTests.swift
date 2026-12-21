@@ -75,4 +75,20 @@ struct PCCGPUDriverTests {
             try VPhonePCCGPUDriver.validateBundle(at: driver, expectedPlatformVersion: "26.4")
         }
     }
+
+    @Test func `cryptexctl stages into the restore tree as an executable file`() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "pcc-cryptexctl-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appending(path: "source-cryptexctl")
+        let restoreDir = root.appending(path: "restore")
+        try fm.createDirectory(at: restoreDir, withIntermediateDirectories: true)
+        try Data([0xCF, 0xFA, 0xED, 0xFE]).write(to: source)
+        try fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: source.path)
+
+        try VPhonePCCCryptexctl.stage(file: source, into: restoreDir)
+        let staged = VPhonePCCCryptexctl.staged(in: restoreDir)
+        #expect(fm.isExecutableFile(atPath: staged.path))
+        #expect(try Data(contentsOf: staged) == Data([0xCF, 0xFA, 0xED, 0xFE]))
+    }
 }

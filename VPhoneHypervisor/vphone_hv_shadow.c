@@ -815,7 +815,7 @@ static bool sync_range_variants_locked(vphone_shadow_t *sh, uint64_t guest_l1_pa
         rem -= span;
     }
 
-    if (reset) { vphone_shadow_bump_l3_dirty_gen(); if (out_tlbi) *out_tlbi = true; sh->tlbis++; return false; }
+    if (reset) { vphone_shadow_bump_l3_dirty_gen(); vphone_shadow_bump_shared_l2_gen(); if (out_tlbi) *out_tlbi = true; sh->tlbis++; return false; }
     __asm__ volatile("dsb ishst" ::: "memory");
     sh->va_syncs++;
     if (tlbi) sh->tlbis++;
@@ -847,6 +847,7 @@ bool vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_
     uint32_t nl1 = collect_gpa_variants(sh, guest_l1_pa, 1U, true, l1_vars, SHADOW_MAX_VARS);
     if (nl1 > SHADOW_MAX_VARS) {
         vphone_shadow_bump_l3_dirty_gen();
+        vphone_shadow_bump_shared_l2_gen();
         if (out_tlbi) *out_tlbi = true;
         sh->tlbis++;
         os_unfair_lock_unlock(&sh->lock);
@@ -1459,4 +1460,26 @@ int vphone_shadow_load_shared_l2(const void *buf, size_t len) {
     atomic_store_explicit(&g_l2_owner_overflow, st->l2_owner_overflow, memory_order_release);
     atomic_store_explicit(&g_shared_l2_gen, st->shared_l2_gen + 1ULL, memory_order_release);
     return 0;
+}
+
+uint64_t vphone_shadow_lookup_pte(const vphone_shadow_t *sh, uint64_t shadow_root_ipa, uint64_t va) {
+    if (!sh || shadow_root_ipa < sh->ipa_base) return 0ULL;
+    uint64_t off1 = shadow_root_ipa - sh->ipa_base;
+    if (off1 >= VPHONE_SHADOW_ARENA_SZ || (off1 & (VPHONE_PAGE_SZ - 1ULL)) != 0ULL) return 0ULL;
+    uint32_t i1 = (uint32_t)((va >> 36) & 0x7ffULL);
+    uint32_t i2 = (uint32_t)((va >> 25) & 0x7ffULL);
+    uint32_t i3 = (uint32_t)((va >> 14) & 0x7ffULL);
+    const uint64_t *s1 = (const uint64_t *)(sh->arena + off1);
+    uint64_t e1 = s1[i1];
+    if ((e1 & 3ULL) != 3ULL) return 0ULL;
+    uint64_t l2_ipa = e1 & PTE_PA_MASK;
+    if (l2_ipa < sh->ipa_base || (l2_ipa - sh->ipa_base) >= VPHONE_SHADOW_ARENA_SZ) return 0ULL;
+    const uint64_t *s2 = (const uint64_t *)(sh->arena + (l2_ipa - sh->ipa_base));
+    uint64_t e2 = s2[i2];
+    if ((e2 & 3ULL) == 1ULL) return e2;
+    if ((e2 & 3ULL) != 3ULL) return 0ULL;
+    uint64_t l3_ipa = e2 & PTE_PA_MASK;
+    if (l3_ipa < sh->ipa_base || (l3_ipa - sh->ipa_base) >= VPHONE_SHADOW_ARENA_SZ) return 0ULL;
+    const uint64_t *s3 = (const uint64_t *)(sh->arena + (l3_ipa - sh->ipa_base));
+    return s3[i3];
 }

@@ -257,5 +257,22 @@ struct ConsoleOutputTests {
             expect(own == Array(0 ..< count / 4), "worker \(worker)'s lines in order")
         }
         expect(writer.tail.split(separator: "\n").count == 12, "tail keeps twelve lines")
+
+        let tailLines = (1 ... 12).map { "line \($0)" }.joined(separator: "\n")
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail(tailLines)
+                == (7 ... 12).map { "line \($0)" }.joined(separator: "\n"),
+            "compact footer keeps the last six lines of a twelve-line tail",
+        )
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail("Explanation.\n\n" + tailLines)
+                == (["Explanation."] + (8 ... 12).map { "line \($0)" }).joined(separator: "\n"),
+            "compact footer keeps the leading explanation alongside the end of the tail",
+        )
+        let shortDetail = "line 1\nline 2\nline 3"
+        expect(
+            VPhoneLaunchpadLogWriter.compactFailureDetail(shortDetail) == shortDetail,
+            "short details are returned unchanged",
+        )
     }
 }

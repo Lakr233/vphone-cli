@@ -246,12 +246,23 @@ enum VPhoneFirmwarePreparer {
             )) != nil {
                 print("[+] GPU driver reused from cloudOS \(cloud.version) (\(cloud.build)) cache")
             } else {
-                print("[*] Restoring cloudOS in a temporary vphone VM to extract its GPU driver...")
-                try VPhonePCCGPURecovery.stage(
-                    cloudOSDirectory: cloudTree,
+                let image = cloudTree.appending(path: try FirmwarePipeline.manifestComponentPath("OS", in: cloudTree))
+                print("[*] Trying the cloudOS \(cloud.version) (\(cloud.build)) OS image for its GPU driver...")
+                if try VPhonePCCGPUDriver.stage(
+                    fromSystemImage: image,
                     into: phoneTree,
                     expectedPlatformVersion: cloud.version,
-                )
+                    stageCryptexctl: true,
+                ) {
+                    print("[+] GPU driver extracted from the PCC OS image without a temporary restore")
+                } else {
+                    print("[*] Restoring cloudOS in a temporary vphone VM to extract its GPU driver...")
+                    try VPhonePCCGPURecovery.stage(
+                        cloudOSDirectory: cloudTree,
+                        into: phoneTree,
+                        expectedPlatformVersion: cloud.version,
+                    )
+                }
                 // Every later machine on this cloudOS build skips the restore.
                 do {
                     try storeGPUDriver(VPhonePCCGPUDriver.stagedBundle(in: phoneTree), at: cachedDriver)
@@ -300,7 +311,7 @@ enum VPhoneFirmwarePreparer {
                 .appendingPathComponent(VPhonePCCCryptexctl.name)
             do {
                 if fm.isExecutableFile(atPath: staged.path) {
-                    print("[+] cryptexctl staged from cloudOS restored for its GPU driver")
+                    print("[+] cryptexctl staged from cloudOS along with its GPU driver")
                 } else if fm.isExecutableFile(atPath: cached.path) {
                     try VPhonePCCCryptexctl.stage(file: cached, into: phoneTree)
                     print("[+] cryptexctl reused from cloudOS \(cloud.version) (\(cloud.build)) cache")

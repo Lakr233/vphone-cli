@@ -245,6 +245,15 @@ static inline void vphone_hv_tlbi_merge(uint8_t *kind, uint64_t *va, uint8_t add
     *kind = TLBI_ALL_IS;
 }
 
+static inline bool vphone_hv_is_range_sptm_op(uint32_t op) {
+    /* Only register-argument range ops may replay their saved registers on resume.
+     * Disjoint-buffer ops (6 = UPDATE_DISJOINT, 8 = UNMAP_DISJOINT, 21 = UPDATE_DISJOINT_MULTIPAGE)
+     * pass a guest PA pointer to XNU's mutable per-CPU scratch buffer (per_cpu_data->sptm_disjoint_ops),
+     * which another fault or thread on that vCPU can overwrite while the call is preempted.
+     * Those ops must fall through to the pop == 0xffU full dirty-L3 + shared-L2 resync on completion. */
+    return (op >= 2U && op <= 5U) || op == 7U || op == 43U || op == 44U;
+}
+
 static inline uint64_t vphone_hv_guest_l1_to_l2(uint64_t l1_pa, uint64_t va) {
     if (!vphone_hv_valid_dram(l1_pa, VPHONE_PAGE_SZ)) return 0;
     uint32_t i1 = (uint32_t)((va >> 36) & 0x7ffULL);
@@ -361,5 +370,7 @@ int  vphone_hv_snapshot_load_ap_meta(const char *snap_dir, vphone_hv_vmm_ctx_t *
 int  vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id);
 size_t vphone_hv_trap_save_vbar(void *dst, size_t cap, int *out_cnt);
 void vphone_hv_trap_load_vbar(const void *src, size_t len, int cnt);
+size_t vphone_hv_trap_save_ext(void *buf, size_t cap);
+int vphone_hv_trap_load_ext(const void *buf, size_t len);
 size_t vphone_hv_mmio_save_aes(void *dst, size_t cap);
 void vphone_hv_mmio_load_aes(const void *src, size_t len);

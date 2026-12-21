@@ -89,6 +89,7 @@
 #define WIPE_STORAGE_DEVICE           42
 #define SEND_APPLE_LOGO               43
 #define CHECK_LOGS                    44
+#define PERSONALIZE_RESTORE_BUNDLE    45
 #define CLEAR_NVRAM                   46
 #define UPDATE_GAS_GAUGE              47
 #define PREPARE_BASEBAND_UPDATE       48
@@ -117,7 +118,19 @@
 #define INSTALLING_RECOVERY_OS_IMAGE  71
 #define REQUESTING_EAN_DATA           74
 #define SEALING_SYSTEM_VOLUME         77
-#define UPDATING_APPLETCON            81
+#define PRESERVING_SOURCE_BOOT_OBJECTS 78
+#define UPDATING_APPLETCON            79
+#define FETCHING_PERSONALIZED_DATA    80
+#define UPDATING_APPLETYPECRETIMER    82
+#define UPDATING_PS190                84
+#define UPDATING_ACE3                 85
+#define UPDATING_MANTAMCU             88
+#define UPDATING_PFX                  89
+#define UPDATING_VINYL                90
+#define UPDATING_APPLETCONUARP        92
+#define UPDATING_BANYAN               93
+#define UPDATING_VELOZ                95
+#define UPDATING_APPLETCONTWOSTAGE    96
 
 static int restore_finished = 0;
 
@@ -574,6 +587,8 @@ const char* restore_progress_string(unsigned int operation)
 		return "Sending Apple logo to device";
 	case CHECK_LOGS:
 		return "Checking for uncollected logs";
+	case PERSONALIZE_RESTORE_BUNDLE:
+		return "Personalizing restore bundle";
 	case CLEAR_NVRAM:
 		return "Clearing NVRAM";
 	case UPDATE_GAS_GAUGE:
@@ -630,8 +645,32 @@ const char* restore_progress_string(unsigned int operation)
 		return "Requesting EAN Data";
 	case SEALING_SYSTEM_VOLUME:
 		return "Sealing System Volume";
+	case PRESERVING_SOURCE_BOOT_OBJECTS:
+		return "Preserving source boot objects";
 	case UPDATING_APPLETCON:
 		return "Updating AppleTCON";
+	case FETCHING_PERSONALIZED_DATA:
+		return "Fetching personalized data";
+	case UPDATING_APPLETYPECRETIMER:
+		return "Updating AppleTypeCRetimer";
+	case UPDATING_PS190:
+		return "Updating PS190";
+	case UPDATING_ACE3:
+		return "Updating Ace3";
+	case UPDATING_MANTAMCU:
+		return "Updating MantaMCU";
+	case UPDATING_PFX:
+		return "Updating PFX";
+	case UPDATING_VINYL:
+		return "Updating Vinyl";
+	case UPDATING_APPLETCONUARP:
+		return "Updating AppleTconUARP";
+	case UPDATING_BANYAN:
+		return "Updating Banyan";
+	case UPDATING_VELOZ:
+		return "Updating Veloz";
+	case UPDATING_APPLETCONTWOSTAGE:
+		return "Updating AppleTCONTwoStage";
 	default:
 		return "Unknown operation";
 	}
@@ -1391,9 +1430,20 @@ int restore_send_streamed_image_decryption_key(struct idevicerestore_client_t* c
 	do {
 		char *key = NULL;
 		plist_dict_next_item(headers, iter, &key, &node);
-		if (!node) break;
+		if (!node) {
+			plist_mem_free(key);
+			break;
+		}
 		snprintf(header_tmp, sizeof(header_tmp), "%s: %s", key, plist_get_string_ptr(node, NULL));
-		curl_slist_append(header, header_tmp);
+		plist_mem_free(key);
+		struct curl_slist *next = curl_slist_append(header, header_tmp);
+		if (!next) {
+			curl_slist_free_all(header);
+			plist_mem_free(iter);
+			logger(LL_ERROR, "%s: Unable to allocate HTTP header list\n", __func__);
+			return -1;
+		}
+		header = next;
 	} while (node);
 	plist_mem_free(iter);
 
@@ -1403,6 +1453,8 @@ int restore_send_streamed_image_decryption_key(struct idevicerestore_client_t* c
 
 	query_response* response = malloc(sizeof(query_response));
 	if (response == NULL) {
+		curl_slist_free_all(header);
+		curl_easy_cleanup(handle);
 		logger(LL_ERROR, "%s: Unable to allocate sufficient memory\n", __func__);
 		return -1;
 	}
