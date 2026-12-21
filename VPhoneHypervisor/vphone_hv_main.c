@@ -594,7 +594,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             }
         }
     }
-    if (vphone_hv_g_use_pg && (!vphone_hv_g_dfu_mode || !vphone_hv_g_headless)) {
+    if (vphone_hv_g_use_pg) {
         if (vphone_hv_g_snap_restoring) {
             char pgp[1024], iop[1024];
             snprintf(pgp, sizeof(pgp), "%s/pg.bin", vphone_hv_g_snapshot_load_dir);
