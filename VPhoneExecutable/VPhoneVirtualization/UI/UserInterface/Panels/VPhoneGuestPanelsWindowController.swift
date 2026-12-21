@@ -52,7 +52,7 @@ final class VPhoneGuestPanelsWindowController {
 
     /// Saves the memory of a guest process, by pid and kernel name; set by
     /// the menu controller, which owns the VM.
-    var onDumpProcess: ((Int32, String) -> Void)?
+    var onDumpProcess: ((Int32, VPhoneProcessMemoryDump.ExpectedName) -> Void)?
 
     init(control: VPhoneGuestControl) {
         self.control = control
@@ -85,7 +85,10 @@ final class VPhoneGuestPanelsWindowController {
             ) { VPhoneDeviceInfoView(model: model) }
         case .processes:
             let model = VPhoneProcessesModel(control: control)
-            model.onDumpMemory = { [weak self] row in self?.onDumpProcess?(Int32(row.pid), row.name) }
+            model.onDumpMemory = { [weak self] row in
+                guard let name = row.dumpName, let pid = Int32(exactly: row.pid) else { return }
+                self?.onDumpProcess?(pid, name)
+            }
             return VPhoneGuestToolWindow(
                 title: String(localized: "Processes", bundle: VPhoneLocalization.bundle),
                 autosaveName: "vphone-panel-processes",

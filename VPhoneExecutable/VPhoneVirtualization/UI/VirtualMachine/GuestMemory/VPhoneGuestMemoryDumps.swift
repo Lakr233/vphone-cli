@@ -306,13 +306,75 @@ struct VPhoneProcessMemoryDump {
         var errorDescription: String? {
             switch self {
             case let .renamed(pid, expected, found):
-                "pid \(pid) is now \(found), not \(expected). Refresh the process list, then try again."
+                if found.isEmpty {
+                    "pid \(pid)'s name could not be read to confirm \(expected). Refresh the process list, then try again."
+                } else {
+                    "pid \(pid) is now \(found), not \(expected). Refresh the process list, then try again."
+                }
             case let .noAddressSpace(pid, name):
                 "\(name) (pid \(pid)) has no user address space to dump."
             }
         }
 
         var description: String { errorDescription ?? "process dump failed" }
+    }
+
+    /// XNU `MAXCOMLEN`: `proc.p_comm` holds up to 16 UTF-8 bytes plus NUL.
+    static let processNameLimit = 16
+
+    /// Parses a JSON value strictly as a positive `Int32` PID, rejecting
+    /// booleans, floating-point numbers, strings, and out-of-range integers.
+    static func parsePID(_ raw: Any?) -> Int32? {
+        guard let number = raw as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !CFNumberIsFloatType(number)
+        else { return nil }
+        var value: Int64 = 0
+        guard CFNumberGetValue(number, .sInt64Type, &value),
+              number.compare(NSNumber(value: value)) == .orderedSame,
+              let pid = Int32(exactly: value),
+              pid > 0
+        else { return nil }
+        return pid
+    }
+
+    struct ExpectedName: Hashable, Sendable {
+        let displayName: String
+        let bytes: Data
+
+        func matches(_ rawName: Data) -> Bool { bytes == rawName }
+
+        /// The optional control-socket name is a UTF-8 executable name.
+        init?(text: String?) {
+            guard let text, !text.isEmpty else { return nil }
+            displayName = text
+            bytes = Data(text.utf8.prefix(processNameLimit))
+        }
+
+        /// A list row carries the exact p_comm from the guest. Older guests
+        /// returned only icli's UTF-8 or Latin-1 rendering of those bytes.
+        init?(listed name: String, rawBase64: Any?) {
+            guard !name.isEmpty else { return nil }
+            displayName = name
+            if let rawBase64 {
+                guard let encoded = rawBase64 as? String, let raw = Data(base64Encoded: encoded),
+                      (1 ... processNameLimit).contains(raw.count), !raw.contains(0)
+                else { return nil }
+                bytes = raw
+                return
+            }
+            let utf8 = Data(name.utf8)
+            let latin1 = name.data(using: .isoLatin1)
+            // icli uses Latin-1 only for invalid UTF-8. Refuse an old row
+            // when two distinct byte strings could have produced its name.
+            if let latin1, latin1.count <= processNameLimit, String(data: latin1, encoding: .utf8) == nil {
+                guard utf8.count > processNameLimit else { return nil }
+                bytes = latin1
+            } else {
+                guard utf8.count <= processNameLimit else { return nil }
+                bytes = utf8
+            }
+        }
     }
 
     /// Room asked for before the guest is paused, when the process's size
@@ -331,7 +393,7 @@ struct VPhoneProcessMemoryDump {
         from vm: VPhoneVirtualMachine,
         machineName: String,
         pid: Int32,
-        expectedName: String?,
+        expectedName: ExpectedName?,
         to folder: URL,
     ) async throws -> Self {
         try VPhoneMemoryDump.beginSaving(vm)
@@ -385,7 +447,7 @@ struct VPhoneProcessMemoryDump {
     private static func capture(
         memory: VPhoneGuestPhysicalMemory,
         pid: Int32,
-        expectedName: String?,
+        expectedName: ExpectedName?,
         folder: URL,
         stubPort: Int?,
     ) throws -> Captured {
@@ -403,11 +465,9 @@ struct VPhoneProcessMemoryDump {
         guard let process = processes.first(where: { $0.pid == pid }) else {
             throw VPhoneGuestKernel.Failure.noProcess(pid)
         }
-        // vphoned's name is p_comm, cut at 16 characters.
-        if let expectedName, !expectedName.isEmpty, !process.name.isEmpty,
-           !expectedName.hasPrefix(process.name), !process.name.hasPrefix(expectedName)
-        {
-            throw Failure.renamed(pid, expected: expectedName, found: process.name)
+        // vphoned's name is p_comm, cut at 16 bytes (`MAXCOMLEN`).
+        if let expectedName, !expectedName.matches(process.rawName) {
+            throw Failure.renamed(pid, expected: expectedName.displayName, found: process.name)
         }
         guard let root = process.pageTableRoot else { throw Failure.noAddressSpace(pid, process.name) }
         let mappings = try kernel.userMappings(root: root)

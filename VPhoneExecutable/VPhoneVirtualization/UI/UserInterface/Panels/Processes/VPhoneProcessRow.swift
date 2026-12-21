@@ -7,6 +7,7 @@ struct VPhoneProcessRow: Identifiable, Hashable {
     let pid: Int
     /// `p_comm`, which the kernel truncates to 16 bytes.
     let name: String
+    let dumpName: VPhoneProcessMemoryDump.ExpectedName?
     let executable: String?
     let bundleID: String?
     let ppid: Int?
@@ -28,6 +29,7 @@ struct VPhoneProcessRow: Identifiable, Hashable {
         guard let pid = object.int("pid") else { return nil }
         self.pid = pid
         name = object.string("name") ?? ""
+        dumpName = .init(listed: name, rawBase64: object["p_comm_base64"])
         executable = object.string("executable").flatMap { $0.isEmpty ? nil : $0 }
         bundleID = object.string("bundle_id").flatMap { $0.isEmpty ? nil : $0 }
         ppid = object.int("ppid")

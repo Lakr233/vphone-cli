@@ -14,6 +14,8 @@ bool vp_process_usage(int pid, VPProcessUsage *usage) {
     size_t size = sizeof(info);
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
     if (sysctl(mib, 4, &info, &size, NULL, 0) != 0 || size == 0) return false;
+    _Static_assert(sizeof(usage->comm) == sizeof(info.kp_proc.p_comm), "p_comm size mismatch");
+    memcpy(usage->comm, info.kp_proc.p_comm, sizeof(usage->comm));
     usage->ppid = info.kp_eproc.e_ppid;
     usage->uid = info.kp_eproc.e_ucred.cr_uid;
     usage->start_time = (double)info.kp_proc.p_starttime.tv_sec + info.kp_proc.p_starttime.tv_usec / 1e6;

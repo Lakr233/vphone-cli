@@ -23,6 +23,9 @@ xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
 xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
     -target arm64-apple-macos15.0 -module-cache-path "$out/module-cache" \
     -I "$out/stub" -L "$out/stub" -lVPhoneCoreKit \
+    "$sources/../UserInterface/VPhoneLocalization.swift" \
+    "$sources/../UserInterface/Panels/VPhonePanelShared.swift" \
+    "$sources/../UserInterface/Panels/Processes/VPhoneProcessRow.swift" \
     "$sources/VPhoneMemoryDump.swift" \
     "$sources/GuestMemory/VPhoneGuestPhysicalMemory.swift" \
     "$sources/GuestMemory/VPhoneGuestKernel.swift" \

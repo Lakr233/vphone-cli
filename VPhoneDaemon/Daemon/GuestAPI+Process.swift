@@ -260,7 +260,12 @@ extension GuestAPI {
             guard let pid = row["pid"] as? Int else { return nil }
             var usage = VPProcessUsage()
             guard vp_process_usage(Int32(pid), &usage) else { return nil }
+            let comm = withUnsafeBytes(of: &usage.comm) { Data($0.prefix { $0 != 0 }) }
+            // Skip rows renamed between the list and per-PID sysctl snapshots.
+            let name = String(data: comm, encoding: .utf8) ?? String(data: comm, encoding: .isoLatin1)
+            guard let listed = row["name"] as? String, let name, listed.utf8.elementsEqual(name.utf8) else { return nil }
             var process = row
+            process["p_comm_base64"] = comm.base64EncodedString()
             process["ppid"] = Int(usage.ppid)
             process["uid"] = Int(usage.uid)
             process["start_time"] = usage.start_time
