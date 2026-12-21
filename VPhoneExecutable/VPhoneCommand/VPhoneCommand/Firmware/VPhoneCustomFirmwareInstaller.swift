@@ -1493,16 +1493,43 @@ struct VPhoneCustomFirmwareInstaller {
     /// normal user, `diskutil mount` mounts with `noowners` and
     /// `VPhoneAPFSInodeTable` writes the final POSIX ownership and mode bits
     /// back into the APFS B-tree after eject.
+    ///
+    /// The mount is bounded. The attached image is external media, and on a
+    /// Mac where VPhone has not been allowed to use removable volumes macOS
+    /// holds `mount_apfs` until someone answers a privacy prompt
+    /// (kTCCServiceSystemPolicyRemovableVolumes, subject com.vphone.bundle).
+    /// On a Mac nobody watches, such as one that runs `cfw` from a scheduled
+    /// job or a remote shell, nobody does: on 2026-12-21 a root
+    /// `cfw update-environment` waited an hour for it until its caller killed
+    /// it, and the orphaned `mount_apfs` was still waiting three hours later.
+    /// A local image mounts in well under a second, so a mount still running
+    /// after `guestVolumeMountTimeout` is stopped and reported, and the
+    /// caller's cleanup ejects the image.
     private func mountGuestVolume(_ device: String, at mountPoint: URL) throws {
-        if isPrivileged {
-            try tool("/sbin/mount_apfs", ["-o", "rw,nosuid,nodev,nobrowse", "/dev/\(device)", mountPoint.path])
-        } else {
-            try tool("/usr/sbin/diskutil", [
-                "mount", "-mountOptions", "nosuid,nodev,noowners,nobrowse",
-                "-mountPoint", mountPoint.path, device,
-            ], quiet: true)
+        do {
+            if isPrivileged {
+                try tool(
+                    "/sbin/mount_apfs",
+                    ["-o", "rw,nosuid,nodev,nobrowse", "/dev/\(device)", mountPoint.path],
+                    timeout: Self.guestVolumeMountTimeout,
+                )
+            } else {
+                try tool("/usr/sbin/diskutil", [
+                    "mount", "-mountOptions", "nosuid,nodev,noowners,nobrowse",
+                    "-mountPoint", mountPoint.path, device,
+                ], quiet: true, timeout: Self.guestVolumeMountTimeout)
+            }
+        } catch let timeout as VPhoneProcessTimeout {
+            throw ValidationError(
+                "Mounting the guest volume \(device) did not finish within \(Int(timeout.seconds)) seconds, "
+                    + "so it was stopped. macOS may be waiting for someone at this Mac to allow VPhone to access "
+                    + "removable volumes: allow it in that prompt, or under System Settings > Privacy & Security > "
+                    + "Files and Folders, then run this again.",
+            )
         }
     }
+
+    static let guestVolumeMountTimeout: TimeInterval = 120
 
     private func unmountGuestVolume(_ mountPoint: URL) throws {
         if isPrivileged {
@@ -5741,8 +5768,13 @@ struct VPhoneCustomFirmwareInstaller {
     }
 
     @discardableResult
-    private func tool(_ path: String, _ arguments: [String], quiet: Bool = false) throws -> String {
-        let result = try VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: path), arguments)
+    private func tool(
+        _ path: String,
+        _ arguments: [String],
+        quiet: Bool = false,
+        timeout: TimeInterval? = nil,
+    ) throws -> String {
+        let result = try VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: path), arguments, timeout: timeout)
         if !quiet {
             if !result.stdout.isEmpty {
                 print(result.stdout, terminator: "")
