@@ -261,11 +261,10 @@ static void test_sptm_preempted_pt_resume_27_2(void) {
     assert(cpu->pending_op == 0U);
     assert(vphone_hv_sptm_on_gexit(cpu, tid_a, vbar + 0x200ULL) == 0U);
 
-    /* First 0x0500<<48 resume interrupted again -> replays op 6 and keeps tid_a marked. */
+    /* First 0x0500<<48 resume interrupted again -> stays 0xff and keeps tid_a marked until real completion. */
     vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
     assert(cpu->pending_op == 0xffU);
-    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 6U);
-    assert(cpu->pending_x0 == op6_x0 && cpu->pending_x1 == op6_x1 && cpu->pending_x2 == op6_x2);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 0xffU);
 
     /* Second 0x0500<<48 resume returns to orig_ret_pc -> replays op 6 and clears tid_a. */
     vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
@@ -289,7 +288,7 @@ static void test_sptm_preempted_pt_resume_27_2(void) {
 
         vphone_hv_sptm_on_genter(cpu, cases[i].gimm, resume_pc, tid_a, cases[i].x16, 0ULL, 0ULL, 0ULL);
         assert(cpu->pending_op == 0xffU);
-        assert(vphone_hv_sptm_on_gexit(cpu, tid_a, cases[i].deleg_elr) == 2U);
+        assert(vphone_hv_sptm_on_gexit(cpu, tid_a, cases[i].deleg_elr) == 0xffU);
 
         vphone_hv_sptm_on_genter(cpu, cases[i].gimm, resume_pc, tid_a, cases[i].x16, 0ULL, 0ULL, 0ULL);
         assert(cpu->pending_op == 0xffU);
@@ -304,6 +303,20 @@ static void test_sptm_preempted_pt_resume_27_2(void) {
     assert(cpu->pending_op == 0U);
     assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 0U);
     vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+
+    /* 4. tid == 0 fallback (no per-thread ret_pc): g_sptm_delegate_pc preserves the mark across
+     *    a second interruption to an XNU delegation entry far outside [VBAR_EL1, VBAR_EL1 + 0x800). */
+    const uint64_t deleg_27_3 = vbar + 0x8b0000ULL;
+    vphone_hv_sptm_on_genter(cpu, 0U, orig_ret_pc, 0ULL, 6ULL, op6_x0, op6_x1, op6_x2);
+    assert(vphone_hv_sptm_on_gexit(cpu, 0ULL, deleg_27_3) == 6U);
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, 0ULL, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, 0ULL, deleg_27_3) == 0xffU);
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, 0ULL, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, 0ULL, orig_ret_pc) == 0xffU);
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, 0ULL, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
     assert(cpu->pending_op == 0U);
 }
 

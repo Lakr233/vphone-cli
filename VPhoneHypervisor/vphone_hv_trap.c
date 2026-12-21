@@ -38,6 +38,8 @@ static preempted_pt_op_t g_preempted_pt_ops[MAX_PREEMPTED_PT_TIDS];
 static atomic_int g_preempted_pt_count = 0;
 static atomic_int g_preempted_pt_zero = 0;
 static atomic_int g_preempted_pt_overflow = 0;
+/* Where SPTM hands an interrupted call to XNU. It is not in XNU's vector table at VBAR_EL1. */
+static _Atomic uint64_t g_sptm_delegate_pc = 0;
 
 static inline bool is_pt_modifying_sptm_op(uint32_t op) {
     /* Op 13 is sptm_switch_root (TTBR0_EL1 write only); op 16 is sptm_sign_user_pointer. */
@@ -180,22 +182,25 @@ uint32_t vphone_hv_sptm_on_gexit(vphone_hv_ap_cpu_t *cpu, uint64_t tid, uint64_t
     uint32_t pop = cpu->pending_op;
     cpu->pending_op = 0U;
     if (is_pt_modifying_sptm_op(pop) && gxf->genter_imm == 0U && elr_gl1 != gxf->genter_ret_pc) {
-        /* This PT-modifying SPTM call was interrupted and delegated to XNU's exception handler;
+        /* This PT-modifying SPTM call was interrupted and delegated to XNU;
          * tag the thread so its subsequent sptm_return_from_exception resyncs. */
         preempted_pt_mark(tid, pop, cpu->pending_x0, cpu->pending_x1, cpu->pending_x2, gxf->genter_ret_pc);
+        atomic_store_explicit(&g_sptm_delegate_pc, elr_gl1, memory_order_relaxed);
     }
     if (pop == 0xffU) {
         /* A resumed operation has run on. What it wrote after the interruption was published by nobody. */
         uint64_t x0 = 0ULL, x1 = 0ULL, x2 = 0ULL, orig_ret_pc = 0ULL;
         uint32_t was = preempted_pt_get(tid, &x0, &x1, &x2, &orig_ret_pc);
-        /* On cloudOS 27.2+, XNU registers an exception-return entry outside [VBAR_EL1, VBAR_EL1+0x800),
-         * so compare elr_gl1 against the interrupted call's saved return PC when available. */
+        /* Interrupted again before it finished: its completion must still be published. */
+        uint64_t delegate_pc = atomic_load_explicit(&g_sptm_delegate_pc, memory_order_relaxed);
         bool still_delegated = orig_ret_pc
             ? (elr_gl1 != orig_ret_pc)
-            : (gxf->el1_saved[1] != 0ULL &&
-               elr_gl1 >= gxf->el1_saved[1] &&
-               elr_gl1 < gxf->el1_saved[1] + 0x800ULL);
+            : ((delegate_pc != 0ULL && elr_gl1 == delegate_pc) ||
+               (gxf->el1_saved[1] != 0ULL &&
+                elr_gl1 >= gxf->el1_saved[1] &&
+                elr_gl1 < gxf->el1_saved[1] + 0x800ULL));
         if (!still_delegated) preempted_pt_clear(tid);
+        else was = 0U;
         if (is_range_sptm_op(was)) {
             pop = was;
             cpu->pending_x16 = was;
@@ -1074,6 +1079,7 @@ void vphone_hv_trap_reset(void) {
     atomic_store_explicit(&g_preempted_pt_count, 0, memory_order_relaxed);
     atomic_store_explicit(&g_preempted_pt_zero, 0, memory_order_relaxed);
     atomic_store_explicit(&g_preempted_pt_overflow, 0, memory_order_release);
+    atomic_store_explicit(&g_sptm_delegate_pc, 0ULL, memory_order_relaxed);
 }
 
 size_t vphone_hv_trap_save_vbar(void *dst, size_t cap, int *out_cnt) {
