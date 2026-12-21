@@ -493,6 +493,24 @@ static void *snd_cap_worker_main(void *arg) {
     return NULL;
 }
 
+static bool snd_no_host_audio(void) {
+    const char *e = getenv("VPHONE_NO_AUDIO");
+    return e && e[0] != '\0' && strcmp(e, "0") != 0;
+}
+
+static bool snd_should_open_host_output(const vphone_pci_dev_t *d) {
+    if (snd_no_host_audio()) return false;
+    if (d->u.snd.headless) {
+        const char *hl = getenv("VPHONE_HEADLESS_AUDIO");
+        return hl && strcmp(hl, "1") == 0;
+    }
+    return true;
+}
+
+static bool snd_should_open_host_input(const vphone_pci_dev_t *d) {
+    return !snd_no_host_audio() && !d->u.snd.headless;
+}
+
 void vphone_pci_int_snd_handle_controlq_locked(vphone_pci_dev_t *dev, pending_irq_t *irqs, uint32_t *nirq,
                                               uint32_t max_irqs, snd_aq_ctx_t **dispose_aq) {
     virtq_t *cq = &dev->vqs[0]; uint16_t head = 0; vq_chain_t chain; bool notify = false;
@@ -587,7 +605,7 @@ void vphone_pci_int_snd_handle_controlq_locked(vphone_pci_dev_t *dev, pending_ir
                 vphone_pci_int_iov_copy(chain.r, chain.nr, 0U, &ph, (uint32_t)sizeof(ph), false);
                 if (ph.stream_id == 0U) {
                     snd_stream_state_t *st = &dev->u.snd.streams[0];
-                    if (!dev->u.snd.out_aq) {
+                    if (snd_should_open_host_output(dev) && !dev->u.snd.out_aq) {
                         dev->u.snd.out_aq = snd_aq_open(st->format, st->rate, st->channels);
                     }
                     st->running = true;
@@ -600,7 +618,7 @@ void vphone_pci_int_snd_handle_controlq_locked(vphone_pci_dev_t *dev, pending_ir
                     dev->u.snd.cap_last_ns = snd_mono_ns();
                     dev->u.snd.cap_budget_rem_ns = 0ULL;
                     dev->u.snd.cap_budget_bytes = 0ULL;
-                    if (!dev->u.snd.headless && !dev->u.snd.in_aq) {
+                    if (snd_should_open_host_input(dev) && !dev->u.snd.in_aq) {
                         dev->u.snd.in_aq = snd_aq_open_input(st->format, st->rate, st->channels, dev);
                     }
                     st->running = true;
@@ -722,13 +740,13 @@ int vphone_pci_attach_snd(vphone_pci_bus_t *bus) {
 
 void vphone_pci_int_snd_restore_queues(vphone_pci_dev_t *d) {
     if (!d) return;
-    if (d->u.snd.streams[0].running && !d->u.snd.out_aq) {
+    if (d->u.snd.streams[0].running && snd_should_open_host_output(d) && !d->u.snd.out_aq) {
         d->u.snd.out_aq = snd_aq_open(
             d->u.snd.streams[0].format, d->u.snd.streams[0].rate, d->u.snd.streams[0].channels
         );
     }
     if (d->u.snd.streams[1].running) {
-        if (!d->u.snd.headless && !d->u.snd.in_aq) {
+        if (snd_should_open_host_input(d) && !d->u.snd.in_aq) {
             d->u.snd.in_aq = snd_aq_open_input(
                 d->u.snd.streams[1].format, d->u.snd.streams[1].rate, d->u.snd.streams[1].channels, d
             );

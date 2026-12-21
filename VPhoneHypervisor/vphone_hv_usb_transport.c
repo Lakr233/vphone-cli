@@ -100,6 +100,25 @@ static bool usb_deliver_one_simple_locked(vphone_usb_t *usb, const usb_pending_e
     return true;
 }
 
+static bool usb_evt_slot_stale_locked(const vphone_usb_t *usb, const usb_pending_evt_t *ev) {
+    if (ev->hdr.type != VPHONE_USB_EVT_TRANSFER) return false;
+    const usb_ep_slot_t *slot = &usb->eps[vphone_usb_int_ep_to_slot(ev->hdr.endpoint)];
+    return slot->generation != ev->slot_gen || !slot->in_flight || slot->completed;
+}
+
+static void usb_fail_dropped_evt_locked(vphone_usb_t *usb, const usb_pending_evt_t *ev) {
+    if (ev->hdr.type != VPHONE_USB_EVT_TRANSFER) return;
+    uint32_t slot_idx = vphone_usb_int_ep_to_slot(ev->hdr.endpoint);
+    usb_ep_slot_t *slot = &usb->eps[slot_idx];
+    if (slot->in_flight && !slot->completed && !slot->pause_pending &&
+        slot->active_gen == slot->generation && slot->active_gen == ev->slot_gen) {
+        slot->rx_len = 0;
+        slot->status = VPHONE_USB_STATUS_IO_ERROR;
+        slot->completed = true;
+        pthread_cond_broadcast(&slot->done_cv);
+    }
+}
+
 /*
  * Drain pending Host -> Guest events onto whichever transport is active.
  * MUST be called WITHOUT holding `usb->lock` so PCI vq_ops never invert lock order.
@@ -147,11 +166,14 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
                 /* Requeue at head of FIFO unless reset/disconnect/destroy superseded this event */
                 pthread_mutex_lock(&usb->lock);
                 bool stale = atomic_load(&usb->stop) || usb->disabled ||
-                             usb->transport != tr || usb->generation != gen;
+                             usb->transport != tr || usb->generation != gen ||
+                             usb_evt_slot_stale_locked(usb, ev);
                 if (!stale) {
                     ev->next = usb->evt_head;
                     usb->evt_head = ev;
                     if (!usb->evt_tail) usb->evt_tail = ev;
+                } else {
+                    usb_fail_dropped_evt_locked(usb, ev);
                 }
                 pthread_mutex_unlock(&usb->lock);
                 if (stale) {
@@ -170,11 +192,14 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
                     ev->short_retries++;
                     pthread_mutex_lock(&usb->lock);
                     bool stop_or_switched = atomic_load(&usb->stop) || usb->disabled || usb->transport != tr;
-                    bool stale = stop_or_switched || usb->generation != gen;
+                    bool stale = stop_or_switched || usb->generation != gen ||
+                                 usb_evt_slot_stale_locked(usb, ev);
                     if (!stale) {
                         ev->next = usb->evt_head;
                         usb->evt_head = ev;
                         if (!usb->evt_tail) usb->evt_tail = ev;
+                    } else {
+                        usb_fail_dropped_evt_locked(usb, ev);
                     }
                     pthread_mutex_unlock(&usb->lock);
                     if (stale) {
@@ -189,6 +214,11 @@ void vphone_usb_int_drain_vq0(vphone_usb_t *usb) {
                         ev->hdr.type, ev->hdr.endpoint,
                         (unsigned)(sizeof(ev->hdr) + (ev->has_setup ? 8U : 0U) + ev->payload_len),
                         w_cap);
+                if (ev->hdr.type == VPHONE_USB_EVT_TRANSFER) {
+                    pthread_mutex_lock(&usb->lock);
+                    usb_fail_dropped_evt_locked(usb, ev);
+                    pthread_mutex_unlock(&usb->lock);
+                }
                 free(ev->payload);
                 free(ev);
                 continue;
@@ -261,14 +291,11 @@ static void usb_handle_vq1_packet(vphone_usb_t *usb, const uint8_t *buf, uint32_
         }
         break;
     case VPHONE_USB_CMD_PAUSE_COMPLETE:
-        slot->paused = true;
-        slot->pause_pending = false;
-        if (slot->in_flight && !slot->completed && slot->active_gen == slot->generation) {
-            slot->rx_len = 0;
-            slot->status = VPHONE_USB_STATUS_TIMEOUT;
-            slot->completed = true;
+        if (slot->pause_pending) {
+            slot->pause_pending = false;
+            slot->paused = true;
+            pthread_cond_broadcast(&slot->done_cv);
         }
-        pthread_cond_broadcast(&slot->done_cv);
         break;
     default:
         break;
@@ -557,6 +584,7 @@ void vphone_usb_vq_notify(vphone_usb_t *usb, uint16_t qidx) {
     }
 
     if (qidx == 1U) {
+        pthread_mutex_lock(&usb->vq1_drain_lock);
         for (;;) {
             uint16_t head = 0;
             vphone_usb_iov_t r[VPHONE_USB_MAX_IOV];
@@ -601,5 +629,6 @@ void vphone_usb_vq_notify(vphone_usb_t *usb, uint16_t qidx) {
             }
             free(heap_buf);
         }
+        pthread_mutex_unlock(&usb->vq1_drain_lock);
     }
 }

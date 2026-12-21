@@ -139,6 +139,7 @@ typedef struct usb_pending_evt {
     uint8_t                *payload;
     uint32_t                payload_len;
     uint32_t                short_retries;
+    uint32_t                slot_gen;
     struct usb_pending_evt *next;
 } usb_pending_evt_t;
 
@@ -188,12 +189,14 @@ typedef struct {
     size_t            out_off;
     size_t            out_cap;
     bool              close_after_flush;
+    bool              pending_ack;
 } usbmux_client_t;
 
 struct vphone_usb {
     pthread_mutex_t     lock;
     pthread_mutex_t     xfer_lock;
     pthread_mutex_t     vq0_drain_lock;
+    pthread_mutex_t     vq1_drain_lock;
     pthread_cond_t      reset_cv;
 
     /* Guest memory regions for SimpleVirtioDevice DMA */
@@ -303,7 +306,10 @@ void vphone_usb_int_wakeup_pipe_signal(int wfd);
 void vphone_usb_int_wakeup_pipe_drain(int rfd);
 bool vphone_usb_int_fd_read_exact(int fd, void *buf, size_t len, uint32_t timeout_ms);
 bool vphone_usb_int_fd_write_exact(int fd, const void *buf, size_t len, uint32_t timeout_ms);
-void vphone_usb_int_abs_timeout_ms(struct timespec *ts, uint32_t timeout_ms);
+uint64_t vphone_usb_int_monotonic_deadline_ns(uint32_t timeout_ms);
+int vphone_usb_int_cond_timedwait_until(pthread_cond_t *cv,
+                                        pthread_mutex_t *mtx,
+                                        uint64_t deadline_ns);
 bool vphone_usb_int_is_boot_mode_pid(uint16_t pid);
 bool vphone_usb_int_is_usbmux_device_locked(const vphone_usb_t *usb);
 void vphone_usb_int_disconnect_locked(vphone_usb_t *usb);
@@ -338,7 +344,7 @@ void vphone_usb_int_usbmux_broadcast_device_state(vphone_usb_t *usb);
 
 /* vphone_hv_usb_mux.c */
 bool vphone_usb_int_mux_send_version_packet(vphone_usb_t *usb, uint8_t ep_out);
-bool vphone_usb_int_mux_send_tcp_packet(
+int32_t vphone_usb_int_mux_send_tcp_packet(
     vphone_usb_t *usb,
     uint8_t ep_out,
     usbmux_client_t *cli,

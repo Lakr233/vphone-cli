@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_pci_internal.h"
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -132,18 +133,20 @@ void vphone_pci_int_dev_init_common(vphone_pci_bus_t *bus, uint8_t slot, dev_kin
 bool vphone_pci_int_vq_has_avail(vphone_pci_bus_t *bus, const virtq_t *vq) {
     if (!vq->enable || !vq->size) return false;
     const struct vring_avail *avail = vphone_pci_int_gpa_to_host(bus, vq->ring_addr[VQ_DRIVER], 6ULL + 2ULL * vq->size);
-    if (!avail) return false;
-    __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    return avail->idx != vq->last_avail_idx;
+    if (!avail || ((uintptr_t)avail & 1U)) return false;
+    const uint16_t *aidx_ptr = (const uint16_t *)(const void *)((const uint8_t *)avail + offsetof(struct vring_avail, idx));
+    uint16_t aidx = __atomic_load_n(aidx_ptr, __ATOMIC_ACQUIRE);
+    return aidx != vq->last_avail_idx;
 }
 
 bool vphone_pci_int_vq_pop(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t *out_head, vq_chain_t *out) {
     if (!vq->enable || !vq->size) return false;
     const struct vring_desc *desc_tbl = vphone_pci_int_gpa_to_host(bus, vq->ring_addr[VQ_DESC], 16ULL * vq->size);
     const struct vring_avail *avail = vphone_pci_int_gpa_to_host(bus, vq->ring_addr[VQ_DRIVER], 6ULL + 2ULL * vq->size);
-    if (!desc_tbl || !avail) return false;
-    __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    if (avail->idx == vq->last_avail_idx) return false;
+    if (!desc_tbl || !avail || ((uintptr_t)avail & 1U)) return false;
+    const uint16_t *aidx_ptr = (const uint16_t *)(const void *)((const uint8_t *)avail + offsetof(struct vring_avail, idx));
+    uint16_t aidx = __atomic_load_n(aidx_ptr, __ATOMIC_ACQUIRE);
+    if (aidx == vq->last_avail_idx) return false;
     uint16_t head = avail->ring[vq->last_avail_idx++ % vq->size];
     if (head >= vq->size) return false;
     out->nr = 0U;
@@ -186,13 +189,14 @@ bool vphone_pci_int_vq_pop(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t *out_hea
 }
 
 bool vphone_pci_int_vq_push(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t head, uint32_t wlen, bool *want_irq) {
+    if (!vq->size) return false;
     struct vring_used *used = vphone_pci_int_gpa_to_host(bus, vq->ring_addr[VQ_DEVICE], 6ULL + 8ULL * vq->size);
     const struct vring_avail *avail = vphone_pci_int_gpa_to_host(bus, vq->ring_addr[VQ_DRIVER], 6ULL + 2ULL * vq->size);
-    if (!used) return false;
+    if (!used || ((uintptr_t)used & 1U)) return false;
     uint16_t uidx = used->idx;
     used->ring[uidx % vq->size] = (struct vring_used_elem){head, wlen};
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    used->idx = (uint16_t)(uidx + 1U);
+    uint16_t *uidx_ptr = (uint16_t *)(void *)((uint8_t *)used + offsetof(struct vring_used, idx));
+    __atomic_store_n(uidx_ptr, (uint16_t)(uidx + 1U), __ATOMIC_RELEASE);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (want_irq && (!avail || !(avail->flags & VRING_AVAIL_NO_INT))) *want_irq = true;
     return true;

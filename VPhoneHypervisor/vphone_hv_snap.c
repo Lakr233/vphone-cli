@@ -186,7 +186,7 @@ int vphone_snap_remove_tree(const char *path) {
 
 vphone_snap_tx_t vphone_hv_g_snap_tx;
 
-#define VPHONE_TX_JOURNAL_MAGIC 0x565054584A524E31ULL /* "VPTXJRN1" */
+#define VPHONE_TX_JOURNAL_MAGIC 0x565054584A524E32ULL /* "VPTXJRN2" */
 #define VPHONE_TX_JOURNAL_NAME  ".vphone_restore_tx.journal"
 
 typedef struct {
@@ -199,7 +199,7 @@ typedef struct {
         char bak[1152];
         uint8_t had_orig;
         uint8_t _pad2[7];
-    } items[3];
+    } items[VPHONE_SNAP_TX_MAX_ITEMS];
 } vphone_tx_journal_t;
 
 void vphone_snap_tx_init(vphone_snap_tx_t *tx) {
@@ -209,7 +209,7 @@ void vphone_snap_tx_init(vphone_snap_tx_t *tx) {
 }
 
 int vphone_snap_tx_stage(vphone_snap_tx_t *tx, const char *src, const char *target) {
-    if (!tx || !src || !src[0] || !target || !target[0] || tx->count >= 3) return -1;
+    if (!tx || !src || !src[0] || !target || !target[0] || tx->count >= VPHONE_SNAP_TX_MAX_ITEMS) return -1;
     vphone_snap_tx_item_t *it = &tx->items[tx->count];
     memset(it, 0, sizeof(*it));
     snprintf(it->target, sizeof(it->target), "%s", target);
@@ -238,7 +238,7 @@ static int tx_write_journal(const vphone_snap_tx_t *tx) {
     if (!j) return -1;
     j->magic = VPHONE_TX_JOURNAL_MAGIC;
     j->count = tx->count;
-    for (int i = 0; i < tx->count && i < 3; i++) {
+    for (int i = 0; i < tx->count && i < VPHONE_SNAP_TX_MAX_ITEMS; i++) {
         snprintf(j->items[i].target, sizeof(j->items[i].target), "%s", tx->items[i].target);
         snprintf(j->items[i].tmp, sizeof(j->items[i].tmp), "%s", tx->items[i].tmp);
         snprintf(j->items[i].bak, sizeof(j->items[i].bak), "%s", tx->items[i].bak);
@@ -267,7 +267,7 @@ int vphone_snap_tx_recover_journal(const char *vm_dir) {
     if (!j) { close(fd); return -1; }
     ssize_t n = read(fd, j, sizeof(*j));
     close(fd);
-    if (n != (ssize_t)sizeof(*j) || j->magic != VPHONE_TX_JOURNAL_MAGIC || j->count < 0 || j->count > 3) {
+    if (n != (ssize_t)sizeof(*j) || j->magic != VPHONE_TX_JOURNAL_MAGIC || j->count < 0 || j->count > VPHONE_SNAP_TX_MAX_ITEMS) {
         free(j);
         (void)unlink(jpath);
         return -1;

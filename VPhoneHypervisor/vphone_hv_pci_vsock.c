@@ -20,6 +20,7 @@ void vphone_pci_int_vsock_close_conn_locked(vsock_conn_t *c) {
     c->out_buf = NULL;
     c->out_len = c->out_off = c->out_cap = 0U;
     c->pending_shut_wr = false;
+    c->credit_pending = false;
     c->active = false;
 }
 

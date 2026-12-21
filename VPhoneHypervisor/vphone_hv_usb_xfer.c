@@ -16,6 +16,9 @@ static bool usb_enqueue_evt_locked(vphone_usb_t *usb,
     ev->hdr.length = hdr_len;
     ev->hdr.endpoint = ep;
     ev->hdr.type = type;
+    if (type == VPHONE_USB_EVT_TRANSFER) {
+        ev->slot_gen = usb->eps[vphone_usb_int_ep_to_slot(ep)].active_gen;
+    }
     if (setup8) {
         ev->has_setup = true;
         memcpy(ev->setup, setup8, 8);
@@ -36,6 +39,31 @@ static bool usb_enqueue_evt_locked(vphone_usb_t *usb,
         usb->evt_head = usb->evt_tail = ev;
     }
     return true;
+}
+
+static void usb_remove_queued_transfer_locked(vphone_usb_t *usb, uint8_t ep, uint32_t slot_gen) {
+    usb_pending_evt_t *prev = NULL;
+    usb_pending_evt_t *cur = usb->evt_head;
+    while (cur) {
+        usb_pending_evt_t *next = cur->next;
+        if (cur->hdr.type == VPHONE_USB_EVT_TRANSFER &&
+            cur->hdr.endpoint == ep &&
+            cur->slot_gen == slot_gen) {
+            if (prev) {
+                prev->next = next;
+            } else {
+                usb->evt_head = next;
+            }
+            if (usb->evt_tail == cur) {
+                usb->evt_tail = prev;
+            }
+            free(cur->payload);
+            free(cur);
+        } else {
+            prev = cur;
+        }
+        cur = next;
+    }
 }
 
 /* ---------- Core USB Transactions (Host -> Guest -> Host) ---------- */
@@ -92,14 +120,12 @@ int32_t vphone_usb_int_do_control_transfer(vphone_usb_t *usb,
     pthread_mutex_unlock(&usb->lock);
     vphone_usb_int_drain_vq0(usb);
 
-    struct timespec deadline;
-    vphone_usb_int_abs_timeout_ms(&deadline, timeout_ms);
+    uint64_t deadline_ns = vphone_usb_int_monotonic_deadline_ns(timeout_ms);
 
     pthread_mutex_lock(&usb->lock);
-    int wait_rc = 0;
     while (!slot->completed && !atomic_load(&usb->stop)) {
-        wait_rc = pthread_cond_timedwait(&slot->done_cv, &usb->lock, &deadline);
-        if (wait_rc == ETIMEDOUT) break;
+        int wait_rc = vphone_usb_int_cond_timedwait_until(&slot->done_cv, &usb->lock, deadline_ns);
+        if (wait_rc != 0) break;
     }
 
     int32_t st;
@@ -112,6 +138,7 @@ int32_t vphone_usb_int_do_control_transfer(vphone_usb_t *usb,
         st = VPHONE_USB_STATUS_NO_DEVICE;
     } else {
         st = VPHONE_USB_STATUS_TIMEOUT;
+        usb_remove_queued_transfer_locked(usb, 0U, slot->active_gen);
         slot->generation++;
         slot->pause_pending = true;
         slot->paused = false;
@@ -130,13 +157,11 @@ int32_t vphone_usb_int_do_control_transfer(vphone_usb_t *usb,
 
     if (need_pause) {
         vphone_usb_int_drain_vq0(usb);
-        struct timespec pdeadline;
-        vphone_usb_int_abs_timeout_ms(&pdeadline, 200);
+        uint64_t pdeadline_ns = vphone_usb_int_monotonic_deadline_ns(200);
         pthread_mutex_lock(&usb->lock);
         while (slot->pause_pending && usb->guest_present && !usb->disabled && !atomic_load(&usb->stop)) {
-            if (pthread_cond_timedwait(&slot->done_cv, &usb->lock, &pdeadline) == ETIMEDOUT) {
-                break;
-            }
+            int wait_rc = vphone_usb_int_cond_timedwait_until(&slot->done_cv, &usb->lock, pdeadline_ns);
+            if (wait_rc != 0) break;
         }
         slot->pause_pending = false;
         slot->in_flight = false;
@@ -200,19 +225,16 @@ int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
     pthread_mutex_unlock(&usb->lock);
     vphone_usb_int_drain_vq0(usb);
 
-    struct timespec deadline;
     bool infinite_wait = (timeout_ms == UINT32_MAX);
-    if (!infinite_wait) {
-        vphone_usb_int_abs_timeout_ms(&deadline, timeout_ms);
-    }
+    uint64_t deadline_ns = infinite_wait ? 0ULL : vphone_usb_int_monotonic_deadline_ns(timeout_ms);
 
     pthread_mutex_lock(&usb->lock);
     while (!slot->completed && !atomic_load(&usb->stop)) {
         if (infinite_wait) {
-            pthread_cond_wait(&slot->done_cv, &usb->lock);
+            if (pthread_cond_wait(&slot->done_cv, &usb->lock) != 0) break;
         } else {
-            int wait_rc = pthread_cond_timedwait(&slot->done_cv, &usb->lock, &deadline);
-            if (wait_rc == ETIMEDOUT) break;
+            int wait_rc = vphone_usb_int_cond_timedwait_until(&slot->done_cv, &usb->lock, deadline_ns);
+            if (wait_rc != 0) break;
         }
     }
 
@@ -226,6 +248,7 @@ int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
         st = VPHONE_USB_STATUS_NO_DEVICE;
     } else {
         st = VPHONE_USB_STATUS_TIMEOUT;
+        usb_remove_queued_transfer_locked(usb, endpoint, slot->active_gen);
         slot->generation++;
         slot->pause_pending = true;
         slot->paused = false;
@@ -242,15 +265,18 @@ int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
     }
     pthread_mutex_unlock(&usb->lock);
 
+    if (st == VPHONE_USB_STATUS_TIMEOUT) {
+        fprintf(stderr, "[USB] WARN: bulk ep=0x%02x len=%u timed out after %ums\n",
+                (unsigned)endpoint, length, timeout_ms);
+    }
+
     if (need_pause) {
         vphone_usb_int_drain_vq0(usb);
-        struct timespec pdeadline;
-        vphone_usb_int_abs_timeout_ms(&pdeadline, 200);
+        uint64_t pdeadline_ns = vphone_usb_int_monotonic_deadline_ns(200);
         pthread_mutex_lock(&usb->lock);
         while (slot->pause_pending && usb->guest_present && !usb->disabled && !atomic_load(&usb->stop)) {
-            if (pthread_cond_timedwait(&slot->done_cv, &usb->lock, &pdeadline) == ETIMEDOUT) {
-                break;
-            }
+            int wait_rc = vphone_usb_int_cond_timedwait_until(&slot->done_cv, &usb->lock, pdeadline_ns);
+            if (wait_rc != 0) break;
         }
         slot->pause_pending = false;
         slot->in_flight = false;
@@ -287,13 +313,12 @@ int32_t vphone_usb_int_do_bus_reset(vphone_usb_t *usb, uint32_t timeout_ms) {
     pthread_mutex_unlock(&usb->lock);
     vphone_usb_int_drain_vq0(usb);
 
-    struct timespec deadline;
-    vphone_usb_int_abs_timeout_ms(&deadline, timeout_ms);
+    uint64_t deadline_ns = vphone_usb_int_monotonic_deadline_ns(timeout_ms);
 
     pthread_mutex_lock(&usb->lock);
     while (!usb->reset_completed && !atomic_load(&usb->stop)) {
-        int wait_rc = pthread_cond_timedwait(&usb->reset_cv, &usb->lock, &deadline);
-        if (wait_rc == ETIMEDOUT) break;
+        int wait_rc = vphone_usb_int_cond_timedwait_until(&usb->reset_cv, &usb->lock, deadline_ns);
+        if (wait_rc != 0) break;
     }
     bool done = usb->reset_completed;
     usb->reset_in_flight = false;

@@ -617,6 +617,30 @@ public struct VPhoneVirtualMachineCreator {
                 onEvent: onEvent,
             )
         } catch {
+            dfu.terminate()
+            dfu.drainOutput(timeout: 0.5)
+            let dfuOutput = dfu.outputText
+            if !dfuOutput.isEmpty {
+                let failureLogURL = bundleURL.appendingPathComponent("dfu-restore-failure.log")
+                let wroteFailureLog: Bool
+                do {
+                    try dfuOutput.write(to: failureLogURL, atomically: true, encoding: .utf8)
+                    wroteFailureLog = true
+                } catch {
+                    wroteFailureLog = false
+                }
+                let tailLines = dfuOutput
+                    .split(whereSeparator: \.isNewline)
+                    .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                    .suffix(25)
+                if !tailLines.isEmpty {
+                    let header = wroteFailureLog
+                        ? "[!] DFU / guest serial tail before restore failure (full log: \(failureLogURL.path)):\n"
+                        : "[!] DFU / guest serial tail before restore failure:\n"
+                    let tail = header + tailLines.joined(separator: "\n") + "\n"
+                    try? FileHandle.standardError.write(contentsOf: Data(tail.utf8))
+                }
+            }
             throw VPhoneVirtualMachineCreationError.restoreUpdateFailed("\(error)")
         }
 
