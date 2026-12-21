@@ -154,6 +154,11 @@ typedef struct {
 } vsock_listener_t;
 typedef struct snd_aq_ctx {
     bool is_input;
+    /* Output only: play out what is queued before disposing (guest STOP). */
+    bool drain;
+    _Atomic bool disposing;
+    _Atomic uint32_t refs;
+    uint32_t bytes_per_sec;
     AudioQueueRef aq;
     AudioQueueBufferRef bufs[SND_AQ_BUFS];
     _Atomic uint32_t free_mask;
