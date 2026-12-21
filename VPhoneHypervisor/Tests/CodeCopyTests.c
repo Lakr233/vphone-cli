@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define DRAM      0x80000000ULL
-#define PAGES     3072U
+#define PAGES     17000U
 #define PA(n)     (DRAM + (uint64_t)(n) * VPHONE_PAGE_SZ)
 #define PA_MASK   0x0000ffffffffc000ULL
 #define VA        0x180400000ULL
@@ -140,12 +140,13 @@ static void ignores_page_without_sprr_read(void) {
 
 static void code_still_runs_when_there_is_no_room(void) {
     uint32_t made = 0;
-    for (uint32_t i = 0; i < 2100U; i++) {
+    for (uint32_t i = 0; i < 16420U; i++) {
         uint64_t va = VA + (uint64_t)i * VPHONE_PAGE_SZ, pa = PA(16U + i);
         fill_code(pa, 4096U * (i + 1U));
-        if (((va >> 25) & 0x7ffU) != ((VA >> 25) & 0x7ffU)) {
-            uint64_t l3_pa = PA(2500U + ((va >> 25) & 0xfU));
-            page(PA(L2))[(va >> 25) & 0x7ffU] = l3_pa | 3ULL;
+        uint32_t l2_idx = (uint32_t)((va >> 25) & 0x7ffU);
+        if (l2_idx != ((VA >> 25) & 0x7ffU)) {
+            uint64_t l3_pa = PA(16600U + (l2_idx & 0x1fU));
+            page(PA(L2))[l2_idx] = l3_pa | 3ULL;
             page(l3_pa)[(va >> 14) & 0x7ffU] = pa | 3ULL;
         } else {
             map_at(va, pa);
@@ -155,7 +156,18 @@ static void code_still_runs_when_there_is_no_room(void) {
         made += ok;
         CHECK(ok ? shadow_at(SPRR0, va) >= copies_ipa : shadow_at(SPRR0, va) == pa);
     }
-    CHECK(made == copy_count() && made == 2048U);
+    CHECK(made == copy_count() && made == 16384U);
+    /* Dedup lookup still resolves an existing entry when the pool is full. */
+    uint64_t dup_va = VA + 16420ULL * VPHONE_PAGE_SZ, dup_pa = PA(16U + 16420U);
+    uint64_t src_va = VA + 16383ULL * VPHONE_PAGE_SZ;
+    memcpy(page(dup_pa), page(PA(16U + 16383U)), VPHONE_PAGE_SZ);
+    uint32_t dup_l2 = (uint32_t)((dup_va >> 25) & 0x7ffU);
+    uint64_t dup_l3_pa = PA(16600U + (dup_l2 & 0x1fU));
+    page(PA(L2))[dup_l2] = dup_l3_pa | 3ULL;
+    page(dup_l3_pa)[(dup_va >> 14) & 0x7ffU] = dup_pa | 3ULL;
+    changed(dup_va);
+    CHECK(vphone_shadow_copy_code(sh, PA(L1), dup_va, dup_pa));
+    CHECK(shadow_at(SPRR0, dup_va) == shadow_at(SPRR0, src_va) && copy_count() == 16384U);
 }
 
 static void x1_paired_and_standalone_lowering_leaves_guest_untouched(void) {
