@@ -125,4 +125,50 @@ struct ControlSocketTests {
         let result = try VPhoneControlSocket.rpcVsock("health", params: [:], socketPath: path, timeout: 2)
         #expect(result["pong"] as? Bool == true)
     }
+
+    @Test func `a ping with a remaining budget stops promptly against a silent server`() throws {
+        let server = try Server(reply: nil)
+        let start = ContinuousClock.now
+        #expect(!VPhoneControlSocket.ping(socketPath: server.path, within: 0.25))
+        #expect(start.duration(to: .now) < .seconds(1))
+    }
+
+    @Test func `vsock ping rejects a truncated HTTP body`() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString.prefix(8))-trunc.sock").path
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        defer {
+            shutdown(fd, SHUT_RDWR)
+            close(fd)
+            unlink(path)
+        }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+            for (index, byte) in path.utf8.enumerated() {
+                buffer[index] = byte
+            }
+        }
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        try #require(bound == 0)
+        try #require(listen(fd, 4) == 0)
+
+        let queue = DispatchQueue(label: "ControlSocketTests.truncated")
+        queue.async {
+            let client = accept(fd, nil, nil)
+            if client < 0 { return }
+            var buf = [UInt8](repeating: 0, count: 4096)
+            _ = Darwin.read(client, &buf, buf.count)
+            let response = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\nConnection: close\r\n\r\n{\"status\":\"ok\""
+            let bytes = Array(response.utf8)
+            _ = Darwin.write(client, bytes, bytes.count)
+            close(client)
+        }
+
+        #expect(!VPhoneControlSocket.pingVsock(socketPath: path))
+    }
 }

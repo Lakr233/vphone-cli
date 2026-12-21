@@ -100,4 +100,74 @@ struct GuestWaitTests {
         })
         #expect(pings == 5)
     }
+
+    @Test func `a late answer arriving at or past the deadline times out`() {
+        let clock = Clock()
+        var budgets: [TimeInterval?] = []
+        let outcome = VPhoneGuestWait.run(
+            budget: .seconds(5),
+            pollInterval: 1,
+            pingWithin: { remaining in
+                budgets.append(remaining)
+                clock.sleep(5)
+                return true
+            },
+            exited: { false },
+            panicked: { false },
+            cancelled: { false },
+            progress: { _ in },
+            now: clock.now,
+            sleep: clock.sleep,
+        )
+        #expect(outcome == .timedOut)
+        #expect(budgets == [5])
+    }
+
+    @Test func `an exit observed when a slow probe hits the deadline reports exited`() {
+        let clock = Clock()
+        var didExit = false
+        let outcome = VPhoneGuestWait.run(
+            budget: .seconds(3),
+            pollInterval: 1,
+            pingWithin: { _ in
+                clock.sleep(3)
+                didExit = true
+                return false
+            },
+            exited: { didExit },
+            panicked: { false },
+            cancelled: { false },
+            progress: { _ in },
+            now: clock.now,
+            sleep: clock.sleep,
+        )
+        #expect(outcome == .exited)
+    }
+
+    @Test func `sleep clamps to the remaining budget after a partial-second probe`() throws {
+        let clock = Clock()
+        let start = clock.time
+        var sleeps: [TimeInterval] = []
+        let outcome = VPhoneGuestWait.run(
+            budget: .seconds(1),
+            pollInterval: 1,
+            pingWithin: { _ in
+                clock.sleep(0.7)
+                return false
+            },
+            exited: { false },
+            panicked: { false },
+            cancelled: { false },
+            progress: { _ in },
+            now: clock.now,
+            sleep: { interval in
+                sleeps.append(interval)
+                clock.sleep(interval)
+            },
+        )
+        #expect(outcome == .timedOut)
+        #expect(abs(clock.time.timeIntervalSince(start) - 1.0) < 0.001)
+        try #require(sleeps.count == 1)
+        #expect(abs(sleeps[0] - 0.3) < 0.001)
+    }
 }

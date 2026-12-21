@@ -25,12 +25,9 @@ public enum VPhoneGuestWait {
         case attempts(Int)
     }
 
-    /// Per iteration, in order: the `budget` termination check, `cancelled`,
-    /// `panicked`, `exited`, `progress` (elapsed whole seconds), `ping`, then
-    /// `sleep(pollInterval)`. `.seconds(n)` gives up once `n` seconds have
-    /// passed on `now`; `.attempts(n)` gives up after `n` completed ping
-    /// attempts (each attempt sleeps `pollInterval` after its ping, including
-    /// the last). Exhaustion returns `.timedOut`.
+    /// A seconds budget applies to the reply as well as the start of the probe.
+    /// Check exit status at the deadline. An attempts budget counts completed
+    /// polls and keeps the Launchpad polling interval after each failed probe.
     public static func run(
         budget: Budget,
         pollInterval: TimeInterval,
@@ -42,22 +39,41 @@ public enum VPhoneGuestWait {
         now: () -> Date = Date.init,
         sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
     ) -> Outcome {
+        run(budget: budget, pollInterval: pollInterval, pingWithin: { _ in ping() },
+            exited: exited, panicked: panicked, cancelled: cancelled, progress: progress,
+            now: now, sleep: sleep)
+    }
+
+    /// Supplies each probe with the wall-clock time it has left to read a reply.
+    /// An attempts budget leaves each probe's own timeout in effect.
+    public static func run(
+        budget: Budget,
+        pollInterval: TimeInterval,
+        pingWithin: (TimeInterval?) -> Bool,
+        exited: () -> Bool,
+        panicked: () -> Bool,
+        cancelled: () -> Bool,
+        progress: (Int) -> Void,
+        now: () -> Date = Date.init,
+        sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+    ) -> Outcome {
         let started = now()
+        let deadline: Date? = if case let .seconds(seconds) = budget {
+            started.addingTimeInterval(TimeInterval(seconds))
+        } else { nil }
         var attempts = 0
         while true {
-            switch budget {
-            case let .seconds(seconds):
-                if now().timeIntervalSince(started) >= Double(seconds) { return .timedOut }
-            case let .attempts(count):
-                if attempts >= count { return .timedOut }
-            }
+            if case let .attempts(count) = budget, attempts >= count { return .timedOut }
             if cancelled() { return .cancelled }
+            if let deadline, now() >= deadline { return exited() ? .exited : .timedOut }
             if panicked() { return .panicked }
             if exited() { return .exited }
-            let elapsed = Int(now().timeIntervalSince(started))
-            progress(elapsed)
-            if ping() { return .answered(elapsed) }
-            sleep(pollInterval)
+            progress(Int(now().timeIntervalSince(started)))
+            let answered = pingWithin(deadline?.timeIntervalSince(now()))
+            let received = now()
+            if let deadline, received >= deadline { return exited() ? .exited : .timedOut }
+            if answered { return .answered(Int(received.timeIntervalSince(started))) }
+            sleep(min(pollInterval, deadline?.timeIntervalSince(received) ?? pollInterval))
             attempts += 1
         }
     }
