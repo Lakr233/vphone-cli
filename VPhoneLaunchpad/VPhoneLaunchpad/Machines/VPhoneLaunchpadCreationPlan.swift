@@ -190,12 +190,13 @@ nonisolated struct VPhoneLaunchpadCreationPlan: Hashable, Sendable {
 
     /// The step a retry should start from when `failed` failed.
     ///
-    /// Steps inside the DFU phase (`waitDFU`, `restore`, `stopDFU`) rely on the
-    /// DFU VM process that `bootDFU` launched and that failure teardown stops,
-    /// so retrying them must restart from `bootDFU`.
+    /// `waitDFU` and `restore` rely on the live DFU VM process that `bootDFU`
+    /// launched and that failure teardown stops, so retrying them must restart
+    /// from `bootDFU`. `stopDFU` handles `dfu == nil` idempotently via
+    /// `vm stop` and retries in place so a completed restore is not discarded.
     func retryStep(forFailedStep failed: VPhoneLaunchpadCreationStep) -> VPhoneLaunchpadCreationStep {
         switch failed {
-        case .waitDFU, .restore, .stopDFU:
+        case .waitDFU, .restore:
             steps.contains(.bootDFU) ? .bootDFU : failed
         default:
             failed

@@ -77,25 +77,34 @@ final nonisolated class VPhoneLaunchpadLogWriter: @unchecked Sendable {
     /// the explanation's leading lines are kept alongside the end of the tail.
     static func compactFailureDetail(_ detail: String, maxLines: Int = 6) -> String {
         guard maxLines > 0 else { return "" }
+        let rawLines = detail.split(separator: "\n", omittingEmptySubsequences: false)
+        guard rawLines.count > maxLines else { return detail }
+
         if let separator = detail.range(of: "\n\n") {
-            let lead = String(detail[..<separator.lowerBound])
-            let rest = String(detail[separator.upperBound...])
-            let leadLines = lead.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-            let restLines = rest.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-            if leadLines.count + 1 + restLines.count <= maxLines {
-                return detail
+            let leadLines = detail[..<separator.lowerBound]
+                .split(separator: "\n")
+                .filter { !$0.allSatisfy(\.isWhitespace) }
+            let restLines = detail[separator.upperBound...]
+                .split(separator: "\n")
+                .filter { !$0.allSatisfy(\.isWhitespace) }
+            if !leadLines.isEmpty, !restLines.isEmpty {
+                if leadLines.count + 1 + restLines.count <= maxLines {
+                    return leadLines.joined(separator: "\n") + "\n\n" + restLines.joined(separator: "\n")
+                }
+                if leadLines.count + restLines.count <= maxLines {
+                    return leadLines.joined(separator: "\n") + "\n" + restLines.joined(separator: "\n")
+                }
+                let restBudget = min(restLines.count, maxLines - min(leadLines.count, max(1, maxLines / 3)))
+                let leadBudget = min(leadLines.count, maxLines - restBudget)
+                let keptLead = leadLines.prefix(leadBudget)
+                guard restBudget > 0 else {
+                    return keptLead.joined(separator: "\n")
+                }
+                return keptLead.joined(separator: "\n") + "\n" + restLines.suffix(restBudget).joined(separator: "\n")
             }
-            if leadLines.count + restLines.count <= maxLines {
-                return (leadLines + restLines).joined(separator: "\n")
-            }
-            let leadBudget = min(leadLines.count, max(1, maxLines / 3))
-            let restBudget = max(0, maxLines - leadBudget)
-            let keptLead = Array(leadLines.prefix(leadBudget))
-            let keptRest = restBudget > 0 ? Array(restLines.suffix(restBudget)) : []
-            return (keptLead + keptRest).joined(separator: "\n")
         }
-        let lines = detail.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        guard lines.count > maxLines else { return detail }
+
+        let lines = rawLines.filter { !$0.allSatisfy(\.isWhitespace) }
         return lines.suffix(maxLines).joined(separator: "\n")
     }
 }

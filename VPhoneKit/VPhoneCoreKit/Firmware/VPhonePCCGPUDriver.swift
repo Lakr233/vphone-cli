@@ -36,17 +36,59 @@ public enum VPhonePCCGPUDriver {
         expectedPlatformVersion: String,
         stageCryptexctl: Bool = false,
     ) throws -> Bool {
+        try withMountedPCCSystemImage(
+            systemImage: image,
+            in: restoreDirectory.deletingLastPathComponent(),
+            allowRemoteKey: false,
+            makeToolError: Error.imageToolFailed,
+        ) { mount in
+            try stage(
+                from: mount.appending(path: "System/Library/Extensions/\(name)"),
+                into: restoreDirectory,
+                expectedPlatformVersion: expectedPlatformVersion,
+            )
+            if stageCryptexctl {
+                let fm = FileManager.default
+                let cryptexctl = mount.appending(path: VPhonePCCCryptexctl.guestPath)
+                let stagedCryptexctl = VPhonePCCCryptexctl.staged(in: restoreDirectory)
+                if !fm.isExecutableFile(atPath: stagedCryptexctl.path),
+                   fm.fileExists(atPath: cryptexctl.path)
+                {
+                    try VPhonePCCCryptexctl.stage(file: cryptexctl, into: restoreDirectory)
+                }
+            }
+        }
+    }
+
+    /// Decrypts (when `.aea`) and attaches a PCC System image read-only under
+    /// `<workParent>/.pcc-system-<UUID>/mount`, runs `body(mountPoint)`, then
+    /// detaches by `/dev/diskN` and removes the work directory ONLY if detach
+    /// succeeded. Returns `false` without mounting when `systemImage` is an AEA
+    /// image with no embedded key and `allowRemoteKey` is `false`.
+    static func withMountedPCCSystemImage(
+        systemImage image: URL,
+        in workParent: URL,
+        allowRemoteKey: Bool,
+        makeToolError: (String, String) -> any Swift.Error,
+        body: (URL) throws -> Void,
+    ) throws -> Bool {
         let key: String?
         if image.pathExtension == "aea" {
-            guard let embedded = try VPhoneAEA.embeddedSymmetricKey(of: image) else { return false }
-            key = embedded
+            if let embedded = try VPhoneAEA.embeddedSymmetricKey(of: image) {
+                key = embedded
+            } else if allowRemoteKey {
+                key = try vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: image) }
+            } else {
+                return false
+            }
         } else {
             key = nil
         }
+
         let fm = FileManager.default
         // The preparer's outer cleanup retains .pcc-system-* directories
         // when an image might still be attached.
-        let work = restoreDirectory.deletingLastPathComponent().appending(path: ".pcc-system-gpu-\(UUID().uuidString)")
+        let work = workParent.appending(path: ".pcc-system-\(UUID().uuidString)")
         let mount = work.appending(path: "mount")
         try fm.createDirectory(at: mount, withIntermediateDirectories: true)
         var mountAttempted = false
@@ -54,8 +96,8 @@ public enum VPhonePCCGPUDriver {
         defer {
             let detached: Bool
             if let device {
-                detached = (try? runImageTool("/usr/bin/hdiutil", ["detach", device])) != nil
-                    || (try? runImageTool("/usr/bin/hdiutil", ["detach", "-force", device])) != nil
+                detached = (try? runImageTool("/usr/bin/hdiutil", ["detach", device], makeToolError: makeToolError)) != nil
+                    || (try? runImageTool("/usr/bin/hdiutil", ["detach", "-force", device], makeToolError: makeToolError)) != nil
             } else {
                 detached = !mountAttempted
             }
@@ -64,45 +106,50 @@ public enum VPhonePCCGPUDriver {
             if detached {
                 try? fm.removeItem(at: work)
             } else {
-                fputs("warning: PCC GPU image may still be attached; left \(work.path)\n", stderr)
+                fputs("warning: PCC system image may still be attached; left \(work.path)\n", stderr)
             }
         }
+
         let disk: URL
         if let key {
             disk = work.appending(path: "System.dmg")
-            try runImageTool("/usr/bin/aea", ["decrypt", "-i", image.path, "-o", disk.path, "-key-value", key])
+            try runImageTool(
+                "/usr/bin/aea",
+                ["decrypt", "-i", image.path, "-o", disk.path, "-key-value", key],
+                makeToolError: makeToolError,
+            )
         } else {
             disk = image
         }
+
         mountAttempted = true
-        let output = try runImageTool("/usr/bin/hdiutil", [
-            "attach", "-plist", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path, disk.path,
-        ])
+        let output = try runImageTool(
+            "/usr/bin/hdiutil",
+            ["attach", "-plist", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path, disk.path],
+            makeToolError: makeToolError,
+        )
         let attachment = try PropertyListSerialization.propertyList(from: Data(output.utf8), format: nil) as? [String: Any]
         device = (attachment?["system-entities"] as? [[String: Any]])?
             .compactMap { $0["dev-entry"] as? String }
             .first { $0.range(of: #"^/dev/disk[0-9]+$"#, options: .regularExpression) != nil }
-        guard device != nil else { throw Error.imageToolFailed("hdiutil", "the attached image reported no disk device") }
-        try stage(from: mount.appending(path: "System/Library/Extensions/\(name)"),
-                  into: restoreDirectory, expectedPlatformVersion: expectedPlatformVersion)
-        if stageCryptexctl {
-            let cryptexctl = mount.appending(path: VPhonePCCCryptexctl.guestPath)
-            let stagedCryptexctl = VPhonePCCCryptexctl.staged(in: restoreDirectory)
-            if !fm.isExecutableFile(atPath: stagedCryptexctl.path),
-               fm.fileExists(atPath: cryptexctl.path)
-            {
-                try VPhonePCCCryptexctl.stage(file: cryptexctl, into: restoreDirectory)
-            }
+        guard device != nil else {
+            throw makeToolError("hdiutil", "the attached image reported no disk device")
         }
+        try body(mount)
         return true
     }
 
     @discardableResult
-    private static func runImageTool(_ executable: String, _ arguments: [String]) throws -> String {
+    private static func runImageTool(
+        _ executable: String,
+        _ arguments: [String],
+        makeToolError: (String, String) -> any Swift.Error,
+    ) throws -> String {
         let result = try VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: executable), arguments)
         guard result.succeeded else {
-            throw Error.imageToolFailed(URL(fileURLWithPath: executable).lastPathComponent,
-                                        result.stderr.isEmpty ? result.stdout : result.stderr)
+            let detail = (result.stderr.isEmpty ? result.stdout : result.stderr)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw makeToolError(URL(fileURLWithPath: executable).lastPathComponent, detail)
         }
         return result.stdout
     }

@@ -1,5 +1,6 @@
 #define _DARWIN_C_SOURCE
 #include "../vphone_hv_main_internal.h"
+#include "../vphone_hv_snap.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -382,6 +383,119 @@ static void test_sptm_preempted_pt_resume_27_2(void) {
 
     vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
     assert(cpu->pending_op == 0U);
+
+    /* 6. Same-ret_pc nested SPTM interruption: inner exit must NOT clear outer tracking. */
+    const uint64_t same_ret = 0xfffffe002f509000ULL;
+    vphone_hv_sptm_on_genter(cpu, 0U, same_ret, tid_a, 2ULL, op6_x0, op6_x1, 1ULL);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 2U);
+    vphone_hv_sptm_on_genter(cpu, 0U, same_ret, tid_a, 2ULL, op6_x0, op6_x1, 1ULL);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 2U);
+
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, same_ret) == 0xffU);
+
+    /* Outer call with the same ret_pc must still be tracked. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, same_ret) == 0xffU);
+
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+
+    /* 7. tid == 0 sptm_delegate_pc snapshot round-trip: g_sptm_delegate_pc must survive
+     *    save/reset/load so a second delegation to deleg_27_3 does not clear tid == 0 tracking. */
+    vphone_hv_trap_reset();
+    vphone_hv_sptm_on_genter(cpu, 0U, orig_ret_pc, 0ULL, 6ULL, op6_x0, op6_x1, op6_x2);
+    assert(vphone_hv_sptm_on_gexit(cpu, 0ULL, deleg_27_3) == 6U);
+
+    snap = malloc(ext_sz);
+    assert(snap != NULL);
+    assert(vphone_hv_trap_save_ext(snap, ext_sz) == ext_sz);
+    vphone_hv_trap_reset();
+    assert(vphone_hv_trap_load_ext(snap, ext_sz) == 0);
+    free(snap);
+
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, 0ULL, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, 0ULL, deleg_27_3) == 0xffU);
+
+    /* Must still be tracked because deleg_27_3 matched the restored g_sptm_delegate_pc. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, 0ULL, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, 0ULL, orig_ret_pc) == 0xffU);
+
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, 0ULL, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+
+    /* 8. v1 snapshot backward-compat load & truncated length rejection. */
+    vphone_hv_trap_reset();
+    vphone_hv_sptm_on_genter(cpu, 0U, orig_ret_pc, tid_a, 2ULL, op6_x0, op6_x1, 1ULL);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, vbar + 0x200ULL) == 2U);
+
+    snap = malloc(ext_sz);
+    assert(snap != NULL);
+    assert(vphone_hv_trap_save_ext(snap, ext_sz) == ext_sz);
+    const size_t v2_tail_sz = 128U * sizeof(uint32_t) + 128U * 4U * sizeof(uint64_t) + sizeof(uint64_t);
+    assert(ext_sz > v2_tail_sz);
+    const size_t v1_sz = ext_sz - v2_tail_sz;
+
+    assert(vphone_hv_trap_load_ext(NULL, ext_sz) != 0);
+    assert(vphone_hv_trap_load_ext(snap, 0U) != 0);
+    assert(vphone_hv_trap_load_ext(snap, v1_sz - 1U) != 0);
+    assert(vphone_hv_trap_load_ext(snap, v1_sz + 1U) != 0);
+    assert(vphone_hv_trap_load_ext(snap, ext_sz - 1U) != 0);
+
+    vphone_hv_trap_reset();
+    assert(vphone_hv_trap_load_ext(snap, v1_sz) == 0);
+    free(snap);
+
+    /* v1 load synthesizes depth=1, ret_pc=0 -> falls back to VBAR check, then replays op=2. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, vbar + 0x200ULL) == 0xffU);
+
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, orig_ret_pc) == 2U);
+    assert(cpu->pending_x0 == op6_x0 && cpu->pending_x1 == op6_x1 && cpu->pending_x2 == 1ULL);
+
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+
+    /* 9. op == 42U (SURT_FREE) tracking and depth > PREEMPTED_PT_MAX_DEPTH (5 nested calls). */
+    vphone_hv_trap_reset();
+    vphone_hv_sptm_on_genter(cpu, 0U, orig_ret_pc, tid_a, 42ULL, op6_x0, 0ULL, 0ULL);
+    assert(cpu->pending_op == 42U);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 42U);
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, orig_ret_pc) == 0xffU);
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
+
+    const uint64_t deep_rets[5] = {
+        0xfffffe002f50a000ULL, 0xfffffe002f50a100ULL, 0xfffffe002f50a200ULL,
+        0xfffffe002f50a300ULL, 0xfffffe002f50a400ULL,
+    };
+    for (size_t i = 0; i < 5U; i++) {
+        vphone_hv_sptm_on_genter(cpu, 0U, deep_rets[i], tid_a, 42ULL, op6_x0, 0ULL, 0ULL);
+        assert(cpu->pending_op == 42U);
+        assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 42U);
+    }
+    /* At depth 5 (> PREEMPTED_PT_MAX_DEPTH), another delegation to exc_ret_27_2 must keep depth 5. */
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0xffU);
+    assert(vphone_hv_sptm_on_gexit(cpu, tid_a, exc_ret_27_2) == 0xffU);
+
+    /* Unwind all 5 nested calls in LIFO order. */
+    for (int i = 4; i >= 0; i--) {
+        vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+        assert(cpu->pending_op == 0xffU);
+        assert(vphone_hv_sptm_on_gexit(cpu, tid_a, deep_rets[i]) == 0xffU);
+    }
+    vphone_hv_sptm_on_genter(cpu, 0U, resume_pc, tid_a, 0x0500000000000000ULL, 0ULL, 0ULL, 0ULL);
+    assert(cpu->pending_op == 0U);
 }
 
 static void test_preempted_disjoint_af_resync(uint8_t *ram, vphone_shadow_t *sh) {
@@ -467,6 +581,67 @@ static void test_preempted_disjoint_af_resync(uint8_t *ram, vphone_shadow_t *sh)
     assert((pte_after & 3ULL) == 3ULL);
     assert((pte_after & (1ULL << 10)) != 0ULL);
     assert(tk == TLBI_ALL_IS);
+
+    atomic_store(&vphone_hv_g_ap_active[0], 0);
+    atomic_store(&vphone_hv_g_ap_active[1], 0);
+    atomic_store(&vphone_hv_g_ap_active_l1[0], 0ULL);
+    atomic_store(&vphone_hv_g_ap_active_l1[1], 0ULL);
+}
+
+static void test_apply_published_range_nl3_overflow_bumps_shared_l2_gen(uint8_t *ram, vphone_shadow_t *sh) {
+    uint64_t l1_holder = k_dram_base + 0x0a0000ULL;
+    uint64_t l1_unshadowed = k_dram_base + 0x0a4000ULL;
+    uint64_t l2_shared = k_dram_base + 0x0a8000ULL;
+    uint64_t l3_target = k_dram_base + 0x0ac000ULL;
+    uint64_t data_p1 = k_dram_base + 0x0b0000ULL;
+    uint64_t data_p2 = k_dram_base + 0x0b4000ULL;
+    uint64_t va = (2ULL << 36) | (1ULL << 14);
+
+    vphone_shadow_mark_shared_l2(l2_shared);
+    write_guest_pte(ram, l1_holder, 2U, l2_shared | 3ULL);
+    write_guest_pte(ram, l1_unshadowed, 2U, l2_shared | 3ULL);
+    write_guest_pte(ram, l2_shared, 0U, l3_target | 3ULL);
+    write_guest_pte(ram, l3_target, 1U, make_leaf_pte(data_p1, 0U));
+
+    /* Populate 65 (> SHADOW_MAX_VARS == 64) distinct SPRR variants of l3_target via l1_holder,
+     * leaving l1_unshadowed with zero initialized L1 shadow variants (nl1 == 0). */
+    uint64_t sr0 = 0ULL;
+    uint64_t sprr0_0 = 0ULL;
+    for (uint32_t k = 0; k < 65U; k++) {
+        uint64_t sprr0 = 0ULL;
+        for (uint32_t bit = 0; bit < 7U; bit++) {
+            uint64_t nib = ((k >> bit) & 1U) ? 0x3ULL : 0x2ULL;
+            sprr0 |= (nib << (bit * 4U));
+        }
+        bool tlbi = false;
+        uint64_t sr = vphone_shadow_sync_full(sh, l1_holder, sprr0, 0ULL, &tlbi);
+        assert(sr != 0ULL);
+        if (k == 0U) {
+            sr0 = sr;
+            sprr0_0 = sprr0;
+        }
+    }
+
+    assert((vphone_shadow_lookup_pte(sh, sr0, va) & 0x0000ffffffffc000ULL) == data_p1);
+
+    /* Mutate guest L3 under the shared L2 and trigger the nl1 == 0, nl3 > SHADOW_MAX_VARS overflow. */
+    write_guest_pte(ram, l3_target, 1U, make_leaf_pte(data_p2, 0U));
+    uint64_t tlbis_before = 0ULL, tlbis_after = 0ULL;
+    vphone_shadow_get_stats(sh, NULL, NULL, NULL, NULL, NULL, &tlbis_before, NULL);
+
+    bool pub_tlbi = false;
+    assert(!vphone_shadow_apply_published_range(sh, l1_unshadowed, va, 1U, 0ULL, ~0ULL, &pub_tlbi, NULL));
+    assert(pub_tlbi);
+    vphone_shadow_get_stats(sh, NULL, NULL, NULL, NULL, NULL, &tlbis_after, NULL);
+    assert(tlbis_after == tlbis_before + 1ULL);
+
+    /* If shared_l2_gen was bumped on overflow, full sync must descend into l2_shared and refresh
+     * the shadow L3 PTE to data_p2 instead of skipping l2_shared as unchanged. */
+    bool sync_tlbi = false;
+    uint64_t sr0_after = vphone_shadow_sync_full(sh, l1_holder, sprr0_0, 0ULL, &sync_tlbi);
+    assert(sr0_after == sr0);
+    assert(sync_tlbi);
+    assert((vphone_shadow_lookup_pte(sh, sr0_after, va) & 0x0000ffffffffc000ULL) == data_p2);
 }
 
 int main(void) {
@@ -488,6 +663,7 @@ int main(void) {
     test_eff_perm_key_dedup(ram, sh);
     test_sptm_preempted_pt_resume_27_2();
     test_preempted_disjoint_af_resync(ram, sh);
+    test_apply_published_range_nl3_overflow_bumps_shared_l2_gen(ram, sh);
 
     vphone_shadow_destroy(sh);
     free(ram);

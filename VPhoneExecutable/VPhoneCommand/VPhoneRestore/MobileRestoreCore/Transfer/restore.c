@@ -1441,18 +1441,30 @@ int restore_send_url_asset(struct idevicerestore_client_t* client, plist_t messa
 	logger(LL_INFO, "Requesting URLAsset from %s\n", request_url);
 
 	char curl_error_message[CURL_ERROR_SIZE];
+	curl_error_message[0] = '\0';
 	CURL* handle = curl_easy_init();
+	if (!handle) {
+		logger(LL_ERROR, "%s: Unable to initialize curl handle\n", __func__);
+		return -1;
+	}
 	/* disable SSL verification to allow download from untrusted https locations */
 	curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 0);
 
 	query_response* response = malloc(sizeof(query_response));
 	if (response == NULL) {
+		curl_easy_cleanup(handle);
 		logger(LL_ERROR, "%s: Unable to allocate sufficient memory\n", __func__);
 		return -1;
 	}
 
 	response->length = 0;
 	response->content = malloc(1);
+	if (response->content == NULL) {
+		free(response);
+		curl_easy_cleanup(handle);
+		logger(LL_ERROR, "%s: Unable to allocate sufficient memory\n", __func__);
+		return -1;
+	}
 	response->content[0] = '\0';
 
 	curl_easy_setopt(handle, CURLOPT_HTTPGET, 1L);
@@ -1460,6 +1472,13 @@ int restore_send_url_asset(struct idevicerestore_client_t* client, plist_t messa
 	curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, (curl_write_callback)&_curl_write_callback);
 	curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, &_curl_header_callback);
 	plist_t response_headers = plist_new_dict();
+	if (!response_headers) {
+		free(response->content);
+		free(response);
+		curl_easy_cleanup(handle);
+		logger(LL_ERROR, "%s: Unable to allocate response headers\n", __func__);
+		return -1;
+	}
 	curl_easy_setopt(handle, CURLOPT_HEADERDATA, response_headers);
 	curl_easy_setopt(handle, CURLOPT_WRITEDATA, response);
 	if (client->debug_level > 0) {
@@ -1467,7 +1486,16 @@ int restore_send_url_asset(struct idevicerestore_client_t* client, plist_t messa
 	}
 	curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1);
 	curl_easy_setopt(handle, CURLOPT_URL, request_url);
-	curl_easy_perform(handle);
+	CURLcode cret = curl_easy_perform(handle);
+	if (cret != CURLE_OK) {
+		logger(LL_ERROR, "%s: curl_easy_perform failed (%d): %s\n", __func__, cret,
+			curl_error_message[0] ? curl_error_message : curl_easy_strerror(cret));
+		curl_easy_cleanup(handle);
+		plist_free(response_headers);
+		free(response->content);
+		free(response);
+		return -1;
+	}
 
 	long http_response = 0;
 	curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &http_response);
@@ -1475,21 +1503,35 @@ int restore_send_url_asset(struct idevicerestore_client_t* client, plist_t messa
 	curl_easy_cleanup(handle);
 
 	plist_t dict = plist_new_dict();
+	if (!dict) {
+		plist_free(response_headers);
+		free(response->content);
+		free(response);
+		logger(LL_ERROR, "%s: Unable to allocate response dictionary\n", __func__);
+		return -1;
+	}
 	plist_dict_set_item(dict, "ResponseBody", plist_new_data(response->content, response->length));
 	plist_dict_set_item(dict, "ResponseBodyDone", plist_new_bool(1));
 	plist_dict_set_item(dict, "ResponseHeaders", response_headers);
 	plist_dict_set_item(dict, "ResponseStatus", plist_new_uint(http_response));
 
+	free(response->content);
 	free(response);
 
 	restore_service_client_t service = _restore_get_service_client_for_data_request(client, message);
 	if (!service) {
+		plist_free(dict);
 		logger(LL_ERROR, "%s: Unable to connect to service client\n", __func__);
 		return -1;
 	}
 
-	_restore_service_send(service, dict, PLIST_FORMAT_BINARY);
+	int send_err = _restore_service_send(service, dict, PLIST_FORMAT_BINARY);
+	plist_free(dict);
 	_restore_service_free(service);
+	if (send_err != 0) {
+		logger(LL_ERROR, "%s: Unable to send URL asset response (%d)\n", __func__, send_err);
+		return -1;
+	}
 
 	return 0;
 }
@@ -1522,8 +1564,8 @@ int restore_send_streamed_image_decryption_key(struct idevicerestore_client_t* c
 	struct curl_slist* header = NULL;
 
 	plist_t headers = plist_dict_get_item(arguments, "RequestAdditionalHeaders");
-	if (!headers) {
-		logger(LL_ERROR, "%s: Missing 'RequestAdditionalHeaders'\n", __func__);
+	if (!PLIST_IS_DICT(headers)) {
+		logger(LL_ERROR, "%s: Missing or invalid 'RequestAdditionalHeaders'\n", __func__);
 		return -1;
 	}
 
@@ -1537,9 +1579,14 @@ int restore_send_streamed_image_decryption_key(struct idevicerestore_client_t* c
 	logger(LL_INFO, "Requesting image decryption key from %s\n", request_url);
 
 	char curl_error_message[CURL_ERROR_SIZE];
+	curl_error_message[0] = '\0';
 	char header_tmp[1024];
 	plist_dict_iter iter = NULL;
 	plist_dict_new_iter(headers, &iter);
+	if (!iter) {
+		logger(LL_ERROR, "%s: Unable to iterate 'RequestAdditionalHeaders'\n", __func__);
+		return -1;
+	}
 	plist_t node = NULL;
 	do {
 		char *key = NULL;
@@ -1548,9 +1595,37 @@ int restore_send_streamed_image_decryption_key(struct idevicerestore_client_t* c
 			plist_mem_free(key);
 			break;
 		}
-		snprintf(header_tmp, sizeof(header_tmp), "%s: %s", key, plist_get_string_ptr(node, NULL));
+		const char *val = plist_get_string_ptr(node, NULL);
+		if (!key || !val) {
+			logger(LL_WARNING, "%s: Skipping non-string header entry '%s'\n", __func__, key ? key : "<null>");
+			plist_mem_free(key);
+			continue;
+		}
+		int hn = snprintf(header_tmp, sizeof(header_tmp), "%s: %s", key, val);
+		if (hn < 0) {
+			plist_mem_free(key);
+			plist_mem_free(iter);
+			curl_slist_free_all(header);
+			logger(LL_ERROR, "%s: Failed to format header\n", __func__);
+			return -1;
+		}
+		char *header_alloc = NULL;
+		const char *header_line = header_tmp;
+		if ((size_t)hn >= sizeof(header_tmp)) {
+			header_alloc = malloc((size_t)hn + 1);
+			if (!header_alloc) {
+				plist_mem_free(key);
+				plist_mem_free(iter);
+				curl_slist_free_all(header);
+				logger(LL_ERROR, "%s: Out of memory formatting header\n", __func__);
+				return -1;
+			}
+			snprintf(header_alloc, (size_t)hn + 1, "%s: %s", key, val);
+			header_line = header_alloc;
+		}
 		plist_mem_free(key);
-		struct curl_slist *next = curl_slist_append(header, header_tmp);
+		struct curl_slist *next = curl_slist_append(header, header_line);
+		free(header_alloc);
 		if (!next) {
 			curl_slist_free_all(header);
 			plist_mem_free(iter);
@@ -1562,25 +1637,45 @@ int restore_send_streamed_image_decryption_key(struct idevicerestore_client_t* c
 	plist_mem_free(iter);
 
 	CURL* handle = curl_easy_init();
+	if (!handle) {
+		curl_slist_free_all(header);
+		logger(LL_ERROR, "%s: Unable to initialize curl handle\n", __func__);
+		return -1;
+	}
 	/* disable SSL verification to allow download from untrusted https locations */
 	curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 0);
 
 	query_response* response = malloc(sizeof(query_response));
 	if (response == NULL) {
-		curl_slist_free_all(header);
 		curl_easy_cleanup(handle);
+		curl_slist_free_all(header);
 		logger(LL_ERROR, "%s: Unable to allocate sufficient memory\n", __func__);
 		return -1;
 	}
 
 	response->length = 0;
 	response->content = malloc(1);
+	if (response->content == NULL) {
+		free(response);
+		curl_easy_cleanup(handle);
+		curl_slist_free_all(header);
+		logger(LL_ERROR, "%s: Unable to allocate sufficient memory\n", __func__);
+		return -1;
+	}
 	response->content[0] = '\0';
 
 	curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, curl_error_message);
 	curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, (curl_write_callback)&_curl_write_callback);
 	curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, &_curl_header_callback);
 	plist_t response_headers = plist_new_dict();
+	if (!response_headers) {
+		free(response->content);
+		free(response);
+		curl_easy_cleanup(handle);
+		curl_slist_free_all(header);
+		logger(LL_ERROR, "%s: Unable to allocate response headers\n", __func__);
+		return -1;
+	}
 	curl_easy_setopt(handle, CURLOPT_HEADERDATA, response_headers);
 	curl_easy_setopt(handle, CURLOPT_WRITEDATA, response);
 	curl_easy_setopt(handle, CURLOPT_HTTPHEADER, header);
@@ -1591,30 +1686,54 @@ int restore_send_streamed_image_decryption_key(struct idevicerestore_client_t* c
 	}
 	curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1);
 	curl_easy_setopt(handle, CURLOPT_URL, request_url);
-	curl_easy_perform(handle);
-	curl_slist_free_all(header);
+	CURLcode cret = curl_easy_perform(handle);
+	if (cret != CURLE_OK) {
+		logger(LL_ERROR, "%s: curl_easy_perform failed (%d): %s\n", __func__, cret,
+			curl_error_message[0] ? curl_error_message : curl_easy_strerror(cret));
+		curl_easy_cleanup(handle);
+		curl_slist_free_all(header);
+		plist_free(response_headers);
+		free(response->content);
+		free(response);
+		return -1;
+	}
 
 	long http_response = 0;
 	curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &http_response);
 
 	curl_easy_cleanup(handle);
+	curl_slist_free_all(header);
 
 	plist_t dict = plist_new_dict();
+	if (!dict) {
+		plist_free(response_headers);
+		free(response->content);
+		free(response);
+		logger(LL_ERROR, "%s: Unable to allocate response dictionary\n", __func__);
+		return -1;
+	}
 	plist_dict_set_item(dict, "ResponseBody", plist_new_data(response->content, response->length));
 	plist_dict_set_item(dict, "ResponseBodyDone", plist_new_bool(1));
 	plist_dict_set_item(dict, "ResponseHeaders", response_headers);
 	plist_dict_set_item(dict, "ResponseStatus", plist_new_uint(http_response));
 
+	free(response->content);
 	free(response);
 
 	restore_service_client_t service = _restore_get_service_client_for_data_request(client, message);
 	if (!service) {
+		plist_free(dict);
 		logger(LL_ERROR, "%s: Unable to connect to service client\n", __func__);
 		return -1;
 	}
 
-	_restore_service_send(service, dict, PLIST_FORMAT_BINARY);
+	int send_err = _restore_service_send(service, dict, PLIST_FORMAT_BINARY);
+	plist_free(dict);
 	_restore_service_free(service);
+	if (send_err != 0) {
+		logger(LL_ERROR, "%s: Unable to send decryption key response (%d)\n", __func__, send_err);
+		return -1;
+	}
 
 	return 0;
 }

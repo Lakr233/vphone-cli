@@ -978,7 +978,6 @@ struct VPhoneLaunchpadCreationView: View {
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                             .lineLimit(6)
-                            .truncationMode(.head)
                     }
                 }
                 if offersIPSWs {
@@ -1004,7 +1003,7 @@ struct VPhoneLaunchpadCreationView: View {
             if creation.isRunning {
                 Button("Stop Creating", role: .destructive) { creation.cancel() }
             }
-            if !creation.isRunning, let step = creation.failedStep {
+            if !creation.isRunning, let step = creation.retryStep {
                 Button("Retry from \(step.title)") { creation.start(from: step) }
             }
             Button("Close") { dismiss() }

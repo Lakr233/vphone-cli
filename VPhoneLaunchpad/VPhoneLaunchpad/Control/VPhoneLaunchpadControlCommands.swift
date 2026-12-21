@@ -523,7 +523,11 @@ struct VPhoneLaunchpadControlCommands {
             guard !existing.isRunning else {
                 throw VPhoneLaunchpadError("\(name) is still being created.")
             }
-            existing.start(from: step)
+            let startStep = existing.plan.retryStep(forFailedStep: step)
+            if startStep != step {
+                emit("note: retrying from \(startStep) because \(step) requires a running DFU machine")
+            }
+            existing.start(from: startStep)
             pipeline = existing
         } else {
             pipeline = try await startCreation(machine, request, emit: emit)

@@ -113,7 +113,7 @@ struct ProcessRunnerTests {
         #expect(status == 7)
     }
 
-    @Test func `run foreground without inherited descriptors forwards SIGTERM to child process group`() throws {
+    private func verifyForegroundSIGTERMForwarding(blockSIGTERMInCaller: Bool) throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("vphone-fg-signal-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -127,7 +127,9 @@ struct ProcessRunnerTests {
         let mainSwift = dir.appendingPathComponent("main.swift")
         let relayBin = dir.appendingPathComponent("relay")
         let logURL = dir.appendingPathComponent("relay.log")
+        let childPIDFile = dir.appendingPathComponent("child.pid")
         let grandchildPIDFile = dir.appendingPathComponent("grandchild.pid")
+        let grandchildPIDTmp = dir.appendingPathComponent("grandchild.pid.tmp")
         let markerFile = dir.appendingPathComponent("trapped.txt")
 
         let relayMain = """
@@ -142,10 +144,18 @@ struct ProcessRunnerTests {
         var empty = sigset_t()
         sigemptyset(&empty)
         sigprocmask(SIG_SETMASK, &empty, nil)
-        let args = CommandLine.arguments
+
+        var args = Array(CommandLine.arguments.dropFirst())
+        if args.first == "--block-sigterm" {
+            args.removeFirst()
+            var blocked = sigset_t()
+            sigemptyset(&blocked)
+            sigaddset(&blocked, SIGTERM)
+            pthread_sigmask(SIG_BLOCK, &blocked, nil)
+        }
         let status = try VPhoneProcessRunner.runForeground(
-            URL(fileURLWithPath: args[1]),
-            Array(args.dropFirst(2)),
+            URL(fileURLWithPath: args[0]),
+            Array(args.dropFirst()),
             echo: true,
         )
         Darwin.exit(status)
@@ -158,47 +168,82 @@ struct ProcessRunnerTests {
                 runnerSource.path, mainSwift.path, "-o", relayBin.path,
             ],
         )
-        #expect(compile.succeeded, "swiftc failed: \(compile.stderr)")
+        try #require(compile.succeeded, "swiftc failed: \(compile.stderr)")
 
         try Data().write(to: logURL)
-        let script = """
+        // Outer /bin/sh spawns a background grandchild in the same process group
+        // and traps TERM only to wait on it without killing it. The grandchild
+        // can receive SIGTERM and exit 42 only when runForeground signals the
+        // entire child process group (`kill(-pid, SIGTERM)`).
+        let grandchildScriptFile = dir.appendingPathComponent("grandchild.sh")
+        let grandchildScript = """
         trap 'printf TERM > "\(markerFile.path)"; exit 42' TERM
-        echo $$ > "\(grandchildPIDFile.path)"
-        echo ready
+        echo $$ > "\(grandchildPIDTmp.path)"
+        /bin/mv "\(grandchildPIDTmp.path)" "\(grandchildPIDFile.path)"
         while :; do /bin/sleep 0.05; done
         """
+        try grandchildScript.write(to: grandchildScriptFile, atomically: true, encoding: .utf8)
+        let script = """
+        echo $$ > "\(childPIDFile.path)"
+        /bin/sh "\(grandchildScriptFile.path)" &
+        child=$!
+        trap 'wait "$child"; exit $?' TERM
+        while [ ! -f "\(grandchildPIDFile.path)" ]; do /bin/sleep 0.01; done
+        echo ready
+        wait "$child"
+        exit $?
+        """
+        var relayArgs = ["/bin/sh", "-c", script]
+        if blockSIGTERMInCaller {
+            relayArgs.insert("--block-sigterm", at: 0)
+        }
         let relayPID = try VPhoneDetachedProcess.spawn(
             executable: relayBin,
-            arguments: ["/bin/sh", "-c", script],
+            arguments: relayArgs,
             logFile: logURL,
             disclaim: false,
         )
+        var relayReaped = false
+        var childPID: pid_t?
         var grandchildPID: pid_t?
+        var grandchildGone = false
         defer {
-            if kill(relayPID, 0) == 0 {
+            if !relayReaped {
                 _ = kill(relayPID, SIGKILL)
+                var waitStatus: Int32 = 0
+                while waitpid(relayPID, &waitStatus, 0) < 0, errno == EINTR {}
             }
-            if let gpid = grandchildPID, kill(gpid, 0) == 0 {
-                _ = kill(-gpid, SIGKILL)
-                _ = kill(gpid, SIGKILL)
+            if !grandchildGone {
+                if let cpid = childPID {
+                    _ = kill(-cpid, SIGKILL)
+                    _ = kill(cpid, SIGKILL)
+                }
+                if let gpid = grandchildPID {
+                    _ = kill(gpid, SIGKILL)
+                }
             }
-            _ = VPhoneDetachedProcess.exitStatus(pid: relayPID)
         }
 
         let readyDeadline = Date().addingTimeInterval(5)
         while Date() < readyDeadline {
             let logText = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
             if logText.contains("ready\n"),
-               let pidText = try? String(contentsOf: grandchildPIDFile, encoding: .utf8),
-               let parsed = pid_t(pidText.trimmingCharacters(in: .whitespacesAndNewlines)),
-               parsed > 0
+               let childText = try? String(contentsOf: childPIDFile, encoding: .utf8),
+               let parsedChild = pid_t(childText.trimmingCharacters(in: .whitespacesAndNewlines)),
+               parsedChild > 0,
+               let grandchildText = try? String(contentsOf: grandchildPIDFile, encoding: .utf8),
+               let parsedGrandchild = pid_t(grandchildText.trimmingCharacters(in: .whitespacesAndNewlines)),
+               parsedGrandchild > 0
             {
-                grandchildPID = parsed
+                childPID = parsedChild
+                grandchildPID = parsedGrandchild
                 break
             }
             Thread.sleep(forTimeInterval: 0.02)
         }
+        let cpid = try #require(childPID)
         let gpid = try #require(grandchildPID)
+        #expect(gpid != cpid)
 
         #expect(kill(relayPID, SIGTERM) == 0)
 
@@ -206,6 +251,7 @@ struct ProcessRunnerTests {
         var relayStatus: Int32?
         while Date() < exitDeadline {
             if let status = VPhoneDetachedProcess.exitStatus(pid: relayPID) {
+                relayReaped = true
                 relayStatus = status
                 break
             }
@@ -216,7 +262,6 @@ struct ProcessRunnerTests {
         #expect((try? String(contentsOf: markerFile, encoding: .utf8)) == "TERM")
 
         let reapDeadline = Date().addingTimeInterval(1)
-        var grandchildGone = false
         while Date() < reapDeadline {
             if kill(gpid, 0) != 0, errno == ESRCH {
                 grandchildGone = true
@@ -225,5 +270,13 @@ struct ProcessRunnerTests {
             Thread.sleep(forTimeInterval: 0.02)
         }
         #expect(grandchildGone)
+    }
+
+    @Test func `run foreground without inherited descriptors forwards SIGTERM to child process group`() throws {
+        try verifyForegroundSIGTERMForwarding(blockSIGTERMInCaller: false)
+    }
+
+    @Test func `run foreground forwards SIGTERM when caller starts with SIGTERM blocked`() throws {
+        try verifyForegroundSIGTERMForwarding(blockSIGTERMInCaller: true)
     }
 }

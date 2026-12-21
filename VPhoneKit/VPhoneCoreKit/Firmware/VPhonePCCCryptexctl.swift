@@ -35,41 +35,20 @@ public enum VPhonePCCCryptexctl {
     /// Decrypt the cloudOS OS image, copy cryptexctl out of it into
     /// `restoreDirectory`, and remove the decrypted image again.
     public static func stage(cloudOSDirectory: URL, into restoreDirectory: URL) throws {
-        let fm = FileManager.default
         let image = try osImage(in: cloudOSDirectory)
-        let work = restoreDirectory.deletingLastPathComponent()
-            .appending(path: ".pcc-cryptexctl-\(UUID().uuidString)")
-        try fm.createDirectory(at: work, withIntermediateDirectories: false)
-        defer { try? fm.removeItem(at: work) }
-
-        var disk = image
-        if image.pathExtension == "aea" {
-            disk = work.appending(path: image.deletingPathExtension().lastPathComponent)
-            let key = try VPhoneAEA.embeddedSymmetricKey(of: image)
-                ?? vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: image) }
-            try run("/usr/bin/aea", ["decrypt", "-i", image.path, "-o", disk.path, "-key-value", key])
-        }
-
-        let mount = work.appending(path: "mount")
-        try fm.createDirectory(at: mount, withIntermediateDirectories: false)
-        try run("/usr/bin/hdiutil", [
-            "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path, disk.path,
-        ])
-        defer {
-            if (try? run("/usr/bin/hdiutil", ["detach", mount.path])) == nil {
-                _ = try? run("/usr/bin/hdiutil", ["detach", "-force", mount.path])
+        _ = try VPhonePCCGPUDriver.withMountedPCCSystemImage(
+            systemImage: image,
+            in: restoreDirectory.deletingLastPathComponent(),
+            allowRemoteKey: true,
+            makeToolError: Error.toolFailed,
+        ) { mount in
+            let source = mount.appending(path: guestPath)
+            guard FileManager.default.fileExists(atPath: source.path) else {
+                throw Error.notFound(mount)
             }
+            try stage(file: source, into: restoreDirectory)
+            print("[+] cryptexctl staged: \(staged(in: restoreDirectory).path)")
         }
-
-        let source = mount.appending(path: guestPath)
-        guard fm.fileExists(atPath: source.path) else { throw Error.notFound(mount) }
-        let destination = staged(in: restoreDirectory)
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) {
-            try fm.removeItem(at: destination)
-        }
-        try fm.copyItem(at: source, to: destination)
-        print("[+] cryptexctl staged: \(destination.path)")
     }
 
     /// Stage a cryptexctl taken from this cloudOS build before.
@@ -103,14 +82,5 @@ public enum VPhonePCCCryptexctl {
             }
         }
         throw Error.missingOSImage(cloudOSDirectory)
-    }
-
-    private static func run(_ executable: String, _ arguments: [String]) throws {
-        let result = try VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: executable), arguments)
-        guard result.succeeded else {
-            let detail = (result.stderr.isEmpty ? result.stdout : result.stderr)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Error.toolFailed(URL(fileURLWithPath: executable).lastPathComponent, detail)
-        }
     }
 }

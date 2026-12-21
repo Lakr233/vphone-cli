@@ -1,5 +1,6 @@
 import Foundation
 import MobileRecoveryCore
+import MobileRestoreCore
 import Testing
 
 /// Pins the built-in libirecovery device table (`devices.c` / `devicedb.c`) and
@@ -35,5 +36,29 @@ struct RecoveryDeviceTableTests {
         #expect(irecv_command_is_breq("  bootx\n") == 1)
         #expect(irecv_command_is_breq("setenv auto-boot true") == 0)
         #expect(irecv_command_is_breq(nil) == 0)
+    }
+
+    @Test func `maps cloudOS and iOS 27 restore AMROperation names`() {
+        let expected: [(UInt32, String)] = [
+            (45, "Personalizing restore bundle"),
+            (78, "Preserving source boot objects"),
+            (79, "Updating AppleTCON"),
+            (80, "Fetching personalized data"),
+            (81, "Unknown operation"),
+            (82, "Updating AppleTypeCRetimer"),
+            (84, "Updating PS190"),
+            (85, "Updating Ace3"),
+            (88, "Updating MantaMCU"),
+            (89, "Updating PFX"),
+            (90, "Updating Vinyl"),
+            (92, "Updating AppleTconUARP"),
+            (93, "Updating Banyan"),
+            (95, "Updating Veloz"),
+            (96, "Updating AppleTCONTwoStage"),
+        ]
+        for (op, name) in expected {
+            let actual = vphone_restore_operation_name(op).map { String(cString: $0) }
+            #expect(actual == name, "operation \(op)")
+        }
     }
 }

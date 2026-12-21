@@ -75,6 +75,9 @@ typedef void (*vphone_restore_progress_cb_t)(int step, double step_progress, voi
 /* A short label for a step, or "unknown" for a value not listed above. */
 const char *vphone_restore_step_name(int step);
 
+/* Human-readable label for a restored AMROperation code, or "Unknown operation". */
+const char *vphone_restore_operation_name(unsigned int operation);
+
 /* --- Result codes ------------------------------------------------------ */
 
 /*

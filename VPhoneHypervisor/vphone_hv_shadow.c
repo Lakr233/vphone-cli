@@ -880,7 +880,14 @@ bool vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_
             cur_va += (uint64_t)span * VPHONE_PAGE_SZ;
             rem -= span;
         }
-        if (over) { vphone_shadow_bump_l3_dirty_gen(); if (out_tlbi) *out_tlbi = true; os_unfair_lock_unlock(&sh->lock); return false; }
+        if (over) {
+            vphone_shadow_bump_l3_dirty_gen();
+            vphone_shadow_bump_shared_l2_gen();
+            if (out_tlbi) *out_tlbi = true;
+            sh->tlbis++;
+            os_unfair_lock_unlock(&sh->lock);
+            return false;
+        }
         if (touched) __asm__ volatile("dsb ishst" ::: "memory");
         if (tlbi) sh->tlbis++;
         if (out_tlbi) *out_tlbi = tlbi;

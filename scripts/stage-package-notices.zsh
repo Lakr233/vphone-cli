@@ -33,7 +33,8 @@ if [[ ${1:-} == --check ]]; then
             continue
         fi
         file="$destination/$identity/$revision/$kind/$relative"
-        [[ -s $file && $(/usr/bin/shasum -a 256 "$file" | /usr/bin/awk '{print $1}') == $digest ]] || {
+        sha_out=$([[ -s $file ]] && /usr/bin/shasum -a 256 -- "$file" || true)
+        [[ -n $sha_out && ${sha_out%% *} == "$digest" ]] || {
             print -u2 "Missing or changed package notice: $identity/$relative"
             exit 1
         }
@@ -49,7 +50,7 @@ destination=${1:?usage: stage-package-notices.zsh destination resolved source-pa
 shift
 (( $# > 0 && $# % 2 == 0 )) || { print -u2 'Expected resolved/source-packages pairs'; exit 1; }
 [[ ${destination:A} != / ]] || { print -u2 'The notice destination cannot be the filesystem root'; exit 1; }
-/bin/rm -rf "$destination"
+/bin/rm -rf -- "${destination:?}"
 /bin/mkdir -p "$destination"
 manifest="$destination/manifest.tsv"
 : > "$manifest"
@@ -60,23 +61,26 @@ is_notice() {
         || /$relative == */(licenses|licences|notices)/* ]]
 }
 
-record_notice() {
-    local identity=$1 revision=$2 kind=$3 relative=$4
-    local target="$destination/$identity/$revision/$kind/$relative"
-    /bin/mkdir -p "${target:h}"
-    /bin/cat > "$target"
-    [[ -s $target ]] || { /bin/rm "$target"; return; }
-    local digest=$(/usr/bin/shasum -a 256 "$target" | /usr/bin/awk '{print $1}')
+record_notice_file() {
+    local identity=$1 revision=$2 kind=$3 relative=$4 target=$5
+    [[ -s $target ]] || { /bin/rm -f -- "$target"; return 0; }
+    /bin/chmod 0644 "$target"
+    local sha_out digest
+    sha_out=$(/usr/bin/shasum -a 256 -- "$target")
+    digest=${sha_out%% *}
     printf '%s\t%s\t%s\t%s\t%s\n' "$identity" "$revision" "$kind" "$relative" "$digest" >> "$manifest"
 }
 
 package_directory() {
     local parent=$1 identity=$2 candidate
     for candidate in "$parent"/*(N/); do
-        [[ ${candidate:t:l} == $identity ]] && { print -r -- "$candidate"; return; }
+        [[ ${candidate:t:l} == "$identity" ]] && { print -r -- "$candidate"; return; }
     done
     return 1
 }
+
+typeset -A seen_packages
+typeset -A seen_checkouts
 
 while (( $# )); do
     resolved=$1
@@ -90,33 +94,54 @@ while (( $# )); do
             print -u2 "Missing package checkout: $identity"
             exit 1
         }
-        [[ $(/usr/bin/git -C "$checkout" rev-parse HEAD) == $revision ]] || {
+        pkg_key="${identity}"$'\x1f'"${revision}"$'\x1f'"${packages:A}"
+        [[ -z ${seen_packages[$pkg_key]:-} ]] || continue
+        seen_packages[$pkg_key]=1
+
+        [[ $(/usr/bin/git -C "$checkout" rev-parse HEAD) == "$revision" ]] || {
             print -u2 "Package checkout does not match its pin: $identity"
             exit 1
         }
-        found=0
-        # Read committed blobs, preserving exact pinned bytes and nested paths.
-        while IFS= read -r -d '' entry; do
-            metadata=${entry%%$'\t'*}
-            relative=${entry#*$'\t'}
-            [[ $metadata == 100???\ blob\ * ]] || continue
-            is_notice "$relative" || continue
-            /usr/bin/git -C "$checkout" show "$revision:$relative" |
-                record_notice "$identity" "$revision" checkout "$relative"
-            found=1
-        done < <(/usr/bin/git -C "$checkout" ls-tree -r -z "$revision")
+        checkout_key="${identity}"$'\x1f'"${revision}"
+        if [[ -n ${seen_checkouts[$checkout_key]:-} ]]; then
+            found=${seen_checkouts[$checkout_key]}
+        else
+            found=0
+            # Read committed blobs, preserving exact pinned bytes and nested paths.
+            # Split NUL-delimited output with zsh `${(0)...}` instead of `read -r -d ''`:
+            # on macOS /bin/zsh, `read -d ''` calls `tcsetattr` on `/dev/tty` even when
+            # stdin is redirected, which stops the script with SIGTTOU when xcodebuild
+            # runs script phases in a background process group under a controlling tty.
+            tree_raw=$(/usr/bin/git -C "$checkout" ls-tree -r -z "$revision")
+            for entry in ${(0)tree_raw}; do
+                metadata=${entry%%$'\t'*}
+                relative=${entry#*$'\t'}
+                [[ $metadata == 100???\ blob\ * ]] || continue
+                is_notice "$relative" || continue
+                target="$destination/$identity/$revision/checkout/$relative"
+                /bin/mkdir -p "${target:h}"
+                /usr/bin/git -C "$checkout" cat-file blob "$revision:$relative" > "$target"
+                record_notice_file "$identity" "$revision" checkout "$relative" "$target"
+                found=1
+            done
+            seen_checkouts[$checkout_key]=$found
+        fi
         # Only notice files from this package's downloaded binary targets.
         # SDKs, build products and firmware directories are never traversed.
         artifact=$(package_directory "$packages/artifacts" "$identity") || artifact=''
         if [[ -d $artifact ]]; then
             artifact_found=0
-            while IFS= read -r -d '' file; do
+            artifact_raw=$(/usr/bin/find "$artifact" -type f -print0)
+            for file in ${(0)artifact_raw}; do
                 relative=${file#$artifact/}
                 is_notice "$relative" || continue
-                record_notice "$identity" "$revision" "artifacts-${packages:h:t}" "$relative" < "$file"
+                target="$destination/$identity/$revision/artifacts-${packages:h:t}/$relative"
+                /bin/mkdir -p "${target:h}"
+                /bin/cp -f -- "$file" "$target"
+                record_notice_file "$identity" "$revision" "artifacts-${packages:h:t}" "$relative" "$target"
                 found=1
                 artifact_found=1
-            done < <(/usr/bin/find "$artifact" -type f -print0)
+            done
             if (( ! artifact_found )); then
                 printf '%s\t%s\tartifact_missing\t-\t-\n' "$identity" "$revision" >> "$manifest"
             fi

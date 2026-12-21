@@ -106,13 +106,19 @@ public enum VPhoneRestoreOperations {
 
         let bundles = (try? library.bundles()) ?? []
         if let explicitECID, !explicitECID.isEmpty {
-            if let requested = parseNormalizedECID(explicitECID) {
+            let trimmedECID = explicitECID.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let requested = VPhoneBootPatterns.normalizeECID(trimmedECID) {
                 let matching = bundles.filter { bundle in
                     resolveECID(explicit: nil, bundle: bundle)
-                        .flatMap(parseNormalizedECID) == requested
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .flatMap(VPhoneBootPatterns.normalizeECID) == requested
                 }
-                if let liveMatch = matching.first(where: { hasLiveUSBSocket($0.url) }) {
-                    return RecoveryProbeTarget(vmDir: liveMatch.url, ecidText: explicitECID)
+                let liveMatches = matching.filter { hasLiveUSBSocket($0.url) }
+                if liveMatches.count == 1 {
+                    return RecoveryProbeTarget(vmDir: liveMatches[0].url, ecidText: explicitECID)
+                }
+                if liveMatches.count > 1 {
+                    throw VPhoneRestoreError.ambiguousRecoveryProbe(liveMatches.map(\.name).sorted())
                 }
                 if matching.count == 1 {
                     return RecoveryProbeTarget(vmDir: matching[0].url, ecidText: explicitECID)
@@ -138,15 +144,6 @@ public enum VPhoneRestoreOperations {
             )
         }
         return RecoveryProbeTarget(vmDir: nil, ecidText: nil)
-    }
-
-    private static func parseNormalizedECID(_ raw: String) -> UInt64? {
-        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("0x") || trimmed.hasPrefix("0X") {
-            trimmed = String(trimmed.dropFirst(2))
-        }
-        guard !trimmed.isEmpty else { return nil }
-        return UInt64(trimmed, radix: 16)
     }
 
     // MARK: - AEA

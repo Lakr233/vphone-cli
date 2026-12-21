@@ -145,12 +145,15 @@ public enum VPhoneProcessRunner {
 
     /// Run `executable args` as a controlling-terminal FOREGROUND job.
     ///
-    /// Spawns the child in its own process group (`POSIX_SPAWN_SETPGROUP`) and
-    /// hands the controlling terminal to it via `tcsetpgrp` when a tty is
-    /// available, restoring our foreground group on return. Stop signals
-    /// (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`) sent to this process are
-    /// forwarded to the child's process group over a `kqueue` so non-TTY
-    /// callers (Launchpad, `--detach`, CI) never orphan the child.
+    /// Spawns the child in its own process group (`POSIX_SPAWN_SETPGROUP`),
+    /// optionally keeping extra file descriptors open in the child, and hands
+    /// the controlling terminal to it via `tcsetpgrp` when a tty is available,
+    /// restoring our foreground group on return. Stop signals (`SIGINT`,
+    /// `SIGTERM`, `SIGHUP`, `SIGQUIT`) sent to this process are forwarded to
+    /// the child's process group over a `kqueue` so non-TTY callers
+    /// (Launchpad, `--detach`, CI) never orphan the child. Ignored `SIGHUP`
+    /// and `SIGQUIT` dispositions are preserved so `nohup` and background jobs
+    /// stay unaffected.
     public static func runForeground(
         _ executable: URL,
         _ args: [String],
@@ -159,35 +162,20 @@ public enum VPhoneProcessRunner {
         echo: Bool = true,
         inheritedFileDescriptors: [Int32] = [],
     ) throws -> Int32 {
-        try runForegroundWithInheritedDescriptors(
-            executable,
-            args,
-            cwd: cwd,
-            env: env,
-            echo: echo,
-            inheritedFileDescriptors: inheritedFileDescriptors,
-        )
-    }
-
-    /// Runs `executable args` via `posix_spawn` in its own process group,
-    /// optionally keeping extra file descriptors open in the child and
-    /// forwarding stop signals to the child's process group until it exits.
-    private static func runForegroundWithInheritedDescriptors(
-        _ executable: URL,
-        _ args: [String],
-        cwd: URL?,
-        env: [String: String]?,
-        echo: Bool,
-        inheritedFileDescriptors: [Int32],
-    ) throws -> Int32 {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
 
-        posix_spawn_file_actions_addinherit_np(&actions, STDIN_FILENO)
+        if fcntl(STDIN_FILENO, F_GETFD) != -1 {
+            posix_spawn_file_actions_addinherit_np(&actions, STDIN_FILENO)
+        }
         if echo {
-            posix_spawn_file_actions_addinherit_np(&actions, STDOUT_FILENO)
-            posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO)
+            if fcntl(STDOUT_FILENO, F_GETFD) != -1 {
+                posix_spawn_file_actions_addinherit_np(&actions, STDOUT_FILENO)
+            }
+            if fcntl(STDERR_FILENO, F_GETFD) != -1 {
+                posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO)
+            }
         } else {
             posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
             posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
@@ -210,33 +198,38 @@ public enum VPhoneProcessRunner {
         }
         defer { close(queue) }
 
-        // Ignore forwarded signals in this process *before* posix_spawn so no
+        // Register EVFILT_SIGNAL *before* switching dispositions to SIG_IGN so
+        // there is no window where a signal is ignored before the kqueue can
+        // observe it, and ignore forwarded signals *before* posix_spawn so no
         // signal arriving during spawn can terminate us and orphan the child.
         // Any signal not already ignored (SIG_DFL or a caught handler, both of
         // which exec resets to SIG_DFL) is restored to SIG_DFL and unblocked in
         // the child via POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK so a
         // caller running on a thread with blocked signals cannot mask forwarded
-        // stop signals in the child; an inherited SIG_IGN stays ignored.
+        // stop signals in the child; an inherited SIG_IGN stays ignored, and an
+        // ignored SIGHUP/SIGQUIT is not forwarded at all.
         var defaults = sigset_t()
         sigemptyset(&defaults)
         var childMask = sigset_t()
-        pthread_sigmask(0, nil, &childMask)
+        pthread_sigmask(SIG_BLOCK, nil, &childMask)
         let sigIgnBits = unsafeBitCast(SIG_IGN, to: Int.self)
-        var previousActions: [(Int32, sigaction)] = []
-        previousActions.reserveCapacity(foregroundForwardedSignals.count)
+        var signalsToIgnore: [Int32] = []
+        signalsToIgnore.reserveCapacity(foregroundForwardedSignals.count)
         var signalChanges: [kevent] = []
         signalChanges.reserveCapacity(foregroundForwardedSignals.count)
         for number in foregroundForwardedSignals {
             var previous = sigaction()
             sigaction(number, nil, &previous)
-            previousActions.append((number, previous))
-            if unsafeBitCast(previous.__sigaction_u, to: Int.self) != sigIgnBits {
+            let wasIgnored = (previous.sa_flags & SA_SIGINFO) == 0
+                && unsafeBitCast(previous.__sigaction_u.__sa_handler, to: Int.self) == sigIgnBits
+            if wasIgnored, number == SIGHUP || number == SIGQUIT {
+                continue
+            }
+            if !wasIgnored {
                 sigaddset(&defaults, number)
                 sigdelset(&childMask, number)
+                signalsToIgnore.append(number)
             }
-            var ignore = sigaction()
-            ignore.__sigaction_u.__sa_handler = SIG_IGN
-            sigaction(number, &ignore, nil)
             signalChanges.append(kevent(
                 ident: UInt(number),
                 filter: Int16(EVFILT_SIGNAL),
@@ -246,14 +239,26 @@ public enum VPhoneProcessRunner {
                 udata: nil,
             ))
         }
+        if !signalChanges.isEmpty {
+            guard kevent(queue, signalChanges, Int32(signalChanges.count), nil, 0, nil) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }
+        var previousActions: [(Int32, sigaction)] = []
+        previousActions.reserveCapacity(signalsToIgnore.count)
         defer {
             for (number, action) in previousActions {
                 var restored = action
                 sigaction(number, &restored, nil)
             }
         }
-        guard kevent(queue, signalChanges, Int32(signalChanges.count), nil, 0, nil) == 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        for number in signalsToIgnore {
+            var previous = sigaction()
+            var ignore = sigaction()
+            ignore.__sigaction_u.__sa_handler = SIG_IGN
+            if sigaction(number, &ignore, &previous) == 0 {
+                previousActions.append((number, previous))
+            }
         }
 
         var attributes: posix_spawnattr_t?

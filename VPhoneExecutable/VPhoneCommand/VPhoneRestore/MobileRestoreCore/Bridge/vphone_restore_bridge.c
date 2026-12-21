@@ -39,6 +39,7 @@
 #include "common.h"
 #include "idevicerestore.h"
 #include "log.h"
+#include "restore.h"
 
 #include "vphone_restore_bridge.h"
 
@@ -481,6 +482,11 @@ const char *vphone_restore_step_name(int step)
     case VPHONE_RESTORE_STEP_UPLOAD_IMG: return "upload image";
     default: return "unknown";
     }
+}
+
+const char *vphone_restore_operation_name(unsigned int operation)
+{
+    return restore_progress_string(operation);
 }
 
 const char *vphone_restore_error_string(int code)

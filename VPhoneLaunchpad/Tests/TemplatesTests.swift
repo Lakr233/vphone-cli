@@ -321,18 +321,30 @@ struct TemplatesTests {
         var alonePlan = VPhoneLaunchpadCreationPlan(name: "lab-01", buildName: nil, slimming: unslimmed)
         alonePlan.installsBootstrap = true
         precondition(alonePlan.steps.last == .installBootstrap, "Without a template too: \(alonePlan.steps)")
-        for dfuDependent: Step in [.waitDFU, .restore, .stopDFU] {
+        for dfuDependent: Step in [.waitDFU, .restore] {
             precondition(alonePlan.retryStep(forFailedStep: dfuDependent) == .bootDFU,
                          "\(dfuDependent) retry must rewind to bootDFU")
         }
-        for directRetry: Step in [.create, .prepare, .patch, .bootDFU, .installCFW, .firstBoot, .installBootstrap] {
+        precondition(alonePlan.retryStep(forFailedStep: .stopDFU) == .stopDFU,
+                     "stopDFU retries in place without discarding a completed restore")
+        for directRetry: Step in [.create, .prepare, .patch, .bootDFU, .stopDFU, .installCFW, .firstBoot, .installBootstrap] {
             precondition(alonePlan.retryStep(forFailedStep: directRetry) == directRetry,
                          "\(directRetry) retries in place")
         }
+        var templateBuildPlan = VPhoneLaunchpadCreationPlan(name: "lab-01", buildName: "template-12345678", slimming: VPhoneLaunchpadSlimming())
+        templateBuildPlan.foundTemplate = false
+        for dfuDependent: Step in [.waitDFU, .restore] {
+            precondition(templateBuildPlan.retryStep(forFailedStep: dfuDependent) == .bootDFU,
+                         "Template build \(dfuDependent) retry must rewind to bootDFU")
+        }
+        precondition(templateBuildPlan.retryStep(forFailedStep: .stopDFU) == .stopDFU,
+                     "Template build stopDFU retries in place")
         var foundTemplatePlan = VPhoneLaunchpadCreationPlan(name: "lab-01", buildName: "template-12345678", slimming: unslimmed)
         foundTemplatePlan.foundTemplate = true
-        precondition(foundTemplatePlan.retryStep(forFailedStep: .restore) == .restore,
-                     "Plans without bootDFU keep the failed step")
+        for step: Step in [.waitDFU, .restore, .stopDFU] {
+            precondition(foundTemplatePlan.retryStep(forFailedStep: step) == step,
+                         "Plans without bootDFU keep \(step)")
+        }
         print("Creation plan tests passed")
     }
 
