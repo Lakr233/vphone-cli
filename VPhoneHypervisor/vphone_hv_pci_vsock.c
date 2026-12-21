@@ -366,8 +366,8 @@ void vphone_pci_int_vsock_handle_tx_locked(
             uint8_t sbuf[4096], *tmp = (plen <= sizeof(sbuf)) ? sbuf : malloc(plen);
             if (tmp) {
                 vphone_pci_int_iov_copy(chain.r, chain.nr, (uint32_t)sizeof(hdr), tmp, plen, false);
-                c->rx_cnt += plen;
                 if (c->is_loopback) {
+                    c->rx_cnt += plen;
                     vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
                                             VSOCK_OP_RW, 0U, c->rx_cnt, tmp, plen, irqs, nirq, max_irqs);
                 } else if (c->fd >= 0) {
@@ -383,17 +383,19 @@ void vphone_pci_int_vsock_handle_tx_locked(
                             break;
                         }
                     }
+                    c->rx_cnt += written;
                     if (!fatal && written < plen) {
                         if (!vsock_enqueue_out_locked(c, tmp + written, plen - written)) {
                             fatal = true;
                         } else {
+                            c->rx_cnt += plen - written;
                             vphone_pci_int_vsock_wakeup_worker(dev);
                         }
                     }
                     if (fatal) {
                         vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
                                                 VSOCK_OP_RST, 0U, vsock_fwd_cnt_locked(c), NULL, 0U, irqs, nirq, max_irqs);
-                        if (!c->is_loopback) vphone_pci_int_vsock_wakeup_worker(dev);
+                        vphone_pci_int_vsock_wakeup_worker(dev);
                         vphone_pci_int_vsock_close_conn_locked(c);
                     } else {
                         uint32_t fwd = vsock_fwd_cnt_locked(c);
