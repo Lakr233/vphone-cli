@@ -188,17 +188,18 @@ bool vphone_pci_int_vq_pop(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t *out_hea
     return false;
 }
 
-void vphone_pci_int_vq_push(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t head, uint32_t wlen, bool *want_irq) {
-    if (!vq->size) return;
+bool vphone_pci_int_vq_push(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t head, uint32_t wlen, bool *want_irq) {
+    if (!vq->size) return false;
     struct vring_used *used = vphone_pci_int_gpa_to_host(bus, vq->ring_addr[VQ_DEVICE], 6ULL + 8ULL * vq->size);
     const struct vring_avail *avail = vphone_pci_int_gpa_to_host(bus, vq->ring_addr[VQ_DRIVER], 6ULL + 2ULL * vq->size);
-    if (!used || ((uintptr_t)used & 1U)) return;
+    if (!used || ((uintptr_t)used & 1U)) return false;
     uint16_t uidx = used->idx;
     used->ring[uidx % vq->size] = (struct vring_used_elem){head, wlen};
     uint16_t *uidx_ptr = (uint16_t *)(void *)((uint8_t *)used + offsetof(struct vring_used, idx));
     __atomic_store_n(uidx_ptr, (uint16_t)(uidx + 1U), __ATOMIC_RELEASE);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (want_irq && (!avail || !(avail->flags & VRING_AVAIL_NO_INT))) *want_irq = true;
+    return true;
 }
 
 uint32_t vphone_pci_int_iov_copy(const iov_seg_t *segs, uint32_t nseg, uint32_t off,

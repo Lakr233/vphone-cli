@@ -140,6 +140,13 @@ test-sep-mbox: $(LIB)
 		Tests/SepMboxTests.c $(LIB) $(LDFLAGS) -o $(OUT)/SepMboxTests
 	@$(OUT)/SepMboxTests
 
+.PHONY: test-vsock-credit
+test-vsock-credit:
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -std=c11 $(ARCHFLAGS) -Wl,-dead_strip \
+		Tests/VsockCreditTests.c vphone_hv_pci_vq.c -o $(OUT)/VsockCreditTests
+	@$(OUT)/VsockCreditTests
+
 test-code-copies:
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -g -fsanitize=address,undefined -std=c11 -mmacosx-version-min=15.2 \
@@ -169,7 +176,7 @@ test-usb:
 
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
-	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/UsbTransportTests $(OUT)/snapshot_tests \
+	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/VsockCreditTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/UsbTransportTests $(OUT)/snapshot_tests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
 	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM)
 

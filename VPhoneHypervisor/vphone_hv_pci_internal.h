@@ -142,7 +142,7 @@ typedef enum {
 } dev_kind_t;
 typedef struct { uint16_t size, msix_vector, enable, last_avail_idx; uint64_t ring_addr[3]; } virtq_t;
 typedef struct {
-    bool active, is_loopback, connecting, pending_shut_wr;
+    bool active, is_loopback, connecting, pending_shut_wr, credit_pending;
     int fd;
     uint64_t local_cid, peer_cid, connect_ms;
     uint32_t local_port, peer_port;
@@ -273,7 +273,7 @@ void     vphone_pci_int_dev_init_common(vphone_pci_bus_t *bus, uint8_t slot, dev
                                         uint32_t spi, uint16_t nq, uint64_t features);
 bool     vphone_pci_int_vq_has_avail(vphone_pci_bus_t *bus, const virtq_t *vq);
 bool     vphone_pci_int_vq_pop(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t *out_head, vq_chain_t *out);
-void     vphone_pci_int_vq_push(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t head, uint32_t wlen, bool *want_irq);
+bool     vphone_pci_int_vq_push(vphone_pci_bus_t *bus, virtq_t *vq, uint16_t head, uint32_t wlen, bool *want_irq);
 uint32_t vphone_pci_int_iov_copy(const iov_seg_t *segs, uint32_t nseg, uint32_t off,
                                  void *buf, uint32_t len, bool to_iov);
 
