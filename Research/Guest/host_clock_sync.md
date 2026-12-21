@@ -1,6 +1,6 @@
 # Host clock sync
 
-`vphone-vm` keeps a guest's wall clock on the Mac's. It sends the Mac's time
+`vphone-hv` keeps a guest's wall clock on the Mac's. It sends the Mac's time
 after every connect to vphoned, every minute, when the Mac wakes, when the
 Mac's own clock is set and when the guest runs again after a pause or a
 memory dump; vphoned offers it to timed as an NTP result, and timed
@@ -26,10 +26,11 @@ clock starts right. timed then replaces it:
    accepts it only if the format version matches, the kernel's monotonic clock
    has not gone back, its offset is not zero, the platform has a PMU RTC
    (`kern.monotonicclock_usecs` exists) and the host UUID is the same.
-2. On a guest the saved state does not pass on a new boot. Which check turns
-   it down was not captured: timed logs it before vphoned is up to read the
-   log. Restarted within one boot, timed loads the same file
-   (`Boot UUID matches`, `TDTF,lastQualityTime,Src,NTP,…`).
+2. On a guest the saved state did not pass on a new boot, because the
+   monotonic clock's offset was zero (`Current RTC offset is zero. RTC reset
+   likely. Cache invalid.`); see [The RTC's offset](#the-rtcs-offset).
+   Restarted within one boot, timed loads the same file (`Boot UUID matches`,
+   `TDTF,lastQualityTime,Src,NTP,…`).
 3. When the state is turned down and it says the system time was once set
    (`TMSystemTimeSet`), timed takes the plist's modification time, empties the
    file, and, with `UseFilesystemTimestamp` (on by default where there is a
@@ -38,8 +39,9 @@ clock starts right. timed then replaces it:
 4. `testAndApplySystemTime` then moves the clock to the filter's time, more
    than `SettimeofdayThreshold` (0.05 s) away, with `settimeofday`.
 
-So a guest whose clock timed has set once comes up, on every later boot,
-behind by as long as it was off, and stays there until an NTP result arrives.
+So a guest whose clock timed had set once came up, on every later boot, at
+the time timed had last saved its state, and stayed there until an NTP result
+arrived.
 A guest that has never had one keeps the RTC's time: its plist has
 `TMSystemTimeSet` false and the filter is not running.
 
@@ -50,6 +52,22 @@ timed out against `198.18.147.230` while `sntp ntp.aliyun.com` answered, and
 the guest resolved the same address. (Two hours later the guest's own fetches
 to that address were answered, 0.3 to 0.55 s late.) A Mac that sleeps also stops a running
 guest's clock for as long as it sleeps.
+
+### The RTC's offset
+
+`kern.monotoniclock_offset_usecs` is how far the calendar is from the RTC. On a
+device it outlives a power-off. In a guest `com.apple.driver.AppleVirtualPlatform`
+keeps it in the NVRAM variable `com.apple.System.rtc-offset`, a string of the
+form `0x%llx`. The NVRAM a guest of `vphone-hv` starts with is the bank that
+`vphone_dt_populate_nvram` makes for each boot, and what the guest writes to it
+is not kept, so the kernel logged `Failed to read AvpRtc NVRAM variable` on
+every boot (and `Failed to sync NVRAM` after every set) and the offset was zero.
+
+The bank now holds that variable, with an offset of 1 µs. The value does not
+matter: the RTC is the Mac's clock, which goes on over a restart, so the state
+that timed saved still maps it to the right time. timed only wants to see that
+the RTC was not reset. The variable is in the `common` partition, where XNU
+looks for a name without a GUID; in `system` it is not found.
 
 ## What timed accepts
 
@@ -116,8 +134,8 @@ there turns automatic time off too, and timed then leaves the clock alone.
 - `{automatic}` turns automatic time on or off with
   `TMSetAutomaticTimeEnabled`; with `time` it is applied first.
 
-`VPhoneClockSync` in `vphone-vm` sends the Mac's time when the guest reports
-`clock`, then every 60 s, on `NSWorkspace.didWakeNotification`, on
+`VPhoneClockSync` in `vphone-hv` sends the Mac's time when the guest reports
+`clock`, then 2, 5, 10, 20 and 40 s later, then every 60 s, on `NSWorkspace.didWakeNotification`, on
 `NSSystemClockDidChange` and on `VPhoneMemoryDump.guestResumedNotification`
 (see [pause_resume.md](../Host/pause_resume.md)); the minute's timer skips a
 paused guest. It logs a move (`[clock] guest was 302.4 s behind,
@@ -129,9 +147,14 @@ clock normally is.
 
 ## Limits
 
-- The clock is wrong from boot until vphoned connects, about ten seconds.
-  Turning `UseFilesystemTimestamp` off in timed's preferences would leave the
-  RTC's time in place over that stretch; it was not tried.
+- The saved state is still turned down when the host UUID has changed: on the
+  first boot of a clone with an identity of its own. Its clock is wrong until
+  the next of the first sends after timed has put it back, a few seconds. With
+  a send only every 60 s that took a minute whenever vphoned answered before
+  timed had started.
+- Turning `UseFilesystemTimestamp` off in timed's preferences also leaves the
+  RTC's time in place (tried on iPadOS 27.0.1), but timed then still throws its
+  state away on every boot.
 - A Mac whose own clock is more than a second off real time, with a guest
   whose NTP works, has timed and the host each start the filter over in turn:
   every turned-down input makes timed fetch NTP at once (`RequestFastTime`),
@@ -160,6 +183,31 @@ at the middle of the round trip.
 | `time` of 12, and of a string | refused | not run |
 | Booted after some minutes off, once timed had set the clock | `guest was 302.4 s behind, set to the Mac's time` at connect, then steady | `guest was 405.8 s behind, set to the Mac's time`, then −0.027 s over 70 s |
 | The same boot with Unlock at Startup | unlocked, on the Mac's time | not run |
+
+The RTC's offset, 2026-12-20. Each guest's clock was set once, then the guest
+was shut down and started again some 10 to 40 s later; the numbers are the
+guest's clock less the Mac's when vphoned first answered, or shortly after,
+before the Mac's time was offered. "Before" is the engine without the variable
+on the M6, and the same build with its name misspelt on the M3 Ultra.
+
+| Guest, cloudOS, Mac | Before | With the offset |
+| --- | --- | --- |
+| iPadOS 27.0.1 (24A446), 26.4, M6 | −12.3 s; −5959 s from a state saved earlier | within 0.64 s over 10 boots |
+| iOS 18.6 (22G86), 18.6, M3 Ultra | −36.4 s | −0.3 s, +0.3 s |
+| iOS 18.6.2 (22G100), 26.1, M3 Ultra | −38.1 s | 0.0 s, +0.4 s |
+| iOS 26.1 (23B85), 26.1, M3 Ultra | −36.6 s | 0.0 s, +0.9 s |
+| iOS 26.6.2 (23G90), 26.4, M3 Ultra | −34.4 s | 0.0 s, −0.7 s |
+| iOS 27.2 (24B91020), 26.4, M3 Ultra | −38.6 s | +0.4 s, +0.2 s |
+| iOS 27.2 (24B91020), 27.2, M3 Ultra | −42.4 s | +0.3 s, −0.6 s |
+
+What is left is how far the state itself was off: the host leaves a guest within
+1 s alone. The restore kernels of cloudOS 18.6, 26.1 and 27.2, booted directly
+with their ramdisk, also log `Failed to read AvpRtc NVRAM variable` before and
+not after. The installed guests on cloudOS 18.6, 26.1 and 27.2 above were built
+with #1138, #1139 and #1141.
+
+A guest whose saved state named another host was put back 12.3 s and was on the
+Mac's time again when the next of the first sends had gone out.
 
 On an earlier build, which offered the time with an uncertainty of 0.5 s, the
 iOS 26.6.2 guest also kept a date picked in its Settings (8 days ahead,
