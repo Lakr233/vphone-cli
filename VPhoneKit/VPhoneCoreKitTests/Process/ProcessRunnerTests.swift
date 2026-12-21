@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import VPhoneCoreKit
 
+@Suite(.serialized)
 struct ProcessRunnerTests {
     @Test func `captures stdout and zero exit`() throws {
         let r = try VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: "/bin/echo"), ["hello", "world"])
@@ -101,5 +102,128 @@ struct ProcessRunnerTests {
             inheritedFileDescriptors: [childFD],
         )
         #expect(status == 0)
+    }
+
+    @Test func `run foreground without inherited descriptors returns child exit code`() throws {
+        let status = try VPhoneProcessRunner.runForeground(
+            URL(fileURLWithPath: "/bin/sh"),
+            ["-c", "exit 7"],
+            echo: false,
+        )
+        #expect(status == 7)
+    }
+
+    @Test func `run foreground without inherited descriptors forwards SIGTERM to child process group`() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vphone-fg-signal-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let runnerSource = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("VPhoneCoreKit/Process/VPhoneProcessRunner.swift")
+        let mainSwift = dir.appendingPathComponent("main.swift")
+        let relayBin = dir.appendingPathComponent("relay")
+        let logURL = dir.appendingPathComponent("relay.log")
+        let grandchildPIDFile = dir.appendingPathComponent("grandchild.pid")
+        let markerFile = dir.appendingPathComponent("trapped.txt")
+
+        let relayMain = """
+        import Darwin
+        import Foundation
+
+        for sig in [SIGINT, SIGTERM, SIGHUP, SIGQUIT] {
+            var action = sigaction()
+            action.__sigaction_u.__sa_handler = SIG_DFL
+            sigaction(sig, &action, nil)
+        }
+        var empty = sigset_t()
+        sigemptyset(&empty)
+        sigprocmask(SIG_SETMASK, &empty, nil)
+        let args = CommandLine.arguments
+        let status = try VPhoneProcessRunner.runForeground(
+            URL(fileURLWithPath: args[1]),
+            Array(args.dropFirst(2)),
+            echo: true,
+        )
+        Darwin.exit(status)
+        """
+        try relayMain.write(to: mainSwift, atomically: true, encoding: .utf8)
+        let compile = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/usr/bin/xcrun"),
+            [
+                "swiftc", "-swift-version", "6", "-strict-concurrency=complete",
+                runnerSource.path, mainSwift.path, "-o", relayBin.path,
+            ],
+        )
+        #expect(compile.succeeded, "swiftc failed: \(compile.stderr)")
+
+        try Data().write(to: logURL)
+        let script = """
+        trap 'printf TERM > "\(markerFile.path)"; exit 42' TERM
+        echo $$ > "\(grandchildPIDFile.path)"
+        echo ready
+        while :; do /bin/sleep 0.05; done
+        """
+        let relayPID = try VPhoneDetachedProcess.spawn(
+            executable: relayBin,
+            arguments: ["/bin/sh", "-c", script],
+            logFile: logURL,
+            disclaim: false,
+        )
+        var grandchildPID: pid_t?
+        defer {
+            if kill(relayPID, 0) == 0 {
+                _ = kill(relayPID, SIGKILL)
+            }
+            if let gpid = grandchildPID, kill(gpid, 0) == 0 {
+                _ = kill(-gpid, SIGKILL)
+                _ = kill(gpid, SIGKILL)
+            }
+            _ = VPhoneDetachedProcess.exitStatus(pid: relayPID)
+        }
+
+        let readyDeadline = Date().addingTimeInterval(5)
+        while Date() < readyDeadline {
+            let logText = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
+            if logText.contains("ready\n"),
+               let pidText = try? String(contentsOf: grandchildPIDFile, encoding: .utf8),
+               let parsed = pid_t(pidText.trimmingCharacters(in: .whitespacesAndNewlines)),
+               parsed > 0
+            {
+                grandchildPID = parsed
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        let gpid = try #require(grandchildPID)
+
+        #expect(kill(relayPID, SIGTERM) == 0)
+
+        let exitDeadline = Date().addingTimeInterval(5)
+        var relayStatus: Int32?
+        while Date() < exitDeadline {
+            if let status = VPhoneDetachedProcess.exitStatus(pid: relayPID) {
+                relayStatus = status
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        let status = try #require(relayStatus)
+        #expect(VPhoneDetachedProcess.describe(status: status) == "exit 42")
+        #expect((try? String(contentsOf: markerFile, encoding: .utf8)) == "TERM")
+
+        let reapDeadline = Date().addingTimeInterval(1)
+        var grandchildGone = false
+        while Date() < reapDeadline {
+            if kill(gpid, 0) != 0, errno == ESRCH {
+                grandchildGone = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        #expect(grandchildGone)
     }
 }

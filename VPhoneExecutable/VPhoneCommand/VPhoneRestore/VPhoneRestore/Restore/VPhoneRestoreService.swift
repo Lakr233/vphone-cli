@@ -15,9 +15,10 @@ public enum VPhoneRestoreService {
     // MARK: recovery-probe
 
     /// `recovery-probe`. See `VPhoneRecoveryProbe.probe`.
-    /// When `vmDir` is provided and has a live Full-SIP VirtualUSB socket
-    /// (`<vmDir>/vphone-usb.sock`), `VPHONE_USB_SOCKET` is automatically scoped
-    /// for the duration of the probe.
+    /// When `vmDir` is provided, `<vmDir>/vphone-usb.sock` is scoped for the
+    /// duration of the probe so a DFU/recovery socket that starts accepting
+    /// connections mid-timeout is picked up on the next poll and the probe
+    /// never falls back to an unrelated host USB device.
     @discardableResult
     public static func recoveryProbe(
         ecid: UInt64?,
@@ -25,7 +26,7 @@ public enum VPhoneRestoreService {
         isRecovery: Bool? = nil,
         vmDir: URL? = nil,
     ) throws -> VPhoneRecoveryDevice {
-        let usbSocket = vmDir.flatMap(VPhoneUSBSocketScope.liveSocketURL(in:))
+        let usbSocket = vmDir.map(VPhoneUSBSocketScope.socketURL(in:))
         return try VPhoneRecoveryProbe.probe(
             ecid: ecid,
             timeout: timeout,

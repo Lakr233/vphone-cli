@@ -26,10 +26,11 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     var apiProxy: VPhoneAPIProxy?
     var portForwarder: VPhonePortForwarder?
     var sigintSource: DispatchSourceSignal?
+    var sigtermSource: DispatchSourceSignal?
     var didAttemptAutoInstall = false
     var isRestartingVirtualMachine = false
-    /// Set when the stop was asked for without the window or ⌘Q: a SIGINT
-    /// from `vm stop` or Launchpad, which must not wait for an answer.
+    /// Set when the stop was asked for without the window or ⌘Q: a SIGINT or
+    /// SIGTERM from `vm stop` or Launchpad, which must not wait for an answer.
     var stopConfirmed = false
     var isConfirmingStop = false
     /// The guest was asked to shut down and the process waits for it to stop.
@@ -54,20 +55,8 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             VPhoneDockName.label(name)
         }
 
-        signal(SIGINT, SIG_IGN)
-        let src = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-        src.setEventHandler { [weak self] in
-            print("\n[vphone] SIGINT — shutting down")
-            self?.stopConfirmed = true
-            if self?.isConfirmingStop == true {
-                // A quit is waiting on the question; this answers it.
-                self?.answerStopQuestion()
-            } else {
-                NSApp.terminate(nil)
-            }
-        }
-        src.activate()
-        sigintSource = src
+        sigintSource = installShutdownSignalSource(for: SIGINT, name: "SIGINT")
+        sigtermSource = installShutdownSignalSource(for: SIGTERM, name: "SIGTERM")
 
         Task { @MainActor in
             do {
@@ -77,6 +66,24 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 exit(EXIT_FAILURE)
             }
         }
+    }
+
+    @MainActor
+    private func installShutdownSignalSource(for signalNumber: Int32, name: String) -> DispatchSourceSignal {
+        signal(signalNumber, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
+        source.setEventHandler { [weak self] in
+            print("\n[vphone] \(name) — shutting down")
+            self?.stopConfirmed = true
+            if self?.isConfirmingStop == true {
+                // A quit is waiting on the question; this answers it.
+                self?.answerStopQuestion()
+            } else {
+                NSApp.terminate(nil)
+            }
+        }
+        source.activate()
+        return source
     }
 
     @MainActor

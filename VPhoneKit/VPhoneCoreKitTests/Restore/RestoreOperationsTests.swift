@@ -63,4 +63,113 @@ struct RestoreOperationsTests {
         #expect(try VPhoneRestoreOperations.isAEAEncrypted(enc) == true)
         #expect(try VPhoneRestoreOperations.isAEAEncrypted(plain) == false)
     }
+
+    private func writeLibraryBundle(_ name: String, ecid: String? = nil, in root: URL) throws -> URL {
+        let dir = root.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let manifest = VPhoneVirtualMachineManifest(
+            cpuCount: 2,
+            memorySize: 1024 * 1024,
+            romImages: .init(avpBooter: "a", avpSEPBooter: "b"),
+        )
+        try manifest.write(to: dir.appendingPathComponent("config.plist"))
+        if let ecid {
+            try "UDID=AAAA-\(ecid)\nECID=\(ecid)\n"
+                .write(to: dir.appendingPathComponent("udid-prediction.txt"), atomically: true, encoding: .utf8)
+        }
+        return dir
+    }
+
+    @Test func `recovery probe target resolves explicit VM name and predicted ECID`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vmDir = try writeLibraryBundle("iPadmini", ecid: "0x1122334455667788", in: root)
+        let library = VPhoneLibrary(root: root)
+
+        let inferred = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+            name: "iPadmini",
+            explicitECID: nil,
+            in: library,
+            environmentUSBSocket: nil,
+            hasLiveUSBSocket: { _ in false },
+        )
+        #expect(inferred.vmDir?.standardizedFileURL == vmDir.standardizedFileURL)
+        #expect(inferred.ecidText == "0x1122334455667788")
+
+        let overridden = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+            name: "iPadmini",
+            explicitECID: "0xABCD",
+            in: library,
+            environmentUSBSocket: nil,
+            hasLiveUSBSocket: { _ in false },
+        )
+        #expect(overridden.vmDir?.standardizedFileURL == vmDir.standardizedFileURL)
+        #expect(overridden.ecidText == "0xABCD")
+    }
+
+    @Test func `recovery probe target preserves environment socket when name omitted`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try writeLibraryBundle("iPadmini", ecid: "1122334455667788", in: root)
+        let library = VPhoneLibrary(root: root)
+
+        let target = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+            name: nil,
+            explicitECID: "0x99",
+            in: library,
+            environmentUSBSocket: "/tmp/from-launchpad/vphone-usb.sock",
+            hasLiveUSBSocket: { _ in true },
+        )
+        #expect(target.vmDir == nil)
+        #expect(target.ecidText == "0x99")
+    }
+
+    @Test func `recovery probe target auto-selects single live VM or throws when ambiguous`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let alpha = try writeLibraryBundle("alpha", ecid: "0x0001", in: root)
+        let beta = try writeLibraryBundle("beta", ecid: "0x0002", in: root)
+        let library = VPhoneLibrary(root: root)
+
+        let singleLive = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+            name: nil,
+            explicitECID: nil,
+            in: library,
+            environmentUSBSocket: nil,
+            hasLiveUSBSocket: { $0.standardizedFileURL == beta.standardizedFileURL },
+        )
+        #expect(singleLive.vmDir?.standardizedFileURL == beta.standardizedFileURL)
+        #expect(singleLive.ecidText == "0x0002")
+
+        #expect(throws: VPhoneRestoreError.ambiguousRecoveryProbe(["alpha", "beta"])) {
+            _ = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+                name: nil,
+                explicitECID: nil,
+                in: library,
+                environmentUSBSocket: nil,
+                hasLiveUSBSocket: {
+                    $0.standardizedFileURL == alpha.standardizedFileURL
+                        || $0.standardizedFileURL == beta.standardizedFileURL
+                },
+            )
+        }
+    }
+
+    @Test func `recovery probe target matches VM by normalized ECID without env socket`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try writeLibraryBundle("alpha", ecid: "0x0011223344556677", in: root)
+        let beta = try writeLibraryBundle("beta", ecid: "0x00AABBCCDDEEFF00", in: root)
+        let library = VPhoneLibrary(root: root)
+
+        let matched = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+            name: nil,
+            explicitECID: "aabbccddeeff00",
+            in: library,
+            environmentUSBSocket: nil,
+            hasLiveUSBSocket: { _ in false },
+        )
+        #expect(matched.vmDir?.standardizedFileURL == beta.standardizedFileURL)
+        #expect(matched.ecidText == "aabbccddeeff00")
+    }
 }

@@ -77,6 +77,21 @@ static void *smp_worker(void *arg) {
     return NULL;
 }
 
+static void smp_stop_secondaries(vphone_smp_t *smp) {
+    atomic_store_explicit(&smp->stop, 1, memory_order_release);
+    vphone_smp_kick_all(smp);
+    for (uint32_t i = 1; i < smp->ncpus; i++) {
+        if (smp->c[i].th_on) {
+            pthread_join(smp->c[i].th, NULL);
+            smp->c[i].th_on = false;
+        }
+    }
+    pthread_mutex_lock(&smp->lock);
+    smp->c[0].created = false;
+    smp->ready = 0;
+    pthread_mutex_unlock(&smp->lock);
+}
+
 vphone_smp_t *vphone_smp_create(uint32_t num_cpus, vphone_smp_run_fn run_fn, void *user_ctx) {
     if (!num_cpus || num_cpus > VPHONE_MAX_AP_CPUS) return NULL;
     vphone_smp_t *smp = calloc(1, sizeof(*smp));
@@ -91,22 +106,37 @@ vphone_smp_t *vphone_smp_create(uint32_t num_cpus, vphone_smp_run_fn run_fn, voi
         atomic_store_explicit(&smp->c[i].state, SMP_OFF, memory_order_relaxed);
         pthread_cond_init(&smp->c[i].wake_cv, NULL);
         smp->c[i].cv_init = true;
-        if (pthread_create(&smp->c[i].th, NULL, smp_worker, &smp->c[i]) != 0) { vphone_smp_destroy(smp); return NULL; }
-        smp->c[i].th_on = true;
     }
-    pthread_mutex_lock(&smp->lock);
-    while (smp->ready < num_cpus - 1) pthread_cond_wait(&smp->ready_cv, &smp->lock);
-    int err = smp->err;
-    pthread_mutex_unlock(&smp->lock);
-    if (err) { vphone_smp_destroy(smp); return NULL; }
     return smp;
 }
 
-void vphone_smp_register_cpu0(vphone_smp_t *smp, hv_vcpu_t vcpu, uint64_t gicr_base) {
-    if (!smp) return;
+int vphone_smp_register_cpu0(vphone_smp_t *smp, hv_vcpu_t vcpu, uint64_t gicr_base) {
+    if (!smp) return -1;
     pthread_mutex_lock(&smp->lock);
     smp->c[0].vcpu = vcpu; smp->c[0].gicr = gicr_base; smp->c[0].created = true;
+    smp->ready = 0;
+    smp->err = 0;
     pthread_mutex_unlock(&smp->lock);
+
+    /* Spawn secondary vCPUs sequentially after cpu0 has created its hv_vcpu_t
+     * so Hypervisor.framework assigns GICR[k] (0x10010000 + k * 0x20000) in
+     * deterministic MPIDR order (cpu0 -> GICR[0], ..., cpuN-1 -> GICR[N-1]). */
+    for (uint32_t i = 1; i < smp->ncpus; i++) {
+        if (pthread_create(&smp->c[i].th, NULL, smp_worker, &smp->c[i]) != 0) {
+            smp_stop_secondaries(smp);
+            return -1;
+        }
+        smp->c[i].th_on = true;
+        pthread_mutex_lock(&smp->lock);
+        while (smp->ready < i) pthread_cond_wait(&smp->ready_cv, &smp->lock);
+        int err = smp->err;
+        pthread_mutex_unlock(&smp->lock);
+        if (err) {
+            smp_stop_secondaries(smp);
+            return -1;
+        }
+    }
+    return 0;
 }
 
 uint64_t vphone_smp_get_gicr(const vphone_smp_t *smp, uint32_t id) {
