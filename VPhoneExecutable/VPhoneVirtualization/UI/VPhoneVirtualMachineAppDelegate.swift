@@ -534,7 +534,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             screenWidth: options.screenWidth,
             screenHeight: options.screenHeight,
         ) {
-            vm.setControlSocketPath(socketPath)
+            vm.setControlSocket(server.boundSocket)
         }
         server.virtualMachine = vm
         server.batteryController = batteryController

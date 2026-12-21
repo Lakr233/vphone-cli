@@ -107,6 +107,7 @@ class VPhoneHostAutomationServer {
     }
 
     let socketPath: String
+    var boundSocket: VPhoneUnixSocket.BoundPath?
     var listenFD: Int32 = -1
     var isStopped = false
     var inFlightTasks: [UUID: Task<Void, Never>] = [:]
