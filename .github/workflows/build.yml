@@ -438,7 +438,7 @@ jobs:
             test-raw-motion \
             test-cellular \
             test-gyroscope \
-            test-hinge-sweep \
+            test-hinge \
             test-bthci \
             test-mach-ports-compat \
             test-x1-task-exceptions \
