@@ -1869,6 +1869,11 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > routing remain unchanged.
 
 > **Device attitude (2026-10-08; guest acceptance pending):**
+> `system-apps-cfw-memory_warning` installs `libvphonememorywarning.dylib` on
+> iOS 18 and later. SystemHook loads it in apps outside system UI services.
+> The active app handles a PID-scoped request on its main queue and acknowledges
+> it after UIKit returns. The request creates no system memory pressure.
+
 > `system-apps-cfw-attitude` in Guest System is selected by both presets on
 > iOS 18+. It adds `/usr/lib/libvphoneattitude.dylib`, loaded by SystemHook
 > into apps, with no system executable, kernel or DSC byte change. Public

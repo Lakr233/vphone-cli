@@ -23,6 +23,7 @@ hook and MISFix filter plists, and the GPU provenance note:
 | Foldable SpringBoard guard | `foldguard/libvphonefoldguard.dylib` |
 | Foldable inner display | `folddisplay/libvphonefolddisplay.dylib` |
 | Device attitude | `attitude/libvphoneattitude.dylib` |
+| UIKit memory warning | `memorywarning/libvphonememorywarning.dylib` |
 | Cellular services | `cellular/libvphonecellular.dylib` |
 | HomePod display identity | `homepoddisplay/libvphonehomepoddisplay.dylib` |
 | HomePod cryptex staging | `cryptexstaging/libvphonecryptexstaging.dylib` |
@@ -128,6 +129,16 @@ only; `make test-hinge` checks the configuration transport, the relay resend
 against stand-in classes and, on a Mac, the dictionaries' serialization round
 trip, size and vendor-defined event, and which client-dispatched events the
 hinge takes.
+
+`system-apps-cfw-memory_warning` installs `libvphonememorywarning.dylib` on
+iOS 18 and later. The guest targets one verified foreground PID. On the main
+queue, the app ignores duplicate requests, requests older than one second
+and requests received while inactive. It calls UIKit only if
+`_performMemoryWarning` has the expected signature and acknowledges the
+request after the handler returns. A two-second timeout means delivery was
+not confirmed. It does not cancel a handler already running. Verified on
+iOS 27.2. Run `make -C VPhoneGuestComponents test-memory-warning` and
+`zsh VPhoneDaemon/Tests/run-memory-warning-tests.sh` on macOS.
 
 `system-apps-cfw-attitude` installs `libvphoneattitude.dylib`, loaded by
 SystemHook into apps. It supplies a stationary Core Motion pose through

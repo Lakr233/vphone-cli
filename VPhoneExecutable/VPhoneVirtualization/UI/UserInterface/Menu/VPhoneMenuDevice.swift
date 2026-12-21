@@ -181,6 +181,10 @@ extension VPhoneMenuController {
         addUDIDItems(to: menu)
         menu.addItem(NSMenuItem.separator())
         addSetupAssistantItem(to: menu)
+        let warning = makeItem("Simulate Memory Warning", action: #selector(simulateMemoryWarning), symbol: "memorychip")
+        warning.isEnabled = false
+        memoryWarningItem = warning
+        menu.addItem(warning)
         // Saved to this machine and read when vphoned next starts in the guest.
         let unlockItem = makeItem("Unlock at Startup", action: #selector(toggleUnlockAtStartup), symbol: "lock.open")
         unlockItem.state = control.unlocksAtStartup ? .on : .off
@@ -406,6 +410,18 @@ extension VPhoneMenuController {
             } else if let current = control.interfaceOrientation {
                 let next = current.turned(clockwise: clockwise)
                 try? await control.rotate(toFirstOf: [next, next.turned(clockwise: clockwise)])
+            }
+        }
+    }
+    @objc func simulateMemoryWarning() {
+        guard memoryWarningItem?.isEnabled == true else { return }
+        memoryWarningItem?.isEnabled = false
+        Task {
+            defer { memoryWarningItem?.isEnabled = control.isConnected && control.guestCapabilities.contains("memory_warning") }
+            do {
+                _ = try await control.call("memory.warning")
+            } catch {
+                VPhoneAlert.present(title: "Simulate Memory Warning", message: error.localizedDescription, style: .warning)
             }
         }
     }

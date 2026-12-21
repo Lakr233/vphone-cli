@@ -132,8 +132,8 @@ struct FirmwarePatchSetCatalogTests {
         }
     }
 
-    @Test(arguments: [FirmwareGuestSystemPatchSet.gyroscope, FirmwareGuestSystemPatchSet.accelerometer, FirmwareGuestSystemPatchSet.attitude])
-    func `Motion sensors follow selection and their deployment target`(identifier: String) throws {
+    @Test(arguments: [FirmwareGuestSystemPatchSet.gyroscope, FirmwareGuestSystemPatchSet.accelerometer, FirmwareGuestSystemPatchSet.attitude, FirmwareGuestSystemPatchSet.memoryWarning])
+    func `Motion sensors and memory warnings follow selection and their deployment target`(identifier: String) throws {
         for base in ["18.6.2", "26.4", "27.0.1"] {
             let plan = try VPhonePatchPlan.resolve(
                 preset: FirmwarePatchSetCatalog.standardPreset,

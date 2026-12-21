@@ -206,6 +206,7 @@ static int vpExecve(const char *path, char *const argv[], char *const envp[]) {
 // The Duo's inner display: published by backboardd, resolved and shown by
 // SpringBoard. See FoldDisplay/libvphonefolddisplay.m.
 #define VP_FOLD_DISPLAY "/usr/lib/libvphonefolddisplay.dylib"
+#define VP_MEMORY_WARNING "/usr/lib/libvphonememorywarning.dylib"
 #define VP_ATTITUDE_HOOK "/usr/lib/libvphoneattitude.dylib"
 #define VP_VIDEO_DECODE_HOOK "/usr/lib/libvphonevideodecode.dylib"
 #define VP_AVFOUNDATION "/System/Library/Frameworks/AVFoundation.framework/AVFoundation"
@@ -373,6 +374,10 @@ __attribute__((constructor)) static void vpLogProcess(void) {
     // AVFoundation (excluding SpringBoard/Preferences).
     if (vpIsAppPath(path) && !isSpringBoard && !isPreferences)
         vpLoadLibrary("signin-fix", VP_SIGNIN_FIX);
+    // An extension or helper nested inside an app is not its UIKit process.
+    const char *app = path ? strstr(path, ".app/") : NULL;
+    if (app && !strchr(app + strlen(".app/"), '/') && !strstr(path, "/System/Library/"))
+        vpLoadLibrary("memory-warning", VP_MEMORY_WARNING);
     if (vpIsAppPath(path) && vpAttitudeAllowsProcess(path))
         vpLoadLibrary("attitude-hook", VP_ATTITUDE_HOOK);
     if (vpIsAppPath(path) && strstr(path, "/Bundle/Application/") && !strstr(path, ".appex/"))
