@@ -55,15 +55,6 @@ shift
 manifest="$destination/manifest.tsv"
 : > "$manifest"
 
-# Avoid macOS /bin/zsh 5.9 async process-substitution (`done < <(...)`) hangs in
-# `zwaitjob` by staging command output in explicit temp files under a trapped dir.
-tmp_dir=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/stage-package-notices.XXXXXX")
-trap '[[ -n ${tmp_dir:-} && -d $tmp_dir ]] && /bin/rm -rf -- "${tmp_dir:?}"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-tree_list="$tmp_dir/ls-tree.nul"
-artifact_list="$tmp_dir/artifacts.nul"
-
 is_notice() {
     local relative=${1:l}
     [[ ${relative:t} == (license*|licence*|copying*|notice*|*third*party*notice*)
@@ -117,8 +108,12 @@ while (( $# )); do
         else
             found=0
             # Read committed blobs, preserving exact pinned bytes and nested paths.
-            /usr/bin/git -C "$checkout" ls-tree -r -z "$revision" > "$tree_list"
-            while IFS= read -r -d '' entry; do
+            # Split NUL-delimited output with zsh `${(0)...}` instead of `read -r -d ''`:
+            # on macOS /bin/zsh, `read -d ''` calls `tcsetattr` on `/dev/tty` even when
+            # stdin is redirected, which stops the script with SIGTTOU when xcodebuild
+            # runs script phases in a background process group under a controlling tty.
+            tree_raw=$(/usr/bin/git -C "$checkout" ls-tree -r -z "$revision")
+            for entry in ${(0)tree_raw}; do
                 metadata=${entry%%$'\t'*}
                 relative=${entry#*$'\t'}
                 [[ $metadata == 100???\ blob\ * ]] || continue
@@ -128,7 +123,7 @@ while (( $# )); do
                 /usr/bin/git -C "$checkout" cat-file blob "$revision:$relative" > "$target"
                 record_notice_file "$identity" "$revision" checkout "$relative" "$target"
                 found=1
-            done < "$tree_list"
+            done
             seen_checkouts[$checkout_key]=$found
         fi
         # Only notice files from this package's downloaded binary targets.
@@ -136,8 +131,8 @@ while (( $# )); do
         artifact=$(package_directory "$packages/artifacts" "$identity") || artifact=''
         if [[ -d $artifact ]]; then
             artifact_found=0
-            /usr/bin/find "$artifact" -type f -print0 > "$artifact_list"
-            while IFS= read -r -d '' file; do
+            artifact_raw=$(/usr/bin/find "$artifact" -type f -print0)
+            for file in ${(0)artifact_raw}; do
                 relative=${file#$artifact/}
                 is_notice "$relative" || continue
                 target="$destination/$identity/$revision/artifacts-${packages:h:t}/$relative"
@@ -146,7 +141,7 @@ while (( $# )); do
                 record_notice_file "$identity" "$revision" "artifacts-${packages:h:t}" "$relative" "$target"
                 found=1
                 artifact_found=1
-            done < "$artifact_list"
+            done
             if (( ! artifact_found )); then
                 printf '%s\t%s\tartifact_missing\t-\t-\n' "$identity" "$revision" >> "$manifest"
             fi

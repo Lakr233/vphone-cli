@@ -15,6 +15,25 @@ print -r -- 'binary payload must stay outside the notice set' > "$packages/artif
 collector="$root/scripts/stage-package-notices.zsh"
 "$collector" "$temporary/notices" "$temporary/pins.json" "$packages"
 "$collector" --check "$temporary/notices" --require-notices
+# Regression: Xcode runs script phases in a background process group while
+# keeping the invoking terminal as controlling tty. In macOS /bin/zsh,
+# `read -d ''` calls tcsetattr(/dev/tty) and stops the job with SIGTTOU.
+/usr/bin/script -q /dev/null /bin/zsh -m -c '
+    "$1" "$2" "$3" "$4" </dev/null &
+    pid=$!
+    for _ in {1..150}; do
+        kill -0 "$pid" 2>/dev/null || break
+        /bin/sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        print -u2 "stage-package-notices.zsh hung in background process group under controlling tty"
+        kill -KILL -"$pid" "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        exit 1
+    fi
+    wait "$pid"
+' -- "$collector" "$temporary/bg-notices" "$temporary/pins.json" "$packages"
+"$collector" --check "$temporary/bg-notices" --require-notices
 [[ $(/usr/bin/stat -f %Lp "$temporary/notices/manifest.tsv") == 644 ]] || {
     print -u2 "Package notice manifest must remain readable after root-owned installation"
     exit 1
