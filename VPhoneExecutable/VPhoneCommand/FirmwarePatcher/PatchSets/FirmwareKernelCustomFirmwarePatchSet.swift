@@ -18,6 +18,8 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
     public static let tvTPROPagers = "kernel-exp-tv_tpro_pagers"
     public static let cssc = "kernel-boot-cssc_emulation"
     public static let x1ExceptionPort = "kernel-boot-x1_exception_port"
+    public static let image4Cryptex1VMA2 = "kernel-cfw-image4_cryptex1_vma2"
+    public static let virtioANEChunking = "kernel-cfw-virtio_ane_chunking"
 
     /// Only applies to an iOS 27 userland.
     private static let ios27 = VPhonePatchApplicability(iOSBase: .major(27))
@@ -308,6 +310,20 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 target: .firmware(.kernelcache),
                 applicability: ios27,
                 bootEssential: true,
+            ),
+            VPhonePatchDeclaration(
+                identifier: image4Cryptex1VMA2,
+                title: "AppleImage4 Cryptex1 MobileAsset FourCCs",
+                summary: "Aligns AppleImage4's VMA2 Cryptex1 MobileAsset chip tags (c1av/c1dv) with the unified tags (c1ma/c1md) an iOS 27 userland personalizes against on the 26.4 kernel, so mobileassetd resolves nonce slot handle 0x5.",
+                target: .firmware(.kernelcache),
+                applicability: VPhonePatchApplicability(iOSBase: .major(27), cloudOS: .release(major: 26, minor: 4)),
+            ),
+            VPhonePatchDeclaration(
+                identifier: virtioANEChunking,
+                title: "VirtIO Neural Engine chunking ABI",
+                summary: "Updates the 26.4 donor AppleVirtIONeuralEngineDevice selector-22 chunking dispatch size (0x1c8 -> 0x2c8) and field offsets (csIdentity +0x221, overWriteFileName +0x2a1) after iOS 27 widened genericFileName from 256 to 512 bytes.",
+                target: .firmware(.kernelcache),
+                applicability: ios27,
             ),
             VPhonePatchDeclaration(
                 identifier: "kernel-cfw-aks_unlock_bag",
