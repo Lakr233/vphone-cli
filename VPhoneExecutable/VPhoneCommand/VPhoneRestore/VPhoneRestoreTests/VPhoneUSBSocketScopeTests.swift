@@ -237,4 +237,16 @@ struct VPhoneUSBSocketScopeTests {
         #expect(FileManager.default.fileExists(atPath: muxPath))
         #expect(VPhoneUSBSocketScope.liveUSBMuxdSocketURL(in: vmDir) == nil)
     }
+
+    @Test func `recoveryProbe with vmDir scopes canonical socket path even before socket exists`() throws {
+        let vmDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vp-probe-scope-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: vmDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vmDir) }
+
+        #expect(VPhoneUSBSocketScope.liveSocketURL(in: vmDir) == nil)
+        #expect(throws: VPhoneRestoreBackendError.recoveryProbeTimedOut(mode: "dfu/recovery")) {
+            _ = try VPhoneRestoreService.recoveryProbe(ecid: nil, timeout: 0, vmDir: vmDir)
+        }
+    }
 }

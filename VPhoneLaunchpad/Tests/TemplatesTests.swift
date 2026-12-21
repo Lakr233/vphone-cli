@@ -321,6 +321,18 @@ struct TemplatesTests {
         var alonePlan = VPhoneLaunchpadCreationPlan(name: "lab-01", buildName: nil, slimming: unslimmed)
         alonePlan.installsBootstrap = true
         precondition(alonePlan.steps.last == .installBootstrap, "Without a template too: \(alonePlan.steps)")
+        for dfuDependent: Step in [.waitDFU, .restore, .stopDFU] {
+            precondition(alonePlan.retryStep(forFailedStep: dfuDependent) == .bootDFU,
+                         "\(dfuDependent) retry must rewind to bootDFU")
+        }
+        for directRetry: Step in [.create, .prepare, .patch, .bootDFU, .installCFW, .firstBoot, .installBootstrap] {
+            precondition(alonePlan.retryStep(forFailedStep: directRetry) == directRetry,
+                         "\(directRetry) retries in place")
+        }
+        var foundTemplatePlan = VPhoneLaunchpadCreationPlan(name: "lab-01", buildName: "template-12345678", slimming: unslimmed)
+        foundTemplatePlan.foundTemplate = true
+        precondition(foundTemplatePlan.retryStep(forFailedStep: .restore) == .restore,
+                     "Plans without bootDFU keep the failed step")
         print("Creation plan tests passed")
     }
 

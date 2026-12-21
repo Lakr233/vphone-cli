@@ -140,15 +140,17 @@ public enum VPhoneProcessRunner {
         return process.terminationStatus
     }
 
+    /// Signals forwarded from this process to the foreground child's process group.
+    private static let foregroundForwardedSignals: [Int32] = [SIGINT, SIGTERM, SIGHUP, SIGQUIT]
+
     /// Run `executable args` as a controlling-terminal FOREGROUND job.
     ///
-    /// Foundation spawns children in a new process group, which leaves them in
-    /// the *background* of the terminal — an interactive program they run (e.g.
-    /// `sudo`) then can't disable echo or read the tty (the password shows and
-    /// isn't delivered). This hands the terminal to the child's group via
-    /// `tcsetpgrp` for the duration, so sudo owns the tty and reads the password
-    /// directly; our process never sees it. Our foreground group is restored on
-    /// return. Falls back to a plain inherited run when there is no tty.
+    /// Spawns the child in its own process group (`POSIX_SPAWN_SETPGROUP`) and
+    /// hands the controlling terminal to it via `tcsetpgrp` when a tty is
+    /// available, restoring our foreground group on return. Stop signals
+    /// (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`) sent to this process are
+    /// forwarded to the child's process group over a `kqueue` so non-TTY
+    /// callers (Launchpad, `--detach`, CI) never orphan the child.
     public static func runForeground(
         _ executable: URL,
         _ args: [String],
@@ -157,73 +159,19 @@ public enum VPhoneProcessRunner {
         echo: Bool = true,
         inheritedFileDescriptors: [Int32] = [],
     ) throws -> Int32 {
-        if !inheritedFileDescriptors.isEmpty {
-            return try runForegroundWithInheritedDescriptors(
-                executable,
-                args,
-                cwd: cwd,
-                env: env,
-                echo: echo,
-                inheritedFileDescriptors: inheritedFileDescriptors,
-            )
-        }
-
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = args
-        if let cwd {
-            process.currentDirectoryURL = cwd
-        }
-        if let env {
-            process.environment = env
-        }
-        // When echo is false, suppress the child's normal output — but it still
-        // becomes the terminal's foreground group below, so an interactive sudo
-        // it runs still prompts/reads via /dev/tty (independent of stdout/stderr).
-        if !echo {
-            let devNull = FileHandle.nullDevice
-            process.standardOutput = devNull
-            process.standardError = devNull
-        }
-
-        var ttyFD = FileHandle.standardInput.fileDescriptor
-        var openedTTY = false
-        if isatty(ttyFD) == 0 {
-            let fd = open("/dev/tty", O_RDWR)
-            guard fd >= 0 else {
-                try process.run()
-                process.waitUntilExit()
-                return process.terminationStatus
-            }
-            ttyFD = fd
-            openedTTY = true
-        }
-
-        let savedFg = tcgetpgrp(ttyFD)
-        // tcsetpgrp from a background group would raise SIGTTOU/SIGTTIN (default:
-        // stop). Ignore them while we juggle the foreground group.
-        let prevTTOU = signal(SIGTTOU, SIG_IGN)
-        let prevTTIN = signal(SIGTTIN, SIG_IGN)
-        defer {
-            signal(SIGTTOU, prevTTOU)
-            signal(SIGTTIN, prevTTIN)
-            if openedTTY {
-                close(ttyFD)
-            }
-        }
-
-        try process.run()
-        _ = tcsetpgrp(ttyFD, process.processIdentifier) // hand the tty to the child
-        process.waitUntilExit()
-        if savedFg > 0 {
-            _ = tcsetpgrp(ttyFD, savedFg)
-        } // take it back
-        return process.terminationStatus
+        try runForegroundWithInheritedDescriptors(
+            executable,
+            args,
+            cwd: cwd,
+            env: env,
+            echo: echo,
+            inheritedFileDescriptors: inheritedFileDescriptors,
+        )
     }
 
-    /// Runs `executable args` via `posix_spawn` so explicitly listed file
-    /// descriptors remain open in the child (Foundation's `Process` uses
-    /// `POSIX_SPAWN_CLOEXEC_DEFAULT` without inheriting extra descriptors).
+    /// Runs `executable args` via `posix_spawn` in its own process group,
+    /// optionally keeping extra file descriptors open in the child and
+    /// forwarding stop signals to the child's process group until it exits.
     private static func runForegroundWithInheritedDescriptors(
         _ executable: URL,
         _ args: [String],
@@ -256,11 +204,68 @@ public enum VPhoneProcessRunner {
             }
         }
 
+        let queue = kqueue()
+        guard queue >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        defer { close(queue) }
+
+        // Ignore forwarded signals in this process *before* posix_spawn so no
+        // signal arriving during spawn can terminate us and orphan the child.
+        // Any signal not already ignored (SIG_DFL or a caught handler, both of
+        // which exec resets to SIG_DFL) is restored to SIG_DFL and unblocked in
+        // the child via POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK so a
+        // caller running on a thread with blocked signals cannot mask forwarded
+        // stop signals in the child; an inherited SIG_IGN stays ignored.
+        var defaults = sigset_t()
+        sigemptyset(&defaults)
+        var childMask = sigset_t()
+        pthread_sigmask(0, nil, &childMask)
+        let sigIgnBits = unsafeBitCast(SIG_IGN, to: Int.self)
+        var previousActions: [(Int32, sigaction)] = []
+        previousActions.reserveCapacity(foregroundForwardedSignals.count)
+        var signalChanges: [kevent] = []
+        signalChanges.reserveCapacity(foregroundForwardedSignals.count)
+        for number in foregroundForwardedSignals {
+            var previous = sigaction()
+            sigaction(number, nil, &previous)
+            previousActions.append((number, previous))
+            if unsafeBitCast(previous.__sigaction_u, to: Int.self) != sigIgnBits {
+                sigaddset(&defaults, number)
+                sigdelset(&childMask, number)
+            }
+            var ignore = sigaction()
+            ignore.__sigaction_u.__sa_handler = SIG_IGN
+            sigaction(number, &ignore, nil)
+            signalChanges.append(kevent(
+                ident: UInt(number),
+                filter: Int16(EVFILT_SIGNAL),
+                flags: UInt16(EV_ADD),
+                fflags: 0,
+                data: 0,
+                udata: nil,
+            ))
+        }
+        defer {
+            for (number, action) in previousActions {
+                var restored = action
+                sigaction(number, &restored, nil)
+            }
+        }
+        guard kevent(queue, signalChanges, Int32(signalChanges.count), nil, 0, nil) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP))
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK),
+        )
         posix_spawnattr_setpgroup(&attributes, 0)
+        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        posix_spawnattr_setsigmask(&attributes, &childMask)
 
         var argv = ([executable.path] + args).map { strdup($0) }
         argv.append(nil)
@@ -315,32 +320,39 @@ public enum VPhoneProcessRunner {
         if hasTTY {
             _ = tcsetpgrp(ttyFD, pid)
         }
-        // Forward SIGINT and SIGTERM to the child's process group while
-        // waiting so signaling vphone-cli (especially without a TTY, such as
-        // under --detach, Launchpad, or CI) cleanly terminates vphone-hv
-        // instead of killing vphone-cli and orphaning the child with a dead
-        // inherited descriptor. Installed after posix_spawn so the child
-        // inherits the caller's original signal dispositions.
-        let childPID = pid
-        let prevINT = signal(SIGINT, SIG_IGN)
-        let prevTERM = signal(SIGTERM, SIG_IGN)
-        let signalQueue = DispatchQueue(label: "com.vphone.process-runner.signal-forward")
-        let forwardSignal: @Sendable (Int32) -> Void = { sig in
-            if kill(-childPID, sig) != 0, errno == ESRCH {
-                _ = kill(childPID, sig)
+        defer {
+            if hasTTY, savedFg > 0 {
+                _ = tcsetpgrp(ttyFD, savedFg)
             }
         }
-        let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: signalQueue)
-        intSource.setEventHandler { forwardSignal(SIGINT) }
-        intSource.resume()
-        let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
-        termSource.setEventHandler { forwardSignal(SIGTERM) }
-        termSource.resume()
-        defer {
-            intSource.cancel()
-            termSource.cancel()
-            signal(SIGINT, prevINT)
-            signal(SIGTERM, prevTERM)
+
+        var childExit = kevent(
+            ident: UInt(pid),
+            filter: Int16(EVFILT_PROC),
+            flags: UInt16(EV_ADD | EV_ONESHOT),
+            fflags: UInt32(NOTE_EXIT),
+            data: 0,
+            udata: nil,
+        )
+        // ESRCH means the child has already exited and only needs to be reaped.
+        var running = kevent(queue, &childExit, 1, nil, 0, nil) == 0
+        while running {
+            var event = kevent()
+            let count = kevent(queue, nil, 0, &event, 1, nil)
+            if count < 0 {
+                if errno == EINTR {
+                    continue
+                }
+                break
+            }
+            if event.filter == Int16(EVFILT_SIGNAL) {
+                let sig = Int32(event.ident)
+                if kill(-pid, sig) != 0, errno == ESRCH {
+                    _ = kill(pid, sig)
+                }
+            } else if event.filter == Int16(EVFILT_PROC) {
+                running = false
+            }
         }
 
         var status: Int32 = 0
@@ -348,9 +360,6 @@ public enum VPhoneProcessRunner {
             if errno != EINTR {
                 break
             }
-        }
-        if hasTTY, savedFg > 0 {
-            _ = tcsetpgrp(ttyFD, savedFg)
         }
         if (status & 0x7f) == 0 {
             return (status >> 8) & 0xff

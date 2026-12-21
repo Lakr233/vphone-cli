@@ -208,14 +208,22 @@ struct VPhoneRecoveryProbeCommand: ParsableCommand {
         abstract: "Wait briefly for a DFU/recovery endpoint; exit 0 if one answered",
     )
 
+    @OptionGroup var lib: VPhoneLibraryOption
+    @Argument(help: "VM name (optional)") var name: String?
     @Option(name: .shortAndLong, help: "Device ECID (hex, 0x optional; default: the only device attached)")
     var ecid: String?
     @Option(name: .shortAndLong, help: "Seconds to keep probing before giving up") var timeout: Int = 2
 
     func run() throws {
+        let target = try VPhoneRestoreOperations.resolveRecoveryProbeTarget(
+            name: name,
+            explicitECID: ecid,
+            in: lib.library,
+        )
         let device = try VPhoneRestoreService.recoveryProbe(
-            ecid: VPhoneRestoreIdentity.parseECID(ecid),
+            ecid: VPhoneRestoreIdentity.parseECID(target.ecidText),
             timeout: timeout,
+            vmDir: target.vmDir,
         )
         // The Python printed nothing at all and its one caller discarded both
         // streams. One line costs that caller nothing and is the difference

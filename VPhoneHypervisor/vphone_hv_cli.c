@@ -84,7 +84,16 @@ static void *cpu0_worker(void *arg) {
     (void)hv_vcpu_set_vtimer_offset(cpu0, vphone_hv_g_boot_cntvct);
     hv_vcpu_set_sys_reg(cpu0, HV_SYS_REG_MPIDR_EL1, 0x80000000ULL);
     hv_ipa_t rbase = 0; hv_gic_get_redistributor_base(cpu0, &rbase);
-    vphone_smp_register_cpu0(vphone_hv_g_smp, cpu0, rbase);
+    if (vphone_smp_register_cpu0(vphone_hv_g_smp, cpu0, rbase) != 0) {
+        hv_vcpu_destroy(cpu0);
+        if (vphone_hv_g_snap_restoring) {
+            if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
+            vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
+        }
+        c0->rc = 1;
+        if (c0->stop_ui) vphone_ui_stop();
+        return NULL;
+    }
     hv_vcpu_set_reg(cpu0, HV_REG_PC, c0->entry_pa);
     hv_vcpu_set_reg(cpu0, HV_REG_CPSR, 0x3c5);
     hv_vcpu_set_reg(cpu0, HV_REG_X0, c0->ba_pa);

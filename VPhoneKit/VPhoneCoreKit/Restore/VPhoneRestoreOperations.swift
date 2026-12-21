@@ -3,6 +3,7 @@ import Foundation
 
 public enum VPhoneRestoreError: Error, Equatable {
     case ecidUnresolved
+    case ambiguousRecoveryProbe([String])
     case noSHSH
     case aeaDecryptFailed(String)
     case aeaStillEncrypted(String)
@@ -21,6 +22,8 @@ extension VPhoneRestoreError: LocalizedError {
         switch self {
         case .ecidUnresolved:
             "ECID not found. Pass --ecid, or restore a VM whose udid-prediction.txt includes one."
+        case let .ambiguousRecoveryProbe(names):
+            "Multiple running VMs expose a USB recovery socket (\(names.joined(separator: ", "))). Pass a VM name or --ecid."
         case .noSHSH:
             "No saved SHSH blob found for this VM. Run `restore --get-shsh` first, or run without --offline."
         case let .aeaDecryptFailed(name):
@@ -58,6 +61,92 @@ public enum VPhoneRestoreOperations {
             return value.isEmpty ? nil : value
         }
         return nil
+    }
+
+    // MARK: - Recovery probe target
+
+    public struct RecoveryProbeTarget: Equatable, Sendable {
+        public let vmDir: URL?
+        public let ecidText: String?
+
+        public init(vmDir: URL?, ecidText: String?) {
+            self.vmDir = vmDir
+            self.ecidText = ecidText
+        }
+    }
+
+    /// Resolve which VM bundle and ECID `vphone-cli recovery-probe` should probe.
+    ///
+    /// - Explicit `name`: always binds to that VM's bundle directory and defaults
+    ///   `ecidText` from its `udid-prediction.txt` when `--ecid` is omitted.
+    /// - Omitted `name` with `VPHONE_USB_SOCKET` already set in the environment
+    ///   (e.g. Launchpad calling `recovery-probe --ecid … --timeout 2`): preserves
+    ///   the environment socket untouched without scanning the library.
+    /// - Omitted `name` without `VPHONE_USB_SOCKET`: resolves a matching VM from
+    ///   `library` by `--ecid` (preferring one with a live `vphone-usb.sock`) or
+    ///   by selecting the unique VM with a live `vphone-usb.sock`.
+    public static func resolveRecoveryProbeTarget(
+        name: String?,
+        explicitECID: String?,
+        in library: VPhoneLibrary,
+        environmentUSBSocket: String? = ProcessInfo.processInfo.environment[VPhoneHypervisorBootPlanner.usbSocketEnvironmentVariable],
+        hasLiveUSBSocket: (URL) -> Bool = { VPhoneHypervisorBootPlanner.liveUSBSocketURL(in: $0) != nil },
+    ) throws -> RecoveryProbeTarget {
+        if let name, !name.isEmpty {
+            let bundle = try library.bundle(named: name)
+            return RecoveryProbeTarget(
+                vmDir: bundle.url,
+                ecidText: resolveECID(explicit: explicitECID, bundle: bundle),
+            )
+        }
+
+        if let environmentUSBSocket, !environmentUSBSocket.isEmpty {
+            return RecoveryProbeTarget(vmDir: nil, ecidText: explicitECID)
+        }
+
+        let bundles = (try? library.bundles()) ?? []
+        if let explicitECID, !explicitECID.isEmpty {
+            if let requested = parseNormalizedECID(explicitECID) {
+                let matching = bundles.filter { bundle in
+                    resolveECID(explicit: nil, bundle: bundle)
+                        .flatMap(parseNormalizedECID) == requested
+                }
+                if let liveMatch = matching.first(where: { hasLiveUSBSocket($0.url) }) {
+                    return RecoveryProbeTarget(vmDir: liveMatch.url, ecidText: explicitECID)
+                }
+                if matching.count == 1 {
+                    return RecoveryProbeTarget(vmDir: matching[0].url, ecidText: explicitECID)
+                }
+            }
+            return RecoveryProbeTarget(vmDir: nil, ecidText: explicitECID)
+        }
+
+        let live = bundles.filter { hasLiveUSBSocket($0.url) }
+        if live.count == 1 {
+            return RecoveryProbeTarget(
+                vmDir: live[0].url,
+                ecidText: resolveECID(explicit: nil, bundle: live[0]),
+            )
+        }
+        if live.count > 1 {
+            throw VPhoneRestoreError.ambiguousRecoveryProbe(live.map(\.name).sorted())
+        }
+        if bundles.count == 1 {
+            return RecoveryProbeTarget(
+                vmDir: bundles[0].url,
+                ecidText: resolveECID(explicit: nil, bundle: bundles[0]),
+            )
+        }
+        return RecoveryProbeTarget(vmDir: nil, ecidText: nil)
+    }
+
+    private static func parseNormalizedECID(_ raw: String) -> UInt64? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("0x") || trimmed.hasPrefix("0X") {
+            trimmed = String(trimmed.dropFirst(2))
+        }
+        guard !trimmed.isEmpty else { return nil }
+        return UInt64(trimmed, radix: 16)
     }
 
     // MARK: - AEA

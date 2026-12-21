@@ -58,19 +58,28 @@ static void *session_cpu0_worker(void *arg) {
         (void)hv_vcpu_set_vtimer_offset(cpu0, vphone_hv_g_boot_cntvct);
         hv_vcpu_set_sys_reg(cpu0, HV_SYS_REG_MPIDR_EL1, 0x80000000ULL);
         hv_ipa_t rbase = 0; hv_gic_get_redistributor_base(cpu0, &rbase);
-        vphone_smp_register_cpu0(vphone_hv_g_smp, cpu0, rbase);
-        hv_vcpu_set_reg(cpu0, HV_REG_PC, s->sptm_entry_pa);
-        hv_vcpu_set_reg(cpu0, HV_REG_CPSR, 0x3c5);
-        hv_vcpu_set_reg(cpu0, HV_REG_X0, s->ba_pa);
-        vphone_hv_ap_vcpu_run(0, cpu0, cpu0_ex, s->sptm_entry_pa, s->ba_pa, &s->vctx);
-        hv_vcpu_destroy(cpu0);
-        if (vphone_hv_snapshot_gic_failed()) {
+        if (vphone_smp_register_cpu0(vphone_hv_g_smp, cpu0, rbase) != 0) {
+            hv_vcpu_destroy(cpu0);
+            if (vphone_hv_g_snap_restoring) {
+                if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
+                vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
+            }
             rc = 1;
-            reason = "gic_restore_failed";
-        } else if (atomic_load_explicit(&vphone_hv_g_reboot_requested, memory_order_acquire)) {
-            reason = "reboot";
-        } else if (atomic_load_explicit(&vphone_hv_g_clean_exit, memory_order_acquire)) {
-            reason = "stopped";
+            reason = "smp_secondary_create_failed";
+        } else {
+            hv_vcpu_set_reg(cpu0, HV_REG_PC, s->sptm_entry_pa);
+            hv_vcpu_set_reg(cpu0, HV_REG_CPSR, 0x3c5);
+            hv_vcpu_set_reg(cpu0, HV_REG_X0, s->ba_pa);
+            vphone_hv_ap_vcpu_run(0, cpu0, cpu0_ex, s->sptm_entry_pa, s->ba_pa, &s->vctx);
+            hv_vcpu_destroy(cpu0);
+            if (vphone_hv_snapshot_gic_failed()) {
+                rc = 1;
+                reason = "gic_restore_failed";
+            } else if (atomic_load_explicit(&vphone_hv_g_reboot_requested, memory_order_acquire)) {
+                reason = "reboot";
+            } else if (atomic_load_explicit(&vphone_hv_g_clean_exit, memory_order_acquire)) {
+                reason = "stopped";
+            }
         }
     }
     atomic_store_explicit(&vphone_hv_g_wd_fired, 1, memory_order_release);

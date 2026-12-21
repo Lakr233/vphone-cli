@@ -186,9 +186,13 @@ final class VPhoneLaunchpadCreationPipeline {
         statuses[step] ?? .pending
     }
 
-    /// The step a retry starts from: the one that failed.
+    /// The step a retry starts from: the failed step, or `bootDFU` when a step
+    /// that depended on the torn-down DFU process failed.
     var failedStep: Step? {
-        steps.first { statuses[$0] == .failed }
+        guard let failed = steps.first(where: { statuses[$0] == .failed }) else {
+            return nil
+        }
+        return plan.retryStep(forFailedStep: failed)
     }
 
     /// The machine a step works on.
@@ -307,6 +311,7 @@ final class VPhoneLaunchpadCreationPipeline {
                 if let detail = failure?.detail, plan.buildsTemplate(step) || step == .findTemplate || step == .cloneTemplate || step == .applyGuestPatches {
                     append("  \(detail.replacingOccurrences(of: "\n", with: "\n  "))")
                 }
+                await stopFailedDFU(at: step)
                 await library?.refresh()
                 return
             }
@@ -511,6 +516,12 @@ final class VPhoneLaunchpadCreationPipeline {
             }
 
         case .bootDFU:
+            try await stopIfRunning(target, commandLine: commandLine)
+            let identity = bundle.appendingPathComponent("udid-prediction.txt")
+            // Remove any previous run's prediction so the readiness check waits
+            // for this DFU launch (config.plist preserves the ECID and vphone-hv
+            // rewrites udid-prediction.txt once the new DFU boot starts).
+            try? FileManager.default.removeItem(at: identity)
             let arguments = ["vm", "launch", name, "--dfu"] + library
             append("$ \(VPhoneLaunchpadCommandLine.display(arguments))")
             dfuPanicked = false
@@ -523,7 +534,6 @@ final class VPhoneLaunchpadCreationPipeline {
                     Task { @MainActor in self?.dfuPanicked = true }
                 }
             }
-            let identity = bundle.appendingPathComponent("udid-prediction.txt")
             for _ in 0 ..< 30 {
                 if FileManager.default.fileExists(atPath: identity.path) {
                     return
@@ -894,6 +904,27 @@ final class VPhoneLaunchpadCreationPipeline {
         let arguments = ["vm", "stop", target.name, "--timeout", "20"] + target.libraryArguments
         append("$ \(VPhoneLaunchpadCommandLine.display(arguments))")
         try await commandLine.runChecked(arguments, onLine: { [log] line in log.write(line) })
+    }
+
+    /// Stops any DFU VM started by this pipeline before refreshing library
+    /// state after a failure or cancellation so `vphone-hv` is not left holding
+    /// the disk or stale DFU state into a retry.
+    private func stopFailedDFU(at step: Step) async {
+        let hadDFU = dfu != nil
+        if let runningDFU = dfu {
+            runningDFU.interrupt()
+            runningDFU.terminate()
+            dfu = nil
+        }
+        let isDFUStep = step == .bootDFU || step == .waitDFU || step == .restore || step == .stopDFU
+        guard hadDFU || isDFUStep,
+              let commandLine = bundles.commandLine(version: options.bundleVersion)
+        else {
+            return
+        }
+        let target = path(for: step)
+        let arguments = ["vm", "stop", target.name, "--timeout", "10"] + target.libraryArguments
+        _ = try? await commandLine.run(arguments, recordInHistory: false)
     }
 
     /// Boots with a window, as `vm create` does, and waits for vphoned to
