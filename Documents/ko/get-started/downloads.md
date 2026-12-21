@@ -96,9 +96,9 @@ Launchpad와 같은 시리즈의 `VPhone.bundle`을 사용하세요. 시리즈�
 
 ## 2.x 버전
 
-3.0은 M3 이상의 Mac에서만 실행됩니다. M1 또는 M2 Mac에서는 2.x를 계속 사용하세요. 2.x 릴리스는 각 릴리스의 Launchpad 및 `VPhone.bundle`과 함께 [릴리스 페이지](https://github.com/Lakr233/vphone-cli/releases)에 그대로 남아 있으며, [2.21 설명서의 호스트 설정](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/ko/get-started/host-setup.md)에 있는 SIP 설정이 필요합니다.
+3.0과 3.1은 M3 이상의 Mac에서만 실행되며, 이후 릴리스는 M2에서도 실행됩니다. M1 Mac에서는 2.x를 계속 사용하세요. 2.x 릴리스는 각 릴리스의 Launchpad 및 `VPhone.bundle`과 함께 [릴리스 페이지](https://github.com/Lakr233/vphone-cli/releases)에 그대로 남아 있으며, [2.21 설명서의 호스트 설정](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/ko/get-started/host-setup.md)에 있는 SIP 설정이 필요합니다.
 
-2.x에서 만든 머신은 M3 이상의 Mac에서 3.0으로 부팅됩니다. Launchpad에서는 먼저 각 머신을 3.0 번들에 연결하세요(`vphone-launchpad-cli vm set-bundle <name> <version>`). Launchpad는 2.x 번들에 연결된 머신을 시작하지 않습니다. 2.x에서 Apple의 부트 ROM을 사용하도록 설정한 머신은 대신 번들의 OpenAVB와 OpenSEP로 시작합니다. 3.0에서 더 이상 제공하지 않는 `bridged` 네트워크로 설정한 머신은 NAT로 실행되며 주소는 DHCP로 받습니다. 템플릿은 시리즈별로 보관되므로 3.0은 2.x 템플릿을 다시 사용하지 않습니다. 기기와 iOS 버전마다 처음 만드는 머신이 새 템플릿을 빌드합니다.
+2.x에서 만든 머신은 3.x가 지원하는 모든 Mac에서 3.x로 부팅됩니다. Launchpad에서는 먼저 각 머신을 3.0 번들에 연결하세요(`vphone-launchpad-cli vm set-bundle <name> <version>`). Launchpad는 2.x 번들에 연결된 머신을 시작하지 않습니다. 2.x에서 Apple의 부트 ROM을 사용하도록 설정한 머신은 대신 번들의 OpenAVB와 OpenSEP로 시작합니다. 3.0에서 더 이상 제공하지 않는 `bridged` 네트워크로 설정한 머신은 NAT로 실행되며 주소는 DHCP로 받습니다. 템플릿은 시리즈별로 보관되므로 3.0은 2.x 템플릿을 다시 사용하지 않습니다. 기기와 iOS 버전마다 처음 만드는 머신이 새 템플릿을 빌드합니다.
 
 ## 1.x 버전
 

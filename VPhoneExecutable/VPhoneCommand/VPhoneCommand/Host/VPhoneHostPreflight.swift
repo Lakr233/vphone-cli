@@ -1,6 +1,5 @@
 import ArgumentParser
 import Foundation
-import Hypervisor
 import VPhoneCoreKit
 
 /// The launch gate shared by direct boot, VM-library boot and `vm create`. It
@@ -32,26 +31,29 @@ enum VPhoneHostPreflight {
             throw Refusal("This Mac is running inside a VM, so \(name) cannot start a guest. Run it on a macOS host that is not itself a VM.")
         }
         guard chipRunsGuests() else {
-            throw Refusal("\(name) needs an Apple M3 chip or newer, which this Mac does not have. On M1 and M2, use a vphone 2.x release.")
+            throw Refusal("\(name) needs an Apple M2 chip or newer, which this Mac does not have. On M1, use a vphone 2.x release.")
         }
         return try VPhoneGuestLaunchPlanner()
     }
 
-    /// False only when Hypervisor.framework answers that this chip has no
-    /// nested EL2 (FEAT_NV2), which Apple M3 and newer have. The query needs
-    /// no entitlement: an unsigned probe got the answer on an M4 (macOS 27.2).
-    /// The maximum IPA size comes from the same capability read, so its
-    /// success shows that "no" is the chip's answer rather than a failed read;
-    /// when the read fails, this stays out of the way and `vphone-hv` reports
-    /// what it finds.
+    /// False only on the Apple chips `vphone-hv` has not been run on: the A12Z
+    /// of the Developer Transition Kit and M1 with its Pro, Max and Ultra parts.
+    /// `vphone-hv` runs the guest at EL1 and never enables nested EL2, so it
+    /// does not need FEAT_NV2 (M3 and newer); on M2 a restore and a full iOS
+    /// boot to the Home Screen were checked. Any other family passes, so a chip
+    /// newer than this build does too. When `hw.cpufamily` cannot be read, this
+    /// stays out of the way and `vphone-hv` reports what it finds.
     static func chipRunsGuests() -> Bool {
-        var supported = false
-        guard hv_vm_config_get_el2_supported(&supported) == HV_SUCCESS, !supported else {
-            return true
-        }
-        var ipaBits: UInt32 = 0
-        return hv_vm_config_get_max_ipa_size(&ipaBits) != HV_SUCCESS
+        var family: UInt32 = 0
+        var size = MemoryLayout<UInt32>.size
+        guard sysctlbyname("hw.cpufamily", &family, &size, nil, 0) == 0 else { return true }
+        return !familiesBeforeM2.contains(family)
     }
+
+    static let familiesBeforeM2: Set<UInt32> = [
+        UInt32(CPUFAMILY_ARM_VORTEX_TEMPEST),
+        UInt32(CPUFAMILY_ARM_FIRESTORM_ICESTORM),
+    ]
 }
 
 struct VPhoneHostCommand: ParsableCommand {
@@ -66,7 +68,7 @@ struct VPhoneHostPreflightCommand: ParsableCommand {
         commandName: "preflight",
         abstract: "Check whether vphone-hv can start a guest on this Mac",
         discussion: """
-        Checks for macOS 15.2 or later, a Mac that is not itself a VM, an Apple M3 chip or \
+        Checks for macOS 15.2 or later, a Mac that is not itself a VM, an Apple M2 chip or \
         newer, and a vphone-hv beside this command that carries the hypervisor entitlement.
         """,
     )

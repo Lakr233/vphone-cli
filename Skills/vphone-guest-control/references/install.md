@@ -14,9 +14,9 @@ already shows as done. Steps 1 and 2 happen once per Mac, by the Mac's owner.
 
 ## Host requirements
 
-- Apple Silicon M3 or newer (checked on M3, M4, M5 and M6), macOS 15.2 or
+- Apple Silicon M2 or newer (checked on M2, M3, M4, M5 and M6), macOS 15.2 or
   newer, on a physical Mac. `vphone-hv`, the VM process, does not run inside
-  another macOS VM. 3.0 does not run on M1 or M2: those Macs stay on a 2.x
+  another macOS VM. 3.x does not run on M1: those Macs stay on a 2.x
   release (still downloadable), with the SIP setup in that release's manual.
   Tell the owner instead of trying 3.0 there.
 - SIP stays fully enabled. `vphone-hv` uses Apple's public

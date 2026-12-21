@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: vphone
   text: Mac で仮想 iPhone を動かす
-  tagline: Apple Silicon（M3 以降）上で、SIP を完全に有効にしたまま Hypervisor.framework で iOS と cloudOS を実行します。セキュリティ研究、リバースエンジニアリング、デバッグ向けです。
+  tagline: Apple Silicon（M2 以降）上で、SIP を完全に有効にしたまま Hypervisor.framework で iOS と cloudOS を実行します。セキュリティ研究、リバースエンジニアリング、デバッグ向けです。
   actions:
     - theme: brand
       text: クイックスタート

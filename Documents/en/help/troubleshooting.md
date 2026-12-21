@@ -4,13 +4,13 @@ Find the symptom or error message you see, then follow the fix under it. For net
 
 ## `host preflight` fails, or the VM does not start
 
-vphone runs only on a physical Mac with an M3 chip or newer and macOS 15.2 or newer. Run the preflight from the `VPhone.bundle` you use:
+vphone runs only on a physical Mac with an M2 chip or newer and macOS 15.2 or newer. Run the preflight from the `VPhone.bundle` you use:
 
 ```sh
 vphone-cli host preflight
 ```
 
-It names what is missing. `vphone-hv` cannot run on a Mac with M1 or M2 or inside a macOS VM. On M1 and M2, use a 2.x release; see [Downloads](../get-started/downloads.md#version-2x). A `vphone-hv` without its `com.apple.security.hypervisor` entitlement comes from a damaged or re-signed bundle; install the bundle again.
+It names what is missing. `vphone-hv` does not start on a Mac with M1 or inside a macOS VM. On M1, use a 2.x release; see [Downloads](../get-started/downloads.md#version-2x). A `vphone-hv` without its `com.apple.security.hypervisor` entitlement comes from a damaged or re-signed bundle; install the bundle again.
 
 ## `vm create` printed vphoned success, but no VM is running
 

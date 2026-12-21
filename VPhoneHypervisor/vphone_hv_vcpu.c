@@ -2005,11 +2005,19 @@ void vphone_hv_probe_hw_scratch_regs(void) {
             hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGBCR5_EL1, 0ULL);
         }
         int exits = 0;
-        for (int i = 0; i < 8 && exits < 2; i++) {
+        for (int i = 0; i < 32 && exits < 2; i++) {
             if (hv_vcpu_run(v) != HV_SUCCESS) break;
             if (ex->reason == HV_EXIT_REASON_CANCELED) continue;
             if (ex->reason == HV_EXIT_REASON_EXCEPTION && ((ex->exception.syndrome >> 26) & 0x3fU) == 0x16U) {
                 exits++;
+                continue;
+            }
+            if (ex->reason == HV_EXIT_REASON_EXCEPTION && ((ex->exception.syndrome >> 26) & 0x3fU) == 0x18U) {
+                /* A register that traps cannot hold guest state without an exit. Step over the
+                 * access and leave its destination zero, so that register alone fails its check. */
+                uint64_t pc = 0;
+                hv_vcpu_get_reg(v, HV_REG_PC, &pc);
+                hv_vcpu_set_reg(v, HV_REG_PC, pc + 4U);
                 continue;
             }
             break;

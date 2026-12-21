@@ -4,13 +4,13 @@
 
 ## `host preflight`가 실패하거나 가상 머신이 시작되지 않음
 
-vphone은 M3 칩 이상과 macOS 15.2 이상을 갖춘 물리 Mac에서만 실행됩니다. 사용하는 `VPhone.bundle`에서 사전 점검을 실행하세요.
+vphone은 M2 칩 이상과 macOS 15.2 이상을 갖춘 물리 Mac에서만 실행됩니다. 사용하는 `VPhone.bundle`에서 사전 점검을 실행하세요.
 
 ```sh
 vphone-cli host preflight
 ```
 
-무엇이 부족한지 알려 줍니다. `vphone-hv`는 M1이나 M2 Mac 또는 macOS 가상 머신 안에서 실행할 수 없습니다. M1과 M2에서는 2.x 릴리스를 사용하세요. [다운로드](../get-started/downloads.md#2x-버전)를 참고하세요. `com.apple.security.hypervisor` 권한이 없는 `vphone-hv`는 손상되었거나 다시 서명된 번들에서 나온 것입니다. 번들을 다시 설치하세요.
+무엇이 부족한지 알려 줍니다. `vphone-hv`는 M1 Mac 또는 macOS 가상 머신 안에서 실행할 수 없습니다. M1에서는 2.x 릴리스를 사용하세요. [다운로드](../get-started/downloads.md#2x-버전)를 참고하세요. `com.apple.security.hypervisor` 권한이 없는 `vphone-hv`는 손상되었거나 다시 서명된 번들에서 나온 것입니다. 번들을 다시 설치하세요.
 
 ## `vm create`가 vphoned 성공을 출력했지만 실행 중인 가상 머신이 없음
 
