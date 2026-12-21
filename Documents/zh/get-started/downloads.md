@@ -96,9 +96,9 @@
 
 ## 2.x 版本
 
-3.0 只能在搭载 M3 或更新芯片的 Mac 上运行。搭载 M1 或 M2 的 Mac 请继续使用 2.x：2.x 版本连同其 Launchpad 和 `VPhone.bundle` 仍保留在[版本页面](https://github.com/Lakr233/vphone-cli/releases)上，并需要按 [2.21 手册中的宿主机设置](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/zh/get-started/host-setup.md)放宽 SIP。
+3.0 和 3.1 只能在搭载 M3 或更新芯片的 Mac 上运行，之后的版本也能在 M2 上运行。搭载 M1 的 Mac 请继续使用 2.x：2.x 版本连同其 Launchpad 和 `VPhone.bundle` 仍保留在[版本页面](https://github.com/Lakr233/vphone-cli/releases)上，并需要按 [2.21 手册中的宿主机设置](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/zh/get-started/host-setup.md)放宽 SIP。
 
-2.x 创建的虚拟机能在搭载 M3 或更新芯片的 Mac 上用 3.0 启动。在 Launchpad 中，请先把每台虚拟机绑定到 3.0 的 bundle（`vphone-launchpad-cli vm set-bundle <name> <version>`）；Launchpad 不会启动绑定到 2.x bundle 的虚拟机。2.x 设为使用 Apple 启动 ROM 的虚拟机会改用 bundle 自带的 OpenAVB 和 OpenSEP 启动。设为 `bridged` 网络的虚拟机会改用 NAT，并通过 DHCP 获取地址；3.0 已不再提供桥接网络。模板按系列区分，3.0 不会复用 2.x 的模板：为每种设备和 iOS 版本创建第一台虚拟机时，会构建一个新模板。
+2.x 创建的虚拟机能在 3.x 所支持的任何 Mac 上用 3.x 启动。在 Launchpad 中，请先把每台虚拟机绑定到 3.0 的 bundle（`vphone-launchpad-cli vm set-bundle <name> <version>`）；Launchpad 不会启动绑定到 2.x bundle 的虚拟机。2.x 设为使用 Apple 启动 ROM 的虚拟机会改用 bundle 自带的 OpenAVB 和 OpenSEP 启动。设为 `bridged` 网络的虚拟机会改用 NAT，并通过 DHCP 获取地址；3.0 已不再提供桥接网络。模板按系列区分，3.0 不会复用 2.x 的模板：为每种设备和 iOS 版本创建第一台虚拟机时，会构建一个新模板。
 
 ## 1.x 版本
 

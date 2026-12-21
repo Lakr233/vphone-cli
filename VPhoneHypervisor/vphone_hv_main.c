@@ -477,17 +477,19 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             os_release(vcfg);
         }
     }
-    vphone_hv_probe_hw_scratch_regs();
-    if (vphone_hv_g_snap_restoring && vphone_hv_g_snapshot_load_dir &&
-        vphone_hv_snapshot_preflight(vphone_hv_g_snapshot_load_dir, err_buf, err_cap) != 0) {
-        goto fail;
-    }
     hv_gic_config_t gcfg = hv_gic_config_create();
     hv_gic_config_set_distributor_base(gcfg, VPHONE_GICD_BASE); hv_gic_config_set_redistributor_base(gcfg, VPHONE_GICR_BASE);
     hv_gic_config_set_msi_region_base(gcfg, VPHONE_GICM_BASE); hv_gic_config_set_msi_interrupt_range(gcfg, VPHONE_GICM_SPI_BASE, VPHONE_GICM_SPI_COUNT);
     hv_return_t gic_rc = hv_gic_create(gcfg);
     os_release(gcfg);
     if (gic_rc != HV_SUCCESS) { vphone_hv_set_err(err_buf, err_cap, "hv_gic_create failed"); goto fail; }
+    /* Probe with the GIC in place: creating it changes which EL1 registers trap. On M2,
+     * MDCCINT_EL1 keeps its value without a GIC but traps (EC 0x18) once one exists. */
+    vphone_hv_probe_hw_scratch_regs();
+    if (vphone_hv_g_snap_restoring && vphone_hv_g_snapshot_load_dir &&
+        vphone_hv_snapshot_preflight(vphone_hv_g_snapshot_load_dir, err_buf, err_cap) != 0) {
+        goto fail;
+    }
     {
         uint64_t shadow_ipa = vphone_hv_g_dram_base + vphone_hv_g_dram_size;
         vphone_shadow_t *sh = vphone_shadow_create(
@@ -594,7 +596,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             }
         }
     }
-    if (vphone_hv_g_use_pg && (!vphone_hv_g_dfu_mode || !vphone_hv_g_headless)) {
+    if (vphone_hv_g_use_pg) {
         if (vphone_hv_g_snap_restoring) {
             char pgp[1024], iop[1024];
             snprintf(pgp, sizeof(pgp), "%s/pg.bin", vphone_hv_g_snapshot_load_dir);

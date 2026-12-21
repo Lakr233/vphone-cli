@@ -27,6 +27,15 @@ extension GuestAPI {
             return ["pid": pid, "signal": name]
         case .memoryJetsam:
             return try jetsamSnapshot()
+        case .memoryWarning:
+            guard GuestMemoryWarning.installed else {
+                throw GuestAPIError.unavailable("The memory warning patch is not installed.")
+            }
+            guard let app = try? verifiedForeground(), app.verified, app.bundle != springboardBundle else {
+                throw GuestAPIError.unavailable("Open an app before simulating a memory warning.")
+            }
+            try GuestMemoryWarning.send(pid: app.pid)
+            return ["bundle_id": app.bundle, "pid": app.pid]
         case .memoryPressure:
             return ["memory": memoryPressure()]
         }

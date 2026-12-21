@@ -51,7 +51,7 @@ BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
 BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
 BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
 
-.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-code-copies test-blkio blkbench
+.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-sep-mbox test-code-copies test-nvram-bank test-blkio blkbench
 
 all: $(LIB) $(TARGET)
 
@@ -123,6 +123,12 @@ test-shadow-tlbi: $(LIB)
 		Tests/ShadowTLBITests.c $(LIB) $(LDFLAGS) -o $(OUT)/ShadowTLBITests
 	@$(OUT)/ShadowTLBITests
 
+test-sep-mbox: $(LIB)
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/SepMboxTests.c $(LIB) $(LDFLAGS) -o $(OUT)/SepMboxTests
+	@$(OUT)/SepMboxTests
+
 test-code-copies:
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -g -fsanitize=address,undefined -std=c11 -mmacosx-version-min=15.2 \
@@ -130,9 +136,15 @@ test-code-copies:
 		Tests/CodeCopyTests.c vphone_hv_shadow.c -o $(OUT)/CodeCopyTests
 	@$(OUT)/CodeCopyTests
 
+test-nvram-bank: $(LIB)
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/NvramBankTests.c $(LIB) $(LDFLAGS) -o $(OUT)/NvramBankTests
+	@$(OUT)/NvramBankTests
+
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
-	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/CodeCopyTests $(OUT)/snapshot_tests \
+	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/NvramBankTests $(OUT)/snapshot_tests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
 	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM)
 

@@ -127,6 +127,7 @@ logs.crashes	VPhoneDaemon/Daemon/GuestAPI+Log.swift#executeLog
 logs.syslog	VPhoneDaemon/Daemon/GuestAPI+Log.swift#executeLog
 memory.jetsam	icli:IcliSystem/Jetsam.swift#jetsamSnapshot
 memory.pressure	VPhoneDaemon/Daemon/GuestAPI+Process.swift#executeProcess
+memory.warning	VPhoneDaemon/Daemon/GuestAPI+Process.swift#executeProcess
 methods.list	VPhoneDaemon/Daemon/GuestMethodSpec.swift#catalog
 motion.accelerometer.get	VPhoneDaemon/Daemon/GuestAPI+Attitude.swift#executeVector
 motion.accelerometer.set	VPhoneDaemon/Daemon/GuestAPI+Attitude.swift#executeVector

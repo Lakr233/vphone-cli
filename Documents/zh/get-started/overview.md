@@ -19,7 +19,7 @@ vphone-cli 在 Apple Silicon Mac 上运行 iOS 与 cloudOS，适用于安全研�
 
 ## 系统要求
 
-- 一台搭载 M3 或更新芯片的实体 Apple Silicon Mac，运行 macOS 15.2 或更新版本。无法在 macOS 虚拟机中使用。搭载 M1 或 M2 的 Mac 请使用 2.x 版本，见[下载](downloads.md#2x-版本)。
+- 一台搭载 M2 或更新芯片的实体 Apple Silicon Mac，运行 macOS 15.2 或更新版本。无法在 macOS 虚拟机中使用。搭载 M1 的 Mac 请使用 2.x 版本，见[下载](downloads.md#2x-版本)。
 - 足够的磁盘空间。每台虚拟机默认使用 64 GB 虚拟磁盘，固件另外占用空间。
 - 网络连接。恢复系统时需要在线获取签名票据。
 - 无需更改宿主机安全设置。SIP 保持完全启用，不用进入 macOS 恢复环境。请参阅[宿主机设置](host-setup.md)。

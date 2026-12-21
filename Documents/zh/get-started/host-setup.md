@@ -4,15 +4,15 @@
 
 ## 系统要求
 
-- 一台搭载 M3 或更新芯片的 Apple Silicon Mac。vphone 已在 M3、M4、M5 和 M6 上验证。
+- 一台搭载 M2 或更新芯片的 Apple Silicon Mac。vphone 已在 M2、M3、M4、M5 和 M6 上验证。
 - macOS 15.2 或更新版本。
 - 一台实体 Mac。`vphone-hv` 无法在 macOS 虚拟机中运行。
 
 无需更改任何宿主机安全设置：不用进入 macOS 恢复环境，不用运行 `csrutil`，也不用设置 boot-args。
 
-## 搭载 M1 或 M2 的 Mac
+## 搭载 M1 的 Mac
 
-vphone 3.0 无法在 M1 或 M2 上运行。这些 Mac 请继续使用 2.x 版本。2.x 版本仍可下载，请参阅[下载](downloads.md#2x-版本)。它们需要放宽 SIP，具体见 [2.21 手册中的宿主机设置](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/zh/get-started/host-setup.md)。
+vphone 3.x 不会在 M1 上启动，它尚未在 M1 上测试过。这些 Mac 请继续使用 2.x 版本。2.x 版本仍可下载，请参阅[下载](downloads.md#2x-版本)。它们需要放宽 SIP，具体见 [2.21 手册中的宿主机设置](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/zh/get-started/host-setup.md)。
 
 ## 检查这台 Mac
 
@@ -24,7 +24,7 @@ vphone 3.0 无法在 M1 或 M2 上运行。这些 Mac 请继续使用 2.x 版本
 vphone-cli host preflight
 ```
 
-如果这台 Mac 搭载 M1 或 M2 芯片、运行的 macOS 早于 15.2、它本身是虚拟机，或者 `vphone-hv` 缺少授权，预检会失败。
+如果这台 Mac 搭载 M1 芯片、运行的 macOS 早于 15.2、它本身是虚拟机，或者 `vphone-hv` 缺少授权，预检会失败。
 
 ## 管理员密码
 

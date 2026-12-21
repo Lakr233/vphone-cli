@@ -31,6 +31,7 @@ extension GuestAPI {
         "libvphoneaccelerometer.dylib",
         "libvphoneattitude.dylib",
         "libvphonecellular.dylib",
+        "libvphonememorywarning.dylib",
     ]
     /// Must match `VPhoneGuestEnvironment.selectedLibraries`: the VM's patch selection owns these.
     static let environmentSelectedLibraries: Set = [
@@ -38,6 +39,7 @@ extension GuestAPI {
         "libprefsfix.dylib", "libsigninfix.dylib", "libvphoneios17desktop.dylib", "libvphoneios16migration.dylib", "libvphoneios16desktop.dylib",
         "libvphonegyro.dylib", "libvphoneaccelerometer.dylib", "libvphoneattitude.dylib",
         "libvphonecellular.dylib",
+        "libvphonememorywarning.dylib",
         "libvphonehinge.dylib", "libvphonebthci.dylib", "libvphonefoldguard.dylib", "libvphonefolddisplay.dylib",
     ]
     static let environmentStaging = "/var/root/Library/Caches/vphone-environment"
