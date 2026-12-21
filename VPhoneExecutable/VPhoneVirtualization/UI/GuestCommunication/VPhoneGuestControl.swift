@@ -138,6 +138,8 @@ final class VPhoneGuestControl {
     /// screen unturned.
     static let orientationHold: Duration = .seconds(5)
     @ObservationIgnored var orientationExpiry: Task<Void, Never>?
+    /// Display replies issued before a disconnect can arrive after it.
+    @ObservationIgnored private(set) var connectionGeneration: UInt64 = 0
 
 
     /// True while a menu rotation waits for the guest, so the poll does not
@@ -238,16 +240,17 @@ final class VPhoneGuestControl {
             let response: VPhoneHTTPResponse
             do {
                 response = try await http(method: "GET", path: "/v1/health")
-            } catch where isConnected {
-                // The vphoned of 2.16.0 and 2.16.1 refuses a connection whose
-                // request arrives while it checks its send buffer, about one
-                // in ten, until this probe has replaced it. Try once more
-                // before the guest counts as gone, which refuses every call
-                // until the next probe.
+            } catch where isConnected && !Task.isCancelled {
+                // Older vphoned builds can refuse a connection while checking
+                // their send buffer. Retry once before marking a connected
+                // guest unavailable. State-changing RPCs are not retried.
                 response = try await http(method: "GET", path: "/v1/health")
             }
-            guard response.status == 200,
-                  let info = try JSONSerialization.jsonObject(with: response.body) as? [String: Any],
+            try Task.checkCancellation()
+            guard response.status == 200 else {
+                throw ControlError.protocolError("GET /v1/health returned HTTP \(response.status)")
+            }
+            guard let info = try JSONSerialization.jsonObject(with: response.body) as? [String: Any],
                   info["api_version"] as? Int == 1
             else {
                 throw ControlError.protocolError("incompatible guest API")
@@ -261,6 +264,7 @@ final class VPhoneGuestControl {
                 try await createDirectory(path: "/var/root/Library/Caches")
                 try await uploadFile(path: "/var/root/Library/Caches/vphoned.next", data: data)
                 _ = try await call("agent.apply_update", params: ["sha256": hash])
+                guard !Task.isCancelled else { return }
                 setDisconnected()
                 return
             }
@@ -284,9 +288,8 @@ final class VPhoneGuestControl {
                 isSetupAssistantPending = setupPending
             }
             if !isConnected {
+                cancelOrientationExpiry()
                 isConnected = true
-                orientationExpiry?.cancel()
-                orientationExpiry = nil
                 print("[control] connected to vphoned HTTP API (iOS \(guestIOSVersion ?? "?"))")
                 onConnect?(guestCapabilities)
                 let instance = info["instance"] as? String
@@ -316,6 +319,7 @@ final class VPhoneGuestControl {
                 }
             }
         } catch {
+            guard !Task.isCancelled else { return }
             // A probe sent before a pause goes unanswered until the socket
             // times out, and its retry is refused as paused. Neither says the
             // guest has gone: counting it so would turn a stop of the paused
@@ -334,11 +338,12 @@ final class VPhoneGuestControl {
         else { return }
         let wasConnected = isConnected
         isConnected = false
+        connectionGeneration &+= 1
         guestCapabilities = []
         guestIPAddress = nil
         onGuestIPAddressChange?(nil)
         guestIOSVersion = nil
-        orientationExpiry?.cancel()
+        cancelOrientationExpiry()
         orientationExpiry = Task { [weak self] in
             try? await Task.sleep(for: Self.orientationHold)
             guard !Task.isCancelled, let self, !isConnected else { return }
