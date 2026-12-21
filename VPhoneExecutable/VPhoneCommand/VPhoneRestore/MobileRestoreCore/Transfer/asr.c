@@ -30,6 +30,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <poll.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <libimobiledevice/libimobiledevice.h>
 
@@ -179,16 +180,54 @@ int asr_send(asr_client_t asr, plist_t data)
 	return 0;
 }
 
-/* Wait up to 100 ms for the connection to take more data. */
-static void asr_wait_writable(asr_client_t asr)
+/* Wait up to 100 ms for the connection to take more data.
+ * Returns 0 if the socket is still alive (or fd is unavailable), or -1 if
+ * poll or SO_ERROR reports a peer disconnect or socket error. */
+static int asr_wait_writable(asr_client_t asr, short* out_revents, int* out_so_err)
 {
-	int fd = -1;
-	if (idevice_connection_get_fd(asr->connection, &fd) == IDEVICE_E_SUCCESS && fd >= 0) {
-		struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
-		poll(&pfd, 1, 100);
-	} else {
-		usleep(100000);
+	if (out_revents) {
+		*out_revents = 0;
 	}
+	if (out_so_err) {
+		*out_so_err = 0;
+	}
+
+	int fd = -1;
+	if (idevice_connection_get_fd(asr->connection, &fd) != IDEVICE_E_SUCCESS || fd < 0) {
+		usleep(100000);
+		return 0;
+	}
+
+	struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+	int pret = poll(&pfd, 1, 100);
+	if (pret < 0) {
+		if (errno == EINTR || errno == EAGAIN) {
+			return 0;
+		}
+		if (out_so_err) {
+			*out_so_err = errno;
+		}
+		return -1;
+	}
+
+	int so_err = 0;
+	socklen_t so_len = sizeof(so_err);
+	if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0) {
+		so_err = 0;
+	}
+
+	if (out_revents) {
+		*out_revents = pfd.revents;
+	}
+	if (out_so_err) {
+		*out_so_err = so_err;
+	}
+
+	if ((pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) || so_err != 0) {
+		return -1;
+	}
+
+	return 0;
 }
 
 int asr_send_buffer(asr_client_t asr, const void* data, size_t size)
@@ -220,10 +259,37 @@ int asr_send_buffer(asr_client_t asr, const void* data, size_t size)
 		if (idle_since == 0) {
 			idle_since = now;
 		} else if (now - idle_since > (uint64_t)ASR_SEND_IDLE_SECONDS * 1000000000ULL) {
-			logger(LL_ERROR, "Unable to send data to ASR. Sent %zu of %zu bytes (error %d).\n", size - left, size, device_error);
+			logger(LL_ERROR, "Unable to send data to ASR (backpressure stall timed out after %ds, ETIMEDOUT). Sent %zu of %zu bytes (error %d).\n",
+			       ASR_SEND_IDLE_SECONDS, size - left, size, device_error);
 			return -1;
 		}
-		asr_wait_writable(asr);
+		short revents = 0;
+		int so_err = 0;
+		if (asr_wait_writable(asr, &revents, &so_err) < 0) {
+			static const struct { short mask; const char* name; } flag_names[] = {
+				{ POLLOUT, "POLLOUT" },
+				{ POLLHUP, "POLLHUP" },
+				{ POLLERR, "POLLERR" },
+				{ POLLNVAL, "POLLNVAL" },
+			};
+			char flags[48] = "";
+			size_t pos = 0;
+			for (size_t i = 0; i < sizeof(flag_names) / sizeof(flag_names[0]); i++) {
+				if (revents & flag_names[i].mask) {
+					int n = snprintf(flags + pos, sizeof(flags) - pos, "%s%s", pos ? "|" : "", flag_names[i].name);
+					if (n > 0 && (size_t)n < sizeof(flags) - pos) {
+						pos += (size_t)n;
+					}
+				}
+			}
+			logger(LL_ERROR, "Unable to send data to ASR (peer disconnected or socket error: revents=0x%x [%s], so_err=%d [%s]). Sent %zu of %zu bytes (error %d).\n",
+			       (unsigned int)(unsigned short)revents,
+			       flags[0] ? flags : "none",
+			       so_err,
+			       so_err ? strerror(so_err) : "none",
+			       size - left, size, device_error);
+			return -1;
+		}
 	}
 
 	return 0;

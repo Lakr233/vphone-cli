@@ -12,7 +12,6 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -113,12 +112,34 @@ bool vphone_usb_int_fd_write_exact(int fd, const void *buf, size_t len, uint32_t
     return true;
 }
 
-void vphone_usb_int_abs_timeout_ms(struct timespec *ts, uint32_t timeout_ms) {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    uint64_t ns = (uint64_t)tv.tv_usec * 1000ULL + (uint64_t)(timeout_ms % 1000U) * 1000000ULL;
-    ts->tv_sec = tv.tv_sec + (time_t)(timeout_ms / 1000U) + (time_t)(ns / 1000000000ULL);
-    ts->tv_nsec = (long)(ns % 1000000000ULL);
+uint64_t vphone_usb_int_monotonic_deadline_ns(uint32_t timeout_ms) {
+    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    uint64_t delta_ns = (uint64_t)timeout_ms * 1000000ULL;
+    return (UINT64_MAX - now_ns < delta_ns) ? UINT64_MAX : (now_ns + delta_ns);
+}
+
+int vphone_usb_int_cond_timedwait_until(pthread_cond_t *cv,
+                                        pthread_mutex_t *mtx,
+                                        uint64_t deadline_ns) {
+    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    if (now_ns >= deadline_ns) {
+        return ETIMEDOUT;
+    }
+    uint64_t rem_ns = deadline_ns - now_ns;
+    const uint64_t max_rel_ns = 3600ULL * 1000000000ULL;
+    bool capped = false;
+    if (rem_ns > max_rel_ns) {
+        rem_ns = max_rel_ns;
+        capped = true;
+    }
+    struct timespec rel;
+    rel.tv_sec = (time_t)(rem_ns / 1000000000ULL);
+    rel.tv_nsec = (long)(rem_ns % 1000000000ULL);
+    int rc = pthread_cond_timedwait_relative_np(cv, mtx, &rel);
+    if (capped && rc == ETIMEDOUT) {
+        return 0;
+    }
+    return rc;
 }
 
 bool vphone_usb_int_is_boot_mode_pid(uint16_t pid) {
@@ -170,6 +191,8 @@ static void abort_all_inflight_locked(vphone_usb_t *usb, int32_t status) {
 }
 
 void vphone_usb_int_disconnect_locked(vphone_usb_t *usb) {
+    bool prev_connected = usb->connected;
+    uint16_t prev_pid = usb->pid;
     bool was_connected = usb->connected || usb->guest_present || usb->enumerated;
     usb->guest_present = false;
     usb->enumerated = false;
@@ -192,6 +215,8 @@ void vphone_usb_int_disconnect_locked(vphone_usb_t *usb) {
     free_pending_events_locked(usb);
     abort_all_inflight_locked(usb, VPHONE_USB_STATUS_NO_DEVICE);
     if (was_connected) {
+        fprintf(stderr, "[USB] guest disconnected (was_connected=%d, pid=0x%04x)\n",
+                prev_connected ? 1 : 0, (unsigned)prev_pid);
         usb->generation++;
         vphone_usb_int_wakeup_pipe_signal(usb->usbmuxd_wakeup_pipe[1]);
     }
@@ -210,6 +235,7 @@ vphone_usb_t *vphone_usb_create(const char *usb_sock_path,
     pthread_mutex_init(&usb->lock, NULL);
     pthread_mutex_init(&usb->xfer_lock, NULL);
     pthread_mutex_init(&usb->vq0_drain_lock, NULL);
+    pthread_mutex_init(&usb->vq1_drain_lock, NULL);
     pthread_mutex_init(&usb->mux_tx_lock, NULL);
     pthread_cond_init(&usb->reset_cv, NULL);
     pthread_cond_init(&usb->rpc_workers_cv, NULL);
@@ -331,6 +357,7 @@ void vphone_usb_destroy(vphone_usb_t *usb) {
     pthread_cond_destroy(&usb->rpc_workers_cv);
     pthread_cond_destroy(&usb->reset_cv);
     pthread_mutex_destroy(&usb->mux_tx_lock);
+    pthread_mutex_destroy(&usb->vq1_drain_lock);
     pthread_mutex_destroy(&usb->vq0_drain_lock);
     pthread_mutex_destroy(&usb->xfer_lock);
     pthread_mutex_destroy(&usb->lock);
@@ -404,11 +431,13 @@ void vphone_usb_get_stats(const vphone_usb_t *usb, vphone_usb_stats_t *out) {
 void vphone_usb_quiesce(vphone_usb_t *usb) {
     if (!usb) return;
     pthread_mutex_lock(&usb->vq0_drain_lock);
+    pthread_mutex_lock(&usb->vq1_drain_lock);
     pthread_mutex_lock(&usb->lock);
 }
 
 void vphone_usb_resume(vphone_usb_t *usb) {
     if (!usb) return;
     pthread_mutex_unlock(&usb->lock);
+    pthread_mutex_unlock(&usb->vq1_drain_lock);
     pthread_mutex_unlock(&usb->vq0_drain_lock);
 }
