@@ -51,6 +51,10 @@ static bool vsock_enqueue_out_locked(vsock_conn_t *c, const uint8_t *data, uint3
     return true;
 }
 
+static inline uint32_t vsock_fwd_cnt_locked(const vsock_conn_t *c) {
+    return (uint32_t)(c->rx_cnt - (c->out_len - c->out_off));
+}
+
 static bool vsock_flush_out_locked(vsock_conn_t *c) {
     while (c->fd >= 0 && c->out_off < c->out_len) {
         ssize_t w = write(c->fd, c->out_buf + c->out_off, c->out_len - c->out_off);
@@ -218,9 +222,17 @@ static void *vsock_worker_main(void *arg) {
             if ((pfds[p].revents & POLLOUT) && c->out_len > c->out_off) {
                 if (!vsock_flush_out_locked(c)) {
                     vsock_send_reply_locked(dev, c->peer_cid, c->local_cid, c->peer_port, c->local_port,
-                                            VSOCK_OP_RST, 0U, c->rx_cnt, NULL, 0U, irqs, &nirq, max_irqs);
+                                            VSOCK_OP_RST, 0U, vsock_fwd_cnt_locked(c), NULL, 0U, irqs, &nirq, max_irqs);
                     vphone_pci_int_vsock_close_conn_locked(c);
                     continue;
+                }
+                uint32_t fwd = vsock_fwd_cnt_locked(c);
+                if (!dev->u.vsock.stop && dev->vqs[0].enable &&
+                    ((uint32_t)(fwd - c->last_cred_rx) >= 32768U ||
+                     (c->out_len == c->out_off && fwd != c->last_cred_rx))) {
+                    c->last_cred_rx = fwd;
+                    vsock_send_reply_locked(dev, c->peer_cid, c->local_cid, c->peer_port, c->local_port,
+                                            VSOCK_OP_CRED_UPD, 0U, fwd, NULL, 0U, irqs, &nirq, max_irqs);
                 }
             }
             if (pfds[p].revents & (POLLIN | POLLHUP | POLLERR)) {
@@ -248,7 +260,7 @@ static void *vsock_worker_main(void *arg) {
                         c->tx_cnt += (uint32_t)n;
                         struct virtio_vsock_hdr rhdr = {
                             c->peer_cid, c->local_cid, c->peer_port, c->local_port,
-                            (uint32_t)n, VSOCK_STREAM, VSOCK_OP_RW, 0U, VSOCK_BUF_ALLOC, c->rx_cnt
+                            (uint32_t)n, VSOCK_STREAM, VSOCK_OP_RW, 0U, VSOCK_BUF_ALLOC, vsock_fwd_cnt_locked(c)
                         };
                         uint32_t total = (uint32_t)sizeof(rhdr) + (uint32_t)n;
                         vphone_pci_int_iov_copy(chain.w, chain.nw, 0U, &rhdr, (uint32_t)sizeof(rhdr), true);
@@ -265,7 +277,7 @@ static void *vsock_worker_main(void *arg) {
                         struct virtio_vsock_hdr rhdr = {
                             c->peer_cid, c->local_cid, c->peer_port, c->local_port,
                             0U, VSOCK_STREAM, (uint16_t)((n == 0) ? VSOCK_OP_SHUT : VSOCK_OP_RST),
-                            (n == 0) ? 3U : 0U, VSOCK_BUF_ALLOC, c->rx_cnt
+                            (n == 0) ? 3U : 0U, VSOCK_BUF_ALLOC, vsock_fwd_cnt_locked(c)
                         };
                         vphone_pci_int_iov_copy(chain.w, chain.nw, 0U, &rhdr, (uint32_t)sizeof(rhdr), true);
                         bool notify = false;
@@ -337,15 +349,9 @@ void vphone_pci_int_vsock_handle_tx_locked(
             if (tmp) {
                 vphone_pci_int_iov_copy(chain.r, chain.nr, (uint32_t)sizeof(hdr), tmp, plen, false);
                 c->rx_cnt += plen;
-                uint32_t cur_rx = c->rx_cnt;
-                bool send_cred = false;
-                if (!c->is_loopback && cur_rx - c->last_cred_rx >= 32768U) {
-                    c->last_cred_rx = cur_rx;
-                    send_cred = true;
-                }
                 if (c->is_loopback) {
                     vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
-                                            VSOCK_OP_RW, 0U, cur_rx, tmp, plen, irqs, nirq, max_irqs);
+                                            VSOCK_OP_RW, 0U, c->rx_cnt, tmp, plen, irqs, nirq, max_irqs);
                 } else if (c->fd >= 0) {
                     uint32_t written = 0U;
                     bool fatal = false;
@@ -368,12 +374,16 @@ void vphone_pci_int_vsock_handle_tx_locked(
                     }
                     if (fatal) {
                         vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
-                                                VSOCK_OP_RST, 0U, cur_rx, NULL, 0U, irqs, nirq, max_irqs);
+                                                VSOCK_OP_RST, 0U, vsock_fwd_cnt_locked(c), NULL, 0U, irqs, nirq, max_irqs);
                         if (!c->is_loopback) vphone_pci_int_vsock_wakeup_worker(dev);
                         vphone_pci_int_vsock_close_conn_locked(c);
-                    } else if (send_cred && !dev->u.vsock.stop && dev->vqs[0].enable) {
-                        vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
-                                                VSOCK_OP_CRED_UPD, 0U, cur_rx, NULL, 0U, irqs, nirq, max_irqs);
+                    } else if (!dev->u.vsock.stop && dev->vqs[0].enable) {
+                        uint32_t fwd = vsock_fwd_cnt_locked(c);
+                        if ((uint32_t)(fwd - c->last_cred_rx) >= 32768U) {
+                            c->last_cred_rx = fwd;
+                            vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
+                                                    VSOCK_OP_CRED_UPD, 0U, fwd, NULL, 0U, irqs, nirq, max_irqs);
+                        }
                     }
                 }
                 if (tmp != sbuf) free(tmp);
@@ -383,7 +393,7 @@ void vphone_pci_int_vsock_handle_tx_locked(
             vphone_pci_int_vsock_wakeup_worker(dev);
         } else if (hdr.op == VSOCK_OP_CRED_REQ && c) {
             vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
-                                    VSOCK_OP_CRED_UPD, 0U, c->rx_cnt, NULL, 0U, irqs, nirq, max_irqs);
+                                    VSOCK_OP_CRED_UPD, 0U, vsock_fwd_cnt_locked(c), NULL, 0U, irqs, nirq, max_irqs);
         } else if (hdr.op == VSOCK_OP_SHUT && c) {
             c->shutdown_flags |= hdr.flags;
             if (c->fd >= 0 && (hdr.flags & 2U)) {
