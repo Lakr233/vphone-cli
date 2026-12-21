@@ -3,6 +3,7 @@
 #include "../vphone_hv_snap.h"
 
 #include <assert.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -644,6 +645,59 @@ static void test_apply_published_range_nl3_overflow_bumps_shared_l2_gen(uint8_t 
     assert((vphone_shadow_lookup_pte(sh, sr0_after, va) & 0x0000ffffffffc000ULL) == data_p2);
 }
 
+typedef struct {
+    uint8_t *ram;
+    vphone_shadow_t *sh;
+    uint64_t l1_pa;
+    uint64_t l3_pa;
+    uint32_t tid;
+} shadow_mt_arg_t;
+
+static void *shadow_mt_worker(void *p) {
+    shadow_mt_arg_t *a = (shadow_mt_arg_t *)p;
+    uint64_t base_va = (uint64_t)a->tid * (32ULL << 20); /* disjoint 32 MiB L3 region per thread */
+    uint64_t data_pa = k_dram_base + 0x280000ULL + (uint64_t)a->tid * VPHONE_PAGE_SZ;
+    for (uint32_t iter = 0; iter < 500U; iter++) {
+        uint32_t slot = iter & 15U;
+        uint64_t va = base_va + (uint64_t)slot * VPHONE_PAGE_SZ;
+        write_guest_pte(a->ram, a->l3_pa, slot, (iter & 1U) ? make_leaf_pte(data_pa, 7U) : 0ULL);
+        bool tlbi = false;
+        uint64_t agen = 0ULL;
+        assert(vphone_shadow_apply_published_range(a->sh, a->l1_pa, va, 1U, ~0ULL, ~0ULL, &tlbi, &agen));
+        assert(vphone_shadow_sync_va(a->sh, a->l1_pa, va, k_sprr0_rw, k_sprr1, &tlbi));
+        uint64_t sr = vphone_shadow_sync_full_coherent(a->sh, a->l1_pa, k_sprr0_rw, k_sprr1,
+                                                       1ULL, 1ULL, 1ULL, 1ULL, &tlbi);
+        assert(sr != 0ULL);
+        /* Exercise lock-free miss path of invalidate_pa concurrently with syncs. */
+        (void)vphone_shadow_invalidate_pa(a->sh, k_dram_base + 0x3f0000ULL, NULL);
+    }
+    return NULL;
+}
+
+static void test_concurrent_shadow_sync_and_invalidate(uint8_t *ram, vphone_shadow_t *sh) {
+    const uint32_t k_threads = 6U;
+    uint64_t l1_p = k_dram_base + 0x200000ULL;
+    uint64_t l2_p = k_dram_base + 0x204000ULL;
+    write_guest_pte(ram, l1_p, 0U, l2_p | 3ULL);
+    uint64_t l3_pas[6];
+    for (uint32_t i = 0; i < k_threads; i++) {
+        l3_pas[i] = k_dram_base + 0x208000ULL + (uint64_t)i * VPHONE_PAGE_SZ;
+        write_guest_pte(ram, l2_p, i, l3_pas[i] | 3ULL);
+        write_guest_pte(ram, l3_pas[i], 0U, make_leaf_pte(k_dram_base + 0x280000ULL, 7U));
+    }
+    bool tlbi = false;
+    assert(vphone_shadow_sync_full_coherent(sh, l1_p, k_sprr0_rw, k_sprr1,
+                                            1ULL, 1ULL, 1ULL, 1ULL, &tlbi) != 0ULL);
+
+    pthread_t ths[6];
+    shadow_mt_arg_t args[6];
+    for (uint32_t i = 0; i < k_threads; i++) {
+        args[i] = (shadow_mt_arg_t){ .ram = ram, .sh = sh, .l1_pa = l1_p, .l3_pa = l3_pas[i], .tid = i };
+        assert(pthread_create(&ths[i], NULL, shadow_mt_worker, &args[i]) == 0);
+    }
+    for (uint32_t i = 0; i < k_threads; i++) assert(pthread_join(ths[i], NULL) == 0);
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     uint8_t *ram = calloc(1U, (size_t)k_dram_size);
@@ -661,6 +715,7 @@ int main(void) {
     test_resync_variants_and_publish_shootdown(ram, sh);
     test_per_asid_shadow_root_tracking(sh);
     test_eff_perm_key_dedup(ram, sh);
+    test_concurrent_shadow_sync_and_invalidate(ram, sh);
     test_sptm_preempted_pt_resume_27_2();
     test_preempted_disjoint_af_resync(ram, sh);
     test_apply_published_range_nl3_overflow_bumps_shared_l2_gen(ram, sh);
