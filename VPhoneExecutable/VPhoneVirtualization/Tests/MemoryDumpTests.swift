@@ -37,6 +37,32 @@ enum MemoryDumpTests {
         expect(written == Data(bytes), "the file holds every byte, zero blocks included")
         expect(stored == UInt64(block * 3 + 100), "only the data blocks are written")
 
+        // A segment written after a header must preserve both adjacent ranges.
+        let segmentURL = folder.appendingPathComponent("segment")
+        let header = Data("header".utf8)
+        let footer = Data("footer".utf8)
+        try (header + Data(count: bytes.count) + footer).write(to: segmentURL)
+        let segmentFile = try FileHandle(forWritingTo: segmentURL)
+        let segmentStored = try bytes.withUnsafeBytes { buffer in
+            try VPhoneMemoryDump.writeSparse(buffer.baseAddress!, length: buffer.count,
+                                             into: segmentFile.fileDescriptor, at: UInt64(header.count),
+                                             path: segmentURL.path)
+        }
+        do {
+            _ = try bytes.withUnsafeBytes { buffer in
+                try VPhoneMemoryDump.writeSparse(buffer.baseAddress!, length: buffer.count,
+                                                 into: segmentFile.fileDescriptor, at: UInt64(Int64.max),
+                                                 path: segmentURL.path)
+            }
+            expect(false, "unrepresentable file range is refused")
+        } catch VPhoneMemoryDump.Failure.writeFailed {
+            expect(true, "unrepresentable file range is refused")
+        }
+        try segmentFile.close()
+        expect(segmentStored == stored, "segment and standalone file store the same data blocks")
+        expect(try Data(contentsOf: segmentURL) == header + Data(bytes) + footer,
+               "segment starts at the requested offset and preserves neighboring bytes")
+
         // APFS allocates a file of up to 16 MB in full, holes or not, so the
         // holes are checked on a larger one: 64 MiB with two data blocks.
         let large = folder.appendingPathComponent("large.core")
