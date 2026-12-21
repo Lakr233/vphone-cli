@@ -18,7 +18,8 @@ public enum VPhoneDetachedProcess {
     }
 
     /// Starts `executable` in a new session with no descriptor of ours
-    /// inherited. `logFile` must exist; it is never created or truncated.
+    /// inherited except an explicitly supplied machine launch lock. `logFile`
+    /// must exist; it is never created or truncated.
     /// `disclaim` makes the child responsible for itself, so macOS does not
     /// attribute it to the caller. Throws when `posix_spawn` fails, which
     /// includes opening the log.
@@ -28,6 +29,7 @@ public enum VPhoneDetachedProcess {
         cwd: URL? = nil,
         logFile: URL,
         disclaim: Bool,
+        launchLock: VPhoneMachineLaunchLock? = nil,
     ) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
@@ -42,6 +44,17 @@ public enum VPhoneDetachedProcess {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
+        if let launchLock {
+            let target = VPhoneMachineLaunchLock.childDescriptor
+            // Darwin leaves FD_CLOEXEC set for dup2(fd, fd). Explicitly inherit
+            // the descriptor when open() already returned the target number.
+            let result = if launchLock.descriptor == target {
+                posix_spawn_file_actions_addinherit_np(&actions, target)
+            } else {
+                posix_spawn_file_actions_adddup2(&actions, launchLock.descriptor, target)
+            }
+            guard result == 0 else { throw POSIXError(.init(rawValue: result) ?? .EIO) }
+        }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&actions, 1, logFile.path, O_WRONLY | O_APPEND, 0)
         posix_spawn_file_actions_adddup2(&actions, 1, 2)
@@ -56,7 +69,9 @@ public enum VPhoneDetachedProcess {
         let argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
         var pid: pid_t = 0
-        let result = posix_spawn(&pid, executable.path, &actions, &attributes, argv, environ)
+        let result = withExtendedLifetime(launchLock) {
+            posix_spawn(&pid, executable.path, &actions, &attributes, argv, environ)
+        }
         guard result == 0 else {
             // posix_spawn does not say which of its steps failed, so name the
             // log or the launcher only when one of them is plainly at fault.

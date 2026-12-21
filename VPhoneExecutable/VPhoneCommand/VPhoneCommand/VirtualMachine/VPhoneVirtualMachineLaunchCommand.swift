@@ -26,6 +26,8 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     var detach = false
     @Option(parsing: .unconditional, help: "With --detach: seconds to wait for vphoned (default 300)")
     var timeout: Int?
+    @Flag(name: .customLong("inherited-launch-lock"), help: .hidden)
+    var inheritedLaunchLock = false
 
     func validate() throws {
         if dfu, bluetoothSerial != nil {
@@ -49,7 +51,6 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
     private var timeoutSeconds: Int { timeout ?? 300 }
 
     func run() throws {
-        if detach { return try runDetached() }
         let v = VPhoneVerbosity(count: verboseCount)
         if name == nil {
             let scan = try lib.library.scan()
@@ -59,6 +60,14 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         }
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
+        let launchLock: VPhoneMachineLaunchLock
+        do {
+            launchLock = try VPhoneMachineLaunchLock(directory: bundle.url, inherited: inheritedLaunchLock)
+        } catch let error as POSIXError where error.code.rawValue == EWOULDBLOCK {
+            throw fail("VM '\(name)' is running or starting. Stop the VM, then try again.")
+        }
+        defer { withExtendedLifetime(launchLock) {} }
+        if detach { return try runDetached(bundle, lock: launchLock) }
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
         if !dfu { VPhonePatchPresetStore.warnOnBluetoothMismatch(bundle) }
         defer {
@@ -114,7 +123,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             do { try VPhoneShaderCache.checkpoint(machineDirectory: bundle.url) }
             catch { fputs("warning: could not save shader cache: \(error)\n", stderr) }
         }
-        throw try ExitCode(launcher.run(args, cwd: bundle.url))
+        throw try withExtendedLifetime(launchLock) {
+            try ExitCode(launcher.run(args, cwd: bundle.url))
+        }
     }
 
     private func fail(_ message: String) -> ExitCode {
@@ -124,9 +135,8 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
 
     /// Re-runs this command as a detached child that logs to Launchpad's
     /// console log, then waits for vphoned to answer.
-    private func runDetached() throws {
-        let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
-        let bundle = try lib.library.bundle(named: name)
+    private func runDetached(_ bundle: VPhoneBundle, lock: VPhoneMachineLaunchLock) throws {
+        let name = bundle.name
         let log = VPhoneMachineConsoleLog.url(
             libraryRoot: VPhoneMachineConsoleLog.canonical(lib.library.root),
             name: name,
@@ -139,7 +149,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             throw fail("\(error)")
         }
 
-        var arguments = ["vm", "launch", name]
+        var arguments = ["vm", "launch"]
+        if !name.hasPrefix("-") { arguments.append(name) }
+        arguments.append("--inherited-launch-lock")
         if let root = lib.libraryRoot { arguments += ["-l", root] }
         if headless { arguments.append("--headless") }
         if let apiListen { arguments += ["--api-listen", apiListen] }
@@ -147,6 +159,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         if let kernelDebugPort { arguments += ["--kernel-debug-port", String(kernelDebugPort)] }
         if let projectRoot { arguments += ["-p", projectRoot] }
         arguments += Array(repeating: "-v", count: verboseCount)
+        if name.hasPrefix("-") { arguments += ["--", name] }
 
         let pid: pid_t
         do {
@@ -159,6 +172,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
                 arguments: arguments,
                 logFile: log,
                 disclaim: false,
+                launchLock: lock,
             )
         } catch {
             let reason = (error as? VPhoneDetachedProcess.SpawnError)?.description ?? "\(error.localizedDescription) (\(log.path))"
