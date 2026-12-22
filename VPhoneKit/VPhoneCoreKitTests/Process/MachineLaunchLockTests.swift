@@ -34,17 +34,19 @@ struct MachineLaunchLockTests {
         // Concurrent tests in this process invoke posix_spawn, which can briefly
         // duplicate O_CLOEXEC descriptors until the child finishes exec. Wait
         // briefly for any in-flight spawn to drop the closed fd before asserting.
-        var reacquired: VPhoneMachineLaunchLock?
+        let acquired = try reacquireAfterBriefSpawnRace(at: dir)
+        acquired.release()
+    }
+
+    private func reacquireAfterBriefSpawnRace(at dir: URL) throws -> VPhoneMachineLaunchLock {
         for _ in 0 ..< 50 {
             do {
-                reacquired = try VPhoneMachineLaunchLock(directory: dir)
-                break
+                return try VPhoneMachineLaunchLock(directory: dir)
             } catch let error as POSIXError where error.code == .EWOULDBLOCK {
                 Thread.sleep(forTimeInterval: 0.01)
             }
         }
-        let acquired = try #require(reacquired)
-        withExtendedLifetime(acquired) {}
+        return try VPhoneMachineLaunchLock(directory: dir)
     }
 
     @Test func `detached child inherits the launch lock past parent release until exit`() throws {
@@ -53,32 +55,66 @@ struct MachineLaunchLockTests {
         let log = dir.appendingPathComponent("child.log")
         try Data().write(to: log)
 
-        let pid: pid_t
-        do {
-            let lock = try VPhoneMachineLaunchLock(directory: dir)
-            pid = try VPhoneDetachedProcess.spawn(
-                executable: URL(fileURLWithPath: "/bin/sleep"),
-                arguments: ["2"],
-                logFile: log,
-                disclaim: false,
-                launchLock: lock,
-            )
-        }
+        let lock = try VPhoneMachineLaunchLock(directory: dir)
+        let pid = try VPhoneDetachedProcess.spawn(
+            executable: URL(fileURLWithPath: "/bin/sleep"),
+            arguments: ["2"],
+            logFile: log,
+            disclaim: false,
+            launchLock: lock,
+        )
         defer {
             _ = kill(pid, SIGKILL)
             _ = waitpid(pid, nil, 0)
         }
 
-        // Parent released its descriptor, but the child still holds fd 3.
+        // Releasing the parent's handle immediately after spawn is idempotent
+        // and leaves the child owning fd 3 until it exits.
+        lock.release()
+        lock.release()
+        #expect(VPhoneMachineLaunchLock.isHeld(directory: dir))
         #expect(throws: POSIXError(.EWOULDBLOCK)) {
             _ = try VPhoneMachineLaunchLock(directory: dir)
+        }
+        #expect(throws: POSIXError(.EBADF)) {
+            _ = try VPhoneDetachedProcess.spawn(
+                executable: URL(fileURLWithPath: "/bin/sleep"),
+                arguments: ["1"],
+                logFile: log,
+                disclaim: false,
+                launchLock: lock,
+            )
         }
 
         _ = kill(pid, SIGKILL)
         var status: Int32 = 0
         _ = waitpid(pid, &status, 0)
 
-        let afterExit = try VPhoneMachineLaunchLock(directory: dir)
-        withExtendedLifetime(afterExit) {}
+        let afterExit = try reacquireAfterBriefSpawnRace(at: dir)
+        #expect(VPhoneMachineLaunchLock.isHeld(directory: dir))
+        afterExit.release()
+    }
+
+    @Test func `release is idempotent and frees the lock before deinit`() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let lock = try VPhoneMachineLaunchLock(directory: dir)
+        #expect(VPhoneMachineLaunchLock.isHeld(directory: dir))
+        lock.release()
+        lock.release()
+        let reacquired = try reacquireAfterBriefSpawnRace(at: dir)
+        withExtendedLifetime(lock) {
+            #expect(VPhoneMachineLaunchLock.isHeld(directory: dir))
+            reacquired.release()
+        }
+    }
+
+    @Test func `unsupported filesystem flock errors are classified for fallback`() {
+        #expect(VPhoneMachineLaunchLock.isUnsupportedFilesystemError(POSIXError(.ENOTSUP)))
+        #expect(VPhoneMachineLaunchLock.isUnsupportedFilesystemError(POSIXError(.EOPNOTSUPP)))
+        #expect(VPhoneMachineLaunchLock.isUnsupportedFilesystemError(POSIXError(.ENOLCK)))
+        #expect(!VPhoneMachineLaunchLock.isUnsupportedFilesystemError(POSIXError(.EWOULDBLOCK)))
+        #expect(!VPhoneMachineLaunchLock.isUnsupportedFilesystemError(POSIXError(.EACCES)))
     }
 }

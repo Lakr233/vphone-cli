@@ -60,13 +60,19 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         }
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
-        let launchLock: VPhoneMachineLaunchLock
+        let launchLock: VPhoneMachineLaunchLock?
         do {
             launchLock = try VPhoneMachineLaunchLock(directory: bundle.url, inherited: inheritedLaunchLock)
         } catch let error as POSIXError where error.code.rawValue == EWOULDBLOCK {
             throw fail("VM '\(name)' is running or starting. Stop the VM, then try again.")
+        } catch let error as POSIXError where VPhoneMachineLaunchLock.isUnsupportedFilesystemError(error) {
+            fputs(
+                "warning: directory launch lock unavailable on this filesystem (\(error.localizedDescription)); falling back to activity checks\n",
+                stderr,
+            )
+            launchLock = nil
         }
-        defer { withExtendedLifetime(launchLock) {} }
+        defer { launchLock?.release() }
         if detach { return try runDetached(bundle, lock: launchLock) }
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
         if !dfu { VPhonePatchPresetStore.warnOnBluetoothMismatch(bundle) }
@@ -123,9 +129,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             do { try VPhoneShaderCache.checkpoint(machineDirectory: bundle.url) }
             catch { fputs("warning: could not save shader cache: \(error)\n", stderr) }
         }
-        throw try withExtendedLifetime(launchLock) {
-            try ExitCode(launcher.run(args, cwd: bundle.url))
-        }
+        throw try ExitCode(launcher.run(args, cwd: bundle.url))
     }
 
     private func fail(_ message: String) -> ExitCode {
@@ -135,7 +139,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
 
     /// Re-runs this command as a detached child that logs to Launchpad's
     /// console log, then waits for vphoned to answer.
-    private func runDetached(_ bundle: VPhoneBundle, lock: VPhoneMachineLaunchLock) throws {
+    private func runDetached(_ bundle: VPhoneBundle, lock: VPhoneMachineLaunchLock?) throws {
         let name = bundle.name
         let log = VPhoneMachineConsoleLog.url(
             libraryRoot: VPhoneMachineConsoleLog.canonical(lib.library.root),
@@ -151,7 +155,7 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
 
         var arguments = ["vm", "launch"]
         if !name.hasPrefix("-") { arguments.append(name) }
-        arguments.append("--inherited-launch-lock")
+        if lock != nil { arguments.append("--inherited-launch-lock") }
         if let root = lib.libraryRoot { arguments += ["-l", root] }
         if headless { arguments.append("--headless") }
         if let apiListen { arguments += ["--api-listen", apiListen] }
@@ -178,6 +182,9 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
             let reason = (error as? VPhoneDetachedProcess.SpawnError)?.description ?? "\(error.localizedDescription) (\(log.path))"
             throw fail("could not start `\(name)`: \(reason)")
         }
+        // The detached child now owns the inherited descriptor; drop the
+        // parent's duplicate before waiting so stopping the child frees the lock.
+        lock?.release()
         print("pid \(pid)")
         print("log \(log.path)")
         fflush(stdout)

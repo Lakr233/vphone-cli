@@ -78,7 +78,7 @@ public enum VPhoneBundleActivity {
     ///
     /// Waits on the processes that run a machine and hold a state file,
     /// this machine's VM process (found by `--config`; it binds `vphone.sock`),
-    /// and the control socket. Returns
+    /// the control socket, and the directory launch lock. Returns
     /// `(message: "<name>: stopped", isError: false)` once all are gone, or
     /// an error naming what is left after `maxSleeps` sleeps of `interval`.
     public static func confirmStopped(
@@ -97,22 +97,25 @@ public enum VPhoneBundleActivity {
                     .map { VPhoneProcessHolder(pid: $0) }
             },
             socketIsLive: { controlSocketIsLive(socket) || controlSocketIsLive(vsock) },
+            launchLockIsHeld: { VPhoneMachineLaunchLock.isHeld(directory: bundle.url) },
             sleep: { Thread.sleep(forTimeInterval: $0) },
         )
     }
 
     /// The decision behind `confirmStopped`, with the process table, the
-    /// socket probe and the clock injected. Iteration-counted (not
-    /// wall-clock): at most `maxSleeps` sleeps, so at most `maxSleeps + 1`
-    /// probes. A holder that does not run a machine (Launchpad's disk meter,
-    /// Spotlight, a backup tool) neither extends the wait nor fails the stop.
-    /// The socket is probed only once no process that runs a machine is left.
+    /// socket probe, the launch-lock probe and the clock injected.
+    /// Iteration-counted (not wall-clock): at most `maxSleeps` sleeps, so at
+    /// most `maxSleeps + 1` probes. A holder that does not run a machine
+    /// (Launchpad's disk meter, Spotlight, a backup tool) neither extends the
+    /// wait nor fails the stop. The socket is probed only once no process that
+    /// runs a machine is left, and the launch lock only once the socket is down.
     static func confirmStopped(
         name: String,
         maxSleeps: Int,
         interval: TimeInterval,
         holders: () -> [VPhoneProcessHolder],
         socketIsLive: () -> Bool,
+        launchLockIsHeld: () -> Bool = { false },
         sleep: (TimeInterval) -> Void,
     ) -> (message: String, isError: Bool) {
         var sleeps = 0
@@ -123,13 +126,19 @@ public enum VPhoneBundleActivity {
                 .filter(\.runsMachine)
                 .sorted { $0.pid < $1.pid }
                 .filter { seen.insert($0.pid).inserted }
-            if machine.isEmpty, !socketIsLive() {
+            let socketLive = machine.isEmpty ? socketIsLive() : false
+            let lockHeld = machine.isEmpty && !socketLive ? launchLockIsHeld() : false
+            if machine.isEmpty, !socketLive, !lockHeld {
                 return (message: "\(name): stopped", isError: false)
             }
             if sleeps >= maxSleeps {
-                return machine.isEmpty
-                    ? (message: "\(name): could not stop; its control socket is still live", isError: true)
-                    : (message: "\(name): could not stop; still held by \(VPhoneProcessHolder.describe(machine))", isError: true)
+                if !machine.isEmpty {
+                    return (message: "\(name): could not stop; still held by \(VPhoneProcessHolder.describe(machine))", isError: true)
+                }
+                if socketLive {
+                    return (message: "\(name): could not stop; its control socket is still live", isError: true)
+                }
+                return (message: "\(name): could not stop; its launch lock is still held", isError: true)
             }
             sleep(interval)
             sleeps += 1

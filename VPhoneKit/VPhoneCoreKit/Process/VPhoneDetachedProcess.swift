@@ -45,13 +45,15 @@ public enum VPhoneDetachedProcess {
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         if let launchLock {
+            let fd = launchLock.descriptor
+            guard fd >= 0 else { throw POSIXError(.EBADF) }
             let target = VPhoneMachineLaunchLock.childDescriptor
             // Darwin leaves FD_CLOEXEC set for dup2(fd, fd). Explicitly inherit
             // the descriptor when open() already returned the target number.
-            let result = if launchLock.descriptor == target {
+            let result = if fd == target {
                 posix_spawn_file_actions_addinherit_np(&actions, target)
             } else {
-                posix_spawn_file_actions_adddup2(&actions, launchLock.descriptor, target)
+                posix_spawn_file_actions_adddup2(&actions, fd, target)
             }
             guard result == 0 else { throw POSIXError(.init(rawValue: result) ?? .EIO) }
         }

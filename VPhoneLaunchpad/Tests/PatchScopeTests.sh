@@ -5,15 +5,16 @@ launchpad="${0:a:h:h}"
 temporary="$(/usr/bin/mktemp -d)"
 trap '/bin/rm -rf "$temporary"' EXIT
 
-# The child process calls the kit's spawn; build just that file as the module.
+# The child process calls the kit's spawn; build just those files as the module.
 /usr/bin/xcrun swiftc -swift-version 6 -strict-concurrency=complete \
     -parse-as-library -module-name VPhoneCoreKit \
     -emit-module -emit-module-path "$temporary/VPhoneCoreKit.swiftmodule" \
-    -emit-object -o "$temporary/VPhoneCoreKit.o" \
-    "${launchpad:h}/VPhoneKit/VPhoneCoreKit/Process/VPhoneDetachedProcess.swift"
+    -emit-library -static -o "$temporary/libVPhoneCoreKit.a" \
+    "${launchpad:h}/VPhoneKit/VPhoneCoreKit/Process/VPhoneDetachedProcess.swift" \
+    "${launchpad:h}/VPhoneKit/VPhoneCoreKit/Process/VPhoneMachineLaunchLock.swift"
 
 /usr/bin/xcrun swiftc -swift-version 6 -strict-concurrency=complete \
-    -parse-as-library -I "$temporary" "$temporary/VPhoneCoreKit.o" \
+    -parse-as-library -I "$temporary" "$temporary/libVPhoneCoreKit.a" \
     "$launchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift" \
     "$launchpad/VPhoneLaunchpadShared/VPhoneLaunchpadLineReader.swift" \
     "$launchpad/VPhoneLaunchpadShared/VPhoneLaunchpadLauncherPolicy.swift" \
