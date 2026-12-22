@@ -335,9 +335,9 @@ final class VPhoneDisplayContainerView: NSView {
     }
 
     /// A clear window's shadow follows what is drawn in it, and AppKit does
-    /// not notice when that moves.
+    /// not notice when that moves. A fold stays inside the device's outline.
     private func updateShadow() {
-        guard frameView != nil else { return }
+        guard frameView != nil, !isFullScreen, fold == nil else { return }
         window?.invalidateShadow()
     }
 }

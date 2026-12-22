@@ -26,6 +26,11 @@ struct VPhoneDeviceFrame: Equatable, Sendable {
         init(_ radius: CGFloat) {
             self.init(topLeft: radius, topRight: radius, bottomLeft: radius, bottomRight: radius)
         }
+
+        /// The radius of every corner, when they share one.
+        var uniform: CGFloat? {
+            topLeft == topRight && topLeft == bottomLeft && topLeft == bottomRight ? topLeft : nil
+        }
     }
 
     enum Finish: Sendable {

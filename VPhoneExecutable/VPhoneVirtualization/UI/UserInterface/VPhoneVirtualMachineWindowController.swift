@@ -301,6 +301,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// first. `closeForRestart` closes without asking.
     func windowShouldClose(_: NSWindow) -> Bool {
         homePodDisplayView?.releaseControls()
+        displayContainer?.frameView?.releaseButtons()
         NSApp.terminate(nil)
         return false
     }
@@ -325,11 +326,17 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillEnterFullScreen(_: Notification) {
+        windowedFrame = windowController?.window?.frame
         followFullScreen(true)
     }
 
     func windowDidExitFullScreen(_: Notification) {
         followFullScreen(false)
+        // A guest that turned meanwhile has another shape than the window it
+        // left, and AppKit shrinks the window to fit one in the other.
+        guard titlebarPlate != nil, let displayContainer, let window = windowController?.window else { return }
+        if let windowedFrame { window.setFrame(windowedFrame, display: false) }
+        applyOrientation(displayContainer.orientation, to: window, force: true)
     }
 
     func windowDidFailToEnterFullScreen(_: NSWindow) {
@@ -344,7 +351,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
 
     /// Disconnect the old display and input devices before rebuilding the VM.
     func closeForRestart() {
-        if let heldDeviceKey { deviceKeyChanged(heldDeviceKey, down: false) }
+        displayContainer?.frameView?.releaseButtons()
         clearHomePodDisplay()
         captureView?.setMouseCaptured(false)
         timers.forEach { $0.invalidate() }
@@ -378,6 +385,8 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// The window's background where a device frame leaves it clear.
     weak var titlebarPlate: VPhoneTitlebarPlate?
     var heldDeviceKey: VPhoneDeviceFrame.Key?
+    /// The window's frame before it went full screen.
+    var windowedFrame: NSRect?
     /// What the window shows, portrait: the guest's panel, or the device
     /// around it.
     var panelSize: NSSize = .zero

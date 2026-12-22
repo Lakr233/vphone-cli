@@ -23,7 +23,9 @@ final class VPhoneDeviceFrameView: NSView {
 
     private let bodyView: VPhoneDeviceBodyView
     private let keyViews: [VPhoneDeviceKeyView]
+    /// Cuts the screen of a closed iPhone Duo, whose corners differ.
     private let screenMask = CAShapeLayer()
+    private var screenShape: CGPath?
 
     init(deviceFrame: VPhoneDeviceFrame) {
         self.deviceFrame = deviceFrame
@@ -38,13 +40,15 @@ final class VPhoneDeviceFrameView: NSView {
         addSubview(bodyView)
         screenView.wantsLayer = true
         screenView.layer?.backgroundColor = NSColor.black.cgColor
-        screenView.layer?.mask = screenMask
+        screenView.layer?.masksToBounds = true
+        screenView.layer?.cornerCurve = .continuous
         addSubview(screenView)
         for view in keyViews where view.button.edge == .chin {
             addSubview(view)
         }
         for view in keyViews {
-            view.onPress = { [weak self] down in self?.onKey?(view.button.key, down) }
+            let key = view.button.key
+            view.onPress = { [weak self] down in self?.onKey?(key, down) }
         }
     }
 
@@ -73,8 +77,15 @@ final class VPhoneDeviceFrameView: NSView {
             earpiece: deviceFrame.earpieceRect(panel: panelSize).map(scaled),
         )
         screenView.frame = backingAlignedRect(scaled(deviceFrame.screenRect(panel: panelSize)), options: .alignAllEdgesNearest)
+        let corners = deviceFrame.screenCorners.scaled(by: scale)
+        let shape = corners.path(in: screenView.bounds)
+        screenShape = shape
+        // The layer's own corners cost less over a live display than a mask.
+        screenView.layer?.cornerRadius = corners.uniform ?? 0
+        screenView.layer?.mask = corners.uniform == nil ? screenMask : nil
         screenMask.frame = screenView.bounds
-        screenMask.path = deviceFrame.screenCorners.scaled(by: scale).path(in: screenView.bounds)
+        screenMask.path = shape
+        screenMask.contentsScale = window?.backingScaleFactor ?? 2
         for view in keyViews {
             view.frame = scaled(deviceFrame.rect(of: view.button, panel: panelSize))
             view.scale = scale
@@ -82,12 +93,31 @@ final class VPhoneDeviceFrameView: NSView {
         CATransaction.commit()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     // MARK: - Mouse
 
-    /// Only the device takes the mouse, not the margin around it.
+    /// Only the device takes the mouse, not the margin around it, and the
+    /// glass beside a rounded corner is not the screen.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        return hit !== self || bodyView.contains(convert(point, from: superview)) ? hit : nil
+        let point = convert(point, from: superview)
+        if hit === self {
+            return bodyView.contains(point) ? self : nil
+        }
+        if hit.isDescendant(of: screenView), screenShape?.contains(screenView.convert(point, from: self)) == false {
+            return self
+        }
+        return hit
+    }
+
+    /// Lets go of a button whose release the mouse may never send, because an
+    /// alert or another window took over.
+    func releaseButtons() {
+        keyViews.forEach { $0.release() }
     }
 
     /// A click on the device counts even when it brings the window forward, as
@@ -98,7 +128,8 @@ final class VPhoneDeviceFrameView: NSView {
 
     /// The body moves the window, as the Simulator's does.
     override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        window.performDrag(with: event)
     }
 }
 
@@ -280,6 +311,10 @@ private final class VPhoneDeviceKeyView: NSView {
 
     /// Sent to the view the mouse went down in, wherever it comes up.
     override func mouseUp(with _: NSEvent) {
+        release()
+    }
+
+    func release() {
         guard isPressed else { return }
         isPressed = false
         onPress?(false)

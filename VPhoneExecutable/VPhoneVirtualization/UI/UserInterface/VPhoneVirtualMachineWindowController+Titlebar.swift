@@ -20,6 +20,7 @@ extension VPhoneVirtualMachineWindowController {
             keyStateObservers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.captureView?.setMouseCaptured(false)
+                    self?.displayContainer?.frameView?.releaseButtons()
                     VPhoneHostHotKeys.shared.resume()
                 }
             })

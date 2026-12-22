@@ -29,6 +29,7 @@ struct DeviceFrameTests {
         testFolding()
         testPresses()
         testBackground()
+        testRelease()
         print("device frame: all tests passed")
     }
 
@@ -152,6 +153,9 @@ struct DeviceFrameTests {
             precondition(abs(container.displayView.bounds.width - panel.width * scale) < 1)
             precondition(hit(CGPoint(x: screen.midX, y: body.minY + 2)) === view, "\(device.productType): the body is not there")
             precondition(hit(CGPoint(x: 1, y: 1)) !== view, "\(device.productType): the margin takes the mouse")
+            if frame.screenCorners.topRight > 20 {
+                precondition(hit(CGPoint(x: screen.maxX - 2, y: screen.maxY - 2)) === view, "\(device.productType): the glass in a corner is the screen")
+            }
             for button in frame.buttons {
                 let rect = frame.rect(of: button, panel: panel)
                 // The part that stands out of the body.
@@ -208,6 +212,27 @@ struct DeviceFrameTests {
         button.mouseUp(with: mouse(.leftMouseUp, point))
         precondition(events.count == 2, "a release without a press")
         precondition(button.accessibilityPerformPress() && events.count == 4)
+        // An alert takes the release away.
+        button.mouseDown(with: mouse(.leftMouseDown, point))
+        view.releaseButtons()
+        precondition(events.suffix(2) == ["side down", "side up"])
+        button.mouseUp(with: mouse(.leftMouseUp, point))
+        precondition(events.count == 6)
+    }
+
+    /// A window that has closed leaves nothing behind.
+    @MainActor
+    static func testRelease() {
+        weak var button: NSView?
+        weak var view: NSView?
+        autoreleasepool {
+            let (window, container) = makeContainer(.iPhone17_1)
+            view = container.frameView
+            button = container.frameView!.subviews.first { $0.accessibilityLabel() == "Side Button" }
+            window.contentView = nil
+            window.close()
+        }
+        precondition(button == nil && view == nil, "a closed window keeps its device")
     }
 
     /// The window is clear around a device, and black around a bare panel and
