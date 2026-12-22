@@ -72,6 +72,8 @@ public final class VPhoneButton: NSButton {
     public func setSymbol(_ symbol: String, label: String? = nil, color: NSColor? = nil) {
         image = .symbol(symbol, label: label)
         imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        // In a button wider than its title the icon stays beside the text.
+        imageHugsTitle = true
         contentTintColor = color
     }
 

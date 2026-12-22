@@ -17,6 +17,13 @@ struct VPhoneHomePodUserDefault: Identifiable, Equatable {
     let isModified: Bool
     let requiresReinit: Bool
 
+    /// Whether two texts stand for one value, as "1." and "1" do.
+    func isSameValue(_ text: String, _ other: String) -> Bool {
+        guard text != other else { return true }
+        guard let value = try? validated(text) else { return false }
+        return value == (try? validated(other))
+    }
+
     func validated(_ input: String) throws -> String {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let value: String
@@ -128,8 +135,7 @@ final class VPhoneHomePodDefaultsModel {
 
     func edit(_ entry: VPhoneHomePodUserDefault, text: String) {
         guard !isBusy else { return }
-        let validated = try? entry.validated(text)
-        if text == entry.currentValue || (validated != nil && validated == (try? entry.validated(entry.currentValue))) {
+        if entry.isSameValue(text, entry.currentValue) {
             drafts.removeValue(forKey: entry.id)
         } else { drafts[entry.id] = text }
         status = nil

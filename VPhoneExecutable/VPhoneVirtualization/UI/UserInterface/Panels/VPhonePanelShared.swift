@@ -1,5 +1,5 @@
-import Foundation
-import SwiftUI
+import AppKit
+import VPhoneInterfaceKit
 
 // MARK: - JSON Values
 
@@ -89,49 +89,34 @@ enum VPhonePanelFormat {
     }
 }
 
-// MARK: - Empty State
+// MARK: - Monospaced Column
 
-/// The centered placeholder a panel shows before its first load or when a
-/// filter matches nothing.
-struct VPhonePanelEmptyState: View {
-    let title: LocalizedStringKey
-    let systemImage: String
-    var message: LocalizedStringKey?
-
-    var body: some View {
-        ContentUnavailableView {
-            Label {
-                Text(title, bundle: VPhoneLocalization.bundle)
-            } icon: {
-                Image(systemName: systemImage)
-            }
-        } description: {
-            if let message {
-                Text(message, bundle: VPhoneLocalization.bundle)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-// MARK: - Monospaced Cell
-
-/// A single-line table cell in the research-instrument monospace style.
-struct VPhonePanelMonoText: View {
-    let value: String
-    var secondary = false
-
-    init(_ value: String, secondary: Bool = false) {
-        self.value = value
-        self.secondary = secondary
-    }
-
-    var body: some View {
-        Text(value)
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(secondary ? .secondary : .primary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .help(value)
+extension VPhoneTableColumn {
+    /// A column of text in the research-instrument monospace style, with the
+    /// whole value in its tooltip.
+    static func mono(
+        _ title: String,
+        min: CGFloat = 40,
+        ideal: CGFloat? = nil,
+        max: CGFloat = .greatestFiniteMagnitude,
+        sort: KeyPathComparator<Row>? = nil,
+        alignment: NSTextAlignment = .natural,
+        secondary: Bool = false,
+        color: (@MainActor (Row) -> NSColor)? = nil,
+        help: (@MainActor (Row) -> String?)? = nil,
+        _ text: @escaping @MainActor (Row) -> String,
+    ) -> Self {
+        .text(
+            title,
+            min: min,
+            ideal: ideal,
+            max: max,
+            sort: sort,
+            alignment: alignment,
+            style: .mono(color: secondary ? .secondaryLabelColor : .labelColor),
+            color: color,
+            help: help,
+            text,
+        )
     }
 }

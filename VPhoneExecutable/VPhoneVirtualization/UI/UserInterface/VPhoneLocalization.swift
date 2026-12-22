@@ -8,6 +8,12 @@ enum VPhoneLocalization {
         return Bundle(url: bundleURL) ?? .main
     }()
 
+    /// The translation of a literal, which the build collects into the string
+    /// catalog; `text` is for a key made or passed at run time.
+    static func string(_ key: String.LocalizationValue) -> String {
+        String(localized: key, bundle: bundle)
+    }
+
     static func text(_ key: String) -> String {
         bundle.localizedString(forKey: key, value: key, table: "Localizable")
     }

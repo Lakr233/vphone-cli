@@ -9,9 +9,16 @@ import AppKit
 public final class VPhoneFormView: NSView {
     public enum Metrics {
         public static let margin: CGFloat = 20
-        static let sectionSpacing: CGFloat = 20
+        /// Between two groups with a title or a note between their boxes.
+        static let sectionSpacing: CGFloat = 30
+        /// Between two boxes with nothing between them.
+        static let boxSpacing: CGFloat = 10
+        /// Between a box and its own title or note.
+        static let titleSpacing: CGFloat = 10
         static let rowInset: CGFloat = 10
-        static let rowSpacing: CGFloat = 8
+        static let rowSpacing: CGFloat = 10
+        /// Over and under a control that is taller than text.
+        static let controlSpacing: CGFloat = 8
         static let rowMinHeight: CGFloat = 36
         static let cornerRadius: CGFloat = if #available(macOS 26, *) { 12 } else { 8 }
     }
@@ -19,13 +26,11 @@ public final class VPhoneFormView: NSView {
     public let scrollView: NSScrollView
     private let stack: VPhoneStackView
 
-    /// - Parameter topMargin: the room above the first section; an inspector
-    ///   under a toolbar leaves it out.
-    public init(_ sections: [NSView] = [], topMargin: CGFloat = Metrics.margin) {
+    public init(_ sections: [NSView] = []) {
         stack = VPhoneStackView.vertical(spacing: Metrics.sectionSpacing, [])
         scrollView = NSScrollView.vertical(stack, insets: NSEdgeInsets(
-            top: topMargin, left: Metrics.margin, bottom: Metrics.margin, right: Metrics.margin,
-        ))
+            horizontal: Metrics.margin, vertical: Metrics.margin,
+        ), overlaysScroller: true)
         super.init(frame: .zero)
         embed(scrollView)
         setSections(sections)
@@ -40,6 +45,21 @@ public final class VPhoneFormView: NSView {
         stack.setViews([])
         for section in sections {
             stack.addFullWidth(section)
+        }
+        updateSpacing()
+    }
+
+    /// Boxes with no text between them stand closer together. A section calls
+    /// this when its title, its note or its visibility changes.
+    fileprivate func updateSpacing() {
+        let shown = stack.arrangedSubviews.filter { !$0.isHidden }
+        for (section, next) in zip(shown, shown.dropFirst()) {
+            let hasTextBetween = (section as? VPhoneFormSection)?.hasFooter != false
+                || (next as? VPhoneFormSection)?.hasHeader != false
+            let spacing = hasTextBetween ? Metrics.sectionSpacing : Metrics.boxSpacing
+            if stack.customSpacing(after: section) != spacing {
+                stack.setCustomSpacing(spacing, after: section)
+            }
         }
     }
 
@@ -70,7 +90,8 @@ public final class VPhoneFormView: NSView {
 public final class VPhoneFormSection: NSView {
     private let stack: VPhoneStackView
     private let box = VPhoneFormBox()
-    private let rowStack = VPhoneStackView.vertical(spacing: 0, [])
+    /// The line between two rows has a point of its own.
+    private let rowStack = VPhoneStackView.vertical(spacing: 1, [])
     private let headerLabel = VPhoneLabel("", .headline, truncation: .byTruncatingMiddle)
     private let headerRow: VPhoneStackView
     private let footerLabel = VPhoneLabel.wrapping("", VPhoneTextStyle(
@@ -95,7 +116,7 @@ public final class VPhoneFormSection: NSView {
             [headerLabel, VPhoneSpacer()] + (headerAccessory.map { [$0] } ?? []),
         )
         footerRow = VPhoneStackView.vertical(spacing: 6, insets: NSEdgeInsets(horizontal: inset, vertical: 0), [])
-        stack = VPhoneStackView.vertical(spacing: 8, [])
+        stack = VPhoneStackView.vertical(spacing: VPhoneFormView.Metrics.titleSpacing, [])
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         footerRow.addFullWidth(footerLabel)
@@ -134,14 +155,13 @@ public final class VPhoneFormSection: NSView {
         didSet { updateHeader() }
     }
 
-    /// Text under the box, in the secondary color.
+    /// Text under the box. A line break starts a paragraph.
     public var footer: String? {
         didSet { updateFooter() }
     }
 
-    public var footerColor: NSColor {
-        get { footerLabel.textColor ?? .secondaryLabelColor }
-        set { footerLabel.textColor = newValue }
+    public var footerColor: NSColor = .secondaryLabelColor {
+        didSet { updateFooter() }
     }
 
     public var rows: [NSView] = [] {
@@ -150,13 +170,48 @@ public final class VPhoneFormSection: NSView {
 
     private func updateHeader() {
         headerLabel.text = header ?? ""
-        headerRow.isHidden = (header ?? "").isEmpty && !hasHeaderAccessory
+        headerRow.isHidden = !hasHeader
+        updateFormSpacing()
     }
 
     private func updateFooter() {
-        footerLabel.text = footer ?? ""
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.paragraphSpacing = 4
+        let text = NSAttributedString(string: footer ?? "", attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: footerColor,
+            .paragraphStyle: paragraph,
+        ])
+        if footerLabel.attributedStringValue != text {
+            footerLabel.attributedStringValue = text
+        }
         footerLabel.isHidden = (footer ?? "").isEmpty
-        footerRow.isHidden = footerLabel.isHidden && !hasFooterAccessory
+        footerRow.isHidden = !hasFooter
+        updateFormSpacing()
+    }
+
+    fileprivate var hasHeader: Bool {
+        !(header ?? "").isEmpty || hasHeaderAccessory
+    }
+
+    fileprivate var hasFooter: Bool {
+        !(footer ?? "").isEmpty || hasFooterAccessory
+    }
+
+    override public var isHidden: Bool {
+        didSet {
+            if isHidden != oldValue {
+                updateFormSpacing()
+            }
+        }
+    }
+
+    private func updateFormSpacing() {
+        var ancestor = superview
+        while let view = ancestor, !(view is VPhoneFormView) {
+            ancestor = view.superview
+        }
+        (ancestor as? VPhoneFormView)?.updateSpacing()
     }
 
     private func updateRows() {
@@ -203,10 +258,8 @@ private final class VPhoneFormBox: NSView {
     override func updateLayer() {
         layer?.cornerRadius = VPhoneFormView.Metrics.cornerRadius
         layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.quinarySystemFill.cgColor
-            layer?.borderColor = NSColor.quinaryLabelColor.cgColor
+            layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor
         }
     }
 }
@@ -218,7 +271,7 @@ private final class VPhoneFormBox: NSView {
 public class VPhoneFormRow: NSView {
     public let titleLabel: VPhoneLabel
     private let subtitleLabel = VPhoneLabel("", .caption, truncation: .byTruncatingMiddle)
-    private let separator = VPhoneDivider()
+    private let separator = VPhoneDivider(color: .quinaryLabelColor)
 
     /// A title and what belongs to it.
     public init(_ title: String, _ trailing: NSView? = nil, icon: NSView? = nil, help: String? = nil) {
@@ -239,8 +292,21 @@ public class VPhoneFormRow: NSView {
         if let trailing {
             views.append(trailing)
         }
-        install(VPhoneStackView.horizontal(spacing: 8, views))
+        install(
+            VPhoneStackView.horizontal(spacing: 8, views),
+            spacing: trailing.map(Self.isTallerThanText) == true
+                ? VPhoneFormView.Metrics.controlSpacing
+                : VPhoneFormView.Metrics.rowSpacing,
+        )
         toolTip = help
+        switch trailing {
+        case is NSPopUpButton, is NSSlider, is VPhoneTextField:
+            if trailing?.accessibilityLabel()?.isEmpty != false {
+                trailing?.setAccessibilityLabel(title)
+            }
+        default:
+            break
+        }
     }
 
     /// One view across the row.
@@ -258,6 +324,28 @@ public class VPhoneFormRow: NSView {
         help: String? = nil,
     ) -> VPhoneFormValueRow {
         VPhoneFormValueRow(title, value, style, help: help)
+    }
+
+    /// A title, and a slider over the trailing part of the row, so that the
+    /// sliders of a form start on one line.
+    ///
+    /// - Parameters:
+    ///   - before: what stands at the slider's low end.
+    ///   - after: what stands at its high end.
+    public static func slider(
+        _ title: String,
+        _ slider: NSSlider,
+        before: NSView? = nil,
+        after: NSView? = nil,
+    ) -> VPhoneFormRow {
+        slider.setAccessibilityLabel(title)
+        let label = VPhoneLabel(title)
+        // A long title is cut before it widens the window.
+        label.setContentCompressionResistancePriority(.init(490), for: .horizontal)
+        let group = VPhoneStackView.horizontal([before, slider, after].compactMap(\.self))
+        let content = VPhoneStackView.horizontal([label, VPhoneSpacer(), group])
+        group.widthAnchor.constraint(equalTo: content.widthAnchor, multiplier: 0.55).isActive = true
+        return VPhoneFormRow(content: content)
     }
 
     /// A title and a switch.
@@ -288,6 +376,19 @@ public class VPhoneFormRow: NSView {
         set { titleLabel.text = newValue }
     }
 
+    /// The box and the lines between rows follow; with every row hidden the
+    /// box is too, and AppKit does not lay out what is in it.
+    override public var isHidden: Bool {
+        didSet {
+            guard isHidden != oldValue else { return }
+            var ancestor = superview
+            while let view = ancestor, !(view is VPhoneFormSection) {
+                ancestor = view.superview
+            }
+            ancestor?.needsLayout = true
+        }
+    }
+
     /// A smaller line under the title.
     public var subtitle: String? {
         didSet {
@@ -300,15 +401,26 @@ public class VPhoneFormRow: NSView {
         didSet { separator.isHidden = !showsSeparator }
     }
 
-    private func install(_ content: NSView) {
+    /// Whether `view` is, or holds, a bordered button, a pop-up or a stepper.
+    private static func isTallerThanText(_ view: NSView) -> Bool {
+        switch view {
+        case let stack as NSStackView: stack.arrangedSubviews.contains(where: isTallerThanText)
+        case is NSStepper: true
+        case is VPhoneCheckbox: false
+        case let button as NSButton: button.isBordered
+        default: false
+        }
+    }
+
+    private func install(_ content: NSView, spacing: CGFloat = VPhoneFormView.Metrics.rowSpacing) {
         let metrics = VPhoneFormView.Metrics.self
         translatesAutoresizingMaskIntoConstraints = false
-        embed(content, insets: NSEdgeInsets(horizontal: metrics.rowInset, vertical: metrics.rowSpacing))
+        embed(content, insets: NSEdgeInsets(horizontal: metrics.rowInset, vertical: spacing))
         minHeight(metrics.rowMinHeight)
         separator.isHidden = true
         addSubview(separator)
         NSLayoutConstraint.activate([
-            separator.topAnchor.constraint(equalTo: topAnchor),
+            separator.bottomAnchor.constraint(equalTo: topAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: metrics.rowInset),
             trailingAnchor.constraint(equalTo: separator.trailingAnchor, constant: metrics.rowInset),
         ])

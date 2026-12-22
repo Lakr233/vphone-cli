@@ -1,6 +1,5 @@
 import AppKit
 import Observation
-import SwiftUI
 
 // MARK: - Attached Windows
 
@@ -81,7 +80,7 @@ final class VPhoneAttitudeDialsWindowController: NSObject {
         }
         axesWindow?.orderFront(nil)
         visibilityTask = Task { [weak self] in
-            // Give the hosting views a first frame before animating them in.
+            // Give the dials a first frame, hidden, to animate in from.
             try? await Task.sleep(for: .milliseconds(16))
             guard !Task.isCancelled else { return }
             self?.isPresented = true
@@ -93,13 +92,13 @@ final class VPhoneAttitudeDialsWindowController: NSObject {
         for axis in VPhoneAttitudeAxis.allCases {
             let panel = makePanel(size: axis.size)
             panel.title = VPhoneLocalization.text(axis.title)
-            panel.contentView = NSHostingView(rootView: VPhoneAttitudeDial(axis: axis, controller: self))
+            panel.contentView = VPhoneAttitudeDialView(axis: axis, controller: self)
             parent.addChildWindow(panel, ordered: .above)
             dials[axis] = panel
         }
         let overlay = makePanel(size: parent.frame.size)
         overlay.ignoresMouseEvents = true
-        overlay.contentView = NSHostingView(rootView: VPhoneAttitudeAxesOverlay(controller: self))
+        overlay.contentView = VPhoneAttitudeAxesOverlayView(controller: self)
         parent.addChildWindow(overlay, ordered: .above)
         axesWindow = overlay
     }
@@ -155,7 +154,7 @@ final class VPhoneAttitudeDialsWindowController: NSObject {
         hoveredAxis = nil
         for window in Array(dials.values) + [axesWindow].compactMap({ $0 }) {
             parent?.removeChildWindow(window)
-            // Hosting views retain this controller; clear them when tearing down.
+            // A closed panel can linger; its view must not go on observing.
             window.contentView = nil
             window.close()
         }

@@ -67,12 +67,46 @@ public extension NSWindow {
         let window = NSWindow(contentViewController: controller)
         window.styleMask = [.titled]
         window.isReleasedWhenClosed = false
+        // A window that closes leaves its sheet attached, and never reports the
+        // end of it.
+        let closing = VPhoneSheetParentObserver { [weak parent, weak window] in
+            if let window {
+                parent?.endSheet(window)
+            }
+        }
+        closing.observe(self)
         // The sheet's views stop observing when it closes, so a model that
         // outlives it does not go on driving them.
         parent.beginSheet(window) { _ in
+            closing.stop()
             window.contentViewController = nil
             onDismiss()
         }
+    }
+}
+
+private final class VPhoneSheetParentObserver: NSObject {
+    private let onClose: @MainActor () -> Void
+
+    init(onClose: @escaping @MainActor () -> Void) {
+        self.onClose = onClose
+    }
+
+    func observe(_ window: NSWindow) {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowWillClose),
+            name: NSWindow.willCloseNotification,
+            object: window,
+        )
+    }
+
+    func stop() {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @MainActor @objc private func windowWillClose() {
+        onClose()
     }
 }
 

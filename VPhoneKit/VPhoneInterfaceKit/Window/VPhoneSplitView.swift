@@ -31,7 +31,9 @@ public final class VPhoneSplitView: NSView, NSSplitViewDelegate {
         splitView.dividerStyle = .thin
         for (index, pane) in panes.enumerated() {
             splitView.addArrangedSubview(pane.view)
-            splitView.setHoldingPriority(pane.idealLength == nil ? .defaultLow : .init(260), forSubviewAt: index)
+            // Over whatever a pane's content asks for, or the divider moves as
+            // the content changes; under the 490 a dragged divider has.
+            splitView.setHoldingPriority(pane.idealLength == nil ? .defaultLow : .init(480), forSubviewAt: index)
             let length = sideBySide ? pane.view.widthAnchor : pane.view.heightAnchor
             length.constraint(greaterThanOrEqualToConstant: pane.minLength).isActive = true
             if pane.maxLength < .greatestFiniteMagnitude {

@@ -81,6 +81,7 @@ public final class VPhoneSegments<Value: Hashable>: NSSegmentedControl {
         self.onChange = onChange
         super.init(frame: .zero)
         trackingMode = .selectOne
+        segmentDistribution = .fillEqually
         segmentCount = options.count
         for (index, option) in options.enumerated() {
             setLabel(option.title, forSegment: index)

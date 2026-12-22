@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 @main
 struct AttitudeDialTests {
@@ -102,12 +101,23 @@ struct AttitudeDialTests {
             input.mouseUp(with: linearEvent(.leftMouseUp, point: NSPoint(x: 92, y: 92)))
         }
         inputWindow.close()
+
+        // The dial on screen shows the angle and answers accessibility actions.
+        let dial = roll.contentView as! VPhoneAttitudeDialView
+        assert(dial.isAccessibilityElement() && dial.accessibilityLabel() == VPhoneLocalization.text("Roll"))
+        try? await Task.sleep(for: .milliseconds(50))
+        assert(dial.accessibilityValue() as? String == (-10).formatted() + "°")
+        assert(dial.accessibilityPerformIncrement() && model.xValue == -9)
+        assert(dial.accessibilityPerformDecrement() && model.xValue == -10)
         print("Attitude dials: real circular drag, child attachment, focus, movement, resize, hover and rapid toggle passed")
         if preview {
             let editor = NSWindow(contentRect: NSRect(x: 100, y: 230, width: 480, height: 520), styleMask: [.titled, .closable], backing: .buffered, defer: false)
             editor.title = "Device Attitude"
             editor.isReleasedWhenClosed = false
-            editor.contentView = NSHostingView(rootView: VPhoneMotionEditor(model: model, sensor: .attitude, attitudeDials: controller))
+            editor.contentViewController = VPhoneMotionController(
+                model: model, sensor: .attitude, connected: { model.isConnected }, attitudeDials: controller,
+            )
+            editor.setContentSize(NSSize(width: 480, height: 520))
             editor.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             while parent.isVisible, editor.isVisible {

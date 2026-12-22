@@ -1,5 +1,4 @@
-import Foundation
-import SwiftUI
+import AppKit
 
 // MARK: - Entry
 
@@ -94,11 +93,11 @@ enum VPhoneConsoleLevel: Int, Comparable, Sendable {
         }
     }
 
-    var color: Color {
+    var color: NSColor {
         switch self {
-        case .fault: .red
-        case .error: .orange
-        default: .secondary
+        case .fault: .systemRed
+        case .error: .systemOrange
+        default: .secondaryLabelColor
         }
     }
 }

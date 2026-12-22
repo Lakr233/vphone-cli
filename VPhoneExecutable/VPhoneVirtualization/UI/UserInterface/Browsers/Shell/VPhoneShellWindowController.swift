@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// The guest's terminal, in a window of its own beside the VM's screen.
 ///
@@ -9,6 +8,7 @@ import SwiftUI
 @MainActor
 final class VPhoneShellWindowController {
     private var window: NSWindow?
+    private var terminal: VPhoneShellTerminalController?
 
     /// `program` is nil for vphoned's own JavaScript session, which needs
     /// nothing installed in the guest, or the name of a program from the
@@ -20,7 +20,7 @@ final class VPhoneShellWindowController {
             return
         }
 
-        let view = VPhoneShellTerminalView(control: control, program: program)
+        let terminal = VPhoneShellTerminalController(control: control, program: program)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -29,7 +29,7 @@ final class VPhoneShellWindowController {
         )
         window.title = VPhoneLocalization.text(program == nil ? "Debug Session" : "Terminal")
         window.subtitle = program ?? "vphoned"
-        window.contentViewController = NSHostingController(rootView: view)
+        window.contentViewController = terminal
         window.contentMinSize = NSSize(width: 420, height: 240)
         window.setContentSize(NSSize(width: 760, height: 460))
         window.center()
@@ -40,11 +40,15 @@ final class VPhoneShellWindowController {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         self.window = window
+        self.terminal = terminal
     }
 
     /// The session ends with the window, and the next open starts a fresh
     /// one: a terminal whose guest has gone is not worth keeping around.
     private lazy var closeObserver: VPhoneShellWindowObserver = .init { [weak self] in
+        self?.terminal?.endSession()
+        self?.terminal = nil
+        self?.window?.contentViewController = nil
         self?.window = nil
     }
 }

@@ -49,7 +49,8 @@ extension VPhoneMenuController {
                 autosaveName: "vphone-network-conditioner",
                 size: NSSize(width: 460, height: 690),
                 minSize: NSSize(width: 400, height: 440),
-            ) { VPhoneNetworkConditionerView(model: model) }
+                controller: { VPhoneNetworkConditionerController(model: model) },
+            )
         }
         conditionerWindow?.show()
     }
