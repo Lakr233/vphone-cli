@@ -23,7 +23,12 @@ OSStatus SecCodeCopySigningInformation(SecStaticCodeRef code, SecCSFlags flags, 
 extern CFStringRef kSecCodeInfoEntitlementsDict;
 
 // Implemented in GuestSigner.swift using the shared VPhoneSign target.
-extern char *vp_guest_sign_binary(const char *path, const char *entitlementsPath, const char *certificatePath);
+extern char *vp_guest_sign_binary(
+    const char *path,
+    const char *entitlementsPath,
+    const char *certificatePath,
+    const char *identifier
+);
 
 static NSDictionary *vp_info_dictionary_for_app_path(NSString *appPath) {
     if (appPath.length == 0) return nil;
@@ -94,6 +99,7 @@ static int vp_sign_binary(
     NSString *filePath,
     NSDictionary *entitlements,
     NSString *certPath,
+    NSString *identifier,
     NSString **errorOutput
 ) {
     NSString *entitlementsPath = nil;
@@ -114,7 +120,8 @@ static int vp_sign_binary(
     char *error = vp_guest_sign_binary(
         filePath.fileSystemRepresentation,
         entitlementsPath.fileSystemRepresentation,
-        certPath.length > 0 ? certPath.fileSystemRepresentation : NULL
+        certPath.length > 0 ? certPath.fileSystemRepresentation : NULL,
+        identifier.length > 0 ? identifier.UTF8String : NULL
     );
     if (entitlementsPath) {
         [[NSFileManager defaultManager] removeItemAtPath:entitlementsPath error:nil];
@@ -203,7 +210,7 @@ static int vp_sign_app(NSString *appPath, NSString *certPath, NSString **errorOu
         entitlementsToUse[@"jb.pmap_cs_custom_trust"] = @"PMAP_CS_APP_STORE";
 
         NSString *signOutput = @"";
-        int ret = vp_sign_binary(bundleMainExecutablePath, entitlementsToUse, certPath, &signOutput);
+        int ret = vp_sign_binary(bundleMainExecutablePath, entitlementsToUse, certPath, bundleId, &signOutput);
         if (ret != 0) {
             if (errorOutput) *errorOutput = signOutput;
             return 173;
@@ -222,7 +229,7 @@ static int vp_sign_app(NSString *appPath, NSString *certPath, NSString **errorOu
         NSString *filePath = fileURL.path;
         if ([signedExecutables containsObject:filePath] || !vp_is_macho_file(filePath)) continue;
         NSString *signOutput = @"";
-        if (vp_sign_binary(filePath, nil, certPath, &signOutput) != 0) {
+        if (vp_sign_binary(filePath, nil, certPath, nil, &signOutput) != 0) {
             if (errorOutput) *errorOutput = signOutput;
             return 173;
         }
