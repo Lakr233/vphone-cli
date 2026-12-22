@@ -159,9 +159,7 @@ static uint8_t *vmm_alloc_shm_ram(uint64_t size, int *out_fd) {
     return NULL;
 }
 
-/* Copies the allocated ranges of a snapshot's ram.base into fresh (zeroed) guest DRAM. The file must
- * be exactly `size` bytes long. Returns 0 or an errno value. */
-static int vmm_read_ram_base(const char *path, uint8_t *ram, uint64_t size) {
+int vphone_hv_snap_read_ram_base(const char *path, uint8_t *ram, uint64_t size) {
     int fd = vmm_open_retry(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0);
     if (fd < 0) return errno;
     (void)fcntl(fd, F_NOCACHE, 1);
@@ -195,7 +193,7 @@ static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
     if (!ram || !vphone_hv_g_snapshot_load_dir || !vphone_hv_g_snapshot_load_dir[0]) return ram;
     char base_path[1024];
     int bn = snprintf(base_path, sizeof(base_path), "%s/ram.base", vphone_hv_g_snapshot_load_dir);
-    int err = (bn >= 0 && (size_t)bn < sizeof(base_path)) ? vmm_read_ram_base(base_path, ram, size) : ENAMETOOLONG;
+    int err = (bn >= 0 && (size_t)bn < sizeof(base_path)) ? vphone_hv_snap_read_ram_base(base_path, ram, size) : ENAMETOOLONG;
     if (err == 0) return ram;
     fprintf(stderr, "[SNAP] reading guest DRAM from %s failed: %s\n", vphone_hv_g_snapshot_load_dir, strerror(err));
     (void)munmap(ram, (size_t)size);

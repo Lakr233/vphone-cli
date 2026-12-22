@@ -162,6 +162,59 @@ static void test_custom_device_restore_notification(void) {
     printf("[PASS] test_custom_device_restore_notification\n");
 }
 
+/* ram.base is copied into anonymous DRAM: data where the file has it, zeros in its holes. */
+static void test_read_ram_base(void) {
+    char dir[] = "/tmp/vphone-snap-ram-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+    char path[512], link_path[512];
+    snprintf(path, sizeof(path), "%s/ram.base", dir);
+    snprintf(link_path, sizeof(link_path), "%s/link", dir);
+
+    /* 64 MiB, sparse, with data at the start, across the 8 MiB read size, and in the last page. */
+    const uint64_t size = 64ULL << 20;
+    const size_t page = 16384U, run = (9U << 20) + page;
+    const uint64_t mid = 24ULL << 20;
+    uint8_t *want = calloc(1, size), *got = calloc(1, size);
+    assert(want != NULL && got != NULL);
+    memset(want, 0x11, page);
+    for (size_t i = 0; i < run; i++) want[mid + i] = (uint8_t)(i * 31U + (i >> 14) + 1U);
+    memset(want + size - page, 0x33, page);
+    int fd = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+    assert(fd >= 0);
+    assert(ftruncate(fd, (off_t)size) == 0);
+    assert(pwrite(fd, want, page, 0) == (ssize_t)page);
+    assert(pwrite(fd, want + mid, run, (off_t)mid) == (ssize_t)run);
+    assert(pwrite(fd, want + size - page, page, (off_t)(size - page)) == (ssize_t)page);
+    assert(fsync(fd) == 0);
+
+    assert(vphone_hv_snap_read_ram_base(path, got, size) == 0);
+    assert(memcmp(want, got, size) == 0);
+
+    /* A file with no data at all leaves DRAM zeroed. */
+    assert(ftruncate(fd, 0) == 0 && ftruncate(fd, (off_t)size) == 0);
+    memset(got, 0, size);
+    memset(want, 0, size);
+    assert(vphone_hv_snap_read_ram_base(path, got, size) == 0);
+    assert(memcmp(want, got, size) == 0);
+
+    /* Any other size, a symlink and a missing file are refused. */
+    assert(ftruncate(fd, (off_t)(size - page)) == 0);
+    assert(vphone_hv_snap_read_ram_base(path, got, size) == EFTYPE);
+    assert(ftruncate(fd, (off_t)(size + page)) == 0);
+    assert(vphone_hv_snap_read_ram_base(path, got, size) == EFTYPE);
+    assert(ftruncate(fd, (off_t)size) == 0);
+    assert(symlink(path, link_path) == 0);
+    assert(vphone_hv_snap_read_ram_base(link_path, got, size) == ELOOP);
+    assert(unlink(path) == 0);
+    assert(vphone_hv_snap_read_ram_base(path, got, size) == ENOENT);
+
+    close(fd);
+    free(want);
+    free(got);
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_read_ram_base\n");
+}
+
 static void test_normalize_and_overwrite_safety(void) {
     char norm[256];
     assert(vphone_snap_normalize_dir("/tmp/foo/bar///", norm, sizeof(norm)) == 0);
@@ -614,6 +667,7 @@ int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
     test_custom_device_restore_notification();
+    test_read_ram_base();
     test_normalize_and_overwrite_safety();
     test_load_validation_rejects_bad_header();
     test_truncated_pci_and_sep_validators();

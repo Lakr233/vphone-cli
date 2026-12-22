@@ -148,6 +148,10 @@ typedef struct {
 void vphone_hv_snap_capture_vcpu_arch(hv_vcpu_t v, vphone_hv_vcpu_arch_snap_t *out);
 void vphone_hv_snap_restore_vcpu_arch(hv_vcpu_t v, const vphone_hv_vcpu_arch_snap_t *in);
 
+/* Copies the allocated ranges of a snapshot's ram.base into fresh (zeroed) guest DRAM. The file must
+ * be exactly `size` bytes long. Returns 0 or an errno value. */
+int vphone_hv_snap_read_ram_base(const char *path, uint8_t *ram, uint64_t size);
+
 /* Cross-module snapshot save/load hooks */
 struct vphone_pci_bus;
 struct vphone_pg_bridge;
