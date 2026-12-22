@@ -248,6 +248,7 @@ struct vphone_pci_dev {
         struct {
             vphone_pci_custom_virtio_ops_t ops;
             void *ctx;
+            uint8_t snap_state;
         } custom;
     } u;
 };

@@ -158,8 +158,12 @@ int vphone_pci_validate_state_file(const char *path);
 int vphone_pci_flush_blk(struct vphone_pci_bus *bus);
 int vphone_pci_quiesce_workers(struct vphone_pci_bus *bus);
 void vphone_pci_resume_workers(struct vphone_pci_bus *bus);
+/* Call after the interrupt controller has its state back and before any vCPU runs. */
+void vphone_pci_notify_restored(struct vphone_pci_bus *bus);
 void vphone_usb_quiesce(struct vphone_usb *usb);
 void vphone_usb_resume(struct vphone_usb *usb);
+/* Device config word (non-zero = disabled by the guest); only between quiesce and resume. */
+bool vphone_usb_quiesced_disabled(const struct vphone_usb *usb);
 
 int vphone_pg_save_state(struct vphone_pg_bridge *pg, const char *pg_path, const char *iosfc_path);
 void vphone_pg_extract_ui_state(struct vphone_pg_bridge *pg, void **out_metal_layer,

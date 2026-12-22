@@ -574,6 +574,16 @@ static void usb_pci_cfg_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, 
     if (vphone_hv_g_usb) vphone_usb_pci_cfg_write(vphone_hv_g_usb, off, sz, (uint32_t)val);
 }
 
+static uint8_t usb_pci_snap_save(vphone_pci_dev_t *dev, void *ctx) {
+    (void)dev; (void)ctx;
+    return vphone_usb_quiesced_disabled(vphone_hv_g_usb) ? 1U : 0U;
+}
+
+static void usb_pci_on_restored(vphone_pci_dev_t *dev, uint8_t status, uint8_t snap_state, void *ctx) {
+    (void)dev; (void)ctx;
+    if (vphone_hv_g_usb) vphone_usb_restore_attach(vphone_hv_g_usb, status, snap_state != 0U);
+}
+
 int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uint64_t *out_ba_pa,
                           char *err_buf, size_t err_cap) {
     vphone_hv_qos_init_process();
@@ -839,6 +849,8 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             .on_status_change = usb_pci_on_status_change,
             .cfg_read = usb_pci_cfg_read,
             .cfg_write = usb_pci_cfg_write,
+            .snap_save = usb_pci_snap_save,
+            .on_restored = usb_pci_on_restored,
         };
         static const vphone_usb_vq_ops_t k_usb_vq_ops = {
             .pop_vq = usb_vq_pop_cb,

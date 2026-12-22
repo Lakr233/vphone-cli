@@ -65,6 +65,13 @@ typedef enum {
     USB_TRANSPORT_PCI    = 2,
 } usb_transport_t;
 
+/* Bus reset owed to a guest that was restored from a snapshot. */
+typedef enum {
+    USB_RESTORE_RESET_NONE    = 0,
+    USB_RESTORE_RESET_PENDING = 1,
+    USB_RESTORE_RESET_RUNNING = 2,
+} usb_restore_reset_t;
+
 typedef struct __attribute__((packed)) {
     uint64_t addr;
     uint32_t len;
@@ -232,6 +239,7 @@ struct vphone_usb {
     usb_ep_slot_t       eps[USB_MAX_EP_SLOTS];
     bool                reset_in_flight;
     bool                reset_completed;
+    usb_restore_reset_t restore_reset;
 
     /* Enumerated USB device identity */
     bool                guest_present;

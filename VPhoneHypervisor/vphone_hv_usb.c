@@ -212,6 +212,7 @@ void vphone_usb_int_disconnect_locked(vphone_usb_t *usb) {
     usb->serial_string[0] = '\0';
     usb->product_string[0] = '\0';
     usb->simple_vq0_head = usb->simple_vq0_tail = usb->simple_vq0_count = 0;
+    usb->restore_reset = USB_RESTORE_RESET_NONE;
     free_pending_events_locked(usb);
     abort_all_inflight_locked(usb, VPHONE_USB_STATUS_NO_DEVICE);
     if (was_connected) {
@@ -433,6 +434,10 @@ void vphone_usb_quiesce(vphone_usb_t *usb) {
     pthread_mutex_lock(&usb->vq0_drain_lock);
     pthread_mutex_lock(&usb->vq1_drain_lock);
     pthread_mutex_lock(&usb->lock);
+}
+
+bool vphone_usb_quiesced_disabled(const vphone_usb_t *usb) {
+    return usb && usb->disabled != 0U;
 }
 
 void vphone_usb_resume(vphone_usb_t *usb) {

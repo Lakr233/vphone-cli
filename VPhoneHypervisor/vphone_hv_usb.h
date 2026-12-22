@@ -225,6 +225,15 @@ void     vphone_usb_pci_cfg_write(vphone_usb_t *usb, uint32_t off, uint32_t size
 /* VirtIO-PCI device status change handler (e.g. DRIVER_OK bit 0x04). */
 void vphone_usb_pci_status_change(vphone_usb_t *usb, uint8_t status);
 
+/*
+ * Attach to a guest restored from a snapshot, whose driver already set `status`
+ * and will not repeat DRIVER_OK. Call it once the interrupt controller has its
+ * state back and before any vCPU runs. The guest still has the configuration and
+ * the transfers of the host that saved it, so the next enumeration starts with a
+ * bus reset. `disabled` is the device config word at save time.
+ */
+void vphone_usb_restore_attach(vphone_usb_t *usb, uint8_t status, bool disabled);
+
 /* VirtIO-PCI queue notify handler (qidx 0 = Host->Guest event, qidx 1 = Guest->Host cmd). */
 void vphone_usb_vq_notify(vphone_usb_t *usb, uint16_t qidx);
 

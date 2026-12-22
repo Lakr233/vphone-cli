@@ -410,10 +410,27 @@ bool vphone_usb_int_ensure_enumerated(vphone_usb_t *usb) {
     pthread_mutex_lock(&usb->lock);
     bool present = usb->guest_present && !usb->disabled;
     bool already = usb->enumerated && usb->connected;
+    usb_restore_reset_t restore_reset = usb->restore_reset;
+    if (present && restore_reset == USB_RESTORE_RESET_PENDING) {
+        usb->restore_reset = USB_RESTORE_RESET_RUNNING;
+    }
     pthread_mutex_unlock(&usb->lock);
 
     if (!present) return false;
     if (already) return true;
+    if (restore_reset == USB_RESTORE_RESET_RUNNING) return false; /* Another thread is resetting the bus */
+    if (restore_reset == USB_RESTORE_RESET_PENDING) {
+        bool reset_ok = vphone_usb_int_do_bus_reset(usb, 2000) == VPHONE_USB_STATUS_OK;
+        pthread_mutex_lock(&usb->lock);
+        if (usb->restore_reset == USB_RESTORE_RESET_RUNNING) {
+            usb->restore_reset = reset_ok ? USB_RESTORE_RESET_NONE : USB_RESTORE_RESET_PENDING;
+        }
+        pthread_mutex_unlock(&usb->lock);
+        /* Never enumerate without it: AppleVirtIOUSBDeviceController panics ("not implemented")
+         * on a transfer for an endpoint that still has one from before the snapshot. */
+        if (!reset_ok) return false;
+        fprintf(stderr, "[USB] guest acknowledged the bus reset after the snapshot restore\n");
+    }
 
     uint8_t dev_desc[18];
     memset(dev_desc, 0, sizeof(dev_desc));
