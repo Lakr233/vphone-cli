@@ -558,6 +558,21 @@ void vphone_usb_pci_status_change(vphone_usb_t *usb, uint8_t status) {
     }
 }
 
+void vphone_usb_restore_attach(vphone_usb_t *usb, uint8_t status, bool disabled) {
+    if (!usb) return;
+    pthread_mutex_lock(&usb->lock);
+    if ((status & 0x04U) != 0U && usb->has_vq_ops) {
+        usb->transport = USB_TRANSPORT_PCI;
+        usb->disabled = disabled ? 1U : 0U;
+        if (!disabled) {
+            usb->guest_present = true;
+            usb->restore_reset = USB_RESTORE_RESET_PENDING;
+            pthread_cond_broadcast(&usb->mux_rx_cv);
+        }
+    }
+    pthread_mutex_unlock(&usb->lock);
+}
+
 void vphone_usb_vq_notify(vphone_usb_t *usb, uint16_t qidx) {
     if (!usb) return;
 

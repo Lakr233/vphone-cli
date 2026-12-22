@@ -26,7 +26,8 @@ typedef struct {
     uint8_t  device_status;
     uint8_t  config_generation;
     uint8_t  isr_status;
-    uint8_t  _pad[3];
+    uint8_t  custom_state; /* DEV_KIND_CUSTOM snap_save value; 0 in snapshots made before it existed */
+    uint8_t  _pad[2];
     uint64_t msix_pba;
     uint64_t driver_features;
     uint32_t msix_table[NUM_MSIX_VECTORS][4];
@@ -104,6 +105,8 @@ int vphone_pci_save_state(const vphone_pci_bus_t *bus, const char *path) {
                 s->snd_streams[k].running      = d->u.snd.streams[k].running ? 1U : 0U;
                 s->snd_streams[k].period_bytes = d->u.snd.streams[k].period_bytes;
             }
+        } else if (d->kind == DEV_KIND_CUSTOM && d->u.custom.ops.snap_save) {
+            s->custom_state = d->u.custom.ops.snap_save((vphone_pci_dev_t *)d, d->u.custom.ctx);
         }
         pthread_mutex_unlock((pthread_mutex_t *)&d->lock);
     }
@@ -229,12 +232,23 @@ int vphone_pci_load_state(vphone_pci_bus_t *bus, const char *path) {
                 d->u.snd.streams[k].period_bytes = s->snd_streams[k].period_bytes;
             }
             vphone_pci_int_snd_restore_queues(d);
+        } else if (d->kind == DEV_KIND_CUSTOM) {
+            d->u.custom.snap_state = s->custom_state;
         }
         pthread_mutex_unlock(&d->lock);
     }
     free(sub_buf);
     free(snap);
     return 0;
+}
+
+void vphone_pci_notify_restored(vphone_pci_bus_t *bus) {
+    if (!bus) return;
+    for (uint32_t i = 0; i < MAX_PCI_SLOTS; i++) {
+        vphone_pci_dev_t *d = &bus->slots[i];
+        if (!d->attached || d->kind != DEV_KIND_CUSTOM || !d->u.custom.ops.on_restored) continue;
+        d->u.custom.ops.on_restored(d, d->device_status, d->u.custom.snap_state, d->u.custom.ctx);
+    }
 }
 
 int vphone_pci_quiesce_workers(vphone_pci_bus_t *bus) {

@@ -1733,7 +1733,10 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
             if (vphone_hv_g_sep && atomic_load(&vphone_hv_g_use_sep) != 0) {
                 vphone_sep_resume(vphone_hv_g_sep);
             }
-            if (vphone_hv_g_pci) vphone_pci_resume_workers(vphone_hv_g_pci);
+            if (vphone_hv_g_pci) {
+                vphone_pci_resume_workers(vphone_hv_g_pci);
+                vphone_pci_notify_restored(vphone_hv_g_pci);
+            }
             if (vphone_hv_g_power) vphone_pci_power_flush_pending(vphone_hv_g_power);
             g_snap_go = true;
             pthread_cond_broadcast(&g_snap_bar_cv);

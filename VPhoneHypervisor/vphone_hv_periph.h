@@ -99,6 +99,11 @@ typedef struct {
     void     (*cfg_write)(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_t val, void *ctx);
     /* Optional: invoked during vphone_pci_destroy() before slot mutex teardown. */
     void     (*on_destroy)(vphone_pci_dev_t *dev, void *ctx);
+    /* Optional: one byte of device state for the snapshot, read WITH dev->lock held and the device quiesced. */
+    uint8_t  (*snap_save)(vphone_pci_dev_t *dev, void *ctx);
+    /* Optional: the slot was loaded from a snapshot. Invoked WITHOUT dev->lock held, with the interrupt
+     * controller restored and before any vCPU runs. `snap_state` is the snap_save byte (0 if absent). */
+    void     (*on_restored)(vphone_pci_dev_t *dev, uint8_t status, uint8_t snap_state, void *ctx);
 } vphone_pci_custom_virtio_ops_t;
 
 typedef struct {

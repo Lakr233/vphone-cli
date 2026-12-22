@@ -703,6 +703,81 @@ static void test_usb_cond_timedwait_clamps_far_deadline(void) {
     pthread_mutex_destroy(&ctx.mtx);
 }
 
+/* ---------- Test (i): A guest restored from a snapshot is reset, then enumerated ---------- */
+
+typedef struct {
+    mock_usb_vq_t *mock;
+    vphone_usb_t  *usb;
+    uint32_t       want;
+    uint8_t        types[16];
+} mock_guest_t;
+
+/* Answers `want` VQ0 events in order: RESET_COMPLETE, device descriptor, or STALL. */
+static void *mock_guest_main(void *arg) {
+    static const uint8_t dev_desc[18] = {
+        18, 0x01, 0x00, 0x02, 0, 0, 0, 64, 0xac, 0x05, 0xab, 0x12, 0, 0x27, 0, 0, 0, 1,
+    };
+    mock_guest_t *g = (mock_guest_t *)arg;
+    for (uint32_t i = 0; i < g->want; i++) {
+        mock_wait_vq0_pushed(g->mock, i + 1U);
+        usb_vq0_evt_hdr_t hdr;
+        uint8_t setup[8];
+        memcpy(&hdr, g->mock->vq0[i].buf, sizeof(hdr));
+        memcpy(setup, g->mock->vq0[i].buf + sizeof(hdr), sizeof(setup));
+        g->types[i] = hdr.type;
+        if (hdr.type == VPHONE_USB_EVT_RESET) {
+            mock_vq1_post_cmd(g->mock, VPHONE_USB_CMD_RESET_COMPLETE, 0U, NULL, 0U);
+        } else if (setup[1] == 0x06U && setup[3] == 0x01U) {
+            mock_vq1_post_cmd(g->mock, VPHONE_USB_CMD_RESPONSE, 0U, dev_desc, sizeof(dev_desc));
+        } else {
+            mock_vq1_post_cmd(g->mock, VPHONE_USB_CMD_STALL, 0U, NULL, 0U);
+        }
+        vphone_usb_vq_notify(g->usb, 1U);
+    }
+    return NULL;
+}
+
+static void test_usb_restore_attach_resets_then_enumerates(void) {
+    mock_usb_vq_t mock;
+    mock_usb_vq_init(&mock);
+    vphone_usb_vq_ops_t ops = { .pop_vq = mock_pop_vq, .push_vq = mock_push_vq };
+    vphone_usb_t *usb = vphone_usb_create(NULL, NULL, 0x12345678ULL, &ops, &mock);
+    assert(usb != NULL);
+    for (int i = 0; i < 8; i++) mock_vq0_post(&mock, 128U);
+
+    /* The guest driver had not started when the snapshot was saved: nothing to attach to. */
+    vphone_usb_restore_attach(usb, 0x03U, false);
+    assert(!vphone_usb_int_ensure_enumerated(usb));
+
+    /* The guest had disabled the controller: the config word survives and the bus stays quiet. */
+    vphone_usb_restore_attach(usb, 0x0fU, true);
+    assert(vphone_usb_pci_cfg_read(usb, 0U, 4U) == 1U);
+    assert(!vphone_usb_int_ensure_enumerated(usb));
+    assert(mock.vq0_pushed == 0U);
+
+    /* Running guest, no new DRIVER_OK: bus reset first, then device, language and config descriptors. */
+    vphone_usb_restore_attach(usb, 0x0fU, false);
+    mock_guest_t guest = { .mock = &mock, .usb = usb, .want = 4U };
+    pthread_t th;
+    assert(pthread_create(&th, NULL, mock_guest_main, &guest) == 0);
+    assert(vphone_usb_int_ensure_enumerated(usb));
+    assert(mock.vq0_pushed == guest.want); /* Without the reset the guest thread would wait forever */
+    assert(pthread_join(th, NULL) == 0);
+    assert(guest.types[0] == VPHONE_USB_EVT_RESET);
+    for (uint32_t i = 1U; i < guest.want; i++) assert(guest.types[i] == VPHONE_USB_EVT_TRANSFER);
+
+    vphone_usb_stats_t st;
+    vphone_usb_get_stats(usb, &st);
+    assert(st.connected && st.vid == 0x05acU && st.pid == 0x12abU && st.resets == 1U);
+
+    /* The reset is owed once. */
+    assert(vphone_usb_int_ensure_enumerated(usb));
+    assert(mock.vq0_pushed == guest.want);
+
+    vphone_usb_destroy(usb);
+    mock_usb_vq_destroy(&mock);
+}
+
 int main(void) {
     test_vq_pop_and_push_safety();
     test_usb_late_pause_complete_does_not_abort_inflight_bulk();
@@ -712,6 +787,7 @@ int main(void) {
     test_usb_mux_close_after_flush_allows_ack_rejects_data();
     test_usb_connect_syn_failure_after_concurrent_establish();
     test_usb_cond_timedwait_clamps_far_deadline();
+    test_usb_restore_attach_resets_then_enumerates();
     printf("UsbTransportTests: all tests passed\n");
     return 0;
 }

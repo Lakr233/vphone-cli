@@ -97,6 +97,69 @@ static void test_nbd_rejection(void) {
     printf("[PASS] test_nbd_and_virtio_fs_rejection (%s)\n", err);
 }
 
+typedef struct {
+    int     calls;
+    uint8_t status;
+    uint8_t snap_state;
+} custom_restore_log_t;
+
+static uint8_t custom_snap_save(vphone_pci_dev_t *dev, void *ctx) {
+    (void)dev;
+    return *(const uint8_t *)ctx;
+}
+
+static void custom_on_restored(vphone_pci_dev_t *dev, uint8_t status, uint8_t snap_state, void *ctx) {
+    (void)dev;
+    custom_restore_log_t *log = ctx;
+    log->calls++;
+    log->status = status;
+    log->snap_state = snap_state;
+}
+
+/* A custom device (the USB controller) hears about the restore, with the status the guest driver left. */
+static void test_custom_device_restore_notification(void) {
+    char dir[] = "/tmp/vphone-snap-custom-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+    char path[512];
+    snprintf(path, sizeof(path), "%s/pci.bin", dir);
+
+    const size_t ram_size = 65536U;
+    uint8_t *ram = calloc(1, ram_size);
+    assert(ram != NULL);
+    const vphone_pci_custom_virtio_desc_t desc = {
+        .slot = VPHONE_PCI_SLOT_USB,
+        .vendor_id = VPHONE_PCI_VENDOR_APPLE,
+        .device_id = VPHONE_PCI_DEV_AVP_USB,
+        .num_queues = 2U,
+    };
+    const uint64_t status_reg = VPHONE_PCIE_MMIO_BASE + (VPHONE_PCI_SLOT_USB - 1U) * 0x20000ULL + 0x14ULL;
+
+    uint8_t state = 1U;
+    const vphone_pci_custom_virtio_ops_t save_ops = { .snap_save = custom_snap_save };
+    vphone_pci_bus_t *src = vphone_pci_create(ram, VPHONE_DRAM_BASE, ram_size, NULL, NULL);
+    assert(src != NULL);
+    assert(vphone_pci_attach_custom(src, &desc, &save_ops, &state) != NULL);
+    vphone_pci_mmio_write(src, VPHONE_PCIE_ECAM_BASE + ((uint64_t)VPHONE_PCI_SLOT_USB << 15) + 4U, 2U, 0x6U);
+    vphone_pci_mmio_write(src, status_reg, 1U, 0x0fU);
+    assert(vphone_pci_save_state(src, path) == 0);
+    vphone_pci_destroy(src);
+
+    custom_restore_log_t log = {0};
+    const vphone_pci_custom_virtio_ops_t load_ops = { .on_restored = custom_on_restored };
+    vphone_pci_bus_t *dst = vphone_pci_create(ram, VPHONE_DRAM_BASE, ram_size, NULL, NULL);
+    assert(dst != NULL);
+    assert(vphone_pci_attach_custom(dst, &desc, &load_ops, &log) != NULL);
+    assert(vphone_pci_load_state(dst, path) == 0);
+    assert(log.calls == 0); /* The interrupt controller is not restored yet */
+    vphone_pci_notify_restored(dst);
+    assert(log.calls == 1 && log.status == 0x0fU && log.snap_state == 1U);
+    vphone_pci_destroy(dst);
+
+    free(ram);
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_custom_device_restore_notification\n");
+}
+
 static void test_normalize_and_overwrite_safety(void) {
     char norm[256];
     assert(vphone_snap_normalize_dir("/tmp/foo/bar///", norm, sizeof(norm)) == 0);
@@ -393,6 +456,7 @@ static void test_snapshot_version_and_hw_regs_mask(void) {
 int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
+    test_custom_device_restore_notification();
     test_normalize_and_overwrite_safety();
     test_load_validation_rejects_bad_header();
     test_truncated_pci_and_sep_validators();
