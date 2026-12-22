@@ -239,6 +239,7 @@ bool     vphone_shadow_is_known_root(uint64_t guest_l1_pa);
 uint64_t vphone_shadow_get_l2_owner(uint64_t g_l2_pa);
 void     vphone_shadow_clear_l2_owner(uint64_t g_l2_pa);
 void     vphone_shadow_mark_shared_l2(uint64_t g_l2_pa);
+bool     vphone_shadow_is_shared_l2(uint64_t g_l2_pa);
 void     vphone_shadow_bump_shared_l2_gen(void);
 void     vphone_shadow_bump_l3_dirty_gen(void);
 bool     vphone_shadow_resync_root_variants(vphone_shadow_t *sh, uint64_t guest_l1_pa, bool *out_tlbi);

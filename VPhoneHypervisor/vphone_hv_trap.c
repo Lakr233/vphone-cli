@@ -140,7 +140,7 @@ static inline bool is_pt_modifying_sptm_op(uint32_t op) {
 
 static inline bool is_exact_replayable_sptm_op(uint32_t op) {
     return vphone_hv_is_range_sptm_op(op) || op == 12U ||
-           op == 11U || op == 14U || op == 15U || op == 42U;
+           op == 11U || op == 14U || op == 15U;
 }
 
 static void capture_preempted_disjoint_ops(preempted_pt_op_t *o, uint32_t op,
@@ -648,6 +648,50 @@ static void sptm_full_nested_resync(uint64_t extra_root, bool *kick_bcast,
     vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, extra_root, true, tlbi_k, tlbi_va);
 }
 
+void vphone_hv_sptm_handle_shared_or_nest_op(uint32_t pop, uint64_t x0, uint64_t x1, uint64_t x2,
+                                             uint64_t *kick_l1s, uint32_t *kick_l1_cnt, bool *kick_bcast,
+                                             uint8_t *tlbi_k, uint64_t *tlbi_va) {
+    /* SPTM swapped op 9 and op 10 between iOS 26.x and 27.1+:
+     * - CONFIGURE_SHAREDREGION(shared_ttep=x0, vaddr=x1, npages=x2) passes vaddr inside
+     *   [SHARED_CACHE_BASE, SHARED_CACHE_END) in x1 and npages <= max_sc_pages in x2.
+     * - NEST_REGION(grand_ttep=x0, subord_ttep=x1, vaddr=x2, npages=x3) passes the page-aligned
+     *   nested vaddr inside [SHARED_CACHE_BASE, SHARED_CACHE_END) in x2.
+     * Checking both x1 and x2 avoids relying on DRAM bounds (an 8 GiB guest has DRAM
+     * [0x80000000, 0x280000000), which overlaps SHARED_CACHE_BASE = 0x180000000). */
+    const uint64_t max_sc_pages = (SHARED_CACHE_END - SHARED_CACHE_BASE) / VPHONE_PAGE_SZ;
+    bool is_configure = (x1 >= SHARED_CACHE_BASE && x1 < SHARED_CACHE_END &&
+                         x2 > 0ULL && x2 <= max_sc_pages);
+    bool is_nest      = (!is_configure &&
+                         x2 >= SHARED_CACHE_BASE && x2 < SHARED_CACHE_END &&
+                         (x2 & (VPHONE_PAGE_SZ - 1ULL)) == 0ULL);
+    if (!is_configure && !is_nest) {
+        is_configure = (pop == 9U);
+        is_nest      = (pop == 10U);
+    }
+    vphone_shadow_t *sh = vphone_hv_t_cpu ? vphone_hv_t_cpu->shadow : NULL;
+    if (is_nest) {
+        if (vphone_hv_valid_dram(x1, VPHONE_PAGE_SZ)) {
+            atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x1)], 1, memory_order_release);
+            uint64_t sl2 = vphone_hv_guest_l1_to_l2(x1, x2);
+            if (sl2) vphone_shadow_mark_shared_l2(sl2);
+            vphone_shadow_bump_shared_l2_gen();
+        }
+        if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
+            atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
+            kick_l1_add(kick_l1s, kick_l1_cnt, kick_bcast, x0);
+            vphone_hv_resync_active_roots_for_shootdown(sh, x0, false, tlbi_k, tlbi_va);
+        }
+    } else if (is_configure) {
+        vphone_shadow_bump_shared_l2_gen();
+        if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
+            atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
+            atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
+            kick_l1_add(kick_l1s, kick_l1_cnt, kick_bcast, x0);
+            vphone_hv_resync_active_roots_for_shootdown(sh, x0, false, tlbi_k, tlbi_va);
+        }
+    }
+}
+
 static void el0_ec0_resume_ml_sign(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu,
                                    uint64_t tt1, uint64_t st_va, uint64_t next_pc, uint64_t slide,
                                    uint8_t tlbi_k, uint64_t tlbi_va) {
@@ -970,31 +1014,9 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, x0, false, &tlbi_k, &tlbi_va);
             }
         } else if ((pop == 9U || pop == 10U) && vphone_hv_t_cpu->pending_x16 == pop) {
-            /* SPTM ABI shifted op 9 <-> 10 between iOS 26.x and 27.1+:
-             * - NEST_REGION(grand_ttep=x0, subord_ttep=x1, vaddr=x2, npages=x3): x1 is DRAM PA [0x8_0000_0000..),
-             *   so ONLY x1 (subord shared_region) is a nested pmap — NEVER mark user pmap x0 as nested!
-             * - CONFIGURE_SHAREDREGION(shared_ttep=x0, vaddr=x1, npages=x2): x1 is shared-cache VA [0x1_8000_0000..0x3_0000_0000),
-             *   not DRAM PA, and x0 is the shared_region_ttep itself. */
-            uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1, x2 = vphone_hv_t_cpu->pending_x2;
-            if (vphone_hv_valid_dram(x1, VPHONE_PAGE_SZ)) {
-                atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x1)], 1, memory_order_release);
-                uint64_t sl2 = vphone_hv_guest_l1_to_l2(x1, x2);
-                if (sl2) vphone_shadow_mark_shared_l2(sl2);
-                vphone_shadow_bump_shared_l2_gen();
-                if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
-                    atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
-                    kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
-                    vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, x0, false, &tlbi_k, &tlbi_va);
-                }
-            } else {
-                vphone_shadow_bump_shared_l2_gen();
-                if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
-                    atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
-                    atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
-                    kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
-                    vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, x0, false, &tlbi_k, &tlbi_va);
-                }
-            }
+            vphone_hv_sptm_handle_shared_or_nest_op(
+                pop, vphone_hv_t_cpu->pending_x0, vphone_hv_t_cpu->pending_x1, vphone_hv_t_cpu->pending_x2,
+                kick_l1s, &kick_l1_cnt, &kick_bcast, &tlbi_k, &tlbi_va);
         } else if (pop == 1U && vphone_hv_t_cpu->pending_x16 == 1ULL) {
             /* SPTM_FUNCTIONID_RETYPE: recycle freed shadow pages and invalidate cached L1/L2/L3 state. */
             uint64_t x0 = vphone_hv_t_cpu->pending_x0;
@@ -1049,7 +1071,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 vphone_hv_publish_user_range(x0, sync_va, sync_np | VPHONE_VA_RING_TABLE_OP, al1, &kl1, &kick_bcast, &tlbi_k, &tlbi_va);
                 kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, kl1);
             }
-        } else if ((pop == 11U || pop == 14U || pop == 15U || pop == 42U) && vphone_hv_t_cpu->pending_x16 == pop) {
+        } else if ((pop == 11U || pop == 14U || pop == 15U) && vphone_hv_t_cpu->pending_x16 == pop) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0;
             vphone_shadow_bump_l3_dirty_gen();
             vphone_shadow_bump_shared_l2_gen();

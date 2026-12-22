@@ -92,6 +92,10 @@ static inline bool is_exact_shared_l2(uint64_t g_l2_pa) {
     return false;
 }
 
+bool vphone_shadow_is_shared_l2(uint64_t g_l2_pa) {
+    return is_exact_shared_l2(g_l2_pa);
+}
+
 static inline uint32_t known_root_idx(uint64_t pa) {
     return (uint32_t)(((pa >> 14) * 11400714819323198485ULL) & (KNOWN_ROOT_SZ - 1U));
 }
@@ -806,16 +810,18 @@ uint64_t vphone_shadow_sync_full_coherent_atomic(
 
     pthread_rwlock_wrlock(&sh->rwlock);
     uint32_t sh_l1 = 0;
-    if (shadow_sample_quiescent_tags(sh, guest_l1_pa, ep_ptr, nf_ptr, rd_ptr, rp_ptr, sd_ptr, sp_ptr, &ep, &nf, &ra, &sa, &rd, &sd) &&
-        find_or_alloc(sh, guest_l1_pa, sprr0, sprr1, 1U, false, &sh_l1, NULL)) {
+    uint64_t ep_pre = 0ULL, nf_pre = 0ULL, ra_pre = ~0ULL, sa_pre = ~0ULL, rd_pre = ~0ULL, sd_pre = ~0ULL;
+    bool q_pre = shadow_sample_quiescent_tags(sh, guest_l1_pa, ep_ptr, nf_ptr, rd_ptr, rp_ptr, sd_ptr, sp_ptr,
+                                              &ep_pre, &nf_pre, &ra_pre, &sa_pre, &rd_pre, &sd_pre);
+    if (q_pre && find_or_alloc(sh, guest_l1_pa, sprr0, sprr1, 1U, false, &sh_l1, NULL)) {
         const shadow_page_meta_t *m = &sh->meta[sh_l1];
-        if (m->initialized && m->tag_valid && m->tag_ep == ep &&
-            m->tag_nf == nf && m->tag_rv == ra && m->tag_sv == sa) {
+        if (m->initialized && m->tag_valid && m->tag_ep == ep_pre &&
+            m->tag_nf == nf_pre && m->tag_rv == ra_pre && m->tag_sv == sa_pre) {
             uint64_t fast_ipa = sh->ipa_base + (uint64_t)sh_l1 * VPHONE_PAGE_SZ;
-            if (out_ep) *out_ep = ep;
-            if (out_nf) *out_nf = nf;
-            if (out_rv) *out_rv = rd;
-            if (out_sv) *out_sv = sd;
+            if (out_ep) *out_ep = ep_pre;
+            if (out_nf) *out_nf = nf_pre;
+            if (out_rv) *out_rv = rd_pre;
+            if (out_sv) *out_sv = sd_pre;
             if (out_tlbi) *out_tlbi = false;
             pthread_rwlock_unlock(&sh->rwlock);
             return fast_ipa;
@@ -838,18 +844,25 @@ uint64_t vphone_shadow_sync_full_coherent_atomic(
         if (!reset) { finished = true; break; }
         tlbi = true;
     }
-    bool q = shadow_sample_quiescent_tags(sh, guest_l1_pa, ep_ptr, nf_ptr, rd_ptr, rp_ptr, sd_ptr, sp_ptr, &ep, &nf, &ra, &sa, &rd, &sd);
-    if (finished && q) {
+    uint64_t ep_post = 0ULL, nf_post = 0ULL, ra_post = ~0ULL, sa_post = ~0ULL, rd_post = ~0ULL, sd_post = ~0ULL;
+    bool q_post = shadow_sample_quiescent_tags(sh, guest_l1_pa, ep_ptr, nf_ptr, rd_ptr, rp_ptr, sd_ptr, sp_ptr,
+                                               &ep_post, &nf_post, &ra_post, &sa_post, &rd_post, &sd_post);
+    bool stable = q_pre && q_post &&
+                  ep_pre == ep_post && nf_pre == nf_post &&
+                  ra_pre == ra_post && sa_pre == sa_post &&
+                  rd_pre == rd_post && sd_pre == sd_post;
+    if (finished && stable) {
         shadow_page_meta_t *m = &sh->meta[sh_l1];
-        m->tag_ep = ep; m->tag_nf = nf; m->tag_rv = ra; m->tag_sv = sa;
+        m->tag_ep = ep_pre; m->tag_nf = nf_pre; m->tag_rv = ra_pre; m->tag_sv = sa_pre;
         m->tag_valid = 1U;
     } else if (finished) {
         sh->meta[sh_l1].tag_valid = 0U;
     }
-    if (out_ep) *out_ep = ep;
-    if (out_nf) *out_nf = nf;
-    if (out_rv) *out_rv = rd;
-    if (out_sv) *out_sv = sd;
+    /* Return pre-walk epochs so any concurrent bump during sync_l1_tree forces re-check. */
+    if (out_ep) *out_ep = ep_pre;
+    if (out_nf) *out_nf = nf_pre;
+    if (out_rv) *out_rv = stable ? rd_pre : ~0ULL;
+    if (out_sv) *out_sv = stable ? sd_pre : ~0ULL;
     if (!finished || tlbi) atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
     if (out_tlbi) *out_tlbi = finished ? tlbi : true;
     uint64_t root_ipa = finished ? (sh->ipa_base + (uint64_t)sh_l1 * VPHONE_PAGE_SZ) : 0ULL;
@@ -1336,6 +1349,9 @@ bool vphone_shadow_resync_root_variants_atomic(
         pthread_rwlock_unlock(&sh->rwlock);
         return true;
     }
+    uint64_t ep_pre = 0ULL, nf_pre = 0ULL, rv_pre = ~0ULL, sv_pre = ~0ULL, rd_pre = ~0ULL, sd_pre = ~0ULL;
+    bool q_pre = shadow_sample_quiescent_tags(sh, guest_l1_pa, ep_ptr, nf_ptr, rd_ptr, rp_ptr, sd_ptr, sp_ptr,
+                                              &ep_pre, &nf_pre, &rv_pre, &sv_pre, &rd_pre, &sd_pre);
     bool tlbi = false, reset = false;
     for (uint32_t v = 0; v < nl1 && !reset; v++) {
         shadow_page_meta_t *m = &sh->meta[l1_vars[v]];
@@ -1349,14 +1365,21 @@ bool vphone_shadow_resync_root_variants_atomic(
         vphone_shadow_bump_shared_l2_gen();
         tlbi = true;
     } else {
-        uint64_t ep = 0ULL, nf = 0ULL, rv = ~0ULL, sv = ~0ULL;
-        if (shadow_sample_quiescent_tags(sh, guest_l1_pa, ep_ptr, nf_ptr, rd_ptr, rp_ptr, sd_ptr, sp_ptr, &ep, &nf, &rv, &sv, NULL, NULL)) {
-            for (uint32_t v = 0; v < nl1; v++) {
-                shadow_page_meta_t *m = &sh->meta[l1_vars[v]];
-                if (m->initialized) {
-                    m->tag_ep = ep; m->tag_nf = nf; m->tag_rv = rv; m->tag_sv = sv;
-                    m->tag_valid = 1U;
-                }
+        uint64_t ep_post = 0ULL, nf_post = 0ULL, rv_post = ~0ULL, sv_post = ~0ULL, rd_post = ~0ULL, sd_post = ~0ULL;
+        bool q_post = shadow_sample_quiescent_tags(sh, guest_l1_pa, ep_ptr, nf_ptr, rd_ptr, rp_ptr, sd_ptr, sp_ptr,
+                                                   &ep_post, &nf_post, &rv_post, &sv_post, &rd_post, &sd_post);
+        bool stable = q_pre && q_post &&
+                      ep_pre == ep_post && nf_pre == nf_post &&
+                      rv_pre == rv_post && sv_pre == sv_post &&
+                      rd_pre == rd_post && sd_pre == sd_post;
+        for (uint32_t v = 0; v < nl1; v++) {
+            shadow_page_meta_t *m = &sh->meta[l1_vars[v]];
+            if (!m->initialized) continue;
+            if (stable) {
+                m->tag_ep = ep_pre; m->tag_nf = nf_pre; m->tag_rv = rv_pre; m->tag_sv = sv_pre;
+                m->tag_valid = 1U;
+            } else {
+                m->tag_valid = 0U;
             }
         }
     }
