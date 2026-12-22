@@ -264,7 +264,11 @@ final class VPhoneLaunchpadMachineLibrary {
             let manifest = NSDictionary(contentsOf: bundle.appendingPathComponent("config.plist"))
             // Only a plain file name inside the bundle: a crafted manifest must
             // not point lsof, and then `vm stop`, at another path.
-            let disk = (manifest?["diskImage"] as? String).flatMap(Self.plainFileName) ?? "Disk.img"
+            // A VM process holds the cache file of a remote disk (a URL) the
+            // way it holds an image (VPhoneRemoteDisk.cacheFileName).
+            let disk = (manifest?["diskImage"] as? String).flatMap { name in
+                name.contains("://") ? "RemoteDisk.cache" : Self.plainFileName(name)
+            } ?? "Disk.img"
             diskOwners[bundle.appendingPathComponent(disk).path] = machine
         }
         guard !diskOwners.isEmpty else {
