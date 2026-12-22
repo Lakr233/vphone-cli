@@ -193,37 +193,26 @@ static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
         }
         return NULL;
     }
-    char ram_dir[1024], tmp_dir[1024];
-    if (!vmm_resolve_tmp_dir(tmp_dir, sizeof(tmp_dir))) return NULL;
-    if (!vmm_resolve_local_dir(ram_dir, sizeof(ram_dir))) return NULL;
-    bool use_tmp = (strcmp(ram_dir, tmp_dir) == 0);
+    /* Cold-boot DRAM must stay anonymous memory. A MAP_SHARED regular file has the vnode pager
+     * behind it, so the host writes dirty guest pages back to disk and evicts them ahead of
+     * anonymous memory; on a 16 GB Mac that stalls the guest (issue #1178). The cost of a POSIX
+     * shm object is accounting only: phys_footprint counts its pages once per mapping. */
     for (int attempt = 0; attempt < 16; attempt++) {
-        const char *dir = use_tmp ? tmp_dir : ram_dir;
-        const char *prefix = (strcmp(dir, "/") == 0) ? "" : dir;
-        char rpath[1280];
+        char name[32]; /* PSHMNAMLEN is 31 */
         unsigned seq = atomic_fetch_add_explicit(&g_ram_seq, 1U, memory_order_relaxed);
-        int rn = snprintf(rpath, sizeof(rpath), "%s/.ram.anon.%u.%u.%u", prefix,
-                          (unsigned)getpid(), seq, arc4random() & 0xffffU);
-        if (rn < 0 || (size_t)rn >= sizeof(rpath)) {
-            if (!use_tmp) { use_tmp = true; continue; }
-            return NULL;
-        }
-        int fd = vmm_open_retry(rpath, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        snprintf(name, sizeof(name), "/vpr_%u_%u_%u", (unsigned)getpid(), seq & 0xffU, arc4random() & 0xffffU);
+        int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
         if (fd < 0) {
-            if (errno == EEXIST) continue;
-            if (!use_tmp) { use_tmp = true; continue; }
+            if (errno == EEXIST || errno == EINTR) continue;
             return NULL;
         }
-        (void)unlink(rpath);
+        (void)shm_unlink(name);
+        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
         if (vmm_ftruncate_retry(fd, (off_t)size) != 0) {
             close(fd);
-            if (!use_tmp) { use_tmp = true; continue; }
             return NULL;
         }
-        uint8_t *p = vmm_mmap_ram_fd(fd, size, out_fd);
-        if (p) return p;
-        if (!use_tmp) { use_tmp = true; continue; }
-        return NULL;
+        return vmm_mmap_ram_fd(fd, size, out_fd);
     }
     return NULL;
 }
