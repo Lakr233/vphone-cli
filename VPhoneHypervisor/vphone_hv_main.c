@@ -1,7 +1,6 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_main_internal.h"
 #include "vphone_hv_snap.h"
-#include <sys/clonefile.h>
 #include <sys/stat.h>
 
 #include "vphone_hv_blkio.h"
@@ -92,15 +91,6 @@ void vphone_hv_snap_restore_abort(void) {
     vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
 }
 
-static bool vmm_normalize_dir(const char *dir, char *out, size_t cap) {
-    if (!dir || !dir[0] || !out || cap == 0) return false;
-    int n = snprintf(out, cap, "%s", dir);
-    if (n < 0 || (size_t)n >= cap) return false;
-    size_t len = (size_t)n;
-    while (len > 1U && out[len - 1U] == '/') out[--len] = '\0';
-    return true;
-}
-
 static bool vmm_parent_dir(const char *path, char *out, size_t cap) {
     if (!path || !path[0] || !out || cap == 0) return false;
     const char *sl = strrchr(path, '/');
@@ -114,24 +104,6 @@ static bool vmm_parent_dir(const char *path, char *out, size_t cap) {
     memcpy(out, path, dir_len);
     out[dir_len] = '\0';
     return true;
-}
-
-static bool vmm_resolve_tmp_dir(char *out, size_t cap) {
-    const char *td = getenv("TMPDIR");
-    return vmm_normalize_dir((td && td[0]) ? td : "/tmp", out, cap);
-}
-
-static bool vmm_resolve_local_dir(char *out, size_t cap) {
-    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0] &&
-        (vphone_hv_g_disk_explicit || access(vphone_hv_g_disk_path, F_OK) == 0) &&
-        !vphone_blkio_is_url(vphone_hv_g_disk_path)) {
-        if (vmm_parent_dir(vphone_hv_g_disk_path, out, cap)) return true;
-    }
-    if (vphone_hv_g_nvram_path && vphone_hv_g_nvram_path[0] &&
-        !vphone_blkio_is_url(vphone_hv_g_nvram_path)) {
-        if (vmm_parent_dir(vphone_hv_g_nvram_path, out, cap)) return true;
-    }
-    return vmm_resolve_tmp_dir(out, cap);
 }
 
 static int vmm_open_retry(const char *path, int oflag, mode_t mode) {
@@ -161,70 +133,73 @@ static uint8_t *vmm_mmap_ram_fd(int fd, uint64_t size, int *out_fd) {
     return (uint8_t *)p;
 }
 
-static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
+/* Guest DRAM must be anonymous memory. A MAP_SHARED regular file has the vnode pager behind it, so
+ * the host writes dirty guest pages back to disk and evicts them ahead of anonymous memory; on a
+ * 16 GB Mac that stalls the guest (issue #1178). The cost of a POSIX shm object is accounting only:
+ * phys_footprint counts its pages once per mapping. */
+static uint8_t *vmm_alloc_shm_ram(uint64_t size, int *out_fd) {
     static atomic_uint g_ram_seq = 0;
-    if (out_fd) *out_fd = -1;
-    if (vphone_hv_g_snapshot_load_dir && vphone_hv_g_snapshot_load_dir[0]) {
-        char base_path[1024], cow_dir[1024];
-        int bn = snprintf(base_path, sizeof(base_path), "%s/ram.base", vphone_hv_g_snapshot_load_dir);
-        if (bn < 0 || (size_t)bn >= sizeof(base_path)) return NULL;
-        if (!vmm_resolve_local_dir(cow_dir, sizeof(cow_dir))) return NULL;
-        const char *cow_prefix = (strcmp(cow_dir, "/") == 0) ? "" : cow_dir;
-        for (int attempt = 0; attempt < 16; attempt++) {
-            char cpath[1280];
-            unsigned seq = atomic_fetch_add_explicit(&g_ram_seq, 1U, memory_order_relaxed);
-            int cn = snprintf(cpath, sizeof(cpath), "%s/.ram.cow.%u.%u.%u", cow_prefix,
-                              (unsigned)getpid(), seq, arc4random() & 0xffffU);
-            if (cn < 0 || (size_t)cn >= sizeof(cpath)) return NULL;
-            if (clonefile(base_path, cpath, CLONE_NOFOLLOW) != 0) {
-                if (errno == EEXIST) continue;
-                fprintf(stderr, "[SNAP] clonefile(%s -> %s) failed: %s\n", base_path, cpath, strerror(errno));
-                return NULL;
-            }
-            (void)fchmodat(AT_FDCWD, cpath, 0600, AT_SYMLINK_NOFOLLOW);
-            int fd = vmm_open_retry(cpath, O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0);
-            (void)unlink(cpath);
-            if (fd < 0) return NULL;
-            struct stat st;
-            if (fstat(fd, &st) != 0 || (uint64_t)st.st_size < size) {
-                if (vmm_ftruncate_retry(fd, (off_t)size) != 0) { close(fd); return NULL; }
-            }
-            return vmm_mmap_ram_fd(fd, size, out_fd);
-        }
-        return NULL;
-    }
-    char ram_dir[1024], tmp_dir[1024];
-    if (!vmm_resolve_tmp_dir(tmp_dir, sizeof(tmp_dir))) return NULL;
-    if (!vmm_resolve_local_dir(ram_dir, sizeof(ram_dir))) return NULL;
-    bool use_tmp = (strcmp(ram_dir, tmp_dir) == 0);
     for (int attempt = 0; attempt < 16; attempt++) {
-        const char *dir = use_tmp ? tmp_dir : ram_dir;
-        const char *prefix = (strcmp(dir, "/") == 0) ? "" : dir;
-        char rpath[1280];
+        char name[32]; /* PSHMNAMLEN is 31 */
         unsigned seq = atomic_fetch_add_explicit(&g_ram_seq, 1U, memory_order_relaxed);
-        int rn = snprintf(rpath, sizeof(rpath), "%s/.ram.anon.%u.%u.%u", prefix,
-                          (unsigned)getpid(), seq, arc4random() & 0xffffU);
-        if (rn < 0 || (size_t)rn >= sizeof(rpath)) {
-            if (!use_tmp) { use_tmp = true; continue; }
-            return NULL;
-        }
-        int fd = vmm_open_retry(rpath, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        snprintf(name, sizeof(name), "/vpr_%u_%u_%u", (unsigned)getpid(), seq & 0xffU, arc4random() & 0xffffU);
+        int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
         if (fd < 0) {
-            if (errno == EEXIST) continue;
-            if (!use_tmp) { use_tmp = true; continue; }
+            if (errno == EEXIST || errno == EINTR) continue;
             return NULL;
         }
-        (void)unlink(rpath);
+        (void)shm_unlink(name);
+        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
         if (vmm_ftruncate_retry(fd, (off_t)size) != 0) {
             close(fd);
-            if (!use_tmp) { use_tmp = true; continue; }
             return NULL;
         }
-        uint8_t *p = vmm_mmap_ram_fd(fd, size, out_fd);
-        if (p) return p;
-        if (!use_tmp) { use_tmp = true; continue; }
-        return NULL;
+        return vmm_mmap_ram_fd(fd, size, out_fd);
     }
+    return NULL;
+}
+
+/* Copies the allocated ranges of a snapshot's ram.base into fresh (zeroed) guest DRAM. The file must
+ * be exactly `size` bytes long. Returns 0 or an errno value. */
+static int vmm_read_ram_base(const char *path, uint8_t *ram, uint64_t size) {
+    int fd = vmm_open_retry(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0);
+    if (fd < 0) return errno;
+    (void)fcntl(fd, F_NOCACHE, 1);
+    struct stat st;
+    int err = 0;
+    if (fstat(fd, &st) != 0) err = errno;
+    else if (!S_ISREG(st.st_mode) || (uint64_t)st.st_size != size) err = EFTYPE;
+    const off_t end = (off_t)size;
+    for (off_t pos = 0; err == 0 && pos < end;) {
+        off_t data = lseek(fd, pos, SEEK_DATA);
+        if (data < 0) { err = (errno == ENXIO) ? 0 : errno; break; }
+        off_t hole = lseek(fd, data, SEEK_HOLE);
+        if (hole < 0) { err = errno; break; }
+        if (hole > end) hole = end;
+        while (data < hole) {
+            size_t want = (hole - data > (off_t)(8 << 20)) ? (size_t)(8 << 20) : (size_t)(hole - data);
+            ssize_t n = pread(fd, ram + data, want, data);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { err = (n < 0) ? errno : EIO; break; }
+            data += n;
+        }
+        pos = hole;
+    }
+    close(fd);
+    return err;
+}
+
+static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
+    if (out_fd) *out_fd = -1;
+    uint8_t *ram = vmm_alloc_shm_ram(size, out_fd);
+    if (!ram || !vphone_hv_g_snapshot_load_dir || !vphone_hv_g_snapshot_load_dir[0]) return ram;
+    char base_path[1024];
+    int bn = snprintf(base_path, sizeof(base_path), "%s/ram.base", vphone_hv_g_snapshot_load_dir);
+    int err = (bn >= 0 && (size_t)bn < sizeof(base_path)) ? vmm_read_ram_base(base_path, ram, size) : ENAMETOOLONG;
+    if (err == 0) return ram;
+    fprintf(stderr, "[SNAP] reading guest DRAM from %s failed: %s\n", vphone_hv_g_snapshot_load_dir, strerror(err));
+    (void)munmap(ram, (size_t)size);
+    if (out_fd && *out_fd >= 0) { close(*out_fd); *out_fd = -1; }
     return NULL;
 }
 
@@ -715,7 +690,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
 
     vphone_hv_g_active_vctx = vctx;
     if (vphone_hv_g_snap_restoring) {
-        /* Guest RAM is mapped via APFS-COW from ram.base; vctx is restored from ap.bin below. */
+        /* Guest RAM was read from ram.base when it was allocated; vctx is restored from ap.bin below. */
     } else if (vphone_hv_g_dfu_mode) {
         if (!vphone_hv_boot_load_dfu_rom(vctx, &entry_pa, &ba_pa, err_buf, err_cap)) goto fail;
     } else {
