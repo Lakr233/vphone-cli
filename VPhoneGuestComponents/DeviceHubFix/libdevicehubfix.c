@@ -26,6 +26,13 @@
 // (ENOTSUP). An EPERM from F_SETPROTECTIONCLASS is reported as ENOTSUP, so it
 // takes that path; every other fcntl, and every other failure, is untouched.
 //
+// Then the DDI is mounted and unmounted again: after the native signature lock
+// succeeds, the research SEP cannot store the manifest digest
+// ("aks_measure_and_seal_cryptex_manifest: 0xe007c006 [104: State not
+// recoverable]"). Only that error, and only for the developer disk image, is
+// dropped, so the verified mount stays. Ticket, signature and root-hash checks
+// have already run and are untouched. Measured on iPhone19,4 27.2 (24B91020).
+//
 // ## dtremotedisplayd: no media stream features
 //
 // Before it starts a stream, DeviceHub asks the device which media stream
@@ -118,9 +125,10 @@
 // ones: dyld binds their imports through the interposing table.
 // CoreDeviceUtilities is on the DDI and not in the SDK, so its two symbols are
 // weak flat-namespace imports; outside dtremotedisplayd they resolve to nothing
-// and dyld skips those entries. VideoProcessing and AVConference are in the
-// shared cache, so the band reads and the capture callback are replaced
-// through the Objective-C runtime instead. The spawn hooks insert this into
+// and dyld skips those entries. cryptexd's SEP lock is imported the same way.
+// VideoProcessing and AVConference are in the shared cache, so the band reads
+// and the capture callback are replaced through the Objective-C runtime
+// instead. The spawn hooks insert this into
 // those four processes only — `vpIsDeviceHubFixTarget` in
 // Shared/InjectionEnvironment.h.
 
@@ -139,6 +147,8 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreVideo/CoreVideo.h>
 #include <IOSurface/IOSurfaceRef.h>
+
+#include "../Shared/CryptexDDISEPStorage.h"
 
 extern CFTypeRef MGCopyAnswer(CFStringRef key, CFDictionaryRef options);
 
@@ -185,6 +195,21 @@ static int vpFcntl(int fd, int command, ...) {
         errno = ENOTSUP;
     }
     return result;
+}
+
+// MARK: - cryptexd: SEP digest storage
+
+// The rule is shared with CryptexStagingFix, which only HomePod guests get.
+extern CFErrorRef cryptex_signature_lock_with_sep(void *signature, int infoFD) __attribute__((weak_import));
+
+static CFErrorRef vpSignatureLockWithSEP(void *signature, int infoFD) {
+    CFErrorRef error = cryptex_signature_lock_with_sep(signature, infoFD);
+    if (vpIsDDISEPStorageFailure(error, infoFD)) {
+        vpLog("DDI SEP digest storage %s; %s", "unavailable", "retaining verified mount");
+        CFRelease(error);
+        return NULL;
+    }
+    return error;
 }
 
 // MARK: - dtremotedisplayd
@@ -373,6 +398,7 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 } vpInterpose[] = {
     {(const void *)vpDisplayAnswer, (const void *)MGCopyAnswer},
     {(const void *)vpFcntl, (const void *)fcntl},
+    {(const void *)vpSignatureLockWithSEP, (const void *)cryptex_signature_lock_with_sep},
     {(const void *)vpCurrentFeatures, (const void *)vpOriginalCurrentFeatures},
     {(const void *)vpIsCustomerRestricted, (const void *)vpOriginalIsCustomerRestricted},
 };

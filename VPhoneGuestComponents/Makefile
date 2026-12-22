@@ -70,10 +70,11 @@ BATTERYHEALTHFIX_INCLUDES := $(wildcard BatteryHealthFix/*.h)
 # the hinge and device motion state streams from.
 DEVICEHUBFIX := $(STAGE)/devicehubfix/libdevicehubfix.dylib
 DEVICEHUBFIX_SOURCES := $(sort $(wildcard DeviceHubFix/*.c) $(wildcard DeviceHubFix/*.m))
-DEVICEHUBFIX_INCLUDES := $(wildcard DeviceHubFix/*.h) Hinge/VPhoneHingeState.h Hinge/VPhoneHingeSweep.h
+DEVICEHUBFIX_INCLUDES := $(wildcard DeviceHubFix/*.h) Shared/CryptexDDISEPStorage.h Hinge/VPhoneHingeState.h Hinge/VPhoneHingeSweep.h
 DEVICEHUBFIX_DYNAMIC_LOOKUP_SYMS := \
 	'-Wl,-U,_$$s19CoreDeviceUtilities28MediaStreamSupportedFeaturesV7currentACvgZ' \
-	'-Wl,-U,_$$s19CoreDeviceUtilities07CurrentB0V20isCustomerRestrictedSbvg'
+	'-Wl,-U,_$$s19CoreDeviceUtilities07CurrentB0V20isCustomerRestrictedSbvg' \
+	'-Wl,-U,_cryptex_signature_lock_with_sep'
 # SystemConfiguration for the imports it interposes in configd and lockdownd
 # (its iOS headers mark them unavailable, so the source declares them), IOKit
 # for the NVRAM read. The policy beside it is pure CoreFoundation, so the host
@@ -657,7 +658,7 @@ test-visionos-ipc:
 		-o $(OUT)/VisionOSIPCTests VisionOSIPC/Tests/VisionOSIPCTests.c
 	@$(OUT)/VisionOSIPCTests
 
-$(CRYPTEXSTAGING): $(CRYPTEXSTAGING_SOURCE)
+$(CRYPTEXSTAGING): $(CRYPTEXSTAGING_SOURCE) Shared/CryptexDDISEPStorage.h
 	@mkdir -p $(STAGE)/cryptexstaging
 	xcrun --sdk appletvos clang -arch arm64e -mtvos-version-min=27.0 -Os \
 		-Wall -Wextra -Werror -Wno-unused-parameter -dynamiclib \
