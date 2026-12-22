@@ -11,6 +11,7 @@ private final class VPhoneMetalHostView: NSView {
 }
 
 class VPhoneVirtualMachineView: NSView {
+    weak var chromeState: VPhoneChromeState?
     var keySender: VPhoneVirtualMachineKeySender?
     weak var control: VPhoneGuestControl?
     /// The session whose display this view shows and whose input it takes.

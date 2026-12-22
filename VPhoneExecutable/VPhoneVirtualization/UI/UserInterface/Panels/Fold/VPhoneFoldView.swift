@@ -22,7 +22,12 @@ private struct VPhoneFoldEditor: View {
         VStack(spacing: 0) {
             Form {
                 Section {
-                    Picker(String(localized: "Screen State", bundle: VPhoneLocalization.bundle), selection: $model.position) {
+                    // Only an explicit picker selection sends a preset. A slider
+                    // reply or external update must preserve the exact angle.
+                    Picker(String(localized: "Screen State", bundle: VPhoneLocalization.bundle), selection: Binding(
+                        get: { model.position },
+                        set: { target in Task { await model.set(target) } }
+                    )) {
                         ForEach(VPhoneFoldPosition.allCases, id: \.self) { position in
                             Text(verbatim: position.title).tag(position)
                         }
@@ -31,9 +36,6 @@ private struct VPhoneFoldEditor: View {
                     .labelsHidden()
                     .disabled(!model.canFold)
                     .accessibilityIdentifier("fold-position")
-                    .onChange(of: model.position) { _, target in
-                        Task { await model.set(target) }
-                    }
                     Slider(
                         value: $model.angle,
                         in: 0 ... 180,

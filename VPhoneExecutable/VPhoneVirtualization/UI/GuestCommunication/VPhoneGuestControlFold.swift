@@ -15,7 +15,6 @@ extension VPhoneGuestControl {
     ) async throws -> VPhoneFoldReply {
         try await sendFoldPosture(
             positionParam: position.rawValue,
-            expectedPosition: position,
             duration: duration,
             profile: profile,
         )
@@ -28,10 +27,8 @@ extension VPhoneGuestControl {
         profile: VPhoneFoldProfile? = nil,
     ) async throws -> VPhoneFoldReply {
         let clamped = min(max(angle, 0), 180)
-        let nearest = VPhoneFoldPosition.allCases.min { abs($0.angle - clamped) < abs($1.angle - clamped) } ?? .open
         return try await sendFoldPosture(
             positionParam: clamped / 180.0,
-            expectedPosition: nearest,
             duration: duration,
             profile: profile,
         )
@@ -39,7 +36,6 @@ extension VPhoneGuestControl {
 
     private func sendFoldPosture(
         positionParam: Any,
-        expectedPosition: VPhoneFoldPosition,
         duration: Double?,
         profile: VPhoneFoldProfile?,
     ) async throws -> VPhoneFoldReply {
@@ -71,8 +67,7 @@ extension VPhoneGuestControl {
         // is already behind it and settles at once.
         let finished = sweep?.bool("completed") == true
         foldSweepSeconds = finished ? 0 : sweepMilliseconds.map { $0 < 0 ? 1.2 : $0 / 1000 } ?? 0
-        let resolvedPosition = VPhoneFoldPosition.allCases.min { abs($0.angle - angle) < abs($1.angle - angle) }
-            ?? expectedPosition
+        let resolvedPosition = VPhoneFoldPosition(angle: angle)
         foldPosition = resolvedPosition
         foldAngle = angle
         return VPhoneFoldReply(
@@ -93,7 +88,7 @@ extension VPhoneGuestControl {
     func followGuestFold(angle: Double) {
         guard foldRequestsInFlight == 0, angle.isFinite, 0 ... 180 ~= angle, foldAngle != angle else { return }
         foldSweepSeconds = 0
-        foldPosition = VPhoneFoldPosition.allCases.min { abs($0.angle - angle) < abs($1.angle - angle) }
+        foldPosition = VPhoneFoldPosition(angle: angle)
         foldAngle = angle
     }
 }

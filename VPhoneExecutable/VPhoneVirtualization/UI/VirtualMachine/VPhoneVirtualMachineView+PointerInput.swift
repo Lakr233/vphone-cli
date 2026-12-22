@@ -92,6 +92,7 @@ extension VPhoneVirtualMachineView {
     static let hiddenCursor = NSCursor(image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero)
 
     override func mouseDown(with event: NSEvent) {
+        guard chromeState?.isDuplicate(event) != true else { return }
         // Clicking the VM display should always restore keyboard focus.
         window?.makeFirstResponder(self)
         let localPoint = convert(event.locationInWindow, from: nil)
@@ -110,6 +111,7 @@ extension VPhoneVirtualMachineView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard chromeState?.isDuplicate(event) != true else { return }
         if isMouseCaptured { advanceCapturedMouse(event) }
         let localPoint = convert(event.locationInWindow, from: nil)
         if dragPointer(to: localPoint) || sendTouchEvent(phase: 1, localPoint: localPoint) {
@@ -119,6 +121,7 @@ extension VPhoneVirtualMachineView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard chromeState?.isDuplicate(event) != true else { return }
         let localPoint = convert(event.locationInWindow, from: nil)
         if releasePointer(Self.primaryPointerButton, at: localPoint) {
             if hidesHostCursor {

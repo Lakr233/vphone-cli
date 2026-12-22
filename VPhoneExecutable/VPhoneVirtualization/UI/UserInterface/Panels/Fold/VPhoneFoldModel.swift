@@ -7,6 +7,12 @@ import Foundation
 enum VPhoneFoldPosition: String, CaseIterable {
     case closed, book, open
 
+    /// Match VPhoneHingeStateForAngle, including partially open angles
+    /// that are closer to a preset endpoint than to the book preset.
+    init(angle: Double) {
+        self = angle < 5 ? .closed : (angle >= 170 ? .open : .book)
+    }
+
     var angle: Double {
         switch self {
         case .closed: 0
@@ -111,7 +117,6 @@ final class VPhoneFoldModel {
     var profile: VPhoneFoldProfile = .continuous
 
     @ObservationIgnored private var pendingTarget: PendingTarget?
-    @ObservationIgnored private var isSyncingFromGuest = false
 
     var isConnected: Bool {
         control.isConnected
@@ -125,43 +130,32 @@ final class VPhoneFoldModel {
         self.control = control
         let initialAngle = control.foldAngle ?? VPhoneFoldPosition.open.angle
         self.angle = initialAngle
-        self.position = control.foldPosition
-            ?? VPhoneFoldPosition.allCases.min { abs($0.angle - initialAngle) < abs($1.angle - initialAngle) }
-            ?? .open
+        self.position = control.foldPosition ?? VPhoneFoldPosition(angle: initialAngle)
     }
 
     /// Mirrors external fold updates (CLI, DeviceHub, WDA) into the panel when
     /// no local request is in flight.
     func syncFromGuest() {
         guard !isSending, pendingTarget == nil, let guestAngle = control.foldAngle else { return }
-        isSyncingFromGuest = true
-        defer { isSyncingFromGuest = false }
         if abs(angle - guestAngle) >= 0.5 {
             angle = guestAngle
         }
-        let nearest = control.foldPosition
-            ?? VPhoneFoldPosition.allCases.min { abs($0.angle - guestAngle) < abs($1.angle - guestAngle) }
-            ?? .open
-        if position != nearest {
-            position = nearest
-        }
+        position = control.foldPosition ?? VPhoneFoldPosition(angle: guestAngle)
+        if reply?.angle != guestAngle { reply = nil }
     }
 
     func set(_ target: VPhoneFoldPosition) async {
-        guard !isSyncingFromGuest, control.isConnected else { return }
+        guard control.isConnected else { return }
+        position = target
         angle = target.angle
         await enqueue(.position(target))
     }
 
     func setAngle(_ degrees: Double) async {
-        guard !isSyncingFromGuest, control.isConnected else { return }
+        guard control.isConnected else { return }
         let clamped = min(max(degrees.rounded(), 0), 180)
         angle = clamped
-        if let nearest = VPhoneFoldPosition.allCases.min(by: { abs($0.angle - clamped) < abs($1.angle - clamped) }) {
-            isSyncingFromGuest = true
-            position = nearest
-            isSyncingFromGuest = false
-        }
+        position = VPhoneFoldPosition(angle: clamped)
         await enqueue(.angle(clamped))
     }
 
@@ -195,10 +189,8 @@ final class VPhoneFoldModel {
                     )
                 }
                 self.reply = reply
-                isSyncingFromGuest = true
                 angle = reply.angle
                 position = reply.position
-                isSyncingFromGuest = false
                 var message = String(
                     localized: "Folded to \(reply.position.title) — \(Int(reply.angle.rounded()))°.",
                     bundle: VPhoneLocalization.bundle

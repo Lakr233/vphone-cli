@@ -53,7 +53,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         screenWidth: Int,
         screenHeight: Int,
         screenScale: Double,
-        chrome: DeviceChrome? = nil,
+        chrome: VPhoneDeviceChrome? = nil,
         hardwareKeyboardEnabled: Bool,
         keySender: VPhoneVirtualMachineKeySender,
         control: VPhoneGuestControl,
@@ -104,7 +104,13 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
             width: CGFloat(screenWidth) / scale,
             height: CGFloat(screenHeight) / scale,
         )
-        let windowSize = chrome?.size ?? screenSize
+        let hinge = foldableGuest ? (control.foldAngle ?? savedFoldAngle() ?? 0) : 0
+        let windowSize = chrome?.panel(at: hinge).size ?? screenSize
+        if case .duo = chrome {
+            // SpringBoard fills the cover framebuffer with the active panel.
+            // Restore the inner profile's slightly different aspect ratio.
+            view.metalLayer?.contentsGravity = .resize
+        }
         panelSize = windowSize
         let container: NSView
         if homePodGuest {
@@ -127,7 +133,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
             displayContainer = nil
             container = cap
         } else {
-            let display = VPhoneDisplayContainerView(displayView: view, chrome: chrome) { [weak self] button, phase in
+            let display = VPhoneDisplayContainerView(displayView: view, chrome: chrome, hinge: hinge) { [weak self] button, phase in
                 guard let self, let control = self.control, control.isConnected,
                       !control.isGuestPaused, !isGuestPaused else { return }
                 sendChromeEvent(chromeButtons.handle(button, phase: phase))
@@ -231,11 +237,15 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
             timers.append(Timer.scheduledTimer(withTimeInterval: foldableGuest ? 0.25 : 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.pollOrientation() }
             })
-            // A Duo guest shows its lit panel itself, so it takes no fold
-            // chrome.
             control.observeFoldAngle { [weak self] angle, duration in
-                guard let self, !self.foldableGuest else { return }
-                self.displayContainer?.setFold(angle: angle ?? 180, duration: duration)
+                guard let self, let displayContainer else { return }
+                if !foldableGuest {
+                    displayContainer.setFold(angle: angle ?? 180, duration: duration)
+                } else if let angle, let size = displayContainer.setDuoHinge(angle), let window = displayWindow {
+                    releaseChromeButton()
+                    panelSize = size
+                    applyOrientation(displayContainer.orientation, to: window, force: true)
+                }
             }
             if foldableGuest {
                 control.observeFoldPosition { [weak self] position in
@@ -248,6 +258,14 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     }
 
     // MARK: - Fold Panel Persistence
+
+    private func savedFoldAngle() -> Double? {
+        guard let url = machineDirectory?.appendingPathComponent("display-posture.plist"),
+              let data = try? Data(contentsOf: url),
+              let record = try? PropertyListDecoder().decode([String: String].self, from: data),
+              let position = record["position"] else { return nil }
+        return VPhoneFoldPosition(rawValue: position)?.angle
+    }
 
     /// Records the fold's position for the next start; nil (a disconnect)
     /// leaves whatever is recorded alone — a reboot does not unfold the

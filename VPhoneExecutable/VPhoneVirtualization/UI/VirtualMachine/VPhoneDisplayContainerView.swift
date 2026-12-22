@@ -15,7 +15,7 @@ import VPhoneCoreKit
 final class VPhoneDisplayContainerView: NSView {
     let displayView: NSView
     private let viewportView = NSView()
-    private let chromeState: VPhoneChromeState?
+    let chromeState: VPhoneChromeState?
     var backingPanelSize: NSSize = .zero { didSet { needsLayout = true } }
     /// The guest panel's size in points, portrait.
     var panelSize: NSSize = .zero {
@@ -62,23 +62,24 @@ final class VPhoneDisplayContainerView: NSView {
         let start: CFTimeInterval
     }
 
-    init(displayView: NSView, chrome: DeviceChrome? = nil,
+    init(displayView: NSView, chrome: VPhoneDeviceChrome? = nil, hinge: Double = 0,
          onButton: @escaping (DeviceButton, DeviceButtonPhase) -> Void = { _, _ in }) {
         self.displayView = displayView
-        chromeState = chrome == nil ? nil : VPhoneChromeState()
+        chromeState = chrome.map { VPhoneChromeState($0, hinge: hinge) }
         super.init(frame: .zero)
+        (displayView as? VPhoneVirtualMachineView)?.chromeState = chromeState
         wantsLayer = true
         layer?.backgroundColor = chrome == nil ? NSColor.black.cgColor : NSColor.clear.cgColor
         displayView.autoresizingMask = []
         viewportView.wantsLayer = true
         viewportView.layer?.masksToBounds = true
         viewportView.addSubview(displayView)
-        if let chrome, let chromeState {
-            viewportView.frame = chrome.screenFrame
+        if let chromeState {
+            viewportView.frame = chromeState.panel.screenFrame
             displayView.frame = viewportView.bounds
             displayView.autoresizingMask = [.width, .height]
             let host = NSHostingView(rootView: VPhoneChromeView(
-                chrome: chrome, screen: viewportView, state: chromeState, onButton: onButton
+                screen: viewportView, state: chromeState, onButton: onButton
             ))
             host.sizingOptions = []
             host.frame = bounds
@@ -124,6 +125,7 @@ final class VPhoneDisplayContainerView: NSView {
         self.orientation = orientation
         let target = VPhoneDisplayOrientation.turnTarget(from: angle, to: orientation.viewRotation)
         guard animated, window?.isVisible == true else {
+            turn = nil
             finishTurn(angle: target, windowFrame: windowFrame)
             return
         }
@@ -198,6 +200,15 @@ final class VPhoneDisplayContainerView: NSView {
     }
 
     // MARK: - Folding
+
+    /// The Duo guest supplies the lit screen. Only the bezel and window
+    /// change size, while input stays in the original framebuffer coordinates.
+    func setDuoHinge(_ degrees: Double) -> CGSize? {
+        guard let chromeState, case .duo = chromeState.chrome, degrees.isFinite else { return nil }
+        let previous = chromeState.panel
+        chromeState.hinge = min(max(degrees, 0), 180)
+        return previous.model.id == chromeState.panel.model.id ? nil : chromeState.panel.size
+    }
 
     /// The fold chrome a foldable guest drives through `display.posture`:
     /// the spine swallowing the screen. The guest's pixels are never scaled
