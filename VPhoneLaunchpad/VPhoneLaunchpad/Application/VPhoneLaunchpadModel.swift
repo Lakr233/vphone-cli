@@ -67,10 +67,8 @@ final class VPhoneLaunchpadModel {
         panel = nil
     }
 
-    /// Called when a panel's sheet starts to close. On macOS that is the same
-    /// update that cleared `panel`, while the sheet is still attached; setting
-    /// `next` here would swap it into the closing sheet. The next turn of the
-    /// main actor runs after the sheet has gone.
+    /// Called once a panel's sheet has closed. `next` opens on the next turn of
+    /// the main actor, after the window is done with the old sheet.
     func panelDidDismiss() {
         guard let next = queuedPanel else {
             return
@@ -174,7 +172,7 @@ final class VPhoneLaunchpadModel {
 
     /// A sheet or a delete confirmation the shared actions menu asked for,
     /// possibly from the menu bar. The machine list presents it and clears it.
-    var machineSheetRequest: VPhoneLaunchpadMachinesView.Sheet?
+    var machineSheetRequest: VPhoneLaunchpadMachinesController.Sheet?
     var deletionRequest: [VPhoneLaunchpadMachinePath] = []
 
     // MARK: - Bundle install

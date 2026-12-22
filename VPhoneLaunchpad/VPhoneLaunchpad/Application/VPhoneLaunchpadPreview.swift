@@ -1,6 +1,6 @@
 #if DEBUG
     import AppKit
-    import SwiftUI
+    import VPhoneInterfaceKit
 
     /// Debug-only snapshot mode. Launched with VPHONE_LAUNCHPAD_SNAPSHOT_DIR
     /// set, the app fills every model with mock data, steps through each page
@@ -16,8 +16,8 @@
 
         static let sheetNotification = Notification.Name("VPhoneLaunchpadPreviewSheet")
         /// The pages New Machine and machine settings open on.
-        static var newMachinePage = VPhoneLaunchpadNewMachineView.Page.basic
-        static var machineSettingsPage = VPhoneLaunchpadMachineSettingsView.Page.general
+        static var newMachinePage = VPhoneLaunchpadNewMachineController.Page.basic
+        static var machineSettingsPage = VPhoneLaunchpadMachineSettingsController.Page.general
         /// The patch choice New Machine opens with.
         static var newMachinePatches = VPhoneLaunchpadPatchSelection()
 
@@ -68,7 +68,7 @@
                 model.leases.applyPreview(orphans: 119)
                 await panel(model, .hostSetup, "04-host-setup-passed", suffix)
                 await standalone("04b-skill-install", suffix, size: NSSize(width: 520, height: 460)) {
-                    VPhoneLaunchpadSkillInstallView()
+                    VPhoneLaunchpadSkillInstallController()
                 }
 
                 model.machines.selection = [path("research-01")]
@@ -81,8 +81,7 @@
                 model.machines.applyPreview(creation: creation)
                 if let machine = model.machines.selected {
                     await standalone("05b-machine-inspector", suffix, size: NSSize(width: 380, height: 1500)) {
-                        VPhoneLaunchpadMachineInspector(machine: machine, onShowProgress: { _ in })
-                            .environment(model)
+                        controller(VPhoneLaunchpadMachineInspectorView(model: model, machine: machine, onShowProgress: { _ in }))
                     }
                 }
 
@@ -125,7 +124,7 @@
                 await sheet(.creation(path("ios27-rc")), "08h-creation-guest-patches", suffix)
                 creation.applyPreview(.restoring)
                 await standalone("08c-creation-log", suffix, size: NSSize(width: 960, height: 700)) {
-                    VPhoneLaunchpadConsoleView(title: "ios27-rc Creation Log", url: creation.logFile)
+                    VPhoneLaunchpadConsoleController(title: "ios27-rc Creation Log", url: creation.logFile)
                 }
                 model.machines.selection = [labMachine]
                 if let machine = model.machines.selected {
@@ -137,47 +136,36 @@
                     machineSettingsPage = .general
                 }
                 await standalone("09b-patch-settings", suffix, size: NSSize(width: 920, height: 680)) {
-                    VPhoneLaunchpadPatchSettingsView(initial: VPhoneLaunchpadPatchSelection()) { _ in }
-                        .environment(model)
+                    VPhoneLaunchpadPatchSettingsController(model: model, initial: VPhoneLaunchpadPatchSelection()) { _ in }
                 }
                 await standalone("09c-patch-settings-machine", suffix, size: NSSize(width: 920, height: 680)) {
-                    VPhoneLaunchpadPatchSettingsView(
+                    VPhoneLaunchpadPatchSettingsController(
+                        model: model,
                         initial: patchCatalog(preset: nil, machine: true)?.selection ?? VPhoneLaunchpadPatchSelection(),
                         machine: labMachine,
                     ) { _ in }
-                        .environment(model)
                 }
                 // Minimal offers the Userspace debugging box; the one turned on.
                 await standalone("09d-patch-settings-minimal", suffix, size: NSSize(width: 920, height: 680)) {
-                    VPhoneLaunchpadPatchSettingsView(
+                    VPhoneLaunchpadPatchSettingsController(
+                        model: model,
                         initial: VPhoneLaunchpadPatchSelection(
                             preset: VPhoneLaunchpadPatchSelection.minimalPreset,
                             allowed: ["filesystem-exp-debugserver", "kernel-cfw-debugger"],
                         ),
                     ) { _ in }
-                        .environment(model)
                 }
                 // New Machine's Patches page under Minimal: its features as
                 // boxes of their own, Userspace debugging on.
                 await standalone("09e-new-machine-patches-minimal", suffix, size: NSSize(width: 640, height: 560)) {
-                    Form {
-                        VPhoneLaunchpadNewMachineAdvancedView(
-                            page: .patches,
-                            usesTemplate: false,
-                            network: .constant("nat"),
-                            patches: .constant(VPhoneLaunchpadPatchSelection(
-                                preset: VPhoneLaunchpadPatchSelection.minimalPreset,
-                                allowed: ["filesystem-exp-debugserver", "kernel-cfw-debugger"],
-                            )),
-                            bootstrap: .constant(VPhoneLaunchpadBootstrapChoice()),
-                            keepArtifacts: .constant(false),
-                            patchCatalog: patchCatalog(preset: VPhoneLaunchpadPatchSelection.minimalPreset),
-                            patchCatalogError: nil,
-                            reloadPatches: {},
-                        )
-                    }
-                    .formStyle(.grouped)
-                    .environment(model)
+                    let form = VPhoneLaunchpadNewMachineForm(model: model)
+                    form.usesTemplate = false
+                    form.patches = VPhoneLaunchpadPatchSelection(
+                        preset: VPhoneLaunchpadPatchSelection.minimalPreset,
+                        allowed: ["filesystem-exp-debugserver", "kernel-cfw-debugger"],
+                    )
+                    form.patchCatalog = patchCatalog(preset: VPhoneLaunchpadPatchSelection.minimalPreset)
+                    return controller(VPhoneLaunchpadNewMachineAdvancedView(page: .patches, form: form))
                 }
                 await sheet(.clone(labMachine), "10-clone", suffix)
                 await sheet(.snapshots(labMachine), "10a-snapshots", suffix)
@@ -186,7 +174,7 @@
                 await sheet(.snapshots(labMachine), "10c-snapshots-empty", suffix)
                 snapshots = sampleSnapshots
                 await standalone("10d-take-snapshot", suffix, size: NSSize(width: 420, height: 330)) {
-                    VPhoneLaunchpadTakeSnapshotSheet(machine: labMachine, taken: Set(sampleSnapshots.map(\.name))) { _, _ in }
+                    VPhoneLaunchpadTakeSnapshotSheetController(machine: labMachine, taken: Set(sampleSnapshots.map(\.name))) { _, _ in }
                 }
                 await sheet(.console(path("research-01")), "12-console", suffix)
                 ipswSelection = ipswScan.ipsws[1].id
@@ -226,7 +214,7 @@
             try? await Task.sleep(for: .milliseconds(800))
         }
 
-        private static func sheet(_ sheet: VPhoneLaunchpadMachinesView.Sheet, _ name: String, _ suffix: String) async {
+        private static func sheet(_ sheet: VPhoneLaunchpadMachinesController.Sheet, _ name: String, _ suffix: String) async {
             NotificationCenter.default.post(name: sheetNotification, object: sheet)
             await shot(name, suffix)
             NotificationCenter.default.post(name: sheetNotification, object: nil)
@@ -239,7 +227,7 @@
             _ name: String,
             _ suffix: String,
             size: NSSize,
-            @ViewBuilder content: () -> some View,
+            content: () -> NSViewController,
         ) async {
             let window = NSWindow(
                 contentRect: NSRect(origin: .zero, size: size),
@@ -249,7 +237,8 @@
             )
             window.isReleasedWhenClosed = false
             window.appearance = NSApp.appearance
-            window.contentView = NSHostingView(rootView: content())
+            window.contentViewController = content()
+            window.setContentSize(size)
             window.orderFront(nil)
             try? await Task.sleep(for: .milliseconds(1500))
             if let directory = outputDirectory, let view = window.contentView,
@@ -260,6 +249,14 @@
                     .write(to: directory.appendingPathComponent("\(name)-\(suffix).png"))
             }
             window.close()
+        }
+
+        /// A view that has no controller of its own, filling a window.
+        private static func controller(_ content: NSView) -> NSViewController {
+            let controller = NSViewController()
+            controller.view = NSView()
+            controller.view.embed(content)
+            return controller
         }
 
         private static func shot(_ name: String, _ suffix: String) async {

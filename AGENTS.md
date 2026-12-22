@@ -129,4 +129,6 @@ The VM process, `vphone-hv`, needs only the public `com.apple.security.hyperviso
 - **Depth:** Flat with 1px borders (`#333333`). No shadows.
 - **Spacing:** 8px base unit, 12px component padding, 16px section gaps.
 
-`vphone-launchpad` is the exception: it is a native SwiftUI Mac app. It uses system controls, grouped `Form`s, `Table`, SF Symbols, toolbar buttons for page actions, and the system appearance. Monospace is only for command text and logs.
+All Mac windows are AppKit, built from the parts in `VPhoneInterfaceKit`; no Mac target imports SwiftUI, and `Build/ValidateBundle.sh` checks it.
+
+`vphone-launchpad` is the exception to the look above: it is a native Mac app. It uses system controls, grouped forms (`VPhoneFormView`), tables, SF Symbols, toolbar buttons for page actions, and the system appearance. Monospace is only for command text and logs.

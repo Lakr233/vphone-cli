@@ -1,5 +1,5 @@
 import AppKit
-import SwiftUI
+import VPhoneInterfaceKit
 
 // MARK: - Setting
 
@@ -9,41 +9,106 @@ enum VPhoneLaunchpadMenuBar {
     static let key = "VPhoneLaunchpadShowsInMenuBar"
 
     static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: key)
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 }
 
-// MARK: - Menu
+// MARK: - Status item
 
-struct VPhoneLaunchpadMenuBarMenu: View {
-    @Environment(VPhoneLaunchpadModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
+/// Launchpad's icon in the menu bar, there while the setting is on: a menu to
+/// open the window, and one with the actions of each machine.
+final class VPhoneLaunchpadStatusItem: NSObject {
+    private let model: VPhoneLaunchpadModel
+    private let openLaunchpad: () -> Void
+    private var item: NSStatusItem?
+    private var visibility: NSKeyValueObservation?
 
-    var body: some View {
-        Button("Open Launchpad", action: openLaunchpad)
-        Divider()
-        if model.machines.machines.isEmpty {
-            Text("No Machines")
-        }
-        ForEach(model.machines.machines) { machine in
-            let state = model.machines.state(of: machine.path)
-            Menu {
-                VPhoneLaunchpadMachineActions(machines: [machine], willRequest: openLaunchpad)
-            } label: {
-                Label(machine.name, systemImage: state == .running ? "circle.fill" : "circle")
-            }
-        }
-        Divider()
-        Button("Quit") {
-            NSApp.terminate(nil)
-        }
-        .keyboardShortcut("q")
+    init(model: VPhoneLaunchpadModel, openLaunchpad: @escaping () -> Void) {
+        self.model = model
+        self.openLaunchpad = openLaunchpad
     }
 
-    private func openLaunchpad() {
-        NSApp.setActivationPolicy(.regular)
-        openWindow(id: "main")
-        NSApp.activate()
+    /// Follows the setting from now on, whoever changes it.
+    func start() {
+        UserDefaults.standard.addObserver(self, forKeyPath: VPhoneLaunchpadMenuBar.key, options: .initial, context: nil)
+    }
+
+    /// Called on the thread that changed the setting.
+    override nonisolated func observeValue(
+        forKeyPath _: String?,
+        of _: Any?,
+        change _: [NSKeyValueChangeKey: Any]?,
+        context _: UnsafeMutableRawPointer?,
+    ) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self.update() }
+        }
+    }
+
+    private func update() {
+        if VPhoneLaunchpadMenuBar.isEnabled {
+            show()
+        } else {
+            hide()
+        }
+    }
+
+    private func show() {
+        guard item == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.image = .symbol("iphone", label: "vphone-launchpad")
+        item.button?.setAccessibilityTitle("vphone-launchpad")
+        item.menu = VPhoneDynamicMenu { [weak self] in self?.menuItems() ?? [] }
+        // macOS remembers a hidden item under its name, and the SwiftUI menu
+        // bar item of earlier versions counted as hidden while it was off.
+        item.isVisible = true
+        // Dragged out of the menu bar, it turns the setting off, so closing
+        // the window does not leave Launchpad running with no way back.
+        item.behavior = .removalAllowed
+        visibility = item.observe(\.isVisible) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.visibilityChanged() }
+        }
+        self.item = item
+    }
+
+    private func visibilityChanged() {
+        if item?.isVisible == false {
+            VPhoneLaunchpadMenuBar.isEnabled = false
+        }
+    }
+
+    private func hide() {
+        guard let item else { return }
+        visibility = nil
+        NSStatusBar.system.removeStatusItem(item)
+        self.item = nil
+    }
+
+    private func menuItems() -> [NSMenuItem] {
+        let library = model.machines
+        var items: [NSMenuItem] = [
+            VPhoneMenuItem(String(localized: "Open Launchpad")) { [openLaunchpad] in openLaunchpad() },
+            .separator(),
+        ]
+        if library.machines.isEmpty {
+            items.append(.text(String(localized: "No Machines")))
+        }
+        items += library.machines.map { machine in
+            let actions = VPhoneLaunchpadMachineActions.items(
+                model: model,
+                machines: [machine],
+                willRequest: openLaunchpad,
+            )
+            let item = NSMenuItem.submenu(machine.name, actions)
+            item.image = .symbol(library.state(of: machine.path) == .running ? "circle.fill" : "circle")
+            return item
+        }
+        items += [
+            .separator(),
+            VPhoneMenuItem(String(localized: "Quit"), key: "q") { NSApp.terminate(nil) },
+        ]
+        return items
     }
 }
 
