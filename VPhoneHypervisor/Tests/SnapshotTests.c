@@ -8,6 +8,8 @@
 #include <unistd.h>
 
 #include "../vphone_hv_main_internal.h"
+#include "../vphone_hv_pci_internal.h"
+#include <sys/socket.h>
 #include "../vphone_hv_snap.h"
 
 static void write_bytes(const char *path, const char *data) {
@@ -390,6 +392,107 @@ static void test_snapshot_version_and_hw_regs_mask(void) {
     printf("[PASS] test_snapshot_version_and_hw_regs_mask\n");
 }
 
+static void dummy_msi_cb(uint64_t addr, uint32_t data, uint32_t spi, void *ctx) {
+    (void)addr;
+    (void)data;
+    (void)spi;
+    (void)ctx;
+}
+
+static void test_pci_quiesce_load_resume_net_worker(void) {
+    char dir[] = "/tmp/vphone-snap-pci-wake-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+    char pci_path[512];
+    snprintf(pci_path, sizeof(pci_path), "%s/pci.bin", dir);
+
+    const size_t ram_sz = 1024U * 1024U;
+    uint8_t *ram = calloc(1, ram_sz);
+    assert(ram != NULL);
+
+    /* Layout inside guest RAM for VirtIO-net RX queue 0 (size 16):
+     *   desc  @ +0x1000 (16 * 16B = 256B)
+     *   avail @ +0x2000 (4 + 32B)
+     *   used  @ +0x3000 (4 + 128B)
+     *   rxbuf @ +0x4000 (2048B) */
+    const uint64_t desc_gpa  = VPHONE_DRAM_BASE + 0x1000ULL;
+    const uint64_t avail_gpa = VPHONE_DRAM_BASE + 0x2000ULL;
+    const uint64_t used_gpa  = VPHONE_DRAM_BASE + 0x3000ULL;
+    const uint64_t buf_gpa   = VPHONE_DRAM_BASE + 0x4000ULL;
+
+    struct virtq_desc { uint64_t addr; uint32_t len; uint16_t flags; uint16_t next; };
+    struct virtq_desc *desc = (struct virtq_desc *)(ram + 0x1000U);
+    desc[0].addr  = buf_gpa;
+    desc[0].len   = 2048U;
+    desc[0].flags = 2U; /* VIRTQ_DESC_F_WRITE */
+    desc[0].next  = 0U;
+
+    uint16_t *avail = (uint16_t *)(ram + 0x2000U);
+    avail[0] = 0U; /* flags */
+    avail[1] = 1U; /* idx = 1 available descriptor */
+    avail[2] = 0U; /* ring[0] = desc 0 */
+
+    volatile uint16_t *used = (volatile uint16_t *)(ram + 0x3000U);
+    used[0] = 0U;
+    used[1] = 0U; /* used->idx = 0 */
+
+    const uint8_t mac[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+
+    /* 1. Create source bus, attach net device, configure active RX queue, and save pci.bin. */
+    int sv1[2] = { -1, -1 };
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv1) == 0);
+    vphone_pci_bus_t *bus1 = vphone_pci_create(ram, VPHONE_DRAM_BASE, ram_sz, dummy_msi_cb, NULL);
+    assert(bus1 != NULL);
+    assert(vphone_pci_attach_net_fd(bus1, mac, sv1[0]) == 0);
+    vphone_pci_dev_t *d1 = &bus1->slots[3];
+    assert(d1->attached && d1->kind == DEV_KIND_NET);
+    pthread_mutex_lock(&d1->lock);
+    d1->device_status = 0x07U; /* ACKNOWLEDGE | DRIVER | DRIVER_OK */
+    d1->vqs[0].size = 16U;
+    d1->vqs[0].ring_addr[0] = desc_gpa;
+    d1->vqs[0].ring_addr[1] = avail_gpa;
+    d1->vqs[0].ring_addr[2] = used_gpa;
+    d1->vqs[0].last_avail_idx = 0U;
+    d1->vqs[0].enable = true;
+    pthread_mutex_unlock(&d1->lock);
+    assert(vphone_pci_save_state(bus1, pci_path) == 0);
+    vphone_pci_destroy(bus1);
+    close(sv1[1]);
+
+    /* 2. Create destination bus; net_worker_main starts with device_status == 0 and parks in
+     *    poll(pfds, 1, -1) watching only wakeup_pipe[0]. */
+    int sv2[2] = { -1, -1 };
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv2) == 0);
+    vphone_pci_bus_t *bus2 = vphone_pci_create(ram, VPHONE_DRAM_BASE, ram_sz, dummy_msi_cb, NULL);
+    assert(bus2 != NULL);
+    assert(vphone_pci_attach_net_fd(bus2, mac, sv2[0]) == 0);
+    usleep(20000); /* Let net_worker_main enter poll() before state restore. */
+
+    /* 3. Follow the real VMM restore order: quiesce -> load -> resume (after GIC restore). */
+    assert(vphone_pci_quiesce_workers(bus2) == 0);
+    assert(vphone_pci_load_state(bus2, pci_path) == 0);
+    vphone_pci_resume_workers(bus2);
+
+    uint8_t frame[64];
+    for (size_t i = 0; i < sizeof(frame); i++) frame[i] = (uint8_t)(0xa0U + (i & 0x3fU));
+    assert(send(sv2[1], frame, sizeof(frame), 0) == (ssize_t)sizeof(frame));
+
+    bool received = false;
+    for (int attempt = 0; attempt < 100; attempt++) {
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (used[1] >= 1U) { received = true; break; }
+        usleep(5000);
+    }
+    assert(received);
+    /* virtio_net_hdr_v1 is 12 bytes followed by our 64-byte Ethernet frame. */
+    assert(memcmp(ram + 0x4000U + 12U, frame, sizeof(frame)) == 0);
+
+    vphone_pci_destroy(bus2);
+    close(sv2[1]);
+    free(ram);
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_pci_quiesce_load_resume_net_worker\n");
+}
+
 int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
@@ -400,6 +503,7 @@ int main(void) {
     test_tx_swap_rollback_and_crash_journal_recovery();
     test_publish_dir_atomic_replace_and_rollback();
     test_snapshot_version_and_hw_regs_mask();
+    test_pci_quiesce_load_resume_net_worker();
     printf("ALL SNAPSHOT TESTS PASSED\n");
     return 0;
 }

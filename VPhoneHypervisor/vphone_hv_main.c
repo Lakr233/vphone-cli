@@ -875,7 +875,10 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
     }
     if (vphone_hv_g_snap_restoring && vphone_hv_g_pci) {
         /* Hold PCI background workers quiesced until CPU0 finishes hv_gic_set_state */
-        (void)vphone_pci_quiesce_workers(vphone_hv_g_pci);
+        if (vphone_pci_quiesce_workers(vphone_hv_g_pci) != 0) {
+            vphone_hv_set_err(err_buf, err_cap, "vphone_pci_quiesce_workers failed");
+            goto fail;
+        }
         char pcip[1024];
         snprintf(pcip, sizeof(pcip), "%s/pci.bin", vphone_hv_g_snapshot_load_dir);
         if (vphone_pci_load_state(vphone_hv_g_pci, pcip) != 0) {
