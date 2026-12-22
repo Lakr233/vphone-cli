@@ -245,8 +245,9 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
         service holding its disk. Any other process that has the disk open (Launchpad measuring \
         it, Spotlight, a backup tool) is named, never signalled. Once the machine has stopped, it waits about 3 seconds, \
         plus the time each lookup takes, for the machine's processes to exit and release its state \
-        files and control socket, so an immediate 'vm launch' is not refused; if such a process or \
-        the control socket is still there it exits 1 naming it.
+        files and control socket, and for the 'vm launch' that started it to release its launch lock, \
+        so an immediate 'vm launch' is not refused; if such a process, the control socket or the \
+        launch lock is still there it exits 1 naming it.
         """,
     )
 
@@ -255,10 +256,10 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
     @Option(name: .shortAndLong, help: "Seconds to wait for graceful shutdown before SIGKILL") var timeout: Int = 20
 
     // The release wait after the stop, by SIGINT or SIGKILL: at most 30 sleeps
-    // of 0.1 s for the machine's processes to exit and release the state files
-    // and control socket, so about 3 s plus the time of up to 31 lookups, each
-    // a scan of the process table. Reaping completes well under a second; the
-    // rest is headroom.
+    // of 0.1 s for the machine's processes to exit and release the state files,
+    // control socket and launch lock, so about 3 s plus the time of up to 31
+    // lookups, each a scan of the process table. Reaping completes well under
+    // a second; the rest is headroom.
     private static let releaseWaitSleeps = 30
     private static let releaseWaitInterval: TimeInterval = 0.1
 
@@ -367,7 +368,8 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
         }
         // Report stopped only once the launch gate would let the machine start
         // again: no process that runs a machine holds the state files, no VM
-        // process of this config runs and the control socket is not live.
+        // process of this config runs, the control socket is not live and the
+        // launch lock is free.
         // The "others" above are reported, never waited for.
         let r = VPhoneBundleActivity.confirmStopped(
             bundle,
