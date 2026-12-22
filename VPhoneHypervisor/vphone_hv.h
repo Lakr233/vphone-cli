@@ -213,6 +213,19 @@ void     vphone_shadow_destroy(vphone_shadow_t *sh);
 void     vphone_shadow_set_bank_switch_cb(vphone_shadow_t *sh, void (*cb)(void));
 uint64_t vphone_shadow_sync_full(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                  uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
+#ifndef __OBJC__
+uint64_t vphone_shadow_sync_full_coherent_atomic(
+    vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t sprr0, uint64_t sprr1,
+    const _Atomic uint_fast64_t *ep_ptr, const _Atomic uint_fast64_t *nf_ptr,
+    const _Atomic uint_fast64_t *rd_ptr, const _Atomic uint_fast64_t *rp_ptr,
+    const _Atomic uint_fast64_t *sd_ptr, const _Atomic uint_fast64_t *sp_ptr,
+    uint64_t *out_ep, uint64_t *out_nf, uint64_t *out_rv, uint64_t *out_sv, bool *out_tlbi);
+bool vphone_shadow_resync_root_variants_atomic(
+    vphone_shadow_t *sh, uint64_t guest_l1_pa,
+    const _Atomic uint_fast64_t *ep_ptr, const _Atomic uint_fast64_t *nf_ptr,
+    const _Atomic uint_fast64_t *rd_ptr, const _Atomic uint_fast64_t *rp_ptr,
+    const _Atomic uint_fast64_t *sd_ptr, const _Atomic uint_fast64_t *sp_ptr, bool *out_tlbi);
+#endif
 uint64_t vphone_shadow_sync_full_coherent(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                           uint64_t sprr_el0, uint64_t sprr_el1,
                                           uint64_t root_ep, uint64_t nf_seq,
@@ -226,6 +239,7 @@ bool     vphone_shadow_is_known_root(uint64_t guest_l1_pa);
 uint64_t vphone_shadow_get_l2_owner(uint64_t g_l2_pa);
 void     vphone_shadow_clear_l2_owner(uint64_t g_l2_pa);
 void     vphone_shadow_mark_shared_l2(uint64_t g_l2_pa);
+bool     vphone_shadow_is_shared_l2(uint64_t g_l2_pa);
 void     vphone_shadow_bump_shared_l2_gen(void);
 void     vphone_shadow_bump_l3_dirty_gen(void);
 bool     vphone_shadow_resync_root_variants(vphone_shadow_t *sh, uint64_t guest_l1_pa, bool *out_tlbi);

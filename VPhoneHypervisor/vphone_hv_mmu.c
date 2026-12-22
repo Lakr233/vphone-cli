@@ -196,7 +196,11 @@ void vphone_hv_resync_active_roots_for_shootdown(vphone_shadow_t *sh, uint64_t e
         }
         for (uint32_t i = 0; i < nroots; i++) {
             bool vt = false;
-            (void)vphone_shadow_resync_root_variants(sh, roots[i], &vt);
+            uint32_t reidx = vphone_hv_epoch_idx(roots[i]);
+            (void)vphone_shadow_resync_root_variants_atomic(
+                sh, roots[i], &vphone_hv_g_root_epoch[reidx], &vphone_hv_g_nested_full_seq,
+                &vphone_hv_g_root_va_done[reidx], &vphone_hv_g_root_va_pending[reidx],
+                &vphone_hv_g_shared_va_done, &vphone_hv_g_shared_va_pending, &vt);
         }
     }
     if (out_tlbi && out_tlbi_va)
@@ -333,18 +337,14 @@ uint64_t vphone_hv_sync_cpu_shadow_full(vphone_hv_ap_cpu_t *cpu, uint64_t root_p
     vphone_shadow_mark_known_root(root_pa);
     atomic_store_explicit(&vphone_hv_g_ap_active_l1[cpu->cpu_id], root_pa, memory_order_seq_cst);
     uint32_t eidx = vphone_hv_epoch_idx(root_pa);
-    uint64_t ep = atomic_load_explicit(&vphone_hv_g_root_epoch[eidx], memory_order_acquire),
-             nfseq = atomic_load_explicit(&vphone_hv_g_nested_full_seq, memory_order_acquire),
-             r_done = atomic_load_explicit(&vphone_hv_g_root_va_done[eidx], memory_order_acquire),
-             s_done = atomic_load_explicit(&vphone_hv_g_shared_va_done, memory_order_acquire),
-             vseq = atomic_load_explicit(&vphone_hv_g_va_seq, memory_order_acquire),
-             r_pending = atomic_load_explicit(&vphone_hv_g_root_va_pending[eidx], memory_order_acquire),
-             s_pending = atomic_load_explicit(&vphone_hv_g_shared_va_pending, memory_order_acquire);
-    uint64_t rv = (r_done == r_pending) ? r_done : ~0ULL;
-    uint64_t sv = (s_done == s_pending) ? s_done : ~0ULL;
-    uint64_t sr = vphone_shadow_sync_full_coherent(
+    uint64_t vseq = atomic_load_explicit(&vphone_hv_g_va_seq, memory_order_acquire);
+    uint64_t ep = 0ULL, nfseq = 0ULL, rv = ~0ULL, sv = ~0ULL;
+    uint64_t sr = vphone_shadow_sync_full_coherent_atomic(
         cpu->shadow, root_pa, cpu->gxf.normal_sprr_perm_el0, cpu->gxf.normal_sprr_perm_el1,
-        ep, nfseq, rv, sv, out_tlbi);
+        &vphone_hv_g_root_epoch[eidx], &vphone_hv_g_nested_full_seq,
+        &vphone_hv_g_root_va_done[eidx], &vphone_hv_g_root_va_pending[eidx],
+        &vphone_hv_g_shared_va_done, &vphone_hv_g_shared_va_pending,
+        &ep, &nfseq, &rv, &sv, out_tlbi);
     cpu->gxf.active_shadow_guest_l1 = sr ? root_pa : 0; cpu->gxf.active_shadow_root_pa = sr;
     if (!sr) atomic_store_explicit(&vphone_hv_g_ap_active_l1[cpu->cpu_id], 0, memory_order_seq_cst);
     if (sr) {

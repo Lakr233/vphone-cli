@@ -251,11 +251,11 @@ static inline void vphone_hv_tlbi_merge(uint8_t *kind, uint64_t *va, uint8_t add
 }
 
 static inline bool vphone_hv_is_range_sptm_op(uint32_t op) {
-    /* Only register-argument range ops may replay their saved registers on resume.
+    /* Only register-argument range ops may replay their saved registers directly on resume.
      * Disjoint-buffer ops (6 = UPDATE_DISJOINT, 8 = UNMAP_DISJOINT, 21 = UPDATE_DISJOINT_MULTIPAGE)
-     * pass a guest PA pointer to XNU's mutable per-CPU scratch buffer (per_cpu_data->sptm_disjoint_ops),
-     * which another fault or thread on that vCPU can overwrite while the call is preempted.
-     * Those ops must fall through to the pop == 0xffU full dirty-L3 + shared-L2 resync on completion. */
+     * pass a guest PA pointer to XNU's mutable per-CPU scratch buffer (per_cpu_data->sptm_disjoint_ops);
+     * preempted_pt_mark snapshots up to PREEMPTED_DISJOINT_CAP (root_pa, va) pairs at first preemption
+     * (replayed via pop == 0xfeU), falling back to pop == 0xffU full resync when larger or nested. */
     return (op >= 2U && op <= 5U) || op == 7U || op == 43U || op == 44U;
 }
 
@@ -319,6 +319,9 @@ void     vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, u
 void     vphone_hv_sptm_on_genter(vphone_hv_ap_cpu_t *cpu, uint32_t gimm, uint64_t pc,
                                   uint64_t tid, uint64_t x16, uint64_t x0, uint64_t x1, uint64_t x2);
 uint32_t vphone_hv_sptm_on_gexit(vphone_hv_ap_cpu_t *cpu, uint64_t tid, uint64_t elr_gl1);
+void     vphone_hv_sptm_handle_shared_or_nest_op(uint32_t pop, uint64_t x0, uint64_t x1, uint64_t x2,
+                                                 uint64_t *kick_l1s, uint32_t *kick_l1_cnt, bool *kick_bcast,
+                                                 uint8_t *tlbi_k, uint64_t *tlbi_va);
 bool     vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t imm, uint64_t pc);
 void     vphone_hv_trap_reset(void);
 void     vphone_hv_uart_flush(void);

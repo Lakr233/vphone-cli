@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 static const uint64_t k_dram_base = VPHONE_DRAM_BASE;
 static const uint64_t k_dram_size = 4ULL * 1024ULL * 1024ULL;
@@ -500,8 +501,9 @@ static void test_sptm_preempted_pt_resume_27_2(void) {
 }
 
 static void test_preempted_disjoint_af_resync(uint8_t *ram, vphone_shadow_t *sh) {
-    /* Only register-argument range ops may replay their saved registers on resume.
-     * Disjoint-buffer ops (6, 8, 21) point to mutable per-CPU guest DRAM and must NOT. */
+    /* Only register-argument range ops may replay their saved registers directly on resume.
+     * Disjoint-buffer ops (6, 8, 21) must either snapshot bounded (root_pa, va) entries at first
+     * preemption (0xfeU) or fall back to 0xffU full resync rather than re-reading guest DRAM later. */
     const uint32_t range_ops[] = {2U, 3U, 4U, 5U, 7U, 43U, 44U};
     for (size_t i = 0; i < sizeof(range_ops) / sizeof(range_ops[0]); i++) {
         assert(vphone_hv_is_range_sptm_op(range_ops[i]));
@@ -698,6 +700,166 @@ static void test_concurrent_shadow_sync_and_invalidate(uint8_t *ram, vphone_shad
     for (uint32_t i = 0; i < k_threads; i++) assert(pthread_join(ths[i], NULL) == 0);
 }
 
+
+static void test_atomic_quiescent_tags_and_shared_unmapped_skip(uint8_t *ram, vphone_shadow_t *sh) {
+    uint64_t l1_p = k_dram_base + 0x120000ULL;
+    uint64_t l2_p = k_dram_base + 0x124000ULL;
+    uint64_t l3_p = k_dram_base + 0x128000ULL;
+    uint64_t data_p1 = k_dram_base + 0x12c000ULL;
+    uint64_t data_p2 = k_dram_base + 0x130000ULL;
+    uint64_t va = (3ULL << 36) | (2ULL << 14);
+
+    write_guest_pte(ram, l1_p, 3U, l2_p | 3ULL);
+    write_guest_pte(ram, l2_p, 0U, l3_p | 3ULL);
+    write_guest_pte(ram, l3_p, 2U, make_leaf_pte(data_p1, 7U));
+
+    vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[0];
+    memset(cpu, 0, sizeof(*cpu));
+    cpu->cpu_id = 0U;
+    cpu->shadow = sh;
+    cpu->gxf.normal_sprr_perm_el0 = k_sprr0_rw;
+    cpu->gxf.normal_sprr_perm_el1 = k_sprr1;
+    vphone_hv_t_cpu = cpu;
+
+    uint64_t fs_before = 0ULL, fs_mid = 0ULL, fs_after = 0ULL;
+    vphone_shadow_get_stats(sh, NULL, NULL, &fs_before, NULL, NULL, NULL, NULL);
+    bool tlbi = false;
+    uint64_t sr1 = vphone_hv_sync_cpu_shadow_full(cpu, l1_p, &tlbi);
+    assert(sr1 != 0ULL);
+    vphone_shadow_get_stats(sh, NULL, NULL, &fs_mid, NULL, NULL, NULL, NULL);
+    assert(fs_mid == fs_before + 1ULL);
+
+    write_guest_pte(ram, l3_p, 2U, make_leaf_pte(data_p2, 7U));
+    uint64_t kl1 = 0ULL, tva = 0ULL;
+    bool kb = false;
+    uint8_t tk = TLBI_NONE;
+    vphone_hv_publish_user_range(l1_p, va, 1U, l1_p, &kl1, &kb, &tk, &tva);
+
+    uint64_t sr2 = vphone_hv_sync_cpu_shadow_full(cpu, l1_p, &tlbi);
+    assert(sr2 == sr1);
+    assert(!tlbi);
+    vphone_shadow_get_stats(sh, NULL, NULL, &fs_after, NULL, NULL, NULL, NULL);
+    assert(fs_after == fs_mid);
+    assert((vphone_shadow_lookup_pte(sh, sr2, va) & 0x0000ffffffffc000ULL) == data_p2);
+
+    uint64_t shared_l1 = k_dram_base + 0x134000ULL;
+    uint64_t shared_l2 = k_dram_base + 0x138000ULL;
+    uint64_t shared_l3 = k_dram_base + 0x13c000ULL;
+    vphone_shadow_mark_shared_l2(shared_l2);
+    write_guest_pte(ram, shared_l1, 5U, shared_l2 | 3ULL);
+    write_guest_pte(ram, shared_l2, 0U, shared_l3 | 3ULL);
+    write_guest_pte(ram, shared_l3, 0U, make_leaf_pte(data_p1, 7U));
+    bool sh_tlbi = false;
+    uint64_t span_start = (5ULL << 36) - VPHONE_PAGE_SZ;
+    assert(vphone_shadow_apply_shared_range(sh, shared_l1, span_start, 2U, ~0ULL, ~0ULL, &sh_tlbi, NULL));
+
+    /* Verify that non-quiescent pre-walk state (rp != rd) prevents stamping tag_valid,
+     * and that pre-walk epochs are returned rather than post-walk epochs. */
+    _Atomic uint_fast64_t fake_ep = 10ULL, fake_nf = 20ULL;
+    _Atomic uint_fast64_t fake_rd = 4ULL, fake_rp = 5ULL, fake_sd = 1ULL, fake_sp = 1ULL;
+    uint64_t out_ep = 0ULL, out_nf = 0ULL, out_rv = 0ULL, out_sv = 0ULL;
+    write_guest_pte(ram, l3_p, 3U, make_leaf_pte(data_p1, 7U));
+    uint64_t sr_nq = vphone_shadow_sync_full_coherent_atomic(
+        sh, l1_p, k_sprr0_rw, k_sprr1, &fake_ep, &fake_nf,
+        &fake_rd, &fake_rp, &fake_sd, &fake_sp,
+        &out_ep, &out_nf, &out_rv, &out_sv, &tlbi);
+    assert(sr_nq == sr1);
+    assert(out_ep == 10ULL && out_nf == 20ULL);
+    assert(out_rv == ~0ULL && out_sv == ~0ULL);
+    /* Even after rp catches up to rd, the previous non-quiescent walk must not hit tag_valid. */
+    atomic_store(&fake_rd, 5ULL);
+    uint64_t fs_pre_recheck = 0ULL, fs_post_recheck = 0ULL;
+    vphone_shadow_get_stats(sh, NULL, NULL, &fs_pre_recheck, NULL, NULL, NULL, NULL);
+    uint64_t sr_q = vphone_shadow_sync_full_coherent_atomic(
+        sh, l1_p, k_sprr0_rw, k_sprr1, &fake_ep, &fake_nf,
+        &fake_rd, &fake_rp, &fake_sd, &fake_sp,
+        &out_ep, &out_nf, &out_rv, &out_sv, &tlbi);
+    assert(sr_q == sr1);
+    vphone_shadow_get_stats(sh, NULL, NULL, &fs_post_recheck, NULL, NULL, NULL, NULL);
+    assert(fs_post_recheck == fs_pre_recheck + 1ULL);
+    assert(out_rv == 5ULL && out_sv == 1ULL);
+}
+
+static void test_op9_op10_above_4gb_dram(void) {
+    /* Simulate an 8 GiB guest DRAM [0x80000000, 0x280000000) where SHARED_CACHE_BASE
+     * (0x180000000) lies well inside valid DRAM. */
+    const uint64_t big_dram_size = 8ULL * 1024ULL * 1024ULL * 1024ULL;
+    uint8_t *big_ram = mmap(NULL, (size_t)big_dram_size, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANON, -1, 0);
+    assert(big_ram != MAP_FAILED);
+
+    uint8_t *saved_ram = vphone_hv_g_ram;
+    uint64_t saved_base = vphone_hv_g_dram_base;
+    uint64_t saved_size = vphone_hv_g_dram_size;
+    vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
+
+    vphone_hv_g_ram = big_ram;
+    vphone_hv_g_dram_base = k_dram_base;
+    vphone_hv_g_dram_size = big_dram_size;
+    vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[0];
+    memset(cpu, 0, sizeof(*cpu));
+    cpu->cpu_id = 0U;
+    cpu->shadow = NULL;
+    vphone_hv_t_cpu = cpu;
+
+    const uint64_t sc_base = 0x180000000ULL;
+    const uint64_t sc_npages = (0x300000000ULL - sc_base) / VPHONE_PAGE_SZ;
+    const uint64_t shared_ttep = k_dram_base + 0x200000ULL;
+    const uint64_t user_ttep = k_dram_base + 0x204000ULL;
+    const uint64_t fake_l2_at_sc = k_dram_base + 0x208000ULL;
+    const uint64_t real_shared_l2 = k_dram_base + 0x20c000ULL;
+
+    /* Plant a valid-looking L1 table descriptor at physical 0x180000000 to catch any
+     * accidental guest_l1_to_l2(x1=0x180000000, x2) walk during CONFIGURE_SHAREDREGION. */
+    write_guest_pte(big_ram, sc_base, 0U, fake_l2_at_sc | 3ULL);
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(shared_ttep)], 0U);
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(sc_base)], 0U);
+
+    uint64_t kick_l1s[16] = {0};
+    uint32_t kick_cnt = 0U;
+    bool kick_bcast = false;
+    uint8_t tlbi_k = TLBI_NONE;
+    uint64_t tlbi_va = 0ULL;
+
+    /* 1. CONFIGURE_SHAREDREGION on both 26.x (op 9) and 27.1+ (op 10) with >4 GiB DRAM:
+     *    shared_ttep (x0) must be marked nested, while physical 0x180000000 (x1 = vaddr)
+     *    must NOT be marked nested and fake_l2_at_sc must NOT be marked shared_l2. */
+    vphone_hv_sptm_handle_shared_or_nest_op(9U, shared_ttep, sc_base, sc_npages,
+                                            kick_l1s, &kick_cnt, &kick_bcast, &tlbi_k, &tlbi_va);
+    assert(atomic_load(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(shared_ttep)]) == 1U);
+    assert(atomic_load(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(sc_base)]) == 0U);
+    assert(!vphone_shadow_is_shared_l2(fake_l2_at_sc));
+
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(shared_ttep)], 0U);
+    kick_cnt = 0U; kick_bcast = false; tlbi_k = TLBI_NONE; tlbi_va = 0ULL;
+    vphone_hv_sptm_handle_shared_or_nest_op(10U, shared_ttep, sc_base, sc_npages,
+                                            kick_l1s, &kick_cnt, &kick_bcast, &tlbi_k, &tlbi_va);
+    assert(atomic_load(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(shared_ttep)]) == 1U);
+    assert(atomic_load(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(sc_base)]) == 0U);
+    assert(!vphone_shadow_is_shared_l2(fake_l2_at_sc));
+
+    /* 2. NEST_REGION on >4 GiB DRAM even when subord_ttep (x1) is allocated right at
+     *    physical 0x180000000: x1 must be marked nested, user_ttep (x0) must stay non-nested,
+     *    and the shared L2 referenced by x1 at vaddr=sc_base must be marked shared_l2. */
+    uint32_t sc_i1 = (uint32_t)((sc_base >> 36) & 0x7ffULL);
+    write_guest_pte(big_ram, sc_base, sc_i1, real_shared_l2 | 3ULL);
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(user_ttep)], 0U);
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(sc_base)], 0U);
+    kick_cnt = 0U; kick_bcast = false; tlbi_k = TLBI_NONE; tlbi_va = 0ULL;
+
+    vphone_hv_sptm_handle_shared_or_nest_op(10U, user_ttep, sc_base, sc_base,
+                                            kick_l1s, &kick_cnt, &kick_bcast, &tlbi_k, &tlbi_va);
+    assert(atomic_load(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(sc_base)]) == 1U);
+    assert(atomic_load(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(user_ttep)]) == 0U);
+    assert(vphone_shadow_is_shared_l2(real_shared_l2));
+
+    munmap(big_ram, (size_t)big_dram_size);
+    vphone_hv_g_ram = saved_ram;
+    vphone_hv_g_dram_base = saved_base;
+    vphone_hv_g_dram_size = saved_size;
+    vphone_hv_t_cpu = saved_cpu;
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     uint8_t *ram = calloc(1U, (size_t)k_dram_size);
@@ -719,6 +881,8 @@ int main(void) {
     test_sptm_preempted_pt_resume_27_2();
     test_preempted_disjoint_af_resync(ram, sh);
     test_apply_published_range_nl3_overflow_bumps_shared_l2_gen(ram, sh);
+    test_atomic_quiescent_tags_and_shared_unmapped_skip(ram, sh);
+    test_op9_op10_above_4gb_dram();
 
     vphone_shadow_destroy(sh);
     free(ram);
