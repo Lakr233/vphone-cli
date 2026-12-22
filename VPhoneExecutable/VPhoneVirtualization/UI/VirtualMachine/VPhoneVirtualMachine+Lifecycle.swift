@@ -318,8 +318,8 @@ extension VPhoneVirtualMachine {
 
     // MARK: - Exit Handling
 
-    nonisolated func setControlSocketPath(_ path: String?) {
-        controlSocketPath.withLock { $0 = path }
+    nonisolated func setControlSocket(_ entry: VPhoneUnixSocket.BoundPath?) {
+        controlSocket.withLock { $0 = entry }
     }
 
     nonisolated func setHypervisorRebootHandler(_ handler: (@Sendable () -> Void)?) {
@@ -327,13 +327,11 @@ extension VPhoneVirtualMachine {
     }
 
     nonisolated func unlinkControlSocket() {
-        let path = controlSocketPath.withLock { path -> String? in
-            defer { path = nil }
-            return path
+        let entry = controlSocket.withLock { entry -> VPhoneUnixSocket.BoundPath? in
+            defer { entry = nil }
+            return entry
         }
-        if let path {
-            _ = unlink(path)
-        }
+        entry?.unlinkIfUnchanged()
     }
 
     /// A guest that stops by itself (PSCI SYSTEM_OFF) ends the process in

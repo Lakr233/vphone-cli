@@ -104,7 +104,7 @@ extension VPhoneVirtualMachineAppDelegate {
         cameraServer?.disconnect()
         bluetoothIdentity?.cancel()
         bluetoothHCIServer?.stop()
-        vm?.setControlSocketPath(nil)
+        vm?.setControlSocket(nil)
         hostAutomationServer?.stop()
         portForwarder?.stop()
         apiProxy?.stop()

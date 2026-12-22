@@ -22,7 +22,7 @@ extension VPhoneHostAutomationServer {
         self.screenHeight = screenHeight
 
         isStopped = false
-        unlink(socketPath)
+        VPhoneUnixSocket.removeStale(at: socketPath)
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
@@ -62,12 +62,25 @@ extension VPhoneHostAutomationServer {
             return false
         }
 
+        guard let entry = VPhoneUnixSocket.BoundPath(socketPath) else {
+            close(fd)
+            return false
+        }
+        let chmodError = entry.chmodIfUnchanged(0o600)
+        guard chmodError == 0 else {
+            print("[hostctl] chmod failed: \(String(cString: strerror(chmodError)))")
+            entry.unlinkIfUnchanged()
+            close(fd)
+            return false
+        }
         guard listen(fd, SOMAXCONN) == 0 else {
             print("[hostctl] listen failed: \(String(cString: strerror(errno)))")
+            entry.unlinkIfUnchanged()
             close(fd)
             return false
         }
 
+        boundSocket = entry
         listenFD = fd
         print("[hostctl] listening on \(socketPath)")
 
@@ -80,13 +93,14 @@ extension VPhoneHostAutomationServer {
 
     func stop() {
         isStopped = true
+        boundSocket?.unlinkIfUnchanged()
+        boundSocket = nil
         if listenFD >= 0 {
             // Wake the blocked accept before a VM restart creates a new socket.
             shutdown(listenFD, SHUT_RDWR)
             close(listenFD)
             listenFD = -1
         }
-        unlink(socketPath)
     }
 
     /// Stops accepting new connections and awaits any in-flight command tasks

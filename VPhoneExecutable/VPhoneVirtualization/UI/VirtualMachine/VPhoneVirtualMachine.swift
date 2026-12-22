@@ -36,9 +36,9 @@ class VPhoneVirtualMachine: NSObject {
     /// The guest's UDID as CoreDevice lists it, from the ECID.
     let udid: String
     nonisolated let shaderCache: VPhoneShaderCache.Session?
-    /// Bound `vphone.sock` path to unlink before exit handlers call `exit(_:)`,
+    /// Bound `vphone.sock` entry to unlink before exit handlers call `exit(_:)`,
     /// which bypasses `applicationWillTerminate`.
-    nonisolated let controlSocketPath = OSAllocatedUnfairLock<String?>(initialState: nil)
+    nonisolated let controlSocket = OSAllocatedUnfairLock<VPhoneUnixSocket.BoundPath?>(initialState: nil)
     /// Suppresses process exit in the session exit callback during an intentional
     /// stop (e.g., rebuilding the VM for a hardware keyboard toggle).
     nonisolated let suppressExitCallback = OSAllocatedUnfairLock<Bool>(initialState: false)
