@@ -233,16 +233,18 @@ struct BundleActivityTests {
         VPhoneProcessHolder(pid: pid, executablePath: like.executablePath)
     }
 
-    /// Runs `confirmStopped` over `holders` and `socket` (one answer per
-    /// probe, the last repeats), with a counting fake sleep, and returns the
-    /// result with how many times it slept and probed the holders.
+    /// Runs `confirmStopped` over `holders`, `socket`, and `launchLock` (one
+    /// answer per probe, the last repeats), with a counting fake sleep, and
+    /// returns the result with how many times it slept and probed the holders.
     private func confirm(
         maxSleeps: Int,
         _ holders: [[VPhoneProcessHolder]],
         socket: [Bool] = [false],
+        launchLock: [Bool] = [false],
     ) -> (message: String, isError: Bool, sleeps: Int, probes: Int) {
         var probes = 0
         var socketProbes = 0
+        var lockProbes = 0
         var sleeps = 0
         let r = VPhoneBundleActivity.confirmStopped(
             name: "m",
@@ -255,6 +257,10 @@ struct BundleActivityTests {
             socketIsLive: {
                 defer { socketProbes += 1 }
                 return socket[min(socketProbes, socket.count - 1)]
+            },
+            launchLockIsHeld: {
+                defer { lockProbes += 1 }
+                return launchLock[min(lockProbes, launchLock.count - 1)]
             },
             sleep: { _ in sleeps += 1 },
         )
@@ -316,6 +322,20 @@ struct BundleActivityTests {
         #expect(r.sleeps == 3)
     }
 
+    @Test func `vm stop waits for the directory launch lock to be released`() {
+        let r = confirm(maxSleeps: 30, [[]], launchLock: [true, true, false])
+        #expect(r.message == "m: stopped")
+        #expect(!r.isError)
+        #expect(r.sleeps == 2)
+    }
+
+    @Test func `vm stop with a launch lock that stays held exits non-zero`() {
+        let r = confirm(maxSleeps: 3, [[]], launchLock: [true])
+        #expect(r.message == "m: could not stop; its launch lock is still held")
+        #expect(r.isError)
+        #expect(r.sleeps == 3)
+    }
+
     @Test func `vm stop on a bundle probes its control socket and its vphone-vm`() throws {
         let (root, bundle) = try makeBundle()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -325,6 +345,12 @@ struct BundleActivityTests {
         defer { close(fd) }
         let confirm = { VPhoneBundleActivity.confirmStopped(bundle, maxSleeps: 0, interval: 0.1) }
         #expect(confirm() == (message: "vm: stopped", isError: false))
+
+        let launchLock = try VPhoneMachineLaunchLock(directory: bundle.url)
+        #expect(confirm() == (message: "vm: could not stop; its launch lock is still held", isError: true))
+        launchLock.release()
+        // Allow brief headroom in case a concurrent test's posix_spawn briefly duplicated the fd.
+        #expect(VPhoneBundleActivity.confirmStopped(bundle, maxSleeps: 50, interval: 0.01) == (message: "vm: stopped", isError: false))
 
         let (listener, _) = try listenAtControlSocket(of: bundle)
         #expect(confirm() == (message: "vm: could not stop; its control socket is still live", isError: true))
