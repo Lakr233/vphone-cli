@@ -330,6 +330,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             mc.onFrameRateDisplayChange = { [weak wc] enabled in
                 wc?.setFrameRateDisplay(enabled)
             }
+            mc.supportsDeviceFrame = wc.supportsDeviceFrame
+            mc.onDeviceFrameDisplayChange = { [weak wc] enabled in
+                wc?.setDeviceFrameDisplay(enabled)
+            }
             mc.onUnlockAtStartupChange = { [config = command.config] enabled in
                 let manifest = try VPhoneVirtualMachineManifest.load(from: config)
                 try manifest.updating(unlocksAtStartup: enabled).write(to: config)

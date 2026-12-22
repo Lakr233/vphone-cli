@@ -5,39 +5,50 @@ import VPhoneCoreKit
 // MARK: - Display Container
 
 /// The window's content view. It holds the VM view turned to the guest's
-/// interface orientation, at the panel's aspect ratio, as large as fits. A
-/// guest with a device frame has it around the VM view, and turns with it.
+/// interface orientation, at the panel's aspect ratio, as large as fits. The
+/// device drawn around it, if any, turns with it.
 ///
 /// The VM view keeps its portrait bounds under the turn, so touch mapping,
 /// which converts window points into those bounds, needs no change: AppKit's
 /// conversion undoes the rotation.
 final class VPhoneDisplayContainerView: NSView {
     let displayView: NSView
-    /// The device drawn around the screen; nil for a guest that has none.
-    let frameView: VPhoneDeviceFrameView?
-    /// What turns: the device frame, or the screen alone.
-    private let turningView: NSView
+    /// What turns: the screen, alone or in a device.
+    let frameView = VPhoneDeviceFrameView()
     /// The screen.
-    private let viewportView: NSView
+    private var viewportView: NSView {
+        frameView.screenView
+    }
+
     var backingPanelSize: NSSize = .zero { didSet { needsLayout = true } }
     /// The guest panel's size in points, portrait.
     var panelSize: NSSize = .zero {
         didSet {
-            frameView?.panelSize = panelSize
+            frameView.panelSize = panelSize
             needsLayout = true
         }
     }
 
-    /// The panel with the device around it, portrait: what the window's
-    /// content is sized to.
-    var outerSize: NSSize {
-        frameView?.deviceFrame.outerSize(panel: panelSize) ?? panelSize
+    /// The device to draw around the screen; nil for none.
+    var deviceFrame: VPhoneDeviceFrame? {
+        get { frameView.deviceFrame }
+        set {
+            frameView.deviceFrame = newValue
+            updateBackground()
+            needsLayout = true
+        }
     }
 
-    /// Black around a panel alone or in full screen. Around a device in a
-    /// window there is only the desktop.
-    var isFullScreen = false {
-        didSet { updateBackground() }
+    /// What the window's content is sized to, portrait: the panel, or the
+    /// device around it.
+    var outerSize: NSSize {
+        frameView.outerSize
+    }
+
+    /// The size a panel point is shown at.
+    var screenScale: CGFloat {
+        let shown = VPhoneDisplayOrientation.fittedSize(panel: outerSize, angle: angle, in: bounds.size)
+        return outerSize.width > 0 ? shown.width / outerSize.width : 1
     }
 
     private(set) var orientation: VPhoneDisplayOrientation = .portrait
@@ -76,19 +87,13 @@ final class VPhoneDisplayContainerView: NSView {
         let start: CFTimeInterval
     }
 
-    init(displayView: NSView, deviceFrame: VPhoneDeviceFrame? = nil) {
+    init(displayView: NSView) {
         self.displayView = displayView
-        let frameView = deviceFrame.map(VPhoneDeviceFrameView.init)
-        self.frameView = frameView
-        viewportView = frameView?.screenView ?? NSView()
-        turningView = frameView ?? viewportView
         super.init(frame: .zero)
         wantsLayer = true
         updateBackground()
         displayView.autoresizingMask = []
-        viewportView.wantsLayer = true
-        viewportView.layer?.masksToBounds = true
-        addSubview(turningView)
+        addSubview(frameView)
         viewportView.addSubview(displayView)
         darkLayer.backgroundColor = NSColor.black.cgColor
         darkLayer.opacity = 0
@@ -102,9 +107,9 @@ final class VPhoneDisplayContainerView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
+    /// Black around a screen alone; a device has the window's own background.
     private func updateBackground() {
-        let clear = frameView != nil && !isFullScreen
-        layer?.backgroundColor = (clear ? NSColor.clear : .black).cgColor
+        layer?.backgroundColor = deviceFrame == nil ? NSColor.black.cgColor : nil
     }
 
     // MARK: - Turning
@@ -115,6 +120,7 @@ final class VPhoneDisplayContainerView: NSView {
         self.orientation = orientation
         let target = VPhoneDisplayOrientation.turnTarget(from: angle, to: orientation.viewRotation)
         guard animated, window?.isVisible == true else {
+            turn = nil
             finishTurn(angle: target, windowFrame: windowFrame)
             return
         }
@@ -161,6 +167,13 @@ final class VPhoneDisplayContainerView: NSView {
         return true
     }
 
+    /// Ends a running turn where it was going.
+    func finishTurn() {
+        guard let turn else { return }
+        self.turn = nil
+        finishTurn(angle: turn.toAngle, windowFrame: turn.toFrame)
+    }
+
     private func finishTurn(angle target: CGFloat, windowFrame: NSRect?) {
         angle = target.truncatingRemainder(dividingBy: 360)
         if angle < 0 {
@@ -171,7 +184,6 @@ final class VPhoneDisplayContainerView: NSView {
         }
         needsLayout = true
         layoutSubtreeIfNeeded()
-        updateShadow()
     }
 
     private func stopDisplayLink() {
@@ -262,14 +274,6 @@ final class VPhoneDisplayContainerView: NSView {
         }
     }
 
-    /// Draws a Duo guest's device closed or open.
-    func setDuoUnfolded(_ unfolded: Bool) {
-        guard let frameView,
-              let frame = VPhoneDeviceFrame(device: .iPhone19_4, panel: panelSize, unfolded: unfolded) else { return }
-        frameView.deviceFrame = frame
-        needsLayout = true
-    }
-
     /// Draws the current `foldAngle`: grow or shrink the spine band. The
     /// panel itself is never transformed.
     private func applyFold() {
@@ -299,15 +303,15 @@ final class VPhoneDisplayContainerView: NSView {
             ? VPhoneDisplayOrientation.fittedSize(panel: outer, angle: angle, in: bounds.size)
             : bounds.size
         // Sized unturned, then turned about its center.
-        turningView.frameCenterRotation = 0
-        turningView.frame = NSRect(
+        frameView.frameCenterRotation = 0
+        frameView.frame = NSRect(
             x: bounds.midX - size.width / 2,
             y: bounds.midY - size.height / 2,
             width: size.width,
             height: size.height,
         )
         // Places the screen in the device before anything is laid out in it.
-        frameView?.layoutSubtreeIfNeeded()
+        frameView.layoutSubtreeIfNeeded()
         let screen = viewportView.bounds.size
         let backing = backingPanelSize.width > 0 ? backingPanelSize : panelSize
         let scale = panelSize.width > 0 ? screen.width / panelSize.width : 1
@@ -323,21 +327,11 @@ final class VPhoneDisplayContainerView: NSView {
         darkLayer.frame = viewportView.bounds
         creaseLayer.frame = NSRect(x: (screen.width - bandWidth) / 2, y: 0, width: bandWidth, height: screen.height)
         CATransaction.commit()
-        turningView.frameCenterRotation = angle
+        frameView.frameCenterRotation = angle
         if let vmView = displayView as? VPhoneVirtualMachineView {
             vmView.enclosingDisplayRotation = angle
             vmView.activePanelPixels = NSSize(width: panelSize.width * vmView.screenScale,
                                                height: panelSize.height * vmView.screenScale)
         }
-        if turn == nil {
-            updateShadow()
-        }
-    }
-
-    /// A clear window's shadow follows what is drawn in it, and AppKit does
-    /// not notice when that moves. A fold stays inside the device's outline.
-    private func updateShadow() {
-        guard frameView != nil, !isFullScreen, fold == nil else { return }
-        window?.invalidateShadow()
     }
 }

@@ -12,6 +12,19 @@ final class VPhoneVirtualMachineView: NSView {
     var screenScale: CGFloat = 3
     var enclosingDisplayRotation: CGFloat?
     var activePanelPixels: CGSize?
+
+    /// As the real one does: the event goes on to the views it is in.
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+    }
+}
+
+/// Counts the drags a view starts instead of moving.
+final class DragWindow: NSWindow {
+    var drags = 0
+    override func performDrag(with _: NSEvent) {
+        drags += 1
+    }
 }
 
 @main
@@ -20,6 +33,8 @@ struct DeviceFrameTests {
     static func main() {
         _ = NSApplication.shared
         testModels()
+        testCorners()
+        testDuo()
         testScaling()
         testOutline()
         testUsages()
@@ -28,7 +43,8 @@ struct DeviceFrameTests {
         }
         testFolding()
         testPresses()
-        testBackground()
+        testSwitching()
+        testDragging()
         testRelease()
         print("device frame: all tests passed")
     }
@@ -61,7 +77,7 @@ struct DeviceFrameTests {
             }
             let outer = CGRect(origin: .zero, size: frame.outerSize(panel: panel))
             let body = frame.bodyRect(panel: panel)
-            let glass = frame.bodyCorners.offset(by: -frame.band).path(in: body.insetBy(dx: frame.band, dy: frame.band))
+            let glass = (frame.glassCorners ?? frame.bodyCorners.offset(by: -frame.band)).path(in: body.insetBy(dx: frame.band, dy: frame.band))
             let screen = frame.screenCorners.path(in: frame.screenRect(panel: panel))
             precondition(screen.subtracting(glass).boundingBoxOfPath.isEmpty, "\(name): the screen reaches the metal")
 
@@ -84,6 +100,48 @@ struct DeviceFrameTests {
         }
     }
 
+    /// Each model's screen corners, in its own points, as Apple's simulator
+    /// cuts them. The iPhone Air's and the iPad (A16)'s are those of their
+    /// masks, which differ from the radius their profiles state.
+    static func testCorners() {
+        let radii: [String: CGFloat] = [
+            "iPhone11,6": 39, "iPhone14,5": 47.33, "iPhone14,6": 0, "iPhone15,2": 55, "iPhone15,4": 55,
+            "iPhone17,1": 62, "iPhone17,2": 62, "iPhone17,3": 55, "iPhone17,4": 55, "iPhone17,5": 47.33,
+            "iPhone18,1": 62, "iPhone18,2": 62, "iPhone18,3": 62, "iPhone18,4": 65, "iPhone18,5": 47.33,
+            "iPhone19,2": 62, "iPad15,3": 18, "iPad15,4": 18, "iPad15,5": 18, "iPad15,6": 18,
+            "iPad15,7": 21.5, "iPad15,8": 21.5, "iPad16,1": 21.5, "iPad16,2": 21.5, "iPad16,3": 30, "iPad16,4": 30,
+            "iPad16,5": 30, "iPad16,6": 30, "iPad17,1": 30, "iPad17,2": 30, "iPad17,3": 30, "iPad17,4": 30, "Watch7,18": 50,
+        ]
+        for device in VPhoneGuestDevice.known where device != .iPhone19_4 {
+            guard let frame = VPhoneDeviceFrame(device: device, panel: panel(of: device)) else { continue }
+            guard let radius = radii[device.productType] else { preconditionFailure("\(device.productType): add its corner radius") }
+            precondition(frame.screenCorners.uniform == radius, "\(device.productType): \(frame.screenCorners)")
+        }
+    }
+
+    /// The inner display is 669 points wide, shown on the cover's 466-point
+    /// panel, and its corners and body shrink with it.
+    static func testDuo() {
+        let device = VPhoneGuestDevice.iPhone19_4, panel = panel(of: device)
+        let closed = VPhoneDeviceFrame(device: device, panel: panel)!
+        let open = VPhoneDeviceFrame(device: device, panel: panel, unfolded: true)!
+        precondition(panel.width == 466)
+        precondition(closed.screenCorners == VPhoneDeviceFrame.Corners(topLeft: 8, topRight: 59, bottomLeft: 8, bottomRight: 59))
+        precondition(abs(open.screenCorners.uniform! - 55 * 466 / 669) < 0.01, "\(open.screenCorners)")
+        precondition(closed.spine > 0 && !closed.isHinged && open.spine == 0 && open.isHinged)
+        // Turned as the guest holds it open, left is up and top is right.
+        precondition(closed.buttons.map(\.edge) == [.top, .top, .right])
+        precondition(open.buttons.map(\.edge) == [.left, .left, .top])
+        // Folding moves neither the window nor the middle of the device.
+        for scale in [1, 0.5] as [CGFloat] {
+            let panel = CGSize(width: panel.width * scale, height: panel.height * scale)
+            let sizes = [false, true].map { VPhoneDeviceFrame(device: device, panel: panel, unfolded: $0)!.outerSize(panel: panel) }
+            precondition(abs(sizes[0].width - sizes[1].width) < 0.01 && abs(sizes[0].height - sizes[1].height) < 0.01)
+        }
+        let outer = closed.outerSize(panel: panel), body = closed.bodyRect(panel: panel)
+        precondition(abs((body.minX - closed.spine + body.maxX) / 2 - outer.width / 2) < 0.01, "the closed device is off center")
+    }
+
     /// A machine whose resolution or scale is not its device's.
     static func testScaling() {
         let device = VPhoneGuestDevice.iPhone17_3, panel = panel(of: device)
@@ -93,6 +151,7 @@ struct DeviceFrameTests {
         precondition(abs(double.bodyCorners.topLeft - native.bodyCorners.topLeft * 2) < 0.001)
         precondition(abs(double.buttons[1].start - native.buttons[1].start * 2) < 0.001)
         precondition(VPhoneDeviceFrame(device: device, panel: .zero) == nil)
+        precondition(VPhoneDeviceFrame(device: device, panel: CGSize(width: panel.height, height: panel.width)) == nil)
     }
 
     static func testOutline() {
@@ -116,17 +175,17 @@ struct DeviceFrameTests {
     // MARK: - Views
 
     @MainActor
-    static func makeContainer(_ device: VPhoneGuestDevice, orientation: VPhoneDisplayOrientation = .portrait) -> (NSWindow, VPhoneDisplayContainerView) {
+    static func makeContainer(_ device: VPhoneGuestDevice, orientation: VPhoneDisplayOrientation = .portrait) -> (DragWindow, VPhoneDisplayContainerView) {
         let panel = panel(of: device)
         let container = VPhoneDisplayContainerView(
             displayView: VPhoneVirtualMachineView(),
-            deviceFrame: VPhoneDeviceFrame(device: device, panel: panel),
         )
+        container.deviceFrame = VPhoneDeviceFrame(device: device, panel: panel)
         container.panelSize = panel
         container.backingPanelSize = panel
         let size = orientation.displayedSize(panel: container.outerSize)
         // Never shown, and at another scale than the panel's own.
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: size.width * 0.8, height: size.height * 0.8), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = DragWindow(contentRect: NSRect(x: 0, y: 0, width: size.width * 0.8, height: size.height * 0.8), styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = container
         container.turn(to: orientation, windowFrame: nil, animated: false)
@@ -135,13 +194,13 @@ struct DeviceFrameTests {
     }
 
     /// The mouse finds the screen, each button and the body where they are
-    /// drawn, and nothing in the margin, whichever way the device is turned.
+    /// drawn, whichever way the device is turned.
     @MainActor
     static func testContainer(turnedTo orientation: VPhoneDisplayOrientation) {
         for device in [VPhoneGuestDevice.iPhone17_1, .iPhone14_6, .iPhone19_4, .iPad16_1, .watch7_18] {
             let (window, container) = makeContainer(device, orientation: orientation)
             defer { window.close() }
-            let view = container.frameView!, frame = view.deviceFrame, panel = container.panelSize
+            let view = container.frameView, frame = view.deviceFrame!, panel = container.panelSize
             let scale = view.bounds.width / frame.outerSize(panel: panel).width
             precondition(abs(scale - 0.8) < 0.01, "\(device.productType): does not fill the window (\(scale))")
             func hit(_ point: CGPoint) -> NSView? {
@@ -152,7 +211,6 @@ struct DeviceFrameTests {
             precondition(hit(CGPoint(x: screen.midX, y: screen.midY)) === container.displayView)
             precondition(abs(container.displayView.bounds.width - panel.width * scale) < 1)
             precondition(hit(CGPoint(x: screen.midX, y: body.minY + 2)) === view, "\(device.productType): the body is not there")
-            precondition(hit(CGPoint(x: 1, y: 1)) !== view, "\(device.productType): the margin takes the mouse")
             if frame.screenCorners.topRight > 20 {
                 precondition(hit(CGPoint(x: screen.maxX - 2, y: screen.maxY - 2)) === view, "\(device.productType): the glass in a corner is the screen")
             }
@@ -171,21 +229,20 @@ struct DeviceFrameTests {
         }
     }
 
-    /// Opening an iPhone Duo rounds the hinge side and moves nothing.
+    /// Opening an iPhone Duo rounds the hinge side and moves its buttons.
     @MainActor
     static func testFolding() {
         let (window, container) = makeContainer(.iPhone19_4)
         defer { window.close() }
-        let closed = container.frameView!.deviceFrame, screen = container.frameView!.screenView.frame
-        container.setDuoUnfolded(true)
+        let panel = container.panelSize, outer = container.outerSize
+        let screen = container.frameView.screenView
+        precondition(screen.layer?.mask != nil && screen.layer?.cornerRadius == 0)
+        container.deviceFrame = VPhoneDeviceFrame(device: .iPhone19_4, panel: panel, unfolded: true)
         container.layoutSubtreeIfNeeded()
-        let open = container.frameView!.deviceFrame
-        precondition(open.screenCorners.topLeft > 50 && closed.screenCorners.topLeft < 10)
-        precondition(open.bodyCorners.topLeft > closed.bodyCorners.topLeft)
-        precondition(open.insets == closed.insets && open.buttons == closed.buttons)
-        precondition(container.frameView!.screenView.frame == screen)
-        container.setDuoUnfolded(false)
-        precondition(container.frameView!.deviceFrame == closed)
+        precondition(screen.layer?.mask == nil && abs(screen.layer!.cornerRadius - 55 * 466 / 669 * 0.8) < 0.1)
+        precondition(abs(container.outerSize.width - outer.width) < 0.01)
+        let buttons = container.frameView.subviews.filter { $0.accessibilityRole() == .button }
+        precondition(buttons.count == 3, "\(buttons.count) buttons are left")
     }
 
     /// A button is down for as long as the mouse holds it, and comes up
@@ -194,7 +251,7 @@ struct DeviceFrameTests {
     static func testPresses() {
         let (window, container) = makeContainer(.iPhone17_1)
         defer { window.close() }
-        let view = container.frameView!
+        let view = container.frameView
         var events: [String] = []
         view.onKey = { events.append("\($0) \($1 ? "down" : "up")") }
         func mouse(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
@@ -228,27 +285,59 @@ struct DeviceFrameTests {
         autoreleasepool {
             let (window, container) = makeContainer(.iPhone17_1)
             view = container.frameView
-            button = container.frameView!.subviews.first { $0.accessibilityLabel() == "Side Button" }
+            button = container.frameView.subviews.first { $0.accessibilityLabel() == "Side Button" }
             window.contentView = nil
             window.close()
         }
         precondition(button == nil && view == nil, "a closed window keeps its device")
     }
 
-    /// The window is clear around a device, and black around a bare panel and
-    /// in full screen.
+    /// The body moves the window; a touch on the guest's screen never does.
     @MainActor
-    static func testBackground() {
+    static func testDragging() {
+        let (window, container) = makeContainer(.iPhone17_1)
+        defer { window.close() }
+        func press(_ view: NSView, _ point: NSPoint) {
+            view.mouseDown(with: NSEvent.mouseEvent(
+                with: .leftMouseDown, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1,
+            )!)
+        }
+        let view = container.frameView, screen = container.displayView
+        press(screen, NSPoint(x: screen.bounds.midX, y: screen.bounds.midY))
+        precondition(window.drags == 0, "a touch on the screen drags the window")
+        press(view, NSPoint(x: view.bounds.midX, y: 4))
+        precondition(window.drags == 1, "the device does not move the window")
+        container.deviceFrame = nil
+        container.layoutSubtreeIfNeeded()
+        press(screen, NSPoint(x: screen.bounds.midX, y: screen.bounds.midY))
+        precondition(window.drags == 1, "a touch on the whole screen drags the window")
+        // A paused guest's view leaves the mouse to the one around it.
+        press(container.frameView.screenView, NSPoint(x: 100, y: 100))
+        precondition(window.drags == 1, "a click on a paused screen drags the window")
+    }
+
+    /// Without a device the whole screen shows, uncut, on black; a guest that
+    /// has none never gets one.
+    @MainActor
+    static func testSwitching() {
         let (window, container) = makeContainer(.iPhone17_3)
         defer { window.close() }
-        precondition(container.layer!.backgroundColor!.alpha == 0)
-        container.isFullScreen = true
+        let screen = container.frameView.screenView, panel = container.panelSize
+        precondition(container.layer!.backgroundColor == nil && screen.layer!.cornerRadius > 0)
+        let scale = container.screenScale
+        precondition(abs(screen.frame.width - panel.width * scale) < 1)
+        for device in [nil, VPhoneDeviceFrame(device: .iPhone17_3, panel: panel), nil] {
+            container.deviceFrame = device
+            container.layoutSubtreeIfNeeded()
+            let buttons = container.frameView.subviews.filter { $0.accessibilityRole() == .button }
+            precondition(buttons.count == device?.buttons.count ?? 0)
+        }
+        precondition(container.outerSize == panel && screen.frame == container.frameView.bounds)
+        precondition(screen.layer!.cornerRadius == 0 && screen.layer!.mask == nil)
         precondition(container.layer!.backgroundColor!.alpha == 1)
-        container.isFullScreen = false
-        precondition(container.layer!.backgroundColor!.alpha == 0)
-        let (television, bare) = makeContainer(.appleTV14_1)
-        defer { television.close() }
-        precondition(bare.frameView == nil && bare.layer!.backgroundColor!.alpha == 1)
-        precondition(bare.outerSize == bare.panelSize)
+        let corner = NSPoint(x: container.frameView.frame.minX + 1, y: container.frameView.frame.maxY - 1)
+        precondition(container.hitTest(corner) === container.displayView, "a corner of the whole screen takes no touch")
+        precondition(VPhoneDeviceFrame(device: .appleTV14_1, panel: Self.panel(of: .appleTV14_1)) == nil)
     }
 }

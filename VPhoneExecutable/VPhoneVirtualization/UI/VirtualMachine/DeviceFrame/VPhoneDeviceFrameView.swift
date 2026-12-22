@@ -3,15 +3,19 @@ import QuartzCore
 
 // MARK: - Device Frame View
 
-/// Draws a device's body with its buttons, and holds the guest's screen in it.
-/// Portrait; the display container turns it with the guest's interface.
+/// Holds the guest's screen, and draws the device's body with its buttons
+/// around it when asked to. Portrait; the display container turns it with the
+/// guest's interface.
 final class VPhoneDeviceFrameView: NSView {
-    /// Its corners change as an iPhone Duo folds; its buttons stay.
-    var deviceFrame: VPhoneDeviceFrame {
-        didSet { needsLayout = true }
+    /// The device to draw; nil shows the whole screen by itself. An iPhone Duo
+    /// has another one open than closed.
+    var deviceFrame: VPhoneDeviceFrame? {
+        didSet {
+            if deviceFrame != oldValue { rebuild() }
+        }
     }
 
-    /// The guest's screen, cut to the panel's corners.
+    /// The guest's screen, cut to the panel's corners in a device.
     let screenView = NSView()
     /// A button went down or came up.
     var onKey: ((VPhoneDeviceFrame.Key, _ down: Bool) -> Void)?
@@ -21,35 +25,27 @@ final class VPhoneDeviceFrameView: NSView {
         didSet { needsLayout = true }
     }
 
-    private let bodyView: VPhoneDeviceBodyView
-    private let keyViews: [VPhoneDeviceKeyView]
+    /// The panel with the device around it.
+    var outerSize: NSSize {
+        deviceFrame?.outerSize(panel: panelSize) ?? panelSize
+    }
+
+    private let bodyView = VPhoneDeviceBodyView()
+    private var keyViews: [VPhoneDeviceKeyView] = []
     /// Cuts the screen of a closed iPhone Duo, whose corners differ.
     private let screenMask = CAShapeLayer()
     private var screenShape: CGPath?
 
-    init(deviceFrame: VPhoneDeviceFrame) {
-        self.deviceFrame = deviceFrame
-        bodyView = VPhoneDeviceBodyView(finish: deviceFrame.finish)
-        keyViews = deviceFrame.buttons.map { VPhoneDeviceKeyView(button: $0, finish: deviceFrame.finish) }
+    init() {
         super.init(frame: .zero)
         wantsLayer = true
-        // Side buttons go under the body, which hides the part inside it.
-        for view in keyViews where view.button.edge != .chin {
-            addSubview(view)
-        }
+        bodyView.isHidden = true
         addSubview(bodyView)
         screenView.wantsLayer = true
         screenView.layer?.backgroundColor = NSColor.black.cgColor
         screenView.layer?.masksToBounds = true
         screenView.layer?.cornerCurve = .continuous
         addSubview(screenView)
-        for view in keyViews where view.button.edge == .chin {
-            addSubview(view)
-        }
-        for view in keyViews {
-            let key = view.button.key
-            view.onPress = { [weak self] down in self?.onKey?(key, down) }
-        }
     }
 
     @available(*, unavailable)
@@ -57,24 +53,53 @@ final class VPhoneDeviceFrameView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
+    private func rebuild() {
+        releaseButtons()
+        keyViews.forEach { $0.removeFromSuperview() }
+        keyViews = []
+        needsLayout = true
+        bodyView.isHidden = deviceFrame == nil
+        guard let deviceFrame else { return }
+        bodyView.finish = deviceFrame.finish
+        keyViews = deviceFrame.buttons.map { button in
+            let view = VPhoneDeviceKeyView(button: button, finish: deviceFrame.finish)
+            view.onPress = { [weak self] down in self?.onKey?(button.key, down) }
+            // The body hides the part of a side button that is inside it.
+            if button.edge == .chin {
+                addSubview(view)
+            } else {
+                addSubview(view, positioned: .below, relativeTo: bodyView)
+            }
+            return view
+        }
+    }
+
     // MARK: - Layout
 
     override func layout() {
         super.layout()
-        let outer = deviceFrame.outerSize(panel: panelSize)
+        let outer = outerSize
         guard outer.width > 0, bounds.width > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let deviceFrame else {
+            screenShape = nil
+            screenView.frame = bounds
+            screenView.layer?.cornerRadius = 0
+            screenView.layer?.mask = nil
+            return
+        }
         let scale = bounds.width / outer.width
         func scaled(_ rect: CGRect) -> CGRect {
             CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         bodyView.frame = bounds
         bodyView.update(
+            deviceFrame,
             body: scaled(deviceFrame.bodyRect(panel: panelSize)),
-            corners: deviceFrame.bodyCorners.scaled(by: scale),
-            band: deviceFrame.band * scale,
             earpiece: deviceFrame.earpieceRect(panel: panelSize).map(scaled),
+            scale: scale,
         )
         screenView.frame = backingAlignedRect(scaled(deviceFrame.screenRect(panel: panelSize)), options: .alignAllEdgesNearest)
         let corners = deviceFrame.screenCorners.scaled(by: scale)
@@ -90,7 +115,6 @@ final class VPhoneDeviceFrameView: NSView {
             view.frame = scaled(deviceFrame.rect(of: view.button, panel: panelSize))
             view.scale = scale
         }
-        CATransaction.commit()
     }
 
     override func viewDidChangeBackingProperties() {
@@ -100,18 +124,12 @@ final class VPhoneDeviceFrameView: NSView {
 
     // MARK: - Mouse
 
-    /// Only the device takes the mouse, not the margin around it, and the
-    /// glass beside a rounded corner is not the screen.
+    /// The glass beside a rounded corner is not the screen.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let hit = super.hitTest(point) else { return nil }
-        let point = convert(point, from: superview)
-        if hit === self {
-            return bodyView.contains(point) ? self : nil
+        guard let hit = super.hitTest(point), let screenShape, hit.isDescendant(of: screenView) else {
+            return super.hitTest(point)
         }
-        if hit.isDescendant(of: screenView), screenShape?.contains(screenView.convert(point, from: self)) == false {
-            return self
-        }
-        return hit
+        return screenShape.contains(screenView.convert(convert(point, from: superview), from: self)) ? hit : self
     }
 
     /// Lets go of a button whose release the mouse may never send, because an
@@ -126,9 +144,15 @@ final class VPhoneDeviceFrameView: NSView {
         true
     }
 
-    /// The body moves the window, as the Simulator's does.
+    /// The device moves the window. The guest's view passes its own events up
+    /// to here as well, and a touch must not.
     override func mouseDown(with event: NSEvent) {
-        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        guard let window, let superview, !window.styleMask.contains(.fullScreen),
+              hitTest(superview.convert(event.locationInWindow, from: nil)) === self
+        else {
+            super.mouseDown(with: event)
+            return
+        }
         window.performDrag(with: event)
     }
 }
@@ -143,12 +167,19 @@ private final class VPhoneDeviceBodyView: NSView {
     private let shine = CAShapeLayer()
     private let glass = CAShapeLayer()
     private let glassEdge = CAShapeLayer()
+    private let hinge = CAShapeLayer()
     private let earpiece = CALayer()
 
-    init(finish: VPhoneDeviceFrame.Finish) {
+    var finish = VPhoneDeviceFrame.Finish.graphite {
+        didSet {
+            metal.colors = finish.sweep
+            shine.strokeColor = NSColor.white.withAlphaComponent(finish.shine).cgColor
+        }
+    }
+
+    init() {
         super.init(frame: .zero)
         wantsLayer = true
-        metal.colors = finish.sweep
         metal.locations = [0, 0.16, 0.34, 0.5, 0.68, 0.86, 1]
         metal.startPoint = CGPoint(x: 0, y: 1)
         metal.endPoint = CGPoint(x: 1, y: 0)
@@ -157,12 +188,12 @@ private final class VPhoneDeviceBodyView: NSView {
             line.fillColor = nil
         }
         edge.strokeColor = NSColor.black.withAlphaComponent(0.45).cgColor
-        shine.strokeColor = NSColor.white.withAlphaComponent(finish.shine).cgColor
         glass.fillColor = NSColor.black.cgColor
         glass.strokeColor = NSColor.black.cgColor
         glassEdge.strokeColor = NSColor.white.withAlphaComponent(0.1).cgColor
+        hinge.fillColor = NSColor.black.withAlphaComponent(0.7).cgColor
         earpiece.backgroundColor = NSColor(white: 0.13, alpha: 1).cgColor
-        for sublayer in [metal, edge, shine, glass, glassEdge, earpiece] {
+        for sublayer in [metal, edge, shine, glass, glassEdge, hinge, earpiece] {
             layer?.addSublayer(sublayer)
         }
     }
@@ -172,32 +203,51 @@ private final class VPhoneDeviceBodyView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    func update(body: CGRect, corners: VPhoneDeviceFrame.Corners, band: CGFloat, earpiece slot: CGRect?) {
-        func outline(inset: CGFloat) -> CGPath {
-            corners.offset(by: -inset).path(in: body.insetBy(dx: inset, dy: inset))
+    func update(_ frame: VPhoneDeviceFrame, body: CGRect, earpiece slot: CGRect?, scale: CGFloat) {
+        let band = frame.band * scale
+        func outline(_ corners: VPhoneDeviceFrame.Corners, inset: CGFloat) -> CGPath {
+            corners.scaled(by: scale).offset(by: -inset).path(in: body.insetBy(dx: inset, dy: inset))
+        }
+        // The spine is a little shorter than the body, and goes under it.
+        var spine: CGPath?
+        if frame.spine > 0 {
+            let width = frame.spine * scale
+            let rect = CGRect(x: body.minX - width, y: body.minY + 4 * scale, width: width + band, height: body.height - 8 * scale)
+            spine = VPhoneDeviceFrame.Corners(topLeft: 5 * scale, topRight: 0, bottomLeft: 5 * scale, bottomRight: 0).path(in: rect)
+        }
+        func withSpine(_ path: CGPath) -> CGPath {
+            guard let spine else { return path }
+            let whole = CGMutablePath()
+            whole.addPath(spine)
+            whole.addPath(path)
+            return whole
         }
         metal.frame = bounds
         metalMask.frame = bounds
-        metalMask.path = outline(inset: 0)
+        metalMask.path = withSpine(outline(frame.bodyCorners, inset: 0))
         edge.lineWidth = band * 0.24
-        edge.path = outline(inset: band * 0.12)
+        edge.path = withSpine(outline(frame.bodyCorners, inset: band * 0.12))
         shine.lineWidth = band * 0.2
-        shine.path = outline(inset: band * 0.42)
+        shine.path = outline(frame.bodyCorners, inset: band * 0.42)
         // The dark seam between metal and glass.
+        let glassCorners = frame.glassCorners ?? frame.bodyCorners.offset(by: -frame.band)
         glass.lineWidth = band * 0.3
-        glass.path = outline(inset: band)
+        glass.path = glassCorners.scaled(by: scale).path(in: body.insetBy(dx: band, dy: band))
         glassEdge.lineWidth = band * 0.14
-        glassEdge.path = outline(inset: band * 1.25)
+        glassEdge.path = glassCorners.offset(by: -frame.band * 0.25).scaled(by: scale).path(in: body.insetBy(dx: band * 1.25, dy: band * 1.25))
+        let gaps = CGMutablePath()
+        if frame.isHinged {
+            for x in [body.minX, body.maxX - band] {
+                gaps.addRect(CGRect(x: x, y: body.midY - 1.5 * scale, width: band, height: 3 * scale))
+            }
+        }
+        hinge.path = gaps
         earpiece.frame = slot ?? .zero
         earpiece.cornerRadius = earpiece.bounds.height / 2
-        let scale = window?.backingScaleFactor ?? 2
-        for sublayer in [edge, shine, glass, glassEdge, metalMask] {
-            sublayer.contentsScale = scale
+        let contentsScale = window?.backingScaleFactor ?? 2
+        for sublayer in [edge, shine, glass, glassEdge, hinge, metalMask] {
+            sublayer.contentsScale = contentsScale
         }
-    }
-
-    func contains(_ point: NSPoint) -> Bool {
-        metalMask.path?.contains(point) == true
     }
 
     override func hitTest(_: NSPoint) -> NSView? {

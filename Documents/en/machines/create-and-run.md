@@ -70,7 +70,7 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 Plain `vm launch` starts the guest without waiting for vphoned; the daemon connects during boot. The VM window and menu provide Home and power keys, app installation and file browsing. `vm launch --headless` boots without a VM window or menu bar.
 
-The window of an iPhone, iPad or Apple Watch guest draws the device around the screen. Its buttons work: hold one with the mouse for as long as you would hold the real one. Drag the body to move the window. In full screen the space around the device is black.
+To see an iPhone, iPad or Apple Watch guest in its device, choose **Device > Show Device Frame**. It is off at first, because the device's rounded corners cut the corners of the screen, as on the real one. The buttons of the device work: hold one with the mouse for as long as you would hold the real one. Drag the device to move the window.
 
 `vm launch --detach [--timeout <seconds>]` starts the VM in its own session, so closing the terminal does not stop it, and waits for vphoned. It prints `pid <n>` and `log <path>`, appends the VM's output to `~/Library/Logs/vphone-launchpad/<name>.log` (`<name>-<digest>.log` for a non-default library; truncated at each launch, the file `vphone-launchpad-cli vm log <name>` reads), then `vphoned answered after <n>s` and exits 0. It exits 1 if the VM exits first, or if the log shows a kernel panic or `--timeout` (default 300) passes before vphoned answers. A panic or timeout leaves the VM running; stop it with `vphone-cli vm stop <name>`. A machine already in use is refused with exit 1, and `--detach` is unavailable with `--dfu`.
 

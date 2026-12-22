@@ -11,6 +11,10 @@ import VPhoneCoreKit
 struct VPhoneDeviceFrame: Equatable, Sendable {
     struct Insets: Equatable, Sendable {
         var top, left, bottom, right: CGFloat
+
+        func scaled(by k: CGFloat) -> Insets {
+            Insets(top: top * k, left: left * k, bottom: bottom * k, right: right * k)
+        }
     }
 
     struct Corners: Equatable, Sendable {
@@ -77,37 +81,45 @@ struct VPhoneDeviceFrame: Equatable, Sendable {
     var insets: Insets
     var screenCorners: Corners
     var bodyCorners: Corners
+    /// The glass inside the metal, where it does not follow the body.
+    var glassCorners: Corners?
     /// The metal seen from the front, inside `insets`.
     var band: CGFloat
     var finish: Finish
+    /// How far a closed iPhone Duo's hinge stands out on the left.
+    var spine: CGFloat = 0
+    /// An open iPhone Duo's hinge crosses the body halfway down its sides.
+    var isHinged = false
     /// A slot above the screen, on a device with room for one there.
     var hasEarpiece = false
+    /// The window's room around the body.
+    var margins = Insets(top: 20, left: 20, bottom: 20, right: 20)
     var buttons: [Button]
-
-    /// Room around the body for the buttons, and the gap under the title bar.
-    static let margin: CGFloat = 10
 
     // MARK: - Geometry
 
-    /// The body with its margin around a `panel`-sized screen.
+    /// The body with its margins around a `panel`-sized screen.
     func outerSize(panel: CGSize) -> CGSize {
         CGSize(
-            width: panel.width + insets.left + insets.right + 2 * Self.margin,
-            height: panel.height + insets.top + insets.bottom + 2 * Self.margin,
+            width: panel.width + insets.left + insets.right + margins.left + margins.right,
+            height: panel.height + insets.top + insets.bottom + margins.top + margins.bottom,
         )
     }
 
     /// The screen inside `outerSize(panel:)`.
     func screenRect(panel: CGSize) -> CGRect {
         CGRect(
-            x: Self.margin + insets.left, y: Self.margin + insets.bottom,
+            x: margins.left + insets.left, y: margins.bottom + insets.bottom,
             width: panel.width, height: panel.height,
         )
     }
 
     /// The body inside `outerSize(panel:)`.
     func bodyRect(panel: CGSize) -> CGRect {
-        CGRect(origin: .zero, size: outerSize(panel: panel)).insetBy(dx: Self.margin, dy: Self.margin)
+        CGRect(
+            x: margins.left, y: margins.bottom,
+            width: panel.width + insets.left + insets.right, height: panel.height + insets.top + insets.bottom,
+        )
     }
 
     /// Where a button is drawn. The part under the body is hidden by it.
@@ -140,180 +152,210 @@ struct VPhoneDeviceFrame: Equatable, Sendable {
 
 // MARK: - Models
 
+/// Sizes, corners and button places are those of Apple's device simulator.
 extension VPhoneDeviceFrame {
     /// The frame for a guest shown on a `panel`-sized screen. Apple TV,
     /// HomePod, HomeView and Vision Pro have no body around a screen like
-    /// this one and get none. An `unfolded` iPhone Duo is as large as a closed
-    /// one, because the guest shows both displays on the same panel; only the
-    /// corners change.
+    /// this one and get none. `unfolded` is for the iPhone Duo.
     init?(device: VPhoneGuestDevice, panel: CGSize, unfolded: Bool = false) {
         guard let model = Self.model(for: device, unfolded: unfolded) else { return nil }
         self = model
         // A machine can be set to another resolution or scale than its
-        // device's; the frame keeps its proportions to the screen.
-        let native = CGFloat(device.screen.width) / CGFloat(device.screen.scale)
-        guard native > 0, panel.width > 0 else { return nil }
-        if panel.width != native {
-            self = scaled(by: panel.width / native)
+        // device's, and the frame grows with the screen. A screen of other
+        // proportions is not that device's.
+        let native = CGSize(
+            width: CGFloat(device.screen.width) / CGFloat(device.screen.scale),
+            height: CGFloat(device.screen.height) / CGFloat(device.screen.scale),
+        )
+        guard native.width > 0, native.height > 0, panel.width > 0,
+              abs(panel.height / panel.width * native.width / native.height - 1) < 0.01
+        else { return nil }
+        if panel.width != native.width {
+            self = scaled(by: panel.width / native.width)
         }
     }
 
     private static func model(for device: VPhoneGuestDevice, unfolded: Bool) -> VPhoneDeviceFrame? {
         switch device.productType {
-        case "iPhone11,6": phone(device, 77.4, 157.5, radius: 39, ringSwitch: true, keys: (147, 217, 306, 240))
-        case "iPhone14,5": phone(device, 71.5, 146.7, radius: 47.33, ringSwitch: true, keys: (143, 207, 291, 230))
-        case "iPhone14,6": homeButtonPhone(device)
-        case "iPhone15,2": phone(device, 71.5, 147.5, radius: 55, ringSwitch: true, keys: (174, 239, 324, 284))
-        case "iPhone15,4": phone(device, 71.6, 147.6, radius: 55, ringSwitch: true, keys: (174, 239, 324, 284))
-        case "iPhone17,1": phone(device, 71.5, 149.6, radius: 62, finish: .titanium)
-        case "iPhone17,2": phone(device, 77.6, 163.0, radius: 62, finish: .titanium, keys: largeKeys)
-        case "iPhone17,3": phone(device, 71.6, 147.6, radius: 55)
-        case "iPhone17,4": phone(device, 77.8, 160.9, radius: 55, keys: largeKeys)
-        case "iPhone17,5", "iPhone18,5": phone(device, 71.5, 146.7, radius: 47.33)
-        case "iPhone18,1", "iPhone19,2": phone(device, 71.9, 150.0, radius: 62, finish: .titanium)
-        case "iPhone18,2": phone(device, 78.0, 163.4, radius: 62, finish: .titanium, keys: largeKeys)
-        case "iPhone18,3": phone(device, 71.5, 149.6, radius: 62)
-        case "iPhone18,4": phone(device, 74.7, 156.2, radius: 62, finish: .titanium, keys: largeKeys)
-        case "iPhone19,4": duo(unfolded: unfolded)
-        case "iPad16,1", "iPad16,2": pad(device, 134.8, 195.4, radius: 21.5, volumeOnTop: true)
-        case "iPad15,7", "iPad15,8": pad(device, 179.5, 248.6, radius: 25)
-        case "iPad15,3", "iPad15,4": pad(device, 178.5, 247.6, radius: 18)
-        case "iPad15,5", "iPad15,6": pad(device, 214.9, 280.6, radius: 18)
-        case "iPad16,3", "iPad16,4", "iPad17,1", "iPad17,2": pad(device, 177.5, 249.7, radius: 30)
-        case "iPad16,5", "iPad16,6", "iPad17,3", "iPad17,4": pad(device, 215.5, 281.6, radius: 30)
-        case "Watch7,18": watch(device)
+        case "iPhone11,6": phone(radius: 39, .wideNotched, ringSwitch: true)
+        case "iPhone14,5": phone(radius: 47.33, .notched, ringSwitch: true)
+        case "iPhone14,6": homeButtonPhone
+        case "iPhone15,2", "iPhone15,4": phone(radius: 55, .island, ringSwitch: true)
+        case "iPhone17,1", "iPhone18,1", "iPhone19,2": phone(radius: 62, .action, finish: .titanium)
+        case "iPhone17,2", "iPhone18,2": phone(radius: 62, .largePro, finish: .titanium)
+        case "iPhone17,3": phone(radius: 55, .action)
+        case "iPhone17,4": phone(radius: 55, .large)
+        case "iPhone17,5", "iPhone18,5": phone(radius: 47.33, .notchedAction)
+        case "iPhone18,3": phone(radius: 62, .action)
+        case "iPhone18,4": phone(radius: 65, .largePro, finish: .titanium)
+        case "iPhone19,4": unfolded ? openDuo : closedDuo
+        case "iPad16,1", "iPad16,2": pad(device, radius: 21.5, .mini)
+        case "iPad15,7", "iPad15,8": pad(device, radius: 21.5, .regular)
+        case "iPad15,3", "iPad15,4", "iPad15,5", "iPad15,6": pad(device, radius: 18, .regular)
+        case "iPad16,3", "iPad16,4", "iPad16,5", "iPad16,6", "iPad17,1", "iPad17,2", "iPad17,3", "iPad17,4": pad(device, radius: 30, .pro)
+        case "Watch7,18": watch
         default: nil
         }
     }
 
-    private static let largeKeys: PhoneKeys = (180, 268, 354, 293)
+    // MARK: iPhone
 
-    /// Where the Action button or ring switch, volume up, volume down and side
-    /// button start.
-    private typealias PhoneKeys = (first: CGFloat, up: CGFloat, down: CGFloat, side: CGFloat)
+    /// The border of an iPhone, and where its buttons start and how long they
+    /// are: the Action button or ring switch, both volume buttons and the
+    /// side button.
+    private struct PhoneBody {
+        let inset: CGFloat
+        let first, volumeUp, volumeDown, side: CGFloat
+        let firstLength, volumeLength, sideLength: CGFloat
 
-    /// Insets from the device's published width and height in millimetres and
-    /// its panel's density.
-    private static func insets(of device: VPhoneGuestDevice, _ width: CGFloat, _ height: CGFloat) -> Insets {
-        let screen = device.screen
-        let scale = CGFloat(screen.scale)
-        let pointsPerMillimetre = CGFloat(screen.pixelsPerInch) / scale / 25.4
-        let side = (width * pointsPerMillimetre - CGFloat(screen.width) / scale) / 2
-        let end = (height * pointsPerMillimetre - CGFloat(screen.height) / scale) / 2
-        return Insets(top: end, left: side, bottom: end, right: side)
+        static let wideNotched = PhoneBody(inset: 29, first: 147, volumeUp: 217, volumeDown: 306, side: 240, firstLength: 30, volumeLength: 70, sideLength: 115)
+        static let notched = PhoneBody(inset: 22, first: 143, volumeUp: 207, volumeDown: 291, side: 230, firstLength: 30, volumeLength: 70, sideLength: 115)
+        static let notchedAction = PhoneBody(inset: 22, first: 160, volumeUp: 221, volumeDown: 300, side: 262, firstLength: 30, volumeLength: 70, sideLength: 115)
+        static let island = PhoneBody(inset: 21, first: 174, volumeUp: 239, volumeDown: 324, side: 284, firstLength: 33, volumeLength: 66, sideLength: 106)
+        static let action = PhoneBody(inset: 18, first: 160, volumeUp: 221, volumeDown: 300, side: 262, firstLength: 32, volumeLength: 62, sideLength: 99)
+        static let large = PhoneBody(inset: 18, first: 175, volumeUp: 255, volumeDown: 345, side: 270, firstLength: 32, volumeLength: 62, sideLength: 99)
+        static let largePro = PhoneBody(inset: 18, first: 180, volumeUp: 268, volumeDown: 354, side: 293, firstLength: 32, volumeLength: 62, sideLength: 99)
     }
 
     private static func phone(
-        _ device: VPhoneGuestDevice,
-        _ width: CGFloat,
-        _ height: CGFloat,
         radius: CGFloat,
+        _ body: PhoneBody,
         ringSwitch: Bool = false,
         finish: Finish = .graphite,
-        keys: PhoneKeys = (160, 221, 300, 262),
     ) -> VPhoneDeviceFrame {
-        let insets = insets(of: device, width, height)
-        return VPhoneDeviceFrame(
-            insets: insets,
+        VPhoneDeviceFrame(
+            insets: Insets(top: body.inset, left: body.inset, bottom: body.inset, right: body.inset),
             screenCorners: Corners(radius),
-            bodyCorners: Corners(radius + insets.left),
+            bodyCorners: Corners(radius + body.inset),
             band: 4.5,
             finish: finish,
             buttons: [
-                Button(key: ringSwitch ? .ringSwitch : .action, edge: .left, start: keys.first, length: ringSwitch ? 28 : 33),
-                Button(key: .volumeUp, edge: .left, start: keys.up, length: 62),
-                Button(key: .volumeDown, edge: .left, start: keys.down, length: 62),
-                Button(key: .side, edge: .right, start: keys.side, length: 101),
+                Button(key: ringSwitch ? .ringSwitch : .action, edge: .left, start: body.first, length: body.firstLength),
+                Button(key: .volumeUp, edge: .left, start: body.volumeUp, length: body.volumeLength),
+                Button(key: .volumeDown, edge: .left, start: body.volumeDown, length: body.volumeLength),
+                Button(key: .side, edge: .right, start: body.side, length: body.sideLength),
             ],
         )
     }
 
-    private static func homeButtonPhone(_ device: VPhoneGuestDevice) -> VPhoneDeviceFrame {
-        VPhoneDeviceFrame(
-            insets: insets(of: device, 67.3, 138.4),
-            screenCorners: Corners(0),
-            bodyCorners: Corners(61),
-            band: 4.5,
-            finish: .graphite,
-            hasEarpiece: true,
-            buttons: [
-                Button(key: .ringSwitch, edge: .left, start: 114, length: 30),
-                Button(key: .volumeUp, edge: .left, start: 188, length: 58),
-                Button(key: .volumeDown, edge: .left, start: 269, length: 58),
-                Button(key: .side, edge: .right, start: 188, length: 58),
-                Button(key: .home, edge: .chin, start: 0, length: 70),
-            ],
-        )
-    }
+    private static let homeButtonPhone = VPhoneDeviceFrame(
+        insets: Insets(top: 111, left: 28, bottom: 111, right: 28),
+        screenCorners: Corners(0),
+        bodyCorners: Corners(61),
+        band: 4.5,
+        finish: .graphite,
+        hasEarpiece: true,
+        buttons: [
+            Button(key: .ringSwitch, edge: .left, start: 114, length: 34),
+            Button(key: .volumeUp, edge: .left, start: 188, length: 66),
+            Button(key: .volumeDown, edge: .left, start: 269, length: 66),
+            Button(key: .side, edge: .right, start: 188, length: 66),
+            Button(key: .home, edge: .chin, start: 0, length: 67),
+        ],
+    )
 
-    /// Closed, the iPhone Duo's cover is nearly square at the hinge on its
-    /// left; its inner display is round on every side. The volume buttons are
-    /// on top.
-    private static func duo(unfolded: Bool) -> VPhoneDeviceFrame {
-        VPhoneDeviceFrame(
-            insets: Insets(top: 14, left: 24, bottom: 14, right: 20),
-            screenCorners: unfolded ? Corners(55) : Corners(topLeft: 8, topRight: 59, bottomLeft: 8, bottomRight: 59),
-            bodyCorners: unfolded ? Corners(76) : Corners(topLeft: 20, topRight: 76, bottomLeft: 20, bottomRight: 76),
+    // MARK: iPhone Duo
+
+    /// Closed, the hinge is on the left and the corners there are square. The
+    /// volume buttons are on top.
+    private static let closedDuo = VPhoneDeviceFrame(
+        insets: Insets(top: 14, left: 14, bottom: 14, right: 14),
+        screenCorners: Corners(topLeft: 8, topRight: 59, bottomLeft: 8, bottomRight: 59),
+        bodyCorners: Corners(topLeft: 2, topRight: 73, bottomLeft: 2, bottomRight: 73),
+        glassCorners: Corners(topLeft: 14, topRight: 68.5, bottomLeft: 14, bottomRight: 68.5),
+        band: 4.5,
+        finish: .titanium,
+        spine: 11,
+        margins: Insets(top: 20, left: 31, bottom: 20, right: 20),
+        buttons: [
+            Button(key: .volumeDown, edge: .top, start: 224, length: 64),
+            Button(key: .volumeUp, edge: .top, start: 304, length: 64),
+            Button(key: .side, edge: .right, start: 202, length: 111),
+        ],
+    )
+
+    /// Open, the inner display is another one, 669 points wide, that the guest
+    /// shrinks to the cover's 466-point panel; its body shrinks with it. That
+    /// panel is the device turned on its side: held as it opens, the volume
+    /// buttons are on top and the side button on the right.
+    private static let openDuo: VPhoneDeviceFrame = {
+        // The simulator draws this body around a 626-point screen.
+        var frame = VPhoneDeviceFrame(
+            insets: Insets(top: 17, left: 17, bottom: 17, right: 17),
+            screenCorners: Corners(55 * 626 / 669),
+            bodyCorners: Corners(55 * 626 / 669 + 17),
             band: 4.5,
             finish: .titanium,
+            isHinged: true,
             buttons: [
-                Button(key: .volumeDown, edge: .top, start: 236, length: 62),
-                Button(key: .volumeUp, edge: .top, start: 316, length: 62),
-                Button(key: .side, edge: .right, start: 202, length: 92),
+                Button(key: .volumeUp, edge: .left, start: 114, length: 61),
+                Button(key: .volumeDown, edge: .left, start: 188, length: 61),
+                Button(key: .side, edge: .top, start: 196, length: 105),
             ],
-        )
+        ).scaled(by: 466 / 626)
+        // The window keeps its size as the device opens and closes.
+        let closed = closedDuo.outerSize(panel: .zero)
+        let across = (closed.width - frame.insets.left - frame.insets.right) / 2
+        let along = (closed.height - frame.insets.top - frame.insets.bottom) / 2
+        frame.margins = Insets(top: along, left: across, bottom: along, right: across)
+        return frame
+    }()
+
+    // MARK: iPad and Apple Watch
+
+    private struct PadBody {
+        let inset, corner: CGFloat
+        let volumeEdge: Edge
+        let volumeUp, volumeDown, volumeLength: CGFloat
+        /// From the body's right.
+        let top, topLength: CGFloat
+
+        static let mini = PadBody(inset: 60, corner: 81, volumeEdge: .top, volumeUp: 158, volumeDown: 82, volumeLength: 63, top: 82, topLength: 109)
+        static let regular = PadBody(inset: 59, corner: 81, volumeEdge: .right, volumeUp: 120, volumeDown: 182, volumeLength: 50, top: 84, topLength: 87)
+        static let pro = PadBody(inset: 46, corner: 75, volumeEdge: .right, volumeUp: 100, volumeDown: 163, volumeLength: 50, top: 74, topLength: 61)
     }
 
-    private static func pad(
-        _ device: VPhoneGuestDevice,
-        _ width: CGFloat,
-        _ height: CGFloat,
-        radius: CGFloat,
-        volumeOnTop: Bool = false,
-    ) -> VPhoneDeviceFrame {
-        let insets = insets(of: device, width, height)
-        let bodyWidth = CGFloat(device.screen.width) / CGFloat(device.screen.scale) + insets.left + insets.right
+    private static func pad(_ device: VPhoneGuestDevice, radius: CGFloat, _ body: PadBody) -> VPhoneDeviceFrame {
+        let width = CGFloat(device.screen.width) / CGFloat(device.screen.scale) + 2 * body.inset
         return VPhoneDeviceFrame(
-            insets: insets,
+            insets: Insets(top: body.inset, left: body.inset, bottom: body.inset, right: body.inset),
             screenCorners: Corners(radius),
-            bodyCorners: Corners(radius + insets.left),
-            band: 4,
+            bodyCorners: Corners(body.corner),
+            band: 4.5,
             finish: .silver,
             buttons: [
-                Button(key: .volumeUp, edge: volumeOnTop ? .top : .right, start: volumeOnTop ? 158 : 120, length: 54),
-                Button(key: .volumeDown, edge: volumeOnTop ? .top : .right, start: volumeOnTop ? 90 : 188, length: 54),
-                Button(key: .side, edge: .top, start: bodyWidth - 84 - 72, length: 72),
+                Button(key: .volumeUp, edge: body.volumeEdge, start: body.volumeUp, length: body.volumeLength),
+                Button(key: .volumeDown, edge: body.volumeEdge, start: body.volumeDown, length: body.volumeLength),
+                Button(key: .side, edge: .top, start: width - body.top - body.topLength, length: body.topLength),
             ],
         )
     }
 
-    private static func watch(_ device: VPhoneGuestDevice) -> VPhoneDeviceFrame {
-        let insets = insets(of: device, 39, 46)
-        return VPhoneDeviceFrame(
-            insets: insets,
-            screenCorners: Corners(50),
-            bodyCorners: Corners(50 + insets.left),
-            band: 5,
-            finish: .graphite,
-            buttons: [
-                Button(key: .crown, edge: .right, start: 66, length: 44, height: 6.5),
-                Button(key: .watchSide, edge: .right, start: 154, length: 62, height: 2),
-            ],
-        )
-    }
+    private static let watch = VPhoneDeviceFrame(
+        insets: Insets(top: 22, left: 22, bottom: 22, right: 22),
+        screenCorners: Corners(50),
+        bodyCorners: Corners(72),
+        band: 5,
+        finish: .graphite,
+        buttons: [
+            Button(key: .crown, edge: .right, start: 65, length: 44, height: 6.5),
+            Button(key: .watchSide, edge: .right, start: 153, length: 59, height: 2),
+        ],
+    )
 
     private func scaled(by k: CGFloat) -> VPhoneDeviceFrame {
-        VPhoneDeviceFrame(
-            insets: Insets(top: insets.top * k, left: insets.left * k, bottom: insets.bottom * k, right: insets.right * k),
-            screenCorners: screenCorners.scaled(by: k),
-            bodyCorners: bodyCorners.scaled(by: k),
-            band: band * k,
-            finish: finish,
-            hasEarpiece: hasEarpiece,
-            buttons: buttons.map {
-                Button(key: $0.key, edge: $0.edge, start: $0.start * k, length: $0.length * k, height: $0.height * k)
-            },
-        )
+        var frame = self
+        frame.insets = insets.scaled(by: k)
+        frame.margins = margins.scaled(by: k)
+        frame.screenCorners = screenCorners.scaled(by: k)
+        frame.bodyCorners = bodyCorners.scaled(by: k)
+        frame.glassCorners = glassCorners?.scaled(by: k)
+        frame.band *= k
+        frame.spine *= k
+        frame.buttons = buttons.map {
+            Button(key: $0.key, edge: $0.edge, start: $0.start * k, length: $0.length * k, height: $0.height * k)
+        }
+        return frame
     }
 }
 
