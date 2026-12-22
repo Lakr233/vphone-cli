@@ -277,7 +277,10 @@ public enum VPhoneBundleOperations {
         in library: VPhoneLibrary,
     ) throws -> VPhoneBundle {
         try requireValidName(newName)
-        let src = try library.bundle(named: name).url
+        let source = try library.bundle(named: name)
+        // Whoever mounted the state volume knows it by its old path.
+        try requireStateUnmounted(source, to: "rename")
+        let src = source.url
         let dst = library.url(forName: newName)
         if FileManager.default.fileExists(atPath: dst.path) {
             throw VPhoneLibraryError.alreadyExists(name: newName)
@@ -305,8 +308,12 @@ public enum VPhoneBundleOperations {
     }
 
     public static func delete(bundleNamed name: String, in library: VPhoneLibrary) throws {
-        let url = try library.bundle(named: name).url
-        try FileManager.default.removeItem(at: url)
+        let bundle = try library.bundle(named: name)
+        guard !bundle.manifest.hasRemoteDisk else {
+            try deleteRemoteDiskMachine(bundle)
+            return
+        }
+        try FileManager.default.removeItem(at: bundle.url)
     }
 
     // MARK: - Clone
@@ -372,6 +379,8 @@ public enum VPhoneBundleOperations {
         afterCopy: () throws -> Void,
     ) throws -> VPhoneBundle {
         try requireValidName(newName)
+        // Two machines on one remote disk would destroy it.
+        try source.requireLocalDisk(for: "cloning it")
         let src = source.url
         let dst = library.url(forName: newName)
         let fm = FileManager.default

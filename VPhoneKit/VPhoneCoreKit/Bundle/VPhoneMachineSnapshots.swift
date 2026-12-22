@@ -159,6 +159,7 @@ public enum VPhoneMachineSnapshots {
         now: Date = Date(),
     ) throws -> VPhoneMachineSnapshot {
         try requireValidName(name)
+        try bundle.requireLocalDisk(for: "a snapshot")
         let root = directory(of: bundle)
         let destination = root.appendingPathComponent(name, isDirectory: true)
         if FileManager.default.fileExists(atPath: destination.path) {
@@ -236,6 +237,7 @@ public enum VPhoneMachineSnapshots {
     /// one or the snapshot's, never a mix.
     @discardableResult
     public static func revert(to name: String, of bundle: VPhoneBundle) throws -> VPhoneMachineSnapshot {
+        try bundle.requireLocalDisk(for: "reverting to a snapshot")
         let snapshot = try snapshot(named: name, of: bundle)
         let source = directory(of: bundle).appendingPathComponent(name, isDirectory: true)
         try requireValidFileLists(of: snapshot, bundle: bundle)

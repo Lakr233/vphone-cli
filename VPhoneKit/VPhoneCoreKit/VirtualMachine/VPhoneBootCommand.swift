@@ -117,6 +117,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         let bundle = VPhoneBundle(url: config.deletingLastPathComponent(), manifest: manifest)
         // In DFU too: a restore would rewrite the disk every clone shares.
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
+        try requireDiskSupport(of: bundle)
         if !dfu,
            let existingVariant = VPhoneRestoreInfo.load(fromBundle: bundle)?.variant,
            existingVariant != "jb"
@@ -162,6 +163,17 @@ public struct VPhoneBootCommand: ParsableCommand {
             throw ValidationError(
                 "`--install-ipa` only supports .ipa or .tipa packages: \(packageURL.lastPathComponent)",
             )
+        }
+    }
+
+    /// The boots `vphone-hv` can only do with a local disk image: its DFU ROM
+    /// and its warm snapshots read the image as a file.
+    public func requireDiskSupport(of bundle: VPhoneBundle) throws {
+        if dfu {
+            try bundle.requireLocalDisk(for: "a DFU boot")
+        }
+        if snapshotLoad?.isEmpty == false {
+            try bundle.requireLocalDisk(for: "restoring a warm snapshot")
         }
     }
 
@@ -285,6 +297,13 @@ public enum VPhoneHypervisorBootPlanner {
     /// Shared by `vphone-cli` and `VPhoneVirtualMachineKit`.
     public static func stagedFirmwareDirectory(for bundleURL: URL) -> URL {
         firmwareDirectory(in: bundleURL)
+    }
+
+    /// The directory `bundle` boots from: `<bundle>/hv-fw/`, or
+    /// `MachineState/hv-fw/` with a remote disk, whose Preboot volume this Mac
+    /// cannot read.
+    public static func stagedFirmwareDirectory(for bundle: VPhoneBundle) -> URL {
+        firmwareDirectory(in: bundle.manifest.hasRemoteDisk ? VPhoneMachineState.directory(in: bundle.url) : bundle.url)
     }
 
     public static func vsockSocketURL(in bundleURL: URL) -> URL {
@@ -663,7 +682,14 @@ public enum VPhoneHypervisorBootPlanner {
     /// Lazily stages `<bundle>/hv-fw/` from the VM's `Disk.img` Preboot volume
     /// when not already staged. Uses a read-only `diskutil` attach/mount and
     /// needs no root privileges.
+    ///
+    /// With a remote disk nothing is staged: this checks what `MachineState`
+    /// was given (``VPhoneMachineState``) and never writes to it.
     public static func stageFirmwareIfNeeded(for bundle: VPhoneBundle) throws {
+        if bundle.manifest.hasRemoteDisk {
+            try VPhoneMachineState.requireBootable(in: bundle.url)
+            return
+        }
         if hasStagedFirmware(in: bundle.url) {
             return
         }

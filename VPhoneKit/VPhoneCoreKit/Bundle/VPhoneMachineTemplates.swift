@@ -774,6 +774,7 @@ public enum VPhoneMachineTemplates {
         now: Date = Date(),
     ) throws -> VPhoneMachineTemplate {
         let bundle = try library.bundle(named: name)
+        try bundle.requireLocalDisk(for: "making it a template")
         try VPhoneBundleActivity.requireStopped(bundle)
         if let snapshots = try? VPhoneMachineSnapshots.list(of: bundle), !snapshots.isEmpty {
             throw VPhoneMachineTemplateError.hasSnapshots(machine: name, count: snapshots.count)

@@ -427,6 +427,33 @@ struct BundleTransferTests {
         }
     }
 
+    /// Its disk is not in the folder, and an archive that names a server must
+    /// not make this Mac attach it.
+    @Test func `a machine on a remote disk is neither exported nor imported`() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = VPhoneLibrary(root: root.appendingPathComponent("library"))
+        let bundle = try makeBundle("remote", in: library)
+        let config = try #require(NSMutableDictionary(contentsOf: bundle.configURL))
+        config["diskImage"] = "nbd://192.0.2.10/vm-1"
+        config["remoteDisk"] = ["reconnectTimeoutSeconds": 60]
+        config["nvramStorage"] = "MachineState/nvram.bin"
+        config["sepStorage"] = "MachineState/SEPStorage"
+        #expect(config.write(to: bundle.configURL, atomically: true))
+
+        let archive = root.appendingPathComponent("remote.tzst")
+        #expect(throws: VPhoneRemoteDiskError.self) {
+            try VPhoneBundleTransfer.export(bundleNamed: "remote", to: archive, includeIPSW: false, in: library)
+        }
+        #expect(!FileManager.default.fileExists(atPath: archive.path))
+
+        try VPhoneArchiveWriter.create(archive: archive, from: bundle.url, topLevel: "remote", compression: .gzip(level: 1))
+        #expect(throws: VPhoneBundleTransferError.self) {
+            try VPhoneBundleTransfer.importArchive(from: archive, name: "copy", in: library)
+        }
+        #expect(!FileManager.default.fileExists(atPath: library.url(forName: "copy").path))
+    }
+
     @Test func `import rejects invalid manifest without reserving name`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
