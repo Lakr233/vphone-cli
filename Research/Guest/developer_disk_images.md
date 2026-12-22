@@ -36,6 +36,9 @@ It implements three scoped compatibility operations:
   parses as `com.apple.MobileAsset.DDI`, RequiredMountPath `/System/Developer`,
   and DeveloperModeRequired true. It uses bounded `pread`, retaining the file
   position. Unrelated cryptexes and other failures retain the native result.
+  iPhone guests get this third operation from `libdevicehubfix` (see
+  [devicehub_screen_viewing.md](devicehub_screen_viewing.md)); both libraries
+  share the rule in `Shared/CryptexDDISEPStorage.h`.
 
 The shim retains TSS personalization, Image4 manifest equality, APFS payload
 and root-hash authentication, the first native signature lock, and the native

@@ -13,6 +13,8 @@
 #include <unistd.h>
 #include <xpc/xpc.h>
 
+#include "../Shared/CryptexDDISEPStorage.h"
+
 #define VP_STRINGIFY_INNER(value) #value
 #define VP_STRINGIFY(value) VP_STRINGIFY_INNER(value)
 
@@ -44,39 +46,9 @@ __attribute__((constructor)) static void vpLoaded(void) {
 }
 #endif
 
-// The native caller passes the already imported info asset's descriptor after
-// cryptex_signature_lock succeeds. Read without changing its file position.
-static bool vpIsDeveloperInfo(int fd) {
-    struct stat status;
-    if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) ||
-        status.st_size <= 0 || status.st_size > 65536)
-        return false;
-    CFMutableDataRef bytes = CFDataCreateMutable(kCFAllocatorDefault, status.st_size);
-    if (!bytes) return false;
-    CFDataSetLength(bytes, status.st_size);
-    bool matched = false;
-    if (pread(fd, CFDataGetMutableBytePtr(bytes), status.st_size, 0) == status.st_size) {
-        CFPropertyListRef info = CFPropertyListCreateWithData(kCFAllocatorDefault, bytes,
-                                                            kCFPropertyListImmutable, NULL, NULL);
-        if (info && CFGetTypeID(info) == CFDictionaryGetTypeID()) {
-            CFTypeRef name = CFDictionaryGetValue(info, CFSTR("CFBundleIdentifier"));
-            CFTypeRef path = CFDictionaryGetValue(info, CFSTR("RequiredMountPath"));
-            CFTypeRef developer = CFDictionaryGetValue(info, CFSTR("DeveloperModeRequired"));
-            matched = name && CFEqual(name, CFSTR("com.apple.MobileAsset.DDI")) &&
-                      path && CFEqual(path, CFSTR("/System/Developer")) &&
-                      developer && CFEqual(developer, kCFBooleanTrue);
-        }
-        if (info) CFRelease(info);
-    }
-    CFRelease(bytes);
-    return matched;
-}
-
 static CFErrorRef vpSignatureLockWithSEP(void *signature, int infoFD) {
     CFErrorRef error = VP_SEP_LOCK(signature, infoFD);
-    if (error && CFErrorGetCode(error) == ENOTRECOVERABLE &&
-        CFEqual(CFErrorGetDomain(error), CFSTR("com.apple.security.cryptex.posix")) &&
-        vpIsDeveloperInfo(infoFD)) {
+    if (vpIsDDISEPStorageFailure(error, infoFD)) {
 #ifndef VP_CRYPTEX_STAGING_TESTING
         vpLog("DDI SEP digest storage unavailable; retaining verified until-reboot mount");
 #endif
