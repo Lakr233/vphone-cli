@@ -49,7 +49,7 @@ public struct VPhoneTextStyle {
 // MARK: - Label
 
 /// Static text on one line, or wrapped over as many as it needs.
-public final class VPhoneLabel: NSTextField {
+public final class VPhoneLabel: NSTextField, NSTextFieldDelegate {
     private let wraps: Bool
 
     /// One line, truncated when there is no room for it.
@@ -95,11 +95,24 @@ public final class VPhoneLabel: NSTextField {
         stringValue = text
         cell?.wraps = wraps
         cell?.isScrollable = false
+        if selectable {
+            delegate = self
+        }
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         nil
+    }
+
+    /// Return still presses the window's default button after a click into
+    /// text that can be selected.
+    public func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.insertNewline(_:)),
+              let button = window?.defaultButtonCell?.controlView as? NSButton, button.isEnabled
+        else { return false }
+        button.performClick(nil)
+        return true
     }
 
     /// The text; setting the same text again costs nothing.
@@ -123,8 +136,10 @@ public final class VPhoneLabel: NSTextField {
     /// A label measures itself for the width it was last laid out at, so
     /// wrapped text gets its height in the same pass.
     override public func layout() {
-        if wraps, abs(preferredMaxLayoutWidth - bounds.width) > 0.5, bounds.width > 0 {
-            preferredMaxLayoutWidth = bounds.width
+        // The text gets the alignment rect, a little narrower than the frame.
+        let width = alignmentRect(forFrame: frame).width
+        if wraps, abs(preferredMaxLayoutWidth - width) > 0.5, width > 0 {
+            preferredMaxLayoutWidth = width
         }
         super.layout()
     }
@@ -158,6 +173,9 @@ public final class VPhoneSymbolView: NSImageView {
         imageScaling = .scaleNone
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
+        // An image view takes dropped images, and with that every file dropped on
+        // an icon, before the view under it.
+        unregisterDraggedTypes()
         set(name, size: size, weight: weight, color: color)
     }
 

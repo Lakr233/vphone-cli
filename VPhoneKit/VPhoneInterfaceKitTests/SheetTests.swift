@@ -28,7 +28,7 @@ struct SheetTests {
             await settle(500)
             sheet.dismissSheet()
         }
-        await settle(500)
+        await settle(until: { isDismissed && released == nil })
         #expect(isDismissed)
         #expect(window.attachedSheet == nil)
         #expect(released == nil)

@@ -50,6 +50,60 @@ struct FormTests {
         window.close()
     }
 
+    @Test("A window with a fitted form follows it as rows hide and show, up to the limit")
+    func fittedHeight() {
+        let rows = (0 ..< 6).map { VPhoneFormRow.value("Row \($0)", "Value") }
+        let form = VPhoneFormView([VPhoneFormSection("First", rows)]).fittingContent(limit: 300)
+        let controller = NSViewController()
+        controller.view = NSView()
+        controller.view.embed(form)
+        controller.view.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        let window = showWindow(controller, width: 460, height: 100)
+        let document = form.scrollView.documentView
+        let full = form.frame.height
+        #expect(full == document?.frame.height)
+
+        for row in rows.dropFirst(2) {
+            row.isHidden = true
+        }
+        window.layoutIfNeeded()
+        let short = form.frame.height
+        #expect(short < full)
+        #expect(short == document?.frame.height)
+        #expect(rows[0].frame.height > 20)
+
+        for row in rows {
+            row.isHidden = false
+        }
+        window.layoutIfNeeded()
+        #expect(form.frame.height == full)
+
+        form.setSections([VPhoneFormSection("First", (0 ..< 20).map { VPhoneFormRow.value("Row \($0)", "Value") })])
+        window.layoutIfNeeded()
+        #expect(form.frame.height == 300)
+
+        // Past the limit the form scrolls; nothing in it is squeezed.
+        let long = (0 ..< 4).map { VPhoneFormSection("Section \($0)", [VPhoneFormRow.value("A", "B")]) }
+        form.setSections(long)
+        window.layoutIfNeeded()
+        let natural = VPhoneFormSection("Section", [VPhoneFormRow.value("A", "B")]).fittingSize.height
+        #expect(long.allSatisfy { $0.frame.height == natural })
+        window.close()
+    }
+
+    @Test("A text field fills the row beside its title")
+    func fieldWidth() {
+        let field = VPhoneTextField("a-rather-long-machine-name-27", look: .formRow)
+        let row = VPhoneFormRow("Name", field)
+        let controller = NSViewController()
+        controller.view = NSView()
+        controller.view.embed(VPhoneFormView([VPhoneFormSection("First", [row])]))
+        let window = showWindow(controller, width: 460, height: 200)
+        #expect(field.frame.width > 300)
+        #expect(row.titleLabel.frame.width >= row.titleLabel.intrinsicContentSize.width)
+        window.close()
+    }
+
     @Test("Lines are drawn between shown rows only")
     func separators() {
         let controller = Controller()

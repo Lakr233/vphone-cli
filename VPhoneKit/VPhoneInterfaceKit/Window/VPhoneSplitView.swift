@@ -49,19 +49,29 @@ public final class VPhoneSplitView: NSView, NSSplitViewDelegate {
     override public func layout() {
         super.layout()
         let total = isSideBySide ? bounds.width : bounds.height
-        guard !hasPlacedDividers, total > 0 else { return }
+        // A window lays its content out once at the smallest size, before it
+        // has its own; an ideal length does not fit there yet. One that is on
+        // screen has its size, however small.
+        let needed = panes.map { $0.idealLength ?? $0.minLength }.reduce(0, +)
+            + splitView.dividerThickness * CGFloat(panes.count - 1)
+        guard !hasPlacedDividers, total > 0, total >= needed || window?.isVisible == true else { return }
         hasPlacedDividers = true
-        // From each end toward the pane that has no length of its own.
+        // The panes have no frames before this, and a divider set then moves.
+        splitView.layoutSubtreeIfNeeded()
+        // From each end toward the pane that has no length of its own. A
+        // divider's position is where it starts; the pane after it is as much
+        // further on as the divider is thick.
+        let divider = splitView.dividerThickness
         var offset: CGFloat = 0
         for (index, pane) in panes.enumerated().dropLast() {
             guard let ideal = pane.idealLength else { break }
-            offset += ideal
-            splitView.setPosition(offset, ofDividerAt: index)
+            splitView.setPosition(offset + ideal, ofDividerAt: index)
+            offset += ideal + divider
         }
         offset = total
         for (index, pane) in panes.enumerated().dropFirst().reversed() {
             guard let ideal = pane.idealLength else { break }
-            offset -= ideal
+            offset -= ideal + divider
             splitView.setPosition(offset, ofDividerAt: index - 1)
         }
     }

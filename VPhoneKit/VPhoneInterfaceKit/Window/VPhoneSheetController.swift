@@ -35,8 +35,10 @@ open class VPhoneSheetController: VPhoneViewController {
         for part in [header, VPhoneDivider(), content, VPhoneDivider(), footer] {
             stack.addFullWidth(part)
         }
+        // Under the 750 with which their controls resist being cut; at required,
+        // labels are stretched to the height of the buttons beside them.
         for part in [header, footer] {
-            part.setHuggingPriority(.required, for: .vertical)
+            part.setHuggingPriority(.init(740), for: .vertical)
         }
         content.setContentHuggingPriority(.defaultLow, for: .vertical)
         view.embed(stack)

@@ -18,6 +18,8 @@ public final class VPhonePopUp<Value: Hashable>: NSPopUpButton {
         target = self
         action = #selector(change)
         setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        // A long title is cut before it widens the window.
+        setContentCompressionResistancePriority(.init(490), for: .horizontal)
         setOptions(options)
         self.selected = selected
     }

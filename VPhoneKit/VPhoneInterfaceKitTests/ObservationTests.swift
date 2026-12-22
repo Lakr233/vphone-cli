@@ -35,7 +35,7 @@ struct ObservationTests {
         controller.model.name = "b"
         controller.model.count = 1
         controller.model.count = 2
-        await settle()
+        await settle(until: { controller.shownName == "b" && !controller.counts.isEmpty })
         #expect(controller.shownName == "b")
         #expect(controller.counts == [2])
 
@@ -45,16 +45,16 @@ struct ObservationTests {
         window.close()
     }
 
-    @Test("Tasks start with the view, and again when their value changes")
+    @Test("Tasks run until the window closes, and start again when their value changes")
     func tasks() async {
         let controller = Controller()
         let window = showWindow(controller, width: 200, height: 200)
-        await settle()
+        await settle(until: { controller.starts == 1 && controller.restarts == 1 })
         #expect(controller.starts == 1)
         #expect(controller.restarts == 1)
 
         controller.model.name = "b"
-        await settle()
+        await settle(until: { controller.restarts == 2 })
         #expect(controller.starts == 1)
         #expect(controller.restarts == 2)
 
@@ -62,7 +62,17 @@ struct ObservationTests {
         await settle()
         window.orderBack(nil)
         await settle()
+        #expect(controller.starts == 1)
+
+        window.close()
+        await settle()
+        controller.model.name = "c"
+        await settle()
+        #expect(controller.restarts == 2)
+        window.orderBack(nil)
+        await settle(until: { controller.starts == 2 && controller.restarts == 3 })
         #expect(controller.starts == 2)
+        #expect(controller.restarts == 3)
         window.close()
     }
 
@@ -78,7 +88,7 @@ struct ObservationTests {
         }
         await settle()
         model.name = "c"
-        await settle()
+        await settle(until: { released == nil })
         #expect(released == nil)
     }
 }

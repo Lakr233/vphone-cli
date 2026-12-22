@@ -49,8 +49,16 @@ public final class VPhoneFormView: NSView {
     public func fittingContent(limit: CGFloat) -> Self {
         guard let document = scrollView.documentView else { return self }
         let fit = heightAnchor.constraint(equalTo: document.heightAnchor)
-        fit.priority = .defaultHigh
+        // Under the 750 with which text resists being cut: past the limit this
+        // one gives way, not the section titles.
+        fit.priority = .init(700)
         fit.isActive = true
+        // A window keeps its size at priority 500, which is stronger than the
+        // content's hugging: without this pull it grows with the form and
+        // never shrinks.
+        let hug = document.heightAnchor.constraint(equalToConstant: 0)
+        hug.priority = .init(600)
+        hug.isActive = true
         maxHeight(limit)
         return self
     }
@@ -222,7 +230,12 @@ public class VPhoneFormRow: NSView {
         subtitleLabel.isHidden = true
         let titles = VPhoneStackView.vertical(spacing: 2, [titleLabel, subtitleLabel])
         var views: [NSView] = icon.map { [$0] } ?? []
-        views += [titles, VPhoneSpacer(minLength: 0)]
+        views.append(titles)
+        // A field or a slider takes the rest of the row itself; a spacer would
+        // share it.
+        if !(trailing is VPhoneTextField || trailing is NSSlider) {
+            views.append(VPhoneSpacer(minLength: 0))
+        }
         if let trailing {
             views.append(trailing)
         }

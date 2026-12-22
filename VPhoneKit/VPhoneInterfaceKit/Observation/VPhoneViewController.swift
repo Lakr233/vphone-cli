@@ -1,11 +1,13 @@
 import AppKit
 
-/// A view controller whose work follows its time on screen: tasks start when
-/// the view appears and are cancelled when it goes away, and keyboard
-/// shortcuts are asked for each time a key is pressed.
+/// A view controller whose work follows its window: tasks start when the view
+/// first appears and are cancelled when the window closes or the view leaves
+/// it. A window that is minimized, or hidden with its app, keeps them running.
+/// Keyboard shortcuts are asked for each time a key is pressed.
 open class VPhoneViewController: NSViewController {
     private var tasks: [VPhoneViewTask] = []
-    private var isOnScreen = false
+    private var isRunning = false
+    private weak var observedWindow: NSWindow?
 
     /// Shortcuts for actions that have no menu item, such as toolbar buttons.
     /// Read on every key equivalent, so they may depend on the model's state.
@@ -24,32 +26,46 @@ open class VPhoneViewController: NSViewController {
 
     /// Subclasses build their views in `viewDidLoad`, inside this one.
     override open func loadView() {
-        view = VPhoneShortcutView { [weak self] event in
-            self?.performShortcut(event) ?? false
-        }
+        view = VPhoneControllerView(
+            onKeyEquivalent: { [weak self] in self?.performShortcut($0) ?? false },
+            onWindowChange: { [weak self] in self?.windowChanged($0) },
+        )
     }
 
     // MARK: - Tasks
 
     fileprivate func add(_ task: VPhoneViewTask) {
         tasks.append(task)
-        if isOnScreen {
+        if isRunning {
             task.start()
         }
     }
 
     override open func viewWillAppear() {
         super.viewWillAppear()
-        guard !isOnScreen else { return }
-        isOnScreen = true
+        guard !isRunning else { return }
+        isRunning = true
         for task in tasks {
             task.start()
         }
     }
 
-    override open func viewDidDisappear() {
-        super.viewDidDisappear()
-        isOnScreen = false
+    private func windowChanged(_ window: NSWindow?) {
+        let center = NotificationCenter.default
+        if let observedWindow, observedWindow !== window {
+            center.removeObserver(self, name: NSWindow.willCloseNotification, object: observedWindow)
+        }
+        if let window, window !== observedWindow {
+            center.addObserver(self, selector: #selector(stopTasks), name: NSWindow.willCloseNotification, object: window)
+        }
+        observedWindow = window
+        if window == nil {
+            stopTasks()
+        }
+    }
+
+    @objc private func stopTasks() {
+        isRunning = false
         for task in tasks {
             task.stop()
         }
@@ -69,14 +85,13 @@ open class VPhoneViewController: NSViewController {
 /// In an extension, so that a subclass in another file links: a method of the
 /// class itself is emitted under another symbol than its callers look for.
 public extension VPhoneViewController {
-    /// Runs `work` while the view is on screen, from the start each time the
-    /// view appears.
+    /// Runs `work` from the time the view appears until its window closes.
     func task(_ work: @escaping @MainActor () async -> Void) {
         add(VPhoneViewTask(work))
     }
 
-    /// Runs `work` while the view is on screen, and again from the start each
-    /// time `id` changes. The run before is cancelled.
+    /// Runs `work` as `task(_:)` does, and again from the start each time `id`
+    /// changes. The run before is cancelled.
     func task<ID: Equatable>(
         id: @escaping @MainActor () -> ID,
         _ work: @escaping @MainActor () async -> Void,
@@ -95,6 +110,10 @@ private final class VPhoneViewTask {
 
     init(_ work: @escaping @MainActor () async -> Void) {
         self.work = work
+    }
+
+    deinit {
+        task?.cancel()
     }
 
     func start() {
@@ -153,12 +172,19 @@ public struct VPhoneShortcut {
     }
 }
 
-private final class VPhoneShortcutView: NSView {
+private final class VPhoneControllerView: NSView {
     private let onKeyEquivalent: (NSEvent) -> Bool
+    private let onWindowChange: (NSWindow?) -> Void
 
-    init(onKeyEquivalent: @escaping (NSEvent) -> Bool) {
+    init(onKeyEquivalent: @escaping (NSEvent) -> Bool, onWindowChange: @escaping (NSWindow?) -> Void) {
         self.onKeyEquivalent = onKeyEquivalent
+        self.onWindowChange = onWindowChange
         super.init(frame: .zero)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowChange(window)
     }
 
     @available(*, unavailable)

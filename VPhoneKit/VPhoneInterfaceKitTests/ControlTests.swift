@@ -51,6 +51,32 @@ struct ControlTests {
         #expect(committed == [1.5])
     }
 
+    @Test("Return and Escape reach the buttons after a click into text that can be selected")
+    func selectableLabelKeys() throws {
+        var presses: [String] = []
+        let label = VPhoneLabel("Some text", selectable: true)
+        let done = VPhoneButton("Done") { presses.append("done") }
+        done.keyEquivalent = "\r"
+        let cancel = VPhoneButton("Cancel") { presses.append("cancel") }
+        cancel.keyEquivalent = "\u{1B}"
+        let controller = NSViewController()
+        controller.view = VPhoneStackView.vertical(spacing: 8, [label, done, cancel])
+        let window = showWindow(controller, width: 300, height: 200)
+        label.selectText(nil)
+        #expect(window.firstResponder is NSTextView)
+
+        for (characters, keyCode) in [("\r", UInt16(36)), ("\u{1B}", 53)] {
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode,
+            ))
+            label.selectText(nil)
+            window.sendEvent(event)
+        }
+        #expect(presses == ["done", "cancel"])
+        window.close()
+    }
+
     @Test("A menu has no separator at its ends, or two in a row")
     func menuSeparators() {
         let menu = NSMenu(items: [
