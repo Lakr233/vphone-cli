@@ -236,6 +236,20 @@ public final class VPhoneBackgroundView: NSView {
     }
 }
 
+/// The background of a bar along the edge of a window or pane.
+public final class VPhoneBarView: NSVisualEffectView {
+    public init() {
+        super.init(frame: .zero)
+        material = .headerView
+        blendingMode = .withinWindow
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+}
+
 /// A view whose origin is its top left corner, for scrolled documents.
 public class VPhoneFlippedView: NSView {
     override public var isFlipped: Bool {

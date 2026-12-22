@@ -44,16 +44,18 @@ final class VPhoneNetworkConditionerController: VPhoneGuestToolController {
             VPhoneFormSection(
                 footer: VPhoneLocalization.text("Applies only to this VM until restart. Zero Mbps means unlimited."),
                 [
-                    .toggle(VPhoneLocalization.text("Enable Network Conditioning"), enabledSwitch).small(),
-                    .toggle(VPhoneLocalization.text("Offline"), offlineSwitch).small(),
-                    VPhoneFormRow(VPhoneLocalization.text("Profile"), profilePopUp).small(),
+                    .toggle(VPhoneLocalization.text("Enable Network Conditioning"), enabledSwitch),
+                    .toggle(VPhoneLocalization.text("Offline"), offlineSwitch),
+                    VPhoneFormRow(VPhoneLocalization.text("Profile"), profilePopUp),
                 ],
             ),
             makeSection("Bandwidth", [downloadField, uploadField]),
             makeSection("Latency", [inboundDelayField, outboundDelayField, jitterField]),
             makeSection("Packet Loss", [inboundLossField, outboundLossField]),
         ])
-        profilePopUp.setAccessibilityLabel(VPhoneLocalization.text("Profile"))
+        for control in [enabledSwitch, offlineSwitch] {
+            control.controlSize = .small
+        }
         let content = VPhoneStackView.vertical(spacing: 0, [])
         content.addFullWidth(form)
         form.setContentHuggingPriority(.init(1), for: .vertical)
@@ -67,7 +69,7 @@ final class VPhoneNetworkConditionerController: VPhoneGuestToolController {
         let stack = VPhoneStackView.vertical(spacing: 4, [])
         for (index, field) in fields.enumerated() {
             if index > 0 {
-                stack.addFullWidth(VPhoneDivider())
+                stack.addFullWidth(VPhoneDivider(color: .quinaryLabelColor))
             }
             stack.addFullWidth(field)
         }
@@ -79,7 +81,7 @@ final class VPhoneNetworkConditionerController: VPhoneGuestToolController {
             VPhoneLocalization.text("Reset"),
             symbol: "arrow.counterclockwise",
         ) { [model] in model.update(["reset": true]) }
-        let bar = VPhoneBackgroundView(.windowBackgroundColor)
+        let bar = VPhoneBarView()
         let row = VPhoneStackView.horizontal(insets: NSEdgeInsets(all: 12), [button, VPhoneSpacer()])
         row.setHuggingPriority(.init(740), for: .vertical)
         bar.embed(row)
@@ -147,13 +149,6 @@ final class VPhoneNetworkConditionerController: VPhoneGuestToolController {
                 ok: VPhoneLocalization.text("OK"),
             )
         }
-    }
-}
-
-private extension VPhoneFormRow {
-    func small() -> VPhoneFormRow {
-        titleLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        return self
     }
 }
 

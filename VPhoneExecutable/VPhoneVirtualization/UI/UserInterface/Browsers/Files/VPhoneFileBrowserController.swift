@@ -342,7 +342,7 @@ private final class VPhoneFilePathBarView: NSView {
         countLabel.fixedWidth()
         countLabel.minWidth(60)
 
-        embed(VPhoneBackgroundView(.windowBackgroundColor))
+        embed(VPhoneBarView())
         embed(VPhoneStackView.horizontal(
             spacing: 6,
             insets: NSEdgeInsets(horizontal: 8, vertical: 0),

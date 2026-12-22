@@ -20,7 +20,7 @@ final class VPhoneAppBrowserController: VPhoneGuestToolController {
     private let noMatch = VPhoneEmptyStateView()
     private let noMatchOverlay = VPhoneAppOverlayView()
     private let countLabel = VPhoneLabel("", .mono(color: .secondaryLabelColor))
-    private let countBackground = VPhoneBackgroundView(.windowBackgroundColor)
+    private let countBackground = VPhoneBarView()
     private lazy var table = makeTable()
     private lazy var inspectorItem = makeInspectorItem()
     private var inspectorObservation: NSKeyValueObservation?

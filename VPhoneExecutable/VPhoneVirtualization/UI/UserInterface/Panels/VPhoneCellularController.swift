@@ -133,7 +133,7 @@ final class VPhoneCellularController: VPhoneGuestToolController {
     }
 
     private func makeSyncBar() -> NSView {
-        let bar = VPhoneBackgroundView(.windowBackgroundColor)
+        let bar = VPhoneBarView()
         let row = VPhoneStackView.horizontal(insets: NSEdgeInsets(all: 8), [syncSpinner, syncLabel, retryButton])
         row.setHuggingPriority(.init(740), for: .vertical)
         bar.embed(row)

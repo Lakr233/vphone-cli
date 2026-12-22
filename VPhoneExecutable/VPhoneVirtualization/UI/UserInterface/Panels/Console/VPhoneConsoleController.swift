@@ -254,7 +254,7 @@ final class VPhoneConsoleController: VPhoneGuestToolController {
         }
         let counts = VPhoneStackView.horizontal(insets: NSEdgeInsets(horizontal: 8, vertical: 0), labels)
         counts.setHuggingPriority(.required, for: .horizontal)
-        let bar = VPhoneBackgroundView(.windowBackgroundColor)
+        let bar = VPhoneBarView()
         bar.embed(counts)
         bar.fixedWidth()
         statusBar.flexibleWidth()

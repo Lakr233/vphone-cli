@@ -287,7 +287,7 @@ private final class VPhoneKeychainControlBarView: NSView {
         label.alignment = .center
         label.minWidth(60)
         label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        embed(VPhoneBackgroundView(.windowBackgroundColor))
+        embed(VPhoneBarView())
         embed(VPhoneStackView.horizontal(
             spacing: 6,
             insets: NSEdgeInsets(horizontal: 8, vertical: 0),
@@ -331,7 +331,7 @@ private final class VPhoneKeychainDiagnosticsView: NSView {
         countLabel.fixedWidth()
 
         let header = NSView()
-        header.embed(VPhoneBackgroundView(.windowBackgroundColor))
+        header.embed(VPhoneBarView())
         header.embed(VPhoneStackView.horizontal(insets: NSEdgeInsets(horizontal: 8, vertical: 4), [
             VPhoneLabel(
                 VPhoneLocalization.string("Diagnostics"),

@@ -53,7 +53,7 @@ final class VPhoneGuestToolStatusBarView: NSView {
 
     init() {
         super.init(frame: .zero)
-        embed(VPhoneBackgroundView(.windowBackgroundColor))
+        embed(VPhoneBarView())
         embed(VPhoneStackView.horizontal(
             insets: NSEdgeInsets(horizontal: 8, vertical: 0),
             [dot, spinner, symbol, label, VPhoneSpacer()],

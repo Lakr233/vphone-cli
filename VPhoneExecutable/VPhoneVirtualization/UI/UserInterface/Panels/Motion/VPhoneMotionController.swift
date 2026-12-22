@@ -322,7 +322,7 @@ private final class VPhoneMotionSyncStatusView: NSView {
         let style = VPhoneTextStyle.mono(NSFont.preferredFont(forTextStyle: .caption1).pointSize)
         label = VPhoneLabel.wrapping("", style)
         super.init(frame: .zero)
-        embed(VPhoneBackgroundView(.windowBackgroundColor))
+        embed(VPhoneBarView())
         // As tall with a line of text as with the spinner, which comes and
         // goes with every edit.
         embed(VPhoneStackView.horizontal(
