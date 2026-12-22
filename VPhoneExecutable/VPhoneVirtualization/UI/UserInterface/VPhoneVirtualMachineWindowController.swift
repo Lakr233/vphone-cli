@@ -57,6 +57,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         name: String,
         sceneIdentifier: String,
         guestFamily: VPhoneGuestDevice.Family = .iPhone,
+        guestDevice: VPhoneGuestDevice? = nil,
         homePodGuest: Bool = false,
         usesTVOS: Bool = false,
         visionOSGuest: Bool = false,
@@ -97,11 +98,10 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
                 height: CGFloat(VPhoneGuestDevice.iPhone19_4.screen.height) / scale * duoWindowScale,
             )
             : nil
-        let windowSize = homePodGuest ? VPhoneHomePodDisplayView.defaultContentSize : NSSize(
+        var windowSize = homePodGuest ? VPhoneHomePodDisplayView.defaultContentSize : NSSize(
             width: CGFloat(screenWidth) / scale,
             height: CGFloat(screenHeight) / scale,
         )
-        panelSize = windowSize
         let container: NSView
         if homePodGuest {
             let cap = VPhoneHomePodDisplayView()
@@ -126,10 +126,17 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
             let display = VPhoneDisplayContainerView(displayView: view)
             display.panelSize = windowSize
             display.backingPanelSize = windowSize
+            display.frameView.onKey = { [weak self] key, down in self?.deviceKeyChanged(key, down: down) }
+            self.guestDevice = guestDevice
+            // The guest starts in the position it was left in.
+            isDuoUnfolded = foldableGuest && (recordedFoldPosition ?? .closed) != .closed
+            display.deviceFrame = VPhoneDeviceFrameDisplay.isEnabled ? deviceFrame(panel: windowSize) : nil
+            windowSize = display.outerSize
             displayContainer = display
             homePodDisplayView = nil
             container = display
         }
+        panelSize = windowSize
 
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: windowSize),
@@ -146,6 +153,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         setMinimumContentSize(for: .portrait, on: window)
         window.title = name
         window.contentView = container
+        blendTitlebar(of: window)
 
         // The scene belongs to the VM, not to the app: every VM directory keeps
         // its own window frame, and a newly created VM opens centered instead
@@ -232,6 +240,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
                 control.observeFoldPosition { [weak self] position in
                     self?.updateFoldButton(position: position, connected: self?.control?.isConnected == true)
                     self?.persistFoldPosition(position)
+                    if let position { self?.setDuoUnfolded(position != .closed) }
                 }
             }
         }
@@ -240,12 +249,23 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
 
     // MARK: - Fold Panel Persistence
 
+    private var foldPositionRecord: URL? {
+        machineDirectory?.appendingPathComponent("display-posture.plist")
+    }
+
+    /// The position the last run ended in.
+    private var recordedFoldPosition: VPhoneFoldPosition? {
+        guard let foldPositionRecord, let data = try? Data(contentsOf: foldPositionRecord),
+              let record = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return nil }
+        return (record["position"] as? String).flatMap(VPhoneFoldPosition.init(rawValue:))
+    }
+
     /// Records the fold's position for the next start; nil (a disconnect)
     /// leaves whatever is recorded alone — a reboot does not unfold the
     /// guest's own persisted pose either.
     func persistFoldPosition(_ position: VPhoneFoldPosition?) {
-        guard let position, let machineDirectory else { return }
-        let url = machineDirectory.appendingPathComponent("display-posture.plist")
+        guard let position, let url = foldPositionRecord else { return }
         let record = ["position": position.rawValue]
         guard let data = try? PropertyListSerialization.data(
             fromPropertyList: record, format: .binary, options: 0
@@ -269,6 +289,65 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         homePodDisplayView?.clearDisplay()
     }
 
+    // MARK: - Device Frame
+
+    /// Whether this guest has a device to draw.
+    var supportsDeviceFrame: Bool {
+        displayContainer.map { deviceFrame(panel: $0.panelSize) != nil } ?? false
+    }
+
+    private func deviceFrame(panel: NSSize) -> VPhoneDeviceFrame? {
+        guestDevice.flatMap { VPhoneDeviceFrame(device: $0, panel: panel, unfolded: isDuoUnfolded) }
+    }
+
+    /// Draws the device around the guest's screen or takes it away. The
+    /// window grows or shrinks around the screen.
+    func setDeviceFrameDisplay(_ enabled: Bool) {
+        guard let container = displayContainer, let window = windowController?.window else { return }
+        let deviceFrame = enabled ? deviceFrame(panel: container.panelSize) : nil
+        guard deviceFrame != container.deviceFrame else { return }
+        container.finishTurn()
+        let scale = container.screenScale
+        container.deviceFrame = deviceFrame
+        panelSize = container.outerSize
+        blendTitlebar(of: window)
+        applyOrientation(container.orientation, to: window, force: true, screenScale: scale)
+    }
+
+    /// Around a device the title bar and the window are one surface.
+    private func blendTitlebar(of window: NSWindow) {
+        let blends = displayContainer?.deviceFrame != nil
+        window.titlebarAppearsTransparent = blends
+        window.titlebarSeparatorStyle = blends ? .none : .automatic
+    }
+
+    /// An iPhone Duo is another device open than closed, in a window of the
+    /// same size.
+    func setDuoUnfolded(_ unfolded: Bool) {
+        isDuoUnfolded = unfolded
+        guard let container = displayContainer, container.deviceFrame != nil else { return }
+        container.deviceFrame = deviceFrame(panel: container.panelSize)
+    }
+
+    // MARK: - Device Buttons
+
+    /// Presses a button of the device frame in the guest, for as long as the
+    /// mouse holds it.
+    func deviceKeyChanged(_ key: VPhoneDeviceFrame.Key, down: Bool) {
+        guard let control, let (page, usage) = key.usage else { return }
+        if down {
+            guard control.isConnected, !isGuestPaused, heldDeviceKey == nil else { return }
+            heldDeviceKey = key
+            control.sendHIDDown(page: page, usage: usage)
+        } else if heldDeviceKey == key {
+            heldDeviceKey = nil
+            // A pause has already let go of it in the guest.
+            guard !isGuestPaused else { return }
+            // A click can be shorter than the guest takes for a press.
+            control.sendHIDUp(page: page, usage: usage, minimumHold: .milliseconds(80))
+        }
+    }
+
     // MARK: - Close
 
     /// Closing the display window stops the VM, so the close button asks the
@@ -276,6 +355,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// first. `closeForRestart` closes without asking.
     func windowShouldClose(_: NSWindow) -> Bool {
         homePodDisplayView?.releaseControls()
+        displayContainer?.frameView.releaseButtons()
         NSApp.terminate(nil)
         return false
     }
@@ -299,8 +379,26 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         virtualMachine?.hypervisorBackend.presentExistingFrame()
     }
 
+    func windowWillEnterFullScreen(_: Notification) {
+        guard let displayContainer, let window = windowController?.window else { return }
+        displayContainer.finishTurn()
+        windowed = (window.frame, window.contentAspectRatio, displayContainer.screenScale)
+    }
+
+    /// A guest that turned meanwhile, or took a device around it, has another
+    /// shape than the window it left, and AppKit shrinks the window to fit one
+    /// in the other.
+    func windowDidExitFullScreen(_: Notification) {
+        guard let windowed, let displayContainer, let window = windowController?.window else { return }
+        self.windowed = nil
+        guard window.contentAspectRatio != windowed.shape else { return }
+        window.setFrame(windowed.frame, display: false)
+        applyOrientation(displayContainer.orientation, to: window, force: true, screenScale: windowed.scale)
+    }
+
     /// Disconnect the old display and input devices before rebuilding the VM.
     func closeForRestart() {
+        displayContainer?.frameView.releaseButtons()
         clearHomePodDisplay()
         captureView?.setMouseCaptured(false)
         timers.forEach { $0.invalidate() }
@@ -331,6 +429,14 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     // MARK: - Orientation
 
     weak var displayContainer: VPhoneDisplayContainerView?
+    var guestDevice: VPhoneGuestDevice?
+    var isDuoUnfolded = false
+    var heldDeviceKey: VPhoneDeviceFrame.Key?
+    /// The window before it went full screen: its frame and shape, and the
+    /// size the guest's screen was shown at.
+    var windowed: (frame: NSRect, shape: NSSize, scale: CGFloat)?
+    /// What the window shows, portrait: the guest's panel, or the device
+    /// around it.
     var panelSize: NSSize = .zero
     /// The Duo's cover baseline after the host-window reduction. The inner
     /// panel can grow the window when it is active, but must not make the
@@ -399,15 +505,25 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// Turns the VM view and gives the window the turned panel's aspect
     /// ratio, in one animation. A windowed VM reshapes around its center; a
     /// full-screen one keeps the screen and letterboxes the turned panel.
-    func applyOrientation(_ orientation: VPhoneDisplayOrientation, to window: NSWindow, force: Bool = false) {
+    /// With a `screenScale` it takes the size that shows the guest's screen so.
+    func applyOrientation(
+        _ orientation: VPhoneDisplayOrientation,
+        to window: NSWindow,
+        force: Bool = false,
+        screenScale: CGFloat? = nil,
+    ) {
         guard let container = displayContainer, force || container.orientation != orientation else { return }
         setMinimumContentSize(for: orientation, on: window)
         window.contentAspectRatio = orientation.displayedSize(panel: panelSize)
         var frame: NSRect?
         if !window.styleMask.contains(.fullScreen) {
             let current = window.contentRect(forFrameRect: window.frame)
+            let shown = orientation.displayedSize(panel: panelSize)
+            let wanted = screenScale.map {
+                current.insetBy(dx: (current.width - shown.width * $0) / 2, dy: (current.height - shown.height * $0) / 2)
+            }
             let visible = window.screen.map { window.contentRect(forFrameRect: $0.visibleFrame) } ?? .zero
-            let target = orientation.contentRect(from: current, panel: panelSize, within: visible)
+            let target = orientation.contentRect(from: wanted ?? current, panel: panelSize, within: visible)
             if target != current {
                 frame = window.frameRect(forContentRect: target)
             }
@@ -419,8 +535,13 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// minimum follows the displayed orientation because AppKit's content
     /// minimum is expressed in the window's current axes.
     func setMinimumContentSize(for orientation: VPhoneDisplayOrientation, on window: NSWindow) {
-        guard let minimumDuoPanelSize else { return }
-        let minimum = orientation.displayedSize(panel: minimumDuoPanelSize)
+        guard let minimumDuoPanelSize, let displayContainer else { return }
+        // With a device around it, the panel keeps its minimum.
+        let panel = displayContainer.panelSize, outer = displayContainer.outerSize
+        let minimum = orientation.displayedSize(panel: CGSize(
+            width: minimumDuoPanelSize.width * outer.width / panel.width,
+            height: minimumDuoPanelSize.height * outer.height / panel.height,
+        ))
         window.contentMinSize = minimum
 
         let current = window.contentRect(forFrameRect: window.frame)

@@ -61,6 +61,13 @@ class VPhoneMenuController {
     }
     var onHardwareKeyboardChange: ((Bool) async throws -> Void)?
     var onFrameRateDisplayChange: ((Bool) -> Void)?
+    var onDeviceFrameDisplayChange: ((Bool) -> Void)?
+    var deviceFrameItem: NSMenuItem?
+    /// Whether there is a device to draw around this guest's screen.
+    var supportsDeviceFrame = false {
+        didSet { deviceFrameItem?.isHidden = !supportsDeviceFrame }
+    }
+
     /// Saves the unlock-at-startup setting to this machine's config.plist.
     var onUnlockAtStartupChange: ((Bool) throws -> Void)?
     var unlockAtStartupItem: NSMenuItem?

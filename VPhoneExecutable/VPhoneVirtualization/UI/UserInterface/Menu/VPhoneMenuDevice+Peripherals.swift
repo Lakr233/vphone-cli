@@ -93,6 +93,15 @@ extension VPhoneMenuController {
         onFrameRateDisplayChange?(enabled)
     }
 
+    /// Draws the device around the guest's screen. Persisted.
+    @objc func toggleDeviceFrameDisplay(_ sender: NSMenuItem) {
+        // Another machine's window may have changed the setting since.
+        let enabled = sender.state != .on
+        VPhoneDeviceFrameDisplay.isEnabled = enabled
+        sender.state = enabled ? .on : .off
+        onDeviceFrameDisplayChange?(enabled)
+    }
+
     // MARK: - Restart
 
     func updateRestartAvailability(available: Bool) {

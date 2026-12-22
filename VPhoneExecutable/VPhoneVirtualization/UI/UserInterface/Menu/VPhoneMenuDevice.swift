@@ -172,6 +172,12 @@ extension VPhoneMenuController {
         externalItem.isEnabled = false
         externalDisplayItem = externalItem
         menu.addItem(externalItem)
+        // Off unless asked for: the device's rounded corners cut the screen's.
+        let deviceFrameItem = makeItem("Show Device Frame", action: #selector(toggleDeviceFrameDisplay))
+        deviceFrameItem.state = VPhoneDeviceFrameDisplay.isEnabled ? .on : .off
+        deviceFrameItem.isHidden = !supportsDeviceFrame
+        self.deviceFrameItem = deviceFrameItem
+        menu.addItem(deviceFrameItem)
         // Off unless asked for: the window subtitle then carries the frames the
         // guest presented in the last second.
         let frameRateItem = makeItem("Show Frame Rate", action: #selector(toggleFrameRateDisplay))

@@ -33,7 +33,7 @@ extension VPhoneVirtualMachineView {
         // Always, not only in the key window: a VM window opened behind
         // another app, or not yet clicked, should still show hover.
         let area = NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect], owner: self,
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect], owner: self,
         )
         addTrackingArea(area)
         pointerTrackingArea = area
@@ -62,6 +62,14 @@ extension VPhoneVirtualMachineView {
             Self.hiddenCursor.set()
         }
         control.movePointer(to: pointerPoint(convert(event.locationInWindow, from: nil)))
+    }
+
+    /// The device drawn around the display has no cursor of its own to set.
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if !isMouseCaptured, NSCursor.current == Self.hiddenCursor {
+            NSCursor.arrow.set()
+        }
     }
 
     /// The guest's pointer stands in for the Mac's over the display, so the

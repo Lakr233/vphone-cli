@@ -108,6 +108,9 @@ extension VPhoneVirtualMachineView {
         isDragHighlightVisible = visible
         wantsLayer = true
         layer?.borderWidth = visible ? 4 : 0
+        // Along the rounded corners of a device's screen.
+        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = visible ? superview?.layer?.cornerRadius ?? 0 : 0
         layer?.borderColor = visible ? NSColor.systemGreen.cgColor : NSColor.clear.cgColor
     }
 
