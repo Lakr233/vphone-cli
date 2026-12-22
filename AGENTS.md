@@ -45,7 +45,7 @@ See `Research/` for detailed firmware pipeline, component origins, patch breakdo
 - `VPhoneHypervisor`: the `Hypervisor.framework` VMM in C and Objective-C. The bundle build runs its Makefile for `libvphone_hv.a`; the same Makefile builds a standalone `vphone-hv`.
 - `VPhoneExecutable/VPhoneCommand`: `vphone-cli`, firmware patcher, signer, and command tests.
 - `VPhoneExecutable/VPhoneCommand/VPhoneRestore`: native restore code and tests.
-- `VPhoneKit`: shared core, archive, and external access kits with their tests.
+- `VPhoneKit`: shared core, archive, and external access kits with their tests, and `VPhoneInterfaceKit`, the AppKit forms, tables, controls, toolbars and sheets that the VM windows and Launchpad build on. It has no strings of its own: callers pass localized text.
 - `VPhoneDaemon`: guest `vphoned`, native operations, and daemon configuration.
 - `VPhoneGuestComponents`: guest dylibs built by Makefile from the bundle build phase.
 - `VPhoneWebsite`: the documentation site at https://lakr233.github.io/vphone-cli/ (Rspress, Node at build time only). `scripts/sync-docs.mjs` generates it from the repository: the user manual in `Documents/<lang>/` (`en`, `zh`, `ja`, `ko`; one identical tree per language, English is the source, the section tables of each `Documents/<lang>/README.md` are its sidebar) and the research notes in `Research/`, served untranslated under `/research/`. A manual page added or changed in English needs the same change in every translation. The root `README.md` stays short (header, screenshot, agent install prompt, acknowledgements, license) and points to the site. `.github/workflows/website.yml` builds it and deploys GitHub Pages from main.

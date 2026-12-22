@@ -15,6 +15,7 @@
 		AA0000000000000000000103 /* libVPhoneCoreKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000031 /* libVPhoneCoreKit.a */; };
 		AA0000000000000000000104 /* libVPhoneCoreKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000031 /* libVPhoneCoreKit.a */; };
 		AA0000000000000000000105 /* libVPhoneArchiveKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000032 /* libVPhoneArchiveKit.a */; };
+		AA0000000000000000000107 /* libVPhoneInterfaceKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000036 /* libVPhoneInterfaceKit.a */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -39,6 +40,13 @@
 			remoteGlobalIDString = AA0000000000000000000012;
 			remoteInfo = VPhoneArchiveKit;
 		};
+		AA0000000000000000000128 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000016;
+			remoteInfo = VPhoneInterfaceKit;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -47,6 +55,8 @@
 		AA0000000000000000000033 /* libVPhoneExternalAccessKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libVPhoneExternalAccessKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000034 /* VPhoneCoreKitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VPhoneCoreKitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000035 /* VPhoneArchiveKitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VPhoneArchiveKitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000036 /* libVPhoneInterfaceKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libVPhoneInterfaceKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000037 /* VPhoneInterfaceKitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VPhoneInterfaceKitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -55,6 +65,8 @@
 		AA0000000000000000000023 /* VPhoneExternalAccessKit */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = VPhoneExternalAccessKit; sourceTree = "<group>"; };
 		AA0000000000000000000024 /* VPhoneCoreKitTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = VPhoneCoreKitTests; sourceTree = "<group>"; };
 		AA0000000000000000000025 /* VPhoneArchiveKitTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = VPhoneArchiveKitTests; sourceTree = "<group>"; };
+		AA0000000000000000000026 /* VPhoneInterfaceKit */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = VPhoneInterfaceKit; sourceTree = "<group>"; };
+		AA0000000000000000000027 /* VPhoneInterfaceKitTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = VPhoneInterfaceKitTests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -101,6 +113,21 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000046 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000047 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000000107 /* libVPhoneInterfaceKit.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -110,8 +137,10 @@
 				AA0000000000000000000021 /* VPhoneCoreKit */,
 				AA0000000000000000000022 /* VPhoneArchiveKit */,
 				AA0000000000000000000023 /* VPhoneExternalAccessKit */,
+				AA0000000000000000000026 /* VPhoneInterfaceKit */,
 				AA0000000000000000000024 /* VPhoneCoreKitTests */,
 				AA0000000000000000000025 /* VPhoneArchiveKitTests */,
+				AA0000000000000000000027 /* VPhoneInterfaceKitTests */,
 				AA0000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -122,8 +151,10 @@
 				AA0000000000000000000031 /* libVPhoneCoreKit.a */,
 				AA0000000000000000000032 /* libVPhoneArchiveKit.a */,
 				AA0000000000000000000033 /* libVPhoneExternalAccessKit.a */,
+				AA0000000000000000000036 /* libVPhoneInterfaceKit.a */,
 				AA0000000000000000000034 /* VPhoneCoreKitTests.xctest */,
 				AA0000000000000000000035 /* VPhoneArchiveKitTests.xctest */,
+				AA0000000000000000000037 /* VPhoneInterfaceKitTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -195,6 +226,25 @@
 			productReference = AA0000000000000000000033 /* libVPhoneExternalAccessKit.a */;
 			productType = "com.apple.product-type.library.static";
 		};
+		AA0000000000000000000016 /* VPhoneInterfaceKit */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000086 /* Build configuration list for PBXNativeTarget "VPhoneInterfaceKit" */;
+			buildPhases = (
+				AA0000000000000000000056 /* Sources */,
+				AA0000000000000000000046 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000000026 /* VPhoneInterfaceKit */,
+			);
+			name = VPhoneInterfaceKit;
+			productName = VPhoneInterfaceKit;
+			productReference = AA0000000000000000000036 /* libVPhoneInterfaceKit.a */;
+			productType = "com.apple.product-type.library.static";
+		};
 		AA0000000000000000000014 /* VPhoneCoreKitTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = AA0000000000000000000084 /* Build configuration list for PBXNativeTarget "VPhoneCoreKitTests" */;
@@ -241,6 +291,26 @@
 			productReference = AA0000000000000000000035 /* VPhoneArchiveKitTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		AA0000000000000000000017 /* VPhoneInterfaceKitTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000087 /* Build configuration list for PBXNativeTarget "VPhoneInterfaceKitTests" */;
+			buildPhases = (
+				AA0000000000000000000057 /* Sources */,
+				AA0000000000000000000047 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AA0000000000000000000127 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000000027 /* VPhoneInterfaceKitTests */,
+			);
+			name = VPhoneInterfaceKitTests;
+			productName = VPhoneInterfaceKitTests;
+			productReference = AA0000000000000000000037 /* VPhoneInterfaceKitTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -268,8 +338,10 @@
 				AA0000000000000000000011 /* VPhoneCoreKit */,
 				AA0000000000000000000012 /* VPhoneArchiveKit */,
 				AA0000000000000000000013 /* VPhoneExternalAccessKit */,
+				AA0000000000000000000016 /* VPhoneInterfaceKit */,
 				AA0000000000000000000014 /* VPhoneCoreKitTests */,
 				AA0000000000000000000015 /* VPhoneArchiveKitTests */,
+				AA0000000000000000000017 /* VPhoneInterfaceKitTests */,
 			);
 		};
 /* End PBXProject section */
@@ -310,6 +382,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000056 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000057 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -327,6 +413,11 @@
 			isa = PBXTargetDependency;
 			target = AA0000000000000000000012 /* VPhoneArchiveKit */;
 			targetProxy = AA0000000000000000000126 /* PBXContainerItemProxy */;
+		};
+		AA0000000000000000000127 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000016 /* VPhoneInterfaceKit */;
+			targetProxy = AA0000000000000000000128 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -513,6 +604,65 @@
 			};
 			name = Release;
 		};
+		AA000000000000000000006B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				ENABLE_TESTABILITY = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_NAME = VPhoneInterfaceKit;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		AA000000000000000000006C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_NAME = VPhoneInterfaceKit;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		AA000000000000000000006D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.vphone.interface.tests;
+				PRODUCT_NAME = VPhoneInterfaceKitTests;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		AA000000000000000000006E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.vphone.interface.tests;
+				PRODUCT_NAME = VPhoneInterfaceKitTests;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -566,6 +716,24 @@
 			buildConfigurations = (
 				AA0000000000000000000069 /* Debug */,
 				AA000000000000000000006A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000000086 /* Build configuration list for PBXNativeTarget "VPhoneInterfaceKit" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA000000000000000000006B /* Debug */,
+				AA000000000000000000006C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000000087 /* Build configuration list for PBXNativeTarget "VPhoneInterfaceKitTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA000000000000000000006D /* Debug */,
+				AA000000000000000000006E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
