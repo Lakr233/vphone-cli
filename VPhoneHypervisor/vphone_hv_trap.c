@@ -105,17 +105,27 @@ static nopac_vcpu_state_t g_nopac_vcpu[VPHONE_MAX_AP_CPUS];
 
 #define MAX_PREEMPTED_PT_TIDS  128U
 #define PREEMPTED_PT_MAX_DEPTH 4U
+#define PREEMPTED_DISJOINT_CAP 64U
 static atomic_uint_fast64_t g_preempted_pt_tids[MAX_PREEMPTED_PT_TIDS];
 /* What the interrupted operation of each thread was asked to do, and the stack of genter
- * return PCs awaiting completion. Only the thread itself marks, reads and clears its slot,
- * on whichever vCPU it runs. `op` is 0 when only a full resync will do. */
+ * return PCs awaiting completion. For disjoint-buffer ops (6, 8, 21), we snapshot the (root, va)
+ * pairs out of guest DRAM at the initial gexit BEFORE XNU runs and can overwrite per_cpu_data. */
 typedef struct {
     atomic_uint op;
     uint32_t    depth;
     uint64_t    x0, x1, x2;
     uint64_t    ret_pc[PREEMPTED_PT_MAX_DEPTH];
+    uint32_t    disj_cnt;
+    uint8_t     disj_valid;
+    uint64_t    disj_r[PREEMPTED_DISJOINT_CAP];
+    uint64_t    disj_va[PREEMPTED_DISJOINT_CAP];
 } preempted_pt_op_t;
 static preempted_pt_op_t g_preempted_pt_ops[MAX_PREEMPTED_PT_TIDS];
+static _Thread_local uint32_t t_ff_replay_op = 0U;
+static _Thread_local uint64_t t_ff_x0 = 0ULL, t_ff_x1 = 0ULL, t_ff_x2 = 0ULL;
+static _Thread_local uint32_t t_disj_replay_cnt = 0U;
+static _Thread_local uint64_t t_disj_replay_r[PREEMPTED_DISJOINT_CAP];
+static _Thread_local uint64_t t_disj_replay_va[PREEMPTED_DISJOINT_CAP];
 static atomic_int g_preempted_pt_count = 0;
 static atomic_int g_preempted_pt_zero = 0;
 static atomic_int g_preempted_pt_overflow = 0;
@@ -126,6 +136,54 @@ static inline bool is_pt_modifying_sptm_op(uint32_t op) {
     /* Op 13 is sptm_switch_root (TTBR0_EL1 write only); op 16 is sptm_sign_user_pointer. */
     return (op >= 1U && op <= 15U && op != 13U) ||
            op == 21U || op == 39U || op == 42U || op == 43U || op == 44U;
+}
+
+static inline bool is_exact_replayable_sptm_op(uint32_t op) {
+    return vphone_hv_is_range_sptm_op(op) || op == 12U ||
+           op == 11U || op == 14U || op == 15U || op == 42U;
+}
+
+static void capture_preempted_disjoint_ops(preempted_pt_op_t *o, uint32_t op,
+                                           uint64_t x0, uint64_t x1, uint64_t x2) {
+    o->disj_cnt = 0U;
+    o->disj_valid = 0U;
+    if (!vphone_hv_g_ram) return;
+    if (op == 6U || op == 8U) {
+        if (x2 >= 1ULL && x2 <= PREEMPTED_DISJOINT_CAP &&
+            vphone_hv_valid_dram(x1, (size_t)(x2 * 24ULL))) {
+            const uint8_t *base = vphone_hv_g_ram + (x1 - vphone_hv_g_dram_base);
+            for (uint32_t k = 0U; k < (uint32_t)x2; k++) {
+                memcpy(&o->disj_r[k], base + (size_t)k * 24U, sizeof(uint64_t));
+                memcpy(&o->disj_va[k], base + (size_t)k * 24U + 8U, sizeof(uint64_t));
+            }
+            o->disj_cnt = (uint32_t)x2;
+            o->disj_valid = 1U;
+        }
+    } else if (op == 21U) {
+        if (x1 >= 1ULL && x1 <= 256ULL && vphone_hv_valid_dram(x0, (size_t)(x1 * 24ULL))) {
+            const uint8_t *base = vphone_hv_g_ram + (x0 - vphone_hv_g_dram_base);
+            uint64_t idx = 0ULL;
+            uint32_t out_k = 0U;
+            bool ok = true;
+            while (idx < x1) {
+                uint32_t nm = 0U;
+                memcpy(&nm, base + idx * 24ULL + 16ULL, sizeof(nm));
+                if (idx + 1ULL + (uint64_t)nm > x1 || out_k + nm > PREEMPTED_DISJOINT_CAP) {
+                    ok = false;
+                    break;
+                }
+                idx++;
+                for (uint32_t j = 0U; j < nm; j++, idx++, out_k++) {
+                    memcpy(&o->disj_r[out_k], base + idx * 24ULL, sizeof(uint64_t));
+                    memcpy(&o->disj_va[out_k], base + idx * 24ULL + 8ULL, sizeof(uint64_t));
+                }
+            }
+            if (ok) {
+                o->disj_cnt = out_k;
+                o->disj_valid = 1U;
+            }
+        }
+    }
 }
 
 /* iOS/cloudOS 27.2+ routes sptm_return_from_exception through genter #0 with an entry-type
@@ -157,13 +215,12 @@ static void preempted_pt_mark(uint64_t tid, uint32_t op, uint64_t x0, uint64_t x
     if (atomic_load_explicit(&g_preempted_pt_overflow, memory_order_acquire)) return;
     for (uint32_t i = 0; i < MAX_PREEMPTED_PT_TIDS; i++) {
         if (atomic_load_explicit(&g_preempted_pt_tids[i], memory_order_acquire) != tid) continue;
-        /* A nested PT-modifying SPTM call was interrupted on the same thread before the outer one
-         * completed: one (op, x0..x2) cannot describe both, so force full 0xffU resync and push
-         * its return PC so we keep tracking until all stacked interrupted calls complete. */
         preempted_pt_op_t *o = &g_preempted_pt_ops[i];
         (void)atomic_load_explicit(&o->op, memory_order_acquire);
         if (o->depth < PREEMPTED_PT_MAX_DEPTH) o->ret_pc[o->depth] = ret_pc;
         o->depth++;
+        o->disj_valid = 0U;
+        o->disj_cnt = 0U;
         atomic_store_explicit(&o->op, 0U, memory_order_release);
         return;
     }
@@ -177,6 +234,7 @@ static void preempted_pt_mark(uint64_t tid, uint32_t op, uint64_t x0, uint64_t x
             memset(o->ret_pc, 0, sizeof(o->ret_pc));
             o->ret_pc[0] = ret_pc;
             o->depth = 1U;
+            capture_preempted_disjoint_ops(o, op, x0, x1, x2);
             atomic_store_explicit(&o->op, op, memory_order_release);
             return;
         }
@@ -200,13 +258,12 @@ static bool preempted_pt_has(uint64_t tid) {
     return false;
 }
 
-/* Handle gexit of a resumed SPTM call (pop == 0xffU). On all iOS/cloudOS versions, SPTM saves the
- * caller's original genter return PC and only gexits to it when that call actually finishes; any
- * re-delegated interrupt/exception gexits elsewhere (including SPTM 27.2's registered XNU exception
- * entry outside [VBAR_EL1, VBAR_EL1 + 0x800)). Keep `tid` tracked until its return-PC stack empties. */
 static uint32_t preempted_pt_on_resume_exit(uint64_t tid, uint64_t elr_gl1, uint64_t saved_vbar_el1,
                                             uint64_t *out_x0, uint64_t *out_x1, uint64_t *out_x2) {
     *out_x0 = 0ULL; *out_x1 = 0ULL; *out_x2 = 0ULL;
+    t_ff_replay_op = 0U;
+    t_ff_x0 = 0ULL; t_ff_x1 = 0ULL; t_ff_x2 = 0ULL;
+    t_disj_replay_cnt = 0U;
     uint64_t delegate_pc = atomic_load_explicit(&g_sptm_delegate_pc, memory_order_relaxed);
     bool fallback_delegated =
         (delegate_pc != 0ULL && elr_gl1 == delegate_pc) ||
@@ -225,19 +282,36 @@ static uint32_t preempted_pt_on_resume_exit(uint64_t tid, uint64_t elr_gl1, uint
         uint32_t d = o->depth;
         uint64_t expected_pc = (d > 0U && d <= PREEMPTED_PT_MAX_DEPTH) ? o->ret_pc[d - 1U] : 0ULL;
         bool still_delegated = expected_pc ? (elr_gl1 != expected_pc) : fallback_delegated;
-        if (still_delegated) return 0U;
         if (d > 1U) {
-            o->depth = d - 1U;
-            if (o->depth < PREEMPTED_PT_MAX_DEPTH) o->ret_pc[o->depth] = 0ULL;
-            atomic_store_explicit(&o->op, 0U, memory_order_release);
+            if (!still_delegated) {
+                o->depth = d - 1U;
+                if (o->depth < PREEMPTED_PT_MAX_DEPTH) o->ret_pc[o->depth] = 0ULL;
+                atomic_store_explicit(&o->op, 0U, memory_order_release);
+            }
             return 0U;
         }
+        if (op != 0U) {
+            t_ff_x0 = o->x0; t_ff_x1 = o->x1; t_ff_x2 = o->x2;
+            if ((op == 6U || op == 8U || op == 21U) && o->disj_valid) {
+                t_disj_replay_cnt = o->disj_cnt;
+                if (t_disj_replay_cnt > 0U) {
+                    memcpy(t_disj_replay_r, o->disj_r, (size_t)t_disj_replay_cnt * sizeof(uint64_t));
+                    memcpy(t_disj_replay_va, o->disj_va, (size_t)t_disj_replay_cnt * sizeof(uint64_t));
+                }
+                t_ff_replay_op = 0xfeU;
+            } else if (is_exact_replayable_sptm_op(op)) {
+                t_ff_replay_op = op;
+            }
+        }
+        if (still_delegated) return 0U;
         if (op != 0U) {
             *out_x0 = o->x0;
             *out_x1 = o->x1;
             *out_x2 = o->x2;
         }
         o->depth = 0U;
+        o->disj_valid = 0U;
+        o->disj_cnt = 0U;
         memset(o->ret_pc, 0, sizeof(o->ret_pc));
         atomic_store_explicit(&o->op, 0U, memory_order_relaxed);
         uint64_t exp = tid;
@@ -770,6 +844,16 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
         }
         uint32_t pop = vphone_hv_sptm_on_gexit(vphone_hv_t_cpu, tid, elr_gl1);
+        if (pop == 0xffU && t_ff_replay_op != 0U) {
+            pop = t_ff_replay_op;
+            if (pop != 0xfeU) {
+                vphone_hv_t_cpu->pending_x16 = pop;
+                vphone_hv_t_cpu->pending_x0 = t_ff_x0;
+                vphone_hv_t_cpu->pending_x1 = t_ff_x1;
+                vphone_hv_t_cpu->pending_x2 = t_ff_x2;
+            }
+            t_ff_replay_op = 0U;
+        }
         if (pop == 2U && vphone_hv_t_cpu->pending_x16 == 2ULL) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1;
             if (x1 < 0x0001000000000000ULL && vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
@@ -780,7 +864,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         } else if ((pop == 5U || pop == 7U) && vphone_hv_t_cpu->pending_x16 == pop) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1, x2 = vphone_hv_t_cpu->pending_x2;
             if (x1 < 0x0001000000000000ULL && vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
-                if (x2 >= 1ULL && x2 <= 2048ULL) {
+                if (x2 >= 1ULL && x2 <= 8192ULL) {
                     uint64_t kl1 = 0;
                     vphone_hv_publish_user_range(x0, x1, (uint32_t)x2, al1, &kl1, &kick_bcast, &tlbi_k, &tlbi_va);
                     kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, kl1);
@@ -822,7 +906,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         } else if ((pop == 6U || pop == 8U) && vphone_hv_t_cpu->pending_x16 == pop) {
             /* Each sptm_disjoint_op_t element is 24 bytes: root_pt_paddr@+0, vaddr@+8, pte_template@+16. */
             uint64_t x1 = vphone_hv_t_cpu->pending_x1, x2 = vphone_hv_t_cpu->pending_x2;
-            if (x2 >= 1ULL && x2 <= 256ULL && vphone_hv_valid_dram(x1, (size_t)(x2 * 24ULL))) {
+            if (x2 >= 1ULL && x2 <= 4096ULL && vphone_hv_valid_dram(x1, (size_t)(x2 * 24ULL))) {
                 const uint8_t *base = vphone_hv_g_ram + (x1 - vphone_hv_g_dram_base);
                 for (uint64_t i = 0; i < x2; i++) {
                     uint64_t r = 0, va = 0;
@@ -849,7 +933,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
              * each followed by num_mappings 24-byte sptm_disjoint_op_t entries. */
             uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1;
             bool ok = false;
-            if (x1 >= 1ULL && x1 <= 256ULL && vphone_hv_valid_dram(x0, (size_t)(x1 * 24ULL))) {
+            if (x1 >= 1ULL && x1 <= 4096ULL && vphone_hv_valid_dram(x0, (size_t)(x1 * 24ULL))) {
                 const uint8_t *base = vphone_hv_g_ram + (x0 - vphone_hv_g_dram_base);
                 uint64_t idx = 0;
                 ok = true;
@@ -885,29 +969,31 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
                 vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, x0, false, &tlbi_k, &tlbi_va);
             }
-        } else if (pop == 9U && vphone_hv_t_cpu->pending_x16 == 9ULL) {
-            /* SPTM_FUNCTIONID_CONFIGURE_SHAREDREGION(shared_region_ttep=x0, vaddr=x1, npages=x2) */
-            uint64_t x0 = vphone_hv_t_cpu->pending_x0;
-            vphone_shadow_bump_shared_l2_gen();
-            if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
-                atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
-                atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
-                kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
-                vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, x0, false, &tlbi_k, &tlbi_va);
-            }
-        } else if (pop == 10U && vphone_hv_t_cpu->pending_x16 == 10ULL) {
-            /* SPTM_FUNCTIONID_NEST_REGION(grand->ttep=x0, subord->ttep=x1, vaddr=x2, npages=x3) */
+        } else if ((pop == 9U || pop == 10U) && vphone_hv_t_cpu->pending_x16 == pop) {
+            /* SPTM ABI shifted op 9 <-> 10 between iOS 26.x and 27.1+:
+             * - NEST_REGION(grand_ttep=x0, subord_ttep=x1, vaddr=x2, npages=x3): x1 is DRAM PA [0x8_0000_0000..),
+             *   so ONLY x1 (subord shared_region) is a nested pmap — NEVER mark user pmap x0 as nested!
+             * - CONFIGURE_SHAREDREGION(shared_ttep=x0, vaddr=x1, npages=x2): x1 is shared-cache VA [0x1_8000_0000..0x3_0000_0000),
+             *   not DRAM PA, and x0 is the shared_region_ttep itself. */
             uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1, x2 = vphone_hv_t_cpu->pending_x2;
             if (vphone_hv_valid_dram(x1, VPHONE_PAGE_SZ)) {
                 atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x1)], 1, memory_order_release);
                 uint64_t sl2 = vphone_hv_guest_l1_to_l2(x1, x2);
                 if (sl2) vphone_shadow_mark_shared_l2(sl2);
                 vphone_shadow_bump_shared_l2_gen();
-            }
-            if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
-                atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
-                kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
-                vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, x0, false, &tlbi_k, &tlbi_va);
+                if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
+                    atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
+                    kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
+                    vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, x0, false, &tlbi_k, &tlbi_va);
+                }
+            } else {
+                vphone_shadow_bump_shared_l2_gen();
+                if (vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
+                    atomic_store_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
+                    atomic_fetch_add_explicit(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(x0)], 1, memory_order_release);
+                    kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, x0);
+                    vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, x0, false, &tlbi_k, &tlbi_va);
+                }
             }
         } else if (pop == 1U && vphone_hv_t_cpu->pending_x16 == 1ULL) {
             /* SPTM_FUNCTIONID_RETYPE: recycle freed shadow pages and invalidate cached L1/L2/L3 state. */
@@ -963,7 +1049,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 vphone_hv_publish_user_range(x0, sync_va, sync_np | VPHONE_VA_RING_TABLE_OP, al1, &kl1, &kick_bcast, &tlbi_k, &tlbi_va);
                 kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, kl1);
             }
-        } else if ((pop == 11U || pop == 14U || pop == 15U) && vphone_hv_t_cpu->pending_x16 == pop) {
+        } else if ((pop == 11U || pop == 14U || pop == 15U || pop == 42U) && vphone_hv_t_cpu->pending_x16 == pop) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0;
             vphone_shadow_bump_l3_dirty_gen();
             vphone_shadow_bump_shared_l2_gen();
@@ -978,6 +1064,16 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 }
                 vphone_hv_resync_active_roots_for_shootdown(vphone_hv_t_cpu->shadow, x0, is_nested, &tlbi_k, &tlbi_va);
             }
+        } else if (pop == 0xfeU) {
+            for (uint32_t k = 0U; k < t_disj_replay_cnt; k++) {
+                uint64_t r = t_disj_replay_r[k], va = t_disj_replay_va[k];
+                if (va && va < 0x0001000000000000ULL && vphone_hv_valid_dram(r, VPHONE_PAGE_SZ)) {
+                    uint64_t kl1 = 0;
+                    vphone_hv_publish_user_range(r, va, 1U, al1, &kl1, &kick_bcast, &tlbi_k, &tlbi_va);
+                    kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, kl1);
+                }
+            }
+            t_disj_replay_cnt = 0U;
         } else if (pop != 0U) {
             sptm_full_nested_resync(al1, &kick_bcast, &tlbi_k, &tlbi_va);
         }
@@ -1334,6 +1430,8 @@ int vphone_hv_trap_load_ext(const void *buf, size_t len) {
         g_preempted_pt_ops[i].x0 = v1->pt_x0[i];
         g_preempted_pt_ops[i].x1 = v1->pt_x1[i];
         g_preempted_pt_ops[i].x2 = v1->pt_x2[i];
+        g_preempted_pt_ops[i].disj_cnt = 0U;
+        g_preempted_pt_ops[i].disj_valid = 0U;
         if (st) {
             g_preempted_pt_ops[i].depth = st->pt_depth[i];
             memcpy(g_preempted_pt_ops[i].ret_pc, st->pt_ret_pc[i], sizeof(g_preempted_pt_ops[i].ret_pc));

@@ -698,6 +698,60 @@ static void test_concurrent_shadow_sync_and_invalidate(uint8_t *ram, vphone_shad
     for (uint32_t i = 0; i < k_threads; i++) assert(pthread_join(ths[i], NULL) == 0);
 }
 
+
+static void test_atomic_quiescent_tags_and_shared_unmapped_skip(uint8_t *ram, vphone_shadow_t *sh) {
+    uint64_t l1_p = k_dram_base + 0x120000ULL;
+    uint64_t l2_p = k_dram_base + 0x124000ULL;
+    uint64_t l3_p = k_dram_base + 0x128000ULL;
+    uint64_t data_p1 = k_dram_base + 0x12c000ULL;
+    uint64_t data_p2 = k_dram_base + 0x130000ULL;
+    uint64_t va = (3ULL << 36) | (2ULL << 14);
+
+    write_guest_pte(ram, l1_p, 3U, l2_p | 3ULL);
+    write_guest_pte(ram, l2_p, 0U, l3_p | 3ULL);
+    write_guest_pte(ram, l3_p, 2U, make_leaf_pte(data_p1, 7U));
+
+    vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[0];
+    memset(cpu, 0, sizeof(*cpu));
+    cpu->cpu_id = 0U;
+    cpu->shadow = sh;
+    cpu->gxf.normal_sprr_perm_el0 = k_sprr0_rw;
+    cpu->gxf.normal_sprr_perm_el1 = k_sprr1;
+    vphone_hv_t_cpu = cpu;
+
+    uint64_t fs_before = 0ULL, fs_mid = 0ULL, fs_after = 0ULL;
+    vphone_shadow_get_stats(sh, NULL, NULL, &fs_before, NULL, NULL, NULL, NULL);
+    bool tlbi = false;
+    uint64_t sr1 = vphone_hv_sync_cpu_shadow_full(cpu, l1_p, &tlbi);
+    assert(sr1 != 0ULL);
+    vphone_shadow_get_stats(sh, NULL, NULL, &fs_mid, NULL, NULL, NULL, NULL);
+    assert(fs_mid == fs_before + 1ULL);
+
+    write_guest_pte(ram, l3_p, 2U, make_leaf_pte(data_p2, 7U));
+    uint64_t kl1 = 0ULL, tva = 0ULL;
+    bool kb = false;
+    uint8_t tk = TLBI_NONE;
+    vphone_hv_publish_user_range(l1_p, va, 1U, l1_p, &kl1, &kb, &tk, &tva);
+
+    uint64_t sr2 = vphone_hv_sync_cpu_shadow_full(cpu, l1_p, &tlbi);
+    assert(sr2 == sr1);
+    assert(!tlbi);
+    vphone_shadow_get_stats(sh, NULL, NULL, &fs_after, NULL, NULL, NULL, NULL);
+    assert(fs_after == fs_mid);
+    assert((vphone_shadow_lookup_pte(sh, sr2, va) & 0x0000ffffffffc000ULL) == data_p2);
+
+    uint64_t shared_l1 = k_dram_base + 0x134000ULL;
+    uint64_t shared_l2 = k_dram_base + 0x138000ULL;
+    uint64_t shared_l3 = k_dram_base + 0x13c000ULL;
+    vphone_shadow_mark_shared_l2(shared_l2);
+    write_guest_pte(ram, shared_l1, 5U, shared_l2 | 3ULL);
+    write_guest_pte(ram, shared_l2, 0U, shared_l3 | 3ULL);
+    write_guest_pte(ram, shared_l3, 0U, make_leaf_pte(data_p1, 7U));
+    bool sh_tlbi = false;
+    uint64_t span_start = (5ULL << 36) - VPHONE_PAGE_SZ;
+    assert(vphone_shadow_apply_shared_range(sh, shared_l1, span_start, 2U, ~0ULL, ~0ULL, &sh_tlbi, NULL));
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     uint8_t *ram = calloc(1U, (size_t)k_dram_size);
@@ -719,6 +773,7 @@ int main(void) {
     test_sptm_preempted_pt_resume_27_2();
     test_preempted_disjoint_af_resync(ram, sh);
     test_apply_published_range_nl3_overflow_bumps_shared_l2_gen(ram, sh);
+    test_atomic_quiescent_tags_and_shared_unmapped_skip(ram, sh);
 
     vphone_shadow_destroy(sh);
     free(ram);
