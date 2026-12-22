@@ -327,10 +327,11 @@ extension VPhoneVirtualMachine {
     }
 
     nonisolated func unlinkControlSocket() {
-        controlSocket.withLock { entry in
-            entry?.unlinkIfUnchanged()
-            entry = nil
+        let entry = controlSocket.withLock { entry -> VPhoneUnixSocket.BoundPath? in
+            defer { entry = nil }
+            return entry
         }
+        entry?.unlinkIfUnchanged()
     }
 
     /// A guest that stops by itself (PSCI SYSTEM_OFF) ends the process in

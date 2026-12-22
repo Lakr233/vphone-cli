@@ -104,4 +104,35 @@ struct UnixSocketTests {
         VPhoneUnixSocket.removeStale(at: path)
         #expect(!FileManager.default.fileExists(atPath: path))
     }
+
+    @Test func `BoundPath chmodIfUnchanged sets mode on the socket and never follows a replacement symlink`() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vphone-sock-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let socketPath = dir.appendingPathComponent("vphone.sock").path
+        try #require(socketPath.utf8.count < 104)
+
+        let server = try bindListener(at: socketPath)
+        let entry = try #require(VPhoneUnixSocket.BoundPath(socketPath))
+        #expect(entry.chmodIfUnchanged(0o600) == 0)
+
+        var sockInfo = stat()
+        try #require(lstat(socketPath, &sockInfo) == 0)
+        #expect((sockInfo.st_mode & 0o777) == 0o600)
+
+        close(server)
+        unlink(socketPath)
+
+        let victim = dir.appendingPathComponent("victim")
+        try Data("keep".utf8).write(to: victim)
+        try #require(chmod(victim.path, 0o644) == 0)
+        try #require(symlink(victim.path, socketPath) == 0)
+
+        #expect(entry.chmodIfUnchanged(0o600) == ENOENT)
+        var victimInfo = stat()
+        try #require(lstat(victim.path, &victimInfo) == 0)
+        #expect((victimInfo.st_mode & 0o777) == 0o644)
+    }
 }

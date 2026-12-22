@@ -66,8 +66,9 @@ extension VPhoneHostAutomationServer {
             close(fd)
             return false
         }
-        guard chmod(socketPath, 0o600) == 0 else {
-            print("[hostctl] chmod failed: \(String(cString: strerror(errno)))")
+        let chmodError = entry.chmodIfUnchanged(0o600)
+        guard chmodError == 0 else {
+            print("[hostctl] chmod failed: \(String(cString: strerror(chmodError)))")
             entry.unlinkIfUnchanged()
             close(fd)
             return false

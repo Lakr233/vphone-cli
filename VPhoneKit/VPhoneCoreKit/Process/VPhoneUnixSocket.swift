@@ -34,10 +34,24 @@ public enum VPhoneUnixSocket {
             }
         }
 
-        public func unlinkIfUnchanged() {
+        private func matchesPath() -> Bool {
             var info = stat()
-            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK,
-                  info.st_dev == device, info.st_ino == inode else { return }
+            return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK
+                && info.st_dev == device && info.st_ino == inode
+        }
+
+        /// Sets socket permissions without following symlinks and confirms the
+        /// path still names this bound socket. Returns `0` on success or a
+        /// POSIX errno if the entry was replaced or `lchmod` failed.
+        public func chmodIfUnchanged(_ mode: mode_t) -> Int32 {
+            guard matchesPath() else { return ENOENT }
+            guard lchmod(path, mode) == 0 else { return errno }
+            guard matchesPath() else { return ENOENT }
+            return 0
+        }
+
+        public func unlinkIfUnchanged() {
+            guard matchesPath() else { return }
             _ = Darwin.unlink(path)
         }
     }
