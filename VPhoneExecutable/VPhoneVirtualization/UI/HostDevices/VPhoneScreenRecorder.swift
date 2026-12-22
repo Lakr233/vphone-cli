@@ -28,7 +28,7 @@ class VPhoneScreenRecorder {
     private var videoInput: AVAssetWriterInput?
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
     private var timer: Timer?
-    private var frameCount: Int64 = 0
+    private var timeline = VPhoneRecordingTimeline()
     private var outputURL: URL?
     private var captureSource: VPhoneHypervisorBackend?
     private var didLogCaptureFailure = false
@@ -57,6 +57,7 @@ class VPhoneScreenRecorder {
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         input.expectsMediaDataInRealTime = true
+        input.mediaTimeScale = VPhoneRecordingTimeline.mediaTimeScale
 
         let bufferAttrs: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -70,13 +71,13 @@ class VPhoneScreenRecorder {
 
         writer.add(input)
         writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
+        writer.startSession(atSourceTime: CMTime(value: 0, timescale: VPhoneRecordingTimeline.mediaTimeScale))
 
         self.writer = writer
         videoInput = input
         self.adaptor = adaptor
         captureSource = source
-        frameCount = 0
+        timeline = VPhoneRecordingTimeline()
         didLogCaptureFailure = false
 
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) {
@@ -181,8 +182,9 @@ class VPhoneScreenRecorder {
             }
             return
         }
+        let capturedAt = DispatchTime.now().uptimeNanoseconds
         didLogCaptureFailure = false
-        appendFrame(from: adaptor, cgImage: cgImage)
+        appendFrame(from: adaptor, cgImage: cgImage, capturedAt: capturedAt)
     }
 
     func captureStillImage(from view: NSView) async throws -> CGImage {
@@ -192,8 +194,9 @@ class VPhoneScreenRecorder {
         return cgImage
     }
 
-    private func appendFrame(from adaptor: AVAssetWriterInputPixelBufferAdaptor, cgImage: CGImage) {
-        guard let input = videoInput, input.isReadyForMoreMediaData else { return }
+    private func appendFrame(from adaptor: AVAssetWriterInputPixelBufferAdaptor, cgImage: CGImage, capturedAt: UInt64) {
+        guard let input = videoInput, input.isReadyForMoreMediaData,
+              let time = timeline.presentationTime(for: capturedAt) else { return }
         guard let pool = adaptor.pixelBufferPool else { return }
 
         var pixelBuffer: CVPixelBuffer?
@@ -217,9 +220,13 @@ class VPhoneScreenRecorder {
         }
         CVPixelBufferUnlockBaseAddress(pb, [])
 
-        let time = CMTime(value: frameCount, timescale: 30)
-        adaptor.append(pb, withPresentationTime: time)
-        frameCount += 1
+        if adaptor.append(pb, withPresentationTime: time) {
+            let isFirstFrame = timeline.firstCaptureUptimeNanoseconds == nil
+            timeline.didAppend(at: capturedAt)
+            if isFirstFrame, let outputURL {
+                print("[record] first frame - uptime_ns=\(capturedAt) file=\(outputURL.path)")
+            }
+        }
     }
 
     private func resolveCaptureSource(for view: NSView) throws -> VPhoneHypervisorBackend {
