@@ -22,6 +22,7 @@ struct VPhoneFirmwareOTAPreflightCommand: ParsableCommand {
 
     func run() throws {
         let bundle = try lib.library.bundle(named: name)
+        try bundle.requireLocalDisk(for: "an OTA update")
         func call(_ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
             try VPhoneFirmwareOTACommand.guestCall(bundle, method, params, timeout: 15,
                                                    note: "Run ota-preflight while the source is running and responsive.")

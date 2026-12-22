@@ -28,7 +28,7 @@ extension VPhoneBootCommand {
         return try VPhoneVirtualMachine.Options(
             configURL: config,
             nvramURL: manifest.resolve(path: manifest.nvramStorage, in: vmDir),
-            diskURL: manifest.resolve(path: manifest.diskImage, in: vmDir),
+            disk: VPhoneMachineDisk(of: VPhoneBundle(url: vmDir, manifest: manifest)),
             cpuCount: Int(manifest.cpuCount),
             memorySize: manifest.memorySize,
             minimumMemorySize: manifest.minimumMemorySize,

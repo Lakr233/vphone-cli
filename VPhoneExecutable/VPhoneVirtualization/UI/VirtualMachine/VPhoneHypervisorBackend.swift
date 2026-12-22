@@ -86,6 +86,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     let isBalloonEnabled: Bool
     let isACPowerOnly: Bool
     let isDFU: Bool
+    let hasRemoteDisk: Bool
 
     private struct SessionHandle: @unchecked Sendable {
         let raw: OpaquePointer
@@ -132,11 +133,18 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         isBalloonEnabled = balloonEnabled
         isACPowerOnly = !options.hasInternalBattery
         isDFU = options.isDFU
+        hasRemoteDisk = options.disk.isRemote
         memoryMB = options.memorySize / (1024 * 1024)
 
         let bundleURL = options.configURL.deletingLastPathComponent()
         let bundle = VPhoneBundle(url: bundleURL, manifest: manifest)
-        let fwDir = VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundleURL)
+        let fwDir = VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundle)
+        if options.disk.isRemote {
+            // A snapshot restore below empties hv-fw, which here is not ours.
+            guard !options.isDFU, options.snapshotLoadDir == nil else {
+                throw BackendError.createFailed("DFU boots and warm snapshots need a local disk image")
+            }
+        }
         if !options.isDFU && options.snapshotLoadDir == nil {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         } else if options.snapshotLoadDir != nil {
@@ -177,7 +185,16 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
         var cfg = vphone_hv_config_t()
         cfg.fw_dir = own(fwDir.path)
-        cfg.disk_path = own(options.diskURL.path)
+        switch options.disk {
+        case let .image(url):
+            cfg.disk_path = own(url.path)
+        case let .remote(disk):
+            cfg.disk_path = own(disk.url)
+            cfg.disk_io.reconnect_timeout_s = disk.reconnectTimeoutSeconds
+            cfg.disk_io.cache_path = own(disk.cacheFile.path)
+            cfg.disk_io.cache_mb = disk.cacheMegabytes
+            cfg.disk_io.volume_epoch = own(disk.cacheEpoch)
+        }
         cfg.nvram_path = own(options.nvramURL.path)
         cfg.sep_rom_path = own(resolvedSEPRom?.path)
         cfg.sep_storage_path = own(options.sepStorageURL.path)
@@ -303,6 +320,19 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             free(ptr)
         }
         ownedCStrings.removeAll()
+    }
+
+    /// What `vphone-hv` exits with when a remote disk lacks writes the guest
+    /// was told are done, as the standalone hypervisor does.
+    static let lostDiskWritesExitCode: Int32 = 3
+
+    /// Whether the last session's remote disk could not be written back. Known
+    /// once `destroy` has returned; says so on the console.
+    static func lostDiskWrites() -> Bool {
+        let error = vphone_hv_last_disk_error()
+        guard error != 0 else { return false }
+        print("[vphone] DATA LOSS: the remote disk lacks the guest's last writes: \(String(cString: strerror(error)))")
+        return true
     }
 
     var isRunning: Bool {

@@ -101,7 +101,7 @@ class VPhoneVirtualMachine: NSObject {
     struct Options {
         var configURL: URL
         var nvramURL: URL
-        var diskURL: URL
+        var disk: VPhoneMachineDisk
         var cpuCount: Int = 8
         var memorySize: UInt64 = 8 * 1024 * 1024 * 1024
         var minimumMemorySize: UInt64?
@@ -444,8 +444,10 @@ class VPhoneVirtualMachine: NSObject {
         guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: options.configURL) else {
             throw VPhoneManifestError.loadFailed(path: options.configURL.path)
         }
-        guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: options.diskURL) else {
-            throw VPhoneVirtualMachineError.diskNotFound(options.diskURL.path)
+        if case let .image(image) = options.disk {
+            guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: image) else {
+                throw VPhoneVirtualMachineError.diskNotFound(image.path)
+            }
         }
         for url in [options.nvramURL, options.sepStorageURL] {
             try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: url)

@@ -60,6 +60,11 @@ struct VPhoneVirtualMachineLaunchCommand: ParsableCommand {
         }
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
+        if bundle.manifest.hasRemoteDisk {
+            try VPhoneBootCommand(config: bundle.configURL, dfu: dfu).requireDiskSupport(of: bundle)
+            // Before anything is written or a detached child is started.
+            try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
+        }
         let launchLock: VPhoneMachineLaunchLock?
         do {
             launchLock = try VPhoneMachineLaunchLock(directory: bundle.url, inherited: inheritedLaunchLock)
@@ -248,12 +253,17 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
         files and control socket, and for the 'vm launch' that started it to release its launch lock, \
         so an immediate 'vm launch' is not refused; if such a process, the control socket or the \
         launch lock is still there it exits 1 naming it.
+
+        A VM with a remote disk writes back what its server has not confirmed before it exits, \
+        which can take as long as its NBD timeout. SIGKILL before that loses those writes, so \
+        for such a VM --timeout defaults to the NBD timeout plus 20 seconds.
         """,
     )
 
     @OptionGroup var lib: VPhoneLibraryOption
     @Argument(help: "VM name") var name: String?
-    @Option(name: .shortAndLong, help: "Seconds to wait for graceful shutdown before SIGKILL") var timeout: Int = 20
+    @Option(name: .shortAndLong, help: "Seconds to wait for graceful shutdown before SIGKILL (default 20, more with a remote disk)")
+    var timeout: Int?
 
     // The release wait after the stop, by SIGINT or SIGKILL: at most 30 sleeps
     // of 0.1 s for the machine's processes to exit and release the state files,
@@ -270,8 +280,12 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
         // it must be the bundle's own disk: a plain name inside the bundle and
         // a regular file, never a symbolic link to something shared like
         // /dev/null.
-        let disk = try bundle.manifest.resolve(path: bundle.manifest.diskImage, in: bundle.url)
-        guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: disk) else {
+        // With a remote disk it is the disk's cache, which a machine that has
+        // not started yet lacks; its VM process is found by its --config.
+        let timeout = self.timeout ?? 20 + (bundle.manifest.remoteDisk?.reconnectTimeoutSeconds ?? 0)
+        let disk = try bundle.manifest.resolve(path: VPhoneBundleActivity.diskFileName(of: bundle), in: bundle.url)
+        let hasDiskFile = try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: disk)
+        guard hasDiskFile || bundle.manifest.hasRemoteDisk else {
             print("\(name): not running")
             return
         }
@@ -280,7 +294,7 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
         // before each signal, so a PID reused by another program meanwhile is
         // not taken for the VM.
         func holders() -> (machine: [VPhoneProcessHolder], others: [VPhoneProcessHolder]) {
-            guard let r = try? VPhoneProcessRunner.runCapturing(
+            guard hasDiskFile, let r = try? VPhoneProcessRunner.runCapturing(
                 URL(fileURLWithPath: "/usr/sbin/lsof"),
                 ["-t", "--", disk.path],
             ) else { return ([], []) }
