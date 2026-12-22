@@ -1299,6 +1299,64 @@ static void test_cache_trust(void) {
     fake_store_free(&st);
 }
 
+/* The epoch alone names the contents: how the volume is reached may change between runs and during one. */
+static void test_cache_endpoints(void) {
+    fake_store_t st;
+    fake_store_init(&st, sizeof(g_cbuf));
+    store_set(&st, 1U);
+    fake_server_t *a = fake_server_start(&st, tmp_path("ea.sock"), FAKE_FLAGS_ALL, 0U);
+    fake_server_t *b = fake_server_start(&st, tmp_path("eb.sock"), FAKE_FLAGS_ALL, 0U);
+    char ab[600], ba[600], renamed[300];
+    snprintf(ab, sizeof(ab), "%s,%s", a->url, b->url);
+    snprintf(ba, sizeof(ba), "%s,%s", b->url, a->url);
+    const char *q = strchr(b->url, '?');
+    CHECK(q != NULL, "server URL without a query");
+    snprintf(renamed, sizeof(renamed), "nbd+unix:///fresh-name%s", q);
+    const char *cache = tmp_path("endpoints.cache");
+    (void)unlink(cache);
+    vphone_blkio_options_t o = { .cache_path = cache, .cache_mb = 8U, .volume_epoch = "vol/1", .no_memory_cache = true };
+
+    cache_fill(ab, &o, false, 1U);
+    uint64_t reads = st.reads;
+    cache_fill(ab, &o, true, 1U);
+    cache_fill(ba, &o, true, 1U);
+    cache_fill(a->url, &o, true, 1U);
+    cache_fill(renamed, &o, true, 1U);
+    CHECK(st.reads == reads, "warm cache still read from a server");
+
+    /* Lose the first endpoint, and what it had not flushed, in the middle of a run that writes over
+     * cached blocks. The cache must hold what the volume holds, then and in the next run. */
+    vphone_blkio_t *e = open_engine(ab, &o);
+    CHECK(stats(e).cache_warm, "not warm before the failover");
+    static uint8_t w[4096];
+    uint32_t before = atomic_load(&b->accepted);
+    for (uint64_t off = 0, i = 0; off < sizeof(g_cbuf); off += 65536U, i++) {
+        pattern(w, off, sizeof(w), 2U);
+        CHECK(io(e, VPHONE_BLKIO_WRITE, off, w, sizeof(w)) == 0, "write");
+        if (i == 20U) fake_server_kill(a, true, true);
+    }
+    CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "flush");
+    CHECK(atomic_load(&b->accepted) > before, "second endpoint never used");
+    for (uint64_t off = 0; off < sizeof(g_cbuf); off += 65536U) {
+        CHECK(io(e, VPHONE_BLKIO_READ, off, g_cbuf, 8192U) == 0, "read");
+        CHECK(has_pattern(g_cbuf, off, 4096U, 2U) && has_pattern(g_cbuf + 4096U, off + 4096U, 4096U, 1U), "stale data at %llu", off);
+        CHECK(has_pattern(st.stable + off, off, 4096U, 2U), "volume lacks the write at %llu", off);
+    }
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    fake_server_revive(a);
+    reads = st.reads;
+    cache_fill(ba, &o, true, 2U);
+    cache_fill(ab, &o, true, 2U);
+    CHECK(st.reads == reads, "the cache did not survive the failover");
+
+    store_set(&st, 3U);
+    o.volume_epoch = "vol/2";
+    cache_fill(ab, &o, false, 3U);
+    fake_server_stop(a);
+    fake_server_stop(b);
+    fake_store_free(&st);
+}
+
 static void test_cache_eviction(void) {
     fake_store_t st;
     fake_store_init(&st, sizeof(g_cbuf));
@@ -1515,7 +1573,7 @@ static const struct { const char *name; void (*fn)(void); } k_tests[] = {
     T(stress_failover), T(stress_multi_conn), T(stress_server_flags), T(flush_waits), T(flush_survives_server_crash),
     T(barrier_order), T(barrier_is_flush), T(flush_passes_trims), T(trims_fill_the_buffer), T(trim_order_across_reconnect),
     T(close_waits_for_trims), T(trims_end_with_the_engine), T(acked_but_unflushed_is_replayed), T(outage_gives_up),
-    T(close_during_outage), T(failover), T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_eviction),
+    T(close_during_outage), T(failover), T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_endpoints), T(cache_eviction),
     T(read_ahead), T(boot_set), T(trace_and_injection), T(qemu_nbd),
 };
 
