@@ -272,7 +272,11 @@ int vphone_pci_quiesce_workers(vphone_pci_bus_t *bus) {
         vphone_pci_resume_workers(bus);
         return -1;
     }
-    return vphone_pci_flush_blk(bus);
+    vphone_pci_dev_t *blk = &bus->slots[VPHONE_PCI_SLOT_BLK];
+    if (blk->attached && blk->kind == DEV_KIND_BLK) {
+        return vphone_pci_flush_blk(bus);
+    }
+    return 0;
 }
 
 void vphone_pci_resume_workers(vphone_pci_bus_t *bus) {
