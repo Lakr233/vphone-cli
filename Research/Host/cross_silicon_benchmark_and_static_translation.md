@@ -33,9 +33,11 @@ Startup probing (`probe_scxtnum1()`) installs a temporary `VBAR_EL1` UNDEF guard
 | **Apple M5 Pro** | `18c (6S+12P)` | 1 | 1 | 1 | 1 | **1** | **`guest_ttbr0_el1`** — rewrites `MRS TTBR0_EL1` → `MRS SCXTNUM_EL1` (**`ttbr0_rd = 0`**, -100%) |
 | **Apple M6** | `12c (2S+4P+6E)` | 1 | **0** | 1 | 1 | **1** | **`SPRR_PERM_EL1`** — restores zero-trap `MRS SPRR_PERM_EL1` where `AMAIR_EL1` is blocked (**`-37.6k` to `-40.4k s3_hvc`/boot**, -34% to -36%) |
 
-Snapshot format was bumped (`VPHONE_SNAP_VERSION = 8`, `VPHONE_SNAP_HW_SCXTNUM1 = 1 << 6`) and `aot_current_hw_mask()` includes `SCXTNUM_EL1` so AOT caches (`VPHONE_AOT_ABI_VER = 2`) and snapshots never cross-contaminate across silicon generations.
+Snapshot format was bumped (`VPHONE_SNAP_VERSION = 8`, `VPHONE_SNAP_HW_SCXTNUM1 = 1 << 6`) and `aot_current_hw_mask()` includes `SCXTNUM_EL1` so AOT caches (`VPHONE_AOT_ABI_VER`, now 4) and snapshots never cross-contaminate across silicon generations.
 
 Version 9 also saves `SMCR_EL1` and `TPIDR2_EL0` of every vCPU. Without `SMCR_EL1` a restored guest runs with `EZT0 = 0` and its kernel panics on the next ZT0 access (`SME exception from kernel`, `esr=0x76000004`, issue #1183). Older snapshots do not hold these values, so they are refused at load and have to be saved again.
+
+Version 10 moves the fast-state slots of 2.9 from 32 to 64 bytes. The stubs that index them are part of the saved guest memory, so a snapshot from an older build is refused too.
 
 ### 2.2 Multi-ISA Shadow Static Binary Translator (`vphone_hv_xlat.{h,c}`, `vphone_hv_shadow.c`)
 
@@ -90,9 +92,14 @@ On macOS 27+ (weak-linked via `__builtin_available(macOS 27.0, *)`, preserving `
 
 ### 2.9 Host-Maintained Per-vCPU Fast-State Caves & Guest-EL1 Inline Trampolines (`vphone_hv_boot.c`, `vphone_hv_vcpu.c`, `vphone_hv_trap.c`)
 
-Hardware probing confirmed that non-context debug registers (`DBGBVR0..3`, `DBGWVR0..3`) sign-extend bit 47 and cannot store arbitrary 64-bit registers. Instead, `vphone-hv` reserves a host-maintained 2 KiB per-vCPU fast-state table (`vphone_hv_fast_vcpu_t[64]`: `cur_sprr0`, `normal_sprr0`, `guest_ttbr0`, `s3_c15_c3_0`) in `kc_rx` and `sptm_rx` trailing zero caves (synced on init, snapshot restore `VPHONE_SNAP_VERSION = 8`, `sync_hw_sprr`, `GENTER`/`GEXIT`, `TTBR0_EL1` write, and `S3_6_c15_c3_0` write) and emits flag-preserving Guest-EL1 inline stubs (`MPIDR_EL1 & 0x3f` indexed):
+Hardware probing confirmed that non-context debug registers (`DBGBVR0..3`, `DBGWVR0..3`) sign-extend bit 47 and cannot store arbitrary 64-bit registers. Instead, `vphone-hv` reserves a host-maintained per-vCPU fast-state table (`vphone_hv_fast_vcpu_t[VPHONE_MAX_AP_CPUS]`, 64 bytes a slot: `cur_sprr0`, `normal_sprr0`, `guest_ttbr0`, `s3_c15_c3_0`, `cur_sprr1`) in `kc_rx` and `sptm_rx` trailing zero caves (synced on init, snapshot restore, `sync_hw_sprr`, `GENTER`/`GEXIT`, `TTBR0_EL1` write, and `S3_6_c15_c3_0` write) and emits flag-preserving Guest-EL1 inline stubs (`MPIDR_EL1 & 0x3f` indexed):
 - **All silicon (M3–M6)**: eliminates **`100%` of `MRS S3_6_c15_c3_0` traps** (`1.03M → 0` on M5 Pro, `988k → 0` on M3 Ultra).
 - **M3 Ultra (`scxtnum0=0, scxtnum1=0`)**: eliminates **`100%` of `MRS TTBR0_EL1` traps (`528.7k → 0`)**, **`96.2%` of EL1 `MRS S3_6_c15_c1_5` traps (`3.02M → 115.8k`)**, and replaces `HVC #0x5058` at `el0_ec0_hook_va` with a 38-instruction Guest-EL1 inline trampoline (`AT S1E0R` + `PAR_EL1` + `LDTR` match `0xd53ef1a0` → write `normal_sprr0` from `kc_fast_state[cpu_id]` → `BL ml_sign_state; B el0_ec0_ret`), eliminating **`97.1%` of M3 Ultra's EL0 `SPRR_PERM_EL0` exits (`17.82M → 515.9k`)** with zero panics across all 34 compatible OS 18–27 firmwares.
+- **M2 (`hv_gic` without `AFSR0_EL1` or `MDCCINT_EL1`)**: `AMAIR_EL1` backs `ASPSR_GL1` (`vphone_hv_amair_backs_aspsr()`), so `MRS`/`MSR ASPSR_GL1` no longer exit. `SPRR_PERM_EL1` loses that register and is read from `cur_sprr1` instead, by `kc_rx` stubs and the `sptm_rx` leaf getter.
+- **`MSR S3_6_c15_c3_0` in SPTM, all silicon**: the leaf setter (`BTI C; MSR S3_6_c15_c3_0, X0; RET`) compares `X0` with the slot over all 64 bits, returns when it is unchanged, and executes the original `HVC` only when it differs. It keeps `X0` and `NZCV` and uses no guest watchpoint register.
+- **Small caves**: when an image's trailing zero cave cannot hold every stub, the stub count is halved until it fits, with a `[VMM] WARN:` line. Sites without a stub keep trapping.
+
+Before the last three, one heavy app launch on an M2 host took about 7.8M `ASPSR_GL1`, 6.1M `SPRR_PERM_EL1` and 465k `S3_6_c15_c3_0` exits. Counts after them have not been measured yet.
 
 ### 2.10 Time-Bounded 20 µs Post-I/O VirtIO-blk Poll (`vphone_hv_pci_blk.c`, `vphone_hv_qos.c`)
 

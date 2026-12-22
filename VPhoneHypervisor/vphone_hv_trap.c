@@ -434,11 +434,13 @@ static inline void set_aspsr_gl1(hv_vcpu_t vcpu, vphone_hv_gxf_state_t *gxf, uin
     gxf->s3_shadow[6][10][4] = v;
     if (vphone_hv_g_has_afsr0) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_AFSR0_EL1, v & 0xffffffffULL);
     else if (vphone_hv_g_has_mdccint) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_MDCCINT_EL1, v & 0xffffffffULL);
+    else if (vphone_hv_amair_backs_aspsr()) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_AMAIR_EL1, v & 0xffffffffULL);
 }
 
 static inline uint64_t get_aspsr_gl1(hv_vcpu_t vcpu, const vphone_hv_gxf_state_t *gxf) {
     if (vphone_hv_g_has_afsr0) { uint64_t v = 0; hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_AFSR0_EL1, &v); return v; }
     if (vphone_hv_g_has_mdccint) { uint64_t v = 0; hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_MDCCINT_EL1, &v); return v; }
+    if (vphone_hv_amair_backs_aspsr()) { uint64_t v = 0; hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_AMAIR_EL1, &v); return v & 0xffffffffULL; }
     return gxf->s3_shadow[6][10][4];
 }
 
@@ -454,7 +456,7 @@ static inline void sync_hw_sprr(hv_vcpu_t vcpu, vphone_hv_gxf_state_t *gxf) {
         gxf->hw_sprr0 = s0;
     }
     if (s1 != gxf->hw_sprr1) {
-        if (vphone_hv_g_has_amair) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_AMAIR_EL1, s1);
+        if (vphone_hv_amair_backs_sprr1()) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_AMAIR_EL1, s1);
         else if (vphone_hv_scxt1_backs_sprr1()) {
             if (__builtin_available(macOS 15.2, *)) hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_SCXTNUM_EL1, s1);
         }

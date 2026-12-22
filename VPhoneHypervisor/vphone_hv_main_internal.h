@@ -71,6 +71,8 @@ typedef struct {
     uint64_t normal_sprr0;  /* +0x08: normal_sprr_perm_el0 */
     uint64_t guest_ttbr0;   /* +0x10: guest_ttbr0_el1 */
     uint64_t s3_c15_c3_0;   /* +0x18: s3_shadow[6][3][0] */
+    uint64_t cur_sprr1;     /* +0x20: guarded ? sprr_perm_el1 : normal_sprr_perm_el1 */
+    uint64_t pad[3];        /* +0x28..0x3f: 64B cacheline stride (lsl #6) */
 } vphone_hv_fast_vcpu_t;
 
 #define VPHONE_FAST_STATE_SZ ((size_t)VPHONE_MAX_AP_CPUS * sizeof(vphone_hv_fast_vcpu_t))
@@ -111,12 +113,20 @@ extern bool vphone_hv_g_has_host_tlbi;
 extern bool vphone_hv_g_host_tlbi_all;
 extern bool vphone_hv_g_hw_regs_probed;
 
+static inline bool vphone_hv_amair_backs_aspsr(void) {
+    return !vphone_hv_g_has_afsr0 && !vphone_hv_g_has_mdccint && vphone_hv_g_has_amair;
+}
+
+static inline bool vphone_hv_amair_backs_sprr1(void) {
+    return vphone_hv_g_has_amair && !vphone_hv_amair_backs_aspsr();
+}
+
 static inline bool vphone_hv_scxt1_backs_sprr1(void) {
-    return vphone_hv_g_has_dbg45 && vphone_hv_g_has_scxtnum1 && !vphone_hv_g_has_amair;
+    return vphone_hv_g_has_dbg45 && vphone_hv_g_has_scxtnum1 && !vphone_hv_amair_backs_sprr1();
 }
 
 static inline bool vphone_hv_scxt1_backs_ttbr0(void) {
-    return vphone_hv_g_has_dbg45 && vphone_hv_g_has_scxtnum1 && vphone_hv_g_has_amair;
+    return vphone_hv_g_has_dbg45 && vphone_hv_g_has_scxtnum1 && vphone_hv_amair_backs_sprr1();
 }
 uint32_t vphone_hv_snap_current_hw_regs_mask(void);
 extern atomic_int vphone_hv_g_use_sep, vphone_hv_g_wd_fired, vphone_hv_g_clean_exit, vphone_hv_g_reboot_requested, vphone_hv_g_sep_ie_pulsed, vphone_hv_g_sptm_rewritten;
@@ -194,6 +204,7 @@ static inline void vphone_hv_sync_fast_vcpu_state(uint32_t cpu_id, const vphone_
         .normal_sprr0 = gxf->normal_sprr_perm_el0,
         .guest_ttbr0  = gxf->guest_ttbr0_el1,
         .s3_c15_c3_0  = gxf->s3_shadow[6][3][0],
+        .cur_sprr1    = gxf->guarded ? gxf->sprr_perm_el1 : gxf->normal_sprr_perm_el1,
     };
     uint64_t off = (uint64_t)cpu_id * sizeof(vphone_hv_fast_vcpu_t);
     uint64_t kpa = vphone_hv_g_active_vctx->kc_fast_state_pa;
