@@ -56,6 +56,28 @@ attached in DFU mode; it is required so the state stays complete.
 DFU boots and warm snapshots read the image as a file in the hypervisor, and
 are refused.
 
+## Identity
+
+A machine generates two values for itself, both in `config.plist`: the ECID
+(`machineIdentifier`) and the MAC address. The guest derives everything else
+from the ECID. On a remote disk they are also in `MachineState/identity.plist`,
+which is what moves to another Mac.
+
+`VPhoneMachineIdentity.settle` runs before the VM is built. It writes the record
+to a temporary file in `MachineState`, syncs it, renames it and syncs the
+directory, and only then writes `config.plist`:
+
+| Interrupted | Next start |
+| --- | --- |
+| Before the rename | No identity anywhere, no guest ran: a new one is made |
+| Between the rename and `config.plist`, or `config.plist` lost in a power loss | The record is adopted |
+| Later | Both agree |
+
+Where both have a value and the values differ, the start is refused. So is an
+unreadable record, which is never treated as a missing one. `vm create` without
+`--keep-identity` moves an old record aside before `config.plist` exists, so
+that no interruption leaves a new machine that would adopt it.
+
 ## Stopping
 
 A guest that powers itself off used to end `vphone-hv` with `exit` from the
@@ -73,17 +95,23 @@ replaces `Disk.img` as the file by which a running machine is recognised.
 | Case | What prevents it |
 | --- | --- |
 | Changed epoch, or none | The engine compares the epoch and never trusts an empty one |
-| Same epoch, other export | The epoch the engine gets is a SHA-256 of the URL and the caller's epoch |
 | Killed VM, host crash | The cache is durably dirty from before the first request until a clean close |
 | A run that could not open the cache | It removes the file, or does not open the disk |
-| `vm storage` with another URL or epoch | It deletes the cache before it writes the manifest |
+| `vm storage` with another epoch, or a disk without one | It deletes the cache before it writes the manifest |
 
 `cache_trust` in `VPhoneHypervisor/Tests/BlkioTests.c` changes the volume
 behind the engine for each engine case and compares every block read.
 `RemoteDiskMachineTests` covers the host side.
 
-What nothing here can detect is a volume that was written elsewhere under an
-unchanged epoch. That is the caller's part of the contract.
+The epoch is passed to the engine as it is, and the URL is not part of the
+comparison. Storage systems hand out a fresh export name for every attachment,
+so a cache tied to the URL would never be warm. `cache_endpoints` covers another
+export name, both orders of two endpoints, and an endpoint lost during a run
+together with its unflushed writes.
+
+The rest is the caller's part of the contract: the epoch names the volume and
+its write generation. Nothing here can detect an epoch that is used for another
+volume or that did not change when the volume was written elsewhere.
 
 ## Deleting
 

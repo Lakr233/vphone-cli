@@ -30,12 +30,12 @@ vphone-cli vm create phone1 \
   --skip-first-boot --cpu 4 --memory 6144
 ```
 
-- `--from-manifest` is the template's `config.plist`. The machine takes its settings, with a new identity at its first start, as a clone with `--new-identity` does.
+- `--from-manifest` is the template's `config.plist`. The machine takes its settings and, unless you [keep an identity](#move-it-to-another-mac), becomes a new device at its first start, as a clone with `--new-identity` does.
 - `--nbd-timeout`, 60 to 600 seconds, is how long the guest's disk waits for a server that went away. After that the disk fails for good.
 - Two addresses of one volume are separated by a comma: `nbd://192.0.2.10/phone1,nbd://192.0.2.11/phone1`.
 - Nothing is copied, downloaded or booted. If the command fails, the folder is as it was.
 
-`--json` prints the new machine, including `missing_records` for recommended files that were not there.
+`--json` prints the new machine, including `identity_kept`, and `missing_records` for recommended files that were not there.
 
 Start, stop and list the machine as any other. `vm stop` waits up to the NBD timeout plus 20 seconds, because the machine first writes back what the server has not confirmed. Killing it earlier loses those writes. If they cannot be written, the machine says `DATA LOSS` and exits with 3.
 
@@ -43,12 +43,12 @@ Start, stop and list the machine as any other. `vm stop` waits up to the NBD tim
 
 What the guest reads is cached in `RemoteDisk.cache` in the machine folder, up to 4096 MB or `--disk-cache-mb`.
 
-`--disk-epoch` is any text that names the volume's current contents. With the same epoch the next start reuses the cache. Without one, the cache starts empty every time.
+`--disk-epoch` is a text of up to 255 bytes that names the volume and its write generation, for example `<volume>/<generation>`. With the same epoch the next start reuses the cache, even if the URL, the export name or the order of two addresses is different. Without one, the cache starts empty every time.
 
 > [!WARNING]
-> Change the epoch whenever anything but this machine may have written the volume: another Mac that ran it, a restored backup, a rollback. With an unchanged epoch the guest gets old blocks, and its file system can be destroyed.
+> vphone trusts the epoch and cannot check it. Never use one epoch for two volumes, and change it whenever anything but this machine may have written the volume: another Mac that ran it, a restored backup, a rollback. Otherwise the guest gets wrong or old blocks, and its file system can be destroyed.
 
-The cache is also discarded when the machine was killed, and when its disk URL changes.
+The cache is also discarded when the machine was killed.
 
 ## Point it at another export
 
@@ -57,7 +57,22 @@ vphone-cli vm storage phone1              # or --json
 vphone-cli vm storage phone1 --disk nbd://192.0.2.11/phone1 --nbd-timeout 120 --disk-epoch "$new_epoch"
 ```
 
-The machine must be stopped, and the export must hold the same volume: its `SEPStorage` fits no other. `--disk` without `--disk-epoch` clears the epoch. The other options keep their values when you leave them out.
+The machine must be stopped, and the export must hold the same volume: its `SEPStorage` fits no other. `--disk` without `--disk-epoch` clears the epoch. The other options keep their values when you leave them out. The cache is kept as long as the epoch is the same.
+
+## Move it to another Mac
+
+The first start gives the machine its identity, the ECID (and so the UDID) and the MAC address, and records it in `MachineState/identity.plist` before the guest runs. To run the machine on another Mac as the same device:
+
+1. Stop it, and unmount its `MachineState`.
+2. On the other Mac, make an empty machine folder and mount the same `MachineState` in it.
+3. Run the same `vm create` command with `--keep-identity` and a new epoch.
+
+`--keep-identity` refuses when `identity.plist` is missing or damaged. It is missing only when the machine never started; then leave the option out. Without the option, `vm create` removes an existing `identity.plist` and the machine becomes a new device.
+
+A machine whose `config.plist` and `identity.plist` differ does not start: the wrong state is mounted. `vm config --mac` refuses once the identity is recorded.
+
+> [!WARNING]
+> Never run one machine on two Macs at once. vphone cannot see the other Mac.
 
 ## Delete
 
