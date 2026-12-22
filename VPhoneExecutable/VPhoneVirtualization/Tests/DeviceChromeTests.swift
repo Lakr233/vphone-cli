@@ -16,14 +16,22 @@ final class VPhoneVirtualMachineView: NSView {
     var screenScale: CGFloat = 3
     var points = [CGPoint]()
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { points.append(convert(event.locationInWindow, from: nil)) }
     override func mouseDragged(with event: NSEvent) { points.append(convert(event.locationInWindow, from: nil)) }
     override func mouseUp(with event: NSEvent) { points.append(convert(event.locationInWindow, from: nil)) }
 }
 
+// An invisible test window should accept the first click without activating the app.
+private final class VPhoneChromeTestWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+}
+
 @main
 @MainActor
 struct DeviceChromeTests {
+    private static let expectedTitlebarSpacing: CGFloat = 8
+
     static func main() async throws {
         _ = NSApplication.shared
         let missing = await VPhoneDeviceChrome.prepare(
@@ -33,6 +41,7 @@ struct DeviceChromeTests {
         precondition(missing == nil)
         let screen = VPhoneVirtualMachineView()
         let plain = VPhoneDisplayContainerView(displayView: screen)
+        precondition(plain.layer?.backgroundColor == NSColor.black.cgColor)
         plain.panelSize = CGSize(width: 300, height: 600)
         plain.frame.size = CGSize(width: 600, height: 300)
         plain.turn(to: .landscapeLeft, windowFrame: nil, animated: false)
@@ -88,13 +97,27 @@ struct DeviceChromeTests {
             if let event = buttons.handle(key, phase: phase) { events.append(event) }
         }
         container.panelSize = chrome.model.screenSize
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: chrome.size),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = VPhoneChromeTestWindow(
+            contentRect: CGRect(origin: .zero, size: chrome.size),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            backing: .buffered, defer: false
+        )
         window.isReleasedWhenClosed = false
         window.contentView = container
+        window.toolbar = NSToolbar(identifier: "vphone-toolbar")
+        window.toolbarStyle = .unified
+        container.configureWindowBackground(in: window)
         window.alphaValue = 0
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
+        precondition(!window.isOpaque && window.backgroundColor.alphaComponent == 0)
+        precondition(window.hasShadow)
+        precondition(!window.titlebarAppearsTransparent && window.toolbar?.isVisible == true)
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            let button = window.standardWindowButton(kind)!
+            let center = CGPoint(x: button.frame.midX, y: button.frame.midY)
+            precondition(!button.isHidden && button.hitTest(center) === button)
+        }
         func send(_ type: NSEvent.EventType, at point: CGPoint) {
             let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -103,15 +126,21 @@ struct DeviceChromeTests {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
         }
         for orientation in VPhoneDisplayOrientation.allCases {
-            let scale: CGFloat = orientation.isSideways ? 0.5 : 0.75
+            window.appearance = NSAppearance(named: orientation.isSideways ? .darkAqua : .aqua)
+            let windowScale: CGFloat = orientation.isSideways ? 0.5 : 0.75
             let size = orientation.displayedSize(panel: chrome.size)
-            window.setContentSize(CGSize(width: size.width * scale, height: size.height * scale))
+            window.setContentSize(CGSize(width: size.width * windowScale, height: size.height * windowScale))
             container.turn(to: orientation, windowFrame: nil, animated: false)
             window.displayIfNeeded()
             try await Task.sleep(for: .milliseconds(180))
+            let height = container.bounds.height - expectedTitlebarSpacing
+            let scale = min(container.bounds.width / size.width, height / size.height)
             func location(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
                 let point = orientation.screenPoint(fromPanel: CGPoint(x: x, y: chrome.size.height - y), panel: chrome.size)
-                return CGPoint(x: point.x * scale, y: point.y * scale)
+                return CGPoint(
+                    x: container.bounds.midX + (point.x - size.width / 2) * scale,
+                    y: height / 2 + (point.y - size.height / 2) * scale
+                )
             }
             let rect = chrome.screenFrame
             let start = location(rect.minX + rect.width / 4, rect.minY + rect.height / 3)
@@ -158,11 +187,31 @@ struct DeviceChromeTests {
     }
 
     static func verifyScreen(in view: NSView, dark: Bool = false) {
-        let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        let center = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)!
-        let corner = bitmap.colorAt(x: 1, y: 1)!
+        // Sample the full window so a background behind the content also fails the test.
+        let frame = view.superview!
+        let bitmap = frame.bitmapImageRepForCachingDisplay(in: frame.bounds)!
+        frame.cacheDisplay(in: frame.bounds, to: bitmap)
+        let titleHeight = bitmap.pixelsHigh - Int(view.convertToBacking(view.bounds).height.rounded())
+        let midX = bitmap.pixelsWide / 2
+        precondition(titleHeight > 2)
+        let title = bitmap.colorAt(x: midX, y: titleHeight / 2)!
+        let border = bitmap.colorAt(x: midX, y: titleHeight - 1)!
+        precondition(title.alphaComponent > 0.99 && border.alphaComponent > 0.99)
+        precondition(border != title)
+        let gap = Int(expectedTitlebarSpacing * view.window!.backingScaleFactor)
+        for y in titleHeight ..< titleHeight + gap {
+            precondition(bitmap.colorAt(x: midX, y: y)!.alphaComponent == 0)
+        }
+        let center = bitmap.colorAt(x: midX, y: (bitmap.pixelsHigh + titleHeight) / 2)!
+        precondition(center.alphaComponent > 0.99)
         precondition(dark ? center.blueComponent < 0.1 : center.blueComponent > 0.8)
-        precondition(corner.blueComponent < 0.3)
+        for x in [1, bitmap.pixelsWide - 2] {
+            for y in [1, titleHeight - 2] {
+                precondition(bitmap.colorAt(x: x, y: y)!.alphaComponent == 0)
+            }
+            for y in [titleHeight + 1, bitmap.pixelsHigh - 2] {
+                precondition(bitmap.colorAt(x: x, y: y)!.alphaComponent == 0)
+            }
+        }
     }
 }

@@ -68,7 +68,7 @@ final class VPhoneDisplayContainerView: NSView {
         chromeState = chrome == nil ? nil : VPhoneChromeState()
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.backgroundColor = chrome == nil ? NSColor.black.cgColor : NSColor.clear.cgColor
         displayView.autoresizingMask = []
         viewportView.wantsLayer = true
         viewportView.layer?.masksToBounds = true
@@ -97,6 +97,23 @@ final class VPhoneDisplayContainerView: NSView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// Clearing the window also clears the backing behind the unified toolbar.
+    /// Keep the original window color there and expose the desktop only around the device.
+    func configureWindowBackground(in window: NSWindow) {
+        guard chromeState != nil else { return }
+        if let titlebar = window.standardWindowButton(.zoomButton)?.superview {
+            let background = VPhoneTitlebarBackground(frame: titlebar.bounds)
+            background.color = window.backgroundColor
+            background.autoresizingMask = [.width, .height]
+            titlebar.addSubview(background, positioned: .below, relativeTo: nil)
+        }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        // AppKit derives the window shadow from the nonopaque window's silhouette.
+        window.hasShadow = true
+        window.invalidateShadow()
     }
 
     // MARK: - Turning
@@ -163,6 +180,7 @@ final class VPhoneDisplayContainerView: NSView {
         }
         needsLayout = true
         layoutSubtreeIfNeeded()
+        if chromeState != nil { window?.invalidateShadow() }
     }
 
     private func stopDisplayLink() {
@@ -323,4 +341,29 @@ final class VPhoneDisplayContainerView: NSView {
             creaseLayer.transform = CATransform3DMakeRotation(angle * .pi / 180, 0, 0, 1)
         }
     }
+}
+
+private final class VPhoneTitlebarBackground: NSView {
+    var color: NSColor = .windowBackgroundColor
+
+    override func draw(_ dirtyRect: NSRect) {
+        // The transparent content exposes the bottom corners of the title bar too.
+        let radius: CGFloat
+        if #available(macOS 26.0, *) {
+            radius = 20
+        } else {
+            radius = 10
+        }
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        let outline = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        color.setFill()
+        outline.fill()
+        // Stroke inside the fill so a translucent separator still has an opaque base.
+        outline.addClip()
+        NSColor.separatorColor.setStroke()
+        outline.lineWidth = 2 * pixel
+        outline.stroke()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

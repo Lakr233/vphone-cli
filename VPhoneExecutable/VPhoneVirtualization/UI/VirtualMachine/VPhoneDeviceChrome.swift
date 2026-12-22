@@ -80,6 +80,7 @@ struct VPhoneChromeView: View {
             .rotationEffect(.degrees(-state.angle))
             .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
         }
+        .padding(.top, 8)
         .onChange(of: status) { _, status in
             guard let status else { return }
             print("[display] \(chrome.model.id): \(status.backend.rawValue)")

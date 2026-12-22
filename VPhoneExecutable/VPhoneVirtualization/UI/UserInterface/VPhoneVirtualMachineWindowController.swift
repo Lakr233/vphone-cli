@@ -179,6 +179,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         }
         pinWindowButtons(in: window)
         installTitle(name, in: window, trailingInset: trailingInset)
+        displayContainer?.configureWindowBackground(in: window)
 
         // The saved frame includes the toolbar and titlebar accessory.
         // Restore it after those are installed so their height is accounted
