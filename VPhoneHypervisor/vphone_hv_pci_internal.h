@@ -142,11 +142,12 @@ typedef enum {
 } dev_kind_t;
 typedef struct { uint16_t size, msix_vector, enable, last_avail_idx; uint64_t ring_addr[3]; } virtq_t;
 typedef struct {
-    bool active, is_loopback, connecting, pending_shut_wr, credit_pending;
+    bool active, is_loopback, connecting, pending_shut_wr, credit_pending, credit_requested;
     int fd;
     uint64_t local_cid, peer_cid, connect_ms;
     uint32_t local_port, peer_port;
     uint32_t rx_cnt, last_cred_rx, tx_cnt, peer_buf_alloc, peer_fwd_cnt, shutdown_flags;
+    uint32_t credit_requests, piggyback_updates;
     uint8_t *out_buf;
     uint32_t out_len, out_off, out_cap;
 } vsock_conn_t;
