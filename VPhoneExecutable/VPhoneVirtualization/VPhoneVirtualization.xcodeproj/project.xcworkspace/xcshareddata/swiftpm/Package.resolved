@@ -1,6 +1,14 @@
 {
-  "originHash" : "3fb756d4e10942659c4e6c6bba4ec1553cb455e8ef613a3b500a86789793ba8c",
+  "originHash" : "5d95a353e74b2eaf74f897163a215756254e8029d4afc5fd999de1d47cb4736d",
   "pins" : [
+    {
+      "identity" : "devicechromekit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/guoPhineas/DeviceChromeKit.git",
+      "state" : {
+        "revision" : "ef36bb4741db4dad618772615a4e7c10d1889bfd"
+      }
+    },
     {
       "identity" : "dynamic",
       "kind" : "remoteSourceControl",

@@ -1,5 +1,7 @@
 import AppKit
+import DeviceChromeKit
 import QuartzCore
+import SwiftUI
 import VPhoneCoreKit
 
 // MARK: - Display Container
@@ -13,6 +15,7 @@ import VPhoneCoreKit
 final class VPhoneDisplayContainerView: NSView {
     let displayView: NSView
     private let viewportView = NSView()
+    private let chromeState: VPhoneChromeState?
     var backingPanelSize: NSSize = .zero { didSet { needsLayout = true } }
     /// The guest panel's size in points, portrait.
     var panelSize: NSSize = .zero {
@@ -38,6 +41,10 @@ final class VPhoneDisplayContainerView: NSView {
     var isScreenDark = false {
         didSet {
             guard isScreenDark != oldValue else { return }
+            if let chromeState {
+                chromeState.isScreenDark = isScreenDark
+                return
+            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             darkLayer.opacity = isScreenDark ? 1 : 0
@@ -55,20 +62,35 @@ final class VPhoneDisplayContainerView: NSView {
         let start: CFTimeInterval
     }
 
-    init(displayView: NSView) {
+    init(displayView: NSView, chrome: DeviceChrome? = nil,
+         onButton: @escaping (DeviceButton, DeviceButtonPhase) -> Void = { _, _ in }) {
         self.displayView = displayView
+        chromeState = chrome == nil ? nil : VPhoneChromeState()
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
         displayView.autoresizingMask = []
         viewportView.wantsLayer = true
         viewportView.layer?.masksToBounds = true
-        addSubview(viewportView)
         viewportView.addSubview(displayView)
-        darkLayer.backgroundColor = NSColor.black.cgColor
-        darkLayer.opacity = 0
-        darkLayer.zPosition = 1000
-        viewportView.layer?.addSublayer(darkLayer)
+        if let chrome, let chromeState {
+            viewportView.frame = chrome.screenFrame
+            displayView.frame = viewportView.bounds
+            displayView.autoresizingMask = [.width, .height]
+            let host = NSHostingView(rootView: VPhoneChromeView(
+                chrome: chrome, screen: viewportView, state: chromeState, onButton: onButton
+            ))
+            host.sizingOptions = []
+            host.frame = bounds
+            host.autoresizingMask = [.width, .height]
+            addSubview(host)
+        } else {
+            addSubview(viewportView)
+            darkLayer.backgroundColor = NSColor.black.cgColor
+            darkLayer.opacity = 0
+            darkLayer.zPosition = 1000
+            viewportView.layer?.addSublayer(darkLayer)
+        }
         installFoldChrome()
     }
 
@@ -196,7 +218,7 @@ final class VPhoneDisplayContainerView: NSView {
         ]
         creaseLayer.locations = [0, 0.3, 0.5, 0.7, 1]
         creaseLayer.opacity = 0
-        layer?.addSublayer(creaseLayer)
+        (chromeState == nil ? layer : viewportView.layer)?.addSublayer(creaseLayer)
     }
 
     /// The fraction of the panel's width a hinge at `angle` hides from the
@@ -254,27 +276,30 @@ final class VPhoneDisplayContainerView: NSView {
 
     override func layout() {
         super.layout()
-        let size = panelSize.width > 0
-            ? VPhoneDisplayOrientation.fittedSize(panel: panelSize, angle: angle, in: bounds.size)
-            : bounds.size
-        // Sized unturned, then turned about its center.
-        viewportView.frameCenterRotation = 0
-        viewportView.frame = NSRect(
-            x: bounds.midX - size.width / 2,
-            y: bounds.midY - size.height / 2,
-            width: size.width,
-            height: size.height,
-        )
-let backing = backingPanelSize.width > 0 ? backingPanelSize : panelSize
-        let scale = panelSize.width > 0 ? size.width / panelSize.width : 1
-        let full = NSSize(width: backing.width * scale, height: backing.height * scale)
-        displayView.frameCenterRotation = 0
-        displayView.frame = NSRect(x: 0, y: size.height - full.height, width: full.width, height: full.height)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        darkLayer.frame = viewportView.bounds
-        CATransaction.commit()
-        viewportView.frameCenterRotation = angle
+        if let chromeState {
+            chromeState.angle = angle
+        } else {
+            let size = panelSize.width > 0
+                ? VPhoneDisplayOrientation.fittedSize(panel: panelSize, angle: angle, in: bounds.size)
+                : bounds.size
+            viewportView.frameCenterRotation = 0
+            viewportView.frame = NSRect(
+                x: bounds.midX - size.width / 2,
+                y: bounds.midY - size.height / 2,
+                width: size.width,
+                height: size.height,
+            )
+            let backing = backingPanelSize.width > 0 ? backingPanelSize : panelSize
+            let scale = panelSize.width > 0 ? size.width / panelSize.width : 1
+            let full = NSSize(width: backing.width * scale, height: backing.height * scale)
+            displayView.frameCenterRotation = 0
+            displayView.frame = NSRect(x: 0, y: size.height - full.height, width: full.width, height: full.height)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            darkLayer.frame = viewportView.bounds
+            CATransaction.commit()
+            viewportView.frameCenterRotation = angle
+        }
         if let vmView = displayView as? VPhoneVirtualMachineView {
             vmView.enclosingDisplayRotation = angle
             vmView.activePanelPixels = NSSize(width: panelSize.width * vmView.screenScale,
@@ -284,15 +309,18 @@ let backing = backingPanelSize.width > 0 ? backingPanelSize : panelSize
         // with it: laid out in the panel's unturned space, then rotated
         // about the shared center, exactly as the panel is.
         let hidden = Self.hiddenFraction(for: foldAngle)
-        let bandWidth = viewportView.frame.width * hidden
+        let panel = chromeState == nil ? viewportView.frame : viewportView.bounds
+        let bandWidth = panel.width * hidden
         // Animate the frame along the angle steps; keep a hairline floor so
         // the band never flickers between zero-width and the soft shoulder.
         creaseLayer.frame = NSRect(
-            x: viewportView.frame.midX - max(bandWidth, 1) / 2,
-            y: viewportView.frame.minY,
+            x: panel.midX - max(bandWidth, 1) / 2,
+            y: panel.minY,
             width: max(bandWidth, 1),
-            height: viewportView.frame.height,
+            height: panel.height,
         )
-        creaseLayer.transform = CATransform3DMakeRotation(angle * .pi / 180, 0, 0, 1)
+        if chromeState == nil {
+            creaseLayer.transform = CATransform3DMakeRotation(angle * .pi / 180, 0, 0, 1)
+        }
     }
 }

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		DD000000000000000000010B /* DeviceChromeKit in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000000000000000000208 /* DeviceChromeKit */; };
 		DD0000000000000000000102 /* Dynamic in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000000000000000000202 /* Dynamic */; };
 		DD0000000000000000000103 /* NIOCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000000000000000000203 /* NIOCore */; };
 		DD0000000000000000000104 /* NIOPosix in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000000000000000000204 /* NIOPosix */; };
@@ -62,6 +63,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DD0000000000000000000106 /* ArgumentParser in Frameworks */,
+				DD000000000000000000010B /* DeviceChromeKit in Frameworks */,
 				DD0000000000000000000102 /* Dynamic in Frameworks */,
 				DD0000000000000000000103 /* NIOCore in Frameworks */,
 				DD0000000000000000000104 /* NIOPosix in Frameworks */,
@@ -151,6 +153,7 @@
 				DD0000000000000000000205 /* NIOHTTP1 */,
 				DD0000000000000000000206 /* NIOWebSocket */,
 				DD0000000000000000000207 /* GhosttyTerminal */,
+				DD0000000000000000000208 /* DeviceChromeKit */,
 			);
 			productName = VPhoneVirtualMachineKit;
 			productReference = DD0000000000000000000032 /* libVPhoneVirtualMachineKit.a */;
@@ -222,6 +225,7 @@
 				DD0000000000000000000172 /* XCRemoteSwiftPackageReference "Dynamic" */,
 				DD0000000000000000000173 /* XCRemoteSwiftPackageReference "swift-nio" */,
 				DD0000000000000000000174 /* XCRemoteSwiftPackageReference "libghostty-spm" */,
+				DD0000000000000000000175 /* XCRemoteSwiftPackageReference "DeviceChromeKit" */,
 			);
 			projectDirPath = "";
 			projectRoot = "";
@@ -635,6 +639,14 @@
 				minimumVersion = 1.6.20260928;
 			};
 		};
+		DD0000000000000000000175 /* XCRemoteSwiftPackageReference "DeviceChromeKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/guoPhineas/DeviceChromeKit.git";
+			requirement = {
+				kind = revision;
+				revision = ef36bb4741db4dad618772615a4e7c10d1889bfd;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -672,6 +684,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = DD0000000000000000000174 /* XCRemoteSwiftPackageReference "libghostty-spm" */;
 			productName = GhosttyTerminal;
+		};
+		DD0000000000000000000208 /* DeviceChromeKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DD0000000000000000000175 /* XCRemoteSwiftPackageReference "DeviceChromeKit" */;
+			productName = DeviceChromeKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

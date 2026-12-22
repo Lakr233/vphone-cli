@@ -175,6 +175,12 @@ done
 # this the window traps the moment a session is opened.
 /bin/cp -R "$TARGET_BUILD_DIR/GhosttyKit_GhosttyTerminal.bundle" \
     "$resources/GhosttyKit_GhosttyTerminal.bundle"
+# DeviceChromeKit locates its optional bridge relative to Bundle.main.
+chrome_bundle="DeviceChromeKit_DeviceChromeKit.bundle"
+/bin/cp -R "$TARGET_BUILD_DIR/$chrome_bundle" "$resources/$chrome_bundle"
+chrome_bridge="$resources/$chrome_bundle/Contents/Resources/DeviceChromeBridge.dylib"
+/usr/bin/install_name_tool -id @rpath/DeviceChromeBridge.dylib "$chrome_bridge"
+/usr/bin/codesign --force --sign - "$chrome_bridge"
 /bin/cp "$command_products/vphone-cli" "$macos/vphone-cli"
 # kmutil of another macOS, inserted into its ad hoc signed copy to link a
 # kernelcache mix as the user (KernelCollectionToolchain). Universal arm64e +

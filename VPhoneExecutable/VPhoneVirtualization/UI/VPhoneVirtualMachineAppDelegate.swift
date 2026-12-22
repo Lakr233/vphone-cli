@@ -229,6 +229,10 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
 
         let screenRecorder = VPhoneScreenRecorder()
         if !command.noGraphics {
+            let chrome = options.isHomePodGuest ? nil : await VPhoneDeviceChrome.prepare(
+                productType: options.guestProductType,
+                pixels: CGSize(width: options.screenWidth, height: options.screenHeight)
+            )
             let keySender = VPhoneVirtualMachineKeySender(vm: vm, control: control)
             let wc = VPhoneVirtualMachineWindowController()
             wc.showWindow(
@@ -236,6 +240,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 screenWidth: options.screenWidth,
                 screenHeight: options.screenHeight,
                 screenScale: options.screenScale,
+                chrome: chrome,
                 hardwareKeyboardEnabled: vm.usesHardwareKeyboard,
                 keySender: keySender,
                 control: control,
@@ -551,6 +556,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     func observePause(of vm: VPhoneVirtualMachine) {
         vm.releasesHeldInputBeforePause = { [weak self] in
             (NSApp as? VPhoneApplication)?.releaseHeldGuestKeys()
+            self?.windowController?.releaseChromeButton()
             await self?.control?.releaseHeldHIDKeys()
         }
         let center = NotificationCenter.default

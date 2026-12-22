@@ -52,6 +52,9 @@ if /usr/bin/xcrun clang -arch arm64e.x1 -x c -c /dev/null -o "$x1_probe" 2>/dev/
 fi
 /bin/rm -f "$x1_probe"
 require_signed_macho "$frameworks/VPhonePatchKit.framework/Versions/A/VPhonePatchKit"
+chrome="$resources/DeviceChromeKit_DeviceChromeKit.bundle/Contents/Resources"
+require_signed_macho "$chrome/DeviceChromeBridge.dylib"
+[[ -s "$chrome/DeviceChromeSymbols.txt" ]] || { print -u2 "Missing DeviceChromeKit symbol list"; exit 1; }
 # The terminal reads these through Bundle.module, which searches
 # VPhone.bundle's Contents/Resources and root, never Contents/MacOS, and traps
 # when it finds nothing. A missing or misplaced resource bundle is therefore
@@ -270,6 +273,9 @@ while IFS= read -r file; do
     /usr/bin/file "$file" | /usr/bin/grep 'Mach-O' >/dev/null || continue
     platform="$(/usr/bin/vtool -show-build "$file" 2>/dev/null | /usr/bin/awk '$1 == "platform" && !found {print $2; found=1}')"
     case "$file" in
+        "$chrome/DeviceChromeBridge.dylib")
+            [[ "$platform" == MACOS ]] || { print -u2 "Non-macOS DeviceChromeKit bridge"; exit 1; }
+            ;;
         "$macos/"*)
             [[ "$platform" != IOS ]] || { print -u2 "iOS binary in Contents/MacOS: ${file#$bundle/}"; exit 1; }
             ;;
@@ -341,7 +347,8 @@ for name in vphone-cli ../Helpers/VPhoneLocation.app/Contents/MacOS/vphone-locat
     }
 done
 
-for name in vphone-hv vphone-cli ../Helpers/VPhoneLocation.app/Contents/MacOS/vphone-location; do
+for name in vphone-hv vphone-cli ../Helpers/VPhoneLocation.app/Contents/MacOS/vphone-location \
+    ../Resources/DeviceChromeKit_DeviceChromeKit.bundle/Contents/Resources/DeviceChromeBridge.dylib; do
     /usr/bin/otool -L "$macos/$name" | /usr/bin/awk 'NR > 1 {print $1}' |
     while IFS= read -r dependency; do
         case "$dependency" in

@@ -1,5 +1,5 @@
 {
-  "originHash" : "205a9c9c5f188171fc901d3eb8077faf89b548744c0307a4f382e74b3f278a54",
+  "originHash" : "055704956867acc1782fd888b66fdd8b309ede98fb740954ad28cd906e9a8336",
   "pins" : [
     {
       "identity" : "applemobiledevicelibrary",
@@ -8,6 +8,14 @@
       "state" : {
         "revision" : "553a0bf1b55812b1a08c727b1a3084e88871343b",
         "version" : "1.0.1790243523"
+      }
+    },
+    {
+      "identity" : "devicechromekit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/guoPhineas/DeviceChromeKit.git",
+      "state" : {
+        "revision" : "ef36bb4741db4dad618772615a4e7c10d1889bfd"
       }
     },
     {

@@ -115,6 +115,7 @@ class VPhoneVirtualMachine: NSObject {
         var headless = false
         var snapshotLoadDir: String? = nil
         var guestFamily: VPhoneGuestDevice.Family = .iPhone
+        var guestProductType: String = VPhoneGuestDevice.default.productType
         /// The guest runs iPadOS: Esc is a key there, not the back gesture.
         var isPadGuest = false
         var usesTVOS = false

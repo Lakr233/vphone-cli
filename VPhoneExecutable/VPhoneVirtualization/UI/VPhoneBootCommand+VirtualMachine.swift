@@ -42,6 +42,7 @@ extension VPhoneBootCommand {
             headless: noGraphics,
             snapshotLoadDir: snapshotLoad,
             guestFamily: manifest.guestDevice.family,
+            guestProductType: manifest.guestProductType ?? manifest.guestDevice.productType,
             isPadGuest: manifest.guestDevice.isPad,
             usesTVOS: manifest.guestDevice.usesTVOS,
             isTVGuest: manifest.guestDevice.family == .appleTV,

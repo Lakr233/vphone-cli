@@ -1,4 +1,5 @@
 import AppKit
+import DeviceChromeKit
 import Foundation
 import VPhoneCoreKit
 
@@ -14,6 +15,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     var restoredVisionOSVersion: String?
     var homeButton: NSButton?
     var foldButton: NSButton?
+    private var chromeButtons = VPhoneChromeButtons()
     /// An Apple TV's TV button: holding the titlebar button holds it in the
     /// guest, so a click goes Home and a hold opens Control Center.
     var homeButtonHoldsInGuest = false {
@@ -51,6 +53,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         screenWidth: Int,
         screenHeight: Int,
         screenScale: Double,
+        chrome: DeviceChrome? = nil,
         hardwareKeyboardEnabled: Bool,
         keySender: VPhoneVirtualMachineKeySender,
         control: VPhoneGuestControl,
@@ -97,10 +100,11 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
                 height: CGFloat(VPhoneGuestDevice.iPhone19_4.screen.height) / scale * duoWindowScale,
             )
             : nil
-        let windowSize = homePodGuest ? VPhoneHomePodDisplayView.defaultContentSize : NSSize(
+        let screenSize = homePodGuest ? VPhoneHomePodDisplayView.defaultContentSize : NSSize(
             width: CGFloat(screenWidth) / scale,
             height: CGFloat(screenHeight) / scale,
         )
+        let windowSize = chrome?.size ?? screenSize
         panelSize = windowSize
         let container: NSView
         if homePodGuest {
@@ -123,9 +127,13 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
             displayContainer = nil
             container = cap
         } else {
-            let display = VPhoneDisplayContainerView(displayView: view)
-            display.panelSize = windowSize
-            display.backingPanelSize = windowSize
+            let display = VPhoneDisplayContainerView(displayView: view, chrome: chrome) { [weak self] button, phase in
+                guard let self, let control = self.control, control.isConnected,
+                      !control.isGuestPaused, !isGuestPaused else { return }
+                sendChromeEvent(chromeButtons.handle(button, phase: phase))
+            }
+            display.panelSize = screenSize
+            display.backingPanelSize = screenSize
             displayContainer = display
             homePodDisplayView = nil
             container = display
@@ -269,6 +277,18 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         homePodDisplayView?.clearDisplay()
     }
 
+    // MARK: - Device Buttons
+
+    private func sendChromeEvent(_ event: VPhoneChromeButtons.Event?) {
+        guard let event else { return }
+        control?.sendHID(page: event.page, usage: event.usage, down: event.down,
+                         minimumHold: .milliseconds(80))
+    }
+
+    func releaseChromeButton() {
+        sendChromeEvent(chromeButtons.release())
+    }
+
     // MARK: - Close
 
     /// Closing the display window stops the VM, so the close button asks the
@@ -301,6 +321,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
 
     /// Disconnect the old display and input devices before rebuilding the VM.
     func closeForRestart() {
+        releaseChromeButton()
         clearHomePodDisplay()
         captureView?.setMouseCaptured(false)
         timers.forEach { $0.invalidate() }
@@ -321,6 +342,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     }
 
     func guestConnectionChanged(connected: Bool) {
+        if !connected { chromeButtons = VPhoneChromeButtons() }
         updateHomeButton(connected: connected)
         if let control {
             updateSubtitle(control: control)
