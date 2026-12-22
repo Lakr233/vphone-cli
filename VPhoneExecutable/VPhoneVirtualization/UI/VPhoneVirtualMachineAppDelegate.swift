@@ -246,6 +246,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                     .resolvingSymlinksInPath()
                     .path,
                 guestFamily: options.guestFamily,
+                guestDevice: options.guestDevice,
                 homePodGuest: options.isHomePodGuest,
                 usesTVOS: options.usesTVOS,
                 visionOSGuest: options.isVisionOSGuest,

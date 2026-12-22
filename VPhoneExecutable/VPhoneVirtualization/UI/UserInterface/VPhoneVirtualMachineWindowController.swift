@@ -57,6 +57,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         name: String,
         sceneIdentifier: String,
         guestFamily: VPhoneGuestDevice.Family = .iPhone,
+        guestDevice: VPhoneGuestDevice? = nil,
         homePodGuest: Bool = false,
         usesTVOS: Bool = false,
         visionOSGuest: Bool = false,
@@ -90,18 +91,10 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         view.clipboardSync = VPhoneClipboardSync(control: control)
         virtualMachineView = view
         let scale = CGFloat(screenScale)
-        let duoWindowScale = 1 / CGFloat(sqrt(Double(screenScale)))
-        minimumDuoPanelSize = foldableGuest
-            ? CGSize(
-                width: CGFloat(VPhoneGuestDevice.iPhone19_4.screen.width) / scale * duoWindowScale,
-                height: CGFloat(VPhoneGuestDevice.iPhone19_4.screen.height) / scale * duoWindowScale,
-            )
-            : nil
-        let windowSize = homePodGuest ? VPhoneHomePodDisplayView.defaultContentSize : NSSize(
+        var windowSize = homePodGuest ? VPhoneHomePodDisplayView.defaultContentSize : NSSize(
             width: CGFloat(screenWidth) / scale,
             height: CGFloat(screenHeight) / scale,
         )
-        panelSize = windowSize
         let container: NSView
         if homePodGuest {
             let cap = VPhoneHomePodDisplayView()
@@ -123,12 +116,22 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
             displayContainer = nil
             container = cap
         } else {
-            let display = VPhoneDisplayContainerView(displayView: view)
+            let deviceFrame = guestDevice.flatMap { VPhoneDeviceFrame(device: $0, panel: windowSize) }
+            let display = VPhoneDisplayContainerView(displayView: view, deviceFrame: deviceFrame)
             display.panelSize = windowSize
             display.backingPanelSize = windowSize
+            display.frameView?.onKey = { [weak self] key, down in self?.deviceKeyChanged(key, down: down) }
+            windowSize = display.outerSize
             displayContainer = display
             homePodDisplayView = nil
             container = display
+        }
+        panelSize = windowSize
+        if foldableGuest {
+            let duoWindowScale = 1 / CGFloat(sqrt(Double(screenScale)))
+            minimumDuoPanelSize = CGSize(width: windowSize.width * duoWindowScale, height: windowSize.height * duoWindowScale)
+        } else {
+            minimumDuoPanelSize = nil
         }
 
         let window = NSWindow(
@@ -171,6 +174,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         }
         pinWindowButtons(in: window)
         installTitle(name, in: window, trailingInset: trailingInset)
+        titlebarPlate = displayContainer?.frameView == nil ? nil : VPhoneTitlebarPlate.install(in: window)
 
         // The saved frame includes the toolbar and titlebar accessory.
         // Restore it after those are installed so their height is accounted
@@ -232,6 +236,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
                 control.observeFoldPosition { [weak self] position in
                     self?.updateFoldButton(position: position, connected: self?.control?.isConnected == true)
                     self?.persistFoldPosition(position)
+                    if let position { self?.displayContainer?.setDuoUnfolded(position != .closed) }
                 }
             }
         }
@@ -269,6 +274,26 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         homePodDisplayView?.clearDisplay()
     }
 
+    // MARK: - Device Buttons
+
+    /// Presses a button of the device frame in the guest, for as long as the
+    /// mouse holds it.
+    func deviceKeyChanged(_ key: VPhoneDeviceFrame.Key, down: Bool) {
+        guard let control else { return }
+        let (page, usage) = key.usage
+        if down {
+            guard control.isConnected, !isGuestPaused, heldDeviceKey == nil else { return }
+            heldDeviceKey = key
+            control.sendHIDDown(page: page, usage: usage)
+        } else if heldDeviceKey == key {
+            heldDeviceKey = nil
+            // A pause has already let go of it in the guest.
+            guard !isGuestPaused else { return }
+            // A click can be shorter than the guest takes for a press.
+            control.sendHIDUp(page: page, usage: usage, minimumHold: .milliseconds(80))
+        }
+    }
+
     // MARK: - Close
 
     /// Closing the display window stops the VM, so the close button asks the
@@ -299,8 +324,27 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         virtualMachine?.hypervisorBackend.presentExistingFrame()
     }
 
+    func windowWillEnterFullScreen(_: Notification) {
+        followFullScreen(true)
+    }
+
+    func windowDidExitFullScreen(_: Notification) {
+        followFullScreen(false)
+    }
+
+    func windowDidFailToEnterFullScreen(_: NSWindow) {
+        followFullScreen(false)
+    }
+
+    private func followFullScreen(_ fullScreen: Bool) {
+        guard let titlebarPlate, let window = windowController?.window else { return }
+        displayContainer?.isFullScreen = fullScreen
+        titlebarPlate.follow(fullScreen: fullScreen, window: window)
+    }
+
     /// Disconnect the old display and input devices before rebuilding the VM.
     func closeForRestart() {
+        if let heldDeviceKey { deviceKeyChanged(heldDeviceKey, down: false) }
         clearHomePodDisplay()
         captureView?.setMouseCaptured(false)
         timers.forEach { $0.invalidate() }
@@ -331,6 +375,11 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     // MARK: - Orientation
 
     weak var displayContainer: VPhoneDisplayContainerView?
+    /// The window's background where a device frame leaves it clear.
+    weak var titlebarPlate: VPhoneTitlebarPlate?
+    var heldDeviceKey: VPhoneDeviceFrame.Key?
+    /// What the window shows, portrait: the guest's panel, or the device
+    /// around it.
     var panelSize: NSSize = .zero
     /// The Duo's cover baseline after the host-window reduction. The inner
     /// panel can grow the window when it is active, but must not make the
