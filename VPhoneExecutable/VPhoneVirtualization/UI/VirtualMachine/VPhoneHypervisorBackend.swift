@@ -414,6 +414,19 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         return port > 0 ? Int(port) : nil
     }
 
+    /// Runs `body` with the port of the kernel debug stub. A VM started without
+    /// `--kernel-debug-port` listens on none, so one is opened on a free port
+    /// for as long as `body` runs. The guest must be paused throughout. The
+    /// port is nil when no stub could be opened.
+    func withDebugStubPort<T>(_ body: (Int?) throws -> T) rethrows -> T {
+        if let port = gdbDebugPort { return try body(port) }
+        guard let session = activeSession else { return try body(nil) }
+        var port: Int32 = -1
+        let stub = vphone_hv_session_open_debug_stub(session, &port)
+        defer { vphone_hv_debug_stub_close(stub) }
+        return try body(stub == nil ? nil : Int(port))
+    }
+
     var ramView: (dramBase: UInt64, base: UnsafeRawPointer, size: UInt64)? {
         guard let session = activeSession else { return nil }
         var dramBase: UInt64 = 0

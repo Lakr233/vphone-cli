@@ -339,11 +339,6 @@ class VPhoneVirtualMachine: NSObject {
         ])
     }
 
-    /// Loopback TCP port of the kernel GDB debug stub, if active.
-    var gdbDebugPort: Int? {
-        hypervisorBackend.gdbDebugPort
-    }
-
     /// Current guest framebuffer dimensions in pixels, when available.
     var displayPixelSize: CGSize? {
         let (w, h) = hypervisorBackend.displaySize
@@ -378,7 +373,7 @@ class VPhoneVirtualMachine: NSObject {
     /// Runs `body` while the guest is paused so memory reads see one consistent
     /// snapshot, then resumes if the guest was running before.
     func withGuestPaused<T: Sendable>(
-        _ body: @escaping @Sendable () throws -> T,
+        _ body: @escaping @Sendable (_ debugStubPort: Int?) throws -> T,
     ) async throws -> (value: T, pausedSeconds: Double, resumeFailure: String?) {
         let hv = hypervisorBackend
         guard hv.isRunning else {
@@ -389,7 +384,7 @@ class VPhoneVirtualMachine: NSObject {
             try await Task.detached(priority: .userInitiated) { try hv.pause() }.value
         }
         let started = Date()
-        let result = await Task.detached(priority: .userInitiated) { Result { try body() } }.value
+        let result = await Task.detached(priority: .userInitiated) { Result { try hv.withDebugStubPort(body) } }.value
         let seconds = Date().timeIntervalSince(started)
         var resumeFailure: String?
         if wasRunning {

@@ -413,6 +413,17 @@ int vphone_hv_session_get_gdb_port(vphone_hv_session_t *s) {
     return (s && vphone_hv_g_gdb) ? vphone_gdb_get_port(vphone_hv_g_gdb) : -1;
 }
 
+vphone_hv_debug_stub_t *vphone_hv_session_open_debug_stub(vphone_hv_session_t *s, int *out_port) {
+    if (!s || !out_port || !vphone_hv_session_is_paused(s)) return NULL;
+    vphone_gdb_t *stub = vphone_gdb_create(0, vphone_hv_vcpu_get_gdb_ops(), NULL);
+    if (stub) *out_port = vphone_gdb_get_port(stub);
+    return stub;
+}
+
+void vphone_hv_debug_stub_close(vphone_hv_debug_stub_t *stub) {
+    vphone_gdb_destroy(stub);
+}
+
 bool vphone_hv_session_get_ram_view(vphone_hv_session_t *s, uint64_t *out_dram_base,
                                     const void **out_ram_ptr, uint64_t *out_ram_size) {
     if (!s || !vphone_hv_g_ram || vphone_hv_g_dram_size == 0ULL) return false;
