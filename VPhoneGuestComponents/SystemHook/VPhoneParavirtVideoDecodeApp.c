@@ -7,19 +7,22 @@
 //    fails with -12911 (kVTCouldNotFindVideoDecoderErr), while passing NULL
 //    defaults to VideoToolbox's in-process software decoder instead of routing
 //    to /usr/libexec/videocodecd. Injecting EnableHardwareAcceleratedVideoDecoder=TRUE
-//    (and stripping RequireHardwareAcceleratedVideoDecoder) routes supported
-//    H.264/HEVC sessions to videocodecd, with automatic fallback to NULL for
-//    unsupported profiles/codecs.
+//    (and stripping RequireHardwareAcceleratedVideoDecoder) routes H.264/HEVC
+//    sessions to videocodecd. When that fails, the caller's own specification is
+//    tried unchanged. Other codecs, and callers that turned hardware decode off,
+//    are never touched.
 // 2. VTSessionCopyProperty(UsingHardwareAcceleratedVideoDecoder) returns -12900
 //    or kCFBooleanFalse on paravirtual sessions, causing media frameworks that
 //    verify hardware acceleration after session creation to tear down the
-//    session and fall back to CPU decode.
+//    session and fall back to CPU decode. Only sessions opened by step 1 answer
+//    TRUE; every other session keeps VideoToolbox's own answer.
 // 3. VTIsHardwareDecodeSupported returns false for H.264/HEVC without physical
 //    AVE hardware unless overridden for 'avc1' / 'hvc1' / 'hev1'.
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <VideoToolbox/VideoToolbox.h>
 #include <crt_externs.h>
+#include <os/lock.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -47,6 +50,7 @@ extern OSStatus vp_test_orig_VTDecompressionSessionCreate(
     CFDictionaryRef destinationImageBufferAttributes,
     const VTDecompressionOutputCallbackRecord *outputCallback,
     VTDecompressionSessionRef *decompressionSessionOut);
+extern void vp_test_orig_VTDecompressionSessionInvalidate(VTDecompressionSessionRef session);
 extern OSStatus vp_test_orig_VTSessionCopyProperty(
     VTSessionRef session,
     CFStringRef propertyKey,
@@ -57,6 +61,7 @@ extern const char *vp_test_process_path(void);
 extern char *const *vp_test_process_environ(void);
 extern pid_t vp_test_getpid(void);
 #define VTDecompressionSessionCreate vp_test_orig_VTDecompressionSessionCreate
+#define VTDecompressionSessionInvalidate vp_test_orig_VTDecompressionSessionInvalidate
 #define VTSessionCopyProperty vp_test_orig_VTSessionCopyProperty
 #define VTIsHardwareDecodeSupported vp_test_orig_VTIsHardwareDecodeSupported
 #endif
@@ -106,8 +111,7 @@ static bool vpParavirtVTEvaluateProcess(const char *path, char *const *envp, pid
     if (pid == 1) return false;
     if (vpParavirtVTEnvIsOne(envp, "DISABLE_TWEAKS") ||
         vpParavirtVTEnvIsOne(envp, "_SafeMode") ||
-        vpParavirtVTEnvIsOne(envp, "_MSSafeMode") ||
-        vpParavirtVTEnvIsOne(envp, "VPHONE_DISABLE_PARAVIRT_VT_APP")) {
+        vpParavirtVTEnvIsOne(envp, "_MSSafeMode")) {
         return false;
     }
     return !vpParavirtVTIsExcludedProcess(path);
@@ -132,6 +136,48 @@ static bool vpParavirtVTIsActive(void) {
     atomic_store_explicit(&g_vp_vthw_active, active ? 1 : 0, memory_order_relaxed);
     return active;
 #endif
+}
+
+// The codecs videocodecd hands to the host.
+static bool vpParavirtVTDecodesCodec(CMVideoCodecType codecType) {
+    return codecType == kCMVideoCodecType_HEVC ||
+           codecType == 'hev1' ||
+           codecType == kCMVideoCodecType_H264;
+}
+
+// Sessions opened through videocodecd, by address and unretained. An address is
+// noted again at every create, so one left by a session that was released
+// without being invalidated cannot answer for the next session to get it.
+static os_unfair_lock g_vp_vt_sessions_lock = OS_UNFAIR_LOCK_INIT;
+static CFMutableSetRef g_vp_vt_sessions;
+
+static void vpParavirtVTNoteSession(VTSessionRef session, bool paravirtual) {
+    if (!session) return;
+    os_unfair_lock_lock(&g_vp_vt_sessions_lock);
+    if (paravirtual) {
+        if (!g_vp_vt_sessions) {
+            g_vp_vt_sessions = CFSetCreateMutable(kCFAllocatorDefault, 0, NULL);
+        }
+        if (g_vp_vt_sessions) CFSetSetValue(g_vp_vt_sessions, session);
+    } else if (g_vp_vt_sessions) {
+        CFSetRemoveValue(g_vp_vt_sessions, session);
+    }
+    os_unfair_lock_unlock(&g_vp_vt_sessions_lock);
+}
+
+static bool vpParavirtVTIsNotedSession(VTSessionRef session) {
+    os_unfair_lock_lock(&g_vp_vt_sessions_lock);
+    bool noted = g_vp_vt_sessions && CFSetContainsValue(g_vp_vt_sessions, session);
+    os_unfair_lock_unlock(&g_vp_vt_sessions_lock);
+    return noted;
+}
+
+static bool vpParavirtVTCallerRefusesHardware(CFDictionaryRef spec) {
+    CFTypeRef enable = spec
+        ? CFDictionaryGetValue(spec, CFSTR("EnableHardwareAcceleratedVideoDecoder"))
+        : NULL;
+    return enable && CFGetTypeID(enable) == CFBooleanGetTypeID() &&
+           !CFBooleanGetValue((CFBooleanRef)enable);
 }
 
 static CFDictionaryRef vpParavirtVTPatchDecoderSpec(CFDictionaryRef spec) {
@@ -168,20 +214,43 @@ static OSStatus vpParavirtVTDecompressionSessionCreate(
             allocator, videoFormatDescription, videoDecoderSpecification,
             destinationImageBufferAttributes, outputCallback, decompressionSessionOut);
     }
-    CFDictionaryRef patched = vpParavirtVTPatchDecoderSpec(videoDecoderSpecification);
-    OSStatus status = VTDecompressionSessionCreate(
-        allocator, videoFormatDescription,
-        patched ? patched : videoDecoderSpecification,
-        destinationImageBufferAttributes, outputCallback, decompressionSessionOut);
-    if (patched) CFRelease(patched);
-    if (status != noErr) {
+    CFDictionaryRef patched = NULL;
+    if (videoFormatDescription &&
+        vpParavirtVTDecodesCodec(CMFormatDescriptionGetMediaSubType(videoFormatDescription)) &&
+        !vpParavirtVTCallerRefusesHardware(videoDecoderSpecification)) {
+        patched = vpParavirtVTPatchDecoderSpec(videoDecoderSpecification);
+    }
+    bool paravirtual = false;
+    OSStatus status = noErr;
+    if (patched) {
         status = VTDecompressionSessionCreate(
-            allocator, videoFormatDescription, NULL,
+            allocator, videoFormatDescription, patched,
             destinationImageBufferAttributes, outputCallback, decompressionSessionOut);
+        CFRelease(patched);
+        paravirtual = status == noErr;
+    }
+    if (!paravirtual) {
+        status = VTDecompressionSessionCreate(
+            allocator, videoFormatDescription, videoDecoderSpecification,
+            destinationImageBufferAttributes, outputCallback, decompressionSessionOut);
+    }
+    if (status == noErr && decompressionSessionOut) {
+        vpParavirtVTNoteSession(*decompressionSessionOut, paravirtual);
     }
     return status;
 }
 VP_VT_INTERPOSE(vpParavirtVTDecompressionSessionCreate, VTDecompressionSessionCreate)
+
+#ifdef VP_PARAVIRT_VT_APP_TEST
+void vp_test_hook_VTDecompressionSessionInvalidate(VTDecompressionSessionRef session)
+#else
+static void vpParavirtVTDecompressionSessionInvalidate(VTDecompressionSessionRef session)
+#endif
+{
+    vpParavirtVTNoteSession(session, false);
+    VTDecompressionSessionInvalidate(session);
+}
+VP_VT_INTERPOSE(vpParavirtVTDecompressionSessionInvalidate, VTDecompressionSessionInvalidate)
 
 #ifdef VP_PARAVIRT_VT_APP_TEST
 OSStatus vp_test_hook_VTSessionCopyProperty(
@@ -195,7 +264,8 @@ static OSStatus vpParavirtVTSessionCopyProperty(
 {
     OSStatus status = VTSessionCopyProperty(session, propertyKey, allocator, propertyValueOut);
     if (!vpParavirtVTIsActive() || !session || !propertyKey) return status;
-    if (CFEqual(propertyKey, CFSTR("UsingHardwareAcceleratedVideoDecoder"))) {
+    if (CFEqual(propertyKey, CFSTR("UsingHardwareAcceleratedVideoDecoder")) &&
+        vpParavirtVTIsNotedSession(session)) {
         if (propertyValueOut) {
             if (status == noErr && *(CFTypeRef *)propertyValueOut != NULL) {
                 CFRelease(*(CFTypeRef *)propertyValueOut);
@@ -215,12 +285,6 @@ static Boolean vpParavirtVTIsHardwareDecodeSupported(CMVideoCodecType codecType)
 #endif
 {
     Boolean orig = VTIsHardwareDecodeSupported(codecType);
-    if (vpParavirtVTIsActive() &&
-        (codecType == kCMVideoCodecType_HEVC ||
-         codecType == 'hev1' ||
-         codecType == kCMVideoCodecType_H264)) {
-        return true;
-    }
-    return orig;
+    return vpParavirtVTIsActive() && vpParavirtVTDecodesCodec(codecType) ? true : orig;
 }
 VP_VT_INTERPOSE(vpParavirtVTIsHardwareDecodeSupported, VTIsHardwareDecodeSupported)

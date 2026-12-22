@@ -432,7 +432,7 @@ $(SYSTEMHOOK): $(SYSTEMHOOK_SOURCES) $(SYSTEMHOOK_INCLUDES) SystemHook Shared $(
 		-I$(MACHPORTS_GENERATED) -ILaunchHook -include VPhoneMachMessage.h \
 		-install_name /usr/lib/SystemHook-vphone.dylib \
 		-o $@ $(SYSTEMHOOK_SOURCES) $(MACHPORTS_GENERATED)/VPhoneMachPortsUser.c \
-		-framework IOKit -weak_framework CoreFoundation -weak_framework VideoToolbox -Wl,-not_for_dyld_shared_cache
+		-framework IOKit -weak_framework CoreFoundation -weak_framework CoreMedia -weak_framework VideoToolbox -Wl,-not_for_dyld_shared_cache
 	@codesign --force --sign - $@
 
 $(MISFIX): $(MISFIX_SOURCES) $(MISFIX_INCLUDES) MISFix | $(STAGE)/misfix
@@ -1008,7 +1008,6 @@ test-ios16-lab-policy:
 	xcrun --sdk macosx clang -Wall -Wextra -Werror -fsanitize=address,undefined \
 		-I../VPhoneDaemon/Native/Include -o $(OUT)/IOS16LabPolicyTest Tests/IOS16LabPolicyTest.c
 	@$(OUT)/IOS16LabPolicyTest
-
 
 .PHONY: test-paravirt-videotoolbox
 test-paravirt-videotoolbox:
