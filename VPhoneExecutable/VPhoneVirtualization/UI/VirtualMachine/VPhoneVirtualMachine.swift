@@ -194,6 +194,12 @@ class VPhoneVirtualMachine: NSObject {
             }
         }
 
+        // With a remote disk the identity is recorded in MachineState first,
+        // and nothing below is left to generate.
+        if options.disk.isRemote {
+            manifest = try VPhoneMachineIdentity.settle(VPhoneBundle(url: bundleURL, manifest: manifest)).manifest
+        }
+
         // --- MAC: generated once, then kept, like the machine identifier ---
         // A fixed MAC keeps the guest on one DHCP lease and is what a custom
         // NAT network reserves its address for.
@@ -462,19 +468,11 @@ class VPhoneVirtualMachine: NSObject {
     }
 
     static func readECIDFromMachineIdentifierData(_ data: Data) -> UInt64? {
-        guard !data.isEmpty,
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let number = plist["ECID"] as? NSNumber
-        else { return nil }
-        return number.uint64Value
+        VPhoneMachineIdentity.ecid(from: data)
     }
 
     static func encodeMachineIdentifierData(ecid: UInt64) throws -> Data {
-        try PropertyListSerialization.data(
-            fromPropertyList: ["ECID": NSNumber(value: ecid)],
-            format: .binary,
-            options: 0,
-        )
+        try VPhoneMachineIdentity.machineIdentifier(ecid: ecid)
     }
 
     static func prepareIdentityArtifacts(

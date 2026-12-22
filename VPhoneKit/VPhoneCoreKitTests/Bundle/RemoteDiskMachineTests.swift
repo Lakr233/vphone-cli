@@ -78,17 +78,25 @@ struct RemoteDiskMachineTests {
         }
 
         @discardableResult
-        func create(epoch: String? = nil, cacheMegabytes: Int? = nil) throws -> (bundle: VPhoneBundle, missingRecords: [String]) {
+        func create(epoch: String? = nil, cacheMegabytes: Int? = nil, keepsIdentity: Bool = false) throws -> (bundle: VPhoneBundle, missingRecords: [String]) {
             try VPhoneBundleOperations.createOnRemoteDisk(
                 .init(
                     name: "vm-1",
                     disk: RemoteDiskMachineTests.url,
                     options: .init(reconnectTimeoutSeconds: 90, epoch: epoch, cacheMegabytes: cacheMegabytes),
                     manifestSource: manifest,
+                    keepsIdentity: keepsIdentity,
                 ),
                 in: library,
                 resources: resources,
             )
+        }
+
+        /// The machine folder is gone and the state is on another Mac.
+        func moveToAnotherMac() throws {
+            for entry in try entries(folder) where entry != "MachineState" {
+                try FileManager.default.removeItem(at: folder.appendingPathComponent(entry))
+            }
         }
 
         func update(_ edit: VPhoneRemoteDiskEdit) throws -> VPhoneBundle {
@@ -206,6 +214,162 @@ struct RemoteDiskMachineTests {
         #expect(exists(identity))
     }
 
+    // MARK: - Identity
+
+    private struct Identity: Equatable {
+        let ecid: UInt64?
+        let mac: String
+
+        init(_ bundle: VPhoneBundle) {
+            ecid = VPhoneMachineIdentity.ecid(from: bundle.manifest.machineIdentifier)
+            mac = bundle.manifest.networkConfig.macAddress
+        }
+    }
+
+    private func identityFile(_ fixture: Fixture) -> URL {
+        fixture.state.appendingPathComponent("identity.plist")
+    }
+
+    @Test func `the first start records an identity and later ones keep it`() throws {
+        let fixture = try Fixture()
+        let created = try fixture.create().bundle
+        #expect(!exists(identityFile(fixture)))
+        let settled = try VPhoneMachineIdentity.settle(created)
+        let identity = Identity(settled)
+        #expect(identity.ecid ?? 0 != 0)
+        #expect(VPhoneMACAddress(string: identity.mac)?.isUnicast == true)
+        let record = try #require(try VPhoneMachineIdentity.load(in: fixture.folder))
+        #expect(record.machineIdentifier == settled.manifest.machineIdentifier)
+        #expect(record.macAddress == identity.mac)
+
+        let before = try inode(identityFile(fixture))
+        #expect(try Identity(VPhoneMachineIdentity.settle(VPhoneBundle.load(at: fixture.folder))) == identity)
+        #expect(try inode(identityFile(fixture)) == before)
+        #expect(try !fixture.entries(fixture.state).contains { $0.hasPrefix(".identity") })
+    }
+
+    @Test func `a machine made again around its state stays the same device`() throws {
+        let fixture = try Fixture()
+        let identity = try Identity(VPhoneMachineIdentity.settle(fixture.create().bundle))
+        try fixture.moveToAnotherMac()
+        let moved = try fixture.create(keepsIdentity: true).bundle
+        #expect(Identity(moved) == identity)
+        #expect(moved.manifest.networkConfig.portForwards == nil)
+        try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: moved)
+        #expect(try Identity(VPhoneMachineIdentity.settle(moved)) == identity)
+
+        // The same state without the option is a new device.
+        try fixture.moveToAnotherMac()
+        let other = try fixture.create().bundle
+        #expect(!exists(identityFile(fixture)))
+        #expect(try Identity(VPhoneMachineIdentity.settle(other)) != identity)
+    }
+
+    @Test func `an identity to keep must be there and be usable`() throws {
+        let fixture = try Fixture()
+        let file = identityFile(fixture)
+        func refusal() -> VPhoneRemoteDiskError? {
+            #expect(throws: VPhoneRemoteDiskError.self) { try fixture.create(keepsIdentity: true) }
+        }
+        try FileManager.default.removeItem(at: file)
+        #expect(refusal() == .missingIdentity(path: file.path))
+
+        let ecid = try VPhoneMachineIdentity.machineIdentifier(ecid: 7)
+        let good: [String: Any] = ["format": 1, "machineIdentifier": ecid, "macAddress": "02:00:00:00:00:05"]
+        let changes: [(String, Any?)] = [
+            ("format", 2), ("machineIdentifier", Data()), ("machineIdentifier", Data([1])), ("machineIdentifier", nil),
+            ("machineIdentifier", try VPhoneMachineIdentity.machineIdentifier(ecid: 0)),
+            ("macAddress", ""), ("macAddress", "x"), ("macAddress", "01:00:00:00:00:05"), ("macAddress", nil),
+        ]
+        for (key, value) in changes {
+            var bad = good
+            bad[key] = value
+            #expect((bad as NSDictionary).write(to: file, atomically: true))
+            #expect(refusal() == .malformedIdentity(path: file.path), "\(key)=\(String(describing: value))")
+        }
+        try Data().write(to: file)
+        #expect(refusal() == .malformedIdentity(path: file.path))
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: fixture.manifest)
+        #expect(refusal() == .malformedIdentity(path: file.path))
+        #expect(try fixture.entries(fixture.folder) == ["MachineState"])
+
+        try FileManager.default.removeItem(at: file)
+        #expect((good as NSDictionary).write(to: file, atomically: true))
+        #expect(try Identity(fixture.create(keepsIdentity: true).bundle).ecid == 7)
+    }
+
+    @Test func `a first start interrupted anywhere ends with one identity`() throws {
+        let fixture = try Fixture()
+        let created = try fixture.create().bundle
+        let fresh = try Data(contentsOf: created.configURL)
+
+        // Before the record: there is no identity, and none is in config.plist.
+        #expect(chmod(fixture.state.path, 0o500) == 0)
+        #expect(throws: (any Error).self) { try VPhoneMachineIdentity.settle(created) }
+        #expect(chmod(fixture.state.path, 0o755) == 0)
+        #expect(try Data(contentsOf: created.configURL) == fresh)
+        // While it was being written.
+        try Data("half".utf8).write(to: fixture.state.appendingPathComponent(".identity.plist.tmp"))
+        #expect(try VPhoneMachineIdentity.load(in: fixture.folder) == nil)
+
+        // After the record, before config.plist.
+        #expect(chmod(fixture.folder.path, 0o500) == 0)
+        #expect(throws: (any Error).self) { try VPhoneMachineIdentity.settle(created) }
+        #expect(chmod(fixture.folder.path, 0o755) == 0)
+        #expect(try Data(contentsOf: created.configURL) == fresh)
+        let record = try #require(try VPhoneMachineIdentity.load(in: fixture.folder))
+        let settled = try VPhoneMachineIdentity.settle(VPhoneBundle.load(at: fixture.folder))
+        #expect(settled.manifest.machineIdentifier == record.machineIdentifier)
+        #expect(settled.manifest.networkConfig.macAddress == record.macAddress)
+
+        // config.plist lost its last write in a power loss.
+        try fresh.write(to: created.configURL)
+        #expect(try Identity(VPhoneMachineIdentity.settle(VPhoneBundle.load(at: fixture.folder))) == Identity(settled))
+        // Or another Mac takes over at that point.
+        try fixture.moveToAnotherMac()
+        #expect(try Identity(fixture.create(keepsIdentity: true).bundle) == Identity(settled))
+    }
+
+    @Test func `a start refuses the state of another machine`() throws {
+        let fixture = try Fixture()
+        let settled = try VPhoneMachineIdentity.settle(fixture.create().bundle)
+        let manifest = settled.manifest
+        let others = try [
+            manifest.updating(machineIdentifier: VPhoneMachineIdentity.machineIdentifier(ecid: 1)),
+            manifest.updating(networkConfig: manifest.networkConfig.with(macAddress: "02:00:00:00:00:09")),
+        ]
+        let mismatch = VPhoneRemoteDiskError.identityMismatch(machine: "vm-1", path: identityFile(fixture).path)
+        for other in others {
+            try other.write(to: settled.configURL)
+            let config = try Data(contentsOf: settled.configURL)
+            let bundle = try VPhoneBundle.load(at: fixture.folder)
+            #expect(throws: mismatch) { try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle) }
+            #expect(throws: mismatch) { try VPhoneMachineIdentity.settle(bundle) }
+            #expect(try Data(contentsOf: settled.configURL) == config)
+        }
+        try Data("damaged".utf8).write(to: identityFile(fixture))
+        #expect(throws: VPhoneRemoteDiskError.malformedIdentity(path: identityFile(fixture).path)) {
+            try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: settled)
+        }
+    }
+
+    @Test func `the MAC address of a recorded machine is not edited`() throws {
+        let fixture = try Fixture()
+        let identity = try Identity(VPhoneMachineIdentity.settle(fixture.create().bundle))
+        for mac in [VPhoneNetworkEdit.MACChange.automatic, .random, .fixed("02:00:00:00:00:09")] {
+            var edit = VPhoneNetworkEdit()
+            edit.mac = mac
+            #expect(throws: VPhoneRemoteDiskError.fixedIdentity(machine: "vm-1")) {
+                try VPhoneBundleOperations.updateConfig(bundleNamed: "vm-1", in: fixture.library, cpuCount: nil, memoryMB: nil, networkEdit: edit)
+            }
+        }
+        let updated = try VPhoneBundleOperations.updateConfig(
+            bundleNamed: "vm-1", in: fixture.library, cpuCount: nil, memoryMB: nil, networkMode: .tunnel,
+        )
+        #expect(Identity(updated) == identity)
+    }
+
     // MARK: - Settings
 
     @Test(arguments: [
@@ -227,7 +391,8 @@ struct RemoteDiskMachineTests {
         typealias Options = VPhoneVirtualMachineManifest.RemoteDiskOptions
         for options in [
             Options(reconnectTimeoutSeconds: 59), Options(reconnectTimeoutSeconds: 601),
-            Options(reconnectTimeoutSeconds: 60, epoch: ""), Options(reconnectTimeoutSeconds: 60, epoch: String(repeating: "e", count: 1025)),
+            Options(reconnectTimeoutSeconds: 60, epoch: ""), Options(reconnectTimeoutSeconds: 60, epoch: String(repeating: "e", count: 256)),
+            Options(reconnectTimeoutSeconds: 60, epoch: "a\u{0}b"),
             Options(reconnectTimeoutSeconds: 60, cacheMegabytes: 0),
         ] {
             #expect(throws: VPhoneRemoteDiskError.self) { try options.validate() }
@@ -270,21 +435,25 @@ struct RemoteDiskMachineTests {
         #expect(disk.reconnectTimeoutSeconds == 90)
         #expect(disk.cacheFile.path == fixture.cache.path)
         #expect(disk.cacheMegabytes == 512)
-        #expect(disk.cacheEpoch == nil)
+        #expect(disk.epoch == nil)
     }
 
-    /// The engine reuses a cache only under an equal epoch
-    /// (`VPhoneHypervisor/Tests/BlkioTests.c`, `cache_trust`), so what it gets
-    /// must differ whenever the epoch or the export does.
-    @Test func `the engine's epoch changes with the epoch and with the export`() {
-        let epochs = [("a", "1"), ("a", "2"), ("b", "1"), ("a\u{0}1", ""), ("a", String(repeating: "x", count: 1000))]
-            .map { VPhoneRemoteDiskAttachment.cacheEpoch(url: $0.0, epoch: $0.1) }
-        #expect(Set(epochs).count == epochs.count)
-        #expect(epochs.allSatisfy { (1 ... 255).contains($0.utf8.count) })
-        #expect(VPhoneRemoteDiskAttachment.cacheEpoch(url: "a", epoch: "1") == epochs[0])
+    /// The engine reuses a cache under an equal epoch and never otherwise
+    /// (`VPhoneHypervisor/Tests/BlkioTests.c`, `cache_trust` and
+    /// `cache_endpoints`), so the epoch it gets must be the caller's alone.
+    @Test func `the engine's epoch is the caller's, whatever the URL`() throws {
+        let fixture = try Fixture()
+        try fixture.create(epoch: "vol/1")
+        func engineEpoch(_ edit: VPhoneRemoteDiskEdit) throws -> String? {
+            guard case let .remote(disk) = try VPhoneMachineDisk(of: fixture.update(edit)) else { return nil }
+            return disk.epoch
+        }
+        #expect(try engineEpoch(.init(disk: "nbd://192.0.2.10/fresh-name", epoch: "vol/1")) == "vol/1")
+        #expect(try engineEpoch(.init(disk: "nbd://192.0.2.11/x,nbd://192.0.2.10/x", epoch: "vol/1")) == "vol/1")
+        #expect(try engineEpoch(.init(epoch: "vol/2")) == "vol/2")
     }
 
-    @Test func `a changed disk or epoch deletes the cache, other changes keep it`() throws {
+    @Test func `only a changed epoch deletes the cache`() throws {
         let fixture = try Fixture()
         try fixture.create(epoch: "1")
         func cacheSurvives(_ edit: VPhoneRemoteDiskEdit) throws -> Bool {
@@ -294,9 +463,9 @@ struct RemoteDiskMachineTests {
         }
         #expect(try cacheSurvives(.init(reconnectTimeoutSeconds: 120)))
         #expect(try cacheSurvives(.init(disk: Self.url, epoch: "1")))
+        #expect(try cacheSurvives(.init(disk: "nbd://192.0.2.11/other-name", epoch: "1")))
         #expect(try !cacheSurvives(.init(epoch: "2")))
-        #expect(try !cacheSurvives(.init(disk: "nbd://192.0.2.11/vm-1", epoch: "2")))
-        // The epoch described the old disk.
+        // No epoch given with a disk: the old one described the old disk.
         #expect(try !cacheSurvives(.init(disk: "nbd://192.0.2.12/vm-1")))
         let options = try VPhoneBundle.load(at: fixture.folder).manifest.remoteDisk
         #expect(options == .init(reconnectTimeoutSeconds: 120))

@@ -43,8 +43,12 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         export. <library>/<name>/ must already exist and hold only MachineState/, which may be a \
         mounted volume, with the nvram.bin, SEPStorage and hv-fw/ of the template the export was \
         copied from, and its PatchPlan.plist, PatchReceipt.plist and restore-info.json. Nothing \
-        is copied to a local disk, downloaded or booted, and the VM gets a new identity at its \
-        first start. A failure removes only what this command added.
+        is copied to a local disk, downloaded or booted. A failure removes only what this command \
+        added.
+
+        The first start makes a new identity (ECID and MAC address) and records it in \
+        MachineState/identity.plist. To move a VM to another Mac, make it there around the same \
+        MachineState with --keep-identity. Without that option an existing record is removed.
         """,
     )
 
@@ -348,11 +352,13 @@ struct VPhoneRemoteDiskCreateOptions: ParsableArguments {
     @Option(help: ArgumentHelp("With --remote-disk: the template's config.plist", valueName: "config.plist"))
     var fromManifest: String?
     @OptionGroup var attachment: VPhoneRemoteDiskAttachmentOptions
+    @Flag(help: "With --remote-disk: be the device recorded in MachineState/identity.plist, not a new one")
+    var keepIdentity = false
     @Flag(name: .customLong("json"), help: "With --remote-disk: print the new VM as JSON")
     var json = false
 
     var isUsed: Bool {
-        remoteDisk != nil || fromManifest != nil || attachment.isUsed || json
+        remoteDisk != nil || fromManifest != nil || attachment.isUsed || keepIdentity || json
     }
 }
 
@@ -361,7 +367,7 @@ struct VPhoneRemoteDiskAttachmentOptions: ParsableArguments {
     @Option(help: ArgumentHelp("How long the guest's I/O waits for a lost NBD server before the disk fails (60-600)", valueName: "seconds"))
     var nbdTimeout: Int?
     @Option(help: ArgumentHelp(
-        "Opaque name for the volume's contents; change it whenever anything but this VM may have written the volume. Without it the read cache starts empty at every start",
+        "Name of the volume and its write generation, such as <volume>/<generation>. The read cache is reused while it stays the same, whatever the URL. Never use one for two volumes, and change it whenever anything but this VM may have written the volume. Without it the cache starts empty at every start",
         valueName: "string",
     ))
     var diskEpoch: String?
@@ -418,6 +424,7 @@ extension VPhoneVirtualMachineCreateCommand {
                 cacheMegabytes: remote.attachment.diskCacheMb,
             ),
             manifestSource: URL(fileURLWithPath: (manifest as NSString).expandingTildeInPath),
+            keepsIdentity: remote.keepIdentity,
         )
     }
 
@@ -459,6 +466,7 @@ extension VPhoneVirtualMachineCreateCommand {
         report["boot_rom"] = bundle.manifest.romImages?.avpBooter ?? ""
         report["sep_rom"] = bundle.manifest.romImages?.avpSEPBooter ?? ""
         report["device"] = bundle.manifest.guestDevice.productType
+        report["identity_kept"] = remote.keepIdentity
         report["missing_records"] = created.missingRecords
         try VPhoneVirtualMachineStorageCommand.printJSON(report)
     }

@@ -250,6 +250,13 @@ public enum VPhoneBundleOperations {
         let network = edit.isEmpty
             ? nil
             : try VPhoneNetworking.merge(into: bundle.manifest.networkConfig, edit: edit)
+        // The guest has seen this MAC address, and so has every other Mac that
+        // ran the machine.
+        if bundle.manifest.hasRemoteDisk, let network, network.macAddress != bundle.manifest.networkConfig.macAddress,
+           try !bundle.manifest.machineIdentifier.isEmpty || VPhoneMachineIdentity.load(in: bundle.url) != nil
+        {
+            throw VPhoneRemoteDiskError.fixedIdentity(machine: name)
+        }
         let mappedMinMemory: UInt64?? = minimumMemoryMB.map { inner in
             inner.map { $0 * 1024 * 1024 }
         }

@@ -688,6 +688,9 @@ public enum VPhoneHypervisorBootPlanner {
     public static func stageFirmwareIfNeeded(for bundle: VPhoneBundle) throws {
         if bundle.manifest.hasRemoteDisk {
             try VPhoneMachineState.requireBootable(in: bundle.url)
+            if let identity = try VPhoneMachineIdentity.load(in: bundle.url) {
+                try VPhoneMachineIdentity.requireAgreement(identity, with: bundle)
+            }
             return
         }
         if hasStagedFirmware(in: bundle.url) {

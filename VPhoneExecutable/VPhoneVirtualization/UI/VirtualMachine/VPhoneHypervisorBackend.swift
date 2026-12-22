@@ -193,7 +193,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             cfg.disk_io.reconnect_timeout_s = disk.reconnectTimeoutSeconds
             cfg.disk_io.cache_path = own(disk.cacheFile.path)
             cfg.disk_io.cache_mb = disk.cacheMegabytes
-            cfg.disk_io.volume_epoch = own(disk.cacheEpoch)
+            cfg.disk_io.volume_epoch = own(disk.epoch)
         }
         cfg.nvram_path = own(options.nvramURL.path)
         cfg.sep_rom_path = own(resolvedSEPRom?.path)

@@ -15,7 +15,7 @@ struct VPhoneVirtualMachineStorageCommand: ParsableCommand {
         The export must hold the same volume the VM's MachineState belongs to. Its server is not \
         contacted before the next start.
 
-        --disk without --disk-epoch clears the epoch. A changed disk or epoch deletes the read cache.
+        --disk without --disk-epoch clears the epoch. A changed epoch deletes the read cache; a changed disk under the same epoch keeps it.
         """,
     )
 

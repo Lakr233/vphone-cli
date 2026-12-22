@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 // MARK: - Remote disk
@@ -18,7 +17,8 @@ public enum VPhoneRemoteDisk {
     /// Below a minute, a server that fails over or restarts would end the
     /// disk, and with it the guest.
     public static let reconnectTimeoutRange = 60 ... 600
-    public static let maximumEpochBytes = 1024
+    /// What the engine stores in the cache file.
+    public static let maximumEpochBytes = 255
 
     public static func isURL(_ value: String) -> Bool {
         value.contains("://")
@@ -76,9 +76,11 @@ extension VPhoneVirtualMachineManifest {
         /// How long the guest's I/O waits for a lost server before the disk
         /// fails for good.
         public let reconnectTimeoutSeconds: Int
-        /// The caller's name for the volume's contents. It must change
-        /// whenever anything but this machine may have written the volume.
-        /// Nil: the read cache starts empty every time.
+        /// The caller's name for the volume and its write generation, such as
+        /// `<volume>/<generation>`. It must differ between volumes, and change
+        /// whenever anything but this machine may have written the volume. It
+        /// alone decides whether the read cache is reused: the export's URL
+        /// may change under it. Nil: the cache starts empty every time.
         public let epoch: String?
         /// Size cap of the read cache; nil is
         /// ``VPhoneRemoteDisk/defaultCacheMegabytes``.
@@ -99,7 +101,7 @@ extension VPhoneVirtualMachineManifest {
                 throw VPhoneRemoteDiskError.invalidTimeout(reconnectTimeoutSeconds)
             }
             if let epoch {
-                guard !epoch.isEmpty, epoch.utf8.count <= VPhoneRemoteDisk.maximumEpochBytes else {
+                guard !epoch.isEmpty, !epoch.contains("\0"), epoch.utf8.count <= VPhoneRemoteDisk.maximumEpochBytes else {
                     throw VPhoneRemoteDiskError.invalidEpoch
                 }
             }
@@ -151,7 +153,7 @@ public struct VPhoneRemoteDiskAttachment: Equatable, Sendable {
     /// `--disk-cache-mb`
     public let cacheMegabytes: UInt32
     /// `--disk-epoch`, or nil for a cache no later run may use.
-    public let cacheEpoch: String?
+    public let epoch: String?
 
     public init(of bundle: VPhoneBundle) throws {
         guard let options = bundle.manifest.remoteDisk else {
@@ -163,14 +165,7 @@ public struct VPhoneRemoteDiskAttachment: Equatable, Sendable {
         reconnectTimeoutSeconds = UInt32(options.reconnectTimeoutSeconds)
         cacheFile = bundle.url.appendingPathComponent(VPhoneRemoteDisk.cacheFileName)
         cacheMegabytes = UInt32(options.effectiveCacheMegabytes)
-        cacheEpoch = options.epoch.map { Self.cacheEpoch(url: bundle.manifest.diskImage, epoch: $0) }
-    }
-
-    /// The engine trusts a cache whose epoch and disk size match; it does not
-    /// record which volume it caches. Two exports of one size under one epoch
-    /// must not share blocks, so the URL is part of what the engine compares.
-    static func cacheEpoch(url: String, epoch: String) -> String {
-        SHA256.hash(data: Data("\(url)\0\(epoch)".utf8)).map { String(format: "%02x", $0) }.joined()
+        epoch = options.epoch
     }
 }
 
@@ -204,6 +199,10 @@ public enum VPhoneRemoteDiskError: Error, Equatable, CustomStringConvertible, Lo
     case stateNotWritable(path: String, reason: String)
     case incompleteFirmware(path: String, reason: String)
     case mountedState(machine: String, path: String, operation: String)
+    case missingIdentity(path: String)
+    case malformedIdentity(path: String)
+    case identityMismatch(machine: String, path: String)
+    case fixedIdentity(machine: String)
 
     public var description: String {
         switch self {
@@ -212,7 +211,7 @@ public enum VPhoneRemoteDiskError: Error, Equatable, CustomStringConvertible, Lo
         case let .invalidTimeout(seconds):
             "The NBD timeout must be \(VPhoneRemoteDisk.reconnectTimeoutRange.lowerBound)-\(VPhoneRemoteDisk.reconnectTimeoutRange.upperBound) seconds, not \(seconds)."
         case .invalidEpoch:
-            "The disk epoch must have 1-\(VPhoneRemoteDisk.maximumEpochBytes) bytes. Leave it out to start with an empty cache every time."
+            "The disk epoch must have 1-\(VPhoneRemoteDisk.maximumEpochBytes) bytes and no NUL. Leave it out to start with an empty cache every time."
         case let .invalidCacheSize(megabytes):
             "The disk cache must be 64-\(1 << 20) MB, not \(megabytes)."
         case let .missingOptions(machine):
@@ -237,6 +236,14 @@ public enum VPhoneRemoteDiskError: Error, Equatable, CustomStringConvertible, Lo
             "\(path) cannot start the guest: \(reason). Copy the whole hv-fw folder of the template whose disk this is; it cannot be read from a remote disk."
         case let .mountedState(machine, path, operation):
             "\(path) is a mounted volume. Unmount it before you \(operation) \(machine); nothing was changed."
+        case let .missingIdentity(path):
+            "\(path) does not exist, so there is no identity to keep. The machine never started; make it without --keep-identity."
+        case let .malformedIdentity(path):
+            "\(path) is not a usable identity record. Restore it from a backup. Without it the machine would become another device."
+        case let .identityMismatch(machine, path):
+            "\(machine)'s config.plist and \(path) name different machines, so it was not started. Mount the state that belongs to \(machine), or make the machine again around this state with `vphone-cli vm create --remote-disk … --keep-identity`."
+        case let .fixedIdentity(machine):
+            "\(machine)'s MAC address belongs to its identity in MachineState and cannot be changed."
         }
     }
 

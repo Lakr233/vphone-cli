@@ -12,10 +12,11 @@ import Foundation
 /// | --- | --- |
 /// | `nvram.bin`, `SEPStorage` | by every boot, in place |
 /// | `hv-fw/` | by every boot, read only: the direct-boot firmware a local machine stages from its disk's Preboot volume |
+/// | `identity.plist` | by every boot (``VPhoneMachineIdentity``); the first one writes it |
 /// | ``recordNames`` | by `vm create`, which copies them into the machine folder |
 ///
-/// All of it comes from the template the disk was copied from. None of it
-/// depends on the machine's ECID (`Research/Host/remote_disk_machines.md`).
+/// All but the identity comes from the template the disk was copied from. None
+/// of that depends on the machine's ECID (`Research/Host/remote_disk_machines.md`).
 public enum VPhoneMachineState {
     public static let directoryName = "MachineState"
     public static let nvramName = "nvram.bin"
@@ -107,8 +108,18 @@ public struct VPhoneRemoteDiskMachine: Sendable {
     public let options: VPhoneVirtualMachineManifest.RemoteDiskOptions
     /// The template's `config.plist`. Only read.
     public let manifestSource: URL
+    /// Whether the machine is the one `MachineState` was last used by, moved
+    /// here, rather than a new one.
+    public let keepsIdentity: Bool
 
-    public init(name: String, disk: String, options: VPhoneVirtualMachineManifest.RemoteDiskOptions, manifestSource: URL) {
+    public init(
+        name: String,
+        disk: String,
+        options: VPhoneVirtualMachineManifest.RemoteDiskOptions,
+        manifestSource: URL,
+        keepsIdentity: Bool = false,
+    ) {
+        self.keepsIdentity = keepsIdentity
         self.name = name
         self.disk = disk
         self.options = options
@@ -141,8 +152,9 @@ public struct VPhoneRemoteDiskEdit: Sendable {
 extension VPhoneBundleOperations {
     /// Completes `<library>/<name>/`, which holds only a `MachineState`, into
     /// a machine on a remote disk: the template's `config.plist` with the disk
-    /// and state names set, a new identity as a clone from a template gets,
-    /// this bundle's ROMs, and the template's records.
+    /// and state names set, this bundle's ROMs, the template's records, and
+    /// the identity in `MachineState` or, without `keepsIdentity`, none, so
+    /// that the first start makes a new one.
     ///
     /// Returns the machine and the expected records `MachineState` lacks. A
     /// failure removes only what this call added.
@@ -176,7 +188,11 @@ extension VPhoneBundleOperations {
         try VPhoneMachineState.requireBootable(in: folder)
         let state = VPhoneMachineState.directory(in: folder)
         try requireWritable(state)
+        let identity = try keptIdentity(spec, in: folder)
 
+        // Out of the way before config.plist exists: a machine without an
+        // identity adopts the record it finds when it starts.
+        let discarded = spec.keepsIdentity ? nil : try VPhoneMachineIdentity.setAside(in: folder)
         do {
             var missing: [String] = []
             for name in VPhoneMachineState.recordNames {
@@ -200,14 +216,25 @@ extension VPhoneBundleOperations {
             bundle = try installSEPROM(from: defaultSEPROMSource(resources: resources), in: bundle)
             // Stops at a mounted MachineState, which is another device.
             try VPhoneHostFilePermissions.makeAccessible(at: folder)
-            // An identity record beside the state describes the machine the
-            // state came from, which this one is not.
-            _ = unlink(state.appendingPathComponent("identity.plist").path)
-            return try (VPhoneBundle.load(at: folder), missing)
+            if let identity {
+                bundle = try identity.adopt(into: bundle)
+            }
+            let created = try VPhoneBundle.load(at: folder)
+            if let discarded { _ = unlink(discarded.path) }
+            return (created, missing)
         } catch {
+            if let discarded { _ = Darwin.rename(discarded.path, VPhoneMachineIdentity.url(in: folder).path) }
             removeEntries(of: folder, except: before)
             throw error
         }
+    }
+
+    private static func keptIdentity(_ spec: VPhoneRemoteDiskMachine, in folder: URL) throws -> VPhoneMachineIdentity? {
+        guard spec.keepsIdentity else { return nil }
+        guard let identity = try VPhoneMachineIdentity.load(in: folder) else {
+            throw VPhoneRemoteDiskError.missingIdentity(path: VPhoneMachineIdentity.url(in: folder).path)
+        }
+        return identity
     }
 
     /// Undoes ``createOnRemoteDisk(_:in:resources:)`` after a later step of
@@ -243,8 +270,9 @@ extension VPhoneBundleOperations {
     /// attached.
     ///
     /// A new `disk` without an `epoch` clears the epoch: the old one described
-    /// the old volume. The cache is deleted before the manifest changes, so
-    /// no interruption leaves old blocks beside a new disk.
+    /// the old volume. A new `disk` under the same epoch keeps the cache: the
+    /// epoch, not the URL, says what the volume holds. When the epoch changes
+    /// the cache is deleted before the manifest is written.
     @discardableResult
     public static func updateRemoteDisk(
         of name: String,
@@ -266,7 +294,7 @@ extension VPhoneBundleOperations {
             )
             try VPhoneRemoteDisk.validate(url: disk)
             try options.validate()
-            if disk != bundle.manifest.diskImage || options.epoch != current.epoch {
+            if options.epoch != current.epoch {
                 let cache = folder.appendingPathComponent(VPhoneRemoteDisk.cacheFileName)
                 guard unlink(cache.path) == 0 || errno == ENOENT else { throw VPhoneHostFilePermissions.currentError() }
             }
