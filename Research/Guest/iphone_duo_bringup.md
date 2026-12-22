@@ -5015,8 +5015,8 @@ framebuffer: measured on sbdisplay-duo, pose orientation 1 gives interface
 The host window follows folds it did not ask for (DeviceHub's, another
 client's): `display.orientation` carries `fold_angle`, the virtual hinge's
 settled angle, and the window's once-a-second orientation poll moves its
-fold chrome to the nearest of closed, book and open while none of its own
-fold requests is in flight.
+fold chrome to closed, book or open, by the guest's own limits (5° and 170°,
+`VPhoneHingeStateForAngle`), while none of its own fold requests is in flight.
 
 ## 2026-10-30: CoreMotion, MobileGestalt displays and the book angle, against Apple's simulator
 

@@ -7,6 +7,12 @@ import Foundation
 enum VPhoneFoldPosition: String, CaseIterable {
     case closed, book, open
 
+    /// The state a hinge at `angle` is in, by the guest's own limits
+    /// (`VPhoneHingeStateForAngle`): closed below 5°, open flat from 170°.
+    init(angle: Double) {
+        self = angle < 5 ? .closed : angle < 170 ? .book : .open
+    }
+
     var angle: Double {
         switch self {
         case .closed: 0
@@ -125,9 +131,7 @@ final class VPhoneFoldModel {
         self.control = control
         let initialAngle = control.foldAngle ?? VPhoneFoldPosition.open.angle
         self.angle = initialAngle
-        self.position = control.foldPosition
-            ?? VPhoneFoldPosition.allCases.min { abs($0.angle - initialAngle) < abs($1.angle - initialAngle) }
-            ?? .open
+        self.position = control.foldPosition ?? VPhoneFoldPosition(angle: initialAngle)
     }
 
     /// Mirrors external fold updates (CLI, DeviceHub, WDA) into the panel when
@@ -139,11 +143,9 @@ final class VPhoneFoldModel {
         if abs(angle - guestAngle) >= 0.5 {
             angle = guestAngle
         }
-        let nearest = control.foldPosition
-            ?? VPhoneFoldPosition.allCases.min { abs($0.angle - guestAngle) < abs($1.angle - guestAngle) }
-            ?? .open
-        if position != nearest {
-            position = nearest
+        let guestPosition = control.foldPosition ?? VPhoneFoldPosition(angle: guestAngle)
+        if position != guestPosition {
+            position = guestPosition
         }
     }
 
@@ -157,11 +159,9 @@ final class VPhoneFoldModel {
         guard !isSyncingFromGuest, control.isConnected else { return }
         let clamped = min(max(degrees.rounded(), 0), 180)
         angle = clamped
-        if let nearest = VPhoneFoldPosition.allCases.min(by: { abs($0.angle - clamped) < abs($1.angle - clamped) }) {
-            isSyncingFromGuest = true
-            position = nearest
-            isSyncingFromGuest = false
-        }
+        isSyncingFromGuest = true
+        position = VPhoneFoldPosition(angle: clamped)
+        isSyncingFromGuest = false
         await enqueue(.angle(clamped))
     }
 
