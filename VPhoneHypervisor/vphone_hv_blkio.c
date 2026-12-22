@@ -245,7 +245,13 @@ vphone_blkio_t *vphone_blkio_open(const char *url, bool read_only, const vphone_
         bool fatal = false;
         uint64_t bytes = (uint64_t)(o->cache_mb ? o->cache_mb : 4096U) << 20;
         e->cache = blkio_cache_open(o->cache_path, bytes, e->size, o->volume_epoch, &fatal, msg, sizeof(msg));
-        if (!e->cache && !fatal) BLKIO_LOG("running without a cache file: %s\n", msg);
+        if (!e->cache && !fatal) {
+            BLKIO_LOG("running without a cache file: %s\n", msg);
+            /* This run may write to the volume without the file being marked dirty. Left behind clean, a
+             * later run under the same epoch would trust blocks from before these writes. */
+            fatal = !blkio_cache_discard(o->cache_path);
+            if (fatal) snprintf(msg, sizeof(msg), "%s can neither be used nor removed", o->cache_path);
+        }
         ok = !fatal;
     }
     e->caching = e->cache || e->ram_max > 0U;

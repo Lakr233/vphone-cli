@@ -1268,6 +1268,33 @@ static void test_cache_trust(void) {
     e = open_engine(s->url, &o);
     CHECK(io(e, VPHONE_BLKIO_READ, 0, g_cbuf, 4096U) == 0, "read without a cache");
     CHECK(vphone_blkio_close(e) == 0, "close");
+
+    /* A clean cache that one run could not open must not be there for the next: the run in between
+     * wrote to the volume under the same epoch. */
+    o.cache_path = cache;
+    cache_fill(s->url, &o, true, 5U);
+    CHECK(chmod(cache, 0) == 0, "chmod");
+    e = open_engine(s->url, &o);
+    CHECK(stats(e).cache_slots == 0U, "an unreadable cache was opened");
+    static uint8_t w[4096];
+    pattern(w, 0, sizeof(w), 6U);
+    CHECK(io(e, VPHONE_BLKIO_WRITE, 0, w, sizeof(w)) == 0, "write");
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    e = open_engine(s->url, &o);
+    CHECK(!stats(e).cache_warm, "a cache from before the last writes was reused");
+    CHECK(io(e, VPHONE_BLKIO_READ, 0, g_cbuf, sizeof(w)) == 0 && has_pattern(g_cbuf, 0, sizeof(w), 6U), "stale data");
+    CHECK(vphone_blkio_close(e) == 0, "close");
+
+    /* Neither usable nor removable: better no disk than a stale one next time. */
+    const char *dir = tmp_path("locked");
+    char inner[1100];
+    snprintf(inner, sizeof(inner), "%s/cache", dir);
+    CHECK(mkdir(dir, 0700) == 0, "mkdir");
+    int lfd = open(inner, O_CREAT | O_WRONLY, 0);
+    CHECK(lfd >= 0 && close(lfd) == 0 && chmod(dir, 0500) == 0, "locked cache");
+    o.cache_path = inner;
+    CHECK(!vphone_blkio_open(s->url, false, &o, err, sizeof(err)), "opened beside a cache it cannot invalidate");
+    CHECK(chmod(dir, 0700) == 0 && unlink(inner) == 0 && rmdir(dir) == 0, "cleanup");
     fake_server_stop(s);
     fake_store_free(&st);
 }

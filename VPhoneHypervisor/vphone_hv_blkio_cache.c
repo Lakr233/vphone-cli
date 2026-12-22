@@ -172,6 +172,13 @@ blkio_cache_t *blkio_cache_open(const char *path, uint64_t bytes, uint64_t disk_
     return c;
 }
 
+bool blkio_cache_discard(const char *path) {
+    struct stat st;
+    if (unlink(path) == 0) return true;
+    if (lstat(path, &st) != 0) return errno == ENOENT || errno == ENOTDIR;
+    return !S_ISREG(st.st_mode); /* Not a cache file, now or later */
+}
+
 bool     blkio_cache_is_warm(const blkio_cache_t *c) { return c->warm; }
 uint32_t blkio_cache_slots(const blkio_cache_t *c) { return c->nslots; }
 uint32_t blkio_cache_used(const blkio_cache_t *c) { return c->used; }
