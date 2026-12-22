@@ -480,7 +480,7 @@ extension CryptexFilesystemPatcher {
     func attachImage(path: URL, readonly: Bool = false, forceRW: Bool = false) throws -> (String, String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        let mountPoint = try createTmpDir().appending(path: "volume")
+        let mountPoint = try createMountDir().appending(path: "volume")
         // diskutil image attach refuses a mount point that does not exist
         // ("Mount point … doesn't exist", macOS 26.6.2).
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: false)

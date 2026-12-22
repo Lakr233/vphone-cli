@@ -122,9 +122,17 @@ struct VPhoneCustomFirmwareInstaller {
         let parentPath: String
         let url: URL
         let directory: VPhoneConfinedDirectory
+        let mountName: String?
+        let mountParentPath: String?
+        let mountURL: URL
+        let mountDirectory: VPhoneConfinedDirectory
 
         func file(_ name: String) -> URL {
             url.appendingPathComponent(name)
+        }
+
+        func mountPoint(_ name: String) -> URL {
+            mountURL.appendingPathComponent(name)
         }
     }
 
@@ -549,10 +557,10 @@ struct VPhoneCustomFirmwareInstaller {
         // s3 is the xART volume, which holds the gigalocker. The guest's Data
         // and User volumes are FileVault volumes locked to its SEP; the host
         // cannot mount them, so nothing here writes to them.
-        let system = work.file("system")
-        let xart = work.file("xart")
-        _ = try work.directory.directory("system", create: true, mode: 0o700)
-        _ = try work.directory.directory("xart", create: true, mode: 0o700)
+        let system = work.mountPoint("system")
+        let xart = work.mountPoint("xart")
+        _ = try work.mountDirectory.directory("system", create: true, mode: 0o700)
+        _ = try work.mountDirectory.directory("xart", create: true, mode: 0o700)
         var systemMounted = false
         var xartMounted = false
         defer {
@@ -989,8 +997,8 @@ struct VPhoneCustomFirmwareInstaller {
         }
 
         print("[*] \(mode.summary.capitalized): \(bundle.lastPathComponent)")
-        let mount = work.file("preboot")
-        _ = try work.directory.directory("preboot", create: true, mode: 0o700)
+        let mount = work.mountPoint("preboot")
+        _ = try work.mountDirectory.directory("preboot", create: true, mode: 0o700)
         var prebootMounted = false
         defer {
             if prebootMounted {
@@ -1556,8 +1564,8 @@ struct VPhoneCustomFirmwareInstaller {
         else {
             throw ValidationError("Unable to find the VM's Preboot volume. Restore the VM, then install CFW again.")
         }
-        let mount = work.file("preboot-kernel")
-        _ = try work.directory.directory("preboot-kernel", create: true, mode: 0o700)
+        let mount = work.mountPoint("preboot-kernel")
+        _ = try work.mountDirectory.directory("preboot-kernel", create: true, mode: 0o700)
         do {
             try mountGuestVolume(device, at: mount)
             // Every descriptor on the volume lives in this scope, so none holds
@@ -1609,7 +1617,7 @@ struct VPhoneCustomFirmwareInstaller {
         in work: WorkDirectory,
         ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
     ) throws -> VPhoneConfinedDirectory {
-        let root = try work.directory.mountedVolume(name, ownershipLedger: ownershipLedger)
+        let root = try work.mountDirectory.mountedVolume(name, ownershipLedger: ownershipLedger)
         let source = try root.mountedFrom()
         guard source == "/dev/\(device)" else {
             throw ValidationError("The VM disk image did not attach correctly. Try again.")
@@ -3810,10 +3818,10 @@ struct VPhoneCustomFirmwareInstaller {
                     quiet: true,
                 )
             }
-            let osMount = work.file("mnt-os")
-            let appMount = work.file("mnt-app")
-            _ = try work.directory.directory("mnt-os", create: true, mode: 0o700)
-            _ = try work.directory.directory("mnt-app", create: true, mode: 0o700)
+            let osMount = work.mountPoint("mnt-os")
+            let appMount = work.mountPoint("mnt-app")
+            _ = try work.mountDirectory.directory("mnt-os", create: true, mode: 0o700)
+            _ = try work.mountDirectory.directory("mnt-app", create: true, mode: 0o700)
             var osNeedsDetach = true
             defer {
                 if osNeedsDetach {
@@ -3830,7 +3838,7 @@ struct VPhoneCustomFirmwareInstaller {
             try attachCryptex(appImage, at: appMount)
             do {
                 for (mount, destination) in [("mnt-os", os), ("mnt-app", app)] {
-                    let source = try work.directory.mountedVolume(mount)
+                    let source = try work.mountDirectory.mountedVolume(mount)
                     // The restored rootfs has dangling Cryptex symlinks; they
                     // are removed as links. Set-ID bits are kept: this is
                     // Apple's content for the guest, the guest volume is
@@ -3882,14 +3890,14 @@ struct VPhoneCustomFirmwareInstaller {
             let key = try vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: image) }
             try tool("/usr/bin/aea", ["decrypt", "-i", image.path, "-o", plain.path, "-key-value", key], quiet: true)
         }
-        let mount = work.file("mnt-ota-apps")
-        _ = try work.directory.directory("mnt-ota-apps", create: true, mode: 0o700)
+        let mount = work.mountPoint("mnt-ota-apps")
+        _ = try work.mountDirectory.directory("mnt-ota-apps", create: true, mode: 0o700)
         try attachCryptex(plain, at: mount)
         var attached = true
         defer { if attached { try? detachImage(at: mount) } }
         // Scoped so the volume's directory descriptors close before detach.
         do {
-            let root = try work.directory.mountedVolume("mnt-ota-apps")
+            let root = try work.mountDirectory.mountedVolume("mnt-ota-apps")
             let apps = try root.directory("private/var/staged_system_apps")
             guard !(try apps.entries()).isEmpty else { throw ValidationError("Target OS has no staged system apps.") }
             let destination = "usr/local/share/vphone-ota/apps"
@@ -4872,8 +4880,8 @@ struct VPhoneCustomFirmwareInstaller {
         else {
             throw ValidationError("Unable to find the VM's Preboot volume. Restore the VM, then install CFW again.")
         }
-        let mount = work.file("preboot")
-        _ = try work.directory.directory("preboot", create: true, mode: 0o700)
+        let mount = work.mountPoint("preboot")
+        _ = try work.mountDirectory.directory("preboot", create: true, mode: 0o700)
         var prebootMounted = false
         defer {
             if prebootMounted {
@@ -5774,15 +5782,62 @@ struct VPhoneCustomFirmwareInstaller {
         }
         // mkdtemp creates the folder 0700 for its caller. Re-check it
         // through a no-follow walk before mounting anything under it.
+        let workName = (path as NSString).lastPathComponent
+        let workURL = URL(fileURLWithPath: path, isDirectory: true)
         let directory = try VPhoneConfinedDirectory.pin(absolutePath: path, requireOwner: geteuid())
         guard try directory.metadata().st_mode & 0o077 == 0 else {
             throw ValidationError("The CFW work folder \(path) is accessible to other users. Try again.")
         }
+        // When a VM lives on an external APFS volume mounted with `noowners`
+        // (observed on macOS 27.2.1 26B131), rootless `diskutil mount` under
+        // that volume triggers kDAReturnNotPrivileged (0xf8da0009). Keep cloned
+        // Disk.img beside the bundle for zero-copy clonefile, while placing
+        // mount points under `workParent` (/private/var/tmp).
+        if effectiveParent != workParent {
+            do {
+                guard let canonicalMountParent = realpath(workParent, nil) else {
+                    throw ValidationError("The CFW mount folder parent \(workParent) does not exist.")
+                }
+                let resolvedMountParent = String(cString: canonicalMountParent)
+                free(canonicalMountParent)
+                _ = try VPhoneConfinedDirectory.pin(absolutePath: resolvedMountParent)
+                var mountTemplate = Array("\(resolvedMountParent)/vphone-cfw-mnt.XXXXXXXX".utf8CString)
+                let mountCreated = mountTemplate.withUnsafeMutableBufferPointer { buffer in
+                    mkdtemp(buffer.baseAddress!).map { String(cString: $0) }
+                }
+                guard let mountPath = mountCreated else {
+                    throw ValidationError("Unable to create a private mount folder in \(resolvedMountParent): \(String(cString: strerror(errno)))")
+                }
+                let mountDirectory = try VPhoneConfinedDirectory.pin(absolutePath: mountPath, requireOwner: geteuid())
+                guard try mountDirectory.metadata().st_mode & 0o077 == 0 else {
+                    try? VPhoneConfinedDirectory.pin(absolutePath: resolvedMountParent)
+                        .removeItem((mountPath as NSString).lastPathComponent)
+                    throw ValidationError("The CFW mount folder \(mountPath) is accessible to other users. Try again.")
+                }
+                return WorkDirectory(
+                    name: workName,
+                    parentPath: resolvedParent,
+                    url: workURL,
+                    directory: directory,
+                    mountName: (mountPath as NSString).lastPathComponent,
+                    mountParentPath: resolvedMountParent,
+                    mountURL: URL(fileURLWithPath: mountPath, isDirectory: true),
+                    mountDirectory: mountDirectory,
+                )
+            } catch {
+                try? VPhoneConfinedDirectory.pin(absolutePath: resolvedParent).removeItem(workName)
+                throw error
+            }
+        }
         return WorkDirectory(
-            name: (path as NSString).lastPathComponent,
+            name: workName,
             parentPath: resolvedParent,
-            url: URL(fileURLWithPath: path, isDirectory: true),
+            url: workURL,
             directory: directory,
+            mountName: nil,
+            mountParentPath: nil,
+            mountURL: workURL,
+            mountDirectory: directory,
         )
     }
 
@@ -5795,7 +5850,12 @@ struct VPhoneCustomFirmwareInstaller {
         }
         // Foundation drops the /private prefix when it resolves links, so
         // compare both spellings on each side.
-        let roots = Set([work.url.path, work.url.resolvingSymlinksInPath().path])
+        let roots = Set([
+            work.url.path,
+            work.url.resolvingSymlinksInPath().path,
+            work.mountURL.path,
+            work.mountURL.resolvingSymlinksInPath().path,
+        ])
         guard
             !mounts.contains(where: { mount in
                 [mount.path, mount.resolvingSymlinksInPath().path].contains { path in
@@ -5803,9 +5863,13 @@ struct VPhoneCustomFirmwareInstaller {
                 }
             })
         else {
-            throw ValidationError("A CFW volume is still mounted under \(work.url.path). Eject it, then try again.")
+            let label = work.mountName != nil ? "\(work.url.path) or \(work.mountURL.path)" : work.url.path
+            throw ValidationError("A CFW volume is still mounted under \(label). Eject it, then try again.")
         }
         try VPhoneConfinedDirectory.pin(absolutePath: work.parentPath).removeItem(work.name)
+        if let mountName = work.mountName, let mountParentPath = work.mountParentPath {
+            try VPhoneConfinedDirectory.pin(absolutePath: mountParentPath).removeItem(mountName)
+        }
     }
 
     private func detachImage(at mount: URL) throws {
