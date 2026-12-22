@@ -428,10 +428,11 @@ $(LAUNCHHOOK): $(LAUNCHHOOK_SOURCES) $(LAUNCHHOOK_INCLUDES) LaunchHook Shared $(
 	@codesign --force --sign - $@
 
 $(SYSTEMHOOK): $(SYSTEMHOOK_SOURCES) $(SYSTEMHOOK_INCLUDES) SystemHook Shared $(MACHPORTS_STAMP) | $(STAGE)/systemhook
-	$(CLANG) $(GUEST_C_FLAGS) -dynamiclib \
+	$(CLANG) -arch arm64 -arch arm64e -miphoneos-version-min=18.0 -Os -dynamiclib \
 		-I$(MACHPORTS_GENERATED) -ILaunchHook -include VPhoneMachMessage.h \
 		-install_name /usr/lib/SystemHook-vphone.dylib \
-		-o $@ $(SYSTEMHOOK_SOURCES) $(MACHPORTS_GENERATED)/VPhoneMachPortsUser.c -framework IOKit -Wl,-not_for_dyld_shared_cache
+		-o $@ $(SYSTEMHOOK_SOURCES) $(MACHPORTS_GENERATED)/VPhoneMachPortsUser.c \
+		-framework IOKit -weak_framework CoreFoundation -weak_framework VideoToolbox -Wl,-not_for_dyld_shared_cache
 	@codesign --force --sign - $@
 
 $(MISFIX): $(MISFIX_SOURCES) $(MISFIX_INCLUDES) MISFix | $(STAGE)/misfix
@@ -1007,3 +1008,13 @@ test-ios16-lab-policy:
 	xcrun --sdk macosx clang -Wall -Wextra -Werror -fsanitize=address,undefined \
 		-I../VPhoneDaemon/Native/Include -o $(OUT)/IOS16LabPolicyTest Tests/IOS16LabPolicyTest.c
 	@$(OUT)/IOS16LabPolicyTest
+
+
+.PHONY: test-paravirt-videotoolbox
+test-paravirt-videotoolbox:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-DVP_PARAVIRT_VT_APP_TEST -IShared -ISystemHook \
+		-o $(OUT)/ParavirtVideoDecodeAppTests Tests/ParavirtVideoDecodeAppTests.c SystemHook/VPhoneParavirtVideoDecodeApp.c \
+		-framework CoreFoundation -framework CoreMedia -framework VideoToolbox
+	@$(OUT)/ParavirtVideoDecodeAppTests
