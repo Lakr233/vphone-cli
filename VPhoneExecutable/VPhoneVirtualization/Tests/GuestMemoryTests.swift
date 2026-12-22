@@ -3,12 +3,10 @@ import Foundation
 /// The dump types name only these; the real VM needs the whole stack.
 @MainActor
 final class VPhoneVirtualMachine {
-    var gdbDebugPort: Int? { nil }
-
     func withGuestPaused<T: Sendable>(
-        _ body: @escaping @Sendable () throws -> T,
+        _ body: @escaping @Sendable (_ debugStubPort: Int?) throws -> T,
     ) async throws -> (value: T, pausedSeconds: Double, resumeFailure: String?) {
-        (try body(), 0, nil)
+        (try body(nil), 0, nil)
     }
 
     func mapPhysicalMemory() async throws -> VPhoneGuestPhysicalMemory {

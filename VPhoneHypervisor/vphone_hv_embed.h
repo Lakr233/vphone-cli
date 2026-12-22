@@ -114,6 +114,11 @@ int                  vphone_hv_session_balloon_configure(
 
 /* Kernel GDB debug stub & direct physical RAM access (Full-SIP memory/process dump) */
 int                  vphone_hv_session_get_gdb_port(vphone_hv_session_t *s);
+/* A debug stub on a free loopback port, for a session started without one. NULL unless the guest is
+ * paused; close it before resuming, or a client still attached keeps the vCPUs halted. */
+typedef struct vphone_gdb vphone_hv_debug_stub_t;
+vphone_hv_debug_stub_t *vphone_hv_session_open_debug_stub(vphone_hv_session_t *s, int *out_port);
+void                 vphone_hv_debug_stub_close(vphone_hv_debug_stub_t *stub);
 bool                 vphone_hv_session_get_ram_view(
                          vphone_hv_session_t *s,
                          uint64_t *out_dram_base,

@@ -13,7 +13,7 @@ import VPhoneCoreKit
 @MainActor
 func vphoneWithGuestPaused<T: Sendable>(
     _ vm: VPhoneVirtualMachine,
-    _ body: @escaping @Sendable () throws -> T,
+    _ body: @escaping @Sendable (_ debugStubPort: Int?) throws -> T,
 ) async throws -> (value: T, pausedSeconds: Double, resumeFailure: String?) {
     try await vm.withGuestPaused(body)
 }
@@ -84,12 +84,11 @@ struct VPhonePhysicalMemoryDump {
         try VPhoneMemoryDump.beginSaving(vm)
         defer { VPhoneMemoryDump.endSaving(vm) }
         let mapped = try await vm.mapPhysicalMemory()
-        let stubPort = vm.gdbDebugPort
         try VPhoneMemoryDump.prepare(folder, needed: VPhoneMemoryDump.spaceNeeded(memorySize: mapped.dram.size))
         let file = folder.appendingPathComponent("physical.elf")
         do {
             print("[memdump] Saving the guest's physical memory to \(folder.path)")
-            let ((stored, memory, verified), seconds, resumeFailure) = try await vphoneWithGuestPaused(vm) {
+            let ((stored, memory, verified), seconds, resumeFailure) = try await vphoneWithGuestPaused(vm) { stubPort in
                 // The kernel's registers place DRAM; without them its base is
                 // the hypervisor's, unverified.
                 let (memory, kernel) = vphoneFindGuestKernel(mapped, stubPort: stubPort)
@@ -399,11 +398,10 @@ struct VPhoneProcessMemoryDump {
         try VPhoneMemoryDump.beginSaving(vm)
         defer { VPhoneMemoryDump.endSaving(vm) }
         let memory = try await vm.mapPhysicalMemory()
-        let stubPort = vm.gdbDebugPort
         try VPhoneMemoryDump.prepare(folder, needed: spaceNeededBeforePause)
         do {
             print("[memdump] Saving the memory of pid \(pid) to \(folder.path)")
-            let (dump, seconds, resumeFailure) = try await vphoneWithGuestPaused(vm) {
+            let (dump, seconds, resumeFailure) = try await vphoneWithGuestPaused(vm) { stubPort in
                 try capture(memory: memory, pid: pid, expectedName: expectedName, folder: folder, stubPort: stubPort)
             }
             let result = Self(

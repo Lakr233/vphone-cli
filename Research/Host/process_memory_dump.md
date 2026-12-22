@@ -361,6 +361,14 @@ replies. On a booted
 guest whose kernel has not set up its tables yet (no root, or vectors below
 the kernel's half of the address space).
 
+`vphone-hv` (3.0 and later) has its own stub with the same protocol. It listens
+only when the VM was started with `--kernel-debug-port`; otherwise the dump
+opens one on a free loopback port once the guest is paused and closes it before
+the guest runs again (`vphone_hv_session_open_debug_stub`). From 3.0.0 to 3.2.0
+nothing opened it, so every process dump of a VM started without that option
+failed with "the hypervisor did not report its port", and a physical dump could
+not verify where DRAM starts.
+
 What this removes: until 2026-11-24 the dump searched DRAM for kernelcache
 headers and checked each against a list of possible root tables taken in a
 pass over DRAM. Both passes read every page, so the host allocated all of
