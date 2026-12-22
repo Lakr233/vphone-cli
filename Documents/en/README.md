@@ -41,6 +41,7 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | [Templates](storage/templates.md) | Reusing one restore for many VMs |
 | [Building Templates](storage/template-building.md) | Turning a VM into a template and finding templates |
 | [Sharing Disk Space](storage/sharing-disk-space.md) | `vm rebase` for VMs restored separately |
+| [Remote Disks](storage/remote-disks.md) | Making a VM whose disk is on an NBD server |
 | [Create Many Machines](storage/many-machines.md) | `vm create-bulk` from a plist |
 | [Shader Caches](storage/shader-cache.md) | Persistent shader caches on an existing VM |
 

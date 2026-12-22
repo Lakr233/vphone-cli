@@ -41,6 +41,7 @@ vphone이 처음이라면 [개요](get-started/overview.md)를 읽은 뒤 [빠�
 | [템플릿](storage/templates.md) | 한 번의 복원으로 여러 가상 머신 만들기 |
 | [템플릿 만들기](storage/template-building.md) | 가상 머신을 템플릿으로 만들고 템플릿 찾기 |
 | [디스크 공간 공유](storage/sharing-disk-space.md) | 따로 복원한 가상 머신을 위한 `vm rebase` |
+| [원격 디스크](storage/remote-disks.md) | 디스크가 NBD 서버에 있는 가상 머신 만들기 |
 | [여러 머신 만들기](storage/many-machines.md) | plist로 `vm create-bulk` 실행 |
 | [셰이더 캐시](storage/shader-cache.md) | 기존 가상 머신의 영구 셰이더 캐시 |
 

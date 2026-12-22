@@ -109,7 +109,7 @@ One risk stays with the operator: if a server is cut off with requests still que
 
 ### Cache file
 
-One sparse file: header, slot map, 64 KiB slots, evicted in CLOCK order at `--disk-cache-mb`. Opening it makes a DIRTY mark durable (`F_FULLFSYNC`) before anything else; only a clean detach writes the map and then CLEAN. The next run trusts it only if it is CLEAN, all checksums match, and `--disk-epoch` is the same non-empty string. **The caller must change the epoch whenever anything else may have written the volume**, such as another host running the machine. Two processes cannot open one cache file.
+One sparse file: header, slot map, 64 KiB slots, evicted in CLOCK order at `--disk-cache-mb`. Opening it makes a DIRTY mark durable (`F_FULLFSYNC`) before anything else; only a clean detach writes the map and then CLEAN. The next run trusts it only if it is CLEAN, all checksums match, and `--disk-epoch` is the same non-empty string. **The caller must change the epoch whenever anything else may have written the volume**, such as another host running the machine. Two processes cannot open one cache file. A run that cannot use the file goes on without a cache, but removes the file first, or refuses to open the disk if it cannot: the file would still be CLEAN for a later run and miss the writes of this one. The epoch does not name the volume. `vphone-cli` therefore passes a hash of the URL and the caller's epoch.
 
 ### Measuring
 
@@ -145,4 +145,4 @@ See [Cross-Silicon Benchmark & Static Translation](../Research/Host/cross_silico
 
 ## `VPhone.bundle` & `vphone-cli` Integration
 
-`VPhone.bundle` builds and stages `Contents/MacOS/vphone-hv` (ad hoc signed with **only** `com.apple.security.hypervisor = true`, enforced by `ValidateBundle.sh`) as the VM process of every machine. `vphone-cli` starts it for `vm create` (from IPSWs or `--template`), `vm launch`, DFU restore (`vm launch --dfu`, then `restore`) and `vm template setup`, and checks it in `host preflight`; `vm stop` signals it. `cfw install` does not boot a guest: it mounts the guest disk on the host as root. `VPhoneHypervisor/` stays self-contained for standalone builds.
+`VPhone.bundle` builds and stages `Contents/MacOS/vphone-hv` (ad hoc signed with **only** `com.apple.security.hypervisor = true`, enforced by `ValidateBundle.sh`) as the VM process of every machine. `vphone-cli` starts it for `vm create` (from IPSWs or `--template`), `vm launch`, DFU restore (`vm launch --dfu`, then `restore`) and `vm template setup`, and checks it in `host preflight`; `vm stop` signals it. Machines on a remote disk (`vm create --remote-disk`, `vm storage`) are described in [Machines on a remote disk](../Research/Host/remote_disk_machines.md). `cfw install` does not boot a guest: it mounts the guest disk on the host as root. `VPhoneHypervisor/` stays self-contained for standalone builds.

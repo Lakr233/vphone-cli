@@ -41,6 +41,7 @@
 | [模板](storage/templates.md) | 一次恢复，供多台虚拟机复用 |
 | [构建模板](storage/template-building.md) | 把虚拟机制作成模板，以及查找模板 |
 | [共享磁盘空间](storage/sharing-disk-space.md) | 对分别恢复的虚拟机使用 `vm rebase` |
+| [远程磁盘](storage/remote-disks.md) | 创建磁盘位于 NBD 服务器上的虚拟机 |
 | [批量创建虚拟机](storage/many-machines.md) | 从 plist 运行 `vm create-bulk` |
 | [着色器缓存](storage/shader-cache.md) | 为现有虚拟机启用持久的着色器缓存 |
 
