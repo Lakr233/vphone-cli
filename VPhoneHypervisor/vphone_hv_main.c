@@ -159,31 +159,34 @@ static uint8_t *vmm_alloc_shm_ram(uint64_t size, int *out_fd) {
     return NULL;
 }
 
-/* Copies the allocated ranges of a snapshot's ram.base into fresh (zeroed) guest DRAM. */
-static bool vmm_read_ram_base(const char *path, uint8_t *ram, uint64_t size) {
+/* Copies the allocated ranges of a snapshot's ram.base into fresh (zeroed) guest DRAM. The file must
+ * be exactly `size` bytes long. Returns 0 or an errno value. */
+static int vmm_read_ram_base(const char *path, uint8_t *ram, uint64_t size) {
     int fd = vmm_open_retry(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0);
-    if (fd < 0) return false;
+    if (fd < 0) return errno;
     (void)fcntl(fd, F_NOCACHE, 1);
     struct stat st;
-    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
-    off_t end = ok && (uint64_t)st.st_size < size ? st.st_size : (off_t)size;
-    for (off_t pos = 0; ok && pos < end;) {
+    int err = 0;
+    if (fstat(fd, &st) != 0) err = errno;
+    else if (!S_ISREG(st.st_mode) || (uint64_t)st.st_size != size) err = EFTYPE;
+    const off_t end = (off_t)size;
+    for (off_t pos = 0; err == 0 && pos < end;) {
         off_t data = lseek(fd, pos, SEEK_DATA);
-        if (data < 0) { ok = (errno == ENXIO); break; }
+        if (data < 0) { err = (errno == ENXIO) ? 0 : errno; break; }
         off_t hole = lseek(fd, data, SEEK_HOLE);
-        if (hole < 0) { ok = false; break; }
+        if (hole < 0) { err = errno; break; }
         if (hole > end) hole = end;
         while (data < hole) {
             size_t want = (hole - data > (off_t)(8 << 20)) ? (size_t)(8 << 20) : (size_t)(hole - data);
             ssize_t n = pread(fd, ram + data, want, data);
             if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) { ok = false; break; }
+            if (n <= 0) { err = (n < 0) ? errno : EIO; break; }
             data += n;
         }
         pos = hole;
     }
     close(fd);
-    return ok;
+    return err;
 }
 
 static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
@@ -192,8 +195,9 @@ static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
     if (!ram || !vphone_hv_g_snapshot_load_dir || !vphone_hv_g_snapshot_load_dir[0]) return ram;
     char base_path[1024];
     int bn = snprintf(base_path, sizeof(base_path), "%s/ram.base", vphone_hv_g_snapshot_load_dir);
-    if (bn >= 0 && (size_t)bn < sizeof(base_path) && vmm_read_ram_base(base_path, ram, size)) return ram;
-    fprintf(stderr, "[SNAP] reading guest DRAM from %s failed: %s\n", vphone_hv_g_snapshot_load_dir, strerror(errno));
+    int err = (bn >= 0 && (size_t)bn < sizeof(base_path)) ? vmm_read_ram_base(base_path, ram, size) : ENAMETOOLONG;
+    if (err == 0) return ram;
+    fprintf(stderr, "[SNAP] reading guest DRAM from %s failed: %s\n", vphone_hv_g_snapshot_load_dir, strerror(err));
     (void)munmap(ram, (size_t)size);
     if (out_fd && *out_fd >= 0) { close(*out_fd); *out_fd = -1; }
     return NULL;
@@ -676,7 +680,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
 
     vphone_hv_g_active_vctx = vctx;
     if (vphone_hv_g_snap_restoring) {
-        /* Guest RAM is mapped via APFS-COW from ram.base; vctx is restored from ap.bin below. */
+        /* Guest RAM was read from ram.base when it was allocated; vctx is restored from ap.bin below. */
     } else if (vphone_hv_g_dfu_mode) {
         if (!vphone_hv_boot_load_dfu_rom(vctx, &entry_pa, &ba_pa, err_buf, err_cap)) goto fail;
     } else {
