@@ -334,8 +334,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     /// Presses a button of the device frame in the guest, for as long as the
     /// mouse holds it.
     func deviceKeyChanged(_ key: VPhoneDeviceFrame.Key, down: Bool) {
-        guard let control else { return }
-        let (page, usage) = key.usage
+        guard let control, let (page, usage) = key.usage else { return }
         if down {
             guard control.isConnected, !isGuestPaused, heldDeviceKey == nil else { return }
             heldDeviceKey = key

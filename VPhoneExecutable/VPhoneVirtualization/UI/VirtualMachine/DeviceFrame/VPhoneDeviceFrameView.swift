@@ -292,6 +292,7 @@ private final class VPhoneDeviceKeyView: NSView {
             cap.endPoint = button.edge == .top ? CGPoint(x: 0.5, y: 0) : CGPoint(x: button.edge == .left ? 1 : 0, y: 0.5)
             layer?.addSublayer(cap)
         }
+        guard button.key.usage != nil else { return }
         toolTip = button.key.title
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -342,6 +343,11 @@ private final class VPhoneDeviceKeyView: NSView {
 
     // MARK: - Mouse
 
+    /// A button that is only drawn is part of the body to the mouse.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        button.key.usage == nil ? nil : super.hitTest(point)
+    }
+
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
         true
     }
@@ -380,10 +386,10 @@ private final class VPhoneDeviceKeyView: NSView {
 // MARK: - Appearance
 
 private extension VPhoneDeviceFrame.Key {
-    var title: String {
+    var title: String? {
         switch self {
         case .action: VPhoneLocalization.text("Action Button")
-        case .ringSwitch: VPhoneLocalization.text("Ring/Silent Switch")
+        case .ringSwitch: nil
         case .volumeUp: VPhoneLocalization.text("Volume Up")
         case .volumeDown: VPhoneLocalization.text("Volume Down")
         case .side, .watchSide: VPhoneLocalization.text("Side Button")

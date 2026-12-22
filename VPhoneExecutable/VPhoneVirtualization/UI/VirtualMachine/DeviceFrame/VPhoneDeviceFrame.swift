@@ -45,11 +45,13 @@ struct VPhoneDeviceFrame: Equatable, Sendable {
     enum Key: CaseIterable, Sendable {
         case action, ringSwitch, volumeUp, volumeDown, side, home, crown, watchSide
 
-        /// The HID usage the device's own button sends.
-        var usage: (page: UInt32, usage: UInt32) {
+        /// The HID usage the device's own button sends. The ring switch has a
+        /// position, not a press, and a guest ignored the usage Apple's simulator
+        /// gives it (0x0B, 0x2E), so it is only drawn.
+        var usage: (page: UInt32, usage: UInt32)? {
             switch self {
             case .action: (0x0B, 0x2D)
-            case .ringSwitch: (0x0B, 0x2E)
+            case .ringSwitch: nil
             case .volumeUp: (0x0C, 0xE9)
             case .volumeDown: (0x0C, 0xEA)
             case .side: (0x0C, 0x30)

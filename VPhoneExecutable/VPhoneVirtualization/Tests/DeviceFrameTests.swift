@@ -167,9 +167,11 @@ struct DeviceFrameTests {
     }
 
     static func testUsages() {
-        let codes = VPhoneDeviceFrame.Key.allCases.filter { $0 != .crown }.map { UInt64($0.usage.page) << 32 | UInt64($0.usage.usage) }
+        let codes = VPhoneDeviceFrame.Key.allCases.filter { $0 != .crown }.compactMap(\.usage).map { UInt64($0.page) << 32 | UInt64($0.usage) }
         precondition(Set(codes).count == codes.count)
-        precondition(VPhoneDeviceFrame.Key.side.usage == (0x0C, 0x30))
+        precondition(VPhoneDeviceFrame.Key.side.usage! == (0x0C, 0x30))
+        precondition(VPhoneDeviceFrame.Key.action.usage! == (0x0B, 0x2D))
+        precondition(VPhoneDeviceFrame.Key.allCases.filter { $0.usage == nil } == [.ringSwitch])
     }
 
     // MARK: - Views
@@ -224,6 +226,10 @@ struct DeviceFrameTests {
                 case .chin: CGPoint(x: rect.midX, y: rect.midY)
                 }
                 let found = hit(point)
+                if button.key == .ringSwitch {
+                    precondition(found === view, "\(device.productType) \(orientation): the ring switch is only drawn, and takes a click")
+                    continue
+                }
                 precondition(found?.accessibilityRole() == .button, "\(device.productType) \(orientation): \(button.key) is not there")
             }
         }
