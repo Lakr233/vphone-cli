@@ -176,11 +176,11 @@ public final class VPhoneSpacer: NSView {
 
 /// A one-point line in the separator color.
 public final class VPhoneDivider: NSBox {
-    public init(vertical: Bool = false) {
+    public init(vertical: Bool = false, color: NSColor = .separatorColor) {
         super.init(frame: .zero)
         boxType = .custom
         borderWidth = 0
-        fillColor = .separatorColor
+        fillColor = color
         translatesAutoresizingMaskIntoConstraints = false
         (vertical ? widthAnchor : heightAnchor).constraint(equalToConstant: 1).isActive = true
         setContentHuggingPriority(.required, for: vertical ? .horizontal : .vertical)
@@ -243,11 +243,36 @@ public class VPhoneFlippedView: NSView {
     }
 }
 
+/// AppKit sets the style again when the system's preference changes.
+private final class VPhoneOverlayScrollView: NSScrollView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        scrollerStyle = .overlay
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    override var scrollerStyle: NSScroller.Style {
+        get { super.scrollerStyle }
+        set { super.scrollerStyle = .overlay }
+    }
+}
+
 public extension NSScrollView {
     /// A vertical scroller over `document`, which keeps the scroller's width
     /// and grows to the height it needs.
-    static func vertical(_ document: NSView, insets: NSEdgeInsets = NSEdgeInsets()) -> NSScrollView {
-        let scroll = NSScrollView()
+    ///
+    /// - Parameter overlaysScroller: keeps the scroller over the document also
+    ///   where the system gives scrollers room of their own.
+    static func vertical(
+        _ document: NSView,
+        insets: NSEdgeInsets = NSEdgeInsets(),
+        overlaysScroller: Bool = false,
+    ) -> NSScrollView {
+        let scroll = overlaysScroller ? VPhoneOverlayScrollView() : NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true

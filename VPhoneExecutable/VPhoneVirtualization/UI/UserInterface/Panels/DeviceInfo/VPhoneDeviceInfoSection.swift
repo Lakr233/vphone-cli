@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 
 // MARK: - Section
 
@@ -33,12 +33,12 @@ struct VPhoneDeviceInfoRow: Identifiable {
         case critical
         case info
 
-        var color: Color {
+        var color: NSColor {
             switch self {
-            case .good: .green
-            case .warning: .orange
-            case .critical: .red
-            case .info: .blue
+            case .good: .systemGreen
+            case .warning: .systemOrange
+            case .critical: .systemRed
+            case .info: .systemBlue
             }
         }
     }

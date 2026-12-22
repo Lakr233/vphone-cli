@@ -1,6 +1,6 @@
-import Foundation
+import AppKit
 import GhosttyTerminal
-import SwiftUI
+import VPhoneInterfaceKit
 
 // MARK: - Theme
 
@@ -51,6 +51,7 @@ final class VPhoneShellTerminalLink: @unchecked Sendable {
     private final class Box: @unchecked Sendable {
         private let lock = NSLock()
         private var channel: VPhoneGuestShellChannel?
+        private var isClosed = false
 
         func current() -> VPhoneGuestShellChannel? {
             lock.lock()
@@ -62,8 +63,20 @@ final class VPhoneShellTerminalLink: @unchecked Sendable {
             lock.lock()
             let previous = self.channel
             self.channel = channel
+            let isLate = isClosed
             lock.unlock()
             if channel == nil { previous?.close() }
+            if isLate { channel?.close() }
+        }
+
+        /// Closes the channel, or the one that is still being opened as soon
+        /// as it arrives.
+        func close() {
+            lock.lock()
+            isClosed = true
+            let channel = channel
+            lock.unlock()
+            channel?.close()
         }
     }
 
@@ -101,7 +114,7 @@ final class VPhoneShellTerminalLink: @unchecked Sendable {
     /// Closing the window ends the session; the guest hangs its terminal up
     /// and anything the script started goes with it.
     func disconnect() {
-        box.current()?.close()
+        box.close()
     }
 
     private func finish(_ ending: VPhoneGuestShellChannel.Ending) {
@@ -126,28 +139,60 @@ final class VPhoneShellTerminalLink: @unchecked Sendable {
     }
 }
 
-// MARK: - The View
+// MARK: - The Terminal
 
 /// A terminal in the guest. `program` is nil for vphoned's own JavaScript
 /// session, which needs nothing installed, or the name of a program from the
 /// bootstrap.
-struct VPhoneShellTerminalView: View {
-    let control: VPhoneGuestControl
-    let program: String?
+final class VPhoneShellTerminalController: VPhoneViewController {
+    private let control: VPhoneGuestControl
+    private let program: String?
+    private let link = VPhoneShellTerminalLink()
+    private let terminal = TerminalView(frame: .zero)
+    private var connection: Task<Void, Never>?
 
-    @StateObject private var terminal = TerminalViewState(
-        theme: VPhoneShellTerminalTheme.theme,
-        terminalConfiguration: VPhoneShellTerminalTheme.configuration,
-    )
-    @State private var link = VPhoneShellTerminalLink()
+    init(control: VPhoneGuestControl, program: String?) {
+        self.control = control
+        self.program = program
+        super.init()
+    }
 
-    var body: some View {
-        TerminalSurfaceView(context: terminal)
-            .background(Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255))
-            .task {
-                terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(link.session))
-                await link.connect(control: control, program: program)
-            }
-            .onDisappear { link.disconnect() }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.embed(VPhoneBackgroundView(NSColor(srgbRed: 0x1A / 255, green: 0x1A / 255, blue: 0x1A / 255, alpha: 1)))
+        terminal.delegate = self
+        terminal.controller = TerminalController(
+            theme: VPhoneShellTerminalTheme.theme,
+            terminalConfiguration: VPhoneShellTerminalTheme.configuration,
+        )
+        // Before the view is in a window, which is when it makes its surface:
+        // the default backend would start a shell on this Mac.
+        terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(link.session))
+        view.embed(terminal)
+    }
+
+    /// Starts the session once. A window that comes back from the Dock appears
+    /// again, with the session it had.
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard connection == nil else { return }
+        terminal.acquireProgrammaticFocus()
+        connection = Task { [link, control, program] in
+            await link.connect(control: control, program: program)
+        }
+    }
+
+    /// Ends the session; for when the window closes.
+    func endSession() {
+        connection?.cancel()
+        link.disconnect()
+    }
+}
+
+extension VPhoneShellTerminalController: TerminalSurfaceClipboardConfirmationDelegate {
+    /// A paste the user started goes through. A program in the guest does not
+    /// get to read or write this Mac's clipboard.
+    func terminalDidRequestClipboardConfirmation(_ request: TerminalClipboardConfirmationRequest) {
+        request.respond(allow: request.kind == .paste)
     }
 }

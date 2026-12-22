@@ -161,7 +161,16 @@ public extension NSImage {
             image = image.withSymbolConfiguration(.init(pointSize: size, weight: weight)) ?? image
         }
         if let color {
-            image = image.withSymbolConfiguration(.init(paletteColors: [color])) ?? image
+            // A palette of one color also fills the mark cut out of a symbol,
+            // such as the one in a warning triangle.
+            let symbol = image
+            image = NSImage(size: symbol.size, flipped: false) { rect in
+                symbol.draw(in: rect)
+                color.set()
+                rect.fill(using: .sourceAtop)
+                return true
+            }
+            image.accessibilityDescription = label
         }
         return image
     }
@@ -238,7 +247,7 @@ public final class VPhoneIconLabel: NSView {
     public let icon: NSView
     public let label: VPhoneLabel
 
-    public init(icon: NSView, label: VPhoneLabel, spacing: CGFloat = 6) {
+    public init(icon: NSView, label: VPhoneLabel, spacing: CGFloat = 9) {
         self.icon = icon
         self.label = label
         super.init(frame: .zero)

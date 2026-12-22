@@ -17,6 +17,7 @@ class VPhoneKeychainBrowserModel {
     var filterClass: String?
     var showDiagnostics = false
     var editing: EditingValue?
+    private var editRequest = 0
     var pendingDeletion: Set<VPhoneKeychainItem.ID>?
 
     init(control: VPhoneGuestControl) {
@@ -105,10 +106,17 @@ class VPhoneKeychainBrowserModel {
     }
 
     func beginEditing(ids: Set<VPhoneKeychainItem.ID>) async {
-        guard let item = editableItems(ids: ids).first else { return }
+        guard let item = editableItems(ids: ids).first, editing == nil else { return }
+        // Only the last item asked for opens. One that answers late must not
+        // take the place of the one on screen, whose text goes to `editing`.
+        editRequest += 1
+        let request = editRequest
         do {
-            editing = try await EditingValue(item: item, value: control.keychainValue(of: item.identity))
+            let value = try await EditingValue(item: item, value: control.keychainValue(of: item.identity))
+            guard request == editRequest, editing == nil else { return }
+            editing = value
         } catch {
+            guard request == editRequest else { return }
             self.error = VPhoneLocalization.text("Unable to read the keychain item. Try again.")
             print("[keychain] read failed: \(error)")
         }

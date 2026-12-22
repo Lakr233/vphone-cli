@@ -83,7 +83,7 @@ remain unsynced with a retry action. Closing the panel does not drop a write
 already accepted by the UI. The existing window controller retains the model
 and uses `isReleasedWhenClosed = false`.
 
-The shared `VPhoneMotionModel` / `VPhoneMotionView` also powers the independent
+The shared `VPhoneMotionModel` / `VPhoneMotionController` also powers the independent
 degree-based attitude editor; see `virtual_attitude.md`. Gyro configuration
 uses rad/s in device axes.
 

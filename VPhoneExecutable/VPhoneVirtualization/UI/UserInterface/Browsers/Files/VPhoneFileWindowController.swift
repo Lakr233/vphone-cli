@@ -1,5 +1,5 @@
 import AppKit
-import SwiftUI
+import VPhoneInterfaceKit
 
 @MainActor
 class VPhoneFileWindowController {
@@ -30,8 +30,7 @@ class VPhoneFileWindowController {
         let model = VPhoneFileBrowserModel(control: control, quickLookController: quickLookController)
         self.model = model
 
-        let view = VPhoneFileBrowserView(model: model)
-        let hostingController = NSHostingController(rootView: view)
+        let controller = VPhoneFileBrowserController(model: model)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
@@ -40,8 +39,8 @@ class VPhoneFileWindowController {
             defer: false,
         )
         window.title = VPhoneLocalization.text("Files")
-        window.subtitle = "vphone"
-        window.contentViewController = hostingController
+        window.contentViewController = controller
+        controller.toolbar?.install(in: window)
         window.contentMinSize = NSSize(width: 500, height: 300)
         window.setContentSize(NSSize(width: 700, height: 500))
         window.center()

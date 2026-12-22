@@ -1,5 +1,5 @@
 import AppKit
-import SwiftUI
+import VPhoneInterfaceKit
 
 @main
 struct HomePodDefaultsTests {
@@ -15,8 +15,14 @@ struct HomePodDefaultsTests {
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             window.title = "HomePod Defaults Preview"
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: DefaultsPreview(store: store))
+            let browse: @MainActor () -> Void = {
+                window.present(VPhoneHomePodDefaultsController(call: store.call))
+            }
+            let content = NSView()
+            content.embedCentered(VPhoneButton("Browse HomePod User Defaults", action: browse))
+            window.contentView = content
             window.makeKeyAndOrderFront(nil)
+            browse()
             NSApp.activate(ignoringOtherApps: true)
             NSApp.run()
             return
@@ -49,6 +55,10 @@ struct HomePodDefaultsTests {
         for value in ["1.5", "101", "-1", "18446744073709551616"] { rejects { try integer.validated(value) } }
         for value in ["nan", "inf", "-inf", "2.1", "text"] { rejects { try real.validated(value) } }
         precondition((try? real.validated("1e0")) == "1.0")
+        // The field keeps what is typed while it stands for the current value.
+        precondition(real.isSameValue("1.", "1") && real.isSameValue("0.50", "0.5"))
+        precondition(!real.isSameValue("1.5", "1") && !real.isSameValue("-", "1") && real.isSameValue("-", "-"))
+        precondition(!string.isSameValue("1.", "1"))
         rejects { try unsupported.validated("1") }
         model.searchText = "adjustable number"
         precondition(model.visibleEntries.map(\.id) == ["Integer"])
@@ -189,15 +199,5 @@ private final class DefaultsStore {
         writes.append((operation, arguments))
         if !ignoresWrites { pending = (operation, arguments) }
         return ["operation": operation, "submitted": true]
-    }
-}
-
-private struct DefaultsPreview: View {
-    let store: DefaultsStore
-    @State private var isPresented = true
-    var body: some View {
-        Button("Browse HomePod User Defaults") { isPresented = true }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .sheet(isPresented: $isPresented) { VPhoneHomePodDefaultsView(call: store.call) }
     }
 }

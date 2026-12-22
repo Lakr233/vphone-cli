@@ -265,6 +265,7 @@ private final class VPhoneTable: NSTableView {
     }
 
     override func keyDown(with event: NSEvent) {
+        guard isEnabled else { return }
         if owner?.keyDown(event) == true {
             return
         }

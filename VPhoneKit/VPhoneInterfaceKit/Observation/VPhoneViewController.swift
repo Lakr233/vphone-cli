@@ -43,6 +43,8 @@ open class VPhoneViewController: NSViewController {
 
     override open func viewWillAppear() {
         super.viewWillAppear()
+        // Tab reaches controls that come after the window first opened.
+        view.window?.autorecalculatesKeyViewLoop = true
         guard !isRunning else { return }
         isRunning = true
         for task in tasks {
@@ -69,7 +71,12 @@ open class VPhoneViewController: NSViewController {
         for task in tasks {
             task.stop()
         }
+        tasksDidStop()
     }
+
+    /// For work a controller started outside `task(_:)` and wants to end with
+    /// them: the window closed, or the view left it.
+    open func tasksDidStop() {}
 
     // MARK: - Shortcuts
 
@@ -164,9 +171,11 @@ public struct VPhoneShortcut {
         guard isEnabled, event.type == .keyDown else { return false }
         let pressed = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard pressed == modifiers else { return false }
+        // With Command held, a layout for another script gives the Latin letter
+        // in `characters` only.
+        let characters = [event.charactersIgnoringModifiers, event.characters].compactMap { $0?.lowercased() }
         // Backspace reports DEL; menus and this type write it as BS.
-        let characters = event.charactersIgnoringModifiers?.lowercased()
-        guard characters == key || (key == Self.deleteKey && characters == "\u{7F}") else { return false }
+        guard characters.contains(key) || (key == Self.deleteKey && characters.contains("\u{7F}")) else { return false }
         action()
         return true
     }

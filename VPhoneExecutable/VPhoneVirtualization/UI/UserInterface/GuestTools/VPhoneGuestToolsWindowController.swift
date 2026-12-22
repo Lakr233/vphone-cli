@@ -1,5 +1,5 @@
 import AppKit
-import SwiftUI
+import VPhoneInterfaceKit
 
 // MARK: - Entry Points
 
@@ -32,13 +32,13 @@ final class VPhoneGuestToolsWindowController {
             autosaveName: "vphone-guest-clipboard",
             size: NSSize(width: 640, height: 480),
             minSize: NSSize(width: 480, height: 320),
-        ) { VPhoneGuestClipboardView(model: clipboardModel) }
+        ) { VPhoneGuestClipboardController(model: clipboardModel) }
         preferencesWindow = VPhoneGuestToolWindow(
             title: String(localized: "Preferences", bundle: VPhoneLocalization.bundle),
             autosaveName: "vphone-guest-preferences",
             size: NSSize(width: 760, height: 540),
             minSize: NSSize(width: 560, height: 360),
-        ) { VPhoneGuestPreferencesView(model: preferencesModel) }
+        ) { VPhoneGuestPreferencesController(model: preferencesModel) }
     }
 
     func show(_ action: VPhoneGuestToolAction) {
@@ -65,15 +65,15 @@ final class VPhoneGuestToolsWindowController {
 
 // MARK: - Window
 
-/// One guest tool window. The SwiftUI content supplies the toolbar, which
-/// the hosting controller bridges into the window.
+/// One guest tool window. Closing it drops the content; opening it again makes
+/// new content over the same model.
 @MainActor
 final class VPhoneGuestToolWindow: NSObject, NSWindowDelegate {
     private let title: String
     private let autosaveName: String
     private let size: NSSize
     private let minSize: NSSize
-    private let makeContent: () -> AnyView
+    private let makeContent: () -> NSViewController
     private var window: NSWindow?
 
     init(
@@ -81,13 +81,13 @@ final class VPhoneGuestToolWindow: NSObject, NSWindowDelegate {
         autosaveName: String,
         size: NSSize,
         minSize: NSSize,
-        @ViewBuilder content: @escaping () -> some View,
+        controller: @escaping () -> VPhoneGuestToolController,
     ) {
         self.title = title
         self.autosaveName = autosaveName
         self.size = size
         self.minSize = minSize
-        makeContent = { AnyView(content()) }
+        makeContent = controller
         super.init()
     }
 
@@ -98,8 +98,7 @@ final class VPhoneGuestToolWindow: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let hostingController = NSHostingController(rootView: makeContent())
-        hostingController.sceneBridgingOptions = [.toolbars]
+        let content = makeContent()
 
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -108,8 +107,8 @@ final class VPhoneGuestToolWindow: NSObject, NSWindowDelegate {
             defer: false,
         )
         window.title = title
-        window.subtitle = String(localized: "Guest", bundle: VPhoneLocalization.bundle)
-        window.contentViewController = hostingController
+        window.contentViewController = content
+        (content as? VPhoneGuestToolController)?.toolbar?.install(in: window)
         window.contentMinSize = minSize
         window.setContentSize(size)
         window.toolbarStyle = .unified

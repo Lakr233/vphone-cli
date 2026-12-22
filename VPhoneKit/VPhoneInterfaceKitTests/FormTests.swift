@@ -118,6 +118,66 @@ struct FormTests {
         window.close()
     }
 
+    @Test("A box whose rows were all hidden comes back with one of them")
+    func hiddenBox() {
+        let rows = [VPhoneFormRow.value("A", "1"), VPhoneFormRow.value("B", "2")]
+        let controller = NSViewController()
+        controller.view = VPhoneFormView([VPhoneFormSection("Title", rows)])
+        let window = showWindow(controller, width: 460, height: 300)
+        for row in rows {
+            row.isHidden = true
+        }
+        window.layoutIfNeeded()
+        #expect(rows[0].isHiddenOrHasHiddenAncestor)
+        rows[1].isHidden = false
+        window.layoutIfNeeded()
+        #expect(!rows[1].isHiddenOrHasHiddenAncestor)
+        #expect(!rows[1].showsSeparator)
+        window.close()
+    }
+
+    @Test("Boxes with no text between them stand closer together")
+    func sectionSpacing() {
+        let sections = (1 ... 3).map { VPhoneFormSection([VPhoneFormRow.value("Row \($0)")]) }
+        let form = VPhoneFormView(sections)
+        let controller = VPhoneViewController()
+        controller.view = form
+        let window = showWindow(controller, width: 460, height: 400)
+        func gap(_ first: Int, _ second: Int) -> CGFloat {
+            window.layoutIfNeeded()
+            let upper = sections[first].convert(sections[first].bounds, to: nil)
+            let lower = sections[second].convert(sections[second].bounds, to: nil)
+            return upper.minY - lower.maxY
+        }
+        #expect(gap(0, 1) == 10)
+        #expect(gap(1, 2) == 10)
+        sections[0].footer = "A note."
+        sections[0].footerColor = .systemRed
+        sections[0].footerColor = .secondaryLabelColor
+        #expect(gap(0, 1) == 30)
+        sections[2].header = "Title"
+        #expect(gap(1, 2) == 30)
+        sections[1].isHidden = true
+        #expect(gap(0, 2) == 30)
+        sections[0].footer = nil
+        sections[2].header = nil
+        #expect(gap(0, 2) == 10)
+        sections[1].isHidden = false
+        #expect(gap(0, 1) == 10)
+        window.close()
+    }
+
+    @Test("A control with no text of its own is named after its row")
+    func accessibilityLabels() {
+        let popUp = VPhonePopUp<Int>([(1, "One")])
+        let field = VPhoneTextField()
+        let button = VPhoneButton("Choose…") {}
+        _ = [VPhoneFormRow("Orientation", popUp), VPhoneFormRow("Name", field), VPhoneFormRow("Folder", button)]
+        #expect(popUp.accessibilityLabel() == "Orientation")
+        #expect(field.accessibilityLabel() == "Name")
+        #expect(button.accessibilityLabel() != "Folder")
+    }
+
     @Test("A pop-up keeps options whose titles are the same")
     func popUpOptions() {
         let popUp = VPhonePopUp<Int>([(1, "One"), (2, "Two"), (3, "Two")], selected: 3)

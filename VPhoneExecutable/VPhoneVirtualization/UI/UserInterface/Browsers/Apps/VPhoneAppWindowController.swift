@@ -1,8 +1,7 @@
 import AppKit
-import SwiftUI
+import VPhoneInterfaceKit
 
-/// The App Browser window. The SwiftUI content supplies the toolbar and the
-/// search field, which the hosting controller bridges into the window.
+/// The App Browser window.
 @MainActor
 final class VPhoneAppWindowController: NSObject, NSWindowDelegate {
     static let defaultSize = NSSize(width: 1040, height: 600)
@@ -33,8 +32,7 @@ final class VPhoneAppWindowController: NSObject, NSWindowDelegate {
         model.onRevealPath = { [weak self] path in self?.onRevealPath?(path) }
         self.model = model
 
-        let hostingController = NSHostingController(rootView: VPhoneAppBrowserView(model: model))
-        hostingController.sceneBridgingOptions = [.toolbars]
+        let controller = VPhoneAppBrowserController(model: model)
 
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: Self.defaultSize),
@@ -43,8 +41,8 @@ final class VPhoneAppWindowController: NSObject, NSWindowDelegate {
             defer: false,
         )
         window.title = String(localized: "Apps", bundle: VPhoneLocalization.bundle)
-        window.subtitle = String(localized: "Guest", bundle: VPhoneLocalization.bundle)
-        window.contentViewController = hostingController
+        window.contentViewController = controller
+        controller.toolbar?.install(in: window)
         window.contentMinSize = Self.minimumSize
         window.setContentSize(Self.defaultSize)
         window.toolbarStyle = .unified

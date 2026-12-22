@@ -41,6 +41,19 @@ struct ControlTests {
         #expect(toggle.isOn && slider.value == 4 && stepper.value == 5 && segments.selected == 2)
     }
 
+    @Test("A colored symbol keeps the mark cut out of it")
+    func coloredSymbol() throws {
+        let image = NSImage.symbol("exclamationmark.triangle.fill", size: 60, color: .systemYellow, label: "Warning")
+        #expect(image.accessibilityDescription == "Warning")
+        let data = try #require(image.tiffRepresentation)
+        let pixels = try #require(NSBitmapImageRep(data: data))
+        let column = pixels.pixelsWide / 2
+        let opacity = (0 ..< pixels.pixelsHigh).map { pixels.colorAt(x: column, y: $0)?.alphaComponent ?? 0 }
+        let first = try #require(opacity.firstIndex { $0 > 0.9 })
+        let last = try #require(opacity.lastIndex { $0 > 0.9 })
+        #expect(opacity[first ... last].contains { $0 < 0.1 })
+    }
+
     @Test("A slider with a step stops at its steps")
     func sliderSteps() {
         var committed: [Double] = []
@@ -75,6 +88,36 @@ struct ControlTests {
         }
         #expect(presses == ["done", "cancel"])
         window.close()
+    }
+
+    @Test("Menus and their items can be copied, as a toolbar's overflow menu does")
+    func menuCopies() throws {
+        var chosen = 0
+        let item = VPhoneMenuItem("One", key: "1") { chosen += 1 }
+        let copy = try #require(item.copy() as? NSMenuItem)
+        #expect(copy.title == "One")
+        #expect(copy.keyEquivalent == "1")
+        _ = try copy.target?.perform(#require(copy.action))
+        #expect(chosen == 1)
+
+        let menu = VPhoneDynamicMenu(title: "Menu") { [VPhoneMenuItem("Now") {}] }
+        let menuCopy = try #require(menu.copy() as? NSMenu)
+        menuCopy.delegate?.menuNeedsUpdate?(menuCopy)
+        #expect(menuCopy.items.map(\.title) == ["Now"])
+    }
+
+    @Test("A shortcut matches the Latin letter of a layout for another script")
+    func shortcutLayouts() throws {
+        var pressed = 0
+        let shortcut = VPhoneShortcut("r") { pressed += 1 }
+        for (characters, plain) in [("r", "r"), ("r", "к"), ("t", "е")] {
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0,
+                context: nil, characters: characters, charactersIgnoringModifiers: plain, isARepeat: false, keyCode: 15,
+            ))
+            _ = shortcut.perform(event)
+        }
+        #expect(pressed == 2)
     }
 
     @Test("A menu has no separator at its ends, or two in a row")
@@ -113,5 +156,46 @@ struct ControlTests {
         #expect(abs(inspector.frame.width - 220) < 1)
         #expect(main.frame.width >= 200)
         window.close()
+    }
+
+    @Test("What a pane shows does not move the divider")
+    func splitContent() {
+        let list = NSView()
+        let detail = VPhoneSwitcherView()
+        let controller = NSViewController()
+        controller.view = VPhoneSplitView(sideBySide: true, [
+            .init(list, min: 100, ideal: 200),
+            .init(detail, min: 100),
+        ])
+        let window = showWindow(controller, width: 600, height: 300)
+        window.layoutIfNeeded()
+        let narrow = NSView()
+        let width = narrow.widthAnchor.constraint(equalToConstant: 120)
+        width.priority = .init(300)
+        width.isActive = true
+        detail.show(narrow)
+        window.layoutIfNeeded()
+        #expect(abs(list.frame.width - 200) < 1)
+        window.close()
+    }
+
+    @Test("The text of an empty list has a readable width, or the pane's if that is less")
+    func emptyStateWidth() {
+        for (width, expected) in [(560.0, 360.0), (240.0, 200.0)] {
+            let controller = NSViewController()
+            controller.view = VPhoneEmptyStateView(
+                "Guest Not Connected",
+                symbol: "iphone.slash",
+                message: "Device information appears once vphoned connects. Start the VM, then choose Refresh.",
+            )
+            let window = showWindow(controller, width: width, height: 400)
+            window.layoutIfNeeded()
+            let labels = (controller.view.subviews.first?.subviews ?? []).compactMap { $0 as? VPhoneLabel }
+            #expect(labels.count == 2)
+            for label in labels {
+                #expect(abs(label.frame.width - expected) < 6)
+            }
+            window.close()
+        }
     }
 }

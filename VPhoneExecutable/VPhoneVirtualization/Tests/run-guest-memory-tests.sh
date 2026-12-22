@@ -8,6 +8,7 @@ root="$(cd "${0:a:h}/../../.." && pwd)"
 sources="$root/VPhoneExecutable/VPhoneVirtualization/UI/VirtualMachine"
 out="$root/.build/guest-memory-tests"
 mkdir -p "$out/stub"
+source "${0:a:h}/build-interface-module.zsh"
 cat > "$out/stub/VPhoneCoreKit.swift" <<'STUB'
 import Foundation
 
@@ -23,6 +24,7 @@ xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
 xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
     -target arm64-apple-macos15.0 -module-cache-path "$out/module-cache" \
     -I "$out/stub" -L "$out/stub" -lVPhoneCoreKit \
+    -I "$interfacekit" -L "$interfacekit" -lVPhoneInterfaceKit \
     "$sources/../UserInterface/VPhoneLocalization.swift" \
     "$sources/../UserInterface/Panels/VPhonePanelShared.swift" \
     "$sources/../UserInterface/Panels/Processes/VPhoneProcessRow.swift" \
