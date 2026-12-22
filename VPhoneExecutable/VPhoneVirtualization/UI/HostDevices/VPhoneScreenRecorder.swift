@@ -57,6 +57,7 @@ class VPhoneScreenRecorder {
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         input.expectsMediaDataInRealTime = true
+        input.mediaTimeScale = VPhoneRecordingTimeline.mediaTimeScale
 
         let bufferAttrs: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -70,7 +71,7 @@ class VPhoneScreenRecorder {
 
         writer.add(input)
         writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
+        writer.startSession(atSourceTime: CMTime(value: 0, timescale: VPhoneRecordingTimeline.mediaTimeScale))
 
         self.writer = writer
         videoInput = input
