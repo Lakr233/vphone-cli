@@ -3,7 +3,7 @@
 // Carries only the public `com.apple.security.hypervisor` entitlement, so it
 // runs with SIP fully enabled. The unentitled vphone-cli starts this process
 // for the boot; the VMM itself is `libvphone_hv.a`, and the host services and
-// AppKit/SwiftUI UI are `VPhoneVirtualMachineKit`.
+// AppKit UI are `VPhoneVirtualMachineKit`.
 
 import ArgumentParser
 import Darwin

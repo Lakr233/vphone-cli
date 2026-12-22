@@ -1,12 +1,12 @@
-import Foundation
+import AppKit
 import GhosttyTerminal
-import SwiftUI
+import VPhoneInterfaceKit
 
 // MARK: - Theme
 
 /// The one terminal look for every console and log. The light palette is the
-/// project's; the dark side keeps the same ANSI colours.
-/// `TerminalSurfaceView` picks the side from the SwiftUI colour scheme.
+/// project's; the dark side keeps the same ANSI colours. The terminal view
+/// picks the side from its appearance.
 enum VPhoneLaunchpadTerminalTheme {
     static let configuration = TerminalConfiguration {
         $0.withCursorStyle(.block)
@@ -54,31 +54,107 @@ enum VPhoneLaunchpadTerminalTheme {
 
 /// A log file shown in a Ghostty terminal.
 ///
-/// The file is the only source. The view replays its tail when it appears
-/// and follows it off the main actor while it stays on screen; Ghostty
+/// The file is the only source. The view replays its tail once its surface is
+/// up and follows it off the main actor while it stays in a window; Ghostty
 /// parses on its own queue. No output passes through the app model, so a
-/// chatty guest or restore never invalidates a SwiftUI view. Keystrokes go
+/// chatty guest or restore never updates another view. Keystrokes go
 /// nowhere: the terminal is read only.
-struct VPhoneLaunchpadLogTerminal: View {
-    let url: URL
-    @StateObject private var terminal = TerminalViewState(
-        theme: VPhoneLaunchpadTerminalTheme.theme,
-        terminalConfiguration: VPhoneLaunchpadTerminalTheme.configuration,
-    )
-    @State private var session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+final class VPhoneLaunchpadLogTerminalView: NSView {
+    private let url: URL
+    private let terminal = VPhoneLaunchpadTerminalView(frame: .zero)
+    private let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+    private var follower: Task<Void, Never>?
+    private var hasFollowed = false
 
-    var body: some View {
-        TerminalSurfaceView(context: terminal)
-            .task(id: url) {
-                terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
-                #if DEBUG
-                    if VPhoneLaunchpadPreview.isActive {
-                        session.receive(VPhoneLaunchpadPreview.log(for: url).joined(separator: "\r\n"))
-                        return
-                    }
-                #endif
-                await VPhoneLaunchpadLogTail.follow(url, into: session)
-            }
+    init(url: URL) {
+        self.url = url
+        super.init(frame: .zero)
+        embed(terminal)
+        terminal.delegate = self
+        // Before the controller, which is what makes a surface: the default
+        // backend would start a shell.
+        terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
+        terminal.controller = TerminalController(
+            theme: VPhoneLaunchpadTerminalTheme.theme,
+            terminalConfiguration: VPhoneLaunchpadTerminalTheme.configuration,
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    deinit {
+        follower?.cancel()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateFollower()
+    }
+
+    private func updateFollower() {
+        guard window != nil else {
+            follower?.cancel()
+            follower = nil
+            return
+        }
+        // A session holds little of what it is given before it has a
+        // surface, so the replay waits for one.
+        guard follower == nil, terminal.hasSurface else { return }
+        if hasFollowed {
+            session.receive("\u{1B}c")
+        }
+        hasFollowed = true
+        follower = Task { [url, session] in
+            #if DEBUG
+                if VPhoneLaunchpadPreview.isActive {
+                    session.receive(VPhoneLaunchpadPreview.log(for: url).joined(separator: "\r\n"))
+                    return
+                }
+            #endif
+            await VPhoneLaunchpadLogTail.follow(url, into: session)
+        }
+    }
+}
+
+extension VPhoneLaunchpadLogTerminalView: TerminalSurfaceLifecycleDelegate {
+    func terminalDidAttachSurface(_: TerminalSurface) {
+        terminal.hasSurface = true
+        updateFollower()
+    }
+
+    func terminalDidDetachSurface() {
+        terminal.hasSurface = false
+    }
+}
+
+/// The terminal in a sheet with one button: a click selects text in it, but
+/// it does not take the keyboard when the sheet opens, and Escape still
+/// closes the sheet.
+private final class VPhoneLaunchpadTerminalView: TerminalView {
+    var hasSurface = false
+
+    override var canBecomeKeyView: Bool {
+        false
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isEscape(event) {
+            window?.performKeyEquivalent(with: event)
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// Ghostty binds Escape and would take it here, ahead of the sheet.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        !isEscape(event) && super.performKeyEquivalent(with: event)
+    }
+
+    private func isEscape(_ event: NSEvent) -> Bool {
+        event.type == .keyDown && event.charactersIgnoringModifiers == "\u{1B}"
     }
 }
 

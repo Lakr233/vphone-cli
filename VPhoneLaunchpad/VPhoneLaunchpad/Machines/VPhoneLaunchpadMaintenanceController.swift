@@ -1,6 +1,6 @@
 import AppKit
 import Observation
-import SwiftUI
+import VPhoneInterfaceKit
 
 // MARK: - Run
 
@@ -103,38 +103,38 @@ final class VPhoneLaunchpadMaintenanceRun {
 
 /// A maintenance run's output as it arrives. It follows the machine's latest
 /// run, so it stays useful when another one starts.
-struct VPhoneLaunchpadMaintenanceView: View {
-    let machine: VPhoneLaunchpadMachinePath
-    @Environment(VPhoneLaunchpadModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
+final class VPhoneLaunchpadMaintenanceController: VPhoneSheetController {
+    private let model: VPhoneLaunchpadModel
+    private let machine: VPhoneLaunchpadMachinePath
 
-    private var library: VPhoneLaunchpadMachineLibrary {
-        model.machines
+    init(model: VPhoneLaunchpadModel, machine: VPhoneLaunchpadMachinePath) {
+        self.model = model
+        self.machine = machine
+        super.init(title: machine.name, width: VPhoneLaunchpadSheetSize.wide)
     }
 
-    var body: some View {
-        let run = library.maintenance[machine]
-        VPhoneLaunchpadSheet(
-            Text(verbatim: run?.kind.sheetTitle(machine.name) ?? machine.name),
-            width: VPhoneLaunchpadSheetSize.wide,
-        ) {
-            VStack(alignment: .leading, spacing: 12) {
-                VPhoneLaunchpadLogTerminal(url: VPhoneLaunchpadMachineLibrary.consoleLog(machine, suffix: "-maintenance"))
-                    .frame(maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-        } accessory: {
-            Button("Open Log File") {
-                NSWorkspace.shared.open(VPhoneLaunchpadMachineLibrary.consoleLog(machine, suffix: "-maintenance"))
-            }
-            if run?.isRunning == true {
-                Text("It continues if you close this window.")
-                    .foregroundStyle(.secondary)
-            }
-        } actions: {
-            Button("Close") { dismiss() }
-                .keyboardShortcut(.cancelAction)
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let log = VPhoneLaunchpadMachineLibrary.consoleLog(machine, suffix: "-maintenance")
+        let content = NSView()
+        content.embed(
+            VPhoneLaunchpadLogTerminalView(url: log).minHeight(420),
+            insets: NSEdgeInsets(horizontal: 16, vertical: 12),
+        )
+        let continues = VPhoneLabel(String(localized: "It continues if you close this window."), .secondary)
+        install(
+            content: content,
+            accessory: [
+                VPhoneButton(String(localized: "Open Log File")) { NSWorkspace.shared.open(log) },
+                continues,
+            ],
+            actions: [VPhoneButton(String(localized: "Close")) { [weak self] in self?.dismissSheet() }.asCancel()],
+        )
+        observe { controller in
+            let machine = controller.machine
+            let run = controller.model.machines.maintenance[machine]
+            controller.title = run?.kind.sheetTitle(machine.name) ?? machine.name
+            continues.isHidden = run?.isRunning != true
         }
     }
 }
@@ -142,18 +142,56 @@ struct VPhoneLaunchpadMaintenanceView: View {
 // MARK: - Elapsed
 
 /// How long a run has taken: counting while it runs, fixed once it ends.
-struct VPhoneLaunchpadMaintenanceElapsed: View {
-    let run: VPhoneLaunchpadMaintenanceRun
+final class VPhoneLaunchpadMaintenanceElapsedView: NSView {
+    private let run: VPhoneLaunchpadMaintenanceRun
+    private let label = VPhoneLabel("", .digits(color: .secondaryLabelColor)).fixedWidth()
+    private var clock: Task<Void, Never>?
 
-    var body: some View {
-        Group {
-            if let finishedAt = run.finishedAt {
-                Text(verbatim: VPhoneLaunchpadCreationView.duration(finishedAt.timeIntervalSince(run.startedAt)))
-            } else {
-                Text(run.startedAt, style: .timer)
+    init(run: VPhoneLaunchpadMaintenanceRun) {
+        self.run = run
+        super.init(frame: .zero)
+        embed(label)
+        observe { $0.update() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        update()
+    }
+
+    private func update() {
+        clock?.cancel()
+        clock = nil
+        if let finishedAt = run.finishedAt {
+            label.text = VPhoneLaunchpadCreationController.duration(finishedAt.timeIntervalSince(run.startedAt))
+            return
+        }
+        label.text = Self.timer(since: run.startedAt)
+        if window != nil {
+            clock = Self.count(from: run.startedAt, in: label)
+        }
+    }
+
+    /// Fills `label` at every whole second since `start`.
+    private static func count(from start: Date, in label: VPhoneLabel) -> Task<Void, Never> {
+        Task { [weak label] in
+            while !Task.isCancelled {
+                let elapsed = max(0, Date().timeIntervalSince(start))
+                try? await Task.sleep(for: .seconds(1 - elapsed.truncatingRemainder(dividingBy: 1)))
+                guard !Task.isCancelled, let label else { return }
+                label.text = timer(since: start)
             }
         }
-        .monospacedDigit()
-        .foregroundStyle(.secondary)
+    }
+
+    /// `0:07`, and `1:02:03` past an hour.
+    private static func timer(since start: Date) -> String {
+        let seconds = Int(max(0, Date().timeIntervalSince(start)))
+        return Duration.seconds(seconds).formatted(.time(pattern: seconds < 3600 ? .minuteSecond : .hourMinuteSecond))
     }
 }

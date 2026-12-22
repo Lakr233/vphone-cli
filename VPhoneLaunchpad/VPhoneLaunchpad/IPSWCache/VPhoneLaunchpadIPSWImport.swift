@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import SwiftUI
 
 // MARK: - Import
 
@@ -76,7 +75,7 @@ final class VPhoneLaunchpadIPSWImport {
             return Outcome(title: failure, message: String(localized: "It is not an IPSW, or its BuildManifest cannot be read."))
         }
         let title = facts.title ?? file.lastPathComponent
-        guard let catalog = await VPhoneLaunchpadNewMachineView.catalog(model) else {
+        guard let catalog = await VPhoneLaunchpadNewMachineController.catalog(model) else {
             return Outcome(title: failure, message: String(localized: "The firmware catalog could not be read. Install a Core Bundle in Core Bundle, then try again."))
         }
         guard let source = Self.catalogURL(for: facts, named: file.lastPathComponent, in: catalog) else {
@@ -169,29 +168,5 @@ final class VPhoneLaunchpadIPSWImport {
         try output.synchronize()
         try fm.moveItem(at: pending, to: destination)
         try? fm.setAttributes([.posixPermissions: 0o777], ofItemAtPath: destination.path)
-    }
-}
-
-// MARK: - Progress
-
-/// The copy's progress, with Cancel.
-struct VPhoneLaunchpadIPSWImportView: View {
-    @Environment(VPhoneLaunchpadModel.self) private var model
-
-    var body: some View {
-        let importer = model.ipswImport
-        VPhoneLaunchpadSheet(Text("Adding IPSW")) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Copying \(importer.copy?.fileName ?? "") into the IPSW cache…")
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                ProgressView(value: importer.copy?.fraction ?? 0)
-            }
-            .padding(16)
-        } actions: {
-            Button("Cancel") { importer.cancel() }
-                .keyboardShortcut(.cancelAction)
-        }
-        .fixedSize(horizontal: false, vertical: true)
     }
 }

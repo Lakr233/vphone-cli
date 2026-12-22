@@ -1,0 +1,380 @@
+import AppKit
+import Observation
+import VPhoneInterfaceKit
+
+// MARK: - Templates
+
+/// Every library's machine templates, from `vm template list --json`, with
+/// Delete. New Machine builds a template the first time a combination of
+/// firmware, preset, disk size and slimming is asked for, and clones every
+/// later machine with that combination from it.
+final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
+    @Observable
+    final class State {
+        var selection: Set<VPhoneLaunchpadTemplate.ID> = []
+        /// Empty keeps the order `vm template list` returns; a header click replaces it.
+        var sortOrder: [KeyPathComparator<VPhoneLaunchpadTemplate>] = []
+        var isDeleting = false
+        var actionError: VPhoneLaunchpadError?
+    }
+
+    private let library: VPhoneLaunchpadMachineLibrary
+    private let state = State()
+
+    init(model: VPhoneLaunchpadModel) {
+        library = model.machines
+        super.init(title: String(localized: "Templates"), width: VPhoneLaunchpadSheetSize.wide)
+    }
+
+    private var templates: [VPhoneLaunchpadTemplate] {
+        (library.templates ?? []).sorted(using: state.sortOrder)
+    }
+
+    private var selected: [VPhoneLaunchpadTemplate] {
+        templates.filter { state.selection.contains($0.id) }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let content = VPhoneStackView.vertical(spacing: 0, [])
+        for part in [switcher, outdatedNote, leftoverStack] {
+            content.addFullWidth(part)
+        }
+        install(
+            content: content,
+            accessory: [deleteButton],
+            actions: [VPhoneButton(String(localized: "Done")) { [weak self] in self?.dismissSheet() }.asDefault()],
+        )
+        view.height(480)
+
+        observe { $0.updateList() }
+        observe { $0.updateSelection() }
+        observe { $0.updateLeftovers() }
+        alertErrors { [state] in state.actionError } clear: { [state] in state.actionError = nil }
+        task { [weak self] in await self?.reload() }
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        if switcher.current === table {
+            table.focus()
+        }
+    }
+
+    // MARK: - List
+
+    private let switcher = VPhoneSwitcherView()
+    private let loading = VPhoneLoadingView(size: .small)
+    private let empty = VPhoneEmptyStateView()
+    private lazy var table = makeTable()
+
+    private func updateList() {
+        guard library.templates != nil else {
+            if let error = library.templatesError {
+                empty.set(
+                    String(localized: "Unable to List Templates"),
+                    symbol: "exclamationmark.triangle",
+                    message: error,
+                )
+                switcher.show(empty)
+            } else {
+                switcher.show(loading)
+            }
+            return
+        }
+        let templates = templates
+        guard !templates.isEmpty else {
+            empty.set(
+                String(localized: "No Templates"),
+                symbol: "square.stack.3d.up",
+                message: String(localized: "New Machine builds a template the first time it creates a machine from a firmware, and clones every later machine with the same options from it."),
+            )
+            switcher.show(empty)
+            return
+        }
+        table.setRows(templates)
+        table.sortOrder = state.sortOrder
+        table.selection = state.selection
+        if switcher.current !== table {
+            switcher.show(table)
+            table.focus()
+        }
+    }
+
+    /// One line per template. Machines do not depend on their template, so
+    /// no column looks them up.
+    private func makeTable() -> VPhoneTableView<VPhoneLaunchpadTemplate> {
+        let table = VPhoneTableView<VPhoneLaunchpadTemplate>([
+            .text(
+                String(localized: "Device"), min: 70, ideal: 90,
+                sort: KeyPathComparator(\.key.device),
+                truncation: .byTruncatingTail,
+            ) { $0.key.device },
+            .text(
+                String(localized: "Template"), min: 90, ideal: 110,
+                sort: KeyPathComparator(\.id),
+                style: .mono(NSFont.systemFontSize, color: .secondaryLabelColor),
+                truncation: .byTruncatingTail,
+                help: { Self.origin($0) },
+            ) { $0.id },
+            .text(
+                String(localized: "OS"), min: 110, ideal: 140,
+                sort: KeyPathComparator(\.key.iOSVersion),
+                truncation: .byTruncatingTail,
+                help: { "cloudOS \($0.key.cloudOSVersion) (\($0.key.cloudOSBuild))" },
+            ) { "\($0.key.osName) \($0.key.iOSVersion) (\($0.key.iOSBuild))" },
+            .text(
+                String(localized: "Preset"), min: 60, ideal: 70,
+                sort: KeyPathComparator(\.key.patchPreset),
+                truncation: .byTruncatingTail,
+            ) { $0.key.patchPreset },
+            .text(
+                String(localized: "Disk"), min: 50, ideal: 56,
+                sort: KeyPathComparator(\.key.diskSizeGB),
+                alignment: .right,
+                style: .digits(),
+            ) { "\($0.key.diskSizeGB) GB" },
+            .text(
+                String(localized: "Slimming"), min: 100, ideal: 170,
+                sort: KeyPathComparator(\.key.slimming.summary),
+                truncation: .byTruncatingTail,
+                help: { Self.slimmingHelp($0.key.slimming) },
+            ) { $0.key.slimming.summary },
+            .text(
+                String(localized: "Size"), min: 50, ideal: 60,
+                sort: KeyPathComparator(\.allocatedBytes),
+                alignment: .right,
+                style: .digits(),
+                help: { [weak self] in self?.sizeHelp($0) },
+            ) { VPhoneLaunchpadDiskUsage.format($0.allocatedBytes) },
+            // The icon alone: the line below the table says what is outdated.
+            .custom(
+                String(localized: "State"), min: 40, max: 40,
+                sort: KeyPathComparator(\.staleOrder),
+            ) {
+                VPhoneStackView.horizontal(spacing: 0, [VPhoneLaunchpadStatusView(), VPhoneSpacer()])
+            } update: { (cell: VPhoneStackView, template) in
+                (cell.arrangedSubviews.first as? VPhoneLaunchpadStatusView)?.status = template.stale ? .warning : .passed
+                cell.toolTip = template.stale
+                    ? String(localized: "Outdated") + "\n" + template.staleReasons.joined(separator: "\n")
+                    : String(localized: "Current")
+            },
+        ])
+        table.onSelectionChange = { [state] in state.selection = $0 }
+        table.onSortOrderChange = { [state] in state.sortOrder = $0 }
+        table.contextMenu = { [weak self] in self?.contextMenu(for: $0) ?? [] }
+        table.onDelete = { [weak self] in
+            if let self {
+                confirmDeletion(of: selected)
+            }
+        }
+        return table
+    }
+
+    private func contextMenu(for ids: Set<VPhoneLaunchpadTemplate.ID>) -> [NSMenuItem] {
+        let targets = templates.filter { ids.contains($0.id) }
+        return [
+            VPhoneMenuItem(String(localized: "Show in Finder"), isEnabled: !ids.isEmpty) {
+                NSWorkspace.shared.activateFileViewerSelecting(targets.map(\.url))
+            },
+            .separator(),
+            VPhoneMenuItem(
+                String(localized: "Delete…"),
+                isEnabled: !ids.isEmpty && !state.isDeleting,
+                isDestructive: true,
+            ) { [weak self] in self?.confirmDeletion(of: targets) },
+        ]
+    }
+
+    /// What the identifier's tooltip says: when, from what and with which
+    /// bundle the template was built.
+    private static func origin(_ template: VPhoneLaunchpadTemplate) -> String {
+        var lines = [String(localized: "Created \(template.created.formatted(date: .abbreviated, time: .shortened))")]
+        if let sources = template.sources {
+            lines.append(String(localized: "Built from \(URL(string: sources.iPhone)?.lastPathComponent ?? sources.iPhone) and cloudOS \(template.key.cloudOSVersion) (\(template.key.cloudOSBuild))."))
+        }
+        lines.append(String(localized: "Built with Core Bundle \(template.builtWithBundleVersion ?? "—"); every machine from it shares its SEP root secret and Data volume keys."))
+        lines.append(template.path)
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: - Selection
+
+    private lazy var deleteButton = VPhoneButton(
+        String(localized: "Delete…"),
+        help: String(localized: "Delete the selected templates. Machines created from them keep working."),
+    ) { [weak self] in
+        if let self {
+            confirmDeletion(of: selected)
+        }
+    }
+
+    /// The one line under the table, for a selected outdated template.
+    private let outdatedNote = VPhoneLaunchpadSheetNoteView(
+        symbol: "exclamationmark.triangle.fill",
+        color: .systemYellow,
+        label: VPhoneLabel(),
+    )
+
+    private func updateSelection() {
+        let selected = selected
+        deleteButton.isEnabled = !selected.isEmpty && !state.isDeleting
+        let outdated = selected.count == 1 && selected[0].stale ? selected[0] : nil
+        outdatedNote.isHidden = outdated == nil
+        if let outdated {
+            outdatedNote.label.text = String(localized: "Outdated: \(outdated.staleReasons.joined(separator: "; ")). New machines get a new template; this one only takes space.")
+        }
+    }
+
+    // MARK: - Leftover builds
+
+    private let leftoverStack = VPhoneStackView.vertical(spacing: 0, [])
+    /// By the build's path, with the button that deletes it.
+    private var leftoverNotes: [String: (note: VPhoneLaunchpadSheetNoteView, button: VPhoneButton)] = [:]
+
+    /// A line for each build no create holds any more.
+    private func updateLeftovers() {
+        let leftovers = library.templateBuilds.filter { !$0.build.active }
+        leftoverNotes = Dictionary(leftovers.map { leftover in
+            let made = leftoverNotes[leftover.build.path]
+                ?? makeLeftoverNote(leftover.build.name, in: leftover.libraryRoot)
+            return (leftover.build.path, made)
+        }, uniquingKeysWith: { first, _ in first })
+        let notes = leftovers.compactMap { leftoverNotes[$0.build.path]?.note }
+        if notes != leftoverStack.arrangedSubviews {
+            leftoverStack.setViews([])
+            for note in notes {
+                leftoverStack.addFullWidth(note)
+            }
+        }
+        leftoverStack.isHidden = notes.isEmpty
+        for (_, button) in leftoverNotes.values {
+            button.isEnabled = !state.isDeleting
+        }
+    }
+
+    private func makeLeftoverNote(_ name: String, in root: String) -> (VPhoneLaunchpadSheetNoteView, VPhoneButton) {
+        let button = VPhoneButton(String(localized: "Delete…")) { [weak self] in
+            self?.confirmBuildDeletion(of: name, in: root)
+        }
+        let label = VPhoneLabel(
+            String(localized: "A template build stopped before it finished: \(name)"),
+            truncation: .byTruncatingMiddle,
+        )
+        return (VPhoneLaunchpadSheetNoteView(symbol: "exclamationmark.triangle", label: label, button: button), button)
+    }
+
+    // MARK: - Confirmations
+
+    private func confirmDeletion(of templates: [VPhoneLaunchpadTemplate]) {
+        guard !templates.isEmpty, !state.isDeleting else {
+            return
+        }
+        view.window?.confirm(
+            templates.count == 1
+                ? String(localized: "Delete template \(templates[0].id)?")
+                : String(localized: "Delete \(templates.count) Templates?"),
+            templates.map(deletionMessage).joined(separator: "\n\n"),
+            action: String(localized: "Delete"),
+            isDestructive: true,
+            cancel: String(localized: "Cancel"),
+        ) { [weak self] in
+            guard let self else {
+                return
+            }
+            // Every one is deleted, also when the sheet closes meanwhile.
+            Task {
+                for template in templates {
+                    guard await self.delete(template.id, in: template.libraryRoot) else {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private func confirmBuildDeletion(of name: String, in root: String) {
+        view.window?.confirm(
+            String(localized: "Delete the unfinished template build?"),
+            String(localized: "Its restored disk is deleted. A machine that needs this template builds it again."),
+            action: String(localized: "Delete"),
+            isDestructive: true,
+            cancel: String(localized: "Cancel"),
+        ) { [weak self] in Task { await self?.delete(name, in: root) } }
+    }
+
+    // MARK: - Text
+
+    private static func slimmingHelp(_ slimming: VPhoneLaunchpadTemplate.Slimming) -> String {
+        var lines: [String] = []
+        if slimming.tier != "none" {
+            lines.append(String(localized: "Trim: \(slimming.trimTier)"))
+        }
+        lines.append(String(localized: "Service profile: \(slimming.serviceProfile)"))
+        if !slimming.removedApps.isEmpty {
+            lines.append(String(localized: "Removed: \(slimming.removedApps.map(VPhoneLaunchpadSlimming.appName).joined(separator: ", "))"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func sizeHelp(_ template: VPhoneLaunchpadTemplate) -> String {
+        guard let exclusive = library.usage(of: template)?.exclusive else {
+            return String(localized: "Allocated on disk.")
+        }
+        return String(localized: "Allocated on disk; deleting it frees about \(VPhoneLaunchpadDiskUsage.format(exclusive)), the blocks no machine shares, once no local Time Machine snapshot keeps them.")
+    }
+
+    private func deletionMessage(_ template: VPhoneLaunchpadTemplate) -> String {
+        var parts: [String] = []
+        parts.append(String(localized: "Machines created from it keep working: they share its blocks but do not need it."))
+        if let exclusive = library.usage(of: template)?.exclusive {
+            parts.append(String(localized: "Deleting it frees about \(VPhoneLaunchpadDiskUsage.format(exclusive)), once no local Time Machine snapshot keeps those blocks; the blocks its machines share are freed once they change or are deleted."))
+        }
+        parts.append(String(localized: "The next machine with its options builds a new template, which takes a restore."))
+        return parts.joined(separator: " ")
+    }
+
+    // MARK: - Actions
+
+    private func reload() async {
+        #if DEBUG
+            if VPhoneLaunchpadPreview.isActive {
+                library.applyPreviewTemplates()
+                if state.selection.isEmpty, let first = VPhoneLaunchpadPreview.templates.first {
+                    state.selection = [first.id]
+                }
+                return
+            }
+        #endif
+        await library.refreshTemplates()
+        state.selection.formIntersection(templates.map(\.id))
+    }
+
+    /// False when it failed, so a batch stops there.
+    @discardableResult
+    private func delete(_ name: String, in root: String) async -> Bool {
+        guard !state.isDeleting else {
+            return false
+        }
+        state.isDeleting = true
+        defer { state.isDeleting = false }
+        do {
+            try await library.deleteTemplate(name, in: root)
+        } catch is CancellationError {
+            return false
+        } catch {
+            state.actionError = VPhoneLaunchpadError(actionFailure: error)
+            await reload()
+            return false
+        }
+        await reload()
+        return true
+    }
+}
+
+extension VPhoneLaunchpadTemplate {
+    /// The State column's order: current, then outdated.
+    nonisolated var staleOrder: Int {
+        stale ? 1 : 0
+    }
+}

@@ -21,11 +21,11 @@ file_copy_spawns="$(/usr/bin/find "$root/VPhoneExecutable" "$root/VPhoneKit" \
     exit 1
 }
 
-swiftui_sources="$(/usr/bin/find "$root/VPhoneExecutable" "$root/VPhoneKit" \
+swiftui_sources="$(/usr/bin/find "$root/VPhoneExecutable" "$root/VPhoneLaunchpad" "$root/VPhoneKit" \
     -type d \( -name Build -o -name .build \) -prune -o \
     -type f -name '*.swift' -exec /usr/bin/grep -nE '^[[:space:]]*(@[a-zA-Z_]+ +)*import +SwiftUI' {} + || true)"
 [[ -z "$swiftui_sources" ]] || {
-    print -u2 "The windows of the bundle use AppKit and VPhoneInterfaceKit, not SwiftUI:"
+    print -u2 "Mac windows use AppKit and VPhoneInterfaceKit, not SwiftUI:"
     print -u2 -- "$swiftui_sources"
     exit 1
 }

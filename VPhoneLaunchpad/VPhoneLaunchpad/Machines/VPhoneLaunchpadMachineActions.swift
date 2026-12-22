@@ -1,6 +1,6 @@
 import AppKit
-import SwiftUI
 import UniformTypeIdentifiers
+import VPhoneInterfaceKit
 
 /// The actions for one or more machines, shared by the toolbar's Actions
 /// menu, the table's context menu, each machine's menu in the menu bar and
@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 /// Sheets and the delete confirmation belong to the machine list, so those
 /// items leave a request on the model that the list presents. The menu bar
 /// passes `willRequest` to open the window first.
-struct VPhoneLaunchpadMachineActions: View {
+struct VPhoneLaunchpadMachineActions {
     enum Placement {
         /// Every action, without shortcuts: the Actions menu, the context
         /// menu and the menu bar.
@@ -23,10 +23,19 @@ struct VPhoneLaunchpadMachineActions: View {
         case editMenu
     }
 
-    let machines: [VPhoneLaunchpadMachine]
-    var placement = Placement.full
-    var willRequest: () -> Void = {}
-    @Environment(VPhoneLaunchpadModel.self) private var model
+    static func items(
+        model: VPhoneLaunchpadModel,
+        machines: [VPhoneLaunchpadMachine],
+        placement: Placement = .full,
+        willRequest: @escaping () -> Void = {},
+    ) -> [NSMenuItem] {
+        Self(model: model, machines: machines, placement: placement, willRequest: willRequest).items
+    }
+
+    private let model: VPhoneLaunchpadModel
+    private let machines: [VPhoneLaunchpadMachine]
+    private let placement: Placement
+    private let willRequest: () -> Void
 
     private var library: VPhoneLaunchpadMachineLibrary {
         model.machines
@@ -40,173 +49,220 @@ struct VPhoneLaunchpadMachineActions: View {
         placement != .machineMenu
     }
 
-    var body: some View {
+    private var items: [NSMenuItem] {
+        var items: [NSMenuItem] = []
         if machines.isEmpty, placement == .machineMenu {
-            Text("No Machine Selected")
+            items.append(.text(String(localized: "No Machine Selected")))
         }
         // Only while one of them is exporting or waiting to.
         let exporting = machines.filter { library.exports[$0.path] != nil }
         if !exporting.isEmpty, showsRunItems {
-            Button("Cancel Export") {
-                for machine in exporting {
-                    library.cancelExport(machine.path)
-                }
-            }
-            Divider()
+            items += [
+                item(String(localized: "Cancel Export")) { [library] in
+                    for machine in exporting {
+                        library.cancelExport(machine.path)
+                    }
+                },
+                .separator(),
+            ]
         }
         if machines.count > 1 {
             if showsRunItems {
-                multipleActions
+                items += multipleActions
             }
         } else if let machine = machines.first {
-            singleActions(machine)
+            items += singleActions(machine)
         }
+        return items
+    }
+
+    /// `key` applies only in the main menu: the same items in the context
+    /// menu and the menu bar would claim it twice.
+    private func item(
+        _ title: String,
+        key: String = "",
+        _ modifiers: NSEvent.ModifierFlags = .command,
+        isEnabled: Bool = true,
+        isDestructive: Bool = false,
+        action: @escaping @MainActor () -> Void,
+    ) -> NSMenuItem {
+        VPhoneMenuItem(
+            title,
+            key: placement == .full ? "" : key,
+            modifiers: modifiers,
+            isEnabled: isEnabled,
+            isDestructive: isDestructive,
+            action: action,
+        )
     }
 
     // MARK: - Several machines
 
-    @ViewBuilder
-    private var multipleActions: some View {
+    private var multipleActions: [NSMenuItem] {
+        let library = library
+        let machines = machines
         let stopped = machines.filter { library.state(of: $0.path) == .stopped }
         let running = machines.filter { library.state(of: $0.path) == .running }
         let allStopped = stopped.count == machines.count
         // The order of one machine's menu, with what applies to several.
-        Button("Start") { library.start(stopped) }
-            .disabled(stopped.isEmpty)
-            .menuShortcut(.return, in: placement)
-        Button("Start Headless") { library.start(stopped, headless: true) }
-            .disabled(stopped.isEmpty)
-            .menuShortcut(.return, [.command, .option], in: placement)
-        Button("Stop") { library.stop(running) }
-            .disabled(running.isEmpty)
-            .menuShortcut(".", [.command, .shift], in: placement)
-        Button("Terminate") {
-            Task {
-                await withTaskGroup(of: Void.self) { group in
-                    for machine in running {
-                        group.addTask { await library.forceStop(machine.path) }
+        var items = [
+            item(String(localized: "Start"), key: VPhoneShortcut.returnKey, isEnabled: !stopped.isEmpty) {
+                library.start(stopped)
+            },
+            item(
+                String(localized: "Start Headless"),
+                key: VPhoneShortcut.returnKey,
+                [.command, .option],
+                isEnabled: !stopped.isEmpty,
+            ) { library.start(stopped, headless: true) },
+            item(String(localized: "Stop"), key: ".", [.command, .shift], isEnabled: !running.isEmpty) {
+                library.stop(running)
+            },
+            item(String(localized: "Terminate"), isEnabled: !running.isEmpty) {
+                Task {
+                    await withTaskGroup(of: Void.self) { group in
+                        for machine in running {
+                            group.addTask { await library.forceStop(machine.path) }
+                        }
                     }
                 }
-            }
-        }
-        .disabled(running.isEmpty)
-        Divider()
-        Button("Settings…") { request(.settings(machines)) }
-            .disabled(!allStopped)
-            .menuShortcut("i", in: placement)
-        changeBundleButton
-        Divider()
-        Button("Export…") { library.chooseExport(machines.map(\.path)) }
-            .disabled(!allStopped)
-            .menuShortcut("e", in: placement)
-        Divider()
-        Button("Show in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting(machines.map(\.path.url))
-        }
-        .menuShortcut("r", [.command, .shift], in: placement)
+            },
+            .separator(),
+            item(String(localized: "Settings…"), key: "i", isEnabled: allStopped) { request(.settings(machines)) },
+            changeBundleItem,
+            .separator(),
+            item(String(localized: "Export…"), key: "e", isEnabled: allStopped) {
+                library.chooseExport(machines.map(\.path))
+            },
+            .separator(),
+            item(String(localized: "Show in Finder"), key: "r", [.command, .shift]) {
+                NSWorkspace.shared.activateFileViewerSelecting(machines.map(\.path.url))
+            },
+        ]
         if placement == .full {
-            Divider()
-            Button("Delete…", role: .destructive) { requestDeletion(machines.map(\.path)) }
-                .disabled(!allStopped)
+            items += [
+                .separator(),
+                item(String(localized: "Delete…"), isEnabled: allStopped, isDestructive: true) { requestDeletion(machines.map(\.path)) },
+            ]
         }
+        return items
     }
 
     // MARK: - One machine
 
     /// Run, configure, the machine's files, maintenance and logs, then
     /// Delete.
-    @ViewBuilder
-    private func singleActions(_ machine: VPhoneLaunchpadMachine) -> some View {
+    private func singleActions(_ machine: VPhoneLaunchpadMachine) -> [NSMenuItem] {
+        let library = library
         let state = library.state(of: machine.path)
         let isStopped = state == .stopped
+        let isBeingCreated = library.creation(for: machine.path)?.isRunning == true
+        var items: [NSMenuItem] = []
         if showsRunItems {
             switch state {
             case .running:
-                Button("Stop") { library.stop([machine]) }
-                    .menuShortcut(".", [.command, .shift], in: placement)
-                // For a guest that hangs or ignores Stop.
-                Button("Terminate") { Task { await library.forceStop(machine.path) } }
+                items += [
+                    item(String(localized: "Stop"), key: ".", [.command, .shift]) { library.stop([machine]) },
+                    // For a guest that hangs or ignores Stop.
+                    item(String(localized: "Terminate")) { Task { await library.forceStop(machine.path) } },
+                ]
             case .stopped:
-                Button("Start") { library.start([machine]) }
-                    .menuShortcut(.return, in: placement)
-                Button("Start Headless") { library.start([machine], headless: true) }
-                    .menuShortcut(.return, [.command, .option], in: placement)
+                items += [
+                    item(String(localized: "Start"), key: VPhoneShortcut.returnKey) { library.start([machine]) },
+                    item(String(localized: "Start Headless"), key: VPhoneShortcut.returnKey, [.command, .option]) {
+                        library.start([machine], headless: true)
+                    },
+                ]
             case let .busy(activity):
-                Text(activity)
+                items.append(.text(activity))
             }
-            Divider()
-            Button("Settings…") { request(.settings([machine])) }
-                .disabled(!isStopped)
-                .menuShortcut("i", in: placement)
-            // It works on the running guest, and says so when it is not.
-            Button("Guest System…") { request(.guestSystem(machine.path)) }
-                .disabled(library.creation(for: machine.path)?.isRunning == true)
-            changeBundleButton
-            Divider()
+            items += [
+                .separator(),
+                item(String(localized: "Settings…"), key: "i", isEnabled: isStopped) { request(.settings([machine])) },
+                // It works on the running guest, and says so when it is not.
+                item(String(localized: "Guest System…"), isEnabled: !isBeingCreated) {
+                    request(.guestSystem(machine.path))
+                },
+                changeBundleItem,
+                .separator(),
+            ]
         }
         if showsEditItems {
-            Button("Rename…") { request(.rename(machine.path)) }
-                .disabled(!isStopped)
-            Button("Clone…") { request(.clone(machine.path)) }
-                .disabled(!isStopped)
-                .menuShortcut("d", in: placement)
+            items += [
+                item(String(localized: "Rename…"), isEnabled: isStopped) { request(.rename(machine.path)) },
+                item(String(localized: "Clone…"), key: "d", isEnabled: isStopped) { request(.clone(machine.path)) },
+            ]
         }
         if showsRunItems {
-            // Open while the machine runs too, to read the list; taking,
-            // reverting and deleting wait for it to stop.
-            Button("Snapshots…") { request(.snapshots(machine.path)) }
-                .disabled(library.creation(for: machine.path)?.isRunning == true)
-                .menuShortcut("s", [.command, .shift], in: placement)
-            Button("Export…") { library.chooseExport([machine.path]) }
-                .disabled(!isStopped)
-                .menuShortcut("e", in: placement)
-            Divider()
-            Menu("Maintenance") {
-                Button("Install Custom Firmware") {
-                    Task { await library.installCustomFirmware(machine.path) }
-                }
-                // Only for an unfinished install: that is when the restore tree it
-                // reads is still there. A finished one removes it.
-                .disabled(!isStopped || machine.customFirmwareInstalled != false)
-                // The finished-install counterpart: redeploys the machine's own
-                // bundle's guest resources without the restore tree.
-                Button("Update Guest Environment") {
-                    Task { await library.updateGuestEnvironment(machine.path) }
-                }
-                .disabled(!isStopped || machine.restoreInfo == nil || machine.customFirmwareInstalled == false)
-            }
-            Menu("Logs") {
-                Button("Open Console") { request(.console(machine.path)) }
-                    .menuShortcut("l", [.command, .option], in: placement)
-                Button("Show Console Log") {
-                    NSWorkspace.shared.open(VPhoneLaunchpadMachineLibrary.consoleLog(machine.path))
-                }
-                Button("Show Patch Log") {
-                    NSWorkspace.shared.open(VPhoneLaunchpadMachineLibrary.consoleLog(machine.path, suffix: "-patch"))
-                }
-                .disabled(!FileManager.default.fileExists(atPath: VPhoneLaunchpadMachineLibrary.consoleLog(machine.path, suffix: "-patch").path))
-            }
-            Button("Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([machine.path.url])
-            }
-            .menuShortcut("r", [.command, .shift], in: placement)
+            items += [
+                // Open while the machine runs too, to read the list; taking,
+                // reverting and deleting wait for it to stop.
+                item(String(localized: "Snapshots…"), key: "s", [.command, .shift], isEnabled: !isBeingCreated) {
+                    request(.snapshots(machine.path))
+                },
+                item(String(localized: "Export…"), key: "e", isEnabled: isStopped) {
+                    library.chooseExport([machine.path])
+                },
+                .separator(),
+                .submenu(String(localized: "Maintenance"), maintenanceItems(machine, isStopped: isStopped)),
+                .submenu(String(localized: "Logs"), logItems(machine)),
+                item(String(localized: "Show in Finder"), key: "r", [.command, .shift]) {
+                    NSWorkspace.shared.activateFileViewerSelecting([machine.path.url])
+                },
+            ]
         }
         if placement == .full {
-            Divider()
-            Button("Delete…", role: .destructive) { requestDeletion([machine.path]) }
-                .disabled(!isStopped)
+            items += [
+                .separator(),
+                item(String(localized: "Delete…"), isEnabled: isStopped, isDestructive: true) { requestDeletion([machine.path]) },
+            ]
         }
+        return items
+    }
+
+    private func maintenanceItems(_ machine: VPhoneLaunchpadMachine, isStopped: Bool) -> [NSMenuItem] {
+        let library = library
+        return [
+            // Only for an unfinished install: that is when the restore tree it
+            // reads is still there. A finished one removes it.
+            item(
+                String(localized: "Install Custom Firmware"),
+                isEnabled: isStopped && machine.customFirmwareInstalled == false,
+            ) { Task { await library.installCustomFirmware(machine.path) } },
+            // The finished-install counterpart: redeploys the machine's own
+            // bundle's guest resources without the restore tree.
+            item(
+                String(localized: "Update Guest Environment"),
+                isEnabled: isStopped && machine.restoreInfo != nil && machine.customFirmwareInstalled != false,
+            ) { Task { await library.updateGuestEnvironment(machine.path) } },
+        ]
+    }
+
+    private func logItems(_ machine: VPhoneLaunchpadMachine) -> [NSMenuItem] {
+        let patchLog = VPhoneLaunchpadMachineLibrary.consoleLog(machine.path, suffix: "-patch")
+        return [
+            item(String(localized: "Open Console"), key: "l", [.command, .option]) { request(.console(machine.path)) },
+            item(String(localized: "Show Console Log")) {
+                NSWorkspace.shared.open(VPhoneLaunchpadMachineLibrary.consoleLog(machine.path))
+            },
+            item(
+                String(localized: "Show Patch Log"),
+                isEnabled: FileManager.default.fileExists(atPath: patchLog.path),
+            ) { NSWorkspace.shared.open(patchLog) },
+        ]
     }
 
     /// Rebinding applies at the next start, so running machines may change
     /// too. A machine still being created gets its bundle from the pipeline.
-    private var changeBundleButton: some View {
-        Button("Change Core Bundle…") { request(.changeBundle(machines)) }
-            .disabled(model.bundles.selectableVersions.isEmpty
-                || machines.contains { library.creation(for: $0.path)?.isRunning == true })
+    private var changeBundleItem: NSMenuItem {
+        item(
+            String(localized: "Change Core Bundle…"),
+            isEnabled: !model.bundles.selectableVersions.isEmpty
+                && !machines.contains { library.creation(for: $0.path)?.isRunning == true },
+        ) { request(.changeBundle(machines)) }
     }
 
-    private func request(_ sheet: VPhoneLaunchpadMachinesView.Sheet) {
+    private func request(_ sheet: VPhoneLaunchpadMachinesController.Sheet) {
         willRequest()
         model.machineSheetRequest = sheet
     }
@@ -298,14 +354,17 @@ extension VPhoneLaunchpadMachineLibrary {
         }
     }
 
+    /// True for a file Import… would accept.
+    static func isImportable(_ url: URL) -> Bool {
+        url.isFileURL && importableTypes.contains { type in
+            UTType(filenameExtension: url.pathExtension)?.conforms(to: type) == true
+        }
+    }
+
     /// Imports the dropped files Import… would accept, one after another.
     /// False when there are none, so the drop is refused.
     func importDropped(_ urls: [URL]) -> Bool {
-        let archives = urls.filter { url in
-            url.isFileURL && Self.importableTypes.contains { type in
-                UTType(filenameExtension: url.pathExtension)?.conforms(to: type) == true
-            }
-        }
+        let archives = urls.filter(Self.isImportable)
         guard !archives.isEmpty else {
             return false
         }
@@ -315,24 +374,5 @@ extension VPhoneLaunchpadMachineLibrary {
             }
         }
         return true
-    }
-}
-
-// MARK: - Shortcuts
-
-private extension View {
-    /// A keyboard shortcut only in the main menu: the same items in the
-    /// context menu and the menu bar would claim it twice.
-    @ViewBuilder
-    func menuShortcut(
-        _ key: KeyEquivalent,
-        _ modifiers: EventModifiers = .command,
-        in placement: VPhoneLaunchpadMachineActions.Placement,
-    ) -> some View {
-        if placement == .full {
-            self
-        } else {
-            keyboardShortcut(key, modifiers: modifiers)
-        }
     }
 }

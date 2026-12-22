@@ -1,28 +1,44 @@
-import SwiftUI
+import AppKit
+import VPhoneInterfaceKit
 
-/// The patch sections of New Machine's Patches tab, the network section of
-/// its Hardware tab and the restore options of its Storage tab, as sections
-/// of New Machine's form. It edits New Machine's own state.
-struct VPhoneLaunchpadNewMachineAdvancedView: View {
-    var page: VPhoneLaunchpadNewMachineView.Page
-    /// A template never keeps the restore files.
-    var usesTemplate: Bool
-    @Binding var network: String
-    @Binding var patches: VPhoneLaunchpadPatchSelection
-    @Binding var bootstrap: VPhoneLaunchpadBootstrapChoice
-    @Binding var keepArtifacts: Bool
-    /// The guest device, which decides whether Irisin has packages for it.
-    var device: String?
-    let patchCatalog: VPhoneLaunchpadPatchCatalog?
-    let patchCatalogError: String?
-    /// New Machine owns the catalog, which is read again for each preset.
-    let reloadPatches: () -> Void
-    /// The Core Bundle chosen in New Machine, whose patches the editor lists.
-    /// Nil reads the default version's.
-    var bundleVersion: String?
+/// One page of New Machine's Advanced Options, as a form. It edits New
+/// Machine's own state and keeps none, so it can stand outside the sheet.
+final class VPhoneLaunchpadNewMachineAdvancedView: NSView {
+    init(page: VPhoneLaunchpadNewMachineController.Page, form: VPhoneLaunchpadNewMachineForm) {
+        super.init(frame: .zero)
+        embed(VPhoneFormView(Self.sections(page, form)))
+    }
 
-    @Environment(VPhoneLaunchpadModel.self) private var model
-    @State private var showsPatchSettings = false
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    private static func sections(
+        _ page: VPhoneLaunchpadNewMachineController.Page,
+        _ form: VPhoneLaunchpadNewMachineForm,
+    ) -> [NSView] {
+        switch page {
+        case .basic, .hardware: [
+                VPhoneLaunchpadHardwareSection(form),
+                VPhoneLaunchpadNetworkSection(form),
+            ]
+        case .template: VPhoneLaunchpadSlimmingSections(part: .template, form: form).sections
+        case .slimming: VPhoneLaunchpadSlimmingSections(part: .slimming, form: form).sections
+        case .firmware: [
+                VPhoneLaunchpadBundleVersionSection(form),
+                VPhoneLaunchpadFirmwareSourceSection(form),
+            ]
+        case .patches: [
+                VPhoneLaunchpadPatchPresetSection(form),
+                VPhoneLaunchpadBootstrapSection(form),
+            ]
+        case .storage: [
+                VPhoneLaunchpadStorageProblemSection(form),
+                VPhoneLaunchpadRestoreFilesSection(form),
+            ]
+        }
+    }
 
     /// The network modes `vm create --network` takes, with their titles.
     static var networkModes: [(tag: String, title: String)] {
@@ -42,194 +58,78 @@ struct VPhoneLaunchpadNewMachineAdvancedView: View {
         default: ""
         }
     }
+}
 
-    var body: some View {
-        switch page {
-        case .patches:
-            patchSection
-            bootstrapSection
-        case .hardware:
-            Section {
-                Picker("Mode", selection: $network) {
-                    ForEach(Self.networkModes, id: \.tag) { mode in
-                        Text(verbatim: mode.title).tag(mode.tag)
-                    }
-                }
-            } header: {
-                Text("Network")
-            } footer: {
-                Text(Self.networkDescription(network))
-                    .foregroundStyle(.secondary)
+// MARK: - Hardware
+
+private final class VPhoneLaunchpadHardwareSection: VPhoneLaunchpadNotedSection {
+    init(_ form: VPhoneLaunchpadNewMachineForm) {
+        let cpu = VPhoneStepper(1 ... ProcessInfo.processInfo.activeProcessorCount, value: form.cpu) { form.cpu = $0 }
+        let memory = VPhoneStepper(2048 ... 65536, step: 1024, value: form.memoryMB) { form.memoryMB = $0 }
+        let disk = VPhoneStepper(32 ... 512, step: 16, value: form.diskSizeGB) { form.diskSizeGB = $0 }
+        let cpuRow = VPhoneFormRow.stepper("", cpu)
+        let memoryRow = VPhoneFormRow.stepper("", memory)
+        let diskRow = VPhoneFormRow.stepper("", disk)
+        super.init(nil, [cpuRow, memoryRow, diskRow])
+        observe { section in
+            for (row, stepper, value, title) in [
+                (cpuRow, cpu, form.cpu, String(localized: "CPU: \(form.cpu) cores")),
+                (memoryRow, memory, form.memoryMB, String(localized: "Memory: \(form.memoryMB) MB")),
+                (diskRow, disk, form.diskSizeGB, String(localized: "Disk: \(form.diskSizeGB) GB")),
+            ] {
+                row.title = title
+                stepper.value = value
+                stepper.setAccessibilityLabel(title)
             }
-        case .storage:
-            Section {
-                Toggle("Keep prepared restore files", isOn: $keepArtifacts)
-                    .disabled(usesTemplate)
-            } header: {
-                Text("Options")
-            } footer: {
-                if usesTemplate {
-                    Text("A template never keeps them.").foregroundStyle(.secondary)
-                }
-            }
-        default:
-            EmptyView()
+            section.notes = [VPhoneLaunchpadNote(text: form.spaceNote)]
         }
     }
+}
 
-    // MARK: - Patches
-
-    private var patchSection: some View {
-        Section {
-            if let patchCatalog {
-                Picker("Preset", selection: presetBinding) {
-                    ForEach(patchCatalog.presets) { preset in
-                        Text(verbatim: preset.displayTitle).tag(preset.identifier)
-                    }
-                    Divider()
-                    Text("Other…").tag(VPhoneLaunchpadPatchSelection.otherPresetTag)
-                }
-                if let presetFile = patches.presetFile {
-                    LabeledContent("Preset File") {
-                        Text(verbatim: presetFile)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(presetFile)
-                    }
-                }
-                if let patchCatalogError {
-                    Label(patchCatalogError, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-                LabeledContent("Patches") {
-                    Button("Patch Settings…") { showsPatchSettings = true }
-                        .sheet(isPresented: $showsPatchSettings) {
-                            VPhoneLaunchpadPatchSettingsView(initial: patches, bundleVersion: bundleVersion) { selection in
-                                patches = selection
-                                reloadPatches()
-                            }
-                            .environment(model)
-                        }
-                }
-                // The features the preset can carry (today only `minimal`'s),
-                // as boxes of their own rather than only in Patch Settings…,
-                // each with the sentence that says what it does.
-                ForEach(patchCatalog.offeredFeatures) { feature in
-                    Toggle(isOn: featureBinding(feature, in: patchCatalog)) {
-                        Text(verbatim: feature.title)
-                        Text(verbatim: feature.summary)
-                    }
-                }
-            } else if let patchCatalogError {
-                Label(patchCatalogError, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            } else {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text("Reading the bundle's patches…").foregroundStyle(.secondary)
-                }
-            }
-        } header: {
-            Text("Patches")
-        } footer: {
-            patchNote
+private final class VPhoneLaunchpadNetworkSection: VPhoneLaunchpadNotedSection {
+    init(_ form: VPhoneLaunchpadNewMachineForm) {
+        let mode = VPhonePopUp(VPhoneLaunchpadNewMachineAdvancedView.networkModes.map { ($0.tag, $0.title) }) {
+            form.network = $0
+        }
+        mode.setAccessibilityLabel(String(localized: "Mode"))
+        super.init(String(localized: "Network"), [VPhoneFormRow(String(localized: "Mode"), mode)])
+        observe { section in
+            mode.selected = form.network
+            section.notes = [
+                VPhoneLaunchpadNote(text: VPhoneLaunchpadNewMachineAdvancedView.networkDescription(form.network)),
+            ]
         }
     }
+}
 
-    // MARK: - Bootstrap
+// MARK: - Storage
 
-    /// The package environment, installed through vphoned once the machine has
-    /// booted. The same two steps as `vphone-cli vm create --bootstrap
-    /// roothide`; doing it later is the VM window's Apps > Install Bootstrap.
-    private var bootstrapSection: some View {
-        let allowsBootstrap = !patches.customisesRestoredSystem
-        let allowsPackages = VPhoneLaunchpadBootstrapChoice.allowsPackages(device: device)
-        // The boxes show what the creation installs, not what was ticked
-        // before a preset or a device ruled it out; the choice itself is kept,
-        // so changing either back brings the tick back.
-        let installs = bootstrap.resolved(presetAllows: allowsBootstrap, device: device)
-        return Section {
-            Toggle(isOn: Binding(get: { installs.bootstrap }, set: { bootstrap.wantsBootstrap = $0 })) {
-                Text("Install the bootstrap")
-                Text("Installs Irisin in the machine after its first boot.")
-            }
-            .disabled(!allowsBootstrap)
-            Toggle(isOn: Binding(get: { installs.packages }, set: { bootstrap.wantsPackages = $0 })) {
-                Text("Install the OwnGoal bootstrap package")
-                Text("owngoal-bootstrap-vphone: apt and dpkg, the shells, sudo, the core command-line tools, OpenSSH, curl, git and the OwnGoal apps.")
-            }
-            .disabled(!installs.bootstrap || !allowsPackages)
-        } header: {
-            Text("Package Environment")
-        } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                if !allowsBootstrap {
-                    Text("The \(patchCatalog?.preset(patches.preset)?.displayTitle ?? patches.preset) preset patches no kernel and reseals the system, which Irisin cannot install into.")
-                } else if !allowsPackages {
-                    Text("Irisin's Apple TV package has no irisin-cli, so this guest takes the bootstrap without its packages.")
-                }
-            }
-            .foregroundStyle(.secondary)
+/// The machine goes in the default location; when that cannot hold it, this
+/// says why.
+private final class VPhoneLaunchpadStorageProblemSection: VPhoneLaunchpadNotedSection {
+    init(_ form: VPhoneLaunchpadNewMachineForm) {
+        let label = VPhoneLabel.wrapping("", .body.colored(.systemRed))
+        super.init(nil, [VPhoneFormRow(content: label)])
+        observe { section in
+            let problem = form.storageProblem
+            label.text = problem ?? ""
+            section.isHidden = problem == nil
         }
     }
+}
 
-    private func featureBinding(
-        _ feature: VPhoneLaunchpadPatchCatalog.Feature,
-        in catalog: VPhoneLaunchpadPatchCatalog,
-    ) -> Binding<Bool> {
-        Binding(
-            get: { patches.isOn(feature, in: catalog) },
-            set: { patches.set(feature, on: $0, in: catalog) },
-        )
-    }
-
-    @ViewBuilder
-    private var patchNote: some View {
-        let essentialOff = patchCatalog.map { patches.bootEssentialOff(in: $0) } ?? []
-        VStack(alignment: .leading, spacing: 4) {
-            if let summary = patchCatalog?.preset(patches.preset)?.displaySummary, !summary.isEmpty {
-                Text(verbatim: summary).foregroundStyle(.secondary)
-            }
-            if patches.hasOverrides {
-                Text("Differs from the preset: \(patches.blocked.count) off, \(patches.allowed.count) on.")
-                    .foregroundStyle(.secondary)
-            }
-            if usesTemplate, let patchCatalog, !patchCatalog.guestOverrides(patches).isEmpty {
-                Text("Guest patch changes are applied to this machine after it is cloned. The template keeps the preset’s, so machines that do not change them share it.")
-                    .foregroundStyle(.secondary)
-            }
-            if !essentialOff.isEmpty {
-                Label {
-                    Text("^[\(essentialOff.count) boot-essential patch](inflect: true) off: \(essentialOff.map(\.identifier).joined(separator: ", "))")
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                }
-                .foregroundStyle(.orange)
-            }
+private final class VPhoneLaunchpadRestoreFilesSection: VPhoneLaunchpadNotedSection {
+    init(_ form: VPhoneLaunchpadNewMachineForm) {
+        let keeps = VPhoneSwitch { form.keepArtifacts = $0 }
+        let row = VPhoneFormRow.toggle(String(localized: "Keep prepared restore files"), keeps)
+        super.init(String(localized: "Options"), [row])
+        observe { section in
+            keeps.isOn = form.keepArtifacts
+            // A template never keeps the restore files.
+            row.setEnabled(!form.usesTemplate)
+            section.notes = form.usesTemplate
+                ? [VPhoneLaunchpadNote(text: String(localized: "A template never keeps them."))]
+                : []
         }
-    }
-
-    /// Switching preset here re-bases the overrides for the same reason the editor
-    /// does: they are read as a difference from whichever preset is active.
-    private var presetBinding: Binding<String> {
-        Binding(
-            get: { patches.preset },
-            set: { identifier in
-                if identifier == VPhoneLaunchpadPatchSelection.otherPresetTag {
-                    VPhoneLaunchpadPresetFilePanel.choose { path in
-                        patches = VPhoneLaunchpadPatchSelection(presetFile: path)
-                        reloadPatches()
-                    }
-                    return
-                }
-                guard identifier != patches.preset else {
-                    return
-                }
-                patches = VPhoneLaunchpadPatchSelection(preset: identifier)
-                reloadPatches()
-            },
-        )
     }
 }
