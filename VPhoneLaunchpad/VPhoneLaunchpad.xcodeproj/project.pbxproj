@@ -6,6 +6,7 @@
 	objects = {
 /* Begin PBXBuildFile section */
 		5A10000000000000000000F4 /* libVPhoneCoreKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5A10000000000000000000FC /* libVPhoneCoreKit.a */; };
+		5A1000000000000000000105 /* libVPhoneInterfaceKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5A1000000000000000000101 /* libVPhoneInterfaceKit.a */; };
 		5A1000000000000000000061 /* com.vphone.launchpad.helper in Embed Privileged Helper */ = {isa = PBXBuildFile; fileRef = 5A1000000000000000000032 /* com.vphone.launchpad.helper */; };
 		5A1000000000000000000062 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = 5A10000000000000000000B1 /* GhosttyTerminal */; };
 		5A10000000000000000000CC /* vphone-launchpad-cli in Embed Command Line Tool */ = {isa = PBXBuildFile; fileRef = 5A10000000000000000000C1 /* vphone-launchpad-cli */; };
@@ -18,6 +19,8 @@
 		5A10000000000000000000EA /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 5A1000000000000000000001 /* Project object */; proxyType = 1; remoteGlobalIDString = 5A10000000000000000000E4; remoteInfo = VPhoneLaunchpadLauncher; };
 		5A10000000000000000000FD /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 5A10000000000000000000FA /* VPhoneKit.xcodeproj */; proxyType = 2; remoteGlobalIDString = AA0000000000000000000031; remoteInfo = VPhoneCoreKit; };
 		5A10000000000000000000FE /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 5A10000000000000000000FA /* VPhoneKit.xcodeproj */; proxyType = 1; remoteGlobalIDString = AA0000000000000000000011; remoteInfo = VPhoneCoreKit; };
+		5A1000000000000000000102 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 5A10000000000000000000FA /* VPhoneKit.xcodeproj */; proxyType = 2; remoteGlobalIDString = AA0000000000000000000036; remoteInfo = VPhoneInterfaceKit; };
+		5A1000000000000000000103 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 5A10000000000000000000FA /* VPhoneKit.xcodeproj */; proxyType = 1; remoteGlobalIDString = AA0000000000000000000016; remoteInfo = VPhoneInterfaceKit; };
 /* End PBXContainerItemProxy section */
 /* Begin PBXCopyFilesBuildPhase section */
 		5A1000000000000000000053 /* Embed Privileged Helper */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = Contents/Library/LaunchServices; dstSubfolderSpec = 1; files = (5A1000000000000000000061 /* com.vphone.launchpad.helper in Embed Privileged Helper */, ); name = "Embed Privileged Helper"; runOnlyForDeploymentPostprocessing = 0; };
@@ -58,13 +61,13 @@
 		5A10000000000000000000E3 /* VPhoneLaunchpadLauncher */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = VPhoneLaunchpadLauncher; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 /* Begin PBXFrameworksBuildPhase section */
-		5A1000000000000000000041 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (5A1000000000000000000062 /* GhosttyTerminal in Frameworks */, 5A10000000000000000000F4 /* libVPhoneCoreKit.a in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
+		5A1000000000000000000041 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (5A1000000000000000000062 /* GhosttyTerminal in Frameworks */, 5A10000000000000000000F4 /* libVPhoneCoreKit.a in Frameworks */, 5A1000000000000000000105 /* libVPhoneInterfaceKit.a in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
 		5A1000000000000000000042 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		5A10000000000000000000C6 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		5A10000000000000000000E6 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 /* Begin PBXGroup section */
-		5A10000000000000000000FB /* Products */ = {isa = PBXGroup; children = (5A10000000000000000000FC /* libVPhoneCoreKit.a */, ); name = Products; sourceTree = "<group>"; };
+		5A10000000000000000000FB /* Products */ = {isa = PBXGroup; children = (5A10000000000000000000FC /* libVPhoneCoreKit.a */, 5A1000000000000000000101 /* libVPhoneInterfaceKit.a */, ); name = Products; sourceTree = "<group>"; };
 		5A1000000000000000000002 = {isa = PBXGroup; children = (5A1000000000000000000021 /* VPhoneLaunchpad */, 5A1000000000000000000022 /* VPhoneLaunchpadHelper */, 5A10000000000000000000C3 /* VPhoneLaunchpadCLI */, 5A10000000000000000000E3 /* VPhoneLaunchpadLauncher */, 5A1000000000000000000023 /* VPhoneLaunchpadShared */, 5A1000000000000000000004 /* Configuration */, 5A1000000000000000000005 /* Resources */, 5A1000000000000000000003 /* Products */, 5A10000000000000000000FA /* VPhoneKit.xcodeproj */, ); sourceTree = "<group>"; };
 		5A1000000000000000000003 /* Products */ = {isa = PBXGroup; children = (5A1000000000000000000031 /* vphone-launchpad.app */, 5A1000000000000000000032 /* com.vphone.launchpad.helper */, 5A10000000000000000000C1 /* vphone-launchpad-cli */, 5A10000000000000000000E1 /* vphone-launchpad-launcher */, ); name = Products; sourceTree = "<group>"; };
 		5A1000000000000000000004 /* Configuration */ = {isa = PBXGroup; children = (5A1000000000000000000037 /* Version.xcconfig */, 5A1000000000000000000033 /* Base.xcconfig */, 5A1000000000000000000038 /* Development.xcconfig */, 5A1000000000000000000039 /* Release.xcconfig */, 5A100000000000000000003A /* VPhoneLaunchpad.xcconfig */, 5A100000000000000000003B /* VPhoneLaunchpadHelper.xcconfig */, 5A10000000000000000000C2 /* VPhoneLaunchpadCLI.xcconfig */, 5A10000000000000000000E2 /* VPhoneLaunchpadLauncher.xcconfig */, ); path = Configuration; sourceTree = "<group>"; };
@@ -76,7 +79,7 @@
 			buildConfigurationList = 5A1000000000000000000092 /* Build configuration list for PBXNativeTarget "VPhoneLaunchpad" */;
 			buildPhases = (5A1000000000000000000051 /* Sources */, 5A1000000000000000000041 /* Frameworks */, 5A1000000000000000000052 /* Resources */, 5A1000000000000000000053 /* Embed Privileged Helper */, 5A10000000000000000000CD /* Embed Command Line Tool */, 5A10000000000000000000ED /* Embed VM Launcher */, 5A10000000000000000000D3 /* Embed Skill */, 5A10000000000000000000F2 /* Stage Licences */, );
 			buildRules = ();
-			dependencies = (5A1000000000000000000072 /* PBXTargetDependency */, 5A10000000000000000000CB /* PBXTargetDependency */, 5A10000000000000000000EB /* PBXTargetDependency */, 5A10000000000000000000FF /* PBXTargetDependency */, );
+			dependencies = (5A1000000000000000000072 /* PBXTargetDependency */, 5A10000000000000000000CB /* PBXTargetDependency */, 5A10000000000000000000EB /* PBXTargetDependency */, 5A10000000000000000000FF /* PBXTargetDependency */, 5A1000000000000000000104 /* PBXTargetDependency */, );
 			fileSystemSynchronizedGroups = (5A1000000000000000000021 /* VPhoneLaunchpad */, 5A1000000000000000000023 /* VPhoneLaunchpadShared */, );
 			name = VPhoneLaunchpad;
 			packageProductDependencies = (5A10000000000000000000B1 /* GhosttyTerminal */, );
@@ -145,6 +148,7 @@
 /* End PBXProject section */
 /* Begin PBXReferenceProxy section */
 		5A10000000000000000000FC /* libVPhoneCoreKit.a */ = {isa = PBXReferenceProxy; fileType = archive.ar; path = libVPhoneCoreKit.a; remoteRef = 5A10000000000000000000FD /* PBXContainerItemProxy */; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A1000000000000000000101 /* libVPhoneInterfaceKit.a */ = {isa = PBXReferenceProxy; fileType = archive.ar; path = libVPhoneInterfaceKit.a; remoteRef = 5A1000000000000000000102 /* PBXContainerItemProxy */; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXReferenceProxy section */
 /* Begin PBXResourcesBuildPhase section */
 		5A1000000000000000000052 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -174,6 +178,7 @@
 		5A10000000000000000000CB /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 5A10000000000000000000C4 /* VPhoneLaunchpadCLI */; targetProxy = 5A10000000000000000000CA /* PBXContainerItemProxy */; };
 		5A10000000000000000000EB /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 5A10000000000000000000E4 /* VPhoneLaunchpadLauncher */; targetProxy = 5A10000000000000000000EA /* PBXContainerItemProxy */; };
 		5A10000000000000000000FF /* PBXTargetDependency */ = {isa = PBXTargetDependency; name = VPhoneCoreKit; targetProxy = 5A10000000000000000000FE /* PBXContainerItemProxy */; };
+		5A1000000000000000000104 /* PBXTargetDependency */ = {isa = PBXTargetDependency; name = VPhoneInterfaceKit; targetProxy = 5A1000000000000000000103 /* PBXContainerItemProxy */; };
 /* End PBXTargetDependency section */
 /* Begin XCBuildConfiguration section */
 		5A1000000000000000000081 /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 5A1000000000000000000038 /* Development.xcconfig */; buildSettings = {}; name = Debug; };

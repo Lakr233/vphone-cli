@@ -1,0 +1,128 @@
+import AppKit
+
+// MARK: - Sheet
+
+/// The frame every sheet shares: a title over a line, the content, and a line
+/// over the buttons. The sheet is as tall as its content asks for.
+///
+/// Subclasses build their content in `viewDidLoad` and hand it to `install`.
+open class VPhoneSheetController: VPhoneViewController {
+    private let titleLabel = VPhoneLabel("", .headline, truncation: .byTruncatingMiddle)
+    private let width: CGFloat
+    fileprivate var onDismiss: (@MainActor () -> Void)?
+
+    public init(title: String = "", width: CGFloat) {
+        self.width = width
+        super.init()
+        self.title = title
+    }
+
+    override open var title: String? {
+        didSet { titleLabel.text = title ?? "" }
+    }
+
+    /// Lays the sheet out.
+    ///
+    /// - Parameters:
+    ///   - accessory: secondary buttons or status, at the leading side of the
+    ///     footer.
+    ///   - actions: Cancel and confirm, at the trailing side.
+    public func install(content: NSView, accessory: [NSView] = [], actions: [NSView]) {
+        let insets = NSEdgeInsets(horizontal: 16, vertical: 12)
+        let header = VPhoneStackView.horizontal(insets: insets, [titleLabel, VPhoneSpacer()])
+        let footer = VPhoneStackView.horizontal(insets: insets, accessory + [VPhoneSpacer(minLength: 16)] + actions)
+        let stack = VPhoneStackView.vertical(spacing: 0, [])
+        for part in [header, VPhoneDivider(), content, VPhoneDivider(), footer] {
+            stack.addFullWidth(part)
+        }
+        // Under the 750 with which their controls resist being cut; at required,
+        // labels are stretched to the height of the buttons beside them.
+        for part in [header, footer] {
+            part.setHuggingPriority(.init(740), for: .vertical)
+        }
+        content.setContentHuggingPriority(.defaultLow, for: .vertical)
+        view.embed(stack)
+        view.width(width)
+    }
+
+    /// Closes the sheet.
+    public func dismissSheet() {
+        guard let window = view.window else { return }
+        window.sheetParent?.endSheet(window)
+    }
+
+    /// Escape closes a sheet that has a cancel button, through that button;
+    /// one without stays.
+    override open func cancelOperation(_: Any?) {}
+}
+
+public extension NSWindow {
+    /// Shows `controller` as a sheet over this window, or over the sheet
+    /// already on it.
+    func present(_ controller: VPhoneSheetController, onDismiss: @escaping @MainActor () -> Void = {}) {
+        var parent = self
+        while let sheet = parent.attachedSheet {
+            parent = sheet
+        }
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled]
+        window.isReleasedWhenClosed = false
+        // The sheet's views stop observing when it closes, so a model that
+        // outlives it does not go on driving them.
+        parent.beginSheet(window) { _ in
+            window.contentViewController = nil
+            onDismiss()
+        }
+    }
+}
+
+// MARK: - Alerts
+
+public extension NSWindow {
+    /// Tells the user something, with one button.
+    func inform(_ title: String, _ message: String = "", ok: String, onDismiss: @escaping @MainActor () -> Void = {}) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: ok)
+        alert.beginSheetModal(for: frontmostSheet) { _ in onDismiss() }
+    }
+
+    /// Asks before doing something. Cancel is the Escape key; a destructive
+    /// action is not the Return key.
+    func confirm(
+        _ title: String,
+        _ message: String = "",
+        action: String,
+        isDestructive: Bool = false,
+        cancel: String,
+        onCancel: @escaping @MainActor () -> Void = {},
+        perform: @escaping @MainActor () -> Void,
+    ) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        let confirm = alert.addButton(withTitle: action)
+        let cancelButton = alert.addButton(withTitle: cancel)
+        cancelButton.keyEquivalent = "\u{1B}"
+        if isDestructive {
+            confirm.hasDestructiveAction = true
+            confirm.keyEquivalent = ""
+        }
+        alert.beginSheetModal(for: frontmostSheet) { response in
+            if response == .alertFirstButtonReturn {
+                perform()
+            } else {
+                onCancel()
+            }
+        }
+    }
+
+    private var frontmostSheet: NSWindow {
+        var window = self
+        while let sheet = window.attachedSheet {
+            window = sheet
+        }
+        return window
+    }
+}

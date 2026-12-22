@@ -265,7 +265,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/zsh;
 			showEnvVarsInLog = 0;
-			shellScript = "set -euo pipefail\nroot=\"$(cd \"$SRCROOT/../..\" && pwd)\"\n/usr/bin/xcodebuild -hideShellScriptEnvironment -project \"$root/VPhoneKit/VPhoneKit.xcodeproj\" -scheme VPhoneArchiveKit -configuration \"$CONFIGURATION\" -destination 'platform=macOS,arch=arm64' -derivedDataPath \"$root/.build/XcodeKit\" CODE_SIGNING_ALLOWED=NO build\n";
+			shellScript = "set -euo pipefail\nroot=\"$(cd \"$SRCROOT/../..\" && pwd)\"\nfor scheme in VPhoneArchiveKit VPhoneInterfaceKit; do\n    /usr/bin/xcodebuild -hideShellScriptEnvironment -project \"$root/VPhoneKit/VPhoneKit.xcodeproj\" -scheme \"$scheme\" -configuration \"$CONFIGURATION\" -destination 'platform=macOS,arch=arm64' -derivedDataPath \"$root/.build/XcodeKit\" CODE_SIGNING_ALLOWED=NO build\ndone\n";
 		};
 		DD0000000000000000000063 /* Build VPhoneHypervisor */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -375,6 +375,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 15.2;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"-lVPhoneInterfaceKit",
 					"-lVPhoneCoreKit",
 				);
 				PRODUCT_NAME = VPhoneVirtualMachineKit;
@@ -400,6 +401,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 15.2;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"-lVPhoneInterfaceKit",
 					"-lVPhoneCoreKit",
 				);
 				PRODUCT_NAME = VPhoneVirtualMachineKit;
@@ -482,6 +484,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lVPhoneVirtualMachineKit",
+					"-lVPhoneInterfaceKit",
 					"-lVPhoneCoreKit",
 					"-lvphone_hv",
 					"-framework",
@@ -524,6 +527,7 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lVPhoneVirtualMachineKit",
+					"-lVPhoneInterfaceKit",
 					"-lVPhoneCoreKit",
 					"-lvphone_hv",
 					"-framework",
