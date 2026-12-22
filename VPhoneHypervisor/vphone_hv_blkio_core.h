@@ -20,6 +20,12 @@
  * Barriers split writes into epochs. Nothing of an epoch is sent before the writes of all earlier
  * epochs were answered and an NBD FLUSH after that was answered as well.
  *
+ * A storage error from one of several servers is treated like a lost connection: the operation comes
+ * back as BLKIO_RETRY, and so does everything else the session had not made durable. A write is still
+ * a record then, so no read and no cache slot loses it, and what part of it reached the volume does
+ * not matter because all of it is sent again. After a refused flush the server may have thrown the
+ * data away and report the next flush as fine, so all writes since the last good flush are sent again.
+ *
  * A trim is a hint. It takes its place among overlapping records and behind barriers, but neither
  * flushes nor barriers wait for it, and it is forgotten once answered. Until then no newer record
  * that overlaps it is sent, so a trim repeated after a reconnect finds only data older than itself.
@@ -57,6 +63,7 @@ struct rec {
     uint32_t       holds;     /* Trims: how many writes have it as their behind */
     uint8_t        op, state;
     bool           fua, in_file;
+    bool           refused;   /* Counted in e->nrefused */
 };
 TAILQ_HEAD(rec_list, rec);
 
@@ -78,7 +85,7 @@ struct load {
     struct chunk     *c;
     uint32_t          lo, hi, slot;
     uint8_t           state, prio;
-    bool              from_file, no_insert;
+    bool              from_file, no_insert, refused;
     uint64_t          tick;
     struct buf       *buf;
     struct piece_list waiters;
@@ -149,6 +156,12 @@ struct vphone_blkio {
     bool            flush_running, flush_needed, flush_wanted;
     uint64_t        flush_cover, last_write_seq, last_barrier_seq;
 
+    /* What a server refused with a storage error and none has done since. Only when all of it is done
+     * is the storage known to work again: a handshake, or some other request, proves nothing. */
+    uint32_t        nrefused;
+    bool            flush_refused;       /* Counted too */
+    uint64_t        flush_refused_cover; /* A flush proves something only if it covers this much */
+
     struct load_list rqueue[PRIO_COUNT];
     uint32_t        rd_ops[PRIO_COUNT];
     uint32_t        nloads, nops, njobs, active;
@@ -209,6 +222,9 @@ void blkio_load_complete(vphone_blkio_t *e, struct load *l, int error);
 bool blkio_prefetch_locked(vphone_blkio_t *e, uint64_t idx, uint8_t prio);
 void blkio_bootset_finish_locked(vphone_blkio_t *e);
 void blkio_read_submit(vphone_blkio_t *e, vphone_blkio_req_t *req);
+
+void blkio_refused_set_locked(vphone_blkio_t *e, bool *flag);
+void blkio_refused_clear_locked(vphone_blkio_t *e, bool *flag);
 
 /* Writes, flushes and the exchange with the backend (vphone_hv_blkio_send.c) */
 void blkio_pump(vphone_blkio_t *e);

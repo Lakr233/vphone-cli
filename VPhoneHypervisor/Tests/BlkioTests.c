@@ -231,14 +231,39 @@ static void stress_done(vphone_blkio_req_t *req, int status) {
     pthread_mutex_unlock(&m->lock);
 }
 
-struct chaos { fake_server_t *a, *b; _Atomic bool stop; bool crash, failover; pthread_t th; uint32_t kills; uint64_t seed; };
+struct chaos { fake_server_t *a, *b; _Atomic bool stop; bool crash, failover, storage; pthread_t th; uint32_t kills; uint64_t seed; };
+
+static void storage_set(fake_server_t *s, int err, uint32_t kinds) {
+    atomic_store(&s->bad_read, kinds & 1U ? err : 0);
+    atomic_store(&s->bad_write, kinds & 2U ? err : 0);
+    atomic_store(&s->bad_flush, kinds & 4U ? err : 0);
+    atomic_store(&s->bad_trim, kinds & 8U ? err : 0);
+}
+
+/* The storage behind one server or both fails in some way for a while. */
+static void storage_chaos(struct chaos *c) {
+    uint64_t r = c->seed >> 24;
+    int err = r & 1U ? 5 : 108;
+    storage_set(c->a, err, (uint32_t)(r >> 1) & 15U);
+    storage_set(c->b, err, (r >> 5) % 4U ? 0U : (uint32_t)(r >> 8) & 15U);
+    usleep((useconds_t)((r >> 12) % 20000U));
+    storage_set(c->a, 0, 0U);
+    storage_set(c->b, 0, 0U);
+    fake_server_t *t = c->a;
+    c->a = c->b;
+    c->b = t;
+}
 
 static void *chaos_main(void *arg) {
     struct chaos *c = arg;
     fake_server_t *live = c->a, *idle = c->b;
     while (!atomic_load(&c->stop)) {
         c->seed = c->seed * 6364136223846793005ULL + 1442695040888963407ULL;
-        usleep((useconds_t)(3000U + (c->seed >> 40) % 25000U) * (c->failover ? 10U : 1U));
+        usleep((useconds_t)(3000U + (c->seed >> 40) % 25000U) * (c->failover || c->storage ? 10U : 1U));
+        if (c->storage) {
+            storage_chaos(c);
+            continue;
+        }
         if (c->failover) {
             fake_server_kill(live, c->crash, true);
             fake_server_revive(idle);
@@ -371,7 +396,7 @@ static void check_final(const struct model *m) {
 }
 
 enum { F_WB = 1, F_RAM = 2, F_FILE = 4, F_RA = 8, F_ALL = 15 };
-enum { FAULT_NONE, FAULT_DROP, FAULT_CRASH, FAULT_FAILOVER, FAULT_KINDS };
+enum { FAULT_NONE, FAULT_DROP, FAULT_CRASH, FAULT_FAILOVER, FAULT_STORAGE, FAULT_KINDS };
 
 static uint32_t g_inject_us;
 
@@ -383,7 +408,8 @@ static void stress_once(uint32_t features, int fault, uint32_t conns, uint16_t s
     fake_server_t *b = fake_server_start(&st, tmp_path("b.sock"), server_flags, 300U);
     if (fault == FAULT_FAILOVER) fake_server_kill(b, false, true);
     char url[600];
-    snprintf(url, sizeof(url), "%s%s%s", a->url, fault == FAULT_FAILOVER ? "," : "", fault == FAULT_FAILOVER ? b->url : "");
+    bool two = fault == FAULT_FAILOVER || fault == FAULT_STORAGE;
+    snprintf(url, sizeof(url), "%s%s%s", a->url, two ? "," : "", two ? b->url : "");
     const char *cache = tmp_path("stress.cache");
     (void)unlink(cache);
     vphone_blkio_options_t o = {
@@ -395,7 +421,7 @@ static void stress_once(uint32_t features, int fault, uint32_t conns, uint16_t s
     atomic_store(&g_slow_cache, (rng() & 1U) != 0U);
     struct model m;
     model_init(&m, &st, STRESS_DISK);
-    struct chaos ch = { .a = a, .b = b, .crash = fault >= FAULT_CRASH, .failover = fault == FAULT_FAILOVER, .seed = rng() };
+    struct chaos ch = { .a = a, .b = b, .storage = fault == FAULT_STORAGE, .crash = fault >= FAULT_CRASH, .failover = fault == FAULT_FAILOVER, .seed = rng() };
     vphone_blkio_stats_t s1 = { 0 }, s2 = { 0 };
     for (int round = 0; round < 2; round++) { /* The second round starts on the cache of the first */
         vphone_blkio_t *e = open_engine(url, &o);
@@ -466,6 +492,13 @@ static void test_stress_trims(void) {
 
 static void test_stress_failover(void) {
     for (uint32_t f = 0; f <= F_ALL; f += 5U) stress_once(f, FAULT_FAILOVER, 1U, FAKE_FLAGS_ALL, stress_ops());
+}
+
+static void test_stress_storage_errors(void) {
+    for (uint32_t f = 0; f <= F_ALL; f++) stress_once(f, FAULT_STORAGE, 1U + f % 3U, FAKE_FLAGS_ALL, stress_ops());
+    g_inject_us = 1500U; /* Answers that outlive their session */
+    for (uint32_t f = 0; f <= F_ALL; f += 5U) stress_once(f, FAULT_STORAGE, 1U, FAKE_FLAGS_ALL, stress_ops() / 2U);
+    g_inject_us = 0U;
 }
 
 static void test_stress_multi_conn(void) {
@@ -970,6 +1003,281 @@ static void test_failover(void) {
 }
 
 /* ---- Server errors ---- */
+
+/* ---- Storage errors with a second endpoint ---- */
+
+struct pair { fake_store_t st; fake_server_t *a, *b; char url[600]; };
+
+static void pair_start(struct pair *p, uint32_t tag) {
+    fake_store_init(&p->st, 4U << 20);
+    pattern(p->st.vol, 0, p->st.size, tag);
+    memcpy(p->st.stable, p->st.vol, p->st.size);
+    p->a = fake_server_start(&p->st, tmp_path("sa.sock"), FAKE_FLAGS_ALL, 0U);
+    p->b = fake_server_start(&p->st, tmp_path("sb.sock"), FAKE_FLAGS_ALL, 0U);
+    snprintf(p->url, sizeof(p->url), "%s,%s", p->a->url, p->b->url);
+}
+
+static void pair_stop(struct pair *p) {
+    fake_server_stop(p->a);
+    fake_server_stop(p->b);
+    fake_store_free(&p->st);
+}
+
+static void test_storage_error_moves_on(void) {
+    static uint8_t buf[65536], r[65536];
+    for (int err = 5; err <= 108; err += 103) {
+        for (uint32_t kind = 0; kind < 5U; kind++) { /* read, write, flush, trim, write-through */
+            struct pair p;
+            pair_start(&p, 1U);
+            vphone_blkio_options_t o = { .no_memory_cache = true, .no_write_behind = kind == 4U, .reconnect_timeout_s = 20U };
+            vphone_blkio_t *e = open_engine(p.url, &o);
+            storage_set(p.a, err, kind == 4U ? 2U : 1U << kind);
+            uint64_t t0 = ms_now();
+            pattern(buf, 0, sizeof(buf), 2U);
+            if (kind == 0U) {
+                CHECK(io(e, VPHONE_BLKIO_READ, 0, r, 4096U) == 0 && has_pattern(r, 0, 4096U, 1U), "read");
+            } else if (kind == 3U) {
+                CHECK(io(e, VPHONE_BLKIO_TRIM, 1U << 20, NULL, 65536U) == 0, "trim");
+                CHECK(io(e, VPHONE_BLKIO_WRITE, 1U << 20, buf, 65536U) == 0, "write that waits for the trim");
+                CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "flush");
+                CHECK(p.st.trims == 1U && has_pattern(p.st.stable + (1U << 20), 0, 65536U, 2U), "trim or write lost");
+            } else {
+                CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, sizeof(buf)) == 0, "write");
+                CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "flush");
+                CHECK(has_pattern(p.st.stable, 0, sizeof(buf), 2U), "write lost");
+            }
+            CHECK(ms_now() - t0 < 1500U, "took %llu ms", ms_now() - t0);
+            CHECK(atomic_load(&p.a->refused) == 1U, "%u refusals", atomic_load(&p.a->refused));
+            CHECK(atomic_load(&p.b->accepted) == 1U && stats(e).reconnects == 1U, "error %d kind %u: %llu reconnects", err,
+                  kind, stats(e).reconnects);
+            CHECK(vphone_blkio_close(e) == 0, "close");
+            pair_stop(&p);
+        }
+    }
+}
+
+/* Any other error is about the request, not about the server. */
+static void test_storage_other_errors(void) {
+    static const int k_errs[][2] = { { 1, EPERM }, { 12, ENOMEM }, { 22, EINVAL }, { 28, ENOSPC }, { 95, ENOTSUP } };
+    static uint8_t buf[4096];
+    for (uint32_t i = 0; i < 5U; i++) {
+        struct pair p;
+        pair_start(&p, 1U);
+        vphone_blkio_t *e = open_engine(p.url, NULL);
+        storage_set(p.a, k_errs[i][0], 2U);
+        CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, 4096U) == 0, "write");
+        CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == k_errs[i][1], "error %d", k_errs[i][0]);
+        CHECK(atomic_load(&p.b->accepted) == 0U && stats(e).failed == k_errs[i][1], "failed=%d", stats(e).failed);
+        CHECK(vphone_blkio_close(e) != 0, "close");
+        pair_stop(&p);
+    }
+}
+
+/* A write was answered, the flush was not. The server forgot the data and calls the next flush fine. */
+static void test_storage_flush_loses_writes(void) {
+    static uint8_t buf[4096], r[4096];
+    struct pair p;
+    pair_start(&p, 1U);
+    const char *cache = tmp_path("sf.cache");
+    (void)unlink(cache);
+    vphone_blkio_options_t o = { .cache_path = cache, .cache_mb = 8U, .volume_epoch = "1", .reconnect_timeout_s = 20U };
+    vphone_blkio_t *e = open_engine(p.url, &o);
+    for (uint32_t i = 0; i < 64U; i++) CHECK(io(e, VPHONE_BLKIO_READ, i * 65536ULL, r, 4096U) == 0, "read");
+    /* Three generations of the same blocks, with barriers between them, and one that was flushed. */
+    for (uint32_t tag = 2U; tag <= 5U; tag++) {
+        for (uint32_t i = 0; i < 64U; i++) {
+            pattern(buf, i * 65536ULL, 4096U, tag);
+            CHECK(io(e, VPHONE_BLKIO_WRITE, i * 65536ULL, buf, 4096U) == 0, "write");
+        }
+        if (tag == 2U) CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "flush");
+        else CHECK(io(e, VPHONE_BLKIO_BARRIER, 0, NULL, 0) == 0, "barrier");
+        if (tag == 2U) storage_set(p.a, 5, 4U);
+    }
+    CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "flush");
+    CHECK(atomic_load(&p.a->refused) == 1U && atomic_load(&p.b->accepted) == 1U, "no failover");
+    for (uint32_t i = 0; i < 64U; i++) {
+        CHECK(has_pattern(p.st.stable + i * 65536ULL, i * 65536ULL, 4096U, 5U), "write %u lost or out of order", i);
+        CHECK(io(e, VPHONE_BLKIO_READ, i * 65536ULL, r, 4096U) == 0 && has_pattern(r, i * 65536ULL, 4096U, 5U), "read %u", i);
+    }
+    CHECK(p.st.overlaps == 0U, "overlapping writes in flight");
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    /* The next run reads the cache alone, and it must be what the volume holds. */
+    uint64_t reads = p.st.reads;
+    e = open_engine(p.url, &o);
+    CHECK(stats(e).cache_warm, "cache cold after a clean close");
+    for (uint32_t i = 0; i < 64U; i++) {
+        CHECK(io(e, VPHONE_BLKIO_READ, i * 65536ULL, r, 4096U) == 0 &&
+              !memcmp(r, p.st.stable + i * 65536ULL, 4096U), "cached block %u differs from the volume", i);
+    }
+    CHECK(p.st.reads == reads, "not served from the cache");
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    pair_stop(&p);
+}
+
+/* While a refused write waits, reads return it. When it never arrives, no later run may see it. */
+static void test_storage_cache_after_failure(void) {
+    static uint8_t buf[4096], r[4096];
+    struct pair p;
+    pair_start(&p, 1U);
+    const char *cache = tmp_path("sf.cache");
+    (void)unlink(cache);
+    vphone_blkio_options_t o = { .cache_path = cache, .cache_mb = 8U, .volume_epoch = "1", .reconnect_timeout_s = 1U };
+    vphone_blkio_t *e = open_engine(p.url, &o);
+    CHECK(io(e, VPHONE_BLKIO_READ, 0, r, 4096U) == 0, "read");
+    storage_set(p.a, 5, 6U);
+    storage_set(p.b, 5, 6U);
+    pattern(buf, 0, 4096U, 2U);
+    CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, 4096U) == 0, "write");
+    usleep(200000);
+    CHECK(io(e, VPHONE_BLKIO_READ, 0, r, 4096U) == 0 && has_pattern(r, 0, 4096U, 2U), "acknowledged write not visible");
+    CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == EIO, "flush");
+    CHECK(io(e, VPHONE_BLKIO_READ, 0, r, 4096U) == EIO, "read after the failure");
+    CHECK(stats(e).lost_bytes == 4096U, "lost %llu", stats(e).lost_bytes);
+    CHECK(vphone_blkio_close(e) == EIO, "close hid the loss");
+    storage_set(p.a, 0, 0U);
+    storage_set(p.b, 0, 0U);
+    e = open_engine(p.url, &o);
+    CHECK(!stats(e).cache_warm, "cache trusted after a failed run");
+    CHECK(io(e, VPHONE_BLKIO_READ, 0, r, 4096U) == 0 && !memcmp(r, p.st.vol, 4096U), "read differs from the volume");
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    pair_stop(&p);
+}
+
+/* The first server shakes hands, answers reads and flushes and refuses writes; the second is down. */
+static void test_storage_error_timeout(void) {
+    static uint8_t buf[4096], r[4096];
+    for (int variant = 0; variant < 3; variant++) {
+        struct pair p;
+        pair_start(&p, 1U);
+        if (variant < 2) fake_server_kill(p.b, false, true);
+        else storage_set(p.b, 5, 4U); /* Both live, both refuse flushes only */
+        storage_set(p.a, 5, variant == 0 ? 2U : 4U);
+        vphone_blkio_options_t o = { .no_memory_cache = true, .reconnect_timeout_s = 3U };
+        vphone_blkio_t *e = open_engine(p.url, &o);
+        CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, 4096U) == 0, "write");
+        uint64_t t0 = ms_now();
+        struct sync *f = start(e, VPHONE_BLKIO_FLUSH, 0, 0, NULL, 0);
+        uint32_t good = 0;
+        while (!is_done(f) && ms_now() - t0 < 12000U) {
+            /* Neither these answers nor the handshakes may keep the disk waiting for ever. */
+            good += io(e, VPHONE_BLKIO_READ, 2U << 20, r, 4096U) == 0;
+            usleep(5000);
+        }
+        uint64_t dt = ms_now() - t0;
+        CHECK(is_done(f) && finish(f) == EIO, "variant %d: not given up with EIO", variant);
+        CHECK(dt >= 2500U && dt < 6500U, "variant %d: gave up after %llu ms", variant, dt);
+        CHECK(good > 0U, "reads were not served meanwhile");
+        uint32_t tries = atomic_load(&p.a->accepted) + atomic_load(&p.b->accepted);
+        CHECK(tries >= 4U && tries <= 10U, "variant %d: %u sessions in %llu ms", variant, tries, dt);
+        CHECK(stats(e).failed == EIO, "failed=%d", stats(e).failed);
+        CHECK(vphone_blkio_close(e) != 0, "close");
+        pair_stop(&p);
+    }
+}
+
+static void *heal_later(void *arg) {
+    struct pair *p = arg;
+    usleep(1200000);
+    fake_server_revive(p->b);
+    return NULL;
+}
+
+static void *heal_first_later(void *arg) {
+    struct pair *p = arg;
+    usleep(1200000);
+    storage_set(p->a, 0, 0U);
+    return NULL;
+}
+
+/* A replica turns up in time. The next trouble, later than the timeout, gets the whole timeout again. */
+static void test_storage_error_recovers(void) {
+    static uint8_t buf[4096];
+    for (int first = 0; first < 2; first++) {
+        struct pair p;
+        pair_start(&p, 1U);
+        fake_server_kill(p.b, false, true);
+        vphone_blkio_options_t o = { .no_memory_cache = true, .reconnect_timeout_s = 2U };
+        vphone_blkio_t *e = open_engine(p.url, &o);
+        for (uint32_t round = 0; round < 2U; round++) {
+            storage_set(p.a, 5, 6U);
+            pthread_t th;
+            pthread_create(&th, NULL, first ? heal_first_later : heal_later, &p);
+            pattern(buf, 0, 4096U, 2U + round);
+            CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, 4096U) == 0, "write");
+            uint64_t t0 = ms_now();
+            CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "round %u: gave up after %llu ms", round, ms_now() - t0);
+            CHECK(ms_now() - t0 >= 1000U, "nothing was wrong");
+            CHECK(has_pattern(p.st.stable, 0, 4096U, 2U + round), "write lost");
+            pthread_join(th, NULL);
+            usleep(1500000);
+            if (!first) { /* Now the second one is in use; send it back the same way */
+                storage_set(p.a, 0, 0U);
+                fake_server_t *t = p.a;
+                p.a = p.b;
+                p.b = t;
+                fake_server_kill(p.b, false, true);
+            }
+        }
+        CHECK(vphone_blkio_close(e) == 0, "close");
+        fake_server_revive(p.b);
+        pair_stop(&p);
+    }
+}
+
+/* Storage that never trims: the disk lives, and does not reconnect for every trim. */
+static void test_storage_refuses_trims(void) {
+    static uint8_t buf[4096];
+    struct pair p;
+    pair_start(&p, 1U);
+    storage_set(p.a, 5, 8U);
+    storage_set(p.b, 5, 8U);
+    vphone_blkio_options_t o = { .reconnect_timeout_s = 2U };
+    vphone_blkio_t *e = open_engine(p.url, &o);
+    uint64_t t0 = ms_now();
+    for (uint32_t i = 0; ms_now() - t0 < 3000U; i++) {
+        CHECK(io(e, VPHONE_BLKIO_TRIM, (i % 32U) * 65536ULL, NULL, 65536U) == 0, "trim");
+        pattern(buf, 0, 4096U, i);
+        CHECK(io(e, VPHONE_BLKIO_WRITE, (i % 32U) * 65536ULL, buf, 4096U) == 0, "write");
+        CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "flush");
+        CHECK(has_pattern(p.st.stable + (i % 32U) * 65536ULL, 0, 4096U, i), "write lost");
+        usleep(2000);
+    }
+    CHECK(stats(e).reconnects == 2U, "%llu reconnects", stats(e).reconnects);
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    pair_stop(&p);
+}
+
+/* The final write-back meets the error. */
+static void test_storage_error_at_close(void) {
+    static uint8_t buf[4096], r[4096];
+    for (int healthy = 1; healthy >= 0; healthy--) {
+        for (uint32_t kinds = 2U; kinds <= 4U; kinds += 2U) {
+            struct pair p;
+            pair_start(&p, 1U);
+            const char *cache = tmp_path("sf.cache");
+            (void)unlink(cache);
+            vphone_blkio_options_t o = { .cache_path = cache, .cache_mb = 8U, .volume_epoch = "1", .reconnect_timeout_s = 1U };
+            vphone_blkio_t *e = open_engine(p.url, &o);
+            CHECK(io(e, VPHONE_BLKIO_READ, 0, r, 4096U) == 0, "read");
+            storage_set(p.a, 5, kinds);
+            if (!healthy) storage_set(p.b, 5, kinds);
+            pattern(buf, 0, 4096U, 2U);
+            CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, 4096U) == 0, "write");
+            uint64_t t0 = ms_now();
+            int rc = vphone_blkio_close(e);
+            CHECK(ms_now() - t0 < 4000U, "close took %llu ms", ms_now() - t0);
+            CHECK(rc == (healthy ? 0 : EIO), "close: %s", strerror(rc));
+            if (healthy) CHECK(has_pattern(p.st.stable, 0, 4096U, 2U), "write lost at close");
+            storage_set(p.a, 0, 0U);
+            storage_set(p.b, 0, 0U);
+            e = open_engine(p.url, &o);
+            CHECK(stats(e).cache_warm == (healthy != 0), "warm=%d", stats(e).cache_warm);
+            CHECK(io(e, VPHONE_BLKIO_READ, 0, r, 4096U) == 0 && !memcmp(r, p.st.vol, 4096U), "read differs from the volume");
+            CHECK(vphone_blkio_close(e) == 0, "close");
+            pair_stop(&p);
+        }
+    }
+}
 
 static void test_errors(void) {
     fake_store_t st;
@@ -1573,7 +1881,9 @@ static const struct { const char *name; void (*fn)(void); } k_tests[] = {
     T(stress_failover), T(stress_multi_conn), T(stress_server_flags), T(flush_waits), T(flush_survives_server_crash),
     T(barrier_order), T(barrier_is_flush), T(flush_passes_trims), T(trims_fill_the_buffer), T(trim_order_across_reconnect),
     T(close_waits_for_trims), T(trims_end_with_the_engine), T(acked_but_unflushed_is_replayed), T(outage_gives_up),
-    T(close_during_outage), T(failover), T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_endpoints), T(cache_eviction),
+    T(close_during_outage), T(failover), T(stress_storage_errors), T(storage_error_moves_on), T(storage_other_errors), T(storage_flush_loses_writes),
+    T(storage_cache_after_failure), T(storage_error_timeout), T(storage_error_recovers), T(storage_refuses_trims),
+    T(storage_error_at_close), T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_endpoints), T(cache_eviction),
     T(read_ahead), T(boot_set), T(trace_and_injection), T(qemu_nbd),
 };
 
@@ -1597,7 +1907,7 @@ int main(int argc, char **argv) {
         k_tests[i].fn();
         printf("ok   %-34s %6llu ms\n", k_tests[i].name, ms_now() - t0);
     }
-    static const char *const k_files[] = { "a.sock", "b.sock", "log", "stress.cache", "o.cache", "trust.cache", "evict.cache",
+    static const char *const k_files[] = { "a.sock", "b.sock", "log", "stress.cache", "o.cache", "trust.cache", "evict.cache", "endpoints.cache", "sf.cache",
                                            "boot.cache", "boot.set", "local.img", "t.trace", "q.img", "q.sock", "q.cache" };
     for (size_t i = 0; i < sizeof(k_files) / sizeof(k_files[0]); i++) (void)unlink(tmp_path(k_files[i]));
     (void)rmdir(g_dir);

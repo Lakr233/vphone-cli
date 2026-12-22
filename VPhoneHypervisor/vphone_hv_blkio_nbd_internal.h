@@ -83,6 +83,11 @@ struct nbd {
     bool            mgr_running, stopping, closing, up, broken;
     uint64_t        gen, outage_start, closing_at, session_start, session_replies, reconnects;
     uint64_t        connect_timeout_ns, reconnect_timeout_ns, io_timeout_ns;
+    /* Storage errors, with several endpoints only. The first one starts the clock of the reconnect
+     * timeout, which runs on until the engine reports that everything refused has been done. */
+    uint64_t        fault_since, refused_at; /* refused_at: by the current session, else 0 */
+    int             fault_err;
+    uint32_t        fault_sessions, trim_refusals;
     uint16_t        need_flags;
     uint32_t        want_conns;
     struct nbd_ep   eps[NBD_MAX_EPS];

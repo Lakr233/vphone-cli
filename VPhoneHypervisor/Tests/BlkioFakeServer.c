@@ -173,10 +173,33 @@ static void stabilize_locked(fake_store_t *st, uint64_t off, uint64_t len) {
     }
 }
 
+static uint32_t bad_storage_locked(fake_server_t *s, const struct fake_op *op) {
+    fake_store_t *st = s->store;
+    uint32_t err = (uint32_t)atomic_load(op->type == 0U ? &s->bad_read : op->type == 3U ? &s->bad_flush
+                                         : op->type == 4U ? &s->bad_trim : &s->bad_write);
+    if (err && op->type == 3U) { /* Nothing to write, nothing to go wrong */
+        err = memchr(st->dirty, 1, st->size / 512U + 1U) ? err : 0U;
+    }
+    if (!err) return 0;
+    atomic_fetch_add(&s->refused, 1U);
+    if (op->type == 1U) {
+        uint32_t half = op->len / 1024U * 512U;
+        memcpy(st->vol + op->off, op->data, half);
+        memset(st->dirty + op->off / 512U, 1, half / 512U);
+    } else if (op->type == 3U) {
+        memset(st->dirty, 0, st->size / 512U + 1U);
+    }
+    return err;
+}
+
 static uint32_t execute(struct fake_conn *c, struct fake_op *op) {
     fake_store_t *st = c->s->store;
-    uint32_t err = 0;
     pthread_mutex_lock(&st->lock);
+    uint32_t err = bad_storage_locked(c->s, op);
+    if (err) {
+        pthread_mutex_unlock(&st->lock);
+        return err;
+    }
     switch (op->type) {
     case 0: /* READ */
         if ((err = (uint32_t)atomic_exchange(&c->s->fail_read, 0))) break;

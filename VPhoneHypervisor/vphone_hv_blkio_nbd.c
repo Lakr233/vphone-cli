@@ -237,6 +237,22 @@ static int reply_errno(uint32_t v) {
     }
 }
 
+/* With another endpoint to turn to, a server whose storage fails is as good as gone. The operation
+ * stays in its slot and goes back to the engine with everything else that is unanswered. */
+static bool storage_refused_locked(struct nbd *n, blkio_op_t *op, uint32_t code) {
+    bool trim = op->kind == VPHONE_BLKIO_TRIM;
+    if (trim && code == 0U) n->trim_refusals = 0U;
+    if (n->neps < 2U || (code != NBD_EIO && code != NBD_ESHUTDOWN)) return false;
+    /* Storage that cannot trim at all may say EIO too. A hint is not worth the disk: once every
+     * endpoint had its chance, the engine gets the error and forgets the trim. */
+    if (trim && code == NBD_EIO && n->trim_refusals++ >= n->neps) return false;
+    op->refused = true;
+    n->refused_at = blkio_now_ns();
+    n->fault_err = code == NBD_EIO ? EIO : ESHUTDOWN;
+    if (n->fault_since == 0ULL) n->fault_since = n->refused_at;
+    return true;
+}
+
 static void *rx_main(void *arg) {
     struct nbd_conn *c = arg;
     struct nbd *n = c->n;
@@ -264,6 +280,11 @@ static void *rx_main(void *arg) {
             break;
         }
         blkio_op_t *op = sl->op;
+        if (storage_refused_locked(n, op, code)) {
+            session_break_locked(n, code == NBD_EIO ? "server reports an I/O error" : "server is shutting down");
+            pthread_mutex_unlock(&n->lock);
+            break;
+        }
         if (code == NBD_ESHUTDOWN) {
             session_break_locked(n, "server is shutting down");
             pthread_mutex_unlock(&n->lock);
@@ -434,14 +455,22 @@ static void *mgr_main(void *arg) {
         uint64_t now = blkio_now_ns();
         /* A session that never answered anything does not end the outage before it. */
         bool useful = n->session_replies > 0U || now - n->session_start > 5ULL * NS_PER_S;
+        uint64_t delay = useful ? 0ULL : 100ULL;
         if (useful || n->outage_start == 0ULL) n->outage_start = now;
-        if (!useful) n->cur_ep = (n->cur_ep + 1U) % n->neps;
+        if (n->fault_since) {
+            /* Such a server shakes hands and answers other requests as if nothing were wrong. Neither
+             * may restart the clock or the backoff. */
+            uint32_t k = n->fault_sessions++;
+            n->outage_start = n->fault_since;
+            delay = k + 1U < n->neps ? 0ULL : (k + 1U - n->neps < 5U ? 50ULL << (k + 1U - n->neps) : 1000ULL);
+        }
+        if (!useful || n->fault_since) n->cur_ep = (n->cur_ep + 1U) % n->neps;
         n->up = false;
         pthread_mutex_unlock(&n->lock);
         session_teardown(n);
         pthread_mutex_lock(&n->lock);
+        n->refused_at = 0ULL; /* The engine knows of it now */
         uint32_t tries = 0;
-        uint64_t delay = useful ? 0ULL : 100ULL;
         bool connected = false;
         while (!n->stopping && !outage_over_limit_locked(n)) {
             if (delay) sleep_locked(n, delay);
@@ -457,11 +486,12 @@ static void *mgr_main(void *arg) {
         }
         if (!connected) {
             bool gave_up = !n->stopping;
+            int err = n->fault_since ? n->fault_err : ETIMEDOUT;
             pthread_mutex_unlock(&n->lock);
             if (gave_up) {
-                BLKIO_LOG("no server for %llu s, giving up\n",
-                          (unsigned long long)((blkio_now_ns() - n->outage_start) / NS_PER_S));
-                n->ev.failed(n->ev.ctx, ETIMEDOUT);
+                BLKIO_LOG("no working server for %llu s (%s), giving up\n",
+                          (unsigned long long)((blkio_now_ns() - n->outage_start) / NS_PER_S), strerror(err));
+                n->ev.failed(n->ev.ctx, err);
             }
             pthread_mutex_lock(&n->lock);
             while (!n->stopping) pthread_cond_wait(&n->mgr_cond, &n->lock);
@@ -510,6 +540,15 @@ static void nbd_closing(blkio_backend_t *be) {
     n->closing = true;
     n->closing_at = blkio_now_ns();
     pthread_cond_broadcast(&n->mgr_cond);
+    pthread_mutex_unlock(&n->lock);
+}
+
+static void nbd_recovered(blkio_backend_t *be) {
+    struct nbd *n = (struct nbd *)be;
+    pthread_mutex_lock(&n->lock);
+    /* An error this session has just answered is not known to the engine yet. */
+    n->fault_since = n->refused_at;
+    n->fault_sessions = 0U;
     pthread_mutex_unlock(&n->lock);
 }
 
@@ -603,6 +642,7 @@ blkio_backend_t *blkio_nbd_open(const char *url, bool read_only, const vphone_bl
     n->base.submit = nbd_submit;
     n->base.start = nbd_start;
     n->base.closing = nbd_closing;
+    n->base.recovered = nbd_recovered;
     n->base.reconnects = nbd_reconnects;
     n->base.destroy = nbd_destroy;
     return &n->base;

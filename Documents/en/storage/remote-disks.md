@@ -32,7 +32,7 @@ vphone-cli vm create phone1 \
 
 - `--from-manifest` is the template's `config.plist`. The machine takes its settings and, unless you [keep an identity](#move-it-to-another-mac), becomes a new device at its first start, as a clone with `--new-identity` does.
 - `--nbd-timeout`, 60 to 600 seconds, is how long the guest's disk waits for a server that went away. After that the disk fails for good.
-- Two addresses of one volume are separated by a comma: `nbd://192.0.2.10/phone1,nbd://192.0.2.11/phone1`.
+- Two addresses of one volume are separated by a comma: `nbd://192.0.2.10/phone1,nbd://192.0.2.11/phone1`. If one server goes away, or stays reachable but reports I/O errors, the machine moves to the other and sends the unconfirmed writes again. It alternates between them until a server works or `--nbd-timeout` has passed since the first error. With one address, an I/O error on a write ends the disk at once.
 - Nothing is copied, downloaded or booted. If the command fails, the folder is as it was.
 
 `--json` prints the new machine, including `identity_kept`, and `missing_records` for recommended files that were not there.
