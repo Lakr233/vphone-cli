@@ -423,6 +423,15 @@ struct RemoteDiskMachineTests {
         #expect(adopted.manifest.updating(unlocksAtStartup: true).diskImage == Self.url)
     }
 
+    @Test func `a stop waits for the write-back`() throws {
+        let fixture = try Fixture()
+        let one = try fixture.create().bundle
+        #expect(VPhoneRemoteDisk.stopTimeout(of: one.manifest) == 110)
+        let two = try fixture.update(.init(disk: "nbd://192.0.2.10/x,nbd://192.0.2.11/x"))
+        #expect(VPhoneRemoteDisk.stopTimeout(of: two.manifest) == 170)
+        #expect(VPhoneRemoteDisk.stopTimeout(of: .newVM()) == 20)
+    }
+
     // MARK: - Cache and epoch
 
     @Test func `the engine gets the disk options, and no epoch when there is none`() throws {

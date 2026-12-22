@@ -256,7 +256,8 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
 
         A VM with a remote disk writes back what its server has not confirmed before it exits, \
         which can take as long as its NBD timeout. SIGKILL before that loses those writes, so \
-        for such a VM --timeout defaults to the NBD timeout plus 20 seconds.
+        for such a VM --timeout defaults to the NBD timeout plus 20 seconds, or plus 80 seconds when \
+        its disk has two addresses, of which a silent one is only noticed after a while.
         """,
     )
 
@@ -282,7 +283,7 @@ struct VPhoneVirtualMachineStopCommand: ParsableCommand {
         // /dev/null.
         // With a remote disk it is the disk's cache, which a machine that has
         // not started yet lacks; its VM process is found by its --config.
-        let timeout = self.timeout ?? 20 + (bundle.manifest.remoteDisk?.reconnectTimeoutSeconds ?? 0)
+        let timeout = self.timeout ?? VPhoneRemoteDisk.stopTimeout(of: bundle.manifest)
         let disk = try bundle.manifest.resolve(path: VPhoneBundleActivity.diskFileName(of: bundle), in: bundle.url)
         let hasDiskFile = try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: disk)
         guard hasDiskFile || bundle.manifest.hasRemoteDisk else {

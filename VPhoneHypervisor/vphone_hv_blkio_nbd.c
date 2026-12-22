@@ -161,6 +161,34 @@ static void drain_wake(struct nbd_conn *c) {
     while (read(c->wake[0], junk, sizeof(junk)) > 0) {}
 }
 
+static void fault_note_locked(struct nbd *n, int err) {
+    n->refused_at = blkio_now_ns();
+    n->fault_err = err;
+    if (n->fault_since == 0ULL) n->fault_since = n->refused_at;
+}
+
+/* How long a connection that owes answers may stay silent. Once every endpoint was given up for its
+ * silence they may all be merely slow, and leaving again as early would get nowhere: each round is
+ * twice as patient. The outage still ends on time, give or take one plain timeout. */
+static uint64_t silence_limit_locked(const struct nbd *n, uint64_t since) {
+    uint64_t base = n->io_timeout_ns, limit = base << (n->stalls / n->neps < 6U ? n->stalls / n->neps : 6U);
+    if (n->fault_since == 0ULL || n->reconnect_timeout_ns == UINT64_MAX) return limit;
+    uint64_t end = n->fault_since + n->reconnect_timeout_ns, left = end > since ? end - since : 0ULL;
+    if (limit > left) limit = left;
+    return limit > base ? limit : base;
+}
+
+/* With another endpoint to turn to, silence is as good as a storage error. */
+static void stall_note_locked(struct nbd_conn *c) {
+    struct nbd *n = c->n;
+    if (n->neps < 2U) return;
+    for (uint32_t s = 0; s < NBD_SLOTS; s++) {
+        if (c->slots[s].op) c->slots[s].op->refused = true;
+    }
+    n->stalls++;
+    fault_note_locked(n, ETIMEDOUT);
+}
+
 /* Waits until the socket is readable. Returns false when the session ended. */
 static bool rx_wait(struct nbd_conn *c) {
     struct nbd *n = c->n;
@@ -169,7 +197,8 @@ static bool rx_wait(struct nbd_conn *c) {
         bool busy = c->outstanding > 0U, broken = n->broken;
         if (!broken && busy) {
             uint64_t now = blkio_now_ns(), since = c->last_reply > c->busy_since ? c->last_reply : c->busy_since;
-            if (now > since && now - since > n->io_timeout_ns) {
+            if (now > since && now - since > silence_limit_locked(n, since)) {
+                stall_note_locked(c);
                 session_break_locked(n, "no reply within the I/O timeout");
                 broken = true;
             }
@@ -247,9 +276,7 @@ static bool storage_refused_locked(struct nbd *n, blkio_op_t *op, uint32_t code)
      * endpoint had its chance, the engine gets the error and forgets the trim. */
     if (trim && code == NBD_EIO && n->trim_refusals++ >= n->neps) return false;
     op->refused = true;
-    n->refused_at = blkio_now_ns();
-    n->fault_err = code == NBD_EIO ? EIO : ESHUTDOWN;
-    if (n->fault_since == 0ULL) n->fault_since = n->refused_at;
+    fault_note_locked(n, code == NBD_EIO ? EIO : ESHUTDOWN);
     return true;
 }
 
@@ -548,7 +575,8 @@ static void nbd_recovered(blkio_backend_t *be) {
     pthread_mutex_lock(&n->lock);
     /* An error this session has just answered is not known to the engine yet. */
     n->fault_since = n->refused_at;
-    n->fault_sessions = 0U;
+    n->fault_sessions = n->stalls = 0U;
+    blkio_test_recovered();
     pthread_mutex_unlock(&n->lock);
 }
 

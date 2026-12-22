@@ -20,6 +20,16 @@ public enum VPhoneRemoteDisk {
     /// What the engine stores in the cache file.
     public static let maximumEpochBytes = 255
 
+    /// Seconds a machine may take to stop: 20 with a disk image. A remote disk
+    /// first writes back what its server has not confirmed. With two addresses
+    /// that can meet a silent server, which costs the block engine's I/O
+    /// timeout of 30 seconds before the reconnect timeout starts, and as much
+    /// again at its end.
+    public static func stopTimeout(of manifest: VPhoneVirtualMachineManifest) -> Int {
+        guard let options = manifest.remoteDisk else { return 20 }
+        return 20 + options.reconnectTimeoutSeconds + (manifest.diskImage.contains(",") ? 2 * 30 : 0)
+    }
+
     public static func isURL(_ value: String) -> Bool {
         value.contains("://")
     }

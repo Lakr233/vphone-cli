@@ -32,7 +32,7 @@ struct blkio_op {
     struct iovec iov[BLKIO_OP_PARTS];
     uint32_t     iovcnt;
     uint64_t     gen;  /* Backend session this operation belongs to */
-    bool         refused; /* Set with BLKIO_RETRY: its server answered with a storage error */
+    bool         refused; /* Set with BLKIO_RETRY: its server answered with a storage error, or not at all */
     /* Engine private */
     void        *parts[BLKIO_OP_PARTS];
     uint32_t     nparts;
@@ -121,5 +121,11 @@ void           blkio_cache_close(blkio_cache_t *c, bool clean);
 /* Boot set: the chunks read early in a boot, in first-read order. */
 uint32_t *blkio_bootset_load(const char *path, uint64_t disk_size, uint32_t *count);
 int       blkio_bootset_save(const char *path, uint64_t disk_size, const uint32_t *chunks, uint32_t count);
+
+#ifdef BLKIO_TESTING
+void blkio_test_recovered(void); /* Lets the tests see when an outage counts as over */
+#else
+static inline void blkio_test_recovered(void) {}
+#endif
 
 uint64_t blkio_hash64(const void *data, size_t len, uint64_t seed);

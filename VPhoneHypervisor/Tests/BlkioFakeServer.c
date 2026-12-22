@@ -26,6 +26,7 @@ struct fake_conn {
     struct fake_conn *next;
     fake_server_t    *s;
     int               fd;
+    uint32_t          session;
     pthread_t         reader, workers[WORKERS];
     pthread_mutex_t   lock, wlock;
     pthread_cond_t    cond;
@@ -272,6 +273,22 @@ static void reply(struct fake_conn *c, struct fake_op *op, uint32_t err) {
     pthread_mutex_unlock(&c->wlock);
 }
 
+/* Returns false when the client left first: such an operation is not carried out any more. */
+static bool wait_turn(struct fake_conn *c, const struct fake_op *op) {
+    fake_server_t *s = c->s;
+    uint32_t kind = op->type == 0U ? 1U : op->type == 3U ? 4U : op->type == 4U ? 8U : 2U;
+    bool (*hold)(void *, uint32_t, uint16_t, uint64_t) = atomic_load(&s->hold);
+    while ((atomic_load(&s->stall) & kind) || (hold && hold(s->hold_ctx, c->session, op->type, op->off))) {
+        pthread_mutex_lock(&c->lock);
+        bool eof = c->eof;
+        pthread_mutex_unlock(&c->lock);
+        if (eof) return false;
+        usleep(200);
+    }
+    if (kind == 4U) usleep(atomic_load(&s->slow_flush_ms) * 1000U);
+    return true;
+}
+
 static void *worker_main(void *arg) {
     struct fake_conn *c = arg;
     fake_store_t *st = c->s->store;
@@ -283,6 +300,11 @@ static void *worker_main(void *arg) {
         pthread_mutex_unlock(&c->lock);
         if (!op) return NULL;
         while (op->type == 4U && atomic_load(&c->s->hold_trims) && !atomic_load(&c->dead)) usleep(200);
+        if (!wait_turn(c, op)) {
+            unbusy(st, op);
+            free(op);
+            continue;
+        }
         pause_random(c->s);
         bool dead = atomic_load(&c->dead);
         /* A dying server has carried out some of what it received, in no particular order. */
@@ -383,7 +405,7 @@ static void *accept_main(void *arg) {
             STAILQ_INIT(&c->ops);
             c->next = s->conns;
             s->conns = c;
-            atomic_fetch_add(&s->accepted, 1U);
+            c->session = atomic_fetch_add(&s->accepted, 1U) + 1U;
             for (uint32_t i = 0; i < WORKERS; i++) pthread_create(&c->workers[i], NULL, worker_main, c);
             pthread_create(&c->reader, NULL, reader_main, c);
         }

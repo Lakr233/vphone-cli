@@ -20,7 +20,7 @@
  * Barriers split writes into epochs. Nothing of an epoch is sent before the writes of all earlier
  * epochs were answered and an NBD FLUSH after that was answered as well.
  *
- * A storage error from one of several servers is treated like a lost connection: the operation comes
+ * A storage error or endless silence from one of several servers is treated like a lost connection: the operation comes
  * back as BLKIO_RETRY, and so does everything else the session had not made durable. A write is still
  * a record then, so no read and no cache slot loses it, and what part of it reached the volume does
  * not matter because all of it is sent again. After a refused flush the server may have thrown the
@@ -156,7 +156,7 @@ struct vphone_blkio {
     bool            flush_running, flush_needed, flush_wanted;
     uint64_t        flush_cover, last_write_seq, last_barrier_seq;
 
-    /* What a server refused with a storage error and none has done since. Only when all of it is done
+    /* What a server refused with a storage error or left unanswered, and none has done since. Only when all of it is done
      * is the storage known to work again: a handshake, or some other request, proves nothing. */
     uint32_t        nrefused;
     bool            flush_refused;       /* Counted too */

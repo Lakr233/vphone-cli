@@ -45,6 +45,9 @@ static uint64_t rng(void) {
 static uint64_t ms_now(void) { return blkio_now_ns() / 1000000ULL; }
 
 static _Atomic bool g_slow_cache;
+static _Atomic uint32_t g_recovered;
+
+void blkio_test_recovered(void) { atomic_fetch_add(&g_recovered, 1U); }
 static uint32_t     g_more_trims; /* Percentage of extra trims in the stress tests */
 
 void blkio_test_cache_io(void) {
@@ -1279,6 +1282,150 @@ static void test_storage_error_at_close(void) {
     }
 }
 
+/* ---- Servers that stop answering ---- */
+
+static void test_storage_stall_moves_on(void) {
+    static uint8_t buf[65536], r[65536];
+    for (uint32_t kind = 1U; kind <= 8U; kind *= 2U) {
+        struct pair p;
+        pair_start(&p, 1U);
+        vphone_blkio_options_t o = { .no_memory_cache = true, .reconnect_timeout_s = 20U, .io_timeout_s = 1U };
+        vphone_blkio_t *e = open_engine(p.url, &o);
+        atomic_store(&p.a->stall, kind);
+        uint64_t t0 = ms_now();
+        pattern(buf, 0, sizeof(buf), 2U);
+        if (kind == 1U) {
+            CHECK(io(e, VPHONE_BLKIO_READ, 0, r, 4096U) == 0 && has_pattern(r, 0, 4096U, 1U), "read");
+        } else {
+            if (kind == 8U) CHECK(io(e, VPHONE_BLKIO_TRIM, 0, NULL, 65536U) == 0, "trim");
+            CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, sizeof(buf)) == 0, "write");
+            CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "flush");
+            CHECK(has_pattern(p.st.stable, 0, sizeof(buf), 2U), "write lost");
+        }
+        uint64_t dt = ms_now() - t0;
+        /* A connection that was idle notices up to 5 s late. */
+        CHECK(dt >= 900U && dt < 8000U, "kind %u took %llu ms", kind, dt);
+        CHECK(atomic_load(&p.b->accepted) == 1U && stats(e).reconnects == 1U, "%llu reconnects", stats(e).reconnects);
+        CHECK(vphone_blkio_close(e) == 0, "close");
+        CHECK(p.st.overlaps == 0U, "overlapping writes in flight");
+        pair_stop(&p);
+    }
+}
+
+/* Nobody answers flushes any more, although both shake hands and take writes. */
+static void test_storage_stall_timeout(void) {
+    static uint8_t buf[4096];
+    struct pair p;
+    pair_start(&p, 1U);
+    atomic_store(&p.a->stall, 4U);
+    atomic_store(&p.b->stall, 4U);
+    vphone_blkio_options_t o = { .no_memory_cache = true, .reconnect_timeout_s = 5U, .io_timeout_s = 1U };
+    vphone_blkio_t *e = open_engine(p.url, &o);
+    CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, 4096U) == 0, "write");
+    uint64_t t0 = ms_now();
+    CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == ETIMEDOUT, "flush");
+    uint64_t dt = ms_now() - t0; /* The first timeout, the outage, and at most one more timeout and poll */
+    CHECK(dt >= 5500U && dt < 14000U, "gave up after %llu ms", dt);
+    uint32_t tries = atomic_load(&p.a->accepted) + atomic_load(&p.b->accepted);
+    CHECK(tries >= 3U && tries <= 6U, "%u sessions", tries);
+    CHECK(vphone_blkio_close(e) != 0, "close");
+    pair_stop(&p);
+}
+
+/* Both answer flushes, only later than the timeout allows. Patience has to grow until one gets through. */
+static void test_storage_slow_servers(void) {
+    static uint8_t buf[4096];
+    struct pair p;
+    pair_start(&p, 1U);
+    atomic_store(&p.a->slow_flush_ms, 2500U);
+    atomic_store(&p.b->slow_flush_ms, 2500U);
+    vphone_blkio_options_t o = { .no_memory_cache = true, .reconnect_timeout_s = 40U, .io_timeout_s = 1U };
+    vphone_blkio_t *e = open_engine(p.url, &o);
+    pattern(buf, 0, 4096U, 2U);
+    CHECK(io(e, VPHONE_BLKIO_WRITE, 0, buf, 4096U) == 0, "write");
+    CHECK(io(e, VPHONE_BLKIO_FLUSH, 0, NULL, 0) == 0, "a slow server was given up");
+    CHECK(has_pattern(p.st.stable, 0, 4096U, 2U), "write lost");
+    CHECK(stats(e).reconnects >= 2U && stats(e).reconnects <= 5U, "%llu reconnects", stats(e).reconnects);
+    atomic_store(&p.a->slow_flush_ms, 0U);
+    atomic_store(&p.b->slow_flush_ms, 0U);
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    pair_stop(&p);
+}
+
+/* One address: silence ends the session, and the same server is asked again, as ever. */
+static void test_stall_one_endpoint(void) {
+    static uint8_t r[4096];
+    struct pair p;
+    pair_start(&p, 1U);
+    vphone_blkio_options_t o = { .no_memory_cache = true, .reconnect_timeout_s = 60U, .io_timeout_s = 1U };
+    vphone_blkio_t *e = open_engine(p.a->url, &o);
+    atomic_store(&p.a->stall, 1U);
+    struct sync *s = start(e, VPHONE_BLKIO_READ, 0, 0, r, 4096U);
+    for (uint64_t end = ms_now() + 30000U; stats(e).reconnects < 3U && ms_now() < end;) usleep(20000);
+    CHECK(stats(e).reconnects >= 3U && !stats(e).failed && !is_done(s), "%llu reconnects", stats(e).reconnects);
+    atomic_store(&p.a->stall, 0U);
+    CHECK(finish(s) == 0 && has_pattern(r, 0, 4096U, 1U), "read");
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    pair_stop(&p);
+}
+
+/* ---- What a repeated flush proves ---- */
+
+#define COVER_W1 0ULL
+#define COVER_W2 (1ULL << 20)
+struct cover_script { fake_store_t *st; _Atomic uint32_t phase; };
+
+static bool cover_hold(void *ctx, uint32_t session, uint16_t type, uint64_t off) {
+    struct cover_script *c = ctx;
+    if (session == 1U) {
+        /* The first write is answered after the second, so that one flush has to cover both. */
+        if (type != 1U || off != COVER_W1) return false;
+        pthread_mutex_lock(&c->st->lock);
+        bool second = c->st->writes > 0U;
+        pthread_mutex_unlock(&c->st->lock);
+        return !second;
+    }
+    if (type == 3U) return atomic_load(&c->phase) < 1U;
+    return type == 1U && off == COVER_W2 && atomic_load(&c->phase) < 2U;
+}
+
+/* A flush over two writes is refused. When the first of them has been sent again, the guest's older
+ * flush, which waits for that one only, goes out and succeeds. That says nothing about the second write,
+ * so the outage must not count as over before a flush covers both. The order is the script's, not time's. */
+static void test_storage_flush_cover(void) {
+    static uint8_t w1[4096], w2[4096];
+    struct pair p;
+    pair_start(&p, 1U);
+    fake_server_kill(p.b, false, true);
+    struct cover_script script = { .st = &p.st };
+    p.a->hold_ctx = &script;
+    atomic_store(&p.a->hold, cover_hold);
+    storage_set(p.a, 5, 4U);
+    vphone_blkio_options_t o = { .no_memory_cache = true, .reconnect_timeout_s = 60U };
+    vphone_blkio_t *e = open_engine(p.url, &o);
+    atomic_store(&g_recovered, 0U);
+    pattern(w1, COVER_W1, 4096U, 2U);
+    pattern(w2, COVER_W2, 4096U, 2U);
+    CHECK(io(e, VPHONE_BLKIO_WRITE, COVER_W1, w1, 4096U) == 0, "write");
+    struct sync *f1 = start(e, VPHONE_BLKIO_FLUSH, 0, 0, NULL, 0);
+    CHECK(io(e, VPHONE_BLKIO_WRITE, COVER_W2, w2, 4096U) == 0, "write");
+    struct sync *f2 = start(e, VPHONE_BLKIO_FLUSH, 0, 0, NULL, 0);
+    while (atomic_load(&p.a->accepted) < 2U) usleep(200);
+    CHECK(atomic_load(&p.a->refused) == 1U && !is_done(f1) && !is_done(f2), "the first flush was not refused");
+    storage_set(p.a, 0, 0U);
+    atomic_store(&script.phase, 1U);
+    CHECK(finish(f1) == 0, "first flush");
+    CHECK(has_pattern(p.st.stable + COVER_W1, COVER_W1, 4096U, 2U), "first write lost");
+    CHECK(!is_done(f2), "the second flush did not wait for its write");
+    CHECK(atomic_load(&g_recovered) == 0U, "a flush without the second write ended the outage");
+    atomic_store(&script.phase, 2U);
+    CHECK(finish(f2) == 0, "second flush");
+    CHECK(has_pattern(p.st.stable + COVER_W2, COVER_W2, 4096U, 2U), "second write lost");
+    CHECK(atomic_load(&g_recovered) == 1U, "the outage did not end");
+    CHECK(vphone_blkio_close(e) == 0, "close");
+    pair_stop(&p);
+}
+
 static void test_errors(void) {
     fake_store_t st;
     fake_store_init(&st, 4U << 20);
@@ -1883,7 +2030,8 @@ static const struct { const char *name; void (*fn)(void); } k_tests[] = {
     T(close_waits_for_trims), T(trims_end_with_the_engine), T(acked_but_unflushed_is_replayed), T(outage_gives_up),
     T(close_during_outage), T(failover), T(stress_storage_errors), T(storage_error_moves_on), T(storage_other_errors), T(storage_flush_loses_writes),
     T(storage_cache_after_failure), T(storage_error_timeout), T(storage_error_recovers), T(storage_refuses_trims),
-    T(storage_error_at_close), T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_endpoints), T(cache_eviction),
+    T(storage_error_at_close), T(storage_stall_moves_on), T(storage_stall_timeout), T(storage_slow_servers), T(stall_one_endpoint),
+    T(storage_flush_cover), T(errors), T(malformed_replies), T(malformed_handshake), T(back_pressure), T(cache_trust), T(cache_endpoints), T(cache_eviction),
     T(read_ahead), T(boot_set), T(trace_and_injection), T(qemu_nbd),
 };
 
