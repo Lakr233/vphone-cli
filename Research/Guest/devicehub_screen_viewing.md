@@ -183,7 +183,11 @@ processes only (`vpIsDeviceHubFixTarget` in `Shared/InjectionEnvironment.h`):
 - **`cryptexd`**: interposes `fcntl`. An `EPERM` from `F_SETPROTECTIONCLASS`
   is reported as `ENOTSUP`, which takes the path `cryptexd` already has for a
   filesystem without protection classes. Every other call and failure is
-  untouched.
+  untouched. It also interposes `cryptex_signature_lock_with_sep`: the exact
+  `com.apple.security.cryptex.posix` error 104 (`ENOTRECOVERABLE`) is dropped
+  when the info asset is the developer disk image, so the verified mount is
+  kept. This is the HomePod shim's rule (see
+  [developer_disk_images.md](developer_disk_images.md)) for iPhone guests.
 - **`dtremotedisplayd`**: interposes `MediaStreamSupportedFeatures.current`,
   which answers `0x184`: `0x8c`, what a Mac host reports for itself (the host
   intersects it with its own), without system audio `0x8` (the VM window

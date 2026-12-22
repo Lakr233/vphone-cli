@@ -26,6 +26,13 @@
 // (ENOTSUP). An EPERM from F_SETPROTECTIONCLASS is reported as ENOTSUP, so it
 // takes that path; every other fcntl, and every other failure, is untouched.
 //
+// Then the DDI is mounted and unmounted again: after the native signature lock
+// succeeds, the research SEP cannot store the manifest digest
+// ("aks_measure_and_seal_cryptex_manifest: 0xe007c006 [104: State not
+// recoverable]"). Only that error, and only for the developer disk image, is
+// dropped, so the verified mount stays. Ticket, signature and root-hash checks
+// have already run and are untouched. Measured on iPhone19,4 27.2 (24B91020).
+//
 // ## dtremotedisplayd: no media stream features
 //
 // Before it starts a stream, DeviceHub asks the device which media stream
@@ -118,9 +125,10 @@
 // ones: dyld binds their imports through the interposing table.
 // CoreDeviceUtilities is on the DDI and not in the SDK, so its two symbols are
 // weak flat-namespace imports; outside dtremotedisplayd they resolve to nothing
-// and dyld skips those entries. VideoProcessing and AVConference are in the
-// shared cache, so the band reads and the capture callback are replaced
-// through the Objective-C runtime instead. The spawn hooks insert this into
+// and dyld skips those entries. cryptexd's SEP lock is imported the same way.
+// VideoProcessing and AVConference are in the shared cache, so the band reads
+// and the capture callback are replaced through the Objective-C runtime
+// instead. The spawn hooks insert this into
 // those four processes only — `vpIsDeviceHubFixTarget` in
 // Shared/InjectionEnvironment.h.
 
@@ -185,6 +193,51 @@ static int vpFcntl(int fd, int command, ...) {
         errno = ENOTSUP;
     }
     return result;
+}
+
+// MARK: - cryptexd: SEP digest storage
+
+// The same tolerance as CryptexStagingFix/libvphonecryptexstaging.c, which only
+// HomePod guests get. The caller passes the imported info asset's descriptor;
+// it is read without moving its file position.
+extern CFErrorRef cryptex_signature_lock_with_sep(void *signature, int infoFD) __attribute__((weak_import));
+
+static bool vpIsDeveloperInfo(int fd) {
+    struct stat status;
+    if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) ||
+        status.st_size <= 0 || status.st_size > 65536)
+        return false;
+    CFMutableDataRef bytes = CFDataCreateMutable(kCFAllocatorDefault, status.st_size);
+    if (!bytes) return false;
+    CFDataSetLength(bytes, status.st_size);
+    bool matched = false;
+    if (pread(fd, CFDataGetMutableBytePtr(bytes), status.st_size, 0) == status.st_size) {
+        CFPropertyListRef info = CFPropertyListCreateWithData(kCFAllocatorDefault, bytes,
+                                                            kCFPropertyListImmutable, NULL, NULL);
+        if (info && CFGetTypeID(info) == CFDictionaryGetTypeID()) {
+            CFTypeRef name = CFDictionaryGetValue(info, CFSTR("CFBundleIdentifier"));
+            CFTypeRef path = CFDictionaryGetValue(info, CFSTR("RequiredMountPath"));
+            CFTypeRef developer = CFDictionaryGetValue(info, CFSTR("DeveloperModeRequired"));
+            matched = name && CFEqual(name, CFSTR("com.apple.MobileAsset.DDI")) &&
+                      path && CFEqual(path, CFSTR("/System/Developer")) &&
+                      developer && CFEqual(developer, kCFBooleanTrue);
+        }
+        if (info) CFRelease(info);
+    }
+    CFRelease(bytes);
+    return matched;
+}
+
+static CFErrorRef vpSignatureLockWithSEP(void *signature, int infoFD) {
+    CFErrorRef error = cryptex_signature_lock_with_sep(signature, infoFD);
+    if (error && CFErrorGetCode(error) == ENOTRECOVERABLE &&
+        CFEqual(CFErrorGetDomain(error), CFSTR("com.apple.security.cryptex.posix")) &&
+        vpIsDeveloperInfo(infoFD)) {
+        vpLog("DDI SEP digest storage %s; %s", "unavailable", "retaining verified mount");
+        CFRelease(error);
+        return NULL;
+    }
+    return error;
 }
 
 // MARK: - dtremotedisplayd
@@ -373,6 +426,7 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 } vpInterpose[] = {
     {(const void *)vpDisplayAnswer, (const void *)MGCopyAnswer},
     {(const void *)vpFcntl, (const void *)fcntl},
+    {(const void *)vpSignatureLockWithSEP, (const void *)cryptex_signature_lock_with_sep},
     {(const void *)vpCurrentFeatures, (const void *)vpOriginalCurrentFeatures},
     {(const void *)vpIsCustomerRestricted, (const void *)vpOriginalIsCustomerRestricted},
 };

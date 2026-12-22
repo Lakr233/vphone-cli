@@ -73,7 +73,8 @@ DEVICEHUBFIX_SOURCES := $(sort $(wildcard DeviceHubFix/*.c) $(wildcard DeviceHub
 DEVICEHUBFIX_INCLUDES := $(wildcard DeviceHubFix/*.h) Hinge/VPhoneHingeState.h Hinge/VPhoneHingeSweep.h
 DEVICEHUBFIX_DYNAMIC_LOOKUP_SYMS := \
 	'-Wl,-U,_$$s19CoreDeviceUtilities28MediaStreamSupportedFeaturesV7currentACvgZ' \
-	'-Wl,-U,_$$s19CoreDeviceUtilities07CurrentB0V20isCustomerRestrictedSbvg'
+	'-Wl,-U,_$$s19CoreDeviceUtilities07CurrentB0V20isCustomerRestrictedSbvg' \
+	'-Wl,-U,_cryptex_signature_lock_with_sep'
 # SystemConfiguration for the imports it interposes in configd and lockdownd
 # (its iOS headers mark them unavailable, so the source declares them), IOKit
 # for the NVRAM read. The policy beside it is pure CoreFoundation, so the host
