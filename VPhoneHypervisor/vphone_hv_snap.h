@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define VPHONE_SNAP_MAGIC       0x5650534E50303031ULL /* "VPSNP001" */
-#define VPHONE_SNAP_VERSION     8U
+#define VPHONE_SNAP_VERSION     9U
 
 #define VPHONE_SNAP_SYSREG_COUNT 104U
 #define VPHONE_SNAP_ICCREG_COUNT 9U
@@ -143,6 +143,10 @@ typedef struct {
     uint64_t tpidr2_el0;
     uint64_t smcr_el1;
 } vphone_hv_vcpu_arch_snap_t;
+
+/* Both must run on the thread that created the vCPU. */
+void vphone_hv_snap_capture_vcpu_arch(hv_vcpu_t v, vphone_hv_vcpu_arch_snap_t *out);
+void vphone_hv_snap_restore_vcpu_arch(hv_vcpu_t v, const vphone_hv_vcpu_arch_snap_t *in);
 
 /* Cross-module snapshot save/load hooks */
 struct vphone_pci_bus;
