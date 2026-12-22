@@ -262,6 +262,8 @@ class VPhoneFileBrowserModel {
 
     func uploadFiles(urls: [URL]) async {
         var uploadError: String?
+        // Where they were dropped, also when another folder is opened meanwhile.
+        let folder = currentPath as NSString
         for url in urls {
             let name = url.lastPathComponent
             // Mapped: this is a drag-and-drop target, so the size is the
@@ -270,7 +272,7 @@ class VPhoneFileBrowserModel {
                 uploadError = VPhoneLocalization.format("Unable to read “%@”. Check that the file still exists, then try again.", name)
                 break
             }
-            let dest = (currentPath as NSString).appendingPathComponent(name)
+            let dest = folder.appendingPathComponent(name)
             transferName = name
             transferTotal = Int64(data.count)
             transferCurrent = 0

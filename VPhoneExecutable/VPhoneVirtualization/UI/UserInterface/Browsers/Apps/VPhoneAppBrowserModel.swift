@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import SwiftUI
+import Observation
 
 @MainActor
 @Observable
@@ -26,7 +26,8 @@ final class VPhoneAppBrowserModel {
             }
         }
 
-        var shortcut: KeyEquivalent {
+        /// The key that chooses it, with Command.
+        var shortcut: String {
             switch self {
             case .all: "1"
             case .running: "2"

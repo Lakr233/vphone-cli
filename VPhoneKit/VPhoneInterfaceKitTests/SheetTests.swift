@@ -34,4 +34,21 @@ struct SheetTests {
         #expect(released == nil)
         window.close()
     }
+
+    @Test("A sheet ends and is freed when the window under it closes")
+    func parentCloses() async {
+        let window = showWindow(NSViewController(), width: 600, height: 400)
+        weak var released: Sheet?
+        var isDismissed = false
+        do {
+            let sheet = Sheet(title: "A sheet", width: 420)
+            released = sheet
+            window.present(sheet) { isDismissed = true }
+            await settle(500)
+        }
+        window.close()
+        await settle(until: { isDismissed && released == nil })
+        #expect(isDismissed)
+        #expect(released == nil)
+    }
 }

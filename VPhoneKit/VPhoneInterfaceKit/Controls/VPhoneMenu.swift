@@ -36,6 +36,13 @@ public final class VPhoneMenuItem: NSMenuItem {
         }
     }
 
+    /// AppKit makes a copy with this one, for a toolbar's overflow menu. The
+    /// copy's target is the item it was copied from.
+    override public init(title: String, action: Selector?, keyEquivalent: String) {
+        onSelect = {}
+        super.init(title: title, action: action, keyEquivalent: keyEquivalent)
+    }
+
     @available(*, unavailable)
     required init(coder _: NSCoder) {
         fatalError()
@@ -100,6 +107,10 @@ public final class VPhoneDynamicMenu: NSMenu, NSMenuDelegate {
         super.init(title: title)
         autoenablesItems = false
         delegate = self
+    }
+
+    override public func copy(with _: NSZone? = nil) -> Any {
+        VPhoneDynamicMenu(title: title, provider)
     }
 
     @available(*, unavailable)

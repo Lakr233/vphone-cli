@@ -1,4 +1,5 @@
-import SwiftUI
+import AppKit
+import VPhoneInterfaceKit
 
 // MARK: - Mode
 
@@ -13,32 +14,26 @@ enum VPhoneGuestToolMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .read: String(localized: "Read", bundle: VPhoneLocalization.bundle)
-        case .write: String(localized: "Write", bundle: VPhoneLocalization.bundle)
+        case .read: VPhoneLocalization.string("Read")
+        case .write: VPhoneLocalization.string("Write")
         }
     }
 
-    var shortcut: KeyEquivalent {
+    /// The key that switches to it, with Command.
+    var shortcut: String {
         switch self {
         case .read: "1"
         case .write: "2"
         }
     }
-}
 
-struct VPhoneGuestToolModePicker: View {
-    @Binding var mode: VPhoneGuestToolMode
-
-    var body: some View {
-        Picker("Mode", selection: $mode) {
-            ForEach(VPhoneGuestToolMode.allCases) { mode in
-                Text(mode.title).tag(mode)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .help("Switch between reading from and writing to the guest (⌘1, ⌘2)")
+    @MainActor
+    static func segments(onChange: @escaping @MainActor (Self) -> Void) -> VPhoneSegments<Self> {
+        VPhoneSegments(
+            allCases.map { ($0, $0.title) },
+            help: VPhoneLocalization.string("Switch between reading from and writing to the guest (⌘1, ⌘2)"),
+            onChange: onChange,
+        )
     }
 }
 
@@ -50,92 +45,87 @@ struct VPhoneGuestToolStatus {
 }
 
 /// The bottom bar shared by the guest windows: connection, activity, result.
-struct VPhoneGuestToolStatusBar: View {
-    let isConnected: Bool
-    let activity: String?
-    let status: VPhoneGuestToolStatus?
+final class VPhoneGuestToolStatusBarView: NSView {
+    private let dot = VPhoneDotView(diameter: 8)
+    private let spinner = NSProgressIndicator.spinner(.small)
+    private let symbol = VPhoneSymbolView()
+    private let label = VPhoneLabel("", .mono(), truncation: .byTruncatingMiddle, selectable: true)
 
-    var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(isConnected ? Color.green : Color.orange)
-                .frame(width: 8, height: 8)
-                .accessibilityLabel(isConnected ? String(localized: "Guest connected", bundle: VPhoneLocalization.bundle) : String(localized: "Guest disconnected", bundle: VPhoneLocalization.bundle))
-
-            if let activity {
-                ProgressView()
-                    .controlSize(.small)
-                Text(activity)
-                    .foregroundStyle(.secondary)
-            } else if let status {
-                Image(systemName: status.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .foregroundStyle(status.isError ? .orange : .green)
-                Text(status.message)
-                    .foregroundStyle(status.isError ? .primary : .secondary)
-                    .textSelection(.enabled)
-            } else {
-                Text(isConnected ? String(localized: "Connected", bundle: VPhoneLocalization.bundle) : String(localized: "Guest not connected", bundle: VPhoneLocalization.bundle))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .font(.system(size: 11, design: .monospaced))
-        .lineLimit(1)
-        .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(.bar)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.updatesFrequently)
+    init() {
+        super.init(frame: .zero)
+        embed(VPhoneBarView())
+        embed(VPhoneStackView.horizontal(
+            insets: NSEdgeInsets(horizontal: 8, vertical: 0),
+            [dot, spinner, symbol, label, VPhoneSpacer()],
+        ))
+        height(24)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        update(isConnected: false, activity: nil, status: nil)
     }
-}
 
-// MARK: - Shortcuts
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
 
-/// A keyboard shortcut for a toolbar action.
-struct VPhoneGuestToolShortcut {
-    let key: KeyEquivalent
-    var modifiers: EventModifiers = .command
-    var isEnabled = true
-    let action: () -> Void
-}
-
-extension View {
-    /// Adds keyboard shortcuts for toolbar actions. The buttons are invisible
-    /// but stay in the hosting view, where AppKit routes key equivalents.
-    func guestToolShortcuts(_ shortcuts: [VPhoneGuestToolShortcut]) -> some View {
-        background {
-            ForEach(shortcuts.indices, id: \.self) { index in
-                let shortcut = shortcuts[index]
-                Button(action: shortcut.action) { EmptyView() }
-                    .keyboardShortcut(shortcut.key, modifiers: shortcut.modifiers)
-                    .disabled(!shortcut.isEnabled)
-                    .opacity(0)
-                    .frame(width: 0, height: 0)
-                    .accessibilityHidden(true)
-            }
+    func update(isConnected: Bool, activity: String?, status: VPhoneGuestToolStatus?) {
+        let connection = isConnected
+            ? VPhoneLocalization.string("Guest connected")
+            : VPhoneLocalization.string("Guest disconnected")
+        dot.color = isConnected ? .systemGreen : .systemOrange
+        spinner.isHidden = activity == nil
+        symbol.isHidden = activity != nil || status == nil
+        if let activity {
+            label.text = activity
+            label.textColor = .secondaryLabelColor
+        } else if let status {
+            symbol.set(
+                status.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                size: 11,
+                color: status.isError ? .systemOrange : .systemGreen,
+            )
+            label.text = status.message
+            label.textColor = status.isError ? .labelColor : .secondaryLabelColor
+        } else {
+            label.text = isConnected
+                ? VPhoneLocalization.string("Connected")
+                : VPhoneLocalization.string("Guest not connected")
+            label.textColor = .secondaryLabelColor
         }
+        label.toolTip = label.text
+        setAccessibilityLabel(connection)
+        setAccessibilityValue(label.text)
     }
 }
 
 // MARK: - Metadata
 
 /// A small caption label above a value.
-struct VPhoneGuestToolsField: View {
-    let title: LocalizedStringKey
-    let value: String
+final class VPhoneGuestToolsFieldView: NSView {
+    private let valueLabel = VPhoneLabel(
+        "",
+        .mono(NSFont.systemFontSize),
+        truncation: .byTruncatingMiddle,
+        selectable: true,
+    )
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title, bundle: VPhoneLocalization.bundle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(.body, design: .monospaced))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-                .help(value)
+    init(_ title: String, _ value: String = "") {
+        super.init(frame: .zero)
+        embed(VPhoneStackView.vertical(spacing: 2, [VPhoneLabel(title, .caption), valueLabel]))
+        self.value = value
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    var value: String {
+        get { valueLabel.text }
+        set {
+            valueLabel.text = newValue
+            valueLabel.toolTip = newValue
         }
     }
 }

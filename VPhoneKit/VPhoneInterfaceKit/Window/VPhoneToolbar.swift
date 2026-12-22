@@ -131,6 +131,25 @@ public final class VPhoneToolbarItem: NSObject {
         return made
     }
 
+    /// A text field in the frame the toolbar gives its other items.
+    public static func field(
+        _ id: String,
+        _ title: String,
+        _ field: VPhoneTextField,
+        width: CGFloat,
+        help: String? = nil,
+    ) -> VPhoneToolbarItem {
+        let made = view(id, title, field.width(width), help: help)
+        // Before macOS 26 a toolbar draws no frame around a view.
+        if #available(macOS 26, *) {
+            field.isBezeled = false
+            field.drawsBackground = false
+            field.focusRingType = .none
+            made.item.isBordered = true
+        }
+        return made
+    }
+
     /// The window's search field, at the trailing edge.
     public static func search(_ field: VPhoneSearchField, width: CGFloat = 200) -> VPhoneToolbarItem {
         let item = NSSearchToolbarItem(itemIdentifier: .init("search"))
