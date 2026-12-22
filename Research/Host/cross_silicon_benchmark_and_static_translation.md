@@ -35,6 +35,8 @@ Startup probing (`probe_scxtnum1()`) installs a temporary `VBAR_EL1` UNDEF guard
 
 Snapshot format was bumped (`VPHONE_SNAP_VERSION = 8`, `VPHONE_SNAP_HW_SCXTNUM1 = 1 << 6`) and `aot_current_hw_mask()` includes `SCXTNUM_EL1` so AOT caches (`VPHONE_AOT_ABI_VER = 2`) and snapshots never cross-contaminate across silicon generations.
 
+Version 9 also saves `SMCR_EL1` and `TPIDR2_EL0` of every vCPU. Without `SMCR_EL1` a restored guest runs with `EZT0 = 0` and its kernel panics on the next ZT0 access (`SME exception from kernel`, `esr=0x76000004`, issue #1183). Older snapshots do not hold these values, so they are refused at load and have to be saved again.
+
 ### 2.2 Multi-ISA Shadow Static Binary Translator (`vphone_hv_xlat.{h,c}`, `vphone_hv_shadow.c`)
 
 Modeled after Rosetta 2's page-level AOT lowering, the EL0 code-copy shadow pool was expanded from 256 pages (4 MiB) to **2048 pages (32 MiB)** backed by lazy 4 MiB Stage-2 chunks (`hv_vm_map` on demand), with 128-byte-unrolled NEON 16 KiB hashing/deduplication:

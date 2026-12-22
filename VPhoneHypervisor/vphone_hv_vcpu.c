@@ -372,10 +372,9 @@ static atomic_int g_snap_cap_req[VPHONE_MAX_AP_CPUS];
 static atomic_int g_snap_cap_done[VPHONE_MAX_AP_CPUS];
 static vphone_hv_vcpu_arch_snap_t g_snap_cap_buf[VPHONE_MAX_AP_CPUS];
 
-static void ap_capture_vcpu_arch(vphone_hv_ap_cpu_t *cpu, vphone_hv_vcpu_arch_snap_t *out) {
+void vphone_hv_snap_capture_vcpu_arch(hv_vcpu_t v, vphone_hv_vcpu_arch_snap_t *out) {
     memset(out, 0, sizeof(*out));
     out->active = 1U;
-    hv_vcpu_t v = cpu->vcpu;
     for (uint32_t r = 0; r < 31U; r++)
         (void)hv_vcpu_get_reg(v, (hv_reg_t)(HV_REG_X0 + r), &out->gprs[r]);
     (void)hv_vcpu_get_reg(v, HV_REG_PC, &out->pc);
@@ -400,15 +399,12 @@ static void ap_capture_vcpu_arch(vphone_hv_ap_cpu_t *cpu, vphone_hv_vcpu_arch_sn
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_SCXTNUM_EL1, &out->scxtnum_el1) == HV_SUCCESS)
             out->scxtnum_el1_valid = 1U;
     }
-#ifdef HV_SYS_REG_TPIDR2_EL0
-    if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_TPIDR2_EL0, &out->tpidr2_el0) == HV_SUCCESS)
-        out->tpidr2_valid = 1U;
-#endif
-#ifdef HV_SYS_REG_SMCR_EL1
-    if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_SMCR_EL1, &out->smcr_el1) == HV_SUCCESS)
-        out->smcr_valid = 1U;
-#endif
     if (__builtin_available(macOS 15.2, *)) {
+        /* The valid flags stay 0 where these reads fail, as on a host without SME. */
+        if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_TPIDR2_EL0, &out->tpidr2_el0) == HV_SUCCESS)
+            out->tpidr2_valid = 1U;
+        if (hv_vcpu_get_sys_reg(v, HV_SYS_REG_SMCR_EL1, &out->smcr_el1) == HV_SUCCESS)
+            out->smcr_valid = 1U;
         hv_vcpu_sme_state_t sme = {0};
         if (hv_vcpu_get_sme_state(v, &sme) == HV_SUCCESS) {
             out->sme_valid = 1U;
@@ -442,12 +438,17 @@ static void ap_capture_vcpu_arch(vphone_hv_ap_cpu_t *cpu, vphone_hv_vcpu_arch_sn
     out->vtimer_masked = vmask ? 1U : 0U;
 }
 
-static void ap_restore_vcpu_arch(vphone_hv_ap_cpu_t *cpu, const vphone_hv_vcpu_arch_snap_t *in) {
-    hv_vcpu_t v = cpu->vcpu;
+void vphone_hv_snap_restore_vcpu_arch(hv_vcpu_t v, const vphone_hv_vcpu_arch_snap_t *in) {
     for (uint32_t r = 0; r < 31U; r++)
         (void)hv_vcpu_set_reg(v, (hv_reg_t)(HV_REG_X0 + r), in->gprs[r]);
     (void)hv_vcpu_set_reg(v, HV_REG_PC, in->pc);
     (void)hv_vcpu_set_reg(v, HV_REG_CPSR, in->cpsr);
+    /* SMCR_EL1 holds the vector length and the ZT0 enable, and resets to 0. Without EZT0 the
+     * guest kernel panics on its next ZT0 access. Set it before any SME register contents. */
+    if (in->smcr_valid) {
+        if (__builtin_available(macOS 15.2, *))
+            (void)hv_vcpu_set_sys_reg(v, HV_SYS_REG_SMCR_EL1, in->smcr_el1);
+    }
     /* Apply SME state BEFORE Z/P/ZA/ZT0 or Q0..Q31 & FPSR/FPCR (toggling streaming SVE zeroes vectors) */
     if (in->sme_valid) {
         if (__builtin_available(macOS 15.2, *)) {
@@ -496,14 +497,9 @@ static void ap_restore_vcpu_arch(vphone_hv_ap_cpu_t *cpu, const vphone_hv_vcpu_a
             (void)hv_vcpu_set_sys_reg(v, HV_SYS_REG_SCXTNUM_EL0, in->scxtnum_el0);
         if ((vphone_hv_g_has_csv2_2 || vphone_hv_g_has_scxtnum1) && in->scxtnum_el1_valid)
             (void)hv_vcpu_set_sys_reg(v, HV_SYS_REG_SCXTNUM_EL1, in->scxtnum_el1);
+        if (in->tpidr2_valid)
+            (void)hv_vcpu_set_sys_reg(v, HV_SYS_REG_TPIDR2_EL0, in->tpidr2_el0);
     }
-#ifdef HV_SYS_REG_TPIDR2_EL0
-    if (in->tpidr2_valid) (void)hv_vcpu_set_sys_reg(v, HV_SYS_REG_TPIDR2_EL0, in->tpidr2_el0);
-#endif
-#ifdef HV_SYS_REG_SMCR_EL1
-    if (in->smcr_valid) (void)hv_vcpu_set_sys_reg(v, HV_SYS_REG_SMCR_EL1, in->smcr_el1);
-#endif
-
 }
 
 static bool g_snap_gic_failed = false;
@@ -794,7 +790,7 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
     cpu->gxf.active_shadow_root_pa = 0ULL;
     memset(cpu->root_cache, 0, sizeof(cpu->root_cache));
     memset(cpu->root_cache_rr, 0, sizeof(cpu->root_cache_rr));
-    ap_restore_vcpu_arch(cpu, &g_snap_loaded->vcpus[cpu_id]);
+    vphone_hv_snap_restore_vcpu_arch(cpu->vcpu, &g_snap_loaded->vcpus[cpu_id]);
     uint64_t sctlr = 0ULL;
     (void)hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SCTLR_EL1, &sctlr);
     if ((sctlr & 1ULL) != 0ULL && cpu->gxf.guest_ttbr0_el1 != 0ULL && cpu->shadow) {
@@ -1296,7 +1292,7 @@ static void vcpu_park_if_paused(vphone_hv_ap_cpu_t *cpu) {
            (g_user_paused || g_gdb_halted || g_remap_pause_depth > 0U)) {
         if (!g_user_paused && g_remap_pause_depth == 0U && g_step_req && g_step_cpu == cpu->cpu_id) break;
         if (atomic_exchange_explicit(&g_snap_cap_req[cpu->cpu_id], 0, memory_order_acq_rel) != 0) {
-            ap_capture_vcpu_arch(cpu, &g_snap_cap_buf[cpu->cpu_id]);
+            vphone_hv_snap_capture_vcpu_arch(cpu->vcpu, &g_snap_cap_buf[cpu->cpu_id]);
             atomic_store_explicit(&g_snap_cap_done[cpu->cpu_id], 1, memory_order_release);
             continue;
         }

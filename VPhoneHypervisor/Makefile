@@ -182,4 +182,7 @@ clean:
 
 test-snapshot: $(OUT)/libvphone_hv.a Tests/SnapshotTests.c
 	$(CC) $(CFLAGS) Tests/SnapshotTests.c $(OUT)/libvphone_hv.a $(LDFLAGS) -o $(OUT)/snapshot_tests
+ifeq ($(CODESIGN),1)
+	codesign -s - --entitlements entitlements.plist -f $(OUT)/snapshot_tests
+endif
 	$(OUT)/snapshot_tests

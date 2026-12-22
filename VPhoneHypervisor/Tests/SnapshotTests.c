@@ -418,7 +418,7 @@ static void test_publish_dir_atomic_replace_and_rollback(void) {
 }
 
 static void test_snapshot_version_and_hw_regs_mask(void) {
-    assert(VPHONE_SNAP_VERSION == 8U);
+    assert(VPHONE_SNAP_VERSION == 9U);
     bool prev_dbg45 = vphone_hv_g_has_dbg45;
     bool prev_csv2_2 = vphone_hv_g_has_csv2_2;
     bool prev_scxtnum0 = vphone_hv_g_has_scxtnum0;
@@ -556,6 +556,60 @@ static void test_pci_quiesce_load_resume_net_worker(void) {
     printf("[PASS] test_pci_quiesce_load_resume_net_worker\n");
 }
 
+/* Capture a vCPU with SME state, then restore it into a new vCPU, as a snapshot load does. */
+static void test_vcpu_sme_state_round_trip(void) {
+    size_t svl = 0;
+    if (hv_sme_config_get_max_svl_bytes(&svl) != HV_SUCCESS || svl > 64U) {
+        printf("[SKIP] test_vcpu_sme_state_round_trip: this Mac has no usable SME\n");
+        return;
+    }
+    hv_return_t vm = hv_vm_create(NULL);
+    if (vm != HV_SUCCESS) {
+        printf("[SKIP] test_vcpu_sme_state_round_trip: hv_vm_create returned 0x%x\n", (unsigned)vm);
+        return;
+    }
+    /* EZT0 (bit 30), FA64 (bit 31) and LEN = 512 bits. */
+    const uint64_t smcr = 0xc0000003ULL, tpidr2 = 0x1122334455667788ULL;
+    uint8_t za[4096], got_za[4096];
+    memset(za, 0xa5, sizeof(za));
+    hv_sme_zt0_uchar64_t zt0, got_zt0;
+    memset(&zt0, 0x5a, sizeof(zt0));
+    hv_vcpu_sme_state_t st = {.streaming_sve_mode_enabled = false, .za_storage_enabled = true};
+
+    hv_vcpu_t v;
+    hv_vcpu_exit_t *ex;
+    assert(hv_vcpu_create(&v, &ex, NULL) == HV_SUCCESS);
+    assert(hv_vcpu_set_sys_reg(v, HV_SYS_REG_SMCR_EL1, smcr) == HV_SUCCESS);
+    assert(hv_vcpu_set_sys_reg(v, HV_SYS_REG_TPIDR2_EL0, tpidr2) == HV_SUCCESS);
+    assert(hv_vcpu_set_sme_state(v, &st) == HV_SUCCESS);
+    assert(hv_vcpu_set_sme_za_reg(v, za, svl * svl) == HV_SUCCESS);
+    assert(hv_vcpu_set_sme_zt0_reg(v, &zt0) == HV_SUCCESS);
+    vphone_hv_vcpu_arch_snap_t *snap = calloc(1, sizeof(*snap));
+    assert(snap != NULL);
+    vphone_hv_snap_capture_vcpu_arch(v, snap);
+    assert(hv_vcpu_destroy(v) == HV_SUCCESS);
+
+    assert(hv_vcpu_create(&v, &ex, NULL) == HV_SUCCESS);
+    uint64_t val = 0;
+    assert(hv_vcpu_get_sys_reg(v, HV_SYS_REG_SMCR_EL1, &val) == HV_SUCCESS && val != smcr);
+    vphone_hv_snap_restore_vcpu_arch(v, snap);
+    assert(hv_vcpu_get_sys_reg(v, HV_SYS_REG_SMCR_EL1, &val) == HV_SUCCESS);
+    assert(val == smcr);
+    assert(hv_vcpu_get_sys_reg(v, HV_SYS_REG_TPIDR2_EL0, &val) == HV_SUCCESS);
+    assert(val == tpidr2);
+    st.za_storage_enabled = false;
+    assert(hv_vcpu_get_sme_state(v, &st) == HV_SUCCESS);
+    assert(st.za_storage_enabled && !st.streaming_sve_mode_enabled);
+    assert(hv_vcpu_get_sme_za_reg(v, got_za, svl * svl) == HV_SUCCESS);
+    assert(memcmp(za, got_za, svl * svl) == 0);
+    assert(hv_vcpu_get_sme_zt0_reg(v, &got_zt0) == HV_SUCCESS);
+    assert(memcmp(&zt0, &got_zt0, sizeof(zt0)) == 0);
+    assert(hv_vcpu_destroy(v) == HV_SUCCESS);
+    assert(hv_vm_destroy() == HV_SUCCESS);
+    free(snap);
+    printf("[PASS] test_vcpu_sme_state_round_trip\n");
+}
+
 int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
@@ -568,6 +622,7 @@ int main(void) {
     test_publish_dir_atomic_replace_and_rollback();
     test_snapshot_version_and_hw_regs_mask();
     test_pci_quiesce_load_resume_net_worker();
+    test_vcpu_sme_state_round_trip();
     printf("ALL SNAPSHOT TESTS PASSED\n");
     return 0;
 }
