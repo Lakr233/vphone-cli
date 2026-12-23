@@ -17,7 +17,7 @@ final class VPhoneLaunchpadUSBClientController: VPhoneSheetController {
         self.model = model
         self.machine = machine
         usb = model.usb
-        super.init(title: String(localized: "Connect \(machine.name) to This Mac"), width: VPhoneLaunchpadSheetSize.width)
+        super.init(title: String(localized: "Connect \(machine.name) over USB"), width: VPhoneLaunchpadSheetSize.width)
     }
 
     override func viewDidLoad() {

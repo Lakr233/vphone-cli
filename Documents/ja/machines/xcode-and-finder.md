@@ -1,6 +1,6 @@
 # Xcode と Finder
 
-ゲストの USB ポートは `vphone-hv` の中にしか存在しないため、実行中のゲストはそのままでは Finder、Xcode、`xcrun devicectl list devices` に現れません。Mac 上の USB/IP クライアントでゲストを macOS に接続すると、macOS はケーブルでつないだ iPhone と同じように扱います。Launchpad ならクリックするだけで同じことができ、クライアントもインストールします。[この Mac に接続](../launchpad/usb-connection.md)をご覧ください。このページではターミナルでの方法を説明します。
+ゲストの USB ポートは `vphone-hv` の中にしか存在しないため、実行中のゲストはそのままでは Finder、Xcode、`xcrun devicectl list devices` に現れません。Mac 上の USB/IP クライアントでゲストを macOS に接続すると、macOS はケーブルでつないだ iPhone と同じように扱います。Launchpad ならクリックするだけで同じことができ、クライアントもインストールします。[USB 接続](../launchpad/usb-connection.md)をご覧ください。このページではターミナルでの方法を説明します。
 
 ## 必要なもの
 

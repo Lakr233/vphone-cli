@@ -101,7 +101,7 @@ Once it has built a template, the creation offers to delete the two IPSWs it cam
 
 - **File > Templates…** lists every library's templates with their machines, slimming, size and state, and deletes them.
 - **Guest System…** (in a machine's Actions menu and inspector) switches a running machine's service profile and restores system apps the template removed.
-- The inspector and the machine list show each machine's exclusive disk use beside what its files allocate: the blocks no other machine or template holds, which deleting it frees. A local Time Machine snapshot taken before keeps them until it expires.
+- The machine list shows each machine's exclusive disk use beside what its files allocate; in the inspector, point at **Allocated** to see it. These are the blocks no other machine or template holds, which deleting it frees. A local Time Machine snapshot taken before keeps them until it expires.
 
 ## See also
 
