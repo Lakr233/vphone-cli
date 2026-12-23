@@ -123,6 +123,14 @@ enum VPhoneHostKeyEvents {
     }
 
     private static func send(_ type: NSEvent.EventType, keyCode: UInt16, flags: NSEvent.ModifierFlags, in window: NSWindow) {
+        // The characters the Mac's keyboard layout gives the key: the menus
+        // match on them.
+        let typed = type == .flagsChanged ? nil : CGEvent(
+            keyboardEventSource: nil, virtualKey: keyCode, keyDown: type == .keyDown,
+        ).flatMap { event in
+            event.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
+            return NSEvent(cgEvent: event)
+        }
         guard let view = window.firstResponder as? VPhoneVirtualMachineView ?? window.contentView?.firstVMView,
               let event = NSEvent.keyEvent(
                   with: type,
@@ -131,8 +139,8 @@ enum VPhoneHostKeyEvents {
                   timestamp: ProcessInfo.processInfo.systemUptime,
                   windowNumber: window.windowNumber,
                   context: nil,
-                  characters: "",
-                  charactersIgnoringModifiers: "",
+                  characters: typed?.characters ?? "",
+                  charactersIgnoringModifiers: typed?.charactersIgnoringModifiers ?? "",
                   isARepeat: false,
                   keyCode: keyCode,
               ) else { return }

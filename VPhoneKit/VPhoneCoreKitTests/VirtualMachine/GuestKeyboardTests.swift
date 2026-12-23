@@ -125,7 +125,11 @@ struct GuestKeyboardTests {
     @Test
     func `every key a US or ISO keyboard has reaches the keyboard or vphoned`() {
         for keyCode in VPhoneGuestKeyMap.keyboardUsages.keys {
-            #expect(VPhoneGuestKeyboard.code(forKeyCode: keyCode) != nil, "kVK 0x\(String(keyCode, radix: 16))")
+            #expect(
+                VPhoneGuestKeyboard.code(forKeyCode: keyCode) != nil
+                    || VPhoneGuestKeyMap.usage(forDroppedKeyCode: keyCode) != nil,
+                "kVK 0x\(String(keyCode, radix: 16))",
+            )
         }
         #expect(Set(VPhoneGuestKeyboard.codes.values).count == VPhoneGuestKeyboard.codes.count)
     }

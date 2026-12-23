@@ -136,7 +136,6 @@ public struct VPhoneGuestKeyboard: Sendable {
         0x07: 45, // X
         0x08: 46, // C
         0x09: 47, // V
-        0x0A: 86, // ISO Section -> KEY_102ND
         0x0B: 48, // B
         0x0C: 16, // Q
         0x0D: 17, // W

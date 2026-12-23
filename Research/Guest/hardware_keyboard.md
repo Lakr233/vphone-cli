@@ -89,3 +89,14 @@ Mac:
 Caps Lock is one flags change for each press on the Mac. iOS ignores a press
 of 60 ms, so it is held for 200 ms.
 
+## Keys and layouts
+
+The keyboard carries key positions, not characters, so the guest's own layout
+decides what a key types (Settings, General, Keyboard, Hardware Keyboard).
+`AppleVirtIOInputKeyboard` has no usage for the § key of an ISO keyboard
+(`KEY_102ND`); vphoned sends that one, along with the keys listed in
+[keyboard_event_pipeline.md](keyboard_event_pipeline.md).
+
+The Edit menu's Select All takes Command-A even while nothing answers it, so the
+VM view does, and sends it through vphoned like Copy and Paste.
+

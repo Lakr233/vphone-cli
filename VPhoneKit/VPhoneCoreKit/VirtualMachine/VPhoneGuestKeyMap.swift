@@ -14,7 +14,8 @@
 ///   iPadOS honours from any keyboard service.
 /// - the JIS keys 英数 / かな / ¥ / _ / keypad `,`, which switch the Japanese
 ///   input mode and type their characters;
-/// - Context Menu, Help/Insert, and the volume and mute keys.
+/// - Context Menu, Help/Insert, and the volume and mute keys;
+/// - ISO §, which the guest's VirtIO keyboard driver has no usage for.
 public enum VPhoneGuestKeyMap {
     public struct Usage: Hashable, Sendable {
         public let page: UInt32
@@ -39,6 +40,7 @@ public enum VPhoneGuestKeyMap {
         0x5D: Usage(page: 0x07, usage: 0x89), // JIS ¥ → International3
         0x5E: Usage(page: 0x07, usage: 0x87), // JIS _ → International1
         0x5F: Usage(page: 0x07, usage: 0x85), // JIS keypad , → Keypad Comma
+        0x0A: Usage(page: 0x07, usage: 0x64), // ISO § → Non-US \ and |
         0x6E: Usage(page: 0x07, usage: 0x65), // Context Menu → Application
         0x72: Usage(page: 0x07, usage: 0x49), // Help / Insert → Insert
         0x48: Usage(page: 0x0C, usage: 0xE9), // Volume Up
