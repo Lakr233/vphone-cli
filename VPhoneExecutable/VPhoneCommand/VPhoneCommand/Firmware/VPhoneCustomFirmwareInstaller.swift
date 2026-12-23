@@ -295,8 +295,13 @@ struct VPhoneCustomFirmwareInstaller {
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodSiriSpeech), device.family != .homePod {
             throw ValidationError("The HomePod Siri-speech patch is supported only for a HomePod guest.")
         }
-        if !effectiveEnabled.isDisjoint(with: [FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass, FirmwareGuestSystemPatchSet.homePodAdHocInstall]), device.family != .homePod {
-            throw ValidationError("The HomePod cryptex staging patch is supported only for a HomePod guest.")
+        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodAdHocInstall), device.family != .homePod {
+            throw ValidationError("The HomePod local app signature patch is supported only for a HomePod guest.")
+        }
+        if !effectiveEnabled.isDisjoint(with: [FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass]),
+           !Self.takesTVOSDeveloperImage(device)
+        {
+            throw ValidationError("The tvOS developer image patches are supported only for a HomePod or Apple TV 4K guest.")
         }
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodSoundGlow), device.family != .homePod {
             throw ValidationError("The HomePod Sound Glow patch is supported only for a HomePod guest.")
@@ -2139,7 +2144,7 @@ struct VPhoneCustomFirmwareInstaller {
                 }
             }
         }
-        // HomePod deliberately excludes the iPhone environment. Inject only the
+        // HomePod and Apple TV exclude the iPhone environment. Inject only the
         // cryptex staging compatibility, directly into its platform executable.
         let staging = FirmwareGuestSystemPatchSet.homePodCryptexStaging
         isolate([staging]) {
@@ -2147,21 +2152,21 @@ struct VPhoneCustomFirmwareInstaller {
             let libraryPath = String(library.dropFirst())
             let executable = "usr/libexec/cryptexd"
             if plan?.isEnabled(staging) == true {
-                guard guestDevice.family == .homePod else {
-                    throw ValidationError("HomePod cryptex staging requires a HomePod guest.")
+                guard Self.takesTVOSDeveloperImage(guestDevice) else {
+                    throw ValidationError("tvOS developer image staging requires a HomePod or Apple TV 4K guest.")
                 }
                 let payload = try VPhoneGuestBinaries.resolve((library as NSString).lastPathComponent)
                 try system.replaceFile(libraryPath, fromFileAt: payload, mode: 0o755, owner: Self.guestOwner)
                 try patchMachO(system: system, work: work, path: executable,
                                preserveEntitlements: true, injectedDylibPath: library)
                 live.insert(staging)
-            } else if guestDevice.family == .homePod || priorGuest.contains(staging) {
+            } else if Self.takesTVOSDeveloperImage(guestDevice) || priorGuest.contains(staging) {
                 if try revertMachO(system: system, work: work, path: executable) {
                     print("  [+] \(staging): restored cryptexd from backup")
                 } else if priorGuest.contains(staging) {
                     // Keep the dependency while a patched daemon still needs it.
                     live.insert(staging)
-                    throw ValidationError("HomePod cryptex staging has no cryptexd backup; cannot safely remove its library.")
+                    throw ValidationError("tvOS developer image staging has no cryptexd backup; cannot safely remove its library.")
                 }
                 try system.removeItem(libraryPath)
             }
@@ -3514,6 +3519,12 @@ struct VPhoneCustomFirmwareInstaller {
         CustomFirmwarePostRestoreDeviceTree.foldableVMSubtypes.keys.contains(device.deviceClass.uppercased())
     }
 
+    /// A guest that takes the tvOS developer image and can load the arm64e
+    /// cryptexd library: a HomePod, or an Apple TV other than the HD.
+    static func takesTVOSDeveloperImage(_ device: VPhoneGuestDevice) -> Bool {
+        device.family == .homePod || (device.family == .appleTV && !device.hasPlainArm64Userland)
+    }
+
     /// Idempotent dyld patches whose receipts cannot identify stale implementations.
     private static let dyldPatchesRerunWhenLive: Set<String> = [
         "dyld-boot-maxslide",
@@ -4815,14 +4826,16 @@ struct VPhoneCustomFirmwareInstaller {
                 repairGroup.append((FirmwareGuestSystemPatchSet.prebootIPhoneProduct, "patch-dt-iphone-product", [boardDeviceTree.path]))
             }
         }
+        if Self.takesTVOSDeveloperImage(guestDevice),
+           plan != nil || priorGuest.contains(FirmwareGuestSystemPatchSet.homePodCryptexClass)
+        {
+            repairGroup.append((FirmwareGuestSystemPatchSet.homePodCryptexClass, "patch-dt-homepod-cryptex-class", []))
+        }
         if guestDevice.family == .homePod {
             // Keep the repair in the inverse composition even with no donor
             // when it is off: restoring the clean backup needs no source tree.
             if enabled(FirmwareGuestSystemPatchSet.homePodAudioProduct), boardDeviceTree == nil {
                 throw ValidationError("HomePod audio identity needs its original donor device tree.")
-            }
-            if plan != nil || priorGuest.contains(FirmwareGuestSystemPatchSet.homePodCryptexClass) {
-                repairGroup.append((FirmwareGuestSystemPatchSet.homePodCryptexClass, "patch-dt-homepod-cryptex-class", []))
             }
             repairGroup.append((FirmwareGuestSystemPatchSet.homePodAudioProduct, "patch-dt-homepod-audio-product",
                                 boardDeviceTree.map { [$0.path] } ?? []))

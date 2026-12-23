@@ -579,7 +579,7 @@ struct VPhoneCustomFirmwarePatchVisionOSVirtualProductCommand: ParsableCommand {
 struct VPhoneCustomFirmwarePatchHomePodCryptexClassCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "patch-dt-homepod-cryptex-class",
-        abstract: "Give a HomePod device tree its native Cryptex product class",
+        abstract: "Give a HomePod or Apple TV 4K device tree its native Cryptex product class",
     )
     @Argument(transform: URL.init(fileURLWithPath:)) var deviceTree: URL
     @Flag(name: .customLong("dry-run")) var dryRun = false

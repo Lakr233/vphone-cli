@@ -316,9 +316,10 @@ extension DeviceTreePatcher {
     /// AppleImage4's uint32 identity callback reads this exact four-byte
     /// property from /product. The research kernel's iOS value rejects a tvOS
     /// DDI's signed CLAS before APFS can mount it. Keep equality verification
-    /// and supply the native HomePod class instead. See developer_disk_images.md.
+    /// and supply the native tvOS class instead, which HomePod and Apple TV
+    /// share. See developer_disk_images.md.
     static func presentHomePodCryptexClass(in root: DTNode) throws -> (before: Data?, after: Data)? {
-        try requireHomePodMini(root)
+        try requireModel(root, oneOf: ["AudioAccessory5,1", "AppleTV14,1", "AppleTV18,1"], for: "tvOS cryptex class")
         let product = try child(of: root, named: "product")
         let values = product.properties.filter { $0.name == "cryptex1-product-class" }
         guard values.count <= 1 else {
@@ -362,11 +363,15 @@ extension DeviceTreePatcher {
     }
 
     private static func requireHomePodMini(_ root: DTNode) throws {
+        try requireModel(root, oneOf: ["AudioAccessory5,1"], for: "HomePod audio product")
+    }
+
+    private static func requireModel(_ root: DTNode, oneOf expected: [String], for purpose: String) throws {
         let models = root.properties.filter { $0.name == "model" }
         guard models.count == 1, let model = models.first, model.flags == 0,
-              String(decoding: model.value.prefix { $0 != 0 }, as: UTF8.self) == "AudioAccessory5,1"
+              expected.contains(String(decoding: model.value.prefix { $0 != 0 }, as: UTF8.self))
         else {
-            throw PatcherError.invalidFormat("HomePod audio product: expected the AudioAccessory5,1 board tree")
+            throw PatcherError.invalidFormat("\(purpose): expected the \(expected.joined(separator: " or ")) board tree")
         }
     }
 

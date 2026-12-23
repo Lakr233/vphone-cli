@@ -189,6 +189,8 @@ public enum FirmwareGuestPatchResolution {
         FirmwareGuestSystemPatchSet.tvSetupFocus,
         FirmwareGuestSystemPatchSet.tvLocalActivation,
         FirmwareGuestSystemPatchSet.tvLegacySetup,
+        FirmwareGuestSystemPatchSet.homePodCryptexStaging,
+        FirmwareGuestSystemPatchSet.homePodCryptexClass,
         "system-launchdaemons-boot-environment",
         "system-launchd-boot-jetsam_panic_guard_bypass",
     ]).union(FirmwarePatchSetCatalog.tvOS27UserlandPatches)
