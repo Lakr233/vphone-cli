@@ -88,6 +88,19 @@ extension VPhoneVirtualMachineWindowController {
             }
             x = button.frame.maxX + Self.titlebarSpacing
         }
+        hideUnreadableTitle(room: window.frame.width - titleTrailingInset - x)
+    }
+
+    /// The least of a name that still says something: a few letters and "…".
+    static let minimumTitleWidth: CGFloat = 40
+
+    /// A small window has no title rather than one of "…" alone. The Window
+    /// menu and accessibility have the window's own.
+    private func hideUnreadableTitle(room: CGFloat) {
+        guard let titleLabel, let subtitleLabel else { return }
+        let isReadable = room >= Self.minimumTitleWidth || room >= titleLabel.intrinsicContentSize.width
+        titleLabel.isHidden = !isReadable
+        subtitleLabel.isHidden = !isReadable || subtitleLabel.stringValue.isEmpty
     }
 
     /// The window's own title would sit AppKit's wider gap after the buttons,
@@ -112,7 +125,9 @@ extension VPhoneVirtualMachineWindowController {
             label.lineBreakMode = .byTruncatingTail
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
+        titleLabel = title
         subtitleLabel = subtitle
+        titleTrailingInset = trailingInset
 
         let stack = NSStackView(views: [title, subtitle])
         stack.orientation = .vertical
@@ -125,6 +140,7 @@ extension VPhoneVirtualMachineWindowController {
             stack.trailingAnchor.constraint(lessThanOrEqualTo: frame.trailingAnchor, constant: -trailingInset),
             stack.centerYAnchor.constraint(equalTo: zoom.centerYAnchor),
         ])
+        placeWindowButtons()
     }
 
     /// At once, not at the next status poll: a captured mouse is said there.
@@ -161,11 +177,10 @@ extension VPhoneVirtualMachineWindowController {
         let subtitle = parts.joined(separator: " - ")
         if window.subtitle != subtitle {
             window.subtitle = subtitle
+            subtitleLabel?.stringValue = subtitle
             // AppKit lays out the window buttons for it, and drops a new place
             // for a button until it is done.
             placeWindowButtons()
-            subtitleLabel?.stringValue = subtitle
-            subtitleLabel?.isHidden = subtitle.isEmpty
         }
     }
 

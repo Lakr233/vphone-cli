@@ -19,7 +19,10 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     var homeButtonHoldsInGuest = false {
         didSet { applyHomeButtonHold() }
     }
+    var titleLabel: NSTextField?
     var subtitleLabel: NSTextField?
+    /// The room the title leaves free at the window's right edge.
+    var titleTrailingInset: CGFloat = 0
     /// Set while `VPhoneVirtualMachine.pause()` holds the guest: the VM view
     /// takes no input and dims, and the subtitle says so first.
     var isGuestPaused = false {

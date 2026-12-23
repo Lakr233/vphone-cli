@@ -227,15 +227,22 @@ struct MachineWindowTests {
         precondition(close(title.midY, windowButtons(window)[0].midY, within: 1))
     }
 
-    /// A name too long for the window ends before the buttons.
+    /// A name too long for the window ends before the buttons, and is gone
+    /// where only its "…" would be left. The window keeps it.
     @MainActor
     static func testNarrowWindow() {
         for machine in [Machine.duo, .watch] {
             let opened = open(machine, name: "A machine with a name that is much too long for its window")
             defer { opened.close() }
-            for width in [300, 200] as [CGFloat] {
+            for width in [300, 150, 215] as [CGFloat] {
                 opened.window.setFrame(NSRect(origin: opened.window.frame.origin, size: NSSize(width: width, height: 400)), display: true)
                 settle()
+                for label in [opened.controller.titleLabel!, opened.controller.subtitleLabel!] {
+                    precondition(label.isHidden == (width == 150), "\(machine.name) at \(width): \(label.stringValue)")
+                    precondition(label.isHidden || label.frame.width >= 30, "\(machine.name) at \(width): \(label.frame)")
+                }
+                precondition(opened.window.title.hasSuffix("its window"))
+                guard width != 150 else { continue }
                 let title = frameInWindow(opened.controller.subtitleLabel!.superview!)
                 let button = frameInWindow(opened.controller.homeButton!), zoom = windowButtons(opened.window)[2]
                 precondition(title.minX > zoom.maxX && title.maxX < button.minX, "\(machine.name) at \(width): \(title), \(button)")
