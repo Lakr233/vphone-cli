@@ -34,7 +34,7 @@ vphone-cli vm snapshot delete myphone clean
 | 保存されるもの | 理由 |
 | --- | --- |
 | ディスクイメージ（`Disk.img`） | ゲストのシステムとデータ |
-| `SEPStorage`、`nvram.bin` | Secure Enclave の状態とブートチェーンの NVRAM。ディスクと一致している必要があります |
+| `SEPStorage`、`nvram.bin` | Secure Enclave の状態、およびブートファームウェアとゲストの NVRAM。ディスクと一致している必要があります |
 | `PatchReceipt.plist` | ゲストで有効になっているパッチ |
 | `restore-info.json` | ディスク上の iOS のバージョンと、`cfw install` が完了したかどうか |
 
