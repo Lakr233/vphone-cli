@@ -651,6 +651,40 @@
         }
       }
     },
+    "%@ must contain a valid JSON value." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ must contain a valid JSON value."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ には有効な JSON 値を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에는 유효한 JSON 값을 입력하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ phải chứa một giá trị JSON hợp lệ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 必须是有效的 JSON 值。"
+          }
+        }
+      }
+    },
     "%@ used of %@ (%@)" : {
       "localizations" : {
         "en" : {
@@ -2598,6 +2632,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "所有键"
+          }
+        }
+      }
+    },
+    "Allow camera access for vphone-launchpad in System Settings → Privacy & Security → Camera." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow camera access for vphone-launchpad in System Settings → Privacy & Security → Camera."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「システム設定」→「プライバシーとセキュリティ」→「カメラ」で vphone-launchpad にカメラへのアクセスを許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 vphone-launchpad의 카메라 접근을 허용하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy cho phép vphone-launchpad truy cập camera trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Camera."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“系统设置”→“隐私与安全性”→“摄像头”中允许 vphone-launchpad 访问摄像头。"
           }
         }
       }
@@ -5512,6 +5580,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更改次数"
+          }
+        }
+      }
+    },
+    "Change submitted, but could not confirm it: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change submitted, but could not confirm it: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更を送信しましたが、反映を確認できませんでした: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경 사항을 제출했지만 적용되었는지 확인할 수 없습니다: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã gửi thay đổi nhưng không thể xác nhận: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已提交更改，但无法确认是否生效：%@"
           }
         }
       }
@@ -10734,6 +10836,40 @@
         }
       }
     },
+    "Distance simulation is unavailable in this guest environment." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Distance simulation is unavailable in this guest environment."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このゲスト環境では距離のシミュレーションを利用できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 게스트 환경에서는 거리 시뮬레이션을 사용할 수 없습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể mô phỏng khoảng cách trong môi trường máy khách này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此客户机环境中无法使用距离模拟。"
+          }
+        }
+      }
+    },
     "External Display" : {
       "localizations" : {
         "en" : {
@@ -11898,6 +12034,40 @@
         }
       }
     },
+    "Enter a Boolean value." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a Boolean value."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "真偽値を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "불리언 값을 입력하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy nhập một giá trị Boolean."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入布尔值。"
+          }
+        }
+      }
+    },
     "Enter a URL to open on the guest." : {
       "localizations" : {
         "en" : {
@@ -12064,6 +12234,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "浮点数值请输入有限数字。"
+          }
+        }
+      }
+    },
+    "Enter a finite number using a period as the decimal separator." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a finite number using a period as the decimal separator."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小数点にピリオドを使って、有限の数値を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "소수점으로 마침표를 사용하여 유한한 숫자를 입력하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy nhập một số hữu hạn, dùng dấu chấm làm dấu thập phân."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入有限的数字，并使用句点作为小数点。"
           }
         }
       }
@@ -12271,6 +12475,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "整数值请输入整数。"
+          }
+        }
+      }
+    },
+    "Enter a whole number within the 64-bit range." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a whole number within the 64-bit range."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "64 ビットの範囲内の整数を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "64비트 범위의 정수를 입력하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy nhập một số nguyên trong phạm vi 64 bit."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入 64 位范围内的整数。"
           }
         }
       }
@@ -13920,6 +14158,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "客户机剪贴板"
+          }
+        }
+      }
+    },
+    "Guest default" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guest default"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストのデフォルト"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 기본값"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mặc định của máy khách"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机默认"
           }
         }
       }
@@ -20912,6 +21184,40 @@
         }
       }
     },
+    "Open Flat" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Flat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "平らに開いた状態"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "평평하게 열림"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở phẳng hoàn toàn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完全展平"
+          }
+        }
+      }
+    },
     "Open URL" : {
       "localizations" : {
         "en" : {
@@ -21506,6 +21812,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Panic"
+          }
+        }
+      }
+    },
+    "Partially Open" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partially Open"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部開いた状態"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 열림"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở một phần"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分展开"
           }
         }
       }
@@ -25122,6 +25462,40 @@
         }
       }
     },
+    "Reset %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ をリセットしました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@을(를) 재설정했습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã đặt lại %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已重置 %@。"
+          }
+        }
+      }
+    },
     "Reset Environment Simulation" : {
       "localizations" : {
         "zh-Hans" : {
@@ -26456,6 +26830,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行中，PID %1$lld"
+          }
+        }
+      }
+    },
+    "Saved %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を保存しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@을(를) 저장했습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã lưu %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已存储 %@。"
           }
         }
       }
@@ -29745,6 +30153,74 @@
         }
       }
     },
+    "SoundBoard did not return a user defaults list." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard did not return a user defaults list."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard がユーザデフォルトの一覧を返しませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard가 사용자 기본값 목록을 반환하지 않았습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard không trả về danh sách giá trị mặc định của người dùng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard 未返回用户默认设置列表。"
+          }
+        }
+      }
+    },
+    "SoundBoard has not reported the requested change. Refresh to check its current value." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard has not reported the requested change. Refresh to check its current value."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard から変更の反映が報告されていません。更新して現在の値を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard에서 요청한 변경 사항을 아직 보고하지 않았습니다. 새로 고침하여 현재 값을 확인하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard chưa báo cáo thay đổi đã yêu cầu. Hãy làm mới để kiểm tra giá trị hiện tại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard 尚未报告所请求的更改。请刷新以查看当前值。"
+          }
+        }
+      }
+    },
     "SoundBoard Reply" : {
       "localizations" : {
         "zh-Hans" : {
@@ -29769,6 +30245,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Phản hồi của SoundBoard"
+          }
+        }
+      }
+    },
+    "SoundBoard returned missing or duplicate default metadata." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard returned missing or duplicate default metadata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard が返したデフォルトの情報に欠落または重複があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard가 반환한 기본값 정보가 누락되었거나 중복되었습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thông tin về giá trị mặc định do SoundBoard trả về bị thiếu hoặc trùng lặp."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard 返回的默认设置信息缺失或重复。"
           }
         }
       }
@@ -32041,6 +32551,40 @@
         }
       }
     },
+    "The guest agent does not expose SoundBoard debugging. Update the guest environment to use these controls." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The guest agent does not expose SoundBoard debugging. Update the guest environment to use these controls."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このゲストエージェントは SoundBoard のデバッグに対応していません。これらのコントロールを使うには、ゲスト環境をアップデートしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 게스트 에이전트는 SoundBoard 디버깅을 지원하지 않습니다. 이 컨트롤을 사용하려면 게스트 환경을 업데이트하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tác nhân máy khách này không hỗ trợ gỡ lỗi SoundBoard. Hãy cập nhật môi trường máy khách để dùng các điều khiển này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机代理不支持 SoundBoard 调试。请更新客户机环境以使用这些控制项。"
+          }
+        }
+      }
+    },
     "The guest agent is not connected. Wait for it to connect, then try again." : {
       "localizations" : {
         "en" : {
@@ -32143,6 +32687,40 @@
         }
       }
     },
+    "The guest did not confirm the distance change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The guest did not confirm the distance change."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストが距離の変更を確認しませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트가 거리 변경을 확인하지 않았습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy khách không xác nhận thay đổi khoảng cách."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机未确认距离更改。"
+          }
+        }
+      }
+    },
     "The guest did not respond. Check that the guest agent is connected, then try again." : {
       "localizations" : {
         "en" : {
@@ -32235,6 +32813,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "客户机的 CrashReporter 和 DiagnosticReports 中没有报告。"
+          }
+        }
+      }
+    },
+    "The guest has not applied the requested distance detail level." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The guest has not applied the requested distance detail level."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストは指定した距離の詳細レベルを適用していません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트가 요청한 거리 세부 수준을 적용하지 않았습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy khách chưa áp dụng mức chi tiết theo khoảng cách đã yêu cầu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机尚未应用所请求的距离细节级别。"
           }
         }
       }
@@ -32500,6 +33112,40 @@
         }
       }
     },
+    "The guest reported a different distance override." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The guest reported a different distance override."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストが別の距離の上書き設定を報告しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트가 다른 거리 재정의를 보고했습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy khách báo cáo một thiết lập ghi đè khoảng cách khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机报告了不同的距离覆盖设置。"
+          }
+        }
+      }
+    },
     "The guest reported no IPv4 or IPv6 addresses." : {
       "localizations" : {
         "ja" : {
@@ -32592,6 +33238,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "客户机已响应。"
+          }
+        }
+      }
+    },
+    "The guest returned an invalid distance state." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The guest returned an invalid distance state."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストが無効な距離の状態を返しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트가 잘못된 거리 상태를 반환했습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy khách trả về trạng thái khoảng cách không hợp lệ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机返回的距离状态无效。"
+          }
+        }
+      }
+    },
+    "The guest returned inconsistent distance state." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The guest returned inconsistent distance state."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストが返した距離の状態に矛盾があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트가 반환한 거리 상태가 서로 맞지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy khách trả về trạng thái khoảng cách không nhất quán."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机返回的距离状态不一致。"
           }
         }
       }
@@ -32847,6 +33561,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ 的网络策略未更改。请重新打开该 App 后重试。"
+          }
+        }
+      }
+    },
+    "The number is outside the supported range." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The number is outside the supported range."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数値が対応範囲外です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "숫자가 지원되는 범위를 벗어났습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Số nằm ngoài phạm vi được hỗ trợ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数字超出支持的范围。"
           }
         }
       }
@@ -33134,6 +33882,74 @@
         }
       }
     },
+    "The value is above the maximum of %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The value is above the maximum of %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "値が最大値 %@ を上回っています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "값이 최댓값 %@보다 큽니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giá trị lớn hơn mức tối đa là %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该值大于最大值 %@。"
+          }
+        }
+      }
+    },
+    "The value is below the minimum of %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The value is below the minimum of %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "値が最小値 %@ を下回っています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "값이 최솟값 %@보다 작습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giá trị nhỏ hơn mức tối thiểu là %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该值小于最小值 %@。"
+          }
+        }
+      }
+    },
     "The value is stored as its UTF-8 bytes." : {
       "localizations" : {
         "en" : {
@@ -33255,6 +34071,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此 App 没有数据容器。"
+          }
+        }
+      }
+    },
+    "This firmware's value type is not supported by the editor." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This firmware's value type is not supported by the editor."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファームウェアの値の型は、エディタで対応していません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 펌웨어의 값 유형은 편집기에서 지원하지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trình chỉnh sửa không hỗ trợ kiểu giá trị này của firmware."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑器不支持此固件的值类型。"
           }
         }
       }
@@ -35997,6 +36847,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法载入此报告。请检查连接，然后重试。"
+          }
+        }
+      }
+    },
+    "Unable to open the folder “%@” on this Mac. Choose another location, then try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to open the folder “%@” on this Mac. Choose another location, then try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac でフォルダ「%@」を開けません。別の場所を選択してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac에서 “%@” 폴더를 열 수 없습니다. 다른 위치를 선택한 후 다시 시도하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể mở thư mục “%@” trên máy Mac này. Hãy chọn vị trí khác, rồi thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在这台 Mac 上打开文件夹“%@”。请选择其他位置，然后重试。"
           }
         }
       }

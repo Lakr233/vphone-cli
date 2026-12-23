@@ -1,7 +1,8 @@
 #!/bin/zsh
 # vphone-tier: build
 # Builds the machine window's menus against stand-ins for the VM and the guest
-# connection, then checks their rows, shortcuts and titles in every language.
+# connection, then checks their rows, shortcuts and titles, and the texts of the
+# windows they open, in every language.
 set -euo pipefail
 
 tests="${0:a:h}"
@@ -54,12 +55,12 @@ $swift -I "$temporary" -L "$temporary" -lVPhoneCoreKit -o "$contents/MacOS/MenuT
     "$ui/GuestCommunication/VPhoneBootstrapPackagesStatus.swift" \
     "$ui/UserInterface/Panels/Controls/VPhoneVisionOSImmersionModel.swift" \
     "$ui/VirtualMachine/VPhoneFrameRateDisplay.swift" "$ui/VirtualMachine/DeviceFrame/VPhoneDeviceFrameDisplay.swift" \
-    "$temporary/Extracted.swift" "$tests/MenuStandIns.swift" "$tests/MenuTests.swift"
+    "$temporary/Extracted.swift" "$tests"/{MenuStandIns,MenuTests,SourceTexts,WindowTexts}.swift
 
 vision="$(/usr/bin/awk '/static let visionOSCapabilities = \[/ { copying=1; next } copying && /\]/ { exit } copying' \
     "$repo/VPhoneDaemon/Daemon/GuestRuntimePlatform.swift" | /usr/bin/tr -d ' "\n')"
 failed=0
 for language in en zh-Hans ja ko vi; do
-    "$contents/MacOS/MenuTests" "$catalog" "$vision" -AppleLanguages "($language)" || failed=1
+    "$contents/MacOS/MenuTests" "$catalog" "$vision" "$ui/UserInterface" -AppleLanguages "($language)" || failed=1
 done
 exit $failed

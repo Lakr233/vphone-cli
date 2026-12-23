@@ -3,6 +3,7 @@ import VPhoneCoreKit
 
 // Builds the machine window's real menus for one guest of every family, in the
 // language the process is started with, and checks their shape and titles.
+// The texts of the windows they open are checked in the sources (WindowTexts).
 // run-menu-tests.sh starts it once for each language.
 
 // MARK: - Guests
@@ -95,25 +96,41 @@ private let capabilityOfAction: [String: String] = [
 // MARK: - Titles
 
 /// Whether a title came from the string catalog in the language of this run.
-private struct Translations {
+struct Translations {
     /// Names, and words a language took over as they are: their entry may repeat
     /// the English text.
-    static let names: Set<String> = ["Ping", "UDID", "Apple Park (Cupertino)", "Apple TV Remote", "Camera"]
+    static let names: Set<String> = [
+        "Ping", "UDID", "Apple Park (Cupertino)", "Apple TV Remote", "Camera",
+        "Bundle ID", "HomePod", "JSON", "Mach-O", "PID", "PPID", "Panic", "Return", "SDK", "Siri", "Stackshot", "Tab", "URL", "Wi-Fi",
+        "jbroot", "roothide", "rootless",
+    ]
+
+    /// The same for one language.
+    static let borrowed: [String: Set<String>] = [
+        "zh-Hans": ["App", "Bundle"],
+        "ja": ["App", "Null", "OK"],
+        "ko": ["Null"],
+        "vi": ["Boolean", "Bundle", "Home", "Internet", "Null", "OK", "Terminal"],
+    ]
 
     let language: String
     private var titles: Set<String> = []
+    /// The translated keys, every value in them written as `%@`.
+    private var keys: Set<String> = []
     private var patterns: [NSRegularExpression] = []
 
     init(catalog: URL, language: String) throws {
         self.language = language
         let root = try JSONSerialization.jsonObject(with: Data(contentsOf: catalog)) as? [String: Any]
+        let names = Self.names.union(Self.borrowed[language] ?? [])
         for (key, entry) in root?["strings"] as? [String: [String: Any]] ?? [:] {
             let unit = ((entry["localizations"] as? [String: Any])?[language] as? [String: Any])?["stringUnit"] as? [String: String]
             // English is the source, so it may leave its own text out.
             guard let value = unit?["value"] ?? (language == "en" ? key : nil) else { continue }
             // An entry that only repeats the English text is not a translation.
-            guard language == "en" || value != key || Self.names.contains(key) else { continue }
+            guard language == "en" || value != key || names.contains(key) else { continue }
             titles.insert(value)
+            keys.insert(Self.normalized(key))
             guard value.contains("%") else { continue }
             let pattern = NSRegularExpression.escapedPattern(for: value)
                 .replacingOccurrences(of: #"%(\d+\\\$)?(@|l*d|l*u)"#, with: "(.+)", options: .regularExpression)
@@ -122,6 +139,15 @@ private struct Translations {
             guard pattern.replacingOccurrences(of: "(.+)", with: "").contains(where: \.isLetter) else { continue }
             try patterns.append(NSRegularExpression(pattern: "^\(pattern)$"))
         }
+    }
+
+    /// Whether a text of the sources has a translation.
+    func translate(_ key: String) -> Bool {
+        keys.contains(Self.normalized(key))
+    }
+
+    private static func normalized(_ key: String) -> String {
+        key.replacing(/%(?:\d+\$)?(?:@|l*[du])/, with: "%@").replacing("%%", with: "%")
     }
 
     func contain(_ title: String) -> Bool {
@@ -161,6 +187,8 @@ struct MenuTests {
                 checkShortcuts(place)
             }
         }
+        failures += try WindowTexts.failures(in: URL(fileURLWithPath: arguments[3]), translations: translations)
+            .map { "\(translations.language) \($0)" }
         for failure in failures { print("FAIL \(failure)") }
         print(failures.isEmpty ? "menus: ok (\(translations.language))" : "menus: \(failures.count) failures (\(translations.language))")
         exit(failures.isEmpty ? 0 : 1)
