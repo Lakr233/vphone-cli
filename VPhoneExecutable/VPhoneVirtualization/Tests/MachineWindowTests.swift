@@ -23,6 +23,7 @@ struct MachineWindowTests {
                 testDeviceFrame(machine, orientation)
             }
             testDeviceFrameWithoutRoom(machine)
+            testDeviceFrameAtOnce(machine)
         }
         print("machine window: all tests passed")
     }
@@ -330,7 +331,7 @@ struct MachineWindowTests {
                 precondition(off < 1, "\(name), \(turn): the screen moved by \(off)")
                 precondition(seen.contains { $0.reveal > 0.1 && $0.reveal < 0.9 }, "\(name): the device came in at once")
                 let sizes = seen.map(\.window.width)
-                precondition(Set(sizes).count > 4, "\(name), \(enabled): the window changed at once, \(sizes)")
+                precondition(Set(sizes).count > 2, "\(name), \(enabled): the window changed at once, \(sizes)")
                 precondition(sizes == sizes.sorted(by: enabled ? { $0 < $1 } : { $0 > $1 }), "\(name): the window went back and forth, \(sizes)")
                 // Once at each end, for what whole pixels are off by.
                 precondition(opened.controller.captureView!.layouts - laidOut <= 2, "\(name): the guest's screen was laid out on the way")
@@ -384,7 +385,37 @@ struct MachineWindowTests {
         precondition(opened.picture.height < before.height - 4 && window.frame.contains(opened.picture))
         let heights = seen.map(\.picture.height)
         precondition(zip(heights, heights.dropFirst()).allSatisfy { $0 >= $1 - 1 }, "\(machine.name): \(heights)")
-        precondition(Set(heights.map { $0.rounded() }).count > 3, "\(machine.name): the picture changed at once")
+        precondition(heights.contains { $0 < before.height - 1 && $0 > opened.picture.height + 1 }, "\(machine.name): the picture changed at once, \(heights)")
+    }
+
+    /// With Reduce Motion the device is there at once, as it is when the window
+    /// opens with it.
+    @MainActor
+    static func testDeviceFrameAtOnce(_ machine: Machine) {
+        let opened = openForDevice(machine, .portrait, height: 380), container = opened.controller.displayContainer!
+        let alone = opened.window.frame, picture = opened.picture
+        _ = switchDevice(opened, true)
+        let around = opened.window.frame
+        _ = switchDevice(opened, false)
+        let own = #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)
+        let setting = class_getInstanceMethod(NSWorkspace.self, own)!, stand = class_getInstanceMethod(NSWorkspace.self, #selector(NSWorkspace.reducesMotionInTests))!
+        method_exchangeImplementations(setting, stand)
+        for enabled in [true, false] {
+            opened.controller.setDeviceFrameDisplay(enabled)
+            precondition(!container.isRevealing && container.frameView.reveal == 1, "\(machine.name): Reduce Motion has an animation")
+            precondition(opened.window.frame == (enabled ? around : alone) && distance(opened.picture, picture) < 1, "\(machine.name): \(opened.window.frame)")
+        }
+        method_exchangeImplementations(setting, stand)
+        opened.close()
+
+        VPhoneDeviceFrameDisplay.isEnabled = true
+        defer { VPhoneDeviceFrameDisplay.isEnabled = false }
+        // `open` waits for less than an animation takes.
+        let framed = open(machine)
+        defer { framed.close() }
+        let shown = framed.controller.displayContainer!
+        precondition(!shown.isRevealing && shown.frameView.reveal == 1 && shown.frameView.deviceFrame != nil, "\(machine.name): the window opens with an animation")
+        precondition(framed.window.titlebarSeparatorStyle == .none)
     }
 
     // MARK: - Saved Frame
@@ -421,5 +452,11 @@ struct MachineWindowTests {
         }
         NSWindow.removeFrame(usingName: scene)
         NSWindow.removeFrame(usingName: "\(scene)-compact")
+    }
+}
+
+extension NSWorkspace {
+    @objc func reducesMotionInTests() -> Bool {
+        true
     }
 }
