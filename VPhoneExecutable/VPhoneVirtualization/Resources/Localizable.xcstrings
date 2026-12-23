@@ -13052,6 +13052,34 @@
         }
       }
     },
+    "Fold Posture: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "折叠姿态：%@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "折りたたみの姿勢: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "접힘 자세: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tư thế gập: %@"
+          }
+        }
+      }
+    },
     "Fold Posture" : {
       "localizations" : {
         "zh-Hans" : {
