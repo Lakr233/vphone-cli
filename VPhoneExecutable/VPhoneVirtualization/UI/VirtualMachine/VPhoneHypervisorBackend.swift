@@ -206,7 +206,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.vsock_control_sock = own(controlSockPath)
         cfg.vsock_camera_sock = own(cameraSockPath)
         cfg.mac_address = own(macAddress)
-        cfg.boot_args = nil
+        cfg.boot_args = own(VPhoneHypervisorBootPlanner.bootArguments(for: bundle, isDFU: options.isDFU))
         cfg.ecid = ecid
         cfg.cpu_count = UInt32(max(1, min(options.cpuCount, 8)))
         cfg.memory_bytes = options.memorySize

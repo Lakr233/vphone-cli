@@ -485,6 +485,52 @@ public enum VPhoneHypervisorBootPlanner {
         return FileManager.default.isReadableFile(atPath: fallback.path) ? fallback : nil
     }
 
+    // MARK: - Boot Arguments
+
+    /// Kernel arguments a guest needs because its userland is not the release
+    /// its cloudOS kernel belongs to. Empty when it needs none.
+    ///
+    /// A restore boots through iBEC and LLB, which carry them in their patched
+    /// boot-args string; a direct boot runs neither and adds them to its own line.
+    ///
+    /// - iOS 16 to 18: `if_attach_nx=0x3` keeps Network.framework on BSD sockets.
+    ///   It cannot use the newer kernel's Skywalk channels: every program that
+    ///   opens a connection would crash in `os_channel_create_extended`.
+    /// - visionOS 26.4 on cloudOS 26.4, the tested pair: `ool_port_array_enforced=0`
+    ///   is the default of the XR kernel. Its communications services send
+    ///   descriptors the cloudOS default rejects.
+    public static func compatibilityBootArguments(for guest: VPhoneGuestDevice, iOS: String?, cloudOS: String?) -> String {
+        /// `26.4.0` and `26.4` are one release.
+        func release(_ version: String?) -> [Int] {
+            var numbers = (version ?? "").split(separator: ".").map { Int($0) ?? -1 }
+            while numbers.last == 0 { numbers.removeLast() }
+            return numbers
+        }
+        if let major = release(iOS).first, (16 ... 18).contains(major) {
+            return "if_attach_nx=0x3"
+        }
+        if guest.family == .vision, release(iOS) == [26, 4], release(cloudOS) == [26, 4] {
+            return "ool_port_array_enforced=0"
+        }
+        return ""
+    }
+
+    /// What a direct boot of `bundle` adds to the kernel's default line, by the
+    /// versions the machine was restored with. Nil leaves that line as it is:
+    /// for a guest that needs nothing, for DFU, where iBoot builds the line, and
+    /// when no version is recorded.
+    public static func bootArguments(for bundle: VPhoneBundle, isDFU: Bool) -> String? {
+        guard !isDFU else { return nil }
+        guard let restored = VPhoneRestoreInfo.load(fromBundle: bundle) else {
+            print("[vphone] No restored version is recorded for this machine; its kernel starts with the default boot arguments")
+            return nil
+        }
+        let arguments = compatibilityBootArguments(
+            for: bundle.manifest.guestDevice, iOS: restored.ios.version, cloudOS: restored.cloudOS.version,
+        )
+        return arguments.isEmpty ? nil : arguments
+    }
+
     // MARK: - Preboot Staging
 
     private struct ComponentSpec {
