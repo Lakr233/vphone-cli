@@ -31,7 +31,7 @@ nonisolated enum VPhoneLaunchpadMachineNotice: Equatable, Sendable {
     /// makes way for what the user has to do.
     /// - Parameters:
     ///   - creation: how its creation ended; nil when it was not created in
-    ///     this session, or a maintenance run has repaired it.
+    ///     this session, or what it lacked has been done since.
     ///   - maintenance: how its latest maintenance run ended.
     static func current(
         isDamaged: Bool,

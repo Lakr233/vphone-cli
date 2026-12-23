@@ -39,6 +39,7 @@ case "$1 $2 $3" in
                     waited=$((waited + 1))
                 done
                 ;;
+            *) while [ -e "$library/$3/stays" ]; do sleep 0.1; done ;;
         esac
         ;;
 esac

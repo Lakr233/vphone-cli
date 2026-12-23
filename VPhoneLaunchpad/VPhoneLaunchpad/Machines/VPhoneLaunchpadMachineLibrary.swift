@@ -249,8 +249,22 @@ final class VPhoneLaunchpadMachineLibrary {
         diskHolders = await Task.detached { Self.diskHolders(paths) }.value
         // A stopped machine's guest boots afresh when it starts again.
         pendingGuestRestarts = pendingGuestRestarts.filter { state(of: $0.key) != .stopped }
+        noteLateFirstBoots()
         await loadBindings(paths)
         refreshDiskUsage()
+    }
+
+    /// Ends the failure of a First Boot whose guest answers after all, whoever
+    /// started the machine.
+    private func noteLateFirstBoots() {
+        for (machine, creation) in creations where creation.awaitsGuest && state(of: machine) == .running {
+            // An answer can take two seconds, which no refresh waits for.
+            Task {
+                if await Task.detached(operation: { VPhoneControlSocket.pingAny(in: machine.url) }).value {
+                    creation.guestAnswered()
+                }
+            }
+        }
     }
 
     /// Every process other than Launchpad holding each machine's disk image,

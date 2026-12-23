@@ -69,6 +69,7 @@ final class NewMachineArgumentsRun {
             await refuse(name, setUp)
         }
         try await names()
+        try await repairs()
 
         try write()
         failures.forEach { print("FAIL \($0)") }
@@ -233,6 +234,69 @@ final class NewMachineArgumentsRun {
         expect(text(log(machine))?.hasPrefix("console") == true, "the console log is gone")
         expect(text(log(neighbour)) == "neighbour", "the deletion took a log of another machine")
         expect(library.actionError == nil, "\(library.actionError?.message ?? "") \(library.actionError?.detail ?? "")")
+    }
+
+    // MARK: - Repairs
+
+    /// What ends the failure of a creation, and what does not.
+    private func repairs() async throws {
+        let folder = work.appendingPathComponent("repairs")
+        func expect(_ isTrue: Bool, _ what: String) {
+            if !isTrue {
+                failures.append("repairs: \(what)")
+            }
+        }
+        func failed(_ name: String, _ state: VPhoneLaunchpadCreationPipeline.PreviewState, bootstrap: Bool = false) throws -> VPhoneLaunchpadCreationPipeline {
+            var options = VPhoneLaunchpadPreview.creationOptions
+            options.libraryRoot = folder.path
+            options.name = name
+            options.installsBootstrap = bootstrap
+            let creation = VPhoneLaunchpadCreationPipeline(options: options, bundles: model.bundles, helper: model.helper, library: library)
+            creation.applyPreview(state)
+            library.applyPreview(creation: creation)
+            try FileManager.default.createDirectory(at: creation.machine.url, withIntermediateDirectories: true)
+            try Data().write(to: creation.machine.url.appendingPathComponent("stays"))
+            try library.bind(creation.machine, VPhoneLaunchpadMachineBinding(bundle: model.bundles.defaultVersion!))
+            return creation
+        }
+        func isForgotten(_ creation: VPhoneLaunchpadCreationPipeline) async throws -> Bool {
+            for _ in 0 ..< 10 where creation.end != nil {
+                await library.refresh()
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            return creation.end == nil
+        }
+
+        let late = try failed("late", .firstBootFailed)
+        await library.start(late.machine)
+        expect(try await !isForgotten(late), "First Boot is forgotten while the guest does not answer")
+        let guest = try GuestStandIn(late.machine)
+        expect(try await isForgotten(late), "First Boot stays failed although the guest answers")
+
+        // The machine still runs: the retry only has to wait for the answer.
+        late.applyPreview(.firstBootFailed)
+        late.start(from: .firstBoot)
+        for _ in 0 ..< 50 where late.isRunning {
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        let launches = try String(contentsOf: folder.appendingPathComponent("calls"), encoding: .utf8).split(separator: "\n").count { $0.contains(" vm launch late ") }
+        expect(late.isFinished && late.failure == nil, "the retry failed: \(late.failure?.message ?? "it still runs")")
+        expect(launches == 1, "the machine was started \(launches) times")
+
+        let bare = try failed("bare", .firstBootFailed, bootstrap: true)
+        await library.start(bare.machine)
+        let bareGuest = try GuestStandIn(bare.machine)
+        expect(try await !isForgotten(bare), "the missing bootstrap is forgotten")
+
+        // Its firmware is in the temporary machine a template is built in.
+        let templated = try failed("templated", .installFailed)
+        _ = try await library.runMaintenance(VPhoneLaunchpadMaintenanceRun(kind: .installCustomFirmware, machine: templated.buildMachine!)) { _ in 0 }
+        expect(templated.end?.result == .failed, "a repair of the temporary machine made the machine asked for")
+
+        for machine in [late.machine, bare.machine] {
+            try FileManager.default.removeItem(at: machine.url.appendingPathComponent("stays"))
+        }
+        withExtendedLifetime([guest, bareGuest]) {}
     }
 
     /// What the stand-in answers to `vm list` for the default library.
