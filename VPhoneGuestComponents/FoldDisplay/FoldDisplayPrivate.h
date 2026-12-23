@@ -36,6 +36,9 @@ id vpReadObjectIvar(id object, const char *name);
 
 void vpInstallInnerRenderDisplay(void);
 void vpTagRenderDisplay(id display, NSString *tagName);
+/// Hands out a render display's CADisplay type and point scale to every
+/// process. Main queue, once the render server lists the display.
+void vpPublishRenderDisplay(id render, NSString *name, unsigned type, unsigned long long pointScale);
 BOOL vpInnerPanelIsActive(void);
 
 // MARK: - FoldDisplayInnerPages.m
@@ -49,6 +52,7 @@ BOOL vpIsInnerDisplay(id display);
 BOOL vpIsInnerDisplayIdentity(id identity);
 void vpInstallExternalDisplay(BOOL serverProcess);
 void vpPrepareExternalRenderDisplays(id server);
+void vpPublishExternalRenderDisplays(void);
 BOOL vpSceneIsOnInnerDisplay(id scene);
 /// The SpringBoard window scene (not an aperture subclass) on the inner
 /// display, or on Main.

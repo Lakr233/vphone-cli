@@ -8,8 +8,9 @@ The existing FoldDisplay injection prepares two named, disabled, untagged
 `CAWindowServerVirtualDisplay` objects during backboardd display detection,
 before SpringBoard starts. An explicit request enables only the selected slot;
 disconnect disables both without destroying their stable identities.
-Named CADisplay overrides classify the selected display as
-wireless (type 2), external, cloning-capable, at 1x for 1080p and 2x for 4K.
+The window server describes both to every process as wireless displays (type 2,
+so external), at 1x for 1080p and 2x for 4K; see "Every process sees an external
+display" below. backboardd and SpringBoard also take them as cloning-capable.
 The render display receives the runtime-resolved AirPlay connection tag, which
 gives ordinary clients a native `AirPlay` display identity.
 After configuration, SpringBoard refreshes the existing external CADisplay
@@ -116,3 +117,48 @@ and one after reconnect. The 4K native configuration uses 1920x1080 points at
 `.vphone-setup/external-display/final-*` files. The user confirmed visible
 external output. No app source changes, test app, or service untrimming was
 needed for this fix.
+
+## Every process sees an external display (2026-12-23)
+
+Up to 3.3.1 connecting the display on iOS 27.2 aborted `contextstored`, four times
+within 15 seconds, until launchd left it down:
+
+```
+*** Assertion failure in SBSExternalDisplayLayout.m:29
+Invalid parameter not satisfying: [identity isExternal]
+```
+
+The way there: FrontBoard's display source reports the connection to every observer
+in every process. In `contextstored` that is UsageTracking's
+`-[USApplicationUsageMonitor displayMonitor:didConnectIdentity:withConfiguration:]`,
+which asks for the layout of each display that connects. `isExternal` of an
+`FBSDisplayIdentity` is `-[CADisplay isExternal]` at its creation, and that is
+nothing but display type 1 or 2.
+
+A `CAWindowServerVirtualDisplay` is type 3. The overrides of `CADisplay` that made
+ours type 2 were installed in backboardd and SpringBoard only, so the same display
+read differently (iOS 27.2, 4K connected):
+
+| | `displayType` | `isExternal` | `pointScale` |
+|---|---|---|---|
+| SpringBoard, with the overrides | 2 | yes | 2 |
+| vphoned, an ordinary process | 3 | no | 1 |
+
+The overrides of type, scale and `isExternal` are gone. backboardd writes the type
+into the window server's display, as it does for the inner panel
+(`vpPublishRenderDisplay`, `FoldDisplayBackboard.m`), and publishes the scale through
+`-[CADisplay setDisplayProperties:]`, once the render server runs and long before a
+display can be connected. Every client copies both with the display's description. The
+display keeps type 2 while it is disconnected; without a tag FrontBoard does not list
+it. If the type could not be written, a request to connect is refused with a reason.
+
+One override stays, `isCloningSupported` in backboardd and SpringBoard: a method of the
+server's display answers it, not a value that could be written.
+
+QuartzCore 27.2 treats type 2 differently from type 3 in two places: display timings
+can be read, and a mirror of another virtual display in an HDR mode is marked. This
+display is neither a mirror nor HDR.
+
+`make -C VPhoneGuestComponents test-external-display` (part of `test-hinge`) runs the
+component against stand-ins for the window server and asks what a process without the
+component sees; with the code of 3.3.1 it fails.
