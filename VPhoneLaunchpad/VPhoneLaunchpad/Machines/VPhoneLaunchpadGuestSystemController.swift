@@ -270,7 +270,7 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
             let failed = (result["failed"] as? [Any])?.count ?? 0
             var note = String(localized: "\(disabled) turned off, \(enabled) turned back on.")
             if failed > 0 {
-                note += " " + String(localized: "\(failed) could not be changed.")
+                note = String(sentences: [note, String(localized: "\(failed) could not be changed.")])
             }
             guest.profileNote = note
             guest.profile = try await VPhoneLaunchpadServiceProfile(library.guestCall(machine, "services.profile"))

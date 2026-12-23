@@ -307,11 +307,13 @@ extension FormHeightRun {
             stage.expect(String(localized: "No Templates"))
             library.applyPreviewTemplates(nil)
             await stage.check("loading")
-            library.applyPreviewTemplates(rest, error: Self.longError)
-            await stage.check("error")
-            stage.expect(String(localized: "Unable to List Templates"))
             library.applyPreviewTemplates(rest, error: "vm template list failed.\nError: the last line says why")
-            await stage.check("short-error")
+            await stage.check("error")
+            stage.expectInSight(String(localized: "Unable to List Templates"))
+            stage.expectInSight(String(localized: "Try Again"))
+            library.applyPreviewTemplates(rest, error: Self.longLog)
+            await stage.check("long-error")
+            stage.expectInSight(String(localized: "Unable to List Templates"))
             stage.expectInSight(String(localized: "Try Again"))
             library.applyPreviewTemplates()
         }
@@ -337,7 +339,11 @@ extension FormHeightRun {
             await stage.check("loading")
             list.error = Self.longError
             await stage.check("error")
-            stage.expect(String(localized: "Try Again"))
+            stage.expectInSight(String(localized: "Try Again"))
+            list.error = Self.longLog
+            await stage.check("long-error")
+            stage.expectInSight(String(localized: "Unable to List Snapshots"))
+            stage.expectInSight(String(localized: "Try Again"))
         }
         await form("snapshots-running", { VPhoneLaunchpadSnapshotsController(model: model, machine: Preview.path("research-01")) }) { stage in
             await stage.check("running")
