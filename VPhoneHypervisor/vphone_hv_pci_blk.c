@@ -645,8 +645,11 @@ int vphone_pci_flush_blk(struct vphone_pci_bus *bus) {
     pthread_mutex_lock(&d->lock);
     int rc = -1;
     if (d->u.blk.engine) {
-        /* Remote nbd:// disks are not supported for local warm snapshots */
-        rc = -1;
+        /* Remote nbd:// / nbd+unix:// disks only flush for warm snapshots when explicitly opted in */
+        extern bool vphone_hv_g_snapshot_external_disk;
+        bool allow_ext = vphone_hv_g_snapshot_external_disk;
+        pthread_mutex_unlock(&d->lock);
+        return allow_ext ? vphone_pci_int_blkio_flush(d) : -1;
     } else if (d->u.blk.fd >= 0) {
         rc = (fcntl(d->u.blk.fd, F_FULLFSYNC) == 0 || fsync(d->u.blk.fd) == 0) ? 0 : -1;
     }

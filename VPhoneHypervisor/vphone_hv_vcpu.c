@@ -578,8 +578,9 @@ int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err
         vphone_hv_set_err(err_buf, err_cap, "empty snapshot dir");
         return -1;
     }
-    if (vphone_hv_g_disk_path && vphone_blkio_is_url(vphone_hv_g_disk_path)) {
-        vphone_hv_set_err(err_buf, err_cap, "warm snapshots are not supported for remote URL disks (nbd://)");
+    if (vphone_hv_g_disk_path && vphone_blkio_is_url(vphone_hv_g_disk_path) && !vphone_hv_g_snapshot_external_disk) {
+        vphone_hv_set_err(err_buf, err_cap,
+                          "warm snapshots are not supported for remote URL disks (nbd://) unless --snapshot-external-disk is set");
         return -1;
     }
     if (vphone_hv_g_virtio_fs_path && vphone_hv_g_virtio_fs_path[0]) {
@@ -646,7 +647,13 @@ int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err
         vphone_hv_set_err(err_buf, err_cap, "snapshot preflight failed: invalid or truncated iosfc.bin");
         return -1;
     }
-    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
+    if (vphone_hv_g_snapshot_external_disk) {
+        if (exp_disk != 0ULL) {
+            vphone_hv_set_err(err_buf, err_cap,
+                              "snapshot preflight failed: snapshot contains local disk.img (omit --snapshot-external-disk)");
+            return -1;
+        }
+    } else if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
         snprintf(fpath, sizeof(fpath), "%s/disk.img", snap_dir);
         if (exp_disk == 0ULL || lstat(fpath, &rst) != 0 || !S_ISREG(rst.st_mode) || (uint64_t)rst.st_size != exp_disk) {
             vphone_hv_set_err(err_buf, err_cap, "snapshot preflight failed: invalid or truncated disk.img");
@@ -866,8 +873,9 @@ int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep
         vphone_hv_set_err(err_buf, err_cap, "invalid snapshot dir");
         return -1;
     }
-    if (vphone_hv_g_disk_path && vphone_blkio_is_url(vphone_hv_g_disk_path)) {
-        vphone_hv_set_err(err_buf, err_cap, "warm snapshots are not supported for remote URL disks (nbd://)");
+    if (vphone_hv_g_disk_path && vphone_blkio_is_url(vphone_hv_g_disk_path) && !vphone_hv_g_snapshot_external_disk) {
+        vphone_hv_set_err(err_buf, err_cap,
+                          "warm snapshots are not supported for remote URL disks (nbd://) unless --snapshot-external-disk is set");
         return -1;
     }
     if (vphone_hv_g_virtio_fs_path && vphone_hv_g_virtio_fs_path[0]) {
@@ -875,7 +883,7 @@ int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep
         return -1;
     }
     /* Guard against saving into or overlapping the running VM's own bundle directory */
-    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
+    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0] && !vphone_blkio_is_url(vphone_hv_g_disk_path)) {
         char vm_dir[1024], vm_real[PATH_MAX], snap_real[PATH_MAX];
         snprintf(vm_dir, sizeof(vm_dir), "%s", vphone_hv_g_disk_path);
         char *sl = strrchr(vm_dir, '/');
@@ -990,7 +998,7 @@ int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep
             fail_reason = "virtio-blk flush failed";
             rc = -1;
         }
-        if (rc == 0 && vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
+        if (rc == 0 && !vphone_hv_g_snapshot_external_disk && vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
             char rdisk[1280];
             snprintf(rdisk, sizeof(rdisk), "%s/disk.img", tmp_dir);
             if (vphone_snap_clone_or_copy_file(vphone_hv_g_disk_path, rdisk) != 0) {

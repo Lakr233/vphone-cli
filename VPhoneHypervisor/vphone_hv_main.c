@@ -25,6 +25,7 @@ const char *vphone_hv_g_fw_dir = "fw", *vphone_hv_g_disk_path = "virtio_apfs_roo
            *vphone_hv_g_sep_storage_path = NULL, *vphone_hv_g_opensep_path = NULL, *vphone_hv_g_config_path = NULL,
            *vphone_hv_g_rom_path = NULL, *vphone_hv_g_nvram_path = NULL,
            *vphone_hv_g_virtio_fs_tag = NULL, *vphone_hv_g_virtio_fs_path = NULL, *vphone_hv_g_snapshot_load_dir = NULL;
+bool vphone_hv_g_snapshot_external_disk = false;
 uint8_t vphone_hv_g_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
 uint32_t vphone_hv_g_smp_cpus = 2, vphone_hv_g_width = 1488U, vphone_hv_g_height = 2266U, vphone_hv_g_ppi = 326U, vphone_hv_g_scale = 2U;
 uint64_t vphone_hv_g_dram_base = VPHONE_DRAM_BASE, vphone_hv_g_dram_size = 2048ULL * 1024 * 1024,
@@ -220,6 +221,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_virtio_fs_path = NULL;
     vphone_hv_g_snapshot_load_dir = NULL;
     vphone_hv_g_snap_restoring = false;
+    vphone_hv_g_snapshot_external_disk = false;
     vphone_hv_g_active_vctx = NULL;
     atomic_store_explicit(&vphone_hv_g_fast_nopac_armed, 0, memory_order_relaxed);
     atomic_store_explicit(&vphone_hv_g_fast_nopac_normal_vbar, 0ULL, memory_order_relaxed);
@@ -588,7 +590,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         if (vphone_hv_snapshot_preflight(vphone_hv_g_snapshot_load_dir, err_buf, err_cap) != 0) {
             goto fail;
         }
-        if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
+        if (!vphone_hv_g_snapshot_external_disk && vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
             char rdisk[1024];
             snprintf(rdisk, sizeof(rdisk), "%s/disk.img", vphone_hv_g_snapshot_load_dir);
             if (vphone_snap_tx_stage(&vphone_hv_g_snap_tx, rdisk, vphone_hv_g_disk_path) != 0) {

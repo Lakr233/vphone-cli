@@ -817,6 +817,41 @@ static void test_sptm_msr_elide_and_kc_cave_fallback(void) {
     printf("[PASS] test_sptm_msr_elide_and_kc_cave_fallback\n");
 }
 
+static void test_external_disk_snapshot_opt_in_and_preflight(void) {
+    char dir[] = "/tmp/vphone-snap-ext-disk-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+
+    /* 1. Default (opt-in off) still rejects nbd:// warm snapshots cleanly. */
+    const char *prev_disk = vphone_hv_g_disk_path;
+    bool prev_ext = vphone_hv_g_snapshot_external_disk;
+    char err[256] = {0};
+
+    vphone_hv_g_disk_path = "nbd://127.0.0.1:10809/root";
+    vphone_hv_g_snapshot_external_disk = false;
+    assert(vphone_hv_snapshot_save_impl(dir, true, false, err, sizeof(err)) != 0);
+    assert(strstr(err, "nbd://") != NULL);
+
+    /* 2. With opt-in enabled, nbd:// is not rejected by the URL guard (proceeds to staging). */
+    vphone_hv_g_snapshot_external_disk = true;
+    err[0] = '\0';
+    /* Target dir exists but is not a valid snapshot dir -> fails overwrite safety check, NOT the nbd:// check. */
+    assert(vphone_hv_snapshot_save_impl(dir, true, false, err, sizeof(err)) != 0);
+    assert(strstr(err, "nbd://") == NULL);
+    assert(strstr(err, "non-snapshot") != NULL);
+
+    /* 3. vphone_pci_int_blkio_flush returns -1 safely when no blkio engine is attached. */
+    vphone_pci_dev_t dummy_dev;
+    memset(&dummy_dev, 0, sizeof(dummy_dev));
+    pthread_mutex_init(&dummy_dev.lock, NULL);
+    assert(vphone_pci_int_blkio_flush(&dummy_dev) == -1);
+    pthread_mutex_destroy(&dummy_dev.lock);
+
+    vphone_hv_g_disk_path = prev_disk;
+    vphone_hv_g_snapshot_external_disk = prev_ext;
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_external_disk_snapshot_opt_in_and_preflight\n");
+}
+
 int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
@@ -833,6 +868,7 @@ int main(void) {
     test_vcpu_sme_state_round_trip();
     test_fast_vcpu_state_sprr1_layout();
     test_sptm_msr_elide_and_kc_cave_fallback();
+    test_external_disk_snapshot_opt_in_and_preflight();
     printf("ALL SNAPSHOT TESTS PASSED\n");
     return 0;
 }

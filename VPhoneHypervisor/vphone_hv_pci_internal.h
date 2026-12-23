@@ -292,6 +292,7 @@ void  vphone_pci_int_blkio_bind(vphone_pci_dev_t *dev, struct vphone_pci_blkio *
 void *vphone_pci_int_blkio_worker(void *arg);
 void  vphone_pci_int_blkio_on_reset_locked(vphone_pci_dev_t *dev);
 void  vphone_pci_int_blkio_wake_locked(vphone_pci_dev_t *dev);
+int   vphone_pci_int_blkio_flush(vphone_pci_dev_t *dev);
 void  vphone_pci_int_blkio_close(struct vphone_pci_blkio *b);
 void  vphone_pci_int_blk_measure(vphone_pci_dev_t *dev, const vq_chain_t *ch, uint64_t t_pop, uint8_t status, uint32_t depth);
 

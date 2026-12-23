@@ -180,6 +180,7 @@ int vphone_hv_cli_main(int argc, char **argv) {
         else if (!strcmp(a, "--headless")) vphone_hv_g_headless = true;
         else if (!strcmp(a, "--no-aot-cache")) vphone_hv_g_no_aot_cache = true;
         else if (!strcmp(a, "--snapshot-load") && v) vphone_hv_g_snapshot_load_dir = argv[++i];
+        else if (!strcmp(a, "--snapshot-external-disk")) vphone_hv_g_snapshot_external_disk = true;
         else if (!strcmp(a, "--stdin-rx")) vphone_hv_g_enable_stdin_rx = true;
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) vphone_hv_g_verbose = true;
         else if (!v) continue;
