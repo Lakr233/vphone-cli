@@ -53,6 +53,7 @@ enum LogicTests {
         settleVerdicts()
         dataMigrationRecord()
         deviceNameRule()
+        foldAngle()
         pointerScroll()
         processSpawnPolicy()
         bootstrapProgramLookup()
@@ -1451,6 +1452,32 @@ enum LogicTests {
         expectEqual(done("", nil, nil), nil)
         let migrator = "/System/Library/PrivateFrameworks/DataMigration.framework/XPCServices/com.apple.datamigrator.xpc/com.apple.datamigrator"
         expect(migrator.hasSuffix(GuestFirstBootSettle.dataMigratorSuffix), "the path seen on 27.0")
+    }
+
+    // MARK: - Fold Angle
+
+    /// Where a foldable guest's hinge rests, which its turns need to know.
+    static func foldAngle() {
+        func pose(_ hinge: Int, available: Bool = true) -> [String: Any] {
+            ["available": available, "orientation": 1, "device_orientation": 1, "hinge": NSNumber(value: Int32(hinge)), "tabletop": 0]
+        }
+        // `vp_hinge_get` for a guest that was never folded: no angle is stored, and it says 0.
+        let never: [String: Any] = ["angle": 0.0, "enabled": false, "provider_running": true]
+        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(1) }, 0, "never folded, started closed")
+        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(3) }, 180, "never folded, started open")
+        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(4) }, 180, "never folded, open")
+        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(2) }, 100, "never folded, started as a book")
+        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(0) }, nil, "an ambiguous hinge is no angle")
+        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(1, available: false) }, nil, "SpringBoard is not up")
+        expectEqual(GuestFoldAngle.resting(hinge: never) { ["available": false, "reason": "no ABI"] }, nil, "no pose")
+        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(5) }, nil, "an unknown hinge state")
+        // A stored angle is the one the last fold ended at. The pose does not follow SpringBoard's own folds, so it is not asked.
+        var asked = false
+        for angle in [0.0, 37, 100, 180] {
+            let stored: [String: Any] = ["angle": angle, "enabled": true]
+            expectEqual(GuestFoldAngle.resting(hinge: stored) { asked = true; return pose(3) }, angle, "stored angle")
+        }
+        expect(!asked, "the pose was read although an angle is stored")
     }
 
     // MARK: - Device Name

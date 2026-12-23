@@ -117,10 +117,7 @@ extension GuestAPI {
         case .displayRotation:
             rotationLock.lock()
             defer { rotationLock.unlock() }
-            if let orientation = optionalString(params, "orientation"),
-               vp_devicehub_is_foldable(),
-               vp_hinge_get()["enabled"] as? Bool == true
-            {
+            if let orientation = optionalString(params, "orientation"), vp_devicehub_is_foldable() {
                 return try setFoldableRotation(orientation)
             }
             if let orientation = optionalString(params, "orientation") {
@@ -257,13 +254,12 @@ extension GuestAPI {
         return reply
     }
 
-    /// The angle the virtual hinge holds, which every fold leaves it at; nil
-    /// on a guest whose hinge was never configured.
+    /// The angle the virtual hinge holds, which every fold leaves it at, or
+    /// the one a guest that was never folded started in; nil on a guest that
+    /// does not fold.
     static func settledFoldAngle() -> Double? {
         guard vp_devicehub_is_foldable() else { return nil }
-        let hinge = vp_hinge_get()
-        guard hinge["enabled"] as? Bool == true else { return nil }
-        return (hinge["angle"] as? NSNumber)?.doubleValue
+        return GuestFoldAngle.resting(hinge: vp_hinge_get(), pose: vp_device_pose_get)
     }
 
     // MARK: Device pose
@@ -276,11 +272,6 @@ extension GuestAPI {
         "ambiguous": 0, "portrait": 1, "upside-down": 2, "landscape-left": 3,
         "landscape-right": 4, "face-up": 5, "face-down": 6,
     ]
-
-    /// The angle a hinge state names, as Apple's screen states have it:
-    /// partially open is book (~100°). SpringBoard's own table for the pose
-    /// override says 90°, but with CoreMotion's relay it reads the hinge.
-    static let poseHingeAngles: [Double] = [0, 0, 100, 180, 180]
 
     /// Apple's screen-state positions, from suiatool's help text shipped in
     /// SpringBoardFoundation: closed, book (~100°) and open (a fraction of
@@ -368,7 +359,7 @@ extension GuestAPI {
         let orientation = try value("orientation", names: poseOrientations, range: 0 ... 6, default: 1)
         let tabletop = try value("tabletop", names: [:], range: 0 ... 10, default: 0)
         if angle == nil {
-            angle = Self.poseHingeAngles[hinge]
+            angle = GuestFoldAngle.byHingeState[hinge]
             if let requested = params["angle"] as? NSNumber, CFGetTypeID(requested) != CFBooleanGetTypeID() {
                 guard requested.doubleValue.isFinite, 0 ... 180 ~= requested.doubleValue else {
                     throw GuestAPIError.invalidRequest("angle must be a number in 0...180")
