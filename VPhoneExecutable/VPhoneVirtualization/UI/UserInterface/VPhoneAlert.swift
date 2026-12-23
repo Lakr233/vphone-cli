@@ -45,6 +45,17 @@ enum VPhoneAlert {
         }
     }
 
+    /// Quits whatever alert or panel is open, for a stop that asks nobody.
+    /// AppKit closes an alert with one button by itself, but one with a choice,
+    /// such as Show in Finder or OK, makes it refuse a quit without a word.
+    /// Those open then close as cancelled.
+    static func terminateUnasked() {
+        for window in NSApp.windows {
+            window.preventsApplicationTerminationWhenModal = false
+        }
+        NSApp.terminate(nil)
+    }
+
     private static func presentingWindow(_ preferred: NSWindow?) -> NSWindow? {
         guard let window = preferred ?? hostWindow, window.isVisible || window.isMiniaturized else { return nil }
         if window.isMiniaturized {

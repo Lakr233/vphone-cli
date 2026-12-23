@@ -473,14 +473,20 @@ nonisolated struct VPhoneLaunchpadTemplate: Decodable, Identifiable, Hashable, S
     let allocatedBytes: Int64
     let machines: [String]
     let stale: Bool
-    let staleReasons: [String]
+    /// In English, as `vphone-cli` gives them.
+    private let reportedStaleReasons: [String]
     let sources: Sources?
     /// The library it was listed from. Not part of the JSON.
     var libraryRoot = ""
 
     private enum CodingKeys: String, CodingKey {
         case id, path, key, created, builtWithBundleVersion, bootChainBundleVersion, sourceMachine, allocatedBytes,
-             machines, stale, staleReasons, sources
+             machines, stale, sources
+        case reportedStaleReasons = "staleReasons"
+    }
+
+    var staleReasons: [String] {
+        reportedStaleReasons.map(VPhoneLaunchpadReceivedText.translated)
     }
 
     static func decoder() -> JSONDecoder {

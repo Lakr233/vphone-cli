@@ -114,7 +114,7 @@ struct MachineTemplatesTests {
         #expect(fd >= 0)
         defer { close(fd) }
 
-        #expect(throws: VPhoneBundleActivityError.running(name: "src", pids: [getpid()])) {
+        expectHeldByThisProcess("src") {
             try VPhoneMachineTemplates.adopt(machineNamed: "src", in: fixture.library, record: record())
         }
         #expect(exists(source.url))
@@ -382,7 +382,7 @@ struct MachineTemplatesTests {
         #expect(fd >= 0)
         defer { close(fd) }
 
-        #expect(throws: VPhoneBundleActivityError.running(name: template.identifier, pids: [getpid()])) {
+        expectHeldByThisProcess(template.identifier) {
             try VPhoneMachineTemplates.cloneMachine(from: template, to: "phone", in: fixture.library)
         }
         #expect(!exists(fixture.library.url(forName: "phone")))

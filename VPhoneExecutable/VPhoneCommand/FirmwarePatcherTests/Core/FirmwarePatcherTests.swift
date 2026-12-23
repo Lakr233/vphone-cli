@@ -505,19 +505,32 @@ struct IBootPatcherIdempotencyTests {
     }
 }
 
-struct IM4PPayloadParityTests {
-    @Test func `ibss IM 4 P payload matches raw and CFW patcher finds nonce patch`() throws {
-        let baseDir = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("ipsws/patch_refactor_input")
+/// Images from Apple's firmware, which the repository does not hold.
+enum PatchInput {
+    static let directory = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("ipsws/patch_refactor_input")
 
-        let rawIBSS = try Data(contentsOf: baseDir.appendingPathComponent("raw_payloads/ibss.bin"))
+    static func has(_ files: String...) -> Bool {
+        files.allSatisfy { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }
+    }
+
+    static let missing: Comment = "needs images from Apple's firmware in ipsws/patch_refactor_input"
+}
+
+struct IM4PPayloadParityTests {
+    private static let ibss = "Firmware/dfu/iBSS.vresearch101.RELEASE.im4p"
+    private static let txm = "Firmware/txm.iphoneos.research.im4p"
+
+    @Test(.enabled(if: PatchInput.has("raw_payloads/ibss.bin", Self.ibss), PatchInput.missing))
+    func `ibss IM 4 P payload matches raw and CFW patcher finds nonce patch`() throws {
+        let rawIBSS = try Data(contentsOf: PatchInput.directory.appendingPathComponent("raw_payloads/ibss.bin"))
         let (im4pPayload, _) = try IM4PHandler.load(
-            contentsOf: baseDir.appendingPathComponent("Firmware/dfu/iBSS.vresearch101.RELEASE.im4p"),
+            contentsOf: PatchInput.directory.appendingPathComponent(Self.ibss),
         )
 
         #expect(im4pPayload == rawIBSS)
@@ -527,16 +540,9 @@ struct IM4PPayloadParityTests {
         #expect(records.count == 1)
     }
 
-    @Test func `saving IBSSIM 4 P round trips payload`() throws {
-        let baseDir = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("ipsws/patch_refactor_input")
-
-        let sourceURL = baseDir.appendingPathComponent("Firmware/dfu/iBSS.vresearch101.RELEASE.im4p")
+    @Test(.enabled(if: PatchInput.has(Self.ibss), PatchInput.missing))
+    func `saving IBSSIM 4 P round trips payload`() throws {
+        let sourceURL = PatchInput.directory.appendingPathComponent(Self.ibss)
         let originalFile = try Data(contentsOf: sourceURL)
         let (payload, im4p) = try IM4PHandler.load(contentsOf: sourceURL)
 
@@ -575,16 +581,9 @@ struct IM4PPayloadParityTests {
         }
     }
 
-    @Test func `saving TXMIM 4 P preserves PAYP trailer`() throws {
-        let baseDir = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("ipsws/patch_refactor_input")
-
-        let sourceURL = baseDir.appendingPathComponent("Firmware/txm.iphoneos.research.im4p")
+    @Test(.enabled(if: PatchInput.has(Self.txm), PatchInput.missing))
+    func `saving TXMIM 4 P preserves PAYP trailer`() throws {
+        let sourceURL = PatchInput.directory.appendingPathComponent(Self.txm)
         let originalFile = try Data(contentsOf: sourceURL)
         let (payload, im4p) = try IM4PHandler.load(contentsOf: sourceURL)
 

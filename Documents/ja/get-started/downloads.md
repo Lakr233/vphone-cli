@@ -93,7 +93,7 @@ Launchpad と同じシリーズの `VPhone.bundle` を使います。シリー�
 Launchpad を新しいシリーズのものに置き換えても、マシンとそのデータは残っています。ただし、どのマシンも古いシリーズの `VPhone.bundle` に紐付いているため、Launchpad はそのままでは起動しません。
 
 1. **Core Bundle**（コアバンドル）で新しい `VPhone.bundle` をインストールします。
-2. **Machines**（マシン）で停止中のマシンを 1 台以上選び、メニューから **Change Core Bundle…**（コアバンドルを変更…）を選びます。
+2. **Machines**（マシン）で停止中のマシンを 1 台以上選び、メニューの **Maintenance**（メンテナンス）から **Change Core Bundle…**（コアバンドルを変更…）を選びます。
 3. 新しいバージョンを選び、**Update guest environment**（ゲスト環境を更新）をオンのままにして、**Apply**（適用）をクリックします。ゲスト内部の修正は、この更新で初めて反映されます。
 
 コマンドラインでは、停止中のマシンごとに `vphone-launchpad-cli vm set-bundle <name> <version> --update-environment` を実行します。

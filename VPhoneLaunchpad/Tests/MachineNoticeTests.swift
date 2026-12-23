@@ -35,10 +35,16 @@ struct MachineNoticeTests {
             expect(notice(result, then: nil), .creation(result), "only a creation")
         }
 
-        // The newest result counts.
+        // The newest result counts, but what ends well does not end a creation
+        // that stopped short: only its repair does, which leaves none.
         for creation in Result.allCases {
             for maintenance in Result.allCases where maintenance != .cancelled {
-                expect(notice(creation, then: maintenance), .maintenance(maintenance), "\(maintenance) after \(creation)")
+                let isUnfinished = creation == .failed || creation == .cancelled
+                expect(
+                    notice(creation, then: maintenance),
+                    isUnfinished && maintenance != .failed ? .creation(creation) : .maintenance(maintenance),
+                    "\(maintenance) after \(creation)",
+                )
             }
         }
         let retried = Notice.current(
@@ -56,7 +62,8 @@ struct MachineNoticeTests {
 
         // Connected over USB.
         expect(notice(nil, then: nil, isConnected: true), .trust, "connected")
-        expect(notice(.failed, then: .succeeded, isConnected: true), .trust, "nothing is wrong")
+        expect(notice(.failed, then: .succeeded, isConnected: true), .creation(.failed), "it is still unfinished")
+        expect(notice(nil, then: .succeeded, isConnected: true), .trust, "nothing is wrong")
         expect(notice(.succeeded, then: .warned, isConnected: true), .maintenance(.warned), "warnings come first")
         expect(notice(.succeeded, then: .failed, isConnected: true), .maintenance(.failed), "a failure comes first")
 

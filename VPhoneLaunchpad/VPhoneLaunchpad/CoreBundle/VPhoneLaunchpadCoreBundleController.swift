@@ -137,14 +137,14 @@ final class VPhoneLaunchpadCoreBundleController: VPhoneSheetController {
         let digest = shortDigest(bundle.receipt.sha256)
         if VPhoneLaunchpadLocalBundle.isLocal(version: bundle.version) {
             if let build = localBuild(bundle.version) {
-                return String(localized: "Local build \(build) · Installed \(installedAt.formatted(date: .abbreviated, time: .shortened)) · SHA-256 \(digest)")
+                return String(localized: "Local build \(build), installed \(installedAt.formatted(date: .abbreviated, time: .shortened)), SHA-256 \(digest)")
             }
-            return String(localized: "Local build · Installed \(installedAt.formatted(date: .abbreviated, time: .shortened)) · SHA-256 \(digest)")
+            return String(localized: "Local build, installed \(installedAt.formatted(date: .abbreviated, time: .shortened)), SHA-256 \(digest)")
         }
         if bundle.version != VPhoneLaunchpadNames.bundleVersion(of: bundle.version) {
-            return String(localized: "GitHub Actions build · Installed \(installedAt.formatted(date: .abbreviated, time: .shortened)) · SHA-256 \(digest)")
+            return String(localized: "GitHub Actions build, installed \(installedAt.formatted(date: .abbreviated, time: .shortened)), SHA-256 \(digest)")
         }
-        return String(localized: "Installed \(installedAt.formatted(date: .abbreviated, time: .omitted)) · SHA-256 \(digest)")
+        return String(localized: "Installed \(installedAt.formatted(date: .abbreviated, time: .omitted)), SHA-256 \(digest)")
     }
 
     /// The build identifier of a `-local.<build>` version; nil for the bare
@@ -404,11 +404,10 @@ private final class VPhoneLaunchpadReleaseRowView: VPhoneLaunchpadBundleRowView 
     func update(_ release: VPhoneLaunchpadRelease, isProminent: Bool, canInstall: Bool) {
         titleLabel.text = "VPhone.bundle \(release.version)"
         badgeLabel.isHidden = !release.isPrerelease
-        detailLabel.text = [
-            release.publishedAt.formatted(date: .abbreviated, time: .omitted),
-            VPhoneLaunchpadCoreBundleController.size(release.size),
-            "SHA-256 \(VPhoneLaunchpadCoreBundleController.shortDigest(release.sha256))",
-        ].joined(separator: " · ")
+        let date = release.publishedAt.formatted(date: .abbreviated, time: .omitted)
+        let size = VPhoneLaunchpadCoreBundleController.size(release.size)
+        let digest = VPhoneLaunchpadCoreBundleController.shortDigest(release.sha256)
+        detailLabel.text = String(localized: "\(date), \(size), SHA-256 \(digest)")
         installButton.onPress = { [onInstall] in onInstall(release) }
         installButton.isEnabled = canInstall
         installButton.bezelColor = isProminent ? .controlAccentColor : nil

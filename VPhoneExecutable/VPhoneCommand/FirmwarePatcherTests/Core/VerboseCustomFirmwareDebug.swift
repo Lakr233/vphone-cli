@@ -3,15 +3,9 @@ import Foundation
 import Testing
 
 struct VerboseCustomFirmwareDebug {
-    @Test func `debug failing patches`() throws {
-        let baseDir = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("ipsws/patch_refactor_input")
-        let data = try Data(contentsOf: baseDir.appendingPathComponent("raw_payloads/kernelcache.bin"))
+    @Test(.enabled(if: PatchInput.has("raw_payloads/kernelcache.bin"), PatchInput.missing))
+    func `debug failing patches`() throws {
+        let data = try Data(contentsOf: PatchInput.directory.appendingPathComponent("raw_payloads/kernelcache.bin"))
         let patcher = KernelCustomFirmwarePatcher(data: data, verbose: true)
 
         // Initialize patcher state (same as findAll() but without running patches)

@@ -375,6 +375,19 @@ extension CryptexFilesystemPatcher {
         _ = try runProcess("/usr/sbin/diskutil", arguments)
     }
 
+    /// Put the merged image at its place in the restore tree.
+    ///
+    /// It is RAW already and nothing else needs it, so it is renamed. A
+    /// conversion to RAW only wrote the same bytes again, about 22 GiB for an
+    /// iPhone, at the point where `fw patch` needs the most room.
+    /// `createTmpDir` is inside `restoreDir`, so both names are on one volume.
+    func moveMergedImage(from input: URL, to output: URL) throws {
+        guard rename(input.path, output.path) == 0 else {
+            let reason = String(cString: strerror(errno))
+            throw ProcessError.failed(0, "could not move \(input.lastPathComponent) to \(output.lastPathComponent): \(reason)")
+        }
+    }
+
     func shrinkImage(dmg: URL) throws {
         _ = try runProcess("/usr/sbin/diskutil", [
             "image",

@@ -563,7 +563,7 @@ struct BundleOperationsTests {
         #expect(fd >= 0)
         defer { close(fd) }
         for newIdentity in [false, true] {
-            #expect(throws: VPhoneBundleActivityError.running(name: "src", pids: [getpid()])) {
+            expectHeldByThisProcess("src") {
                 // This process runs no machine: the clone waits it out first.
                 try VPhoneBundleOperations.clone(bundleNamed: "src", to: "dst", in: lib, newIdentity: newIdentity, readerWait: 0.3) {}
             }
@@ -606,7 +606,7 @@ struct BundleOperationsTests {
                     close(fd)
                 }
             }
-            #expect(throws: VPhoneBundleActivityError.running(name: "src", pids: [getpid()])) {
+            expectHeldByThisProcess("src") {
                 try VPhoneBundleOperations.clone(bundleNamed: "src", to: "dst", in: lib, newIdentity: false, readerWait: 0.2) {
                     // The source starts after the first check passed.
                     fd = open(src.url.appendingPathComponent(name).path, O_RDONLY)

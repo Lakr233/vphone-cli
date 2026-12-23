@@ -92,9 +92,34 @@ extension FormHeightRun {
         library.applyPreview(.init(bundle: "0.9.0", bootChain: "0.9.0", guestEnvironment: "0.9.0"), of: machine)
         await stage.check("damaged", dark: true)
         stage.expect(VPhoneLaunchpadMachineStateView.damagedHelp)
+        expectToolTip(VPhoneLaunchpadMachineStateView.damagedHelp, on: String(localized: "Damaged"), in: stage)
+        let state = VPhoneLaunchpadMachineStateView()
+        for (shown, isDamaged, help) in [
+            (VPhoneLaunchpadMachineLibrary.RunState.stopped, true, VPhoneLaunchpadMachineStateView.damagedHelp),
+            (.stopped, false, nil), (.running, true, nil),
+        ] {
+            state.show(shown, isDamaged: isDamaged)
+            if state.toolTip != help {
+                failures.append("table: \(shown)\(isDamaged ? ", damaged," : "") explains itself as “\(state.toolTip ?? "")”")
+            }
+        }
         library.applyPreview(.init(bundle: current.bundle, bootChain: "0.9.0", guestEnvironment: "3.3.0-local.1a2b3c4d"), of: machine)
         await stage.check("environment-behind")
+        // Cut in the row, so its help begins with it.
+        expectToolTip("3.3.0-local.1a2b3c4d", on: "3.3.0-local.1a2b3c4d", in: stage)
         library.applyPreview(current, of: machine)
+    }
+
+    /// What the pointer over a text says begins with this.
+    private func expectToolTip(_ help: String, on text: String, in stage: FormStage) {
+        let labels = Self.all(NSTextField.self, in: stage.controller.view).filter { $0.stringValue == text && !$0.isHiddenOrHasHiddenAncestor }
+        let helps = labels.compactMap { label in
+            sequence(first: label as NSView, next: \.superview).lazy.compactMap(\.toolTip).first
+        }
+        // The hardware page and the patches page have neither.
+        if stage.part == "general", !helps.contains(where: { $0.hasPrefix(help) }) {
+            failures.append("inspector: “\(text)” explains itself as \(helps), not as “\(help)”")
+        }
     }
 
     /// An address set by hand, and one and many port forwards.
@@ -149,16 +174,32 @@ extension FormHeightRun {
         _ machine: VPhoneLaunchpadMachine,
     ) async {
         stage.part = "outcome"
-        creation.applyPreview(.failed)
+        let logs = [String(localized: "Show Maintenance Log"), String(localized: "Show Creation Steps")]
         view.machine = machine
+        expectLogs(of: machine, [logs[1]], among: logs)
+
+        // Its firmware is missing, which installing the custom one cannot mend.
+        creation.applyPreview(.failed)
+        await Self.maintain(library, machine.path, .installCustomFirmware).end(0)
         await stage.check("creation-failed")
+        stage.expect(creation.failure!.message)
+        expectLogs(of: machine, logs, among: logs)
+
+        creation.applyPreview(.installFailed)
         let failure = creation.failure!.message
+        await Self.maintain(library, machine.path, .updateKernel).end(0)
+        await stage.check("other-maintenance")
         stage.expect(failure)
 
         let cancelled = Self.maintain(library, machine.path, .installCustomFirmware)
         await cancelled.end(throwing: CancellationError())
         await stage.check("repair-cancelled")
         stage.expect(failure)
+
+        let failed = Self.maintain(library, machine.path, .installCustomFirmware)
+        await failed.end(1)
+        await stage.check("repair-failed")
+        stage.expect(failure, shown: false)
 
         let repair = Self.maintain(library, machine.path, .installCustomFirmware)
         await stage.check("repairing")
@@ -174,12 +215,25 @@ extension FormHeightRun {
         await stage.check("update-cancelled")
         stage.expect(outcome)
 
+        // Another run in its place does not bring the failure back.
+        await Self.maintain(library, machine.path, .updateKernel).end(0)
+        await stage.check("kernel-updated")
+        stage.expect(failure, shown: false)
+
         let failing = Self.maintain(library, machine.path)
         let long = String(repeating: "The guest environment could not be written. ", count: 6)
         await failing.end(throwing: VPhoneLaunchpadError(long))
         await stage.check("update-failed-long")
         stage.expect(VPhoneFormWording.details)
         creation.applyPreview(.restoring)
+    }
+
+    /// Which of these items the Logs menu of a machine offers.
+    private func expectLogs(of machine: VPhoneLaunchpadMachine, _ offered: [String], among titles: [String]) {
+        let items = VPhoneLaunchpadMachineActions.items(model: model, machines: [machine]).flatMap { $0.submenu?.items ?? [] }
+        for title in titles where items.contains(where: { $0.title == title && $0.isEnabled }) != offered.contains(title) {
+            failures.append("Logs: “\(title)” is \(offered.contains(title) ? "off" : "on") for \(machine.name)")
+        }
     }
 
     /// A maintenance run that goes on until it is told to end.
