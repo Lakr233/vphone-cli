@@ -278,16 +278,16 @@ struct FormTests {
         }
     }
 
-    @Test("One kept line stands in the space two boxes have anyway, but not a title's")
+    @Test("One kept line before a box stands in the space two titled sections have; a title has more")
     func oneKeptLine() {
-        for title in [nil, "Title"] {
-            let plain = twoSections(VPhoneFormSection([VPhoneFormRow.value("A", "1")]), title: title)
-            let kept = twoSections(VPhoneFormSection([VPhoneFormRow.value("A", "1")], footerLines: 1), title: title)
-            let (without, with) = (top(of: plain.second, in: plain.window), top(of: kept.second, in: kept.window))
-            #expect(title == nil ? without == with : without < with)
-            plain.window.close()
-            kept.window.close()
+        func second(footerLines: Int, title: String?) -> CGFloat {
+            let form = twoSections(VPhoneFormSection([VPhoneFormRow.value("A", "1")], footerLines: footerLines), title: title)
+            defer { form.window.close() }
+            return top(of: form.second, in: form.window)
         }
+        let titled = second(footerLines: 0, title: "Title")
+        #expect(second(footerLines: 1, title: nil) == titled)
+        #expect(second(footerLines: 1, title: "Title") < titled)
     }
 
     @Test("Pages share the height of the tallest")
