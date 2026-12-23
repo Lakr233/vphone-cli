@@ -16,7 +16,8 @@ struct FirmwareAccessibilityPatchTests {
             #expect(image.identifier == "system-\(name.lowercased())-cfw-arm64e_x1")
         }
         let all = FirmwareGuestSystemPatchSet.arm64eX1OptionalImages
-        #expect(all.count == images.count + FirmwareGuestSystemPatchSet.arm64eX1DebugImages.count)
+        #expect(all.count == images.count + FirmwareGuestSystemPatchSet.arm64eX1DebugImages.count
+            + FirmwareGuestSystemPatchSet.arm64eX1ForkingPrograms.count)
         #expect(Set(all.map(\.identifier)).count == all.count)
         #expect(Set(all.map(\.path)).count == all.count)
         #expect(Set(all.map { ($0.path as NSString).lastPathComponent }).count == all.count)
