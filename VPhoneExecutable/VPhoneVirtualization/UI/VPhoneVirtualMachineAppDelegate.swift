@@ -79,7 +79,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 // A quit is waiting on the question; this answers it.
                 self?.answerStopQuestion()
             } else {
-                NSApp.terminate(nil)
+                VPhoneAlert.terminateUnasked()
             }
         }
         source.activate()
