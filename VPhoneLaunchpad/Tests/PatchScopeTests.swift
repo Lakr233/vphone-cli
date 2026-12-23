@@ -108,7 +108,13 @@ struct PatchScopeTests {
             ("Guest", "dyldSharedCache", "update-environment", .guest),
             ("LLB", "LLB", "a-later-step", .bootChain),
             ("Guest", "dyldSharedCache", nil, .guest),
-        ]
+        ] + VPhoneFirmwareComponent.allCases.map {
+            // Every part `fw patch` writes, by the names the bundle reports.
+            ($0.rawValue, VPhonePatchTarget.firmware($0).description, "restore", $0 == .kernelcache ? .kernel : .bootChain)
+        } + [
+            .dyldSharedCache, .prebootDeviceTree, .guestExecutable(path: "/sbin/launchd"),
+            .guestEntitlements(path: "/sbin/launchd"), .guestFile(path: "/usr/lib/libprefsfix.dylib"),
+        ].map { (target: VPhonePatchTarget) in ("Guest", target.description, "update-environment", .guest) }
         for names in [true, false] {
             for entry in cases {
                 let only = try catalog([(entry.part, entry.target, entry.delivery)], names: names)
@@ -116,6 +122,8 @@ struct PatchScopeTests {
                     let count = only.pendingPatches(in: place)
                     precondition(count == (place == entry.place ? 1 : 0), "\(entry): \(count) in \(place)")
                 }
+                let blocked = VPhoneLaunchpadPatchSelection(blocked: ["p0"])
+                precondition(only.guestOverrides(blocked) == (entry.place == .guest ? ["p0"] : []), "\(entry) as an override")
                 precondition(!names || only.needsRestore == (entry.delivery == "restore"), "\(entry) needs a restore")
                 precondition(!names || only.updatableKernelPatches == (entry.delivery == "update-kernel" ? 1 : 0), "\(entry) is updatable")
             }
