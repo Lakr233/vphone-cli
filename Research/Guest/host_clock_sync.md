@@ -58,7 +58,7 @@ guest's clock for as long as it sleeps.
 `kern.monotoniclock_offset_usecs` is how far the calendar is from the RTC. On a
 device it outlives a power-off. In a guest `com.apple.driver.AppleVirtualPlatform`
 keeps it in the NVRAM variable `com.apple.System.rtc-offset`, a string of the
-form `0x%llx`. Up to 3.3.1 a guest of `vphone-hv` started with a new bank on every
+form `0x%llx`. Up to 3.3.2 a guest of `vphone-hv` started with a new bank on every
 boot, and what it wrote was not kept (`Failed to sync NVRAM` after every set).
 Before 3.2.0 that bank did not have the variable either: the kernel logged `Failed
 to read AvpRtc NVRAM variable` on every boot and the offset was zero.

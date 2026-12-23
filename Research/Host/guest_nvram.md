@@ -5,7 +5,7 @@ Where a guest's NVRAM is, who reads and writes it in a normal boot, and what
 its tests `VPhoneHypervisor/Tests/NvramBankTests.c` (`make test-nvram-bank`).
 
 A 2.x guest booted through LLB and iBoot, which own the NVRAM. A 3.x guest boots
-its kernel directly. From 3.0 to 3.3.1 every boot started with a new, empty NVRAM and
+its kernel directly. From 3.0 to 3.3.2 every boot started with a new, empty NVRAM and
 nothing the guest wrote was kept. The visible loss was Developer Mode on `minimal`
 and `watchos` machines: Settings leaves its request in the NVRAM and restarts, and the
 request was gone.
@@ -63,7 +63,7 @@ A flush of the util disk is a full sync, unlike one of the root disk. The guest
 flushes after each bank, and the next save goes over the bank before it.
 
 Without a usable region or file the guest gets a small bank that is not saved, as up
-to 3.3.1, and `[nvram]` lines in the machine's log say so. The util disk is not
+to 3.3.2, and `[nvram]` lines in the machine's log say so. The util disk is not
 attached then. A warm snapshot of an older version has no util disk; it is attached
 when the snapshot is loaded and that guest, which looked for its disks long before,
 does not use it.
