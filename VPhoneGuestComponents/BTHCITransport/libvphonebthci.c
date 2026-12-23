@@ -3,6 +3,7 @@
 // packets to the host: it listens on the UNIX socket /private/var/mobile/vphone-bthci.sock and
 // vphoned bridges the connection. The code locations come from VPhoneBTHCILocate; when they do not
 // match exactly once, the library does nothing.
+#include <dlfcn.h>
 #include <errno.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
@@ -357,6 +358,53 @@ static void *vphoneListenLoop(void *argument) {
     return NULL;
 }
 
+static int vphoneSectionContains(const struct mach_header_64 *header, intptr_t slide,
+                                 const char *segment, const char *section, uint64_t address,
+                                 size_t size) {
+    unsigned long sectSize = 0;
+    const uint8_t *sect = getsectiondata(header, segment, section, &sectSize);
+    if (!sect || sectSize < size)
+        return 0;
+    uint64_t start = (uint64_t)(uintptr_t)sect - (uint64_t)slide;
+    return address >= start && address - start <= sectSize - size;
+}
+
+static int vphoneCallTargetsSymbol(const struct mach_header_64 *header, intptr_t slide,
+                                   uint64_t callAddress, const char *symbolName) {
+    if (!callAddress)
+        return 0;
+    uint64_t slotAddress = 0;
+    unsigned long stubsSize = 0;
+    const uint8_t *stubs = getsectiondata(header, "__TEXT", "__auth_stubs", &stubsSize);
+    int decoded = stubs && VPhoneBTHCIStubSlot(
+                               stubs, (uint64_t)(uintptr_t)stubs - (uint64_t)slide, stubsSize,
+                               callAddress, &slotAddress);
+    if (!decoded) {
+        stubs = getsectiondata(header, "__TEXT", "__stubs", &stubsSize);
+        decoded = stubs && VPhoneBTHCIStubSlot(
+                               stubs, (uint64_t)(uintptr_t)stubs - (uint64_t)slide, stubsSize,
+                               callAddress, &slotAddress);
+    }
+    if (!decoded || (slotAddress & (sizeof(void *) - 1)) != 0)
+        return 0;
+    int inGot =
+        vphoneSectionContains(header, slide, "__DATA_CONST", "__auth_got", slotAddress,
+                              sizeof(void *)) ||
+        vphoneSectionContains(header, slide, "__DATA_CONST", "__got", slotAddress,
+                              sizeof(void *)) ||
+        vphoneSectionContains(header, slide, "__DATA", "__got", slotAddress, sizeof(void *)) ||
+        vphoneSectionContains(header, slide, "__DATA", "__la_symbol_ptr", slotAddress,
+                              sizeof(void *));
+    if (!inGot)
+        return 0;
+    void *expected = dlsym(RTLD_DEFAULT, symbolName);
+    if (!expected)
+        return 0;
+    void *bound = *(void *const *)(uintptr_t)(slotAddress + (uint64_t)slide);
+    return ptrauth_strip(bound, ptrauth_key_function_pointer) ==
+           ptrauth_strip(expected, ptrauth_key_function_pointer);
+}
+
 // MARK: - Install
 
 __attribute__((constructor)) static void vphoneInstall(void) {
@@ -388,6 +436,13 @@ __attribute__((constructor)) static void vphoneInstall(void) {
         !VPhoneBTHCILocate(text, (uint64_t)(uintptr_t)text - (uint64_t)slide, textSize, cstrings,
                            (uint64_t)(uintptr_t)cstrings - (uint64_t)slide, cstringSize, &sites)) {
         vphoneLog("inert: code locations not matched once");
+        return;
+    }
+    if (!sites.lockCall ||
+        !vphoneCallTargetsSymbol(header, slide, sites.lockCall, "pthread_mutex_lock") ||
+        (sites.unlockCall &&
+         !vphoneCallTargetsSymbol(header, slide, sites.unlockCall, "pthread_mutex_unlock"))) {
+        vphoneLog("inert: stack lock calls do not target pthread_mutex");
         return;
     }
 
