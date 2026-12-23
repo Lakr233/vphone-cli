@@ -1,0 +1,51 @@
+# TLB flushes for shadow tables
+
+When `vphone-hv` flushes the guest's TLBs after an SPTM call, and which CPU does it.
+The code is in `VPhoneHypervisor/vphone_hv_mmu.c` and `vphone_hv_trap.c`, the tests are
+`Tests/ShadowTLBITests.c` (`make test-shadow-tlbi`) and `Tests/TLBIStubTests.c`
+(`make test-tlbi-stub`).
+
+The guest's user space runs on shadow tables that all vCPUs share. XNU changes a page
+table only through SPTM calls, and when a call returns, XNU goes on as if every TLB had
+dropped what the call took away. The return from the call (GEXIT) is therefore where
+`vphone-hv` brings the shadow tables up to date and flushes.
+
+## Debts
+
+A CPU can find a changed guest entry before the call that changed it has returned, for
+example when it enters another address space. It then carries the change into the
+shadow. The CPU that made the call finds nothing left to change when it returns.
+
+So each CPU has one word, `g_tlbi_owed`, that says what it has changed in the shadow
+and not yet flushed on every CPU: nothing, one page, or everything. `shadow_on_change`
+sets it under the shadow lock, before another CPU can see the new entry. A second page
+makes it "everything". `vphone_hv_tlbi_settle` clears it after the CPU's own flush is
+done: after `hv_vcpu_invalidate_tlb` on macOS 27, and when the guest stub that runs the
+`TLBI` comes back with `HVC #0x5057` on older hosts.
+
+## Who flushes at the return from a call
+
+| Call | It changed something itself | It found nothing left to change |
+| --- | --- | --- |
+| One page, or a range of pages | Flushes the page, or the whole range by ASID or completely | Takes over each debt that is one of its pages or "everything" |
+| Scattered pages | Page by page as above | Page by page as above |
+| A table, a whole root, nested tables, a shared region | Flushes completely, or by ASID | The same, always |
+| Retype of a page | Flushes completely | Takes over every debt |
+
+A debt that is taken over is flushed on every CPU by the CPU that returns. The debt
+itself stays until the CPU that owes it has flushed too. All other debts are left alone.
+In 3.3.0 to 3.3.2 every return took over every debt, whatever pages its call was about.
+
+## What the rule relies on
+
+1. A CPU that owes a flush does it before its guest code goes on. Inside an SPTM call
+   it is deferred to the return from that call.
+2. No guest code relies on a page being gone from the TLBs before the call that took it
+   away has returned.
+3. A debt is visible before the shadow lock is released, so a CPU that finds an entry up
+   to date also sees the debt for it, or the flush is already done.
+4. The page of a debt has no ASID, and its flush covers all of them (`VAAE1IS`).
+5. A flush of a range by ASID covers a page of that range that another CPU carried,
+   because the call and the debt are about the same address space.
+6. A call that `vphone-hv` does not follow page by page ends in a full resync, which
+   always flushes completely.
