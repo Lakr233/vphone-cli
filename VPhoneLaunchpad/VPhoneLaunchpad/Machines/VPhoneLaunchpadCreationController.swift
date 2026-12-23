@@ -2,23 +2,28 @@ import AppKit
 import VPhoneInterfaceKit
 
 /// The pipeline, which keeps running when this sheet closes. A failure shows
-/// on its step; the log, which records why, opens in its own sheet. A
-/// template-backed creation shows the template's steps apart from the
-/// machine's own.
+/// on its step and under the list; the log, which records why, opens in its
+/// own sheet.
 final class VPhoneLaunchpadCreationController: VPhoneSheetController {
     typealias Step = VPhoneLaunchpadCreationStep
 
     private let model: VPhoneLaunchpadModel
     private let creation: VPhoneLaunchpadCreationPipeline
-    private var rows: [Step: VPhoneLaunchpadCreationStepRow] = [:]
-    private let templateSection = VPhoneFormSection(String(localized: "Template"))
-    private let machineSection: VPhoneLaunchpadNotedSection
-    private let ipswOffer = VPhoneLaunchpadTemplateIPSWOfferView()
+    private let rows: [(step: Step, row: VPhoneLaunchpadCreationStepRow)]
+    private let list: VPhoneFormListView
+    private let section: VPhoneFormSection
+    private let ipswOffer: VPhoneLaunchpadTemplateIPSWOffer
 
     init(model: VPhoneLaunchpadModel, creation: VPhoneLaunchpadCreationPipeline) {
         self.model = model
         self.creation = creation
-        machineSection = VPhoneLaunchpadNotedSection(creation.plan.usesTemplate ? String(localized: "Machine") : nil, [])
+        // The steps of a template build stay in the list when a template is
+        // found, as skipped.
+        rows = creation.plan.possibleSteps.map { ($0, VPhoneLaunchpadCreationStepRow($0, of: creation)) }
+        list = VPhoneFormListView(visibleRows: min(rows.count, 10))
+        list.rows = rows.map { $0.row.row }
+        section = VPhoneFormSection([list], footerLines: 2)
+        ipswOffer = VPhoneLaunchpadTemplateIPSWOffer()
         super.init(
             title: String(localized: "Creating \(creation.options.name)"),
             width: VPhoneLaunchpadSheetSize.width,
@@ -27,12 +32,8 @@ final class VPhoneLaunchpadCreationController: VPhoneSheetController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        ipswOffer.isHidden = true
         install(
-            // A template build lists fourteen steps: the form scrolls in a
-            // sheet that fits a laptop screen instead of growing past it.
-            content: VPhoneFormView([templateSection, machineSection, ipswOffer])
-                .fittingContent(limit: VPhoneLaunchpadSheetSize.maximum - VPhoneLaunchpadSheetSize.chrome),
+            content: VPhoneFormView([section]).fittingContent(limit: VPhoneLaunchpadSheetSize.maximum - VPhoneLaunchpadSheetSize.chrome),
             accessory: [
                 VPhoneButton(String(localized: "Open Log")) { [weak self] in self?.showLog() },
             ],
@@ -42,9 +43,18 @@ final class VPhoneLaunchpadCreationController: VPhoneSheetController {
                 VPhoneButton(String(localized: "Close")) { [weak self] in self?.dismissSheet() }.asCancel(),
             ],
         )
-        observe { $0.updateSteps() }
-        observe { $0.updateNotes() }
+        observe { controller in
+            for (_, row) in controller.rows {
+                row.update()
+            }
+        }
+        observe { $0.section.message = $0.message }
         observe { $0.updateActions() }
+        observeChange(of: { $0.shownStep }, initial: true) { controller, step in
+            if let row = controller.rows.first(where: { $0.step == step })?.row.row {
+                controller.list.reveal(row)
+            }
+        }
         task(id: { [creation] in creation.isFinished && creation.builtTemplate }) { [weak self] in
             await self?.offerIPSWs()
         }
@@ -52,54 +62,29 @@ final class VPhoneLaunchpadCreationController: VPhoneSheetController {
 
     // MARK: - Steps
 
-    private func updateSteps() {
-        let steps = creation.steps
-        let templateSteps = steps.filter { $0 == .findTemplate || creation.plan.buildsTemplate($0) }
-        templateSection.isHidden = !creation.plan.usesTemplate
-        templateSection.rows = templateSteps.map { row(for: $0).row }
-        machineSection.section.rows = steps.filter { !templateSteps.contains($0) }.map { row(for: $0).row }
-        for step in steps {
-            row(for: step).update()
-        }
-    }
-
-    private func row(for step: Step) -> VPhoneLaunchpadCreationStepRow {
-        if let row = rows[step] {
-            return row
-        }
-        let row = VPhoneLaunchpadCreationStepRow(step, of: creation)
-        rows[step] = row
-        return row
+    /// The step that runs, or the one that failed; the list scrolls to it.
+    private var shownStep: Step? {
+        creation.current ?? creation.steps.first { creation.status($0) == .failed } ?? (creation.isFinished ? creation.steps.last : nil)
     }
 
     static func duration(_ interval: TimeInterval) -> String {
         Duration.seconds(interval).formatted(.time(pattern: interval >= 3600 ? .hourMinuteSecond : .minuteSecond))
     }
 
-    private func updateNotes() {
-        templateSection.footer = templateNote
-        if creation.isRunning {
-            machineSection.notes = [VPhoneLaunchpadNote(text: String(localized: "Creation continues if you close this window."))]
-        } else if let detail = creation.failure?.detail {
-            machineSection.notes = [VPhoneLaunchpadNote(
-                text: VPhoneLaunchpadLogWriter.compactFailureDetail(detail),
-                maxLines: 6,
-                isSelectable: true,
-            )]
-        } else {
-            machineSection.notes = []
+    /// Why it failed, or which template the machine came from once that is
+    /// known.
+    private var message: VPhoneFormMessage? {
+        if !creation.isRunning, let failure = creation.failure {
+            return VPhoneFormMessage([failure.message, failure.detail].compactMap(\.self).joined(separator: "\n"), color: .errorText)
         }
-    }
-
-    /// Which template the machine came from, once that is known.
-    private var templateNote: String? {
-        if let id = creation.templateID, creation.plan.foundTemplate == true {
-            return String(localized: "Cloned from template \(id), which machines with these options share.")
+        guard let id = creation.templateID else { return nil }
+        if creation.builtTemplate {
+            let saved = String(localized: "Saved as template \(id).")
+            return ipswOffer.message(after: saved, in: view.window) ?? VPhoneFormMessage(saved)
         }
-        if let id = creation.templateID, creation.builtTemplate {
-            return String(localized: "Saved as template \(id). The next machine with these options is cloned from it in seconds.")
-        }
-        return nil
+        return creation.plan.foundTemplate == true
+            ? VPhoneFormMessage(String(localized: "Cloned from template \(id)."))
+            : nil
     }
 
     // MARK: - IPSWs
@@ -107,12 +92,10 @@ final class VPhoneLaunchpadCreationController: VPhoneSheetController {
     /// Offers to delete the IPSWs a template this creation built came from,
     /// once it is done.
     private func offerIPSWs() async {
-        guard creation.isFinished, creation.builtTemplate, ipswOffer.isHidden else {
+        guard creation.isFinished, creation.builtTemplate else {
             return
         }
-        let found = await VPhoneLaunchpadTemplateIPSWOfferView.scan(creation, library: model.machines)
-        ipswOffer.show(found.files, cacheDirectories: found.directories)
-        ipswOffer.isHidden = found.files.isEmpty
+        await ipswOffer.scan(creation, library: model.machines)
     }
 
     // MARK: - Actions
@@ -155,7 +138,6 @@ private final class VPhoneLaunchpadCreationStepRow {
     private let step: VPhoneLaunchpadCreationStep
     private let creation: VPhoneLaunchpadCreationPipeline
     private let status = VPhoneLaunchpadStatusView()
-    private let stage = VPhoneLabel("", .caption)
     private let progress = NSProgressIndicator.bar(.small)
     private let percent = VPhoneLabel("", .digits(color: .secondaryLabelColor))
     private let duration = VPhoneLabel("", .digits(color: .secondaryLabelColor))
@@ -177,18 +159,16 @@ private final class VPhoneLaunchpadCreationStepRow {
         }
         row = VPhoneFormRow(content: VPhoneStackView.horizontal([
             status,
-            VPhoneStackView.vertical(spacing: 2, [VPhoneStackView.horizontal(spacing: 4, title), stage]),
+            VPhoneStackView.horizontal(spacing: 4, title),
             VPhoneSpacer(),
             progress.width(120), percent, duration, command,
         ]))
     }
 
     func update() {
+        let isSkipped = !creation.steps.contains(step)
+        row.isEnabled = !isSkipped
         status.status = creation.status(step)
-        // The CLI's own words for the stage: `b. wait for first-boot work`.
-        let stage = step == .setUpTemplate ? creation.setupStage : nil
-        self.stage.text = stage ?? ""
-        self.stage.isHidden = stage == nil
         let fraction = step == .prepare ? creation.downloadFraction : nil
         progress.isHidden = fraction == nil
         percent.isHidden = fraction == nil
@@ -197,9 +177,8 @@ private final class VPhoneLaunchpadCreationStepRow {
             percent.text = fraction.formatted(.percent.precision(.fractionLength(0)))
         }
         let duration = creation.durations[step]
-        self.duration.text = duration.map(VPhoneLaunchpadCreationController.duration) ?? ""
-        self.duration.isHidden = duration == nil
+        self.duration.text = isSkipped ? String(localized: "Not needed") : duration.map(VPhoneLaunchpadCreationController.duration) ?? ""
         // A step vphoned runs through vphone.sock has no command.
-        command.isHidden = creation.command(for: step).isEmpty
+        command.isHidden = isSkipped || creation.command(for: step).isEmpty
     }
 }

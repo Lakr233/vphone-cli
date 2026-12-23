@@ -26,8 +26,7 @@ enum VPhoneLaunchpadSheetSize {
 
 /// A segmented control over a sheet's form that shows one page of it at a
 /// time, so a sheet with several groups of settings stays short instead of
-/// growing past the screen. The sheet resizes to the page, as a settings
-/// window does.
+/// growing past the screen. The pages share one height.
 final class VPhoneLaunchpadSheetPagesView: NSView {
     init(_ segments: NSView, over content: NSView) {
         super.init(frame: .zero)

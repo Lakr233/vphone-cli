@@ -132,7 +132,7 @@ final class VPhoneFormColumnView: NSView {
 // MARK: - Section
 
 /// Rows in one rounded box, with a title over it and a note under it.
-public final class VPhoneFormSection: NSView {
+open class VPhoneFormSection: NSView {
     private let stack: VPhoneStackView
     private let box = VPhoneFormBox()
     private let rowStack = VPhoneFormRowStack()
@@ -189,7 +189,7 @@ public final class VPhoneFormSection: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
+    public required init?(coder _: NSCoder) {
         nil
     }
 
@@ -254,7 +254,7 @@ public final class VPhoneFormSection: NSView {
         !(message?.text ?? footer ?? "").isEmpty || footerLines > 0 || hasFooterAccessory
     }
 
-    override public var isHidden: Bool {
+    override open var isHidden: Bool {
         didSet {
             if isHidden != oldValue {
                 updateFormSpacing()
@@ -276,7 +276,7 @@ public final class VPhoneFormSection: NSView {
     }
 
     /// Hiding a row lays the section out again, so the box is settled here.
-    override public func layout() {
+    override open func layout() {
         super.layout()
         box.isHidden = rows.allSatisfy(\.isHidden)
         rowStack.updateSeparators()
@@ -350,6 +350,12 @@ public final class VPhoneFormListView: NSView {
             rowStack.rows = newValue
             emptyLabel.isHidden = !newValue.isEmpty
         }
+    }
+
+    /// Scrolls until `row`, and the one before it, can be seen.
+    public func reveal(_ row: NSView) {
+        layoutSubtreeIfNeeded()
+        row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -VPhoneFormView.Metrics.rowMinHeight))
     }
 
     /// What the room says while there are no rows.

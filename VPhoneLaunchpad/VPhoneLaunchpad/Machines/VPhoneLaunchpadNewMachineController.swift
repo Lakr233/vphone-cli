@@ -44,21 +44,17 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
             controller.form.followTemplateAvailability()
         }
         install(
-            content: VPhoneFormView([firmwareSection, missingBundleSection, advancedSection])
+            content: VPhoneFormView([firmwareSection, advancedSection])
                 .fittingContent(limit: VPhoneLaunchpadSheetSize.maximum - VPhoneLaunchpadSheetSize.chrome),
             actions: [
                 VPhoneButton(String(localized: "Cancel")) { [weak self] in self?.dismissSheet() }.asCancel(),
                 createButton,
             ],
         )
-        observe { controller in
-            controller.nameField.text = controller.form.name
-            controller.firmwareSection.notes = controller.firmwareNote.map { [$0] } ?? []
-        }
+        observe { $0.nameField.text = $0.form.name }
         observe { $0.updateFirmware() }
-        observe { $0.missingBundleSection.isHidden = !$0.form.model.bundles.selectableVersions.isEmpty }
         observe { $0.advancedRow.update($0.form) }
-        observe { $0.updateAdvancedNote() }
+        observe { $0.updateNote() }
         observe { $0.createButton.isEnabled = $0.form.canCreate }
         startTasks()
     }
@@ -126,41 +122,40 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
     private lazy var devicePicker = VPhonePopUp<String> { [form] in form.choose($0) }
     private lazy var releasePicker = VPhonePopUp<String> { [form] in form.pairing = $0 }
 
-    private lazy var customFirmwareRow = VPhoneFormRow(String(localized: "Firmware"), VPhoneStackView.horizontal([
-        VPhoneLabel(String(localized: "Custom IPSWs"), .secondary),
-        VPhoneButton(String(localized: "Change…")) { [form] in form.open(.firmware) },
-    ]))
+    /// The file a custom IPSW comes from, in the place of the release.
+    private let customFile = VPhoneLabel("", .secondary, truncation: .byTruncatingMiddle)
+    private lazy var customButton = VPhoneButton(String(localized: "Change…")) { [form] in form.open(.firmware) }
     private lazy var deviceRow = VPhoneFormRow(String(localized: "Device"), devicePicker)
-    private lazy var releaseRow = VPhoneFormRow("iOS", releasePicker)
+    private lazy var releaseRow = VPhoneFormRow("iOS", VPhoneStackView.horizontal([releasePicker, customFile, customButton]))
 
-    private lazy var firmwareSection: VPhoneLaunchpadNotedSection = {
+    private lazy var firmwareSection: VPhoneFormSection = {
         nameField.setAccessibilityLabel(String(localized: "Name"))
         devicePicker.setAccessibilityLabel(String(localized: "Device"))
-        return VPhoneLaunchpadNotedSection(nil, [
-            VPhoneFormRow(String(localized: "Name"), nameField), customFirmwareRow, deviceRow, releaseRow,
-        ])
+        return VPhoneFormSection([VPhoneFormRow(String(localized: "Name"), nameField), deviceRow, releaseRow])
     }()
 
-    private lazy var missingBundleSection = VPhoneFormSection([VPhoneFormRow.missingBundle()])
-
     private func updateFirmware() {
-        customFirmwareRow.isHidden = !form.usesCustomSources
-        deviceRow.isHidden = form.usesCustomSources
-        releaseRow.isHidden = form.usesCustomSources
-        guard !form.usesCustomSources else { return }
+        let isCustom = form.usesCustomSources
+        releasePicker.isHidden = isCustom
+        customFile.isHidden = !isCustom
+        customButton.isHidden = !isCustom
+        guard !isCustom else {
+            devicePicker.isEnabled = false
+            devicePicker.showClosed(form.guestProductType ?? String(localized: "Custom IPSWs"))
+            releaseRow.title = String(localized: "Firmware")
+            customFile.text = form.sources.map { Self.fileName($0.iphone) } ?? String(localized: "None")
+            customFile.toolTip = form.sources.map { "\($0.iphone)\n\($0.cloudOS)" }
+            return
+        }
         // The system's own name, which the string catalog may translate.
         releaseRow.title = String(localized: String.LocalizationValue(form.selectedGuest?.osName ?? "iOS"))
         releasePicker.setAccessibilityLabel(releaseRow.title)
         devicePicker.isEnabled = form.catalog != nil
         releasePicker.isEnabled = form.catalog != nil
         guard let catalog = form.catalog else {
-            // The same rows as a loaded catalog, so the sheet keeps its
-            // size when it arrives; the note says what is happening.
             let title = form.catalogError == nil ? String(localized: "Loading…") : String(localized: "Unavailable")
-            for picker in [devicePicker, releasePicker] {
-                picker.setOptions([("", title)])
-                picker.selected = ""
-            }
+            devicePicker.showOnly(title)
+            releasePicker.showOnly(title)
             devicePicker.showClosed(title)
             return
         }
@@ -178,24 +173,30 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
         releasePicker.selected = form.pairing
     }
 
-    /// What is wrong with the name, else what the firmware choice means.
-    private var firmwareNote: VPhoneLaunchpadNote? {
+    /// One place under the form says what keeps Create off, else what the
+    /// choice means.
+    private var note: VPhoneFormMessage {
         if let problem = form.nameProblem {
-            return VPhoneLaunchpadNote(text: problem, color: .errorText)
+            return VPhoneFormMessage(problem, color: .errorText)
         }
-        if form.usesCustomSources {
-            guard let sources = form.sources else {
-                return VPhoneLaunchpadNote(
-                    text: String(localized: "Choose a guest IPSW and a cloudOS IPSW in Advanced Options."),
-                    color: .errorText,
-                )
-            }
-            return VPhoneLaunchpadNote(text: "\(Self.fileName(sources.iphone)) · \(Self.fileName(sources.cloudOS))", maxLines: 1)
+        if form.model.bundles.selectableVersions.isEmpty {
+            return .missingBundle
         }
-        if let own = form.ownCloudOS {
-            return VPhoneLaunchpadNote(text: String(localized: "On its own cloudOS, \(own.name): the kernelcache is rebuilt, which asks for administrator access once."))
+        if let problem = form.advancedProblem?.text {
+            return VPhoneFormMessage(problem, color: .errorText)
         }
-        if let pairing = form.selectedPairing, pairing.needsCloudOS27(restoredSystem: form.patches.customisesRestoredSystem),
+        if form.usesCustomSources, form.sources == nil {
+            return VPhoneFormMessage(
+                String(localized: "Choose a guest IPSW and a cloudOS IPSW in Advanced Options."),
+                color: .errorText,
+            )
+        }
+        if !form.usesCustomSources, form.catalog == nil, let error = form.catalogError {
+            return VPhoneFormMessage(error, color: .errorText)
+        }
+        if form.ownCloudOS == nil,
+           let pairing = form.selectedPairing, !form.usesCustomSources,
+           pairing.needsCloudOS27(restoredSystem: form.patches.customisesRestoredSystem),
            (pairing.recommendedCloudOS.majorVersion ?? 0) < 27
         {
             let text = if let own = pairing.matchingCloudOS {
@@ -203,19 +204,15 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
             } else {
                 String(localized: "\(pairing.ios.name) does not start on \(pairing.recommendedCloudOS.name) with this preset. Choose the Standard preset.")
             }
-            return VPhoneLaunchpadNote(text: text, color: .warningText)
+            return VPhoneFormMessage(text, color: .warningText)
         }
-        if form.rebuildsKernelcache, let cloudOS = form.selectedPairing?.recommendedCloudOS.name {
-            return VPhoneLaunchpadNote(text: String(localized: "With \(cloudOS): the kernelcache is rebuilt with the watch's kexts, which asks for administrator access once."))
+        if form.selectedGuest?.productType.hasPrefix("RealityDevice") == true, !form.usesCustomSources {
+            return VPhoneFormMessage(
+                String(localized: "Vision Pro shows a black window for now. Pairing and the developer disk image work."),
+                color: .warningText,
+            )
         }
-        if let guest = form.selectedGuest, let cloudOS = form.selectedPairing?.recommendedCloudOS.name {
-            return VPhoneLaunchpadNote(text: String(localized: "Recommended firmware pairings for \(guest.detailedName), with \(cloudOS)."))
-        }
-        guard form.catalog == nil else { return nil }
-        if let error = form.catalogError {
-            return VPhoneLaunchpadNote(text: error, color: .errorText)
-        }
-        return VPhoneLaunchpadNote(text: String(localized: "Loading firmware catalog…"))
+        return VPhoneFormMessage([form.spaceNote, form.kernelcacheNote].compactMap(\.self).joined(separator: "\n"))
     }
 
     private static func fileName(_ source: String) -> String {
@@ -229,12 +226,10 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
         form.open(form.advancedProblem?.page ?? form.page)
     }
 
-    private lazy var advancedSection = VPhoneFormSection([advancedRow.row])
+    private lazy var advancedSection = VPhoneFormSection([advancedRow.row], footerLines: 2)
 
-    private func updateAdvancedNote() {
-        let problem = form.advancedProblem?.text
-        advancedSection.footer = problem ?? form.spaceNote
-        advancedSection.footerColor = problem == nil ? .secondaryLabelColor : .errorText
+    private func updateNote() {
+        advancedSection.message = note
     }
 }
 
@@ -247,24 +242,14 @@ private final class VPhoneLaunchpadAdvancedOptionsRow {
     private let title = VPhoneLabel(String(localized: "Advanced Options"))
     private let changes = VPhoneLaunchpadCapsuleLabel()
     private let summary = VPhoneLabel("", .secondary)
-    private let value: VPhoneStackView
-    private let titleLine: VPhoneStackView
-    private let valueLine: VPhoneStackView
     private let button: VPhoneButton
 
     init(open: @escaping @MainActor () -> Void) {
         title.setContentCompressionResistancePriority(.required, for: .horizontal)
-        value = VPhoneStackView.horizontal(spacing: 6, [
-            summary,
+        row = VPhoneFormRow(content: VPhoneStackView.horizontal(spacing: 6, [
+            title, changes, VPhoneSpacer(), summary,
             VPhoneSymbolView("chevron.right", size: 10, weight: .semibold, color: .secondaryLabelColor),
-        ])
-        titleLine = VPhoneStackView.horizontal(spacing: 6, [title, changes, VPhoneSpacer(), value])
-        valueLine = VPhoneStackView.horizontal(spacing: 6, [VPhoneSpacer()])
-        valueLine.isHidden = true
-        let lines = VPhoneStackView.vertical(spacing: 8, [])
-        lines.addFullWidth(titleLine)
-        lines.addFullWidth(valueLine)
-        row = VPhoneFormRow(content: lines)
+        ]))
         // The whole row is the button.
         button = VPhoneButton("", look: .borderless, action: open)
         button.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -276,24 +261,13 @@ private final class VPhoneLaunchpadAdvancedOptionsRow {
     func update(_ form: VPhoneLaunchpadNewMachineForm) {
         let count = form.changedCount
         changes.isHidden = count == 0
-        changes.text = String(AttributedString(localized: "^[\(count) setting](inflect: true) changed").characters)
+        changes.text = String(localized: "\(count) changed")
         summary.text = form.advancedSummary
-        placeSummary()
+        // The button is over the summary, so the whole of it is said here.
+        button.toolTip = summary.text
         button.setAccessibilityValue(count == 0 ? summary.text : "\(changes.text), \(summary.text)")
     }
 
-    /// Beside the title, or on a line of its own when the two do not fit.
-    private func placeSummary() {
-        // The sheet's width without the form's margins and the row's insets.
-        let room = VPhoneLaunchpadSheetSize.width - 2 * VPhoneFormView.Metrics.margin - 20
-        let titleWidth = title.fittingSize.width + (changes.isHidden ? 0 : 6 + changes.fittingSize.width)
-        let line = titleWidth + 12 + value.fittingSize.width <= room ? titleLine : valueLine
-        if value.superview !== line {
-            value.removeFromSuperview()
-            line.addArrangedSubview(value)
-        }
-        valueLine.isHidden = line !== valueLine
-    }
 }
 
 /// Small text in the accent color, on a capsule of its tint.
@@ -332,16 +306,6 @@ private final class VPhoneLaunchpadCapsuleLabel: NSView {
     override func layout() {
         super.layout()
         layer?.cornerRadius = bounds.height / 2
-    }
-}
-
-extension VPhoneFormRow {
-    /// Said where a Core Bundle would be chosen or used.
-    static func missingBundle() -> VPhoneFormRow {
-        .notice("exclamationmark.triangle", .wrapping(
-            String(localized: "No Core Bundle is installed. Install one in Core Bundle."),
-            .secondary,
-        ))
     }
 }
 

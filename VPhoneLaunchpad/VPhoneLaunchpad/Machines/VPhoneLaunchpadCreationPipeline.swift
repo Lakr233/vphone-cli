@@ -109,9 +109,6 @@ final class VPhoneLaunchpadCreationPipeline {
     /// downloading. Each of the two IPSWs counts from zero; a cached one and
     /// a Core Bundle that reports no progress leave it nil.
     private(set) var downloadFraction: Double?
-    /// The setup boot's own step while it runs (`b. wait for first-boot
-    /// work`), from its `[setup]` lines.
-    private(set) var setupStage: String?
     /// The template the machine is cloned from, once found or adopted.
     private(set) var template: VPhoneLaunchpadTemplate?
     private(set) var templateID: String?
@@ -272,7 +269,6 @@ final class VPhoneLaunchpadCreationPipeline {
             isRunning = false
             current = nil
             downloadFraction = nil
-            setupStage = nil
             dfu?.terminate()
             dfu = nil
         }
@@ -620,15 +616,7 @@ final class VPhoneLaunchpadCreationPipeline {
 
         case .setUpTemplate:
             try await stopIfRunning(target, commandLine: commandLine)
-            // `[setup] b. wait for first-boot work`: the stage the sheet shows.
-            let stage: @Sendable (String) -> Void = { [weak self] line in
-                log.write(line)
-                guard line.hasPrefix("[setup] ") else { return }
-                let text = String(line.dropFirst("[setup] ".count))
-                Task { @MainActor in self?.setupStage = text }
-            }
-            defer { setupStage = nil }
-            _ = try await runReporting(VPhoneLaunchpadTemplateCommands.setup(name, options.slimming) + library, onLine: stage)
+            _ = try await runReporting(VPhoneLaunchpadTemplateCommands.setup(name, options.slimming) + library)
             // Slimmed without a template: the record the setup boot wrote is
             // for adopting, which this machine is not, so it goes and the
             // machine is an ordinary one, as a clone is.
@@ -1089,7 +1077,6 @@ final class VPhoneLaunchpadCreationPipeline {
             statuses = [:]
             durations = [:]
             downloadFraction = nil
-            setupStage = nil
             failure = nil
             current = nil
             isRunning = false
@@ -1131,7 +1118,6 @@ final class VPhoneLaunchpadCreationPipeline {
                 plan.foundTemplate = false
                 passed([(.findTemplate, 0)] + restored + [(.trimTemplate, 3)])
                 statuses[.setUpTemplate] = .running
-                setupStage = "b. wait for first-boot work"
                 current = .setUpTemplate
                 isRunning = true
             case .builtTemplate:

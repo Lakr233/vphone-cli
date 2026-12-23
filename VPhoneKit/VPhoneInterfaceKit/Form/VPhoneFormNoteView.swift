@@ -36,7 +36,7 @@ public enum VPhoneFormWording {
 /// The text under a section's box: as tall as it is, or always as tall as the
 /// lines kept for it. A text that needs more lines than that ends in a button
 /// that shows all of it, and lets it be copied.
-final class VPhoneFormNoteView: NSView {
+public final class VPhoneFormNoteView: NSView {
     static let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 
     private let label = VPhoneLabel.wrapping("", VPhoneTextStyle(font: font))
@@ -46,7 +46,8 @@ final class VPhoneFormNoteView: NSView {
     private var message = VPhoneFormMessage("")
     private var popover: NSPopover?
 
-    init() {
+    /// - Parameter lines: lines kept for the text; 0 follows it.
+    public init(lines: Int = 0) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         for view in [label, button] {
@@ -69,6 +70,8 @@ final class VPhoneFormNoteView: NSView {
             button.trailingAnchor.constraint(equalTo: trailingAnchor),
             button.lastBaselineAnchor.constraint(equalTo: label.lastBaselineAnchor),
         ])
+        self.lines = lines
+        keepLines()
     }
 
     @available(*, unavailable)
@@ -77,18 +80,23 @@ final class VPhoneFormNoteView: NSView {
     }
 
     /// Lines kept for the text; 0 follows it.
-    var lines = 0 {
+    public var lines = 0 {
         didSet {
-            guard lines != oldValue else { return }
+            if lines != oldValue {
+                keepLines()
+            }
+        }
+    }
+
+    private func keepLines() {
             label.maximumNumberOfLines = lines
             label.cell?.truncatesLastVisibleLine = lines > 0
             reserved.constant = Self.height(of: lines)
             reserved.isActive = lines > 0
             showText()
-        }
     }
 
-    func show(_ message: VPhoneFormMessage) {
+    public func show(_ message: VPhoneFormMessage) {
         self.message = message
         showText()
         needsLayout = true
@@ -128,9 +136,14 @@ final class VPhoneFormNoteView: NSView {
 
     // MARK: - Button
 
-    override func layout() {
+    override public func layout() {
         super.layout()
+        let room = labelEnd.constant
         updateButton()
+        if labelEnd.constant != room {
+            // The text wraps at its new width in this pass, not a later one.
+            super.layout()
+        }
     }
 
     /// Settled once the width is known. The button takes its room from the

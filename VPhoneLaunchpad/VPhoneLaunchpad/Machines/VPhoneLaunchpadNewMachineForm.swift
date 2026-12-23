@@ -356,7 +356,14 @@ final class VPhoneLaunchpadNewMachineForm {
 
     var advancedSummary: String {
         let networkTitle = VPhoneLaunchpadNewMachineAdvancedView.networkModes.first { $0.tag == network }?.title ?? network
-        return String(localized: "\(cpu) cores · \(memoryMB / 1024) GB memory · \(diskSizeGB) GB disk") + " · " + networkTitle
+        return String(localized: "\(cpu) cores, \(memoryMB / 1024) GB memory, \(diskSizeGB) GB disk, \(networkTitle)")
+    }
+
+    /// Said where the firmware is chosen: `fw patch` then runs as root.
+    var kernelcacheNote: String? {
+        rebuildsKernelcache
+            ? String(localized: "The kernelcache is rebuilt for this firmware, which asks for administrator access once.")
+            : nil
     }
 
     /// The advanced settings that differ from what the sheet opened with.

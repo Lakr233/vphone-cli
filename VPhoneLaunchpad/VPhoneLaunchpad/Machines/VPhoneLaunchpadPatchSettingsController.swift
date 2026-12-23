@@ -7,10 +7,8 @@ import VPhoneInterfaceKit
 /// declares. New Machine opens it for a machine that does not exist yet, and
 /// the inspector for one that does.
 ///
-/// For an existing machine the choice is read from and saved to that machine
-/// (`fw patches <vm>`, `fw set-patches <vm>`) with its own Core Bundle, and
-/// the status line says how each change reaches it: guest patches at the next
-/// guest environment update, the boot chain only with a restore.
+/// For an existing machine the choice is read from that machine
+/// (`fw patches <vm>`) with its own Core Bundle.
 ///
 /// The list is never a copy of the catalogue — it is whatever
 /// `vphone-cli fw patches --json` reports, so a patch set added to the bundle
@@ -51,9 +49,7 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
         for part in [makeHeader(), VPhoneDivider(), list, VPhoneDivider(), makeDetail()] {
             content.addFullWidth(part)
         }
-        // The footer stretches what it holds; the text stays in the middle.
-        let status = VPhoneStackView.horizontal([statusLabel.fillingRow()])
-        install(content: content, accessory: [status], actions: makeActions())
+        install(content: content, accessory: [statusLabel], actions: makeActions())
         view.height(680)
         observe { $0.updateHeader() }
         observe { $0.updateList() }
@@ -97,7 +93,7 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
         preset.setPresets(catalog?.presets ?? [])
         preset.selected = editor.selection.preset
         preset.isEnabled = catalog != nil && isEditable
-        spinner.isHidden = !editor.isLoading
+        spinner.alphaValue = editor.isLoading ? 1 : 0
         setFeatures(catalog?.offeredFeatures ?? [])
         for (feature, box) in features {
             box.isOn = catalog.map { editor.selection.isOn(feature, in: $0) } ?? false
@@ -238,13 +234,16 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
 
     // MARK: - Detail
 
-    private let detail = VPhoneLaunchpadNotesView(font: .preferredFont(forTextStyle: .caption1), spacing: 8)
+    /// Room for two or three lines each; what is longer ends in Details….
+    private let summary = VPhoneFormNoteView(lines: 3)
+    private let warning = VPhoneFormNoteView(lines: 1)
 
-    /// The footer's font and edges. As tall as the text: the table gives
-    /// up the room.
+    /// What the selected patch does, over what is wrong with the choice. The
+    /// table keeps its height whatever they say.
     private func makeDetail() -> NSView {
-        let pane = VPhoneStackView.vertical(insets: NSEdgeInsets(horizontal: 16, vertical: 12), [])
-        pane.addFullWidth(detail)
+        let pane = VPhoneStackView.vertical(spacing: 6, insets: NSEdgeInsets(horizontal: 16, vertical: 12), [])
+        pane.addFullWidth(summary)
+        pane.addFullWidth(warning)
         pane.setHuggingPriority(.required, for: .vertical)
         return pane
     }
@@ -254,17 +253,17 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
         let text = if count == 1, let patch = editor.catalog?.patch(editor.highlighted.first) {
             patch.summary
         } else if count > 1 {
-            String(AttributedString(localized: "^[\(count) patch](inflect: true) selected. Control-click to turn them on or off together.").characters)
+            AttributedString(localized: "^[\(count) patch](inflect: true) selected").plainText
         } else {
-            String(localized: "Select a patch to see what it changes.")
+            ""
         }
-        let warning = VPhoneLaunchpadNote.bootEssentialOff(editor.essentialOff, maxLines: 2)
-        detail.notes = (warning.map { [$0] } ?? []) + [VPhoneLaunchpadNote(text: text)]
+        summary.show(VPhoneFormMessage(text))
+        warning.show(.bootEssentialOff(editor.essentialOff) ?? VPhoneFormMessage(""))
     }
 
     // MARK: - Actions
 
-    private let statusLabel = VPhoneLabel.wrapping("", .caption, maxLines: 2)
+    private let statusLabel = VPhoneLabel("", .caption)
 
     private lazy var exportButton = VPhoneButton(
         String(localized: "Export Preset…"),
@@ -347,9 +346,6 @@ private final class VPhoneLaunchpadPatchEditor {
     var sortOrder: [KeyPathComparator<VPhoneLaunchpadPatchRow>] = []
     /// The selected rows; the detail pane reads the summary of one.
     var highlighted: Set<String> = []
-    /// What was on when the editor opened, so the status line can count what
-    /// an edit to an existing machine changes. Taken from the first read.
-    private var initiallyOn: Set<String>?
 
     init(
         model: VPhoneLaunchpadModel,
@@ -393,33 +389,15 @@ private final class VPhoneLaunchpadPatchEditor {
         return String(format: String(localized: "Needs a preset that carries %1$@: %2$@"), patch.patchSetName, titles)
     }
 
-    /// What is on, what differs from the preset, and when the choice takes effect.
+    /// How many are on, and what differs from the preset.
     var status: String {
         guard let catalog else {
             return ""
         }
         let on = catalog.patches.count(where: { selection.isOn($0) })
-        var parts = [String(localized: "\(on) of \(catalog.patches.count) on")]
-        if selection.hasOverrides {
-            parts.append(String(localized: "\(selection.blocked.count) turned off, \(selection.allowed.count) turned on from the preset"))
-        }
-        if machine == nil {
-            parts.append(String(localized: "Applied when the machine is installed"))
-        } else if let initiallyOn {
-            let changed = catalog.patches.filter { selection.isOn($0) != initiallyOn.contains($0.identifier) }
-            let bootChain = changed.count(where: \.isBootChain)
-            let guest = changed.count - bootChain
-            if changed.isEmpty {
-                parts.append(String(localized: "No change"))
-            }
-            if guest > 0 {
-                parts.append(String(AttributedString(localized: "^[\(guest) guest patch](inflect: true) to apply with a guest environment update").characters))
-            }
-            if bootChain > 0 {
-                parts.append(String(AttributedString(localized: "^[\(bootChain) boot chain patch](inflect: true) that only a restore applies").characters))
-            }
-        }
-        return parts.joined(separator: " · ")
+        return selection.hasOverrides
+            ? String(localized: "\(on) of \(catalog.patches.count) on, \(selection.blocked.count + selection.allowed.count) changed from the preset")
+            : String(localized: "\(on) of \(catalog.patches.count) on")
     }
 
     // MARK: - Editing
@@ -497,12 +475,8 @@ private final class VPhoneLaunchpadPatchEditor {
                 selection.preset = catalog.activePreset
             }
             selection.normalize(against: catalog)
-            if initiallyOn == nil {
-                initiallyOn = Set(catalog.patches.filter { selection.isOn($0) }.map(\.identifier))
-            }
             self.catalog = catalog
-            // The detail pane reserves its space either way, so it starts with
-            // something to read rather than a gap.
+            // The room for its summary is kept either way.
             if highlighted.isEmpty, let first = catalog.patches.first {
                 highlighted = [first.identifier]
             }

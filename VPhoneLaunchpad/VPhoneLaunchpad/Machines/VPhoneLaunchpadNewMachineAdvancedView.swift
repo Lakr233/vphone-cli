@@ -23,18 +23,18 @@ final class VPhoneLaunchpadNewMachineAdvancedView: NSView {
                 VPhoneLaunchpadHardwareSection(form),
                 VPhoneLaunchpadNetworkSection(form),
             ]
-        case .template: VPhoneLaunchpadSlimmingSections(part: .template, form: form).sections
-        case .slimming: VPhoneLaunchpadSlimmingSections(part: .slimming, form: form).sections
+        case .template: VPhoneLaunchpadSlimmingSections.sections(of: .template, form: form)
+        case .slimming: VPhoneLaunchpadSlimmingSections.sections(of: .slimming, form: form)
         case .firmware: [
                 VPhoneLaunchpadBundleVersionSection(form),
                 VPhoneLaunchpadFirmwareSourceSection(form),
             ]
         case .patches: [
                 VPhoneLaunchpadPatchPresetSection(form),
+                VPhoneLaunchpadPresetFeaturesSection(form),
                 VPhoneLaunchpadBootstrapSection(form),
             ]
         case .storage: [
-                VPhoneLaunchpadStorageProblemSection(form),
                 VPhoneLaunchpadRestoreFilesSection(form),
             ]
         }
@@ -62,7 +62,7 @@ final class VPhoneLaunchpadNewMachineAdvancedView: NSView {
 
 // MARK: - Hardware
 
-private final class VPhoneLaunchpadHardwareSection: VPhoneLaunchpadNotedSection {
+private final class VPhoneLaunchpadHardwareSection: VPhoneFormSection {
     init(_ form: VPhoneLaunchpadNewMachineForm) {
         let cpu = VPhoneStepper(1 ... ProcessInfo.processInfo.activeProcessorCount, value: form.cpu) { form.cpu = $0 }
         let memory = VPhoneStepper(2048 ... 65536, step: 1024, value: form.memoryMB) { form.memoryMB = $0 }
@@ -70,7 +70,7 @@ private final class VPhoneLaunchpadHardwareSection: VPhoneLaunchpadNotedSection 
         let cpuRow = VPhoneFormRow.stepper("", cpu)
         let memoryRow = VPhoneFormRow.stepper("", memory)
         let diskRow = VPhoneFormRow.stepper("", disk)
-        super.init(nil, [cpuRow, memoryRow, diskRow])
+        super.init(footer: form.spaceNote, [cpuRow, memoryRow, diskRow])
         observe { section in
             for (row, stepper, value, title) in [
                 (cpuRow, cpu, form.cpu, String(localized: "CPU: \(form.cpu) cores")),
@@ -81,55 +81,40 @@ private final class VPhoneLaunchpadHardwareSection: VPhoneLaunchpadNotedSection 
                 stepper.value = value
                 stepper.setAccessibilityLabel(title)
             }
-            section.notes = [VPhoneLaunchpadNote(text: form.spaceNote)]
+            section.footer = form.spaceNote
         }
     }
 }
 
-private final class VPhoneLaunchpadNetworkSection: VPhoneLaunchpadNotedSection {
+private final class VPhoneLaunchpadNetworkSection: VPhoneFormSection {
     init(_ form: VPhoneLaunchpadNewMachineForm) {
         let mode = VPhonePopUp(VPhoneLaunchpadNewMachineAdvancedView.networkModes.map { ($0.tag, $0.title) }) {
             form.network = $0
         }
         mode.setAccessibilityLabel(String(localized: "Mode"))
-        super.init(String(localized: "Network"), [VPhoneFormRow(String(localized: "Mode"), mode)])
+        super.init(String(localized: "Network"), footerLines: 2, [VPhoneFormRow(String(localized: "Mode"), mode)])
         observe { section in
             mode.selected = form.network
-            section.notes = [
-                VPhoneLaunchpadNote(text: VPhoneLaunchpadNewMachineAdvancedView.networkDescription(form.network)),
-            ]
+            section.footer = VPhoneLaunchpadNewMachineAdvancedView.networkDescription(form.network)
         }
     }
 }
 
 // MARK: - Storage
 
-/// The machine goes in the default location; when that cannot hold it, this
-/// says why.
-private final class VPhoneLaunchpadStorageProblemSection: VPhoneLaunchpadNotedSection {
-    init(_ form: VPhoneLaunchpadNewMachineForm) {
-        let label = VPhoneLabel.wrapping("", .body.colored(.systemRed))
-        super.init(nil, [VPhoneFormRow(content: label)])
-        observe { section in
-            let problem = form.storageProblem
-            label.text = problem ?? ""
-            section.isHidden = problem == nil
-        }
-    }
-}
-
-private final class VPhoneLaunchpadRestoreFilesSection: VPhoneLaunchpadNotedSection {
+/// The machine goes in the default location; when that cannot hold it, the
+/// section says why.
+private final class VPhoneLaunchpadRestoreFilesSection: VPhoneFormSection {
     init(_ form: VPhoneLaunchpadNewMachineForm) {
         let keeps = VPhoneSwitch { form.keepArtifacts = $0 }
         let row = VPhoneFormRow.toggle(String(localized: "Keep prepared restore files"), keeps)
-        super.init(String(localized: "Options"), [row])
+        super.init(footerLines: 2, [row])
         observe { section in
-            keeps.isOn = form.keepArtifacts
             // A template never keeps the restore files.
-            row.setEnabled(!form.usesTemplate)
-            section.notes = form.usesTemplate
-                ? [VPhoneLaunchpadNote(text: String(localized: "A template never keeps them."))]
-                : []
+            keeps.isOn = form.keepArtifacts && !form.usesTemplate
+            row.isEnabled = !form.usesTemplate
+            section.footer = form.usesTemplate ? String(localized: "A template never keeps them.") : nil
+            section.message = form.storageProblem.map { VPhoneFormMessage($0, color: .errorText) }
         }
     }
 }
