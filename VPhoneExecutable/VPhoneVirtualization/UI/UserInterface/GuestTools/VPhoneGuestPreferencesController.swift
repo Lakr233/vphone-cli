@@ -344,13 +344,15 @@ final class VPhoneGuestPreferencesController: VPhoneGuestToolController {
 
     private func makeWriteForm() -> NSView {
         boolControl.setAccessibilityLabel(VPhoneLocalization.string("Value"))
-        valueLine.heightAnchor.constraint(equalTo: boolLine.heightAnchor).isActive = true
-        return VPhoneFormView([VPhoneFormSection([
+        let form = VPhoneFormView([VPhoneFormSection([
             VPhoneFormRow(VPhoneLocalization.string("Key"), writeKeyField),
             VPhoneFormRow(VPhoneLocalization.string("Type"), typePopUp),
             VPhoneControlsFormRow.filling(VPhoneLocalization.string("Value"), [valueSlot]),
             currentValueRow,
         ])])
+        // Only now are both in the slot: without a common superview AppKit throws.
+        valueLine.heightAnchor.constraint(equalTo: boolLine.heightAnchor).isActive = true
+        return form
     }
 }
 
