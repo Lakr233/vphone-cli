@@ -6,6 +6,8 @@ set -euo pipefail
 launchpad="${0:a:h:h}"
 # Where vphone-cli says why a template is outdated.
 templates="${launchpad:h}/VPhoneKit/VPhoneCoreKit/Bundle/VPhoneMachineTemplates.swift"
+# The check of the machine windows, which reads Swift literals and catalogues.
+windows="${launchpad:h}/VPhoneExecutable/VPhoneVirtualization/Tests"
 temporary="$(/usr/bin/mktemp -d)"
 trap '/bin/rm -rf "$temporary"' EXIT
 languages=("$@")
@@ -38,6 +40,7 @@ extract templates "$templates"
     -parse-as-library \
     "$launchpad/VPhoneLaunchpad/Command/VPhoneLaunchpadReceivedText.swift" \
     "$launchpad/Tests/TranslationTests.swift" \
+    "$windows"/{MiddleDots,SourceTexts}.swift \
     -o "$contents/MacOS/translation-tests"
 result=0
 for language in $languages; do
