@@ -315,17 +315,19 @@ extension DeviceTreePatcher {
 
     /// AppleImage4's uint32 identity callback reads this exact four-byte
     /// property from /product. The research kernel's iOS value rejects a tvOS
-    /// DDI's signed CLAS before APFS can mount it. Keep equality verification
-    /// and supply the native tvOS class instead, which HomePod and Apple TV
-    /// share. See developer_disk_images.md.
+    /// or visionOS DDI's signed CLAS before APFS can mount it. Keep equality
+    /// verification and supply the native class instead: HomePod and Apple TV
+    /// share the tvOS one. See developer_disk_images.md.
     static func presentHomePodCryptexClass(in root: DTNode) throws -> (before: Data?, after: Data)? {
-        try requireModel(root, oneOf: ["AudioAccessory5,1", "AppleTV14,1", "AppleTV18,1"], for: "tvOS cryptex class")
+        let vision = "RealityDevice14,1"
+        try requireModel(root, oneOf: ["AudioAccessory5,1", "AppleTV14,1", "AppleTV18,1", vision], for: "native cryptex class")
+        let native: UInt32 = (try? requireModel(root, oneOf: [vision], for: "visionOS cryptex class")) == nil ? 0xf4 : 0xf5
         let product = try child(of: root, named: "product")
         let values = product.properties.filter { $0.name == "cryptex1-product-class" }
         guard values.count <= 1 else {
             throw PatcherError.invalidFormat("HomePod cryptex class: duplicated product class")
         }
-        var value = UInt32(0xf4).littleEndian
+        var value = native.littleEndian
         let bytes = withUnsafeBytes(of: &value) { Data($0) }
         // TempPod's restored tree omits this property and the running kernel
         // reports the research iOS class. Supply the native class explicitly.
@@ -334,10 +336,10 @@ extension DeviceTreePatcher {
             return (nil, bytes)
         }
         guard property.flags == 0, property.value.count == 4,
-              [UInt32(0xf2), UInt32(0xf4)].contains(property.value.loadLE(UInt32.self, at: 0)) else {
-            throw PatcherError.invalidFormat("HomePod cryptex class: expected one concrete iOS or tvOS uint32 product class")
+              [UInt32(0xf2), native].contains(property.value.loadLE(UInt32.self, at: 0)) else {
+            throw PatcherError.invalidFormat("HomePod cryptex class: expected one concrete iOS or native uint32 product class")
         }
-        guard property.value.loadLE(UInt32.self, at: 0) != 0xf4 else { return nil }
+        guard property.value.loadLE(UInt32.self, at: 0) != native else { return nil }
         let before = property.value
         property.value = bytes
         return (before, property.value)

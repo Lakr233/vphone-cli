@@ -1,5 +1,22 @@
 # Developer disk images on virtual guests
 
+## Vision Pro support (2026-12-23)
+
+A Vision Pro guest (RealityDevice14,1 27.2.1/24N124 over cloudOS 27.2/24B115)
+refused the visionOS cryptex DDI for the same reason as the guests below: the
+kernel logged a property mismatch at `clas` and cryptexd reported `mount [hdi]`.
+visionOS images are signed with class `0xf5`, so the class repair writes that
+value for this model. Its cryptexd is arm64e and imports the same `fcntl`,
+`xpc_dictionary_get_uint64` and `cryptex_signature_lock_with_sep`, so the same
+library serves it. The library is built for tvOS; the install marks its copy
+visionOS and signs it again.
+
+With both patches the 27C47 visionOS DDI (27.3.47.0) installs,
+`/System/Developer` is mounted and the instruments process list answers. The
+staging log shows the until-reboot mapping and the SEP digest fallback here too.
+The DDI is gone after a reboot and installs again. Deselecting both restores
+cryptexd from its backup and brings `mount [hdi]` back.
+
 ## Apple TV 4K support (2026-12-23)
 
 An Apple TV 4K guest (AppleTV14,1 27.0/24J361 over cloudOS 27.2/24B115) refused
