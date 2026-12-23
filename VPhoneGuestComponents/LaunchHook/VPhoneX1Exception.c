@@ -515,12 +515,14 @@ void vp_x1_exception_install(void) {
     }
 
     vp_original_exception_port = ports[0];
-    result = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+    // For a task with containment.ipc, such as calaccessd, cloudOS 27 delivers
+    // exceptions only to a port of this type. An ordinary port is refused at
+    // each exception, and the task dies on its first X1 instruction.
+    mach_port_options_t options = {
+        .flags = MPO_EXCEPTION_PORT | MPO_INSERT_SEND_RIGHT,
+    };
+    result = mach_port_construct(mach_task_self(), &options, 0,
         &vp_exception_port);
-    if (result == KERN_SUCCESS) {
-        result = mach_port_insert_right(mach_task_self(), vp_exception_port,
-            vp_exception_port, MACH_MSG_TYPE_MAKE_SEND);
-    }
     pthread_t server;
     if (result == KERN_SUCCESS) {
         if (vp_batch_pauth_pairs) vp_allocate_page_buffers();

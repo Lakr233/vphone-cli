@@ -68,3 +68,55 @@ is part of this PR. In particular, this change alone does not establish that
 the untouched application will start on every guest or that the Intents
 assertion has a general fix. No application binaries, account credentials,
 SINF data, models or raw private captures are included in the repository.
+
+## The type of the port
+
+Up to 3.3.2 launchdhook allocated an ordinary port for its action. iPhone19,4
+with iOS 27.2 (`24B91020`) on cloudOS 27.2 (`24B115`) then stayed at the Apple
+logo: calaccessd, dataaccessd and MessagesBlastDoorService died on the first
+`PACIBSPPC` (`0xdac1a7fe`) of `main`, reported by their own `exc handler`, and
+SpringBoard never answered. On cloudOS 26.4 the same iOS started. The check of
+2026-12-15 reached SpringBoard on the same kernel with the same kind of port; what
+differed then is not known.
+
+launchd never saw those exceptions. `exception_deliver` asks
+`ipc_is_valid_exception_port` about the port of the action before it sends the
+message. A task with the entitlement
+`com.apple.security.hardened-process.containment.ipc` is contained, and for such
+a task the kernel wants a service port or a port made with
+`MPO_EXCEPTION_PORT`. In XNU 12377.121.6 a violation
+(`IPC_SEC_POLICY_RESTRICT_CONTAINED_EXCEPTION_PORT`) is only counted. In the
+cloudOS 27.2 kernel the same rule is enforced: `exception_deliver` answers
+`KERN_DENIED` and the exception goes to the host's port as a crash.
+
+| cloudOS 27.2 `24B119` kernelcache mix (`27.2_24B119`) | VA |
+| --- | --- |
+| Port check, called by `exception_deliver` | `0xfffffe0008d62b2c` |
+| Call in `exception_deliver` | `0xfffffe0008d615d4` |
+| Rule table, entry 13, mode 3 (enforced) | `0xfffffe0007714208` |
+
+`kernel-boot-x1_exception_port` bypasses the check when the action is
+registered, not when an exception is delivered.
+
+launchdhook now makes the port with `mach_port_construct` and
+`MPO_EXCEPTION_PORT`. XNU has had this type with movable send rights since
+12377.1.9, so children inherit the action as before. No kernel changes: an
+existing machine gets the new launchdhook with the guest environment, and the
+next start of the guest uses it.
+
+In iOS 27.2 for iPhone19,4, 19 programs have the entitlement: calaccessd,
+dataaccessd, ten BlastDoor and Airlock services, and seven of WebKit, among
+them WebContent, GPU and Networking. Many of them also have
+`containment.vm.cow-defeatured`; lowering their pages with `VM_PROT_COPY` still
+works.
+
+`test-x1-exception-port` checks the type of the port, the registration and the
+cleanup after a failure. On fresh clones of one iPhone19,4 machine (iOS 27.2,
+cloudOS 27.2) that differ only in launchdhook:
+
+| | 3.3.2 | exception port |
+| --- | --- | --- |
+| SpringBoard answers | not within 250 s | 11 s after launch |
+| Reports of calaccessd in 5 minutes | 19 | 0 |
+| Reports of MessagesBlastDoorService in 5 minutes | 8 | 0 |
+| Safari (with a web page), Calendar, Settings | none opens | all open |
