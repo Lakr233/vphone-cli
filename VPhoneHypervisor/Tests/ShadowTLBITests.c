@@ -989,6 +989,54 @@ static void test_call_flushes_every_page_it_took_away(uint8_t *ram, vphone_shado
     vphone_hv_t_cpu = saved_cpu;
 }
 
+/* Two CPUs have each carried another page of CPU 0's calls. A call takes over the debt for its own page only,
+ * for a private address space and for shared pages, and a call for the table flushes without any debt. */
+static void test_debts_of_two_cpus_and_a_table(uint8_t *ram, vphone_shadow_t *sh) {
+    vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
+    uint64_t l1 = k_dram_base + 0x320000ULL, l2 = k_dram_base + 0x324000ULL, l3 = k_dram_base + 0x328000ULL;
+    uint64_t data_p = k_dram_base + 0x32c000ULL;
+    write_guest_pte(ram, l1, 0U, l2 | 3ULL);
+    write_guest_pte(ram, l2, 0U, l3 | 3ULL);
+    vphone_hv_ap_cpu_t *cpus[3];
+    for (uint32_t c = 0U; c < 3U; c++) cpus[c] = running_cpu(c, sh, l1);
+
+    for (uint32_t shared = 0U; shared < 2U; shared++) {
+        atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(l1)], (uint_fast8_t)shared);
+        for (uint32_t c = 1U; c < 3U; c++) write_guest_pte(ram, l3, 8U + c, make_leaf_pte(data_p, 7U));
+        vphone_shadow_bump_l3_dirty_gen();
+        atomic_fetch_add(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(l1)], 1ULL);
+        bool ft = false, kb = false;
+        uint64_t kl1 = 0ULL, tva = 0ULL;
+        uint8_t tk = TLBI_NONE;
+        for (uint32_t c = 0U; c < 3U; c++) {
+            vphone_hv_t_cpu = cpus[c];
+            assert(vphone_hv_sync_cpu_shadow_full(cpus[c], l1, &ft) != 0ULL);
+        }
+        for (uint32_t c = 0U; c < 3U; c++) vphone_hv_tlbi_settle(c);
+
+        for (uint32_t c = 1U; c < 3U; c++) {
+            write_guest_pte(ram, l3, 8U + c, 0ULL);
+            vphone_hv_t_cpu = cpus[c];
+            tk = TLBI_NONE;
+            vphone_hv_publish_user_range(l1, (8ULL + c) * VPHONE_PAGE_SZ, 1U, l1, &kl1, &kb, &tk, &tva);
+            assert(tk == TLBI_VAA_IS);
+        }
+
+        vphone_hv_t_cpu = cpus[0];
+        for (uint32_t c = 1U; c < 3U; c++) {
+            tk = TLBI_NONE; tva = 0ULL;
+            vphone_hv_publish_user_range(l1, (8ULL + c) * VPHONE_PAGE_SZ, 1U, l1, &kl1, &kb, &tk, &tva);
+            assert(tk == TLBI_VAA_IS && tva == (8ULL + c) * VPHONE_PAGE_SZ);
+        }
+        for (uint32_t c = 0U; c < 3U; c++) vphone_hv_tlbi_settle(c);
+        tk = TLBI_NONE;
+        vphone_hv_publish_user_range(l1, 0ULL, 1U | VPHONE_VA_RING_TABLE_OP, l1, &kl1, &kb, &tk, &tva);
+        assert(tk == (shared ? TLBI_ALL_IS : TLBI_ASID_IS));
+    }
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(l1)], 0U);
+    vphone_hv_t_cpu = saved_cpu;
+}
+
 /* Uses up one bank of shadow pages, so that the other one takes over. */
 static void switch_shadow_bank(vphone_shadow_t *sh) {
     uint64_t gen = vphone_shadow_arena_gen(sh);
@@ -1060,6 +1108,7 @@ int main(void) {
     test_op9_op10_above_4gb_dram();
     test_change_carried_by_another_cpu_is_flushed(ram, sh);
     test_call_flushes_every_page_it_took_away(ram, sh);
+    test_debts_of_two_cpus_and_a_table(ram, sh);
     test_change_found_by_draining_is_flushed_everywhere(ram, sh);
 
     vphone_shadow_destroy(sh);
