@@ -348,7 +348,7 @@ struct VPhoneCustomFirmwareInstaller {
             try requireOTAUpdate(ota: otaUserland, restore: restore, plan: plan, device: device)
             // System, kernel and TXM are published together on the same private
             // clone. Never require a separately bootable half-updated disk.
-            receiptKernel = Set(plan.enabledPatches)
+            receiptKernel = plan.placedPatches
             let snapshots = try bundleDirectory.directory(VPhoneMachineSnapshots.directoryName)
             let saved = try snapshots.entries().contains { name in
                 guard (try? snapshots.isDirectory(name)) == true,
@@ -729,30 +729,10 @@ struct VPhoneCustomFirmwareInstaller {
         )
         liveGuest.formUnion(prebootResult.live)
         // Selected patches this guest has nothing for, so the receipt does not
-        // report them as missing forever: the board audio repair on an
-        // iPhone XS Max, which is not presented as its own board, the iPhone
-        // product repair on a non-iPhone, and the build spoof with no value set. A
-        // guest whose board tree could not be recovered is not among them: its
-        // repair is missing, and drift should keep saying so.
-        if !device.presentsBoard {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootBoardAudio)
-        }
-        if device.family != .iPhone {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootIPhoneProduct)
-        }
-        if device.family != .homePod {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.homePodAudioProduct)
-        }
-        if !Self.isFoldable(device) {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootFoldableVMSubtype)
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootFoldableProductId)
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootFoldableDisplays)
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.hinge)
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.foldGuard)
-        }
-        if !device.usesTVOS {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.tvTPRO)
-        }
+        // report them as missing forever: those for other models, and the build
+        // spoof with no value set. `applyGuestPatches` added the ones it found
+        // no program or no supported layout for.
+        notApplicableGuest.formUnion(FirmwareGuestPatchResolution.patchesForOtherDevices(than: device))
         if buildVersion?.isEmpty ?? true {
             notApplicableGuest.insert("system-systemversion-cfw-build_version")
         }
@@ -804,7 +784,7 @@ struct VPhoneCustomFirmwareInstaller {
             try work.directory.rename("Disk.img", to: "Disk.img", in: bundleDirectory)
         }
         if isOTAUpdate {
-            recordKernelcacheReceipt(enabled: effectiveEnabled, in: bundleDirectory,
+            recordKernelcacheReceipt(enabled: effectiveEnabled, unplaced: Set(plan?.unplacedPatches ?? []), in: bundleDirectory,
                                      owner: invokingUser.map { ($0.uid, $0.gid) })
             recordKernelcacheReceipt(enabled: effectiveEnabled, in: bundleDirectory,
                                      owner: invokingUser.map { ($0.uid, $0.gid) }, component: .txm)
@@ -923,7 +903,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         try requireFreeSpace(at: [bundlePath, work.url.path])
 
-        let (patched, enabledKernelPatches) = try patchedKernelcacheForUpdate(
+        let (patched, enabledKernelPatches, unplacedKernelPatches) = try patchedKernelcacheForUpdate(
             in: bundleDirectory,
             path: bundlePath,
             owner: callerUID,
@@ -1094,6 +1074,7 @@ struct VPhoneCustomFirmwareInstaller {
         // Record the selected identifiers even when the bytes were already present.
         recordKernelcacheReceipt(
             enabled: enabledKernelPatches,
+            unplaced: unplacedKernelPatches,
             in: bundleDirectory,
             owner: invokingUser.map { ($0.uid, $0.gid) },
         )
@@ -1116,20 +1097,20 @@ struct VPhoneCustomFirmwareInstaller {
         owner: uid_t?,
         work: WorkDirectory,
         recordedPlan: VPhoneVirtualMachinePatchPlan?,
-    ) throws -> (payload: Data, enabledKernelPatches: Set<String>) {
+    ) throws -> (payload: Data, enabledKernelPatches: Set<String>, unplacedKernelPatches: Set<String>) {
         let isMix = recordedPlan?.isEnabled(FirmwareResearchBoardPatchSet.kernelMix) == true
         let selection = (try? bundleDirectory.readData(VPhonePatchPresetStore.selectionFileName))
             .flatMap { try? PropertyListDecoder().decode(VPhoneVirtualMachinePatchSelection.self, from: $0) }
             ?? VPhoneVirtualMachinePatchSelection()
         // The restore tree's kernelcache was patched by `fw patch` running as
         // the user.
-        func fromRestoreTree() -> (payload: Data, enabledKernelPatches: Set<String>)? {
+        func fromRestoreTree() -> (payload: Data, enabledKernelPatches: Set<String>, unplacedKernelPatches: Set<String>)? {
             guard let restore = try? restoreTree(in: bundleDirectory, path: bundlePath, owner: owner),
                   let path = isMix ? Self.manifestKernelcachePath(in: restore) : "kernelcache.research.vphone600",
                   let data = try? restore.readData(path)
             else { return nil }
             print("  [*] kernelcache taken from the restore tree (as `fw patch` last patched it)")
-            return (data, Set(recordedPlan?.enabledPatches ?? []))
+            return (data, recordedPlan?.placedPatches ?? [], Set(recordedPlan?.unplacedPatches ?? []))
         }
         if let preset = VPhonePatchPresetStore.preset(
             named: selection.presetIdentifier,
@@ -1173,7 +1154,7 @@ struct VPhoneCustomFirmwareInstaller {
                 let changed = try pipeline.patchKernelcacheFile(at: copy, iOSBase: iOSBase, cloudOS: cloudOS)
                 print("  [*] kernelcache re-patched from \(VPhoneBundleOperations.firmwareOriginalsDirectoryName)"
                     + (changed ? "" : " (preset leaves every kernel patch off)"))
-                return try (Data(contentsOf: copy), pipeline.liveKernelPatches(mixed: isMix))
+                return try (Data(contentsOf: copy), pipeline.liveKernelPatches(mixed: isMix), pipeline.unplacedPatches)
             }
         }
         // No originals, or an external-set preset.
@@ -1242,15 +1223,18 @@ struct VPhoneCustomFirmwareInstaller {
     }
 
     /// Record the kernelcache part of the receipt with the kernel patches the
-    /// plan `fw patch` resolved. Best-effort, like `recordGuestReceipt`.
+    /// plan `fw patch` resolved, but for those in `unplaced`, which are not in
+    /// it. Best-effort, like `recordGuestReceipt`.
     private func recordKernelcacheReceipt(
         enabled: Set<String>,
+        unplaced: Set<String> = [],
         in bundleDirectory: VPhoneConfinedDirectory,
         owner: (uid: uid_t, gid: gid_t)?,
         component: VPhoneFirmwareComponent = .kernelcache,
     ) {
+        let placed = enabled.subtracting(unplaced)
         let kernelPatches = FirmwarePatchSetCatalog.allDeclarations
-            .filter { $0.target == .firmware(component) && enabled.contains($0.identifier) }
+            .filter { $0.target == .firmware(component) && placed.contains($0.identifier) }
             .map(\.identifier)
         do {
             var receipt = (try? bundleDirectory.readData(VPhonePatchPresetStore.receiptFileName))
@@ -1261,6 +1245,7 @@ struct VPhoneCustomFirmwareInstaller {
                 patches: kernelPatches,
                 writer: component == .kernelcache ? "cfw update-kernel" : "cfw install (full OTA)",
                 bundleVersion: bundleVersion,
+                notApplicable: unplaced,
             )
             try bundleDirectory.writeFile(
                 VPhonePatchPresetStore.receiptFileName,
@@ -1698,7 +1683,8 @@ struct VPhoneCustomFirmwareInstaller {
         var skippedGLES = Set<String>()
         var preservedGLES = Set<String>()
         let nativeX1 = CustomFirmwareArm64eX1.hostSupportsNativeExecution()
-        let skippedX1 = nativeX1 ? FirmwareGuestSystemPatchSet.arm64eX1UserspaceLoweringPatches : []
+        let skippedX1 = FirmwareGuestPatchResolution.patchesReplacedByHost(runsX1Natively: nativeX1)
+        notApplicable.formUnion(skippedX1)
 
         // Whether the VM's plan (its guest half re-resolved from the current
         // selection) turned this guest patch on. A VM with no plan gets every
@@ -1839,9 +1825,6 @@ struct VPhoneCustomFirmwareInstaller {
         let homeView273 = guestDevice.family == .homeView && FirmwareGuestDisplayPatchSet.homeView273.matches(VPhoneVersion(version))
         if nativeX1, version.hasPrefix("27.") || !priorGuest.isDisjoint(with: skippedX1) {
             print("  [·] ARM64E_X1 userspace lowering: skipped, this Mac executes FEAT_PAuth_LR and FEAT_CPA natively")
-            if version.hasPrefix("27.") {
-                notApplicable.formUnion(skippedX1)
-            }
         }
         let wallpaper = FirmwareGuestSystemPatchSet.ios17Wallpaper
         if version == "17.7" {
@@ -1978,8 +1961,9 @@ struct VPhoneCustomFirmwareInstaller {
             throw overflow
         } catch {
             // Expected: the preflight looks for the plain arm64e cache file,
-            // and every iOS 27 guest ships a chunked X1 cache the later cache
-            // stage measures directly. Nothing to report.
+            // and a guest with X1 code ships a chunked X1 cache the later cache
+            // stage measures directly. Nothing to report. Other iOS 27 guests
+            // have the plain file, over 6 GiB on iPhone18,1 and iPhone18,2.
             print("  [·] shared region check skipped: the cache is not a plain \(cacheArchitecture) file")
         }
 
@@ -2335,14 +2319,9 @@ struct VPhoneCustomFirmwareInstaller {
         ] {
             isolate([identifier]) {
                 let path = "usr/lib/" + library
-                // The hinge serves a foldable guest's CoreMotion, the guard
-                // exists only beside the foldable identity, and the display
-                // pad answers the fold layouts' two-display gate; on any other
-                // guest they would publish hooks nobody reads or a no-op that
-                // is not installed at all.
-                let foldOnly = identifier == FirmwareGuestSystemPatchSet.hinge
-                    || identifier == FirmwareGuestSystemPatchSet.foldGuard
-                    || identifier == FirmwareGuestSystemPatchSet.foldDisplay
+                // On a guest that does not fold, these would publish hooks
+                // nobody reads or a no-op that is not installed at all.
+                let foldOnly = FirmwareGuestPatchResolution.foldableHooks.contains(identifier)
                 let wanted = on(identifier)
                     && (!foldOnly || Self.isFoldable(guestDevice))
                 if wanted {
@@ -2551,6 +2530,9 @@ struct VPhoneCustomFirmwareInstaller {
             gpuInstalled: try system.isRegularFile("\(gpuPath)/\(pluginLeaf)"))
         skippedGLES = policy.skipped
         preservedGLES = policy.preserved
+        notApplicable.formUnion(FirmwareGuestPatchResolution.unsupportedGLESPatches(
+            skipped: skippedGLES, unavailable: unavailableGLES,
+        ))
         live.formUnion(priorGuest.intersection(preservedGLES))
         if !preservedGLES.isEmpty {
             print("  [·] GLES update prerequisites unavailable; preserving the installed GPU, compiler, renderer and cache group.")
@@ -2993,6 +2975,8 @@ struct VPhoneCustomFirmwareInstaller {
                     )
                     if patched {
                         live.insert(entry.id)
+                    } else {
+                        notApplicable.insert(entry.id)
                     }
                 }
             } else if !hadGraphBackup {
@@ -3540,6 +3524,10 @@ struct VPhoneCustomFirmwareInstaller {
             try system.removeItem(videoLibrary)
         }
 
+        notApplicable.formUnion(FirmwareGuestPatchResolution.patchesOfMissingPrograms {
+            (try? system.isRegularFile($0)) ?? true
+        })
+
         if !failures.isEmpty {
             print("[!] \(failures.count) guest patch(es) failed and were left in their prior state: \(Set(failures).sorted().joined(separator: ", "))")
             if strict {
@@ -3551,7 +3539,7 @@ struct VPhoneCustomFirmwareInstaller {
 
     /// A guest whose board has an Apple VM sub-type for its fold pose.
     static func isFoldable(_ device: VPhoneGuestDevice) -> Bool {
-        CustomFirmwarePostRestoreDeviceTree.foldableVMSubtypes.keys.contains(device.deviceClass.uppercased())
+        FirmwareGuestPatchResolution.isFoldable(device)
     }
 
     /// A guest whose developer image needs the native Cryptex class and that

@@ -94,8 +94,27 @@ guest replaces the parts it wrote, recording the enabled identifiers, the verb,
 the bundle version and the date. A part a step wrote with nothing on is recorded
 empty, so "reverted" and "unknown" differ. A VM with no receipt is unknown, not
 empty. `NotApplicable` lists selected patches the guest has nothing for (the
-board audio repair on an iPhone, the build spoof with no value), which never
-count as drift.
+fold hooks on a model that does not fold, Campo on a system without it, the
+build spoof with no value), which are neither live nor drift. The rules are in
+`FirmwareGuestPatchResolution+NotApplicable.swift`; a patch that should have
+gone in and did not is never among them.
+
+The kernel part lists there the selected patches that are not in this
+kernelcache: they found no place, or are not meant for that kernel
+(`FirmwarePipeline.unplacedPatches`). On cloudOS 27.2 `kernel-cfw-display_promotion`
+is one of them. `fw patch` keeps them in the plan under `UnplacedPatches`, beside
+`EnabledPatches`, for the receipt the restore writes; `cfw update-kernel` finds
+them anew. A later release that finds the place does not show the patch as
+pending: update the kernel once to get it.
+
+Two kinds of patches write no record and still count as installed:
+
+- a patch that finds its change already made, such as
+  `kernel-boot-post_validation_unsigned` after `kernel-boot-post_validation`;
+- `kernel-boot-shared_region_size` on a cloudOS 27 kernel, which has the wider
+  region itself and is not patched. By this name in the receipt `cfw install` and
+  `cfw update-environment` know that the kernel maps a cache over 6 GiB, and so do
+  3.3.0 to 3.3.2. Without it they would refuse iPhone18,1 and iPhone18,2 with iOS 27.
 
 | Step | Parts it records |
 | --- | --- |
@@ -105,8 +124,8 @@ count as drift.
 Nothing records `AVPBooter`; its drift is measured against the plan.
 
 **Report and guard.** `fw patches <vm>` compares selection, plan and receipt per
-patch; `--json` adds `part`, `wanted`, `planned`, `applied`, `pending`,
-`delivery` per patch and `planRecorded`, `receiptRecorded`, `receiptParts`,
+patch; `--json` adds `part`, `wanted`, `planned`, `applied`, `notApplicable`,
+`pending`, `delivery` per patch and `planRecorded`, `receiptRecorded`, `receiptParts`,
 `installed`, `pendingPatches` at the top, only when a VM is named, so a 2.5
 Launchpad and bundle stay interchangeable. The rule is `FirmwarePatchDrift`.
 `fw set-patches` on an installed VM lists each differing patch with the step that

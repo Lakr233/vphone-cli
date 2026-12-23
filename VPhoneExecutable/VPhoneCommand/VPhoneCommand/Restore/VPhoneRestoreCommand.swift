@@ -168,7 +168,8 @@ struct VPhoneRestoreCommand: ParsableCommand {
     /// wrote survives a restore until the next install records it again.
     private func recordRestoredPatches(bundle: VPhoneBundle) {
         let plan = VPhonePatchPresetStore.plan(forVM: bundle.url)
-        let parts = plan.map { FirmwarePatchDrift.restoredParts(enabledPatches: Set($0.enabledPatches)) } ?? [:]
+        let parts = plan.map { FirmwarePatchDrift.restoredParts(enabledPatches: $0.placedPatches) } ?? [:]
+        let unplaced = FirmwarePatchDrift.restoredParts(enabledPatches: Set(plan?.unplacedPatches ?? []))
         do {
             try VPhonePatchPresetStore.updateReceipt(forVM: bundle.url) { receipt in
                 receipt.record(
@@ -184,6 +185,7 @@ struct VPhoneRestoreCommand: ParsableCommand {
                         writer: "restore",
                         // No helper reads the running VPhone.bundle's version yet.
                         bundleVersion: nil,
+                        notApplicable: unplaced[component] ?? [],
                     )
                 }
             }

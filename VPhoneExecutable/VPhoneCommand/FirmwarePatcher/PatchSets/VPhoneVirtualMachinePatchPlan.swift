@@ -8,6 +8,10 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
     public var patchSets: [String]
     public var enabledPatches: [String]
     public var notApplicablePatches: [String]
+    /// The enabled kernel patches that are not in the patched kernelcache
+    /// (`FirmwarePipeline.unplacedPatches`). They stay in `enabledPatches`: a
+    /// release that does not know this list then reads the plan as before.
+    public var unplacedPatches: [String]
     public var iOSBaseVersion: String?
     public var cloudOSVersion: String?
     /// The preset's knobs, carried through so `cfw install` reads the same values
@@ -19,12 +23,14 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         iOSBase: VPhoneVersion?,
         cloudOS: VPhoneVersion?,
         notApplicablePatches: Set<String> = [],
+        unplacedPatches: Set<String> = [],
     ) {
         presetIdentifier = plan.presetIdentifier
         patchSets = plan.patchSets.map(\.identifier)
         let notApplicable = notApplicablePatches.intersection(plan.enabled)
         enabledPatches = plan.enabled.subtracting(notApplicable).sorted()
         self.notApplicablePatches = notApplicable.sorted()
+        self.unplacedPatches = unplacedPatches.intersection(enabledPatches).sorted()
         iOSBaseVersion = iOSBase?.description
         cloudOSVersion = cloudOS?.description
         parameters = plan.parameters
@@ -39,11 +45,17 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         Set(enabledPatches).union(notApplicablePatches)
     }
 
+    /// The enabled patches without the unplaced ones.
+    public var placedPatches: Set<String> {
+        Set(enabledPatches).subtracting(unplacedPatches)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case presetIdentifier = "Preset"
         case patchSets = "PatchSets"
         case enabledPatches = "EnabledPatches"
         case notApplicablePatches = "NotApplicablePatches"
+        case unplacedPatches = "UnplacedPatches"
         case iOSBaseVersion = "IOSBaseVersion"
         case cloudOSVersion = "CloudOSVersion"
         case parameters = "Parameters"
@@ -60,6 +72,9 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         )
         notApplicablePatches = try FirmwarePatchSetCatalog.currentIdentifiers(
             container.decodeIfPresent([String].self, forKey: .notApplicablePatches) ?? [],
+        )
+        unplacedPatches = try FirmwarePatchSetCatalog.currentIdentifiers(
+            container.decodeIfPresent([String].self, forKey: .unplacedPatches) ?? [],
         )
         iOSBaseVersion = try container.decodeIfPresent(String.self, forKey: .iOSBaseVersion)
         cloudOSVersion = try container.decodeIfPresent(String.self, forKey: .cloudOSVersion)
