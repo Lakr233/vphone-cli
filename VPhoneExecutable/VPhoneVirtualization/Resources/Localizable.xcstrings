@@ -6957,34 +6957,6 @@
         }
       }
     },
-    "Commands without a reply report submission. SoundBoard applies them asynchronously." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有回复的命令只报告是否已提交，SoundBoard 会异步应用这些命令。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "応答のないコマンドは送信結果のみを報告します。SoundBoard はそれらを非同期で適用します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "응답이 없는 명령은 제출 여부만 보고합니다. SoundBoard는 이 명령을 비동기적으로 적용합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Các lệnh không có phản hồi chỉ báo cáo việc đã gửi. SoundBoard áp dụng chúng một cách không đồng bộ."
-          }
-        }
-      }
-    },
     "Common domains" : {
       "localizations" : {
         "en" : {
@@ -19836,6 +19808,40 @@
         }
       }
     },
+    "No Arguments" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Arguments"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引数なし"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "인자 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có đối số"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无参数"
+          }
+        }
+      }
+    },
     "No Bluetooth Dongle" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -28304,6 +28310,40 @@
         }
       }
     },
+    "Selector" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selector"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セレクタ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "셀렉터"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selector"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择器"
+          }
+        }
+      }
+    },
     "Send" : {
       "localizations" : {
         "en" : {
@@ -30326,6 +30366,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SoundBoard 未返回用户默认设置列表。"
+          }
+        }
+      }
+    },
+    "SoundBoard does not confirm this command." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard does not confirm this command."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard はこのコマンドの実行を確認しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard는 이 명령의 실행 여부를 확인해 주지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard không xác nhận lệnh này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard 不会确认此命令是否已执行。"
           }
         }
       }
