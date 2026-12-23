@@ -305,7 +305,7 @@ static void whole(uint32_t c, uint32_t r, uint32_t p, uint32_t n) { enter(c, r, 
 
 /* The orders of events that each broken rule must not survive, forced instead of left to chance.
  * U is the CPU whose call returns, X carries the change and stops before its flush, T uses the page. */
-enum { U, X, T, V, NSCENE = 15 };
+enum { U, X, T, V, NSCENE = 16 };
 /* Uses up the shadow's active bank. What the ring says about the old bank no longer counts then. */
 static void new_bank(void) {
     uint64_t gen = vphone_shadow_arena_gen(sh);
@@ -375,6 +375,9 @@ static uint64_t scene(uint32_t n) {
     case 13: case 14: /* In 13 X owes the flush by then. In 14 it is still in its call, where hardware also still has the old translation. */
         script_unmaps = true; enter(X, r, first, 1, false); until(X, PUB); script_unmaps = false; if (n == 13) until(X, FLUSH);
         enter(U, r, first + 1, 1, false); until(U, PUB); left_out(&cs[U], keyof(r, first)); until(U, GUEST); break;
+    case 15: /* X removes page 0 and owes the flush. U, which runs another process, maps a new page there. Hardware would let U wait. */
+        script_unmaps = true; enter(X, r, first, 1, false); until(X, PUB); script_unmaps = false; until(X, FLUSH);
+        whole(U, r, first, 1); break;
     case 11: { /* V reads in the ring about page 1, in a new bank, and is the one that finds the table gone. */
         enter(U, r, first + 2, 1, false); until(U, PUB);
         enter(X, r, first, NPG, true); until(X, PUB);
@@ -401,10 +404,10 @@ int main(int argc, char **argv) {
     ram = calloc(1, SZ); assert(ram); vphone_hv_g_ram = ram; vphone_hv_g_dram_base = B; vphone_hv_g_dram_size = SZ;
     static const char *names[] = {"real rule", "no take-over", "table takes none"};
     bool wrong = false;
-    /* Which rule must fail in which scene. All fail in the last one: that window is known, and hardware has it too. */
+    /* Which rule must fail in which scene. All fail in 14: that window is known, and hardware has it too. */
     static const bool fails[NRULE][NSCENE] = {
         [RULE_REAL] = {[14] = 1},
-        [RULE_NONE] = {[0] = 1, [1] = 1, [2] = 1, [4] = 1, [5] = 1, [7] = 1, [13] = 1, [14] = 1},
+        [RULE_NONE] = {[0] = 1, [1] = 1, [2] = 1, [4] = 1, [5] = 1, [7] = 1, [13] = 1, [14] = 1, [15] = 1},
         [RULE_TABLE] = {[3] = 1, [14] = 1},
     };
     for (rule = 0; rule < NRULE; rule++) {

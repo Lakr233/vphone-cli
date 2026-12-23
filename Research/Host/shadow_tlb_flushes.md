@@ -79,6 +79,15 @@ the window ends inside X's SPTM call. Here it ends with the flush at the return 
 call, so it lasts longer if the host pauses that vCPU. Once X has carried the change into the
 shadow and owes the flush, the window is closed: U takes the debt over.
 
+No page is freed through this window: a call that removes a page for good (`pmap_disconnect`)
+does not leave the empty entry out.
+
+In one case hardware is stricter. A new mapping at an address whose flush is still running gets
+`SPTM_MAP_FLUSH_PENDING`, and `pmap_enter` tries again. Here the SPTM believes that its flush is
+done while `vphone-hv` still owes it, so the guest gets no such answer. The call that maps finds
+no old translation in the shadow, and only the debt that it takes over removes the old one from
+the other CPUs. This is one more reason to take over every debt.
+
 The SPTM is not public, and the kernels of cloudOS 26.5 and later were not read for this.
 
 ## The model test
@@ -86,7 +95,7 @@ The SPTM is not public, and the kernels of cloudOS 26.5 and later were not read 
 `Tests/OwedFlushModel.c` runs SPTM calls on up to six modelled CPUs, each with a modelled TLB,
 over the real shadow and debt code. It looks for a CPU that uses an old translation after the
 call that removed it has returned: first in forced orders of events, then in random ones. Two
-rules that are broken on purpose run as well and have to be caught. The last forced order is the
+rules that are broken on purpose run as well and have to be caught. One forced order is the
 window above, which has to show under every rule. Over the code before #1274 the real rule fails
 in five of the forced orders. The model does not cover:
 
