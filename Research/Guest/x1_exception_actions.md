@@ -120,3 +120,47 @@ cloudOS 27.2) that differ only in launchdhook:
 | Reports of calaccessd in 5 minutes | 17 | 0 |
 | Reports of MessagesBlastDoorService in 5 minutes | 8 | 0 |
 | Safari (with a web page), Calendar, Settings | none opens | all open |
+
+## Programs that fork
+
+launchd lowers an X1 program in the memory of the running program. A child made
+with `fork()` cannot run such a program: the kernel copies the mapping without
+the right to run changed code, and the child dies at its first instruction in
+the program (`CODESIGNING`, "Invalid Page", "crashed on child side of fork
+pre-exec"). See
+[patch_fork_inherit_invalid_code.md](../KernelCustomFirmwarePatches/patch_fork_inherit_invalid_code.md)
+for the kernel side. `posix_spawn` is not affected, and the parent goes on.
+
+A test program with each function on a page of its own, on iPhone19,4 with iOS
+27.2 and cloudOS 27.2:
+
+| Child of `fork()` runs | Nothing lowered in the parent | One page lowered in the parent |
+| --- | --- | --- |
+| a page without X1 instructions | works | killed |
+| an X1 page the parent never ran | works, lowered in the child | killed |
+| the lowered page | | killed |
+| only `execl` | | killed |
+
+So one lowered page is enough to lose every later child, also one that would
+only call `exec`.
+
+diskarbitrationd does this. When Files opens for the first time after a start,
+it forks five helpers and all five die, on `cbz w0` right after `fork()`
+returns (`+0x5044` in iOS 27.2). Files itself opens as usual. The program is now
+lowered on disk (`system-diskarbitrationd-cfw-arm64e_x1`), as `fsck` and `mount`
+have been since the first X1 guests, so launchd has nothing to lower in it.
+
+26 X1 programs of iOS 27.2 for iPhone19,4 import `fork` or `vfork`, vphone's four
+backup copies included. Apart from `fsck`, `mount` and diskarbitrationd none has
+been seen failing, and importing it does not mean that a program uses it:
+
+- in `/System/Library/Filesystems`: `mount_tmpfs`, `msdos.util`, `mount_hfs`,
+  `fsck_hfs`, `hfs.util`, `fsck_exfat`, `exfat.util`, `ntfs.util`, `fsck_apfs`
+- in `/usr`: `hostapd`, `configd`, `restoreserviced`, `bootpd`, `debugserver`,
+  `mobile_diagnostics_relay`, `pppd`
+- XPC services: `CostModelSegmenter`, `CoreMLSegmenter`, `E5MLCompiler`,
+  `com.apple.MobileSoftwareUpdate.CleanupPreparePathService`
+
+If one of them leaves such a report, add it to
+`FirmwareGuestSystemPatchSet.arm64eX1ForkingPrograms` and to the presets that
+leave these patches off.
