@@ -266,6 +266,8 @@ struct VPhoneLaunchpadMachineActions {
 
     private func logItems(_ machine: VPhoneLaunchpadMachine) -> [NSMenuItem] {
         let patchLog = VPhoneLaunchpadMachineLibrary.consoleLog(machine.path, suffix: "-patch")
+        let maintenanceLog = VPhoneLaunchpadMachineLibrary.consoleLog(machine.path, suffix: "-maintenance")
+        let creation = library.creation(for: machine.path)
         return [
             item(String(localized: "Open Console"), key: "l", [.command, .option]) { request(.console(machine.path)) },
             item(String(localized: "Show Console Log")) {
@@ -275,6 +277,16 @@ struct VPhoneLaunchpadMachineActions {
                 String(localized: "Show Patch Log"),
                 isEnabled: FileManager.default.fileExists(atPath: patchLog.path),
             ) { NSWorkspace.shared.open(patchLog) },
+            // The inspector offers these two only until something newer ends.
+            item(
+                String(localized: "Show Maintenance Log"),
+                isEnabled: FileManager.default.fileExists(atPath: maintenanceLog.path),
+            ) { request(.maintenance(machine.path)) },
+            item(String(localized: "Show Creation Steps"), isEnabled: creation != nil) {
+                if let creation {
+                    request(.creation(creation.machine))
+                }
+            },
         ]
     }
 

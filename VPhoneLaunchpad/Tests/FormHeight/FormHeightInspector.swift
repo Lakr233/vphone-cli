@@ -77,26 +77,135 @@ extension FormHeightRun {
                 creation.applyPreview(.builtTemplate)
                 await stage.check("created")
                 creation.applyPreview(.restoring)
+                view.machine = lab
+                await bindings(stage, lab.path)
+                await networks(stage, view)
+                await patches(stage, view, research, lab)
             }
+            await outcomes(stage, view, creation, new)
         }
     }
 
+    /// A Core Bundle that is gone, and a guest environment that is behind.
+    private func bindings(_ stage: FormStage, _ machine: VPhoneLaunchpadMachinePath) async {
+        let current = library.bindings[machine]!
+        library.applyPreview(.init(bundle: "0.9.0", bootChain: "0.9.0", guestEnvironment: "0.9.0"), of: machine)
+        await stage.check("damaged", dark: true)
+        stage.expect(VPhoneLaunchpadMachineStateView.damagedHelp)
+        library.applyPreview(.init(bundle: current.bundle, bootChain: "0.9.0", guestEnvironment: "3.3.0-local.1a2b3c4d"), of: machine)
+        await stage.check("environment-behind")
+        library.applyPreview(current, of: machine)
+    }
+
+    /// An address set by hand, and one and many port forwards.
+    private func networks(_ stage: FormStage, _ view: VPhoneLaunchpadMachineInspectorView) async {
+        let machine = view.machine
+        for forwards in [1, 6] {
+            let network: [String: Any] = [
+                "mode": "tunnel", "macAddress": "5a:94:ef:12:30:03", "localHostName": "frida-lab",
+                "ipv4": ["address": "192.168.127.42", "prefixLength": 24, "router": "192.168.127.1", "dns": ["1.1.1.1"]],
+                "portForwards": (0 ..< forwards).map { ["protocol": "tcp", "hostPort": 2222 + $0, "guestPort": 22] },
+            ]
+            view.machine = Self.machine(machine, network: network)
+            await stage.check("\(forwards)-forwards")
+        }
+        view.machine = machine
+    }
+
+    /// The preview's machine with another network.
+    private static func machine(_ machine: VPhoneLaunchpadMachine, network: [String: Any]) -> VPhoneLaunchpadMachine {
+        let fields: [String: Any] = [
+            "name": machine.name, "cpuCount": machine.cpuCount, "memoryMB": machine.memoryMB,
+            "diskSizeBytes": machine.diskSizeBytes, "network": network, "template": "2246f982776c",
+        ]
+        var changed = try! JSONDecoder().decode(VPhoneLaunchpadMachine.self, from: JSONSerialization.data(withJSONObject: fields))
+        changed.libraryRoot = machine.libraryRoot
+        return changed
+    }
+
+    private func patches(
+        _ stage: FormStage,
+        _ view: VPhoneLaunchpadMachineInspectorView,
+        _ first: VPhoneLaunchpadMachine,
+        _ second: VPhoneLaunchpadMachine,
+    ) async {
+        Preview.patchReading = .loading
+        view.machine = first
+        await stage.check("patches-loading")
+        Preview.patchReading = .failed(String(repeating: "Unable to read the patches of this machine. ", count: 6))
+        view.machine = second
+        await stage.check("patches-failed")
+        Preview.patchReading = .done
+        view.machine = first
+        await stage.check("patches-read")
+        view.machine = second
+    }
+
+    /// What the line says after one operation and another.
+    private func outcomes(
+        _ stage: FormStage,
+        _ view: VPhoneLaunchpadMachineInspectorView,
+        _ creation: VPhoneLaunchpadCreationPipeline,
+        _ machine: VPhoneLaunchpadMachine,
+    ) async {
+        stage.part = "outcome"
+        creation.applyPreview(.failed)
+        view.machine = machine
+        await stage.check("creation-failed")
+        let failure = creation.failure!.message
+        stage.expect(failure)
+
+        let cancelled = Self.maintain(library, machine.path, .installCustomFirmware)
+        await cancelled.end(throwing: CancellationError())
+        await stage.check("repair-cancelled")
+        stage.expect(failure)
+
+        let repair = Self.maintain(library, machine.path, .installCustomFirmware)
+        await stage.check("repairing")
+        stage.expect(failure, shown: false)
+        await repair.end(0)
+        await stage.check("repaired")
+        stage.expect(failure, shown: false)
+        let outcome = library.maintenance[machine.path]!.outcome
+        stage.expect(outcome)
+
+        let update = Self.maintain(library, machine.path)
+        await update.end(throwing: CancellationError())
+        await stage.check("update-cancelled")
+        stage.expect(outcome)
+
+        let failing = Self.maintain(library, machine.path)
+        let long = String(repeating: "The guest environment could not be written. ", count: 6)
+        await failing.end(throwing: VPhoneLaunchpadError(long))
+        await stage.check("update-failed-long")
+        stage.expect(VPhoneFormWording.details)
+        creation.applyPreview(.restoring)
+    }
+
     /// A maintenance run that goes on until it is told to end.
-    static func maintain(_ library: VPhoneLaunchpadMachineLibrary, _ machine: VPhoneLaunchpadMachinePath) -> FormMaintenance {
-        FormMaintenance(library, machine)
+    static func maintain(
+        _ library: VPhoneLaunchpadMachineLibrary,
+        _ machine: VPhoneLaunchpadMachinePath,
+        _ kind: VPhoneLaunchpadMaintenanceRun.Kind = .updateGuestEnvironment,
+    ) -> FormMaintenance {
+        FormMaintenance(library, machine, kind)
     }
 }
 
 final class FormMaintenance {
     private var onLine: (@Sendable (String) -> Void)?
-    private var ending: CheckedContinuation<Int32, Never>?
+    private var ending: CheckedContinuation<Int32, any Error>?
 
-    init(_ library: VPhoneLaunchpadMachineLibrary, _ machine: VPhoneLaunchpadMachinePath) {
-        let run = VPhoneLaunchpadMaintenanceRun(kind: .updateGuestEnvironment, machine: machine)
+    init(
+        _ library: VPhoneLaunchpadMachineLibrary,
+        _ machine: VPhoneLaunchpadMachinePath,
+        _ kind: VPhoneLaunchpadMaintenanceRun.Kind,
+    ) {
+        let run = VPhoneLaunchpadMaintenanceRun(kind: kind, machine: machine)
         Task {
             _ = try? await library.runMaintenance(run) { onLine in
                 self.onLine = onLine
-                return await withCheckedContinuation { self.ending = $0 }
+                return try await withCheckedThrowingContinuation { self.ending = $0 }
             }
         }
     }
@@ -109,6 +218,12 @@ final class FormMaintenance {
     func end(_ status: Int32) async {
         try? await Task.sleep(for: .milliseconds(100))
         ending?.resume(returning: status)
+        ending = nil
+    }
+
+    func end(throwing error: any Error) async {
+        try? await Task.sleep(for: .milliseconds(100))
+        ending?.resume(throwing: error)
         ending = nil
     }
 }

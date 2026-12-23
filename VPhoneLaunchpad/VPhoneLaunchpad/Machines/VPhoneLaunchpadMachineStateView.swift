@@ -117,6 +117,7 @@ final class VPhoneLaunchpadMachineStateRow {
         stateIcon.isHidden = isBusy
         stateIcon.status = status
         stateLabel.isHidden = isBusy
+        stateLabel.toolTip = isDamaged && state == .stopped ? VPhoneLaunchpadMachineStateView.damagedHelp : nil
         stateLabel.text = if state == .running, let startedAt {
             String(localized: "Running since \(startedAt.formatted(date: .omitted, time: .shortened))")
         } else {

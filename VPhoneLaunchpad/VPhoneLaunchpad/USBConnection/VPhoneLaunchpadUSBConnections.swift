@@ -79,7 +79,12 @@ final class VPhoneLaunchpadUSBConnections {
     }
 
     func state(of machine: Path) -> State {
-        machines.running().contains(machine) ? states[machine] ?? .unavailable(nil) : .unavailable(nil)
+        guard machines.running().contains(machine) else {
+            // One that is being stopped has its device attached until its
+            // client has ended; see `refresh`.
+            return states[machine] == .connected ? .disconnecting : .unavailable(nil)
+        }
+        return states[machine] ?? .unavailable(nil)
     }
 
     /// Whether something would be left behind by quitting now.

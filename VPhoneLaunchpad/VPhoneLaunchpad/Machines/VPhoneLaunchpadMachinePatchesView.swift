@@ -96,24 +96,28 @@ final class VPhoneLaunchpadMachinePatchesView: NSView {
         let isRead = state.machine == machine.path
         let catalog = isRead && !isBeingCreated ? state.catalog : nil
         let error = isBeingCreated || catalog != nil ? nil : state.error
-        showChoice(catalog, isLoading: !isBeingCreated && error == nil)
-        showParts(catalog, of: machine)
+        let placeholder = !isBeingCreated && error == nil ? String(localized: "Loading…") : String(localized: "Unavailable")
+        showChoice(catalog, else: placeholder)
+        showParts(catalog, of: machine, else: placeholder)
         section.message = if let error {
             VPhoneFormMessage(error, color: .errorText)
         } else if isBeingCreated {
             VPhoneFormMessage(String(localized: "Available once the machine is created."))
-        } else if let catalog, catalog.installed == true, catalog.pendingRestorePatches > 0 {
-            VPhoneFormMessage(String(localized: "Only a restore applies boot chain patches, and it erases the data."))
+        } else if let catalog, catalog.installed == true, catalog.needsRestore {
+            VPhoneFormMessage(Self.restoreHelp)
         } else {
             nil
         }
     }
 
-    private func showChoice(_ catalog: VPhoneLaunchpadPatchCatalog?, isLoading: Bool) {
+    private static var restoreHelp: String {
+        String(localized: "Some of these patches are applied only by a restore, which erases the data.")
+    }
+
+    private func showChoice(_ catalog: VPhoneLaunchpadPatchCatalog?, else placeholder: String) {
         presetRow.isEnabled = catalog != nil
         overridesRow.isEnabled = catalog != nil
         guard let catalog else {
-            let placeholder = isLoading ? String(localized: "Loading…") : String(localized: "Unavailable")
             presetLabel.text = placeholder
             overridesRow.value = placeholder
             overridesRow.help = nil
@@ -126,39 +130,50 @@ final class VPhoneLaunchpadMachinePatchesView: NSView {
         overridesRow.help = overridesHelp(catalog)
     }
 
-    private func showParts(_ catalog: VPhoneLaunchpadPatchCatalog?, of machine: VPhoneLaunchpadMachine) {
+    private func showParts(
+        _ catalog: VPhoneLaunchpadPatchCatalog?,
+        of machine: VPhoneLaunchpadMachine,
+        else placeholder: String,
+    ) {
         // Nil from a bundle that does not compare a machine's records, and for
         // a machine whose install did not finish.
         let report = catalog?.installed == true && catalog?.pendingPatches != nil ? catalog : nil
+        let placeholder = catalog == nil ? placeholder : String(localized: "Unknown")
         let isStopped = library.state(of: machine.path) == .stopped
         // The editor shows the choice, not what the machine has.
         let help = String(localized: "vphone-cli fw patches \(machine.name) lists each one.")
-        let guest = report?.pendingGuestPatches
-        show(guest, in: guestValue, guestRow, help: help)
+        let guest = report?.pendingPatches(in: .guest)
+        show(guest, else: placeholder, in: guestValue, guestRow, help: help)
         guestButton.isEnabled = isStopped && guest ?? 0 > 0
         guestButton.toolTip = isStopped
             ? String(localized: "Updates the guest environment, which turns guest patches on or off to match this machine’s choice.")
             : String(localized: "Stop the machine to apply its patch choice to the guest.")
-        let kernel = report?.pendingKernelPatches
-        show(kernel, in: kernelValue, kernelRow, help: help)
-        kernelButton.isEnabled = isStopped && kernel ?? 0 > 0
-        kernelButton.toolTip = isStopped
-            ? String(localized: "Swaps the Preboot kernelcache for the one this machine's patches resolve to, keeping the data (no restore).")
-            : String(localized: "Stop the machine to update its kernel.")
-        show(report?.pendingRestorePatches, in: bootChainValue, bootChainRow, help: help)
+        let kernel = report?.pendingPatches(in: .kernel)
+        let isUpdatable = report?.updatableKernelPatches ?? 0 > 0
+        show(kernel, else: placeholder, in: kernelValue, kernelRow, help: help)
+        kernelButton.isEnabled = isStopped && isUpdatable
+        kernelButton.toolTip = if kernel ?? 0 > 0, !isUpdatable {
+            Self.restoreHelp
+        } else if isStopped {
+            String(localized: "Swaps the Preboot kernelcache for the one this machine's patches resolve to, keeping the data (no restore).")
+        } else {
+            String(localized: "Stop the machine to update its kernel.")
+        }
+        show(report?.pendingPatches(in: .bootChain), else: placeholder, in: bootChainValue, bootChainRow, help: help)
     }
 
     /// - Parameter pending: how many patches of this part are not as chosen;
     ///   nil when nothing says.
     private func show(
         _ pending: Int?,
+        else placeholder: String,
         in value: VPhoneLaunchpadWarningValueView,
         _ row: VPhoneFormRow,
         help: String,
     ) {
         row.isEnabled = pending != nil
         let text = switch pending {
-        case nil: String(localized: "Unknown")
+        case nil: placeholder
         case 0: String(localized: "Applied")
         case let count?: String(localized: "\(count) Not Applied")
         }

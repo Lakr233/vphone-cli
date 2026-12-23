@@ -12,6 +12,7 @@ final class FormStage {
     private let window: NSWindow
     private var first: [CGFloat]?
     private var firstState = ""
+    private var state = ""
     /// Where each row was first seen, by page and title.
     private var places: [String: CGFloat] = [:]
     private(set) var failures: [String] = []
@@ -62,7 +63,7 @@ final class FormStage {
 
     /// Lets the form take in a state, and compares it with the first one.
     func check(_ stateName: String, wait: Int = 150, dark: Bool = false) async {
-        let state = part.isEmpty ? stateName : "\(part)-\(stateName)"
+        state = part.isEmpty ? stateName : "\(part)-\(stateName)"
         try? await Task.sleep(for: .milliseconds(wait))
         window.layoutIfNeeded()
         let heights = heights
@@ -89,6 +90,15 @@ final class FormStage {
         if dark {
             draw(state, .darkAqua, "dark")
             window.appearance = nil
+        }
+    }
+
+    /// Whether a text shows, in the state checked last.
+    func expect(_ text: String, shown: Bool = true) {
+        let labels = FormHeightRun.all(NSTextField.self, in: controller.view).map { (view: $0 as NSView, text: $0.stringValue) }
+        let buttons = FormHeightRun.all(NSButton.self, in: controller.view).map { (view: $0 as NSView, text: $0.title) }
+        if (labels + buttons).contains(where: { !$0.view.isHiddenOrHasHiddenAncestor && $0.text == text }) != shown {
+            failures.append("\(name): \(state) \(shown ? "does not show" : "shows") “\(text)”")
         }
     }
 
