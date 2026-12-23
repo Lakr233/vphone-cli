@@ -16,6 +16,7 @@ vphone이 처음이라면 [개요](get-started/overview.md)를 읽은 뒤 [빠�
 | 페이지 | 내용 |
 | --- | --- |
 | [가상 머신 생성 및 실행](machines/create-and-run.md) | 터미널에서 가상 머신 만들기, 시작, 중지 |
+| [Xcode와 Finder](machines/xcode-and-finder.md) | 실행 중인 게스트를 Xcode, Finder, `devicectl`에서 사용하기 |
 | [자동화 API](machines/automation-api.md) | 선택적으로 사용하는 로컬 HTTP 및 WebSocket 인터페이스 |
 | [Bluetooth HCI 전송](machines/bluetooth-hci.md) | Mac에 꽂은 USB Bluetooth 동글로 게스트에 실제 Bluetooth 제공하기 |
 | [기기 이름과 시계](machines/device-name-and-clock.md) | 게스트가 가상 머신 이름과 Mac의 시계에서 가져오는 것 |
@@ -41,6 +42,7 @@ vphone이 처음이라면 [개요](get-started/overview.md)를 읽은 뒤 [빠�
 | [템플릿](storage/templates.md) | 한 번의 복원으로 여러 가상 머신 만들기 |
 | [템플릿 만들기](storage/template-building.md) | 가상 머신을 템플릿으로 만들고 템플릿 찾기 |
 | [디스크 공간 공유](storage/sharing-disk-space.md) | 따로 복원한 가상 머신을 위한 `vm rebase` |
+| [원격 디스크](storage/remote-disks.md) | 디스크가 NBD 서버에 있는 가상 머신 만들기 |
 | [여러 머신 만들기](storage/many-machines.md) | plist로 `vm create-bulk` 실행 |
 | [셰이더 캐시](storage/shader-cache.md) | 기존 가상 머신의 영구 셰이더 캐시 |
 
@@ -59,6 +61,7 @@ vphone이 처음이라면 [개요](get-started/overview.md)를 읽은 뒤 [빠�
 
 | 페이지 | 내용 |
 | --- | --- |
+| [이 Mac에 연결](launchpad/usb-connection.md) | 실행 중인 가상 머신을 USB로 Finder와 Xcode에 표시하기 |
 | [Launchpad 명령줄](launchpad/launchpad-cli.md) | `vphone-launchpad-cli`로 Launchpad 제어하기 |
 | [코어 번들과 로컬 빌드](launchpad/core-bundles.md) | 머신을 번들에 연결하기, 로컬 빌드 테스트 |
 | [번들 통합](launchpad/bundle-integration.md) | `VPhone.bundle`에 포함된 것과 앱에서 사용하는 방법 |

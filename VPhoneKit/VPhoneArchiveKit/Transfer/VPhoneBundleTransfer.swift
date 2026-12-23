@@ -78,7 +78,7 @@ public enum VPhoneBundleTransfer {
         isCancelled: (() -> Bool)? = nil,
     ) throws -> URL {
         if isCancelled?() == true { throw VPhoneArchiveError.cancelled }
-        _ = try library.bundle(named: name) // validate it exists
+        try library.bundle(named: name).requireLocalDisk(for: "exporting it")
         var isDir: ObjCBool = false
         let outFile = FileManager.default.fileExists(atPath: outFile.path, isDirectory: &isDir)
             && isDir.boolValue
@@ -268,6 +268,13 @@ public enum VPhoneBundleTransfer {
         }
         try checkSymbolicLinks(in: extracted, depth: 0)
         let bundle = try VPhoneBundle.load(at: extracted)
+        // Never exported, so the archive was made by hand: importing it would
+        // attach whatever server it names.
+        guard !bundle.manifest.hasRemoteDisk else {
+            throw VPhoneBundleTransferError.badArchive(
+                "This archive's VM has a remote disk, which an archive cannot carry. Choose an archive created by 'vphone-cli vm export'.",
+            )
+        }
         try checkBundleFiles(of: bundle)
         try fm.moveItem(at: extracted, to: dst)
         return VPhoneBundle(url: dst, manifest: bundle.manifest)

@@ -295,6 +295,9 @@ public enum VPhoneDiskRebase {
         guard target.name != base.name else {
             throw VPhoneDiskRebaseError.sameMachine(name: target.name)
         }
+        for bundle in [target, base] {
+            try bundle.requireLocalDisk(for: "a rebase")
+        }
         let targetImage = target.url.appendingPathComponent(target.manifest.diskImage)
         let baseImage = base.url.appendingPathComponent(base.manifest.diskImage)
         for (bundle, image) in [(target, targetImage), (base, baseImage)] {

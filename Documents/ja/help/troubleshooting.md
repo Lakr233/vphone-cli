@@ -48,6 +48,8 @@ vphone-cli vm launch <name>
 
 ## Xcode や Instruments でゲストがオフラインと表示される
 
+ゲストがまったく表示されない場合は、先に接続する必要があります。[Xcode と Finder](../machines/xcode-and-finder.md) をご覧ください。
+
 CoreDevice はゲストを有線デバイスとしてペアリングしますが、そのトンネルを維持するのは、いずれかのプログラムがトンネルを使っている間だけです。トンネルがないと、`xcrun xctrace list devices` ではゲストが「Devices Offline」に表示され、`xctrace record --device <UDID>` はデバイスの起動を待ち、約 30 秒であきらめます。Instruments が接続を提案するのはネットワークデバイスだけで、有線デバイスには提案しません。
 
 ゲストの実行中は `vphone-hv` にトンネルを開いたままにさせます。

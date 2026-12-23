@@ -37,6 +37,8 @@ final class VPhoneLaunchpadModel {
     let bundles: VPhoneLaunchpadCoreBundle
     let machines: VPhoneLaunchpadMachineLibrary
     let leases: VPhoneLaunchpadLeases
+    /// Machines connected to this Mac over USB, and the client for it.
+    let usb: VPhoneLaunchpadUSBConnections
     /// IPSWs dropped on the window or opened with Launchpad, copied into the cache.
     let ipswImport = VPhoneLaunchpadIPSWImport()
 
@@ -51,6 +53,12 @@ final class VPhoneLaunchpadModel {
         bundles = VPhoneLaunchpadCoreBundle(helper: helper, history: history)
         machines = VPhoneLaunchpadMachineLibrary(bundles: bundles, helper: helper)
         leases = VPhoneLaunchpadLeases(bundles: bundles, machines: machines, helper: helper)
+        usb = VPhoneLaunchpadUSBConnections(machines: .init(
+            running: { [machines] in machines.machines.map(\.path).filter { machines.state(of: $0) == .running } },
+            service: { VPhoneLaunchpadUSBService(machine: $0.url) },
+            log: { VPhoneLaunchpadMachineLibrary.consoleLog($0, suffix: "-usb") },
+            report: { [machines] in machines.actionError = $0 },
+        ))
         bundles.activeMachines = { [machines] version in machines.activeMachineNames(boundTo: version) }
     }
 
@@ -133,6 +141,7 @@ final class VPhoneLaunchpadModel {
             await bundles.checkDefault()
         }
         await listed
+        usb.startMonitoring()
         // An unfinished install reopens its own sheet instead.
         if panel == nil {
             if bundles.progress == nil || bundles.progress?.isFinished == true {

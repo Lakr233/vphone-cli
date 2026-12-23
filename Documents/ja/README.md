@@ -16,6 +16,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | ページ | 内容 |
 | --- | --- |
 | [作成と実行](machines/create-and-run.md) | ターミナルでの仮想マシンの作成、起動、停止 |
+| [Xcode と Finder](machines/xcode-and-finder.md) | 実行中のゲストを Xcode、Finder、`devicectl` で使う |
 | [自動化 API](machines/automation-api.md) | 任意で有効にできるローカルの HTTP と WebSocket インターフェース |
 | [Bluetooth HCI トランスポート](machines/bluetooth-hci.md) | Mac に接続した USB Bluetooth ドングルでゲストに本物の Bluetooth を与える |
 | [デバイス名と時計](machines/device-name-and-clock.md) | ゲストが仮想マシン名と Mac の時計から受け取るもの |
@@ -41,6 +42,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | [テンプレート](storage/templates.md) | 1 回の復元を複数の仮想マシンで再利用する |
 | [テンプレートの作成](storage/template-building.md) | 仮想マシンをテンプレートにする方法とテンプレートの検索 |
 | [ディスク容量の共有](storage/sharing-disk-space.md) | 別々に復元した仮想マシンに使う `vm rebase` |
+| [リモートディスク](storage/remote-disks.md) | ディスクが NBD サーバー上にある仮想マシンの作成 |
 | [複数マシンの一括作成](storage/many-machines.md) | plist から実行する `vm create-bulk` |
 | [シェーダキャッシュ](storage/shader-cache.md) | 既存の仮想マシンでの永続シェーダキャッシュ |
 
@@ -59,6 +61,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 
 | ページ | 内容 |
 | --- | --- |
+| [この Mac に接続](launchpad/usb-connection.md) | 実行中の仮想マシンを USB で Finder と Xcode に表示する |
 | [Launchpad コマンドライン](launchpad/launchpad-cli.md) | `vphone-launchpad-cli` で Launchpad を操作する |
 | [Core Bundle とローカルビルド](launchpad/core-bundles.md) | マシンとバンドルの紐付け、ローカルビルドのテスト |
 | [バンドルの組み込み](launchpad/bundle-integration.md) | `VPhone.bundle` の中身と、アプリからの使い方 |

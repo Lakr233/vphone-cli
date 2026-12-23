@@ -38,6 +38,17 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
 
         --cpu, --memory, --network, --unlock-at-startup and --hardware-bluetooth are set on the new \
         VM, whichever way it is made.
+
+        --remote-disk <nbd-url> --from-manifest <config.plist> makes a VM whose disk is an NBD \
+        export. <library>/<name>/ must already exist and hold only MachineState/, which may be a \
+        mounted volume, with the nvram.bin, SEPStorage and hv-fw/ of the template the export was \
+        copied from, and its PatchPlan.plist, PatchReceipt.plist and restore-info.json. Nothing \
+        is copied to a local disk, downloaded or booted. A failure removes only what this command \
+        added.
+
+        The first start makes a new identity (ECID and MAC address) and records it in \
+        MachineState/identity.plist. To move a VM to another Mac, make it there around the same \
+        MachineState with --keep-identity. Without that option an existing record is removed.
         """,
     )
 
@@ -97,6 +108,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
     var keepArtifacts = false
     @Flag(name: .customShort("v"), help: "Increase verbosity: -v tool detail, -vv guest serial, -vvv internal trace")
     var verboseCount: Int
+    @OptionGroup(title: "Remote disk") var remote: VPhoneRemoteDiskCreateOptions
 
     /// A local donor can identify the guest even when --device is omitted.
     /// Validation reads it once; explicit device selection always takes precedence.
@@ -144,6 +156,10 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
     }
 
     mutating func validate() throws {
+        if remote.isUsed {
+            try validateRemoteDisk()
+            return
+        }
         // Named templates reject firmware options below and need no IPSW read.
         // localArchive also recognizes an existing cached remote source without
         // downloading or changing the cache.
@@ -231,6 +247,10 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
     }
 
     func run() throws {
+        if remote.isUsed {
+            try runRemoteDisk()
+            return
+        }
         let resources = VPhoneResources.resolve()
         let (patchPreset, networkMode, unlocks) = try checkOptions()
         let templateUse: VPhoneVirtualMachineCreator.TemplateUse = if let template {
@@ -321,5 +341,133 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         if let created = try? lib.library.bundle(named: name) {
             VPhonePatchPresetStore.warnOnBluetoothMismatch(created)
         }
+    }
+}
+
+// MARK: - Remote disk
+
+struct VPhoneRemoteDiskCreateOptions: ParsableArguments {
+    @Option(help: ArgumentHelp("Make the VM on this NBD export (nbd://host[:port]/export) instead of a disk image", valueName: "nbd-url"))
+    var remoteDisk: String?
+    @Option(help: ArgumentHelp("With --remote-disk: the template's config.plist", valueName: "config.plist"))
+    var fromManifest: String?
+    @OptionGroup var attachment: VPhoneRemoteDiskAttachmentOptions
+    @Flag(help: "With --remote-disk: be the device recorded in MachineState/identity.plist, not a new one")
+    var keepIdentity = false
+    @Flag(name: .customLong("json"), help: "With --remote-disk: print the new VM as JSON")
+    var json = false
+
+    var isUsed: Bool {
+        remoteDisk != nil || fromManifest != nil || attachment.isUsed || keepIdentity || json
+    }
+}
+
+/// What `vm create --remote-disk` and `vm storage` say about an attachment.
+struct VPhoneRemoteDiskAttachmentOptions: ParsableArguments {
+    @Option(help: ArgumentHelp("How long the guest's I/O waits for a lost NBD server before the disk fails (60-600)", valueName: "seconds"))
+    var nbdTimeout: Int?
+    @Option(help: ArgumentHelp(
+        "Name of the volume and its write generation, such as <volume>/<generation>. The read cache is reused while it stays the same, whatever the URL. Never use one for two volumes, and change it whenever anything but this VM may have written the volume. Without it the cache starts empty at every start",
+        valueName: "string",
+    ))
+    var diskEpoch: String?
+    @Option(help: ArgumentHelp("Size cap of the read cache in the VM folder (default 4096)", valueName: "MB"))
+    var diskCacheMb: Int?
+
+    var isUsed: Bool {
+        nbdTimeout != nil || diskEpoch != nil || diskCacheMb != nil
+    }
+}
+
+extension VPhoneVirtualMachineCreateCommand {
+    private func validateRemoteDisk() throws {
+        let excluded = try [
+            ("--template", template != nil),
+            ("--no-template", noTemplate),
+            ("--iphone-source", iphoneSource != nil),
+            ("--cloudos-source", cloudosSource != nil),
+            ("--iphone-version", iphoneVersion != nil),
+            ("--iphone-build", iphoneBuild != nil),
+            ("--gpu-driver-bundle", gpuDriverBundle != nil),
+            ("--ipsw-cache", ipswCache != nil),
+            ("--device", device != nil),
+            ("--ota-source", otaSource != nil),
+            ("--ota-key", otaKey != nil),
+            ("--disk-size", diskSize != nil),
+            ("--preset", preset != nil),
+            ("--bootstrap", bootstrap != nil),
+            ("--keep-artifacts", keepArtifacts),
+            ("the slimming switches", !slimming.request.isEmpty),
+        ].filter(\.1).map(\.0)
+        guard excluded.isEmpty else {
+            throw ValidationError("\(excluded.joined(separator: ", ")) cannot be used with --remote-disk: the guest on it is already installed.")
+        }
+        do {
+            try remoteDiskMachine().validate()
+        } catch let error as VPhoneRemoteDiskError {
+            throw ValidationError(error.description)
+        }
+        _ = try network.map(VPhoneVirtualMachineConfigCommand.parseMode)
+        _ = try unlockAtStartup.map { try VPhoneVirtualMachineConfigCommand.parseSwitch($0, option: "--unlock-at-startup") }
+    }
+
+    private func remoteDiskMachine() throws -> VPhoneRemoteDiskMachine {
+        guard let disk = remote.remoteDisk, let manifest = remote.fromManifest, let timeout = remote.attachment.nbdTimeout else {
+            throw ValidationError("A VM on a remote disk needs --remote-disk, --from-manifest and --nbd-timeout.")
+        }
+        return VPhoneRemoteDiskMachine(
+            name: name,
+            disk: disk,
+            options: .init(
+                reconnectTimeoutSeconds: timeout,
+                epoch: remote.attachment.diskEpoch,
+                cacheMegabytes: remote.attachment.diskCacheMb,
+            ),
+            manifestSource: URL(fileURLWithPath: (manifest as NSString).expandingTildeInPath),
+            keepsIdentity: remote.keepIdentity,
+        )
+    }
+
+    private func runRemoteDisk() throws {
+        let library = lib.library
+        let created = try VPhoneBundleOperations.createOnRemoteDisk(remoteDiskMachine(), in: library)
+        let bundle: VPhoneBundle
+        do {
+            bundle = try VPhoneBundleOperations.updateConfig(
+                bundleNamed: name,
+                in: library,
+                cpuCount: cpu,
+                memoryMB: memory,
+                networkMode: network.map(VPhoneVirtualMachineConfigCommand.parseMode),
+                unlocksAtStartup: unlockAtStartup.map {
+                    try VPhoneVirtualMachineConfigCommand.parseSwitch($0, option: "--unlock-at-startup")
+                },
+                hardwareBluetooth: hardwareBluetooth ? true : nil,
+            )
+        } catch {
+            try? VPhoneBundleOperations.undoCreateOnRemoteDisk(named: name, in: library)
+            throw error
+        }
+        if !created.missingRecords.isEmpty {
+            fputs("warning: MachineState has no \(created.missingRecords.joined(separator: ", ")); "
+                + "without the template's copy the memory balloon stays off and the guest's version is unknown\n", stderr)
+        }
+        VPhonePatchPresetStore.warnOnBluetoothMismatch(bundle)
+        guard remote.json else {
+            print("created \(bundle.name) on \(bundle.manifest.diskImage)")
+            return
+        }
+        var report = VPhoneVirtualMachineStorageCommand.report(of: bundle)
+        report["path"] = bundle.url.path
+        report["cpu"] = bundle.manifest.cpuCount
+        report["memory_mb"] = bundle.manifest.memorySize / (1024 * 1024)
+        report["network"] = bundle.manifest.networkConfig.mode.rawValue
+        report["unlock_at_startup"] = bundle.manifest.unlocksScreenAtStartup
+        report["boot_rom"] = bundle.manifest.romImages?.avpBooter ?? ""
+        report["sep_rom"] = bundle.manifest.romImages?.avpSEPBooter ?? ""
+        report["device"] = bundle.manifest.guestDevice.productType
+        report["identity_kept"] = remote.keepIdentity
+        report["missing_records"] = created.missingRecords
+        try VPhoneVirtualMachineStorageCommand.printJSON(report)
     }
 }

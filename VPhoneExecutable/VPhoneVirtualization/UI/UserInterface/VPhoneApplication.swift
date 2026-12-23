@@ -19,10 +19,8 @@ final class VPhoneApplication: NSApplication {
     /// sent, so their key-up goes the same way even after 🌐 is let go.
     private var forwardedKeys: [UInt16: (control: VPhoneGuestControl, usage: VPhoneGuestKeyMap.Usage)] = [:]
 
-    /// The guest 🌐 is held through, while it is held. fn's release only arrives
-    /// while the window is key, so leaving the window lets go of it here.
+    /// The guest 🌐 is held through, while it is held.
     private weak var globeHolder: VPhoneGuestControl?
-    private var resignObserver: NSObjectProtocol?
 
     /// `kVK_Escape`. Intercepted here instead of as a menu key equivalent:
     /// AppKit's matching for a modifier-less Esc is not dependable, and a missed
@@ -51,7 +49,12 @@ final class VPhoneApplication: NSApplication {
             super.sendEvent(event)
             return
         }
-        if !takeKeyEvent(event, view: view) {
+        guard !takeKeyEvent(event, view: view) else { return }
+        if event.type == .keyUp {
+            // NSApplication drops the key-up of a key let go while ⌘ is down,
+            // and the guest would hold it: the view gets it directly.
+            view.keyUp(with: event)
+        } else {
             super.sendEvent(event)
         }
     }
@@ -89,11 +92,7 @@ final class VPhoneApplication: NSApplication {
         // press and opens Control Center when held. The Mac's Home key stands
         // in for it through vphoned, held for as long as the key is.
         if event.keyCode == Self.homeKeyCode, view.isTVGuest {
-            if event.type == .keyDown, !event.isARepeat {
-                view.control?.sendHIDDown(page: 0x0C, usage: 0x40)
-            } else if event.type == .keyUp {
-                view.control?.sendHIDUp(page: 0x0C, usage: 0x40)
-            }
+            _ = forward(event, as: .init(page: 0x0C, usage: 0x40), view: view)
             return true
         }
         // tvOS consumes Escape as Back/Menu through its native keyboard.
@@ -123,29 +122,32 @@ final class VPhoneApplication: NSApplication {
             menuKeyCodes.insert(event.keyCode)
             return true
         }
+        // The release of an earlier menu press may have gone to a window that
+        // press opened. Left in the set, it would swallow this key's release.
+        menuKeyCodes.remove(event.keyCode)
         return false
     }
 
     // MARK: - Keys the Virtual Keyboard Drops
 
-    /// Before a pause: lets go of 🌐 and every key held through vphoned, as
-    /// leaving the window does, so their releases are not refused while paused.
+    /// Lets go of 🌐 and every key held through vphoned: before a pause, so
+    /// their releases are not refused while paused, and when the window loses
+    /// the focus, since the Mac sends the releases elsewhere from then on.
     func releaseHeldGuestKeys() {
-        releaseGlobe(leavingWindow: true)
-        for (keyCode, key) in forwardedKeys {
+        for (_, key) in forwardedKeys {
             key.control.sendHIDUp(page: key.usage.page, usage: key.usage.usage)
-            forwardedKeys[keyCode] = nil
         }
+        forwardedKeys.removeAll()
+        releaseGlobe()
     }
 
     /// A rebuilt VM must not inherit keys or a guest connection from the old one.
     func resetGuestKeyState() {
-        releaseGlobe(leavingWindow: true)
-        forwardedKeys.removeAll()
+        releaseHeldGuestKeys()
         menuKeyCodes.removeAll()
     }
 
-    /// fn / 🌐 reaches AppKit only as a flags change, and the virtual USB
+    /// fn / 🌐 reaches AppKit only as a flags change, and the virtual
     /// keyboard has no field for it. vphoned presses the guest's 🌐 for it, held
     /// for as long as fn is, so 🌐 alone switches the input source and 🌐
     /// shortcuts work. The event still goes on to the view, which keeps the
@@ -157,33 +159,15 @@ final class VPhoneApplication: NSApplication {
             guard globeHolder == nil else { return }
             globeHolder = control
             control.sendHIDDown(page: globe.page, usage: globe.usage)
-            resignObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didResignKeyNotification,
-                object: event.window,
-                queue: .main,
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.releaseGlobe(leavingWindow: true) }
-            }
         } else {
-            releaseGlobe(leavingWindow: false)
+            releaseGlobe()
         }
     }
 
-    /// Lets go of 🌐 in the guest. Leaving the window also lets go of every key
-    /// still held through vphoned, whose release would never arrive.
-    private func releaseGlobe(leavingWindow: Bool) {
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
-        }
-        resignObserver = nil
+    /// Lets go of 🌐 in the guest.
+    private func releaseGlobe() {
         guard let holder = globeHolder else { return }
         globeHolder = nil
-        if leavingWindow {
-            for (keyCode, key) in forwardedKeys {
-                key.control.sendHIDUp(page: key.usage.page, usage: key.usage.usage)
-                forwardedKeys[keyCode] = nil
-            }
-        }
         let globe = VPhoneGuestKeyMap.globe
         holder.sendHIDUp(page: globe.page, usage: globe.usage)
     }
@@ -194,14 +178,18 @@ final class VPhoneApplication: NSApplication {
     /// guest sees 🌐 and the key from one keyboard and combines them (🌐H, 🌐A,
     /// 🌐←). Returns whether the event went this way; it then goes no further.
     private func forwardThroughGuest(_ event: NSEvent, view: VPhoneVirtualMachineView) -> Bool {
+        let usage = globeHolder != nil
+            ? VPhoneGuestKeyMap.usage(whileGlobeHeld: event.keyCode)
+            : VPhoneGuestKeyMap.usage(forDroppedKeyCode: event.keyCode)
+        return forward(event, as: usage, view: view)
+    }
+
+    private func forward(_ event: NSEvent, as usage: VPhoneGuestKeyMap.Usage?, view: VPhoneVirtualMachineView) -> Bool {
         if event.type == .keyUp {
             guard let key = forwardedKeys.removeValue(forKey: event.keyCode) else { return false }
             key.control.sendHIDUp(page: key.usage.page, usage: key.usage.usage)
             return true
         }
-        let usage = globeHolder != nil
-            ? VPhoneGuestKeyMap.usage(whileGlobeHeld: event.keyCode)
-            : VPhoneGuestKeyMap.usage(forDroppedKeyCode: event.keyCode)
         guard let usage, let control = view.control else { return false }
         // The guest repeats a held key itself.
         guard !event.isARepeat, forwardedKeys[event.keyCode] == nil else { return true }

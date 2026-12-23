@@ -29,6 +29,7 @@ struct VPhoneFirmwareOTAStageCommand: ParsableCommand {
 
     func run() throws {
         let bundle = try lib.library.bundle(named: name)
+        try bundle.requireLocalDisk(for: "an OTA update")
         try VPhoneBundleActivity.requireStopped(bundle)
         guard let device = VPhoneGuestDevice.named(bundle.manifest.guestProductType ?? ""),
               device.family == .iPad || device.family == .iPhone else {

@@ -428,6 +428,10 @@ void vphone_pg_destroy(vphone_pg_bridge_t *pg) {
             obj->_pgDevice = nil;
         }
         if (obj->_displayQueue) dispatch_sync(obj->_displayQueue, ^{});
+        /* Deallocating the IOSurface device does not release the host surfaces the guest still has
+         * mapped, and each is made of guest RAM ranges: one left behind keeps all of that RAM alive
+         * after an in-process restart. reset releases them. */
+        if ([obj->_iosfcDevice respondsToSelector:@selector(reset)]) [obj->_iosfcDevice reset];
         obj->_iosfcDevice = nil; obj->_cmdQueue = nil; obj->_mtlDevice = nil;
     }
 }

@@ -1,7 +1,7 @@
 import Testing
 @testable import VPhoneCoreKit
 
-/// The keys the virtual USB keyboard drops, and what the guest gets instead.
+/// The keys the virtual keyboard does not carry, and what the guest gets instead.
 @Suite("Guest key map")
 struct GuestKeyMapTests {
     @Test

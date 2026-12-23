@@ -101,7 +101,7 @@ class VPhoneVirtualMachine: NSObject {
     struct Options {
         var configURL: URL
         var nvramURL: URL
-        var diskURL: URL
+        var disk: VPhoneMachineDisk
         var cpuCount: Int = 8
         var memorySize: UInt64 = 8 * 1024 * 1024 * 1024
         var minimumMemorySize: UInt64?
@@ -194,6 +194,12 @@ class VPhoneVirtualMachine: NSObject {
                 print("[vphone] Could not record the bundled OpenAVB and OpenSEP in this machine: \(error). Booting them from the bundle.")
                 manifest = try VPhoneVirtualMachineManifest.load(from: options.configURL)
             }
+        }
+
+        // With a remote disk the identity is recorded in MachineState first,
+        // and nothing below is left to generate.
+        if options.disk.isRemote {
+            manifest = try VPhoneMachineIdentity.settle(VPhoneBundle(url: bundleURL, manifest: manifest)).manifest
         }
 
         // --- MAC: generated once, then kept, like the machine identifier ---
@@ -446,8 +452,10 @@ class VPhoneVirtualMachine: NSObject {
         guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: options.configURL) else {
             throw VPhoneManifestError.loadFailed(path: options.configURL.path)
         }
-        guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: options.diskURL) else {
-            throw VPhoneVirtualMachineError.diskNotFound(options.diskURL.path)
+        if case let .image(image) = options.disk {
+            guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: image) else {
+                throw VPhoneVirtualMachineError.diskNotFound(image.path)
+            }
         }
         for url in [options.nvramURL, options.sepStorageURL] {
             try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: url)
@@ -462,19 +470,11 @@ class VPhoneVirtualMachine: NSObject {
     }
 
     static func readECIDFromMachineIdentifierData(_ data: Data) -> UInt64? {
-        guard !data.isEmpty,
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let number = plist["ECID"] as? NSNumber
-        else { return nil }
-        return number.uint64Value
+        VPhoneMachineIdentity.ecid(from: data)
     }
 
     static func encodeMachineIdentifierData(ecid: UInt64) throws -> Data {
-        try PropertyListSerialization.data(
-            fromPropertyList: ["ECID": NSNumber(value: ecid)],
-            format: .binary,
-            options: 0,
-        )
+        try VPhoneMachineIdentity.machineIdentifier(ecid: ecid)
     }
 
     static func prepareIdentityArtifacts(

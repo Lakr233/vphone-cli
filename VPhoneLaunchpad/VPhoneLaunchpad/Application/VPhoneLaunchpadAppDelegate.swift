@@ -4,7 +4,8 @@ import AppKit
 ///
 /// Guests keep running when Launchpad quits (their output goes to a log
 /// file, not a pipe). A machine being created, an import and an export do
-/// not survive, so quitting then asks first.
+/// not survive, so quitting then asks first. Machines connected to this Mac
+/// over USB are disconnected without asking.
 @main
 final class VPhoneLaunchpadAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let model = VPhoneLaunchpadModel()
@@ -133,13 +134,17 @@ final class VPhoneLaunchpadAppDelegate: NSObject, NSApplicationDelegate, NSWindo
         if !confirmedClose, model.machines.hasActiveCreation || model.machines.hasActiveTransfer, !confirmStopWork() {
             return .terminateCancel
         }
-        guard model.machines.hasActiveTransfer else {
+        guard model.machines.hasActiveTransfer || model.usb.isBusy else {
             return .terminateNow
         }
         // A `vm import` or `vm export` left behind would go on writing with
         // nobody reading its output. Stopped, each removes what it wrote.
+        // A USB client left behind would keep a machine connected with nothing
+        // to show it.
         Task {
+            async let disconnected: Void = model.usb.disconnectAll()
             await model.machines.stopTransfers()
+            await disconnected
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

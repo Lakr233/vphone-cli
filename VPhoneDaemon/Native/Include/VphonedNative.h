@@ -121,6 +121,10 @@ bool vp_hid_load(void);
 /// Register a HID touchscreen on an iPhone or iPad guest that has none, the
 /// route backboardd needs for injected touches (vphoned_touchscreen.m).
 void vp_touchscreen_start(void);
+/// Give the guest a HID keyboard fed by the VirtIO keyboard, which iOS runs no
+/// event driver on, from the first key typed (vphoned_keyboard.m). Logs one
+/// line, whatever the outcome.
+void vp_keyboard_start(void);
 /// Register the opt-in iOS 16 lab's missing main touchscreen service.
 void vp_ios16_touchscreen_start(void);
 /// Maintain the explicitly selected fresh ephemeral lab's UI-only lease.

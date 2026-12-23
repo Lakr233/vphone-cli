@@ -20,6 +20,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         case pauseFailed(Int32)
         case resumeFailed(Int32)
         case networkLinkFailed(Int32)
+        case usbIPFailed(String)
         case balloonConfigureFailed(Int32)
         case balloonDisabled
         case sessionDestroyed
@@ -36,6 +37,8 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
                 "Could not resume Hypervisor guest (error \(code))."
             case let .networkLinkFailed(code):
                 "Could not update Hypervisor network link state (error \(code))."
+            case let .usbIPFailed(message):
+                "Could not offer the guest's USB device: \(message)."
             case let .balloonConfigureFailed(code):
                 "Could not configure Hypervisor memory balloon (error \(code))."
             case .balloonDisabled:
@@ -67,10 +70,11 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     /// Tier-4 session options prepared from the VM bundle and manifest.
     ///
     /// Keeping these fields grouped here allows wiring Track 1/Track 2's
-    /// `vphone_hv_config_t` additions (`disable_balloon`, `dfu_mode`, `usb_sock`,
-    /// `usbmuxd_sock`, `rom_path`) in `applyTier4Config(_:to:own:)` in 5 lines.
+    /// `vphone_hv_config_t` additions (`disable_balloon`, `disable_keyboard`, `dfu_mode`,
+    /// `usb_sock`, `usbmuxd_sock`, `rom_path`) in `applyTier4Config(_:to:own:)` in 5 lines.
     struct Tier4SessionPlan: Sendable {
         let disableBalloon: Bool
+        let disableKeyboard: Bool
         let acPowerOnly: Bool
         let dfuMode: Bool
         let usbSocketPath: String
@@ -86,6 +90,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     let isBalloonEnabled: Bool
     let isACPowerOnly: Bool
     let isDFU: Bool
+    let hasRemoteDisk: Bool
 
     private struct SessionHandle: @unchecked Sendable {
         let raw: OpaquePointer
@@ -132,11 +137,18 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         isBalloonEnabled = balloonEnabled
         isACPowerOnly = !options.hasInternalBattery
         isDFU = options.isDFU
+        hasRemoteDisk = options.disk.isRemote
         memoryMB = options.memorySize / (1024 * 1024)
 
         let bundleURL = options.configURL.deletingLastPathComponent()
         let bundle = VPhoneBundle(url: bundleURL, manifest: manifest)
-        let fwDir = VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundleURL)
+        let fwDir = VPhoneHypervisorBootPlanner.stagedFirmwareDirectory(for: bundle)
+        if options.disk.isRemote {
+            // A snapshot restore below empties hv-fw, which here is not ours.
+            guard !options.isDFU, options.snapshotLoadDir == nil else {
+                throw BackendError.createFailed("DFU boots and warm snapshots need a local disk image")
+            }
+        }
         if !options.isDFU && options.snapshotLoadDir == nil {
             try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: bundle)
         } else if options.snapshotLoadDir != nil {
@@ -148,6 +160,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
         let tier4Plan = Tier4SessionPlan(
             disableBalloon: !balloonEnabled,
+            disableKeyboard: !manifest.usesHardwareKeyboard,
             acPowerOnly: !options.hasInternalBattery,
             dfuMode: options.isDFU,
             usbSocketPath: usbSockPath,
@@ -177,7 +190,16 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
         var cfg = vphone_hv_config_t()
         cfg.fw_dir = own(fwDir.path)
-        cfg.disk_path = own(options.diskURL.path)
+        switch options.disk {
+        case let .image(url):
+            cfg.disk_path = own(url.path)
+        case let .remote(disk):
+            cfg.disk_path = own(disk.url)
+            cfg.disk_io.reconnect_timeout_s = disk.reconnectTimeoutSeconds
+            cfg.disk_io.cache_path = own(disk.cacheFile.path)
+            cfg.disk_io.cache_mb = disk.cacheMegabytes
+            cfg.disk_io.volume_epoch = own(disk.epoch)
+        }
         cfg.nvram_path = own(options.nvramURL.path)
         cfg.sep_rom_path = own(resolvedSEPRom?.path)
         cfg.sep_storage_path = own(options.sepStorageURL.path)
@@ -252,6 +274,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             cfg.min_memory_bytes = 0
         }
         cfg.disable_balloon = plan.disableBalloon
+        cfg.disable_keyboard = plan.disableKeyboard
         cfg.ac_power_only = plan.acPowerOnly
         cfg.dfu_mode = plan.dfuMode
         cfg.usb_sock = own(plan.usbSocketPath)
@@ -305,6 +328,19 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         ownedCStrings.removeAll()
     }
 
+    /// What `vphone-hv` exits with when a remote disk lacks writes the guest
+    /// was told are done, as the standalone hypervisor does.
+    static let lostDiskWritesExitCode: Int32 = 3
+
+    /// Whether the last session's remote disk could not be written back. Known
+    /// once `destroy` has returned; says so on the console.
+    static func lostDiskWrites() -> Bool {
+        let error = vphone_hv_last_disk_error()
+        guard error != 0 else { return false }
+        print("[vphone] DATA LOSS: the remote disk lacks the guest's last writes: \(String(cString: strerror(error)))")
+        return true
+    }
+
     var isRunning: Bool {
         guard let session = activeSession else { return false }
         return vphone_hv_session_is_running(session)
@@ -350,6 +386,36 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
         let rc = vphone_hv_session_set_net_link(session, up)
         guard rc == 0 else { throw BackendError.networkLinkFailed(rc) }
+    }
+
+    // MARK: - USB/IP
+
+    struct USBIPState {
+        var isReady = false
+        var isListening = false
+        var isAttached = false
+        var port: UInt16 = 0
+    }
+
+    var usbIPState: USBIPState {
+        var state = USBIPState()
+        guard let session = activeSession else { return state }
+        vphone_hv_session_usb_ip_status(session, &state.isReady, &state.isListening, &state.isAttached, &state.port)
+        return state
+    }
+
+    func startUSBIP() throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
+        var message = [CChar](repeating: 0, count: 256)
+        guard vphone_hv_session_usb_ip_start(session, &message, message.count) else {
+            throw BackendError.usbIPFailed(String(cString: message))
+        }
+    }
+
+    /// Returns at once; `usbIPState` shows when the client is gone.
+    func stopUSBIP() {
+        guard let session = activeSession else { return }
+        vphone_hv_session_usb_ip_stop(session)
     }
 
     // MARK: - Power Source
@@ -485,119 +551,5 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     func sendKey(evdevCode: UInt16, down: Bool) {
         guard let session = activeSession else { return }
         vphone_hv_session_send_key(session, evdevCode, down)
-    }
-
-    // MARK: - Keycode Mapping
-
-    /// Maps a macOS virtual keycode (`kVK_*`) to a Linux evdev keycode (`KEY_*`).
-    static func evdevCode(forMacVirtualKeyCode vk: UInt16) -> UInt16? {
-        switch vk {
-        case 0x00: 30  // A
-        case 0x01: 31  // S
-        case 0x02: 32  // D
-        case 0x03: 33  // F
-        case 0x04: 35  // H
-        case 0x05: 34  // G
-        case 0x06: 44  // Z
-        case 0x07: 45  // X
-        case 0x08: 46  // C
-        case 0x09: 47  // V
-        case 0x0A: 86  // ISO Section -> KEY_102ND
-        case 0x0B: 48  // B
-        case 0x0C: 16  // Q
-        case 0x0D: 17  // W
-        case 0x0E: 18  // E
-        case 0x0F: 19  // R
-        case 0x10: 21  // Y
-        case 0x11: 20  // T
-        case 0x12: 2   // 1
-        case 0x13: 3   // 2
-        case 0x14: 4   // 3
-        case 0x15: 5   // 4
-        case 0x16: 7   // 6
-        case 0x17: 6   // 5
-        case 0x18: 13  // =
-        case 0x19: 10  // 9
-        case 0x1A: 8   // 7
-        case 0x1B: 12  // -
-        case 0x1C: 9   // 8
-        case 0x1D: 11  // 0
-        case 0x1E: 27  // ]
-        case 0x1F: 24  // O
-        case 0x20: 22  // U
-        case 0x21: 26  // [
-        case 0x22: 23  // I
-        case 0x23: 25  // P
-        case 0x24: 28  // Return -> KEY_ENTER
-        case 0x25: 38  // L
-        case 0x26: 36  // J
-        case 0x27: 40  // '
-        case 0x28: 37  // K
-        case 0x29: 39  // ;
-        case 0x2A: 43  // \
-        case 0x2B: 51  // ,
-        case 0x2C: 53  // /
-        case 0x2D: 49  // N
-        case 0x2E: 50  // M
-        case 0x2F: 52  // .
-        case 0x30: 15  // Tab
-        case 0x31: 57  // Space
-        case 0x32: 41  // `
-        case 0x33: 14  // Delete -> KEY_BACKSPACE
-        case 0x35: 1   // Escape
-        case 0x36: 126 // Right Command -> KEY_RIGHTMETA
-        case 0x37: 125 // Left Command -> KEY_LEFTMETA
-        case 0x38: 42  // Left Shift
-        case 0x39: 58  // CapsLock
-        case 0x3A: 56  // Left Option -> KEY_LEFTALT
-        case 0x3B: 29  // Left Control
-        case 0x3C: 54  // Right Shift
-        case 0x3D: 100 // Right Option -> KEY_RIGHTALT
-        case 0x3E: 97  // Right Control
-        case 0x41: 83  // KP .
-        case 0x43: 55  // KP *
-        case 0x45: 78  // KP +
-        case 0x47: 69  // KP Clear -> KEY_NUMLOCK
-        case 0x48: 115 // Volume Up
-        case 0x49: 114 // Volume Down
-        case 0x4A: 113 // Mute
-        case 0x4B: 98  // KP /
-        case 0x4C: 96  // KP Enter
-        case 0x4E: 74  // KP -
-        case 0x51: 117 // KP =
-        case 0x52: 82  // KP 0
-        case 0x53: 79  // KP 1
-        case 0x54: 80  // KP 2
-        case 0x55: 81  // KP 3
-        case 0x56: 75  // KP 4
-        case 0x57: 76  // KP 5
-        case 0x58: 77  // KP 6
-        case 0x59: 71  // KP 7
-        case 0x5B: 72  // KP 8
-        case 0x5C: 73  // KP 9
-        case 0x60: 63  // F5
-        case 0x61: 64  // F6
-        case 0x62: 65  // F7
-        case 0x63: 61  // F3
-        case 0x64: 66  // F8
-        case 0x65: 67  // F9
-        case 0x67: 87  // F11
-        case 0x6D: 68  // F10
-        case 0x6F: 88  // F12
-        case 0x72: 110 // Help / Insert
-        case 0x73: 102 // Home
-        case 0x74: 104 // PageUp
-        case 0x75: 111 // Forward Delete
-        case 0x76: 62  // F4
-        case 0x77: 107 // End
-        case 0x78: 60  // F2
-        case 0x79: 109 // PageDown
-        case 0x7A: 59  // F1
-        case 0x7B: 105 // Left
-        case 0x7C: 106 // Right
-        case 0x7D: 108 // Down
-        case 0x7E: 103 // Up
-        default: nil
-        }
     }
 }

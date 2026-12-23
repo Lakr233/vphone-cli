@@ -18,6 +18,7 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
         case console(MachinePath)
         case maintenance(MachinePath)
         case guestSystem(MachinePath)
+        case usbClient(MachinePath)
         case commands
 
         var id: String {
@@ -32,6 +33,7 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
             case let .console(machine): "console-\(machine.url.path)"
             case let .maintenance(machine): "maintenance-\(machine.url.path)"
             case let .guestSystem(machine): "guest-system-\(machine.url.path)"
+            case let .usbClient(machine): "usb-client-\(machine.url.path)"
             case .commands: "commands"
             }
         }
@@ -411,6 +413,8 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
             VPhoneLaunchpadMaintenanceController(model: model, machine: path)
         case let .guestSystem(path):
             VPhoneLaunchpadGuestSystemController(model: model, machine: path)
+        case let .usbClient(path):
+            VPhoneLaunchpadUSBClientController(model: model, machine: path)
         case .commands:
             VPhoneLaunchpadCommandHistoryController(model: model)
         }

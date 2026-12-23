@@ -242,6 +242,10 @@ extension VPhoneVirtualMachineAppDelegate {
         batteryController?.stop()
         stopAllHostPeripherals()
         vm?.stopHostDevices()
+        // NSApplication would exit 0.
+        if VPhoneHypervisorBackend.lostDiskWrites() {
+            exit(VPhoneHypervisorBackend.lostDiskWritesExitCode)
+        }
     }
 
     /// Quitting shuts the guest down first and turns the virtual machine off

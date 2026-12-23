@@ -18,9 +18,16 @@ import Foundation
 /// may not connect to is running.
 public enum VPhoneBundleActivity {
     /// The files a running VM holds open, and the ones a clone, snapshot or
-    /// revert must take together, by their names inside the bundle.
+    /// revert must take together, by their names inside the bundle. A running
+    /// VM with a remote disk holds the disk's cache file open instead of an
+    /// image; clones, snapshots and reverts refuse such a machine.
     public static func stateFileNames(of bundle: VPhoneBundle) -> [String] {
-        [bundle.manifest.diskImage, bundle.manifest.sepStorage, bundle.manifest.nvramStorage]
+        [diskFileName(of: bundle), bundle.manifest.sepStorage, bundle.manifest.nvramStorage]
+    }
+
+    /// The file a VM process keeps open for as long as its disk is attached.
+    public static func diskFileName(of bundle: VPhoneBundle) -> String {
+        bundle.manifest.hasRemoteDisk ? VPhoneRemoteDisk.cacheFileName : bundle.manifest.diskImage
     }
 
     /// Throws `VPhoneBundleActivityError.running` unless the machine is stopped.

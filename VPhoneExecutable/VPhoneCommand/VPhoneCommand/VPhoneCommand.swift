@@ -64,6 +64,7 @@ struct PatchFirmwareCommand: ParsableCommand {
         // and OpenSEP; record them first, so the pipeline patches what boots
         // and has no Apple ROM to look for.
         if let machine = try? VPhoneBundle.load(at: vmDirectory) {
+            try machine.requireLocalDisk(for: "patching firmware")
             try VPhoneBundleOperations.adoptBundledROMs(in: machine)
         }
         let pipeline = FirmwarePipeline(

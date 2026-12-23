@@ -100,6 +100,8 @@ struct VPhoneCustomFirmwareInstaller {
         mode: Mode = .full,
         workParent: String = defaultWorkParent,
     ) throws -> Int32 {
+        // A folder that does not load is left to the installer's own checks.
+        try (try? VPhoneBundle.load(at: bundle))?.requireLocalDisk(for: "a \(mode.summary)")
         try VPhoneCustomFirmwareInstaller(
             bundle: bundle,
             resources: resources,
@@ -576,6 +578,9 @@ struct VPhoneCustomFirmwareInstaller {
         // installed" signal there), then used again by the Preboot pass.
         var priorGuest = Set<String>()
         var installedOTAUserland: VPhoneRestoreInfo.OSVersion?
+        let guestKernelcache = {
+            try stageGuestKernelcache(volumes: volumes, work: work, otaRestore: isOTAUpdate ? restore : nil)
+        }
         try autoreleasepool {
             // Every descriptor on a guest volume lives in this scope, so none
             // is left open to hold the volume busy when it is unmounted. The
@@ -643,6 +648,7 @@ struct VPhoneCustomFirmwareInstaller {
                     kernelPatches: receiptKernel,
                     environmentOnly: false,
                     privateClone: cloned,
+                    guestKernelcache: guestKernelcache,
                     strict: isOTAUpdate,
                 )
                 if isOTAUpdate { liveGuest.insert(FirmwareGuestSystemPatchSet.otaUserland) }
@@ -668,6 +674,7 @@ struct VPhoneCustomFirmwareInstaller {
                     kernelPatches: receiptKernel,
                     environmentOnly: true,
                     privateClone: cloned,
+                    guestKernelcache: guestKernelcache,
                 )
             }
             if liveGuest.contains(FirmwareGuestSystemPatchSet.homePodOTAUserland)
@@ -1531,6 +1538,45 @@ struct VPhoneCustomFirmwareInstaller {
 
     static let guestVolumeMountTimeout: TimeInterval = 120
 
+    /// A copy of the kernelcache the guest will boot: the one in its Preboot
+    /// volume, or the restore tree's when an OTA update is about to replace it.
+    private func stageGuestKernelcache(
+        volumes: [[String: Any]],
+        work: WorkDirectory,
+        otaRestore: VPhoneConfinedDirectory?,
+    ) throws -> URL {
+        let staged = work.file("guest-kernelcache")
+        if let otaRestore {
+            try otaRestore.readData("kernelcache.research.vphone600").write(to: staged)
+            return staged
+        }
+        guard
+            let preboot = volumes.first(where: { ($0["Roles"] as? [String])?.contains("Preboot") == true }),
+            let device = preboot["DeviceIdentifier"] as? String
+        else {
+            throw ValidationError("Unable to find the VM's Preboot volume. Restore the VM, then install CFW again.")
+        }
+        let mount = work.file("preboot-kernel")
+        _ = try work.directory.directory("preboot-kernel", create: true, mode: 0o700)
+        do {
+            try mountGuestVolume(device, at: mount)
+            // Every descriptor on the volume lives in this scope, so none holds
+            // it busy when it is unmounted.
+            let root = try openGuestVolume("preboot-kernel", device: device, in: work)
+            let candidates = try root.entries().map { "\($0)/System/Library/Caches/com.apple.kernelcaches/kernelcache" }
+                .filter { (try? root.isRegularFile($0)) == true }
+            guard candidates.count == 1, let kernelcache = candidates.first else {
+                throw ValidationError("Expected one kernelcache in the Preboot volume but found \(candidates.count).")
+            }
+            try root.readData(kernelcache).write(to: staged)
+        } catch {
+            unmountGuestVolumeBestEffort(mount)
+            throw error
+        }
+        try unmountGuestVolume(mount)
+        return staged
+    }
+
     private func unmountGuestVolume(_ mountPoint: URL) throws {
         if isPrivileged {
             _ = try tool("/sbin/umount", [mountPoint.path])
@@ -1613,6 +1659,7 @@ struct VPhoneCustomFirmwareInstaller {
         kernelPatches: Set<String>?,
         environmentOnly: Bool,
         privateClone: Bool,
+        guestKernelcache: () throws -> URL,
         strict: Bool = false,
     ) throws -> Set<String> {
         var live = Set<String>()
@@ -2330,16 +2377,26 @@ struct VPhoneCustomFirmwareInstaller {
                 ("dyld-boot-xpc_lwcr", "patch-xpc-lwcr", [dsc]),
                 ("dyld-boot-lockdown_mode", "patch-lockdown-mode", [dsc]),
             ]
-            // 27.3 (24C69 / 24V669) moved the frame token inside a larger 0x830
-            // transaction. Present the aligned 0x6e0 region to the 27 swap handler
-            // on cloudOS 26.4.
-            if homeView273 {
-                dyld.append((FirmwareGuestDisplayPatchSet.homeViewSwapEnd, "patch-iomfb-swapend", [dsc, "--target-size", "0x6e0"]))
+            // 27.3 submits a larger swap in a new layout. What it has to become
+            // follows from the size this guest's kernel accepts. Without that
+            // size the entry is left out, so the cache keeps what it has.
+            let swapEnd = homeView273 ? FirmwareGuestDisplayPatchSet.homeViewSwapEnd : FirmwareGuestDisplayPatchSet.swapEnd
+            if plan?.isEnabled(swapEnd) ?? true {
+                isolate([swapEnd]) {
+                    try dyld.append((swapEnd, "patch-iomfb-swapend", [dsc, "--kernel", guestKernelcache().path]))
+                }
             } else {
-                dyld.append(("dyld-boot-iomfb_swapend", "patch-iomfb-swapend", [dsc, "--target-size", "0x6e0"]))
+                dyld.append((swapEnd, "patch-iomfb-swapend", [dsc]))
             }
         } else if version.hasPrefix("26.0") || version.hasPrefix("18.") || version.hasPrefix("17.") || version.hasPrefix("16.") {
-            dyld.append(("dyld-boot-iomfb_swapend", "patch-iomfb-swapend", [dsc, "--target-size", "0x560"]))
+            // The resize is for a cloudOS 26 kernel. A later one has a larger
+            // structure these releases have no conversion to.
+            if let cloudOS = VPhoneVersion(plan?.cloudOSVersion), cloudOS.major > 26 {
+                notApplicable.insert(FirmwareGuestDisplayPatchSet.swapEnd)
+            } else {
+                dyld.append((FirmwareGuestDisplayPatchSet.swapEnd, "patch-iomfb-swapend",
+                             [dsc, "--target-size", FirmwareGuestDisplayPatchSet.swapEndTargetSize]))
+            }
         }
         dyld += [
             (FirmwareGuestSystemPatchSet.ios16PortsLookup, "patch-ios16-mach-ports", [dsc]),

@@ -36,8 +36,9 @@ not there yet.
 | `{"t":"pull","path":"/abs/guest/file","local":"/abs/host/file"}` | Streams a guest file to the Mac; `local` may be a folder. Written beside `local` and renamed when complete |
 | `{"t":"shell","program":"bash","cols":120,"rows":40}` | Hands the connection to a terminal in the guest (see below). `program` unset runs vphoned's own JavaScript session, which needs nothing installed |
 | `{"t":"display.geometry"}` | Reports the host's display and input geometry (`configured_pixels`, `capture_pixels`, `screenshot_pixels`, `input_orientation`, `view`); changes nothing. For rotated-tap mismatches |
-| `{"t":"hostkey","keys":"ctrl+space"}` | Replays Mac key events (`fn`, `esc`, `vk:0x66` …) into the VM window, the path a real keyboard takes. Refused on a headless launch |
+| `{"t":"hostkey","keys":"ctrl+space"}` | Replays Mac key events (`fn`, `esc`, `capslock`, `rshift+a`, `vk:0x66` …) into the VM window, the path a real keyboard takes. `"hold":1500` keeps the keys down that many milliseconds. Refused on a headless launch |
 | `{"t":"network","link":"down"}` | Without `link`, the NIC's state (`configured`, `mac`, `guest_ipv4`, `link` …). `link` `down`/`up` unplugs or replugs the cable; not saved |
+| `{"t":"usbip","state":"on"}` | Offers the guest's USB device to one USB/IP client on 127.0.0.1 for 30 s; `off` takes it back. Without `state`, only the state (`available`, `listening`, `attached`, `bus_id`, `port`). While attached, `vphone-usbmuxd.sock` reports the guest as detached. `Documents/en/machines/xcode-and-finder.md` |
 | `{"t":"pause"}`, `{"t":"resume"}` | Pauses or resumes the whole guest; `result` is `{paused, paused_seconds}` |
 | `{"t":"memory.dump","path":"/abs/new-folder"}` | Saves the kernel and vCPU cores into a new folder (its parent must exist); `"physical":true` saves the physical RAM image instead. `Documents/en/machines/memory-dumps.md` |
 | `{"t":"process.dump","pid":36,"name":"SpringBoard","path":"/abs/new-folder"}` | Saves one process's resident memory and threads; `name` is optional and must match |

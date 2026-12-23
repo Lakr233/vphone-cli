@@ -35,6 +35,9 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
     public let usesHardwareBluetooth: Bool
     /// Whether vphone-hv records the guest's Bluetooth HCI traffic. Always present.
     public let capturesBluetooth: Bool
+    /// The URL of the machine's remote disk, or nil for a disk image.
+    /// `diskSizeBytes` is 0 with one.
+    public let remoteDisk: String?
 
     public init(bundle: VPhoneBundle) {
         name = bundle.name
@@ -61,5 +64,6 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
         holdsDeveloperTunnel = bundle.manifest.keepsDeveloperTunnelOpen
         usesHardwareBluetooth = bundle.manifest.usesHardwareBluetooth
         capturesBluetooth = bundle.manifest.capturesBluetooth
+        remoteDisk = bundle.manifest.hasRemoteDisk ? bundle.manifest.diskImage : nil
     }
 }

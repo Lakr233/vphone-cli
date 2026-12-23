@@ -49,6 +49,19 @@ struct fake_server {
     _Atomic int     mode;      /* FAKE_*; applies to every connection until changed */
     _Atomic int     mode_once; /* Same, but reset to FAKE_OK after one use */
     _Atomic int     fail_read, fail_write, fail_flush, fail_trim; /* NBD error for the next operation, one shot */
+    /* Storage that is gone while the server lives on: the error for every such operation until reset. A
+     * refused write leaves half of its data behind. A refused flush throws unflushed data away, so the
+     * next one has nothing to do and succeeds, while reads still return the lost data: a page cache. */
+    _Atomic int     bad_read, bad_write, bad_flush, bad_trim;
+    _Atomic uint32_t refused; /* Answers with such an error */
+    /* Kinds of operation (1 read, 2 write, 4 flush, 8 trim) that are never carried out nor answered; those
+     * of a client that left are forgotten. */
+    _Atomic uint32_t stall;
+    _Atomic uint32_t slow_flush_ms;
+    /* Decides the order of answers: an operation waits for as long as this returns true. session
+     * counts from 1. Called repeatedly, from any thread. */
+    bool          (*_Atomic hold)(void *ctx, uint32_t session, uint16_t type, uint64_t off);
+    void           *hold_ctx;
     _Atomic bool    hold_trims; /* Trims are neither carried out nor answered while this is set */
     _Atomic bool    stop, paused;
     _Atomic uint32_t accepted;

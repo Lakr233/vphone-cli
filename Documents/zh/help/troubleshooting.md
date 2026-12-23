@@ -48,6 +48,8 @@ vphone-cli vm launch <name>
 
 ## Xcode 或 Instruments 把客户机列为离线
 
+如果客户机根本没有列出，需要先接入它；见 [Xcode 与访达](../machines/xcode-and-finder.md)。
+
 CoreDevice 把客户机配对为有线设备，但只在有程序占用隧道时才让它保持连接。没有隧道时，`xcrun xctrace list devices` 会把客户机列在“Devices Offline”下，`xctrace record --device <UDID>` 会等待设备启动，约 30 秒后放弃。Instruments 只会提出连接网络设备，不会连接有线设备。
 
 让 `vphone-hv` 在客户机运行期间保持隧道开启：

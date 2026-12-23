@@ -4,6 +4,10 @@ Reverse engineering findings for the keyboard event pipeline in Apple's
 Virtualization.framework (macOS 26.2, version 259.3.3.0.0). Documents how
 keyboard events flow from the macOS host to the virtual iPhone guest.
 
+This is the 2.x path. Since 3.0 the guest runs under vphone-hv with a VirtIO
+keyboard: [hardware_keyboard.md](hardware_keyboard.md). What the last section
+says about the keys sent through vphoned still applies.
+
 ---
 
 ## Event Flow Architecture
