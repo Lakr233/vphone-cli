@@ -331,7 +331,7 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
             parts.append(String(localized: "Deleting it frees about \(VPhoneLaunchpadDiskUsage.format(exclusive)), once no local Time Machine snapshot keeps those blocks; the blocks its machines share are freed once they change or are deleted."))
         }
         parts.append(String(localized: "The next machine with its options builds a new template, which takes a restore."))
-        return parts.joined(separator: " ")
+        return String(sentences: parts)
     }
 
     // MARK: - Actions
