@@ -49,7 +49,7 @@ vphone-cli vm network <name> --link up     # plug it back in
 
 ## 网络调节器
 
-在运行中的 NAT 或隧道虚拟机上打开 **功能 → 网络调节器**。设置会作用于该虚拟机双方向的以太网流量，包括 DNS 和 DHCP。Mac、其他虚拟机以及客户机控制套接字仍可访问。设置会在虚拟机停止前保持有效。
+在运行中的 NAT 或隧道虚拟机上打开 **功能 → 网络调节器…**。设置会作用于该虚拟机双方向的以太网流量，包括 DNS 和 DHCP。Mac、其他虚拟机以及客户机控制套接字仍可访问。设置会在虚拟机停止前保持有效。
 
 ```sh
 vphone-cli vm network Clementine --profile poor-wifi

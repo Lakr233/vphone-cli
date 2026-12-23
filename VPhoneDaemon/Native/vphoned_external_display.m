@@ -85,6 +85,37 @@ NSDictionary<NSString *, id> *vp_external_display_configure(BOOL enabled, NSInte
     return status ?: @{@"ok": @NO, @"error": @"External display component did not acknowledge request"};
 }
 
+static uint64_t notificationState(NSString *name) {
+    int token;
+    uint64_t state = 0;
+    if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return 0;
+    notify_get_state(token, &state);
+    notify_cancel(token);
+    return state;
+}
+
+// backboardd shows what the monitor shows, an app's scene or a mirror, in a
+// layer of its own and publishes it (FoldDisplayPages.m). Without it the render
+// server draws the display's own contexts: an app's scene, but no mirror.
+static void drawExternalDisplay(void *quartzCore, NSString *name, void *surface) {
+    bool (*renderLayer)(mach_port_t, CFStringRef, uint32_t, uint64_t, void *, int32_t, int32_t,
+                        const double *, double, uint32_t) =
+        dlsym(quartzCore, "CARenderServerRenderDisplayLayerWithTransformTimeOffsetAndFlags");
+    NSString *size = [name componentsSeparatedByString:@" "].lastObject;
+    NSString *shared = [@"com.vphone.external-display." stringByAppendingString:size];
+    uint32_t context = (uint32_t)notificationState([shared stringByAppendingString:@".context"]);
+    uint64_t layer = notificationState([shared stringByAppendingString:@".layer"]);
+    // CARenderServerRenderLayer takes a layer of the calling process, no render id.
+    const uint32_t layerIsRenderId = 1 << 4;
+    static const double identity[16] = {[0] = 1, [5] = 1, [10] = 1, [15] = 1};
+    if (renderLayer && context && layer && renderLayer(
+        0, (__bridge CFStringRef)name, context, layer, surface, 0, 0, identity, 0, layerIsRenderId
+    )) return;
+    bool (*renderDisplay)(mach_port_t, CFStringRef, void *, int32_t, int32_t) =
+        dlsym(quartzCore, "CARenderServerRenderDisplay");
+    if (renderDisplay) renderDisplay(0, (__bridge CFStringRef)name, surface, 0, 0);
+}
+
 NSData *vp_external_display_frame(NSString **error) {
     @autoreleasepool {
         NSDictionary *status = vp_external_display_status();
@@ -101,8 +132,7 @@ NSData *vp_external_display_frame(NSString **error) {
         size_t (*stride)(void *) = dlsym(io, "IOSurfaceGetBytesPerRow");
         kern_return_t (*lock)(void *, uint32_t, uint32_t *) = dlsym(io, "IOSurfaceLock");
         kern_return_t (*unlock)(void *, uint32_t, uint32_t *) = dlsym(io, "IOSurfaceUnlock");
-        void (*render)(mach_port_t, CFStringRef, void *, int32_t, int32_t) = dlsym(ca, "CARenderServerRenderDisplay");
-        if (!create || !base || !stride || !lock || !unlock || !render) {
+        if (!create || !base || !stride || !lock || !unlock || !ca) {
             if (error) *error = @"Display capture API unavailable";
             return nil;
         }
@@ -113,7 +143,7 @@ NSData *vp_external_display_frame(NSString **error) {
         if (![name isEqual:@"VPhone External 1080p"] && ![name isEqual:@"VPhone External 4K"]) {
             CFRelease(surface); if (error) *error = @"Unexpected external display name"; return nil;
         }
-        render(0, (__bridge CFStringRef)name, surface, 0, 0);
+        drawExternalDisplay(ca, name, surface);
         if (lock(surface, 1, NULL) != KERN_SUCCESS) {
             CFRelease(surface); if (error) *error = @"Cannot read display surface"; return nil;
         }

@@ -67,9 +67,9 @@ Command may be the start of a Mac shortcut. The first key and those after it
 wait until the event system has opened the keyboard (`DeviceOpenedByEventSystem`
 on the `IOHIDUserDevice`), at most three seconds.
 
-From the first key on, the on-screen keyboard is hidden as in 2.x. Device,
-Toggle Software Keyboard brings it back while the hardware keyboard stays. With
-Device, Use Hardware Keyboard off, vphone-hv attaches no VirtIO keyboard
+From the first key on, the on-screen keyboard is hidden as in 2.x. Device >
+Input > Toggle Software Keyboard brings it back while the hardware keyboard stays.
+With Device > Input > Use Hardware Keyboard off, vphone-hv attaches no VirtIO keyboard
 (`disable_keyboard`), and the guest never gets one.
 
 ## Keys that stay down

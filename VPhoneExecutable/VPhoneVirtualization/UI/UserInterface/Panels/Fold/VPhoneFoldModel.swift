@@ -58,11 +58,11 @@ enum VPhoneFoldHingeState: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .ambiguous: "ambiguous"
-        case .closed: "closed"
-        case .partiallyOpen: "partially-open"
-        case .openFlat: "open-flat"
-        case .open: "open"
+        case .ambiguous: String(localized: "Unknown", bundle: VPhoneLocalization.bundle)
+        case .closed: String(localized: "Closed", bundle: VPhoneLocalization.bundle)
+        case .partiallyOpen: String(localized: "Partially Open", bundle: VPhoneLocalization.bundle)
+        case .openFlat: String(localized: "Open Flat", bundle: VPhoneLocalization.bundle)
+        case .open: String(localized: "fold.posture.open", defaultValue: "Open", bundle: VPhoneLocalization.bundle)
         }
     }
 }

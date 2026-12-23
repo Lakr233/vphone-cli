@@ -1,6 +1,6 @@
 # Xcode and Finder
 
-A guest's USB port exists only inside `vphone-hv`, so a running guest does not appear in Finder, in Xcode or in `xcrun devicectl list devices` on its own. A USB/IP client on your Mac can plug it into macOS, which then treats the guest like an iPhone on a cable. Launchpad does the same with a click, and installs the client for you: see [Connect to This Mac](../launchpad/usb-connection.md). This page is for Terminal.
+A guest's USB port exists only inside `vphone-hv`, so a running guest does not appear in Finder, in Xcode or in `xcrun devicectl list devices` on its own. A USB/IP client on your Mac can plug it into macOS, which then treats the guest like an iPhone on a cable. Launchpad does the same with a click, and installs the client for you: see [USB Connection](../launchpad/usb-connection.md). This page is for Terminal.
 
 ## What you need
 

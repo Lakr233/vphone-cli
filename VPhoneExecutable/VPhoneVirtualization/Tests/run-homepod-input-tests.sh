@@ -16,6 +16,7 @@ trap '/bin/rm -rf "$temporary"' EXIT
     -module-cache-path "$temporary/ModuleCache" -I "$temporary" -L "$temporary" -lVPhoneCoreKit \
     -Xlinker -rpath -Xlinker "$temporary" \
     "$tests/HomePodInputTests.swift" \
+    "$tests:h/UI/UserInterface/VPhoneLocalization.swift" \
     "$tests:h/UI/UserInterface/HomePod/VPhoneHomePodDisplayView.swift" \
     "$tests:h/UI/UserInterface/HomePod/VPhoneHomePodMetalRenderer.swift" \
     "$tests:h/UI/UserInterface/HomePod/VPhoneHomePodShader.swift" \

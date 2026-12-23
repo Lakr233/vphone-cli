@@ -311,10 +311,13 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 keySender: keySender,
                 control: control,
                 machine: options.configURL.deletingLastPathComponent(),
+                guest: VPhoneMenuGuest(
+                    family: options.guestFamily,
+                    isFoldable: options.isFoldableGuest,
+                    hasDeviceFrame: wc.supportsDeviceFrame,
+                ),
                 batteryController: batteryController,
-                supportsCamera: isMobileIOSOrIPadOS,
             )
-            mc.supportsExternalDisplay = isMobileIOSOrIPadOS
             mc.guestPanelsWindowController.displayWindow = wc.displayWindow
             mc.vm = vm
             if bluetoothIdentity != nil {
@@ -330,7 +333,6 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             mc.onFrameRateDisplayChange = { [weak wc] enabled in
                 wc?.setFrameRateDisplay(enabled)
             }
-            mc.supportsDeviceFrame = wc.supportsDeviceFrame
             mc.onDeviceFrameDisplayChange = { [weak wc] enabled in
                 wc?.setDeviceFrameDisplay(enabled)
             }
@@ -352,8 +354,6 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             }
             mc.captureView = wc.captureView
             mc.onMouseCaptureChange = { [weak wc] _ in wc?.refreshSubtitle() }
-            mc.showsTVControls = options.isTVGuest
-            mc.showsWatchControls = options.isWatchGuest
             mc.onSessionPressed = { [weak shellWC, weak control] in
                 guard let shellWC, let control else { return }
                 shellWC.showWindow(control: control)

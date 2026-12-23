@@ -112,7 +112,7 @@ final class VPhoneLaunchpadMachineLibrary {
     func state(of machine: Path) -> RunState {
         // The machine, or the temporary machine a template is built in.
         if let creation = creation(for: machine), creation.isRunning, let step = creation.current {
-            return .busy(step.title)
+            return .busy(step.activity)
         }
         if let activity = activities[machine] {
             return .busy(activity)
@@ -657,7 +657,7 @@ final class VPhoneLaunchpadMachineLibrary {
     /// Runs one of the helper's maintenance commands with the machine shown
     /// busy. Each line goes to the machine's console log, as it always has,
     /// to the run's own log, which its sheet follows, and to `forward`; the
-    /// few that mark a step or a warning reach the run itself. A failure is recorded on the
+    /// few that warn reach the run itself. A failure is recorded on the
     /// run in the words its sheet and an alert use; what the helper throws is
     /// thrown on.
     func runMaintenance(
@@ -666,6 +666,7 @@ final class VPhoneLaunchpadMachineLibrary {
         _ command: (@escaping @Sendable (String) -> Void) async throws -> Int32,
     ) async throws -> Int32 {
         let machine = run.machine
+        let previous = maintenance[machine]
         maintenance[machine] = run
         activities[machine] = run.kind.activity
         defer { activities[machine] = nil }
@@ -678,7 +679,7 @@ final class VPhoneLaunchpadMachineLibrary {
             Self.append(line, to: console)
             log.write(line)
             forward?(line)
-            if VPhoneLaunchpadMaintenanceProgress.isNotable(line) {
+            if VPhoneLaunchpadMaintenanceWarnings.isWarning(line) {
                 Task { @MainActor in run?.read(line) }
             }
         }
@@ -687,14 +688,16 @@ final class VPhoneLaunchpadMachineLibrary {
             if status != 0 {
                 run.failure = VPhoneLaunchpadError(run.kind.failure, detail: log.tail)
             }
-            run.finish(succeeded: status == 0)
+            run.finish(status == 0 ? .succeeded : .failed)
             return status
         } catch {
-            if !(error is CancellationError) {
+            if error is CancellationError {
+                run.cancel(after: previous)
+            } else {
                 run.failure = error as? VPhoneLaunchpadError
                     ?? VPhoneLaunchpadError(run.kind.failure, detail: error.localizedDescription)
+                run.finish(.failed)
             }
-            run.finish(succeeded: false)
             throw error
         }
     }
@@ -1515,6 +1518,11 @@ final class VPhoneLaunchpadMachineLibrary {
                     : VPhoneLaunchpadMachineBinding(bundle: current, bootChain: current, guestEnvironment: current)
                 return (machine.path, binding)
             })
+        }
+
+        /// A machine with another binding, such as to a bundle that is gone.
+        func applyPreview(_ binding: VPhoneLaunchpadMachineBinding, of machine: Path) {
+            bindings[machine] = binding
         }
 
         /// Disk use for the mock machines.

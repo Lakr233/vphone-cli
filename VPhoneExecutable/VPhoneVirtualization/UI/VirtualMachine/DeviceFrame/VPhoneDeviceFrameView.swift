@@ -15,6 +15,12 @@ final class VPhoneDeviceFrameView: NSView {
         }
     }
 
+    /// How far the device has come in around the screen, from 0 to 1: it fades
+    /// in as the screen's corners go round.
+    var reveal: CGFloat = 1 {
+        didSet { needsLayout = true }
+    }
+
     /// The guest's screen, cut to the panel's corners in a device.
     let screenView = NSView()
     /// A button went down or came up.
@@ -94,6 +100,9 @@ final class VPhoneDeviceFrameView: NSView {
         func scaled(_ rect: CGRect) -> CGRect {
             CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
         }
+        for view in [bodyView] + keyViews {
+            view.alphaValue = reveal
+        }
         bodyView.frame = bounds
         bodyView.update(
             deviceFrame,
@@ -102,7 +111,7 @@ final class VPhoneDeviceFrameView: NSView {
             scale: scale,
         )
         screenView.frame = backingAlignedRect(scaled(deviceFrame.screenRect(panel: panelSize)), options: .alignAllEdgesNearest)
-        let corners = deviceFrame.screenCorners.scaled(by: scale)
+        let corners = deviceFrame.screenCorners.scaled(by: scale * reveal)
         let shape = corners.path(in: screenView.bounds)
         screenShape = shape
         // The layer's own corners cost less over a live display than a mask.

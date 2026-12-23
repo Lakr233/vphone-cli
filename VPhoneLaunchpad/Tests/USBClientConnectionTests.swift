@@ -91,8 +91,13 @@ nonisolated final class FakeMachine: @unchecked Sendable {
     }
 
     func stop() {
-        lock.withLock { isUp = false }
+        beginStopping()
         drop()
+    }
+
+    /// Launchpad no longer counts it as running, and its device is still there.
+    func beginStopping() {
+        lock.withLock { isUp = false }
     }
 
     /// The device goes away, as it does when the guest restarts.
@@ -386,6 +391,8 @@ final class ConnectionSuite {
         _ = await usb.connect(one.path)
         _ = await usb.connect(two.path)
         let asked = one.requests.count
+        one.beginStopping()
+        check(one.isAttached && usb.state(of: one.path) == .disconnecting, "Attached while it stops")
         one.stop()
         try await eventually("The machine stopped") { usb.state(of: one.path) == .unavailable(nil) }
         check(usb.state(of: two.path) == .connected, "The other one stays")

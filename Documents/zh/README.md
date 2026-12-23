@@ -61,7 +61,7 @@
 
 | 页面 | 用途 |
 | --- | --- |
-| [连接到此 Mac](launchpad/usb-connection.md) | 通过 USB 让运行中的虚拟机出现在访达和 Xcode 中 |
+| [USB 连接](launchpad/usb-connection.md) | 通过 USB 让运行中的虚拟机出现在访达和 Xcode 中 |
 | [Launchpad 命令行](launchpad/launchpad-cli.md) | 用 `vphone-launchpad-cli` 操作 Launchpad |
 | [Core Bundle 与本地构建](launchpad/core-bundles.md) | 把虚拟机绑定到 bundle，测试本地构建 |
 | [Bundle 集成](launchpad/bundle-integration.md) | `VPhone.bundle` 包含什么，以及 App 如何使用它 |

@@ -32,6 +32,8 @@ static Class fixtureClass(const char *name) {
 #include "../FoldDisplay/FoldDisplayExternal.m"
 void vpShareInnerDisplayPages(id display) {}
 void vpInnerPagesWake(void) {}
+void vpShareExternalDisplayPages(id display1080, id display4K, BOOL (^connected)(id display)) {}
+void vpExternalPagesWake(void) {}
 
 // MARK: - the window server
 

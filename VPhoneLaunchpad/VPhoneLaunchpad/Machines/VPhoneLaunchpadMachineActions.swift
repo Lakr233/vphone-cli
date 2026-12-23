@@ -227,11 +227,11 @@ struct VPhoneLaunchpadMachineActions {
     private func connectItem(_ machine: VPhoneLaunchpadMachine) -> NSMenuItem {
         let state = model.usb.state(of: machine.path)
         if state == .connected || state == .disconnecting {
-            return item(String(localized: "Disconnect from This Mac"), isEnabled: state == .connected) {
+            return item(String(localized: "Disconnect USB"), isEnabled: state == .connected) {
                 Task { await model.usb.disconnect(machine.path) }
             }
         }
-        let item = item(String(localized: "Connect to This Mac"), isEnabled: state == .disconnected) {
+        let item = item(String(localized: "Connect over USB"), isEnabled: state == .disconnected) {
             Task {
                 if await model.usb.connect(machine.path) == .needsClient {
                     request(.usbClient(machine.path))
@@ -266,6 +266,8 @@ struct VPhoneLaunchpadMachineActions {
 
     private func logItems(_ machine: VPhoneLaunchpadMachine) -> [NSMenuItem] {
         let patchLog = VPhoneLaunchpadMachineLibrary.consoleLog(machine.path, suffix: "-patch")
+        let maintenanceLog = VPhoneLaunchpadMachineLibrary.consoleLog(machine.path, suffix: "-maintenance")
+        let creation = library.creation(for: machine.path)
         return [
             item(String(localized: "Open Console"), key: "l", [.command, .option]) { request(.console(machine.path)) },
             item(String(localized: "Show Console Log")) {
@@ -275,6 +277,16 @@ struct VPhoneLaunchpadMachineActions {
                 String(localized: "Show Patch Log"),
                 isEnabled: FileManager.default.fileExists(atPath: patchLog.path),
             ) { NSWorkspace.shared.open(patchLog) },
+            // The inspector offers these two only until something newer ends.
+            item(
+                String(localized: "Show Maintenance Log"),
+                isEnabled: FileManager.default.fileExists(atPath: maintenanceLog.path),
+            ) { request(.maintenance(machine.path)) },
+            item(String(localized: "Show Creation Steps"), isEnabled: creation != nil) {
+                if let creation {
+                    request(.creation(creation.machine))
+                }
+            },
         ]
     }
 

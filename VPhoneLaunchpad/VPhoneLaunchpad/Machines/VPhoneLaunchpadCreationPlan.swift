@@ -64,6 +64,30 @@ nonisolated enum VPhoneLaunchpadCreationStep: Int, CaseIterable, Identifiable, C
         }
     }
 
+    /// The step as it runs, in the words of a machine's state, which has a
+    /// narrow row in the inspector.
+    var activity: String {
+        switch self {
+        case .findTemplate: String(localized: "Finding template…")
+        case .create: String(localized: "Creating machine…")
+        case .prepare: String(localized: "Preparing firmware…")
+        case .patch: String(localized: "Patching boot chain…")
+        case .bootDFU: String(localized: "Booting into DFU…")
+        case .waitDFU: String(localized: "Waiting for DFU…")
+        case .restore: String(localized: "Restoring…")
+        case .stopDFU: String(localized: "Stopping machine…")
+        case .installCFW: String(localized: "Installing CFW…")
+        case .trimTemplate: String(localized: "Trimming system files…")
+        case .setUpTemplate: String(localized: "Setting up and slimming…")
+        case .adoptTemplate: String(localized: "Saving template…")
+        case .cloneTemplate: String(localized: "Creating from template…")
+        case .applyGuestPatches: String(localized: "Applying guest patches…")
+        case .firstBoot: String(localized: "Starting for the first time…")
+        case .installBootstrap: String(localized: "Installing bootstrap…")
+        case .installBootstrapPackages: String(localized: "Installing bootstrap packages…")
+        }
+    }
+
     var needsRoot: Bool {
         self == .installCFW || self == .applyGuestPatches
     }
@@ -154,6 +178,13 @@ nonisolated struct VPhoneLaunchpadCreationPlan: Hashable, Sendable {
     /// nil before that, when a template was found, and without a template.
     var buildingName: String? {
         foundTemplate == false ? buildName : nil
+    }
+
+    /// Every step this creation may run, whatever Find Template answers.
+    var possibleSteps: [VPhoneLaunchpadCreationStep] {
+        var plan = self
+        plan.foundTemplate = nil
+        return plan.steps
     }
 
     /// Every step this creation runs, in order. Until Find Template has
