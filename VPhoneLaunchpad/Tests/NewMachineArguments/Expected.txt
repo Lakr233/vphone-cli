@@ -1,0 +1,1100 @@
+== iPhone, template found
+steps: findTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== iPhone, template gone meanwhile
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== iPhone, no template yet
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_26.6.2_23G90_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== iPhone, iOS 18
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_18.6.2_22G100_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== iPhone XS Max
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset minimal --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone11,6_18.6.2_22G100_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone11,6 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== iPad
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPad16,1,iPad16,2_27.0.1_24A446_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPad16,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== iPhone SE
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone14,6_26.6.2_23G90_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone14,6 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Apple TV HD
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset tvos --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/AppleTV5,3_26.6_23M80_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device AppleTV5,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset tvos --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Apple TV 4K
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset tvos-4k --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/AppleTV14,1_27.0_24J350_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device AppleTV14,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset tvos-4k --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Apple TV Pro
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset tvos-4k --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/AppleTV18,1_27.0_24J350_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device AppleTV18,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset tvos-4k --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== HomePod
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset homepod-mini --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/AudioAccessory5,1_27.0_24J350_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device AudioAccessory5,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset homepod-mini --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Home Display
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset homeview --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/HomeAccessory17,1_27.0_24J350_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device HomeAccessory17,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset homeview --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Home Display Wall
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset homeview --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/HomeAccessory17,2_27.0_24J350_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device HomeAccessory17,2 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset homeview --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Apple Watch
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset watchos --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/Watch7,18_27.0_24R350_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device Watch7,18 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Vision Pro
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset visionos --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/RealityDevice14,1_27.0_24M340_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device RealityDevice14,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset visionos --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== back from Apple TV
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== CPU
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 2 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 2 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== memory
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 12288 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 12288 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== disk
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 128 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 128 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== tunnel, template found
+steps: findTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network tunnel --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== no network, no template
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 vm config Apricot --network none --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== without a template
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== build a template
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_26.6.2_23G90_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_26.6.2_23G90_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_26.6.2_23G90_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== not slim, no template
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== not slim
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --slim off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --slim off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== trim conservative
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --trim conservative --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier conservative --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== trim nothing
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --trim none --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== languages
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --keep-languages en,ja --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --keep-languages en,ja --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== all services
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --service-profile none --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --service-profile none --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== without the system apps
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== languages without a trim
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --trim conservative --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier conservative --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== choices of a system not slimmed
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --slim off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --slim off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== without some system apps
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --keep-apps com.apple.Home,com.apple.news --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --keep-apps com.apple.Home,com.apple.news --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== older Core Bundle
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-1 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-1 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-1 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-1 fw kernelcache template-ID --library-root LIBRARY
+bundle-1 fw patch template-ID --library-root LIBRARY
+bundle-1 vm launch template-ID --dfu --library-root LIBRARY
+bundle-1 restore template-ID --library-root LIBRARY
+bundle-1 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-1 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-1 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-1 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-1 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-1 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== own cloudOS
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.0 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== own cloudOS and back
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== own cloudOS, iPad
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPad16,1,iPad16,2_27.0.1_24A446_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.0 --device iPad16,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== own cloudOS, Apple Watch
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset watchos --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/Watch7,18_27.0_24R350_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.0 --device Watch7,18 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== own cloudOS forgotten with the release
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_26.6.2_23G90_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== specified firmware
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_26.6_23G80_Restore.ipsw --cloudos-source https://example.invalid/own-cloudos --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_26.6_23G80_Restore.ipsw --cloudos-source https://example.invalid/own-cloudos --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_26.6_23G80_Restore.ipsw --cloudos-source https://example.invalid/own-cloudos --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== specified firmware of an iPad
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source /var/empty/iPad16,1_27.0_24A435_Restore.ipsw --cloudos-source /var/empty/cloudos.ipsw --device iPad16,1 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source /var/empty/iPad16,1_27.0_24A435_Restore.ipsw --cloudos-source /var/empty/cloudos.ipsw --device iPad16,1 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source /var/empty/iPad16,1_27.0_24A435_Restore.ipsw --cloudos-source /var/empty/cloudos.ipsw --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== specified firmware of an Apple TV
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset tvos-4k --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/AppleTV14,1_27.0_24J350_Restore.ipsw --cloudos-source https://example.invalid/own-cloudos --device AppleTV14,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset tvos-4k --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== specified firmware and back
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Experimental
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset experimental --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches template-ID --preset experimental --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --preset experimental --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Minimal
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset minimal --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.0 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Minimal, recommended cloudOS
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset minimal --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Minimal, iOS 26
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset minimal --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_26.6.2_23G90_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Minimal with userspace debugging
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset minimal --allow filesystem-exp-debugserver --allow kernel-cfw-debugger --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.0 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset minimal --allow filesystem-exp-debugserver --allow kernel-cfw-debugger --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Minimal in the trusted environment
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset minimal --allow filesystem-exp-trusted_darwinos --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.0 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset minimal --allow filesystem-exp-trusted_darwinos --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== Minimal and back
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== a preset file
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset /var/empty/own.json --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches template-ID --preset /var/empty/own.json --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --preset /var/empty/own.json --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== boot-chain patch off
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --block ibss-cfw-serial_label --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches template-ID --preset standard --block ibss-cfw-serial_label --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw set-patches template-ID --preset standard --block ibss-cfw-serial_label --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== guest patch off, template found
+steps: findTemplate cloneTemplate applyGuestPatches firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset standard --block dyld-cfw-camera --library-root LIBRARY
+bundle-0 as root: cfw update-environment Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== guest patch off, build a template
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate applyGuestPatches firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset standard --block dyld-cfw-camera --library-root LIBRARY
+bundle-0 as root: cfw update-environment Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== both patches off, no template
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset standard --block ibss-cfw-serial_label --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset standard --block dyld-cfw-camera --block ibss-cfw-serial_label --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== bootstrap
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot installBootstrap
+bootstrap: roothide, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== bootstrap with packages
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot installBootstrap installBootstrapPackages
+bootstrap: roothide, packages: true
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== bootstrap and off again
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== bootstrap, Apple TV
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot installBootstrap
+bootstrap: roothide, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset tvos --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/AppleTV5,3_26.6_23M80_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device AppleTV5,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset tvos --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== bootstrap, Vision Pro
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot installBootstrap
+bootstrap: rootless, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset visionos --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/RealityDevice14,1_27.0_24M340_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device RealityDevice14,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset visionos --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== bootstrap ruled out by Minimal
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset minimal --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.0 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== keep restore files
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: true
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
+bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== restore files, then a template
+steps: findTemplate create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate adoptTemplate cloneTemplate firstBoot
+bootstrap: no, packages: false
+keeps restore files: true
+bundle-0 vm template find --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --preset standard --disk-size 64 --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm new template-ID --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw prepare template-ID --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device iPhone17,3 --library-root LIBRARY
+bundle-0 fw kernelcache template-ID --library-root LIBRARY
+bundle-0 fw patch template-ID --library-root LIBRARY
+bundle-0 vm launch template-ID --dfu --library-root LIBRARY
+bundle-0 restore template-ID --library-root LIBRARY
+bundle-0 vm stop template-ID --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install template-ID --keep-artifacts --library-root LIBRARY
+bundle-0 vm template trim template-ID --tier standard --library-root LIBRARY
+bundle-0 vm template setup template-ID --strict --accounts-off --remove-apps off --library-root LIBRARY
+bundle-0 vm template adopt template-ID --json --iphone-source https://example.invalid/iPhone17,3_27.0_24A435_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --expect 52b1fcc75e0c --library-root LIBRARY
+bundle-0 vm create Apricot --template 52b1fcc75e0c --skip-first-boot --cpu 4 --memory 8192 --network nat --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== settings: hardware
+bundle-0 vm config Machine-0 --library-root LIBRARY --cpu 2 --memory 4096
+
+== settings: guest
+bundle-0 vm config Machine-0 --library-root LIBRARY --unlock-at-startup on --sync-host-location on
+
+== settings: tunnel
+bundle-0 vm config Machine-0 --library-root LIBRARY --network tunnel
+
+== settings: no network
+bundle-0 vm config Machine-0 --library-root LIBRARY --network none
+
+== settings: address
+bundle-0 vm config Machine-0 --library-root LIBRARY --ip 192.168.80.2/24 --gateway auto --dns auto
+
+== settings: address, gateway and DNS
+bundle-0 vm config Machine-0 --library-root LIBRARY --ip 192.168.80.2/24 --gateway 192.168.80.1 --dns 1.1.1.1,8.8.8.8
+
+== settings: back to DHCP
+bundle-0 vm config Machine-0 --library-root LIBRARY --ip dhcp
+
+== settings: MAC address
+bundle-0 vm config Machine-0 --library-root LIBRARY --mac 5a:94:ef:12:30:99
+
+== settings: names
+bundle-0 vm config Machine-0 --library-root LIBRARY --mac-name off --mdns on
+
+== settings: port forwards
+bundle-0 vm config Machine-0 --library-root LIBRARY --clear-forwards --forward tcp:127.0.0.1:8022:22 --forward tcp:127.0.0.1:8080:80 --forward udp:0.0.0.0:5353:53
+
+== settings: port forward removed
+bundle-0 vm config Machine-0 --library-root LIBRARY --clear-forwards
+
+== settings: no network drops the port forwards
+bundle-0 vm config Machine-0 --library-root LIBRARY --network none --clear-forwards
+
+== settings: two machines
+bundle-0 vm config Machine-0 --library-root LIBRARY --cpu 2 --network tunnel --unlock-at-startup on
+bundle-0 vm config Machine-1 --library-root LIBRARY --cpu 2 --network tunnel --unlock-at-startup on
+

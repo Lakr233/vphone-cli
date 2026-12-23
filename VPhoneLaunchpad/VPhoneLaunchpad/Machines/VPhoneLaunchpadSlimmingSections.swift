@@ -5,17 +5,13 @@ import VPhoneInterfaceKit
 /// from a template, and how that template is slimmed. The switches are part
 /// of the template's key: other switches make another template, and both
 /// stay.
-///
-/// The sections keep themselves up to date, so only they need to be kept.
-final class VPhoneLaunchpadSlimmingSections {
+enum VPhoneLaunchpadSlimmingSections {
     enum Part {
         case template, slimming
     }
 
-    let sections: [NSView]
-
-    init(part: Part, form: VPhoneLaunchpadNewMachineForm) {
-        sections = switch part {
+    static func sections(of part: Part, form: VPhoneLaunchpadNewMachineForm) -> [NSView] {
+        switch part {
         case .template: [
                 VPhoneLaunchpadTemplateSection(form),
             ]
@@ -40,70 +36,65 @@ private extension VPhoneLaunchpadNewMachineForm {
 
 // MARK: - Template
 
-private final class VPhoneLaunchpadTemplateSection: VPhoneLaunchpadNotedSection {
+private final class VPhoneLaunchpadTemplateSection: VPhoneFormSection {
     init(_ form: VPhoneLaunchpadNewMachineForm) {
         let uses = VPhoneSwitch { form.usesTemplate = $0 }
         let row = VPhoneFormRow.toggle(String(localized: "Use Template"), uses)
-        super.init(String(localized: "Template"), [row])
+        super.init(footerLines: 2, [row])
         observe { section in
             uses.isOn = form.usesTemplate
-            row.setEnabled(form.allowsTemplate)
-            section.notes = Self.notes(form).map { VPhoneLaunchpadNote(text: $0) }
+            row.isEnabled = form.allowsTemplate
+            section.footer = Self.note(form)
         }
     }
 
-    private static func notes(_ form: VPhoneLaunchpadNewMachineForm) -> [String] {
+    private static func note(_ form: VPhoneLaunchpadNewMachineForm) -> String {
         if form.requiresStandaloneRestore {
-            return [String(localized: "Apple TV and HomePod are restored on their own, with keys of their own. Templates are made for iPhone and iPad.")]
+            return String(localized: "Templates are made for iPhone and iPad.")
         }
         if form.patches.customisesRestoredSystem {
-            return [String(localized: "The Minimal preset restores the machine on its own, with keys of its own: building a template writes the system it seals.")]
-        }
-        var notes: [String] = []
-        if form.templateAvailable == false {
-            notes.append(String(localized: "No template is available for this firmware. Turning this on saves a sample of the machine in the template library."))
+            return String(localized: "The Minimal preset does not use a template.")
         }
         if form.usesTemplate {
-            notes.append(String(localized: "Machines from one template share its SEP root secret and Data volume keys. Turn this off for a machine that needs keys of its own."))
-            if !form.slimming.slim {
-                notes.append(String(localized: "Slim System is off, so the template keeps every file, service and app."))
-            }
-        } else if form.slimming.slim {
-            notes.append(String(localized: "The machine is restored on its own, with keys of its own."))
-        } else {
-            notes.append(String(localized: "The machine is restored on its own, with keys of its own. It starts at Setup Assistant."))
+            let shared = String(localized: "Machines from one template share its SEP root secret and Data volume keys.")
+            return form.templateAvailable == false
+                ? String(localized: "There is no template for this firmware yet, so one is built first.") + "\n" + shared
+                : shared
         }
-        return notes
+        let alone = form.slimming.slim
+            ? String(localized: "The machine is restored on its own, with keys of its own.")
+            : String(localized: "The machine is restored on its own, with keys of its own. It starts at Setup Assistant.")
+        // Off by itself then, which looks like a choice the user made.
+        return form.templateAvailable == false
+            ? String(localized: "There is no template for this firmware yet.") + " " + alone
+            : alone
     }
 }
 
 // MARK: - Slim System
 
-private final class VPhoneLaunchpadSlimSystemSection: VPhoneLaunchpadNotedSection {
+private final class VPhoneLaunchpadSlimSystemSection: VPhoneFormSection {
     init(_ form: VPhoneLaunchpadNewMachineForm) {
         let slim = VPhoneSwitch { form.slimming.slim = $0 }
         let row = VPhoneFormRow.toggle(String(localized: "Slim System"), slim)
-        super.init(nil, [row])
+        super.init(footerLines: 1, [row])
         observe { section in
             slim.isOn = form.slimming.slim
-            row.setEnabled(form.allowsTemplate)
-            let note: String? = if form.requiresStandaloneRestore {
+            row.isEnabled = form.allowsTemplate
+            section.footer = if form.requiresStandaloneRestore {
                 String(localized: "Apple TV and HomePod keep every file, service and app.")
             } else if form.patches.customisesRestoredSystem {
                 String(localized: "The Minimal preset keeps the restored system exactly as sealed.")
-            } else if !form.usesTemplate, form.slimming.slim {
-                String(localized: "Without a template the machine is slimmed on its own, with a setup boot of its own. Setup Assistant is skipped.")
             } else {
                 nil
             }
-            section.notes = note.map { [VPhoneLaunchpadNote(text: $0)] } ?? []
         }
     }
 }
 
 // MARK: - Files
 
-private final class VPhoneLaunchpadTrimmedFilesSection: VPhoneLaunchpadNotedSection {
+private final class VPhoneLaunchpadTrimmedFilesSection: VPhoneFormSection {
     init(_ form: VPhoneLaunchpadNewMachineForm) {
         let trim = VPhonePopUp(VPhoneLaunchpadSlimming.TrimTier.allCases.map { ($0, $0.title) }) {
             form.slimming.trim = $0
@@ -115,20 +106,16 @@ private final class VPhoneLaunchpadTrimmedFilesSection: VPhoneLaunchpadNotedSect
         languages.setAccessibilityLabel(String(localized: "Kept Languages"))
         let trimRow = VPhoneFormRow(String(localized: "Trim"), trim)
         let languagesRow = VPhoneFormRow(String(localized: "Kept Languages"), languages)
-        super.init(String(localized: "System Files"), [trimRow, languagesRow])
+        super.init(String(localized: "System Files"), footerLines: 2, [trimRow, languagesRow])
         observe { section in
             let slimming = form.slimming
+            let isEnabled = form.allowsTemplate && slimming.slim
             trim.selected = slimming.trim
             languages.text = slimming.keptLanguages
-            languagesRow.isHidden = slimming.trim != .standard
-            for row in [trimRow, languagesRow] {
-                row.setEnabled(form.allowsTemplate && slimming.slim)
-            }
-            var notes = [VPhoneLaunchpadNote(text: Self.note(slimming.trim))]
-            if let problem = slimming.problem {
-                notes.append(VPhoneLaunchpadNote(text: problem, color: .errorText))
-            }
-            section.notes = notes
+            trimRow.isEnabled = isEnabled
+            languagesRow.isEnabled = isEnabled && slimming.trim == .standard
+            section.footer = Self.note(slimming.trim)
+            section.message = slimming.problem.map { VPhoneFormMessage($0, color: .errorText) }
         }
     }
 
@@ -137,9 +124,9 @@ private final class VPhoneLaunchpadTrimmedFilesSection: VPhoneLaunchpadNotedSect
         case .none:
             String(localized: "Nothing is deleted from the System volume.")
         case .conservative:
-            String(localized: "Deletes the software update ramdisk and baseband firmware, about 0.4 GB. It cannot be undone: the trim is part of the template.")
+            String(localized: "Deletes the software update ramdisk and baseband firmware, about 0.4 GB. This cannot be undone.")
         case .standard:
-            String(localized: "Also deletes the AirPods pairing assets, watch faces and the language data of languages not kept, about 1.2 GB. It cannot be undone: the trim is part of the template.")
+            String(localized: "Also deletes AirPods pairing assets, watch faces and the data of languages not kept, about 1.2 GB. This cannot be undone.")
         }
     }
 }
@@ -148,7 +135,7 @@ private final class VPhoneLaunchpadTrimmedFilesSection: VPhoneLaunchpadNotedSect
 
 /// Apple Account is not offered: the guest refuses its sign-in either
 /// way, so the trimmed profile always turns its daemons off.
-private final class VPhoneLaunchpadTrimmedServicesSection: VPhoneLaunchpadNotedSection {
+private final class VPhoneLaunchpadTrimmedServicesSection: VPhoneFormSection {
     private let form: VPhoneLaunchpadNewMachineForm
     private let chooseButton = VPhoneButton(String(localized: "Choose…"))
     private var popover: NSPopover?
@@ -159,40 +146,38 @@ private final class VPhoneLaunchpadTrimmedServicesSection: VPhoneLaunchpadNotedS
         let removes = VPhoneSwitch { form.slimming.removesApps = $0 }
         let removesTitle = String(localized: "Remove system apps")
         removes.setAccessibilityLabel(removesTitle)
+        let count = VPhoneLabel("", .secondary)
         let servicesRow = VPhoneFormRow.toggle(String(localized: "Turn off unneeded services"), services)
-        let appsRow = VPhoneFormRow(removesTitle, VPhoneStackView.horizontal([chooseButton, removes]))
-        super.init(String(localized: "Services and Apps"), [servicesRow, appsRow])
+        let appsRow = VPhoneFormRow(
+            removesTitle,
+            VPhoneStackView.horizontal([count, chooseButton, removes]),
+            help: String(localized: "Camera and Phone are never removed."),
+        )
+        super.init(String(localized: "Services and Apps"), footerLines: 2, [servicesRow, appsRow])
         chooseButton.onPress = { [weak self] in self?.toggleApps() }
         observe { section in
             let slimming = form.slimming
             let isEnabled = form.allowsTemplate && slimming.slim
             services.isOn = slimming.trimsServices
             removes.isOn = slimming.removesApps
-            servicesRow.setEnabled(isEnabled)
-            appsRow.setEnabled(isEnabled)
+            count.text = slimming.removesApps ? slimming.removedApps.count.formatted() : ""
+            servicesRow.isEnabled = isEnabled
+            appsRow.isEnabled = isEnabled
             section.chooseButton.isEnabled = isEnabled && slimming.removesApps
-            section.notes = Self.notes(form).map { VPhoneLaunchpadNote(text: $0) }
+            section.footer = Self.note(form)
         }
     }
 
-    private static func notes(_ form: VPhoneLaunchpadNewMachineForm) -> [String] {
-        let slimming = form.slimming
-        var notes = [String(localized: "About 140 launch daemons a research machine rarely needs, Apple Account's among them.")]
+    private static func note(_ form: VPhoneLaunchpadNewMachineForm) -> String {
+        var notes: [String] = []
         if form.warnsAboutServiceTrimming {
-            notes.append(String(localized: "Service trimming is available only for iOS 26 and iOS 27. This step will be skipped on unsupported versions."))
-        } else if slimming.trimsServices {
+            notes.append(String(localized: "Service trimming needs iOS 26 or iOS 27 and is skipped on other versions."))
+        } else if form.slimming.trimsServices {
             // terminusd and the nano daemons are among them.
-            notes.append(String(localized: "A phone with these services off cannot pair an Apple Watch."))
+            notes.append(String(localized: "Turns off about 140 services, Apple Account and Apple Watch pairing among them."))
         }
-        if slimming.removesApps {
-            notes.append(String(AttributedString(
-                localized: "^[\(slimming.removedApps.count) system app](inflect: true) removed; Camera and Phone are never removed.",
-            ).characters))
-        } else {
-            notes.append(String(localized: "No system app is removed."))
-        }
-        notes.append(String(localized: "Each machine can turn services back on and restore apps in Guest System."))
-        return notes
+        notes.append(String(localized: "Guest System turns services back on and restores apps."))
+        return notes.joined(separator: "\n")
     }
 
     private func toggleApps() {

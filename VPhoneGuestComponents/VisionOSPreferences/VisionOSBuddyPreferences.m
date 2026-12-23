@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 static NSString *const VPBuddyKey = @"ForceNoBuddy";
+static NSString *const VPPluginDenyKey = @"PluginDenyList";
+static NSString *const VPCameraPlugin = @"RealityCameraUXMPlugin.plugin";
 
 static BOOL VPBuddyError(NSError **error, NSString *description) {
     if (error) *error = [NSError errorWithDomain:@"com.vphone.visionos-preferences" code:1
@@ -72,50 +74,83 @@ BOOL VPVisionOSBuddySaveJournal(NSDictionary *journal, NSURL *url, NSError **err
     if (success) success = VPBuddySyncDirectory(directory);
     if (!success) unlink(temporary);
     free(temporary);
-    return success || VPBuddyError(error, @"Could not durably save the original ForceNoBuddy value; preferences unchanged.");
+    return success || VPBuddyError(error, @"Could not durably save the original value; preferences unchanged.");
 }
 
-BOOL VPVisionOSBuddyUpdate(BOOL enabled, NSURL *journalURL, NSDictionary<NSString *, id> *current,
-                          void (^setValue)(NSString *, id), BOOL (^synchronize)(void), NSError **error) {
-    id existing = current[VPBuddyKey];
-    if (existing && !VPBuddyBoolean(existing)) return VPBuddyError(error, @"ForceNoBuddy is not a Boolean.");
+// The journal holds the key's original value or its absence. `applied` gives the
+// value to set, `restored` the one to go back to, from the current and the original.
+static BOOL VPBuddyUpdateKey(NSString *key, BOOL (^valid)(id), id (^applied)(id), id (^restored)(id, id),
+                             BOOL enabled, NSURL *journalURL, NSDictionary<NSString *, id> *current,
+                             void (^setValue)(NSString *, id), BOOL (^synchronize)(void), NSError **error) {
+    id existing = current[key];
+    if (existing && !valid(existing)) return VPBuddyError(error, [key stringByAppendingString:@" has an unexpected type."]);
     struct stat metadata;
     NSDictionary *journal = nil;
     if (lstat(journalURL.fileSystemRepresentation, &metadata) == 0) {
         if (!S_ISREG(metadata.st_mode) || metadata.st_uid != geteuid() || metadata.st_gid != getegid() || metadata.st_nlink != 1
             || (metadata.st_mode & 0077) != 0 || metadata.st_size > 65536) {
-            return VPBuddyError(error, @"Refusing an unsafe ForceNoBuddy journal.");
+            return VPBuddyError(error, [NSString stringWithFormat:@"Refusing an unsafe %@ journal.", key]);
         }
         NSData *data = [NSData dataWithContentsOfURL:journalURL options:0 error:error];
         if (!data) return NO;
         id decoded = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:error];
-        if (![decoded isKindOfClass:NSDictionary.class]) return VPBuddyError(error, @"Invalid ForceNoBuddy journal.");
+        if (![decoded isKindOfClass:NSDictionary.class]) {
+            return VPBuddyError(error, [NSString stringWithFormat:@"Invalid %@ journal.", key]);
+        }
         journal = decoded;
         id version = journal[@"Version"], original = journal[@"Original"], absent = journal[@"Absent"];
         if (journal.count != 3 || !version || CFGetTypeID((__bridge CFTypeRef)version) != CFNumberGetTypeID()
             || CFNumberIsFloatType((__bridge CFNumberRef)version) || ![version isEqual:@1]
             || ![original isKindOfClass:NSDictionary.class] || ![absent isKindOfClass:NSArray.class]) {
-            return VPBuddyError(error, @"Invalid ForceNoBuddy journal schema.");
+            return VPBuddyError(error, [NSString stringWithFormat:@"Invalid %@ journal schema.", key]);
         }
-        BOOL originallyAbsent = [original count] == 0 && [absent isEqual:@[VPBuddyKey]];
-        BOOL originallyPresent = [original count] == 1 && VPBuddyBoolean(original[VPBuddyKey]) && [absent count] == 0;
-        if (!originallyAbsent && !originallyPresent) return VPBuddyError(error, @"Journal must own only the original Boolean ForceNoBuddy key.");
+        BOOL originallyAbsent = [original count] == 0 && [absent isEqual:@[key]];
+        BOOL originallyPresent = [original count] == 1 && original[key] && valid(original[key]) && [absent count] == 0;
+        if (!originallyAbsent && !originallyPresent) {
+            return VPBuddyError(error, [NSString stringWithFormat:@"Journal must own only the original %@ key.", key]);
+        }
     } else if (errno != ENOENT) {
-        return VPBuddyError(error, @"Could not inspect the ForceNoBuddy journal.");
+        return VPBuddyError(error, [NSString stringWithFormat:@"Could not inspect the %@ journal.", key]);
     }
     if (!enabled && !journal) return YES;
     if (enabled && !journal) {
-        journal = @{@"Version": @1, @"Original": existing ? @{VPBuddyKey: existing} : @{},
-                    @"Absent": existing ? @[] : @[VPBuddyKey]};
+        journal = @{@"Version": @1, @"Original": existing ? @{key: existing} : @{},
+                    @"Absent": existing ? @[] : @[key]};
         // The inverse must reach disk before cfprefsd receives any mutation.
         if (!VPVisionOSBuddySaveJournal(journal, journalURL, error)) return NO;
     }
-    id desired = enabled ? @YES : journal[@"Original"][VPBuddyKey];
-    if (existing != desired && ![existing isEqual:desired]) setValue(VPBuddyKey, desired);
-    if (!synchronize()) return VPBuddyError(error, @"Could not synchronize ForceNoBuddy; original-value journal retained.");
+    id desired = enabled ? applied(existing) : restored(existing, journal[@"Original"][key]);
+    if (existing != desired && ![existing isEqual:desired]) setValue(key, desired);
+    if (!synchronize()) {
+        return VPBuddyError(error, [NSString stringWithFormat:@"Could not synchronize %@; original-value journal retained.", key]);
+    }
     if (!enabled && (unlink(journalURL.fileSystemRepresentation) != 0
                      || !VPBuddySyncDirectory(journalURL.URLByDeletingLastPathComponent))) {
-        return VPBuddyError(error, @"Could not durably remove the restored ForceNoBuddy journal.");
+        return VPBuddyError(error, [NSString stringWithFormat:@"Could not durably remove the restored %@ journal.", key]);
     }
     return YES;
+}
+
+BOOL VPVisionOSBuddyUpdate(BOOL enabled, NSURL *journalURL, NSDictionary<NSString *, id> *current,
+                          void (^setValue)(NSString *, id), BOOL (^synchronize)(void), NSError **error) {
+    return VPBuddyUpdateKey(VPBuddyKey, ^BOOL(id value) { return VPBuddyBoolean(value); },
+                            ^id(id existing) { (void)existing; return @YES; },
+                            ^id(id existing, id original) { (void)existing; return original; },
+                            enabled, journalURL, current, setValue, synchronize, error);
+}
+
+BOOL VPVisionOSPluginDenyUpdate(BOOL enabled, NSURL *journalURL, NSDictionary<NSString *, id> *current,
+                               void (^setValue)(NSString *, id), BOOL (^synchronize)(void), NSError **error) {
+    return VPBuddyUpdateKey(VPPluginDenyKey, ^BOOL(id value) {
+        if (![value isKindOfClass:NSArray.class]) return NO;
+        for (id entry in value) if (![entry isKindOfClass:NSString.class]) return NO;
+        return YES;
+    }, ^id(NSArray *existing) {
+        return [existing containsObject:VPCameraPlugin] ? existing : [existing ?: @[] arrayByAddingObject:VPCameraPlugin];
+    }, ^id(NSArray *existing, NSArray *original) {
+        if (!existing || [original containsObject:VPCameraPlugin]) return existing;
+        NSMutableArray *remaining = [existing mutableCopy];
+        [remaining removeObject:VPCameraPlugin];
+        return remaining.count == 0 && !original ? nil : remaining;
+    }, enabled, journalURL, current, setValue, synchronize, error);
 }
