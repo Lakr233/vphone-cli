@@ -779,6 +779,7 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
     if (!g_snap_loaded || cpu_id >= VPHONE_MAX_AP_CPUS) return -1;
     if (!g_snap_loaded->vcpus[cpu_id].active) return -1;
     cpu->gxf = g_snap_loaded->gxf[cpu_id];
+    vphone_hv_gxf_after_load(&cpu->gxf);
     cpu->genter_cnt = 1ULL;
     cpu->pending_op = g_snap_loaded->pending_op[cpu_id];
     cpu->pending_x0 = g_snap_loaded->pending_x0[cpu_id];
@@ -812,6 +813,7 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
         uint8_t tlbi_k = 0U; uint64_t tlbi_va = 0ULL;
         vphone_hv_check_asid_tlb_on_load(cpu, cpu->gxf.guest_ttbr0_el1, sr, &tlbi_k, &tlbi_va);
     }
+    vphone_hv_tlbi_settle(cpu_id); /* No CPU has run yet, so no TLB holds anything. */
     /* Keep reserved GXF scratch slots disarmed across snapshot restore. */
     (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGWCR2_EL1, 0ULL);
     (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGWCR3_EL1, 0ULL);
@@ -1613,6 +1615,18 @@ const vphone_gdb_ops_t *vphone_hv_vcpu_get_gdb_ops(void) {
     return &gops;
 }
 
+/* A peer changed a page table that this CPU may run with. A CPU inside GXF does this when it leaves. */
+static void vcpu_sync_after_kick(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu) {
+    const vphone_hv_gxf_state_t *gxf = &vphone_hv_t_cpu->gxf;
+    if (gxf->guarded || !gxf->active_shadow_guest_l1) return;
+    uint8_t tlbi_k = TLBI_NONE; uint64_t tlbi_va = 0;
+    vphone_hv_sync_cpu_shadow_incremental(vphone_hv_t_cpu, gxf->active_shadow_guest_l1, &tlbi_k, &tlbi_va);
+    if (tlbi_k == TLBI_NONE) return;
+    uint64_t pc = 0;
+    hv_vcpu_get_reg(vcpu, HV_REG_PC, &pc);
+    vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, pc);
+}
+
 void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, uint64_t entry_pa, uint64_t ctx_id, void *user_ctx) {
     vphone_hv_qos_apply_vcpu(cpu_id);
     vphone_hv_vmm_ctx_t *vctx = (vphone_hv_vmm_ctx_t *)user_ctx;
@@ -1665,6 +1679,7 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     uint64_t vtimer_off = 0ULL;
     (void)hv_vcpu_get_vtimer_offset(vcpu, &vtimer_off);
     uint32_t wfi_streak = 0U;
+    bool sync_owed = false; /* A pause came with the last kick. */
     if (vphone_hv_g_snap_restoring && g_snap_loaded) {
         uint32_t expected_cpus = 1U;
         for (uint32_t sc = 1U; sc < vphone_hv_g_smp_cpus && sc < VPHONE_MAX_AP_CPUS; sc++) {
@@ -1756,6 +1771,10 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
     for (uint64_t step = 0; !atomic_load(&vphone_hv_g_wd_fired) && !atomic_load(&vphone_hv_g_clean_exit); step++) {
         vcpu_park_if_paused(vphone_hv_t_cpu);
         if (atomic_load(&vphone_hv_g_wd_fired) || atomic_load(&vphone_hv_g_clean_exit)) break;
+        if (sync_owed && !vphone_hv_t_cpu->stepping) {
+            sync_owed = false;
+            vcpu_sync_after_kick(vctx, vcpu);
+        }
         if (cpu_id == 0 && vphone_hv_g_sep && !atomic_load(&vphone_hv_g_sep_ie_pulsed) && (step & 0x3ffULL) == 0) {
             uint64_t ie1 = 0; hv_gic_get_distributor_reg(HV_GIC_DISTRIBUTOR_REG_GICD_ISENABLER1, &ie1);
             if ((ie1 & (1ULL << 20)) && atomic_exchange(&vphone_hv_g_sep_ie_pulsed, 1) == 0) vphone_sep_repulse_irq(vphone_hv_g_sep);
@@ -1765,29 +1784,9 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
         if (ex->reason == HV_EXIT_REASON_CANCELED) {
             wfi_streak = 0U;
             if (atomic_load(&vphone_hv_g_wd_fired) || atomic_load(&vphone_hv_g_clean_exit)) break;
-            if (atomic_load_explicit(&g_pause_requested, memory_order_acquire)) continue;
-            vphone_hv_gxf_state_t *gxf = &vphone_hv_t_cpu->gxf;
-            uint64_t al1 = gxf->active_shadow_guest_l1;
-            if (!gxf->guarded && al1) {
-                uint8_t tlbi_k = TLBI_NONE; uint64_t tlbi_va = 0;
-                vphone_hv_sync_cpu_shadow_incremental(vphone_hv_t_cpu, al1, &tlbi_k, &tlbi_va);
-                if (tlbi_k != TLBI_NONE) {
-                    uint64_t cpsr = 0, cpc = 0;
-                    if (vphone_hv_g_has_host_tlbi) {
-                        hv_vcpu_get_reg(vcpu, HV_REG_PC, &cpc);
-                        vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, cpc);
-                    } else {
-                        hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cpsr);
-                        if (cpsr & 0xfULL) {
-                            hv_vcpu_get_reg(vcpu, HV_REG_PC, &cpc);
-                            vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, cpc);
-                        } else {
-                            vphone_hv_tlbi_merge(&gxf->deferred_tlbi, &gxf->deferred_tlbi_va, tlbi_k, tlbi_va);
-                            vphone_hv_update_dbgbvr0(vcpu, gxf);
-                        }
-                    }
-                }
-            }
+            /* This exit may also stand for the kick of a peer that changed a page table. */
+            if (atomic_load_explicit(&g_pause_requested, memory_order_acquire)) sync_owed = true;
+            else vcpu_sync_after_kick(vctx, vcpu);
             continue;
         }
         if (ex->reason == HV_EXIT_REASON_VTIMER_ACTIVATED) { wfi_streak = 0U; hv_vcpu_set_vtimer_mask(vcpu, true); continue; }

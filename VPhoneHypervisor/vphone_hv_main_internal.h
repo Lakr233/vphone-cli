@@ -39,9 +39,15 @@ typedef struct {
     uint8_t deferred_tlbi;
     uint32_t genter_imm;
     bool pending_tlbi_restore_x0;
+    bool pending_tlbi_stub; /* The TLBI stub is running. Its return PC cannot tell: an app can be at PC 0. */
     uint64_t genter_ret_pc, sp_gl1, normal_vbar_el1, sctlr_tscxt, el1_saved[6], sprr_perm_el0, sprr_perm_el1, normal_sprr_perm_el0, normal_sprr_perm_el1, hw_sprr0, hw_sprr1,
              guest_ttbr0_el1, active_shadow_guest_l1, active_shadow_root_pa, deferred_tlbi_va, pending_tlbi_ret_pc, pending_tlbi_cpsr, pending_tlbi_x0, s3_shadow[8][16][8];
 } vphone_hv_gxf_state_t;
+
+/* Snapshots saved before pending_tlbi_stub was there have 0 in its place, and only the return PC tells. */
+static inline void vphone_hv_gxf_after_load(vphone_hv_gxf_state_t *gxf) {
+    if (gxf->pending_tlbi_ret_pc != 0ULL) gxf->pending_tlbi_stub = true;
+}
 
 typedef struct {
     uint64_t guest_l1, shadow_root, root_epoch, nested_full_seq, va_seq, root_va_seq, shared_va_seq, arena_gen, sprr_gen, sprr0, sprr1;
@@ -320,6 +326,8 @@ void     vphone_hv_check_asid_tlb_on_load(vphone_hv_ap_cpu_t *cpu, uint64_t gues
 uint64_t vphone_hv_sync_cpu_shadow_full(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, bool *out_tlbi);
 bool     vphone_hv_drain_va_ring_for_root(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, uint64_t from_seq, uint64_t to_seq, uint8_t *out_tlbi, uint64_t *out_va);
 void     vphone_hv_sync_cpu_shadow_incremental(vphone_hv_ap_cpu_t *cpu, uint64_t al1, uint8_t *out_tlbi, uint64_t *out_va);
+void     vphone_hv_tlbi_merge_owed_by_peers(uint32_t self_id, uint8_t *kind, uint64_t *va);
+void     vphone_hv_tlbi_settle(uint32_t cpu_id);
 void     vphone_hv_arm_tlbi_or_jump(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint8_t tlbi_kind, uint64_t tlbi_va, uint64_t ret_pc);
 void     vphone_hv_sync_cpu_shadow_sprr(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, uint8_t *out_tlbi, uint64_t *out_va);
 void     vphone_hv_mmu_reset(void);
