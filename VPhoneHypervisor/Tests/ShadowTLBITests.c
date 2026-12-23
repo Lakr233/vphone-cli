@@ -1034,7 +1034,7 @@ static void test_removed_table_owes_all_its_pages(uint8_t *ram, vphone_shadow_t 
             vphone_hv_publish_user_range(l1, page, 1U, l1, &kl1, &kb, &tk, &tva);
             vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
             bool own_ok = flush_covers(tk, tva, page, shared != 0U);
-            bool peer_ok = flush_covers(peer_tk, peer_tva, page, shared != 0U);
+            bool peer_ok = way == TABLE_CALL ? flush_covers(peer_tk, peer_tva, page, shared != 0U) : peer_tk == TLBI_ALL_IS;
             if (!own_ok || !peer_ok)
                 printf("shared %u way %u: the call flushes %u (%s), the peer %u (%s)\n", shared, way, tk,
                        own_ok ? "covers the page" : "MISSES IT", peer_tk, peer_ok ? "covers the page" : "MISSES IT");

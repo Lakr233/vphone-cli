@@ -244,8 +244,6 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
     uint32_t np_count = npages & ~VPHONE_VA_RING_TABLE_OP;
     uint32_t np_flags = npages & VPHONE_VA_RING_TABLE_OP;
     if (np_count == 0U) np_count = 1U;
-    /* Also set below when a call for pages finds a table changed: the flush has to cover every page of it, since
-     * this CPU's debt is settled with it (vphone_hv_tlbi_settle). */
     bool table_op = (np_flags & VPHONE_VA_RING_TABLE_OP) != 0U;
 
     /* Never mutate vphone_hv_g_is_nested_pmap[root_pa] here: only subord/shared_region pmaps
@@ -283,14 +281,14 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
         uint64_t new_sv = (done_before == prev_sv) ? (prev_sv + 1ULL) : ~0ULL;
         bool vt = false, tables = false; uint64_t cur_agen = 0ULL;
         if (sh && vphone_shadow_apply_shared_range(sh, root_pa, va, np_count, prev_sv, new_sv, &vt, &tables, &cur_agen)) {
-            if (tables) { table_op = true; np_flags = VPHONE_VA_RING_TABLE_OP; }
+            if (tables) np_flags = VPHONE_VA_RING_TABLE_OP;
             emit_va_ring_entry(1ULL, va, np_count | np_flags, cur_agen, vt ? 2U : 1U);
             atomic_fetch_add_explicit(&vphone_hv_g_shared_va_done, 1ULL, memory_order_release);
             if (vt || table_op) {
                 *kick_bcast = true;
                 if (out_tlbi && out_tlbi_va) {
                     vphone_hv_tlbi_merge(out_tlbi, out_tlbi_va,
-                                         (!table_op && np_count <= 1U) ? TLBI_VAA_IS : TLBI_ALL_IS, va);
+                                         (!table_op && !tables && np_count <= 1U) ? TLBI_VAA_IS : TLBI_ALL_IS, va);
                 }
             }
         } else {
@@ -308,7 +306,7 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
         uint64_t new_rv = (done_before == prev_rv) ? (prev_rv + 1ULL) : ~0ULL;
         bool vt = false, tables = false; uint64_t cur_agen = 0ULL;
         if (sh && vphone_shadow_apply_published_range(sh, root_pa, va, np_count, prev_rv, new_rv, &vt, &tables, &cur_agen)) {
-            if (tables) { table_op = true; np_flags = VPHONE_VA_RING_TABLE_OP; }
+            if (tables) np_flags = VPHONE_VA_RING_TABLE_OP;
             emit_va_ring_entry(root_pa, va, np_count | np_flags, cur_agen, vt ? 2U : 1U);
             atomic_fetch_add_explicit(&vphone_hv_g_root_va_done[eidx], 1ULL, memory_order_release);
             if (vt || table_op) {
@@ -317,6 +315,8 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
                 if (out_tlbi && out_tlbi_va) {
                     uint8_t ik = (!table_op && np_count <= 1U) ? TLBI_VAA_IS :
                                  ((root_pa == al1 && self_asid != 0ULL) ? TLBI_ASID_IS : TLBI_ALL_IS);
+                    /* A call for pages found a table changed. This CPU owes everything then, and its flush settles that. */
+                    if (tables && !table_op) ik = TLBI_ALL_IS;
                     vphone_hv_tlbi_merge(out_tlbi, out_tlbi_va, ik, va);
                 }
             }
