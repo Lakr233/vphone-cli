@@ -137,6 +137,16 @@ extension FormHeightRun {
                 await stage.check("patches-loading")
                 form.patchCatalogError = Self.longError
                 await stage.check("patches-error")
+                form.patchCatalogError = "No Core Bundle version is in use."
+                await stage.check("patches-short-error")
+                if page == .patches {
+                    stage.expectInSight(String(localized: "Try Again"))
+                    Self.press("Try Again", in: view)
+                }
+                await stage.check("patches-read-again")
+                if page == .patches, form.patchCatalog == nil || form.patchCatalogError != nil {
+                    failures.append("advanced-patches: Try Again did not read the patches")
+                }
                 form.patchCatalogError = nil
                 form.choosePatches(VPhoneLaunchpadPatchSelection(preset: "standard", blocked: ["system-vphoned-boot-install", "avpbooter-boot-dgst_bypass"]))
                 await stage.check("patches-essential-off")
@@ -254,7 +264,59 @@ extension FormHeightRun {
             await stage.check("essential-off")
             table.deselectAll(nil)
             await stage.check("none-selected")
+
+            // The next preset cannot be read, for a reason longer than the
+            // place of the list.
+            let reason = (1 ... 14).map { "line \($0): \(Self.longError)" }.joined(separator: "\n")
+            Preview.patchReading = .failed(reason)
+            let preset = Self.first(NSPopUpButton.self, in: controller.view)!
+            preset.selectItem(at: preset.indexOfSelectedItem == 0 ? 1 : 0)
+            preset.sendAction(preset.action, to: preset.target)
+            await stage.check("not-listed", dark: true)
+            stage.expect(String(localized: "Unable to List Patches"))
+            stage.expect(reason)
+            stage.expectInSight(String(localized: "Try Again"))
+            expectDone(false, in: stage)
+            Preview.patchReading = .failed("No Core Bundle version is in use.")
+            Self.press("Try Again", in: controller.view)
+            await stage.check("not-listed-again")
+            stage.expectInSight("No Core Bundle version is in use.")
+            Preview.patchReading = .done
+            Self.press("Try Again", in: controller.view)
+            await stage.check("listed-again")
+            stage.expect(String(localized: "Unable to List Patches"), shown: false)
+            expectDone(true, in: stage)
         }
+
+        Preview.patchReading = .failed("No Core Bundle version is in use.")
+        await form("patch-settings-failed", size: NSSize(width: 800, height: 680), {
+            controller = VPhoneLaunchpadPatchSettingsController(model: model, initial: VPhoneLaunchpadPatchSelection()) { _ in }
+            return controller
+        }) { stage in
+            await stage.check("not-listed", wait: 500)
+            stage.expectInSight(String(localized: "Unable to List Patches"))
+            stage.expectInSight("No Core Bundle version is in use.")
+            stage.expectInSight(String(localized: "Try Again"))
+            expectDone(false, in: stage)
+            Preview.patchReading = .done
+            Self.press("Try Again", in: controller.view)
+            await stage.check("listed")
+            stage.expect(String(localized: "Unable to List Patches"), shown: false)
+            expectDone(true, in: stage)
+        }
+        Preview.patchReading = .done
+    }
+
+    /// Done keeps a choice only when its patches are listed.
+    private func expectDone(_ isEnabled: Bool, in stage: FormStage) {
+        let done = Self.all(NSButton.self, in: stage.controller.view).first { $0.title == String(localized: "Done") }
+        if done?.isEnabled != isEnabled {
+            failures.append("\(stage.name): Done is \(isEnabled ? "off" : "on")")
+        }
+    }
+
+    private static func press(_ title: String.LocalizationValue, in view: NSView) {
+        all(NSButton.self, in: view).first { $0.title == String(localized: title) && !$0.isHiddenOrHasHiddenAncestor }?.performClick(nil)
     }
 
     // MARK: - Creation
