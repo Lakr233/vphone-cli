@@ -51,6 +51,16 @@ final class VPhoneLaunchpadMaintenanceRun {
             }
         }
 
+        /// Whether it does what this step of a creation did not get done. The
+        /// custom firmware carries the guest's patches too.
+        func repairs(_ step: VPhoneLaunchpadCreationStep) -> Bool {
+            switch self {
+            case .installCustomFirmware: step == .installCFW || step == .applyGuestPatches
+            case .updateGuestEnvironment: step == .applyGuestPatches
+            case .updateKernel: false
+            }
+        }
+
         func sheetTitle(_ machine: String) -> String {
             switch self {
             case .installCustomFirmware: String(localized: "Install Custom Firmware on \(machine)")

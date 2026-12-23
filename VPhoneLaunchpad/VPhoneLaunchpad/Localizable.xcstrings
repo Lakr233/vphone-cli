@@ -2,6 +2,40 @@
   "sourceLanguage" : "en",
   "strings" : {
     "" : {},
+    "%@ %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@%2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@%2$@"
+          }
+        }
+      }
+    },
     "%@ (Default)" : {
       "localizations" : {
         "en" : {
@@ -1360,6 +1394,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%@”已取消。"
+          }
+        }
+      }
+    },
+    "%@, %@, SHA-256 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, %@, SHA-256 %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@、%2$@、SHA-256 %3$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@, SHA-256 %3$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@, SHA-256 %3$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@，%2$@，SHA-256 %3$@"
           }
         }
       }
@@ -9027,36 +9095,36 @@
         }
       }
     },
-    "GitHub Actions build · Installed %@ · SHA-256 %@" : {
+    "GitHub Actions build, installed %@, SHA-256 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub Actions build · Installed %@ · SHA-256 %@"
+            "value" : "GitHub Actions build, installed %@, SHA-256 %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub Actions ビルド · %1$@ にインストール · SHA-256 %2$@"
+            "value" : "GitHub Actions ビルド、%1$@ にインストール、SHA-256 %2$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub Actions 빌드 · %1$@에 설치됨 · SHA-256 %2$@"
+            "value" : "GitHub Actions 빌드, %1$@에 설치됨, SHA-256 %2$@"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bản dựng GitHub Actions · Cài đặt %1$@ · SHA-256 %2$@"
+            "value" : "Bản dựng GitHub Actions, cài đặt %1$@, SHA-256 %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub Actions 构建版本 · 安装于 %1$@ · SHA-256 %2$@"
+            "value" : "GitHub Actions 构建版本，安装于 %1$@，SHA-256 %2$@"
           }
         }
       }
@@ -10934,36 +11002,36 @@
         }
       }
     },
-    "Installed %@ · SHA-256 %@" : {
+    "Installed %@, SHA-256 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Installed %@ · SHA-256 %@"
+            "value" : "Installed %@, SHA-256 %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ にインストール · SHA-256 %2$@"
+            "value" : "%1$@ にインストール、SHA-256 %2$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@에 설치됨 · SHA-256 %2$@"
+            "value" : "%1$@에 설치됨, SHA-256 %2$@"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cài đặt %1$@ · SHA-256 %2$@"
+            "value" : "Cài đặt %1$@, SHA-256 %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "安装于 %1$@ · SHA-256 %2$@"
+            "value" : "安装于 %1$@，SHA-256 %2$@"
           }
         }
       }
@@ -12023,70 +12091,70 @@
         }
       }
     },
-    "Local build %@ · Installed %@ · SHA-256 %@" : {
+    "Local build %@, installed %@, SHA-256 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Local build %@ · Installed %@ · SHA-256 %@"
+            "value" : "Local build %@, installed %@, SHA-256 %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ローカルビルド %1$@ · インストール日 %2$@ · SHA-256 %3$@"
+            "value" : "ローカルビルド %1$@、%2$@ にインストール、SHA-256 %3$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "로컬 빌드 %1$@ · 설치 %2$@ · SHA-256 %3$@"
+            "value" : "로컬 빌드 %1$@, %2$@에 설치됨, SHA-256 %3$@"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bản dựng cục bộ %1$@ · Cài đặt %2$@ · SHA-256 %3$@"
+            "value" : "Bản dựng cục bộ %1$@, cài đặt %2$@, SHA-256 %3$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "本地构建版本 %1$@ · 安装于 %2$@ · SHA-256 %3$@"
+            "value" : "本地构建版本 %1$@，安装于 %2$@，SHA-256 %3$@"
           }
         }
       }
     },
-    "Local build · Installed %@ · SHA-256 %@" : {
+    "Local build, installed %@, SHA-256 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Local build · Installed %@ · SHA-256 %@"
+            "value" : "Local build, installed %@, SHA-256 %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ローカルビルド · %1$@ にインストール · SHA-256 %2$@"
+            "value" : "ローカルビルド、%1$@ にインストール、SHA-256 %2$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "로컬 빌드 · %1$@에 설치됨 · SHA-256 %2$@"
+            "value" : "로컬 빌드, %1$@에 설치됨, SHA-256 %2$@"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bản dựng cục bộ · Cài đặt %1$@ · SHA-256 %2$@"
+            "value" : "Bản dựng cục bộ, cài đặt %1$@, SHA-256 %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "本地构建版本 · 安装于 %1$@ · SHA-256 %2$@"
+            "value" : "本地构建版本，安装于 %1$@，SHA-256 %2$@"
           }
         }
       }
@@ -13723,6 +13791,40 @@
         }
       }
     },
+    "Unable to List Patches" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to List Patches"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パッチを一覧表示できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "패치 목록을 가져올 수 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể liệt kê bản vá"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法列出补丁"
+          }
+        }
+      }
+    },
     "Updating environment…" : {
       "localizations" : {
         "en" : {
@@ -15113,40 +15215,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有虚拟机"
-          }
-        }
-      }
-    },
-    "No Patch List" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No Patch List"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "パッチ一覧がありません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "패치 목록 없음"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không có danh sách bản vá"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有补丁列表"
           }
         }
       }

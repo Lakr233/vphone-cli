@@ -124,6 +124,8 @@ final class VPhoneLaunchpadCreationPipeline {
     /// Why it stopped, also when the user stopped it.
     private(set) var failure: VPhoneLaunchpadError?
     private(set) var wasCancelled = false
+    /// A maintenance run has since done what the failed step did not.
+    private(set) var isRepaired = false
     private var endedAt: Date?
     private(set) var isRunning = false
 
@@ -182,9 +184,9 @@ final class VPhoneLaunchpadCreationPipeline {
         statuses[steps.last ?? .firstBoot] == .passed
     }
 
-    /// When and how it ended; nil while it runs.
+    /// When and how it ended; nil while it runs, and once a failure is repaired.
     var end: VPhoneLaunchpadOperationEnd? {
-        guard !isRunning, let endedAt else { return nil }
+        guard !isRunning, !isRepaired, let endedAt else { return nil }
         return VPhoneLaunchpadOperationEnd(
             date: endedAt,
             result: wasCancelled ? .cancelled : failure == nil ? .succeeded : .failed,
@@ -193,6 +195,13 @@ final class VPhoneLaunchpadCreationPipeline {
 
     func status(_ step: Step) -> VPhoneLaunchpadStatus {
         statuses[step] ?? .pending
+    }
+
+    /// A maintenance run on the machine has succeeded.
+    func maintained(by kind: VPhoneLaunchpadMaintenanceRun.Kind) {
+        if steps.contains(where: { statuses[$0] == .failed && kind.repairs($0) }) {
+            isRepaired = true
+        }
     }
 
     /// The step a retry starts from: the failed step, or `bootDFU` when a step
@@ -257,6 +266,7 @@ final class VPhoneLaunchpadCreationPipeline {
         let first = dfu?.isRunning == true ? requested : plan.retryStep(forFailedStep: requested)
         failure = nil
         wasCancelled = false
+        isRepaired = false
         // Find again decides what follows it.
         if first <= .findTemplate {
             plan.foundTemplate = nil
@@ -1073,6 +1083,8 @@ final class VPhoneLaunchpadCreationPipeline {
             case restoring
             /// Failed while preparing firmware.
             case failed
+            /// Failed while installing the custom firmware.
+            case installFailed
             /// Stopped by the user while preparing firmware.
             case cancelled
             /// Partway through downloading an IPSW.
@@ -1093,6 +1105,7 @@ final class VPhoneLaunchpadCreationPipeline {
         func applyPreview(_ state: PreviewState) {
             defer { endedAt = isRunning ? nil : Date() }
             wasCancelled = false
+            isRepaired = false
             statuses = [:]
             durations = [:]
             downloadFraction = nil
@@ -1126,6 +1139,12 @@ final class VPhoneLaunchpadCreationPipeline {
                 statuses[.prepare] = .failed
                 durations[.prepare] = 6
                 failure = VPhoneLaunchpadError(String(localized: "\(Step.prepare.title) failed."), detail: "Unable to download the IPSW from https://updates.cdn-apple.com/. Try again later.")
+            case .installFailed:
+                plan.foundTemplate = false
+                passed([(.findTemplate, 0)] + restored.dropLast())
+                statuses[.installCFW] = .failed
+                durations[.installCFW] = 12
+                failure = VPhoneLaunchpadError(String(localized: "\(Step.installCFW.title) failed."), detail: "Unable to mount the disk image.")
             case .cancelled:
                 passed([(.findTemplate, 0), (.create, 0)])
                 plan.foundTemplate = false
