@@ -28,6 +28,8 @@ static int isAddW1(uint32_t w) { return (w & 0xffc00000u) == 0x11000000u && ((w 
 static int isSubsW1(uint32_t w) { return (w & 0xffc00000u) == 0x71000000u && ((w >> 10) & 0xfff) == 1; }
 static int isBeq(uint32_t w) { return (w & 0xff00001fu) == 0x54000000u; }
 static int isBl(uint32_t w) { return (w & 0xfc000000u) == 0x94000000u; }
+static int isMovXX0(uint32_t w) { return (w & 0xffffffe0u) == 0xaa0003e0u; }
+static int isCbzW(uint32_t w) { return (w & 0xff000000u) == 0x34000000u; }
 
 static unsigned rd(uint32_t w) { return w & 31; }
 static unsigned rn(uint32_t w) { return (w >> 5) & 31; }
@@ -129,6 +131,56 @@ static int matchLock(const uint8_t *text, size_t count, size_t i, uint64_t textA
     return 1;
 }
 
+/// iOS 26 unlock: bl; mov xR, x0; adrp x0; add x0,x0,#m; bl; cbz wR
+static int matchUnlockIOS26(const uint8_t *text, size_t count, size_t i, uint64_t textAddress,
+                            uint64_t *mutex, uint64_t *counter) {
+    if (i + 6 > count)
+        return 0;
+    uint32_t w[6];
+    for (size_t k = 0; k < 6; k++)
+        w[k] = wordAt(text, i + k);
+    if (!isBl(w[0]) || !isMovXX0(w[1]) || !isAdrp(w[2]) || !isAddX(w[3]) || !isBl(w[4]) ||
+        !isCbzW(w[5]))
+        return 0;
+    unsigned r = rd(w[1]);
+    if (r == 0 || rd(w[2]) != 0 || rd(w[3]) != 0 || rn(w[3]) != 0 || (w[5] & 31) != r)
+        return 0;
+    *mutex = adrpPage(w[2], textAddress + (i + 2) * 4) + imm12(w[3]);
+    *counter = 0;
+    return 1;
+}
+
+/// iOS 26 lock: adrp x0; add x0,x0,#m; bl; bl (referencing `targetMutex`)
+static int findLockIOS26(const uint8_t *text, size_t count, uint64_t textAddress,
+                         uint64_t targetMutex, uint64_t *address) {
+    int found = 0;
+    for (size_t start = 0; start < count; start++) {
+        if (!isFunctionPrologue(wordAt(text, start)))
+            continue;
+        for (size_t offset = 1; offset < FUNCTION_WINDOW && start + offset < count; offset++) {
+            if (isFunctionPrologue(wordAt(text, start + offset)))
+                break;
+            size_t i = start + offset;
+            if (i + 4 > count)
+                break;
+            uint32_t w0 = wordAt(text, i), w1 = wordAt(text, i + 1);
+            uint32_t w2 = wordAt(text, i + 2), w3 = wordAt(text, i + 3);
+            if (!isAdrp(w0) || !isAddX(w1) || !isBl(w2) || !isBl(w3))
+                continue;
+            if (rd(w0) != 0 || rd(w1) != 0 || rn(w1) != 0)
+                continue;
+            uint64_t m = adrpPage(w0, textAddress + i * 4) + imm12(w1);
+            if (m != targetMutex)
+                continue;
+            if (found++)
+                return 0;
+            *address = textAddress + start * 4;
+            break;
+        }
+    }
+    return found == 1;
+}
+
 int VPhoneBTHCILocate(const uint8_t *text, uint64_t textAddress, size_t textSize,
                       const uint8_t *cstrings, uint64_t cstringAddress, size_t cstringSize,
                       VPhoneBTHCISites *out) {
@@ -175,14 +227,18 @@ int VPhoneBTHCILocate(const uint8_t *text, uint64_t textAddress, size_t textSize
         if (targets[i] != targets[0] + 8 * i)
             return 0;
 
-    // 4 and 5. Unlock, then lock with the same mutex and counter.
+    // 4 and 5. Unlock, then lock with the same mutex (and counter on iOS 27+).
     uint64_t unlock, unlockMutex, unlockCounter, lock, lockMutex, lockCounter;
-    if (!findFunction(text, count, textAddress, matchUnlock, &unlock, &unlockMutex, &unlockCounter))
-        return 0;
-    if (!findFunction(text, count, textAddress, matchLock, &lock, &lockMutex, &lockCounter))
-        return 0;
-    if (lockMutex != unlockMutex || lockCounter != unlockCounter)
-        return 0;
+    int matched =
+        findFunction(text, count, textAddress, matchUnlock, &unlock, &unlockMutex, &unlockCounter) &&
+        findFunction(text, count, textAddress, matchLock, &lock, &lockMutex, &lockCounter) &&
+        lockMutex == unlockMutex && lockCounter == unlockCounter;
+    if (!matched) {
+        if (!findFunction(text, count, textAddress, matchUnlockIOS26, &unlock, &unlockMutex,
+                          &unlockCounter) ||
+            !findLockIOS26(text, count, textAddress, unlockMutex, &lock))
+            return 0;
+    }
 
     out->slots = targets[0];
     out->lock = lock;

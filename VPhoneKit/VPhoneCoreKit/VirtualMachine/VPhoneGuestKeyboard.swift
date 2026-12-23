@@ -220,7 +220,6 @@ public struct VPhoneGuestKeyboard: Sendable {
         0x72: 110, // Help / Insert
         0x73: 102, // Home
         0x74: 104, // PageUp
-        0x75: 111, // Forward Delete
         0x76: 62, // F4
         0x77: 107, // End
         0x78: 60, // F2
