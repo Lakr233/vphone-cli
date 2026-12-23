@@ -846,7 +846,17 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         atomic_fetch_add(&vphone_hv_g_tlbi_cnt, 1);
         if (gxf->pending_tlbi_restore_x0) { hv_vcpu_set_reg(vcpu, HV_REG_X0, gxf->pending_tlbi_x0); gxf->pending_tlbi_restore_x0 = false; }
         hv_vcpu_set_reg(vcpu, HV_REG_CPSR, gxf->pending_tlbi_cpsr);
-        hv_vcpu_set_reg(vcpu, HV_REG_PC, gxf->pending_tlbi_ret_pc); gxf->pending_tlbi_ret_pc = 0;
+        uint64_t ret_pc = gxf->pending_tlbi_ret_pc; gxf->pending_tlbi_ret_pc = 0;
+        if (gxf->deferred_tlbi != TLBI_NONE) {
+            /* Asked for while the stub was running. */
+            uint8_t dk = gxf->deferred_tlbi; uint64_t dva = gxf->deferred_tlbi_va;
+            gxf->deferred_tlbi = TLBI_NONE; gxf->deferred_tlbi_va = 0;
+            vphone_hv_update_dbgbvr0(vcpu, gxf);
+            vphone_hv_arm_tlbi_or_jump(vctx, vcpu, dk, dva, ret_pc);
+        } else {
+            vphone_hv_tlbi_settle(vphone_hv_t_cpu->cpu_id);
+            hv_vcpu_set_reg(vcpu, HV_REG_PC, ret_pc);
+        }
     } else if (imm >= 0x4740U && imm < 0x4760U) {
         vphone_hv_t_cpu->genter_cnt++; uint32_t gimm = imm - 0x4740U;
         uint64_t x16 = !gimm ? vphone_hv_get_gpr(16) : 0ULL;
@@ -1107,16 +1117,11 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         if (al1) vphone_hv_sync_cpu_shadow_incremental(vphone_hv_t_cpu, al1, &tlbi_k, &tlbi_va);
         if (kick_l1_cnt || kick_bcast)
             vphone_hv_kick_peer_cpus_for_l1s(vphone_hv_t_cpu->cpu_id, kick_l1s, kick_l1_cnt, kick_bcast);
+        vphone_hv_tlbi_merge_owed_by_peers(vphone_hv_t_cpu->cpu_id, &tlbi_k, &tlbi_va);
         vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, gxf->deferred_tlbi, gxf->deferred_tlbi_va);
-        if ((rcp & 0xfULL) || vphone_hv_g_has_host_tlbi) {
-            gxf->deferred_tlbi = TLBI_NONE; gxf->deferred_tlbi_va = 0;
-            vphone_hv_update_dbgbvr0(vcpu, gxf);
-            vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, elr_gl1);
-        } else {
-            gxf->deferred_tlbi = tlbi_k; gxf->deferred_tlbi_va = tlbi_va;
-            vphone_hv_update_dbgbvr0(vcpu, gxf);
-            hv_vcpu_set_reg(vcpu, HV_REG_PC, elr_gl1);
-        }
+        gxf->deferred_tlbi = TLBI_NONE; gxf->deferred_tlbi_va = 0;
+        vphone_hv_update_dbgbvr0(vcpu, gxf);
+        vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, elr_gl1);
     } else if (imm == 0x4761U) {
         vphone_hv_t_cpu->eret_cnt++;
         if (gxf->guarded) {
@@ -1288,7 +1293,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             if ((iw & ~0x1fU) == 0xd53ef1a0U && vphone_hv_g_has_scxtnum0 && gxf->active_shadow_guest_l1 &&
                 upc >= SHARED_CACHE_BASE && upc < SHARED_CACHE_END &&
                 vphone_shadow_copy_code(vphone_hv_t_cpu->shadow, gxf->active_shadow_guest_l1, upc, upa)) {
-                el0_tlbi_k = TLBI_VA; el0_tlbi_va = upc;
+                el0_tlbi_k = (vphone_hv_g_smp_cpus > 1U) ? TLBI_VAA_IS : TLBI_VA; el0_tlbi_va = upc;
             }
             ram_wr64(st_pc_pa, upc + 4ULL);
             el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc + 4ULL, slide, el0_tlbi_k, el0_tlbi_va);
@@ -1299,7 +1304,8 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                                               vphone_hv_g_has_scxtnum0)) {
             vphone_hv_t_cpu->el0_x1_cnt++;
             /* Resume at the same upc after flushing TLB so EL0 runs the lowered Shadow CodeCopy natively. */
-            el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc, slide, TLBI_VA, upc);
+            el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc, slide,
+                                   (vphone_hv_g_smp_cpus > 1U) ? TLBI_VAA_IS : TLBI_VA, upc);
             handled = true;
         } else if (vphone_hv_valid_dram(st_pc_pa, 8) && upa && vphone_xlat_is_gfni_insn(iw)) {
             uint32_t rd = iw & 31U, rn = (iw >> 5) & 31U;

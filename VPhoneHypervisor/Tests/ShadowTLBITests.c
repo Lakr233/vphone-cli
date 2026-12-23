@@ -860,6 +860,76 @@ static void test_op9_op10_above_4gb_dram(void) {
     vphone_hv_t_cpu = saved_cpu;
 }
 
+static vphone_hv_ap_cpu_t *running_cpu(uint32_t id, vphone_shadow_t *sh, uint64_t l1) {
+    vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[id];
+    memset(cpu, 0, sizeof(*cpu));
+    cpu->cpu_id = id;
+    cpu->shadow = sh;
+    cpu->asid_tlb_epoch = 1U;
+    cpu->asid_arena_gen = vphone_shadow_arena_gen(sh);
+    cpu->gxf.guest_ttbr0_el1 = (7ULL << 48) | l1;
+    cpu->gxf.normal_sprr_perm_el0 = k_sprr0_rw;
+    cpu->gxf.normal_sprr_perm_el1 = k_sprr1;
+    return cpu;
+}
+
+/* CPU 0 takes a page away inside SPTM. Before it leaves, CPU 1 syncs the same root and carries the change
+ * into the shadow. CPU 0 finds nothing left to change, and must still flush until CPU 1 has. */
+static void test_change_carried_by_another_cpu_is_flushed(uint8_t *ram, vphone_shadow_t *sh) {
+    vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
+    uint64_t l1 = k_dram_base + 0x300000ULL, l2 = k_dram_base + 0x304000ULL, l3 = k_dram_base + 0x308000ULL;
+    uint64_t data_p = k_dram_base + 0x30c000ULL, va = 2ULL * VPHONE_PAGE_SZ, va2 = 3ULL * VPHONE_PAGE_SZ;
+    write_guest_pte(ram, l1, 0U, l2 | 3ULL);
+    write_guest_pte(ram, l2, 0U, l3 | 3ULL);
+    write_guest_pte(ram, l3, 2U, make_leaf_pte(data_p, 7U));
+    write_guest_pte(ram, l3, 3U, make_leaf_pte(data_p, 7U));
+
+    vphone_hv_ap_cpu_t *cpu0 = running_cpu(0U, sh, l1), *cpu1 = running_cpu(1U, sh, l1);
+    bool ft = false;
+    vphone_hv_t_cpu = cpu0;
+    assert(vphone_hv_sync_cpu_shadow_full(cpu0, l1, &ft) != 0ULL);
+    vphone_hv_t_cpu = cpu1;
+    assert(vphone_hv_sync_cpu_shadow_full(cpu1, l1, &ft) != 0ULL);
+    vphone_hv_tlbi_settle(0U);
+    vphone_hv_tlbi_settle(1U);
+
+    write_guest_pte(ram, l3, 2U, 0ULL);
+    vphone_shadow_bump_l3_dirty_gen();
+    atomic_fetch_add(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(l1)], 1ULL);
+    ft = false;
+    assert(vphone_hv_sync_cpu_shadow_full(cpu1, l1, &ft) != 0ULL);
+    assert(ft);
+
+    vphone_hv_t_cpu = cpu0;
+    uint64_t kl1 = 0ULL, tva = 0ULL;
+    bool kb = false;
+    uint8_t tk = TLBI_NONE;
+    vphone_hv_publish_user_range(l1, va, 1U, l1, &kl1, &kb, &tk, &tva);
+    assert(tk == TLBI_NONE);
+    vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
+    assert(tk == TLBI_ALL_IS);
+
+    /* Once CPU 1 has flushed, nobody else has to. */
+    vphone_hv_tlbi_settle(1U);
+    tk = TLBI_NONE;
+    vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
+    assert(tk == TLBI_NONE);
+
+    /* One page stays one page, and a CPU does not repeat what it owes itself. */
+    write_guest_pte(ram, l3, 3U, 0ULL);
+    vphone_hv_t_cpu = cpu1;
+    tk = TLBI_NONE; tva = 0ULL;
+    vphone_hv_publish_user_range(l1, va2, 1U, l1, &kl1, &kb, &tk, &tva);
+    assert(tk == TLBI_VAA_IS && tva == va2);
+    tk = TLBI_NONE; tva = 0ULL;
+    vphone_hv_tlbi_merge_owed_by_peers(1U, &tk, &tva);
+    assert(tk == TLBI_NONE);
+    vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
+    assert(tk == TLBI_VAA_IS && tva == va2);
+    vphone_hv_tlbi_settle(1U);
+    vphone_hv_t_cpu = saved_cpu;
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     uint8_t *ram = calloc(1U, (size_t)k_dram_size);
@@ -883,6 +953,7 @@ int main(void) {
     test_apply_published_range_nl3_overflow_bumps_shared_l2_gen(ram, sh);
     test_atomic_quiescent_tags_and_shared_unmapped_skip(ram, sh);
     test_op9_op10_above_4gb_dram();
+    test_change_carried_by_another_cpu_is_flushed(ram, sh);
 
     vphone_shadow_destroy(sh);
     free(ram);
