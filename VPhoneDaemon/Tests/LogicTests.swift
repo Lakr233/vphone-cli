@@ -1464,7 +1464,9 @@ enum LogicTests {
     }
 
     /// `vp_hinge_get`'s reply for a guest that was never folded or turned.
-    private static let neverFolded: [String: Any] = ["angle": 0.0, "orientation": 0, "enabled": false, "provider_running": true]
+    private static var neverFolded: [String: Any] {
+        ["angle": 0.0, "orientation": 0, "enabled": false, "provider_running": true]
+    }
 
     /// Where a foldable guest's hinge rests, which its turns need to know.
     static func foldAngle() {
