@@ -457,7 +457,7 @@ static void vp_dispose_exception_service(void) {
     mach_port_t port = vp_exception_port;
     vp_exception_port = MACH_PORT_NULL;
     if (port != MACH_PORT_NULL) {
-        // Allocation and send-right insertion can fail independently.
+        // The receive right is immovable, not guarded, so it can still go.
         (void)mach_port_mod_refs(
             mach_task_self(), port, MACH_PORT_RIGHT_SEND, -1);
         (void)mach_port_mod_refs(

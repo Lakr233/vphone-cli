@@ -74,7 +74,7 @@ Checked on cloudOS 27.2 with the picture that reaches the VM window (2026-12-23)
 
 ### iPhone19 models on cloudOS 27.2
 
-With `VPhone.bundle` 3.3.2 an iPhone19 model on cloudOS 27.2 stays at the Apple logo: calaccessd and other system services crash again and again, because this kernel no longer passes their exceptions to vphone. 3.3.3 repairs this. An existing machine gets it by updating its guest environment, and keeps its data. The recommended cloudOS 26.4 beta does not have the problem.
+With `VPhone.bundle` 3.3.2 and earlier an iPhone19 model on cloudOS 27.2 stays at the Apple logo: calaccessd and other system services crash again and again, because this kernel no longer passes their exceptions to vphone. 3.3.3 repairs this. An existing machine gets it by updating its guest environment, and keeps its data. The recommended cloudOS 26.4 beta does not have the problem.
 
 Checked with iPhone19,4 on iOS 27.2 (2026-12-23). The other iPhone19 models have not been run with the repair.
 

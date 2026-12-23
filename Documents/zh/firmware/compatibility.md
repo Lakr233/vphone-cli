@@ -74,7 +74,7 @@ iOS 27.3 把每一帧交给显示驱动时使用了更大的结构，而 cloudOS
 
 ### cloudOS 27.2 上的 iPhone19 机型
 
-使用 `VPhone.bundle` 3.3.2 时，iPhone19 机型在 cloudOS 27.2 上会停在 Apple 标志：这个内核不再把 calaccessd 等系统服务的异常交给 vphone，这些服务因此反复崩溃。3.3.3 修复了这个问题。已有的虚拟机只需更新客户机环境即可，数据会保留。推荐的 cloudOS 26.4 beta 没有这个问题。
+使用 `VPhone.bundle` 3.3.2 及更早版本时，iPhone19 机型在 cloudOS 27.2 上会停在 Apple 标志：这个内核不再把 calaccessd 等系统服务的异常交给 vphone，这些服务因此反复崩溃。3.3.3 修复了这个问题。已有的虚拟机只需更新客户机环境即可，数据会保留。推荐的 cloudOS 26.4 beta 没有这个问题。
 
 已用 iOS 27.2 上的 iPhone19,4 检查（2026-12-23）。其他 iPhone19 机型尚未在修复后运行过。
 

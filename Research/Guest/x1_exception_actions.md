@@ -82,8 +82,9 @@ launchd never saw those exceptions. `exception_deliver` asks
 `ipc_is_valid_exception_port` about the port of the action before it sends the
 message. A task with the entitlement
 `com.apple.security.hardened-process.containment.ipc` is contained, and for such
-a task the kernel wants a service port or a port made with
-`MPO_EXCEPTION_PORT`. In XNU 12377.121.6 a violation
+a task the kernel wants a port made with `MPO_EXCEPTION_PORT`. By the source of
+XNU 12377.121.6 only ReportCrash's own service port, a debugged task and a
+caller with the entitlement to set exception ports are exempt. There a violation
 (`IPC_SEC_POLICY_RESTRICT_CONTAINED_EXCEPTION_PORT`) is only counted. In the
 cloudOS 27.2 kernel the same rule is enforced: `exception_deliver` answers
 `KERN_DENIED` and the exception goes to the host's port as a crash.

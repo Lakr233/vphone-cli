@@ -8847,10 +8847,11 @@ The same shape resolves uniquely in the cloudOS 26.4 vphone600 kernel
 exception. For a task with `com.apple.security.hardened-process.containment.ipc`
 (calaccessd, dataaccessd, the BlastDoor services, WebKit) cloudOS 27.2 refuses an
 ordinary port there, so this patch let the task start and it died on its first X1
-instruction. Since 3.3.3 launchdhook makes an exception port, which both checks
-accept without a patch; see
-[x1_exception_actions.md](Guest/x1_exception_actions.md#the-type-of-the-port). The
-patch stays for guests that still carry an older launchdhook.
+instruction. Since 3.3.3 launchdhook makes an exception port, which this check
+accepts by the code; see
+[x1_exception_actions.md](Guest/x1_exception_actions.md#the-type-of-the-port).
+No guest was run without the patch, and it stays for guests that still carry an
+older launchdhook.
 
 **Validation.** `KernelX1ExceptionPortTests` covers the gate, a synthetic
 Mach-O (unique site, duplicate rejection, forward `cbnz`, `pacibsppc`

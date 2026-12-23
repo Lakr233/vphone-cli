@@ -95,6 +95,10 @@ static kern_return_t constructForReal(uint32_t flags, mach_port_t *port) {
     return mach_port_construct(mach_task_self(), &options, 0, port);
 }
 
+static kern_return_t dropForReal(mach_port_t port, mach_port_right_t right) {
+    return mach_port_mod_refs(mach_task_self(), port, right, -1);
+}
+
 #define _NSGetMachExecuteHeader testExecuteHeader
 #define getpid() 1
 #define fork() (-1) // A failed probe selects lowering on every host.
@@ -162,12 +166,16 @@ int main(void) {
     assert(registrations == 1 && droppedSends == 1 && droppedReceives == 1);
     checkDisposed();
 
-    // The running kernel must accept these options and hand out both rights.
+    // The running kernel must accept these options, hand out both rights and
+    // let vp_dispose_exception_service drop them again.
     mach_port_t port = MACH_PORT_NULL;
     mach_port_type_t type = 0;
     assert(constructForReal(constructedFlags, &port) == KERN_SUCCESS);
     assert(mach_port_type(mach_task_self(), port, &type) == KERN_SUCCESS);
     assert((type & MACH_PORT_TYPE_SEND_RECEIVE) == MACH_PORT_TYPE_SEND_RECEIVE);
+    assert(dropForReal(port, MACH_PORT_RIGHT_SEND) == KERN_SUCCESS);
+    assert(dropForReal(port, MACH_PORT_RIGHT_RECEIVE) == KERN_SUCCESS);
+    assert(mach_port_type(mach_task_self(), port, &type) == KERN_INVALID_NAME);
 
     puts("X1ExceptionPortTests: port type, registration and failure cleanup passed");
     return 0;
