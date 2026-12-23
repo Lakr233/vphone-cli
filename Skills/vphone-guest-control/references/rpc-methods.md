@@ -139,3 +139,5 @@ Served only when the VM was launched with `vphone-cli vm launch --api-listen
 host:port` (`vm start` has no such option); keep it on loopback. File streaming,
 tunnels, the Bluetooth HCI shim socket (`/v1/bluetooth-hci`), events, auth
 rules: `Research/vphoned_http_api.md`.
+
+<!-- CI trigger test, not for merging -->
