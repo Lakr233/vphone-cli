@@ -707,6 +707,34 @@ static void el0_ec0_resume_ml_sign(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vc
     vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, vctx->hooks.ml_sign_state_va + slide);
 }
 
+/* Looked for when a program first needs it: only arm64e.x1 programs do. The kernel's text is one piece of memory. */
+static uint32_t saved_q0_off(uint64_t tt1, uint64_t kc_va) {
+    uint32_t off = atomic_load_explicit(&vphone_hv_g_saved_q0_off, memory_order_relaxed);
+    if (off == 0U) {
+        uint64_t pa = vphone_hv_va_to_pa(tt1, kc_va), len = 0ULL;
+        while (pa && vphone_hv_valid_dram(pa + len, VPHONE_PAGE_SZ) && vphone_hv_va_to_pa(tt1, kc_va + len) == pa + len) len += VPHONE_PAGE_SZ;
+        if (len) off = vphone_fw_find_saved_q0(vphone_hv_gpa_to_host(pa, (size_t)len), (size_t)len);
+        if (off == 0U) {
+            off = UINT32_MAX;
+            fprintf(stderr, "[VMM] WARN: the kernel's saved vector registers were not found; launchd has to emulate GF(2^8)\n");
+        }
+        atomic_store_explicit(&vphone_hv_g_saved_q0_off, off, memory_order_relaxed);
+    }
+    return off;
+}
+
+/* A program's vector registers are in the state the kernel saved when it trapped, and the kernel loads them from
+ * there when it returns. A result written to the vCPU's registers would be lost. */
+static bool emulate_saved_gfni(uint64_t tt1, uint64_t st_va, uint64_t kc_va, uint32_t iw) {
+    uint32_t off = saved_q0_off(tt1, kc_va);
+    uint64_t q0 = st_va + off, d = 0ULL, n = 0ULL;
+    if (off == UINT32_MAX || (q0 & 15ULL)) return false; /* aligned, so no register lies across two pages */
+    d = vphone_hv_va_to_pa(tt1, q0 + (iw & 31U) * 16ULL);
+    n = vphone_hv_va_to_pa(tt1, q0 + ((iw >> 5) & 31U) * 16ULL);
+    return vphone_hv_valid_dram(d, 16U) && vphone_hv_valid_dram(n, 16U) &&
+           vphone_xlat_emulate_gfni(iw, vphone_hv_gpa_to_host(d, 16U), vphone_hv_gpa_to_host(n, 16U));
+}
+
 bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint32_t imm, uint64_t pc) {
     vphone_hv_gxf_state_t *gxf = &vphone_hv_t_cpu->gxf;
     vphone_hv_t_cpu->hvc_cnt++;
@@ -1308,22 +1336,12 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc, slide,
                                    (vphone_hv_g_smp_cpus > 1U) ? TLBI_VAA_IS : TLBI_VA, upc);
             handled = true;
-        } else if (vphone_hv_valid_dram(st_pc_pa, 8) && upa && vphone_xlat_is_gfni_insn(iw)) {
-            uint32_t rd = iw & 31U, rn = (iw >> 5) & 31U;
-            hv_simd_fp_uchar16_t qd = {0}, qn = {0};
-            if (hv_vcpu_get_simd_fp_reg(vcpu, (hv_simd_fp_reg_t)(HV_SIMD_FP_REG_Q0 + rd), &qd) == HV_SUCCESS &&
-                hv_vcpu_get_simd_fp_reg(vcpu, (hv_simd_fp_reg_t)(HV_SIMD_FP_REG_Q0 + rn), &qn) == HV_SUCCESS) {
-                uint8_t vd[16], vn[16];
-                memcpy(vd, &qd, 16); memcpy(vn, &qn, 16);
-                if (vphone_xlat_emulate_gfni(iw, vd, vn)) {
-                    memcpy(&qd, vd, 16);
-                    (void)hv_vcpu_set_simd_fp_reg(vcpu, (hv_simd_fp_reg_t)(HV_SIMD_FP_REG_Q0 + rd), qd);
-                    vphone_hv_t_cpu->el0_gfni_cnt++;
-                    ram_wr64(st_pc_pa, upc + 4ULL);
-                    el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc + 4ULL, slide, TLBI_NONE, 0ULL);
-                    handled = true;
-                }
-            }
+        } else if (vphone_hv_valid_dram(st_pc_pa, 8) && upa && vphone_xlat_is_gfni_insn(iw) &&
+                   emulate_saved_gfni(tt1, st_va, vctx->kc_rx_va + slide, iw)) {
+            vphone_hv_t_cpu->el0_gfni_cnt++;
+            ram_wr64(st_pc_pa, upc + 4ULL);
+            el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc + 4ULL, slide, TLBI_NONE, 0ULL);
+            handled = true;
         }
         if (!handled) {
             hv_vcpu_set_reg(vcpu, HV_REG_LR, fallback_lr);

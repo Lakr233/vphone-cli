@@ -11,6 +11,7 @@ blkbench
 snapshot_tests
 vphone-bench
 CodeCopyTests
+SavedGfniTests
 QoSTests
 PowerSourceTests
 ShadowTLBITests
