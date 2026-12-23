@@ -74,7 +74,8 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
                 try? FileManager.default.removeItem(at: tmp)
             }
         } else {
-            fputs("warning: filesystem patch image is still attached; left VM work files in \(restoreDir.path)\n", stderr)
+            let left = tmpDirectories.map(\.path).joined(separator: ", ")
+            fputs("warning: filesystem patch image is still attached; left \(left)\n", stderr)
         }
     }
 
