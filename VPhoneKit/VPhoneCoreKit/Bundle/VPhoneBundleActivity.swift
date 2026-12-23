@@ -235,38 +235,15 @@ public enum VPhoneBundleActivity {
 
     // MARK: - Control socket
 
-    /// Whether `vphone.sock` belongs to a live VM. Only two answers mean it
-    /// does not: no socket there (nothing at the path, or something other than
-    /// a socket, judged without following a link), and a socket whose
-    /// `connect` fails with ECONNREFUSED or ENOENT, the file a VM that exited
-    /// leaves behind. Any other failure counts as live, except EACCES while
-    /// no other user runs a machine. A VM started under sudo owns its socket
-    /// as root with mode 0755, and its open files are hidden from
-    /// `processesHolding`, so EACCES must refuse while it runs. The socket
-    /// answers the same once that VM was killed, though, and then the machine
-    /// is stopped.
-    static func controlSocketIsLive(
-        _ url: URL,
-        otherUsersRunMachine: () -> Bool = VPhoneGuestProcesses.otherUsersRunMachine,
-    ) -> Bool {
+    /// Whether `vphone.sock` belongs to a live VM. It does not when no socket
+    /// is there (nothing at the path, or something other than a socket, judged
+    /// without following a link), or when nobody serves it. That matters for a
+    /// VM under sudo above all: its open files are hidden from
+    /// `processesHolding`.
+    private static func controlSocketIsLive(_ url: URL) -> Bool {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK else { return false }
-        switch VPhoneUnixSocket.connect(to: url.path) {
-        case let .success(fd):
-            close(fd)
-            return true
-        case .failure(.connect(EACCES)):
-            return otherUsersRunMachine()
-        case let .failure(.connect(failure)):
-            return failure != ECONNREFUSED && failure != ENOENT
-        case .failure(.pathTooLong), .failure(.socket):
-            // A socket that cannot be probed (a path too long for sun_path, or
-            // no descriptor to probe with) is there all the same, and calling
-            // it stale would let a clone or revert copy or replace the state
-            // files of a running guest, so it counts as live; removing a stale
-            // one by hand clears the refusal.
-            return true
-        }
+        return VPhoneUnixSocket.isLive(url.path)
     }
 }
 

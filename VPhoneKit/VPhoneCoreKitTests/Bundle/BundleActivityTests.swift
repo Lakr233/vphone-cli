@@ -115,7 +115,7 @@ struct BundleActivityTests {
         // with EACCES, here even for the owner, while the listener is up.
         #expect(chmod(path, 0) == 0)
         defer { chmod(path, 0o755) }
-        #expect(VPhoneBundleActivity.controlSocketIsLive(URL(fileURLWithPath: path), otherUsersRunMachine: { true }))
+        #expect(VPhoneUnixSocket.isLive(path, otherUsersRunMachine: { true }))
     }
 
     /// `sudo vphone-cli vm create` killed its first boot and left root's
@@ -126,8 +126,7 @@ struct BundleActivityTests {
         let (fd, path) = try listenAtControlSocket(of: bundle)
         close(fd)
         #expect(chmod(path, 0) == 0)
-        let socket = URL(fileURLWithPath: path)
-        #expect(!VPhoneBundleActivity.controlSocketIsLive(socket, otherUsersRunMachine: { false }))
+        #expect(!VPhoneUnixSocket.isLive(path, otherUsersRunMachine: { false }))
         // The launch gate itself, unless this Mac runs a VM as another user.
         #expect(isRunning(bundle) == VPhoneGuestProcesses.otherUsersRunMachine())
     }
