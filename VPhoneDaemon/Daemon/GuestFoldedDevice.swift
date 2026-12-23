@@ -5,9 +5,9 @@ import Foundation
 /// How a foldable guest is held: the angle its hinge rests at, and the way
 /// the device is turned.
 ///
-/// The virtual hinge stores both from the first fold or turn on
-/// (`display.posture`, `display.rotation`, Xcode's DeviceHub), and keeps them
-/// over a restart. A guest that was never folded has neither, but it is held
+/// The virtual hinge stores its angle from the first fold or turn on
+/// (`display.posture`, `display.rotation`, Xcode's DeviceHub), and keeps it
+/// over a restart. A guest that was never folded has none, but it is held
 /// some way all the same: SpringBoard's pose names the one it started in. It
 /// is as foldable as any other, so its turns take the same way.
 ///
@@ -39,18 +39,23 @@ enum GuestFoldedDevice {
         return angleByHingeState[state]
     }
 
-    /// The device's pose orientation. With CoreMotion's relay (`relayed`) it
-    /// is the one the hinge stores and hands to the relay; `pose` follows only
-    /// the test-automation override, so it answers for a guest without the
-    /// relay, and for one that was never folded or turned.
-    static func orientation(hinge: [String: Any], relayed: Bool, pose: () -> [String: Any]) -> Int32? {
-        if relayed, hinge["enabled"] as? Bool == true,
-           let stored = (hinge["orientation"] as? NSNumber)?.int32Value, stored != 0 {
-            return stored
-        }
-        let pose = pose()
+    /// The pose orientation the device is held in, by `vp_device_pose_get`'s
+    /// reply: CoreMotion's with its relay, else the test-automation override's.
+    /// Not the one the hinge stores, which outlasts a restart of the guest
+    /// while the relay starts at portrait again.
+    static func orientation(pose: [String: Any]) -> Int32? {
         guard pose["available"] as? Bool == true else { return nil }
         return (pose["device_orientation"] as? NSNumber)?.int32Value
+    }
+
+    /// The orientations a turn to `wanted` gives the hinge, one after the
+    /// other. The hinge hands the relay only one that differs from the one it
+    /// has `stored`. A side it already names although the device is not `held`
+    /// that way, as after a restart, would never arrive, so the hinge takes
+    /// the real one first.
+    static func orientations(turningTo wanted: Int32, stored: Int32?, held: Int32?) -> [Int32] {
+        guard stored == wanted, let held, held != wanted, (1 ... 6).contains(held) else { return [wanted] }
+        return [held, wanted]
     }
 
     /// The pose orientation that gives the lit panel these interface degrees.

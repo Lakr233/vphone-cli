@@ -1500,15 +1500,19 @@ enum LogicTests {
         }
         expectEqual(GuestFoldedDevice.interfaceDegrees(for: 1, closed: true), 0, "upright and closed")
         expectEqual(GuestFoldedDevice.interfaceDegrees(for: 1, closed: false), 90, "upright and open")
-        func held(_ hinge: [String: Any], relayed: Bool, _ pose: [String: Any]) -> Int32? {
-            GuestFoldedDevice.orientation(hinge: hinge, relayed: relayed) { pose }
+        expectEqual(GuestFoldedDevice.orientation(pose: pose(hinge: 1, orientation: 4)), 4, "the way SpringBoard has it")
+        expectEqual(GuestFoldedDevice.orientation(pose: pose(hinge: 1, available: false)), nil, "no pose to read")
+        // What the hinge is given for a turn. It passes on only an orientation that is new to it.
+        func given(_ wanted: Int32, stored: Int32?, held: Int32?) -> [Int32] {
+            GuestFoldedDevice.orientations(turningTo: wanted, stored: stored, held: held)
         }
-        let turned: [String: Any] = ["angle": 0.0, "orientation": 4, "enabled": true]
-        expectEqual(held(turned, relayed: true, pose(hinge: 1)), 4, "the relay's, whatever the override says")
-        expectEqual(held(turned, relayed: false, pose(hinge: 1, orientation: 3)), 3, "without the relay the override turns it")
-        expectEqual(held(neverFolded, relayed: true, pose(hinge: 1)), 1, "never folded or turned")
-        expectEqual(held(["angle": 0.0, "orientation": 0, "enabled": true], relayed: true, pose(hinge: 1)), 1, "folded, never turned")
-        expectEqual(held(neverFolded, relayed: true, pose(hinge: 1, available: false)), nil, "no pose to read")
+        expectEqual(given(4, stored: 0, held: 1), [4], "never turned")
+        expectEqual(given(4, stored: 1, held: 1), [4], "an ordinary turn")
+        expectEqual(given(4, stored: 4, held: 1), [1, 4], "shut down while turned, started upright")
+        expectEqual(given(1, stored: 3, held: 1), [1], "back upright after such a start")
+        expectEqual(given(4, stored: 4, held: 4), [4], "already turned")
+        expectEqual(given(4, stored: 4, held: 0), [4], "SpringBoard has no orientation")
+        expectEqual(given(4, stored: 4, held: nil), [4], "no pose to read")
     }
 
     // MARK: - Device Name

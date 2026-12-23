@@ -247,13 +247,10 @@ extension GuestAPI {
             }
             return reply
         }
-        let hinge = vp_hinge_get()
-        lazy var pose = vp_device_pose_get()
-        if let angle = GuestFoldedDevice.angle(hinge: hinge, pose: { pose }) {
+        let pose = vp_device_pose_get()
+        if let angle = GuestFoldedDevice.angle(hinge: vp_hinge_get(), pose: { pose }) {
             reply["fold_angle"] = angle
-            if let orientation = GuestFoldedDevice.orientation(
-                hinge: hinge, relayed: vp_core_motion_hinge(), pose: { pose }
-            ) {
+            if let orientation = GuestFoldedDevice.orientation(pose: pose) {
                 reply["device_degrees"] = GuestFoldedDevice.interfaceDegrees(
                     for: orientation, closed: hingeState(for: angle) == 1
                 )
