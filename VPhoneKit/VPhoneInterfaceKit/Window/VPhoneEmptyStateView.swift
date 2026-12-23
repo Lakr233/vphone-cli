@@ -8,6 +8,7 @@ public final class VPhoneEmptyStateView: NSView {
     private let titleLabel: VPhoneLabel
     private let messageLabel: VPhoneLabel
     private let messageScroll: NSScrollView
+    private var opensAtEnd = false
 
     public init(_ title: String = "", symbol: String = "", message: String? = nil, actions: [NSView] = []) {
         titleLabel = VPhoneLabel.wrapping("", .system(15, weight: .semibold, color: .secondaryLabelColor))
@@ -39,6 +40,11 @@ public final class VPhoneEmptyStateView: NSView {
             stack.addArrangedSubview(VPhoneStackView.horizontal(actions))
         }
         embedCentered(stack, margin: 20)
+        // How much of the text fits is known once both have their size.
+        for view in [messageScroll.contentView, messageScroll.documentView!] {
+            view.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(keepEnd), name: NSView.frameDidChangeNotification, object: view)
+        }
         set(title, symbol: symbol, message: message)
     }
 
@@ -47,11 +53,31 @@ public final class VPhoneEmptyStateView: NSView {
         nil
     }
 
-    public func set(_ title: String, symbol: String, message: String? = nil) {
+    /// - Parameter opensAtEnd: shows the end of a message that does not fit
+    ///   first, not its beginning.
+    public func set(_ title: String, symbol: String, message: String? = nil, opensAtEnd: Bool = false) {
+        let isNew = messageLabel.text != message ?? "" || self.opensAtEnd != opensAtEnd
+        self.opensAtEnd = opensAtEnd
         symbolView.set(symbol, size: 36, weight: .medium, color: .tertiaryLabelColor)
         titleLabel.text = title
         messageLabel.text = message ?? ""
         messageScroll.isHidden = (message ?? "").isEmpty
+        if isNew {
+            // Not where the last one was left.
+            scroll(to: 0)
+            keepEnd()
+        }
+    }
+
+    @objc private func keepEnd() {
+        if opensAtEnd, let text = messageScroll.documentView {
+            scroll(to: max(text.frame.height - messageScroll.contentView.bounds.height, 0))
+        }
+    }
+
+    private func scroll(to y: CGFloat) {
+        messageScroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        messageScroll.reflectScrolledClipView(messageScroll.contentView)
     }
 }
 

@@ -71,11 +71,7 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
     private func updateList() {
         guard library.templates != nil else {
             if let error = library.templatesError {
-                empty.set(
-                    String(localized: "Unable to List Templates"),
-                    symbol: "exclamationmark.triangle",
-                    message: error,
-                )
+                empty.setFailure(String(localized: "Unable to List Templates"), output: error)
                 switcher.show(empty)
             } else {
                 switcher.show(loading)

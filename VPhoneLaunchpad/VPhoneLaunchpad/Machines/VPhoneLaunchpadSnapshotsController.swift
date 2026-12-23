@@ -95,11 +95,7 @@ final class VPhoneLaunchpadSnapshotsController: VPhoneSheetController {
     private func updateContent() {
         guard let snapshots = list.snapshots else {
             if let error = list.error {
-                failure.set(
-                    String(localized: "Unable to List Snapshots"),
-                    symbol: "exclamationmark.triangle",
-                    message: error,
-                )
+                failure.setFailure(String(localized: "Unable to List Snapshots"), output: error)
                 switcher.show(failure)
             } else {
                 switcher.show(loading)

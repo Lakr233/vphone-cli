@@ -147,11 +147,7 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
     private func updateList() {
         guard editor.listed != nil else {
             if let error = editor.loadError, !editor.isLoading {
-                failure.set(
-                    String(localized: "Unable to List Patches"),
-                    symbol: "exclamationmark.triangle",
-                    message: error,
-                )
+                failure.setFailure(String(localized: "Unable to List Patches"), output: error)
                 list.show(failure)
             } else {
                 list.show(loading)
