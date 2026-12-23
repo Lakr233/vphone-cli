@@ -91,7 +91,7 @@ final class VPhoneLaunchpadMachineStateRow {
     private let stateIcon = VPhoneLaunchpadStatusView()
     private let stateLabel = VPhoneLabel()
     private let elapsed = VPhoneLaunchpadElapsedView()
-    private let bar = NSProgressIndicator.bar(.small).width(72)
+    private let bar = NSProgressIndicator.bar(.small).width(56)
     private let percent = VPhoneLabel("", .digits(color: .secondaryLabelColor)).fixedWidth()
     private let showButton = VPhoneButton(String(localized: "Show…")).small()
 

@@ -232,7 +232,7 @@
                 }
             }
             model.machines.actionError = VPhoneLaunchpadError(
-                String(localized: "Unable to Connect \(machine.name) to This Mac"),
+                String(localized: "Unable to Connect \(machine.name) over USB"),
                 detail: String(localized: "macOS did not recognize the machine in time. Try again."),
             )
             await shot("18d-usb-connect-failed", suffix)

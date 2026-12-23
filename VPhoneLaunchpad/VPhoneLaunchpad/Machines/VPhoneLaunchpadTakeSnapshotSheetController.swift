@@ -68,7 +68,7 @@ final class VPhoneLaunchpadTakeSnapshotSheetController: VPhoneSheetController {
         nameSection.footer = isTaken
             ? String(localized: "A snapshot with this name already exists.")
             : String(localized: "Use letters, numbers, periods, hyphens, and underscores.")
-        nameSection.footerColor = isTaken ? .systemRed : .secondaryLabelColor
+        nameSection.footerColor = isTaken ? .errorText : .secondaryLabelColor
         confirmButton.isEnabled = VPhoneLaunchpadNames.isValidMachineName(name) && !isTaken
     }
 }

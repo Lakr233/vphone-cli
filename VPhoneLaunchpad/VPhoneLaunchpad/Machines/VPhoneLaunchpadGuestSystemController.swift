@@ -140,9 +140,9 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
 
     private let restartNotice = VPhoneIconLabel(
         symbol: "arrow.clockwise",
-        color: .systemOrange,
+        color: .warningText,
         text: String(localized: "Restart required"),
-        .system(12, color: .systemOrange),
+        .system(12, color: .warningText),
     )
 
     private lazy var restartButton = VPhoneButton(String(localized: "Restart Guest")) { [weak self] in

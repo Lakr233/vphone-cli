@@ -94,11 +94,11 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
 
     // MARK: - State
 
-    /// Two lines are kept for what a machine has to say: how an operation
+    /// A line is kept for what the machine has to say: how an operation
     /// ended, or what keeps it from starting.
     private lazy var summary = VPhoneFormSection(
         state.machine.name,
-        footerLines: 2,
+        footerLines: 1,
         headerAccessory: pages,
         [stateRow.row, usbRow],
     )
@@ -147,7 +147,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         if let creation, !creation.isRunning, !creation.isFinished {
             return VPhoneFormMessage(
                 creation.failure?.message ?? String(localized: "Creation stopped"),
-                color: .systemRed,
+                color: .errorText,
                 action: (show, { [weak self] in self?.showCreation() }),
             )
         }
@@ -155,20 +155,20 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         if let run, !run.succeeded {
             return VPhoneFormMessage(
                 run.failure?.message ?? run.kind.failure,
-                color: .systemRed,
+                color: .errorText,
                 action: (show, { [weak self] in self?.showMaintenance() }),
             )
         }
         if library.isDamaged(path) {
-            return VPhoneFormMessage(VPhoneLaunchpadMachineStateView.damagedHelp, color: .systemRed)
+            return VPhoneFormMessage(VPhoneLaunchpadMachineStateView.damagedHelp, color: .errorText)
         }
         if model.usb.state(of: path) == .connected {
-            return VPhoneFormMessage(String(localized: "If the guest asks whether to trust this Mac, unlock it and tap Trust."))
+            return VPhoneFormMessage(String(localized: "If the guest asks, unlock it and tap Trust."))
         }
         if let run {
             return VPhoneFormMessage(
                 run.outcome,
-                color: run.warnings.count > 0 ? .systemOrange : .secondaryLabelColor,
+                color: run.warnings.count > 0 ? .warningText : .secondaryLabelColor,
                 action: (show, { [weak self] in self?.showMaintenance() }),
             )
         }
@@ -186,7 +186,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
     /// Whether Finder and Xcode on this Mac see the machine: only a guest that
     /// has started can be connected.
     private lazy var usbRow = VPhoneFormRow(
-        String(localized: "This Mac"),
+        String(localized: "USB Connection"),
         VPhoneStackView.horizontal(spacing: 6, [usbStatus, usbLabel, usbButton]),
         help: String(localized: "Connected over USB, the machine appears in Finder and Xcode like an iPhone on a cable."),
     )

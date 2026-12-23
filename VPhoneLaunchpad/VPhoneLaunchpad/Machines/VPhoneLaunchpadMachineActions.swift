@@ -227,11 +227,11 @@ struct VPhoneLaunchpadMachineActions {
     private func connectItem(_ machine: VPhoneLaunchpadMachine) -> NSMenuItem {
         let state = model.usb.state(of: machine.path)
         if state == .connected || state == .disconnecting {
-            return item(String(localized: "Disconnect from This Mac"), isEnabled: state == .connected) {
+            return item(String(localized: "Disconnect USB"), isEnabled: state == .connected) {
                 Task { await model.usb.disconnect(machine.path) }
             }
         }
-        let item = item(String(localized: "Connect to This Mac"), isEnabled: state == .disconnected) {
+        let item = item(String(localized: "Connect over USB"), isEnabled: state == .disconnected) {
             Task {
                 if await model.usb.connect(machine.path) == .needsClient {
                     request(.usbClient(machine.path))

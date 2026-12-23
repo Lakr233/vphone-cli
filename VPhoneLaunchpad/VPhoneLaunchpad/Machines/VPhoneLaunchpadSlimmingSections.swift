@@ -126,7 +126,7 @@ private final class VPhoneLaunchpadTrimmedFilesSection: VPhoneLaunchpadNotedSect
             }
             var notes = [VPhoneLaunchpadNote(text: Self.note(slimming.trim))]
             if let problem = slimming.problem {
-                notes.append(VPhoneLaunchpadNote(text: problem, color: .systemRed))
+                notes.append(VPhoneLaunchpadNote(text: problem, color: .errorText))
             }
             section.notes = notes
         }

@@ -46,7 +46,7 @@ nonisolated enum VPhoneLaunchpadCreationStep: Int, CaseIterable, Identifiable, C
         switch self {
         case .findTemplate: String(localized: "Find template")
         case .create: String(localized: "Create machine")
-        case .prepare: String(localized: "Download and prepare firmware")
+        case .prepare: String(localized: "Prepare firmware")
         case .patch: String(localized: "Patch boot chain")
         case .bootDFU: String(localized: "Boot into DFU")
         case .waitDFU: String(localized: "Wait for DFU")

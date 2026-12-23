@@ -376,36 +376,36 @@
         }
       }
     },
-    "%@ Is No Longer Connected to This Mac" : {
+    "%@ Is No Longer Connected over USB" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ Is No Longer Connected to This Mac"
+            "value" : "%@ Is No Longer Connected over USB"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ とこの Mac の接続が切れました"
+            "value" : "%@ の USB 接続が切れました"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@이(가) 더 이상 이 Mac에 연결되어 있지 않음"
+            "value" : "%@의 USB 연결이 끊어짐"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ không còn kết nối với máy Mac này"
+            "value" : "%@ không còn kết nối qua USB"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 与此 Mac 的连接已断开"
+            "value" : "%@ 的 USB 连接已断开"
           }
         }
       }
@@ -474,40 +474,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 快照"
-          }
-        }
-      }
-    },
-    "%@ The log has %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ The log has %2$@."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ログに%2$@があります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ 로그에 %2$@가 있습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ Nhật ký có %2$@."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@日志中有 %2$@。"
           }
         }
       }
@@ -3742,70 +3708,70 @@
         }
       }
     },
-    "Connect %@ to This Mac" : {
+    "Connect %@ over USB" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connect %@ to This Mac"
+            "value" : "Connect %@ over USB"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ をこの Mac に接続"
+            "value" : "%@ を USB で接続"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@을(를) 이 Mac에 연결"
+            "value" : "%@을(를) USB로 연결"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kết nối %@ với máy Mac này"
+            "value" : "Kết nối %@ qua USB"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将 %@ 连接到此 Mac"
+            "value" : "通过 USB 连接 %@"
           }
         }
       }
     },
-    "Connect to This Mac" : {
+    "Connect over USB" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connect to This Mac"
+            "value" : "Connect over USB"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この Mac に接続"
+            "value" : "USB で接続"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 Mac에 연결"
+            "value" : "USB로 연결"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kết nối với máy Mac này"
+            "value" : "Kết nối qua USB"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "连接到此 Mac"
+            "value" : "通过 USB 连接"
           }
         }
       }
@@ -6407,6 +6373,40 @@
         }
       }
     },
+    "Custom firmware installed with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom firmware installed with %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カスタムファームウェアをインストールしました（%@）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커스텀 펌웨어를 설치했습니다(%@)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cài firmware tùy chỉnh, có %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义固件已安装，有 %@。"
+          }
+        }
+      }
+    },
     "Cut" : {
       "localizations" : {
         "en" : {
@@ -6543,70 +6543,70 @@
         }
       }
     },
-    "Disconnect every machine from this Mac first" : {
+    "Disconnect USB" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disconnect every machine from this Mac first"
+            "value" : "Disconnect USB"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "先にすべてのマシンをこの Mac から接続解除してください"
+            "value" : "USB 接続を解除"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "먼저 이 Mac에서 모든 머신의 연결을 해제하십시오"
+            "value" : "USB 연결 해제"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trước tiên hãy ngắt kết nối mọi máy ảo khỏi máy Mac này"
+            "value" : "Ngắt kết nối USB"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请先断开所有虚拟机与此 Mac 的连接"
+            "value" : "断开 USB 连接"
           }
         }
       }
     },
-    "Disconnect from This Mac" : {
+    "Disconnect USB on every machine first" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disconnect from This Mac"
+            "value" : "Disconnect USB on every machine first"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この Mac から接続解除"
+            "value" : "先にすべてのマシンの USB 接続を解除してください"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 Mac에서 연결 해제"
+            "value" : "먼저 모든 머신의 USB 연결을 해제하십시오"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ngắt kết nối khỏi máy Mac này"
+            "value" : "Trước tiên hãy ngắt kết nối USB của mọi máy ảo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "断开与此 Mac 的连接"
+            "value" : "请先断开所有虚拟机的 USB 连接"
           }
         }
       }
@@ -7797,40 +7797,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下载并安装"
-          }
-        }
-      }
-    },
-    "Download and prepare firmware" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Download and prepare firmware"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファームウェアをダウンロードして準備"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "펌웨어 다운로드 및 준비"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tải xuống và chuẩn bị firmware"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下载并准备固件"
           }
         }
       }
@@ -9424,6 +9390,40 @@
         }
       }
     },
+    "Guest environment updated with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guest environment updated with %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲスト環境を更新しました（%@）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 환경을 업데이트했습니다(%@)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cập nhật máy khách, có %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机环境已更新，有 %@。"
+          }
+        }
+      }
+    },
     "Guest patch changes are applied to this machine after it is cloned. The template keeps the preset’s, so machines that do not change them share it." : {
       "localizations" : {
         "en" : {
@@ -10003,40 +10003,6 @@
         }
       }
     },
-    "If the guest asks whether to trust this Mac, unlock it and tap Trust." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "If the guest asks whether to trust this Mac, unlock it and tap Trust."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゲストがこの Mac を信頼するか確認してきたら、ロックを解除して「信頼」をタップしてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "게스트에서 이 Mac을 신뢰할지 물으면 게스트의 잠금을 해제하고 ‘신뢰’를 탭하십시오."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nếu máy khách hỏi có tin cậy máy Mac này không, hãy mở khóa máy khách rồi chạm vào Tin cậy."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "如果客户机询问是否信任此 Mac，请解锁客户机并轻点“信任”。"
-          }
-        }
-      }
-    },
     "IPv4 Address" : {
       "localizations" : {
         "en" : {
@@ -10101,6 +10067,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "身份"
+          }
+        }
+      }
+    },
+    "If the guest asks, unlock it and tap Trust." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If the guest asks, unlock it and tap Trust."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストに確認が出たら「信頼」をタップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트가 물으면 잠금을 해제하고 ‘신뢰’를 탭하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nếu máy khách hỏi, hãy mở khóa rồi chạm Tin cậy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果客户机询问，请解锁并轻点“信任”。"
           }
         }
       }
@@ -10695,7 +10695,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ブートストラップのパッケージをインストール"
+            "value" : "パッケージをインストール"
           }
         },
         "ko" : {
@@ -10729,7 +10729,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "カスタムファームウェアをインストール"
+            "value" : "ファームウェアをインストール"
           }
         },
         "ko" : {
@@ -10991,36 +10991,36 @@
         }
       }
     },
-    "Installing custom firmware…" : {
+    "Installing firmware…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Installing custom firmware…"
+            "value" : "Installing firmware…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "カスタムファームウェアをインストール中…"
+            "value" : "CFW をインストール中…"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "커스텀 펌웨어 설치 중…"
+            "value" : "펌웨어 설치 중…"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang cài firmware tùy chỉnh…"
+            "value" : "Đang cài firmware…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在安装自定义固件…"
+            "value" : "正在安装固件…"
           }
         }
       }
@@ -11565,6 +11565,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内核已更新，用时 %@。"
+          }
+        }
+      }
+    },
+    "Kernel updated with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kernel updated with %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カーネルを更新しました（%@）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커널을 업데이트했습니다(%@)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cập nhật kernel, có %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核已更新，有 %@。"
           }
         }
       }
@@ -12521,6 +12555,74 @@
         }
       }
     },
+    "Prepare firmware" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prepare firmware"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファームウェアを準備"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "펌웨어 준비"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuẩn bị firmware"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备固件"
+          }
+        }
+      }
+    },
+    "Remove the app Launchpad installed to connect machines over USB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove the app Launchpad installed to connect machines over USB"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンを USB で接続するために Launchpad がインストールした App を削除します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신을 USB로 연결하기 위해 Launchpad가 설치한 앱을 제거합니다"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa ứng dụng mà Launchpad đã cài để kết nối máy ảo qua USB"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 Launchpad 为通过 USB 连接虚拟机而安装的 App"
+          }
+        }
+      }
+    },
     "Running since %@" : {
       "localizations" : {
         "en" : {
@@ -12653,6 +12755,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虚拟机已创建。"
+          }
+        }
+      }
+    },
+    "USB Connection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB Connection"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB 接続"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB 연결"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối USB"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB 连接"
+          }
+        }
+      }
+    },
+    "Unable to Connect %@ over USB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to Connect %@ over USB"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を USB で接続できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@을(를) USB로 연결할 수 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể kết nối %@ qua USB"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法通过 USB 连接 %@"
+          }
+        }
+      }
+    },
+    "Updating guest…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updating guest…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストを更新中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 업데이트 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cập nhật máy khách…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在更新客户机…"
           }
         }
       }
@@ -16907,40 +17111,6 @@
         }
       }
     },
-    "Remove the app Launchpad installed to connect machines to this Mac" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove the app Launchpad installed to connect machines to this Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "マシンをこの Mac に接続するために Launchpad がインストールした App を削除します"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "머신을 이 Mac에 연결하기 위해 Launchpad가 설치한 앱을 제거합니다"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Xóa ứng dụng mà Launchpad đã cài để kết nối máy ảo với máy Mac này"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除 Launchpad 为将虚拟机连接到此 Mac 而安装的 App"
-          }
-        }
-      }
-    },
     "Remove VPhone.bundle %@?" : {
       "localizations" : {
         "en" : {
@@ -20712,40 +20882,6 @@
         }
       }
     },
-    "This Mac" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この Mac"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Máy Mac này"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此 Mac"
-          }
-        }
-      }
-    },
     "This machine’s Core Bundle cannot connect to the Mac over USB. Change it to a newer version, then restart the machine." : {
       "localizations" : {
         "en" : {
@@ -23659,40 +23795,6 @@
         }
       }
     },
-    "Unable to Connect %@ to This Mac" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unable to Connect %@ to This Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ をこの Mac に接続できません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@을(를) 이 Mac에 연결할 수 없음"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không thể kết nối %@ với máy Mac này"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法将 %@ 连接到此 Mac"
-          }
-        }
-      }
-    },
     "Unable to download the USB client. Check your connection and try again." : {
       "localizations" : {
         "en" : {
@@ -25471,40 +25573,6 @@
         }
       }
     },
-    "Updating guest environment…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Updating guest environment…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゲスト環境を更新中…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "게스트 환경 업데이트 중…"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đang cập nhật môi trường máy khách…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在更新客户机环境…"
-          }
-        }
-      }
-    },
     "Updating kernel…" : {
       "localizations" : {
         "en" : {
@@ -25528,7 +25596,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang cập nhật kernel…"
+            "value" : "Cập nhật kernel…"
           }
         },
         "zh-Hans" : {

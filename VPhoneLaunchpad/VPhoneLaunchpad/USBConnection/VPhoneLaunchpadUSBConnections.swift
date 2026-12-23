@@ -125,7 +125,7 @@ final class VPhoneLaunchpadUSBConnections {
             if !isClosing, machines.running().contains(machine) {
                 states[machine] = .disconnected
                 machines.report(VPhoneLaunchpadError(
-                    String(localized: "Unable to Connect \(machine.name) to This Mac"),
+                    String(localized: "Unable to Connect \(machine.name) over USB"),
                     detail: VPhoneLaunchpadError.message(for: Self.presented(error)),
                 ))
             } else {
@@ -256,7 +256,7 @@ final class VPhoneLaunchpadUSBConnections {
         states[machine] = .disconnected
         if !isClosing, status != 0, client.lastLine?.hasPrefix("connection lost") != true {
             machines.report(VPhoneLaunchpadError(
-                String(localized: "\(machine.name) Is No Longer Connected to This Mac"),
+                String(localized: "\(machine.name) Is No Longer Connected over USB"),
                 detail: client.lastLine,
             ))
         }

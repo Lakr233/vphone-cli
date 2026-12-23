@@ -156,7 +156,7 @@ extension VPhoneLaunchpadNote {
         let names = patches.map(\.identifier).joined(separator: ", ")
         return VPhoneLaunchpadNote(
             text: String(AttributedString(localized: "^[\(patches.count) boot-essential patch](inflect: true) off: \(names)").characters),
-            color: .systemOrange,
+            color: .warningText,
             symbol: "exclamationmark.triangle.fill",
             maxLines: maxLines,
         )

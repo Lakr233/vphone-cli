@@ -27,8 +27,8 @@ final class VPhoneLaunchpadMaintenanceRun {
         /// The machine's state while it runs.
         var activity: String {
             switch self {
-            case .installCustomFirmware: String(localized: "Installing custom firmware…")
-            case .updateGuestEnvironment: String(localized: "Updating guest environment…")
+            case .installCustomFirmware: String(localized: "Installing firmware…")
+            case .updateGuestEnvironment: String(localized: "Updating guest…")
             case .updateKernel: String(localized: "Updating kernel…")
             }
         }
@@ -54,6 +54,15 @@ final class VPhoneLaunchpadMaintenanceRun {
             case .installCustomFirmware: String(localized: "Custom firmware installed in \(duration).")
             case .updateGuestEnvironment: String(localized: "Guest environment updated in \(duration).")
             case .updateKernel: String(localized: "Kernel updated in \(duration).")
+            }
+        }
+
+        /// - Parameter warnings: `2 warnings`, which are in the log.
+        func success(with warnings: String) -> String {
+            switch self {
+            case .installCustomFirmware: String(localized: "Custom firmware installed with \(warnings).")
+            case .updateGuestEnvironment: String(localized: "Guest environment updated with \(warnings).")
+            case .updateKernel: String(localized: "Kernel updated with \(warnings).")
             }
         }
 
@@ -89,11 +98,10 @@ final class VPhoneLaunchpadMaintenanceRun {
 
     /// How it ended, once it has succeeded.
     var outcome: String {
-        let duration = VPhoneLaunchpadCreationController.duration((finishedAt ?? Date()).timeIntervalSince(startedAt))
-        let success = kind.success(after: duration)
-        guard warnings.count > 0 else { return success }
-        let count = AttributedString(localized: "^[\(warnings.count) warning](inflect: true)").plainText
-        return String(localized: "\(success) The log has \(count).")
+        guard warnings.count > 0 else {
+            return kind.success(after: VPhoneLaunchpadCreationController.duration((finishedAt ?? Date()).timeIntervalSince(startedAt)))
+        }
+        return kind.success(with: AttributedString(localized: "^[\(warnings.count) warning](inflect: true)").plainText)
     }
 
     func read(_ line: String) {

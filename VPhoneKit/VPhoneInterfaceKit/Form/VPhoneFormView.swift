@@ -21,8 +21,14 @@ public final class VPhoneFormView: NSView {
         static let sectionSpacing: CGFloat = 30
         /// Between two boxes with nothing between them.
         static let boxSpacing: CGFloat = 10
-        /// After kept lines, which are mostly empty.
-        static let keptLinesSpacing: CGFloat = 18
+        /// Between a box and the lines kept under it.
+        static let keptLinesInset: CGFloat = 6
+        /// After kept lines. One kept line stands in the space two groups have
+        /// anyway, so a form without a message has no hole in it.
+        static func spacing(afterKeptLines lines: Int) -> CGFloat {
+            lines == 1 ? sectionSpacing - keptLinesInset - VPhoneFormNoteView.height(of: 1) : 16
+        }
+
         /// Between a box and its own title or note.
         static let titleSpacing: CGFloat = 10
         static let rowInset: CGFloat = 10
@@ -115,7 +121,7 @@ final class VPhoneFormColumnView: NSView {
 
     private static func spacing(after section: VPhoneFormSection?, before next: VPhoneFormSection?) -> CGFloat {
         if let section, section.footerLines > 0 {
-            return VPhoneFormView.Metrics.keptLinesSpacing
+            return VPhoneFormView.Metrics.spacing(afterKeptLines: section.footerLines)
         }
         return section?.hasFooter != false || next?.hasHeader != false
             ? VPhoneFormView.Metrics.sectionSpacing
@@ -211,7 +217,8 @@ public final class VPhoneFormSection: NSView {
     }
 
     /// Takes the footer's place while there is one. Its section keeps lines
-    /// for it: two, where it may be an error.
+    /// for it: one if it is mostly empty, which takes no room of its own, two
+    /// if it mostly has a text.
     public var message: VPhoneFormMessage? {
         didSet { updateFooter() }
     }
@@ -232,6 +239,10 @@ public final class VPhoneFormSection: NSView {
         note.show(shown)
         note.isHidden = shown.text.isEmpty && footerLines == 0
         footerRow.isHidden = !hasFooter
+        stack.setCustomSpacing(
+            footerLines > 0 ? VPhoneFormView.Metrics.keptLinesInset : VPhoneFormView.Metrics.titleSpacing,
+            after: box,
+        )
         updateFormSpacing()
     }
 
