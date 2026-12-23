@@ -188,8 +188,10 @@ installed it once the iOS agent ran under compatibility.
 Compatibility mode can report an iOS ProductName, so the runtime detector also
 checks the `RealityDevice` hardware identifier. The agent skips iPhone startup
 policy and state polling on this platform. It advertises app/bootstrap/file/
-process/service operations, HID and available scripting, without enabling the
-unverified iPhone camera, touch, location, unlock or environment-update features.
+process/service operations, HID, touch and available scripting, without enabling
+the unverified iPhone camera, location, unlock or environment-update features.
+Touches need the touchscreen vphoned registers at startup, since vphone-hv has
+none; see [Injection paths](../Guest/trackpad_gesture_mapping.md#injection-paths).
 The bootstrap selector offers rootless only; the guest independently rejects
 RootHide before making changes.
 

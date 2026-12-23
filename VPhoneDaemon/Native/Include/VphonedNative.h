@@ -118,8 +118,9 @@ char * _Null_unspecified vp_benchmark_copy_json(const char * _Null_unspecified p
 /// safe to call more than once; returns false (injection then stays a no-op)
 /// on bases that do not expose the private symbols.
 bool vp_hid_load(void);
-/// Register a HID touchscreen on an iPhone or iPad guest that has none, the
-/// route backboardd needs for injected touches (vphoned_touchscreen.m).
+/// Register a HID touchscreen on a guest that has none, the route backboardd
+/// needs for injected touches (vphoned_touchscreen.m). The caller decides which
+/// guests get one: `GuestRuntimePlatform.registersTouchscreen`.
 void vp_touchscreen_start(void);
 /// Give the guest a HID keyboard fed by the VirtIO keyboard, which iOS runs no
 /// event driver on, from the first key typed (vphoned_keyboard.m). Logs one
