@@ -15763,6 +15763,176 @@
         }
       }
     },
+    "a create with the same options now resolves differently (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a create with the same options now resolves differently (%@)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じオプションでも現在は異なる結果になる（%@）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "같은 옵션으로 만들어도 이제 결과가 다름(%@)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cùng các tùy chọn đó nay cho kết quả khác (%@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相同的选项现在会得到不同的结果（%@）"
+          }
+        }
+      }
+    },
+    "boot-chain patches differ from its receipt: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "boot-chain patches differ from its receipt: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブートチェーンのパッチが記録と異なる: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "부트 체인 패치가 기록과 다름: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bản vá chuỗi khởi động khác với bản ghi của mẫu: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动链补丁与它的记录不符：%@"
+          }
+        }
+      }
+    },
+    "built by bundle series %@; this vphone-cli is %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "built by bundle series %@; this vphone-cli is %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 系列のコアバンドルで作成されたもので、現在は %2$@ 系列"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코어 번들 %1$@ 시리즈로 빌드되었으며 현재는 %2$@ 시리즈임"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "được dựng bằng Bundle lõi dòng %1$@, hiện tại là dòng %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由 %1$@ 系列的核心 Bundle 构建，当前为 %2$@ 系列"
+          }
+        }
+      }
+    },
+    "its preset %@ cannot be resolved by this vphone-cli" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "its preset %@ cannot be resolved by this vphone-cli"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この vphone-cli ではプリセット %@ を解決できない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 vphone-cli에서 프리셋 %@을(를) 확인할 수 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vphone-cli này không nhận ra cấu hình sẵn %@ của mẫu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 vphone-cli 无法解析它的预设 %@"
+          }
+        }
+      }
+    },
+    "keyed by format %@; this vphone-cli uses %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "keyed by format %@; this vphone-cli uses %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレートキーの形式が %1$@ で、この vphone-cli は %2$@ を使用"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿 키 형식이 %1$@이며 이 vphone-cli는 %2$@을(를) 사용함"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "khóa của mẫu có định dạng %1$@, còn vphone-cli này dùng %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模板键的格式为 %1$@，而此 vphone-cli 使用 %2$@"
+          }
+        }
+      }
+    },
     "macOS did not allow the USB client to run. See Privacy & Security in System Settings, then try again." : {
       "localizations" : {
         "en" : {

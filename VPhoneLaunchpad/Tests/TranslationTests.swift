@@ -1,11 +1,11 @@
 import Foundation
 
 /// Finds texts of Launchpad that would reach a window in English: errors
-/// written without the catalogue, texts the catalogue lacks, and messages of
-/// the privileged helper that Launchpad does not translate.
+/// written without the catalogue, texts the catalogue lacks, and what the
+/// privileged helper and `vphone-cli` say that Launchpad does not translate.
 @main
 enum TranslationTests {
-    private typealias Messages = VPhoneLaunchpadHelperMessages
+    private typealias Received = VPhoneLaunchpadReceivedText
 
     /// A string of the helper that is no message: the name of its
     /// authorization rule and a line of its log.
@@ -17,10 +17,21 @@ enum TranslationTests {
     static func main() throws {
         let launchpad = URL(fileURLWithPath: CommandLine.arguments[1])
         let extracted = URL(fileURLWithPath: CommandLine.arguments[2])
-        let language = CommandLine.arguments[3]
+        let templates = try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8)
+        let language = CommandLine.arguments[4]
         precondition(Bundle.main.preferredLocalizations.first == language, "The test runs in \(Bundle.main.preferredLocalizations), not in \(language)")
 
-        var failures = try helperMessages(keys(in: extracted.appendingPathComponent("helper"), potential: true), language)
+        let messages = try keys(in: extracted.appendingPathComponent("helper"), potential: true).filter { key in
+            key.split(separator: " ").count > 2 && !notMessages.contains(key)
+        }
+        precondition(messages.count > 40, "Only \(messages.count) messages were found in the helper's sources")
+        let reason = "reasons.append(\""
+        let reasons = try keys(in: extracted.appendingPathComponent("templates"), potential: true).filter { key in
+            key.contains(" ") && !key.hasPrefix("%arg") && templates.contains(reason + key.components(separatedBy: "%arg")[0])
+        }
+        precondition(reasons.count == templates.components(separatedBy: reason).count - 1, "Not every reason was found: \(reasons)")
+
+        var failures = received(messages, Received.helper, language) + received(reasons, Received.templates, language)
         failures += unknownMessages()
         if language == "en" {
             failures += try plainErrors(in: launchpad.appendingPathComponent("VPhoneLaunchpad"))
@@ -34,13 +45,9 @@ enum TranslationTests {
         exit(failures.isEmpty ? 0 : 1)
     }
 
-    // MARK: - Helper
+    // MARK: - Received
 
-    private static func helperMessages(_ keys: Set<String>, _ language: String) -> [String] {
-        let messages = keys.filter { key in
-            key.split(separator: " ").count > 2 && !notMessages.contains(key)
-        }
-        precondition(messages.count > 40, "Only \(messages.count) messages were found in the helper's sources")
+    private static func received(_ messages: Set<String>, _ formats: [String], _ language: String) -> [String] {
         var failures: [String] = [], used: Set<String> = []
         for key in messages.sorted() {
             // A path with what separates a message from its reason, and with
@@ -53,27 +60,27 @@ enum TranslationTests {
                 }
                 message += part
             }
-            guard let format = Messages.formats.first(where: { Messages.values(in: message, of: $0) != nil }) else {
-                failures.append("the helper’s “\(key)” is not translated")
+            guard let format = formats.first(where: { Received.values(in: message, of: $0) != nil }) else {
+                failures.append("“\(key)” is not translated")
                 continue
             }
             used.insert(format)
-            let text = Messages.translated(message)
+            let text = Received.translated(message)
             if (text == message) != (language == "en") {
-                failures.append("the helper’s “\(key)” becomes “\(text)”")
+                failures.append("“\(key)” becomes “\(text)”")
             }
             for value in values where !text.contains(value) {
                 failures.append("“\(value)” is not in “\(text)”")
             }
         }
-        failures += Messages.formats.filter { !used.contains($0) }.map { "the helper never says “\($0)”" }
+        failures += formats.filter { !used.contains($0) }.map { "nothing says “\($0)”" }
         return failures
     }
 
     /// An older or newer helper can say what this Launchpad does not know.
     private static func unknownMessages() -> [String] {
         ["The helper has a new reason at /Volumes/A: 50% %@. Try again.", "VPhone.bundle 9.9.9", "line one\nline two", ""].compactMap { message in
-            let text = Messages.translated(message)
+            let text = Received.translated(message)
             return text == message ? nil : "the unknown message “\(message)” becomes “\(text)”"
         }
     }
@@ -111,7 +118,7 @@ enum TranslationTests {
         let strings = try JSONDecoder().decode(Catalogue.self, from: Data(contentsOf: catalogue)).strings
         let entries = Dictionary(strings.map { (anyValue($0.key), $0.value) }) { first, _ in first }
         precondition(keys.count > 500, "Only \(keys.count) texts were found in Launchpad’s sources")
-        return (keys.union(Messages.formats)).sorted().compactMap { key in
+        return (keys.union(Received.helper + Received.templates)).sorted().compactMap { key in
             guard let entry = entries[anyValue(key)] else {
                 return "“\(key)” is not in the catalogue"
             }

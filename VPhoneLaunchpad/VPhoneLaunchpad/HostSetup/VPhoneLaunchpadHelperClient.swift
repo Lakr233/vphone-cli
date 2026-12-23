@@ -131,7 +131,7 @@ final class VPhoneLaunchpadHelperClient {
         let authorization = try await authorizationSession.externalForm()
         try await call { proxy, done in
             proxy.uninstallHelper(authorization: authorization) { message in
-                done(message.map { VPhoneLaunchpadError(VPhoneLaunchpadHelperMessages.translated($0)) })
+                done(message.map { VPhoneLaunchpadError(VPhoneLaunchpadReceivedText.translated($0)) })
             }
         }
         connection?.invalidate()
@@ -213,7 +213,7 @@ final class VPhoneLaunchpadHelperClient {
                 archive: archive,
                 sha256: sha256,
             ) { message in
-                done(message.map { VPhoneLaunchpadError(VPhoneLaunchpadHelperMessages.translated($0)) })
+                done(message.map { VPhoneLaunchpadError(VPhoneLaunchpadReceivedText.translated($0)) })
             }
         }
     }
@@ -222,7 +222,7 @@ final class VPhoneLaunchpadHelperClient {
         let authorization = try await authorizationSession.externalForm()
         try await call { proxy, done in
             proxy.removeBundle(authorization: authorization, version: version) { message in
-                done(message.map { VPhoneLaunchpadError(VPhoneLaunchpadHelperMessages.translated($0)) })
+                done(message.map { VPhoneLaunchpadError(VPhoneLaunchpadReceivedText.translated($0)) })
             }
         }
     }
@@ -342,7 +342,7 @@ final class VPhoneLaunchpadHelperClient {
                 libraryRoots: libraryRoots,
             ) { output, message in
                 if let message {
-                    done(.failure(VPhoneLaunchpadError(VPhoneLaunchpadHelperMessages.translated(message))))
+                    done(.failure(VPhoneLaunchpadError(VPhoneLaunchpadReceivedText.translated(message))))
                 } else {
                     done(.success(Data((output ?? "").utf8)))
                 }
@@ -381,7 +381,7 @@ final class VPhoneLaunchpadHelperClient {
             try await request(on: connection) { proxy, done in
                 body(proxy, authorization) { status, message in
                     if let message {
-                        done(.failure(VPhoneLaunchpadError(VPhoneLaunchpadHelperMessages.translated(message))))
+                        done(.failure(VPhoneLaunchpadError(VPhoneLaunchpadReceivedText.translated(message))))
                     } else {
                         done(.success(status))
                     }

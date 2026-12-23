@@ -1,16 +1,17 @@
 import Foundation
 
-/// The privileged helper's messages in the user's language.
+/// Texts that reach Launchpad in English, in the user's language: the messages
+/// of the privileged helper, and why `vphone-cli` calls a template outdated.
 ///
-/// The helper answers in English: it runs as root, outside the user's session,
-/// and an installed one can be older than this app. So they are translated
-/// when they arrive. `Tests/TranslationTests.sh` compares this list with the
-/// helper's sources.
-nonisolated enum VPhoneLaunchpadHelperMessages {
+/// The helper runs as root, outside the user's session, and an installed one
+/// can be older than this app. So they are translated when they arrive.
+/// `Tests/TranslationTests.sh` compares the lists with the sources they are
+/// from.
+nonisolated enum VPhoneLaunchpadReceivedText {
     /// `message` in the user's language, with its paths, versions and names
-    /// as they are. A message that is not listed stays as it came.
+    /// as they are. A text that is not listed stays as it came.
     static func translated(_ message: String) -> String {
-        for format in formats {
+        for format in helper + templates {
             if let values = values(in: message, of: format) {
                 return String(format: Bundle.main.localizedString(forKey: format, value: nil, table: nil), arguments: values)
             }
@@ -31,11 +32,13 @@ nonisolated enum VPhoneLaunchpadHelperMessages {
 
     /// The first that fits counts, so the ones that begin with a value or end
     /// with a reason come last.
-    static let formats = texts("").map(\.key)
+    static let helper = helperTexts("").map(\.key)
+    static let templates = templateTexts("").map(\.key)
 
-    /// Resources, so that Xcode finds them for the string catalogue. Only
-    /// their keys are used.
-    private static func texts(_ value: String) -> [LocalizedStringResource] {
+    // Resources, so that Xcode finds them for the string catalogue. Only their
+    // keys are used.
+
+    private static func helperTexts(_ value: String) -> [LocalizedStringResource] {
         [
             // Authorization
             "The helper's authorization rule has been changed. Reinstall the helper, then try again.",
@@ -95,6 +98,17 @@ nonisolated enum VPhoneLaunchpadHelperMessages {
             "Unable to release the DHCP leases (vphone-cli exited with \(value)).",
             "Unable to start vphone-cli. \(value)",
             "Unable to read \(value): \(value)",
+        ]
+    }
+
+    /// `VPhoneMachineTemplate.staleReasons` in VPhoneCoreKit.
+    private static func templateTexts(_ value: String) -> [LocalizedStringResource] {
+        [
+            "keyed by format \(value); this vphone-cli uses \(value)",
+            "built by bundle series \(value); this vphone-cli is \(value)",
+            "a create with the same options now resolves differently (\(value))",
+            "its preset \(value) cannot be resolved by this vphone-cli",
+            "boot-chain patches differ from its receipt: \(value)",
         ]
     }
 }
