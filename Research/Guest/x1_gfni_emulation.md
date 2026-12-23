@@ -84,3 +84,18 @@ prints a warning, the kernel gets its exception and launchd emulates.
 `make -C VPhoneHypervisor test-saved-gfni` compares all 65,536 products with a
 table made from logarithms and every byte with every matrix row, and sends all
 2,048 encodings through the trap.
+
+A test program in the guest (iPhone19,4, iOS 27.2, cloudOS 27.2, host with M4)
+runs the instructions themselves. The bundle was the same both times and had a
+switch that wrote the result to the virtual CPU's register as before:
+
+| Compared with tables | Result in the virtual CPU's register | In the saved register |
+| --- | --- | --- |
+| 65,536 products, 16 in each register | 4,080 of 4,096 registers wrong | all right |
+| Every byte with every matrix row | 32,768 of 32,768 registers wrong | all right |
+| 8 threads, 13 pairs of registers, `v0`, `v31` and equal ones included | 160,000 of 160,000 runs wrong | all right |
+| Other registers changed | 0 | 0 |
+
+No host with M5 was tested with this change. Under Hypervisor.framework the
+instructions trap on M5 as well (see above), so the same code answers them there.
+On M1 and M4 they are illegal in macOS too.
