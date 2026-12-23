@@ -31,9 +31,11 @@ public enum VPhoneDisplayOrientation: Int, CaseIterable, Sendable {
     }
 
     /// The orientation after turning the device a quarter turn, as the
-    /// Simulator's Rotate Left (⌘←) and Rotate Right (⌘→) do.
-    public func turned(clockwise: Bool) -> VPhoneDisplayOrientation {
-        VPhoneDisplayOrientation(degrees: rawValue + (clockwise ? 90 : -90)) ?? .portrait
+    /// Simulator's Rotate Left (⌘←) and Rotate Right (⌘→) do. One the device
+    /// cannot be held in is passed over.
+    public func turned(clockwise: Bool, passing impossible: VPhoneDisplayOrientation? = nil) -> VPhoneDisplayOrientation {
+        let next = VPhoneDisplayOrientation(degrees: rawValue + (clockwise ? 90 : -90)) ?? .portrait
+        return next == impossible ? next.turned(clockwise: clockwise) : next
     }
 
     public var isSideways: Bool {
@@ -150,6 +152,11 @@ public enum VPhoneDisplayOrientation: Int, CaseIterable, Sendable {
         }
         let size = CGSize(width: (target.width * scale).rounded(), height: (target.height * scale).rounded())
         var rect = CGRect(x: current.midX - size.width / 2, y: current.midY - size.height / 2, width: size.width, height: size.height)
+        // Half a point goes down on the way to landscape and up on the way back:
+        // AppKit would cut it down both times, and the window would creep. It
+        // may be off in its last digits.
+        let half: CGFloat = isSideways ? -0.501 : 0.501, rule: FloatingPointRoundingRule = isSideways ? .up : .down
+        rect.origin = CGPoint(x: (rect.minX + half).rounded(rule), y: (rect.minY + half).rounded(rule))
         if visible.width > 0, visible.height > 0 {
             rect.origin.x = min(max(rect.minX, visible.minX), visible.maxX - rect.width)
             rect.origin.y = min(max(rect.minY, visible.minY), visible.maxY - rect.height)

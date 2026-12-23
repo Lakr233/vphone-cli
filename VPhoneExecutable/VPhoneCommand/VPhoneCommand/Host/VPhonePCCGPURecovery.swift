@@ -50,9 +50,11 @@ enum VPhonePCCGPURecovery {
         ), in: library)
         var diskMayBeAttached = false
         let temporaryRestore = vm.url.appending(path: "iPhonePCC_Restore")
+        VPhoneWorkFolderGuard.shared.made(temporaryLibrary)
         defer {
             if !diskMayBeAttached {
                 try? fm.removeItem(at: temporaryLibrary)
+                VPhoneWorkFolderGuard.shared.cleanedUp()
             } else {
                 fputs("warning: PCC disk image may still be attached; left \(temporaryLibrary.path)\n", stderr)
             }
@@ -150,9 +152,11 @@ enum VPhonePCCGPURecovery {
         // A failed attach can still leave a device. Only a successful eject
         // permits deleting the temporary VM library.
         diskMayBeAttached = true
-        let attached = try run("/usr/sbin/diskutil", [
-            "image", "attach", "-readOnly", "-noMount", diskImage.path,
-        ])
+        let attached = try VPhoneWorkFolderGuard.shared.attaching(diskImage) {
+            try run("/usr/sbin/diskutil", [
+                "image", "attach", "-readOnly", "-noMount", diskImage.path,
+            ])
+        }
         // The synthesized APFS container can precede the image disk. Take
         // the parent of the store partition, as the CFW installer does.
         let devices = attached.split(whereSeparator: \.isNewline).compactMap { line -> (device: String, type: String)? in
@@ -199,7 +203,7 @@ enum VPhonePCCGPURecovery {
                     }
                     try fm.removeItem(at: mountToClean)
                 } catch {
-                    fputs("warning: left PCC mount directory at \(mountToClean.path): \(error)\n", stderr)
+                    fputs("warning: left PCC mount directory at \(mountToClean.path)\(VPhoneWorkFolderGuard.shared.note): \(error)\n", stderr)
                 }
             }
         }
@@ -222,6 +226,7 @@ enum VPhonePCCGPURecovery {
         }
         let mount = URL(fileURLWithPath: mountPath, isDirectory: true)
         mountToClean = mount
+        VPhoneWorkFolderGuard.shared.made(mount)
         var mounted = false
         defer {
             if mounted, (try? run("/usr/sbin/diskutil", ["unmount", mount.path])) == nil {

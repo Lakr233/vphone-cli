@@ -58,9 +58,10 @@ struct FirmwareCatalogReportTests {
         #expect(ipsw.ios.build == nil && ipsw.ios.files == nil)
         #expect(ota.ios.build == "24J361")
         #expect(ota.ios.files == ["ota/AppleTV14,1_27.0_24J361_OTA.aea", "AppleTV5,3_26.6_23L773_Restore.ipsw"])
-        // An IPSW's entry encodes as before, so an older Launchpad reads it unchanged.
+        // An IPSW's entry has neither key, as before; an older Launchpad does not
+        // read `space`, whose names contain "build".
         let json = try #require(String(data: JSONEncoder().encode(ipsw), encoding: .utf8))
-        #expect(!json.contains("build") && !json.contains("files"))
+        #expect(!json.contains(#""build""#) && !json.contains(#""files""#))
     }
 
     @Test func `iOS 26.4 to 26.6 can also run on their own cloudOS, on the research board`() throws {

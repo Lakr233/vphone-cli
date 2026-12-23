@@ -27,7 +27,7 @@ vphone-cli fw catalog
 | 研究主板 | `Apple_Vision_Pro_27.2.1_24N124` | `27.2-24B115` | 从 CLI 使用 `visionos` 预设（2026-12-23）：基于 cloudOS 27.2 内核的 kernelcache 组合、恢复、CFW、启动、vphoned；VM 窗口显示主视图，可在“设置”中点按和拖动滚动。在 cloudOS 26.4 上窗口没有画面 |
 | 研究主板 | `Watch7,18_27.2_24S116` | `27.2-24B115` | 从 Launchpad 的 CLI 使用 `watchos` 预设（2026-11-24）：基于 cloudOS 27.2 内核的手表 kernelcache 组合、恢复、CFW、启动、vphoned ping |
 | 研究主板 | `Watch7,18_26.4_23T240` | `26.4-23E244` | 从 CLI 和 Launchpad 使用 `watchos` 预设（2026-10-20）：手表 kernelcache 组合、恢复、启动、vphoned ping |
-| 研究主板 | `11,6_18.7.2_22H124` | `18.7.2-22H43` | 从 CLI 使用 Minimal 预设（2026-10-21）：GPU 驱动取自临时 cloudOS 恢复，iOS 18 kernelcache 组合通过 ssh 由 macOS 15.6.1 的 kmutil 链接、恢复、启动、vphoned ping；已检查屏幕、锁定屏幕、解锁和主屏幕手势 |
+| 研究主板 | `11,6_18.7.2_22H124` | `18.7.2-22H43` | 从 CLI 使用 Minimal 预设（2026-10-21）：GPU 驱动取自临时 cloudOS 恢复，iOS 18 kernelcache 组合通过 ssh 由 macOS 15.6.1 的 kmutil 链接、恢复、启动、vphoned ping；已检查屏幕、锁定屏幕、解锁和主屏幕手势。2026-12-23 又在 macOS 27.3.1 主机上检查：`vphone-cli` 自行获取 macOS 15.6.1 的 kmutil，不经 ssh 链接组合，恢复、启动、vphoned；已检查设置助理、“设置”和 Safari 浏览器 |
 | 研究主板 | `11,6_18.1_22B83` | `18.1-22B83` | 从 CLI 使用 Minimal 预设（2026-10-21）：GPU 驱动取自临时 cloudOS 恢复，kernelcache 组合通过 ssh 由 macOS 15.6.1 的 kmutil 链接、恢复、启动、vphoned；已检查“你好”屏幕、锁定屏幕、解锁和主屏幕手势 |
 | 研究主板 | `11,6_18.5_22F76` | `18.5-22F76` | 从 CLI 使用 Minimal 预设（2026-10-21）：GPU 驱动取自临时 cloudOS 恢复，kernelcache 组合通过 ssh 由 macOS 15.6.1 的 kmutil 链接、恢复、启动、vphoned；已检查锁定屏幕、解锁和主屏幕手势 |
 | 研究主板 | `11,6_18.6_22G86` | `18.6-22G86` | 从 Launchpad 的 CLI 使用 standard 预设（2026-10-24）：kernelcache 组合（缓存）、恢复、CFW、启动、vphoned、“你好”屏幕；在允许两个 Frida 补丁的情况下，Frida 17.24.3 的 attach、spawn、Interceptor 和 Stalker 均可用 |
@@ -72,6 +72,12 @@ iOS 18.1 到 18.7.2 运行在各自版本的 cloudOS 上，用户空间来自 iP
 iOS 27.3 把每一帧交给显示驱动时使用了更大的结构，而 cloudOS 27.2 的内核会拒绝它。因此，使用 `VPhone.bundle` 3.2.2 及更早版本时，虚拟机窗口一直是黑的，而客户机截图里有画面。3.3.0 会转换每一帧。已有的虚拟机只需更新客户机环境即可，数据会保留；见[故障排除](../help/troubleshooting.md#ios-273-的虚拟机窗口一直是黑的)。
 
 已在 cloudOS 27.2 上用实际到达虚拟机窗口的画面检查（2026-12-23）。iOS 27.3.1 和 27.4 beta 使用相同的结构，应该可以正常显示，但尚未运行过。
+
+### cloudOS 27.2 上的 iPhone19 机型
+
+使用 `VPhone.bundle` 3.3.2 及更早版本时，iPhone19 机型在 cloudOS 27.2 上会停在 Apple 标志：这个内核不再把 calaccessd 等系统服务的异常交给 vphone，这些服务因此反复崩溃。3.3.3 修复了这个问题。已有的虚拟机只需更新客户机环境即可，数据会保留。推荐的 cloudOS 26.4 beta 没有这个问题。
+
+已用 iOS 27.2 上的 iPhone19,4 检查（2026-12-23）。其他 iPhone19 机型尚未在修复后运行过。
 
 ### iOS 27.0.1 上的 iPhone17,3
 

@@ -1,31 +1,33 @@
 import AppKit
 import VPhoneInterfaceKit
 
-/// A line at the bottom of a sheet, under a divider: what to know about the
-/// selection, or something left to deal with and the button for it.
+/// The line under the table of a sheet: what to know about the selection, or
+/// what its actions wait for. It keeps its room while there is nothing to say,
+/// so the table stays as it is.
 final class VPhoneLaunchpadSheetNoteView: NSView {
-    let label: VPhoneLabel
+    private let spinner = NSProgressIndicator.spinner(.small)
+    private let note = VPhoneFormNoteView(lines: 1)
 
-    init(symbol: String, color: NSColor = .secondaryLabelColor, label: VPhoneLabel, button: NSView? = nil) {
-        self.label = label
+    init() {
         super.init(frame: .zero)
-        let style = VPhoneTextStyle.system(NSFont.systemFontSize - 1, color: .secondaryLabelColor)
-        label.style = style
-        let icon = VPhoneSymbolView(symbol, size: style.font.pointSize, color: color)
         let line = VPhoneStackView.horizontal(
-            insets: NSEdgeInsets(horizontal: 16, vertical: 8),
-            [VPhoneIconLabel(icon: icon, label: label), VPhoneSpacer()] + (button.map { [$0] } ?? []),
+            spacing: 6,
+            insets: NSEdgeInsets(horizontal: 16, vertical: 0),
+            [spinner, note.flexibleWidth()],
         )
-        let stack = VPhoneStackView.vertical(spacing: 0, [])
-        stack.addFullWidth(VPhoneDivider())
-        stack.addFullWidth(line)
-        embed(stack)
-        // The table above it takes the room, not the note.
-        line.setHuggingPriority(.init(740), for: .vertical)
+        line.height(32)
+        embed(line)
+        show(nil)
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         nil
+    }
+
+    /// - Parameter isBusy: whether the message is about work under way.
+    func show(_ message: VPhoneFormMessage?, isBusy: Bool = false) {
+        spinner.isHidden = !isBusy
+        note.show(message ?? VPhoneFormMessage(""))
     }
 }

@@ -21,7 +21,7 @@ final class VPhoneFoldController: VPhoneGuestToolController {
                 VPhoneFormRow(content: VPhoneStackView.horizontal([repeatButton, VPhoneSpacer()])),
             ]),
             VPhoneFormSection(VPhoneLocalization.string("Sweep"), [
-                VPhoneFormRow(content: VPhoneStackView.horizontal([animateBox, VPhoneSpacer()])),
+                .toggle(VPhoneLocalization.string("Animate the Fold"), animateSwitch),
                 profileRow,
                 durationRow,
             ]),
@@ -30,10 +30,6 @@ final class VPhoneFoldController: VPhoneGuestToolController {
                 hingeStateRow,
                 hingeServiceRow,
                 sweepRow,
-                .text(
-                    VPhoneLocalization.string("Closed uses the cover screen. Book and Open use the inner screen. Screen changes apply while the device is running."),
-                    .caption,
-                ),
             ]),
         ]))
         positionSegments.setAccessibilityLabel(VPhoneLocalization.string("Screen State"))
@@ -42,7 +38,7 @@ final class VPhoneFoldController: VPhoneGuestToolController {
             (positionSegments, "fold-position"),
             (angleSlider, "fold-angle"),
             (repeatButton, "fold-repeat"),
-            (animateBox, "fold-animate"),
+            (animateSwitch, "fold-animate"),
             (profileSegments, "fold-profile"),
             (durationSlider, "fold-duration"),
         ] as [(NSControl, String)] {
@@ -104,9 +100,7 @@ final class VPhoneFoldController: VPhoneGuestToolController {
 
     // MARK: - Sweep
 
-    private lazy var animateBox = VPhoneCheckbox(
-        VPhoneLocalization.string("Animate the fold (sweep)"),
-    ) { [model] in model.animates = $0 }
+    private lazy var animateSwitch = VPhoneSwitch { [model] in model.animates = $0 }
 
     private lazy var profileSegments = VPhoneSegments(
         VPhoneFoldProfile.allCases.map { ($0, $0.title) },
@@ -127,13 +121,15 @@ final class VPhoneFoldController: VPhoneGuestToolController {
     )
 
     private func updateSweep() {
-        animateBox.isOn = model.animates
+        animateSwitch.isOn = model.animates
+        animateSwitch.isEnabled = model.isConnected
         profileSegments.selected = model.profile
         durationSlider.value = model.duration
-        profileRow.isHidden = !model.animates
-        durationRow.isHidden = !model.animates
-        for control in [animateBox, profileSegments, durationSlider] as [NSControl] {
-            control.isEnabled = model.isConnected
+        // A row turns its control on with it, so the controls come after.
+        profileRow.isEnabled = model.animates
+        durationRow.isEnabled = model.animates
+        for control in [profileSegments, durationSlider] as [NSControl] {
+            control.isEnabled = model.animates && model.isConnected
         }
     }
 
@@ -164,7 +160,6 @@ final class VPhoneFoldController: VPhoneGuestToolController {
 
     private func show(_ value: String?, in row: VPhoneFormValueRow) {
         row.value = value ?? "—"
-        row.valueStyle = .mono(color: value == nil ? .secondaryLabelColor : .labelColor)
         row.help = row.value
     }
 

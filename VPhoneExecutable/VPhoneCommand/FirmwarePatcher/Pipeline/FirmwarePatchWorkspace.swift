@@ -35,6 +35,7 @@ public struct FirmwarePatchWorkspace {
             throw PatcherError.invalidFormat("Could not create a private firmware work directory.")
         }
         root = URL(fileURLWithPath: path, isDirectory: true)
+        VPhoneWorkFolderGuard.shared.made(root)
         self.machine = root.appending(path: "machine", directoryHint: .isDirectory)
         let work = try VPhoneConfinedDirectory.pin(absolutePath: path, requireOwner: geteuid())
         privateMachine = try work.directory("machine", create: true, mode: 0o700)
@@ -49,6 +50,7 @@ public struct FirmwarePatchWorkspace {
             }
         } catch {
             try? parent.removeItem(root.lastPathComponent)
+            VPhoneWorkFolderGuard.shared.cleanedUp()
             throw error
         }
     }
@@ -119,5 +121,6 @@ public struct FirmwarePatchWorkspace {
     public func remove() throws {
         // Confined removal refuses to cross a mount left by a failed detach.
         try parent.removeItem(root.lastPathComponent)
+        VPhoneWorkFolderGuard.shared.cleanedUp()
     }
 }

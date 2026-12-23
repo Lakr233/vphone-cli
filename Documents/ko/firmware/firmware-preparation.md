@@ -39,6 +39,8 @@ CLI는 번들의 iPhoneOS 플랫폼 버전을 선택한 cloudOS 버전과 대조
 
 `vm create`는 복원 전에 믹스를 직접 빌드합니다. `sudo`로 실행하면 `sudo`를 실행한 사용자로 빌드합니다.
 
+만들어진 머신에서 실행하는 `cfw update-kernel`에도 이 믹스가 필요합니다. 캐시에서 가져오거나, 머신의 `FirmwareOriginals`에 보관된 kernelcache로 다시 빌드합니다.
+
 ## 믹스를 링크하는 kmutil
 
 커널은 Apple이 링크한 레이아웃으로만 부팅되며, 그 레이아웃은 링크하는 kmutil이 정합니다. macOS 15와 26.0~26.3은 커널을 앞에, macOS 26.4 이상은 뒤에 두고, macOS 27은 kext의 auth stub도 남깁니다. 모든 kernelcache에는 Apple이 빌드할 때 사용한 kmutil 버전이 기록되어 있으므로, `fw kernelcache`는 어떤 macOS에서든 같은 버전으로 믹스를 링크합니다.

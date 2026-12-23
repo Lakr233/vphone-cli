@@ -41,9 +41,9 @@ vphone-cli cfw update-kernel Lychee
 
 `vphone-cli fw patches Lychee`는 대기 중인 패치를 표시합니다. 두 업데이트 명령 모두 머신의 현재 선택을 적용하며, 대기 중인 다른 게스트나 커널 변경도 함께 적용됩니다.
 
-### 원본 커널이 없는 이전 머신
+### 원본 커널이 없는 머신
 
-`FirmwareOriginals`에 원본 커널이 없는 머신은 먼저 새 번들로 `fw prepare`와 `fw patch`를 실행하여 대체용 복원 트리에 업데이트된 커널이 들어가게 해야 합니다. 그런 다음 `cfw update-kernel`을 실행합니다. `restore`는 실행하지 마세요.
+이전 머신이나 `--include-ipsw` 없이 내보낸 아카이브에서 가져온 머신은 `FirmwareOriginals`에 원본 커널이 없을 수 있습니다. 이 경우 먼저 새 번들로 `fw prepare`와 `fw patch`를 실행하면 원본 커널이 보관됩니다. 그런 다음 `cfw update-kernel`을 실행합니다. `restore`는 실행하지 마세요.
 
 ## 호스트 캐시 초기화
 

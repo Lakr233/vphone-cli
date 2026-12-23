@@ -49,6 +49,7 @@ extension KernelCustomFirmwarePatcher {
         guard let personality = paravirtGPUPersonality(in: xml) else { return false }
         if data.range(of: Data("<key>\(Self.paravirtGLESKey)</key>".utf8), in: personality.dict) != nil {
             log("  [=] the personality already names a GLES renderer")
+            patchesInPlace.insert(FirmwarePatchSetCatalog.paravirtGLESPatch)
             return true
         }
 

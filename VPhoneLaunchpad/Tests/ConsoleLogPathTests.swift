@@ -143,6 +143,29 @@ struct ConsoleLogPathTests {
         expect(text(inDefaultFile) == "stay" && text(inDefaultDigest) == "digest",
                "a default-library machine's logs are untouched")
 
+        // The plain name belongs to a machine of the default library: its log
+        // stays, also when the other machine has none, as after a deletion.
+        let defaultHome = files.temporaryDirectory.appendingPathComponent("console-log-home-\(UUID().uuidString)", isDirectory: true)
+        let shared = "migrate-\(UUID().uuidString)"
+        for name in [shared, "\(shared)-dfu"] {
+            try? files.createDirectory(at: defaultHome.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        defer { try? files.removeItem(at: defaultHome) }
+        setenv("VPHONE_LIBRARY_ROOT", defaultHome.path, 1)
+        for (name, suffix) in [(shared, ""), (shared, "-patch"), (shared, "-dfu")] {
+            let file = legacyLog(name + suffix, "another machine")
+            defer { try? files.removeItem(at: file) }
+            VPhoneLaunchpadConsoleLog.migrateLegacy(libraryRoot: library, name: name, suffix: suffix, legacyDefaultRoot: library)
+            expect(text(file) == "another machine", "the log \(suffix) of a default-library machine was taken")
+        }
+        // `x-dfu` is a machine there, `x` is not.
+        try? files.removeItem(at: defaultHome.appendingPathComponent(shared))
+        let console = legacyLog("\(shared)-dfu", "another machine")
+        defer { try? files.removeItem(at: console) }
+        VPhoneLaunchpadConsoleLog.migrateLegacy(libraryRoot: library, name: shared, suffix: "-dfu", legacyDefaultRoot: library)
+        expect(text(console) == "another machine", "the console log of a default-library machine was taken")
+        unsetenv("VPHONE_LIBRARY_ROOT")
+
         // VPHONE_LIBRARY_ROOT, not the bookmark, chooses the default library:
         // point it at the former chosen library and the digest drops.
         setenv("VPHONE_LIBRARY_ROOT", library, 1)

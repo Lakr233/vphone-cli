@@ -148,12 +148,13 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
         } else if !library.hasListed {
             list.show(nil)
         } else {
-            let folder = VPhoneLaunchpadHostSetup.abbreviated(URL(fileURLWithPath: library.libraryRoot, isDirectory: true))
-            noMachines.set(
-                String(localized: "No Machines"),
-                symbol: "iphone",
-                message: library.listError ?? String(localized: "Machines in \(folder) appear here."),
-            )
+            let title = String(localized: "No Machines")
+            if let error = library.listError {
+                noMachines.setFailure(title, symbol: "iphone", output: error)
+            } else {
+                let folder = VPhoneLaunchpadHostSetup.abbreviated(URL(fileURLWithPath: library.libraryRoot, isDirectory: true))
+                noMachines.set(title, symbol: "iphone", message: String(localized: "Machines in \(folder) appear here."))
+            }
             list.show(noMachinesPage)
         }
     }

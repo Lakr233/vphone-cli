@@ -152,14 +152,33 @@ final class VPhoneLaunchpadNewMachineForm {
         return String(localized: "The path is too long. Use a location with a shorter path.")
     }
 
-    /// Disk plus roughly 20 GB of IPSWs and the prepared restore tree.
+    /// What the creation takes, less the firmware that is already here. The size
+    /// of the disk does not count: its image takes only what is written to it.
     private var neededGB: Int {
-        diskSizeGB + 20
+        let ownPairing = selectedPairing
+        let customPairing = catalog?.guests.first { $0.productType == customGuestProductType }?.defaultPairing
+        let space = (usesCustomSources ? customPairing : ownPairing)?.space ?? .older
+        let build = patches.customisesRestoredSystem ? space.restoredSystemBuildGB : space.buildGB
+        guard let sources else { return build + space.ipswGB + space.otaGB + space.cloudOSGB }
+        // An OTA and the IPSW of its base device, in the cache's `ota` folder and beside it.
+        let files = usesCustomSources ? [] : ownPairing?.ios.files ?? []
+        let ipsws = files.filter { !$0.hasPrefix("ota/") }, otas = files.filter { $0.hasPrefix("ota/") }
+        let hasIPSW = ipsws.isEmpty ? isLocal(sources.iphone) : ipsws.allSatisfy(downloaded.contains)
+        let hasOTA = !otas.isEmpty && otas.allSatisfy(downloaded.contains)
+        return build + (hasIPSW ? 0 : space.ipswGB) + (hasOTA ? 0 : space.otaGB) + (isLocal(sources.cloudOS) ? 0 : space.cloudOSGB)
+    }
+
+    /// Whether a source is a file on this Mac or is in the IPSW cache.
+    private func isLocal(_ source: String) -> Bool {
+        guard let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme.hasPrefix("http") else { return true }
+        return downloaded.contains(VPhoneLaunchpadIPSW.cacheName(for: url)) || downloaded.contains(url.lastPathComponent)
     }
 
     /// Nil when the volume does not say.
     private var freeGB: Int? {
+        // The values are those of a link's own volume, not of the one it leads to.
         let root = VPhoneLaunchpadHostSetup.existingAncestor(of: URL(fileURLWithPath: location, isDirectory: true))
+            .resolvingSymlinksInPath()
         let values = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
         // Some external volumes report 0 for the first.
         let free = max(values?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(values?.volumeAvailableCapacity ?? 0))
@@ -167,13 +186,14 @@ final class VPhoneLaunchpadNewMachineForm {
     }
 
     /// What the machine needs and what there is, and whether that is too little.
-    /// A clone shares what its template takes, so it is never short.
+    /// A clone shares what its template takes, so it is never short; nothing is
+    /// said to be short before the catalog with the numbers is read.
     var space: (note: String, isShort: Bool) {
         let free = freeGB
         let isClone = usesTemplate && templateAvailable == true
         return (
             String(localized: "Needs about \(neededGB) GB; \(free ?? 0) GB free."),
-            !isClone && free.map { $0 < neededGB } ?? false,
+            catalog != nil && !isClone && free.map { $0 < neededGB } ?? false,
         )
     }
 
@@ -267,10 +287,7 @@ final class VPhoneLaunchpadNewMachineForm {
         if let files = pairing.ios.files {
             return !files.isEmpty && files.allSatisfy(downloaded.contains)
         }
-        guard let url = URL(string: pairing.ios.url) else {
-            return false
-        }
-        return downloaded.contains(VPhoneLaunchpadIPSW.cacheName(for: url)) || downloaded.contains(url.lastPathComponent)
+        return isLocal(pairing.ios.url)
     }
 
     /// Select a guest device and its newest release.

@@ -168,7 +168,8 @@ struct VPhoneRestoreCommand: ParsableCommand {
     /// wrote survives a restore until the next install records it again.
     private func recordRestoredPatches(bundle: VPhoneBundle) {
         let plan = VPhonePatchPresetStore.plan(forVM: bundle.url)
-        let parts = plan.map { FirmwarePatchDrift.restoredParts(enabledPatches: Set($0.enabledPatches)) } ?? [:]
+        let parts = plan.map { FirmwarePatchDrift.restoredParts(enabledPatches: $0.placedPatches) } ?? [:]
+        let unplaced = FirmwarePatchDrift.restoredParts(enabledPatches: Set(plan?.unplacedPatches ?? []))
         do {
             try VPhonePatchPresetStore.updateReceipt(forVM: bundle.url) { receipt in
                 receipt.record(
@@ -184,6 +185,7 @@ struct VPhoneRestoreCommand: ParsableCommand {
                         writer: "restore",
                         // No helper reads the running VPhone.bundle's version yet.
                         bundleVersion: nil,
+                        notApplicable: unplaced[component] ?? [],
                     )
                 }
             }
@@ -439,7 +441,9 @@ struct VPhoneCustomFirmwareUpdateKernelCommand: ParsableCommand {
 
         With a valid plan and a pristine kernelcache in FirmwareOriginals,
         change the selection with `fw set-patches` or the Launchpad patch
-        editor, then run this command without rerunning `fw patch`.
+        editor, then run this command without rerunning `fw patch`. On a cloudOS
+        without vphone600 components the kernelcache is a mix (`fw kernelcache`),
+        which is taken from the cache or built again from FirmwareOriginals.
 
         \(installAndKernelUpdatePlanHelp)
 

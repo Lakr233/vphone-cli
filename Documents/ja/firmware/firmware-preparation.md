@@ -39,6 +39,8 @@ CLI はバンドルの iPhoneOS プラットフォームのバージョンを、
 
 `vm create` は、リストアの前にミックスを自分で作成します。`sudo` で実行した場合は、`sudo` を実行したユーザとして作成します。
 
+作成済みのマシンで実行する `cfw update-kernel` にも、このミックスが必要です。キャッシュから取得するか、マシンの `FirmwareOriginals` に残した kernelcache から作り直します。
+
 ## ミックスをリンクする kmutil
 
 カーネルは Apple がリンクしたレイアウトでしか起動せず、そのレイアウトはリンクする kmutil で決まります。macOS 15 と 26.0〜26.3 はカーネルを先頭に、macOS 26.4 以降は末尾に置き、macOS 27 はさらに kext の auth stub を残します。どの kernelcache にも Apple がビルドに使った kmutil のバージョンが記録されているため、`fw kernelcache` はどの macOS 上でも同じバージョンでミックスをリンクします。

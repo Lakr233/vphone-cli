@@ -53,6 +53,15 @@ struct DisplayOrientationTests {
         #expect(VPhoneDisplayOrientation.portrait.turned(clockwise: false) == .landscapeRight)
         for orientation in VPhoneDisplayOrientation.allCases {
             #expect(orientation.turned(clockwise: true).turned(clockwise: false) == orientation)
+            // An iPhone Duo passes over upside down, either way, and comes back to where it was after three turns.
+            for clockwise in [true, false] where orientation != .upsideDown {
+                var held = orientation
+                for _ in 0 ..< 3 {
+                    held = held.turned(clockwise: clockwise, passing: .upsideDown)
+                    #expect(held != .upsideDown)
+                }
+                #expect(held == orientation)
+            }
         }
     }
 
@@ -162,6 +171,34 @@ struct DisplayOrientationTests {
             from: landscape, panel: Self.panel, within: Self.screen,
         )
         #expect(rect.size == CGSize(width: 393, height: 852))
+    }
+
+    /// Around the same center, an odd difference of the sides puts the window at
+    /// half a point, which AppKit cuts down to a whole one.
+    @Test func `a window turned back and forth stays in its place`() {
+        func cut(_ rect: CGRect) -> CGRect {
+            CGRect(origin: CGPoint(x: rect.minX.rounded(.down), y: rect.minY.rounded(.down)), size: rect.size)
+        }
+        for (width, height) in [(269, 392), (239, 520), (300, 651), (393, 852)] {
+            for sideways in [VPhoneDisplayOrientation.landscapeLeft, .landscapeRight] {
+                let panel = CGSize(width: width, height: height), start = CGRect(x: 522, y: 65, width: width, height: height)
+                let turned = cut(sideways.contentRect(from: start, panel: panel, within: Self.screen))
+                #expect(cut(VPhoneDisplayOrientation.portrait.contentRect(from: turned, panel: panel, within: Self.screen)) == start)
+            }
+        }
+    }
+
+    /// A center reckoned from the guest's screen is off in its last digits.
+    @Test func `half a point goes one way in spite of rounding errors`() {
+        let cases: [(VPhoneDisplayOrientation, CGFloat, CGFloat)] = [(.landscapeLeft, 400.5, 400), (.portrait, 521.5, 522)]
+        for (orientation, x, expected) in cases {
+            let size = orientation.displayedSize(panel: CGSize(width: 315, height: 431))
+            for error: CGFloat in [-1e-9, 0, 1e-9] {
+                let current = CGRect(x: x + error, y: 230, width: size.width, height: size.height)
+                let rect = orientation.contentRect(from: current, panel: CGSize(width: 315, height: 431), within: .zero)
+                #expect(rect.minX == expected)
+            }
+        }
     }
 
     @Test func `a turned window too large for the screen shrinks to fit`() {

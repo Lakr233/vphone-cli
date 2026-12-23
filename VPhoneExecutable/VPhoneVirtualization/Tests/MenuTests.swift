@@ -189,6 +189,14 @@ struct MenuTests {
         }
         failures += try WindowTexts.failures(in: URL(fileURLWithPath: arguments[3]), translations: translations)
             .map { "\(translations.language) \($0)" }
+        if translations.language == "en" {
+            // The catalogs hold all languages, so one run reads them all.
+            let catalog = URL(fileURLWithPath: arguments[1])
+            failures += try MiddleDots.failures(
+                catalogs: [catalog, catalog.deletingLastPathComponent().appending(path: "InfoPlist.xcstrings")],
+                sources: [URL(fileURLWithPath: arguments[3]).deletingLastPathComponent(), URL(fileURLWithPath: arguments[4])],
+            )
+        }
         for failure in failures { print("FAIL \(failure)") }
         print(failures.isEmpty ? "menus: ok (\(translations.language))" : "menus: \(failures.count) failures (\(translations.language))")
         exit(failures.isEmpty ? 0 : 1)
@@ -359,7 +367,7 @@ struct MenuTests {
             // The menu bar shows the title of the submenu, not of its item.
             let isInMenuBar = menu.items.contains(item)
             check(isInMenuBar || translations.contain(item.title), "\(place): no translation for the title \"\(item.title)\"")
-            check(!item.title.contains("·"), "\(place): a middle dot in \"\(item.title)\"")
+            check(!MiddleDots.isJoined(item.title), "\(place): a middle dot in \"\(item.title)\"")
             if let submenu = item.submenu {
                 check(translations.contain(submenu.title), "\(place): no translation for the submenu title \"\(submenu.title)\"")
             }

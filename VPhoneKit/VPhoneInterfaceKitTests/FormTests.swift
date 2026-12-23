@@ -226,6 +226,14 @@ struct FormTests {
         #expect(top(of: second, in: window) == empty)
         #expect(button(titled: VPhoneFormWording.details, in: section) != nil)
 
+        // The way out of a problem is not hidden behind the whole text.
+        section.message = VPhoneFormMessage(
+            String(repeating: "Something went wrong. ", count: 20), color: .errorText, action: ("Try Again", {}),
+        )
+        #expect(top(of: second, in: window) == empty)
+        #expect(button(titled: VPhoneFormWording.details, in: section) != nil)
+        #expect(button(titled: "Try Again", in: section) != nil)
+
         section.message = VPhoneFormMessage("Deleted.", action: ("Undo", {}))
         #expect(top(of: second, in: window) == empty)
         #expect(button(titled: VPhoneFormWording.details, in: section) == nil)
@@ -250,13 +258,14 @@ struct FormTests {
 
     @Test("A cut message settles, and its button is not taken away and put back")
     func cutMessageSettles() throws {
-        for hasAction in [false, true] {
+        // At 240 there is no room for the message's own button as well.
+        for (hasAction, width) in [(false, 320), (true, 420), (true, 240)] as [(Bool, CGFloat)] {
             let note = CountingNote()
             note.lines = 1
             let controller = NSViewController()
             controller.view = NSView()
             controller.view.embed(note)
-            let window = showWindow(controller, width: 320, height: 40)
+            let window = showWindow(controller, width: width, height: 40)
             var message = VPhoneFormMessage(String(repeating: "Something went wrong. ", count: 20))
             if hasAction {
                 message.action = (title: "Show…", perform: {})
@@ -264,6 +273,7 @@ struct FormTests {
             note.show(message)
             window.layoutIfNeeded()
             let details = try #require(button(titled: VPhoneFormWording.details, in: note))
+            #expect((button(titled: "Show…", in: note) != nil) == (hasAction && width > 240))
             #expect(window.makeFirstResponder(details))
             #expect(note.passes < 6)
 

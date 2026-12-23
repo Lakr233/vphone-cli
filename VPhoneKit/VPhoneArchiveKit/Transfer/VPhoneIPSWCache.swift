@@ -153,17 +153,20 @@ public enum VPhoneIPSWCache {
 
     /// A download still in progress writes to its `.partial` file continuously.
     /// One untouched for an hour belongs to a process that was killed, and in a
-    /// shared cache nothing else would ever remove it.
-    private static func removeAbandonedDownloads(in cacheDirectory: URL) {
+    /// shared cache nothing else would ever remove it. OTAs have a folder of
+    /// their own in the cache.
+    public static func removeAbandonedDownloads(in cacheDirectory: URL) {
         let fm = FileManager.default
-        let names = (try? fm.contentsOfDirectory(atPath: cacheDirectory.path)) ?? []
         let cutoff = Date().addingTimeInterval(-60 * 60)
-        for name in names where name.hasPrefix(".") && name.hasSuffix(".partial") {
-            let file = cacheDirectory.appendingPathComponent(name)
-            guard let modified = try? fm.attributesOfItem(atPath: file.path)[.modificationDate] as? Date,
-                  modified < cutoff
-            else { continue }
-            try? fm.removeItem(at: file)
+        for directory in [cacheDirectory, cacheDirectory.appendingPathComponent(VPhoneOTARelease.cacheDirectoryName)] {
+            let names = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
+            for name in names where name.hasPrefix(".") && name.hasSuffix(".partial") {
+                let file = directory.appendingPathComponent(name)
+                guard let modified = try? fm.attributesOfItem(atPath: file.path)[.modificationDate] as? Date,
+                      modified < cutoff
+                else { continue }
+                try? fm.removeItem(at: file)
+            }
         }
     }
 

@@ -24,6 +24,10 @@ open class KernelPatcherBase {
     /// Collected patch records.
     public var patches: [PatchRecord] = []
 
+    /// Patches that found their change already made, by an earlier patch or by
+    /// Apple. They write no record, but their effect is in the kernelcache.
+    public internal(set) var patchesInPlace: Set<String> = []
+
     /// The kernelcache after ``emit`` wrote every allowed site.
     ///
     /// ``BufferedPatcher`` is how the pipeline reads a component's result, so the

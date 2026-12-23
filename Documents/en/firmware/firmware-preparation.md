@@ -39,6 +39,8 @@ A cloudOS after the 26.4 beta has no vphone600 components, so the research board
 
 `vm create` builds the mix itself before the restore; under `sudo` it builds it as the user who ran `sudo`.
 
+`cfw update-kernel` on a finished machine needs the mix too. It takes it from the cache, or builds it again from the kernelcache kept in the machine's `FirmwareOriginals`.
+
 ## The kmutil that links the mix
 
 A kernel boots only in the layout Apple linked it with, and that layout comes from the kmutil that links it: macOS 15 and 26.0 to 26.3 put the kernel first, macOS 26.4 and later put it last, and macOS 27 keeps the kexts' auth stubs. Every kernelcache records the kmutil version Apple built it with, so `fw kernelcache` links the mix with that same version, on any macOS:

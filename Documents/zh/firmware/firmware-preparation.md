@@ -39,6 +39,8 @@ bundle 中还附带一个 arm64e GPU 编译器插件。`fw prepare` 会在打补
 
 `vm create` 会在恢复之前自行构建组合；通过 `sudo` 运行时，以运行 `sudo` 的用户身份构建。
 
+对已创建完成的虚拟机运行 `cfw update-kernel` 同样需要这个组合。它会从缓存中取用，或用虚拟机 `FirmwareOriginals` 中保留的 kernelcache 重新构建。
+
 ## 链接组合的 kmutil
 
 内核只能以 Apple 链接时所用的布局启动，而布局由链接它的 kmutil 决定：macOS 15 以及 26.0 到 26.3 把内核放在前面，macOS 26.4 及更新版本把内核放在后面，macOS 27 还会保留 kext 的 auth stub。每个 kernelcache 都记录了 Apple 构建它时所用的 kmutil 版本，所以 `fw kernelcache` 在任何 macOS 上都用同一版本链接组合：

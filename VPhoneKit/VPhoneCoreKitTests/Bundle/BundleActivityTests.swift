@@ -61,7 +61,7 @@ struct BundleActivityTests {
             let fd = open(bundle.url.appendingPathComponent(name).path, O_RDONLY)
             #expect(fd >= 0)
             #expect(isRunning(bundle))
-            #expect(throws: VPhoneBundleActivityError.running(name: "vm", pids: [getpid()])) {
+            expectHeldByThisProcess("vm") {
                 try VPhoneBundleActivity.requireStopped(bundle)
             }
             close(fd)
@@ -242,7 +242,7 @@ struct BundleActivityTests {
         try #require(fd >= 0)
         defer { close(fd) }
         let began = Date()
-        #expect(throws: VPhoneBundleActivityError.running(name: "vm", pids: [getpid()])) {
+        expectHeldByThisProcess("vm") {
             try VPhoneBundleActivity.requireStopped(bundle, waitingForReaders: 0.3)
         }
         #expect(Date().timeIntervalSince(began) >= 0.25)
