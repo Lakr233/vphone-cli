@@ -1095,6 +1095,23 @@ struct TemplateSetupBootTests {
         #expect(VPhoneTemplateSetupBoot.summarizeCrashReports(names)
             == "4 crash report(s): duetexpertd ×2, SiriSearchFeedback ×1, panic-full ×1")
     }
+
+    @Test func `a program that crashed five times is named, a report that is no crash is not`() {
+        func reports(_ process: String, _ count: Int) -> [String] {
+            (0 ..< count).map { "\(process)-2026-12-23-1131\(10 + $0).000.ips" }
+        }
+        #expect(VPhoneTemplateSetupBoot.repeatedCrashes([]) == nil)
+        #expect(VPhoneTemplateSetupBoot.repeatedCrashes(reports("calaccessd", 4)) == nil)
+        #expect(VPhoneTemplateSetupBoot.repeatedCrashes(reports("calaccessd", 5)) == "calaccessd ×5")
+        #expect(VPhoneTemplateSetupBoot.repeatedCrashes(
+            reports("dataaccessd", 12) + reports("calaccessd", 13) + reports("locationd", 1),
+        ) == "calaccessd ×13, dataaccessd ×12")
+        let others = [
+            "panic-full", "ExcUserFault_iconservicesagent", "JetsamEvent", "SiriSearchFeedback",
+            "photoanalysisd.diskwrites_resource", "duetexpertd.cpu_resource",
+        ]
+        #expect(VPhoneTemplateSetupBoot.repeatedCrashes(others.flatMap { reports($0, 9) }) == nil)
+    }
 }
 
 // MARK: - Recording
