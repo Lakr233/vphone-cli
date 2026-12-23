@@ -151,8 +151,9 @@ public enum VPhoneDisplayOrientation: Int, CaseIterable, Sendable {
         let size = CGSize(width: (target.width * scale).rounded(), height: (target.height * scale).rounded())
         var rect = CGRect(x: current.midX - size.width / 2, y: current.midY - size.height / 2, width: size.width, height: size.height)
         // Half a point goes down on the way to landscape and up on the way back:
-        // AppKit would cut it down both times, and the window would creep.
-        let half: CGFloat = isSideways ? -0.5 : 0.5, rule: FloatingPointRoundingRule = isSideways ? .up : .down
+        // AppKit would cut it down both times, and the window would creep. It
+        // may be off in its last digits.
+        let half: CGFloat = isSideways ? -0.501 : 0.501, rule: FloatingPointRoundingRule = isSideways ? .up : .down
         rect.origin = CGPoint(x: (rect.minX + half).rounded(rule), y: (rect.minY + half).rounded(rule))
         if visible.width > 0, visible.height > 0 {
             rect.origin.x = min(max(rect.minX, visible.minX), visible.maxX - rect.width)
