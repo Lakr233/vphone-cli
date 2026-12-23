@@ -25,7 +25,7 @@ struct VisionOSRuntimeTests {
             ("xrOS", true, true),
             ("visionOS", true, true),
             ("Apple TVOS", false, false),
-            ("Watch OS", false, false),
+            ("Watch OS", false, true),
             ("AudioOS", false, false),
             (nil, false, false),
         ] {
