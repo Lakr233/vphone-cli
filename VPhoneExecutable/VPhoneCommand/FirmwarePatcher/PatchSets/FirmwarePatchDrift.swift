@@ -119,6 +119,9 @@ public enum FirmwarePatchDrift {
         /// Whether it is live in the guest; nil when the receipt does not
         /// record its part.
         public let applied: Bool?
+        /// Whether the receipt says that this guest has no use for it: neither
+        /// live nor pending, on or off.
+        public let notApplicable: Bool
         /// Whether the guest's restore installed a customised system, which
         /// changes what delivers a kernelcache patch.
         public let restoredCustomisedSystem: Bool
@@ -133,7 +136,7 @@ public enum FirmwarePatchDrift {
         /// Whether the wanted state still has to reach the guest. Nil when
         /// nothing records what the guest has.
         public var isPending: Bool? {
-            reference.map { $0 != wanted }
+            notApplicable ? false : reference.map { $0 != wanted }
         }
 
         public var delivery: FirmwarePatchDelivery {
@@ -171,11 +174,8 @@ public enum FirmwarePatchDrift {
         return declarations.map { declaration in
             let part = partOf(declaration.target)
             let isWanted = wanted.contains(declaration.identifier)
-            // A patch the guest has nothing for reads as whatever is wanted,
-            // so turning it on or off is never reported as pending.
-            var isApplied = applied?[part].map {
-                notApplicable.contains(declaration.identifier) ? isWanted : $0.contains(declaration.identifier)
-            }
+            var isApplied = applied?[part].map { $0.contains(declaration.identifier) }
+            let isNotApplicable = isApplied == false && notApplicable.contains(declaration.identifier)
             if let standIn = standIns[declaration.identifier],
                let standInTarget = targets[standIn],
                applied?[partOf(standInTarget)]?.contains(standIn) == true
@@ -189,6 +189,7 @@ public enum FirmwarePatchDrift {
                 wanted: isWanted,
                 planned: planned.map { $0.contains(declaration.identifier) },
                 applied: isApplied,
+                notApplicable: isNotApplicable,
                 restoredCustomisedSystem: restoredCustomisedSystem,
             )
         }

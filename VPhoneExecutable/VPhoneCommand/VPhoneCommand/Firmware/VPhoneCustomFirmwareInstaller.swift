@@ -729,30 +729,10 @@ struct VPhoneCustomFirmwareInstaller {
         )
         liveGuest.formUnion(prebootResult.live)
         // Selected patches this guest has nothing for, so the receipt does not
-        // report them as missing forever: the board audio repair on an
-        // iPhone XS Max, which is not presented as its own board, the iPhone
-        // product repair on a non-iPhone, and the build spoof with no value set. A
-        // guest whose board tree could not be recovered is not among them: its
-        // repair is missing, and drift should keep saying so.
-        if !device.presentsBoard {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootBoardAudio)
-        }
-        if device.family != .iPhone {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootIPhoneProduct)
-        }
-        if device.family != .homePod {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.homePodAudioProduct)
-        }
-        if !Self.isFoldable(device) {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootFoldableVMSubtype)
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootFoldableProductId)
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootFoldableDisplays)
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.hinge)
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.foldGuard)
-        }
-        if !device.usesTVOS {
-            notApplicableGuest.insert(FirmwareGuestSystemPatchSet.tvTPRO)
-        }
+        // report them as missing forever: those for other models, and the build
+        // spoof with no value set. `applyGuestPatches` added the ones it found
+        // no program or no supported layout for.
+        notApplicableGuest.formUnion(FirmwareGuestPatchResolution.patchesForOtherDevices(than: device))
         if buildVersion?.isEmpty ?? true {
             notApplicableGuest.insert("system-systemversion-cfw-build_version")
         }
@@ -2316,14 +2296,9 @@ struct VPhoneCustomFirmwareInstaller {
         ] {
             isolate([identifier]) {
                 let path = "usr/lib/" + library
-                // The hinge serves a foldable guest's CoreMotion, the guard
-                // exists only beside the foldable identity, and the display
-                // pad answers the fold layouts' two-display gate; on any other
-                // guest they would publish hooks nobody reads or a no-op that
-                // is not installed at all.
-                let foldOnly = identifier == FirmwareGuestSystemPatchSet.hinge
-                    || identifier == FirmwareGuestSystemPatchSet.foldGuard
-                    || identifier == FirmwareGuestSystemPatchSet.foldDisplay
+                // On a guest that does not fold, these would publish hooks
+                // nobody reads or a no-op that is not installed at all.
+                let foldOnly = FirmwareGuestPatchResolution.foldableHooks.contains(identifier)
                 let wanted = on(identifier)
                     && (!foldOnly || Self.isFoldable(guestDevice))
                 if wanted {
@@ -2532,6 +2507,9 @@ struct VPhoneCustomFirmwareInstaller {
             gpuInstalled: try system.isRegularFile("\(gpuPath)/\(pluginLeaf)"))
         skippedGLES = policy.skipped
         preservedGLES = policy.preserved
+        notApplicable.formUnion(FirmwareGuestPatchResolution.unsupportedGLESPatches(
+            skipped: skippedGLES, unavailable: unavailableGLES,
+        ))
         live.formUnion(priorGuest.intersection(preservedGLES))
         if !preservedGLES.isEmpty {
             print("  [·] GLES update prerequisites unavailable; preserving the installed GPU, compiler, renderer and cache group.")
@@ -2974,6 +2952,8 @@ struct VPhoneCustomFirmwareInstaller {
                     )
                     if patched {
                         live.insert(entry.id)
+                    } else {
+                        notApplicable.insert(entry.id)
                     }
                 }
             } else if !hadGraphBackup {
@@ -3521,6 +3501,10 @@ struct VPhoneCustomFirmwareInstaller {
             try system.removeItem(videoLibrary)
         }
 
+        notApplicable.formUnion(FirmwareGuestPatchResolution.patchesOfMissingPrograms {
+            (try? system.isRegularFile($0)) ?? true
+        })
+
         if !failures.isEmpty {
             print("[!] \(failures.count) guest patch(es) failed and were left in their prior state: \(Set(failures).sorted().joined(separator: ", "))")
             if strict {
@@ -3532,7 +3516,7 @@ struct VPhoneCustomFirmwareInstaller {
 
     /// A guest whose board has an Apple VM sub-type for its fold pose.
     static func isFoldable(_ device: VPhoneGuestDevice) -> Bool {
-        CustomFirmwarePostRestoreDeviceTree.foldableVMSubtypes.keys.contains(device.deviceClass.uppercased())
+        FirmwareGuestPatchResolution.isFoldable(device)
     }
 
     /// A guest whose developer image needs the native Cryptex class and that

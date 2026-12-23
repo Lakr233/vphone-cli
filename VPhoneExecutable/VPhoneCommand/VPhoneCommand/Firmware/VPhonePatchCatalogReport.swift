@@ -128,7 +128,7 @@ public struct VPhonePatchCatalogReport: Sendable {
         private enum CodingKeys: String, CodingKey {
             case identifier, title, summary, patchSet, patchSetName, target, applicability
             case bootEssential, inPreset, enabled
-            case part, wanted, planned, applied, pending, delivery
+            case part, wanted, planned, applied, notApplicable, pending, delivery
         }
 
         /// The machine fields are written as `null` rather than left out when
@@ -151,6 +151,7 @@ public struct VPhonePatchCatalogReport: Sendable {
             try container.encode(state.wanted, forKey: .wanted)
             try container.encode(state.planned, forKey: .planned)
             try container.encode(state.applied, forKey: .applied)
+            try container.encode(state.notApplicable, forKey: .notApplicable)
             try container.encode(state.isPending, forKey: .pending)
             try container.encode(state.isPending == true ? state.delivery.rawValue : nil, forKey: .delivery)
         }
@@ -381,6 +382,8 @@ public struct VPhonePatchCatalogReport: Sendable {
             }
             if let state = entry.state, state.isPending == true {
                 notes.append(state.wanted ? "not applied yet" : "still applied")
+            } else if entry.enabled, entry.state?.notApplicable == true {
+                notes.append("not for this guest")
             }
             let suffix = notes.isEmpty ? "" : "  (\(notes.joined(separator: ", ")))"
             lines.append("    \(box) \(entry.identifier)\(suffix)")
