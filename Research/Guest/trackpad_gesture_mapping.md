@@ -35,7 +35,7 @@ when the finger goes down and keeps it until the lift:
 
 | When                                          | Channel                                                          |
 | --------------------------------------------- | ---------------------------------------------------------------- |
-| vphoned answers (`supportsGuestTouch`), any iOS | vphoned `input.touch` (one finger, icli, edge flags with `touch_edge`) / `input.touch2` (two fingers, `vp_hid_touch2` in `VPhoneDaemon/Native/vphoned_touch.m`) |
+| vphoned answers (`supportsGuestTouch`)       | vphoned `input.touch` (one finger, icli, edge flags with `touch_edge`) / `input.touch2` (two fingers, `vp_hid_touch2` in `VPhoneDaemon/Native/vphoned_touch.m`) |
 | vphoned not up yet                            | the session's virtio-input touchscreen (`vphone_hv_session_send_touch`, PCI `00:05.0`) |
 
 The virtio touchscreen is only a fallback. The guest's `AppleVirtIOInput`
@@ -43,21 +43,42 @@ The virtio touchscreen is only a fallback. The guest's `AppleVirtIOInput`
 `AppleVirtIOInputKeyboard`, `AppleVirtIOInputMouse` and
 `AppleVirtIOInputTrackpad` and nothing for a direct-touch device: the guest
 lists `vphone VirtIO Touch` as Generic Desktop page 1, usage 2, a mouse, and
-takes no tap from it.
+takes no tap from it. The driver accepts only the key codes `0x110` to `0x112`,
+the mouse buttons (read in the macOS 27.3 kernel), and vphone-hv sends
+`BTN_TOUCH` (`0x14a`). So a click there moves the pointer and presses nothing: on
+visionOS 27.2.1 the icon under it highlighted and did not open.
 
 vphoned's injection needs a touchscreen as well. backboardd routes injected
 digitizer events through the main touchscreen service (Digitizer page 13,
 usage 4) and drops them when there is none, and a vphone-hv guest has none
 (`device.input_devices` lists the gyroscope, accelerometer, consumer and
 telephony services and the virtio mouse, nothing on page 13). So vphoned
-registers a placeholder HID touchscreen at startup on iOS and iPadOS when none
-exists (`vp_touchscreen_start`, `VPhoneDaemon/Native/vphoned_touchscreen.m`),
-the same device the iOS 16.6 lab registers; it sends no reports of its own.
+registers a placeholder HID touchscreen at startup on iOS, iPadOS and visionOS
+when none exists (`vp_touchscreen_start`,
+`VPhoneDaemon/Native/vphoned_touchscreen.m`), the same device the iOS 16.6 lab
+registers; it sends no reports of its own. `GuestRuntimePlatform.registersTouchscreen`
+holds the choice per family.
 
 2.x on Virtualization.framework had a USB touchscreen for 26.x and later. When
 3.0 left vphone-hv as the only VM process, clicks stopped reaching iPhone and
 iPad guests on every path (#1097): the virtio device is a mouse, and injected
-touches had no touchscreen to go through.
+touches had no touchscreen to go through. Vision Pro guests had the same gap up
+to 3.3.1, and their vphoned did not advertise `touch` either, so the window sent
+clicks to the virtio device. With the touchscreen, clicks in the VM window open
+apps and list rows on visionOS 27.2.1. Scrolling, dragging and pinching were not
+tested there.
+
+The 2.x device, from its report descriptor (`iphone_duo_inner_hid_service_20261026.json`
+in `Evidence/`), was a USB HID touchscreen named "Virtual USB Touch Screen"
+(vendor `0x05ac`, product `0x8108`, page 13 usage 4, display integrated) with
+four fingers per report. Each finger had an index, in range, touch, and absolute
+X and Y from 0 to 32767 over the whole panel. It had no field for rotation, scale
+or screen edges, and every guest family got it.
+
+Under vphone-hv, Apple Watch and HomeView guests still have no touchscreen.
+vphoned advertises `touch` there as well, so the window sends it their clicks,
+but nothing in the guest routes them. This is from reading the code; it was not
+checked on a guest. Apple TV and HomePod guests are driven by buttons.
 
 A guest that predates `touch2` advertises no `touch2` capability
 (`VPhoneGuestControl.supportsMultiTouch`), so pinch degrades to a single-finger

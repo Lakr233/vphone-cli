@@ -7662,7 +7662,7 @@ shipped presets and the no-plan path leave them disabled. See
   guest data effects; restoring device-tree bits alone is insufficient.
 - `system-vphoned-exp-ios16_touchscreen` registers a built-in HID touchscreen
   only when none exists. Since 3.0, vphoned registers the same touchscreen
-  on every iOS and iPadOS guest that has none (`vp_touchscreen_start`), because
+  on every iOS, iPadOS and visionOS guest that has none (`vp_touchscreen_start`), because
   vphone-hv gives them no touchscreen at all; the marker no longer changes
   whether it exists. With desktop startup selected, native backlight-state
   changes also publish the legacy HID factor. Real mouse swipes and clicks now
