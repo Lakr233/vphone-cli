@@ -97,7 +97,7 @@ Launchpad から起動した VM には Launchpad の環境が渡され、この�
 ## 制限
 
 - **IPv4 のみ。** ゲストには IPv6 アドレスが割り当てられず、IPv6 の通信は破棄されます。
-- **転送したポートを除き、外向きのみ。** [ポート転送](port-forwarding.md)で指定したポート以外では、Mac や LAN からこのネットワークを通じてゲストに到達することはできません。USB 経由のアクセス（`iproxy`、`ideviceinstaller`）と `vphone.sock` はゲストのネットワークを使わないため、引き続き動作します。ゲストは Mac 自身の usbmuxd には現れません。これらのツールには `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock` でマシンの usbmuxd を指定してください。このパスは、マシンの実行中に `vphone-cli vm info <name>` が表示します。
+- **転送したポートを除き、外向きのみ。** [ポート転送](port-forwarding.md)で指定したポート以外では、Mac や LAN からこのネットワークを通じてゲストに到達することはできません。USB 経由のアクセス（`iproxy`、`ideviceinstaller`）と `vphone.sock` はゲストのネットワークを使わないため、引き続き動作します。ゲストが Mac 自身の usbmuxd に現れるのは、[macOS に接続](../machines/xcode-and-finder.md)している間だけです。それ以外のときは、これらのツールに `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock` でマシンの usbmuxd を指定してください。このパスは、マシンの実行中に `vphone-cli vm info <name>` が表示します。
 - **ping はゲートウェイにしか届きません。** インターネットへの ICMP は転送されないため、TCP と UDP が動作していても、ゲストでの `ping 1.1.1.1` は失敗します。
 - **スループットは `vphone-hv` によって制限されます。** すべてのパケットはこのプロセスで処理されます。ダウンロードやビデオは問題なく動作します。
 

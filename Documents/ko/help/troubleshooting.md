@@ -48,6 +48,8 @@ vphone-cli vm launch <name>
 
 ## Xcode나 Instruments에서 게스트가 오프라인으로 표시됨
 
+게스트가 전혀 표시되지 않으면 먼저 연결해야 합니다. [Xcode와 Finder](../machines/xcode-and-finder.md)를 참고하세요.
+
 CoreDevice는 게스트를 유선 기기로 페어링하지만, 어떤 프로그램이 터널을 붙잡고 있는 동안에만 터널을 유지합니다. 터널이 없으면 `xcrun xctrace list devices`는 게스트를 "Devices Offline" 아래에 표시하고, `xctrace record --device <UDID>`는 기기가 부팅되기를 기다리다가 약 30초 후 포기합니다. Instruments는 네트워크 기기에만 연결을 제안하며 유선 기기에는 제안하지 않습니다.
 
 게스트가 실행되는 동안 `vphone-hv`가 터널을 열어 두게 하세요.

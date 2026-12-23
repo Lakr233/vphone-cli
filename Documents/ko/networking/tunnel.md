@@ -97,7 +97,7 @@ Launchpad에서 시작한 VM은 Launchpad의 환경을 받으며, 여기에는 �
 ## 제한 사항
 
 - **IPv4만 지원합니다.** 게스트는 IPv6 주소를 받지 않으며, IPv6 트래픽은 버려집니다.
-- **포워딩된 포트를 제외하면 아웃바운드만 가능합니다.** [포트 포워딩](port-forwarding.md)에 나열된 포트 외에는 Mac이나 LAN의 어떤 것도 이 네트워크로 게스트에 접근할 수 없습니다. USB 접근(`iproxy`, `ideviceinstaller`)과 `vphone.sock`은 게스트 네트워크를 사용하지 않으므로 계속 동작합니다. 게스트는 Mac 자체의 usbmuxd에 있지 않습니다. 머신이 실행되는 동안 `vphone-cli vm info <name>`이 출력하는 `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock`으로 이 도구들이 머신의 usbmuxd를 사용하도록 지정하세요.
+- **포워딩된 포트를 제외하면 아웃바운드만 가능합니다.** [포트 포워딩](port-forwarding.md)에 나열된 포트 외에는 Mac이나 LAN의 어떤 것도 이 네트워크로 게스트에 접근할 수 없습니다. USB 접근(`iproxy`, `ideviceinstaller`)과 `vphone.sock`은 게스트 네트워크를 사용하지 않으므로 계속 동작합니다. 게스트는 [macOS에 연결](../machines/xcode-and-finder.md)된 동안에만 Mac 자체의 usbmuxd에 나타납니다. 그 밖의 경우에는 머신이 실행되는 동안 `vphone-cli vm info <name>`이 출력하는 `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock`으로 이 도구들이 머신의 usbmuxd를 사용하도록 지정하세요.
 - **ping은 게이트웨이까지만 도달합니다.** 인터넷으로의 ICMP는 전달되지 않으므로, TCP와 UDP가 동작하더라도 게스트에서 `ping 1.1.1.1`은 실패합니다.
 - **처리량은 `vphone-hv`에 의해 제한됩니다.** 모든 패킷이 그 프로세스에서 처리됩니다. 다운로드와 동영상은 동작합니다.
 
