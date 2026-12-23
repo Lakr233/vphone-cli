@@ -8,8 +8,10 @@ import Foundation
 ///
 /// The most is in use when `cfw install` starts: the IPSWs, which stay in the
 /// cache, the unpacked restore tree, the disk with the restored system, and the
-/// space `cfw install` asks for. The size of the virtual disk is not part of it:
-/// `Disk.img` is sparse, so a larger one takes no more.
+/// space `cfw install` asks for. The `minimal` preset has its peak earlier, in
+/// `fw patch`, which holds the merged system image twice; its `cfw install`
+/// writes nothing and asks for nothing. The size of the virtual disk is not part
+/// of it: `Disk.img` is sparse, so a larger one takes no more.
 ///
 /// The sizes are CALCULATED from Apple's files, not measured, except the disk of
 /// an Apple Vision Pro. IPSWs: the largest of the family in the catalog. Disks:
@@ -21,7 +23,7 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
     /// Everything but the downloads.
     public let buildGB: Int
     /// The same with a preset that merges the system image before the restore
-    /// (`minimal`).
+    /// (`minimal`). Nothing enforces this number later.
     public let restoredSystemBuildGB: Int
 
     /// The free space a full `cfw install` asks for. It writes at most about
@@ -31,8 +33,10 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
     /// (`VPhoneLaunchpadHelperFirmwareAdmission.freeSpacePerRun`).
     public static let customFirmwareInstallGiB: Int64 = 20
 
-    /// The merged system image of the `minimal` preset. An estimate.
-    static let mergedSystemGB = 13.0
+    /// The SystemOS and AppOS cryptexes of an iPhone or iPad, which `minimal`
+    /// merges into the system image, and what it leaves free at its peak.
+    static let cryptexesGB = 6.5
+    static let mergeReserveGB = 5.0
 
     static let cloudOSIPSWGB = 1.2
 
@@ -66,11 +70,13 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
         let installGB = Double(Self.customFirmwareInstallGiB << 30) / 1e9
         // Unpacked, the files take about 2 % more. The payload of the OTA is
         // copied into the machine folder.
-        let build = (sizes.ipsw + Self.cloudOSIPSWGB) * 1.02 + otaGB + sizes.disk + installGB
+        let tree = (sizes.ipsw + Self.cloudOSIPSWGB) * 1.02 + otaGB
+        let hasCryptexes = [.iPhone, .iPad].contains(restored?.family ?? .iPhone)
+        let mergedGB = sizes.disk + (hasCryptexes ? Self.cryptexesGB : 0)
         firmwareGB = Int((sizes.ipsw + otaGB).rounded(.up))
         cloudOSGB = Int(Self.cloudOSIPSWGB.rounded(.up))
-        buildGB = Int(build.rounded(.up))
-        restoredSystemBuildGB = Int((build + Self.mergedSystemGB).rounded(.up))
+        buildGB = Int((tree + sizes.disk + installGB).rounded(.up))
+        restoredSystemBuildGB = Int((tree + 2 * mergedGB + Self.mergeReserveGB).rounded(.up))
     }
 }
 
@@ -128,9 +134,12 @@ public struct VPhoneCreationSpaceError: Error, LocalizedError, CustomStringConve
     let freeGB: Int
     let path: String
 
+    public var shortage: String {
+        "This creation needs about \(neededGB) GB on the volume holding \(path), and \(freeGB) GB are free."
+    }
+
     public var description: String {
-        "Not enough disk space: this creation needs about \(neededGB) GB on the volume holding \(path), and \(freeGB) GB are free. "
-            + "Free up space, then run vm create again."
+        "Not enough disk space: \(shortage) Free up space, then run vm create again."
     }
 
     public var errorDescription: String? {

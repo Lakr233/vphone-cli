@@ -9,7 +9,8 @@ struct CreationSpaceTests {
                 let space = try #require(pairing.space, "\(device.productType)")
                 // At least the space cfw install asks for, and the IPSW twice.
                 #expect(space.buildGB > 21 + space.firmwareGB, "\(pairing.ios.name)")
-                #expect(space.restoredSystemBuildGB > space.buildGB)
+                // The restore tree and the merged system image twice.
+                #expect(space.restoredSystemBuildGB > space.firmwareGB + 15, "\(pairing.ios.name)")
             }
         }
     }

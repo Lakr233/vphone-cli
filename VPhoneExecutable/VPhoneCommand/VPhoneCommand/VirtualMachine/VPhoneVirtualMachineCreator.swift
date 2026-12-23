@@ -186,22 +186,29 @@ public struct VPhoneVirtualMachineCreator {
     }
 
     /// Refuses a build the disk cannot hold before anything is downloaded,
-    /// instead of at `cfw install`, an hour later.
+    /// instead of at `cfw install`, an hour later. Only a warning for a preset
+    /// that merges the system image: no later step asks for that space, and the
+    /// number is calculated.
     private func requireSpace(_ options: Options) throws {
         guard let phone = options.iphoneSource, let cloud = options.cloudosSource else { return }
         let device = VPhoneGuestDevice.named(options.device)
         let ota = VPhoneFirmwareCatalog.userlandOTA(source: options.otaSource ?? phone, device: device)
         let preset = try options.patchPresetFile ?? VPhonePatchPresetStore.resolve(options.patchPreset).preset
-        try VPhoneCreationSpace(device: device, ota: ota).check(
-            machines: library.root,
-            cache: options.ipswCacheDirectory,
-            iPhoneSource: phone,
-            cloudOSSource: cloud,
-            ota: ota,
-            otaIsLocal: options.otaSource.map { FileManager.default.fileExists(atPath: $0) } ?? false,
-            restoredSystem: preset.patchSets.contains { $0.identifier == FirmwareRestoreImagePatchSet.identifier },
-            isLocal: { (try? VPhoneIPSWCache.localArchive($0, in: options.ipswCacheDirectory)) != nil },
-        )
+        let restoredSystem = preset.patchSets.contains { $0.identifier == FirmwareRestoreImagePatchSet.identifier }
+        do {
+            try VPhoneCreationSpace(device: device, ota: ota).check(
+                machines: library.root,
+                cache: options.ipswCacheDirectory,
+                iPhoneSource: phone,
+                cloudOSSource: cloud,
+                ota: ota,
+                otaIsLocal: options.otaSource.map { FileManager.default.fileExists(atPath: $0) } ?? false,
+                restoredSystem: restoredSystem,
+                isLocal: { (try? VPhoneIPSWCache.localArchive($0, in: options.ipswCacheDirectory)) != nil },
+            )
+        } catch let error as VPhoneCreationSpaceError where restoredSystem {
+            print("warning: \(error.shortage) It can run out of space in fw patch.")
+        }
     }
 
     /// `fw prepare`, `fw patch`, the restore and `cfw install` into the machine
