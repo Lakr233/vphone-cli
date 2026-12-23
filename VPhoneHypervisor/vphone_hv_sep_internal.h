@@ -58,7 +58,9 @@ uint8_t *vphone_sep_int_read_bin(const char *path, size_t *out_len);
 uint8_t *vphone_sep_int_wrap_im4p_as_img4(const char *path, size_t *out_len);
 void     vphone_sep_int_shm_mbox_push(sep_shm_t *shm, int dst, uint64_t lo, uint64_t hi);
 /* posix_spawn that also gives the child `port`: it writes to `name` (which argv must point at) the
- * bootstrap name the child asks, and returns once the child has the port or is gone. */
+ * bootstrap name the child asks, and returns once the child has the port, is gone (ECHILD) or did not
+ * ask within vphone_sep_int_ask_limit_ms (ETIMEDOUT, the child is ended). */
+extern uint32_t vphone_sep_int_ask_limit_ms;
 int      vphone_sep_int_spawn_with_port(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
                                         posix_spawnattr_t *attr, char *const argv[], mach_port_t port, name_t name);
 /* In that child: asks `name` for the port and maps `size` bytes of it. NULL when it fails. */

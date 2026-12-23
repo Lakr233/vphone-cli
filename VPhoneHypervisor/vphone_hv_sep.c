@@ -306,6 +306,10 @@ static int sep_create_shm(sep_shm_t **out_shm) {
  * a bootstrap name instead, asks the port behind it for the entry, and maps what the answer holds. */
 #define SEP_RAM_PORT_ASK   0x56504801
 #define SEP_RAM_PORT_GIVE  0x56504802
+/* A loaded Mac can take minutes to start the child, so the limit is generous. The time counts only
+ * while the Mac is awake. */
+uint32_t vphone_sep_int_ask_limit_ms = 300000U;
+#define SEP_RAM_PORT_LOG_MS 10000U
 typedef struct { mach_msg_header_t h; mach_msg_body_t body; mach_msg_port_descriptor_t port; } sep_ram_port_give_t;
 
 int vphone_sep_int_spawn_with_port(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
@@ -318,13 +322,27 @@ int vphone_sep_int_spawn_with_port(pid_t *pid, const char *path, const posix_spa
     }
     int rc = posix_spawn(pid, path, fa, attr, argv, environ);
     bool given = false;
+    const uint64_t start_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    uint64_t log_ms = SEP_RAM_PORT_LOG_MS;
     while (rc == 0 && !given) {
+        const uint64_t waited_ms = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start_ns) / 1000000ULL;
+        if (waited_ms >= vphone_sep_int_ask_limit_ms) {
+            fprintf(stderr, "[SEP] worker %d did not ask for guest DRAM within %llu s\n", *pid, waited_ms / 1000ULL);
+            kill(*pid, SIGKILL); waitpid(*pid, NULL, 0); *pid = 0; rc = ETIMEDOUT;
+            break;
+        }
+        if (waited_ms >= log_ms) {
+            fprintf(stderr, "[SEP] worker %d has not asked for guest DRAM after %llu s, waiting up to %u s\n",
+                    *pid, waited_ms / 1000ULL, vphone_sep_int_ask_limit_ms / 1000U);
+            log_ms *= 2U;
+        }
         struct { mach_msg_header_t h; mach_msg_audit_trailer_t t; } ask = {0};
         kern_return_t kr = mach_msg(&ask.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
                                     MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT), 0, sizeof(ask), rx, 100, MACH_PORT_NULL);
         if (kr == MACH_RCV_TIMED_OUT) {
-            /* No deadline: a loaded host can take minutes to start the child. Its exit ends the wait. */
-            if (waitpid(*pid, NULL, WNOHANG) == *pid) { *pid = 0; rc = ECHILD; }
+            /* The child's exit ends the wait. With SIGCHLD ignored there is no status left to collect. */
+            pid_t w = waitpid(*pid, NULL, WNOHANG);
+            if (w == *pid || (w < 0 && errno == ECHILD)) { *pid = 0; rc = ECHILD; }
             continue;
         }
         if (kr == MACH_RCV_TOO_LARGE) continue; /* not the request, and already destroyed */
@@ -465,7 +483,7 @@ vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dr
     close(ep[1]);
 
     if (sprc != 0 || pid <= 0) {
-        fprintf(stderr, "[SEP] posix_spawn(%s) failed: %s\n", exe_path, strerror(sprc));
+        fprintf(stderr, "[SEP] starting the worker %s failed: %s\n", exe_path, strerror(sprc));
         close(cp[1]); close(ep[0]); munmap(shm, sizeof(*shm));
         return NULL;
     }

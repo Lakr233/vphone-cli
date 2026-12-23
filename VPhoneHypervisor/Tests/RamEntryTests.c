@@ -4,7 +4,10 @@
 #include "../vphone_hv_main_internal.h"
 #include "../vphone_hv_sep_internal.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <libproc.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +20,13 @@
 
 #define RAM_SIZE (64ULL * 16384ULL)
 #define PG 16384U
+#define BIG_SIZE (128ULL << 20)
+
+static uint64_t footprint(void) {
+    struct rusage_info_v4 r;
+    CHECK(proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&r) == 0, "proc_pid_rusage");
+    return r.ri_phys_footprint;
+}
 
 static int child(const char *name) {
     /* Another process that knows the name is refused: the parent answers only the pid it spawned. */
@@ -35,8 +45,9 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--child")) return child(argv[2]);
 
     /* Allocation: guest DRAM is a memory entry. */
-    uint8_t *ram = vphone_hv_alloc_ram(RAM_SIZE);
-    CHECK(ram && MACH_PORT_VALID(vphone_hv_g_ram_entry), "guest DRAM is not a memory entry");
+    char err[256] = "";
+    uint8_t *ram = vphone_hv_alloc_ram(RAM_SIZE, err, sizeof(err));
+    CHECK(ram && MACH_PORT_VALID(vphone_hv_g_ram_entry), "guest DRAM is not a memory entry: %s", err);
     memcpy(ram, "parent", 6);
 
     /* A second mapping is the same memory (the disk path's), at an offset too (a page alias). */
@@ -73,12 +84,46 @@ int main(int argc, char **argv) {
     posix_spawnattr_init(&attr);
     rc = vphone_sep_int_spawn_with_port(&pid, "/usr/bin/true", NULL, &attr, targv, vphone_hv_g_ram_entry, name);
     posix_spawnattr_destroy(&attr);
-    CHECK(rc != 0 && pid == 0, "a child that never asked: rc %d pid %d", rc, pid);
+    CHECK(rc == ECHILD && pid == 0, "a child that never asked: rc %d pid %d", rc, pid);
+
+    /* The same where the system collects children itself: there is no status to wait for. */
+    signal(SIGCHLD, SIG_IGN);
+    posix_spawnattr_init(&attr);
+    rc = vphone_sep_int_spawn_with_port(&pid, "/usr/bin/true", NULL, &attr, targv, vphone_hv_g_ram_entry, name);
+    posix_spawnattr_destroy(&attr);
+    signal(SIGCHLD, SIG_DFL);
+    CHECK(rc == ECHILD && pid == 0, "a child the system collected: rc %d pid %d", rc, pid);
+
+    /* A child that stays and never asks is ended at the limit. */
+    char *sargv[] = {"/bin/sleep", "60", NULL};
+    const uint32_t limit_ms = vphone_sep_int_ask_limit_ms;
+    vphone_sep_int_ask_limit_ms = 500U;
+    posix_spawnattr_init(&attr);
+    rc = vphone_sep_int_spawn_with_port(&pid, "/bin/sleep", NULL, &attr, sargv, vphone_hv_g_ram_entry, name);
+    posix_spawnattr_destroy(&attr);
+    vphone_sep_int_ask_limit_ms = limit_ms;
+    CHECK(rc == ETIMEDOUT && pid == 0, "a child that stays silent: rc %d pid %d", rc, pid);
+    CHECK(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD, "a child was left behind");
 
     /* Dropping the handle ends new mappings; the ones made stay. */
     vphone_hv_reset_globals();
     CHECK(vphone_hv_g_ram_entry == MACH_PORT_NULL && vphone_hv_ram_map(NULL, PG, 0) == MAP_FAILED, "handle not dropped");
     CHECK(!memcmp(second, "parent", 6), "existing mapping lost");
+
+    /* The reason for the entry: pages used through two mappings are in phys_footprint once. */
+    const uint64_t before = footprint();
+    uint8_t *big = vphone_hv_alloc_ram(BIG_SIZE, err, sizeof(err));
+    uint8_t *again = big ? vphone_hv_ram_map(NULL, (size_t)BIG_SIZE, 0) : MAP_FAILED;
+    CHECK(big && again != MAP_FAILED, "128 MB of guest DRAM: %s", err);
+    uint64_t sum = 0;
+    for (uint64_t off = 0; off < BIG_SIZE; off += PG) big[off] = 1;
+    for (uint64_t off = 0; off < BIG_SIZE; off += PG) sum += again[off];
+    const uint64_t used = footprint() - before;
+    CHECK(sum == BIG_SIZE / PG && used > BIG_SIZE * 3 / 4 && used < BIG_SIZE * 3 / 2,
+          "%llu MB in two mappings count as %llu MB", BIG_SIZE >> 20, used >> 20);
+    (void)munmap(big, (size_t)BIG_SIZE);
+    (void)munmap(again, (size_t)BIG_SIZE);
+    vphone_hv_reset_globals();
 
     /* A snapshot load reads ram.base into an entry too, and fails without one of the right size. */
     char dir[] = "/tmp/vphone-ram-entry.XXXXXX", base[64];
@@ -87,12 +132,13 @@ int main(int argc, char **argv) {
     int bfd = open(base, O_CREAT | O_RDWR, 0600);
     CHECK(bfd >= 0 && ftruncate(bfd, (off_t)RAM_SIZE) == 0 && pwrite(bfd, "saved", 5, 5 * PG) == 5, "ram.base");
     vphone_hv_g_snapshot_load_dir = dir;
-    uint8_t *loaded = vphone_hv_alloc_ram(RAM_SIZE);
+    uint8_t *loaded = vphone_hv_alloc_ram(RAM_SIZE, err, sizeof(err));
     CHECK(loaded && MACH_PORT_VALID(vphone_hv_g_ram_entry) && !memcmp(loaded + 5 * PG, "saved", 5) && loaded[0] == 0, "snapshot DRAM not read into the entry");
     vphone_hv_reset_globals();
     CHECK(ftruncate(bfd, (off_t)RAM_SIZE / 2) == 0, "shrink ram.base");
     vphone_hv_g_snapshot_load_dir = dir;
-    CHECK(!vphone_hv_alloc_ram(RAM_SIZE) && vphone_hv_g_ram_entry == MACH_PORT_NULL, "a short ram.base was accepted");
+    CHECK(!vphone_hv_alloc_ram(RAM_SIZE, err, sizeof(err)) && vphone_hv_g_ram_entry == MACH_PORT_NULL, "a short ram.base was accepted");
+    CHECK(strstr(err, dir), "no reason given: %s", err);
     vphone_hv_reset_globals();
     close(bfd);
     unlink(base);

@@ -7,6 +7,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach_error.h>
 #include <mach/mach_time.h>
 #include <mach/mach_vm.h>
 #include <os/object.h>
@@ -164,15 +165,23 @@ int vphone_hv_snap_read_ram_base(const char *path, uint8_t *ram, uint64_t size) 
  * 16 GB Mac that stalls the guest (issue #1178). A POSIX shm object is anonymous too, but
  * phys_footprint counts its pages once per mapping (stage 2, this process, the disk path). A
  * ledger-tagged memory entry is counted once, and is how Virtualization.framework allocates it. */
-uint8_t *vphone_hv_alloc_ram(uint64_t size) {
+uint8_t *vphone_hv_alloc_ram(uint64_t size, char *err_buf, size_t err_cap) {
     memory_object_size_t entry_size = size;
     mach_port_t entry = MACH_PORT_NULL;
-    if (mach_make_memory_entry_64(mach_task_self(), &entry_size, 0,
-                                  MAP_MEM_NAMED_CREATE | MAP_MEM_LEDGER_TAGGED | VM_PROT_READ | VM_PROT_WRITE,
-                                  &entry, MACH_PORT_NULL) != KERN_SUCCESS) return NULL;
+    char err[1280];
+    kern_return_t kr = mach_make_memory_entry_64(mach_task_self(), &entry_size, 0,
+                                                 MAP_MEM_NAMED_CREATE | MAP_MEM_LEDGER_TAGGED | VM_PROT_READ | VM_PROT_WRITE,
+                                                 &entry, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS) {
+        snprintf(err, sizeof(err), "failed to allocate %llu MB of guest DRAM: %s (%#x)", size >> 20, mach_error_string(kr), kr);
+        vphone_hv_set_err(err_buf, err_cap, err);
+        return NULL;
+    }
     vphone_hv_g_ram_entry = entry;
     void *p = entry_size >= size ? vphone_hv_ram_map(NULL, (size_t)size, 0) : MAP_FAILED;
     if (p == MAP_FAILED) {
+        snprintf(err, sizeof(err), "failed to map %llu MB of guest DRAM (memory entry of %llu MB)", size >> 20, entry_size >> 20);
+        vphone_hv_set_err(err_buf, err_cap, err);
         vmm_drop_ram_handle();
         return NULL;
     }
@@ -180,9 +189,10 @@ uint8_t *vphone_hv_alloc_ram(uint64_t size) {
     if (!vphone_hv_g_snapshot_load_dir || !vphone_hv_g_snapshot_load_dir[0]) return ram;
     char base_path[1024];
     int bn = snprintf(base_path, sizeof(base_path), "%s/ram.base", vphone_hv_g_snapshot_load_dir);
-    int err = (bn >= 0 && (size_t)bn < sizeof(base_path)) ? vphone_hv_snap_read_ram_base(base_path, ram, size) : ENAMETOOLONG;
-    if (err == 0) return ram;
-    fprintf(stderr, "[SNAP] reading guest DRAM from %s failed: %s\n", vphone_hv_g_snapshot_load_dir, strerror(err));
+    int rc = (bn >= 0 && (size_t)bn < sizeof(base_path)) ? vphone_hv_snap_read_ram_base(base_path, ram, size) : ENAMETOOLONG;
+    if (rc == 0) return ram;
+    snprintf(err, sizeof(err), "failed to read guest DRAM from %s: %s", vphone_hv_g_snapshot_load_dir, strerror(rc));
+    vphone_hv_set_err(err_buf, err_cap, err);
     (void)munmap(ram, (size_t)size);
     vmm_drop_ram_handle();
     return NULL;
@@ -605,8 +615,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         }
         vphone_hv_g_snap_restoring = true;
     }
-    vphone_hv_g_ram = vphone_hv_alloc_ram(vphone_hv_g_dram_size);
-    if (!vphone_hv_g_ram) { vphone_hv_set_err(err_buf, err_cap, "failed to allocate shared guest DRAM"); goto fail; }
+    if (!(vphone_hv_g_ram = vphone_hv_alloc_ram(vphone_hv_g_dram_size, err_buf, err_cap))) goto fail;
     if (atomic_load(&vphone_hv_g_use_sep)) {
         char osep[1024], sfw[1024], sstor[1024];
         osep[0] = sfw[0] = sstor[0] = '\0';
