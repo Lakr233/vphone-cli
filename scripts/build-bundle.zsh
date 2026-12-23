@@ -6,6 +6,8 @@ set -euo pipefail
 # All worktrees share compiled objects and package checkouts in ~/Library/Caches/vphone-cli, so the first build in a
 # new worktree is not a full one. Xcode trims the objects to 3 GB when a build starts. Two builds must not run at once:
 # both would change the package checkouts. CI and the release workflow pass their own flags and cache.
+# Do not copy the prefix mapping settings into a test run: they also change #filePath, and tests that read files of the
+# repository through it fail. With the cache settings alone they pass.
 # The build log goes to .build/build-bundle.log; on failure the last error lines are printed and the exit is 1.
 
 root=${0:a:h:h}
