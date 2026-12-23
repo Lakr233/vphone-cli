@@ -25,7 +25,7 @@ notes.
 | `host preflight` fails, or the VM does not start | `vphone-hv` needs a physical Mac with M2 or newer and macOS 15.2 or newer. `vphone-cli host preflight` names what is missing. M1 stays on 2.x; host settings are the owner's to change |
 | Prompt for an administrator password | Expected the first time a step needs the helper after Launchpad starts. Tell the user; do not loop |
 | Launchpad too old for the bundle | Series mismatch. Update Launchpad; do not install a newer-series bundle |
-| "Requires VPhone.bundle X.Y.x" when starting a machine | The machine is bound to another series, such as a 2.x machine under Launchpad 3.0. With the user's consent, `vm set-bundle <name> <version> --update-environment` to an installed bundle of Launchpad's series |
+| "Requires VPhone.bundle X.Y.x" when starting a machine | The machine is bound to another series, such as a 3.2 machine after Launchpad was updated to 3.3. With the user's consent, `vm set-bundle <name> <version> --update-environment` to an installed bundle of Launchpad's series |
 
 ## Creating a machine
 

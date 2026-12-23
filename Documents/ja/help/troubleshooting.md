@@ -30,6 +30,24 @@ vphone-cli vm launch <name>
 
 カーネルパッチ `kernel-boot-thread_guard_violation` は、致命的な Mach ポートガードの通知を止めます。このパッチは iOS 16、17、18 ベースでのみ適用されます。iOS 18 ベースでは起動に必要で、そこではすべてのプリセットでオンになっています。ほかのベースでは選択できないため、26.x ベースでこのガードに引っかかるアプリは引き続き終了します。[issue #291](https://github.com/Lakr233/vphone-cli/issues/291) をご覧ください。
 
+## iOS 27.3 で仮想マシンのウィンドウが真っ黒のまま
+
+`VPhone.bundle` 3.2.2 以前は、デフォルトの組み合わせである cloudOS 27.2 上の iOS 27.3 を表示できません。ゲストは動作していて、ゲストのスクリーンショットには画面が写ります。3.3.0 で修正されました。既存のマシンはデータを保ったまま使え、作り直す必要はありません。更新には約 30 秒かかり、10 GB の空きディスク容量が必要です。
+
+Launchpad では、**Update guest environment**（ゲスト環境を更新）をオンにして[マシンを新しいバージョンに移します](../get-started/downloads.md#マシンを新しいシリーズに移す)。マシンがすでに新しいバージョンで動いている場合は、マシンを停止し、メニューから **Update Guest Environment**（ゲスト環境を更新）を選びます。
+
+ターミナルでは、新しいバンドルの `vphone-cli` を使います。
+
+```sh
+vphone-cli vm stop myphone
+vphone-cli cfw update-environment myphone
+vphone-cli vm launch myphone
+```
+
+## Mac のキーボードがゲストで反応しない
+
+`VPhone.bundle` 3.0 から 3.2.2 では、すべてのキー入力が失われていました。既存のマシンを上の手順で 3.3.0 に更新してください。それでも反応しない場合は、**デバイス > ハードウェアキーボードを使用** がオンになっているか確認してください。
+
 ## 復元または初回起動に失敗する
 
 - 手動の手順では、`restore` が終了するまで仮想マシンを DFU のままにしてください。

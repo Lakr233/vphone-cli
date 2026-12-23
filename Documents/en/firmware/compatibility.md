@@ -19,7 +19,7 @@ These are the iPhone17,3 combinations run end to end with the native JB pipeline
 | --- | --- | --- | --- |
 | PR #486 | `17,3_26.6.2_23G90` | `26.4-23E5207q` | JB patches, restore, CFW, boot, vphoned ping |
 | PR #486 | `17,3_27.0_24A435` | `26.4-23E5207q` | JB patches, restore, CFW, boot, vphoned ping |
-| Launchpad CLI | `17,3_27.3_24C69` | `27.2-24B115` | standard preset (2026-12-16): kernelcache mix on the cloudOS 27.2 seed kernel, restore, CFW, setup, boot, vphoned; Home, Settings, Safari and SplashBoard `type 16` `.ktx` reads checked (also checked on `26.4-23E5207q` with `dyld-boot-iomfb_swapend` and `system-backboardd-boot-wirelessperception_lookup`) |
+| Launchpad CLI | `17,3_27.3_24C69` | `27.2-24B115` | standard preset (2026-12-16): kernelcache mix on the cloudOS 27.2 seed kernel, restore, CFW, setup, boot, vphoned; Home, Settings, Safari and SplashBoard `type 16` `.ktx` reads checked, with guest screenshots only (also checked on `26.4-23E5207q` with `dyld-boot-iomfb_swapend` and `system-backboardd-boot-wirelessperception_lookup`) |
 | Launchpad CLI | `17,3_27.0.1_24A446` | `27.2-24B115` | standard preset (2026-12-01): kernelcache mix on the cloudOS 27.2 seed kernel, restore, CFW, boot, vphoned; 556 type 16 files opened, `files.read` of SplashBoard snapshots; standard preset only |
 | Research board | `17,3_26.6_23G71` | `26.6-23G71` | standard and Minimal presets from the CLI, standard from Launchpad (2026-10-20): converted device tree and SEP, kernelcache mix, restore, CFW, boot, vphoned ping |
 | Research board | `17,3_26.5_23F77` | `26.5-23F75` | standard preset from the CLI (2026-10-20): GPU driver from a temporary cloudOS restore, kernelcache mix, restore, CFW, boot, vphoned ping |
@@ -65,6 +65,12 @@ iOS 18.1 to 18.7.2 run on their own release's cloudOS, with the userland of the 
 - Launchpad offers them as the iPhone XS Max.
 
 18.1, 18.5 and 18.7.2 are checked on VMs; the other four recipes have not been booted yet.
+
+### iPhone17,3 on iOS 27.3
+
+iOS 27.3 hands each frame to the display driver in a larger structure, which the kernel of cloudOS 27.2 refuses. With `VPhone.bundle` 3.2.2 and earlier the VM window therefore stays black, while guest screenshots show the picture. 3.3.0 converts every frame. An existing machine gets this by updating its guest environment, and keeps its data; see [Troubleshooting](../help/troubleshooting.md#the-vm-window-stays-black-on-ios-273).
+
+Checked on cloudOS 27.2 with the picture that reaches the VM window (2026-12-23). iOS 27.3.1 and the 27.4 beta use the same structure and should work, but have not been run.
 
 ### iPhone17,3 on iOS 27.0.1
 

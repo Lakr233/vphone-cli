@@ -4,7 +4,7 @@ Launchpad で vphone をセットアップし、最初の仮想 iPhone を起動
 
 ## Launchpad でセットアップする
 
-1. [最新のリリース](https://github.com/Lakr233/vphone-cli/releases/latest)から `vphone-launchpad-<version>-notarized.zip` をダウンロードし、展開して開きます。すべてのリリースが公証済みとは限りません。最新のリリースに `-notarized` ファイルがない場合は、[ダウンロード](downloads.md)から公証済みの 3.0.x のバージョンを選ぶか、通常の `vphone-launchpad-<version>.zip` をダウンロードして **このまま開く** で開いてください。2.x の Launchpad は 3.0 では動作しません。
+1. [最新のリリース](https://github.com/Lakr233/vphone-cli/releases/latest)から `vphone-launchpad-<version>-notarized.zip` をダウンロードし、展開して開きます。すべてのリリースが公証済みとは限りません。最新のリリースに `-notarized` ファイルがない場合は、[ダウンロード](downloads.md)から公証済みの最新の 3.x を選ぶか、通常の `vphone-launchpad-<version>.zip` をダウンロードして **このまま開く** で開いてください。2.x の Launchpad は 3.x では動作しません。
 2. **Host Setup**（ホストの設定）でデベロッパツールへのアクセスを許可し、ヘルパーをインストールします。
 3. **Core Bundle** で **Download and Install**（ダウンロードしてインストール）をクリックします。
 4. **Machines**（マシン）で **New Machine**（新規マシン）をクリックし、ファームウェアの組み合わせを選んで **Create**（作成）をクリックします。

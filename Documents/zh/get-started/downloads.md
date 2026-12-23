@@ -19,6 +19,7 @@
 
 | 系列 | 已公证 | 未公证 |
 | --- | --- | --- |
+| 3.3 | — | 3.3.0 |
 | 3.2 | 3.2.0 | 3.2.2 |
 | 3.1 | 3.1.1 | 3.1.0 |
 | 3.0 | 3.0.0, 3.0.1 | — |
@@ -49,10 +50,11 @@
 
 ## 匹配 Launchpad 与 VPhone.bundle
 
-请使用与 Launchpad 同一系列的 `VPhone.bundle`。系列是版本号的前两个数字：Launchpad 3.2.0 属于 3.2 系列，可以与任何 `VPhone.bundle` 3.2.x 配合使用。
+请使用与 Launchpad 同一系列的 `VPhone.bundle`。系列是版本号的前两个数字：Launchpad 3.3.0 属于 3.3 系列，可以与任何 `VPhone.bundle` 3.3.x 配合使用。
 
 | Launchpad | VPhone.bundle |
 | --- | --- |
+| 3.3.x | 3.3.x |
 | 3.2.x | 3.2.x |
 | 3.1.x | 3.1.x |
 | 3.0.x | 3.0.x |
@@ -81,15 +83,26 @@
 
 在同一系列中，请安装最新的 `VPhone.bundle`。补丁版本只修复问题，不会改变 Launchpad 与 bundle 的配合方式。
 
-从 3.0 起，Launchpad 只接受与自己同一系列的 `VPhone.bundle`。Launchpad 3.2.y 可以与所有 `VPhone.bundle` 3.2.x 配合使用，并拒绝其他任何系列，无论更旧（3.1、3.0 和 2.x）还是更新（3.3 及以后）。Launchpad 2.21 及更早版本只检查最低版本，因此可能会列出并提供 3.x 的 `VPhone.bundle`。不要在这些版本中安装它；请先更新 Launchpad。
+从 3.0 起，Launchpad 只接受与自己同一系列的 `VPhone.bundle`。Launchpad 3.3.y 可以与所有 `VPhone.bundle` 3.3.x 配合使用，并拒绝其他任何系列，无论更旧（3.2、3.1、3.0 和 2.x）还是更新（3.4 及以后）。Launchpad 2.21 及更早版本只检查最低版本，因此可能会列出并提供 3.x 的 `VPhone.bundle`。不要在这些版本中安装它；请先更新 Launchpad。
 
 > [!NOTE]
 > Launchpad 不会自动更新。请从版本页面下载新版本，替换旧的 App。
+
+### 把虚拟机迁移到新系列
+
+换用新系列的 Launchpad 后，你的虚拟机和其中的数据都还在，但 Launchpad 不会启动它们，因为每台虚拟机仍绑定到旧系列的 `VPhone.bundle`。
+
+1. 在 **Core Bundle**（核心 Bundle）中安装新的 `VPhone.bundle`。
+2. 在 **Machines**（虚拟机）中选中一台或多台已停止的虚拟机，在菜单中选择 **Change Core Bundle…**（更改核心 Bundle…）。
+3. 选择新版本，保持 **Update guest environment**（更新客户机环境）打开，然后点击 **Apply**（应用）。客户机内部的修复只有通过这次更新才会生效。
+
+也可以在命令行中对每台已停止的虚拟机运行：`vphone-launchpad-cli vm set-bundle <name> <version> --update-environment`。
 
 ## 近期系列新增的内容
 
 | 系列 | 新增 | 说明 |
 | --- | --- | --- |
+| 3.3 | 可以通过 USB 把运行中的虚拟机连接到 Mac，供 Xcode 和访达使用；支持磁盘位于另一台计算机上的虚拟机；Mac 键盘重新可用；窗口能显示 iOS 27.3 的画面。 | Launchpad 3.3 需要 3.3 的 bundle。 |
 | 3.2 | 支持搭载 M2 或更新芯片的 Mac，并新增热快照、网络弱网调节、蜂窝/气压计/WebGPU 支持以及 Hypervisor 与恢复可靠性修复。 | Launchpad 3.2 需要 3.2 的 bundle。 |
 | 3.1 | `vphone-cli` 以你的身份创建和更新虚拟机，不需要 `sudo`。 | Launchpad 3.1 需要 3.1 的 bundle。 |
 | 3.0 | 只有一种配置：`vphone-hv`，SIP 保持完全启用。需要搭载 M3 或更新芯片、运行 macOS 15.2 或更新版本的 Mac。请参阅[宿主机设置](host-setup.md)。 | Launchpad 3.0 需要 3.0 的 bundle。搭载 M1 或 M2 的 Mac 继续使用 2.x。 |
@@ -101,7 +114,7 @@
 
 3.0 和 3.1 只能在搭载 M3 或更新芯片的 Mac 上运行，之后的版本也能在 M2 上运行。搭载 M1 的 Mac 请继续使用 2.x：2.x 版本连同其 Launchpad 和 `VPhone.bundle` 仍保留在[版本页面](https://github.com/Lakr233/vphone-cli/releases)上，并需要按 [2.21 手册中的宿主机设置](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/zh/get-started/host-setup.md)放宽 SIP。
 
-2.x 创建的虚拟机能在 3.x 所支持的任何 Mac 上用 3.x 启动。在 Launchpad 中，请先把每台虚拟机绑定到 3.0 的 bundle（`vphone-launchpad-cli vm set-bundle <name> <version>`）；Launchpad 不会启动绑定到 2.x bundle 的虚拟机。2.x 设为使用 Apple 启动 ROM 的虚拟机会改用 bundle 自带的 OpenAVB 和 OpenSEP 启动。设为 `bridged` 网络的虚拟机会改用 NAT，并通过 DHCP 获取地址；3.0 已不再提供桥接网络。模板按系列区分，3.0 不会复用 2.x 的模板：为每种设备和 iOS 版本创建第一台虚拟机时，会构建一个新模板。
+2.x 创建的虚拟机能在 3.x 所支持的任何 Mac 上用 3.x 启动。在 Launchpad 中，请先[把每台虚拟机绑定到与 Launchpad 同一系列的 bundle](#把虚拟机迁移到新系列)；Launchpad 不会启动绑定到 2.x bundle 的虚拟机。2.x 设为使用 Apple 启动 ROM 的虚拟机会改用 bundle 自带的 OpenAVB 和 OpenSEP 启动。设为 `bridged` 网络的虚拟机会改用 NAT，并通过 DHCP 获取地址；3.x 已不再提供桥接网络。模板按系列区分，3.x 不会复用 2.x 的模板，3.3 也不会复用 3.2 的模板：为每种设备和 iOS 版本创建第一台虚拟机时，会构建一个新模板。
 
 ## 1.x 版本
 
