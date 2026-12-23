@@ -23,7 +23,7 @@ import Testing
 
         deinit {
             runs.forEach { $0.end() }
-            for image in Attached.all() ?? [] where image.path.hasPrefix(root.path) {
+            for image in Attached.seen() ?? [] where image.path.hasPrefix(root.path) {
                 image.eject()
             }
             try? FileManager.default.removeItem(at: root)
@@ -44,7 +44,7 @@ import Testing
 
         func attach(_ image: URL) throws -> Attached {
             try diskutil("image", "attach", "-noMount", image.path)
-            return try #require(Attached.all()?.first { $0.path == image.path })
+            return try #require(Attached.seen()?.first { $0.path == image.path })
         }
 
         func run() throws -> FakeRun {
@@ -206,20 +206,19 @@ import Testing
         let mount = try fixture.folder("work/mnt")
         var images: [Guard.Image] = []
         for url in [mounted, deleted] {
-            images.append(.init(url, attached: try #require(Attached.all())))
+            images.append(.init(url, attached: try #require(Attached.seen())))
         }
         try fixture.diskutil("image", "attach", "-nobrowse", "-mountPoint", mount.path, mounted.path)
         // The run ended before it could record the device of the second one.
-        images[0].disk = Attached.all()?.first { $0.path == mounted.path }?.disk
-        #expect(images[0].disk != nil)
+        let first = try #require(Attached.seen()?.first { $0.path == mounted.path })
+        images[0].disk = first.disk
         let second = try fixture.attach(deleted)
         try FileManager.default.removeItem(at: deleted)
         let folder = try #require(Guard.Folder(fixture.root.appendingPathComponent("work")))
         run.kill()
 
         Guard.cleanUp(.init(run: run.record, folders: [folder], images: images))
-        #expect(!second.isAttached)
-        #expect(Attached.all()?.contains { $0.path == mounted.path } == false)
+        #expect(!first.isAttached && !second.isAttached)
         #expect(!folder.exists)
         #expect(exists(fixture.root))
     }
@@ -228,13 +227,13 @@ import Testing
         let fixture = try Fixture()
         let run = try fixture.run()
         let url = try fixture.image("late.dmg")
-        let record = try Guard.Record(run: run.record, images: [Guard.Image(url, attached: #require(Attached.all()))])
+        let record = try Guard.Record(run: run.record, images: [Guard.Image(url, attached: #require(Attached.seen()))])
         run.kill()
         async let cleaned: Void = Task.detached { Guard.cleanUp(record) }.value
         try await Task.sleep(for: .milliseconds(300))
         try fixture.diskutil("image", "attach", "-noMount", url.path)
         await cleaned
-        #expect(Attached.all()?.contains { $0.path == url.path } == false)
+        #expect(Attached.seen()?.contains { $0.path == url.path } == false)
     }
 
     @Test func `a device that belongs to another image now is not ejected`() throws {
@@ -250,13 +249,31 @@ import Testing
         #expect(other.isAttached)
     }
 
+    /// As `hdiutil` does now and then while other images come and go.
+    @Test func `a list that leaves an image out is no proof that it is gone`() throws {
+        let fixture = try Fixture()
+        let image = try fixture.attach(fixture.image("disk.dmg"))
+        var answers: [[Attached]?] = [[], nil, [image]]
+        #expect(Attached.holding(image.disk) { answers.removeFirst() } == image)
+        #expect(answers.isEmpty)
+
+        let other = Attached(path: "/other.dmg", disk: image.disk)
+        #expect(Attached.holding(image.disk) { [other] } == other)
+        // The disk of this Mac: a device, but not of an image.
+        #expect(Attached.holding("/dev/disk0") { [image] } == nil)
+        #expect(Attached.holding("/dev/disk99999") {
+            Issue.record("no list is needed for a device that is gone")
+            return [image]
+        } == nil)
+    }
+
     @Test func `an image that was attached before the run stays`() throws {
         let fixture = try Fixture()
         let run = try fixture.run()
         let url = try fixture.image("before.dmg")
         let before = try fixture.attach(url)
         // Attaching it again gives the same device.
-        let image = try Guard.Image(url, attached: #require(Attached.all()))
+        let image = try Guard.Image(url, attached: #require(Attached.seen()))
         #expect(try fixture.attach(url) == before)
         run.kill()
 
@@ -339,7 +356,7 @@ import Testing
         let runs = try [fixture.run(), fixture.run(), fixture.run()]
         for (index, run) in runs.enumerated() {
             let url = try fixture.image("run-\(index)/disk.dmg")
-            var image = try Guard.Image(url, attached: #require(Attached.all()))
+            var image = try Guard.Image(url, attached: #require(Attached.seen()))
             try attached.append(fixture.attach(url))
             image.disk = attached[index].disk
             try records.append(.init(run: run.record, folders: [#require(Guard.Folder(url.deletingLastPathComponent()))], images: [image]))

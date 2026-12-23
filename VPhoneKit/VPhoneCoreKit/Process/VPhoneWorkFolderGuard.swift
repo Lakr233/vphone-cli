@@ -88,7 +88,7 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
         guard let command = lock.withLock({ command }) else { return try attach() }
         let waited = Self.waitForOthers(command.arguments, atMost: lock.withLock { patience })
         lock.withLock { patience -= waited }
-        guard let before = AttachedImage.all() else {
+        guard let before = AttachedImage.seen() else {
             // The image could be somebody else's, so it is not recorded.
             Self.warn("the list of attached images cannot be read")
             return try attach()
@@ -96,10 +96,17 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
         let image = Image(image, attached: before)
         update { $0.images.append(image) }
         defer {
-            let now = AttachedImage.all()
+            var wasRead = false
+            var attached: AttachedImage?
+            _ = Self.haveEnded(atMost: 1) {
+                guard let now = AttachedImage.all() else { return true }
+                wasRead = true
+                attached = image.attached(in: now)
+                return attached == nil
+            }
             update { record in
-                guard let now, let index = record.images.lastIndex(of: image) else { return }
-                if let attached = record.images[index].attached(in: now) {
+                guard wasRead, let index = record.images.lastIndex(of: image) else { return }
+                if let attached {
                     record.images[index].disk = attached.disk
                 } else {
                     record.images.remove(at: index)
@@ -113,10 +120,11 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
     /// the record. What the run could not clean up stays on it, and the guard
     /// tries again when the run ends.
     public func cleanedUp() {
-        guard isUsed, !lock.withLock({ record.isEmpty }), let now = AttachedImage.all() else { return }
+        guard isUsed, !lock.withLock({ record.isEmpty }) else { return }
+        let gone = lock.withLock { record.images }.filter(\.isGone)
         update { record in
             record.folders.removeAll(where: \.isGone)
-            record.images.removeAll { $0.attached(in: now) == nil }
+            record.images.removeAll(where: gone.contains)
         }
     }
 
@@ -389,6 +397,13 @@ extension VPhoneWorkFolderGuard {
         func attached(in images: [AttachedImage]) -> AttachedImage? {
             images.first { paths.contains($0.path) && (disk == nil ? !before.contains($0.disk) : $0.disk == disk) }
         }
+
+        /// Not for one that is being attached: ``attaching(_:_:)`` finds out
+        /// what becomes of it.
+        var isGone: Bool {
+            guard let disk else { return false }
+            return AttachedImage.holding(disk).map { !paths.contains($0.path) } ?? true
+        }
     }
 
     /// Without symbolic links. Nil when nothing is there.
@@ -448,11 +463,14 @@ public extension VPhoneWorkFolderGuard {
         _ = haveEnded(atMost: 60) {
             tools(of: record.run).contains { VPhoneGuestProcesses.arguments(of: $0.pid)?.contains("attach") == true }
         }
-        for image in record.images {
-            attachment(of: image)?.eject()
+        let images = record.images.compactMap { image in
+            let attached = attachment(of: image)
+            attached?.eject()
+            return attached
         }
         guard toolsMayGoOn || haveEnded(atMost: patience, { !tools(of: record.run).isEmpty }),
-              let left = AttachedImage.all() else { return }
+              let seen = AttachedImage.seen() else { return }
+        let left = seen + images.filter(\.isAttached)
         for folder in record.folders where !left.contains(where: { folder.contains($0.path) }) {
             // Something can still be written into it as root.
             _ = haveEnded(atMost: 3) {
@@ -479,8 +497,11 @@ public extension VPhoneWorkFolderGuard {
     /// seconds later. So an image whose device the run did not get to know is
     /// looked for again for three seconds.
     private static func attachment(of image: Image) -> AttachedImage? {
+        if let disk = image.disk {
+            return AttachedImage.holding(disk).flatMap { image.paths.contains($0.path) ? $0 : nil }
+        }
         var attached: AttachedImage?
-        _ = haveEnded(atMost: image.disk == nil && image.before.isEmpty ? 3 : 0) {
+        _ = haveEnded(atMost: 3) {
             attached = AttachedImage.all().flatMap(image.attached)
             return attached == nil
         }
@@ -500,6 +521,10 @@ extension VPhoneWorkFolderGuard {
         /// Every attached image, also one whose file is deleted, or nil when
         /// the list cannot be read. `diskutil` has no such list. Tried more than
         /// once: it can fail while an image is just coming or going.
+        ///
+        /// One list proves that an image is attached, never that it is not: 58 of
+        /// 2948 left out an attached one, with status 0, while others came and
+        /// went. For that there are ``holding(_:look:)`` and ``seen()``.
         static func all() -> [AttachedImage]? {
             for attempt in 0 ..< 5 {
                 if attempt > 0 { usleep(200_000) }
@@ -528,8 +553,28 @@ extension VPhoneWorkFolderGuard {
             }
         }
 
+        /// What at least one of two lists names.
+        static func seen() -> [AttachedImage]? {
+            guard let first = all() else { return nil }
+            usleep(100_000)
+            return first + (all() ?? []).filter { !first.contains($0) }
+        }
+
+        /// The image `disk` belongs to now. Nil when the system has no such
+        /// device any more, which it says at once and reliably, or when no list
+        /// names it for three seconds: then it is not the device of an image.
+        static func holding(_ disk: String, look: () -> [AttachedImage]? = all) -> AttachedImage? {
+            var image: AttachedImage?
+            _ = haveEnded(atMost: 3) {
+                guard access(disk, F_OK) == 0 else { return false }
+                image = look()?.first { $0.disk == disk }
+                return image == nil
+            }
+            return image
+        }
+
         var isAttached: Bool {
-            Self.all()?.contains(self) == true
+            Self.holding(disk) == self
         }
 
         /// Every step asks first whether this file still has this device.
