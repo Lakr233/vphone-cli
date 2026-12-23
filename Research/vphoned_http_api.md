@@ -1667,7 +1667,7 @@ SpringBoard's test-automation override
 magic pose and derives the angle from the hinge state (0, 0, 90, 180 and 180
 degrees for states 0–4). The reply's `source` says which: `coremotion` or
 `test-automation`. `display.pose` reads SpringBoard's snapshot of the pose,
-which follows turns and folds in both cases (27.2, 2026-12-23).
+which follows turns and folds in both cases (27.1 and 27.2, 2026-12-23).
 
 On the iPhone Duo (iPhone19,4) the fold display patch
 (`system-springboard-cfw-fold_display`) publishes the inner panel as a second

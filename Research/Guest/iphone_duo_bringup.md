@@ -5513,7 +5513,8 @@ since its values come through dtuhidd's virtual service, not a client
 dispatch. After DeviceHub's, WDA's POST 0 and 180 turned DeviceHub's model
 to the cover face and to the open inner panel. `display.pose` is the
 test-automation snapshot and is not current on a relay guest; its hinge
-field is not evidence here.
+field is not evidence here. (Not so when measured on 2026-12-23: on 27.1 and
+27.2 it followed every turn and fold through the relay.)
 
 With the server bypassed for these events, a POST leaves only the
 connection's `Connection added` and `Connection removed` lines in
