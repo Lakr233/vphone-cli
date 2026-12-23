@@ -38,12 +38,23 @@ In 3.3.0 to 3.3.2 every return took over every debt, whatever pages its call was
 
 ## What the rule relies on
 
-1. A CPU that owes a flush does it before its guest code goes on. Inside an SPTM call
-   it is deferred to the return from that call.
-2. No guest code relies on a page being gone from the TLBs before the call that took it
-   away has returned.
+1. A CPU that owes a flush does it before its guest code goes on. There are two exceptions.
+   Inside an SPTM call it is deferred to the return from that call. And where the guest stub
+   cannot run (MMU off, another kernel address space, the stub already running) it is kept
+   for the next return or `HVC #0x5057`. The debt stays until then, so the calls of other
+   CPUs still take it over for their own pages.
+2. A CPU relies on a removal only for the pages that its own call names. XNU drops its record
+   of a mapping only after the call that removed it has returned. One case is not covered:
+   write protection for copy on write, and clearing accessed and dirty state, skip a mapping
+   that another CPU is removing at that moment, so their call does not name it. A thread on a
+   third CPU can write through its old entry until the CPU that removes the mapping, or the
+   one that carried the change, has flushed. 3.3.0 to 3.3.2 had the same window, except where
+   a peer had already carried the change. A Mac without a hypervisor has it inside the SPTM
+   call.
 3. A debt is visible before the shadow lock is released, so a CPU that finds an entry up
-   to date also sees the debt for it, or the flush is already done.
+   to date also sees the debt for it, or the flush is already done. This holds for pages, not
+   for tables: a CPU that carries a table that is gone owes only the pages it was looking
+   for. That is why a call for a table always flushes by itself.
 4. The page of a debt has no ASID, and its flush covers all of them (`VAAE1IS`).
 5. A flush of a range by ASID covers a page of that range that another CPU carried,
    because the call and the debt are about the same address space.

@@ -153,7 +153,10 @@ static void shadow_on_change(uint64_t va, uint32_t npages) {
  *
  * Only for the pages of its own call (`npages` 0: every page). The rest is for the CPU that owes it
  * and for the call that asked for it. Taking over every debt at every return repeats each flush on
- * all CPUs, and two pages together become a flush of everything. */
+ * all CPUs, and two pages together become a flush of everything.
+ *
+ * A call for a table does not come here, it always flushes by itself: a peer that carried a removed
+ * table owes only the pages it was looking for. */
 void vphone_hv_tlbi_merge_owed_by_peers(uint32_t self_id, uint64_t from, uint32_t npages, uint8_t *kind, uint64_t *va) {
     from &= ~(VPHONE_PAGE_SZ - 1ULL);
     for (uint32_t c = 0; c < vphone_hv_g_smp_cpus && c < VPHONE_MAX_AP_CPUS; c++) {
