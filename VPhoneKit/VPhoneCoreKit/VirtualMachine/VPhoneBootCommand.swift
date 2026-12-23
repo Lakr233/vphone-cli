@@ -270,6 +270,21 @@ public enum VPhoneHypervisorBootPlanner {
     /// staged again, so it gains the root hash.
     static let stagedRootHashKey = "system-volume-root-hash"
 
+    /// Removes the sockets a VM process bound in the machine's folder. A
+    /// process that was killed leaves them, and those of root refuse the user
+    /// who launches the machine next. Call it once the process is gone.
+    public static func removeSockets(in bundleURL: URL) {
+        for name in [
+            "vphone.sock",
+            vsockSocketFileName,
+            cameraSocketFileName,
+            usbSocketFileName,
+            usbmuxdSocketFileName,
+        ] {
+            _ = unlink(bundleURL.appendingPathComponent(name).path)
+        }
+    }
+
     public enum Error: Swift.Error, CustomStringConvertible, LocalizedError {
         case missingBootManifestHash(URL)
         case missingStagedFirmware(URL, missing: [String])
