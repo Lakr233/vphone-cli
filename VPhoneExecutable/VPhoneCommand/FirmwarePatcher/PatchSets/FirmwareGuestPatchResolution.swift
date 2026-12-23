@@ -222,11 +222,14 @@ public enum FirmwareGuestPatchResolution {
 
     /// HomeView uses its own shell and setup. Sharing the tvOS ABI does not
     /// admit Apple TV setup/focus/activation adapters or HomePod capabilities.
+    /// The developer image patches are not admitted either: the class repair
+    /// accepts no HomeView board, and `cfw install` refuses them there.
     public static let homeViewSupportedGuestPatches = tvSupportedGuestPatches
         .union(tvArm64eGuestPatches)
         .subtracting([FirmwareGuestSystemPatchSet.tvTPRO, FirmwareGuestSystemPatchSet.tvLegacySetup,
                      FirmwareGuestSystemPatchSet.tvSetupDisplayLookup, FirmwareGuestSystemPatchSet.tvSetupFocus,
-                     FirmwareGuestSystemPatchSet.tvLocalActivation])
+                     FirmwareGuestSystemPatchSet.tvLocalActivation,
+                     FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass])
         .union([FirmwareGuestSystemPatchSet.homeViewProfileLookup, FirmwareGuestSystemPatchSet.homeViewDisplayLookups, FirmwareGuestDisplayPatchSet.homeViewSwapEnd, FirmwareGuestSystemPatchSet.homeViewCampoDisplay, FirmwareGuestSystemPatchSet.homeViewNetwork, FirmwareGuestSystemPatchSet.homeViewWidgetFallback, FirmwareGuestSystemPatchSet.homeViewHomeGesture, FirmwareGuestSystemPatchSet.homeViewSetupBypass, FirmwareGuestSystemPatchSet.homeViewEnvironmentService])
 
     public static func unvalidatedHomeViewGuestPatches(enabled: Set<String>) -> [String] {
