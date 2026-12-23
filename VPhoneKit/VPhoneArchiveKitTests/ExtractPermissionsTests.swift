@@ -125,9 +125,8 @@ struct ExtractPermissionsTests {
     /// The observable half: unpack the same archive with the host preset and
     /// with `/usr/bin/tar -xf`, and require the modes to agree.
     ///
-    /// Comparing against `tar` rather than against literals keeps this true
-    /// whatever umask the test runs under — and `tar -xf` is precisely what
-    /// `vm import` used to run, so agreement with it *is* the contract.
+    /// Comparing against `tar` rather than against literals, because `tar -xf` is
+    /// precisely what `vm import` used to run: agreement with it *is* the contract.
     @Test func `host extraction matches plain system tar`() throws {
         let fixture = try Fixture.make()
         defer { fixture.cleanUp() }
@@ -147,8 +146,11 @@ struct ExtractPermissionsTests {
             options: .intoHostDirectory,
         )
         let untarred = try VPhoneProcessRunner.runCapturing(
-            URL(fileURLWithPath: "/usr/bin/tar"),
-            ["-xf", fixture.archive.path, "-C", theirs.path],
+            // The usual umask, which the tests have too. Not inherited: while
+            // another test makes an extractor, libarchive sets the umask of the
+            // whole process to 0 for a moment.
+            URL(fileURLWithPath: "/bin/sh"),
+            ["-c", "umask 022; exec /usr/bin/tar -xf \"$0\" -C \"$1\"", fixture.archive.path, theirs.path],
         )
         try #require(untarred.succeeded, "system tar could not unpack the fixture: \(untarred.stderr)")
 

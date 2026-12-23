@@ -215,7 +215,8 @@ private enum CameraFixture {
         return destination
     }
 
-    /// Discard clones, and the scratch root with them once the last one is gone.
+    /// Discard clones. Their shared folder stays: another test may be making a
+    /// clone in it at this moment.
     ///
     /// `VPHONE_DSC_KEEP_CLONES=1` leaves them behind, so the same comparison
     /// this suite makes with SHA-256 can be redone from a shell with `cmp`.
@@ -226,11 +227,6 @@ private enum CameraFixture {
         }
         for clone in clones {
             try? FileManager.default.removeItem(at: clone)
-        }
-        let remaining = (try? FileManager.default
-            .contentsOfDirectory(atPath: scratchRoot.path)) ?? []
-        if remaining.isEmpty {
-            try? FileManager.default.removeItem(at: scratchRoot)
         }
     }
 
