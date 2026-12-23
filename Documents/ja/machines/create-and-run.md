@@ -76,6 +76,8 @@ iPhone、iPad、Apple Watch のゲストをデバイスの本体と一緒に表�
 
 `vm launch --detach [--timeout <seconds>]` は仮想マシンを独自のセッションで起動するため、ターミナルを閉じても停止せず、vphoned を待ちます。`pid <n>` と `log <path>` を表示し、仮想マシンの出力を `~/Library/Logs/vphone-launchpad/<name>.log`（デフォルト以外のライブラリでは `<name>-<digest>.log`。起動のたびに切り詰められ、`vphone-launchpad-cli vm log <name>` が読むファイルです）に追記し、その後 `vphoned answered after <n>s` を表示して 0 で終了します。仮想マシンが先に終了した場合、ログにカーネルパニックが表示された場合、または vphoned が応答する前に `--timeout`（デフォルト 300）が過ぎた場合は 1 で終了します。パニックやタイムアウトでは仮想マシンは動作したままになります。`vphone-cli vm stop <name>` で停止してください。すでに使用中のマシンは拒否されて 1 で終了し、`--detach` は `--dfu` と併用できません。
 
+iPhone Duo のゲストには外部ディスプレイを接続できます。**デバイス > ディスプレイ > 外部ディスプレイ** を選んでください。外部ディスプレイには、ゲストの画面か、App が外部ディスプレイ用に用意した内容が表示されます。iOS 27 SDK でビルドした App の場合、`UISceneAccessory` でその内容を登録していなければ、iOS 27 は画面をミラーリングします。iOS 27.2 でのテストでは、登録済みの App もミラーリングされることがよくありました。
+
 次のどの操作でも、ゲストは正常にシステム終了します（vphoned の `system.shutdown`）。
 
 - 仮想マシンのウィンドウを閉じる

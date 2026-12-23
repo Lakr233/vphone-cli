@@ -62,6 +62,8 @@ public final class VPhoneLabel: NSTextField, NSTextFieldDelegate {
         self.init(text, style, wraps: false, selectable: selectable)
         lineBreakMode = truncation
         cell?.usesSingleLineMode = true
+        // Pointing at a truncated line shows all of it.
+        allowsExpansionToolTips = true
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 

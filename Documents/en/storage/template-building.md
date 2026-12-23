@@ -66,14 +66,16 @@ Launchpad 2.9 and later create machines from templates by default.
 
 ### New Machine
 
-New Machine opens on a short page: the name, the device and iOS version from the firmware catalog, and a **Slim System** switch. A row below it sums up the rest and opens **Advanced Options**, four pages:
+New Machine opens on a short page: the name, and the device and iOS version from the firmware catalog. A row below them sums up the rest and opens **Advanced Options**, six pages:
 
-- hardware;
-- the template and its parts: the trim tier and kept languages, the service profile, and which system apps go;
-- the Core Bundle, custom IPSWs and patches;
-- the location, network and restore options.
+- hardware and network;
+- whether the machine comes from a template;
+- slimming: the trim tier and kept languages, the service profile, and which system apps go;
+- the Core Bundle, cloudOS and custom IPSWs;
+- patches and the package environment;
+- the restore files.
 
-The row counts the settings that differ from the defaults and names anything there that stops **Create**. Turning off **Create from a template** restores the machine on its own, as `--no-template` does, with keys of its own and without slimming. Apple Account is not offered: the guest refuses its sign-in either way, so Launchpad passes `--accounts-off` whenever the service profile is trimmed. The sheet grows with its page up to 600 points and scrolls past that, so its buttons stay on a laptop screen.
+The row counts the settings that differ from the defaults, and the line below it names what stops **Create**. Turning off **Use Template** restores the machine on its own, as `--no-template` does, with keys of its own and without slimming. Apple Account is not offered: the guest refuses its sign-in either way, so Launchpad passes `--accounts-off` whenever the service profile is trimmed.
 
 ### Firmware that rebuilds the kernelcache
 

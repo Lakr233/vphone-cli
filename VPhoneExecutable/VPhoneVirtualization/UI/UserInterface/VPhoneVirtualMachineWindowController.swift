@@ -157,6 +157,9 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         window.title = name
         window.contentView = container
         blendTitlebar(of: window)
+        displayContainer?.onRevealed = { [weak self, weak window] in
+            if let window { self?.blendTitlebar(of: window) }
+        }
 
         // The scene belongs to the VM, not to the app: every VM directory keeps
         // its own window frame, and a newly created VM opens centered instead
@@ -325,17 +328,30 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         guard let container = displayContainer, let window = windowController?.window else { return }
         let deviceFrame = enabled ? deviceFrame(panel: container.panelSize) : nil
         guard deviceFrame != container.deviceFrame else { return }
-        container.finishTurn()
-        let scale = container.screenScale
-        container.deviceFrame = deviceFrame
+        let isFullScreen = window.styleMask.contains(.fullScreen)
+        if isFullScreen {
+            container.finishTurn()
+            container.deviceFrame = deviceFrame
+        } else {
+            container.showDevice(
+                deviceFrame,
+                within: window.screen.map { window.contentRect(forFrameRect: $0.visibleFrame) } ?? .zero,
+                animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            )
+        }
         panelSize = container.outerSize
+        window.contentAspectRatio = container.orientation.displayedSize(panel: panelSize)
+        // These hold the user, not the window that is still growing.
+        if let minimum = minimumContentSize(for: container.orientation) {
+            window.contentMinSize = minimum
+        }
         blendTitlebar(of: window)
-        applyOrientation(container.orientation, to: window, force: true, screenScale: scale)
     }
 
-    /// Around a device the title bar and the window are one surface.
+    /// Around a device the title bar and the window are one surface, until the
+    /// device is gone.
     private func blendTitlebar(of window: NSWindow) {
-        let blends = displayContainer?.deviceFrame != nil
+        let blends = displayContainer?.frameView.deviceFrame != nil
         window.titlebarAppearsTransparent = blends
         window.titlebarSeparatorStyle = blends ? .none : .automatic
     }
@@ -395,12 +411,15 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResize(_: Notification) {
+        // The guest's screen keeps its size while the device comes or goes.
+        guard displayContainer?.isRevealing != true else { return }
         virtualMachine?.hypervisorBackend.presentExistingFrame()
     }
 
     func windowWillEnterFullScreen(_: Notification) {
         guard let displayContainer, let window = windowController?.window else { return }
         displayContainer.finishTurn()
+        displayContainer.finishReveal()
         windowed = (window.frame, window.contentAspectRatio, displayContainer.screenScale)
     }
 
@@ -532,6 +551,7 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         screenScale: CGFloat? = nil,
     ) {
         guard let container = displayContainer, force || container.orientation != orientation else { return }
+        container.finishReveal()
         setMinimumContentSize(for: orientation, on: window)
         window.contentAspectRatio = orientation.displayedSize(panel: panelSize)
         var frame: NSRect?
@@ -550,17 +570,21 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         container.turn(to: orientation, windowFrame: frame, animated: !force)
     }
 
+    private func minimumContentSize(for orientation: VPhoneDisplayOrientation) -> CGSize? {
+        guard let minimumDuoPanelSize, let displayContainer else { return nil }
+        // With a device around it, the panel keeps its minimum.
+        let panel = displayContainer.panelSize, outer = displayContainer.outerSize
+        return orientation.displayedSize(panel: CGSize(
+            width: minimumDuoPanelSize.width * outer.width / panel.width,
+            height: minimumDuoPanelSize.height * outer.height / panel.height,
+        ))
+    }
+
     /// Keep a Duo window at least as large as the compact cover baseline. The
     /// minimum follows the displayed orientation because AppKit's content
     /// minimum is expressed in the window's current axes.
     func setMinimumContentSize(for orientation: VPhoneDisplayOrientation, on window: NSWindow) {
-        guard let minimumDuoPanelSize, let displayContainer else { return }
-        // With a device around it, the panel keeps its minimum.
-        let panel = displayContainer.panelSize, outer = displayContainer.outerSize
-        let minimum = orientation.displayedSize(panel: CGSize(
-            width: minimumDuoPanelSize.width * outer.width / panel.width,
-            height: minimumDuoPanelSize.height * outer.height / panel.height,
-        ))
+        guard let minimum = minimumContentSize(for: orientation) else { return }
         window.contentMinSize = minimum
 
         let current = window.contentRect(forFrameRect: window.frame)

@@ -95,10 +95,18 @@ final class FormStage {
 
     /// Whether a text shows, in the state checked last.
     func expect(_ text: String, shown: Bool = true) {
-        let labels = FormHeightRun.all(NSTextField.self, in: controller.view).map { (view: $0 as NSView, text: $0.stringValue) }
+        let labels = FormHeightRun.all(NSTextField.self, in: controller.view).map { (view: $0 as NSView, text: $0.stringValue.replacing("\u{FFFC} ", with: "")) }
         let buttons = FormHeightRun.all(NSButton.self, in: controller.view).map { (view: $0 as NSView, text: $0.title) }
         if (labels + buttons).contains(where: { !$0.view.isHiddenOrHasHiddenAncestor && $0.text == text }) != shown {
             failures.append("\(name): \(state) \(shown ? "does not show" : "shows") “\(text)”")
+        }
+    }
+
+    /// Whether a text is in sight, not scrolled away, in the state checked last.
+    func expectInSight(_ text: String) {
+        let labels = FormHeightRun.all(NSTextField.self, in: controller.view).filter { $0.stringValue == text }
+        if !labels.contains(where: { $0.visibleRect.height >= $0.bounds.height - 1 }) {
+            failures.append("\(name): “\(text)” is out of sight in \(state)")
         }
     }
 
