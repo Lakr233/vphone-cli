@@ -2,18 +2,20 @@ import AppKit
 
 // MARK: - Setup Assistant Menu Item
 
-/// Skips Setup Assistant on a guest that is already activated. Enabled only
-/// while vphoned reports that the guest will show it. See
+/// Skips Setup Assistant on a guest that is already activated. In the menu only
+/// while vphoned reports that the guest will show it, since a guest needs it
+/// once in its life. See
 /// `VPhoneGuestControlSetupAssistant.swift`.
 extension VPhoneMenuController {
-    func addSetupAssistantItem(to menu: NSMenu) {
+    func buildSetupAssistantItem() -> NSMenuItem {
         let item = makeItem("Skip Setup Assistant…", action: #selector(skipSetupAssistant), symbol: "forward.end")
-        item.isEnabled = false
+        item.isHidden = true
         skipSetupAssistantItem = item
-        menu.addItem(item)
         control.observeSetupAssistantPending { [weak item] pending in
+            item?.isHidden = !pending
             item?.isEnabled = pending
         }
+        return item
     }
 
     @objc func skipSetupAssistant() {

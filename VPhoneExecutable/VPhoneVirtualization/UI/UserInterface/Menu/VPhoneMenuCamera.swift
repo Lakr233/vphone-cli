@@ -6,19 +6,12 @@ import VPhoneCoreKit
 // MARK: - Camera Menu
 
 /// One row per camera source, each with Front Camera and Back Camera
-/// checkmarks. The section is rebuilt from the camera server's source list
+/// checkmarks. The menu is filled again from the camera server's source list
 /// after every change.
 extension VPhoneMenuController {
     func buildCameraSubmenu() -> NSMenuItem {
-        let item = NSMenuItem(title: "Camera", action: nil, keyEquivalent: "")
-        item.image = menuSymbol("camera")
-        let menu = NSMenu(title: "Camera")
-        menu.autoenablesItems = false
-        cameraMenuItems = makeCameraItems()
-        for child in cameraMenuItems {
-            menu.addItem(child)
-        }
-        item.submenu = menu
+        let item = makeSubmenu("Camera", symbol: "camera", makeCameraGroups())
+        cameraMenu = item.submenu
         return item
     }
 
@@ -26,49 +19,22 @@ extension VPhoneMenuController {
         rebuildCameraMenu()
     }
 
-    /// Replaces the Camera section's items in whichever menu holds them.
     func rebuildCameraMenu() {
-        let items = makeCameraItems()
-        if let first = cameraMenuItems.first, let menu = first.menu {
-            var index = menu.index(of: first)
-            for old in cameraMenuItems {
-                menu.removeItem(old)
-            }
-            for item in items {
-                menu.insertItem(item, at: index)
-                index += 1
-            }
-        }
-        cameraMenuItems = items
+        cameraMenu?.items = grouped(makeCameraGroups())
     }
 
-    private func makeCameraItems() -> [NSMenuItem] {
-        var items: [NSMenuItem] = []
-        let connected = cameraServer?.isConnected ?? false
-        let status = NSMenuItem(
-            title: VPhoneLocalization.text(connected ? "Camera server: connected" : "Camera server: disconnected"),
-            action: nil,
-            keyEquivalent: "",
-        )
-        status.isEnabled = false
-        items.append(status)
-        items.append(.separator())
-
+    private func makeCameraGroups() -> [[NSMenuItem?]] {
         let sources = cameraServer?.sourceList.sources ?? []
         let firstSystemCamera = sources.firstIndex { $0.kind == .systemCamera }
-        for (index, source) in sources.enumerated() {
-            items.append(makeSourceItem(source, at: index, rotateShortcut: index == firstSystemCamera))
+        let rows = sources.enumerated().map { index, source in
+            makeSourceItem(source, at: index, rotateShortcut: index == firstSystemCamera)
         }
 
-        let add = NSMenuItem(title: VPhoneLocalization.text("Add Source"), action: nil, keyEquivalent: "")
-        add.image = menuSymbol("plus")
-        let addMenu = NSMenu(title: add.title)
-        addMenu.addItem(makeItem(VPhoneLocalization.text("System Camera…"), action: #selector(addSystemCameraSource)))
-        addMenu.addItem(makeItem(VPhoneLocalization.text("Video File…"), action: #selector(addVideoFileSource)))
-        addMenu.addItem(makeItem(VPhoneLocalization.text("Test Pattern"), action: #selector(addTestPatternSource)))
-        add.submenu = addMenu
-        items.append(add)
-        items.append(.separator())
+        let add = makeSubmenu(VPhoneLocalization.text("Add Source"), symbol: "plus", [[
+            makeItem(VPhoneLocalization.text("System Camera…"), action: #selector(addSystemCameraSource)),
+            makeItem(VPhoneLocalization.text("Video File…"), action: #selector(addVideoFileSource)),
+            makeItem(VPhoneLocalization.text("Test Pattern"), action: #selector(addTestPatternSource)),
+        ]])
 
         let streaming = cameraServer?.isStreaming ?? false
         let startStop = makeItem(
@@ -77,8 +43,10 @@ extension VPhoneMenuController {
             symbol: streaming ? "stop" : "play",
         )
         startStop.isEnabled = streaming || (cameraServer?.canStream ?? false)
-        items.append(startStop)
-        return items
+        if cameraServer?.isConnected != true {
+            startStop.toolTip = VPhoneLocalization.text("The guest's camera is not connected.")
+        }
+        return [rows + [add], [startStop]]
     }
 
     private func makeSourceItem(_ source: VPhoneCameraSource, at index: Int, rotateShortcut: Bool) -> NSMenuItem {
@@ -87,30 +55,31 @@ extension VPhoneMenuController {
         if error != nil {
             title = VPhoneLocalization.format("%@ (Unavailable)", title)
         }
-        let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        row.toolTip = error
-        let menu = NSMenu(title: title)
 
         let front = makeItem(VPhoneLocalization.text("Front Camera"), action: #selector(assignFrontCamera(_:)))
         front.tag = index
         front.state = source.front ? .on : .off
-        menu.addItem(front)
         let back = makeItem(VPhoneLocalization.text("Back Camera"), action: #selector(assignBackCamera(_:)))
         back.tag = index
         back.state = source.back ? .on : .off
-        menu.addItem(back)
-        menu.addItem(.separator())
 
-        if source.kind == .systemCamera {
-            menu.addItem(makeRotationItem(for: source, at: index, shortcut: rotateShortcut))
-            menu.addItem(.separator())
-        }
-
-        let remove = makeItem(VPhoneLocalization.text("Remove Source"), action: #selector(removeCameraSource(_:)), symbol: "minus")
+        let remove = makeItem(VPhoneLocalization.text("Remove Source"), action: #selector(removeCameraSource(_:)))
         remove.tag = index
-        menu.addItem(remove)
-        row.submenu = menu
+
+        let rotation = source.kind == .systemCamera
+            ? makeRotationItems(for: source, at: index, shortcut: rotateShortcut)
+            : []
+        let row = makeSubmenu(title, symbol: sourceSymbol(source), [[front, back], rotation, [remove]])
+        row.toolTip = error
         return row
+    }
+
+    private func sourceSymbol(_ source: VPhoneCameraSource) -> String {
+        switch source.kind {
+        case .systemCamera: "web.camera"
+        case .videoFile: "film"
+        case .testPattern: "rectangle.split.3x1"
+        }
     }
 
     private func sourceTitle(_ source: VPhoneCameraSource) -> String {
@@ -131,30 +100,23 @@ extension VPhoneMenuController {
         }
     }
 
-    private func makeRotationItem(for source: VPhoneCameraSource, at index: Int, shortcut: Bool) -> NSMenuItem {
-        let item = NSMenuItem(title: VPhoneLocalization.text("Camera Rotation"), action: nil, keyEquivalent: "")
-        item.image = menuSymbol("rotate.right")
-        let menu = NSMenu(title: item.title)
+    /// The quarter turn and its shortcut, then the four rotations.
+    private func makeRotationItems(for source: VPhoneCameraSource, at index: Int, shortcut: Bool) -> [NSMenuItem] {
         let cycle = makeItem(
             VPhoneLocalization.text("Rotate 90° Clockwise"),
             action: #selector(cycleCameraRotation(_:)),
             keyEquivalent: shortcut ? "r" : "",
             modifiers: [.command, .control],
-            symbol: "arrow.clockwise",
         )
         cycle.tag = index
-        menu.addItem(cycle)
-        menu.addItem(.separator())
         let current = VPhoneCameraServer.rotation(of: source)
-        for rotation in VPhoneCameraRotation.allCases {
-            let rotationItem = makeItem(VPhoneLocalization.text(rotation.title), action: #selector(selectCameraRotation(_:)))
-            rotationItem.tag = rotation.rawValue
-            rotationItem.representedObject = index
-            rotationItem.state = rotation == current ? .on : .off
-            menu.addItem(rotationItem)
+        return [cycle] + VPhoneCameraRotation.allCases.map { rotation in
+            let item = makeItem(VPhoneLocalization.text(rotation.title), action: #selector(selectCameraRotation(_:)))
+            item.tag = rotation.rawValue
+            item.representedObject = index
+            item.state = rotation == current ? .on : .off
+            return item
         }
-        item.submenu = menu
-        return item
     }
 
     // MARK: - Changes

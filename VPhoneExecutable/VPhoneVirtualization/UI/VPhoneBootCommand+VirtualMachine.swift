@@ -51,7 +51,7 @@ extension VPhoneBootCommand {
             isWatchGuest: manifest.guestDevice.family == .watch,
             isVisionOSGuest: isVisionOSGuest,
             restoredVisionOSVersion: restoredVisionOSVersion,
-            isFoldableGuest: manifest.guestDevice == .iPhone19_4
+            isFoldableGuest: manifest.guestDevice.isFoldable
         )
     }
 }

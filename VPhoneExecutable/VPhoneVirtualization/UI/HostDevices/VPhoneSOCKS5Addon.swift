@@ -55,7 +55,7 @@ struct VPhoneSOCKS5Addon: Sendable {
 @MainActor
 final class VPhoneSOCKS5Menu: NSObject, NSMenuDelegate {
     private let addon: VPhoneSOCKS5Addon
-    private let item = NSMenuItem(title: "Guest SOCKS5 Server", action: #selector(toggle), keyEquivalent: "")
+    let item = NSMenuItem(title: "Guest SOCKS5 Server", action: #selector(toggle), keyEquivalent: "")
     private var refreshGeneration: UInt64 = 0
     private var isToggling = false
 
@@ -63,9 +63,10 @@ final class VPhoneSOCKS5Menu: NSObject, NSMenuDelegate {
         addon = VPhoneSOCKS5Addon(machine: machine)
     }
 
+    /// Follows the add-on each time `menu`, which holds `item`, opens.
     func attach(to menu: NSMenu) {
         item.target = self
-        menu.addItem(item)
+        item.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil)
         menu.delegate = self
         refresh()
     }
