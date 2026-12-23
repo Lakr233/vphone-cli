@@ -21,7 +21,7 @@ A swipe keeps scrolling for as long as the trackpad keeps reporting travel: it
 is **not** bounded by where the pointer sits or by the size of the window (see
 "Edge re-anchoring" below).
 
-Toggle: **Device → Trackpad Scroll & Pinch to Touch** (on by default). The menu
+Toggle: **Device → Input → Trackpad Scroll & Pinch to Touch** (on by default). The menu
 item lives in `VPhoneMenuDevice.swift` next to the other input switches and
 writes through to the window's view; persisted as `trackpadGesturesEnabled`
 (`UserDefaults` key `trackpadGesturesDisabled`).
@@ -261,7 +261,7 @@ Pointer capability advertising and host capture are independent. The local
 `iPhonePointerEnabled` preference makes iPhone guests advertise the same
 transport as iPads, without promising guest-side pointer handling. Each VM
 window starts with `isMouseCaptured = false`. Normal clicks never enable it.
-Device → Capture Mouse explicitly captures; Device → Release Mouse or
+Device → Input → Capture Mouse explicitly captures; Release Mouse there or
 Control–Option–M releases. A local key-event monitor reserves the release
 shortcut before VZ keyboard forwarding. Focus loss and window close also
 release capture.
@@ -282,7 +282,7 @@ followed the mouse: `guestPointerFollowsMouse` required `isMouseCaptured`, so
 an iPad showed no pointer unless Capture Mouse was on. Before that an iPad's
 pointer followed the mouse whenever the trackpad switch was on (`fa0eb503`).
 
-Device → Mouse Over Display chooses what the mouse is over an iPad's display
+Device → Input → Mouse Over Display chooses what the mouse is over an iPad's display
 when it is not captured:
 
 - **Guest Pointer** (default): the iPad's pointer follows the mouse's absolute

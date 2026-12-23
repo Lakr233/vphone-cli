@@ -260,7 +260,7 @@ struct VPhoneVirtualMachineConfigCommand: ParsableCommand {
         --sync-host-location on has vphone-hv forward this Mac's location to the guest while it \
         runs, as a simulated location; macOS asks once for permission. The guest's own Location \
         Services switch is left alone: with it off, apps in the guest get no location. Applies \
-        from the next start; in a VM window, Location > Sync Host Location changes it at once.
+        from the next start; in a VM window, Features > Location > Sync with Host changes it at once.
 
         --developer-tunnel on has vphone-hv hold the guest's CoreDevice tunnel open while it runs, \
         by running /usr/bin/devicectl against it, so Xcode and Instruments list the guest as \

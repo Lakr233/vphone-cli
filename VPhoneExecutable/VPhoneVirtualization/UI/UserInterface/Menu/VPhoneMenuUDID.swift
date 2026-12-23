@@ -6,16 +6,20 @@ import AppKit
 /// for a device it already registered install here. Xcode and devicectl keep
 /// showing the guest's own UDID. See `VPhoneGuestControlDeviceIdentity.swift`.
 extension VPhoneMenuController {
-    func addUDIDItems(to menu: NSMenu) {
-        let set = makeItem("Set UDID…", action: #selector(setUDID), symbol: "person.text.rectangle")
+    func buildUDIDMenu() -> NSMenuItem {
+        let set = makeItem("Set…", action: #selector(setUDID), symbol: "pencil")
         set.isEnabled = false
         setUDIDItem = set
-        menu.addItem(set)
 
-        let reset = makeItem("Reset UDID", action: #selector(resetUDID), symbol: "arrow.counterclockwise")
+        // A key of its own: Chinese resets a sensor and a UDID with different words.
+        let reset = makeItem(
+            String(localized: "udid.menu.reset", defaultValue: "Reset", bundle: VPhoneLocalization.bundle),
+            action: #selector(resetUDID),
+            symbol: "arrow.counterclockwise",
+        )
         reset.isEnabled = false
         resetUDIDItem = reset
-        menu.addItem(reset)
+        return makeSubmenu("UDID", symbol: "person.text.rectangle", [[set, reset]])
     }
 
     func updateUDIDAvailability(available: Bool) {

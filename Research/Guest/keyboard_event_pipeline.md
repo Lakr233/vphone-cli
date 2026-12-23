@@ -321,4 +321,4 @@ mode nor SkyLight's per-connection `SLSSetSymbolicHotKeyEnabledForConnection`
 lets Space reach vphone-vm (only Control's flags change arrives). Only switching
 the hot key off system-wide does, which can leave the Mac without it after a
 crash, so it is not done. Switch the guest's input source with 🌐 or Device ›
-Switch Guest Input Source.
+Input › Switch Input Source.

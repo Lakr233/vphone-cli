@@ -50,8 +50,8 @@ struct VPhoneHomePodUserDefault: Identifiable, Equatable {
             guard let number = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")) else {
                 throw VPhoneHomePodDefaultsError("The number is outside the supported range.")
             }
-            if let rangeMin, number < rangeMin { throw VPhoneHomePodDefaultsError("The value is below the minimum of \(rangeMin).") }
-            if let rangeMax, number > rangeMax { throw VPhoneHomePodDefaultsError("The value is above the maximum of \(rangeMax).") }
+            if let rangeMin, number < rangeMin { throw VPhoneHomePodDefaultsError("The value is below the minimum of \(String(describing: rangeMin)).") }
+            if let rangeMax, number > rangeMax { throw VPhoneHomePodDefaultsError("The value is above the maximum of \(String(describing: rangeMax)).") }
         }
         return value
     }
@@ -106,7 +106,7 @@ struct VPhoneHomePodUserDefault: Identifiable, Equatable {
 
 struct VPhoneHomePodDefaultsError: Error, CustomStringConvertible {
     let description: String
-    init(_ description: String) { self.description = description }
+    init(_ message: String.LocalizationValue) { description = VPhoneLocalization.string(message) }
 }
 
 @MainActor
@@ -190,13 +190,14 @@ final class VPhoneHomePodDefaultsModel {
                     : current.isModified && (try? current.validated(current.currentValue)) == requested
                 if matches {
                     drafts.removeValue(forKey: entry.id)
-                    status = reset ? "Reset \(entry.id)." : "Saved \(entry.id)."
+                    status = reset ? VPhoneLocalization.string("Reset \(entry.id).") : VPhoneLocalization.string("Saved \(entry.id).")
                     return
                 }
             }
             throw VPhoneHomePodDefaultsError("SoundBoard has not reported the requested change. Refresh to check its current value.")
         } catch {
-            self.error = submitted ? "Change submitted, but could not confirm it: \(error)" : String(describing: error)
+            let reason = String(describing: error)
+            self.error = submitted ? VPhoneLocalization.string("Change submitted, but could not confirm it: \(reason)") : reason
         }
     }
 
