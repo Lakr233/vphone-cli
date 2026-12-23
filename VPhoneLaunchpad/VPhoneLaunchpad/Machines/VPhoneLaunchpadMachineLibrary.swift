@@ -112,7 +112,7 @@ final class VPhoneLaunchpadMachineLibrary {
     func state(of machine: Path) -> RunState {
         // The machine, or the temporary machine a template is built in.
         if let creation = creation(for: machine), creation.isRunning, let step = creation.current {
-            return .busy(step.title)
+            return .busy(step.activity)
         }
         if let activity = activities[machine] {
             return .busy(activity)

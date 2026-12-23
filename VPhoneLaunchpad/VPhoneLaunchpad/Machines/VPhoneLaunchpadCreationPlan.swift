@@ -46,7 +46,7 @@ nonisolated enum VPhoneLaunchpadCreationStep: Int, CaseIterable, Identifiable, C
         switch self {
         case .findTemplate: String(localized: "Find template")
         case .create: String(localized: "Create machine")
-        case .prepare: String(localized: "Prepare firmware")
+        case .prepare: String(localized: "Download and prepare firmware")
         case .patch: String(localized: "Patch boot chain")
         case .bootDFU: String(localized: "Boot into DFU")
         case .waitDFU: String(localized: "Wait for DFU")
@@ -61,6 +61,30 @@ nonisolated enum VPhoneLaunchpadCreationStep: Int, CaseIterable, Identifiable, C
         case .firstBoot: String(localized: "First boot")
         case .installBootstrap: String(localized: "Install bootstrap")
         case .installBootstrapPackages: String(localized: "Install bootstrap packages")
+        }
+    }
+
+    /// The step as it runs, in the words of a machine's state, which has a
+    /// narrow row in the inspector.
+    var activity: String {
+        switch self {
+        case .findTemplate: String(localized: "Finding template…")
+        case .create: String(localized: "Creating machine…")
+        case .prepare: String(localized: "Preparing firmware…")
+        case .patch: String(localized: "Patching boot chain…")
+        case .bootDFU: String(localized: "Booting into DFU…")
+        case .waitDFU: String(localized: "Waiting for DFU…")
+        case .restore: String(localized: "Restoring…")
+        case .stopDFU: String(localized: "Stopping machine…")
+        case .installCFW: String(localized: "Installing custom firmware…")
+        case .trimTemplate: String(localized: "Trimming system files…")
+        case .setUpTemplate: String(localized: "Setting up and slimming…")
+        case .adoptTemplate: String(localized: "Saving template…")
+        case .cloneTemplate: String(localized: "Creating from template…")
+        case .applyGuestPatches: String(localized: "Applying guest patches…")
+        case .firstBoot: String(localized: "Starting for the first time…")
+        case .installBootstrap: String(localized: "Installing bootstrap…")
+        case .installBootstrapPackages: String(localized: "Installing bootstrap packages…")
         }
     }
 

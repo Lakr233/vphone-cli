@@ -27,8 +27,8 @@ final class VPhoneLaunchpadMaintenanceRun {
         /// The machine's state while it runs.
         var activity: String {
             switch self {
-            case .installCustomFirmware: String(localized: "Installing firmware…")
-            case .updateGuestEnvironment: String(localized: "Updating guest…")
+            case .installCustomFirmware: String(localized: "Installing custom firmware…")
+            case .updateGuestEnvironment: String(localized: "Updating guest environment…")
             case .updateKernel: String(localized: "Updating kernel…")
             }
         }
