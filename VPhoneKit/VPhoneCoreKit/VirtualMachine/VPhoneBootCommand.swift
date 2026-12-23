@@ -819,18 +819,16 @@ public enum VPhoneHypervisorBootPlanner {
             throw Error.prebootStagingFailed("\(store) is not an APFS physical store")
         }
 
-        let listResult = try VPhoneProcessRunner.runCapturing(
-            URL(fileURLWithPath: "/usr/sbin/diskutil"),
-            ["apfs", "list", "-plist", container],
-        )
-        guard listResult.succeeded else {
-            throw Error.prebootStagingFailed("diskutil apfs list failed for \(container)")
+        let prebootDevice = try VPhoneGuestDiskLayout.prebootVolume(ofContainer: container, physicalStore: store) {
+            let listResult = try VPhoneProcessRunner.runCapturing(
+                URL(fileURLWithPath: "/usr/sbin/diskutil"),
+                ["apfs", "list", "-plist", container],
+            )
+            guard listResult.succeeded else {
+                throw Error.prebootStagingFailed("diskutil apfs list failed for \(container)")
+            }
+            return Data(listResult.stdout.utf8)
         }
-        let prebootDevice = try VPhoneGuestDiskLayout.prebootVolume(
-            fromAPFSList: Data(listResult.stdout.utf8),
-            container: container,
-            physicalStore: store,
-        )
 
         let mountResult = try VPhoneProcessRunner.runCapturing(
             URL(fileURLWithPath: "/usr/sbin/diskutil"),

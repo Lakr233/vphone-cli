@@ -151,8 +151,9 @@ enum VPhoneMachineTemplateTrimmer {
         else {
             throw VPhoneSystemTrimError.layout("\(store) is not an APFS physical store")
         }
-        let list = try tool("/usr/sbin/diskutil", ["apfs", "list", "-plist", container])
-        let system = try VPhoneGuestDiskLayout.systemVolume(fromAPFSList: Data(list.utf8), container: container, physicalStore: store)
+        let system = try VPhoneGuestDiskLayout.systemVolume(ofContainer: container, physicalStore: store) {
+            try Data(tool("/usr/sbin/diskutil", ["apfs", "list", "-plist", container]).utf8)
+        }
 
         _ = try tool("/usr/sbin/diskutil", [
             "mount", "-mountOptions", "nosuid,nodev,noowners,nobrowse", "-mountPoint", mountPoint.path, system,
