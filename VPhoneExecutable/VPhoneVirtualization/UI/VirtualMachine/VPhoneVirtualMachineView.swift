@@ -290,37 +290,44 @@ class VPhoneVirtualMachineView: NSView {
     // MARK: - Keyboard Forwarding
 
     override func keyDown(with event: NSEvent) {
-        guard let hv = hypervisorBackend, hardwareKeyboardEnabled, !isGuestPaused else { return }
-        if let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: event.keyCode) {
-            hv.sendKey(evdevCode: code, down: true)
-        }
+        guard hardwareKeyboardEnabled, !isGuestPaused else { return }
+        send(guestKeyboard.press(event.keyCode, isRepeat: event.isARepeat))
     }
 
     override func keyUp(with event: NSEvent) {
-        guard let hv = hypervisorBackend, hardwareKeyboardEnabled else { return }
-        if let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: event.keyCode) {
-            hv.sendKey(evdevCode: code, down: false)
-        }
+        send(guestKeyboard.release(event.keyCode))
     }
 
     override func flagsChanged(with event: NSEvent) {
-        guard let hv = hypervisorBackend, hardwareKeyboardEnabled else { return }
-        guard let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: event.keyCode) else { return }
-        let pressed: Bool = switch event.keyCode {
-        case 0x38, 0x3C: event.modifierFlags.contains(.shift)
-        case 0x3B, 0x3E: event.modifierFlags.contains(.control)
-        case 0x3A, 0x3D: event.modifierFlags.contains(.option)
-        case 0x37, 0x36: event.modifierFlags.contains(.command)
-        case 0x39: event.modifierFlags.contains(.capsLock)
-        default: false
+        guard hardwareKeyboardEnabled else { return }
+        let keyCode = event.keyCode
+        send(guestKeyboard.changeModifier(keyCode, flags: event.modifierFlags.rawValue, acceptsPresses: !isGuestPaused))
+        if keyCode == VPhoneGuestKeyboard.capsLockKeyCode {
+            DispatchQueue.main.asyncAfter(deadline: .now() + VPhoneGuestKeyboard.capsLockHold) { [weak self] in
+                self?.releaseCapsLock()
+            }
         }
-        if isGuestPaused, pressed { return }
-        hv.sendKey(evdevCode: code, down: pressed)
     }
 
+    private func releaseCapsLock() {
+        send(guestKeyboard.release(VPhoneGuestKeyboard.capsLockKeyCode))
+    }
+
+    /// Lets go of every key the guest still holds. The Mac sends a release only
+    /// to the window with the focus, so the window calls this when it loses it.
+    func releaseHeldKeys() {
+        send(guestKeyboard.releaseAll())
+    }
+
+    private func send(_ events: [VPhoneGuestKeyboard.Event]) {
+        for event in events {
+            hypervisorBackend?.sendKey(evdevCode: event.code, down: event.isDown)
+        }
+    }
 
     // MARK: - Interaction State
 
+    private var guestKeyboard = VPhoneGuestKeyboard()
     var pointerButtons = 0
     var clipboardSync: VPhoneClipboardSync?
     var enclosingDisplayRotation: CGFloat?

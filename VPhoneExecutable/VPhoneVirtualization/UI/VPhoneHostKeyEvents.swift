@@ -6,7 +6,7 @@ import Foundation
 /// Key presses replayed as the Mac would deliver them to the VM window: the
 /// modifiers as flags-changed events, the key as a key-down and key-up. Each
 /// goes through `VPhoneApplication.takeKeyEvent(_:view:)` and, unless that
-/// keeps it, to the VM view's own key handling and the virtual USB keyboard —
+/// keeps it, to the VM view's own key handling and the virtual keyboard —
 /// the path a real keyboard takes — so the automation socket can check what
 /// reaches the guest from the Mac side.
 ///
@@ -28,14 +28,23 @@ enum VPhoneHostKeyEvents {
         }
     }
 
-    /// Modifier names, their `kVK_*` code and flag, in press order.
-    private static let modifiers: [(names: [String], keyCode: UInt16, flag: NSEvent.ModifierFlags)] = [
-        (["fn", "globe"], 0x3F, .function),
-        (["ctrl", "control"], 0x3B, .control),
-        (["opt", "option", "alt"], 0x3A, .option),
-        (["shift"], 0x38, .shift),
-        (["cmd", "command"], 0x37, .command),
+    /// Modifier names, their `kVK_*` code, flag and the bit that tells the left
+    /// key from the right one (`NX_DEVICE*KEYMASK`), in press order.
+    private static let modifiers: [(names: [String], keyCode: UInt16, flag: NSEvent.ModifierFlags, side: UInt)] = [
+        (["fn", "globe"], 0x3F, .function, 0),
+        (["ctrl", "control"], 0x3B, .control, 0x0001),
+        (["opt", "option", "alt"], 0x3A, .option, 0x0020),
+        (["shift"], 0x38, .shift, 0x0002),
+        (["cmd", "command"], 0x37, .command, 0x0008),
+        (["rctrl"], 0x3E, .control, 0x2000),
+        (["ropt"], 0x3D, .option, 0x0040),
+        (["rshift"], 0x3C, .shift, 0x0004),
+        (["rcmd"], 0x36, .command, 0x0010),
     ]
+
+    /// Caps Lock as this file last left it. The Mac reports each press of the
+    /// key as one flags change, on or off.
+    private static var isCapsLockOn = false
 
     private static let keys: [String: UInt16] = {
         var keys: [String: UInt16] = [
@@ -56,18 +65,24 @@ enum VPhoneHostKeyEvents {
         return keys
     }()
 
-    /// Presses a combination such as `ctrl+space`, `cmd+shift+3`, `fn` or
-    /// `vk:0x66`, and releases it.
-    static func press(_ combination: String, in view: NSView) async throws {
+    /// Presses a combination such as `ctrl+space`, `cmd+shift+3`, `rshift+a`,
+    /// `fn`, `capslock` or `vk:0x66`, and releases it after `hold`.
+    static func press(_ combination: String, hold: Duration = .milliseconds(60), in view: NSView) async throws {
         guard let window = view.window else { throw Error.noWindow }
         let parts = combination.lowercased().split(separator: "+").map { String($0).trimmingCharacters(in: .whitespaces) }
 
-        var held: [(keyCode: UInt16, flag: NSEvent.ModifierFlags)] = []
+        if parts == ["capslock"] {
+            isCapsLockOn.toggle()
+            send(.flagsChanged, keyCode: 0x39, flags: isCapsLockOn ? .capsLock : [], in: window)
+            return
+        }
+
+        var held: [(keyCode: UInt16, flag: NSEvent.ModifierFlags, side: UInt)] = []
         var key: UInt16?
         // Modifiers alone (`fn`, `ctrl+shift`) are pressed and released with no key.
         for part in parts {
             if let modifier = modifiers.first(where: { $0.names.contains(part) }) {
-                held.append((modifier.keyCode, modifier.flag))
+                held.append((modifier.keyCode, modifier.flag, modifier.side))
             } else if part.hasPrefix("vk:"), let code = UInt16(part.dropFirst(3).replacingOccurrences(of: "0x", with: ""), radix: 16) {
                 key = code
             } else if let code = keys[part] {
@@ -78,23 +93,32 @@ enum VPhoneHostKeyEvents {
         }
 
         var flags: NSEvent.ModifierFlags = []
-        for modifier in held {
-            flags.insert(modifier.flag)
+        for (index, modifier) in held.enumerated() {
+            flags = Self.flags(of: held[...index])
             send(.flagsChanged, keyCode: modifier.keyCode, flags: flags, in: window)
             try await Task.sleep(for: .milliseconds(30))
         }
         if let key {
             send(.keyDown, keyCode: key, flags: flags, in: window)
-            try await Task.sleep(for: .milliseconds(60))
+            try await Task.sleep(for: hold)
             send(.keyUp, keyCode: key, flags: flags, in: window)
             try await Task.sleep(for: .milliseconds(30))
         } else {
-            try await Task.sleep(for: .milliseconds(60))
+            try await Task.sleep(for: hold)
         }
-        for modifier in held.reversed() {
-            flags.remove(modifier.flag)
+        while let modifier = held.popLast() {
+            flags = Self.flags(of: held[...])
             send(.flagsChanged, keyCode: modifier.keyCode, flags: flags, in: window)
             try await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    /// The flags while the modifiers in `held` are down.
+    private static func flags(
+        of held: ArraySlice<(keyCode: UInt16, flag: NSEvent.ModifierFlags, side: UInt)>,
+    ) -> NSEvent.ModifierFlags {
+        held.reduce(into: []) { flags, modifier in
+            flags.formUnion([modifier.flag, NSEvent.ModifierFlags(rawValue: modifier.side)])
         }
     }
 

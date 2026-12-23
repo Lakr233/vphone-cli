@@ -57,6 +57,7 @@ typedef struct vphone_hv_config {
 
     /* Tier-4 additive options (zero-initialized defaults preserve full ABI/source compatibility) */
     bool disable_balloon;     /* Omit VirtIO-balloon (tvOS, HomePod, HomeView, watchOS, visionOS) */
+    bool disable_keyboard;    /* Omit the VirtIO keyboard; a guest with a keyboard hides its on-screen one */
     bool dfu_mode;            /* Boot OpenAVB ROM in DFU mode with dynamic iBEC -> SPTM handoff */
     const char *usb_sock;     /* Optional AF_UNIX socket path for VirtualUSB DFU/Recovery RPC */
     const char *usbmuxd_sock; /* Optional AF_UNIX socket path for user-space usbmuxd bridge */

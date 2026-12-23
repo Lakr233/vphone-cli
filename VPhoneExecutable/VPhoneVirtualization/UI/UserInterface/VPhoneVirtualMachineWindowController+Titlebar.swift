@@ -21,6 +21,8 @@ extension VPhoneVirtualMachineWindowController {
                 MainActor.assumeIsolated {
                     self?.captureView?.setMouseCaptured(false)
                     self?.displayContainer?.frameView.releaseButtons()
+                    self?.captureView?.releaseHeldKeys()
+                    (NSApp as? VPhoneApplication)?.releaseHeldGuestKeys()
                     VPhoneHostHotKeys.shared.resume()
                 }
             })

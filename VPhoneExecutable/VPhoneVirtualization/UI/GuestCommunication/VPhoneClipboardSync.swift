@@ -97,6 +97,12 @@ final class VPhoneClipboardSync {
         }
     }
 
+    /// Changes no clipboard; it goes the way of the other Edit menu keys.
+    func selectAll() {
+        guard let control else { return }
+        Self.sendChord(usage: Self.usageA, to: control)
+    }
+
     // MARK: - Window Focus
 
     /// Takes the guest clipboard as it is now as synced. Called when the
@@ -214,6 +220,7 @@ final class VPhoneClipboardSync {
     // MARK: - Keys
 
     /// Keyboard page (0x07) usages.
+    private static let usageA: UInt32 = 0x04
     private static let usageC: UInt32 = 0x06
     private static let usageV: UInt32 = 0x19
     private static let usageX: UInt32 = 0x1B
