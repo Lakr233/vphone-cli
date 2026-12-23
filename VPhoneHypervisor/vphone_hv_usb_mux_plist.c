@@ -3,6 +3,7 @@
 
 #include <arpa/inet.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -362,60 +363,36 @@ void vphone_usb_int_usbmux_handle_plist_request(vphone_usb_t *usb, usbmux_client
         return;
     }
 
-    if (strcmp(msg_type, "ReadPairRecord") == 0) {
+    bool read_record = strcmp(msg_type, "ReadPairRecord") == 0;
+    bool save_record = strcmp(msg_type, "SavePairRecord") == 0;
+    bool delete_record = strcmp(msg_type, "DeletePairRecord") == 0;
+    if (read_record || save_record || delete_record) {
         char pair_id[128];
-        if (!plist_extract_string(xml, "PairRecordID", pair_id, sizeof(pair_id))) {
-            pthread_mutex_lock(&usb->lock);
-            if (cli->active && cli->fd == cfd) {
-                vphone_usb_int_usbmux_client_queue_result_locked(cli, tag, USBMUX_RESULT_BADCOMMAND);
-            }
-            pthread_mutex_unlock(&usb->lock);
-            return;
+        char path[PATH_MAX];
+        bool valid = vphone_usb_int_pair_records_allowed(cfd) &&
+                     plist_extract_string(xml, "PairRecordID", pair_id, sizeof(pair_id)) &&
+                     vphone_usb_int_pair_record_path(usb, pair_id, path, sizeof(path));
+        int result = USBMUX_RESULT_BADCOMMAND;
+        char *record = NULL;
+        if (valid && save_record) {
+            if (vphone_usb_int_pair_record_save(path, xml)) result = USBMUX_RESULT_OK;
+        } else if (valid && delete_record) {
+            if (vphone_usb_int_pair_record_delete(path)) result = USBMUX_RESULT_OK;
+        } else if (valid) {
+            record = vphone_usb_int_pair_record_load(path);
+            result = 2; /* ENOENT */
         }
-        pthread_mutex_lock(&usb->lock);
-        bool sent = false;
-        for (int i = 0; i < USBMUX_MAX_PAIR_RECORDS; i++) {
-            if (usb->pair_records[i].used &&
-                strcmp(usb->pair_records[i].udid, pair_id) == 0) {
-                char *copy = (char *)malloc(usb->pair_records[i].len + 1U);
-                if (copy) {
-                    memcpy(copy, usb->pair_records[i].data, usb->pair_records[i].len);
-                    copy[usb->pair_records[i].len] = '\0';
-                    if (cli->active && cli->fd == cfd) {
-                        (void)usbmux_client_queue_plist_locked(cli, tag, copy);
-                    }
-                    free(copy);
-                    sent = true;
-                }
-                break;
-            }
-        }
-        if (!sent && cli->active && cli->fd == cfd) {
-            vphone_usb_int_usbmux_client_queue_result_locked(cli, tag, 2); /* ENOENT */
-        }
-        pthread_mutex_unlock(&usb->lock);
-        return;
-    }
 
-    if (strcmp(msg_type, "DeletePairRecord") == 0) {
-        char pair_id[128];
-        bool has_id = plist_extract_string(xml, "PairRecordID", pair_id, sizeof(pair_id));
         pthread_mutex_lock(&usb->lock);
-        if (has_id) {
-            for (int i = 0; i < USBMUX_MAX_PAIR_RECORDS; i++) {
-                if (usb->pair_records[i].used &&
-                    strcmp(usb->pair_records[i].udid, pair_id) == 0) {
-                    free(usb->pair_records[i].data);
-                    usb->pair_records[i].data = NULL;
-                    usb->pair_records[i].len = 0;
-                    usb->pair_records[i].used = false;
-                }
+        if (cli->active && cli->fd == cfd) {
+            if (record) {
+                (void)usbmux_client_queue_plist_locked(cli, tag, record);
+            } else {
+                vphone_usb_int_usbmux_client_queue_result_locked(cli, tag, result);
             }
         }
-        if (cli->active && cli->fd == cfd) {
-            vphone_usb_int_usbmux_client_queue_result_locked(cli, tag, USBMUX_RESULT_OK);
-        }
         pthread_mutex_unlock(&usb->lock);
+        free(record);
         return;
     }
 

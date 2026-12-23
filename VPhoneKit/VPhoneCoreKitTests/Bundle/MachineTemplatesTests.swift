@@ -31,7 +31,7 @@ struct MachineTemplatesTests {
         )
     }
 
-    /// A stopped machine with the files a created one has.
+    /// A stopped machine with the files a created one has, and a pair record.
     @discardableResult
     private func makeMachine(_ name: String, in fixture: Fixture, library: VPhoneLibrary? = nil) throws -> VPhoneBundle {
         let bundle = try VPhoneBundleOperations.create(
@@ -44,6 +44,9 @@ struct MachineTemplatesTests {
         try Data([1, 2, 3]).write(to: bundle.url.appendingPathComponent("nvram.bin"))
         try Data([4]).write(to: bundle.url.appendingPathComponent("udid-prediction.txt"))
         try Data().write(to: bundle.url.appendingPathComponent("vphone.sock"))
+        let records = bundle.url.appendingPathComponent("PairRecords")
+        try FileManager.default.createDirectory(at: records, withIntermediateDirectories: true)
+        try Data([6]).write(to: records.appendingPathComponent("0000FE01AA.plist"))
         let manifest = bundle.manifest.updating(
             machineIdentifier: Data([9, 9]),
             networkConfig: bundle.manifest.networkConfig.with(
@@ -90,8 +93,9 @@ struct MachineTemplatesTests {
         #expect(template.record.frozenAt != nil)
         #expect(!exists(source.url))
         #expect(try Data(contentsOf: template.url.appendingPathComponent("Disk.img")) == disk)
-        // The stopped machine's stale socket does not travel.
+        // The stopped machine's stale socket and pair records do not travel.
         #expect(!exists(template.url.appendingPathComponent("vphone.sock")))
+        #expect(!exists(template.url.appendingPathComponent("PairRecords")))
 
         // Gone from every listing of machines, present in the template listing.
         #expect(try fixture.library.bundles().isEmpty)
@@ -201,6 +205,7 @@ struct MachineTemplatesTests {
         #expect(template.record.steps.snapshotDeleted)
         #expect(!exists(build.stagingURL))
         #expect(!exists(template.url.appendingPathComponent("vphone.sock")))
+        #expect(!exists(template.url.appendingPathComponent("PairRecords")))
         listing = try VPhoneMachineTemplates.list(in: fixture.library)
         #expect(listing.templates.map(\.identifier) == [key.identifier])
         #expect(listing.staging.isEmpty)

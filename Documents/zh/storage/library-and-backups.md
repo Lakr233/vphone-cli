@@ -20,11 +20,12 @@ vphone-cli vm import myphone.tzst --name restored
 | 普通 `vm clone` | 相同的机器标识符和 MAC 地址 | 备份。不能与原虚拟机同时运行。 |
 | `vm clone --new-identity` | 新的机器标识符（ECID），因而也有新的 UDID；首次启动时获得新的 MAC 地址 | 可与原虚拟机同时运行的第二台设备 |
 
+克隆和导出都不包含与 `ideviceinstaller` 等 lockdown 工具的配对，因为其中有私钥。使用这些工具前，请解锁副本并再次信任这台 Mac。
+
 使用 `--new-identity` 的副本：
 
 - 会清除固定 IPv4 地址、端口转发和手动指定的 mDNS 名称，因为它们会与原虚拟机冲突。由 `--mdns on` 根据原虚拟机名称生成的 mDNS 名称会像重命名时一样跟随新名称。如有需要，请用 `vm config` 重新设置。
 - 保留原虚拟机的数据、App 和设置；不需要重新恢复。
-- 需要你解锁它并再次信任这台 Mac，之后 `ideviceinstaller` 等 lockdown 工具才能使用。
 - 在 APFS 上与原虚拟机共享磁盘块，只保存自己改动的部分，首次启动几次后约为 0.35 GB；不过 `du` 和访达会把每台都按完整大小计算。
 
 > [!WARNING]

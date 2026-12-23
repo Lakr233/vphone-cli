@@ -350,9 +350,6 @@ void vphone_usb_destroy(vphone_usb_t *usb) {
 
     pthread_mutex_lock(&usb->lock);
     free_pending_events_locked(usb);
-    for (int i = 0; i < USBMUX_MAX_PAIR_RECORDS; i++) {
-        free(usb->pair_records[i].data);
-    }
     pthread_mutex_unlock(&usb->lock);
 
     for (uint32_t i = 0; i < USB_MAX_EP_SLOTS; i++) {
