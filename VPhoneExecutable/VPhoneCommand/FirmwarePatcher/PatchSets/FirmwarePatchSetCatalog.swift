@@ -388,7 +388,7 @@ public enum FirmwarePatchSetCatalog {
         patchSets: bundledReferences,
         selection: .block(
             manualOnlyPatches
-                .subtracting([FirmwareGuestSystemPatchSet.tvOTAUserland, FirmwareGuestSystemPatchSet.tvSetupDisplayLookup, FirmwareGuestSystemPatchSet.tvSetupFocus, FirmwareGuestSystemPatchSet.tvLocalActivation])
+                .subtracting([FirmwareGuestSystemPatchSet.tvOTAUserland, FirmwareGuestSystemPatchSet.tvSetupDisplayLookup, FirmwareGuestSystemPatchSet.tvSetupFocus, FirmwareGuestSystemPatchSet.tvLocalActivation, FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass])
                 .union(tvOSBlockedPatches.subtracting(["system-extensions-boot-gpu_bundle"]).subtracting(tvOS27UserlandPatches)),
         ),
     )
@@ -557,6 +557,7 @@ public enum FirmwarePatchSetCatalog {
         "system-vphoned-boot-install", "system-launchd_cache_loader-boot-unsecure_cache_gate",
         "system-seputil-boot-gigalocker_uuid", "system-gigalocker-boot-rename",
         "system-extensions-boot-gpu_bundle", FirmwareGuestSystemPatchSet.visionOSNonfatalServices,
+        FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass,
     ]
 
     public static let visionOSDeviceTreePatches: Set<String> = [

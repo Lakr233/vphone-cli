@@ -2,7 +2,8 @@
 # vphone-tier: build
 set -euo pipefail
 
-root="$(cd "${0:a:h}/../../.." && pwd)"
+build_scripts="${0:a:h}"
+root="$(cd "$build_scripts/../../.." && pwd)"
 configuration="${CONFIGURATION:?}"
 bundle="${TARGET_BUILD_DIR:?}/${FULL_PRODUCT_NAME:?}"
 macos="$bundle/Contents/MacOS"
@@ -15,105 +16,28 @@ frameworks="$bundle/Contents/Frameworks"
 guest="$resources/guest-resources"
 location_app="$bundle/Contents/Helpers/VPhoneLocation.app"
 
-# Build prefix mapping list for a nested project so its shared SourcePackages
-# (if any) maps to /^spm, its DerivedData maps to /^dd, the repo root maps to
-# /^wt, and any extra caller mappings are kept.
-nested_prefix_mappings() {
-    local dd="$1"
-    local outer="${2:-}"
-    local -a mappings=()
-    if [[ -n "${VPHONE_CLONED_SOURCE_PACKAGES_PATH:-}" ]]; then
-        mappings+=("${VPHONE_CLONED_SOURCE_PACKAGES_PATH}=/^spm")
-    fi
-    if [[ -n "$dd" ]]; then
-        mappings+=("${dd}=/^dd")
-    fi
-    mappings+=("${root}=/^wt")
-    local tok
-    for tok in ${=outer}; do
-        if [[ "$tok" == *'=/^spm' || "$tok" == *'=/^dd' || "$tok" == "${root}=/^wt" ]]; then
-            continue
-        fi
-        mappings+=("$tok")
-    done
-    print -r -- "${(j: :)mappings}"
-}
-
-# Xcode exports the bundle target's SDK and package paths to build phases. Nested
-# xcodebuild must resolve each project's own graph, especially the iOS daemon.
+# Nested projects build through one script, so each gets the same cache and
+# package settings. The first argument is the folder with its products.
 build_project() {
-    local dd=""
-    local i=1
-    while (( i <= $# )); do
-        if [[ "${argv[i]}" == "-derivedDataPath" ]] && (( i < $# )); then
-            dd="${argv[i+1]}"
-            (( i += 2 ))
-            continue
-        fi
-        (( ++i ))
-    done
-
-    local -a extra_flags=()
-    if [[ -n "${VPHONE_CLONED_SOURCE_PACKAGES_PATH:-}" ]]; then
-        extra_flags+=(-clonedSourcePackagesDirPath "$VPHONE_CLONED_SOURCE_PACKAGES_PATH" -onlyUsePackageVersionsFromResolvedFile)
-    fi
-    if [[ -n "${VPHONE_PACKAGE_CACHE_PATH:-}" ]]; then
-        extra_flags+=(-packageCachePath "$VPHONE_PACKAGE_CACHE_PATH")
-    fi
-    if [[ -n "${VPHONE_XCODE_JOBS:-}" ]]; then
-        extra_flags+=(-jobs "$VPHONE_XCODE_JOBS")
-    fi
-
-    local -a extra_settings=()
-    local setting value
-    for setting in \
-        COMPILATION_CACHE_ENABLE_CACHING \
-        COMPILATION_CACHE_CAS_PATH \
-        COMPILATION_CACHE_LIMIT_SIZE \
-        COMPILATION_CACHE_LIMIT_PERCENT \
-        COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS \
-        SWIFT_ENABLE_PREFIX_MAPPING \
-        SWIFT_ENABLE_PROJECT_PREFIX_MAPPING \
-        CLANG_ENABLE_PREFIX_MAPPING \
-        CLANG_ENABLE_PROJECT_PREFIX_MAPPING \
-        COMPILER_INDEX_STORE_ENABLE \
-        INDEX_ENABLE_DATA_STORE \
-        GCC_GENERATE_DEBUGGING_SYMBOLS
-    do
-        value="${(P)setting:-}"
-        if [[ -n "$value" ]]; then
-            extra_settings+=("${setting}=${value}")
-        fi
-    done
-
-    if [[ "${SWIFT_ENABLE_PREFIX_MAPPING:-}" == "YES" ]]; then
-        extra_settings+=("SWIFT_OTHER_PREFIX_MAPPINGS=$(nested_prefix_mappings "$dd" "${SWIFT_OTHER_PREFIX_MAPPINGS:-}")")
-    fi
-    if [[ "${CLANG_ENABLE_PREFIX_MAPPING:-}" == "YES" ]]; then
-        extra_settings+=("CLANG_OTHER_PREFIX_MAPPINGS=$(nested_prefix_mappings "$dd" "${CLANG_OTHER_PREFIX_MAPPINGS:-}")")
-    fi
-
-    /usr/bin/env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" \
-        PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-        ${DEVELOPER_DIR:+"DEVELOPER_DIR=$DEVELOPER_DIR"} \
-        ${SWIFTPM_NETRC_DATA:+"SWIFTPM_NETRC_DATA=$SWIFTPM_NETRC_DATA"} \
-        ${SWIFTPM_MIRROR_CONFIG:+"SWIFTPM_MIRROR_CONFIG=$SWIFTPM_MIRROR_CONFIG"} \
-        /usr/bin/xcodebuild -hideShellScriptEnvironment "${extra_flags[@]}" "$@" "${extra_settings[@]}"
+    "${build_scripts:?}/NestedXcodebuild.sh" --products "$@"
 }
 
-build_project -project "$root/VPhoneExecutable/VPhoneCommand/VPhoneRestore/VPhoneRestore.xcodeproj" \
+build_project "$root/.build/XcodeRestore/Build/Products/$configuration" \
+    -project "$root/VPhoneExecutable/VPhoneCommand/VPhoneRestore/VPhoneRestore.xcodeproj" \
     -scheme VPhoneRestore -configuration "$configuration" \
     -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath "$root/.build/XcodeRestore" CODE_SIGNING_ALLOWED=NO build
 
-build_project -project "$root/VPhoneExecutable/VPhoneCommand/VPhoneCommand.xcodeproj" \
+build_project "$root/.build/XcodeCommand/Build/Products/$configuration" \
+    -project "$root/VPhoneExecutable/VPhoneCommand/VPhoneCommand.xcodeproj" \
     -scheme VPhoneCommand -configuration "$configuration" \
     -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath "$root/.build/XcodeCommand" CODE_SIGNING_ALLOWED=NO build
 
 # Select the device SDK and product suffix explicitly so SwiftPM paths stay iOS
 # even when Xcode only offers host destinations without a simulator runtime.
-build_project -project "$root/VPhoneDaemon/VPhoneDaemon.xcodeproj" \
+build_project "$root/.build/XcodeDaemon/Build/Products/$configuration-iphoneos" \
+    -project "$root/VPhoneDaemon/VPhoneDaemon.xcodeproj" \
     -scheme vphoned -configuration "$configuration" \
     -sdk iphoneos \
     -derivedDataPath "$root/.build/XcodeDaemon" \
@@ -137,7 +61,8 @@ if ! /usr/bin/grep -q 'arm64-tvos' "$tvos_frameworks/IOKit.framework/IOKit.tbd" 
     print -u2 -- "Could not target the iPhoneOS SDK's IOKit.tbd at tvOS"
     exit 1
 fi
-build_project -project "$root/VPhoneDaemon/VPhoneDaemon.xcodeproj" \
+build_project "$root/.build/XcodeDaemon/Build/Products/$configuration-appletvos" \
+    -project "$root/VPhoneDaemon/VPhoneDaemon.xcodeproj" \
     -scheme vphoned -configuration "$configuration" \
     -sdk appletvos \
     -derivedDataPath "$root/.build/XcodeDaemon" \

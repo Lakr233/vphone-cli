@@ -14,11 +14,36 @@
 #include <unistd.h>
 
 /* ---- VirtIO-vsock Backend ---- */
-void vphone_pci_int_vsock_close_conn_locked(vsock_conn_t *c) {
+void vphone_pci_int_vsock_log_flush(const vsock_credit_log_t *logs, uint32_t count) {
+    for (uint32_t i = 0U; i < count; i++) {
+        const vsock_credit_log_t *l = &logs[i];
+        if (l->requesting) {
+            fprintf(stderr, "[vsock] requesting credit port=%u:%u tx=%u fwd=%u alloc=%u\n",
+                    l->peer_port, l->local_port, l->tx_cnt, l->peer_fwd_cnt, l->peer_buf_alloc);
+        } else {
+            fprintf(stderr, "[vsock] credit port=%u:%u tx=%u fwd=%u alloc=%u requests=%u piggyback=%u\n",
+                    l->peer_port, l->local_port, l->tx_cnt, l->peer_fwd_cnt, l->peer_buf_alloc,
+                    l->credit_requests, l->piggyback_updates);
+        }
+    }
+}
+
+bool vphone_pci_int_vsock_close_conn_locked(vsock_conn_t *c, vsock_credit_log_t *log_out) {
+    bool logged = false;
     if (c->active && !c->is_loopback && (c->credit_requests || c->tx_cnt >= 512U * 1024U)) {
-        fprintf(stderr, "[vsock] credit port=%u:%u tx=%u fwd=%u alloc=%u requests=%u piggyback=%u\n",
-                c->peer_port, c->local_port, c->tx_cnt, c->peer_fwd_cnt, c->peer_buf_alloc,
-                c->credit_requests, c->piggyback_updates);
+        if (log_out) {
+            *log_out = (vsock_credit_log_t){
+                .requesting = false,
+                .peer_port = c->peer_port,
+                .local_port = c->local_port,
+                .tx_cnt = c->tx_cnt,
+                .peer_fwd_cnt = c->peer_fwd_cnt,
+                .peer_buf_alloc = c->peer_buf_alloc,
+                .credit_requests = c->credit_requests,
+                .piggyback_updates = c->piggyback_updates,
+            };
+            logged = true;
+        }
     }
     if (c->active && c->fd >= 0) { close(c->fd); c->fd = -1; }
     free(c->out_buf);
@@ -30,6 +55,13 @@ void vphone_pci_int_vsock_close_conn_locked(vsock_conn_t *c) {
     c->credit_requests = 0U;
     c->piggyback_updates = 0U;
     c->active = false;
+    return logged;
+}
+
+static void vsock_record_close_log(vsock_conn_t *c, vsock_credit_log_t *logs, uint32_t *nlog, uint32_t max_logs) {
+    vsock_credit_log_t entry;
+    if (vphone_pci_int_vsock_close_conn_locked(c, &entry) && logs && nlog && *nlog < max_logs)
+        logs[(*nlog)++] = entry;
 }
 
 static bool vsock_enqueue_out_locked(vsock_conn_t *c, const uint8_t *data, uint32_t len) {
@@ -152,6 +184,7 @@ static void *vsock_worker_main(void *arg) {
         int conn_idx[VSOCK_MAX_CONNS + VSOCK_MAX_LISTENERS + 2];
         nfds_t nfds = 0;
         pending_irq_t ready_irqs[VSOCK_MAX_CONNS]; uint32_t ready_nirq = 0;
+        vsock_credit_log_t ready_logs[VSOCK_MAX_CONNS]; uint32_t ready_nlog = 0;
         pthread_mutex_lock(&dev->lock);
         if (dev->u.vsock.stop) { pthread_mutex_unlock(&dev->lock); break; }
         pfds[nfds] = (struct pollfd){ .fd = dev->u.vsock.wakeup_pipe[0], .events = POLLIN }; conn_idx[nfds++] = -1;
@@ -178,7 +211,7 @@ static void *vsock_worker_main(void *arg) {
                                                 ready_irqs, &ready_nirq, VSOCK_MAX_CONNS);
                         rx_ready = vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[0]);
                     }
-                    vphone_pci_int_vsock_close_conn_locked(c);
+                    vsock_record_close_log(c, ready_logs, &ready_nlog, VSOCK_MAX_CONNS);
                 } else {
                     uint64_t rem = deadline_ms - now_ms;
                     int rem_ms = (rem > (uint64_t)INT_MAX) ? INT_MAX : (int)rem;
@@ -211,12 +244,15 @@ static void *vsock_worker_main(void *arg) {
             }
         }
         pthread_mutex_unlock(&dev->lock);
+        if (ready_nlog > 0U) vphone_pci_int_vsock_log_flush(ready_logs, ready_nlog);
         if (ready_nirq > 0U) vphone_pci_int_dispatch_irqs(dev->bus, ready_irqs, ready_nirq);
         if (poll(pfds, nfds, poll_timeout) <= 0) continue;
         if (pfds[0].revents & POLLIN) { uint8_t d[32]; while (read(dev->u.vsock.wakeup_pipe[0], d, sizeof(d)) > 0) {} }
         if (atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire)) continue;
         pending_irq_t irqs[VSOCK_MAX_CONNS * 2]; uint32_t nirq = 0;
         const uint32_t max_irqs = VSOCK_MAX_CONNS * 2;
+        vsock_credit_log_t logs[VSOCK_MAX_CONNS * 2]; uint32_t nlog = 0;
+        const uint32_t max_logs = VSOCK_MAX_CONNS * 2;
         pthread_mutex_lock(&dev->lock);
         for (nfds_t p = 1; p < nfds; p++) {
             if (!(pfds[p].revents & (POLLIN | POLLOUT | POLLHUP | POLLERR))) continue;
@@ -256,7 +292,7 @@ static void *vsock_worker_main(void *arg) {
                 if (!vsock_flush_out_locked(c)) {
                     vsock_send_reply_locked(dev, c->peer_cid, c->local_cid, c->peer_port, c->local_port,
                                             VSOCK_OP_RST, 0U, vsock_fwd_cnt_locked(c), NULL, 0U, irqs, &nirq, max_irqs);
-                    vphone_pci_int_vsock_close_conn_locked(c);
+                    vsock_record_close_log(c, logs, &nlog, max_logs);
                     continue;
                 }
                 uint32_t fwd = vsock_fwd_cnt_locked(c);
@@ -276,9 +312,16 @@ static void *vsock_worker_main(void *arg) {
                                                     VSOCK_OP_CRED_REQ, 0U, vsock_fwd_cnt_locked(c), NULL, 0U,
                                                     irqs, &nirq, max_irqs)) {
                             c->credit_requested = true;
-                            if (++c->credit_requests == 1U)
-                                fprintf(stderr, "[vsock] requesting credit port=%u:%u tx=%u fwd=%u alloc=%u\n",
-                                        c->peer_port, c->local_port, c->tx_cnt, c->peer_fwd_cnt, c->peer_buf_alloc);
+                            if (++c->credit_requests == 1U && nlog < max_logs) {
+                                logs[nlog++] = (vsock_credit_log_t){
+                                    .requesting = true,
+                                    .peer_port = c->peer_port,
+                                    .local_port = c->local_port,
+                                    .tx_cnt = c->tx_cnt,
+                                    .peer_fwd_cnt = c->peer_fwd_cnt,
+                                    .peer_buf_alloc = c->peer_buf_alloc,
+                                };
+                            }
                         }
                         break;
                     }
@@ -325,7 +368,7 @@ static void *vsock_worker_main(void *arg) {
                             vphone_pci_int_dev_prepare_irq_locked(dev, rxq->msix_vector, 1U, &irq);
                             if (irq.fire) irqs[nirq++] = irq;
                         }
-                        vphone_pci_int_vsock_close_conn_locked(c);
+                        vsock_record_close_log(c, logs, &nlog, max_logs);
                         break;
                     } else {
                         rxq->last_avail_idx = saved_avail;
@@ -335,6 +378,7 @@ static void *vsock_worker_main(void *arg) {
             }
         }
         pthread_mutex_unlock(&dev->lock);
+        if (nlog > 0U) vphone_pci_int_vsock_log_flush(logs, nlog);
         vphone_pci_int_dispatch_irqs(dev->bus, irqs, nirq);
     }
     free(buf);
@@ -345,7 +389,10 @@ void vphone_pci_int_vsock_handle_tx_locked(
     vphone_pci_dev_t *dev,
     pending_irq_t *irqs,
     uint32_t *nirq,
-    uint32_t max_irqs
+    uint32_t max_irqs,
+    vsock_credit_log_t *logs,
+    uint32_t *nlog,
+    uint32_t max_logs
 ) {
     virtq_t *txq = &dev->vqs[1]; uint16_t head = 0; vq_chain_t chain; bool notify_tx = false;
     while (vphone_pci_int_vq_pop(dev->bus, txq, &head, &chain)) {
@@ -364,8 +411,10 @@ void vphone_pci_int_vsock_handle_tx_locked(
         /* A busy guest can return all its credit on ordinary data packets
          * without ever sending a standalone CREDIT_UPDATE. */
         if (c && !c->is_loopback && (hdr.op == VSOCK_OP_RESP || hdr.op == VSOCK_OP_RW ||
-                                     hdr.op == VSOCK_OP_CRED_UPD || hdr.op == VSOCK_OP_CRED_REQ)) {
-            if (hdr.op == VSOCK_OP_RW && c->peer_fwd_cnt != hdr.fwd_cnt) ++c->piggyback_updates;
+                                     hdr.op == VSOCK_OP_CRED_UPD || hdr.op == VSOCK_OP_CRED_REQ ||
+                                     hdr.op == VSOCK_OP_SHUT)) {
+            if ((hdr.op == VSOCK_OP_RW || hdr.op == VSOCK_OP_SHUT) && c->peer_fwd_cnt != hdr.fwd_cnt)
+                ++c->piggyback_updates;
             c->peer_buf_alloc = hdr.buf_alloc;
             c->peer_fwd_cnt = hdr.fwd_cnt;
             if (c->credit_requested && vsock_peer_space(c)) {
@@ -376,7 +425,7 @@ void vphone_pci_int_vsock_handle_tx_locked(
         if (hdr.op == VSOCK_OP_REQ) {
             if (c) {
                 if (!c->is_loopback) vphone_pci_int_vsock_wakeup_worker(dev);
-                vphone_pci_int_vsock_close_conn_locked(c);
+                vsock_record_close_log(c, logs, nlog, max_logs);
             }
             for (int i = 0; i < VSOCK_MAX_CONNS && !c; i++)
                 if (!dev->u.vsock.conns[i].active) c = &dev->u.vsock.conns[i];
@@ -428,7 +477,7 @@ void vphone_pci_int_vsock_handle_tx_locked(
                         vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
                                                 VSOCK_OP_RST, 0U, vsock_fwd_cnt_locked(c), NULL, 0U, irqs, nirq, max_irqs);
                         vphone_pci_int_vsock_wakeup_worker(dev);
-                        vphone_pci_int_vsock_close_conn_locked(c);
+                        vsock_record_close_log(c, logs, nlog, max_logs);
                     } else {
                         uint32_t fwd = vsock_fwd_cnt_locked(c);
                         if ((uint32_t)(fwd - c->last_cred_rx) >= 32768U) {
@@ -454,11 +503,11 @@ void vphone_pci_int_vsock_handle_tx_locked(
                 vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
                                         VSOCK_OP_RST, 0U, c->rx_cnt, NULL, 0U, irqs, nirq, max_irqs);
                 if (!c->is_loopback) vphone_pci_int_vsock_wakeup_worker(dev);
-                vphone_pci_int_vsock_close_conn_locked(c);
+                vsock_record_close_log(c, logs, nlog, max_logs);
             }
         } else if (hdr.op == VSOCK_OP_RST && c) {
             if (!c->is_loopback) vphone_pci_int_vsock_wakeup_worker(dev);
-            vphone_pci_int_vsock_close_conn_locked(c);
+            vsock_record_close_log(c, logs, nlog, max_logs);
         }
         if (txq->enable) vphone_pci_int_vq_push(dev->bus, txq, head, 0U, &notify_tx);
     }

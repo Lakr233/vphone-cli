@@ -601,7 +601,8 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 
 > **HomePod cryptex DDI staging (2026-10-23).**
 > `system-cryptexd-exp-homepod_staging` is a selectable HomePod 27 guest patch,
-> enabled by `homepod-mini` and excluded from the iOS/Apple TV presets. It
+> enabled by `homepod-mini` and, since 2026-12-23, `tvos-4k` and `visionos`; the
+> iOS and Apple TV HD presets exclude it. It
 > injects the TVOS arm64e `libvphonecryptexstaging.dylib` into cryptexd through
 > a load command, preserving the daemon's entitlements and an original `.bak`.
 > Deselecting restores the daemon before removing the library. Only failed
@@ -631,6 +632,15 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > Live opt-out restores cryptexd and the whole personalized DeviceTree to their
 > pre-patch bytes, removing the injected library. Full bundle admission, 76
 > selected Swift tests, and the scoped native adapter harness pass.
+> Apple TV 4K (2026-12-23): the same two patches, unchanged, apply to arm64e
+> Apple TV guests. The class repair also accepts the `AppleTV14,1` and
+> `AppleTV18,1` trees; the Apple TV HD's plain-arm64 cryptexd cannot load the
+> library, so it stays excluded. AppleTV14,1 27.0 over cloudOS 27.2 mounts the
+> 27C47 tvOS cryptex DDI; with both off it fails with `mount [hdi]` again.
+> Vision Pro (2026-12-23): the class repair writes the visionOS value `0xf5` to
+> the `RealityDevice14,1` tree, and the install marks the tvOS-built library
+> visionOS and signs it again. RealityDevice14,1 27.2.1 over cloudOS 27.2 mounts
+> the 27C47 visionOS cryptex DDI; with both off `mount [hdi]` returns.
 
 > **vphoned on iOS 18 (2026-10-23):** the daemon strongly imports Span types
 > from `@rpath/libswiftCompatibilitySpan.dylib`, but the guest payload omitted

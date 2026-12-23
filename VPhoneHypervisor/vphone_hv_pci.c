@@ -126,6 +126,7 @@ static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_
     }
     pending_irq_t irqs[VSOCK_MAX_CONNS * 2]; uint32_t nirq = 0;
     const uint32_t max_irqs = VSOCK_MAX_CONNS * 2;
+    vsock_credit_log_t vsock_logs[16]; uint32_t nvsock_logs = 0;
     snd_aq_ctx_t *dispose_aq = NULL;
     bool custom_reset = false, custom_status_changed = false;
     uint8_t custom_status = 0U;
@@ -155,7 +156,8 @@ static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_
             } else {
                 pending_irq_t irq = {0};
                 if (dev->kind == DEV_KIND_VSOCK && qid == 0U) vphone_pci_int_vsock_wakeup_worker(dev);
-                else if (dev->kind == DEV_KIND_VSOCK && qid == 1U) vphone_pci_int_vsock_handle_tx_locked(dev, irqs, &nirq, max_irqs);
+                else if (dev->kind == DEV_KIND_VSOCK && qid == 1U)
+                    vphone_pci_int_vsock_handle_tx_locked(dev, irqs, &nirq, max_irqs, vsock_logs, &nvsock_logs, 16U);
                 else if (dev->kind == DEV_KIND_NET && qid == 0U) vphone_pci_int_net_wakeup_worker(dev);
                 else if (dev->kind == DEV_KIND_NET && qid == 1U) vphone_pci_int_net_handle_tx_locked(dev, &irq);
                 else if (dev->kind == DEV_KIND_RNG && qid == 0U) vphone_pci_int_rng_handle_queue_locked(dev, &irq);
@@ -187,6 +189,7 @@ static void bar0_write(vphone_pci_dev_t *dev, uint32_t off, uint32_t sz, uint64_
         }
     }
     pthread_mutex_unlock(&dev->lock);
+    if (nvsock_logs > 0U) vphone_pci_int_vsock_log_flush(vsock_logs, nvsock_logs);
     if (dispose_aq) vphone_pci_int_snd_aq_dispose_list(dispose_aq);
     vphone_pci_int_dispatch_irqs(dev->bus, irqs, nirq);
     if (custom_reset && dev->kind == DEV_KIND_FS) vphone_pci_int_fs_on_reset(dev);
@@ -364,7 +367,11 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
             dev->u.vsock.stop = true; vphone_pci_int_vsock_wakeup_worker(dev);
             pthread_mutex_unlock(&dev->lock);
             if (dev->u.vsock.thread_running) pthread_join(dev->u.vsock.thread, NULL);
-            for (int i = 0; i < VSOCK_MAX_CONNS; i++) vphone_pci_int_vsock_close_conn_locked(&dev->u.vsock.conns[i]);
+            for (int i = 0; i < VSOCK_MAX_CONNS; i++) {
+                vsock_credit_log_t entry;
+                if (vphone_pci_int_vsock_close_conn_locked(&dev->u.vsock.conns[i], &entry))
+                    vphone_pci_int_vsock_log_flush(&entry, 1U);
+            }
             for (int li = 0; li < VSOCK_MAX_LISTENERS; li++) {
                 if (dev->u.vsock.listeners[li].listen_fd >= 0) close(dev->u.vsock.listeners[li].listen_fd);
                 if (dev->u.vsock.listeners[li].unix_sock_path) {

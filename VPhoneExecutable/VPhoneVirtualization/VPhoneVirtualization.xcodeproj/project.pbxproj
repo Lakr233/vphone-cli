@@ -265,7 +265,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/zsh;
 			showEnvVarsInLog = 0;
-			shellScript = "set -euo pipefail\nroot=\"$(cd \"$SRCROOT/../..\" && pwd)\"\nfor scheme in VPhoneArchiveKit VPhoneInterfaceKit; do\n    /usr/bin/xcodebuild -hideShellScriptEnvironment -project \"$root/VPhoneKit/VPhoneKit.xcodeproj\" -scheme \"$scheme\" -configuration \"$CONFIGURATION\" -destination 'platform=macOS,arch=arm64' -derivedDataPath \"$root/.build/XcodeKit\" CODE_SIGNING_ALLOWED=NO build\ndone\n";
+			shellScript = "set -euo pipefail\nroot=\"$(cd \"$SRCROOT/../..\" && pwd)\"\nfor scheme in VPhoneArchiveKit VPhoneInterfaceKit; do\n    \"$SRCROOT/Build/NestedXcodebuild.sh\" --products \"$root/.build/XcodeKit/Build/Products/$CONFIGURATION\" -project \"$root/VPhoneKit/VPhoneKit.xcodeproj\" -scheme \"$scheme\" -configuration \"$CONFIGURATION\" -destination 'platform=macOS,arch=arm64' -derivedDataPath \"$root/.build/XcodeKit\" CODE_SIGNING_ALLOWED=NO build\ndone\n";
 		};
 		DD0000000000000000000063 /* Build VPhoneHypervisor */ = {
 			isa = PBXShellScriptBuildPhase;

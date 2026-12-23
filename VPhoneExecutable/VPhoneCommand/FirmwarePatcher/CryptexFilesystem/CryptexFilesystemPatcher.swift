@@ -18,6 +18,7 @@
 // CryptexFilesystemPatcherProcess.swift.
 
 import CryptoKit
+import Darwin
 import Foundation
 import Img4tool
 import VPhoneArchiveKit
@@ -73,7 +74,8 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
                 try? FileManager.default.removeItem(at: tmp)
             }
         } else {
-            fputs("warning: filesystem patch image is still attached; left VM work files in \(restoreDir.path)\n", stderr)
+            let left = tmpDirectories.map(\.path).joined(separator: ", ")
+            fputs("warning: filesystem patch image is still attached; left \(left)\n", stderr)
         }
     }
 
@@ -368,5 +370,21 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: false)
         tmpDirectories.append(tmpDir)
         return tmpDir
+    }
+
+    /// Creates a private mount-point directory under /private/var/tmp so
+    /// rootless `diskutil image attach` does not target an external `noowners`
+    /// volume, while keeping large working images beside `restoreDir`.
+    func createMountDir() throws -> URL {
+        var template = Array("/private/var/tmp/vphone-cryptex-mnt.XXXXXXXX".utf8CString)
+        let created = template.withUnsafeMutableBufferPointer { buffer in
+            mkdtemp(buffer.baseAddress!).map { String(cString: $0) }
+        }
+        guard let created else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let mountDir = URL(fileURLWithPath: created, isDirectory: true)
+        tmpDirectories.append(mountDir)
+        return mountDir
     }
 }

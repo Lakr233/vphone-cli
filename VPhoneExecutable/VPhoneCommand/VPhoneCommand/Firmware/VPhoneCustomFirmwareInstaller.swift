@@ -122,9 +122,17 @@ struct VPhoneCustomFirmwareInstaller {
         let parentPath: String
         let url: URL
         let directory: VPhoneConfinedDirectory
+        let mountName: String?
+        let mountParentPath: String?
+        let mountURL: URL
+        let mountDirectory: VPhoneConfinedDirectory
 
         func file(_ name: String) -> URL {
             url.appendingPathComponent(name)
+        }
+
+        func mountPoint(_ name: String) -> URL {
+            mountURL.appendingPathComponent(name)
         }
     }
 
@@ -295,8 +303,13 @@ struct VPhoneCustomFirmwareInstaller {
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodSiriSpeech), device.family != .homePod {
             throw ValidationError("The HomePod Siri-speech patch is supported only for a HomePod guest.")
         }
-        if !effectiveEnabled.isDisjoint(with: [FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass, FirmwareGuestSystemPatchSet.homePodAdHocInstall]), device.family != .homePod {
-            throw ValidationError("The HomePod cryptex staging patch is supported only for a HomePod guest.")
+        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodAdHocInstall), device.family != .homePod {
+            throw ValidationError("The HomePod local app signature patch is supported only for a HomePod guest.")
+        }
+        if !effectiveEnabled.isDisjoint(with: [FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass]),
+           !Self.takesStagedDeveloperImage(device)
+        {
+            throw ValidationError("The developer image patches are supported only for a HomePod, Apple TV 4K or Vision Pro guest.")
         }
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodSoundGlow), device.family != .homePod {
             throw ValidationError("The HomePod Sound Glow patch is supported only for a HomePod guest.")
@@ -549,10 +562,10 @@ struct VPhoneCustomFirmwareInstaller {
         // s3 is the xART volume, which holds the gigalocker. The guest's Data
         // and User volumes are FileVault volumes locked to its SEP; the host
         // cannot mount them, so nothing here writes to them.
-        let system = work.file("system")
-        let xart = work.file("xart")
-        _ = try work.directory.directory("system", create: true, mode: 0o700)
-        _ = try work.directory.directory("xart", create: true, mode: 0o700)
+        let system = work.mountPoint("system")
+        let xart = work.mountPoint("xart")
+        _ = try work.mountDirectory.directory("system", create: true, mode: 0o700)
+        _ = try work.mountDirectory.directory("xart", create: true, mode: 0o700)
         var systemMounted = false
         var xartMounted = false
         defer {
@@ -989,8 +1002,8 @@ struct VPhoneCustomFirmwareInstaller {
         }
 
         print("[*] \(mode.summary.capitalized): \(bundle.lastPathComponent)")
-        let mount = work.file("preboot")
-        _ = try work.directory.directory("preboot", create: true, mode: 0o700)
+        let mount = work.mountPoint("preboot")
+        _ = try work.mountDirectory.directory("preboot", create: true, mode: 0o700)
         var prebootMounted = false
         defer {
             if prebootMounted {
@@ -1556,8 +1569,8 @@ struct VPhoneCustomFirmwareInstaller {
         else {
             throw ValidationError("Unable to find the VM's Preboot volume. Restore the VM, then install CFW again.")
         }
-        let mount = work.file("preboot-kernel")
-        _ = try work.directory.directory("preboot-kernel", create: true, mode: 0o700)
+        let mount = work.mountPoint("preboot-kernel")
+        _ = try work.mountDirectory.directory("preboot-kernel", create: true, mode: 0o700)
         do {
             try mountGuestVolume(device, at: mount)
             // Every descriptor on the volume lives in this scope, so none holds
@@ -1609,7 +1622,7 @@ struct VPhoneCustomFirmwareInstaller {
         in work: WorkDirectory,
         ownershipLedger: VPhoneAPFSOwnershipLedger? = nil,
     ) throws -> VPhoneConfinedDirectory {
-        let root = try work.directory.mountedVolume(name, ownershipLedger: ownershipLedger)
+        let root = try work.mountDirectory.mountedVolume(name, ownershipLedger: ownershipLedger)
         let source = try root.mountedFrom()
         guard source == "/dev/\(device)" else {
             throw ValidationError("The VM disk image did not attach correctly. Try again.")
@@ -2139,7 +2152,7 @@ struct VPhoneCustomFirmwareInstaller {
                 }
             }
         }
-        // HomePod deliberately excludes the iPhone environment. Inject only the
+        // These guests exclude the iPhone environment. Inject only the
         // cryptex staging compatibility, directly into its platform executable.
         let staging = FirmwareGuestSystemPatchSet.homePodCryptexStaging
         isolate([staging]) {
@@ -2147,21 +2160,29 @@ struct VPhoneCustomFirmwareInstaller {
             let libraryPath = String(library.dropFirst())
             let executable = "usr/libexec/cryptexd"
             if plan?.isEnabled(staging) == true {
-                guard guestDevice.family == .homePod else {
-                    throw ValidationError("HomePod cryptex staging requires a HomePod guest.")
+                guard Self.takesStagedDeveloperImage(guestDevice) else {
+                    throw ValidationError("Developer image staging requires a HomePod, Apple TV 4K or Vision Pro guest.")
                 }
-                let payload = try VPhoneGuestBinaries.resolve((library as NSString).lastPathComponent)
+                let name = (library as NSString).lastPathComponent
+                var payload = try VPhoneGuestBinaries.resolve(name)
+                if guestDevice.family == .vision {
+                    // The library is built for tvOS and uses nothing specific to it.
+                    let staged = work.file(name)
+                    try work.directory.writeFile(name, contents: Data(contentsOf: payload), mode: 0o600)
+                    try retargetGuestBinary(at: staged, to: MachOBuildPlatform.visionOS)
+                    payload = staged
+                }
                 try system.replaceFile(libraryPath, fromFileAt: payload, mode: 0o755, owner: Self.guestOwner)
                 try patchMachO(system: system, work: work, path: executable,
                                preserveEntitlements: true, injectedDylibPath: library)
                 live.insert(staging)
-            } else if guestDevice.family == .homePod || priorGuest.contains(staging) {
+            } else if Self.takesStagedDeveloperImage(guestDevice) || priorGuest.contains(staging) {
                 if try revertMachO(system: system, work: work, path: executable) {
                     print("  [+] \(staging): restored cryptexd from backup")
                 } else if priorGuest.contains(staging) {
                     // Keep the dependency while a patched daemon still needs it.
                     live.insert(staging)
-                    throw ValidationError("HomePod cryptex staging has no cryptexd backup; cannot safely remove its library.")
+                    throw ValidationError("Developer image staging has no cryptexd backup; cannot safely remove its library.")
                 }
                 try system.removeItem(libraryPath)
             }
@@ -3514,6 +3535,13 @@ struct VPhoneCustomFirmwareInstaller {
         CustomFirmwarePostRestoreDeviceTree.foldableVMSubtypes.keys.contains(device.deviceClass.uppercased())
     }
 
+    /// A guest whose developer image needs the native Cryptex class and that
+    /// can load the arm64e cryptexd library: a HomePod, a Vision Pro, or an
+    /// Apple TV other than the HD.
+    static func takesStagedDeveloperImage(_ device: VPhoneGuestDevice) -> Bool {
+        [.homePod, .vision].contains(device.family) || (device.family == .appleTV && !device.hasPlainArm64Userland)
+    }
+
     /// Idempotent dyld patches whose receipts cannot identify stale implementations.
     private static let dyldPatchesRerunWhenLive: Set<String> = [
         "dyld-boot-maxslide",
@@ -3810,10 +3838,10 @@ struct VPhoneCustomFirmwareInstaller {
                     quiet: true,
                 )
             }
-            let osMount = work.file("mnt-os")
-            let appMount = work.file("mnt-app")
-            _ = try work.directory.directory("mnt-os", create: true, mode: 0o700)
-            _ = try work.directory.directory("mnt-app", create: true, mode: 0o700)
+            let osMount = work.mountPoint("mnt-os")
+            let appMount = work.mountPoint("mnt-app")
+            _ = try work.mountDirectory.directory("mnt-os", create: true, mode: 0o700)
+            _ = try work.mountDirectory.directory("mnt-app", create: true, mode: 0o700)
             var osNeedsDetach = true
             defer {
                 if osNeedsDetach {
@@ -3830,7 +3858,7 @@ struct VPhoneCustomFirmwareInstaller {
             try attachCryptex(appImage, at: appMount)
             do {
                 for (mount, destination) in [("mnt-os", os), ("mnt-app", app)] {
-                    let source = try work.directory.mountedVolume(mount)
+                    let source = try work.mountDirectory.mountedVolume(mount)
                     // The restored rootfs has dangling Cryptex symlinks; they
                     // are removed as links. Set-ID bits are kept: this is
                     // Apple's content for the guest, the guest volume is
@@ -3882,14 +3910,14 @@ struct VPhoneCustomFirmwareInstaller {
             let key = try vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: image) }
             try tool("/usr/bin/aea", ["decrypt", "-i", image.path, "-o", plain.path, "-key-value", key], quiet: true)
         }
-        let mount = work.file("mnt-ota-apps")
-        _ = try work.directory.directory("mnt-ota-apps", create: true, mode: 0o700)
+        let mount = work.mountPoint("mnt-ota-apps")
+        _ = try work.mountDirectory.directory("mnt-ota-apps", create: true, mode: 0o700)
         try attachCryptex(plain, at: mount)
         var attached = true
         defer { if attached { try? detachImage(at: mount) } }
         // Scoped so the volume's directory descriptors close before detach.
         do {
-            let root = try work.directory.mountedVolume("mnt-ota-apps")
+            let root = try work.mountDirectory.mountedVolume("mnt-ota-apps")
             let apps = try root.directory("private/var/staged_system_apps")
             guard !(try apps.entries()).isEmpty else { throw ValidationError("Target OS has no staged system apps.") }
             let destination = "usr/local/share/vphone-ota/apps"
@@ -4815,14 +4843,16 @@ struct VPhoneCustomFirmwareInstaller {
                 repairGroup.append((FirmwareGuestSystemPatchSet.prebootIPhoneProduct, "patch-dt-iphone-product", [boardDeviceTree.path]))
             }
         }
+        if Self.takesStagedDeveloperImage(guestDevice),
+           plan != nil || priorGuest.contains(FirmwareGuestSystemPatchSet.homePodCryptexClass)
+        {
+            repairGroup.append((FirmwareGuestSystemPatchSet.homePodCryptexClass, "patch-dt-homepod-cryptex-class", []))
+        }
         if guestDevice.family == .homePod {
             // Keep the repair in the inverse composition even with no donor
             // when it is off: restoring the clean backup needs no source tree.
             if enabled(FirmwareGuestSystemPatchSet.homePodAudioProduct), boardDeviceTree == nil {
                 throw ValidationError("HomePod audio identity needs its original donor device tree.")
-            }
-            if plan != nil || priorGuest.contains(FirmwareGuestSystemPatchSet.homePodCryptexClass) {
-                repairGroup.append((FirmwareGuestSystemPatchSet.homePodCryptexClass, "patch-dt-homepod-cryptex-class", []))
             }
             repairGroup.append((FirmwareGuestSystemPatchSet.homePodAudioProduct, "patch-dt-homepod-audio-product",
                                 boardDeviceTree.map { [$0.path] } ?? []))
@@ -4872,8 +4902,8 @@ struct VPhoneCustomFirmwareInstaller {
         else {
             throw ValidationError("Unable to find the VM's Preboot volume. Restore the VM, then install CFW again.")
         }
-        let mount = work.file("preboot")
-        _ = try work.directory.directory("preboot", create: true, mode: 0o700)
+        let mount = work.mountPoint("preboot")
+        _ = try work.mountDirectory.directory("preboot", create: true, mode: 0o700)
         var prebootMounted = false
         defer {
             if prebootMounted {
@@ -5774,15 +5804,62 @@ struct VPhoneCustomFirmwareInstaller {
         }
         // mkdtemp creates the folder 0700 for its caller. Re-check it
         // through a no-follow walk before mounting anything under it.
+        let workName = (path as NSString).lastPathComponent
+        let workURL = URL(fileURLWithPath: path, isDirectory: true)
         let directory = try VPhoneConfinedDirectory.pin(absolutePath: path, requireOwner: geteuid())
         guard try directory.metadata().st_mode & 0o077 == 0 else {
             throw ValidationError("The CFW work folder \(path) is accessible to other users. Try again.")
         }
+        // When a VM lives on an external APFS volume mounted with `noowners`
+        // (observed on macOS 27.2.1 26B131), rootless `diskutil mount` under
+        // that volume triggers kDAReturnNotPrivileged (0xf8da0009). Keep cloned
+        // Disk.img beside the bundle for zero-copy clonefile, while placing
+        // mount points under `workParent` (/private/var/tmp).
+        if effectiveParent != workParent {
+            do {
+                guard let canonicalMountParent = realpath(workParent, nil) else {
+                    throw ValidationError("The CFW mount folder parent \(workParent) does not exist.")
+                }
+                let resolvedMountParent = String(cString: canonicalMountParent)
+                free(canonicalMountParent)
+                _ = try VPhoneConfinedDirectory.pin(absolutePath: resolvedMountParent)
+                var mountTemplate = Array("\(resolvedMountParent)/vphone-cfw-mnt.XXXXXXXX".utf8CString)
+                let mountCreated = mountTemplate.withUnsafeMutableBufferPointer { buffer in
+                    mkdtemp(buffer.baseAddress!).map { String(cString: $0) }
+                }
+                guard let mountPath = mountCreated else {
+                    throw ValidationError("Unable to create a private mount folder in \(resolvedMountParent): \(String(cString: strerror(errno)))")
+                }
+                let mountDirectory = try VPhoneConfinedDirectory.pin(absolutePath: mountPath, requireOwner: geteuid())
+                guard try mountDirectory.metadata().st_mode & 0o077 == 0 else {
+                    try? VPhoneConfinedDirectory.pin(absolutePath: resolvedMountParent)
+                        .removeItem((mountPath as NSString).lastPathComponent)
+                    throw ValidationError("The CFW mount folder \(mountPath) is accessible to other users. Try again.")
+                }
+                return WorkDirectory(
+                    name: workName,
+                    parentPath: resolvedParent,
+                    url: workURL,
+                    directory: directory,
+                    mountName: (mountPath as NSString).lastPathComponent,
+                    mountParentPath: resolvedMountParent,
+                    mountURL: URL(fileURLWithPath: mountPath, isDirectory: true),
+                    mountDirectory: mountDirectory,
+                )
+            } catch {
+                try? VPhoneConfinedDirectory.pin(absolutePath: resolvedParent).removeItem(workName)
+                throw error
+            }
+        }
         return WorkDirectory(
-            name: (path as NSString).lastPathComponent,
+            name: workName,
             parentPath: resolvedParent,
-            url: URL(fileURLWithPath: path, isDirectory: true),
+            url: workURL,
             directory: directory,
+            mountName: nil,
+            mountParentPath: nil,
+            mountURL: workURL,
+            mountDirectory: directory,
         )
     }
 
@@ -5795,7 +5872,12 @@ struct VPhoneCustomFirmwareInstaller {
         }
         // Foundation drops the /private prefix when it resolves links, so
         // compare both spellings on each side.
-        let roots = Set([work.url.path, work.url.resolvingSymlinksInPath().path])
+        let roots = Set([
+            work.url.path,
+            work.url.resolvingSymlinksInPath().path,
+            work.mountURL.path,
+            work.mountURL.resolvingSymlinksInPath().path,
+        ])
         guard
             !mounts.contains(where: { mount in
                 [mount.path, mount.resolvingSymlinksInPath().path].contains { path in
@@ -5803,9 +5885,13 @@ struct VPhoneCustomFirmwareInstaller {
                 }
             })
         else {
-            throw ValidationError("A CFW volume is still mounted under \(work.url.path). Eject it, then try again.")
+            let label = work.mountName != nil ? "\(work.url.path) or \(work.mountURL.path)" : work.url.path
+            throw ValidationError("A CFW volume is still mounted under \(label). Eject it, then try again.")
         }
         try VPhoneConfinedDirectory.pin(absolutePath: work.parentPath).removeItem(work.name)
+        if let mountName = work.mountName, let mountParentPath = work.mountParentPath {
+            try VPhoneConfinedDirectory.pin(absolutePath: mountParentPath).removeItem(mountName)
+        }
     }
 
     private func detachImage(at mount: URL) throws {
