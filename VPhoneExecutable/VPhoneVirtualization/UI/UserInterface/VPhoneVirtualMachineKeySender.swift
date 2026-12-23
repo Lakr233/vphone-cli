@@ -40,12 +40,12 @@ class VPhoneVirtualMachineKeySender {
 
     // MARK: - Hardware Keys (Consumer Page 0x0C)
 
-    /// The TV's Back/Menu key through the same native keyboard as arrows and
-    /// Return. This works without the guest daemon, including during setup.
+    /// The TV's Back/Menu key through the same keyboard as arrows and Return.
+    /// vphoned hands it on in the guest, but it needs no connection to it.
     func sendTVBack() {
         guard !control.isGuestPaused,
               let hv = vm?.hypervisorBackend,
-              let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: 0x35)
+              let code = VPhoneGuestKeyboard.code(forKeyCode: 0x35)
         else { return }
         hv.sendKey(evdevCode: code, down: true)
         hv.sendKey(evdevCode: code, down: false)
@@ -126,10 +126,11 @@ class VPhoneVirtualMachineKeySender {
             print("[keys] The guest is paused; nothing typed")
             return
         }
-        guard let hv = vm?.hypervisorBackend else {
+        guard let vm, vm.usesHardwareKeyboard else {
             print("[keys] No keyboard found")
             return
         }
+        let hv = vm.hypervisorBackend
 
         var delay: TimeInterval = 0
         let interval: TimeInterval = 0.02
@@ -141,8 +142,8 @@ class VPhoneVirtualMachineKeySender {
             }
 
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                guard let code = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: keyCode) else { return }
-                let shiftCode = VPhoneHypervisorBackend.evdevCode(forMacVirtualKeyCode: 0x38)
+                guard let code = VPhoneGuestKeyboard.code(forKeyCode: keyCode) else { return }
+                let shiftCode = VPhoneGuestKeyboard.code(forKeyCode: 0x38)
                 if needsShift, let shiftCode { hv.sendKey(evdevCode: shiftCode, down: true) }
                 hv.sendKey(evdevCode: code, down: true)
                 hv.sendKey(evdevCode: code, down: false)
