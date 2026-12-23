@@ -2,6 +2,40 @@
   "sourceLanguage" : "en",
   "strings" : {
     "" : {},
+    "%@ %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@%2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@%2$@"
+          }
+        }
+      }
+    },
     "%@ (Default)" : {
       "localizations" : {
         "en" : {
@@ -1394,6 +1428,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@，%2$@"
+          }
+        }
+      }
+    },
+    "%@, %@, SHA-256 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, %@, SHA-256 %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@、%2$@、SHA-256 %3$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@, SHA-256 %3$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@, SHA-256 %3$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@，%2$@，SHA-256 %3$@"
           }
         }
       }
@@ -9095,36 +9163,36 @@
         }
       }
     },
-    "GitHub Actions build · Installed %@ · SHA-256 %@" : {
+    "GitHub Actions build, installed %@, SHA-256 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub Actions build · Installed %@ · SHA-256 %@"
+            "value" : "GitHub Actions build, installed %@, SHA-256 %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub Actions ビルド · %1$@ にインストール · SHA-256 %2$@"
+            "value" : "GitHub Actions ビルド、%1$@ にインストール、SHA-256 %2$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub Actions 빌드 · %1$@에 설치됨 · SHA-256 %2$@"
+            "value" : "GitHub Actions 빌드, %1$@에 설치됨, SHA-256 %2$@"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bản dựng GitHub Actions · Cài đặt %1$@ · SHA-256 %2$@"
+            "value" : "Bản dựng GitHub Actions, cài đặt %1$@, SHA-256 %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub Actions 构建版本 · 安装于 %1$@ · SHA-256 %2$@"
+            "value" : "GitHub Actions 构建版本，安装于 %1$@，SHA-256 %2$@"
           }
         }
       }
@@ -11002,36 +11070,36 @@
         }
       }
     },
-    "Installed %@ · SHA-256 %@" : {
+    "Installed %@, SHA-256 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Installed %@ · SHA-256 %@"
+            "value" : "Installed %@, SHA-256 %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ にインストール · SHA-256 %2$@"
+            "value" : "%1$@ にインストール、SHA-256 %2$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@에 설치됨 · SHA-256 %2$@"
+            "value" : "%1$@에 설치됨, SHA-256 %2$@"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cài đặt %1$@ · SHA-256 %2$@"
+            "value" : "Cài đặt %1$@, SHA-256 %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "安装于 %1$@ · SHA-256 %2$@"
+            "value" : "安装于 %1$@，SHA-256 %2$@"
           }
         }
       }
@@ -11479,36 +11547,36 @@
         }
       }
     },
-    "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version." : {
+    "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… in its Maintenance menu to run it with another version." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version."
+            "value" : "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… in its Maintenance menu to run it with another version."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この Core Bundle はインストールされていないか、このバージョンの Launchpad では使用できません。「Core Bundle を変更…」で別のバージョンを選ぶと実行できます。"
+            "value" : "この Core Bundle はインストールされていないか、このバージョンの Launchpad では使用できません。「メンテナンス」メニューの「コアバンドルを変更…」で別のバージョンを選ぶと実行できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "해당 Core Bundle이 설치되어 있지 않거나 이 버전의 Launchpad에서 사용할 수 없습니다. 'Core Bundle 변경…'에서 다른 버전을 선택하면 실행할 수 있습니다."
+            "value" : "해당 Core Bundle이 설치되어 있지 않거나 이 버전의 Launchpad에서 사용할 수 없습니다. '유지 관리' 메뉴의 '코어 번들 변경…'에서 다른 버전을 선택하면 실행할 수 있습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Core Bundle của máy chưa được cài đặt hoặc không dùng được với phiên bản Launchpad này. Chọn Thay đổi Core Bundle… để chạy bằng phiên bản khác."
+            "value" : "Core Bundle của máy chưa được cài đặt hoặc không dùng được với phiên bản Launchpad này. Chọn “Đổi Bundle lõi…” trong menu “Bảo trì” để chạy bằng phiên bản khác."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "它的核心 Bundle 未安装，或无法用于此版本的 Launchpad。请选择“更改核心 Bundle…”，改用其他版本运行。"
+            "value" : "它的核心 Bundle 未安装，或无法用于此版本的 Launchpad。请在“维护”菜单中选择“更改核心 Bundle…”，改用其他版本运行。"
           }
         }
       }
@@ -12091,70 +12159,70 @@
         }
       }
     },
-    "Local build %@ · Installed %@ · SHA-256 %@" : {
+    "Local build %@, installed %@, SHA-256 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Local build %@ · Installed %@ · SHA-256 %@"
+            "value" : "Local build %@, installed %@, SHA-256 %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ローカルビルド %1$@ · インストール日 %2$@ · SHA-256 %3$@"
+            "value" : "ローカルビルド %1$@、%2$@ にインストール、SHA-256 %3$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "로컬 빌드 %1$@ · 설치 %2$@ · SHA-256 %3$@"
+            "value" : "로컬 빌드 %1$@, %2$@에 설치됨, SHA-256 %3$@"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bản dựng cục bộ %1$@ · Cài đặt %2$@ · SHA-256 %3$@"
+            "value" : "Bản dựng cục bộ %1$@, cài đặt %2$@, SHA-256 %3$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "本地构建版本 %1$@ · 安装于 %2$@ · SHA-256 %3$@"
+            "value" : "本地构建版本 %1$@，安装于 %2$@，SHA-256 %3$@"
           }
         }
       }
     },
-    "Local build · Installed %@ · SHA-256 %@" : {
+    "Local build, installed %@, SHA-256 %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Local build · Installed %@ · SHA-256 %@"
+            "value" : "Local build, installed %@, SHA-256 %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ローカルビルド · %1$@ にインストール · SHA-256 %2$@"
+            "value" : "ローカルビルド、%1$@ にインストール、SHA-256 %2$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "로컬 빌드 · %1$@에 설치됨 · SHA-256 %2$@"
+            "value" : "로컬 빌드, %1$@에 설치됨, SHA-256 %2$@"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bản dựng cục bộ · Cài đặt %1$@ · SHA-256 %2$@"
+            "value" : "Bản dựng cục bộ, cài đặt %1$@, SHA-256 %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "本地构建版本 · 安装于 %1$@ · SHA-256 %2$@"
+            "value" : "本地构建版本，安装于 %1$@，SHA-256 %2$@"
           }
         }
       }
@@ -14029,6 +14097,40 @@
         }
       }
     },
+    "Unable to List Patches" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to List Patches"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パッチを一覧表示できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "패치 목록을 가져올 수 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể liệt kê bản vá"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法列出补丁"
+          }
+        }
+      }
+    },
     "Updating environment…" : {
       "localizations" : {
         "en" : {
@@ -14093,6 +14195,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在更新客户机环境…"
+          }
+        }
+      }
+    },
+    "VPhone.bundle %@ is not installed. Choose Change Core Bundle… in the Maintenance menu to run this machine with another version." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@ is not installed. Choose Change Core Bundle… in the Maintenance menu to run this machine with another version."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@ はインストールされていません。「メンテナンス」メニューの「コアバンドルを変更…」を選択して、このマシンを別のバージョンで実行してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@이(가) 설치되어 있지 않습니다. '유지 관리' 메뉴의 '코어 번들 변경…'을 선택해 이 머신을 다른 버전으로 실행하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@ chưa được cài đặt. Chọn “Đổi Bundle lõi…” trong menu “Bảo trì” để chạy máy này với phiên bản khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@ 未安装。请在“维护”菜单中选择“更改核心 Bundle…”，用其他版本运行这台虚拟机。"
           }
         }
       }
@@ -15385,40 +15521,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有虚拟机"
-          }
-        }
-      }
-    },
-    "No Patch List" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No Patch List"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "パッチ一覧がありません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "패치 목록 없음"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không có danh sách bản vá"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有补丁列表"
           }
         }
       }
@@ -26621,40 +26723,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "VPhone.bundle %@ 未安装。"
-          }
-        }
-      }
-    },
-    "VPhone.bundle %@ is not installed. Choose Change Core Bundle… to run this machine with another version." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@ is not installed. Choose Change Core Bundle… to run this machine with another version."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@ はインストールされていません。「コアバンドルを変更…」を選択して、このマシンを別のバージョンで実行してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@이(가) 설치되어 있지 않습니다. 코어 번들 변경…을 선택해 이 머신을 다른 버전으로 실행하세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@ chưa được cài đặt. Chọn Đổi Bundle lõi… để chạy máy này với phiên bản khác."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@ 未安装。请选择“更改核心 Bundle…”，用其他版本运行这台虚拟机。"
           }
         }
       }

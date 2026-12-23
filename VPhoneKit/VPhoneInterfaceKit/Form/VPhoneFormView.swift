@@ -23,7 +23,7 @@ public final class VPhoneFormView: NSView {
         static let boxSpacing: CGFloat = 10
         /// Between a box and the lines kept under it.
         static let keptLinesInset: CGFloat = 6
-        /// After kept lines. One kept line stands in the space two boxes have
+        /// After kept lines. One kept line stands in the space two groups have
         /// anyway, so a form without a message has no hole in it; a title that
         /// follows keeps its distance from a message.
         @MainActor static func spacing(afterKeptLines lines: Int, beforeTitle: Bool) -> CGFloat {
