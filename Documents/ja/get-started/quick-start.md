@@ -19,9 +19,8 @@ Launchpad がファームウェアのダウンロード、パッチの適用、�
 この Mac に vphone をセットアップしてください。次のスキルを読み、
 https://raw.githubusercontent.com/Lakr233/vphone-cli/main/Skills/vphone-guest-control/SKILL.md
 そこからリンクされている references/ 以下（同じフォルダ）のファイルも読んで、その手順に従ってください：
-最新の vphone-launchpad 3.0.x をインストールし（公証済みのものがあればそれを、
-なければ通常の zip を使ってください。M1 搭載の Mac では止めて、2.x を
-使うよう私に伝えてください）、vphone-launchpad-cli を PATH に通し、
+最新の vphone-launchpad をインストールし（公証済みのものがあればそれを、
+なければ通常の zip を使ってください）、vphone-launchpad-cli を PATH に通し、
 Launchpad と同じシリーズの VPhone.bundle をインストールして、
 `vphone-launchpad-cli status` で確認してください。SIP、boot-args などホストの
 セキュリティ設定は変更せず、ファームウェアと空きディスク容量を私が確認するまで
