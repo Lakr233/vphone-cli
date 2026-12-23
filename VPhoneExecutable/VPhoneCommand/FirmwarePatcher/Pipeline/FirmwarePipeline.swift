@@ -149,10 +149,13 @@ public final class FirmwarePipeline {
 
     public private(set) var notApplicablePatches: Set<String> = []
 
-    /// Selected kernel patches that changed nothing in the kernelcache this run
-    /// patched: their place is not in it, or it needs no change. They are not
-    /// installed, and patching the same kernelcache again does not add them.
+    /// Selected kernel patches that are not in the kernelcache this run patched:
+    /// they found no place, or are not meant for that kernel. Patching the same
+    /// kernelcache again does not add them.
     public private(set) var unplacedPatches: Set<String> = []
+
+    /// What the patchers of the last component found already changed.
+    private var patchesInPlace: Set<String> = []
 
     // MARK: - Init
 
@@ -516,10 +519,14 @@ public final class FirmwarePipeline {
     ) throws -> (Data, [PatchRecord]) {
         var currentData = rawData
         var componentRecords: [PatchRecord] = []
+        patchesInPlace = []
 
         for makePatcher in patcherFactories {
             let patcher = try makePatcher(currentData, verbose)
             let records = try patcher.findAll()
+            if let kernel = patcher as? KernelPatcherBase {
+                patchesInPlace.formUnion(kernel.patchesInPlace)
+            }
 
             guard !records.isEmpty else {
                 // A patcher that found nothing is a failure — unless the preset
@@ -542,25 +549,35 @@ public final class FirmwarePipeline {
         return (currentData, componentRecords)
     }
 
-    /// Find and name the selected kernel patches that wrote no record.
+    /// Find and name the selected kernel patches that are not in the kernelcache.
     ///
     /// Only the kernelcache: its patchers go on without a patch that finds no
     /// place, and leave one line about it in the detailed log. Not marked as a
     /// warning: it would come back with every update on such a kernel, and the
     /// guest boots.
+    ///
+    /// `kernel-boot-shared_region_size` is not tried on a cloudOS 27 kernel, which
+    /// has the wider region itself. It still counts as placed there: by its name in
+    /// the receipt `cfw install` knows that the kernel maps a cache over 6 GiB, and
+    /// so do 3.3.0 to 3.3.2.
     func noteUnplacedPatches(component: String, records: [PatchRecord], plan: VPhonePatchPlan?) {
         guard component == VPhoneFirmwareComponent.kernelcache.rawValue, let plan else { return }
+        var placed = patchesInPlace
+        if let major = cloudOSProductVersion?.major, major >= 27 {
+            placed.insert("kernel-boot-shared_region_size")
+        }
         let unplaced = plan.declarations.filter { declaration in
             declaration.target == .firmware(.kernelcache)
                 // The mix is the kernelcache itself, not a change in it.
                 && declaration.identifier != FirmwareResearchBoardPatchSet.kernelMix
                 && plan.isEnabled(declaration.identifier)
                 && !notApplicablePatches.contains(declaration.identifier)
+                && !placed.contains(declaration.identifier)
                 && !records.contains { declaration.covers(recordIdentifier: $0.patchID) }
         }
         unplacedPatches = Set(unplaced.map(\.identifier))
         guard !unplaced.isEmpty else { return }
-        print("[*] Not installed, this kernelcache has nothing for them to change: "
+        print("[*] Selected, but not used on this kernelcache: "
             + unplacedPatches.sorted().joined(separator: ", "))
     }
 

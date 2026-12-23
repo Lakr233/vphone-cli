@@ -80,6 +80,7 @@ extension KernelCustomFirmwarePatcher {
 
         if state == "patched" {
             log("  [=] rootauth branch already bypassed at 0x\(String(format: "%X", branchOff))")
+            patchesInPlace.insert("kernel-boot-bsd_init_auth")
             return true
         }
 

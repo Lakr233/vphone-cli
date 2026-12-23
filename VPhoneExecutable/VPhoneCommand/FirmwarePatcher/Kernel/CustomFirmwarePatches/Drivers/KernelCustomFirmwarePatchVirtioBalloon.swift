@@ -120,6 +120,7 @@ extension KernelCustomFirmwarePatcher {
         }()
         if allPatched {
             log("  [=] VirtIO memory balloon sites are already patched")
+            patchesInPlace.insert(FirmwarePatchSetCatalog.virtioBalloonPatch)
             return true
         }
 

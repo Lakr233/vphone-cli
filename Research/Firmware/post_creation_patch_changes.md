@@ -99,13 +99,22 @@ build spoof with no value), which are neither live nor drift. The rules are in
 `FirmwareGuestPatchResolution+NotApplicable.swift`; a patch that should have
 gone in and did not is never among them.
 
-The kernel part lists there the selected patches that changed nothing in this
-kernelcache, because their place is not in it or it needs no change
-(`FirmwarePipeline.unplacedPatches`). On cloudOS 27.2 those are
-`kernel-cfw-display_promotion` and three more. `fw patch` keeps them in the plan
-under `UnplacedPatches`, beside `EnabledPatches`, for the receipt the restore
-writes; `cfw update-kernel` finds them anew. A later release that finds the place
-does not show the patch as pending: update the kernel once to get it.
+The kernel part lists there the selected patches that are not in this
+kernelcache: they found no place, or are not meant for that kernel
+(`FirmwarePipeline.unplacedPatches`). On cloudOS 27.2 `kernel-cfw-display_promotion`
+is one of them. `fw patch` keeps them in the plan under `UnplacedPatches`, beside
+`EnabledPatches`, for the receipt the restore writes; `cfw update-kernel` finds
+them anew. A later release that finds the place does not show the patch as
+pending: update the kernel once to get it.
+
+Two kinds of patches write no record and still count as installed:
+
+- a patch that finds its change already made, such as
+  `kernel-boot-post_validation_unsigned` after `kernel-boot-post_validation`;
+- `kernel-boot-shared_region_size` on a cloudOS 27 kernel, which has the wider
+  region itself and is not patched. By this name in the receipt `cfw install` and
+  `cfw update-environment` know that the kernel maps a cache over 6 GiB, and so do
+  3.3.0 to 3.3.2. Without it they would refuse iPhone18,1 and iPhone18,2 with iOS 27.
 
 | Step | Parts it records |
 | --- | --- |

@@ -101,6 +101,7 @@ extension KernelCustomFirmwarePatcher {
             let off = uniqueAlready[0]
             log("  [=] already cmp w0,w0 at \(String(format: "0x%X", off)) (base postValidation "
                 + "patch owns this site); nothing to patch")
+            patchesInPlace.insert("kernel-boot-post_validation_unsigned")
             return true
         }
 

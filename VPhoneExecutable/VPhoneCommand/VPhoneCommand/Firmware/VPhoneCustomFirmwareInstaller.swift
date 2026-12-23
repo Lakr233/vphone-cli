@@ -1223,8 +1223,8 @@ struct VPhoneCustomFirmwareInstaller {
     }
 
     /// Record the kernelcache part of the receipt with the kernel patches the
-    /// plan `fw patch` resolved, but for those in `unplaced`, which found no
-    /// place in it. Best-effort, like `recordGuestReceipt`.
+    /// plan `fw patch` resolved, but for those in `unplaced`, which are not in
+    /// it. Best-effort, like `recordGuestReceipt`.
     private func recordKernelcacheReceipt(
         enabled: Set<String>,
         unplaced: Set<String> = [],
@@ -1975,8 +1975,9 @@ struct VPhoneCustomFirmwareInstaller {
             throw overflow
         } catch {
             // Expected: the preflight looks for the plain arm64e cache file,
-            // and every iOS 27 guest ships a chunked X1 cache the later cache
-            // stage measures directly. Nothing to report.
+            // and a guest with X1 code ships a chunked X1 cache the later cache
+            // stage measures directly. Nothing to report. Other iOS 27 guests
+            // have the plain file, over 6 GiB on iPhone18,1 and iPhone18,2.
             print("  [·] shared region check skipped: the cache is not a plain \(cacheArchitecture) file")
         }
 

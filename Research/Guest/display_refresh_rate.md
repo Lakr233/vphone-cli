@@ -362,9 +362,9 @@ without the patch it lists 0, 60 and 120. Count frames while something moves.
 
 **A miss is now recorded.** Up to 3.3.2 the receipt listed the patch as applied and
 only the detailed log had the line above. `fw patch`, `vm create` and
-`cfw update-kernel` now name the selected kernel patches that changed nothing, the
-receipt lists them as not applicable instead of applied, and `fw patches` shows
-them as not installed and not pending. See
+`cfw update-kernel` now name the selected kernel patches that are not in the
+kernelcache, the receipt lists them as not applicable instead of applied, and
+`fw patches` shows them as not used on this kernelcache and not pending. See
 `Research/Firmware/post_creation_patch_changes.md`.
 
 **Another way, not tried.** "Where 60 Hz Comes From" describes

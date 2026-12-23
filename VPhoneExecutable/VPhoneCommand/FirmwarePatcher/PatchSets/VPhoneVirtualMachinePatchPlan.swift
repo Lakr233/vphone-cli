@@ -8,7 +8,7 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
     public var patchSets: [String]
     public var enabledPatches: [String]
     public var notApplicablePatches: [String]
-    /// The enabled kernel patches `fw patch` found no place for
+    /// The enabled kernel patches that are not in the patched kernelcache
     /// (`FirmwarePipeline.unplacedPatches`). They stay in `enabledPatches`: a
     /// release that does not know this list then reads the plan as before.
     public var unplacedPatches: [String]
@@ -45,7 +45,7 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         Set(enabledPatches).union(notApplicablePatches)
     }
 
-    /// The enabled patches without those that found no place.
+    /// The enabled patches without the unplaced ones.
     public var placedPatches: Set<String> {
         Set(enabledPatches).subtracting(unplacedPatches)
     }

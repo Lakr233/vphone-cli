@@ -384,7 +384,7 @@ public struct VPhonePatchCatalogReport: Sendable {
                 notes.append(state.wanted ? "not applied yet" : "still applied")
             } else if entry.enabled, let state = entry.state, state.notApplicable {
                 notes.append(state.part == VPhoneVirtualMachinePatchReceipt.guestPart
-                    ? "not for this guest" : "not installed, nothing to change in this \(state.part)")
+                    ? "not for this guest" : "not used on this \(state.part)")
             }
             let suffix = notes.isEmpty ? "" : "  (\(notes.joined(separator: ", ")))"
             lines.append("    \(box) \(entry.identifier)\(suffix)")
