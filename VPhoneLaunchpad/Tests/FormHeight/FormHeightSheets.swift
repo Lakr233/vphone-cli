@@ -310,6 +310,8 @@ extension FormHeightRun {
             library.applyPreviewTemplates(rest, error: Self.longError)
             await stage.check("error")
             stage.expect(String(localized: "Unable to List Templates"))
+            library.applyPreviewTemplates(rest, error: "vm template list failed.\nError: the last line says why")
+            await stage.check("short-error")
             stage.expectInSight(String(localized: "Try Again"))
             library.applyPreviewTemplates()
         }
