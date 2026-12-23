@@ -41,10 +41,13 @@ void vpTagRenderDisplay(id display, NSString *tagName);
 void vpPublishRenderDisplay(id render, NSString *name, unsigned type, unsigned long long pointScale);
 BOOL vpInnerPanelIsActive(void);
 
-// MARK: - FoldDisplayInnerPages.m
+// MARK: - FoldDisplayPages.m
 
 void vpShareInnerDisplayPages(id display);
 void vpInnerPagesWake(void);
+/// `connected` is asked on the queue that reads the pages.
+void vpShareExternalDisplayPages(id display1080, id display4K, BOOL (^connected)(id display));
+void vpExternalPagesWake(void);
 
 // MARK: - FoldDisplayAdapter.m
 

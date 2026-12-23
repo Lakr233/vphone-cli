@@ -7,6 +7,13 @@ import AppKit
 public struct VPhoneFormMessage {
     public var text: String
     public var color: NSColor
+    /// Whether the text has the warning sign in front of it.
+    public var isWarning = false
+    /// A line under the text in the quiet color.
+    public var note: String?
+    /// All there is to say, when the text is only a part of it. The button
+    /// that shows it is there whether the text fits or not.
+    public var details: String?
     /// A button at the end of the text, for more about it.
     public var action: (title: String, perform: @MainActor () -> Void)?
 
@@ -18,6 +25,20 @@ public struct VPhoneFormMessage {
         self.text = text
         self.color = color
         self.action = action
+    }
+
+    /// Something to know before going on. It has a sign as well, as not
+    /// everybody can tell the color.
+    public static func warning(_ text: String, note: String? = nil) -> Self {
+        var message = Self(text, color: .warningText)
+        message.isWarning = true
+        message.note = note
+        return message
+    }
+
+    /// All it says.
+    var whole: String {
+        details ?? [text, note].compactMap(\.self).joined(separator: "\n")
     }
 }
 
@@ -36,7 +57,7 @@ public enum VPhoneFormWording {
 /// The text under a section's box: as tall as it is, or always as tall as the
 /// lines kept for it. A text that needs more lines than that ends in a button
 /// that shows all of it, and lets it be copied.
-class VPhoneFormNoteView: NSView {
+public class VPhoneFormNoteView: NSView {
     static let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 
     private let label = VPhoneLabel.wrapping("", VPhoneTextStyle(font: font))
@@ -44,11 +65,14 @@ class VPhoneFormNoteView: NSView {
     private lazy var labelEnd = trailingAnchor.constraint(equalTo: label.trailingAnchor)
     private lazy var reserved = heightAnchor.constraint(equalToConstant: 0)
     private var message = VPhoneFormMessage("")
-    /// Whether the text needs more than its lines.
+    /// The message as it is drawn.
+    private var text = NSAttributedString()
+    /// Whether there is more than the lines show.
     private var isCut = false
     private var popover: NSPopover?
 
-    init() {
+    /// - Parameter lines: lines kept for the text; 0 follows it.
+    public init(lines: Int = 0) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         for view in [label, button] {
@@ -75,6 +99,8 @@ class VPhoneFormNoteView: NSView {
             button.trailingAnchor.constraint(equalTo: trailingAnchor),
             button.lastBaselineAnchor.constraint(equalTo: label.lastBaselineAnchor),
         ])
+        self.lines = lines
+        keepLines()
     }
 
     @available(*, unavailable)
@@ -83,19 +109,24 @@ class VPhoneFormNoteView: NSView {
     }
 
     /// Lines kept for the text; 0 follows it.
-    var lines = 0 {
+    public var lines = 0 {
         didSet {
-            guard lines != oldValue else { return }
-            label.maximumNumberOfLines = lines
-            label.cell?.truncatesLastVisibleLine = lines > 0
-            reserved.constant = Self.height(of: lines)
-            reserved.isActive = lines > 0
-            showText()
+            if lines != oldValue {
+                keepLines()
+            }
         }
     }
 
-    func show(_ message: VPhoneFormMessage) {
-        if message.text != self.message.text {
+    private func keepLines() {
+        label.maximumNumberOfLines = lines
+        label.cell?.truncatesLastVisibleLine = lines > 0
+        reserved.constant = Self.height(of: lines)
+        reserved.isActive = lines > 0
+        showText()
+    }
+
+    public func show(_ message: VPhoneFormMessage) {
+        if message.whole != self.message.whole {
             // It shows the text there was.
             popover?.close()
         }
@@ -104,23 +135,70 @@ class VPhoneFormNoteView: NSView {
         needsLayout = true
     }
 
+    /// A text that fits its lines is copied from here.
+    override public func menu(for _: NSEvent) -> NSMenu? {
+        guard !message.text.isEmpty else { return nil }
+        let menu = NSMenu()
+        menu.addItem(withTitle: VPhoneFormWording.copy, action: #selector(copyText), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc private func copyText() {
+        Self.copy(message)
+    }
+
+    fileprivate static func copy(_ message: VPhoneFormMessage) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(message.whole, forType: .string)
+    }
+
     private func showText() {
-        let text = attributed(message.text, message.color)
-        if label.attributedStringValue != text {
+        let text = attributed()
+        if text != self.text {
+            self.text = text
             label.attributedStringValue = text
+            label.setAccessibilityValue(message.whole)
         }
         label.isHidden = message.text.isEmpty
         needsLayout = true
     }
 
-    private func attributed(_ text: String, _ color: NSColor) -> NSAttributedString {
+    private func attributed() -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         // The kept lines are counted without it.
         paragraph.paragraphSpacing = lines > 0 ? 0 : 4
-        return NSAttributedString(string: text, attributes: [
-            .font: Self.font, .foregroundColor: color, .paragraphStyle: paragraph,
-        ])
+        let text = NSMutableAttributedString()
+        if message.isWarning, !message.text.isEmpty {
+            text.append(Self.warningSign)
+        }
+        text.append(NSAttributedString(string: message.text, attributes: [.foregroundColor: message.color]))
+        if let note = message.note {
+            text.append(NSAttributedString(string: "\n" + note, attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        text.addAttributes([.font: Self.font, .paragraphStyle: paragraph], range: NSRange(location: 0, length: text.length))
+        return text
     }
+
+    /// The sign and a space, no taller than the line it stands in. There is
+    /// one, so that a text which stays the same is the same.
+    private static let warningSign: NSAttributedString = {
+        let attachment = NSTextAttachment()
+        let configuration = NSImage.SymbolConfiguration(pointSize: font.pointSize - 1, weight: .regular)
+            .applying(.init(paletteColors: [.warningText]))
+        let image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration)
+        if let image {
+            let height = min(image.size.height, font.ascender)
+            attachment.image = image
+            attachment.bounds = NSRect(
+                x: 0, y: (font.capHeight - height) / 2,
+                width: image.size.width * height / image.size.height, height: height,
+            )
+        }
+        let sign = NSMutableAttributedString(attachment: attachment)
+        sign.append(NSAttributedString(string: " "))
+        return sign
+    }()
 
     /// The room `lines` lines take in any script: a Chinese or Korean line is
     /// taller than a Latin one of the same size.
@@ -138,7 +216,7 @@ class VPhoneFormNoteView: NSView {
 
     // MARK: - Button
 
-    override func layout() {
+    override public func layout() {
         super.layout()
         let room = labelEnd.constant
         updateButton()
@@ -156,7 +234,7 @@ class VPhoneFormNoteView: NSView {
         var title = message.text.isEmpty ? nil : message.action?.title
         if lines > 0, !message.text.isEmpty {
             let width = bounds.width - Self.room(for: title)
-            isCut = Self.height(attributed(message.text, message.color), width: width) > reserved.constant + 0.5
+            isCut = message.details != nil || Self.height(text, width: width) > reserved.constant + 0.5
         } else {
             isCut = false
         }
@@ -223,14 +301,13 @@ private final class VPhoneMessageDetailView: NSView {
 
     init(_ message: VPhoneFormMessage, onAction: @escaping @MainActor () -> Void) {
         super.init(frame: .zero)
-        let label = VPhoneLabel.wrapping(message.text, selectable: true)
+        let label = VPhoneLabel.wrapping(message.whole, selectable: true)
         label.preferredMaxLayoutWidth = Self.width
         let scroll = NSScrollView.vertical(label)
         scroll.width(Self.width)
         scroll.height(min(ceil(label.intrinsicContentSize.height), Self.maximumHeight))
         var buttons: [NSView] = [VPhoneSpacer(), VPhoneButton(VPhoneFormWording.copy) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(message.text, forType: .string)
+            VPhoneFormNoteView.copy(message)
         }.small()]
         if let action = message.action {
             buttons.append(VPhoneButton(action.title, action: onAction).small())

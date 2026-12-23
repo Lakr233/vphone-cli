@@ -192,8 +192,8 @@ struct FormTests {
     // MARK: - Fixed height
 
     /// A window with a form of two sections, the second with a title.
-    private func twoSections(_ first: VPhoneFormSection) -> (window: NSWindow, second: VPhoneFormSection) {
-        let second = VPhoneFormSection("Second", [VPhoneFormRow.value("B", "2")])
+    private func twoSections(_ first: VPhoneFormSection, title: String? = "Second") -> (window: NSWindow, second: VPhoneFormSection) {
+        let second = VPhoneFormSection(title, [VPhoneFormRow.value("B", "2")])
         let controller = NSViewController()
         controller.view = VPhoneFormView([first, second])
         return (showWindow(controller, width: 460, height: 500), second)
@@ -278,13 +278,16 @@ struct FormTests {
         }
     }
 
-    @Test("One kept line stands in the space two sections have anyway")
+    @Test("One kept line before a box stands in the space two titled sections have; a title has more")
     func oneKeptLine() {
-        let plain = twoSections(VPhoneFormSection([VPhoneFormRow.value("A", "1")]))
-        let kept = twoSections(VPhoneFormSection([VPhoneFormRow.value("A", "1")], footerLines: 1))
-        #expect(top(of: plain.second, in: plain.window) == top(of: kept.second, in: kept.window))
-        plain.window.close()
-        kept.window.close()
+        func second(footerLines: Int, title: String?) -> CGFloat {
+            let form = twoSections(VPhoneFormSection([VPhoneFormRow.value("A", "1")], footerLines: footerLines), title: title)
+            defer { form.window.close() }
+            return top(of: form.second, in: form.window)
+        }
+        let titled = second(footerLines: 0, title: "Title")
+        #expect(second(footerLines: 1, title: nil) == titled)
+        #expect(second(footerLines: 1, title: "Title") < titled)
     }
 
     @Test("Pages share the height of the tallest")

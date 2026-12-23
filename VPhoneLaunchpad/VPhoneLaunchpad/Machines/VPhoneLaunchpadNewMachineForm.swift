@@ -153,11 +153,28 @@ final class VPhoneLaunchpadNewMachineForm {
     }
 
     /// Disk plus roughly 20 GB of IPSWs and the prepared restore tree.
-    var spaceNote: String {
+    private var neededGB: Int {
+        diskSizeGB + 20
+    }
+
+    /// Nil when the volume does not say.
+    private var freeGB: Int? {
         let root = VPhoneLaunchpadHostSetup.existingAncestor(of: URL(fileURLWithPath: location, isDirectory: true))
-        let free = (try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage ?? 0
-        return String(localized: "Needs about \(diskSizeGB + 20) GB; \(free / 1_000_000_000) GB free.")
+        let values = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        // Some external volumes report 0 for the first.
+        let free = max(values?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(values?.volumeAvailableCapacity ?? 0))
+        return free > 0 ? Int(free / 1_000_000_000) : nil
+    }
+
+    /// What the machine needs and what there is, and whether that is too little.
+    /// A clone shares what its template takes, so it is never short.
+    var space: (note: String, isShort: Bool) {
+        let free = freeGB
+        let isClone = usesTemplate && templateAvailable == true
+        return (
+            String(localized: "Needs about \(neededGB) GB; \(free ?? 0) GB free."),
+            !isClone && free.map { $0 < neededGB } ?? false,
+        )
     }
 
     // MARK: - Core Bundle
@@ -229,6 +246,13 @@ final class VPhoneLaunchpadNewMachineForm {
     /// Custom IPSWs carry the guest identity in their manifest or file name.
     var guestProductType: String? {
         usesCustomSources ? customGuestProductType : selectedGuest?.productType
+    }
+
+    /// The device a custom IPSW is for, by the catalog's name for it.
+    var customGuestName: String? {
+        customGuestProductType.map { type in
+            catalog?.guests.first { $0.productType == type }?.name ?? type
+        }
     }
 
     var requiresStandaloneRestore: Bool {
@@ -356,7 +380,14 @@ final class VPhoneLaunchpadNewMachineForm {
 
     var advancedSummary: String {
         let networkTitle = VPhoneLaunchpadNewMachineAdvancedView.networkModes.first { $0.tag == network }?.title ?? network
-        return String(localized: "\(cpu) cores · \(memoryMB / 1024) GB memory · \(diskSizeGB) GB disk") + " · " + networkTitle
+        return String(localized: "\(cpu) cores, \(memoryMB / 1024) GB memory, \(diskSizeGB) GB disk, \(networkTitle)")
+    }
+
+    /// Said where the firmware is chosen: `fw patch` then runs as root.
+    var kernelcacheNote: String? {
+        rebuildsKernelcache
+            ? String(localized: "The kernelcache is rebuilt for this firmware, which asks for administrator access once.")
+            : nil
     }
 
     /// The advanced settings that differ from what the sheet opened with.
