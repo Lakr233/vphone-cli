@@ -47,6 +47,7 @@ vphone-cli vm snapshot delete myphone clean
 - `config.plist`：设备身份、CPU、内存、网络和其他设置。随时可以用 `vm config` 更改；还原快照不会撤销这些更改。
 - 补丁选择（`PatchSelection.plist`）、恢复目录、`FirmwareOriginals/` 和 ROM。这些是 Mac 上的输入，而不是客户机状态。
 - `launchpad.json`。Launchpad 会在快照文件夹中保存自己的副本，并自行放回。CLI 不会改动快照文件夹中的任何额外文件，并在删除快照时一并删除它们。
+- `PairRecords/`：与 libimobiledevice 工具（例如 `idevicepair` 和 `ideviceinstaller`）的配对记录。还原到配对之前的快照后，这些工具会提示 `Invalid HostID`。运行 `idevicepair pair` 重新配对即可。
 
 ## 磁盘空间
 

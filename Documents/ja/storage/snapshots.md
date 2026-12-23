@@ -47,6 +47,7 @@ vphone-cli vm snapshot delete myphone clean
 - `config.plist`：デバイスのアイデンティティ、CPU、メモリ、ネットワーク、その他の設定。`vm config` でいつでも変更でき、復帰してもその変更は元に戻りません。
 - パッチの選択（`PatchSelection.plist`）、復元ツリー、`FirmwareOriginals/`、ROM。これらはゲストの状態ではなく、Mac 側の入力です。
 - `launchpad.json`。Launchpad は自身のコピーをスナップショットのフォルダに保存し、自分で元に戻します。CLI はスナップショットのフォルダにある追加のファイルには手を加えず、スナップショットと一緒に削除します。
+- `PairRecords/`：`idevicepair` や `ideviceinstaller` など libimobiledevice のツールとのペアリング記録。ペアリング前のスナップショットに復帰すると、これらのツールは `Invalid HostID` と表示します。`idevicepair pair` を実行してもう一度ペアリングしてください。
 
 ## ディスク容量
 
