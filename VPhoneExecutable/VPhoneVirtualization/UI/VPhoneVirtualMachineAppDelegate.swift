@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import VPhoneCoreKit
+import VPhoneInterfaceKit
 
 class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     var command: VPhoneBootCommand
@@ -48,6 +49,8 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_: Notification) {
+        VPhoneFormWording.details = VPhoneLocalization.string("Details…")
+        VPhoneFormWording.copy = VPhoneLocalization.string("Copy")
         NSApp.setActivationPolicy(command.noGraphics ? .prohibited : .regular)
         let name = VPhoneDockName.name(forConfig: command.config)
         VPhoneDockName.set(name)

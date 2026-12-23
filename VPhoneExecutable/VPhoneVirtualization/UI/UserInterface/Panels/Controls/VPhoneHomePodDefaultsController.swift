@@ -127,7 +127,7 @@ final class VPhoneHomePodDefaultsController: VPhoneSheetController {
         let visible = model.visibleEntries.count
         let total = model.entries.count
         countLabel.text = VPhoneLocalization.string(
-            "\(visible) of \(total) defaults · \(model.pendingCount) unsaved changes",
+            "\(visible) of \(total) defaults, \(model.pendingCount) unsaved changes",
         )
         statusLabel.text = model.error ?? model.status ?? ""
         statusLabel.textColor = model.error == nil ? .secondaryLabelColor : .systemRed
