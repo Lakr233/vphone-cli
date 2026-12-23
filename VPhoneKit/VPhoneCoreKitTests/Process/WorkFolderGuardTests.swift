@@ -210,9 +210,9 @@ import Testing
         let fixture = try Fixture()
         let run = try fixture.run()
         let url = try fixture.image("late.dmg")
-        let image = try Guard.Image(url, attached: #require(Attached.all()))
+        let record = try Guard.Record(run: run.record, images: [Guard.Image(url, attached: #require(Attached.all()))])
         run.kill()
-        async let cleaned: Void = Task.detached { Guard.cleanUp(.init(run: run.record, images: [image])) }.value
+        async let cleaned: Void = Task.detached { Guard.cleanUp(record) }.value
         try await Task.sleep(for: .milliseconds(300))
         try fixture.diskutil("image", "attach", "-noMount", url.path)
         await cleaned
