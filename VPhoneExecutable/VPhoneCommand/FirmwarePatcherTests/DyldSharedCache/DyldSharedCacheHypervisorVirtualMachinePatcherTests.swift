@@ -370,16 +370,11 @@ private enum HypervisorVirtualMachineFixture {
         return destination
     }
 
-    /// Discard clones, and the scratch root with them once the last one is gone,
-    /// so a test run leaves the tree as it found it.
+    /// Discard clones. Their shared folder stays: another test may be making a
+    /// clone in it at this moment.
     static func discard(_ items: URL...) {
         for item in items {
             try? FileManager.default.removeItem(at: item)
-        }
-        let remaining = (try? FileManager.default
-            .contentsOfDirectory(atPath: scratchRoot.path)) ?? []
-        if remaining.isEmpty {
-            try? FileManager.default.removeItem(at: scratchRoot)
         }
     }
 }

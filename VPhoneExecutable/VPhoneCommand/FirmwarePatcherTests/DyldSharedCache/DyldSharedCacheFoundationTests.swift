@@ -324,17 +324,11 @@ private enum DyldSharedCacheFixture {
         return destination
     }
 
-    /// Discard a clone, and the scratch root with it once the last clone is
-    /// gone — the suite used to leave an empty `scratch_dscfoundation/` behind
-    /// on every run, so the working tree was not left as found.
+    /// Discard clones. Their shared folder stays: another test may be making a
+    /// clone in it at this moment.
     static func discard(_ clones: URL...) {
         for clone in clones {
             try? FileManager.default.removeItem(at: clone)
-        }
-        let remaining = (try? FileManager.default
-            .contentsOfDirectory(atPath: scratchRoot.path)) ?? []
-        if remaining.isEmpty {
-            try? FileManager.default.removeItem(at: scratchRoot)
         }
     }
 }
