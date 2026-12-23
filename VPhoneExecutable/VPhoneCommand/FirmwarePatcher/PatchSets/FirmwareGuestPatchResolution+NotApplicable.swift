@@ -61,8 +61,8 @@ public extension FirmwareGuestPatchResolution {
     }
 
     /// The X1 lowering patches on a Mac that runs X1 code itself. An install
-    /// leaves them out there whatever the guest's version, and those for single
-    /// images are selected for every version.
+    /// leaves them out there whatever the guest's version, and most of those for
+    /// single images are selected for every version.
     static func patchesReplacedByHost(runsX1Natively: Bool) -> Set<String> {
         runsX1Natively ? FirmwareGuestSystemPatchSet.arm64eX1UserspaceLoweringPatches : []
     }

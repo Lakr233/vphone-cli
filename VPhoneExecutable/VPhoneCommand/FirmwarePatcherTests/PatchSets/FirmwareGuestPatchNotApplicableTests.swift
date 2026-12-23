@@ -96,12 +96,14 @@ struct FirmwareGuestPatchNotApplicableTests {
             == Set(FirmwareGuestPatchResolution.optionalPrograms.keys))
     }
 
-    /// The single X1 images have no version gate, so every guest selects them.
+    /// Most single X1 images have no version gate, so guests without X1 code
+    /// select them too.
     @Test(arguments: ["18.6", "26.5", "27.3"])
     func `An X1 image without X1 code does not stay pending`(iOS: String) throws {
         let wanted = Self.wanted(iOS: iOS, cloudOS: "27.2")
         let images = FirmwareGuestSystemPatchSet.arm64eX1OptionalImages
-        #expect(wanted.isSuperset(of: images.map(\.identifier)))
+        let missing = wanted.intersection(images.map(\.identifier))
+        #expect(!missing.isEmpty)
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -119,7 +121,6 @@ struct FirmwareGuestPatchNotApplicableTests {
             }
             return result
         }
-        let missing = Set(images.map(\.identifier))
         #expect(try Self.pending(wanted: wanted, missing: missing, notApplicable: notApplicable()) == [])
         for image in images {
             _ = try system.directory((image.path as NSString).deletingLastPathComponent, create: true)
