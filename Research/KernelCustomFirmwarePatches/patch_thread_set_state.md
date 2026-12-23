@@ -91,3 +91,199 @@ records are emitted.
 - Companion: Frida Stalker's repeated `VM_PROT_COPY` overwrite also needs the
   `vm_map_delete` immutable-code fix — JB-25c
   (`patch_vm_map_delete_immutable_code.md`), applied together under `--frida`.
+
+## Validation — cloudOS 27.2 (xnu-13432)
+
+Kernel: `kernelcache.research.vresearch101` from the 27.2 cloudOS (24B115);
+the VM boots the research-board *mix*, where the same two sites land at
+`0x1DFBB64` / `0x1DFBD90`. The patch is shape-based, so both forms match.
+
+**The patch still applies and is still correct.** `thread_set_state_allowed`
+is unchanged from 26.4 — same inlined sequence, same `[thread,#0xb8]` /
+`[task,#0x310]` / `+0x58` offsets, same PAC diversifiers `0x8280` / `0x5ab6`,
+same `tbnz wFlags,#9` entitlement gate and `tbz w8,#0x1f`
+`TH_IN_MACH_EXCEPTION` fallthrough. Only register allocation differs.
+
+`movz w6,#0x201` occurs exactly twice in the image (0x201 is not an encodable
+logical immediate, so there is no `orr` form). All eleven callers of
+`thread_set_state_internal` were checked: the other nine pass 0, 1,
+`w21 ∈ {0x1c1, 1}`, or `orr w6,w8,#1` with `w8 ∈ {0x804,0x4,0xc0c,0x1c}` from
+the exception-delivery path — none carries bit 9. Both patched sites are real
+MIG server routines (one auth-signed pointer each at `0x739528` / `0x739568`,
+same table, diversity `0x3a83`); the second rejects `current_thread()`, i.e.
+`act_set_state`.
+
+### Runtime A/B — `fridalab272`, frida 17.28.1
+
+iOS 27.2 (24B119) / cloudOS 27.2, `jb`, roothide, preset `standard` + the five
+Frida patches. Target `nfcd` pid 63, `Stalker.follow()` on an existing
+non-agent thread (tid 259), identical script and pid both ways; the only
+difference is the two instructions, reverted in place in `hv-fw/kernelcache.img4`.
+
+| kernel | result |
+| --- | --- |
+| `mov w6,#0x1` (patched) | `followed`, blocks compiled, **target alive** |
+| `mov w6,#0x201` (reverted) | **target killed** — session drops at `Stalker.follow` |
+
+Interceptor-only attach, `Stalker.follow()` on the agent's own thread, and six
+rounds of follow/unfollow/`garbageCollect` re-instrumentation all pass with the
+patch on. Attach also works without `txm-exp-precheck_admission`, so the
+ad-hoc agent dylib does not need the legacy force-admit path.
+
+### New in 27.2: a MACF gate ahead of the entitlement check
+
+27.2 adds a block at the top of `thread_set_state_internal` that 26.4 does not
+have, entered only when `TSSF_TRANSLATE_TO_USER` (bit 0) is set — the bit this
+patch deliberately preserves:
+
+```asm
+tbz  w6, #0, skip          ; only the from_user path
+bl   <0x24FF314>           ; MACF policy walk, mpc_ops slot 47 (+0x178)
+cbz  w0, skip
+mov  w0, #8                ; KERN_NO_ACCESS
+```
+
+The callee walks `mac_policy_list`, reading `mpc_ops+0x178`, and returns 0 when
+no policy implements it. Slot 47 **is new in 27.2**: scanning both kernels for
+the dispatch idiom (`ldr xA,[xB,#0x20]` / `ldr xC,[xA,#imm]` / `cbz xC`) finds
+842 sites over 251 distinct slots in 26.4 and 848 over 258 in 27.2; slot 47 has
+**0** sites in 26.4 and **2** in 27.2 (`0x24FF400`, `0x24FF534`). It arrived
+with slots 44, 49, 55-58, 60, 61, 159, 199 and 1450.
+
+Every policy registered in the 27.2 kernelcache was enumerated via the five GOT
+slots holding `mac_policy_register` (`0x24DC244`) and the `x0` of each call site:
+
+| Policy | `mpc_ops` | `ops[47]` |
+|---|---|---|
+| AKSAnalytics | `0x86A438` | NULL |
+| AppleImage4 | `0x8CD268` | NULL |
+| AMFI | `0x910B80` | NULL |
+| EndpointSecurity | `0x993518` | `0x11EEAF0` |
+| Sandbox | `0xAFF940` | NULL |
+
+AMFI builds its ops table at runtime in `0xEC278C`, installing 24 hooks; `+0x178`
+is not among them and the static slot is zero. EndpointSecurity is the only
+implementer, and its hook cannot deny: `mov w0, #0` at `0x11EEBD0` is the sole
+value-setting instruction and `retab` at `0x11EEBE8` the sole return, with every
+path converging there. It posts an ES event and returns "no objection". The gate
+therefore returns 0 unconditionally, matching the runtime A/B above.
+
+The entitlement-flag patch does not reach this gate: it sits ahead of the whole
+chain and answers on its own. A policy that starts implementing slot 47 with a
+deciding hook would block user `thread_set_state` regardless of that flag, which
+is what `kernel-exp-frida_macf_set_state_ignore` is carried for.
+
+## The four optional clause patches (`patchThreadSetStateClauses`)
+
+Added 2026-12-23 for Frida, all experimental, all declared in
+`FirmwareKernelFridaPatchSet` and blocked by every shipped preset. They relax the
+cases the entitlement flag alone (`kernel-exp-frida_thread_set_state_entitlement_flag`)
+does not cover. Full rows: `Research/0_binary_patch_comparison.md`, JB-41..JB-44.
+
+The permission chain they sit in, as 27.2 builds it:
+
+```c
+    if (flags & TSSF_TRANSLATE_TO_USER)                 // the cloudOS 27 MACF hook
+[1]     if (MACF_SET_STATE_CHECK(...) != 0) return KERN_NO_ACCESS;
+    if (!(flags & TSSF_CHECK_ENTITLEMENT) &&
+        !(thread->options & TH_IN_MACH_EXCEPTION)) goto allowed;
+    if (!(policy & IPC_SPACE_POLICY_DEFAULT))       goto allowed;
+[2] clause C: cross-task AND target in a Mach exception  -> entitlement or deny
+[3] clause D: audit token's pid != target's pid          -> violation report, deny
+    clause E: GPR flavors, mask 0x242                    -> entitlement or deny
+[4] clause F: debug flavors, mask 0xC010                 -> entitlement or deny
+```
+
+The fast-allow needs **both** tests to pass, which is why clearing
+`TSSF_CHECK_ENTITLEMENT` is not enough on its own: a thread stopped in a Mach
+exception still walks the whole chain.
+
+| Record | Site | Effect | Gate |
+|---|---|---|---|
+| `…_macf_set_state_ignore` | `cbz w0` after the call | hook runs, verdict discarded | cloudOS ≥ 27 |
+| `…_tss_clause_exception` | `tbz w<options>,#31` | clause C off | cloudOS ≥ 26.4 |
+| `…_tss_clause_audit` | `cbz x<audit>` | clause D off, report included | cloudOS ≥ 26.6 |
+| `…_tss_clause_debug_flavors` | `cbz w0` before the `0xC010` mask | clause F off | cloudOS ≥ 26.4 |
+
+Two sites considered and dropped before review: the `tbz w<flags>,#0` that skips
+the MACF call outright, which loses the ES audit record and buys nothing over
+`…_macf_set_state_ignore`; and the `tbnz w<flags>,#9` opening the fast-allow,
+which allows everything at once — the entitlement patch plus the exception and
+audit clauses reach the same state, and two routes to one state are hard to
+explain in a patch editor.
+
+`…_tss_clause_audit` is gated to 26.6 because 26.4 and 26.5 only report there:
+after the `ipc_triage_policy_violation` call they fall through to the next
+clause, where 26.6 and newer return `KERN_NO_ACCESS`.
+
+`…_tss_clause_debug_flavors` has an effect only while the entitlement patch is
+off. With `TSSF_CHECK_ENTITLEMENT` cleared the fast-allow fires before clause F
+is reached, so the two are alternatives rather than a pair.
+
+Each is one conditional branch rewritten to the unconditional branch it already
+points at, from `ARM64Encoder.encodeB`, Capstone round-tripped on mnemonic and
+target. No anchor names a register: the flags and audit-token registers differ
+between releases. Each site must resolve exactly once or it is skipped.
+
+### Validation
+
+Run against the decompressed research kernelcaches, asserting both the site and
+the rewritten branch:
+
+| | 27.2 `vresearch101` | 26.4 `vphone600` |
+|---|---|---|
+| `macf_set_state_ignore` | `0x1D2C7A0` `cbz w0` → `b 0x1D2C7AC` | absent, fails closed |
+| `tss_clause_exception` | `0x1D2C824` `tbz w8,#0x1f` → `b 0x1D2C89C` | `0x1D58228` → `b 0x1D58288` |
+| `tss_clause_audit` | `0x1D2C89C` `cbz x27` → `b 0x1D2C8E0` | `0x1D58288` `cbz x28` → `b 0x1D58340` |
+| `tss_clause_debug_flavors` | `0x1D2C95C` `cbz w0` → `b 0x1D2C9A4` | `0x1D5839C` → `b 0x1D583D0` |
+
+Four records on 27.2, three on 26.4 with
+`[~] MACF set-state walk: 0 call sites in thread_set_state; skipping`.
+The register differences between the two columns (`w20`/`w6`, `x27`/`x28`) are
+why the anchors match on shape alone.
+
+`KernelCustomFirmwarePatchThreadSetStateClausesTests` carries the same two
+functions as instruction fixtures — the kernels' own bytes, with the
+entitlement-string ADRP/ADD pairs re-encoded onto a string the fixture carries
+and the `BL`s neutralised — and checks each shape is found once at these
+offsets, that a callee which is not a policy walk leaves the MACF gate alone,
+and that a duplicated function or a missing string writes nothing.
+
+### The Frida case for the exception clause
+
+`frida -f <target>` meets `tss_clause_exception` on every spawn, and the
+entitlement-flag patch does not cover it.
+
+frida-server spawns the target suspended, then installs itself as the exception
+handler **on the target's thread** — `thread_swap_exception_ports`, frida-server
+17.28.1 arm64e `0x10005F388`, mask `0x442` (`EXC_MASK_BAD_ACCESS |
+EXC_MASK_BREAKPOINT | EXC_MASK_CRASH`), behavior `EXCEPTION_DEFAULT`. It
+breakpoints dyld, and when the breakpoint fires it handles the exception in its
+own task and writes the stopped thread's registers: function `0x10005F7F0`, the
+one carrying `frida_spawn_instance_handle_breakpoint`,
+`frida_spawn_instance_unset_helpers` and `' at dyld!0x%zx'`, with the
+`thread_set_state` calls at `0x100060438` and `0x100060AF4`, flavor 1 and count
+70 (`ARM_UNIFIED_THREAD_STATE`).
+
+That is `targ != cur` with `TH_IN_MACH_EXCEPTION` set on the target thread — the
+two conditions clause C tests. It matters that the fast-allow needs **both**
+`!(flags & TSSF_CHECK_ENTITLEMENT)` **and** `!(thread->options &
+TH_IN_MACH_EXCEPTION)`: clearing the flag, which is all
+`kernel-exp-frida_thread_set_state_entitlement_flag` does, leaves the second
+test standing, so the chain is entered and clause C is evaluated anyway.
+
+frida-server imports `_thread_set_exception_ports` and
+`_thread_swap_exception_ports` but not `_task_set_exception_ports`, so this is
+always per-thread, on a thread of another task.
+
+Behavior is `EXCEPTION_DEFAULT`, not one of the `_STATE` behaviors, so the kernel
+neither carries thread state in the message nor applies state from the reply.
+Frida therefore never reaches the audit-token clause, which the kernel evaluates
+only on the exception-delivery path where it passes a real token.
+`tss_clause_audit` is carried for handlers that do use an `EXCEPTION_STATE`
+behavior, so that the set covers every clause able to refuse and a VM can be set
+up for the tool in hand without hand-patching a kernelcache.
+
+**Not guest-tested.** The shapes and the rewritten branches are verified against
+both kernelcaches and covered by fixtures; no VM has been booted with any
+of the four applied.

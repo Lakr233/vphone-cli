@@ -142,6 +142,10 @@
 			<string>system-bluetoothd-exp-hci_transport</string>
 			<string>system-launchdaemons-exp-visionos_nonfatal_services</string>
 			<string>system-preferences-exp-visionos_skip_buddy</string>
+			<string>kernel-exp-frida_macf_set_state_ignore</string>
+			<string>kernel-exp-frida_tss_clause_exception</string>
+			<string>kernel-exp-frida_tss_clause_audit</string>
+			<string>kernel-exp-frida_tss_clause_debug_flavors</string>
 			<string>llb-exp-nvram_scrub_bypass</string>
 		</array>
 	</dict>
