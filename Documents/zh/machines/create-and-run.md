@@ -76,7 +76,7 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 `vm launch --detach [--timeout <seconds>]` 会在独立的会话中启动虚拟机，因此关闭终端不会停止它，并会等待 vphoned。它会打印 `pid <n>` 和 `log <path>`，把虚拟机的输出追加到 `~/Library/Logs/vphone-launchpad/<name>.log`（非默认库使用 `<name>-<digest>.log`；该文件在每次启动时都会被截断，也就是 `vphone-launchpad-cli vm log <name>` 读取的文件），随后打印 `vphoned answered after <n>s` 并以 0 退出。如果虚拟机先退出，或日志显示内核 panic，或在 vphoned 响应之前超过 `--timeout`（默认 300），它会以 1 退出。panic 或超时会让虚拟机继续运行；请用 `vphone-cli vm stop <name>` 停止它。已在使用中的虚拟机会被拒绝并以 1 退出，而且 `--detach` 不能与 `--dfu` 一起使用。
 
-iPhone Duo 客户机可以连接外接显示器：选择 **设备 > 显示 > 外接显示器**。外接显示器会显示客户机的屏幕，或 App 专门为外接显示器提供的内容。连接后，可能要过几秒，App 自己的内容才会取代镜像画面。对于用 iOS 27 SDK 构建的 App，只有用 `UISceneAccessory` 注册了这类内容，iOS 27 才会显示它，否则显示镜像。
+iPhone Duo 客户机可以连接外接显示器：选择 **设备 > 显示 > 外接显示器**。外接显示器会显示客户机的屏幕，或 App 专门为外接显示器提供的内容。对于用 iOS 27 SDK 构建的 App，只有用 `UISceneAccessory` 注册了这类内容，iOS 27 才会显示它，否则显示镜像。在 iOS 27.2 的测试中，注册过的 App 也经常只显示镜像。
 
 以下操作都会正常关闭客户机（vphoned `system.shutdown`）：
 
