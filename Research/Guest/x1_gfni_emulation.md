@@ -76,9 +76,10 @@ the old value: `0x57 × 0x83` gave `0x57` instead of `0xc1`, on cloudOS 26.4 and
 
 `vphone-hv` now reads and writes the saved registers. It takes their offset from
 the stores in the kernel's text when a program first uses such an instruction.
-The offset is not part of a saved machine state or of the firmware cache, so
-both stay valid. If the stores are not found, the kernel gets its exception and
-launchd emulates.
+The search over all 42 MiB of a 27.2 kernel cache took 3 to 8 ms, measured in a
+virtual machine on an M4. The offset is not part of a saved machine state or of
+the firmware cache, so both stay valid. If the stores are not found, vphone-hv
+prints a warning, the kernel gets its exception and launchd emulates.
 
 `make -C VPhoneHypervisor test-saved-gfni` compares all 65,536 products with a
 table made from logarithms and every byte with every matrix row, and sends all

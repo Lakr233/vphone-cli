@@ -714,7 +714,10 @@ static uint32_t saved_q0_off(uint64_t tt1, uint64_t kc_va) {
         uint64_t pa = vphone_hv_va_to_pa(tt1, kc_va), len = 0ULL;
         while (pa && vphone_hv_valid_dram(pa + len, VPHONE_PAGE_SZ) && vphone_hv_va_to_pa(tt1, kc_va + len) == pa + len) len += VPHONE_PAGE_SZ;
         if (len) off = vphone_fw_find_saved_q0(vphone_hv_gpa_to_host(pa, (size_t)len), (size_t)len);
-        if (off == 0U) off = UINT32_MAX;
+        if (off == 0U) {
+            off = UINT32_MAX;
+            fprintf(stderr, "[VMM] WARN: the kernel's saved vector registers were not found; launchd has to emulate GF(2^8)\n");
+        }
         atomic_store_explicit(&vphone_hv_g_saved_q0_off, off, memory_order_relaxed);
     }
     return off;
