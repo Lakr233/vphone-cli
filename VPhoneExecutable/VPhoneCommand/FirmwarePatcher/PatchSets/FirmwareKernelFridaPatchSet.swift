@@ -16,8 +16,9 @@
 // permission chain, for the refusals the entitlement flag alone does not cover:
 // the three clauses that can refuse on their own. Clearing TSSF_CHECK_ENTITLEMENT is not enough on its own
 // because the fast-allow also requires TH_IN_MACH_EXCEPTION clear on the target
-// thread, so a thread stopped in a Mach exception still walks the whole chain —
-// which is what `frida -f` meets on every spawn.
+// thread, so a thread stopped in a Mach exception still walks the whole chain.
+// A stock frida-server then passes it on its own entitlement; a caller without
+// `com.apple.private.thread-set-state` is refused.
 //
 // One checkbox per clause rather than one switch, so a guest can be set up for
 // the tool in hand without anyone editing a kernelcache. Each ships off
@@ -59,7 +60,7 @@ public enum FirmwareKernelFridaPatchSet {
             VPhonePatchDeclaration(
                 identifier: "kernel-exp-frida_tss_clause_exception",
                 title: "In-exception cross-task writes",
-                summary: "Experimental, for Frida: drops the clause refusing thread_set_state from another task while the target thread is inside a Mach exception, unless the caller is entitled. This is the clause `frida -f` meets on every spawn — frida-server handles the dyld breakpoint as the target thread's exception handler and writes that thread's registers from its own task, which the entitlement patch alone does not cover.",
+                summary: "Experimental: drops the clause refusing thread_set_state from another task while the target thread is inside a Mach exception, unless the caller is entitled. A stock frida-server does not need this — it carries com.apple.private.thread-set-state, so the clause lets it through — but a debugger or injector without that entitlement is refused here on every spawn it breakpoints, and the entitlement patch alone does not cover it.",
                 target: .firmware(.kernelcache),
                 applicability: fridaCapable,
             ),

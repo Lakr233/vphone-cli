@@ -246,10 +246,64 @@ entitlement-string ADRP/ADD pairs re-encoded onto a string the fixture carries
 and the `BL`s neutralised — and checks each shape is found once at these
 offsets, and that a duplicated function or a missing string writes nothing.
 
+### Runtime A/B — guest `tss272`, 2026-12-23
+
+iOS 27.2 (24B119) on cloudOS 27.2 (24B115), `jb`, roothide, preset `standard`,
+built from this branch and installed through Launchpad as `3.3.1-local.5a3d43a0`.
+Each row is one `fw set-patches` + `cfw update-kernel` + boot; nothing else
+changed between rows. In the mixed kernel the guest boots, the three sites land
+at `0x1DBC824` / `0x1DBC89C` / `0x1DBC95C`, found by the same shape anchors.
+
+| patches on | probe | result |
+|---|---|---|
+| none (`standard`) | `Stalker.follow()` on another thread | target **killed** |
+| none (`standard`) | frida spawn + attach | `crash … while initializing suspended process` |
+| entitlement flag | `Stalker.follow()` | `FOLLOW-OK`, target alive |
+| entitlement flag | **unentitled** frida-server, spawn + attach | server **killed**: `EXC_GUARD` / `GUARD_TYPE_MACH_PORT`, `THREAD_SET_STATE on mach port 1` |
+| + `tss_clause_exception` | same, unentitled frida-server | `SPAWN-OK` → `ATTACH-OK`, server alive |
+| entitlement flag | exception handler in another task, `EXCEPTION_STATE_IDENTITY` | victim `SIGTRAP` — reply state not applied |
+| + `tss_clause_exception` | same handler | victim `SIGTRAP` — refused one clause later |
+| + `tss_clause_audit` | same handler | victim **survives**, exit 0 |
+| neither, flag **off** | `thread.setHardwareBreakpoint()` | target **killed** |
+| `tss_clause_debug_flavors`, flag off | same | `HWBP-OK`, target alive |
+
+The handler probe is a two-process harness: the handler takes the victim's task
+port, arms `EXCEPTION_STATE_IDENTITY | MACH_EXCEPTION_CODES` with
+`ARM_THREAD_STATE64`, and on the `brk` replies with PC+4. The kernel applies that
+reply with the handler's audit token, which names the handler's pid, not the
+victim's — the clause `tss_clause_audit` drops. Build it `arm64`, not `arm64e`:
+on `arm64e` `arm_thread_state64_set_pc_fptr` takes a `PAC_EXCEPTION` on a PC that
+was signed in the other process.
+
+Each row confirms the chain order this note describes: the exception clause
+answers before the audit clause, and the audit clause before the flavor clauses.
+
 ### The Frida case for the exception clause
 
-`frida -f <target>` meets `tss_clause_exception` on every spawn, and the
-entitlement-flag patch does not cover it.
+Corrected 2026-12-23 by the runtime A/B above: the premise below was wrong.
+
+The claim was that `frida -f` meets this clause on every spawn and that the
+entitlement-flag patch does not cover it. It was reached with a frida-server that
+did **not** carry `com.apple.private.thread-set-state`. The frida-server in the
+project's own `frida_<ver>_iphoneos-arm64.deb` does carry it — frida-core added
+it in `71e20f4e`, "server: Add missing entitlement for iOS >= 17", 2023-07-12 —
+and this guest honours it. Clause C's entitlement escape therefore passes, and
+`frida -f` with a stock server needs only the entitlement-flag patch.
+
+Measured, one variable at a time, on one kernel with `tss_clause_exception` off:
+removing that single key from the server's entitlements, re-signing and changing
+nothing else flips spawn from working to the `EXC_GUARD` kill above; a re-signed,
+thinned server that *keeps* the key still works; and turning
+`tss_clause_exception` on makes the stripped server work again. Re-sign with
+`--apple-adhoc` — an ldid-shaped signature without the adhoc flag is `SIGKILL`ed
+on this guest, which is a separate trap, not a clause refusal.
+
+So the clause is real and this patch does drop it, but what it buys is
+`thread_set_state` into a thread stopped in a Mach exception **from a caller that
+does not hold that entitlement**. A stock frida-server is not such a caller, so
+nobody running stock frida needs this patch.
+
+The mechanism, as measured in frida-server 17.28.1 arm64e:
 
 frida-server spawns the target suspended, then installs itself as the exception
 handler **on the target's thread** — `thread_swap_exception_ports`, frida-server
@@ -267,7 +321,8 @@ two conditions clause C tests. It matters that the fast-allow needs **both**
 `!(flags & TSSF_CHECK_ENTITLEMENT)` **and** `!(thread->options &
 TH_IN_MACH_EXCEPTION)`: clearing the flag, which is all
 `kernel-exp-frida_thread_set_state_entitlement_flag` does, leaves the second
-test standing, so the chain is entered and clause C is evaluated anyway.
+test standing, so the chain is entered and clause C is evaluated anyway — it
+then passes, for stock frida-server, only because of the entitlement.
 
 frida-server imports `_thread_set_exception_ports` and
 `_thread_swap_exception_ports` but not `_task_set_exception_ports`, so this is
@@ -281,6 +336,4 @@ only on the exception-delivery path where it passes a real token.
 behavior, so that the set covers every clause able to refuse and a VM can be set
 up for the tool in hand without hand-patching a kernelcache.
 
-**Not guest-tested.** The shapes and the rewritten branches are verified against
-both kernelcaches and covered by fixtures; no VM has been booted with any
-of the three applied.
+All three are guest-tested as of 2026-12-23; see the runtime A/B above.

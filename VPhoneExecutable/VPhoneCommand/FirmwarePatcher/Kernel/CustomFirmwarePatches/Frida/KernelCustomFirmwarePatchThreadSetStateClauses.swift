@@ -19,25 +19,32 @@
 // reflashes an existing machine if a later release gives that slot a module that
 // votes.
 //
-// How to test on a guest, for the two we know how to drive with Frida:
+// How to test on a guest; all three were measured this way on 27.2 (see the
+// research note's runtime A/B):
 //
-//   tss_clause_exception — `frida -f <bundle-id>` on the guest, with
-//     frida_thread_set_state_entitlement_flag on. frida-server breakpoints dyld
-//     and writes the stopped thread's registers from its own task while that
-//     thread is inside the exception, which is exactly what this clause tests.
-//     Without this patch the spawn fails; with it, the process starts and the
-//     agent attaches.
+//   tss_clause_exception — not with a stock frida-server: it carries
+//     com.apple.private.thread-set-state, so the clause lets it through and the
+//     entitlement flag alone is enough. Strip that one key, re-sign
+//     (`vphone-cli sign --apple-adhoc`, or AMFI kills it) and run that server
+//     with frida_thread_set_state_entitlement_flag on. Its spawn then dies in
+//     EXC_GUARD / GUARD_TYPE_MACH_PORT, THREAD_SET_STATE; with this patch it
+//     spawns and the agent attaches.
 //
 //   tss_clause_debug_flavors — turn frida_thread_set_state_entitlement_flag OFF
 //     first, or there is nothing to see: with the flag cleared the fast-allow
 //     fires before the chain is reached. Then, in an attached session,
-//     `Thread.setHardwareBreakpoint(0, addr)` (or setHardwareWatchpoint). Without
-//     this patch the call is refused; with it, it takes.
+//     `Process.enumerateThreads()[n].setHardwareBreakpoint(0, addr)` (or
+//     setHardwareWatchpoint). Without this patch the target is killed; with it,
+//     the call takes.
 //
 //   tss_clause_audit — Frida cannot reach it: it installs EXCEPTION_DEFAULT
 //     handlers, so the kernel never applies state from its reply, and the plain
-//     thread_set_state path passes a null audit token. A handler using one of
-//     the EXCEPTION_STATE behaviors reaches it.
+//     thread_set_state path passes a null audit token. Drive it with a handler
+//     in another task using EXCEPTION_STATE_IDENTITY | MACH_EXCEPTION_CODES and
+//     ARM_THREAD_STATE64, replying PC+4 to the victim's `brk`: without this
+//     patch the reply is not applied and the victim takes SIGTRAP; with it the
+//     victim runs on. Build that harness arm64, not arm64e — signing a PC from
+//     another process takes a PAC_EXCEPTION.
 //
 // Each patch is one conditional branch rewritten to the unconditional branch it
 // already points at, so every replacement word comes from ARM64Encoder.encodeB.
