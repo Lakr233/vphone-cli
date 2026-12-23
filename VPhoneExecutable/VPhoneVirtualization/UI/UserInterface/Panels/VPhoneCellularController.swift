@@ -24,13 +24,10 @@ final class VPhoneCellularController: VPhoneGuestToolController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let form = VPhoneFormView([
-            VPhoneFormSection([
-                VPhoneFormRow(content: VPhoneStackView.horizontal([enabledBox, VPhoneSpacer()])),
-                .text(
-                    VPhoneLocalization.string("Relaunch Settings to show or hide Cellular. Network routing stays unchanged."),
-                    .caption,
-                ),
-            ]),
+            VPhoneFormSection(
+                [VPhoneFormRow.toggle(VPhoneLocalization.string("Enable Simulation"), enabledSwitch)],
+                footer: VPhoneLocalization.string("Relaunch Settings to show or hide Cellular."),
+            ),
             line1.section,
             line2.section,
             VPhoneFormSection(VPhoneLocalization.string("Cellular Services"), [
@@ -55,9 +52,7 @@ final class VPhoneCellularController: VPhoneGuestToolController {
 
     // MARK: - Form
 
-    private lazy var enabledBox = VPhoneCheckbox(
-        VPhoneLocalization.string("Enable Simulation"),
-    ) { [weak self] in self?.change(\.enabled, to: $0) }
+    private lazy var enabledSwitch = VPhoneSwitch { [weak self] in self?.change(\.enabled, to: $0) }
 
     private lazy var line1 = makeLine("Line 1", radio: \.first, power: \.firstOn, line: \.line1)
     private lazy var line2 = makeLine("Line 2", radio: \.second, power: \.secondOn, line: \.line2)
@@ -82,7 +77,14 @@ final class VPhoneCellularController: VPhoneGuestToolController {
         line: ReferenceWritableKeyPath<VPhoneCellularModel, VPhoneCellularModel.CarrierDraft>,
     ) -> VPhoneCellularLine {
         let made = VPhoneCellularLine(VPhoneLocalization.text(title), radio: radio, power: power, draft: line)
-        made.radioPopUp.onChange = { [weak self] in self?.change(radio, to: $0) }
+        made.radioPopUp.onChange = { [weak self, weak field = made.carrierField] in
+            // Without a SIM the carrier's field is turned off, and then it does not
+            // say that it was left.
+            if field?.currentEditor() != nil {
+                self?.view.window?.makeFirstResponder(nil)
+            }
+            self?.change(radio, to: $0)
+        }
         made.powerSwitch.onChange = { [weak self] in self?.change(power, to: $0) }
         made.carrierField.onChange = { [model] in model[keyPath: line].text = $0 }
         made.carrierField.onSubmit = { [weak self] in self?.view.window?.makeFirstResponder(nil) }
@@ -104,8 +106,8 @@ final class VPhoneCellularController: VPhoneGuestToolController {
     private func updateForm() {
         let configuration = model.currentConfiguration
         let isEnabled = model.control.isConnected && model.isLoaded
-        enabledBox.isOn = configuration.enabled
-        enabledBox.isEnabled = isEnabled
+        enabledSwitch.isOn = configuration.enabled
+        enabledSwitch.isEnabled = isEnabled
         for line in [line1, line2] {
             line.update(configuration, draft: model[keyPath: line.draft].text, isEnabled: isEnabled)
         }
@@ -161,7 +163,7 @@ final class VPhoneCellularController: VPhoneGuestToolController {
 
 // MARK: - Line
 
-/// The controls of one line. A line without a SIM shows only the first.
+/// The controls of one line. Without a SIM only the first applies.
 @MainActor
 private final class VPhoneCellularLine {
     let radioPopUp = VPhonePopUp(VPhoneCellularRadio.allCases.map { ($0, $0.title) })
@@ -193,14 +195,16 @@ private final class VPhoneCellularLine {
 
     func update(_ configuration: VPhoneCellularConfiguration, draft: String, isEnabled: Bool) {
         let technology = configuration[keyPath: radio]
+        let hasSIM = technology != .off
         radioPopUp.selected = technology
         radioPopUp.isEnabled = isEnabled
-        powerSwitch.isOn = configuration[keyPath: power]
-        powerSwitch.isEnabled = isEnabled
-        carrierField.text = draft
-        carrierField.isEnabled = isEnabled
-        powerRow.isHidden = technology == .off
-        carrierRow.isHidden = technology == .off
+        // A row turns its control on with it, so the controls come after.
+        powerRow.isEnabled = hasSIM
+        carrierRow.isEnabled = hasSIM
+        powerSwitch.isOn = hasSIM && configuration[keyPath: power]
+        powerSwitch.isEnabled = hasSIM && isEnabled
+        carrierField.text = hasSIM ? draft : "—"
+        carrierField.isEnabled = hasSIM && isEnabled
     }
 }
 
@@ -282,6 +286,10 @@ private final class VPhoneCellularModel {
     }
 
     private func showCarriers(of configuration: VPhoneCellularConfiguration) {
+        // The guest can take the SIM out of a line while its carrier is being typed,
+        // and the field is then turned off without a word.
+        if configuration.first == .off, line1.isEditing { line1.isEditing = false }
+        if configuration.second == .off, line2.isEditing { line2.isEditing = false }
         if !line1.isEditing, line1.text != configuration.carrier1 {
             line1.text = configuration.carrier1
         }
