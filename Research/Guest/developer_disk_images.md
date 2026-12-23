@@ -1,5 +1,24 @@
 # Developer disk images on virtual guests
 
+## Apple TV 4K support (2026-12-23)
+
+An Apple TV 4K guest (AppleTV14,1 27.0/24J361 over cloudOS 27.2/24B115) refused
+the tvOS cryptex DDI the way HomePod did: cryptexd accepted the ticket, then the
+kernel's Image4 evaluation of the APFS manifest failed at `clas` and cryptexd
+reported `mount [hdi]`. The guest's restored tree has no
+`/product/cryptex1-product-class` either, so the kernel reports the iOS `0xf2`.
+
+The two HomePod patches below now also serve arm64e Apple TV guests, and the
+`tvos-4k` preset enables them. Neither changed what it writes. With both, the
+27C47 tvOS DDI (27.3.47.0) installs, `/System/Developer` is mounted and the
+instruments process list answers. The staging log shows the until-reboot mapping
+and the SEP digest fallback, so the class repair alone is not enough. As on
+HomePod, the DDI is gone after a reboot and installs again. Deselecting both
+restores cryptexd from its backup and brings `mount [hdi]` back.
+
+AppleTV18,1 shares the preset and is admitted, but was not run. The Apple TV HD
+is excluded: its userland is plain arm64 and the library is arm64e.
+
 ## Implemented HomePod support (2026-10-23)
 
 TempPod (`0000FE01-EEC843C8BD20F085`, HomePod mini 27.2/24K120 over cloudOS

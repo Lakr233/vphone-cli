@@ -473,7 +473,7 @@ public enum FirmwareGuestSystemPatchSet {
             ),
             VPhonePatchDeclaration(
                 identifier: homePodCryptexClass,
-                title: "HomePod Cryptex product class",
+                title: "tvOS Cryptex product class",
                 summary: "Sets the research kernel's Cryptex product class to the native tvOS/HomePod value so signed tvOS developer images pass Image4 equality validation. Changes only /product/cryptex1-product-class; preserves the global product token.",
                 target: .prebootDeviceTree,
                 applicability: ios27,
@@ -536,8 +536,8 @@ public enum FirmwareGuestSystemPatchSet {
             ),
             VPhonePatchDeclaration(
                 identifier: homePodCryptexStaging,
-                title: "HomePod developer image staging",
-                summary: "Lets HomePod 27 cryptexd stage and activate developer images on the research guest: accepts unsupported protection classes, uses until-reboot DDI lifetime, and tolerates the research SEP's unavailable digest storage only for the verified DDI. Retains Apple personalization, signature, root-hash and trust-cache checks.",
+                title: "tvOS developer image staging",
+                summary: "Lets HomePod 27 and Apple TV 4K cryptexd stage and activate developer images on the research guest: accepts unsupported protection classes, uses until-reboot DDI lifetime, and tolerates the research SEP's unavailable digest storage only for the verified DDI. Retains Apple personalization, signature, root-hash and trust-cache checks.",
                 target: .guestExecutable(path: "/usr/libexec/cryptexd"),
                 applicability: ios27,
             ),
