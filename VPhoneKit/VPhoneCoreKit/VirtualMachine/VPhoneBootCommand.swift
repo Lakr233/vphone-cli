@@ -778,7 +778,9 @@ public enum VPhoneHypervisorBootPlanner {
         defer {
             _ = rmdir(mountPoint.path)
             _ = rmdir(work.path)
-            VPhoneWorkFolderGuard.shared.cleanedUp()
+            // Whatever could not be cleaned up: a machine can start next, and the
+            // guard would wait beside it and then eject its disk.
+            VPhoneWorkFolderGuard.shared.forget(work, disk)
         }
         guard mkdir(mountPoint.path, 0o700) == 0 else {
             throw Error.prebootStagingFailed("cannot create mount point: \(String(cString: strerror(errno)))")

@@ -76,7 +76,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
             VPhoneWorkFolderGuard.shared.cleanedUp()
         } else {
             let left = tmpDirectories.map(\.path).joined(separator: ", ")
-            fputs("warning: filesystem patch image is still attached; left \(left)\n", stderr)
+            fputs("warning: filesystem patch image is still attached; left \(left)\(VPhoneWorkFolderGuard.shared.note)\n", stderr)
         }
     }
 

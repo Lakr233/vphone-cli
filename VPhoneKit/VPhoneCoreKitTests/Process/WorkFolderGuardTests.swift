@@ -77,15 +77,22 @@ import Testing
             record = Guard.Run(pid: process.processIdentifier)
         }
 
-        /// As `kill -9` does: the tool stays behind.
-        func kill() {
+        /// As `kill -9` does: the tool stays behind until ``endTool()``.
+        func kill(andTool: Bool = true) {
             Darwin.kill(process.processIdentifier, SIGKILL)
             process.waitUntilExit()
+            if andTool { endTool() }
+        }
+
+        func endTool() {
+            if toolIsRunning { Darwin.kill(tool.pid, SIGKILL) }
+            while toolIsRunning {
+                usleep(10000)
+            }
         }
 
         func end() {
-            tool.signal(SIGKILL)
-            if process.isRunning { kill() }
+            if process.isRunning { kill() } else { endTool() }
         }
 
         var toolIsRunning: Bool {
@@ -100,18 +107,36 @@ import Testing
 
     // MARK: - Processes
 
-    @Test func `only processes the run started are ended`() throws {
+    @Test func `no process is ended, and a folder waits for the tools of its run`() async throws {
         let fixture = try Fixture()
         let run = try fixture.run()
         let other = try fixture.run()
-        run.kill()
-        #expect(run.toolIsRunning)
+        let work = try fixture.folder("work")
+        let record = try Guard.Record(run: run.record, folders: [#require(Guard.Folder(work))])
+        run.kill(andTool: false)
 
-        Guard.cleanUp(.init(run: run.record))
-        #expect(!run.toolIsRunning)
-        // The same program with the same arguments, of another run.
-        #expect(other.toolIsRunning)
-        #expect(other.process.isRunning)
+        Guard.cleanUp(record, patience: 0.5)
+        #expect(run.toolIsRunning)
+        #expect(exists(work))
+
+        // The tools of another run do not count.
+        async let cleaned: Void = Task.detached { Guard.cleanUp(record, patience: 30) }.value
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(exists(work))
+        run.endTool()
+        await cleaned
+        #expect(!exists(work))
+        #expect(other.toolIsRunning && other.process.isRunning)
+    }
+
+    @Test func `a run as root deletes its folder at once, and ends no tool either`() throws {
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        let work = try fixture.folder("work")
+        run.kill(andTool: false)
+        try Guard.cleanUp(.init(run: run.record, folders: [#require(Guard.Folder(work))]), toolsMayGoOn: true)
+        #expect(!exists(work))
+        #expect(run.toolIsRunning)
     }
 
     @Test func `a process in a session of its own is not the run's any more`() throws {
@@ -134,16 +159,23 @@ import Testing
         #expect(VPhoneProcessIdentity.descendants(of: 0, session: me.session).isEmpty)
     }
 
-    @Test func `a process ID that was given anew gets no signal`() throws {
+    @Test func `an attach waits for the guard of a run that has ended, and for no other`() throws {
+        /// Seconds waited, at most ten, for processes with these arguments.
+        func waited(_ argument: String) -> TimeInterval {
+            Guard.waitForOthers([argument], atMost: 10)
+        }
+        // In place of the guards: one whose parent has ended, one whose parent goes on.
+        let shell = try VPhoneProcessRunner.runCapturing(
+            URL(fileURLWithPath: "/bin/sh"), ["-c", "/bin/sleep 2.75 >/dev/null 2>&1 &"],
+        )
+        #expect(shell.succeeded)
+        #expect((0.3 ..< 10).contains(waited("2.75")))
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        child.arguments = ["60"]
+        child.arguments = ["61.5"]
         try child.run()
         defer { child.terminate() }
-        let now = try #require(VPhoneProcessIdentity(pid: child.processIdentifier))
-        VPhoneProcessIdentity(pid: now.pid, uniqueID: now.uniqueID - 1, parentID: now.parentID).signal(SIGKILL)
-        usleep(200_000)
-        #expect(child.isRunning)
+        #expect(waited("61.5") < 10)
     }
 
     // MARK: - Images
@@ -172,6 +204,19 @@ import Testing
         #expect(Attached.all()?.contains { $0.path == mounted.path } == false)
         #expect(!folder.exists)
         #expect(exists(fixture.root))
+    }
+
+    @Test func `an image that comes only after the end of the run is ejected too`() async throws {
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        let url = try fixture.image("late.dmg")
+        let image = try Guard.Image(url, attached: #require(Attached.all()))
+        run.kill()
+        async let cleaned: Void = Task.detached { Guard.cleanUp(.init(run: run.record, images: [image])) }.value
+        try await Task.sleep(for: .milliseconds(300))
+        try fixture.diskutil("image", "attach", "-noMount", url.path)
+        await cleaned
+        #expect(Attached.all()?.contains { $0.path == url.path } == false)
     }
 
     @Test func `a device that belongs to another image now is not ejected`() throws {
@@ -292,7 +337,7 @@ import Testing
         }
         #expect(attached.map(\.isAttached) == [false, false, true])
         #expect(records.map { $0.folders[0].exists } == [false, false, true])
-        #expect(runs.map(\.toolIsRunning) == [false, false, true])
+        #expect(runs[2].toolIsRunning)
     }
 
     // MARK: - The end of the guard
@@ -358,6 +403,43 @@ import Testing
         }
         Issue.record("the guard did not get \(count) lines")
         return []
+    }
+
+    /// `vm launch` goes on with the machine it starts.
+    @Test func `what is forgotten is on no record though it is still there`() throws {
+        let fixture = try Fixture()
+        let log = fixture.root.appendingPathComponent("log")
+        let work = try fixture.folder("work")
+        let url = try fixture.image("disk.dmg")
+        let guardian = makeGuard("cat > '\(log.path)'; echo end >> '\(log.path)'")
+        guardian.made(work)
+        let image = try guardian.attaching(url) { try fixture.attach(url) }
+        guardian.forget(work, url)
+        #expect(try waitForLines(5, in: log).last?.isEmpty == true)
+        #expect(image.isAttached && exists(work))
+    }
+
+    /// That the signals arrive is checked with a program of its own; here they
+    /// would end the tests.
+    @Test func `a run as root starts no guard and catches signals only while something is recorded`() throws {
+        let fixture = try Fixture()
+        let work = try fixture.folder("work")
+        let log = fixture.root.appendingPathComponent("log")
+        func isCaught(_ number: Int32) -> Bool {
+            var action = sigaction()
+            sigaction(number, nil, &action)
+            return unsafeBitCast(action.__sigaction_u.__sa_handler, to: Int.self) != unsafeBitCast(SIG_DFL, to: Int.self)
+        }
+        let before = [SIGINT, SIGTERM].map(isCaught)
+        let guardian = Guard()
+        guardian.use(executable: URL(fileURLWithPath: "/usr/bin/touch"), arguments: [log.path], isRoot: true)
+        #expect([SIGINT, SIGTERM].map(isCaught) == before)
+        guardian.made(work)
+        #expect(isCaught(SIGINT) && isCaught(SIGTERM))
+        try FileManager.default.removeItem(at: work)
+        guardian.cleanedUp()
+        #expect([SIGINT, SIGTERM].map(isCaught) == before)
+        #expect(!exists(log))
     }
 
     @Test func `an attach that fails is not on the record, and its error arrives`() throws {

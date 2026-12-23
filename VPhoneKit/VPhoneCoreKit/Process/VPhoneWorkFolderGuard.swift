@@ -1,6 +1,10 @@
 import Darwin
 import Foundation
 
+/// Where a run as root writes the signals it gets; more is not allowed in a
+/// signal handler. A thread reads them.
+private nonisolated(unsafe) var receivedSignals: Int32 = -1
+
 // MARK: - VPhoneWorkFolderGuard
 
 /// Cleans up for a run that ends before its own clean-up.
@@ -14,29 +18,43 @@ import Foundation
 /// change of the record to a guard: this executable again, in a session of its
 /// own, reading a pipe whose only other end is held by the run. The system
 /// closes that end however the run ends. The guard then works through the
-/// record and touches nothing that is not in it:
+/// record and touches nothing that is not in it. It sends no signal to any
+/// process, so it cannot end a machine; it waits for the tools of the run.
 ///
-/// - Processes the run started, known by the unique ID the system gives every
-///   process and never gives twice. One in a session of its own, such as a
-///   detached machine, was meant to go on.
 /// - Images the run attached, known by file and device together, and looked up
 ///   again right before the ejection, since device numbers are given anew.
 /// - Temporary folders the run made, known by path and inode. No symbolic link
 ///   is followed, neither in the path nor below it.
 ///
 /// Nothing left in the record ends the guard, so none runs beside a machine.
+///
+/// A run as root, which Launchpad's helper starts for `cfw install`, has no
+/// guard. It does the same itself when it gets SIGINT, as from Stop Creating,
+/// or SIGTERM.
 public final class VPhoneWorkFolderGuard: @unchecked Sendable {
     public static let shared = VPhoneWorkFolderGuard()
 
     private let lock = NSLock()
     private var command: (executable: URL, arguments: [String])?
+    private var isRoot = false
+    /// How long this run still waits for the guards of others, in all.
+    private var patience: TimeInterval = 10
     private var output: Int32?
+    /// What SIGINT and SIGTERM did before, while a run as root catches them.
+    private var caught: [(signal: Int32, former: sig_t?)] = []
     private var record = Record()
 
     /// The command that calls ``run(input:)``. Until it is set nothing is
     /// recorded: only `vphone-cli` sets it, not the tests or the VM process.
     public func use(executable: URL, arguments: [String]) {
-        lock.withLock { command = (executable, arguments) }
+        use(executable: executable, arguments: arguments, isRoot: geteuid() == 0)
+    }
+
+    func use(executable: URL, arguments: [String], isRoot: Bool) {
+        lock.withLock {
+            command = (executable, arguments)
+            self.isRoot = isRoot
+        }
     }
 
     /// Records a temporary folder this run has just made.
@@ -49,8 +67,14 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
     /// `attach` attaches it. A run that ends in the middle is covered too: the
     /// record says before that this file is being attached.
     public func attaching<Value>(_ image: URL, _ attach: () throws -> Value) rethrows -> Value {
-        // Without the list the image could be somebody else's, so it is not recorded.
-        guard isUsed, let before = AttachedImage.all() else { return try attach() }
+        guard let command = lock.withLock({ command }) else { return try attach() }
+        let waited = Self.waitForOthers(command.arguments, atMost: lock.withLock { patience })
+        lock.withLock { patience -= waited }
+        guard let before = AttachedImage.all() else {
+            // The image could be somebody else's, so it is not recorded.
+            Self.warn("the list of attached images cannot be read")
+            return try attach()
+        }
         let image = Image(image, attached: before)
         update { $0.images.append(image) }
         defer {
@@ -78,6 +102,21 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
         }
     }
 
+    /// Takes them off the record though they may still be there. For a run that
+    /// goes on with something that must not end with it, such as a machine.
+    public func forget(_ folder: URL, _ image: URL) {
+        guard isUsed, !lock.withLock({ record.isEmpty }) else { return }
+        update { record in
+            record.folders.removeAll { $0.given == folder.path }
+            record.images.removeAll { $0.paths.contains(image.path) }
+        }
+    }
+
+    /// For a message about something the run could not clean up.
+    public var note: String {
+        lock.withLock { output == nil ? "" : " (vphone-cli tries again when this command has ended)" }
+    }
+
     private var isUsed: Bool {
         lock.withLock { command != nil }
     }
@@ -88,6 +127,10 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
         lock.withLock {
             guard let command else { return }
             change(&record)
+            if isRoot {
+                record.isEmpty ? stopListening() : listen()
+                return
+            }
             if record.isEmpty, output == nil { return }
             do {
                 let output = try output ?? Self.start(command)
@@ -96,13 +139,90 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
                 // The guard has read that nothing is left, and ends.
                 if record.isEmpty { close() }
             } catch {
-                fputs("warning: a disk image can stay attached if this command is stopped: \(error)\n", stderr)
+                Self.warn("\(error)")
                 // The guard does nothing while this process still runs.
                 close()
                 self.command = nil
             }
         }
     }
+
+    private static func warn(_ reason: String) {
+        fputs("warning: a disk image can stay attached if this command is stopped: \(reason)\n", stderr)
+    }
+
+    /// Waits for the guards of runs that have ended, and says how long. One of
+    /// them may be about to eject the very file this run attaches, for example
+    /// `Disk.img` when a command is stopped and started again at once: the
+    /// second attach would get the device of the first.
+    static func waitForOthers(_ arguments: [String], atMost seconds: TimeInterval) -> TimeInterval {
+        let began = Date()
+        _ = haveEnded(atMost: seconds) {
+            let running = VPhoneGuestProcesses.allPIDs().compactMap(VPhoneProcessIdentity.init)
+            let known = Set(running.map(\.uniqueID))
+            return running.contains { process in
+                !known.contains(process.parentID)
+                    && VPhoneGuestProcesses.arguments(of: process.pid).map { Array($0.dropFirst()) } == arguments
+            }
+        }
+        return Date().timeIntervalSince(began)
+    }
+
+    // MARK: As root
+
+    private func listen() {
+        guard caught.isEmpty else { return }
+        if receivedSignals == -1 {
+            var ends: [Int32] = [-1, -1]
+            guard pipe(&ends) == 0 else { return }
+            for end in ends {
+                _ = fcntl(end, F_SETFD, FD_CLOEXEC)
+            }
+            receivedSignals = ends[1]
+            let input = ends[0]
+            Thread.detachNewThread { [self] in
+                var number: UInt8 = 0
+                while read(input, &number, 1) != 1 {
+                    guard errno == EINTR else { return }
+                }
+                stop(by: Int32(number))
+            }
+        }
+        for number in [SIGINT, SIGTERM] {
+            // Caught and not ignored: the tools this run starts would inherit that.
+            let former = signal(number) { number in
+                let former = errno
+                var byte = UInt8(number)
+                _ = Darwin.write(receivedSignals, &byte, 1)
+                errno = former
+            }
+            // The caller wants it ignored, as `nohup` and a script's `&` do.
+            if unsafeBitCast(former, to: Int.self) == unsafeBitCast(SIG_IGN, to: Int.self) {
+                signal(number, SIG_IGN)
+            } else {
+                caught.append((number, former))
+            }
+        }
+    }
+
+    private func stopListening() {
+        for (number, former) in caught {
+            signal(number, former)
+        }
+        caught = []
+    }
+
+    private func stop(by number: Int32) {
+        // Never unlocked: from here on this run makes and attaches nothing.
+        lock.lock()
+        // A second signal ends it at once.
+        stopListening()
+        Self.cleanUp(record, toolsMayGoOn: true)
+        signal(number, SIG_DFL)
+        kill(getpid(), number)
+    }
+
+    // MARK: The guard process
 
     private func close() {
         if let output {
@@ -182,7 +302,7 @@ extension VPhoneWorkFolderGuard {
 
         init(pid: pid_t) {
             self.pid = pid
-            // 0 is the kernel's: no process this guard could end has it as its parent.
+            // 0 is the kernel's: no tool of a run has it as its parent.
             uniqueID = VPhoneProcessIdentity(pid: pid)?.uniqueID ?? 0
             session = getsid(pid)
         }
@@ -284,17 +404,8 @@ public extension VPhoneWorkFolderGuard {
         else { return }
         // A process closes its files before its children are handed to
         // launchd. One that goes on has only given up on the guard.
-        guard hasEnded(record.run, within: patience) else { return }
+        guard haveEnded(atMost: patience, { getppid() == record.run.pid }) else { return }
         cleanUp(record)
-    }
-
-    private static func hasEnded(_ run: Run, within seconds: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while getppid() == run.pid {
-            guard Date() < deadline else { return false }
-            usleep(20000)
-        }
-        return true
     }
 
     internal static func lastRecord(from input: FileHandle) -> Record? {
@@ -312,36 +423,51 @@ public extension VPhoneWorkFolderGuard {
         return last.flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
     }
 
-    internal static func cleanUp(_ record: Record) {
-        endProcesses(startedBy: record.run)
-        for image in record.images {
-            AttachedImage.all().flatMap(image.attached)?.eject()
+    /// Sends no signal to any process. A tool that is just attaching an image is
+    /// waited for, because the image comes with its end. Others, such as `aea`,
+    /// end by themselves; as long as one goes on, the folders stay, unless
+    /// `toolsMayGoOn`: then it writes into a deleted file until it ends.
+    internal static func cleanUp(_ record: Record, toolsMayGoOn: Bool = false, patience: TimeInterval = 600) {
+        _ = haveEnded(atMost: 60) {
+            tools(of: record.run).contains { VPhoneGuestProcesses.arguments(of: $0.pid)?.contains("attach") == true }
         }
-        guard let left = AttachedImage.all() else { return }
+        for image in record.images {
+            attachment(of: image)?.eject()
+        }
+        guard toolsMayGoOn || haveEnded(atMost: patience, { !tools(of: record.run).isEmpty }),
+              let left = AttachedImage.all() else { return }
         for folder in record.folders where !left.contains(where: { folder.contains($0.path) }) {
-            try? folder.delete()
+            // Something can still be written into it as root.
+            _ = haveEnded(atMost: 3) {
+                try? folder.delete()
+                return folder.exists
+            }
         }
     }
 
-    /// Ends what the run started and left behind, for example `aea`. A tool
-    /// that attaches an image is let finish instead: the image could come
-    /// after its end.
-    private static func endProcesses(startedBy run: Run) {
-        var asked: [UInt64: Date] = [:]
-        let deadline = Date().addingTimeInterval(60)
-        while Date() < deadline {
-            let left = VPhoneProcessIdentity.descendants(of: run.uniqueID, session: run.session)
-            if left.isEmpty { return }
-            for process in left where VPhoneGuestProcesses.arguments(of: process.pid)?.contains("attach") != true {
-                if let since = asked[process.uniqueID] {
-                    if Date().timeIntervalSince(since) > 5 { process.signal(SIGKILL) }
-                } else {
-                    asked[process.uniqueID] = Date()
-                    process.signal(SIGTERM)
-                }
-            }
-            usleep(50000)
+    private static func tools(of run: Run) -> [VPhoneProcessIdentity] {
+        VPhoneProcessIdentity.descendants(of: run.uniqueID, session: run.session)
+    }
+
+    private static func haveEnded(atMost seconds: TimeInterval, _ goesOn: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while goesOn() {
+            guard Date() < deadline else { return false }
+            usleep(100_000)
         }
+        return true
+    }
+
+    /// An `attach` that was killed can still bring its image, measured 1.5
+    /// seconds later. So an image whose device the run did not get to know is
+    /// looked for again for three seconds.
+    private static func attachment(of image: Image) -> AttachedImage? {
+        var attached: AttachedImage?
+        _ = haveEnded(atMost: image.disk == nil && image.before.isEmpty ? 3 : 0) {
+            attached = AttachedImage.all().flatMap(image.attached)
+            return attached == nil
+        }
+        return attached
     }
 }
 
@@ -355,12 +481,18 @@ extension VPhoneWorkFolderGuard {
         let disk: String
 
         /// Every attached image, also one whose file is deleted, or nil when
-        /// the list cannot be read. `diskutil` has no such list.
+        /// the list cannot be read. `diskutil` has no such list. Tried more than
+        /// once: it can fail while an image is just coming or going.
         static func all() -> [AttachedImage]? {
-            guard let result = try? VPhoneProcessRunner.runCapturing(
-                URL(fileURLWithPath: "/usr/bin/hdiutil"), ["info", "-plist"], timeout: 10,
-            ), result.succeeded else { return nil }
-            return parse(Data(result.stdout.utf8))
+            for attempt in 0 ..< 5 {
+                if attempt > 0 { usleep(200_000) }
+                if let result = try? VPhoneProcessRunner.runCapturing(
+                    URL(fileURLWithPath: "/usr/bin/hdiutil"), ["info", "-plist"], timeout: 10,
+                ), result.succeeded, let images = parse(Data(result.stdout.utf8)) {
+                    return images
+                }
+            }
+            return nil
         }
 
         static func parse(_ plist: Data) -> [AttachedImage]? {

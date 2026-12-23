@@ -41,10 +41,4 @@ extension VPhoneProcessIdentity {
         }
         return found
     }
-
-    /// Does nothing when the process ID belongs to another process by now.
-    func signal(_ number: Int32) {
-        guard VPhoneProcessIdentity(pid: pid)?.uniqueID == uniqueID else { return }
-        kill(pid, number)
-    }
 }

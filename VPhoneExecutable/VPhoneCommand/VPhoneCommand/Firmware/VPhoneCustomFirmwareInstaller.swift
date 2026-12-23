@@ -396,7 +396,7 @@ struct VPhoneCustomFirmwareInstaller {
             do {
                 try removeWorkDirectory(work)
             } catch {
-                fputs("warning: left CFW work directory at \(work.url.path): \(error)\n", stderr)
+                fputs("warning: left CFW work directory at \(work.url.path)\(VPhoneWorkFolderGuard.shared.note): \(error)\n", stderr)
             }
         }
         try requireFreeSpace(at: [bundlePath, work.url.path])
@@ -913,7 +913,7 @@ struct VPhoneCustomFirmwareInstaller {
         let work = try makeWorkDirectory(forBundlePath: bundlePath)
         defer {
             do { try removeWorkDirectory(work) } catch {
-                fputs("warning: left CFW work directory at \(work.url.path): \(error)\n", stderr)
+                fputs("warning: left CFW work directory at \(work.url.path)\(VPhoneWorkFolderGuard.shared.note): \(error)\n", stderr)
             }
         }
         try requireFreeSpace(at: [bundlePath, work.url.path])

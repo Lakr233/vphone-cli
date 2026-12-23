@@ -203,7 +203,7 @@ enum VPhonePCCGPURecovery {
                     }
                     try fm.removeItem(at: mountToClean)
                 } catch {
-                    fputs("warning: left PCC mount directory at \(mountToClean.path): \(error)\n", stderr)
+                    fputs("warning: left PCC mount directory at \(mountToClean.path)\(VPhoneWorkFolderGuard.shared.note): \(error)\n", stderr)
                 }
             }
         }
