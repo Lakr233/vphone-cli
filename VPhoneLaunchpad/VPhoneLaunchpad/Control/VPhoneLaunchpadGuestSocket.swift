@@ -16,7 +16,7 @@ nonisolated enum VPhoneLaunchpadGuestSocket {
         let line = try JSONSerialization.data(withJSONObject: object) + Data([0x0A])
         let response = try await Task.detached { try exchange(line, socketPath: socketPath, timeout: timeout) }.value
         guard let json = try? JSONSerialization.jsonObject(with: response) else {
-            throw VPhoneLaunchpadError("The machine sent a reply that could not be read. Try again.", detail: String(decoding: response.prefix(512), as: UTF8.self))
+            throw VPhoneLaunchpadError(String(localized: "The machine sent a reply that could not be read. Try again."), detail: String(decoding: response.prefix(512), as: UTF8.self))
         }
         if let dictionary = json as? [String: Any], dictionary["ok"] as? Bool == false {
             // Newer bundles add vphoned's whole error object to a refused
@@ -26,25 +26,22 @@ nonisolated enum VPhoneLaunchpadGuestSocket {
             }
             let detail = [dictionary["error"] as? String, guestError.map { String(decoding: $0, as: UTF8.self) }]
                 .compactMap(\.self).joined(separator: "\n")
-            throw VPhoneLaunchpadError("The machine refused the request. Try again.", detail: detail.isEmpty ? nil : detail)
+            throw VPhoneLaunchpadError(String(localized: "The machine refused the request. Try again."), detail: detail.isEmpty ? nil : detail)
         }
         return json
     }
 
     private static func exchange(_ line: Data, socketPath: String, timeout seconds: Int) throws -> Data {
         guard FileManager.default.fileExists(atPath: socketPath) else {
-            throw VPhoneLaunchpadError(
-                "The machine has no vphone.sock.",
-                detail: "Only a running machine serves it; bundles up to 2.0.9 serve it only with a window.",
-            )
+            throw notResponding("\(socketPath): \(String(cString: strerror(ENOENT)))")
         }
         var address = sockaddr_un()
         guard VPhoneLaunchpadControl.address(socketPath, into: &address) else {
-            throw VPhoneLaunchpadError("The vphone.sock path is too long.")
+            throw VPhoneLaunchpadError(String(localized: "The vphone.sock path is too long."))
         }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
-            throw VPhoneLaunchpadError("Unable to open a socket.")
+            throw VPhoneLaunchpadError(String(localized: "Unable to open a socket."))
         }
         defer { close(fd) }
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)
@@ -56,10 +53,10 @@ nonisolated enum VPhoneLaunchpadGuestSocket {
             }
         }
         guard connected == 0 else {
-            throw VPhoneLaunchpadError("The machine is not responding. Make sure it is running, then try again.", detail: String(cString: strerror(errno)))
+            throw notResponding(String(cString: strerror(errno)))
         }
         guard VPhoneLaunchpadControl.write(line, to: fd) else {
-            throw VPhoneLaunchpadError("Unable to send the request to the machine.")
+            throw VPhoneLaunchpadError(String(localized: "Unable to send the request to the machine."))
         }
         var response = Data()
         var buffer = [UInt8](repeating: 0, count: 65536)
@@ -74,8 +71,12 @@ nonisolated enum VPhoneLaunchpadGuestSocket {
             response.append(contentsOf: buffer[0 ..< count])
         }
         guard !response.isEmpty else {
-            throw VPhoneLaunchpadError("The machine closed the connection without answering.")
+            throw VPhoneLaunchpadError(String(localized: "The machine closed the connection without answering."))
         }
         return response
+    }
+
+    private static func notResponding(_ reason: String) -> VPhoneLaunchpadError {
+        VPhoneLaunchpadError(String(localized: "The machine is not responding. Make sure it is running, then try again."), detail: reason)
     }
 }
