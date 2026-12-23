@@ -71,11 +71,14 @@ final class VPhoneLaunchpadCreationController: VPhoneSheetController {
         Duration.seconds(interval).formatted(.time(pattern: interval >= 3600 ? .hourMinuteSecond : .minuteSecond))
     }
 
-    /// Why it failed, or which template the machine came from once that is
+    /// Why it stopped, or which template the machine came from once that is
     /// known.
     private var message: VPhoneFormMessage? {
         if !creation.isRunning, let failure = creation.failure {
-            return VPhoneFormMessage([failure.message, failure.detail].compactMap(\.self).joined(separator: "\n"), color: .errorText)
+            return VPhoneFormMessage(
+                [failure.message, failure.detail].compactMap(\.self).joined(separator: "\n"),
+                color: creation.wasCancelled ? .secondaryLabelColor : .errorText,
+            )
         }
         guard let id = creation.templateID else { return nil }
         if creation.builtTemplate {
@@ -168,7 +171,9 @@ private final class VPhoneLaunchpadCreationStepRow {
     func update() {
         let isSkipped = !creation.steps.contains(step)
         row.isEnabled = !isSkipped
-        status.status = creation.status(step)
+        // One the user stopped did not fail.
+        let isCancelled = creation.wasCancelled && creation.status(step) == .failed
+        status.status = isCancelled ? .pending : creation.status(step)
         let fraction = step == .prepare ? creation.downloadFraction : nil
         progress.isHidden = fraction == nil
         percent.isHidden = fraction == nil

@@ -6181,40 +6181,6 @@
         }
       }
     },
-    "Creation stopped" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Creation stopped"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作成が停止しました"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "생성이 중지됨"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã dừng tạo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "创建已停止"
-          }
-        }
-      }
-    },
     "Current" : {
       "localizations" : {
         "en" : {
@@ -6453,36 +6419,36 @@
         }
       }
     },
-    "Deleting the machine frees %@; its template or clones hold the rest." : {
+    "Deleting the machine frees %@, once no local Time Machine snapshot keeps it; its template or clones hold the rest." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deleting the machine frees %@; its template or clones hold the rest."
+            "value" : "Deleting the machine frees %@, once no local Time Machine snapshot keeps it; its template or clones hold the rest."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このマシンを削除すると %@ が解放されます。残りはテンプレートまたは複製が保持しています。"
+            "value" : "このマシンを削除すると、ローカルの Time Machine スナップショットが保持しなくなった時点で %@ が解放されます。残りはテンプレートまたは複製が保持しています。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 머신을 삭제하면 %@가 확보됩니다. 나머지는 템플릿 또는 복제본이 차지합니다."
+            "value" : "이 머신을 삭제하면 로컬 Time Machine 스냅샷이 더 이상 보관하지 않을 때 %@가 확보됩니다. 나머지는 템플릿 또는 복제본이 차지합니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Xóa máy ảo này sẽ giải phóng %@; phần còn lại do mẫu hoặc các bản nhân bản giữ."
+            "value" : "Xóa máy ảo này sẽ giải phóng %@, khi không còn bản chụp Time Machine cục bộ nào giữ phần đó; phần còn lại do mẫu hoặc các bản nhân bản giữ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "删除这台虚拟机可释放 %@，其余部分由模板或克隆占用。"
+            "value" : "删除这台虚拟机可释放 %@（需待本地“时间机器”快照不再保留它），其余部分由模板或克隆占用。"
           }
         }
       }
@@ -10094,7 +10060,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲストに確認が出たら「信頼」をタップします。"
+            "value" : "ゲストに確認が出たら、ロックを解除して「信頼」をタップします。"
           }
         },
         "ko" : {
@@ -11003,6 +10969,40 @@
         }
       }
     },
+    "Installing CFW…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installing CFW…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CFW をインストール中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커스텀 펌웨어 설치 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang cài đặt CFW…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在安装自定义固件…"
+          }
+        }
+      }
+    },
     "Installing bootstrap packages…" : {
       "localizations" : {
         "en" : {
@@ -11076,13 +11076,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Installing CFW…"
+            "value" : "Installing custom firmware…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CFW をインストール中…"
+            "value" : "カスタムファームウェアをインストール中…"
           }
         },
         "ko" : {
@@ -11094,7 +11094,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang cài đặt CFW…"
+            "value" : "Đang cài firmware tùy chỉnh…"
           }
         },
         "zh-Hans" : {
@@ -12601,40 +12601,6 @@
         }
       }
     },
-    "Only a restore applies boot chain patches, and it erases the data." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Only a restore applies boot chain patches, and it erases the data."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ブートチェーンのパッチは復元でのみ適用され、復元するとデータは消去されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "부트 체인 패치는 복원으로만 적용되며, 복원하면 데이터가 지워집니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chỉ khôi phục mới áp dụng bản vá chuỗi khởi động, và việc đó xóa dữ liệu."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启动链补丁只能通过恢复来应用，恢复会抹掉数据。"
-          }
-        }
-      }
-    },
     "Patching boot chain…" : {
       "localizations" : {
         "en" : {
@@ -13005,6 +12971,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在设置并精简系统…"
+          }
+        }
+      }
+    },
+    "Show Creation Steps" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Creation Steps"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作成手順を表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "생성 단계 보기"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị các bước tạo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示创建步骤"
+          }
+        }
+      }
+    },
+    "Show Maintenance Log" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Maintenance Log"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メンテナンスログを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "유지 관리 로그 보기"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị nhật ký bảo trì"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示维护日志"
+          }
+        }
+      }
+    },
+    "Some of these patches are applied only by a restore, which erases the data." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some of these patches are applied only by a restore, which erases the data."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のパッチは復元でのみ適用され、復元するとデータは消去されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 패치는 복원으로만 적용되며, 복원하면 데이터가 지워집니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một số bản vá này chỉ được áp dụng khi khôi phục, và việc đó xóa dữ liệu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中部分补丁只能通过恢复来应用，恢复会抹掉数据。"
           }
         }
       }
@@ -13587,7 +13655,7 @@
         }
       }
     },
-    "Updating guest environment…" : {
+    "Updating environment…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13611,6 +13679,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cập nhật môi trường…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在更新客户机环境…"
+          }
+        }
+      }
+    },
+    "Updating guest environment…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updating guest environment…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲスト環境を更新中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 환경 업데이트 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang cập nhật môi trường máy khách…"
           }
         },
         "zh-Hans" : {

@@ -137,49 +137,60 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         model.machineSheetRequest = .maintenance(machine.path)
     }
 
-    /// What there is to say about the machine, the most pressing first. How
-    /// its latest operation of this session ended stays, with the way back to
-    /// its output.
+    /// What there is to say about the machine. The menu's logs keep the way to
+    /// the output of what it no longer names.
     private var message: VPhoneFormMessage? {
         let path = state.machine.path
-        let show = String(localized: "Show…")
+        let latest = library.maintenance[path]
+        let run = latest?.latestResult
         let creation = library.creation(for: path)
-        if let creation, !creation.isRunning, !creation.isFinished {
-            return VPhoneFormMessage(
-                creation.failure?.message ?? String(localized: "Creation stopped"),
-                color: .errorText,
-                action: (show, { [weak self] in self?.showCreation() }),
-            )
-        }
-        let run = library.maintenance[path].flatMap { $0.isRunning ? nil : $0 }
-        if let run, !run.succeeded {
-            return VPhoneFormMessage(
-                run.failure?.message ?? run.kind.failure,
-                color: .errorText,
-                action: (show, { [weak self] in self?.showMaintenance() }),
-            )
-        }
-        if library.isDamaged(path) {
+        let isWorking = latest?.isRunning == true || creation?.isRunning == true
+        let notice = VPhoneLaunchpadMachineNotice.current(
+            isDamaged: library.state(of: path) == .stopped && library.isDamaged(path),
+            isConnected: model.usb.state(of: path) == .connected,
+            creation: isWorking ? nil : creation?.end,
+            maintenance: isWorking ? nil : run?.end,
+        )
+        switch notice {
+        case nil:
+            return nil
+        case .damaged:
             return VPhoneFormMessage(VPhoneLaunchpadMachineStateView.damagedHelp, color: .errorText)
-        }
-        let hasWarnings = (run?.warnings.count ?? 0) > 0
-        if !hasWarnings, model.usb.state(of: path) == .connected {
+        case .trust:
             return VPhoneFormMessage(String(localized: "If the guest asks, unlock it and tap Trust."))
-        }
-        if let run {
+        case let .creation(result):
+            let text = result == .succeeded ? nil : creation?.failure?.message
             return VPhoneFormMessage(
-                run.outcome,
-                color: hasWarnings ? .warningText : .secondaryLabelColor,
-                action: (show, { [weak self] in self?.showMaintenance() }),
+                text ?? String(localized: "The machine was created."),
+                color: Self.color(of: result),
+                action: (String(localized: "Show…"), { [onShowProgress] in
+                    if let creation {
+                        onShowProgress(creation.machine)
+                    }
+                }),
             )
-        }
-        if creation?.isFinished == true {
-            return VPhoneFormMessage(
-                String(localized: "The machine was created."),
-                action: (show, { [weak self] in self?.showCreation() }),
+        case let .maintenance(result):
+            guard let run else { return nil }
+            var message = VPhoneFormMessage(
+                result == .failed ? run.failure?.message ?? run.kind.failure : run.outcome,
+                color: Self.color(of: result),
             )
+            // The log is that of the latest run, also of a cancelled one.
+            if run === latest {
+                message.action = (title: String(localized: "Show…"), perform: { [model] in
+                    model.machineSheetRequest = .maintenance(path)
+                })
+            }
+            return message
         }
-        return nil
+    }
+
+    private static func color(of result: VPhoneLaunchpadOperationEnd.Result) -> NSColor {
+        switch result {
+        case .failed: .errorText
+        case .warned: .warningText
+        case .succeeded, .cancelled: .secondaryLabelColor
+        }
     }
 
     // MARK: - USB
@@ -327,7 +338,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
                 help: [
                     String(localized: "Every block the machine's files hold, shared or not."),
                     usage?.exclusive.map {
-                        String(localized: "Deleting the machine frees \(VPhoneLaunchpadDiskUsage.format($0)); its template or clones hold the rest.")
+                        String(localized: "Deleting the machine frees \(VPhoneLaunchpadDiskUsage.format($0)), once no local Time Machine snapshot keeps it; its template or clones hold the rest.")
                     },
                 ].compactMap(\.self).joined(separator: "\n"),
             ),
@@ -420,7 +431,8 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         if let origin = machine.templateOrigin {
             showTemplate(origin)
         } else {
-            templateRow.show(nil, else: String(localized: "None"))
+            // A bundle may name the template and not say which build it was.
+            templateRow.show(machine.template, else: String(localized: "None"))
             templateRow.help = nil
         }
         let location = VPhoneLaunchpadHostSetup.abbreviated(machine.path.url)
@@ -476,8 +488,9 @@ final class VPhoneLaunchpadWarningValueView: NSView {
         nil
     }
 
+    /// A version, which may be too long for its row, so the help begins with it.
     func show(_ value: String, warning: String? = nil) {
-        show(value, isWarning: warning != nil, help: warning ?? help)
+        show(value, isWarning: warning != nil, help: [value, warning ?? help].compactMap(\.self).joined(separator: "\n"))
     }
 
     func show(_ value: String, isWarning: Bool, help: String?) {

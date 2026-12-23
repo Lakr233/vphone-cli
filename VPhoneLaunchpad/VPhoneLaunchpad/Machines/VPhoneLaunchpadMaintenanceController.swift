@@ -27,9 +27,19 @@ final class VPhoneLaunchpadMaintenanceRun {
         /// The machine's state while it runs.
         var activity: String {
             switch self {
+            case .installCustomFirmware: String(localized: "Installing CFW…")
+            case .updateGuestEnvironment: String(localized: "Updating environment…")
+            case .updateKernel: String(localized: "Updating kernel…")
+            }
+        }
+
+        /// The same in full, which `vphone-launchpad-cli` prints; a script may
+        /// look for it.
+        var reportedActivity: String {
+            switch self {
             case .installCustomFirmware: String(localized: "Installing custom firmware…")
             case .updateGuestEnvironment: String(localized: "Updating guest environment…")
-            case .updateKernel: String(localized: "Updating kernel…")
+            case .updateKernel: activity
             }
         }
 
@@ -78,8 +88,8 @@ final class VPhoneLaunchpadMaintenanceRun {
     let kind: Kind
     let machine: VPhoneLaunchpadMachinePath
     let startedAt = Date()
-    private(set) var finishedAt: Date?
-    private(set) var succeeded = false
+    private var ending: VPhoneLaunchpadOperationEnd?
+    private var standing: VPhoneLaunchpadMaintenanceRun?
     private(set) var warnings = VPhoneLaunchpadMaintenanceWarnings()
     /// Set by the caller once the run has failed, in the words the alert
     /// would use.
@@ -93,24 +103,45 @@ final class VPhoneLaunchpadMaintenanceRun {
     }
 
     var isRunning: Bool {
-        finishedAt == nil
+        ending == nil
     }
 
-    /// How it ended, once it has succeeded.
+    /// When and how it ended; nil while it runs.
+    var end: VPhoneLaunchpadOperationEnd? {
+        guard var ending else { return nil }
+        // The last lines may be read after the end.
+        if ending.result == .succeeded, warnings.count > 0 {
+            ending.result = .warned
+        }
+        return ending
+    }
+
+    /// What it did, once it has succeeded.
     var outcome: String {
         guard warnings.count > 0 else {
-            return kind.success(after: VPhoneLaunchpadCreationController.duration((finishedAt ?? Date()).timeIntervalSince(startedAt)))
+            return kind.success(after: VPhoneLaunchpadCreationController.duration((ending?.date ?? Date()).timeIntervalSince(startedAt)))
         }
         return kind.success(with: AttributedString(localized: "^[\(warnings.count) warning](inflect: true)").plainText)
+    }
+
+    /// The run whose result counts: this one, or the one before it when this
+    /// one was cancelled.
+    var latestResult: VPhoneLaunchpadMaintenanceRun? {
+        ending?.result == .cancelled ? standing : self
     }
 
     func read(_ line: String) {
         warnings.read(line)
     }
 
-    func finish(succeeded: Bool) {
-        self.succeeded = succeeded
-        finishedAt = Date()
+    func finish(_ result: VPhoneLaunchpadOperationEnd.Result) {
+        ending = VPhoneLaunchpadOperationEnd(date: Date(), result: result)
+    }
+
+    /// Ends a run the user cancelled. What the one before it did still stands.
+    func cancel(after previous: VPhoneLaunchpadMaintenanceRun?) {
+        standing = previous?.latestResult
+        finish(.cancelled)
     }
 }
 

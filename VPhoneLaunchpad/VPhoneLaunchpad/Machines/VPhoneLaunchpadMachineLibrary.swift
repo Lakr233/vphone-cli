@@ -666,6 +666,7 @@ final class VPhoneLaunchpadMachineLibrary {
         _ command: (@escaping @Sendable (String) -> Void) async throws -> Int32,
     ) async throws -> Int32 {
         let machine = run.machine
+        let previous = maintenance[machine]
         maintenance[machine] = run
         activities[machine] = run.kind.activity
         defer { activities[machine] = nil }
@@ -687,14 +688,16 @@ final class VPhoneLaunchpadMachineLibrary {
             if status != 0 {
                 run.failure = VPhoneLaunchpadError(run.kind.failure, detail: log.tail)
             }
-            run.finish(succeeded: status == 0)
+            run.finish(status == 0 ? .succeeded : .failed)
             return status
         } catch {
-            if !(error is CancellationError) {
+            if error is CancellationError {
+                run.cancel(after: previous)
+            } else {
                 run.failure = error as? VPhoneLaunchpadError
                     ?? VPhoneLaunchpadError(run.kind.failure, detail: error.localizedDescription)
+                run.finish(.failed)
             }
-            run.finish(succeeded: false)
             throw error
         }
     }
@@ -1515,6 +1518,11 @@ final class VPhoneLaunchpadMachineLibrary {
                     : VPhoneLaunchpadMachineBinding(bundle: current, bootChain: current, guestEnvironment: current)
                 return (machine.path, binding)
             })
+        }
+
+        /// A machine with another binding, such as to a bundle that is gone.
+        func applyPreview(_ binding: VPhoneLaunchpadMachineBinding, of machine: Path) {
+            bindings[machine] = binding
         }
 
         /// Disk use for the mock machines.

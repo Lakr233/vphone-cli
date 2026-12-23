@@ -18,6 +18,13 @@
         /// The pages New Machine and machine settings open on.
         static var newMachinePage = VPhoneLaunchpadNewMachineController.Page.basic
         static var machineSettingsPage = VPhoneLaunchpadMachineSettingsController.Page.general
+        /// What reading a machine's patches does.
+        enum PatchReading {
+            case done, loading
+            case failed(String)
+        }
+
+        static var patchReading = PatchReading.done
         /// The patch choice New Machine opens with.
         static var newMachinePatches = VPhoneLaunchpadPatchSelection()
 
