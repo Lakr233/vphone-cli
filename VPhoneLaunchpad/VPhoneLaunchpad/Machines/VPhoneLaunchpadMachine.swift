@@ -283,8 +283,9 @@ nonisolated struct VPhoneLaunchpadFirmwareCatalog: Decodable, Sendable {
 
         /// For a bundle before 3.3.3, whose `cfw install` asks for 50 GiB: the
         /// sizes of an iPhone, the largest guest but for Apple Vision Pro. The
-        /// `minimal` preset never asked for that space.
-        static let older = Space(firmwareGB: 14, cloudOSGB: 2, buildGB: 80, restoredSystemBuildGB: 55)
+        /// `minimal` preset never asked for that space, but its `fw patch` held the
+        /// merged system image twice.
+        static let older = Space(firmwareGB: 14, cloudOSGB: 2, buildGB: 80, restoredSystemBuildGB: 71)
     }
 
     struct Pairing: Decodable, Hashable, Identifiable, Sendable {

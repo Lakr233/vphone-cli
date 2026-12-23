@@ -13,9 +13,10 @@ import Foundation
 /// writes nothing and asks for nothing. The size of the virtual disk is not part
 /// of it: `Disk.img` is sparse, so a larger one takes no more.
 ///
-/// The sizes are CALCULATED from Apple's files, not measured, except the disk of
-/// an Apple Vision Pro. IPSWs: the largest of the family in the catalog. Disks:
-/// the raw size of the system image of one to four releases, rounded up.
+/// Measured: a creation with an iPhone19,4 on iOS 27.2, the merged image of an
+/// iPhone and the disk of an Apple Vision Pro. Everything else is CALCULATED from
+/// Apple's files. IPSWs: the largest of the family in the catalog. Disks: the raw
+/// size of the system image of one to four releases, rounded up.
 public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
     /// The device's IPSW and, for a release that has one, its OTA.
     public let firmwareGB: Int
@@ -26,17 +27,25 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
     /// (`minimal`). Nothing enforces this number later.
     public let restoredSystemBuildGB: Int
 
-    /// The free space a full `cfw install` asks for. It writes at most about
-    /// 13 GB by calculation (iPhone, iOS 27.3: the decrypted SystemOS cryptex
-    /// and its copy on the disk; Apple TV 4K: the unpacked OTA), so this leaves
-    /// 8 GB. The Launchpad helper has the same number
+    /// The free space a full `cfw install` asks for. On an iPhone it takes
+    /// 13.3 GiB, measured: the decrypted SystemOS cryptex and its copy on the disk.
+    /// Not measured: the unpacked OTA of an Apple TV 4K is 12 GiB in Apple's files
+    /// and may take more on the disk. The Launchpad helper has the same number
     /// (`VPhoneLaunchpadHelperFirmwareAdmission.freeSpacePerRun`).
     public static let customFirmwareInstallGiB: Int64 = 20
 
-    /// The SystemOS and AppOS cryptexes of an iPhone or iPad, which `minimal`
-    /// merges into the system image, and what it leaves free at its peak.
-    static let cryptexesGB = 6.5
+    /// `minimal` copies the system and the cryptexes file by file into one image,
+    /// where they take more room than in Apple's. Measured on an iPhone with iOS
+    /// 27.0.1: 15.2 GB for a system image of 10.5, 8.5 GB for cryptexes of 6.3.
+    static let mergedSystemGrowth = 1.45
+    static let mergedCryptexesGB = 8.5
+
+    /// What `minimal` leaves free at its peak.
     static let mergeReserveGB = 5.0
+
+    /// The macOS recovery image that `fw patch` downloads once for `kmutil`, where
+    /// it rebuilds the kernelcache.
+    static let recoveryImageGB = 1.3
 
     static let cloudOSIPSWGB = 1.2
 
@@ -70,9 +79,9 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
         let installGB = Double(Self.customFirmwareInstallGiB << 30) / 1e9
         // Unpacked, the files take about 2 % more. The payload of the OTA is
         // copied into the machine folder.
-        let tree = (sizes.ipsw + Self.cloudOSIPSWGB) * 1.02 + otaGB
+        let tree = (sizes.ipsw + Self.cloudOSIPSWGB) * 1.02 + otaGB + Self.recoveryImageGB
         let hasCryptexes = [.iPhone, .iPad].contains(restored?.family ?? .iPhone)
-        let mergedGB = sizes.disk + (hasCryptexes ? Self.cryptexesGB : 0)
+        let mergedGB = sizes.disk * Self.mergedSystemGrowth + (hasCryptexes ? Self.mergedCryptexesGB : 0)
         firmwareGB = Int((sizes.ipsw + otaGB).rounded(.up))
         cloudOSGB = Int(Self.cloudOSIPSWGB.rounded(.up))
         buildGB = Int((tree + sizes.disk + installGB).rounded(.up))
