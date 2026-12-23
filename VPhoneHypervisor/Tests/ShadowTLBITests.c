@@ -930,6 +930,52 @@ static void test_change_carried_by_another_cpu_is_flushed(uint8_t *ram, vphone_s
     vphone_hv_t_cpu = saved_cpu;
 }
 
+/* Uses up one bank of shadow pages, so that the other one takes over. */
+static void switch_shadow_bank(vphone_shadow_t *sh) {
+    uint64_t gen = vphone_shadow_arena_gen(sh);
+    for (uint64_t perms = 0; perms < 0x100ULL && vphone_shadow_arena_gen(sh) == gen; perms++)
+        for (uint64_t root = 0; root < k_dram_size && vphone_shadow_arena_gen(sh) == gen; root += VPHONE_PAGE_SZ)
+            (void)vphone_shadow_sync_full(sh, k_dram_base + root, (k_sprr0_rw & ~0xffULL) | perms, k_sprr1, NULL);
+    assert(vphone_shadow_arena_gen(sh) != gen);
+}
+
+/* An entry of the VA ring from before a bank switch says nothing about the new bank, so the CPU looks for
+ * itself. A change that it finds there has not been flushed by anybody, so it flushes for every CPU. */
+static void test_change_found_by_draining_is_flushed_everywhere(uint8_t *ram, vphone_shadow_t *sh) {
+    vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
+    uint64_t l1 = k_dram_base + 0x340000ULL, l2 = k_dram_base + 0x344000ULL, l3 = k_dram_base + 0x348000ULL;
+    uint64_t data_p = k_dram_base + 0x34c000ULL, va = 2ULL * VPHONE_PAGE_SZ;
+    write_guest_pte(ram, l1, 0U, l2 | 3ULL);
+    write_guest_pte(ram, l2, 0U, l3 | 3ULL);
+    write_guest_pte(ram, l3, 2U, make_leaf_pte(data_p, 7U));
+
+    vphone_hv_ap_cpu_t *cpu0 = running_cpu(0U, sh, l1), *cpu1 = running_cpu(1U, sh, l1);
+    vphone_hv_t_cpu = cpu1;
+    uint64_t from = atomic_load(&vphone_hv_g_va_seq), kl1 = 0ULL, tva = 0ULL;
+    bool kb = false, ft = false;
+    uint8_t tk = TLBI_NONE;
+    assert(vphone_hv_sync_cpu_shadow_full(cpu1, l1, &ft) != 0ULL);
+    vphone_hv_publish_user_range(l1, va, 1U, l1, &kl1, &kb, &tk, &tva);
+    uint64_t to = atomic_load(&vphone_hv_g_va_seq);
+    assert(to == from + 1ULL);
+
+    switch_shadow_bank(sh);
+    vphone_hv_t_cpu = cpu0;
+    assert(vphone_hv_sync_cpu_shadow_full(cpu0, l1, &ft) != 0ULL);
+
+    /* Nothing new: nothing to flush. */
+    tk = TLBI_NONE; tva = 0ULL;
+    assert(vphone_hv_drain_va_ring_for_root(cpu0, l1, from, to, &tk, &tva));
+    assert(tk == TLBI_NONE);
+
+    write_guest_pte(ram, l3, 2U, 0ULL);
+    assert(vphone_hv_drain_va_ring_for_root(cpu0, l1, from, to, &tk, &tva));
+    assert(tk == TLBI_VAA_IS && tva == va);
+    vphone_hv_tlbi_settle(0U);
+    vphone_hv_tlbi_settle(1U);
+    vphone_hv_t_cpu = saved_cpu;
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     uint8_t *ram = calloc(1U, (size_t)k_dram_size);
@@ -954,6 +1000,7 @@ int main(void) {
     test_atomic_quiescent_tags_and_shared_unmapped_skip(ram, sh);
     test_op9_op10_above_4gb_dram();
     test_change_carried_by_another_cpu_is_flushed(ram, sh);
+    test_change_found_by_draining_is_flushed_everywhere(ram, sh);
 
     vphone_shadow_destroy(sh);
     free(ram);
