@@ -6,6 +6,7 @@
 
 - 通常どおり起動したゲスト。DFU モードや復元中には使えません。
 - macOS 用の USB/IP クライアント。vphone には含まれていません。[usbip-macos](https://github.com/karstx/usbip-macos) 0.1.0 でテストしました。これは別の開発者による署名済みアプリで、root もカーネル拡張も使わずに動作します。
+- ゲストを接続するときは、Mac のロックを解除しておきます。画面がロックされている間、macOS は Xcode と `devicectl` が使うネットワークインターフェースを設定しません。ゲストが見つからない場合は、Mac のロックを解除し、ゲストの接続を解除してから、もう一度接続してください。
 - Xcode からアプリを実行する場合は、ゲストのデベロッパモード。Restricted Execution Mode を適用するゲストでは使えません。[Cryptex](cryptexes.md) をご覧ください。
 
 ## ゲストを接続する
@@ -40,7 +41,6 @@ USB/IP にはパスワードがありません。そのため `vphone-hv` は、
 
 ## まだテストしていないもの
 
-- SIP が完全に有効な Mac。
 - Finder と Xcode のウィンドウ。Mac の usbmuxd、`devicectl`、`xctrace` はテスト済みです。
 
 ## 関連項目

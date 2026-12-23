@@ -6,6 +6,7 @@ A guest's USB port exists only inside `vphone-hv`, so a running guest does not a
 
 - A guest that has started normally. It does not work in DFU mode or during a restore.
 - A USB/IP client for macOS. vphone does not include one. It was tested with [usbip-macos](https://github.com/karstx/usbip-macos) 0.1.0, a signed app by another developer that runs without root and without a kernel extension.
+- Your Mac unlocked when you attach the guest. While its screen is locked, macOS does not set up the network interface that Xcode and `devicectl` use. If they do not find the guest, unlock the Mac, then detach the guest and attach it again.
 - Developer Mode in the guest, to run apps from Xcode. A guest that enforces Restricted Execution Mode cannot use it; see [Cryptexes](cryptexes.md).
 
 ## Attach a guest
@@ -40,7 +41,6 @@ USB/IP has no password. `vphone-hv` therefore listens only when you ask, only on
 
 ## Not tested yet
 
-- A Mac with SIP fully on.
 - The Finder and Xcode windows. The Mac's usbmuxd, `devicectl` and `xctrace` were tested.
 
 ## See also
