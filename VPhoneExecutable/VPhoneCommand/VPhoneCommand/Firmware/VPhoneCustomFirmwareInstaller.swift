@@ -886,9 +886,9 @@ struct VPhoneCustomFirmwareInstaller {
     /// The booting kernel lives in Preboot as an IMG4. This patches the kernel
     /// with the current selection (`patchedKernelcacheForUpdate`) and swaps that
     /// IM4P into the Preboot IMG4 under its signed IM4M (the image4 bypass
-    /// accepts it, as for the device tree) and nothing else. No volume is reformatted, so the guest's data survives —
-    /// the one boot-chain change that reaches an installed guest without the
-    /// erasing restore.
+    /// accepts it, as for the device tree) and nothing else. No volume is
+    /// reformatted, so the guest's data survives — the one boot-chain change
+    /// that reaches an installed guest without the erasing restore.
     ///
     /// The disk plumbing (clone, attach, find the container, swap the clone
     /// back) mirrors `run()`; it is kept separate so this cannot affect the
@@ -907,10 +907,13 @@ struct VPhoneCustomFirmwareInstaller {
 
         let disk = try openDiskImage(in: bundleDirectory, path: bundlePath, owner: callerUID)
         let diskPath = (bundlePath as NSString).appendingPathComponent("Disk.img")
-        let busy = try VPhoneProcessRunner.runCapturing(
-            URL(fileURLWithPath: "/usr/sbin/lsof"), ["-t", "--", diskPath],
-        )
-        try Self.requireDiskUnused(lsofOutput: busy.stdout, rerun: "run the kernel update again")
+        func requireUnused() throws {
+            let busy = try VPhoneProcessRunner.runCapturing(
+                URL(fileURLWithPath: "/usr/sbin/lsof"), ["-t", "--", diskPath],
+            )
+            try Self.requireDiskUnused(lsofOutput: busy.stdout, rerun: "run the kernel update again")
+        }
+        try requireUnused()
 
         let work = try makeWorkDirectory(forBundlePath: bundlePath)
         defer {
@@ -927,6 +930,8 @@ struct VPhoneCustomFirmwareInstaller {
             work: work,
             recordedPlan: recordedPlan,
         )
+        // Building a mix takes minutes, enough to start the VM meanwhile.
+        try requireUnused()
 
         let image: URL
         let cloned = try work.directory.clone(disk, to: "Disk.img")

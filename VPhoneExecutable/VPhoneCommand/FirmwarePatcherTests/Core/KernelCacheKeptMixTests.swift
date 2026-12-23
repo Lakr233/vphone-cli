@@ -117,7 +117,6 @@ struct KernelCacheKeptMixTests {
         ("another kernel", collection(kernel: [UInt8](repeating: 0xB2, count: 16), entries: ["com.example.base"], named: kexts)),
         ("the shipped kernelcache", shipped),
         ("a kext too few", collection(kernel: kernel, entries: ["com.example.base"], named: ["com.example.base"])),
-        ("a kext too many", collection(kernel: kernel, entries: ["com.example.base", "com.example.board"], named: kexts)),
         ("a cut file", mix.prefix(0x1800)),
         ("no kernelcache", Data("mix".utf8)),
         ("an empty file", Data()),
@@ -165,5 +164,15 @@ struct KernelCacheKeptMixTests {
 
     @Test func `every recipe names its base as fw patch keeps it`() throws {
         #expect(try KernelCacheMixerTests.recipes.bases().allSatisfy { $0.kernel.file == KernelCacheMixer.baseFileName })
+    }
+
+    /// The cache check tells a watch's mix from an iPhone's by the kexts.
+    @Test func `no recipe of a kernel has all the kexts of another`() throws {
+        let bases = try KernelCacheMixerTests.recipes.bases()
+        for base in bases {
+            for other in bases where other.id != base.id && other.kernel.sha256 == base.kernel.sha256 {
+                #expect(try !Set(base.kextIdentifiers()).isSubset(of: other.kextIdentifiers()), "\(base.id) in \(other.id)")
+            }
+        }
     }
 }

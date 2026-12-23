@@ -335,15 +335,16 @@ public final class KernelCacheMixer {
     }
 
     /// Whether `data` is `kernelcache`'s own kernel, by its LC_UUID, linked
-    /// with `kexts`: all of them, codeless ones included, and no other.
+    /// with all of `kexts`, codeless ones included. No recipe's list contains
+    /// another's for the same kernel, so this tells their mixes apart too.
     static func isMix(_ data: Data, of kernelcache: Data, kexts: [String]) throws -> Bool {
         let mix = try KDKKernelCollection(payload(of: data))
         let shipped = try KDKKernelCollection(payload(of: kernelcache))
         guard let kernel = try mix.kernelUUID(), try kernel == shipped.kernelUUID(),
-              Set(mix.entries.map(\.identifier)).subtracting(kexts).subtracting([KDKKernelCollection.kernelIdentifier]).isEmpty,
-              let info = mix.segments.first(where: { $0.name == "__PRELINK_INFO" })
+              let info = mix.segments.first(where: { $0.name == "__PRELINK_INFO" }),
+              let offset = Int(exactly: info.fileOffset), let size = Int(exactly: info.fileSize)
         else { return false }
-        let names = try Data(mix.bytes.bytes(Int(info.fileOffset), Int(info.fileSize)))
+        let names = try Data(mix.bytes.bytes(offset, size))
         return kexts.allSatisfy { names.range(of: Data(">\($0)<".utf8)) != nil }
     }
 

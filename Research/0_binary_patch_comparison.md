@@ -5445,7 +5445,7 @@ kernelcache no recipe covers; `vm create` also refuses, before its restores,
 a base whose kmutil version no known macOS release ships. `cfw update-kernel` mixes again from the
 research board kernelcache in `FirmwareOriginals`, or takes the cached mix, and
 patches that; it needs no restore tree. A mix is taken from the cache only when
-it holds the LC_UUID of the shipped kernel and exactly the recipe's kexts.
+it holds the LC_UUID of the shipped kernel and all of the recipe's kexts.
 
 Native extraction checked on 2026-10-23: all 264 fileset images of the 26.4
 beta vphone600 and vresearch101 collections match the pinned reference in
