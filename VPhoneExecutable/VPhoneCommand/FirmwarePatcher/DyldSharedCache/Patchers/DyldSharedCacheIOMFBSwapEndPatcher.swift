@@ -32,8 +32,8 @@
 //     mov x5, #0
 //     bl  _io_connect_method
 //
-// HomeView 24V669 also needs the input pointer realigned. Its frame token
-// and four layer IDs moved together, so a size-only rewrite loses every swap.
+// iOS 27.3 sends 0x830 bytes in a new layout, which no size rewrite can express.
+// `DyldSharedCacheIOMFBSwapEndConversion` builds the 0x6e0 layout instead.
 //
 // The size is discovered from the call, independently of the layout. The site
 // is found by resolving `_kern_SwapEnd` through the cache's own symbol tables,
@@ -66,7 +66,7 @@ public struct DyldSharedCacheIOMFBSwapEndPatch: Sendable {
     public let targetSize: UInt32
     /// True when the userland already sent `targetSize`, so nothing was written.
     public let wasAlreadyCorrect: Bool
-    /// Instructions rewritten in the call setup.
+    /// Runs of instructions rewritten.
     public let sitesWritten: Int
     /// Re-attestation of the pages the write dirtied; `nil` on a dry run.
     public let reattestation: DyldSharedCacheReattestation?
@@ -116,12 +116,15 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
     /// - Parameters:
     ///   - chunksDirectory: the directory of `dyld_shared_cache_arm64e*` chunks.
     ///   - targetSize: the size the base kernel's userclient accepts.
+    ///   - matchingKernel: `targetSize` was read from the guest's kernel, so a
+    ///     pair of sizes without a known conversion is refused.
     ///   - dryRun: report the site and the rewrite without touching the cache.
     ///   - log: where the per-site lines go. `nil` for silence.
     @discardableResult
     public static func patch(
         chunksDirectory: URL,
         targetSize: UInt32 = defaultTargetSize,
+        matchingKernel: Bool = false,
         dryRun: Bool = false,
         captureUndo: Bool = false,
         onUndo: ((DyldSharedCacheUndoLog) -> Void)? = nil,
@@ -143,6 +146,7 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
             chunks: chunks,
             resolver: resolver,
             targetSize: targetSize,
+            matchingKernel: matchingKernel,
             dryRun: dryRun,
             log: log,
         )
@@ -159,6 +163,7 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
         chunks: DyldSharedCacheChunkSet,
         resolver: DyldSharedCacheSymbolResolver,
         targetSize: UInt32 = defaultTargetSize,
+        matchingKernel: Bool = false,
         dryRun: Bool = false,
         log: ((String) -> Void)? = DyldSharedCacheCodeSignature.stderrLog,
     ) throws -> DyldSharedCacheIOMFBSwapEndPatch {
@@ -187,12 +192,25 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
 
         let siteVMA = site.instruction.address
         let originalSize = UInt32(truncatingIfNeeded: current.immediate)
+        if matchingKernel {
+            try requireKnownPair(sent: originalSize, accepted: targetSize)
+        }
         let wasAlreadyCorrect = originalSize == targetSize
-        let alignment = try homeViewInputAdjustment(
-            in: instructions, site: site, originalSize: originalSize, targetSize: targetSize,
-        )
-        if let alignment {
-            log?("      [.] HomeView SwapEnd input at 0x\(hex(alignment.address)): connection +0x18 -> +0x58")
+        let writes: [DyldSharedCacheIOMFBSwapEndConversion.Write]
+        if wasAlreadyCorrect {
+            try requireNoEarlierAlignment(in: instructions, site: site)
+            writes = []
+        } else if originalSize == DyldSharedCacheIOMFBSwapEndConversion.sourceSize {
+            // The 27.3 layout: a different size alone would submit misplaced fields.
+            guard targetSize == DyldSharedCacheIOMFBSwapEndConversion.targetSize else {
+                throw unknownPair(originalSize, targetSize)
+            }
+            try DyldSharedCacheIOMFBSwapEndConversion.requireKnownLayout(
+                chunks: chunks, resolver: resolver, disassembler: disassembler,
+            )
+            writes = try DyldSharedCacheIOMFBSwapEndConversion.writes(in: instructions, site: site)
+        } else {
+            writes = [.init(address: siteVMA, bytes: replacement)]
         }
 
         if wasAlreadyCorrect {
@@ -206,6 +224,9 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
                     + "\(imagePath) \(symbolName) size 0x\(hex(originalSize)) -> "
                     + "0x\(hex(targetSize)) at 0x\(hex(siteVMA))",
             )
+            if let conversion = writes.first, writes.count > 1 {
+                log?("      [.] converts the swap structure at 0x\(hex(conversion.address + 4))")
+            }
         }
 
         var reattestation: DyldSharedCacheReattestation?
@@ -213,24 +234,20 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
             log?("  [.] dry-run: would re-attest the page holding 0x\(hex(siteVMA))")
         } else {
             chunks.clearRecordedWrites()
-            if let alignment {
-                try chunks.write(at: alignment.address, alignment.bytes)
-            }
-            if !wasAlreadyCorrect {
-                try chunks.write(at: siteVMA, replacement)
+            for write in writes {
+                try chunks.write(at: write.address, write.bytes)
             }
             log?("  [.] re-attesting modified page(s)...")
             reattestation = try DyldSharedCacheCodeSignature.reattestRecordedWrites(in: chunks, log: log)
 
-            if let alignment, try chunks.bytesAtVMA(alignment.address, length: alignment.bytes.count) != alignment.bytes {
-                throw PatcherError.patchVerificationFailed("HomeView SwapEnd input pointer at 0x\(hex(alignment.address))")
-            }
-            let readBack = try chunks.bytesAtVMA(siteVMA, length: replacement.count)
-            guard readBack == replacement else {
-                throw PatcherError.patchVerificationFailed(
-                    "\(symbolName) size site at 0x\(hex(siteVMA)) reads back "
-                        + "\(readBack.hex), expected \(replacement.hex)",
-                )
+            for write in writes {
+                let readBack = try chunks.bytesAtVMA(write.address, length: write.bytes.count)
+                guard readBack == write.bytes else {
+                    throw PatcherError.patchVerificationFailed(
+                        "\(symbolName) at 0x\(hex(write.address)) reads back "
+                            + "\(readBack.hex), expected \(write.bytes.hex)",
+                    )
+                }
             }
         }
 
@@ -241,30 +258,54 @@ public enum DyldSharedCacheIOMFBSwapEndPatcher {
             originalSize: originalSize,
             targetSize: targetSize,
             wasAlreadyCorrect: wasAlreadyCorrect,
-            sitesWritten: (dryRun || wasAlreadyCorrect) ? 0 : (alignment == nil ? 1 : 2),
+            sitesWritten: dryRun ? 0 : writes.count,
             reattestation: reattestation,
         )
     }
 
-    // MARK: - The replacement instruction
+    // MARK: - Matching the guest's kernel
 
-    /// _kern_SwapBegin writes the token at connection +0xf0 on 24V669
-    /// and +0xb0 on 26.x. SwapSetLayer's surface IDs follow at +0xf4
-    /// and +0xb4. Present the region where the token is at payload +0x98.
-    static func homeViewInputAdjustment(
-        in instructions: [ARM64Instruction], site: SizeSite, originalSize: UInt32, targetSize: UInt32,
-    ) throws -> (address: UInt64, bytes: Data)? {
-        guard originalSize == 0x830, targetSize == 0x6e0 else { return nil }
-        guard site.index >= 2 else { throw PatcherError.patchSiteNotFound("HomeView SwapEnd input") }
-        let input = instructions[site.index - 2]
-        guard input.mnemonic == "add", let operands = input.detail?.operands, operands.count == 3,
-              operands[0].type == .register, operands[0].reg.name == "x2",
-              operands[1].type == .register, operands[1].reg.name == "x19",
-              operands[2].type == .immediate, operands[2].imm == 0x18, operands[2].shift.amount == 0,
-              let bytes = ARM64Encoder.encodeAddImm12(rd: 2, rn: 19, imm12: 0x58)
-        else { throw PatcherError.patchSiteNotFound("HomeView SwapEnd input (add x2, x19, #0x18)") }
-        return (input.address, bytes)
+    /// `accepted` is the size read from the guest's kernel. Equal sizes need
+    /// nothing, and one pair has a conversion. Any other pair is refused: a
+    /// structure cut or padded to an unknown layout shows a wrong picture.
+    static func requireKnownPair(sent: UInt32, accepted: UInt32) throws {
+        let conversion = DyldSharedCacheIOMFBSwapEndConversion.self
+        guard sent == accepted || (sent == conversion.sourceSize && accepted == conversion.targetSize) else {
+            throw unknownPair(sent, accepted)
+        }
     }
+
+    private static func unknownPair(_ sent: UInt32, _ accepted: UInt32) -> PatcherError {
+        .invalidFormat(
+            "this iOS submits a 0x\(hex(sent))-byte swap and the guest's kernel accepts 0x\(hex(accepted)). "
+                + "No conversion between the two is known, so nothing was changed and the VM window stays black",
+        )
+    }
+
+    /// The offset `add x2, x19, #offset` hands to the call, or nil when
+    /// `instruction` is anything else.
+    static func inputOffset(of instruction: ARM64Instruction) -> UInt32? {
+        guard instruction.mnemonic == "add", let operands = instruction.detail?.operands, operands.count == 3,
+              operands[0].type == .register, operands[0].reg == .x(2),
+              operands[1].type == .register, operands[1].reg == .x(19),
+              operands[2].type == .immediate, operands[2].shift.amount == 0
+        else { return nil }
+        return UInt32(exactly: operands[2].imm)
+    }
+
+    /// Up to 3.2.2 this patch moved the input pointer by 0x40 instead of
+    /// converting the structure, which left most fields misplaced. Such a cache
+    /// already sends the right size, so it must not pass for a finished one.
+    static func requireNoEarlierAlignment(in instructions: [ARM64Instruction], site: SizeSite) throws {
+        guard site.index >= 2, let offset = inputOffset(of: instructions[site.index - 2]),
+              offset != DyldSharedCacheIOMFBSwapEndConversion.structureOffset
+        else { return }
+        throw PatcherError.invalidFormat(
+            "\(symbolName) carries the earlier frame alignment (input at +0x\(hex(offset))); revert it before applying this one",
+        )
+    }
+
+    // MARK: - The replacement instruction
 
     /// The `mov w3, #targetSize` that replaces the userland's own size move.
     ///

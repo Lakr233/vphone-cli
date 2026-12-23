@@ -336,37 +336,6 @@ struct DyldSharedCacheIOMFBSwapEndShapeTests {
     }
 
     @Test
-    func `HomeView 24V669 realigns the frame token only for the 27 handler`() throws {
-        typealias Patcher = DyldSharedCacheIOMFBSwapEndPatcher
-        let decoder = ARM64Disassembler()
-        let code = try #require(SwapEndCallSetup.assemble(size: 0x830))
-        var instructions = SwapEndCallSetup.disassemble(code, decoder)
-        let site = try #require(Patcher.findSizeInstruction(in: instructions, disassembler: decoder))
-        let adjustment = try #require(try Patcher.homeViewInputAdjustment(
-            in: instructions, site: site, originalSize: 0x830, targetSize: 0x6e0,
-        ))
-        #expect(adjustment.address == instructions[1].address)
-        let add = try #require(decoder.disassembleOne(adjustment.bytes))
-        let operands = try #require(add.detail?.operands)
-        #expect(add.mnemonic == "add")
-        #expect(operands[0].reg.name == "x2")
-        #expect(operands[1].reg.name == "x19")
-        #expect(0xf0 - operands[2].imm == 0x98)
-        #expect(try Patcher.homeViewInputAdjustment(
-            in: instructions, site: site, originalSize: 0x830, targetSize: 0x588,
-        ) == nil)
-        instructions[1] = add
-        #expect(try Patcher.homeViewInputAdjustment(
-            in: instructions, site: site, originalSize: 0x6e0, targetSize: 0x6e0,
-        ) == nil)
-        #expect(throws: PatcherError.self) {
-            try Patcher.homeViewInputAdjustment(
-                in: instructions, site: site, originalSize: 0x830, targetSize: 0x6e0,
-            )
-        }
-    }
-
-    @Test
     func `A different selector is not this call, and is not patched`() throws {
         let disassembler = ARM64Disassembler()
         // Selector 6 is some other external method of the same userclient; the
@@ -396,7 +365,7 @@ struct DyldSharedCacheIOMFBSwapEndShapeTests {
 
     @Test
     func `The replacement is the encoder's MOVZ, for every size a base kernel wants`() throws {
-        // 26.1, 26.4, and 26.4 with the 27 swap handler for HomeView.
+        // 26.1, 26.4, and cloudOS 27.2 or 26.4 with the 27 swap handler.
         for size: UInt16 in [0x560, 0x588, 0x6e0] {
             let encoded = try #require(ARM64Encoder.encodeMovzW(rd: 3, imm16: size))
             #expect(encoded.count == 4)
