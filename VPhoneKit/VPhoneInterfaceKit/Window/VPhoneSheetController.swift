@@ -3,16 +3,20 @@ import AppKit
 // MARK: - Sheet
 
 /// The frame every sheet shares: a title over a line, the content, and a line
-/// over the buttons. The sheet is as tall as its content asks for.
+/// over the buttons. The sheet is as tall as its content asks for. One made
+/// with `keepsHeight` stays as tall as it opens: what comes later must have
+/// its place already (`VPhoneFormView`), or it scrolls out of sight.
 ///
 /// Subclasses build their content in `viewDidLoad` and hand it to `install`.
 open class VPhoneSheetController: VPhoneViewController {
     private let titleLabel = VPhoneLabel("", .headline, truncation: .byTruncatingMiddle)
     private let width: CGFloat
+    private let keepsHeight: Bool
     fileprivate var onDismiss: (@MainActor () -> Void)?
 
-    public init(title: String = "", width: CGFloat) {
+    public init(title: String = "", width: CGFloat, keepsHeight: Bool = false) {
         self.width = width
+        self.keepsHeight = keepsHeight
         super.init()
         self.title = title
     }
@@ -43,6 +47,29 @@ open class VPhoneSheetController: VPhoneViewController {
         content.setContentHuggingPriority(.defaultLow, for: .vertical)
         view.embed(stack)
         view.width(width)
+    }
+
+    override open func viewWillAppear() {
+        super.viewWillAppear()
+        if keepsHeight {
+            settleHeight()
+        }
+    }
+
+    private var settledHeight: NSLayoutConstraint?
+
+    private func settleHeight() {
+        guard settledHeight == nil else { return }
+        // Text that wraps has its height after the pass that gave it a width.
+        for _ in 0 ..< 2 {
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+        }
+        let height = view.heightAnchor.constraint(equalToConstant: view.fittingSize.height)
+        // Over every wish of the content, under what holds a control together.
+        height.priority = .init(900)
+        height.isActive = true
+        settledHeight = height
     }
 
     /// Closes the sheet.

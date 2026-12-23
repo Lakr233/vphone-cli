@@ -180,6 +180,13 @@ nonisolated struct VPhoneLaunchpadCreationPlan: Hashable, Sendable {
         foundTemplate == false ? buildName : nil
     }
 
+    /// Every step this creation may run, whatever Find Template answers.
+    var possibleSteps: [VPhoneLaunchpadCreationStep] {
+        var plan = self
+        plan.foundTemplate = nil
+        return plan.steps
+    }
+
     /// Every step this creation runs, in order. Until Find Template has
     /// answered, a template-backed creation lists the build too.
     var steps: [VPhoneLaunchpadCreationStep] {

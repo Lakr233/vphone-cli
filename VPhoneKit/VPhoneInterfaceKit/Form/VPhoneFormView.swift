@@ -23,10 +23,11 @@ public final class VPhoneFormView: NSView {
         static let boxSpacing: CGFloat = 10
         /// Between a box and the lines kept under it.
         static let keptLinesInset: CGFloat = 6
-        /// After kept lines. One kept line stands in the space two groups have
-        /// anyway, so a form without a message has no hole in it.
-        @MainActor static func spacing(afterKeptLines lines: Int) -> CGFloat {
-            lines == 1 ? sectionSpacing - keptLinesInset - VPhoneFormNoteView.height(of: 1) : 16
+        /// After kept lines. One kept line stands in the space two boxes have
+        /// anyway, so a form without a message has no hole in it; a title that
+        /// follows keeps its distance from a message.
+        @MainActor static func spacing(afterKeptLines lines: Int, beforeTitle: Bool) -> CGFloat {
+            lines == 1 && !beforeTitle ? sectionSpacing - keptLinesInset - VPhoneFormNoteView.height(of: 1) : 16
         }
 
         /// Between a box and its own title or note.
@@ -121,7 +122,7 @@ final class VPhoneFormColumnView: NSView {
 
     private static func spacing(after section: VPhoneFormSection?, before next: VPhoneFormSection?) -> CGFloat {
         if let section, section.footerLines > 0 {
-            return VPhoneFormView.Metrics.spacing(afterKeptLines: section.footerLines)
+            return VPhoneFormView.Metrics.spacing(afterKeptLines: section.footerLines, beforeTitle: next?.hasHeader == true)
         }
         return section?.hasFooter != false || next?.hasHeader != false
             ? VPhoneFormView.Metrics.sectionSpacing
@@ -132,7 +133,7 @@ final class VPhoneFormColumnView: NSView {
 // MARK: - Section
 
 /// Rows in one rounded box, with a title over it and a note under it.
-public final class VPhoneFormSection: NSView {
+open class VPhoneFormSection: NSView {
     private let stack: VPhoneStackView
     private let box = VPhoneFormBox()
     private let rowStack = VPhoneFormRowStack()
@@ -189,7 +190,7 @@ public final class VPhoneFormSection: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
+    public required init?(coder _: NSCoder) {
         nil
     }
 
@@ -254,7 +255,7 @@ public final class VPhoneFormSection: NSView {
         !(message?.text ?? footer ?? "").isEmpty || footerLines > 0 || hasFooterAccessory
     }
 
-    override public var isHidden: Bool {
+    override open var isHidden: Bool {
         didSet {
             if isHidden != oldValue {
                 updateFormSpacing()
@@ -276,7 +277,7 @@ public final class VPhoneFormSection: NSView {
     }
 
     /// Hiding a row lays the section out again, so the box is settled here.
-    override public func layout() {
+    override open func layout() {
         super.layout()
         box.isHidden = rows.allSatisfy(\.isHidden)
         rowStack.updateSeparators()
@@ -349,6 +350,33 @@ public final class VPhoneFormListView: NSView {
         set {
             rowStack.rows = newValue
             emptyLabel.isHidden = !newValue.isEmpty
+        }
+    }
+
+    /// The row to scroll to once the list has a size.
+    private weak var awaited: NSView?
+
+    /// Scrolls until `row`, and the ones beside it, can be seen. Before the
+    /// list is on screen this waits for its first layout.
+    public func reveal(_ row: NSView) {
+        layoutSubtreeIfNeeded()
+        guard window != nil, bounds.height > 0 else {
+            awaited = row
+            return
+        }
+        awaited = nil
+        row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -VPhoneFormView.Metrics.rowMinHeight))
+    }
+
+    override public func layout() {
+        super.layout()
+        guard window != nil, bounds.height > 0, let row = awaited else { return }
+        awaited = nil
+        // After this pass, which still places the rows.
+        DispatchQueue.main.async { [weak self, weak row] in
+            if let self, let row, row.isDescendant(of: self) {
+                reveal(row)
+            }
         }
     }
 
@@ -508,9 +536,13 @@ public class VPhoneFormRow: NSView {
 
     private static func setEnabled(_ isEnabled: Bool, in view: NSView) {
         for child in view.subviews {
-            if let label = child as? VPhoneLabel {
-                label.alphaValue = isEnabled ? 1 : 0.5
-            } else if let control = child as? NSControl {
+            if child is VPhoneLabel || child is VPhoneTextField {
+                child.alphaValue = isEnabled ? 1 : 0.5
+            }
+            if child is VPhoneLabel {
+                continue
+            }
+            if let control = child as? NSControl {
                 control.isEnabled = isEnabled
             } else {
                 setEnabled(isEnabled, in: child)
