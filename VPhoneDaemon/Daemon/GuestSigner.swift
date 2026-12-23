@@ -10,11 +10,22 @@ func vpGuestSignBinary(
     _ path: UnsafePointer<CChar>?,
     _ entitlementsPath: UnsafePointer<CChar>?,
     _ certificatePath: UnsafePointer<CChar>?,
+    _ identifier: UnsafePointer<CChar>?,
 ) -> UnsafeMutablePointer<CChar>? {
     guard let path else { return strdup("Missing executable path") }
 
     do {
+        let fileURL = URL(fileURLWithPath: String(cString: path))
         var options = VPhoneSignOptions()
+        if let identifier {
+            let value = String(cString: identifier)
+            if !value.isEmpty {
+                options.identifier = value
+            }
+        }
+        if options.identifier == nil {
+            options.identifier = try? VPhoneSigner.identifier(ofFileAt: fileURL)
+        }
         if let entitlementsPath {
             options.entitlements = try Data(
                 contentsOf: URL(fileURLWithPath: String(cString: entitlementsPath)),
@@ -33,7 +44,7 @@ func vpGuestSignBinary(
                 password: "",
             )
         }
-        try VPhoneSigner.sign(fileAt: URL(fileURLWithPath: String(cString: path)), options: options)
+        try VPhoneSigner.sign(fileAt: fileURL, options: options)
         return nil
     } catch {
         return strdup(String(describing: error))

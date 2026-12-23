@@ -373,6 +373,7 @@ jobs:
             "VSOCK listener regressions|VPhoneDaemon/Tests/run-vsock-listener-tests.sh"
             "Memory warning delivery regressions|VPhoneDaemon/Tests/run-memory-warning-tests.sh"
             "Guest method declaration regressions|VPhoneDaemon/Tests/run-methods-tests.sh"
+            "Guest binary signer regressions|VPhoneDaemon/Tests/run-guest-signer-tests.sh"
           )
           typeset -a pids=() labels=() logs=()
           max_jobs=4
