@@ -140,6 +140,12 @@ test-tlbi-stub: $(LIB)
 		Tests/TLBIStubTests.c $(LIB) $(LDFLAGS) -o $(OUT)/TLBIStubTests
 	@$(OUT)/TLBIStubTests
 
+test-saved-gfni: $(LIB)
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/SavedGfniTests.c $(LIB) $(LDFLAGS) -o $(OUT)/SavedGfniTests
+	@$(OUT)/SavedGfniTests
+
 test-sep-mbox: $(LIB)
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \

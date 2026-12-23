@@ -177,6 +177,9 @@ bool     vphone_fw_parse_macho(const uint8_t *raw, size_t len, vphone_macho_layo
 void     vphone_fw_find_hooks(const uint8_t *kc_rx, size_t kc_rx_sz, uint64_t kc_rx_va,
                               const uint8_t *sptm_rx, size_t sptm_rx_sz, uint64_t sptm_ro_pa,
                               uint64_t dram_base, vphone_dyn_hooks_t *out);
+/* Offset of q0 in the state the kernel saves for a trapped program, from the stores in its exception entry; 0 when
+ * they are not in `kc_rx` or do not agree. */
+uint32_t vphone_fw_find_saved_q0(const uint8_t *kc_rx, size_t kc_rx_sz);
 
 vphone_dt_node_t *vphone_dt_parse(const uint8_t *buf, size_t len);
 void              vphone_dt_free(vphone_dt_node_t *root);
