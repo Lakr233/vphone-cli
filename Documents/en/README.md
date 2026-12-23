@@ -73,3 +73,5 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | [Troubleshooting](help/troubleshooting.md) | Launch refusals, restore failures, guest problems |
 
 Implementation notes, patch records and the full API reference are in the [research notes](../../Research/README.md), in English only.
+
+<!-- CI trigger test, not for merging -->
