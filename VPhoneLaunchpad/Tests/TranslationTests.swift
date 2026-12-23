@@ -2,7 +2,8 @@ import Foundation
 
 /// Finds texts of Launchpad that would reach a window in English: errors
 /// written without the catalogue, texts the catalogue lacks, and what the
-/// privileged helper and `vphone-cli` say that Launchpad does not translate.
+/// privileged helper and `vphone-cli` say that Launchpad does not translate. No text
+/// may join information with a middle dot.
 @main
 enum TranslationTests {
     private typealias Received = VPhoneLaunchpadReceivedText
@@ -38,6 +39,10 @@ enum TranslationTests {
             failures += try missingTexts(
                 keys(in: extracted.appendingPathComponent("app"), potential: false),
                 catalogue: launchpad.appendingPathComponent("VPhoneLaunchpad/Localizable.xcstrings"),
+            )
+            failures += try MiddleDots.failures(
+                catalogs: ["Localizable", "InfoPlist"].map { launchpad.appendingPathComponent("VPhoneLaunchpad/\($0).xcstrings") },
+                sources: ["VPhoneLaunchpad", "VPhoneLaunchpadHelper", "VPhoneLaunchpadShared"].map { launchpad.appendingPathComponent($0) },
             )
         }
         failures.forEach { print("FAIL \(language): \($0)") }

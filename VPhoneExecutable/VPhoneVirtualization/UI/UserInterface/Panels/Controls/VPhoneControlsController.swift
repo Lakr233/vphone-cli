@@ -259,7 +259,6 @@ final class VPhoneControlsController: VPhoneGuestToolController {
     // MARK: - Keyboard
 
     private lazy var textField = VPhoneControlsMultilineField(
-        lines: 3 ... 6,
         label: VPhoneLocalization.string("Text"),
         placeholder: VPhoneLocalization.string("Text to send to the guest"),
         font: Self.monoFont,
