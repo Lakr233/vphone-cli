@@ -42,6 +42,9 @@ typedef struct {
     uint32_t        echo_length;
     int             configuration;
     int             resets;
+    bool            holds_writes;       /* a write waits until release_write() */
+    bool            holding;
+    bool            write_paused;       /* a write was taken back half way */
 } guest_t;
 
 static guest_t g_guest;
@@ -120,6 +123,7 @@ static void handle_event_locked(guest_t *g, const uint8_t *event) {
         answer_locked(g, VPHONE_USB_CMD_RESET_COMPLETE, 0, NULL, 0);
     } else if (h.type == VPHONE_USB_EVT_PAUSE_ENDPOINT) {
         if (h.endpoint == 0x81) g->reading = false;
+        if (h.endpoint == 1) g->write_paused = true;
         answer_locked(g, VPHONE_USB_CMD_PAUSE_COMPLETE, h.endpoint, NULL, 0);
     } else if (h.endpoint == 0) {
         uint32_t wanted = (uint32_t)body[6] | ((uint32_t)body[7] << 8);
@@ -142,7 +146,9 @@ static void handle_event_locked(guest_t *g, const uint8_t *event) {
         CHECK(h.endpoint == 1 && g->echo_length + h.length <= sizeof(g->echo));
         memcpy(g->echo + g->echo_length, body, h.length);
         g->echo_length += h.length;
-        answer_locked(g, VPHONE_USB_CMD_RESPONSE, 1, NULL, 0);
+        CHECK(!g->holding);
+        if (g->holds_writes) g->holding = true;
+        else answer_locked(g, VPHONE_USB_CMD_RESPONSE, 1, NULL, 0);
     }
     echo_locked(g);
 }
@@ -164,6 +170,19 @@ static void *guest_main(void *arg) {
         pthread_mutex_lock(&g->lock);
     }
     pthread_mutex_unlock(&g->lock);
+    return NULL;
+}
+
+/* The guest takes the write it was holding, 200 ms from now. */
+static void *release_write(void *arg) {
+    guest_t *g = arg;
+    usleep(200000);
+    pthread_mutex_lock(&g->lock);
+    CHECK(g->holding);
+    g->holding = g->holds_writes = false;
+    answer_locked(g, VPHONE_USB_CMD_RESPONSE, 1, NULL, 0);
+    pthread_mutex_unlock(&g->lock);
+    vphone_usb_vq_notify(g->usb, 1);
     return NULL;
 }
 
@@ -215,7 +234,7 @@ static uint16_t start(void) {
     return s.port;
 }
 
-static int import(uint16_t port) {
+static void list_devices(uint16_t port) {
     static const uint8_t k_list[8] = { 0x01, 0x11, 0x80, 0x05 };
     uint8_t reply[8 + 4 + 312 + 4];
     int fd = dial(port);
@@ -223,9 +242,15 @@ static int import(uint16_t port) {
     CHECK(vphone_usb_int_fd_read_exact(fd, reply, sizeof(reply), 5000) && get32(reply + 8) == 1);
     CHECK(closed_by_server(fd));
     close(fd);
+    CHECK(status().listening && !status().attached && status().port == port); /* still there for the import */
+}
 
+/* usbip-macos lists the devices on one connection and imports on a second one. */
+static int import(uint16_t port) {
+    list_devices(port);
+    uint8_t reply[8 + 312];
     uint8_t request[40] = { 0x01, 0x11, 0x80, 0x03, 0, 0, 0, 0, '1', '-', '1' };
-    fd = dial(port);
+    int fd = dial(port);
     CHECK(fd >= 0 && vphone_usb_int_fd_write_exact(fd, request, sizeof(request), 5000));
     CHECK(vphone_usb_int_fd_read_exact(fd, reply, 8 + 312, 10000) && get32(reply + 4) == 0);
     for (int i = 0; i < 500 && !status().attached; i++) usleep(1000);
@@ -280,6 +305,26 @@ static void echo(int fd, uint32_t count) {
             CHECK(memcmp(got, sent, n) == 0);
         }
     }
+}
+
+/* The most requests usbip-macos keeps open on one endpoint, in both directions. */
+static void eight_at_once(int fd) {
+    static const char k_letters[] = "abcdefgh";
+    char got[8];
+    for (uint32_t i = 0; i < 8; i++) submit(fd, 100 + i, 1, true, NULL, NULL, 1);
+    for (uint32_t i = 0; i < 8; i++) submit(fd, 200 + i, 1, false, NULL, (const uint8_t *)k_letters + i, 1);
+    uint32_t reads = 0, writes = 0;
+    while (reads + writes < 16) {
+        int32_t st;
+        uint32_t n, seq = reply(fd, &st, &n);
+        CHECK(st == 0 && n == 1);
+        if (seq >= 200) {
+            CHECK(seq == 200 + writes++);
+        } else {
+            CHECK(seq == 100 + reads && vphone_usb_int_fd_read_exact(fd, &got[reads++], 1, 5000));
+        }
+    }
+    CHECK(memcmp(got, k_letters, 8) == 0);
 }
 
 /* A client of the machine's own usbmuxd that waits for devices to come and go. */
@@ -337,11 +382,50 @@ int main(void) {
               VPHONE_USB_STATUS_NO_DEVICE);
         configure(fd);
         echo(fd, 300);
+        eight_at_once(fd);
         submit(fd, 9, 1, true, NULL, NULL, 64); /* left waiting when the client goes */
         close(fd);
         wait_until_ended();
         expect_message(listener, "Attached");
         CHECK(g->configuration == 0 && !g->reading && status().ready);
+    }
+
+    /* A list alone takes nothing from the machine's usbmuxd. */
+    list_devices(start());
+    vphone_usb_export_stop(g->usb);
+    wait_until_ended();
+
+    /* The client goes in the middle of a copy: the write on its way ends by itself, then the next client. */
+    {
+        int fd = import(start());
+        expect_message(listener, "Detached");
+        configure(fd);
+        pthread_mutex_lock(&g->lock);
+        g->holds_writes = true;
+        pthread_mutex_unlock(&g->lock);
+        static const uint8_t k_data[4096];
+        submit(fd, 8, 1, true, NULL, NULL, 64);
+        for (uint32_t i = 0; i < 8; i++) submit(fd, 20 + i, 1, false, NULL, k_data, sizeof(k_data));
+        for (bool holding = false; !holding; usleep(1000)) {
+            pthread_mutex_lock(&g->lock);
+            holding = g->holding;
+            pthread_mutex_unlock(&g->lock);
+        }
+        pthread_t releaser;
+        CHECK(pthread_create(&releaser, NULL, release_write, g) == 0);
+        close(fd);
+        wait_until_ended();
+        pthread_join(releaser, NULL);
+        expect_message(listener, "Attached");
+        CHECK(!g->write_paused);
+
+        fd = import(start());
+        expect_message(listener, "Detached");
+        configure(fd);
+        echo(fd, 30);
+        close(fd);
+        wait_until_ended();
+        expect_message(listener, "Attached");
     }
 
     /* The host takes the device back. */

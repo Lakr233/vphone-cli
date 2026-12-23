@@ -349,7 +349,7 @@ int32_t vphone_usb_int_export_bulk_transfer(vphone_usb_t *usb, uint8_t endpoint,
                                             uint32_t length, uint32_t *out_transferred);
 int32_t vphone_usb_int_export_bus_reset(vphone_usb_t *usb, uint32_t timeout_ms);
 /* Ends every bulk transfer soon. Those that move data at this moment may lose it. */
-void vphone_usb_int_cancel_bulk_transfers_locked(vphone_usb_t *usb);
+void vphone_usb_int_cancel_bulk_transfers_locked(vphone_usb_t *usb, bool writes_too);
 bool vphone_usb_int_bulk_idle_locked(const vphone_usb_t *usb);
 bool vphone_usb_int_ensure_enumerated(vphone_usb_t *usb);
 

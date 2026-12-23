@@ -295,6 +295,18 @@ static void test_transfers(void) {
     end(s);
 }
 
+static void test_order_on_one_endpoint(void) {
+    static const char *k_words[8] = { "a", "bb", "ccc", "d", "ee", "fff", "g", "hh" };
+    vphone_usb_ip_t *s = imported();
+    for (uint32_t i = 0; i < 8; i++) CHECK(submit(s, 1 + i, 2, true, NULL, NULL, 32 + i));
+    for (uint32_t i = 0; i < 8; i++) {
+        CHECK(pending_for(&g_world, 0x82)->length == 32 + i);
+        finish(0x82, VPHONE_USB_IP_MOVED, k_words[i]);
+        expect_reply(1 + i, 0, (uint32_t)strlen(k_words[i]), k_words[i]);
+    }
+    end(s);
+}
+
 static void test_not_now_and_pause(void) {
     vphone_usb_ip_t *s = imported();
     g_world.refuse = true;
@@ -386,6 +398,7 @@ int main(void) {
     test_import();
     test_control();
     test_transfers();
+    test_order_on_one_endpoint();
     test_not_now_and_pause();
     test_unlink();
     test_bad_requests();

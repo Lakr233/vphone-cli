@@ -372,8 +372,8 @@ int32_t vphone_usb_int_export_bus_reset(vphone_usb_t *usb, uint32_t timeout_ms) 
     return bus_reset(usb, true, timeout_ms);
 }
 
-void vphone_usb_int_cancel_bulk_transfers_locked(vphone_usb_t *usb) {
-    for (uint32_t i = 1; i < USB_MAX_EP_SLOTS; i++) {
+void vphone_usb_int_cancel_bulk_transfers_locked(vphone_usb_t *usb, bool writes_too) {
+    for (uint32_t i = writes_too ? 1U : 17U; i < USB_MAX_EP_SLOTS; i++) {
         usb_ep_slot_t *slot = &usb->eps[i];
         if (i == 16U || !slot->in_flight || slot->completed || slot->pause_pending) continue;
         slot->cancelled = true;

@@ -27,6 +27,7 @@ enum {
     EXPORT_REQUEST_MS         = 2000,  /* a silent connection must not keep the next one waiting */
     EXPORT_CONTROL_TIMEOUT_MS = 5000,
     EXPORT_RESET_TIMEOUT_MS   = 2000,
+    EXPORT_WRITE_GRACE_MS     = 1000,  /* the guest may have taken half of a write: let it finish */
     EXPORT_QUIET_TIMEOUT_MS   = 3000,
     EXPORT_READ_SIZE          = 64 * 1024,
     EXPORT_MAX_UNSENT         = 64 * 1024 * 1024, /* a client that stops reading is dropped */
@@ -71,6 +72,11 @@ struct vphone_usb_export {
     bool                       pumps_stop;
     export_pump_t              pumps[USB_MAX_EP_SLOTS];
 };
+
+static int remaining_ms(uint64_t deadline_ns) {
+    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    return now_ns >= deadline_ns ? 0 : (int)((deadline_ns - now_ns) / 1000000ULL) + 1;
+}
 
 /* ---------- Transfers ---------- */
 
@@ -204,11 +210,12 @@ static bool device_claim(void *ctx) {
     vphone_usb_int_wakeup_pipe_signal(usb->usbmuxd_wakeup_pipe[1]);
 
     /* The guest panics on a second transfer for an endpoint, so the old ones have to be over. */
+    uint64_t write_deadline_ns = vphone_usb_int_monotonic_deadline_ns(EXPORT_WRITE_GRACE_MS);
     uint64_t deadline_ns = vphone_usb_int_monotonic_deadline_ns(EXPORT_QUIET_TIMEOUT_MS);
     bool quiet = false;
-    while (!quiet && !atomic_load(&x->end) && clock_gettime_nsec_np(CLOCK_MONOTONIC) < deadline_ns) {
+    while (!quiet && !atomic_load(&x->end) && remaining_ms(deadline_ns) > 0) {
         pthread_mutex_lock(&usb->lock);
-        vphone_usb_int_cancel_bulk_transfers_locked(usb);
+        vphone_usb_int_cancel_bulk_transfers_locked(usb, remaining_ms(write_deadline_ns) == 0);
         quiet = vphone_usb_int_bulk_idle_locked(usb);
         pthread_mutex_unlock(&usb->lock);
         if (!quiet) usleep(5000);
@@ -319,11 +326,6 @@ static bool is_own_client(int fd) {
     return found;
 }
 
-static int remaining_ms(uint64_t deadline_ns) {
-    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
-    return now_ns >= deadline_ns ? 0 : (int)((deadline_ns - now_ns) / 1000000ULL) + 1;
-}
-
 static void set_status(struct vphone_usb_export *x, bool listening, bool attached) {
     pthread_mutex_lock(&x->usb->lock);
     x->status.listening = listening;
@@ -401,9 +403,10 @@ static bool serve_client(struct vphone_usb_export *x, int fd, uint8_t *buf, uint
     (void)shutdown(fd, SHUT_RDWR);
     pthread_mutex_lock(&x->lock);
     vphone_usb_ip_close(x->client);
+    uint64_t write_deadline_ns = vphone_usb_int_monotonic_deadline_ns(EXPORT_WRITE_GRACE_MS);
     while (!vphone_usb_ip_idle(x->client)) {
         pthread_mutex_lock(&x->usb->lock);
-        vphone_usb_int_cancel_bulk_transfers_locked(x->usb);
+        vphone_usb_int_cancel_bulk_transfers_locked(x->usb, remaining_ms(write_deadline_ns) == 0);
         pthread_mutex_unlock(&x->usb->lock);
         struct timespec wait = { .tv_nsec = 20 * 1000 * 1000 };
         (void)pthread_cond_timedwait_relative_np(&x->idle, &x->lock, &wait);
