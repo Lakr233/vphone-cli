@@ -5,6 +5,7 @@
 // display of a model that does not fold.
 
 @testable import FirmwarePatcher
+import Foundation
 import Testing
 import VPhoneCoreKit
 import VPhonePatchKit
@@ -93,6 +94,49 @@ struct FirmwareGuestPatchNotApplicableTests {
         }
         #expect(FirmwareGuestPatchResolution.patchesOfMissingPrograms { _ in false }
             == Set(FirmwareGuestPatchResolution.optionalPrograms.keys))
+    }
+
+    /// The single X1 images have no version gate, so every guest selects them.
+    @Test(arguments: ["18.6", "26.5", "27.3"])
+    func `An X1 image without X1 code does not stay pending`(iOS: String) throws {
+        let wanted = Self.wanted(iOS: iOS, cloudOS: "27.2")
+        let images = FirmwareGuestSystemPatchSet.arm64eX1OptionalImages
+        #expect(wanted.isSuperset(of: images.map(\.identifier)))
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let system = try VPhoneConfinedDirectory(root: root.path)
+        func notApplicable() throws -> Set<String> {
+            var result = Set<String>()
+            for image in images {
+                let outcome = try CustomFirmwareArm64eX1Installation.update(
+                    system: system, identifier: image.identifier, path: image.path, bundle: image.bundle,
+                    enabled: true, priorApplied: false,
+                    sealBundle: { _ in Issue.record("sealed an unchanged bundle") }, log: { _ in },
+                )
+                if case .notApplicable = outcome { result.insert(image.identifier) }
+            }
+            return result
+        }
+        let missing = Set(images.map(\.identifier))
+        #expect(try Self.pending(wanted: wanted, missing: missing, notApplicable: notApplicable()) == [])
+        for image in images {
+            _ = try system.directory((image.path as NSString).deletingLastPathComponent, create: true)
+            try system.writeFile(image.path, contents: CustomFirmwareArm64eX1InstallationTests.library(subtype: 0x8000_0002), mode: 0o755)
+        }
+        #expect(try Self.pending(wanted: wanted, missing: missing, notApplicable: notApplicable()) == [])
+    }
+
+    @Test(arguments: ["18.6", "26.5", "27.3"])
+    func `A Mac that runs X1 code itself leaves no lowering patch pending`(iOS: String) {
+        let wanted = Self.wanted(iOS: iOS, cloudOS: "27.2")
+        let lowering = FirmwareGuestSystemPatchSet.arm64eX1UserspaceLoweringPatches.intersection(wanted)
+        #expect(!lowering.isEmpty)
+        let native = FirmwareGuestPatchResolution.patchesReplacedByHost(runsX1Natively: true)
+        #expect(Self.pending(wanted: wanted, missing: lowering, notApplicable: native) == [])
+        let other = FirmwareGuestPatchResolution.patchesReplacedByHost(runsX1Natively: false)
+        #expect(Self.pending(wanted: wanted, missing: lowering, notApplicable: other) == lowering)
     }
 
     @Test
