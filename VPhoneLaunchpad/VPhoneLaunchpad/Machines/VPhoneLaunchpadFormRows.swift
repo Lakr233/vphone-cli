@@ -15,14 +15,6 @@ extension VPhoneFormRow {
         }
         return VPhoneFormRow(title, VPhoneStackView.horizontal([button, control]))
     }
-
-    /// A symbol and a sentence, in place of the controls it explains.
-    static func notice(_ symbol: String, _ label: VPhoneLabel) -> VPhoneFormRow {
-        VPhoneFormRow(content: VPhoneStackView.horizontal(
-            spacing: 10,
-            [VPhoneSymbolView(symbol, size: NSFont.systemFontSize, color: .secondaryLabelColor), label],
-        ))
-    }
 }
 
 extension NSView {

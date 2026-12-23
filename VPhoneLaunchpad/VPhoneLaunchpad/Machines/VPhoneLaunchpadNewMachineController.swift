@@ -206,6 +206,7 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
             }
             return VPhoneFormMessage(text, color: .warningText)
         }
+        // Goes once the guest shows a picture.
         if form.selectedGuest?.productType.hasPrefix("RealityDevice") == true, !form.usesCustomSources {
             return VPhoneFormMessage(
                 String(localized: "Vision Pro shows a black window for now. Pairing and the developer disk image work."),
@@ -246,10 +247,11 @@ private final class VPhoneLaunchpadAdvancedOptionsRow {
 
     init(open: @escaping @MainActor () -> Void) {
         title.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // As tall with the count as without it.
         row = VPhoneFormRow(content: VPhoneStackView.horizontal(spacing: 6, [
             title, changes, VPhoneSpacer(), summary,
             VPhoneSymbolView("chevron.right", size: 10, weight: .semibold, color: .secondaryLabelColor),
-        ]))
+        ]).height(18))
         // The whole row is the button.
         button = VPhoneButton("", look: .borderless, action: open)
         button.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -267,7 +269,6 @@ private final class VPhoneLaunchpadAdvancedOptionsRow {
         button.toolTip = summary.text
         button.setAccessibilityValue(count == 0 ? summary.text : "\(changes.text), \(summary.text)")
     }
-
 }
 
 /// Small text in the accent color, on a capsule of its tint.
