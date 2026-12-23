@@ -217,5 +217,13 @@ nonInteractiveDisplayController:companionScenesSupportedForHostScene:]`). Checke
 three builds of one test app: 27 SDK with the manifest only, mirrored; 27 SDK with the
 accessory, a scene; the same app marked as built with SDK 26.0, a scene.
 
+The build with the accessory does not get its scene on every connection. In 25 connections
+made for this (iOS 27.2, 1080p and 4K) it got one 7 times, within the first half second,
+and was mirrored 18 times. A mirror never turned into a scene while it was watched, 40 s
+at the longest. Touching the app or connecting the display again did not settle it. The
+build marked as SDK 26.0 got its scene in 4 of 4. Why is open; one lead is that
+SpringBoard follows the last interacted scene
+(`-[SBNonInteractiveDisplayController lastInteractedSceneProvider:didUpdateLastInteractedScene:]`).
+
 `make -C VPhoneGuestComponents test-external-display` also draws the layers for a scene and
 for mirrors in every turn, over a page with an old picture on it, at both sizes.

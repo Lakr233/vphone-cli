@@ -76,7 +76,7 @@ iPhone, iPad, Apple Watch 게스트를 기기 본체와 함께 보려면 **기�
 
 `vm launch --detach [--timeout <seconds>]`는 가상 머신을 자체 세션에서 시작하므로 터미널을 닫아도 멈추지 않으며, vphoned를 기다립니다. `pid <n>`과 `log <path>`를 출력하고, 가상 머신의 출력을 `~/Library/Logs/vphone-launchpad/<name>.log`(기본값이 아닌 라이브러리에서는 `<name>-<digest>.log`. 시작할 때마다 비워지며, `vphone-launchpad-cli vm log <name>`가 읽는 파일입니다)에 덧붙인 뒤 `vphoned answered after <n>s`를 출력하고 0으로 종료합니다. 가상 머신이 먼저 종료되거나, 로그에 커널 패닉이 표시되거나, vphoned가 응답하기 전에 `--timeout`(기본값 300)이 지나면 1로 종료합니다. 패닉이나 타임아웃이 발생하면 가상 머신은 계속 실행되므로 `vphone-cli vm stop <name>`으로 중지하세요. 이미 사용 중인 머신은 거부되어 1로 종료하며, `--detach`는 `--dfu`와 함께 사용할 수 없습니다.
 
-iPhone Duo 게스트에는 외장 디스플레이를 연결할 수 있습니다. **기기 > 디스플레이 > 외장 디스플레이**를 선택하세요. 외장 디스플레이에는 게스트의 화면이나 앱이 외장 디스플레이용으로 제공하는 내용이 표시됩니다. 연결한 뒤 미러링된 화면이 앱 자체 내용으로 바뀌기까지 몇 초가 걸릴 수 있습니다. iOS 27 SDK로 빌드한 앱은 `UISceneAccessory`로 그 내용을 등록하지 않으면 iOS 27이 화면을 미러링합니다.
+iPhone Duo 게스트에는 외장 디스플레이를 연결할 수 있습니다. **기기 > 디스플레이 > 외장 디스플레이**를 선택하세요. 외장 디스플레이에는 게스트의 화면이나 앱이 외장 디스플레이용으로 제공하는 내용이 표시됩니다. iOS 27 SDK로 빌드한 앱은 `UISceneAccessory`로 그 내용을 등록하지 않으면 iOS 27이 화면을 미러링합니다. iOS 27.2 테스트에서는 등록한 앱도 미러링되는 경우가 많았습니다.
 
 다음은 모두 게스트를 정상적으로 종료합니다(vphoned `system.shutdown`).
 
