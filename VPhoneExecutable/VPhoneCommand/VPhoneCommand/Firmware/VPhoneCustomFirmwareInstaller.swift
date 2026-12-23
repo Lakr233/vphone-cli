@@ -3948,10 +3948,16 @@ struct VPhoneCustomFirmwareInstaller {
         } catch {
             throw ValidationError("The Cryptex image \(relative) cannot be used for CFW install: \(error). Run fw prepare, then install CFW again.")
         }
-        if try !work.directory.clone(image, to: name) {
-            try work.directory.copy(image, to: name)
-        }
+        try stagePrivateCopy(of: image, as: name, work: work)
         return work.file(name)
+    }
+
+    /// Copy an already verified file into the work folder: an APFS clone, or
+    /// its bytes where the two are on different volumes.
+    private func stagePrivateCopy(of file: VPhoneConfinedFile, as name: String, work: WorkDirectory) throws {
+        if try !work.directory.clone(file, to: name) {
+            try work.directory.copy(file, to: name)
+        }
     }
 
     /// Cryptex images are only read from. Keep noowners and nosuid mount
@@ -4103,10 +4109,11 @@ struct VPhoneCustomFirmwareInstaller {
             throw ValidationError("\(identifier): OTAUserland has no payload.NNN chunks.")
         }
         // Private copies, so the archives root reads are the caller's files as
-        // they were when copied, not whatever the folder holds later.
+        // they were when copied, not whatever the folder holds later. Several
+        // gigabytes: clones where the volume allows it.
         for chunk in chunks {
             try work.directory.removeItem(chunk)
-            try ota.copyFile(from: chunk, to: chunk, in: work.directory)
+            try stagePrivateCopy(of: ota.openRegularFile(chunk), as: chunk, work: work)
         }
         let linkList: Data?
         if try ota.isRegularFile(VPhoneOTAArchive.hardLinkListName) {

@@ -135,6 +135,33 @@ struct ConfinedDirectoryTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: tree.root.path).sorted() == ["leaf", "link"])
     }
 
+    /// Root works on such a clone of the caller's file, so neither may see
+    /// what is written to the other later.
+    @Test func `a clone has the source's bytes and shares no later write`() throws {
+        let tree = try Tree()
+        defer { tree.remove() }
+        let root = try VPhoneConfinedDirectory(root: tree.root.path)
+        let work = try root.directory("work", create: true, mode: 0o700)
+        let bytes = Data(repeating: 0x5A, count: 1 << 20)
+        try root.writeFile("payload", contents: bytes, mode: 0o644)
+
+        #expect(try work.clone(root.openRegularFile("payload"), to: "payload"))
+        #expect(try work.readData("payload") == bytes)
+
+        func patch(_ url: URL, at offset: UInt64) throws {
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.seek(toOffset: offset)
+            try handle.write(contentsOf: Data("patched".utf8))
+            try handle.close()
+        }
+        try patch(tree.root.appendingPathComponent("work/payload"), at: 4096)
+        #expect(try root.readData("payload") == bytes)
+        let patched = try work.readData("payload")
+        #expect(patched != bytes)
+        try patch(tree.root.appendingPathComponent("payload"), at: 65536)
+        #expect(try work.readData("payload") == patched)
+    }
+
     @Test func `an overwrite reaches every hard link and a write gives one name its own file`() throws {
         let tree = try Tree()
         defer { tree.remove() }
