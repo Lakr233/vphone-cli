@@ -162,13 +162,14 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         if library.isDamaged(path) {
             return VPhoneFormMessage(VPhoneLaunchpadMachineStateView.damagedHelp, color: .errorText)
         }
-        if model.usb.state(of: path) == .connected {
+        let hasWarnings = (run?.warnings.count ?? 0) > 0
+        if !hasWarnings, model.usb.state(of: path) == .connected {
             return VPhoneFormMessage(String(localized: "If the guest asks, unlock it and tap Trust."))
         }
         if let run {
             return VPhoneFormMessage(
                 run.outcome,
-                color: run.warnings.count > 0 ? .warningText : .secondaryLabelColor,
+                color: hasWarnings ? .warningText : .secondaryLabelColor,
                 action: (show, { [weak self] in self?.showMaintenance() }),
             )
         }
