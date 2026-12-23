@@ -186,14 +186,22 @@ void              vphone_dt_free(vphone_dt_node_t *root);
 vphone_dt_node_t *vphone_dt_find(vphone_dt_node_t *node, const char *name);
 void              vphone_dt_set_prop(vphone_dt_node_t *node, const char *name, const void *val, uint32_t len);
 uint32_t          vphone_dt_prop_len(const vphone_dt_node_t *node, const char *name);
+const uint8_t    *vphone_dt_prop(const vphone_dt_node_t *node, const char *name, uint32_t *len);
 void              vphone_dt_set_range(vphone_dt_node_t *node, const char *name, uint64_t a, uint64_t b);
 void              vphone_dt_remove_child(vphone_dt_node_t *parent, const char *name);
 void              vphone_dt_remove_prop(vphone_dt_node_t *node, const char *name);
 void              vphone_dt_trim_cpus(vphone_dt_node_t *root, uint32_t max_cpus);
 void              vphone_dt_relocate_gic(vphone_dt_node_t *root, uint64_t gicd_base, uint64_t gicr_base);
 void              vphone_dt_sanitize_templates(vphone_dt_node_t *node);
-void              vphone_dt_populate_nvram(vphone_dt_node_t *chosen);
 size_t            vphone_dt_serialize(const vphone_dt_node_t *root, uint8_t *out);
+
+/* ---------- Guest NVRAM (vphone_hv_nvram.c) ---------- */
+#define VPHONE_NVRAM_BANK_MAX 0x80000U
+
+/* Give the kernel the NVRAM of a normal boot in /chosen: the newest bank in the file
+ * at `path`, or a new one. True if the guest can save it, which needs that file as
+ * the util disk. */
+bool vphone_nvram_prepare_boot(vphone_dt_node_t *root, const char *path);
 
 /* ---------- Track 3B: O(1) Dirty-VA Incremental Shadow TTBR0 (vphone_hv_shadow.c) ---------- */
 #define VPHONE_SHADOW_ARENA_SZ  (256ULL * 1024 * 1024)

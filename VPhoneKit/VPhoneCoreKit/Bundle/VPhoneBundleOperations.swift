@@ -329,11 +329,12 @@ public enum VPhoneBundleOperations {
     /// source must be stopped, so its disk image, `SEPStorage` and `nvram.bin`
     /// are copied from one moment.
     ///
-    /// Without `newIdentity` the copy keeps the machine identifier, MAC address
-    /// and every other setting, so it cannot run beside its source: it is a
-    /// backup. With `newIdentity` the copy gets a new identity on its first
-    /// start (see `resetIdentity`) and drops the network settings that would
-    /// collide with the source's, listed by `networkSettingsClearedByNewIdentity`.
+    /// Without `newIdentity` the copy keeps the machine identifier, MAC address,
+    /// the guest's NVRAM and every other setting, so it cannot run beside its
+    /// source: it is a backup. With `newIdentity` the copy gets a new identity on
+    /// its first start (see `resetIdentity`), starts with an empty NVRAM and
+    /// drops the network settings that would collide with the source's, listed by
+    /// `networkSettingsClearedByNewIdentity`.
     @discardableResult
     public static func clone(
         bundleNamed name: String,
@@ -427,6 +428,7 @@ public enum VPhoneBundleOperations {
             var clone = try VPhoneBundle.load(at: dst)
             if newIdentity {
                 clone = try resetIdentity(of: clone, clonedFrom: name)
+                try clearNVRAM(of: clone)
             }
             try VPhoneHostFilePermissions.makeAccessible(at: dst)
             return clone
@@ -497,7 +499,8 @@ public enum VPhoneBundleOperations {
     /// serial from that ECID at boot. `udid-prediction.txt` only records the
     /// old one and is rewritten on every start.
     ///
-    /// `nvram.bin`, `SEPStorage` and the disk image stay exactly as copied.
+    /// `SEPStorage`, the disk image and the boot firmware in `nvram.bin` stay
+    /// exactly as copied.
     /// The SEP's root secret lives in `SEPStorage`, and the xART gigalocker
     /// and the Data and User volume keys on the disk were all made from it by
     /// one restore: a fresh `SEPStorage` panics the SEP in AESS on the next
@@ -513,6 +516,14 @@ public enum VPhoneBundleOperations {
         try updated.write(to: bundle.configURL)
         try removeIfPresent(bundle.url.appendingPathComponent("udid-prediction.txt"))
         return VPhoneBundle(url: bundle.url, manifest: updated)
+    }
+
+    /// Empty the guest's NVRAM of a machine with a new identity. A machine that
+    /// was never restored has no `nvram.bin`.
+    static func clearNVRAM(of bundle: VPhoneBundle) throws {
+        let file = try bundle.manifest.resolve(path: bundle.manifest.nvramStorage, in: bundle.url)
+        guard try VPhoneVirtualMachineManifest.requireRegularFileIfPresent(at: file) else { return }
+        try VPhoneMachineNVRAM.clear(at: file)
     }
 
     /// Remove a file, directory or link without following it; a missing one

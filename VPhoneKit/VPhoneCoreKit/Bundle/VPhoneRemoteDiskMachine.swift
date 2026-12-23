@@ -220,6 +220,10 @@ extension VPhoneBundleOperations {
                 bundle = try identity.adopt(into: bundle)
             }
             let created = try VPhoneBundle.load(at: folder)
+            // Last, because a failed creation leaves `MachineState` as it was.
+            if identity == nil {
+                try clearNVRAM(of: created)
+            }
             if let discarded { _ = unlink(discarded.path) }
             return (created, missing)
         } catch {

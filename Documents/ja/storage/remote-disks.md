@@ -11,7 +11,7 @@
 | `MachineState/` の内容 | 必要性 | 説明 |
 | --- | --- | --- |
 | `SEPStorage` | 必須 | Secure Enclave の状態。ディスクと一致している必要があります |
-| `nvram.bin` | 必須 | ブートチェーンの NVRAM |
+| `nvram.bin` | 必須 | ブートファームウェアとゲストの NVRAM |
 | `hv-fw/` | 必須。隠しファイル `.staged-manifest` を含むフォルダ全体 | カーネルと起動ファームウェア、約 45 MB。ローカルディスクのマシンはディスクから読み取ります。 |
 | `PatchPlan.plist`、`PatchReceipt.plist`、`restore-info.json` | 推奨 | ゲストのパッチとバージョン。ない場合、メモリバルーンはオフのままになり、`vm info` にバージョンが表示されません。 |
 | `PatchSelection.plist`、`PatchPreset.plist` | テンプレートにある場合 | テンプレートのパッチ選択 |

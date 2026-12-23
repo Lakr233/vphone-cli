@@ -317,6 +317,8 @@ struct MachineTemplatesTests {
         try makeMachine("src", in: fixture)
         let template = try VPhoneMachineTemplates.adopt(machineNamed: "src", in: fixture.library, record: record())
         let templateConfig = try Data(contentsOf: template.url.appendingPathComponent("config.plist"))
+        let nvram = NVRAMFixture.file(first: "a=1", second: "a=2")
+        try nvram.write(to: template.url.appendingPathComponent("nvram.bin"))
 
         let clone = try VPhoneMachineTemplates.cloneMachine(from: template, to: "phone-a", in: fixture.library)
         #expect(clone.url == fixture.library.url(forName: "phone-a"))
@@ -330,10 +332,13 @@ struct MachineTemplatesTests {
         // The mDNS name derived from the machine the template came from follows to the clone.
         #expect(clone.manifest.networkConfig.localHostName == VPhoneNetworking.localHostName(forVMName: "phone-a"))
         // The state files made by the restore are the template's.
-        for name in ["Disk.img", "SEPStorage", "nvram.bin"] {
+        for name in ["Disk.img", "SEPStorage"] {
             #expect(try Data(contentsOf: clone.url.appendingPathComponent(name))
                 == Data(contentsOf: template.url.appendingPathComponent(name)), "\(name)")
         }
+        // So is the boot firmware, but not what the template's guest saved in the NVRAM.
+        #expect(try Data(contentsOf: clone.url.appendingPathComponent("nvram.bin")) == NVRAMFixture.file(first: nil, second: nil))
+        #expect(try Data(contentsOf: template.url.appendingPathComponent("nvram.bin")) == nvram)
 
         // What `vm create --template` sets afterwards, through `vm config`'s path.
         let configured = try VPhoneBundleOperations.updateConfig(

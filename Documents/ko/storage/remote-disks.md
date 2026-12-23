@@ -11,7 +11,7 @@
 | `MachineState/`의 항목 | 필요 여부 | 설명 |
 | --- | --- | --- |
 | `SEPStorage` | 필수 | Secure Enclave 상태. 디스크와 일치해야 합니다 |
-| `nvram.bin` | 필수 | 부트 체인의 NVRAM |
+| `nvram.bin` | 필수 | 부트 펌웨어와 게스트의 NVRAM |
 | `hv-fw/` | 필수. 숨김 파일 `.staged-manifest`를 포함한 폴더 전체 | 커널과 부팅 펌웨어, 약 45 MB. 로컬 디스크를 쓰는 머신은 디스크에서 읽습니다. |
 | `PatchPlan.plist`, `PatchReceipt.plist`, `restore-info.json` | 권장 | 게스트의 패치와 버전. 없으면 메모리 벌룬이 꺼진 상태로 유지되고 `vm info`에 버전이 표시되지 않습니다. |
 | `PatchSelection.plist`, `PatchPreset.plist` | 템플릿에 있는 경우 | 템플릿의 패치 선택 |

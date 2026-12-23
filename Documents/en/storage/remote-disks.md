@@ -11,7 +11,7 @@ The disk is not enough to boot. Make the machine's folder yourself, with nothing
 | In `MachineState/` | Needed | What it is |
 | --- | --- | --- |
 | `SEPStorage` | Yes | Secure Enclave state, which must match the disk |
-| `nvram.bin` | Yes | The boot chain's NVRAM |
+| `nvram.bin` | Yes | The boot firmware and the guest's NVRAM |
 | `hv-fw/` | Yes, the whole folder with its hidden `.staged-manifest` | Kernel and boot firmware, about 45 MB. A machine with a local disk reads them from the disk. |
 | `PatchPlan.plist`, `PatchReceipt.plist`, `restore-info.json` | Recommended | Which patches and versions the guest has. Without them the memory balloon stays off and `vm info` shows no version. |
 | `PatchSelection.plist`, `PatchPreset.plist` | If the template has them | The template's patch choice |

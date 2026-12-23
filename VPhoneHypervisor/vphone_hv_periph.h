@@ -56,6 +56,10 @@ void vphone_pci_input_key(vphone_pci_bus_t *bus, uint16_t keycode, bool down);
 #define VPHONE_PCI_SLOT_FS          13U
 #define VPHONE_PCI_SLOT_POWER       14U
 
+/* nvram.bin as Virtualization.framework makes it: a header, then the util disk. */
+#define VZ_AUX_STORAGE_MAGIC       0x271dad97feb3d5a5ULL
+#define VZ_AUX_STORAGE_DATA_OFFSET 0x4000ULL
+
 /* ---------- Apple Virtual Platform Power Source (vphone_hv_pci_power.c) ---------- */
 typedef struct vphone_pci_power vphone_pci_power_t;
 

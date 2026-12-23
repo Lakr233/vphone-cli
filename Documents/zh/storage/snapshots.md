@@ -34,7 +34,7 @@ vphone-cli vm snapshot delete myphone clean
 | 包含的内容 | 原因 |
 | --- | --- |
 | 磁盘映像（`Disk.img`） | 客户机的系统和数据 |
-| `SEPStorage`、`nvram.bin` | 安全隔区状态和启动链的 NVRAM，必须与磁盘匹配 |
+| `SEPStorage`、`nvram.bin` | 安全隔区状态，以及启动固件和客户机的 NVRAM，必须与磁盘匹配 |
 | `PatchReceipt.plist` | 客户机中实际生效的补丁 |
 | `restore-info.json` | 磁盘上的 iOS 版本，以及 `cfw install` 是否完成 |
 

@@ -50,8 +50,9 @@ would otherwise only show as a guest that never gets its SEP.
 A normal boot reads other files of the template too, from the machine folder:
 `PatchReceipt.plist` decides whether the memory balloon is offered,
 `PatchPlan.plist` whether vphoned may be updated, `restore-info.json` what is
-reported. `vm create` copies them out of `MachineState`. `nvram.bin` is only
-attached in DFU mode; it is required so the state stays complete.
+reported. `vm create` copies them out of `MachineState`. `nvram.bin` holds the
+[guest's NVRAM](guest_nvram.md); `vm create` empties it unless the machine keeps an
+identity.
 
 DFU boots and warm snapshots read the image as a file in the hypervisor, and
 are refused.
