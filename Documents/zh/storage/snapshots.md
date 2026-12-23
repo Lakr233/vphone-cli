@@ -49,6 +49,26 @@ vphone-cli vm snapshot delete myphone clean
 - `launchpad.json`。Launchpad 会在快照文件夹中保存自己的副本，并自行放回。CLI 不会改动快照文件夹中的任何额外文件，并在删除快照时一并删除它们。
 - `PairRecords/`：与 libimobiledevice 工具（例如 `idevicepair` 和 `ideviceinstaller`）的配对记录。还原到配对之前的快照后，这些工具会提示 `Invalid HostID`。运行 `idevicepair pair` 重新配对即可。
 
+## 热快照
+
+热快照还包含运行中客户机的内存，因此加载后客户机会从当时的状态继续运行，而不是重新启动。通过虚拟机的[控制套接字](../machines/create-and-run.md#控制套接字)将其保存到虚拟机文件夹之外的单独文件夹，并在虚拟机停止时加载：
+
+```sh
+printf '%s\n' '{"t":"snapshot.save","path":"/Users/me/States/myphone","exit":true}' | nc -U ~/.vphone/machines/myphone/vphone.sock
+vphone-cli boot --config ~/.vphone/machines/myphone/config.plist --snapshot-load /Users/me/States/myphone
+```
+
+> [!WARNING]
+> 加载热快照会将虚拟机的磁盘、`SEPStorage` 和 `nvram.bin` 还原到保存时的状态。客户机在此之后写入的所有内容都会丢失，且加载前不会询问。如需保留，请先运行 `vphone-cli vm snapshot create`。
+
+- `"exit":true` 会在保存完成后结束虚拟机。不加此项时，客户机会继续运行。
+- 该文件夹必须尚不存在，其上级文件夹必须已存在。`"overwrite":true` 会替换该路径下已有的热快照。
+- 加载后热快照仍会保留，可以再次加载。
+- `vm launch` 和 Launchpad 不使用热快照，始终从虚拟机当前的磁盘启动客户机。
+- `vm snapshot` 不会列出热快照，删除虚拟机时也不会一并删除。请自行删除其文件夹。
+
+热快照只能在保存时的 macOS 版本号（build）上加载，并且要求 CPU 特性相同，虚拟机的 CPU 数量、内存和屏幕均未更改。否则会拒绝加载，虚拟机保持原样；更新版本的 `VPhone.bundle` 也可能拒绝加载。macOS 更新后，旧的热快照便无法使用，因此需要长期保留的状态请使用 `vm snapshot`。
+
 ## 磁盘空间
 
 快照以 APFS 克隆的形式保存在 `<vm>/Snapshots/<name>/` 中。创建快照是瞬间完成的，不占用空间：在客户机写入之前，虚拟机与它的快照共享所有块，写入之后也只有改动过的块占用新空间。`du` 和访达会按磁盘的完整大小计算每个快照，夸大了实际占用；宗卷的可用空间才是准确的衡量标准。
