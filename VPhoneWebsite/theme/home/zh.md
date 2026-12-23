@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: vphone
   text: 在 Mac 上运行虚拟 iPhone
-  tagline: 在 Apple Silicon（M2 或更新机型）上通过 Hypervisor.framework 运行 iOS 与 cloudOS，SIP 保持完全启用，用于安全研究、逆向工程和调试。
+  tagline: 在 Apple Silicon 上通过 Hypervisor.framework 运行 iOS 与 cloudOS，SIP 保持完全启用，用于安全研究、逆向工程和调试。
   actions:
     - theme: brand
       text: 快速开始

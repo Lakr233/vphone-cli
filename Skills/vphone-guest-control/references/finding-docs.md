@@ -21,7 +21,7 @@ guides over a note's command lines. Symptoms with a fix are in
 
 | Symptom | Start with |
 | --- | --- |
-| Host requirements, SIP, M1 | `Documents/en/get-started/host-setup.md`, `Documents/en/get-started/downloads.md` |
+| Host requirements, SIP | `Documents/en/get-started/host-setup.md`, `Documents/en/get-started/downloads.md` |
 | Launchpad/bundle version mismatch | `Documents/en/get-started/downloads.md`, `Documents/en/launchpad/bundle-integration.md` |
 | `vm create` failed; restore or DFU trouble | `Documents/en/machines/create-and-run.md`, `Documents/en/firmware/compatibility.md`, `Research/Restore/native_restore_architecture.md`, `Research/Restore/virtual_dfu_probe.md` |
 | Black screen, `EXC_GUARD` | `Documents/en/help/troubleshooting.md`, `Research/Patches/hv_vmm_present_usermode_xrefs.md`, `Research/KernelCustomFirmwarePatches/README.md` |

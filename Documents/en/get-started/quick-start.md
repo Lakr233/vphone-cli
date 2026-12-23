@@ -19,10 +19,9 @@ If you use a coding agent (Claude Code, Codex, or similar) on this Mac, paste th
 Set up vphone on this Mac. Read the skill at
 https://raw.githubusercontent.com/Lakr233/vphone-cli/main/Skills/vphone-guest-control/SKILL.md
 and the files it links under references/ (same folder), then follow them:
-install the newest vphone-launchpad 3.0.x, notarized if one is (otherwise
-the plain zip; on an M1 Mac, stop and tell me to use 2.x), put
-vphone-launchpad-cli on PATH, install the VPhone.bundle that matches
-Launchpad's series, and check `vphone-launchpad-cli status`.
+install the newest vphone-launchpad, notarized if one is (otherwise the
+plain zip), put vphone-launchpad-cli on PATH, install the VPhone.bundle that
+matches Launchpad's series, and check `vphone-launchpad-cli status`.
 Do not change SIP, boot-args or any other host security setting, and do not
 create a machine until I confirm the firmware and the free disk space. When a
 step needs me, tell me exactly what to do and wait.

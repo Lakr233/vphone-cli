@@ -19,8 +19,7 @@ Launchpad 会下载固件、打补丁、恢复系统并启动虚拟机。要使�
 在这台 Mac 上设置 vphone。先阅读这个 skill：
 https://raw.githubusercontent.com/Lakr233/vphone-cli/main/Skills/vphone-guest-control/SKILL.md
 以及它在 references/（同一目录）下链接的文件，然后照着做：
-安装最新的 vphone-launchpad 3.0.x，有已公证版本就用已公证版本（否则用普通压缩包；
-如果是 M1 的 Mac，就停下来告诉我改用 2.x），
+安装最新的 vphone-launchpad，有已公证版本就用已公证版本（否则用普通压缩包），
 把 vphone-launchpad-cli 加到 PATH，安装与 Launchpad 系列一致的 VPhone.bundle，
 并运行 `vphone-launchpad-cli status` 检查。不要修改 SIP、boot-args 或任何其他
 宿主机安全设置；在我确认固件和可用磁盘空间之前，不要创建虚拟机。遇到需要我

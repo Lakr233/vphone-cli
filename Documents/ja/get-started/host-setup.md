@@ -4,7 +4,7 @@ Mac で vphone を実行できるかを確認します。vphone は Apple 公開
 
 ## 要件
 
-- M2 チップ以降を搭載した Apple Silicon Mac。vphone は M2、M3、M4、M5、M6 で検証しています。
+- Apple Silicon Mac。vphone は M1、M2、M3、M4、M5、M6 で検証しています。
 - macOS 15.2 以降。
 - 物理 Mac。`vphone-hv` は macOS の仮想マシン内では動作しません。
 
@@ -12,7 +12,9 @@ Mac で vphone を実行できるかを確認します。vphone は Apple 公開
 
 ## M1 搭載の Mac
 
-vphone 3.x は M1 では起動しません。M1 ではまだテストされていません。これらの Mac では 2.x のリリースを引き続き使ってください。2.x のリリースは引き続きダウンロードできます。[ダウンロード](downloads.md#バージョン-2x)をご覧ください。2.x では SIP の緩和が必要です。手順は [2.21 のマニュアルのホストの設定](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/ja/get-started/host-setup.md)にあります。
+M1 では vphone 3.3.0 以降が必要です。それより前の 3.x は M1 での起動を拒否します。
+
+これらの Mac の多くはメモリが 8 GB です。その場合はマシンに 4 GB を割り当て（`--memory 4096`）、一度に 1 台だけ実行してください。
 
 ## Mac を確認する
 
@@ -24,7 +26,7 @@ vphone 3.x は M1 では起動しません。M1 ではまだテストされて�
 vphone-cli host preflight
 ```
 
-Mac が M1 搭載の場合、Mac の macOS が 15.2 より古い場合、Mac 自体が仮想マシンである場合、`vphone-hv` にエンタイトルメントがない場合、事前チェックは失敗します。
+Mac の macOS が 15.2 より古い場合、Mac 自体が仮想マシンである場合、`vphone-hv` にエンタイトルメントがない場合、事前チェックは失敗します。
 
 ## 管理者パスワード
 
