@@ -6,6 +6,9 @@ import VPhoneInterfaceKit
 @main
 enum NewMachineArgumentsTests {
     static func main() {
+        // The default library, whose place is read once.
+        let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".vphone/machines")
+        try? FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
         // The preview's stand-ins for what the app reads.
         setenv("VPHONE_LAUNCHPAD_SNAPSHOT_DIR", "/var/empty", 1)
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -65,6 +68,7 @@ final class NewMachineArgumentsRun {
         for (name, setUp) in Self.refused {
             await refuse(name, setUp)
         }
+        try await names()
 
         try write()
         failures.forEach { print("FAIL \($0)") }
@@ -143,6 +147,107 @@ final class NewMachineArgumentsRun {
         failures += controls.failures
         blocks.append((name, folder, { [] }))
     }
+
+    // MARK: - Names
+
+    /// What Launchpad knows of a machine follows it to its new name, goes with
+    /// it when it is deleted, and stays when either is refused.
+    private func names() async throws {
+        // The last of the refused ones has no Core Bundle.
+        model.bundles.applyPreview(installing: false)
+        let creation = VPhoneLaunchpadCreationPipeline(
+            options: VPhoneLaunchpadPreview.creationOptions,
+            bundles: model.bundles,
+            helper: model.helper,
+            library: library,
+        )
+        creation.applyPreview(.installFailed)
+        library.applyPreview(creation: creation)
+        let machine = creation.machine
+        let renamed = VPhoneLaunchpadMachinePath(libraryRoot: machine.libraryRoot, name: "Renamed")
+        // Its console log has the name of the first one's patch log.
+        let neighbour = VPhoneLaunchpadMachinePath(libraryRoot: machine.libraryRoot, name: machine.name + "-patch")
+        func log(_ machine: VPhoneLaunchpadMachinePath, _ suffix: String = "") -> URL {
+            VPhoneLaunchpadMachineLibrary.consoleLog(machine, suffix: suffix)
+        }
+        func text(_ log: URL) -> String? {
+            try? String(contentsOf: log, encoding: .utf8)
+        }
+        func expect(_ isTrue: Bool, _ what: String) {
+            if !isTrue {
+                failures.append("names: \(what)")
+            }
+        }
+        expect(log(neighbour) == log(machine, "-patch"), "the two machines share no log")
+
+        try list([machine, neighbour])
+        try library.bind(machine, VPhoneLaunchpadMachineBinding(bundle: model.bundles.defaultVersion!))
+        await library.refresh()
+        let run = VPhoneLaunchpadMaintenanceRun(kind: .installCustomFirmware, machine: machine)
+        _ = try await library.runMaintenance(run) { onLine in
+            onLine("a line of maintenance")
+            return 1
+        }
+        _ = await run.log.flush()
+        _ = await creation.flushLog()
+        try "console".write(to: log(machine), atomically: true, encoding: .utf8)
+        try "dfu".write(to: log(machine, "-dfu"), atomically: true, encoding: .utf8)
+        try "neighbour".write(to: log(neighbour), atomically: true, encoding: .utf8)
+        // Of an earlier machine of the new name.
+        try "earlier".write(to: log(renamed, "-dfu"), atomically: true, encoding: .utf8)
+        try "earlier".write(to: log(renamed, "-usb"), atomically: true, encoding: .utf8)
+
+        let refuse = machine.url.appendingPathComponent("refuse")
+        try Data().write(to: refuse)
+        await library.rename(machine, to: renamed.name)
+        expect(library.actionError != nil, "the name was not refused")
+        library.actionError = nil
+        await library.delete(machine)
+        expect(library.actionError != nil, "the deletion was not refused")
+        library.actionError = nil
+        expect(library.maintenance[machine] === run && library.creations[machine] === creation, "a refused change took its results")
+        expect(text(log(machine, "-maintenance"))?.contains("a line of maintenance") == true, "a refused change took its log")
+        expect(text(log(renamed, "-dfu")) == "earlier", "a refused name took a log")
+        try FileManager.default.removeItem(at: refuse)
+
+        try list([renamed, neighbour])
+        await library.rename(machine, to: renamed.name)
+        expect(library.creations[machine] == nil && library.maintenance[machine] == nil, "the old name keeps its results")
+        for suffix in ["-create", "-dfu", "-maintenance", "-usb"] {
+            expect(text(log(machine, suffix)) == nil, "the old name keeps its log \(suffix)")
+        }
+        expect(library.maintenance[renamed] === run, "the renamed machine lost its maintenance")
+        expect(text(log(renamed, "-maintenance"))?.contains("a line of maintenance") == true, "the renamed machine lost its maintenance log")
+        expect(text(log(renamed, "-create")) != nil, "the renamed machine lost its creation log")
+        expect(text(log(renamed, "-dfu")) == "dfu", "the renamed machine has another one's log")
+        expect(text(log(renamed, "-usb")) == nil, "the renamed machine has a log of an earlier one")
+        expect(text(log(neighbour)) == "neighbour", "the new name took a log of another machine")
+
+        try list([neighbour])
+        await library.delete(renamed)
+        expect(library.maintenance[renamed] == nil, "a deleted machine keeps its maintenance")
+        for suffix in ["-create", "-patch", "-dfu", "-maintenance", "-usb"] {
+            expect(text(log(renamed, suffix)) == nil, "a deleted machine keeps its log \(suffix)")
+        }
+        // The console log is vphone-cli's too.
+        expect(text(log(machine))?.hasPrefix("console") == true, "the console log is gone")
+        expect(text(log(neighbour)) == "neighbour", "the deletion took a log of another machine")
+        expect(library.actionError == nil, "\(library.actionError?.message ?? "") \(library.actionError?.detail ?? "")")
+    }
+
+    /// What the stand-in answers to `vm list` for the default library.
+    private func list(_ machines: [VPhoneLaunchpadMachinePath]) throws {
+        let entries = machines.map { machine in
+            #"{"name":"\#(machine.name)","cpuCount":4,"memoryMB":8192,"diskSizeBytes":64000000000,"network":{"mode":"nat","macAddress":"5a:94:ef:12:30:01"}}"#
+        }
+        let file = URL(fileURLWithPath: library.libraryRoot).appendingPathComponent("list.json")
+        try "[\(entries.joined(separator: ","))]".write(to: file, atomically: true, encoding: .utf8)
+        for machine in machines {
+            try FileManager.default.createDirectory(at: machine.url, withIntermediateDirectories: true)
+        }
+    }
+
+    // MARK: - Refused
 
     /// Create must be on before and off after.
     private func refuse(_ name: String, _ setUp: SetUp) async {
