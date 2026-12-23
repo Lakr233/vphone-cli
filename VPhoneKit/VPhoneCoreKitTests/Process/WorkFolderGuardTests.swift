@@ -419,8 +419,8 @@ import Testing
         #expect(image.isAttached && exists(work))
     }
 
-    /// That the signals arrive is checked with a program of its own; here they
-    /// would end the tests.
+    /// What a signal does then was checked with a program of its own; here it
+    /// would replace the tests.
     @Test func `a run as root starts no guard and catches signals only while something is recorded`() throws {
         let fixture = try Fixture()
         let work = try fixture.folder("work")
@@ -430,15 +430,16 @@ import Testing
             sigaction(number, nil, &action)
             return unsafeBitCast(action.__sigaction_u.__sa_handler, to: Int.self) != unsafeBitCast(SIG_DFL, to: Int.self)
         }
-        let before = [SIGINT, SIGTERM].map(isCaught)
+        let signals = [SIGHUP, SIGINT, SIGTERM]
+        let before = signals.map(isCaught)
         let guardian = Guard()
         guardian.use(executable: URL(fileURLWithPath: "/usr/bin/touch"), arguments: [log.path], isRoot: true)
-        #expect([SIGINT, SIGTERM].map(isCaught) == before)
+        #expect(signals.map(isCaught) == before)
         guardian.made(work)
-        #expect(isCaught(SIGINT) && isCaught(SIGTERM))
+        #expect(signals.map(isCaught) == [true, true, true])
         try FileManager.default.removeItem(at: work)
         guardian.cleanedUp()
-        #expect([SIGINT, SIGTERM].map(isCaught) == before)
+        #expect(signals.map(isCaught) == before)
         #expect(!exists(log))
     }
 

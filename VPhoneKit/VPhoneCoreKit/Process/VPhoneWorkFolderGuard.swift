@@ -1,9 +1,26 @@
 import Darwin
 import Foundation
 
-/// Where a run as root writes the signals it gets; more is not allowed in a
-/// signal handler. A thread reads them.
-private nonisolated(unsafe) var receivedSignals: Int32 = -1
+/// What a run as root becomes when it is stopped. Nil while nothing is recorded.
+private nonisolated(unsafe) var cleanUpCommand: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?
+
+/// The argument that tells it the signal: two digits, in the same place for
+/// every ``cleanUpCommand``.
+private nonisolated(unsafe) var cleanUpSignal: UnsafeMutablePointer<CChar>?
+
+/// Only what is allowed in a signal handler. `execv` ends every other thread, so
+/// the run does not go on beside its clean-up: it could eject a device number
+/// that belongs to somebody else's image by then.
+private func replaceWithCleanUp(stoppedBy number: Int32) {
+    if let command = cleanUpCommand, let digits = cleanUpSignal {
+        digits[0] = CChar(48 + number / 10)
+        digits[1] = CChar(48 + number % 10)
+        execv(command[0], command)
+    }
+    // As without a record.
+    signal(number, SIG_DFL)
+    kill(getpid(), number)
+}
 
 // MARK: - VPhoneWorkFolderGuard
 
@@ -29,8 +46,8 @@ private nonisolated(unsafe) var receivedSignals: Int32 = -1
 /// Nothing left in the record ends the guard, so none runs beside a machine.
 ///
 /// A run as root, which Launchpad's helper starts for `cfw install`, has no
-/// guard. It does the same itself when it gets SIGINT, as from Stop Creating,
-/// or SIGTERM.
+/// guard. It does the same itself when it is stopped by SIGINT, as from Stop
+/// Creating, SIGTERM or SIGHUP: ``finish(_:stoppedBy:)``.
 public final class VPhoneWorkFolderGuard: @unchecked Sendable {
     public static let shared = VPhoneWorkFolderGuard()
 
@@ -40,11 +57,12 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
     /// How long this run still waits for the guards of others, in all.
     private var patience: TimeInterval = 10
     private var output: Int32?
-    /// What SIGINT and SIGTERM did before, while a run as root catches them.
+    /// What the signals did before, while a run as root catches them.
     private var caught: [(signal: Int32, former: sig_t?)] = []
     private var record = Record()
 
-    /// The command that calls ``run(input:)``. Until it is set nothing is
+    /// The command that calls ``run(input:)``, or ``finish(_:stoppedBy:)`` with
+    /// a signal and a record as further arguments. Until it is set nothing is
     /// recorded: only `vphone-cli` sets it, not the tests or the VM process.
     public func use(executable: URL, arguments: [String]) {
         use(executable: executable, arguments: arguments, isRoot: geteuid() == 0)
@@ -128,7 +146,7 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
             guard let command else { return }
             change(&record)
             if isRoot {
-                record.isEmpty ? stopListening() : listen()
+                record.isEmpty ? stopListening() : listen(command)
                 return
             }
             if record.isEmpty, output == nil { return }
@@ -170,32 +188,20 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
 
     // MARK: As root
 
-    private func listen() {
+    private func listen(_ command: (executable: URL, arguments: [String])) {
+        guard let json = try? JSONEncoder().encode(record) else { return }
+        if cleanUpSignal == nil { cleanUpSignal = strdup("00") }
+        let arguments = ([command.executable.path] + command.arguments).map { strdup($0) }
+            + [cleanUpSignal, strdup(String(decoding: json, as: UTF8.self)), nil]
+        // The former one is not freed: the handler may be reading it.
+        let new = UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>.allocate(capacity: arguments.count)
+        new.initialize(from: arguments, count: arguments.count)
+        cleanUpCommand = new
+
         guard caught.isEmpty else { return }
-        if receivedSignals == -1 {
-            var ends: [Int32] = [-1, -1]
-            guard pipe(&ends) == 0 else { return }
-            for end in ends {
-                _ = fcntl(end, F_SETFD, FD_CLOEXEC)
-            }
-            receivedSignals = ends[1]
-            let input = ends[0]
-            Thread.detachNewThread { [self] in
-                var number: UInt8 = 0
-                while read(input, &number, 1) != 1 {
-                    guard errno == EINTR else { return }
-                }
-                stop(by: Int32(number))
-            }
-        }
-        for number in [SIGINT, SIGTERM] {
+        for number in [SIGHUP, SIGINT, SIGTERM] {
             // Caught and not ignored: the tools this run starts would inherit that.
-            let former = signal(number) { number in
-                let former = errno
-                var byte = UInt8(number)
-                _ = Darwin.write(receivedSignals, &byte, 1)
-                errno = former
-            }
+            let former = signal(number, replaceWithCleanUp)
             // The caller wants it ignored, as `nohup` and a script's `&` do.
             if unsafeBitCast(former, to: Int.self) == unsafeBitCast(SIG_IGN, to: Int.self) {
                 signal(number, SIG_IGN)
@@ -210,15 +216,23 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
             signal(number, former)
         }
         caught = []
+        cleanUpCommand = nil
     }
 
-    private func stop(by number: Int32) {
-        // Never unlocked: from here on this run makes and attaches nothing.
-        lock.lock()
-        // A second signal ends it at once.
-        stopListening()
-        Self.cleanUp(record, toolsMayGoOn: true)
+    /// The clean-up of a run as root, in the same process: it ends as the run
+    /// would have, by the signal `number`.
+    public static func finish(_ json: String, stoppedBy number: Int32) {
+        guard [SIGHUP, SIGINT, SIGTERM].contains(number) else { return }
+        // Blocked since the handler that led here. Another signal ends it at once.
+        var stopped = sigset_t()
+        sigemptyset(&stopped)
+        sigaddset(&stopped, number)
         signal(number, SIG_DFL)
+        sigprocmask(SIG_UNBLOCK, &stopped, nil)
+        if let record = try? JSONDecoder().decode(Record.self, from: Data(json.utf8)), record.run.pid == getpid() {
+            fputs("vphone-cli was stopped. It ejects its disk images and deletes its work folders; stop it again to leave them.\n", stderr)
+            cleanUp(record, toolsMayGoOn: true)
+        }
         kill(getpid(), number)
     }
 

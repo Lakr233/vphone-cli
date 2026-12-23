@@ -20,7 +20,8 @@ struct VPhoneCommand: ParsableCommand {
     )
 }
 
-/// The other process of `VPhoneWorkFolderGuard`, started by this executable.
+/// The other process of `VPhoneWorkFolderGuard`, started by this executable, or
+/// with arguments what a run as root becomes when it is stopped.
 struct VPhoneWorkFolderGuardCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "guard-work-folders",
@@ -28,8 +29,15 @@ struct VPhoneWorkFolderGuardCommand: ParsableCommand {
         shouldDisplay: false,
     )
 
+    @Argument var stoppedBy: Int32?
+    @Argument var record: String?
+
     func run() {
-        VPhoneWorkFolderGuard.run()
+        if let stoppedBy, let record {
+            VPhoneWorkFolderGuard.finish(record, stoppedBy: stoppedBy)
+        } else {
+            VPhoneWorkFolderGuard.run()
+        }
     }
 }
 
