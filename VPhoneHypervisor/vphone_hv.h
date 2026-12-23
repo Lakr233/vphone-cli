@@ -211,6 +211,7 @@ vphone_shadow_t *vphone_shadow_create(uint8_t *guest_ram, uint64_t dram_base, ui
                                       uint64_t shadow_ipa_base);
 void     vphone_shadow_destroy(vphone_shadow_t *sh);
 void     vphone_shadow_set_bank_switch_cb(vphone_shadow_t *sh, void (*cb)(void));
+void     vphone_shadow_set_change_cb(vphone_shadow_t *sh, void (*cb)(uint64_t va, uint32_t npages));
 uint64_t vphone_shadow_sync_full(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                  uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
 #ifndef __OBJC__

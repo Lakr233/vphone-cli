@@ -200,6 +200,7 @@ void vphone_shadow_clear_l2_owner(uint64_t g_l2_pa) {
 // MARK: - Unified VM-Wide Shadow Pool Data Structures
 
 typedef void (*vphone_shadow_bank_switch_fn)(void);
+typedef void (*vphone_shadow_change_fn)(uint64_t va, uint32_t npages);
 
 typedef struct {
     uint64_t guest_pa, sprr0, sprr1, eff_key, shared_gen, last_sync_seq;
@@ -222,6 +223,7 @@ struct vphone_shadow {
     _Atomic uint64_t root_va_applied[1024], shared_va_applied;
     atomic_uint_fast64_t arena_gen;
     _Atomic vphone_shadow_bank_switch_fn on_bank_switch;
+    _Atomic vphone_shadow_change_fn on_change;
     uint8_t *guest_ram, *arena;
     uint64_t dram_base, dram_size, ipa_base, sync_seq;
     shadow_page_meta_t *meta;
@@ -443,6 +445,20 @@ static void switch_active_bank(vphone_shadow_t *sh) {
 void vphone_shadow_set_bank_switch_cb(vphone_shadow_t *sh, void (*cb)(void)) {
     if (sh && atomic_load_explicit(&sh->on_bank_switch, memory_order_relaxed) != cb)
         atomic_store_explicit(&sh->on_bank_switch, cb, memory_order_release);
+}
+
+void vphone_shadow_set_change_cb(vphone_shadow_t *sh, void (*cb)(uint64_t va, uint32_t npages)) {
+    if (sh && atomic_load_explicit(&sh->on_change, memory_order_relaxed) != cb)
+        atomic_store_explicit(&sh->on_change, cb, memory_order_release);
+}
+
+/* A valid entry was changed or removed, so a TLB may hold the old translation: tell the host before
+ * the lock is released. Whoever takes the lock next finds the entry already up to date and could not
+ * know otherwise. `npages` 0 stands for everything. */
+static inline void note_change(vphone_shadow_t *sh, uint64_t va, uint32_t npages) {
+    atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+    vphone_shadow_change_fn cb = atomic_load_explicit(&sh->on_change, memory_order_acquire);
+    if (cb) cb(va, npages);
 }
 
 static bool find_or_alloc(vphone_shadow_t *sh, uint64_t gpa, uint64_t sprr0, uint64_t sprr1,
@@ -730,7 +746,7 @@ uint64_t vphone_shadow_sync_full_coherent(vphone_shadow_t *sh, uint64_t guest_l1
     } else if (finished) {
         sh->meta[sh_l1].tag_valid = 0U;
     }
-    if (!finished || tlbi) atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+    if (!finished || tlbi) note_change(sh, 0ULL, 0U);
     if (out_tlbi) *out_tlbi = finished ? tlbi : true;
     uint64_t root_ipa = finished ? (sh->ipa_base + (uint64_t)sh_l1 * VPHONE_PAGE_SZ) : 0ULL;
     __asm__ volatile("dsb ishst" ::: "memory");
@@ -863,7 +879,7 @@ uint64_t vphone_shadow_sync_full_coherent_atomic(
     if (out_nf) *out_nf = nf_pre;
     if (out_rv) *out_rv = stable ? rd_pre : ~0ULL;
     if (out_sv) *out_sv = stable ? sd_pre : ~0ULL;
-    if (!finished || tlbi) atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+    if (!finished || tlbi) note_change(sh, 0ULL, 0U);
     if (out_tlbi) *out_tlbi = finished ? tlbi : true;
     uint64_t root_ipa = finished ? (sh->ipa_base + (uint64_t)sh_l1 * VPHONE_PAGE_SZ) : 0ULL;
     __asm__ volatile("dsb ishst" ::: "memory");
@@ -995,10 +1011,10 @@ static bool sync_range_variants_locked(vphone_shadow_t *sh, uint64_t guest_l1_pa
         rem -= span;
     }
 
-    if (reset) { vphone_shadow_bump_l3_dirty_gen(); vphone_shadow_bump_shared_l2_gen(); if (out_tlbi) *out_tlbi = true; atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed); return false; }
+    if (reset) { vphone_shadow_bump_l3_dirty_gen(); vphone_shadow_bump_shared_l2_gen(); if (out_tlbi) *out_tlbi = true; note_change(sh, 0ULL, 0U); return false; }
     __asm__ volatile("dsb ishst" ::: "memory");
     atomic_fetch_add_explicit(&sh->va_syncs, 1ULL, memory_order_relaxed);
-    if (tlbi) atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+    if (tlbi) note_change(sh, start_va, npages ? npages : 1U);
     if (out_tlbi) *out_tlbi = tlbi;
     return true;
 }
@@ -1080,14 +1096,16 @@ static bool try_sync_existing_l3_range_rdlocked(vphone_shadow_t *sh, uint64_t gu
             uint32_t sh_l3 = l3_vars[v];
             os_unfair_lock *lk = &sh->leaf_locks[sh_l3 & (SHADOW_LEAF_LOCKS - 1U)].lock;
             os_unfair_lock_lock(lk);
-            sync_l3_span(sh, sh_l3, g3, spans[s].i3, spans[s].span, &tlbi);
+            bool changed = false;
+            sync_l3_span(sh, sh_l3, g3, spans[s].i3, spans[s].span, &changed);
+            if (changed && !tlbi) note_change(sh, start_va, npages ? npages : 1U);
+            tlbi |= changed;
             os_unfair_lock_unlock(lk);
         }
     }
 
     __asm__ volatile("dsb ishst" ::: "memory");
     atomic_fetch_add_explicit(&sh->va_syncs, 1ULL, memory_order_relaxed);
-    if (tlbi) atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
     if (out_tlbi) *out_tlbi = tlbi;
     return true;
 }
@@ -1146,7 +1164,7 @@ bool vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_
         vphone_shadow_bump_l3_dirty_gen();
         vphone_shadow_bump_shared_l2_gen();
         if (out_tlbi) *out_tlbi = true;
-        atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+        note_change(sh, 0ULL, 0U);
         pthread_rwlock_unlock(&sh->rwlock);
         return false;
     }
@@ -1181,12 +1199,12 @@ bool vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_
             vphone_shadow_bump_l3_dirty_gen();
             vphone_shadow_bump_shared_l2_gen();
             if (out_tlbi) *out_tlbi = true;
-            atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+            note_change(sh, 0ULL, 0U);
             pthread_rwlock_unlock(&sh->rwlock);
             return false;
         }
         if (touched) __asm__ volatile("dsb ishst" ::: "memory");
-        if (tlbi) atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+        if (tlbi) note_change(sh, start_va, npages ? npages : 1U);
         if (out_tlbi) *out_tlbi = tlbi;
         if (out_agen) *out_agen = atomic_load_explicit(&sh->arena_gen, memory_order_relaxed);
         pthread_rwlock_unlock(&sh->rwlock);
@@ -1220,7 +1238,7 @@ bool vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
         vphone_shadow_bump_l3_dirty_gen();
         vphone_shadow_bump_shared_l2_gen();
         if (out_tlbi) *out_tlbi = true;
-        atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+        note_change(sh, 0ULL, 0U);
         pthread_rwlock_unlock(&sh->rwlock);
         return false;
     }
@@ -1285,7 +1303,7 @@ bool vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
         vphone_shadow_bump_l3_dirty_gen();
         vphone_shadow_bump_shared_l2_gen();
         if (out_tlbi) *out_tlbi = true;
-        atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+        note_change(sh, 0ULL, 0U);
         pthread_rwlock_unlock(&sh->rwlock);
         return false;
     }
@@ -1320,7 +1338,7 @@ bool vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
 
     __asm__ volatile("dsb ishst" ::: "memory");
     atomic_fetch_add_explicit(&sh->va_syncs, 1ULL, memory_order_relaxed);
-    if (tlbi) atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+    if (tlbi) note_change(sh, start_va, npages ? npages : 1U);
     if (out_tlbi) *out_tlbi = tlbi;
     if (out_agen) *out_agen = atomic_load_explicit(&sh->arena_gen, memory_order_relaxed);
     pthread_rwlock_unlock(&sh->rwlock);
@@ -1340,7 +1358,7 @@ bool vphone_shadow_resync_root_variants_atomic(
     if (nl1 > SHADOW_MAX_VARS) {
         vphone_shadow_bump_l3_dirty_gen();
         vphone_shadow_bump_shared_l2_gen();
-        atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+        note_change(sh, 0ULL, 0U);
         if (out_tlbi) *out_tlbi = true;
         pthread_rwlock_unlock(&sh->rwlock);
         return false;
@@ -1384,7 +1402,7 @@ bool vphone_shadow_resync_root_variants_atomic(
         }
     }
     __asm__ volatile("dsb ishst" ::: "memory");
-    if (tlbi) atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
+    if (tlbi) note_change(sh, 0ULL, 0U);
     if (out_tlbi) *out_tlbi = tlbi;
     pthread_rwlock_unlock(&sh->rwlock);
     return !reset;
@@ -1600,6 +1618,7 @@ static bool install_code_copy_for_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, 
             atomic_store_explicit(&sh->copy_of_page[(pa - sh->dram_base) / VPHONE_PAGE_SZ], no, memory_order_relaxed);
             for (uint32_t v = 0; v < n; v++) sync_l3_span(sh, vars[v], g3, i3, 1U, &tlbi);
             __asm__ volatile("dsb ishst" ::: "memory");
+            if (tlbi) note_change(sh, va, 1U);
             ok = true;
         }
     }
@@ -1608,7 +1627,7 @@ static bool install_code_copy_for_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, 
 }
 
 /* EL0 read SPRR_PERM_EL0 at va, in the guest page at pa. Returns whether va now leads to a copy; the CPU may still
- * hold the old translation. */
+ * hold the old translation, and so may others: the caller flushes va on every CPU. */
 bool vphone_shadow_copy_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va, uint64_t pa) {
     return install_code_copy_for_va(sh, guest_l1_pa, va, pa, false, 0U, false);
 }
@@ -1736,6 +1755,7 @@ uint32_t vphone_shadow_invalidate_pa(vphone_shadow_t *sh, uint64_t guest_pa, uin
     }
     if (out_owner_l1 && !(flags & VPHONE_SHADOW_INV_SHARED)) *out_owner_l1 = single_owner;
     if (flags & VPHONE_SHADOW_INV_SHARED) vphone_shadow_bump_shared_l2_gen();
+    if (flags) note_change(sh, 0ULL, 0U);
     __asm__ volatile("dsb ishst" ::: "memory");
     pthread_rwlock_unlock(&sh->rwlock);
     return flags;

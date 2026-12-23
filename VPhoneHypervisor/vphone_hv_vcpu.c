@@ -812,6 +812,7 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
         uint8_t tlbi_k = 0U; uint64_t tlbi_va = 0ULL;
         vphone_hv_check_asid_tlb_on_load(cpu, cpu->gxf.guest_ttbr0_el1, sr, &tlbi_k, &tlbi_va);
     }
+    vphone_hv_tlbi_settle(cpu_id); /* No CPU has run yet, so no TLB holds anything. */
     /* Keep reserved GXF scratch slots disarmed across snapshot restore. */
     (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGWCR2_EL1, 0ULL);
     (void)hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_DBGWCR3_EL1, 0ULL);
@@ -1772,20 +1773,9 @@ void vphone_hv_ap_vcpu_run(uint32_t cpu_id, hv_vcpu_t vcpu, hv_vcpu_exit_t *ex, 
                 uint8_t tlbi_k = TLBI_NONE; uint64_t tlbi_va = 0;
                 vphone_hv_sync_cpu_shadow_incremental(vphone_hv_t_cpu, al1, &tlbi_k, &tlbi_va);
                 if (tlbi_k != TLBI_NONE) {
-                    uint64_t cpsr = 0, cpc = 0;
-                    if (vphone_hv_g_has_host_tlbi) {
-                        hv_vcpu_get_reg(vcpu, HV_REG_PC, &cpc);
-                        vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, cpc);
-                    } else {
-                        hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cpsr);
-                        if (cpsr & 0xfULL) {
-                            hv_vcpu_get_reg(vcpu, HV_REG_PC, &cpc);
-                            vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, cpc);
-                        } else {
-                            vphone_hv_tlbi_merge(&gxf->deferred_tlbi, &gxf->deferred_tlbi_va, tlbi_k, tlbi_va);
-                            vphone_hv_update_dbgbvr0(vcpu, gxf);
-                        }
-                    }
+                    uint64_t cpc = 0;
+                    hv_vcpu_get_reg(vcpu, HV_REG_PC, &cpc);
+                    vphone_hv_arm_tlbi_or_jump(vctx, vcpu, tlbi_k, tlbi_va, cpc);
                 }
             }
             continue;
