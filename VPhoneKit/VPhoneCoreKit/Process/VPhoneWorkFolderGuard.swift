@@ -73,7 +73,7 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
     public func cleanedUp() {
         guard isUsed, !lock.withLock({ record.isEmpty }), let now = AttachedImage.all() else { return }
         update { record in
-            record.folders.removeAll { !$0.exists }
+            record.folders.removeAll(where: \.isGone)
             record.images.removeAll { $0.attached(in: now) == nil }
         }
     }
@@ -208,6 +208,13 @@ extension VPhoneWorkFolderGuard {
 
         var exists: Bool {
             Self.identity(path).map { $0 == (device, inode) } ?? false
+        }
+
+        /// Not the opposite of `exists`: a folder with a volume mounted on it
+        /// is another one for the system until the volume is unmounted.
+        var isGone: Bool {
+            var info = stat()
+            return lstat(path, &info) != 0 && errno == ENOENT
         }
 
         func contains(_ other: String) -> Bool {

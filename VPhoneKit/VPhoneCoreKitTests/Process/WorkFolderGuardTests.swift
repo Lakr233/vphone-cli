@@ -327,6 +327,26 @@ import Testing
         #expect(try String(contentsOf: log, encoding: .utf8).hasSuffix("end\n"))
     }
 
+    @Test func `a folder with a volume on it stays on the record and is not emptied`() throws {
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        let log = fixture.root.appendingPathComponent("log")
+        let mount = try fixture.folder("mnt")
+        let folder = try #require(Guard.Folder(mount))
+        let guardian = makeGuard("cat > '\(log.path)'")
+        guardian.made(mount)
+        try fixture.diskutil("image", "attach", "-nobrowse", "-mountPoint", mount.path, fixture.image("disk.dmg").path)
+        let content = mount.appendingPathComponent("file")
+        try Data([1]).write(to: content)
+
+        guardian.cleanedUp()
+        #expect(try waitForLines(2, in: log).last?.folders == [folder])
+        run.kill()
+        // The image is not on this record, so the volume is still there.
+        Guard.cleanUp(.init(run: run.record, folders: [folder]))
+        #expect(exists(content))
+    }
+
     private func waitForLines(_ count: Int, in log: URL) throws -> [Guard.Record] {
         for _ in 0 ..< 200 {
             let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""

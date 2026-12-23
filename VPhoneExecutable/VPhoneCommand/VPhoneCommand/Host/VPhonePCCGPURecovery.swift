@@ -226,6 +226,7 @@ enum VPhonePCCGPURecovery {
         }
         let mount = URL(fileURLWithPath: mountPath, isDirectory: true)
         mountToClean = mount
+        VPhoneWorkFolderGuard.shared.made(mount)
         var mounted = false
         defer {
             if mounted, (try? run("/usr/sbin/diskutil", ["unmount", mount.path])) == nil {
