@@ -44,7 +44,9 @@ static void *net_worker_main(void *arg) {
             pending_irq_t irq = {0};
             bool notify = false;
             pthread_mutex_lock(&dev->lock);
-            while (!dev->u.net.stop && dev->u.net.dgram_fd >= 0 && (dev->device_status & 0x04U) &&
+            while (!dev->u.net.stop &&
+                   !atomic_load_explicit(&dev->bus->quiesce_req, memory_order_acquire) &&
+                   dev->u.net.dgram_fd >= 0 && (dev->device_status & 0x04U) &&
                    dev->vqs[0].enable && vphone_pci_int_vq_has_avail(dev->bus, &dev->vqs[0])) {
                 ssize_t n = recv(dev->u.net.dgram_fd, rxbuf, 65536U, MSG_DONTWAIT);
                 if (n <= 0) break;
