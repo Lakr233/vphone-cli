@@ -11,6 +11,7 @@
 @testable import FirmwarePatcher
 import Foundation
 import Testing
+import VPhonePatchKit
 
 @Suite("Dyld shared cache undo log")
 struct DyldSharedCacheUndoLogTests {

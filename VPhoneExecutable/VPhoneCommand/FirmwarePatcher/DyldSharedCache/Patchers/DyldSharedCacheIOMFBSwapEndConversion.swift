@@ -95,6 +95,16 @@ enum DyldSharedCacheIOMFBSwapEndConversion {
         }
     }
 
+    /// Where the function `instructions` begin with is over. The next one begins
+    /// by signing its return address. So does this one, unless it returned
+    /// before that; a null check may come first (`cbz x0, <fail> ; pacibsp`).
+    static func functionEnd(in instructions: [ARM64Instruction]) -> Int {
+        let signings = instructions.indices.filter { instructions[$0].mnemonic.hasPrefix("pacib") }
+        guard let first = signings.first else { return instructions.endIndex }
+        if instructions[..<first].contains(where: { $0.mnemonic.hasPrefix("ret") }) { return first }
+        return signings.dropFirst().first ?? instructions.endIndex
+    }
+
     /// Throws unless every landmark is where iOS 27.3 has it.
     static func requireKnownLayout(
         chunks: DyldSharedCacheChunkSet,
@@ -105,9 +115,7 @@ enum DyldSharedCacheIOMFBSwapEndConversion {
             let address = try resolver.address(of: landmark.symbol, inImage: DyldSharedCacheIOMFBSwapEndPatcher.imagePath)
             let code = try chunks.readAtVMA(address, length: landmarkSearchLength * 4, allowShort: true)
             let instructions = disassembler.disassemble(code, at: address, count: landmarkSearchLength)
-            // Up to the next function, which begins by signing its return address.
-            let end = instructions.dropFirst().firstIndex { $0.mnemonic.hasPrefix("pacib") } ?? instructions.endIndex
-            guard addresses(landmark.offset, in: Array(instructions[..<end])) else {
+            guard addresses(landmark.offset, in: Array(instructions[..<functionEnd(in: instructions)])) else {
                 throw PatcherError.patchSiteNotFound(
                     "\(landmark.symbol) does not use offset 0x\(String(landmark.offset, radix: 16)): this swap layout is not known",
                 )

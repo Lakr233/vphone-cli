@@ -288,13 +288,27 @@ struct DyldSharedCacheIOMFBSwapEndConversionTests {
 
     @Test func `A landmark is a store, a load or an address at its offset`() throws {
         func found(_ bytes: Data?) throws -> Bool {
-            Conversion.addresses(0x344, in: [try #require(ARM64Disassembler().disassembleOne(#require(bytes)))])
+            let word = try #require(bytes)
+            return try Conversion.addresses(0x344, in: [#require(ARM64Disassembler().disassembleOne(word))])
         }
         #expect(try found(ARM64Encoder.encodeStrBUnsignedOffset(rt: 9, rn: 8, offset: 0x344)))
         #expect(try found(ARM64Encoder.encodeAddImm12(rd: 8, rn: 20, imm12: 0x344)))
         #expect(try !found(ARM64Encoder.encodeStrBUnsignedOffset(rt: 9, rn: 8, offset: 0x2E4)))
         #expect(try !found(ARM64Encoder.encodeAddImm12(rd: 8, rn: 31, imm12: 0x344)))
         #expect(try !found(ARM64Encoder.encodeMovzW(rd: 1, imm16: 0x344)))
+    }
+
+    @Test func `A setter ends where the next function signs its return address`() throws {
+        let check = try #require(ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: 0, to: 0x40, width64: true))
+        let body = try #require(ARM64Encoder.encodeStrBUnsignedOffset(rt: 8, rn: 19, offset: 0x829))
+        func end(_ words: [Data]) -> Int {
+            Conversion.functionEnd(in: SwapEndFunction.disassemble(words.reduce(Data(), +)))
+        }
+        #expect(end([ARM64.pacibsp, body, ARM64.ret, ARM64.pacibsp, body]) == 3)
+        // `_kern_SwapSetLFCTimestamps` checks its argument before it signs.
+        #expect(end([check, ARM64.pacibsp, body, ARM64.ret, ARM64.pacibsp, body]) == 4)
+        #expect(end([body, ARM64.ret, ARM64.pacibsp, body]) == 2)
+        #expect(end([ARM64.pacibsp, body, body]) == 3)
     }
 
     @Test func `The kernel's size is the one compare of the structure size`() throws {
