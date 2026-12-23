@@ -12,6 +12,19 @@ machine="$repo/VPhoneKit/VPhoneCoreKit/VirtualMachine"
 temporary="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/vphone-machine-window.XXXXXX")"
 trap '/bin/rm -rf "$temporary"' EXIT
 
+# Every text of the title bar has a translation.
+catalog="$tests:h/Resources/Localizable.xcstrings"
+/usr/bin/sed -nE 's/.*VPhoneLocalization\.(text|format)\("([^"]+)".*/\2/p' \
+    "$interface/VPhoneVirtualMachineWindowController+Titlebar.swift" | /usr/bin/sort -u | while IFS= read -r text; do
+    for language in ja ko vi zh-Hans; do
+        /usr/bin/jq -e --arg text "$text" --arg language "$language" \
+            '.strings[$text].localizations[$language].stringUnit.value // "" | length > 0' "$catalog" > /dev/null || {
+            print -u2 "machine window: \"$text\" has no $language translation"
+            exit 1
+        }
+    done
+done
+
 # The guest models need only the screen's configuration from the manifest.
 {
     print 'public struct VPhoneVirtualMachineManifest {'
