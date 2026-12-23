@@ -18,6 +18,13 @@ struct MachineWindowTests {
         }
         testNarrowWindow()
         testTitlebarMouse()
+        for machine in [Machine.iPhone, .duo, .watch, .iPad] {
+            for orientation in [VPhoneDisplayOrientation.portrait, .landscapeLeft] {
+                testDeviceFrame(machine, orientation)
+            }
+            testDeviceFrameWithoutRoom(machine)
+            testDeviceFrameAtOnce(machine)
+        }
         print("machine window: all tests passed")
     }
 
@@ -32,9 +39,9 @@ struct MachineWindowTests {
         static let iPhone = Machine(device: .iPhone17_3, family: .iPhone)
         static let duo = Machine(device: .iPhone19_4, family: .iPhone, isFoldable: true)
         static let watch = Machine(device: .watch7_18, family: .watch)
+        static let iPad = Machine(device: .iPad16_1, family: .iPad)
         static let all = [
-            iPhone, duo, watch,
-            Machine(device: .iPad16_1, family: .iPad),
+            iPhone, duo, watch, iPad,
             Machine(device: .appleTV14_1, family: .appleTV),
             Machine(device: .audioAccessory5_1, family: .homePod, isHomePod: true),
         ]
@@ -268,6 +275,149 @@ struct MachineWindowTests {
         }
     }
 
+    // MARK: - Device Frame
+
+    /// Shows the device or takes it away, to the end or for some seconds, and
+    /// returns what could be seen on the way: the window, the guest's screen and
+    /// how far the device had come in.
+    @MainActor
+    static func switchDevice(_ opened: Opened, _ enabled: Bool, for seconds: Double? = nil) -> [(window: NSRect, picture: NSRect, reveal: CGFloat)] {
+        let container = opened.controller.displayContainer!, start = Date()
+        opened.controller.setDeviceFrameDisplay(enabled)
+        var seen: [(NSRect, NSRect, CGFloat)] = []
+        repeat {
+            settle(0.004)
+            seen.append((opened.window.frame, opened.picture, container.frameView.reveal))
+        } while container.isRevealing && -start.timeIntervalSinceNow < seconds ?? 5
+        let took = -start.timeIntervalSinceNow
+        precondition(took < 1, "the device took \(took) s in \(seen.count) steps")
+        return seen
+    }
+
+    @MainActor
+    static func distance(_ a: NSRect, _ b: NSRect) -> CGFloat {
+        max(abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.maxX - b.maxX), abs(a.maxY - b.maxY))
+    }
+
+    @MainActor
+    static func openForDevice(_ machine: Machine, _ orientation: VPhoneDisplayOrientation, height: CGFloat) -> Opened {
+        let opened = open(machine)
+        opened.control.turned?(orientation)
+        opened.controller.applyOrientation(orientation, to: opened.window, force: true)
+        // An iPhone Duo's window has a least size, and begins at it here.
+        let shape = opened.window.contentAspectRatio, least = opened.window.contentMinSize
+        let size = NSSize(width: (height * shape.width / shape.height).rounded(), height: height)
+        let content = NSRect(x: 420, y: 260, width: max(size.width, least.width.rounded(.up)), height: max(size.height, least.height.rounded(.up)))
+        opened.window.setFrame(opened.window.frameRect(forContentRect: content), display: true)
+        settle()
+        return opened
+    }
+
+    /// The window grows around the guest's screen, which stays where it is and
+    /// is not laid out again on the way. Back and forth ends where it began,
+    /// also from half way.
+    @MainActor
+    static func testDeviceFrame(_ machine: Machine, _ orientation: VPhoneDisplayOrientation) {
+        let name = "\(machine.name) \(orientation)"
+        let opened = openForDevice(machine, orientation, height: orientation.isSideways ? 260 : 380)
+        defer { opened.close() }
+        let alone = opened.window.frame, picture = opened.picture, container = opened.controller.displayContainer!
+        var around: NSRect?
+        for turn in 1 ... 3 {
+            for enabled in [true, false] {
+                let laidOut = opened.controller.captureView!.layouts
+                let seen = switchDevice(opened, enabled)
+                let off = seen.map { distance($0.picture, picture) }.max()!
+                precondition(off < 1, "\(name), \(turn): the screen moved by \(off)")
+                precondition(seen.contains { $0.reveal > 0.1 && $0.reveal < 0.9 }, "\(name): the device came in at once")
+                let sizes = seen.map(\.window.width)
+                precondition(Set(sizes).count > 2, "\(name), \(enabled): the window changed at once, \(sizes)")
+                precondition(sizes == sizes.sorted(by: enabled ? { $0 < $1 } : { $0 > $1 }), "\(name): the window went back and forth, \(sizes)")
+                // Once at each end, for what whole pixels are off by.
+                precondition(opened.controller.captureView!.layouts - laidOut <= 2, "\(name): the guest's screen was laid out on the way")
+                precondition(!container.isRevealing && container.frameView.reveal == 1 && (container.frameView.deviceFrame != nil) == enabled)
+                if enabled {
+                    around = around ?? opened.window.frame
+                    precondition(opened.window.frame.width > alone.width + 8 && opened.window.frame == around, "\(name): \(opened.window.frame)")
+                    precondition(opened.window.titlebarSeparatorStyle == .none)
+                } else {
+                    precondition(opened.window.frame == alone, "\(name), \(turn): the window is \(opened.window.frame), not \(alone)")
+                    precondition(opened.window.titlebarSeparatorStyle == .automatic)
+                }
+            }
+        }
+        // A second click before the device is all there, and a third.
+        let half = switchDevice(opened, true, for: 0.14)
+        precondition(container.isRevealing && half.last!.reveal > 0 && half.last!.reveal < 1, "\(name): \(half.last!.reveal)")
+        let back = switchDevice(opened, false)
+        precondition(back[0].reveal <= half.last!.reveal && distance(back[0].window, half.last!.window) < 6, "\(name): a jump at the second click")
+        precondition(opened.window.frame == alone && distance(opened.picture, picture) < 1, "\(name): \(opened.window.frame), not \(alone)")
+        _ = switchDevice(opened, true, for: 0.1)
+        _ = switchDevice(opened, false, for: 0.1)
+        _ = switchDevice(opened, true)
+        let device = container.deviceFrame
+        precondition(opened.window.frame == around && distance(opened.picture, picture) < 1, "\(name): \(opened.window.frame), not \(around!)")
+        // A turn begins when the device is gone, and fits the window to whole
+        // points once more.
+        opened.controller.setDeviceFrameDisplay(false)
+        opened.controller.applyOrientation(orientation, to: opened.window, force: true)
+        precondition(!container.isRevealing && container.frameView.deviceFrame == nil, "\(name): the device is still there")
+        precondition(distance(opened.window.frame, alone) <= 1, "\(name): \(opened.window.frame), not \(alone)")
+        // Without an animation it is there at once, at the same place.
+        opened.window.setFrame(alone, display: false)
+        container.showDevice(device, within: .zero, animated: false)
+        precondition(!container.isRevealing && opened.window.frame == around && distance(opened.picture, picture) < 1, "\(name): \(opened.window.frame)")
+    }
+
+    /// A window as large as the Mac's screen allows has no room for the device
+    /// around the same picture: the picture gets smaller, in steps.
+    @MainActor
+    static func testDeviceFrameWithoutRoom(_ machine: Machine) {
+        let opened = openForDevice(machine, .portrait, height: 400)
+        defer { opened.close() }
+        let window = opened.window, visible = window.screen!.visibleFrame
+        let bar = window.frame.height - window.contentRect(forFrameRect: window.frame).height, shape = window.contentAspectRatio
+        let height = visible.height - bar
+        window.setFrame(NSRect(x: visible.midX - 200, y: visible.minY, width: (height * shape.width / shape.height).rounded(), height: visible.height), display: true)
+        settle()
+        let before = opened.picture, seen = switchDevice(opened, true)
+        precondition(visible.insetBy(dx: -1, dy: -1).contains(window.frame), "\(machine.name): \(window.frame) is not in \(visible)")
+        precondition(opened.picture.height < before.height - 4 && window.frame.contains(opened.picture))
+        let heights = seen.map(\.picture.height)
+        precondition(zip(heights, heights.dropFirst()).allSatisfy { $0 >= $1 - 1 }, "\(machine.name): \(heights)")
+        precondition(heights.contains { $0 < before.height - 1 && $0 > opened.picture.height + 1 }, "\(machine.name): the picture changed at once, \(heights)")
+    }
+
+    /// With Reduce Motion the device is there at once, as it is when the window
+    /// opens with it.
+    @MainActor
+    static func testDeviceFrameAtOnce(_ machine: Machine) {
+        let opened = openForDevice(machine, .portrait, height: 380), container = opened.controller.displayContainer!
+        let alone = opened.window.frame, picture = opened.picture
+        _ = switchDevice(opened, true)
+        let around = opened.window.frame
+        _ = switchDevice(opened, false)
+        let own = #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)
+        let setting = class_getInstanceMethod(NSWorkspace.self, own)!, stand = class_getInstanceMethod(NSWorkspace.self, #selector(NSWorkspace.reducesMotionInTests))!
+        method_exchangeImplementations(setting, stand)
+        for enabled in [true, false] {
+            opened.controller.setDeviceFrameDisplay(enabled)
+            precondition(!container.isRevealing && container.frameView.reveal == 1, "\(machine.name): Reduce Motion has an animation")
+            precondition(opened.window.frame == (enabled ? around : alone) && distance(opened.picture, picture) < 1, "\(machine.name): \(opened.window.frame)")
+        }
+        method_exchangeImplementations(setting, stand)
+        opened.close()
+
+        VPhoneDeviceFrameDisplay.isEnabled = true
+        defer { VPhoneDeviceFrameDisplay.isEnabled = false }
+        // `open` waits for less than an animation takes.
+        let framed = open(machine)
+        defer { framed.close() }
+        let shown = framed.controller.displayContainer!
+        precondition(!shown.isRevealing && shown.frameView.reveal == 1 && shown.frameView.deviceFrame != nil, "\(machine.name): the window opens with an animation")
+        precondition(framed.window.titlebarSeparatorStyle == .none)
+    }
+
     // MARK: - Saved Frame
 
     /// A frame saved under the taller title bar leaves the guest's screen
@@ -302,5 +452,11 @@ struct MachineWindowTests {
         }
         NSWindow.removeFrame(usingName: scene)
         NSWindow.removeFrame(usingName: "\(scene)-compact")
+    }
+}
+
+extension NSWorkspace {
+    @objc func reducesMotionInTests() -> Bool {
+        true
     }
 }
