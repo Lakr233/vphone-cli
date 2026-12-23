@@ -8,7 +8,8 @@ extension VPhoneVirtualMachineView {
 
     /// The Edit menu's Copy, Cut and Paste reach the guest through here, so
     /// ⌘C, ⌘X and ⌘V sync the clipboard. Without a connected agent the items
-    /// are disabled and the keys go to the guest unchanged.
+    /// are disabled and the keys go to the guest unchanged. Select All is
+    /// answered here too: the menu keeps ⌘A for itself otherwise.
 
     @objc func copy(_: Any?) {
         clipboardSync?.copy(cut: false)
@@ -20,6 +21,10 @@ extension VPhoneVirtualMachineView {
 
     @objc func paste(_: Any?) {
         clipboardSync?.paste()
+    }
+
+    override func selectAll(_: Any?) {
+        clipboardSync?.selectAll()
     }
 
     // MARK: - Drag and Drop
@@ -401,7 +406,7 @@ extension VPhoneVirtualMachineView {
 extension VPhoneVirtualMachineView: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(copy(_:)), #selector(cut(_:)), #selector(paste(_:)):
+        case #selector(copy(_:)), #selector(cut(_:)), #selector(paste(_:)), #selector(selectAll(_:)):
             clipboardSync?.isAvailable == true
         default:
             true
