@@ -69,6 +69,7 @@ final class NewMachineArgumentsRun {
             await refuse(name, setUp)
         }
         try await names()
+        try await repairs()
 
         try write()
         failures.forEach { print("FAIL \($0)") }
@@ -233,6 +234,133 @@ final class NewMachineArgumentsRun {
         expect(text(log(machine))?.hasPrefix("console") == true, "the console log is gone")
         expect(text(log(neighbour)) == "neighbour", "the deletion took a log of another machine")
         expect(library.actionError == nil, "\(library.actionError?.message ?? "") \(library.actionError?.detail ?? "")")
+    }
+
+    // MARK: - Repairs
+
+    /// What ends the failure of a creation, and what does not.
+    private func repairs() async throws {
+        let files = FileManager.default
+        let folder = work.appendingPathComponent("repairs")
+        var guests: [GuestStandIn] = []
+        func expect(_ isTrue: Bool, _ what: String) {
+            if !isTrue {
+                failures.append("repairs: \(what)")
+            }
+        }
+        func failed(
+            _ name: String,
+            _ state: VPhoneLaunchpadCreationPipeline.PreviewState = .firstBootFailed,
+            _ setUp: (inout VPhoneLaunchpadCreationPipeline.Options) -> Void = { _ in },
+        ) throws -> VPhoneLaunchpadCreationPipeline {
+            var options = VPhoneLaunchpadPreview.creationOptions
+            options.libraryRoot = folder.path
+            options.name = name
+            options.usesTemplate = false
+            setUp(&options)
+            let creation = VPhoneLaunchpadCreationPipeline(options: options, bundles: model.bundles, helper: model.helper, library: library)
+            creation.applyPreview(state)
+            library.applyPreview(creation: creation)
+            try files.createDirectory(at: tree(creation), withIntermediateDirectories: true)
+            try Data().write(to: creation.machine.url.appendingPathComponent("stays"))
+            try library.bind(creation.machine, VPhoneLaunchpadMachineBinding(bundle: model.bundles.defaultVersion!))
+            return creation
+        }
+        func tree(_ creation: VPhoneLaunchpadCreationPipeline) -> URL {
+            creation.machine.url.appendingPathComponent("iPhone17,3_27.0_24A435_Restore/Firmware")
+        }
+        func hasTree(_ creation: VPhoneLaunchpadCreationPipeline) -> Bool {
+            files.fileExists(atPath: tree(creation).path)
+        }
+        /// Whether the failure ends within some refreshes. Each asks the guest.
+        func ends(_ creation: VPhoneLaunchpadCreationPipeline) async throws -> Bool {
+            for _ in 0 ..< 8 where creation.end?.result != .succeeded {
+                await library.refresh()
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            return creation.end?.result == .succeeded && creation.failure == nil && creation.isFinished
+        }
+        func settle(_ creation: VPhoneLaunchpadCreationPipeline) async throws {
+            for _ in 0 ..< 50 where creation.isRunning {
+                try await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        func stop(_ creation: VPhoneLaunchpadCreationPipeline) throws {
+            try files.removeItem(at: creation.machine.url.appendingPathComponent("stays"))
+        }
+
+        let late = try failed("late")
+        await library.start(late.machine)
+        expect(try await !ends(late), "First Boot passes while the guest does not answer")
+        // The machine runs already: a retry only waits for the answer.
+        late.start(from: .firstBoot)
+        expect(try await !ends(late) && late.isRunning && hasTree(late), "a retry that waits lost the restore files")
+        late.cancel()
+        try await settle(late)
+        expect(late.end?.result == .cancelled && hasTree(late), "a cancelled retry lost the restore files")
+        try guests.append(GuestStandIn(late.machine))
+        expect(try await ends(late), "First Boot stays failed although the guest answers")
+        for _ in 0 ..< 20 where hasTree(late) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        expect(!hasTree(late), "the restore files stay after a late answer")
+        late.applyPreview(.firstBootFailed)
+        late.start(from: .firstBoot)
+        try await settle(late)
+        expect(late.isFinished && late.failure == nil, "the retry failed: \(late.failure?.message ?? "it still runs")")
+        let launches = try String(contentsOf: folder.appendingPathComponent("calls"), encoding: .utf8).split(separator: "\n").count { $0.contains(" vm launch late ") }
+        expect(launches == 1, "the machine was started \(launches) times")
+        try stop(late)
+
+        let kept = try failed("kept") { $0.keepArtifacts = true }
+        await library.start(kept.machine)
+        try guests.append(GuestStandIn(kept.machine))
+        expect(try await ends(kept) && hasTree(kept), "restore files that were to be kept are gone")
+        try stop(kept)
+
+        let bare = try failed("bare") { $0.installsBootstrap = true }
+        await library.start(bare.machine)
+        try guests.append(GuestStandIn(bare.machine))
+        expect(try await !ends(bare) && hasTree(bare), "the missing bootstrap is forgotten")
+        try stop(bare)
+
+        // Nobody is asked while something works on the machine.
+        let busy = try failed("busy")
+        await library.start(busy.machine)
+        try guests.append(GuestStandIn(busy.machine))
+        busy.applyPreview(.restoring)
+        expect(try await !ends(busy) && busy.isRunning && hasTree(busy), "a restore lost its files")
+        busy.applyPreview(.firstBootFailed)
+        _ = try await library.runMaintenance(VPhoneLaunchpadMaintenanceRun(kind: .updateGuestEnvironment, machine: busy.machine)) { _ in
+            expect(try await !ends(busy) && hasTree(busy), "a maintenance run lost the restore files")
+            return 0
+        }
+        expect(try await ends(busy), "First Boot stays failed after a maintenance run")
+        try stop(busy)
+
+        // Started outside Launchpad, and stopped while a retry waits.
+        let outside = try failed("outside")
+        let disk = outside.machine.url.appendingPathComponent("Disk.img")
+        try Data().write(to: disk)
+        let process = Process()
+        process.executableURL = work.appendingPathComponent("vphone-hv")
+        try files.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: process.executableURL!)
+        process.arguments = ["60"]
+        process.standardInput = try FileHandle(forReadingFrom: disk)
+        try process.run()
+        outside.start(from: .firstBoot)
+        try await Task.sleep(for: .seconds(3))
+        expect(outside.isRunning, "a machine started outside is not waited for: \(outside.failure?.message ?? "")")
+        process.terminate()
+        try await settle(outside)
+        expect(outside.failure?.message == "The machine stopped before first boot finished.", "a machine that stopped is still waited for: \(outside.failure?.message ?? "")")
+        outside.cancel()
+
+        // Its firmware is in the temporary machine a template is built in.
+        let templated = try failed("templated", .installFailed) { $0.usesTemplate = true }
+        _ = try await library.runMaintenance(VPhoneLaunchpadMaintenanceRun(kind: .installCustomFirmware, machine: templated.buildMachine!)) { _ in 0 }
+        expect(templated.end?.result == .failed, "a repair of the temporary machine made the machine asked for")
+        withExtendedLifetime(guests) {}
     }
 
     /// What the stand-in answers to `vm list` for the default library.

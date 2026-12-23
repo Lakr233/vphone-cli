@@ -266,6 +266,17 @@ nonisolated enum VPhoneLaunchpadTemplateCommands {
     static func failureLine(_ lines: [String]) -> String? {
         lines.last { $0.hasPrefix("Error: ") }.map { String($0.dropFirst("Error: ".count)) }
     }
+
+    /// The output of a failed `vphone-cli` from that line on, and under it what
+    /// came before; nil when there is no such line.
+    static func reasonFirst(_ output: String) -> String? {
+        let lines = output.components(separatedBy: "\n")
+        guard let index = lines.lastIndex(where: { $0.hasPrefix("Error: ") }) else { return nil }
+        return [lines[index...].joined(separator: "\n").dropFirst("Error: ".count), lines[..<index].joined(separator: "\n")[...]]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+    }
 }
 
 // MARK: - Patch overrides
@@ -400,7 +411,7 @@ nonisolated struct VPhoneLaunchpadTemplate: Decodable, Identifiable, Hashable, S
             tier != "none" || serviceProfile != "none" || !removedApps.isEmpty
         }
 
-        /// `Standard trim · Services trimmed · 10 apps removed`, or Not
+        /// `Standard trim, Services trimmed, 10 apps removed`, or Not
         /// slimmed.
         var summary: String {
             guard isSlimmed else {
@@ -421,7 +432,7 @@ nonisolated struct VPhoneLaunchpadTemplate: Decodable, Identifiable, Hashable, S
             if !removedApps.isEmpty {
                 parts.append(String(localized: "^[\(removedApps.count) app](inflect: true) removed"))
             }
-            return parts.joined(separator: " · ")
+            return parts.dropFirst().reduce(parts[0]) { String(localized: "\($0), \($1)") }
         }
     }
 

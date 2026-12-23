@@ -274,12 +274,29 @@ nonisolated struct VPhoneLaunchpadFirmwareCatalog: Decodable, Sendable {
         }
     }
 
+    /// `VPhoneCreationSpace`, in GB.
+    struct Space: Decodable, Hashable, Sendable {
+        let ipswGB: Int
+        let otaGB: Int
+        let cloudOSGB: Int
+        let buildGB: Int
+        let restoredSystemBuildGB: Int
+
+        /// For a bundle before 3.3.3, whose `cfw install` asks for 50 GiB: the
+        /// sizes of an iPhone, the largest guest but for Apple Vision Pro. The
+        /// `minimal` preset never asked for that space, but its `fw patch` held the
+        /// merged system image twice.
+        static let older = Space(ipswGB: 14, otaGB: 0, cloudOSGB: 2, buildGB: 80, restoredSystemBuildGB: 71)
+    }
+
     struct Pairing: Decodable, Hashable, Identifiable, Sendable {
         let ios: Image
         let recommendedCloudOS: Image
         /// The release's own cloudOS, on the research board, from a bundle that
         /// links its kernelcache mix (`fw kernelcache`).
         var matchingCloudOS: Image?
+        /// The disk space a creation takes, from a bundle that says it.
+        var space: Space?
 
         var id: String {
             ios.url

@@ -22,6 +22,7 @@ final class VPhoneControlsController: VPhoneGuestToolController {
             distanceSection,
             makeAudioSection(),
             homePodSection,
+            homePodSection?.replySection,
             makePowerSection(),
             makeButtonsSection(),
             makeKeyboardSection(),

@@ -29,11 +29,13 @@ class VPhoneLaunchpadNameSheetController: VPhoneSheetController {
         let label = String(localized: "Name")
         nameField = VPhoneTextField(initial, look: .formRow)
         nameField.setAccessibilityLabel(label)
-        nameSection = VPhoneFormSection([VPhoneFormRow(content: VPhoneStackView.horizontal([
-            VPhoneLabel(label).fixedWidth(), nameField,
-        ]))])
+        nameSection = VPhoneFormSection(
+            [VPhoneFormRow(content: VPhoneStackView.horizontal([VPhoneLabel(label).fixedWidth(), nameField]))],
+            footer: String(localized: "Use letters, numbers, periods, hyphens, and underscores."),
+            footerLines: 1,
+        )
         confirmButton = VPhoneButton(action).asDefault()
-        super.init(title: title, width: VPhoneLaunchpadSheetSize.width)
+        super.init(title: title, width: VPhoneLaunchpadSheetSize.width, keepsHeight: true)
     }
 
     override func viewDidLoad() {
@@ -54,10 +56,10 @@ class VPhoneLaunchpadNameSheetController: VPhoneSheetController {
     private func updateName() {
         let name = nameField.text
         let fitsLocation = VPhoneLaunchpadMachineLocations.socketPathFits(root: machine.libraryRoot, name: name)
-        nameSection.footer = fitsLocation
-            ? String(localized: "Use letters, numbers, periods, hyphens, and underscores.")
-            : String(localized: "The path is too long. Use a shorter name, or a location with a shorter path.")
-        nameSection.footerColor = fitsLocation ? .secondaryLabelColor : .errorText
+        nameSection.message = fitsLocation ? nil : VPhoneFormMessage(
+            String(localized: "The path is too long. Use a shorter name, or a location with a shorter path."),
+            color: .errorText,
+        )
         confirmButton.isEnabled = VPhoneLaunchpadNames.isValidMachineName(name) && name != machine.name && fitsLocation
     }
 

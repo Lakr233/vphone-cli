@@ -72,6 +72,12 @@ iOS 27.3 hands each frame to the display driver in a larger structure, which the
 
 Checked on cloudOS 27.2 with the picture that reaches the VM window (2026-12-23). iOS 27.3.1 and the 27.4 beta use the same structure and should work, but have not been run.
 
+### iPhone19 models on cloudOS 27.2
+
+With `VPhone.bundle` 3.3.2 and earlier an iPhone19 model on cloudOS 27.2 stays at the Apple logo: calaccessd and other system services crash again and again, because this kernel no longer passes their exceptions to vphone. 3.3.3 repairs this. An existing machine gets it by updating its guest environment, and keeps its data. The recommended cloudOS 26.4 beta does not have the problem.
+
+Checked with iPhone19,4 on iOS 27.2 (2026-12-23). The other iPhone19 models have not been run with the repair.
+
 ### iPhone17,3 on iOS 27.0.1
 
 iOS 27.0.1 (24A446) fails first boot on bundle 2.5.0 and earlier (reproduced 2026-10-04, also with the pristine Apple launchd): TXM's selector-24 pre-check rejects every binary at init, and the boot panics with `unexpected SIGKILL of init`. The former `txm-boot-precheck_admission` patch fixed it (see [the research note](../../../Research/Firmware/txm_selector24_cms_gate.md)). With the patch, iPhone17,3 27.0.1 on `26.4-23E5207q` boots to the guest and answers a vphoned `device.info` (verified the same day). Bundle 2.6.0 is the first release that carries it.

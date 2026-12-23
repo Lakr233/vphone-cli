@@ -72,6 +72,12 @@ iOS 27.3 把每一帧交给显示驱动时使用了更大的结构，而 cloudOS
 
 已在 cloudOS 27.2 上用实际到达虚拟机窗口的画面检查（2026-12-23）。iOS 27.3.1 和 27.4 beta 使用相同的结构，应该可以正常显示，但尚未运行过。
 
+### cloudOS 27.2 上的 iPhone19 机型
+
+使用 `VPhone.bundle` 3.3.2 及更早版本时，iPhone19 机型在 cloudOS 27.2 上会停在 Apple 标志：这个内核不再把 calaccessd 等系统服务的异常交给 vphone，这些服务因此反复崩溃。3.3.3 修复了这个问题。已有的虚拟机只需更新客户机环境即可，数据会保留。推荐的 cloudOS 26.4 beta 没有这个问题。
+
+已用 iOS 27.2 上的 iPhone19,4 检查（2026-12-23）。其他 iPhone19 机型尚未在修复后运行过。
+
 ### iOS 27.0.1 上的 iPhone17,3
 
 iOS 27.0.1（24A446）在 bundle 2.5.0 及更早版本上首次启动失败（2026-10-04 复现，使用未修改的 Apple launchd 也一样）：TXM 的 selector-24 预检查在 init 阶段拒绝所有二进制文件，启动时以 `unexpected SIGKILL of init` panic。旧的 `txm-boot-precheck_admission` 补丁修复了这个问题（见[研究记录](../../../Research/Firmware/txm_selector24_cms_gate.md)）。打上补丁后，`26.4-23E5207q` 上的 iPhone17,3 27.0.1 可以启动到客户机，并响应 vphoned 的 `device.info`（当天验证）。bundle 2.6.0 是第一个包含该补丁的版本。

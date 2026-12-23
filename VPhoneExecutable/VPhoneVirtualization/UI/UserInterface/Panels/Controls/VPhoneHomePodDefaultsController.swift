@@ -106,7 +106,8 @@ final class VPhoneHomePodDefaultsController: VPhoneSheetController {
     // MARK: - Footer
 
     private let countLabel = VPhoneLabel("", .caption)
-    private let statusLabel = VPhoneLabel.wrapping("", selectable: true)
+    /// Keeps its line, so that the list over it does not move.
+    private let statusNote = VPhoneFormNoteView(lines: 1)
     private lazy var doneButton = VPhoneButton(VPhoneLocalization.string("Done")) { [weak self] in
         self?.finish()
     }.asCancel()
@@ -114,7 +115,7 @@ final class VPhoneHomePodDefaultsController: VPhoneSheetController {
     private func makeFooter() -> NSView {
         let texts = VPhoneStackView.vertical(spacing: 4, [])
         texts.addFullWidth(countLabel)
-        texts.addFullWidth(statusLabel)
+        texts.addFullWidth(statusNote)
         texts.setContentHuggingPriority(.init(1), for: .horizontal)
         let footer = VPhoneStackView.horizontal(spacing: 16, insets: NSEdgeInsets(all: 16), [texts, doneButton])
         // Under the button's hold on its height: this pulls at each of the views
@@ -127,11 +128,12 @@ final class VPhoneHomePodDefaultsController: VPhoneSheetController {
         let visible = model.visibleEntries.count
         let total = model.entries.count
         countLabel.text = VPhoneLocalization.string(
-            "\(visible) of \(total) defaults · \(model.pendingCount) unsaved changes",
+            "\(visible) of \(total) defaults, \(model.pendingCount) unsaved changes",
         )
-        statusLabel.text = model.error ?? model.status ?? ""
-        statusLabel.textColor = model.error == nil ? .secondaryLabelColor : .systemRed
-        statusLabel.isHidden = statusLabel.text.isEmpty
+        statusNote.show(VPhoneFormMessage(
+            model.error ?? model.status ?? "",
+            color: model.error == nil ? .secondaryLabelColor : .errorText,
+        ))
         doneButton.isEnabled = !model.isBusy
     }
 
@@ -282,17 +284,18 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
     private var entry: VPhoneHomePodUserDefault
 
     private let descriptionLabel = VPhoneLabel.wrapping("", .secondary, selectable: true)
-    private lazy var reinitRow = VPhoneFormRow(content: VPhoneIconLabel(
-        icon: VPhoneSymbolView("arrow.clockwise", size: 12, color: .secondaryLabelColor),
-        label: VPhoneLabel.wrapping(
-            VPhoneLocalization.string("Requires reinitialization; restart SoundBoard after applying this change."),
-            VPhoneTextStyle(font: .preferredFont(forTextStyle: .callout), color: .secondaryLabelColor),
-        ),
-    ))
+    /// What stands in the way of saving, or has to be done after it, is under it.
+    private lazy var valueSection = VPhoneFormSection(VPhoneLocalization.string("Value"), footerLines: 1, [
+        makeValueRow(),
+        VPhoneFormRow(content: VPhoneStackView.horizontal([saveButton, discardButton, VPhoneSpacer(), resetButton])),
+    ])
 
     private lazy var valueSwitch = VPhoneSwitch { [weak self] in self?.edit($0 ? "1" : "0") }
     private lazy var numberField: VPhoneTextField = {
-        let field = VPhoneTextField(look: .formRow, font: Self.monoFont) { [weak self] in self?.edit($0) }
+        let field = VPhoneTextField(
+            look: .formRow,
+            font: .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
+        ) { [weak self] in self?.edit($0) }
         field.onFocusChange = { [weak self] isFocused in
             if let self, !isFocused {
                 numberField.text = model.text(for: entry)
@@ -302,19 +305,23 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
     }()
 
     private lazy var stringField = VPhoneControlsMultilineField(
-        lines: 1 ... 6,
+        lines: 1 ... .max,
         label: VPhoneLocalization.string("Value"),
-        font: Self.monoFont,
+        font: Self.stringFont,
         alignment: .right,
     ) { [weak self] in self?.edit($0) }
+    /// Room for three lines; the rest of a longer text scrolls.
+    private lazy var stringBox: NSScrollView = {
+        let box = NSScrollView.vertical(stringField)
+        box.height(3 * VPhoneControlsMultilineField.lineHeight(Self.stringFont))
+        box.flexibleWidth()
+        return box
+    }()
 
-    private let unsupportedLabel = VPhoneLabel.wrapping("", selectable: true)
+    private static let stringFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
 
-    private let errorLabel = VPhoneLabel.wrapping(
-        "",
-        VPhoneTextStyle(font: .preferredFont(forTextStyle: .callout), color: .systemRed),
-    )
-    private lazy var errorRow = VPhoneFormRow(content: errorLabel)
+    private let unsupportedRow = VPhoneFormRow.value(VPhoneLocalization.string("Value"))
+
     private lazy var saveButton = VPhoneButton(VPhoneLocalization.string("Save")) { [weak self] in
         guard let self else { return }
         Task { [model, entry] in await model.save(entry) }
@@ -340,8 +347,6 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
     private let maximumRow = VPhoneHomePodMetadataRow("Maximum")
     private let overrideRow = VPhoneHomePodMetadataRow("Stored Override")
 
-    private static let monoFont = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-
     init(model: VPhoneHomePodDefaultsModel, entry: VPhoneHomePodUserDefault) {
         self.model = model
         self.entry = entry
@@ -354,15 +359,8 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
                     selectable: true,
                 )),
                 VPhoneFormRow(content: descriptionLabel),
-                reinitRow,
             ]),
-            VPhoneFormSection(VPhoneLocalization.string("Value"), [
-                makeValueRow(),
-                errorRow,
-                VPhoneFormRow(content: VPhoneStackView.horizontal([
-                    saveButton, discardButton, VPhoneSpacer(), resetButton,
-                ])),
-            ]),
+            valueSection,
             VPhoneFormSection(VPhoneLocalization.string("Metadata"), [
                 typeRow.row, currentRow.row, defaultRow.row, minimumRow.row, maximumRow.row, overrideRow.row,
             ]),
@@ -384,15 +382,11 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
             numberField.setAccessibilityLabel(value)
             return VPhoneControlsFormRow.filling(value, [numberField])
         case .string:
-            return VPhoneControlsFormRow.filling(value, [stringField])
+            let line = VPhoneControlsFormRow.line(value, [stringBox])
+            line.alignment = .top
+            return VPhoneFormRow(content: line)
         case .unsupported:
-            let stack = VPhoneStackView.vertical([])
-            stack.addFullWidth(unsupportedLabel)
-            stack.addFullWidth(VPhoneLabel.wrapping(
-                VPhoneLocalization.string("This value type is available for browsing only."),
-                .secondary,
-            ))
-            return VPhoneFormRow(content: stack)
+            return unsupportedRow
         }
     }
 
@@ -405,7 +399,6 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
             entry = current
         }
         descriptionLabel.text = entry.description
-        reinitRow.isHidden = !entry.requiresReinit
 
         let text = model.text(for: entry)
         valueSwitch.isOn = text == "1"
@@ -414,14 +407,14 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
             numberField.text = text
         }
         stringField.text = text
-        unsupportedLabel.text = text
+        unsupportedRow.value = text
+        unsupportedRow.help = text
         for control in [valueSwitch, numberField, stringField] as [NSControl] {
             control.isEnabled = !model.isBusy
         }
 
         let error = model.validationError(for: entry)
-        errorLabel.text = error ?? ""
-        errorRow.isHidden = error == nil
+        valueSection.message = note(error)
         let hasDraft = model.drafts[entry.id] != nil
         saveButton.isEnabled = !model.isBusy && hasDraft && error == nil
         discardButton.isEnabled = !model.isBusy && hasDraft
@@ -435,13 +428,24 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
         overrideRow.value = entry.isModified ? VPhoneLocalization.string("Yes") : VPhoneLocalization.string("No")
     }
 
+    private func note(_ error: String?) -> VPhoneFormMessage? {
+        if entry.kind == .unsupported {
+            return VPhoneFormMessage(VPhoneLocalization.string("This value type is available for browsing only."))
+        }
+        if let error {
+            return VPhoneFormMessage(error, color: .errorText)
+        }
+        return entry.requiresReinit
+            ? VPhoneFormMessage(VPhoneLocalization.string("Restart SoundBoard after applying this change."))
+            : nil
+    }
+
     private func display(_ value: String) -> String {
         value.isEmpty ? "\"\"" : value
     }
 }
 
-/// A title and a value that wraps, as a default can hold a whole object. No
-/// value hides the row.
+/// A title and a value that wraps, as a default can hold a whole object.
 @MainActor
 private final class VPhoneHomePodMetadataRow {
     let row: VPhoneFormRow
@@ -453,9 +457,6 @@ private final class VPhoneHomePodMetadataRow {
     }
 
     var value: String? {
-        didSet {
-            label.text = value ?? ""
-            row.isHidden = value == nil
-        }
+        didSet { label.text = value ?? "—" }
     }
 }

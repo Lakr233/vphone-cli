@@ -170,10 +170,16 @@ extension FormHeightRun {
     private func outcomes(
         _ stage: FormStage,
         _ view: VPhoneLaunchpadMachineInspectorView,
-        _ creation: VPhoneLaunchpadCreationPipeline,
+        _ templated: VPhoneLaunchpadCreationPipeline,
         _ machine: VPhoneLaunchpadMachine,
     ) async {
         stage.part = "outcome"
+        // Without a template: with one, its firmware is installed in the
+        // temporary machine, which no repair of this one reaches.
+        var options = Preview.creationOptions
+        options.usesTemplate = false
+        let creation = VPhoneLaunchpadCreationPipeline(options: options, bundles: model.bundles, helper: model.helper, library: library)
+        library.applyPreview(creation: creation)
         let logs = [String(localized: "Show Maintenance Log"), String(localized: "Show Creation Steps")]
         view.machine = machine
         expectLogs(of: machine, [logs[1]], among: logs)
@@ -225,7 +231,7 @@ extension FormHeightRun {
         await failing.end(throwing: VPhoneLaunchpadError(long))
         await stage.check("update-failed-long")
         stage.expect(VPhoneFormWording.details)
-        creation.applyPreview(.restoring)
+        library.applyPreview(creation: templated)
     }
 
     /// Which of these items the Logs menu of a machine offers.

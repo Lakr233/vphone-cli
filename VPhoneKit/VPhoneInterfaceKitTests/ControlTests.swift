@@ -229,6 +229,32 @@ struct ControlTests {
         window.close()
     }
 
+    @Test("An error opens at its beginning or its end, and stays where it was scrolled to")
+    func emptyStateOpens() throws {
+        let empty = VPhoneEmptyStateView()
+        let controller = NSViewController()
+        controller.view = empty
+        let window = showWindow(controller, width: 600, height: 380)
+        let scroll = try #require(all(NSScrollView.self, in: empty).first)
+        func show(_ lines: Int, atEnd: Bool) throws -> (place: CGFloat, end: CGFloat) {
+            let text = (1 ... lines).map { "line \($0)" }.joined(separator: "\n")
+            empty.set("Unable to List Patches", symbol: "exclamationmark.triangle", message: text, opensAtEnd: atEnd)
+            window.layoutIfNeeded()
+            let document = try #require(scroll.documentView)
+            return (scroll.contentView.bounds.minY, document.frame.height - scroll.contentView.bounds.height)
+        }
+        for (lines, atEnd) in [(40, true), (24, true), (40, false), (24, true), (1, true)] {
+            let (place, end) = try show(lines, atEnd: atEnd)
+            #expect((end > 20) == (lines > 1))
+            #expect(abs(place - (atEnd ? max(end, 0) : 0)) < 1)
+        }
+        // The same error once more is no reason to move.
+        _ = try show(40, atEnd: true)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 30))
+        #expect(try show(40, atEnd: true).place == 30)
+        window.close()
+    }
+
     private func all<View: NSView>(_: View.Type, in view: NSView) -> [View] {
         view.subviews.flatMap { (($0 as? View).map { [$0] } ?? []) + all(View.self, in: $0) }
     }

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import VPhoneArchiveKit
+import VPhoneCoreKit
 
 private final class IPSWStubProtocol: URLProtocol {
     nonisolated(unsafe) static var payload = Data()
@@ -332,12 +333,15 @@ struct IPSWCacheTests {
         try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         let abandoned = cacheDir.appendingPathComponent(".other.ipsw.A.partial")
         let live = cacheDir.appendingPathComponent(".other.ipsw.B.partial")
-        try Data("stale".utf8).write(to: abandoned)
+        let otaFolder = cacheDir.appendingPathComponent(VPhoneOTARelease.cacheDirectoryName)
+        try FileManager.default.createDirectory(at: otaFolder, withIntermediateDirectories: true)
+        let abandonedOTA = otaFolder.appendingPathComponent(".other.aea.C.partial")
+        let old = [FileAttributeKey.modificationDate: Date().addingTimeInterval(-2 * 60 * 60)]
+        for file in [abandoned, abandonedOTA] {
+            try Data("stale".utf8).write(to: file)
+            try FileManager.default.setAttributes(old, ofItemAtPath: file.path)
+        }
         try Data("live".utf8).write(to: live)
-        try FileManager.default.setAttributes(
-            [.modificationDate: Date().addingTimeInterval(-2 * 60 * 60)],
-            ofItemAtPath: abandoned.path,
-        )
 
         _ = try await VPhoneIPSWCache.resolve(
             "https://example.invalid/input.ipsw",
@@ -345,6 +349,7 @@ struct IPSWCacheTests {
             session: session,
         )
         #expect(!FileManager.default.fileExists(atPath: abandoned.path))
+        #expect(!FileManager.default.fileExists(atPath: abandonedOTA.path))
         #expect(FileManager.default.fileExists(atPath: live.path))
     }
 

@@ -584,6 +584,15 @@ public enum VPhoneMachineTemplates {
             .sorted { $0.record.created > $1.record.created }
     }
 
+    /// Whether a create for `device` that found no template before its download
+    /// may still find one afterwards, when it knows the builds: one made from
+    /// other source strings, or one that another create builds right now.
+    public static func mayFindTemplate(for device: String?, in library: VPhoneLibrary) -> Bool {
+        guard let listing = try? list(in: library) else { return false }
+        return listing.staging.contains(where: \.isActive)
+            || listing.templates.contains { device == nil || $0.key.device == device }
+    }
+
     /// Why ``resolveBuilds(sources:device:in:local:)`` found nothing.
     public static let unresolvedBuildsReason = "the IPSWs are not downloaded and no template records these sources"
 
