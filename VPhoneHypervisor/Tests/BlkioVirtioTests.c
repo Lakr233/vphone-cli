@@ -87,7 +87,8 @@ static void guest_init_queue(struct guest *g) {
     wr(g, g->bar0 + 0x14U, 1U, 1U | 2U | 4U | 8U);
 }
 
-static void guest_open(struct guest *g, const char *path, const vphone_blkio_options_t *o, bool shared_ram) {
+/* shared_ram: 0 private memory, 1 a descriptor the bus aliases, 2 a second mapping and no descriptor. */
+static void guest_open(struct guest *g, const char *path, const vphone_blkio_options_t *o, int shared_ram) {
     memset(g, 0, sizeof(*g));
     g->fd = -1;
     if (shared_ram) {
@@ -99,8 +100,17 @@ static void guest_open(struct guest *g, const char *path, const vphone_blkio_opt
     g->ram = mmap(NULL, RAM_SIZE, PROT_READ | PROT_WRITE, shared_ram ? MAP_SHARED : MAP_PRIVATE | MAP_ANON, g->fd, 0);
     CHECK(g->ram != MAP_FAILED, "mmap");
     g->bus = vphone_pci_create(g->ram, RAM_BASE, RAM_SIZE, on_msi, g);
-    if (shared_ram) vphone_pci_set_ram_fd(g->bus, g->fd);
+    if (shared_ram == 1) vphone_pci_set_ram_fd(g->bus, g->fd);
+    if (shared_ram == 2) {
+        void *second = mmap(NULL, RAM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, g->fd, 0);
+        CHECK(second != MAP_FAILED, "second mapping");
+        CHECK(vphone_pci_set_ram_shared(g->bus, second), "the bus did not take the second mapping");
+    }
     CHECK(vphone_pci_attach_blk_opts(g->bus, VPHONE_PCI_SLOT_BLK, path, false, 0U, o) == 0, "attach %s", path);
+    if (shared_ram == 2) {
+        void *late = mmap(NULL, RAM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, g->fd, 0);
+        CHECK(late != MAP_FAILED && !vphone_pci_set_ram_shared(g->bus, late), "a mapping given after the disk is attached was taken");
+    }
     guest_probe(g);
     guest_init_queue(g);
     CHECK(vphone_pci_mmio_read(g->bus, g->bar0 + 0xc000U, 8U) == DISK_SIZE / 512U, "capacity");
@@ -267,12 +277,12 @@ static void test_remote(void) {
     snprintf(sock, sizeof(sock), "%s/v.sock", g_dir);
     snprintf(cache, sizeof(cache), "%s/v.cache", g_dir);
     fake_server_t *s = fake_server_start(&st, sock, FAKE_FLAGS_ALL, 200U);
-    for (int shared = 0; shared < 2; shared++) {
+    for (int shared = 0; shared < 3; shared++) {
         for (int cached = 0; cached < 2; cached++) {
             vphone_blkio_options_t o = { .cache_path = cached ? cache : NULL, .cache_mb = 4U, .volume_epoch = "v",
                                          .no_memory_cache = !cached, .write_buffer_kb = 1024U };
             struct guest g;
-            guest_open(&g, s->url, &o, shared != 0);
+            guest_open(&g, s->url, &o, shared);
             check_basics(&g, true);
             check_parallel(&g, s);
             fill(data_of(&g, 0), 4096U, 4242U);
@@ -297,7 +307,7 @@ static void test_reset(void) {
     fake_server_t *s = fake_server_start(&st, sock, FAKE_FLAGS_ALL, 0U);
     vphone_blkio_options_t o = { .no_memory_cache = true, .write_buffer_kb = 64U };
     struct guest g;
-    guest_open(&g, s->url, &o, true);
+    guest_open(&g, s->url, &o, 1);
     for (int round = 0; round < 10; round++) {
         atomic_store(&s->mode, FAKE_HANG);
         for (uint32_t r = 0; r < REQS; r++) {
@@ -335,7 +345,7 @@ static void test_loss_is_reported(void) {
     fake_server_t *s = fake_server_start(&st, sock, FAKE_FLAGS_ALL, 0U);
     vphone_blkio_options_t o = { .reconnect_timeout_s = 1U };
     struct guest g;
-    guest_open(&g, s->url, &o, false);
+    guest_open(&g, s->url, &o, 0);
     fake_server_kill(s, false, true);
     CHECK(guest_io(&g, BLK_T_OUT, 0, 4096U, false) == BLK_S_OK, "buffered write");
     CHECK(guest_io(&g, BLK_T_FLUSH, 0, 0, false) == BLK_S_IOERR, "flush without a server");
@@ -355,16 +365,16 @@ static void test_local(void) {
     int fd = open(img, O_RDWR | O_CREAT | O_TRUNC, 0600);
     CHECK(fd >= 0 && ftruncate(fd, (off_t)DISK_SIZE) == 0, "image");
     close(fd);
-    for (int shared = 0; shared < 2; shared++) {
+    for (int shared = 0; shared < 3; shared++) {
         struct guest g;
-        guest_open(&g, img, NULL, shared != 0);
+        guest_open(&g, img, NULL, shared);
         check_basics(&g, false);
         check_parallel(&g, NULL);
         guest_close(&g);
     }
     struct guest g;
     vphone_blkio_options_t o = { .trace_path = trace, .inject_read_us = 5000U };
-    guest_open(&g, img, &o, true);
+    guest_open(&g, img, &o, 1);
     for (uint32_t r = 0; r < 8U; r++) guest_post(&g, r, BLK_T_IN, r * 512U, 4096U, true, 16U, 1U);
     guest_kick(&g);
     for (uint32_t r = 0; r < 8U; r++) CHECK(guest_reap(&g, 10000U) >= 0, "read");

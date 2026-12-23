@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach_time.h>
+#include <mach/mach_vm.h>
 #include <os/object.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +31,8 @@ uint32_t vphone_hv_g_smp_cpus = 2, vphone_hv_g_width = 1488U, vphone_hv_g_height
 uint64_t vphone_hv_g_dram_base = VPHONE_DRAM_BASE, vphone_hv_g_dram_size = 2048ULL * 1024 * 1024,
          vphone_hv_g_min_dram_size = 0ULL, vphone_hv_g_ecid = 12984840477621954626ULL,
          vphone_hv_g_boot_cntvct = 0ULL;
-int vphone_hv_g_wd_sec = 14, vphone_hv_g_net_fd = -1, vphone_hv_g_gdb_port = -1, vphone_hv_g_ram_fd = -1;
+int vphone_hv_g_wd_sec = 14, vphone_hv_g_net_fd = -1, vphone_hv_g_gdb_port = -1;
+mach_port_t vphone_hv_g_ram_entry = MACH_PORT_NULL;
 bool vphone_hv_g_boot_disk = false, vphone_hv_g_dfu_mode = false, vphone_hv_g_use_pci = true, vphone_hv_g_use_pg = true, vphone_hv_g_sepos_preboot = false, vphone_hv_g_verbose = false,
      vphone_hv_g_disk_explicit = false, vphone_hv_g_headless = false, vphone_hv_g_enable_stdin_rx = false, vphone_hv_g_close_net_fd = false, vphone_hv_g_disable_balloon = false,
      vphone_hv_g_disable_keyboard = false, vphone_hv_g_ac_power_only = false, vphone_hv_g_snap_restoring = false, vphone_hv_g_no_aot_cache = false;
@@ -114,49 +116,19 @@ static int vmm_open_retry(const char *path, int oflag, mode_t mode) {
     return fd;
 }
 
-static int vmm_ftruncate_retry(int fd, off_t sz) {
-    int rc;
-    do {
-        rc = ftruncate(fd, sz);
-    } while (rc != 0 && errno == EINTR);
-    return rc;
+void *vphone_hv_ram_map(void *addr, size_t len, uint64_t off) {
+    if (vphone_hv_g_ram_entry == MACH_PORT_NULL) return MAP_FAILED;
+    mach_vm_address_t a = (mach_vm_address_t)(uintptr_t)addr;
+    kern_return_t kr = mach_vm_map(mach_task_self(), &a, len, 0, addr ? VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE : VM_FLAGS_ANYWHERE,
+                                   vphone_hv_g_ram_entry, off, FALSE, VM_PROT_READ | VM_PROT_WRITE,
+                                   VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE);
+    return kr == KERN_SUCCESS ? (void *)(uintptr_t)a : MAP_FAILED;
 }
 
-static uint8_t *vmm_mmap_ram_fd(int fd, uint64_t size, int *out_fd) {
-    void *p = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (p == MAP_FAILED) {
-        close(fd);
-        return NULL;
-    }
-    if (out_fd) *out_fd = fd;
-    else close(fd);
-    return (uint8_t *)p;
-}
-
-/* Guest DRAM must be anonymous memory. A MAP_SHARED regular file has the vnode pager behind it, so
- * the host writes dirty guest pages back to disk and evicts them ahead of anonymous memory; on a
- * 16 GB Mac that stalls the guest (issue #1178). The cost of a POSIX shm object is accounting only:
- * phys_footprint counts its pages once per mapping. */
-static uint8_t *vmm_alloc_shm_ram(uint64_t size, int *out_fd) {
-    static atomic_uint g_ram_seq = 0;
-    for (int attempt = 0; attempt < 16; attempt++) {
-        char name[32]; /* PSHMNAMLEN is 31 */
-        unsigned seq = atomic_fetch_add_explicit(&g_ram_seq, 1U, memory_order_relaxed);
-        snprintf(name, sizeof(name), "/vpr_%u_%u_%u", (unsigned)getpid(), seq & 0xffU, arc4random() & 0xffffU);
-        int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
-        if (fd < 0) {
-            if (errno == EEXIST || errno == EINTR) continue;
-            return NULL;
-        }
-        (void)shm_unlink(name);
-        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
-        if (vmm_ftruncate_retry(fd, (off_t)size) != 0) {
-            close(fd);
-            return NULL;
-        }
-        return vmm_mmap_ram_fd(fd, size, out_fd);
-    }
-    return NULL;
+static void vmm_drop_ram_handle(void) {
+    if (vphone_hv_g_ram_entry == MACH_PORT_NULL) return;
+    (void)mach_port_deallocate(mach_task_self(), vphone_hv_g_ram_entry);
+    vphone_hv_g_ram_entry = MACH_PORT_NULL;
 }
 
 int vphone_hv_snap_read_ram_base(const char *path, uint8_t *ram, uint64_t size) {
@@ -187,17 +159,32 @@ int vphone_hv_snap_read_ram_base(const char *path, uint8_t *ram, uint64_t size) 
     return err;
 }
 
-static uint8_t *vmm_alloc_shared_ram(uint64_t size, int *out_fd) {
-    if (out_fd) *out_fd = -1;
-    uint8_t *ram = vmm_alloc_shm_ram(size, out_fd);
-    if (!ram || !vphone_hv_g_snapshot_load_dir || !vphone_hv_g_snapshot_load_dir[0]) return ram;
+/* Guest DRAM must be anonymous memory. A MAP_SHARED regular file has the vnode pager behind it, so
+ * the host writes dirty guest pages back to disk and evicts them ahead of anonymous memory; on a
+ * 16 GB Mac that stalls the guest (issue #1178). A POSIX shm object is anonymous too, but
+ * phys_footprint counts its pages once per mapping (stage 2, this process, the disk path). A
+ * ledger-tagged memory entry is counted once, and is how Virtualization.framework allocates it. */
+uint8_t *vphone_hv_alloc_ram(uint64_t size) {
+    memory_object_size_t entry_size = size;
+    mach_port_t entry = MACH_PORT_NULL;
+    if (mach_make_memory_entry_64(mach_task_self(), &entry_size, 0,
+                                  MAP_MEM_NAMED_CREATE | MAP_MEM_LEDGER_TAGGED | VM_PROT_READ | VM_PROT_WRITE,
+                                  &entry, MACH_PORT_NULL) != KERN_SUCCESS) return NULL;
+    vphone_hv_g_ram_entry = entry;
+    void *p = entry_size >= size ? vphone_hv_ram_map(NULL, (size_t)size, 0) : MAP_FAILED;
+    if (p == MAP_FAILED) {
+        vmm_drop_ram_handle();
+        return NULL;
+    }
+    uint8_t *ram = p;
+    if (!vphone_hv_g_snapshot_load_dir || !vphone_hv_g_snapshot_load_dir[0]) return ram;
     char base_path[1024];
     int bn = snprintf(base_path, sizeof(base_path), "%s/ram.base", vphone_hv_g_snapshot_load_dir);
     int err = (bn >= 0 && (size_t)bn < sizeof(base_path)) ? vphone_hv_snap_read_ram_base(base_path, ram, size) : ENAMETOOLONG;
     if (err == 0) return ram;
     fprintf(stderr, "[SNAP] reading guest DRAM from %s failed: %s\n", vphone_hv_g_snapshot_load_dir, strerror(err));
     (void)munmap(ram, (size_t)size);
-    if (out_fd && *out_fd >= 0) { close(*out_fd); *out_fd = -1; }
+    vmm_drop_ram_handle();
     return NULL;
 }
 
@@ -223,7 +210,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_active_vctx = NULL;
     atomic_store_explicit(&vphone_hv_g_fast_nopac_armed, 0, memory_order_relaxed);
     atomic_store_explicit(&vphone_hv_g_fast_nopac_normal_vbar, 0ULL, memory_order_relaxed);
-    if (vphone_hv_g_ram_fd >= 0) { close(vphone_hv_g_ram_fd); vphone_hv_g_ram_fd = -1; }
+    vmm_drop_ram_handle();
     vphone_hv_boot_reset_ro_cache();
     static const uint8_t def_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
     memcpy(vphone_hv_g_mac, def_mac, 6);
@@ -490,7 +477,7 @@ void vphone_hv_teardown_engine(bool print_stats) {
     if (g_hv_vm_created) { hv_vm_destroy(); g_hv_vm_created = false; }
     if (vphone_hv_g_rom)  { munmap(vphone_hv_g_rom, VPHONE_ROM_SIZE); vphone_hv_g_rom = NULL; }
     if (vphone_hv_g_ram)  { munmap(vphone_hv_g_ram, (size_t)vphone_hv_g_dram_size); vphone_hv_g_ram = NULL; }
-    if (vphone_hv_g_ram_fd >= 0) { close(vphone_hv_g_ram_fd); vphone_hv_g_ram_fd = -1; }
+    vmm_drop_ram_handle();
     vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
     vphone_hv_vcpu_reset();
     vphone_hv_boot_reset_ro_cache();
@@ -618,7 +605,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         }
         vphone_hv_g_snap_restoring = true;
     }
-    vphone_hv_g_ram = vmm_alloc_shared_ram(vphone_hv_g_dram_size, &vphone_hv_g_ram_fd);
+    vphone_hv_g_ram = vphone_hv_alloc_ram(vphone_hv_g_dram_size);
     if (!vphone_hv_g_ram) { vphone_hv_set_err(err_buf, err_cap, "failed to allocate shared guest DRAM"); goto fail; }
     if (atomic_load(&vphone_hv_g_use_sep)) {
         char osep[1024], sfw[1024], sstor[1024];
@@ -633,7 +620,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         if (osep[0] && access(osep, R_OK) == 0) {
             vphone_hv_g_sep = vphone_sep_create_ex(
                 vphone_hv_g_ram,
-                vphone_hv_g_ram_fd,
+                -1, /* DRAM has no descriptor; the worker asks for the entry */
                 vphone_hv_g_dram_base,
                 vphone_hv_g_dram_size,
                 osep,
@@ -752,8 +739,10 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             vphone_hv_set_err(err_buf, err_cap, "vphone_pci_create failed");
             goto fail;
         }
-        if (vphone_hv_g_pci && vphone_hv_g_ram_fd >= 0) {
-            vphone_pci_set_ram_fd(vphone_hv_g_pci, vphone_hv_g_ram_fd);
+        if (vphone_hv_g_pci) {
+            void *shared = vphone_hv_ram_map(NULL, (size_t)vphone_hv_g_dram_size, 0);
+            if (shared == MAP_FAILED || !vphone_pci_set_ram_shared(vphone_hv_g_pci, shared))
+                fprintf(stderr, "[PCI] second DRAM mapping failed; disk I/O uses the first\n");
         }
         bool attach_root = vphone_hv_g_boot_disk || vphone_hv_g_disk_explicit || (vphone_hv_g_disk_path && access(vphone_hv_g_disk_path, R_OK) == 0);
         if (vphone_hv_g_dfu_mode) {

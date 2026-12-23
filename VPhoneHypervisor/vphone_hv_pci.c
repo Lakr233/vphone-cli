@@ -362,6 +362,20 @@ void vphone_pci_set_ram_fd(vphone_pci_bus_t *bus, int ram_fd) {
     }
 }
 
+bool vphone_pci_set_ram_shared(vphone_pci_bus_t *bus, uint8_t *shared) {
+    if (!bus) return false;
+    for (uint32_t s = 0; s < MAX_PCI_SLOTS; s++) {
+        if (bus->slots[s].attached && bus->slots[s].kind == DEV_KIND_BLK) {
+            /* A disk worker may be reading the mapping this would replace. */
+            if (shared) (void)munmap(shared, (size_t)bus->dram_size);
+            return false;
+        }
+    }
+    if (bus->ram_shared) (void)munmap(bus->ram_shared, (size_t)bus->dram_size);
+    bus->ram_shared = shared;
+    return true;
+}
+
 void vphone_pci_destroy(vphone_pci_bus_t *bus) {
     if (!bus) return;
     vphone_pci_resume_workers(bus);

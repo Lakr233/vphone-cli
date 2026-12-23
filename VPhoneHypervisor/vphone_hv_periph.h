@@ -8,6 +8,9 @@
 /* ---------- VirtIO PCI Peripheral Extensions (vphone_hv_pci.c) ---------- */
 /* Must be called during bus initialization before attaching any VirtIO-blk device. */
 void vphone_pci_set_ram_fd(vphone_pci_bus_t *bus, int ram_fd);
+/* The same for DRAM that has no descriptor: `shared` is a second mapping of all of it, which the bus
+ * then owns. False, with `shared` unmapped, when a VirtIO-blk device is already attached. */
+bool vphone_pci_set_ram_shared(vphone_pci_bus_t *bus, uint8_t *shared);
 int  vphone_pci_attach_net_fd(vphone_pci_bus_t *bus, const uint8_t mac[6], int dgram_fd);
 int  vphone_pci_attach_rng(vphone_pci_bus_t *bus);
 int  vphone_pci_attach_input_touch(vphone_pci_bus_t *bus);

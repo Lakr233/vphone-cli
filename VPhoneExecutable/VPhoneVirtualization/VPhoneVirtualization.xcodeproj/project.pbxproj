@@ -500,6 +500,7 @@
 					"-framework",
 					IOSurface,
 					"-lcompression",
+					"-lbsm",
 				);
 				PRODUCT_NAME = "vphone-hv";
 				SDKROOT = macosx;
@@ -543,6 +544,7 @@
 					"-framework",
 					IOSurface,
 					"-lcompression",
+					"-lbsm",
 				);
 				PRODUCT_NAME = "vphone-hv";
 				SDKROOT = macosx;

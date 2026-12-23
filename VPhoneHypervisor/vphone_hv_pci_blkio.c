@@ -80,7 +80,7 @@ static void window_copy(vphone_pci_bus_t *bus, const struct guest_seg *s, uint32
         if (bus->ram_fd >= 0) {
             win = mmap(NULL, (size_t)(hi - base), PROT_READ | PROT_WRITE, MAP_SHARED, bus->ram_fd, (off_t)base);
         }
-        uint8_t *g = win != MAP_FAILED ? win : bus->guest_ram + base;
+        uint8_t *g = win != MAP_FAILED ? win : (bus->ram_shared ? bus->ram_shared : bus->guest_ram) + base;
         for (; i < j; i++) {
             uint8_t *p = g + (s[i].rel - base);
             memcpy(to_guest ? p : host, to_guest ? host : p, s[i].len);

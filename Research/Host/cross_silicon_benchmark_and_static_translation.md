@@ -271,3 +271,421 @@ Every host ran the **exact same guest OS build** (`iPad16,1` / `J410AP`, encrypt
 - `xcodebuild -workspace VPhone.xcworkspace -scheme VPhone -configuration Debug build`: **PASS (`Bundle admission passed`, `vphone-hv` entitlements verified as `com.apple.security.hypervisor = true` only)**
 - `vphone-bench --micro` dynamic S/P/E tier & clock verification: M3 Ultra `28 cores (20P+8E)` (`4.04 GHz`), M4 `10 cores (4P+6E)` (`4.43 GHz`), M5 Pro `18 cores (6S+12P)` (`4.48 GHz`), M6 `12 cores (2S+4P+6E)` (`4.77 GHz`)
 - `git ls-files '*.py'`: **empty (0 tracked Python files)**
+
+## 8. File-Backed Cold-Boot DRAM on a Mac Short of Memory (2026-12-22)
+
+`622e782f` (2026-12-21) moved cold-boot guest DRAM from POSIX shared memory
+(`shm_open`) to an unlinked regular file beside the machine's disk
+(`.ram.anon.<pid>…`, mapped `MAP_SHARED`). The reason given
+(#1151) is `phys_footprint`: the shm object is mapped by `hv_vm_map`, the
+graphics device and the VMM, and is charged two to three times. On a Mac
+short of memory the file-backed guest is one to two orders of magnitude
+slower; why is in "What the two backings do" below.
+
+Measured on an M3 Pro (6P+6E, 18 GB) whose own apps had filled memory before
+any guest ran: swap 9.3–12.3 GB used, 0.09 GB free, the compressor turning
+over 2,000–40,000 pages a second with no guest. Same machine (`ios2721`,
+iPhone17,3 iOS 27.2.1 on cloudOS 27.2.1, 8 vCPU, 8 GiB), idle 45 s after
+vphoned answered, `vm benchmark --profile standard`, the two runs three
+minutes apart:
+
+| Metric | File-backed (`622e782f`) | `shm_open` |
+| --- | ---: | ---: |
+| Suite duration | 36.4 s | 0.85 s |
+| CPU single-core score | 505 | 5,166 |
+| CPU multi-core score | 769 | 20,681 |
+| Ray-sphere, single core | 9.1 Mrays/s | 75.7 Mrays/s |
+| AES-128-CTR, single core | 612 MiB/s | 14,946 MiB/s |
+| 64 MiB STREAM bandwidth | 0.75 GiB/s | 19.18 GiB/s |
+| 4 KiB random read | 152 IOPS | 23,468 IOPS |
+| Sequential read / write | 9.0 / 10.9 MiB/s | 3,590 / 1,427 MiB/s |
+| GPU score | 3,924 | 11,567 |
+
+A second shm run on the next boot gave single-core 5,241, multi-core 20,103
+and GPU 15,885, so that column repeats. The file-backed column does not: a
+`quick` run an hour earlier, taken while the guest was still in its first
+boot and with 9.9 GB of swap in use against 12.3 GB here, scored single-core
+2,705 and 73 Mrays/s but STREAM 0.27 GiB/s and 515 IOPS. How slow file-backed
+DRAM gets depends on how hard the host is pressed at that moment; read the
+column as a range, not a figure.
+
+The first boot shows it most. A template setup boot of that guest never
+passed with file-backed DRAM in eight setup boots: DataMigrator's plugins took
+19 minutes to reach `MobileMailMigrator`, `vphone-hv` used about 1.3 of 8
+cores, and the one boot left alone for 30 minutes ended in `userspace panic:
+datamigrator plugin PassbookDataMigrator.migrator hang`. On
+`shm_open` memory data migration was recorded as done by the poll at 122 s, and `vm template setup` settled in 25 s and finished in 83 s.
+
+Upstream has since gone back: `ad58c954` (#1180, 3.2.x) allocates cold-boot
+DRAM with `shm_open` again, after #1178 reported guests almost unresponsive on
+a 16 GB M4, and `6674d399` reads a snapshot's `ram.base` into `shm_open`
+memory instead of mapping a clone of the file. That is what every 3.x release
+before `622e782f` did, footprint figure included; "A third backing" below
+replaces it and is aimed at both goals. The two columns were measured with a
+temporary environment switch between the two loops, since removed.
+Not measured: a Mac with free memory, and how much of the file was resident
+(`vmmap` and `ps` see the VMM's page table, not what the guest touches
+through `hv_vm_map`).
+
+Open question on the footprint: `45a227ad`, an ancestor of `622e782f` from earlier the same day,
+gave VirtIO-blk a persistent second mapping of all DRAM (`bus->ram_shared`)
+in place of the short-lived aliases that `vphone_hv_pci_blkio.c` still
+describes as there "so that host mappings of guest pages do not count twice
+in the footprint". On `ios2721` that mapping carried 2.4 GB of an 8.7 GB
+footprint (`vmmap`, 8 GiB guest, 1.1–1.3x overall). Whether it is what took
+the footprint to the 2–3x in #1151 was not tested.
+
+### What the two backings do
+
+A 1 GiB mapping dirtied once and mapped a second time, in a scratch C program
+outside the VMM (same Mac, `proc_pid_rusage`, `mincore`, `fstat`):
+
+| | Unlinked file | `shm_open` |
+| --- | ---: | ---: |
+| `phys_footprint` after dirtying | 2 MB | 1,026 MB |
+| after reading through the second mapping | 2 MB | 2,050 MB |
+| Blocks allocated on disk 12 s later | 1,024 MB | 0 |
+| Still in RAM at that point | 100% | 57–100% |
+
+So both figures in #1151 are accounting. Shared memory is charged once per
+mapping for the same pages, and a file mapping is charged to nobody while its
+pages sit in RAM all the same. What differs in fact is where the pages go.
+The file's dirty pages were written to the SSD within seconds while every one
+of them was still resident, so memory pressure is not what sends them there;
+shared memory went to the compressor and came back at 3.7 µs a page when 99%
+of it had been taken. `MADV_PAGEOUT` evicted neither. Dropping the file's cached pages with
+`msync(MS_INVALIDATE)` and touching them again at random cost 85–124 µs a
+page (126–185 MB/s), against 1–4 µs for a compressed page: an order of
+magnitude or more, with swap-in (a compressed page that had gone on to the
+swap file) not measured.
+
+The write-back repeats. With the same 512 MiB re-dirtied every 5 s and every
+page resident throughout, the SSD took about 512 MB roughly every 30 s
+(`IOBlockStorageDriver` write bytes, `vm_stat` swap-outs; alternating 90 s
+runs on the same host, 47 MB written in 90 s when idle):
+
+| 90 s run | Written to disk | Of which swap-outs |
+| --- | ---: | ---: |
+| File, first | 2,217 MB | 0 |
+| `shm_open`, first | 1,025 MB | 539 MB |
+| File, second | 2,137 MB | 0 |
+| `shm_open`, second | 270 MB | 0 |
+
+Shared memory does reach the disk when the compressor spills to swap, in
+bursts that depend on the host; the file is written on a timer whether memory
+is short or not. A separate 3-minute `shm_open` run wrote at the idle rate
+throughout.
+
+The same on `ios2721`, from stopped to 90 s after vphoned answered with one
+`standard` benchmark in between (`iostat -Id disk0`, `vm_stat`):
+
+| | File-backed | `shm_open` |
+| --- | ---: | ---: |
+| Elapsed | 138 s | 100 s |
+| Disk traffic, reads and writes | 23.9 GB | 6.5 GB |
+| File page-ins, system-wide | 8.5 GB | 3.0 GB |
+| Swap-outs | 0 | 1.0 GB |
+| Compressions | 15.7 GB | 37.8 GB |
+| `vphone-hv` `phys_footprint` | 298 MB | 8.5 GB |
+| Single-core score | 580 | 5,140 |
+
+Shared memory is not free here: it is what pushed 1 GB to swap. But 298 MB
+for a guest with 8 GiB is not memory saved, it is memory no tool shows.
+
+### A third backing: a ledger-tagged memory entry
+
+`Research/Host/virtio_memory_balloon.md` records that Virtualization.framework
+allocates guest RAM with `mach_make_memory_entry_64(MAP_MEM_NAMED_CREATE |
+MAP_MEM_LEDGER_TAGGED)` so that the host and stage-2 mappings are not billed
+twice. Checked here with a scratch program holding only
+`com.apple.security.hypervisor`: a 1 GiB guest whose one vCPU writes a byte to
+every page through `hv_vm_map`, after which the host reads every page through
+its own mapping and then through a second one (`phys_footprint`, MB):
+
+| Backing | Guest dirtied it | Host read it | Second host mapping |
+| --- | ---: | ---: | ---: |
+| `shm_open` | 1,026 | 2,051 | 3,075 |
+| Tagged memory entry | 1,026 | 1,027 | 1,027 |
+| Unlinked file | 2 | 3 | 3 |
+
+So the 2–3x in #1151 is reproduced exactly (stage 2, plus each host mapping
+that touches the page), the tagged entry is charged once, and the file is
+charged nothing for 1 GiB the guest holds. A tagged entry is anonymous memory:
+mapped twice outside a VM it stayed at 513–514 MB for 512 MiB, about half of
+it was compressed within seconds on this host, and it came back at 1–2 µs a
+page with no page-ins. One entry of 8,192 MiB was created and mapped whole.
+It is a Mach port and not a descriptor, so it does not cross `posix_spawn`,
+which is how `--sep-worker` is started; a child that was sent the port in a
+Mach message mapped it and read and wrote the parent's pages.
+
+Implementation (on upstream 3.2.2, `5c39c39b`, where DRAM is `shm_open`
+memory). `vphone_hv_alloc_ram` creates one tagged entry for all of DRAM, on a
+cold boot and on a snapshot load, which reads `ram.base` into it
+(`vphone_hv_snap_read_ram_base`, upstream's). `vphone_hv_ram_map` maps a
+range of DRAM from the entry. DRAM has no descriptor any more:
+`vphone_hv_g_ram_fd` is gone, and `vphone_pci_set_ram_fd`, the bus's
+descriptor windows and the worker's `--ram-fd` mapping are left as they are
+but only their tests reach them now. Through `vphone_hv_ram_map` go the
+read-only kernel cache's fallback and per-page promotion in
+`vphone_hv_boot.c`, and the bus's second mapping
+(`vphone_pci_set_ram_shared`), which the disk engine's window now uses when
+there is no descriptor to alias. The SEP worker asks for the entry:
+`vphone_sep_int_spawn_with_port` checks in a random bootstrap name
+(`com.vphone.hv.ram.<pid>.<random>`), spawns the worker with it as
+`--ram-port`, answers the one request whose audit token carries the pid it
+spawned with the entry in a port descriptor, and drops the receive right,
+which takes the name with it (gone within 2 s in a scratch program). The
+wait has no deadline and ends when the worker exits. Public API only
+(`bootstrap_check_in`, `bootstrap_look_up`, `mach_msg`, `audit_token_to_pid`
+from libbsm), and nothing of this task's that another child inherits is
+touched. Two earlier forms were dropped: the entry put in a registered-port
+slot around the spawn with `mach_ports_register` (a child another thread
+spawned in that window would inherit it), and
+`posix_spawnattr_set_registered_ports_np` (private). The entry itself in an
+exception-port slot (masks 0x100, 0x200) or special port 7 or 9 of the child
+made `posix_spawn` return `EINVAL`. `vphone_pci_set_ram_shared` refuses a mapping once a
+VirtIO-blk device is attached. `make test-ram-entry` covers the allocation,
+the mappings, a `ram.base` read into an entry (and a short one refused) and
+the hand-off to a spawned child through these functions, with a second
+process that knows the name refused.
+
+Against upstream on one guest (2026-12-23). Two bundles of 3.2.2, upstream
+`5c39c39b` and the same with this change, booted in alternation on
+`restoretest` (8 vCPU, 8 GiB, restored and CFW-installed, not slimmed),
+headless, on AC power, 19.7–23.4 GB of swap in use, the `kcfuzz` guest of another
+checkout being rebooted by its own job throughout. Five `standard` runs per
+boot from 90 s after SpringBoard was up, four boots of each (20 runs each):
+
+| | Tagged entry | Upstream (`shm_open`) |
+| --- | ---: | ---: |
+| `phys_footprint`, settled | 7.8–8.0 GB | 10.3–10.9 GB |
+| `phys_footprint`, after the runs | 8.4 GB | 11.3–11.4 GB |
+| CPU single-core, median (range) | 5,001 (3,659–5,220) | 4,941 (3,284–5,222) |
+| CPU multi-core, median (range) | 19,934 (13,390–21,146) | 18,679 (11,673–21,183) |
+| 4 KiB random read, median | 24,587 IOPS | 24,495 IOPS |
+
+No difference in speed, 2.5–3 GB less footprint for the same guest. A first
+round of three boots each (nine runs each) had read otherwise: single-core
+median 3,242 on the entry against 4,522, with the host's load average at
+20–24 during two of the entry's boots and 9–10 during upstream's. What loaded
+the host then was not recorded, so the second round logged, before every
+run, the CPU used by everything but the guest. Its two entry runs taken while
+another `vphone-hv` used 280–400 % CPU scored 4,188–4,480 single-core and
+13,998–14,743 multi-core; the three entry boots without that scored
+4,768–5,220. Each build also had one run under 4,000 with no such load: 3,659 on the
+entry, with 11,920 system-wide page-ins during it against 5,304 at most in
+the entry's other runs, and 3,284 on upstream with nothing unusual recorded. That fits host contention, as in the table
+further down, but the first round's cause was not itself observed.
+
+The figures below this point were taken before the rebase onto 3.2.2, on a
+base where a snapshot load still mapped a clone of `ram.base`.
+
+One build, backing switched by a temporary test hook since removed, on a
+clone of `ios2721` (8 vCPU, 8 GiB), `standard` benchmark 45 s after vphoned
+answered, 13–14 GB of swap in use, one boot each (a second 8 GiB guest of
+another checkout started during the first run):
+
+| | Tagged entry | `shm_open` |
+| --- | ---: | ---: |
+| CPU single / multi | 4,770 / 19,207 | 4,834 / 19,443 |
+| 64 MiB STREAM | 18.05 GiB/s | 20.17 GiB/s |
+| 4 KiB random read | 25,448 IOPS | 26,924 IOPS |
+| Sequential read / write | 3,676 / 408 MiB/s | 4,304 / 1,524 MiB/s |
+| GPU score | 12,128 | 11,755 |
+| `phys_footprint` about 45 s after vphoned | 5.8 GB | 7.9 GB |
+
+The two are not distinguishable in speed: other boots gave 5,005–5,241
+single-core and 11,567–15,885 GPU on `shm_open` and 5,094–5,141 and
+17,241–19,399 on the entry, and the sequential-write figure moved from 408 to
+2,151 MiB/s between entry runs. The footprint is the difference. The teardown
+of the `shm_open` guest showed where its extra goes: 7,937 MB, 5,576 MB once
+the bus's second mapping was unmapped, 348 MB after `hv_vm_destroy`.
+
+What was run on the entry, all on this Mac. The benchmark and footprint
+figures in this section were taken before the hand-off to the SEP worker
+became the bootstrap-name request, which changes only how the worker is
+spawned; on that build: the Makefile tests, the bundle build, and a cold
+boot, an in-process reboot and a DFU boot with the worker on
+`--ram-port com.vphone.hv.ram.<pid>.<random>`. On the rebased build
+(`restoretest`): the Makefile tests with upstream's `test-vsock-credit` and
+`test-usb`, the bundle build, a cold boot (vphoned in 19 s), a forced reboot
+in the same process with no IOSurface root leak and no panic, a snapshot save
+(109 s for a `ram.base` of 7.6 GB, against 17–23 s for the slimmed guest
+below; not timed on upstream) and load (answered in 15 s, guest uptime 126 s
+before and 130 s after, the worker on `--ram-port`, no `PSXSHM` or file DRAM
+open), and a DFU boot to `[dfu] ready for image upload`. The restore further
+down was not run again on that build.
+
+- Cold boot 12 times across the builds (vphoned in 7–9 s where timed), `lsof` with no `PSXSHM` and no
+  `.ram.anon`, the worker on `--ram-fd -1 --ram-port 1` (the registered-port
+  hand-off of that build) with one 8 GiB mapping and a 40 MB footprint. `setup.settle` settled, SpringBoard,
+  backboardd, keybagd and securityd up, the lock screen drew, apple.com
+  resolved, no new crash report, no panic.
+- Promotion of read-only cache pages (`VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE`
+  at an offset): 19 single 16 KiB holes of DRAM with the cache file mapped on
+  both sides.
+- A new machine from the template (`vm create --template`): first boot
+  answered, 17 s in all.
+- Guest reboot more than ten times (`system.reboot`, an in-process restart): vphoned
+  back in 19–21 s, a new worker each time on slot 1, which shows the slot is
+  restored.
+- A RAM snapshot saved from an entry guest (`snapshot.save`, 23 s) and loaded
+  (`boot --snapshot-load`): vphoned answered in 5 s with the guest's uptime
+  carried on, DRAM from `.ram.cow.*`, the worker on `--ram-fd 4`.
+- DFU: OpenAVB reached `[dfu] ready for image upload`. No restore was run.
+- `make test-snapshot`, `test-power-source`, `test-shadow-tlbi`,
+  `test-sep-mbox`, `test-code-copies`, `test-nvram-bank`, `test-qos` and
+  `test-blkio` passed. `BlkioVirtioTests` has a third mode that gives the bus
+  a second mapping and no descriptor; it reaches `vphone_pci_set_ram_shared`
+  and the window's new branch but cannot tell the two mappings apart. The
+  thread-sanitizer run of that test aborts in about one run in five on a race
+  in `vphone_pci_destroy` (`dev->u.blk.stop`), on the same line as before
+  this change.
+
+The balloon still works, later. `madvise(MADV_FREE_REUSABLE)` on 512 MiB of
+dirty memory took an `shm_open` mapping's footprint from 513 MB to 1 MB at
+once; on a tagged entry it stayed at 513 MB, the system's reusable count rose
+by 511 MB, and the footprint was 35 MB after 5 s and 1 MB after 10 s, once the
+pageout scan had taken the pages (this host is short of memory; on an idle
+one they may stay charged). In both the pages were gone when read again. It
+was not run in a guest: these machines have no balloon driver
+(`kernel-cfw-virtio_balloon` is not in their `PatchReceipt.plist`).
+
+What the entry exposed, now fixed: guest DRAM was not freed on an in-process
+restart. After two guest reboots `phys_footprint` read 16 GB on an 8 GiB
+guest, 5.7, 8.3 and 13.5 GB along the way. A trace of the teardown showed the
+entry's send right going from 1 to 0 and the footprint staying at 5,246 MB;
+with the ParavirtualizedGraphics device not created it fell to 19 MB at that
+line and the system got the memory back (free 484 to 3,845 MB, compressor
+13,241 to 10,132 MB). On `shm_open` the same teardown took the footprint to
+92 MB while the system's counters hardly moved (compressor 14,331 to
+14,155 MB, free 244 to 300 MB): the memory was kept there as well, charged to
+nobody. The entry did not add this leak, it bills it.
+
+The holder is one host IOSurface per session. `PGIOSurfaceHostDevice` makes a
+host IOSurface out of guest RAM address ranges for each surface the guest
+maps, so the surface holds the whole RAM object, and its dealloc does not
+release the ones still mapped; only `reset` does. A guest that reboots never
+unmaps its framebuffer (1179x2556), so that one stayed: `leaks` reported one
+`IOSurface` root leak per reboot, `vmmap` showed it as a 16 KiB region
+carrying 1.1–1.5 GB of swapped pages, and its retain count was 1 after
+everything else was gone and 0 after `reset`. The graphics helper processes
+(`com.apple.gpusw.ParavirtualizedGraphicsGPUTask`) map guest RAM too, but
+they exit with the device. `vphone_pg_destroy` now calls `reset` before it
+lets the device go (`vphone_hv_gpu.m`). With it, three guest reboots left the
+footprint where it was (5.9, 6.2, 6.3, 6.1 GB with a window; 5.6, 5.8, 5.8,
+6.2 GB headless) and `leaks` found none. The same function runs when a
+snapshot is saved from a guest that keeps running; after such a save the
+guest answered, the lock screen drew, and the snapshot loaded. This fix does
+not depend on the backing: the counters above show the same leak on
+`shm_open`, and on upstream `main` (file-backed, built as it is) `leaks`
+reported 0, 1 and 2 IOSurface root leaks after boot and two reboots while
+free disk space went from 41.1 to 36.8 to 32.1 GB; with the fix alone on top
+of `main` (`fix/hv-pg-iosurface-reboot-leak`) three reboots gave 0 each time
+and free disk space did not fall. No slowdown attributable to the fix was
+found. Timed by phase over two launches of each build in alternation, the
+guest's reset to the new session, where the added call runs, took 0–1 s on
+`main` and 1–2 s with the fix, and vphoned was connected 8–14 s after that on
+both. The time until vphoned's `device.info` answered within 5 s varies
+tenfold on `main` by itself: 618, 658, 75 and 56 s from the reboot request
+on `main`, 63, 461 and 119 s with the fix (a fourth was lost to the Mac
+sleeping). What makes one reboot slow was not isolated: two of the three
+slow ones had 5.6–5.9 million system-wide page-ins, the third no more than
+the fast ones.
+
+A soak on the entry (`ios2721`, the other 8 GiB guest running, 13–15 GB of
+swap in use) was cut by sleep and proves less than it first seemed: the Mac
+slept with its lid closed from 17:02 to 23:36, so the script's nine minutes
+were spread over six and a half hours. Over them `phys_footprint` went from
+6.3 to 7.5 GB and the process itself wrote 4 MB to disk (the kernel writes
+swap, which is not in that figure). Of its three `standard` runs (4,862, 957
+and 4,689 single-core), the slow one was taken in a two-second dark wake at
+20:39 and says nothing about the backing. Six runs on a fresh boot of the
+same guest, awake and on battery, from 60 s after vphoned answered, gave
+4,927, 4,745, 4,798, then 1,849, 1,719 and 1,581 (about 1.8 s each, GPU score
+unchanged) once the host's load average had gone from 7 to 10–13: the other
+guest was being started and ran at 105–170 % CPU, a media player at 113 %.
+
+To see whether the backing causes such runs, the entry and `shm_open`
+alternated on one guest: two builds, headless, three to five `standard` runs
+per boot starting 45 s after vphoned answered, no sleep during the runs.
+Single-core scores:
+
+| host | entry | `shm_open` |
+| --- | --- | --- |
+| quiet (6 runs each) | 4,440–5,262 | 4,967–5,231 |
+| a second 8 GiB guest idle, 19–20 GB of swap (6 runs each) | 4,752–5,001 | 4,615–5,039 |
+| 8 busy threads at the vCPU threads' QoS class, first run after boot | 1,791–3,084 (7 boots) | 1,102–4,147 (8 boots) |
+| the same, fourth and fifth run (8 runs each) | 4,753–4,846 | 4,676–4,836 |
+
+With the busy threads (load average 15–50) both backings start slow and are
+back by the fourth run; every part of the suite drops together (AES,
+SHA-256, STREAM, storage, GPU), and a slow run mostly coincides with over
+100,000 pages decompressed system-wide, a fast one with under 60,000. The
+slowest run was on `shm_open` (1,102, load average 50). The slow runs follow
+host CPU contention while the guest is still starting, on either backing; no
+difference between the backings was found at this sample size. The footprint
+in the first two rows was 5.8–6.7 GB on the entry and 8.2–9.7 GB on
+`shm_open`.
+Forcing the vCPU threads to background QoS (`VPHONE_HV_VCPU_QOS=background`)
+on a quiet host gave 401–601; `utility` changed nothing there. A window that
+is not on screen is not a cause: `ios2721` scored 4,441–4,732 with its window
+off screen. One boot of the entry under the busy threads returned an empty
+benchmark result three times (the error output was not kept); none of the 86
+runs after it failed, and the cause is not known.
+
+The six runs above were not reproduced. A settled guest benchmarked while a
+second 8 GiB guest boots (two boots of each backing, eight runs each during
+the second guest's boot) scored 4,589–4,890 on the entry and 4,710–4,849 on
+`shm_open`, and settled guests under the busy threads are in the table. What
+slowed those runs is not known. They were taken on battery with a window on
+screen; every run in the table was on AC power and headless.
+
+A restore on the entry, on the build with the bootstrap-name hand-off
+(`vm create --no-template`, 8 GiB, `ios2721` stopped): the DFU boot
+had the worker on `--ram-port` and neither `.ram.anon` nor `PSXSHM` open, the
+guest entered restore mode, and restored reported `Status: Restore Finished`
+about three minutes later. After `cfw install` (run once 50 GiB were free on
+the volume) the first boot answered vphoned in 10 s and had SpringBoard at
+40 s, with backboardd, keybagd and securityd up and no panic; a forced reboot
+in the same process came back with no IOSurface left. The footprint on that
+first boot was 8,863 MB, and 8.5–8.7 GB 90 s into the next boot, so the
+5.8–6.7 GB of the boots above (a slimmed template clone) is not a ceiling:
+this guest was built without a template and is not slimmed. On that second
+boot `vmmap` showed 16.3 GB of shared-memory mappings, 15.9 GB of it
+resident, against a physical footprint of 8.5 GB, which is the two mappings
+of DRAM charged once. `shm_open` on this guest is in "Against upstream on one
+guest" above. `standard`
+scored 4,228 single-core and 8,240 multi-core about 100 s into the first
+boot, and 3,759 / 12,132 and 4,714 / 14,678 on the second with `ios2721`
+running beside it; the multi-core figures are below the 17,241–19,399 of the
+entry runs above, on a different guest and host load.
+
+Not run: a guest larger than 8 GiB, a Mac with free memory, macOS 15.2 and
+26, the Launchpad launcher path, the Xcode test schemes, the balloon in a
+guest, and a restore on the rebased build.
+
+In XNU source (tag `xnu-12377.121.6`; this Mac runs `xnu-13432.41.4`, so
+lines may have moved): `pshm_truncate` creates the segment with
+`MAP_MEM_NAMED_CREATE` alone (`bsd/kern/posix_shm.c` L675–676), an internal
+object accounted by pmap; `MAP_MEM_LEDGER_TAGGED` bills the object to the
+creating task with no entitlement check (`osfmk/vm/vm_memory_entry.c`
+L1215–1217, L411–424) and its map entries turn pmap accounting off
+(`osfmk/vm/vm_map.c` L3735–3747); `phys_footprint` is documented as internal
+plus compressed plus IOKit, purgeable and page-table memory, with no external
+term (`osfmk/kern/task.c` L1255–1265); the pageout path sends internal pages
+to the compressor and external ones to their pager (`osfmk/vm/vm_pageout.c`
+L793–803, L4375–4381); a write fault on a file page reports it to the vnode
+pager as dirtied (`osfmk/vm/vm_fault.c` L7234–7235). Read by a delegate and
+not rechecked line by line: the footprint also orders idle-band kills and
+picks the target of pressure notifications, so it is not display-only on
+macOS, though the macOS config builds `memorystatus` without jetsam
+(`config/MASTER.arm64.MacOSX` L94, checked); what starts the file's
+write-back about every 30 s is not in open source (APFS); QEMU defaults to
+anonymous memory and documents file-backed RAM for huge pages, VM templating
+and persistent memory, with no warning against a disk file.
+
+To see it again: fill the Mac's memory until `sysctl vm.swapusage` shows the
+swap in use, boot a machine on a build with and without `622e782f`'s loop, and compare
+`vm benchmark`; `lsof -p <vphone-hv pid>` lists `.ram.anon…` in one case and
+`PSXSHM /vpr_…` in the other.
