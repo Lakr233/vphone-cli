@@ -215,8 +215,14 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > `system-launchdaemons-exp-visionos_nonfatal_services`. polarisd exits at once
 > on a VM ("Failed to register expert session"); with its panic-on-crash policy
 > intact, a freshly created visionOS 26.4 guest panicked at its first boot. The
-> patch keeps its identifier and stays off in every other preset; the UI
-> adapters stay opt-in. Details in `Research/Firmware/visionos_bringup.md`.
+> patch keeps its identifier and stays off in every other preset.
+> Details in `Research/Firmware/visionos_bringup.md`.
+
+> **visionOS preset: desktop on by default (2026-12-23, 3.3.2).** The preset also
+> turns on the display adapters and the desktop preferences (ForceNoBuddy and the
+> camera entry in PluginDenyList). Without them a new machine kept a black window.
+> No patch was added; `system-preferences-exp-visionos_skip_buddy` now also covers
+> PluginDenyList and visionOS 27.2.
 
 > **GLES signed depth clipping (2026-11-09).** `dyld-cfw-gles_depth_clip`
 > pairs GLES vertex-depth conversion with renderer viewport correction.
@@ -8033,13 +8039,20 @@ certification. See [the recipe, evidence and limitations](Firmware/visionos_brin
   in the existing VM. See [the environment follow-up](Firmware/visionos_environments.md)
   for ABI, request validation, reversal and runtime limits.
 - `system-preferences-exp-visionos_skip_buddy` supplies a System policy and a
-  one-shot UID 501 helper. It durably journals only mobile's original native
-  ForceNoBuddy Boolean/absence before applying it; opt-out restores that key.
+  one-shot UID 501 helper, which runs at every boot. It sets mobile's native
+  ForceNoBuddy and adds the headset camera plug-in to userexperiencemanagerd's
+  PluginDenyList, durably journals each original value or absence first and
+  reads the result back. When it changed one, it restarts userexperiencemanagerd
+  and SurfBoard, which had read the old value already; opt-out restores only these
+  keys. Gated to visionOS 26.4 or 27.2 on cloudOS 26.4 or 27.2.
 - `system-featureflags-exp-visionos_legacy_uxm` journals two UXM feature fields
   for a diagnostic legacy trial. Keep it off for native ClientSession users.
 
-All twelve choices are off in shipped presets. UI adapters are pinned to the
-26.4/26.4 pairing; the nonfatal policy is pinned to the 26.4 userland. GPU
+Since 3.3.2 the `visionos` preset turns on the virtual product, the UXM, HMD
+properties, presentable-owner and system-setter lookups, the windowless migration
+progress (27.2 only) and the desktop preferences, besides the nonfatal policy:
+without them a new machine shows a black window. The other choices are off in
+every shipped preset, and all are off in every other preset. GPU
 LC_BUILD_VERSION retargeting and the exact-pair OOL-port-array boot argument
 reuse the existing GPU install and boot-argument patch paths. No new kernel
 instruction patch is introduced.
