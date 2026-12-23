@@ -61,6 +61,7 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 
 | Page | Use it for |
 | --- | --- |
+| [Connect to This Mac](launchpad/usb-connection.md) | Showing a running VM in Finder and Xcode over USB |
 | [Launchpad Command Line](launchpad/launchpad-cli.md) | Driving Launchpad with `vphone-launchpad-cli` |
 | [Core Bundles and Local Builds](launchpad/core-bundles.md) | Binding machines to bundles, testing local builds |
 | [Bundle Integration](launchpad/bundle-integration.md) | What `VPhone.bundle` contains and how an app uses it |

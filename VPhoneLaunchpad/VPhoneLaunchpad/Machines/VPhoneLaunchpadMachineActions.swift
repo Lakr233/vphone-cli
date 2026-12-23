@@ -165,6 +165,8 @@ struct VPhoneLaunchpadMachineActions {
                     item(String(localized: "Stop"), key: ".", [.command, .shift]) { library.stop([machine]) },
                     // For a guest that hangs or ignores Stop.
                     item(String(localized: "Terminate")) { Task { await library.forceStop(machine.path) } },
+                    .separator(),
+                    connectItem(machine),
                 ]
             case .stopped:
                 items += [
@@ -218,6 +220,30 @@ struct VPhoneLaunchpadMachineActions {
             ]
         }
         return items
+    }
+
+    /// Connects the machine to this Mac over USB, or disconnects it. Not
+    /// available until the guest has started, nor with an older Core Bundle.
+    private func connectItem(_ machine: VPhoneLaunchpadMachine) -> NSMenuItem {
+        let state = model.usb.state(of: machine.path)
+        if state == .connected || state == .disconnecting {
+            return item(String(localized: "Disconnect from This Mac"), isEnabled: state == .connected) {
+                Task { await model.usb.disconnect(machine.path) }
+            }
+        }
+        let item = item(String(localized: "Connect to This Mac"), isEnabled: state == .disconnected) {
+            Task {
+                if await model.usb.connect(machine.path) == .needsClient {
+                    request(.usbClient(machine.path))
+                }
+            }
+        }
+        item.toolTip = switch state {
+        case .unsupported: VPhoneLaunchpadUSBConnections.unsupportedMessage
+        case let .unavailable(obstacle): obstacle?.message
+        default: nil
+        }
+        return item
     }
 
     private func maintenanceItems(_ machine: VPhoneLaunchpadMachine, isStopped: Bool) -> [NSMenuItem] {
