@@ -295,8 +295,12 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
     private let forwardList = VPhoneFormListView(visibleRows: 5, empty: String(localized: "No Port Forwards"))
     private lazy var forwardsSection = VPhoneFormSection([forwardList])
 
+    private var listsForwards = false
+
     private func updateForwards() {
         let hadRows = forwardList.rows.count
+        let isFirst = !listsForwards
+        listsForwards = true
         forwardList.rows = draft.forwards.map { [draft] forward in
             VPhoneFormRow(
                 VPhoneLaunchpadMachineSettingsDraft.forwardLabel(forward),
@@ -307,8 +311,8 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
                 ) { draft.removeForward(forward) },
             )
         }
-        // A new one is the last, which may be out of sight.
-        if forwardList.rows.count > hadRows, let added = forwardList.rows.last {
+        // An added one is the last, which may be out of sight.
+        if !isFirst, forwardList.rows.count > hadRows, let added = forwardList.rows.last {
             forwardList.reveal(added)
         }
     }

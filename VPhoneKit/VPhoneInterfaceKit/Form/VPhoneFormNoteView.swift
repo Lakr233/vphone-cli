@@ -135,6 +135,23 @@ public class VPhoneFormNoteView: NSView {
         needsLayout = true
     }
 
+    /// A text that fits its lines is copied from here.
+    override public func menu(for _: NSEvent) -> NSMenu? {
+        guard !message.text.isEmpty else { return nil }
+        let menu = NSMenu()
+        menu.addItem(withTitle: VPhoneFormWording.copy, action: #selector(copyText), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc private func copyText() {
+        Self.copy(message)
+    }
+
+    fileprivate static func copy(_ message: VPhoneFormMessage) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(message.whole, forType: .string)
+    }
+
     private func showText() {
         let text = attributed()
         if text != self.text {
@@ -290,8 +307,7 @@ private final class VPhoneMessageDetailView: NSView {
         scroll.width(Self.width)
         scroll.height(min(ceil(label.intrinsicContentSize.height), Self.maximumHeight))
         var buttons: [NSView] = [VPhoneSpacer(), VPhoneButton(VPhoneFormWording.copy) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(message.whole, forType: .string)
+            VPhoneFormNoteView.copy(message)
         }.small()]
         if let action = message.action {
             buttons.append(VPhoneButton(action.title, action: onAction).small())
