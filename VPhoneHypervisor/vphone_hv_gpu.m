@@ -227,7 +227,7 @@ static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev, id<MTLDevice> m
     dispatch_once(&detachOnce, ^{
         const char *why = "";
         if (!vphone_pg_enable_detach(objc_getClass("PGLocalTask"), mtl, &why))
-            fprintf(stderr, "[PG] WARNING: released graphics memory stays mapped: %s\n", why);
+            vphone_pg_warn_stays_mapped(why);
     });
 #endif
     /* _PGDevice initWithDescriptor: enables _supportsLarge{User,Kernel}Tasks whenever

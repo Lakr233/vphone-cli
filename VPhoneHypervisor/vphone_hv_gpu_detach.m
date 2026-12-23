@@ -5,6 +5,7 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
+#import <sys/sysctl.h>
 #import <unistd.h>
 
 #define VPHONE_PG_PAGE_SHIFT 14U
@@ -87,6 +88,16 @@ static bool has_method(Class cls, const char *name, const char *type) {
     return found && strcmp(found, type) == 0;
 }
 
+void vphone_pg_warn_stays_mapped(const char *why) {
+    char chip[64] = "unknown chip", version[32] = "?";
+    size_t size = sizeof(chip);
+    (void)sysctlbyname("machdep.cpu.brand_string", chip, &size, NULL, 0);
+    size = sizeof(version);
+    (void)sysctlbyname("kern.osproductversion", version, &size, NULL, 0);
+    fprintf(stderr, "[PG] WARNING: released graphics memory stays mapped (%s, macOS %s): %s. "
+                    "The GPU can overwrite guest memory.\n", chip, version, why);
+}
+
 /* -detachBacking waits until the GPU no longer uses the memory. After such a wait it often returns
  * NO and has detached nothing; the next call then succeeds, within a millisecond on an M1. The
  * framework ignores the result, so the pages would stay mapped, and attaching new ones would raise. */
@@ -95,7 +106,7 @@ static void finish_detach(id backing) {
         if ([backing detachBacking]) return;
         if (attempt >= 16U) usleep(1000);
     }
-    fprintf(stderr, "[PG] WARNING: released graphics memory stays mapped: the GPU does not let go of it\n");
+    vphone_pg_warn_stays_mapped("the GPU does not let go of it");
 }
 
 bool vphone_pg_finish_detach_on_discard(Class resource, const char *backing) {

@@ -50,14 +50,15 @@ host addresses of the pages.
   framework's own service.
 - Every class, method signature and variable is checked first. If one differs, if
   the framework brings its own method, or if the GPU cannot detach, nothing is
-  changed and the log has one `[PG] WARNING: released graphics memory stays mapped`
-  line. The guest is then not protected.
+  changed. The guest is then not protected, and the log says so once, with the chip
+  and macOS version: `[PG] WARNING: released graphics memory stays mapped`.
 
 | macOS | Framework read | Tests run | Guest run |
 | --- | --- | --- | --- |
 | 26.7.2 | yes | Apple M1 | Apple M1 |
+| 27.2 | signatures | Apple M4 | no |
 | 27.3 | yes | virtual Mac | no |
-| 15.2 to 26.6, 27.0 to 27.2 | no | no | no |
+| 15.2 to 26.6, 27.0, 27.1 | no | no | no |
 
 ## Measured
 

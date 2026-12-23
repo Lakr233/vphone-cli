@@ -24,3 +24,6 @@ bool vphone_pg_enable_detach(Class localTask, id device, const char **why);
 /* Makes -discard of a framework resource wait until the memory in this instance variable is
  * really detached. Part of the above, separate for its test. */
 bool vphone_pg_finish_detach_on_discard(Class resource, const char *backing);
+
+/* The log line for both cases in which the guest is not protected, with the chip and macOS version. */
+void vphone_pg_warn_stays_mapped(const char *why);
