@@ -8,8 +8,8 @@ nonisolated enum NewMachineFixtures {
         func image(_ name: String, _ file: String) -> String {
             #"{"name":"\#(name)","url":"\#(base)/\#(file)"}"#
         }
-        func pairing(_ system: String, _ version: String, _ build: String, _ device: String, own: String? = nil) -> String {
-            #"{"ios":\#(image("\(system) \(version)", "\(device)_\(version)_\(build)_Restore.ipsw")),"recommendedCloudOS":\#(image("cloudOS 26.4", "cloudos-26.4"))"#
+        func pairing(_ system: String, _ version: String, _ build: String, _ device: String, cloudOS: String = "26.4", own: String? = nil) -> String {
+            #"{"ios":\#(image("\(system) \(version)", "\(device)_\(version)_\(build)_Restore.ipsw")),"recommendedCloudOS":\#(image("cloudOS \(cloudOS)", "cloudos-\(cloudOS.prefix { $0 != " " })"))"#
                 + (own.map { #","matchingCloudOS":\#(image("cloudOS \($0)", "cloudos-\($0)"))"# } ?? "") + "}"
         }
         func device(_ type: String, _ name: String, _ family: String, _ pairings: [String]) -> String {
@@ -35,7 +35,7 @@ nonisolated enum NewMachineFixtures {
             device("HomeAccessory17,1", "Home Display", "homeView", [pairing("HomePod Software", "27.0", "24J350", "HomeAccessory17,1")]),
             device("HomeAccessory17,2", "Home Display Wall", "homeView", [pairing("HomePod Software", "27.0", "24J350", "HomeAccessory17,2")]),
             device("Watch7,18", "Apple Watch", "watch", [pairing("watchOS", "27.0", "24R350", "Watch7,18", own: "27.0")]),
-            device("RealityDevice14,1", "Apple Vision Pro", "vision", [pairing("visionOS", "27.0", "24M340", "RealityDevice14,1")]),
+            device("RealityDevice14,1", "Apple Vision Pro", "vision", [pairing("visionOS", "27.2.1", "24N124", "Apple_Vision_Pro", cloudOS: "27.2 (24B115)")]),
         ]
         let json = #"{"device":"iPhone17,3","pairings":[\#(phone.joined(separator: ","))],"devices":[\#(devices.joined(separator: ","))]}"#
         return try! JSONDecoder().decode(VPhoneLaunchpadFirmwareCatalog.self, from: Data(json.utf8))

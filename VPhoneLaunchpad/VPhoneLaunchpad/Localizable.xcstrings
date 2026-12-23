@@ -14233,36 +14233,36 @@
         }
       }
     },
-    "The kernelcache is rebuilt for this firmware, which asks for administrator access once." : {
+    "The kernelcache is rebuilt for this firmware. The first time, this can download about 1 GB more." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The kernelcache is rebuilt for this firmware, which asks for administrator access once."
+            "value" : "The kernelcache is rebuilt for this firmware. The first time, this can download about 1 GB more."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このファームウェア用に kernelcache を再構築するため、管理者権限が一度求められます。"
+            "value" : "このファームウェア用に kernelcache を再構築します。初回は約 1 GB を追加でダウンロードすることがあります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 펌웨어용으로 kernelcache를 다시 빌드하며, 이때 관리자 권한을 한 번 요청합니다."
+            "value" : "이 펌웨어용으로 kernelcache를 다시 빌드합니다. 처음에는 약 1GB를 추가로 다운로드할 수 있습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kernelcache được dựng lại cho firmware này, việc này yêu cầu quyền quản trị viên một lần."
+            "value" : "Kernelcache được dựng lại cho firmware này. Lần đầu có thể phải tải thêm khoảng 1 GB."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "会为此固件重新构建 kernelcache，需要请求一次管理员权限。"
+            "value" : "会为此固件重新构建 kernelcache。首次构建可能需要额外下载约 1 GB。"
           }
         }
       }

@@ -50,7 +50,7 @@ A kernel boots only in the layout Apple linked it with, and that layout comes fr
 | iOS 18.1 to 18.3.1 | 463.40.2 | macOS 15.1 (24B83) |
 | iOS 18.5 to 18.7.2 | 463.100.7 | macOS 15.6.1 (24G90) |
 | iOS 26.4 to 26.7, watchOS 26.4, HomePod 26.5 | 487.100.11 | macOS 26.5 (25F71) |
-| iOS 27.2 | 514.40.8 | macOS 27.2.1 (26B131) |
+| iOS 27.2, watchOS 27.2, visionOS 27.2 | 514.40.8 | macOS 27.2.1 (26B131) |
 
 When this Mac's own kmutil is that version, it is used. Otherwise the recovery image of that macOS (about 1 GB) is downloaded once from Apple's IPSW, and its kmutil and kernel collection builder are kept in `~/.vphone/kernelcache/kmutil/<version>` (a few MB); the image is deleted. Nothing is installed and no host setting changes. `VPHONE_KMUTIL_SSH`, another Mac that linked over ssh, is no longer used.
 

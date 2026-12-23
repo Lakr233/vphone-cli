@@ -169,7 +169,8 @@ public enum VPhoneFirmwareCatalog {
     /// downloads and links per release. They are listed beside the 26.4 beta, which
     /// stays the `recommendedCloudOS` of every pairing except iOS 27.0, 27.0.1, 27.2 and 27.3,
     /// which recommend the 27.2 entry: iOS 27 writes decmpfs type 16 files that only
-    /// the 27.2 kernel opens. The 26.4 beta needs no kernelcache rebuild,
+    /// the 27.2 kernel opens. Watches, visionOS 27.2 and HomePod Software 26.5
+    /// recommend their own release's entry too. The 26.4 beta needs no kernelcache rebuild,
     /// `standard` patches its kernel for 27.x, and `minimal` with `trusted-darwinos`
     /// loses Developer Mode on the 26.5 and 26.6 research board kernels. Launchpad picks the release's own one only for `minimal` on iOS 27 and
     /// later, which `fw prepare` refuses on a cloudOS 26 kernel
@@ -619,6 +620,15 @@ public enum VPhoneFirmwareCatalog {
         ]),
     ]
 
+    /// Apple Vision Pro releases, the ones a guest has shown its desktop on.
+    /// visionOS 27.2 boots cloudOS 27.2's research board kernel (24B115), rebuilt
+    /// with the vphone600 kexts; on cloudOS 26.4 it showed no picture.
+    static let visionReleases: [(devices: [String], releases: [(version: String, url: String)])] = [
+        (devices: ["RealityDevice14,1"], releases: [
+            ("27.2.1", "https://updates.cdn-apple.com/2026FallFCS/6dde6100-c105-462d-81cc-99bdbd84de8b/Apple_Vision_Pro_27.2.1_24N124_Restore.ipsw"),
+        ]),
+    ]
+
     /// iPhone XS Max releases, each paired with its own release's research board
     /// cloudOS: the 18.x kernelcache recipes rebuild that iOS 18 kernel with the
     /// cloudOS 26.1 vphone600 kexts. Kernel-first, linked by the kmutil of
@@ -747,7 +757,7 @@ public enum VPhoneFirmwareCatalog {
     public static func restoreBaseURL(for release: VPhoneOTARelease) -> String? {
         guard let device = VPhoneGuestDevice.named(release.productType) else { return nil }
         let base = device.otaRestoreBase ?? device
-        let releases = (iPhoneReleases + iPadReleases + tvReleases + homePodReleases + watchReleases).first { $0.devices.contains(base.productType) }?.releases
+        let releases = (iPhoneReleases + iPadReleases + tvReleases + homePodReleases + watchReleases + visionReleases).first { $0.devices.contains(base.productType) }?.releases
         return releases?.first { $0.version == release.baseVersion }?.url
     }
 
@@ -789,8 +799,9 @@ public enum VPhoneFirmwareCatalog {
     /// release uses. Cellular iPads have their own device entries (sharing IPSWs
     /// with their Wi-Fi twins except `iPad15,8`, which ships its own); an Apple TV
     /// gets cloudOS 26.4, the only kernel its TPRO compatibility patch covers; a
-    /// watch, and a HomePod of a release with one, gets the research board
-    /// cloudOS its kernelcache recipe covers, a HomePod otherwise cloudOS 26.4.
+    /// watch, and a HomePod or an Apple Vision Pro of a release with one, gets the
+    /// research board cloudOS its kernelcache recipe covers, a HomePod otherwise
+    /// cloudOS 26.4.
     /// OTA releases are merged with the device's native restores. A same-version
     /// OTA uses its base IPSW URL and a later one names the OTA itself.
     /// An OTA a Mac running `hostMacOS` cannot unpack is left out,
@@ -811,7 +822,7 @@ public enum VPhoneFirmwareCatalog {
         }
         guard guest.productType != VPhoneGuestDevice.iPhone17_3.productType else { return pairings }
         let otas = otaReleases.filter { $0.productType == guest.productType && $0.unpacks(onMacOS: hostMacOS) }
-        var releases = (iPhoneReleases + iPadReleases + tvReleases + homePodReleases + watchReleases).first { $0.devices.contains(guest.productType) }?.releases ?? []
+        var releases = (iPhoneReleases + iPadReleases + tvReleases + homePodReleases + watchReleases + visionReleases).first { $0.devices.contains(guest.productType) }?.releases ?? []
         releases += otas.compactMap { ota in
             guard let base = restoreBaseURL(for: ota) else { return nil }
             return (version: ota.version, url: ota.version == ota.baseVersion ? base : ota.url)
@@ -849,12 +860,18 @@ public enum VPhoneFirmwareCatalog {
         case .homePod: (homePodResearchBoardVersions.contains(version) ? researchBoardCloudOS(forVersion: version) : nil)
             ?? VPhoneCloudOSOption(name: "cloudOS 26.4", url: cloud264)
         case .watch: researchBoardCloudOS(forVersion: version) ?? recommendedCloudOS(forVersion: version)
-        case .iPhone, .iPad, .vision: recommendedCloudOS(forVersion: version)
+        case .vision: (visionResearchBoardVersions.contains(where: { version == $0 || version.hasPrefix("\($0).") }) ? researchBoardCloudOS(forVersion: version) : nil)
+            ?? recommendedCloudOS(forVersion: version)
+        case .iPhone, .iPad: recommendedCloudOS(forVersion: version)
         }
     }
 
     /// HomePod releases with a kernelcache recipe on their research board cloudOS.
     static let homePodResearchBoardVersions: Set<String> = ["26.5"]
+
+    /// visionOS releases, by major and minor version, that need their own release's
+    /// research board cloudOS. The others keep the cloudOS of the iPhone pairings.
+    static let visionResearchBoardVersions: Set<String> = ["27.2"]
 
     /// The cloudOS the iPhone pairings give a release of this version.
     static func recommendedCloudOS(forVersion version: String) -> VPhoneCloudOSOption {
@@ -978,7 +995,7 @@ public struct VPhoneFirmwareCatalogReport: Codable, Equatable, Sendable {
         public let productType: String
         /// The marketing name, such as `iPad mini (A17 Pro)`.
         public let name: String
-        /// `iPhone`, `iPad` or `appleTV`.
+        /// The guest's `VPhoneGuestDevice.Family`, such as `iPhone` or `vision`.
         public let family: String
         public let pairings: [Entry]
         /// `kernel-first` made Launchpad up to 2.17 ask for an ssh builder for

@@ -384,14 +384,18 @@ nonisolated struct VPhoneLaunchpadFirmwareCatalog: Decodable, Sendable {
             family == "homePod"
         }
 
+        var isVision: Bool {
+            family == "vision"
+        }
+
         /// These guests restore independently of the iOS setup workflow.
         var requiresStandaloneRestore: Bool {
-            isAppleTV || isHomePod || isHomeView || family == "vision"
+            isAppleTV || isHomePod || isHomeView || isVision
         }
 
         /// The system its IPSWs install.
         var osName: String {
-            if family == "vision" { return "visionOS" }
+            if isVision { return "visionOS" }
             return isHomeView ? "HomeView Software" : isHomePod ? "HomePod Software" : isWatch ? "watchOS" : isAppleTV ? "tvOS" : isPad ? "iPadOS" : "iOS"
         }
 

@@ -24,6 +24,7 @@ vphone-cli fw catalog
 | 研究主板 | `17,3_26.6_23G71` | `26.6-23G71` | 从 CLI 使用 standard 和 Minimal 预设，从 Launchpad 使用 standard 预设（2026-10-20）：转换设备树和 SEP、kernelcache 组合、恢复、CFW、启动、vphoned ping |
 | 研究主板 | `17,3_26.5_23F77` | `26.5-23F75` | 从 CLI 使用 standard 预设（2026-10-20）：GPU 驱动取自临时 cloudOS 恢复、kernelcache 组合、恢复、CFW、启动、vphoned ping |
 | 研究主板 | `17,3_26.4_23E246` | `26.4-23E244` | 从 CLI 使用 standard 预设（2026-10-20）：GPU 驱动取自临时 cloudOS 恢复、kernelcache 组合、恢复、CFW、启动、vphoned ping |
+| 研究主板 | `Apple_Vision_Pro_27.2.1_24N124` | `27.2-24B115` | 从 CLI 使用 `visionos` 预设（2026-12-23）：基于 cloudOS 27.2 内核的 kernelcache 组合、恢复、CFW、启动、vphoned；VM 窗口显示主视图，可在“设置”中点按和拖动滚动。在 cloudOS 26.4 上窗口没有画面 |
 | 研究主板 | `Watch7,18_27.2_24S116` | `27.2-24B115` | 从 Launchpad 的 CLI 使用 `watchos` 预设（2026-11-24）：基于 cloudOS 27.2 内核的手表 kernelcache 组合、恢复、CFW、启动、vphoned ping |
 | 研究主板 | `Watch7,18_26.4_23T240` | `26.4-23E244` | 从 CLI 和 Launchpad 使用 `watchos` 预设（2026-10-20）：手表 kernelcache 组合、恢复、启动、vphoned ping |
 | 研究主板 | `11,6_18.7.2_22H124` | `18.7.2-22H43` | 从 CLI 使用 Minimal 预设（2026-10-21）：GPU 驱动取自临时 cloudOS 恢复，iOS 18 kernelcache 组合通过 ssh 由 macOS 15.6.1 的 kmutil 链接、恢复、启动、vphoned ping；已检查屏幕、锁定屏幕、解锁和主屏幕手势。2026-12-23 又在 macOS 27.3.1 主机上检查：`vphone-cli` 自行获取 macOS 15.6.1 的 kmutil，不经 ssh 链接组合，恢复、启动、vphoned；已检查设置助理、“设置”和 Safari 浏览器 |
@@ -33,7 +34,7 @@ vphone-cli fw catalog
 
 ### 使用哪个 cloudOS
 
-除非有特别的理由，请使用 cloudOS 26.4 beta（`26.4-23E5207q`）。它是包含 `vphone600ap` 的最新 cloudOS，客户机的内核、SEP 和设备树都来自这一身份，而且除了 `vphone-cli` 之外不需要任何其他东西。例外：运行 iOS 27.0 及更高版本的 iPhone17,3 使用 cloudOS 27.2（`27.2-24B115`），因为 iOS 27 会写入 decmpfs `type 16`（LZ4）文件（例如 SplashBoard 快照），而 26.4 内核无法打开它们（`EIO`）。在 26.4 内核上创建的客户机必须重建才能读取这些文件。
+除非有特别的理由，请使用 cloudOS 26.4 beta（`26.4-23E5207q`）。它是包含 `vphone600ap` 的最新 cloudOS，客户机的内核、SEP 和设备树都来自这一身份，而且除了 `vphone-cli` 之外不需要任何其他东西。例外：运行 iOS 27.0 及更高版本的 iPhone17,3 使用 cloudOS 27.2（`27.2-24B115`），因为 iOS 27 会写入 decmpfs `type 16`（LZ4）文件（例如 SplashBoard 快照），而 26.4 内核无法打开它们（`EIO`）。运行 visionOS 27.2 的 Apple Vision Pro 也使用它，因为在 cloudOS 26.4 上窗口没有画面。在 26.4 内核上创建的客户机必须重建才能读取这些文件。
 
 之后的所有 cloudOS（2026-10-03 核查）都只列出 PCC 主板和 `vresearch101ap`：`SupportedProductTypes` 中已没有 `iPhone99,11`，也没有 `kernelcache.*.vphone600`、`sep-firmware.vphone600` 或 `DeviceTree.vphone600ap`。在这类 cloudOS 上由研究主板代替（Research Board 补丁集）：
 

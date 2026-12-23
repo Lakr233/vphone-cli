@@ -258,9 +258,10 @@ final class VPhoneLaunchpadNewMachineForm {
     }
 
     /// Whether `fw patch` rebuilds the kernelcache: on the release's own
-    /// cloudOS, and always for a watch, whose kexts no cloudOS kernelcache has.
+    /// cloudOS, always for a watch, whose kexts no cloudOS kernelcache has, and
+    /// for a Vision Pro, whose cloudOS has the research board only.
     var rebuildsKernelcache: Bool {
-        ownCloudOS != nil || !usesCustomSources && selectedGuest?.isWatch == true
+        ownCloudOS != nil || !usesCustomSources && (selectedGuest?.isWatch == true || selectedGuest?.isVision == true)
     }
 
     /// Custom IPSWs carry the guest identity in their manifest or file name.
@@ -400,10 +401,11 @@ final class VPhoneLaunchpadNewMachineForm {
         return String(localized: "\(cpu) cores, \(memoryMB / 1024) GB memory, \(diskSizeGB) GB disk, \(networkTitle)")
     }
 
-    /// Said where the firmware is chosen: `fw patch` then runs as root.
+    /// Said where the firmware is chosen: `fw kernelcache` fetches the kmutil
+    /// of the kernelcache's macOS once, unless this Mac has the same.
     var kernelcacheNote: String? {
         rebuildsKernelcache
-            ? String(localized: "The kernelcache is rebuilt for this firmware, which asks for administrator access once.")
+            ? String(localized: "The kernelcache is rebuilt for this firmware. The first time, this can download about 1 GB more.")
             : nil
     }
 
