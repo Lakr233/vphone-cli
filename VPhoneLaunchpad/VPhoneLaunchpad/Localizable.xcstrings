@@ -1921,6 +1921,40 @@
         }
       }
     },
+    "A restored app returns to the Home Screen after SpringBoard restarts." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A restored app returns to the Home Screen after SpringBoard restarts."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元した App は SpringBoard の再起動後にホーム画面に戻ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원된 앱은 SpringBoard가 재시동된 후 홈 화면에 다시 나타납니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ứng dụng được khôi phục sẽ trở lại Màn hình chính sau khi SpringBoard khởi động lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复的 App 会在 SpringBoard 重启后回到主屏幕。"
+          }
+        }
+      }
+    },
     "A snapshot with this name already exists." : {
       "localizations" : {
         "en" : {
@@ -2667,6 +2701,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apple TV 会保留所有文件、服务和 App。"
+          }
+        }
+      }
+    },
+    "An app by another developer, which is not part of vphone." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An app by another developer, which is not part of vphone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のデベロッパが提供する App で、vphone の一部ではありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 개발자가 만든 앱이며, vphone에 포함되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ứng dụng của nhà phát triển khác, không thuộc vphone."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由其他开发者提供的 App，不属于 vphone。"
           }
         }
       }
@@ -3852,40 +3920,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已连接"
-          }
-        }
-      }
-    },
-    "Connected over USB, %@ appears in Finder and Xcode like an iPhone on a cable. This needs an app by another developer, which is not part of vphone." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected over USB, %@ appears in Finder and Xcode like an iPhone on a cable. This needs an app by another developer, which is not part of vphone."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "USB で接続すると、%@ がケーブルで接続した iPhone のように Finder と Xcode に表示されます。これには別のデベロッパが提供する App が必要です。この App は vphone の一部ではありません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "USB로 연결하면 %@이(가) 케이블로 연결한 iPhone처럼 Finder와 Xcode에 나타납니다. 이 기능에는 다른 개발자가 만든 앱이 필요하며, 이 앱은 vphone에 포함되지 않습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Khi kết nối qua USB, %@ xuất hiện trong Finder và Xcode như một iPhone cắm cáp. Tính năng này cần một ứng dụng của nhà phát triển khác, không thuộc vphone."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通过 USB 连接后，%@ 会像用数据线连接的 iPhone 一样出现在访达和 Xcode 中。此功能需要一个由其他开发者提供的 App，它不属于 vphone。"
           }
         }
       }
@@ -6555,6 +6589,40 @@
         }
       }
     },
+    "Developer Tools" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Developer Tools"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デベロッパツール"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개발자 도구"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Công cụ dành cho nhà phát triển"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开发者工具"
+          }
+        }
+      }
+    },
     "Disconnect" : {
       "localizations" : {
         "en" : {
@@ -7507,40 +7575,6 @@
         }
       }
     },
-    "Developer Tools access" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Developer Tools access"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "デベロッパツールへのアクセス"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "개발자 도구 접근 권한"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quyền Công cụ dành cho nhà phát triển"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "开发者工具权限"
-          }
-        }
-      }
-    },
     "Device" : {
       "localizations" : {
         "en" : {
@@ -8014,40 +8048,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "作用"
-          }
-        }
-      }
-    },
-    "Error" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Error"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "エラー"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "오류"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lỗi"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "错误"
           }
         }
       }
@@ -11343,6 +11343,40 @@
         }
       }
     },
+    "It is installed for your user account and runs only while a machine is connected. Host Setup removes it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It is installed for your user account and runs only while a machine is connected. Host Setup removes it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お使いのユーザアカウント用にインストールされ、マシンの接続中だけ動作します。「ホスト設定」で削除できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 계정에만 설치되고 머신이 연결된 동안에만 실행됩니다. 호스트 설정에서 제거할 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Được cài cho tài khoản người dùng của bạn và chỉ chạy khi có máy đang kết nối. Có thể gỡ trong Thiết lập máy chủ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只为你的用户账户安装，仅在有虚拟机连接时运行，可在“主机设置”中移除。"
+          }
+        }
+      }
+    },
     "It is not an IPSW, or its BuildManifest cannot be read." : {
       "localizations" : {
         "en" : {
@@ -11713,40 +11747,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "种类"
-          }
-        }
-      }
-    },
-    "Launchpad downloads the app from its developer’s GitHub page, checks that the developer signed it and Apple notarized it, and installs it for your user account. It runs only while a machine is connected, and you can remove it in Host Setup." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Launchpad downloads the app from its developer’s GitHub page, checks that the developer signed it and Apple notarized it, and installs it for your user account. It runs only while a machine is connected, and you can remove it in Host Setup."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Launchpad はデベロッパの GitHub ページから App をダウンロードし、デベロッパの署名と Apple の公証を確認して、あなたのユーザアカウント用にインストールします。マシンの接続中にのみ動作し、「ホスト設定」で削除できます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Launchpad가 개발자의 GitHub 페이지에서 앱을 다운로드하고, 개발자의 서명과 Apple의 공증을 확인한 후 사용자 계정에 설치합니다. 머신이 연결된 동안에만 실행되며 호스트 설정에서 제거할 수 있습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Launchpad tải ứng dụng từ trang GitHub của nhà phát triển, kiểm tra chữ ký của nhà phát triển và chứng thực của Apple, rồi cài đặt cho tài khoản người dùng của bạn. Ứng dụng chỉ chạy khi có máy ảo đang kết nối và bạn có thể xóa trong Thiết lập máy chủ."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Launchpad 会从开发者的 GitHub 页面下载此 App，检查它是否由该开发者签名并经 Apple 公证，然后为你的用户账户安装。它仅在有虚拟机连接时运行，你可以在“主机设置”中移除它。"
           }
         }
       }
@@ -12533,6 +12533,40 @@
         }
       }
     },
+    "Not installed by Launchpad" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not installed by Launchpad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad ではインストールされていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad가 설치하지 않음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không do Launchpad cài đặt"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未由 Launchpad 安装"
+          }
+        }
+      }
+    },
     "Not needed" : {
       "localizations" : {
         "en" : {
@@ -13077,6 +13111,40 @@
         }
       }
     },
+    "Skipped: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skipped: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキップ済み: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "건너뜀: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã bỏ qua: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已跳过：%@"
+          }
+        }
+      }
+    },
     "Some of these patches are applied only by a restore, which erases the data." : {
       "localizations" : {
         "en" : {
@@ -13107,6 +13175,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "其中部分补丁只能通过恢复来应用，恢复会抹掉数据。"
+          }
+        }
+      }
+    },
+    "Start %@ to change these." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start %@ to change these."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更するには %@ を起動してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경하려면 %@을(를) 시작하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy khởi động %@ để thay đổi các mục này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动 %@ 后才能更改这些项。"
           }
         }
       }
@@ -13349,6 +13451,40 @@
         }
       }
     },
+    "The change takes effect when the guest restarts." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The change takes effect when the guest restarts."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更はゲストの再起動後に反映されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경 사항은 게스트를 재시동하면 적용됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thay đổi có hiệu lực khi máy khách khởi động lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改会在客户机重启后生效。"
+          }
+        }
+      }
+    },
     "The kernelcache is rebuilt for this firmware, which asks for administrator access once." : {
       "localizations" : {
         "en" : {
@@ -13447,6 +13583,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虚拟机已创建。"
+          }
+        }
+      }
+    },
+    "The machine's settings and Core Bundle are not part of the snapshot." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The machine's settings and Core Bundle are not part of the snapshot."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンの設定とコアバンドルはスナップショットに含まれません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신의 설정과 코어 번들은 스냅샷에 포함되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cài đặt và Bundle lõi của máy ảo không nằm trong ảnh chụp nhanh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快照不包含虚拟机的设置和核心 Bundle。"
           }
         }
       }
@@ -13583,6 +13753,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "客户机中的 App 要使用位置，还需要在客户机中打开定位服务。"
+          }
+        }
+      }
+    },
+    "Trimmed turns off about 140 services a research machine rarely needs. None turns them back on." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trimmed turns off about 140 services a research machine rarely needs. None turns them back on."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「削減済み」は研究用マシンではほとんど使わない約 140 のサービスをオフにし、「なし」はそれらをオンに戻します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정리됨은 연구용 머신에 거의 필요 없는 약 140개의 서비스를 끄고, 없음은 다시 켭니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cắt giảm sẽ tắt khoảng 140 dịch vụ mà máy nghiên cứu hiếm khi cần; Không có sẽ bật lại chúng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“精简”会关闭研究用虚拟机很少用到的约 140 个服务，“无”会重新打开它们。"
           }
         }
       }
@@ -18393,40 +18597,6 @@
         }
       }
     },
-    "Restart required" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Restart required"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "再起動が必要"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "재시동 필요"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cần khởi động lại"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需要重启"
-          }
-        }
-      }
-    },
     "Restore" : {
       "localizations" : {
         "en" : {
@@ -20019,40 +20189,6 @@
         }
       }
     },
-    "Skipped · %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Skipped · %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "スキップ済み · %@"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "건너뜀 · %@"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã bỏ qua · %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已跳过 · %@"
-          }
-        }
-      }
-    },
     "Slim System" : {
       "localizations" : {
         "en" : {
@@ -20289,40 +20425,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "启动"
-          }
-        }
-      }
-    },
-    "Start %@ to change these. They change the guest itself, through vphoned." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start %@ to change these. They change the guest itself, through vphoned."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "変更するには %@ を起動してください。これらは vphoned を通じてゲスト自体を変更します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "변경하려면 %@을(를) 시작하십시오. vphoned를 통해 게스트 자체를 변경합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hãy khởi động %@ để thay đổi các mục này. Chúng thay đổi chính máy khách, qua vphoned."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启动 %@ 后才能更改这些项。它们通过 vphoned 更改客户机本身。"
           }
         }
       }
@@ -23280,40 +23382,6 @@
         }
       }
     },
-    "The snapshot keeps the machine's disk, SEP storage and NVRAM as they are now. Its settings and Core Bundle are not part of it." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The snapshot keeps the machine's disk, SEP storage and NVRAM as they are now. Its settings and Core Bundle are not part of it."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "スナップショットには、マシンのディスク、SEP ストレージ、NVRAM が現在の状態で保存されます。設定とコアバンドルは含まれません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "스냅샷은 머신의 디스크, SEP 저장소 및 NVRAM을 현재 상태 그대로 보관합니다. 설정과 코어 번들은 포함되지 않습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ảnh chụp nhanh giữ ổ đĩa, bộ nhớ SEP và NVRAM của máy ảo ở trạng thái hiện tại. Cài đặt và Bundle lõi không nằm trong đó."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快照会保留虚拟机磁盘、SEP 存储和 NVRAM 的当前状态，不包含其设置和核心 Bundle。"
-          }
-        }
-      }
-    },
     "The snapshot's files are removed. The machine itself is not changed. This cannot be undone." : {
       "localizations" : {
         "en" : {
@@ -23344,40 +23412,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快照的文件将被移除，虚拟机本身不受影响。此操作无法撤销。"
-          }
-        }
-      }
-    },
-    "The template's setup boot removed these and kept a backup in the guest. A restored app returns to the Home Screen after SpringBoard restarts." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The template's setup boot removed these and kept a backup in the guest. A restored app returns to the Home Screen after SpringBoard restarts."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "テンプレートのセットアップ起動でこれらを削除し、ゲスト内にバックアップを残しました。復元した App は SpringBoard の再起動後にホーム画面に戻ります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "템플릿 설정 부팅에서 이 앱들을 제거하고 게스트에 백업을 남겼습니다. 복원된 앱은 SpringBoard가 재시동된 후 홈 화면에 다시 나타납니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lần khởi động thiết lập của mẫu đã gỡ các ứng dụng này và giữ bản sao lưu trong máy khách. Ứng dụng được khôi phục sẽ trở lại Màn hình chính sau khi SpringBoard khởi động lại."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模板的设置启动移除了这些 App，并在客户机中保留了备份。恢复的 App 会在 SpringBoard 重启后回到主屏幕。"
           }
         }
       }
@@ -23855,40 +23889,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "精简"
-          }
-        }
-      }
-    },
-    "Trimmed turns off about 140 launch daemons a research machine rarely needs; None turns back on only those it turned off. Either takes effect when the guest restarts." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trimmed turns off about 140 launch daemons a research machine rarely needs; None turns back on only those it turned off. Either takes effect when the guest restarts."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「削減済み」は研究用マシンではほとんど使わない約 140 の launch デーモンをオフにします。「なし」はそれでオフにしたものだけをオンに戻します。どちらもゲストの再起動後に反映されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "정리됨은 연구용 머신에 거의 필요 없는 약 140개의 launch 데몬을 끕니다. 없음은 정리됨이 끈 데몬만 다시 켭니다. 둘 다 게스트를 재시동하면 적용됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã cắt giảm sẽ tắt khoảng 140 launch daemon mà máy nghiên cứu hiếm khi cần; Không có chỉ bật lại những gì nó đã tắt. Cả hai có hiệu lực khi máy khách khởi động lại."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“精简”会关闭研究用虚拟机很少用到的约 140 个 launch 守护进程；“无”只重新打开由它关闭的那些。两者都在客户机重启后生效。"
           }
         }
       }

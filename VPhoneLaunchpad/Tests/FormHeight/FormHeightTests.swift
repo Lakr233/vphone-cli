@@ -52,6 +52,11 @@ final class FormHeightRun {
         await machineSettings()
         await patchSettings()
         await creating(creation)
+        await guestSystem()
+        await coreBundleInstall()
+        await usbClient()
+        await hostSetup()
+        await names()
 
         for failure in failures {
             print("FAIL \(failure)")

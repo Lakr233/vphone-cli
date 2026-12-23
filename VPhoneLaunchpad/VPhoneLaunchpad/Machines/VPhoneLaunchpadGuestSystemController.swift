@@ -40,7 +40,11 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
     init(model: VPhoneLaunchpadModel, machine: VPhoneLaunchpadMachinePath) {
         self.model = model
         self.machine = machine
-        super.init(title: String(localized: "\(machine.name) Guest System"), width: VPhoneLaunchpadSheetSize.width)
+        super.init(
+            title: String(localized: "\(machine.name) Guest System"),
+            width: VPhoneLaunchpadSheetSize.width,
+            keepsHeight: true,
+        )
     }
 
     private var library: VPhoneLaunchpadMachineLibrary {
@@ -59,19 +63,10 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
     override func viewDidLoad() {
         super.viewDidLoad()
         install(
-            content: VPhoneFormView([stoppedSection, failureSection, servicesSection, appsSection])
-                .fittingContent(limit: VPhoneLaunchpadSheetSize.tall - VPhoneLaunchpadSheetSize.chrome),
+            content: VPhoneFormView([servicesSection, appsSection])
+                .fittingContent(limit: VPhoneLaunchpadSheetSize.maximum - VPhoneLaunchpadSheetSize.chrome),
             actions: [VPhoneButton(String(localized: "Done")) { [weak self] in self?.dismissSheet() }.asDefault()],
         )
-        observe { controller in
-            let isRunning = controller.isRunning
-            let error = controller.guest.loadError
-            controller.failureLabel.label.text = error ?? ""
-            controller.stoppedSection.isHidden = isRunning
-            controller.failureSection.isHidden = !isRunning || error == nil
-            controller.servicesSection.isHidden = !isRunning || error != nil
-            controller.appsSection.isHidden = !isRunning || error != nil
-        }
         observe { $0.updateServices() }
         observe { $0.updateApps() }
         task(id: { [weak self] in self?.isRunning ?? false }) { [weak self] in
@@ -87,63 +82,31 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
         restartTask?.cancel()
     }
 
-    // MARK: - Unavailable
-
-    private lazy var stoppedSection = VPhoneFormSection([VPhoneFormRow(content: Self.note(
-        "info.circle",
-        String(localized: "Start \(machine.name) to change these. They change the guest itself, through vphoned."),
-    ))])
-
-    private let failureLabel = VPhoneLaunchpadGuestSystemController.note("exclamationmark.triangle", selectable: true)
-
-    private lazy var failureSection = VPhoneFormSection([
-        VPhoneFormRow(content: failureLabel),
-        VPhoneFormRow(content: VPhoneStackView.horizontal([
-            VPhoneSpacer(),
-            VPhoneButton(String(localized: "Try Again")) { [weak self] in
-                Task { await self?.load() }
-            },
-        ])),
-    ])
-
-    /// A symbol and wrapped text, in the secondary color.
-    private static func note(_ symbol: String, _ text: String = "", selectable: Bool = false) -> VPhoneIconLabel {
-        VPhoneIconLabel(
-            icon: VPhoneSymbolView(symbol, color: .secondaryLabelColor),
-            label: VPhoneLabel.wrapping(text, .secondary, selectable: selectable),
-        )
+    /// What stands in a control's place while there is nothing to show in it.
+    private var placeholder: String {
+        isRunning && guest.loadError == nil ? String(localized: "Loading…") : String(localized: "Unavailable")
     }
 
-    /// A small spinner in the middle of a row, until the guest answers.
-    private static func loadingRow() -> VPhoneFormRow {
-        let content = NSView()
-        content.embedCentered(NSProgressIndicator.spinner(.small))
-        return VPhoneFormRow(content: content)
+    private var isAvailable: Bool {
+        isRunning && guest.loadError == nil
     }
 
     // MARK: - Services
 
-    private let servicesLoadingRow = VPhoneLaunchpadGuestSystemController.loadingRow()
-
-    private lazy var profilePopUp = VPhonePopUp(
+    private static var profiles: [(String, String)] {
         [
             ("trimmed", String(localized: "Trimmed")),
             ("none", String(localized: "None")),
-        ],
-    ) { [guest] in guest.chosenProfile = $0 }
+        ]
+    }
+
+    private lazy var profilePopUp = VPhonePopUp<String> { [guest] in guest.chosenProfile = $0 }
 
     private lazy var profileRow: VPhoneFormRow = {
         let title = String(localized: "Service Profile")
         profilePopUp.setAccessibilityLabel(title)
         return VPhoneFormRow(title, profilePopUp)
     }()
-
-    private let restartNotice = VPhoneIconLabel(
-        symbol: "arrow.clockwise",
-        color: .warningText,
-        text: String(localized: "Restart required"),
-        .system(12, color: .warningText),
-    )
 
     private lazy var restartButton = VPhoneButton(String(localized: "Restart Guest")) { [weak self] in
         self?.restartTask = Task { await self?.restartGuest() }
@@ -153,34 +116,47 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
         Task { await self?.applyProfile() }
     }
 
-    private lazy var applyRow = VPhoneFormRow(content: VPhoneStackView.horizontal([
-        restartNotice, VPhoneSpacer(), restartButton, applyButton,
-    ]))
-
     private lazy var servicesSection = VPhoneFormSection(
         String(localized: "Services"),
-        [servicesLoadingRow, profileRow, applyRow],
+        footer: String(localized: "Trimmed turns off about 140 services a research machine rarely needs. None turns them back on."),
+        footerLines: 2,
+        [profileRow, VPhoneFormRow(content: VPhoneStackView.horizontal([VPhoneSpacer(), restartButton, applyButton]))],
     )
 
     private func updateServices() {
-        let profile = guest.profile
-        servicesLoadingRow.isHidden = profile != nil
-        profileRow.isHidden = profile == nil
-        applyRow.isHidden = profile == nil
-        profilePopUp.selected = guest.chosenProfile
-        restartNotice.isHidden = !guest.needsRestart
-        restartButton.isHidden = !guest.needsRestart
-        restartButton.isEnabled = !guest.isWorking
+        let profile = isAvailable ? guest.profile : nil
+        profileRow.isEnabled = profile != nil
+        if profile == nil {
+            profilePopUp.showOnly(placeholder)
+        } else {
+            profilePopUp.setOptions(Self.profiles)
+            profilePopUp.selected = guest.chosenProfile
+        }
+        restartButton.isEnabled = profile != nil && !guest.isWorking && guest.needsRestart
         applyButton.isEnabled = !guest.isWorking && profile?.canApply(guest.chosenProfile) == true
+        servicesSection.message = servicesMessage
+    }
 
-        var notes = [String(localized: "Trimmed turns off about 140 launch daemons a research machine rarely needs; None turns back on only those it turned off. Either takes effect when the guest restarts.")]
-        if profile?.supported == false {
-            notes.append(String(localized: "This iOS version has no trimmed list."))
+    /// Why nothing can be changed, else what the last change did and whether
+    /// the guest still has to take it on.
+    private var servicesMessage: VPhoneFormMessage? {
+        guard isRunning else {
+            return VPhoneFormMessage(String(localized: "Start \(machine.name) to change these."))
         }
-        if let note = guest.profileNote {
-            notes.append(note)
+        if let error = guest.loadError {
+            var message = VPhoneFormMessage(error, color: .errorText)
+            message.action = (String(localized: "Try Again"), { [weak self] in
+                Task { await self?.load() }
+            })
+            return message
         }
-        servicesSection.footer = notes.joined(separator: "\n")
+        guard guest.profile != nil else { return nil }
+        if guest.needsRestart, !guest.isRestarting {
+            return .warning(String(localized: "The change takes effect when the guest restarts."), note: guest.profileNote)
+        }
+        return (guest.profileNote ?? (guest.profile?.supported == false
+                ? String(localized: "This iOS version has no trimmed list.")
+                : nil)).map { VPhoneFormMessage($0) }
     }
 
     // MARK: - Apps
@@ -191,8 +167,14 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
         Task { await self?.restoreApps() }
     }
 
-    private lazy var restoreRow = VPhoneFormRow(content: VPhoneStackView.horizontal([VPhoneSpacer(), restoreButton]))
-    private lazy var appsSection = VPhoneFormSection(String(localized: "Removed System Apps"))
+    private let restoredNote = String(localized: "A restored app returns to the Home Screen after SpringBoard restarts.")
+    private let appList = VPhoneFormListView(visibleRows: 5)
+    private lazy var appsSection = VPhoneFormSection(
+        String(localized: "Removed System Apps"),
+        footer: restoredNote,
+        footerLines: 2,
+        [appList, VPhoneFormRow(content: VPhoneStackView.horizontal([VPhoneSpacer(), restoreButton]))],
+    )
 
     /// The apps the rows are for.
     private var listedApps: [VPhoneLaunchpadRemovedApp]?
@@ -200,15 +182,7 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
     private func listApps(_ apps: [VPhoneLaunchpadRemovedApp]?) {
         listedApps = apps
         appCheckboxes = [:]
-        guard let apps else {
-            appsSection.rows = [Self.loadingRow()]
-            return
-        }
-        guard !apps.isEmpty else {
-            appsSection.rows = [VPhoneFormRow.text(String(localized: "No system app was removed."))]
-            return
-        }
-        let rows = apps.map { app in
+        appList.rows = (apps ?? []).map { app in
             let checkbox = VPhoneCheckbox(app.name) { [guest] isOn in
                 if isOn {
                     guest.selectedApps.insert(app.id)
@@ -224,23 +198,24 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
                 VPhoneLabel(app.id, .caption, truncation: .byTruncatingMiddle),
             ]))
         }
-        appsSection.rows = rows + [restoreRow]
     }
 
     private func updateApps() {
-        if guest.removedApps != listedApps || appsSection.rows.isEmpty {
-            listApps(guest.removedApps)
+        let apps = isAvailable ? guest.removedApps : nil
+        if apps != listedApps {
+            listApps(apps)
         }
+        appList.empty = apps == nil ? placeholder : String(localized: "No system app was removed.")
         for (id, checkbox) in appCheckboxes {
             checkbox.isOn = guest.selectedApps.contains(id)
         }
-        restoreButton.isEnabled = !guest.isWorking && !guest.selectedApps.isEmpty
-
-        var notes = [String(localized: "The template's setup boot removed these and kept a backup in the guest. A restored app returns to the Home Screen after SpringBoard restarts.")]
-        if let note = guest.appsNote {
-            notes.append(note)
+        restoreButton.isEnabled = !guest.isWorking && apps?.contains { guest.selectedApps.contains($0.id) } == true
+        appsSection.message = nil
+        if isAvailable, let note = guest.appsNote {
+            var message = VPhoneFormMessage(note)
+            message.note = restoredNote
+            appsSection.message = message
         }
-        appsSection.footer = notes.joined(separator: "\n")
     }
 
     // MARK: - Calls
@@ -307,6 +282,8 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
     private func restartGuest() async {
         guest.isWorking = true
         defer { guest.isWorking = false }
+        guest.isRestarting = true
+        defer { guest.isRestarting = false }
         let waiting = await VPhoneLaunchpadPendingRestart(boot: library.guestBoot(machine))
         do {
             _ = try await library.guestCall(machine, "system.reboot", ["force": true], timeout: 30)
@@ -356,7 +333,7 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
 
 /// What the guest last said, and what is chosen but not applied yet.
 @Observable
-private final class VPhoneLaunchpadGuestSystem {
+final class VPhoneLaunchpadGuestSystem {
     var profile: VPhoneLaunchpadServiceProfile?
     /// A change the guest takes on only when it restarts, kept by the library
     /// until it has (`VPhoneLaunchpadPendingRestart`).
@@ -366,6 +343,8 @@ private final class VPhoneLaunchpadGuestSystem {
     var selectedApps: Set<String> = []
     var loadError: String?
     var isWorking = false
+    /// While the note says how the restart goes.
+    var isRestarting = false
     /// What the last change did, under its section.
     var profileNote: String?
     var appsNote: String?

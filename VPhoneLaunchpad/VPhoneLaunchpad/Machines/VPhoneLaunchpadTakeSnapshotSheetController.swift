@@ -24,12 +24,15 @@ final class VPhoneLaunchpadTakeSnapshotSheetController: VPhoneSheetController {
             look: .formRow,
         )
         nameField.setAccessibilityLabel(label)
-        nameSection = VPhoneFormSection([VPhoneFormRow(content: VPhoneStackView.horizontal([
-            VPhoneLabel(label).fixedWidth(), nameField,
-        ]))])
+        nameSection = VPhoneFormSection(
+            [VPhoneFormRow(content: VPhoneStackView.horizontal([VPhoneLabel(label).fixedWidth(), nameField]))],
+            footer: String(localized: "Use letters, numbers, periods, hyphens, and underscores."),
+            footerLines: 1,
+        )
         super.init(
             title: String(localized: "Take Snapshot of \(machine.name)"),
             width: VPhoneLaunchpadSheetSize.width,
+            keepsHeight: true,
         )
     }
 
@@ -49,7 +52,7 @@ final class VPhoneLaunchpadTakeSnapshotSheetController: VPhoneSheetController {
                 alignment: .firstBaseline,
                 [VPhoneLabel(note).fixedWidth(), noteField],
             ))],
-            footer: String(localized: "The snapshot keeps the machine's disk, SEP storage and NVRAM as they are now. Its settings and Core Bundle are not part of it."),
+            footer: String(localized: "The machine's settings and Core Bundle are not part of the snapshot."),
         )
         install(
             content: VPhoneFormView([nameSection, noteSection])
@@ -65,20 +68,19 @@ final class VPhoneLaunchpadTakeSnapshotSheetController: VPhoneSheetController {
     private func updateName() {
         let name = nameField.text
         let isTaken = taken.contains(name)
-        nameSection.footer = isTaken
-            ? String(localized: "A snapshot with this name already exists.")
-            : String(localized: "Use letters, numbers, periods, hyphens, and underscores.")
-        nameSection.footerColor = isTaken ? .errorText : .secondaryLabelColor
+        nameSection.message = isTaken
+            ? VPhoneFormMessage(String(localized: "A snapshot with this name already exists."), color: .errorText)
+            : nil
         confirmButton.isEnabled = VPhoneLaunchpadNames.isValidMachineName(name) && !isTaken
     }
 }
 
 // MARK: - Note
 
-/// A field two lines tall that grows to four as its text wraps, then
-/// scrolls. Return is the sheet's default button and Option-Return a new line.
+/// A field three lines tall, which scrolls when its text needs more. Return is
+/// the sheet's default button and Option-Return a new line.
 private final class VPhoneLaunchpadNoteField: NSTextField {
-    private static let lines: ClosedRange<CGFloat> = 2 ... 4
+    private static let lines: CGFloat = 3
 
     init(placeholder: String) {
         super.init(frame: .zero)
@@ -105,29 +107,8 @@ private final class VPhoneLaunchpadNoteField: NSTextField {
     }
 
     override var intrinsicContentSize: NSSize {
-        guard let cell, let font else { return super.intrinsicContentSize }
+        guard let font else { return super.intrinsicContentSize }
         let line = ceil(font.ascender - font.descender + font.leading)
-        let width = bounds.width > 0 ? bounds.width : .greatestFiniteMagnitude
-        let text = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height
-        return NSSize(
-            width: NSView.noIntrinsicMetric,
-            height: min(max(text, line * Self.lines.lowerBound), line * Self.lines.upperBound),
-        )
-    }
-
-    override func textDidChange(_ notification: Notification) {
-        super.textDidChange(notification)
-        // Reading the value hands the cell the text being typed, which it
-        // measures.
-        _ = stringValue
-        invalidateIntrinsicContentSize()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        let isNewWidth = newSize.width != frame.width
-        super.setFrameSize(newSize)
-        if isNewWidth {
-            invalidateIntrinsicContentSize()
-        }
+        return NSSize(width: NSView.noIntrinsicMetric, height: line * Self.lines)
     }
 }
