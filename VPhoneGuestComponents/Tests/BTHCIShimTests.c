@@ -412,6 +412,45 @@ static void notBluetoothd(void) {
     CHECK(stat(vphoneSocketPath, &info) != 0);
 }
 
+static volatile int mutexPairSink;
+
+static __attribute__((noinline)) void sampleMutexPair(pthread_mutex_t *m) {
+    pthread_mutex_lock(m);
+    pthread_mutex_unlock(m);
+    mutexPairSink = 1;
+}
+
+static void stubTargetTests(void) {
+    pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    sampleMutexPair(&m);
+    pthread_mutex_destroy(&m);
+
+    const struct mach_header_64 *header =
+        (const struct mach_header_64 *)_dyld_get_image_header(0);
+    intptr_t slide = _dyld_get_image_vmaddr_slide(0);
+    const uint32_t *insns =
+        (const uint32_t *)ptrauth_strip((const void *)sampleMutexPair,
+                                        ptrauth_key_function_pointer);
+    uint64_t baseUnslid = (uint64_t)(uintptr_t)insns - (uint64_t)slide;
+    uint64_t targets[2] = {0, 0};
+    int found = 0;
+    for (int i = 0; i < 24 && found < 2; i++) {
+        uint32_t w = insns[i];
+        if ((w & 0xfc000000u) != 0x94000000u)
+            continue;
+        uint32_t imm26 = w & 0x03ffffffu;
+        int64_t signedImm = (int64_t)(imm26 ^ 0x02000000u) - 0x02000000;
+        targets[found++] = baseUnslid + (uint64_t)i * 4 + (uint64_t)(signedImm * 4);
+    }
+    CHECK(found == 2);
+    CHECK(vphoneCallTargetsSymbol(header, slide, targets[0], "pthread_mutex_lock") == 1);
+    CHECK(vphoneCallTargetsSymbol(header, slide, targets[1], "pthread_mutex_unlock") == 1);
+    CHECK(vphoneCallTargetsSymbol(header, slide, targets[0], "pthread_mutex_unlock") == 0);
+    CHECK(vphoneCallTargetsSymbol(header, slide, targets[1], "pthread_mutex_lock") == 0);
+    CHECK(vphoneCallTargetsSymbol(header, slide, 0, "pthread_mutex_lock") == 0);
+    CHECK(vphoneCallTargetsSymbol(header, slide, baseUnslid, "pthread_mutex_lock") == 0);
+}
+
 int main(void) {
     notBluetoothd();
     vphoneStackLock = stubStackLock;
@@ -427,6 +466,7 @@ int main(void) {
     bindFailure();
     aclAndLmp();
     invalidAfterDestroy();
+    stubTargetTests();
     if (failures) {
         fprintf(stderr, "%d checks failed\n", failures);
         return 1;

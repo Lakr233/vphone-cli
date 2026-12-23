@@ -100,7 +100,7 @@ static vsock_conn_t *setup_conn(uint32_t initial) {
 
 static void teardown_conn(vsock_conn_t *c) {
     mock_write_active = false;
-    vphone_pci_int_vsock_close_conn_locked(c);
+    vphone_pci_int_vsock_close_conn_locked(c, NULL);
     pthread_mutex_destroy(&dev.lock);
 }
 
@@ -110,7 +110,7 @@ static void send_tx(uint16_t op, uint32_t bytes) {
     post(&dev.vqs[1], 1024, (uint32_t)sizeof(*hdr) + bytes, 0);
     pending_irq_t irqs[2];
     uint32_t nirq = 0;
-    vphone_pci_int_vsock_handle_tx_locked(&dev, irqs, &nirq, 2);
+    vphone_pci_int_vsock_handle_tx_locked(&dev, irqs, &nirq, 2, NULL, NULL, 0U);
 }
 
 static void check_credit(bool buffered, uint16_t op, uint32_t bytes, uint32_t initial) {
@@ -242,12 +242,12 @@ static void expect_peer_pkt(struct peer_queue *q, unsigned index, uint16_t op, c
 static void send_peer_tx(struct peer_queue *q, uint16_t op, uint32_t alloc, uint32_t fwd) {
     pthread_mutex_lock(&dev.lock);
     struct virtio_vsock_hdr hdr = {3, 2, 1339, 40000, op == VSOCK_OP_RW ? 1U : 0U,
-                                   VSOCK_STREAM, op, 0, alloc, fwd};
+                                   VSOCK_STREAM, op, op == VSOCK_OP_SHUT ? 2U : 0U, alloc, fwd};
     memcpy(q->data[q->avail], &hdr, sizeof(hdr));
     q->data[q->avail++][sizeof(hdr)] = 'T';
     pending_irq_t irqs[4];
     uint32_t nirq = 0;
-    vphone_pci_int_vsock_handle_tx_locked(&dev, irqs, &nirq, 4);
+    vphone_pci_int_vsock_handle_tx_locked(&dev, irqs, &nirq, 4, NULL, NULL, 0U);
     assert(q->used == q->avail);
     pthread_mutex_unlock(&dev.lock);
 }
@@ -320,11 +320,12 @@ static void check_peer_credit_worker(uint16_t update, uint32_t base) {
     send_peer_tx(&queues[1], update, WINDOW, base + WINDOW);
     expect_peer_pkt(&queues[0], 2, VSOCK_OP_RW, frames + 50, sizeof(frames) - 50);
 
-    send_peer_tx(&queues[1], VSOCK_OP_RW, 0, base + WINDOW + 53);
+    uint16_t tail_op = (update == VSOCK_OP_SHUT) ? VSOCK_OP_SHUT : VSOCK_OP_RW;
+    send_peer_tx(&queues[1], tail_op, 0, base + WINDOW + 53);
     assert(write(pair[1], frames, 1) == 1);
     expect_peer_pkt(&queues[0], 3, VSOCK_OP_CRED_REQ, NULL, 0);
 
-    send_peer_tx(&queues[1], VSOCK_OP_RW, 1, base + WINDOW + 53);
+    send_peer_tx(&queues[1], tail_op, 1, base + WINDOW + 53);
     expect_peer_pkt(&queues[0], 4, VSOCK_OP_RW, frames, 1);
 
     pthread_mutex_lock(&dev.lock);
@@ -333,8 +334,10 @@ static void check_peer_credit_worker(uint16_t update, uint32_t base) {
     pthread_mutex_unlock(&dev.lock);
     pthread_join(worker, NULL);
     pthread_mutex_lock(&dev.lock);
-    vphone_pci_int_vsock_close_conn_locked(&dev.u.vsock.conns[0]);
+    vsock_credit_log_t close_log;
+    bool logged = vphone_pci_int_vsock_close_conn_locked(&dev.u.vsock.conns[0], &close_log);
     pthread_mutex_unlock(&dev.lock);
+    assert(logged && close_log.credit_requests >= 2U && close_log.piggyback_updates >= 1U);
     close(dev.u.vsock.wakeup_pipe[0]);
     close(dev.u.vsock.wakeup_pipe[1]);
     close(pair[1]);
@@ -357,5 +360,6 @@ int main(void) {
     check_write_failure_rst(UINT32_MAX - 8U, 17U, 5U);
     check_peer_credit_worker(VSOCK_OP_RW, 0);
     check_peer_credit_worker(VSOCK_OP_CRED_UPD, UINT32_MAX - 100);
+    check_peer_credit_worker(VSOCK_OP_SHUT, 0);
     puts("VSOCK credit recovery passed");
 }
