@@ -118,11 +118,10 @@ struct BundleSnapshotsTests {
         let fd = open(bundle.url.appendingPathComponent("SEPStorage").path, O_RDONLY)
         #expect(fd >= 0)
         defer { close(fd) }
-        let running = VPhoneBundleActivityError.running(name: "vm", pids: [getpid()])
-        #expect(throws: running) {
+        expectHeldByThisProcess("vm") {
             try VPhoneMachineSnapshots.create("during", of: bundle)
         }
-        #expect(throws: running) {
+        expectHeldByThisProcess("vm") {
             try VPhoneMachineSnapshots.revert(to: "before", of: bundle)
         }
         #expect(try VPhoneMachineSnapshots.list(of: bundle).map(\.name) == ["before"])
