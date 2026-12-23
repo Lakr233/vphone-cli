@@ -150,7 +150,7 @@ returns (`+0x5044` in iOS 27.2). Files itself opens as usual. The program is now
 lowered on disk (`system-diskarbitrationd-cfw-arm64e_x1`), as `fsck` and `mount`
 have been since the first X1 guests, so launchd has nothing to lower in it.
 
-26 X1 programs of iOS 27.2 for iPhone19,4 import `fork` or `vfork`, vphone's four
+26 X1 programs of iOS 27.2 for iPhone19,4 import `fork` or `vfork`, vphone's three
 backup copies included. Apart from `fsck`, `mount` and diskarbitrationd none has
 been seen failing, and importing it does not mean that a program uses it:
 
