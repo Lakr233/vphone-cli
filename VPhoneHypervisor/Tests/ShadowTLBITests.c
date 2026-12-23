@@ -983,14 +983,15 @@ static bool flush_covers(uint8_t kind, uint64_t flushed, uint64_t va, bool share
 
 /* A table that leaves the shadow takes all its pages along, not only the one that the CPU was looking for.
  * CPU 0 is in a call that took `page` away when CPU 1 carries the removal of the whole table and stops before
- * its flush: with a call for the table, with a call for another page of it, or by draining the ring. */
+ * its flush: with a call for the table, with a call for another page of it, or by draining the ring. No second
+ * CPU is needed when one call names both pages (SAME_CALL). */
 static void test_removed_table_owes_all_its_pages(uint8_t *ram, vphone_shadow_t *sh) {
     vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
     uint64_t l1 = k_dram_base + 0x360000ULL, l2 = k_dram_base + 0x364000ULL, l3 = k_dram_base + 0x368000ULL;
     uint64_t data_p = k_dram_base + 0x36c000ULL, page = 5ULL * VPHONE_PAGE_SZ, other = 9ULL * VPHONE_PAGE_SZ;
     write_guest_pte(ram, l1, 0U, l2 | 3ULL);
     vphone_hv_ap_cpu_t *cpu0 = running_cpu(0U, sh, l1), *cpu1 = running_cpu(1U, sh, l1);
-    enum { TABLE_CALL, PAGE_CALL, DRAIN, NWAYS };
+    enum { TABLE_CALL, PAGE_CALL, DRAIN, SAME_CALL, NWAYS };
     uint32_t missed = 0U;
 
     for (uint32_t shared = 0U; shared < 2U; shared++) {
@@ -1008,29 +1009,31 @@ static void test_removed_table_owes_all_its_pages(uint8_t *ram, vphone_shadow_t 
                 switch_shadow_bank(sh);
             }
             vphone_shadow_bump_l3_dirty_gen();
+            vphone_shadow_bump_shared_l2_gen();
             atomic_fetch_add(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(l1)], 1ULL);
             assert(vphone_hv_sync_cpu_shadow_full(cpu1, l1, &ft) != 0ULL);
             vphone_hv_t_cpu = cpu0;
-            assert(vphone_hv_sync_cpu_shadow_full(cpu0, l1, &ft) != 0ULL);
+            uint64_t root = vphone_hv_sync_cpu_shadow_full(cpu0, l1, &ft);
+            assert((vphone_shadow_lookup_pte(sh, root, page) & 3ULL) == 3ULL && (vphone_shadow_lookup_pte(sh, root, other) & 3ULL) == 3ULL);
             vphone_hv_tlbi_settle(0U);
             vphone_hv_tlbi_settle(1U);
 
             write_guest_pte(ram, l3, 5U, 0ULL);
             write_guest_pte(ram, l2, 0U, 0ULL);
-            vphone_hv_t_cpu = cpu1;
+            vphone_hv_t_cpu = way == SAME_CALL ? cpu0 : cpu1;
             tk = TLBI_NONE; tva = 0ULL;
             if (way == DRAIN)
                 assert(vphone_hv_drain_va_ring_for_root(cpu1, l1, from, from + 1ULL, &tk, &tva));
             else
                 vphone_hv_publish_user_range(l1, way == TABLE_CALL ? 0ULL : other,
                                              1U | (way == TABLE_CALL ? VPHONE_VA_RING_TABLE_OP : 0U), l1, &kl1, &kb, &tk, &tva);
-            /* What CPU 1 flushes before its debt is settled. */
+            /* What this CPU flushes before its debt is settled. */
             uint8_t peer_tk = tk;
             uint64_t peer_tva = tva;
 
-            /* CPU 0 finds nothing left to change, so it has to do the flush for its page. */
+            /* CPU 0 finds nothing left to change for its page, and its flush has to cover it all the same. */
             vphone_hv_t_cpu = cpu0;
-            tk = TLBI_NONE; tva = 0ULL;
+            if (way != SAME_CALL) { tk = TLBI_NONE; tva = 0ULL; }
             vphone_hv_publish_user_range(l1, page, 1U, l1, &kl1, &kb, &tk, &tva);
             vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
             bool own_ok = flush_covers(tk, tva, page, shared != 0U);
