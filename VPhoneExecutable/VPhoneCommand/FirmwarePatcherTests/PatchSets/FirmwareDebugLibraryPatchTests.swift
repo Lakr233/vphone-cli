@@ -30,6 +30,29 @@ struct FirmwareDebugLibraryPatchTests {
         }
     }
 
+    @Test func `programs that fork are lowered on disk and can be disabled`() throws {
+        let programs = FirmwareGuestSystemPatchSet.arm64eX1ForkingPrograms
+        #expect(programs.map(\.path) == ["usr/libexec/diskarbitrationd"])
+        for program in programs {
+            #expect(program.bundle == nil)
+            #expect(FirmwareGuestSystemPatchSet.arm64eX1UserspaceLoweringPatches.contains(program.identifier))
+            #expect(FirmwarePatchSetCatalog.tvOSBlockedPatches.contains(program.identifier))
+            let declaration = try #require(FirmwareGuestSystemPatchSet.manifest.patches.first { $0.identifier == program.identifier })
+            #expect(declaration.target == .guestExecutable(path: "/" + program.path))
+            for version in ["18.6.2", "26.6.2", "27.0.1", "27.2"] {
+                for blocked in [false, true] {
+                    var preset = FirmwarePatchSetCatalog.standardPreset
+                    if blocked { preset.selection = preset.selection.blocking([program.identifier]) }
+                    let plan = try VPhonePatchPlan.resolve(
+                        preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                        iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4"),
+                    )
+                    #expect(plan.isEnabled(program.identifier) == (!blocked && version.hasPrefix("27.")))
+                }
+            }
+        }
+    }
+
     @Test func `unvalidated OS presets do not opt into the new debug libraries`() throws {
         let identifiers: Set<String> = ["tvos", "tvos-4k", "homepod-mini", "homeview", "watchos", "visionos"]
         for preset in FirmwarePatchSetCatalog.builtInPresets where identifiers.contains(preset.identifier) {

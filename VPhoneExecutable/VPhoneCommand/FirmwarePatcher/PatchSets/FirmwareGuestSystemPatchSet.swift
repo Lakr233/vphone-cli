@@ -165,9 +165,18 @@ public enum FirmwareGuestSystemPatchSet {
         return (identifier: image.0, path: bundle + "/" + image.1, bundle: bundle)
     }
 
+    /// Programs that fork and run their own code before exec. launchd lowers a
+    /// page of an X1 program in the program's memory, and a forked child may not
+    /// run such a page. Lowered on disk, the pages stay as signed. fsck and
+    /// mount have boot patches of their own above.
+    public static let arm64eX1ForkingPrograms: [(identifier: String, path: String, bundle: String?)] = [
+        ("system-diskarbitrationd-cfw-arm64e_x1", "usr/libexec/diskarbitrationd", nil),
+    ]
+
     /// Shared by installation and CLI lookup so declared optional images cannot
     /// accidentally keep using the non-strict bootstrap conversion path.
-    public static let arm64eX1OptionalImages = arm64eX1DebugImages + arm64eX1AccessibilityImages
+    public static let arm64eX1OptionalImages =
+        arm64eX1DebugImages + arm64eX1AccessibilityImages + arm64eX1ForkingPrograms
 
     /// Userspace ARM64E_X1 static lowering patches. On a host that executes
     /// FEAT_PAuth_LR and FEAT_CPA natively (matching `vp_probe_native_x1` in
@@ -1497,6 +1506,14 @@ public enum FirmwareGuestSystemPatchSet {
                 title: "\((image.path as NSString).lastPathComponent) X1 compatibility",
                 summary: "Lowers unsupported X1 instructions in this standalone accessibility plug-in before UIKit loads it into an app. Missing images and images needing no conversion keep their original bytes and signature.",
                 target: .guestFile(path: "/" + image.path),
+            )
+        } + arm64eX1ForkingPrograms.map { image in
+            VPhonePatchDeclaration(
+                identifier: image.identifier,
+                title: "\((image.path as NSString).lastPathComponent) X1 compatibility",
+                summary: "Lowers unsupported X1 instructions in this program on disk, because it forks and a forked child cannot run code pages rewritten in memory. Missing programs and programs needing no conversion keep their original bytes and signature.",
+                target: .guestExecutable(path: "/" + image.path),
+                applicability: ios27,
             )
         },
         requires: ["vphone.kernel.base"],

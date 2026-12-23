@@ -570,8 +570,9 @@ public enum CustomFirmwareArm64eX1 {
     }
 
     /// Standalone debug libraries cannot fall back to the inherited exception
-    /// handler while LLDB owns their faults. Refuse a partial conversion before
-    /// publishing any bytes, including when a later universal slice is incomplete.
+    /// handler while LLDB owns their faults, and a program that forks cannot use
+    /// it at all. Refuse a partial conversion before publishing any bytes,
+    /// including when a later universal slice is incomplete.
     public static func lowerCompletelyAndReattest(
         _ data: inout Data, identifier: String,
     ) throws -> (result: Result, slots: [CustomFirmwareSlotRehash]) {
@@ -580,7 +581,7 @@ public enum CustomFirmwareArm64eX1 {
         guard outcome.result.unvisitedCandidates == 0 else {
             let examples = outcome.result.unvisitedExamples.map { String(format: "0x%X", $0) }.joined(separator: ", ")
             throw PatcherError.invalidFormat(
-                "X1 lowering left \(outcome.result.unvisitedCandidates) unvisited candidates (\(examples)); refusing partial debug-library conversion",
+                "X1 lowering left \(outcome.result.unvisitedCandidates) unvisited candidates (\(examples)); refusing a partial conversion",
             )
         }
         data = patched

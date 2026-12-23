@@ -48,9 +48,9 @@ struct VPhoneCustomFirmwarePatchArm64eX1Command: ParsableCommand {
         abstract: "Lower X1 instructions in a supported standalone executable",
         discussion: """
         Supports dyld, launchd, fsck, mount, CIBarcode, SpringBoardHomePopAccessibility \
-        and the standalone debug libraries and accessibility plug-ins declared in \
-        the Guest System patch set. These optional images require a complete \
-        conversion. Re-attests modified code pages.
+        and the standalone debug libraries, accessibility plug-ins and forking \
+        programs declared in the Guest System patch set. These optional images \
+        require a complete conversion. Re-attests modified code pages.
         """,
     )
     @Argument(transform: URL.init(fileURLWithPath:)) var binary: URL
@@ -72,7 +72,7 @@ struct VPhoneCustomFirmwarePatchArm64eX1Command: ParsableCommand {
             guard let optionalImage else {
                 throw ValidationError(
                     "X1 static lowering supports only dyld, launchd, fsck, mount, CIBarcode, "
-                        + "SpringBoardHomePopAccessibility and declared standalone debug/accessibility images",
+                        + "SpringBoardHomePopAccessibility and the images declared in the Guest System patch set",
                 )
             }
             identifier = optionalImage.identifier

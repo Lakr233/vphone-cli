@@ -1351,6 +1351,7 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > | `system-launchd-boot-arm64e_x1_bootstrap` | `/sbin/launchd` | Reach exception-service installation |
 > | `system-fsck-boot-arm64e_x1_bootstrap` | `/sbin/fsck` | Keep the forked checker off runtime-modified signed pages |
 > | `system-mount-boot-arm64e_x1_bootstrap` | `/sbin/mount` | Keep forked mount helpers off runtime-modified signed pages |
+> | `system-diskarbitrationd-cfw-arm64e_x1` (3.3.3, not boot-essential) | `/usr/libexec/diskarbitrationd` | Keep its forked helpers off runtime-modified signed pages; see [Programs that fork](Guest/x1_exception_actions.md#programs-that-fork) |
 > | `dyld-boot-arm64e_x1_bootstrap` | 38 shared-cache images | Lower the measured pre-handler and pre-fork closure; re-attest pages and refresh corecrypto's FIPS HMAC |
 > | `restoreramdisk-boot-apfs_sha3_hash` | RestoreRamDisk and RestoreTrustCache | Select the iOS 27 root-hash algorithm and admit the re-attested sealing tool |
 >
@@ -8185,6 +8186,21 @@ images off by default.
 
 Measurements, source paths, no-op iOS 26 results and the remaining live-debugger
 validation boundary are in [debug_library_x1.md](Guest/debug_library_x1.md).
+
+## 2026-12-23: diskarbitrationd is lowered on disk
+
+`system-diskarbitrationd-cfw-arm64e_x1` lowers `/usr/libexec/diskarbitrationd`
+with the installer of the debug images: complete conversion or none, a backup,
+and `NotApplicable` for a guest whose program has no X1 instructions or is
+missing. Only for iOS 27, on in `standard` and `experimental`, off in `tvos`, `tvos-4k`,
+`homeview`, `homepod-mini` and `visionos`.
+
+diskarbitrationd forks its helpers. Once launchd has lowered a page of a program
+in memory, no forked child can run that program, so all five helpers died when
+Files was opened. In iOS 27.2 for iPhone19,4 884 instructions on 32 pages are
+lowered, with no candidate left over. Measurements, and the other X1 programs that
+import `fork`:
+[x1_exception_actions.md](Guest/x1_exception_actions.md#programs-that-fork).
 
 ## The trusted darwinOS environment and runtime cryptexes on `minimal` (2026-11-10)
 
