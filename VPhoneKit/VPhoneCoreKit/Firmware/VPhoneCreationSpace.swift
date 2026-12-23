@@ -8,15 +8,17 @@ import Foundation
 ///
 /// The most is in use when `cfw install` starts: the IPSWs, which stay in the
 /// cache, the unpacked restore tree, the disk with the restored system, and the
-/// space `cfw install` asks for. The `minimal` preset has its peak earlier, in
-/// `fw patch`, which holds the merged system image twice; its `cfw install`
-/// writes nothing and asks for nothing. The size of the virtual disk is not part
-/// of it: `Disk.img` is sparse, so a larger one takes no more.
+/// space `cfw install` asks for. The `minimal` preset has its peak at the end of
+/// the restore: the restore tree holds the encrypted merged image, and the disk
+/// the same system again. Its `cfw install` writes nothing and asks for nothing.
+/// The size of the virtual disk is not part of it: `Disk.img` is sparse, so a
+/// larger one takes no more.
 ///
-/// Measured: a creation with an iPhone19,4 on iOS 27.2, the merged image of an
-/// iPhone, the disk of an Apple Vision Pro, and the size of every IPSW in the
-/// catalog. Everything else is CALCULATED from Apple's files. Disks: the raw size
-/// of the system image of one to four releases, rounded up.
+/// Measured: a creation with an iPhone19,4 on iOS 27.2, one with `minimal` and an
+/// iPhone11,6 on iOS 18.7.2, the merged image of an iPhone on iOS 27.0.1, the disk
+/// of an Apple Vision Pro, and the size of every IPSW in the catalog. Everything
+/// else is CALCULATED from Apple's files, `minimal` with iOS 27 too. Disks: the raw
+/// size of the system image of one to four releases, rounded up.
 public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
     public let ipswGB: Int
     /// 0 for a device restored from its own IPSW.
@@ -34,8 +36,16 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
     static let mergedSystemGrowth = 1.45
     static let mergedCryptexesGB = 8.5
 
+    /// The merged image encrypted for the restore, as a share of it. Measured with
+    /// iOS 18.7.2: 8.3 GB of 18.8.
+    static let encryptedShare = 0.5
+
+    /// What a `minimal` restore takes beside its files, part of it swap for the
+    /// virtual machine. Measured: 4.4 GB.
+    static let restoreOverheadGB = 5.0
+
     /// What `minimal` leaves free at its peak.
-    static let mergeReserveGB = 5.0
+    static let restoreReserveGB = 5.0
 
     /// The macOS recovery image that `fw patch` downloads once for `kmutil`, where
     /// it rebuilds the kernelcache.
@@ -109,7 +119,9 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
             otaGB: Int(base.ota.rounded(.up)),
             cloudOSGB: Int(Self.cloudOSIPSWGB.rounded(.up)),
             buildGB: Int((tree + disk + base.install).rounded(.up)),
-            restoredSystemBuildGB: Int((tree + 2 * mergedGB + Self.mergeReserveGB).rounded(.up)),
+            restoredSystemBuildGB: Int(
+                (tree + mergedGB * (1 + Self.encryptedShare) + Self.restoreOverheadGB + Self.restoreReserveGB).rounded(.up),
+            ),
         )
     }
 

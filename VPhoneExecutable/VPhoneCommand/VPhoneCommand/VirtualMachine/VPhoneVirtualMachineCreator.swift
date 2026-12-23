@@ -226,7 +226,7 @@ public struct VPhoneVirtualMachineCreator {
         guard warns, let short = shortage(.init(device: device, version: version, ota: ota, hasOTA: hasOTA), \.freeBytes) else {
             return false
         }
-        let step = restoredSystem ? "fw patch" : "cfw install"
+        let step = restoredSystem ? "the restore" : "cfw install"
         print("warning: \(short.warning) " + (mayClone
                 ? "A clone of a template takes far less; a new build can run out of space in \(step)."
                 : "It can run out of space in \(step)."))

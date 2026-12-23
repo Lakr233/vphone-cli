@@ -10,7 +10,7 @@ struct CreationSpaceTests {
                 let space = try #require(pairing.space, "\(device.productType)")
                 // At least the space cfw install asks for, and the IPSW again.
                 #expect(space.buildGB > 21 + space.ipswGB, "\(pairing.ios.name)")
-                // The restore tree and the merged system image twice.
+                // The restore tree, and the merged system in it and on the disk.
                 #expect(space.restoredSystemBuildGB > space.ipswGB + 15, "\(pairing.ios.name)")
 
                 let version = VPhoneFirmwareCatalog.version(ofIPSW: VPhoneFirmwareCatalog.restoredIPSW(source: pairing.ios.url, device: device.productType))
@@ -48,6 +48,13 @@ struct CreationSpaceTests {
         // Of a release that is not in the table only the limit is certain.
         #expect(VPhoneCreationSpace.minimum(device: .default, version: "16.6.1").buildGB == 21)
         #expect(VPhoneCreationSpace.minimum(device: .default, version: nil).ipswGB == 0)
+    }
+
+    /// Measured: 41.2 GB in use beside the IPSWs, with an iPhone11,6 on iOS 18.7.2.
+    @Test func `minimal is estimated above the measured creation, and below two merged images`() {
+        let measured = VPhoneCreationSpace(device: .named("iPhone11,6"), version: "18.7.2").restoredSystemBuildGB
+        #expect((46 ... 62).contains(measured))
+        #expect((measured ... 66).contains(VPhoneCreationSpace(device: .default, version: "27.2").restoredSystemBuildGB))
     }
 
     @Test func `an OTA and Apple Vision Pro keep the former limit`() throws {
