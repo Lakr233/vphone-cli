@@ -1492,7 +1492,7 @@ again; `idevice_id` lists the new UDID within seconds. The guest does not
 restart. vphoned reapplies a configured UDID to the USB serial at every boot,
 once the USB device exists. A new UDID is a new device to the host: the guest
 asks to trust the computer again, and keeps one pair record per host, so
-switching back needs trusting again too. The VM window's Apps › Set UDID… is stricter than the API: it
+switching back needs trusting again too. The VM window's Device › UDID › Set… is stricter than the API: it
 accepts only 8 and 16 hex digits joined by a hyphen (sent upper-case) or 40 hex
 digits (sent lower-case).
 

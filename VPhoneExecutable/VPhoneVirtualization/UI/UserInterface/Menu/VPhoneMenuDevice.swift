@@ -3,9 +3,9 @@ import VPhoneCoreKit
 
 // MARK: - Device Menu
 
-/// The device's own buttons and turning it, what it shows and what reaches it
-/// from the Mac's keyboard and mouse, then starting over and stopping. What it
-/// senses is in the Features menu.
+/// The device's own buttons and turning it, what it shows, what reaches it from
+/// the Mac's keyboard and mouse and the UDID it gives, then starting over and
+/// stopping. What it senses is in the Features menu.
 extension VPhoneMenuController {
     func buildDeviceMenu() -> NSMenuItem {
         makeSubmenu("Device", [
@@ -20,6 +20,7 @@ extension VPhoneMenuController {
                     : nil,
                 buildDisplayMenu(),
                 buildInputMenu(),
+                guest.hasFullAgent ? buildUDIDMenu() : nil,
             ],
             [
                 guest.hasFullAgent ? buildUnlockItem() : nil,

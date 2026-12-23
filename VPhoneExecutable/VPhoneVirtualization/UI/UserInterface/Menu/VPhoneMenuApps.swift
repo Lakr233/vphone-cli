@@ -4,8 +4,7 @@ import VPhoneCoreKit
 
 // MARK: - Apps Menu
 
-/// The guest's apps, the bootstrap they may need, and the UDID the guest gives
-/// when it checks an app's provisioning profile.
+/// The guest's apps and the bootstrap they may need.
 extension VPhoneMenuController {
     func buildAppsMenu() -> NSMenuItem {
         let browse = makeItem(
@@ -42,7 +41,6 @@ extension VPhoneMenuController {
         return makeSubmenu("Apps", [
             [browse, openURL, install, cryptex, listCryptexes],
             buildBootstrapItems(),
-            buildUDIDItems(),
         ])
     }
 

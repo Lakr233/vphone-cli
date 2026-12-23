@@ -53,6 +53,7 @@ private let expectedRows: [ExpectedRow] = [
     .init("toggleHardwareKeyboard", "⇧⌘K"), .init("toggleSoftwareKeyboard", on: handheld), .init("sendGlobe"), .init("sendSpotlight"),
     .init("chooseBluetoothController"), .init("toggleTrackpadGestures"), .init("toggleRightClickHome:"),
     .init("setGuestMouseMode:") { $0.family == .iPad }, .init("toggleMouseCapture"),
+    .init("setUDID", on: full), .init("resetUDID", on: full),
     .init("toggleUnlockAtStartup", on: full), .init("skipSetupAssistant", on: full), .init("togglePause"),
     .init("restartGuest", on: full), .init("shutDownGuest", on: full),
     // Features
@@ -69,7 +70,7 @@ private let expectedRows: [ExpectedRow] = [
     // Apps
     .init("openAppBrowser", "⇧⌘A"), .init("openURL"), .init("installIPAFromDisk"), .init("installCryptexFromDisk"), .init("showCryptexes"),
     .init("installBootstrap"), .init("installBootstrapFromFile"), .init("uninstallBootstrap"), .init("uninstallBootstrapWithoutRestart"),
-    .init("rebuildAppRegistrations"), .init("setUDID", on: full), .init("resetUDID", on: full),
+    .init("rebuildAppRegistrations"),
     // Diagnostics
     .init("openSession", "⌥⌘T"), .init("saveMemoryDump"), .init("simulateMemoryWarning", on: full), .init("devModeStatus"),
     .init("toggleDeveloperTunnel"), .init("toggle"), .init("sendPing"), .init("queryGuestHash"),
@@ -97,7 +98,7 @@ private let capabilityOfAction: [String: String] = [
 private struct Translations {
     /// Names, and words a language took over as they are: their entry may repeat
     /// the English text.
-    static let names: Set<String> = ["Ping", "Apple Park (Cupertino)", "Apple TV Remote", "Camera"]
+    static let names: Set<String> = ["Ping", "UDID", "Apple Park (Cupertino)", "Apple TV Remote", "Camera"]
 
     let language: String
     private var titles: Set<String> = []
@@ -294,14 +295,14 @@ struct MenuTests {
     // MARK: - Shape
 
     /// Two levels of submenus, up to twelve rows and two separators each. The
-    /// Device menu's first level has two rows more: the buttons that must stay
+    /// Device menu's first level has three rows more: the buttons that must stay
     /// one step away; Skip Setup Assistant… is there only before first use.
     private static func checkShape(of menu: NSMenu, _ place: String, depth: Int = 0) {
         let here = "\(place): \(menu.title)"
         let items = menu.items.filter { !$0.isHidden }
         let rows = items.filter { !$0.isSeparatorItem && !$0.isAlternate }
         let isDeviceMenu = items.contains { $0.action.map(NSStringFromSelector) == "sendHome" }
-        let limit = isDeviceMenu ? 14 + rows.count { $0.action.map(NSStringFromSelector) == "skipSetupAssistant" } : 12
+        let limit = isDeviceMenu ? 15 + rows.count { $0.action.map(NSStringFromSelector) == "skipSetupAssistant" } : 12
         check(rows.count <= limit, "\(here) has \(rows.count) rows")
         check(rows.count > 1, "\(here) has a single row")
         check(depth <= 3, "\(here) is on a third level")
