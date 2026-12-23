@@ -372,6 +372,24 @@ bool vphone_hv_session_is_paused(vphone_hv_session_t *s) {
     return vphone_hv_vcpu_is_user_paused();
 }
 
+bool vphone_hv_session_usb_ip_start(vphone_hv_session_t *s, char *err_buf, size_t err_cap) {
+    return vphone_usb_export_start(s ? vphone_hv_g_usb : NULL, err_buf, err_cap);
+}
+
+void vphone_hv_session_usb_ip_stop(vphone_hv_session_t *s) {
+    if (s) vphone_usb_export_stop(vphone_hv_g_usb);
+}
+
+void vphone_hv_session_usb_ip_status(vphone_hv_session_t *s, bool *out_ready, bool *out_listening,
+                                     bool *out_attached, uint16_t *out_port) {
+    vphone_usb_export_status_t status;
+    vphone_usb_export_status(s ? vphone_hv_g_usb : NULL, &status);
+    *out_ready = status.ready;
+    *out_listening = status.listening;
+    *out_attached = status.attached;
+    *out_port = status.port;
+}
+
 int vphone_hv_session_set_net_link(vphone_hv_session_t *s, bool up) {
     return (s && vphone_hv_g_pci) ? vphone_pci_net_set_link(vphone_hv_g_pci, up) : -1;
 }

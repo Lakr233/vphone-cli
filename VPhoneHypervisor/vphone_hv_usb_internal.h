@@ -155,6 +155,7 @@ typedef struct {
     bool           completed;
     bool           paused;
     bool           pause_pending;
+    bool           cancelled;
     uint32_t       generation;
     uint32_t       active_gen;
     int32_t        status;
@@ -261,6 +262,11 @@ struct vphone_usb {
     char                product_string[128];
     char                buid[64];
 
+    /* While a USB/IP client has the device, only its transfers reach the guest. */
+    bool                exported;
+    struct vphone_usb_export *usb_export;
+    pthread_mutex_t     export_lock; /* one start or stop at a time */
+
     /* DFU/Recovery Unix RPC server */
     char               *usb_sock_path;
     int                 usb_listen_fd;
@@ -336,7 +342,20 @@ int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
                                         uint32_t length, uint32_t timeout_ms,
                                         uint32_t *out_transferred);
 int32_t vphone_usb_int_do_bus_reset(vphone_usb_t *usb, uint32_t timeout_ms);
+/* The same for the USB/IP client, which has the device to itself. */
+int32_t vphone_usb_int_export_control_transfer(vphone_usb_t *usb, const uint8_t setup[8], uint8_t *data,
+                                               uint32_t timeout_ms, uint32_t *out_transferred);
+int32_t vphone_usb_int_export_bulk_transfer(vphone_usb_t *usb, uint8_t endpoint, uint8_t *data,
+                                            uint32_t length, uint32_t *out_transferred);
+int32_t vphone_usb_int_export_bus_reset(vphone_usb_t *usb, uint32_t timeout_ms);
+/* Ends every bulk transfer soon. Those that move data at this moment may lose it. */
+void vphone_usb_int_cancel_bulk_transfers_locked(vphone_usb_t *usb);
+bool vphone_usb_int_bulk_idle_locked(const vphone_usb_t *usb);
 bool vphone_usb_int_ensure_enumerated(vphone_usb_t *usb);
+
+/* vphone_hv_usb_export.c */
+void vphone_usb_int_export_device_gone_locked(vphone_usb_t *usb);
+void vphone_usb_int_export_destroy(vphone_usb_t *usb);
 
 /* vphone_hv_usb_rpc.c */
 void *vphone_usb_int_rpc_server_main(void *arg);

@@ -237,6 +237,26 @@ void vphone_usb_restore_attach(vphone_usb_t *usb, uint8_t status, bool disabled)
 /* VirtIO-PCI queue notify handler (qidx 0 = Host->Guest event, qidx 1 = Guest->Host cmd). */
 void vphone_usb_vq_notify(vphone_usb_t *usb, uint16_t qidx);
 
+/*
+ * Offers the running guest's USB device over USB/IP, to one client of the same user on this Mac.
+ *
+ * start listens on 127.0.0.1 and a free port until a client takes the device or 30 seconds have
+ * passed. While a client has it, the user-space usbmuxd reports the device as detached. The
+ * device comes back when that client leaves. A guest that restarts or stops ends it all; nothing
+ * starts again by itself. start returns true if the server listens or a client is attached.
+ * stop returns at once; the status shows when the client is gone.
+ */
+typedef struct {
+    bool     ready;     /* the guest's USB device is up, so start can work */
+    bool     listening;
+    bool     attached;
+    uint16_t port; /* 0 unless listening */
+} vphone_usb_export_status_t;
+
+bool vphone_usb_export_start(vphone_usb_t *usb, char *err_buf, size_t err_cap);
+void vphone_usb_export_stop(vphone_usb_t *usb);
+void vphone_usb_export_status(vphone_usb_t *usb, vphone_usb_export_status_t *out);
+
 /* Query live statistics and connection state. */
 void vphone_usb_get_stats(const vphone_usb_t *usb, vphone_usb_stats_t *out);
 

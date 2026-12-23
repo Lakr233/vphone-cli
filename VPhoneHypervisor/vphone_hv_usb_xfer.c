@@ -68,11 +68,11 @@ static void usb_remove_queued_transfer_locked(vphone_usb_t *usb, uint8_t ep, uin
 
 /* ---------- Core USB Transactions (Host -> Guest -> Host) ---------- */
 
-int32_t vphone_usb_int_do_control_transfer(vphone_usb_t *usb,
-                                           uint8_t bm_request_type, uint8_t b_request,
-                                           uint16_t w_value, uint16_t w_index,
-                                           uint8_t *data, uint16_t w_length,
-                                           uint32_t timeout_ms, uint32_t *out_transferred) {
+static int32_t control_transfer(vphone_usb_t *usb, bool for_export,
+                                uint8_t bm_request_type, uint8_t b_request,
+                                uint16_t w_value, uint16_t w_index,
+                                uint8_t *data, uint16_t w_length,
+                                uint32_t timeout_ms, uint32_t *out_transferred) {
     if (out_transferred) *out_transferred = 0;
     if (timeout_ms == 0) timeout_ms = USB_DEFAULT_TIMEOUT_MS;
     bool is_in = (bm_request_type & 0x80U) != 0U;
@@ -87,7 +87,7 @@ int32_t vphone_usb_int_do_control_transfer(vphone_usb_t *usb,
     pthread_mutex_lock(&usb->xfer_lock);
     pthread_mutex_lock(&usb->lock);
 
-    if (!usb->guest_present || usb->disabled || atomic_load(&usb->stop)) {
+    if (!usb->guest_present || usb->disabled || usb->exported != for_export || atomic_load(&usb->stop)) {
         pthread_mutex_unlock(&usb->lock);
         pthread_mutex_unlock(&usb->xfer_lock);
         return VPHONE_USB_STATUS_NO_DEVICE;
@@ -174,17 +174,17 @@ int32_t vphone_usb_int_do_control_transfer(vphone_usb_t *usb,
     return st;
 }
 
-int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
-                                        uint8_t endpoint, uint8_t *data,
-                                        uint32_t length, uint32_t timeout_ms,
-                                        uint32_t *out_transferred) {
+static int32_t bulk_transfer(vphone_usb_t *usb, bool for_export,
+                             uint8_t endpoint, uint8_t *data,
+                             uint32_t length, uint32_t timeout_ms,
+                             uint32_t *out_transferred) {
     if (out_transferred) *out_transferred = 0;
     if (timeout_ms == 0) timeout_ms = USB_DEFAULT_TIMEOUT_MS;
     if ((endpoint & 0x0fU) == 0U) return VPHONE_USB_STATUS_INVALID;
     bool is_in = (endpoint & 0x80U) != 0U;
 
     pthread_mutex_lock(&usb->lock);
-    if (!usb->guest_present || usb->disabled || atomic_load(&usb->stop)) {
+    if (!usb->guest_present || usb->disabled || usb->exported != for_export || atomic_load(&usb->stop)) {
         pthread_mutex_unlock(&usb->lock);
         return VPHONE_USB_STATUS_NO_DEVICE;
     }
@@ -202,6 +202,7 @@ int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
     slot->completed = false;
     slot->paused = false;
     slot->pause_pending = false;
+    slot->cancelled = false;
     slot->status = VPHONE_USB_STATUS_IO_ERROR;
     slot->rx_buf = is_in ? data : NULL;
     slot->rx_cap = is_in ? length : 0U;
@@ -229,7 +230,7 @@ int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
     uint64_t deadline_ns = infinite_wait ? 0ULL : vphone_usb_int_monotonic_deadline_ns(timeout_ms);
 
     pthread_mutex_lock(&usb->lock);
-    while (!slot->completed && !atomic_load(&usb->stop)) {
+    while (!slot->completed && !slot->cancelled && !atomic_load(&usb->stop)) {
         if (infinite_wait) {
             if (pthread_cond_wait(&slot->done_cv, &usb->lock) != 0) break;
         } else {
@@ -257,6 +258,7 @@ int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
                                                 endpoint, 0U, NULL, NULL, 0U);
         }
     }
+    bool timed_out = st == VPHONE_USB_STATUS_TIMEOUT && !slot->cancelled;
     slot->rx_buf = NULL;
     slot->rx_cap = 0;
     if (!need_pause) {
@@ -265,7 +267,7 @@ int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
     }
     pthread_mutex_unlock(&usb->lock);
 
-    if (st == VPHONE_USB_STATUS_TIMEOUT) {
+    if (timed_out) {
         fprintf(stderr, "[USB] WARN: bulk ep=0x%02x len=%u timed out after %ums\n",
                 (unsigned)endpoint, length, timeout_ms);
     }
@@ -288,13 +290,13 @@ int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
     return st;
 }
 
-int32_t vphone_usb_int_do_bus_reset(vphone_usb_t *usb, uint32_t timeout_ms) {
+static int32_t bus_reset(vphone_usb_t *usb, bool for_export, uint32_t timeout_ms) {
     if (timeout_ms == 0) timeout_ms = 2000;
 
     pthread_mutex_lock(&usb->xfer_lock);
     pthread_mutex_lock(&usb->lock);
 
-    if (!usb->guest_present || usb->disabled || atomic_load(&usb->stop)) {
+    if (!usb->guest_present || usb->disabled || usb->exported != for_export || atomic_load(&usb->stop)) {
         pthread_mutex_unlock(&usb->lock);
         pthread_mutex_unlock(&usb->xfer_lock);
         return VPHONE_USB_STATUS_NO_DEVICE;
@@ -329,6 +331,61 @@ int32_t vphone_usb_int_do_bus_reset(vphone_usb_t *usb, uint32_t timeout_ms) {
 
     atomic_fetch_add_explicit(&usb->stat_resets, 1ULL, memory_order_relaxed);
     return done ? VPHONE_USB_STATUS_OK : VPHONE_USB_STATUS_TIMEOUT;
+}
+
+int32_t vphone_usb_int_do_control_transfer(vphone_usb_t *usb,
+                                           uint8_t bm_request_type, uint8_t b_request,
+                                           uint16_t w_value, uint16_t w_index,
+                                           uint8_t *data, uint16_t w_length,
+                                           uint32_t timeout_ms, uint32_t *out_transferred) {
+    return control_transfer(usb, false, bm_request_type, b_request, w_value, w_index,
+                            data, w_length, timeout_ms, out_transferred);
+}
+
+int32_t vphone_usb_int_do_bulk_transfer(vphone_usb_t *usb,
+                                        uint8_t endpoint, uint8_t *data,
+                                        uint32_t length, uint32_t timeout_ms,
+                                        uint32_t *out_transferred) {
+    return bulk_transfer(usb, false, endpoint, data, length, timeout_ms, out_transferred);
+}
+
+int32_t vphone_usb_int_do_bus_reset(vphone_usb_t *usb, uint32_t timeout_ms) {
+    return bus_reset(usb, false, timeout_ms);
+}
+
+/* ---------- The USB/IP Client's Transfers ---------- */
+
+int32_t vphone_usb_int_export_control_transfer(vphone_usb_t *usb, const uint8_t setup[8], uint8_t *data,
+                                               uint32_t timeout_ms, uint32_t *out_transferred) {
+    usb_setup_pkt_t pkt;
+    memcpy(&pkt, setup, sizeof(pkt));
+    return control_transfer(usb, true, pkt.bm_request_type, pkt.b_request, pkt.w_value, pkt.w_index,
+                            data, pkt.w_length, timeout_ms, out_transferred);
+}
+
+int32_t vphone_usb_int_export_bulk_transfer(vphone_usb_t *usb, uint8_t endpoint, uint8_t *data,
+                                            uint32_t length, uint32_t *out_transferred) {
+    return bulk_transfer(usb, true, endpoint, data, length, UINT32_MAX, out_transferred);
+}
+
+int32_t vphone_usb_int_export_bus_reset(vphone_usb_t *usb, uint32_t timeout_ms) {
+    return bus_reset(usb, true, timeout_ms);
+}
+
+void vphone_usb_int_cancel_bulk_transfers_locked(vphone_usb_t *usb) {
+    for (uint32_t i = 1; i < USB_MAX_EP_SLOTS; i++) {
+        usb_ep_slot_t *slot = &usb->eps[i];
+        if (i == 16U || !slot->in_flight || slot->completed || slot->pause_pending) continue;
+        slot->cancelled = true;
+        pthread_cond_broadcast(&slot->done_cv);
+    }
+}
+
+bool vphone_usb_int_bulk_idle_locked(const vphone_usb_t *usb) {
+    for (uint32_t i = 1; i < USB_MAX_EP_SLOTS; i++) {
+        if (i != 16U && usb->eps[i].in_flight) return false;
+    }
+    return true;
 }
 
 /* ---------- USB Descriptor Enumeration ---------- */
