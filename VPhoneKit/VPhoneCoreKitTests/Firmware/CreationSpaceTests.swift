@@ -31,7 +31,7 @@ struct CreationSpaceTests {
     /// Up to 3.3.2 every `cfw install` asked for 50 GiB, beside the unpacked
     /// firmware and the disk. A minimum below that refuses nothing that worked.
     @Test func `the minimum is less than what a creation needed before`() {
-        let limit = Int(Double(50 << 30) / 1e9)
+        let limit = Double(50 << 30) / 1e9
         for device in VPhoneGuestDevice.known {
             for version in ["16.6.1", "18.6.2", "26.0", "27.2", "28.0", nil] {
                 for hasOTA in [false, true] {
@@ -39,7 +39,7 @@ struct CreationSpaceTests {
                     let tree = VPhoneCreationSpace.ipswGB(of: device.family, major: version.flatMap { Int($0.prefix(2)) }).lowerBound
                     // Measured with iOS 27.2.
                     let disk = device.family == .iPhone && version?.hasPrefix("27") == true ? 10.3 : 0
-                    #expect(Double(minimum.buildGB) <= Double(limit) + tree + disk, "\(device.productType) \(version ?? "")")
+                    #expect(Double(minimum.buildGB) <= limit + tree + disk, "\(device.productType) \(version ?? "")")
                 }
             }
         }
