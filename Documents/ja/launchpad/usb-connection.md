@@ -1,6 +1,6 @@
 # この Mac に接続
 
-Launchpad は、実行中の仮想マシンを USB で Mac に接続できます。接続すると、Finder と Xcode にケーブルで接続した iPhone のように表示されます。3.3 シリーズ以降の Launchpad と Core Bundle が必要です。接続中にできることと、ターミナルで同じ操作を行う方法は、「マシン」の「Xcode と Finder」をご覧ください。
+Launchpad は、実行中の仮想マシンを USB で Mac に接続できます。接続すると、Finder と Xcode にケーブルで接続した iPhone のように表示されます。3.3 シリーズ以降の Launchpad と Core Bundle が必要です。接続中にできることと、ターミナルで同じ操作を行う方法は、「マシン」の[Xcode と Finder](../machines/xcode-and-finder.md)をご覧ください。
 
 ## 接続と接続解除
 

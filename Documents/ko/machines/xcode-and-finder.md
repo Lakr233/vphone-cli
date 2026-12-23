@@ -1,6 +1,6 @@
 # Xcode와 Finder
 
-게스트의 USB 포트는 `vphone-hv` 안에만 있으므로, 실행 중인 게스트는 그 자체로는 Finder, Xcode, `xcrun devicectl list devices`에 나타나지 않습니다. Mac의 USB/IP 클라이언트로 게스트를 macOS에 연결하면 macOS는 케이블로 연결한 iPhone처럼 게스트를 다룹니다.
+게스트의 USB 포트는 `vphone-hv` 안에만 있으므로, 실행 중인 게스트는 그 자체로는 Finder, Xcode, `xcrun devicectl list devices`에 나타나지 않습니다. Mac의 USB/IP 클라이언트로 게스트를 macOS에 연결하면 macOS는 케이블로 연결한 iPhone처럼 게스트를 다룹니다. Launchpad에서는 클릭 한 번으로 같은 작업을 할 수 있고 클라이언트도 설치해 줍니다. [이 Mac에 연결](../launchpad/usb-connection.md)을 참고하세요. 이 페이지는 터미널에서 하는 방법을 설명합니다.
 
 ## 필요한 것
 

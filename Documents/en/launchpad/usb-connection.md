@@ -1,6 +1,6 @@
 # Connect to This Mac
 
-Launchpad can connect a running VM to your Mac over USB, so that Finder and Xcode list it like an iPhone on a cable. This needs Launchpad and a Core Bundle of the 3.3 series or newer. For what works while a VM is connected, and for doing the same in Terminal, see "Xcode and Finder" under Machines.
+Launchpad can connect a running VM to your Mac over USB, so that Finder and Xcode list it like an iPhone on a cable. This needs Launchpad and a Core Bundle of the 3.3 series or newer. For what works while a VM is connected, and for doing the same in Terminal, see [Xcode and Finder](../machines/xcode-and-finder.md) under Machines.
 
 ## Connect and disconnect
 

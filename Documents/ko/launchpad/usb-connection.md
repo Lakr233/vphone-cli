@@ -1,6 +1,6 @@
 # 이 Mac에 연결
 
-Launchpad는 실행 중인 가상 머신을 USB로 Mac에 연결할 수 있습니다. 연결하면 Finder와 Xcode에 케이블로 연결한 iPhone처럼 표시됩니다. 3.3 시리즈 이상의 Launchpad와 코어 번들이 필요합니다. 연결된 동안 할 수 있는 일과 터미널에서 같은 작업을 하는 방법은 "머신"의 "Xcode와 Finder"를 참고하세요.
+Launchpad는 실행 중인 가상 머신을 USB로 Mac에 연결할 수 있습니다. 연결하면 Finder와 Xcode에 케이블로 연결한 iPhone처럼 표시됩니다. 3.3 시리즈 이상의 Launchpad와 코어 번들이 필요합니다. 연결된 동안 할 수 있는 일과 터미널에서 같은 작업을 하는 방법은 "머신"의 [Xcode와 Finder](../machines/xcode-and-finder.md)를 참고하세요.
 
 ## 연결과 연결 해제
 

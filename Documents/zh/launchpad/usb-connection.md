@@ -1,6 +1,6 @@
 # 连接到此 Mac
 
-Launchpad 可以通过 USB 把运行中的虚拟机连接到 Mac。访达和 Xcode 会像对待用数据线连接的 iPhone 一样列出它。此功能需要 3.3 系列或更新的 Launchpad 和 Core Bundle。关于虚拟机连接后可以做什么，以及如何在终端中完成同样的操作，见“虚拟机”部分的《Xcode 与访达》。
+Launchpad 可以通过 USB 把运行中的虚拟机连接到 Mac。访达和 Xcode 会像对待用数据线连接的 iPhone 一样列出它。此功能需要 3.3 系列或更新的 Launchpad 和 Core Bundle。关于虚拟机连接后可以做什么，以及如何在终端中完成同样的操作，见“虚拟机”部分的[Xcode 与访达](../machines/xcode-and-finder.md)。
 
 ## 连接与断开
 

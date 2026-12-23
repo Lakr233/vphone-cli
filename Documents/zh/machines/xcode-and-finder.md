@@ -1,6 +1,6 @@
 # Xcode 与访达
 
-客户机的 USB 端口只存在于 `vphone-hv` 内部，因此运行中的客户机本身不会出现在访达、Xcode 或 `xcrun devicectl list devices` 中。Mac 上的 USB/IP 客户端可以把它接入 macOS，之后 macOS 会像对待用线缆连接的 iPhone 一样对待客户机。
+客户机的 USB 端口只存在于 `vphone-hv` 内部，因此运行中的客户机本身不会出现在访达、Xcode 或 `xcrun devicectl list devices` 中。Mac 上的 USB/IP 客户端可以把它接入 macOS，之后 macOS 会像对待用线缆连接的 iPhone 一样对待客户机。Launchpad 只需点按一下即可完成同样的操作，并会替你安装客户端，见[连接到此 Mac](../launchpad/usb-connection.md)。本页介绍在终端中的做法。
 
 ## 准备工作
 
