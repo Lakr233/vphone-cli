@@ -394,6 +394,11 @@ struct InstallSuite {
         let mode = try files.attributesOfItem(atPath: installer.folder.path)[.posixPermissions] as? Int
         check(mode == 0o700, "Its folder is the user's alone")
 
+        // What a Launchpad that was killed during an install leaves.
+        let abandoned = installer.folder.appendingPathComponent("staging-abandoned/image", isDirectory: true)
+        try files.createDirectory(at: abandoned, withIntermediateDirectories: true)
+        try Tool.run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", abandoned.path, image.path])
+
         // Again, over a copy that was changed.
         try Data("x".utf8).write(to: installer.ownApp.appendingPathComponent("Contents/Resources/extra"))
         let changed = await installer.find()
@@ -401,7 +406,7 @@ struct InstallSuite {
         _ = try await installer.install()
         let repaired = await installer.find()
         check(repaired?.app == installer.ownApp, "Installing again replaces it")
-        check(try files.contentsOfDirectory(atPath: installer.folder.path) == ["usbip.app"], "The earlier copy is gone")
+        check(try files.contentsOfDirectory(atPath: installer.folder.path) == ["usbip.app"], "The earlier copy and the abandoned install are gone")
 
         // A copy the user installed.
         let applications = work.appendingPathComponent("applications", isDirectory: true)

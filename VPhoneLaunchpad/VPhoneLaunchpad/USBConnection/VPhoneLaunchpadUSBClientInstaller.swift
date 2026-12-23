@@ -26,6 +26,7 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
     ]
 
     private static let stagingPrefix = "staging-"
+    private static let mountPointName = "image"
 
     /// Launchpad's own copy.
     var ownApp: URL {
@@ -88,7 +89,8 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
         let digest: String
         do {
             (file, digest) = try await VPhoneLaunchpadDownload.fetch(
-                URLRequest(url: release.downloadURL),
+                // Trying again must not get the same bytes out of a cache.
+                URLRequest(url: release.downloadURL, cachePolicy: .reloadIgnoringLocalCacheData),
                 as: release.fileName,
                 limit: release.size,
                 refused: { VPhoneLaunchpadUSBClientProblem.refused(status: $0) },
@@ -119,7 +121,7 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
     /// Copies the app out of the image into `staging`. The image is mounted
     /// read-only and out of sight, and always unmounted again.
     func unpack(_ image: URL, into staging: URL) throws -> URL {
-        let mountPoint = staging.appendingPathComponent("image", isDirectory: true)
+        let mountPoint = staging.appendingPathComponent(Self.mountPointName, isDirectory: true)
         try installing {
             try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: false)
         }
@@ -179,7 +181,12 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
                 attributes: [.posixPermissions: 0o700],
             )
             for name in try files.contentsOfDirectory(atPath: folder.path) where name.hasPrefix(Self.stagingPrefix) {
-                try? files.removeItem(at: folder.appendingPathComponent(name))
+                let abandoned = folder.appendingPathComponent(name, isDirectory: true)
+                let mountPoint = abandoned.appendingPathComponent(Self.mountPointName, isDirectory: true)
+                if files.fileExists(atPath: mountPoint.path) {
+                    _ = try? Self.diskImage(["detach", "-force", mountPoint.path])
+                }
+                try? files.removeItem(at: abandoned)
             }
             let staging = folder.appendingPathComponent(Self.stagingPrefix + UUID().uuidString, isDirectory: true)
             try files.createDirectory(

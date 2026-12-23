@@ -22,7 +22,7 @@ final class VPhoneLaunchpadUSBClientController: VPhoneSheetController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        let form = VPhoneFormView([introduction, stepsSection, errorSection])
+        let form = VPhoneFormView([introduction, clientSection, installSection, stepsSection, errorSection])
         form.fittingContent(limit: VPhoneLaunchpadSheetSize.maximum - VPhoneLaunchpadSheetSize.chrome)
         install(content: form, accessory: [pageButton], actions: [cancelButton, installButton])
         observe { $0.update() }
@@ -30,15 +30,23 @@ final class VPhoneLaunchpadUSBClientController: VPhoneSheetController {
 
     // MARK: - Introduction
 
-    private lazy var introduction = VPhoneFormSection([
-        VPhoneFormRow.text(
-            String(localized: "Connected over USB, \(machine.name) appears in Finder and Xcode like an iPhone on a cable. This needs an app named \(Release.name), which is made by \(Release.author) and is not part of vphone."),
-            .body,
+    private lazy var introduction = VPhoneFormSection([VPhoneFormRow.text(
+        String(localized: "Connected over USB, \(machine.name) appears in Finder and Xcode like an iPhone on a cable. This needs an app by another developer, which is not part of vphone."),
+        .body,
+    )])
+
+    private let clientSection = VPhoneFormSection([
+        VPhoneFormRow.value(
+            String(localized: "App"),
+            "\(Release.name) \(Release.current.version) (\(VPhoneLaunchpadCoreBundleController.size(Release.current.size)))",
         ),
-        VPhoneFormRow.text(
-            String(localized: "Launchpad downloads \(Release.name) \(Release.current.version) (\(VPhoneLaunchpadCoreBundleController.size(Release.current.size))) from its author’s GitHub page, checks that the author signed it and Apple notarized it, and installs it for your user account. It runs only while a machine is connected, and you can remove it in Host Setup."),
-        ),
+        VPhoneFormRow.value(String(localized: "Developer"), Release.author),
+        VPhoneFormRow.value(String(localized: "Website"), Release.pageName),
     ])
+
+    private let installSection = VPhoneFormSection([VPhoneFormRow.text(
+        String(localized: "Launchpad downloads the app from its developer’s GitHub page, checks that the developer signed it and Apple notarized it, and installs it for your user account. It runs only while a machine is connected, and you can remove it in Host Setup."),
+    )])
 
     // MARK: - Steps
 
@@ -119,6 +127,10 @@ final class VPhoneLaunchpadUSBClientController: VPhoneSheetController {
         installButton.title = installation.error == nil ? String(localized: "Install") : String(localized: "Retry")
         installButton.isEnabled = !installation.isRunning
 
+        // Once it has begun, the sheet is about the progress.
+        for section in [introduction, clientSection, installSection] {
+            section.isHidden = installation.step != nil
+        }
         stepsSection.isHidden = installation.step == nil
         if let current = installation.step {
             let steps = VPhoneLaunchpadUSBClientInstaller.Step.allCases

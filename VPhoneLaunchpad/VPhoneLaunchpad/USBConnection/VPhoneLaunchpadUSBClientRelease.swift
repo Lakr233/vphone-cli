@@ -30,6 +30,7 @@ nonisolated struct VPhoneLaunchpadUSBClientRelease: Sendable {
     static let name = "usbip"
     static let author = "Karolis Stasaitis"
     static let page = URL(string: "https://github.com/karstx/usbip-macos")!
+    static let pageName = "github.com/karstx/usbip-macos"
 }
 
 /// Who must have signed the client, and what the signature must grant.

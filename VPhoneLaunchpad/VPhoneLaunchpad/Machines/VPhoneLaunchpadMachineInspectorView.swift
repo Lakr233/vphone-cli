@@ -102,7 +102,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
     private lazy var summary = VPhoneFormSection(
         state.machine.name,
         headerAccessory: pages,
-        [creationRow, stateRow, maintenanceRow, startedRow, usbRow],
+        [creationRow, stateRow, maintenanceRow, startedRow, usbRow, usbTrustRow],
     )
 
     private let creationStatus = VPhoneLaunchpadStatusView()
@@ -162,6 +162,11 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         help: String(localized: "Connected over USB, the machine appears in Finder and Xcode like an iPhone on a cable."),
     )
 
+    /// The guest asks once per Mac, in its own window.
+    private let usbTrustRow = VPhoneFormRow.text(
+        String(localized: "If the guest asks whether to trust this Mac, unlock it and tap Trust."),
+    )
+
     private let usbStatus = VPhoneLaunchpadStatusView()
     private let usbLabel = VPhoneLabel("", .secondary)
     private lazy var usbButton = VPhoneButton { [state, model] in
@@ -177,6 +182,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
 
     private func updateUSB() {
         let state = model.usb.state(of: self.state.machine.path)
+        usbTrustRow.isHidden = state != .connected
         if case .unavailable = state {
             usbRow.isHidden = true
             return
