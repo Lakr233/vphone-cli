@@ -47,6 +47,7 @@ vphone-cli vm snapshot delete myphone clean
 - `config.plist`: 기기 식별 정보, CPU, 메모리, 네트워크 등의 설정. 언제든 `vm config`로 변경할 수 있으며, 되돌리기는 이를 취소하지 않습니다.
 - 패치 선택(`PatchSelection.plist`), 복원 트리, `FirmwareOriginals/`, ROM. 이들은 게스트 상태가 아니라 Mac에 있는 입력입니다.
 - `launchpad.json`. Launchpad는 자체 사본을 스냅샷 폴더에 저장하고 직접 되돌려 놓습니다. CLI는 스냅샷 폴더에 있는 추가 파일을 건드리지 않으며, 스냅샷과 함께 삭제합니다.
+- `PairRecords/`: `idevicepair`, `ideviceinstaller` 등 libimobiledevice 도구와의 페어링 기록. 페어링하기 전의 스냅샷으로 되돌리면 이 도구들이 `Invalid HostID`를 표시합니다. `idevicepair pair`를 실행해 다시 페어링하세요.
 
 ## 디스크 공간
 

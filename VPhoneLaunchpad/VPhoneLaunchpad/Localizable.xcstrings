@@ -3435,40 +3435,6 @@
         }
       }
     },
-    "Boot chain: ^[%lld patch](inflect: true) (TXM, device tree, LLB) not applied; only a restore applies them, which erases the data. Run `vphone-cli fw patches %@` for each." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Boot chain: ^[%lld patch](inflect: true) (TXM, device tree, LLB) not applied; only a restore applies them, which erases the data. Run `vphone-cli fw patches %@` for each."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "起動チェーン：未反映 %lld 件（TXM・デバイスツリー・LLB）。復元でのみ反映され、復元するとデータは消去されます。各手順は `vphone-cli fw patches %@` で確認してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "부트 체인: 미반영 %lld개(TXM, 디바이스 트리, LLB). 복원으로만 반영되며 복원하면 데이터가 지워집니다. 각 단계는 `vphone-cli fw patches %@`로 확인하세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chuỗi khởi động: %lld bản vá (TXM, cây thiết bị, LLB) chưa áp dụng; chỉ khôi phục mới áp dụng, việc này xoá dữ liệu. Chạy `vphone-cli fw patches %@` để xem từng bước."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启动链：%lld 个补丁（TXM、设备树、LLB）未应用；只有重新恢复才会生效，而恢复会清除数据。运行 `vphone-cli fw patches %@` 查看各自步骤。"
-          }
-        }
-      }
-    },
     "Boot into DFU" : {
       "localizations" : {
         "en" : {
@@ -5860,40 +5826,6 @@
         }
       }
     },
-    "Created" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Created"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作成済み"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "생성됨"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã tạo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已创建"
-          }
-        }
-      }
-    },
     "Created %@" : {
       "localizations" : {
         "en" : {
@@ -6573,6 +6505,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "剪切"
+          }
+        }
+      }
+    },
+    "Deleting the machine frees %@; its template or clones hold the rest." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleting the machine frees %@; its template or clones hold the rest."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このマシンを削除すると %@ が解放されます。残りはテンプレートまたは複製が保持しています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 머신을 삭제하면 %@가 확보됩니다. 나머지는 템플릿 또는 복제본이 차지합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa máy ảo này sẽ giải phóng %@; phần còn lại do mẫu hoặc các bản nhân bản giữ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除这台虚拟机可释放 %@，其余部分由模板或克隆占用。"
           }
         }
       }
@@ -11501,40 +11467,6 @@
         }
       }
     },
-    "It continues if you close this window." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It continues if you close this window."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このウインドウを閉じても処理は続行されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 윈도우를 닫아도 작업은 계속됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tác vụ vẫn tiếp tục nếu bạn đóng cửa sổ này."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭此窗口后，操作仍会继续。"
-          }
-        }
-      }
-    },
     "It is not an IPSW, or its BuildManifest cannot be read." : {
       "localizations" : {
         "en" : {
@@ -13197,6 +13129,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系统"
+          }
+        }
+      }
+    },
+    "The machine did not finish starting; vphoned did not answer. See the machine's console log." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The machine did not finish starting; vphoned did not answer. See the machine's console log."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンの起動が完了せず、vphoned が応答しませんでした。マシンのコンソールログを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신이 시작을 완료하지 않았고 vphoned가 응답하지 않았습니다. 머신의 콘솔 로그를 확인하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy ảo không khởi động xong; vphoned không phản hồi. Hãy xem nhật ký bảng điều khiển của máy ảo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机未完成启动，vphoned 没有响应。请查看该虚拟机的控制台日志。"
           }
         }
       }
@@ -15242,40 +15208,6 @@
         }
       }
     },
-    "Not Applied" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not Applied"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未適用"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "적용 안 됨"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chưa áp dụng"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未应用"
-          }
-        }
-      }
-    },
     "Not a virtual machine" : {
       "localizations" : {
         "en" : {
@@ -16739,40 +16671,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "实体 Mac"
-          }
-        }
-      }
-    },
-    "Port Forward" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Port Forward"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ポートフォワード"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "포트 포워드"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chuyển tiếp cổng"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "端口转发"
           }
         }
       }
@@ -19553,40 +19451,6 @@
         }
       }
     },
-    "Show Progress" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show Progress"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "進行状況を表示"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "진행 상황 보기"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hiển thị tiến trình"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示进度"
-          }
-        }
-      }
-    },
     "Show Templates" : {
       "localizations" : {
         "en" : {
@@ -22060,40 +21924,6 @@
         }
       }
     },
-    "The blocks no other machine or template holds: what deleting it frees, once no local Time Machine snapshot keeps them. The rest is shared with its template or clones." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The blocks no other machine or template holds: what deleting it frees, once no local Time Machine snapshot keeps them. The rest is shared with its template or clones."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "他のマシンやテンプレートが保持していないブロックで、削除すると解放される量です。Time Machine のローカルスナップショットが保持している場合は、その期限が切れたときに解放されます。残りはテンプレートまたは複製と共有しています。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다른 머신이나 템플릿이 차지하지 않는 블록으로, 삭제하면 확보되는 크기입니다. Time Machine 로컬 스냅샷이 보관 중이면 스냅샷이 만료될 때 확보됩니다. 나머지는 템플릿 또는 복제본과 공유합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Các khối không máy ảo hay mẫu nào khác giữ: phần được giải phóng khi xóa, sau khi không còn bản chụp nhanh cục bộ Time Machine nào giữ chúng. Phần còn lại dùng chung với mẫu hoặc các bản nhân bản."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有其他虚拟机或模板占用的数据块，即删除后可释放的空间；若 时间机器 本地快照仍保留这些块，要等快照过期后才释放。其余部分与模板或克隆共享。"
-          }
-        }
-      }
-    },
     "The boot chain is built when the machine is created. Host programs, the guest environment and guest patches can be changed later." : {
       "localizations" : {
         "en" : {
@@ -22434,40 +22264,6 @@
         }
       }
     },
-    "The guest has every patch this machine is set to." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The guest has every patch this machine is set to."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このマシンに設定したパッチはすべてゲストに適用されています。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 머신에 설정한 패치가 모두 게스트에 적용되어 있습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Máy khách đã có mọi bản vá được đặt cho máy này."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "客户机已包含为此虚拟机设定的全部补丁。"
-          }
-        }
-      }
-    },
     "The guest has no network device and stays offline." : {
       "localizations" : {
         "en" : {
@@ -22804,40 +22600,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已安装的 Helper 与此 App 中的副本不一致。请重试。"
-          }
-        }
-      }
-    },
-    "The machine appears in the list once its files are unpacked and checked. Stopping removes what was unpacked." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The machine appears in the list once its files are unpacked and checked. Stopping removes what was unpacked."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイルの展開と確認が終わると、マシンがリストに表示されます。停止すると、展開済みのファイルは削除されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "파일 압축 해제와 확인이 끝나면 머신이 목록에 나타납니다. 중단하면 압축 해제된 파일이 제거됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Máy xuất hiện trong danh sách sau khi các tệp được giải nén và kiểm tra. Dừng lại sẽ xoá những gì đã giải nén."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件解包并检查完成后，虚拟机会出现在列表中。停止会移除已解包的内容。"
           }
         }
       }
@@ -26935,40 +26697,6 @@
         }
       }
     },
-    "View Details" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View Details"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "詳細を表示"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "세부 정보 보기"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Xem chi tiết"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查看详情"
-          }
-        }
-      }
-    },
     "View…" : {
       "localizations" : {
         "en" : {
@@ -27541,40 +27269,6 @@
         }
       }
     },
-    "^[%lld boot chain patch](inflect: true) that only a restore applies." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld boot chain patch](inflect: true) that only a restore applies."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "復元でのみ反映される起動チェーンのパッチ：%lld 件。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "복원으로만 반영되는 부트 체인 패치 %lld개."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá chuỗi khởi động chỉ được áp dụng khi khôi phục."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个启动链补丁只有重新恢复才会生效。"
-          }
-        }
-      }
-    },
     "^[%lld boot-essential patch](inflect: true) off: %@" : {
       "localizations" : {
         "en" : {
@@ -27609,40 +27303,6 @@
         }
       }
     },
-    "^[%lld guest patch](inflect: true) to apply with Apply to Guest." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld guest patch](inflect: true) to apply with Apply to Guest."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「ゲストに適用」で反映するゲストのパッチ：%lld 件。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "‘게스트에 적용’으로 반영할 게스트 패치 %lld개."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá máy khách sẽ được áp dụng bằng “Áp dụng cho máy khách”."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个客户机补丁可用“应用到客户机”生效。"
-          }
-        }
-      }
-    },
     "^[%lld guest patch](inflect: true) to apply with a guest environment update" : {
       "localizations" : {
         "en" : {
@@ -27673,74 +27333,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 个客户机补丁在更新客户机环境时生效"
-          }
-        }
-      }
-    },
-    "^[%lld kernel patch](inflect: true) to apply with Update Kernel (keeps the data)." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld kernel patch](inflect: true) to apply with Update Kernel (keeps the data)."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「カーネルを更新」で反映するカーネルのパッチ：%lld 件（データは保持）。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "‘커널 업데이트’로 반영할 커널 패치 %lld개(데이터 유지)."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá kernel sẽ áp dụng bằng Cập nhật kernel (giữ dữ liệu)."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个内核补丁可用“更新内核”生效（保留数据）。"
-          }
-        }
-      }
-    },
-    "^[%lld patch](inflect: true)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld patch](inflect: true)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 件のパッチ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "패치 %lld개"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个补丁"
           }
         }
       }

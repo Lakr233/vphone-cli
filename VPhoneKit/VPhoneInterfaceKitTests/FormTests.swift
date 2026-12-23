@@ -188,4 +188,115 @@ struct FormTests {
         popUp.setOptions([(4, "Four")])
         #expect(popUp.selected == nil)
     }
+
+    // MARK: - Fixed height
+
+    /// A window with a form of two sections, the second with a title.
+    private func twoSections(_ first: VPhoneFormSection) -> (window: NSWindow, second: VPhoneFormSection) {
+        let second = VPhoneFormSection("Second", [VPhoneFormRow.value("B", "2")])
+        let controller = NSViewController()
+        controller.view = VPhoneFormView([first, second])
+        return (showWindow(controller, width: 460, height: 500), second)
+    }
+
+    private func top(of view: NSView, in window: NSWindow) -> CGFloat {
+        window.layoutIfNeeded()
+        return view.convert(view.bounds, to: nil).maxY
+    }
+
+    private func button(titled title: String, in view: NSView) -> NSButton? {
+        for child in view.subviews where !child.isHidden {
+            if let button = child as? NSButton, button.title == title { return button }
+            if let button = button(titled: title, in: child) { return button }
+        }
+        return nil
+    }
+
+    @Test("Kept lines stay as they are, and a message that needs more ends in a button")
+    func keptLines() {
+        let section = VPhoneFormSection([VPhoneFormRow.value("A", "1")], footerLines: 2)
+        let (window, second) = twoSections(section)
+        let empty = top(of: second, in: window)
+        #expect(button(titled: VPhoneFormWording.details, in: section) == nil)
+
+        section.footer = "A note."
+        #expect(top(of: second, in: window) == empty)
+
+        section.message = VPhoneFormMessage(String(repeating: "Something went wrong. ", count: 20), color: .errorText)
+        #expect(top(of: second, in: window) == empty)
+        #expect(button(titled: VPhoneFormWording.details, in: section) != nil)
+
+        section.message = VPhoneFormMessage("Deleted.", action: ("Undo", {}))
+        #expect(top(of: second, in: window) == empty)
+        #expect(button(titled: VPhoneFormWording.details, in: section) == nil)
+        #expect(button(titled: "Undo", in: section) != nil)
+
+        section.message = nil
+        section.footer = nil
+        #expect(top(of: second, in: window) == empty)
+        #expect(button(titled: "Undo", in: section) == nil)
+        window.close()
+    }
+
+    @Test("One kept line stands in the space two sections have anyway")
+    func oneKeptLine() {
+        let plain = twoSections(VPhoneFormSection([VPhoneFormRow.value("A", "1")]))
+        let kept = twoSections(VPhoneFormSection([VPhoneFormRow.value("A", "1")], footerLines: 1))
+        #expect(top(of: plain.second, in: plain.window) == top(of: kept.second, in: kept.window))
+        plain.window.close()
+        kept.window.close()
+    }
+
+    @Test("Pages share the height of the tallest")
+    func pages() {
+        func section(_ rows: Int) -> VPhoneFormSection {
+            VPhoneFormSection((0 ..< rows).map { VPhoneFormRow.value("Row \($0)", "Value") })
+        }
+        let long = section(6)
+        let pages = VPhoneFormPagesView([(page: 0, sections: [section(1)]), (page: 1, sections: [long])], selected: 0)
+        let controller = NSViewController()
+        controller.view = VPhoneFormView([pages])
+        let window = showWindow(controller, width: 460, height: 500)
+        let height = pages.frame.height
+        #expect(long.isHiddenOrHasHiddenAncestor)
+
+        pages.selected = 1
+        window.layoutIfNeeded()
+        #expect(pages.frame.height == height)
+        #expect(long.frame.height == height)
+        window.close()
+    }
+
+    @Test("A list keeps its room with no rows and with many")
+    func list() {
+        let list = VPhoneFormListView(visibleRows: 3, empty: "Nothing here")
+        let controller = NSViewController()
+        controller.view = VPhoneFormView([VPhoneFormSection([list])])
+        let window = showWindow(controller, width: 460, height: 500)
+        let height = list.frame.height
+        for count in [3, 20, 0] {
+            list.rows = (0 ..< count).map { VPhoneFormRow.value("Row \($0)", "Value") }
+            window.layoutIfNeeded()
+            #expect(list.frame.height == height)
+        }
+        window.close()
+    }
+
+    @Test("A row that does not apply stays in its place, with its control off")
+    func disabledRow() {
+        let toggle = VPhoneSwitch()
+        let row = VPhoneFormRow.toggle("Enabled", toggle)
+        let (window, second) = twoSections(VPhoneFormSection([row]))
+        let place = top(of: second, in: window)
+
+        row.isEnabled = false
+        #expect(top(of: second, in: window) == place)
+        #expect(!toggle.isEnabled)
+        #expect(row.titleLabel.alphaValue < 1)
+
+        row.isEnabled = true
+        #expect(toggle.isEnabled)
+        #expect(row.titleLabel.alphaValue == 1)
+        window.close()
+    }
 }
