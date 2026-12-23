@@ -7,26 +7,26 @@ enum NVRAMFixture {
     static let firstBank = 0x9000
     static let bankSize = 0x4000
 
-    static func file(first: String?, second: String?) -> Data {
+    static func file(first: String?, second: String?, header: String = "nvram", prefix: String = "") -> Data {
         var data = Data(repeating: 0xA5, count: firstBank)
-        data += first.map { bank($0) } ?? Data(count: bankSize)
-        data += second.map { bank($0, system: false) } ?? Data(count: bankSize)
+        data += first.map { bank($0, header: header, prefix: prefix) } ?? Data(count: bankSize)
+        data += second.map { bank($0, system: false, header: header, prefix: prefix) } ?? Data(count: bankSize)
         // Erased flash: its checksum fits, and it would be a partition of 1 MB.
         return data + Data(repeating: 0xFF, count: 0x100000)
     }
 
     /// The banks of a restore have no `system` partition.
-    private static func bank(_ variables: String, system: Bool = true) -> Data {
-        var bank = partition("nvram", size: 0x20)
+    private static func bank(_ variables: String, system: Bool = true, header: String, prefix: String) -> Data {
+        var bank = partition(header, size: 0x20)
         if system {
-            bank += partition("system", size: 0x800)
+            bank += partition(prefix + "system", size: 0x800)
         }
-        bank += partition("common", size: bankSize - bank.count, content: variables)
+        bank += partition(prefix + "common", size: bankSize - bank.count, content: variables)
         return bank
     }
 
     private static func partition(_ name: String, size: Int, content: String = "") -> Data {
-        var header = [name == "nvram" ? 0x5A : 0x71, 0, UInt8((size / 16) & 0xFF), UInt8((size / 16) >> 8)] + Array(name.utf8)
+        var header = [name.contains("nvram") ? 0x5A : 0x71, 0, UInt8((size / 16) & 0xFF), UInt8((size / 16) >> 8)] + Array(name.utf8)
         header += [UInt8](repeating: 0, count: 16 - header.count)
         var sum = header.reduce(0) { $0 + Int($1) }
         while sum > 0xFF {
@@ -55,6 +55,16 @@ struct MachineNVRAMTests {
                 try VPhoneMachineNVRAM.clear(at: file)
                 #expect(try Data(contentsOf: file) == empty)
             }
+        }
+    }
+
+    @Test(arguments: [("2nvram", "2"), ("nvramcommon", ""), ("2nvramcommo", "2")])
+    func `a bank is emptied in both versions, and with other bytes after its name`(header: String, prefix: String) throws {
+        try inDirectory { root in
+            let file = root.appendingPathComponent("nvram.bin")
+            try NVRAMFixture.file(first: "a=1", second: "a=2", header: header, prefix: prefix).write(to: file)
+            try VPhoneMachineNVRAM.clear(at: file)
+            #expect(try Data(contentsOf: file) == NVRAMFixture.file(first: nil, second: nil))
         }
     }
 

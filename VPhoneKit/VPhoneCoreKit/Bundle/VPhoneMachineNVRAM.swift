@@ -12,7 +12,8 @@ enum VPhoneMachineNVRAM {
     private static let alignment = 0x1000
 
     /// The partition that a bank begins with, and those that can follow it, in
-    /// both versions of the format.
+    /// both versions of the format. XNU compares only the beginning of the first
+    /// name: some firmware left other bytes after it.
     private static let firstPartitions = ["nvram", "2nvram"]
     private static let otherPartitions = ["system", "2system", "common", "2common"]
 
@@ -48,7 +49,7 @@ enum VPhoneMachineNVRAM {
     }
 
     private static func bankSize(in data: Data, at start: Int) -> Int? {
-        guard let header = partition(in: data, at: start), firstPartitions.contains(header.name) else { return nil }
+        guard let header = partition(in: data, at: start), firstPartitions.contains(where: header.name.hasPrefix) else { return nil }
         var size = header.size
         while let next = partition(in: data, at: start + size), otherPartitions.contains(next.name) {
             size += next.size

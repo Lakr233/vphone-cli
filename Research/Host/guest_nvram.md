@@ -36,6 +36,25 @@ with Apple's system GUID, and looks for a name without a GUID in `common`.
 The bank with the higher generation is the current one. A save goes to the other
 bank with a higher generation, so a save that is cut short leaves the current one.
 
+### Versions
+
+| Version | First partition | Partitions with variables | Check |
+| --- | --- | --- | --- |
+| 1 | `nvram` | `system`, `common` | Adler-32 from 0x14 |
+| 2 | `2nvram` | `2system`, `2common` | the same |
+| 3 | none: a store with the signature `NVV3` | one list of variables | a CRC for each variable |
+
+XNU reads versions 1 and 2 in all public sources from xnu-8019.41.5 (the iOS 15
+generation) to xnu-12377.121.6 (iOS 26), and version 3 since xnu-8020.101.4. None of
+them converts: a save keeps the version of the bank that the kernel was given, so what
+decides is who made the bank. The kernel of iOS 27.2 (xnu-13432.42.3, no public source)
+has the same names and the same two handlers, and iBEC and LLB of cloudOS 27.2 know
+`2nvram` too. The restored machines read so far (iOS 18.6, 18.7.2, 27.2 and 27.3) have
+version 1 in both banks.
+
+XNU compares only the beginning of the first name, because some devices have other
+bytes after it. `vphone-hv` and the code that empties a copy's banks do the same.
+
 ## Who uses it in a normal boot
 
 The kernel gets the bank from the device tree, not from the disk: `/chosen` has
@@ -53,8 +72,8 @@ Before the kernel starts, `vphone-hv`:
 1. reads both banks and takes the newest one whose Adler-32 is right. With none, it
    makes a new bank of the same size, with the partitions of a restored one. The
    kernel then saves to the disk as usual.
-2. overwrites the header of a bank whose Adler-32 is wrong. XNU would take it for the
-   current one and save over the good bank.
+2. overwrites the header of a bank of version 1 or 2 whose Adler-32 is wrong. XNU would
+   take it for the current one and save over the good bank.
 3. carries out the Developer Mode request (below).
 4. adds `com.apple.System.rtc-offset` when it is missing
    ([host clock sync](../Guest/host_clock_sync.md)).
@@ -62,11 +81,15 @@ Before the kernel starts, `vphone-hv`:
 A flush of the util disk is a full sync, unlike one of the root disk. The guest
 flushes after each bank, and the next save goes over the bank before it.
 
-Without a usable region or file the guest gets a small bank that is not saved, as up
-to 3.3.2, and `[nvram]` lines in the machine's log say so. The util disk is not
-attached then. A warm snapshot of an older version has no util disk; it is attached
-when the snapshot is loaded and that guest, which looked for its disks long before,
-does not use it.
+A bank that holds data in another form is never written to: one with a right Adler-32
+and a header that is not of version 1 or 2, or one of version 3. The guest's next save
+could go over it, so this start is not saved at all.
+
+Without a usable region or file, or with such a bank, the guest gets a small bank that
+is not saved, as up to 3.3.2, and `[nvram]` lines in the machine's log say so. The util
+disk is not attached then. A warm snapshot of an older version has no util disk; it is
+attached when the snapshot is loaded and that guest, which looked for its disks long
+before, does not use it.
 
 ## The Developer Mode request
 
@@ -99,5 +122,8 @@ The NVRAM goes with the identity.
 | A machine on a remote disk | Emptied, unless it keeps an identity |
 
 Emptying writes zeros over both banks and leaves the boot firmware
-(`VPhoneKit/VPhoneCoreKit/Bundle/VPhoneMachineNVRAM.swift`). In DFU mode iBoot, the
-restore and the guest use the same two banks.
+(`VPhoneKit/VPhoneCoreKit/Bundle/VPhoneMachineNVRAM.swift`). It finds banks of versions 1
+and 2; one in another form stays in the copy's file and never reaches its guest in a
+normal boot.
+
+In DFU mode iBoot, the restore and the guest use the same two banks.

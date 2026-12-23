@@ -24,6 +24,8 @@
 #define NVRAM_ADLER         0x10U
 #define NVRAM_GENERATION    0x14U
 #define NVRAM_UNSAVED_SIZE  0x2000U
+#define NVRAM_V3_SIGNATURE  0x4e565633U /* 'NVV3' */
+#define NVRAM_V3_VERSION    0x0eU
 #define PARTITION_HEADER    16U
 
 /* AppleVirtualPlatform keeps how far the guest's clock is from the virtual RTC in
@@ -75,7 +77,8 @@ static void seal_bank(uint8_t *bank, uint32_t size, uint32_t generation) {
     memcpy(bank + NVRAM_ADLER, &adler, 4);
 }
 
-/* XNU looks at no more than this when it picks the newest bank. */
+/* XNU looks at no more than this when it picks the newest bank. A bank keeps the
+ * version it was made with, 1 or 2, over every save; they differ in the names. */
 static bool header_valid(const uint8_t *bank) {
     return bank[1] == partition_checksum(bank) &&
            (memcmp(bank + 4, "nvram", 5) == 0 || memcmp(bank + 4, "2nvram", 6) == 0);
@@ -220,6 +223,22 @@ static bool read_bank(const nvram_store_t *st, uint32_t index, uint8_t *out) {
     return true;
 }
 
+/* A bank that holds data in a form this file does not read: its Adler-32 is right
+ * and its header is not one of the two above, or it is one of XNU's third format,
+ * which has no checksum over the bank. The guest's next save could go over it. */
+static bool has_unknown_bank(const nvram_store_t *st) {
+    bool found = false;
+    uint8_t *bank = malloc(st->bank_size);
+    for (uint32_t i = 0; bank && !found && i < NVRAM_BANKS; i++) {
+        if (!read_bank(st, i, bank) || header_valid(bank)) continue;
+        found = bank_word(bank, NVRAM_ADLER) == bank_adler(bank, st->bank_size) ||
+                (bank_word(bank, 0) == NVRAM_V3_SIGNATURE && bank[NVRAM_V3_VERSION] == 1U);
+        if (found) printf("[nvram] bank %u has an unknown format and is left as it is\n", i);
+    }
+    free(bank);
+    return found;
+}
+
 /* The newest bank that is whole, or a new one when none is. */
 static uint8_t *read_newest_bank(const nvram_store_t *st, uint32_t *current) {
     uint8_t *newest = NULL;
@@ -278,6 +297,10 @@ bool vphone_nvram_prepare_boot(vphone_dt_node_t *root, const char *path) {
     uint32_t size = NVRAM_UNSAVED_SIZE, count = 1U, current = 0U;
     uint8_t *bank = NULL;
     bool saved = path && path[0] && open_store(root, path, &st);
+    if (saved && has_unknown_bank(&st)) {
+        close(st.fd);
+        saved = false;
+    }
     if (saved) {
         size = st.bank_size;
         count = NVRAM_BANKS;

@@ -57,9 +57,12 @@ static uint8_t checksum(const uint8_t *h) {
     return (uint8_t)sum;
 }
 
+/* The first partition's name in version 1 and in version 2. */
+static bool first_name(const uint8_t *h) { return !memcmp(h + 4, "nvram", 5) || !memcmp(h + 4, "2nvram", 6); }
+
 /* The value of a variable in one partition of a bank. The bank must be whole. */
 static const char *variable(const uint8_t *bank, uint32_t len, const char *partition, const char *name) {
-    CHECK(bank[0] == 0x5a && bank[1] == checksum(bank) && !memcmp(bank + 4, "nvram", 5));
+    CHECK(bank[0] == 0x5a && bank[1] == checksum(bank) && first_name(bank));
     CHECK(word(bank + 0x10) == adler(bank, len));
     const char *value = NULL;
     uint32_t at = 0;
@@ -88,7 +91,7 @@ static uint64_t base; /* of the util disk in the file */
 
 static void partition(uint8_t *h, uint32_t size, const char *name, const char *const *entries) {
     memset(h, 0, size);
-    h[0] = strcmp(name, "nvram") ? 0x71 : 0x5a; h[2] = (uint8_t)(size / 16U); h[3] = (uint8_t)(size / 16U >> 8);
+    h[0] = strstr(name, "nvram") ? 0x5a : 0x71; h[2] = (uint8_t)(size / 16U); h[3] = (uint8_t)(size / 16U >> 8);
     memcpy(h + 4, name, strlen(name));
     h[1] = checksum(h);
     for (uint8_t *p = h + 16; entries && *entries; entries++) { strcpy((char *)p, *entries); p += strlen(*entries) + 1; }
@@ -108,16 +111,23 @@ static void read_at(uint64_t offset, void *data, size_t len) {
 
 static void read_bank(uint32_t index, uint8_t *bank) { read_at(REGION + index * BANK, bank, BANK); }
 
-static void save(uint32_t index, uint32_t generation, const char *const *system, const char *const *common) {
+static const char *const k_v1[] = {"nvram", "system", "common"}, *const k_v2[] = {"2nvram", "2system", "2common"};
+
+static void save_as(const char *const names[3], uint32_t index, uint32_t generation, const char *const *system,
+                    const char *const *common) {
     uint8_t bank[BANK];
     memset(bank, 0, sizeof(bank));
-    partition(bank, 0x20, "nvram", NULL);
-    partition(bank + 0x20, 0x800, "system", system);
-    partition(bank + 0x820, BANK - 0x820, "common", common);
+    partition(bank, 0x20, names[0], NULL);
+    partition(bank + 0x20, 0x800, names[1], system);
+    partition(bank + 0x820, BANK - 0x820, names[2], common);
     memcpy(bank + 0x14, &generation, 4);
     uint32_t sum = adler(bank, BANK);
     memcpy(bank + 0x10, &sum, 4);
     write_at(REGION + index * BANK, bank, BANK);
+}
+
+static void save(uint32_t index, uint32_t generation, const char *const *system, const char *const *common) {
+    save_as(k_v1, index, generation, system, common);
 }
 
 /* Cut a save short: the header is on the disk, the end of the bank is not. */
@@ -143,7 +153,7 @@ static uint32_t newest_by_header(void) {
     for (uint32_t i = 0; i < 2; i++) {
         uint8_t h[0x20];
         read_at(REGION + i * BANK, h, sizeof(h));
-        if (h[1] == checksum(h) && !memcmp(h + 4, "nvram", 5) && word(h + 0x14) >= generation) {
+        if (h[1] == checksum(h) && first_name(h) && word(h + 0x14) >= generation) {
             best = i;
             generation = word(h + 0x14);
         }
@@ -253,6 +263,59 @@ static void test_damaged(void) {
     unlink(path);
 }
 
+/* A kernel saves a bank in the version it was given. A bank of version 2 is as good
+ * as one of version 1, also beside one. */
+static void test_version_2(void) {
+    for (int mixed = 0; mixed < 2; mixed++) for (uint32_t cur = 0; cur < 2; cur++) {
+        uint8_t before[2][BANK], after[BANK];
+        new_file(true);
+        save_as(mixed ? k_v1 : k_v2, !cur, 20, LIST("a=0"), LIST("b=old"));
+        save_as(k_v2, cur, 21, LIST("a=1"), LIST("b=new"));
+        for (uint32_t i = 0; i < 2; i++) read_bank(i, before[i]);
+        start_t *s = start();
+        CHECK(s->saved && s->size == BANK && s->count == 2 && s->current == cur && word(s->bank + 0x14) == 21);
+        CHECK(!memcmp(s->bank, before[cur], 0x10) && same(variable(s->bank, s->size, "2system", "a"), "1"));
+        CHECK(same(variable(s->bank, s->size, "2common", "b"), "new"));
+        CHECK(same(variable(s->bank, s->size, "2common", RTC), "0x1"));
+        for (uint32_t i = 0; i < 2; i++) { read_bank(i, after); CHECK(!memcmp(before[i], after, BANK)); }
+
+        save_as(k_v2, cur, 21, NULL, LIST(MODE "=2", "b=new"));
+        s = start();
+        CHECK(s->saved && s->mode == 2 && s->current == !cur && newest_by_header() == !cur);
+        CHECK(!variable(s->bank, s->size, "2common", MODE) && same(variable(s->bank, s->size, "2common", "b"), "new"));
+
+        damage(!cur);
+        s = start();
+        CHECK(s->saved && s->mode == 2 && same(variable(s->bank, s->size, "2common", "b"), "new"));
+        unlink(path);
+    }
+}
+
+/* A bank in a form that is not known is the guest's data: this start gets an NVRAM
+ * that is not saved, and not a byte of the file changes. */
+static void test_unknown(void) {
+    static const char *const next[] = {"3nvram", "3system", "3common"};
+    static const uint8_t v3[] = {'3', 'V', 'V', 'N', 0, BANK >> 8, 0, 0, 21, 0, 0, 0, 0, 0, 1, 0};
+    enum { FILE_SIZE = REGION + 2 * BANK };
+    static uint8_t before[FILE_SIZE], after[FILE_SIZE], zero[BANK];
+    for (int kind = 0; kind < 3; kind++) for (uint32_t at = 0; at < 2; at++) for (int other = 0; other < 4; other++) {
+        new_file(true);
+        /* The other bank: none, an older one, a newer one, one that is cut short. */
+        if (other) save(!at, other == 1 ? 20 : 22, NULL, LIST("b=1", MODE "=2"));
+        if (other == 3) damage(!at);
+        if (kind == 0) save_as(next, at, 21, LIST("a=1"), LIST("b=2"));
+        if (kind == 1) { save(at, 21, NULL, LIST("b=2")); write_at(REGION + at * BANK + 1, "?", 1); }
+        if (kind == 2) { write_at(REGION + at * BANK, zero, BANK); write_at(REGION + at * BANK, v3, sizeof(v3)); }
+        read_at(0, before, FILE_SIZE);
+        start_t *s = start();
+        CHECK(!s->saved && s->size == 0x2000 && s->count == 1 && s->current == 0 && !s->mode);
+        CHECK(!common(s, "b") && common(s, RTC));
+        read_at(0, after, FILE_SIZE);
+        CHECK(!memcmp(before, after, FILE_SIZE));
+        unlink(path);
+    }
+}
+
 static void test_mode_change(void) {
     const char *const *places[2][2] = {
         {NULL, LIST("b=1", MODE "=2", "c=3", RTC "=0x5")},
@@ -353,6 +416,8 @@ int main(void) {
     test_newest(false);
     test_newest(true);
     test_damaged();
+    test_version_2();
+    test_unknown();
     test_mode_change();
     test_mode_change_not_saved();
     test_full();
