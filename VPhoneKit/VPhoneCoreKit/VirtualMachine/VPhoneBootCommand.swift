@@ -71,7 +71,10 @@ public struct VPhoneBootCommand: ParsableCommand {
     )
     public var installIPA: URL?
 
-    @Option(name: .customLong("snapshot-load"), help: "Restore VM from a warm snapshot directory")
+    @Option(
+        name: .customLong("snapshot-load"),
+        help: "Restore VM from a warm snapshot directory. Puts the machine's disk back to the moment of saving; anything the guest wrote since then is lost.",
+    )
     public var snapshotLoad: String?
 
     public init() {}
