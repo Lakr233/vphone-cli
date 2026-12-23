@@ -130,7 +130,12 @@ final class VPhoneFormNoteView: NSView {
 
     override func layout() {
         super.layout()
+        let room = labelEnd.constant
         updateButton()
+        if labelEnd.constant != room {
+            // The text wraps at its new width in this pass, not a later one.
+            super.layout()
+        }
     }
 
     /// Settled once the width is known. The button takes its room from the

@@ -25,7 +25,7 @@ public final class VPhoneFormView: NSView {
         static let keptLinesInset: CGFloat = 6
         /// After kept lines. One kept line stands in the space two groups have
         /// anyway, so a form without a message has no hole in it.
-        static func spacing(afterKeptLines lines: Int) -> CGFloat {
+        @MainActor static func spacing(afterKeptLines lines: Int) -> CGFloat {
             lines == 1 ? sectionSpacing - keptLinesInset - VPhoneFormNoteView.height(of: 1) : 16
         }
 
