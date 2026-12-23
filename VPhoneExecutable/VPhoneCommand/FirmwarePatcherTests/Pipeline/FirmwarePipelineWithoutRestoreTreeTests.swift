@@ -9,6 +9,7 @@
 import Foundation
 import Testing
 import VPhoneCoreKit
+import VPhonePatchKit
 
 struct FirmwarePipelineWithoutRestoreTreeTests {
     private static let shipped = Data("the research board's kernelcache".utf8)
