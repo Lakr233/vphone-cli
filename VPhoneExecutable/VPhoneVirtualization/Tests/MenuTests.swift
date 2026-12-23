@@ -137,6 +137,7 @@ private struct Translations {
 struct MenuTests {
     private static var failures: [String] = []
     private static var kept: [AnyObject] = []
+    private static var hostHasBattery = true
 
     static func main() throws {
         _ = NSApplication.shared
@@ -175,11 +176,12 @@ struct MenuTests {
     // MARK: - Setup
 
     private static func makeMenus(for device: VPhoneGuestDevice) -> VPhoneMenuController {
+        hostHasBattery = true
         let battery = VPhoneBatteryController(
             hasInternalBattery: device.hasInternalBattery,
             supportsLowPowerModeSync: true,
             observeSystemNotifications: false,
-            readHostBattery: { .init(charge: 80, externalPower: true, isCharging: true) },
+            readHostBattery: { hostHasBattery ? .init(charge: 80, externalPower: true, isCharging: true) : nil },
             readHostLowPowerMode: { false },
         )
         let menus = VPhoneMenuController(
@@ -244,6 +246,8 @@ struct MenuTests {
             menus.cameraServer?.unavailable = [1: "No such file"]
             menus.rebuildCameraMenu()
             menus.toggleRecording()
+            hostHasBattery = false
+            menus.batteryController?.syncBatteryFromHost()
         }
     }
 

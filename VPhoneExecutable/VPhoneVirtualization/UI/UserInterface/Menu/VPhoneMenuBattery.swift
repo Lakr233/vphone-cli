@@ -35,6 +35,9 @@ extension VPhoneMenuController {
         let connectivity = syncing ? reading.connectivity : batteryController.manualConnectivity
         batterySyncMenuItem?.state = syncing ? .on : .off
         batterySyncMenuItem?.badge = syncing ? NSMenuItemBadge(string: "\(Int(charge.rounded()))%") : nil
+        batterySyncMenuItem?.toolTip = syncing && !batteryController.hostHasBattery
+            ? VPhoneLocalization.text("This Mac has no battery, so the guest shows a full one.")
+            : nil
         for item in batteryLevelMenuItems {
             item.state = abs(charge - Double(item.tag)) < 0.5 ? .on : .off
         }

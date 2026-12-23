@@ -29,7 +29,8 @@ existing CARenderServerRenderDisplay/IOSurface mechanism and encodes a JPEG.
 The display component is currently installed only for the Duo, alongside the
 existing FoldDisplay support; other products are outside this prototype.
 
-Device → External Display offers Connect 1080p, Connect 4K, and Disconnect.
+Device → Display → External Display offers Connect 1080p, Connect 4K, and
+Disconnect. Only a Duo's menu has it.
 The host preview window requests one frame at a time, targets the monitor's
 60 Hz refresh, and cannot build a queue of stale frames. Actual presentation
 rate depends on guest rendering, JPEG encoding, transfer, and host decoding;

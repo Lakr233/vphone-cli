@@ -31527,6 +31527,40 @@
         }
       }
     },
+    "This Mac has no battery, so the guest shows a full one." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac has no battery, so the guest shows a full one."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac にはバッテリーがないため、ゲストは満充電と表示します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac에는 배터리가 없으므로 게스트에 완전히 충전된 배터리로 표시됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy Mac này không có pin, nên máy khách hiển thị pin đầy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 没有电池，因此客户机显示为满电。"
+          }
+        }
+      }
+    },
     "Text" : {
       "localizations" : {
         "en" : {

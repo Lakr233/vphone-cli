@@ -727,7 +727,7 @@ a probe it lost and found again; only a new instance is unlocked. A guest still
 in Setup Assistant is left alone.
 
 A machine with `syncsHostLocation` in its `config.plist` (`vphone-cli vm config
-<name> --sync-host-location on`, Location > Sync Host Location in the VM window,
+<name> --sync-host-location on`, Features > Location > Sync with Host in the VM window,
 or the Location section of a machine's Settings in Launchpad) has `vphone-vm`
 send each fix of the Mac's location as `location.set` while vphoned is
 connected. Absent means off, in a window and headless alike. When the guest
@@ -1492,7 +1492,7 @@ again; `idevice_id` lists the new UDID within seconds. The guest does not
 restart. vphoned reapplies a configured UDID to the USB serial at every boot,
 once the USB device exists. A new UDID is a new device to the host: the guest
 asks to trust the computer again, and keeps one pair record per host, so
-switching back needs trusting again too. The VM window's Device › Set UDID… is stricter than the API: it
+switching back needs trusting again too. The VM window's Apps › Set UDID… is stricter than the API: it
 accepts only 8 and 16 hex digits joined by a hyphen (sent upper-case) or 40 hex
 digits (sent lower-case).
 
@@ -1760,7 +1760,7 @@ in the daemon: a bounded ladder of pose and hinge applications across
 SpringBoard's first 90 s; only a guest whose hinge was configured is
 touched).
 
-The VM window's Motion Sensors › Fold Posture panel (capability
+The VM window's Features › Motion Sensors › Fold Posture… panel (capability
 `device_pose`) is the host-side driver: a Closed / Book / Open picker with a
 sweep duration, sending `position` and showing the reply's angle, hinge
 state and provider status. A successful posture also publishes the settled
@@ -1795,14 +1795,14 @@ The preference is read by each health response; the VM window picks up the
 capabilities on its next health probe without a restart. It persists across
 boots. False, deletion, or a non-boolean value restores the default iPhone
 behavior. iPads remain enabled by default; other products do not opt in.
-Advertising support does not capture the mouse. Device → Capture Mouse is
+Advertising support does not capture the mouse. Device → Input → Capture Mouse is
 off for every new window, is never enabled by clicking the display, and is
 not persisted. It forwards relative mouse movement, buttons and native scroll
-only after explicit menu activation. Control–Option–M or Device → Release
-Mouse releases it, as does losing window focus or closing the window. The
+only after explicit menu activation. Control–Option–M or Release Mouse in the
+same place releases it, as does losing window focus or closing the window. The
 Mac cursor is re-associated on release and any held guest pointer buttons are
 released. Trackpad-to-touch replay remains a separate setting. Outside
-capture, an iPad's pointer follows the mouse in Device → Mouse Over Display →
+capture, an iPad's pointer follows the mouse in Device → Input → Mouse Over Display →
 Guest Pointer (the default); an opted-in iPhone's does not. See
 `Research/Guest/trackpad_gesture_mapping.md`.
 This only advertises the capabilities; it does not enable AssistiveTouch.
@@ -1829,7 +1829,7 @@ Disconnect with `display.external.configure {"enabled":false}`. This component
 is currently installed only on Duo guests. Native guest policy and each app
 control external scene or mirroring behavior; the frame is not a phone screenshot.
 
-Device → External Display offers the same two modes and Disconnect. Closing
+Device → Display → External Display offers the same two modes and Disconnect. Closing
 the preview disconnects it. The output-only host window requests one JPEG at a
 time, targeting 60 Hz with actual throughput dependent on rendering, encoding,
 transfer and decoding. Resolution switching and reconnecting work at runtime;
