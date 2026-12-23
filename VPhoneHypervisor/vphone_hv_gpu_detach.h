@@ -20,3 +20,7 @@
  * framework brings its own method, or if any class, method, signature or variable that we rely
  * on is not the one we know. */
 bool vphone_pg_enable_detach(Class localTask, id device, const char **why);
+
+/* Makes -discard of a framework resource wait until the memory in this instance variable is
+ * really detached. Part of the above, separate for its test. */
+bool vphone_pg_finish_detach_on_discard(Class resource, const char *backing);

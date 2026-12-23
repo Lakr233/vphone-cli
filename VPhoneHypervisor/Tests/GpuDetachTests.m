@@ -2,9 +2,11 @@
  *
  * 1. The page walk, with a task, page table and memory map made here: pieces, read-only pages,
  *    holes, pages outside guest RAM and ranges past the end of the task.
- * 2. Nothing is changed for a framework or a GPU that differs from what we know.
- * 3. Creating the graphics device turns the support on in the framework of this Mac.
- * 4. On this Mac's GPU: a texture keeps the pages of a dropped buffer, and follows a detached one. */
+ * 2. A discard repeats a detach that failed.
+ * 3. Nothing is changed for a framework or a GPU that differs from what we know.
+ * 4. Creating the graphics device turns the support on in the framework of this Mac.
+ * 5. On this Mac's GPU: a texture keeps the pages of a dropped buffer, and follows a detached one,
+ *    also if the GPU still uses the memory when it is detached. */
 #import "../vphone_hv.h"
 #import "../vphone_hv_gpu_detach.h"
 
@@ -193,6 +195,36 @@ static void test_page_walk(uint8_t *ram) {
     CHECK(!walk(task, ranges_sel(), 1, UINT64_MAX - PAGE + 1U, &readOnly));
 }
 
+@interface TestBacking : NSObject { @public unsigned _failures, _calls; bool _detached; }
+@end
+@implementation TestBacking
+- (BOOL)detachBacking {
+    _calls++;
+    if (_failures) { _failures--; return NO; }
+    _detached = true;
+    return YES;
+}
+@end
+@interface TestResource : NSObject { @public TestBacking *_buffer; bool _wasDetached; }
+@end
+@implementation TestResource
+- (void)discard { _wasDetached = _buffer->_detached; }
+@end
+
+static void test_discard_repeats_detach(void) {
+    CHECK(!vphone_pg_finish_detach_on_discard([TestResource class], "_heap"));
+    CHECK(!vphone_pg_finish_detach_on_discard([TestBacking class], "_detached"));
+    CHECK(vphone_pg_finish_detach_on_discard([TestResource class], "_buffer"));
+    const unsigned failures[3] = { 0, 1, 40 };
+    for (size_t i = 0; i < 3U; i++) {
+        TestResource *resource = [TestResource new];
+        resource->_buffer = [TestBacking new];
+        resource->_buffer->_failures = failures[i];
+        ((void (*)(id, SEL))objc_msgSend)(resource, sel_registerName("discard"));
+        CHECK(resource->_wasDetached && resource->_buffer->_calls == failures[i] + 1U);
+    }
+}
+
 static void expect_unchanged(Class cls, id device) {
     IMP before[4], after[4];
     for (int pass = 0; pass < 2; pass++) {
@@ -260,6 +292,19 @@ static id make_ranges(uint8_t *ram, uint32_t first, uint32_t second) {
     return [[NSClassFromString(@"MTLResourceAddressRangeArray") alloc] initWithRanges:r count:2];
 }
 
+/* A buffer whose memory can be taken away and replaced, as the framework makes it. */
+static id new_detachable_buffer(id<MTLDevice> gpu, uint64_t length) {
+    mach_vm_address_t reserved = 0;
+    CHECK(mach_vm_allocate(mach_task_self(), &reserved, length, VM_FLAGS_ANYWHERE) == KERN_SUCCESS);
+    id descriptor = [NSClassFromString(@"MTLBufferDescriptor") new];
+    ((void (*)(id, SEL, NSUInteger))objc_msgSend)(descriptor, sel_registerName("setLength:"), length);
+    ((void (*)(id, SEL, void *))objc_msgSend)(descriptor, sel_registerName("setContents:"), (void *)reserved);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(descriptor, sel_registerName("setNoCopy:"), YES);
+    id buffer = ((id (*)(id, SEL, id))objc_msgSend)(gpu, sel_registerName("newBufferWithDescriptor:"), descriptor);
+    CHECK(buffer && [buffer detachBacking]);
+    return buffer;
+}
+
 static void test_texture_follows(id<MTLDevice> gpu, uint8_t *ram) {
     id<MTLCommandQueue> queue = [gpu newCommandQueue];
     MTLTextureDescriptor *shape = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
@@ -282,14 +327,7 @@ static void test_texture_follows(id<MTLDevice> gpu, uint8_t *ram) {
 
     /* With detach: the same texture writes the new pages and leaves the old ones alone. */
     memset(ram, 0, RAM_PAGES * PAGE);
-    mach_vm_address_t reserved = 0;
-    CHECK(mach_vm_allocate(mach_task_self(), &reserved, 2U * PAGE, VM_FLAGS_ANYWHERE) == KERN_SUCCESS);
-    id descriptor = [NSClassFromString(@"MTLBufferDescriptor") new];
-    ((void (*)(id, SEL, NSUInteger))objc_msgSend)(descriptor, sel_registerName("setLength:"), 2U * PAGE);
-    ((void (*)(id, SEL, void *))objc_msgSend)(descriptor, sel_registerName("setContents:"), (void *)reserved);
-    ((void (*)(id, SEL, BOOL))objc_msgSend)(descriptor, sel_registerName("setNoCopy:"), YES);
-    id buffer = ((id (*)(id, SEL, id))objc_msgSend)(gpu, sel_registerName("newBufferWithDescriptor:"), descriptor);
-    CHECK(buffer && [buffer detachBacking]);
+    id buffer = new_detachable_buffer(gpu, 2U * PAGE);
     CHECK([buffer replaceBackingWithRanges:make_ranges(ram, 2, 5) readOnly:NO]);
     texture = [buffer newTextureWithDescriptor:shape offset:0 bytesPerRow:128];
     clear_texture(queue, texture);
@@ -302,16 +340,62 @@ static void test_texture_follows(id<MTLDevice> gpu, uint8_t *ram) {
     for (uint32_t page = 0; page < RAM_PAGES; page++) CHECK(page == 9U || page == 7U || page_is(ram, page, 0));
 }
 
+@interface TestGpuResource : NSObject { @public id _backing; }
+@end
+@implementation TestGpuResource
+- (void)discard {}
+@end
+
+/* The guest takes the memory back while a command still writes to it. */
+static void test_discard_in_flight(id<MTLDevice> gpu, uint8_t *ram) {
+    NSString *source = @"#include <metal_stdlib>\n"
+        "kernel void fill(device uint *p [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
+        "    uint x = i;\n"
+        "    for (uint n = 0; n < 60000; n++) x = x * 1664525u + 1013904223u;\n"
+        "    p[i] = x | 1u;\n"
+        "}\n";
+    NSError *error = nil;
+    id<MTLLibrary> library = [gpu newLibraryWithSource:source options:nil error:&error];
+    id<MTLComputePipelineState> fill = library
+        ? [gpu newComputePipelineStateWithFunction:[library newFunctionWithName:@"fill"] error:&error] : nil;
+    CHECK(fill);
+    CHECK(vphone_pg_finish_detach_on_discard([TestGpuResource class], "_backing"));
+    id<MTLCommandQueue> queue = [gpu newCommandQueue];
+    for (int round = 0; round < 6; round++) {
+        TestGpuResource *resource = [TestGpuResource new];
+        resource->_backing = new_detachable_buffer(gpu, 2U * PAGE);
+        CHECK([resource->_backing replaceBackingWithRanges:make_ranges(ram, 2, 5) readOnly:NO]);
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+        [encoder setComputePipelineState:fill];
+        [encoder setBuffer:resource->_backing offset:0 atIndex:0];
+        for (int i = 0; i < 40 + 20 * round; i++)
+            [encoder dispatchThreads:MTLSizeMake(2U * PAGE / 4U, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [encoder endEncoding];
+        [commands commit];
+        [commands waitUntilScheduled];
+
+        ((void (*)(id, SEL))objc_msgSend)(resource, sel_registerName("discard"));
+        memset(ram, 0, RAM_PAGES * PAGE);
+        CHECK([resource->_backing replaceBackingWithRanges:make_ranges(ram, 9, 7) readOnly:NO]);
+        [commands waitUntilCompleted];
+        CHECK(commands.status == MTLCommandBufferStatusCompleted);
+        CHECK(page_is(ram, 2, 0) && page_is(ram, 5, 0));
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         uint8_t *ram = mmap(NULL, RAM_PAGES * PAGE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
         CHECK(ram != MAP_FAILED);
         test_unknown_frameworks();
         test_page_walk(ram);
+        test_discard_repeats_detach();
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
         if (gpu && gpu_can_detach(gpu)) {
             test_graphics_device(ram);
             test_texture_follows(gpu, ram);
+            test_discard_in_flight(gpu, ram);
         } else {
             puts("GpuDetachTests: no GPU that can detach memory, skipped the tests on the GPU");
         }

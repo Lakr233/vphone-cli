@@ -41,6 +41,13 @@ host addresses of the pages.
   task, a page outside guest RAM and a hole give no ranges, and the framework then
   raises, as it does for its own mappings. One read-only page makes the resource
   read-only.
+- `detachBacking` waits until the GPU no longer uses the memory. After such a wait it
+  often returns `NO` and has detached nothing; called again, it succeeds within a
+  millisecond. The framework ignores the result, so our `discard` repeats the call
+  before the framework runs its own. Nothing is written to the old pages afterwards.
+  A command that is committed but not yet scheduled fails with an out-of-memory error
+  instead. The guest waits for as long as the GPU still needs, as it does with the
+  framework's own service.
 - Every class, method signature and variable is checked first. If one differs, if
   the framework brings its own method, or if the GPU cannot detach, nothing is
   changed and the log has one `[PG] WARNING: released graphics memory stays mapped`

@@ -2,8 +2,10 @@
 
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
+#import <unistd.h>
 
 #define VPHONE_PG_PAGE_SHIFT 14U
 #define VPHONE_PG_PAGE_SIZE  (1ULL << VPHONE_PG_PAGE_SHIFT)
@@ -18,6 +20,7 @@ typedef struct { uint64_t address, length; } vphone_pg_range_t;
 - (void *)virtualAddressForPhysical:(uint64_t)address length:(uint64_t)length;
 - (id)memoryMap;
 - (instancetype)initWithRanges:(const vphone_pg_range_t *)ranges count:(NSUInteger)count;
+- (BOOL)detachBacking;
 @end
 
 static const char *const k_support[3] = {
@@ -84,6 +87,30 @@ static bool has_method(Class cls, const char *name, const char *type) {
     return found && strcmp(found, type) == 0;
 }
 
+/* -detachBacking waits until the GPU no longer uses the memory. After such a wait it often returns
+ * NO and has detached nothing; the next call then succeeds, within a millisecond on an M1. The
+ * framework ignores the result, so the pages would stay mapped, and attaching new ones would raise. */
+static void finish_detach(id backing) {
+    for (unsigned attempt = 0; attempt < 1000U; attempt++) {
+        if ([backing detachBacking]) return;
+        if (attempt >= 16U) usleep(1000);
+    }
+    fprintf(stderr, "[PG] WARNING: released graphics memory stays mapped: the GPU does not let go of it\n");
+}
+
+bool vphone_pg_finish_detach_on_discard(Class resource, const char *backing) {
+    SEL sel = sel_registerName("discard");
+    Ivar ivar = resource ? class_getInstanceVariable(resource, backing) : NULL;
+    const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
+    if (!type || type[0] != '@' || !has_method(resource, "discard", "v16@0:8")) return false;
+    void (*original)(id, SEL) = (void (*)(id, SEL))class_getMethodImplementation(resource, sel);
+    class_replaceMethod(resource, sel, imp_implementationWithBlock(^(id self) {
+        finish_detach(object_getIvar(self, ivar));
+        original(self, sel);
+    }), "v16@0:8");
+    return true;
+}
+
 static Ivar find_ivar(Class cls, const char *name, const char *type) {
     Ivar ivar = class_getInstanceVariable(cls, name);
     const char *found = ivar ? ivar_getTypeEncoding(ivar) : NULL;
@@ -124,13 +151,15 @@ bool vphone_pg_enable_detach(Class localTask, id device, const char **why) {
     Ivar owner = class_getInstanceVariable(localTask, "_device");
     Ivar length = find_ivar(localTask, "_length", "Q");
     Class ownerClass = ivar_class(owner);
+    Class buffer = objc_getClass("PGDetachBufferResource"), heap = objc_getClass("PGDetachHeapResource");
     if (!length ||
         !has_method(ivar_class(iterator), "visitPagesInRange:length:visitor:", "v40@0:8Q16Q24@?32") ||
         !has_method(ownerClass, "memoryMap", "@16@0:8") ||
         !has_method(objc_getClass("PGMemoryMap"), "virtualAddressForPhysical:length:", "^v32@0:8Q16Q24") ||
         !has_method(objc_getClass("MTLResourceAddressRangeArray"), "initWithRanges:count:",
                     "@32@0:8^{MTLAddressRange=QQ}16Q24") ||
-        !objc_getClass("PGDetachBufferResource") || !objc_getClass("PGDetachHeapResource")) return false;
+        !has_method(buffer, "discard", "v16@0:8") || !class_getInstanceVariable(buffer, "_buffer") ||
+        !has_method(heap, "discard", "v16@0:8") || !class_getInstanceVariable(heap, "_heap")) return false;
 
     for (size_t i = 0; i < 3U; i++) {
         SEL sel = sel_registerName(k_support[i]);
@@ -144,6 +173,12 @@ bool vphone_pg_enable_detach(Class localTask, id device, const char **why) {
     g_iterator = iterator;
     g_device = owner;
     g_length = length;
+    static bool finishing; /* once, however often this is called */
+    if (!finishing) {
+        if (!vphone_pg_finish_detach_on_discard(buffer, "_buffer") ||
+            !vphone_pg_finish_detach_on_discard(heap, "_heap")) return false;
+        finishing = true;
+    }
     /* The answers last: with one of them and without the method, the framework would abort. */
     if (!class_addMethod(localTask, rangesSel, (IMP)vphone_pg_address_ranges, k_ranges_type)) {
         *why = "the framework has its own method";
