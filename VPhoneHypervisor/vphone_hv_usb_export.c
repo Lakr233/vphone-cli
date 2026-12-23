@@ -469,6 +469,17 @@ static bool serve_client(struct vphone_usb_export *x, int fd, uint8_t *buf, uint
     return attached;
 }
 
+static void end_pumps(struct vphone_usb_export *x) {
+    pthread_mutex_lock(&x->lock);
+    x->pumps_stop = true;
+    for (uint32_t i = 0; i < USB_MAX_EP_SLOTS; i++) pthread_cond_broadcast(&x->pumps[i].wake);
+    pthread_mutex_unlock(&x->lock);
+    for (uint32_t i = 0; i < USB_MAX_EP_SLOTS; i++) {
+        if (x->pumps[i].running) pthread_join(x->pumps[i].thread, NULL);
+        x->pumps[i].running = false;
+    }
+}
+
 static void *export_main(void *arg) {
     struct vphone_usb_export *x = arg;
     pthread_setname_np("vphone-usb-ip");
@@ -502,6 +513,7 @@ static void *export_main(void *arg) {
     if (!served && !atomic_load(&x->end)) fprintf(stderr, "[USB/IP] no client took the guest's USB device\n");
     free(buf);
     close_listener(x);
+    end_pumps(x);
     set_status(x, false, false);
     pthread_mutex_lock(&x->usb->lock);
     x->finished = true;
@@ -517,14 +529,7 @@ static void export_free(struct vphone_usb_export *x, bool joinable) {
         vphone_usb_int_wakeup_pipe_signal(x->wake_pipe[1]);
         pthread_join(x->thread, NULL);
     }
-    pthread_mutex_lock(&x->lock);
-    x->pumps_stop = true;
-    for (uint32_t i = 0; i < USB_MAX_EP_SLOTS; i++) pthread_cond_broadcast(&x->pumps[i].wake);
-    pthread_mutex_unlock(&x->lock);
-    for (uint32_t i = 0; i < USB_MAX_EP_SLOTS; i++) {
-        if (x->pumps[i].running) pthread_join(x->pumps[i].thread, NULL);
-        pthread_cond_destroy(&x->pumps[i].wake);
-    }
+    for (uint32_t i = 0; i < USB_MAX_EP_SLOTS; i++) pthread_cond_destroy(&x->pumps[i].wake);
     close_listener(x);
     if (x->wake_pipe[0] >= 0) close(x->wake_pipe[0]);
     if (x->wake_pipe[1] >= 0) close(x->wake_pipe[1]);
