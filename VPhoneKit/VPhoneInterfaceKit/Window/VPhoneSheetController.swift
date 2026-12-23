@@ -3,7 +3,9 @@ import AppKit
 // MARK: - Sheet
 
 /// The frame every sheet shares: a title over a line, the content, and a line
-/// over the buttons. The sheet is as tall as its content asks for.
+/// over the buttons. The sheet is as tall as its content asks for when it
+/// opens, and keeps that height: what comes later scrolls, or has its place
+/// already (`VPhoneFormView`).
 ///
 /// Subclasses build their content in `viewDidLoad` and hand it to `install`.
 open class VPhoneSheetController: VPhoneViewController {
@@ -43,6 +45,27 @@ open class VPhoneSheetController: VPhoneViewController {
         content.setContentHuggingPriority(.defaultLow, for: .vertical)
         view.embed(stack)
         view.width(width)
+    }
+
+    override open func viewWillAppear() {
+        super.viewWillAppear()
+        settleHeight()
+    }
+
+    private var settledHeight: NSLayoutConstraint?
+
+    private func settleHeight() {
+        guard settledHeight == nil else { return }
+        // Text that wraps has its height after the pass that gave it a width.
+        for _ in 0 ..< 2 {
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+        }
+        let height = view.heightAnchor.constraint(equalToConstant: view.fittingSize.height)
+        // Over every wish of the content, under what holds a control together.
+        height.priority = .init(900)
+        height.isActive = true
+        settledHeight = height
     }
 
     /// Closes the sheet.

@@ -2,12 +2,11 @@ import AppKit
 import Observation
 import VPhoneInterfaceKit
 
-/// The machine's patch choice: the preset, how many boxes differ from it,
-/// and, when the machine's bundle reports it, how many patches have not
-/// reached the guest yet. An older bundle does not report the last, and the
-/// row is left out. View opens the patch editor on this machine; Apply to
-/// Guest updates the guest environment, which is what brings guest patches in
-/// line. Boot-chain patches only a restore changes.
+/// The machine's patches: the preset, how many boxes differ from it, and for
+/// each part of the machine whether its patches are in place, which the
+/// machine's bundle reports. View opens the patch editor on this machine. The
+/// guest and the kernel can be brought in line here; only a restore changes
+/// the boot chain.
 final class VPhoneLaunchpadMachinePatchesView: NSView {
     @Observable
     final class State {
@@ -35,39 +34,47 @@ final class VPhoneLaunchpadMachinePatchesView: NSView {
     private let state = State()
     private var read: Task<Void, Never>?
 
-    private let presetRow = VPhoneFormRow.value(String(localized: "Preset"))
-    private let overridesRow = VPhoneFormRow.value(String(localized: "Overrides"))
-    private let pendingValue = VPhoneLaunchpadWarningValueView()
-    private lazy var pendingRow = VPhoneFormRow(String(localized: "Not Applied"), pendingValue)
-    private let restoreLabel = VPhoneLabel.wrapping("", .caption)
-    private lazy var restoreRow = VPhoneFormRow(content: restoreLabel)
-    private let unavailableRow = VPhoneFormRow.text(String(localized: "Unavailable"))
-    private let loadingRow = VPhoneFormRow(
-        content: VPhoneStackView.horizontal([VPhoneSpacer(), NSProgressIndicator.spinner(.small), VPhoneSpacer()]),
+    private lazy var section = VPhoneFormSection(
+        String(localized: "Patches"),
+        footerLines: 2,
+        [presetRow, overridesRow, guestRow, kernelRow, bootChainRow],
     )
-    private let creatingRow = VPhoneFormRow.text(String(localized: "Available once the machine is created."))
-
-    private lazy var kernelButton = VPhoneButton(String(localized: "Update Kernel")) { [weak self] in
-        self?.update { await $0.updateKernel($1) }
-    }
-
-    private lazy var guestButton = VPhoneButton(String(localized: "Apply to Guest")) { [weak self] in
-        self?.update { await $0.updateGuestEnvironment($1) }
-    }
 
     // A created machine's patches are shown, not changed.
-    private lazy var viewButton = VPhoneButton(String(localized: "View…")) { [weak self] in self?.showPatches() }
+    private lazy var presetRow = VPhoneFormRow(
+        String(localized: "Preset"),
+        VPhoneStackView.horizontal([presetLabel, viewButton]),
+    )
+    private let presetLabel = VPhoneLabel("", .secondary, truncation: .byTruncatingMiddle, selectable: true)
+    private lazy var viewButton = VPhoneButton(String(localized: "View…")) { [weak self] in self?.showPatches() }.small()
+    private let overridesRow = VPhoneFormRow.value(String(localized: "Overrides"))
+
+    private let guestValue = VPhoneLaunchpadWarningValueView()
+    private lazy var guestButton = VPhoneButton(String(localized: "Apply to Guest")) { [weak self] in
+        self?.update { await $0.updateGuestEnvironment($1) }
+    }.small()
+    private lazy var guestRow = VPhoneFormRow(
+        String(localized: "Guest"),
+        VPhoneStackView.horizontal([guestValue, guestButton]),
+    )
+
+    private let kernelValue = VPhoneLaunchpadWarningValueView()
+    private lazy var kernelButton = VPhoneButton(String(localized: "Update Kernel")) { [weak self] in
+        self?.update { await $0.updateKernel($1) }
+    }.small()
+    private lazy var kernelRow = VPhoneFormRow(
+        String(localized: "Kernel"),
+        VPhoneStackView.horizontal([kernelValue, kernelButton]),
+    )
+
+    private let bootChainValue = VPhoneLaunchpadWarningValueView()
+    private lazy var bootChainRow = VPhoneFormRow(String(localized: "Boot Chain"), bootChainValue)
 
     init(model: VPhoneLaunchpadModel, inspector: VPhoneLaunchpadMachineInspectorView.State) {
         self.model = model
         self.inspector = inspector
         super.init(frame: .zero)
-        embed(VPhoneFormSection(
-            String(localized: "Patches"),
-            // Under the box rather than in it, as the page picker is.
-            footerAccessory: VPhoneStackView.horizontal([kernelButton, guestButton, viewButton]),
-            [presetRow, overridesRow, pendingRow, restoreRow, unavailableRow, loadingRow, creatingRow],
-        ))
+        embed(section)
         observe { $0.update() }
         observeChange(of: { $0.readKey }) { view, _ in view.startReading() }
     }
@@ -89,75 +96,73 @@ final class VPhoneLaunchpadMachinePatchesView: NSView {
         let isRead = state.machine == machine.path
         let catalog = isRead && !isBeingCreated ? state.catalog : nil
         let error = isBeingCreated || catalog != nil ? nil : state.error
-        creatingRow.isHidden = !isBeingCreated
-        unavailableRow.isHidden = error == nil
-        unavailableRow.toolTip = error
-        loadingRow.isHidden = isBeingCreated || catalog != nil || error != nil
-        showCatalog(catalog, of: machine)
-        showButtons(catalog, isStopped: library.state(of: machine.path) == .stopped)
+        showChoice(catalog, isLoading: !isBeingCreated && error == nil)
+        showParts(catalog, of: machine)
+        section.message = if let error {
+            VPhoneFormMessage(error, color: .systemRed)
+        } else if isBeingCreated {
+            VPhoneFormMessage(String(localized: "Available once the machine is created."))
+        } else if let catalog, catalog.installed == true, catalog.pendingRestorePatches > 0 {
+            VPhoneFormMessage(String(localized: "Only a restore applies boot chain patches, and it erases the data."))
+        } else {
+            nil
+        }
     }
 
-    private func showCatalog(_ catalog: VPhoneLaunchpadPatchCatalog?, of machine: VPhoneLaunchpadMachine) {
-        presetRow.isHidden = catalog == nil
-        overridesRow.isHidden = catalog == nil
-        let pending = catalog?.installed == true ? catalog?.pendingPatches : nil
-        pendingRow.isHidden = pending == nil
-        // The kernelcache has its own button below; only the restore-only
-        // patches need this spelled-out dead end.
-        restoreRow.isHidden = pending == nil || catalog?.pendingRestorePatches ?? 0 == 0
-        guard let catalog else { return }
-        presetRow.value = catalog.preset(catalog.activePreset)?.displayTitle ?? catalog.activePreset
+    private func showChoice(_ catalog: VPhoneLaunchpadPatchCatalog?, isLoading: Bool) {
+        presetRow.isEnabled = catalog != nil
+        overridesRow.isEnabled = catalog != nil
+        guard let catalog else {
+            let placeholder = isLoading ? String(localized: "Loading…") : String(localized: "Unavailable")
+            presetLabel.text = placeholder
+            overridesRow.value = placeholder
+            overridesRow.help = nil
+            return
+        }
+        presetLabel.text = catalog.preset(catalog.activePreset)?.displayTitle ?? catalog.activePreset
         overridesRow.value = catalog.overrideCount == 0
             ? String(localized: "None")
             : String(localized: "\(catalog.overrideCount) changed from the preset")
         overridesRow.help = overridesHelp(catalog)
-        if let pending {
-            pendingValue.show(
-                pending == 0
-                    ? String(localized: "None")
-                    : AttributedString(localized: "^[\(pending) patch](inflect: true)").plainText,
-                isWarning: pending > 0,
-                help: pendingHelp(catalog, pending: pending, of: machine),
-            )
-            restoreLabel.showCode(AttributedString(localized: "Boot chain: ^[\(catalog.pendingRestorePatches) patch](inflect: true) (TXM, device tree, LLB) not applied; only a restore applies them, which erases the data. Run `vphone-cli fw patches \(machine.name)` for each."))
-        }
     }
 
-    private func showButtons(_ catalog: VPhoneLaunchpadPatchCatalog?, isStopped: Bool) {
-        let isInstalled = catalog?.installed == true
-        kernelButton.isHidden = !(isInstalled && catalog?.pendingKernelPatches ?? 0 > 0)
-        kernelButton.isEnabled = isStopped
-        kernelButton.toolTip = isStopped
-            ? String(localized: "Swaps the Preboot kernelcache for the one this machine's patches resolve to, keeping the data (no restore).")
-            : String(localized: "Stop the machine to update its kernel.")
-        guestButton.isHidden = !(isInstalled && catalog?.pendingGuestPatches ?? 0 > 0)
-        guestButton.isEnabled = isStopped
+    private func showParts(_ catalog: VPhoneLaunchpadPatchCatalog?, of machine: VPhoneLaunchpadMachine) {
+        // Nil from a bundle that does not compare a machine's records, and for
+        // a machine whose install did not finish.
+        let report = catalog?.installed == true && catalog?.pendingPatches != nil ? catalog : nil
+        let isStopped = library.state(of: machine.path) == .stopped
+        // The editor shows the choice, not what the machine has.
+        let help = String(localized: "vphone-cli fw patches \(machine.name) lists each one.")
+        let guest = report?.pendingGuestPatches
+        show(guest, in: guestValue, guestRow, help: help)
+        guestButton.isEnabled = isStopped && guest ?? 0 > 0
         guestButton.toolTip = isStopped
             ? String(localized: "Updates the guest environment, which turns guest patches on or off to match this machine’s choice.")
             : String(localized: "Stop the machine to apply its patch choice to the guest.")
-        viewButton.isHidden = catalog == nil
+        let kernel = report?.pendingKernelPatches
+        show(kernel, in: kernelValue, kernelRow, help: help)
+        kernelButton.isEnabled = isStopped && kernel ?? 0 > 0
+        kernelButton.toolTip = isStopped
+            ? String(localized: "Swaps the Preboot kernelcache for the one this machine's patches resolve to, keeping the data (no restore).")
+            : String(localized: "Stop the machine to update its kernel.")
+        show(report?.pendingRestorePatches, in: bootChainValue, bootChainRow, help: help)
     }
 
-    private func pendingHelp(
-        _ catalog: VPhoneLaunchpadPatchCatalog,
-        pending: Int,
-        of machine: VPhoneLaunchpadMachine,
-    ) -> String {
-        guard pending > 0 else {
-            return String(localized: "The guest has every patch this machine is set to.")
+    /// - Parameter pending: how many patches of this part are not as chosen;
+    ///   nil when nothing says.
+    private func show(
+        _ pending: Int?,
+        in value: VPhoneLaunchpadWarningValueView,
+        _ row: VPhoneFormRow,
+        help: String,
+    ) {
+        row.isEnabled = pending != nil
+        let text = switch pending {
+        case nil: String(localized: "Unknown")
+        case 0: String(localized: "Applied")
+        case let count?: String(localized: "\(count) Not Applied")
         }
-        var lines: [String] = []
-        if catalog.pendingGuestPatches > 0 {
-            lines.append(AttributedString(localized: "^[\(catalog.pendingGuestPatches) guest patch](inflect: true) to apply with Apply to Guest.").plainText)
-        }
-        if catalog.pendingKernelPatches > 0 {
-            lines.append(AttributedString(localized: "^[\(catalog.pendingKernelPatches) kernel patch](inflect: true) to apply with Update Kernel (keeps the data).").plainText)
-        }
-        if catalog.pendingRestorePatches > 0 {
-            lines.append(AttributedString(localized: "^[\(catalog.pendingRestorePatches) boot chain patch](inflect: true) that only a restore applies.").plainText)
-        }
-        lines.append(String(localized: "vphone-cli fw patches \(machine.name) lists each one."))
-        return lines.joined(separator: "\n")
+        value.show(text, isWarning: pending ?? 0 > 0, help: pending ?? 0 > 0 ? help : nil)
     }
 
     private func overridesHelp(_ catalog: VPhoneLaunchpadPatchCatalog) -> String {
@@ -247,28 +252,6 @@ final class VPhoneLaunchpadMachinePatchesView: NSView {
             guard path == inspector.machine.path else { return }
             state.catalog = nil
             state.error = VPhoneLaunchpadError.message(for: error)
-        }
-    }
-}
-
-// MARK: - Code in text
-
-private extension VPhoneLabel {
-    /// Shows text whose `code` runs are set in the fixed-width font.
-    func showCode(_ text: AttributedString) {
-        let style = style
-        let shown = NSMutableAttributedString()
-        for run in text.runs {
-            let isCode = run.inlinePresentationIntent?.contains(.code) == true
-            shown.append(NSAttributedString(string: String(text[run.range].characters), attributes: [
-                .font: isCode
-                    ? NSFont.monospacedSystemFont(ofSize: style.font.pointSize, weight: .regular)
-                    : style.font,
-                .foregroundColor: style.color,
-            ]))
-        }
-        if attributedStringValue != shown {
-            attributedStringValue = shown
         }
     }
 }

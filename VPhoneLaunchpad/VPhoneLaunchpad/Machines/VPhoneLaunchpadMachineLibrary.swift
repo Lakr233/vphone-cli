@@ -657,7 +657,7 @@ final class VPhoneLaunchpadMachineLibrary {
     /// Runs one of the helper's maintenance commands with the machine shown
     /// busy. Each line goes to the machine's console log, as it always has,
     /// to the run's own log, which its sheet follows, and to `forward`; the
-    /// few that mark a step or a warning reach the run itself. A failure is recorded on the
+    /// few that warn reach the run itself. A failure is recorded on the
     /// run in the words its sheet and an alert use; what the helper throws is
     /// thrown on.
     func runMaintenance(
@@ -678,7 +678,7 @@ final class VPhoneLaunchpadMachineLibrary {
             Self.append(line, to: console)
             log.write(line)
             forward?(line)
-            if VPhoneLaunchpadMaintenanceProgress.isNotable(line) {
+            if VPhoneLaunchpadMaintenanceWarnings.isWarning(line) {
                 Task { @MainActor in run?.read(line) }
             }
         }
