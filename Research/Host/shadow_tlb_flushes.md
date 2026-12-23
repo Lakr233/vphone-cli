@@ -58,8 +58,9 @@ In 3.3.0 to 3.3.2 every return took over every debt, whatever pages its call was
    the CPU took out of the shadow, and the CPU's own flush covers the whole debt before it is
    cleared. Up to 3.3.2 neither held for tables: a CPU that carried a removed table owed, and
    in a call for one page also flushed, only the page it was looking for. A call for another
-   page of the table then returned without its flush. The sources of XNU for iOS 17 and 18 do
-   not rule that order out, those for iOS 26 do.
+   page of the table then returned without its flush. The public sources of the iOS 18
+   kernel do not rule that order out, those around the kernels of cloudOS 26.1 to 26.4 do. The
+   kernels of cloudOS 26.5 and later are not public or not read.
 4. The page of a debt has no ASID, and its flush covers all of them (`VAAE1IS`).
 5. A flush of a range by ASID covers a page of that range that another CPU carried,
    because the call and the debt are about the same address space.
