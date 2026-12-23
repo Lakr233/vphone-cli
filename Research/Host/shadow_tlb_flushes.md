@@ -36,7 +36,7 @@ when the guest stub that runs the `TLBI` comes back with `HVC #0x5057` on older 
 
 A debt that is taken over is flushed on every CPU by the CPU that returns. The debt
 itself stays until the CPU that owes it has flushed too. All other debts are left alone.
-In 3.3.0 to 3.3.2 every return took over every debt, whatever pages its call was about.
+From 3.3.0 until this rule, every return took over every debt, whatever pages its call was about.
 
 ## What the rule relies on
 
@@ -50,8 +50,8 @@ In 3.3.0 to 3.3.2 every return took over every debt, whatever pages its call was
    write protection for copy on write, and clearing accessed and dirty state, skip a mapping
    that another CPU is removing at that moment, so their call does not name it. A thread on a
    third CPU can write through its old entry until the CPU that removes the mapping, or the
-   one that carried the change, has flushed. 3.3.0 to 3.3.2 had the same window, except where
-   a peer had already carried the change. A Mac without a hypervisor has it inside the SPTM
+   one that carried the change, has flushed. Releases from 3.3.0 until this rule had the same window,
+   except where a peer had already carried the change. A Mac without a hypervisor has it inside the SPTM
    call.
 3. A debt is visible before the shadow lock is released, so a CPU that finds an entry up
    to date also sees the debt for it, or the flush is already done. The debt covers all that
