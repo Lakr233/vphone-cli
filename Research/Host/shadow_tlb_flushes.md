@@ -2,8 +2,8 @@
 
 When `vphone-hv` flushes the guest's TLBs after an SPTM call, and which CPU does it.
 The code is in `VPhoneHypervisor/vphone_hv_mmu.c` and `vphone_hv_trap.c`, the tests are
-`Tests/ShadowTLBITests.c` (`make test-shadow-tlbi`) and `Tests/TLBIStubTests.c`
-(`make test-tlbi-stub`).
+`Tests/ShadowTLBITests.c` (`make test-shadow-tlbi`), `Tests/TLBIStubTests.c`
+(`make test-tlbi-stub`) and `Tests/OwedFlushModel.c` (`make test-owed-flush-model`).
 
 The guest's user space runs on shadow tables that all vCPUs share. XNU changes a page
 table only through SPTM calls, and when a call returns, XNU goes on as if every TLB had
@@ -66,3 +66,16 @@ In 3.3.0 to 3.3.2 every return took over every debt, whatever pages its call was
    because the call and the debt are about the same address space.
 6. A call that `vphone-hv` does not follow page by page ends in a full resync, which
    always flushes completely.
+
+## The model test
+
+`Tests/OwedFlushModel.c` runs SPTM calls on up to six modelled CPUs, each with a modelled TLB,
+over the real shadow and debt code. It looks for a CPU that uses an old translation after the
+call that removed it has returned: first in forced orders of events, then in random ones. Three
+rules that are broken on purpose run as well and have to be caught, so its output contains lines
+about old translations; only the last line counts. It does not cover:
+
+- a removed table of the shared region, which XNU does not do while the region is in use,
+  judging by its public source; for that there is only a case in `Tests/ShadowTLBITests.c`
+- how often an order comes up in a guest, or what it costs there
+- whether the SPTM, which is not public, allows each order
