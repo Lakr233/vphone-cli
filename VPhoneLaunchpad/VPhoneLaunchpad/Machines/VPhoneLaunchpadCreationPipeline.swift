@@ -209,14 +209,21 @@ final class VPhoneLaunchpadCreationPipeline {
     /// Whether all it lacks is an answer of the guest. Not when a bootstrap
     /// was to follow, which is still missing then.
     var awaitsGuest: Bool {
-        !isRunning && !isRepaired && statuses[.firstBoot] == .failed && plan.step(after: .firstBoot) == nil
+        !isRunning && statuses[.firstBoot] == .failed && plan.step(after: .firstBoot) == nil
     }
 
-    /// The guest answers: it only needed longer, or was started again.
-    func guestAnswered() {
-        if awaitsGuest {
-            isRepaired = true
+    /// The guest answers: it only needed longer, or was started again. So First
+    /// Boot has passed.
+    func guestAnswered() async {
+        guard awaitsGuest else {
+            return
         }
+        statuses[.firstBoot] = .passed
+        failure = nil
+        wasCancelled = false
+        append("vphoned answered")
+        await removeUnneededRestoreFiles()
+        append("● \(options.name) is ready.")
     }
 
     /// The step a retry starts from: the failed step, or `bootDFU` when a step
@@ -329,11 +336,8 @@ final class VPhoneLaunchpadCreationPipeline {
                 try Task.checkCancellation()
                 statuses[step] = .passed
                 durations[step] = Date().timeIntervalSince(began)
-                // The machine is usable from here; the tree is no longer the
-                // way back to a failed boot, and a bootstrap step that fails
-                // should not keep it.
-                if step == .firstBoot, !options.keepArtifacts, !plan.usesTemplate {
-                    await removeRestoreFiles()
+                if step == .firstBoot {
+                    await removeUnneededRestoreFiles()
                 }
             } catch {
                 statuses[step] = .failed
@@ -364,7 +368,13 @@ final class VPhoneLaunchpadCreationPipeline {
     /// removed; a link by that name is left alone. A failure here does not
     /// fail the creation. A template build needs none of this: adopting it
     /// removes the tree.
-    private func removeRestoreFiles() async {
+    ///
+    /// The machine is usable from there; the tree is no longer the way back to
+    /// a failed boot, and a bootstrap step that fails should not keep it.
+    private func removeUnneededRestoreFiles() async {
+        guard !options.keepArtifacts, !plan.usesTemplate else {
+            return
+        }
         let bundle = machine.url
         let lines = await Task.detached { () -> [String] in
             let manager = FileManager.default
@@ -997,7 +1007,7 @@ final class VPhoneLaunchpadCreationPipeline {
                 throw VPhoneLaunchpadError(String(localized: "\(name) could not be started."))
             }
         }
-        // Nil when it was started outside Launchpad.
+        // Nil when it was started outside Launchpad: then its disk tells.
         let child = library.launchedProcess(machine)
         let bundleURL = machine.url
         append("waiting for vphoned")
@@ -1007,7 +1017,7 @@ final class VPhoneLaunchpadCreationPipeline {
             budget: .attempts(300),
             pollInterval: 1,
             panicked: { DispatchQueue.main.sync { MainActor.assumeIsolated { library.panicked.contains(machine) } } },
-            exited: { child?.isRunning == false },
+            exited: { child.map { !$0.isRunning } ?? !VPhoneLaunchpadMachineLibrary.isDiskOfRunningMachine(machine) },
         )
         switch outcome {
         case .answered:

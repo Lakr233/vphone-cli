@@ -260,8 +260,9 @@ final class VPhoneLaunchpadMachineLibrary {
         for (machine, creation) in creations where creation.awaitsGuest && state(of: machine) == .running {
             // An answer can take two seconds, which no refresh waits for.
             Task {
-                if await Task.detached(operation: { VPhoneControlSocket.pingAny(in: machine.url) }).value {
-                    creation.guestAnswered()
+                let answers = await Task.detached { VPhoneControlSocket.pingAny(in: machine.url) }.value
+                if answers, creations[machine] === creation, state(of: machine) == .running {
+                    await creation.guestAnswered()
                 }
             }
         }
@@ -823,7 +824,12 @@ final class VPhoneLaunchpadMachineLibrary {
         if let child = launched[machine] {
             return child.isRunning
         }
-        return await Task.detached { Self.diskHolders([machine])[machine, default: []].contains(where: \.runsMachine) }.value
+        return await Task.detached { Self.isDiskOfRunningMachine(machine) }.value
+    }
+
+    /// Whether a VM process holds the machine's disk, asked of `lsof` now.
+    nonisolated static func isDiskOfRunningMachine(_ machine: Path) -> Bool {
+        diskHolders([machine])[machine, default: []].contains(where: \.runsMachine)
     }
 
     // MARK: - Edits
