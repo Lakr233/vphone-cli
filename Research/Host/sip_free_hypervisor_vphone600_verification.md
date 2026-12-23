@@ -298,6 +298,7 @@ Extending `VPhoneHypervisor/` from CloudOS restore ramdisks and early `dyld[1]` 
 5. **Host -> Guest VirtIO-vsock Bridge (`CID 3`, Port `1339`) (`vphone_hv_pci.c`)**:
    - Listens on `/tmp/vphone_vsock.sock` (gated on VirtIO `DRIVER_OK` and enabled RX/TX queues), initiates `VSOCK_OP_REQ` to guest CID `3` port `1339`, waits for `VSOCK_OP_RESP`, and streams bidirectional `VSOCK_OP_RW` with `EAGAIN` retry and `VSOCK_OP_CRED_UPD` flow control — enabling live host HTTP/JSON-RPC control of unmodified stock `vphoned` over VirtIO-vsock under Strict Full SIP.
 6. **In-Process `ParavirtualizedGraphics` Metal GPU (`enableProcessIsolation = NO`, `scaleFactor = 2`) (`vphone_hv_gpu.m`)**:
+   - Superseded: guest graphics now run in the framework's service, see [Graphics Memory the Guest Took Back](graphics_released_memory.md). The original record follows.
    - On macOS 27.3, `PGDeviceDescriptor.enableProcessIsolation` defaults to `YES`, attempting to spawn privileged `ParavirtualizedGraphicsGPUTask` XPC helpers. Setting `enableProcessIsolation = NO` runs Metal command submission and `PGIOSurfaceHostDevice` in-process under Strict Full SIP, increasing full-iPadOS GPU MMIO/IRQ throughput **7.3x** (`gfx=(79/64) -> (580/470)`, `spi49=57 -> 463`) and unblocking `PGIOSurfaceHostDevice` (`iosfc=(2/6) spi48=0 -> (24/28) spi48=22`), while delivering live `frames=1` on CloudOS 26.1–27.2.
 
 ### 2. Verified Full Stock iPadOS 27.0.1 Userland Output (Apple M5 Pro, Strict Full SIP `enabled`, `com.apple.security.hypervisor` Only)

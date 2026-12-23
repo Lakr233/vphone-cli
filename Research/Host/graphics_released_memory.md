@@ -1,16 +1,20 @@
 # Graphics Memory the Guest Took Back
 
-Guests on an M1 crashed at random under load: signed code pages with foreign
-content, kernel zones changed after free, compressed pages that no longer
-decompressed. The damage was often an 8-bit image with 128-byte rows, or zeros.
-The writer was the host's GPU, through mappings of guest pages that outlived the
-guest's own use of them.
+On a Mac with macOS 26, guests crashed at random under load: signed code pages
+with foreign content, kernel zones changed after free, compressed pages that no
+longer decompressed. The damage was often an 8-bit image with 128-byte rows, or
+zeros. The writer was the host's GPU, through mappings of guest pages that
+outlived the guest's own use of them.
 
 ## Cause
 
-`vphone-hv` runs ParavirtualizedGraphics in its own process
-(`enableProcessIsolation = NO`). The guest returns graphics memory with a
-*discard* followed by an *unmap*, and then reuses the pages.
+ParavirtualizedGraphics runs the graphics of a guest process as a *task*, either
+in our process (`PGLocalTask`) or in a service process of its own
+(`PGRemoteTask`, `com.apple.gpusw.ParavirtualizedGraphicsGPUTask`). The two treat
+returned memory differently. The guest returns it with a *discard* followed by an
+*unmap*, and then reuses the pages.
+
+In our process:
 
 - On the discard, `PGSharedBufferResource` drops its `MTLBuffer`. The buffer
   wraps a `mach_vm_remap` of the guest pages.
@@ -21,58 +25,34 @@ guest's own use of them.
   for the new pages. The texture still points at the old ones, so the next draw
   or clear lands in memory that now belongs to something else.
 
-The framework also has resources that do this correctly.
-`PGDetachBufferResource` and `PGDetachHeapResource` keep the buffer, call
-`detachBacking` on discard and `replaceBackingWithRanges:readOnly:` on the next
-use, so its textures follow. It picks them if the task answers yes to
-`supportsResourceDetachBacking`, `supportsBufferWithAddressRanges` and
-`supportsHeapWithAddressRanges`. The task in the framework's own service process
-does. `PGLocalTask`, the one for in-process use, does not implement
-`addressRangesForVirtualPage:length:readOnly:` (the base class aborts), so the
-framework never picks them there.
+The service uses `PGDetachBufferResource` and `PGDetachHeapResource` instead. They
+keep the buffer, call `detachBacking` on the discard and
+`replaceBackingWithRanges:readOnly:` on the next use, so its textures follow.
+
+## Which macOS uses which
+
+| macOS | Tasks of guest processes |
+| --- | --- |
+| 26.7.2 | In our process, unless `enableProcessIsolation` is set on the `PGDeviceDescriptor`. It is off by default |
+| 27.2, 27.3 | Always in the service. The property is gone |
+| 15.2 to 26.6 | Not checked |
+
+The task of the guest kernel runs in our process on all of them. The chip makes no
+difference to the choice. The crashes were seen on Apple M1, the only chip tested
+with macOS 26.
 
 ## Fix
 
-`vphone_hv_gpu_detach.m` adds that method to `PGLocalTask` and answers yes. The
-method walks the guest's page table with the task's own iterator and returns the
-host addresses of the pages.
+`vphone_pg_use_task_service` in `vphone_hv_gpu.m` sets the property if the service
+is part of the framework. This needs no entitlement. The framework starts one
+sandboxed service process for each guest process that draws, and ends it with that
+process or with `vphone-hv`. The commands and shaders of guest apps are then
+handled there and no longer inside `vphone-hv`.
 
-- The table, offset and length come from the guest. A range past the end of the
-  task, a page outside guest RAM and a hole give no ranges, and the framework then
-  raises, as it does for its own mappings. One read-only page makes the resource
-  read-only.
-- `detachBacking` waits until the GPU no longer uses the memory. After such a wait it
-  often returns `NO` and has detached nothing; called again, it succeeds within a
-  millisecond. The framework ignores the result, so our `discard` repeats the call
-  before the framework runs its own. Nothing is written to the old pages afterwards.
-  A command that is committed but not yet scheduled fails with an out-of-memory error
-  instead. The guest's graphics commands wait for as long as the GPU still needs.
-- Every class, method signature and variable is checked first. If one differs, if
-  the framework brings its own method, or if the GPU cannot detach, nothing is
-  changed. The guest is then not protected, and the log says so once, with the chip
-  and macOS version: `[PG] WARNING: released graphics memory stays mapped`.
+Without the service, the guest's graphics stay in our process, as before, and the
+log says once per start: `[PG] WARNING: macOS … has no graphics service`.
 
-| macOS | Framework read | Tests run | Guest run |
-| --- | --- | --- | --- |
-| 26.7.2 | yes | Apple M1 | Apple M1 |
-| 27.2 | signatures | Apple M4 | no |
-| 27.3 | yes | virtual Mac | no |
-| 15.2 to 26.6, 27.0, 27.1 | no | no | no |
+## Tests
 
-## Measured
-
-A record of every mapping, on Apple M1 with macOS 26.7.2 and an iOS 26.5 guest that
-starts five apps in a loop. *Stale* means writable, and still mapped more than one
-second after the guest asked for the unmap.
-
-| | Without | With |
-| --- | --- | --- |
-| Stale mappings, one scan every 0.9 s | up to 93, up to 409 pages | 0 in every scan |
-| Stale mappings with a linear texture | all | none |
-
-Two code pages were caught in the act without the fix. Both lay in a stale
-mapping when they changed; one held an image mask, one was all zero.
-
-`make -C VPhoneHypervisor test-gpu-detach` shows both halves on the GPU of the Mac
-it runs on: a texture that writes the pages of a dropped buffer, and one that
-follows a detached buffer.
+`make -C VPhoneHypervisor test-gpu-tasks` creates a device as vphone does and checks
+the class of the tasks that the framework makes, and the case without the service.

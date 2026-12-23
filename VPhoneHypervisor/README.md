@@ -19,8 +19,7 @@ Standalone, Full-SIP ARM64 `Hypervisor.framework` virtual machine monitor for Ap
 | `vphone_hv_pci_blkio.c` | VirtIO-blk device on top of that engine |
 | `vphone_hv_blkbench.c` | `blkbench`: the engine without a guest, and trace replay |
 | `vphone_hv_periph.c` | ARM PrimeCell `PL061` GPIO button controller (`0x20060000`, `SPI 37`: Home / Power / Vol+ / Vol-) and `pvpanic` (`0x20070000`) |
-| `vphone_hv_gpu.m` | macOS `ParavirtualizedGraphics.framework` (`PGCreateDeviceWithDescriptor` + `PGMemoryMapDescriptor` + `PGIOSurfaceHostDevice`) Metal GPU (`0x30200000`, SPI 49) & IOSurface (`0x30210000`, SPI 48) bridge, interactive AppKit + `CAMetalLayer` live display window (zero CPU readback), and headless PNG frame export |
-| `vphone_hv_gpu_detach.m` | Lets the framework take released guest pages away from textures that still refer to them ([why](../Research/Host/graphics_released_memory.md), `make test-gpu-detach`) |
+| `vphone_hv_gpu.m` | macOS `ParavirtualizedGraphics.framework` (`PGCreateDeviceWithDescriptor` + `PGMemoryMapDescriptor` + `PGIOSurfaceHostDevice`) Metal GPU (`0x30200000`, SPI 49) & IOSurface (`0x30210000`, SPI 48) bridge, interactive AppKit + `CAMetalLayer` live display window (zero CPU readback), and headless PNG frame export. Guest apps' graphics run in the framework's service processes ([why](../Research/Host/graphics_released_memory.md), `make test-gpu-tasks`) |
 | `vphone_hv_sep.c` | Dual-VM `fork()` isolated `OpenSEP` -> real `AppleSEPOS` (`TZ0` `0x06000000`, dedicated `hv_gic`, `ACFG`, `VSTR` `sep_storage.bin`, signed `sep-firmware.img4`) over bidirectional 4/8/16-byte AKF Mailbox (`0x30250000`, SPI 52/53) + Multi-vCPU `SMP`/`PSCI` (`PSCI_CPU_ON`) manager |
 
 ## Build (Full SIP, Zero External Dependencies)

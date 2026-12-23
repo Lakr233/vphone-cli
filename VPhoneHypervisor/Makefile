@@ -31,7 +31,7 @@ LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c
               vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c \
               vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_mux_proto.c vphone_hv_usb_mux.c \
               vphone_hv_usb_ip.c vphone_hv_usb_export.c vphone_hv_unix.c
-LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_gpu_detach.m vphone_hv_gpu_display.m vphone_hv_ui.m \
+LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_gpu_display.m vphone_hv_ui.m \
               vphone_hv_avp_accel.m vphone_hv_avp_vt.m vphone_hv_avp_scaler.m
 LIB_OBJS   := $(addprefix $(OUT)/,$(LIB_C_SRCS:.c=.o) $(LIB_M_SRCS:.m=.o))
 MAIN_SRC   := vphone_hv_standalone_main.c
@@ -39,7 +39,7 @@ MAIN_OBJ   := $(OUT)/vphone_hv_standalone_main.o
 HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_mmio_internal.h vphone_hv_periph.h vphone_hv_snap.h \
               vphone_hv_xlat.h vphone_hv_qos.h \
               vphone_hv_pci_internal.h vphone_hv_pci_fs_internal.h vphone_hv_sep_internal.h \
-              vphone_hv_gpu_internal.h vphone_hv_gpu_detach.h vphone_hv_ui.h \
+              vphone_hv_gpu_internal.h vphone_hv_ui.h \
               vphone_hv_avp_accel.h vphone_hv_avp_accel_internal.h \
               vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_usb_internal.h vphone_hv_usb_ip.h vphone_hv_embed.h \
               vphone_hv_unix.h \
@@ -172,12 +172,12 @@ test-qos:
 		Tests/QoSTests.c vphone_hv_qos.c -lpthread -o $(OUT)/QoSTests
 	@$(OUT)/QoSTests
 
-.PHONY: test-gpu-detach
-test-gpu-detach: $(LIB)
+.PHONY: test-gpu-tasks
+test-gpu-tasks: $(LIB)
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -fobjc-arc -fno-common $(ARCHFLAGS) \
-		Tests/GpuDetachTests.m $(LIB) $(LDFLAGS) -o $(OUT)/GpuDetachTests
-	@$(OUT)/GpuDetachTests
+		Tests/GpuTaskTests.m $(LIB) $(LDFLAGS) -o $(OUT)/GpuTaskTests
+	@$(OUT)/GpuTaskTests
 
 USB_SRCS := vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c vphone_hv_usb_rpc.c \
             vphone_hv_usb_mux.c vphone_hv_usb_mux_proto.c vphone_hv_usb_mux_plist.c \
@@ -203,9 +203,9 @@ test-usb-ip:
 
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
-	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/TLBIStubTests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/VsockCreditTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/GpuDetachTests $(OUT)/UsbTransportTests $(OUT)/UsbIpTests $(OUT)/UsbExportTests $(OUT)/UsbExportTests-tsan $(OUT)/snapshot_tests \
+	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/TLBIStubTests $(OUT)/SepMboxTests $(OUT)/CodeCopyTests $(OUT)/VsockCreditTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/GpuTaskTests $(OUT)/UsbTransportTests $(OUT)/UsbIpTests $(OUT)/UsbExportTests $(OUT)/UsbExportTests-tsan $(OUT)/snapshot_tests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
-	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM GpuDetachTests.dSYM UsbIpTests.dSYM UsbExportTests.dSYM UsbExportTests-tsan.dSYM)
+	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM GpuTaskTests.dSYM UsbIpTests.dSYM UsbExportTests.dSYM UsbExportTests-tsan.dSYM)
 
 test-snapshot: $(OUT)/libvphone_hv.a Tests/SnapshotTests.c
 	$(CC) $(CFLAGS) Tests/SnapshotTests.c $(OUT)/libvphone_hv.a $(LDFLAGS) -o $(OUT)/snapshot_tests

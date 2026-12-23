@@ -35,6 +35,9 @@
 - (void)presentExistingFrame;
 @end
 
+/* framework: the path of ParavirtualizedGraphics.framework. False: no service there, as before. */
+bool vphone_pg_use_task_service(PGDeviceDescriptor *descriptor, NSString *framework);
+
 static inline VPhonePGBridgeObj *pg_obj(const vphone_pg_bridge_t *pg) {
     return pg ? (__bridge VPhonePGBridgeObj *)(const void *)pg : nil;
 }
