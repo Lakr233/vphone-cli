@@ -61,6 +61,7 @@ vphone이 처음이라면 [개요](get-started/overview.md)를 읽은 뒤 [빠�
 
 | 페이지 | 내용 |
 | --- | --- |
+| [이 Mac에 연결](launchpad/usb-connection.md) | 실행 중인 가상 머신을 USB로 Finder와 Xcode에 표시하기 |
 | [Launchpad 명령줄](launchpad/launchpad-cli.md) | `vphone-launchpad-cli`로 Launchpad 제어하기 |
 | [코어 번들과 로컬 빌드](launchpad/core-bundles.md) | 머신을 번들에 연결하기, 로컬 빌드 테스트 |
 | [번들 통합](launchpad/bundle-integration.md) | `VPhone.bundle`에 포함된 것과 앱에서 사용하는 방법 |

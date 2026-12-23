@@ -29,7 +29,8 @@ extension VPhoneHostAutomationServer {
                 guard let view = windowedView else {
                     return Self.makeReply(ok: false, error: "hostkey needs a VM window; this launch is headless")
                 }
-                try await VPhoneHostKeyEvents.press(keys, in: view)
+                let hold = (json["hold"] as? Int).map { min(max($0, 0), 10000) } ?? 60
+                try await VPhoneHostKeyEvents.press(keys, hold: .milliseconds(hold), in: view)
 
             case "type":
                 guard let text = json["text"] as? String else {

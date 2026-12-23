@@ -194,8 +194,53 @@
                 await shot("16-template-notice", suffix)
                 model.machines.templateNotice = nil
                 try? await Task.sleep(for: .milliseconds(800))
+                await usbConnection(model, suffix)
             }
             NSApp.terminate(nil)
+        }
+
+        /// Connecting a machine to this Mac: the client's install, each state
+        /// in the inspector, and the client in Host Setup.
+        private static func usbConnection(_ model: VPhoneLaunchpadModel, _ suffix: String) async {
+            let machine = path("research-01")
+            await sheet(.usbClient(machine), "17-usb-client", suffix)
+            model.usb.applyPreview(installation: .init(step: .download, received: 2_100_000))
+            await sheet(.usbClient(machine), "17a-usb-client-downloading", suffix)
+            model.usb.applyPreview(installation: .init(step: .check))
+            await sheet(.usbClient(machine), "17b-usb-client-checking", suffix)
+            let failures: [(String, VPhoneLaunchpadUSBClientInstaller.Step, VPhoneLaunchpadUSBClientProblem)] = [
+                ("17c-usb-client-offline", .download, .offline(URLError(.notConnectedToInternet).localizedDescription)),
+                ("17d-usb-client-wrong-digest", .download, .wrongDigest(
+                    expected: VPhoneLaunchpadUSBClientRelease.current.sha256,
+                    received: releases[0].sha256,
+                )),
+                ("17e-usb-client-untrusted", .check, .untrusted("code failed to satisfy specified code requirement(s)")),
+                ("17f-usb-client-newer-system", .check, .needsNewerSystem("28.0")),
+            ]
+            for (name, step, problem) in failures {
+                model.usb.applyPreview(installation: .init(step: step, error: problem.presented))
+                await sheet(.usbClient(machine), name, suffix)
+            }
+            let states: [(String, VPhoneLaunchpadUSBConnections.State)] = [
+                ("18-usb-not-connected", .disconnected), ("18a-usb-connecting", .connecting),
+                ("18b-usb-connected", .connected), ("18c-usb-needs-newer-bundle", .unsupported),
+            ]
+            for (name, state) in states {
+                model.usb.applyPreview([machine: state])
+                await standalone(name, suffix, size: NSSize(width: 360, height: 420)) {
+                    controller(VPhoneLaunchpadMachineInspectorView(model: model, machine: machines[0]) { _ in })
+                }
+            }
+            model.machines.actionError = VPhoneLaunchpadError(
+                String(localized: "Unable to Connect \(machine.name) to This Mac"),
+                detail: String(localized: "macOS did not recognize the machine in time. Try again."),
+            )
+            await shot("18d-usb-connect-failed", suffix)
+            model.machines.actionError = nil
+            try? await Task.sleep(for: .milliseconds(800))
+            model.usb.applyPreview(hasOwnClient: true)
+            await panel(model, .hostSetup, "19-host-setup-usb-client", suffix)
+            model.usb.applyPreview()
         }
 
         private static var mainWindow: NSWindow? {

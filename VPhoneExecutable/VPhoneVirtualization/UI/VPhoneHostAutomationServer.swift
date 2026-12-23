@@ -31,7 +31,7 @@ import VPhoneCoreKit
 ///   {"t":"swipe","x1":645,"y1":2600,"x2":645,"y2":1400,"ms":300}  → swipe
 ///   {"t":"key","name":"home"}                   → hardware key (home/power/volup/voldown)
 ///   {"t":"key","name":"cmd+v"}                  → any other name goes to vphoned `input.key`
-///   {"t":"hostkey","keys":"ctrl+space"}         → the same key events a Mac keyboard gives the VM
+///   {"t":"hostkey","keys":"ctrl+space"}         → the same key events a Mac keyboard gives the VM; "hold":ms keeps it down
 ///                                                 window, through `VPhoneApplication` and the virtual
 ///                                                 keyboard (windowed launches only)
 ///   {"t":"type","text":"Hello"}                 → set guest clipboard
