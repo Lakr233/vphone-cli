@@ -46,8 +46,7 @@ host addresses of the pages.
   millisecond. The framework ignores the result, so our `discard` repeats the call
   before the framework runs its own. Nothing is written to the old pages afterwards.
   A command that is committed but not yet scheduled fails with an out-of-memory error
-  instead. The guest waits for as long as the GPU still needs, as it does with the
-  framework's own service.
+  instead. The guest's graphics commands wait for as long as the GPU still needs.
 - Every class, method signature and variable is checked first. If one differs, if
   the framework brings its own method, or if the GPU cannot detach, nothing is
   changed. The guest is then not protected, and the log says so once, with the chip
