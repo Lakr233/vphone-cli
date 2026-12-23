@@ -44,14 +44,13 @@ extension VPhoneVirtualMachineWindowController {
     // MARK: - Title
 
     /// The title bar uses one gap everywhere: before the close button, between
-    /// the window buttons (AppKit's is 9 pt), after the zoom button and after
+    /// the window buttons (AppKit's is 9 pt), after the zoom button and before
     /// the Home button.
     static let titlebarSpacing: CGFloat = 12
 
-
-    /// AppKit insets the close button 19 pt, puts the buttons back there
-    /// whenever it lays out the title bar, and may replace them when the
-    /// window is shown. They are placed again after each of those.
+    /// AppKit puts the window buttons back at its own gap whenever it lays out
+    /// the title bar, and may replace them when the window is shown. They are
+    /// placed again after each of those.
     func pinWindowButtons(in window: NSWindow) {
         buttonWindow = window
         let names: [Notification.Name] = [
@@ -94,6 +93,7 @@ extension VPhoneVirtualMachineWindowController {
     /// The window's own title would sit AppKit's wider gap after the buttons,
     /// so the name and subtitle are drawn here. `window.title` and
     /// `window.subtitle` are still set for the Window menu and accessibility.
+    /// `trailingInset` is the room kept free at the window's right edge.
     func installTitle(_ name: String, in window: NSWindow, trailingInset: CGFloat) {
         guard let zoom = window.standardWindowButton(.zoomButton),
               let titlebar = zoom.superview,
@@ -101,8 +101,9 @@ extension VPhoneVirtualMachineWindowController {
         else { return }
         window.titleVisibility = .hidden
 
+        // The sizes the system gives them: lines of 16 and 14 pt in a bar of 40.
         let title = NSTextField(labelWithString: name)
-        title.font = .systemFont(ofSize: NSFont.systemFontSize + 2, weight: .bold)
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .bold)
         let subtitle = NSTextField(labelWithString: "")
         subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         subtitle.textColor = .secondaryLabelColor
@@ -121,9 +122,7 @@ extension VPhoneVirtualMachineWindowController {
         titlebar.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: zoom.trailingAnchor, constant: Self.titlebarSpacing),
-            stack.trailingAnchor.constraint(
-                lessThanOrEqualTo: frame.trailingAnchor, constant: -trailingInset - Self.titlebarSpacing,
-            ),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: frame.trailingAnchor, constant: -trailingInset),
             stack.centerYAnchor.constraint(equalTo: zoom.centerYAnchor),
         ])
     }
@@ -162,6 +161,9 @@ extension VPhoneVirtualMachineWindowController {
         let subtitle = parts.joined(separator: " - ")
         if window.subtitle != subtitle {
             window.subtitle = subtitle
+            // AppKit lays out the window buttons for it, and drops a new place
+            // for a button until it is done.
+            placeWindowButtons()
             subtitleLabel?.stringValue = subtitle
             subtitleLabel?.isHidden = subtitle.isEmpty
         }
@@ -200,26 +202,21 @@ extension VPhoneVirtualMachineWindowController {
         updateSubtitle(control: control)
     }
 
-    // MARK: - Home Button
+    // MARK: - Buttons
 
-    static let homeImage = NSImage(
-        systemSymbolName: "circle.circle",
-        accessibilityDescription: VPhoneLocalization.text("Home"),
-    ) ?? NSImage()
+    /// As high as the system's toolbar buttons in a compact title bar.
+    static let titlebarButtonSide: CGFloat = 24
+
+    static let homeImage = VPhoneTitlebarSymbol.home.image(VPhoneLocalization.text("Home"))
+    static let homeSlashImage = VPhoneTitlebarSymbol.homeSlash.image(VPhoneLocalization.text("Home"))
+    private static let foldClosedImage = VPhoneTitlebarSymbol.panel.image(VPhoneLocalization.text("Duo Fold Posture"))
+    private static let foldOpenImage = VPhoneTitlebarSymbol.splitPanel.image(VPhoneLocalization.text("Duo Fold Posture"))
 
     /// The panel the guest shows in this posture: the cover alone when
     /// closed, the inner panel otherwise.
     static func foldImage(for position: VPhoneFoldPosition?) -> NSImage {
-        NSImage(
-            systemSymbolName: position == .closed ? "rectangle.portrait" : "rectangle.split.2x1",
-            accessibilityDescription: VPhoneLocalization.text("Duo Fold Posture"),
-        ) ?? NSImage()
+        position == .closed ? foldClosedImage : foldOpenImage
     }
-
-    /// Both title bar buttons draw their symbol at one weight and size, and
-    /// sit in one square: a circle bezel otherwise grows to its symbol, so a
-    /// wide symbol made the fold button larger than Home.
-    static let titlebarSymbol = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
 
     func configureTitlebarButton(_ button: NSButton) {
         if #available(macOS 26.0, *) {
@@ -228,52 +225,26 @@ extension VPhoneVirtualMachineWindowController {
         } else {
             button.bezelStyle = .toolbar
         }
-        button.controlSize = .large
         button.imagePosition = .imageOnly
-        button.symbolConfiguration = Self.titlebarSymbol
+        // A glass circle shrinks its image to what its own padding leaves,
+        // which in a large one was less than half of the button.
+        button.imageScaling = .scaleNone
         button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: Self.titlebarButtonSide),
+            button.heightAnchor.constraint(equalToConstant: Self.titlebarButtonSide),
+        ])
     }
 
-    /// `circle.circle` with a slash drawn across it; SF Symbols has no
-    /// `circle.circle.slash`. The slash cuts a gap in the circles like the
-    /// system's own slashed symbols.
-    static let homeSlashImage: NSImage = {
-        let base = homeImage
-        let image = NSImage(size: base.size, flipped: false) { rect in
-            base.draw(in: rect)
-            let slash = NSBezierPath()
-            slash.move(to: NSPoint(x: rect.minX + 1, y: rect.maxY - 1))
-            slash.line(to: NSPoint(x: rect.maxX - 1, y: rect.minY + 1))
-            slash.lineCapStyle = .round
-            NSGraphicsContext.current?.compositingOperation = .clear
-            slash.lineWidth = 4
-            slash.stroke()
-            NSGraphicsContext.current?.compositingOperation = .sourceOver
-            NSColor.black.setStroke()
-            slash.lineWidth = 1.5
-            slash.stroke()
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = base.accessibilityDescription
-        return image
-    }()
-
-    func makeHomeAccessory() -> NSTitlebarAccessoryViewController {
+    /// The buttons at the window's right edge, as far from it and from each
+    /// other as from its top.
+    func makeHomeAccessory(in window: NSWindow) -> NSTitlebarAccessoryViewController {
         let button = VPhoneHomeButton(image: Self.homeImage, target: self, action: #selector(homePressed))
         configureTitlebarButton(button)
         button.toolTip = VPhoneLocalization.text("Home Button")
         homeButton = button
         applyHomeButtonHold()
 
-        // A titlebar accessory takes its width from the view's frame, so the
-        // container is sized explicitly; otherwise the button collapses to 0.
-        // The accessory clips to that frame, and the glass bezel's shadow and
-        // press highlight reach past the button's frame, so the leading edge
-        // keeps room for them.
-        let leadingInset: CGFloat = 6
-        let trailingInset = Self.titlebarSpacing
-        let container = NSView()
         var buttons: [NSButton] = [button]
         if foldableGuest {
             let fold = NSButton(image: Self.foldImage(for: nil), target: self, action: #selector(foldPressed))
@@ -283,25 +254,28 @@ extension VPhoneVirtualMachineWindowController {
             foldButton = fold
             buttons.append(fold)
         }
-        // The square a large circle bezel takes around Home's square symbol.
-        let side = button.fittingSize.height
-        for each in buttons {
-            NSLayoutConstraint.activate([
-                each.widthAnchor.constraint(equalToConstant: side),
-                each.heightAnchor.constraint(equalToConstant: side),
-            ])
-        }
+        let side = Self.titlebarButtonSide
+        let titlebarHeight = window.frame.height - window.contentRect(forFrameRect: window.frame).height
+        let gap = ((titlebarHeight - side) / 2).rounded()
         let stack = NSStackView(views: buttons)
         stack.orientation = .horizontal
-        stack.spacing = 4
+        stack.spacing = gap
         stack.translatesAutoresizingMaskIntoConstraints = false
+        // A titlebar accessory takes its width from the view's frame, so the
+        // container is sized explicitly; otherwise the button collapses to 0.
+        // The accessory clips to that frame, and the glass bezel's shadow and
+        // press highlight reach past the button's frame, so the leading edge
+        // keeps room for them.
+        let container = NSView()
         container.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: leadingInset),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -trailingInset),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -gap),
             stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
         ])
-        container.frame.size = NSSize(width: leadingInset + CGFloat(buttons.count) * side + CGFloat(max(0, buttons.count - 1) * 4) + trailingInset, height: side)
+        container.frame.size = NSSize(
+            width: Self.titlebarSpacing + CGFloat(buttons.count) * (side + gap),
+            height: side,
+        )
 
         let accessory = NSTitlebarAccessoryViewController()
         accessory.view = container
@@ -368,7 +342,6 @@ extension VPhoneVirtualMachineWindowController {
     }
 }
 
-
 // MARK: - Home Button
 
 /// Reports the press and the release around AppKit's tracking loop, which
@@ -384,5 +357,68 @@ private final class VPhoneHomeButton: NSButton {
         onHold(true)
         super.mouseDown(with: event)
         onHold(false)
+    }
+}
+
+// MARK: - Symbols
+
+/// The title bar's symbols: SF Symbols' `circle.circle`, that with a slash,
+/// `rectangle.portrait` and `rectangle.split.2x1`, drawn here. SF Symbols has
+/// no slashed `circle.circle`, and at one font size its split rectangle is a
+/// fifth wider than the circle. These are all 16 points across with one line
+/// width, so they look equally large and line up with the pixels of a 24-point
+/// button. The system's own toolbar buttons of that height show the circle at
+/// 16.5 points.
+private enum VPhoneTitlebarSymbol {
+    case home, homeSlash, panel, splitPanel
+
+    private static let line: CGFloat = 1.5
+
+    func image(_ description: String) -> NSImage {
+        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+            NSColor.black.set()
+            draw(in: rect)
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = description
+        return image
+    }
+
+    private func draw(in rect: NSRect) {
+        switch self {
+        case .home:
+            outline(rect, radius: rect.width / 2)
+            let button = rect.insetBy(dx: 4, dy: 4)
+            outline(button, radius: button.width / 2)
+        case .homeSlash:
+            Self.home.draw(in: rect)
+            // The slash cuts a gap in the circles like the system's own
+            // slashed symbols.
+            let slash = NSBezierPath()
+            slash.move(to: NSPoint(x: rect.minX + 1, y: rect.maxY - 1))
+            slash.line(to: NSPoint(x: rect.maxX - 1, y: rect.minY + 1))
+            slash.lineCapStyle = .round
+            NSGraphicsContext.current?.compositingOperation = .clear
+            slash.lineWidth = Self.line * 3
+            slash.stroke()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            slash.lineWidth = Self.line
+            slash.stroke()
+        case .panel:
+            outline(rect.insetBy(dx: 2, dy: 0), radius: 2.5)
+        case .splitPanel:
+            let panel = rect.insetBy(dx: 0, dy: 2)
+            outline(panel, radius: 2.5)
+            NSRect(x: panel.midX - Self.line / 2, y: panel.minY, width: Self.line, height: panel.height).fill()
+        }
+    }
+
+    /// Draws a line inside the edge of `rect`.
+    private func outline(_ rect: NSRect, radius: CGFloat) {
+        let half = Self.line / 2
+        let path = NSBezierPath(roundedRect: rect.insetBy(dx: half, dy: half), xRadius: radius - half, yRadius: radius - half)
+        path.lineWidth = Self.line
+        path.stroke()
     }
 }

@@ -162,17 +162,18 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         window.identifier = NSUserInterfaceItemIdentifier(sceneName)
         observeKeyState(of: window)
 
-        // An empty unified toolbar gives the title bar its full height. The Home
-        // button is a titlebar accessory rather than a toolbar item so that a
-        // narrow window truncates the title instead of moving it to overflow.
+        // An empty toolbar makes the title bar as high as one with a compact
+        // toolbar. The Home button is a titlebar accessory rather than a
+        // toolbar item so that a narrow window truncates the title instead of
+        // moving it to overflow.
         let toolbar = NSToolbar(identifier: "vphone-toolbar")
         toolbar.displayMode = .iconOnly
         toolbar.allowsDisplayModeCustomization = false
         window.toolbar = toolbar
-        window.toolbarStyle = .unified
-        var trailingInset: CGFloat = 0
+        window.toolbarStyle = .unifiedCompact
+        var trailingInset = Self.titlebarSpacing
         if !homePodGuest {
-            let homeAccessory = makeHomeAccessory()
+            let homeAccessory = makeHomeAccessory(in: window)
             window.addTitlebarAccessoryViewController(homeAccessory)
             updateHomeButton(connected: false)
             trailingInset = homeAccessory.view.frame.width
@@ -183,10 +184,11 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
         // The saved frame includes the toolbar and titlebar accessory.
         // Restore it after those are installed so their height is accounted
         // for once, rather than being lost from the content on each launch.
-        if !window.setFrameUsingName(sceneName) {
+        let frameName = "\(sceneName)-compact"
+        if !window.setFrameUsingName(frameName), !restoreUnifiedFrame(sceneName, to: window) {
             window.center()
         }
-        window.setFrameAutosaveName(sceneName)
+        window.setFrameAutosaveName(frameName)
         setMinimumContentSize(for: .portrait, on: window)
 
         let controller = NSWindowController(window: window)
@@ -245,6 +247,20 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
             }
         }
         setFrameRateDisplay(VPhoneFrameRateDisplay.isEnabled)
+    }
+
+    /// Up to 3.3.1 the title bar was a taller one, and the frame was saved under
+    /// `name` with it. The guest's screen stays where it was, at its size, and
+    /// the window loses the difference.
+    private func restoreUnifiedFrame(_ name: String, to window: NSWindow) -> Bool {
+        window.toolbarStyle = .unified
+        let restored = window.setFrameUsingName(name)
+        let content = window.contentRect(forFrameRect: window.frame)
+        window.toolbarStyle = .unifiedCompact
+        if restored {
+            window.setFrame(window.frameRect(forContentRect: content), display: false)
+        }
+        return restored
     }
 
     // MARK: - Fold Panel Persistence
