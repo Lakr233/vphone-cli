@@ -20,11 +20,12 @@ vphone-cli vm import myphone.tzst --name restored
 | Plain `vm clone` | Same machine identifier and MAC address | A backup. It cannot run beside the original. |
 | `vm clone --new-identity` | New machine identifier (ECID), and with it a new UDID; new MAC address on its first start | A second device that runs beside the original |
 
+Clones and exports leave out the pairing with lockdown tools such as `ideviceinstaller`, because it contains private keys. Unlock the copy and trust this Mac again before you use them.
+
 A `--new-identity` copy:
 
 - clears its fixed IPv4 address, port forwards and a hand-chosen mDNS name, since they would collide with the original's. An mDNS name that `--mdns on` derived from the original's name follows the new name, as on rename. Set new ones with `vm config` if you need them.
 - keeps the original's data, apps and settings; no restore is needed.
-- needs you to unlock it and trust this Mac again before lockdown tools such as `ideviceinstaller` work.
 - shares its disk blocks with the original on APFS and holds only what it changes, about 0.35 GB after its first boots, although `du` and Finder report the full size for each.
 
 > [!WARNING]

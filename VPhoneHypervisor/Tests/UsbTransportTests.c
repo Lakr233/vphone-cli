@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -781,6 +782,8 @@ static void test_usb_restore_attach_resets_then_enumerates(void) {
 
 /* ---------- Test (j): usbmuxd pair records are saved, read back, replaced and deleted ---------- */
 
+static int pair_client_fd = -1; /* One end of a socket pair, whose peer is this process */
+
 static const char *pair_record_request(vphone_usb_t *usb, const char *type, const char *udid, const char *data) {
     static char reply[1024];
     char xml[1024];
@@ -792,8 +795,8 @@ static const char *pair_record_request(vphone_usb_t *usb, const char *type, cons
     usbmux_client_t *cli = &usb->usbmux_clients[0];
     memset(cli, 0, sizeof(*cli));
     cli->active = true;
-    cli->fd = 42;
-    vphone_usb_int_usbmux_handle_plist_request(usb, cli, 42, 7U, xml);
+    cli->fd = pair_client_fd;
+    vphone_usb_int_usbmux_handle_plist_request(usb, cli, pair_client_fd, 7U, xml);
 
     usbmuxd_hdr_t hdr;
     assert(cli->out_len > sizeof(hdr));
@@ -821,6 +824,10 @@ static void test_usbmux_pair_records(void) {
     snprintf(file, sizeof(file), "%s/0000FE01AA.plist", dir);
     snprintf(victim, sizeof(victim), "%s/victim", root);
 
+    int ends[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
+    pair_client_fd = ends[0];
+
     /* Without a server thread the requests below are the only users of `usb`. */
     vphone_usb_t *usb = vphone_usb_create(NULL, NULL, 0x12345678ULL, NULL, NULL);
     assert(usb != NULL && (usb->usbmuxd_sock_path = strdup(sock)) != NULL);
@@ -831,12 +838,13 @@ static void test_usbmux_pair_records(void) {
     assert(access(dir, F_OK) != 0);
 
     /* The record comes back under PairRecordData, whichever way the UDID is written. */
-    mode_t mask = umask(077);
+    mode_t mask = umask(0);
     assert(strstr(pair_record_request(usb, "SavePairRecord", "0000FE01-AA", "<data>\n\tQUJD\n\tREVG\n\t</data>"), OK));
     umask(mask);
     struct stat st;
-    assert(stat(dir, &st) == 0 && (st.st_mode & 0777) == 0777);
-    assert(stat(file, &st) == 0 && (st.st_mode & 0777) == 0777);
+    /* The folder is as open as the machine's, but a record holds private keys: it is for this user only. */
+    assert(stat(dir, &st) == 0 && (st.st_mode & 07777) == 0777);
+    assert(stat(file, &st) == 0 && (st.st_mode & 07777) == 0600);
     assert(strstr(pair_record_request(usb, "ReadPairRecord", "0000FE01-AA", NULL),
                   "<key>PairRecordData</key>\n\t<data>QUJD\n\tREVG\n\t</data>"));
     assert(strstr(pair_record_request(usb, "ReadPairRecord", "0000FE01AA", NULL), "QUJD"));
@@ -858,6 +866,18 @@ static void test_usbmux_pair_records(void) {
     assert(strstr(pair_record_request(usb, "SavePairRecord", "0000FE01AA", "<string>QUJD</string>"), BAD));
     assert(strstr(pair_record_request(usb, "SavePairRecord", NULL, "<data>QUJD</data>"), BAD));
     assert(strstr(pair_record_request(usb, "SavePairRecord", "", "<data>QUJD</data>"), BAD));
+    assert(strstr(pair_record_request(usb, "ReadPairRecord", "0000FE01-AA", NULL), "<data>WFla</data>"));
+
+    /* A client that is not known to be this user or root gets no record and changes none. */
+    int unknown[2];
+    assert(pipe(unknown) == 0);
+    pair_client_fd = unknown[0];
+    const char *refused = pair_record_request(usb, "ReadPairRecord", "0000FE01-AA", NULL);
+    assert(strstr(refused, BAD) && !strstr(refused, "WFla"));
+    assert(strstr(pair_record_request(usb, "SavePairRecord", "0000FE01AA", "<data>QUJD</data>"), BAD));
+    assert(strstr(pair_record_request(usb, "DeletePairRecord", "0000FE01AA", NULL), BAD));
+    assert(close(unknown[0]) == 0 && close(unknown[1]) == 0);
+    pair_client_fd = ends[0];
     assert(strstr(pair_record_request(usb, "ReadPairRecord", "0000FE01-AA", NULL), "<data>WFla</data>"));
 
     /* The UDID names a file, so nothing that could be a path passes. */
@@ -889,6 +909,10 @@ static void test_usbmux_pair_records(void) {
     assert(rename(victim, dir) == 0);
     assert(strstr(pair_record_request(usb, "SavePairRecord", "0000FE01AA", "<data>WFla</data>"), BAD));
 
+    assert(strstr(pair_record_request(usb, "DeletePairRecord", "0000FE01AA", NULL), BAD));
+
+    assert(close(ends[0]) == 0 && close(ends[1]) == 0);
+    pair_client_fd = -1;
     vphone_usb_destroy(usb);
     assert(unlink(dir) == 0 && rmdir(root) == 0);
 }

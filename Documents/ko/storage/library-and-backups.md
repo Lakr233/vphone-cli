@@ -20,11 +20,12 @@ vphone-cli vm import myphone.tzst --name restored
 | 일반 `vm clone` | 같은 머신 식별자와 MAC 주소 | 백업. 원본과 동시에 실행할 수 없습니다. |
 | `vm clone --new-identity` | 새 머신 식별자(ECID)와 그에 따른 새 UDID, 첫 시작 시 새 MAC 주소 | 원본과 동시에 실행하는 두 번째 기기 |
 
+복제본과 내보낸 파일에는 `ideviceinstaller` 같은 lockdown 도구와의 페어링이 들어 있지 않습니다. 개인 키가 포함되어 있기 때문입니다. 이런 도구를 쓰기 전에 사본의 잠금을 해제하고 이 Mac을 다시 신뢰하세요.
+
 `--new-identity` 사본은 다음과 같습니다.
 
 - 원본과 충돌하므로 고정 IPv4 주소, 포트 포워딩, 직접 지정한 mDNS 이름을 지웁니다. `--mdns on`이 원본의 이름에서 만든 mDNS 이름은 이름을 바꿀 때처럼 새 이름을 따릅니다. 필요하면 `vm config`로 새로 설정하세요.
 - 원본의 데이터, 앱, 설정을 그대로 유지하며 복원이 필요하지 않습니다.
-- `ideviceinstaller` 같은 lockdown 도구가 동작하려면 잠금을 해제하고 이 Mac을 다시 신뢰해야 합니다.
 - APFS에서는 원본과 디스크 블록을 공유하고 변경한 부분만 보관하므로 첫 부팅 후 약 0.35 GB를 차지합니다. 다만 `du`와 Finder는 각각을 전체 크기로 표시합니다.
 
 > [!WARNING]

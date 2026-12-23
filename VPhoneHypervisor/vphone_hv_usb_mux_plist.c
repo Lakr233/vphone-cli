@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 /* ---------- User-Space usbmuxd Plist Formatting & Request Handling ---------- */
 
@@ -370,15 +369,15 @@ void vphone_usb_int_usbmux_handle_plist_request(vphone_usb_t *usb, usbmux_client
     if (read_record || save_record || delete_record) {
         char pair_id[128];
         char path[PATH_MAX];
-        bool valid = plist_extract_string(xml, "PairRecordID", pair_id, sizeof(pair_id)) &&
+        bool valid = vphone_usb_int_pair_records_allowed(cfd) &&
+                     plist_extract_string(xml, "PairRecordID", pair_id, sizeof(pair_id)) &&
                      vphone_usb_int_pair_record_path(usb, pair_id, path, sizeof(path));
         int result = USBMUX_RESULT_BADCOMMAND;
         char *record = NULL;
         if (valid && save_record) {
             if (vphone_usb_int_pair_record_save(path, xml)) result = USBMUX_RESULT_OK;
         } else if (valid && delete_record) {
-            (void)unlink(path);
-            result = USBMUX_RESULT_OK;
+            if (vphone_usb_int_pair_record_delete(path)) result = USBMUX_RESULT_OK;
         } else if (valid) {
             record = vphone_usb_int_pair_record_load(path);
             result = 2; /* ENOENT */

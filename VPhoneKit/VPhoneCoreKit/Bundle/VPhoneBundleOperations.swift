@@ -437,12 +437,14 @@ public enum VPhoneBundleOperations {
     }
 
     /// Left out of every clone: snapshots record the source's history, not
-    /// the copy's, the control socket is the stopped source's, and a
-    /// template's record would make its clone a template that never boots.
+    /// the copy's, the control socket is the stopped source's, the pair
+    /// records open the source to whoever gets the copy, and a template's
+    /// record would make its clone a template that never boots.
     private static let droppedFromClone: Set<String> = [
         VPhoneMachineSnapshots.directoryName,
         "vphone.sock",
         "vphone-vsock.sock",
+        VPhoneBundle.pairRecordsDirectoryName,
         VPhoneMachineTemplates.recordFileName,
     ]
 
@@ -534,7 +536,8 @@ public enum VPhoneBundleOperations {
     /// Snapshots stay with the machine they were taken on: in an archive each
     /// one would be another full copy of the disk. A revert's staging folder
     /// is left behind only by a revert that was killed, and a rebase's staging
-    /// folder only by a rebase that was killed.
+    /// folder only by a rebase that was killed. Pair records hold private keys
+    /// (see `VPhoneBundle.pairRecordsDirectoryName`).
     ///
     /// Export itself is `VPhoneBundleTransfer` in `VPhoneArchiveKit` — it needs
     /// libarchive, and this does not. The list stays here because it describes
@@ -548,6 +551,7 @@ public enum VPhoneBundleOperations {
         VPhoneMachineSnapshots.directoryName,
         ".snapshot-revert-*",
         VPhoneDiskRebase.stagingPrefix + "*",
+        VPhoneBundle.pairRecordsDirectoryName,
         // An imported machine is a full copy that shares no block with the
         // template its source was cloned from.
         VPhoneMachineTemplates.sourceFileName,

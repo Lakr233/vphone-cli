@@ -735,6 +735,7 @@ public enum VPhoneMachineTemplates {
         do {
             try removeIfPresent(build.bundleURL.appendingPathComponent("vphone.sock"))
             try removeIfPresent(build.bundleURL.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName))
+            try removeIfPresent(build.bundleURL.appendingPathComponent(VPhoneBundle.pairRecordsDirectoryName))
             try renameExclusive(build.bundleURL, to: destination, identifier: build.identifier)
         } catch {
             record.frozen = false
@@ -764,8 +765,8 @@ public enum VPhoneMachineTemplates {
     /// history, and they would keep their blocks for as long as it lives),
     /// its steps fall short of the key or have problems, or a template with
     /// that key exists. On a failure the machine is left as it was, except
-    /// that a restore tree it kept is removed before the rename: templates
-    /// never keep it.
+    /// that a restore tree and pair records it kept are removed before the
+    /// rename: templates never keep them.
     @discardableResult
     public static func adopt(
         machineNamed name: String,
@@ -819,6 +820,7 @@ public enum VPhoneMachineTemplates {
             try VPhoneBundleActivity.requireStopped(bundle)
             try removeIfPresent(bundle.url.appendingPathComponent("vphone.sock"))
             try removeIfPresent(bundle.url.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName))
+            try removeIfPresent(bundle.url.appendingPathComponent(VPhoneBundle.pairRecordsDirectoryName))
             try renameExclusive(bundle.url, to: destination, identifier: record.identifier)
         } catch {
             if let previous {

@@ -357,9 +357,11 @@ void *vphone_usb_int_rpc_server_main(void *arg);
 bool vphone_usb_int_usbmux_client_queue_bytes_locked(usbmux_client_t *cli,
                                                      const void *data, size_t len);
 /* Pair records (vphone_hv_usb_pair.c). The path is where the record of `id`, a UDID, is kept. */
+bool  vphone_usb_int_pair_records_allowed(int cfd);
 bool  vphone_usb_int_pair_record_path(const vphone_usb_t *usb, const char *id, char *out, size_t out_sz);
 char *vphone_usb_int_pair_record_load(const char *path);
 bool  vphone_usb_int_pair_record_save(const char *path, const char *request);
+bool  vphone_usb_int_pair_record_delete(const char *path);
 
 void vphone_usb_int_usbmux_client_queue_result_locked(usbmux_client_t *cli,
                                                       uint32_t tag, int number);

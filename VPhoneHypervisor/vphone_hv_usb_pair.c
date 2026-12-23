@@ -13,9 +13,13 @@
 /* ---------- usbmuxd Pair Records ---------- */
 
 /*
- * Records are kept beside the usbmuxd socket, which is the machine's folder, as PairRecords/<UDID>.plist.
- * They outlive the process and go where the machine goes. A file is the reply to ReadPairRecord: a plist
- * whose PairRecordData is the record the client saved. Only the usbmuxd server thread comes here.
+ * Records are kept beside the usbmuxd socket, which is the machine's folder, as PairRecords/<UDID>.plist, and
+ * outlive the process. A file is the reply to ReadPairRecord: a plist whose PairRecordData is the record the
+ * client saved. Only the usbmuxd server thread comes here.
+ *
+ * A record holds private keys that the guest, and every copy of it, trusts. So a file is 0600 in a machine folder
+ * that is otherwise 0777, and only clients of the same user are answered. The Swift side keeps that mode and leaves
+ * the folder out of clones, templates and exports (`VPhoneBundle.pairRecordsDirectoryName`).
  */
 
 static const char k_record_fmt[] =
@@ -46,6 +50,13 @@ static char *create_record(const char *xml) {
     char *record = (char *)malloc(cap);
     if (record) snprintf(record, cap, k_record_fmt, (int)len, p);
     return record;
+}
+
+/* The socket is 0777, so any user can reach the guest through it. The records are for this one, and root. */
+bool vphone_usb_int_pair_records_allowed(int cfd) {
+    uid_t uid;
+    gid_t gid;
+    return getpeereid(cfd, &uid, &gid) == 0 && (uid == geteuid() || uid == 0);
 }
 
 bool vphone_usb_int_pair_record_path(const vphone_usb_t *usb, const char *id, char *out, size_t out_sz) {
@@ -98,15 +109,14 @@ bool vphone_usb_int_pair_record_save(const char *path, const char *request) {
 
     char *slash = strrchr(tmp, '/');
     *slash = '\0';
-    /* Mode 0777 whatever the umask, like the rest of the machine's folder. */
+    /* 0777 whatever the umask: whoever may delete the machine's folder must be able to delete this one with it. */
     if (mkdir(tmp, 0777) == 0) (void)chmod(tmp, 0777);
     *slash = '/';
 
     (void)unlink(tmp);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0777);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     size_t len = strlen(record);
     bool ok = fd >= 0 && write(fd, record, len) == (ssize_t)len;
-    if (fd >= 0) (void)fchmod(fd, 0777);
     if (fd >= 0 && close(fd) != 0) ok = false;
     if (ok) ok = rename(tmp, path) == 0;
     if (!ok) {
@@ -115,4 +125,10 @@ bool vphone_usb_int_pair_record_save(const char *path, const char *request) {
     }
     free(record);
     return ok;
+}
+
+bool vphone_usb_int_pair_record_delete(const char *path) {
+    if (unlink(path) == 0 || errno == ENOENT) return true;
+    fprintf(stderr, "[USB] WARN: could not delete pair record %s: %s\n", path, strerror(errno));
+    return false;
 }
