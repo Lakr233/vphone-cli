@@ -247,10 +247,10 @@ extension GuestAPI {
             }
             return reply
         }
-        let pose = vp_device_pose_get()
-        if let angle = GuestFoldedDevice.angle(hinge: vp_hinge_get(), pose: { pose }) {
+        let snapshot = vp_device_pose_get()
+        if let angle = GuestFoldedDevice.angle(hinge: vp_hinge_get(), pose: { snapshot }) {
             reply["fold_angle"] = angle
-            if let orientation = GuestFoldedDevice.orientation(pose: pose) {
+            if let orientation = GuestFoldedDevice.orientation(pose: snapshot) {
                 reply["device_degrees"] = GuestFoldedDevice.interfaceDegrees(
                     for: orientation, closed: hingeState(for: angle) == 1
                 )
@@ -438,7 +438,7 @@ extension GuestAPI {
                 ? vp_hinge_sweep(angle!, durationMs, profile == "fade" ? 1 : 0, 0)
                 : vp_hinge_set(angle!, 0)
         }
-        var hingeHID = vp_hinge_get()
+        var hingeHID: [String: Any] = vp_hinge_get()
         hingeHID["applied"] = published
         var reply: [String: Any] = [
             "hinge": hinge, "orientation": orientation, "tabletop": relayed ? NSNull() : tabletop,
