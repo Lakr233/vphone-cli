@@ -102,8 +102,9 @@ Names only; params come from `methods.list`. Prefer `ui.*` to coordinates.
 
 ## Installing an app
 
-Two routes with different meaning. Not `devicectl`: `xcrun devicectl device
-install app` times out against vphone guests.
+Two routes with different meaning. Not `devicectl`: it does not see a guest
+unless a USB/IP client has it attached to the Mac
+(`Documents/en/machines/xcode-and-finder.md`).
 
 - **Through installd** (what Xcode does; exercises the install gate):
   `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock ideviceinstaller -u <UDID> install App.ipa`.
