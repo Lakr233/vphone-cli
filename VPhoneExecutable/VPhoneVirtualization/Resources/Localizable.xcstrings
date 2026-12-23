@@ -3540,6 +3540,40 @@
         }
       }
     },
+    "Apps can defer lower detail until you switch away." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apps can defer lower detail until you switch away."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリは、ほかの画面に切り替えるまで詳細レベルを下げないことがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱은 다른 화면으로 전환할 때까지 낮은 세부 수준 적용을 미룰 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ứng dụng có thể hoãn giảm chi tiết cho đến khi bạn chuyển đi nơi khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 可能会等你切换离开后才降低细节。"
+          }
+        }
+      }
+    },
     "Apps in the guest quit and the virtual machine stops. This window closes when the guest has shut down." : {
       "localizations" : {
         "en" : {
@@ -5612,34 +5646,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Thay đổi tìm kiếm hoặc bộ lọc để duyệt các giá trị mặc định khác."
-          }
-        }
-      }
-    },
-    "Changes HomeView’s detail level. Apps can defer lower detail until you switch away. Some screens use a fixed detail level." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更改 HomeView 的细节级别。App 可能会等你切换离开后才降低细节。部分屏幕使用固定的细节级别。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "HomeView の詳細レベルを変更します。アプリは、ほかの画面に切り替えるまで詳細レベルを下げないことがあります。一部の画面では詳細レベルが固定されています。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "HomeView의 세부 수준을 변경합니다. 앱은 다른 화면으로 전환할 때까지 낮은 세부 수준 적용을 미룰 수 있습니다. 일부 화면은 고정된 세부 수준을 사용합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Thay đổi mức chi tiết của HomeView. Ứng dụng có thể hoãn giảm chi tiết cho đến khi bạn chuyển đi nơi khác. Một số màn hình dùng mức chi tiết cố định."
           }
         }
       }
