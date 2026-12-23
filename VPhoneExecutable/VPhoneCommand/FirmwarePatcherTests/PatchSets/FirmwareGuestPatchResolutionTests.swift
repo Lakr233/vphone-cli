@@ -371,7 +371,7 @@ struct FirmwareGuestPatchResolutionTests {
     }
 
     @Test(arguments: FirmwareGuestSystemPatchSet.visionOSDisplayIPCPatches)
-    func `visionOS display and environment lookups are opt in and limited to the tested OS pair`(identifier: String) throws {
+    func `visionOS display and environment lookups are limited to the tested OS pairs`(identifier: String) throws {
         let adapter = FirmwareGuestSystemPatchSet.visionOSUXMIPC
         let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == identifier })
         let marker: String = switch identifier {
@@ -383,7 +383,7 @@ struct FirmwareGuestPatchResolutionTests {
         }
         #expect(declaration.target == .guestFile(path: marker))
         #expect(!declaration.bootEssential)
-        for preset in FirmwarePatchSetCatalog.builtInPresets {
+        for preset in FirmwarePatchSetCatalog.builtInPresets where preset.identifier != VPhonePatchPreset.visionOSIdentifier {
             let plan = try VPhonePatchPlan.resolve(
                 preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
                 iOSBase: VPhoneVersion("26.4"), cloudOS: VPhoneVersion("26.4"),

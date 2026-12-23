@@ -15,35 +15,46 @@ views settled, with brief dips during app launches.
 
 Automated mouse-wheel input did not move the Safari page in this check.
 
-Build and install the core bundle with these selections, then set
-`visionos_ipsw` and `cloudos_ipsw` to the two local IPSW paths. With an
-unmodified Launchpad 2.18.0, use the following command and set
-`visionos_bundle` to the installed local core bundle version.
+Build and install the core bundle, then set `visionos_ipsw` and
+`cloudos_ipsw` to the two local IPSW paths. The default `visionos` preset is
+enough; no `--allow` and no preference set by hand is needed:
 
 ```sh
-vphone-launchpad-cli vm create VisionPro-27.2.1 --bundle "$visionos_bundle" \
+vphone-launchpad-cli vm create VisionPro-27.2.1 \
   --device RealityDevice14,1 --preset visionos --no-template --slim off \
   --iphone-source "$visionos_ipsw" --cloudos-source "$cloudos_ipsw" \
-  --cpu 4 --memory 6144 \
-  --allow preboot-exp-visionos_virtual_product \
-  --allow system-launchd-exp-visionos_uxm_ipc \
-  --allow system-launchd-exp-visionos_hmd_properties_ipc \
-  --allow system-launchd-exp-visionos_hmd_presentable_ipc \
-  --allow system-launchd-exp-visionos_hmd_system_setter_ipc \
-  --allow system-datamigrator-exp-visionos_windowless_progress
+  --cpu 4 --memory 6144
 ```
 
-Let the native migrator finish and check `setup.status` for
-`data_migration_done: true`. In the tested VM, the mobile preference
-`com.apple.userexperiencemanagerd/PluginDenyList` included
-`RealityCameraUXMPlugin.plugin`, and `com.apple.purplebuddy/ForceNoBuddy` was
-`true`. Both keys were originally absent. Use the guest settings API to read
-each original value first. When trying the experiment, preserve other array
-entries. Restore the original values or remove keys that were originally
-absent to undo it. Restart the VM after applying the preferences.
+An existing machine that follows the `visionos` preset gets the same state from
+Update Guest Environment (`vphone-cli cfw update-environment`).
 
-The matching cloudOS 27.2 guest had an active host framebuffer. The 26.4
-donor also booted 24N124 and completed native data migration with the
+### Why the window was black up to 3.3.1
+
+The frames are black in the guest already; the host shows what it receives. The
+visionOS background is black too, so a shell that draws no Home View looks like
+a dead display. Three conditions must hold, and each missing one alone leaves
+the window black:
+
+| Missing | Effect |
+| --- | --- |
+| The display adapters (virtual product, UXM and HMD lookups, windowless migration progress) | The guest shows no frame. |
+| `com.apple.purplebuddy/ForceNoBuddy` = `true` | SurfBoard logs `Should MuseBuddy run? YES` and starts the headset setup assistant. A VM cannot draw it; it takes the Home gesture and app launches are refused. |
+| `RealityCameraUXMPlugin.plugin` in `com.apple.userexperiencemanagerd/PluginDenyList` | userexperiencemanagerd waits for the headset camera; app launches are refused. |
+
+Up to 3.3.1 the preset left all three out, and this page asked for the two
+preferences by hand. On one 27.2.1 machine each preference was removed alone
+and put back: black without either, Home View after about 20 s with both.
+
+A preference written shortly before a hard stop can be lost, although reading it
+back gives the new value. `system-preferences-exp-visionos_skip_buddy` therefore
+applies both at every boot. On the first boot SurfBoard and userexperiencemanagerd
+have read the old values before the helper writes, so after a change it restarts
+the two. userexperiencemanagerd hangs in its wait for the camera and does not exit
+on SIGTERM; it gets SIGKILL. When testing by hand, read them again after the
+restart.
+
+The 26.4 donor also booted 24N124 and completed native data migration with the
 windowless selection, but the host display API returned no frame in that
 configuration. The desktop procedure above uses the 27.2 donor.
 
@@ -108,7 +119,9 @@ booted with no panic and vphoned answered `methods.list`, `apps.list`,
 `vm create` builds a visionOS guest without a template, as Launchpad already
 did: a template's setup boot waits for data migration, which the headless guest
 never finishes ("first-boot work did not settle within 600 s").
-Every visionOS UI adapter remains an independent, off-by-default selection.
+Since 3.3.2 the preset also turns on the display adapters and the desktop
+preferences below, which give a new machine its Home View. The legacy UXM trial,
+the environments, `com.apple.wakeboardd.system` and the frame pacing stay off.
 
 Both PCC Metal driver executables are re-signed after retargeting their
 LC_BUILD_VERSION to platform 11 (VISIONOS). Only the exact 26.4 userland/26.4
@@ -126,10 +139,14 @@ native OOL-port-array default. Existing iOS 16–18 Skywalk arguments are retain
 | `system-launchd-exp-visionos_hmd_presentable_ipc` | Permit only backboardd's lookup of `com.apple.wakeboard.hmdpresentable.owner`. |
 | `system-launchd-exp-visionos_hmd_system_setter_ipc` | Permit only backboardd's lookup of `com.apple.wakeboard.hmdsystemsetter`. |
 | `system-launchd-exp-visionos_wakeboard_system_ipc` | Permit only backboardd's lookup of `com.apple.wakeboardd.system`. |
-| `system-preferences-exp-visionos_skip_buddy` | Journal and apply mobile's native `com.apple.purplebuddy/ForceNoBuddy` Boolean on boot. |
+| `system-preferences-exp-visionos_skip_buddy` | Journal and apply two native mobile preferences on boot: `com.apple.purplebuddy/ForceNoBuddy` and the headset camera entry in `com.apple.userexperiencemanagerd/PluginDenyList`. |
 
-UI adapters are gated to the reviewed 26.4/26.4 pair; the nonfatal job policy
-is gated to the 26.4 userland. All are declared in the guest-system set.
+The display adapters and the preferences are gated to visionOS 26.4 or 27.2 on
+cloudOS 26.4 or 27.2 and are on in the `visionos` preset, except
+`com.apple.wakeboardd.system`. The windowless progress applies to 27.2 only. All
+are declared in the guest-system set. The preset therefore turns the adapters on
+for a 26.4 guest as well, whose desktop was reached only on the manually
+configured VM below.
 `system-featureflags-exp-visionos_legacy_uxm` is a separate diagnostic trial:
 it selects BoundaryManagerLegacy, but native ClientSession users abort in that
 mode. Keep it off for native UI; the installer rejects combining it with IPC.
@@ -148,12 +165,14 @@ without deleting rollback data.
 
 The onboarding helper is a one-shot mobile/mobile job (UID/GID 501), without
 KeepAlive, private entitlements or a remote API. Its System policy lives at
-`/usr/share/vphone/VisionOSSkipBuddy.plist`. Before changing ForceNoBuddy, it
-durably publishes an inverse journal under mobile's Application Support/vphone
-folder. It preserves original absence/false/true, rejects malformed values,
+`/usr/share/vphone/VisionOSSkipBuddy.plist`. Before changing a key, it
+durably publishes an inverse journal for it under mobile's Application
+Support/vphone folder and afterwards reads the value back. It preserves the
+original value or absence, rejects malformed values,
 never overwrites an existing journal, and fsyncs newly created parent directories.
-Opt-out retains the helper for the next boot to restore its own key while
-preserving unrelated preferences. This early UI decision skips onboarding;
+Of `PluginDenyList` it owns only the camera entry: other entries, also those added
+later, stay. Opt-out retains the helper for the next boot to restore its own keys
+while preserving unrelated preferences. This early UI decision skips onboarding;
 it does not record enrollment or modify activation/account records.
 
 ## Manual configuration in the verified VM
@@ -161,10 +180,8 @@ it does not record enrollment or modify activation/account records.
 The checkpoint also includes the native UXM `PluginDenyList` entry
 `RealityCameraUXMPlugin.plugin` in mobile's `com.apple.userexperiencemanagerd`
 defaults. UXM otherwise blocks creating the absent IR-camera control expert.
-Preserve the original preference and append only that entry through
-CFPreferences as mobile. Rollback removes only that entry and restores original
-absence where appropriate. **The current patch selections do not install this
-additional preference.**
+It was set by hand in that VM; since 3.3.2 the desktop preferences patch installs
+and restores it.
 
 Keep stock UXMSharedMemoryBlackboard/UXMShim and SurfBoard feature fields enabled.
 Keep `com.apple.RealitySimulation/DisabledHostOptions` absent (native default 4).
