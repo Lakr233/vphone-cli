@@ -432,7 +432,9 @@ struct VPhoneUserspaceNetworkIntegrationTests {
     @Test func `start returns instead of deadlocking against its own forwarders`() throws {
         let link = try GuestLink(configuration: configuration)
         let returned = Box(false)
-        DispatchQueue.global().async {
+        // A thread of its own: the global queue has none free while other tests
+        // block theirs, and a start that never ran would look like a deadlock.
+        Thread.detachNewThread {
             link.start()
             returned.withLock { $0 = true }
         }

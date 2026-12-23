@@ -41,7 +41,7 @@ struct VPhoneTCPForwarderTests {
         let guestPort: UInt16
 
         private let queue: DispatchQueue
-        private let recorded = Box<[VPhoneTCPSegment]>([])
+        private let recorded = Box<[(segment: VPhoneTCPSegment, time: DispatchTime)]>([])
         /// When set, the harness answers every segment the way a guest stack
         /// would: acknowledge at once, window wide open. Used by the tests that
         /// are about the send path rather than about windowing.
@@ -81,7 +81,7 @@ struct VPhoneTCPForwarderTests {
                 handshakeTimeout: handshakeTimeout,
                 socksLog: socksLog,
             ) { _, segment in
-                recorded.withLock { $0.append(segment) }
+                recorded.withLock { $0.append((segment, .now())) }
                 guard !segment.payload.isEmpty, acknowledgesImmediately.withLock({ $0 }) else { return }
                 let acknowledgment = VPhoneTCPSegment(
                     sourcePort: guestPort,
@@ -105,7 +105,14 @@ struct VPhoneTCPForwarderTests {
 
         /// What the forwarder has put on the wire, oldest first.
         var sent: [VPhoneTCPSegment] {
-            recorded.withLock { $0 }
+            recorded.withLock { $0 }.map(\.segment)
+        }
+
+        /// When the first data segment was sent again. A test that wakes up late
+        /// sees the same time.
+        var firstRetransmission: DispatchTime? {
+            let data = recorded.withLock { $0 }.filter { !$0.segment.payload.isEmpty }
+            return data.dropFirst().first { $0.segment.sequenceNumber == data[0].segment.sequenceNumber }?.time
         }
 
         /// Our ISN, read off the SYN-ACK the only way any peer could.
@@ -1874,7 +1881,8 @@ struct VPhoneTCPForwarderTests {
         })
     }
 
-    @Test func `widening conditioned window flushes queued bytes and high RTT delays retransmission`() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func `widening conditioned window flushes queued bytes and high RTT delays retransmission`() async throws {
         let total = 16384
         let server = try LoopbackServer { client, server in
             var buffer = [UInt8](repeating: 0, count: total)
@@ -1890,13 +1898,16 @@ struct VPhoneTCPForwarderTests {
         defer { harness.stop() }
 
         let isn = try handshake(harness, window: 65535, mss: 1024)
+        let requested = DispatchTime.now()
         request(harness, acknowledged: isn &+ 1)
         try #require(harness.waitUntil("initial conditioned window") { harness.sentDataBytes == 4096 })
-        let dataSegmentsBefore = harness.sent.filter { !$0.payload.isEmpty }.count
 
-        // Wait past the default 1.5s retransmit interval; 2.2s RTT (+ 0.5s margin) must prevent early retry.
-        try await Task.sleep(for: .milliseconds(1800))
-        #expect(harness.sent.filter { !$0.payload.isEmpty }.count == dataSegmentsBefore)
+        // The guest acknowledges nothing, so a retry comes: after 2.2s RTT + 0.5s margin, not the default 1.5s.
+        while harness.firstRetransmission == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let retried = try #require(harness.firstRetransmission)
+        #expect(retried >= requested + 2.7)
         #expect(harness.sentDataBytes == 4096)
 
         // Widening the conditioned window flushes queued bytes immediately without a new guest ACK.
