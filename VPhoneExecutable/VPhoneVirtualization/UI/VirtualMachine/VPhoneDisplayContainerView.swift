@@ -36,8 +36,16 @@ final class VPhoneDisplayContainerView: NSView {
         get { device }
         set {
             finishReveal()
+            guard newValue != device else { return }
+            let outer = outerSize
             device = newValue
-            pinned = nil
+            // An iPhone Duo that opens or closes keeps its window, and with it
+            // the way back to the one before. Its screen is at another place.
+            if newValue != nil, outerSize == outer {
+                pinned?.screen = nil
+            } else {
+                pinned = nil
+            }
             draw(device, reveal: 1)
         }
     }
@@ -60,6 +68,11 @@ final class VPhoneDisplayContainerView: NSView {
     private var angle: CGFloat = 0
     private var turn: Turn?
     private var displayLink: CADisplayLink?
+
+    /// The window's frame at the end of the running turn.
+    var turnFrame: NSRect? {
+        turn?.toFrame
+    }
 
     private static let turnDuration: CFTimeInterval = 0.35
 
@@ -234,7 +247,9 @@ final class VPhoneDisplayContainerView: NSView {
     }
 
     private struct Pin {
-        let screen: NSRect, size: NSSize
+        /// Nil when the device changed since: the screen is fitted in then.
+        var screen: NSRect?
+        let size: NSSize
         /// The window's frame after the change, and where it set out from.
         let window: NSRect, origin: Place
     }
