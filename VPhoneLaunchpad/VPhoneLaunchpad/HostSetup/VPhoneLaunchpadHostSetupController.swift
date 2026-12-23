@@ -19,6 +19,7 @@ final class VPhoneLaunchpadHostSetupController: VPhoneSheetController {
         let form = VPhoneFormView([
             checksSection,
             VPhoneFormSection([VPhoneFormRow.toggle(String(localized: "Keep in Menu Bar"), menuBarSwitch)]),
+            usbClientSection,
         ])
         form.fittingContent(limit: VPhoneLaunchpadSheetSize.maximum - VPhoneLaunchpadSheetSize.chrome)
         install(content: form, accessory: [checkAgainButton, installSkillButton], actions: [doneButton])
@@ -26,6 +27,7 @@ final class VPhoneLaunchpadHostSetupController: VPhoneSheetController {
         observe { $0.updateChecks() }
         observe { $0.checkAgainButton.isEnabled = !$0.host.isChecking }
         observe { $0.updateDoneButton() }
+        observe { $0.updateUSBClient() }
         alertErrors { [host] in host.actionError } clear: { [host] in host.actionError = nil }
         // The menu bar item can be turned off elsewhere while this is open.
         task { [weak self] in
@@ -135,6 +137,27 @@ final class VPhoneLaunchpadHostSetupController: VPhoneSheetController {
         helperButton.title = host.helper.state == .notInstalled
             ? String(localized: "Install…")
             : String(localized: "Update…")
+    }
+
+    // MARK: - USB client
+
+    /// Only while Launchpad's own copy is installed: there is nothing to set up
+    /// here, since connecting a machine installs it.
+    private lazy var usbClientSection = VPhoneFormSection([VPhoneFormRow(
+        String(localized: "USB Client (\(VPhoneLaunchpadUSBClientRelease.name))"),
+        removeUSBClientButton,
+    )])
+
+    private lazy var removeUSBClientButton = VPhoneButton(
+        String(localized: "Remove"),
+    ) { [model] in model.usb.removeClient() }
+
+    private func updateUSBClient() {
+        usbClientSection.isHidden = !model.usb.hasOwnClient
+        removeUSBClientButton.isEnabled = model.usb.canRemoveClient
+        removeUSBClientButton.toolTip = model.usb.canRemoveClient
+            ? String(localized: "Remove the app Launchpad installed to connect machines to this Mac")
+            : String(localized: "Disconnect every machine from this Mac first")
     }
 
     // MARK: - Library

@@ -40,6 +40,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         embed(VPhoneFormView([summary, firmware, coreBundle, hardware, network, identity, patches]))
         observe { $0.updatePage() }
         observe { $0.updateSummary() }
+        observe { $0.updateUSB() }
         observe { $0.updateMaintenance() }
         observe { $0.updateFirmware() }
         observe { $0.updateCoreBundle() }
@@ -101,7 +102,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
     private lazy var summary = VPhoneFormSection(
         state.machine.name,
         headerAccessory: pages,
-        [creationRow, stateRow, maintenanceRow, startedRow],
+        [creationRow, stateRow, maintenanceRow, startedRow, usbRow],
     )
 
     private let creationStatus = VPhoneLaunchpadStatusView()
@@ -149,6 +150,50 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         let started = library.startedAt[path]
         startedRow.isHidden = started == nil
         startedRow.value = started?.formatted(date: .omitted, time: .shortened) ?? ""
+    }
+
+    // MARK: - USB
+
+    /// Whether Finder and Xcode on this Mac see the machine. Hidden until the
+    /// guest has started.
+    private lazy var usbRow = VPhoneFormRow(
+        String(localized: "This Mac"),
+        VPhoneStackView.horizontal(spacing: 6, [usbStatus, usbLabel, usbButton]),
+        help: String(localized: "Connected over USB, the machine appears in Finder and Xcode like an iPhone on a cable."),
+    )
+
+    private let usbStatus = VPhoneLaunchpadStatusView()
+    private let usbLabel = VPhoneLabel("", .secondary)
+    private lazy var usbButton = VPhoneButton { [state, model] in
+        let machine = state.machine.path
+        Task {
+            if model.usb.state(of: machine) == .connected {
+                await model.usb.disconnect(machine)
+            } else if await model.usb.connect(machine) == .needsClient {
+                model.machineSheetRequest = .usbClient(machine)
+            }
+        }
+    }.small()
+
+    private func updateUSB() {
+        let state = model.usb.state(of: self.state.machine.path)
+        if case .unavailable = state {
+            usbRow.isHidden = true
+            return
+        }
+        usbRow.isHidden = false
+        usbStatus.isHidden = state == .disconnected || state == .unsupported
+        usbStatus.status = state == .connected ? .passed : .running
+        usbLabel.text = switch state {
+        case .unavailable, .disconnected: String(localized: "Not Connected")
+        case .unsupported: String(localized: "Needs a Newer Core Bundle")
+        case .connecting: String(localized: "Connecting…")
+        case .connected: String(localized: "Connected")
+        case .disconnecting: String(localized: "Disconnecting…")
+        }
+        usbLabel.toolTip = state == .unsupported ? VPhoneLaunchpadUSBConnections.unsupportedMessage : nil
+        usbButton.isHidden = state != .disconnected && state != .connected
+        usbButton.title = state == .connected ? String(localized: "Disconnect") : String(localized: "Connect")
     }
 
     // MARK: - Maintenance

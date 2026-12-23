@@ -146,7 +146,7 @@ final class VPhoneLaunchpadInstallController: VPhoneSheetController {
 // MARK: - Step
 
 /// A status, what it is of, and a word or amount at the trailing edge.
-private final class VPhoneLaunchpadInstallStepView: NSView {
+final class VPhoneLaunchpadInstallStepView: NSView {
     private let statusView = VPhoneLaunchpadStatusView()
     private let titleLabel: VPhoneLabel
     private let detailLabel = VPhoneLabel("", .digits(color: .secondaryLabelColor))

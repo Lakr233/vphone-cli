@@ -127,16 +127,27 @@ final nonisolated class VPhoneLaunchpadChildProcess: @unchecked Sendable {
         signal(SIGTERM)
     }
 
+    /// For a child that does not end on SIGTERM.
+    func kill() {
+        signal(SIGKILL)
+    }
+
+    /// The child's process ID. It cannot belong to another process while the
+    /// child runs.
+    var processIdentifier: pid_t {
+        detachedPID ?? process.processIdentifier
+    }
+
     private func signal(_ signal: Int32) {
         if let detachedPID {
             // Until waitpid reaps it the PID cannot be reused, so this only
             // ever reaches our own child. The launcher passes the signal on
             // to vphone-cli and exits the way it does.
             if lock.withLock({ !hasExited }) {
-                kill(detachedPID, signal)
+                Darwin.kill(detachedPID, signal)
             }
         } else if process.isRunning {
-            kill(process.processIdentifier, signal)
+            Darwin.kill(process.processIdentifier, signal)
         }
     }
 

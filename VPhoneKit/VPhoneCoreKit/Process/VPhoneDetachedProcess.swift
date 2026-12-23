@@ -18,7 +18,8 @@ public enum VPhoneDetachedProcess {
     }
 
     /// Starts `executable` in a new session with no descriptor of ours
-    /// inherited except an explicitly supplied machine launch lock. `logFile`
+    /// inherited except an explicitly supplied machine launch lock, or a
+    /// descriptor to read instead of /dev/null (`standardInput`). `logFile`
     /// must exist; it is never created or truncated.
     /// `disclaim` makes the child responsible for itself, so macOS does not
     /// attribute it to the caller. Throws when `posix_spawn` fails, which
@@ -30,11 +31,17 @@ public enum VPhoneDetachedProcess {
         logFile: URL,
         disclaim: Bool,
         launchLock: VPhoneMachineLaunchLock? = nil,
+        standardInput: Int32? = nil,
     ) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK))
+        // A child started from a dispatch thread would inherit that thread's
+        // mask, which blocks SIGTERM.
+        var signals = sigset_t()
+        sigemptyset(&signals)
+        posix_spawnattr_setsigmask(&attributes, &signals)
         // Private libSystem call that Chromium and LLDB use for the same
         // reason. Without it the child still runs, just attributed to us.
         if disclaim, let symbol = dlsym(dlopen(nil, RTLD_NOW), "responsibility_spawnattrs_setdisclaim") {
@@ -57,7 +64,11 @@ public enum VPhoneDetachedProcess {
             }
             guard result == 0 else { throw POSIXError(.init(rawValue: result) ?? .EIO) }
         }
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        if let standardInput {
+            posix_spawn_file_actions_adddup2(&actions, standardInput, 0)
+        } else {
+            posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        }
         posix_spawn_file_actions_addopen(&actions, 1, logFile.path, O_WRONLY | O_APPEND, 0)
         posix_spawn_file_actions_adddup2(&actions, 1, 2)
         if let cwd {
