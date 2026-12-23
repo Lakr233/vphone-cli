@@ -70,7 +70,12 @@ at payload +0x98 again. The 0x6e0-byte region fits in the original record.
 arguments, records both changes for undo and re-attests the modified page.
 The two writes were verified by reverting and reapplying them. Neither
 serial error recurred. This verifies normal single-display rendering.
-Optional event and HDR fields in the new transaction remain untested.
+
+Since 2026-12-23 the patch converts the whole transaction instead: the
+alignment left the fields before the token and from connection +0x344 on
+in the wrong place. 24V669 has the iPhone 27.3 layout; see "iOS 27.3 swap
+layout" in `Research/0_binary_patch_comparison.md`. The conversion was
+checked against the 24V669 framework, not on a running HomeView guest.
 
 BreadBoard initially showed wireframe placeholders for every app. Its
 IconServices log repeated Cocoa error 4099, and launchd reported zero

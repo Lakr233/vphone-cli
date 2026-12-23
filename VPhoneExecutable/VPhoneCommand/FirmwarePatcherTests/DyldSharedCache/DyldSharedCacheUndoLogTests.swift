@@ -487,6 +487,21 @@ struct DyldSharedCacheOutdatedImplementationTests {
         #expect(!current.hasOutdatedImplementation(of: id))
     }
 
+    @Test(arguments: [FirmwareGuestDisplayPatchSet.swapEnd, FirmwareGuestDisplayPatchSet.homeViewSwapEnd])
+    func `The swap-end pointer shift is an earlier implementation, the resize and the conversion are not`(id: String) throws {
+        func log(_ originals: Data...) -> DyldSharedCacheUndoLog {
+            .init(records: originals.enumerated().map {
+                .init(patchID: id, chunk: "dyld_shared_cache_arm64e", fileOffset: $0 * 8, vma: 0x1_8000_0000, original: $1)
+            })
+        }
+        let input = try #require(ARM64Encoder.encodeAddImm12(rd: 2, rn: 19, imm12: 0x18))
+        let selector = try #require(ARM64Encoder.encodeMovzW(rd: 1, imm16: 5))
+        let size = try #require(ARM64Encoder.encodeMovzW(rd: 3, imm16: 0x830))
+        #expect(log(input, size).hasOutdatedImplementation(of: id))
+        #expect(!log(size).hasOutdatedImplementation(of: id))
+        #expect(!log(Data(count: 132), ARM64.nop, input + selector + size).hasOutdatedImplementation(of: id))
+    }
+
     @Test func `Patches without a recorded change, or without records, are never outdated`() {
         let log = DyldSharedCacheUndoLog(records: [record("dyld-boot-maxslide", bytes: 4)])
         #expect(!log.hasOutdatedImplementation(of: "dyld-boot-maxslide"))
