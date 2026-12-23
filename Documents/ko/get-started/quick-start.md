@@ -20,9 +20,8 @@ Launchpad가 펌웨어를 내려받고, 패치를 적용하고, 시스템을 복
 https://raw.githubusercontent.com/Lakr233/vphone-cli/main/Skills/vphone-guest-control/SKILL.md
 그리고 같은 폴더의 references/ 아래에 링크된 파일을 읽고 그대로 따라 하세요:
 최신 vphone-launchpad를 설치하고(공증된 버전이 있으면 그것을, 없으면
-일반 zip을 설치하세요),
-vphone-launchpad-cli를 PATH에 추가하고, Launchpad와 같은 시리즈의
-VPhone.bundle을 설치한 뒤 `vphone-launchpad-cli status`로 확인하세요. SIP,
+일반 zip을 설치하세요), vphone-launchpad-cli를 PATH에 추가하고, Launchpad와
+같은 시리즈의 VPhone.bundle을 설치한 뒤 `vphone-launchpad-cli status`로 확인하세요. SIP,
 boot-args 등 호스트 보안 설정은 변경하지 말고, 펌웨어와 여유 디스크 공간을
 제가 확인하기 전에는 머신을 만들지 마세요. 제가 해야 하는 단계에서는 무엇을
 해야 하는지 정확히 알려 주고 기다리세요.

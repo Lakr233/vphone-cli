@@ -10,7 +10,7 @@ vphone 只能在运行 macOS 15.2 或更新版本的实体 Apple Silicon Mac 上
 vphone-cli host preflight
 ```
 
-它会指出缺少什么。`vphone-hv` 无法在 macOS 虚拟机中运行。如果提示这台 Mac 需要 M2 芯片，请安装 vphone 3.2.3 或更新版本，它支持 M1。如果 `vphone-hv` 缺少 `com.apple.security.hypervisor` 授权，说明 bundle 已损坏或被重新签名；请重新安装 bundle。
+它会指出缺少什么。`vphone-hv` 无法在 macOS 虚拟机中运行。如果提示这台 Mac 需要 M2 或 M3 芯片，请安装 vphone 3.3.0 或更新版本，它也支持 M1 和 M2。如果 `vphone-hv` 缺少 `com.apple.security.hypervisor` 授权，说明 bundle 已损坏或被重新签名；请重新安装 bundle。
 
 ## `vm create` 打印了 vphoned 成功信息，但没有虚拟机在运行
 

@@ -12,7 +12,7 @@ You do not change any host security setting: no macOS Recovery, no `csrutil` and
 
 ## Macs with M1
 
-M1 needs vphone 3.2.3 or newer. Earlier 3.x releases refuse to start on it.
+M1 needs vphone 3.3.0 or newer. Earlier 3.x releases refuse to start on it.
 
 Many of these Macs have 8 GB of memory. Give a machine 4 GB there (`--memory 4096`), and run one machine at a time.
 

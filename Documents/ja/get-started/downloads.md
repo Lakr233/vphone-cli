@@ -90,7 +90,7 @@ Launchpad と同じシリーズの `VPhone.bundle` を使います。シリー�
 
 | シリーズ | 追加 | 備考 |
 | --- | --- | --- |
-| 3.2 | M2 搭載の Mac に対応し（3.2.3 からは M1 にも対応）、ウォームスナップショット、ネットワーク回線調整、セルラー／気圧計／WebGPU サポート、およびハイパーバイザと復元の信頼性修正を追加します。 | Launchpad 3.2 には 3.2 のバンドルが必要です。 |
+| 3.2 | M2 以降の Mac に対応し、ウォームスナップショット、ネットワーク回線調整、セルラー／気圧計／WebGPU サポート、およびハイパーバイザと復元の信頼性修正を追加します。 | Launchpad 3.2 には 3.2 のバンドルが必要です。 |
 | 3.1 | `vphone-cli` が `sudo` なしで、あなたのユーザ権限でマシンを作成、更新します。 | Launchpad 3.1 には 3.1 のバンドルが必要です。 |
 | 3.0 | 構成は 1 つだけです：SIP を完全に有効にしたままの `vphone-hv`。M3 以降の Mac と macOS 15.2 以降が必要です。[ホストの設定](host-setup.md)をご覧ください。 | Launchpad 3.0 には 3.0 のバンドルが必要です。M1 または M2 搭載の Mac には、より新しいリリースが必要です。 |
 | 2.15 | HomeView | New Machine が `HomeAccessory17,1` と `HomeAccessory17,2` に `homeview` プリセットを選ぶよう、Launchpad 2.15 は同じシリーズのバンドルと組み合わせて使います。 |
@@ -99,7 +99,7 @@ Launchpad と同じシリーズの `VPhone.bundle` を使います。シリー�
 
 ## バージョン 2.x
 
-3.0 と 3.1 は M3 以降の Mac でのみ動作します。3.2 は M2 でも、3.2.3 以降は M1 でも動作するため、2.x が必要な Mac はなくなりました。2.x のリリースは Launchpad と `VPhone.bundle` とともに[リリースページ](https://github.com/Lakr233/vphone-cli/releases)に残っており、[2.21 のマニュアルのホストの設定](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/ja/get-started/host-setup.md)にある SIP の設定が必要です。
+3.0 と 3.1 は M3 以降の Mac でのみ動作します。3.2 は M2 でも、3.3.0 以降は M1 でも動作するため、2.x が必要な Mac はなくなりました。2.x のリリースは Launchpad と `VPhone.bundle` とともに[リリースページ](https://github.com/Lakr233/vphone-cli/releases)に残っており、[2.21 のマニュアルのホストの設定](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/ja/get-started/host-setup.md)にある SIP の設定が必要です。
 
 2.x で作成したマシンは、3.x が対応するどの Mac でも 3.x で起動します。Launchpad では、まずそれぞれを 3.0 のバンドルに紐付けてください（`vphone-launchpad-cli vm set-bundle <name> <version>`）。Launchpad は 2.x のバンドルに紐付けられたマシンを起動しません。2.x で Apple のブート ROM を使うよう設定したマシンは、代わりにバンドルの OpenAVB と OpenSEP で起動します。3.0 にはもうない `bridged` ネットワークに設定したマシンは、NAT で動作し、アドレスは DHCP で取得します。テンプレートはシリーズごとに保存されるため、3.0 は 2.x のテンプレートを再利用しません。デバイスと iOS バージョンの組み合わせごとに、最初にマシンを作成するときに新しいテンプレートが作られます。
 

@@ -16,7 +16,7 @@ already shows as done. Steps 1 and 2 happen once per Mac, by the Mac's owner.
 
 - Apple Silicon (checked on M1, M2, M3, M4, M5 and M6), macOS 15.2 or
   newer, on a physical Mac. `vphone-hv`, the VM process, does not run inside
-  another macOS VM. M1 needs 3.2.3 or newer. On a Mac with 8 GB of memory,
+  another macOS VM. M1 needs 3.3.0 or newer. On a Mac with 8 GB of memory,
   give a machine 4 GB and run one at a time.
 - SIP stays fully enabled. `vphone-hv` uses Apple's public
   `Hypervisor.framework` and needs no macOS Recovery step, no `csrutil` and no

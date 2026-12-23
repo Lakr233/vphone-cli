@@ -10,7 +10,7 @@ vphone runs only on a physical Apple Silicon Mac with macOS 15.2 or newer. Run t
 vphone-cli host preflight
 ```
 
-It names what is missing. `vphone-hv` does not start inside a macOS VM. If it says that the Mac needs an M2 chip, install vphone 3.2.3 or newer, which runs on M1. A `vphone-hv` without its `com.apple.security.hypervisor` entitlement comes from a damaged or re-signed bundle; install the bundle again.
+It names what is missing. `vphone-hv` does not start inside a macOS VM. If it says that the Mac needs an M2 or M3 chip, install vphone 3.3.0 or newer, which also runs on M1 and M2. A `vphone-hv` without its `com.apple.security.hypervisor` entitlement comes from a damaged or re-signed bundle; install the bundle again.
 
 ## `vm create` printed vphoned success, but no VM is running
 

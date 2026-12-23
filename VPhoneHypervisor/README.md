@@ -24,7 +24,7 @@ Standalone, Full-SIP ARM64 `Hypervisor.framework` virtual machine monitor for Ap
 
 ## Build (Full SIP, Zero External Dependencies)
 
-Requires only Apple Command Line Tools / Xcode (`clang`, `codesign`) on Apple Silicon with macOS 15.2+ (verified on macOS 27.2.1 & 27.3 across Apple M2, M3 Ultra, M4 [CLT-only], M5 Pro, and M6):
+Requires only Apple Command Line Tools / Xcode (`clang`, `codesign`) on Apple Silicon with macOS 15.2+ (verified on macOS 27.2.1 & 27.3 across Apple M2, M3 Ultra, M4 [CLT-only], M5 Pro, and M6, and on macOS 26.7.2 on Apple M1):
 
 ```sh
 cd VPhoneHypervisor

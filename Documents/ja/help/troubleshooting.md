@@ -10,7 +10,7 @@ vphone は、macOS 15.2 以降が動作する物理 Apple Silicon Mac でのみ�
 vphone-cli host preflight
 ```
 
-足りないものが表示されます。`vphone-hv` は macOS の仮想マシン内では起動しません。M2 チップが必要だと表示される場合は、M1 に対応した vphone 3.2.3 以降をインストールしてください。`com.apple.security.hypervisor` エンタイトルメントのない `vphone-hv` は、破損したバンドルか署名し直されたバンドルのものです。バンドルをインストールし直してください。
+足りないものが表示されます。`vphone-hv` は macOS の仮想マシン内では起動しません。M2 または M3 チップが必要だと表示される場合は、M1 と M2 にも対応した vphone 3.3.0 以降をインストールしてください。`com.apple.security.hypervisor` エンタイトルメントのない `vphone-hv` は、破損したバンドルか署名し直されたバンドルのものです。バンドルをインストールし直してください。
 
 ## `vm create` が vphoned の成功を表示したのに、仮想マシンが実行されていない
 

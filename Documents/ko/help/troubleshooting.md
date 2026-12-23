@@ -10,7 +10,7 @@ vphone은 macOS 15.2 이상을 실행하는 물리 Apple Silicon Mac에서만 �
 vphone-cli host preflight
 ```
 
-무엇이 부족한지 알려 줍니다. `vphone-hv`는 macOS 가상 머신 안에서 실행할 수 없습니다. M2 칩이 필요하다고 표시되면 M1을 지원하는 vphone 3.2.3 이상을 설치하세요. `com.apple.security.hypervisor` 권한이 없는 `vphone-hv`는 손상되었거나 다시 서명된 번들에서 나온 것입니다. 번들을 다시 설치하세요.
+무엇이 부족한지 알려 줍니다. `vphone-hv`는 macOS 가상 머신 안에서 실행할 수 없습니다. M2 또는 M3 칩이 필요하다고 표시되면 M1과 M2도 지원하는 vphone 3.3.0 이상을 설치하세요. `com.apple.security.hypervisor` 권한이 없는 `vphone-hv`는 손상되었거나 다시 서명된 번들에서 나온 것입니다. 번들을 다시 설치하세요.
 
 ## `vm create`가 vphoned 성공을 출력했지만 실행 중인 가상 머신이 없음
 
