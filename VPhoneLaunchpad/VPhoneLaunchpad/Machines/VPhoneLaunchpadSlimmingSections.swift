@@ -61,9 +61,13 @@ private final class VPhoneLaunchpadTemplateSection: VPhoneFormSection {
                 ? String(localized: "There is no template for this firmware yet, so one is built first.") + "\n" + shared
                 : shared
         }
-        return form.slimming.slim
+        let alone = form.slimming.slim
             ? String(localized: "The machine is restored on its own, with keys of its own.")
             : String(localized: "The machine is restored on its own, with keys of its own. It starts at Setup Assistant.")
+        // Off by itself then, which looks like a choice the user made.
+        return form.templateAvailable == false
+            ? String(localized: "There is no template for this firmware yet.") + " " + alone
+            : alone
     }
 }
 
@@ -144,7 +148,11 @@ private final class VPhoneLaunchpadTrimmedServicesSection: VPhoneFormSection {
         removes.setAccessibilityLabel(removesTitle)
         let count = VPhoneLabel("", .secondary)
         let servicesRow = VPhoneFormRow.toggle(String(localized: "Turn off unneeded services"), services)
-        let appsRow = VPhoneFormRow(removesTitle, VPhoneStackView.horizontal([count, chooseButton, removes]))
+        let appsRow = VPhoneFormRow(
+            removesTitle,
+            VPhoneStackView.horizontal([count, chooseButton, removes]),
+            help: String(localized: "Camera and Phone are never removed."),
+        )
         super.init(String(localized: "Services and Apps"), footerLines: 2, [servicesRow, appsRow])
         chooseButton.onPress = { [weak self] in self?.toggleApps() }
         observe { section in

@@ -3584,6 +3584,40 @@
         }
       }
     },
+    "Camera and Phone are never removed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Camera and Phone are never removed."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カメラと電話は削除しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "카메라와 전화는 제거되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Camera và Điện thoại không bao giờ bị gỡ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相机和电话始终保留。"
+          }
+        }
+      }
+    },
     "Check Signature" : {
       "localizations" : {
         "en" : {
@@ -13451,6 +13485,40 @@
         }
       }
     },
+    "There is no template for this firmware yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no template for this firmware yet."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファームウェアのテンプレートはまだありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 펌웨어의 템플릿이 아직 없습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa có mẫu cho firmware này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此固件还没有模板。"
+          }
+        }
+      }
+    },
     "This preset has no options" : {
       "localizations" : {
         "en" : {
@@ -13791,36 +13859,36 @@
         }
       }
     },
-    "While the machine runs, the guest gets this Mac's location as a simulated location." : {
+    "While the machine runs, the guest gets this Mac's location as a simulated location. macOS asks for permission the first time. Apps in the guest also need Location Services turned on in the guest's Settings." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "While the machine runs, the guest gets this Mac's location as a simulated location."
+            "value" : "While the machine runs, the guest gets this Mac's location as a simulated location. macOS asks for permission the first time. Apps in the guest also need Location Services turned on in the guest's Settings."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "マシンの実行中、ゲストはこの Mac の位置情報をシミュレートされた位置情報として受け取ります。"
+            "value" : "マシンの実行中、ゲストはこの Mac の位置情報をシミュレートされた位置情報として受け取ります。初回は macOS が許可を求めます。ゲストのアプリが位置情報を使うには、ゲストの「設定」で位置情報サービスをオンにする必要もあります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "머신이 실행되는 동안 게스트는 이 Mac의 위치를 시뮬레이션된 위치로 받습니다."
+            "value" : "머신이 실행되는 동안 게스트는 이 Mac의 위치를 시뮬레이션된 위치로 받습니다. 처음에는 macOS가 권한을 요청합니다. 게스트의 앱이 위치를 사용하려면 게스트의 설정에서 위치 서비스도 켜야 합니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trong khi máy chạy, máy khách nhận vị trí của máy Mac này dưới dạng vị trí mô phỏng."
+            "value" : "Trong khi máy chạy, máy khách nhận vị trí của máy Mac này dưới dạng vị trí mô phỏng. Lần đầu, macOS sẽ hỏi quyền. Các ứng dụng trên máy khách còn cần bật Dịch vụ định vị trong Cài đặt của máy khách."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "虚拟机运行期间，客户机会以模拟位置的形式收到这台 Mac 的位置。"
+            "value" : "虚拟机运行期间，客户机会以模拟位置的形式收到这台 Mac 的位置。首次使用时 macOS 会请求权限。客户机中的 App 还需要在客户机的“设置”中打开定位服务。"
           }
         }
       }

@@ -25,6 +25,7 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
                 ? String(localized: "\(machines[0].name) Settings")
                 : String(localized: "Settings for \(machines.count) Machines"),
             width: VPhoneLaunchpadSheetSize.width,
+            keepsHeight: true,
         )
     }
 
@@ -121,7 +122,7 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
             VPhoneFormRow.toggle(
                 String(localized: "Sync this Mac's location"),
                 VPhoneSwitch(isOn: draft.syncsHostLocation) { [draft] in draft.set(\.syncsHostLocation, to: $0, .location) },
-                help: String(localized: "While the machine runs, the guest gets this Mac's location as a simulated location."),
+                help: String(localized: "While the machine runs, the guest gets this Mac's location as a simulated location. macOS asks for permission the first time. Apps in the guest also need Location Services turned on in the guest's Settings."),
             ),
         ],
     )
@@ -157,9 +158,8 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
     }
 
     private var droppedForwards: VPhoneFormMessage {
-        VPhoneFormMessage(
+        .warning(
             String(localized: "This mode cannot forward ports, so saving removes the port forwards."),
-            color: .warningText,
         )
     }
 
@@ -296,6 +296,7 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
     private lazy var forwardsSection = VPhoneFormSection([forwardList])
 
     private func updateForwards() {
+        let hadRows = forwardList.rows.count
         forwardList.rows = draft.forwards.map { [draft] forward in
             VPhoneFormRow(
                 VPhoneLaunchpadMachineSettingsDraft.forwardLabel(forward),
@@ -305,6 +306,10 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
                     help: String(localized: "Remove"),
                 ) { draft.removeForward(forward) },
             )
+        }
+        // A new one is the last, which may be out of sight.
+        if forwardList.rows.count > hadRows, let added = forwardList.rows.last {
+            forwardList.reveal(added)
         }
     }
 

@@ -21,7 +21,7 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
     init(model: VPhoneLaunchpadModel, onCreate: @escaping (VPhoneLaunchpadMachinePath) -> Void) {
         form = VPhoneLaunchpadNewMachineForm(model: model)
         self.onCreate = onCreate
-        super.init(title: String(localized: "New Machine"), width: VPhoneLaunchpadSheetSize.width)
+        super.init(title: String(localized: "New Machine"), width: VPhoneLaunchpadSheetSize.width, keepsHeight: true)
     }
 
     /// The default version's catalog, read once per session.
@@ -141,10 +141,12 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
         customButton.isHidden = !isCustom
         guard !isCustom else {
             devicePicker.isEnabled = false
-            devicePicker.showClosed(form.guestProductType ?? String(localized: "Custom IPSWs"))
+            devicePicker.showClosed(form.customGuestName ?? String(localized: "Custom IPSWs"))
             releaseRow.title = String(localized: "Firmware")
-            customFile.text = form.sources.map { Self.fileName($0.iphone) } ?? String(localized: "None")
-            customFile.toolTip = form.sources.map { "\($0.iphone)\n\($0.cloudOS)" }
+            // Either may be chosen first.
+            let sources = [form.iphoneSource, form.cloudOSSource].map { $0.trimmingCharacters(in: .whitespaces) }
+            customFile.text = sources[0].isEmpty ? String(localized: "None") : Self.fileName(sources[0])
+            customFile.toolTip = sources.filter { !$0.isEmpty }.joined(separator: "\n")
             return
         }
         // The system's own name, which the string catalog may translate.
@@ -204,16 +206,25 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
             } else {
                 String(localized: "\(pairing.ios.name) does not start on \(pairing.recommendedCloudOS.name) with this preset. Choose the Standard preset.")
             }
-            return VPhoneFormMessage(text, color: .warningText)
+            return notes(with: text)
         }
         // Goes once the guest shows a picture.
         if form.selectedGuest?.productType.hasPrefix("RealityDevice") == true, !form.usesCustomSources {
-            return VPhoneFormMessage(
-                String(localized: "Vision Pro shows a black window for now. Pairing and the developer disk image work."),
-                color: .warningText,
-            )
+            return notes(with: String(localized: "Vision Pro shows a black window for now. Pairing and the developer disk image work."))
         }
-        return VPhoneFormMessage([form.spaceNote, form.kernelcacheNote].compactMap(\.self).joined(separator: "\n"))
+        return notes()
+    }
+
+    /// The space the machine takes, that the creation asks for an administrator,
+    /// and `warning`, if the choice has one. Too little space is a warning too
+    /// and comes first, as the creation then fails after a long time.
+    private func notes(with warning: String? = nil) -> VPhoneFormMessage {
+        let space = form.space
+        let warnings = [space.isShort ? space.note : nil, warning].compactMap(\.self)
+        let notes = [space.isShort ? nil : space.note, form.kernelcacheNote].compactMap(\.self).joined(separator: "\n")
+        return warnings.isEmpty
+            ? VPhoneFormMessage(notes)
+            : .warning(warnings.joined(separator: "\n"), note: notes.isEmpty ? nil : notes)
     }
 
     private static func fileName(_ source: String) -> String {

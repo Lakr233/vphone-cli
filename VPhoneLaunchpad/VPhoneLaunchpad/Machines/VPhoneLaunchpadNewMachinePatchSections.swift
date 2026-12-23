@@ -106,9 +106,8 @@ extension VPhoneFormMessage {
     static func bootEssentialOff(_ patches: [VPhoneLaunchpadPatchCatalog.Patch]) -> VPhoneFormMessage? {
         guard !patches.isEmpty else { return nil }
         let names = patches.map(\.identifier).joined(separator: ", ")
-        return VPhoneFormMessage(
+        return .warning(
             AttributedString(localized: "^[\(patches.count) boot-essential patch](inflect: true) off: \(names)").plainText,
-            color: .warningText,
         )
     }
 }
@@ -140,9 +139,8 @@ final class VPhoneLaunchpadPresetFeaturesSection: VPhoneFormSection {
         for (feature, control) in features {
             control.isOn = form.patches.isOn(feature, in: catalog)
             if control.isOn, feature.identifier == "trusted-darwinos" {
-                message = VPhoneFormMessage(
+                message = .warning(
                     String(localized: "With the trusted darwinOS environment, apps built with Xcode do not launch."),
-                    color: .warningText,
                 )
             }
         }

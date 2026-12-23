@@ -27,6 +27,7 @@ final class VPhoneLaunchpadCreationController: VPhoneSheetController {
         super.init(
             title: String(localized: "Creating \(creation.options.name)"),
             width: VPhoneLaunchpadSheetSize.width,
+            keepsHeight: true,
         )
     }
 
@@ -75,10 +76,11 @@ final class VPhoneLaunchpadCreationController: VPhoneSheetController {
     /// known.
     private var message: VPhoneFormMessage? {
         if !creation.isRunning, let failure = creation.failure {
-            return VPhoneFormMessage(
-                [failure.message, failure.detail].compactMap(\.self).joined(separator: "\n"),
-                color: creation.wasCancelled ? .secondaryLabelColor : .errorText,
-            )
+            var message = VPhoneFormMessage.failure(failure)
+            if creation.wasCancelled {
+                message.color = .secondaryLabelColor
+            }
+            return message
         }
         guard let id = creation.templateID else { return nil }
         if creation.builtTemplate {

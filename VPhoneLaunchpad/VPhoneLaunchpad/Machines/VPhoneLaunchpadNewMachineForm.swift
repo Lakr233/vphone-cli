@@ -153,11 +153,26 @@ final class VPhoneLaunchpadNewMachineForm {
     }
 
     /// Disk plus roughly 20 GB of IPSWs and the prepared restore tree.
-    var spaceNote: String {
+    private var neededGB: Int {
+        diskSizeGB + 20
+    }
+
+    /// Nil when the volume does not say.
+    private var freeGB: Int? {
         let root = VPhoneLaunchpadHostSetup.existingAncestor(of: URL(fileURLWithPath: location, isDirectory: true))
-        let free = (try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage ?? 0
-        return String(localized: "Needs about \(diskSizeGB + 20) GB; \(free / 1_000_000_000) GB free.")
+        return (try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage.map { Int($0 / 1_000_000_000) }
+    }
+
+    /// What the machine needs and what there is, and whether that is too little.
+    /// A clone shares what its template takes, so it is never short.
+    var space: (note: String, isShort: Bool) {
+        let free = freeGB
+        let isClone = usesTemplate && templateAvailable == true
+        return (
+            String(localized: "Needs about \(neededGB) GB; \(free ?? 0) GB free."),
+            !isClone && free.map { $0 < neededGB } ?? false,
+        )
     }
 
     // MARK: - Core Bundle
@@ -229,6 +244,13 @@ final class VPhoneLaunchpadNewMachineForm {
     /// Custom IPSWs carry the guest identity in their manifest or file name.
     var guestProductType: String? {
         usesCustomSources ? customGuestProductType : selectedGuest?.productType
+    }
+
+    /// The device a custom IPSW is for, by the catalog's name for it.
+    var customGuestName: String? {
+        customGuestProductType.map { type in
+            catalog?.guests.first { $0.productType == type }?.name ?? type
+        }
     }
 
     var requiresStandaloneRestore: Bool {

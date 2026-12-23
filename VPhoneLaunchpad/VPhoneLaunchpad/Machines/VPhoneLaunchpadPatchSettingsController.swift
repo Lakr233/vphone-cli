@@ -40,7 +40,7 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
         editor = VPhoneLaunchpadPatchEditor(model: model, initial: initial, bundleVersion: bundleVersion, machine: machine)
         self.isReadOnly = isReadOnly
         self.onSave = onSave
-        super.init(title: String(localized: "Patches"), width: VPhoneLaunchpadSheetSize.wide)
+        super.init(title: String(localized: "Patches"), width: VPhoneLaunchpadSheetSize.wide, keepsHeight: true)
     }
 
     override func viewDidLoad() {
@@ -94,6 +94,7 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
         preset.selected = editor.selection.preset
         preset.isEnabled = catalog != nil && isEditable
         spinner.alphaValue = editor.isLoading ? 1 : 0
+        spinner.setAccessibilityElement(editor.isLoading)
         setFeatures(catalog?.offeredFeatures ?? [])
         for (feature, box) in features {
             box.isOn = catalog.map { editor.selection.isOn(feature, in: $0) } ?? false

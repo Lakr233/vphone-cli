@@ -64,6 +64,13 @@ extension FormHeightRun {
             form.ownCloudOSChoice = nil
             form.choose("RealityDevice14,1")
             await stage.check("vision")
+            form.diskSizeGB = 100_000
+            await stage.check("vision-space-short")
+            form.choose("iPhone17,3")
+            form.usesTemplate = false
+            form.ownCloudOSChoice = true
+            await stage.check("space-short")
+            form.ownCloudOSChoice = nil
             form.choose("iPhone17,3")
             form.cpu = 3
             form.memoryMB = 16384
@@ -213,6 +220,7 @@ extension FormHeightRun {
                     Self.all(VPhoneButton.self, in: controller.view).last { $0.toolTip == String(localized: "Add") }?.performClick(nil)
                     if port == 0 || port == 6 {
                         await stage.check("\(port + 1)-forwards")
+                        stage.expectInSight("TCP 127.0.0.1:\(8000 + port) → 22")
                     }
                 }
                 show(1, "network")
@@ -270,6 +278,7 @@ extension FormHeightRun {
         creation.applyPreview(.settingUpTemplate)
         await form("creation", { VPhoneLaunchpadCreationController(model: model, creation: creation) }) { stage in
             await stage.check("setting-up", dark: true)
+            stage.expectInSight(VPhoneLaunchpadCreationStep.setUpTemplate.title)
             creation.applyPreview(.downloading(0.42))
             await stage.check("downloading")
             creation.applyPreview(.failed)
@@ -279,6 +288,8 @@ extension FormHeightRun {
             stage.expect(creation.failure!.message)
             creation.applyPreview(.setupFailed)
             await stage.check("setup-failed")
+            // The line that says why, not only what failed.
+            stage.expect([creation.failure!.message, creation.failure!.detail!].joined(separator: "\n"))
             creation.applyPreview(.clonedFromTemplate)
             await stage.check("cloned")
             creation.applyPreview(.builtTemplate)

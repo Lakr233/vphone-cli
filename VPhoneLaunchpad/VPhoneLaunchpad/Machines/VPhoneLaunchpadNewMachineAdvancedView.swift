@@ -70,7 +70,7 @@ private final class VPhoneLaunchpadHardwareSection: VPhoneFormSection {
         let cpuRow = VPhoneFormRow.stepper("", cpu)
         let memoryRow = VPhoneFormRow.stepper("", memory)
         let diskRow = VPhoneFormRow.stepper("", disk)
-        super.init(footer: form.spaceNote, [cpuRow, memoryRow, diskRow])
+        super.init(footer: form.space.note, [cpuRow, memoryRow, diskRow])
         observe { section in
             for (row, stepper, value, title) in [
                 (cpuRow, cpu, form.cpu, String(localized: "CPU: \(form.cpu) cores")),
@@ -81,7 +81,9 @@ private final class VPhoneLaunchpadHardwareSection: VPhoneFormSection {
                 stepper.value = value
                 stepper.setAccessibilityLabel(title)
             }
-            section.footer = form.spaceNote
+            let space = form.space
+            section.footer = space.note
+            section.message = space.isShort ? .warning(space.note) : nil
         }
     }
 }

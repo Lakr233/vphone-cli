@@ -23,10 +23,11 @@ public final class VPhoneFormView: NSView {
         static let boxSpacing: CGFloat = 10
         /// Between a box and the lines kept under it.
         static let keptLinesInset: CGFloat = 6
-        /// After kept lines. One kept line stands in the space two groups have
-        /// anyway, so a form without a message has no hole in it.
-        @MainActor static func spacing(afterKeptLines lines: Int) -> CGFloat {
-            lines == 1 ? sectionSpacing - keptLinesInset - VPhoneFormNoteView.height(of: 1) : 16
+        /// After kept lines. One kept line stands in the space two boxes have
+        /// anyway, so a form without a message has no hole in it; a title that
+        /// follows keeps its distance from a message.
+        @MainActor static func spacing(afterKeptLines lines: Int, beforeTitle: Bool) -> CGFloat {
+            lines == 1 && !beforeTitle ? sectionSpacing - keptLinesInset - VPhoneFormNoteView.height(of: 1) : 16
         }
 
         /// Between a box and its own title or note.
@@ -121,7 +122,7 @@ final class VPhoneFormColumnView: NSView {
 
     private static func spacing(after section: VPhoneFormSection?, before next: VPhoneFormSection?) -> CGFloat {
         if let section, section.footerLines > 0 {
-            return VPhoneFormView.Metrics.spacing(afterKeptLines: section.footerLines)
+            return VPhoneFormView.Metrics.spacing(afterKeptLines: section.footerLines, beforeTitle: next?.hasHeader == true)
         }
         return section?.hasFooter != false || next?.hasHeader != false
             ? VPhoneFormView.Metrics.sectionSpacing
@@ -352,10 +353,31 @@ public final class VPhoneFormListView: NSView {
         }
     }
 
-    /// Scrolls until `row`, and the one before it, can be seen.
+    /// The row to scroll to once the list has a size.
+    private weak var awaited: NSView?
+
+    /// Scrolls until `row`, and the ones beside it, can be seen. Before the
+    /// list is on screen this waits for its first layout.
     public func reveal(_ row: NSView) {
         layoutSubtreeIfNeeded()
+        guard window != nil, bounds.height > 0 else {
+            awaited = row
+            return
+        }
+        awaited = nil
         row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -VPhoneFormView.Metrics.rowMinHeight))
+    }
+
+    override public func layout() {
+        super.layout()
+        guard window != nil, bounds.height > 0, let row = awaited else { return }
+        awaited = nil
+        // After this pass, which still places the rows.
+        DispatchQueue.main.async { [weak self, weak row] in
+            if let self, let row, row.isDescendant(of: self) {
+                reveal(row)
+            }
+        }
     }
 
     /// What the room says while there are no rows.
