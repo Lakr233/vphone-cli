@@ -326,7 +326,7 @@ void     vphone_hv_check_asid_tlb_on_load(vphone_hv_ap_cpu_t *cpu, uint64_t gues
 uint64_t vphone_hv_sync_cpu_shadow_full(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, bool *out_tlbi);
 bool     vphone_hv_drain_va_ring_for_root(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, uint64_t from_seq, uint64_t to_seq, uint8_t *out_tlbi, uint64_t *out_va);
 void     vphone_hv_sync_cpu_shadow_incremental(vphone_hv_ap_cpu_t *cpu, uint64_t al1, uint8_t *out_tlbi, uint64_t *out_va);
-void     vphone_hv_tlbi_merge_owed_by_peers(uint32_t self_id, uint8_t *kind, uint64_t *va);
+void     vphone_hv_tlbi_merge_owed_by_peers(uint32_t self_id, uint64_t from, uint32_t npages, uint8_t *kind, uint64_t *va);
 void     vphone_hv_tlbi_settle(uint32_t cpu_id);
 void     vphone_hv_arm_tlbi_or_jump(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint8_t tlbi_kind, uint64_t tlbi_va, uint64_t ret_pc);
 void     vphone_hv_sync_cpu_shadow_sprr(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa, uint8_t *out_tlbi, uint64_t *out_va);

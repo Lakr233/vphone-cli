@@ -147,14 +147,22 @@ static void shadow_on_change(uint64_t va, uint32_t npages) {
     atomic_store_explicit(&g_tlbi_owed[cpu->cpu_id], (kind == TLBI_VAA_IS ? page : 0ULL) | kind, memory_order_release);
 }
 
-/* XNU goes on after an SPTM call as if every TLB had dropped what is no longer mapped. The CPU that
+/* XNU goes on after an SPTM call as if every TLB had dropped what the call took away. The CPU that
  * carried the change into the shadow owes that flush and may be another one, which has not got to it
- * yet. This CPU saw nothing to flush then, so it does the other's flush as well. */
-void vphone_hv_tlbi_merge_owed_by_peers(uint32_t self_id, uint8_t *kind, uint64_t *va) {
+ * yet. This CPU found nothing left to change then, so it does the other's flush as well.
+ *
+ * Only for the pages of its own call (`npages` 0: every page). The rest is for the CPU that owes it
+ * and for the call that asked for it. Taking over every debt at every return repeats each flush on
+ * all CPUs, and two pages together become a flush of everything. */
+void vphone_hv_tlbi_merge_owed_by_peers(uint32_t self_id, uint64_t from, uint32_t npages, uint8_t *kind, uint64_t *va) {
+    from &= ~(VPHONE_PAGE_SZ - 1ULL);
     for (uint32_t c = 0; c < vphone_hv_g_smp_cpus && c < VPHONE_MAX_AP_CPUS; c++) {
         if (c == self_id) continue;
         uint64_t owed = atomic_load_explicit(&g_tlbi_owed[c], memory_order_acquire);
-        vphone_hv_tlbi_merge(kind, va, (uint8_t)(owed & 7ULL), owed & ~(VPHONE_PAGE_SZ - 1ULL));
+        uint8_t owed_kind = (uint8_t)(owed & 7ULL);
+        uint64_t page = owed & ~(VPHONE_PAGE_SZ - 1ULL);
+        if (owed_kind == TLBI_VAA_IS && npages != 0U && page - from >= (uint64_t)npages * VPHONE_PAGE_SZ) continue;
+        vphone_hv_tlbi_merge(kind, va, owed_kind, page);
     }
 }
 
@@ -289,6 +297,8 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
                     vphone_hv_tlbi_merge(out_tlbi, out_tlbi_va,
                                          (!table_op && np_count <= 1U) ? TLBI_VAA_IS : TLBI_ALL_IS, va);
                 }
+            } else if (out_tlbi && out_tlbi_va) {
+                vphone_hv_tlbi_merge_owed_by_peers(vphone_hv_t_cpu->cpu_id, va, np_count, out_tlbi, out_tlbi_va);
             }
         } else {
             vphone_shadow_bump_l3_dirty_gen();
@@ -315,6 +325,8 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
                                  ((root_pa == al1 && self_asid != 0ULL) ? TLBI_ASID_IS : TLBI_ALL_IS);
                     vphone_hv_tlbi_merge(out_tlbi, out_tlbi_va, ik, va);
                 }
+            } else if (out_tlbi && out_tlbi_va) {
+                vphone_hv_tlbi_merge_owed_by_peers(vphone_hv_t_cpu->cpu_id, va, np_count, out_tlbi, out_tlbi_va);
             }
         } else {
             vphone_shadow_bump_l3_dirty_gen();

@@ -174,11 +174,11 @@ static void test_debt_lasts_until_the_second_flush(uint8_t *ram, vphone_shadow_t
     flush(kind, va);
     flush(TLBI_ALL_IS, 0ULL);
     stub_done();
-    vphone_hv_tlbi_merge_owed_by_peers(1U, &owed, &va);
+    vphone_hv_tlbi_merge_owed_by_peers(1U, 0ULL, 0U, &owed, &va);
     assert(owed == TLBI_VAA_IS);
     stub_done();
     owed = TLBI_NONE;
-    vphone_hv_tlbi_merge_owed_by_peers(1U, &owed, &va);
+    vphone_hv_tlbi_merge_owed_by_peers(1U, 0ULL, 0U, &owed, &va);
     assert(owed == TLBI_NONE);
 }
 

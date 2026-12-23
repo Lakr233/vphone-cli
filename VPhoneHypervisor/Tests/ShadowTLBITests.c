@@ -905,14 +905,12 @@ static void test_change_carried_by_another_cpu_is_flushed(uint8_t *ram, vphone_s
     bool kb = false;
     uint8_t tk = TLBI_NONE;
     vphone_hv_publish_user_range(l1, va, 1U, l1, &kl1, &kb, &tk, &tva);
-    assert(tk == TLBI_NONE);
-    vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
     assert(tk == TLBI_ALL_IS);
 
     /* Once CPU 1 has flushed, nobody else has to. */
     vphone_hv_tlbi_settle(1U);
     tk = TLBI_NONE;
-    vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
+    vphone_hv_publish_user_range(l1, va, 1U, l1, &kl1, &kb, &tk, &tva);
     assert(tk == TLBI_NONE);
 
     /* One page stays one page, and a CPU does not repeat what it owes itself. */
@@ -922,11 +920,72 @@ static void test_change_carried_by_another_cpu_is_flushed(uint8_t *ram, vphone_s
     vphone_hv_publish_user_range(l1, va2, 1U, l1, &kl1, &kb, &tk, &tva);
     assert(tk == TLBI_VAA_IS && tva == va2);
     tk = TLBI_NONE; tva = 0ULL;
-    vphone_hv_tlbi_merge_owed_by_peers(1U, &tk, &tva);
+    vphone_hv_publish_user_range(l1, va2, 1U, l1, &kl1, &kb, &tk, &tva);
     assert(tk == TLBI_NONE);
-    vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
+    vphone_hv_t_cpu = cpu0;
+    vphone_hv_publish_user_range(l1, va2, 1U, l1, &kl1, &kb, &tk, &tva);
+    assert(tk == TLBI_VAA_IS && tva == va2);
+
+    /* A call for another page has nothing to do with it. */
+    tk = TLBI_NONE; tva = 0ULL;
+    vphone_hv_publish_user_range(l1, va, 1U, l1, &kl1, &kb, &tk, &tva);
+    vphone_hv_publish_user_range(l1, va2 + VPHONE_PAGE_SZ, 4U, l1, &kl1, &kb, &tk, &tva);
+    assert(tk == TLBI_NONE);
+    vphone_hv_publish_user_range(l1, va, 2U, l1, &kl1, &kb, &tk, &tva);
     assert(tk == TLBI_VAA_IS && tva == va2);
     vphone_hv_tlbi_settle(1U);
+    vphone_hv_t_cpu = saved_cpu;
+}
+
+/* CPU 0 takes two pages away in one call, and CPU 1 has carried over only one of them. CPU 0 changes the
+ * other one itself, and what it flushes before it leaves must cover both, whoever carried which. */
+static void test_call_flushes_every_page_it_took_away(uint8_t *ram, vphone_shadow_t *sh) {
+    vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
+    uint64_t l1 = k_dram_base + 0x310000ULL, l2 = k_dram_base + 0x314000ULL, l3 = k_dram_base + 0x318000ULL;
+    uint64_t data_p = k_dram_base + 0x31c000ULL, first = 6ULL * VPHONE_PAGE_SZ;
+    write_guest_pte(ram, l1, 0U, l2 | 3ULL);
+    write_guest_pte(ram, l2, 0U, l3 | 3ULL);
+    vphone_hv_ap_cpu_t *cpu0 = running_cpu(0U, sh, l1), *cpu1 = running_cpu(1U, sh, l1);
+
+    for (uint32_t by_peer = 0U; by_peer < 2U; by_peer++) {
+        for (uint32_t disjoint = 0U; disjoint < 2U; disjoint++) {
+            for (uint32_t other_root = 0U; other_root < 2U; other_root++) {
+                write_guest_pte(ram, l3, 6U, make_leaf_pte(data_p, 7U));
+                write_guest_pte(ram, l3, 7U, make_leaf_pte(data_p, 7U));
+                vphone_shadow_bump_l3_dirty_gen();
+                atomic_fetch_add(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(l1)], 1ULL);
+                bool ft = false, kb = false;
+                uint64_t kl1 = 0ULL, tva = 0ULL;
+                uint8_t tk = TLBI_NONE;
+                vphone_hv_t_cpu = cpu1;
+                assert(vphone_hv_sync_cpu_shadow_full(cpu1, l1, &ft) != 0ULL);
+                vphone_hv_t_cpu = cpu0;
+                assert(vphone_hv_sync_cpu_shadow_full(cpu0, l1, &ft) != 0ULL);
+                vphone_hv_tlbi_settle(0U);
+                vphone_hv_tlbi_settle(1U);
+
+                write_guest_pte(ram, l3, 6U + by_peer, 0ULL);
+                vphone_hv_t_cpu = cpu1;
+                vphone_hv_publish_user_range(l1, first + by_peer * VPHONE_PAGE_SZ, 1U, l1, &kl1, &kb, &tk, &tva);
+                assert(tk == TLBI_VAA_IS);
+                write_guest_pte(ram, l3, 7U - by_peer, 0ULL);
+
+                vphone_hv_t_cpu = cpu0;
+                uint64_t al1 = other_root ? 0ULL : l1;
+                tk = TLBI_NONE; tva = 0ULL;
+                if (disjoint) {
+                    vphone_hv_publish_user_range(l1, first, 1U, al1, &kl1, &kb, &tk, &tva);
+                    vphone_hv_publish_user_range(l1, first + VPHONE_PAGE_SZ, 1U, al1, &kl1, &kb, &tk, &tva);
+                    assert(tk == TLBI_ALL_IS);
+                } else {
+                    vphone_hv_publish_user_range(l1, first, 2U, al1, &kl1, &kb, &tk, &tva);
+                    assert(tk == (other_root ? TLBI_ALL_IS : TLBI_ASID_IS));
+                }
+                vphone_hv_tlbi_settle(0U);
+                vphone_hv_tlbi_settle(1U);
+            }
+        }
+    }
     vphone_hv_t_cpu = saved_cpu;
 }
 
@@ -1000,6 +1059,7 @@ int main(void) {
     test_atomic_quiescent_tags_and_shared_unmapped_skip(ram, sh);
     test_op9_op10_above_4gb_dram();
     test_change_carried_by_another_cpu_is_flushed(ram, sh);
+    test_call_flushes_every_page_it_took_away(ram, sh);
     test_change_found_by_draining_is_flushed_everywhere(ram, sh);
 
     vphone_shadow_destroy(sh);

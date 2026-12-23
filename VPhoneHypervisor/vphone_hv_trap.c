@@ -1063,6 +1063,8 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 }
                 if (inv != 0U || was_root || l2_own != 0ULL) {
                     vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, TLBI_ALL_IS, 0);
+                } else {
+                    vphone_hv_tlbi_merge_owed_by_peers(vphone_hv_t_cpu->cpu_id, 0ULL, 0U, &tlbi_k, &tlbi_va);
                 }
             }
         } else if (pop == 12U && vphone_hv_t_cpu->pending_x16 == 12ULL) {
@@ -1118,7 +1120,6 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         if (al1) vphone_hv_sync_cpu_shadow_incremental(vphone_hv_t_cpu, al1, &tlbi_k, &tlbi_va);
         if (kick_l1_cnt || kick_bcast)
             vphone_hv_kick_peer_cpus_for_l1s(vphone_hv_t_cpu->cpu_id, kick_l1s, kick_l1_cnt, kick_bcast);
-        vphone_hv_tlbi_merge_owed_by_peers(vphone_hv_t_cpu->cpu_id, &tlbi_k, &tlbi_va);
         vphone_hv_tlbi_merge(&tlbi_k, &tlbi_va, gxf->deferred_tlbi, gxf->deferred_tlbi_va);
         gxf->deferred_tlbi = TLBI_NONE; gxf->deferred_tlbi_va = 0;
         vphone_hv_update_dbgbvr0(vcpu, gxf);
