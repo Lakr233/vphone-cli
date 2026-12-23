@@ -1,10 +1,13 @@
 import Foundation
 
-/// Reads the sources of the windows the menus open and asks for a translation
-/// of every text in them, so that a new one cannot stay English.
+/// Reads the sources of the windows the menus open and of the HomePod display, and
+/// asks for a translation of every text in them, so that a new one cannot stay
+/// English.
 struct WindowTexts {
     /// Folders below `UserInterface`.
-    static let folders = ["Panels", "Browsers", "GuestTools", "Menu"]
+    static let folders = ["Panels", "Browsers", "GuestTools", "HomePod", "Menu"]
+    /// Metal's own names and errors.
+    private static let technicalFiles: Set<String> = ["VPhoneHomePodMetalRenderer.swift", "VPhoneHomePodShader.swift"]
 
     // MARK: - Where Texts Are Translated
 
@@ -56,7 +59,7 @@ struct WindowTexts {
     static func failures(in userInterface: URL, translations: Translations) throws -> [String] {
         try folders.flatMap { folder in
             let files = FileManager.default.enumerator(at: userInterface.appending(path: folder), includingPropertiesForKeys: nil)
-            let sources = (files?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+            let sources = (files?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" && !technicalFiles.contains($0.lastPathComponent) }
             guard !sources.isEmpty else { return ["no sources in \(folder)"] }
             return try sources.sorted { $0.path < $1.path }.flatMap { file in
                 try SourceText.all(in: String(contentsOf: file, encoding: .utf8)).compactMap { text in
