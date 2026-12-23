@@ -851,8 +851,8 @@ static void patch_images_in_buffers(
     }
     if (has_sptm_rx && sptm_rx_sz >= 0x80ULL) {
         for (size_t o = (size_t)sptm_rx_sz - 0x80; o >= (size_t)sptm_rx_sz / 2; o -= 16) {
-            static const uint8_t z[120] = {0};
-            static const uint32_t stub[30] = {
+            static const uint8_t z[VPHONE_TLBI_STUB_SZ] = {0};
+            static const uint32_t stub[VPHONE_TLBI_STUB_SZ / 4U] = {
                 /* +0:   TLBI VMALLE1     */ 0xd5033a9fU, 0xd508871fU, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
                 /* +20:  TLBI VAE1, X0    */ 0xd5033a9fU, 0xd5088720U, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
                 /* +40:  TLBI ASIDE1, X0  */ 0xd5033a9fU, 0xd5088740U, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
