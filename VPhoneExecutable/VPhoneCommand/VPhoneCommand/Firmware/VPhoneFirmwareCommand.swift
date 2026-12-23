@@ -820,7 +820,7 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
         let mixer = try KernelCacheMixer(recipes: .locate())
         let state = try mixer.state(for: input)
         if state == .mixed {
-            print("[+] The kernelcache mix is ready; `fw patch` takes it from the cache.")
+            print("[+] The kernelcache mix is ready; `fw patch` and `cfw update-kernel` take it from the cache.")
             return
         }
         guard geteuid() != 0 else {
@@ -833,6 +833,6 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
             try mixer.stage(input)
         }
         try mixer.link(input)
-        print("[+] The kernelcache mix is ready; `fw patch` takes it from the cache.")
+        print("[+] The kernelcache mix is ready; `fw patch` and `cfw update-kernel` take it from the cache.")
     }
 }

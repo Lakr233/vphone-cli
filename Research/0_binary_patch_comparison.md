@@ -5442,8 +5442,10 @@ hand-built research mix that booted.
 
 `fw prepare` pairs a cloudOS without vphone600ap and refuses one whose
 kernelcache no recipe covers; `vm create` also refuses, before its restores,
-a base whose kmutil version no known macOS release ships. `cfw update-kernel` refuses on a mixed kernel, whose originals are the
-research board's.
+a base whose kmutil version no known macOS release ships. `cfw update-kernel` mixes again from the
+research board kernelcache in `FirmwareOriginals`, or takes the cached mix, and
+patches that; it needs no restore tree. A mix is taken from the cache only when
+it holds the LC_UUID of the shipped kernel and exactly the recipe's kexts.
 
 Native extraction checked on 2026-10-23: all 264 fileset images of the 26.4
 beta vphone600 and vresearch101 collections match the pinned reference in
@@ -6005,7 +6007,10 @@ On any other preset vphoned sets them at startup on an iOS 18 guest
 
 `cfw update-kernel` now also serves a research-board VM: it installs the
 kernelcache `fw patch` (run as the user) re-mixed and re-patched into the
-restore tree, instead of refusing. The restore tree has to still be there.
+restore tree, instead of refusing. The restore tree had to be there still until
+2026-12-23; no VM from a template had one. Now the update mixes from
+`FirmwareOriginals`, where `fw patch` also keeps the guest's own kernelcache
+for a watch or HomePod mix.
 
 ### 2026-10-23 — Integrating the minimal, research-board, watch and iOS 18 presets
 

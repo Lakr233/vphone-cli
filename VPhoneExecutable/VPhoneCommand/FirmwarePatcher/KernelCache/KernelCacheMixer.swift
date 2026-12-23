@@ -51,6 +51,9 @@ public final class KernelCacheMixer {
         return extensions.lowerBound - open.upperBound
     }
 
+    /// The base's file name in every cloudOS restore tree.
+    static let baseFileName = "kernelcache.release.vresearch101"
+
     /// Bump when the steps change, so cached mixes are rebuilt.
     /// 7: linked by the base's own kmutil release, not this Mac's.
     static let revision = 7
@@ -73,7 +76,8 @@ public final class KernelCacheMixer {
         public let kernelcache: Data
         /// `VPhoneGuestDevice.Family` raw value of the guest.
         public let guest: String
-        /// The VM's restore tree, which holds a donor the guest's IPSW ships.
+        /// The VM's restore tree, or its folder in `FirmwareOriginals`: where a
+        /// donor the guest's IPSW ships is read from.
         public let restoreTree: URL
 
         public init(kernelcache: Data, guest: String, restoreTree: URL) {
@@ -112,28 +116,26 @@ public final class KernelCacheMixer {
         let state = try mixer.state(for: input)
         guard state != .mixed else { return }
         guard geteuid() != 0 else {
-            guard let user = VPhoneInvokingUser.current else {
-                throw PatcherError.invalidFormat(linkInstructions)
-            }
-            try mixAsInvokingUser(user, restoreTree: restoreDir, guest: input.guest)
-            guard try mixer.state(for: input) == .mixed else {
-                throw PatcherError.invalidFormat("the kernelcache mix built as uid \(user.uid) is not in \(mixer.cacheDirectory.path)")
-            }
+            let path = try FirmwarePipeline.manifestComponentPath("RestoreKernelCache", in: restoreDir)
+            try mixer.mixAsInvokingUser(input, kernelcache: restoreDir.appending(path: path))
             return
         }
         _ = try mixer.toolchainSource(for: input)
     }
 
-    /// Runs this vphone-cli as the sudo user to mix `restoreDir`'s kernelcache
-    /// into that user's cache; root never runs the user's toolchain.
-    static func mixAsInvokingUser(_ user: VPhoneInvokingUser, restoreTree restoreDir: URL, guest: String) throws {
-        let kernelcache = try restoreDir.appending(path: FirmwarePipeline.manifestComponentPath("RestoreKernelCache", in: restoreDir))
+    /// Runs this vphone-cli as the sudo user to mix `kernelcache`, the file
+    /// `input` was read from, into that user's cache; root never runs the
+    /// user's toolchain.
+    func mixAsInvokingUser(_ input: Input, kernelcache: URL) throws {
+        guard let user = VPhoneInvokingUser.current else {
+            throw PatcherError.invalidFormat(Self.linkInstructions)
+        }
         var arguments = ["-H", "-u", "#\(user.uid)", "--", "/usr/bin/env"]
         // sudo resets the environment; keep the override that places the cache.
         if let root = ProcessInfo.processInfo.environment["VPHONE_ROOT"], !root.isEmpty {
             arguments.append("VPHONE_ROOT=\(root)")
         }
-        arguments += [VPhoneResources.runningExecutable().path, "fw", "kernelcache", "--kernelcache", kernelcache.path, "--guest", guest]
+        arguments += [VPhoneResources.runningExecutable().path, "fw", "kernelcache", "--kernelcache", kernelcache.path, "--guest", input.guest]
         print("[*] Building the kernelcache mix as uid \(user.uid)")
         fflush(stdout)
         let process = Process()
@@ -144,6 +146,9 @@ public final class KernelCacheMixer {
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
             throw PatcherError.invalidFormat("building the kernelcache mix as uid \(user.uid) failed with exit code \(process.terminationStatus)")
+        }
+        guard try state(for: input) == .mixed else {
+            throw PatcherError.invalidFormat("the kernelcache mix built as uid \(user.uid) is not in \(cacheDirectory.path)")
         }
     }
 
@@ -173,8 +178,8 @@ public final class KernelCacheMixer {
     }
 
     public func state(for input: Input) throws -> State {
-        let (_, paths) = try locations(for: input)
-        if FileManager.default.fileExists(atPath: paths.mixed.path) {
+        let (base, paths) = try locations(for: input)
+        if try cachedMix(of: input, base: base, at: paths.mixed) != nil {
             return .mixed
         }
         return Self.isStaged(paths.staged) ? .staged : .missing
@@ -186,9 +191,12 @@ public final class KernelCacheMixer {
     public func mix(_ input: Input) throws -> Data {
         let (base, paths) = try locations(for: input)
         log("  [kc] base \(base.id) (\(base.productVersion)), donors \(base.donors.joined(separator: ", "))")
-        if let data = try cachedMix(at: paths.mixed), !data.isEmpty {
+        if let data = try cachedMix(of: input, base: base, at: paths.mixed) {
             log("  [kc] using the cached mix \(paths.mixed.path)")
             return data
+        }
+        if FileManager.default.fileExists(atPath: paths.mixed.path) {
+            log("  [kc] \(paths.mixed.path) is not a mix of this kernelcache; building it again")
         }
         guard geteuid() != 0 else {
             throw PatcherError.invalidFormat(Self.linkInstructions)
@@ -199,12 +207,37 @@ public final class KernelCacheMixer {
         return try link(input)
     }
 
+    /// The mix of an input kept in `FirmwareOriginals`
+    /// (`FirmwarePipeline.keptResearchBoardKernelcache`), for a VM without a
+    /// restore tree. Root has the invoking user build one the cache lacks.
+    public func mixKept(_ input: Input) throws -> Data {
+        if geteuid() == 0, try state(for: input) != .mixed {
+            try mixAsInvokingUser(input, kernelcache: input.restoreTree.appending(path: Self.baseFileName))
+        }
+        return try mix(input)
+    }
+
+    /// The donors only the guest's own IPSW ships.
+    func guestDonors(for input: Input) throws -> [KernelCacheDonor] {
+        try base(for: input).donors.map { try recipes.donor(id: $0) }.filter { $0.cloudOSSource == nil }
+    }
+
+    /// The file of a guest donor that neither the cache nor `input.restoreTree`
+    /// has, so that `input` cannot be mixed. Nil when nothing is missing.
+    public func missingGuestDonor(for input: Input) throws -> String? {
+        guard try state(for: input) == .missing else { return nil }
+        return try guestDonors(for: input).first {
+            try cachedDonorKDK($0) == nil
+                && !FileManager.default.fileExists(atPath: input.restoreTree.appending(path: $0.kernel.file).path)
+        }?.kernel.file
+    }
+
     /// Extracts both kernelcaches and stages the volume kmutil links, as the
     /// invoking user, entirely in process. Does nothing when the mix
     /// or its volume is already in the cache.
     public func stage(_ input: Input) throws {
+        guard try state(for: input) == .missing else { return }
         let (base, paths) = try locations(for: input)
-        guard !FileManager.default.fileExists(atPath: paths.mixed.path), !Self.isStaged(paths.staged) else { return }
         guard geteuid() != 0 else {
             throw PatcherError.invalidFormat(Self.linkInstructions)
         }
@@ -252,7 +285,7 @@ public final class KernelCacheMixer {
     @discardableResult
     public func link(_ input: Input) throws -> Data {
         let (base, paths) = try locations(for: input)
-        if let data = try cachedMix(at: paths.mixed), !data.isEmpty {
+        if let data = try cachedMix(of: input, base: base, at: paths.mixed) {
             return data
         }
         guard geteuid() != 0 else {
@@ -291,6 +324,28 @@ public final class KernelCacheMixer {
     }
 
     // MARK: - Cache
+
+    /// The cached mix of `input`. Its name says what it should be, not what it
+    /// is: a file that is something else reads as none, and is built again.
+    func cachedMix(of input: Input, base: KernelCacheBase, at url: URL) throws -> Data? {
+        guard let data = try cachedMix(at: url), !data.isEmpty,
+              (try? Self.isMix(data, of: input.kernelcache, kexts: base.kextIdentifiers())) == true
+        else { return nil }
+        return data
+    }
+
+    /// Whether `data` is `kernelcache`'s own kernel, by its LC_UUID, linked
+    /// with `kexts`: all of them, codeless ones included, and no other.
+    static func isMix(_ data: Data, of kernelcache: Data, kexts: [String]) throws -> Bool {
+        let mix = try KDKKernelCollection(payload(of: data))
+        let shipped = try KDKKernelCollection(payload(of: kernelcache))
+        guard let kernel = try mix.kernelUUID(), try kernel == shipped.kernelUUID(),
+              Set(mix.entries.map(\.identifier)).subtracting(kexts).subtracting([KDKKernelCollection.kernelIdentifier]).isEmpty,
+              let info = mix.segments.first(where: { $0.name == "__PRELINK_INFO" })
+        else { return false }
+        let names = try Data(mix.bytes.bytes(Int(info.fileOffset), Int(info.fileSize)))
+        return kexts.allSatisfy { names.range(of: Data(">\($0)<".utf8)) != nil }
+    }
 
     /// A privileged patch run must not follow a cache link to another host
     /// file. Keep the descriptor alive through the read, including a rename.
@@ -442,22 +497,40 @@ public final class KernelCacheMixer {
         return url
     }
 
+    private func donorDirectory(_ donor: KernelCacheDonor) -> URL {
+        cacheDirectory.appending(path: "donors/\(donor.id)")
+    }
+
+    private func donorMarker(_ donor: KernelCacheDonor) -> URL {
+        donorDirectory(donor).appending(path: "extract/.complete")
+    }
+
+    private func donorKey(_ donor: KernelCacheDonor) throws -> String {
+        var material = Data(Self.identity(donor.kernel).utf8)
+        if let symbols = donor.symbolsURL {
+            material += try Data(contentsOf: symbols)
+        }
+        material += Data(KDKExtraction.revision.utf8)
+        return KernelCacheRecipes.sha256(material)
+    }
+
+    /// The donor's KDK an earlier mix left in the cache.
+    func cachedDonorKDK(_ donor: KernelCacheDonor) throws -> URL? {
+        let kdk = donorDirectory(donor).appending(path: "extract/\(donor.kernel.kdk)")
+        guard try (try? String(contentsOf: donorMarker(donor), encoding: .utf8)) == donorKey(donor),
+              FileManager.default.fileExists(atPath: kdk.path)
+        else { return nil }
+        return kdk
+    }
+
     /// The donor's KDK, extracted once into `donors/<id>`.
     func donorKDK(_ donor: KernelCacheDonor, restoreTree: URL) throws -> URL {
-        let fm = FileManager.default
-        let directory = cacheDirectory.appending(path: "donors/\(donor.id)")
-        let kdk = directory.appending(path: "extract/\(donor.kernel.kdk)")
-        let marker = directory.appending(path: "extract/.complete")
-        var keyMaterial = Data(Self.identity(donor.kernel).utf8)
-        if let symbols = donor.symbolsURL {
-            keyMaterial += try Data(contentsOf: symbols)
-        }
-        keyMaterial += Data(KDKExtraction.revision.utf8)
-        let key = KernelCacheRecipes.sha256(keyMaterial)
-        if (try? String(contentsOf: marker, encoding: .utf8)) == key, fm.fileExists(atPath: kdk.path) {
+        if let kdk = try cachedDonorKDK(donor) {
             log("  [kc] using the cached donor KDK \(kdk.path)")
             return kdk
         }
+        let fm = FileManager.default
+        let directory = donorDirectory(donor)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         let payload = try Self.payload(of: donorKernelcache(donor, in: directory, restoreTree: restoreTree))
         try Self.check(payload, donor.kernel.decompressedSHA256, "decompressed donor \(donor.kernel.file)")
@@ -469,7 +542,7 @@ public final class KernelCacheMixer {
             kernelcache: decompressed, symbols: donor.symbolsURL, kdk: donor.kernel.kdk,
             into: directory.appending(path: "extract"),
         )
-        try key.write(to: marker, atomically: true, encoding: .utf8)
+        try donorKey(donor).write(to: donorMarker(donor), atomically: true, encoding: .utf8)
         return extracted
     }
 

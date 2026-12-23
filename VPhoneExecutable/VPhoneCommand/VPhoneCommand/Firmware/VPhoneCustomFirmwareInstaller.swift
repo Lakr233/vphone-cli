@@ -883,11 +883,10 @@ struct VPhoneCustomFirmwareInstaller {
 
     /// Replace only the Preboot kernelcache, keeping every volume.
     ///
-    /// The booting kernel lives in Preboot as an IMG4. `fw patch` has already
-    /// rebuilt `kernelcache.research.vphone600` in the restore tree with the
-    /// current selection; this swaps that IM4P into the Preboot IMG4 under its
-    /// signed IM4M (the image4 bypass accepts it, as for the device tree) and
-    /// nothing else. No volume is reformatted, so the guest's data survives —
+    /// The booting kernel lives in Preboot as an IMG4. This patches the kernel
+    /// with the current selection (`patchedKernelcacheForUpdate`) and swaps that
+    /// IM4P into the Preboot IMG4 under its signed IM4M (the image4 bypass
+    /// accepts it, as for the device tree) and nothing else. No volume is reformatted, so the guest's data survives —
     /// the one boot-chain change that reaches an installed guest without the
     /// erasing restore.
     ///
@@ -1099,7 +1098,7 @@ struct VPhoneCustomFirmwareInstaller {
     /// The patched kernelcache (a bare IM4P) to install into Preboot, for the
     /// VM's current selection.
     ///
-    /// Preferred source: the pristine kernelcache in `FirmwareOriginals`,
+    /// Preferred source: the unpatched kernelcache `FirmwareOriginals` gives,
     /// re-patched here with the selection. This needs no restore tree, so it
     /// works on a VM in normal use, and reflects a `fw set-patches` made since
     /// the last `fw patch`. Root re-patches only for a bundled preset; a preset
@@ -1113,49 +1112,23 @@ struct VPhoneCustomFirmwareInstaller {
         work: WorkDirectory,
         recordedPlan: VPhoneVirtualMachinePatchPlan?,
     ) throws -> (payload: Data, enabledKernelPatches: Set<String>) {
-        // Its originals hold the research board's kernel, not the mix, and
-        // rebuilding the mix needs the user's cache and kmutil. `fw patch`,
-        // run as the user, re-mixes and re-patches it into the restore tree
-        // with the current selection; the update installs that one.
-        if let recordedPlan, recordedPlan.isEnabled(FirmwareResearchBoardPatchSet.kernelMix) {
-            guard let restore = try? restoreTree(in: bundleDirectory, path: bundlePath, owner: owner),
-                  let manifestData = try? restore.readData("BuildManifest.plist"),
-                  let manifest = try? PropertyListSerialization.propertyList(from: manifestData, format: nil) as? [String: Any],
-                  let identities = manifest["BuildIdentities"] as? [[String: Any]],
-                  case let paths = Set(identities.compactMap {
-                      (($0["Manifest"] as? [String: Any])?["KernelCache"] as? [String: Any])
-                          .flatMap { $0["Info"] as? [String: Any] }?["Path"] as? String
-                  }),
-                  paths.count == 1, let path = paths.first,
-                  !path.hasPrefix("/"), !path.split(separator: "/").contains(".."),
-                  let data = try? restore.readData(path)
-            else {
-                throw ValidationError(
-                    "This VM boots a kernelcache rebuilt from the research board's, and its restore tree holds none to install. "
-                        + "Run `fw patch` with the restore tree in place, then update the kernel again.",
-                )
-            }
-            print("  [*] kernelcache mix taken from the restore tree (as `fw patch` last patched it)")
-            return (data, Set(recordedPlan.enabledPatches))
-        }
+        let isMix = recordedPlan?.isEnabled(FirmwareResearchBoardPatchSet.kernelMix) == true
         let selection = (try? bundleDirectory.readData(VPhonePatchPresetStore.selectionFileName))
             .flatMap { try? PropertyListDecoder().decode(VPhoneVirtualMachinePatchSelection.self, from: $0) }
             ?? VPhoneVirtualMachinePatchSelection()
-        if let pristine = try firmwareOriginalsKernelcache(in: bundleDirectory),
-           let preset = VPhonePatchPresetStore.preset(
-               named: selection.presetIdentifier,
-               vmCopy: try? bundleDirectory.readData(VPhonePatchPresetStore.vmPresetFileName),
-           ),
-           !preset.patchSets.contains(where: {
-               if case .external = $0 {
-                   true
-               } else {
-                   false
-               }
-           })
+        if let preset = VPhonePatchPresetStore.preset(
+            named: selection.presetIdentifier,
+            vmCopy: try? bundleDirectory.readData(VPhonePatchPresetStore.vmPresetFileName),
+        ),
+            !preset.patchSets.contains(where: {
+                if case .external = $0 {
+                    true
+                } else {
+                    false
+                }
+            }),
+            let copy = try unpatchedKernelcache(isMix: isMix, in: bundleDirectory, work: work)
         {
-            try pristine.directory.copyFile(from: pristine.name, to: "kernelcache.im4p", in: work.directory)
-            let copy = work.file("kernelcache.im4p")
             let pipeline = FirmwarePipeline(
                 vmDirectory: URL(fileURLWithPath: bundlePath, isDirectory: true),
                 // The public firmware mode is JB; .regular would leave out the
@@ -1173,39 +1146,70 @@ struct VPhoneCustomFirmwareInstaller {
             )
             print("  [*] kernelcache re-patched from \(VPhoneBundleOperations.firmwareOriginalsDirectoryName)"
                 + (changed ? "" : " (preset leaves every kernel patch off)"))
-            return try (Data(contentsOf: copy), Set(pipeline.resolvedPlan?.enabled ?? []))
+            var enabled = Set(pipeline.resolvedPlan?.enabled ?? [])
+            if isMix {
+                // The guest boots no other kernel, whatever the selection says.
+                enabled.insert(FirmwareResearchBoardPatchSet.kernelMix)
+            }
+            return try (Data(contentsOf: copy), enabled)
         }
         // No originals, or an external-set preset: the restore tree's kernelcache
         // was patched by `fw patch` running as the user.
         if let restore = try? restoreTree(in: bundleDirectory, path: bundlePath, owner: owner),
-           let data = try? restore.readData("kernelcache.research.vphone600")
+           let path = isMix ? Self.manifestKernelcachePath(in: restore) : "kernelcache.research.vphone600",
+           let data = try? restore.readData(path)
         {
-            print("  [*] kernelcache taken from the restore tree")
+            print("  [*] kernelcache taken from the restore tree (as `fw patch` last patched it)")
             return (data, Set(recordedPlan?.enabledPatches ?? []))
         }
         throw ValidationError(
-            "No kernelcache to install: this VM has no \(VPhoneBundleOperations.firmwareOriginalsDirectoryName) and no restore tree. Remove the restore tree and run `fw prepare` + `fw patch`, or recreate the VM.",
+            "No kernelcache to install: the VM folder has none this command can patch (\(VPhoneBundleOperations.firmwareOriginalsDirectoryName) lacks it, or the preset names an external patch set) and no restore tree with a patched one. "
+                + "Run `fw prepare` with the IPSWs the VM was made from, then `fw patch`, and update the kernel again. "
+                + "Do not run `restore`: it erases the VM.",
         )
     }
 
-    /// The pristine kernelcache kept in `FirmwareOriginals/<tree>/`, or nil when
-    /// the VM was patched by a build that kept no originals. Reached without a
-    /// link anywhere on the way.
-    private func firmwareOriginalsKernelcache(
+    /// The kernelcache `fw patch` starts from, copied into the work folder: the
+    /// original kept in `FirmwareOriginals`, or on a cloudOS without vphone600
+    /// components the mix built from the one kept there. Nil when the VM folder
+    /// does not hold what that takes.
+    private func unpatchedKernelcache(
+        isMix: Bool,
         in bundleDirectory: VPhoneConfinedDirectory,
-    ) throws -> (directory: VPhoneConfinedDirectory, name: String)? {
-        let originalsName = VPhoneBundleOperations.firmwareOriginalsDirectoryName
-        guard (try? bundleDirectory.isDirectory(originalsName)) == true,
-              let originals = try? bundleDirectory.directory(originalsName)
-        else { return nil }
-        for tree in (try? originals.entries()) ?? [] {
-            guard (try? originals.isDirectory(tree)) == true,
-                  let treeDir = try? originals.directory(tree),
-                  (try? treeDir.isRegularFile("kernelcache.research.vphone600")) == true
-            else { continue }
-            return (treeDir, "kernelcache.research.vphone600")
+        work: WorkDirectory,
+    ) throws -> URL? {
+        let copy = work.file("kernelcache.im4p")
+        guard isMix else {
+            let name = "kernelcache.research.vphone600"
+            guard let originals = FirmwarePipeline.keptOriginals(with: name, in: bundleDirectory) else { return nil }
+            try originals.copyFile(from: name, to: "kernelcache.im4p", in: work.directory)
+            return copy
         }
-        return nil
+        guard let input = try FirmwarePipeline.keptResearchBoardKernelcache(
+            in: bundleDirectory, guest: configuredGuestDevice(in: bundleDirectory) ?? .default,
+        ) else { return nil }
+        let mixer = try KernelCacheMixer(recipes: .locate())
+        if let missing = try mixer.missingGuestDonor(for: input) {
+            print("  [!] \(VPhoneBundleOperations.firmwareOriginalsDirectoryName) has no \(missing), which this VM's kernelcache is built with")
+            return nil
+        }
+        try mixer.mixKept(input).write(to: copy)
+        return copy
+    }
+
+    /// The one kernelcache the restore tree's manifest boots.
+    private static func manifestKernelcachePath(in restore: VPhoneConfinedDirectory) -> String? {
+        guard let data = try? restore.readData("BuildManifest.plist"),
+              let manifest = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let identities = manifest["BuildIdentities"] as? [[String: Any]],
+              case let paths = Set(identities.compactMap {
+                  (($0["Manifest"] as? [String: Any])?["KernelCache"] as? [String: Any])
+                      .flatMap { $0["Info"] as? [String: Any] }?["Path"] as? String
+              }),
+              paths.count == 1, let path = paths.first,
+              !path.hasPrefix("/"), !path.split(separator: "/").contains("..")
+        else { return nil }
+        return path
     }
 
     /// Record the kernelcache part of the receipt with the kernel patches the
