@@ -12,6 +12,18 @@
 // process in the guest can do, so this set is opt-in — no preset that a VM gets
 // by default includes it.
 //
+// Three more are experimental relaxations of the same thread_set_state
+// permission chain, for the refusals the entitlement flag alone does not cover:
+// the three clauses that can refuse on their own. Clearing TSSF_CHECK_ENTITLEMENT is not enough on its own
+// because the fast-allow also requires TH_IN_MACH_EXCEPTION clear on the target
+// thread, so a thread stopped in a Mach exception still walks the whole chain —
+// which is what `frida -f` meets on every spawn.
+//
+// One checkbox per clause rather than one switch, so a guest can be set up for
+// the tool in hand without anyone editing a kernelcache. Each ships off
+// everywhere, `experimental` included, so carrying one costs nothing until
+// someone chooses it.
+//
 // Gated to cloudOS 26.4 and newer, where these shapes were verified. The
 // thread_set_state flag and the syscall filters also have their shape on the
 // iOS 18 research board kernels (cloudOS 18.x); TPRO and the immutable-code
@@ -24,6 +36,10 @@ public enum FirmwareKernelFridaPatchSet {
     public static let identifier = "com.vphone.patchset.kernel.frida"
 
     private static let fridaCapable = VPhonePatchApplicability(cloudOS: .atLeast(major: 26, minor: 4))
+    // The audit-token clause only reports on 26.4 and 26.5; 26.6 is the first
+    // release where it returns KERN_NO_ACCESS, so before that there is nothing
+    // for the patch to stop.
+    private static let fridaAuditEnforcing = VPhonePatchApplicability(cloudOS: .atLeast(major: 26, minor: 6))
     private static let fridaCapableWithIOS18 = VPhonePatchApplicability(
         cloudOS: .oneOf([.atLeast(major: 26, minor: 4), .major(18)]),
     )
@@ -39,6 +55,27 @@ public enum FirmwareKernelFridaPatchSet {
                 summary: "Drops the entitlement flag thread_set_state checks, so Stalker can set thread state.",
                 target: .firmware(.kernelcache),
                 applicability: fridaCapableWithIOS18,
+            ),
+            VPhonePatchDeclaration(
+                identifier: "kernel-exp-frida_tss_clause_exception",
+                title: "In-exception cross-task writes",
+                summary: "Experimental, for Frida: drops the clause refusing thread_set_state from another task while the target thread is inside a Mach exception, unless the caller is entitled. This is the clause `frida -f` meets on every spawn — frida-server handles the dyld breakpoint as the target thread's exception handler and writes that thread's registers from its own task, which the entitlement patch alone does not cover.",
+                target: .firmware(.kernelcache),
+                applicability: fridaCapable,
+            ),
+            VPhonePatchDeclaration(
+                identifier: "kernel-exp-frida_tss_clause_audit",
+                title: "Audit-token pid clause off",
+                summary: "Experimental: drops the clause refusing thread_set_state when the caller's audit token names a different process than the target, together with the violation report it files. Frida does not reach this clause — it installs EXCEPTION_DEFAULT handlers, so the kernel never applies state from its reply — but a tool whose handler uses an EXCEPTION_STATE behavior does. Carried so every clause that can refuse is selectable.",
+                target: .firmware(.kernelcache),
+                applicability: fridaAuditEnforcing,
+            ),
+            VPhonePatchDeclaration(
+                identifier: "kernel-exp-frida_tss_clause_debug_flavors",
+                title: "Debug-register flavors",
+                summary: "Experimental, for Frida: lets the ARM_DEBUG_STATE thread-state flavors through without an entitlement, so Frida and lldb can set hardware breakpoints and watchpoints in the guest. This has an effect only when the thread_set_state entitlement patch is off — with that flag cleared the kernel allows the call before this clause is reached — which makes it the narrow alternative to it. Other flavors keep their checks.",
+                target: .firmware(.kernelcache),
+                applicability: fridaCapable,
             ),
             VPhonePatchDeclaration(
                 identifier: "kernel-exp-frida_vm_map_delete_immutable_code",
