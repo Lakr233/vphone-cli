@@ -11,15 +11,14 @@ final class VPhoneLaunchpadHostSetupController: VPhoneSheetController {
     init(model: VPhoneLaunchpadModel) {
         self.model = model
         host = model.host
-        super.init(title: String(localized: "Host Setup"), width: VPhoneLaunchpadSheetSize.width)
+        super.init(title: String(localized: "Host Setup"), width: VPhoneLaunchpadSheetSize.width, keepsHeight: true)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         let form = VPhoneFormView([
             checksSection,
-            VPhoneFormSection([VPhoneFormRow.toggle(String(localized: "Keep in Menu Bar"), menuBarSwitch)]),
-            usbClientSection,
+            VPhoneFormSection([VPhoneFormRow.toggle(String(localized: "Keep in Menu Bar"), menuBarSwitch), usbClientRow]),
         ])
         form.fittingContent(limit: VPhoneLaunchpadSheetSize.maximum - VPhoneLaunchpadSheetSize.chrome)
         install(content: form, accessory: [checkAgainButton, installSkillButton], actions: [doneButton])
@@ -75,6 +74,7 @@ final class VPhoneLaunchpadHostSetupController: VPhoneSheetController {
 
     private lazy var checksSection = VPhoneFormSection(
         String(localized: "Checks"),
+        footerLines: 1,
         headerAccessory: passedLabel,
         checkRows.map { VPhoneFormRow(content: $0) },
     )
@@ -141,21 +141,23 @@ final class VPhoneLaunchpadHostSetupController: VPhoneSheetController {
 
     // MARK: - USB client
 
-    /// Only while Launchpad's own copy is installed: there is nothing to set up
-    /// here, since connecting a machine installs it.
-    private lazy var usbClientSection = VPhoneFormSection([VPhoneFormRow(
+    /// Launchpad's own copy. There is nothing to set up here, since connecting
+    /// a machine installs it.
+    private lazy var usbClientRow = VPhoneFormRow(
         String(localized: "USB Client (\(VPhoneLaunchpadUSBClientRelease.name))"),
-        removeUSBClientButton,
-    )])
+        VPhoneStackView.horizontal([usbClientLabel, removeUSBClientButton]),
+    )
+    private let usbClientLabel = VPhoneLabel("", .secondary)
 
     private lazy var removeUSBClientButton = VPhoneButton(
         String(localized: "Remove"),
     ) { [model] in Task { await model.usb.removeClient() } }
 
     private func updateUSBClient() {
-        usbClientSection.isHidden = !model.usb.hasOwnClient
-        removeUSBClientButton.isEnabled = model.usb.canRemoveClient
-        removeUSBClientButton.toolTip = model.usb.canRemoveClient
+        usbClientRow.isEnabled = model.usb.hasOwnClient
+        usbClientLabel.text = model.usb.hasOwnClient ? "" : String(localized: "Not installed by Launchpad")
+        removeUSBClientButton.isEnabled = model.usb.hasOwnClient && model.usb.canRemoveClient
+        removeUSBClientButton.toolTip = !model.usb.hasOwnClient ? nil : model.usb.canRemoveClient
             ? String(localized: "Remove the app Launchpad installed to connect machines over USB")
             : String(localized: "Disconnect USB on every machine first")
     }
@@ -246,6 +248,8 @@ private final class VPhoneLaunchpadHostCheckRowView: NSView {
         embed(VPhoneStackView.horizontal(
             [statusView, titleLabel, VPhoneSpacer(), detailLabel, skipButton] + actions,
         ))
+        // Its buttons come and go; their room stays.
+        minHeight(VPhoneButton("Skip").intrinsicContentSize.height)
     }
 
     @available(*, unavailable)
@@ -256,7 +260,7 @@ private final class VPhoneLaunchpadHostCheckRowView: NSView {
     func update(_ check: VPhoneLaunchpadHostCheck) {
         isSkipped = host.isSkipped(check)
         statusView.status = isSkipped ? .warning : check.status
-        detailLabel.text = isSkipped ? String(localized: "Skipped · \(check.detail)") : check.detail
+        detailLabel.text = isSkipped ? String(localized: "Skipped: \(check.detail)") : check.detail
         detailLabel.toolTip = check.detail
         skipButton.isHidden = !isSkipped && !host.canSkip(check)
         skipButton.title = isSkipped ? String(localized: "Don’t Skip") : String(localized: "Skip")

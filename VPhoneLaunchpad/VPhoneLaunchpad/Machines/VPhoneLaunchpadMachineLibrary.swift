@@ -1599,10 +1599,11 @@ final class VPhoneLaunchpadMachineLibrary {
             diskUsageMeasured = Date()
         }
 
-        func applyPreviewTemplates() {
-            templates = VPhoneLaunchpadPreview.templates
-            templateBuilds = (VPhoneLaunchpadPreview.templateList?.building ?? []).map { (VPhoneLaunchpadMachineLocations.defaultRoot, $0) }
-            templatesError = nil
+        /// - Parameter list: nil is one that was not read yet.
+        func applyPreviewTemplates(_ list: VPhoneLaunchpadTemplateList? = VPhoneLaunchpadPreview.templateList, error: String? = nil) {
+            templates = list?.templates
+            templateBuilds = (list?.building ?? []).map { (VPhoneLaunchpadMachineLocations.defaultRoot, $0) }
+            templatesError = error
             templateUsage = [
                 "52b1fcc75e0c@\(libraryRoot)": VPhoneLaunchpadDiskUsage(allocated: 17_580_000_000, exclusive: 106_000_000),
                 "9d04a7c3e1b2@\(libraryRoot)": VPhoneLaunchpadDiskUsage(allocated: 19_310_000_000, exclusive: 19_310_000_000),
