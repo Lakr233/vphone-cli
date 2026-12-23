@@ -51,13 +51,15 @@ final class VPhoneLaunchpadSheetPagesView: NSView {
 // MARK: - Errors
 
 extension VPhoneFormMessage {
-    /// What went wrong and the line that says why, which in a log is the last
-    /// one; Details… shows the rest.
+    /// What went wrong and the line that says why: the `Error:` that
+    /// `vphone-cli` ends with, which can have its usage after it, else the last
+    /// line. Details… shows the rest.
     static func failure(_ error: VPhoneLaunchpadError) -> Self {
         let detail = (error.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let reason = VPhoneLaunchpadLogWriter.compactFailureDetail(detail, maxLines: 1)
+        let reason = VPhoneLaunchpadTemplateCommands.failureLine(detail.components(separatedBy: "\n"))
+            ?? VPhoneLaunchpadLogWriter.compactFailureDetail(detail, maxLines: 1)
         var message = Self([error.message, reason].filter { !$0.isEmpty }.joined(separator: "\n"), color: .errorText)
-        if reason != detail {
+        if reason != detail, "Error: " + reason != detail {
             message.details = error.message + "\n" + detail
         }
         return message

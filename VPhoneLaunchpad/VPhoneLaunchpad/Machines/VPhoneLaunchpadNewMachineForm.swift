@@ -160,8 +160,10 @@ final class VPhoneLaunchpadNewMachineForm {
     /// Nil when the volume does not say.
     private var freeGB: Int? {
         let root = VPhoneLaunchpadHostSetup.existingAncestor(of: URL(fileURLWithPath: location, isDirectory: true))
-        return (try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage.map { Int($0 / 1_000_000_000) }
+        let values = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        // Some external volumes report 0 for the first.
+        let free = max(values?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(values?.volumeAvailableCapacity ?? 0))
+        return free > 0 ? Int(free / 1_000_000_000) : nil
     }
 
     /// What the machine needs and what there is, and whether that is too little.

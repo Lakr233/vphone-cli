@@ -105,6 +105,20 @@ struct UnixSocketTests {
         #expect(!FileManager.default.fileExists(atPath: path))
     }
 
+    /// Root's socket refuses the next user with EACCES, served or not.
+    @Test func `removeStale removes a dead socket of another user once no other user runs a VM`() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString.prefix(8))-root.sock").path
+        try #require(path.utf8.count < 104)
+        defer { unlink(path) }
+
+        try close(bindListener(at: path))
+        #expect(chmod(path, 0) == 0)
+        VPhoneUnixSocket.removeStale(at: path, otherUsersRunMachine: { true })
+        #expect(FileManager.default.fileExists(atPath: path))
+        VPhoneUnixSocket.removeStale(at: path, otherUsersRunMachine: { false })
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
     @Test func `BoundPath chmodIfUnchanged sets mode on the socket and never follows a replacement symlink`() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("vphone-sock-\(UUID().uuidString.prefix(8))")

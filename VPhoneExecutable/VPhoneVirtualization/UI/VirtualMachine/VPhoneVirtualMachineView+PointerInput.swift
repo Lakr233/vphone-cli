@@ -154,7 +154,7 @@ extension VPhoneVirtualMachineView {
     /// no pointer, so it is replayed as a touch-and-hold, which is what opens
     /// the same menu by finger. A click released before the hold registers is
     /// kept down until it has. Holding and dragging carries on as a drag, as a
-    /// finger would. Device > Right Click Presses Home replaces all of this
+    /// finger would. Device > Input > Right Click Presses Home replaces all of this
     /// with the Home press a right click was before.
     override func rightMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)

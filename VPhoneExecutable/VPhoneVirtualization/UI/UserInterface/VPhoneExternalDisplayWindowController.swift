@@ -38,7 +38,7 @@ final class VPhoneExternalDisplayWindowController: NSWindowController, NSWindowD
         frames?.cancel()
         generation = UUID()
         let current = generation
-        let title = "External Display — \(width) × \(height)"
+        let title = VPhoneLocalization.text("External Display") + " — \(width) × \(height)"
         window?.title = title
         imageView.image = nil
         showWindow(nil)

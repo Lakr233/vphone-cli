@@ -9,6 +9,7 @@
 #include "vphone_hv_ui.h"
 #include "vphone_hv_usb.h"
 
+#include <mach/mach.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -98,9 +99,14 @@ extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdl
                   *vphone_hv_g_sep_storage_path, *vphone_hv_g_opensep_path, *vphone_hv_g_config_path,
                   *vphone_hv_g_rom_path, *vphone_hv_g_nvram_path,
                   *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path, *vphone_hv_g_snapshot_load_dir;
-extern int vphone_hv_g_ram_fd;
 extern _Atomic int vphone_hv_g_fast_nopac_armed;
 extern atomic_uint_fast64_t vphone_hv_g_fast_nopac_normal_vbar;
+extern mach_port_t vphone_hv_g_ram_entry; /* guest DRAM: a ledger-tagged memory entry */
+/* Maps [off, off + len) of guest DRAM: over `addr`, or anywhere when `addr` is NULL. MAP_FAILED
+ * when it fails. */
+void *vphone_hv_ram_map(void *addr, size_t len, uint64_t off);
+/* Allocates guest DRAM and, on a snapshot load, reads ram.base into it. NULL with the reason in err_buf. */
+uint8_t *vphone_hv_alloc_ram(uint64_t size, char *err_buf, size_t err_cap);
 extern uint8_t vphone_hv_g_mac[6];
 extern uint32_t vphone_hv_g_smp_cpus, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale;
 extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dram_size, vphone_hv_g_ecid, vphone_hv_g_boot_cntvct;

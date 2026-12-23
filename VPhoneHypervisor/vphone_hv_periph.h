@@ -6,8 +6,10 @@
 #define VPHONE_SPI_PL061        37U
 
 /* ---------- VirtIO PCI Peripheral Extensions (vphone_hv_pci.c) ---------- */
-/* Must be called during bus initialization before attaching any VirtIO-blk device. */
-void vphone_pci_set_ram_fd(vphone_pci_bus_t *bus, int ram_fd);
+/* `shared` is a second mapping of all of DRAM, which the bus then owns and its disks read and write
+ * through. Call it before attaching a VirtIO-blk device: false, with `shared` unmapped, once one is
+ * attached. */
+bool vphone_pci_set_ram_shared(vphone_pci_bus_t *bus, uint8_t *shared);
 int  vphone_pci_attach_net_fd(vphone_pci_bus_t *bus, const uint8_t mac[6], int dgram_fd);
 int  vphone_pci_attach_rng(vphone_pci_bus_t *bus);
 int  vphone_pci_attach_input_touch(vphone_pci_bus_t *bus);

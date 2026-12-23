@@ -198,8 +198,7 @@ public enum VPhoneGuestProcesses {
     /// `--config` at `configPath` (already resolved and standardized).
     static func runsMachine(_ arguments: [String], configPath: String) -> Bool {
         guard let executable = arguments.first else { return false }
-        let name = (executable as NSString).lastPathComponent
-        guard name == "vphone-vm" || name == "vphone-hv" else { return false }
+        guard machineProcessNames.contains((executable as NSString).lastPathComponent) else { return false }
         for (index, argument) in arguments.enumerated().dropFirst() {
             let value: String
             if argument == "--config", index + 1 < arguments.count {
@@ -239,6 +238,34 @@ public enum VPhoneGuestProcesses {
             index += 1
         }
         return arguments.count == argc ? arguments : nil
+    }
+
+    /// The processes that run a machine: `vphone-hv`, and `vphone-vm` of 2.x.
+    static let machineProcessNames: Set<String> = ["vphone-hv", "vphone-vm"]
+
+    /// Whether another user, such as root under sudo, runs a machine on this
+    /// Mac. Any machine: the arguments of another user's process, which name
+    /// it, cannot be read. True as well when the processes cannot be listed.
+    static func otherUsersRunMachine() -> Bool {
+        guard let processes = namesAndOwners() else { return true }
+        return processes.contains { $0.owner != geteuid() && machineProcessNames.contains($0.name) }
+    }
+
+    /// The name and effective user of every process, other users' included:
+    /// unlike paths, arguments and open files, these need no privilege.
+    static func namesAndOwners() -> [(name: String, owner: uid_t)]? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        let stride = MemoryLayout<kinfo_proc>.stride
+        // Room for processes started between the two calls.
+        var entries = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 64)
+        size = entries.count * stride
+        guard sysctl(&mib, 3, &entries, &size, nil, 0) == 0, size > 0 else { return nil }
+        return entries.prefix(size / stride).map { entry in
+            let name = withUnsafeBytes(of: entry.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            return (name, entry.kp_eproc.e_ucred.cr_uid)
+        }
     }
 
     static func allPIDs() -> [Int32] {

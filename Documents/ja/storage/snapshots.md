@@ -49,6 +49,26 @@ vphone-cli vm snapshot delete myphone clean
 - `launchpad.json`。Launchpad は自身のコピーをスナップショットのフォルダに保存し、自分で元に戻します。CLI はスナップショットのフォルダにある追加のファイルには手を加えず、スナップショットと一緒に削除します。
 - `PairRecords/`：`idevicepair` や `ideviceinstaller` など libimobiledevice のツールとのペアリング記録。ペアリング前のスナップショットに復帰すると、これらのツールは `Invalid HostID` と表示します。`idevicepair pair` を実行してもう一度ペアリングしてください。
 
+## ウォームスナップショット
+
+ウォームスナップショットには、実行中のゲストのメモリも含まれます。読み込むと、ゲストは起動し直すのではなく、保存した時点の続きから動作します。マシンの[制御ソケット](../machines/create-and-run.md#制御ソケット)を使って、マシンのフォルダの外にある専用のフォルダへ保存し、マシンが停止している状態で読み込みます：
+
+```sh
+printf '%s\n' '{"t":"snapshot.save","path":"/Users/me/States/myphone","exit":true}' | nc -U ~/.vphone/machines/myphone/vphone.sock
+vphone-cli boot --config ~/.vphone/machines/myphone/config.plist --snapshot-load /Users/me/States/myphone
+```
+
+> [!WARNING]
+> 読み込むと、マシンのディスク、`SEPStorage`、`nvram.bin` は保存した時点の状態に戻ります。それ以降にゲストが書き込んだ内容はすべて失われ、事前の確認もありません。残しておくには、読み込む前に `vphone-cli vm snapshot create` を実行してください。
+
+- `"exit":true` を指定すると、保存後に VM が終了します。指定しない場合、ゲストはそのまま動作を続けます。
+- フォルダはまだ存在しておらず、その親フォルダは存在している必要があります。`"overwrite":true` を指定すると、そのパスにある既存のウォームスナップショットを置き換えます。
+- 読み込んでもウォームスナップショットは残るため、再度読み込めます。
+- `vm launch` と Launchpad はウォームスナップショットを使用しません。常にマシンの現在のディスクからゲストを起動します。
+- `vm snapshot` の一覧には表示されず、マシンを削除しても残ります。不要になったらフォルダを削除してください。
+
+ウォームスナップショットを読み込めるのは、保存したときと同じ macOS のビルドで、CPU の機能が同じであり、マシンの CPU 数、メモリ、画面を変更していない場合だけです。それ以外の場合は拒否され、マシンは元のままです。新しいバージョンの `VPhone.bundle` でも拒否されることがあります。macOS をアップデートすると以前のものは使えなくなるため、残しておきたい状態には `vm snapshot` を使用してください。
+
 ## ディスク容量
 
 スナップショットは APFS クローンとして `<vm>/Snapshots/<name>/` に保存されます。作成は一瞬で、容量も使いません。マシンとそのスナップショットは、ゲストが書き込むまですべてのブロックを共有し、書き込まれた後も変更されたブロックだけが新たに容量を使います。`du` と Finder は各スナップショットをディスクのフルサイズで数えるため、実際の使用量より多く表示されます。ボリュームの空き容量が正確な目安です。

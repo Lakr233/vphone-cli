@@ -74,8 +74,12 @@ static void vpSetInnerDisplayProMotionMode(id display) {
     vpFoldDisplayLog([NSString stringWithFormat:@"inner display: 120 Hz mode %@", set ? @"set" : @"refused"]);
 }
 
-// The inner panel is a built-in panel, CADisplay type 0 like the cover, but a
-// virtual display is type 3 (virtual) to every client. A process that builds
+// Every render display made here is a CAWindowServerVirtualDisplay, which is
+// type 3 (virtual) to every client. What a client makes of a display starts
+// from that type, so the window server has to hand out the right one: an
+// override of CADisplay reaches only the process it is installed in.
+//
+// The inner panel is a built-in panel, type 0 like the cover. A process that builds
 // its own FrontBoard display configuration from CADisplay (XCTest's
 // testmanagerd, so WebDriverAgent) classifies a type-3 display as not always
 // connected, and -[FBSDisplayConfiguration _initWithImmutableDisplay:...]
@@ -84,19 +88,21 @@ static void vpSetInnerDisplayProMotionMode(id display) {
 // XCTest captured it into a landscape buffer, cut off. SpringBoard's adapter
 // answers type 0 in its own process (FoldDisplayAdapter.m).
 //
+// The external monitor is a wireless display, type 2 (FoldDisplayExternal.m).
+//
 // The type is a 3-bit field of the server's display, which
 // CAWindowServerVirtualDisplay's initializer sets to 3 and every published
 // display info copies. -[CAWindowServerDisplay displayType] reads exactly
 // that: ldr impl; cbz; ldr server; ldr display; ldrh field; ubfx bits. The
 // offsets come from those instructions. The field is cleared only once the
 // render server runs: its Server was built for a type-3 display and keeps
-// drawing it the same way. The point scale below then publishes the type to
-// every process that starts later; a running client keeps the type it read.
-static void vpMarkInnerDisplayBuiltIn(id display) {
+// drawing it the same way. A client copies the type with the rest of the
+// display's description, when it starts or when the display posts a change.
+static void vpSetRenderDisplayType(id display, NSString *name, unsigned type) {
     Method getter = class_getInstanceMethod(objc_getClass("CAWindowServerDisplay"), sel_registerName("displayType"));
     Ivar implIvar = class_getInstanceVariable(objc_getClass("CAWindowServerDisplay"), "_impl");
     if (!getter || !implIvar || strcmp(method_getTypeEncoding(getter), "q16@0:8") != 0) {
-        vpFoldDisplayLog(@"inner display: display type ABI unavailable, staying virtual");
+        vpFoldDisplayLog([NSString stringWithFormat:@"%@: display type ABI unavailable, staying virtual", name]);
         return;
     }
     const uint32_t *code = ptrauth_strip(
@@ -114,8 +120,9 @@ static void vpMarkInnerDisplayBuiltIn(id display) {
     }
     unsigned field = ((code[4] >> 10) & 0xFFF) * 2, lsb = (code[5] >> 16) & 63, msb = (code[5] >> 10) & 63;
     if (!loads || (code[1] & 0xFF00001Fu) != 0xB4000008u || (code[4] & 0xFFC003FFu) != 0x79400108u ||
-        (code[5] & 0xFFC003FFu) != 0x53000108u || msb < lsb || msb > 15 || offsets[0] != ivar_getOffset(implIvar)) {
-        vpFoldDisplayLog(@"inner display: display type getter not recognized, staying virtual");
+        (code[5] & 0xFFC003FFu) != 0x53000108u || msb < lsb || msb > 15 || type >> (msb - lsb + 1) ||
+        offsets[0] != ivar_getOffset(implIvar)) {
+        vpFoldDisplayLog([NSString stringWithFormat:@"%@: display type getter not recognized, staying virtual", name]);
         return;
     }
     long long (*displayType)(id, SEL) = (long long (*)(id, SEL))objc_msgSend;
@@ -123,16 +130,16 @@ static void vpMarkInnerDisplayBuiltIn(id display) {
     uint8_t *server = impl ? *(uint8_t **)(impl + offsets[1]) : NULL;
     uint8_t *cppDisplay = server ? *(uint8_t **)(server + offsets[2]) : NULL;
     if (!cppDisplay || displayType(display, sel_registerName("displayType")) != 3) {
-        vpFoldDisplayLog(@"inner display: not a virtual display with a server, type left alone");
+        vpFoldDisplayLog([NSString stringWithFormat:@"%@: not a virtual display with a server, type left alone", name]);
         return;
     }
     // Other flags share the halfword, and the render server may set one meanwhile.
     uint16_t *bits = (uint16_t *)(cppDisplay + field), mask = (uint16_t)(((1u << (msb - lsb + 1)) - 1) << lsb);
     uint16_t old = __atomic_load_n(bits, __ATOMIC_RELAXED);
     while (!__atomic_compare_exchange_n(
-        bits, &old, (uint16_t)(old & ~mask), YES, __ATOMIC_RELAXED, __ATOMIC_RELAXED
+        bits, &old, (uint16_t)((old & ~mask) | type << lsb), YES, __ATOMIC_RELAXED, __ATOMIC_RELAXED
     )) {}
-    vpFoldDisplayLog([NSString stringWithFormat:@"inner display: type %lld (display +0x%x bits %u-%u)",
+    vpFoldDisplayLog([NSString stringWithFormat:@"%@: type %lld (display +0x%x bits %u-%u)", name,
         displayType(display, sel_registerName("displayType")), field, lsb, msb]);
 }
 
@@ -146,31 +153,40 @@ static void vpMarkInnerDisplayBuiltIn(id display) {
 // scale it first read, so this runs as soon as the server answers, before
 // any application starts. SpringBoard runs by then and has read 1, which is
 // why its adapter still answers 3 for the inner display. The same publish
-// carries the inner display's built-in type.
-static void vpSetInnerDisplayPointScale(unsigned int attempt) {
+// carries the display's type.
+static void vpPublishRenderDisplayAttempt(
+    id render, NSString *name, unsigned type, unsigned long long pointScale, unsigned int attempt
+) {
     Method set = class_getInstanceMethod(objc_getClass("CADisplay"), sel_registerName("setDisplayProperties:"));
     Method scale = class_getInstanceMethod(objc_getClass("CADisplayProperties"), sel_registerName("setPointScale:"));
     if (!set || !scale || strcmp(method_getTypeEncoding(set), "B24@0:8@16") != 0 ||
         strcmp(method_getTypeEncoding(scale), "v24@0:8Q16") != 0) {
-        vpFoldDisplayLog(@"inner display: point scale ABI unavailable, staying at 1x");
+        vpFoldDisplayLog([NSString stringWithFormat:@"%@: point scale ABI unavailable, staying at 1x", name]);
         return;
     }
-    id inner = nil;
+    id client = nil;
     for (id display in vpReadObject(objc_getClass("CADisplay"), "displays") ?: @[])
-        if ([vpReadObject(display, "name") isEqual:vpInnerDisplayName]) inner = display;
-    if (!inner) {
+        if ([vpReadObject(display, "name") isEqual:name]) client = display;
+    if (!client) {
         if (attempt < 20)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(),
-                ^{ vpSetInnerDisplayPointScale(attempt + 1); });
+                ^{ vpPublishRenderDisplayAttempt(render, name, type, pointScale, attempt + 1); });
         else
-            vpFoldDisplayLog(@"inner display: not among the render server's displays, staying at 1x");
+            vpFoldDisplayLog([NSString
+                stringWithFormat:@"%@: not among the render server's displays, staying virtual at 1x", name]);
         return;
     }
-    vpMarkInnerDisplayBuiltIn(vpInnerRenderDisplay);
+    vpSetRenderDisplayType(render, name, type);
     id properties = [objc_getClass("CADisplayProperties") new];
-    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(properties, sel_registerName("setPointScale:"), 3);
-    BOOL accepted = ((BOOL (*)(id, SEL, id))objc_msgSend)(inner, sel_registerName("setDisplayProperties:"), properties);
-    vpFoldDisplayLog([NSString stringWithFormat:@"inner display: point scale 3 %@", accepted ? @"sent" : @"refused"]);
+    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(properties, sel_registerName("setPointScale:"), pointScale);
+    BOOL (*setProperties)(id, SEL, id) = (BOOL (*)(id, SEL, id))objc_msgSend;
+    BOOL accepted = setProperties(client, sel_registerName("setDisplayProperties:"), properties);
+    vpFoldDisplayLog([NSString stringWithFormat:@"%@: point scale %llu %@", name, pointScale,
+        accepted ? @"sent" : @"refused"]);
+}
+
+void vpPublishRenderDisplay(id render, NSString *name, unsigned type, unsigned long long pointScale) {
+    if (render) vpPublishRenderDisplayAttempt(render, name, type, pointScale, 0);
 }
 
 // Adds the inner panel's render display to a render server, once. It is
@@ -219,11 +235,12 @@ static BOOL vpAddInnerRenderDisplayToServer(id server) {
             ? ((id (*)(id, SEL))objc_msgSend)(display, vpSelUniqueId)
             : ([display respondsToSelector:vpSelUniqueId] ? [display valueForKey:@"uniqueId"] : nil);
         vpInnerDisplayUniqueId = [uid isKindOfClass:NSString.class] ? [uid copy] : nil;
+        vpPrepareExternalRenderDisplays(server);
         dispatch_async(dispatch_get_main_queue(), ^{
-            vpSetInnerDisplayPointScale(0);
+            vpPublishRenderDisplay(display, vpInnerDisplayName, 0, 3);
+            vpPublishExternalRenderDisplays();
             vpShareInnerDisplayPages(display);
         });
-        vpPrepareExternalRenderDisplays(server);
         vpFoldDisplayLog([NSString stringWithFormat:@"inner display: render display added %@ uniqueId=%@", display,
             vpInnerDisplayUniqueId ?: @"-"]);
         return YES;
