@@ -120,6 +120,8 @@ fallback, and a dependency closure `Build/ValidateBundle.sh` cannot see.
 
 The VM process, `vphone-hv`, needs only the public `com.apple.security.hypervisor` entitlement. Build the `VPhone` scheme in Xcode; its final build phase ad hoc signs each child and seals `VPhone.bundle`. `swift build` alone does not produce the distributable bundle.
 
+For local Debug builds use `zsh scripts/build-bundle.zsh [<DerivedData folder>]`: all worktrees share compiled objects and package checkouts in `~/Library/Caches/vphone-cli`, so a new worktree does not build from zero. Never run two of these at once on one Mac, they would change the same package folder.
+
 ## Design System
 
 - **Audience:** Security researchers. Terminal-adjacent workflow.
