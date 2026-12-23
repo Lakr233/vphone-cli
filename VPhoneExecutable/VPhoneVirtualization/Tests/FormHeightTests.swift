@@ -6,7 +6,7 @@ import VPhoneInterfaceKit
 @main
 struct FormHeightTests {
     @MainActor static func main() {
-        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.prohibited)
         Task { @MainActor in
             await checkFold()
             await checkViewingDistance()
@@ -15,7 +15,8 @@ struct FormHeightTests {
             await checkPreferences()
             exit(0)
         }
-        dispatchMain()
+        // Not `dispatchMain`: layout has to stay on the main thread.
+        NSApp.run()
     }
 
     // MARK: - Forms
