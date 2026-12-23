@@ -24,6 +24,7 @@ trap '/bin/rm -rf "$temporary"' EXIT
     "$launchpad/VPhoneLaunchpad/Machines/VPhoneLaunchpadMachineBinding.swift" \
     "$launchpad/VPhoneLaunchpad/Machines/VPhoneLaunchpadMachineSnapshot.swift" \
     "$launchpad/VPhoneLaunchpad/Machines/VPhoneLaunchpadPatchCatalog.swift" \
+    "${launchpad:h}/VPhoneExecutable/VPhoneCommand/VPhonePatchKit/PatchSet/VPhonePatchTarget.swift" \
     "$launchpad/Tests/PatchScopeTests.swift" \
     -o "$temporary/patch-scope-tests"
 "$temporary/patch-scope-tests" "$@"

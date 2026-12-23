@@ -4,8 +4,16 @@ import AppKit
 
 /// A scrolled column of titled groups of rows, as System Settings draws them.
 ///
-/// Sections and rows are views made once. Hide and show them with `isHidden`;
-/// the rest closes up. For a list that changes, give a section new `rows`.
+/// Sections and rows are views made once, and stay: a form keeps its height
+/// while it is on screen, so nothing moves under the pointer. A row without a
+/// value says so, and one that does not apply now is dimmed (`isEnabled`). A
+/// section keeps lines for a note that changes (`footerLines`), and shows a
+/// problem in them (`message`). What has no common form shares one place
+/// (`VPhoneFormSlotView`, `VPhoneFormPagesView`), and a list whose length
+/// changes scrolls in a room of its own (`VPhoneFormListView`).
+///
+/// `isHidden` closes a row or a section up. It is for what is settled before
+/// the form appears.
 public final class VPhoneFormView: NSView {
     public enum Metrics {
         public static let margin: CGFloat = 20
@@ -13,6 +21,15 @@ public final class VPhoneFormView: NSView {
         static let sectionSpacing: CGFloat = 30
         /// Between two boxes with nothing between them.
         static let boxSpacing: CGFloat = 10
+        /// Between a box and the lines kept under it.
+        static let keptLinesInset: CGFloat = 6
+        /// After kept lines. One kept line stands in the space two boxes have
+        /// anyway, so a form without a message has no hole in it; a title that
+        /// follows keeps its distance from a message.
+        @MainActor static func spacing(afterKeptLines lines: Int, beforeTitle: Bool) -> CGFloat {
+            lines == 1 && !beforeTitle ? sectionSpacing - keptLinesInset - VPhoneFormNoteView.height(of: 1) : 16
+        }
+
         /// Between a box and its own title or note.
         static let titleSpacing: CGFloat = 10
         static let rowInset: CGFloat = 10
@@ -24,16 +41,15 @@ public final class VPhoneFormView: NSView {
     }
 
     public let scrollView: NSScrollView
-    private let stack: VPhoneStackView
+    private let column: VPhoneFormColumnView
 
     public init(_ sections: [NSView] = []) {
-        stack = VPhoneStackView.vertical(spacing: Metrics.sectionSpacing, [])
-        scrollView = NSScrollView.vertical(stack, insets: NSEdgeInsets(
+        column = VPhoneFormColumnView(sections)
+        scrollView = NSScrollView.vertical(column, insets: NSEdgeInsets(
             horizontal: Metrics.margin, vertical: Metrics.margin,
         ), overlaysScroller: true)
         super.init(frame: .zero)
         embed(scrollView)
-        setSections(sections)
     }
 
     @available(*, unavailable)
@@ -42,25 +58,7 @@ public final class VPhoneFormView: NSView {
     }
 
     public func setSections(_ sections: [NSView]) {
-        stack.setViews([])
-        for section in sections {
-            stack.addFullWidth(section)
-        }
-        updateSpacing()
-    }
-
-    /// Boxes with no text between them stand closer together. A section calls
-    /// this when its title, its note or its visibility changes.
-    fileprivate func updateSpacing() {
-        let shown = stack.arrangedSubviews.filter { !$0.isHidden }
-        for (section, next) in zip(shown, shown.dropFirst()) {
-            let hasTextBetween = (section as? VPhoneFormSection)?.hasFooter != false
-                || (next as? VPhoneFormSection)?.hasHeader != false
-            let spacing = hasTextBetween ? Metrics.sectionSpacing : Metrics.boxSpacing
-            if stack.customSpacing(after: section) != spacing {
-                stack.setCustomSpacing(spacing, after: section)
-            }
-        }
+        column.setSections(sections)
     }
 
     /// Gives the form the height of its content, up to `limit`, past which it
@@ -84,28 +82,75 @@ public final class VPhoneFormView: NSView {
     }
 }
 
+// MARK: - Column
+
+/// Sections one under another.
+final class VPhoneFormColumnView: NSView {
+    private let stack = VPhoneStackView.vertical(spacing: VPhoneFormView.Metrics.sectionSpacing, [])
+
+    init(_ sections: [NSView]) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        embed(stack)
+        setSections(sections)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    func setSections(_ sections: [NSView]) {
+        stack.setViews([])
+        for section in sections {
+            stack.addFullWidth(section)
+        }
+        updateSpacing()
+    }
+
+    /// Boxes with no text between them stand closer together. A section calls
+    /// this when its title, its note or its visibility changes.
+    fileprivate func updateSpacing() {
+        let shown = stack.arrangedSubviews.filter { !$0.isHidden }
+        for (section, next) in zip(shown, shown.dropFirst()) {
+            let spacing = Self.spacing(after: section as? VPhoneFormSection, before: next as? VPhoneFormSection)
+            if stack.customSpacing(after: section) != spacing {
+                stack.setCustomSpacing(spacing, after: section)
+            }
+        }
+    }
+
+    private static func spacing(after section: VPhoneFormSection?, before next: VPhoneFormSection?) -> CGFloat {
+        if let section, section.footerLines > 0 {
+            return VPhoneFormView.Metrics.spacing(afterKeptLines: section.footerLines, beforeTitle: next?.hasHeader == true)
+        }
+        return section?.hasFooter != false || next?.hasHeader != false
+            ? VPhoneFormView.Metrics.sectionSpacing
+            : VPhoneFormView.Metrics.boxSpacing
+    }
+}
+
 // MARK: - Section
 
 /// Rows in one rounded box, with a title over it and a note under it.
-public final class VPhoneFormSection: NSView {
+open class VPhoneFormSection: NSView {
     private let stack: VPhoneStackView
     private let box = VPhoneFormBox()
-    /// The line between two rows has a point of its own.
-    private let rowStack = VPhoneStackView.vertical(spacing: 1, [])
+    private let rowStack = VPhoneFormRowStack()
     private let headerLabel = VPhoneLabel("", .headline, truncation: .byTruncatingMiddle)
     private let headerRow: VPhoneStackView
-    private let footerLabel = VPhoneLabel.wrapping("", VPhoneTextStyle(
-        font: .systemFont(ofSize: NSFont.smallSystemFontSize),
-        color: .secondaryLabelColor,
-    ))
+    private let note = VPhoneFormNoteView()
     private let footerRow: VPhoneStackView
 
     /// - Parameters:
     ///   - headerAccessory: a view at the trailing end of the title's line.
+    ///   - footerLines: lines kept for a footer that changes, or for a
+    ///     message; 0 is a footer that stays as it is.
     ///   - footerAccessory: buttons under the box, at the trailing edge.
     public init(
         _ header: String? = nil,
         footer: String? = nil,
+        footerLines: Int = 0,
         headerAccessory: NSView? = nil,
         footerAccessory: NSView? = nil,
         _ rows: [NSView] = [],
@@ -119,7 +164,7 @@ public final class VPhoneFormSection: NSView {
         stack = VPhoneStackView.vertical(spacing: VPhoneFormView.Metrics.titleSpacing, [])
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        footerRow.addFullWidth(footerLabel)
+        footerRow.addFullWidth(note)
         if let footerAccessory {
             footerRow.addFullWidth(VPhoneStackView.horizontal([VPhoneSpacer(), footerAccessory]))
         }
@@ -132,6 +177,7 @@ public final class VPhoneFormSection: NSView {
         hasFooterAccessory = footerAccessory != nil
         self.header = header
         self.footer = footer
+        self.footerLines = footerLines
         self.rows = rows
         updateRows()
         updateHeader()
@@ -139,12 +185,12 @@ public final class VPhoneFormSection: NSView {
     }
 
     /// Rows in a box with no title.
-    public convenience init(_ rows: [NSView], footer: String? = nil) {
-        self.init(nil, footer: footer, rows)
+    public convenience init(_ rows: [NSView], footer: String? = nil, footerLines: Int = 0) {
+        self.init(nil, footer: footer, footerLines: footerLines, rows)
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
+    public required init?(coder _: NSCoder) {
         nil
     }
 
@@ -155,12 +201,26 @@ public final class VPhoneFormSection: NSView {
         didSet { updateHeader() }
     }
 
-    /// Text under the box. A line break starts a paragraph.
+    /// Text under the box: one short sentence, if a mistake or a loss is to be
+    /// prevented. A line break starts a paragraph.
     public var footer: String? {
         didSet { updateFooter() }
     }
 
     public var footerColor: NSColor = .secondaryLabelColor {
+        didSet { updateFooter() }
+    }
+
+    /// Lines kept under the box whether there is a footer or not. A longer
+    /// text ends in a button that shows all of it.
+    public var footerLines = 0 {
+        didSet { updateFooter() }
+    }
+
+    /// Takes the footer's place while there is one. Its section keeps lines
+    /// for it: one if it is mostly empty, which takes no room of its own, two
+    /// if it mostly has a text.
+    public var message: VPhoneFormMessage? {
         didSet { updateFooter() }
     }
 
@@ -175,18 +235,15 @@ public final class VPhoneFormSection: NSView {
     }
 
     private func updateFooter() {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.paragraphSpacing = 4
-        let text = NSAttributedString(string: footer ?? "", attributes: [
-            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-            .foregroundColor: footerColor,
-            .paragraphStyle: paragraph,
-        ])
-        if footerLabel.attributedStringValue != text {
-            footerLabel.attributedStringValue = text
-        }
-        footerLabel.isHidden = (footer ?? "").isEmpty
+        let shown = message ?? VPhoneFormMessage(footer ?? "", color: footerColor)
+        note.lines = footerLines
+        note.show(shown)
+        note.isHidden = shown.text.isEmpty && footerLines == 0
         footerRow.isHidden = !hasFooter
+        stack.setCustomSpacing(
+            footerLines > 0 ? VPhoneFormView.Metrics.keptLinesInset : VPhoneFormView.Metrics.titleSpacing,
+            after: box,
+        )
         updateFormSpacing()
     }
 
@@ -195,10 +252,10 @@ public final class VPhoneFormSection: NSView {
     }
 
     fileprivate var hasFooter: Bool {
-        !(footer ?? "").isEmpty || hasFooterAccessory
+        !(message?.text ?? footer ?? "").isEmpty || footerLines > 0 || hasFooterAccessory
     }
 
-    override public var isHidden: Bool {
+    override open var isHidden: Bool {
         didSet {
             if isHidden != oldValue {
                 updateFormSpacing()
@@ -208,34 +265,125 @@ public final class VPhoneFormSection: NSView {
 
     private func updateFormSpacing() {
         var ancestor = superview
-        while let view = ancestor, !(view is VPhoneFormView) {
+        while let view = ancestor, !(view is VPhoneFormColumnView) {
             ancestor = view.superview
         }
-        (ancestor as? VPhoneFormView)?.updateSpacing()
+        (ancestor as? VPhoneFormColumnView)?.updateSpacing()
     }
 
     private func updateRows() {
-        guard rows != rowStack.arrangedSubviews else { return }
-        rowStack.setViews([])
-        for row in rows {
-            // Any view can be a row; one that is not already gets its insets.
-            rowStack.addFullWidth(row)
-        }
+        rowStack.rows = rows
         needsLayout = true
     }
 
-    /// Hiding a row lays the section out again, so the lines between rows are
-    /// settled here.
-    override public func layout() {
+    /// Hiding a row lays the section out again, so the box is settled here.
+    override open func layout() {
         super.layout()
+        box.isHidden = rows.allSatisfy(\.isHidden)
+        rowStack.updateSeparators()
+    }
+}
+
+/// Rows one under another, with a line between two that show.
+private final class VPhoneFormRowStack: NSView {
+    /// The line between two rows has a point of its own.
+    private let stack = VPhoneStackView.vertical(spacing: 1, [])
+
+    init() {
+        super.init(frame: .zero)
+        embed(stack)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    var rows: [NSView] = [] {
+        didSet {
+            guard rows != stack.arrangedSubviews else { return }
+            stack.setViews([])
+            for row in rows {
+                // Any view can be a row; one that is not already gets its insets.
+                stack.addFullWidth(row)
+            }
+            updateSeparators()
+        }
+    }
+
+    func updateSeparators() {
         var isFirst = true
-        for case let row as VPhoneFormRow in rows {
-            row.showsSeparator = !row.isHidden && !isFirst
+        for row in rows {
+            (row as? VPhoneFormRow)?.showsSeparator = !row.isHidden && !isFirst
             if !row.isHidden {
                 isFirst = false
             }
         }
-        box.isHidden = isFirst && !rows.contains { !($0 is VPhoneFormRow) }
+    }
+}
+
+// MARK: - List
+
+/// The rows of a list whose length changes, in a room for a fixed number of
+/// them: more scroll, and with none the room says so. A row of a section.
+public final class VPhoneFormListView: NSView {
+    private let rowStack = VPhoneFormRowStack()
+    private let emptyLabel = VPhoneLabel("", .secondary)
+
+    /// - Parameter visibleRows: how many rows of one line the room holds.
+    public init(visibleRows: Int, empty: String = "") {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        emptyLabel.text = empty
+        embed(NSScrollView.vertical(rowStack, overlaysScroller: true))
+        embedCentered(emptyLabel, margin: 8)
+        height(CGFloat(visibleRows) * (VPhoneFormView.Metrics.rowMinHeight + 1) - 1)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    public var rows: [NSView] {
+        get { rowStack.rows }
+        set {
+            rowStack.rows = newValue
+            emptyLabel.isHidden = !newValue.isEmpty
+        }
+    }
+
+    /// The row to scroll to once the list has a size.
+    private weak var awaited: NSView?
+
+    /// Scrolls until `row`, and the ones beside it, can be seen. Before the
+    /// list is on screen this waits for its first layout.
+    public func reveal(_ row: NSView) {
+        layoutSubtreeIfNeeded()
+        guard window != nil, bounds.height > 0 else {
+            awaited = row
+            return
+        }
+        awaited = nil
+        row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -VPhoneFormView.Metrics.rowMinHeight))
+    }
+
+    override public func layout() {
+        super.layout()
+        guard window != nil, bounds.height > 0, let row = awaited else { return }
+        awaited = nil
+        // After this pass, which still places the rows.
+        DispatchQueue.main.async { [weak self, weak row] in
+            if let self, let row, row.isDescendant(of: self) {
+                reveal(row)
+            }
+        }
+    }
+
+    /// What the room says while there are no rows.
+    public var empty: String {
+        get { emptyLabel.text }
+        set { emptyLabel.text = newValue }
     }
 }
 
@@ -374,6 +522,32 @@ public class VPhoneFormRow: NSView {
     public var title: String {
         get { titleLabel.text }
         set { titleLabel.text = newValue }
+    }
+
+    /// Whether the row applies now. One that does not stays in its place, with
+    /// its text dimmed and its controls off.
+    public var isEnabled = true {
+        didSet {
+            if isEnabled != oldValue {
+                Self.setEnabled(isEnabled, in: self)
+            }
+        }
+    }
+
+    private static func setEnabled(_ isEnabled: Bool, in view: NSView) {
+        for child in view.subviews {
+            if child is VPhoneLabel || child is VPhoneTextField {
+                child.alphaValue = isEnabled ? 1 : 0.5
+            }
+            if child is VPhoneLabel {
+                continue
+            }
+            if let control = child as? NSControl {
+                control.isEnabled = isEnabled
+            } else {
+                setEnabled(isEnabled, in: child)
+            }
+        }
     }
 
     /// The box and the lines between rows follow; with every row hidden the

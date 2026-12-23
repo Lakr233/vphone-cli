@@ -16,8 +16,8 @@ import Carbon.HIToolbox
 /// effect when the responsible app (Launchpad, or the terminal running
 /// `vphone-cli`) is trusted for Accessibility; otherwise the Mac keeps its
 /// shortcuts. The input-source hot keys (⌃Space) are outside the mode and stay
-/// with the Mac; the guest switches with 🌐 or Device › Switch Guest Input
-/// Source.
+/// with the Mac; the guest switches with 🌐 or Device › Input › Switch
+/// Input Source.
 @MainActor
 final class VPhoneHostHotKeys {
     static let shared = VPhoneHostHotKeys()

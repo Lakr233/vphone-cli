@@ -6,6 +6,7 @@ struct PatchScopeTests {
         try bootEssentialWarning()
         try carriedRule()
         try setRefusesUncarried()
+        try pendingPlaces()
     }
 
     /// A catalog shaped like `fw patches --json`: set A is carried by both
@@ -75,6 +76,61 @@ struct PatchScopeTests {
         precondition(selection == VPhoneLaunchpadPatchSelection(preset: "standard"), "An uncarried patch is not recorded")
         selection.set(a1, on: false, in: standard)
         precondition(selection.blocked == ["a1"] && selection.allowed.isEmpty, "A carried patch is recorded as before")
+    }
+
+    /// The rows of the inspector say what is pending in each place. Together
+    /// they are all of it, whichever step delivers a patch: the kernel of a
+    /// machine with a customised system waits for a restore, and AVPBooter is
+    /// written by `fw patch`.
+    static func pendingPlaces() throws {
+        func catalog(_ patches: [(part: String, target: String, delivery: String?)], names: Bool = true) throws -> VPhoneLaunchpadPatchCatalog {
+            let patches = patches.enumerated().map { index, patch in
+                let part = names ? #""part":"\#(patch.part)","# : ""
+                let delivery = names ? patch.delivery.map { #""delivery":"\#($0)","# } ?? "" : ""
+                return """
+                {"identifier":"p\(index)","title":"","summary":"","patchSet":"A","patchSetName":"A","target":"\(patch.target)",
+                 \(part)\(delivery)"pending":true,"applicability":"any","bootEssential":false,"inPreset":true}
+                """
+            }
+            let json = """
+            {"activePreset":"standard","blockedPatches":[],"allowedPatches":[],"presets":[],"installed":true,
+             "pendingPatches":\(patches.count),"patches":[\(patches.joined(separator: ","))]}
+            """
+            return try JSONDecoder().decode(VPhoneLaunchpadPatchCatalog.self, from: Data(json.utf8))
+        }
+        // Every delivery of `FirmwarePatchDelivery`, and one of a later bundle.
+        let cases: [(part: String, target: String, delivery: String?, place: VPhoneLaunchpadPatchCatalog.Place)] = [
+            ("AVPBooter", "AVPBooter", "fw-patch", .bootChain),
+            ("LLB", "LLB", "restore", .bootChain),
+            ("Filesystem", "Filesystem", "restore", .bootChain),
+            ("kernelcache", "kernelcache", "restore", .kernel),
+            ("kernelcache", "kernelcache", "update-kernel", .kernel),
+            ("Guest", "dyldSharedCache", "update-environment", .guest),
+            ("LLB", "LLB", "a-later-step", .bootChain),
+            ("Guest", "dyldSharedCache", nil, .guest),
+        ] + VPhoneFirmwareComponent.allCases.map {
+            // Every part `fw patch` writes, by the names the bundle reports.
+            ($0.rawValue, VPhonePatchTarget.firmware($0).description, "restore", $0 == .kernelcache ? .kernel : .bootChain)
+        } + [
+            .dyldSharedCache, .prebootDeviceTree, .guestExecutable(path: "/sbin/launchd"),
+            .guestEntitlements(path: "/sbin/launchd"), .guestFile(path: "/usr/lib/libprefsfix.dylib"),
+        ].map { (target: VPhonePatchTarget) in ("Guest", target.description, "update-environment", .guest) }
+        for names in [true, false] {
+            for entry in cases {
+                let only = try catalog([(entry.part, entry.target, entry.delivery)], names: names)
+                for place in VPhoneLaunchpadPatchCatalog.Place.allCases {
+                    let count = only.pendingPatches(in: place)
+                    precondition(count == (place == entry.place ? 1 : 0), "\(entry): \(count) in \(place)")
+                }
+                let blocked = VPhoneLaunchpadPatchSelection(blocked: ["p0"])
+                precondition(only.guestOverrides(blocked) == (entry.place == .guest ? ["p0"] : []), "\(entry) as an override")
+                precondition(!names || only.needsRestore == (entry.delivery == "restore"), "\(entry) needs a restore")
+                precondition(!names || only.updatableKernelPatches == (entry.delivery == "update-kernel" ? 1 : 0), "\(entry) is updatable")
+            }
+            let all = try catalog(cases.map { ($0.part, $0.target, $0.delivery) }, names: names)
+            let sum = VPhoneLaunchpadPatchCatalog.Place.allCases.map(all.pendingPatches(in:)).reduce(0, +)
+            precondition(sum == all.pendingPatches && sum == cases.count, "The places add up to \(sum)")
+        }
     }
 
     struct Missing: Error {}

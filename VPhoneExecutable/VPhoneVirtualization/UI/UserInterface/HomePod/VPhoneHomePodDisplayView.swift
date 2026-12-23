@@ -37,9 +37,9 @@ final class VPhoneHomePodDisplayView: NSView {
     private(set) var displayFrame: VPhoneHomePodDisplayFrame?
 
     private let canvas = VPhoneHomePodMetalView(frame: .zero)
-    private let surface = VPhoneHomePodCapControl(control: .surface, label: "HomePod touch surface")
-    private let minus = VPhoneHomePodCapControl(control: .volumeDown, label: "Decrease volume")
-    private let plus = VPhoneHomePodCapControl(control: .volumeUp, label: "Increase volume")
+    private let surface = VPhoneHomePodCapControl(control: .surface, label: VPhoneLocalization.string("HomePod touch surface"))
+    private let minus = VPhoneHomePodCapControl(control: .volumeDown, label: VPhoneLocalization.string("Decrease volume"))
+    private let plus = VPhoneHomePodCapControl(control: .volumeUp, label: VPhoneLocalization.string("Increase volume"))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -55,7 +55,7 @@ final class VPhoneHomePodDisplayView: NSView {
         minus.nextKeyView = plus
         plus.nextKeyView = surface
         if let error = canvas.renderingError {
-            let label = NSTextField(wrappingLabelWithString: "HomePod display unavailable: \(error)")
+            let label = NSTextField(wrappingLabelWithString: VPhoneLocalization.string("HomePod display unavailable: \(error)"))
             label.translatesAutoresizingMaskIntoConstraints = false
             label.textColor = .secondaryLabelColor
             addSubview(label)
@@ -148,7 +148,11 @@ private final class VPhoneHomePodCapControl: NSButton {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(label)
-        setAccessibilityHelp(control == .surface ? "Click or hold to touch the HomePod top surface." : "Click or hold to change the HomePod volume.")
+        setAccessibilityHelp(
+            control == .surface
+                ? VPhoneLocalization.string("Click or hold to touch the HomePod top surface.")
+                : VPhoneLocalization.string("Click or hold to change the HomePod volume."),
+        )
         toolTip = label
     }
 

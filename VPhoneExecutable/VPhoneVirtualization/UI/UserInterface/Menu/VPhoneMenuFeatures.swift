@@ -2,43 +2,45 @@ import AppKit
 
 // MARK: - Features Menu
 
-/// Host sensor controls, with the motion panels grouped in their own submenu.
+/// What the guest senses and what its network does: one submenu for each
+/// simulated thing, then the two windows for its radio and its network.
 extension VPhoneMenuController {
     func buildFeaturesMenu() -> NSMenuItem {
-        let item = NSMenuItem(title: "Features", action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "Features")
-        menu.autoenablesItems = false
-        var sections = [buildLocationSubmenu()]
-        if batteryController?.hasInternalBattery == true {
-            sections.append(buildBatterySubmenu())
-        }
-        if supportsCamera {
-            sections.append(buildCameraSubmenu())
-        }
-        for section in sections {
-            if menu.numberOfItems > 0 {
-                menu.addItem(NSMenuItem.separator())
-            }
-            menu.addItem(NSMenuItem.sectionHeader(title: section.title))
-            // Move, not copy: the controller keeps references to these items.
-            let items = section.submenu?.items ?? []
-            section.submenu?.removeAllItems()
-            for child in items {
-                menu.addItem(child)
-            }
-        }
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(makePanelItem(.cellular, "Cellular Services", keyEquivalent: "", symbol: "antenna.radiowaves.left.and.right"))
-        let conditioner = NSMenuItem(title: "Network Conditioner", action: #selector(openNetworkConditioner), keyEquivalent: "")
-        conditioner.target = self
-        conditioner.image = NSImage(systemSymbolName: "network", accessibilityDescription: nil)
-        conditioner.isEnabled = vm?.tunnelNetwork != nil
-        conditioner.state = vm?.networkConditioner?.value.enabled == true ? .on : .off
-        conditionerItem = conditioner
-        menu.addItem(conditioner)
-        menu.addItem(buildMotionSensorsMenu())
-        item.submenu = menu
+        makeSubmenu("Features", [
+            [
+                guest.hasFullAgent ? buildLocationSubmenu() : nil,
+                batteryController?.hasInternalBattery == true ? buildBatterySubmenu() : nil,
+                guest.isHandheld ? buildCameraSubmenu() : nil,
+                guest.hasFullAgent ? buildMotionSensorsMenu() : nil,
+            ],
+            [
+                guest.hasFullAgent
+                    ? makePanelItem(.cellular, "Cellular Services…", symbol: "antenna.radiowaves.left.and.right")
+                    : nil,
+                buildConditionerItem(),
+            ],
+        ])
+    }
+
+    // MARK: - Network Conditioner
+
+    /// Checked, and drawn as a speedometer, while the conditioner is slowing
+    /// this VM's network.
+    private func buildConditionerItem() -> NSMenuItem {
+        let item = makeItem("Network Conditioner…", action: #selector(openNetworkConditioner), symbol: "network")
+        conditionerItem = item
+        updateConditionerItem()
         return item
+    }
+
+    func updateConditionerItem() {
+        conditionerItem?.isEnabled = vm?.tunnelNetwork != nil
+        showConditionerActivity(vm?.networkConditioner?.value.enabled == true)
+    }
+
+    func showConditionerActivity(_ active: Bool) {
+        conditionerItem?.state = active ? .on : .off
+        conditionerItem?.image = menuSymbol(active ? "speedometer" : "network")
     }
 
     @objc private func openNetworkConditioner() {

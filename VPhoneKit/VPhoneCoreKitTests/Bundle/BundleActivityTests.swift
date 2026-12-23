@@ -115,9 +115,38 @@ struct BundleActivityTests {
         // with EACCES, here even for the owner, while the listener is up.
         #expect(chmod(path, 0) == 0)
         defer { chmod(path, 0o755) }
-        #expect(throws: VPhoneBundleActivityError.running(name: "vm", pids: [])) {
-            try VPhoneBundleActivity.requireStopped(bundle)
+        #expect(VPhoneUnixSocket.isLive(path, otherUsersRunMachine: { true }))
+    }
+
+    /// `sudo vphone-cli vm create` killed its first boot and left root's
+    /// `vphone-vsock.sock`; `vm launch` then refused the stopped machine.
+    @Test func `a socket left by another user's VM that is gone counts as stopped`() throws {
+        let (root, bundle) = try makeBundle()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (fd, path) = try listenAtControlSocket(of: bundle)
+        close(fd)
+        #expect(chmod(path, 0) == 0)
+        #expect(!VPhoneUnixSocket.isLive(path, otherUsersRunMachine: { false }))
+        // The launch gate itself, unless this Mac runs a VM as another user.
+        #expect(isRunning(bundle) == VPhoneGuestProcesses.otherUsersRunMachine())
+    }
+
+    @Test func `names and owners of other users' processes are readable`() throws {
+        let processes = try #require(VPhoneGuestProcesses.namesAndOwners())
+        #expect(processes.contains { $0.name == "launchd" && $0.owner == 0 })
+        #expect(processes.contains { $0.owner == geteuid() })
+    }
+
+    @Test func `the sockets of a VM process are removed and nothing else`() throws {
+        let (root, bundle) = try makeBundle()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = ["vphone.sock", "vphone-vsock.sock", "vphone-camera.sock", "vphone-usb.sock", "vphone-usbmuxd.sock"]
+        let before = try Set(FileManager.default.contentsOfDirectory(atPath: bundle.url.path))
+        for name in names {
+            try Data().write(to: bundle.url.appendingPathComponent(name))
         }
+        VPhoneHypervisorBootPlanner.removeSockets(in: bundle.url)
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: bundle.url.path)) == before)
     }
 
     // MARK: - Waiting for readers

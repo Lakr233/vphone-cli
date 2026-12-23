@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// vphoned's progress while it downloads, extracts and registers it.
 extension VPhoneMenuController {
     /// Install and Uninstall, each with an Option alternate.
-    func addBootstrapItems(to menu: NSMenu) {
+    func buildBootstrapItems() -> [NSMenuItem?] {
         let install = makeItem(
             "Install Bootstrap…",
             action: #selector(installBootstrap),
@@ -15,7 +15,6 @@ extension VPhoneMenuController {
         )
         install.isEnabled = false
         installBootstrapItem = install
-        menu.addItem(install)
         let installFromFile = makeItem(
             "Install Bootstrap from File…",
             action: #selector(installBootstrapFromFile),
@@ -25,7 +24,6 @@ extension VPhoneMenuController {
         installFromFile.isAlternate = true
         installFromFile.isEnabled = false
         installBootstrapFromFileItem = installFromFile
-        menu.addItem(installFromFile)
 
         let uninstall = makeItem(
             "Uninstall Bootstrap…",
@@ -34,7 +32,6 @@ extension VPhoneMenuController {
         )
         uninstall.isEnabled = false
         uninstallBootstrapItem = uninstall
-        menu.addItem(uninstall)
         let uninstallNoRestart = makeItem(
             "Uninstall Bootstrap Without Restarting…",
             action: #selector(uninstallBootstrapWithoutRestart),
@@ -44,7 +41,6 @@ extension VPhoneMenuController {
         uninstallNoRestart.isAlternate = true
         uninstallNoRestart.isEnabled = false
         uninstallBootstrapNoRestartItem = uninstallNoRestart
-        menu.addItem(uninstallNoRestart)
 
         let rebuild = makeItem(
             "Rebuild App Registrations",
@@ -53,7 +49,7 @@ extension VPhoneMenuController {
         )
         rebuild.isEnabled = false
         rebuildAppRegistrationsItem = rebuild
-        menu.addItem(rebuild)
+        return [install, installFromFile, uninstall, uninstallNoRestart, rebuild]
     }
 
     func updateBootstrapAvailability(available: Bool) {
@@ -131,7 +127,7 @@ extension VPhoneMenuController {
         }
         // Irisin serves an Apple TV only as RootHide; vphoned refuses rootless
         // there, so the button stays visible but cannot be chosen.
-        let offersRootless = !showsTVControls
+        let offersRootless = guest.family != .appleTV
         let rootlessOnly = control.guestCapabilities.contains("bootstrap_rootless_only")
         let alert = NSAlert()
         alert.messageText = VPhoneLocalization.text("Install Bootstrap")

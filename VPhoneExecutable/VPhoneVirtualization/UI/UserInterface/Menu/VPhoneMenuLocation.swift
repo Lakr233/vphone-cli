@@ -50,50 +50,30 @@ private let locationReplayPoints: [VPhoneLocationProvider.ReplayPoint] = [
 
 extension VPhoneMenuController {
     func buildLocationSubmenu() -> NSMenuItem {
-        let item = NSMenuItem(title: "Location", action: nil, keyEquivalent: "")
-        item.image = menuSymbol("location")
-        let menu = NSMenu(title: "Location")
-
-        let toggle = makeItem("Sync Host Location", action: #selector(toggleLocationSync))
+        let toggle = makeItem("Sync with Host", action: #selector(toggleLocationSync), symbol: "arrow.triangle.2.circlepath")
         toggle.state = control.syncsHostLocation ? .on : .off
         toggle.isEnabled = false
         locationMenuItem = toggle
-        menu.addItem(toggle)
 
-        menu.addItem(NSMenuItem.separator())
-
-        let presets = NSMenuItem(title: "Preset Location", action: nil, keyEquivalent: "")
-        presets.image = menuSymbol("mappin.and.ellipse")
-        let presetsMenu = NSMenu(title: "Preset Location")
-        for (index, preset) in locationPresets.enumerated() {
-            let presetItem = makeItem(preset.title, action: #selector(setLocationPreset(_:)))
-            presetItem.tag = index
-            presetsMenu.addItem(presetItem)
-        }
-        presets.submenu = presetsMenu
+        let presets = makeSubmenu("Preset", symbol: "mappin.and.ellipse", [
+            locationPresets.enumerated().map { index, preset in
+                let item = makeItem(preset.title, action: #selector(setLocationPreset(_:)))
+                item.tag = index
+                return item
+            },
+        ])
         presets.isEnabled = false
         locationPresetMenuItem = presets
-        menu.addItem(presets)
 
-        let custom = makeItem("Custom Location…", action: #selector(showCustomLocation), symbol: "mappin")
+        let custom = makeItem("Custom…", action: #selector(showCustomLocation), symbol: "mappin")
         custom.isEnabled = false
         locationCustomMenuItem = custom
-        menu.addItem(custom)
 
-        menu.addItem(NSMenuItem.separator())
+        let replay = makeItem("Start Route Replay", action: #selector(toggleLocationReplay), symbol: "play")
+        replay.isEnabled = false
+        locationReplayItem = replay
 
-        let replayStart = makeItem("Start Route Replay", action: #selector(startLocationReplay(_:)), symbol: "play")
-        replayStart.isEnabled = false
-        locationReplayStartItem = replayStart
-        menu.addItem(replayStart)
-
-        let replayStop = makeItem("Stop Route Replay", action: #selector(stopLocationReplay(_:)), symbol: "stop")
-        replayStop.isEnabled = false
-        locationReplayStopItem = replayStop
-        menu.addItem(replayStop)
-
-        item.submenu = menu
-        return item
+        return makeSubmenu("Location", symbol: "location", [[toggle], [presets, custom], [replay]])
     }
 
     /// Enable or disable the location toggle based on guest capability.
@@ -116,7 +96,7 @@ extension VPhoneMenuController {
             control.syncsHostLocation = enabled
         } catch {
             VPhoneAlert.present(
-                title: "Unable to Change Sync Host Location",
+                title: "Unable to Change Location Sync",
                 message: error.localizedDescription,
                 style: .warning,
             )
@@ -165,22 +145,21 @@ extension VPhoneMenuController {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    @objc func startLocationReplay(_: NSMenuItem) {
-        guard locationMenuItem?.isEnabled == true else { return }
-        disableHostSyncForManualLocation()
-        locationProvider?.startReplay(
-            name: locationReplayName,
-            points: locationReplayPoints,
-            intervalSeconds: 1.5,
-            loop: true,
-        )
+    @objc func toggleLocationReplay() {
+        guard locationMenuItem?.isEnabled == true, let locationProvider else { return }
+        if locationProvider.isReplaying {
+            locationProvider.stopReplay()
+            control.sendLocationStop()
+        } else {
+            disableHostSyncForManualLocation()
+            locationProvider.startReplay(
+                name: locationReplayName,
+                points: locationReplayPoints,
+                intervalSeconds: 1.5,
+                loop: true,
+            )
+        }
         refreshLocationReplayState(available: true)
-    }
-
-    @objc func stopLocationReplay(_: NSMenuItem) {
-        locationProvider?.stopReplay()
-        control.sendLocationStop()
-        refreshLocationReplayState(available: locationMenuItem?.isEnabled ?? false)
     }
 
     private func disableHostSyncForManualLocation() {
@@ -194,9 +173,8 @@ extension VPhoneMenuController {
 
     private func refreshLocationReplayState(available: Bool) {
         let replaying = locationProvider?.isReplaying ?? false
-        locationReplayStartItem?.isEnabled = available && !replaying
-        locationReplayStopItem?.isEnabled = available && replaying
-        locationReplayStartItem?.state = replaying ? .on : .off
-        locationReplayStopItem?.state = replaying ? .on : .off
+        locationReplayItem?.title = VPhoneLocalization.text(replaying ? "Stop Route Replay" : "Start Route Replay")
+        locationReplayItem?.image = menuSymbol(replaying ? "stop" : "play")
+        locationReplayItem?.isEnabled = available
     }
 }

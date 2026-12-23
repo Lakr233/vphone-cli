@@ -86,7 +86,8 @@ final class VPhoneHomeViewDistanceModel {
 
     private func receive(_ value: [String: Any]) throws {
         guard value["available"] as? Bool == true else {
-            throw DistanceError(value["reason"] as? String ?? "Distance simulation is unavailable in this guest environment.")
+            if let reason = value["reason"] as? String { throw DistanceError(reason: reason) }
+            throw DistanceError("Distance simulation is unavailable in this guest environment.")
         }
         guard let detail = value["level_of_detail"] as? Int, (0 ... 2).contains(detail),
               let raw = value["mode"] as? String else {
@@ -119,6 +120,12 @@ final class VPhoneHomeViewDistanceModel {
 
     private struct DistanceError: Error, CustomStringConvertible {
         let description: String
-        init(_ description: String) { self.description = description }
+
+        init(_ message: String.LocalizationValue) {
+            description = String(localized: message, bundle: VPhoneLocalization.bundle)
+        }
+
+        /// The guest's own explanation.
+        init(reason: String) { description = reason }
     }
 }

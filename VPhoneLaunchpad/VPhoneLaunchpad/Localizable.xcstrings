@@ -376,36 +376,36 @@
         }
       }
     },
-    "%@ Is No Longer Connected to This Mac" : {
+    "%@ Is No Longer Connected over USB" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ Is No Longer Connected to This Mac"
+            "value" : "%@ Is No Longer Connected over USB"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ とこの Mac の接続が切れました"
+            "value" : "%@ の USB 接続が切れました"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@이(가) 더 이상 이 Mac에 연결되어 있지 않음"
+            "value" : "%@의 USB 연결이 끊어짐"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ không còn kết nối với máy Mac này"
+            "value" : "%@ không còn kết nối qua USB"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 与此 Mac 的连接已断开"
+            "value" : "%@ 的 USB 连接已断开"
           }
         }
       }
@@ -512,36 +512,36 @@
         }
       }
     },
-    "%@ are deleted from the IPSW cache." : {
+    "%@ are deleted from the IPSW cache. A machine with other options downloads them again." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ are deleted from the IPSW cache."
+            "value" : "%@ are deleted from the IPSW cache. A machine with other options downloads them again."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ を IPSW キャッシュから削除します。"
+            "value" : "%@ を IPSW キャッシュから削除します。別のオプションのマシンでは再度ダウンロードします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@이(가) IPSW 캐시에서 삭제됩니다."
+            "value" : "%@이(가) IPSW 캐시에서 삭제됩니다. 다른 옵션의 머신은 다시 다운로드합니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ sẽ bị xóa khỏi bộ nhớ đệm IPSW."
+            "value" : "%@ sẽ bị xóa khỏi bộ nhớ đệm IPSW. Máy ảo có tùy chọn khác sẽ tải lại chúng."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将从 IPSW 缓存中删除 %@。"
+            "value" : "将从 IPSW 缓存中删除 %@。使用其他选项的虚拟机会重新下载。"
           }
         }
       }
@@ -722,31 +722,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ failed."
+            "value" : "“%@” failed."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@に失敗しました。"
+            "value" : "「%@」に失敗しました。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 실패."
+            "value" : "‘%@’에 실패했습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ thất bại."
+            "value" : "“%@” thất bại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 失败。"
+            "value" : "“%@”失败。"
           }
         }
       }
@@ -1335,31 +1335,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ was cancelled."
+            "value" : "“%@” was cancelled."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@はキャンセルされました。"
+            "value" : "「%@」はキャンセルされました。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@이(가) 취소되었습니다."
+            "value" : "‘%@’이(가) 취소되었습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đã hủy %@."
+            "value" : "Đã hủy “%@”."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 已取消。"
+            "value" : "“%@”已取消。"
           }
         }
       }
@@ -1428,6 +1428,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已选择 %lld 台虚拟机"
+          }
+        }
+      }
+    },
+    "%lld Not Applied" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Not Applied"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件が未適用"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개 적용 안 됨"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld chưa áp dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个未应用"
+          }
+        }
+      }
+    },
+    "%lld changed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld changed"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 件変更"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld개 변경됨"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã đổi %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更改 %lld 项"
           }
         }
       }
@@ -1512,36 +1580,36 @@
         }
       }
     },
-    "%lld cores · %lld GB memory · %lld GB disk" : {
+    "%lld cores, %lld GB memory, %lld GB disk, %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld cores · %2$lld GB memory · %3$lld GB disk"
+            "value" : "%1$lld cores, %2$lld GB memory, %3$lld GB disk, %4$@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld コア · メモリ %2$lld GB · ディスク %3$lld GB"
+            "value" : "%1$lld コア、メモリ %2$lld GB、ディスク %3$lld GB、%4$@"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld코어 · 메모리 %2$lld GB · 디스크 %3$lld GB"
+            "value" : "%1$lld코어, 메모리 %2$lld GB, 디스크 %3$lld GB, %4$@"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld lõi · %2$lld GB bộ nhớ · %3$lld GB ổ đĩa"
+            "value" : "%1$lld lõi, %2$lld GB bộ nhớ, %3$lld GB ổ đĩa, %4$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld 核 · %2$lld GB 内存 · %3$lld GB 磁盘"
+            "value" : "%1$lld 核，%2$lld GB 内存，%3$lld GB 磁盘，%4$@"
           }
         }
       }
@@ -1614,6 +1682,40 @@
         }
       }
     },
+    "%lld of %lld on, %lld changed from the preset" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld of %2$lld on, %3$lld changed from the preset"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$lld 件中 %1$lld 件がオン、プリセットから %3$lld 件を変更"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$lld개 중 %1$lld개 켬, 프리셋에서 %3$lld개 변경"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã bật %1$lld/%2$lld, đã đổi %3$lld so với cấu hình sẵn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已启用 %1$lld 个，共 %2$lld 个，相对预设更改了 %3$lld 个"
+          }
+        }
+      }
+    },
     "%lld of %lld passed" : {
       "localizations" : {
         "en" : {
@@ -1678,40 +1780,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已关闭 %1$lld 项，重新打开 %2$lld 项。"
-          }
-        }
-      }
-    },
-    "%lld turned off, %lld turned on from the preset" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld turned off, %2$lld turned on from the preset"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "プリセットから %1$lld 件をオフ、%2$lld 件をオン"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "프리셋에서 %1$lld개 끔, %2$lld개 켬"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "So với cấu hình sẵn: tắt %1$lld, bật %2$lld"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "相对预设关闭 %1$lld 个，启用 %2$lld 个"
           }
         }
       }
@@ -1784,40 +1852,6 @@
         }
       }
     },
-    "A forwarded port listens on this Mac only, unless it is reachable from other devices." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A forwarded port listens on this Mac only, unless it is reachable from other devices."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "転送したポートは、ほかのデバイスからのアクセスを許可しない限り、この Mac 上でのみ待ち受けます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다른 기기에서 접근 가능으로 설정하지 않으면 전달된 포트는 이 Mac에서만 수신합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cổng được chuyển tiếp chỉ lắng nghe trên máy Mac này, trừ khi cho phép thiết bị khác truy cập."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "转发的端口只在这台 Mac 上监听，除非允许其他设备访问。"
-          }
-        }
-      }
-    },
     "A machine with this name already exists." : {
       "localizations" : {
         "en" : {
@@ -1883,34 +1917,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "如果没有模板，会在 %@ 中构建模板，无界面完成一次设置，然后存储到“模板”中。"
-          }
-        }
-      }
-    },
-    "A phone with these services off cannot pair an Apple Watch." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭这些服务后，iPhone 将无法与 Apple Watch 配对。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "これらのサービスがオフの iPhone は Apple Watch とペアリングできません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 서비스를 끈 iPhone은 Apple Watch와 페어링할 수 없습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Khi tắt các dịch vụ này, iPhone không thể ghép đôi với Apple Watch."
           }
         }
       }
@@ -2017,34 +2023,6 @@
         }
       }
     },
-    "A watch boots the cloudOS kernel rebuilt with its own kexts: it is staged as you, and the helper links it as root." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple Watch 启动的是用其自身 kext 重新构建的 cloudOS 内核：内核以你的身份暂存，再由 Helper 以 root 身份链接。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple Watch は、独自の kext で再構築した cloudOS カーネルで起動します。カーネルは現在のユーザとしてステージングされ、ヘルパーが root としてリンクします。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple Watch는 자체 kext로 다시 빌드한 cloudOS 커널로 부팅합니다. 커널은 현재 사용자 권한으로 준비되고, 권한 있는 도우미가 root로 링크합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple Watch khởi động kernel cloudOS được dựng lại với các kext của chính nó: kernel được chuẩn bị dưới tài khoản của bạn, và trình trợ giúp liên kết nó với quyền root."
-          }
-        }
-      }
-    },
     "About %@" : {
       "localizations" : {
         "en" : {
@@ -2079,36 +2057,36 @@
         }
       }
     },
-    "About 140 launch daemons a research machine rarely needs, Apple Account's among them." : {
+    "About This Option" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "About 140 launch daemons a research machine rarely needs, Apple Account's among them."
+            "value" : "About This Option"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "研究用マシンではほとんど使わない約 140 の launch デーモンで、Apple アカウント関連のものも含みます。"
+            "value" : "このオプションについて"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "연구용 머신에 거의 필요 없는 약 140개의 launch 데몬이며, Apple 계정 관련 데몬도 포함됩니다."
+            "value" : "이 옵션에 관하여"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Khoảng 140 launch daemon mà máy nghiên cứu hiếm khi cần, gồm cả các daemon của Tài khoản Apple."
+            "value" : "Giới thiệu về tùy chọn này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "研究用虚拟机很少用到的约 140 个 launch 守护进程，包括 Apple 账户相关的服务。"
+            "value" : "关于此选项"
           }
         }
       }
@@ -2589,36 +2567,36 @@
         }
       }
     },
-    "Also deletes the AirPods pairing assets, watch faces and the language data of languages not kept, about 1.2 GB. It cannot be undone: the trim is part of the template." : {
+    "Also deletes AirPods pairing assets, watch faces and the data of languages not kept, about 1.2 GB. This cannot be undone." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Also deletes the AirPods pairing assets, watch faces and the language data of languages not kept, about 1.2 GB. It cannot be undone: the trim is part of the template."
+            "value" : "Also deletes AirPods pairing assets, watch faces and the data of languages not kept, about 1.2 GB. This cannot be undone."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "さらに AirPods のペアリング用アセット、文字盤、保持しない言語の言語データも削除します（約 1.2 GB）。元に戻せません。削減はテンプレートの一部です。"
+            "value" : "さらに AirPods のペアリング用アセット、文字盤、保持しない言語のデータも削除します（約 1.2 GB）。元に戻せません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AirPods 페어링 에셋, 시계 페이스, 유지하지 않는 언어의 언어 데이터도 삭제합니다(약 1.2GB). 되돌릴 수 없습니다. 정리는 템플릿의 일부입니다."
+            "value" : "AirPods 페어링 에셋, 시계 페이스, 유지하지 않는 언어의 데이터도 삭제합니다(약 1.2GB). 되돌릴 수 없습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Xóa thêm tài nguyên ghép đôi AirPods, mặt đồng hồ và dữ liệu ngôn ngữ của các ngôn ngữ không giữ lại, khoảng 1,2 GB. Không thể hoàn tác: phần cắt giảm là một phần của mẫu."
+            "value" : "Xóa thêm tài nguyên ghép đôi AirPods, mặt đồng hồ và dữ liệu của các ngôn ngữ không giữ lại, khoảng 1,2 GB. Không thể hoàn tác."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "还会删除 AirPods 配对资源、表盘以及未保留语言的语言数据，约 1.2 GB。此操作无法撤销：裁剪结果已写入模板。"
+            "value" : "还会删除 AirPods 配对资源、表盘以及未保留语言的数据，约 1.2 GB。此操作无法撤销。"
           }
         }
       }
@@ -2761,6 +2739,40 @@
         }
       }
     },
+    "Any private subnet works." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Any private subnet works."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任意のプライベートサブネットを使用できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "어떤 사설 서브넷이든 사용할 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Có thể dùng bất kỳ mạng con riêng nào."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可以使用任意私有子网。"
+          }
+        }
+      }
+    },
     "App" : {
       "localizations" : {
         "en" : {
@@ -2897,40 +2909,6 @@
         }
       }
     },
-    "Apple TV and HomePod are restored on their own, with keys of their own. Templates are made for iPhone and iPad." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple TV and HomePod are restored on their own,  with keys of their own. Templates are made for iPhone and iPad."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple TV と HomePod は独自のキーで個別に復元されます。テンプレートは iPhone と iPad 用です。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple TV와 HomePod는 자체 키로 개별 복원됩니다. 템플릿은 iPhone과 iPad용입니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple TV và HomePod được khôi phục riêng,  với khóa của riêng chúng. Mẫu dành cho iPhone và iPad."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple TV 和 HomePod 单独恢复，使用各自的密钥。模板只用于 iPhone 和 iPad。"
-          }
-        }
-      }
-    },
     "Apple TV and HomePod keep every file, service and app." : {
       "localizations" : {
         "en" : {
@@ -2965,6 +2943,40 @@
         }
       }
     },
+    "Apple TV takes the bootstrap without its packages." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV takes the bootstrap without its packages."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV にはパッケージなしでブートストラップのみを導入します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV에는 패키지 없이 부트스트랩만 설치합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV chỉ nhận bootstrap mà không có các gói của nó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV 只安装引导环境，不安装其软件包。"
+          }
+        }
+      }
+    },
     "Apple Watch" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2993,36 +3005,36 @@
         }
       }
     },
-    "Applied when the machine is installed" : {
+    "Applied" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Applied when the machine is installed"
+            "value" : "Applied"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "マシンのインストール時に適用されます"
+            "value" : "適用済み"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "머신을 설치할 때 적용됨"
+            "value" : "적용됨"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Được áp dụng khi cài máy ảo"
+            "value" : "Đã áp dụng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在安装虚拟机时应用"
+            "value" : "已应用"
           }
         }
       }
@@ -3159,6 +3171,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "应用到客户机"
+          }
+        }
+      }
+    },
+    "Applying guest patches…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applying guest patches…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストのパッチを適用中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 패치 적용 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang áp dụng bản vá…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在应用客户机补丁…"
           }
         }
       }
@@ -3333,40 +3379,6 @@
         }
       }
     },
-    "Boot chain: ^[%lld patch](inflect: true) (TXM, device tree, LLB) not applied; only a restore applies them, which erases the data. Run `vphone-cli fw patches %@` for each." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Boot chain: ^[%lld patch](inflect: true) (TXM, device tree, LLB) not applied; only a restore applies them, which erases the data. Run `vphone-cli fw patches %@` for each."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "起動チェーン：未反映 %lld 件（TXM・デバイスツリー・LLB）。復元でのみ反映され、復元するとデータは消去されます。各手順は `vphone-cli fw patches %@` で確認してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "부트 체인: 미반영 %lld개(TXM, 디바이스 트리, LLB). 복원으로만 반영되며 복원하면 데이터가 지워집니다. 각 단계는 `vphone-cli fw patches %@`로 확인하세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chuỗi khởi động: %lld bản vá (TXM, cây thiết bị, LLB) chưa áp dụng; chỉ khôi phục mới áp dụng, việc này xoá dữ liệu. Chạy `vphone-cli fw patches %@` để xem từng bước."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启动链：%lld 个补丁（TXM、设备树、LLB）未应用；只有重新恢复才会生效，而恢复会清除数据。运行 `vphone-cli fw patches %@` 查看各自步骤。"
-          }
-        }
-      }
-    },
     "Boot into DFU" : {
       "localizations" : {
         "en" : {
@@ -3397,6 +3409,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以 DFU 模式启动"
+          }
+        }
+      }
+    },
+    "Booting into DFU…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Booting into DFU…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DFU モードで起動中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DFU 모드로 부팅 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang khởi động vào DFU…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在以 DFU 模式启动…"
           }
         }
       }
@@ -3538,6 +3584,40 @@
         }
       }
     },
+    "Camera and Phone are never removed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Camera and Phone are never removed."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カメラと電話は削除しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "카메라와 전화는 제거되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Camera và Điện thoại không bao giờ bị gỡ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相机和电话始终保留。"
+          }
+        }
+      }
+    },
     "Check Signature" : {
       "localizations" : {
         "en" : {
@@ -3606,6 +3686,40 @@
         }
       }
     },
+    "Cloned from template %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloned from template %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレート %@ から複製しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿 %@에서 복제했습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhân bản từ mẫu %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从模板 %@ 克隆。"
+          }
+        }
+      }
+    },
     "Connect" : {
       "localizations" : {
         "en" : {
@@ -3640,70 +3754,70 @@
         }
       }
     },
-    "Connect %@ to This Mac" : {
+    "Connect %@ over USB" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connect %@ to This Mac"
+            "value" : "Connect %@ over USB"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ をこの Mac に接続"
+            "value" : "%@ を USB で接続"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@을(를) 이 Mac에 연결"
+            "value" : "%@을(를) USB로 연결"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kết nối %@ với máy Mac này"
+            "value" : "Kết nối %@ qua USB"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将 %@ 连接到此 Mac"
+            "value" : "通过 USB 连接 %@"
           }
         }
       }
     },
-    "Connect to This Mac" : {
+    "Connect over USB" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connect to This Mac"
+            "value" : "Connect over USB"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この Mac に接続"
+            "value" : "USB で接続"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 Mac에 연결"
+            "value" : "USB로 연결"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kết nối với máy Mac này"
+            "value" : "Kết nối qua USB"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "连接到此 Mac"
+            "value" : "通过 USB 连接"
           }
         }
       }
@@ -4873,40 +4987,6 @@
         }
       }
     },
-    "Cloned from template %@, which machines with these options share." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cloned from template %@, which machines with these options share."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "テンプレート %@ から複製しました。同じオプションのマシンはこのテンプレートを共有します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "템플릿 %@에서 복제했습니다. 같은 옵션의 머신은 이 템플릿을 공유합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nhân bản từ mẫu %@, mẫu mà các máy ảo cùng tùy chọn dùng chung."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从模板 %@ 克隆，使用相同选项的虚拟机共享此模板。"
-          }
-        }
-      }
-    },
     "Clone…" : {
       "localizations" : {
         "en" : {
@@ -5724,40 +5804,6 @@
         }
       }
     },
-    "Created" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Created"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作成済み"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "생성됨"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã tạo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已创建"
-          }
-        }
-      }
-    },
     "Created %@" : {
       "localizations" : {
         "en" : {
@@ -6066,6 +6112,74 @@
         }
       }
     },
+    "Creating from template…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creating from template…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレートから作成中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿에서 생성 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang tạo máy ảo từ mẫu…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在从模板创建虚拟机…"
+          }
+        }
+      }
+    },
+    "Creating machine…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creating machine…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンを作成中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신 생성 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang tạo máy ảo…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在创建虚拟机…"
+          }
+        }
+      }
+    },
     "Creating: %@" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -6097,74 +6211,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在创建：%@"
-          }
-        }
-      }
-    },
-    "Creation continues if you close this window." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Creation continues if you close this window."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このウインドウを閉じても作成は続行されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 윈도우를 닫아도 생성은 계속됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quá trình tạo vẫn tiếp tục nếu bạn đóng cửa sổ này."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭此窗口后，创建仍会继续。"
-          }
-        }
-      }
-    },
-    "Creation stopped" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Creation stopped"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作成が停止しました"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "생성이 중지됨"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã dừng tạo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "创建已停止"
           }
         }
       }
@@ -6271,6 +6317,74 @@
         }
       }
     },
+    "Custom firmware installed in %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom firmware installed in %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カスタムファームウェアを %@ でインストールしました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커스텀 펌웨어를 %@ 만에 설치했습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cài firmware tùy chỉnh trong %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义固件已安装，用时 %@。"
+          }
+        }
+      }
+    },
+    "Custom firmware installed with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom firmware installed with %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カスタムファームウェアをインストールしました（%@）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커스텀 펌웨어를 설치했습니다(%@)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cài firmware tùy chỉnh, có %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义固件已安装，有 %@。"
+          }
+        }
+      }
+    },
     "Cut" : {
       "localizations" : {
         "en" : {
@@ -6301,6 +6415,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "剪切"
+          }
+        }
+      }
+    },
+    "Deletes the software update ramdisk and baseband firmware, about 0.4 GB. This cannot be undone." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deletes the software update ramdisk and baseband firmware, about 0.4 GB. This cannot be undone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ソフトウェア・アップデート用の RAM ディスクとベースバンドファームウェアを削除します（約 0.4 GB）。元に戻せません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "소프트웨어 업데이트 램디스크와 베이스밴드 펌웨어를 삭제합니다(약 0.4GB). 되돌릴 수 없습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa ramdisk cập nhật phần mềm và firmware baseband, khoảng 0,4 GB. Không thể hoàn tác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除软件更新内存盘和基带固件，约 0.4 GB。此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "Deleting the machine frees %@, once no local Time Machine snapshot keeps it; its template or clones hold the rest." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleting the machine frees %@, once no local Time Machine snapshot keeps it; its template or clones hold the rest."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このマシンを削除すると、ローカルの Time Machine スナップショットが保持しなくなった時点で %@ が解放されます。残りはテンプレートまたは複製が保持しています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 머신을 삭제하면 로컬 Time Machine 스냅샷이 더 이상 보관하지 않을 때 %@가 확보됩니다. 나머지는 템플릿 또는 복제본이 차지합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa máy ảo này sẽ giải phóng %@, khi không còn bản chụp Time Machine cục bộ nào giữ phần đó; phần còn lại do mẫu hoặc các bản nhân bản giữ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除这台虚拟机可释放 %@（需待本地“时间机器”快照不再保留它），其余部分由模板或克隆占用。"
+          }
+        }
+      }
+    },
+    "Details…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Details…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詳細…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세부사항…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chi tiết…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "详细信息…"
           }
         }
       }
@@ -6373,70 +6589,70 @@
         }
       }
     },
-    "Disconnect every machine from this Mac first" : {
+    "Disconnect USB" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disconnect every machine from this Mac first"
+            "value" : "Disconnect USB"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "先にすべてのマシンをこの Mac から接続解除してください"
+            "value" : "USB 接続を解除"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "먼저 이 Mac에서 모든 머신의 연결을 해제하십시오"
+            "value" : "USB 연결 해제"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trước tiên hãy ngắt kết nối mọi máy ảo khỏi máy Mac này"
+            "value" : "Ngắt kết nối USB"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请先断开所有虚拟机与此 Mac 的连接"
+            "value" : "断开 USB 连接"
           }
         }
       }
     },
-    "Disconnect from This Mac" : {
+    "Disconnect USB on every machine first" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disconnect from This Mac"
+            "value" : "Disconnect USB on every machine first"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この Mac から接続解除"
+            "value" : "先にすべてのマシンの USB 接続を解除してください"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 Mac에서 연결 해제"
+            "value" : "먼저 모든 머신의 USB 연결을 해제하십시오"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ngắt kết nối khỏi máy Mac này"
+            "value" : "Trước tiên hãy ngắt kết nối USB của mọi máy ảo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "断开与此 Mac 的连接"
+            "value" : "请先断开所有虚拟机的 USB 连接"
           }
         }
       }
@@ -7121,40 +7337,6 @@
         }
       }
     },
-    "Deletes the software update ramdisk and baseband firmware, about 0.4 GB. It cannot be undone: the trim is part of the template." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deletes the software update ramdisk and baseband firmware, about 0.4 GB. It cannot be undone: the trim is part of the template."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ソフトウェア・アップデート用の RAM ディスクとベースバンドファームウェアを削除します（約 0.4 GB）。元に戻せません。削減はテンプレートの一部です。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "소프트웨어 업데이트 램디스크와 베이스밴드 펌웨어를 삭제합니다(약 0.4GB). 되돌릴 수 없습니다. 정리는 템플릿의 일부입니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Xóa ramdisk cập nhật phần mềm và firmware baseband, khoảng 0,4 GB. Không thể hoàn tác: phần cắt giảm là một phần của mẫu."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "删除软件更新内存盘和基带固件，约 0.4 GB。此操作无法撤销：裁剪结果已写入模板。"
-          }
-        }
-      }
-    },
     "Delete…" : {
       "localizations" : {
         "en" : {
@@ -7389,40 +7571,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设备"
-          }
-        }
-      }
-    },
-    "Differs from the preset: %lld off, %lld on." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Differs from the preset: %1$lld off, %2$lld on."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "プリセットとの差分：%1$lld 件オフ、%2$lld 件オン。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "프리셋과 다름: %1$lld개 끔, %2$lld개 켬."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Khác cấu hình sẵn: tắt %1$lld, bật %2$lld."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "与预设不同：关闭 %1$lld 个，启用 %2$lld 个。"
           }
         }
       }
@@ -7729,40 +7877,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已下载的固件…"
-          }
-        }
-      }
-    },
-    "Each machine can turn services back on and restore apps in Guest System." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Each machine can turn services back on and restore apps in Guest System."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "各マシンは「ゲストシステム」でサービスをオンに戻し、App を復元できます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "각 머신은 게스트 시스템에서 서비스를 다시 켜고 앱을 복원할 수 있습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mỗi máy ảo có thể bật lại dịch vụ và khôi phục ứng dụng trong Hệ thống máy khách."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每台虚拟机都可以在“客户机系统”中重新打开服务、恢复 App。"
           }
         }
       }
@@ -8607,6 +8721,40 @@
         }
       }
     },
+    "Finding template…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finding template…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレートを検索中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿 찾는 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang tìm mẫu…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在查找模板…"
+          }
+        }
+      }
+    },
     "Firmware" : {
       "localizations" : {
         "en" : {
@@ -9015,6 +9163,40 @@
         }
       }
     },
+    "Guest" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guest"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲスト"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy khách"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机"
+          }
+        }
+      }
+    },
     "Guest Environment" : {
       "localizations" : {
         "en" : {
@@ -9152,6 +9334,40 @@
         }
       }
     },
+    "Guest System turns services back on and restores apps." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guest System turns services back on and restores apps."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「ゲストシステム」でサービスをオンに戻し、App を復元できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 시스템에서 서비스를 다시 켜고 앱을 복원할 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Có thể bật lại dịch vụ và khôi phục ứng dụng trong Hệ thống máy khách."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "之后可在“客户机系统”中重新打开服务、恢复 App。"
+          }
+        }
+      }
+    },
     "Guest System…" : {
       "localizations" : {
         "en" : {
@@ -9186,36 +9402,70 @@
         }
       }
     },
-    "Guest patch changes are applied to this machine after it is cloned. The template keeps the preset’s, so machines that do not change them share it." : {
+    "Guest environment updated in %@." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Guest patch changes are applied to this machine after it is cloned. The template keeps the preset’s, so machines that do not change them share it."
+            "value" : "Guest environment updated in %@."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲストのパッチの変更は、複製後にこのマシンへ適用します。テンプレートはプリセットのままなので、変更しないマシンと共有されます。"
+            "value" : "ゲスト環境を %@ で更新しました。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "게스트 패치 변경은 복제한 뒤 이 머신에 적용합니다. 템플릿은 프리셋 그대로 유지되므로 변경하지 않는 머신과 공유됩니다."
+            "value" : "게스트 환경을 %@ 만에 업데이트했습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Các thay đổi bản vá máy khách được áp dụng cho máy này sau khi nhân bản. Mẫu giữ nguyên theo cấu hình sẵn, nên các máy không thay đổi chúng dùng chung mẫu này."
+            "value" : "Đã cập nhật môi trường máy khách trong %@."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "客户机补丁更改将在克隆后应用到此虚拟机。模板保留预设的补丁配置，以便未修改补丁的虚拟机共享该模板。"
+            "value" : "客户机环境已更新，用时 %@。"
+          }
+        }
+      }
+    },
+    "Guest environment updated with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guest environment updated with %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲスト環境を更新しました（%@）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 환경을 업데이트했습니다(%@)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cập nhật môi trường, có %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机环境已更新，有 %@。"
           }
         }
       }
@@ -9765,40 +10015,6 @@
         }
       }
     },
-    "If the guest asks whether to trust this Mac, unlock it and tap Trust." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "If the guest asks whether to trust this Mac, unlock it and tap Trust."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゲストがこの Mac を信頼するか確認してきたら、ロックを解除して「信頼」をタップしてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "게스트에서 이 Mac을 신뢰할지 물으면 게스트의 잠금을 해제하고 ‘신뢰’를 탭하십시오."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nếu máy khách hỏi có tin cậy máy Mac này không, hãy mở khóa máy khách rồi chạm vào Tin cậy."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "如果客户机询问是否信任此 Mac，请解锁客户机并轻点“信任”。"
-          }
-        }
-      }
-    },
     "IPv4 Address" : {
       "localizations" : {
         "en" : {
@@ -9863,6 +10079,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "身份"
+          }
+        }
+      }
+    },
+    "If the guest asks, unlock it and tap Trust." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If the guest asks, unlock it and tap Trust."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストに確認が出たら、ロックを解除して「信頼」をタップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트가 물으면 잠금을 해제하고 ‘신뢰’를 탭하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nếu máy khách hỏi, hãy mở khóa rồi chạm Tin cậy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果客户机询问，请解锁并轻点“信任”。"
           }
         }
       }
@@ -10753,6 +11003,108 @@
         }
       }
     },
+    "Installing CFW…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installing CFW…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CFW をインストール中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커스텀 펌웨어 설치 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang cài đặt CFW…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在安装自定义固件…"
+          }
+        }
+      }
+    },
+    "Installing bootstrap packages…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installing bootstrap packages…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "付属パッケージを導入中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "부트스트랩 패키지 설치 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang cài đặt gói bootstrap…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在安装引导环境软件包…"
+          }
+        }
+      }
+    },
+    "Installing bootstrap…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installing bootstrap…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブートストラップを導入中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "부트스트랩 설치 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang cài đặt bootstrap…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在安装引导环境…"
+          }
+        }
+      }
+    },
     "Installing custom firmware…" : {
       "localizations" : {
         "en" : {
@@ -10957,70 +11309,36 @@
         }
       }
     },
-    "Irisin's Apple TV package has no irisin-cli, so this guest takes the bootstrap without its packages." : {
+    "Irisin cannot be installed with the %@ preset." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Irisin's Apple TV package has no irisin-cli, so this guest takes the bootstrap without its packages."
+            "value" : "Irisin cannot be installed with the %@ preset."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Irisin の Apple TV 版パッケージには irisin-cli が含まれないため、このゲストはパッケージなしでブートストラップのみを導入します。"
+            "value" : "%@ プリセットでは Irisin をインストールできません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Irisin의 Apple TV 패키지에는 irisin-cli가 없으므로 이 게스트는 패키지 없이 부트스트랩만 설치합니다."
+            "value" : "%@ 프리셋에서는 Irisin을 설치할 수 없습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gói Apple TV của Irisin không có irisin-cli, nên máy khách này chỉ nhận bootstrap mà không có các gói của nó."
+            "value" : "Không thể cài đặt Irisin với cấu hình sẵn %@."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Irisin 的 Apple TV 软件包不含 irisin-cli，因此该客户机只安装引导环境，不安装其软件包。"
-          }
-        }
-      }
-    },
-    "It continues if you close this window." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It continues if you close this window."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このウインドウを閉じても処理は続行されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 윈도우를 닫아도 작업은 계속됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tác vụ vẫn tiếp tục nếu bạn đóng cửa sổ này."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭此窗口后，操作仍会继续。"
+            "value" : "使用“%@”预设时无法安装 Irisin。"
           }
         }
       }
@@ -11259,6 +11577,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保留的语言"
+          }
+        }
+      }
+    },
+    "Kernel" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kernel"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カーネル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커널"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kernel"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核"
+          }
+        }
+      }
+    },
+    "Kernel updated in %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kernel updated in %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カーネルを %@ で更新しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커널을 %@ 만에 업데이트했습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cập nhật kernel trong %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核已更新，用时 %@。"
+          }
+        }
+      }
+    },
+    "Kernel updated with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kernel updated with %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カーネルを更新しました（%@）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커널을 업데이트했습니다(%@)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã cập nhật kernel, có %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核已更新，有 %@。"
           }
         }
       }
@@ -11531,40 +11951,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "与 NAT 相同，还可以让客户机的 TCP 流量经过 Mac 上的 SOCKS5 代理。"
-          }
-        }
-      }
-    },
-    "Loading firmware catalog…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Loading firmware catalog…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファームウェアカタログを読み込み中…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "펌웨어 카탈로그 불러오는 중…"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đang tải danh mục firmware…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在载入固件目录…"
           }
         }
       }
@@ -11977,70 +12363,70 @@
         }
       }
     },
-    "Machines from one template share its SEP root secret and Data volume keys. Turn this off for a machine that needs keys of its own." : {
+    "Machines from one template share its SEP root secret and Data volume keys." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Machines from one template share its SEP root secret and Data volume keys. Turn this off for a machine that needs keys of its own."
+            "value" : "Machines from one template share its SEP root secret and Data volume keys."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "同じテンプレートから作成したマシンは、SEP のルートシークレットと Data ボリュームの鍵を共有します。独自の鍵が必要なマシンではオフにしてください。"
+            "value" : "同じテンプレートから作成したマシンは、SEP のルートシークレットと Data ボリュームの鍵を共有します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "같은 템플릿에서 만든 머신은 SEP 루트 시크릿과 Data 볼륨 키를 공유합니다. 고유한 키가 필요한 머신에서는 끄십시오."
+            "value" : "같은 템플릿에서 만든 머신은 SEP 루트 시크릿과 Data 볼륨 키를 공유합니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Các máy ảo từ cùng một mẫu dùng chung bí mật gốc SEP và khóa ổ Data. Hãy tắt mục này cho máy ảo cần khóa riêng."
+            "value" : "Các máy ảo từ cùng một mẫu dùng chung bí mật gốc SEP và khóa ổ Data."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从同一模板创建的虚拟机共享 SEP 根密钥和 Data 宗卷密钥。需要独立密钥的虚拟机请关闭此项。"
+            "value" : "从同一模板创建的虚拟机共享 SEP 根密钥和 Data 宗卷密钥。"
           }
         }
       }
     },
-    "Machines from this template need neither IPSW. A machine with other options downloads them again." : {
+    "Machines from this template do not need its IPSWs (%@)." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Machines from this template need neither IPSW. A machine with other options downloads them again."
+            "value" : "Machines from this template do not need its IPSWs (%@)."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このテンプレートから作成するマシンには、どちらの IPSW も不要です。別のオプションのマシンでは再度ダウンロードします。"
+            "value" : "このテンプレートから作成するマシンに、元の IPSW（%@）は不要です。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 템플릿에서 만드는 머신에는 두 IPSW 모두 필요하지 않습니다. 다른 옵션의 머신은 다시 다운로드합니다."
+            "value" : "이 템플릿에서 만드는 머신에는 원본 IPSW(%@)가 필요하지 않습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Máy ảo tạo từ mẫu này không cần IPSW nào. Máy ảo có tùy chọn khác sẽ tải lại chúng."
+            "value" : "Máy ảo tạo từ mẫu này không cần các IPSW của mẫu (%@)."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从此模板创建的虚拟机不需要这两个 IPSW。使用其他选项的虚拟机会重新下载。"
+            "value" : "从此模板创建的虚拟机不需要它的 IPSW（%@）。"
           }
         }
       }
@@ -12109,6 +12495,1434 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 中的虚拟机从模板创建、克隆和创建快照都会更慢，因为每次复制都会写入整个磁盘而不是共享，占用的空间也会多得多。"
+          }
+        }
+      }
+    },
+    "No Port Forwards" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Port Forwards"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ポートフォワードなし"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "포트 포워드 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có chuyển tiếp cổng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有端口转发"
+          }
+        }
+      }
+    },
+    "Not needed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not needed"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不要"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "필요 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không cần"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不需要"
+          }
+        }
+      }
+    },
+    "Off" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "끔"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tắt"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        }
+      }
+    },
+    "Off, only this Mac can reach the port; on, every device on its network can." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off, only this Mac can reach the port; on, every device on its network can."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフではこの Mac だけが、オンでは同じネットワーク上のすべてのデバイスがポートにアクセスできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "끄면 이 Mac만, 켜면 같은 네트워크의 모든 기기가 포트에 접근할 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi tắt, chỉ máy Mac này truy cập được cổng; khi bật, mọi thiết bị trong cùng mạng đều truy cập được."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭时只有这台 Mac 能访问该端口；打开后，同一网络中的所有设备都能访问。"
+          }
+        }
+      }
+    },
+    "Patching boot chain…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Patching boot chain…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブートチェーンにパッチを適用中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "부트 체인 패치 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang vá chuỗi khởi động…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在修补启动链…"
+          }
+        }
+      }
+    },
+    "Port Forwards" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Port Forwards"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ポートフォワード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "포트 포워드"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuyển tiếp cổng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端口转发"
+          }
+        }
+      }
+    },
+    "Preparing firmware…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing firmware…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファームウェア準備中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "펌웨어 준비 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuẩn bị firmware…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备固件…"
+          }
+        }
+      }
+    },
+    "Preset Options" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preset Options"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリセットのオプション"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프리셋 옵션"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tùy chọn của cấu hình sẵn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设选项"
+          }
+        }
+      }
+    },
+    "Remove the app Launchpad installed to connect machines over USB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove the app Launchpad installed to connect machines over USB"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンを USB で接続するために Launchpad がインストールした App を削除します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신을 USB로 연결하기 위해 Launchpad가 설치한 앱을 제거합니다"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa ứng dụng mà Launchpad đã cài để kết nối máy ảo qua USB"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 Launchpad 为通过 USB 连接虚拟机而安装的 App"
+          }
+        }
+      }
+    },
+    "Restoring…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restoring…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang khôi phục…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在恢复…"
+          }
+        }
+      }
+    },
+    "Running since %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running since %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中（%@ に開始）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 중(%@에 시작)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chạy từ %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行中，%@ 启动"
+          }
+        }
+      }
+    },
+    "Saved as template %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved as template %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレート %@ として保存しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿 %@(으)로 저장했습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã lưu thành mẫu %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已存储为模板 %@。"
+          }
+        }
+      }
+    },
+    "Saving template…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saving template…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレートを保存中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿 저장 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang lưu mẫu…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在存储模板…"
+          }
+        }
+      }
+    },
+    "Service trimming needs iOS 26 or iOS 27 and is skipped on other versions." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Service trimming needs iOS 26 or iOS 27 and is skipped on other versions."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サービスの削減には iOS 26 または iOS 27 が必要で、ほかのバージョンでは省略されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서비스 정리에는 iOS 26 또는 iOS 27이 필요하며 다른 버전에서는 건너뜁니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Việc cắt giảm dịch vụ cần iOS 26 hoặc iOS 27 và bị bỏ qua trên các phiên bản khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务裁剪需要 iOS 26 或 iOS 27，在其他版本上会跳过。"
+          }
+        }
+      }
+    },
+    "Setting up and slimming…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setting up and slimming…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セットアップと精簡を実行中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 설정 및 슬림화 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang thiết lập và tinh gọn…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在设置并精简系统…"
+          }
+        }
+      }
+    },
+    "Show Creation Steps" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Creation Steps"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作成手順を表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "생성 단계 보기"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị các bước tạo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示创建步骤"
+          }
+        }
+      }
+    },
+    "Show Maintenance Log" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Maintenance Log"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メンテナンスログを表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "유지 관리 로그 보기"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị nhật ký bảo trì"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示维护日志"
+          }
+        }
+      }
+    },
+    "Some of these patches are applied only by a restore, which erases the data." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some of these patches are applied only by a restore, which erases the data."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のパッチは復元でのみ適用され、復元するとデータは消去されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 패치는 복원으로만 적용되며, 복원하면 데이터가 지워집니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một số bản vá này chỉ được áp dụng khi khôi phục, và việc đó xóa dữ liệu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中部分补丁只能通过恢复来应用，恢复会抹掉数据。"
+          }
+        }
+      }
+    },
+    "Starting for the first time…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starting for the first time…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "初回起動中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "첫 부팅 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang khởi động lần đầu…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在首次启动…"
+          }
+        }
+      }
+    },
+    "Stopping machine…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopping machine…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンを停止中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신 중지 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang dừng máy ảo…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在停止虚拟机…"
+          }
+        }
+      }
+    },
+    "Stopping removes what was unpacked." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopping removes what was unpacked."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止すると、展開済みの内容は削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중지하면 이미 압축을 푼 내용이 제거됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi dừng, những gì đã giải nén sẽ bị xóa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止后，已解压的内容会被移除。"
+          }
+        }
+      }
+    },
+    "System" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システム"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hệ thống"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统"
+          }
+        }
+      }
+    },
+    "Templates are made for iPhone and iPad." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Templates are made for iPhone and iPad."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレートは iPhone と iPad 用です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿은 iPhone과 iPad용입니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mẫu dành cho iPhone và iPad."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模板只用于 iPhone 和 iPad。"
+          }
+        }
+      }
+    },
+    "The Minimal preset does not use a template." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Minimal preset does not use a template."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimal プリセットはテンプレートを使用しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimal 프리셋은 템플릿을 사용하지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cấu hình sẵn Minimal không dùng mẫu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimal 预设不使用模板。"
+          }
+        }
+      }
+    },
+    "The boot chain stays at this version; the rest can be changed later." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The boot chain stays at this version; the rest can be changed later."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブートチェーンはこのバージョンのままです。ほかは後から変更できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "부트 체인은 이 버전으로 유지되며, 나머지는 나중에 변경할 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuỗi khởi động giữ nguyên phiên bản này; phần còn lại có thể thay đổi sau."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动链会一直保持此版本，其余部分之后可以更改。"
+          }
+        }
+      }
+    },
+    "The kernelcache is rebuilt for this firmware, which asks for administrator access once." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The kernelcache is rebuilt for this firmware, which asks for administrator access once."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファームウェア用に kernelcache を再構築するため、管理者権限が一度求められます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 펌웨어용으로 kernelcache를 다시 빌드하며, 이때 관리자 권한을 한 번 요청합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kernelcache được dựng lại cho firmware này, việc này yêu cầu quyền quản trị viên một lần."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会为此固件重新构建 kernelcache，需要请求一次管理员权限。"
+          }
+        }
+      }
+    },
+    "The machine did not finish starting; vphoned did not answer. See the machine's console log." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The machine did not finish starting; vphoned did not answer. See the machine's console log."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンの起動が完了せず、vphoned が応答しませんでした。マシンのコンソールログを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신이 시작을 완료하지 않았고 vphoned가 응답하지 않았습니다. 머신의 콘솔 로그를 확인하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy ảo không khởi động xong; vphoned không phản hồi. Hãy xem nhật ký bảng điều khiển của máy ảo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机未完成启动，vphoned 没有响应。请查看该虚拟机的控制台日志。"
+          }
+        }
+      }
+    },
+    "The machine was created." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The machine was created."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンを作成しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신을 생성했습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã tạo máy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机已创建。"
+          }
+        }
+      }
+    },
+    "There is no template for this firmware yet, so one is built first." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no template for this firmware yet, so one is built first."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファームウェアのテンプレートはまだないため、最初に作成します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 펌웨어의 템플릿이 아직 없으므로 먼저 하나를 만듭니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa có mẫu cho firmware này, nên một mẫu sẽ được dựng trước."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此固件还没有模板，会先构建一个。"
+          }
+        }
+      }
+    },
+    "There is no template for this firmware yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no template for this firmware yet."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファームウェアのテンプレートはまだありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 펌웨어의 템플릿이 아직 없습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa có mẫu cho firmware này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此固件还没有模板。"
+          }
+        }
+      }
+    },
+    "This preset has no options" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This preset has no options"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプリセットにオプションはありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프리셋에는 옵션이 없습니다"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cấu hình sẵn này không có tùy chọn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此预设没有选项"
+          }
+        }
+      }
+    },
+    "To use the location, apps in the guest also need Location Services turned on there." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To use the location, apps in the guest also need Location Services turned on there."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストの App が位置情報を使うには、ゲスト側で位置情報サービスをオンにする必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트의 앱이 위치를 사용하려면 게스트에서 위치 서비스도 켜야 합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Để dùng vị trí, ứng dụng trên máy khách còn cần bật Dịch vụ định vị trên đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "客户机中的 App 要使用位置，还需要在客户机中打开定位服务。"
+          }
+        }
+      }
+    },
+    "Trimming system files…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trimming system files…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システムファイルを削減中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 파일 정리 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang cắt giảm tệp hệ thống…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在裁剪系统文件…"
+          }
+        }
+      }
+    },
+    "Turns off about 140 services, Apple Account and Apple Watch pairing among them." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turns off about 140 services, Apple Account and Apple Watch pairing among them."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple アカウントや Apple Watch のペアリングなど、約 140 のサービスをオフにします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple 계정과 Apple Watch 페어링을 포함해 약 140개 서비스를 끕니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tắt khoảng 140 dịch vụ, gồm cả Tài khoản Apple và ghép đôi Apple Watch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭约 140 项服务，包括 Apple 账户和 Apple Watch 配对。"
+          }
+        }
+      }
+    },
+    "USB Connection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB Connection"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB 接続"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB 연결"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối USB"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB 连接"
+          }
+        }
+      }
+    },
+    "Unable to Connect %@ over USB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to Connect %@ over USB"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を USB で接続できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@을(를) USB로 연결할 수 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể kết nối %@ qua USB"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法通过 USB 连接 %@"
+          }
+        }
+      }
+    },
+    "Updating environment…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updating environment…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲスト環境を更新中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 환경 업데이트 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cập nhật môi trường…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在更新客户机环境…"
+          }
+        }
+      }
+    },
+    "Updating guest environment…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updating guest environment…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲスト環境を更新中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 환경 업데이트 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang cập nhật môi trường máy khách…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在更新客户机环境…"
+          }
+        }
+      }
+    },
+    "Waiting for DFU…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for DFU…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DFU を待機中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DFU 대기 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chờ DFU…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待 DFU…"
+          }
+        }
+      }
+    },
+    "While the machine runs, the guest gets this Mac's location as a simulated location. macOS asks for permission the first time. Apps in the guest also need Location Services turned on in the guest's Settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "While the machine runs, the guest gets this Mac's location as a simulated location. macOS asks for permission the first time. Apps in the guest also need Location Services turned on in the guest's Settings."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンの実行中、ゲストはこの Mac の位置情報をシミュレートされた位置情報として受け取ります。初回は macOS が許可を求めます。ゲストのアプリが位置情報を使うには、ゲストの「設定」で位置情報サービスをオンにする必要もあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신이 실행되는 동안 게스트는 이 Mac의 위치를 시뮬레이션된 위치로 받습니다. 처음에는 macOS가 권한을 요청합니다. 게스트의 앱이 위치를 사용하려면 게스트의 설정에서 위치 서비스도 켜야 합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trong khi máy chạy, máy khách nhận vị trí của máy Mac này dưới dạng vị trí mô phỏng. Lần đầu, macOS sẽ hỏi quyền. Các ứng dụng trên máy khách còn cần bật Dịch vụ định vị trong Cài đặt của máy khách."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟机运行期间，客户机会以模拟位置的形式收到这台 Mac 的位置。首次使用时 macOS 会请求权限。客户机中的 App 还需要在客户机的“设置”中打开定位服务。"
+          }
+        }
+      }
+    },
+    "With the trusted darwinOS environment, apps built with Xcode do not launch." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With the trusted darwinOS environment, apps built with Xcode do not launch."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trusted darwinOS environment では、Xcode でビルドしたアプリは起動しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trusted darwinOS environment에서는 Xcode로 빌드한 앱이 실행되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Với Trusted darwinOS environment, app dựng bằng Xcode không chạy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Trusted darwinOS environment 时，无法启动用 Xcode 构建的 App。"
+          }
+        }
+      }
+    },
+    "^[%lld patch](inflect: true) selected" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld patch](inflect: true) selected"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個のパッチを選択中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "패치 %lld개 선택됨"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã chọn %lld bản vá"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已选择 %lld 个补丁"
           }
         }
       }
@@ -13473,40 +15287,6 @@
         }
       }
     },
-    "No change" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No change"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "変更なし"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "변경 없음"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không thay đổi"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无更改"
-          }
-        }
-      }
-    },
     "No install to show." : {
       "localizations" : {
         "en" : {
@@ -13712,40 +15492,6 @@
         }
       }
     },
-    "No system app is removed." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No system app is removed."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "システム App は削除しません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "시스템 앱을 제거하지 않습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không gỡ ứng dụng hệ thống nào."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不移除系统 App。"
-          }
-        }
-      }
-    },
     "No system app was removed." : {
       "localizations" : {
         "en" : {
@@ -13776,40 +15522,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有移除任何系统 App。"
-          }
-        }
-      }
-    },
-    "No template is available for this firmware. Turning this on saves a sample of the machine in the template library." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No template is available for this firmware. Turning this on saves a sample of the machine in the template library."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このファームウェアに使えるテンプレートはありません。オンにすると、仮想マシンのサンプルがテンプレートライブラリに保存されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 펌웨어에 사용할 수 있는 템플릿이 없습니다. 켜면 가상 머신의 샘플이 템플릿 라이브러리에 저장됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không có mẫu nào cho firmware này. Bật tùy chọn này sẽ lưu một bản mẫu của máy ảo vào thư viện mẫu."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此固件没有可用的模板。打开此项会将此虚拟机的样本存储为模板。"
           }
         }
       }
@@ -13946,40 +15658,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无"
-          }
-        }
-      }
-    },
-    "Not Applied" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not Applied"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未適用"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "적용 안 됨"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chưa áp dụng"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未应用"
           }
         }
       }
@@ -14591,62 +16269,6 @@
         }
       }
     },
-    "On its own cloudOS the release boots its own kernel, rebuilt with the vphone600 virtualisation kexts: it is staged as you, and the helper links it as root." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用该版本自身的 cloudOS 时，会启动它自己的内核，并用 vphone600 虚拟化 kext 重新构建：以你的身份暂存，再由 Helper 以 root 身份链接。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "対応する cloudOS 上では、リリース自身のカーネルを vphone600 の仮想化 kext で再構築して起動します。カーネルは現在のユーザとしてステージングされ、ヘルパーが root としてリンクします。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "자체 cloudOS에서는 이 릴리스가 vphone600 가상화 kext로 다시 빌드한 자체 커널로 부팅합니다. 커널은 현재 사용자 권한으로 준비되고, 권한 있는 도우미가 root로 링크합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trên cloudOS của chính nó, bản phát hành khởi động kernel riêng, được dựng lại với các kext ảo hóa vphone600: kernel được chuẩn bị dưới tài khoản của bạn, và trình trợ giúp liên kết nó với quyền root."
-          }
-        }
-      }
-    },
-    "On its own cloudOS, %@: the kernelcache is rebuilt, which asks for administrator access once." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用其自身的 cloudOS（%@）时：会重新构建 kernelcache，需要请求一次管理员权限。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "対応する cloudOS（%@）の場合：kernelcache を再構築するため、管理者権限が一度求められます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "자체 cloudOS(%@)에서는 kernelcache를 다시 빌드하며, 이때 관리자 권한을 한 번 요청합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trên cloudOS của chính nó, %@: kernelcache được dựng lại, việc này yêu cầu quyền quản trị viên một lần."
-          }
-        }
-      }
-    },
     "On: %@" : {
       "localizations" : {
         "en" : {
@@ -14915,40 +16537,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可选"
-          }
-        }
-      }
-    },
-    "Options" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Options"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オプション"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "옵션"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tùy chọn"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选项"
           }
         }
       }
@@ -15447,40 +17035,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "实体 Mac"
-          }
-        }
-      }
-    },
-    "Port Forward" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Port Forward"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ポートフォワード"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "포트 포워드"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chuyển tiếp cổng"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "端口转发"
           }
         }
       }
@@ -16159,40 +17713,6 @@
         }
       }
     },
-    "Recommended firmware pairings for %@, with %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recommended firmware pairings for %1$@, with %2$@."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ の推奨ファームウェアの組み合わせです。%2$@ と組み合わせます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@의 권장 펌웨어 조합이며 %2$@와 함께 사용합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Các cặp firmware khuyến nghị cho %1$@, đi kèm %2$@."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "适用于 %1$@ 的推荐固件组合（搭配 %2$@）。"
-          }
-        }
-      }
-    },
     "Redo" : {
       "localizations" : {
         "en" : {
@@ -16359,40 +17879,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除"
-          }
-        }
-      }
-    },
-    "Remove the app Launchpad installed to connect machines to this Mac" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove the app Launchpad installed to connect machines to this Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "マシンをこの Mac に接続するために Launchpad がインストールした App を削除します"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "머신을 이 Mac에 연결하기 위해 Launchpad가 설치한 앱을 제거합니다"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Xóa ứng dụng mà Launchpad đã cài để kết nối máy ảo với máy Mac này"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除 Launchpad 为将虚拟机连接到此 Mac 而安装的 App"
           }
         }
       }
@@ -17048,7 +18534,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Retry from %@"
+            "value" : "Retry from “%@”"
           }
         },
         "ja" : {
@@ -17060,13 +18546,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "'%@'부터 다시 시도"
+            "value" : "‘%@’부터 다시 시도"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thử lại từ %@"
+            "value" : "Thử lại từ “%@”"
           }
         },
         "zh-Hans" : {
@@ -17547,40 +19033,6 @@
         }
       }
     },
-    "Saved as template %@. The next machine with these options is cloned from it in seconds." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saved as template %@. The next machine with these options is cloned from it in seconds."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "テンプレート %@ として保存しました。同じオプションの次のマシンは、ここから数秒で複製されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "템플릿 %@(으)로 저장했습니다. 같은 옵션의 다음 머신은 몇 초 만에 여기에서 복제됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã lưu thành mẫu %@. Máy ảo tiếp theo có cùng tùy chọn sẽ được nhân bản từ mẫu này trong vài giây."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已存储为模板 %@。下一台使用相同选项的虚拟机会在几秒内从它克隆。"
-          }
-        }
-      }
-    },
     "Saving patches…" : {
       "localizations" : {
         "en" : {
@@ -17679,40 +19131,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请查看虚拟机的控制台。"
-          }
-        }
-      }
-    },
-    "Select a patch to see what it changes." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select a patch to see what it changes."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "パッチを選択すると変更内容が表示されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "패치를 선택하면 변경 내용이 표시됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chọn một bản vá để xem nó thay đổi gì."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择一个补丁以查看其改动。"
           }
         }
       }
@@ -18295,40 +19713,6 @@
         }
       }
     },
-    "Show Progress" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show Progress"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "進行状況を表示"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "진행 상황 보기"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hiển thị tiến trình"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示进度"
-          }
-        }
-      }
-    },
     "Show Templates" : {
       "localizations" : {
         "en" : {
@@ -18665,40 +20049,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "精简系统"
-          }
-        }
-      }
-    },
-    "Slim System is off, so the template keeps every file, service and app." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Slim System is off, so the template keeps every file, service and app."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「システムを軽量化」がオフのため、テンプレートはすべてのファイル、サービス、App を保持します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "시스템 간소화가 꺼져 있으므로 템플릿은 모든 파일, 서비스, 앱을 유지합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tinh gọn hệ thống đang tắt, nên mẫu giữ lại mọi tệp, dịch vụ và ứng dụng."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“精简系统”已关闭，模板会保留所有文件、服务和 App。"
           }
         }
       }
@@ -19041,40 +20391,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "启动时间"
-          }
-        }
-      }
-    },
-    "Startup" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Startup"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "起動"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "시작"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Khởi động"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启动"
           }
         }
       }
@@ -20168,40 +21484,6 @@
         }
       }
     },
-    "This Mac" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この Mac"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Máy Mac này"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此 Mac"
-          }
-        }
-      }
-    },
     "This machine’s Core Bundle cannot connect to the Mac over USB. Change it to a newer version, then restart the machine." : {
       "localizations" : {
         "en" : {
@@ -20808,102 +22090,6 @@
         }
       }
     },
-    "The Minimal preset restores the machine on its own, with keys of its own: building a template writes the system it seals." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Minimal 预设会使用独立密钥单独恢复虚拟机：构建模板会改写它所密封的系统。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Minimal プリセットは、独自のキーでマシンを個別に復元します。テンプレートを作成すると、封印するシステムに書き込みます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Minimal 프리셋은 자체 키로 머신을 개별 복원합니다. 템플릿을 빌드하면 이 프리셋이 봉인하는 시스템에 쓰기가 발생하기 때문입니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cấu hình sẵn Minimal khôi phục máy ảo riêng biệt, với khóa riêng: việc dựng mẫu sẽ ghi vào hệ thống mà nó niêm phong."
-          }
-        }
-      }
-    },
-    "The blocks no other machine or template holds: what deleting it frees, once no local Time Machine snapshot keeps them. The rest is shared with its template or clones." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The blocks no other machine or template holds: what deleting it frees, once no local Time Machine snapshot keeps them. The rest is shared with its template or clones."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "他のマシンやテンプレートが保持していないブロックで、削除すると解放される量です。Time Machine のローカルスナップショットが保持している場合は、その期限が切れたときに解放されます。残りはテンプレートまたは複製と共有しています。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다른 머신이나 템플릿이 차지하지 않는 블록으로, 삭제하면 확보되는 크기입니다. Time Machine 로컬 스냅샷이 보관 중이면 스냅샷이 만료될 때 확보됩니다. 나머지는 템플릿 또는 복제본과 공유합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Các khối không máy ảo hay mẫu nào khác giữ: phần được giải phóng khi xóa, sau khi không còn bản chụp nhanh cục bộ Time Machine nào giữ chúng. Phần còn lại dùng chung với mẫu hoặc các bản nhân bản."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有其他虚拟机或模板占用的数据块，即删除后可释放的空间；若 时间机器 本地快照仍保留这些块，要等快照过期后才释放。其余部分与模板或克隆共享。"
-          }
-        }
-      }
-    },
-    "The boot chain is built when the machine is created. Host programs, the guest environment and guest patches can be changed later." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The boot chain is built when the machine is created. Host programs, the guest environment and guest patches can be changed later."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ブートチェーンはマシンの作成時に構築されます。ホストプログラム、ゲスト環境、ゲストのパッチは後から変更できます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "부트 체인은 머신을 만들 때 빌드됩니다. 호스트 프로그램, 게스트 환경, 게스트 패치는 나중에 변경할 수 있습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chuỗi khởi động được dựng khi tạo máy. Chương trình máy chủ, môi trường máy khách và các bản vá máy khách có thể thay đổi sau."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启动链在创建虚拟机时构建。主机程序、客户机环境和客户机补丁之后仍可更改。"
-          }
-        }
-      }
-    },
     "The bootstrap installation did not finish in time." : {
       "localizations" : {
         "en" : {
@@ -21040,40 +22226,6 @@
         }
       }
     },
-    "The device and version are chosen on the basic page; cloudOS goes with them." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The device and version are chosen on the basic page; cloudOS goes with them."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "デバイスとバージョンは基本設定で選択し、cloudOS はそれに合わせて決まります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "기기와 버전은 기본 설정에서 선택하며, cloudOS는 그에 맞춰 정해집니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Thiết bị và phiên bản được chọn trong cài đặt cơ bản; cloudOS đi kèm theo đó."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "设备和版本在基本设置中选择，cloudOS 随之匹配。"
-          }
-        }
-      }
-    },
     "The disk of %@ is open in process %@, which does not run it. Try again once that process closes it." : {
       "localizations" : {
         "en" : {
@@ -21206,40 +22358,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "客户机环境来自 %@。"
-          }
-        }
-      }
-    },
-    "The guest has every patch this machine is set to." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The guest has every patch this machine is set to."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このマシンに設定したパッチはすべてゲストに適用されています。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 머신에 설정한 패치가 모두 게스트에 적용되어 있습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Máy khách đã có mọi bản vá được đặt cho máy này."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "客户机已包含为此虚拟机设定的全部补丁。"
           }
         }
       }
@@ -21580,40 +22698,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已安装的 Helper 与此 App 中的副本不一致。请重试。"
-          }
-        }
-      }
-    },
-    "The machine appears in the list once its files are unpacked and checked. Stopping removes what was unpacked." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The machine appears in the list once its files are unpacked and checked. Stopping removes what was unpacked."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイルの展開と確認が終わると、マシンがリストに表示されます。停止すると、展開済みのファイルは削除されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "파일 압축 해제와 확인이 끝나면 머신이 목록에 나타납니다. 중단하면 압축 해제된 파일이 제거됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Máy xuất hiện trong danh sách sau khi các tệp được giải nén và kiểm tra. Dừng lại sẽ xoá những gì đã giải nén."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件解包并检查完成后，虚拟机会出现在列表中。停止会移除已解包的内容。"
           }
         }
       }
@@ -22026,40 +23110,6 @@
         }
       }
     },
-    "The machine's own network hands this address to the guest. Any private subnet works." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The machine's own network hands this address to the guest. Any private subnet works."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このアドレスはマシン自身のネットワークがゲストに割り当てます。任意のプライベートサブネットを使用できます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 주소는 머신 자체 네트워크가 게스트에 할당합니다. 어떤 사설 서브넷이든 사용할 수 있습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mạng riêng của máy ảo cấp địa chỉ này cho máy khách. Có thể dùng bất kỳ mạng con riêng nào."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这个地址由虚拟机自己的网络分配给客户机，可以使用任意私有子网。"
-          }
-        }
-      }
-    },
     "The next machine with its options builds a new template, which takes a restore." : {
       "localizations" : {
         "en" : {
@@ -22298,40 +23348,6 @@
         }
       }
     },
-    "The tunnel hands this address to the guest itself." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The tunnel hands this address to the guest itself."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このアドレスはトンネル自身がゲストに割り当てます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 주소는 터널이 직접 게스트에 할당합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đường hầm tự cấp địa chỉ này cho máy khách."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这个地址由隧道直接分配给客户机。"
-          }
-        }
-      }
-    },
     "Their disks, firmware and settings are removed. This cannot be undone." : {
       "localizations" : {
         "en" : {
@@ -22430,40 +23446,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以下虚拟机正在使用此版本运行：%@。请先停止它们。"
-          }
-        }
-      }
-    },
-    "These two files replace the device and version chosen on the basic page." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "These two files replace the device and version chosen on the basic page."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この 2 つのファイルが、基本設定で選んだデバイスとバージョンの代わりに使われます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 두 파일이 기본 설정에서 선택한 기기와 버전을 대신합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hai tệp này thay cho thiết bị và phiên bản đã chọn trong cài đặt cơ bản."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这两个文件会取代基本设置中选择的设备和版本。"
           }
         }
       }
@@ -23111,40 +24093,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "UDID"
-          }
-        }
-      }
-    },
-    "Unable to Connect %@ to This Mac" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unable to Connect %@ to This Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ をこの Mac に接続できません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@을(를) 이 Mac에 연결할 수 없음"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không thể kết nối %@ với máy Mac này"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法将 %@ 连接到此 Mac"
           }
         }
       }
@@ -24927,40 +25875,6 @@
         }
       }
     },
-    "Updating guest environment…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Updating guest environment…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゲスト環境を更新中…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "게스트 환경 업데이트 중…"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đang cập nhật môi trường máy khách…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在更新客户机环境…"
-          }
-        }
-      }
-    },
     "Updating kernel…" : {
       "localizations" : {
         "en" : {
@@ -24984,7 +25898,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang cập nhật kernel…"
+            "value" : "Cập nhật kernel…"
           }
         },
         "zh-Hans" : {
@@ -25779,40 +26693,6 @@
         }
       }
     },
-    "View Details" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View Details"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "詳細を表示"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "세부 정보 보기"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Xem chi tiết"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查看详情"
-          }
-        }
-      }
-    },
     "View…" : {
       "localizations" : {
         "en" : {
@@ -26051,40 +26931,6 @@
         }
       }
     },
-    "While the machine runs, the guest gets this Mac's location as a simulated location. macOS asks for permission the first time. Apps in the guest also need Location Services turned on in the guest's Settings." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "While the machine runs, the guest gets this Mac's location as a simulated location. macOS asks for permission the first time. Apps in the guest also need Location Services turned on in the guest's Settings."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "マシンの実行中、ゲストはこの Mac の位置情報をシミュレートされた位置情報として受け取ります。初回は macOS が許可を求めます。ゲストのアプリが位置情報を使うには、ゲストの「設定」で位置情報サービスをオンにする必要もあります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "머신이 실행되는 동안 게스트는 이 Mac의 위치를 시뮬레이션된 위치로 받습니다. 처음에는 macOS가 권한을 요청합니다. 게스트의 앱이 위치를 사용하려면 게스트의 설정에서 위치 서비스도 켜야 합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trong khi máy chạy, máy khách nhận vị trí của máy Mac này dưới dạng vị trí mô phỏng. Lần đầu, macOS sẽ hỏi quyền. Các ứng dụng trên máy khách còn cần bật Dịch vụ định vị trong Cài đặt của máy khách."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "虚拟机运行期间，客户机会以模拟位置的形式收到这台 Mac 的位置。首次使用时 macOS 会请求权限。客户机中的 App 还需要在客户机的“设置”中打开定位服务。"
-          }
-        }
-      }
-    },
     "Window" : {
       "localizations" : {
         "en" : {
@@ -26119,34 +26965,6 @@
         }
       }
     },
-    "With %@: the kernelcache is rebuilt with the watch's kexts, which asks for administrator access once." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 %@ 时：会用 Apple Watch 的 kext 重新构建 kernelcache，需要请求一次管理员权限。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ の場合：Apple Watch の kext で kernelcache を再構築するため、管理者権限が一度求められます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 사용 시: Apple Watch의 kext로 kernelcache를 다시 빌드하며, 이때 관리자 권한을 한 번 요청합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Với %@: kernelcache được dựng lại với các kext của Apple Watch, việc này yêu cầu quyền quản trị viên một lần."
-          }
-        }
-      }
-    },
     "With no machine listed, every guest's lease would look orphaned." : {
       "localizations" : {
         "en" : {
@@ -26177,40 +26995,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未列出任何虚拟机时，所有客户机的租约都会被视为孤立租约。"
-          }
-        }
-      }
-    },
-    "Without a template the machine is slimmed on its own, with a setup boot of its own. Setup Assistant is skipped." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Without a template the machine is slimmed on its own, with a setup boot of its own. Setup Assistant is skipped."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "テンプレートを使わない場合、マシンは自身のセットアップ起動で個別に精簡されます。設定アシスタントはスキップされます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "템플릿 없이 머신은 자체 설정 부팅으로 개별적으로 슬림화됩니다. 설정 지원은 건너뜁니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không dùng mẫu, máy được tinh gọn riêng với một lần khởi động thiết lập của chính nó. Trợ lý thiết lập được bỏ qua."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不使用模板时，虚拟机会单独进行一次设置启动来完成精简，并跳过设置助理。"
           }
         }
       }
@@ -26351,74 +27135,6 @@
         }
       }
     },
-    "^[%lld boot chain patch](inflect: true) that only a restore applies" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld boot chain patch](inflect: true) that only a restore applies"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "復元でのみ反映される起動チェーンのパッチ：%lld 件"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "복원으로만 반영되는 부트 체인 패치 %lld개"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá chuỗi khởi động chỉ áp dụng khi khôi phục"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个启动链补丁只有重新恢复才会生效"
-          }
-        }
-      }
-    },
-    "^[%lld boot chain patch](inflect: true) that only a restore applies." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld boot chain patch](inflect: true) that only a restore applies."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "復元でのみ反映される起動チェーンのパッチ：%lld 件。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "복원으로만 반영되는 부트 체인 패치 %lld개."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá chuỗi khởi động chỉ được áp dụng khi khôi phục."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个启动链补丁只有重新恢复才会生效。"
-          }
-        }
-      }
-    },
     "^[%lld boot-essential patch](inflect: true) off: %@" : {
       "localizations" : {
         "en" : {
@@ -26449,244 +27165,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$lld 个启动必需的补丁已关闭：%2$@"
-          }
-        }
-      }
-    },
-    "^[%lld guest patch](inflect: true) to apply with Apply to Guest." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld guest patch](inflect: true) to apply with Apply to Guest."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「ゲストに適用」で反映するゲストのパッチ：%lld 件。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "‘게스트에 적용’으로 반영할 게스트 패치 %lld개."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá máy khách sẽ được áp dụng bằng “Áp dụng cho máy khách”."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个客户机补丁可用“应用到客户机”生效。"
-          }
-        }
-      }
-    },
-    "^[%lld guest patch](inflect: true) to apply with a guest environment update" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld guest patch](inflect: true) to apply with a guest environment update"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ゲスト環境の更新で反映するゲストのパッチ：%lld 件"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "게스트 환경 업데이트로 반영할 게스트 패치 %lld개"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá máy khách sẽ áp dụng khi cập nhật môi trường máy khách"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个客户机补丁在更新客户机环境时生效"
-          }
-        }
-      }
-    },
-    "^[%lld kernel patch](inflect: true) to apply with Update Kernel (keeps the data)." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld kernel patch](inflect: true) to apply with Update Kernel (keeps the data)."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「カーネルを更新」で反映するカーネルのパッチ：%lld 件（データは保持）。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "‘커널 업데이트’로 반영할 커널 패치 %lld개(데이터 유지)."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá kernel sẽ áp dụng bằng Cập nhật kernel (giữ dữ liệu)."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个内核补丁可用“更新内核”生效（保留数据）。"
-          }
-        }
-      }
-    },
-    "^[%lld patch](inflect: true)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld patch](inflect: true)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 件のパッチ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "패치 %lld개"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld bản vá"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个补丁"
-          }
-        }
-      }
-    },
-    "^[%lld patch](inflect: true) selected. Control-click to turn them on or off together." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld patch](inflect: true) selected. Control-click to turn them on or off together."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 個のパッチを選択中。Control キーを押しながらクリックすると、まとめてオン／オフできます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "패치 %lld개 선택됨. Control-클릭하여 한꺼번에 켜거나 끌 수 있습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã chọn %lld bản vá. Control-click để bật hoặc tắt cùng lúc."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已选择 %lld 个补丁。按住 Control 键点按可一起打开或关闭。"
-          }
-        }
-      }
-    },
-    "^[%lld setting](inflect: true) changed" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld setting](inflect: true) changed"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 項目を変更"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld개 항목 변경됨"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đã thay đổi %lld mục"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已更改 %lld 项设置"
-          }
-        }
-      }
-    },
-    "^[%lld system app](inflect: true) removed; Camera and Phone are never removed." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "^[%lld system app](inflect: true) removed; Camera and Phone are never removed."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 個のシステム App を削除します。カメラと電話は削除しません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "시스템 앱 %lld개가 제거되며, 카메라와 전화는 제거되지 않습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gỡ %lld ứng dụng hệ thống; Camera và Điện thoại không bao giờ bị gỡ."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将移除 %lld 个系统 App；相机和电话始终保留。"
           }
         }
       }

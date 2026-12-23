@@ -47,7 +47,7 @@ final class VPhoneHomePodDebugModel {
     func load() async {
         guard !isBusy, control.isConnected else { return }
         guard control.guestCapabilities.contains("homepod_debug") else {
-            error = "The guest agent does not expose SoundBoard debugging. Update the guest environment to use these controls."
+            error = VPhoneLocalization.string("The guest agent does not expose SoundBoard debugging. Update the guest environment to use these controls.")
             return
         }
         isBusy = true
@@ -109,7 +109,7 @@ final class VPhoneHomePodDebugModel {
 private enum VPhoneHomePodDebugEditorError: Error, CustomStringConvertible {
     case invalid(String)
     var description: String {
-        switch self { case let .invalid(name): "\(name) must contain a valid JSON value." }
+        switch self { case let .invalid(name): VPhoneLocalization.string("\(name) must contain a valid JSON value.") }
     }
 }
 

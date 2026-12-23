@@ -393,7 +393,7 @@ private final class VPhoneLaunchpadReleaseRowView: VPhoneLaunchpadBundleRowView 
         self.onInstall = onInstall
         super.init(
             badge: String(localized: "Pre-release"),
-            color: .systemOrange,
+            color: .warningText,
             captions: [detailLabel],
             spacing: 8,
             trailing: installButton,

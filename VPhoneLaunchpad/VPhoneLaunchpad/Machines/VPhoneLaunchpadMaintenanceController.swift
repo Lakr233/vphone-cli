@@ -7,7 +7,7 @@ import VPhoneInterfaceKit
 /// One `cfw install`, `cfw update-environment` or `cfw update-kernel` the
 /// helper runs on a stopped machine. Its output goes to a log of its own,
 /// which the progress sheet follows, as well as to the machine's console
-/// log; the model keeps only the step under way and the lines that warn.
+/// log; the model keeps only how many of its lines warn.
 @MainActor
 @Observable
 final class VPhoneLaunchpadMaintenanceRun {
@@ -27,9 +27,19 @@ final class VPhoneLaunchpadMaintenanceRun {
         /// The machine's state while it runs.
         var activity: String {
             switch self {
+            case .installCustomFirmware: String(localized: "Installing CFW…")
+            case .updateGuestEnvironment: String(localized: "Updating environment…")
+            case .updateKernel: String(localized: "Updating kernel…")
+            }
+        }
+
+        /// The same in full, which `vphone-launchpad-cli` prints; a script may
+        /// look for it.
+        var reportedActivity: String {
+            switch self {
             case .installCustomFirmware: String(localized: "Installing custom firmware…")
             case .updateGuestEnvironment: String(localized: "Updating guest environment…")
-            case .updateKernel: String(localized: "Updating kernel…")
+            case .updateKernel: activity
             }
         }
 
@@ -49,6 +59,23 @@ final class VPhoneLaunchpadMaintenanceRun {
             }
         }
 
+        func success(after duration: String) -> String {
+            switch self {
+            case .installCustomFirmware: String(localized: "Custom firmware installed in \(duration).")
+            case .updateGuestEnvironment: String(localized: "Guest environment updated in \(duration).")
+            case .updateKernel: String(localized: "Kernel updated in \(duration).")
+            }
+        }
+
+        /// - Parameter warnings: `2 warnings`, which are in the log.
+        func success(with warnings: String) -> String {
+            switch self {
+            case .installCustomFirmware: String(localized: "Custom firmware installed with \(warnings).")
+            case .updateGuestEnvironment: String(localized: "Guest environment updated with \(warnings).")
+            case .updateKernel: String(localized: "Kernel updated with \(warnings).")
+            }
+        }
+
         var command: String {
             switch self {
             case .installCustomFirmware: "cfw install"
@@ -61,9 +88,9 @@ final class VPhoneLaunchpadMaintenanceRun {
     let kind: Kind
     let machine: VPhoneLaunchpadMachinePath
     let startedAt = Date()
-    private(set) var finishedAt: Date?
-    private(set) var succeeded = false
-    private(set) var progress = VPhoneLaunchpadMaintenanceProgress()
+    private var ending: VPhoneLaunchpadOperationEnd?
+    private var standing: VPhoneLaunchpadMaintenanceRun?
+    private(set) var warnings = VPhoneLaunchpadMaintenanceWarnings()
     /// Set by the caller once the run has failed, in the words the alert
     /// would use.
     var failure: VPhoneLaunchpadError?
@@ -76,26 +103,45 @@ final class VPhoneLaunchpadMaintenanceRun {
     }
 
     var isRunning: Bool {
-        finishedAt == nil
+        ending == nil
     }
 
-    var status: VPhoneLaunchpadStatus {
-        if isRunning {
-            return .running
+    /// When and how it ended; nil while it runs.
+    var end: VPhoneLaunchpadOperationEnd? {
+        guard var ending else { return nil }
+        // The last lines may be read after the end.
+        if ending.result == .succeeded, warnings.count > 0 {
+            ending.result = .warned
         }
-        if !succeeded {
-            return .failed
+        return ending
+    }
+
+    /// What it did, once it has succeeded.
+    var outcome: String {
+        guard warnings.count > 0 else {
+            return kind.success(after: VPhoneLaunchpadCreationController.duration((ending?.date ?? Date()).timeIntervalSince(startedAt)))
         }
-        return progress.warningCount > 0 ? .warning : .passed
+        return kind.success(with: AttributedString(localized: "^[\(warnings.count) warning](inflect: true)").plainText)
+    }
+
+    /// The run whose result counts: this one, or the one before it when this
+    /// one was cancelled.
+    var latestResult: VPhoneLaunchpadMaintenanceRun? {
+        ending?.result == .cancelled ? standing : self
     }
 
     func read(_ line: String) {
-        progress.read(line)
+        warnings.read(line)
     }
 
-    func finish(succeeded: Bool) {
-        self.succeeded = succeeded
-        finishedAt = Date()
+    func finish(_ result: VPhoneLaunchpadOperationEnd.Result) {
+        ending = VPhoneLaunchpadOperationEnd(date: Date(), result: result)
+    }
+
+    /// Ends a run the user cancelled. What the one before it did still stands.
+    func cancel(after previous: VPhoneLaunchpadMaintenanceRun?) {
+        standing = previous?.latestResult
+        finish(.cancelled)
     }
 }
 
@@ -121,42 +167,42 @@ final class VPhoneLaunchpadMaintenanceController: VPhoneSheetController {
             VPhoneLaunchpadLogTerminalView(url: log).minHeight(420),
             insets: NSEdgeInsets(horizontal: 16, vertical: 12),
         )
-        let continues = VPhoneLabel(String(localized: "It continues if you close this window."), .secondary)
         install(
             content: content,
-            accessory: [
-                VPhoneButton(String(localized: "Open Log File")) { NSWorkspace.shared.open(log) },
-                continues,
-            ],
+            accessory: [VPhoneButton(String(localized: "Open Log File")) { NSWorkspace.shared.open(log) }],
             actions: [VPhoneButton(String(localized: "Close")) { [weak self] in self?.dismissSheet() }.asCancel()],
         )
         observe { controller in
             let machine = controller.machine
             let run = controller.model.machines.maintenance[machine]
             controller.title = run?.kind.sheetTitle(machine.name) ?? machine.name
-            continues.isHidden = run?.isRunning != true
         }
     }
 }
 
 // MARK: - Elapsed
 
-/// How long a run has taken: counting while it runs, fixed once it ends.
-final class VPhoneLaunchpadMaintenanceElapsedView: NSView {
-    private let run: VPhoneLaunchpadMaintenanceRun
+/// How long an operation has taken, counting while it is on screen.
+final class VPhoneLaunchpadElapsedView: NSView {
     private let label = VPhoneLabel("", .digits(color: .secondaryLabelColor)).fixedWidth()
     private var clock: Task<Void, Never>?
 
-    init(run: VPhoneLaunchpadMaintenanceRun) {
-        self.run = run
+    init() {
         super.init(frame: .zero)
         embed(label)
-        observe { $0.update() }
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         nil
+    }
+
+    var start: Date? {
+        didSet {
+            if start != oldValue {
+                update()
+            }
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -167,13 +213,10 @@ final class VPhoneLaunchpadMaintenanceElapsedView: NSView {
     private func update() {
         clock?.cancel()
         clock = nil
-        if let finishedAt = run.finishedAt {
-            label.text = VPhoneLaunchpadCreationController.duration(finishedAt.timeIntervalSince(run.startedAt))
-            return
-        }
-        label.text = Self.timer(since: run.startedAt)
+        guard let start else { return }
+        label.text = Self.timer(since: start)
         if window != nil {
-            clock = Self.count(from: run.startedAt, in: label)
+            clock = Self.count(from: start, in: label)
         }
     }
 

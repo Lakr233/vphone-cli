@@ -120,7 +120,6 @@ struct VPhoneBatteryControllerTests {
         // Desktop Mac without internal battery falls back to 100% full on AC.
         hostBattery = nil
         controller.syncBatteryFromHost()
-        expect(controller.hostSyncStatusSummary == .noHostBattery, "Desktop Mac must report .noHostBattery")
         expect(
             appliedReadings.last == .init(charge: 100.0, externalPower: true, isCharging: false),
             "Desktop Mac fallback must present 100% external power not charging",
@@ -150,8 +149,8 @@ struct VPhoneBatteryControllerTests {
         expect(appliedReadings.count >= 1 && appliedReadings.last?.charge == 71.0, "watchOS/visionOS must sync battery")
         expect(lpmCalls.isEmpty, "watchOS/visionOS must not invoke Low Power Mode RPC")
         expect(
-            controller.hostSyncStatusSummary == .battery(chargePercent: 71, state: .unplugged, lowPowerMode: false),
-            "Status summary must omit Low Power Mode badge when guest family does not sync LPM",
+            controller.currentReading.connectivity == .unplugged,
+            "71% on battery must report unplugged",
         )
     }
 
@@ -172,8 +171,7 @@ struct VPhoneBatteryControllerTests {
         controller.bind(applyToVM: { _ in }, isGuestConnected: { false }, applyLowPowerModeToGuest: { _ in })
 
         expect(
-            controller.hostSyncStatusSummary
-                == .battery(chargePercent: 80, state: .pluggedInNotCharging, lowPowerMode: false),
+            controller.currentReading.connectivity == .pluggedInNotCharging,
             "80% on AC without charging must report pluggedInNotCharging",
         )
         expect(!controller.currentReading.isFullyCharged, "80% on AC hold must not report fully charged")
@@ -181,17 +179,15 @@ struct VPhoneBatteryControllerTests {
         hostBattery = .init(charge: 100.0, externalPower: true, isCharging: false)
         controller.syncBatteryFromHost()
         expect(
-            controller.hostSyncStatusSummary
-                == .battery(chargePercent: 100, state: .pluggedInFull, lowPowerMode: false),
-            "100% on AC without charging must report pluggedInFull",
+            controller.currentReading.connectivity == .charging,
+            "100% on AC must report what the charging choice gives at 100%",
         )
         expect(controller.currentReading.isFullyCharged, "100% on AC must report fully charged")
 
         hostBattery = .init(charge: 55.0, externalPower: true, isCharging: true)
         controller.syncBatteryFromHost()
         expect(
-            controller.hostSyncStatusSummary
-                == .battery(chargePercent: 55, state: .charging, lowPowerMode: false),
+            controller.currentReading.connectivity == .charging,
             "55% actively charging on AC must report charging",
         )
     }

@@ -6,6 +6,9 @@ below, run on 2026-09-30 against `test-26.4` (iOS 26.4, already activated)
 over `vphone.sock` with `settings.get/set/delete`, `system.respring`,
 `processes.list` and screenshots.
 
+The menu shows the item only while vphoned reports that Setup Assistant is
+pending.
+
 ## Where the state lives
 
 Setup.app keeps its state in the `com.apple.purplebuddy` domain for user

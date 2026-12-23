@@ -3,26 +3,17 @@ import VPhoneInterfaceKit
 
 // MARK: - State
 
-/// A machine's run state as the table and the inspector show it, or the bar
-/// of an export, an import or a creation's IPSW download.
+/// A machine's run state as the table shows it, or the bar of an export, an
+/// import or a creation's IPSW download, with the text as help.
 final class VPhoneLaunchpadMachineStateView: NSView {
     private let icon = VPhoneLaunchpadStatusView()
     private let label = VPhoneLabel()
     private let bar = NSProgressIndicator.bar(.small)
     private let percent = VPhoneLabel("", .digits(color: .secondaryLabelColor))
-    private let namesActivity: Bool
 
-    /// - Parameter namesActivity: the activity beside the bar, as the
-    ///   inspector has room for (Exporting… 6%); the table's column keeps only
-    ///   the bar, with the text as help.
-    init(namesActivity: Bool = false) {
-        self.namesActivity = namesActivity
+    init() {
         super.init(frame: .zero)
         percent.fixedWidth()
-        let width = bar.widthAnchor.constraint(equalToConstant: 120)
-        // A table's column stretches or squeezes the bar instead.
-        width.priority = .defaultLow
-        width.isActive = true
         bar.minWidth(24)
         embed(VPhoneStackView.horizontal(spacing: 6, [icon, label, bar, percent]))
     }
@@ -30,6 +21,10 @@ final class VPhoneLaunchpadMachineStateView: NSView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         nil
+    }
+
+    static var damagedHelp: String {
+        String(localized: "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version.")
     }
 
     /// - Parameters:
@@ -41,16 +36,11 @@ final class VPhoneLaunchpadMachineStateView: NSView {
         progress: Double? = nil,
         isDamaged: Bool = false,
     ) {
-        let (status, text): (VPhoneLaunchpadStatus, String) = switch state {
-        case .running: (.passed, String(localized: "Running"))
-        case .stopped where isDamaged: (.failed, String(localized: "Damaged"))
-        case .stopped: (.pending, String(localized: "Stopped"))
-        case let .busy(activity): (.running, activity)
-        }
+        let (status, text) = state.display(isDamaged: isDamaged)
         icon.status = status
         icon.isHidden = progress != nil
         label.text = text
-        label.isHidden = progress != nil && !namesActivity
+        label.isHidden = progress != nil
         bar.isHidden = progress == nil
         percent.isHidden = progress == nil
         if let progress {
@@ -58,15 +48,20 @@ final class VPhoneLaunchpadMachineStateView: NSView {
             percent.text = progress.formatted(.percent.precision(.fractionLength(0)))
             toolTip = text
         } else {
-            toolTip = isDamaged && state == .stopped
-                ? String(localized: "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version.")
-                : nil
+            toolTip = isDamaged && state == .stopped ? Self.damagedHelp : nil
         }
     }
+}
 
-    /// An import's state: its progress once `vm import` reports it.
-    func show(_ item: VPhoneLaunchpadMachineLibrary.Import) {
-        show(item.state, progress: item.progress)
+extension VPhoneLaunchpadMachineLibrary.RunState {
+    /// Its symbol and its name; an operation is its own name.
+    func display(isDamaged: Bool) -> (status: VPhoneLaunchpadStatus, text: String) {
+        switch self {
+        case .running: (.passed, String(localized: "Running"))
+        case .stopped where isDamaged: (.failed, String(localized: "Damaged"))
+        case .stopped: (.pending, String(localized: "Stopped"))
+        case let .busy(activity): (.running, activity)
+        }
     }
 }
 
@@ -77,6 +72,67 @@ extension VPhoneLaunchpadMachineLibrary.Import {
 
     var progress: Double? {
         isWaiting ? nil : fraction ?? 0
+    }
+}
+
+// MARK: - State row
+
+/// A machine's state in the inspector and, in the same row while one runs,
+/// the operation on it: its name, one spinner or bar, how long it has taken,
+/// and the way to its steps or output.
+final class VPhoneLaunchpadMachineStateRow {
+    private(set) lazy var row = VPhoneFormRow(
+        String(localized: "State"),
+        VPhoneStackView.horizontal(spacing: 6, [stateIcon, stateLabel, elapsed, bar, percent, showButton]),
+        icon: spinner,
+    )
+
+    private let spinner = VPhoneLaunchpadStatusView(.running)
+    private let stateIcon = VPhoneLaunchpadStatusView()
+    private let stateLabel = VPhoneLabel()
+    private let elapsed = VPhoneLaunchpadElapsedView()
+    private let bar = NSProgressIndicator.bar(.small).width(44)
+    private let percent = VPhoneLabel("", .digits(color: .secondaryLabelColor)).fixedWidth()
+    private let showButton = VPhoneButton(String(localized: "Show…")).small()
+
+    /// - Parameters:
+    ///   - progress: shown as a bar in place of the spinner.
+    ///   - startedAt: when a running machine was started.
+    ///   - operationStartedAt: what the elapsed time counts from.
+    ///   - onShow: opens the operation's own sheet, if it has one.
+    func show(
+        _ state: VPhoneLaunchpadMachineLibrary.RunState,
+        progress: Double? = nil,
+        isDamaged: Bool = false,
+        startedAt: Date? = nil,
+        operationStartedAt: Date? = nil,
+        onShow: (@MainActor () -> Void)? = nil,
+    ) {
+        let (status, text) = state.display(isDamaged: isDamaged)
+        let isBusy = status == .running
+        let title = isBusy ? text : String(localized: "State")
+        row.title = title
+        row.titleLabel.toolTip = isBusy ? text : nil
+        spinner.isHidden = !isBusy || progress != nil
+        stateIcon.isHidden = isBusy
+        stateIcon.status = status
+        stateLabel.isHidden = isBusy
+        stateLabel.toolTip = isDamaged && state == .stopped ? VPhoneLaunchpadMachineStateView.damagedHelp : nil
+        stateLabel.text = if state == .running, let startedAt {
+            String(localized: "Running since \(startedAt.formatted(date: .omitted, time: .shortened))")
+        } else {
+            text
+        }
+        elapsed.isHidden = operationStartedAt == nil || progress != nil
+        elapsed.start = operationStartedAt
+        bar.isHidden = progress == nil
+        percent.isHidden = progress == nil
+        if let progress {
+            bar.doubleValue = progress
+            percent.text = progress.formatted(.percent.precision(.fractionLength(0)))
+        }
+        showButton.isHidden = onShow == nil
+        showButton.onPress = onShow ?? {}
     }
 }
 

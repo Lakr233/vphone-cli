@@ -280,12 +280,21 @@ struct VPhoneLaunchpadControlCommands {
         }
     }
 
+    /// A creation's step or a maintenance run in the words this command has
+    /// always printed. The window has shorter ones.
+    private func operation(on machine: VPhoneLaunchpadMachinePath) -> String? {
+        if let creation = library.creation(for: machine), creation.isRunning, let step = creation.current {
+            return step.title
+        }
+        return library.maintenance[machine].flatMap { $0.isRunning ? $0.kind.reportedActivity : nil }
+    }
+
     private func report(_ machine: VPhoneLaunchpadMachine) -> [String: Any] {
         let path = machine.path
         let state = switch library.state(of: path) {
         case .stopped: "stopped"
         case .running: "running"
-        case let .busy(activity): "busy: \(activity)"
+        case let .busy(activity): "busy: \(operation(on: path) ?? activity)"
         }
         var report: [String: Any] = [
             "name": machine.name,
@@ -366,7 +375,7 @@ struct VPhoneLaunchpadControlCommands {
         case .running:
             throw VPhoneLaunchpadError("\(machine.name) is already running.")
         case let .busy(activity):
-            throw VPhoneLaunchpadError("\(machine.name) is busy: \(activity)")
+            throw VPhoneLaunchpadError("\(machine.name) is busy: \(operation(on: machine) ?? activity)")
         }
         // A process that has the disk open without running the machine does
         // not stop the start, as it does not stop `vphone-cli vm launch`:

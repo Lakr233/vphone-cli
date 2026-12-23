@@ -67,8 +67,8 @@ nonisolated struct VPhoneLaunchpadPatchCatalog: Decodable, Sendable {
         /// the machine's own bundle only for a pending patch:
         /// `update-environment`, `update-kernel`, `fw-patch` or
         /// `restore`. A bundle without `cfw update-kernel` never reports
-        /// `update-kernel`, so the kernel button keyed on it simply
-        /// does not appear there. Nil when not pending or not reported.
+        /// `update-kernel`, so the kernel button keyed on it stays off there.
+        /// Nil when not pending or not reported.
         let delivery: String?
 
         var id: String {
@@ -89,8 +89,14 @@ nonisolated struct VPhoneLaunchpadPatchCatalog: Decodable, Sendable {
             (part ?? target) == "kernelcache"
         }
 
+        /// Where the machine keeps it, whichever step delivers it.
+        var place: Place {
+            isKernel ? .kernel : isBootChain ? .bootChain : .guest
+        }
+
         private static let bootChainParts: Set<String> = [
-            "AVPBooter", "iBSS", "iBEC", "LLB", "TXM", "SPTM", "kernelcache", "DeviceTree", "SEP", "Filesystem", "Manifest",
+            "AVPBooter", "iBSS", "iBEC", "LLB", "TXM", "SPTM", "RestoreRamDisk", "RestoreTrustCache", "kernelcache",
+            "DeviceTree", "SEP", "Filesystem", "Manifest",
         ]
 
         /// False when the patch applies to every version, which is not worth a
@@ -188,23 +194,29 @@ nonisolated struct VPhoneLaunchpadPatchCatalog: Decodable, Sendable {
         )
     }
 
-    /// Pending patches `cfw update-environment` brings in line (the bundle's
-    /// own classification; falls back to the part for a bundle that does not
-    /// report delivery).
-    var pendingGuestPatches: Int {
-        patches.count { $0.pending == true && ($0.delivery ?? (!$0.isBootChain ? "update-environment" : "")) == "update-environment" }
+    /// The three places a machine keeps patches in. Every patch is in one of
+    /// them, so what is pending in each adds up to `pendingPatches`.
+    enum Place: CaseIterable {
+        case guest, kernel, bootChain
+    }
+
+    /// Pending patches in one place, whatever step delivers them.
+    func pendingPatches(in place: Place) -> Int {
+        patches.count { $0.pending == true && $0.place == place }
     }
 
     /// Pending kernelcache patches `cfw update-kernel` applies without a
-    /// restore. Keyed on the delivery the machine's bundle reports, so a bundle
-    /// without the verb never counts any here and the button stays hidden.
-    var pendingKernelPatches: Int {
+    /// restore. Keyed on the delivery the machine's bundle reports: a bundle
+    /// without the verb, and a machine whose restore installed a customised
+    /// system, never count any here.
+    var updatableKernelPatches: Int {
         patches.count { $0.pending == true && $0.delivery == "update-kernel" }
     }
 
-    /// Pending boot-chain patches that only an erasing restore applies.
-    var pendingRestorePatches: Int {
-        patches.count { $0.pending == true && ($0.delivery ?? (($0.isBootChain && !$0.isKernel) ? "restore" : "")) == "restore" }
+    /// Whether some pending patch reaches the guest only with a restore, which
+    /// erases it.
+    var needsRestore: Bool {
+        patches.contains { $0.pending == true && ($0.delivery ?? ($0.isBootChain && !$0.isKernel ? "restore" : "")) == "restore" }
     }
 
     /// The overrides of `selection` the guest half of an install writes. One
@@ -280,6 +292,11 @@ extension VPhoneLaunchpadPatchCatalog {
     ) async throws -> VPhoneLaunchpadPatchCatalog {
         #if DEBUG
             if VPhoneLaunchpadPreview.isActive {
+                switch VPhoneLaunchpadPreview.patchReading {
+                case .done: break
+                case .loading: try await Task.sleep(for: .seconds(3600))
+                case let .failed(message): throw VPhoneLaunchpadError(message)
+                }
                 guard let catalog = VPhoneLaunchpadPreview.patchCatalog(preset: preset, machine: machine != nil) else {
                     throw VPhoneLaunchpadError(String(localized: "Unable to list the bundle's patches."))
                 }

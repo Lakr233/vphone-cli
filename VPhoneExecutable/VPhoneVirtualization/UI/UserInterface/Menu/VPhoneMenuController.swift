@@ -12,13 +12,9 @@ class VPhoneMenuController {
     let guestPanelsWindowController: VPhoneGuestPanelsWindowController
     weak var vm: VPhoneVirtualMachine? {
         didSet {
-            conditionerItem?.isEnabled = vm?.tunnelNetwork != nil
-            let conditionerActive = vm?.networkConditioner?.value.enabled == true
-            conditionerItem?.state = conditionerActive ? .on : .off
-            conditionerItem?.image = NSImage(systemSymbolName: conditionerActive ? "speedometer" : "network", accessibilityDescription: nil)
+            updateConditionerItem()
             vm?.networkConditioner?.onActivityChange = { [weak self] active in
-                self?.conditionerItem?.state = active ? .on : .off
-                self?.conditionerItem?.image = NSImage(systemSymbolName: active ? "speedometer" : "network", accessibilityDescription: nil)
+                self?.showConditionerActivity(active)
             }
             updateMemoryDumpItem()
             updatePauseItem()
@@ -36,8 +32,6 @@ class VPhoneMenuController {
         didSet { bluetoothControllerItem?.isHidden = onBluetoothController == nil }
     }
     var softwareKeyboardItem: NSMenuItem?
-    var tvControlCenterItem: NSMenuItem?
-    var tvRemoteItem: NSMenuItem?
     var visionOSImmersionItem: NSMenuItem?
     var visionOSImmersionChoices: [NSMenuItem] = []
     lazy var visionOSImmersionModel = VPhoneVisionOSImmersionModel { [control] method, params in
@@ -45,28 +39,10 @@ class VPhoneMenuController {
     }
     lazy var tvRemoteWindowController = VPhoneTVRemoteWindowController(control: control)
 
-    /// An Apple TV guest has a TV button that opens Control Center when held.
-    var showsTVControls = false {
-        didSet {
-            tvControlCenterItem?.isHidden = !showsTVControls
-            tvRemoteItem?.isHidden = !showsTVControls
-            if oldValue && !showsTVControls { tvRemoteWindowController.close() }
-        }
-    }
-    var watchSideButtonItem: NSMenuItem?
-
-    /// An Apple Watch guest has a side button beside the Digital Crown.
-    var showsWatchControls = false {
-        didSet { watchSideButtonItem?.isHidden = !showsWatchControls }
-    }
     var onHardwareKeyboardChange: ((Bool) async throws -> Void)?
     var onFrameRateDisplayChange: ((Bool) -> Void)?
     var onDeviceFrameDisplayChange: ((Bool) -> Void)?
     var deviceFrameItem: NSMenuItem?
-    /// Whether there is a device to draw around this guest's screen.
-    var supportsDeviceFrame = false {
-        didSet { deviceFrameItem?.isHidden = !supportsDeviceFrame }
-    }
 
     /// Saves the unlock-at-startup setting to this machine's config.plist.
     var onUnlockAtStartupChange: ((Bool) throws -> Void)?
@@ -132,40 +108,31 @@ class VPhoneMenuController {
     var onMouseCaptureChange: ((Bool) -> Void)?
     lazy var externalDisplayWindow = VPhoneExternalDisplayWindowController(control: control)
     var externalDisplayItem: NSMenuItem?
-    var supportsExternalDisplay = true {
-        didSet {
-            externalDisplayItem?.isHidden = !supportsExternalDisplay
-            if !supportsExternalDisplay {
-                externalDisplayItem?.isEnabled = false
-            }
-        }
-    }
-    let supportsCamera: Bool
+    /// Decides which rows the menus have.
+    let guest: VPhoneMenuGuest
     var locationProvider: VPhoneLocationProvider?
     var locationMenuItem: NSMenuItem?
     var locationPresetMenuItem: NSMenuItem?
     var locationCustomMenuItem: NSMenuItem?
     var locationWindowController: VPhoneLocationWindowController?
-    var locationReplayStartItem: NSMenuItem?
-    var locationReplayStopItem: NSMenuItem?
+    var locationReplayItem: NSMenuItem?
     var screenRecorder: VPhoneScreenRecorder?
     var recordingItem: NSMenuItem?
     var cameraServer: VPhoneCameraServer?
-    /// The Camera section's items, rebuilt from the source list on each change.
-    var cameraMenuItems: [NSMenuItem] = []
+    /// Filled from the source list, and again on each change of it.
+    var cameraMenu: NSMenu?
     /// Saves the camera sources to this machine's config.plist.
     var saveCameraSources: (([VPhoneCameraSource]) throws -> Void)?
     weak var captureView: VPhoneVirtualMachineView? {
         didSet {
             captureView?.onMouseCaptureChange = { [weak self] captured in
-                self?.mouseCaptureItem?.state = captured ? .on : .off
+                self?.updateMouseCaptureItem(captured: captured)
                 self?.onMouseCaptureChange?(captured)
             }
         }
     }
     let batteryController: VPhoneBatteryController?
     var batterySyncMenuItem: NSMenuItem?
-    var batterySyncStatusItem: NSMenuItem?
     var batteryLevelMenuItems: [NSMenuItem] = []
     var batteryConnectivityMenuItems: [NSMenuItem] = []
 
@@ -176,14 +143,14 @@ class VPhoneMenuController {
         keySender: VPhoneVirtualMachineKeySender,
         control: VPhoneGuestControl,
         machine: URL,
+        guest: VPhoneMenuGuest,
         batteryController: VPhoneBatteryController? = nil,
-        supportsCamera: Bool = true,
     ) {
         self.keySender = keySender
         self.control = control
         self.machine = machine
         self.batteryController = batteryController
-        self.supportsCamera = supportsCamera
+        self.guest = guest
         socks5Menu = VPhoneSOCKS5Menu(machine: machine)
         guestToolsWindowController = VPhoneGuestToolsWindowController(control: control)
         guestPanelsWindowController = VPhoneGuestPanelsWindowController(control: control)
@@ -213,18 +180,21 @@ class VPhoneMenuController {
         buildItem.isEnabled = false
         appMenu.addItem(buildItem)
         appMenu.addItem(NSMenuItem.separator())
-        appMenu.addItem(
+        let quitItem = appMenu.addItem(
             withTitle: "Quit VPhone",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q",
         )
+        // macOS 26 and later give the rows of their own actions a symbol, and
+        // earlier systems do not. Our row beside them follows.
+        buildItem.image = quitItem.image == nil ? nil : menuSymbol("info.circle")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
         editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        let copyItem = editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(NSMenuItem.separator())
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
@@ -235,10 +205,11 @@ class VPhoneMenuController {
             keyEquivalent: "f",
         )
         findItem.target = self
+        findItem.image = copyItem.image == nil ? nil : menuSymbol("magnifyingglass")
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
-        // The phone, its simulated sensors, the guest's data and apps, then
+        // The device, what it senses, the guest's data and apps, then
         // inspection and capture.
         mainMenu.addItem(buildDeviceMenu())
         mainMenu.addItem(buildFeaturesMenu())
@@ -305,8 +276,8 @@ class VPhoneMenuController {
         return item
     }
 
-    /// An SF Symbol for a menu item. Checkable items, value lists and status
-    /// rows have none, so the icons mark actions, windows and submenus.
+    /// An SF Symbol for a menu item. Every row of one menu has one, or none has:
+    /// a list of values to pick from goes without, everything else has them.
     func menuSymbol(_ name: String) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }

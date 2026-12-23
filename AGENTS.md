@@ -121,6 +121,8 @@ fallback, and a dependency closure `Build/ValidateBundle.sh` cannot see.
 
 The VM process, `vphone-hv`, needs only the public `com.apple.security.hypervisor` entitlement. Build the `VPhone` scheme in Xcode; its final build phase ad hoc signs each child and seals `VPhone.bundle`. `swift build` alone does not produce the distributable bundle.
 
+For local Debug builds use `zsh scripts/build-bundle.zsh [<DerivedData folder>]`: all worktrees share compiled objects and package checkouts in `~/Library/Caches/vphone-cli`, so a new worktree does not build from zero. Never run two of these at once on one Mac, they would change the same package folder. The script is for bundles, not for test runs: its prefix mapping changes `#filePath`, and tests that read repository files through it fail.
+
 ## Design System
 
 - **Audience:** Security researchers. Terminal-adjacent workflow.
@@ -133,3 +135,5 @@ The VM process, `vphone-hv`, needs only the public `com.apple.security.hyperviso
 All Mac windows are AppKit, built from the parts in `VPhoneInterfaceKit`; no Mac target imports SwiftUI, and `Build/ValidateBundle.sh` checks it.
 
 `vphone-launchpad` is the exception to the look above: it is a native Mac app. It uses system controls, grouped forms (`VPhoneFormView`), tables, SF Symbols, toolbar buttons for page actions, and the system appearance. Monospace is only for command text and logs.
+
+A form or sheet keeps its height while it is on screen: a row without a value shows a placeholder, one that does not apply is dimmed (`isEnabled`), a problem takes the footer's kept lines (`footerLines`, `message`), pages share one height, and lists scroll in a room of their own. Say a thing once, show no line of command output, and keep small text to one sentence that prevents a mistake or a loss. `VPhoneLaunchpad/Tests/FormHeightTests.sh` takes the forms through their states in every language and fails when one changes height; add a new form or state there.

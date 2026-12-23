@@ -70,11 +70,13 @@ vphone-cli vm stop myphone    # run from another terminal to stop it
 
 `vm launch` 启动客户机时不等待 vphoned；该守护进程会在启动过程中连接。虚拟机窗口和菜单提供主屏幕键和电源键、App 安装和文件浏览。`vm launch --headless` 启动时不显示虚拟机窗口和菜单栏。
 
-要在屏幕四周显示 iPhone、iPad 或 Apple Watch 的机身，请选择 **设备 > 显示设备边框**。此选项默认关闭，因为机身的圆角会像真机一样裁掉屏幕的四个角。除旧款 iPhone 的静音开关外，机身上的按钮都可以使用：用鼠标按住的时间，就是按住真机按钮的时间。拖动机身可以移动窗口。
+要在屏幕四周显示 iPhone、iPad 或 Apple Watch 的机身，请选择 **设备 > 显示 > 显示设备边框**。此选项默认关闭，因为机身的圆角会像真机一样裁掉屏幕的四个角。除旧款 iPhone 的静音开关外，机身上的按钮都可以使用：用鼠标按住的时间，就是按住真机按钮的时间。拖动机身可以移动窗口。
 
-要在客户机中输入，请点击虚拟机窗口，然后使用 Mac 的键盘。按下第一个键后，客户机会隐藏屏幕键盘，与连接了键盘的 iPhone 一样；选择 **设备 > 切换软件键盘** 可以重新显示。如果不想让客户机使用 Mac 的键盘，请关闭 **设备 > 使用硬件键盘**，然后重新启动虚拟机。
+要在客户机中输入，请点击虚拟机窗口，然后使用 Mac 的键盘。按下第一个键后，客户机会隐藏屏幕键盘，与连接了键盘的 iPhone 一样；选择 **设备 > 输入 > 切换软件键盘** 可以重新显示。如果不想让客户机使用 Mac 的键盘，请关闭 **设备 > 输入 > 使用硬件键盘**，然后重新启动虚拟机。
 
 `vm launch --detach [--timeout <seconds>]` 会在独立的会话中启动虚拟机，因此关闭终端不会停止它，并会等待 vphoned。它会打印 `pid <n>` 和 `log <path>`，把虚拟机的输出追加到 `~/Library/Logs/vphone-launchpad/<name>.log`（非默认库使用 `<name>-<digest>.log`；该文件在每次启动时都会被截断，也就是 `vphone-launchpad-cli vm log <name>` 读取的文件），随后打印 `vphoned answered after <n>s` 并以 0 退出。如果虚拟机先退出，或日志显示内核 panic，或在 vphoned 响应之前超过 `--timeout`（默认 300），它会以 1 退出。panic 或超时会让虚拟机继续运行；请用 `vphone-cli vm stop <name>` 停止它。已在使用中的虚拟机会被拒绝并以 1 退出，而且 `--detach` 不能与 `--dfu` 一起使用。
+
+iPhone Duo 客户机可以连接外接显示器：选择 **设备 > 显示 > 外接显示器**。外接显示器会显示客户机的屏幕，或 App 专门为外接显示器提供的内容。对于用 iOS 27 SDK 构建的 App，只有用 `UISceneAccessory` 注册了这类内容，iOS 27 才会显示它，否则显示镜像。在 iOS 27.2 的测试中，注册过的 App 也经常只显示镜像。
 
 以下操作都会正常关闭客户机（vphoned `system.shutdown`）：
 
@@ -99,7 +101,7 @@ printf '%s\n' '{"t":"rpc","method":"device.info","params":{}}' | nc -U ~/.vphone
 
 例如，`input.key` 配合 `{"name":"cmd+v"}` 可以粘贴，`input.type` 可以输入文本。这个流程不会安装 SSH 或 VNC 端点。需要 HTTP 和 WebSocket 访问时，请参阅[自动化 API](automation-api.md)。要存储客户机的内存，请发送 `memory.dump`，参阅[内存转储](memory-dumps.md)。
 
-在 iOS 18 或更高版本上安装内存警告补丁后，打开 UIKit 应用，选择**设备 > 模拟内存警告**。自动化时请等到应用界面可以交互，再使用 `vphone-cli vm memory-warning myphone --json`，或通过 `vphone.sock` 发送 `memory.warning`。成功时会返回处理警告的应用信息。此操作不会增加内存压力，也不会模拟 jetsam。警告传递需要兼容的 UIKit 处理程序，已在 iOS 27.2 上验证。
+在 iOS 18 或更高版本上安装内存警告补丁后，打开 UIKit 应用，选择**诊断 > 模拟内存警告**。自动化时请等到应用界面可以交互，再使用 `vphone-cli vm memory-warning myphone --json`，或通过 `vphone.sock` 发送 `memory.warning`。成功时会返回处理警告的应用信息。此操作不会增加内存压力，也不会模拟 jetsam。警告传递需要兼容的 UIKit 处理程序，已在 iOS 27.2 上验证。
 
 ## 暂停与继续
 

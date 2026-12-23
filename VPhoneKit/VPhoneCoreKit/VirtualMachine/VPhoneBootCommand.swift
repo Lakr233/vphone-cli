@@ -71,7 +71,10 @@ public struct VPhoneBootCommand: ParsableCommand {
     )
     public var installIPA: URL?
 
-    @Option(name: .customLong("snapshot-load"), help: "Restore VM from a warm snapshot directory")
+    @Option(
+        name: .customLong("snapshot-load"),
+        help: "Restore VM from a warm snapshot directory. Puts the machine's disk back to the moment of saving; anything the guest wrote since then is lost.",
+    )
     public var snapshotLoad: String?
 
     public init() {}
@@ -269,6 +272,21 @@ public enum VPhoneHypervisorBootPlanner {
     /// on Preboot. Firmware staged before it existed has no such line and is
     /// staged again, so it gains the root hash.
     static let stagedRootHashKey = "system-volume-root-hash"
+
+    /// Removes the sockets a VM process bound in the machine's folder. A
+    /// process that was killed leaves them, and those of root refuse the user
+    /// who launches the machine next. Call it once the process is gone.
+    public static func removeSockets(in bundleURL: URL) {
+        for name in [
+            "vphone.sock",
+            vsockSocketFileName,
+            cameraSocketFileName,
+            usbSocketFileName,
+            usbmuxdSocketFileName,
+        ] {
+            _ = unlink(bundleURL.appendingPathComponent(name).path)
+        }
+    }
 
     public enum Error: Swift.Error, CustomStringConvertible, LocalizedError {
         case missingBootManifestHash(URL)

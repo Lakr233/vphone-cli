@@ -57,7 +57,7 @@ class VPhoneLaunchpadNameSheetController: VPhoneSheetController {
         nameSection.footer = fitsLocation
             ? String(localized: "Use letters, numbers, periods, hyphens, and underscores.")
             : String(localized: "The path is too long. Use a shorter name, or a location with a shorter path.")
-        nameSection.footerColor = fitsLocation ? .secondaryLabelColor : .systemRed
+        nameSection.footerColor = fitsLocation ? .secondaryLabelColor : .errorText
         confirmButton.isEnabled = VPhoneLaunchpadNames.isValidMachineName(name) && name != machine.name && fitsLocation
     }
 

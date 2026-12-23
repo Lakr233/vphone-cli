@@ -4,12 +4,9 @@ import VPhoneCoreKit
 
 // MARK: - Apps Menu
 
+/// The guest's apps and the bootstrap they may need.
 extension VPhoneMenuController {
     func buildAppsMenu() -> NSMenuItem {
-        let item = NSMenuItem(title: "Apps", action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "Apps")
-        menu.autoenablesItems = false
-
         let browse = makeItem(
             "App Browser",
             action: #selector(openAppBrowser),
@@ -19,16 +16,10 @@ extension VPhoneMenuController {
         )
         browse.isEnabled = false
         appsListItem = browse
-        menu.addItem(browse)
-
-        menu.addItem(NSMenuItem.separator())
 
         let openURL = makeItem("Open URL…", action: #selector(openURL), symbol: "link")
         openURL.isEnabled = false
         appsOpenURLItem = openURL
-        menu.addItem(openURL)
-
-        menu.addItem(NSMenuItem.separator())
 
         let install = makeItem(
             "Install App Package…",
@@ -37,23 +28,20 @@ extension VPhoneMenuController {
         )
         install.isEnabled = false
         installPackageItem = install
-        menu.addItem(install)
 
-        // Only a guest restored as trusted darwinOS reports `cryptex`.
+        // Only a guest restored as trusted darwinOS reports `cryptex`, so the
+        // two items are hidden until an agent has.
         let cryptex = makeItem("Install Cryptex…", action: #selector(installCryptexFromDisk), symbol: "shippingbox")
-        cryptex.isEnabled = false
+        cryptex.isHidden = true
         installCryptexItem = cryptex
-        menu.addItem(cryptex)
         let listCryptexes = makeItem("List Cryptexes", action: #selector(showCryptexes), symbol: "list.bullet")
-        listCryptexes.isEnabled = false
+        listCryptexes.isHidden = true
         listCryptexesItem = listCryptexes
-        menu.addItem(listCryptexes)
 
-        menu.addItem(NSMenuItem.separator())
-        addBootstrapItems(to: menu)
-
-        item.submenu = menu
-        return item
+        return makeSubmenu("Apps", [
+            [browse, openURL, install, cryptex, listCryptexes],
+            buildBootstrapItems(),
+        ])
     }
 
     func updateAppsAvailability(available: Bool) {
@@ -69,8 +57,10 @@ extension VPhoneMenuController {
     }
 
     func updateCryptexAvailability(available: Bool) {
-        installCryptexItem?.isEnabled = available
-        listCryptexesItem?.isEnabled = available
+        for item in [installCryptexItem, listCryptexesItem] {
+            item?.isEnabled = available
+            if available { item?.isHidden = false }
+        }
     }
 
     @objc func installCryptexFromDisk() {

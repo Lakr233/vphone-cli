@@ -20,7 +20,6 @@
 
 #define REQ_CTXS      VIRTIO_Q_MAX_SZ
 #define BATCH_MAX     32U
-#define WINDOW_SPAN   (2ULL * 1024ULL * 1024ULL)
 #define DISCARD_SEGS  256U
 /* Requests with an extended header, sent to devices with Apple's vendor id. */
 #define T_APPLE_IN_EXT  0x100U
@@ -63,30 +62,12 @@ int vphone_hv_last_disk_error(void) { return atomic_load(&g_last_error); }
 
 struct guest_seg { uint64_t rel; uint32_t len; };
 
-static void window_copy(vphone_pci_bus_t *bus, const struct guest_seg *s, uint32_t n, uint8_t *host, bool to_guest) {
-    for (uint32_t i = 0; i < n;) {
-        uint64_t lo = s[i].rel, hi = lo + s[i].len;
-        uint32_t j = i + 1U;
-        for (; j < n; j++) {
-            uint64_t a = s[j].rel < lo ? s[j].rel : lo, z = s[j].rel + s[j].len > hi ? s[j].rel + s[j].len : hi;
-            if (z - (a & ~(VPHONE_PAGE_SZ - 1ULL)) > WINDOW_SPAN) break;
-            lo = a;
-            hi = z;
-        }
-        /* As for local images: a short-lived alias of the shared RAM object, so that host mappings of
-         * guest pages do not count twice in the footprint. */
-        uint64_t base = lo & ~(VPHONE_PAGE_SZ - 1ULL);
-        uint8_t *win = MAP_FAILED;
-        if (bus->ram_fd >= 0) {
-            win = mmap(NULL, (size_t)(hi - base), PROT_READ | PROT_WRITE, MAP_SHARED, bus->ram_fd, (off_t)base);
-        }
-        uint8_t *g = win != MAP_FAILED ? win : bus->guest_ram + base;
-        for (; i < j; i++) {
-            uint8_t *p = g + (s[i].rel - base);
-            memcpy(to_guest ? p : host, to_guest ? host : p, s[i].len);
-            host += s[i].len;
-        }
-        if (win != MAP_FAILED) (void)munmap(win, (size_t)(hi - base));
+static void guest_copy(vphone_pci_bus_t *bus, const struct guest_seg *s, uint32_t n, uint8_t *host, bool to_guest) {
+    uint8_t *ram = bus->ram_shared ? bus->ram_shared : bus->guest_ram;
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t *p = ram + s[i].rel;
+        memcpy(to_guest ? p : host, to_guest ? host : p, s[i].len);
+        host += s[i].len;
     }
 }
 
@@ -113,7 +94,7 @@ static bool ctx_copy(vphone_blkio_req_t *req, uint64_t off, void *host, size_t l
     if (current) b->copies++;
     pthread_mutex_unlock(&b->dev->lock);
     if (!current) return false;
-    window_copy(bus, segs, n, host, to_caller);
+    guest_copy(bus, segs, n, host, to_caller);
     pthread_mutex_lock(&b->dev->lock);
     if (--b->copies == 0U) pthread_cond_broadcast(&b->cond);
     pthread_mutex_unlock(&b->dev->lock);
