@@ -307,6 +307,48 @@ struct CryptexRootlessMergeTests {
         #expect(shrunkSize < initialSize)
     }
 
+    /// The restore image used to be a second RAW copy of the merged one, which
+    /// `fw patch` had no other use for.
+    @Test(arguments: [true, false])
+    func `the merged image moves to its place with the bytes a RAW copy has`(partitioned: Bool) throws {
+        let scratch = try makeScratch()
+        let patcher = makePatcher(scratch)
+        defer {
+            for device in Array(patcher.attachedDevices) {
+                try? patcher.detachImage(deviceNode: device)
+            }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+
+        let merged = try patcher.createTmpDir().appendingPathComponent("disk.dmg")
+        try patcher.createBlankAPFSImage(at: merged, size: 64 << 20, volumeName: "System", partitioned: partitioned)
+        let (device, mount) = try patcher.attachImage(path: merged, readonly: false, forceRW: false)
+        let payload = Data((0 ..< 4 << 20).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 8) })
+        try payload.write(to: URL(fileURLWithPath: mount).appendingPathComponent("payload"))
+        try patcher.detachImage(deviceNode: device)
+        try patcher.shrinkImage(dmg: merged)
+        let copy = scratch.appendingPathComponent("copy.dmg")
+        try patcher.convertToUDRWImage(input: merged, output: copy)
+        var before = stat()
+        #expect(stat(merged.path, &before) == 0)
+
+        // An earlier run that failed can leave an image behind.
+        let final = scratch.appendingPathComponent("new-filesystem.dmg")
+        try Data("stale".utf8).write(to: final)
+        try patcher.moveMergedImage(from: merged, to: final)
+
+        var after = stat()
+        #expect(stat(final.path, &after) == 0)
+        #expect(after.st_ino == before.st_ino)
+        #expect(!FileManager.default.fileExists(atPath: merged.path))
+        #expect(FileManager.default.contentsEqual(atPath: final.path, andPath: copy.path))
+
+        let (movedDevice, movedMount) = try patcher.attachImage(path: final, readonly: true)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: movedMount).appendingPathComponent("payload")) == payload)
+        try patcher.detachImage(deviceNode: movedDevice)
+        #expect(throws: (any Error).self) { try patcher.moveMergedImage(from: merged, to: final) }
+    }
+
     @Test func `copyImageContents preserves source ledger owners, setuid bits and mode-0 .file`() throws {
         let scratch = try makeScratch()
         defer {

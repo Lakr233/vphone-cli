@@ -366,7 +366,7 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
             let workspace = try FirmwarePatchWorkspace(machine: bundle.url, workParent: workParent)
             defer {
                 do { try workspace.remove() }
-                catch { fputs("warning: firmware work files remain at \(workspace.root.path): \(error)\n", stderr) }
+                catch { fputs("warning: firmware work files remain at \(workspace.root.path)\(VPhoneWorkFolderGuard.shared.note): \(error)\n", stderr) }
             }
             try patch(directory: workspace.machine, name: name)
             try workspace.publish()
@@ -411,11 +411,14 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
         // A research board kernelcache is mixed as the user (`fw kernelcache`,
         // or here); root only takes the mix from the cache.
         if geteuid() == 0, !selection.blockedPatches.contains(FirmwareResearchBoardPatchSet.kernelMix),
-           let input = try FirmwarePipeline(vmDirectory: directory, variant: .jb).researchBoardKernelcache()
+           case let pipeline = FirmwarePipeline(vmDirectory: directory, variant: .jb),
+           // There is nothing to patch without the restore tree: say that first.
+           case _ = try pipeline.findRestoreDirectory(),
+           let input = try pipeline.researchBoardKernelcache()
         {
             let state = try KernelCacheMixer(recipes: .locate()).state(for: input)
             if state != .mixed {
-                throw ValidationError(KernelCacheMixer.linkInstructions.replacingOccurrences(of: "<vm>", with: name))
+                throw ValidationError(KernelCacheMixer.linkInstructions.replacingOccurrences(of: "<vm>", with: name + lib.commandSuffix))
             }
         }
 
@@ -441,6 +444,7 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
                     iOSBase: pipeline.baseProductVersion,
                     cloudOS: pipeline.cloudOSProductVersion,
                     notApplicablePatches: pipeline.notApplicablePatches,
+                    unplacedPatches: pipeline.unplacedPatches,
                 ),
                 forVM: directory,
             )
@@ -759,7 +763,10 @@ extension VPhoneLibraryOption {
     /// ` --library-root <root>` when one was given, for a command printed back
     /// to the user, so it finds the same VM.
     var commandSuffix: String {
-        guard let libraryRoot else { return "" }
+        libraryRoot.map(Self.commandSuffix(libraryRoot:)) ?? ""
+    }
+
+    static func commandSuffix(libraryRoot: String) -> String {
         let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-~+@%:,="))
         let quoted = libraryRoot.unicodeScalars.allSatisfy(safe.contains)
             ? libraryRoot
@@ -820,7 +827,7 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
         let mixer = try KernelCacheMixer(recipes: .locate())
         let state = try mixer.state(for: input)
         if state == .mixed {
-            print("[+] The kernelcache mix is ready; `fw patch` takes it from the cache.")
+            print("[+] The kernelcache mix is ready; `fw patch` and `cfw update-kernel` take it from the cache.")
             return
         }
         guard geteuid() != 0 else {
@@ -833,6 +840,6 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
             try mixer.stage(input)
         }
         try mixer.link(input)
-        print("[+] The kernelcache mix is ready; `fw patch` takes it from the cache.")
+        print("[+] The kernelcache mix is ready; `fw patch` and `cfw update-kernel` take it from the cache.")
     }
 }

@@ -115,10 +115,7 @@ final class VPhoneGuestToolWindow: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.level = .normal
         window.delegate = self
-        window.setFrameAutosaveName(autosaveName)
-        if window.frame.origin == .zero {
-            window.center()
-        }
+        window.restorePlace(named: autosaveName)
         self.window = window
         return window
     }

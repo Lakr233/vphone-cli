@@ -96,8 +96,21 @@ final class VPhoneLaunchpadPatchPresetSection: VPhoneFormSection {
     private func updateNote() {
         let patches = form.patches
         footer = form.patchCatalog?.preset(patches.preset)?.displaySummary
-        message = form.patchCatalogError.map { VPhoneFormMessage($0, color: .errorText) }
+        message = form.patchCatalogError.map(failure)
             ?? form.patchCatalog.flatMap { .bootEssentialOff(patches.bootEssentialOff(in: $0)) }
+    }
+
+    private func failure(_ error: String) -> VPhoneFormMessage {
+        var message = VPhoneFormMessage.failure(output: error)
+        // In place of a preset file that could not be read is the device's
+        // preset by now, and nothing is left to try.
+        if form.patchCatalog?.activePreset != form.patches.preset {
+            message.action = (String(localized: "Try Again"), { [form] in
+                form.patchCatalogError = nil
+                Task { await form.loadPatchCatalog() }
+            })
+        }
+        return message
     }
 }
 

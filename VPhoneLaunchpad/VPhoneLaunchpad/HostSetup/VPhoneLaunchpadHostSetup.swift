@@ -38,7 +38,7 @@ final class VPhoneLaunchpadHostSetup {
         .init(kind: .macOS, title: String(localized: "macOS 15.2 or later")),
         .init(kind: .physicalMac, title: String(localized: "Physical Mac")),
         .init(kind: .libraryVolume, title: String(localized: "Library on APFS")),
-        .init(kind: .developerTools, title: String(localized: "Developer Tools access")),
+        .init(kind: .developerTools, title: String(localized: "Developer Tools")),
         .init(kind: .helper, title: String(localized: "Privileged helper")),
     ]
     private(set) var isChecking = false

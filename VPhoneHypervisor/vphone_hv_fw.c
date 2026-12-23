@@ -181,6 +181,21 @@ static inline uint32_t rd32(const uint8_t *p, size_t off) {
     return w;
 }
 
+uint32_t vphone_fw_find_saved_q0(const uint8_t *kc_rx, size_t kc_rx_sz) {
+    uint32_t found = 0;
+    for (size_t o = 0; o + 68 <= kc_rx_sz; o += 4) {
+        if (rd32(kc_rx, o) != 0xf9007c1eU) continue; /* str x30, [x0, #0xf8] */
+        uint32_t first = (rd32(kc_rx, o + 4) >> 15) & 0x7fU, q = 0; /* imm7, in units of 16 bytes */
+        if (first == 0U || first > 63U - 30U) continue;
+        while (q < 32U && rd32(kc_rx, o + 4 + 2U * q) == /* stp q, q+1, [x0, #imm] */
+                              (0xad000000U | ((first + q) << 15) | ((q + 1U) << 10) | q)) q += 2U;
+        if (q < 32U) continue;
+        if (found && found != first * 16U) return 0;
+        found = first * 16U;
+    }
+    return found;
+}
+
 void vphone_fw_find_hooks(const uint8_t *kc_rx, size_t kc_rx_sz, uint64_t kc_rx_va,
                           const uint8_t *sptm_rx, size_t sptm_rx_sz, uint64_t sptm_ro_pa,
                           uint64_t dram_base, vphone_dyn_hooks_t *out) {

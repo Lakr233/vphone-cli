@@ -26,7 +26,7 @@ These are the iPhone17,3 combinations run end to end with the native JB pipeline
 | Research board | `17,3_26.4_23E246` | `26.4-23E244` | standard preset from the CLI (2026-10-20): GPU driver from a temporary cloudOS restore, kernelcache mix, restore, CFW, boot, vphoned ping |
 | Research board | `Watch7,18_27.2_24S116` | `27.2-24B115` | `watchos` preset from Launchpad's CLI (2026-11-24): watch kernelcache mix on the cloudOS 27.2 kernel, restore, CFW, boot, vphoned ping |
 | Research board | `Watch7,18_26.4_23T240` | `26.4-23E244` | `watchos` preset from the CLI and from Launchpad (2026-10-20): watch kernelcache mix, restore, boot, vphoned ping |
-| Research board | `11,6_18.7.2_22H124` | `18.7.2-22H43` | Minimal preset from the CLI (2026-10-21): GPU driver from a temporary cloudOS restore, iOS 18 kernelcache mix linked over ssh by the kmutil of macOS 15.6.1, restore, boot, vphoned ping; screen, lock screen, unlock and home swipes checked |
+| Research board | `11,6_18.7.2_22H124` | `18.7.2-22H43` | Minimal preset from the CLI (2026-10-21): GPU driver from a temporary cloudOS restore, iOS 18 kernelcache mix linked over ssh by the kmutil of macOS 15.6.1, restore, boot, vphoned ping; screen, lock screen, unlock and home swipes checked. Again on a macOS 27.3.1 host (2026-12-23), where `vphone-cli` got the kmutil of macOS 15.6.1 itself and linked the mix without ssh: restore, boot, vphoned; Setup, Settings and Safari checked |
 | Research board | `11,6_18.1_22B83` | `18.1-22B83` | Minimal preset from the CLI (2026-10-21): GPU driver from a temporary cloudOS restore, kernelcache mix linked over ssh by the kmutil of macOS 15.6.1, restore, boot, vphoned; Hello screen, lock screen, unlock and home swipes checked |
 | Research board | `11,6_18.5_22F76` | `18.5-22F76` | Minimal preset from the CLI (2026-10-21): GPU driver from a temporary cloudOS restore, kernelcache mix linked over ssh by the kmutil of macOS 15.6.1, restore, boot, vphoned; lock screen, unlock and home swipes checked |
 | Research board | `11,6_18.6_22G86` | `18.6-22G86` | standard preset from Launchpad's CLI (2026-10-24): kernelcache mix (cached), restore, CFW, boot, vphoned, Hello screen; Frida 17.24.3 attach, spawn, Interceptor and Stalker with the two Frida patches allowed |
@@ -71,6 +71,12 @@ iOS 18.1 to 18.7.2 run on their own release's cloudOS, with the userland of the 
 iOS 27.3 hands each frame to the display driver in a larger structure, which the kernel of cloudOS 27.2 refuses. With `VPhone.bundle` 3.2.2 and earlier the VM window therefore stays black, while guest screenshots show the picture. 3.3.0 converts every frame. An existing machine gets this by updating its guest environment, and keeps its data; see [Troubleshooting](../help/troubleshooting.md#the-vm-window-stays-black-on-ios-273).
 
 Checked on cloudOS 27.2 with the picture that reaches the VM window (2026-12-23). iOS 27.3.1 and the 27.4 beta use the same structure and should work, but have not been run.
+
+### iPhone19 models on cloudOS 27.2
+
+With `VPhone.bundle` 3.3.2 and earlier an iPhone19 model on cloudOS 27.2 stays at the Apple logo: calaccessd and other system services crash again and again, because this kernel no longer passes their exceptions to vphone. 3.3.3 repairs this. An existing machine gets it by updating its guest environment, and keeps its data. The recommended cloudOS 26.4 beta does not have the problem.
+
+Checked with iPhone19,4 on iOS 27.2 (2026-12-23). The other iPhone19 models have not been run with the repair.
 
 ### iPhone17,3 on iOS 27.0.1
 

@@ -117,10 +117,7 @@ extension GuestAPI {
         case .displayRotation:
             rotationLock.lock()
             defer { rotationLock.unlock() }
-            if let orientation = optionalString(params, "orientation"),
-               vp_devicehub_is_foldable(),
-               vp_hinge_get()["enabled"] as? Bool == true
-            {
+            if let orientation = optionalString(params, "orientation"), vp_devicehub_is_foldable() {
                 return try setFoldableRotation(orientation)
             }
             if let orientation = optionalString(params, "orientation") {
@@ -230,40 +227,48 @@ extension GuestAPI {
     }
 
     /// Reads SpringBoard directly; the UIScreen path can abort before display registration.
-    /// A foldable guest adds the angle its last fold settled at, so a host
-    /// polling the orientation also follows folds it did not ask for (Xcode's
+    /// A foldable guest adds the angle its hinge rests at, so a host polling
+    /// the orientation also follows folds it did not ask for (Xcode's
     /// DeviceHub).
     private static func interfaceOrientation() -> [String: Any] {
         var reply: [String: Any] = [
             "degrees": interfaceRotationDegrees().map { $0 as Any } ?? NSNull(),
             "source": "springboard",
         ]
-        // The way the device is held, in the interface degrees that match it,
-        // when the gravity provider publishes one. It differs from `degrees`
-        // while the app in front or the rotation lock keeps the interface
-        // from following.
-        let accelerometer = vp_accelerometer_get()
-        if accelerometer["provider_running"] as? Bool == true,
-           let pose = accelerometer["degrees"] as? Int {
-            reply["device_degrees"] = pose
+        // The way the device is held, in the interface degrees that match it.
+        // It differs from `degrees` while the app in front or the rotation
+        // lock keeps the interface from following. The gravity provider
+        // publishes it, except on a foldable, which does not turn by gravity.
+        guard vp_devicehub_is_foldable() else {
+            let accelerometer = vp_accelerometer_get()
+            if accelerometer["provider_running"] as? Bool == true,
+               let pose = accelerometer["degrees"] as? Int {
+                reply["device_degrees"] = pose
+            }
+            return reply
         }
-        if let angle = settledFoldAngle() {
+        let snapshot = vp_device_pose_get()
+        if let angle = GuestFoldedDevice.angle(hinge: vp_hinge_get(), pose: { snapshot }) {
             reply["fold_angle"] = angle
-            // The window covers the panel while it is off: coming on, it
-            // shows its last frame from before until the guest draws again.
-            // The always-on Lock Screen keeps the panel on, so it stays shown.
-            reply["screen_off"] = GuestScreenUnlock.panelIsDark
+            if let orientation = GuestFoldedDevice.orientation(pose: snapshot) {
+                reply["device_degrees"] = GuestFoldedDevice.interfaceDegrees(
+                    for: orientation, closed: hingeState(for: angle) == 1
+                )
+            }
         }
+        // The window covers the panel while it is off: coming on, it shows
+        // its last frame from before until the guest draws again. The
+        // always-on Lock Screen keeps the panel on, so it stays shown.
+        reply["screen_off"] = GuestScreenUnlock.panelIsDark
         return reply
     }
 
-    /// The angle the virtual hinge holds, which every fold leaves it at; nil
-    /// on a guest whose hinge was never configured.
+    /// The angle the virtual hinge holds, which every fold leaves it at, or
+    /// the one a guest that was never folded started in; nil on a guest that
+    /// does not fold.
     static func settledFoldAngle() -> Double? {
         guard vp_devicehub_is_foldable() else { return nil }
-        let hinge = vp_hinge_get()
-        guard hinge["enabled"] as? Bool == true else { return nil }
-        return (hinge["angle"] as? NSNumber)?.doubleValue
+        return GuestFoldedDevice.angle(hinge: vp_hinge_get(), pose: vp_device_pose_get)
     }
 
     // MARK: Device pose
@@ -276,11 +281,6 @@ extension GuestAPI {
         "ambiguous": 0, "portrait": 1, "upside-down": 2, "landscape-left": 3,
         "landscape-right": 4, "face-up": 5, "face-down": 6,
     ]
-
-    /// The angle a hinge state names, as Apple's screen states have it:
-    /// partially open is book (~100°). SpringBoard's own table for the pose
-    /// override says 90°, but with CoreMotion's relay it reads the hinge.
-    static let poseHingeAngles: [Double] = [0, 0, 100, 180, 180]
 
     /// Apple's screen-state positions, from suiatool's help text shipped in
     /// SpringBoardFoundation: closed, book (~100°) and open (a fraction of
@@ -368,7 +368,7 @@ extension GuestAPI {
         let orientation = try value("orientation", names: poseOrientations, range: 0 ... 6, default: 1)
         let tabletop = try value("tabletop", names: [:], range: 0 ... 10, default: 0)
         if angle == nil {
-            angle = Self.poseHingeAngles[hinge]
+            angle = GuestFoldedDevice.angleByHingeState[hinge]
             if let requested = params["angle"] as? NSNumber, CFGetTypeID(requested) != CFBooleanGetTypeID() {
                 guard requested.doubleValue.isFinite, 0 ... 180 ~= requested.doubleValue else {
                     throw GuestAPIError.invalidRequest("angle must be a number in 0...180")
@@ -438,7 +438,7 @@ extension GuestAPI {
                 ? vp_hinge_sweep(angle!, durationMs, profile == "fade" ? 1 : 0, 0)
                 : vp_hinge_set(angle!, 0)
         }
-        var hingeHID = vp_hinge_get()
+        var hingeHID: [String: Any] = vp_hinge_get()
         hingeHID["applied"] = published
         var reply: [String: Any] = [
             "hinge": hinge, "orientation": orientation, "tabletop": relayed ? NSNull() : tabletop,
@@ -514,18 +514,14 @@ extension GuestAPI {
                 hint: "Valid rotations: \(degreesByName.keys.sorted().joined(separator: ", "))"
             )
         }
+        // Without an angle SpringBoard does not know the posture yet, and
+        // which panel is lit is unknown too.
         let pose = vp_device_pose_get()
-        guard pose["available"] as? Bool == true, let readHinge = (pose["hinge"] as? NSNumber)?.int32Value,
-              let tabletop = (pose["tabletop"] as? NSNumber)?.int32Value
+        guard pose["available"] as? Bool == true, let tabletop = (pose["tabletop"] as? NSNumber)?.int32Value,
+              let angle = GuestFoldedDevice.angle(hinge: vp_hinge_get(), pose: { pose })
         else { throw GuestAPIError.unavailable("SpringBoard's device pose is unavailable") }
-        // The pose readback does not follow SpringBoard's own folds; the
-        // virtual hinge holds where the last one ended.
-        let hinge = settledFoldAngle().map { Int32(hingeState(for: $0)) } ?? readHinge
-        // Pose orientations (poseOrientations) by interface degrees, measured
-        // on the cover (hinge closed) and on the inner panel (open).
-        let cover: [Int: Int32] = [0: 1, 90: 4, 180: 2, 270: 3]
-        let inner: [Int: Int32] = [0: 3, 90: 1, 180: 4, 270: 2]
-        let deviceOrientation = (hinge == 1 ? cover : inner)[degrees]!
+        let hinge = Int32(hingeState(for: angle))
+        let deviceOrientation = GuestFoldedDevice.orientation(forInterfaceDegrees: degrees, closed: hinge == 1)!
         // Partially open the override stands for 90° and slides the fold
         // toward the cover; CoreMotion's relay reads the hinge instead.
         guard hinge != 2 || vp_core_motion_hinge() else {

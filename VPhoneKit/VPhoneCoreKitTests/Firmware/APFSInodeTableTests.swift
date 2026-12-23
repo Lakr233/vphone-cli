@@ -70,18 +70,23 @@ struct APFSInodeTableTests {
         return AttachedDisk(wholeDisk: wholeDisk, containerRef: containerRef)
     }
 
+    /// `diskutil` answers with an empty list and status 0 when another image is
+    /// attached or ejected at that moment, as other tests do.
+    static func listContainers(_ arguments: String...) throws -> [[String: Any]] {
+        for _ in 0 ..< 50 {
+            let list = try run("/usr/sbin/diskutil", ["apfs", "list", "-plist"] + arguments)
+            let root = try PropertyListSerialization.propertyList(from: Data(list.stdout.utf8), format: nil) as? [String: Any]
+            if let containers = root?["Containers"] as? [[String: Any]] { return containers }
+            usleep(100_000)
+        }
+        throw NSError(domain: "APFSInodeTableTests", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "diskutil apfs list -plist names no containers",
+        ])
+    }
+
     static func findSynthesizedContainer(forWholeDisk wholeDisk: String) throws -> String {
         let baseName = URL(fileURLWithPath: wholeDisk).lastPathComponent
-        let plistResult = try run("/usr/sbin/diskutil", ["apfs", "list", "-plist"])
-        let plistData = Data(plistResult.stdout.utf8)
-        guard let root = try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
-              let containers = root["Containers"] as? [[String: Any]]
-        else {
-            throw NSError(domain: "APFSInodeTableTests", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Unable to parse diskutil apfs list -plist",
-            ])
-        }
-        for container in containers {
+        for container in try listContainers() {
             guard let ref = container["ContainerReference"] as? String else { continue }
             if let stores = container["PhysicalStores"] as? [[String: Any]] {
                 for store in stores {
@@ -105,11 +110,7 @@ struct APFSInodeTableTests {
     }
 
     static func listVolumes(inContainer containerRef: String) throws -> [DiskutilVolumeInfo] {
-        let plistResult = try run("/usr/sbin/diskutil", ["apfs", "list", "-plist", containerRef])
-        let plistData = Data(plistResult.stdout.utf8)
-        guard let root = try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
-              let containers = root["Containers"] as? [[String: Any]],
-              let container = containers.first,
+        guard let container = try listContainers(containerRef).first,
               let volumes = container["Volumes"] as? [[String: Any]]
         else {
             return []

@@ -170,6 +170,7 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         // own identifier is selected.
         if applyFrida {
             patchThreadSetStateEntitlementFlag()
+            patchThreadSetStateClauses()
             patchVmMapDeleteImmutableCode()
             patchTproOff()
             patchSyscallFilterOff()

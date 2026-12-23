@@ -101,6 +101,7 @@ extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdl
                   *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path, *vphone_hv_g_snapshot_load_dir;
 extern _Atomic int vphone_hv_g_fast_nopac_armed;
 extern atomic_uint_fast64_t vphone_hv_g_fast_nopac_normal_vbar;
+extern _Atomic uint32_t vphone_hv_g_saved_q0_off; /* 0: not looked for yet, UINT32_MAX: not found */
 extern mach_port_t vphone_hv_g_ram_entry; /* guest DRAM: a ledger-tagged memory entry */
 /* Maps [off, off + len) of guest DRAM: over `addr`, or anywhere when `addr` is NULL. MAP_FAILED
  * when it fails. */

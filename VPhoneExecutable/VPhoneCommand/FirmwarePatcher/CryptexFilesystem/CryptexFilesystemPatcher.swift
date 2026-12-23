@@ -73,9 +73,10 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
             for tmp in tmpDirectories {
                 try? FileManager.default.removeItem(at: tmp)
             }
+            VPhoneWorkFolderGuard.shared.cleanedUp()
         } else {
             let left = tmpDirectories.map(\.path).joined(separator: ", ")
-            fputs("warning: filesystem patch image is still attached; left \(left)\n", stderr)
+            fputs("warning: filesystem patch image is still attached; left \(left)\(VPhoneWorkFolderGuard.shared.note)\n", stderr)
         }
     }
 
@@ -318,8 +319,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
             )
             print("  [+] Updated \(patchedInodes) APFS inodes")
         }
-        try convertToUDRWImage(input: targetImagePath, output: newDmgPath)
-        try? FileManager.default.removeItem(at: targetImagePath)
+        try moveMergedImage(from: targetImagePath, to: newDmgPath)
         let metadata = try getAeaMetadata(restoreDir.appending(path: osPath))
         let key = try getAeaKey(restoreDir.appending(path: osPath), metadata: metadata)
         let finalFile = newDmgPath.appendingPathExtension("aea")
@@ -369,6 +369,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         let tmpDir = restoreDir.appending(path: ".filesystem-patch-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: false)
         tmpDirectories.append(tmpDir)
+        VPhoneWorkFolderGuard.shared.made(tmpDir)
         return tmpDir
     }
 
@@ -385,6 +386,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         }
         let mountDir = URL(fileURLWithPath: created, isDirectory: true)
         tmpDirectories.append(mountDir)
+        VPhoneWorkFolderGuard.shared.made(mountDir)
         return mountDir
     }
 }

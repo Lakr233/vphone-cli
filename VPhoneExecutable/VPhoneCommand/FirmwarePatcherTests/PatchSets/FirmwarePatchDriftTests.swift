@@ -183,6 +183,9 @@ struct FirmwarePatchDriftTests {
     func `A patch the guest has nothing for is never pending, on or off`() {
         let on = states(wanted: ["dt"], planned: ["dt"], applied: ["Guest": []], notApplicable: ["dt"])
         #expect(on["dt"]?.isPending == false)
+        // Neither pending nor live.
+        #expect(on["dt"]?.applied == false)
+        #expect(on["dt"]?.notApplicable == true)
         let off = states(wanted: [], planned: ["dt"], applied: ["Guest": []], notApplicable: ["dt"])
         #expect(off["dt"]?.isPending == false)
         // With no Guest part recorded, the plan still decides.

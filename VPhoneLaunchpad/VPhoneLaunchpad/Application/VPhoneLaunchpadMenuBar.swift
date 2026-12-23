@@ -85,6 +85,28 @@ final class VPhoneLaunchpadStatusItem: NSObject {
         self.item = nil
     }
 
+    /// Every machine with its actions, or once they are many, those that are up
+    /// first and the stopped ones in a menu of their own.
+    static func machineItems(_ model: VPhoneLaunchpadModel, willRequest: @escaping () -> Void) -> [NSMenuItem] {
+        let library = model.machines
+        func item(_ machine: VPhoneLaunchpadMachine) -> NSMenuItem {
+            let state = library.state(of: machine.path)
+            let actions = VPhoneLaunchpadMachineActions.items(model: model, machines: [machine], willRequest: willRequest)
+            let item = NSMenuItem.submenu(machine.name, actions)
+            item.image = .symbol(state == .running ? "circle.fill" : "circle")
+            if case let .busy(activity) = state {
+                item.subtitle = activity
+            }
+            return item
+        }
+        guard library.machines.count > 10 else {
+            return library.machines.map(item)
+        }
+        let stopped = library.machines.filter { library.state(of: $0.path) == .stopped }
+        let others = library.machines.filter { library.state(of: $0.path) != .stopped }
+        return others.map(item) + (stopped.isEmpty ? [] : [.submenu(String(localized: "Stopped"), stopped.map(item))])
+    }
+
     private func menuItems() -> [NSMenuItem] {
         let library = model.machines
         var items: [NSMenuItem] = [
@@ -94,16 +116,7 @@ final class VPhoneLaunchpadStatusItem: NSObject {
         if library.machines.isEmpty {
             items.append(.text(String(localized: "No Machines")))
         }
-        items += library.machines.map { machine in
-            let actions = VPhoneLaunchpadMachineActions.items(
-                model: model,
-                machines: [machine],
-                willRequest: openLaunchpad,
-            )
-            let item = NSMenuItem.submenu(machine.name, actions)
-            item.image = .symbol(library.state(of: machine.path) == .running ? "circle.fill" : "circle")
-            return item
-        }
+        items += Self.machineItems(model, willRequest: openLaunchpad)
         items += [
             .separator(),
             VPhoneMenuItem(String(localized: "Quit"), key: "q") { NSApp.terminate(nil) },

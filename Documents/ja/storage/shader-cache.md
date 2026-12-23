@@ -41,9 +41,9 @@ vphone-cli cfw update-kernel Lychee
 
 `vphone-cli fw patches Lychee` で保留中のパッチを確認できます。どちらの更新コマンドも、ほかに保留中のゲストやカーネルの変更も含め、マシンの現在の選択を適用します。
 
-### 未変更のカーネルがない古いマシン
+### 未変更のカーネルがないマシン
 
-`FirmwareOriginals` に未変更のカーネルがないマシンでは、先に新しいバンドルで `fw prepare` と `fw patch` を実行し、代わりに使われる復元ツリーに更新後のカーネルが含まれるようにします。その後 `cfw update-kernel` を実行します。`restore` は実行しないでください。
+古いマシンや、`--include-ipsw` なしで書き出したアーカイブから読み込んだマシンでは、`FirmwareOriginals` に未変更のカーネルがないことがあります。その場合は、先に新しいバンドルで `fw prepare` と `fw patch` を実行します。これで未変更のカーネルが保存されます。その後 `cfw update-kernel` を実行します。`restore` は実行しないでください。
 
 ## ホストのキャッシュをリセットする
 

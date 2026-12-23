@@ -100,7 +100,7 @@ final class VPhoneLaunchpadMachinePatchesView: NSView {
         showChoice(catalog, else: placeholder)
         showParts(catalog, of: machine, else: placeholder)
         section.message = if let error {
-            VPhoneFormMessage(error, color: .errorText)
+            VPhoneFormMessage.failure(output: error)
         } else if isBeingCreated {
             VPhoneFormMessage(String(localized: "Available once the machine is created."))
         } else if let catalog, catalog.installed == true, catalog.needsRestore {

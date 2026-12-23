@@ -50,11 +50,10 @@ enum GuestRuntimePlatform {
     /// vphone-hv has none, and backboardd drops injected touches without one.
     static let registersTouchscreen = registersTouchscreen(productName: productName, isVisionOS: isVisionOS, isHomeView: isHomeView)
 
-    /// iPhone, iPad, HomeView and Vision Pro guests. Apple TV and HomePod have
-    /// no touchscreen to stand in for; on Apple Watch guests, which had one from
-    /// Virtualization.framework in 2.x, it is not checked yet.
+    /// iPhone, iPad, Apple Watch, HomeView and Vision Pro guests. Apple TV and
+    /// HomePod have no touchscreen to stand in for.
     static func registersTouchscreen(productName: String?, isVisionOS: Bool = false, isHomeView: Bool = false) -> Bool {
-        isVisionOS || isHomeView || productName == "iPhone OS"
+        isVisionOS || isHomeView || productName == "iPhone OS" || productName == "Watch OS"
     }
 
     static let visionOSCapabilities = [

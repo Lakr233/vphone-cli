@@ -774,18 +774,24 @@ public enum VPhoneHypervisorBootPlanner {
         }
         let work = URL(fileURLWithPath: workPath, isDirectory: true)
         let mountPoint = work.appendingPathComponent("preboot", isDirectory: true)
+        VPhoneWorkFolderGuard.shared.made(work)
         defer {
             _ = rmdir(mountPoint.path)
             _ = rmdir(work.path)
+            // Whatever could not be cleaned up: a machine can start next, and the
+            // guard would wait beside it and then eject its disk.
+            VPhoneWorkFolderGuard.shared.forget(work, disk)
         }
         guard mkdir(mountPoint.path, 0o700) == 0 else {
             throw Error.prebootStagingFailed("cannot create mount point: \(String(cString: strerror(errno)))")
         }
 
-        let attach = try VPhoneProcessRunner.runCapturing(
-            URL(fileURLWithPath: "/usr/sbin/diskutil"),
-            ["image", "attach", "-readOnly", "-noMount", disk.path],
-        )
+        let attach = try VPhoneWorkFolderGuard.shared.attaching(disk) {
+            try VPhoneProcessRunner.runCapturing(
+                URL(fileURLWithPath: "/usr/sbin/diskutil"),
+                ["image", "attach", "-readOnly", "-noMount", disk.path],
+            )
+        }
         let disks = VPhoneGuestDiskLayout.attachedDisks(fromAttachOutput: attach.stdout)
         guard attach.succeeded, let whole = disks.wholeDisk, VPhoneGuestDiskLayout.isDeviceName(whole) else {
             if let leftover = disks.wholeDisk.flatMap({ VPhoneGuestDiskLayout.isDeviceName($0) ? $0 : nil }) {

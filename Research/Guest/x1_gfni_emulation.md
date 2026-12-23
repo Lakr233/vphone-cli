@@ -59,3 +59,44 @@ host-testable module (`VPhoneX1Emulation.c`):
     8+ crashes in ~2 minutes at `APFoundation + 0xe4424`, `0x00201AC0`).
   - After fix: `promotedcontentd` stayed alive (`last_exit_status: 0`, stable
     PID) with 0 crashes across ~75 seconds of boot and steady-state operation.
+
+## The hypervisor's own emulation
+
+Since 3.2.0 `vphone-hv` answers these instructions itself, before the guest's
+kernel sees them. launchd's probe then finds no fault and leaves its emulation
+off.
+
+From 3.2.0 to 3.3.2 every result was lost. When a program traps, the kernel stores its
+registers in the state of the thread (`stp q0, q1, [x0, #0x140]` and the 15
+pairs after it, right behind `str x30, [x0, #0xf8]`), and loads them from there
+when it returns. `vphone-hv` moved the program counter on in that state, but
+wrote the result to the register of the virtual CPU. The program went on with
+the old value: `0x57 × 0x83` gave `0x57` instead of `0xc1`, on cloudOS 26.4 and
+27.2.
+
+`vphone-hv` now reads and writes the saved registers. It takes their offset from
+the stores in the kernel's text when a program first uses such an instruction.
+The search over all 42 MiB of a 27.2 kernel cache took 3 to 8 ms, measured in a
+virtual machine on an M4. The offset is not part of a saved machine state or of
+the firmware cache, so both stay valid. If the stores are not found, vphone-hv
+prints a warning, the kernel gets its exception and launchd emulates.
+
+`make -C VPhoneHypervisor test-saved-gfni` compares all 65,536 products with a
+table made from logarithms and every byte with every matrix row, and sends all
+2,048 encodings through the trap.
+
+A test program in the guest (iPhone19,4, iOS 27.2, host with M4) runs the
+instructions themselves. The bundle was the same both times and had a switch that
+wrote the result to the virtual CPU's register as before. The numbers are the same
+on cloudOS 26.4 and 27.2:
+
+| Compared with tables | Result in the virtual CPU's register | In the saved register |
+| --- | --- | --- |
+| 65,536 products, 16 in each register | 4,080 of 4,096 registers wrong | all right |
+| Every byte with every matrix row | 32,768 of 32,768 registers wrong | all right |
+| 8 threads, 13 pairs of registers, `v0`, `v31` and equal ones included | 160,000 of 160,000 runs wrong | all right |
+| Other registers changed | 0 | 0 |
+
+No host with M5 was tested with this change. Under Hypervisor.framework the
+instructions trap on M5 as well (see above), so the same code answers them there.
+On M1 and M4 they are illegal in macOS too.
