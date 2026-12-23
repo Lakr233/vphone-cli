@@ -561,7 +561,8 @@ test-accelerometer:
 		-o $(OUT)/AccelerometerTests Tests/AccelerometerTests.m Accelerometer/VPhoneOrientationSink.m -framework Foundation
 	@$(OUT)/AccelerometerTests
 
-# What every process is told about the Duo's render displays.
+# What every process is told about the Duo's render displays, and what the Mac
+# is shown of the external one.
 .PHONY: test-external-display
 test-external-display:
 	@mkdir -p $(OUT)
@@ -570,6 +571,10 @@ test-external-display:
 		-framework Foundation -framework CoreGraphics
 	@$(OUT)/ExternalDisplayTests
 	@$(OUT)/ExternalDisplayTests not-listed
+	xcrun --sdk macosx clang -arch arm64 -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function \
+		-o $(OUT)/ExternalPictureTests Tests/ExternalPictureTests.m FoldDisplay/FoldDisplaySupport.m \
+		-framework Foundation -framework CoreGraphics -framework QuartzCore
+	@$(OUT)/ExternalPictureTests
 
 # The hinge's transport and, on a Mac whose IOKit has them, the host-control
 # dictionaries serialized, read back and wrapped in a vendor-defined event as
