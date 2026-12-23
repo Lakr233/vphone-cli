@@ -64,6 +64,16 @@ int vphone_hv_last_disk_error(void) { return atomic_load(&g_last_error); }
 struct guest_seg { uint64_t rel; uint32_t len; };
 
 static void window_copy(vphone_pci_bus_t *bus, const struct guest_seg *s, uint32_t n, uint8_t *host, bool to_guest) {
+    /* Fast path: reuse the persistent shared guest RAM mapping established by vphone_pci_set_ram_fd(),
+     * matching vphone_hv_pci_blk.c and avoiding per-I/O mmap/munmap vm_map contention and TLB shootdowns. */
+    if (bus->ram_shared) {
+        for (uint32_t i = 0; i < n; i++) {
+            uint8_t *p = bus->ram_shared + s[i].rel;
+            memcpy(to_guest ? p : host, to_guest ? host : p, s[i].len);
+            host += s[i].len;
+        }
+        return;
+    }
     for (uint32_t i = 0; i < n;) {
         uint64_t lo = s[i].rel, hi = lo + s[i].len;
         uint32_t j = i + 1U;
