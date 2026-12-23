@@ -76,7 +76,7 @@ nonisolated enum VPhoneLaunchpadCreationStep: Int, CaseIterable, Identifiable, C
         case .waitDFU: String(localized: "Waiting for DFU…")
         case .restore: String(localized: "Restoring…")
         case .stopDFU: String(localized: "Stopping machine…")
-        case .installCFW: String(localized: "Installing custom firmware…")
+        case .installCFW: String(localized: "Installing CFW…")
         case .trimTemplate: String(localized: "Trimming system files…")
         case .setUpTemplate: String(localized: "Setting up and slimming…")
         case .adoptTemplate: String(localized: "Saving template…")
