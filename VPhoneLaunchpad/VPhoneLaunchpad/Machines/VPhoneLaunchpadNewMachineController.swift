@@ -194,7 +194,7 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
             )
         }
         if !form.usesCustomSources, form.catalog == nil, let error = form.catalogError {
-            return VPhoneFormMessage(error, color: .errorText)
+            return VPhoneFormMessage.failure(output: error)
         }
         if form.ownCloudOS == nil,
            let pairing = form.selectedPairing, !form.usesCustomSources,

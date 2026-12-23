@@ -89,11 +89,7 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
         let rows = rows
         guard !rows.isEmpty else {
             if let error = library.templatesError {
-                failure.set(
-                    String(localized: "Unable to List Templates"),
-                    symbol: "exclamationmark.triangle",
-                    message: error,
-                )
+                failure.setFailure(String(localized: "Unable to List Templates"), output: error)
                 switcher.show(failure)
             } else if library.templates == nil {
                 switcher.show(loading)

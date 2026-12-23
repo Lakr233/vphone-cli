@@ -116,6 +116,21 @@ final class FormStage {
         }
     }
 
+    /// Whether a list that failed shows the end of its text, which does not
+    /// fit, or the beginning.
+    func expectReason(atEnd: Bool) {
+        let views = FormHeightRun.all(VPhoneEmptyStateView.self, in: controller.view).filter { !$0.isHiddenOrHasHiddenAncestor }
+        guard let scroll = views.lazy.compactMap({ FormHeightRun.first(NSScrollView.self, in: $0) }).first, let text = scroll.documentView else {
+            failures.append("\(name): no text to scroll in \(state)")
+            return
+        }
+        let hidden = text.frame.height - scroll.contentView.bounds.height
+        let place = scroll.contentView.bounds.minY
+        if hidden < 20 || abs(place - (atEnd ? hidden : 0)) > 1 {
+            failures.append("\(name): the text starts at \(place) of \(hidden) in \(state)")
+        }
+    }
+
     /// Every column of the table is in sight, without scrolling sideways.
     func expectAllColumns() {
         let table = FormHeightRun.all(NSTableView.self, in: controller.view).first

@@ -64,6 +64,20 @@ extension VPhoneFormMessage {
         }
         return message
     }
+
+    /// What a command that failed has said, the line that says why first.
+    static func failure(output: String) -> Self {
+        Self(VPhoneLaunchpadTemplateCommands.reasonFirst(output) ?? output, color: .errorText)
+    }
+}
+
+extension VPhoneEmptyStateView {
+    /// What a command that failed has said, the line that says why first.
+    /// Without one the text opens at its end, where the reason mostly is.
+    func setFailure(_ title: String, symbol: String = "exclamationmark.triangle", output: String) {
+        let text = VPhoneLaunchpadTemplateCommands.reasonFirst(output)
+        set(title, symbol: symbol, message: text ?? output, opensAtEnd: text == nil)
+    }
 }
 
 extension VPhoneViewController {

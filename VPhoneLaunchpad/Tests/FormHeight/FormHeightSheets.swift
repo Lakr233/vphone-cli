@@ -3,8 +3,8 @@ import VPhoneInterfaceKit
 
 /// The smaller sheets: what a guest answers, an install, a name, a list.
 extension FormHeightRun {
-    private static let longLog = (1 ... 14).map { "[*] line \($0) of what the tool wrote before it gave up" }.joined(separator: "\n")
-        + "\nError: the last line says why"
+    private static let log = (1 ... 14).map { "[*] line \($0) of what the tool wrote before it gave up" }.joined(separator: "\n")
+    private static let longLog = log + "\nError: the last line says why"
 
     func guestSystem() async {
         let machine = Preview.path("research-01")
@@ -309,11 +309,14 @@ extension FormHeightRun {
             await stage.check("loading")
             library.applyPreviewTemplates(rest, error: "vm template list failed.\nError: the last line says why")
             await stage.check("error")
+            stage.expectInSight("the last line says why\n\nvm template list failed.")
             stage.expectInSight(String(localized: "Unable to List Templates"))
             stage.expectInSight(String(localized: "Try Again"))
             library.applyPreviewTemplates(rest, error: Self.longLog)
-            await stage.check("long-error")
+            await stage.check("long-error", dark: true)
             stage.expectInSight(String(localized: "Unable to List Templates"))
+            stage.expect("the last line says why\n\n" + Self.log)
+            stage.expectReason(atEnd: false)
             stage.expectInSight(String(localized: "Try Again"))
             library.applyPreviewTemplates()
         }
@@ -341,8 +344,10 @@ extension FormHeightRun {
             await stage.check("error")
             stage.expectInSight(String(localized: "Try Again"))
             list.error = Self.longLog
-            await stage.check("long-error")
+            await stage.check("long-error", dark: true)
             stage.expectInSight(String(localized: "Unable to List Snapshots"))
+            stage.expect("the last line says why\n\n" + Self.log)
+            stage.expectReason(atEnd: false)
             stage.expectInSight(String(localized: "Try Again"))
         }
         await form("snapshots-running", { VPhoneLaunchpadSnapshotsController(model: model, machine: Preview.path("research-01")) }) { stage in

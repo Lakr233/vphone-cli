@@ -101,7 +101,7 @@ final class VPhoneLaunchpadPatchPresetSection: VPhoneFormSection {
     }
 
     private func failure(_ error: String) -> VPhoneFormMessage {
-        var message = VPhoneFormMessage(error, color: .errorText)
+        var message = VPhoneFormMessage.failure(output: error)
         // In place of a preset file that could not be read is the device's
         // preset by now, and nothing is left to try.
         if form.patchCatalog?.activePreset != form.patches.preset {

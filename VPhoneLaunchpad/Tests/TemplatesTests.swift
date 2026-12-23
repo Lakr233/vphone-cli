@@ -164,6 +164,17 @@ struct TemplatesTests {
         precondition(VPhoneLaunchpadTemplateCommands.failureLine(failure) == "Setup boot failed at step setup-skip (a. skip Setup Assistant): refused",
                      "The error line is the reason")
         precondition(VPhoneLaunchpadTemplateCommands.failureLine(["fine"]) == nil, "No error line")
+        for (output, expected) in [
+            ("one\ntwo\nError: why", "why\n\none\ntwo"),
+            ("one\nError: why\nUsage: vphone-cli vm", "why\nUsage: vphone-cli vm\n\none"),
+            ("Error: early\ntwo\nError: why\n", "why\n\nError: early\ntwo"),
+            ("Error: why", "why"),
+            ("a server said Error: no", nil),
+            ("", nil),
+        ] as [(String, String?)] {
+            let text = VPhoneLaunchpadTemplateCommands.reasonFirst(output)
+            precondition(text == expected, "The reason of “\(output)” is “\(text ?? "nil")”")
+        }
         print("Command argument tests passed")
     }
 
