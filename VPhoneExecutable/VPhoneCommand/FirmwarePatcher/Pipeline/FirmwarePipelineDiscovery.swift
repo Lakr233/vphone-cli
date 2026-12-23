@@ -37,9 +37,19 @@ extension FirmwarePipeline {
 
     /// The research board kernelcache the VM's mix is built from, as shipped:
     /// its `RestoreKernelCache`, from the originals once `fw patch` has put it
-    /// aside. Nil when the restore tree has vphone600 components.
+    /// aside. Nil when the restore tree has vphone600 components. A VM whose
+    /// restore tree is gone is read from the originals alone.
     public func researchBoardKernelcache() throws -> KernelCacheMixer.Input? {
-        let restoreDir = try findRestoreDirectory()
+        let restoreDir: URL
+        do {
+            restoreDir = try findRestoreDirectory()
+        } catch {
+            guard let kept = try Self.keptResearchBoardKernelcache(
+                in: VPhoneConfinedDirectory(root: vmDirectory.path),
+                guest: readGuestDevice(vmDirectory),
+            ) else { throw error }
+            return kept
+        }
         guard Self.researchBoardStandsIn(restoreDir: restoreDir) else { return nil }
         let file = try restoreDir.appending(path: Self.manifestComponentPath("RestoreKernelCache", in: restoreDir))
         let stashed = originalURL(for: file).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }

@@ -152,7 +152,9 @@ with the VM's current selection, so it needs no restore tree and no prior
 `fw patch`: flow is `fw set-patches` (or the Launchpad patch editor) then
 `cfw update-kernel` (proven on test VMs 2026-10-05, including a VM with no
 restore tree — guest booted the re-patched kernel with its
-`/var/mobile/Documents` marker intact). TXM and
+`/var/mobile/Documents` marker intact). On a cloudOS without vphone600
+components it first builds the mix from the research board's kernelcache kept
+there, or takes it from the cache. TXM and
 DeviceTree live in Preboot too and could follow; the kernelcache was done first
 because a kernel patch is the common reason to change the boot chain.
 
