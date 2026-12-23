@@ -25582,34 +25582,6 @@
         }
       }
     },
-    "Requires reinitialization; restart SoundBoard after applying this change." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需要重新初始化；应用此更改后请重启 SoundBoard。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "再初期化が必要です。この変更を適用したあと、SoundBoard を再起動してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다시 초기화해야 합니다. 이 변경 사항을 적용한 후 SoundBoard를 재시동하세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cần khởi tạo lại; hãy khởi động lại SoundBoard sau khi áp dụng thay đổi này."
-          }
-        }
-      }
-    },
     "Reset" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -26048,6 +26020,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Khởi động lại SoundBoard"
+          }
+        }
+      }
+    },
+    "Restart SoundBoard after applying this change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart SoundBoard after applying this change."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この変更を適用したあと、SoundBoard を再起動してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 변경 사항을 적용한 후 SoundBoard를 재시동하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy khởi động lại SoundBoard sau khi áp dụng thay đổi này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用此更改后请重启 SoundBoard。"
           }
         }
       }
