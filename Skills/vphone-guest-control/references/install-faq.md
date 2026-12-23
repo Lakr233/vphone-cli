@@ -46,23 +46,23 @@ user on an ad hoc build must reset after every switch. `status` →
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `csrutil: invalid command` for `allow-research-guests` (#226, also "does it work on Intel / hackintosh", #227, #253) | 3.0 needs no `csrutil` step. That command comes from 2.x instructions, which M1 Macs still follow. Check the spelling first. If it is right, the Mac is not Apple silicon: there is no workaround, vphone needs an Apple silicon Mac (M2 or newer for 3.x after 3.1, M3 or newer for 3.0 and 3.1) on macOS 15.2 or newer |
-| "Can I keep SIP on?" (#445) | Yes. From 3.0 SIP stays fully enabled and nothing changes in Recovery. On M1, which stays on 2.x, SIP still has to be relaxed as that release's manual says |
+| `csrutil: invalid command` for `allow-research-guests` (#226, also "does it work on Intel / hackintosh", #227, #253) | 3.0 needs no `csrutil` step. That command comes from 2.x instructions, which 3.x replaces. Check the spelling first. If it is right, the Mac is not Apple silicon: there is no workaround, vphone needs an Apple silicon Mac (M3 or newer for 3.0 and 3.1, M2 or newer for 3.2, any from 3.3.0) on macOS 15.2 or newer |
+| "Can I keep SIP on?" (#445) | Yes. From 3.0 SIP stays fully enabled and nothing changes in Recovery. M1 needs 3.3.0 or newer for this; 2.x needs SIP relaxed as that release's manual says |
 
 ## The host cannot run vphone at all
 
 - Running inside another macOS VM or Parallels (#166) is not supported; the
   guests need physical Apple silicon.
-- 3.x does not run on M1 Macs (3.0 and 3.1 also refuse M2). M1 stays on a 2.x release, which is
-  still downloadable; point the owner to `Documents/en/get-started/downloads.md`.
+- 3.x before 3.3.0 refuses to start on M1 (3.0 and 3.1 also refuse M2). Install
+  the newest release instead; point the owner to `Documents/en/get-started/downloads.md`.
 - 1.x machines (#483, #495) do not start in 2.x and there is no in-place
   upgrade. Create a new machine and do not follow 1.x instructions.
-- Machines created by 2.x boot in 3.0 once rebound: Launchpad 3.0 refuses to
-  start a machine still bound to a 2.x bundle ("Requires VPhone.bundle 3.0.x").
-  With the user's consent, run `vm set-bundle <name> <3.0.x>
-  --update-environment` on the stopped machine. Templates are kept per
-  series, so the first 3.0 creation for each device and iOS version builds a
-  new template.
+- Machines created by an older series, 2.x included, boot in the current one
+  once rebound: Launchpad refuses to start a machine still bound to a bundle of
+  another series ("Requires VPhone.bundle X.Y.x"). With the user's consent, run
+  `vm set-bundle <name> <X.Y.z> --update-environment` on the stopped machine.
+  Templates are kept per series, so the first creation for each device and iOS
+  version after a series change builds a new template.
 
 ## Creating a machine
 

@@ -4,13 +4,13 @@
 
 ## `host preflight` 失败，或虚拟机无法启动
 
-vphone 只能在搭载 M2 或更新芯片、运行 macOS 15.2 或更新版本的实体 Mac 上运行。从你使用的 `VPhone.bundle` 中运行预检：
+vphone 只能在运行 macOS 15.2 或更新版本的实体 Apple Silicon Mac 上运行。从你使用的 `VPhone.bundle` 中运行预检：
 
 ```sh
 vphone-cli host preflight
 ```
 
-它会指出缺少什么。`vphone-hv` 不会在搭载 M1 的 Mac 上启动，也无法在 macOS 虚拟机中运行。搭载 M1 的 Mac 请使用 2.x 版本，见[下载](../get-started/downloads.md#2x-版本)。如果 `vphone-hv` 缺少 `com.apple.security.hypervisor` 授权，说明 bundle 已损坏或被重新签名；请重新安装 bundle。
+它会指出缺少什么。`vphone-hv` 无法在 macOS 虚拟机中运行。如果提示这台 Mac 需要 M2 或 M3 芯片，请安装 vphone 3.3.0 或更新版本，它也支持 M1 和 M2。如果 `vphone-hv` 缺少 `com.apple.security.hypervisor` 授权，说明 bundle 已损坏或被重新签名；请重新安装 bundle。
 
 ## `vm create` 打印了 vphoned 成功信息，但没有虚拟机在运行
 
@@ -30,6 +30,24 @@ vphone-cli vm launch <name>
 
 内核补丁 `kernel-boot-thread_guard_violation` 会阻止致命的 Mach 端口守卫投递。它只适用于 iOS 16、17 或 18 基础系统；iOS 18 基础系统需要它才能启动，所有预设都会在这类系统上开启它。其他基础系统无法选择这个补丁，因此在 26.x 基础系统上触发这个守卫的 App 仍会退出。见 [issue #291](https://github.com/Lakr233/vphone-cli/issues/291)。
 
+## iOS 27.3 的虚拟机窗口一直是黑的
+
+`VPhone.bundle` 3.2.2 及更早版本无法显示 cloudOS 27.2（默认组合）上的 iOS 27.3。客户机在正常运行，它的截图里也有画面。3.3.0 修复了这个问题。已有的虚拟机会保留数据，不需要重新创建。更新大约需要 30 秒和 10 GB 可用磁盘空间。
+
+在 Launchpad 中，[把虚拟机迁移到新版本](../get-started/downloads.md#把虚拟机迁移到新系列)，并保持 **Update guest environment**（更新客户机环境）打开。如果虚拟机已经在使用新版本，请停止它，然后在菜单中选择 **Update Guest Environment**（更新客户机环境）。
+
+在终端中，使用新 bundle 里的 `vphone-cli`：
+
+```sh
+vphone-cli vm stop myphone
+vphone-cli cfw update-environment myphone
+vphone-cli vm launch myphone
+```
+
+## Mac 的键盘在客户机中没有反应
+
+`VPhone.bundle` 3.0 到 3.2.2 会丢失所有按键。请按上面的方法把已有的虚拟机更新到 3.3.0。如果键盘仍然没有反应，请确认 **设备 > 使用硬件键盘** 已打开。
+
 ## 恢复或首次启动失败
 
 - 在手动流程中，让虚拟机保持在 DFU 模式，直到 `restore` 退出。
@@ -47,6 +65,8 @@ vphone-cli vm launch <name>
 创建虚拟机、`cfw install` 和 `cfw update-environment` 会从磁盘映像挂载客户机的卷。macOS 把这个映像当作可移除的宗卷；如果这台 Mac 还没有允许 VPhone 访问可移除的宗卷，macOS 会弹出隐私授权窗口，并在有人回应之前一直挂起这次挂载。挂载超过 120 秒仍未完成时，vphone 会停止它并报告这个错误。请在弹窗中允许 VPhone，或在“系统设置 > 隐私与安全性 > 文件与文件夹”中为 VPhone 打开“可移除的宗卷”，然后重新运行命令。如果这台 Mac 只能远程访问，请先在它的屏幕前或通过屏幕共享授权一次，再无人值守地运行这些命令。
 
 ## Xcode 或 Instruments 把客户机列为离线
+
+如果客户机根本没有列出，需要先接入它；见 [Xcode 与访达](../machines/xcode-and-finder.md)。
 
 CoreDevice 把客户机配对为有线设备，但只在有程序占用隧道时才让它保持连接。没有隧道时，`xcrun xctrace list devices` 会把客户机列在“Devices Offline”下，`xctrace record --device <UDID>` 会等待设备启动，约 30 秒后放弃。Instruments 只会提出连接网络设备，不会连接有线设备。
 

@@ -18,12 +18,18 @@ import VPhonePatchKit
 
 @Suite("Bundled patch set catalogue")
 struct FirmwarePatchSetCatalogTests {
-    @Test func `iOS 27 point 3 hybrid-kernel display and WirelessPerception patches apply only on cloudOS 26`() throws {
-        let cases: [(ios: String, cloudOS: String, expected: Bool)] = [
-            ("27.3", "26.4", true),
-            ("27.3", "27.2", false),
-            ("27.2", "26.4", false),
-            ("27.0.1", "26.4", false),
+    @Test func `iOS 27 point 3 converts its swap on every cloudOS and patches WirelessPerception only on cloudOS 26`() throws {
+        let cases: [(ios: String, cloudOS: String, swapEnd: Bool, wirelessPerception: Bool)] = [
+            ("27.3", "26.4", true, true),
+            ("27.3", "27.2", true, false),
+            ("27.3.1", "27.2", true, false),
+            ("27.4", "27.2", true, false),
+            ("27.2", "27.2", false, false),
+            ("27.2", "26.4", false, false),
+            ("27.0.1", "26.4", false, false),
+            ("26.5", "26.4", false, false),
+            ("26.0", "26.1", true, false),
+            ("18.6", "18.6", false, false),
         ]
         for c in cases {
             let plan = try VPhonePatchPlan.resolve(
@@ -32,11 +38,11 @@ struct FirmwarePatchSetCatalogTests {
                 iOSBase: VPhoneVersion(c.ios), cloudOS: VPhoneVersion(c.cloudOS),
             )
             #expect(
-                plan.isEnabled("dyld-boot-iomfb_swapend") == c.expected,
+                plan.isEnabled(FirmwareGuestDisplayPatchSet.swapEnd) == c.swapEnd,
                 "swapend for iOS \(c.ios) on cloudOS \(c.cloudOS)",
             )
             #expect(
-                plan.isEnabled(FirmwareGuestSystemPatchSet.backboardWirelessPerception) == c.expected,
+                plan.isEnabled(FirmwareGuestSystemPatchSet.backboardWirelessPerception) == c.wirelessPerception,
                 "wirelessperception for iOS \(c.ios) on cloudOS \(c.cloudOS)",
             )
         }

@@ -181,9 +181,24 @@ static inline VPhonePGBridgeObj *pg_live(__weak VPhonePGBridgeObj *w) {
     return (s && !atomic_load_explicit(&s->_destroyed, memory_order_acquire)) ? s : nil;
 }
 
+/* Has the framework run the graphics of each guest process in a service process of its own, as
+ * macOS 27 always does. macOS 26 has the same service, but uses it only if asked to. In our process
+ * instead, the framework leaves pages that the guest took back mapped and writable for the GPU,
+ * which then overwrites what the guest keeps there next (Research/Host/graphics_released_memory.md). */
+bool vphone_pg_use_task_service(PGDeviceDescriptor *descriptor, NSString *framework) {
+    static NSString *const service = @"XPCServices/com.apple.gpusw.ParavirtualizedGraphicsGPUTask.xpc";
+    bool found = [NSFileManager.defaultManager fileExistsAtPath:[framework stringByAppendingPathComponent:service]];
+    if ([descriptor respondsToSelector:NSSelectorFromString(@"setEnableProcessIsolation:")])
+        [descriptor setValue:@(found) forKey:@"enableProcessIsolation"];
+    if (!found)
+        fprintf(stderr, "[PG] WARNING: macOS %s has no graphics service, so guest graphics run in this process; "
+                "the guest can crash at random\n", NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String);
+    return found;
+}
+
 #if defined(__aarch64__)
-/* When PGDevice runs in-process (enableProcessIsolation = NO) with PGMemoryMapDescriptor,
- * _PGDevice creates PGLocalTask instances. On macOS 26.x, PGLocalTask implements
+/* The guest kernel's graphics, and all of them without the service, run in-process: with
+ * PGMemoryMapDescriptor, _PGDevice creates PGLocalTask instances. On macOS 26.x, PGLocalTask implements
  * cursorFromVirtualOffsetInternal:length:needWritable: but inherits PGBaseTask's stub
  * writableCursorFromVirtualOffset:length: (which calls abort()). Forward the missing
  * override while preserving x8 (C++ std::shared_ptr indirect return) and setting w4 = 1. */
@@ -224,7 +239,7 @@ static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev) {
     });
 #endif
     /* _PGDevice initWithDescriptor: enables _supportsLarge{User,Kernel}Tasks whenever
-     * memoryMapDescriptor is set, even with enableProcessIsolation = NO where PGLocalTask
+     * memoryMapDescriptor is set, also for the tasks in this process, where PGLocalTask
      * enforces a 32 GiB task limit and throws "Task size too large" for >32 GiB requests. */
     Class pgCls = object_getClass(pgDev);
     const char *boolIvars[2] = { "_supportsLargeUserTasks", "_supportsLargeKernelTasks" };
@@ -293,8 +308,7 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
 
         PGDeviceDescriptor *devDesc = [[PGDeviceDescriptor alloc] init];
         devDesc.device = mtl; devDesc.mmioLength = VPHONE_PG_MMIO_SIZE; devDesc.displayPortCount = 1;
-        if ([devDesc respondsToSelector:NSSelectorFromString(@"setEnableProcessIsolation:")])
-            [devDesc setValue:@NO forKey:@"enableProcessIsolation"];
+        vphone_pg_use_task_service(devDesc, [NSBundle bundleForClass:PGDeviceDescriptor.class].bundlePath);
         if ([devDesc respondsToSelector:@selector(setMemoryMapDescriptor:)]) devDesc.memoryMapDescriptor = mmapDesc;
         if ([devDesc respondsToSelector:@selector(setUsingIOSurfaceMapper:)])
             devDesc.usingIOSurfaceMapper = (obj->_iosfcDevice != nil);

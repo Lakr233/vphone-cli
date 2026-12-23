@@ -335,7 +335,8 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > method-5 call, align the input to connection +0x58 and pass 0x6e0
 > bytes. A size-only change from 0x830 lost every swap with a zero ID.
 > Both edits share one undo group. The kernel and other presets keep
-> their previous display behavior.
+> their previous display behavior. Since 2026-12-23 the whole structure is
+> converted instead; see [iOS 27.3 swap layout](#ios-273-swap-layout-2026-12-23).
 > On 24V669 `system-breadboard-exp-mach_lookup` also admits the
 > `com.apple.iconservices` endpoint. Without it the grid shows generic
 > icons and BreadBoard reports Cocoa error 4099. The separate
@@ -2120,6 +2121,8 @@ Apple's ROM and this patch. See `Firmware/openavb_boot_rom.md`.
 | 4   | Rootfs bypass (5 patches)           | Allow edited rootfs loading                                                                                        |    Y    |  Y  |  Y  |
 | 5   | Panic bypass                        | NOP `cbnz` after `mov w8,#0x328` check                                                                             |    Y    |  Y  |  Y  |
 
+A direct boot (`vphone-hv`, since 3.0) runs neither iBEC nor LLB: it takes the version arguments of row 3 (`if_attach_nx=0x3`, `ool_port_array_enforced=0`) from the same rule, `VPhoneHypervisorBootPlanner.compatibilityBootArguments`, by the versions in the machine's `restore-info.json`, and appends them to its own line `rd=disk0s1 serial=3 debug=0x14e -v keepsyms=1`.
+
 ### TXM
 
 | #   | Patch                                             | Purpose                                   | Regular | Dev | JB  |
@@ -2347,7 +2350,7 @@ do NOT execute these).
 | 6   | Weak dylib load injection | `launchd`              | Load short alias `/b` (copy of `launchdhook.dylib`) at launch. On by default; set `DISABLE_LAUNCHD_HOOK=1` to skip because this pid-1 hook path is boot-critical and has produced boot-analysis failures |    -    |  Y  |  Y  |
 | 7   | cstring byte 5 mangle `'h' → 'X'` (`"kern.hv_vmm_present"` → `"kern.Xv_vmm_present"`) + per-page slot-hash re-attestation, BLACKLIST semantics — **EXP only** | DSC dylibs        | Companion to EXP kernel rename (`KernelEXPPatcher.patchHvVmmRename`). The mangle is applied to every DSC dylib EXCEPT those in `DONT_PATCH_INSTALL_NAMES` (sign-in / device-likeness consumers, ~15 entries). Patched dylibs query `kern.Xv_vmm_present` and get the truthful 1 (graphics / accel passthrough). Blacklisted dylibs keep the original cstring, hit ENOENT on the renamed kernel, cache 0, lie about VM presence. On `codeSigningMonitor == 2` hardware the byte-mangle alone causes `CODESIGNING/Invalid Page` SIGKILL because TXM enforces per-page hashes; the re-attestation pass recomputes the SHA-256 slot in the chunk's `CS_CodeDirectory` for every modified 16 KiB page. See `scripts/patchers/cfw_dsc_codesign.py` and `cfw_patch_hv_vmm_dsc.py`. |    -    |  -  |  -  |
 | 8   | (removed — was: standalone-binary mangle in 6 rootfs Mach-Os via SSH) | n/a               | Removed in the blacklist-flip redesign. With the EXP kernel rename in place, the 6 rootfs binaries (MobileActivationMigrator, CheckerBoard, StoreKitUISceneService, storekitd, appstored, CorePrescriptionService) get the desired "cache 0 / not in a VM" behavior for free: they keep their original cstring, hit ENOENT on the renamed kernel sysctl, defensive `cbnz w0, skip` leaves the cached byte at BSS-zero. No SSH-time standalone patch needed. |    -    |  -  |  -  |
-| 9   | `mov w3,#<size>` -> `mov w3,#<base-size>` in `_kern_SwapEnd` — **26.0/26.0.1 and 18.x** | DSC `IOMobileFramebuffer` | Fixes host VZ GUI black-screen with the available PCC vphone600 userclient: the userclient does an exact `checkStructureInputSize` check on external-method-5 (SwapEnd) input, so a userland whose `_kern_SwapEnd` sends a different-sized state gets `kIOReturnBadArgument` and the host display stays black (guest still renders — the Apple logo is visible over VNC, just not in the vphone-cli view). **The accepted size is a property of the base kernel, not the userland**: 26.1 base -> **0x560**, 26.4 base (xnu-12377) -> **0x588**. The 0x588 value is confirmed two ways: the sole dispatch-shaped entry in `kernelcache.*.vphone600` with `checkStructureInputSize==0x588` (scalarIn=0, scalarOut=0, structOut=0, preceded by a ptrauth code ptr, at decompressed file offset 0x9c7228), and empirically — native 26.5 userland sends 0x588 and displays correctly on this stack. Source (userland-sent) sizes observed: 18.6.2 = 0x514, 26.0/26.0.1 = 0x548, 27.0 (24A5380h) = 0x6e0. The patcher is semantic (anchors on `mov w1,#5` -> `mov w3,#imm` -> `mov x4,#0`/`mov x5,#0` -> `bl` inside `_kern_SwapEnd`) and idempotent — rewrites the size to `--target-size` regardless of source and re-attests the modified DSC page. Install gate: `26.0*` / `18.*` -> 0x560 (26.1 base). Validated after host install on `17,3_26.0_23A341`, `17,3_26.0.1_23A355`, and `17,3_18.6.2_22G100` (Apple logo renders) against the 26.1 base. **CORRECTION (2026-07-15): iOS 27.0 is NO LONGER handled here.** 27 presents the paravirt display via IOMFB's `_virt_*` callback path — external method 5 is NEVER called — so no SwapEnd *size* change can help 27 (confirmed by kernel trace + live AppleParavirtGPU idle scheduler). iOS 27 now uses **force-kern (item 11)** to route present back onto method 5; this row applies to 26.0/26.0.1/18.x only. |    Y    |  Y  |  Y  |
+| 9   | `mov w3,#<size>` -> `mov w3,#<base-size>` in `_kern_SwapEnd` — **26.0/26.0.1 and 18.x** | DSC `IOMobileFramebuffer` | Fixes host VZ GUI black-screen with the available PCC vphone600 userclient: the userclient does an exact `checkStructureInputSize` check on external-method-5 (SwapEnd) input, so a userland whose `_kern_SwapEnd` sends a different-sized state gets `kIOReturnBadArgument` and the host display stays black (guest still renders — the Apple logo is visible over VNC, just not in the vphone-cli view). **The accepted size is a property of the base kernel, not the userland**: 26.1 base -> **0x560**, 26.4 base (xnu-12377) -> **0x588**. The 0x588 value is confirmed two ways: the sole dispatch-shaped entry in `kernelcache.*.vphone600` with `checkStructureInputSize==0x588` (scalarIn=0, scalarOut=0, structOut=0, preceded by a ptrauth code ptr, at decompressed file offset 0x9c7228), and empirically — native 26.5 userland sends 0x588 and displays correctly on this stack. Source (userland-sent) sizes observed: 18.6.2 = 0x514, 26.0/26.0.1 = 0x548, 27.0 (24A5380h) = 0x6e0. The patcher is semantic (anchors on `mov w1,#5` -> `mov w3,#imm` -> `mov x4,#0`/`mov x5,#0` -> `bl` inside `_kern_SwapEnd`) and idempotent — rewrites the size to `--target-size` regardless of source and re-attests the modified DSC page. Install gate: `26.0*` / `18.*` -> 0x560 (26.1 base). Validated after host install on `17,3_26.0_23A341`, `17,3_26.0.1_23A355`, and `17,3_18.6.2_22G100` (Apple logo renders) against the 26.1 base. **CORRECTION (2026-07-15): iOS 27.0 is NO LONGER handled here.** 27 presents the paravirt display via IOMFB's `_virt_*` callback path — external method 5 is NEVER called — so no SwapEnd *size* change can help 27 (confirmed by kernel trace + live AppleParavirtGPU idle scheduler). iOS 27 now uses **force-kern (item 11)** to route present back onto method 5; this row applies to 26.0/26.0.1/18.x only. **27.3 and later (2026-12-23):** the submitted structure grew to 0x830 in a new layout, so the same patch identifier converts it to the 0x6e0 one the guest's kernel accepts, on cloudOS 26.4 and 27.2; see [iOS 27.3 swap layout](#ios-273-swap-layout-2026-12-23). |    Y    |  Y  |  Y  |
 | 10  | Zero `maxSlide` in `dyld_cache_header` (`@0xF0`) — **iOS 27.0 / any userland whose cache overflows the 6 GiB region** | DSC `dyld_shared_cache_arm64e` header | Fixes pid-1 `launchd` panic at boot on the vphone600 26.x kernel. The kernel reserves `SHARED_REGION_SIZE_ARM64 = 0x180000000` (6 GiB) and, at map time, needs room for the cache's mapped span **plus** the header `maxSlide` (ASLR range). iOS 27.0's cache (span `0x17c830000` ≈ 5.95 GiB) + `maxSlide 0x20000000` = `0x19c830000` > 6 GiB, so `_shared_region_map_and_slide` returns `ENOMEM`, dyld cannot map `libSystem.B.dylib`, and `launchd` panics (`initproc failed to start`). Zeroing `maxSlide` (LE u64) in the main chunk maps the cache at slide 0 (fits with ~58 MiB spare). Install gate: **`27.*`** (hard-gated in `cfw_install.sh` as of 2026-07-20 — an 18.x/26.x base skips it entirely). The patcher additionally self-gates (`patch-dsc-maxslide`): no-op unless span + maxSlide > `0x180000000`, kept as defense-in-depth so 26.x / 18.x are untouched even if the install gate were removed. **The non-27 opt-in is gone** (2026-09-30): `FORCE_DSC_MAXSLIDE=1`, later `--force-dsc-maxslide`, no longer exists on any command or in Launchpad. `dyld-boot-maxslide` is declared `iOSBase: .major(27)`, so non-27 bases keep their native slide. `patch-dsc-maxslide --force` remains on the standalone verb for hand use; `cfw install` never passes it. **24A435 (27.0 RC) checked 2026-09-30** for issue #531: the pristine SystemOS cryptex header reads `sharedRegionStart 0x180000000`, `sharedRegionSize 0x17D504000`, `maxSlide 0x20000000`, so span + slide is `0x19D504000`. `vphone-cli cfw patch-dsc-maxslide --dry-run` (2.1.6) reports `overflow` and would zero it; an installed 24A435 guest reads `maxSlide 0x0` and boots. The self-gate therefore patches 24A435 without force. The 512 MiB slide is the cache builder's fixed iOS arm64 value, so every 27 cache overflows this region. Source check (xnu-12377, `shared_region_map_and_slide_2_np`, `vm_shared_region_map_file_setup`, `vm_map_locate_space_fixed`): the kernel picks a 16 KiB-aligned slide strictly below `maxSlide` and maps each range FIXED inside the `0x180000000` submap. With no twig rounding and no reserved area, `size + maxSlide <= 0x180000000` is a sufficient test, one 16 KiB page stricter than needed. The #531 panic therefore came from a guest whose cache was never patched. Most likely its CFW install had not completed, because `cfw install` swaps in its clone only on success. It did not come from the gate. Page 0 of the main chunk is re-attested (since 2026-10-13). The kernel does not need it: a cache left with page 0's original slot boots, as validated below. Xcode does: `xcodebuild -prepareDeviceSupport` copies the guest's cache and its `dsc_extractor` stops on `dyld shared cache code signature for page 0 is incorrect`, yet marks the copy done, so Device Support holds only the DriverKit cache and LLDB reads every system library from guest memory (minutes of black screen for any app launched under the debugger, e.g. a Flutter debug run). Seen on `iPhone17,3 27.0.1 (24A446)`: the stored slot matched the header with `maxSlide 0x20000000`, not the patched one. A run over a header already at `maxSlide 0` re-attests page 0 too, and `cfw install`/`update-environment` re-run this verb whenever it is live (`dyldPatchesRerunWhenLive`), because its undo record cannot tell the old implementation from the new. Validated on `17,3_27.0_24A5380h` + cloudOS 26.4 (`c0ecdb4b…`): `dyld cache mapped system-wide`, launchd reaches first unlock, vphoned connects as iOS 27.0.0, 0 panics. See `scripts/patchers/cfw_patch_dsc_maxslide.py`. |    Y    |  Y  |  Y  |
 | 11  | Retarget public `_IOMobileFramebufferSwap*` trampolines -> `b _kern_Swap*` (force-kern) — **iOS 27.0** | DSC `IOMobileFramebuffer` | **iOS-27 VZ-view (host paravirt-GPU scanout) fix, userland half.** The host `VZVirtualMachineView` is fed by the guest `AppleParavirtGPU` scanout, which the 26.4 kernel drives ONLY from the IOMFB userclient SwapEnd (external method 5) — the `_kern_Swap*` path. iOS 27 defaults the paravirt display's present to IOMFB's parallel `_virt_Swap*` path (`_virt_SwapEnd` does no userclient call — it invokes an in-process callback `blraaz [conn+0xe68]` and hands the IOSurface to a virtual-display consumer), so the paravirt GPU never scans out → host VZ window black (guest still composites; GUI visible over in-guest TrollVNC; AppleParavirtGPU `SchedulerState` idle). The public `_IOMobileFramebufferSwap*` entrypoints are thin trampolines (`cbz x0; ldr xN,[x0,#slot]; cbz xN; braaz xN`) that tail-call the per-connection swap fp (kern or virt impl). This patch rewrites each trampoline's first insn to `b _kern_Swap<Name>`, forcing present onto method 5 regardless of how 27 classified the display (tail-call, args intact → behaviourally identical to selecting the kern fp). Fully dynamic: public + `_kern_` addrs resolved by name via `ipsw dyld symaddr`, trampoline shape verified by Capstone, branch bytes from Keystone `asm_at()`, modified DSC code pages re-attested. Requires ≥{SwapBegin,SwapEnd,SwapSetLayer} or raises (dry-run retargets 31 entrypoints on 24A5380h, skips 4 non-trampolines). **Pairs with the JB kernel patches (`patchIomfbSwapEndVariableSize` + `patchIomfbSwapEndHandlerSize`)** which relax the 26.4 userclient's two exact `0x588` size gates to accept 27's native `0x6e0` IOMFBSwapRec (prefix matches 26.x, so the paravirt swap handler reads valid fields). Install gate: `27.*`. See `scripts/patchers/cfw_patch_iomfb_force_kern.py`. **VALIDATED on-device (2026-07-15, `17,3_27.0_24A5380h` + cloudOS 26.4 `c0ecdb4b…`, JB): iOS 27 userland renders AND is interactive in the native VZ view (not just TrollVNC); clean boot — no `kIOReturnBadArgument`/SwapEnd rejection/panic.** Runtime confirmed 31 entrypoints retargeted (4 non-trampoline setters left on virt). **Conditional since 2026-10-07 (DeviceHub):** forcing every trampoline also sent the capture display that Xcode's DeviceHub stream adds to the kernel; it has no userclient port, so backboardd logged `display 2 swap_end returned error 10000003` (`MACH_SEND_INVALID_DEST`) and the stream was black. Each trampoline is now `cbz x0, <fail>` / `ldr w16, [x0, #0x14]` / `cbnz w16, _kern_Swap<Name>` / `b _virt_Swap<Name>`: a connection with an IOConnect port (the paravirtual main display) still presents through method 5, a virtual display keeps its in-process path. Only operations with public, `_kern_` and `_virt_` siblings take part (ten on 24A446; `SwapSignal` is not a trampoline). The `0x14` port offset is the one every `_kern_Swap*` passes to the external method, verified on 24A446. The identifier is unchanged; the installer recognizes the old 4-byte undo records (`DyldSharedCacheUndoLog.outdatedImplementations`), reverts them and applies the conditional form in the same `cfw install` or environment update, so an installed guest upgrades without manual steps. Validated on `iPhone17,3 27.0.1 (24A446)`: VZ scanout unchanged, DeviceHub live. See `Research/Guest/devicehub_screen_viewing.md`. |    Y    |  Y  |  Y  |
 | 12  | NOP `-[_LSDModifyClient clientIsEntitledForEmbeddedRegistrationOperations]` entitlement gate + per-page re-attest — **iOS 27.0** | DSC `CoreServices` (LaunchServices) | **iOS-27 app-registration fix.** lsd gates `-[_LSDModifyClient performPostInstallationRegistration:operationUUID:reply:]` (and the containerized/rebuild registration paths) behind `clientIsEntitledForEmbeddedRegistrationOperations`, which does `xpc_connection_copy_entitlement_value` on the XPC peer for any of `com.apple.private.coreservices.lsaw` / `com.apple.private.installcoordinationd.daemon` / `com.apple.private.coreservices.can-register-install-results`. A client without one gets `NSOSStatusErrorDomain -54` (permErr, `LSDModifyService.mm:1639`), so `registerApplicationDictionary:` / `registerContainerizedApplicationWithInfoDictionaries:` fail and no app can (re)register — blocking vphoned's installer, TrollStore, and uicache/Sileo alike. The entitlement route is a dead end even for a launchd platform daemon (vphoned) whose validated csblob (`csops CS_OPS_ENTITLEMENTS_BLOB`) contains all three: LS registration is proxied, so the XPC peer lsd inspects is not the registering process. Fix: NOP the final `cbz w0, <not_entitled>` (the conditional branch whose fall-through sets the `mov w<reg>,#1` result) so the method always returns YES. Fully dynamic: method resolved via the DSC's own `.symbols` in-image local-symbol table (ipsw `symaddr -a`/`a2s` time out on this cache), gate located by control-flow shape in Capstone, NOP from Keystone `asm("nop")`, modified 16 KiB page re-attested (`cfw_dsc_codesign.py`; TXM enforces per-page). The resulting CDHash change is accepted by the JB always-true AMFI cdhash-trust patch. Install gate: **`27.*`** (hard-gated in `cfw_install.sh` as of 2026-07-20 — an 18.x/26.x base does not apply it). The patcher additionally self-gates (`patch-lsd-embedded-reg`): no-op on pre-iOS-27 userlands where the method is absent. **Pairs with vphoned's `vp_register_path` containerized-registration fallback** (`registerContainerizedApplicationWithInfoDictionaries:...:registrationError:`, treating a nil `registrationError` as success since it returns NO even when it registers). Also paired with **`/cores/vpregister`** (built + deployed by `cfw_install_jb.sh` / `cfw_install_exp.sh`, invoked by `vphone_jb_setup.sh` at first boot — 27-gated by DEPLOYMENT: `cfw_install_jb.sh`/`cfw_install_exp.sh` copy `/cores/vpregister` only when the mounted rootfs `SystemVersion.plist` is `27.*`, and the setup script's `[ -x /cores/vpregister ]` presence check is the runtime gate. Do NOT gate the invocation on a guest `sw_vers` check — the hybrid guest does not reliably report the 27 userland version at first boot, which silently skipped registration): it registers JB app bundles (Sileo) via the same containerized API, because `uicache -a`'s `registerApplicationDictionary:` is a deprecated no-op on iOS 27 (lsd logs *"you cannot use ... to register applications anymore. These interfaces have been deprecated for years."*). **VALIDATED (2026-07-17, `17,3_27.0_24A5380h` + cloudOS 26.4, JB): -54 gone; Sileo registers (`uicache -l` 0→1) via `vpregister`; vphoned installs+registers a test IPA (`com.vphone.vptest`) to `/var/containers/Bundle/Application/` end-to-end. Clean boot (re-attest correct; no CoreServices page rejection).** See `scripts/patchers/cfw_patch_lsd_embedded_reg.py` and `Siblings/VPRegister/vpregister.m`. **FIX (2026-08-10):** `_find_gate` only matched the live `cbz`/`cbnz` branch shape, so re-running `cfw install` (host-mount flow, `myphone` VM, `17,3_27.0_24A5390f`) against a cache where this gate was already NOP'd from a prior pass raised `ValueError: ... entitled-result gate ... not found` instead of recognizing the idempotent state (unlike the Cryptex/IOMFB steps, which log `already ... idempotent` and skip cleanly). Confirmed live via host-mount disassembly: the third check's `bl <check3>` is followed by a bare `nop` at the gate site (exact match against `asm("nop")` bytes) immediately before `mov w20, #1` — i.e. already patched. `_find_gate` now also matches `nop` immediately preceding `mov w<reg>,#1` as an already-patched gate, so a re-run just re-attests the page instead of erroring. |    Y    |  Y  |  Y  |
@@ -8816,21 +8819,25 @@ without the panic.
 
 ## iOS 27.3 (`24C69`) on cloudOS 26.4 hybrid guests (2026-12-16)
 
-iOS 27.3 (`24C69`, `iPhone17,3`) runs without new patches on the recommended
-cloudOS 27.2 (`24B115`) research-board kernel. When paired with the cloudOS
-26.4 (`23E5207q`) kernel, two guest-side compatibility patches are required,
-both gated to `iOSBase: .atLeast(major: 27, minor: 3)` with `cloudOS: .major(26)`
-and enabled in `standard`:
+> **Corrected 2026-12-23.** This section said that iOS 27.3 runs without new
+> patches on cloudOS 27.2. It does not: the VM window stays black. The check
+> compared guest screenshots, which the guest renders without submitting a swap,
+> so they show a picture either way. The `+0x40` alignment below also misplaced
+> most fields on cloudOS 26.4. See
+> [iOS 27.3 swap layout](#ios-273-swap-layout-2026-12-23).
+
+When iOS 27.3 (`24C69`, `iPhone17,3`) is paired with the cloudOS 26.4
+(`23E5207q`) kernel, two guest-side compatibility patches are required, enabled
+in `standard`. The second is gated to `iOSBase: .atLeast(major: 27, minor: 3)`
+with `cloudOS: .major(26)`:
 
 1. **`dyld-boot-iomfb_swapend` (extended applicability).** In iOS 27.3
    `IOMobileFramebuffer`'s `_kern_SwapEnd` grew from `0x6E0` to `0x830` bytes
    and shifted the token/layer fields `+0x40` bytes (`connection +0xf0/+0xf4`),
    matching HomeView 27.3 (`24V669`). On cloudOS 26.4, `KernelCustomFirmwarePatchIomfbSwap`
-   retargets `swap_submit` to `0x6E0`, so `VPhoneCustomFirmwareInstaller` now
-   runs `patch-iomfb-swapend --target-size 0x6e0` for non-HomeView iOS 27.3+
-   guests on cloudOS 26.x, reusing `homeViewInputAdjustment` (`add x2, x19,
-   #0x18 -> #0x58` and `mov w3, #0x830 -> #0x6e0`, verified at `0x22FEB7350/58`
-   on `iPhone17,3` `24C69`). On cloudOS 27.2 the patch is gated off.
+   retargets `swap_submit` to `0x6E0`. Up to 3.2.2 the patch then moved the input
+   pointer (`add x2, x19, #0x18 -> #0x58`) and the size (`mov w3, #0x830 ->
+   #0x6e0`) on cloudOS 26.x only. The conversion described below replaces it.
 
 2. **`system-backboardd-boot-wirelessperception_lookup` (new, boot-essential).**
    During `backboardd` startup, `_AWStartStandaloneServer` ->
@@ -8909,3 +8916,118 @@ Checked on an M4 with iPhone17,3, iOS 26.6.2 (23G90) on cloudOS 26.4
 restaged its firmware (`system-volume-root-hash=root_hash.img4`), logged
 `authenticate_root_hash:699: disk1s1 successfully validated on-disk root hash`
 and had vphoned answering after 17 s.
+
+## iOS 27.3 swap layout (2026-12-23)
+
+On an iOS 27.3 guest with the recommended cloudOS 27.2 the VM window stayed
+black at 0 fps, while guest screenshots showed the picture.
+
+**Cause.** `_kern_SwapEnd` submits a frame through external method 5 of
+`IOMobileFramebufferUserClient`. The kernel compares the size of the structure
+twice, in the method table and in the handler (`cmp w2, #size ; b.ne`), and
+refuses any other:
+
+| Release | Submits (`_kern_SwapEnd`) | Own kernel accepts |
+| --- | --- | --- |
+| cloudOS 26.4 `23E5207q` | | `0x588`, `0x6e0` with our kernel patch |
+| cloudOS 27.2 `24B115` | | `0x6e0` |
+| iOS 27.2 `24B119` | `0x6e0` | `0x6e0` |
+| iOS 27.3 `24C69` | `0x830` | `0x830` |
+| iOS 27.3.1 `24C101`, 27.4 beta `24D5036l` | `0x830` | not read |
+| HomeView 27.3 `24V669` | `0x830` | not read |
+
+Of the 101 external methods in that table, this size is the only difference
+between the iPhone17,3 kernels of 27.2 and 27.3. No cloudOS accepts `0x830`.
+
+**Why screenshots did not show it.** A guest screenshot is rendered on request by
+the render server into a surface of its own and never reaches method 5. It says
+nothing about what the VM window shows. Check the display with a picture of the
+Mac window, or a frame taken from the host's side of the display, and with an fps
+above 0.
+
+**Layout.** The new fields are spread over the structure, so the old ones moved by
+five distances. Offsets are in the connection object, whose structure starts at
+`0x18`:
+
+| 27.2 | 27.3 | Fields |
+| --- | --- | --- |
+| `0x018-0x0af` | same | swap parameters, debug info, event wait and signal values |
+| `0x0b0-0x2e3` | `+0x40` | swap identifier, layer surfaces and rectangles, background colour, gamma and ICC, event ports |
+| `0x2e4-0x57f` | `+0x60` | dirty region flag, subtitles, layer flags, brightness and EDR, colour matrix, blit, EDR compensation |
+| `0x580-0x61f` | | nothing in the framework writes it, in either release |
+| `0x620-0x63f` | `+0x100` | secure layer, post-blend masks |
+| `0x640-0x6cf` | `+0x104` | post-blend surfaces and rectangles |
+| `0x6d0-0x6f7` | `+0x150` | swap flags, frame timestamps, LPR metadata |
+
+New in 27.3, without a place in the old structure: event wait and signal values
+(`0xb0-0xef`) and ports (`0x324-0x343`) of post-blend layers, their enable mask
+(`0x740`), and `0x7d4-0x81f`, which nothing in the framework writes.
+
+The offsets come from comparing every `_kern_Swap*` setter of both releases. The
+two iPhone kernels confirm them from the other side: the handler of 27.3 reads each
+field the handler of 27.2 reads, `+0x40` and then `+0x60` further on.
+
+So the alignment used up to 3.2.2, input `+0x40`, put only `0xb0-0x2e3` in place.
+The parameters and event values before it and everything after it were read from
+the wrong fields, on cloudOS 26.4 and on HomeView 27.3.
+
+**Patch.** `dyld-boot-iomfb_swapend` and `dyld-exp-homeview_swapend` now make
+`_kern_SwapEnd` build the 27.2 structure on its stack, range by range, and submit
+that (`DyldSharedCacheIOMFBSwapEndConversion`):
+
+- The connection object is only read, so it keeps its 27.3 layout for the setters.
+  Every byte of the `0x6e0` is written before the call. The method has no output,
+  so nothing comes back through the structure.
+- The code uses `x8`-`x11`, which the call may change anyway, and `x30`, which the
+  function has saved. The stack pointer is restored right after the call, before
+  the result is saved, so the epilogue authenticates the return address against
+  the value it was signed with. Stack use grows by `0x6e0` bytes.
+- The 32 instructions go over the block of the same function that counts swaps and
+  sends a Core Analytics report every 62nd: `ldr/add/str` of a counter in the
+  connection, `cmp #62`, `b.lo`, the report, `str wzr`. Its first instruction
+  becomes a branch past it. The patcher requires that nothing else in the function
+  branches into it; in the images above nothing else in the framework does either.
+  The report is what is lost.
+- Left out: the events and the enable mask of post-blend layers. The kernel these
+  guests run has no code for them.
+
+**Gate.** iOS 27.3 or later (and 26.0, 18, 17, 16 as before) on cloudOS 26 or later.
+The version decides only whether the patch is looked at. What it does follows from
+the sizes: the installer reads the one the guest's kernel accepts from the
+kernelcache in Preboot (`patch-iomfb-swapend --kernel`).
+
+- Equal sizes: nothing is written.
+- `0x830` for `0x6e0`: converted, if five setters use the offsets of the table.
+- Anything else: an error that names both sizes, and nothing is written.
+
+The resize to `0x560` for 26.0, 18, 17 and 16 is unchanged. On a cloudOS 27 kernel,
+where it never applied, it is recorded as not applicable.
+
+**Machines that exist.** An environment update applies it. One that has the earlier
+alignment is recognised by its undo record, the 4 bytes of `add x2, x19, #0x18`
+alone (`outdatedImplementations`), and gets it reverted and replaced in the same run.
+
+**Checked on a guest (2026-12-23).** `iPhone17,3`, iOS 27.3 `24C69` on cloudOS 27.2
+`24B115`, made with 3.2.2. The picture is the frame `vphone-hv` received, taken with
+the `screenshot` request on the machine's control socket (a VM launched with a
+window), and compared with the guest's own screenshot.
+
+- With 3.2.2: the received frame is black, the guest screenshot shows the Home
+  Screen.
+- After one `cfw update-environment`: the received frame matches the guest
+  screenshot, except for the black Dynamic Island area, which guest screenshots
+  leave out. A second update left the patch as it was.
+- Moving content, video, blur, rotation, screen off and on, and a restart: right.
+  60 fps while something moves, 0 with the screen off, when the last frame stays.
+  Colours were compared within sRGB, the colour space of the received frame. The
+  display has no adjustable backlight, so brightness was not tested.
+
+Not run on a guest: 27.3 on cloudOS 26.4, the replacement of an earlier alignment,
+27.3.1, 27.4 beta and HomeView. For those the framework and the 26.4 kernel, with and
+without its patch, were read.
+
+**Finding it again.** Resolve `_kern_SwapEnd` and read the `mov w3, #size` of the
+selector 5 call. In the kernelcache, find the one `cmp w2, #0x400...0xfff ; b.ne` in
+`com.apple.iokit.IOMobileGraphicsFamily`. If they differ, list the immediate
+offsets each `_kern_Swap*` and `_IOMobileFramebufferSwap*` function uses in both
+releases and compare them in order; new fields show up as a change of the distance.

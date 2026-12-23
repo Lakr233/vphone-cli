@@ -8,7 +8,7 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | --- | --- |
 | [Overview](get-started/overview.md) | What vphone is, what it needs, and the programs it ships |
 | [Quick Start](get-started/quick-start.md) | Your first VM with Launchpad, or with a coding agent |
-| [Host Setup](get-started/host-setup.md) | What your Mac needs: M2 or newer, macOS 15.2 or newer, SIP left on |
+| [Host Setup](get-started/host-setup.md) | What your Mac needs: Apple Silicon, macOS 15.2 or newer, SIP left on |
 | [Downloads](get-started/downloads.md) | Notarized Launchpad versions and matching `VPhone.bundle` versions |
 
 ## Machines
@@ -16,6 +16,7 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | Page | Use it for |
 | --- | --- |
 | [Create and Run](machines/create-and-run.md) | Creating, starting and stopping a VM from Terminal |
+| [Xcode and Finder](machines/xcode-and-finder.md) | Using a running guest in Xcode, Finder and `devicectl` |
 | [Automation API](machines/automation-api.md) | The optional local HTTP and WebSocket interface |
 | [Device Name and Clock](machines/device-name-and-clock.md) | What the guest takes from the VM name and the Mac's clock |
 | [Package Environment](machines/package-environment.md) | Installing and removing a package manager in the guest |
@@ -60,6 +61,7 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 
 | Page | Use it for |
 | --- | --- |
+| [Connect to This Mac](launchpad/usb-connection.md) | Showing a running VM in Finder and Xcode over USB |
 | [Launchpad Command Line](launchpad/launchpad-cli.md) | Driving Launchpad with `vphone-launchpad-cli` |
 | [Core Bundles and Local Builds](launchpad/core-bundles.md) | Binding machines to bundles, testing local builds |
 | [Bundle Integration](launchpad/bundle-integration.md) | What `VPhone.bundle` contains and how an app uses it |

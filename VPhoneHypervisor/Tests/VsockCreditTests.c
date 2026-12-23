@@ -20,6 +20,7 @@ static vphone_pci_dev_t dev;
 static unsigned step;
 static bool drain;
 static bool single_pollout;
+static bool mock_poll_active = true;
 static bool mock_write_active;
 static size_t mock_write_budget;
 static int mock_write_errno;
@@ -45,6 +46,7 @@ static void post(virtq_t *q, uint32_t addr, uint32_t len, uint16_t flags) {
 }
 
 static int step_poll(struct pollfd *fds, nfds_t count, int timeout) {
+    if (!mock_poll_active) return poll(fds, count, timeout);
     for (nfds_t i = 0; i < count; i++) fds[i].revents = 0;
     if (single_pollout) {
         if (++step == 1) {
@@ -210,6 +212,139 @@ static void check_write_failure_rst(uint32_t initial, uint32_t plen, uint32_t pa
     teardown_conn(c);
 }
 
+enum { PEER_QSIZE = 8, PEER_SLOT = 256 };
+struct peer_queue {
+    struct vring_desc desc[PEER_QSIZE];
+    uint16_t flags, avail, ring[PEER_QSIZE], used_event;
+    uint16_t used_flags, used;
+    struct vring_used_elem results[PEER_QSIZE];
+    uint16_t avail_event;
+    uint8_t data[PEER_QSIZE][PEER_SLOT];
+};
+
+static void expect_peer_pkt(struct peer_queue *q, unsigned index, uint16_t op, const void *bytes, unsigned len) {
+    for (unsigned i = 0; ; ++i) {
+        assert(i < 1000);
+        pthread_mutex_lock(&dev.lock);
+        if (q->used > index) {
+            struct virtio_vsock_hdr hdr;
+            memcpy(&hdr, q->data[index], sizeof(hdr));
+            assert(hdr.op == op && hdr.len == len);
+            assert(!len || !memcmp(q->data[index] + sizeof(hdr), bytes, len));
+            pthread_mutex_unlock(&dev.lock);
+            return;
+        }
+        pthread_mutex_unlock(&dev.lock);
+        usleep(1000);
+    }
+}
+
+static void send_peer_tx(struct peer_queue *q, uint16_t op, uint32_t alloc, uint32_t fwd) {
+    pthread_mutex_lock(&dev.lock);
+    struct virtio_vsock_hdr hdr = {3, 2, 1339, 40000, op == VSOCK_OP_RW ? 1U : 0U,
+                                   VSOCK_STREAM, op, 0, alloc, fwd};
+    memcpy(q->data[q->avail], &hdr, sizeof(hdr));
+    q->data[q->avail++][sizeof(hdr)] = 'T';
+    pending_irq_t irqs[4];
+    uint32_t nirq = 0;
+    vphone_pci_int_vsock_handle_tx_locked(&dev, irqs, &nirq, 4);
+    assert(q->used == q->avail);
+    pthread_mutex_unlock(&dev.lock);
+}
+
+static void check_peer_credit_worker(uint16_t update, uint32_t base) {
+    enum { WINDOW = 512 * 1024 };
+    struct peer_queue *queues = calloc(2, sizeof(*queues));
+    assert(queues);
+    memset(&bus, 0, sizeof(bus));
+    memset(&dev, 0, sizeof(dev));
+    bus.guest_ram = (uint8_t *)queues;
+    bus.dram_size = 2 * sizeof(*queues);
+    assert(pthread_mutex_init(&bus.quiesce_lock, NULL) == 0);
+    assert(pthread_cond_init(&bus.quiesce_cv, NULL) == 0);
+    dev.bus = &bus;
+    dev.device_status = 4;
+    assert(pthread_mutex_init(&dev.lock, NULL) == 0);
+    assert(pipe(dev.u.vsock.wakeup_pipe) == 0);
+    for (int i = 0; i < 2; i++) {
+        int fl = fcntl(dev.u.vsock.wakeup_pipe[i], F_GETFL, 0);
+        assert(fl >= 0 && fcntl(dev.u.vsock.wakeup_pipe[i], F_SETFL, fl | O_NONBLOCK) == 0);
+    }
+    for (unsigned q = 0; q < 2; ++q) {
+        size_t qbase = q * sizeof(*queues);
+        bool rx = (q == 0);
+        for (unsigned i = 0; i < PEER_QSIZE; ++i) {
+            queues[q].ring[i] = i;
+            queues[q].desc[i] = (struct vring_desc){
+                qbase + offsetof(struct peer_queue, data) + i * PEER_SLOT, PEER_SLOT, rx ? VRING_F_WRITE : 0, 0
+            };
+        }
+        queues[q].avail = rx ? PEER_QSIZE : 0;
+        dev.vqs[q] = (virtq_t){
+            .size = PEER_QSIZE, .enable = 1,
+            .ring_addr = {
+                qbase,
+                qbase + offsetof(struct peer_queue, flags),
+                qbase + offsetof(struct peer_queue, used_flags)
+            }
+        };
+    }
+
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    assert(fcntl(pair[0], F_SETFL, O_NONBLOCK) == 0);
+    mock_poll_active = false;
+    mock_write_active = false;
+
+    dev.u.vsock.conns[0] = (vsock_conn_t){
+        .active = true, .fd = pair[0], .local_cid = 3, .peer_cid = 2,
+        .local_port = 1339, .peer_port = 40000, .peer_buf_alloc = WINDOW,
+        .peer_fwd_cnt = base, .tx_cnt = base + WINDOW - 50
+    };
+    pthread_t worker;
+    assert(pthread_create(&worker, NULL, vsock_worker_main, &dev) == 0);
+
+    uint8_t frames[87 + 16];
+    for (unsigned i = 0; i < sizeof(frames); ++i) frames[i] = (uint8_t)i;
+    assert(write(pair[1], frames, sizeof(frames)) == sizeof(frames));
+
+    expect_peer_pkt(&queues[0], 0, VSOCK_OP_RW, frames, 50);
+    expect_peer_pkt(&queues[0], 1, VSOCK_OP_CRED_REQ, NULL, 0);
+
+    send_peer_tx(&queues[1], update, WINDOW, base);
+    if (update == VSOCK_OP_RW) {
+        char byte = 0;
+        assert(read(pair[1], &byte, 1) == 1 && byte == 'T');
+    }
+
+    send_peer_tx(&queues[1], update, WINDOW, base + WINDOW);
+    expect_peer_pkt(&queues[0], 2, VSOCK_OP_RW, frames + 50, sizeof(frames) - 50);
+
+    send_peer_tx(&queues[1], VSOCK_OP_RW, 0, base + WINDOW + 53);
+    assert(write(pair[1], frames, 1) == 1);
+    expect_peer_pkt(&queues[0], 3, VSOCK_OP_CRED_REQ, NULL, 0);
+
+    send_peer_tx(&queues[1], VSOCK_OP_RW, 1, base + WINDOW + 53);
+    expect_peer_pkt(&queues[0], 4, VSOCK_OP_RW, frames, 1);
+
+    pthread_mutex_lock(&dev.lock);
+    dev.u.vsock.stop = true;
+    vphone_pci_int_vsock_wakeup_worker(&dev);
+    pthread_mutex_unlock(&dev.lock);
+    pthread_join(worker, NULL);
+    pthread_mutex_lock(&dev.lock);
+    vphone_pci_int_vsock_close_conn_locked(&dev.u.vsock.conns[0]);
+    pthread_mutex_unlock(&dev.lock);
+    close(dev.u.vsock.wakeup_pipe[0]);
+    close(dev.u.vsock.wakeup_pipe[1]);
+    close(pair[1]);
+    pthread_mutex_destroy(&dev.lock);
+    pthread_cond_destroy(&bus.quiesce_cv);
+    pthread_mutex_destroy(&bus.quiesce_lock);
+    free(queues);
+    mock_poll_active = true;
+}
+
 int main(void) {
     check_credit(true, VSOCK_OP_RW, VSOCK_BUF_ALLOC, 0);
     check_credit(true, VSOCK_OP_RW, 17, UINT32_MAX - 8);
@@ -220,5 +355,7 @@ int main(void) {
     check_write_failure_rst(20U, 17U, 0U);
     check_write_failure_rst(20U, 17U, 5U);
     check_write_failure_rst(UINT32_MAX - 8U, 17U, 5U);
+    check_peer_credit_worker(VSOCK_OP_RW, 0);
+    check_peer_credit_worker(VSOCK_OP_CRED_UPD, UINT32_MAX - 100);
     puts("VSOCK credit recovery passed");
 }

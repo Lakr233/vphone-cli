@@ -4,13 +4,13 @@
 
 ## `host preflight` が失敗する、または仮想マシンが起動しない
 
-vphone は、M2 チップ以降を搭載し macOS 15.2 以降が動作する物理 Mac でのみ動作します。使用している `VPhone.bundle` から事前チェックを実行します。
+vphone は、macOS 15.2 以降が動作する物理 Apple Silicon Mac でのみ動作します。使用している `VPhone.bundle` から事前チェックを実行します。
 
 ```sh
 vphone-cli host preflight
 ```
 
-足りないものが表示されます。`vphone-hv` は M1 搭載の Mac や macOS の仮想マシン内では起動しません。M1 では 2.x のリリースを使ってください。[ダウンロード](../get-started/downloads.md#バージョン-2x)をご覧ください。`com.apple.security.hypervisor` エンタイトルメントのない `vphone-hv` は、破損したバンドルか署名し直されたバンドルのものです。バンドルをインストールし直してください。
+足りないものが表示されます。`vphone-hv` は macOS の仮想マシン内では起動しません。M2 または M3 チップが必要だと表示される場合は、M1 と M2 にも対応した vphone 3.3.0 以降をインストールしてください。`com.apple.security.hypervisor` エンタイトルメントのない `vphone-hv` は、破損したバンドルか署名し直されたバンドルのものです。バンドルをインストールし直してください。
 
 ## `vm create` が vphoned の成功を表示したのに、仮想マシンが実行されていない
 
@@ -30,6 +30,24 @@ vphone-cli vm launch <name>
 
 カーネルパッチ `kernel-boot-thread_guard_violation` は、致命的な Mach ポートガードの通知を止めます。このパッチは iOS 16、17、18 ベースでのみ適用されます。iOS 18 ベースでは起動に必要で、そこではすべてのプリセットでオンになっています。ほかのベースでは選択できないため、26.x ベースでこのガードに引っかかるアプリは引き続き終了します。[issue #291](https://github.com/Lakr233/vphone-cli/issues/291) をご覧ください。
 
+## iOS 27.3 で仮想マシンのウィンドウが真っ黒のまま
+
+`VPhone.bundle` 3.2.2 以前は、デフォルトの組み合わせである cloudOS 27.2 上の iOS 27.3 を表示できません。ゲストは動作していて、ゲストのスクリーンショットには画面が写ります。3.3.0 で修正されました。既存のマシンはデータを保ったまま使え、作り直す必要はありません。更新には約 30 秒かかり、10 GB の空きディスク容量が必要です。
+
+Launchpad では、**Update guest environment**（ゲスト環境を更新）をオンにして[マシンを新しいバージョンに移します](../get-started/downloads.md#マシンを新しいシリーズに移す)。マシンがすでに新しいバージョンで動いている場合は、マシンを停止し、メニューから **Update Guest Environment**（ゲスト環境を更新）を選びます。
+
+ターミナルでは、新しいバンドルの `vphone-cli` を使います。
+
+```sh
+vphone-cli vm stop myphone
+vphone-cli cfw update-environment myphone
+vphone-cli vm launch myphone
+```
+
+## Mac のキーボードがゲストで反応しない
+
+`VPhone.bundle` 3.0 から 3.2.2 では、すべてのキー入力が失われていました。既存のマシンを上の手順で 3.3.0 に更新してください。それでも反応しない場合は、**デバイス > ハードウェアキーボードを使用** がオンになっているか確認してください。
+
 ## 復元または初回起動に失敗する
 
 - 手動の手順では、`restore` が終了するまで仮想マシンを DFU のままにしてください。
@@ -47,6 +65,8 @@ vphone-cli vm launch <name>
 仮想マシンの作成、`cfw install`、`cfw update-environment` は、ディスクイメージからゲストのボリュームをマウントします。macOS はこのイメージをリムーバブルボリュームとして扱うため、VPhone にリムーバブルボリュームへのアクセスを許可していない Mac ではプライバシーの確認を表示し、誰かが応答するまでマウントを止めたままにします。vphone は 120 秒たっても終わらないマウントを停止し、このエラーを報告します。確認で VPhone を許可するか、「システム設定 > プライバシーとセキュリティ > ファイルとフォルダ」で VPhone の「リムーバブルボリューム」をオンにしてから、コマンドをもう一度実行してください。リモートでしか操作しない Mac では、無人で実行する前に、その画面の前か画面共有で一度許可しておいてください。
 
 ## Xcode や Instruments でゲストがオフラインと表示される
+
+ゲストがまったく表示されない場合は、先に接続する必要があります。[Xcode と Finder](../machines/xcode-and-finder.md) をご覧ください。
 
 CoreDevice はゲストを有線デバイスとしてペアリングしますが、そのトンネルを維持するのは、いずれかのプログラムがトンネルを使っている間だけです。トンネルがないと、`xcrun xctrace list devices` ではゲストが「Devices Offline」に表示され、`xctrace record --device <UDID>` はデバイスの起動を待ち、約 30 秒であきらめます。Instruments が接続を提案するのはネットワークデバイスだけで、有線デバイスには提案しません。
 

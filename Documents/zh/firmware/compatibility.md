@@ -19,7 +19,7 @@ vphone-cli fw catalog
 | --- | --- | --- | --- |
 | PR #486 | `17,3_26.6.2_23G90` | `26.4-23E5207q` | JB 补丁、恢复、CFW、启动、vphoned ping |
 | PR #486 | `17,3_27.0_24A435` | `26.4-23E5207q` | JB 补丁、恢复、CFW、启动、vphoned ping |
-| Launchpad CLI | `17,3_27.3_24C69` | `27.2-24B115` | standard 预设（2026-12-16）：基于 cloudOS 27.2 种子内核的 kernelcache 组合、恢复、CFW、初始化设置、启动、vphoned；已检查主屏幕、设置、Safari 与 SplashBoard `type 16` `.ktx` 读取（也已在 `26.4-23E5207q` 上配合 `dyld-boot-iomfb_swapend` 和 `system-backboardd-boot-wirelessperception_lookup` 验证） |
+| Launchpad CLI | `17,3_27.3_24C69` | `27.2-24B115` | standard 预设（2026-12-16）：基于 cloudOS 27.2 种子内核的 kernelcache 组合、恢复、CFW、初始化设置、启动、vphoned；已检查主屏幕、设置、Safari 与 SplashBoard `type 16` `.ktx` 读取，仅通过客户机截图（也已在 `26.4-23E5207q` 上配合 `dyld-boot-iomfb_swapend` 和 `system-backboardd-boot-wirelessperception_lookup` 验证） |
 | Launchpad CLI | `17,3_27.0.1_24A446` | `27.2-24B115` | standard 预设（2026-12-01）：基于 cloudOS 27.2 种子内核的 kernelcache 组合、恢复、CFW、启动、vphoned；打开 556 个 type 16 文件并读取 SplashBoard 快照；仅限 standard 预设 |
 | 研究主板 | `17,3_26.6_23G71` | `26.6-23G71` | 从 CLI 使用 standard 和 Minimal 预设，从 Launchpad 使用 standard 预设（2026-10-20）：转换设备树和 SEP、kernelcache 组合、恢复、CFW、启动、vphoned ping |
 | 研究主板 | `17,3_26.5_23F77` | `26.5-23F75` | 从 CLI 使用 standard 预设（2026-10-20）：GPU 驱动取自临时 cloudOS 恢复、kernelcache 组合、恢复、CFW、启动、vphoned ping |
@@ -65,6 +65,12 @@ iOS 18.1 到 18.7.2 运行在各自版本的 cloudOS 上，用户空间来自 iP
 - Launchpad 以 iPhone XS Max 的名义提供它们。
 
 18.1、18.5 和 18.7.2 已在虚拟机上验证；其他四个配方尚未启动过。
+
+### iPhone17,3 上的 iOS 27.3
+
+iOS 27.3 把每一帧交给显示驱动时使用了更大的结构，而 cloudOS 27.2 的内核会拒绝它。因此，使用 `VPhone.bundle` 3.2.2 及更早版本时，虚拟机窗口一直是黑的，而客户机截图里有画面。3.3.0 会转换每一帧。已有的虚拟机只需更新客户机环境即可，数据会保留；见[故障排除](../help/troubleshooting.md#ios-273-的虚拟机窗口一直是黑的)。
+
+已在 cloudOS 27.2 上用实际到达虚拟机窗口的画面检查（2026-12-23）。iOS 27.3.1 和 27.4 beta 使用相同的结构，应该可以正常显示，但尚未运行过。
 
 ### iOS 27.0.1 上的 iPhone17,3
 

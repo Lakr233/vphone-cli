@@ -10,7 +10,7 @@
 vphone-cli vm rename myphone <new-name>
 ```
 
-게스트는 가상 머신의 이름을 기기 이름으로 표시하며, Xcode의 기기 목록과 `xcrun devicectl list devices`에도 이 이름이 나타납니다.
+게스트는 가상 머신의 이름을 기기 이름으로 표시합니다. 게스트가 [Mac에 연결](xcode-and-finder.md)되어 있는 동안에는 Finder, Xcode, `xcrun devicectl list devices`에도 이 이름이 나타납니다.
 
 - 게스트 안에서, 또는 Finder, Xcode, `idevicename`에서는 기기 이름을 바꿀 수 없습니다. 그곳에서 이름을 바꾸면 성공했다고 표시되지만 아무것도 바뀌지 않습니다.
 - `vm rename` 후 머신이 켜지면 Finder와 `ideviceinfo`에는 곧바로 새 이름이 표시됩니다. Xcode와 `devicectl`은 기기가 나타날 때 이름을 읽으므로 다음 부팅까지 이전 이름을 표시할 수 있습니다.

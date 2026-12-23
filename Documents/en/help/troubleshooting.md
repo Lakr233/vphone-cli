@@ -4,13 +4,13 @@ Find the symptom or error message you see, then follow the fix under it. For net
 
 ## `host preflight` fails, or the VM does not start
 
-vphone runs only on a physical Mac with an M2 chip or newer and macOS 15.2 or newer. Run the preflight from the `VPhone.bundle` you use:
+vphone runs only on a physical Apple Silicon Mac with macOS 15.2 or newer. Run the preflight from the `VPhone.bundle` you use:
 
 ```sh
 vphone-cli host preflight
 ```
 
-It names what is missing. `vphone-hv` does not start on a Mac with M1 or inside a macOS VM. On M1, use a 2.x release; see [Downloads](../get-started/downloads.md#version-2x). A `vphone-hv` without its `com.apple.security.hypervisor` entitlement comes from a damaged or re-signed bundle; install the bundle again.
+It names what is missing. `vphone-hv` does not start inside a macOS VM. If it says that the Mac needs an M2 or M3 chip, install vphone 3.3.0 or newer, which also runs on M1 and M2. A `vphone-hv` without its `com.apple.security.hypervisor` entitlement comes from a damaged or re-signed bundle; install the bundle again.
 
 ## `vm create` printed vphoned success, but no VM is running
 
@@ -30,6 +30,24 @@ Click the Home button in the VM window's title bar. The current JB workflow does
 
 The kernel patch `kernel-boot-thread_guard_violation` stops fatal Mach port guard delivery. It applies only on an iOS 16, 17 or 18 base; an iOS 18 base needs it to boot, and every preset turns it on there. Other bases cannot select it, so an app that trips this guard on a 26.x base still exits. See [issue #291](https://github.com/Lakr233/vphone-cli/issues/291).
 
+## The VM window stays black on iOS 27.3
+
+`VPhone.bundle` 3.2.2 and earlier cannot show iOS 27.3 on cloudOS 27.2, the default pairing. The guest runs, and its screenshots show the picture. Version 3.3.0 fixes this. An existing machine keeps its data and does not have to be created again. The update takes about 30 seconds and needs 10 GB of free disk space.
+
+In Launchpad, [move the machine to the new version](../get-started/downloads.md#move-your-machines-to-a-new-series) with **Update guest environment** on. If the machine already runs with it, stop the machine and choose **Update Guest Environment** in its menu.
+
+In Terminal, with the `vphone-cli` of the new bundle:
+
+```sh
+vphone-cli vm stop myphone
+vphone-cli cfw update-environment myphone
+vphone-cli vm launch myphone
+```
+
+## The Mac's keyboard does nothing in the guest
+
+`VPhone.bundle` 3.0 to 3.2.2 lost every key. Update an existing machine to 3.3.0 as described above. If the keyboard still does nothing, check that **Device > Use Hardware Keyboard** is on.
+
 ## Restore or first boot fails
 
 - In a manual flow, keep the VM in DFU until `restore` exits.
@@ -47,6 +65,8 @@ The first-boot check times out after 300 seconds. Creation uses a GUI boot becau
 Creating a machine, `cfw install` and `cfw update-environment` mount the guest's volumes from its disk image. macOS treats that image as a removable volume, and on a Mac where VPhone has not been allowed to access removable volumes it shows a privacy prompt and holds the mount until someone answers. vphone stops a mount that has not finished after 120 seconds and reports this error. Allow VPhone in the prompt, or turn on Removable Volumes for VPhone in System Settings > Privacy & Security > Files and Folders, then run the command again. On a Mac you reach only remotely, allow it once at its screen or over Screen Sharing before you run these commands unattended.
 
 ## Xcode or Instruments lists the guest as offline
+
+A guest that is not listed at all has to be attached first; see [Xcode and Finder](../machines/xcode-and-finder.md).
 
 CoreDevice pairs a guest as a wired device, but keeps its tunnel up only while a program holds it. Without the tunnel, `xcrun xctrace list devices` lists the guest under "Devices Offline", and `xctrace record --device <UDID>` waits for the device to boot and gives up after about 30 seconds. Instruments offers to connect only network devices, never a wired one.
 

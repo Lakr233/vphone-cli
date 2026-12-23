@@ -4,15 +4,17 @@ Check that your Mac can run vphone. vphone runs guests with `vphone-hv`, which u
 
 ## Requirements
 
-- An Apple Silicon Mac with an M2 chip or newer. vphone is checked on M2, M3, M4, M5 and M6.
-- macOS 15.2 or newer.
+- An Apple Silicon Mac. vphone is checked on M1, M2, M3, M4, M5 and M6.
+- macOS 15.2 or newer. Before macOS 27, vphone 3.3 draws the graphics of guest apps in a separate process, so opening many apps in a row is slower than in vphone 3.2.
 - A physical Mac. `vphone-hv` does not run inside a macOS VM.
 
 You do not change any host security setting: no macOS Recovery, no `csrutil` and no boot-args.
 
 ## Macs with M1
 
-vphone 3.x does not start on M1, where it has not been tested. Keep using a 2.x release on those Macs. 2.x releases stay available for download; see [Downloads](downloads.md#version-2x). They need SIP relaxed, as described in [the 2.21 manual's Host Setup](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/en/get-started/host-setup.md).
+M1 needs vphone 3.3.0 or newer. Earlier 3.x releases refuse to start on it.
+
+16 GB of memory is recommended. On a Mac with 8 GB, give a machine 4 GB (`--memory 4096`) and run one machine at a time. Under heavy load iOS can end apps there.
 
 ## Check the Mac
 
@@ -24,7 +26,7 @@ Check that it can start on this Mac:
 vphone-cli host preflight
 ```
 
-The preflight fails when the Mac has an M1 chip, runs a macOS older than 15.2, or is itself a VM, or when `vphone-hv` is missing its entitlement.
+The preflight fails when the Mac runs a macOS older than 15.2 or is itself a VM, or when `vphone-hv` is missing its entitlement.
 
 ## Administrator password
 

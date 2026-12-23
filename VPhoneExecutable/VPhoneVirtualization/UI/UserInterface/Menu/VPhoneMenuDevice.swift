@@ -297,7 +297,7 @@ extension VPhoneMenuController {
 
     // MARK: - Software Keyboard
 
-    /// Without a virtual USB keyboard the guest already uses its software
+    /// Without a virtual keyboard the guest already uses its software
     /// keyboard, so the item only applies while one is attached. Only iPhone and
     /// iPad guests were measured: tvOS draws its own on-screen keyboard, and a
     /// watch or HomePod guest was not tried, so those never get it.
@@ -310,7 +310,7 @@ extension VPhoneMenuController {
     /// `GSEventHardwareKeyboardAttached` Darwin notification: bit 0 attached,
     /// bits 8–15 the country code, bits 16 and up the keyboard type. Posting it
     /// with bit 0 flipped is what the guest does when a keyboard comes or goes,
-    /// so the guest switches to or from its software keyboard while the USB
+    /// so the guest switches to or from its software keyboard while the virtual
     /// keyboard stays attached. SpringBoard sets bit 0 again when it restarts.
     @objc func toggleSoftwareKeyboard() {
         guard softwareKeyboardItem?.isEnabled == true else { return }

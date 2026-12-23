@@ -19,7 +19,7 @@ vphone-cli fw catalog
 | --- | --- | --- | --- |
 | PR #486 | `17,3_26.6.2_23G90` | `26.4-23E5207q` | JB パッチ、復元、CFW、起動、vphoned の ping |
 | PR #486 | `17,3_27.0_24A435` | `26.4-23E5207q` | JB パッチ、復元、CFW、起動、vphoned の ping |
-| Launchpad CLI | `17,3_27.3_24C69` | `27.2-24B115` | standard プリセット（2026-12-16）：cloudOS 27.2 シードカーネル上の kernelcache ミックス、復元、CFW、セットアップ、起動、vphoned。ホーム画面、設定、Safari、SplashBoard の `type 16` `.ktx` 読み取りを確認（`26.4-23E5207q` 上でも `dyld-boot-iomfb_swapend` および `system-backboardd-boot-wirelessperception_lookup` と併用して確認） |
+| Launchpad CLI | `17,3_27.3_24C69` | `27.2-24B115` | standard プリセット（2026-12-16）：cloudOS 27.2 シードカーネル上の kernelcache ミックス、復元、CFW、セットアップ、起動、vphoned。ホーム画面、設定、Safari、SplashBoard の `type 16` `.ktx` 読み取りを、ゲストのスクリーンショットだけで確認（`26.4-23E5207q` 上でも `dyld-boot-iomfb_swapend` および `system-backboardd-boot-wirelessperception_lookup` と併用して確認） |
 | Launchpad CLI | `17,3_27.0.1_24A446` | `27.2-24B115` | standard プリセット（2026-12-01）：cloudOS 27.2 シードカーネル上の kernelcache ミックス、復元、CFW、起動、vphoned。556 件の type 16 ファイルを開き SplashBoard スナップショットを `files.read` で読み取り。standard プリセットのみ |
 | 研究用ボード | `17,3_26.6_23G71` | `26.6-23G71` | CLI から standard と Minimal プリセット、Launchpad から standard（2026-10-20）：デバイスツリーと SEP の変換、kernelcache ミックス、復元、CFW、起動、vphoned の ping |
 | 研究用ボード | `17,3_26.5_23F77` | `26.5-23F75` | CLI から standard プリセット（2026-10-20）：一時的な cloudOS の復元から GPU ドライバ、kernelcache ミックス、復元、CFW、起動、vphoned の ping |
@@ -65,6 +65,12 @@ iOS 18.1〜18.7.2 は、それぞれのリリースに対応する cloudOS 上�
 - Launchpad では iPhone XS Max として表示されます。
 
 18.1、18.5、18.7.2 は仮想マシンで確認済みです。残りの 4 つのレシピはまだ起動していません。
+
+### iPhone17,3 の iOS 27.3
+
+iOS 27.3 は各フレームをより大きな構造体でディスプレイドライバに渡しますが、cloudOS 27.2 のカーネルはこれを拒否します。そのため `VPhone.bundle` 3.2.2 以前では、ゲストのスクリーンショットには画面が写るのに、仮想マシンのウィンドウは真っ黒のままです。3.3.0 はすべてのフレームを変換します。既存のマシンはゲスト環境を更新するだけでよく、データは残ります。[トラブルシューティング](../help/troubleshooting.md#ios-273-で仮想マシンのウィンドウが真っ黒のまま)をご覧ください。
+
+cloudOS 27.2 で、仮想マシンのウィンドウに届く画面を使って確認しました（2026-12-23）。iOS 27.3.1 と 27.4 ベータも同じ構造体を使うため動作するはずですが、まだ実行していません。
 
 ### iOS 27.0.1 の iPhone17,3
 

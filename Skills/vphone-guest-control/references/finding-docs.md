@@ -21,7 +21,7 @@ guides over a note's command lines. Symptoms with a fix are in
 
 | Symptom | Start with |
 | --- | --- |
-| Host requirements, SIP, M1 | `Documents/en/get-started/host-setup.md`, `Documents/en/get-started/downloads.md` |
+| Host requirements, SIP | `Documents/en/get-started/host-setup.md`, `Documents/en/get-started/downloads.md` |
 | Launchpad/bundle version mismatch | `Documents/en/get-started/downloads.md`, `Documents/en/launchpad/bundle-integration.md` |
 | `vm create` failed; restore or DFU trouble | `Documents/en/machines/create-and-run.md`, `Documents/en/firmware/compatibility.md`, `Research/Restore/native_restore_architecture.md`, `Research/Restore/virtual_dfu_probe.md` |
 | Black screen, `EXC_GUARD` | `Documents/en/help/troubleshooting.md`, `Research/Patches/hv_vmm_present_usermode_xrefs.md`, `Research/KernelCustomFirmwarePatches/README.md` |
@@ -29,7 +29,8 @@ guides over a note's command lines. Symptoms with a fix are in
 | `@loader_path/.jbroot/...` crash | `Research/roothide_loader_links.md` |
 | An RPC method's parameters or errors | `Research/vphoned_http_api.md` ("Method catalog") |
 | Host API listener, token, 401/403/415/502 | `Research/vphoned_http_api.md` ("Access control") |
-| Taps, swipes, keyboard | `Research/Guest/trackpad_gesture_mapping.md`, `Research/Guest/keyboard_event_pipeline.md` |
+| Taps, swipes, keyboard | `Research/Guest/trackpad_gesture_mapping.md`, `Research/Guest/hardware_keyboard.md`, `Research/Guest/keyboard_event_pipeline.md` |
+| Guest not in Xcode, Finder or `devicectl` | `Documents/en/machines/xcode-and-finder.md` |
 | What a patch does, why a preset differs | `Research/0_binary_patch_comparison.md`, `Research/KernelCustomFirmwarePatches/README.md` |
 | Launchpad command line, Core Bundles | `Documents/en/launchpad/launchpad-cli.md`, `Documents/en/launchpad/core-bundles.md` |
 

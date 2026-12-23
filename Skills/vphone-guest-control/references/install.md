@@ -14,11 +14,10 @@ already shows as done. Steps 1 and 2 happen once per Mac, by the Mac's owner.
 
 ## Host requirements
 
-- Apple Silicon M2 or newer (checked on M2, M3, M4, M5 and M6), macOS 15.2 or
+- Apple Silicon (checked on M1, M2, M3, M4, M5 and M6), macOS 15.2 or
   newer, on a physical Mac. `vphone-hv`, the VM process, does not run inside
-  another macOS VM. 3.x does not run on M1: those Macs stay on a 2.x
-  release (still downloadable), with the SIP setup in that release's manual.
-  Tell the owner instead of trying 3.0 there.
+  another macOS VM. M1 needs 3.3.0 or newer. On a Mac with 8 GB of memory,
+  give a machine 4 GB and run one at a time.
 - SIP stays fully enabled. `vphone-hv` uses Apple's public
   `Hypervisor.framework` and needs no macOS Recovery step, no `csrutil` and no
   boot-args; see `Documents/en/get-started/host-setup.md`.
@@ -69,7 +68,7 @@ version. Launchpad X.Y.z works with any X.Y.w bundle, and the reverse. Patch
 releases inside a series stay interchangeable, so take the newest in the series.
 From 3.0, Launchpad refuses every bundle outside its own series, older or
 newer. Launchpad 2.21 and older check only a minimum version, so they may list
-and offer `VPhone.bundle` 3.0; do not install it there, update Launchpad to 3.0
+and offer a 3.x `VPhone.bundle`; do not install it there, update Launchpad
 first.
 
 ```sh

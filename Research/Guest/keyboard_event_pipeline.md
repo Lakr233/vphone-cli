@@ -4,6 +4,10 @@ Reverse engineering findings for the keyboard event pipeline in Apple's
 Virtualization.framework (macOS 26.2, version 259.3.3.0.0). Documents how
 keyboard events flow from the macOS host to the virtual iPhone guest.
 
+This is the 2.x path. Since 3.0 the guest runs under vphone-hv with a VirtIO
+keyboard: [hardware_keyboard.md](hardware_keyboard.md). What the last section
+says about the keys sent through vphoned still applies.
+
 ---
 
 ## Event Flow Architecture
@@ -288,7 +292,8 @@ the rest are dropped before any report is built:
 them. Everything else — letters, digits, punctuation, Return, Tab, Space,
 Delete, Forward Delete, Caps Lock, all eight modifiers, F1–F20, arrows,
 Home / End / Page Up / Page Down, the keypad and ISO § — goes through the
-virtual keyboard unchanged.
+virtual keyboard unchanged. This is the USB keyboard of 2.x. The VirtIO keyboard
+of 3.x has no F13–F20, and Forward Delete and § go through vphoned.
 
 On an iPadOS 26.6.2 guest with English and Simplified Pinyin enabled,
 measured by injecting each usage through vphoned in Notes:

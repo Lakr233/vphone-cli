@@ -1,14 +1,12 @@
 // MARK: - Guest Key Map
 
-/// Mac keys the virtual USB keyboard cannot carry, and the HID usage the guest
+/// Mac keys the virtual keyboard does not carry, and the HID usage the guest
 /// gets for each instead, by way of vphoned.
 ///
-/// `VZUSBKeyboardConfiguration` is a boot-protocol keyboard: its report holds
-/// the eight page-7 modifiers (0xE0–0xE7) and six page-7 keys in 0x00–0x91,
-/// nothing else. `_VZKeyboard` first maps each Mac virtual key code to an
-/// internal index through a 179-entry table, and drops codes the table has no
-/// index for (macOS 27.0.1, Virtualization 259). Measured against that table
-/// and the report descriptor, the keys that never reach a guest are:
+/// The guest's keyboard speaks the boot protocol: its report holds the eight
+/// page-7 modifiers (0xE0–0xE7) and six page-7 keys, nothing else. The list was
+/// measured against the USB keyboard of Virtualization.framework, which 2.x
+/// used, and is kept for the VirtIO keyboard:
 ///
 /// - **fn / 🌐** (`kVK_Function`, 0x3F): has an index, but no report field. On
 ///   an iPad, 🌐 switches the input source and starts the 🌐 shortcuts; Apple's
@@ -16,7 +14,9 @@
 ///   iPadOS honours from any keyboard service.
 /// - the JIS keys 英数 / かな / ¥ / _ / keypad `,`, which switch the Japanese
 ///   input mode and type their characters;
-/// - Context Menu, Help/Insert, and the volume and mute keys.
+/// - Context Menu, Help/Insert, and the volume and mute keys;
+/// - Forward Delete and ISO §, which the guest's VirtIO keyboard driver has no
+///   usage for.
 public enum VPhoneGuestKeyMap {
     public struct Usage: Hashable, Sendable {
         public let page: UInt32
@@ -34,13 +34,15 @@ public enum VPhoneGuestKeyMap {
     /// The 🌐 key of an Apple keyboard: vendor top-case page, keyboard fn.
     public static let globe = Usage(page: 0xFF, usage: 0x03)
 
-    /// Key-down / key-up codes `_VZKeyboard` drops, with the usage to send.
+    /// Key-down / key-up codes sent through vphoned, with the usage to send.
     public static let droppedKeys: [UInt16: Usage] = [
         0x66: Usage(page: 0x07, usage: 0x91), // JIS 英数 → LANG2
         0x68: Usage(page: 0x07, usage: 0x90), // JIS かな → LANG1
         0x5D: Usage(page: 0x07, usage: 0x89), // JIS ¥ → International3
         0x5E: Usage(page: 0x07, usage: 0x87), // JIS _ → International1
         0x5F: Usage(page: 0x07, usage: 0x85), // JIS keypad , → Keypad Comma
+        0x0A: Usage(page: 0x07, usage: 0x64), // ISO § → Non-US \ and |
+        0x75: Usage(page: 0x07, usage: 0x4C), // Forward Delete
         0x6E: Usage(page: 0x07, usage: 0x65), // Context Menu → Application
         0x72: Usage(page: 0x07, usage: 0x49), // Help / Insert → Insert
         0x48: Usage(page: 0x0C, usage: 0xE9), // Volume Up
@@ -59,7 +61,7 @@ public enum VPhoneGuestKeyMap {
     /// The usage for a key pressed while 🌐 is held.
     ///
     /// 🌐 reaches the guest through vphoned, from a different keyboard service
-    /// than the virtual USB keyboard, and iPadOS only combines keys from one
+    /// than the virtual keyboard, and iPadOS only combines keys from one
     /// service: 🌐 from vphoned with H from the virtual keyboard is not 🌐H. So
     /// while 🌐 is held, the other keys go through vphoned as well.
     ///

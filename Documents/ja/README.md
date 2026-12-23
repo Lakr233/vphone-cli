@@ -8,7 +8,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | --- | --- |
 | [概要](get-started/overview.md) | vphone の概要、必要な環境、同梱されるプログラム |
 | [クイックスタート](get-started/quick-start.md) | Launchpad またはコーディングエージェントで最初の仮想マシンを作る |
-| [ホストの設定](get-started/host-setup.md) | Mac に必要なもの：M2 以降、macOS 15.2 以降、SIP は有効のまま |
+| [ホストの設定](get-started/host-setup.md) | Mac に必要なもの：Apple Silicon、macOS 15.2 以降、SIP は有効のまま |
 | [ダウンロード](get-started/downloads.md) | 公証済みの Launchpad バージョンと対応する `VPhone.bundle` バージョン |
 
 ## マシン
@@ -16,6 +16,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | ページ | 内容 |
 | --- | --- |
 | [作成と実行](machines/create-and-run.md) | ターミナルでの仮想マシンの作成、起動、停止 |
+| [Xcode と Finder](machines/xcode-and-finder.md) | 実行中のゲストを Xcode、Finder、`devicectl` で使う |
 | [自動化 API](machines/automation-api.md) | 任意で有効にできるローカルの HTTP と WebSocket インターフェース |
 | [Bluetooth HCI トランスポート](machines/bluetooth-hci.md) | Mac に接続した USB Bluetooth ドングルでゲストに本物の Bluetooth を与える |
 | [デバイス名と時計](machines/device-name-and-clock.md) | ゲストが仮想マシン名と Mac の時計から受け取るもの |
@@ -60,6 +61,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 
 | ページ | 内容 |
 | --- | --- |
+| [この Mac に接続](launchpad/usb-connection.md) | 実行中の仮想マシンを USB で Finder と Xcode に表示する |
 | [Launchpad コマンドライン](launchpad/launchpad-cli.md) | `vphone-launchpad-cli` で Launchpad を操作する |
 | [Core Bundle とローカルビルド](launchpad/core-bundles.md) | マシンとバンドルの紐付け、ローカルビルドのテスト |
 | [バンドルの組み込み](launchpad/bundle-integration.md) | `VPhone.bundle` の中身と、アプリからの使い方 |

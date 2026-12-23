@@ -29,7 +29,8 @@ extension VPhoneHostAutomationServer {
                 guard let view = windowedView else {
                     return Self.makeReply(ok: false, error: "hostkey needs a VM window; this launch is headless")
                 }
-                try await VPhoneHostKeyEvents.press(keys, in: view)
+                let hold = (json["hold"] as? Int).map { min(max($0, 0), 10000) } ?? 60
+                try await VPhoneHostKeyEvents.press(keys, hold: .milliseconds(hold), in: view)
 
             case "type":
                 guard let text = json["text"] as? String else {
@@ -115,6 +116,23 @@ extension VPhoneHostAutomationServer {
                     try virtualMachine.setNetworkLink(up: link == "up")
                 }
                 return Self.makeReply(ok: true, result: virtualMachine.networkStatus)
+
+            case "usbip":
+                guard let virtualMachine else {
+                    return Self.makeReply(ok: false, error: "the VM is not running")
+                }
+                let guestAnswers = control?.isConnected == true
+                switch json["state"] as? String {
+                case "on":
+                    try virtualMachine.startUSBIP(guestAnswers: guestAnswers)
+                case "off":
+                    await virtualMachine.stopUSBIP()
+                case nil where json["state"] == nil:
+                    break
+                default:
+                    return Self.makeReply(ok: false, error: "state must be on or off")
+                }
+                return Self.makeReply(ok: true, result: virtualMachine.usbIPStatus(guestAnswers: guestAnswers))
 
             case "balloon":
                 guard let virtualMachine else {

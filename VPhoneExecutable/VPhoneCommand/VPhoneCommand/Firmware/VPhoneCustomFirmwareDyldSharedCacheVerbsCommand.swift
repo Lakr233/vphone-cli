@@ -588,22 +588,25 @@ struct VPhoneCustomFirmwarePatchGLESPointDrawCommand: ParsableCommand {
 struct VPhoneCustomFirmwarePatchIOMFBSwapEndCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "patch-iomfb-swapend",
-        abstract: "Shrink IOMobileFramebuffer's _kern_SwapEnd payload to what the base userclient accepts",
+        abstract: "Make IOMobileFramebuffer's _kern_SwapEnd submit what the guest's kernel accepts",
         discussion: """
-        iOS 26.0/26.0.1 and 18.x ship a `_kern_SwapEnd` that hands the
-        userclient a larger input-state struct than the vphone600 base kernel's
-        `checkStructureInputSize` will take, so every present is refused and the
-        VZ view stays black. This rewrites the size register in the
-        `io_connect_method` set-up — one `mov w3, #imm` — and re-attests the page.
+        The kernel compares the size of a submitted frame with the one it was
+        built for and refuses any other, so a userland from another release
+        presents nothing and the VM window stays black. Screenshots taken in the
+        guest still work, because they do not go through this call.
+
+        --kernel reads the accepted size from the guest's kernelcache. Equal
+        sizes need nothing. iOS 27.3's 0x830-byte swap for a kernel that accepts
+        0x6e0 is converted field by field, because most of its fields moved. Any
+        other pair is an error, and nothing is written.
+
+        --target-size sets the size instead, in any base `int(x, 0)` reads, and
+        rewrites only the size move of an older release. Default is 0x588 for a
+        stock 26.4 base; iOS 26.0, 18, 17 and 16 use 0x560.
 
         The site is found by shape, not offset: the selector move, then the size
         move, then the two zeroed argument registers, then the call. A userland
         whose SwapEnd no longer has that shape is an error, not a silent skip.
-
-        --target-size takes the size the base kernel accepts, in any base
-        `int(x, 0)` reads. Default is 0x588 for a stock 26.4 base. Legacy
-        installs pass 0x560. HomeView 27.3 uses 0x6e0 together with
-        `patch-iomfb-force-kern` and the 27 kernel swap handler.
 
         Already-correct is a no-op that still re-attests, so re-running over a
         patched cache is safe.
@@ -617,22 +620,42 @@ struct VPhoneCustomFirmwarePatchIOMFBSwapEndCommand: ParsableCommand {
     var chunksDirectory: URL
 
     @Option(
+        name: .customLong("kernel"),
+        help: "The guest's kernelcache (IMG4, IM4P or Mach-O), to read the accepted size from",
+        transform: URL.init(fileURLWithPath:),
+    )
+    var kernel: URL?
+
+    @Option(
         name: .customLong("target-size"),
         help: "Payload size the base kernel's userclient accepts (hex or decimal)",
         transform: VPhoneCustomFirmwareDyldSharedCacheVerbs.parseCInteger,
     )
-    var targetSize: UInt32 = DyldSharedCacheIOMFBSwapEndPatcher.defaultTargetSize
+    var targetSize: UInt32?
 
     @Flag(name: .customLong("dry-run"), help: "Report the site and the rewrite, and write nothing")
     var dryRun = false
 
     @OptionGroup var undo: DyldSharedCacheUndoOptions
 
+    func validate() throws {
+        guard kernel == nil || targetSize == nil else {
+            throw ValidationError("Use --kernel or --target-size, not both.")
+        }
+    }
+
     func run() throws {
         var captured = DyldSharedCacheUndoLog()
+        let accepted = try kernel.map {
+            try IOMobileFramebufferSwapEndKernelSize.acceptedSize(in: Data(contentsOf: $0))
+        }
+        if let accepted {
+            print("  [.] the guest's kernel accepts a 0x\(String(accepted, radix: 16, uppercase: true))-byte swap")
+        }
         try DyldSharedCacheIOMFBSwapEndPatcher.patch(
             chunksDirectory: chunksDirectory,
-            targetSize: targetSize,
+            targetSize: accepted ?? targetSize ?? DyldSharedCacheIOMFBSwapEndPatcher.defaultTargetSize,
+            matchingKernel: accepted != nil,
             dryRun: dryRun,
             captureUndo: undo.captures,
             onUndo: { captured.merge($0) },

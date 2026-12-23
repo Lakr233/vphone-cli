@@ -1,0 +1,50 @@
+# Xcode と Finder
+
+ゲストの USB ポートは `vphone-hv` の中にしか存在しないため、実行中のゲストはそのままでは Finder、Xcode、`xcrun devicectl list devices` に現れません。Mac 上の USB/IP クライアントでゲストを macOS に接続すると、macOS はケーブルでつないだ iPhone と同じように扱います。Launchpad ならクリックするだけで同じことができ、クライアントもインストールします。[この Mac に接続](../launchpad/usb-connection.md)をご覧ください。このページではターミナルでの方法を説明します。
+
+## 必要なもの
+
+- 通常どおり起動したゲスト。DFU モードや復元中には使えません。
+- macOS 用の USB/IP クライアント。vphone には含まれていません。[usbip-macos](https://github.com/karstx/usbip-macos) 0.1.0 でテストしました。これは別の開発者による署名済みアプリで、root もカーネル拡張も使わずに動作します。
+- ゲストを接続するときは、Mac のロックを解除しておきます。画面がロックされている間、macOS は Xcode と `devicectl` が使うネットワークインターフェースを設定しません。ゲストが見つからない場合は、Mac のロックを解除し、ゲストの接続を解除してから、もう一度接続してください。
+- Xcode からアプリを実行する場合は、ゲストのデベロッパモード。Restricted Execution Mode を適用するゲストでは使えません。[Cryptex](cryptexes.md) をご覧ください。3.0 以降、`minimal` または `watchos` プリセットのマシンでは「設定」でデベロッパモードをオンにできないため、Xcode からアプリを実行できません。その場合は `standard` プリセットを使ってください。
+
+## ゲストを接続する
+
+1. ゲストの USB デバイスを使えるようにします。コマンドは、ポートとクライアント用のコマンドを表示します。
+
+   ```sh
+   vphone-cli vm usbip myphone --state on
+   ```
+
+2. 30 秒以内にクライアントを実行し、そのまま動かしておきます。
+
+   ```sh
+   /path/to/usbip.app/Contents/MacOS/usbip-macos -r 127.0.0.1 -p <port> attach --busid 1-1
+   ```
+
+3. Finder、Xcode、または `xcrun devicectl manage pair --device <UDID>` に求められたら、ゲストをペアリングします。ゲストのロックを解除し、ゲストの画面で**信頼**をタップします。
+
+設定アシスタントの途中のゲストは、確認なしですぐにペアリングされます。
+
+接続を解除するには、Control-C でクライアントを停止するか、`vphone-cli vm usbip myphone --state off` を実行します。`vphone-cli vm usbip myphone` は現在の状態を表示します。
+
+## 接続中の動作
+
+- マシン自身の usbmuxd（`vphone-usbmuxd.sock`）はゲストを切断済みとして報告し、それを通る接続は終了します。`USBMUXD_SOCKET_ADDRESS` を使うツールは、接続を解除すると再びゲストを見つけられます。`vphone.sock` と Launchpad には影響しません。
+- iPhone を接続したときと同じように、macOS にゲストの USB ネットワークインターフェースが追加されます。
+- ゲストが再起動または停止すると、クライアントは接続を失って終了します。ゲストが自動的に再接続されることはありません。上の手順を繰り返してください。
+
+## セキュリティ
+
+USB/IP にはパスワードがありません。そのため `vphone-hv` は、要求されたときにだけ、`127.0.0.1` のみで、最長 30 秒間、1 つのクライアントだけを待ち受けます。受け付けるのは、同じユーザとして動作するプログラムだけです。
+
+## まだテストしていないもの
+
+- Finder と Xcode のウィンドウ。Mac の usbmuxd、`devicectl`、`xctrace` はテスト済みです。
+
+## 関連項目
+
+- [作成と実行](create-and-run.md)
+- [Xcode や Instruments でゲストがオフラインと表示される](../help/troubleshooting.md#xcode-や-instruments-でゲストがオフラインと表示される)
+- [ポート転送](../networking/port-forwarding.md)

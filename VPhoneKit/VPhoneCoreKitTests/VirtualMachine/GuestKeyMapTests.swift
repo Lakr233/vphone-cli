@@ -1,7 +1,7 @@
 import Testing
 @testable import VPhoneCoreKit
 
-/// The keys the virtual USB keyboard drops, and what the guest gets instead.
+/// The keys the virtual keyboard does not carry, and what the guest gets instead.
 @Suite("Guest key map")
 struct GuestKeyMapTests {
     @Test
@@ -14,6 +14,12 @@ struct GuestKeyMapTests {
     func `the JIS input-mode keys become LANG1 and LANG2`() {
         #expect(VPhoneGuestKeyMap.usage(forDroppedKeyCode: 0x68) == .init(page: 0x07, usage: 0x90))
         #expect(VPhoneGuestKeyMap.usage(forDroppedKeyCode: 0x66) == .init(page: 0x07, usage: 0x91))
+    }
+
+    @Test
+    func `the keys the VirtIO keyboard driver drops are sent through vphoned`() {
+        #expect(VPhoneGuestKeyMap.usage(forDroppedKeyCode: 0x75) == .init(page: 0x07, usage: 0x4C)) // Forward Delete
+        #expect(VPhoneGuestKeyMap.usage(forDroppedKeyCode: 0x0A) == .init(page: 0x07, usage: 0x64)) // ISO §
     }
 
     @Test

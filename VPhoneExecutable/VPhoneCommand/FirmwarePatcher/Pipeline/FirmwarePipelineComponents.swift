@@ -11,26 +11,6 @@ import VPhoneCoreKit
 import VPhonePatchKit
 
 extension FirmwarePipeline {
-    /// Extra arguments carried by the existing iBEC/LLB boot-args patches.
-    /// Preserve the iOS 16–18 Skywalk workaround. For the tested visionOS 26.4
-    /// userland/PCC 26.4 pairing, match XNU's native XR default for OOL port
-    /// arrays; its communications services send descriptors the PCC default
-    /// otherwise rejects. Other guest/version combinations keep their policy.
-    static func extraBootArguments(
-        for guest: VPhoneGuestDevice,
-        iOSBase: VPhoneVersion?,
-        cloudOS: VPhoneVersion?
-    ) -> String {
-        if let major = iOSBase?.major, [16, 17, 18].contains(major) {
-            return "if_attach_nx=0x3"
-        }
-        let testedVersion = VPhoneVersion(major: 26, minor: 4)
-        if guest.family == .vision, iOSBase == testedVersion, cloudOS == testedVersion {
-            return "ool_port_array_enforced=0"
-        }
-        return ""
-    }
-
     // MARK: - Component List Builder
 
     /// Build the ordered component list based on the variant.
@@ -169,8 +149,8 @@ extension FirmwarePipeline {
             fallback: baseIs18 || iOSBase?.major == 26,
         )
 
-        let extraBootArgs = Self.extraBootArguments(
-            for: guestDevice, iOSBase: iOSBase, cloudOS: cloudOSProductVersion
+        let extraBootArgs = VPhoneHypervisorBootPlanner.compatibilityBootArguments(
+            for: guestDevice, iOS: iOSBase?.description, cloudOS: cloudOSProductVersion?.description,
         )
 
         // 1. AVPBooter — Apple's ROM, in the VM root. Patched when the plan keeps
