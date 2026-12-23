@@ -61,11 +61,12 @@ public enum VPhonePCCGPUDriver {
         }
     }
 
-    /// Decrypts (when `.aea`) and attaches a PCC System image read-only under
-    /// `<workParent>/.pcc-system-<UUID>/mount`, runs `body(mountPoint)`, then
-    /// detaches by `/dev/diskN` and removes the work directory ONLY if detach
-    /// succeeded. Returns `false` without mounting when `systemImage` is an AEA
-    /// image with no embedded key and `allowRemoteKey` is `false`.
+    /// Decrypts (when `.aea`) a PCC System image into
+    /// `<workParent>/.pcc-system-<UUID>`, attaches it read-only at a private
+    /// folder in `/private/var/tmp`, runs `body(mountPoint)`, then detaches by
+    /// `/dev/diskN` and removes both folders ONLY if detach succeeded.
+    /// Returns `false` without mounting when `systemImage` is an AEA image with
+    /// no embedded key and `allowRemoteKey` is `false`.
     static func withMountedPCCSystemImage(
         systemImage image: URL,
         in workParent: URL,
