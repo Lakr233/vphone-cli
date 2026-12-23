@@ -285,6 +285,11 @@ static void usb_handle_vq1_packet(vphone_usb_t *usb, const uint8_t *buf, uint32_
         }
         break;
     case VPHONE_USB_CMD_RESET_COMPLETE:
+        for (uint32_t i = 0; i < USB_MAX_EP_SLOTS; i++) { /* a reset ends every transfer */
+            if (!usb->eps[i].pause_pending) continue;
+            usb->eps[i].pause_pending = false;
+            pthread_cond_broadcast(&usb->eps[i].done_cv);
+        }
         if (usb->reset_in_flight && !usb->reset_completed) {
             usb->reset_completed = true;
             pthread_cond_broadcast(&usb->reset_cv);

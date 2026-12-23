@@ -20,6 +20,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         case pauseFailed(Int32)
         case resumeFailed(Int32)
         case networkLinkFailed(Int32)
+        case usbIPFailed(String)
         case balloonConfigureFailed(Int32)
         case balloonDisabled
         case sessionDestroyed
@@ -36,6 +37,8 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
                 "Could not resume Hypervisor guest (error \(code))."
             case let .networkLinkFailed(code):
                 "Could not update Hypervisor network link state (error \(code))."
+            case let .usbIPFailed(message):
+                "Could not offer the guest's USB device: \(message)."
             case let .balloonConfigureFailed(code):
                 "Could not configure Hypervisor memory balloon (error \(code))."
             case .balloonDisabled:
@@ -380,6 +383,36 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
         let rc = vphone_hv_session_set_net_link(session, up)
         guard rc == 0 else { throw BackendError.networkLinkFailed(rc) }
+    }
+
+    // MARK: - USB/IP
+
+    struct USBIPState {
+        var isReady = false
+        var isListening = false
+        var isAttached = false
+        var port: UInt16 = 0
+    }
+
+    var usbIPState: USBIPState {
+        var state = USBIPState()
+        guard let session = activeSession else { return state }
+        vphone_hv_session_usb_ip_status(session, &state.isReady, &state.isListening, &state.isAttached, &state.port)
+        return state
+    }
+
+    func startUSBIP() throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
+        var message = [CChar](repeating: 0, count: 256)
+        guard vphone_hv_session_usb_ip_start(session, &message, message.count) else {
+            throw BackendError.usbIPFailed(String(cString: message))
+        }
+    }
+
+    /// Returns at once; `usbIPState` shows when the client is gone.
+    func stopUSBIP() {
+        guard let session = activeSession else { return }
+        vphone_hv_session_usb_ip_stop(session)
     }
 
     // MARK: - Power Source

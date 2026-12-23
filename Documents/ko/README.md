@@ -16,6 +16,7 @@ vphone이 처음이라면 [개요](get-started/overview.md)를 읽은 뒤 [빠�
 | 페이지 | 내용 |
 | --- | --- |
 | [가상 머신 생성 및 실행](machines/create-and-run.md) | 터미널에서 가상 머신 만들기, 시작, 중지 |
+| [Xcode와 Finder](machines/xcode-and-finder.md) | 실행 중인 게스트를 Xcode, Finder, `devicectl`에서 사용하기 |
 | [자동화 API](machines/automation-api.md) | 선택적으로 사용하는 로컬 HTTP 및 WebSocket 인터페이스 |
 | [Bluetooth HCI 전송](machines/bluetooth-hci.md) | Mac에 꽂은 USB Bluetooth 동글로 게스트에 실제 Bluetooth 제공하기 |
 | [기기 이름과 시계](machines/device-name-and-clock.md) | 게스트가 가상 머신 이름과 Mac의 시계에서 가져오는 것 |

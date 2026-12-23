@@ -847,6 +847,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
         if (gxf->pending_tlbi_restore_x0) { hv_vcpu_set_reg(vcpu, HV_REG_X0, gxf->pending_tlbi_x0); gxf->pending_tlbi_restore_x0 = false; }
         hv_vcpu_set_reg(vcpu, HV_REG_CPSR, gxf->pending_tlbi_cpsr);
         uint64_t ret_pc = gxf->pending_tlbi_ret_pc; gxf->pending_tlbi_ret_pc = 0;
+        gxf->pending_tlbi_stub = false;
         if (gxf->deferred_tlbi != TLBI_NONE) {
             /* Asked for while the stub was running. */
             uint8_t dk = gxf->deferred_tlbi; uint64_t dva = gxf->deferred_tlbi_va;

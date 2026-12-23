@@ -543,12 +543,13 @@ void vphone_hv_arm_tlbi_or_jump(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu,
         uint64_t sct1 = 0, tt1 = 0, ret_cpsr = 0;
         hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_SCTLR_EL1, &sct1); hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TTBR1_EL1, &tt1);
         hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &ret_cpsr);
-        bool stub_ok = (sct1 & 1ULL) && vctx->tlbi_stub_pa && !vphone_hv_t_cpu->gxf.pending_tlbi_ret_pc;
+        bool stub_ok = (sct1 & 1ULL) && vctx->tlbi_stub_pa && !vphone_hv_t_cpu->gxf.pending_tlbi_stub;
         if (stub_ok && vphone_hv_t_cpu->tlbi_stub_tt1 != tt1) {
             if (vphone_hv_va_to_pa(tt1, vctx->tlbi_stub_va) == vctx->tlbi_stub_pa) vphone_hv_t_cpu->tlbi_stub_tt1 = tt1;
             else stub_ok = false;
         }
         if (stub_ok) {
+            vphone_hv_t_cpu->gxf.pending_tlbi_stub = true;
             vphone_hv_t_cpu->gxf.pending_tlbi_ret_pc = ret_pc; vphone_hv_t_cpu->gxf.pending_tlbi_cpsr = ret_cpsr;
             /* A guest app must not run on with the old translation either: the stub then runs at EL1h with
              * every exception masked, touches no register but X0, and HVC #0x5057 goes back to the app. */
