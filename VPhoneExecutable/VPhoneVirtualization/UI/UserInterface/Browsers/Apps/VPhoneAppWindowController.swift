@@ -49,10 +49,7 @@ final class VPhoneAppWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.level = .normal
         window.delegate = self
-        window.setFrameAutosaveName("vphone-guest-apps")
-        if window.frame.origin == .zero {
-            window.center()
-        }
+        window.restorePlace(named: "vphone-guest-apps")
         self.window = window
         return window
     }

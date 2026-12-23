@@ -1,41 +1,55 @@
 import AppKit
 import VPhoneInterfaceKit
 
-/// An editable field that wraps its text and is as tall as it, within a range
-/// of lines. Option-Return starts a new line; Return and Tab leave the field.
-final class VPhoneControlsMultilineField: NSTextField {
-    var onChange: @MainActor (String) -> Void
-    private let lines: ClosedRange<Int>
-    private var measuredWidth: CGFloat = 0
+/// Text in a room of three lines, where a longer one scrolls. Option-Return
+/// starts a new line; Return and Tab leave the field. The text begins at the
+/// left, also beside values set to the right: a text view set to the right does
+/// not keep its insertion point in view.
+final class VPhoneControlsMultilineField: NSView, NSTextViewDelegate {
+    private static let lines: CGFloat = 3
+    /// Room for the insertion point beside the text, outside the field, so that
+    /// the text itself stands in line with the labels.
+    private static let margin: CGFloat = 2
+
+    private let content: VPhoneTextView
+    private let placeholder: VPhoneLabel
+    private let onChange: @MainActor (String) -> Void
+    /// Of its own, because what was typed is gone when the text is set.
+    private let undo = UndoManager()
 
     init(
-        lines: ClosedRange<Int>,
         label: String,
         placeholder: String = "",
         font: NSFont,
-        alignment: NSTextAlignment = .natural,
         onChange: @escaping @MainActor (String) -> Void,
     ) {
-        self.lines = lines
         self.onChange = onChange
+        self.placeholder = VPhoneLabel(placeholder, VPhoneTextStyle(font: font, color: .placeholderTextColor))
+        content = VPhoneTextView(editable: true, font: font, inset: .zero, drawsBackground: false)
         super.init(frame: .zero)
-        self.font = font
-        self.alignment = alignment
-        placeholderString = placeholder
-        isEditable = true
-        isSelectable = true
-        isBordered = false
-        drawsBackground = false
-        focusRingType = .none
-        cell?.wraps = true
-        cell?.isScrollable = false
-        cell?.usesSingleLineMode = false
-        lineBreakMode = .byWordWrapping
-        setAccessibilityLabel(label)
-        flexibleWidth()
+        // Under the text, so that a click on it lands in the text.
+        self.placeholder.setAccessibilityElement(false)
+        self.placeholder.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(self.placeholder)
+        embed(content, insets: NSEdgeInsets(top: 0, left: -Self.margin, bottom: 0, right: -Self.margin))
+        // One with room of its own would wrap the text anew when it appears.
+        content.scrollView.scrollerStyle = .overlay
+
+        let textView = content.textView
+        textView.textContainer?.lineFragmentPadding = Self.margin
+        textView.textColor = .controlTextColor
+        textView.usesFindBar = false
+        textView.setAccessibilityLabel(label)
+        textView.setAccessibilityPlaceholderValue(placeholder)
+        textView.delegate = self
+        NSLayoutConstraint.activate([
+            self.placeholder.topAnchor.constraint(equalTo: topAnchor),
+            self.placeholder.leadingAnchor.constraint(equalTo: leadingAnchor),
+            self.placeholder.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        height(NSLayoutManager().defaultLineHeight(for: font) * Self.lines)
         minWidth(60)
-        setContentCompressionResistancePriority(.required, for: .vertical)
-        setContentHuggingPriority(.required, for: .vertical)
+        flexibleWidth()
     }
 
     @available(*, unavailable)
@@ -46,58 +60,43 @@ final class VPhoneControlsMultilineField: NSTextField {
     /// Setting it does not call `onChange`, and keeps the insertion point
     /// where the text is already the same.
     var text: String {
-        get { stringValue }
+        get { content.text }
         set {
-            if stringValue != newValue {
-                stringValue = newValue
-                invalidateIntrinsicContentSize()
-            }
+            guard content.text != newValue else { return }
+            undo.removeAllActions()
+            content.text = newValue
+            placeholder.isHidden = !newValue.isEmpty
         }
     }
 
-    override func textDidChange(_ notification: Notification) {
-        super.textDidChange(notification)
-        onChange(stringValue)
-        invalidateIntrinsicContentSize()
-    }
-
-    // MARK: - Height
-
-    override var intrinsicContentSize: NSSize {
-        guard let font else { return super.intrinsicContentSize }
-        let line = Self.lineHeight(font)
-        // Where the field stops growing, only the start of a long text counts.
-        let text = lines.upperBound == .max ? stringValue : String(stringValue.prefix(2000))
-        let height = Self.textHeight(text, font: font, width: bounds.width - 4)
-        return NSSize(
-            width: NSView.noIntrinsicMetric,
-            height: min(max(height, line * CGFloat(lines.lowerBound)), line * CGFloat(lines.upperBound)),
-        )
-    }
-
-    override func layout() {
-        if measuredWidth != bounds.width {
-            measuredWidth = bounds.width
-            invalidateIntrinsicContentSize()
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            content.textView.isEditable = isEnabled
+            content.textView.textColor = isEnabled ? .controlTextColor : .disabledControlTextColor
         }
-        super.layout()
     }
 
-    static func lineHeight(_ font: NSFont) -> CGFloat {
-        NSLayoutManager().defaultLineHeight(for: font)
+    // MARK: - Text View
+
+    func textDidChange(_: Notification) {
+        placeholder.isHidden = !content.text.isEmpty
+        onChange(content.text)
     }
 
-    /// The height of `text` wrapped to `width`.
-    static func textHeight(_ text: String, font: NSFont, width: CGFloat) -> CGFloat {
-        func measure(_ text: String) -> CGFloat {
-            NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
-                with: NSSize(width: max(width, 60), height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin],
-            ).height
+    func undoManager(for _: NSTextView) -> UndoManager? {
+        undo
+    }
+
+    /// The keys do what they do in the fields around it.
+    func textView(_: NSTextView, doCommandBy command: Selector) -> Bool {
+        switch command {
+        case #selector(insertNewline): window?.makeFirstResponder(nil)
+        case #selector(insertTab): window?.selectNextKeyView(nil)
+        case #selector(insertBacktab): window?.selectPreviousKeyView(nil)
+        case #selector(cancelOperation): nextResponder?.tryToPerform(command, with: nil)
+        default: return false
         }
-        // Measured text has taller lines than a field sets, so it only counts
-        // them. A break at the end opens a line that is not measured by itself.
-        let lines = (measure(text + " ") / measure(" ")).rounded()
-        return lines * lineHeight(font)
+        return true
     }
 }

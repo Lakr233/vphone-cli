@@ -11,7 +11,9 @@ struct FormHeightTests {
         UserDefaults.standard.register(defaults: ["NSApplicationCrashOnExceptions": true])
         NSApplication.shared.setActivationPolicy(.prohibited)
         Task { @MainActor in
+            checkPlaces()
             await checkFold()
+            await checkControls()
             await checkViewingDistance()
             await checkHomePod()
             await checkHomePodDefaults()
@@ -25,7 +27,143 @@ struct FormHeightTests {
         NSApp.run()
     }
 
+    // MARK: - Places
+
+    /// A window that was never placed opens beside the machine and covers
+    /// neither it nor another window where there is room.
+    @MainActor private static func checkPlaces() {
+        let size = NSSize(width: 480, height: 692)
+        let screen = NSRect(x: 0, y: 90, width: 1920, height: 960)
+        func place(_ machine: NSRect, _ screen: NSRect, _ others: [NSRect] = [], size: NSSize = size) -> NSRect {
+            let place = VPhoneGuestToolPlace.frame(for: size, beside: machine, in: screen, others: others)
+            assert(screen.contains(place), "\(place) leaves \(screen)")
+            return place
+        }
+        func check(_ place: NSRect, _ x: CGFloat, _ y: CGFloat, line: UInt = #line) {
+            assert(place == NSRect(origin: NSPoint(x: x, y: y), size: size), "\(place)", line: line)
+        }
+        let machine = NSRect(x: 700, y: 200, width: 350, height: 760)
+        check(place(machine, screen), 1062, 268)
+        // Only the left has room.
+        check(place(machine.offsetBy(dx: 700, dy: 0), screen), 908, 268)
+        // Neither has: the edge that covers less of the machine.
+        let small = NSRect(x: 0, y: 0, width: 1000, height: 775)
+        check(place(NSRect(x: 340, y: 0, width: 350, height: 760), small), 0, 68)
+        check(place(NSRect(x: 310, y: 0, width: 350, height: 760), small), 520, 68)
+        // A machine as high as the screen, one lower than the window is high,
+        // and one that is partly above and beside the screen.
+        check(place(NSRect(x: 700, y: 90, width: 450, height: 960), screen), 1162, 358)
+        check(place(NSRect(x: 700, y: 100, width: 350, height: 400), screen), 1062, 90)
+        check(place(NSRect(x: -200, y: 500, width: 350, height: 760), screen), 162, 358)
+        // A second screen, left of the main one and below it.
+        let second = NSRect(x: -1920, y: -300, width: 1920, height: 1055)
+        check(place(NSRect(x: -1500, y: -250, width: 350, height: 760), second), -1138, -182)
+        check(place(NSRect(x: -400, y: -250, width: 350, height: 760), second), -892, -182)
+        // A window larger than the screen.
+        assert(place(machine, screen, size: NSSize(width: 3000, height: 2000)) == screen)
+
+        // One window after the other: right, left, then lower on the right.
+        var open: [NSRect] = []
+        for _ in 1 ... 5 { open.append(place(machine, screen, open)) }
+        assert(open.map(\.minX) == [1062, 208, 1062, 1062, 1062], "\(open)")
+        assert(open.map(\.maxY) == [960, 960, 908, 856, 804], "\(open)")
+
+        // Wherever the machine is, it is covered only where neither side has room.
+        for screen in [screen, small, second] {
+            for x in stride(from: screen.minX - 340, to: screen.maxX, by: 7) {
+                let machine = NSRect(x: x, y: screen.minY + 20, width: 350, height: 760)
+                let room = max(screen.maxX - machine.maxX, machine.minX - screen.minX)
+                let isCovered = place(machine, screen).intersects(machine)
+                assert(isCovered == (room < size.width), "\(machine) in \(screen)")
+            }
+        }
+        checkWindowPlace()
+        print("Windows: beside the machine at first, then where they were passed")
+    }
+
+    @MainActor private static func checkWindowPlace() {
+        let name = "form-height-tests"
+        NSWindow.removeFrame(usingName: name)
+        defer { NSWindow.removeFrame(usingName: name) }
+        func open() -> NSWindow {
+            // As a guest tool window is made. Its content moves it away from zero.
+            let size = NSSize(width: 460, height: 380)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: true)
+            window.contentViewController = VPhoneGuestToolController()
+            window.setContentSize(size)
+            window.isReleasedWhenClosed = false
+            window.restorePlace(named: name)
+            return window
+        }
+        let machine = NSWindow(contentRect: NSRect(x: 40, y: 200, width: 200, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        machine.isReleasedWhenClosed = false
+        machine.identifier = NSUserInterfaceItemIdentifier("vphone-scene-tests")
+        let first = open()
+        guard let screen = machine.screen?.visibleFrame else { preconditionFailure("no screen") }
+        assert(first.frame.minX == machine.frame.maxX + VPhoneGuestToolPlace.gap && first.frame.maxY == machine.frame.maxY, "\(first.frame) in \(screen)")
+        // A remembered place wins, also one that covers the machine.
+        first.setFrameOrigin(NSPoint(x: screen.minX + 40, y: screen.minY + 50))
+        first.setFrameAutosaveName("")
+        let second = open()
+        assert(second.frame == first.frame, "\(second.frame) after \(first.frame)")
+        second.setFrameAutosaveName("")
+    }
+
     // MARK: - Forms
+
+    @MainActor private static func checkControls() async {
+        let control = VPhoneGuestControl()
+        control.replies = [
+            "display.brightness": ["value": 0.5, "auto": true],
+            "display.rotation": ["degrees": 0, "locked": false],
+            "audio.volume": ["volume": 0.4, "category": "media"],
+            "power.low_power_mode": ["enabled": false],
+        ]
+        let model = VPhoneControlsModel(control: control)
+        let controller = VPhoneControlsController(model: model)
+        let form = ShownForm("Controls", controller)
+        let window = form.open()
+        await form.check("the guest's values") { try? await Task.sleep(for: .milliseconds(100)) }
+        assert(model.guestBrightness == 0.5 && model.audioStateError != nil)
+        await form.check("an audio session") {
+            control.replies["audio.state"] = ["active_category": String(repeating: "Category", count: 20), "active_volume": 0.5, "active_muted": true]
+            await model.refresh()
+        }
+        await typeLines(in: form, window)
+        assert(model.keyboardText == tenLines, model.keyboardText)
+        await form.check("nothing typed") { model.keyboardText = "" }
+        await form.check("a guest that went away") { control.isConnected = false }
+        form.passed()
+    }
+
+    private static let tenLines = (1 ... 10).map { "Line \($0)" }.joined(separator: "\n")
+
+    /// Types ten lines in place of what is there: nothing moves, and what is
+    /// being typed stays in view.
+    @MainActor private static func typeLines(in form: ShownForm, _ window: NSWindow) async {
+        let field = form.views(VPhoneControlsMultilineField.self)[0]
+        guard
+            let editor = form.views(NSTextView.self).first(where: { $0.isDescendant(of: field) }),
+            let room = editor.enclosingScrollView?.contentView,
+            let font = editor.font
+        else { preconditionFailure("no text") }
+        assert(field.frame.height == 3 * NSLayoutManager().defaultLineHeight(for: font), "\(field.frame)")
+        assert(window.makeFirstResponder(editor))
+        editor.selectAll(nil)
+        for (index, line) in tenLines.split(separator: "\n").enumerated() {
+            await form.check("line \(index + 1)") {
+                if index > 0 { editor.doCommand(by: #selector(NSResponder.insertNewlineIgnoringFieldEditor)) }
+                editor.insertText(String(line), replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            assert(room.documentVisibleRect.maxY >= editor.bounds.maxY - 1, "line \(index + 1): \(room.documentVisibleRect) of \(editor.bounds)")
+        }
+        assert(editor.bounds.height > field.frame.height * 2, "\(editor.bounds)")
+        editor.doCommand(by: #selector(NSResponder.moveToBeginningOfDocument))
+        assert(room.documentVisibleRect.minY <= 1, "\(room.documentVisibleRect)")
+        // Return leaves the field, as it does the others.
+        editor.doCommand(by: #selector(NSResponder.insertNewline))
+        assert(window.firstResponder !== editor && field.text == tenLines, field.text)
+    }
 
     @MainActor private static func checkFold() async {
         let model = VPhoneFoldModel(control: VPhoneGuestControl())
@@ -161,12 +299,13 @@ struct FormHeightTests {
         sheet.viewWillAppear()
         try? await Task.sleep(for: .milliseconds(100))
         let form = ShownForm("A long default", sheet)
+        let window = form.open()
         await form.check(nil) {}
         let field = form.views(VPhoneControlsMultilineField.self)[0]
-        let line = VPhoneControlsMultilineField.lineHeight(field.font!)
-        assert(field.enclosingScrollView?.frame.height == 3 * line && field.frame.height == 30 * line, "\(field.frame)")
-        await form.check("a short text") { field.onChange("Text") }
-        assert(field.text == "Text" && field.frame.height <= 3 * line, "\(field.frame)")
+        assert(field.text == lines.joined(separator: "\n"), field.text)
+        await typeLines(in: form, window)
+        await form.check("discarded") { form.press("Discard Edit") }
+        assert(field.text.hasSuffix("Line 30"), field.text)
         form.passed()
     }
 
@@ -188,11 +327,7 @@ struct FormHeightTests {
         answer(line1: "nr", carrier: "Carrier", state: 1)
         let controller = VPhoneCellularController(control: control)
         let form = ShownForm("Cellular", controller)
-        let window = NSWindow(contentRect: controller.view.frame, styleMask: [.titled], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = controller.view
-        controller.viewWillAppear()
-        controller.viewDidAppear()
+        let window = form.open()
         await form.check(nil) { try? await Task.sleep(for: nextAnswer) }
         let field = form.views(VPhoneTextField.self)[0]
         assert(field.isEnabled && field.text == "Carrier", field.text)
@@ -281,6 +416,16 @@ private final class ShownForm {
         frames = current
     }
 
+    /// Puts the form into a window that is not shown, so that it can be typed in.
+    func open() -> NSWindow {
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        controller?.viewWillAppear()
+        controller?.viewDidAppear()
+        return window
+    }
+
     private var current: [NSRect] {
         view.layoutSubtreeIfNeeded()
         // The rows of a list are in a room of a fixed height, and may differ.
@@ -336,9 +481,12 @@ private final class ShownForm {
 final class VPhoneGuestControl {
     enum ControlError: Error {
         case protocolError(String)
+        case guestError(String)
     }
 
     var isConnected = true
+    let isHomePodGuest = false
+    let isHomeViewGuest = false
     var guestCapabilities: [String]
     var foldAngle: Double?
     var foldPosition: VPhoneFoldPosition?
@@ -352,7 +500,7 @@ final class VPhoneGuestControl {
     func call(_ method: String, params: [String: Any] = [:]) async throws -> [String: Any] {
         requests.append((method, params))
         guard let reply = replies[method] else {
-            throw VPhoneHomePodDefaultsError("The guest refused it, and says so in more words than one line has room for.")
+            throw ControlError.guestError("The guest refused it, and says so in more words than one line has room for.")
         }
         return reply
     }
@@ -387,14 +535,4 @@ final class VPhoneGuestControl {
     }
 
     func settingsSet(domain _: String, key _: String, value _: Any, type _: String?) async throws {}
-}
-
-extension [String: Any] {
-    func bool(_ key: String) -> Bool? { self[key] as? Bool }
-    func int(_ key: String) -> Int? { self[key] as? Int }
-    func string(_ key: String) -> String? { self[key] as? String }
-}
-
-enum VPhoneControlsModel {
-    static func guestMessage(_ error: Error) -> String { String(describing: error) }
 }

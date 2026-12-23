@@ -1,6 +1,6 @@
 #!/bin/zsh
 # vphone-tier: build
-# Checks that the forms of the machine windows keep their height whatever they show, and what the HomePod form sends.
+# Checks that the forms of the machine windows keep their height whatever they show or is typed, what the HomePod form sends, and where a window opens.
 set -euo pipefail
 root="$(cd "${0:a:h}/../../.." && pwd)"
 source "${0:a:h}/build-interface-module.zsh"
@@ -12,14 +12,14 @@ xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
     -I "$interfacekit" -L "$interfacekit" -lVPhoneInterfaceKit \
     "$ui/VPhoneLocalization.swift" \
     "$ui/GuestTools/VPhoneGuestToolController.swift" \
+    "$ui/GuestTools/VPhoneGuestToolPlace.swift" \
     "$ui/GuestTools/VPhoneGuestToolsShared.swift" \
+    "$ui/GuestTools/VPhoneGuestToolsWindowController.swift" \
     "$ui/GuestTools/VPhoneGuestClipboard"*.swift \
     "$ui/GuestTools/VPhoneGuestPreference"*.swift \
     "$ui/Panels/VPhoneCellular"*.swift \
     "$ui/Panels/Fold/"*.swift \
-    "$ui/Panels/Controls/VPhoneControlsFormRow.swift" \
-    "$ui/Panels/Controls/VPhoneControlsMultilineField.swift" \
-    "$ui/Panels/Controls/VPhoneHomePod"*.swift \
-    "$ui/Panels/Controls/VPhoneHomeView"*.swift \
+    "$ui/Panels/VPhonePanelShared.swift" \
+    "$ui/Panels/Controls/"*.swift \
     "${0:a:h}/FormHeightTests.swift" -o "$out/FormHeightTests"
 "$out/FormHeightTests" "$@"

@@ -305,20 +305,9 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
     }()
 
     private lazy var stringField = VPhoneControlsMultilineField(
-        lines: 1 ... .max,
         label: VPhoneLocalization.string("Value"),
-        font: Self.stringFont,
-        alignment: .right,
+        font: .systemFont(ofSize: NSFont.systemFontSize),
     ) { [weak self] in self?.edit($0) }
-    /// Room for three lines; the rest of a longer text scrolls.
-    private lazy var stringBox: NSScrollView = {
-        let box = NSScrollView.vertical(stringField)
-        box.height(3 * VPhoneControlsMultilineField.lineHeight(Self.stringFont))
-        box.flexibleWidth()
-        return box
-    }()
-
-    private static let stringFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
 
     private let unsupportedRow = VPhoneFormRow.value(VPhoneLocalization.string("Value"))
 
@@ -382,7 +371,7 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
             numberField.setAccessibilityLabel(value)
             return VPhoneControlsFormRow.filling(value, [numberField])
         case .string:
-            let line = VPhoneControlsFormRow.line(value, [stringBox])
+            let line = VPhoneControlsFormRow.line(value, [stringField])
             line.alignment = .top
             return VPhoneFormRow(content: line)
         case .unsupported:
@@ -409,7 +398,8 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
         stringField.text = text
         unsupportedRow.value = text
         unsupportedRow.help = text
-        for control in [valueSwitch, numberField, stringField] as [NSControl] {
+        stringField.isEnabled = !model.isBusy
+        for control in [valueSwitch, numberField] as [NSControl] {
             control.isEnabled = !model.isBusy
         }
 
