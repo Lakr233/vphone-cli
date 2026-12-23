@@ -260,7 +260,6 @@ struct vphone_pci_bus {
     pthread_mutex_t quiesce_lock;
     pthread_cond_t  quiesce_cv;
     uint8_t *guest_ram; uint64_t dram_base, dram_size;
-    int ram_fd;
     uint8_t *ram_shared;
     vphone_msi_fn msi_cb; void *msi_ctx;
     _Atomic uint64_t r_cnt, w_cnt, msi_cnt, fb_cnt;
