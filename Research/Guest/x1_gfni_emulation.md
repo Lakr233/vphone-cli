@@ -85,9 +85,10 @@ prints a warning, the kernel gets its exception and launchd emulates.
 table made from logarithms and every byte with every matrix row, and sends all
 2,048 encodings through the trap.
 
-A test program in the guest (iPhone19,4, iOS 27.2, cloudOS 27.2, host with M4)
-runs the instructions themselves. The bundle was the same both times and had a
-switch that wrote the result to the virtual CPU's register as before:
+A test program in the guest (iPhone19,4, iOS 27.2, host with M4) runs the
+instructions themselves. The bundle was the same both times and had a switch that
+wrote the result to the virtual CPU's register as before. The numbers are the same
+on cloudOS 26.4 and 27.2:
 
 | Compared with tables | Result in the virtual CPU's register | In the saved register |
 | --- | --- | --- |
