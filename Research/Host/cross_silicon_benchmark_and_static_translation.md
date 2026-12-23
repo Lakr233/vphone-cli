@@ -422,14 +422,17 @@ Implementation (on upstream 3.2.2, `5c39c39b`, where DRAM is `shm_open`
 memory). `vphone_hv_alloc_ram` creates one tagged entry for all of DRAM, on a
 cold boot and on a snapshot load, which reads `ram.base` into it
 (`vphone_hv_snap_read_ram_base`, upstream's). `vphone_hv_ram_map` maps a
-range of DRAM from the entry. DRAM has no descriptor any more:
-`vphone_hv_g_ram_fd` is gone, and `vphone_pci_set_ram_fd`, the bus's
-descriptor windows and the worker's `--ram-fd` mapping are left as they are
-but only their tests reach them now. Through `vphone_hv_ram_map` go the
+range of DRAM from the entry. DRAM has no descriptor any more, and what
+served one is removed: `vphone_hv_g_ram_fd`,
+`vphone_pci_set_ram_fd` and the bus's `ram_fd`, the short-lived aliases the
+two disk paths mapped from it (`blk_io_guest_segment` and the coalescing
+loop in `vphone_hv_pci_blk.c`, the window in `vphone_hv_pci_blkio.c`), and
+the worker's `--ram-fd` with `vphone_sep_create_ex`. Disk I/O reads and
+writes guest memory through the bus's second mapping, or the first when
+there is none. Through `vphone_hv_ram_map` go the
 read-only kernel cache's fallback and per-page promotion in
 `vphone_hv_boot.c`, and the bus's second mapping
-(`vphone_pci_set_ram_shared`), which the disk engine's window now uses when
-there is no descriptor to alias. The SEP worker asks for the entry:
+(`vphone_pci_set_ram_shared`). The SEP worker asks for the entry:
 `vphone_sep_int_spawn_with_port` checks in a random bootstrap name
 (`com.vphone.hv.ram.<pid>.<random>`), spawns the worker with it as
 `--ram-port`, answers the one request whose audit token carries the pid it
@@ -510,11 +513,35 @@ boot, an in-process reboot and a DFU boot with the worker on
 (`restoretest`): the Makefile tests with upstream's `test-vsock-credit` and
 `test-usb`, the bundle build, a cold boot (vphoned in 19 s), a forced reboot
 in the same process with no IOSurface root leak and no panic, a snapshot save
-(109 s for a `ram.base` of 7.6 GB, against 17–23 s for the slimmed guest
-below; not timed on upstream) and load (answered in 15 s, guest uptime 126 s
+(109 s for a `ram.base` of 7.6 GB, and 34 s the next time on the same guest,
+against 17–23 s for the slimmed guest below; not timed on upstream) and load (answered in 15 s, guest uptime 126 s
 before and 130 s after, the worker on `--ram-port`, no `PSXSHM` or file DRAM
 open), and a DFU boot to `[dfu] ready for image upload`. The restore further
 down was not run again on that build.
+
+With the descriptor code removed, the same again: every Makefile target
+(`blkbench`, `bench` and the whole of `test-blkio` included), the bundle
+build, and on `restoretest` a cold boot, a forced reboot in the same process,
+a snapshot save (34 s) and load (11 s) and a DFU boot. Three `standard` runs
+90 s after SpringBoard scored 4,746–4,826 single-core, 28,374–28,735 IOPS on
+4 KiB random reads and 4,253–4,528 MiB/s sequential read. Three runs straight
+after SpringBoard gave 1,093, 1,675 and 21,741 IOPS while the guest was still
+starting. No run was taken that early before the removal, but the removal
+changes no line a local disk ran: no descriptor was set, so its I/O already
+went through the second mapping, and the first round above had 3,972–7,351
+IOPS runs under load on the build before it.
+
+Rebased again onto `5f7ae6d0` (upstream's graphics, USB/IP and M1 work; only
+the Makefile's target lists conflicted): every Makefile target with
+upstream's new `test-tlbi-stub`, `test-gpu-tasks` and `test-usb-ip`, the
+bundle build, and on a fresh clone of the template (8 GiB) a cold boot
+(vphoned in 8 s), a forced reboot in the same process with no IOSurface root
+leak, a snapshot save (82 s) and load (12 s, guest uptime 84 s before and
+90 s after) and a DFU boot. Three settled runs scored 4,747–4,970
+single-core and 26,007–26,560 IOPS. One `standard` run started as soon as
+SpringBoard was up, on that clone's first boot after it was created,
+returned an empty result (its error output was not kept); six runs on the
+next boot, three of them as early, all returned results.
 
 - Cold boot 12 times across the builds (vphoned in 7–9 s where timed), `lsof` with no `PSXSHM` and no
   `.ram.anon`, the worker on `--ram-fd -1 --ram-port 1` (the registered-port
@@ -535,9 +562,10 @@ down was not run again on that build.
 - DFU: OpenAVB reached `[dfu] ready for image upload`. No restore was run.
 - `make test-snapshot`, `test-power-source`, `test-shadow-tlbi`,
   `test-sep-mbox`, `test-code-copies`, `test-nvram-bank`, `test-qos` and
-  `test-blkio` passed. `BlkioVirtioTests` has a third mode that gives the bus
-  a second mapping and no descriptor; it reaches `vphone_pci_set_ram_shared`
-  and the window's new branch but cannot tell the two mappings apart. The
+  `test-blkio` passed. `BlkioVirtioTests` runs with private memory and with a
+  second mapping given to the bus (the descriptor mode went with the
+  descriptor); it reaches `vphone_pci_set_ram_shared` but cannot tell the two
+  mappings apart. The
   thread-sanitizer run of that test aborts in about one run in five on a race
   in `vphone_pci_destroy` (`dev->u.blk.stop`), on the same line as before
   this change.

@@ -335,31 +335,8 @@ vphone_pci_bus_t *vphone_pci_create(uint8_t *ram, uint64_t dram_base, uint64_t d
     if (bus) { pthread_mutex_init(&bus->quiesce_lock, NULL); pthread_cond_init(&bus->quiesce_cv, NULL); }
     if (!bus) return NULL;
     bus->guest_ram = ram; bus->dram_base = dram_base; bus->dram_size = dram_size;
-    bus->ram_fd = -1;
     bus->msi_cb = msi_cb; bus->msi_ctx = msi_ctx;
     return bus;
-}
-
-void vphone_pci_set_ram_fd(vphone_pci_bus_t *bus, int ram_fd) {
-    if (!bus) return;
-    for (uint32_t s = 0; s < MAX_PCI_SLOTS; s++) {
-        if (bus->slots[s].attached && bus->slots[s].kind == DEV_KIND_BLK) return;
-    }
-    int new_fd = -1;
-    if (ram_fd >= 0) {
-        new_fd = fcntl(ram_fd, F_DUPFD_CLOEXEC, 0);
-        if (new_fd < 0) new_fd = -1;
-    }
-    if (bus->ram_shared) {
-        (void)munmap(bus->ram_shared, (size_t)bus->dram_size);
-        bus->ram_shared = NULL;
-    }
-    if (bus->ram_fd >= 0) close(bus->ram_fd);
-    bus->ram_fd = new_fd;
-    if (bus->ram_fd >= 0 && bus->dram_size > 0ULL && bus->dram_size <= (uint64_t)SIZE_MAX) {
-        void *m = mmap(NULL, (size_t)bus->dram_size, PROT_READ | PROT_WRITE, MAP_SHARED, bus->ram_fd, 0);
-        if (m != MAP_FAILED) bus->ram_shared = (uint8_t *)m;
-    }
 }
 
 bool vphone_pci_set_ram_shared(vphone_pci_bus_t *bus, uint8_t *shared) {
@@ -453,10 +430,6 @@ void vphone_pci_destroy(vphone_pci_bus_t *bus) {
     if (bus->ram_shared) {
         (void)munmap(bus->ram_shared, (size_t)bus->dram_size);
         bus->ram_shared = NULL;
-    }
-    if (bus->ram_fd >= 0) {
-        close(bus->ram_fd);
-        bus->ram_fd = -1;
     }
     pthread_cond_destroy(&bus->quiesce_cv);
     pthread_mutex_destroy(&bus->quiesce_lock);

@@ -618,9 +618,8 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             if (access(sfw, R_OK) != 0) snprintf(sfw, sizeof(sfw), "%s/sep-firmware.im4p", vphone_hv_g_fw_dir);
         }
         if (osep[0] && access(osep, R_OK) == 0) {
-            vphone_hv_g_sep = vphone_sep_create_ex(
+            vphone_hv_g_sep = vphone_sep_create(
                 vphone_hv_g_ram,
-                -1, /* DRAM has no descriptor; the worker asks for the entry */
                 vphone_hv_g_dram_base,
                 vphone_hv_g_dram_size,
                 osep,

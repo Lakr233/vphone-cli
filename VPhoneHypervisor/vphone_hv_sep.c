@@ -378,9 +378,9 @@ uint8_t *vphone_sep_int_map_port(const char *name, uint64_t size) {
     return ok ? (uint8_t *)(uintptr_t)a : NULL;
 }
 
-vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram_base, uint64_t dram_size,
-                                   const char *opensep_path, const char *sepfw_im4p_path,
-                                   const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
+vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dram_size,
+                                const char *opensep_path, const char *sepfw_im4p_path,
+                                const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
     if (!opensep_path || access(opensep_path, R_OK) != 0) return NULL;
     sep_shm_t *shm = NULL;
     int shm_fd = sep_create_shm(&shm);
@@ -401,14 +401,12 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     }
     const char *exe_path = realpath(raw_exe, real_exe) ? real_exe : raw_exe;
 
-    /* Move source FDs >= 20 so adddup2 targets (3, 4, 5, 6) never collide. */
+    /* Move source FDs >= 20 so adddup2 targets (3, 5, 6) never collide. */
     int t_shm = fcntl(shm_fd, F_DUPFD_CLOEXEC, 20);
-    int t_ram = (ap_ram_fd >= 0) ? fcntl(ap_ram_fd, F_DUPFD_CLOEXEC, 20) : -1;
     int t_cmd = fcntl(cp[0], F_DUPFD_CLOEXEC, 20);
     int t_evt = fcntl(ep[1], F_DUPFD_CLOEXEC, 20);
-    if (t_shm < 0 || (ap_ram_fd >= 0 && t_ram < 0) || t_cmd < 0 || t_evt < 0) {
+    if (t_shm < 0 || t_cmd < 0 || t_evt < 0) {
         if (t_shm >= 0) close(t_shm);
-        if (t_ram >= 0) close(t_ram);
         if (t_cmd >= 0) close(t_cmd);
         if (t_evt >= 0) close(t_evt);
         close(cp[0]); close(cp[1]); close(ep[0]); close(ep[1]); close(shm_fd); munmap(shm, sizeof(*shm));
@@ -424,11 +422,10 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     posix_spawn_file_actions_addinherit_np(&fa, STDOUT_FILENO);
     posix_spawn_file_actions_addinherit_np(&fa, STDERR_FILENO);
     posix_spawn_file_actions_adddup2(&fa, t_shm, 3);
-    if (t_ram >= 0) posix_spawn_file_actions_adddup2(&fa, t_ram, 4);
     posix_spawn_file_actions_adddup2(&fa, t_cmd, 5);
     posix_spawn_file_actions_adddup2(&fa, t_evt, 6);
 
-    mach_port_t ram_entry = (t_ram < 0) ? vphone_hv_g_ram_entry : MACH_PORT_NULL;
+    mach_port_t ram_entry = vphone_hv_g_ram_entry;
     char base_s[32], size_s[32];
     name_t ram_name = "";
     snprintf(base_s, sizeof(base_s), "0x%llx", (unsigned long long)dram_base);
@@ -439,7 +436,6 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     cargv[narg++] = (char *)(uintptr_t)exe_path;
     cargv[narg++] = "--sep-worker";
     cargv[narg++] = "--shm-fd";    cargv[narg++] = "3";
-    cargv[narg++] = "--ram-fd";    cargv[narg++] = (t_ram >= 0) ? "4" : "-1";
     if (ram_entry != MACH_PORT_NULL) { cargv[narg++] = "--ram-port"; cargv[narg++] = ram_name; }
     cargv[narg++] = "--dram-base"; cargv[narg++] = base_s;
     cargv[narg++] = "--dram-size"; cargv[narg++] = size_s;
@@ -462,7 +458,6 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     posix_spawnattr_destroy(&attr);
 
     close(t_shm);
-    if (t_ram >= 0) close(t_ram);
     close(t_cmd);
     close(t_evt);
     close(shm_fd);
@@ -483,13 +478,6 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     pthread_mutex_init(&s->spi_lock, NULL);
     if (sepfw_im4p_path && sepfw_im4p_path[0]) s->sepfw_path = strdup(sepfw_im4p_path);
     return s;
-}
-
-vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dram_size,
-                                const char *opensep_path, const char *sepfw_im4p_path,
-                                const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
-    return vphone_sep_create_ex(ap_ram, -1, dram_base, dram_size,
-                                opensep_path, sepfw_im4p_path, storage_path, spi_cb, spi_ctx);
 }
 
 static uint64_t sep_monotonic_ns(void) {
