@@ -101,6 +101,8 @@ final class VPhoneLaunchpadNoteField: NSView, NSTextViewDelegate {
         // A note can hold a command, which stays as it was typed.
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
         textView.drawsBackground = false
         textView.focusRingType = .none
         textView.isVerticallyResizable = true

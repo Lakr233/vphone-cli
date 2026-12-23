@@ -303,7 +303,7 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
         for _ in 0 ..< 60 {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, isRunning else {
-                return
+                break
             }
             if await waiting.hasRestarted(currentBoot: library.guestBoot(machine)) {
                 guest.profileNote = String(localized: "The guest has restarted.")
@@ -312,6 +312,8 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
                 return
             }
         }
+        // It did not come back in time: the restart is still to be done.
+        guest.profileNote = nil
     }
 
     private func restoreApps() async {
@@ -330,7 +332,11 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
                 detail: VPhoneLaunchpadError.message(for: error),
             )
         }
-        guest.removedApps = try? await VPhoneLaunchpadRemovedApp.list(library.guestCall(machine, "apps.removed_system"))
+        do {
+            guest.removedApps = try await VPhoneLaunchpadRemovedApp.list(library.guestCall(machine, "apps.removed_system"))
+        } catch {
+            guest.loadError = VPhoneLaunchpadError.message(for: error)
+        }
     }
 }
 
