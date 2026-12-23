@@ -90,9 +90,8 @@ final class VPhoneHomePodDebugSectionView: VPhoneFormSection {
         operationPopUp.selectedID = model.selectedID
         operationPopUp.isEnabled = !model.isBusy && !model.operations.isEmpty && model.control.isConnected
         selectorRow.value = model.selected?.id ?? "—"
-        sendButton.title = (model.selected?.reply ?? "none") == "none"
-            ? VPhoneLocalization.string("Send Command")
-            : VPhoneLocalization.string("Read")
+        let isAnswered = model.selected.map { $0.reply != "none" } ?? false
+        sendButton.title = isAnswered ? VPhoneLocalization.string("Read") : VPhoneLocalization.string("Send Command")
     }
 
     /// Made again for another operation, or for another catalog's version of
