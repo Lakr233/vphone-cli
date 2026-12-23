@@ -40,12 +40,15 @@ replace VPhoneLaunchpad/CoreBundle/VPhoneLaunchpadCoreBundle.swift \
 leftOut+=(VPhoneLaunchpadHelperClient)
 build_app new-machine-arguments-tests $replaced "$tests"/NewMachineArguments/*.swift "$tests/FormHeight/FormHeightTerminal.swift"
 
+failed=0
 NEW_MACHINE_WORK="$work" NEW_MACHINE_CLI="$tests/NewMachineArguments/vphone-cli.sh" \
-    run_app new-machine-arguments-tests -AppleLanguages "(en)" || exit 1
+    run_app new-machine-arguments-tests -AppleLanguages "(en)" || failed=1
 if [[ ${1:-} == --record ]]; then
+    (( failed )) && exit 1
     cp "$work/calls.txt" "$expected"
     print "recorded $(grep -c '^== ' "$expected") machines"
     exit 0
 fi
-diff -u "$expected" "$work/calls.txt" || { print -u2 "New Machine asks for something else than before"; exit 1; }
+diff -u "$expected" "$work/calls.txt" || { print -u2 "New Machine asks for something else than before"; failed=1; }
+(( failed )) && exit 1
 print "$(grep -c '^== ' "$expected") machines, the same calls as before"
