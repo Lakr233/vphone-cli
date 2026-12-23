@@ -222,7 +222,6 @@ private final class VPhoneHomePodOperationPopUp: NSPopUpButton {
     }
 }
 
-
 // MARK: - Arguments
 
 /// The rows an operation's arguments are set in. The model keeps their texts
