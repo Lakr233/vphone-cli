@@ -340,11 +340,16 @@ final class VPhoneDisplayContainerView: NSView {
         onRevealed?()
     }
 
-    /// The window before the device came in, moved as far as the window was
-    /// since; nil if it had the screen at another place or size. Reckoned from
-    /// the screen, it would be off by a point now and then.
+    /// The window before the device came in, also if the screen had to move or
+    /// shrink for it. After the window was moved, that one moved as far; nil if
+    /// it had the screen at another place or size then, or if the window was
+    /// resized. Reckoned from the screen, it would be off by a point now and
+    /// then.
     private func placeBefore(_ shown: Place) -> Place? {
         guard let pinned, pinned.size == bounds.size else { return nil }
+        if pinned.window == shown.window {
+            return pinned.origin
+        }
         let dx = shown.window.minX - pinned.window.minX, dy = shown.window.minY - pinned.window.minY
         let before = Place(window: pinned.origin.window.offsetBy(dx: dx, dy: dy), screen: pinned.origin.screen.offsetBy(dx: dx, dy: dy))
         return before.hasScreen(of: shown) ? before : nil
