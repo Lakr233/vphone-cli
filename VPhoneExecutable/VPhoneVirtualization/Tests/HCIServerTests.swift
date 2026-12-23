@@ -299,6 +299,7 @@ enum HCIServerTests {
         try await testCaptureOff()
         try await testControllerAddress()
         try await testBackendRoundTrip()
+        try await testSplitACLAndRSSI()
         try await testAllFeaturesTranslated()
         try await testUnsupportedCommandAnswered()
         try await testEventMaskPage2Answered()
@@ -479,6 +480,32 @@ enum HCIServerTests {
         expect(sent && clientBinaryPayloads(peer.received) == [Data(resetComplete)],
                "a guest reset reaches the backend and a delivered reply reaches the peer as one binary frame")
         fixture.finish()
+    }
+
+    /// The bridge can exhaust its credit partway through a masked ACL frame.
+    /// A guest command must still reach the controller, and its reply must
+    /// follow the rest of the ACL on the same stream.
+    @MainActor
+    static func testSplitACLAndRSSI() async throws {
+        let fixture = try Fixture(capture: false) { $0.replies = { _ in [] } }
+        defer { fixture.finish() }
+        fixture.server.guestDidConnect()
+        let peer = await fixture.peer(0)
+        peer.write(await peer.upgradeReply() + serverFrame(opcode: 0x2, hciReset))
+        await waitFor("sent reset") { fixture.backend.sent.count == 1 }
+
+        let acl: [UInt8] = [0x02, 0x01, 0x20, 76, 0] + Array(repeating: 7, count: 76)
+        fixture.backend.deliverNow(acl)
+        var prefix = [UInt8](repeating: 0, count: 50)
+        guard read(peer.fd, &prefix, 50) == 50 else { fail("missing ACL prefix") }
+        let rssi: [UInt8] = [0x01, 0x05, 0x14, 2, 1, 2]
+        peer.write(serverFrame(opcode: 0x2, rssi))
+        await waitFor("Read RSSI during partial read") { fixture.backend.sent.last?.bytes == Data(rssi) }
+        let complete: [UInt8] = [0x04, 0x0E, 7, 1, 0x05, 0x14, 0, 1, 2, 0xD0]
+        fixture.backend.deliverNow(complete)
+        await waitFor("ACL tail and RSSI reply") { peer.pump(); return peer.received.count >= 53 }
+        expect(fixture.opened == 1 && clientBinaryPayloads(Data(prefix) + peer.received) == [Data(acl), Data(complete)],
+               "a partial ACL read preserves the ACL tail and Read RSSI completion in order")
     }
 
     @MainActor

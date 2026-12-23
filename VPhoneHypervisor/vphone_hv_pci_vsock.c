@@ -15,12 +15,20 @@
 
 /* ---- VirtIO-vsock Backend ---- */
 void vphone_pci_int_vsock_close_conn_locked(vsock_conn_t *c) {
+    if (c->active && !c->is_loopback && (c->credit_requests || c->tx_cnt >= 512U * 1024U)) {
+        fprintf(stderr, "[vsock] credit port=%u:%u tx=%u fwd=%u alloc=%u requests=%u piggyback=%u\n",
+                c->peer_port, c->local_port, c->tx_cnt, c->peer_fwd_cnt, c->peer_buf_alloc,
+                c->credit_requests, c->piggyback_updates);
+    }
     if (c->active && c->fd >= 0) { close(c->fd); c->fd = -1; }
     free(c->out_buf);
     c->out_buf = NULL;
     c->out_len = c->out_off = c->out_cap = 0U;
     c->pending_shut_wr = false;
     c->credit_pending = false;
+    c->credit_requested = false;
+    c->credit_requests = 0U;
+    c->piggyback_updates = 0U;
     c->active = false;
 }
 
@@ -54,6 +62,12 @@ static bool vsock_enqueue_out_locked(vsock_conn_t *c, const uint8_t *data, uint3
 
 static inline uint32_t vsock_fwd_cnt_locked(const vsock_conn_t *c) {
     return (uint32_t)(c->rx_cnt - (c->out_len - c->out_off));
+}
+
+static uint32_t vsock_peer_space(const vsock_conn_t *c) {
+    /* Byte counters wrap independently. A shrunken window must not underflow. */
+    uint32_t inflight = (uint32_t)(c->tx_cnt - c->peer_fwd_cnt);
+    return inflight < c->peer_buf_alloc ? c->peer_buf_alloc - inflight : 0U;
 }
 
 static bool vsock_flush_out_locked(vsock_conn_t *c) {
@@ -188,11 +202,8 @@ static void *vsock_worker_main(void *arg) {
             vsock_conn_t *c = &dev->u.vsock.conns[i];
             if (!c->active || c->is_loopback || c->connecting || c->fd < 0) continue;
             short ev = 0;
-            if (rx_ready) {
-                bool has_credit = (c->peer_buf_alloc == 0U) ||
-                                  ((uint32_t)(c->tx_cnt - c->peer_fwd_cnt) < c->peer_buf_alloc);
-                if (has_credit) ev |= POLLIN;
-            }
+            /* With pending host bytes, ask once for credit before parking. */
+            if (rx_ready && !c->credit_requested) ev |= POLLIN;
             if (c->out_len > c->out_off) ev |= POLLOUT;
             if (ev) {
                 pfds[nfds] = (struct pollfd){ .fd = c->fd, .events = ev };
@@ -257,13 +268,21 @@ static void *vsock_worker_main(void *arg) {
             if (pfds[p].revents & (POLLIN | POLLHUP | POLLERR)) {
                 virtq_t *rxq = &dev->vqs[0];
                 for (int burst = 0; burst < 8 && vphone_pci_int_vq_has_avail(dev->bus, rxq); burst++) {
-                    size_t credit = rxbuf_sz;
-                    if (c->peer_buf_alloc > 0U) {
-                        uint32_t inflight = (uint32_t)(c->tx_cnt - c->peer_fwd_cnt);
-                        if (inflight >= c->peer_buf_alloc) break;
-                        uint32_t avail = c->peer_buf_alloc - inflight;
-                        if (avail < credit) credit = avail;
+                    uint32_t space = vsock_peer_space(c);
+                    if (!space) {
+                        /* Only request credit on burst 0 where poll() confirmed pending host data. */
+                        if (burst == 0 && !c->credit_requested &&
+                            vsock_send_reply_locked(dev, c->peer_cid, c->local_cid, c->peer_port, c->local_port,
+                                                    VSOCK_OP_CRED_REQ, 0U, vsock_fwd_cnt_locked(c), NULL, 0U,
+                                                    irqs, &nirq, max_irqs)) {
+                            c->credit_requested = true;
+                            if (++c->credit_requests == 1U)
+                                fprintf(stderr, "[vsock] requesting credit port=%u:%u tx=%u fwd=%u alloc=%u\n",
+                                        c->peer_port, c->local_port, c->tx_cnt, c->peer_fwd_cnt, c->peer_buf_alloc);
+                        }
+                        break;
                     }
+                    size_t credit = space < rxbuf_sz ? space : rxbuf_sz;
                     uint16_t saved_avail = rxq->last_avail_idx;
                     uint16_t head = 0;
                     vq_chain_t chain;
@@ -342,6 +361,18 @@ void vphone_pci_int_vsock_handle_tx_locked(
             vsock_conn_t *it = &dev->u.vsock.conns[i];
             if (it->active && it->local_port == hdr.src_port && it->peer_port == hdr.dst_port) { c = it; break; }
         }
+        /* A busy guest can return all its credit on ordinary data packets
+         * without ever sending a standalone CREDIT_UPDATE. */
+        if (c && !c->is_loopback && (hdr.op == VSOCK_OP_RESP || hdr.op == VSOCK_OP_RW ||
+                                     hdr.op == VSOCK_OP_CRED_UPD || hdr.op == VSOCK_OP_CRED_REQ)) {
+            if (hdr.op == VSOCK_OP_RW && c->peer_fwd_cnt != hdr.fwd_cnt) ++c->piggyback_updates;
+            c->peer_buf_alloc = hdr.buf_alloc;
+            c->peer_fwd_cnt = hdr.fwd_cnt;
+            if (c->credit_requested && vsock_peer_space(c)) {
+                c->credit_requested = false;
+                vphone_pci_int_vsock_wakeup_worker(dev);
+            }
+        }
         if (hdr.op == VSOCK_OP_REQ) {
             if (c) {
                 if (!c->is_loopback) vphone_pci_int_vsock_wakeup_worker(dev);
@@ -360,7 +391,7 @@ void vphone_pci_int_vsock_handle_tx_locked(
             vsock_send_reply_locked(dev, hdr.dst_cid, hdr.src_cid, hdr.dst_port, hdr.src_port,
                                     ok ? VSOCK_OP_RESP : VSOCK_OP_RST, 0U, 0U, NULL, 0U, irqs, nirq, max_irqs);
         } else if (hdr.op == VSOCK_OP_RESP && c) {
-            c->connecting = false; c->peer_buf_alloc = hdr.buf_alloc; c->peer_fwd_cnt = hdr.fwd_cnt;
+            c->connecting = false;
             vphone_pci_int_vsock_wakeup_worker(dev);
         } else if (hdr.op == VSOCK_OP_RW && c && plen > 0) {
             if (plen > (1U << 20)) plen = (1U << 20);
@@ -409,7 +440,6 @@ void vphone_pci_int_vsock_handle_tx_locked(
                 if (tmp != sbuf) free(tmp);
             }
         } else if (hdr.op == VSOCK_OP_CRED_UPD && c) {
-            c->peer_buf_alloc = hdr.buf_alloc; c->peer_fwd_cnt = hdr.fwd_cnt;
             vphone_pci_int_vsock_wakeup_worker(dev);
         } else if (hdr.op == VSOCK_OP_CRED_REQ && c) {
             vsock_credit_locked(dev, c, irqs, nirq, max_irqs);
