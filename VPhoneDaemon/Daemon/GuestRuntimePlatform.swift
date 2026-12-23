@@ -9,17 +9,16 @@ enum GuestRuntimePlatform {
     static let productName: String =
         NSDictionary(contentsOfFile: "/System/Library/CoreServices/SystemVersion.plist")?["ProductName"] as? String ?? ""
 
-    static let isVisionOS: Bool = {
+    /// `hw.machine`, such as `RealityDevice14,1`; empty when the kernel does not say.
+    static let machine: String = {
         var size = 0
-        var machine = ""
-        if sysctlbyname("hw.machine", nil, &size, nil, 0) == 0, size > 0 {
-            var bytes = [CChar](repeating: 0, count: size)
-            if sysctlbyname("hw.machine", &bytes, &size, nil, 0) == 0 {
-                machine = String(cString: bytes)
-            }
-        }
-        return isVisionOS(productName: productName, machine: machine)
+        guard sysctlbyname("hw.machine", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.machine", &bytes, &size, nil, 0) == 0 else { return "" }
+        return String(cString: bytes)
     }()
+
+    static let isVisionOS: Bool = isVisionOS(productName: productName, machine: machine)
 
     static func isVisionOS(productName: String?, machine: String = "") -> Bool {
         productName == "xrOS" || productName == "visionOS" || machine.hasPrefix("RealityDevice")
@@ -39,15 +38,22 @@ enum GuestRuntimePlatform {
         !isVisionOS && productName == "iPhone OS"
     }
 
+    /// A HomeView guest runs tvOS and the tvOS agent, like Apple TV and HomePod,
+    /// but is worked by touch. Only its machine name tells it apart.
+    static let isHomeView: Bool = isHomeView(machine: machine)
+
+    static func isHomeView(machine: String) -> Bool {
+        machine.hasPrefix("HomeAccessory")
+    }
+
     /// Whether vphoned gives this guest a touchscreen (`vp_touchscreen_start`).
     /// vphone-hv has none, and backboardd drops injected touches without one.
-    static let registersTouchscreen = registersTouchscreen(productName: productName, isVisionOS: isVisionOS)
+    static let registersTouchscreen = registersTouchscreen(productName: productName, isVisionOS: isVisionOS, isHomeView: isHomeView)
 
-    /// iPhone, iPad, Apple Watch and Vision Pro guests. Apple TV and HomePod
-    /// have no touchscreen to stand in for; on HomeView guests, which had one
-    /// from Virtualization.framework in 2.x, it is not checked yet.
-    static func registersTouchscreen(productName: String?, isVisionOS: Bool = false) -> Bool {
-        isVisionOS || productName == "iPhone OS" || productName == "Watch OS"
+    /// iPhone, iPad, Apple Watch, HomeView and Vision Pro guests. Apple TV and
+    /// HomePod have no touchscreen to stand in for.
+    static func registersTouchscreen(productName: String?, isVisionOS: Bool = false, isHomeView: Bool = false) -> Bool {
+        isVisionOS || isHomeView || productName == "iPhone OS" || productName == "Watch OS"
     }
 
     static let visionOSCapabilities = [

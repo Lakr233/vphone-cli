@@ -1,6 +1,5 @@
 #import "Include/VphonedNative.h"
 
-#include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <unistd.h>
 
@@ -70,13 +69,9 @@ static void register_touchscreen_once(NSString *product) {
 }
 
 void vp_touchscreen_start(void) {
-#if TARGET_OS_TV
-    // Apple TV and HomePod have no touchscreen to stand in for.
-    return;
-#else
-    // Which guests get one is `GuestRuntimePlatform.registersTouchscreen`.
+    // Which guests get one is `GuestRuntimePlatform.registersTouchscreen`: the
+    // tvOS agent also runs on HomeView, which has one, unlike Apple TV and HomePod.
     register_touchscreen_once(@"vphone touchscreen");
-#endif
 }
 
 void vp_ios16_touchscreen_start(void) {
