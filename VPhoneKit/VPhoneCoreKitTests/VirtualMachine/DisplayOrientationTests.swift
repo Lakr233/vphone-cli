@@ -164,6 +164,21 @@ struct DisplayOrientationTests {
         #expect(rect.size == CGSize(width: 393, height: 852))
     }
 
+    /// Around the same center, an odd difference of the sides puts the window at
+    /// half a point, which AppKit cuts down to a whole one.
+    @Test func `a window turned back and forth stays in its place`() {
+        func cut(_ rect: CGRect) -> CGRect {
+            CGRect(origin: CGPoint(x: rect.minX.rounded(.down), y: rect.minY.rounded(.down)), size: rect.size)
+        }
+        for (width, height) in [(269, 392), (239, 520), (300, 651), (393, 852)] {
+            for sideways in [VPhoneDisplayOrientation.landscapeLeft, .landscapeRight] {
+                let panel = CGSize(width: width, height: height), start = CGRect(x: 522, y: 65, width: width, height: height)
+                let turned = cut(sideways.contentRect(from: start, panel: panel, within: Self.screen))
+                #expect(cut(VPhoneDisplayOrientation.portrait.contentRect(from: turned, panel: panel, within: Self.screen)) == start)
+            }
+        }
+    }
+
     @Test func `a turned window too large for the screen shrinks to fit`() {
         let tall = CGRect(x: 0, y: 0, width: 800, height: 1734)
         let small = CGRect(x: 0, y: 0, width: 1200, height: 800)
