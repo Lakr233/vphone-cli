@@ -722,31 +722,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ failed."
+            "value" : "“%@” failed."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@に失敗しました。"
+            "value" : "「%@」に失敗しました。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 실패."
+            "value" : "‘%@’에 실패했습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ thất bại."
+            "value" : "“%@” thất bại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 失败。"
+            "value" : "“%@”失败。"
           }
         }
       }
@@ -1335,31 +1335,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ was cancelled."
+            "value" : "“%@” was cancelled."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@はキャンセルされました。"
+            "value" : "「%@」はキャンセルされました。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@이(가) 취소되었습니다."
+            "value" : "‘%@’이(가) 취소되었습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đã hủy %@."
+            "value" : "Đã hủy “%@”."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 已取消。"
+            "value" : "“%@”已取消。"
           }
         }
       }
@@ -18466,7 +18466,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Retry from %@"
+            "value" : "Retry from “%@”"
           }
         },
         "ja" : {
@@ -18478,13 +18478,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "'%@'부터 다시 시도"
+            "value" : "‘%@’부터 다시 시도"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thử lại từ %@"
+            "value" : "Thử lại từ “%@”"
           }
         },
         "zh-Hans" : {
