@@ -46,7 +46,7 @@ vphone-cli vm launch myphone
 
 ## The Mac's keyboard does nothing in the guest
 
-`VPhone.bundle` 3.0 to 3.2.2 lost every key. Update an existing machine to 3.3.0 as described above. If the keyboard still does nothing, check that **Device > Use Hardware Keyboard** is on.
+`VPhone.bundle` 3.0 to 3.2.2 lost every key. Update an existing machine to 3.3.0 as described above. If the keyboard still does nothing, check that **Device > Input > Use Hardware Keyboard** is on.
 
 ## Restore or first boot fails
 

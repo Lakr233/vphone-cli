@@ -148,13 +148,18 @@ final class VPhoneFoldController: VPhoneGuestToolController {
         let reply = model.reply
         show((reply?.angle ?? model.control.foldAngle).map { "\(Int($0.rounded()))°" }, in: angleRow)
         show(reply?.hinge.title, in: hingeStateRow)
-        show(reply.map { $0.providerRunning ? "running" : ($0.applied ? "not running" : "absent") }, in: hingeServiceRow)
+        show(reply.map { serviceState($0) }, in: hingeServiceRow)
         show(
             reply?.sweepMilliseconds.map { milliseconds in
-                milliseconds < 0 ? "guest default" : String(format: "%.1fs", milliseconds / 1000)
+                milliseconds < 0 ? VPhoneLocalization.string("Guest default") : String(format: "%.1fs", milliseconds / 1000)
             },
             in: sweepRow,
         )
+    }
+
+    private func serviceState(_ reply: VPhoneFoldReply) -> String {
+        if reply.providerRunning { return VPhoneLocalization.string("Running") }
+        return reply.applied ? VPhoneLocalization.string("Not running") : VPhoneLocalization.string("Unavailable")
     }
 
     private func show(_ value: String?, in row: VPhoneFormValueRow) {
