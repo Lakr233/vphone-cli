@@ -102,7 +102,7 @@ On the command line, for each stopped machine: `vphone-launchpad-cli vm set-bund
 
 | Series | Adds | Note |
 | --- | --- | --- |
-| 3.3 | Connects a running machine to your Mac over USB for Xcode and Finder, runs machines whose disk is on another computer, takes the Mac's keyboard again, and shows iOS 27.3 in the window. | Launchpad 3.3 needs a 3.3 bundle. |
+| 3.3 | Connects a running machine to your Mac over USB for Xcode and Finder, runs machines whose disk is on another computer, takes the Mac's keyboard again, and shows iOS 27.3 in the window. Runs on Macs with M1. | Launchpad 3.3 needs a 3.3 bundle. |
 | 3.2 | Runs on Macs with M2 or newer, plus warm snapshots, network conditioning, cellular/barometer/WebGPU support, and hypervisor/restore reliability fixes. | Launchpad 3.2 needs a 3.2 bundle. |
 | 3.1 | `vphone-cli` creates and updates machines as you, without `sudo`. | Launchpad 3.1 needs a 3.1 bundle. |
 | 3.0 | One configuration: `vphone-hv` with SIP fully enabled. It needs a Mac with M3 or newer and macOS 15.2 or newer. See [Host Setup](host-setup.md). | Launchpad 3.0 needs a 3.0 bundle. Macs with M1 or M2 need a later release. |

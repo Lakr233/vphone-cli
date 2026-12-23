@@ -102,7 +102,7 @@
 
 | 系列 | 新增 | 说明 |
 | --- | --- | --- |
-| 3.3 | 可以通过 USB 把运行中的虚拟机连接到 Mac，供 Xcode 和访达使用；支持磁盘位于另一台计算机上的虚拟机；Mac 键盘重新可用；窗口能显示 iOS 27.3 的画面。 | Launchpad 3.3 需要 3.3 的 bundle。 |
+| 3.3 | 可以通过 USB 把运行中的虚拟机连接到 Mac，供 Xcode 和访达使用；支持磁盘位于另一台计算机上的虚拟机；Mac 键盘重新可用；窗口能显示 iOS 27.3 的画面。可以在搭载 M1 的 Mac 上运行。 | Launchpad 3.3 需要 3.3 的 bundle。 |
 | 3.2 | 支持搭载 M2 或更新芯片的 Mac，并新增热快照、网络弱网调节、蜂窝/气压计/WebGPU 支持以及 Hypervisor 与恢复可靠性修复。 | Launchpad 3.2 需要 3.2 的 bundle。 |
 | 3.1 | `vphone-cli` 以你的身份创建和更新虚拟机，不需要 `sudo`。 | Launchpad 3.1 需要 3.1 的 bundle。 |
 | 3.0 | 只有一种配置：`vphone-hv`，SIP 保持完全启用。需要搭载 M3 或更新芯片、运行 macOS 15.2 或更新版本的 Mac。请参阅[宿主机设置](host-setup.md)。 | Launchpad 3.0 需要 3.0 的 bundle。搭载 M1 或 M2 的 Mac 需要更新的版本。 |
