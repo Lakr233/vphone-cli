@@ -31,8 +31,8 @@ final class VPhoneLaunchpadNewMachineAdvancedView: NSView {
             ]
         case .patches: [
                 VPhoneLaunchpadPatchPresetSection(form),
-                VPhoneLaunchpadPresetFeaturesSection(form),
                 VPhoneLaunchpadBootstrapSection(form),
+                VPhoneLaunchpadPresetFeaturesSection(form),
             ]
         case .storage: [
                 VPhoneLaunchpadRestoreFilesSection(form),

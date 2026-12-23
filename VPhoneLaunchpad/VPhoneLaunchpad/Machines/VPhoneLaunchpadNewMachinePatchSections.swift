@@ -127,7 +127,7 @@ final class VPhoneLaunchpadPresetFeaturesSection: VPhoneFormSection {
 
     init(_ form: VPhoneLaunchpadNewMachineForm) {
         self.form = form
-        super.init(String(localized: "Preset Options"), [list])
+        super.init(String(localized: "Preset Options"), footerLines: 1, [list])
         observe { $0.update() }
     }
 
@@ -135,9 +135,16 @@ final class VPhoneLaunchpadPresetFeaturesSection: VPhoneFormSection {
         let catalog = form.patchCatalog
         setFeatures(catalog?.offeredFeatures ?? [])
         list.empty = catalog == nil ? "" : String(localized: "This preset has no options")
+        message = nil
         guard let catalog else { return }
         for (feature, control) in features {
             control.isOn = form.patches.isOn(feature, in: catalog)
+            if control.isOn, feature.identifier == "trusted-darwinos" {
+                message = VPhoneFormMessage(
+                    String(localized: "With the trusted darwinOS environment, apps built with Xcode do not launch."),
+                    color: .warningText,
+                )
+            }
         }
     }
 

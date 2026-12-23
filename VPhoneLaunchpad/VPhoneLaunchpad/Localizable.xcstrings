@@ -13825,6 +13825,40 @@
         }
       }
     },
+    "With the trusted darwinOS environment, apps built with Xcode do not launch." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With the trusted darwinOS environment, apps built with Xcode do not launch."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trusted darwinOS environment では、Xcode でビルドしたアプリは起動しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trusted darwinOS environment에서는 Xcode로 빌드한 앱이 실행되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Với Trusted darwinOS environment, app dựng bằng Xcode không chạy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Trusted darwinOS environment 时，无法启动用 Xcode 构建的 App。"
+          }
+        }
+      }
+    },
     "^[%lld patch](inflect: true) selected" : {
       "localizations" : {
         "en" : {

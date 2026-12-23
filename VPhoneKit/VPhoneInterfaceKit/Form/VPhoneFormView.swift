@@ -514,9 +514,13 @@ public class VPhoneFormRow: NSView {
 
     private static func setEnabled(_ isEnabled: Bool, in view: NSView) {
         for child in view.subviews {
-            if let label = child as? VPhoneLabel {
-                label.alphaValue = isEnabled ? 1 : 0.5
-            } else if let control = child as? NSControl {
+            if child is VPhoneLabel || child is VPhoneTextField {
+                child.alphaValue = isEnabled ? 1 : 0.5
+            }
+            if child is VPhoneLabel {
+                continue
+            }
+            if let control = child as? NSControl {
                 control.isEnabled = isEnabled
             } else {
                 setEnabled(isEnabled, in: child)

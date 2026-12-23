@@ -137,6 +137,11 @@ extension FormHeightRun {
                 await stage.check("patches-file")
                 form.choosePatches(VPhoneLaunchpadPatchSelection(preset: VPhoneLaunchpadPatchSelection.minimalPreset))
                 await stage.check("minimal")
+                form.choosePatches(VPhoneLaunchpadPatchSelection(
+                    preset: VPhoneLaunchpadPatchSelection.minimalPreset,
+                    allowed: ["filesystem-exp-trusted_darwinos"],
+                ))
+                await stage.check("trusted-environment")
                 form.choosePatches(VPhoneLaunchpadPatchSelection())
                 form.choose("AppleTV14,1")
                 form.bootstrap.wantsBootstrap = true
