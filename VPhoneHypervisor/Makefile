@@ -29,7 +29,7 @@ LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c
               vphone_hv_periph.c vphone_hv_snap.c vphone_hv_sep.c vphone_hv_sep_vcpu.c vphone_hv_psci.c \
               vphone_hv_gdb.c \
               vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c \
-              vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_mux_proto.c vphone_hv_usb_mux.c \
+              vphone_hv_usb_rpc.c vphone_hv_usb_mux_plist.c vphone_hv_usb_pair.c vphone_hv_usb_mux_proto.c vphone_hv_usb_mux.c \
               vphone_hv_usb_ip.c vphone_hv_usb_export.c vphone_hv_unix.c
 LIB_M_SRCS := vphone_hv_gpu.m vphone_hv_gpu_display.m vphone_hv_ui.m \
               vphone_hv_avp_accel.m vphone_hv_avp_vt.m vphone_hv_avp_scaler.m
@@ -173,7 +173,7 @@ test-qos:
 	@$(OUT)/QoSTests
 
 USB_SRCS := vphone_hv_usb.c vphone_hv_usb_transport.c vphone_hv_usb_xfer.c vphone_hv_usb_rpc.c \
-            vphone_hv_usb_mux.c vphone_hv_usb_mux_proto.c vphone_hv_usb_mux_plist.c \
+            vphone_hv_usb_mux.c vphone_hv_usb_mux_proto.c vphone_hv_usb_mux_plist.c vphone_hv_usb_pair.c \
             vphone_hv_usb_ip.c vphone_hv_usb_export.c vphone_hv_qos.c vphone_hv_unix.c
 
 test-usb:

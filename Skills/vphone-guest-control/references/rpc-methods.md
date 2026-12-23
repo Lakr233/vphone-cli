@@ -108,6 +108,9 @@ install app` times out against vphone guests.
 - **Through installd** (what Xcode does; exercises the install gate):
   `USBMUXD_SOCKET_ADDRESS=UNIX:<machine folder>/vphone-usbmuxd.sock ideviceinstaller -u <UDID> install App.ipa`.
   The guest is not on the Mac's own usbmuxd. UDID: `vm list`.
+  The first use shows "Trust This Computer?" on the guest and fails until it is
+  accepted; the pairing then survives restarts. On "Invalid HostID" the guest
+  has forgotten it: run `idevicepair pair` with the same address.
 - **Through vphoned:** `apps.install '{"path":"/private/var/tmp/App.ipa"}'`,
   optional `registration:"System"` and `cert_path`. `path` is a **guest** path
   and vphoned **deletes the file after installing**. It re-signs the bundle,

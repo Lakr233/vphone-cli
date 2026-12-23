@@ -33,7 +33,6 @@ enum {
     USBMUX_MAX_CLIENTS         = 32,
     USBMUX_MAX_MSG             = 256 * 1024,
     USBMUX_CLIENT_MAX_OUT      = 1024 * 1024,
-    USBMUX_MAX_PAIR_RECORDS    = 4,
     USBMUX_HDR_LEN             = 16,
     USBMUX_VERSION_BINARY      = 0,
     USBMUX_VERSION_PLIST       = 1,
@@ -165,13 +164,6 @@ typedef struct {
     pthread_cond_t done_cv;
 } usb_ep_slot_t;
 
-typedef struct {
-    bool     used;
-    char     udid[128];
-    uint8_t *data;
-    size_t   len;
-} usbmux_pair_record_t;
-
 typedef enum {
     USBMUX_CLI_CONTROL  = 0,
     USBMUX_CLI_LISTENER = 1,
@@ -286,7 +278,6 @@ struct vphone_usb {
     pthread_t           usbmuxd_thread;
     bool                usbmuxd_thread_running;
     usbmux_client_t     usbmux_clients[USBMUX_MAX_CLIENTS];
-    usbmux_pair_record_t pair_records[USBMUX_MAX_PAIR_RECORDS];
     uint16_t            next_mux_sport;
     pthread_mutex_t     mux_tx_lock;
     uint16_t            mux_tx_pkt_seq;
@@ -365,6 +356,11 @@ void *vphone_usb_int_rpc_server_main(void *arg);
 /* vphone_hv_usb_mux_plist.c */
 bool vphone_usb_int_usbmux_client_queue_bytes_locked(usbmux_client_t *cli,
                                                      const void *data, size_t len);
+/* Pair records (vphone_hv_usb_pair.c). The path is where the record of `id`, a UDID, is kept. */
+bool  vphone_usb_int_pair_record_path(const vphone_usb_t *usb, const char *id, char *out, size_t out_sz);
+char *vphone_usb_int_pair_record_load(const char *path);
+bool  vphone_usb_int_pair_record_save(const char *path, const char *request);
+
 void vphone_usb_int_usbmux_client_queue_result_locked(usbmux_client_t *cli,
                                                       uint32_t tag, int number);
 void vphone_usb_int_usbmux_handle_plist_request(vphone_usb_t *usb, usbmux_client_t *cli,
