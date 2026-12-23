@@ -287,7 +287,7 @@ extension FormHeightRun {
             if !labels.contains(String(localized: "Current")) || !labels.contains(String(localized: "Unfinished build"))
                 || !labels.contains(where: { label in !reasons.isEmpty && reasons.allSatisfy(label.contains) })
             {
-                stage.failures.append("templates: the State column says only \(labels)")
+                failures.append("templates: the State column says only \(labels)")
             }
             state.selection = [list.templates.last!.path]
             await stage.check("outdated", dark: true)
