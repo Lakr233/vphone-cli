@@ -66,7 +66,7 @@ private final class VPhoneLaunchpadTemplateSection: VPhoneFormSection {
             : String(localized: "The machine is restored on its own, with keys of its own. It starts at Setup Assistant.")
         // Off by itself then, which looks like a choice the user made.
         return form.templateAvailable == false
-            ? String(localized: "There is no template for this firmware yet.") + " " + alone
+            ? String(sentences: [String(localized: "There is no template for this firmware yet."), alone])
             : alone
     }
 }

@@ -169,7 +169,10 @@ final class VPhoneLaunchpadMachineBundleView: NSView {
             return String(localized: "VPhone.bundle \(version) is not installed. Choose Change Core Bundle… to run this machine with another version.")
         }
         if let binding = model.machines.bindings[machine], binding.hasMixedVersions, let guest = binding.guestEnvironment {
-            return String(localized: "The guest environment is from \(guest).") + " " + VPhoneLaunchpadMachineInspectorView.mixedHelp
+            return String(sentences: [
+                String(localized: "The guest environment is from \(guest)."),
+                VPhoneLaunchpadMachineInspectorView.mixedHelp,
+            ])
         }
         return nil
     }
