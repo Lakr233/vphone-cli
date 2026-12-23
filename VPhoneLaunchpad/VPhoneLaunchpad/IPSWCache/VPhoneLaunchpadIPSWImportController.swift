@@ -5,12 +5,13 @@ import VPhoneInterfaceKit
 /// the copy, which whoever presents it watches.
 final class VPhoneLaunchpadIPSWImportController: VPhoneSheetController {
     private let importer: VPhoneLaunchpadIPSWImport
-    private let label = VPhoneLabel.wrapping(maxLines: 2)
+    /// The file's name, which can be long: the whole of it is the tooltip.
+    private let label = VPhoneLabel(truncation: .byTruncatingMiddle)
     private let bar = NSProgressIndicator.bar()
 
     init(model: VPhoneLaunchpadModel) {
         importer = model.ipswImport
-        super.init(title: String(localized: "Adding IPSW"), width: VPhoneLaunchpadSheetSize.width)
+        super.init(title: String(localized: "Adding to IPSW Cache"), width: VPhoneLaunchpadSheetSize.width, keepsHeight: true)
     }
 
     override func viewDidLoad() {
@@ -26,7 +27,8 @@ final class VPhoneLaunchpadIPSWImportController: VPhoneSheetController {
             guard let copy = controller.importer.copy else {
                 return
             }
-            controller.label.text = String(localized: "Copying \(copy.fileName) into the IPSW cache…")
+            controller.label.text = copy.fileName
+            controller.label.toolTip = copy.fileName
             controller.bar.doubleValue = copy.fraction
         }
     }

@@ -345,6 +345,7 @@ extension FirmwarePipeline {
             let mixer = try KernelCacheMixer(recipes: .locate(), verbose: verbose)
             let input = KernelCacheMixer.Input(kernelcache: shipped, guest: guestDevice.family.rawValue, restoreTree: restoreDir)
             let base = try mixer.base(for: input)
+            try stashGuestDonors(for: input, mixer: mixer)
             let record = PatchRecord(
                 patchID: kernelMixPatch,
                 component: "kernelcache",

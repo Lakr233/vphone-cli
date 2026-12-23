@@ -10,8 +10,8 @@ Set requires finite JSON numbers: roll/yaw in [-180,180] degrees, pitch in
 set with enabled=false retains angles.
 
 **Features → Motion Sensors → Device Attitude…** (Chinese:
-**功能 → 运动传感器 → 设备姿态…**) offers immediate edits, a simulation checkbox
-and zero reset preserving the checkbox. The gyro panel is in the same submenu.
+**功能 → 运动传感器 → 设备姿态…**) offers immediate edits, a simulation switch
+and zero reset preserving the switch. The gyro panel is in the same submenu.
 Both share the serialized/coalesced writer and retry/reconnect model.
 UI/RPC use degrees; Core Motion uses radians. Zero is face-up, gravity (0,0,-1)
 g. Pitch is about X, roll about Y, yaw about Z: R = Rz(yaw) Rx(pitch) Ry(roll).

@@ -26,11 +26,12 @@ nonisolated enum VPhoneLaunchpadMachineNotice: Equatable, Sendable {
     case trust
 
     /// The most pressing one. Of the operations of this session the newest
-    /// counts, so a repair ends an earlier failure; one that ended well makes
-    /// way for what the user has to do.
+    /// counts, but a creation that stopped short stays until it is repaired or
+    /// run again, whatever else has ended well since. One that ended well
+    /// makes way for what the user has to do.
     /// - Parameters:
     ///   - creation: how its creation ended; nil when it was not created in
-    ///     this session.
+    ///     this session, or what it lacked has been done since.
     ///   - maintenance: how its latest maintenance run ended.
     static func current(
         isDamaged: Bool,
@@ -47,7 +48,10 @@ nonisolated enum VPhoneLaunchpadMachineNotice: Equatable, Sendable {
         }
         // A run that was cancelled changed nothing; a creation that was
         // cancelled left the machine unfinished.
-        if let maintenance, maintenance.result != .cancelled, maintenance.date >= newest?.end.date ?? .distantPast {
+        let isUnfinished = creation?.result == .failed || creation?.result == .cancelled
+        if let maintenance, maintenance.result != .cancelled, maintenance.date >= newest?.end.date ?? .distantPast,
+           !isUnfinished || maintenance.result == .failed
+        {
             newest = (.maintenance(maintenance.result), maintenance)
         }
         if isConnected, newest == nil || newest?.end.result == .succeeded {

@@ -35,11 +35,15 @@ final class FormStage {
     }
 
     /// The window's height, that of the content of every form in it, and of
-    /// the room of every table.
+    /// the room of every table, or of the place it shares with what stands
+    /// there while there is none.
     private var heights: [CGFloat] {
-        [window.contentView?.frame.height ?? 0] + Self.forms(in: controller.view).map {
+        let places = FormHeightRun.all(VPhoneSwitcherView.self, in: controller.view)
+        return [window.contentView?.frame.height ?? 0] + Self.forms(in: controller.view).map {
             $0.scrollView.documentView?.frame.height ?? 0
-        } + FormHeightRun.all(NSTableView.self, in: controller.view).filter { !$0.isHiddenOrHasHiddenAncestor }.map {
+        } + places.map(\.frame.height) + FormHeightRun.all(NSTableView.self, in: controller.view).filter { table in
+            !table.isHiddenOrHasHiddenAncestor && !places.contains { table.isDescendant(of: $0) }
+        }.map {
             $0.enclosingScrollView?.frame.height ?? 0
         }
     }
@@ -102,12 +106,36 @@ final class FormStage {
         }
     }
 
-    /// Whether a text is in sight, not scrolled away, in the state checked last.
+    /// Whether a text or a button is in sight, not scrolled away, in the
+    /// state checked last.
     func expectInSight(_ text: String) {
-        let labels = FormHeightRun.all(NSTextField.self, in: controller.view).filter { $0.stringValue == text }
-        if !labels.contains(where: { $0.visibleRect.height >= $0.bounds.height - 1 }) {
+        let labels = FormHeightRun.all(NSTextField.self, in: controller.view).filter { $0.stringValue.contains(text) } as [NSView]
+        let buttons = FormHeightRun.all(NSButton.self, in: controller.view).filter { $0.title == text }
+        if !(labels + buttons).contains(where: { !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.height >= $0.bounds.height - 1 }) {
             failures.append("\(name): “\(text)” is out of sight in \(state)")
         }
+    }
+
+    /// Whether a list that failed shows the end of its text, which does not
+    /// fit, or the beginning.
+    func expectReason(atEnd: Bool) {
+        let views = FormHeightRun.all(VPhoneEmptyStateView.self, in: controller.view).filter { !$0.isHiddenOrHasHiddenAncestor }
+        guard let scroll = views.lazy.compactMap({ FormHeightRun.first(NSScrollView.self, in: $0) }).first, let text = scroll.documentView else {
+            failures.append("\(name): no text to scroll in \(state)")
+            return
+        }
+        let hidden = text.frame.height - scroll.contentView.bounds.height
+        let place = scroll.contentView.bounds.minY
+        if hidden < 20 || abs(place - (atEnd ? hidden : 0)) > 1 {
+            failures.append("\(name): the text starts at \(place) of \(hidden) in \(state)")
+        }
+    }
+
+    /// Every column of the table is in sight, without scrolling sideways.
+    func expectAllColumns() {
+        let table = FormHeightRun.all(NSTableView.self, in: controller.view).first
+        if let table, table.visibleRect.width >= table.bounds.width - 1 { return }
+        failures.append("\(name): the table is \(table?.bounds.width ?? 0) pt wide with \(table?.visibleRect.width ?? 0) pt in sight in \(state)")
     }
 
     func close() {

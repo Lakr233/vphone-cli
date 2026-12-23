@@ -16,12 +16,13 @@ for argument in "$@"; do
     esac
 done
 case "$1 $2 $3" in
-    "vm list "*) echo "[]"; exit ;;
+    "vm list "*) cat "$library/list.json" 2>/dev/null || echo "[]"; exit ;;
     "vm template list") cat "$store/templates.json"; exit ;;
     "vm info "* | "recovery-probe "* | "host "*) exit ;;
 esac
 [ -d "$library" ] || exit 1
 echo "$line" >> "$library/calls"
+[ -e "$library/$3/refuse" ] && exit 1
 case "$1 $2 $3" in
     "vm new "*) mkdir -p "$library/$3" ;;
     "vm create "*) mkdir -p "$library/$3" ;;
@@ -38,6 +39,7 @@ case "$1 $2 $3" in
                     waited=$((waited + 1))
                 done
                 ;;
+            *) while [ -e "$library/$3/stays" ]; do sleep 0.1; done ;;
         esac
         ;;
 esac

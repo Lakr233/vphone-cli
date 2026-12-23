@@ -114,7 +114,7 @@ struct MachineTemplatesTests {
         #expect(fd >= 0)
         defer { close(fd) }
 
-        #expect(throws: VPhoneBundleActivityError.running(name: "src", pids: [getpid()])) {
+        expectHeldByThisProcess("src") {
             try VPhoneMachineTemplates.adopt(machineNamed: "src", in: fixture.library, record: record())
         }
         #expect(exists(source.url))
@@ -382,7 +382,7 @@ struct MachineTemplatesTests {
         #expect(fd >= 0)
         defer { close(fd) }
 
-        #expect(throws: VPhoneBundleActivityError.running(name: template.identifier, pids: [getpid()])) {
+        expectHeldByThisProcess(template.identifier) {
             try VPhoneMachineTemplates.cloneMachine(from: template, to: "phone", in: fixture.library)
         }
         #expect(!exists(fixture.library.url(forName: "phone")))
@@ -618,6 +618,29 @@ struct MachineTemplatesTests {
         #expect(VPhoneMachineTemplates.templates(builtFrom: sources, device: "iPad16,1", in: fixture.library).isEmpty)
         let elsewhere = VPhoneMachineTemplateSources(iPhone: "https://example.invalid/a.ipsw", cloudOS: "https://example.invalid/other")
         #expect(VPhoneMachineTemplates.templates(builtFrom: elsewhere, in: fixture.library).isEmpty)
+    }
+
+    @Test func `a template may turn up when one of the device exists or one is being built`() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanUp() }
+        func mayFind(_ device: String?) -> Bool {
+            VPhoneMachineTemplates.mayFindTemplate(for: device, in: fixture.library)
+        }
+        #expect(!mayFind(nil))
+
+        let key = MachineTemplateKeyTests.key()
+        let lock = try VPhoneMachineTemplates.lock(key.identifier, in: fixture.library, wait: false)
+        _ = try VPhoneMachineTemplates.beginBuild(key, in: fixture.library)
+        // Whatever it builds: its device is known only with its key.
+        #expect(mayFind("iPad16,1"))
+        // A failed build that was left behind is none.
+        lock.release()
+        #expect(!mayFind("iPhone17,3"))
+
+        try makeMachine("one", in: fixture)
+        try VPhoneMachineTemplates.adopt(machineNamed: "one", in: fixture.library, record: record(MachineTemplateKeyTests.key(disk: 128)))
+        #expect(mayFind("iPhone17,3") && mayFind(nil))
+        #expect(!mayFind("iPad16,1"))
     }
 
     @Test func `builds come from the IPSWs first, then from a template with the same sources, and never from a download`() throws {

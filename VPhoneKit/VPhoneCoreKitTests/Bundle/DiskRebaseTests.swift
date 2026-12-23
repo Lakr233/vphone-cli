@@ -484,7 +484,7 @@ struct DiskRebaseTests {
         var held: Int32 = -1
         var started = options()
         started.beforeSwap = { held = open(machines.targetImage.path, O_RDONLY) }
-        #expect(throws: VPhoneBundleActivityError.running(name: "target", pids: [getpid()])) {
+        expectHeldByThisProcess("target") {
             try VPhoneDiskRebase.rebase(machines.target, onto: machines.base, options: started, progress: { _, _, _ in })
         }
         close(held)

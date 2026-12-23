@@ -26,7 +26,7 @@ vphone-cli fw catalog
 | 연구용 보드 | `17,3_26.4_23E246` | `26.4-23E244` | CLI에서 standard 프리셋(2026-10-20): 임시 cloudOS 복원으로 얻은 GPU 드라이버, kernelcache 믹스, 복원, CFW, 부팅, vphoned ping |
 | 연구용 보드 | `Watch7,18_27.2_24S116` | `27.2-24B115` | Launchpad의 CLI에서 `watchos` 프리셋(2026-11-24): cloudOS 27.2 커널 기반 watch kernelcache 믹스, 복원, CFW, 부팅, vphoned ping |
 | 연구용 보드 | `Watch7,18_26.4_23T240` | `26.4-23E244` | CLI와 Launchpad에서 `watchos` 프리셋(2026-10-20): watch kernelcache 믹스, 복원, 부팅, vphoned ping |
-| 연구용 보드 | `11,6_18.7.2_22H124` | `18.7.2-22H43` | CLI에서 Minimal 프리셋(2026-10-21): 임시 cloudOS 복원으로 얻은 GPU 드라이버, macOS 15.6.1의 kmutil이 ssh로 링크한 iOS 18 kernelcache 믹스, 복원, 부팅, vphoned ping. 화면, 잠금 화면, 잠금 해제, 홈 스와이프 확인 |
+| 연구용 보드 | `11,6_18.7.2_22H124` | `18.7.2-22H43` | CLI에서 Minimal 프리셋(2026-10-21): 임시 cloudOS 복원으로 얻은 GPU 드라이버, macOS 15.6.1의 kmutil이 ssh로 링크한 iOS 18 kernelcache 믹스, 복원, 부팅, vphoned ping. 화면, 잠금 화면, 잠금 해제, 홈 스와이프 확인. 2026-12-23에 macOS 27.3.1 호스트에서도 확인: `vphone-cli`가 macOS 15.6.1의 kmutil을 직접 받아 ssh 없이 믹스를 링크, 복원, 부팅, vphoned. 설정 지원, 설정 앱, Safari 확인 |
 | 연구용 보드 | `11,6_18.1_22B83` | `18.1-22B83` | CLI에서 Minimal 프리셋(2026-10-21): 임시 cloudOS 복원으로 얻은 GPU 드라이버, macOS 15.6.1의 kmutil이 ssh로 링크한 kernelcache 믹스, 복원, 부팅, vphoned. Hello 화면, 잠금 화면, 잠금 해제, 홈 스와이프 확인 |
 | 연구용 보드 | `11,6_18.5_22F76` | `18.5-22F76` | CLI에서 Minimal 프리셋(2026-10-21): 임시 cloudOS 복원으로 얻은 GPU 드라이버, macOS 15.6.1의 kmutil이 ssh로 링크한 kernelcache 믹스, 복원, 부팅, vphoned. 잠금 화면, 잠금 해제, 홈 스와이프 확인 |
 | 연구용 보드 | `11,6_18.6_22G86` | `18.6-22G86` | Launchpad CLI에서 standard 프리셋(2026-10-24): kernelcache 믹스(캐시 사용), 복원, CFW, 부팅, vphoned, Hello 화면. 두 Frida 패치를 허용한 상태에서 Frida 17.24.3 attach, spawn, Interceptor, Stalker |
@@ -71,6 +71,12 @@ iOS 18.1~18.7.2는 해당 릴리스 자체의 cloudOS에서, iPhone XS 계열 IP
 iOS 27.3은 각 프레임을 더 큰 구조체로 디스플레이 드라이버에 넘기는데, cloudOS 27.2의 커널은 이를 거부합니다. 그래서 `VPhone.bundle` 3.2.2 이하에서는 게스트 스크린샷에는 화면이 나타나지만 가상 머신 창은 계속 검게 보입니다. 3.3.0은 모든 프레임을 변환합니다. 기존 머신은 게스트 환경만 업데이트하면 되고 데이터는 유지됩니다. [문제 해결](../help/troubleshooting.md#ios-273에서-가상-머신-창이-계속-검게-보임)을 참고하세요.
 
 cloudOS 27.2에서 가상 머신 창에 도달하는 화면으로 확인했습니다(2026-12-23). iOS 27.3.1과 27.4 베타도 같은 구조체를 사용하므로 동작할 것으로 보이지만 아직 실행해 보지 않았습니다.
+
+### cloudOS 27.2의 iPhone19 모델
+
+`VPhone.bundle` 3.3.2 이하에서는 cloudOS 27.2의 iPhone19 모델이 Apple 로고에서 멈춥니다. 이 커널이 calaccessd 같은 시스템 서비스의 예외를 더 이상 vphone에 넘기지 않아 이 서비스들이 계속 충돌하기 때문입니다. 3.3.3에서 수정되었습니다. 기존 머신은 게스트 환경만 업데이트하면 되고 데이터는 유지됩니다. 권장되는 cloudOS 26.4 베타에는 이 문제가 없습니다.
+
+iOS 27.2의 iPhone19,4로 확인했습니다(2026-12-23). 다른 iPhone19 모델은 수정 후 아직 실행해 보지 않았습니다.
 
 ### iOS 27.0.1의 iPhone17,3
 

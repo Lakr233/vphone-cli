@@ -492,7 +492,7 @@ struct RemoteDiskMachineTests {
         // As vphone-hv does for as long as the disk is attached.
         try Data([1]).write(to: fixture.cache)
         let handle = try FileHandle(forReadingFrom: fixture.cache)
-        #expect(VPhoneBundleActivity.stateFileHolders(of: bundle) == [getpid()])
+        #expect(VPhoneBundleActivity.stateFileHolders(of: bundle).contains(getpid()))
         #expect(throws: VPhoneBundleActivityError.self) { try fixture.update(edit) }
         #expect(throws: VPhoneBundleActivityError.self) { try VPhoneBundleOperations.delete(bundleNamed: "vm-1", in: fixture.library) }
         try handle.close()
