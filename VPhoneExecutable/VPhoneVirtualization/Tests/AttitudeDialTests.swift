@@ -6,10 +6,7 @@ struct AttitudeDialTests {
     @MainActor static func main() {
         let preview = CommandLine.arguments.contains("--preview")
         let windows = preview || CommandLine.arguments.contains("--windows")
-        if windows {
-            _ = NSApplication.shared
-            NSApp.setActivationPolicy(.regular)
-        }
+        NSApplication.shared.setActivationPolicy(windows ? .regular : .prohibited)
         Task { @MainActor in
             let model = VPhoneMotionModel(ranges: [-180 ... 180, -90 ... 90, -180 ... 180], read: {
                 VPhoneMotionReply(configuration: .init(enabled: true), providerRunning: true)
@@ -45,13 +42,13 @@ struct AttitudeDialTests {
             guard windows else { exit(0) }
             await checkWindows(model: model, preview: preview)
         }
-        if windows { NSApp.run() } else { dispatchMain() }
+        // Not `dispatchMain`: layout has to stay on the main thread.
+        NSApp.run()
     }
 
     /// A form keeps its height while it is open: what the fields take has its
     /// line from the start, and shows there while one of them holds something else.
     @MainActor static func checkForms() async {
-        _ = NSApplication.shared
         for sensor in [VPhoneMotionSensor.gyroscope, .attitude, .accelerometer, .magnetometer, .altimeter] {
             let model = VPhoneMotionModel(ranges: sensor.ranges, barometric: sensor == .altimeter, read: {
                 VPhoneMotionReply(configuration: .init(x: sensor == .altimeter ? VPhoneBarometer.standard : 0), providerRunning: true)
