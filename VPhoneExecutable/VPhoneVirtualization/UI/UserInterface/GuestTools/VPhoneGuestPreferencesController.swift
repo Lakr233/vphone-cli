@@ -13,7 +13,7 @@ final class VPhoneGuestPreferencesController: VPhoneGuestToolController {
         VPhoneLocalization.string("Domain"),
         placeholder: VPhoneLocalization.string("com.apple.springboard"),
     ) { [model] in model.domain = $0 }
-    private let readKeyLabel = VPhoneLabel(VPhoneLocalization.string("Key"), style.colored(.secondaryLabelColor))
+    private let readKeyLabel = VPhoneLabel(VPhoneLocalization.string("Key"), .secondary)
     private lazy var readKeyField = makeField(
         VPhoneLocalization.string("Key"),
         placeholder: VPhoneLocalization.string("All keys"),
@@ -50,8 +50,10 @@ final class VPhoneGuestPreferencesController: VPhoneGuestToolController {
         ("true", VPhoneLocalization.string("true")),
         ("false", VPhoneLocalization.string("false")),
     ]) { [model] in model.writeValue = $0 }
-    private lazy var valueRow = VPhoneFormRow(VPhoneLocalization.string("Value"), valueField)
-    private lazy var boolRow = VPhoneFormRow(VPhoneLocalization.string("Value"), boolControl)
+    /// The two controls for a value share one place, in the middle of its height.
+    private lazy var valueLine = VPhoneStackView.horizontal([valueField])
+    private lazy var boolLine = VPhoneStackView.horizontal([VPhoneSpacer(), boolControl])
+    private lazy var valueSlot = VPhoneFormSlotView([valueLine, boolLine])
     private let currentValueRow = VPhoneFormRow.value(
         VPhoneLocalization.string("Current Value"),
         "",
@@ -225,7 +227,7 @@ final class VPhoneGuestPreferencesController: VPhoneGuestToolController {
     // MARK: - Domain
 
     private func makeDomainBar() -> NSView {
-        let domainLabel = VPhoneLabel(VPhoneLocalization.string("Domain"), Self.style.colored(.secondaryLabelColor))
+        let domainLabel = VPhoneLabel(VPhoneLocalization.string("Domain"), .secondary)
         for label in [domainLabel, readKeyLabel] {
             label.fixedWidth()
         }
@@ -331,35 +333,24 @@ final class VPhoneGuestPreferencesController: VPhoneGuestToolController {
     // MARK: - Write
 
     private func updateWriteForm() {
-        let isBool = model.writeType == .bool
         writeKeyField.text = model.writeKey
         typePopUp.selected = model.writeType
         valueField.text = model.writeValue
         valueField.placeholderString = model.writeType.prompt
         boolControl.selected = model.writeValue
-        valueRow.isHidden = isBool
-        boolRow.isHidden = !isBool
-        let current = model.currentWriteValue
-        currentValueRow.value = current.map { "\($0.summary)  (\($0.typeTitle))" } ?? ""
-        currentValueRow.isHidden = current == nil
+        valueSlot.show(model.writeType == .bool ? boolLine : valueLine)
+        currentValueRow.value = model.currentWriteValue.map { "\($0.summary)  (\($0.typeTitle))" } ?? "—"
     }
 
     private func makeWriteForm() -> NSView {
-        typePopUp.font = Self.style.font
-        boolControl.font = Self.style.font
-        typePopUp.setAccessibilityLabel(VPhoneLocalization.string("Type"))
         boolControl.setAccessibilityLabel(VPhoneLocalization.string("Value"))
-        let rows = [
+        valueLine.heightAnchor.constraint(equalTo: boolLine.heightAnchor).isActive = true
+        return VPhoneFormView([VPhoneFormSection([
             VPhoneFormRow(VPhoneLocalization.string("Key"), writeKeyField),
             VPhoneFormRow(VPhoneLocalization.string("Type"), typePopUp),
-            valueRow,
-            boolRow,
+            VPhoneControlsFormRow.filling(VPhoneLocalization.string("Value"), [valueSlot]),
             currentValueRow,
-        ]
-        for row in rows {
-            row.titleLabel.style = Self.style
-        }
-        return VPhoneFormView([VPhoneFormSection(rows)])
+        ])])
     }
 }
 
