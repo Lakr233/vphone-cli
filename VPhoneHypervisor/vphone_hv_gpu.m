@@ -1,6 +1,7 @@
 #include "vphone_hv_snap.h"
 #import "vphone_hv.h"
 #import "vphone_hv_gpu_internal.h"
+#import "vphone_hv_gpu_detach.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
@@ -202,7 +203,7 @@ static void vphone_pg_local_writable_cursor_trampoline(void) {
 }
 #endif
 
-static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev) {
+static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev, id<MTLDevice> mtl) {
 #if defined(__aarch64__)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -221,6 +222,12 @@ static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev) {
             class_addMethod(localTaskCls, selWr, (IMP)vphone_pg_local_writable_cursor_trampoline,
                             method_getTypeEncoding(mBase));
         }
+    });
+    static dispatch_once_t detachOnce;
+    dispatch_once(&detachOnce, ^{
+        const char *why = "";
+        if (!vphone_pg_enable_detach(objc_getClass("PGLocalTask"), mtl, &why))
+            fprintf(stderr, "[PG] WARNING: released graphics memory stays mapped: %s\n", why);
     });
 #endif
     /* _PGDevice initWithDescriptor: enables _supportsLarge{User,Kernel}Tasks whenever
@@ -309,7 +316,7 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
             if (fn) pgDev = fn(devDesc);
         }
         if (!pgDev) return NULL;
-        vphone_pg_patch_inprocess_compat(pgDev);
+        vphone_pg_patch_inprocess_compat(pgDev, mtl);
         obj->_pgDevice = pgDev;
         if (obj->_iosfcDevice) {
             Ivar iv = class_getInstanceVariable([pgDev class], "_mapperService");
