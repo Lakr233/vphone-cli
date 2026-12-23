@@ -36,7 +36,7 @@ public enum VPhoneFormWording {
 /// The text under a section's box: as tall as it is, or always as tall as the
 /// lines kept for it. A text that needs more lines than that ends in a button
 /// that shows all of it, and lets it be copied.
-final class VPhoneFormNoteView: NSView {
+class VPhoneFormNoteView: NSView {
     static let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 
     private let label = VPhoneLabel.wrapping("", VPhoneTextStyle(font: font))
@@ -44,6 +44,8 @@ final class VPhoneFormNoteView: NSView {
     private lazy var labelEnd = trailingAnchor.constraint(equalTo: label.trailingAnchor)
     private lazy var reserved = heightAnchor.constraint(equalToConstant: 0)
     private var message = VPhoneFormMessage("")
+    /// Whether the text needs more than its lines.
+    private var isCut = false
     private var popover: NSPopover?
 
     init() {
@@ -54,6 +56,10 @@ final class VPhoneFormNoteView: NSView {
             addSubview(view)
         }
         button.isHidden = true
+        button.onPress = { [weak self] in
+            guard let self else { return }
+            isCut ? showAll() : message.action?.perform()
+        }
         // As tall as the text beside it.
         button.setContentHuggingPriority(.required, for: .vertical)
         button.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -89,6 +95,10 @@ final class VPhoneFormNoteView: NSView {
     }
 
     func show(_ message: VPhoneFormMessage) {
+        if message.text != self.message.text {
+            // It shows the text there was.
+            popover?.close()
+        }
         self.message = message
         showText()
         needsLayout = true
@@ -139,42 +149,48 @@ final class VPhoneFormNoteView: NSView {
     }
 
     /// Settled once the width is known. The button takes its room from the
-    /// text, never a line of its own.
+    /// text, never a line of its own. Its title is decided first and set once,
+    /// so that a layout pass that finds nothing new changes nothing.
     private func updateButton() {
         guard bounds.width > 0 else { return }
-        let action = message.text.isEmpty ? nil : message.action
-        setButton(action?.title)
-        var isCut = false
+        var title = message.text.isEmpty ? nil : message.action?.title
         if lines > 0, !message.text.isEmpty {
-            let room = bounds.width - labelEnd.constant
-            isCut = Self.height(attributed(message.text, message.color), width: room) > reserved.constant + 0.5
+            let width = bounds.width - Self.room(for: title)
+            isCut = Self.height(attributed(message.text, message.color), width: width) > reserved.constant + 0.5
+        } else {
+            isCut = false
         }
         if isCut {
-            setButton(VPhoneFormWording.details)
+            title = VPhoneFormWording.details
         }
-        button.onPress = { [weak self] in
-            if isCut {
-                self?.showAll()
-            } else {
-                action?.perform()
-            }
-        }
-    }
-
-    private func setButton(_ title: String?) {
         if let title, button.title != title {
-            button.attributedTitle = NSAttributedString(string: title, attributes: [
-                .font: Self.font, .foregroundColor: NSColor.linkColor,
-            ])
+            button.attributedTitle = Self.buttonTitle(title)
         }
         if button.isHidden != (title == nil) {
             button.isHidden = title == nil
         }
-        let room = title == nil ? 0 : ceil(button.intrinsicContentSize.width) + 8
+        let room = Self.room(for: title)
         if labelEnd.constant != room {
             labelEnd.constant = room
         }
     }
+
+    private static func buttonTitle(_ title: String) -> NSAttributedString {
+        NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.linkColor])
+    }
+
+    /// The width a button with this title takes from the text.
+    private static func room(for title: String?) -> CGFloat {
+        guard let title else { return 0 }
+        if let room = rooms[title] { return room }
+        let sample = VPhoneButton(look: .borderless)
+        sample.attributedTitle = buttonTitle(title)
+        let room = ceil(sample.intrinsicContentSize.width) + 8
+        rooms[title] = room
+        return room
+    }
+
+    private static var rooms: [String: CGFloat] = [:]
 
     // MARK: - All of it
 
@@ -186,7 +202,11 @@ final class VPhoneFormNoteView: NSView {
         let popover = NSPopover()
         popover.behavior = .transient
         let controller = NSViewController()
-        controller.view = VPhoneMessageDetailView(message) { [weak popover] in popover?.performClose(nil) }
+        controller.view = VPhoneMessageDetailView(message) { [weak self, weak popover] in
+            popover?.performClose(nil)
+            // The one there is now, should it have changed meanwhile.
+            self?.message.action?.perform()
+        }
         popover.contentViewController = controller
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         self.popover = popover
@@ -201,7 +221,7 @@ private final class VPhoneMessageDetailView: NSView {
     private static let width: CGFloat = 360
     private static let maximumHeight: CGFloat = 260
 
-    init(_ message: VPhoneFormMessage, onClose: @escaping @MainActor () -> Void) {
+    init(_ message: VPhoneFormMessage, onAction: @escaping @MainActor () -> Void) {
         super.init(frame: .zero)
         let label = VPhoneLabel.wrapping(message.text, selectable: true)
         label.preferredMaxLayoutWidth = Self.width
@@ -213,10 +233,7 @@ private final class VPhoneMessageDetailView: NSView {
             NSPasteboard.general.setString(message.text, forType: .string)
         }.small()]
         if let action = message.action {
-            buttons.append(VPhoneButton(action.title) {
-                onClose()
-                action.perform()
-            }.small())
+            buttons.append(VPhoneButton(action.title, action: onAction).small())
         }
         let stack = VPhoneStackView.vertical(spacing: 12, [scroll])
         stack.addFullWidth(VPhoneStackView.horizontal(buttons))

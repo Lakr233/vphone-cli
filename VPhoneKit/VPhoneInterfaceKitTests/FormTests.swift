@@ -238,6 +238,46 @@ struct FormTests {
         window.close()
     }
 
+    /// Counts its layout passes.
+    private final class CountingNote: VPhoneFormNoteView {
+        var passes = 0
+
+        override func layout() {
+            passes += 1
+            super.layout()
+        }
+    }
+
+    @Test("A cut message settles, and its button is not taken away and put back")
+    func cutMessageSettles() throws {
+        for hasAction in [false, true] {
+            let note = CountingNote()
+            note.lines = 1
+            let controller = NSViewController()
+            controller.view = NSView()
+            controller.view.embed(note)
+            let window = showWindow(controller, width: 320, height: 40)
+            var message = VPhoneFormMessage(String(repeating: "Something went wrong. ", count: 20))
+            if hasAction {
+                message.action = (title: "Show…", perform: {})
+            }
+            note.show(message)
+            window.layoutIfNeeded()
+            let details = try #require(button(titled: VPhoneFormWording.details, in: note))
+            #expect(window.makeFirstResponder(details))
+            #expect(note.passes < 6)
+
+            note.passes = 0
+            for _ in 0 ..< 10 {
+                note.needsLayout = true
+                window.layoutIfNeeded()
+            }
+            #expect(note.passes == 10)
+            #expect(window.firstResponder === details)
+            window.close()
+        }
+    }
+
     @Test("One kept line stands in the space two sections have anyway")
     func oneKeptLine() {
         let plain = twoSections(VPhoneFormSection([VPhoneFormRow.value("A", "1")]))
