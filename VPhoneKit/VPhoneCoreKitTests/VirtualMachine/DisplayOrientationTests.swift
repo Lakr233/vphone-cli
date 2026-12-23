@@ -181,9 +181,10 @@ struct DisplayOrientationTests {
 
     /// A center reckoned from the guest's screen is off in its last digits.
     @Test func `half a point goes one way in spite of rounding errors`() {
-        for (orientation, x, expected) in [(VPhoneDisplayOrientation.landscapeLeft, 400.5, 400.0), (.portrait, 521.5, 522.0)] {
+        let cases: [(VPhoneDisplayOrientation, CGFloat, CGFloat)] = [(.landscapeLeft, 400.5, 400), (.portrait, 521.5, 522)]
+        for (orientation, x, expected) in cases {
             let size = orientation.displayedSize(panel: CGSize(width: 315, height: 431))
-            for error in [-1e-9, 0, 1e-9] {
+            for error: CGFloat in [-1e-9, 0, 1e-9] {
                 let current = CGRect(x: x + error, y: 230, width: size.width, height: size.height)
                 let rect = orientation.contentRect(from: current, panel: CGSize(width: 315, height: 431), within: .zero)
                 #expect(rect.minX == expected)
