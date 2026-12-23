@@ -491,7 +491,7 @@ struct FirmwareGuestPatchResolutionTests {
 
     @Test(arguments: [FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass, FirmwareGuestSystemPatchSet.homePodAdHocInstall])
     func `HomePod developer compatibility is independent of the iPhone environment and reversible in selection`(identifier: String) throws {
-        // The tvOS developer image patches also serve an arm64e Apple TV.
+        // The developer image patches also serve an arm64e Apple TV and Vision Pro.
         let onAppleTV = identifier != FirmwareGuestSystemPatchSet.homePodAdHocInstall
         for base in ["26.4", "27.0", "27.2", "28.0"] {
             for preset in FirmwarePatchSetCatalog.builtInPresets {
@@ -501,7 +501,7 @@ struct FirmwareGuestPatchResolutionTests {
                 )
                 #expect(plan.isEnabled(identifier) == (base.hasPrefix("27.")
                     && (preset.identifier == VPhonePatchPreset.homePodMiniIdentifier
-                        || (onAppleTV && preset.identifier == VPhonePatchPreset.tvOS4KIdentifier))))
+                        || (onAppleTV && [VPhonePatchPreset.tvOS4KIdentifier, VPhonePatchPreset.visionOSIdentifier].contains(preset.identifier)))))
                 if plan.isEnabled(identifier) {
                     if preset.identifier == VPhonePatchPreset.homePodMiniIdentifier {
                         #expect(!plan.isEnabled("system-launchdaemons-boot-environment"))

@@ -339,11 +339,11 @@ struct HomePodCryptexClassTests {
         ]).serialized
     }
 
-    @Test(arguments: ["AudioAccessory5,1", "AppleTV14,1", "AppleTV18,1"])
-    func `sets only native Cryptex identity and is idempotent`(model: String) throws {
+    @Test(arguments: [("AudioAccessory5,1", UInt32(0xf4)), ("AppleTV14,1", 0xf4), ("AppleTV18,1", 0xf4), ("RealityDevice14,1", 0xf5)])
+    func `sets only native Cryptex identity and is idempotent`(model: String, native: UInt32) throws {
         let original = tree(model: model)
         let (patched, changes, delta) = try CustomFirmwarePostRestoreDeviceTree.withHomePodCryptexClass(original)
-        #expect(patched == tree(model: model, value: Node.uint32(0xf4)))
+        #expect(patched == tree(model: model, value: Node.uint32(native)))
         #expect(patched.count == original.count && delta == 0)
         #expect(changes.map(\.property) == ["product/cryptex1-product-class"])
         let (again, noChanges, noDelta) = try CustomFirmwarePostRestoreDeviceTree.withHomePodCryptexClass(patched)
@@ -356,7 +356,8 @@ struct HomePodCryptexClassTests {
 
     @Test func `rejects other families malformed and unexpected classes`() {
         for malformed in [tree(model: "AppleTV5,3"), tree(model: "iPhone17,3"), tree(value: Data([0xf2])),
-                          tree(value: Node.uint32(0xf3)), tree(flags: 0x8000)] {
+                          tree(value: Node.uint32(0xf3)), tree(value: Node.uint32(0xf5)),
+                          tree(model: "RealityDevice14,1", value: Node.uint32(0xf4)), tree(flags: 0x8000)] {
             #expect(throws: (any Error).self) {
                 try CustomFirmwarePostRestoreDeviceTree.withHomePodCryptexClass(malformed)
             }
