@@ -190,12 +190,46 @@ struct ControlTests {
             )
             let window = showWindow(controller, width: width, height: 400)
             window.layoutIfNeeded()
-            let labels = (controller.view.subviews.first?.subviews ?? []).compactMap { $0 as? VPhoneLabel }
+            let labels = all(VPhoneLabel.self, in: controller.view)
             #expect(labels.count == 2)
             for label in labels {
                 #expect(abs(label.frame.width - expected) < 6)
             }
             window.close()
         }
+    }
+
+    @Test("An error that does not fit scrolls, with its button in sight")
+    func emptyStateScrolls() throws {
+        let button = VPhoneButton("Try Again") {}
+        let empty = VPhoneEmptyStateView(actions: [button])
+        let controller = NSViewController()
+        controller.view = empty
+        let window = showWindow(controller, width: 600, height: 380)
+        for (lines, fits) in [(1, true), (24, false), (2, true)] {
+            empty.set("Unable to List Patches", symbol: "exclamationmark.triangle", message: (1 ... lines).map { "line \($0)" }.joined(separator: "\n"))
+            window.layoutIfNeeded()
+            #expect(window.contentLayoutRect.height == 380)
+            let scroll = try #require(all(NSScrollView.self, in: empty).first)
+            let text = try #require(all(VPhoneLabel.self, in: scroll).first)
+            #expect(abs(text.frame.height - text.intrinsicContentSize.height) < 1)
+            #expect((scroll.contentView.bounds.height >= text.frame.height - 0.5) == fits)
+            #expect(scroll.contentView.bounds.height > 100 || fits)
+            let place = button.convert(button.bounds, to: empty)
+            #expect(empty.bounds.contains(place))
+            #expect(!place.intersects(scroll.convert(scroll.bounds, to: empty)))
+            let stack = try #require(empty.subviews.first)
+            #expect(abs(stack.frame.midY - empty.bounds.midY) < 1)
+            #expect(abs(stack.frame.midX - empty.bounds.midX) < 1)
+            // The last line, which says why.
+            text.scrollToVisible(NSRect(x: 0, y: text.isFlipped ? text.bounds.maxY - 10 : 0, width: 10, height: 10))
+            let shown = text.convert(text.visibleRect, to: scroll.documentView)
+            #expect(abs(shown.maxY - scroll.documentView!.bounds.maxY) < 1)
+        }
+        window.close()
+    }
+
+    private func all<View: NSView>(_: View.Type, in view: NSView) -> [View] {
+        view.subviews.flatMap { (($0 as? View).map { [$0] } ?? []) + all(View.self, in: $0) }
     }
 }

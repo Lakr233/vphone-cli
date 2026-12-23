@@ -1,30 +1,41 @@
 import AppKit
 
 /// What an empty list or pane says in its middle: a symbol, a title, a line of
-/// text and buttons.
+/// text and buttons. A text that does not fit, such as the end of a log, scrolls
+/// between the title and the buttons.
 public final class VPhoneEmptyStateView: NSView {
     private let symbolView = VPhoneSymbolView()
     private let titleLabel: VPhoneLabel
     private let messageLabel: VPhoneLabel
+    private let messageScroll: NSScrollView
 
     public init(_ title: String = "", symbol: String = "", message: String? = nil, actions: [NSView] = []) {
         titleLabel = VPhoneLabel.wrapping("", .system(15, weight: .semibold, color: .secondaryLabelColor))
         messageLabel = VPhoneLabel.wrapping("", .system(15, color: .secondaryLabelColor))
+        messageScroll = NSScrollView.vertical(messageLabel)
+        messageScroll.verticalScrollElasticity = .none
         super.init(frame: .zero)
-        let stack = VPhoneStackView.vertical(spacing: 5, alignment: .centerX, [symbolView, titleLabel, messageLabel])
+        let stack = VPhoneStackView.vertical(spacing: 5, alignment: .centerX, [symbolView, titleLabel, messageScroll])
         for label in [titleLabel, messageLabel] {
             label.alignment = .center
             label.isSelectable = false
+        }
+        for view in [titleLabel, messageScroll] {
             // Wrapped text has no width of its own: without this it may get
             // one word a line. A narrower pane still wins.
-            let width = label.widthAnchor.constraint(equalToConstant: 360)
+            let width = view.widthAnchor.constraint(equalToConstant: 360)
             width.priority = .init(260)
             width.isActive = true
-            label.maxWidth(360)
+            view.maxWidth(360)
         }
+        // As tall as the text. The pane keeps its height, and so does the
+        // window, which would give in to more than this.
+        let height = messageScroll.heightAnchor.constraint(equalTo: messageLabel.heightAnchor)
+        height.priority = .init(490)
+        height.isActive = true
         stack.setCustomSpacing(22, after: symbolView)
         if !actions.isEmpty {
-            stack.setCustomSpacing(16, after: messageLabel)
+            stack.setCustomSpacing(16, after: messageScroll)
             stack.addArrangedSubview(VPhoneStackView.horizontal(actions))
         }
         embedCentered(stack, margin: 20)
@@ -40,7 +51,7 @@ public final class VPhoneEmptyStateView: NSView {
         symbolView.set(symbol, size: 36, weight: .medium, color: .tertiaryLabelColor)
         titleLabel.text = title
         messageLabel.text = message ?? ""
-        messageLabel.isHidden = (message ?? "").isEmpty
+        messageScroll.isHidden = (message ?? "").isEmpty
     }
 }
 
