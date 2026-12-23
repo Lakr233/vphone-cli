@@ -135,3 +135,5 @@ For local Debug builds use `zsh scripts/build-bundle.zsh [<DerivedData folder>]`
 All Mac windows are AppKit, built from the parts in `VPhoneInterfaceKit`; no Mac target imports SwiftUI, and `Build/ValidateBundle.sh` checks it.
 
 `vphone-launchpad` is the exception to the look above: it is a native Mac app. It uses system controls, grouped forms (`VPhoneFormView`), tables, SF Symbols, toolbar buttons for page actions, and the system appearance. Monospace is only for command text and logs.
+
+A form or sheet keeps its height while it is on screen: a row without a value shows a placeholder, one that does not apply is dimmed (`isEnabled`), a problem takes the footer's kept lines (`footerLines`, `message`), pages share one height, and lists scroll in a room of their own. Say a thing once, show no line of command output, and keep small text to one sentence that prevents a mistake or a loss. `VPhoneLaunchpad/Tests/FormHeightTests.sh` takes the forms through their states in every language and fails when one changes height; add a new form or state there.
