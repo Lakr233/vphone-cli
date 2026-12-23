@@ -156,8 +156,8 @@ final class VPhoneLaunchpadHostSetupController: VPhoneSheetController {
         usbClientSection.isHidden = !model.usb.hasOwnClient
         removeUSBClientButton.isEnabled = model.usb.canRemoveClient
         removeUSBClientButton.toolTip = model.usb.canRemoveClient
-            ? String(localized: "Remove the app Launchpad installed to connect machines to this Mac")
-            : String(localized: "Disconnect every machine from this Mac first")
+            ? String(localized: "Remove the app Launchpad installed to connect machines over USB")
+            : String(localized: "Disconnect USB on every machine first")
     }
 
     // MARK: - Library

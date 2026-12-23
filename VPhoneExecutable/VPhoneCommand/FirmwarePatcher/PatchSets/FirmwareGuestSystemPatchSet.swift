@@ -397,10 +397,10 @@ public enum FirmwareGuestSystemPatchSet {
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSSkipBuddy,
-                title: "visionOS skip headset onboarding",
-                summary: "Installs a System policy for a one-shot UID 501 helper to set only the native ForceNoBuddy debug preference on Data and skip headset onboarding UI. Does not alter activation or account data, but its early return skips the UI-need checks; it does not mark enrollment complete. Journals and restores only the original key.",
+                title: "visionOS desktop preferences",
+                summary: "Installs a System policy for a one-shot UID 501 helper that sets two native preferences on Data at boot: ForceNoBuddy, which skips the headset setup a VM cannot draw, and the headset camera plug-in in userexperiencemanagerd's PluginDenyList. SurfBoard shows its Home View only with both. Does not alter activation or account data and does not mark enrollment complete. Journals and restores only these keys.",
                 target: .guestFile(path: visionOSSkipBuddyMarker),
-                applicability: VPhonePatchApplicability(iOSBase: .release(major: 26, minor: 4), cloudOS: .release(major: 26, minor: 4)),
+                applicability: visionOSDisplayServices,
             ),
             VPhonePatchDeclaration(
                 identifier: visionOSEnvironmentIPC,
@@ -473,8 +473,8 @@ public enum FirmwareGuestSystemPatchSet {
             ),
             VPhonePatchDeclaration(
                 identifier: homePodCryptexClass,
-                title: "HomePod Cryptex product class",
-                summary: "Sets the research kernel's Cryptex product class to the native tvOS/HomePod value so signed tvOS developer images pass Image4 equality validation. Changes only /product/cryptex1-product-class; preserves the global product token.",
+                title: "Native Cryptex product class",
+                summary: "Sets the research kernel's Cryptex product class to the native tvOS/HomePod or visionOS value so signed developer images pass Image4 equality validation. Changes only /product/cryptex1-product-class; preserves the global product token.",
                 target: .prebootDeviceTree,
                 applicability: ios27,
             ),
@@ -536,8 +536,8 @@ public enum FirmwareGuestSystemPatchSet {
             ),
             VPhonePatchDeclaration(
                 identifier: homePodCryptexStaging,
-                title: "HomePod developer image staging",
-                summary: "Lets HomePod 27 cryptexd stage and activate developer images on the research guest: accepts unsupported protection classes, uses until-reboot DDI lifetime, and tolerates the research SEP's unavailable digest storage only for the verified DDI. Retains Apple personalization, signature, root-hash and trust-cache checks.",
+                title: "Developer image staging",
+                summary: "Lets HomePod 27, Apple TV 4K and Vision Pro cryptexd stage and activate developer images on the research guest: accepts unsupported protection classes, uses until-reboot DDI lifetime, and tolerates the research SEP's unavailable digest storage only for the verified DDI. Retains Apple personalization, signature, root-hash and trust-cache checks.",
                 target: .guestExecutable(path: "/usr/libexec/cryptexd"),
                 applicability: ios27,
             ),

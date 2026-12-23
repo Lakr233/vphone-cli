@@ -4,7 +4,7 @@ import VPhoneInterfaceKit
 /// The inspector for an import's row: what is being imported, how far it has
 /// got, and a way to stop it.
 final class VPhoneLaunchpadImportInspectorView: NSView {
-    private let state = VPhoneLaunchpadMachineStateView(namesActivity: true)
+    private let state = VPhoneLaunchpadMachineStateRow()
     private let archive = VPhoneFormRow.value(String(localized: "Archive"))
     private let location = VPhoneFormRow.value(String(localized: "Location"))
     private let summary: VPhoneFormSection
@@ -12,7 +12,7 @@ final class VPhoneLaunchpadImportInspectorView: NSView {
 
     init(model: VPhoneLaunchpadModel, item: VPhoneLaunchpadMachineLibrary.Import) {
         self.item = item
-        summary = VPhoneFormSection([VPhoneFormRow(String(localized: "State"), state), archive, location])
+        summary = VPhoneFormSection([state.row, archive, location])
         super.init(frame: .zero)
         stopButton.hasDestructiveAction = true
         stopButton.onPress = { [weak self, model] in
@@ -22,7 +22,7 @@ final class VPhoneLaunchpadImportInspectorView: NSView {
         }
         let stop = VPhoneFormSection(
             [VPhoneFormRow(content: VPhoneStackView.horizontal([stopButton, VPhoneSpacer()]))],
-            footer: String(localized: "The machine appears in the list once its files are unpacked and checked. Stopping removes what was unpacked."),
+            footer: String(localized: "Stopping removes what was unpacked."),
         )
         embed(VPhoneFormView([summary, stop]))
         update()
@@ -39,7 +39,7 @@ final class VPhoneLaunchpadImportInspectorView: NSView {
 
     private func update() {
         summary.header = item.name
-        state.show(item)
+        state.show(item.state, progress: item.progress)
         archive.value = item.archive.lastPathComponent
         archive.help = VPhoneLaunchpadHostSetup.abbreviated(item.archive)
         location.value = VPhoneLaunchpadHostSetup.abbreviated(URL(fileURLWithPath: item.libraryRoot, isDirectory: true))

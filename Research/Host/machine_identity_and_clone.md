@@ -149,6 +149,9 @@ space is in [disk space](disk_space.md).
   then `idevicepair pair` worked. Copying the host's pair record
   (`/var/db/lockdown/<old UDID>.plist`) to the new UDID might skip the
   prompt; it needs root, so a Launchpad helper verb, and was not tried.
+  The records of tools that use the machine's own usbmuxd (`PairRecords`) are
+  not cloned either: the copy's Data volume still trusts their keys, so with
+  them it would hand out access to the source.
 - A plain clone keeps the source's ECID and MAC, so it has the same UDID and
   competes for the same DHCP lease if both run: it is a backup, not a second
   machine.

@@ -150,9 +150,7 @@
 			<string>devicetree-exp-board_target_type</string>
 			<string>llb-exp-nvram_scrub_bypass</string>
 			<string>preboot-exp-ios16_ephemeral_storage</string>
-			<string>preboot-exp-visionos_virtual_product</string>
 			<string>preboot-homepod-exp-audio_product</string>
-			<string>preboot-homepod-exp-cryptex_class</string>
 			<string>system-apps-cfw-attitude</string>
 			<string>system-apps-cfw-cellular</string>
 			<string>system-apps-cfw-memory_warning</string>
@@ -171,7 +169,6 @@
 			<string>system-breadboard-exp-home_gesture</string>
 			<string>system-campo-cfw-entitlements</string>
 			<string>system-cibarcode-cfw-arm64e_x1</string>
-			<string>system-cryptexd-exp-homepod_staging</string>
 			<string>system-debugserver-cfw-install</string>
 			<string>system-diskimagesiod-cfw-is_mount_complete</string>
 			<string>system-dyld-boot-arm64e_x1_bootstrap</string>
@@ -242,14 +239,9 @@
 			<string>system-launchd-boot-arm64e_x1_bootstrap</string>
 			<string>system-launchd-boot-jetsam_panic_guard_bypass</string>
 			<string>system-launchd-exp-ios16_mach_ports</string>
-			<string>system-launchd-exp-visionos_hmd_presentable_ipc</string>
-			<string>system-launchd-exp-visionos_hmd_properties_ipc</string>
-			<string>system-launchd-exp-visionos_hmd_system_setter_ipc</string>
-			<string>system-launchd-exp-visionos_uxm_ipc</string>
 			<string>system-launchd-exp-visionos_wakeboard_system_ipc</string>
 			<string>system-launchd-exp-visionos_environment_ipc</string>
 			<string>system-featureflags-exp-visionos_environments</string>
-			<string>system-datamigrator-exp-visionos_windowless_progress</string>
 			<string>system-wakeboard-exp-visionos_frame_pacing</string>
 			<string>system-bluetoothd-exp-hci_transport</string>
 			<string>system-launchdaemons-boot-environment</string>
@@ -262,7 +254,6 @@
 			<string>system-paravirt_gpu-cfw-primitive_restart</string>
 			<string>system-preferences-cfw-followup_groups</string>
 			<string>system-preferences-exp-root_rows</string>
-			<string>system-preferences-exp-visionos_skip_buddy</string>
 			<string>system-remotepairingdeviced-cfw-local_connections</string>
 			<string>system-setup-exp-deferred_focus</string>
 			<string>system-setupbackground-exp-pineboard_lookup</string>
@@ -298,7 +289,7 @@
 		</array>
 	</dict>
 	<key>Summary</key>
-	<string>Experimental visionOS restore with its donor board identity, the PCC boot chain, paravirtual GPU and application management. Native UI adapters are independent opt-in experiments; physical headset hardware is not emulated.</string>
+	<string>Experimental visionOS restore with its donor board identity, the PCC boot chain, paravirtual GPU, desktop and application management. Setup is skipped; physical headset hardware is not emulated.</string>
 	<key>Title</key>
 	<string>visionOS (research)</string>
 </dict>

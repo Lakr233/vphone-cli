@@ -29,6 +29,9 @@ The service uses `PGDetachBufferResource` and `PGDetachHeapResource` instead. Th
 keep the buffer, call `detachBacking` on the discard and
 `replaceBackingWithRanges:readOnly:` on the next use, so its textures follow.
 
+Without the fix, two signed code pages were caught when they changed. Both lay in a
+mapping that the guest had already unmapped. One then held an image mask, the other zeros.
+
 ## Which macOS uses which
 
 | macOS | Tasks of guest processes |
@@ -54,6 +57,30 @@ handled there and no longer inside `vphone-hv`.
 
 Without the service, the guest's graphics stay in our process, as before, and the
 log says once per start: `[PG] WARNING: macOS … has no graphics service`.
+
+The service costs frames. While apps were started without a pause on an M1 with 8 GB, the
+guest drew 48 frames per second with it and 63 without. On a second one it was 32 with the
+service, 46 without and 45 with the detach patch below.
+
+## Alternative: detach in our process
+
+Commit dcc9aefa, in the history of #1212, keeps the graphics in our process and makes the
+framework pick its detaching resources there. `vphone_hv_gpu_detach.m` adds the method that
+`PGLocalTask` lacks for this, `addressRangesForVirtualPage:length:readOnly:`, and answers yes
+to `supportsResourceDetachBacking`, `supportsBufferWithAddressRanges` and
+`supportsHeapWithAddressRanges`. The method reads the host addresses from the page table of
+the task. The note in that commit has the details.
+
+In ten rounds of 4 minutes the guest did not panic. `atc` crashed in two of them, which also
+happened once with the service. The patch was dropped because it depends on private classes,
+signatures and variables of the framework, and because guest commands and shaders stay in
+`vphone-hv`. To pick it up again:
+
+- `detachBacking` fails while the GPU still uses the memory, and the framework ignores that.
+  The commit repeats it on a discard. Deleting a resource needs the same.
+- The visitor of `visitPagesInRange:length:visitor:` returns `BOOL` and stops on `NO`. The
+  commit declares it as `void`.
+- The patch is only needed once the framework makes a task for a guest process in our process.
 
 ## Limits
 

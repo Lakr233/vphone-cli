@@ -3,8 +3,8 @@
 // After cryptexd's native signature lock succeeds, the research SEP cannot
 // store the manifest digest and the DDI would be unmounted again. Both shims
 // that load into cryptexd drop exactly that error and nothing else:
-// CryptexStagingFix on HomePod and DeviceHubFix on iPhone. Tested by
-// Tests/CryptexStagingTests.c.
+// CryptexStagingFix on HomePod, Apple TV 4K and Vision Pro, and DeviceHubFix on
+// iPhone. Tested by Tests/CryptexStagingTests.c.
 #pragma once
 
 #include <CoreFoundation/CoreFoundation.h>

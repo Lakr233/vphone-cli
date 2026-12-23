@@ -260,7 +260,6 @@ struct vphone_pci_bus {
     pthread_mutex_t quiesce_lock;
     pthread_cond_t  quiesce_cv;
     uint8_t *guest_ram; uint64_t dram_base, dram_size;
-    int ram_fd;
     uint8_t *ram_shared;
     vphone_msi_fn msi_cb; void *msi_ctx;
     _Atomic uint64_t r_cnt, w_cnt, msi_cnt, fb_cnt;
@@ -296,9 +295,17 @@ void  vphone_pci_int_blkio_close(struct vphone_pci_blkio *b);
 void  vphone_pci_int_blk_measure(vphone_pci_dev_t *dev, const vq_chain_t *ch, uint64_t t_pop, uint8_t status, uint32_t depth);
 
 /* VirtIO-vsock & VirtIO-net backend entrypoints (vphone_hv_pci_net.c) */
-void vphone_pci_int_vsock_close_conn_locked(vsock_conn_t *c);
+typedef struct {
+    bool requesting;
+    uint32_t peer_port, local_port, tx_cnt, peer_fwd_cnt, peer_buf_alloc;
+    uint32_t credit_requests, piggyback_updates;
+} vsock_credit_log_t;
+bool vphone_pci_int_vsock_close_conn_locked(vsock_conn_t *c, vsock_credit_log_t *log_out);
+void vphone_pci_int_vsock_log_flush(const vsock_credit_log_t *logs, uint32_t count);
 void vphone_pci_int_vsock_wakeup_worker(vphone_pci_dev_t *dev);
-void vphone_pci_int_vsock_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t *irqs, uint32_t *nirq, uint32_t max_irqs);
+void vphone_pci_int_vsock_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t *irqs, uint32_t *nirq,
+                                           uint32_t max_irqs, vsock_credit_log_t *logs, uint32_t *nlog,
+                                           uint32_t max_logs);
 void vphone_pci_int_net_wakeup_worker(vphone_pci_dev_t *dev);
 void vphone_pci_int_net_handle_tx_locked(vphone_pci_dev_t *dev, pending_irq_t *irq);
 

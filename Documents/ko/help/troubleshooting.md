@@ -30,6 +30,24 @@ vphone-cli vm launch <name>
 
 커널 패치 `kernel-boot-thread_guard_violation`은 치명적인 Mach 포트 가드 전달을 막습니다. 이 패치는 iOS 16, 17 또는 18 기반에서만 적용됩니다. iOS 18 기반은 부팅하는 데 이 패치가 필요하며, 그곳에서는 모든 프리셋이 이를 켭니다. 다른 기반에서는 선택할 수 없으므로, 26.x 기반에서 이 가드에 걸리는 앱은 여전히 종료됩니다. [이슈 #291](https://github.com/Lakr233/vphone-cli/issues/291)을 참고하세요.
 
+## iOS 27.3에서 가상 머신 창이 계속 검게 보임
+
+`VPhone.bundle` 3.2.2 이하는 기본 조합인 cloudOS 27.2에서 iOS 27.3을 표시하지 못합니다. 게스트는 실행 중이며 게스트의 스크린샷에는 화면이 나타납니다. 3.3.0에서 수정되었습니다. 기존 머신은 데이터를 그대로 유지하며 다시 만들 필요가 없습니다. 업데이트에는 약 30초가 걸리고 디스크 여유 공간 10GB가 필요합니다.
+
+Launchpad에서는 **Update guest environment**(게스트 환경 업데이트)를 켠 상태로 [머신을 새 버전으로 옮기세요](../get-started/downloads.md#머신을-새-시리즈로-옮기기). 머신이 이미 새 버전을 사용 중이면 머신을 정지하고 메뉴에서 **Update Guest Environment**(게스트 환경 업데이트)를 선택하세요.
+
+터미널에서는 새 번들의 `vphone-cli`를 사용합니다.
+
+```sh
+vphone-cli vm stop myphone
+vphone-cli cfw update-environment myphone
+vphone-cli vm launch myphone
+```
+
+## Mac의 키보드가 게스트에서 반응하지 않음
+
+`VPhone.bundle` 3.0부터 3.2.2까지는 모든 키 입력이 사라졌습니다. 위의 방법으로 기존 머신을 3.3.0으로 업데이트하세요. 그래도 반응이 없으면 **기기 > 입력 > 하드웨어 키보드 사용**이 켜져 있는지 확인하세요.
+
 ## 복원 또는 첫 부팅 실패
 
 - 수동 흐름에서는 `restore`가 끝날 때까지 가상 머신을 DFU 상태로 유지하세요.

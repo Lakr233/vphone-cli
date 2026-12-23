@@ -65,14 +65,15 @@ Nothing is addressed by a fixed offset. The shim finds each site by
 instruction shape in `__TEXT,__text` and `__TEXT,__cstring`, and does nothing
 unless every step matches exactly once.
 
-1. The cstring `BTVirtualTransportRegisterCBs\n` (24A446: `0x100a370a5`; 24A94425: `0x100a24da5`).
+1. The cstring `BTVirtualTransportRegisterCBs\n` (24A446: `0x100a370a5`;
+   24A94425: `0x100a24da5`; 23G90: `0x100984385`).
 2. The `adrp`/`add` pair that resolves to it; walk back at most 8 words to a
    `pacibsp`, `pacibsppc` (`0xdac1a7fe`), or `pacnbibsppc` (`0xdac187fe`)
    prologue. That is RegisterCBs (24A446: `0x1003c42a0`; 24A94425:
-   `0x1003bcf40`).
+   `0x1003bcf40`; 23G90: `0x1002ef7ac`).
 3. In its first 64 words, `adrp xA; str xR, [xA, #off]` pairs with five targets
    `S, S+8, ... S+32`. `S` is the slots address (24A446: `0x100c38328`;
-   24A94425: `0x100c30328`).
+   24A94425: `0x100c30328`; 23G90: `0x100b56960`).
 4. Unlock: a function starting with one of those prologues whose first 8 words
    (before any subsequent prologue) start the run `adrp xA; ldr wB, [xA, #c];
    subs wB, wB, #1; str wB, [xA, #c]; b.eq; adrp x0; add x0, x0, #m`. This gives
@@ -82,15 +83,34 @@ unless every step matches exactly once.
    with the same counter and mutex (24A446: `0x100003a30`; 24A94425:
    `0x100003a30`).
 
+On iOS 26 builds where the counter-based matchers do not match, a fallback runs
+directly against `pthread_mutex_lock` / `pthread_mutex_unlock` without a
+counter:
+
+- Unlock: `bl; mov xR, x0` (R != 0); `adrp x0; add x0, x0, #m; bl
+  <pthread_mutex_unlock>; cbz wR` (23G90: `0x10000bac0`, unlock call stub
+  `0x10086c5e4`).
+- Lock: `adrp x0; add x0, x0, #m; bl <pthread_mutex_lock>; bl` with the same
+  mutex `m` (23G90: `0x100003930`, lock call stub `0x10086c5c4`).
+
 24A446 (`arm64e`) results: slots `0x100c38328`, lock `0x100003a30`, unlock
-`0x100010fe8`, mutex `0x100c25bf8`, counter `0x100c25c38`.
+`0x100010fe8`, mutex `0x100c25bf8`, counter `0x100c25c38`, lock call
+`0x10090b990`.
 24A94425 (`arm64e.x1`) results: slots `0x100c30328`, lock `0x100003a30`, unlock
-`0x100010f84`, mutex `0x100c1dbf8`, counter `0x100c1dc38`. Accepting `pacibsppc`
+`0x100010f84`, mutex `0x100c1dbf8`, counter `0x100c1dc38`, lock call
+`0x1008f9684`.
+23G90 (`arm64e`, iOS 26.6.2) results: slots `0x100b56960`, lock `0x100003930`,
+unlock `0x10000bac0`, mutex `0x100b46150`, lock call `0x10086c5c4`, unlock call
+`0x10086c5e4`. Accepting `pacibsppc`
 and `pacnbibsppc` is required both on native X1 hosts and on non-X1 hosts where
 `libvphonebthci.dylib`'s constructor inspects `bluetoothd`'s `__TEXT,__text`
-before lazy X1 exception lowering executes any of those three functions. The
-lock and unlock pointers are called as function pointers, so they are signed
-with a zero discriminator before use.
+before lazy X1 exception lowering executes any of those three functions. Before
+installing callbacks, `libvphonebthci.dylib` decodes the matched call stubs
+(`__TEXT,__auth_stubs` or `__TEXT,__stubs` to their GOT slot) and verifies
+they resolve to `pthread_mutex_lock` (and `pthread_mutex_unlock` on the iOS 26
+path), staying inert on unexpected builds. The lock and unlock pointers are
+called as function pointers, so they are signed with a zero discriminator
+before use.
 
 ## USB transport
 

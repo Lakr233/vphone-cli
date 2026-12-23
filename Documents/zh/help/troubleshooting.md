@@ -30,6 +30,24 @@ vphone-cli vm launch <name>
 
 内核补丁 `kernel-boot-thread_guard_violation` 会阻止致命的 Mach 端口守卫投递。它只适用于 iOS 16、17 或 18 基础系统；iOS 18 基础系统需要它才能启动，所有预设都会在这类系统上开启它。其他基础系统无法选择这个补丁，因此在 26.x 基础系统上触发这个守卫的 App 仍会退出。见 [issue #291](https://github.com/Lakr233/vphone-cli/issues/291)。
 
+## iOS 27.3 的虚拟机窗口一直是黑的
+
+`VPhone.bundle` 3.2.2 及更早版本无法显示 cloudOS 27.2（默认组合）上的 iOS 27.3。客户机在正常运行，它的截图里也有画面。3.3.0 修复了这个问题。已有的虚拟机会保留数据，不需要重新创建。更新大约需要 30 秒和 10 GB 可用磁盘空间。
+
+在 Launchpad 中，[把虚拟机迁移到新版本](../get-started/downloads.md#把虚拟机迁移到新系列)，并保持 **Update guest environment**（更新客户机环境）打开。如果虚拟机已经在使用新版本，请停止它，然后在菜单中选择 **Update Guest Environment**（更新客户机环境）。
+
+在终端中，使用新 bundle 里的 `vphone-cli`：
+
+```sh
+vphone-cli vm stop myphone
+vphone-cli cfw update-environment myphone
+vphone-cli vm launch myphone
+```
+
+## Mac 的键盘在客户机中没有反应
+
+`VPhone.bundle` 3.0 到 3.2.2 会丢失所有按键。请按上面的方法把已有的虚拟机更新到 3.3.0。如果键盘仍然没有反应，请确认 **设备 > 输入 > 使用硬件键盘** 已打开。
+
 ## 恢复或首次启动失败
 
 - 在手动流程中，让虚拟机保持在 DFU 模式，直到 `restore` 退出。

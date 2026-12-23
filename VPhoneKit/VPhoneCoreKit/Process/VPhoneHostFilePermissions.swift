@@ -11,11 +11,13 @@ public enum VPhoneHostFilePermissions {
     /// The walk is descriptor relative (see `walkTree`), so a hard link to a
     /// host file or a directory swapped for a symlink mid-walk is never
     /// widened. When running as root, entries owned by a third account are
-    /// skipped: root must never widen a file its invoking user could not.
+    /// skipped: root must never widen a file its invoking user could not. A
+    /// machine's pair records are private keys and keep their mode.
     public static func makeAccessible(at url: URL) throws {
         let owners = permittedOwners()
         try walkTree(
             at: url,
+            skipping: VPhoneBundle.pairRecordsDirectoryName,
             admits: { metadata in owners.map { $0.contains(metadata.st_uid) } ?? true },
             visit: { descriptor, metadata in
                 guard needsModeChange(metadata) else { return }
@@ -108,9 +110,11 @@ public enum VPhoneHostFilePermissions {
     /// when it is a directory or a regular file with a single link, sits on
     /// the root's device, is admitted by `admits`, and the descriptor opened
     /// for it is the inode `fstatat` described. Anything else is skipped and
-    /// not descended into. A root that is a symlink or missing is ignored.
+    /// not descended into, and so is any entry below the root named `skipped`.
+    /// A root that is a symlink or missing is ignored.
     static func walkTree(
         at url: URL,
+        skipping skipped: String? = nil,
         admits: (stat) -> Bool,
         visit: (Int32, stat) throws -> Void,
     ) throws {
@@ -126,7 +130,7 @@ public enum VPhoneHostFilePermissions {
         guard fstat(descriptor, &metadata) == 0 else { throw currentError() }
         guard isWalkable(metadata, device: metadata.st_dev), admits(metadata) else { return }
         if metadata.st_mode & S_IFMT == S_IFDIR {
-            try walkChildren(of: descriptor, device: metadata.st_dev, admits: admits, visit: visit)
+            try walkChildren(of: descriptor, device: metadata.st_dev, skipping: skipped, admits: admits, visit: visit)
         }
         try visit(descriptor, metadata)
     }
@@ -134,6 +138,7 @@ public enum VPhoneHostFilePermissions {
     private static func walkChildren(
         of directory: Int32,
         device: dev_t,
+        skipping skipped: String?,
         admits: (stat) -> Bool,
         visit: (Int32, stat) throws -> Void,
     ) throws {
@@ -161,7 +166,10 @@ public enum VPhoneHostFilePermissions {
             if name == [0x2E, 0] || name == [0x2E, 0x2E, 0] {
                 continue
             }
-            try walkChild(named: name, in: directory, device: device, admits: admits, visit: visit)
+            if let skipped, strcmp(name, skipped) == 0 {
+                continue
+            }
+            try walkChild(named: name, in: directory, device: device, skipping: skipped, admits: admits, visit: visit)
         }
     }
 
@@ -169,6 +177,7 @@ public enum VPhoneHostFilePermissions {
         named name: [CChar],
         in directory: Int32,
         device: dev_t,
+        skipping skipped: String?,
         admits: (stat) -> Bool,
         visit: (Int32, stat) throws -> Void,
     ) throws {
@@ -199,7 +208,7 @@ public enum VPhoneHostFilePermissions {
               isWalkable(opened, device: device), admits(opened)
         else { return }
         if isDirectory {
-            try walkChildren(of: child, device: device, admits: admits, visit: visit)
+            try walkChildren(of: child, device: device, skipping: skipped, admits: admits, visit: visit)
         }
         try visit(child, opened)
     }

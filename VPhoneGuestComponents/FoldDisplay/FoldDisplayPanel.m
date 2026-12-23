@@ -298,7 +298,7 @@ void vpInstallSharedPanel(void) {
 // app's icon, a black frame going home, and ghosting glass.
 //
 // The layer hosts backboardd's context that shows the page the inner display
-// last finished (FoldDisplayInnerPages.m), so the panel shows each frame the
+// last finished (FoldDisplayPages.m), so the panel shows each frame the
 // inner display draws, and only those. Where backboardd publishes no context,
 // SpringBoard has the render server draw the inner display into a surface of
 // its own on every primary frame (CARenderServerRenderDisplay), a second full

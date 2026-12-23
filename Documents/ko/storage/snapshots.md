@@ -47,6 +47,27 @@ vphone-cli vm snapshot delete myphone clean
 - `config.plist`: 기기 식별 정보, CPU, 메모리, 네트워크 등의 설정. 언제든 `vm config`로 변경할 수 있으며, 되돌리기는 이를 취소하지 않습니다.
 - 패치 선택(`PatchSelection.plist`), 복원 트리, `FirmwareOriginals/`, ROM. 이들은 게스트 상태가 아니라 Mac에 있는 입력입니다.
 - `launchpad.json`. Launchpad는 자체 사본을 스냅샷 폴더에 저장하고 직접 되돌려 놓습니다. CLI는 스냅샷 폴더에 있는 추가 파일을 건드리지 않으며, 스냅샷과 함께 삭제합니다.
+- `PairRecords/`: `idevicepair`, `ideviceinstaller` 등 libimobiledevice 도구와의 페어링 기록. 페어링하기 전의 스냅샷으로 되돌리면 이 도구들이 `Invalid HostID`를 표시합니다. `idevicepair pair`를 실행해 다시 페어링하세요.
+
+## 웜 스냅샷
+
+웜 스냅샷에는 실행 중인 게스트의 메모리도 포함됩니다. 불러오면 게스트가 새로 부팅하지 않고 저장한 시점부터 이어서 동작합니다. 머신의 [제어 소켓](../machines/create-and-run.md#제어-소켓)을 통해 머신 폴더 밖의 별도 폴더에 저장하고, 머신이 중지된 상태에서 불러옵니다:
+
+```sh
+printf '%s\n' '{"t":"snapshot.save","path":"/Users/me/States/myphone","exit":true}' | nc -U ~/.vphone/machines/myphone/vphone.sock
+vphone-cli boot --config ~/.vphone/machines/myphone/config.plist --snapshot-load /Users/me/States/myphone
+```
+
+> [!WARNING]
+> 불러오면 머신의 디스크, `SEPStorage`, `nvram.bin`이 저장한 시점으로 되돌아갑니다. 그 이후 게스트가 기록한 내용은 모두 사라지며, 미리 확인을 요청하지 않습니다. 보관하려면 불러오기 전에 `vphone-cli vm snapshot create`를 실행하세요.
+
+- `"exit":true`를 지정하면 저장한 뒤 VM이 종료됩니다. 지정하지 않으면 게스트가 계속 실행됩니다.
+- 폴더는 아직 없어야 하고 상위 폴더는 있어야 합니다. `"overwrite":true`를 지정하면 해당 경로에 있는 기존 웜 스냅샷을 대체합니다.
+- 불러온 뒤에도 웜 스냅샷은 남아 있으므로 다시 불러올 수 있습니다.
+- `vm launch`와 Launchpad는 웜 스냅샷을 사용하지 않습니다. 항상 머신의 현재 디스크에서 게스트를 시작합니다.
+- `vm snapshot` 목록에는 표시되지 않으며, 머신을 삭제해도 남습니다. 필요 없으면 폴더를 직접 삭제하세요.
+
+웜 스냅샷은 저장할 때와 같은 macOS 빌드에서, CPU 기능이 같고 머신의 CPU 수, 메모리, 화면이 바뀌지 않은 경우에만 불러올 수 있습니다. 그렇지 않으면 거부되며 머신은 그대로 유지됩니다. 이후 버전의 `VPhone.bundle`에서도 거부될 수 있습니다. macOS를 업데이트하면 이전 웜 스냅샷은 사용할 수 없으므로, 보관할 상태에는 `vm snapshot`을 사용하세요.
 
 ## 디스크 공간
 

@@ -213,9 +213,14 @@ enum VPhonePCCGPURecovery {
             container.hasPrefix("disk")
         else { throw Error.toolFailed("diskutil", "could not find the restored system volume. Try again.") }
 
-        let mount = restoreDirectory.deletingLastPathComponent()
-            .appending(path: ".pcc-system-\(UUID().uuidString)")
-        try fm.createDirectory(at: mount, withIntermediateDirectories: false)
+        var template = Array("/private/var/tmp/vphone-pcc-system.XXXXXXXX".utf8CString)
+        let mountPath = template.withUnsafeMutableBufferPointer { buffer in
+            mkdtemp(buffer.baseAddress!).map { String(cString: $0) }
+        }
+        guard let mountPath else {
+            throw Error.toolFailed("mkdtemp", "could not create PCC mount directory: \(String(cString: strerror(errno)))")
+        }
+        let mount = URL(fileURLWithPath: mountPath, isDirectory: true)
         mountToClean = mount
         var mounted = false
         defer {
@@ -225,7 +230,7 @@ enum VPhonePCCGPURecovery {
         }
         mounted = true
         try run("/usr/sbin/diskutil", [
-            "mount", "-readOnly", "-mountOptions", "nobrowse", "-mountPoint", mount.path, "\(container)s1",
+            "mount", "-readOnly", "-mountOptions", "nosuid,nodev,noowners,nobrowse", "-mountPoint", mount.path, "\(container)s1",
         ])
 
         if gpuDriver {

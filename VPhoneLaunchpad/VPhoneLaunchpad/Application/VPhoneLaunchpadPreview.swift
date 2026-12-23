@@ -18,6 +18,13 @@
         /// The pages New Machine and machine settings open on.
         static var newMachinePage = VPhoneLaunchpadNewMachineController.Page.basic
         static var machineSettingsPage = VPhoneLaunchpadMachineSettingsController.Page.general
+        /// What reading a machine's patches does.
+        enum PatchReading {
+            case done, loading
+            case failed(String)
+        }
+
+        static var patchReading = PatchReading.done
         /// The patch choice New Machine opens with.
         static var newMachinePatches = VPhoneLaunchpadPatchSelection()
 
@@ -232,7 +239,7 @@
                 }
             }
             model.machines.actionError = VPhoneLaunchpadError(
-                String(localized: "Unable to Connect \(machine.name) to This Mac"),
+                String(localized: "Unable to Connect \(machine.name) over USB"),
                 detail: String(localized: "macOS did not recognize the machine in time. Try again."),
             )
             await shot("18d-usb-connect-failed", suffix)
@@ -323,10 +330,13 @@
 
         // MARK: - Mock data
 
+        /// This Launchpad's own series, so it can run every one of them.
+        private static let series = VPhoneLaunchpadNames.bundleSeries.map { "\($0.major).\($0.minor)" } ?? "0.0"
+
         static let releases: [VPhoneLaunchpadRelease] = [
-            release("2.0.2", "2026-09-25T09:10:00Z", "4be1f0c29a7d6e3b58c0a1d2e9f47b6c3d5a8e1f02b9c7d4e6a3f5b8c1d0e2a9", 16_170_112),
-            release("2.0.1", "2026-09-25T03:53:35Z", "98daa4d0b00a6188f87c698e73018d497ca34396f31f95e9e872dd93e488322f", 16_162_877),
-            release("2.0.0", "2026-09-24T19:56:17Z", "d57fd532e308dcc6901ec0d58e3a226da5e1a5ec022c2b2b3572894954f167b3", 16_160_944),
+            release("\(series).2", "2026-09-25T09:10:00Z", "4be1f0c29a7d6e3b58c0a1d2e9f47b6c3d5a8e1f02b9c7d4e6a3f5b8c1d0e2a9", 16_170_112),
+            release("\(series).1", "2026-09-25T03:53:35Z", "98daa4d0b00a6188f87c698e73018d497ca34396f31f95e9e872dd93e488322f", 16_162_877),
+            release("\(series).0", "2026-09-24T19:56:17Z", "d57fd532e308dcc6901ec0d58e3a226da5e1a5ec022c2b2b3572894954f167b3", 16_160_944),
         ]
 
         private static func release(_ version: String, _ date: String, _ sha256: String, _ size: Int64) -> VPhoneLaunchpadRelease {
@@ -490,9 +500,9 @@
             let json = """
             {"activePreset":"\(active)","blockedPatches":\(blocked),"allowedPatches":[],\(records)
              "presets":[
-               {"identifier":"standard","title":"Standard","summary":"The patches every vphone VM needs to boot custom firmware, with a working display and camera.","patchSets":[]},
-               {"identifier":"experimental","title":"Experimental","summary":"Every patch this bundle declares, including the Frida Stalker relaxations.","patchSets":[]},
-               {"identifier":"minimal","title":"Minimal","summary":"A stock boot chain, kernel and TXM.","patchSets":[]}
+               {"identifier":"standard","title":"Standard","summary":"The patches every vphone VM needs to boot custom firmware, with a working display and camera.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.guest.system"]},
+               {"identifier":"experimental","title":"Experimental","summary":"Every patch this bundle declares, including the Frida Stalker relaxations.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.kernel.frida","com.vphone.patchset.guest.system"]},
+               {"identifier":"minimal","title":"Minimal","summary":"A stock boot chain, kernel and TXM.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.restore.image","com.vphone.patchset.guest.system"]}
              ],
              "features":[
                {"identifier":"userspace-debugging","title":"Userspace debugging","summary":"Binary patches to the kernel and TXM, and a re-signed debugserver, so it attaches to any process in the guest, Apple's daemons and platform binaries included. Developer Mode alone debugs only apps that allow it.","patches":["filesystem-exp-debugserver","kernel-cfw-debugger"],"available":\(minimal)},

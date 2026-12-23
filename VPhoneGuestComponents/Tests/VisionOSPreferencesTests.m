@@ -159,6 +159,38 @@ int main(void) {
         CHECK([NSFileManager.defaultManager fileExistsAtPath:journal.path] && [domain[@"ForceNoBuddy"] isEqual:@YES]);
         CHECK(VPVisionOSBuddyUpdate(NO, journal, domain, setter, ^BOOL { return YES; }, NULL));
         CHECK(domain[@"ForceNoBuddy"] == nil && ![NSFileManager.defaultManager fileExistsAtPath:journal.path]);
+        // The plug-in list: only our entry is added and taken back.
+        for (NSDictionary *test in @[
+            @{@"Before": NSNull.null, @"Applied": @[@"RealityCameraUXMPlugin.plugin"], @"Restored": NSNull.null},
+            @{@"Before": @[], @"Applied": @[@"RealityCameraUXMPlugin.plugin"], @"Restored": @[]},
+            @{@"Before": @[@"Own.plugin"], @"Applied": @[@"Own.plugin", @"RealityCameraUXMPlugin.plugin"],
+              @"Restored": @[@"Own.plugin"]},
+            @{@"Before": @[@"RealityCameraUXMPlugin.plugin"], @"Applied": @[@"RealityCameraUXMPlugin.plugin"],
+              @"Restored": @[@"RealityCameraUXMPlugin.plugin"]},
+        ]) {
+            [domain removeAllObjects];
+            if (test[@"Before"] != NSNull.null) domain[@"PluginDenyList"] = test[@"Before"];
+            for (int run = 0; run < 2; run++) {
+                CHECK(VPVisionOSPluginDenyUpdate(YES, journal, domain, setter, ^BOOL { return YES; }, NULL));
+                CHECK([domain[@"PluginDenyList"] isEqual:test[@"Applied"]]);
+            }
+            CHECK(VPVisionOSPluginDenyUpdate(NO, journal, domain, setter, ^BOOL { return YES; }, NULL));
+            CHECK([(domain[@"PluginDenyList"] ?: NSNull.null) isEqual:test[@"Restored"]]);
+            CHECK(![NSFileManager.defaultManager fileExistsAtPath:journal.path]);
+        }
+        // An entry that somebody adds later stays.
+        [domain removeAllObjects];
+        CHECK(VPVisionOSPluginDenyUpdate(YES, journal, domain, setter, ^BOOL { return YES; }, NULL));
+        domain[@"PluginDenyList"] = [domain[@"PluginDenyList"] arrayByAddingObject:@"Later.plugin"];
+        CHECK(VPVisionOSPluginDenyUpdate(NO, journal, domain, setter, ^BOOL { return YES; }, NULL));
+        CHECK([domain[@"PluginDenyList"] isEqual:@[@"Later.plugin"]]);
+        for (id invalid in @[@"RealityCameraUXMPlugin.plugin", @[@1], @{}]) {
+            __block BOOL changed = NO;
+            CHECK(!VPVisionOSPluginDenyUpdate(YES, journal, @{@"PluginDenyList": invalid}, ^(NSString *key, id value) {
+                (void)key; (void)value; changed = YES;
+            }, ^BOOL { return YES; }, NULL));
+            CHECK(!changed && ![NSFileManager.defaultManager fileExistsAtPath:journal.path]);
+        }
         CHECK([NSFileManager.defaultManager removeItemAtURL:directory error:NULL]);
         puts("visionOS preference journal tests passed");
         return 0;

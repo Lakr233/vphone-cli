@@ -30,6 +30,24 @@ Click the Home button in the VM window's title bar. The current JB workflow does
 
 The kernel patch `kernel-boot-thread_guard_violation` stops fatal Mach port guard delivery. It applies only on an iOS 16, 17 or 18 base; an iOS 18 base needs it to boot, and every preset turns it on there. Other bases cannot select it, so an app that trips this guard on a 26.x base still exits. See [issue #291](https://github.com/Lakr233/vphone-cli/issues/291).
 
+## The VM window stays black on iOS 27.3
+
+`VPhone.bundle` 3.2.2 and earlier cannot show iOS 27.3 on cloudOS 27.2, the default pairing. The guest runs, and its screenshots show the picture. Version 3.3.0 fixes this. An existing machine keeps its data and does not have to be created again. The update takes about 30 seconds and needs 10 GB of free disk space.
+
+In Launchpad, [move the machine to the new version](../get-started/downloads.md#move-your-machines-to-a-new-series) with **Update guest environment** on. If the machine already runs with it, stop the machine and choose **Update Guest Environment** in its menu.
+
+In Terminal, with the `vphone-cli` of the new bundle:
+
+```sh
+vphone-cli vm stop myphone
+vphone-cli cfw update-environment myphone
+vphone-cli vm launch myphone
+```
+
+## The Mac's keyboard does nothing in the guest
+
+`VPhone.bundle` 3.0 to 3.2.2 lost every key. Update an existing machine to 3.3.0 as described above. If the keyboard still does nothing, check that **Device > Input > Use Hardware Keyboard** is on.
+
 ## Restore or first boot fails
 
 - In a manual flow, keep the VM in DFU until `restore` exits.

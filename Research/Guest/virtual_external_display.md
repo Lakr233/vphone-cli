@@ -8,8 +8,9 @@ The existing FoldDisplay injection prepares two named, disabled, untagged
 `CAWindowServerVirtualDisplay` objects during backboardd display detection,
 before SpringBoard starts. An explicit request enables only the selected slot;
 disconnect disables both without destroying their stable identities.
-Named CADisplay overrides classify the selected display as
-wireless (type 2), external, cloning-capable, at 1x for 1080p and 2x for 4K.
+The window server describes both to every process as wireless displays (type 2,
+so external), at 1x for 1080p and 2x for 4K; see "Every process sees an external
+display" below. backboardd and SpringBoard also take them as cloning-capable.
 The render display receives the runtime-resolved AirPlay connection tag, which
 gives ordinary clients a native `AirPlay` display identity.
 After configuration, SpringBoard refreshes the existing external CADisplay
@@ -29,7 +30,8 @@ existing CARenderServerRenderDisplay/IOSurface mechanism and encodes a JPEG.
 The display component is currently installed only for the Duo, alongside the
 existing FoldDisplay support; other products are outside this prototype.
 
-Device → External Display offers Connect 1080p, Connect 4K, and Disconnect.
+Device → Display → External Display offers Connect 1080p, Connect 4K, and
+Disconnect. Only a Duo's menu has it.
 The host preview window requests one frame at a time, targets the monitor's
 60 Hz refresh, and cannot build a queue of stale frames. Actual presentation
 rate depends on guest rendering, JPEG encoding, transfer, and host decoding;
@@ -116,3 +118,113 @@ and one after reconnect. The 4K native configuration uses 1920x1080 points at
 `.vphone-setup/external-display/final-*` files. The user confirmed visible
 external output. No app source changes, test app, or service untrimming was
 needed for this fix.
+
+## Every process sees an external display (2026-12-23)
+
+Up to 3.3.1 connecting the display on iOS 27.2 aborted `contextstored`, four times
+within 15 seconds, until launchd left it down:
+
+```
+*** Assertion failure in SBSExternalDisplayLayout.m:29
+Invalid parameter not satisfying: [identity isExternal]
+```
+
+The way there: FrontBoard's display source reports the connection to every observer
+in every process. In `contextstored` that is UsageTracking's
+`-[USApplicationUsageMonitor displayMonitor:didConnectIdentity:withConfiguration:]`,
+which asks for the layout of each display that connects. `isExternal` of an
+`FBSDisplayIdentity` is `-[CADisplay isExternal]` at its creation, and that is
+nothing but display type 1 or 2.
+
+A `CAWindowServerVirtualDisplay` is type 3. The overrides of `CADisplay` that made
+ours type 2 were installed in backboardd and SpringBoard only, so the same display
+read differently (iOS 27.2, 4K connected):
+
+| | `displayType` | `isExternal` | `pointScale` |
+|---|---|---|---|
+| SpringBoard, with the overrides | 2 | yes | 2 |
+| vphoned, an ordinary process | 3 | no | 1 |
+
+The overrides of type, scale and `isExternal` are gone. backboardd writes the type
+into the window server's display, as it does for the inner panel
+(`vpPublishRenderDisplay`, `FoldDisplayBackboard.m`), and publishes the scale through
+`-[CADisplay setDisplayProperties:]`, once the render server runs and long before a
+display can be connected. Every client copies both with the display's description. The
+display keeps type 2 while it is disconnected; without a tag FrontBoard does not list
+it. If the type could not be written, a request to connect is refused with a reason.
+
+One override stays, `isCloningSupported` in backboardd and SpringBoard: a method of the
+server's display answers it, not a value that could be written.
+
+QuartzCore 27.2 treats type 2 differently from type 3 in two places: display timings
+can be read, and a mirror of another virtual display in an HDR mode is marked. This
+display is neither a mirror nor HDR.
+
+`make -C VPhoneGuestComponents test-external-display` (part of `test-hinge`) runs the
+component against stand-ins for the window server and asks what a process without the
+component sees; with the code of 3.3.1 it fails.
+
+## The picture of a mirror (2026-12-23)
+
+`display.external.frame`, and with it the window on the Mac, was black whenever no app
+had a scene of its own on the display. iOS did mirror. Read from the display's pages in
+backboardd while `CARenderServerRenderDisplay` returned black for the same moment
+(iOS 27.2, 1080p, Settings in front):
+
+| | `cloneMaster` of the external display | page of the external display | `CARenderServerRenderDisplay` |
+|---|---|---|---|
+| Duo open | `VPhone Duo Inner` | the inner display, in the middle | black |
+| Duo closed | `LCD` | the cover, in the middle | black |
+| an app with an external scene | none | the scene | the scene |
+
+`Server::render_display` draws the contexts that belong to the display it is asked for.
+A mirror has none: the render server copies the other display's finished frame into the
+mirror's page (`VirtualDisplay::clone_update`). The first runs in October showed a picture
+because Broadcasts put a scene of its own there.
+
+backboardd therefore shares the external display's frames the way it shares the inner
+display's (`FoldDisplayPages.m`; how the pages are found is in `iphone_duo_bringup.md`).
+Per size it publishes a context id and the render id of its layer as the states of
+`com.vphone.external-display.<1080p|4K>.context` and `….layer`. backboardd stays registered
+for both names, because notifyd forgets a state with the last registration. vphoned has the
+render server draw that one layer with
+`CARenderServerRenderDisplayLayerWithTransformTimeOffsetAndFlags`: flag 0x10 says that the
+layer is given by its render id, while `CARenderServerRenderLayer` takes a `CALayer` of the
+calling process. Without a published context vphoned draws the display as before. While no
+external display is connected the timers do not run and nothing is published.
+
+`clone_update` is a plain scaled copy, which leaves two things to do:
+
+- It does not turn the picture. The inner display is mounted upright and its interface is
+  drawn turned, so its mirror lay on its side. The turn comes from
+  `-[CAWindowServerDisplay orientation]` of the mirrored display, which backboardd keeps
+  current for the lit display: `landscapeLeft`, `portraitUpsideDown` and `landscapeRight`
+  are one, two and three quarters clockwise (`rot90`, `rot180`, `rot270` in `CADisplay`).
+- It does not clear the page around the picture. Of the three pages in turn, some still
+  showed an app's scene beside the mirror. Only the part with the mirror is shown, with
+  black around it.
+
+While iOS mirrors the inner display its own pages are shown, 2007x2853, instead of the
+760x1080 copy. The cover is not a virtual display and its pages cannot be read, so its
+mirror is the copy.
+
+### Which apps get a scene
+
+Apps built with an SDK before 27 get an external scene from their scene manifest. For an
+app built with the 27 SDK, SpringBoard 27.2 waits for a registered
+`+[UISceneAccessory externalNonInteractiveSceneAccessoryWithConfiguration:]` and mirrors
+until then (`-[SBNonInteractiveDisplayWindowSceneDelegate
+nonInteractiveDisplayController:companionScenesSupportedForHostScene:]`). Checked with
+three builds of one test app: 27 SDK with the manifest only, mirrored; 27 SDK with the
+accessory, a scene; the same app marked as built with SDK 26.0, a scene.
+
+The build with the accessory does not get its scene on every connection. In 25 connections
+made for this (iOS 27.2, 1080p and 4K) it got one 7 times, within the first half second,
+and was mirrored 18 times. A mirror never turned into a scene while it was watched, 40 s
+at the longest. Touching the app or connecting the display again did not settle it. The
+build marked as SDK 26.0 got its scene in 4 of 4. Why is open; one lead is that
+SpringBoard follows the last interacted scene
+(`-[SBNonInteractiveDisplayController lastInteractedSceneProvider:didUpdateLastInteractedScene:]`).
+
+`make -C VPhoneGuestComponents test-external-display` also draws the layers for a scene and
+for mirrors in every turn, over a page with an old picture on it, at both sizes.

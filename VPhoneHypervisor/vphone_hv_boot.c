@@ -34,8 +34,8 @@ static uint32_t        g_ro_seg_cnt = 0U;
 
 bool vphone_hv_boot_handle_ro_write_fault(uint64_t ipa);
 
-static bool prefill_shm_page(int shm_fd, const void *src, uint64_t ram_off) {
-    void *alias = mmap(NULL, VPHONE_PAGE_SZ, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, (off_t)ram_off);
+static bool prefill_shm_page(const void *src, uint64_t ram_off) {
+    void *alias = vphone_hv_ram_map(NULL, VPHONE_PAGE_SZ, ram_off);
     if (alias == MAP_FAILED) return false;
     memcpy(alias, src, VPHONE_PAGE_SZ);
     __asm__ volatile("dsb ishst" ::: "memory");
@@ -98,10 +98,7 @@ static bool map_cached_ro_fd(int fd, uint64_t gpa, uint64_t len) {
     void *m = mmap(vphone_hv_g_ram + ram_off, (size_t)len, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE, fd, 0);
     if (m == MAP_FAILED) {
         free(promoted);
-        if (vphone_hv_g_ram_fd >= 0) {
-            (void)mmap(vphone_hv_g_ram + ram_off, (size_t)len, PROT_READ | PROT_WRITE,
-                       MAP_FIXED | MAP_SHARED, vphone_hv_g_ram_fd, (off_t)ram_off);
-        }
+        (void)vphone_hv_ram_map(vphone_hv_g_ram + ram_off, (size_t)len, ram_off);
         return false;
     }
     sys_icache_invalidate(vphone_hv_g_ram + ram_off, (size_t)len);
@@ -264,13 +261,12 @@ bool vphone_hv_boot_map_dram(void) {
 }
 
 static bool promote_ro_page_locked(ro_cache_seg_t *seg, size_t pidx, uint16_t init_mask) {
-    if (vphone_hv_g_ram_fd < 0) return false;
     uint64_t db = vphone_hv_g_dram_base;
     size_t npages = (size_t)(seg->len / VPHONE_PAGE_SZ);
     uint64_t pa = seg->gpa + (uint64_t)pidx * VPHONE_PAGE_SZ;
     uint64_t ram_off = pa - db;
 
-    if (!prefill_shm_page(vphone_hv_g_ram_fd, vphone_hv_g_ram + ram_off, ram_off)) {
+    if (!prefill_shm_page(vphone_hv_g_ram + ram_off, ram_off)) {
         return false;
     }
 
@@ -288,9 +284,7 @@ static bool promote_ro_page_locked(ro_cache_seg_t *seg, size_t pidx, uint16_t in
         vphone_hv_vcpu_resume_peers_after_remap();
         return false;
     }
-    void *m = mmap(vphone_hv_g_ram + ram_off, VPHONE_PAGE_SZ,
-                   PROT_READ | PROT_WRITE, MAP_FIXED | MAP_SHARED,
-                   vphone_hv_g_ram_fd, (off_t)ram_off);
+    void *m = vphone_hv_ram_map(vphone_hv_g_ram + ram_off, VPHONE_PAGE_SZ, ram_off);
     if (m == MAP_FAILED) {
         if (seg->stage2_mapped) {
             (void)hv_vm_map(vphone_hv_g_ram + (r_start - db), r_start, r_end - r_start,

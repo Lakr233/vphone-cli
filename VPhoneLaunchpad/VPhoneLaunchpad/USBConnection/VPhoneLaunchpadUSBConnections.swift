@@ -79,7 +79,12 @@ final class VPhoneLaunchpadUSBConnections {
     }
 
     func state(of machine: Path) -> State {
-        machines.running().contains(machine) ? states[machine] ?? .unavailable(nil) : .unavailable(nil)
+        guard machines.running().contains(machine) else {
+            // One that is being stopped has its device attached until its
+            // client has ended; see `refresh`.
+            return states[machine] == .connected ? .disconnecting : .unavailable(nil)
+        }
+        return states[machine] ?? .unavailable(nil)
     }
 
     /// Whether something would be left behind by quitting now.
@@ -125,7 +130,7 @@ final class VPhoneLaunchpadUSBConnections {
             if !isClosing, machines.running().contains(machine) {
                 states[machine] = .disconnected
                 machines.report(VPhoneLaunchpadError(
-                    String(localized: "Unable to Connect \(machine.name) to This Mac"),
+                    String(localized: "Unable to Connect \(machine.name) over USB"),
                     detail: VPhoneLaunchpadError.message(for: Self.presented(error)),
                 ))
             } else {
@@ -256,7 +261,7 @@ final class VPhoneLaunchpadUSBConnections {
         states[machine] = .disconnected
         if !isClosing, status != 0, client.lastLine?.hasPrefix("connection lost") != true {
             machines.report(VPhoneLaunchpadError(
-                String(localized: "\(machine.name) Is No Longer Connected to This Mac"),
+                String(localized: "\(machine.name) Is No Longer Connected over USB"),
                 detail: client.lastLine,
             ))
         }

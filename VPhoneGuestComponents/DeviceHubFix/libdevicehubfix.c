@@ -199,7 +199,8 @@ static int vpFcntl(int fd, int command, ...) {
 
 // MARK: - cryptexd: SEP digest storage
 
-// The rule is shared with CryptexStagingFix, which only HomePod guests get.
+// The rule is shared with CryptexStagingFix, which HomePod, Apple TV 4K and
+// Vision Pro guests get instead of this library.
 extern CFErrorRef cryptex_signature_lock_with_sep(void *signature, int infoFD) __attribute__((weak_import));
 
 static CFErrorRef vpSignatureLockWithSEP(void *signature, int infoFD) {

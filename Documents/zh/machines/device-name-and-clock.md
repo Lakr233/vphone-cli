@@ -10,7 +10,7 @@
 vphone-cli vm rename myphone <new-name>
 ```
 
-客户机会把虚拟机的名称作为设备名称显示，包括在 Xcode 的设备列表和 `xcrun devicectl list devices` 中。
+客户机会把虚拟机的名称作为设备名称显示。客户机[接入 Mac](xcode-and-finder.md) 时，访达、Xcode 和 `xcrun devicectl list devices` 也会显示这个名称。
 
 - 无法在客户机内部，或通过访达、Xcode、`idevicename` 重命名设备。这些地方的重命名会报告成功，但实际上什么都不会改变。
 - 运行 `vm rename` 后，访达和 `ideviceinfo` 会在虚拟机启动后立即显示新名称。Xcode 和 `devicectl` 在设备出现时读取名称，可能要到再下一次启动才显示新名称。

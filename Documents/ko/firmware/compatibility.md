@@ -19,7 +19,7 @@ vphone-cli fw catalog
 | --- | --- | --- | --- |
 | PR #486 | `17,3_26.6.2_23G90` | `26.4-23E5207q` | JB 패치, 복원, CFW, 부팅, vphoned ping |
 | PR #486 | `17,3_27.0_24A435` | `26.4-23E5207q` | JB 패치, 복원, CFW, 부팅, vphoned ping |
-| Launchpad CLI | `17,3_27.3_24C69` | `27.2-24B115` | standard 프리셋(2026-12-16): cloudOS 27.2 시드 커널 기반 kernelcache 믹스, 복원, CFW, 초기 설정, 부팅, vphoned; 홈 화면, 설정, Safari 및 SplashBoard `type 16` `.ktx` 읽기 확인(`26.4-23E5207q`에서도 `dyld-boot-iomfb_swapend` 및 `system-backboardd-boot-wirelessperception_lookup`과 함께 확인) |
+| Launchpad CLI | `17,3_27.3_24C69` | `27.2-24B115` | standard 프리셋(2026-12-16): cloudOS 27.2 시드 커널 기반 kernelcache 믹스, 복원, CFW, 초기 설정, 부팅, vphoned; 홈 화면, 설정, Safari 및 SplashBoard `type 16` `.ktx` 읽기를 게스트 스크린샷으로만 확인(`26.4-23E5207q`에서도 `dyld-boot-iomfb_swapend` 및 `system-backboardd-boot-wirelessperception_lookup`과 함께 확인) |
 | Launchpad CLI | `17,3_27.0.1_24A446` | `27.2-24B115` | standard 프리셋(2026-12-01): cloudOS 27.2 시드 커널 기반 kernelcache 믹스, 복원, CFW, 부팅, vphoned; 556개의 type 16 파일 열기 및 SplashBoard 스냅샷 `files.read` 확인; standard 프리셋 전용 |
 | 연구용 보드 | `17,3_26.6_23G71` | `26.6-23G71` | CLI에서 standard 및 Minimal 프리셋, Launchpad에서 standard(2026-10-20): 디바이스 트리와 SEP 변환, kernelcache 믹스, 복원, CFW, 부팅, vphoned ping |
 | 연구용 보드 | `17,3_26.5_23F77` | `26.5-23F75` | CLI에서 standard 프리셋(2026-10-20): 임시 cloudOS 복원으로 얻은 GPU 드라이버, kernelcache 믹스, 복원, CFW, 부팅, vphoned ping |
@@ -65,6 +65,12 @@ iOS 18.1~18.7.2는 해당 릴리스 자체의 cloudOS에서, iPhone XS 계열 IP
 - Launchpad는 이를 iPhone XS Max로 제공합니다.
 
 18.1, 18.5, 18.7.2는 가상 머신에서 확인했으며, 나머지 네 레시피는 아직 부팅해 보지 않았습니다.
+
+### iPhone17,3의 iOS 27.3
+
+iOS 27.3은 각 프레임을 더 큰 구조체로 디스플레이 드라이버에 넘기는데, cloudOS 27.2의 커널은 이를 거부합니다. 그래서 `VPhone.bundle` 3.2.2 이하에서는 게스트 스크린샷에는 화면이 나타나지만 가상 머신 창은 계속 검게 보입니다. 3.3.0은 모든 프레임을 변환합니다. 기존 머신은 게스트 환경만 업데이트하면 되고 데이터는 유지됩니다. [문제 해결](../help/troubleshooting.md#ios-273에서-가상-머신-창이-계속-검게-보임)을 참고하세요.
+
+cloudOS 27.2에서 가상 머신 창에 도달하는 화면으로 확인했습니다(2026-12-23). iOS 27.3.1과 27.4 베타도 같은 구조체를 사용하므로 동작할 것으로 보이지만 아직 실행해 보지 않았습니다.
 
 ### iOS 27.0.1의 iPhone17,3
 

@@ -388,7 +388,7 @@ public enum FirmwarePatchSetCatalog {
         patchSets: bundledReferences,
         selection: .block(
             manualOnlyPatches
-                .subtracting([FirmwareGuestSystemPatchSet.tvOTAUserland, FirmwareGuestSystemPatchSet.tvSetupDisplayLookup, FirmwareGuestSystemPatchSet.tvSetupFocus, FirmwareGuestSystemPatchSet.tvLocalActivation])
+                .subtracting([FirmwareGuestSystemPatchSet.tvOTAUserland, FirmwareGuestSystemPatchSet.tvSetupDisplayLookup, FirmwareGuestSystemPatchSet.tvSetupFocus, FirmwareGuestSystemPatchSet.tvLocalActivation, FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass])
                 .union(tvOSBlockedPatches.subtracting(["system-extensions-boot-gpu_bundle"]).subtracting(tvOS27UserlandPatches)),
         ),
     )
@@ -549,7 +549,11 @@ public enum FirmwarePatchSetCatalog {
         ),
     )
 
-    /// Headless restore baseline. Native UI experiments remain separate choices.
+    /// Restore baseline with the desktop. Without the virtual display product and
+    /// the service lookups the guest never shows a frame, and without the
+    /// onboarding preference SurfBoard starts a setup assistant that a VM cannot
+    /// draw: it holds the Home gesture, refuses app launches and leaves the window
+    /// black.
     /// The headset jobs lose their panic-on-crash policy: polarisd exits at once
     /// on a VM ("Failed to register expert session") and would panic every
     /// freshly created guest at its first boot.
@@ -557,6 +561,11 @@ public enum FirmwarePatchSetCatalog {
         "system-vphoned-boot-install", "system-launchd_cache_loader-boot-unsecure_cache_gate",
         "system-seputil-boot-gigalocker_uuid", "system-gigalocker-boot-rename",
         "system-extensions-boot-gpu_bundle", FirmwareGuestSystemPatchSet.visionOSNonfatalServices,
+        FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass,
+        FirmwareGuestSystemPatchSet.visionOSVirtualProduct, FirmwareGuestSystemPatchSet.visionOSUXMIPC,
+        FirmwareGuestSystemPatchSet.visionOSHMDPropertiesIPC, FirmwareGuestSystemPatchSet.visionOSHMDPresentableIPC,
+        FirmwareGuestSystemPatchSet.visionOSHMDSystemSetterIPC, FirmwareGuestSystemPatchSet.visionOSMigrationProgress,
+        FirmwareGuestSystemPatchSet.visionOSSkipBuddy,
     ]
 
     public static let visionOSDeviceTreePatches: Set<String> = [
@@ -569,7 +578,7 @@ public enum FirmwarePatchSetCatalog {
     public static let visionOSPreset = VPhonePatchPreset(
         identifier: VPhonePatchPreset.visionOSIdentifier,
         title: "visionOS (research)",
-        summary: "Experimental visionOS restore with its donor board identity, the PCC boot chain, paravirtual GPU and application management. Native UI adapters are independent opt-in experiments; physical headset hardware is not emulated.",
+        summary: "Experimental visionOS restore with its donor board identity, the PCC boot chain, paravirtual GPU, desktop and application management. Setup is skipped; physical headset hardware is not emulated.",
         patchSets: bundledReferences,
         selection: .block(
             manualOnlyPatches.subtracting(visionOSGuestPatches)
