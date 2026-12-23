@@ -366,7 +366,7 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
             let workspace = try FirmwarePatchWorkspace(machine: bundle.url, workParent: workParent)
             defer {
                 do { try workspace.remove() }
-                catch { fputs("warning: firmware work files remain at \(workspace.root.path): \(error)\n", stderr) }
+                catch { fputs("warning: firmware work files remain at \(workspace.root.path)\(VPhoneWorkFolderGuard.shared.note): \(error)\n", stderr) }
             }
             try patch(directory: workspace.machine, name: name)
             try workspace.publish()

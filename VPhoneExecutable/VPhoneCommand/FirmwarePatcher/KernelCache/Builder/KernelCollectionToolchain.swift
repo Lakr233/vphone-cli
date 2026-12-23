@@ -190,7 +190,11 @@ struct KernelCollectionToolchain {
         try fm.createDirectory(at: cache, withIntermediateDirectories: true)
         let work = cache.appending(path: ".work-\(UUID().uuidString.prefix(8).lowercased())")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: work) }
+        VPhoneWorkFolderGuard.shared.made(work)
+        defer {
+            try? fm.removeItem(at: work)
+            VPhoneWorkFolderGuard.shared.cleanedUp()
+        }
         let staging = work.appending(path: "toolchain")
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
 
@@ -373,9 +377,11 @@ struct KernelCollectionToolchain {
 
         let mount = work.appending(path: "mnt")
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        try KernelCacheMixer.run(
-            "/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noverify", "-noautoopen", "-mountpoint", mount.path, image.path], log: toolLog,
-        )
+        try VPhoneWorkFolderGuard.shared.attaching(image) {
+            try KernelCacheMixer.run(
+                "/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noverify", "-noautoopen", "-mountpoint", mount.path, image.path], log: toolLog,
+            )
+        }
         defer { try? KernelCacheMixer.run("/usr/bin/hdiutil", ["detach", "-force", mount.path], log: toolLog) }
         let dyld = mount.appending(path: "System/Library/dyld")
         let kmutilURL = mount.appending(path: "usr/bin/kmutil")

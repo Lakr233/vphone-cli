@@ -281,7 +281,7 @@ public enum VPhoneGuestProcesses {
     }
 
     /// Nil for a process that is gone or belongs to another user.
-    private static func arguments(of pid: Int32) -> [String]? {
+    static func arguments(of pid: Int32) -> [String]? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
