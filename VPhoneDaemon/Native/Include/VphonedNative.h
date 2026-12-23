@@ -254,7 +254,7 @@ BOOL vp_accelerometer_set_orientation(NSString * _Nonnull spec);
 /// (degrees, closed 0) and the device orientation it stores (1 portrait … 6
 /// face down, 0 before any), whether they were ever stored, and whether the
 /// provider in backboardd is enumerated and current.
-NSDictionary * _Nonnull vp_hinge_get(void);
+NSDictionary<NSString *, id> * _Nonnull vp_hinge_get(void);
 /// On an iPhone Duo, hand every control Xcode's DeviceHub sends (a decoded
 /// dictionary with `source`, `type` and `value`) to `handler`, on a serial
 /// queue of its own. False on any other device or without the HID API.

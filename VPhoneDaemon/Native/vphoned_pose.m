@@ -167,7 +167,7 @@ static void vp_hinge_tokens_init_locked(void) {
 }
 
 /* The virtual hinge publishes one coherent preference dictionary per update. */
-NSDictionary *vp_hinge_get(void) {
+NSDictionary<NSString *, id> *vp_hinge_get(void) {
     pthread_mutex_lock(&s_hinge_lock);
     if (!vp_devicehub_is_foldable() && !s_hinge_ever_written) {
         pthread_mutex_unlock(&s_hinge_lock);
