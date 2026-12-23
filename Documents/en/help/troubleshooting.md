@@ -48,6 +48,8 @@ Creating a machine, `cfw install` and `cfw update-environment` mount the guest's
 
 ## Xcode or Instruments lists the guest as offline
 
+A guest that is not listed at all has to be attached first; see [Xcode and Finder](../machines/xcode-and-finder.md).
+
 CoreDevice pairs a guest as a wired device, but keeps its tunnel up only while a program holds it. Without the tunnel, `xcrun xctrace list devices` lists the guest under "Devices Offline", and `xctrace record --device <UDID>` waits for the device to boot and gives up after about 30 seconds. Instruments offers to connect only network devices, never a wired one.
 
 Have `vphone-hv` hold the tunnel open while the guest runs:

@@ -87,6 +87,11 @@ int                  vphone_hv_session_snapshot_save(vphone_hv_session_t *s, con
 int                  vphone_hv_last_disk_error(void);
 
 /* Network link */
+/* Offers the guest's USB device to one USB/IP client on this Mac; see vphone_usb_export_start(). */
+bool                 vphone_hv_session_usb_ip_start(vphone_hv_session_t *s, char *err_buf, size_t err_cap);
+void                 vphone_hv_session_usb_ip_stop(vphone_hv_session_t *s);
+void                 vphone_hv_session_usb_ip_status(vphone_hv_session_t *s, bool *out_ready, bool *out_listening,
+                                                     bool *out_attached, uint16_t *out_port);
 int                  vphone_hv_session_set_net_link(vphone_hv_session_t *s, bool up);
 bool                 vphone_hv_session_get_net_link(vphone_hv_session_t *s);
 

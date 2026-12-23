@@ -16,6 +16,7 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | Page | Use it for |
 | --- | --- |
 | [Create and Run](machines/create-and-run.md) | Creating, starting and stopping a VM from Terminal |
+| [Xcode and Finder](machines/xcode-and-finder.md) | Using a running guest in Xcode, Finder and `devicectl` |
 | [Automation API](machines/automation-api.md) | The optional local HTTP and WebSocket interface |
 | [Device Name and Clock](machines/device-name-and-clock.md) | What the guest takes from the VM name and the Mac's clock |
 | [Package Environment](machines/package-environment.md) | Installing and removing a package manager in the guest |

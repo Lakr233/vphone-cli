@@ -116,6 +116,23 @@ extension VPhoneHostAutomationServer {
                 }
                 return Self.makeReply(ok: true, result: virtualMachine.networkStatus)
 
+            case "usbip":
+                guard let virtualMachine else {
+                    return Self.makeReply(ok: false, error: "the VM is not running")
+                }
+                let guestAnswers = control?.isConnected == true
+                switch json["state"] as? String {
+                case "on":
+                    try virtualMachine.startUSBIP(guestAnswers: guestAnswers)
+                case "off":
+                    await virtualMachine.stopUSBIP()
+                case nil where json["state"] == nil:
+                    break
+                default:
+                    return Self.makeReply(ok: false, error: "state must be on or off")
+                }
+                return Self.makeReply(ok: true, result: virtualMachine.usbIPStatus(guestAnswers: guestAnswers))
+
             case "balloon":
                 guard let virtualMachine else {
                     return Self.makeReply(ok: false, error: "the VM is not running")

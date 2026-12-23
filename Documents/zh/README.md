@@ -16,6 +16,7 @@
 | 页面 | 用途 |
 | --- | --- |
 | [创建与运行](machines/create-and-run.md) | 在终端中创建、启动和停止虚拟机 |
+| [Xcode 与访达](machines/xcode-and-finder.md) | 在 Xcode、访达和 `devicectl` 中使用运行中的客户机 |
 | [自动化 API](machines/automation-api.md) | 可选的本机 HTTP 和 WebSocket 接口 |
 | [蓝牙 HCI 传输](machines/bluetooth-hci.md) | 通过插在 Mac 上的 USB 蓝牙适配器为客户机提供真实蓝牙 |
 | [设备名称与时钟](machines/device-name-and-clock.md) | 客户机从虚拟机名称和 Mac 时钟获取哪些信息 |
