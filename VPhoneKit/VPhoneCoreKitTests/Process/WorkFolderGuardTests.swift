@@ -64,15 +64,22 @@ import Testing
         let process = Process()
         let record: Guard.Run
         let tool: VPhoneProcessIdentity
+        /// The only argument of the tool, which no other process has.
+        let argument = "300.\(UInt32.random(in: 1 ... .max))"
 
         init() throws {
             let output = Pipe()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", "sleep 300 & echo $!; wait"]
+            process.arguments = ["-c", "sleep \(argument) & echo $!; wait"]
             process.standardOutput = output
             try process.run()
             let line = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
             let pid = try #require(pid_t(line.trimmingCharacters(in: .whitespacesAndNewlines)))
+            // Until then it is still a copy of the shell.
+            while VPhoneGuestProcesses.arguments(of: pid)?.last != argument {
+                try #require(VPhoneProcessIdentity(pid: pid) != nil)
+                usleep(1000)
+            }
             tool = try #require(VPhoneProcessIdentity(pid: pid))
             record = Guard.Run(pid: process.processIdentifier)
         }
@@ -160,22 +167,14 @@ import Testing
     }
 
     @Test func `an attach waits for the guard of a run that has ended, and for no other`() throws {
-        /// Seconds waited, at most ten, for processes with these arguments.
-        func waited(_ argument: String) -> TimeInterval {
-            Guard.waitForOthers([argument], atMost: 10)
-        }
-        // In place of the guards: one whose parent has ended, one whose parent goes on.
-        let shell = try VPhoneProcessRunner.runCapturing(
-            URL(fileURLWithPath: "/bin/sh"), ["-c", "/bin/sleep 2.75 >/dev/null 2>&1 &"],
-        )
-        #expect(shell.succeeded)
-        #expect((0.3 ..< 10).contains(waited("2.75")))
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        child.arguments = ["61.5"]
-        try child.run()
-        defer { child.terminate() }
-        #expect(waited("61.5") < 10)
+        // The tool stands in for the guard.
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        #expect(Guard.waitForOthers([run.argument], atMost: 10) < 10)
+        run.kill(andTool: false)
+        #expect(Guard.waitForOthers([run.argument], atMost: 1) >= 1)
+        run.endTool()
+        #expect(Guard.waitForOthers([run.argument], atMost: 10) < 10)
     }
 
     // MARK: - Images

@@ -4,7 +4,8 @@ import Darwin
 
 /// A process by the unique ID the system gives it. Unlike a process ID it is
 /// never given again until the Mac restarts, and a process keeps the one of
-/// the process that started it after that has ended.
+/// the process that started it after that has ended. The exception: one that
+/// becomes another program (`exec`) only after that gets the one of `launchd`.
 struct VPhoneProcessIdentity: Equatable {
     let pid: pid_t
     let uniqueID: UInt64
