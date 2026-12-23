@@ -74,7 +74,7 @@ final class VPhoneLaunchpadHostSetupController: VPhoneSheetController {
 
     private lazy var checksSection = VPhoneFormSection(
         String(localized: "Checks"),
-        footerLines: 1,
+        footerLines: 2,
         headerAccessory: passedLabel,
         checkRows.map { VPhoneFormRow(content: $0) },
     )

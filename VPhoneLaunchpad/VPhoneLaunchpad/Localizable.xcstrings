@@ -1364,6 +1364,40 @@
         }
       }
     },
+    "%@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@、%2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@，%2$@"
+          }
+        }
+      }
+    },
     "%@, matching %@" : {
       "localizations" : {
         "en" : {
@@ -2193,36 +2227,36 @@
         }
       }
     },
-    "Adding IPSW" : {
+    "Adding to IPSW Cache" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adding IPSW"
+            "value" : "Adding to IPSW Cache"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "IPSW を追加中"
+            "value" : "IPSW キャッシュに追加中"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "IPSW 추가 중"
+            "value" : "IPSW 캐시에 추가 중"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang thêm IPSW"
+            "value" : "Đang thêm vào bộ nhớ đệm IPSW"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在添加 IPSW"
+            "value" : "正在添加到 IPSW 缓存"
           }
         }
       }
@@ -2701,40 +2735,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apple TV 会保留所有文件、服务和 App。"
-          }
-        }
-      }
-    },
-    "An app by another developer, which is not part of vphone." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "An app by another developer, which is not part of vphone."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "別のデベロッパが提供する App で、vphone の一部ではありません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다른 개발자가 만든 앱이며, vphone에 포함되지 않습니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ứng dụng của nhà phát triển khác, không thuộc vphone."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "由其他开发者提供的 App，不属于 vphone。"
           }
         }
       }
@@ -3920,6 +3920,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已连接"
+          }
+        }
+      }
+    },
+    "Connected over USB, %@ appears in Finder and Xcode like an iPhone on a cable. This needs an app by another developer, which is not part of vphone." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected over USB, %@ appears in Finder and Xcode like an iPhone on a cable. This needs an app by another developer, which is not part of vphone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB で接続すると、%@ がケーブルで接続した iPhone のように Finder と Xcode に表示されます。これには別のデベロッパが提供する App が必要です。この App は vphone の一部ではありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB로 연결하면 %@이(가) 케이블로 연결한 iPhone처럼 Finder와 Xcode에 나타납니다. 이 기능에는 다른 개발자가 만든 앱이 필요하며, 이 앱은 vphone에 포함되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi kết nối qua USB, %@ xuất hiện trong Finder và Xcode như một iPhone cắm cáp. Tính năng này cần một ứng dụng của nhà phát triển khác, không thuộc vphone."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 USB 连接后，%@ 会像用数据线连接的 iPhone 一样出现在访达和 Xcode 中。此功能需要一个由其他开发者提供的 App，它不属于 vphone。"
           }
         }
       }
@@ -5566,40 +5600,6 @@
         }
       }
     },
-    "Copying %@ into the IPSW cache…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copying %@ into the IPSW cache…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ を IPSW キャッシュにコピーしています…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@을(를) IPSW 캐시로 복사하는 중…"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đang sao chép %@ vào bộ nhớ đệm IPSW…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在将 %@ 拷贝到 IPSW 缓存…"
-          }
-        }
-      }
-    },
     "Core Bundle" : {
       "localizations" : {
         "en" : {
@@ -6589,6 +6589,40 @@
         }
       }
     },
+    "Developer signature and Apple notarization" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Developer signature and Apple notarization"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デベロッパの署名と Apple の公証"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개발자의 서명과 Apple의 공증"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chữ ký của nhà phát triển, chứng thực của Apple"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开发者签名和 Apple 公证"
+          }
+        }
+      }
+    },
     "Developer Tools" : {
       "localizations" : {
         "en" : {
@@ -6612,7 +6646,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Công cụ dành cho nhà phát triển"
+            "value" : "Công cụ nhà phát triển"
           }
         },
         "zh-Hans" : {
@@ -12544,7 +12578,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Launchpad ではインストールされていません"
+            "value" : "Launchpad では未インストール"
           }
         },
         "ko" : {
@@ -13855,6 +13889,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "关闭约 140 项服务，包括 Apple 账户和 Apple Watch 配对。"
+          }
+        }
+      }
+    },
+    "Unfinished build" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unfinished build"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完成の作成"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "완료되지 않은 빌드"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản dựng chưa hoàn tất"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未完成的构建"
           }
         }
       }

@@ -34,14 +34,14 @@ final class VPhoneLaunchpadUSBClientController: VPhoneSheetController {
 
     // MARK: - Client
 
-    private let clientSection = VPhoneFormSection([
+    private lazy var clientSection = VPhoneFormSection([
         VPhoneFormRow.value(
             String(localized: "App"),
             "\(Release.name) \(Release.current.version) (\(VPhoneLaunchpadCoreBundleController.size(Release.current.size)))",
         ),
         VPhoneFormRow.value(String(localized: "Developer"), Release.author),
         VPhoneFormRow.value(String(localized: "Website"), Release.pageName),
-    ], footer: String(localized: "An app by another developer, which is not part of vphone."))
+    ], footer: String(localized: "Connected over USB, \(machine.name) appears in Finder and Xcode like an iPhone on a cable. This needs an app by another developer, which is not part of vphone."))
 
     // MARK: - Steps
 
@@ -121,6 +121,7 @@ final class VPhoneLaunchpadUSBClientController: VPhoneSheetController {
             stepViews[step]?.update(
                 status,
                 title: Self.title(step),
+                detail: step == .check ? String(localized: "Developer signature and Apple notarization") : nil,
                 fraction: isDownloading ? Double(installation.received) / Double(Release.current.size) : nil,
             )
         }

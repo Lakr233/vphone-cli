@@ -26,7 +26,7 @@ final class FormHeightRun {
     let model = VPhoneLaunchpadModel()
     var failures: [String] = []
     private var checked = 0
-    private let only = ProcessInfo.processInfo.environment["FORM_ONLY"]
+    let only = ProcessInfo.processInfo.environment["FORM_ONLY"]
 
     var library: VPhoneLaunchpadMachineLibrary {
         model.machines
@@ -57,6 +57,10 @@ final class FormHeightRun {
         await usbClient()
         await hostSetup()
         await names()
+        await noteKeys()
+        await firmware()
+        await templates()
+        await snapshots()
 
         for failure in failures {
             print("FAIL \(failure)")

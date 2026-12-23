@@ -64,7 +64,7 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
         super.viewDidLoad()
         install(
             content: VPhoneFormView([servicesSection, appsSection])
-                .fittingContent(limit: VPhoneLaunchpadSheetSize.maximum - VPhoneLaunchpadSheetSize.chrome),
+                .fittingContent(limit: VPhoneLaunchpadSheetSize.tall - VPhoneLaunchpadSheetSize.chrome),
             actions: [VPhoneButton(String(localized: "Done")) { [weak self] in self?.dismissSheet() }.asDefault()],
         )
         observe { $0.updateServices() }
@@ -105,12 +105,8 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
     private lazy var profileRow: VPhoneFormRow = {
         let title = String(localized: "Service Profile")
         profilePopUp.setAccessibilityLabel(title)
-        return VPhoneFormRow(title, profilePopUp)
+        return VPhoneFormRow(title, VPhoneStackView.horizontal([profilePopUp, applyButton]))
     }()
-
-    private lazy var restartButton = VPhoneButton(String(localized: "Restart Guest")) { [weak self] in
-        self?.restartTask = Task { await self?.restartGuest() }
-    }
 
     private lazy var applyButton = VPhoneButton(String(localized: "Apply")) { [weak self] in
         Task { await self?.applyProfile() }
@@ -120,7 +116,7 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
         String(localized: "Services"),
         footer: String(localized: "Trimmed turns off about 140 services a research machine rarely needs. None turns them back on."),
         footerLines: 2,
-        [profileRow, VPhoneFormRow(content: VPhoneStackView.horizontal([VPhoneSpacer(), restartButton, applyButton]))],
+        [profileRow],
     )
 
     private func updateServices() {
@@ -132,7 +128,6 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
             profilePopUp.setOptions(Self.profiles)
             profilePopUp.selected = guest.chosenProfile
         }
-        restartButton.isEnabled = profile != nil && !guest.isWorking && guest.needsRestart
         applyButton.isEnabled = !guest.isWorking && profile?.canApply(guest.chosenProfile) == true
         servicesSection.message = servicesMessage
     }
@@ -152,7 +147,16 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
         }
         guard guest.profile != nil else { return nil }
         if guest.needsRestart, !guest.isRestarting {
-            return .warning(String(localized: "The change takes effect when the guest restarts."), note: guest.profileNote)
+            var message = VPhoneFormMessage.warning(
+                String(localized: "The change takes effect when the guest restarts."),
+                note: guest.profileNote,
+            )
+            if !guest.isWorking {
+                message.action = (String(localized: "Restart Guest"), { [weak self] in
+                    self?.restartTask = Task { await self?.restartGuest() }
+                })
+            }
+            return message
         }
         return (guest.profileNote ?? (guest.profile?.supported == false
                 ? String(localized: "This iOS version has no trimmed list.")
@@ -168,7 +172,8 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
     }
 
     private let restoredNote = String(localized: "A restored app returns to the Home Screen after SpringBoard restarts.")
-    private let appList = VPhoneFormListView(visibleRows: 5)
+    /// Room for every app a template can remove, before the guest says which.
+    private let appList = VPhoneFormListView(visibleRows: VPhoneLaunchpadSlimming.removableApps.count)
     private lazy var appsSection = VPhoneFormSection(
         String(localized: "Removed System Apps"),
         footer: restoredNote,
