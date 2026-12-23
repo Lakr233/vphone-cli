@@ -20,7 +20,7 @@ BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c \
 LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c \
               vphone_hv_simple_blk.c vphone_hv_avp_periph.c \
               vphone_hv_mmu.c vphone_hv_trap.c vphone_hv_vcpu.c vphone_hv_session.c \
-              vphone_hv_cli.c vphone_hv_fw.c vphone_hv_shadow.c vphone_hv_xlat.c vphone_hv_qos.c \
+              vphone_hv_cli.c vphone_hv_fw.c vphone_hv_nvram.c vphone_hv_shadow.c vphone_hv_xlat.c vphone_hv_qos.c \
               vphone_hv_pci.c vphone_hv_pci_vq.c vphone_hv_pci_snap.c \
               vphone_hv_pci_blk.c vphone_hv_pci_balloon.c \
               vphone_hv_pci_vsock.c vphone_hv_pci_net.c \

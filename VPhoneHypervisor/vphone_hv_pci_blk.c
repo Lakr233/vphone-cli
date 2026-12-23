@@ -14,8 +14,6 @@
 #include <unistd.h>
 
 /* ---- VirtIO-blk Backend ---- */
-#define VZ_AUX_STORAGE_MAGIC       0x271dad97feb3d5a5ULL
-#define VZ_AUX_STORAGE_DATA_OFFSET 0x4000ULL
 #define BLK_T_APPLE_IN_EXT         0x100U
 #define BLK_T_APPLE_OUT_EXT        0x101U
 
@@ -250,6 +248,10 @@ static uint8_t blk_io_guest_segments(
     return BLK_S_OK;
 }
 
+static bool blk_sync(int fd) {
+    return fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0;
+}
+
 static void blk_exec_chain(
     vphone_pci_bus_t *bus,
     int fd,
@@ -346,8 +348,10 @@ static void blk_exec_chain(
         }
     } else if (hdr.type == BLK_T_FLUSH || hdr.type == BLK_T_APPLE_BARRIER) {
         /* Cached disk mode (matching VZDiskImageCachingMode.cached):
-         * writes hit host page cache in queue order; fsync on shutdown. */
-        status = BLK_S_OK;
+         * writes hit host page cache in queue order; fsync on shutdown.
+         * The util disk has the NVRAM. The guest writes little to it, and saves the
+         * next bank over the older one only because this one is on the disk. */
+        status = (apple_role == 2U && !blk_sync(fd)) ? BLK_S_IOERR : BLK_S_OK;
     } else if (hdr.type == BLK_T_DISCARD) {
         if (read_only) {
             status = BLK_S_IOERR;
@@ -648,8 +652,10 @@ int vphone_pci_flush_blk(struct vphone_pci_bus *bus) {
         /* Remote nbd:// disks are not supported for local warm snapshots */
         rc = -1;
     } else if (d->u.blk.fd >= 0) {
-        rc = (fcntl(d->u.blk.fd, F_FULLFSYNC) == 0 || fsync(d->u.blk.fd) == 0) ? 0 : -1;
+        rc = blk_sync(d->u.blk.fd) ? 0 : -1;
     }
     pthread_mutex_unlock(&d->lock);
+    d = &bus->slots[VPHONE_PCI_SLOT_UTIL_BLK];
+    if (rc == 0 && d->attached && d->kind == DEV_KIND_BLK && !blk_sync(d->u.blk.fd)) rc = -1;
     return rc;
 }

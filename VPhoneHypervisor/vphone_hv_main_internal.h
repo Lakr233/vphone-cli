@@ -109,6 +109,7 @@ extern bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci, vp
             vphone_hv_g_disk_explicit, vphone_hv_g_headless, vphone_hv_g_enable_stdin_rx, vphone_hv_g_close_net_fd, vphone_hv_g_disable_balloon,
             vphone_hv_g_disable_keyboard, vphone_hv_g_ac_power_only, vphone_hv_g_snap_restoring, vphone_hv_g_no_aot_cache;
 extern bool vphone_hv_g_aot_cache_hit;
+extern bool vphone_hv_g_nvram_saved; /* the kernel was given the banks in nvram.bin */
 extern uint64_t vphone_hv_g_t_boot_start, vphone_hv_g_t_fw_loaded;
 extern atomic_uint_fast64_t vphone_hv_g_t_first_uart, vphone_hv_g_t_mount_root, vphone_hv_g_t_launchd;
 extern const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx;

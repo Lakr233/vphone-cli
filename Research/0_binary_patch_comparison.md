@@ -8406,6 +8406,10 @@ site in every vresearch101 LLB from cloudOS 18.6 (22G86) to 27.2, RELEASE and
 RESEARCH_RELEASE; a selected patch that finds none, or more than one, fails
 `fw patch`. Not checked: which variables guest userland may write.
 
+This is the 2.x boot. A 3.x machine runs LLB only in DFU mode: in a normal boot
+`vphone-hv` keeps the NVRAM and carries out the request itself
+([guest NVRAM](Host/guest_nvram.md)), whether this patch is on or not.
+
 iOS 27.2 needs cloudOS 27.2 here. On the cloudOS 26.4 beta a `minimal` iOS
 27.2 guest does not come up with or without this work: without it,
 `apfs_sealvolume` fails with error 65 during the restore; with
