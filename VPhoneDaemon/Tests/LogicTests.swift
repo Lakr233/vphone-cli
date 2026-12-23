@@ -54,6 +54,7 @@ enum LogicTests {
         dataMigrationRecord()
         deviceNameRule()
         foldAngle()
+        foldedDeviceOrientation()
         pointerScroll()
         processSpawnPolicy()
         bootstrapProgramLookup()
@@ -1454,30 +1455,58 @@ enum LogicTests {
         expect(migrator.hasSuffix(GuestFirstBootSettle.dataMigratorSuffix), "the path seen on 27.0")
     }
 
-    // MARK: - Fold Angle
+    // MARK: - Folded Device
+
+    /// `vp_device_pose_get`'s reply.
+    private static func pose(hinge: Int, orientation: Int = 1, available: Bool = true) -> [String: Any] {
+        ["available": available, "orientation": orientation, "device_orientation": NSNumber(value: Int32(orientation)),
+         "hinge": NSNumber(value: Int32(hinge)), "tabletop": 0]
+    }
+
+    /// `vp_hinge_get`'s reply for a guest that was never folded or turned.
+    private static let neverFolded: [String: Any] = ["angle": 0.0, "orientation": 0, "enabled": false, "provider_running": true]
 
     /// Where a foldable guest's hinge rests, which its turns need to know.
     static func foldAngle() {
-        func pose(_ hinge: Int, available: Bool = true) -> [String: Any] {
-            ["available": available, "orientation": 1, "device_orientation": 1, "hinge": NSNumber(value: Int32(hinge)), "tabletop": 0]
+        for (state, angle, name) in [
+            (1, 0.0, "closed"), (3, 180, "open"), (4, 180, "open, ambiguous"), (2, 100, "a book"),
+            (0, nil, "no hinge state yet"), (5, nil, "an unknown hinge state"),
+        ] as [(Int, Double?, String)] {
+            expectEqual(GuestFoldedDevice.angle(hinge: neverFolded) { pose(hinge: state) }, angle, "never folded, \(name)")
         }
-        // `vp_hinge_get` for a guest that was never folded: no angle is stored, and it says 0.
-        let never: [String: Any] = ["angle": 0.0, "enabled": false, "provider_running": true]
-        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(1) }, 0, "never folded, started closed")
-        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(3) }, 180, "never folded, started open")
-        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(4) }, 180, "never folded, open")
-        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(2) }, 100, "never folded, started as a book")
-        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(0) }, nil, "an ambiguous hinge is no angle")
-        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(1, available: false) }, nil, "SpringBoard is not up")
-        expectEqual(GuestFoldAngle.resting(hinge: never) { ["available": false, "reason": "no ABI"] }, nil, "no pose")
-        expectEqual(GuestFoldAngle.resting(hinge: never) { pose(5) }, nil, "an unknown hinge state")
+        expectEqual(GuestFoldedDevice.angle(hinge: neverFolded) { pose(hinge: 1, available: false) }, nil, "no pose to read")
         // A stored angle is the one the last fold ended at. The pose does not follow SpringBoard's own folds, so it is not asked.
         var asked = false
         for angle in [0.0, 37, 100, 180] {
-            let stored: [String: Any] = ["angle": angle, "enabled": true]
-            expectEqual(GuestFoldAngle.resting(hinge: stored) { asked = true; return pose(3) }, angle, "stored angle")
+            let stored: [String: Any] = ["angle": angle, "orientation": 1, "enabled": true]
+            expectEqual(GuestFoldedDevice.angle(hinge: stored) { asked = true; return pose(hinge: 3) }, angle, "stored angle")
         }
         expect(!asked, "the pose was read although an angle is stored")
+    }
+
+    /// The way a foldable guest is turned, which the window's next turn starts from.
+    static func foldedDeviceOrientation() {
+        for closed in [true, false] {
+            for degrees in [0, 90, 180, 270] {
+                let orientation = GuestFoldedDevice.orientation(forInterfaceDegrees: degrees, closed: closed)
+                expectEqual(orientation.flatMap { GuestFoldedDevice.interfaceDegrees(for: $0, closed: closed) }, degrees, "there and back")
+            }
+            for orientation: Int32 in [0, 5, 6] {
+                expectEqual(GuestFoldedDevice.interfaceDegrees(for: orientation, closed: closed), nil, "no side")
+            }
+            expectEqual(GuestFoldedDevice.orientation(forInterfaceDegrees: 45, closed: closed), nil, "no quarter turn")
+        }
+        expectEqual(GuestFoldedDevice.interfaceDegrees(for: 1, closed: true), 0, "upright and closed")
+        expectEqual(GuestFoldedDevice.interfaceDegrees(for: 1, closed: false), 90, "upright and open")
+        func held(_ hinge: [String: Any], relayed: Bool, _ pose: [String: Any]) -> Int32? {
+            GuestFoldedDevice.orientation(hinge: hinge, relayed: relayed) { pose }
+        }
+        let turned: [String: Any] = ["angle": 0.0, "orientation": 4, "enabled": true]
+        expectEqual(held(turned, relayed: true, pose(hinge: 1)), 4, "the relay's, whatever the override says")
+        expectEqual(held(turned, relayed: false, pose(hinge: 1, orientation: 3)), 3, "without the relay the override turns it")
+        expectEqual(held(neverFolded, relayed: true, pose(hinge: 1)), 1, "never folded or turned")
+        expectEqual(held(["angle": 0.0, "orientation": 0, "enabled": true], relayed: true, pose(hinge: 1)), 1, "folded, never turned")
+        expectEqual(held(neverFolded, relayed: true, pose(hinge: 1, available: false)), nil, "no pose to read")
     }
 
     // MARK: - Device Name

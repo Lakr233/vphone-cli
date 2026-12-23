@@ -31,9 +31,11 @@ public enum VPhoneDisplayOrientation: Int, CaseIterable, Sendable {
     }
 
     /// The orientation after turning the device a quarter turn, as the
-    /// Simulator's Rotate Left (⌘←) and Rotate Right (⌘→) do.
-    public func turned(clockwise: Bool) -> VPhoneDisplayOrientation {
-        VPhoneDisplayOrientation(degrees: rawValue + (clockwise ? 90 : -90)) ?? .portrait
+    /// Simulator's Rotate Left (⌘←) and Rotate Right (⌘→) do. One the device
+    /// cannot be held in is passed over.
+    public func turned(clockwise: Bool, passing impossible: VPhoneDisplayOrientation? = nil) -> VPhoneDisplayOrientation {
+        let next = VPhoneDisplayOrientation(degrees: rawValue + (clockwise ? 90 : -90)) ?? .portrait
+        return next == impossible ? next.turned(clockwise: clockwise) : next
     }
 
     public var isSideways: Bool {

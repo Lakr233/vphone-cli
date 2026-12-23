@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Builds the guest-independent vphoned sources with LogicTests.swift for the
 # Mac and runs them: service profile lists and bookkeeping, the first-boot
-# settle verdict, the device name rule, the angle a foldable rests at, the
+# settle verdict, the device name rule, how a foldable is held, the
 # pointer scroll parameters, the Irisin package a guest takes, the
 # MobileGestalt answers vphoned adds, the value settings.set writes, the guest
 # login shell rule, the screenshot crop, scale and encode, the
@@ -25,7 +25,7 @@ trap '/bin/rm -rf "$temporary"' EXIT
     "$daemon/Daemon/GuestServiceProfile.swift" \
     "$daemon/Daemon/GuestFirstBootSettle.swift" \
     "$daemon/Daemon/GuestDeviceNameRule.swift" \
-    "$daemon/Daemon/GuestFoldAngle.swift" \
+    "$daemon/Daemon/GuestFoldedDevice.swift" \
     "$daemon/Daemon/GuestPointerScroll.swift" \
     "$daemon/Daemon/GuestBootstrapProgram.swift" \
     "$daemon/Daemon/GuestProcessSpawnPolicy.swift" \

@@ -171,7 +171,7 @@ NSDictionary *vp_hinge_get(void) {
     pthread_mutex_lock(&s_hinge_lock);
     if (!vp_devicehub_is_foldable() && !s_hinge_ever_written) {
         pthread_mutex_unlock(&s_hinge_lock);
-        return @{@"angle": @0.0, @"enabled": @NO, @"provider_running": @NO, @"provider": NSNull.null};
+        return @{@"angle": @0.0, @"orientation": @0, @"enabled": @NO, @"provider_running": @NO, @"provider": NSNull.null};
     }
     vp_hinge_tokens_init_locked();
     int changed = 0;
@@ -215,6 +215,7 @@ NSDictionary *vp_hinge_get(void) {
         status = NSNull.null;
     }
     NSDictionary *result = @{@"angle": @(valid && state.enabled ? state.angle : 0.0),
+             @"orientation": @(valid && state.enabled ? state.orientation : 0),
              @"enabled": @(valid && state.enabled),
              @"provider_running": @(running), @"provider": status};
     s_hinge_cached = result;

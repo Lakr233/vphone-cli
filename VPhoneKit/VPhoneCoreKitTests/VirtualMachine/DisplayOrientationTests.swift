@@ -53,6 +53,15 @@ struct DisplayOrientationTests {
         #expect(VPhoneDisplayOrientation.portrait.turned(clockwise: false) == .landscapeRight)
         for orientation in VPhoneDisplayOrientation.allCases {
             #expect(orientation.turned(clockwise: true).turned(clockwise: false) == orientation)
+            // An iPhone Duo passes over upside down, either way, and comes back to where it was after three turns.
+            for clockwise in [true, false] where orientation != .upsideDown {
+                var held = orientation
+                for _ in 0 ..< 3 {
+                    held = held.turned(clockwise: clockwise, passing: .upsideDown)
+                    #expect(held != .upsideDown)
+                }
+                #expect(held == orientation)
+            }
         }
     }
 
