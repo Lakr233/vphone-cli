@@ -37,9 +37,12 @@ keep the buffer, call `detachBacking` on the discard and
 | 27.2, 27.3 | Always in the service. The property is gone |
 | 15.2 to 26.6 | Not checked |
 
-The task of the guest kernel runs in our process on all of them. The chip makes no
-difference to the choice. The crashes were seen on Apple M1, the only chip tested
-with macOS 26.
+The task of the guest kernel runs in our process on all of them. In two rounds with the
+service, no page of guest RAM was still mapped for the GPU in our process after the guest
+had unmapped it. This check cannot see into the service.
+
+The chip makes no difference to the choice. The crashes were seen on Apple M1, the only
+chip tested with macOS 26.
 
 ## Fix
 
@@ -51,6 +54,18 @@ handled there and no longer inside `vphone-hv`.
 
 Without the service, the guest's graphics stay in our process, as before, and the
 log says once per start: `[PG] WARNING: macOS … has no graphics service`.
+
+## Limits
+
+- If the service process of an app ends, the guest restarts its GPU and goes on. If the
+  one of the screen compositor ends, the guest hangs in `Trying to restart GPU` and has to
+  be stopped. A crash of the graphics code in our process would have ended
+  the whole VM.
+- A service that is there but may not start, which takes a sandbox around `vphone-hv`,
+  hangs the guest too.
+- Under heavy load on an 8 GB Mac, iOS can restart SpringBoard for exceeding its own memory
+  limit (`JETSAM_REASON_MEMORY_HIGHWATER`), and its watchdog can stop apps that take over 10 s
+  to appear. SpringBoard restarts and watchdog stops also happen without the service.
 
 ## Tests
 
