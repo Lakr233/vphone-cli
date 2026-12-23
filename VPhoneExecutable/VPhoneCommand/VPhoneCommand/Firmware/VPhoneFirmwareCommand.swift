@@ -418,7 +418,7 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
         {
             let state = try KernelCacheMixer(recipes: .locate()).state(for: input)
             if state != .mixed {
-                throw ValidationError(KernelCacheMixer.linkInstructions.replacingOccurrences(of: "<vm>", with: name))
+                throw ValidationError(KernelCacheMixer.linkInstructions.replacingOccurrences(of: "<vm>", with: name + lib.commandSuffix))
             }
         }
 
@@ -762,7 +762,10 @@ extension VPhoneLibraryOption {
     /// ` --library-root <root>` when one was given, for a command printed back
     /// to the user, so it finds the same VM.
     var commandSuffix: String {
-        guard let libraryRoot else { return "" }
+        libraryRoot.map(Self.commandSuffix(libraryRoot:)) ?? ""
+    }
+
+    static func commandSuffix(libraryRoot: String) -> String {
         let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-~+@%:,="))
         let quoted = libraryRoot.unicodeScalars.allSatisfy(safe.contains)
             ? libraryRoot

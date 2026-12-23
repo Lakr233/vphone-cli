@@ -1191,9 +1191,10 @@ struct VPhoneCustomFirmwareInstaller {
     /// where the reason shows and nothing depends on who called.
     private func mixFailure(_ error: any Error) -> any Error {
         guard geteuid() == 0 else { return error }
+        let library = VPhoneLibraryOption.commandSuffix(libraryRoot: bundle.deletingLastPathComponent().path)
         return ValidationError(
             "The kernelcache this VM boots could not be built: \(error). "
-                + "Run `vphone-cli fw kernelcache \(bundle.lastPathComponent)` as your user, without sudo, then update the kernel again.",
+                + "Run `vphone-cli fw kernelcache \(bundle.lastPathComponent)\(library)` as your user, without sudo, then update the kernel again.",
         )
     }
 

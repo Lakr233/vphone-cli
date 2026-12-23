@@ -162,16 +162,18 @@ struct KernelCacheKeptMixTests {
         }
     }
 
-    @Test func `a stop reaches the program that builds the mix`() throws {
+    @Test(.serialized, arguments: [SIGINT, SIGTERM])
+    func `a stop ends the program that builds the mix with a signal sudo passes on`(number: Int32) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
         process.arguments = ["60"]
         let start = ContinuousClock.now
         #expect(throws: KernelCacheMixer.Stopped.self) {
-            try KernelCacheMixer.runPassingOnStops(process) { kill(getpid(), SIGINT) }
+            try KernelCacheMixer.runPassingOnStops(process) { kill(getpid(), number) }
         }
         #expect(!process.isRunning)
         #expect(process.terminationReason == .uncaughtSignal)
+        #expect(process.terminationStatus == SIGTERM)
         #expect(ContinuousClock.now - start < .seconds(30))
     }
 

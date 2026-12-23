@@ -152,7 +152,7 @@ public final class KernelCacheMixer {
         }
     }
 
-    /// Runs `process` to its end and passes SIGINT and SIGTERM on to it.
+    /// Runs `process`, a sudo, to its end and stops it on SIGINT and SIGTERM.
     /// Foundation gives it a process group of its own, so neither Control-C nor
     /// Launchpad's Cancel, which signals only this process, would stop it.
     /// Throws ``Stopped`` when one came.
@@ -166,7 +166,10 @@ public final class KernelCacheMixer {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
             source.setEventHandler {
                 stopped.withLock { $0 = true }
-                kill(child, number)
+                // Always SIGTERM: without a terminal, as under Launchpad's
+                // helper, sudo passes a SIGINT on only with an si_code of
+                // SI_USER, which macOS does not set for kill(2).
+                kill(child, SIGTERM)
             }
             source.resume()
             return (number, previous, source)
