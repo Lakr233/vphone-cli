@@ -290,6 +290,13 @@ extension FormHeightRun {
             await stage.check("setup-failed")
             // The line that says why, not only what failed.
             stage.expect([creation.failure!.message, creation.failure!.detail!].joined(separator: "\n"))
+            // A refused option: the reason, not the usage after it.
+            let refused = VPhoneFormMessage.failure(VPhoneLaunchpadError(
+                "It failed.", detail: "$ vphone-cli vm new a b\nError: Unexpected argument 'b'\nUsage: vphone-cli vm new <name>\n  See 'vphone-cli vm new --help' for more information.\n",
+            ))
+            if refused.text != "It failed.\nUnexpected argument 'b'" || refused.details?.contains("--help") != true {
+                failures.append("creation: a refused option reads “\(refused.text)”")
+            }
             creation.applyPreview(.clonedFromTemplate)
             await stage.check("cloned")
             creation.applyPreview(.builtTemplate)

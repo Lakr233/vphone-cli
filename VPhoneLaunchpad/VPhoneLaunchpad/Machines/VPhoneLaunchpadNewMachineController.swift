@@ -208,10 +208,6 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
             }
             return notes(with: text)
         }
-        // Goes once the guest shows a picture.
-        if form.selectedGuest?.productType.hasPrefix("RealityDevice") == true, !form.usesCustomSources {
-            return notes(with: String(localized: "Vision Pro shows a black window for now. Pairing and the developer disk image work."))
-        }
         return notes()
     }
 

@@ -105,6 +105,11 @@ extension NewMachineArgumentsRun {
             await form.open(.firmware)
             await form.choose("cloudOS", "cloudOS 27.0")
         }),
+        ("own cloudOS, Apple Watch", { form in
+            await form.choose("Device", "Apple Watch")
+            await form.open(.firmware)
+            await form.choose("cloudOS", "cloudOS 27.0")
+        }),
         ("own cloudOS forgotten with the release", { form in
             await form.open(.firmware)
             await form.choose("cloudOS", "cloudOS 27.0")
@@ -185,6 +190,11 @@ extension NewMachineArgumentsRun {
         }),
         ("bootstrap, Apple TV", { form in
             await form.choose("Device", "Apple TV")
+            await form.open(.patches)
+            await form.turn("Install the bootstrap", true)
+        }),
+        ("bootstrap, Vision Pro", { form in
+            await form.choose("Device", "Apple Vision Pro")
             await form.open(.patches)
             await form.turn("Install the bootstrap", true)
         }),

@@ -612,6 +612,21 @@ bundle-0 vm template trim Apricot --tier standard --library-root LIBRARY
 bundle-0 vm template setup Apricot --strict --accounts-off --remove-apps off --library-root LIBRARY
 bundle-0 vm launch Apricot --library-root LIBRARY
 
+== own cloudOS, Apple Watch
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot
+bootstrap: no, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset watchos --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/Watch7,18_27.0_24R350_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.0 --device Watch7,18 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 as root: fw patch Apricot --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
 == own cloudOS forgotten with the release
 steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW trimTemplate setUpTemplate firstBoot
 bootstrap: no, packages: false
@@ -972,6 +987,21 @@ bundle-0 fw set-patches Apricot --preset tvos --library-root LIBRARY
 bundle-0 fw prepare Apricot --iphone-source https://example.invalid/AppleTV5,3_26.6_23M80_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device AppleTV5,3 --library-root LIBRARY
 bundle-0 fw kernelcache Apricot --library-root LIBRARY
 bundle-0 fw patch Apricot --preset tvos --library-root LIBRARY
+bundle-0 vm launch Apricot --dfu --library-root LIBRARY
+bundle-0 restore Apricot --library-root LIBRARY
+bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY
+bundle-0 as root: cfw install Apricot --keep-artifacts --library-root LIBRARY
+bundle-0 vm launch Apricot --library-root LIBRARY
+
+== bootstrap, Vision Pro
+steps: create prepare patch bootDFU waitDFU restore stopDFU installCFW firstBoot installBootstrap
+bootstrap: rootless, packages: false
+keeps restore files: false
+bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
+bundle-0 fw set-patches Apricot --preset visionos --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/RealityDevice14,1_27.0_24M340_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device RealityDevice14,1 --library-root LIBRARY
+bundle-0 fw kernelcache Apricot --library-root LIBRARY
+bundle-0 fw patch Apricot --preset visionos --library-root LIBRARY
 bundle-0 vm launch Apricot --dfu --library-root LIBRARY
 bundle-0 restore Apricot --library-root LIBRARY
 bundle-0 vm stop Apricot --timeout 20 --library-root LIBRARY

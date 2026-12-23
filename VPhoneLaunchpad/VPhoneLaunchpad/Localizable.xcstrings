@@ -13791,40 +13791,6 @@
         }
       }
     },
-    "Vision Pro shows a black window for now. Pairing and the developer disk image work." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vision Pro shows a black window for now. Pairing and the developer disk image work."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vision Pro のウインドウは現在黒いままです。ペアリングとデベロッパディスクイメージは使えます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vision Pro 윈도우는 현재 검게 표시됩니다. 페어링과 개발자 디스크 이미지는 작동합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vision Pro hiện chỉ hiển thị cửa sổ đen. Ghép đôi và ảnh đĩa nhà phát triển vẫn hoạt động."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vision Pro 目前只显示黑色窗口。配对和开发者磁盘映像可以使用。"
-          }
-        }
-      }
-    },
     "Waiting for DFU…" : {
       "localizations" : {
         "en" : {
