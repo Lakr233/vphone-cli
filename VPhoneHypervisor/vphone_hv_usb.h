@@ -257,6 +257,9 @@ bool vphone_usb_export_start(vphone_usb_t *usb, char *err_buf, size_t err_cap);
 void vphone_usb_export_stop(vphone_usb_t *usb);
 void vphone_usb_export_status(vphone_usb_t *usb, vphone_usb_export_status_t *out);
 
+/* The user paused or resumed the guest: a client that has the device waits for it. */
+void vphone_usb_set_guest_paused(vphone_usb_t *usb, bool paused);
+
 /* Query live statistics and connection state. */
 void vphone_usb_get_stats(const vphone_usb_t *usb, vphone_usb_stats_t *out);
 

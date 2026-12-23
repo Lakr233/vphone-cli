@@ -45,6 +45,9 @@ typedef struct {
     bool            holds_writes;       /* a write waits until release_write() */
     bool            holding;
     bool            write_paused;       /* a write was taken back half way */
+    bool            stuck;              /* busy with a string request, everything else waits */
+    bool            asleep;             /* the user paused the guest */
+    bool            reading_at_reset;   /* the real guest may not have a read then */
 } guest_t;
 
 static guest_t g_guest;
@@ -116,6 +119,7 @@ static void handle_event_locked(guest_t *g, const uint8_t *event) {
     const uint8_t *body = event + sizeof(h);
     if (h.type == VPHONE_USB_EVT_RESET) {
         if (g->reading) answer_locked(g, VPHONE_USB_CMD_ABORT, 0x81, NULL, 0);
+        g->reading_at_reset |= g->reading;
         g->reading = false;
         g->echo_length = 0;
         g->configuration = 0;
@@ -132,6 +136,8 @@ static void handle_event_locked(guest_t *g, const uint8_t *event) {
         } else if (body[0] == 0x80 && body[1] == 6 && body[3] == 2) {
             uint32_t n = wanted < sizeof(k_config) ? wanted : (uint32_t)sizeof(k_config);
             answer_locked(g, VPHONE_USB_CMD_RESPONSE, 0, k_config, n);
+        } else if (body[0] == 0x80 && body[1] == 6 && body[2] == 9 && body[3] == 3) {
+            g->stuck = true; /* until answer_late() */
         } else if (body[0] == 0 && body[1] == 9) {
             g->configuration = body[2];
             answer_locked(g, VPHONE_USB_CMD_RESPONSE, 0, NULL, 0);
@@ -157,7 +163,7 @@ static void *guest_main(void *arg) {
     guest_t *g = arg;
     pthread_mutex_lock(&g->lock);
     while (!g->stop) {
-        if (g->event_head == g->event_tail) {
+        if (g->asleep || g->stuck || g->event_head == g->event_tail) {
             pthread_cond_wait(&g->changed, &g->lock);
             continue;
         }
@@ -171,6 +177,28 @@ static void *guest_main(void *arg) {
     }
     pthread_mutex_unlock(&g->lock);
     return NULL;
+}
+
+/* Long after the host gave up, the guest answers the string request and goes on with the rest. */
+static void *answer_late(void *arg) {
+    guest_t *g = arg;
+    usleep(1100000);
+    pthread_mutex_lock(&g->lock);
+    CHECK(g->stuck);
+    g->stuck = false;
+    answer_locked(g, VPHONE_USB_CMD_RESPONSE, 0, (const uint8_t *)"stale", 5);
+    pthread_cond_broadcast(&g->changed);
+    pthread_mutex_unlock(&g->lock);
+    vphone_usb_vq_notify(g->usb, 1);
+    return NULL;
+}
+
+static void set_asleep(guest_t *g, bool asleep) {
+    vphone_usb_set_guest_paused(g->usb, asleep);
+    pthread_mutex_lock(&g->lock);
+    g->asleep = asleep;
+    pthread_cond_broadcast(&g->changed);
+    pthread_mutex_unlock(&g->lock);
 }
 
 /* The guest takes the write it was holding, 200 ms from now. */
@@ -327,6 +355,67 @@ static void eight_at_once(int fd) {
     CHECK(memcmp(got, k_letters, 8) == 0);
 }
 
+static void expect_descriptor(int fd, uint32_t seq) {
+    int32_t st;
+    uint32_t n;
+    uint8_t got[18];
+    CHECK(reply(fd, &st, &n) == seq && st == 0 && n == sizeof(got));
+    CHECK(vphone_usb_int_fd_read_exact(fd, got, sizeof(got), 5000) && got[0] == 18 && got[8] == 0xac);
+}
+
+static void special_requests(int fd) {
+    static const uint8_t k_address[8] = { 0, 5, 7, 0, 0, 0, 0, 0 };
+    static const uint8_t k_port_reset[8] = { 0x23, 3, 4, 0, 1, 0, 0, 0 };
+    static const uint8_t k_device[8] = { 0x80, 6, 0, 1, 0, 0, 18, 0 };
+    static const uint8_t k_string[8] = { 0x80, 6, 9, 3, 0, 0, 64, 0 };
+    guest_t *g = &g_guest;
+    int32_t st;
+    uint32_t n;
+
+    /* What the device does not have never reaches it. */
+    submit(fd, 40, 9, true, NULL, NULL, 8);
+    CHECK(reply(fd, &st, &n) == 40 && st == -32);
+    submit(fd, 41, 0, false, k_address, NULL, 0);
+    CHECK(reply(fd, &st, &n) == 41 && st == -32);
+
+    /* A port reset takes the reads back first. */
+    pthread_mutex_lock(&g->lock);
+    int resets = g->resets;
+    pthread_mutex_unlock(&g->lock);
+    submit(fd, 42, 1, true, NULL, NULL, 64);
+    submit(fd, 43, 1, true, NULL, NULL, 64);
+    submit(fd, 44, 0, false, k_port_reset, NULL, 0);
+    CHECK(reply(fd, &st, &n) == 42 && st == -71);
+    CHECK(reply(fd, &st, &n) == 43 && st == -71);
+    CHECK(reply(fd, &st, &n) == 44 && st == 0);
+    CHECK(g->resets == resets + 1 && !g->reading_at_reset);
+    configure(fd);
+    echo(fd, 10);
+
+    /* An answer that comes after its request timed out is not taken for the next one. */
+    pthread_t late;
+    CHECK(pthread_create(&late, NULL, answer_late, g) == 0);
+    submit(fd, 45, 0, true, k_string, NULL, 64);
+    submit(fd, 46, 0, true, k_device, NULL, 18);
+    CHECK(reply(fd, &st, &n) == 45 && st == -71);
+    expect_descriptor(fd, 46);
+    pthread_join(late, NULL);
+
+    /* A paused guest is slow, not broken: requests wait for it, before and after they reach it. */
+    set_asleep(g, true);
+    submit(fd, 47, 0, true, k_device, NULL, 18);
+    usleep(1200000);
+    CHECK(status().attached);
+    set_asleep(g, false);
+    expect_descriptor(fd, 47);
+    submit(fd, 48, 0, true, k_device, NULL, 18);
+    set_asleep(g, true);
+    usleep(1200000);
+    set_asleep(g, false);
+    expect_descriptor(fd, 48);
+    echo(fd, 10);
+}
+
 /* A client of the machine's own usbmuxd that waits for devices to come and go. */
 static int listen_to_usbmuxd(const char *path) {
     static const char k_listen[] =
@@ -383,6 +472,7 @@ int main(void) {
         configure(fd);
         echo(fd, 300);
         eight_at_once(fd);
+        special_requests(fd);
         submit(fd, 9, 1, true, NULL, NULL, 64); /* left waiting when the client goes */
         close(fd);
         wait_until_ended();

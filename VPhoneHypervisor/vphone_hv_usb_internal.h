@@ -265,6 +265,8 @@ struct vphone_usb {
     /* While a USB/IP client has the device, only its transfers reach the guest. */
     bool                exported;
     struct vphone_usb_export *usb_export;
+    bool                guest_paused;
+    uint64_t            guest_resumed_ns;
     pthread_mutex_t     export_lock; /* one start or stop at a time */
 
     /* DFU/Recovery Unix RPC server */

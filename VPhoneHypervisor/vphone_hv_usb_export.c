@@ -25,7 +25,6 @@
 enum {
     EXPORT_LISTEN_MS          = 30000,
     EXPORT_REQUEST_MS         = 2000,  /* a silent connection must not keep the next one waiting */
-    EXPORT_CONTROL_TIMEOUT_MS = 5000,
     EXPORT_RESET_TIMEOUT_MS   = 2000,
     EXPORT_WRITE_GRACE_MS     = 1000,  /* the guest may have taken half of a write: let it finish */
     EXPORT_QUIET_TIMEOUT_MS   = 3000,
@@ -70,6 +69,7 @@ struct vphone_usb_export {
     size_t                     out_cap;
     bool                       out_failed;
     bool                       pumps_stop;
+    uint32_t                   endpoints; /* the device's, one bit for each slot */
     export_pump_t              pumps[USB_MAX_EP_SLOTS];
 };
 
@@ -78,11 +78,34 @@ static int remaining_ms(uint64_t deadline_ns) {
     return now_ns >= deadline_ns ? 0 : (int)((deadline_ns - now_ns) / 1000000ULL) + 1;
 }
 
+#ifndef VPHONE_USB_EXPORT_CONTROL_TIMEOUT_MS /* the tests shorten it */
+#define VPHONE_USB_EXPORT_CONTROL_TIMEOUT_MS 5000
+#endif
+
 /* ---------- Transfers ---------- */
 
 static vphone_usb_ip_result_t transfer_result(int32_t status) {
     if (status == VPHONE_USB_STATUS_OK) return VPHONE_USB_IP_MOVED;
     return status == VPHONE_USB_STATUS_PIPE_STALL ? VPHONE_USB_IP_STALLED : VPHONE_USB_IP_ABORTED;
+}
+
+/*
+ * Under x->lock. Waits until the pumps from `first_slot` on are free. The guest gives back reads
+ * at once, and writes after they had time to finish.
+ */
+static void end_transfers_locked(struct vphone_usb_export *x, uint32_t first_slot) {
+    enum { STEP_MS = 20 };
+    for (uint32_t waited_ms = 0;;) {
+        bool busy = false;
+        for (uint32_t i = first_slot; i < USB_MAX_EP_SLOTS; i++) busy |= x->pumps[i].busy;
+        if (!busy) return;
+        pthread_mutex_lock(&x->usb->lock);
+        vphone_usb_int_cancel_bulk_transfers_locked(x->usb, waited_ms >= EXPORT_WRITE_GRACE_MS);
+        if (!x->usb->guest_paused) waited_ms += STEP_MS;
+        pthread_mutex_unlock(&x->usb->lock);
+        struct timespec wait = { .tv_nsec = STEP_MS * 1000 * 1000 };
+        (void)pthread_cond_timedwait_relative_np(&x->idle, &x->lock, &wait);
+    }
 }
 
 static void *pump_main(void *arg) {
@@ -94,6 +117,8 @@ static void *pump_main(void *arg) {
     for (;;) {
         while (!pump->busy && !x->pumps_stop) pthread_cond_wait(&pump->wake, &x->lock);
         if (!pump->busy) break;
+        /* The guest must not have a transfer from before the reset. The client's next ones wait. */
+        if (pump->is_reset) end_transfers_locked(x, 1);
         pthread_mutex_unlock(&x->lock);
 
         uint32_t moved = 0;
@@ -102,7 +127,7 @@ static void *pump_main(void *arg) {
             status = vphone_usb_int_export_bus_reset(x->usb, EXPORT_RESET_TIMEOUT_MS);
         } else if (pump->endpoint == 0) {
             status = vphone_usb_int_export_control_transfer(x->usb, pump->setup, pump->data,
-                                                            EXPORT_CONTROL_TIMEOUT_MS, &moved);
+                                                            VPHONE_USB_EXPORT_CONTROL_TIMEOUT_MS, &moved);
         } else {
             status = vphone_usb_int_export_bulk_transfer(x->usb, pump->endpoint, pump->data,
                                                          pump->length, &moved);
@@ -118,10 +143,10 @@ static void *pump_main(void *arg) {
     return NULL;
 }
 
-/* The pump for `endpoint` if it is free. The caller fills in the transfer and calls pump_start(). */
+/* The pump for `endpoint`, which is free: the client's requests for one endpoint come one by one.
+ * NULL if it cannot run. The caller fills in the transfer and calls pump_start(). */
 static export_pump_t *free_pump(struct vphone_usb_export *x, uint8_t endpoint) {
     export_pump_t *pump = &x->pumps[vphone_usb_int_ep_to_slot(endpoint)];
-    if (pump->busy) return NULL;
     if (!pump->running) {
         pump->owner = x;
         if (pthread_create(&pump->thread, NULL, pump_main, pump) != 0) return NULL;
@@ -141,8 +166,12 @@ static void pump_start(export_pump_t *pump, vphone_usb_ip_done_t done, void *tok
 
 static bool device_control(void *ctx, const uint8_t setup[8], uint8_t *data,
                            vphone_usb_ip_done_t done, void *token) {
-    export_pump_t *pump = free_pump(ctx, 0);
-    if (!pump) return false;
+    bool set_address = setup[0] == 0x00 && setup[1] == 0x05; /* the bus here has no addresses */
+    export_pump_t *pump = set_address ? NULL : free_pump(ctx, 0);
+    if (!pump) {
+        done(token, set_address ? VPHONE_USB_IP_STALLED : VPHONE_USB_IP_ABORTED, 0);
+        return true;
+    }
     memcpy(pump->setup, setup, sizeof(pump->setup));
     pump->data = data;
     pump_start(pump, done, token);
@@ -151,8 +180,13 @@ static bool device_control(void *ctx, const uint8_t setup[8], uint8_t *data,
 
 static bool device_transfer(void *ctx, uint8_t endpoint, uint8_t *data, uint32_t length,
                             vphone_usb_ip_done_t done, void *token) {
-    export_pump_t *pump = free_pump(ctx, endpoint);
-    if (!pump) return false;
+    struct vphone_usb_export *x = ctx;
+    bool exists = (x->endpoints & (1U << vphone_usb_int_ep_to_slot(endpoint))) != 0;
+    export_pump_t *pump = exists ? free_pump(x, endpoint) : NULL;
+    if (!pump) {
+        done(token, exists ? VPHONE_USB_IP_ABORTED : VPHONE_USB_IP_STALLED, 0);
+        return true;
+    }
     pump->data = data;
     pump->length = length;
     pump_start(pump, done, token);
@@ -161,7 +195,10 @@ static bool device_transfer(void *ctx, uint8_t endpoint, uint8_t *data, uint32_t
 
 static bool device_reset(void *ctx, vphone_usb_ip_done_t done, void *token) {
     export_pump_t *pump = free_pump(ctx, 0);
-    if (!pump) return false;
+    if (!pump) {
+        done(token, VPHONE_USB_IP_ABORTED, 0);
+        return true;
+    }
     pump->is_reset = true;
     pump_start(pump, done, token);
     return true;
@@ -169,8 +206,19 @@ static bool device_reset(void *ctx, vphone_usb_ip_done_t done, void *token) {
 
 /* ---------- Taking the Device from the Per-Machine usbmuxd ---------- */
 
+static uint32_t find_endpoints(const uint8_t *config, uint32_t length) {
+    uint32_t endpoints = 0;
+    for (uint32_t off = 0; off + 2 <= length && config[off] >= 2 && off + config[off] <= length; off += config[off]) {
+        if (config[off + 1] == 0x05 && config[off] >= 7) {
+            endpoints |= 1U << vphone_usb_int_ep_to_slot(config[off + 2]);
+        }
+    }
+    return endpoints;
+}
+
 static bool device_describe(void *ctx, vphone_usb_ip_device_t *out) {
-    vphone_usb_t *usb = ((struct vphone_usb_export *)ctx)->usb;
+    struct vphone_usb_export *x = ctx;
+    vphone_usb_t *usb = x->usb;
     if (!vphone_usb_int_ensure_enumerated(usb)) return false;
     pthread_mutex_lock(&usb->lock);
     bool normal = vphone_usb_int_is_usbmux_device_locked(usb);
@@ -183,9 +231,13 @@ static bool device_describe(void *ctx, vphone_usb_ip_device_t *out) {
         got < sizeof(out->device_descriptor)) {
         return false;
     }
-    return vphone_usb_int_do_control_transfer(usb, 0x80, 0x06, 0x0200, 0, out->config_descriptor,
-                                              sizeof(out->config_descriptor), 2000,
-                                              &out->config_len) == VPHONE_USB_STATUS_OK;
+    if (vphone_usb_int_do_control_transfer(usb, 0x80, 0x06, 0x0200, 0, out->config_descriptor,
+                                           sizeof(out->config_descriptor), 2000,
+                                           &out->config_len) != VPHONE_USB_STATUS_OK) {
+        return false;
+    }
+    x->endpoints = find_endpoints(out->config_descriptor, out->config_len);
+    return true;
 }
 
 static void forget_configuration_locked(vphone_usb_t *usb) {
@@ -197,14 +249,14 @@ static void forget_configuration_locked(vphone_usb_t *usb) {
     usb->mux_version_negotiated = false;
 }
 
-static bool device_claim(void *ctx) {
+static vphone_usb_ip_claim_t device_claim(void *ctx) {
     struct vphone_usb_export *x = ctx;
     vphone_usb_t *usb = x->usb;
     pthread_mutex_lock(&usb->lock);
     bool free_device = vphone_usb_int_is_usbmux_device_locked(usb);
     if (free_device) usb->exported = true;
     pthread_mutex_unlock(&usb->lock);
-    if (!free_device) return false;
+    if (!free_device) return VPHONE_USB_IP_IN_USE;
     x->claimed = true;
     /* The usbmuxd of this machine now reports the device as detached and ends its connections. */
     vphone_usb_int_wakeup_pipe_signal(usb->usbmuxd_wakeup_pipe[1]);
@@ -222,22 +274,22 @@ static bool device_claim(void *ctx) {
     }
     if (!quiet || vphone_usb_int_export_bus_reset(usb, EXPORT_RESET_TIMEOUT_MS) != VPHONE_USB_STATUS_OK) {
         fprintf(stderr, "[USB/IP] the guest did not let go of its USB device (quiet=%d)\n", quiet ? 1 : 0);
-        return false;
+        return VPHONE_USB_IP_IN_USE;
     }
     pthread_mutex_lock(&usb->lock);
     forget_configuration_locked(usb);
     pthread_mutex_unlock(&usb->lock);
-    return true;
+    return VPHONE_USB_IP_CLAIMED;
 }
 
 static void release_device(struct vphone_usb_export *x) {
     vphone_usb_t *usb = x->usb;
     x->claimed = false;
-    if (vphone_usb_int_export_bus_reset(usb, EXPORT_RESET_TIMEOUT_MS) == VPHONE_USB_STATUS_TIMEOUT) {
-        fprintf(stderr, "[USB/IP] the guest did not answer the bus reset\n");
-    }
+    bool unanswered = vphone_usb_int_export_bus_reset(usb, EXPORT_RESET_TIMEOUT_MS) == VPHONE_USB_STATUS_TIMEOUT;
+    if (unanswered) fprintf(stderr, "[USB/IP] the guest did not answer the bus reset\n");
     pthread_mutex_lock(&usb->lock);
     usb->exported = false;
+    if (unanswered && usb->guest_present) usb->restore_reset = USB_RESTORE_RESET_PENDING; /* before the next use */
     forget_configuration_locked(usb);
     pthread_cond_broadcast(&usb->mux_rx_cv);
     pthread_mutex_unlock(&usb->lock);
@@ -359,10 +411,15 @@ static bool serve_client(struct vphone_usb_export *x, int fd, uint8_t *buf, uint
 
     uint64_t request_deadline_ns = vphone_usb_int_monotonic_deadline_ns(EXPORT_REQUEST_MS);
     if (request_deadline_ns < deadline_ns) deadline_ns = request_deadline_ns;
-    bool reading = true, attached = false;
+    bool reading = true, attached = false, paused = false;
     const char *reason = NULL;
     while (!reason) {
+        pthread_mutex_lock(&x->usb->lock);
+        bool guest_paused = x->usb->guest_paused;
+        pthread_mutex_unlock(&x->usb->lock);
         pthread_mutex_lock(&x->lock);
+        if (guest_paused != paused) vphone_usb_ip_pause(x->client, guest_paused);
+        paused = guest_paused;
         bool unsent = x->out_len > x->out_off;
         bool failed = x->out_failed;
         pthread_mutex_unlock(&x->lock);
@@ -403,14 +460,7 @@ static bool serve_client(struct vphone_usb_export *x, int fd, uint8_t *buf, uint
     (void)shutdown(fd, SHUT_RDWR);
     pthread_mutex_lock(&x->lock);
     vphone_usb_ip_close(x->client);
-    uint64_t write_deadline_ns = vphone_usb_int_monotonic_deadline_ns(EXPORT_WRITE_GRACE_MS);
-    while (!vphone_usb_ip_idle(x->client)) {
-        pthread_mutex_lock(&x->usb->lock);
-        vphone_usb_int_cancel_bulk_transfers_locked(x->usb, remaining_ms(write_deadline_ns) == 0);
-        pthread_mutex_unlock(&x->usb->lock);
-        struct timespec wait = { .tv_nsec = 20 * 1000 * 1000 };
-        (void)pthread_cond_timedwait_relative_np(&x->idle, &x->lock, &wait);
-    }
+    end_transfers_locked(x, 0);
     vphone_usb_ip_destroy(x->client);
     x->client = NULL;
     pthread_mutex_unlock(&x->lock);
@@ -592,6 +642,15 @@ void vphone_usb_export_status(vphone_usb_t *usb, vphone_usb_export_status_t *out
     pthread_mutex_lock(&usb->lock);
     if (usb->usb_export) *out = usb->usb_export->status;
     out->ready = usb->exported || vphone_usb_int_is_usbmux_device_locked(usb);
+    pthread_mutex_unlock(&usb->lock);
+}
+
+void vphone_usb_set_guest_paused(vphone_usb_t *usb, bool paused) {
+    if (!usb) return;
+    pthread_mutex_lock(&usb->lock);
+    usb->guest_paused = paused;
+    if (!paused) usb->guest_resumed_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    if (usb->usb_export) vphone_usb_int_wakeup_pipe_signal(usb->usb_export->wake_pipe[1]);
     pthread_mutex_unlock(&usb->lock);
 }
 

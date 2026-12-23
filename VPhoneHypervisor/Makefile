@@ -182,10 +182,10 @@ test-usb-ip:
 		Tests/UsbIpTests.c vphone_hv_usb_ip.c -o $(OUT)/UsbIpTests
 	@$(OUT)/UsbIpTests
 	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
-		Tests/UsbExportTests.c $(USB_SRCS) -lpthread -o $(OUT)/UsbExportTests
+		-DVPHONE_USB_EXPORT_CONTROL_TIMEOUT_MS=500 Tests/UsbExportTests.c $(USB_SRCS) -lpthread -o $(OUT)/UsbExportTests
 	@$(OUT)/UsbExportTests
 	$(CC) -Wall -Wextra -Werror -fsanitize=thread -g -O1 -std=c11 -fno-common $(ARCHFLAGS) \
-		Tests/UsbExportTests.c $(USB_SRCS) -lpthread -o $(OUT)/UsbExportTests-tsan
+		-DVPHONE_USB_EXPORT_CONTROL_TIMEOUT_MS=500 Tests/UsbExportTests.c $(USB_SRCS) -lpthread -o $(OUT)/UsbExportTests-tsan
 	@$(OUT)/UsbExportTests-tsan
 
 clean:

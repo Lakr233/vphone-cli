@@ -68,6 +68,33 @@ static void usb_remove_queued_transfer_locked(vphone_usb_t *usb, uint8_t ep, uin
 
 /* ---------- Core USB Transactions (Host -> Guest -> Host) ---------- */
 
+/* For a USB/IP client, time stands still while the guest is paused. */
+static bool time_is_up_locked(const vphone_usb_t *usb, bool for_export, uint32_t timeout_ms, uint64_t *deadline_ns) {
+    if (!for_export) return true;
+    uint64_t now_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    uint64_t later_ns = (usb->guest_paused ? now_ns : usb->guest_resumed_ns) + (uint64_t)timeout_ms * 1000000ULL;
+    if (later_ns <= now_ns) return true;
+    *deadline_ns = later_ns;
+    return false;
+}
+
+/*
+ * PAUSE_ENDPOINT is queued: gives the guest a moment to let go of the transfer. Its answers do
+ * not say which transfer they are for. So while a USB/IP client has the device, an endpoint the
+ * guest has not let go of stays out of use until PAUSE_COMPLETE, a bus reset or a disconnect.
+ */
+static void wait_for_pause(vphone_usb_t *usb, usb_ep_slot_t *slot, bool for_export) {
+    vphone_usb_int_drain_vq0(usb);
+    uint64_t deadline_ns = vphone_usb_int_monotonic_deadline_ns(200);
+    pthread_mutex_lock(&usb->lock);
+    while (slot->pause_pending && usb->guest_present && !usb->disabled && !atomic_load(&usb->stop)) {
+        if (vphone_usb_int_cond_timedwait_until(&slot->done_cv, &usb->lock, deadline_ns) != 0) break;
+    }
+    if (!for_export) slot->pause_pending = false;
+    slot->in_flight = false;
+    pthread_mutex_unlock(&usb->lock);
+}
+
 static int32_t control_transfer(vphone_usb_t *usb, bool for_export,
                                 uint8_t bm_request_type, uint8_t b_request,
                                 uint16_t w_value, uint16_t w_index,
@@ -87,13 +114,22 @@ static int32_t control_transfer(vphone_usb_t *usb, bool for_export,
     pthread_mutex_lock(&usb->xfer_lock);
     pthread_mutex_lock(&usb->lock);
 
+    usb_ep_slot_t *slot = &usb->eps[0];
+    uint64_t free_deadline_ns = vphone_usb_int_monotonic_deadline_ns(timeout_ms);
+    while (for_export && slot->pause_pending && !atomic_load(&usb->stop)) {
+        if (vphone_usb_int_cond_timedwait_until(&slot->done_cv, &usb->lock, free_deadline_ns) != 0 &&
+            time_is_up_locked(usb, for_export, timeout_ms, &free_deadline_ns)) {
+            pthread_mutex_unlock(&usb->lock);
+            pthread_mutex_unlock(&usb->xfer_lock);
+            return VPHONE_USB_STATUS_TIMEOUT;
+        }
+    }
     if (!usb->guest_present || usb->disabled || usb->exported != for_export || atomic_load(&usb->stop)) {
         pthread_mutex_unlock(&usb->lock);
         pthread_mutex_unlock(&usb->xfer_lock);
         return VPHONE_USB_STATUS_NO_DEVICE;
     }
 
-    usb_ep_slot_t *slot = &usb->eps[0];
     slot->generation++;
     slot->active_gen = slot->generation;
     slot->in_flight = true;
@@ -125,7 +161,7 @@ static int32_t control_transfer(vphone_usb_t *usb, bool for_export,
     pthread_mutex_lock(&usb->lock);
     while (!slot->completed && !atomic_load(&usb->stop)) {
         int wait_rc = vphone_usb_int_cond_timedwait_until(&slot->done_cv, &usb->lock, deadline_ns);
-        if (wait_rc != 0) break;
+        if (wait_rc != 0 && time_is_up_locked(usb, for_export, timeout_ms, &deadline_ns)) break;
     }
 
     int32_t st;
@@ -155,18 +191,7 @@ static int32_t control_transfer(vphone_usb_t *usb, bool for_export,
     }
     pthread_mutex_unlock(&usb->lock);
 
-    if (need_pause) {
-        vphone_usb_int_drain_vq0(usb);
-        uint64_t pdeadline_ns = vphone_usb_int_monotonic_deadline_ns(200);
-        pthread_mutex_lock(&usb->lock);
-        while (slot->pause_pending && usb->guest_present && !usb->disabled && !atomic_load(&usb->stop)) {
-            int wait_rc = vphone_usb_int_cond_timedwait_until(&slot->done_cv, &usb->lock, pdeadline_ns);
-            if (wait_rc != 0) break;
-        }
-        slot->pause_pending = false;
-        slot->in_flight = false;
-        pthread_mutex_unlock(&usb->lock);
-    }
+    if (need_pause) wait_for_pause(usb, slot, for_export);
     pthread_mutex_unlock(&usb->xfer_lock);
 
     atomic_fetch_add_explicit(&usb->stat_ctrl, 1ULL, memory_order_relaxed);
@@ -272,18 +297,7 @@ static int32_t bulk_transfer(vphone_usb_t *usb, bool for_export,
                 (unsigned)endpoint, length, timeout_ms);
     }
 
-    if (need_pause) {
-        vphone_usb_int_drain_vq0(usb);
-        uint64_t pdeadline_ns = vphone_usb_int_monotonic_deadline_ns(200);
-        pthread_mutex_lock(&usb->lock);
-        while (slot->pause_pending && usb->guest_present && !usb->disabled && !atomic_load(&usb->stop)) {
-            int wait_rc = vphone_usb_int_cond_timedwait_until(&slot->done_cv, &usb->lock, pdeadline_ns);
-            if (wait_rc != 0) break;
-        }
-        slot->pause_pending = false;
-        slot->in_flight = false;
-        pthread_mutex_unlock(&usb->lock);
-    }
+    if (need_pause) wait_for_pause(usb, slot, for_export);
 
     atomic_fetch_add_explicit(&usb->stat_bulk, 1ULL, memory_order_relaxed);
     if (out_transferred) *out_transferred = xferred;
@@ -320,7 +334,7 @@ static int32_t bus_reset(vphone_usb_t *usb, bool for_export, uint32_t timeout_ms
     pthread_mutex_lock(&usb->lock);
     while (!usb->reset_completed && !atomic_load(&usb->stop)) {
         int wait_rc = vphone_usb_int_cond_timedwait_until(&usb->reset_cv, &usb->lock, deadline_ns);
-        if (wait_rc != 0) break;
+        if (wait_rc != 0 && time_is_up_locked(usb, for_export, timeout_ms, &deadline_ns)) break;
     }
     bool done = usb->reset_completed;
     usb->reset_in_flight = false;
@@ -486,7 +500,7 @@ bool vphone_usb_int_ensure_enumerated(vphone_usb_t *usb) {
         /* Never enumerate without it: AppleVirtIOUSBDeviceController panics ("not implemented")
          * on a transfer for an endpoint that still has one from before the snapshot. */
         if (!reset_ok) return false;
-        fprintf(stderr, "[USB] guest acknowledged the bus reset after the snapshot restore\n");
+        fprintf(stderr, "[USB] guest acknowledged the bus reset it still owed\n");
     }
 
     uint8_t dev_desc[18];

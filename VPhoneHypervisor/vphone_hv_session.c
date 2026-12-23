@@ -355,6 +355,7 @@ bool vphone_hv_session_is_running(vphone_hv_session_t *s) {
 
 int vphone_hv_session_pause(vphone_hv_session_t *s) {
     if (!s) return -1;
+    vphone_usb_set_guest_paused(vphone_hv_g_usb, true);
     vphone_hv_vcpu_pause_user();
     if (vphone_hv_g_sep) (void)vphone_sep_pause(vphone_hv_g_sep);
     return 0;
@@ -364,6 +365,7 @@ int vphone_hv_session_resume(vphone_hv_session_t *s) {
     if (!s) return -1;
     if (vphone_hv_g_sep) (void)vphone_sep_resume(vphone_hv_g_sep);
     vphone_hv_vcpu_resume_user();
+    vphone_usb_set_guest_paused(vphone_hv_g_usb, false);
     return 0;
 }
 

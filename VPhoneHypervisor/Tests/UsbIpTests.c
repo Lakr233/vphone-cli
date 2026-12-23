@@ -21,7 +21,7 @@ typedef struct {
 } pending_t;
 
 typedef struct {
-    bool      absent, busy, refuse, answer_at_once, abort_on_cancel;
+    bool      absent, busy, not_yet, refuse, answer_at_once, stall_at_once, abort_on_cancel;
     int       claims, resets, cancels, configured;
     pending_t pending[32];
     uint8_t   out[1 << 20];
@@ -39,7 +39,12 @@ static bool hold(world_t *w, uint8_t endpoint, const uint8_t *setup, uint8_t *da
     if (w->refuse) return false;
     pending_t *p = pending_for(w, endpoint);
     CHECK(!p->used); /* never two transfers on one endpoint */
+    if (w->stall_at_once) {
+        done(token, VPHONE_USB_IP_STALLED, 0);
+        return true;
+    }
     if (w->answer_at_once) {
+        if (data && (endpoint & 0x80)) memset(data, 'x', length);
         done(token, VPHONE_USB_IP_MOVED, length);
         return true;
     }
@@ -81,11 +86,10 @@ static bool op_describe(void *ctx, vphone_usb_ip_device_t *out) {
     return true;
 }
 
-static bool op_claim(void *ctx) {
+static vphone_usb_ip_claim_t op_claim(void *ctx) {
     world_t *w = ctx;
-    if (w->busy) return false;
     w->claims++;
-    return true;
+    return w->not_yet ? VPHONE_USB_IP_NOT_YET : w->busy ? VPHONE_USB_IP_IN_USE : VPHONE_USB_IP_CLAIMED;
 }
 
 static bool op_control(void *ctx, const uint8_t setup[8], uint8_t *data, vphone_usb_ip_done_t done, void *token) {
@@ -147,10 +151,13 @@ static vphone_usb_ip_t *fresh(void) {
     return s;
 }
 
-static uint32_t import(vphone_usb_ip_t *s, const char *bus_id) {
+static bool ask_for(vphone_usb_ip_t *s, const char *bus_id) {
     uint8_t request[40] = { 0x01, 0x11, 0x80, 0x03 };
     strncpy((char *)request + 8, bus_id, 31);
-    bool open = vphone_usb_ip_receive(s, request, sizeof(request));
+    return vphone_usb_ip_receive(s, request, sizeof(request));
+}
+
+static uint32_t import_answer(const vphone_usb_ip_t *s, bool open) {
     const uint8_t *h = take(8);
     CHECK(h[2] == 0 && h[3] == 3);
     uint32_t status = get32(h + 4);
@@ -162,6 +169,10 @@ static uint32_t import(vphone_usb_ip_t *s, const char *bus_id) {
     }
     CHECK(nothing_sent());
     return status;
+}
+
+static uint32_t import(vphone_usb_ip_t *s, const char *bus_id) {
+    return import_answer(s, ask_for(s, bus_id));
 }
 
 static vphone_usb_ip_t *imported(void) {
@@ -247,6 +258,42 @@ static void test_import(void) {
     end(s);
 }
 
+static void test_claim_that_takes_time(void) {
+    vphone_usb_ip_t *s = fresh();
+    g_world.not_yet = true;
+    CHECK(ask_for(s, "1-1") && vphone_usb_ip_poll(s));
+    vphone_usb_ip_pause(s, false);
+    CHECK(g_world.claims == 2 && nothing_sent() && !vphone_usb_ip_imported(s));
+    g_world.not_yet = false;
+    g_world.absent = true; /* the device is not described a second time */
+    CHECK(import_answer(s, vphone_usb_ip_poll(s)) == 0 && g_world.claims == 3);
+    CHECK(vphone_usb_ip_poll(s) && g_world.claims == 3 && nothing_sent());
+    CHECK(submit(s, 1, 1, true, NULL, NULL, 8));
+    finish(0x81, VPHONE_USB_IP_MOVED, "ok");
+    expect_reply(1, 0, 2, "ok");
+    end(s);
+
+    s = fresh();
+    g_world.not_yet = true;
+    CHECK(ask_for(s, "1-1"));
+    g_world.not_yet = false;
+    g_world.busy = true;
+    CHECK(import_answer(s, vphone_usb_ip_poll(s)) == 2);
+    end(s);
+
+    s = fresh(); /* a client that does not wait for its answer */
+    g_world.not_yet = true;
+    CHECK(ask_for(s, "1-1") && !vphone_usb_ip_receive(s, "x", 1));
+    end(s);
+
+    s = fresh();
+    g_world.not_yet = true;
+    CHECK(ask_for(s, "1-1"));
+    vphone_usb_ip_close(s);
+    CHECK(!vphone_usb_ip_poll(s) && g_world.claims == 1);
+    end(s);
+}
+
 static void test_control(void) {
     static const uint8_t k_get[8] = { 0x80, 6, 0, 1, 0, 0, 18, 0 };
     static const uint8_t k_set_config[8] = { 0, 9, 1, 0, 0, 0, 0, 0 };
@@ -274,6 +321,61 @@ static void test_control(void) {
     /* A setup packet that asks for more than the request has room for never reaches the device. */
     CHECK(submit(s, 5, 0, true, k_get, NULL, 8));
     expect_reply(5, -22, 0, NULL);
+    end(s);
+}
+
+static const uint8_t k_reset[8] = { 0x23, 3, 4, 0, 1, 0, 0, 0 };
+
+static void test_answers_inside_the_callback(void) {
+    static const uint8_t k_get[8] = { 0x80, 6, 0, 1, 0, 0, 4, 0 };
+    vphone_usb_ip_t *s = imported();
+    g_world.answer_at_once = true;
+    CHECK(submit(s, 1, 0, true, k_get, NULL, 4));
+    expect_reply(1, 0, 4, "\0\0\0\0");
+    CHECK(submit(s, 2, 0, false, k_reset, NULL, 0) && g_world.resets == 1);
+    expect_reply(2, 0, 0, NULL);
+    CHECK(submit(s, 3, 1, true, NULL, NULL, 2)); /* the reset is over: endpoints work again */
+    expect_reply(3, 0, 2, "xx");
+    g_world.stall_at_once = true;
+    CHECK(submit(s, 4, 9, true, NULL, NULL, 2));
+    expect_reply(4, -32, 0, NULL);
+    CHECK(submit(s, 5, 9, false, NULL, "ab", 2));
+    expect_reply(5, -32, 0, NULL);
+    CHECK(submit(s, 6, 0, true, k_get, NULL, 4));
+    expect_reply(6, -32, 0, NULL);
+    end(s);
+}
+
+static void test_reset_with_requests_open(void) {
+    vphone_usb_ip_t *s = imported();
+    CHECK(submit(s, 1, 1, true, NULL, NULL, 16));
+    CHECK(submit(s, 2, 1, true, NULL, NULL, 16));
+    CHECK(submit(s, 3, 2, true, NULL, NULL, 16));
+    unlink_request(s, 4, 1);
+    expect_unlinked(4, -104);
+    CHECK(submit(s, 5, 0, false, k_reset, NULL, 0));
+    finish(0x81, VPHONE_USB_IP_MOVED, "stale"); /* ends during the reset */
+    finish(0x82, VPHONE_USB_IP_ABORTED, NULL);
+    expect_reply(3, -71, 0, NULL);
+    CHECK(submit(s, 6, 3, false, NULL, "late", 4));
+    CHECK(!pending_for(&g_world, 0x81)->used && !pending_for(&g_world, 0x03)->used); /* nothing starts */
+    finish(0, VPHONE_USB_IP_MOVED, NULL);
+    expect_reply(6, -71, 0, NULL);
+    expect_reply(2, -71, 0, NULL);
+    expect_reply(5, 0, 0, NULL);
+    CHECK(submit(s, 7, 1, true, NULL, NULL, 16));
+    finish(0x81, VPHONE_USB_IP_MOVED, "fresh");
+    expect_reply(7, 0, 5, "fresh");
+
+    g_world.refuse = true; /* a reset the device cannot do now does not block the rest for good */
+    CHECK(submit(s, 8, 0, false, k_reset, NULL, 0));
+    g_world.refuse = false;
+    CHECK(submit(s, 9, 1, true, NULL, NULL, 16));
+    CHECK(vphone_usb_ip_poll(s));
+    finish(0x81, VPHONE_USB_IP_ABORTED, NULL);
+    expect_reply(9, -71, 0, NULL);
+    finish(0, VPHONE_USB_IP_MOVED, NULL);
+    expect_reply(8, 0, 0, NULL);
     end(s);
 }
 
@@ -351,6 +453,25 @@ static void test_unlink(void) {
     expect_reply(7, 0, 5, " data");
     CHECK(!pending_for(&g_world, 0x81)->used);
 
+    CHECK(submit(s, 20, 1, true, NULL, NULL, 64)); /* a zero length packet is kept too */
+    unlink_request(s, 21, 20);
+    expect_unlinked(21, -104);
+    finish(0x81, VPHONE_USB_IP_MOVED, "");
+    CHECK(submit(s, 22, 1, true, NULL, NULL, 64));
+    expect_reply(22, 0, 0, NULL);
+
+    static const uint8_t k_clear_halt[8] = { 2, 1, 0, 0, 0x81, 0, 0, 0 };
+    CHECK(submit(s, 23, 1, true, NULL, NULL, 64)); /* what the endpoint had is gone with its halt */
+    unlink_request(s, 24, 23);
+    expect_unlinked(24, -104);
+    finish(0x81, VPHONE_USB_IP_MOVED, "old");
+    CHECK(submit(s, 25, 0, false, k_clear_halt, NULL, 0));
+    finish(0, VPHONE_USB_IP_MOVED, NULL);
+    expect_reply(25, 0, 0, NULL);
+    CHECK(submit(s, 26, 1, true, NULL, NULL, 64));
+    finish(0x81, VPHONE_USB_IP_MOVED, "new");
+    expect_reply(26, 0, 3, "new");
+
     g_world.abort_on_cancel = true;
     CHECK(submit(s, 8, 1, true, NULL, NULL, 64));
     CHECK(submit(s, 9, 1, true, NULL, NULL, 64));
@@ -378,6 +499,14 @@ static void test_bad_requests(void) {
     while (submit(s, 1 + open, 1, true, NULL, NULL, 8)) CHECK(++open <= 256);
     CHECK(open == 256);
     end(s);
+    s = imported();
+    g_world.refuse = true;
+    for (open = 0; submit(s, 1 + open, 1, true, NULL, NULL, 1024 * 1024); open++) CHECK(open < 64);
+    CHECK(open == 64); /* 64 MiB together */
+    end(s);
+    s = imported();
+    CHECK(!submit(s, 1, 1, true, NULL, NULL, 1024 * 1024 + 1));
+    end(s);
 }
 
 static void test_close_with_a_transfer_on_the_device(void) {
@@ -396,7 +525,10 @@ static void test_close_with_a_transfer_on_the_device(void) {
 int main(void) {
     test_device_list();
     test_import();
+    test_claim_that_takes_time();
     test_control();
+    test_answers_inside_the_callback();
+    test_reset_with_requests_open();
     test_transfers();
     test_order_on_one_endpoint();
     test_not_now_and_pause();

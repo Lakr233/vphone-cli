@@ -29,8 +29,9 @@ enum {
     USB_IP_DEVICE_LEN      = 312,
     USB_IP_URB_HEADER_LEN  = 48,
 
-    USB_IP_MAX_TRANSFER    = 4 * 1024 * 1024,
-    USB_IP_MAX_QUEUED      = 256, /* requests the client may have open at once */
+    USB_IP_MAX_TRANSFER    = 1024 * 1024,
+    USB_IP_MAX_QUEUED      = 256,              /* requests the client may have open at once */
+    USB_IP_MAX_OPEN_BYTES  = 64 * 1024 * 1024, /* and what they may hold together */
     USB_IP_ENDPOINTS       = 32,  /* 0 and OUT 1-15, then IN 1-15 from 17 */
 };
 
@@ -93,6 +94,7 @@ typedef struct {
 typedef enum {
     USB_IP_READ_OP,
     USB_IP_READ_BUS_ID,
+    USB_IP_WAIT_CLAIM,
     USB_IP_READ_URB,
     USB_IP_READ_DATA,
 } usb_ip_phase_t;
@@ -104,11 +106,14 @@ struct vphone_usb_ip {
     bool                imported;
     bool                paused;
     bool                closed;
+    bool                resetting;
+    uint8_t             device[USB_IP_DEVICE_LEN]; /* the answer to the import */
     uint8_t             header[USB_IP_URB_HEADER_LEN];
     size_t              header_len;
     usb_ip_urb_t       *incoming; /* an OUT request whose data is still arriving */
     uint32_t            incoming_len;
     uint32_t            open;     /* requests queued or with the device */
+    uint32_t            open_bytes;
     uint32_t            active;   /* requests with the device */
     usb_ip_endpoint_t   endpoints[USB_IP_ENDPOINTS];
 };
@@ -167,7 +172,38 @@ static void start_next(vphone_usb_ip_t *s, usb_ip_endpoint_t *ep);
 
 static void finish_urb(vphone_usb_ip_t *s, usb_ip_urb_t *urb) {
     s->open--;
+    s->open_bytes -= urb->length;
     free_urb(urb);
+}
+
+static bool is_port_reset(const usb_ip_urb_t *urb) {
+    return urb->slot == 0 && memcmp(urb->setup, k_port_reset_setup, sizeof(k_port_reset_setup)) == 0;
+}
+
+/* The device is back in its first state: what waited for its endpoints cannot succeed. */
+static void end_reset(vphone_usb_ip_t *s) {
+    s->resetting = false;
+    drop_all_carry(s); /* a read the client gave up may have ended during the reset */
+    for (int i = 1; i < USB_IP_ENDPOINTS; i++) {
+        usb_ip_endpoint_t *ep = &s->endpoints[i];
+        while (ep->head) {
+            usb_ip_urb_t *urb = ep->head;
+            ep->head = urb->next;
+            reply_submit(s, urb, USB_IP_EPROTO, 0);
+            finish_urb(s, urb);
+        }
+        ep->tail = NULL;
+    }
+}
+
+/* The requests that change what the device sends next. */
+static void control_moved(vphone_usb_ip_t *s, const uint8_t setup[8]) {
+    if (setup[0] == 0x00 && setup[1] == 0x09) { /* SET_CONFIGURATION */
+        drop_all_carry(s);
+        if (s->ops.configured) s->ops.configured(s->ctx, setup[2]);
+    } else if (setup[0] == 0x02 && setup[1] == 0x01 && setup[2] == 0x00 && (setup[4] & 0x8f) > 0x80) {
+        drop_carry(&s->endpoints[16 + (setup[4] & 0x0f)]); /* CLEAR_FEATURE(ENDPOINT_HALT) */
+    }
 }
 
 static void transfer_done(void *token, vphone_usb_ip_result_t result, uint32_t length) {
@@ -180,16 +216,13 @@ static void transfer_done(void *token, vphone_usb_ip_result_t result, uint32_t l
     ep->active = NULL;
     s->active--;
 
-    bool standard_out = urb->slot == 0 && urb->setup[0] == 0x00;
-    if (moved && !s->closed && standard_out && urb->setup[1] == 0x09) {
-        drop_all_carry(s);
-        if (s->ops.configured) s->ops.configured(s->ctx, urb->setup[2]);
-    }
+    if (is_port_reset(urb)) end_reset(s);
+    else if (moved && !s->closed && urb->slot == 0) control_moved(s, urb->setup);
     if (!urb->unlinked) {
         int32_t status = moved ? 0 : result == VPHONE_USB_IP_STALLED ? USB_IP_EPIPE : USB_IP_EPROTO;
         reply_submit(s, urb, status, length);
-    } else if (urb->is_in && urb->slot != 0 && length > 0 && !s->closed) {
-        /* The device has sent this once and will not repeat it. */
+    } else if (urb->is_in && urb->slot != 0 && moved && !s->closed) {
+        /* The device has sent this once and will not repeat it. A length of 0 counts too. */
         ep->carry = urb->data;
         ep->carry_len = length;
         ep->carry_off = 0;
@@ -204,17 +237,18 @@ static bool start_urb(vphone_usb_ip_t *s, usb_ip_urb_t *urb) {
     if (urb->slot != 0) {
         return s->ops.transfer(s->ctx, slot_address(urb->slot), urb->data, urb->length, transfer_done, urb);
     }
-    if (memcmp(urb->setup, k_port_reset_setup, sizeof(k_port_reset_setup)) == 0) {
-        if (!s->ops.reset(s->ctx, transfer_done, urb)) return false;
-        drop_all_carry(s);
-        return true;
+    if (is_port_reset(urb)) {
+        s->resetting = true;
+        bool started = s->ops.reset(s->ctx, transfer_done, urb); /* `urb` may be gone now */
+        if (!started) s->resetting = false;
+        return started;
     }
     return s->ops.control(s->ctx, urb->setup, urb->data, transfer_done, urb);
 }
 
 static void start_next(vphone_usb_ip_t *s, usb_ip_endpoint_t *ep) {
     ep->starting = true;
-    while (ep->head && !ep->active && !s->paused && !s->closed) {
+    while (ep->head && !ep->active && !s->paused && !s->closed && (!s->resetting || ep == &s->endpoints[0])) {
         usb_ip_urb_t *urb = ep->head;
         if (ep->carry) {
             uint32_t rest = ep->carry_len - ep->carry_off;
@@ -272,7 +306,8 @@ static bool handle_submit(vphone_usb_ip_t *s) {
     uint32_t packets = rd32(h + 32);
     /* Isochronous transfers are not supported, and the stream cannot be followed past a bad header. */
     if (number > 15 || direction > 1 || length > USB_IP_MAX_TRANSFER ||
-        (packets != 0 && packets != UINT32_MAX) || s->open >= USB_IP_MAX_QUEUED) {
+        (packets != 0 && packets != UINT32_MAX) || s->open >= USB_IP_MAX_QUEUED ||
+        s->open_bytes + length > USB_IP_MAX_OPEN_BYTES) {
         fprintf(stderr, "[USB/IP] closing the connection: bad request (ep=%u dir=%u len=%u packets=%u open=%u)\n",
                 number, direction, length, packets, s->open);
         return false;
@@ -291,6 +326,7 @@ static bool handle_submit(vphone_usb_ip_t *s) {
     urb->slot = (uint8_t)(number + (urb->is_in && number != 0 ? 16 : 0));
     memcpy(urb->setup, h + 40, sizeof(urb->setup));
     s->open++;
+    s->open_bytes += length;
     if (!urb->is_in && length > 0) {
         s->incoming = urb;
         s->incoming_len = 0;
@@ -385,22 +421,25 @@ static void send_device_list(vphone_usb_ip_t *s) {
     s->ops.send(s->ctx, body, length);
 }
 
+/* False: the client did not get the device. */
+static bool claim_device(vphone_usb_ip_t *s) {
+    vphone_usb_ip_claim_t claim = s->ops.claim(s->ctx);
+    s->phase = claim == VPHONE_USB_IP_NOT_YET ? USB_IP_WAIT_CLAIM : USB_IP_READ_URB;
+    if (claim == VPHONE_USB_IP_NOT_YET) return true;
+    s->imported = claim == VPHONE_USB_IP_CLAIMED;
+    reply_op(s, USB_IP_OP_REP_IMPORT, s->imported ? USB_IP_ST_OK : USB_IP_ST_DEV_BUSY);
+    if (s->imported) s->ops.send(s->ctx, s->device, sizeof(s->device));
+    return s->imported;
+}
+
 static bool import_device(vphone_usb_ip_t *s) {
     vphone_usb_ip_device_t device;
     if (strncmp((const char *)s->header, VPHONE_USB_IP_BUS_ID, USB_IP_BUS_ID_LEN) != 0 || !describe(s, &device)) {
         reply_op(s, USB_IP_OP_REP_IMPORT, USB_IP_ST_NODEV);
         return false;
     }
-    if (!s->ops.claim(s->ctx)) {
-        reply_op(s, USB_IP_OP_REP_IMPORT, USB_IP_ST_DEV_BUSY);
-        return false;
-    }
-    s->imported = true;
-    uint8_t body[USB_IP_DEVICE_LEN];
-    encode_device(&device, body);
-    reply_op(s, USB_IP_OP_REP_IMPORT, USB_IP_ST_OK);
-    s->ops.send(s->ctx, body, sizeof(body));
-    return true;
+    encode_device(&device, s->device);
+    return claim_device(s);
 }
 
 /* ---------- Public ---------- */
@@ -426,7 +465,6 @@ static bool handle_header(vphone_usb_ip_t *s) {
         return false;
     }
     case USB_IP_READ_BUS_ID:
-        s->phase = USB_IP_READ_URB;
         return import_device(s);
     default: {
         uint32_t command = rd32(s->header);
@@ -444,7 +482,7 @@ static bool handle_header(vphone_usb_ip_t *s) {
 bool vphone_usb_ip_receive(vphone_usb_ip_t *s, const void *bytes, size_t length) {
     const uint8_t *p = bytes;
     while (length > 0) {
-        if (s->closed) return false;
+        if (s->closed || s->phase == USB_IP_WAIT_CLAIM) return false;
         if (s->phase == USB_IP_READ_DATA) {
             usb_ip_urb_t *urb = s->incoming;
             size_t want = urb->length - s->incoming_len;
@@ -479,15 +517,18 @@ bool vphone_usb_ip_imported(const vphone_usb_ip_t *s) {
     return s->imported;
 }
 
-void vphone_usb_ip_poll(vphone_usb_ip_t *s) {
+bool vphone_usb_ip_poll(vphone_usb_ip_t *s) {
+    if (s->closed) return false;
+    if (s->phase == USB_IP_WAIT_CLAIM) return claim_device(s);
     for (int i = 0; i < USB_IP_ENDPOINTS; i++) {
         if (!s->endpoints[i].starting) start_next(s, &s->endpoints[i]);
     }
+    return true;
 }
 
 void vphone_usb_ip_pause(vphone_usb_ip_t *s, bool paused) {
     s->paused = paused;
-    if (!paused) vphone_usb_ip_poll(s);
+    if (!paused && s->phase != USB_IP_WAIT_CLAIM) (void)vphone_usb_ip_poll(s);
 }
 
 void vphone_usb_ip_close(vphone_usb_ip_t *s) {
