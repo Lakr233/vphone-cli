@@ -224,8 +224,8 @@ extension VPhoneVirtualMachineWindowController {
 
     static let homeImage = VPhoneTitlebarSymbol.home.image(VPhoneLocalization.text("Home"))
     static let homeSlashImage = VPhoneTitlebarSymbol.homeSlash.image(VPhoneLocalization.text("Home"))
-    private static let foldClosedImage = VPhoneTitlebarSymbol.panel.image(VPhoneLocalization.text("Duo Fold Posture"))
-    private static let foldOpenImage = VPhoneTitlebarSymbol.splitPanel.image(VPhoneLocalization.text("Duo Fold Posture"))
+    private static let foldClosedImage = VPhoneTitlebarSymbol.panel.image(VPhoneLocalization.text("Fold Posture"))
+    private static let foldOpenImage = VPhoneTitlebarSymbol.splitPanel.image(VPhoneLocalization.text("Fold Posture"))
 
     /// The panel the guest shows in this posture: the cover alone when
     /// closed, the inner panel otherwise.
@@ -264,8 +264,8 @@ extension VPhoneVirtualMachineWindowController {
         if foldableGuest {
             let fold = NSButton(image: Self.foldImage(for: nil), target: self, action: #selector(foldPressed))
             configureTitlebarButton(fold)
-            fold.toolTip = VPhoneLocalization.text("Duo Fold Posture")
-            fold.setAccessibilityLabel(VPhoneLocalization.text("Duo Fold Posture"))
+            fold.toolTip = VPhoneLocalization.text("Fold Posture")
+            fold.setAccessibilityLabel(VPhoneLocalization.text("Fold Posture"))
             foldButton = fold
             buttons.append(fold)
         }
@@ -311,8 +311,8 @@ extension VPhoneVirtualMachineWindowController {
         guard let foldButton else { return }
         foldButton.isEnabled = connected
         foldButton.image = Self.foldImage(for: position)
-        let title = position?.title ?? VPhoneLocalization.text("Duo Fold Posture")
-        foldButton.toolTip = VPhoneLocalization.format("Duo Fold Posture: %@", title)
+        let title = position?.title
+        foldButton.toolTip = title.map { VPhoneLocalization.format("Fold Posture: %@", $0) } ?? VPhoneLocalization.text("Fold Posture")
         foldButton.setAccessibilityValue(title)
     }
 
@@ -335,7 +335,7 @@ extension VPhoneVirtualMachineWindowController {
             do {
                 _ = try await control.setFoldPosition(next, duration: 0)
             } catch {
-                VPhoneAlert.present(title: VPhoneLocalization.text("Duo Fold Posture"), message: error.localizedDescription, style: .warning)
+                VPhoneAlert.present(title: VPhoneLocalization.text("Fold Posture"), message: error.localizedDescription, style: .warning)
             }
             // The posture can turn the interface; read it now rather than on
             // the next poll.
