@@ -4,13 +4,13 @@
 
 ## `host preflight` が失敗する、または仮想マシンが起動しない
 
-vphone は、M2 チップ以降を搭載し macOS 15.2 以降が動作する物理 Mac でのみ動作します。使用している `VPhone.bundle` から事前チェックを実行します。
+vphone は、macOS 15.2 以降が動作する物理 Apple Silicon Mac でのみ動作します。使用している `VPhone.bundle` から事前チェックを実行します。
 
 ```sh
 vphone-cli host preflight
 ```
 
-足りないものが表示されます。`vphone-hv` は M1 搭載の Mac や macOS の仮想マシン内では起動しません。M1 では 2.x のリリースを使ってください。[ダウンロード](../get-started/downloads.md#バージョン-2x)をご覧ください。`com.apple.security.hypervisor` エンタイトルメントのない `vphone-hv` は、破損したバンドルか署名し直されたバンドルのものです。バンドルをインストールし直してください。
+足りないものが表示されます。`vphone-hv` は macOS の仮想マシン内では起動しません。M2 チップが必要だと表示される場合は、M1 に対応した vphone 3.2.3 以降をインストールしてください。`com.apple.security.hypervisor` エンタイトルメントのない `vphone-hv` は、破損したバンドルか署名し直されたバンドルのものです。バンドルをインストールし直してください。
 
 ## `vm create` が vphoned の成功を表示したのに、仮想マシンが実行されていない
 

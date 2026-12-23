@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: vphone
   text: A virtual iPhone on your Mac
-  tagline: iOS and cloudOS on Apple Silicon (M2 or newer) with Hypervisor.framework and SIP fully enabled, for security research, reverse engineering and debugging.
+  tagline: iOS and cloudOS on Apple Silicon with Hypervisor.framework and SIP fully enabled, for security research, reverse engineering and debugging.
   actions:
     - theme: brand
       text: Quick Start

@@ -19,8 +19,8 @@ Launchpad가 펌웨어를 내려받고, 패치를 적용하고, 시스템을 복
 이 Mac에 vphone을 설정해 주세요. 먼저 다음 스킬을 읽으세요:
 https://raw.githubusercontent.com/Lakr233/vphone-cli/main/Skills/vphone-guest-control/SKILL.md
 그리고 같은 폴더의 references/ 아래에 링크된 파일을 읽고 그대로 따라 하세요:
-최신 vphone-launchpad 3.0.x를 설치하고(공증된 버전이 있으면 그것을, 없으면
-일반 zip을 설치하세요. M1 Mac이면 멈추고 2.x를 사용하라고 알려 주세요),
+최신 vphone-launchpad를 설치하고(공증된 버전이 있으면 그것을, 없으면
+일반 zip을 설치하세요),
 vphone-launchpad-cli를 PATH에 추가하고, Launchpad와 같은 시리즈의
 VPhone.bundle을 설치한 뒤 `vphone-launchpad-cli status`로 확인하세요. SIP,
 boot-args 등 호스트 보안 설정은 변경하지 말고, 펌웨어와 여유 디스크 공간을

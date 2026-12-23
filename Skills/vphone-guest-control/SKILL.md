@@ -5,8 +5,8 @@ description: "Drive vphone virtual iPhones on a Mac with vphone-launchpad-cli: i
 
 # Driving vphone
 
-vphone runs a virtual iPhone on an Apple Silicon Mac (M2 or newer) through
-Apple's public Hypervisor.framework, with SIP fully enabled. Two pieces matter
+vphone runs a virtual iPhone on an Apple Silicon Mac through Apple's
+public Hypervisor.framework, with SIP fully enabled. Two pieces matter
 to you:
 
 | Piece | Role |

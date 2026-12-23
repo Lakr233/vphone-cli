@@ -8,7 +8,7 @@
 | --- | --- |
 | [概览](get-started/overview.md) | vphone 是什么、需要什么，以及随附的各个程序 |
 | [快速开始](get-started/quick-start.md) | 用 Launchpad 或编程 Agent 创建第一台虚拟机 |
-| [宿主机设置](get-started/host-setup.md) | Mac 需要满足的条件：M2 或更新芯片、macOS 15.2 或更新版本、SIP 保持开启 |
+| [宿主机设置](get-started/host-setup.md) | Mac 需要满足的条件：Apple Silicon、macOS 15.2 或更新版本、SIP 保持开启 |
 | [下载](get-started/downloads.md) | 已公证的 Launchpad 版本及匹配的 `VPhone.bundle` 版本 |
 
 ## 虚拟机

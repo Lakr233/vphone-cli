@@ -4,7 +4,7 @@ Mac에서 vphone을 실행할 수 있는지 확인합니다. vphone은 Apple의 
 
 ## 요구 사항
 
-- M2 칩 이상을 탑재한 Apple Silicon Mac. vphone은 M2, M3, M4, M5, M6에서 확인되었습니다.
+- Apple Silicon Mac. vphone은 M1, M2, M3, M4, M5, M6에서 확인되었습니다.
 - macOS 15.2 이상.
 - 물리 Mac. `vphone-hv`는 macOS 가상 머신 안에서 실행되지 않습니다.
 
@@ -12,7 +12,9 @@ Mac에서 vphone을 실행할 수 있는지 확인합니다. vphone은 Apple의 
 
 ## M1 Mac
 
-vphone 3.x는 M1에서 시작되지 않습니다. M1에서는 아직 테스트되지 않았습니다. 이러한 Mac에서는 2.x 릴리스를 계속 사용하세요. 2.x 릴리스는 계속 다운로드할 수 있습니다. [다운로드](downloads.md#2x-버전)를 참고하세요. 2.x 릴리스에는 SIP 완화가 필요하며, 방법은 [2.21 설명서의 호스트 설정](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/ko/get-started/host-setup.md)에 있습니다.
+M1에서는 vphone 3.2.3 이상이 필요합니다. 그 이전의 3.x 릴리스는 M1에서 시작을 거부합니다.
+
+이러한 Mac은 메모리가 8GB인 경우가 많습니다. 이때는 머신에 4GB를 할당하고(`--memory 4096`) 한 번에 하나만 실행하세요.
 
 ## Mac 확인
 
@@ -24,7 +26,7 @@ vphone 3.x는 M1에서 시작되지 않습니다. M1에서는 아직 테스트�
 vphone-cli host preflight
 ```
 
-Mac이 M1 칩을 탑재했거나, macOS가 15.2보다 오래되었거나, Mac 자체가 가상 머신이거나, `vphone-hv`에 권한이 없으면 사전 점검이 실패합니다.
+Mac의 macOS가 15.2보다 오래되었거나, Mac 자체가 가상 머신이거나, `vphone-hv`에 권한이 없으면 사전 점검이 실패합니다.
 
 ## 관리자 암호
 

@@ -8,7 +8,7 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | --- | --- |
 | [Overview](get-started/overview.md) | What vphone is, what it needs, and the programs it ships |
 | [Quick Start](get-started/quick-start.md) | Your first VM with Launchpad, or with a coding agent |
-| [Host Setup](get-started/host-setup.md) | What your Mac needs: M2 or newer, macOS 15.2 or newer, SIP left on |
+| [Host Setup](get-started/host-setup.md) | What your Mac needs: Apple Silicon, macOS 15.2 or newer, SIP left on |
 | [Downloads](get-started/downloads.md) | Notarized Launchpad versions and matching `VPhone.bundle` versions |
 
 ## Machines

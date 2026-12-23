@@ -1023,40 +1023,6 @@
         }
       }
     },
-    "%@ is not supported. Use vphone 2.x." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ is not supported. Use vphone 2.x."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ はサポートされていません。vphone 2.x を使用してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@은(는) 지원되지 않습니다. vphone 2.x를 사용하십시오."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ không được hỗ trợ. Hãy dùng vphone 2.x."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不支持 %@。请使用 vphone 2.x。"
-          }
-        }
-      }
-    },
     "%@ is on %@, not APFS" : {
       "localizations" : {
         "en" : {
@@ -2795,36 +2761,36 @@
         }
       }
     },
-    "Apple M2 or newer" : {
+    "Apple Silicon" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M2 or newer"
+            "value" : "Apple Silicon"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M2 以降"
+            "value" : "Apple Silicon"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M2 이상"
+            "value" : "Apple Silicon"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M2 trở lên"
+            "value" : "Apple Silicon"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple M2 或更新的芯片"
+            "value" : "Apple Silicon"
           }
         }
       }
