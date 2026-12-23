@@ -4,7 +4,7 @@ Launchpad can connect a running VM to your Mac over USB, so that Finder and Xcod
 
 ## Connect and disconnect
 
-1. Start the VM and wait until its Home Screen appears.
+1. Start the VM and wait until its Home Screen appears. Keep your Mac unlocked while you connect.
 2. In Launchpad, choose **Connect to This Mac** in the VM's menu, or **Connect** next to **This Mac** in the inspector.
 3. The first time, Launchpad offers to install the USB client described below. Click **Install**. The VM is connected once that is done.
 4. If the guest asks whether to trust the Mac, unlock it and tap **Trust**.
@@ -26,4 +26,5 @@ To remove the copy Launchpad installed, disconnect every VM, then click **Remove
 - **Needs a Newer Core Bundle:** [Change the VM's Core Bundle](core-bundles.md), then restart the VM.
 - **Connect to This Mac is dimmed:** The guest has not finished starting, is paused, or is in DFU mode. Point at the item to see which.
 - **macOS did not allow the USB client to run:** Open System Settings > Privacy & Security, allow usbip, then connect again.
+- **Connected, but Xcode or `devicectl` does not find the guest:** The Mac's screen was locked when the VM was connected, and macOS did not set up the network interface they use. Unlock the Mac, disconnect the VM, then connect it again.
 - **Anything else:** The client's messages are in `~/Library/Logs/vphone-launchpad/<name>-usb.log`.
