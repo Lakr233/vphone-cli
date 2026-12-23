@@ -3,18 +3,32 @@ import VPhoneInterfaceKit
 
 /// Opens the forms of Launchpad with the preview's data and takes each through
 /// its states. Fails when the height of the content changes on the way, a row
-/// moves, or a line of the console shows. `FORM_PICTURES=<folder>` also draws
-/// each state.
+/// moves, or a line of the console shows, and ends at any exception of AppKit.
+/// `FORM_PICTURES=<folder>` also draws each state.
 @main
 enum FormHeightTests {
     static func main() {
         // The preview's stand-ins for what the app reads and runs.
         setenv("VPHONE_LAUNCHPAD_SNAPSHOT_DIR", "/var/empty", 1)
+        endAtExceptions()
         NSApplication.shared.setActivationPolicy(.accessory)
         Task {
             await FormHeightRun().run()
         }
         NSApplication.shared.run()
+    }
+
+    /// AppKit catches an exception in a form and goes on, and the test would
+    /// wait for good or pass. The crash names no reason, so each exception is
+    /// printed as it is raised.
+    private static func endAtExceptions() {
+        UserDefaults.standard.register(defaults: ["NSApplicationCrashOnExceptions": true])
+        _ = objc_setExceptionPreprocessor { raised in
+            if let exception = raised as? NSException {
+                fputs("exception \(exception.name.rawValue): \(exception.reason ?? "")\n", stderr)
+            }
+            return raised
+        }
     }
 }
 
