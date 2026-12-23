@@ -25,6 +25,7 @@
 
 import Foundation
 import Img4tool
+import os
 import VPhoneArchiveKit
 import VPhoneCoreKit
 import VPhonePatchKit
@@ -142,14 +143,50 @@ public final class KernelCacheMixer {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
+        try Self.runPassingOnStops(process)
         guard process.terminationStatus == 0 else {
             throw PatcherError.invalidFormat("building the kernelcache mix as uid \(user.uid) failed with exit code \(process.terminationStatus)")
         }
         guard try state(for: input) == .mixed else {
             throw PatcherError.invalidFormat("the kernelcache mix built as uid \(user.uid) is not in \(cacheDirectory.path)")
         }
+    }
+
+    /// Runs `process` to its end and passes SIGINT and SIGTERM on to it.
+    /// Foundation gives it a process group of its own, so neither Control-C nor
+    /// Launchpad's Cancel, which signals only this process, would stop it.
+    /// Throws ``Stopped`` when one came.
+    static func runPassingOnStops(_ process: Process, started: () -> Void = {}) throws {
+        try process.run()
+        let child = process.processIdentifier
+        let stopped = OSAllocatedUnfairLock(initialState: false)
+        // After the start: the child would inherit an ignored signal.
+        let sources = [SIGINT, SIGTERM].map { number in
+            let previous = signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler {
+                stopped.withLock { $0 = true }
+                kill(child, number)
+            }
+            source.resume()
+            return (number, previous, source)
+        }
+        defer {
+            for (number, previous, source) in sources {
+                source.cancel()
+                signal(number, previous)
+            }
+        }
+        started()
+        process.waitUntilExit()
+        if stopped.withLock({ $0 }) {
+            throw Stopped()
+        }
+    }
+
+    /// Building the mix was stopped from outside.
+    public struct Stopped: Error, CustomStringConvertible {
+        public let description = "Stopped while building the kernelcache mix."
     }
 
     /// Where the kmutil that links `input` comes from; throws when none does.

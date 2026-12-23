@@ -1121,6 +1121,16 @@ struct VPhoneCustomFirmwareInstaller {
         let selection = (try? bundleDirectory.readData(VPhonePatchPresetStore.selectionFileName))
             .flatMap { try? PropertyListDecoder().decode(VPhoneVirtualMachinePatchSelection.self, from: $0) }
             ?? VPhoneVirtualMachinePatchSelection()
+        // The restore tree's kernelcache was patched by `fw patch` running as
+        // the user.
+        func fromRestoreTree() -> (payload: Data, enabledKernelPatches: Set<String>)? {
+            guard let restore = try? restoreTree(in: bundleDirectory, path: bundlePath, owner: owner),
+                  let path = isMix ? Self.manifestKernelcachePath(in: restore) : "kernelcache.research.vphone600",
+                  let data = try? restore.readData(path)
+            else { return nil }
+            print("  [*] kernelcache taken from the restore tree (as `fw patch` last patched it)")
+            return (data, Set(recordedPlan?.enabledPatches ?? []))
+        }
         if let preset = VPhonePatchPresetStore.preset(
             named: selection.presetIdentifier,
             vmCopy: try? bundleDirectory.readData(VPhonePatchPresetStore.vmPresetFileName),
@@ -1131,8 +1141,7 @@ struct VPhoneCustomFirmwareInstaller {
                 } else {
                     false
                 }
-            }),
-            let copy = try unpatchedKernelcache(isMix: isMix, in: bundleDirectory, work: work)
+            })
         {
             let pipeline = FirmwarePipeline(
                 vmDirectory: URL(fileURLWithPath: bundlePath, isDirectory: true),
@@ -1144,33 +1153,47 @@ struct VPhoneCustomFirmwareInstaller {
                 blockedPatches: Set(selection.blockedPatches),
                 allowedPatches: Set(selection.allowedPatches),
             )
-            let changed = try pipeline.patchKernelcacheFile(
-                at: copy,
-                iOSBase: recordedPlan?.iOSBaseVersion.flatMap(VPhoneVersion.init),
-                cloudOS: recordedPlan?.cloudOSVersion.flatMap(VPhoneVersion.init),
-            )
-            print("  [*] kernelcache re-patched from \(VPhoneBundleOperations.firmwareOriginalsDirectoryName)"
-                + (changed ? "" : " (preset leaves every kernel patch off)"))
-            var enabled = Set(pipeline.resolvedPlan?.enabled ?? [])
-            if isMix {
-                // The guest boots no other kernel, whatever the selection says.
-                enabled.insert(FirmwareResearchBoardPatchSet.kernelMix)
+            let iOSBase = recordedPlan?.iOSBaseVersion.flatMap(VPhoneVersion.init)
+            let cloudOS = recordedPlan?.cloudOSVersion.flatMap(VPhoneVersion.init)
+            let unpatched: URL?
+            do {
+                unpatched = try unpatchedKernelcache(isMix: isMix, in: bundleDirectory, work: work)
+            } catch where isMix && !(error is KernelCacheMixer.Stopped) {
+                // The tree holds the same kernel while the selection is the one
+                // `fw patch` had.
+                if try pipeline.resolveKernelPlan(iOSBase: iOSBase, cloudOS: cloudOS)?.enabled == recordedPlan?.selectedPatches,
+                   let patched = fromRestoreTree()
+                {
+                    print("  [!] The kernelcache mix could not be built, and the selection has not changed since: \(error)")
+                    return patched
+                }
+                throw mixFailure(error)
             }
-            return try (Data(contentsOf: copy), enabled)
+            if let copy = unpatched {
+                let changed = try pipeline.patchKernelcacheFile(at: copy, iOSBase: iOSBase, cloudOS: cloudOS)
+                print("  [*] kernelcache re-patched from \(VPhoneBundleOperations.firmwareOriginalsDirectoryName)"
+                    + (changed ? "" : " (preset leaves every kernel patch off)"))
+                return try (Data(contentsOf: copy), pipeline.liveKernelPatches(mixed: isMix))
+            }
         }
-        // No originals, or an external-set preset: the restore tree's kernelcache
-        // was patched by `fw patch` running as the user.
-        if let restore = try? restoreTree(in: bundleDirectory, path: bundlePath, owner: owner),
-           let path = isMix ? Self.manifestKernelcachePath(in: restore) : "kernelcache.research.vphone600",
-           let data = try? restore.readData(path)
-        {
-            print("  [*] kernelcache taken from the restore tree (as `fw patch` last patched it)")
-            return (data, Set(recordedPlan?.enabledPatches ?? []))
+        // No originals, or an external-set preset.
+        if let patched = fromRestoreTree() {
+            return patched
         }
         throw ValidationError(
             "No kernelcache to install: the VM folder has none this command can patch (\(VPhoneBundleOperations.firmwareOriginalsDirectoryName) lacks it, or the preset names an external patch set) and no restore tree with a patched one. "
                 + "Run `fw prepare` with the IPSWs the VM was made from, then `fw patch`, and update the kernel again. "
                 + "Do not run `restore`: it erases the VM.",
+        )
+    }
+
+    /// What to do when the mix cannot be built: as root, build it without sudo,
+    /// where the reason shows and nothing depends on who called.
+    private func mixFailure(_ error: any Error) -> any Error {
+        guard geteuid() == 0 else { return error }
+        return ValidationError(
+            "The kernelcache this VM boots could not be built: \(error). "
+                + "Run `vphone-cli fw kernelcache \(bundle.lastPathComponent)` as your user, without sudo, then update the kernel again.",
         )
     }
 

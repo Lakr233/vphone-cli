@@ -162,6 +162,19 @@ struct KernelCacheKeptMixTests {
         }
     }
 
+    @Test func `a stop reaches the program that builds the mix`() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["60"]
+        let start = ContinuousClock.now
+        #expect(throws: KernelCacheMixer.Stopped.self) {
+            try KernelCacheMixer.runPassingOnStops(process) { kill(getpid(), SIGINT) }
+        }
+        #expect(!process.isRunning)
+        #expect(process.terminationReason == .uncaughtSignal)
+        #expect(ContinuousClock.now - start < .seconds(30))
+    }
+
     @Test func `every recipe names its base as fw patch keeps it`() throws {
         #expect(try KernelCacheMixerTests.recipes.bases().allSatisfy { $0.kernel.file == KernelCacheMixer.baseFileName })
     }

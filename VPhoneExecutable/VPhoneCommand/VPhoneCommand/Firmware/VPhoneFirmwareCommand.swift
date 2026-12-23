@@ -411,7 +411,10 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
         // A research board kernelcache is mixed as the user (`fw kernelcache`,
         // or here); root only takes the mix from the cache.
         if geteuid() == 0, !selection.blockedPatches.contains(FirmwareResearchBoardPatchSet.kernelMix),
-           let input = try FirmwarePipeline(vmDirectory: directory, variant: .jb).researchBoardKernelcache()
+           case let pipeline = FirmwarePipeline(vmDirectory: directory, variant: .jb),
+           // There is nothing to patch without the restore tree: say that first.
+           case _ = try pipeline.findRestoreDirectory(),
+           let input = try pipeline.researchBoardKernelcache()
         {
             let state = try KernelCacheMixer(recipes: .locate()).state(for: input)
             if state != .mixed {

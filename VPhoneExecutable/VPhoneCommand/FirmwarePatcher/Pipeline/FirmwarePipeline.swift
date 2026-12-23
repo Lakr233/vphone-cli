@@ -312,16 +312,7 @@ public final class FirmwarePipeline {
     /// cloudOS version, not the iOS base. Returns whether any patch applied.
     @discardableResult
     public func patchKernelcacheFile(at url: URL, iOSBase: VPhoneVersion?, cloudOS: VPhoneVersion?) throws -> Bool {
-        baseProductVersion = iOSBase
-        cloudOSProductVersion = cloudOS
-        let plan = try resolvePlan(iOSBase: iOSBase, cloudOS: cloudOS)
-        resolvedPlan = plan
-        notApplicablePatches = []
-        if plan?.isEnabled("kernel-boot-arm64e_x1") ?? false,
-           !readGuestDevice(vmDirectory).hasArm64eX1Userland
-        {
-            notApplicablePatches.insert("kernel-boot-arm64e_x1")
-        }
+        let plan = try resolveKernelPlan(iOSBase: iOSBase, cloudOS: cloudOS)
         let gate = plan.map {
             VPhonePatchGate(
                 declared: Set($0.declarations.map(\.identifier)),
@@ -350,6 +341,35 @@ public final class FirmwarePipeline {
         guard !records.isEmpty else { return false }
         try loader.save(patched, to: url)
         return true
+    }
+
+    /// The plan ``patchKernelcacheFile(at:iOSBase:cloudOS:)`` patches by, with
+    /// the kernel patch this guest has no use for in ``notApplicablePatches``.
+    @discardableResult
+    public func resolveKernelPlan(iOSBase: VPhoneVersion?, cloudOS: VPhoneVersion?) throws -> VPhonePatchPlan? {
+        baseProductVersion = iOSBase
+        cloudOSProductVersion = cloudOS
+        let plan = try resolvePlan(iOSBase: iOSBase, cloudOS: cloudOS)
+        resolvedPlan = plan
+        notApplicablePatches = []
+        if plan?.isEnabled("kernel-boot-arm64e_x1") ?? false,
+           !readGuestDevice(vmDirectory).hasArm64eX1Userland
+        {
+            notApplicablePatches.insert("kernel-boot-arm64e_x1")
+        }
+        return plan
+    }
+
+    /// The kernel patches live once the kernelcache patched by that plan boots,
+    /// for the receipt. A patch without a use here must stay out: the plan
+    /// leaves it out too, so `fw patches` would show it as pending for good.
+    ///
+    /// - Parameter mixed: whether the VM boots a kernelcache mix. It does so
+    ///   whatever the selection says, and no other VM has that patch.
+    public func liveKernelPatches(mixed: Bool) -> Set<String> {
+        let live = (resolvedPlan?.enabled ?? []).subtracting(notApplicablePatches)
+        let mix: Set = [FirmwareResearchBoardPatchSet.kernelMix]
+        return mixed ? live.union(mix) : live.subtracting(mix)
     }
 
     /// Patch every component in order, against the files under `restoreDir` and the
