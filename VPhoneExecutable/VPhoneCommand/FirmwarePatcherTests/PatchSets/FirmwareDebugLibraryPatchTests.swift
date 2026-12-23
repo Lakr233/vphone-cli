@@ -39,14 +39,16 @@ struct FirmwareDebugLibraryPatchTests {
             #expect(FirmwarePatchSetCatalog.tvOSBlockedPatches.contains(program.identifier))
             let declaration = try #require(FirmwareGuestSystemPatchSet.manifest.patches.first { $0.identifier == program.identifier })
             #expect(declaration.target == .guestExecutable(path: "/" + program.path))
-            for blocked in [false, true] {
-                var preset = FirmwarePatchSetCatalog.standardPreset
-                if blocked { preset.selection = preset.selection.blocking([program.identifier]) }
-                let plan = try VPhonePatchPlan.resolve(
-                    preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
-                    iOSBase: VPhoneVersion("27.2"), cloudOS: VPhoneVersion("27.2"),
-                )
-                #expect(plan.isEnabled(program.identifier) == !blocked)
+            for version in ["18.6.2", "26.6.2", "27.0.1", "27.2"] {
+                for blocked in [false, true] {
+                    var preset = FirmwarePatchSetCatalog.standardPreset
+                    if blocked { preset.selection = preset.selection.blocking([program.identifier]) }
+                    let plan = try VPhonePatchPlan.resolve(
+                        preset: preset, patchSets: FirmwarePatchSetCatalog.bundled,
+                        iOSBase: VPhoneVersion(version), cloudOS: VPhoneVersion("26.4"),
+                    )
+                    #expect(plan.isEnabled(program.identifier) == (!blocked && version.hasPrefix("27.")))
+                }
             }
         }
     }

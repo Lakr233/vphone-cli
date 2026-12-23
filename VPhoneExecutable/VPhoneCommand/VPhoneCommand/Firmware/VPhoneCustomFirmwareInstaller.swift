@@ -1902,9 +1902,10 @@ struct VPhoneCustomFirmwareInstaller {
         }
 
         // Debuggers and app crash reporters can receive standalone debug and
-        // accessibility images' X1 faults before the inherited translator.
-        // Inspect the actual image after cryptex installation; older arm64e
-        // libraries must not be backed up or re-signed.
+        // accessibility images' X1 faults before the inherited translator. A
+        // program that forks loses its children once the translator has changed
+        // a page of it. Inspect the actual image after cryptex installation;
+        // older arm64e images must not be backed up or re-signed.
         for image in FirmwareGuestSystemPatchSet.arm64eX1OptionalImages {
             let enabled = !nativeX1 && (plan == nil ? guestDevice.family == .iPhone : on(image.identifier))
             do {

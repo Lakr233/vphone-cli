@@ -39,7 +39,7 @@ struct FirmwareAccessibilityPatchTests {
                         iOSBase: version.flatMap(VPhoneVersion.init), cloudOS: VPhoneVersion("26.4"),
                     )
                     #expect(plan.isEnabled(image.identifier) == !blocked)
-                    for other in FirmwareGuestSystemPatchSet.arm64eX1OptionalImages where other.identifier != image.identifier {
+                    for other in images + FirmwareGuestSystemPatchSet.arm64eX1DebugImages where other.identifier != image.identifier {
                         #expect(plan.isEnabled(other.identifier))
                     }
                 }

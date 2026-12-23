@@ -124,12 +124,18 @@ cloudOS 27.2) that differ only in launchdhook:
 ## Programs that fork
 
 launchd lowers an X1 program in the memory of the running program. A child made
-with `fork()` cannot run such a program: the kernel copies the mapping without
-the right to run changed code, and the child dies at its first instruction in
-the program (`CODESIGNING`, "Invalid Page", "crashed on child side of fork
-pre-exec"). See
-[patch_fork_inherit_invalid_code.md](../KernelCustomFirmwarePatches/patch_fork_inherit_invalid_code.md)
-for the kernel side. `posix_spawn` is not affected, and the parent goes on.
+with `fork()` cannot run such a program: it dies at its first instruction in the
+program (`CODESIGNING`, "Invalid Page", "crashed on child side of fork
+pre-exec"). `posix_spawn` is not affected, and the parent goes on.
+
+- For the changed page the cause is known: the kernel copies the mapping without
+  the right to run changed code, see
+  [patch_fork_inherit_invalid_code.md](../KernelCustomFirmwarePatches/patch_fork_inherit_invalid_code.md).
+- For the other pages of the same program it is only measured, on cloudOS 27.2:
+  the child is killed there too, and the report shows `r--/rw-` for the pages
+  beside the changed one. The cause is not known.
+- A changed page of the shared cache is different: on cloudOS 26.4 the child lost
+  only that page (the probe of the note above).
 
 A test program with each function on a page of its own, on iPhone19,4 with iOS
 27.2 and cloudOS 27.2:
@@ -148,7 +154,8 @@ diskarbitrationd does this. When Files opens for the first time after a start,
 it forks five helpers and all five die, on `cbz w0` right after `fork()`
 returns (`+0x5044` in iOS 27.2). Files itself opens as usual. The program is now
 lowered on disk (`system-diskarbitrationd-cfw-arm64e_x1`), as `fsck` and `mount`
-have been since the first X1 guests, so launchd has nothing to lower in it.
+have been since the first X1 guests, so launchd has nothing to lower in
+the program itself. In the libraries it uses it still may.
 
 26 X1 programs of iOS 27.2 for iPhone19,4 import `fork` or `vfork`, vphone's three
 backup copies included. Apart from `fsck`, `mount` and diskarbitrationd none has

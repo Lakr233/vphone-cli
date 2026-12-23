@@ -1513,6 +1513,7 @@ public enum FirmwareGuestSystemPatchSet {
                 title: "\((image.path as NSString).lastPathComponent) X1 compatibility",
                 summary: "Lowers unsupported X1 instructions in this program on disk, because it forks and a forked child cannot run code pages rewritten in memory. Missing programs and programs needing no conversion keep their original bytes and signature.",
                 target: .guestExecutable(path: "/" + image.path),
+                applicability: ios27,
             )
         },
         requires: ["vphone.kernel.base"],

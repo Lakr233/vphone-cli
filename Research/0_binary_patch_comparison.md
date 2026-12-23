@@ -8187,7 +8187,7 @@ validation boundary are in [debug_library_x1.md](Guest/debug_library_x1.md).
 `system-diskarbitrationd-cfw-arm64e_x1` lowers `/usr/libexec/diskarbitrationd`
 with the installer of the debug images: complete conversion or none, a backup,
 and `NotApplicable` for a guest whose program has no X1 instructions or is
-missing. On in `standard` and `experimental`, off in `tvos`, `tvos-4k`,
+missing. Only for iOS 27, on in `standard` and `experimental`, off in `tvos`, `tvos-4k`,
 `homeview`, `homepod-mini` and `visionos`.
 
 diskarbitrationd forks its helpers. Once launchd has lowered a page of a program
