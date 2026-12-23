@@ -2017,7 +2017,7 @@ struct VPhoneCustomFirmwareInstaller {
                     } else {
                         try system.removeItem(marker)
                     }
-                    print("  [+] visionOS ForceNoBuddy policy \(enabled ? "enabled" : "removed; original key will be restored") by UID 501 on boot")
+                    print("  [+] visionOS desktop preferences \(enabled ? "set" : "off; original values will be restored") by UID 501 on boot")
                 }
             }
         }
@@ -4476,7 +4476,7 @@ struct VPhoneCustomFirmwareInstaller {
     }
 
     /// No dependency on vphoned or the display adapter: this one-shot owns only
-    /// the mobile ForceNoBuddy key, and remains inert without policy or journal.
+    /// the mobile ForceNoBuddy and PluginDenyList keys, and remains inert without policy or journal.
     private func installVisionOSPreferencesRuntime(system: VPhoneConfinedDirectory, work: WorkDirectory) throws {
         let helper = try VPhoneGuestBinaries.resolve("vphone-visionos-preferences")
         _ = try system.directory("usr/local/libexec", create: true, mode: 0o755)

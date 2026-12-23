@@ -26,8 +26,7 @@ enum VPhoneLaunchpadSheetSize {
 
 /// A segmented control over a sheet's form that shows one page of it at a
 /// time, so a sheet with several groups of settings stays short instead of
-/// growing past the screen. The sheet resizes to the page, as a settings
-/// window does.
+/// growing past the screen. The pages share one height.
 final class VPhoneLaunchpadSheetPagesView: NSView {
     init(_ segments: NSView, over content: NSView) {
         super.init(frame: .zero)
@@ -50,6 +49,22 @@ final class VPhoneLaunchpadSheetPagesView: NSView {
 }
 
 // MARK: - Errors
+
+extension VPhoneFormMessage {
+    /// What went wrong and the line that says why: the `Error:` that
+    /// `vphone-cli` ends with, which can have its usage after it, else the last
+    /// line. Details… shows the rest.
+    static func failure(_ error: VPhoneLaunchpadError) -> Self {
+        let detail = (error.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let reason = VPhoneLaunchpadTemplateCommands.failureLine(detail.components(separatedBy: "\n"))
+            ?? VPhoneLaunchpadLogWriter.compactFailureDetail(detail, maxLines: 1)
+        var message = Self([error.message, reason].filter { !$0.isEmpty }.joined(separator: "\n"), color: .errorText)
+        if reason != detail, "Error: " + reason != detail {
+            message.details = error.message + "\n" + detail
+        }
+        return message
+    }
+}
 
 extension VPhoneViewController {
     /// Shows an action's error as an alert over this view's window, and calls

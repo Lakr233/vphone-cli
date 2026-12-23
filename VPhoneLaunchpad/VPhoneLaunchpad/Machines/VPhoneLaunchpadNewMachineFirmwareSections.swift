@@ -5,20 +5,26 @@ import VPhoneInterfaceKit
 
 // MARK: - Core Bundle
 
-final class VPhoneLaunchpadBundleVersionSection: VPhoneLaunchpadNotedSection {
+final class VPhoneLaunchpadBundleVersionSection: VPhoneFormSection {
     init(_ form: VPhoneLaunchpadNewMachineForm) {
         let title = String(localized: "Core Bundle")
         let picker = VPhonePopUp<String> { form.chooseVersion($0) }
         picker.setAccessibilityLabel(title)
-        let missingRow = VPhoneFormRow.missingBundle()
-        let pickerRow = VPhoneFormRow(title, picker)
-        super.init(nil, [missingRow, pickerRow])
-        notes = [VPhoneLaunchpadNote(text: String(localized: "The boot chain is built when the machine is created. Host programs, the guest environment and guest patches can be changed later."))]
-        observe { _ in
+        let row = VPhoneFormRow(title, picker)
+        super.init(
+            footer: String(localized: "The boot chain stays at this version; the rest can be changed later."),
+            footerLines: 2,
+            [row],
+        )
+        observe { section in
             let bundles = form.model.bundles
             let versions = bundles.selectableVersions
-            missingRow.isHidden = !versions.isEmpty
-            pickerRow.isHidden = versions.isEmpty
+            row.isEnabled = !versions.isEmpty
+            section.message = versions.isEmpty ? .missingBundle : nil
+            guard !versions.isEmpty else {
+                picker.showOnly(String(localized: "None"))
+                return
+            }
             // Store names keep their `-local.` and `-ci.` suffixes,
             // so a build that is not a release reads as one.
             picker.setOptions(versions.map { version in
@@ -29,9 +35,24 @@ final class VPhoneLaunchpadBundleVersionSection: VPhoneLaunchpadNotedSection {
     }
 }
 
+extension VPhoneFormMessage {
+    /// Said where a Core Bundle would be chosen or used.
+    static var missingBundle: Self {
+        VPhoneFormMessage(String(localized: "No Core Bundle is installed. Install one in Core Bundle."), color: .errorText)
+    }
+}
+
+extension VPhonePopUp<String> {
+    /// One title in place of a choice.
+    func showOnly(_ title: String) {
+        setOptions([("", title)])
+        selected = ""
+    }
+}
+
 // MARK: - Firmware
 
-final class VPhoneLaunchpadFirmwareSourceSection: VPhoneLaunchpadNotedSection {
+final class VPhoneLaunchpadFirmwareSourceSection: VPhoneFormSection {
     private let form: VPhoneLaunchpadNewMachineForm
     private let custom: VPhoneSwitch
     private let guestSource: VPhoneLaunchpadFirmwareSourceField
@@ -39,11 +60,13 @@ final class VPhoneLaunchpadFirmwareSourceSection: VPhoneLaunchpadNotedSection {
     private let cloudOS: VPhonePopUp<Bool>
     private let guestRow: VPhoneFormRow
     private let cloudOSSourceRow: VPhoneFormRow
-    private let cloudOSPickerRow: VPhoneFormRow
-    private let cloudOSValueRow = VPhoneFormRow.value(String(localized: "cloudOS"))
+    private let cloudOSRow: VPhoneFormRow
 
     init(_ form: VPhoneLaunchpadNewMachineForm) {
         self.form = form
+        cloudOS = VPhonePopUp<Bool> { form.ownCloudOSChoice = $0 }
+        cloudOS.setAccessibilityLabel(String(localized: "cloudOS"))
+        cloudOSRow = VPhoneFormRow(String(localized: "cloudOS"), cloudOS)
         custom = VPhoneSwitch { form.usesCustomSources = $0 }
         let guestTitle = String(localized: "Guest IPSW")
         guestSource = VPhoneLaunchpadFirmwareSourceField(guestTitle) { form.iphoneSource = $0 }
@@ -51,53 +74,30 @@ final class VPhoneLaunchpadFirmwareSourceSection: VPhoneLaunchpadNotedSection {
         let cloudOSTitle = String(localized: "cloudOS IPSW")
         cloudOSSource = VPhoneLaunchpadFirmwareSourceField(cloudOSTitle) { form.cloudOSSource = $0 }
         cloudOSSourceRow = VPhoneFormRow(cloudOSTitle, cloudOSSource)
-        cloudOS = VPhonePopUp<Bool> { form.ownCloudOSChoice = $0 }
-        cloudOS.setAccessibilityLabel(String(localized: "cloudOS"))
-        cloudOSPickerRow = VPhoneFormRow(String(localized: "cloudOS"), cloudOS)
-        super.init(String(localized: "Firmware"), [
+        super.init(String(localized: "Firmware"), footerLines: 1, [
+            cloudOSRow,
             VPhoneFormRow.toggle(String(localized: "Use Specified Firmware"), custom),
-            guestRow, cloudOSSourceRow, cloudOSPickerRow, cloudOSValueRow,
+            guestRow, cloudOSSourceRow,
         ])
         observe { $0.update() }
-        observe { $0.notes = [VPhoneLaunchpadNote(text: $0.note)] }
+        observe { $0.footer = $0.form.kernelcacheNote }
     }
 
     private func update() {
         let isCustom = form.usesCustomSources
         let pairing = isCustom ? nil : form.selectedPairing
         custom.isOn = isCustom
-        guestRow.isHidden = !isCustom
-        cloudOSSourceRow.isHidden = !isCustom
-        if isCustom {
-            guestSource.show(form.iphoneSource)
-            cloudOSSource.show(form.cloudOSSource)
-        }
-        if let pairing, let own = pairing.matchingCloudOS {
-            cloudOS.setOptions([
-                (false, pairing.recommendedCloudOS.name),
-                (true, String(localized: "\(own.name), matching \(pairing.ios.name)")),
-            ])
-            cloudOS.selected = form.usesOwnCloudOS
-            cloudOSPickerRow.isHidden = false
-            cloudOSValueRow.isHidden = true
-        } else {
-            cloudOSValueRow.value = pairing?.recommendedCloudOS.name ?? "—"
-            cloudOSPickerRow.isHidden = true
-            cloudOSValueRow.isHidden = isCustom
-        }
-    }
-
-    private var note: String {
-        if form.usesCustomSources {
-            return String(localized: "These two files replace the device and version chosen on the basic page.")
-        }
-        if form.ownCloudOS != nil {
-            return String(localized: "On its own cloudOS the release boots its own kernel, rebuilt with the vphone600 virtualisation kexts: it is staged as you, and the helper links it as root.")
-        }
-        if form.rebuildsKernelcache {
-            return String(localized: "A watch boots the cloudOS kernel rebuilt with its own kexts: it is staged as you, and the helper links it as root.")
-        }
-        return String(localized: "The device and version are chosen on the basic page; cloudOS goes with them.")
+        guestRow.isEnabled = isCustom
+        cloudOSSourceRow.isEnabled = isCustom
+        guestSource.show(form.iphoneSource)
+        cloudOSSource.show(form.cloudOSSource)
+        let own = pairing?.matchingCloudOS
+        // With one cloudOS there is nothing to choose, only its name.
+        cloudOSRow.isEnabled = own != nil
+        cloudOS.setOptions([(false, pairing?.recommendedCloudOS.name ?? "—")] + (own.map { own in
+            [(true, String(localized: "\(own.name), matching \(pairing?.ios.name ?? "")"))]
+        } ?? []))
+        cloudOS.selected = own != nil && form.usesOwnCloudOS
     }
 }
 

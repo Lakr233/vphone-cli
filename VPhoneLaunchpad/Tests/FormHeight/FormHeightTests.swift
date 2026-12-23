@@ -47,6 +47,11 @@ final class FormHeightRun {
 
         await stateRow()
         await inspector(creation)
+        await newMachine()
+        await advancedOptions()
+        await machineSettings()
+        await patchSettings()
+        await creating(creation)
 
         for failure in failures {
             print("FAIL \(failure)")

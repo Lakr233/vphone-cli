@@ -9,6 +9,8 @@ static NSString *const vpExternalName = @"VPhone External";
 static const unsigned vpExternalType = 2;
 static NSString *const vpExternalRequest = @"/var/mobile/Library/Caches/vphone-external-display.request.plist";
 static NSString *const vpExternalStatus = @"/var/mobile/Library/Caches/vphone-external-display.status.plist";
+// Also read from the queues that read the pages.
+static _Atomic(void *) vpExternalConnected;
 static id vpExternalRenderDisplay;
 static id vpExternal1080Display, vpExternal4KDisplay;
 static int vpExternalNotificationToken;
@@ -152,6 +154,9 @@ void vpPrepareExternalRenderDisplays(id server) {
 void vpPublishExternalRenderDisplays(void) {
     vpPublishRenderDisplay(vpExternal1080Display, @"VPhone External 1080p", vpExternalType, 1);
     vpPublishRenderDisplay(vpExternal4KDisplay, @"VPhone External 4K", vpExternalType, 2);
+    vpShareExternalDisplayPages(vpExternal1080Display, vpExternal4KDisplay, ^(id display) {
+        return (BOOL)(vpExternalConnected == (__bridge void *)display);
+    });
 }
 
 static void vpApplyExternalRequest(void) {
@@ -207,6 +212,8 @@ static void vpApplyExternalRequest(void) {
         status[@"enabled"] = @(vpExternalRenderDisplay != nil);
         vpFoldDisplayLog([NSString stringWithFormat:@"external display: %@", status[@"error"]]);
     }
+    vpExternalConnected = (__bridge void *)vpExternalRenderDisplay;
+    vpExternalPagesWake();
     [status writeToFile:vpExternalStatus atomically:YES];
     notify_post("com.vphone.external-display.changed");
 }
