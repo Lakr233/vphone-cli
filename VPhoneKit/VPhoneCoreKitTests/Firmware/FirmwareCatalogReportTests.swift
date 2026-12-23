@@ -5,7 +5,7 @@ import Testing
 struct FirmwareCatalogReportTests {
     /// Experimental bring-ups created from IPSW URLs given by hand; the catalog
     /// offers no pairing for them, so the report leaves them out.
-    private static let offCatalog: [VPhoneGuestDevice] = [.iPhone15_4, .iPhone15_2, .realityDevice14_1]
+    private static let offCatalog: [VPhoneGuestDevice] = [.iPhone15_4, .iPhone15_2]
 
     @Test(arguments: ["HomeAccessory17,1", "HomeAccessory17,2"])
     func `HomeView 27_2 uses its full Pallas OTA and the HD restore base`(type: String) throws {
@@ -222,6 +222,36 @@ struct FirmwareCatalogReportTests {
         let entry = try #require(device.pairings.first { $0.ios.url == release.url })
         #expect(entry.ios.build == "24K120")
         #expect(entry.ios.files == ["ota/\(release.fileName)", (base.iosURL as NSString).lastPathComponent])
+    }
+
+    @Test func `Apple Vision Pro pairs visionOS 27 point 2 with the cloudOS of its own release`() throws {
+        let cloud272 = try #require(VPhoneFirmwareCatalog.researchBoardCloudOS(forVersion: "27.2"))
+        let pairings = VPhoneFirmwareCatalog.pairings(for: "RealityDevice14,1", hostMacOS: 27)
+        #expect(pairings.map(\.iosName) == ["visionOS 27.2.1"])
+        let pairing = try #require(pairings.first)
+        #expect(pairing.device == "RealityDevice14,1")
+        #expect(pairing.iosURL.hasSuffix("/Apple_Vision_Pro_27.2.1_24N124_Restore.ipsw"))
+        #expect(pairing.cloudosName == cloud272.name && pairing.cloudosURL == cloud272.url)
+        // An IPSW, so nothing depends on the host, and no second cloudOS to choose.
+        #expect(VPhoneFirmwareCatalog.pairings(for: "RealityDevice14,1", hostMacOS: 26) == pairings)
+        #expect(VPhoneFirmwareCatalog.otaRelease(source: pairing.iosURL) == nil)
+        #expect(pairing.matchingCloudOS == nil)
+
+        let device = try #require(VPhoneFirmwareCatalog.report(hostMacOS: 26).devices.first { $0.productType == "RealityDevice14,1" })
+        #expect(device.family == "vision" && device.name == "Apple Vision Pro")
+        let entry = try #require(device.pairings.first)
+        #expect(entry.ios.name == pairing.iosName && entry.ios.url == pairing.iosURL)
+        #expect(entry.ios.build == nil && entry.ios.files == nil)
+        #expect(entry.recommendedCloudOS.name == cloud272.name && entry.recommendedCloudOS.url == cloud272.url)
+        #expect(entry.matchingCloudOS == nil)
+    }
+
+    @Test(arguments: [
+        ("27.2", VPhoneFirmwareCatalog.cloud272), ("27.2.1", VPhoneFirmwareCatalog.cloud272), ("27.2.9", VPhoneFirmwareCatalog.cloud272),
+        ("26.4", VPhoneFirmwareCatalog.cloud264), ("27.0", VPhoneFirmwareCatalog.cloud264), ("27.20", VPhoneFirmwareCatalog.cloud264),
+    ])
+    func `a visionOS IPSW of the user's own gets the cloudOS of its version`(version: String, cloudOS: String) {
+        #expect(VPhoneFirmwareCatalog.recommendedCloudOS(forDevice: "RealityDevice14,1", version: version, url: "").url == cloudOS)
     }
 
     @Test func `a Mac before macOS 27 is offered no OTA it cannot unpack`() throws {
