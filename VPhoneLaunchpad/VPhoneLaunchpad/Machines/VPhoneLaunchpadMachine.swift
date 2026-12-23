@@ -276,7 +276,8 @@ nonisolated struct VPhoneLaunchpadFirmwareCatalog: Decodable, Sendable {
 
     /// `VPhoneCreationSpace`, in GB.
     struct Space: Decodable, Hashable, Sendable {
-        let firmwareGB: Int
+        let ipswGB: Int
+        let otaGB: Int
         let cloudOSGB: Int
         let buildGB: Int
         let restoredSystemBuildGB: Int
@@ -285,7 +286,7 @@ nonisolated struct VPhoneLaunchpadFirmwareCatalog: Decodable, Sendable {
         /// sizes of an iPhone, the largest guest but for Apple Vision Pro. The
         /// `minimal` preset never asked for that space, but its `fw patch` held the
         /// merged system image twice.
-        static let older = Space(firmwareGB: 14, cloudOSGB: 2, buildGB: 80, restoredSystemBuildGB: 71)
+        static let older = Space(ipswGB: 14, otaGB: 0, cloudOSGB: 2, buildGB: 80, restoredSystemBuildGB: 71)
     }
 
     struct Pairing: Decodable, Hashable, Identifiable, Sendable {

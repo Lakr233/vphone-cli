@@ -48,17 +48,17 @@ struct FirmwareAdmissionTests {
 
         // A shared volume needs a share for each run, this one included.
         precondition(
-            refusal(b, volumes: [1: "/lib"], running: [a: [1]], capacity: ["/lib": 2 * Admission.freeSpacePerRun]) == nil,
+            refusal(b, volumes: [1: "/lib"], running: [a: [1]], capacity: ["/lib": 100 * gib]) == nil,
         )
         precondition(
-            refusal(b, volumes: [1: "/lib"], running: [a: [1]], capacity: ["/lib": 2 * Admission.freeSpacePerRun - 1])
+            refusal(b, volumes: [1: "/lib"], running: [a: [1]], capacity: ["/lib": 100 * gib - 1])
                 == Admission.notEnoughSpace,
         )
         precondition(
-            refusal(c, volumes: [1: "/lib"], running: [a: [1], b: [1]], capacity: ["/lib": 3 * Admission.freeSpacePerRun]) == nil,
+            refusal(c, volumes: [1: "/lib"], running: [a: [1], b: [1]], capacity: ["/lib": 150 * gib]) == nil,
         )
         precondition(
-            refusal(c, volumes: [1: "/lib"], running: [a: [1], b: [1]], capacity: ["/lib": 3 * Admission.freeSpacePerRun - 1])
+            refusal(c, volumes: [1: "/lib"], running: [a: [1], b: [1]], capacity: ["/lib": 149 * gib])
                 == Admission.notEnoughSpace,
         )
 
@@ -69,7 +69,7 @@ struct FirmwareAdmissionTests {
                 b,
                 volumes: [1: "/lib", 2: "/tmp"],
                 running: [machine(20, on: 5): [5, 2]],
-                capacity: ["/tmp": 2 * Admission.freeSpacePerRun],
+                capacity: ["/tmp": 100 * gib],
             ) == nil,
         )
         precondition(
@@ -77,7 +77,7 @@ struct FirmwareAdmissionTests {
                 b,
                 volumes: [1: "/lib", 2: "/tmp"],
                 running: [machine(20, on: 5): [5, 2]],
-                capacity: ["/tmp": Admission.freeSpacePerRun],
+                capacity: ["/tmp": 60 * gib],
             ) == Admission.notEnoughSpace,
         )
 

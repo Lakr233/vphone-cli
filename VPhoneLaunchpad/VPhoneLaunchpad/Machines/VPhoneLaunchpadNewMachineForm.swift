@@ -159,9 +159,13 @@ final class VPhoneLaunchpadNewMachineForm {
         let customPairing = catalog?.guests.first { $0.productType == customGuestProductType }?.defaultPairing
         let space = (usesCustomSources ? customPairing : ownPairing)?.space ?? .older
         let build = patches.customisesRestoredSystem ? space.restoredSystemBuildGB : space.buildGB
-        guard let sources else { return build + space.firmwareGB + space.cloudOSGB }
-        let hasFirmware = usesCustomSources ? isLocal(sources.iphone) : ownPairing.map(isDownloaded) ?? false
-        return build + (hasFirmware ? 0 : space.firmwareGB) + (isLocal(sources.cloudOS) ? 0 : space.cloudOSGB)
+        guard let sources else { return build + space.ipswGB + space.otaGB + space.cloudOSGB }
+        // An OTA and the IPSW of its base device, in the cache's `ota` folder and beside it.
+        let files = usesCustomSources ? [] : ownPairing?.ios.files ?? []
+        let ipsws = files.filter { !$0.hasPrefix("ota/") }, otas = files.filter { $0.hasPrefix("ota/") }
+        let hasIPSW = ipsws.isEmpty ? isLocal(sources.iphone) : ipsws.allSatisfy(downloaded.contains)
+        let hasOTA = !otas.isEmpty && otas.allSatisfy(downloaded.contains)
+        return build + (hasIPSW ? 0 : space.ipswGB) + (hasOTA ? 0 : space.otaGB) + (isLocal(sources.cloudOS) ? 0 : space.cloudOSGB)
     }
 
     /// Whether a source is a file on this Mac or is in the IPSW cache.
@@ -172,7 +176,9 @@ final class VPhoneLaunchpadNewMachineForm {
 
     /// Nil when the volume does not say.
     private var freeGB: Int? {
+        // The values are those of a link's own volume, not of the one it leads to.
         let root = VPhoneLaunchpadHostSetup.existingAncestor(of: URL(fileURLWithPath: location, isDirectory: true))
+            .resolvingSymlinksInPath()
         let values = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
         // Some external volumes report 0 for the first.
         let free = max(values?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(values?.volumeAvailableCapacity ?? 0))

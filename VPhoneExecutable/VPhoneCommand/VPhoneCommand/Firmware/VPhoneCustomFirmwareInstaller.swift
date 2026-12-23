@@ -399,7 +399,7 @@ struct VPhoneCustomFirmwareInstaller {
                 fputs("warning: left CFW work directory at \(work.url.path): \(error)\n", stderr)
             }
         }
-        try requireFreeSpace(at: [bundlePath, work.url.path], isOTAUpdate: isOTAUpdate)
+        try requireFreeSpace(at: [bundlePath, work.url.path], device: device, hasOTA: hasOTAUserland)
         let boardDeviceTree = try stageBoardDeviceTree(in: bundleDirectory, work: work, device: device)
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodAudioProduct) {
             guard let boardDeviceTree else {
@@ -1436,37 +1436,22 @@ struct VPhoneCustomFirmwareInstaller {
     /// The free space a run needs before it touches the disk. A full install
     /// unpacks cryptexes and the GPU bundle from a prepared restore tree into
     /// an APFS clone of Disk.img (`VPhoneCreationSpace.customFirmwareInstallGiB`).
-    /// A full OTA update replaces the system as well; what it writes is not
-    /// known yet, so it keeps the 50 GiB every full install asked for before.
     /// An environment or kernel update writes only this bundle's guest files or
     /// one kernelcache into that clone. 10 GiB still stops it on a volume that
     /// is close to full.
-    static func requiredFreeSpaceGiB(for mode: Mode, isOTAUpdate: Bool = false) -> Int64 {
-        switch mode {
-        case .full: isOTAUpdate ? 50 : VPhoneCreationSpace.customFirmwareInstallGiB
+    private func requireFreeSpace(at paths: [String], device: VPhoneGuestDevice = .default, hasOTA: Bool = false) throws {
+        let requiredGiB: Int64 = switch mode {
+        case .full: VPhoneCreationSpace.customFirmwareInstallGiB(family: device.family, hasOTA: hasOTA)
         case .environmentOnly, .kernelUpdate: 10
         }
-    }
-
-    private func requireFreeSpace(at paths: [String], isOTAUpdate: Bool = false) throws {
-        let requiredGiB = Self.requiredFreeSpaceGiB(for: mode, isOTAUpdate: isOTAUpdate)
         var seen = Set<dev_t>()
         for path in paths {
-            var metadata = stat()
-            guard stat(path, &metadata) == 0, seen.insert(metadata.st_dev).inserted else { continue }
-            var capacity =
-                try URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                    .volumeAvailableCapacityForImportantUsage ?? 0
-            // Fallback: Some external volumes return 0 for volumeAvailableCapacityForImportantUsageKey.
-            // Use statfs as a fallback to get actual available space.
-            if capacity == 0 {
-                var fs = statfs()
-                if statfs(path, &fs) == 0 {
-                    capacity = Int64(fs.f_bavail) * Int64(fs.f_bsize)
-                    fputs("warning: Volume at \(path) reported 0 available space via resource keys, using statfs fallback: \(capacity / (1024 * 1024 * 1024)) GiB\n", stderr)
-                }
-            }
-            guard capacity > requiredGiB * 1024 * 1024 * 1024 else {
+            guard let volume = VPhoneVolumeSpace(containing: URL(fileURLWithPath: path)),
+                  seen.insert(volume.device).inserted else { continue }
+            guard mode == .full
+                ? volume.hasRoomForInstall(gibibytes: requiredGiB)
+                : volume.reclaimableBytes ?? 0 > requiredGiB << 30
+            else {
                 throw ValidationError("Less than \(requiredGiB) GiB of disk space is available on the volume holding \(path). Free up space, then run the \(mode.summary) again.")
             }
         }

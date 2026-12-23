@@ -3,8 +3,8 @@ import Foundation
 // MARK: - VPhoneCreationSpace
 
 /// The disk space a creation takes until `cfw install` has finished, in GB
-/// (10^9 bytes): what `vm create` checks before it downloads anything, and what
-/// New Machine shows (`fw catalog --json`).
+/// (10^9 bytes): what `vm create` compares with the free space, and what New
+/// Machine shows (`fw catalog --json`).
 ///
 /// The most is in use when `cfw install` starts: the IPSWs, which stay in the
 /// cache, the unpacked restore tree, the disk with the restored system, and the
@@ -14,25 +14,19 @@ import Foundation
 /// of it: `Disk.img` is sparse, so a larger one takes no more.
 ///
 /// Measured: a creation with an iPhone19,4 on iOS 27.2, the merged image of an
-/// iPhone and the disk of an Apple Vision Pro. Everything else is CALCULATED from
-/// Apple's files. IPSWs: the largest of the family in the catalog. Disks: the raw
-/// size of the system image of one to four releases, rounded up.
+/// iPhone, the disk of an Apple Vision Pro, and the size of every IPSW in the
+/// catalog. Everything else is CALCULATED from Apple's files. Disks: the raw size
+/// of the system image of one to four releases, rounded up.
 public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
-    /// The device's IPSW and, for a release that has one, its OTA.
-    public let firmwareGB: Int
+    public let ipswGB: Int
+    /// 0 for a device restored from its own IPSW.
+    public let otaGB: Int
     public let cloudOSGB: Int
     /// Everything but the downloads.
     public let buildGB: Int
     /// The same with a preset that merges the system image before the restore
     /// (`minimal`). Nothing enforces this number later.
     public let restoredSystemBuildGB: Int
-
-    /// The free space a full `cfw install` asks for. On an iPhone it takes
-    /// 13.3 GiB, measured: the decrypted SystemOS cryptex and its copy on the disk.
-    /// Not measured: the unpacked OTA of an Apple TV 4K is 12 GiB in Apple's files
-    /// and may take more on the disk. The Launchpad helper has the same number
-    /// (`VPhoneLaunchpadHelperFirmwareAdmission.freeSpacePerRun`).
-    public static let customFirmwareInstallGiB: Int64 = 20
 
     /// `minimal` copies the system and the cryptexes file by file into one image,
     /// where they take more room than in Apple's. Measured on an iPhone with iOS
@@ -49,43 +43,153 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
 
     static let cloudOSIPSWGB = 1.2
 
-    /// The device's IPSW and the disk after the restore.
-    static func sizes(of family: VPhoneGuestDevice.Family) -> (ipsw: Double, disk: Double) {
-        switch family {
-        case .iPhone: (13.5, 11)
-        case .iPad: (12.3, 10)
-        case .appleTV: (5.3, 9)
-        case .homePod: (4.3, 7)
-        case .homeView: (8.6, 12)
-        case .watch: (6.9, 12)
-        // The one measured disk: 15 GB, for a system image of 17.8.
-        case .vision: (13.1, 15)
+    /// The free space a full `cfw install` asks for. On an iPhone it takes
+    /// 13.3 GiB, measured: the decrypted SystemOS cryptex and its copy on the disk.
+    /// The userland of an OTA and Apple Vision Pro are not measured. They keep the
+    /// 50 GiB that every install asked for up to 3.3.2.
+    public static func customFirmwareInstallGiB(family: VPhoneGuestDevice.Family, hasOTA: Bool) -> Int64 {
+        hasOTA || family == .vision ? formerInstallGiB : 20
+    }
+
+    public static let formerInstallGiB: Int64 = 50
+
+    /// The smallest and the largest IPSW in the catalog, by major version. 0 when
+    /// the smallest is not known.
+    static func ipswGB(of family: VPhoneGuestDevice.Family, major: Int?) -> ClosedRange<Double> {
+        switch (family, major) {
+        case (.iPhone, 18?): 8.2 ... 9.9
+        case (.iPhone, 26?): 9.5 ... 11.6
+        case (.iPhone, 27?): 10.9 ... 13.5
+        case (.iPhone, _): 0 ... 13.5
+        case (.iPad, 26?): 9.4 ... 11
+        case (.iPad, 27?): 10.7 ... 12.3
+        case (.iPad, _): 0 ... 12.3
+        case (.appleTV, _): 0 ... 5.3
+        case (.homePod, _): 0 ... 4.3
+        case (.homeView, _): 0 ... 8.6
+        case (.watch, _): 0 ... 6.9
+        case (.vision, _): 0 ... 13.1
         }
     }
 
-    init(firmwareGB: Int, cloudOSGB: Int, buildGB: Int, restoredSystemBuildGB: Int) {
-        self.firmwareGB = firmwareGB
+    /// The disk after the restore.
+    static func diskGB(of family: VPhoneGuestDevice.Family) -> Double {
+        switch family {
+        case .iPhone: 11
+        case .iPad: 10
+        case .appleTV: 9
+        case .homePod: 7
+        case .homeView, .watch: 12
+        // Measured: 15 GB, for a system image of 17.8.
+        case .vision: 15
+        }
+    }
+
+    init(ipswGB: Int, otaGB: Int, cloudOSGB: Int, buildGB: Int, restoredSystemBuildGB: Int) {
+        self.ipswGB = ipswGB
+        self.otaGB = otaGB
         self.cloudOSGB = cloudOSGB
         self.buildGB = buildGB
         self.restoredSystemBuildGB = restoredSystemBuildGB
     }
 
-    /// For `device`, an iPhone when unknown, with the userland of `ota`.
-    public init(device: VPhoneGuestDevice?, ota: VPhoneOTARelease? = nil) {
-        // An OTA is restored over the IPSW of its base device.
-        let restored = ota == nil ? device : device?.otaRestoreBase ?? device
-        let sizes = Self.sizes(of: restored?.family ?? .iPhone)
-        let otaGB = Double(ota?.size ?? 0) / 1e9
-        let installGB = Double(Self.customFirmwareInstallGiB << 30) / 1e9
+    /// An estimate, on the safe side, for `device` (an iPhone when unknown)
+    /// restored from an IPSW of `version`. `ota` is the OTA its userland comes
+    /// from; `hasOTA` says so for one that is not in the catalog.
+    public init(device: VPhoneGuestDevice?, version: String?, ota: VPhoneOTARelease? = nil, hasOTA: Bool = false) {
+        let base = Base(device: device, version: version, ota: ota, hasOTA: hasOTA)
         // Unpacked, the files take about 2 % more. The payload of the OTA is
         // copied into the machine folder.
-        let tree = (sizes.ipsw + Self.cloudOSIPSWGB) * 1.02 + otaGB + Self.recoveryImageGB
-        let hasCryptexes = [.iPhone, .iPad].contains(restored?.family ?? .iPhone)
-        let mergedGB = sizes.disk * Self.mergedSystemGrowth + (hasCryptexes ? Self.mergedCryptexesGB : 0)
-        firmwareGB = Int((sizes.ipsw + otaGB).rounded(.up))
-        cloudOSGB = Int(Self.cloudOSIPSWGB.rounded(.up))
-        buildGB = Int((tree + sizes.disk + installGB).rounded(.up))
-        restoredSystemBuildGB = Int((tree + 2 * mergedGB + Self.mergeReserveGB).rounded(.up))
+        let tree = (base.ipsw.upperBound + Self.cloudOSIPSWGB) * 1.02 + base.ota + Self.recoveryImageGB
+        let disk = Self.diskGB(of: base.family)
+        let hasCryptexes = [.iPhone, .iPad].contains(base.family)
+        let mergedGB = disk * Self.mergedSystemGrowth + (hasCryptexes ? Self.mergedCryptexesGB : 0)
+        self.init(
+            ipswGB: Int(base.ipsw.upperBound.rounded(.up)),
+            otaGB: Int(base.ota.rounded(.up)),
+            cloudOSGB: Int(Self.cloudOSIPSWGB.rounded(.up)),
+            buildGB: Int((tree + disk + base.install).rounded(.up)),
+            restoredSystemBuildGB: Int((tree + 2 * mergedGB + Self.mergeReserveGB).rounded(.up)),
+        )
+    }
+
+    /// What such a creation takes in any case, without a reserve and without
+    /// anything that is only calculated: the smallest IPSW, the same again
+    /// unpacked, and what `cfw install` refuses to start without. Only this is a
+    /// reason to refuse a creation: a wrong estimate must not lock anybody out.
+    public static func minimum(
+        device: VPhoneGuestDevice?, version: String?, ota: VPhoneOTARelease? = nil, hasOTA: Bool = false,
+    ) -> VPhoneCreationSpace {
+        let base = Base(device: device, version: version, ota: ota, hasOTA: hasOTA)
+        // Measured: 10.3 GB on an iPhone19,4 with iOS 27.2, which has the largest
+        // IPSW. This is the part of it for the smallest one of iOS 27.
+        let disk = device?.family == .iPhone && base.major == 27 ? 8.0 : 0
+        return VPhoneCreationSpace(
+            ipswGB: Int(base.ipsw.lowerBound),
+            otaGB: Int(base.ota),
+            cloudOSGB: Int(cloudOSIPSWGB),
+            buildGB: Int(base.ipsw.lowerBound + disk + base.install),
+            restoredSystemBuildGB: Int(base.ipsw.lowerBound),
+        )
+    }
+
+    /// What both numbers start from, in GB.
+    private struct Base {
+        let family: VPhoneGuestDevice.Family
+        let major: Int?
+        let ipsw: ClosedRange<Double>
+        let ota: Double
+        let install: Double
+
+        init(device: VPhoneGuestDevice?, version: String?, ota: VPhoneOTARelease?, hasOTA: Bool) {
+            let hasOTA = hasOTA || ota != nil
+            // An OTA is restored over the IPSW of its base device.
+            family = (hasOTA ? device?.otaRestoreBase ?? device : device)?.family ?? .iPhone
+            major = version.flatMap { Int($0.prefix { $0 != "." }) }
+            let known = VPhoneCreationSpace.ipswGB(of: family, major: major)
+            // An unknown device is counted as an iPhone, but nothing is certain.
+            ipsw = (device == nil ? 0 : known.lowerBound) ... known.upperBound
+            self.ota = Double(ota?.size ?? 0) / 1e9
+            install = Double(VPhoneCreationSpace.customFirmwareInstallGiB(family: device?.family ?? .iPhone, hasOTA: hasOTA) << 30) / 1e9
+        }
+    }
+}
+
+// MARK: - Downloads
+
+/// Which files a creation still has to download.
+public struct VPhoneCreationDownloads: Equatable, Sendable {
+    let ipsw: Bool
+    let ota: Bool
+    let cloudOS: Bool
+
+    init(ipsw: Bool, ota: Bool, cloudOS: Bool) {
+        self.ipsw = ipsw
+        self.ota = ota
+        self.cloudOS = cloudOS
+    }
+
+    /// The sources are paths or URLs, as `vm create` takes them. `isHere` says
+    /// whether an IPSW is a file on this Mac or in `cache`.
+    public init(
+        iPhoneSource: String,
+        cloudOSSource: String,
+        otaSource: String?,
+        ota: VPhoneOTARelease?,
+        device: VPhoneGuestDevice?,
+        cache: URL,
+        isHere: (String) -> Bool,
+    ) {
+        let named = VPhoneFirmwareCatalog.otaRelease(source: iPhoneSource, preferring: device?.productType)
+        ipsw = !isHere(VPhoneFirmwareCatalog.restoredIPSW(source: iPhoneSource, device: device?.productType))
+        cloudOS = !isHere(cloudOSSource)
+        let otaFiles = [
+            (otaSource ?? (named == nil ? nil : iPhoneSource)).map { source in
+                URL(string: source).flatMap { $0.isFileURL ? $0.path : nil } ?? (source as NSString).expandingTildeInPath
+            },
+            ota.map { cache.appendingPathComponent(VPhoneOTARelease.cacheDirectoryName).appendingPathComponent($0.fileName).path },
+        ]
+        self.ota = ota != nil && !otaFiles.compactMap(\.self).contains(where: FileManager.default.fileExists)
     }
 }
 
@@ -95,60 +199,49 @@ public extension VPhoneCreationSpace {
     /// The GB each volume must have free: the machine's for the build and the
     /// cache's for the files that are not there yet. One entry when both folders
     /// are on the same volume.
-    func required(
-        firmwareIsLocal: Bool,
-        cloudOSIsLocal: Bool,
+    internal func required(
+        _ downloads: VPhoneCreationDownloads,
         restoredSystem: Bool,
         sameVolume: Bool,
     ) -> (machine: Int, cache: Int) {
         let build = restoredSystem ? restoredSystemBuildGB : buildGB
-        let downloads = (firmwareIsLocal ? 0 : firmwareGB) + (cloudOSIsLocal ? 0 : cloudOSGB)
-        return sameVolume ? (build + downloads, 0) : (build, downloads)
+        let files = (downloads.ipsw ? ipswGB : 0) + (downloads.ota ? otaGB : 0) + (downloads.cloudOS ? cloudOSGB : 0)
+        return sameVolume ? (build + files, 0) : (build, files)
     }
 
-    /// Refuses a creation in `machines` that the disk cannot hold. `iPhoneSource`
-    /// and `cloudOSSource` are paths or URLs; a file that is already in `cache`
-    /// or on this Mac needs no space, nor does an OTA given as a file
-    /// (`otaIsLocal`).
-    func check(
+    /// What is missing for a creation in `machines`, or nil. `free` says which
+    /// free space of a volume counts; one that does not say how much it has is
+    /// never short.
+    func shortage(
         machines: URL,
         cache: URL,
-        iPhoneSource: String,
-        cloudOSSource: String,
-        ota: VPhoneOTARelease?,
-        otaIsLocal: Bool = false,
+        downloads: VPhoneCreationDownloads,
         restoredSystem: Bool,
-        isLocal: (String) -> Bool,
-    ) throws {
-        let otaFile = ota.map { cache.appendingPathComponent(VPhoneOTARelease.cacheDirectoryName).appendingPathComponent($0.fileName) }
-        let hasOTA = otaIsLocal || otaFile.map { FileManager.default.fileExists(atPath: $0.path) } ?? true
-        let base = ota.flatMap(VPhoneFirmwareCatalog.restoreBaseURL(for:)) ?? iPhoneSource
+        free: (VPhoneVolumeSpace) -> Int64?,
+    ) -> VPhoneCreationSpaceError? {
         let machineVolume = VPhoneVolumeSpace(containing: machines), cacheVolume = VPhoneVolumeSpace(containing: cache)
-        let needed = required(
-            firmwareIsLocal: isLocal(base) && hasOTA,
-            cloudOSIsLocal: isLocal(cloudOSSource),
-            restoredSystem: restoredSystem,
-            sameVolume: machineVolume?.device == cacheVolume?.device,
-        )
+        let needed = required(downloads, restoredSystem: restoredSystem, sameVolume: machineVolume?.device == cacheVolume?.device)
         for (volume, gigabytes) in [(machineVolume, needed.machine), (cacheVolume, needed.cache)] {
-            // A volume that does not say how much is free is not refused.
-            guard let volume, let free = volume.freeBytes, free < Int64(gigabytes) * 1_000_000_000 else { continue }
-            throw VPhoneCreationSpaceError(neededGB: gigabytes, freeGB: Int(free / 1_000_000_000), path: volume.path)
+            guard let volume, let free = free(volume), free < Int64(gigabytes) * 1_000_000_000 else { continue }
+            return VPhoneCreationSpaceError(neededGB: gigabytes, freeGB: Int(free / 1_000_000_000), path: volume.path)
         }
+        return nil
     }
 }
 
+/// The error is about a minimum. The same numbers of an estimate are a warning.
 public struct VPhoneCreationSpaceError: Error, LocalizedError, CustomStringConvertible, Equatable {
     let neededGB: Int
     let freeGB: Int
     let path: String
 
-    public var shortage: String {
-        "This creation needs about \(neededGB) GB on the volume holding \(path), and \(freeGB) GB are free."
+    public var warning: String {
+        "This creation can take \(neededGB) GB on the volume holding \(path), and \(freeGB) GB are free."
     }
 
     public var description: String {
-        "Not enough disk space: \(shortage) Free up space, then run vm create again."
+        "Not enough disk space: this creation needs at least \(neededGB) GB on the volume holding \(path), "
+            + "and \(freeGB) GB are free. Free up space, then run vm create again."
     }
 
     public var errorDescription: String? {
@@ -159,27 +252,51 @@ public struct VPhoneCreationSpaceError: Error, LocalizedError, CustomStringConve
 // MARK: - VPhoneVolumeSpace
 
 /// The volume that holds a folder, which need not exist yet.
-struct VPhoneVolumeSpace {
-    let path: String
-    let device: dev_t
+public struct VPhoneVolumeSpace {
+    public let path: String
+    public let device: dev_t
 
-    init?(containing folder: URL) {
+    public init?(containing folder: URL) {
         var folder = folder.standardizedFileURL
         var metadata = stat()
         while stat(folder.path, &metadata) != 0 {
             guard folder.path != "/" else { return nil }
             folder.deleteLastPathComponent()
         }
-        path = folder.path
+        // `resourceValues` answers for the volume a link is on, not for the one
+        // it leads to.
+        guard let resolved = realpath(folder.path, nil) else { return nil }
+        defer { free(resolved) }
+        path = String(cString: resolved)
         device = metadata.st_dev
     }
 
-    /// Nil when the volume does not say.
-    var freeBytes: Int64? {
-        let values = try? URL(fileURLWithPath: path)
-            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        // Some external volumes report 0 for the first.
-        let free = max(values?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(values?.volumeAvailableCapacity ?? 0))
-        return free > 0 ? free : nil
+    /// What can be written now. Nil when the volume does not say.
+    public var freeBytes: Int64? {
+        var info = statfs()
+        guard statfs(path, &info) == 0, info.f_bavail > 0 else { return nil }
+        return Int64(info.f_bavail) * Int64(info.f_bsize)
+    }
+
+    /// The same with what macOS says it could free for something important, as
+    /// Finder shows it. That is a promise at most: while a creation filled a disk
+    /// by 26 GiB, this number went down by 36.
+    public var reclaimableBytes: Int64? {
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        // Some external volumes report 0.
+        let bytes = max(values?.volumeAvailableCapacityForImportantUsage ?? 0, freeBytes ?? 0)
+        return bytes > 0 ? bytes : nil
+    }
+
+    /// Whether a full `cfw install` that asks for `gibibytes` may start. It writes
+    /// 13 GiB within two minutes, so the space must really be free. An install with
+    /// the former 50 GiB, counted as before, may start too: nothing that worked
+    /// then is refused now.
+    public func hasRoomForInstall(gibibytes: Int64) -> Bool {
+        Self.hasRoomForInstall(gibibytes: gibibytes, free: freeBytes ?? 0, reclaimable: reclaimableBytes ?? 0)
+    }
+
+    static func hasRoomForInstall(gibibytes: Int64, free: Int64, reclaimable: Int64) -> Bool {
+        free > gibibytes << 30 || reclaimable > VPhoneCreationSpace.formerInstallGiB << 30
     }
 }

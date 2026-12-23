@@ -100,7 +100,7 @@ struct MachineProductTypeTests {
         // on iOS or iPadOS 27 and later takes the release's own.
         let iPhone = #"""
         {"device":"iPhone17,3","pairings":[
-         {"ios":{"name":"iOS 26.5","url":"https://example.com/iPhone17,3_26.5_23F77_Restore.ipsw"},"recommendedCloudOS":{"name":"cloudOS 26.4","url":"https://example.com/c264"},"matchingCloudOS":{"name":"cloudOS 26.5 (23F75)","url":"https://example.com/c265"},"space":{"firmwareGB":14,"cloudOSGB":2,"buildGB":48,"restoredSystemBuildGB":61}},
+         {"ios":{"name":"iOS 26.5","url":"https://example.com/iPhone17,3_26.5_23F77_Restore.ipsw"},"recommendedCloudOS":{"name":"cloudOS 26.4","url":"https://example.com/c264"},"matchingCloudOS":{"name":"cloudOS 26.5 (23F75)","url":"https://example.com/c265"},"space":{"ipswGB":14,"otaGB":0,"cloudOSGB":2,"buildGB":48,"restoredSystemBuildGB":61}},
          {"ios":{"name":"iOS 27.2","url":"https://example.com/iPhone17,3_27.2_24B120_Restore.ipsw"},"recommendedCloudOS":{"name":"cloudOS 26.4","url":"https://example.com/c264"},"matchingCloudOS":{"name":"cloudOS 27.2 (24B115)","url":"https://example.com/c272"}},
          {"ios":{"name":"iOS 27 beta 3","url":"https://example.com/iPhone17,3_27.0_24A5300a_Restore.ipsw"},"recommendedCloudOS":{"name":"cloudOS 26.4","url":"https://example.com/c264"}}]}
         """#

@@ -751,6 +751,28 @@ public enum VPhoneFirmwareCatalog {
         return releases?.first { $0.version == release.baseVersion }?.url
     }
 
+    /// The IPSW a creation from `source` restores: the base device's when the
+    /// source names a catalog OTA, else the source itself.
+    public static func restoredIPSW(source: String, device: String?) -> String {
+        otaRelease(source: source, preferring: device).flatMap(restoreBaseURL(for:)) ?? source
+    }
+
+    /// The version in the name Apple gives an IPSW, or nil for another name:
+    /// `iPad_Pro_M4_26.0_23A341_Restore.ipsw` is 26.0.
+    public static func version(ofIPSW source: String) -> String? {
+        let parts = (source as NSString).lastPathComponent.split(separator: "_")
+        guard parts.count >= 4, parts.last == "Restore.ipsw", let first = parts[parts.count - 3].first, first.isNumber else { return nil }
+        return String(parts[parts.count - 3])
+    }
+
+    /// The device a source is for by its name: the one of a catalog OTA, or the
+    /// first in Apple's name of an IPSW. Nil for another name.
+    public static func device(ofSource source: String) -> VPhoneGuestDevice? {
+        if let ota = otaRelease(source: source) { return .named(ota.productType) }
+        let name = (source as NSString).lastPathComponent
+        return VPhoneGuestDevice.known.first { name.hasPrefix($0.productType + "_") || name.hasPrefix($0.productType + ",") }
+    }
+
     /// The catalog OTA whose userland a creation of `device` from `source` takes:
     /// the one the source names, or the one of the same version when the source is
     /// the IPSW of a base device. Nil for a device restored from its own IPSW.
@@ -881,7 +903,11 @@ public enum VPhoneFirmwareCatalog {
                     matchingCloudOS: $0.matchingCloudOS.map { .init(name: $0.name, url: $0.url) },
                     space: {
                         let guest = VPhoneGuestDevice.named($0.device)
-                        return VPhoneCreationSpace(device: guest, ota: userlandOTA(source: $0.iosURL, device: guest))
+                        return VPhoneCreationSpace(
+                            device: guest,
+                            version: version(ofIPSW: restoredIPSW(source: $0.iosURL, device: $0.device)),
+                            ota: userlandOTA(source: $0.iosURL, device: guest),
+                        )
                     }($0),
                 )
             }
