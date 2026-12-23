@@ -398,6 +398,7 @@ struct VPhoneVirtualMachineTemplateSetupCommand: ParsableCommand {
     /// A machine of the library, to be adopted afterwards.
     private func setUpMachine(in library: VPhoneLibrary, resources: VPhoneResources, verbosity: VPhoneVerbosity) throws {
         let bundle = try library.bundle(named: target)
+        try bundle.requireLocalDisk(for: "making it a template")
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
         try VPhoneBundleActivity.requireStopped(bundle)
         var wanted = try slimming.resolve()
@@ -545,6 +546,7 @@ struct VPhoneVirtualMachineTemplateAdoptCommand: ParsableCommand {
             ? { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
             : { print($0) }
         let bundle = try lib.library.bundle(named: name)
+        try bundle.requireLocalDisk(for: "making it a template")
         try VPhoneBundleActivity.requireStopped(bundle)
         let previous = try VPhoneMachineTemplates.readRecord(inBundle: bundle.url)
         let steps = previous?.steps ?? VPhoneMachineTemplateSteps()
@@ -688,6 +690,7 @@ struct VPhoneVirtualMachineTemplateTrimCommand: ParsableCommand {
             bundle = try VPhoneBundle.load(at: staging.url.appendingPathComponent(identifier, isDirectory: true))
         } else {
             bundle = try library.bundle(named: target)
+            try bundle.requireLocalDisk(for: "trimming it")
             if try VPhoneMachineTemplates.readRecord(inBundle: bundle.url) == nil {
                 // Resolved before anything is deleted: a machine without a
                 // finished CFW install or its records cannot become a template.

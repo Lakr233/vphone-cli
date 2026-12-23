@@ -181,10 +181,15 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
 
     // MARK: - Storage
 
-    /// Disk image filename
+    /// Disk image filename, or the `nbd://` URL of a remote disk
+    /// (``VPhoneRemoteDisk``)
     public let diskImage: String
 
-    /// NVRAM storage filename
+    /// How the remote disk is attached; nil with a disk image.
+    public let remoteDisk: RemoteDiskOptions?
+
+    /// NVRAM storage filename; in `MachineState/` with a remote disk
+    /// (``VPhoneMachineState``)
     public let nvramStorage: String
 
     // MARK: - ROMs
@@ -196,7 +201,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
 
     // MARK: - SEP
 
-    /// SEP storage filename
+    /// SEP storage filename, beside `nvramStorage`
     public let sepStorage: String
 
     // MARK: - Guest Device
@@ -575,6 +580,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         hardwareBluetooth: Bool? = nil,
         bluetoothCapture: Bool? = nil,
         cameraSources: [VPhoneCameraSource]? = nil,
+        remoteDisk: RemoteDiskOptions? = nil,
     ) {
         schemaVersion = Self.currentSchemaVersion
         self.platformType = platformType
@@ -597,6 +603,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
         self.hardwareBluetooth = hardwareBluetooth
         self.bluetoothCapture = bluetoothCapture
         self.cameraSources = cameraSources
+        self.remoteDisk = remoteDisk
     }
 
     // MARK: - Creation
@@ -698,10 +705,34 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
     /// imported config.plist is untrusted, and vphone-hv overwrites the NVRAM
     /// file and attaches the disk read-write, so a `../` name would reach any
     /// file the user can write.
+    ///
+    /// A machine with a remote disk keeps NVRAM and SEP storage in
+    /// `MachineState/` instead, and has no disk name to check.
     func validateFileNames(configPath: String) throws {
-        for (field, name) in bundleFileNames where !Self.isPlainFileName(name) {
-            throw VPhoneManifestError.invalidPath(path: configPath, field: field)
+        for (field, name) in bundleFileNames {
+            let isValid: Bool = switch field {
+            case "diskImage" where hasRemoteDisk:
+                (try? VPhoneRemoteDisk.validate(url: name)) != nil
+            case "nvramStorage" where hasRemoteDisk, "sepStorage" where hasRemoteDisk:
+                Self.isStateFileName(name)
+            default:
+                Self.isPlainFileName(name)
+            }
+            guard isValid else {
+                throw VPhoneManifestError.invalidPath(path: configPath, field: field)
+            }
         }
+        // Left over from a remote disk, or edited by hand: which disk is
+        // meant is not for a launch to guess.
+        guard hasRemoteDisk || remoteDisk == nil else {
+            throw VPhoneManifestError.invalidPath(path: configPath, field: "diskImage (it has remoteDisk settings)")
+        }
+    }
+
+    /// `MachineState/` and one plain name.
+    static func isStateFileName(_ name: String) -> Bool {
+        let prefix = VPhoneMachineState.directoryName + "/"
+        return name.hasPrefix(prefix) && isPlainFileName(String(name.dropFirst(prefix.count)))
     }
 
     // MARK: - Convenience
@@ -710,16 +741,17 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
     ///
     /// `load(from:)` already rejects names that are not plain; this refuses
     /// them again so no caller can reach outside the bundle with a manifest
-    /// built some other way.
+    /// built some other way. A name in `MachineState/` resolves inside it; the
+    /// URL of a remote disk is refused.
     public func resolve(path: String, in vmDirectory: URL) throws -> URL {
         let configPath = vmDirectory.appendingPathComponent("config.plist").path
-        guard Self.isPlainFileName(path) else {
+        let isStateFile = Self.isStateFileName(path)
+        guard isStateFile || Self.isPlainFileName(path) else {
             throw VPhoneManifestError.invalidPath(path: configPath, field: "file name \"\(path)\"")
         }
         let url = vmDirectory.appendingPathComponent(path, isDirectory: false)
-        guard url.deletingLastPathComponent().standardizedFileURL.path
-            == vmDirectory.standardizedFileURL.path
-        else {
+        let parent = isStateFile ? VPhoneMachineState.directory(in: vmDirectory) : vmDirectory
+        guard url.deletingLastPathComponent().standardizedFileURL.path == parent.standardizedFileURL.path else {
             throw VPhoneManifestError.invalidPath(path: configPath, field: "file name \"\(path)\"")
         }
         return url
@@ -792,6 +824,39 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             hardwareBluetooth: hardwareBluetooth ?? self.hardwareBluetooth,
             bluetoothCapture: bluetoothCapture ?? self.bluetoothCapture,
             cameraSources: cameraSources ?? self.cameraSources,
+            remoteDisk: remoteDisk,
+        )
+    }
+
+    /// This manifest on a remote disk, with its state files at other names.
+    func updating(
+        diskImage: String,
+        remoteDisk: RemoteDiskOptions,
+        nvramStorage: String,
+        sepStorage: String,
+    ) -> VPhoneVirtualMachineManifest {
+        VPhoneVirtualMachineManifest(
+            platformType: platformType,
+            platformFusing: platformFusing,
+            machineIdentifier: machineIdentifier,
+            cpuCount: cpuCount,
+            memorySize: memorySize,
+            minimumMemorySize: minimumMemorySize,
+            screenConfig: screenConfig,
+            networkConfig: networkConfig,
+            diskImage: diskImage,
+            nvramStorage: nvramStorage,
+            romImages: romImages,
+            sepStorage: sepStorage,
+            guestProductType: guestProductType,
+            hardwareKeyboardEnabled: hardwareKeyboardEnabled,
+            unlocksAtStartup: unlocksAtStartup,
+            syncsHostLocation: syncsHostLocation,
+            holdsDeveloperTunnel: holdsDeveloperTunnel,
+            hardwareBluetooth: hardwareBluetooth,
+            bluetoothCapture: bluetoothCapture,
+            cameraSources: cameraSources,
+            remoteDisk: remoteDisk,
         )
     }
 
@@ -818,6 +883,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             hardwareBluetooth: hardwareBluetooth,
             bluetoothCapture: bluetoothCapture,
             cameraSources: cameraSources,
+            remoteDisk: remoteDisk,
         )
     }
 
@@ -846,6 +912,7 @@ public struct VPhoneVirtualMachineManifest: Codable, Sendable {
             hardwareBluetooth: hardwareBluetooth,
             bluetoothCapture: bluetoothCapture,
             cameraSources: cameraSources,
+            remoteDisk: remoteDisk,
         )
     }
 }

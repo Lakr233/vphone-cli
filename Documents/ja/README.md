@@ -41,6 +41,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 | [テンプレート](storage/templates.md) | 1 回の復元を複数の仮想マシンで再利用する |
 | [テンプレートの作成](storage/template-building.md) | 仮想マシンをテンプレートにする方法とテンプレートの検索 |
 | [ディスク容量の共有](storage/sharing-disk-space.md) | 別々に復元した仮想マシンに使う `vm rebase` |
+| [リモートディスク](storage/remote-disks.md) | ディスクが NBD サーバー上にある仮想マシンの作成 |
 | [複数マシンの一括作成](storage/many-machines.md) | plist から実行する `vm create-bulk` |
 | [シェーダキャッシュ](storage/shader-cache.md) | 既存の仮想マシンでの永続シェーダキャッシュ |
 

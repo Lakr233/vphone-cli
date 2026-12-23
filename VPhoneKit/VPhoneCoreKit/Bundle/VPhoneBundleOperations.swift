@@ -250,6 +250,13 @@ public enum VPhoneBundleOperations {
         let network = edit.isEmpty
             ? nil
             : try VPhoneNetworking.merge(into: bundle.manifest.networkConfig, edit: edit)
+        // The guest has seen this MAC address, and so has every other Mac that
+        // ran the machine.
+        if bundle.manifest.hasRemoteDisk, let network, network.macAddress != bundle.manifest.networkConfig.macAddress,
+           try !bundle.manifest.machineIdentifier.isEmpty || VPhoneMachineIdentity.load(in: bundle.url) != nil
+        {
+            throw VPhoneRemoteDiskError.fixedIdentity(machine: name)
+        }
         let mappedMinMemory: UInt64?? = minimumMemoryMB.map { inner in
             inner.map { $0 * 1024 * 1024 }
         }
@@ -277,7 +284,10 @@ public enum VPhoneBundleOperations {
         in library: VPhoneLibrary,
     ) throws -> VPhoneBundle {
         try requireValidName(newName)
-        let src = try library.bundle(named: name).url
+        let source = try library.bundle(named: name)
+        // Whoever mounted the state volume knows it by its old path.
+        try requireStateUnmounted(source, to: "rename")
+        let src = source.url
         let dst = library.url(forName: newName)
         if FileManager.default.fileExists(atPath: dst.path) {
             throw VPhoneLibraryError.alreadyExists(name: newName)
@@ -305,8 +315,12 @@ public enum VPhoneBundleOperations {
     }
 
     public static func delete(bundleNamed name: String, in library: VPhoneLibrary) throws {
-        let url = try library.bundle(named: name).url
-        try FileManager.default.removeItem(at: url)
+        let bundle = try library.bundle(named: name)
+        guard !bundle.manifest.hasRemoteDisk else {
+            try deleteRemoteDiskMachine(bundle)
+            return
+        }
+        try FileManager.default.removeItem(at: bundle.url)
     }
 
     // MARK: - Clone
@@ -372,6 +386,8 @@ public enum VPhoneBundleOperations {
         afterCopy: () throws -> Void,
     ) throws -> VPhoneBundle {
         try requireValidName(newName)
+        // Two machines on one remote disk would destroy it.
+        try source.requireLocalDisk(for: "cloning it")
         let src = source.url
         let dst = library.url(forName: newName)
         let fm = FileManager.default

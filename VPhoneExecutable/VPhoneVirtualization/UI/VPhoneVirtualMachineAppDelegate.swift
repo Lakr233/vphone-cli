@@ -91,7 +91,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
         let options = try command.resolveOptions()
 
         print("=== vphone-cli ===")
-        print("Disk    : \(options.diskURL.path)")
+        print("Disk    : \(options.disk)")
         print("NVRAM   : \(options.nvramURL.path)")
         print("Config  : \(options.configURL.path)")
         print("CPU     : \(options.cpuCount)")

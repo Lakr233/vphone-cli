@@ -311,6 +311,7 @@ struct VPhoneFirmwarePrepareCommand: ParsableCommand {
         }
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
+        try bundle.requireLocalDisk(for: "preparing firmware")
         defer {
             try? VPhoneHostFilePermissions.makeAccessible(at: bundle.url)
         }
@@ -360,6 +361,7 @@ struct VPhoneFirmwarePatchCommand: ParsableCommand {
     func run() throws {
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
+        try bundle.requireLocalDisk(for: "patching firmware")
         if geteuid() == 0 {
             let workspace = try FirmwarePatchWorkspace(machine: bundle.url, workParent: workParent)
             defer {
@@ -573,6 +575,7 @@ struct VPhoneFirmwareSetPatchesCommand: ParsableCommand {
     func run() throws {
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
+        try bundle.requireLocalDisk(for: "changing its patches")
 
         var selection = VPhonePatchPresetStore.selection(forVM: bundle.url)
         let (resolved, presetFile) = try VPhonePatchPresetStore.resolve(preset ?? selection.presetIdentifier, forVM: bundle.url)
@@ -807,6 +810,7 @@ struct VPhoneFirmwareKernelcacheCommand: ParsableCommand {
         }
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
+        try bundle.requireLocalDisk(for: "building a kernelcache")
         let workspace = try geteuid() == 0 ? FirmwarePatchWorkspace(machine: bundle.url, workParent: workParent) : nil
         defer { try? workspace?.remove() }
         guard let input = try FirmwarePipeline(vmDirectory: workspace?.machine ?? bundle.url, variant: .jb).researchBoardKernelcache() else {

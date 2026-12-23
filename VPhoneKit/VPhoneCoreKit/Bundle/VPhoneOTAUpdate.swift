@@ -89,6 +89,7 @@ public enum VPhoneOTAUpdate {
 
     /// A second coordinator must not prepare or roll back the same machine.
     public static func withLock<T>(of bundle: VPhoneBundle, _ body: () throws -> T) throws -> T {
+        try bundle.requireLocalDisk(for: "an OTA update")
         let directory = directory(of: bundle)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // A terminal journal can be archived for a fresh attempt. The lock

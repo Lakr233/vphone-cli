@@ -227,11 +227,26 @@ static void file_insert_locked(vphone_blkio_t *e, struct chunk *c, struct buf *f
     file_post_locked(e, c, slot, full);
 }
 
+/* ---- Refused operations ---- */
+
+void blkio_refused_set_locked(vphone_blkio_t *e, bool *flag) {
+    if (*flag) return;
+    *flag = true;
+    e->nrefused++;
+}
+
+void blkio_refused_clear_locked(vphone_blkio_t *e, bool *flag) {
+    if (!*flag) return;
+    *flag = false;
+    if (--e->nrefused == 0U && e->be->recovered) e->be->recovered(e->be);
+}
+
 /* ---- Records ---- */
 
 void blkio_rec_free(vphone_blkio_t *e, struct rec *r) {
     e->wb_bytes -= RECORD_OVERHEAD + (r->data ? r->len : 0ULL);
     e->nrecs--;
+    blkio_refused_clear_locked(e, &r->refused);
     blkio_buf_unref_locked(e, r->data);
     free(r);
     if (e->nrecs == 0ULL) pthread_cond_broadcast(&e->idle);
@@ -340,6 +355,7 @@ void blkio_pieces_deliver(vphone_blkio_t *e, struct piece_list *list, struct buf
 /* ---- Loads ---- */
 
 void blkio_load_free_locked(vphone_blkio_t *e, struct load *l) {
+    blkio_refused_clear_locked(e, &l->refused);
     blkio_buf_unref_locked(e, l->buf);
     free(l);
     if (--e->nloads == 0U) pthread_cond_broadcast(&e->idle);

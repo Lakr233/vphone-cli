@@ -359,10 +359,20 @@ extension VPhoneVirtualMachine {
         finishShaderCache()
         if code == 0 {
             print("[vphone] Guest stopped\(reason.map { " (\($0))" } ?? "")")
-            exit(EXIT_SUCCESS)
         } else {
             print("[vphone] Stopped with error (code \(code))\(reason.map { ": \($0)" } ?? "")")
-            exit(EXIT_FAILURE)
+        }
+        let status = code == 0 ? EXIT_SUCCESS : EXIT_FAILURE
+        guard hypervisorBackend.hasRemoteDisk else { exit(status) }
+        // Exiting now would drop the writes the guest was told are done and
+        // the server has not confirmed. Closing the disk sends them, and
+        // happens on the main thread because this one is the guest's vCPU,
+        // which the teardown joins.
+        let backend = hypervisorBackend
+        DispatchQueue.main.async {
+            print("[vphone] Writing back the remote disk")
+            backend.destroy()
+            exit(VPhoneHypervisorBackend.lostDiskWrites() ? VPhoneHypervisorBackend.lostDiskWritesExitCode : status)
         }
     }
 

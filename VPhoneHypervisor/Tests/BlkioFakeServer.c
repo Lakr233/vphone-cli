@@ -26,6 +26,7 @@ struct fake_conn {
     struct fake_conn *next;
     fake_server_t    *s;
     int               fd;
+    uint32_t          session;
     pthread_t         reader, workers[WORKERS];
     pthread_mutex_t   lock, wlock;
     pthread_cond_t    cond;
@@ -173,10 +174,33 @@ static void stabilize_locked(fake_store_t *st, uint64_t off, uint64_t len) {
     }
 }
 
+static uint32_t bad_storage_locked(fake_server_t *s, const struct fake_op *op) {
+    fake_store_t *st = s->store;
+    uint32_t err = (uint32_t)atomic_load(op->type == 0U ? &s->bad_read : op->type == 3U ? &s->bad_flush
+                                         : op->type == 4U ? &s->bad_trim : &s->bad_write);
+    if (err && op->type == 3U) { /* Nothing to write, nothing to go wrong */
+        err = memchr(st->dirty, 1, st->size / 512U + 1U) ? err : 0U;
+    }
+    if (!err) return 0;
+    atomic_fetch_add(&s->refused, 1U);
+    if (op->type == 1U) {
+        uint32_t half = op->len / 1024U * 512U;
+        memcpy(st->vol + op->off, op->data, half);
+        memset(st->dirty + op->off / 512U, 1, half / 512U);
+    } else if (op->type == 3U) {
+        memset(st->dirty, 0, st->size / 512U + 1U);
+    }
+    return err;
+}
+
 static uint32_t execute(struct fake_conn *c, struct fake_op *op) {
     fake_store_t *st = c->s->store;
-    uint32_t err = 0;
     pthread_mutex_lock(&st->lock);
+    uint32_t err = bad_storage_locked(c->s, op);
+    if (err) {
+        pthread_mutex_unlock(&st->lock);
+        return err;
+    }
     switch (op->type) {
     case 0: /* READ */
         if ((err = (uint32_t)atomic_exchange(&c->s->fail_read, 0))) break;
@@ -249,6 +273,22 @@ static void reply(struct fake_conn *c, struct fake_op *op, uint32_t err) {
     pthread_mutex_unlock(&c->wlock);
 }
 
+/* Returns false when the client left first: such an operation is not carried out any more. */
+static bool wait_turn(struct fake_conn *c, const struct fake_op *op) {
+    fake_server_t *s = c->s;
+    uint32_t kind = op->type == 0U ? 1U : op->type == 3U ? 4U : op->type == 4U ? 8U : 2U;
+    bool (*hold)(void *, uint32_t, uint16_t, uint64_t) = atomic_load(&s->hold);
+    while ((atomic_load(&s->stall) & kind) || (hold && hold(s->hold_ctx, c->session, op->type, op->off))) {
+        pthread_mutex_lock(&c->lock);
+        bool eof = c->eof;
+        pthread_mutex_unlock(&c->lock);
+        if (eof) return false;
+        usleep(200);
+    }
+    if (kind == 4U) usleep(atomic_load(&s->slow_flush_ms) * 1000U);
+    return true;
+}
+
 static void *worker_main(void *arg) {
     struct fake_conn *c = arg;
     fake_store_t *st = c->s->store;
@@ -260,6 +300,11 @@ static void *worker_main(void *arg) {
         pthread_mutex_unlock(&c->lock);
         if (!op) return NULL;
         while (op->type == 4U && atomic_load(&c->s->hold_trims) && !atomic_load(&c->dead)) usleep(200);
+        if (!wait_turn(c, op)) {
+            unbusy(st, op);
+            free(op);
+            continue;
+        }
         pause_random(c->s);
         bool dead = atomic_load(&c->dead);
         /* A dying server has carried out some of what it received, in no particular order. */
@@ -360,7 +405,7 @@ static void *accept_main(void *arg) {
             STAILQ_INIT(&c->ops);
             c->next = s->conns;
             s->conns = c;
-            atomic_fetch_add(&s->accepted, 1U);
+            c->session = atomic_fetch_add(&s->accepted, 1U) + 1U;
             for (uint32_t i = 0; i < WORKERS; i++) pthread_create(&c->workers[i], NULL, worker_main, c);
             pthread_create(&c->reader, NULL, reader_main, c);
         }

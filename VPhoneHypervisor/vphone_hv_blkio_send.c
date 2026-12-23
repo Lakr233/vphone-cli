@@ -384,6 +384,8 @@ static void flush_op_locked(vphone_blkio_t *e, bool admit_stuck, blkio_op_list_t
     struct flush_entry *f = TAILQ_FIRST(&e->flushes);
     /* Records are only let go once flushed, so a filling buffer needs flushes of its own. */
     bool internal = !TAILQ_EMPTY(&e->acked) && (admit_stuck || e->flush_wanted || e->acked_bytes > e->wb_limit / 2ULL);
+    /* A refused flush is repeated once the writes it covered were answered again. */
+    if (e->flush_refused && min > e->flush_refused_cover) internal = true;
     if (!(f && f->seq < min) && !internal) return;
     e->flush_running = true;
     e->flush_needed = e->flush_wanted = false;
@@ -529,6 +531,7 @@ static void write_finish(vphone_blkio_t *e, blkio_op_t *op, int error) {
             r->state = REC_QUEUED;
             requeue_sorted(queue, r);
             e->st.replayed_writes++;
+            if (op->refused) blkio_refused_set_locked(e, &r->refused);
             continue;
         }
         if (error && !r->req) {
@@ -575,6 +578,7 @@ static void write_finish(vphone_blkio_t *e, blkio_op_t *op, int error) {
             (void)blkio_chunk_release(e, c);
             continue;
         }
+        blkio_refused_clear_locked(e, &r->refused);
         if (op->fua) {
             r->state = REC_DURABLE;
             (void)blkio_chunk_release(e, c);
@@ -608,6 +612,10 @@ static void flush_finish(vphone_blkio_t *e, blkio_op_t *op, int error) {
     e->flush_running = false;
     if (error) {
         e->flush_needed = true;
+        if (error == BLKIO_RETRY && op->refused) {
+            blkio_refused_set_locked(e, &e->flush_refused);
+            if (e->flush_cover > e->flush_refused_cover) e->flush_refused_cover = e->flush_cover;
+        }
         pthread_mutex_unlock(&e->lock);
         /* After a failed flush nobody knows which answered writes survived. */
         if (error != BLKIO_RETRY) blkio_engine_fail(e, error);
@@ -620,6 +628,7 @@ static void flush_finish(vphone_blkio_t *e, blkio_op_t *op, int error) {
         (void)blkio_chunk_release(e, r->c);
     }
     flushes_complete_locked(e, e->flush_cover, &done);
+    if (e->flush_cover >= e->flush_refused_cover) blkio_refused_clear_locked(e, &e->flush_refused);
     pthread_mutex_unlock(&e->lock);
     finish_reqs(e, &done, 0);
 }
@@ -629,6 +638,9 @@ void blkio_op_finish(vphone_blkio_t *e, blkio_op_t *op, int error) {
     case VPHONE_BLKIO_READ:
         pthread_mutex_lock(&e->lock);
         e->rd_ops[op->prio]--;
+        for (uint32_t i = 0; op->refused && i < op->nparts; i++) {
+            blkio_refused_set_locked(e, &((struct load *)op->parts[i])->refused);
+        }
         pthread_mutex_unlock(&e->lock);
         /* Backwards, so that loads put back at the head of their queue keep their order. */
         for (uint32_t i = op->nparts; i-- > 0U;) blkio_load_complete(e, op->parts[i], error);

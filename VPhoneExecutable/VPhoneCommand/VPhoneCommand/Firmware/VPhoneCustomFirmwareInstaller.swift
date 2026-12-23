@@ -100,6 +100,8 @@ struct VPhoneCustomFirmwareInstaller {
         mode: Mode = .full,
         workParent: String = defaultWorkParent,
     ) throws -> Int32 {
+        // A folder that does not load is left to the installer's own checks.
+        try (try? VPhoneBundle.load(at: bundle))?.requireLocalDisk(for: "a \(mode.summary)")
         try VPhoneCustomFirmwareInstaller(
             bundle: bundle,
             resources: resources,

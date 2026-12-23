@@ -32,6 +32,7 @@ struct blkio_op {
     struct iovec iov[BLKIO_OP_PARTS];
     uint32_t     iovcnt;
     uint64_t     gen;  /* Backend session this operation belongs to */
+    bool         refused; /* Set with BLKIO_RETRY: its server answered with a storage error, or not at all */
     /* Engine private */
     void        *parts[BLKIO_OP_PARTS];
     uint32_t     nparts;
@@ -61,6 +62,9 @@ struct blkio_backend {
     void     (*start)(blkio_backend_t *be, const blkio_events_t *ev);
     /* The engine is closing: an endless outage must end in failed() from now on. */
     void     (*closing)(blkio_backend_t *be);
+    /* Everything that ever came back refused has succeeded since, or is no longer wanted. May be NULL.
+     * Called with the engine lock held. */
+    void     (*recovered)(blkio_backend_t *be);
     uint64_t (*reconnects)(blkio_backend_t *be);
     void     (*destroy)(blkio_backend_t *be);
     uint64_t size;
@@ -96,6 +100,8 @@ typedef struct blkio_cache blkio_cache_t;
 /* Returns NULL and sets *fatal when the file belongs to another running engine. */
 blkio_cache_t *blkio_cache_open(const char *path, uint64_t bytes, uint64_t disk_size, const char *epoch,
                                 bool *fatal, char *err, size_t err_cap);
+/* Makes sure no later run finds a cache at path. False when a file is still there. */
+bool           blkio_cache_discard(const char *path);
 bool           blkio_cache_is_warm(const blkio_cache_t *c);
 uint32_t       blkio_cache_slots(const blkio_cache_t *c);
 uint32_t       blkio_cache_used(const blkio_cache_t *c);
@@ -115,5 +121,11 @@ void           blkio_cache_close(blkio_cache_t *c, bool clean);
 /* Boot set: the chunks read early in a boot, in first-read order. */
 uint32_t *blkio_bootset_load(const char *path, uint64_t disk_size, uint32_t *count);
 int       blkio_bootset_save(const char *path, uint64_t disk_size, const uint32_t *chunks, uint32_t count);
+
+#ifdef BLKIO_TESTING
+void blkio_test_recovered(void); /* Lets the tests see when an outage counts as over */
+#else
+static inline void blkio_test_recovered(void) {}
+#endif
 
 uint64_t blkio_hash64(const void *data, size_t len, uint64_t seed);
