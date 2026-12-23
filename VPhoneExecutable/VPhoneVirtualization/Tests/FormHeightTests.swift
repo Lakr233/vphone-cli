@@ -6,6 +6,9 @@ import VPhoneInterfaceKit
 @main
 struct FormHeightTests {
     @MainActor static func main() {
+        // AppKit goes on after an exception. One that leaves an `observe` breaks
+        // whatever is observed next, so none may pass here.
+        UserDefaults.standard.register(defaults: ["NSApplicationCrashOnExceptions": true])
         NSApplication.shared.setActivationPolicy(.prohibited)
         Task { @MainActor in
             await checkFold()
@@ -13,6 +16,7 @@ struct FormHeightTests {
             await checkHomePod()
             await checkHomePodDefaults()
             await checkPreferences()
+            await checkStartModes()
             exit(0)
         }
         // Not `dispatchMain`: layout has to stay on the main thread.
@@ -23,7 +27,7 @@ struct FormHeightTests {
 
     @MainActor private static func checkFold() async {
         let model = VPhoneFoldModel(control: VPhoneGuestControl())
-        let form = ShownForm("Fold Posture", VPhoneFoldController(model: model).view)
+        let form = ShownForm("Fold Posture", VPhoneFoldController(model: model))
         await form.check("the sweep off") { model.animates = false }
         await form.check("the sweep on") { model.animates = true }
         await form.check("an answer") { await model.set(.book) }
@@ -125,7 +129,7 @@ struct FormHeightTests {
         _ = sheet.view
         sheet.viewWillAppear()
         try? await Task.sleep(for: .milliseconds(100))
-        let form = ShownForm("HomePod defaults", sheet.view)
+        let form = ShownForm("HomePod defaults", sheet)
         if form.views(VPhoneFormSection.self).isEmpty {
             form.views(NSTableView.self).first?.selectRowIndexes([0], byExtendingSelection: false)
         }
@@ -145,7 +149,7 @@ struct FormHeightTests {
         let model = VPhoneGuestPreferencesModel(control: control)
         model.domain = "com.example"
         model.mode = .write
-        let form = ShownForm("Settings", VPhoneGuestPreferencesController(model: model).view)
+        let form = ShownForm("Settings", VPhoneGuestPreferencesController(model: model))
         assert(form.texts.contains("—"), "\(form.texts)")
         for type in VPhoneGuestPreferenceType.allCases {
             await form.check(type.title) { model.writeType = type }
@@ -157,6 +161,28 @@ struct FormHeightTests {
         assert(form.texts.contains { $0.hasPrefix("current") }, "\(form.texts)")
         form.passed()
     }
+
+    /// A window opens in the mode its menu item asks for and makes the views of
+    /// the other one later, so each is opened first once.
+    @MainActor private static func checkStartModes() async {
+        for first in [VPhoneGuestToolMode.read, .write] {
+            let preferences = VPhoneGuestPreferencesModel(control: VPhoneGuestControl())
+            let clipboard = VPhoneGuestClipboardModel(control: VPhoneGuestControl())
+            preferences.mode = first
+            clipboard.mode = first
+            let windows = [
+                ShownForm("Preferences", VPhoneGuestPreferencesController(model: preferences)),
+                ShownForm("Clipboard", VPhoneGuestClipboardController(model: clipboard)),
+            ]
+            preferences.mode = first == .read ? .write : .read
+            clipboard.mode = preferences.mode
+            for window in windows {
+                await window.check(nil) {}
+                assert(!window.texts.isEmpty)
+            }
+        }
+        print("Preferences and Clipboard: open in each mode passed")
+    }
 }
 
 /// A form without a window, and where its sections and rows were at first.
@@ -165,10 +191,17 @@ private final class ShownForm {
     private let name: String
     private let view: NSView
     private var frames: [NSRect] = []
+    /// What the view shows is up to its controller, which it does not hold.
+    private let controller: NSViewController?
 
-    init(_ name: String, _ view: NSView) {
+    convenience init(_ name: String, _ controller: NSViewController) {
+        self.init(name, controller.view, controller)
+    }
+
+    init(_ name: String, _ view: NSView, _ controller: NSViewController? = nil) {
         self.name = name
         self.view = view
+        self.controller = controller
         view.setFrameSize(view.fittingSize.width > 600 ? NSSize(width: 760, height: 600) : NSSize(width: 480, height: 600))
         frames = current
     }
@@ -255,6 +288,20 @@ final class VPhoneGuestControl {
     func setFoldAngle(_: Double, duration: Double?, profile: VPhoneFoldProfile?) async throws -> VPhoneFoldReply {
         try await setFoldPosition(.book, duration: duration, profile: profile)
     }
+
+    struct ClipboardContent {
+        let text: String?
+        let types: [String]
+        let hasImage: Bool
+        let changeCount: Int
+        let imageData: Data?
+    }
+
+    func clipboardGet() async throws -> ClipboardContent {
+        ClipboardContent(text: "text", types: ["public.utf8-plain-text"], hasImage: false, changeCount: 1, imageData: nil)
+    }
+
+    func clipboardSet(text _: String) async throws {}
 
     func settingsGet(domain _: String, key _: String?) async throws -> Any? {
         ["Key": "current"]
