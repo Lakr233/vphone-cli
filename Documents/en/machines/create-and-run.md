@@ -76,6 +76,8 @@ To type in the guest, click its window and use your Mac's keyboard. The guest hi
 
 `vm launch --detach [--timeout <seconds>]` starts the VM in its own session, so closing the terminal does not stop it, and waits for vphoned. It prints `pid <n>` and `log <path>`, appends the VM's output to `~/Library/Logs/vphone-launchpad/<name>.log` (`<name>-<digest>.log` for a non-default library; truncated at each launch, the file `vphone-launchpad-cli vm log <name>` reads), then `vphoned answered after <n>s` and exits 0. It exits 1 if the VM exits first, or if the log shows a kernel panic or `--timeout` (default 300) passes before vphoned answers. A panic or timeout leaves the VM running; stop it with `vphone-cli vm stop <name>`. A machine already in use is refused with exit 1, and `--detach` is unavailable with `--dfu`.
 
+An iPhone Duo guest can have an external display: choose **Device > Display > External Display**. It shows the guest's screen, or the content of its own that an app puts on external displays. iOS 27 mirrors an app built with the iOS 27 SDK unless the app registers such content with `UISceneAccessory`.
+
 These all shut the guest down cleanly (vphoned `system.shutdown`):
 
 - closing the VM window

@@ -5106,7 +5106,7 @@ so gating the copy on it froze the panel on its first frame.
 `-acquireFrozenSurface` is `Display::acquire_frozen_surface`, which returns
 NULL unless an `IOMFBDisplay` overrides it.
 
-**The fix** (`FoldDisplayInnerPages.m`): backboardd shows the inner display's
+**The fix** (`FoldDisplayPages.m`): backboardd shows the inner display's
 last finished page in a layer of a context of its own (`remoteContextWithOptions:`
 with `displayable` NO and `ignoresHitTest` YES) and publishes the context id
 as the state of the Darwin notification `com.vphone.folddisplay.inner-pages`;

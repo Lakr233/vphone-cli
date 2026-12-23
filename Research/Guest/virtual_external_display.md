@@ -162,3 +162,60 @@ display is neither a mirror nor HDR.
 `make -C VPhoneGuestComponents test-external-display` (part of `test-hinge`) runs the
 component against stand-ins for the window server and asks what a process without the
 component sees; with the code of 3.3.1 it fails.
+
+## The picture of a mirror (2026-12-23)
+
+`display.external.frame`, and with it the window on the Mac, was black whenever no app
+had a scene of its own on the display. iOS did mirror. Read from the display's pages in
+backboardd while `CARenderServerRenderDisplay` returned black for the same moment
+(iOS 27.2, 1080p, Settings in front):
+
+| | `cloneMaster` of the external display | page of the external display | `CARenderServerRenderDisplay` |
+|---|---|---|---|
+| Duo open | `VPhone Duo Inner` | the inner display, in the middle | black |
+| Duo closed | `LCD` | the cover, in the middle | black |
+| an app with an external scene | none | the scene | the scene |
+
+`Server::render_display` draws the contexts that belong to the display it is asked for.
+A mirror has none: the render server copies the other display's finished frame into the
+mirror's page (`VirtualDisplay::clone_update`). The first runs in October showed a picture
+because Broadcasts put a scene of its own there.
+
+backboardd therefore shares the external display's frames the way it shares the inner
+display's (`FoldDisplayPages.m`; how the pages are found is in `iphone_duo_bringup.md`).
+Per size it publishes a context id and the render id of its layer as the states of
+`com.vphone.external-display.<1080p|4K>.context` and `….layer`. backboardd stays registered
+for both names, because notifyd forgets a state with the last registration. vphoned has the
+render server draw that one layer with
+`CARenderServerRenderDisplayLayerWithTransformTimeOffsetAndFlags`: flag 0x10 says that the
+layer is given by its render id, while `CARenderServerRenderLayer` takes a `CALayer` of the
+calling process. Without a published context vphoned draws the display as before. While no
+external display is connected the timers do not run and nothing is published.
+
+`clone_update` is a plain scaled copy, which leaves two things to do:
+
+- It does not turn the picture. The inner display is mounted upright and its interface is
+  drawn turned, so its mirror lay on its side. The turn comes from
+  `-[CAWindowServerDisplay orientation]` of the mirrored display, which backboardd keeps
+  current for the lit display: `landscapeLeft`, `portraitUpsideDown` and `landscapeRight`
+  are one, two and three quarters clockwise (`rot90`, `rot180`, `rot270` in `CADisplay`).
+- It does not clear the page around the picture. Of the three pages in turn, some still
+  showed an app's scene beside the mirror. Only the part with the mirror is shown, with
+  black around it.
+
+While iOS mirrors the inner display its own pages are shown, 2007x2853, instead of the
+760x1080 copy. The cover is not a virtual display and its pages cannot be read, so its
+mirror is the copy.
+
+### Which apps get a scene
+
+Apps built with an SDK before 27 get an external scene from their scene manifest. For an
+app built with the 27 SDK, SpringBoard 27.2 waits for a registered
+`+[UISceneAccessory externalNonInteractiveSceneAccessoryWithConfiguration:]` and mirrors
+until then (`-[SBNonInteractiveDisplayWindowSceneDelegate
+nonInteractiveDisplayController:companionScenesSupportedForHostScene:]`). Checked with
+three builds of one test app: 27 SDK with the manifest only, mirrored; 27 SDK with the
+accessory, a scene; the same app marked as built with SDK 26.0, a scene.
+
+`make -C VPhoneGuestComponents test-external-display` also draws the layers for a scene and
+for mirrors in every turn, over a page with an old picture on it, at both sizes.
