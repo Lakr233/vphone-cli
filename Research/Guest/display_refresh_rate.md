@@ -341,3 +341,36 @@ restore) writes the re-patched kernelcache.
 
 **Opting out.** `vphone-cli fw set-patches <vm> --block
 kernel-cfw-display_promotion`, then `cfw update-kernel`.
+
+## cloudOS 27.2: the patch finds no place (2026-12-23)
+
+On the cloudOS 27.2 kernel (24B115) the search ends with
+`timing element refresh load not found uniquely (found 0)`: the function name is
+there, the three loads are not. The kernel stays as it is and the guest keeps the
+60 Hz mode. An iPhone17,3 with iOS 27.3 on that kernel ran at 60 frames per second
+with 3.3.2. A real iPhone 16 has a 60 Hz display, so the default machine loses
+nothing; a model with ProMotion on cloudOS 27.2 does.
+
+| cloudOS | Patch |
+| --- | --- |
+| 26.4 (23E5207q) | found, measured above |
+| 26.5, 27.0, 27.1 | no record |
+| 27.2 (24B115) | not found |
+
+Do not take the vphoned RPC `display.modes` as proof of the rate. In a 27.2 guest
+without the patch it lists 0, 60 and 120. Count frames while something moves.
+
+**A miss is now recorded.** Up to 3.3.2 the receipt listed the patch as applied and
+only the detailed log had the line above. `fw patch`, `vm create` and
+`cfw update-kernel` now name the selected kernel patches that changed nothing, the
+receipt lists them as not applicable instead of applied, and `fw patches` shows
+them as not installed and not pending. See
+`Research/Firmware/post_creation_patch_changes.md`.
+
+**Another way, not tried.** "Where 60 Hz Comes From" describes
+Virtualization.framework, where the mode could not be changed. Since 3.0 the host
+side is `vphone-hv`: `VPhoneHypervisor/vphone_hv_gpu.m` creates the only
+`PGDisplayMode` itself, with `refreshRateInHz:60.0`. If the guest takes the rate
+from that mode, 120.0 there needs no kernel patch and no place to find on any
+cloudOS. Open before it can ship: how a machine's choice of 60 or 120 reaches that
+line, and tests on every device family, because every guest's display depends on it.

@@ -99,6 +99,14 @@ build spoof with no value), which are neither live nor drift. The rules are in
 `FirmwareGuestPatchResolution+NotApplicable.swift`; a patch that should have
 gone in and did not is never among them.
 
+The kernel part lists there the selected patches that changed nothing in this
+kernelcache, because their place is not in it or it needs no change
+(`FirmwarePipeline.unplacedPatches`). On cloudOS 27.2 those are
+`kernel-cfw-display_promotion` and three more. `fw patch` keeps them in the plan
+under `UnplacedPatches`, beside `EnabledPatches`, for the receipt the restore
+writes; `cfw update-kernel` finds them anew. A later release that finds the place
+does not show the patch as pending: update the kernel once to get it.
+
 | Step | Parts it records |
 | --- | --- |
 | `restore` (success) | `iBSS`, `iBEC`, `LLB`, `TXM`, `kernelcache`, `DeviceTree` from `PatchPlan.plist`, and `Guest` as empty (the system volume is re-imaged) |

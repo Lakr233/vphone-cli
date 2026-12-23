@@ -175,13 +175,13 @@ public enum FirmwarePatchDrift {
             let part = partOf(declaration.target)
             let isWanted = wanted.contains(declaration.identifier)
             var isApplied = applied?[part].map { $0.contains(declaration.identifier) }
-            let isNotApplicable = isApplied == false && notApplicable.contains(declaration.identifier)
             if let standIn = standIns[declaration.identifier],
                let standInTarget = targets[standIn],
                applied?[partOf(standInTarget)]?.contains(standIn) == true
             {
                 isApplied = true
             }
+            let isNotApplicable = isApplied == false && notApplicable.contains(declaration.identifier)
             return PatchState(
                 identifier: declaration.identifier,
                 target: declaration.target,

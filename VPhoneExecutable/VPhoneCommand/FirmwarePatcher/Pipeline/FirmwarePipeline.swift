@@ -149,6 +149,11 @@ public final class FirmwarePipeline {
 
     public private(set) var notApplicablePatches: Set<String> = []
 
+    /// Selected kernel patches that changed nothing in the kernelcache this run
+    /// patched: their place is not in it, or it needs no change. They are not
+    /// installed, and patching the same kernelcache again does not add them.
+    public private(set) var unplacedPatches: Set<String> = []
+
     // MARK: - Init
 
     public init(
@@ -338,6 +343,7 @@ public final class FirmwarePipeline {
             patcherFactories: kernel.patcherFactories,
             expectsPatches: expectsPatches(for: "kernelcache", plan: plan),
         )
+        noteUnplacedPatches(component: "kernelcache", records: records, plan: plan)
         guard !records.isEmpty else { return false }
         try loader.save(patched, to: url)
         return true
@@ -367,7 +373,7 @@ public final class FirmwarePipeline {
     /// - Parameter mixed: whether the VM boots a kernelcache mix. It does so
     ///   whatever the selection says, and no other VM has that patch.
     public func liveKernelPatches(mixed: Bool) -> Set<String> {
-        let live = (resolvedPlan?.enabled ?? []).subtracting(notApplicablePatches)
+        let live = (resolvedPlan?.enabled ?? []).subtracting(notApplicablePatches).subtracting(unplacedPatches)
         let mix: Set = [FirmwareResearchBoardPatchSet.kernelMix]
         return mixed ? live.union(mix) : live.subtracting(mix)
     }
@@ -462,6 +468,7 @@ public final class FirmwarePipeline {
                 discardStash(for: fileURL)
                 throw staleFirmwareError(component: component.name, underlying: error)
             }
+            noteUnplacedPatches(component: component.name, records: componentRecords, plan: plan)
 
             if let replacementRecord {
                 // Already in place; the patchers' result, if any, is saved into it.
@@ -533,6 +540,28 @@ public final class FirmwarePipeline {
         }
 
         return (currentData, componentRecords)
+    }
+
+    /// Find and name the selected kernel patches that wrote no record.
+    ///
+    /// Only the kernelcache: its patchers go on without a patch that finds no
+    /// place, and leave one line about it in the detailed log. Not marked as a
+    /// warning: it would come back with every update on such a kernel, and the
+    /// guest boots.
+    func noteUnplacedPatches(component: String, records: [PatchRecord], plan: VPhonePatchPlan?) {
+        guard component == VPhoneFirmwareComponent.kernelcache.rawValue, let plan else { return }
+        let unplaced = plan.declarations.filter { declaration in
+            declaration.target == .firmware(.kernelcache)
+                // The mix is the kernelcache itself, not a change in it.
+                && declaration.identifier != FirmwareResearchBoardPatchSet.kernelMix
+                && plan.isEnabled(declaration.identifier)
+                && !notApplicablePatches.contains(declaration.identifier)
+                && !records.contains { declaration.covers(recordIdentifier: $0.patchID) }
+        }
+        unplacedPatches = Set(unplaced.map(\.identifier))
+        guard !unplaced.isEmpty else { return }
+        print("[*] Not installed, this kernelcache has nothing for them to change: "
+            + unplacedPatches.sorted().joined(separator: ", "))
     }
 
     // MARK: - Preset Resolution

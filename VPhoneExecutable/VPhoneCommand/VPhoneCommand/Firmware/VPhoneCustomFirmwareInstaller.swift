@@ -348,7 +348,7 @@ struct VPhoneCustomFirmwareInstaller {
             try requireOTAUpdate(ota: otaUserland, restore: restore, plan: plan, device: device)
             // System, kernel and TXM are published together on the same private
             // clone. Never require a separately bootable half-updated disk.
-            receiptKernel = Set(plan.enabledPatches)
+            receiptKernel = plan.placedPatches
             let snapshots = try bundleDirectory.directory(VPhoneMachineSnapshots.directoryName)
             let saved = try snapshots.entries().contains { name in
                 guard (try? snapshots.isDirectory(name)) == true,
@@ -784,7 +784,7 @@ struct VPhoneCustomFirmwareInstaller {
             try work.directory.rename("Disk.img", to: "Disk.img", in: bundleDirectory)
         }
         if isOTAUpdate {
-            recordKernelcacheReceipt(enabled: effectiveEnabled, in: bundleDirectory,
+            recordKernelcacheReceipt(enabled: effectiveEnabled, unplaced: Set(plan?.unplacedPatches ?? []), in: bundleDirectory,
                                      owner: invokingUser.map { ($0.uid, $0.gid) })
             recordKernelcacheReceipt(enabled: effectiveEnabled, in: bundleDirectory,
                                      owner: invokingUser.map { ($0.uid, $0.gid) }, component: .txm)
@@ -903,7 +903,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         try requireFreeSpace(at: [bundlePath, work.url.path])
 
-        let (patched, enabledKernelPatches) = try patchedKernelcacheForUpdate(
+        let (patched, enabledKernelPatches, unplacedKernelPatches) = try patchedKernelcacheForUpdate(
             in: bundleDirectory,
             path: bundlePath,
             owner: callerUID,
@@ -1074,6 +1074,7 @@ struct VPhoneCustomFirmwareInstaller {
         // Record the selected identifiers even when the bytes were already present.
         recordKernelcacheReceipt(
             enabled: enabledKernelPatches,
+            unplaced: unplacedKernelPatches,
             in: bundleDirectory,
             owner: invokingUser.map { ($0.uid, $0.gid) },
         )
@@ -1096,20 +1097,20 @@ struct VPhoneCustomFirmwareInstaller {
         owner: uid_t?,
         work: WorkDirectory,
         recordedPlan: VPhoneVirtualMachinePatchPlan?,
-    ) throws -> (payload: Data, enabledKernelPatches: Set<String>) {
+    ) throws -> (payload: Data, enabledKernelPatches: Set<String>, unplacedKernelPatches: Set<String>) {
         let isMix = recordedPlan?.isEnabled(FirmwareResearchBoardPatchSet.kernelMix) == true
         let selection = (try? bundleDirectory.readData(VPhonePatchPresetStore.selectionFileName))
             .flatMap { try? PropertyListDecoder().decode(VPhoneVirtualMachinePatchSelection.self, from: $0) }
             ?? VPhoneVirtualMachinePatchSelection()
         // The restore tree's kernelcache was patched by `fw patch` running as
         // the user.
-        func fromRestoreTree() -> (payload: Data, enabledKernelPatches: Set<String>)? {
+        func fromRestoreTree() -> (payload: Data, enabledKernelPatches: Set<String>, unplacedKernelPatches: Set<String>)? {
             guard let restore = try? restoreTree(in: bundleDirectory, path: bundlePath, owner: owner),
                   let path = isMix ? Self.manifestKernelcachePath(in: restore) : "kernelcache.research.vphone600",
                   let data = try? restore.readData(path)
             else { return nil }
             print("  [*] kernelcache taken from the restore tree (as `fw patch` last patched it)")
-            return (data, Set(recordedPlan?.enabledPatches ?? []))
+            return (data, recordedPlan?.placedPatches ?? [], Set(recordedPlan?.unplacedPatches ?? []))
         }
         if let preset = VPhonePatchPresetStore.preset(
             named: selection.presetIdentifier,
@@ -1153,7 +1154,7 @@ struct VPhoneCustomFirmwareInstaller {
                 let changed = try pipeline.patchKernelcacheFile(at: copy, iOSBase: iOSBase, cloudOS: cloudOS)
                 print("  [*] kernelcache re-patched from \(VPhoneBundleOperations.firmwareOriginalsDirectoryName)"
                     + (changed ? "" : " (preset leaves every kernel patch off)"))
-                return try (Data(contentsOf: copy), pipeline.liveKernelPatches(mixed: isMix))
+                return try (Data(contentsOf: copy), pipeline.liveKernelPatches(mixed: isMix), pipeline.unplacedPatches)
             }
         }
         // No originals, or an external-set preset.
@@ -1222,15 +1223,18 @@ struct VPhoneCustomFirmwareInstaller {
     }
 
     /// Record the kernelcache part of the receipt with the kernel patches the
-    /// plan `fw patch` resolved. Best-effort, like `recordGuestReceipt`.
+    /// plan `fw patch` resolved, but for those in `unplaced`, which found no
+    /// place in it. Best-effort, like `recordGuestReceipt`.
     private func recordKernelcacheReceipt(
         enabled: Set<String>,
+        unplaced: Set<String> = [],
         in bundleDirectory: VPhoneConfinedDirectory,
         owner: (uid: uid_t, gid: gid_t)?,
         component: VPhoneFirmwareComponent = .kernelcache,
     ) {
+        let placed = enabled.subtracting(unplaced)
         let kernelPatches = FirmwarePatchSetCatalog.allDeclarations
-            .filter { $0.target == .firmware(component) && enabled.contains($0.identifier) }
+            .filter { $0.target == .firmware(component) && placed.contains($0.identifier) }
             .map(\.identifier)
         do {
             var receipt = (try? bundleDirectory.readData(VPhonePatchPresetStore.receiptFileName))
@@ -1241,6 +1245,7 @@ struct VPhoneCustomFirmwareInstaller {
                 patches: kernelPatches,
                 writer: component == .kernelcache ? "cfw update-kernel" : "cfw install (full OTA)",
                 bundleVersion: bundleVersion,
+                notApplicable: unplaced,
             )
             try bundleDirectory.writeFile(
                 VPhonePatchPresetStore.receiptFileName,
