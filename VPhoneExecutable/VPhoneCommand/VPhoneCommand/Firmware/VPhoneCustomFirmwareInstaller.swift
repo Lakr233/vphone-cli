@@ -1476,19 +1476,9 @@ struct VPhoneCustomFirmwareInstaller {
     /// The container's volumes, after confirming it sits on the disk just
     /// attached rather than some other container with the same number.
     private func containerVolumes(_ container: String, physicalStore: String) throws -> [[String: Any]] {
-        let output = try tool("/usr/sbin/diskutil", ["apfs", "list", "-plist", container], quiet: true)
-        guard
-            let plist = try PropertyListSerialization.propertyList(from: Data(output.utf8), format: nil)
-            as? [String: Any],
-            let containers = plist["Containers"] as? [[String: Any]],
-            let entry = containers.first(where: { $0["ContainerReference"] as? String == container }),
-            let stores = entry["PhysicalStores"] as? [[String: Any]],
-            stores.contains(where: { $0["DeviceIdentifier"] as? String == physicalStore }),
-            let volumes = entry["Volumes"] as? [[String: Any]]
-        else {
-            throw ValidationError("The APFS container \(container) is not on the attached VM disk. Try again.")
+        try VPhoneGuestDiskLayout.volumes(ofContainer: container, physicalStore: physicalStore) {
+            try Data(tool("/usr/sbin/diskutil", ["apfs", "list", "-plist", container], quiet: true).utf8)
         }
-        return volumes
     }
 
     /// Resolves a volume selector from a `diskutil apfs list -plist` volume

@@ -434,30 +434,53 @@ public enum VPhoneGuestDiskLayout {
     }
 
     /// The device of the one volume with the `System` role in `container`,
-    /// from `diskutil apfs list -plist <container>`, after checking the
-    /// container sits on `physicalStore` (the disk just attached, not
-    /// another container that happens to have the same number).
-    public static func systemVolume(fromAPFSList data: Data, container: String, physicalStore: String) throws -> String {
-        try volume(withRole: "System", fromAPFSList: data, container: container, physicalStore: physicalStore)
+    /// after the checks of ``volumes(ofContainer:physicalStore:attempts:pause:list:)``.
+    public static func systemVolume(ofContainer container: String, physicalStore: String, list: () throws -> Data) throws -> String {
+        try volume(withRole: "System", in: container, of: volumes(ofContainer: container, physicalStore: physicalStore, list: list))
     }
 
     /// The device of the one volume with the `Preboot` role in `container`,
-    /// verified against `physicalStore` just like ``systemVolume(fromAPFSList:container:physicalStore:)``.
-    public static func prebootVolume(fromAPFSList data: Data, container: String, physicalStore: String) throws -> String {
-        try volume(withRole: "Preboot", fromAPFSList: data, container: container, physicalStore: physicalStore)
+    /// after the same checks.
+    public static func prebootVolume(ofContainer container: String, physicalStore: String, list: () throws -> Data) throws -> String {
+        try volume(withRole: "Preboot", in: container, of: volumes(ofContainer: container, physicalStore: physicalStore, list: list))
     }
 
-    private static func volume(withRole role: String, fromAPFSList data: Data, container: String, physicalStore: String) throws -> String {
-        guard
-            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-            let containers = plist["Containers"] as? [[String: Any]],
-            let entry = containers.first(where: { $0["ContainerReference"] as? String == container }),
-            let stores = entry["PhysicalStores"] as? [[String: Any]],
-            stores.contains(where: { $0["DeviceIdentifier"] as? String == physicalStore }),
-            let volumes = entry["Volumes"] as? [[String: Any]]
-        else {
-            throw VPhoneSystemTrimError.layout("the APFS container \(container) is not on the attached disk \(physicalStore)")
+    /// The volumes of `container`, after checking the container sits on
+    /// `physicalStore` (the disk just attached, not another container that
+    /// happens to have the same number). `list` runs `diskutil apfs list -plist
+    /// <container>`.
+    ///
+    /// While other disk images are attached or ejected, that command answers now
+    /// and then with an empty dictionary and status 0 (5 of 365 answers on macOS
+    /// 27), so an answer without containers is asked for again.
+    public static func volumes(
+        ofContainer container: String,
+        physicalStore: String,
+        attempts: Int = 20,
+        pause: () -> Void = { usleep(100_000) },
+        list: () throws -> Data,
+    ) throws -> [[String: Any]] {
+        for attempt in 1 ... max(attempts, 1) {
+            if attempt > 1 { pause() }
+            let data = try list()
+            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            guard let containers = plist?["Containers"] as? [[String: Any]], !containers.isEmpty else { continue }
+            guard
+                let entry = containers.first(where: { $0["ContainerReference"] as? String == container }),
+                let stores = entry["PhysicalStores"] as? [[String: Any]],
+                stores.contains(where: { $0["DeviceIdentifier"] as? String == physicalStore }),
+                let volumes = entry["Volumes"] as? [[String: Any]]
+            else {
+                throw VPhoneSystemTrimError.layout("the APFS container \(container) is not on the attached disk \(physicalStore)")
+            }
+            return volumes
         }
+        throw VPhoneSystemTrimError.layout(
+            "diskutil listed no APFS container in \(max(attempts, 1)) tries, although \(physicalStore) is attached. Try again",
+        )
+    }
+
+    private static func volume(withRole role: String, in container: String, of volumes: [[String: Any]]) throws -> String {
         let matching = volumes.filter { ($0["Roles"] as? [String])?.contains(role) == true }
         guard matching.count == 1, let device = matching[0]["DeviceIdentifier"] as? String,
               device.hasPrefix("\(container)s"), isDeviceName(device)
