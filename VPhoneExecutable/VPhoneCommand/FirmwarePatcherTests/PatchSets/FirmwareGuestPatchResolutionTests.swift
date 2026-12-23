@@ -491,6 +491,8 @@ struct FirmwareGuestPatchResolutionTests {
 
     @Test(arguments: [FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass, FirmwareGuestSystemPatchSet.homePodAdHocInstall])
     func `HomePod developer compatibility is independent of the iPhone environment and reversible in selection`(identifier: String) throws {
+        // The developer image patches also serve an arm64e Apple TV and Vision Pro.
+        let isDeveloperImage = identifier != FirmwareGuestSystemPatchSet.homePodAdHocInstall
         for base in ["26.4", "27.0", "27.2", "28.0"] {
             for preset in FirmwarePatchSetCatalog.builtInPresets {
                 let plan = try VPhonePatchPlan.resolve(
@@ -498,7 +500,8 @@ struct FirmwareGuestPatchResolutionTests {
                     iOSBase: VPhoneVersion(base), cloudOS: VPhoneVersion("26.4"),
                 )
                 #expect(plan.isEnabled(identifier) == (base.hasPrefix("27.")
-                    && preset.identifier == VPhonePatchPreset.homePodMiniIdentifier))
+                    && (preset.identifier == VPhonePatchPreset.homePodMiniIdentifier
+                        || (isDeveloperImage && [VPhonePatchPreset.tvOS4KIdentifier, VPhonePatchPreset.visionOSIdentifier].contains(preset.identifier)))))
                 if plan.isEnabled(identifier) {
                     #expect(!plan.isEnabled("system-launchdaemons-boot-environment"))
                     let disabled = try VPhonePatchPlan.resolve(
@@ -512,7 +515,9 @@ struct FirmwareGuestPatchResolutionTests {
             }
         }
         #expect(FirmwareGuestPatchResolution.unvalidatedHomePodGuestPatches(enabled: [identifier]).isEmpty)
-        #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: [identifier], arm64eUserland: true) == [identifier])
+        #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: [identifier], arm64eUserland: true) == (isDeveloperImage ? [] : [identifier]))
+        #expect(FirmwareGuestPatchResolution.unvalidatedHomeViewGuestPatches(enabled: [identifier]) == [identifier])
+        #expect(FirmwareGuestPatchResolution.unvalidatedTVGuestPatches(enabled: [identifier]) == [identifier])
         let declaration = try #require(FirmwarePatchSetCatalog.allDeclarations.first { $0.identifier == identifier })
         let expectedTarget: VPhonePatchTarget = switch identifier {
         case FirmwareGuestSystemPatchSet.homePodCryptexStaging: .guestExecutable(path: "/usr/libexec/cryptexd")

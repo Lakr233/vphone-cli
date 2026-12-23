@@ -152,7 +152,6 @@
 			<string>preboot-exp-ios16_ephemeral_storage</string>
 			<string>preboot-exp-visionos_virtual_product</string>
 			<string>preboot-homepod-exp-audio_product</string>
-			<string>preboot-homepod-exp-cryptex_class</string>
 			<string>system-apps-cfw-attitude</string>
 			<string>system-apps-cfw-cellular</string>
 			<string>system-apps-cfw-memory_warning</string>
@@ -171,7 +170,6 @@
 			<string>system-breadboard-exp-home_gesture</string>
 			<string>system-campo-cfw-entitlements</string>
 			<string>system-cibarcode-cfw-arm64e_x1</string>
-			<string>system-cryptexd-exp-homepod_staging</string>
 			<string>system-debugserver-cfw-install</string>
 			<string>system-diskimagesiod-cfw-is_mount_complete</string>
 			<string>system-dyld-boot-arm64e_x1_bootstrap</string>

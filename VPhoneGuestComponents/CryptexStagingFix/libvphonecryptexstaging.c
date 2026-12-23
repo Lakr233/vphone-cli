@@ -1,4 +1,5 @@
-// HomePod's cryptexd stages DDI assets on the cloudOS-backed Data volume.
+// cryptexd on HomePod, Apple TV 4K and Vision Pro stages DDI assets on the
+// cloudOS-backed Data volume.
 // Treat EPERM from setting class D like its existing ENOTSUP fallback.
 // Retain ticket/signature/root-hash validation, use until-reboot DDI lifetime,
 // and tolerate the research SEP's unsupported manifest digest storage for DDI.

@@ -315,16 +315,18 @@ extension DeviceTreePatcher {
 
     /// AppleImage4's uint32 identity callback reads this exact four-byte
     /// property from /product. The research kernel's iOS value rejects a tvOS
-    /// DDI's signed CLAS before APFS can mount it. Keep equality verification
-    /// and supply the native HomePod class instead. See developer_disk_images.md.
+    /// or visionOS DDI's signed CLAS before APFS can mount it. Keep equality
+    /// verification and supply the native class instead: HomePod and Apple TV
+    /// share the tvOS one. See developer_disk_images.md.
     static func presentHomePodCryptexClass(in root: DTNode) throws -> (before: Data?, after: Data)? {
-        try requireHomePodMini(root)
+        let model = try requireModel(root, oneOf: ["AudioAccessory5,1", "AppleTV14,1", "AppleTV18,1", "RealityDevice14,1"], for: "Cryptex class")
+        let native: UInt32 = model == "RealityDevice14,1" ? 0xf5 : 0xf4
         let product = try child(of: root, named: "product")
         let values = product.properties.filter { $0.name == "cryptex1-product-class" }
         guard values.count <= 1 else {
-            throw PatcherError.invalidFormat("HomePod cryptex class: duplicated product class")
+            throw PatcherError.invalidFormat("Cryptex class: duplicated product class")
         }
-        var value = UInt32(0xf4).littleEndian
+        var value = native.littleEndian
         let bytes = withUnsafeBytes(of: &value) { Data($0) }
         // TempPod's restored tree omits this property and the running kernel
         // reports the research iOS class. Supply the native class explicitly.
@@ -333,10 +335,10 @@ extension DeviceTreePatcher {
             return (nil, bytes)
         }
         guard property.flags == 0, property.value.count == 4,
-              [UInt32(0xf2), UInt32(0xf4)].contains(property.value.loadLE(UInt32.self, at: 0)) else {
-            throw PatcherError.invalidFormat("HomePod cryptex class: expected one concrete iOS or tvOS uint32 product class")
+              [UInt32(0xf2), native].contains(property.value.loadLE(UInt32.self, at: 0)) else {
+            throw PatcherError.invalidFormat("Cryptex class: expected one concrete iOS or native uint32 product class")
         }
-        guard property.value.loadLE(UInt32.self, at: 0) != 0xf4 else { return nil }
+        guard property.value.loadLE(UInt32.self, at: 0) != native else { return nil }
         let before = property.value
         property.value = bytes
         return (before, property.value)
@@ -362,12 +364,18 @@ extension DeviceTreePatcher {
     }
 
     private static func requireHomePodMini(_ root: DTNode) throws {
+        try requireModel(root, oneOf: ["AudioAccessory5,1"], for: "HomePod audio product")
+    }
+
+    @discardableResult
+    private static func requireModel(_ root: DTNode, oneOf expected: [String], for purpose: String) throws -> String {
         let models = root.properties.filter { $0.name == "model" }
         guard models.count == 1, let model = models.first, model.flags == 0,
-              String(decoding: model.value.prefix { $0 != 0 }, as: UTF8.self) == "AudioAccessory5,1"
+              let name = expected.first(where: { $0 == String(decoding: model.value.prefix { $0 != 0 }, as: UTF8.self) })
         else {
-            throw PatcherError.invalidFormat("HomePod audio product: expected the AudioAccessory5,1 board tree")
+            throw PatcherError.invalidFormat("\(purpose): expected the \(expected.joined(separator: " or ")) board tree")
         }
+        return name
     }
 
     static func homePodAudioProductID(from source: DTNode) throws -> Data {

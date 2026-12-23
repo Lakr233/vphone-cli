@@ -36,6 +36,29 @@ struct HostFilePermissionsTests {
         #expect(outsideInfo.st_mode & 0o777 == 0o700)
     }
 
+    /// `vm launch` makes the whole folder accessible each time the guest stops,
+    /// so a record that was only created 0600 would not stay so.
+    @Test func `pair records keep their mode while the rest of the machine becomes 0777`() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let vm = base.appendingPathComponent("VM")
+        let records = vm.appendingPathComponent(VPhoneBundle.pairRecordsDirectoryName)
+        let record = records.appendingPathComponent("0000FE01AA.plist")
+        let disk = vm.appendingPathComponent("Disk.img")
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: records, withIntermediateDirectories: true)
+        for file in [record, disk] {
+            try Data("content".utf8).write(to: file)
+            #expect(chmod(file.path, 0o600) == 0)
+        }
+
+        // Wherever the walk starts: at the machine, or at a folder above it.
+        for root in [vm, base] {
+            try VPhoneHostFilePermissions.makeAccessible(at: root)
+            #expect(mode(of: disk) == 0o777)
+            #expect(mode(of: record) == 0o600)
+        }
+    }
+
     // MARK: - Hard links and symlinked directories
 
     @Test func `Only an entry not exactly 0777 that this process may change is changed`() {

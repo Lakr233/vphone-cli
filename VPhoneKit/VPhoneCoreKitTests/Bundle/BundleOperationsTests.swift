@@ -447,7 +447,7 @@ struct BundleOperationsTests {
 
     /// A stopped machine with the files a booted one has: state files with
     /// distinct bytes, an identity, fixed network settings, a stale control
-    /// socket and a snapshot.
+    /// socket, a pair record and a snapshot.
     private func makeBootedSource(named name: String, in lib: VPhoneLibrary) throws -> VPhoneBundle {
         let created = try VPhoneBundleOperations.create(
             .init(name: name, cpuCount: 8, memoryMB: 4096, diskSizeGB: 1),
@@ -464,6 +464,9 @@ struct BundleOperationsTests {
         // A regular file stands in for the socket a stopped VM leaves behind;
         // nothing accepts a connection on it.
         try Data().write(to: url.appendingPathComponent("vphone.sock"))
+        let records = url.appendingPathComponent("PairRecords")
+        try FileManager.default.createDirectory(at: records, withIntermediateDirectories: true)
+        try Data([6]).write(to: records.appendingPathComponent("0000FE01AA.plist"))
         let snapshot = url.appendingPathComponent("Snapshots/before-update")
         try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
         try Data([0xD1]).write(to: snapshot.appendingPathComponent("Disk.img"))
@@ -520,6 +523,7 @@ struct BundleOperationsTests {
         #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("udid-prediction.txt").path))
         #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("vphone.sock").path))
         #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("Snapshots").path))
+        #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("PairRecords").path))
         for name in ["Disk.img", "SEPStorage", "nvram.bin", "launchpad.json", "OpenAVB.bin", "OpenSEP.bin"] {
             #expect(try Data(contentsOf: clone.url.appendingPathComponent(name))
                 == Data(contentsOf: src.url.appendingPathComponent(name)))
@@ -529,9 +533,10 @@ struct BundleOperationsTests {
         #expect(try Data(contentsOf: src.configURL) == sourceConfig)
         #expect(fm.fileExists(atPath: src.url.appendingPathComponent("udid-prediction.txt").path))
         #expect(fm.fileExists(atPath: src.url.appendingPathComponent("Snapshots/before-update/Disk.img").path))
+        #expect(fm.fileExists(atPath: src.url.appendingPathComponent("PairRecords/0000FE01AA.plist").path))
     }
 
-    @Test func `a plain clone keeps the identity but not snapshots or the control socket`() throws {
+    @Test func `a plain clone keeps the identity but not snapshots, pair records or the control socket`() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let lib = VPhoneLibrary(root: root)
@@ -545,6 +550,7 @@ struct BundleOperationsTests {
         #expect(fm.fileExists(atPath: clone.url.appendingPathComponent("udid-prediction.txt").path))
         #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("vphone.sock").path))
         #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("Snapshots").path))
+        #expect(!fm.fileExists(atPath: clone.url.appendingPathComponent("PairRecords").path))
     }
 
     @Test func `clone refuses while the source holds a state file open`() throws {

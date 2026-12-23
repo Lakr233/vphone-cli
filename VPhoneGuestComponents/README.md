@@ -26,7 +26,7 @@ hook and MISFix filter plists, and the GPU provenance note:
 | UIKit memory warning | `memorywarning/libvphonememorywarning.dylib` |
 | Cellular services | `cellular/libvphonecellular.dylib` |
 | HomePod display identity | `homepoddisplay/libvphonehomepoddisplay.dylib` |
-| HomePod cryptex staging | `cryptexstaging/libvphonecryptexstaging.dylib` |
+| HomePod, Apple TV 4K and Vision Pro cryptex staging | `cryptexstaging/libvphonecryptexstaging.dylib` |
 | HomePod install persona | `homepodpersona/libvphoneinstallpersona.dylib` |
 | HomePod install-gate filter | `homepodmisfix/libvphonehomepodmisfix.dylib` |
 | HomePod setup maintenance | `homepodsetup/vphone-homepod-setup`, `homepodsetup/com.vphone.homepod-setup.plist` |
