@@ -74,10 +74,9 @@ SINF data, models or raw private captures are included in the repository.
 Up to 3.3.2 launchdhook allocated an ordinary port for its action. iPhone19,4
 with iOS 27.2 (`24B91020`) on cloudOS 27.2 (`24B115`) then stayed at the Apple
 logo: calaccessd, dataaccessd and MessagesBlastDoorService died on the first
-`PACIBSPPC` (`0xdac1a7fe`) of `main`, reported by their own `exc handler`, and
-SpringBoard never answered. On cloudOS 26.4 the same iOS started. The check of
-2026-12-15 reached SpringBoard on the same kernel with the same kind of port; what
-differed then is not known.
+`PACIBSPPC` (`0xdac1a7fe`) of `main`, reported by their own `exc handler`. On
+cloudOS 26.4 the same iOS started. The check of 2026-12-15 reached SpringBoard
+on the same kernel with the same kind of port; what differed then is not known.
 
 launchd never saw those exceptions. `exception_deliver` asks
 `ipc_is_valid_exception_port` about the port of the action before it sends the
@@ -116,7 +115,7 @@ cloudOS 27.2) that differ only in launchdhook:
 
 | | 3.3.2 | exception port |
 | --- | --- | --- |
-| SpringBoard answers | not within 250 s | 11 s after launch |
-| Reports of calaccessd in 5 minutes | 19 | 0 |
+| Desktop | Apple logo after 5 minutes | 11 s after launch |
+| Reports of calaccessd in 5 minutes | 17 | 0 |
 | Reports of MessagesBlastDoorService in 5 minutes | 8 | 0 |
 | Safari (with a web page), Calendar, Settings | none opens | all open |
