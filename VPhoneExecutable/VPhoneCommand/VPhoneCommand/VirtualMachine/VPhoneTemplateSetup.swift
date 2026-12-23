@@ -76,10 +76,6 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
         self.verbosity = verbosity
     }
 
-    private var socketPath: String {
-        bundle.url.appendingPathComponent("vphone.sock").path
-    }
-
     func start() throws {
         try VPhoneMachineTemplates.requireBootable(bundleURL: bundle.url)
         try VPhoneBundleActivity.requireStopped(bundle)
@@ -130,7 +126,7 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
     func stop(timeout: TimeInterval) -> Bool {
         guard let process else { return true }
         defer {
-            _ = unlink(socketPath)
+            VPhoneHypervisorBootPlanner.removeSockets(in: bundle.url)
         }
         guard process.interrupt(waitingUpTo: timeout) else {
             process.terminate()
@@ -141,7 +137,7 @@ final class VPhoneTemplateSetupVirtualMachine: VPhoneTemplateSetupMachine {
 
     func kill() {
         process?.terminate()
-        _ = unlink(socketPath)
+        VPhoneHypervisorBootPlanner.removeSockets(in: bundle.url)
     }
 }
 

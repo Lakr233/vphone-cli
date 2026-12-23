@@ -248,6 +248,21 @@ public enum VPhoneHypervisorBootPlanner {
     public static let cameraSocketFileName = "vphone-camera.sock"
     public static let usbSocketFileName = "vphone-usb.sock"
     public static let usbmuxdSocketFileName = "vphone-usbmuxd.sock"
+
+    /// Removes the sockets a VM process bound in the machine's folder. A
+    /// process that was killed leaves them, and those of root refuse the user
+    /// who launches the machine next. Call it once the process is gone.
+    public static func removeSockets(in bundleURL: URL) {
+        for name in [
+            "vphone.sock",
+            vsockSocketFileName,
+            cameraSocketFileName,
+            usbSocketFileName,
+            usbmuxdSocketFileName,
+        ] {
+            _ = unlink(bundleURL.appendingPathComponent(name).path)
+        }
+    }
     public static let usbSocketEnvironmentVariable = "VPHONE_USB_SOCKET"
     public static let usbmuxdSocketEnvironmentVariable = "USBMUXD_SOCKET_ADDRESS"
     public static let staleKernelcacheShadowFiles = ["kc.raw", "kc.im4p"]

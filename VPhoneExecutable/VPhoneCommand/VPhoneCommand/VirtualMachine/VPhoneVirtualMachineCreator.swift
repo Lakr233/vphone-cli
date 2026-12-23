@@ -578,16 +578,11 @@ public struct VPhoneVirtualMachineCreator {
         let dfuBoot = VPhoneBootCommand(config: configURL, dfu: true)
         let (dfuExe, dfuArgs) = dfuLauncher.plan(dfuBoot.bootArguments)
         trace("spawn \(dfuExe.path) \(dfuArgs.joined(separator: " ")) (guest serial: off)", v)
-        let socketPath = bundleURL.appendingPathComponent("vphone.sock").path
-        let usbSocketPath = VPhoneHypervisorBootPlanner.usbSocketURL(in: bundleURL).path
-        let usbmuxdSocketPath = VPhoneHypervisorBootPlanner.usbmuxdSocketURL(in: bundleURL).path
         let dfu = VPhoneManagedProcess(dfuExe, dfuArgs, cwd: bundleURL, echo: false)
         try dfu.start()
         defer {
             dfu.terminate()
-            _ = unlink(socketPath)
-            _ = unlink(usbSocketPath)
-            _ = unlink(usbmuxdSocketPath)
+            VPhoneHypervisorBootPlanner.removeSockets(in: bundleURL)
         }
 
         let (udid, ecid) = try loadDeviceIdentity(bundleURL: bundleURL)
@@ -777,12 +772,11 @@ public struct VPhoneVirtualMachineCreator {
         let boot = VPhoneBootCommand(config: configURL)
         let (vmExe, vmArgs) = bootLauncher.plan(boot.bootArguments)
         trace("spawn \(vmExe.path) \(vmArgs.joined(separator: " ")) (guest serial: off)", v)
-        let socketPath = bundleURL.appendingPathComponent("vphone.sock").path
         let vm = VPhoneManagedProcess(vmExe, vmArgs, cwd: bundleURL, echo: false)
         try vm.start()
         defer {
             vm.terminate()
-            _ = unlink(socketPath)
+            VPhoneHypervisorBootPlanner.removeSockets(in: bundleURL)
         }
         let deadline = Date().addingTimeInterval(300)
         while Date() < deadline {

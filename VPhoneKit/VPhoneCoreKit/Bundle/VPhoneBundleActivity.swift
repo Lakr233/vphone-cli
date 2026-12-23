@@ -15,7 +15,7 @@ import Foundation
 /// (a VM started under sudo) cannot be inspected without root, so a
 /// `vphone.sock` counts as running too unless it is missing, not a socket, or
 /// refuses the connection as a stale one does. A root-owned socket this user
-/// may not connect to is running.
+/// may not connect to is running while any other user runs a machine.
 public enum VPhoneBundleActivity {
     /// The files a running VM holds open, and the ones a clone, snapshot or
     /// revert must take together, by their names inside the bundle. A running
@@ -239,17 +239,24 @@ public enum VPhoneBundleActivity {
     /// does not: no socket there (nothing at the path, or something other than
     /// a socket, judged without following a link), and a socket whose
     /// `connect` fails with ECONNREFUSED or ENOENT, the file a VM that exited
-    /// leaves behind. Any other failure counts as live: a VM started under
-    /// sudo owns its socket as root with mode 0755, so this user's `connect`
-    /// fails with EACCES while the VM runs, and its processes are hidden from
-    /// `processesHolding` too.
-    private static func controlSocketIsLive(_ url: URL) -> Bool {
+    /// leaves behind. Any other failure counts as live, except EACCES while
+    /// no other user runs a machine. A VM started under sudo owns its socket
+    /// as root with mode 0755, and its open files are hidden from
+    /// `processesHolding`, so EACCES must refuse while it runs. The socket
+    /// answers the same once that VM was killed, though, and then the machine
+    /// is stopped.
+    static func controlSocketIsLive(
+        _ url: URL,
+        otherUsersRunMachine: () -> Bool = VPhoneGuestProcesses.otherUsersRunMachine,
+    ) -> Bool {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK else { return false }
         switch VPhoneUnixSocket.connect(to: url.path) {
         case let .success(fd):
             close(fd)
             return true
+        case .failure(.connect(EACCES)):
+            return otherUsersRunMachine()
         case let .failure(.connect(failure)):
             return failure != ECONNREFUSED && failure != ENOENT
         case .failure(.pathTooLong), .failure(.socket):
