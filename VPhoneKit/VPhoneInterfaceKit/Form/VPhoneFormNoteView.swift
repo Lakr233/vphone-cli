@@ -56,37 +56,41 @@ public enum VPhoneFormWording {
 
 /// The text under a section's box: as tall as it is, or always as tall as the
 /// lines kept for it. A text that needs more lines than that ends in a button
-/// that shows all of it, and lets it be copied.
+/// that shows all of it, and lets it be copied. The message's own button stays
+/// beside that one, unless the view is too narrow for both.
 public class VPhoneFormNoteView: NSView {
     static let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 
     private let label = VPhoneLabel.wrapping("", VPhoneTextStyle(font: font))
-    private let button = VPhoneButton(look: .borderless)
+    /// Shows all of a message that is cut.
+    private let detailsButton = VPhoneButton(look: .borderless)
+    /// The message's own.
+    private let actionButton = VPhoneButton(look: .borderless)
+    private lazy var detailsEnd = trailingAnchor.constraint(equalTo: detailsButton.trailingAnchor)
     private lazy var labelEnd = trailingAnchor.constraint(equalTo: label.trailingAnchor)
     private lazy var reserved = heightAnchor.constraint(equalToConstant: 0)
     private var message = VPhoneFormMessage("")
     /// The message as it is drawn.
     private var text = NSAttributedString()
-    /// Whether there is more than the lines show.
-    private var isCut = false
     private var popover: NSPopover?
 
     /// - Parameter lines: lines kept for the text; 0 follows it.
     public init(lines: Int = 0) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        for view in [label, button] {
+        for view in [label, detailsButton, actionButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        button.isHidden = true
-        button.onPress = { [weak self] in
-            guard let self else { return }
-            isCut ? showAll() : message.action?.perform()
+        detailsButton.onPress = { [weak self] in self?.showAll() }
+        actionButton.onPress = { [weak self] in self?.message.action?.perform() }
+        for button in [detailsButton, actionButton] {
+            button.isHidden = true
+            // As tall as the text beside it.
+            button.setContentHuggingPriority(.required, for: .vertical)
+            button.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+            button.lastBaselineAnchor.constraint(equalTo: label.lastBaselineAnchor).isActive = true
         }
-        // As tall as the text beside it.
-        button.setContentHuggingPriority(.required, for: .vertical)
-        button.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         let end = bottomAnchor.constraint(equalTo: label.bottomAnchor)
         // Kept lines the text does not need stay empty.
         end.priority = .init(740)
@@ -96,8 +100,8 @@ public class VPhoneFormNoteView: NSView {
             labelEnd,
             end,
             bottomAnchor.constraint(greaterThanOrEqualTo: label.bottomAnchor),
-            button.trailingAnchor.constraint(equalTo: trailingAnchor),
-            button.lastBaselineAnchor.constraint(equalTo: label.lastBaselineAnchor),
+            detailsEnd,
+            actionButton.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         self.lines = lines
         keepLines()
@@ -214,42 +218,56 @@ public class VPhoneFormNoteView: NSView {
         return ceil(cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height)
     }
 
-    // MARK: - Button
+    // MARK: - Buttons
 
     override public func layout() {
         super.layout()
         let room = labelEnd.constant
-        updateButton()
+        updateButtons()
         if labelEnd.constant != room {
             // The text wraps at its new width in this pass, not a later one.
             super.layout()
         }
     }
 
-    /// Settled once the width is known. The button takes its room from the
-    /// text, never a line of its own. Its title is decided first and set once,
-    /// so that a layout pass that finds nothing new changes nothing.
-    private func updateButton() {
+    /// The least that is left for the text beside two buttons.
+    private static let minimumTextWidth: CGFloat = 220
+
+    /// Settled once the width is known. The buttons take their room from the
+    /// text, never a line of their own. Their titles are decided first and set
+    /// once, so that a layout pass that finds nothing new changes nothing.
+    private func updateButtons() {
         guard bounds.width > 0 else { return }
-        var title = message.text.isEmpty ? nil : message.action?.title
+        var action = message.text.isEmpty ? nil : message.action?.title
+        var details: String?
         if lines > 0, !message.text.isEmpty {
-            let width = bounds.width - Self.room(for: title)
-            isCut = message.details != nil || Self.height(text, width: width) > reserved.constant + 0.5
-        } else {
-            isCut = false
+            let width = bounds.width - Self.room(for: action)
+            if message.details != nil || Self.height(text, width: width) > reserved.constant + 0.5 {
+                details = VPhoneFormWording.details
+                if width - Self.room(for: details) < Self.minimumTextWidth {
+                    // It is with the whole text then.
+                    action = nil
+                }
+            }
         }
-        if isCut {
-            title = VPhoneFormWording.details
+        Self.show(action, on: actionButton)
+        Self.show(details, on: detailsButton)
+        let actionRoom = Self.room(for: action)
+        if detailsEnd.constant != actionRoom {
+            detailsEnd.constant = actionRoom
         }
+        let room = actionRoom + Self.room(for: details)
+        if labelEnd.constant != room {
+            labelEnd.constant = room
+        }
+    }
+
+    private static func show(_ title: String?, on button: VPhoneButton) {
         if let title, button.title != title {
-            button.attributedTitle = Self.buttonTitle(title)
+            button.attributedTitle = buttonTitle(title)
         }
         if button.isHidden != (title == nil) {
             button.isHidden = title == nil
-        }
-        let room = Self.room(for: title)
-        if labelEnd.constant != room {
-            labelEnd.constant = room
         }
     }
 
@@ -280,13 +298,18 @@ public class VPhoneFormNoteView: NSView {
         let popover = NSPopover()
         popover.behavior = .transient
         let controller = NSViewController()
-        controller.view = VPhoneMessageDetailView(message) { [weak self, weak popover] in
+        var whole = message
+        if !actionButton.isHidden {
+            // It stands beside the text already.
+            whole.action = nil
+        }
+        controller.view = VPhoneMessageDetailView(whole) { [weak self, weak popover] in
             popover?.performClose(nil)
             // The one there is now, should it have changed meanwhile.
             self?.message.action?.perform()
         }
         popover.contentViewController = controller
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.show(relativeTo: detailsButton.bounds, of: detailsButton, preferredEdge: .minY)
         self.popover = popover
     }
 }

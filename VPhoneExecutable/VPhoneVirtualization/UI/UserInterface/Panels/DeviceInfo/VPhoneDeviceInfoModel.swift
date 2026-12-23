@@ -199,7 +199,7 @@ final class VPhoneDeviceInfoModel {
         let percent = VPhonePanelFormat.percent(available / 100)
         return VPhoneDeviceInfoRow(
             label: label,
-            value: String(localized: "\(name) · \(percent) available", bundle: VPhoneLocalization.bundle),
+            value: String(localized: "\(name), \(percent) available", bundle: VPhoneLocalization.bundle),
             tone: tone,
         )
     }
@@ -214,7 +214,7 @@ final class VPhoneDeviceInfoModel {
         }
         // UIDevice reports -1 when the level is unknown.
         let batteryValue: String = if let fraction = battery.double("fraction"), fraction >= 0 {
-            "\(VPhonePanelFormat.percent(fraction)) · \(stateName)"
+            VPhoneLocalization.string("\(VPhonePanelFormat.percent(fraction)), \(stateName)")
         } else {
             stateName
         }

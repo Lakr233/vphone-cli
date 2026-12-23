@@ -18,6 +18,9 @@ struct MachineWindowTests {
         }
         testNarrowWindow()
         testTitlebarMouse()
+        for machine in [Machine.iPhone, .duo, .iPad] {
+            testTurns(machine)
+        }
         for machine in [Machine.iPhone, .duo, .watch, .iPad] {
             for orientation in [VPhoneDisplayOrientation.portrait, .landscapeLeft] {
                 testDeviceFrame(machine, orientation)
@@ -275,6 +278,56 @@ struct MachineWindowTests {
         }
     }
 
+    // MARK: - Turns
+
+    /// A window turned and turned back is where it was, at every size, also
+    /// when the way back begins before the turn is over.
+    @MainActor
+    static func testTurns(_ machine: Machine) {
+        let opened = open(machine)
+        defer { opened.close() }
+        let window = opened.window, controller = opened.controller, visible = window.screen!.visibleFrame
+        let shape = window.contentAspectRatio, least = window.contentMinSize
+        func place(_ width: CGFloat) -> NSRect {
+            let size = NSSize(width: width, height: max((width * shape.height / shape.width).rounded(), least.height.rounded(.up)))
+            let content = NSRect(x: (visible.midX - size.width / 2).rounded(), y: (visible.midY - size.height / 2).rounded(), width: size.width, height: size.height)
+            window.setFrame(window.frameRect(forContentRect: content), display: true)
+            settle(0.01)
+            return window.frame
+        }
+        // An iPhone Duo's least width on its side is 392: narrower windows
+        // must not be made wider before they turn.
+        for width in [271, 280, 291, 315, 340, 361, 391, 392] as [CGFloat] {
+            let before = place(width)
+            var turned: NSRect?
+            for turn in 1 ... 5 {
+                controller.applyOrientation(.landscapeLeft, to: window, force: true)
+                turned = turned ?? window.frame
+                precondition(window.frame == turned && window.frame.width > before.width, "\(machine.name) at \(width), \(turn): turned to \(window.frame), not \(turned!)")
+                controller.applyOrientation(.portrait, to: window, force: true)
+                precondition(window.frame == before, "\(machine.name) at \(width), \(turn): \(window.frame), not \(before)")
+            }
+        }
+
+        let before = place(315)
+        controller.applyOrientation(.landscapeLeft, to: window, force: true)
+        let turned = window.frame
+        controller.applyOrientation(.portrait, to: window, force: true)
+        for seconds in [0.02, 0.1, 0.15, 0.175, 0.25] {
+            controller.applyOrientation(.landscapeLeft, to: window)
+            settle(seconds)
+            controller.applyOrientation(.portrait, to: window)
+            settle(0.5)
+            precondition(window.frame == before, "\(machine.name), back after \(seconds) s: \(window.frame), not \(before)")
+        }
+        // To the other side on the way: the same window, all the way there.
+        controller.applyOrientation(.landscapeLeft, to: window)
+        settle(0.15)
+        controller.applyOrientation(.landscapeRight, to: window)
+        settle(0.5)
+        precondition(window.frame == turned, "\(machine.name), to the other side: \(window.frame), not \(turned)")
+    }
+
     // MARK: - Device Frame
 
     /// Shows the device or takes it away, to the end or for some seconds, and
@@ -370,7 +423,8 @@ struct MachineWindowTests {
     }
 
     /// A window as large as the Mac's screen allows has no room for the device
-    /// around the same picture: the picture gets smaller, in steps.
+    /// around the same picture: the picture gets smaller, in steps, and is as
+    /// large as before when the device goes.
     @MainActor
     static func testDeviceFrameWithoutRoom(_ machine: Machine) {
         let opened = openForDevice(machine, .portrait, height: 400)
@@ -380,12 +434,47 @@ struct MachineWindowTests {
         let height = visible.height - bar
         window.setFrame(NSRect(x: visible.midX - 200, y: visible.minY, width: (height * shape.width / shape.height).rounded(), height: visible.height), display: true)
         settle()
-        let before = opened.picture, seen = switchDevice(opened, true)
+        let alone = window.frame, before = opened.picture, seen = switchDevice(opened, true)
         precondition(visible.insetBy(dx: -1, dy: -1).contains(window.frame), "\(machine.name): \(window.frame) is not in \(visible)")
         precondition(opened.picture.height < before.height - 4 && window.frame.contains(opened.picture))
         let heights = seen.map(\.picture.height)
         precondition(zip(heights, heights.dropFirst()).allSatisfy { $0 >= $1 - 1 }, "\(machine.name): \(heights)")
         precondition(heights.contains { $0 < before.height - 1 && $0 > opened.picture.height + 1 }, "\(machine.name): the picture changed at once, \(heights)")
+
+        // Nobody touched the window: it is the one from before, every time.
+        let around = window.frame, small = opened.picture
+        for turn in 1 ... 5 {
+            _ = switchDevice(opened, false)
+            precondition(window.frame == alone, "\(machine.name), \(turn): the window is \(window.frame), not \(alone)")
+            precondition(distance(opened.picture, before) < 1, "\(machine.name), \(turn): the picture is \(opened.picture), not \(before)")
+            _ = switchDevice(opened, true)
+            precondition(window.frame == around && distance(opened.picture, small) < 1, "\(machine.name), \(turn): \(window.frame), not \(around)")
+        }
+        // An iPhone Duo opened, closed or asked again meanwhile: the same.
+        for unfolded in machine.isFoldable ? [true, true, false, false] : [] {
+            let around = window.frame
+            opened.controller.setDuoUnfolded(unfolded)
+            settle()
+            precondition(window.frame == around, "\(machine.name), unfolded \(unfolded): the window is \(window.frame), not \(around)")
+            _ = switchDevice(opened, false)
+            precondition(window.frame == alone && distance(opened.picture, before) < 1, "\(machine.name), unfolded \(unfolded): \(window.frame), not \(alone)")
+            _ = switchDevice(opened, true)
+        }
+        // Moved or resized with the device, it keeps the picture it has.
+        window.setFrameOrigin(NSPoint(x: around.minX + 30, y: around.minY))
+        settle()
+        let moved = opened.picture
+        _ = switchDevice(opened, false)
+        precondition(distance(opened.picture, moved) <= 1 && window.frame.height < alone.height, "\(machine.name), moved: \(window.frame), \(opened.picture), not \(moved)")
+        window.setFrame(alone, display: true)
+        settle()
+        _ = switchDevice(opened, true)
+        let content = window.contentRect(forFrameRect: window.frame)
+        window.setFrame(window.frameRect(forContentRect: content.insetBy(dx: content.width * 0.1, dy: content.height * 0.1)), display: true)
+        settle()
+        let resized = opened.picture
+        _ = switchDevice(opened, false)
+        precondition(distance(opened.picture, resized) <= 1 && window.frame.height < around.height, "\(machine.name), resized: \(window.frame), \(opened.picture), not \(resized)")
     }
 
     /// With Reduce Motion the device is there at once, as it is when the window

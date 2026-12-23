@@ -66,7 +66,9 @@ final class VPhoneControlsMultilineField: NSTextField {
     override var intrinsicContentSize: NSSize {
         guard let font else { return super.intrinsicContentSize }
         let line = Self.lineHeight(font)
-        let height = Self.textHeight(stringValue, font: font, width: bounds.width - 4)
+        // Where the field stops growing, only the start of a long text counts.
+        let text = lines.upperBound == .max ? stringValue : String(stringValue.prefix(2000))
+        let height = Self.textHeight(text, font: font, width: bounds.width - 4)
         return NSSize(
             width: NSView.noIntrinsicMetric,
             height: min(max(height, line * CGFloat(lines.lowerBound)), line * CGFloat(lines.upperBound)),
@@ -85,8 +87,7 @@ final class VPhoneControlsMultilineField: NSTextField {
         NSLayoutManager().defaultLineHeight(for: font)
     }
 
-    /// The height of `text` wrapped to `width`. Only its start is measured,
-    /// which is past any height a control here grows to.
+    /// The height of `text` wrapped to `width`.
     static func textHeight(_ text: String, font: NSFont, width: CGFloat) -> CGFloat {
         func measure(_ text: String) -> CGFloat {
             NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
@@ -96,7 +97,7 @@ final class VPhoneControlsMultilineField: NSTextField {
         }
         // Measured text has taller lines than a field sets, so it only counts
         // them. A break at the end opens a line that is not measured by itself.
-        let lines = (measure(text.prefix(2000) + " ") / measure(" ")).rounded()
+        let lines = (measure(text + " ") / measure(" ")).rounded()
         return lines * lineHeight(font)
     }
 }

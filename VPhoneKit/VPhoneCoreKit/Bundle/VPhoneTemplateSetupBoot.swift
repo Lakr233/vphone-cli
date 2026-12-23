@@ -1130,6 +1130,24 @@ public final class VPhoneTemplateSetupBoot {
 
     /// `14 crash report(s): duetexpertd ×12, panic-full ×1, …`, by process.
     public static func summarizeCrashReports(_ names: [String]) -> String {
+        "\(names.count) crash report(s): \(countList(reportCounts(names)))"
+    }
+
+    /// `calaccessd ×13, dataaccessd ×12`: the programs that crashed five times
+    /// or more, or nil. launchd starts a service again after each crash, so a
+    /// program the guest cannot run at all shows up here and nowhere else in
+    /// the output. Reports that are no crash (panics, memory and disk limits,
+    /// feedback records) do not count.
+    public static func repeatedCrashes(_ names: [String]) -> String? {
+        let repeated = reportCounts(names).filter { process, count in
+            count >= 5 && !process.contains("_resource")
+                && !["panic-", "ExcUserFault_"].contains(where: process.hasPrefix)
+                && !["JetsamEvent", "DumpPanic", "ReportSystemMemory", "SiriSearchFeedback"].contains(process)
+        }
+        return repeated.isEmpty ? nil : countList(repeated)
+    }
+
+    private static func reportCounts(_ names: [String]) -> [String: Int] {
         var counts: [String: Int] = [:]
         for name in names {
             let stem = (name as NSString).deletingPathExtension
@@ -1137,8 +1155,11 @@ public final class VPhoneTemplateSetupBoot {
                 .map { String(stem[..<$0.lowerBound]) } ?? stem
             counts[process, default: 0] += 1
         }
-        let parts = counts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { "\($0.key) ×\($0.value)" }
-        return "\(names.count) crash report(s): \(parts.joined(separator: ", "))"
+        return counts
+    }
+
+    private static func countList(_ counts: [String: Int]) -> String {
+        counts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { "\($0.key) ×\($0.value)" }.joined(separator: ", ")
     }
 
     /// `vphone-hv` pinned the device name to this machine's name on connect.

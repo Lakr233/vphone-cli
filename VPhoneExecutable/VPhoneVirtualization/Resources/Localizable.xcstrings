@@ -821,40 +821,6 @@
         }
       }
     },
-    "%@ · %@ available" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ · %2$@ available"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ · 空き %2$@"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ · %2$@ 사용 가능"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ · còn trống %2$@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ · 可用 %2$@"
-          }
-        }
-      }
-    },
     "%@, %@" : {
       "localizations" : {
         "en" : {
@@ -885,6 +851,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@，%2$@"
+          }
+        }
+      }
+    },
+    "%@, %@ available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@ available"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@、空き %2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@ 사용 가능"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, còn trống %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@，可用 %2$@"
           }
         }
       }
@@ -1331,36 +1331,36 @@
         }
       }
     },
-    "%lld of %lld defaults · %lld unsaved changes" : {
+    "%lld of %lld defaults, %lld unsaved changes" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld of %2$lld defaults · %3$lld unsaved changes"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld / %2$lld 个默认设置 · %3$lld 项更改未存储"
+            "value" : "%1$lld of %2$lld defaults, %3$lld unsaved changes"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デフォルト %2$lld 件中 %1$lld 件 · 未保存の変更 %3$lld 件"
+            "value" : "デフォルト %2$lld 件中 %1$lld 件、未保存の変更 %3$lld 件"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "기본값 항목 %2$lld개 중 %1$lld개 · 저장되지 않은 변경 사항 %3$lld개"
+            "value" : "기본값 항목 %2$lld개 중 %1$lld개, 저장되지 않은 변경 사항 %3$lld개"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld/%2$lld giá trị mặc định · %3$lld thay đổi chưa lưu"
+            "value" : "%1$lld/%2$lld giá trị mặc định, %3$lld thay đổi chưa lưu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld / %2$lld 个默认设置，%3$lld 项更改未存储"
           }
         }
       }
@@ -2040,37 +2040,36 @@
         }
       }
     },
-    "Acceleration adds to gravity in phone axes. Enable Device Attitude to simulate tilt." : {
-      "extractionState" : "manual",
+    "Acceleration adds to gravity." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Acceleration adds to gravity in phone axes. Enable Device Attitude to simulate tilt."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "加速度将沿手机各轴叠加到重力上。启用设备姿态以模拟倾斜。"
+            "value" : "Acceleration adds to gravity."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "端末の各軸で重力に加速度を加えます。傾きはデバイス姿勢で設定します。"
+            "value" : "加速度は重力に加算されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "기기 각 축의 중력에 가속도를 더합니다. 기기 자세를 켜서 기울기를 설정하세요."
+            "value" : "가속도는 중력에 더해집니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gia tốc cộng vào trọng lực theo trục điện thoại. Bật tư thế thiết bị để mô phỏng độ nghiêng."
+            "value" : "Gia tốc cộng vào trọng lực."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加速度将叠加到重力上。"
           }
         }
       }
@@ -3032,41 +3031,6 @@
         }
       }
     },
-    "Angles describe a stationary pose. Zero is face up. Enable simulation before launching the guest app." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Angles describe a stationary pose. Zero is face up. Enable simulation before launching the guest app."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "角度表示静止姿态。角度为零时屏幕朝上。请先启用模拟，再启动客户机中的 App。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "角度は静止した姿勢を表します。0 は画面が上向きの状態です。ゲストのアプリを起動する前にシミュレーションを有効にしてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "각도는 정지 상태의 자세를 나타냅니다. 0은 화면이 위를 향한 상태입니다. 게스트 앱을 실행하기 전에 시뮬레이션을 활성화하세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Các góc mô tả một tư thế đứng yên. Góc 0 là khi màn hình hướng lên. Hãy bật mô phỏng trước khi mở ứng dụng trên máy khách."
-          }
-        }
-      }
-    },
     "Angular Velocity" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3102,30 +3066,36 @@
         }
       }
     },
-    "Animate the fold (sweep)" : {
+    "Animate the Fold" : {
       "localizations" : {
-        "zh-Hans" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "以动画方式折叠"
+            "value" : "Animate the Fold"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "折りたたみをアニメーションで表示（スイープ）"
+            "value" : "折りたたみをアニメーションで表示"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "접기 애니메이션(스윕)"
+            "value" : "접기 애니메이션"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tạo hiệu ứng gập (chuyển dần)"
+            "value" : "Tạo hiệu ứng gập"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以动画方式折叠"
           }
         }
       }
@@ -3566,6 +3536,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "App"
+          }
+        }
+      }
+    },
+    "Apps can defer lower detail until you switch away." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apps can defer lower detail until you switch away."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリは、ほかの画面に切り替えるまで詳細レベルを下げないことがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱은 다른 화면으로 전환할 때까지 낮은 세부 수준 적용을 미룰 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ứng dụng có thể hoãn giảm chi tiết cho đến khi bạn chuyển đi nơi khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 可能会等你切换离开后才降低细节。"
           }
         }
       }
@@ -5646,69 +5650,6 @@
         }
       }
     },
-    "Changes HomeView’s detail level. Apps can defer lower detail until you switch away. Some screens use a fixed detail level." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更改 HomeView 的细节级别。App 可能会等你切换离开后才降低细节。部分屏幕使用固定的细节级别。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "HomeView の詳細レベルを変更します。アプリは、ほかの画面に切り替えるまで詳細レベルを下げないことがあります。一部の画面では詳細レベルが固定されています。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "HomeView의 세부 수준을 변경합니다. 앱은 다른 화면으로 전환할 때까지 낮은 세부 수준 적용을 미룰 수 있습니다. 일부 화면은 고정된 세부 수준을 사용합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Thay đổi mức chi tiết của HomeView. Ứng dụng có thể hoãn giảm chi tiết cho đến khi bạn chuyển đi nơi khác. Một số màn hình dùng mức chi tiết cố định."
-          }
-        }
-      }
-    },
-    "Changes sync to the guest immediately. Disabling keeps your axis values." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Changes sync to the guest immediately. Disabling keeps your axis values."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更改会立即同步到客户机。停用后保留各轴数值。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "変更はすぐにゲストに同期されます。無効にしても各軸の値は保持されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "변경 사항은 게스트에 즉시 동기화됩니다. 비활성화해도 축 값은 유지됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Thay đổi được đồng bộ với máy khách ngay lập tức. Khi tắt, các giá trị trục vẫn được giữ."
-          }
-        }
-      }
-    },
     "Changing the hardware keyboard requires restarting the virtual machine." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7012,62 +6953,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gập"
-          }
-        }
-      }
-    },
-    "Closed uses the cover screen. Book and Open use the inner screen. Screen changes apply while the device is running." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“合上”使用外屏，“书本”和“展开”使用内屏。屏幕更改会在设备运行时生效。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「閉じた状態」はカバー画面、「ブック」と「開いた状態」は内側の画面を使用します。画面の変更はデバイスの実行中に適用されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "'닫힘'은 커버 화면을 사용하고, '책 형태'와 '열림'은 내부 화면을 사용합니다. 화면 변경은 기기가 실행 중일 때 적용됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gập sử dụng màn hình ngoài. Dạng sách và Mở phẳng sử dụng màn hình trong. Thay đổi màn hình được áp dụng khi thiết bị đang chạy."
-          }
-        }
-      }
-    },
-    "Commands without a reply report submission. SoundBoard applies them asynchronously." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有回复的命令只报告是否已提交，SoundBoard 会异步应用这些命令。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "応答のないコマンドは送信結果のみを報告します。SoundBoard はそれらを非同期で適用します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "응답이 없는 명령은 제출 여부만 보고합니다. SoundBoard는 이 명령을 비동기적으로 적용합니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Các lệnh không có phản hồi chỉ báo cáo việc đã gửi. SoundBoard áp dụng chúng một cách không đồng bộ."
           }
         }
       }
@@ -9965,6 +9850,40 @@
         }
       }
     },
+    "Details…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Details…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詳細…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세부사항…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chi tiết…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "详细信息…"
+          }
+        }
+      }
+    },
     "Detected By" : {
       "localizations" : {
         "ja" : {
@@ -11845,37 +11764,36 @@
         }
       }
     },
-    "Enable simulation before opening the app. Relative altitude starts at zero when the app starts updates." : {
-      "extractionState" : "manual",
+    "Enable simulation before opening the app." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enable simulation before opening the app. Relative altitude starts at zero when the app starts updates."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请先启用模拟，再打开应用。应用开始接收更新时，相对高度从零开始。"
+            "value" : "Enable simulation before opening the app."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アプリを開く前にシミュレーションを有効にしてください。アプリが更新を開始すると相対高度はゼロから始まります。"
+            "value" : "アプリを開く前にシミュレーションを有効にしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "앱을 열기 전에 시뮬레이션을 켜세요. 앱이 업데이트를 시작하면 상대 고도가 0에서 시작됩니다."
+            "value" : "앱을 열기 전에 시뮬레이션을 켜세요."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bật mô phỏng trước khi mở ứng dụng. Độ cao tương đối bắt đầu từ 0 khi ứng dụng bắt đầu nhận dữ liệu."
+            "value" : "Bật mô phỏng trước khi mở ứng dụng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先启用模拟，再打开应用。"
           }
         }
       }
@@ -19890,6 +19808,40 @@
         }
       }
     },
+    "No Arguments" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Arguments"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引数なし"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "인자 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có đối số"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无参数"
+          }
+        }
+      }
+    },
     "No Bluetooth Dongle" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24892,37 +24844,36 @@
         }
       }
     },
-    "Relaunch Settings to show or hide Cellular. Network routing stays unchanged." : {
-      "extractionState" : "manual",
+    "Relaunch Settings to show or hide Cellular." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Relaunch Settings to show or hide Cellular. Network routing stays unchanged."
+            "value" : "Relaunch Settings to show or hide Cellular."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「モバイル通信」の表示を切り替えるには、ゲストの「設定」を再起動してください。通信経路は変わりません。"
+            "value" : "「モバイル通信」の表示を切り替えるには、ゲストの「設定」を再起動してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "셀룰러 항목을 표시하거나 숨기려면 게스트에서 설정 앱을 다시 실행하세요. 네트워크 경로는 유지됩니다."
+            "value" : "셀룰러 항목을 표시하거나 숨기려면 게스트에서 설정 앱을 다시 실행하세요."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mở lại Cài đặt trên máy khách để hiện hoặc ẩn mục Di động. Định tuyến mạng không đổi."
+            "value" : "Mở lại Cài đặt trên máy khách để hiện hoặc ẩn mục Di động."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重新启动虚拟机中的“设置”以显示或隐藏“蜂窝网络”。网络路由不变。"
+            "value" : "重新启动虚拟机中的“设置”以显示或隐藏“蜂窝网络”。"
           }
         }
       }
@@ -25631,34 +25582,6 @@
         }
       }
     },
-    "Requires reinitialization; restart SoundBoard after applying this change." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需要重新初始化；应用此更改后请重启 SoundBoard。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "再初期化が必要です。この変更を適用したあと、SoundBoard を再起動してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다시 초기화해야 합니다. 이 변경 사항을 적용한 후 SoundBoard를 재시동하세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cần khởi tạo lại; hãy khởi động lại SoundBoard sau khi áp dụng thay đổi này."
-          }
-        }
-      }
-    },
     "Reset" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -26097,6 +26020,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Khởi động lại SoundBoard"
+          }
+        }
+      }
+    },
+    "Restart SoundBoard after applying this change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart SoundBoard after applying this change."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この変更を適用したあと、SoundBoard を再起動してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 변경 사항을 적용한 후 SoundBoard를 재시동하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy khởi động lại SoundBoard sau khi áp dụng thay đổi này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用此更改后请重启 SoundBoard。"
           }
         }
       }
@@ -26994,40 +26951,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行中"
-          }
-        }
-      }
-    },
-    "Running · PID %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Running · PID %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "実行中 · PID %@"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "실행 중 · PID %@"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đang chạy · PID %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "运行中 · PID %@"
           }
         }
       }
@@ -28389,6 +28312,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "所选摄像头（已断开）"
+          }
+        }
+      }
+    },
+    "Selector" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selector"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セレクタ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "셀렉터"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bộ chọn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择器"
           }
         }
       }
@@ -30415,6 +30372,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SoundBoard 未返回用户默认设置列表。"
+          }
+        }
+      }
+    },
+    "SoundBoard does not confirm this command." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard does not confirm this command."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard はこのコマンドの実行を確認しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard는 이 명령의 실행 여부를 확인해 주지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard không xác nhận lệnh này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SoundBoard 不会确认此命令是否已执行。"
           }
         }
       }

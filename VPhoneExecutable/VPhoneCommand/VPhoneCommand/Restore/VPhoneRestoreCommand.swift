@@ -439,7 +439,9 @@ struct VPhoneCustomFirmwareUpdateKernelCommand: ParsableCommand {
 
         With a valid plan and a pristine kernelcache in FirmwareOriginals,
         change the selection with `fw set-patches` or the Launchpad patch
-        editor, then run this command without rerunning `fw patch`.
+        editor, then run this command without rerunning `fw patch`. On a cloudOS
+        without vphone600 components the kernelcache is a mix (`fw kernelcache`),
+        which is taken from the cache or built again from FirmwareOriginals.
 
         \(installAndKernelUpdatePlanHelp)
 

@@ -53,16 +53,13 @@ enum VPhoneMotionSensor: String {
         }
     }
 
-    /// What else to know about the simulation, under its switch.
-    fileprivate var note: String? {
+    /// What goes wrong without knowing it, under the switch.
+    fileprivate var caution: String? {
         switch self {
-        case .attitude:
-            VPhoneLocalization.string("Angles describe a stationary pose. Zero is face up. Enable simulation before launching the guest app.")
-        case .accelerometer:
-            VPhoneLocalization.string("Acceleration adds to gravity in phone axes. Enable Device Attitude to simulate tilt.")
-        case .magnetometer:
-            VPhoneLocalization.string("Device Attitude rotates this reference field into phone axes.")
-        case .gyroscope, .altimeter: nil
+        case .attitude, .altimeter: VPhoneLocalization.string("Enable simulation before opening the app.")
+        case .accelerometer: VPhoneLocalization.string("Acceleration adds to gravity.")
+        case .magnetometer: VPhoneLocalization.string("Device Attitude rotates this reference field into phone axes.")
+        case .gyroscope: nil
         }
     }
 }
@@ -93,13 +90,10 @@ final class VPhoneMotionController: VPhoneGuestToolController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        let form = VPhoneFormView([makeSimulationSection(), makeAxesSection()])
+        let form = VPhoneFormView([makeSimulationSection(), axesSection, attitudeDials.map(makeDialsSection)].compactMap(\.self))
         let stack = VPhoneStackView.vertical(spacing: 0, [])
         stack.addFullWidth(form)
         form.setContentHuggingPriority(.init(1), for: .vertical)
-        if let attitudeDials {
-            stack.addFullWidth(VPhoneAttitudeDialsToggleView(controller: attitudeDials))
-        }
         stack.addFullWidth(VPhoneDivider())
         stack.addFullWidth(VPhoneMotionSyncStatusView(model: model, sensor: sensor))
         // This window reports in its own way: it has a Retry button there.
@@ -107,13 +101,15 @@ final class VPhoneMotionController: VPhoneGuestToolController {
 
         observe { controller in
             let canEdit = controller.model.canEdit
-            controller.enabledCheckbox.isOn = controller.model.enabled
-            controller.enabledCheckbox.isEnabled = canEdit
+            controller.enabledSwitch.isOn = controller.model.enabled
+            controller.enabledSwitch.isEnabled = canEdit
             controller.resetButton.isEnabled = canEdit
-            for row in controller.axisViews {
-                row.isEnabled = canEdit
+            for axis in controller.axes {
+                axis.update(isEnabled: canEdit)
             }
-            controller.hintRow.isHidden = !controller.model.hasInvalidAxes
+            controller.axesSection.message = controller.model.hasInvalidAxes
+                ? .warning(VPhoneLocalization.text(controller.sensor.rangeHint))
+                : nil
         }
         if attitudeDials == nil {
             task(id: connected) { [model, connected] in
@@ -124,97 +120,66 @@ final class VPhoneMotionController: VPhoneGuestToolController {
 
     // MARK: - Simulation
 
-    private lazy var enabledCheckbox = VPhoneCheckbox(
-        VPhoneLocalization.string("Enable Simulation"),
-    ) { [model] in model.enabled = $0 }
+    private lazy var enabledSwitch = VPhoneSwitch { [model] in model.enabled = $0 }
 
     private func makeSimulationSection() -> VPhoneFormSection {
-        enabledCheckbox.setAccessibilityIdentifier(sensor.identifier + "-enabled")
-        let effect = VPhoneLocalization.text(sensor == .altimeter
-            ? "Enable simulation before opening the app. Relative altitude starts at zero when the app starts updates."
-            : "Changes sync to the guest immediately. Disabling keeps your axis values.")
-        var rows: [VPhoneFormRow] = [
-            VPhoneFormRow(content: VPhoneStackView.horizontal([enabledCheckbox, VPhoneSpacer()])),
-            .text(effect, .caption),
-        ]
-        if let note = sensor.note {
-            rows.append(.text(note, .caption))
-        }
-        return VPhoneFormSection(rows)
+        enabledSwitch.setAccessibilityIdentifier(sensor.identifier + "-enabled")
+        return VPhoneFormSection(
+            [VPhoneFormRow.toggle(VPhoneLocalization.string("Enable Simulation"), enabledSwitch)],
+            footer: sensor.caution,
+        )
     }
 
     // MARK: - Axes
 
-    private lazy var axisViews = sensor.axes.indices.map {
-        VPhoneMotionAxisView(model: model, sensor: sensor, index: $0)
+    private lazy var axes = sensor.axes.indices.map {
+        VPhoneMotionAxis(model: model, sensor: sensor, index: $0)
     }
 
-    private lazy var hintRow = VPhoneFormRow.text(
-        VPhoneLocalization.text(sensor.rangeHint),
-        .caption.colored(.systemOrange),
-    )
     private lazy var resetButton = VPhoneButton(
         VPhoneLocalization.string("Reset"),
         symbol: "arrow.counterclockwise",
         help: VPhoneLocalization.text(sensor == .altimeter ? "Reset to 1013.25 hPa" : "Set all three axes to zero"),
     ) { [model] in model.reset() }
 
-    private func makeAxesSection() -> VPhoneFormSection {
+    /// With a line kept for what the fields take, which shows while one of
+    /// them holds something else.
+    private lazy var axesSection: VPhoneFormSection = {
         resetButton.setAccessibilityIdentifier(sensor.identifier + "-reset")
-        let section = VPhoneFormSection(
+        return VPhoneFormSection(
             VPhoneLocalization.text(sensor.section),
-            axisViews.map { VPhoneFormRow(content: $0) } + [
-                hintRow,
-                VPhoneFormRow(content: VPhoneStackView.horizontal([resetButton, VPhoneSpacer()])),
-            ],
+            footerLines: 1,
+            axes.map(\.row) + [VPhoneFormRow(content: VPhoneStackView.horizontal([resetButton, VPhoneSpacer()]))],
         )
-        if sensor == .altimeter, let first = axisViews.first {
-            // Two words of different lengths; the fields under each other.
-            for view in axisViews.dropFirst() {
-                view.titleLabel.widthAnchor.constraint(equalTo: first.titleLabel.widthAnchor).isActive = true
-            }
-        }
-        return section
-    }
-}
+    }()
 
-// MARK: - Attitude Dials
+    // MARK: - Attitude Dials
 
-/// The switch for the dials around the guest's display. It works without a
-/// connection, unlike the form above it.
-private final class VPhoneAttitudeDialsToggleView: NSView {
-    private let controller: VPhoneAttitudeDialsWindowController
-    private lazy var checkbox = VPhoneCheckbox(
-        VPhoneLocalization.string("Show Attitude Dials"),
-    ) { [controller] in controller.isShown = $0 }
-
-    init(controller: VPhoneAttitudeDialsWindowController) {
-        self.controller = controller
-        super.init(frame: .zero)
-        checkbox.setAccessibilityIdentifier("attitude-show-dials")
-        let stack = VPhoneStackView.vertical(spacing: 8, insets: NSEdgeInsets(all: 12), [checkbox])
-        stack.addFullWidth(VPhoneLabel.wrapping(
-            VPhoneLocalization.string("Drag or scroll a dial to adjust its angle. Hover to show its rotation axis."),
-            .caption,
-        ))
-        embed(stack)
-        observe { $0.checkbox.isOn = $0.controller.isShown }
-    }
-
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        nil
+    /// The switch for the dials around the guest's display. It works without a
+    /// connection, unlike the rest of the form.
+    private func makeDialsSection(_ dials: VPhoneAttitudeDialsWindowController) -> VPhoneFormSection {
+        let shownSwitch = VPhoneSwitch { [dials] in dials.isShown = $0 }
+        shownSwitch.setAccessibilityIdentifier("attitude-show-dials")
+        shownSwitch.observe { $0.isOn = dials.isShown }
+        return VPhoneFormSection([VPhoneFormRow.toggle(
+            VPhoneLocalization.string("Show Attitude Dials"),
+            shownSwitch,
+            help: VPhoneLocalization.string("Drag or scroll a dial to adjust its angle. Hover to show its rotation axis."),
+        )])
     }
 }
 
 // MARK: - Axis
 
-/// One axis: its name, the number as text, the unit, and a stepper.
-private final class VPhoneMotionAxisView: NSView {
+/// One axis: a row with its name, the number as text, the unit, and a stepper.
+@MainActor
+private final class VPhoneMotionAxis {
     private static let texts: [ReferenceWritableKeyPath<VPhoneMotionModel, String>] = [\.xText, \.yText, \.zText]
     private static let values: [ReferenceWritableKeyPath<VPhoneMotionModel, Double>] = [\.xValue, \.yValue, \.zValue]
 
-    let titleLabel: VPhoneLabel
+    let row: VPhoneFormRow
+    private let model: VPhoneMotionModel
+    private let index: Int
     private let field: VPhoneTextField
     private let stepper: VPhoneMotionStepper
 
@@ -222,17 +187,16 @@ private final class VPhoneMotionAxisView: NSView {
         let title = VPhoneLocalization.text(sensor.axes[index])
         let text = Self.texts[index]
         let value = Self.values[index]
-        let mono = VPhoneTextStyle.mono(NSFont.systemFontSize)
-        titleLabel = VPhoneLabel(title, mono)
-        field = VPhoneTextField(font: mono.font) { [model] in model[keyPath: text] = $0 }
+        self.model = model
+        self.index = index
+        field = VPhoneTextField(
+            font: .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
+        ) { [model] in model[keyPath: text] = $0 }
         stepper = VPhoneMotionStepper(sensor.ranges[index], step: sensor.step) { [model] in
             model[keyPath: value] = $0
         }
-        super.init(frame: .zero)
-
-        // Whole, but willing to be as wide as another axis's longer name.
-        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        field.alignment = .right
+        field.width(120)
         field.setAccessibilityLabel(title)
         field.setAccessibilityIdentifier(sensor.identifier + "-axis-" + sensor.axes[index].lowercased())
         stepper.setAccessibilityLabel(title)
@@ -242,23 +206,14 @@ private final class VPhoneMotionAxisView: NSView {
         if sensor == .altimeter {
             unitLabel.minWidth(26)
         }
-        embed(VPhoneStackView.horizontal([titleLabel, field, unitLabel, stepper]))
-        observe { view in
-            view.field.text = model[keyPath: text]
-            view.stepper.value = model[keyPath: value]
-        }
+        row = VPhoneFormRow(title, VPhoneStackView.horizontal([field, unitLabel, stepper]))
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        nil
-    }
-
-    var isEnabled = true {
-        didSet {
-            field.isEnabled = isEnabled
-            stepper.isEnabled = isEnabled
-        }
+    func update(isEnabled: Bool) {
+        field.text = model[keyPath: Self.texts[index]]
+        stepper.value = model[keyPath: Self.values[index]]
+        field.isEnabled = isEnabled
+        stepper.isEnabled = isEnabled
     }
 }
 

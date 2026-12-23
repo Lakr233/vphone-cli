@@ -41,9 +41,9 @@ vphone-cli cfw update-kernel Lychee
 
 `vphone-cli fw patches Lychee` shows pending patches. Both update commands apply the machine's current selection, including any other pending guest or kernel changes.
 
-### Older machines without a pristine kernel
+### Machines without a pristine kernel
 
-A machine with no pristine kernel in `FirmwareOriginals` needs `fw prepare` and `fw patch` with the new bundle first, so the fallback restore tree contains the updated kernel. Then run `cfw update-kernel`. Do not run `restore`.
+An older machine, or one imported from an archive made without `--include-ipsw`, can have no pristine kernel in `FirmwareOriginals`. It needs `fw prepare` and `fw patch` with the new bundle first, which keep one. Then run `cfw update-kernel`. Do not run `restore`.
 
 ## Reset the host cache
 

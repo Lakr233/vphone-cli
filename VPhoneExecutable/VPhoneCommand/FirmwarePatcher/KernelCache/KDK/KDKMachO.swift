@@ -458,6 +458,8 @@ struct KDKKernelCollection {
         let fileOffset: UInt64
     }
 
+    static let kernelIdentifier = "com.apple.kernel"
+
     let bytes: KDKMachO.Bytes
     let header: KDKMachO.Header
     let commands: [KDKMachO.LoadCommand]
@@ -516,6 +518,14 @@ struct KDKKernelCollection {
     var unixThread: KDKMachO.LoadCommand? {
         let threads = commands.filter { $0.command == KDKMachO.lcUnixThread }
         return threads.count == 1 ? threads[0] : nil
+    }
+
+    /// The LC_UUID of the kernel itself, which a mix keeps; the collection has
+    /// one of its own.
+    func kernelUUID() throws -> [UInt8]? {
+        guard let kernel = entries.first(where: { $0.identifier == Self.kernelIdentifier }) else { return nil }
+        let (_, commands) = try KDKMachO.loadCommands(in: bytes, at: Int(kernel.fileOffset))
+        return commands.first { $0.command == KDKMachO.lcUUID }.map { Array($0.bytes[8 ..< 24]) }
     }
 
     func image(_ identifier: String) throws -> KDKImage {
