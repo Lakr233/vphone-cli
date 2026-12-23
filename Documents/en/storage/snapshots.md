@@ -47,6 +47,7 @@ Not captured, and unchanged by a revert:
 - `config.plist`: the device identity, CPU, memory, network and other settings. Change them with `vm config` whenever you like; a revert does not undo that.
 - Patch choices (`PatchSelection.plist`), the restore tree, `FirmwareOriginals/` and the ROMs. These are inputs on the Mac, not guest state.
 - `launchpad.json`. Launchpad saves its own copy in the snapshot folder and puts it back itself. The CLI keeps any extra file in a snapshot folder untouched and deletes it with the snapshot.
+- `PairRecords/`: the pairing with tools of libimobiledevice, such as `idevicepair` and `ideviceinstaller`. After a revert to a snapshot from before the pairing, they say `Invalid HostID`. Run `idevicepair pair` to pair again.
 
 ## Disk space
 
