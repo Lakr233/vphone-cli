@@ -249,8 +249,23 @@ final class VPhoneLaunchpadMachineLibrary {
         diskHolders = await Task.detached { Self.diskHolders(paths) }.value
         // A stopped machine's guest boots afresh when it starts again.
         pendingGuestRestarts = pendingGuestRestarts.filter { state(of: $0.key) != .stopped }
+        noteLateFirstBoots()
         await loadBindings(paths)
         refreshDiskUsage()
+    }
+
+    /// Ends the failure of a First Boot whose guest answers after all, whoever
+    /// started the machine.
+    private func noteLateFirstBoots() {
+        for (machine, creation) in creations where creation.awaitsGuest && state(of: machine) == .running {
+            // An answer can take two seconds, which no refresh waits for.
+            Task {
+                let answers = await Task.detached { VPhoneControlSocket.pingAny(in: machine.url) }.value
+                if answers, creations[machine] === creation, state(of: machine) == .running {
+                    await creation.guestAnswered()
+                }
+            }
+        }
     }
 
     /// Every process other than Launchpad holding each machine's disk image,
@@ -809,7 +824,12 @@ final class VPhoneLaunchpadMachineLibrary {
         if let child = launched[machine] {
             return child.isRunning
         }
-        return await Task.detached { Self.diskHolders([machine])[machine, default: []].contains(where: \.runsMachine) }.value
+        return await Task.detached { Self.isDiskOfRunningMachine(machine) }.value
+    }
+
+    /// Whether a VM process holds the machine's disk, asked of `lsof` now.
+    nonisolated static func isDiskOfRunningMachine(_ machine: Path) -> Bool {
+        diskHolders([machine])[machine, default: []].contains(where: \.runsMachine)
     }
 
     // MARK: - Edits
