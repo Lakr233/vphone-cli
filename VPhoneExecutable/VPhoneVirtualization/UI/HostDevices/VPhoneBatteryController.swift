@@ -19,6 +19,13 @@ final class VPhoneBatteryController {
         var isFullyCharged: Bool {
             externalPower && !isCharging && charge >= 100.0
         }
+
+        /// The connectivity this reading stands for. A full battery on external
+        /// power is what `charging` makes of 100%.
+        var connectivity: ManualConnectivity {
+            guard externalPower else { return .unplugged }
+            return isCharging || isFullyCharged ? .charging : .pluggedInNotCharging
+        }
     }
 
     enum ManualConnectivity: Int, CaseIterable, Equatable, Sendable {
@@ -41,18 +48,6 @@ final class VPhoneBatteryController {
                 PowerReading(charge: clamped, externalPower: false, isCharging: false)
             }
         }
-    }
-
-    enum PowerStateToken: String, Equatable, Sendable {
-        case charging = "charging"
-        case pluggedInFull = "plugged in, full"
-        case pluggedInNotCharging = "plugged in, not charging"
-        case unplugged = "unplugged"
-    }
-
-    enum HostSyncStatusSummary: Equatable, Sendable {
-        case noHostBattery
-        case battery(chargePercent: Int, state: PowerStateToken, lowPowerMode: Bool)
     }
 
     enum ControlError: LocalizedError, CustomStringConvertible, Equatable {
@@ -336,25 +331,6 @@ final class VPhoneBatteryController {
     }
 
     // MARK: - Status & Host Automation (`vphone.sock`)
-
-    var hostSyncStatusSummary: HostSyncStatusSummary {
-        guard hostHasBattery else { return .noHostBattery }
-        let token: PowerStateToken = if !currentReading.externalPower {
-            .unplugged
-        } else if currentReading.isCharging {
-            .charging
-        } else if currentReading.charge >= 100.0 {
-            .pluggedInFull
-        } else {
-            .pluggedInNotCharging
-        }
-        let showLowPower = supportsLowPowerModeSync && readHostLowPowerMode()
-        return .battery(
-            chargePercent: Int(currentReading.charge.rounded()),
-            state: token,
-            lowPowerMode: showLowPower,
-        )
-    }
 
     var statusDictionary: [String: Any] {
         guard hasInternalBattery else {

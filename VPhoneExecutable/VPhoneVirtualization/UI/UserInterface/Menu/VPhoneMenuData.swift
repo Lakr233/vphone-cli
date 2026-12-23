@@ -6,10 +6,10 @@ import AppKit
 /// and the clipboard.
 extension VPhoneMenuController {
     func buildDataMenu() -> NSMenuItem {
-        let item = NSMenuItem(title: "Data", action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: "Data")
-        menu.autoenablesItems = false
+        makeSubmenu("Data", [buildBrowserItems(), buildPreferenceItems(), buildClipboardItems()])
+    }
 
+    private func buildBrowserItems() -> [NSMenuItem?] {
         let fileBrowser = makeItem(
             "File Browser",
             action: #selector(openFiles),
@@ -19,10 +19,10 @@ extension VPhoneMenuController {
         )
         fileBrowser.isEnabled = false
         connectFileBrowserItem = fileBrowser
-        menu.addItem(fileBrowser)
+        guard guest.hasFullAgent else { return [fileBrowser] }
 
-        // Control-Command-K: Shift-Command-K is Device > Use Hardware Keyboard,
-        // which comes first in the menu bar and would take the key.
+        // Control-Command-K: Shift-Command-K is Use Hardware Keyboard in the
+        // Device menu, which comes first in the menu bar and would take the key.
         let keychainBrowser = makeItem(
             "Keychain Browser",
             action: #selector(openKeychain),
@@ -32,56 +32,52 @@ extension VPhoneMenuController {
         )
         keychainBrowser.isEnabled = false
         connectKeychainBrowserItem = keychainBrowser
-        menu.addItem(keychainBrowser)
+        return [fileBrowser, keychainBrowser]
+    }
 
-        menu.addItem(NSMenuItem.separator())
-
-        let settingsGet = makeItem(
+    private func buildPreferenceItems() -> [NSMenuItem?] {
+        let read = makeItem(
             "Preferences",
             action: #selector(readSetting),
             keyEquivalent: "p",
             modifiers: [.command, .shift],
             symbol: "gearshape",
         )
-        settingsGet.isEnabled = false
-        settingsGetItem = settingsGet
-        menu.addItem(settingsGet)
+        read.isEnabled = false
+        settingsGetItem = read
 
-        let settingsSet = makeItem("Write Preference…", action: #selector(writeSetting), symbol: "pencil")
-        settingsSet.isEnabled = false
-        settingsSetItem = settingsSet
-        menu.addItem(settingsSet)
+        let write = makeItem("Write Preference…", action: #selector(writeSetting), symbol: "pencil")
+        write.isEnabled = false
+        settingsSetItem = write
+        return [read, write]
+    }
 
-        menu.addItem(NSMenuItem.separator())
+    private func buildClipboardItems() -> [NSMenuItem?] {
+        let type = makeItem(
+            "Type ASCII from Mac Clipboard",
+            action: #selector(typeFromClipboard),
+            symbol: "keyboard",
+        )
+        guard guest.hasFullAgent else { return [type] }
 
-        let clipGet = makeItem(
+        let get = makeItem(
             "Guest Clipboard",
             action: #selector(getClipboard),
             keyEquivalent: "c",
             modifiers: [.command, .shift],
             symbol: "doc.on.clipboard",
         )
-        clipGet.isEnabled = false
-        clipboardGetItem = clipGet
-        menu.addItem(clipGet)
+        get.isEnabled = false
+        clipboardGetItem = get
 
-        let clipSet = makeItem(
+        let set = makeItem(
             "Set Clipboard Text…",
             action: #selector(setClipboardText),
             symbol: "character.cursor.ibeam",
         )
-        clipSet.isEnabled = false
-        clipboardSetItem = clipSet
-        menu.addItem(clipSet)
-
-        menu.addItem(makeItem(
-            "Type ASCII from Mac Clipboard",
-            action: #selector(typeFromClipboard),
-            symbol: "keyboard",
-        ))
-
-        item.submenu = menu
-        return item
+        set.isEnabled = false
+        clipboardSetItem = set
+        return [get, set, type]
     }
 
     func updateSettingsAvailability(available: Bool) {

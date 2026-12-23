@@ -215,8 +215,14 @@ The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP a
 > `system-launchdaemons-exp-visionos_nonfatal_services`. polarisd exits at once
 > on a VM ("Failed to register expert session"); with its panic-on-crash policy
 > intact, a freshly created visionOS 26.4 guest panicked at its first boot. The
-> patch keeps its identifier and stays off in every other preset; the UI
-> adapters stay opt-in. Details in `Research/Firmware/visionos_bringup.md`.
+> patch keeps its identifier and stays off in every other preset.
+> Details in `Research/Firmware/visionos_bringup.md`.
+
+> **visionOS preset: desktop on by default (2026-12-23, 3.3.2).** The preset also
+> turns on the display adapters and the desktop preferences (ForceNoBuddy and the
+> camera entry in PluginDenyList). Without them a new machine kept a black window.
+> No patch was added; `system-preferences-exp-visionos_skip_buddy` now also covers
+> PluginDenyList and visionOS 27.2.
 
 > **GLES signed depth clipping (2026-11-09).** `dyld-cfw-gles_depth_clip`
 > pairs GLES vertex-depth conversion with renderer viewport correction.
@@ -7008,6 +7014,10 @@ The host VM view now derives its input geometry from the active Duo viewport (`a
 > `isExternal` are removed. Before, `contextstored` aborted on every connection (iOS 27.2,
 > `Invalid parameter not satisfying: [identity isExternal]`). Same library and patch
 > (`system-springboard-cfw-fold_display`), no binary change, no change of a preset.
+>
+> The mirror on that display is shown on the Mac (it was black), upright and without remains of
+> an earlier picture beside it. backboardd shares the pages of the external display as it does the
+> inner panel's, and vphoned draws that layer instead of the display. Same library and patch.
 
 > **Duo: folds through SpringBoard, and DeviceHub follows them (2026-10-29 night, PR Lakr233/vphone-cli#774):** no binary change. vphoned's `display.posture` `position` asks SpringBoard to fold itself through `SBSDisplayToolService` (entitlement `com.apple.springboard.sbdisplay.service`) and then sets only the virtual hinge (`Research/vphoned_http_api.md`, "Device pose"). In `system-springboard-cfw-fold_display`, `libvphonefolddisplay.dylib` (1) re-reads the shared panel's owner on `-[SpringBoard displayContentModeCoordinator:handleSwapTransitionFromPrimaryWindowScene:toPrimaryWindowScene:withContinuationLockProvider:]` as well, because a continuous close swaps the primary content as it finishes and the panel kept showing the (black) inner display for 3 s; and (2) in backboardd keeps every clone on the panel: `-[CAWindowServerDisplay addClone:options:]` on the inner render display attaches the clone to display 1 instead, and `removeClone:` removes a clone from its real `cloneMaster` (CoreAnimation aborts otherwise). backboardd moves a mirror (DeviceHub's capture display, AirPlay, recording) to the display with the primary content, so open it carried the inner display upright, while DeviceHub draws an open Duo's stream as the inner panel's native portrait framebuffer and turned it a quarter more; the panel is that framebuffer. Row 26's `libdevicehubfix` gains a `CMDeviceStateManager` stand-in in dtdeviceinfod (`VPCMAngleManager.m`: `isAvailable`, `startUpdatesToQueue:withHandler:`, `stopUpdates`, real `CMDeviceStateEvent`s with A device orientation 1, B the hinge state from `VPhoneHingeLatest`, C 0, delivered at start and on change): Xcode 27.1's DeviceHub (CoreDevicePop plugins) draws a foldable from CoreDevice's device motion state (`streamdevicemotionstate`), which a guest's CoreMotion could not answer ("Pose monitoring failed … 1001"), so the device was always drawn closed. **Validated on iPhone19,4 27.1 (24A94425):** closed shows the folded device with the cover screen, open the opened device with the inner screen upright and filling the panel, following live folds; the VM window is unchanged. **Open:** at book DeviceHub draws the cover (it names the inner panel only from DisplayInfo's `active` integrated display, and reporting the inner display as integrated makes DeviceHub want a per-display stream the guest cannot supply); DeviceHub's own pose controls (vendor-defined HID) are not wired to the guest.
 
@@ -7662,7 +7672,7 @@ shipped presets and the no-plan path leave them disabled. See
   guest data effects; restoring device-tree bits alone is insufficient.
 - `system-vphoned-exp-ios16_touchscreen` registers a built-in HID touchscreen
   only when none exists. Since 3.0, vphoned registers the same touchscreen
-  on every iOS and iPadOS guest that has none (`vp_touchscreen_start`), because
+  on every iOS, iPadOS and visionOS guest that has none (`vp_touchscreen_start`), because
   vphone-hv gives them no touchscreen at all; the marker no longer changes
   whether it exists. With desktop startup selected, native backlight-state
   changes also publish the legacy HID factor. Real mouse swipes and clicks now
@@ -8029,13 +8039,20 @@ certification. See [the recipe, evidence and limitations](Firmware/visionos_brin
   in the existing VM. See [the environment follow-up](Firmware/visionos_environments.md)
   for ABI, request validation, reversal and runtime limits.
 - `system-preferences-exp-visionos_skip_buddy` supplies a System policy and a
-  one-shot UID 501 helper. It durably journals only mobile's original native
-  ForceNoBuddy Boolean/absence before applying it; opt-out restores that key.
+  one-shot UID 501 helper, which runs at every boot. It sets mobile's native
+  ForceNoBuddy and adds the headset camera plug-in to userexperiencemanagerd's
+  PluginDenyList, durably journals each original value or absence first and
+  reads the result back. When it changed one, it restarts userexperiencemanagerd
+  and SurfBoard, which had read the old value already; opt-out restores only these
+  keys. Gated to visionOS 26.4 or 27.2 on cloudOS 26.4 or 27.2.
 - `system-featureflags-exp-visionos_legacy_uxm` journals two UXM feature fields
   for a diagnostic legacy trial. Keep it off for native ClientSession users.
 
-All twelve choices are off in shipped presets. UI adapters are pinned to the
-26.4/26.4 pairing; the nonfatal policy is pinned to the 26.4 userland. GPU
+Since 3.3.2 the `visionos` preset turns on the virtual product, the UXM, HMD
+properties, presentable-owner and system-setter lookups, the windowless migration
+progress (27.2 only) and the desktop preferences, besides the nonfatal policy:
+without them a new machine shows a black window. The other choices are off in
+every shipped preset, and all are off in every other preset. GPU
 LC_BUILD_VERSION retargeting and the exact-pair OOL-port-array boot argument
 reuse the existing GPU install and boot-argument patch paths. No new kernel
 instruction patch is introduced.

@@ -175,6 +175,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
                 result == .failed ? run.failure?.message ?? run.kind.failure : run.outcome,
                 color: Self.color(of: result),
             )
+            message.isWarning = result == .warned
             // The log is that of the latest run, also of a cancelled one.
             if run === latest {
                 message.action = (title: String(localized: "Show…"), perform: { [model] in

@@ -25,6 +25,7 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
                 ? String(localized: "\(machines[0].name) Settings")
                 : String(localized: "Settings for \(machines.count) Machines"),
             width: VPhoneLaunchpadSheetSize.width,
+            keepsHeight: true,
         )
     }
 
@@ -35,14 +36,17 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
                 draft.page = VPhoneLaunchpadPreview.machineSettingsPage
             }
         #endif
-        install(content: makeContent(), actions: [
+        install(content: content, actions: [
             VPhoneButton(String(localized: "Cancel")) { [weak self] in self?.dismissSheet() }.asCancel(),
             saveButton,
         ])
-        observe { $0.updatePage() }
         observe { $0.updateGeneral() }
         observe { $0.updateNetwork() }
         if draft.isSingle {
+            observe { controller in
+                controller.segments.selected = controller.draft.page
+                controller.pages.selected = controller.draft.page
+            }
             observe { $0.updateAddress() }
             observe { $0.updateForwards() }
             observe { $0.updateNewForward() }
@@ -50,22 +54,16 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
         observe { $0.saveButton.isEnabled = $0.draft.canSave }
     }
 
-    private func makeContent() -> NSView {
+    private var content: NSView {
         let limit = VPhoneLaunchpadSheetSize.maximum - VPhoneLaunchpadSheetSize.chrome
-        // Several machines share only hardware, the network mode and
-        // startup, which fit on one page.
+        // Several machines share only hardware, the network mode and the
+        // guest's options, which fit on one page.
         guard draft.isSingle else {
-            return VPhoneFormView([hardwareSection, networkSection, startupSection, locationSection])
-                .fittingContent(limit: limit)
+            return VPhoneFormView([hardwareSection, networkSection, guestSection]).fittingContent(limit: limit)
         }
-        let form = VPhoneFormView([
-            hardwareSection, startupSection, locationSection,
-            networkSection, addressSection,
-            forwardsSection, noForwardsSection,
-        ])
         return VPhoneLaunchpadSheetPagesView(
-            pages,
-            over: form.fittingContent(limit: limit - VPhoneLaunchpadSheetSize.pages),
+            segments,
+            over: VPhoneFormView([pages]).fittingContent(limit: limit - VPhoneLaunchpadSheetSize.pages),
         )
     }
 
@@ -73,25 +71,17 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
 
     // MARK: - Pages
 
-    private lazy var pages = VPhoneSegments<Page>([
+    private lazy var segments = VPhoneSegments<Page>([
         (.general, String(localized: "General")),
         (.network, String(localized: "Network")),
         (.forwards, String(localized: "Port Forwarding")),
     ]) { [draft] in draft.page = $0 }
 
-    private func updatePage() {
-        pages.selected = draft.page
-        for section in [hardwareSection, startupSection, locationSection] {
-            section.isHidden = !draft.shows(.general)
-        }
-        networkSection.isHidden = !draft.shows(.network)
-        guard draft.isSingle else { return }
-        addressSection.isHidden = !draft.shows(.network)
-        // The page stays when the mode cannot forward, so the segments do not
-        // change under the pointer; it says why it is empty instead.
-        forwardsSection.isHidden = !draft.shows(.forwards) || !draft.forwardsSupported
-        noForwardsSection.isHidden = !draft.shows(.forwards) || draft.forwardsSupported
-    }
+    private lazy var pages = VPhoneFormPagesView<Page>([
+        (.general, [hardwareSection, guestSection]),
+        (.network, [networkSection, addressSection]),
+        (.forwards, [forwardsSection, newForwardSection]),
+    ], selected: draft.page)
 
     /// A row with a control VoiceOver calls by the row's title.
     private func row(_ title: String, _ control: NSView) -> VPhoneFormRow {
@@ -114,24 +104,27 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
 
     private lazy var cpuRow = VPhoneFormRow.stepper("", cpuStepper)
     private lazy var memoryRow = VPhoneFormRow.stepper("", memoryStepper)
-    private lazy var hardwareSection = VPhoneFormSection(String(localized: "Hardware"), [cpuRow, memoryRow])
-
-    private lazy var startupSection = VPhoneFormSection(
-        String(localized: "Startup"),
-        footer: String(localized: "Each time the guest starts, its screen is turned on and the Lock Screen dismissed."),
-        [VPhoneFormRow.toggle(
-            String(localized: "Unlock at startup"),
-            VPhoneSwitch(isOn: draft.unlocksAtStartup) { [draft] in draft.set(\.unlocksAtStartup, to: $0, .unlock) },
-        )],
+    private lazy var hardwareSection = VPhoneFormSection(
+        String(localized: "Hardware"),
+        footer: draft.isSingle ? nil : String(localized: "Only the settings you change are applied to each machine."),
+        [cpuRow, memoryRow],
     )
 
-    private lazy var locationSection = VPhoneFormSection(
-        String(localized: "Location"),
-        footer: String(localized: "While the machine runs, the guest gets this Mac's location as a simulated location. macOS asks for permission the first time. Apps in the guest also need Location Services turned on in the guest's Settings."),
-        [VPhoneFormRow.toggle(
-            String(localized: "Sync this Mac's location"),
-            VPhoneSwitch(isOn: draft.syncsHostLocation) { [draft] in draft.set(\.syncsHostLocation, to: $0, .location) },
-        )],
+    private lazy var guestSection = VPhoneFormSection(
+        String(localized: "Guest"),
+        footer: String(localized: "To use the location, apps in the guest also need Location Services turned on there."),
+        [
+            VPhoneFormRow.toggle(
+                String(localized: "Unlock at startup"),
+                VPhoneSwitch(isOn: draft.unlocksAtStartup) { [draft] in draft.set(\.unlocksAtStartup, to: $0, .unlock) },
+                help: String(localized: "Each time the guest starts, its screen is turned on and the Lock Screen dismissed."),
+            ),
+            VPhoneFormRow.toggle(
+                String(localized: "Sync this Mac's location"),
+                VPhoneSwitch(isOn: draft.syncsHostLocation) { [draft] in draft.set(\.syncsHostLocation, to: $0, .location) },
+                help: String(localized: "While the machine runs, the guest gets this Mac's location as a simulated location. macOS asks for permission the first time. Apps in the guest also need Location Services turned on in the guest's Settings."),
+            ),
+        ],
     )
 
     private func updateGeneral() {
@@ -145,6 +138,7 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
 
     private lazy var networkSection = VPhoneFormSection(
         draft.isSingle ? nil : String(localized: "Network"),
+        footerLines: 2,
         [row(
             String(localized: "Mode"),
             VPhonePopUp(
@@ -159,14 +153,14 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
     )
 
     private func updateNetwork() {
-        var notes = [VPhoneLaunchpadNewMachineAdvancedView.networkDescription(draft.network)]
-        if draft.dropsForwards {
-            notes.append(String(localized: "This mode cannot forward ports, so saving removes the port forwards."))
-        }
-        if draft.machines.count > 1 {
-            notes.append(String(localized: "Only the settings you change are applied to each machine."))
-        }
-        networkSection.footer = notes.joined(separator: "\n")
+        networkSection.footer = VPhoneLaunchpadNewMachineAdvancedView.networkDescription(draft.network)
+        networkSection.message = draft.dropsForwards ? droppedForwards : nil
+    }
+
+    private var droppedForwards: VPhoneFormMessage {
+        .warning(
+            String(localized: "This mode cannot forward ports, so saving removes the port forwards."),
+        )
     }
 
     // MARK: - Address
@@ -234,26 +228,23 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
 
     private lazy var addressSection = VPhoneFormSection(
         String(localized: "Address"),
+        footerLines: 1,
         [configurationRow] + manualRows + [macRow, macNameRow, localHostNameRow],
     )
 
     private func updateAddress() {
         let hasNetwork = draft.network != "none"
         for row in [configurationRow, macRow, macNameRow] {
-            row.isHidden = !hasNetwork
+            row.isEnabled = hasNetwork
         }
         for row in manualRows {
-            row.isHidden = !hasNetwork || !draft.manualAddress
+            row.isEnabled = hasNetwork && draft.manualAddress
         }
         macField.text = draft.macAddress
-        addressSection.footer = switch draft.network {
-        case "nat":
-            String(localized: "The machine's own network hands this address to the guest. Any private subnet works.")
-        case "tunnel":
-            String(localized: "The tunnel hands this address to the guest itself.")
-        default:
-            nil
-        }
+        // The machine's own network hands it out, not the one the Mac is on.
+        addressSection.footer = draft.network == "nat" && draft.manualAddress
+            ? String(localized: "Any private subnet works.")
+            : nil
     }
 
     /// A title and a field that takes the rest of the row, so a click anywhere
@@ -299,16 +290,18 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
         VPhoneSwitch(isOn: draft.newOnAllAddresses) { [draft] in draft.newOnAllAddresses = $0 },
     )
 
-    private lazy var forwardsSection = VPhoneFormSection(
-        [newForwardRow, allAddressesRow],
-        footer: String(localized: "A forwarded port listens on this Mac only, unless it is reachable from other devices."),
-    )
+    private lazy var newForwardSection = VPhoneFormSection([newForwardRow, allAddressesRow], footerLines: 2)
 
-    private lazy var noForwardsLabel = VPhoneLabel.wrapping("", .secondary)
-    private lazy var noForwardsSection = VPhoneFormSection([VPhoneFormRow(content: noForwardsLabel)])
+    private let forwardList = VPhoneFormListView(visibleRows: 5, empty: String(localized: "No Port Forwards"))
+    private lazy var forwardsSection = VPhoneFormSection([forwardList])
+
+    private var listsForwards = false
 
     private func updateForwards() {
-        let rows = draft.forwards.map { [draft] forward in
+        let hadRows = forwardList.rows.count
+        let isFirst = !listsForwards
+        listsForwards = true
+        forwardList.rows = draft.forwards.map { [draft] forward in
             VPhoneFormRow(
                 VPhoneLaunchpadMachineSettingsDraft.forwardLabel(forward),
                 VPhoneButton(
@@ -318,27 +311,25 @@ final class VPhoneLaunchpadMachineSettingsController: VPhoneSheetController {
                 ) { draft.removeForward(forward) },
             )
         }
-        setForwardRows(rows + [newForwardRow, allAddressesRow])
-    }
-
-    /// New rows take every row out of the window for a moment, and the
-    /// keyboard from a port being typed; this gives it back.
-    private func setForwardRows(_ rows: [NSView]) {
-        let field = [hostPortField, guestPortField].first { $0.currentEditor() != nil }
-        let selection = field?.currentEditor()?.selectedRange
-        forwardsSection.rows = rows
-        if let field, view.window?.makeFirstResponder(field) == true, let selection {
-            field.currentEditor()?.selectedRange = selection
+        // An added one is the last, which may be out of sight.
+        if !isFirst, forwardList.rows.count > hadRows, let added = forwardList.rows.last {
+            forwardList.reveal(added)
         }
     }
 
     private func updateNewForward() {
+        // The page says why it is off when the mode cannot forward.
+        let isSupported = draft.forwardsSupported
+        for row in [newForwardRow, allAddressesRow] {
+            row.isEnabled = isSupported
+        }
         hostPortField.text = draft.newHostPort
         guestPortField.text = draft.newGuestPort
-        addForwardButton.isEnabled = draft.newForward != nil
-        noForwardsLabel.text = draft.dropsForwards
-            ? String(localized: "This mode cannot forward ports, so saving removes the port forwards.")
+        addForwardButton.isEnabled = isSupported && draft.newForward != nil
+        newForwardSection.footer = isSupported
+            ? String(localized: "Off, only this Mac can reach the port; on, every device on its network can.")
             : String(localized: "Port forwarding needs NAT or Tunnel. Change the mode in Network.")
+        newForwardSection.message = draft.dropsForwards ? droppedForwards : nil
     }
 
     // MARK: - Save
@@ -456,12 +447,6 @@ private final class VPhoneLaunchpadMachineSettingsDraft {
         machines.count == 1
     }
 
-    /// Whether the settings of `page` are on screen; several machines have
-    /// theirs on one.
-    func shows(_ page: Page) -> Bool {
-        !isSingle || self.page == page
-    }
-
     var forwardsSupported: Bool {
         network == "nat" || network == "tunnel"
     }
@@ -479,7 +464,13 @@ private final class VPhoneLaunchpadMachineSettingsDraft {
     }
 
     var canSave: Bool {
-        !edited.isEmpty && !(manualAddress && address.trimmingCharacters(in: .whitespaces).isEmpty)
+        !edited.isEmpty && !lacksAddress
+    }
+
+    /// Manually is chosen and nothing entered. Without a network there is no
+    /// address to enter, and the one the machine has stays.
+    private var lacksAddress: Bool {
+        network != "none" && manualAddress && address.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// The mDNS name the machine has, or the one `--mdns on` would give it:
@@ -522,12 +513,13 @@ private final class VPhoneLaunchpadMachineSettingsDraft {
     var networkArguments: [String] {
         guard isSingle else { return [] }
         var arguments: [String] = []
-        if edited.contains(.address) {
+        let trimmedAddress = address.trimmingCharacters(in: .whitespaces)
+        if edited.contains(.address), !manualAddress || !trimmedAddress.isEmpty {
             if manualAddress {
                 let trimmedGateway = gateway.trimmingCharacters(in: .whitespaces)
                 let trimmedDNS = dns.replacingOccurrences(of: " ", with: "")
                 arguments += [
-                    "--ip", address.trimmingCharacters(in: .whitespaces),
+                    "--ip", trimmedAddress,
                     "--gateway", trimmedGateway.isEmpty ? "auto" : trimmedGateway,
                     "--dns", trimmedDNS.isEmpty ? "auto" : trimmedDNS,
                 ]

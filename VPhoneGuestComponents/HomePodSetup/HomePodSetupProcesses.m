@@ -94,7 +94,7 @@ BOOL VPHomePodRestartProcesses(VPHomePodSetupProcessAPI api, uid_t user, NSArray
                                NSUInteger *signaled, NSError **error) {
     if (signaled) *signaled = 0;
     if (user != 501 || !api.listPIDs || !api.processPath || !api.signalProcess || !executables.count) {
-        return VPProcessError(error, @"Restarting AirPlay requires mobile and the native process APIs.");
+        return VPProcessError(error, @"Restarting processes requires mobile and the native process APIs.");
     }
     NSArray<NSNumber *> *pids = VPOwnedProcesses(api, user, executables, error);
     if (!pids) return NO;
@@ -105,7 +105,7 @@ BOOL VPHomePodRestartProcesses(VPHomePodSetupProcessAPI api, uid_t user, NSArray
         if (length <= 0 || (size_t)length >= sizeof(path) || !VPPathMatches(path, executables)) continue;
         if (api.signalProcess(pid.intValue, SIGTERM) != 0) {
             if (errno == ESRCH) continue;
-            return VPProcessError(error, @"Could not restart an AirPlay daemon.");
+            return VPProcessError(error, @"Could not restart a process.");
         }
         if (signaled) *signaled += 1;
     }

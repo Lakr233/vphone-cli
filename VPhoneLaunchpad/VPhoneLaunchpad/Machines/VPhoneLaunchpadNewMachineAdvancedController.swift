@@ -12,7 +12,7 @@ final class VPhoneLaunchpadNewMachineAdvancedController: VPhoneSheetController {
 
     init(form: VPhoneLaunchpadNewMachineForm) {
         self.form = form
-        super.init(title: String(localized: "Advanced Options"), width: VPhoneLaunchpadSheetSize.width)
+        super.init(title: String(localized: "Advanced Options"), width: VPhoneLaunchpadSheetSize.width, keepsHeight: true)
     }
 
     private lazy var segments = VPhoneSegments<Page>([

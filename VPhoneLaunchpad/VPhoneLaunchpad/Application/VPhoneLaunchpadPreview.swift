@@ -500,9 +500,9 @@
             let json = """
             {"activePreset":"\(active)","blockedPatches":\(blocked),"allowedPatches":[],\(records)
              "presets":[
-               {"identifier":"standard","title":"Standard","summary":"The patches every vphone VM needs to boot custom firmware, with a working display and camera.","patchSets":[]},
-               {"identifier":"experimental","title":"Experimental","summary":"Every patch this bundle declares, including the Frida Stalker relaxations.","patchSets":[]},
-               {"identifier":"minimal","title":"Minimal","summary":"A stock boot chain, kernel and TXM.","patchSets":[]}
+               {"identifier":"standard","title":"Standard","summary":"The patches every vphone VM needs to boot custom firmware, with a working display and camera.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.guest.system"]},
+               {"identifier":"experimental","title":"Experimental","summary":"Every patch this bundle declares, including the Frida Stalker relaxations.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.kernel.frida","com.vphone.patchset.guest.system"]},
+               {"identifier":"minimal","title":"Minimal","summary":"A stock boot chain, kernel and TXM.","patchSets":["com.vphone.patchset.bootchain","com.vphone.patchset.kernel.base","com.vphone.patchset.restore.image","com.vphone.patchset.guest.system"]}
              ],
              "features":[
                {"identifier":"userspace-debugging","title":"Userspace debugging","summary":"Binary patches to the kernel and TXM, and a re-signed debugserver, so it attaches to any process in the guest, Apple's daemons and platform binaries included. Developer Mode alone debugs only apps that allow it.","patches":["filesystem-exp-debugserver","kernel-cfw-debugger"],"available":\(minimal)},
