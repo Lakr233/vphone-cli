@@ -19,9 +19,10 @@ shadow. The CPU that made the call finds nothing left to change when it returns.
 So each CPU has one word, `g_tlbi_owed`, that says what it has changed in the shadow
 and not yet flushed on every CPU: nothing, one page, or everything. `shadow_on_change`
 sets it under the shadow lock, before another CPU can see the new entry. A second page
-makes it "everything". `vphone_hv_tlbi_settle` clears it after the CPU's own flush is
-done: after `hv_vcpu_invalidate_tlb` on macOS 27, and when the guest stub that runs the
-`TLBI` comes back with `HVC #0x5057` on older hosts.
+makes it "everything", and so does a table or block entry that changed: all pages below it
+left the shadow, and other CPUs may be in calls for any of them. `vphone_hv_tlbi_settle`
+clears it after the CPU's own flush is done: after `hv_vcpu_invalidate_tlb` on macOS 27, and
+when the guest stub that runs the `TLBI` comes back with `HVC #0x5057` on older hosts.
 
 ## Who flushes at the return from a call
 
@@ -29,6 +30,7 @@ done: after `hv_vcpu_invalidate_tlb` on macOS 27, and when the guest stub that r
 | --- | --- | --- |
 | One page, or a range of pages | Flushes the page, or the whole range by ASID or completely | Takes over each debt that is one of its pages or "everything" |
 | Scattered pages | Page by page as above | Page by page as above |
+| One page or a range, but a table on the way has changed | Flushes completely | As for pages |
 | A table, a whole root, nested tables, a shared region | Flushes completely, or by ASID | The same, always |
 | Retype of a page | Flushes completely | Takes over every debt |
 
@@ -52,9 +54,12 @@ In 3.3.0 to 3.3.2 every return took over every debt, whatever pages its call was
    a peer had already carried the change. A Mac without a hypervisor has it inside the SPTM
    call.
 3. A debt is visible before the shadow lock is released, so a CPU that finds an entry up
-   to date also sees the debt for it, or the flush is already done. This holds for pages, not
-   for tables: a CPU that carries a table that is gone owes only the pages it was looking
-   for. That is why a call for a table always flushes by itself.
+   to date also sees the debt for it, or the flush is already done. The debt covers all that
+   the CPU took out of the shadow, and the CPU's own flush covers the whole debt before it is
+   cleared. Up to 3.3.2 neither held for tables: a CPU that carried a removed table owed, and
+   in a call for one page also flushed, only the page it was looking for. A call for another
+   page of the table then returned without its flush. The sources of XNU for iOS 17 and 18 do
+   not rule that order out, those for iOS 26 do.
 4. The page of a debt has no ASID, and its flush covers all of them (`VAAE1IS`).
 5. A flush of a range by ASID covers a page of that range that another CPU carried,
    because the call and the debt are about the same address space.

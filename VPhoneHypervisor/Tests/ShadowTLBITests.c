@@ -633,7 +633,7 @@ static void test_apply_published_range_nl3_overflow_bumps_shared_l2_gen(uint8_t 
     vphone_shadow_get_stats(sh, NULL, NULL, NULL, NULL, NULL, &tlbis_before, NULL);
 
     bool pub_tlbi = false;
-    assert(!vphone_shadow_apply_published_range(sh, l1_unshadowed, va, 1U, 0ULL, ~0ULL, &pub_tlbi, NULL));
+    assert(!vphone_shadow_apply_published_range(sh, l1_unshadowed, va, 1U, 0ULL, ~0ULL, &pub_tlbi, NULL, NULL));
     assert(pub_tlbi);
     vphone_shadow_get_stats(sh, NULL, NULL, NULL, NULL, NULL, &tlbis_after, NULL);
     assert(tlbis_after == tlbis_before + 1ULL);
@@ -665,7 +665,7 @@ static void *shadow_mt_worker(void *p) {
         write_guest_pte(a->ram, a->l3_pa, slot, (iter & 1U) ? make_leaf_pte(data_pa, 7U) : 0ULL);
         bool tlbi = false;
         uint64_t agen = 0ULL;
-        assert(vphone_shadow_apply_published_range(a->sh, a->l1_pa, va, 1U, ~0ULL, ~0ULL, &tlbi, &agen));
+        assert(vphone_shadow_apply_published_range(a->sh, a->l1_pa, va, 1U, ~0ULL, ~0ULL, &tlbi, NULL, &agen));
         assert(vphone_shadow_sync_va(a->sh, a->l1_pa, va, k_sprr0_rw, k_sprr1, &tlbi));
         uint64_t sr = vphone_shadow_sync_full_coherent(a->sh, a->l1_pa, k_sprr0_rw, k_sprr1,
                                                        1ULL, 1ULL, 1ULL, 1ULL, &tlbi);
@@ -751,7 +751,7 @@ static void test_atomic_quiescent_tags_and_shared_unmapped_skip(uint8_t *ram, vp
     write_guest_pte(ram, shared_l3, 0U, make_leaf_pte(data_p1, 7U));
     bool sh_tlbi = false;
     uint64_t span_start = (5ULL << 36) - VPHONE_PAGE_SZ;
-    assert(vphone_shadow_apply_shared_range(sh, shared_l1, span_start, 2U, ~0ULL, ~0ULL, &sh_tlbi, NULL));
+    assert(vphone_shadow_apply_shared_range(sh, shared_l1, span_start, 2U, ~0ULL, ~0ULL, &sh_tlbi, NULL, NULL));
 
     /* Verify that non-quiescent pre-walk state (rp != rd) prevents stamping tag_valid,
      * and that pre-walk epochs are returned rather than post-walk epochs. */
@@ -1040,9 +1040,9 @@ static void test_debts_of_two_cpus_and_a_table(uint8_t *ram, vphone_shadow_t *sh
 /* Uses up one bank of shadow pages, so that the other one takes over. */
 static void switch_shadow_bank(vphone_shadow_t *sh) {
     uint64_t gen = vphone_shadow_arena_gen(sh);
-    for (uint64_t perms = 0; perms < 0x100ULL && vphone_shadow_arena_gen(sh) == gen; perms++)
+    for (uint64_t perms = 0; perms < 0x10000ULL && vphone_shadow_arena_gen(sh) == gen; perms++)
         for (uint64_t root = 0; root < k_dram_size && vphone_shadow_arena_gen(sh) == gen; root += VPHONE_PAGE_SZ)
-            (void)vphone_shadow_sync_full(sh, k_dram_base + root, (k_sprr0_rw & ~0xffULL) | perms, k_sprr1, NULL);
+            (void)vphone_shadow_sync_full(sh, k_dram_base + root, (k_sprr0_rw & ~0xffffULL) | perms, k_sprr1, NULL);
     assert(vphone_shadow_arena_gen(sh) != gen);
 }
 
@@ -1083,6 +1083,77 @@ static void test_change_found_by_draining_is_flushed_everywhere(uint8_t *ram, vp
     vphone_hv_t_cpu = saved_cpu;
 }
 
+/* Whether a flush of `kind` (for one page: `flushed`) drops the translation of `va` in the running address space. */
+static bool flush_covers(uint8_t kind, uint64_t flushed, uint64_t va, bool shared) {
+    return kind == TLBI_ALL_IS || (kind == TLBI_ASID_IS && !shared) || (kind == TLBI_VAA_IS && flushed == va);
+}
+
+/* A table that leaves the shadow takes all its pages along, not only the one that the CPU was looking for.
+ * CPU 0 is in a call that took `page` away when CPU 1 carries the removal of the whole table and stops before
+ * its flush: with a call for the table, with a call for another page of it, or by draining the ring. */
+static void test_removed_table_owes_all_its_pages(uint8_t *ram, vphone_shadow_t *sh) {
+    vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
+    uint64_t l1 = k_dram_base + 0x360000ULL, l2 = k_dram_base + 0x364000ULL, l3 = k_dram_base + 0x368000ULL;
+    uint64_t data_p = k_dram_base + 0x36c000ULL, page = 5ULL * VPHONE_PAGE_SZ, other = 9ULL * VPHONE_PAGE_SZ;
+    write_guest_pte(ram, l1, 0U, l2 | 3ULL);
+    vphone_hv_ap_cpu_t *cpu0 = running_cpu(0U, sh, l1), *cpu1 = running_cpu(1U, sh, l1);
+    enum { TABLE_CALL, PAGE_CALL, DRAIN, NWAYS };
+    uint32_t missed = 0U;
+
+    for (uint32_t shared = 0U; shared < 2U; shared++) {
+        atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(l1)], (uint_fast8_t)shared);
+        for (uint32_t way = TABLE_CALL; way < NWAYS; way++) {
+            write_guest_pte(ram, l2, 0U, l3 | 3ULL);
+            write_guest_pte(ram, l3, 5U, make_leaf_pte(data_p, 7U));
+            write_guest_pte(ram, l3, 9U, make_leaf_pte(data_p, 7U));
+            bool ft = false, kb = false;
+            uint64_t kl1 = 0ULL, tva = 0ULL, from = atomic_load(&vphone_hv_g_va_seq);
+            uint8_t tk = TLBI_NONE;
+            vphone_hv_t_cpu = cpu1;
+            if (way == DRAIN) {
+                vphone_hv_publish_user_range(l1, other, 1U, l1, &kl1, &kb, &tk, &tva);
+                switch_shadow_bank(sh);
+            }
+            vphone_shadow_bump_l3_dirty_gen();
+            atomic_fetch_add(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(l1)], 1ULL);
+            assert(vphone_hv_sync_cpu_shadow_full(cpu1, l1, &ft) != 0ULL);
+            vphone_hv_t_cpu = cpu0;
+            assert(vphone_hv_sync_cpu_shadow_full(cpu0, l1, &ft) != 0ULL);
+            vphone_hv_tlbi_settle(0U);
+            vphone_hv_tlbi_settle(1U);
+
+            write_guest_pte(ram, l3, 5U, 0ULL);
+            write_guest_pte(ram, l2, 0U, 0ULL);
+            vphone_hv_t_cpu = cpu1;
+            tk = TLBI_NONE; tva = 0ULL;
+            if (way == DRAIN)
+                assert(vphone_hv_drain_va_ring_for_root(cpu1, l1, from, from + 1ULL, &tk, &tva));
+            else
+                vphone_hv_publish_user_range(l1, way == TABLE_CALL ? 0ULL : other,
+                                             1U | (way == TABLE_CALL ? VPHONE_VA_RING_TABLE_OP : 0U), l1, &kl1, &kb, &tk, &tva);
+            /* What CPU 1 flushes before its debt is settled. */
+            uint8_t peer_tk = tk;
+            uint64_t peer_tva = tva;
+
+            /* CPU 0 finds nothing left to change, so it has to do the flush for its page. */
+            vphone_hv_t_cpu = cpu0;
+            tk = TLBI_NONE; tva = 0ULL;
+            vphone_hv_publish_user_range(l1, page, 1U, l1, &kl1, &kb, &tk, &tva);
+            bool own_ok = flush_covers(tk, tva, page, shared != 0U);
+            bool peer_ok = way == TABLE_CALL ? flush_covers(peer_tk, peer_tva, page, shared != 0U) : peer_tk == TLBI_ALL_IS;
+            if (!own_ok || !peer_ok)
+                printf("shared %u way %u: the call flushes %u (%s), the peer %u (%s)\n", shared, way, tk,
+                       own_ok ? "covers the page" : "MISSES IT", peer_tk, peer_ok ? "covers the page" : "MISSES IT");
+            missed += !own_ok + !peer_ok;
+            vphone_hv_tlbi_settle(0U);
+            vphone_hv_tlbi_settle(1U);
+        }
+    }
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(l1)], 0U);
+    vphone_hv_t_cpu = saved_cpu;
+    assert(missed == 0U);
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     uint8_t *ram = calloc(1U, (size_t)k_dram_size);
@@ -1110,6 +1181,7 @@ int main(void) {
     test_call_flushes_every_page_it_took_away(ram, sh);
     test_debts_of_two_cpus_and_a_table(ram, sh);
     test_change_found_by_draining_is_flushed_everywhere(ram, sh);
+    test_removed_table_owes_all_its_pages(ram, sh);
 
     vphone_shadow_destroy(sh);
     free(ram);

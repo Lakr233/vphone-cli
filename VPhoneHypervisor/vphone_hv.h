@@ -244,15 +244,16 @@ bool     vphone_shadow_resync_root_variants(vphone_shadow_t *sh, uint64_t guest_
 bool     vphone_shadow_sync_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va,
                                uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
 bool     vphone_shadow_sync_range(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t start_va,
-                                  uint32_t npages, uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
+                                  uint32_t npages, uint64_t sprr_el0, uint64_t sprr_el1,
+                                  bool *out_tlbi, bool *out_tables);
 bool     vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                              uint64_t start_va, uint32_t npages,
                                              uint64_t prev_rv, uint64_t new_rv,
-                                             bool *out_tlbi, uint64_t *out_agen);
+                                             bool *out_tlbi, bool *out_tables, uint64_t *out_agen);
 bool     vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                           uint64_t start_va, uint32_t npages,
                                           uint64_t prev_sv, uint64_t new_sv,
-                                          bool *out_tlbi, uint64_t *out_agen);
+                                          bool *out_tlbi, bool *out_tables, uint64_t *out_agen);
 bool     vphone_shadow_copy_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va, uint64_t pa);
 bool     vphone_shadow_copy_x1_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va, uint64_t pa,
                                     uint32_t fault_word_idx, bool also_sprr_scxtnum0);

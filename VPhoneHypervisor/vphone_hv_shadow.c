@@ -454,11 +454,21 @@ void vphone_shadow_set_change_cb(vphone_shadow_t *sh, void (*cb)(uint64_t va, ui
 
 /* A valid entry was changed or removed, so a TLB may hold the old translation: tell the host before
  * the lock is released. Whoever takes the lock next finds the entry already up to date and could not
- * know otherwise. `npages` 0 stands for everything. */
+ * know otherwise. `npages` 0 stands for everything: a table that left the shadow took all its pages along,
+ * and other CPUs may be in calls for any of them, so it counts as everything too. */
 static inline void note_change(vphone_shadow_t *sh, uint64_t va, uint32_t npages) {
     atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
     vphone_shadow_change_fn cb = atomic_load_explicit(&sh->on_change, memory_order_acquire);
     if (cb) cb(va, npages);
+}
+
+/* What a call for a range changed: `pages`, entries of its own pages, and `tables`, a table or block on the way. */
+static inline void note_range_change(vphone_shadow_t *sh, uint64_t va, uint32_t npages, bool pages, bool tables,
+                                     bool *out_tlbi, bool *out_tables) {
+    if (tables) note_change(sh, 0ULL, 0U);
+    else if (pages) note_change(sh, va, npages ? npages : 1U);
+    if (out_tlbi) *out_tlbi = pages || tables;
+    if (out_tables) *out_tables = tables;
 }
 
 static bool find_or_alloc(vphone_shadow_t *sh, uint64_t gpa, uint64_t sprr0, uint64_t sprr1,
@@ -958,11 +968,11 @@ static void sync_l2_va_variant(vphone_shadow_t *sh, uint64_t g_l2, uint32_t sh_l
 
 static bool sync_range_variants_locked(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                        const uint32_t *l1_vars, uint32_t nl1,
-                                       uint64_t start_va, uint32_t npages, bool *out_tlbi) {
+                                       uint64_t start_va, uint32_t npages, bool *out_tlbi, bool *out_tables) {
     const uint64_t *g1 = guest_u64(sh, guest_l1_pa);
     uint64_t cur_va = start_va & ~(VPHONE_PAGE_SZ - 1ULL);
     uint32_t rem = npages ? npages : 1U;
-    bool tlbi = false, reset = false;
+    bool tlbi = false, tables = false, reset = false;
 
     while (rem > 0U && !reset) {
         uint32_t i1 = (uint32_t)((cur_va >> 36) & 0x7ffULL);
@@ -976,7 +986,7 @@ static bool sync_range_variants_locked(vphone_shadow_t *sh, uint64_t guest_l1_pa
             uint32_t sh_l1 = l1_vars[v], sh_l2 = 0;
             uint64_t cgpa = 0;
             if (link_child(sh, sh_l1, i1, e1, sh->meta[sh_l1].sprr0, sh->meta[sh_l1].sprr1,
-                           2U, &cgpa, &sh_l2, &tlbi, &reset)) {
+                           2U, &cgpa, &sh_l2, &tables, &reset)) {
                 g_l2 = cgpa;
                 has_l2 = true;
             }
@@ -991,7 +1001,7 @@ static bool sync_range_variants_locked(vphone_shadow_t *sh, uint64_t guest_l1_pa
 
         uint64_t e2 = guest_u64(sh, g_l2)[i2], seq = ++sh->sync_seq;
         for (uint32_t v = 0; v < nl2 && !reset; v++) {
-            sync_l2_va_variant(sh, g_l2, l2_vars[v], e2, i2, seq, &tlbi, &reset);
+            sync_l2_va_variant(sh, g_l2, l2_vars[v], e2, i2, seq, &tables, &reset);
         }
         if (reset) break;
 
@@ -1011,11 +1021,10 @@ static bool sync_range_variants_locked(vphone_shadow_t *sh, uint64_t guest_l1_pa
         rem -= span;
     }
 
-    if (reset) { vphone_shadow_bump_l3_dirty_gen(); vphone_shadow_bump_shared_l2_gen(); if (out_tlbi) *out_tlbi = true; note_change(sh, 0ULL, 0U); return false; }
+    if (reset) { vphone_shadow_bump_l3_dirty_gen(); vphone_shadow_bump_shared_l2_gen(); if (out_tlbi) *out_tlbi = true; if (out_tables) *out_tables = true; note_change(sh, 0ULL, 0U); return false; }
     __asm__ volatile("dsb ishst" ::: "memory");
     atomic_fetch_add_explicit(&sh->va_syncs, 1ULL, memory_order_relaxed);
-    if (tlbi) note_change(sh, start_va, npages ? npages : 1U);
-    if (out_tlbi) *out_tlbi = tlbi;
+    note_range_change(sh, start_va, npages, tlbi, tables, out_tlbi, out_tables);
     return true;
 }
 
@@ -1111,7 +1120,7 @@ static bool try_sync_existing_l3_range_rdlocked(vphone_shadow_t *sh, uint64_t gu
 }
 
 static bool sync_range_locked(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t start_va,
-                              uint32_t npages, uint64_t sprr0, uint64_t sprr1, bool *out_tlbi) {
+                              uint32_t npages, uint64_t sprr0, uint64_t sprr1, bool *out_tlbi, bool *out_tables) {
     uint32_t caller_l1 = 0;
     if (!find_or_alloc(sh, guest_l1_pa, sprr0, sprr1, 1U, false, &caller_l1, NULL) ||
         !sh->meta[caller_l1].initialized)
@@ -1121,14 +1130,15 @@ static bool sync_range_locked(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_
     uint32_t nl1 = collect_gpa_variants(sh, guest_l1_pa, 1U, true, l1_vars, SHADOW_MAX_VARS);
     if (nl1 == 0U || nl1 > SHADOW_MAX_VARS) return false;
     for (uint32_t v = 0; v < nl1; v++) sh->meta[l1_vars[v]].tag_valid = 0U;
-    return sync_range_variants_locked(sh, guest_l1_pa, l1_vars, nl1, start_va, npages, out_tlbi);
+    return sync_range_variants_locked(sh, guest_l1_pa, l1_vars, nl1, start_va, npages, out_tlbi, out_tables);
 }
 
 bool vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                          uint64_t start_va, uint32_t npages,
                                          uint64_t prev_rv, uint64_t new_rv,
-                                         bool *out_tlbi, uint64_t *out_agen) {
+                                         bool *out_tlbi, bool *out_tables, uint64_t *out_agen) {
     if (!sh || !valid_pa(sh, guest_l1_pa)) return false;
+    if (out_tables) *out_tables = false;
 
     /* Concurrent read-lock fast path: multiple vCPUs faulting on existing L3 tables proceed in parallel. */
     pthread_rwlock_rdlock(&sh->rwlock);
@@ -1210,7 +1220,7 @@ bool vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_
         pthread_rwlock_unlock(&sh->rwlock);
         return true;
     }
-    bool ok = sync_range_variants_locked(sh, guest_l1_pa, l1_vars, nl1, start_va, npages, out_tlbi);
+    bool ok = sync_range_variants_locked(sh, guest_l1_pa, l1_vars, nl1, start_va, npages, out_tlbi, out_tables);
     if (ok) {
         uint32_t eidx = shadow_epoch_idx(guest_l1_pa);
         uint64_t seq_prev = atomic_fetch_add_explicit(&sh->root_va_applied[eidx], 1ULL, memory_order_acq_rel);
@@ -1229,8 +1239,9 @@ bool vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_
 bool vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                       uint64_t start_va, uint32_t npages,
                                       uint64_t prev_sv, uint64_t new_sv,
-                                      bool *out_tlbi, uint64_t *out_agen) {
+                                      bool *out_tlbi, bool *out_tables, uint64_t *out_agen) {
     if (!sh || !valid_pa(sh, guest_l1_pa)) return false;
+    if (out_tables) *out_tables = false;
     pthread_rwlock_wrlock(&sh->rwlock);
     uint32_t l1_vars[SHADOW_MAX_VARS];
     uint32_t nl1 = collect_gpa_variants(sh, guest_l1_pa, 1U, true, l1_vars, SHADOW_MAX_VARS);
@@ -1246,7 +1257,7 @@ bool vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
     const uint64_t *g1 = guest_u64(sh, guest_l1_pa);
     uint64_t cur_va = start_va & ~(VPHONE_PAGE_SZ - 1ULL);
     uint32_t rem = npages ? npages : 1U, first_i1 = (uint32_t)((cur_va >> 36) & 0x7ffULL), last_i1 = first_i1;
-    bool tlbi = false, reset = false;
+    bool tlbi = false, tables = false, reset = false;
 
     while (rem > 0U && !reset) {
         uint32_t i1 = (uint32_t)((cur_va >> 36) & 0x7ffULL);
@@ -1259,7 +1270,7 @@ bool vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
         for (uint32_t v = 0; v < nl1 && !reset; v++) {
             uint32_t sh_l2 = 0; uint64_t cgpa = 0;
             (void)link_child(sh, l1_vars[v], i1, e1, sh->meta[l1_vars[v]].sprr0,
-                             sh->meta[l1_vars[v]].sprr1, 2U, &cgpa, &sh_l2, &tlbi, &reset);
+                             sh->meta[l1_vars[v]].sprr1, 2U, &cgpa, &sh_l2, &tables, &reset);
         }
         if (reset) break;
         uint64_t g_l2 = e1 & PTE_PA_MASK;
@@ -1280,7 +1291,7 @@ bool vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
 
         uint64_t e2 = guest_u64(sh, g_l2)[i2], seq = ++sh->sync_seq;
         for (uint32_t v = 0; v < nl2 && !reset; v++) {
-            sync_l2_va_variant(sh, g_l2, l2_vars[v], e2, i2, seq, &tlbi, &reset);
+            sync_l2_va_variant(sh, g_l2, l2_vars[v], e2, i2, seq, &tables, &reset);
         }
         if (reset) break;
 
@@ -1338,8 +1349,7 @@ bool vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
 
     __asm__ volatile("dsb ishst" ::: "memory");
     atomic_fetch_add_explicit(&sh->va_syncs, 1ULL, memory_order_relaxed);
-    if (tlbi) note_change(sh, start_va, npages ? npages : 1U);
-    if (out_tlbi) *out_tlbi = tlbi;
+    note_range_change(sh, start_va, npages, tlbi, tables, out_tlbi, out_tables);
     if (out_agen) *out_agen = atomic_load_explicit(&sh->arena_gen, memory_order_relaxed);
     pthread_rwlock_unlock(&sh->rwlock);
     return true;
@@ -1413,7 +1423,8 @@ bool vphone_shadow_resync_root_variants(vphone_shadow_t *sh, uint64_t guest_l1_p
 }
 
 static bool sync_range_concurrent(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t start_va,
-                                  uint32_t npages, uint64_t sprr0, uint64_t sprr1, bool *out_tlbi) {
+                                  uint32_t npages, uint64_t sprr0, uint64_t sprr1, bool *out_tlbi, bool *out_tables) {
+    if (out_tables) *out_tables = false;
     pthread_rwlock_rdlock(&sh->rwlock);
     uint32_t caller_l1 = 0;
     if (find_or_alloc(sh, guest_l1_pa, sprr0, sprr1, 1U, false, &caller_l1, NULL) &&
@@ -1435,7 +1446,7 @@ static bool sync_range_concurrent(vphone_shadow_t *sh, uint64_t guest_l1_pa, uin
     pthread_rwlock_unlock(&sh->rwlock);
 
     pthread_rwlock_wrlock(&sh->rwlock);
-    bool ok = sync_range_locked(sh, guest_l1_pa, start_va, npages, sprr0, sprr1, out_tlbi);
+    bool ok = sync_range_locked(sh, guest_l1_pa, start_va, npages, sprr0, sprr1, out_tlbi, out_tables);
     pthread_rwlock_unlock(&sh->rwlock);
     return ok;
 }
@@ -1443,13 +1454,14 @@ static bool sync_range_concurrent(vphone_shadow_t *sh, uint64_t guest_l1_pa, uin
 bool vphone_shadow_sync_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va,
                            uint64_t sprr0, uint64_t sprr1, bool *out_tlbi) {
     if (!sh || !valid_pa(sh, guest_l1_pa)) return false;
-    return sync_range_concurrent(sh, guest_l1_pa, va, 1U, sprr0, sprr1, out_tlbi);
+    return sync_range_concurrent(sh, guest_l1_pa, va, 1U, sprr0, sprr1, out_tlbi, NULL);
 }
 
 bool vphone_shadow_sync_range(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t start_va,
-                              uint32_t npages, uint64_t sprr0, uint64_t sprr1, bool *out_tlbi) {
+                              uint32_t npages, uint64_t sprr0, uint64_t sprr1,
+                              bool *out_tlbi, bool *out_tables) {
     if (!sh || !valid_pa(sh, guest_l1_pa)) return false;
-    return sync_range_concurrent(sh, guest_l1_pa, start_va, npages ? npages : 1U, sprr0, sprr1, out_tlbi);
+    return sync_range_concurrent(sh, guest_l1_pa, start_va, npages ? npages : 1U, sprr0, sprr1, out_tlbi, out_tables);
 }
 
 // MARK: - Making Code Copies
