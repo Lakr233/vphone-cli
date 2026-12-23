@@ -93,8 +93,9 @@ of 60 ms, so it is held for 200 ms.
 
 The keyboard carries key positions, not characters, so the guest's own layout
 decides what a key types (Settings, General, Keyboard, Hardware Keyboard).
-`AppleVirtIOInputKeyboard` has no usage for the § key of an ISO keyboard
-(`KEY_102ND`); vphoned sends that one, along with the keys listed in
+`AppleVirtIOInputKeyboard` hands on neither the § key of an ISO keyboard
+(`KEY_102ND`, iOS 26.5) nor Forward Delete (`KEY_DELETE`, iOS 26.5 and 27.3).
+vphoned sends both, along with the keys listed in
 [keyboard_event_pipeline.md](keyboard_event_pipeline.md).
 
 The Edit menu's Select All takes Command-A even while nothing answers it, so the

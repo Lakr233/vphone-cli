@@ -17,6 +17,12 @@ struct GuestKeyMapTests {
     }
 
     @Test
+    func `the keys the VirtIO keyboard driver drops are sent through vphoned`() {
+        #expect(VPhoneGuestKeyMap.usage(forDroppedKeyCode: 0x75) == .init(page: 0x07, usage: 0x4C)) // Forward Delete
+        #expect(VPhoneGuestKeyMap.usage(forDroppedKeyCode: 0x0A) == .init(page: 0x07, usage: 0x64)) // ISO §
+    }
+
+    @Test
     func `keys the virtual keyboard carries are left to it`() {
         // A, Space, Escape, Caps Lock, Left Control, F1, Up Arrow, kVK_Function.
         for keyCode: UInt16 in [0x00, 0x31, 0x35, 0x39, 0x3B, 0x7A, 0x7E, 0x3F] {
