@@ -48,7 +48,7 @@ CLI는 번들의 iPhoneOS 플랫폼 버전을 선택한 cloudOS 버전과 대조
 | iOS 18.1~18.3.1 | 463.40.2 | macOS 15.1 (24B83) |
 | iOS 18.5~18.7.2 | 463.100.7 | macOS 15.6.1 (24G90) |
 | iOS 26.4~26.7, watchOS 26.4, HomePod 26.5 | 487.100.11 | macOS 26.5 (25F71) |
-| iOS 27.2 | 514.40.8 | macOS 27.2.1 (26B131) |
+| iOS 27.2, watchOS 27.2, visionOS 27.2 | 514.40.8 | macOS 27.2.1 (26B131) |
 
 이 Mac의 kmutil이 그 버전이면 그것을 사용합니다. 그렇지 않으면 해당 macOS의 복구 이미지(약 1GB)를 Apple의 IPSW에서 한 번 내려받아, 그 안의 kmutil과 커널 컬렉션 빌더를 `~/.vphone/kernelcache/kmutil/<version>`(몇 MB)에 보관하고 이미지는 삭제합니다. 아무것도 설치되지 않으며 호스트 설정도 바뀌지 않습니다. 다른 Mac에서 ssh로 링크하던 `VPHONE_KMUTIL_SSH`는 더 이상 사용하지 않습니다.
 

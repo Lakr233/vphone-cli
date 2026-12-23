@@ -215,7 +215,7 @@ bootstrap: no, packages: false
 keeps restore files: false
 bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
 bundle-0 fw set-patches Apricot --preset visionos --library-root LIBRARY
-bundle-0 fw prepare Apricot --iphone-source https://example.invalid/RealityDevice14,1_27.0_24M340_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device RealityDevice14,1 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/Apple_Vision_Pro_27.2.1_24N124_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.2 --device RealityDevice14,1 --library-root LIBRARY
 bundle-0 fw kernelcache Apricot --library-root LIBRARY
 bundle-0 fw patch Apricot --preset visionos --library-root LIBRARY
 bundle-0 vm launch Apricot --dfu --library-root LIBRARY
@@ -999,7 +999,7 @@ bootstrap: rootless, packages: false
 keeps restore files: false
 bundle-0 vm new Apricot --cpu 4 --memory 8192 --disk-size 64 --library-root LIBRARY
 bundle-0 fw set-patches Apricot --preset visionos --library-root LIBRARY
-bundle-0 fw prepare Apricot --iphone-source https://example.invalid/RealityDevice14,1_27.0_24M340_Restore.ipsw --cloudos-source https://example.invalid/cloudos-26.4 --device RealityDevice14,1 --library-root LIBRARY
+bundle-0 fw prepare Apricot --iphone-source https://example.invalid/Apple_Vision_Pro_27.2.1_24N124_Restore.ipsw --cloudos-source https://example.invalid/cloudos-27.2 --device RealityDevice14,1 --library-root LIBRARY
 bundle-0 fw kernelcache Apricot --library-root LIBRARY
 bundle-0 fw patch Apricot --preset visionos --library-root LIBRARY
 bundle-0 vm launch Apricot --dfu --library-root LIBRARY

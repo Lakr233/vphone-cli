@@ -121,6 +121,7 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | `AppleTV5,3` | Apple TV HD | 항상 경량화 없이 단독으로 복원됩니다. `--preset`으로 다른 프리셋을 지정하지 않으면 `tvos` 프리셋을 사용합니다 |
 | `AppleTV14,1` | Apple TV 4K(3세대) | 위와 같으며, `tvos-4k` 프리셋과 카탈로그 OTA의 사용자 영역을 사용합니다 |
 | `AppleTV18,1` | Apple TV 4K(4세대) | `tvos-4k`를 선택하고, 경량화 없이 단독으로 복원하며, Apple TV HD 기반 위에 전체 OTA로 tvOS 27.2 베타(`24K120`)를 사용합니다. 생성에는 macOS 27이 필요합니다. 실제 부팅은 아직 확인되지 않았습니다. [초기 구동 기록](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation)을 참고하세요 |
+| `RealityDevice14,1` | Apple Vision Pro | 항상 경량화 없이 단독으로 복원합니다. `visionos` 프리셋과, 카탈로그의 cloudOS 27.2 기반 visionOS 27.2.1을 사용합니다 |
 
 다음 두 경우에는 도우미를 통해 일부 단계를 root로 실행합니다.
 

@@ -24,6 +24,7 @@ vphone-cli fw catalog
 | 研究用ボード | `17,3_26.6_23G71` | `26.6-23G71` | CLI から standard と Minimal プリセット、Launchpad から standard（2026-10-20）：デバイスツリーと SEP の変換、kernelcache ミックス、復元、CFW、起動、vphoned の ping |
 | 研究用ボード | `17,3_26.5_23F77` | `26.5-23F75` | CLI から standard プリセット（2026-10-20）：一時的な cloudOS の復元から GPU ドライバ、kernelcache ミックス、復元、CFW、起動、vphoned の ping |
 | 研究用ボード | `17,3_26.4_23E246` | `26.4-23E244` | CLI から standard プリセット（2026-10-20）：一時的な cloudOS の復元から GPU ドライバ、kernelcache ミックス、復元、CFW、起動、vphoned の ping |
+| 研究用ボード | `Apple_Vision_Pro_27.2.1_24N124` | `27.2-24B115` | CLI から `visionos` プリセット（2026-12-23）：cloudOS 27.2 カーネル上の kernelcache ミックス、復元、CFW、起動、vphoned。VM ウインドウにホームビューが表示され、「設定」でのクリックとドラッグによるスクロールが可能。cloudOS 26.4 ではウインドウに何も表示されません |
 | 研究用ボード | `Watch7,18_27.2_24S116` | `27.2-24B115` | Launchpad の CLI から `watchos` プリセット（2026-11-24）：cloudOS 27.2 カーネル上の Watch の kernelcache ミックス、復元、CFW、起動、vphoned の ping |
 | 研究用ボード | `Watch7,18_26.4_23T240` | `26.4-23E244` | CLI と Launchpad から `watchos` プリセット（2026-10-20）：Watch の kernelcache ミックス、復元、起動、vphoned の ping |
 | 研究用ボード | `11,6_18.7.2_22H124` | `18.7.2-22H43` | CLI から Minimal プリセット（2026-10-21）：一時的な cloudOS の復元から GPU ドライバ、macOS 15.6.1 の kmutil で ssh 経由でリンクした iOS 18 の kernelcache ミックス、復元、起動、vphoned の ping。画面、ロック画面、ロック解除、ホームへのスワイプを確認 |
@@ -33,7 +34,7 @@ vphone-cli fw catalog
 
 ### どの cloudOS を使うか
 
-特に理由がなければ、cloudOS 26.4 ベータ（`26.4-23E5207q`）を使ってください。これは `vphone600ap` を含む最新の cloudOS です。`vphone600ap` は、ゲストのカーネル、SEP、デバイスツリーの元になるアイデンティティです。また、`vphone-cli` 以外に何も必要としません。例外として、iOS 27.0 以降の iPhone17,3 では cloudOS 27.2（`27.2-24B115`）を使います。iOS 27 は SplashBoard スナップショットなどの decmpfs `type 16`（LZ4）ファイルを書き込みますが、26.4 カーネルではこれらを開けない（`EIO`）ためです。26.4 カーネル上で構築されたゲストは、読み取れるように作り直す必要があります。
+特に理由がなければ、cloudOS 26.4 ベータ（`26.4-23E5207q`）を使ってください。これは `vphone600ap` を含む最新の cloudOS です。`vphone600ap` は、ゲストのカーネル、SEP、デバイスツリーの元になるアイデンティティです。また、`vphone-cli` 以外に何も必要としません。例外として、iOS 27.0 以降の iPhone17,3 では cloudOS 27.2（`27.2-24B115`）を使います。iOS 27 は SplashBoard スナップショットなどの decmpfs `type 16`（LZ4）ファイルを書き込みますが、26.4 カーネルではこれらを開けない（`EIO`）ためです。visionOS 27.2 の Apple Vision Pro でも、cloudOS 26.4 ではウインドウに何も表示されないため、これを使います。26.4 カーネル上で構築されたゲストは、読み取れるように作り直す必要があります。
 
 それ以降の cloudOS（2026-10-03 に確認）には PCC のボードと `vresearch101ap` しかありません。`SupportedProductTypes` から `iPhone99,11` がなくなり、`kernelcache.*.vphone600`、`sep-firmware.vphone600`、`DeviceTree.vphone600ap` もありません。このような cloudOS では、研究用ボード（Research Board パッチセット）が代わりを務めます。
 

@@ -24,6 +24,7 @@ vphone-cli fw catalog
 | 연구용 보드 | `17,3_26.6_23G71` | `26.6-23G71` | CLI에서 standard 및 Minimal 프리셋, Launchpad에서 standard(2026-10-20): 디바이스 트리와 SEP 변환, kernelcache 믹스, 복원, CFW, 부팅, vphoned ping |
 | 연구용 보드 | `17,3_26.5_23F77` | `26.5-23F75` | CLI에서 standard 프리셋(2026-10-20): 임시 cloudOS 복원으로 얻은 GPU 드라이버, kernelcache 믹스, 복원, CFW, 부팅, vphoned ping |
 | 연구용 보드 | `17,3_26.4_23E246` | `26.4-23E244` | CLI에서 standard 프리셋(2026-10-20): 임시 cloudOS 복원으로 얻은 GPU 드라이버, kernelcache 믹스, 복원, CFW, 부팅, vphoned ping |
+| 연구용 보드 | `Apple_Vision_Pro_27.2.1_24N124` | `27.2-24B115` | CLI에서 `visionos` 프리셋(2026-12-23): cloudOS 27.2 커널 기반 kernelcache 믹스, 복원, CFW, 부팅, vphoned. VM 윈도우에 홈 보기가 표시되고, 설정에서 클릭과 드래그 스크롤이 작동함. cloudOS 26.4에서는 윈도우에 아무것도 표시되지 않음 |
 | 연구용 보드 | `Watch7,18_27.2_24S116` | `27.2-24B115` | Launchpad의 CLI에서 `watchos` 프리셋(2026-11-24): cloudOS 27.2 커널 기반 watch kernelcache 믹스, 복원, CFW, 부팅, vphoned ping |
 | 연구용 보드 | `Watch7,18_26.4_23T240` | `26.4-23E244` | CLI와 Launchpad에서 `watchos` 프리셋(2026-10-20): watch kernelcache 믹스, 복원, 부팅, vphoned ping |
 | 연구용 보드 | `11,6_18.7.2_22H124` | `18.7.2-22H43` | CLI에서 Minimal 프리셋(2026-10-21): 임시 cloudOS 복원으로 얻은 GPU 드라이버, macOS 15.6.1의 kmutil이 ssh로 링크한 iOS 18 kernelcache 믹스, 복원, 부팅, vphoned ping. 화면, 잠금 화면, 잠금 해제, 홈 스와이프 확인 |
@@ -33,7 +34,7 @@ vphone-cli fw catalog
 
 ### 사용할 cloudOS
 
-특별한 이유가 없다면 cloudOS 26.4 베타(`26.4-23E5207q`)를 사용하세요. 게스트의 커널, SEP, 디바이스 트리가 유래하는 식별 정보인 `vphone600ap`를 포함한 가장 최신 cloudOS이며, `vphone-cli` 외에는 아무것도 필요하지 않습니다. 예외: iOS 27.0 이상의 iPhone17,3은 cloudOS 27.2(`27.2-24B115`)를 사용합니다. iOS 27은 SplashBoard 스냅샷과 같은 decmpfs `type 16`(LZ4) 파일을 쓰는데, 26.4 커널은 이를 열지 못하기(`EIO`) 때문입니다. 26.4 커널로 만든 게스트는 이를 읽으려면 다시 만들어야 합니다.
+특별한 이유가 없다면 cloudOS 26.4 베타(`26.4-23E5207q`)를 사용하세요. 게스트의 커널, SEP, 디바이스 트리가 유래하는 식별 정보인 `vphone600ap`를 포함한 가장 최신 cloudOS이며, `vphone-cli` 외에는 아무것도 필요하지 않습니다. 예외: iOS 27.0 이상의 iPhone17,3은 cloudOS 27.2(`27.2-24B115`)를 사용합니다. iOS 27은 SplashBoard 스냅샷과 같은 decmpfs `type 16`(LZ4) 파일을 쓰는데, 26.4 커널은 이를 열지 못하기(`EIO`) 때문입니다. visionOS 27.2의 Apple Vision Pro도 cloudOS 26.4에서는 윈도우에 아무것도 표시되지 않으므로 이를 사용합니다. 26.4 커널로 만든 게스트는 이를 읽으려면 다시 만들어야 합니다.
 
 그 이후의 모든 cloudOS(2026-10-03 확인)에는 PCC 보드와 `vresearch101ap`만 있습니다. `SupportedProductTypes`에서 `iPhone99,11`이 빠졌고, `kernelcache.*.vphone600`, `sep-firmware.vphone600`, `DeviceTree.vphone600ap`도 없습니다. 이런 cloudOS에서는 연구용 보드가 그 역할을 대신합니다(Research Board 패치 세트).
 
