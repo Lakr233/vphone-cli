@@ -319,8 +319,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
             )
             print("  [+] Updated \(patchedInodes) APFS inodes")
         }
-        try convertToUDRWImage(input: targetImagePath, output: newDmgPath)
-        try? FileManager.default.removeItem(at: targetImagePath)
+        try moveMergedImage(from: targetImagePath, to: newDmgPath)
         let metadata = try getAeaMetadata(restoreDir.appending(path: osPath))
         let key = try getAeaKey(restoreDir.appending(path: osPath), metadata: metadata)
         let finalFile = newDmgPath.appendingPathExtension("aea")

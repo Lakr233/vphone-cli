@@ -26,7 +26,7 @@ vphone-cli fw catalog
 | 研究用ボード | `17,3_26.4_23E246` | `26.4-23E244` | CLI から standard プリセット（2026-10-20）：一時的な cloudOS の復元から GPU ドライバ、kernelcache ミックス、復元、CFW、起動、vphoned の ping |
 | 研究用ボード | `Watch7,18_27.2_24S116` | `27.2-24B115` | Launchpad の CLI から `watchos` プリセット（2026-11-24）：cloudOS 27.2 カーネル上の Watch の kernelcache ミックス、復元、CFW、起動、vphoned の ping |
 | 研究用ボード | `Watch7,18_26.4_23T240` | `26.4-23E244` | CLI と Launchpad から `watchos` プリセット（2026-10-20）：Watch の kernelcache ミックス、復元、起動、vphoned の ping |
-| 研究用ボード | `11,6_18.7.2_22H124` | `18.7.2-22H43` | CLI から Minimal プリセット（2026-10-21）：一時的な cloudOS の復元から GPU ドライバ、macOS 15.6.1 の kmutil で ssh 経由でリンクした iOS 18 の kernelcache ミックス、復元、起動、vphoned の ping。画面、ロック画面、ロック解除、ホームへのスワイプを確認 |
+| 研究用ボード | `11,6_18.7.2_22H124` | `18.7.2-22H43` | CLI から Minimal プリセット（2026-10-21）：一時的な cloudOS の復元から GPU ドライバ、macOS 15.6.1 の kmutil で ssh 経由でリンクした iOS 18 の kernelcache ミックス、復元、起動、vphoned の ping。画面、ロック画面、ロック解除、ホームへのスワイプを確認。2026-12-23 に macOS 27.3.1 のホストでも確認：`vphone-cli` が macOS 15.6.1 の kmutil を自分で取得し、ssh なしでミックスをリンク、復元、起動、vphoned。設定アシスタント、「設定」、Safari を確認 |
 | 研究用ボード | `11,6_18.1_22B83` | `18.1-22B83` | CLI から Minimal プリセット（2026-10-21）：一時的な cloudOS の復元から GPU ドライバ、macOS 15.6.1 の kmutil で ssh 経由でリンクした kernelcache ミックス、復元、起動、vphoned。「こんにちは」画面、ロック画面、ロック解除、ホームへのスワイプを確認 |
 | 研究用ボード | `11,6_18.5_22F76` | `18.5-22F76` | CLI から Minimal プリセット（2026-10-21）：一時的な cloudOS の復元から GPU ドライバ、macOS 15.6.1 の kmutil で ssh 経由でリンクした kernelcache ミックス、復元、起動、vphoned。ロック画面、ロック解除、ホームへのスワイプを確認 |
 | 研究用ボード | `11,6_18.6_22G86` | `18.6-22G86` | Launchpad の CLI から standard プリセット（2026-10-24）：kernelcache ミックス（キャッシュ済み）、復元、CFW、起動、vphoned、「こんにちは」画面。2 つの Frida パッチを許可した状態で Frida 17.24.3 の attach、spawn、Interceptor、Stalker |
