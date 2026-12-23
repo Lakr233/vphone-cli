@@ -129,29 +129,26 @@ struct VPhoneLaunchpadMachineActions {
             },
             .separator(),
             item(String(localized: "Settings…"), key: "i", isEnabled: allStopped) { request(.settings(machines)) },
-            changeBundleItem,
+            // The same place as for one machine; the other two are for one.
+            .submenu(String(localized: "Maintenance"), maintenanceItems()),
             .separator(),
             item(String(localized: "Export…"), key: "e", isEnabled: allStopped) {
                 library.chooseExport(machines.map(\.path))
             },
-            .separator(),
             item(String(localized: "Show in Finder"), key: "r", [.command, .shift]) {
                 NSWorkspace.shared.activateFileViewerSelecting(machines.map(\.path.url))
             },
         ]
         if placement == .full {
-            items += [
-                .separator(),
-                item(String(localized: "Delete…"), isEnabled: allStopped, isDestructive: true) { requestDeletion(machines.map(\.path)) },
-            ]
+            items.append(item(String(localized: "Delete…"), isEnabled: allStopped, isDestructive: true) { requestDeletion(machines.map(\.path)) })
         }
         return items
     }
 
     // MARK: - One machine
 
-    /// Run, configure, the machine's files, maintenance and logs, then
-    /// Delete.
+    /// What it does now, what is in it, and the machine as a whole. What it is
+    /// busy with is not said here: the list and the menu bar show it.
     private func singleActions(_ machine: VPhoneLaunchpadMachine) -> [NSMenuItem] {
         let library = library
         let state = library.state(of: machine.path)
@@ -165,7 +162,6 @@ struct VPhoneLaunchpadMachineActions {
                     item(String(localized: "Stop"), key: ".", [.command, .shift]) { library.stop([machine]) },
                     // For a guest that hangs or ignores Stop.
                     item(String(localized: "Terminate")) { Task { await library.forceStop(machine.path) } },
-                    .separator(),
                     connectItem(machine),
                 ]
             case .stopped:
@@ -175,17 +171,25 @@ struct VPhoneLaunchpadMachineActions {
                         library.start([machine], headless: true)
                     },
                 ]
-            case let .busy(activity):
-                items.append(.text(activity))
+            case .busy:
+                break
+            }
+            if !items.isEmpty {
+                items.append(.separator())
             }
             items += [
-                .separator(),
                 item(String(localized: "Settings…"), key: "i", isEnabled: isStopped) { request(.settings([machine])) },
                 // It works on the running guest, and says so when it is not.
                 item(String(localized: "Guest System…"), isEnabled: !isBeingCreated) {
                     request(.guestSystem(machine.path))
                 },
-                changeBundleItem,
+                // Open while the machine runs too, to read the list; taking,
+                // reverting and deleting wait for it to stop.
+                item(String(localized: "Snapshots…"), key: "s", [.command, .shift], isEnabled: !isBeingCreated) {
+                    request(.snapshots(machine.path))
+                },
+                .submenu(String(localized: "Maintenance"), maintenanceItems(isStopped ? machine : nil)),
+                .submenu(String(localized: "Logs"), logItems(machine)),
                 .separator(),
             ]
         }
@@ -197,27 +201,16 @@ struct VPhoneLaunchpadMachineActions {
         }
         if showsRunItems {
             items += [
-                // Open while the machine runs too, to read the list; taking,
-                // reverting and deleting wait for it to stop.
-                item(String(localized: "Snapshots…"), key: "s", [.command, .shift], isEnabled: !isBeingCreated) {
-                    request(.snapshots(machine.path))
-                },
                 item(String(localized: "Export…"), key: "e", isEnabled: isStopped) {
                     library.chooseExport([machine.path])
                 },
-                .separator(),
-                .submenu(String(localized: "Maintenance"), maintenanceItems(machine, isStopped: isStopped)),
-                .submenu(String(localized: "Logs"), logItems(machine)),
                 item(String(localized: "Show in Finder"), key: "r", [.command, .shift]) {
                     NSWorkspace.shared.activateFileViewerSelecting([machine.path.url])
                 },
             ]
         }
         if placement == .full {
-            items += [
-                .separator(),
-                item(String(localized: "Delete…"), isEnabled: isStopped, isDestructive: true) { requestDeletion([machine.path]) },
-            ]
+            items.append(item(String(localized: "Delete…"), isEnabled: isStopped, isDestructive: true) { requestDeletion([machine.path]) })
         }
         return items
     }
@@ -246,21 +239,30 @@ struct VPhoneLaunchpadMachineActions {
         return item
     }
 
-    private func maintenanceItems(_ machine: VPhoneLaunchpadMachine, isStopped: Bool) -> [NSMenuItem] {
-        let library = library
+    /// - Parameter machine: the one stopped machine they are for; nil dims
+    ///   all but Change Core Bundle.
+    private func maintenanceItems(_ machine: VPhoneLaunchpadMachine? = nil) -> [NSMenuItem] {
+        func run(_ title: String, isEnabled: Bool, _ action: @escaping (VPhoneLaunchpadMachinePath) async -> Void) -> NSMenuItem {
+            item(title, isEnabled: isEnabled) {
+                if let machine {
+                    Task { await action(machine.path) }
+                }
+            }
+        }
         return [
+            changeBundleItem,
             // Only for an unfinished install: that is when the restore tree it
             // reads is still there. A finished one removes it.
-            item(
+            run(
                 String(localized: "Install Custom Firmware"),
-                isEnabled: isStopped && machine.customFirmwareInstalled == false,
-            ) { Task { await library.installCustomFirmware(machine.path) } },
+                isEnabled: machine?.customFirmwareInstalled == false,
+            ) { [library] in await library.installCustomFirmware($0) },
             // The finished-install counterpart: redeploys the machine's own
             // bundle's guest resources without the restore tree.
-            item(
+            run(
                 String(localized: "Update Guest Environment"),
-                isEnabled: isStopped && machine.restoreInfo != nil && machine.customFirmwareInstalled != false,
-            ) { Task { await library.updateGuestEnvironment(machine.path) } },
+                isEnabled: machine?.restoreInfo != nil && machine?.customFirmwareInstalled != false,
+            ) { [library] in await library.updateGuestEnvironment($0) },
         ]
     }
 

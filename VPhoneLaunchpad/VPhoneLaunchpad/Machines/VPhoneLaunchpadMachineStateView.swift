@@ -24,7 +24,7 @@ final class VPhoneLaunchpadMachineStateView: NSView {
     }
 
     static var damagedHelp: String {
-        String(localized: "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version.")
+        String(localized: "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… in its Maintenance menu to run it with another version.")
     }
 
     /// - Parameters:
@@ -166,7 +166,7 @@ final class VPhoneLaunchpadMachineBundleView: NSView {
         in model: VPhoneLaunchpadModel,
     ) -> String? {
         if let version, !model.bundles.selectableVersions.contains(version) {
-            return String(localized: "VPhone.bundle \(version) is not installed. Choose Change Core Bundle… to run this machine with another version.")
+            return String(localized: "VPhone.bundle \(version) is not installed. Choose Change Core Bundle… in the Maintenance menu to run this machine with another version.")
         }
         if let binding = model.machines.bindings[machine], binding.hasMixedVersions, let guest = binding.guestEnvironment {
             return String(localized: "The guest environment is from \(guest).") + " " + VPhoneLaunchpadMachineInspectorView.mixedHelp

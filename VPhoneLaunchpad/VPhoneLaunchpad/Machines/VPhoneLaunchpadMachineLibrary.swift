@@ -1551,6 +1551,11 @@ final class VPhoneLaunchpadMachineLibrary {
             templateNotice = VPhoneLaunchpadTemplateNotice(id: "9d04a7c3e1b2", size: "19.31 GB", libraryRoot: libraryRoot)
         }
 
+        /// The mock list with more machines, all of them stopped.
+        func applyPreview(adding more: [VPhoneLaunchpadMachine]) {
+            machines += more
+        }
+
         /// The mock list without one machine, as a refresh leaves it after
         /// the machine is deleted.
         func applyPreview(removing machine: Path) {
