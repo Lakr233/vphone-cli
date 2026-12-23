@@ -46,8 +46,8 @@ clearly and the frame rate was the same, and it made the window below longer.
 1. A CPU that owes a flush does it before its guest code goes on. There are two exceptions.
    Inside an SPTM call it is deferred to the return from that call. And where the guest stub
    cannot run (MMU off, another kernel address space, the stub already running) it is kept
-   for the next return or `HVC #0x5057`. The debt stays until then, so the calls of other
-   CPUs still take it over.
+   for the next return, `HVC #0x5057` or trapped `ERET`. The debt stays until then, so the
+   calls of other CPUs still take it over.
 2. XNU drops its record of a mapping only after the call that removed it has returned. Until
    then the page is still named by any call that removes it for good.
 3. A debt is visible before the shadow lock is released, so a CPU that finds an entry up
@@ -59,8 +59,9 @@ clearly and the frame rate was the same, and it made the window below longer.
    kernel do not rule that order out, those around the kernels of cloudOS 26.1 to 26.4 do. The
    kernels of cloudOS 26.5 and later are not public or not read.
 4. The page of a debt has no ASID, and its flush covers all of them (`VAAE1IS`).
-5. A flush of a range by ASID covers a page of that range that another CPU carried,
-   because the call and the debt are about the same address space.
+5. A flush by ASID covers what a call has changed, because it is used only when the range
+   belongs to the address space that this CPU runs, and XNU uses one ASID at a time for it.
+   If another CPU still owes a page of the range, the take-over makes the flush complete.
 6. A call that `vphone-hv` does not follow page by page ends in a full resync, which
    always flushes completely.
 
@@ -77,7 +78,8 @@ that clears the attributes skip an entry that is not valid, and neither looks at
 `SPTM_PTE_IN_FLIGHT_MARKER`, which says that the flush for it is still running. On hardware
 the window ends inside X's SPTM call. Here it ends with the flush at the return from the
 call, so it lasts longer if the host pauses that vCPU. Once X has carried the change into the
-shadow and owes the flush, the window is closed: U takes the debt over.
+shadow and owes the flush, a call of U takes the debt over. If the page has no other valid
+mapping, XNU makes no SPTM call there, and the window lasts until X has flushed.
 
 No page is freed through this window: a call that removes a page for good (`pmap_disconnect`)
 does not leave the empty entry out.
@@ -95,7 +97,8 @@ The SPTM is not public, and the kernels of cloudOS 26.5 and later were not read 
 `Tests/OwedFlushModel.c` runs SPTM calls on up to six modelled CPUs, each with a modelled TLB,
 over the real shadow and debt code. It looks for a CPU that uses an old translation after the
 call that removed it has returned: first in forced orders of events, then in random ones. Two
-rules that are broken on purpose run as well and have to be caught. One forced order is the
+rules that are broken on purpose run as well and have to be caught: one takes over no debt, and
+in the other a call for a table that finds nothing left to change does nothing at all. One forced order is the
 window above, which has to show under every rule. Over the code before #1274 the real rule fails
 in five of the forced orders. The model does not cover:
 
@@ -103,6 +106,8 @@ in five of the forced orders. The model does not cover:
   judging by its public source; for that there is only a case in `Tests/ShadowTLBITests.c`
 - how often an order comes up in a guest, or what it costs there
 - whether the SPTM, which is not public, allows each order
+- the order inside a return: sync, kicks and take-over are one step in the model. That a debt is
+  visible before the shadow lock is released (point 3) is read in the code, not tested
 - a change of the ASID, and a call that is interrupted and finished on another CPU
 - a removed table whose page comes back as data or as the table of another process
 - a guest that runs on while its flush waits because the stub cannot run

@@ -12,8 +12,9 @@
 #define SHSLOT 3
 #define NPG 6
 #define PAGES (NSLOT * NPG)
-/* The rule of vphone-hv, and two that are wrong on purpose: no debt is taken over, and a call for a table that finds
- * nothing left to change neither flushes nor takes a debt over. */
+/* The rule of vphone-hv, and two that are wrong on purpose: no debt is taken over, and a call for a table takes none
+ * over and does not flush either if it finds nothing left to change. The second shows that the model notices a table call
+ * that does nothing, not that both protections are needed: each of them is enough in scene 3. */
 enum { RULE_REAL, RULE_NONE, RULE_TABLE, NRULE };
 
 static const uint64_t B = VPHONE_DRAM_BASE, SZ = 96ULL << 20, SHIPA = VPHONE_DRAM_BASE + 0x10000000ULL;
@@ -371,7 +372,8 @@ static uint64_t scene(uint32_t n) {
         vphone_hv_resync_active_roots_for_shootdown(sh, rootpa(0), false, &k, &va); arm(X, k, va); assert(cs[X].st == FLUSH);
         until(U, GUEST); break; }
     /* X removes page 0. U's call is for page 1 and leaves page 0 out, because its entry is empty already, as XNU does when it
-     * write-protects a page or clears its attributes. U runs another process, so the ring tells it nothing about page 0. */
+     * write-protects a page or clears its attributes. U runs another process, so the ring tells it nothing about page 0. With no
+     * page 1, U would make no call at all, and the window would last until X has flushed under every rule. */
     case 13: case 14: /* In 13 X owes the flush by then. In 14 it is still in its call, where hardware also still has the old translation. */
         script_unmaps = true; enter(X, r, first, 1, false); until(X, PUB); script_unmaps = false; if (n == 13) until(X, FLUSH);
         enter(U, r, first + 1, 1, false); until(U, PUB); left_out(&cs[U], keyof(r, first)); until(U, GUEST); break;
