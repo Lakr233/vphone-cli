@@ -50,11 +50,11 @@ enum VPhonePCCGPURecovery {
         ), in: library)
         var diskMayBeAttached = false
         let temporaryRestore = vm.url.appending(path: "iPhonePCC_Restore")
-        VPhoneWorkFolderGuard.shared.watch(temporaryLibrary, deleting: true)
+        VPhoneWorkFolderGuard.shared.made(temporaryLibrary)
         defer {
             if !diskMayBeAttached {
                 try? fm.removeItem(at: temporaryLibrary)
-                VPhoneWorkFolderGuard.shared.release(temporaryLibrary)
+                VPhoneWorkFolderGuard.shared.cleanedUp()
             } else {
                 fputs("warning: PCC disk image may still be attached; left \(temporaryLibrary.path)\n", stderr)
             }
@@ -152,9 +152,11 @@ enum VPhonePCCGPURecovery {
         // A failed attach can still leave a device. Only a successful eject
         // permits deleting the temporary VM library.
         diskMayBeAttached = true
-        let attached = try run("/usr/sbin/diskutil", [
-            "image", "attach", "-readOnly", "-noMount", diskImage.path,
-        ])
+        let attached = try VPhoneWorkFolderGuard.shared.attaching(diskImage) {
+            try run("/usr/sbin/diskutil", [
+                "image", "attach", "-readOnly", "-noMount", diskImage.path,
+            ])
+        }
         // The synthesized APFS container can precede the image disk. Take
         // the parent of the store partition, as the CFW installer does.
         let devices = attached.split(whereSeparator: \.isNewline).compactMap { line -> (device: String, type: String)? in

@@ -107,13 +107,11 @@ enum VPhoneMachineTemplateTrimmer {
     /// root; unmounts and detaches on every way out.
     private static func withMountedSystemVolume<T>(_ disk: URL, _ body: (VPhoneConfinedDirectory) throws -> T) throws -> T {
         let work = try makeWorkDirectory()
-        VPhoneWorkFolderGuard.shared.watch(work, deleting: true)
-        VPhoneWorkFolderGuard.shared.watch(disk)
+        VPhoneWorkFolderGuard.shared.made(work)
         defer {
             rmdir(work.appendingPathComponent("system").path)
             rmdir(work.path)
-            VPhoneWorkFolderGuard.shared.release(work)
-            VPhoneWorkFolderGuard.shared.release(disk)
+            VPhoneWorkFolderGuard.shared.cleanedUp()
         }
         let mountPoint = work.appendingPathComponent("system")
         guard mkdir(mountPoint.path, 0o700) == 0 else {
@@ -123,9 +121,11 @@ enum VPhoneMachineTemplateTrimmer {
         // `diskutil image attach` has no image-class key; it reads a headerless
         // `Disk.img` as a raw image by itself. A failed attach can still leave
         // a device, so its output is read before its exit status.
-        let attach = try VPhoneProcessRunner.runCapturing(
-            URL(fileURLWithPath: "/usr/sbin/diskutil"), ["image", "attach", "-noMount", disk.path],
-        )
+        let attach = try VPhoneWorkFolderGuard.shared.attaching(disk) {
+            try VPhoneProcessRunner.runCapturing(
+                URL(fileURLWithPath: "/usr/sbin/diskutil"), ["image", "attach", "-noMount", disk.path],
+            )
+        }
         let attached = attach.stdout
         let disks = VPhoneGuestDiskLayout.attachedDisks(fromAttachOutput: attached)
         guard attach.succeeded, let whole = disks.wholeDisk, VPhoneGuestDiskLayout.isDeviceName(whole) else {

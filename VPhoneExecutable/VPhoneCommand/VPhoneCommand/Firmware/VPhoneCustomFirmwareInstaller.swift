@@ -463,16 +463,11 @@ struct VPhoneCustomFirmwareInstaller {
             // From here a failure leaves a half-written guest, so it must not
             // keep reading as installed. `cfw install` records it again on success.
             clearRecordedInstall(invokingUser: invokingUser)
-            VPhoneWorkFolderGuard.shared.watch(image)
         }
-        defer { VPhoneWorkFolderGuard.shared.release(image) }
 
-        let attached = try tool(
-            "/usr/sbin/diskutil",
-            [
-                "image", "attach", "-noMount", image.path,
-            ],
-        )
+        let attached = try VPhoneWorkFolderGuard.shared.attaching(image) {
+            try tool("/usr/sbin/diskutil", ["image", "attach", "-noMount", image.path])
+        }
         // `diskutil image attach` prints the image's own disk and, on macOS 27, the APFS
         // container it synthesizes over it before that disk, so its first line is
         // no longer the image: the container's line carries the container's type
@@ -940,14 +935,11 @@ struct VPhoneCustomFirmwareInstaller {
                 throw ValidationError("The VM disk image changed during the kernel update. Try again.")
             }
             image = try URL(fileURLWithPath: bundleDirectory.path).appendingPathComponent("Disk.img")
-            VPhoneWorkFolderGuard.shared.watch(image)
         }
-        defer { VPhoneWorkFolderGuard.shared.release(image) }
 
-        let attached = try tool(
-            "/usr/sbin/diskutil",
-            ["image", "attach", "-noMount", image.path],
-        )
+        let attached = try VPhoneWorkFolderGuard.shared.attaching(image) {
+            try tool("/usr/sbin/diskutil", ["image", "attach", "-noMount", image.path])
+        }
         let devices = attached.split(whereSeparator: \.isNewline).compactMap { line -> (device: String, type: String)? in
             let fields = line.split(whereSeparator: \.isWhitespace)
             guard fields.count >= 2, fields[0].hasPrefix("/dev/disk") else { return nil }
@@ -3963,14 +3955,16 @@ struct VPhoneCustomFirmwareInstaller {
     /// work folder, and `copyTree`, which never follows a link and refuses
     /// device nodes.
     private func attachCryptex(_ image: URL, at mountPoint: URL) throws {
-        try tool(
-            "/usr/sbin/diskutil",
-            [
-                "image", "attach", "-readOnly", "-nobrowse", "-mountOptions", "noowners,nosuid",
-                "-mountPoint", mountPoint.path, image.path,
-            ],
-            quiet: true,
-        )
+        _ = try VPhoneWorkFolderGuard.shared.attaching(image) {
+            try tool(
+                "/usr/sbin/diskutil",
+                [
+                    "image", "attach", "-readOnly", "-nobrowse", "-mountOptions", "noowners,nosuid",
+                    "-mountPoint", mountPoint.path, image.path,
+                ],
+                quiet: true,
+            )
+        }
     }
 
     /// Replace the paravirtual GPU bundle with the one `fw prepare` staged in
@@ -5840,8 +5834,8 @@ struct VPhoneCustomFirmwareInstaller {
                         .removeItem((mountPath as NSString).lastPathComponent)
                     throw ValidationError("The CFW mount folder \(mountPath) is accessible to other users. Try again.")
                 }
-                VPhoneWorkFolderGuard.shared.watch(workURL, deleting: true)
-                VPhoneWorkFolderGuard.shared.watch(URL(fileURLWithPath: mountPath, isDirectory: true), deleting: true)
+                VPhoneWorkFolderGuard.shared.made(workURL)
+                VPhoneWorkFolderGuard.shared.made(URL(fileURLWithPath: mountPath, isDirectory: true))
                 return WorkDirectory(
                     name: workName,
                     parentPath: resolvedParent,
@@ -5857,7 +5851,7 @@ struct VPhoneCustomFirmwareInstaller {
                 throw error
             }
         }
-        VPhoneWorkFolderGuard.shared.watch(workURL, deleting: true)
+        VPhoneWorkFolderGuard.shared.made(workURL)
         return WorkDirectory(
             name: workName,
             parentPath: resolvedParent,
@@ -5896,11 +5890,10 @@ struct VPhoneCustomFirmwareInstaller {
             throw ValidationError("A CFW volume is still mounted under \(label). Eject it, then try again.")
         }
         try VPhoneConfinedDirectory.pin(absolutePath: work.parentPath).removeItem(work.name)
-        VPhoneWorkFolderGuard.shared.release(work.url)
         if let mountName = work.mountName, let mountParentPath = work.mountParentPath {
             try VPhoneConfinedDirectory.pin(absolutePath: mountParentPath).removeItem(mountName)
-            VPhoneWorkFolderGuard.shared.release(work.mountURL)
         }
+        VPhoneWorkFolderGuard.shared.cleanedUp()
     }
 
     private func detachImage(at mount: URL) throws {

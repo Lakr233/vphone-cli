@@ -5,156 +5,253 @@ import Foundation
 
 /// Cleans up for a run that ends before its own clean-up.
 ///
-/// `fw patch`, `cfw install` and other steps attach disk images, mostly from
-/// temporary folders, and eject them when they return. A run that is stopped
-/// (Stop Creating in Launchpad, Ctrl-C) or killed does not get that far. Its
-/// images stay attached and hold the space of their files, even once those
-/// are deleted, until the Mac restarts.
+/// `fw patch`, `cfw install` and other steps attach disk images and eject them
+/// when they return. A run that is stopped (Stop Creating in Launchpad, Ctrl-C)
+/// or killed does not get that far. Its images stay attached and hold the
+/// space of their files, even once those are deleted, until the Mac restarts.
 ///
-/// The first `watch` starts a guard: this executable again, in a session of
-/// its own, reading a pipe whose only other end is held here. The system
-/// closes that end however this process ends. The guard then ends the tools
-/// this process left behind, ejects the images attached from the watched
-/// places and deletes the temporary folders. It exits once nothing is watched.
+/// The run therefore records what it makes and attaches, and hands every
+/// change of the record to a guard: this executable again, in a session of its
+/// own, reading a pipe whose only other end is held by the run. The system
+/// closes that end however the run ends. The guard then works through the
+/// record and touches nothing that is not in it:
+///
+/// - Processes the run started, known by the unique ID the system gives every
+///   process and never gives twice. One in a session of its own, such as a
+///   detached machine, was meant to go on.
+/// - Images the run attached, known by file and device together, and looked up
+///   again right before the ejection, since device numbers are given anew.
+/// - Temporary folders the run made, known by path and inode. No symbolic link
+///   is followed, neither in the path nor below it.
+///
+/// Nothing left in the record ends the guard, so none runs beside a machine.
 public final class VPhoneWorkFolderGuard: @unchecked Sendable {
     public static let shared = VPhoneWorkFolderGuard()
 
     private let lock = NSLock()
     private var command: (executable: URL, arguments: [String])?
-    private var output: FileHandle?
-    /// What is watched, by the path it was given with.
-    private var watched: [String: Place] = [:]
+    private var output: Int32?
+    private var record = Record()
 
-    /// The command that calls ``run(input:)``. Until it is set, `watch` does
-    /// nothing: only `vphone-cli` sets it, not the tests or the VM process.
+    /// The command that calls ``run(input:)``. Until it is set nothing is
+    /// recorded: only `vphone-cli` sets it, not the tests or the VM process.
     public func use(executable: URL, arguments: [String]) {
         lock.withLock { command = (executable, arguments) }
     }
 
-    /// Has the images attached from `url` (a folder or one image file, which
-    /// must exist) ejected if this process ends before `release`. Images that
-    /// are attached from there already are left alone. With `deleting`, `url`
-    /// is a temporary folder of this run and is deleted too.
-    ///
-    /// Without a guard the run is as good as before, so a guard that does not
-    /// start is only reported.
-    public func watch(_ url: URL, deleting: Bool = false) {
-        lock.withLock {
-            guard let command, watched[url.path] == nil, let place = Place(url, deleting: deleting) else { return }
-            do {
-                let output = try output ?? Self.start(command)
-                self.output = output
-                try Self.send(Message(watch: place), to: output)
-                watched[url.path] = place
-            } catch {
-                fputs("warning: a disk image can stay attached if this command is stopped: \(error)\n", stderr)
-                close()
+    /// Records a temporary folder this run has just made.
+    public func made(_ folder: URL) {
+        guard isUsed, let folder = Folder(folder) else { return }
+        update { $0.folders.append(folder) }
+    }
+
+    /// Records `image` as attached by this run, with the device it got.
+    /// `attach` attaches it. A run that ends in the middle is covered too: the
+    /// record says before that this file is being attached.
+    public func attaching<Value>(_ image: URL, _ attach: () throws -> Value) rethrows -> Value {
+        // Without the list the image could be somebody else's, so it is not recorded.
+        guard isUsed, let before = AttachedImage.all() else { return try attach() }
+        let image = Image(image, attached: before)
+        update { $0.images.append(image) }
+        defer {
+            let now = AttachedImage.all()
+            update { record in
+                guard let now, let index = record.images.lastIndex(of: image) else { return }
+                if let attached = record.images[index].attached(in: now) {
+                    record.images[index].disk = attached.disk
+                } else {
+                    record.images.remove(at: index)
+                }
             }
+        }
+        return try attach()
+    }
+
+    /// Takes the folders that are deleted and the images that are ejected off
+    /// the record. What the run could not clean up stays on it, and the guard
+    /// tries again when the run ends.
+    public func cleanedUp() {
+        guard isUsed, !lock.withLock({ record.isEmpty }), let now = AttachedImage.all() else { return }
+        update { record in
+            record.folders.removeAll { !$0.exists }
+            record.images.removeAll { $0.attached(in: now) == nil }
         }
     }
 
-    /// Ends `watch` once the run has cleaned up. A temporary folder that still
-    /// exists stays watched, and so does a place with an image that is still
-    /// attached: the guard tries again when this process ends.
-    public func release(_ url: URL) {
+    private var isUsed: Bool {
+        lock.withLock { command != nil }
+    }
+
+    /// Without a guard the run is as good as it was before there was one, so
+    /// one that does not start or does not read is only reported.
+    private func update(_ change: (inout Record) -> Void) {
         lock.withLock {
-            guard let output, let place = watched[url.path] else { return }
-            guard place.deleting ? !Self.exists(place.path) : !AttachedImage.all().contains(where: { place.isOurs($0.path) }) else { return }
-            watched[url.path] = nil
-            if watched.isEmpty {
+            guard let command else { return }
+            change(&record)
+            if record.isEmpty, output == nil { return }
+            do {
+                let output = try output ?? Self.start(command)
+                self.output = output
+                try Self.write(JSONEncoder().encode(record) + Data([0x0A]), to: output)
+                // The guard has read that nothing is left, and ends.
+                if record.isEmpty { close() }
+            } catch {
+                fputs("warning: a disk image can stay attached if this command is stopped: \(error)\n", stderr)
+                // The guard does nothing while this process still runs.
                 close()
-            } else {
-                try? Self.send(Message(release: place.path), to: output)
+                self.command = nil
             }
         }
     }
 
     private func close() {
-        try? output?.close()
+        if let output {
+            Darwin.close(output)
+        }
         output = nil
-        watched = [:]
     }
 
-    private static func start(_ command: (executable: URL, arguments: [String])) throws -> FileHandle {
+    private static func start(_ command: (executable: URL, arguments: [String])) throws -> Int32 {
         var ends: [Int32] = [-1, -1]
         guard pipe(&ends) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
         defer { Darwin.close(ends[0]) }
         // A child that inherited this end would keep the guard waiting.
         _ = fcntl(ends[1], F_SETFD, FD_CLOEXEC)
         _ = fcntl(ends[1], F_SETNOSIGPIPE, 1)
-        let output = FileHandle(fileDescriptor: ends[1], closeOnDealloc: true)
-        let pid = try VPhoneDetachedProcess.spawn(
-            executable: command.executable,
-            arguments: command.arguments,
-            // Not the caller's folder: it can be on a volume that is unmounted.
-            cwd: URL(fileURLWithPath: "/"),
-            logFile: URL(fileURLWithPath: "/dev/null"),
-            disclaim: false,
-            standardInput: ends[0],
-        )
-        Thread.detachNewThread {
-            var status: Int32 = 0
-            while waitpid(pid, &status, 0) == -1, errno == EINTR {}
+        _ = fcntl(ends[1], F_SETFL, O_NONBLOCK)
+        do {
+            let pid = try VPhoneDetachedProcess.spawn(
+                executable: command.executable,
+                arguments: command.arguments,
+                // Not the caller's folder: it can be on a volume that is unmounted.
+                cwd: URL(fileURLWithPath: "/"),
+                // Not the caller's output: whoever reads it waits for its end.
+                logFile: URL(fileURLWithPath: "/dev/null"),
+                disclaim: false,
+                standardInput: ends[0],
+            )
+            Thread.detachNewThread {
+                var status: Int32 = 0
+                while waitpid(pid, &status, 0) == -1, errno == EINTR {}
+            }
+            return ends[1]
+        } catch {
+            Darwin.close(ends[1])
+            throw error
         }
-        return output
     }
 
-    private static func send(_ message: Message, to output: FileHandle) throws {
-        try output.write(contentsOf: JSONEncoder().encode(message) + Data([0x0A]))
-    }
-
-    static func exists(_ path: String) -> Bool {
-        var info = stat()
-        return lstat(path, &info) == 0
+    /// Gives up after a second: a guard that does not read must not hold up
+    /// the run.
+    private static func write(_ data: Data, to output: Int32) throws {
+        var rest = data[...]
+        var waited = 0
+        while !rest.isEmpty {
+            let count = rest.withUnsafeBytes { Darwin.write(output, $0.baseAddress, $0.count) }
+            if count > 0 {
+                rest = rest.dropFirst(count)
+            } else if errno == EAGAIN, waited < 100 {
+                waited += 1
+                usleep(10000)
+            } else if errno != EINTR {
+                throw POSIXError(.init(rawValue: errno) ?? .EIO)
+            }
+        }
     }
 }
 
-// MARK: - Watched places
+// MARK: - Record
 
 extension VPhoneWorkFolderGuard {
-    /// One line on the pipe.
-    struct Message: Codable {
-        var watch: Place?
-        var release: String?
+    /// The whole of it is written after every change, one line of JSON.
+    struct Record: Codable, Equatable {
+        var run = Run(pid: getpid())
+        var folders: [Folder] = []
+        var images: [Image] = []
+
+        var isEmpty: Bool {
+            folders.isEmpty && images.isEmpty
+        }
     }
 
-    struct Place: Codable, Equatable {
-        /// Without symbolic links, as `hdiutil` reports an image.
-        let path: String
-        /// As the tools of the run get it.
-        let given: String
-        let deleting: Bool
-        /// The images that were attached from here before.
-        let attachedBefore: [String]
+    /// The process that writes the record.
+    struct Run: Codable, Equatable {
+        let pid: pid_t
+        let uniqueID: UInt64
+        let session: pid_t
 
-        /// Nil when `url` does not exist.
-        init?(_ url: URL, deleting: Bool) {
-            guard let path = Self.resolved(url.path), path != "/" else { return nil }
+        init(pid: pid_t) {
+            self.pid = pid
+            // 0 is the kernel's: no process this guard could end has it as its parent.
+            uniqueID = VPhoneProcessIdentity(pid: pid)?.uniqueID ?? 0
+            session = getsid(pid)
+        }
+    }
+
+    struct Folder: Codable, Equatable {
+        let path: String
+        let given: String
+        let device: dev_t
+        let inode: ino_t
+
+        /// Nil for a symbolic link and for what is not a folder.
+        init?(_ url: URL) {
+            guard let found = Self.identity(url.path),
+                  let path = resolved(url.path), path != "/",
+                  let same = Self.identity(path), found == same
+            else { return nil }
             self.path = path
             given = url.path
-            self.deleting = deleting
-            attachedBefore = deleting ? [] : AttachedImage.all().map(\.path).filter { Self.is($0, at: path) }
+            device = found.device
+            inode = found.inode
         }
 
-        /// Whether the image at `image` was attached from here by this run.
-        func isOurs(_ image: String) -> Bool {
-            contains(image) && !attachedBefore.contains(image)
+        var exists: Bool {
+            Self.identity(path).map { $0 == (device, inode) } ?? false
         }
 
-        /// Whether `other` is this place or lies in it.
         func contains(_ other: String) -> Bool {
-            Self.is(other, at: path) || Self.is(other, at: given)
+            other.hasPrefix(path + "/") || other.hasPrefix(given + "/")
         }
 
-        static func `is`(_ other: String, at place: String) -> Bool {
-            other == place || other.hasPrefix(place + "/")
+        func delete() throws {
+            let url = URL(fileURLWithPath: path)
+            try VPhoneConfinedDirectory.pin(absolutePath: url.deletingLastPathComponent().path)
+                .removeFolder(url.lastPathComponent, device: device, inode: inode)
         }
 
-        static func resolved(_ path: String) -> String? {
-            realpath(path, nil).map { pointer in
-                defer { free(pointer) }
-                return String(cString: pointer)
-            }
+        private static func identity(_ path: String) -> (device: dev_t, inode: ino_t)? {
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+            return (info.st_dev, info.st_ino)
+        }
+    }
+
+    struct Image: Codable, Equatable {
+        /// The file as `attach` gets it, and without symbolic links: `hdiutil`
+        /// reports an image with the path it was attached with.
+        let paths: Set<String>
+        /// Nil while the image is being attached.
+        var disk: String?
+        /// The devices this file had already: not this run's.
+        let before: [String]
+
+        init(_ url: URL, attached images: [AttachedImage]) {
+            let paths = Set([url.path, resolved(url.path) ?? url.path])
+            self.paths = paths
+            before = images.filter { paths.contains($0.path) }.map(\.disk)
+        }
+
+        func attached(in images: [AttachedImage]) -> AttachedImage? {
+            images.first { paths.contains($0.path) && (disk == nil ? !before.contains($0.disk) : $0.disk == disk) }
+        }
+    }
+
+    /// Without symbolic links. Nil when nothing is there.
+    static func resolved(_ path: String) -> String? {
+        realpath(path, nil).map { pointer in
+            defer { free(pointer) }
+            return String(cString: pointer)
         }
     }
 }
@@ -162,89 +259,82 @@ extension VPhoneWorkFolderGuard {
 // MARK: - The guard process
 
 public extension VPhoneWorkFolderGuard {
-    /// Reads what to watch until the run closes the pipe, then cleans up what
-    /// is still watched.
+    /// Reads the record until the run closes the pipe, then cleans up what is
+    /// still on it.
     static func run(input: Int32 = STDIN_FILENO) {
         // `killall vphone-cli` ends the run. The guard is still needed then,
         // and it ends by itself.
         for number in [SIGINT, SIGTERM, SIGHUP] {
             signal(number, SIG_IGN)
         }
-        let run = getppid()
-        let places = places(from: FileHandle(fileDescriptor: input, closeOnDealloc: false))
-        guard !places.isEmpty else { return }
-        // A process closes its files before its children are handed to launchd.
-        for _ in 0 ..< 100 where getppid() == run {
-            usleep(50000)
-        }
-        cleanUp(places)
+        serve(FileHandle(fileDescriptor: input, closeOnDealloc: false), patience: 10)
     }
 
-    internal static func places(from input: FileHandle) -> [Place] {
-        var places: [Place] = []
+    internal static func serve(_ input: FileHandle, patience: TimeInterval) {
+        guard let record = lastRecord(from: input), !record.isEmpty,
+              // Only the process that started this one can have written it.
+              VPhoneProcessIdentity(pid: getpid())?.parentID == record.run.uniqueID
+        else { return }
+        // A process closes its files before its children are handed to
+        // launchd. One that goes on has only given up on the guard.
+        guard hasEnded(record.run, within: patience) else { return }
+        cleanUp(record)
+    }
+
+    private static func hasEnded(_ run: Run, within seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while getppid() == run.pid {
+            guard Date() < deadline else { return false }
+            usleep(20000)
+        }
+        return true
+    }
+
+    internal static func lastRecord(from input: FileHandle) -> Record? {
+        // Every line is the whole record, so the last complete one counts.
+        var last: Data?
         var pending = Data()
         // `availableData` is empty only at the end of the pipe.
         while case let chunk = input.availableData, !chunk.isEmpty {
             pending += chunk
             while let end = pending.firstIndex(of: 0x0A) {
-                let message = try? JSONDecoder().decode(Message.self, from: Data(pending[..<end]))
+                last = Data(pending[..<end])
                 pending = Data(pending[pending.index(after: end)...])
-                if let place = message?.watch {
-                    places.append(place)
-                }
-                if let path = message?.release {
-                    places.removeAll { $0.path == path }
-                }
             }
         }
-        return places
+        return last.flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
     }
 
-    internal static func cleanUp(_ places: [Place]) {
-        let isOurs = { (path: String) in places.contains { $0.isOurs(path) } }
-        // Taken at once: a new run on the same machine can attach its own
-        // images while the tools of the ended one are waited for.
-        var images = Set(AttachedImage.all().map(\.path).filter(isOurs))
-        images.formUnion(endTools(of: places))
-        images.formUnion(AttachedImage.all().map(\.path).filter { path in places.contains { $0.deleting && $0.contains(path) } })
-        for image in AttachedImage.all() where images.contains(image.path) {
-            image.eject()
+    internal static func cleanUp(_ record: Record) {
+        endProcesses(startedBy: record.run)
+        for image in record.images {
+            AttachedImage.all().flatMap(image.attached)?.eject()
         }
-        let left = AttachedImage.all().map(\.path)
-        for place in places where place.deleting && !left.contains(where: place.contains) {
-            let url = URL(fileURLWithPath: place.path)
-            // Follows no link and does not enter a volume that is still mounted.
-            _ = try? VPhoneConfinedDirectory.pin(absolutePath: url.deletingLastPathComponent().path)
-                .removeItem(url.lastPathComponent)
+        guard let left = AttachedImage.all() else { return }
+        for folder in record.folders where !left.contains(where: { folder.contains($0.path) }) {
+            try? folder.delete()
         }
     }
 
-    /// Ends the tools the run left behind: processes without a parent that
-    /// were given a path in `places`. One that attaches an image is let
-    /// finish, since the image can come after its end otherwise. Returns the
-    /// images those attached.
-    private static func endTools(of places: [Place]) -> Set<String> {
-        var images = Set<String>()
-        var asked: [pid_t: Date] = [:]
-        let deadline = Date().addingTimeInterval(120)
+    /// Ends what the run started and left behind, for example `aea`. A tool
+    /// that attaches an image is let finish instead: the image could come
+    /// after its end.
+    private static func endProcesses(startedBy run: Run) {
+        var asked: [UInt64: Date] = [:]
+        let deadline = Date().addingTimeInterval(60)
         while Date() < deadline {
-            let tools = VPhoneGuestProcesses.orphans().filter { tool in
-                tool.pid != getpid() && tool.arguments.contains { argument in places.contains { $0.contains(argument) } }
-            }
-            if tools.isEmpty { break }
-            for tool in tools {
-                if tool.arguments.contains("attach") {
-                    images.formUnion(tool.arguments.compactMap(Place.resolved))
-                } else if let since = asked[tool.pid] {
-                    if Date().timeIntervalSince(since) > 5 { kill(tool.pid, SIGKILL) }
+            let left = VPhoneProcessIdentity.descendants(of: run.uniqueID, session: run.session)
+            if left.isEmpty { return }
+            for process in left where VPhoneGuestProcesses.arguments(of: process.pid)?.contains("attach") != true {
+                if let since = asked[process.uniqueID] {
+                    if Date().timeIntervalSince(since) > 5 { process.signal(SIGKILL) }
                 } else {
-                    asked[tool.pid] = Date()
-                    kill(tool.pid, SIGTERM)
+                    asked[process.uniqueID] = Date()
+                    process.signal(SIGTERM)
                 }
             }
-            usleep(100_000)
+            usleep(50000)
         }
-        return images
     }
 }
 
@@ -253,47 +343,50 @@ public extension VPhoneWorkFolderGuard {
 extension VPhoneWorkFolderGuard {
     struct AttachedImage: Equatable {
         let path: String
-        /// `/dev/disk4`, the disk of the image itself before the APFS
-        /// container that the system adds for it.
-        let disks: [String]
+        /// `/dev/disk4`: the disk of the image, not the APFS container that
+        /// the system adds for it.
+        let disk: String
 
-        /// Every attached image, also one whose file is deleted. `diskutil`
-        /// has no such list.
-        static func all() -> [AttachedImage] {
+        /// Every attached image, also one whose file is deleted, or nil when
+        /// the list cannot be read. `diskutil` has no such list.
+        static func all() -> [AttachedImage]? {
             guard let result = try? VPhoneProcessRunner.runCapturing(
-                URL(fileURLWithPath: "/usr/bin/hdiutil"), ["info", "-plist"], timeout: 60,
-            ), result.succeeded else { return [] }
+                URL(fileURLWithPath: "/usr/bin/hdiutil"), ["info", "-plist"], timeout: 10,
+            ), result.succeeded else { return nil }
             return parse(Data(result.stdout.utf8))
         }
 
-        static func parse(_ plist: Data) -> [AttachedImage] {
-            let root = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any]
-            return (root?["images"] as? [[String: Any]] ?? []).compactMap { image in
-                guard let path = image["image-path"] as? String else { return nil }
-                let entities = image["system-entities"] as? [[String: Any]] ?? []
-                let disks = entities.compactMap { entity -> (name: String, isScheme: Bool)? in
-                    guard let name = entity["dev-entry"] as? String,
-                          name.range(of: "^/dev/disk[0-9]+$", options: .regularExpression) != nil
-                    else { return nil }
-                    return (name, (entity["content-hint"] as? String)?.hasSuffix("_partition_scheme") == true)
+        static func parse(_ plist: Data) -> [AttachedImage]? {
+            guard let root = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
+                  let images = root["images"] as? [[String: Any]]
+            else { return nil }
+            return images.compactMap { image in
+                guard let path = image["image-path"] as? String,
+                      let entities = image["system-entities"] as? [[String: Any]]
+                else { return nil }
+                let disks = entities.filter { entity in
+                    (entity["dev-entry"] as? String)?.range(of: "^/dev/disk[0-9]+$", options: .regularExpression) != nil
                 }
-                return AttachedImage(path: path, disks: disks.filter(\.isScheme).map(\.name) + disks.filter { !$0.isScheme }.map(\.name))
+                let scheme = disks.first { ($0["content-hint"] as? String)?.hasSuffix("_partition_scheme") == true }
+                return ((scheme ?? disks.first)?["dev-entry"] as? String).map { AttachedImage(path: path, disk: $0) }
             }
         }
 
-        /// Asks after every step whether the image is gone: the number of an
-        /// ejected disk can belong to another image right away.
+        var isAttached: Bool {
+            Self.all()?.contains(self) == true
+        }
+
+        /// Every step asks first whether this file still has this device.
         func eject() {
-            for force in [false, true] {
-                for disk in disks {
-                    guard Self.all().contains(where: { $0.path == path && $0.disks.first == disks.first }) else { return }
-                    if force { Self.diskutil("unmountDisk", "force", disk) }
-                    Self.diskutil("eject", disk)
-                }
-            }
+            guard isAttached else { return }
+            diskutil("eject", disk)
+            guard isAttached else { return }
+            diskutil("unmountDisk", "force", disk)
+            guard isAttached else { return }
+            diskutil("eject", disk)
         }
 
-        private static func diskutil(_ arguments: String...) {
+        private func diskutil(_ arguments: String...) {
             _ = try? VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: "/usr/sbin/diskutil"), arguments, timeout: 60)
         }
     }

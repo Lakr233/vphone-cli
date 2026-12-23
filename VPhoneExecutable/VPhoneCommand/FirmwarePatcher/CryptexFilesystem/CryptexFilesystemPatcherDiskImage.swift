@@ -219,7 +219,9 @@ extension CryptexFilesystemPatcher {
             try handle.truncate(atOffset: UInt64(size))
             try handle.close()
         }
-        let attached = try runProcess("/usr/sbin/diskutil", ["image", "attach", "-noMount", output.path])
+        let attached = try VPhoneWorkFolderGuard.shared.attaching(output) {
+            try runProcess("/usr/sbin/diskutil", ["image", "attach", "-noMount", output.path])
+        }
         guard let target = Self.blankImageFormatTarget(attachOutput: attached, partitioned: partitioned) else {
             detachReportedImage(in: attached)
             let expected = partitioned ? "an Apple_APFS partition" : "a whole disk"
@@ -414,7 +416,9 @@ extension CryptexFilesystemPatcher {
         }
         // Only a container on the whole file grows with it: behind a partition
         // map, the map and its backup header would still end at the old size.
-        let probe = try runProcess("/usr/sbin/diskutil", ["image", "attach", "-noMount", dmg.path])
+        let probe = try VPhoneWorkFolderGuard.shared.attaching(dmg) {
+            try runProcess("/usr/sbin/diskutil", ["image", "attach", "-noMount", dmg.path])
+        }
         detachReportedImage(in: probe)
         guard !Self.hasPartitionMap(attachOutput: probe) else {
             throw ProcessError.failed(0, "\(dmg.lastPathComponent) has a partition map, and diskutil grows it no further than \(limit.map(String.init) ?? "its current size") bytes; \(bytes) more are needed")
@@ -445,7 +449,9 @@ extension CryptexFilesystemPatcher {
     func attachImageWithoutMounting(path: URL) throws -> String {
         let output: String
         do {
-            output = try runProcess("/usr/sbin/diskutil", ["image", "attach", "-noMount", path.path])
+            output = try VPhoneWorkFolderGuard.shared.attaching(path) {
+                try runProcess("/usr/sbin/diskutil", ["image", "attach", "-noMount", path.path])
+            }
         } catch let ProcessError.failed(status, output) {
             detachReportedImage(in: output)
             throw ProcessError.failed(status, output)
@@ -501,9 +507,12 @@ extension CryptexFilesystemPatcher {
         process.standardOutput = pipe
         process.standardError = pipe
 
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        let data = try VPhoneWorkFolderGuard.shared.attaching(path) {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return data
+        }
         guard process.terminationStatus == 0 else {
             let output = String(data: data, encoding: .utf8) ?? ""
             detachReportedImage(in: output)
@@ -552,5 +561,6 @@ extension CryptexFilesystemPatcher {
             _ = try runProcess("/usr/sbin/diskutil", ["eject", deviceNode])
         }
         attachedDevices.remove(deviceNode)
+        VPhoneWorkFolderGuard.shared.cleanedUp()
     }
 }

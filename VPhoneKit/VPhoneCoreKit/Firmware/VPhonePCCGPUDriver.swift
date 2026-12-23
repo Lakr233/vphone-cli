@@ -103,10 +103,8 @@ public enum VPhonePCCGPUDriver {
             throw makeToolError("mkdtemp", "could not create PCC GPU mount directory: \(String(cString: strerror(errno)))")
         }
         let mount = URL(fileURLWithPath: mountCreated, isDirectory: true)
-        VPhoneWorkFolderGuard.shared.watch(work, deleting: true)
-        VPhoneWorkFolderGuard.shared.watch(mount, deleting: true)
-        // An image that is not encrypted is attached from where it lies.
-        VPhoneWorkFolderGuard.shared.watch(image)
+        VPhoneWorkFolderGuard.shared.made(work)
+        VPhoneWorkFolderGuard.shared.made(mount)
         var mountAttempted = false
         var device: String?
         defer {
@@ -122,9 +120,7 @@ public enum VPhonePCCGPUDriver {
             if detached {
                 try? fm.removeItem(at: work)
                 try? fm.removeItem(at: mount)
-                for url in [work, mount, image] {
-                    VPhoneWorkFolderGuard.shared.release(url)
-                }
+                VPhoneWorkFolderGuard.shared.cleanedUp()
             } else {
                 fputs("warning: PCC system image may still be attached; left \(work.path) and \(mount.path)\n", stderr)
             }
@@ -143,11 +139,13 @@ public enum VPhonePCCGPUDriver {
         }
 
         mountAttempted = true
-        let output = try runImageTool(
-            "/usr/bin/hdiutil",
-            ["attach", "-plist", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path, disk.path],
-            makeToolError: makeToolError,
-        )
+        let output = try VPhoneWorkFolderGuard.shared.attaching(disk) {
+            try runImageTool(
+                "/usr/bin/hdiutil",
+                ["attach", "-plist", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path, disk.path],
+                makeToolError: makeToolError,
+            )
+        }
         let attachment = try PropertyListSerialization.propertyList(from: Data(output.utf8), format: nil) as? [String: Any]
         device = (attachment?["system-entities"] as? [[String: Any]])?
             .compactMap { $0["dev-entry"] as? String }

@@ -3,212 +3,381 @@ import Foundation
 import Testing
 @testable import VPhoneCoreKit
 
-/// What happens to the images and folders of a run that ended before its own
-/// clean-up. The images are real ones, attached with `diskutil`.
+/// What the guard does with the images, folders and processes of a run that
+/// ended before its own clean-up, and above all what it leaves alone. Images
+/// and processes are real ones.
 @Suite(.serialized) struct WorkFolderGuardTests {
     private typealias Guard = VPhoneWorkFolderGuard
-    private typealias Place = VPhoneWorkFolderGuard.Place
-    private typealias Image = VPhoneWorkFolderGuard.AttachedImage
+    private typealias Attached = VPhoneWorkFolderGuard.AttachedImage
 
-    /// Without the symbolic link in `/var`, as `realpath` gives it.
-    private func makeFolder() throws -> URL {
-        let path = try #require(Place.resolved(FileManager.default.temporaryDirectory.path))
-        let folder = URL(fileURLWithPath: path).appendingPathComponent("guard-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
+    /// A folder for one test. What is attached from it is ejected at the end.
+    private final class Fixture {
+        let root: URL
+        private var runs: [FakeRun] = []
+
+        init() throws {
+            let path = try #require(Guard.resolved(FileManager.default.temporaryDirectory.path))
+            root = URL(fileURLWithPath: path).appendingPathComponent("guard-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+
+        deinit {
+            runs.forEach { $0.end() }
+            for image in Attached.all() ?? [] where image.path.hasPrefix(root.path) {
+                image.eject()
+            }
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        func folder(_ name: String) throws -> URL {
+            let folder = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder
+        }
+
+        func image(_ name: String) throws -> URL {
+            let image = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: image.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try diskutil("image", "create", "blank", "--format", "RAW", "--size", "20m", "--volumeName", "guard", image.path)
+            return image
+        }
+
+        func attach(_ image: URL) throws -> Attached {
+            try diskutil("image", "attach", "-noMount", image.path)
+            return try #require(Attached.all()?.first { $0.path == image.path })
+        }
+
+        func run() throws -> FakeRun {
+            let run = try FakeRun()
+            runs.append(run)
+            return run
+        }
+
+        func diskutil(_ arguments: String...) throws {
+            let result = try VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: "/usr/sbin/diskutil"), arguments)
+            try #require(result.succeeded, "\(arguments.joined(separator: " ")): \(result.stdout)\(result.stderr)")
+        }
     }
 
-    private func makeImage(in folder: URL, _ name: String = "disk.dmg") throws -> URL {
-        let image = folder.appendingPathComponent(name)
-        try diskutil("image", "create", "blank", "--format", "RAW", "--size", "20m", "--volumeName", "guard", image.path)
-        return image
-    }
+    /// Stands in for `vphone-cli`: a shell with a tool it has started.
+    private final class FakeRun {
+        let process = Process()
+        let record: Guard.Run
+        let tool: VPhoneProcessIdentity
 
-    private func attach(_ image: URL) throws {
-        try diskutil("image", "attach", "-noMount", image.path)
-        #expect(isAttached(image))
-    }
+        init() throws {
+            let output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", "sleep 300 & echo $!; wait"]
+            process.standardOutput = output
+            try process.run()
+            let line = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+            let pid = try #require(pid_t(line.trimmingCharacters(in: .whitespacesAndNewlines)))
+            tool = try #require(VPhoneProcessIdentity(pid: pid))
+            record = Guard.Run(pid: process.processIdentifier)
+        }
 
-    private func diskutil(_ arguments: String...) throws {
-        let result = try VPhoneProcessRunner.runCapturing(URL(fileURLWithPath: "/usr/sbin/diskutil"), arguments)
-        try #require(result.succeeded, "\(arguments.joined(separator: " ")): \(result.stdout)\(result.stderr)")
-    }
+        /// As `kill -9` does: the tool stays behind.
+        func kill() {
+            Darwin.kill(process.processIdentifier, SIGKILL)
+            process.waitUntilExit()
+        }
 
-    private func isAttached(_ image: URL) -> Bool {
-        Image.all().contains { $0.path == image.path }
+        func end() {
+            tool.signal(SIGKILL)
+            if process.isRunning { kill() }
+        }
+
+        var toolIsRunning: Bool {
+            VPhoneProcessIdentity(pid: tool.pid) == tool
+        }
     }
 
     private func exists(_ url: URL) -> Bool {
-        Guard.exists(url.path)
+        var info = stat()
+        return lstat(url.path, &info) == 0
     }
 
-    private func ejectImages(at place: URL) {
-        for image in Image.all() where Place.is(image.path, at: place.path) {
-            image.eject()
-        }
+    // MARK: - Processes
+
+    @Test func `only processes the run started are ended`() throws {
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        let other = try fixture.run()
+        run.kill()
+        #expect(run.toolIsRunning)
+
+        Guard.cleanUp(.init(run: run.record))
+        #expect(!run.toolIsRunning)
+        // The same program with the same arguments, of another run.
+        #expect(other.toolIsRunning)
+        #expect(other.process.isRunning)
     }
 
-    private func ejectAll(below folder: URL) {
-        ejectImages(at: folder)
-        try? FileManager.default.removeItem(at: folder)
-    }
-
-    // MARK: - Clean-up
-
-    @Test func `a temporary folder goes with its image, mounted or not`() throws {
-        let folder = try makeFolder()
-        defer { ejectAll(below: folder) }
-        let work = folder.appendingPathComponent("work")
-        let mount = work.appendingPathComponent("mnt")
-        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        let plain = try makeImage(in: work)
-        let mounted = try makeImage(in: work, "mounted.dmg")
-        let place = try #require(Place(work, deleting: true))
-        try attach(plain)
-        try diskutil("image", "attach", "-nobrowse", "-mountPoint", mount.path, mounted.path)
-
-        Guard.cleanUp([place])
-        #expect(!isAttached(plain))
-        #expect(!isAttached(mounted))
-        #expect(!exists(work))
-        #expect(exists(folder))
-    }
-
-    @Test func `an image whose file is deleted is ejected`() throws {
-        let folder = try makeFolder()
-        defer { ejectAll(below: folder) }
-        let place = try #require(Place(folder, deleting: true))
-        let image = try makeImage(in: folder)
-        try attach(image)
-        try FileManager.default.removeItem(at: folder)
-
-        Guard.cleanUp([place])
-        #expect(!isAttached(image))
-    }
-
-    @Test func `a machine's folder stays, and so does an image attached before`() throws {
-        let folder = try makeFolder()
-        defer { ejectAll(below: folder) }
-        let before = try makeImage(in: folder, "before.dmg")
-        let ours = try makeImage(in: folder, "ours.dmg")
-        try attach(before)
-        let place = try #require(Place(folder, deleting: false))
-        #expect(place.attachedBefore == [before.path])
-        try attach(ours)
-
-        Guard.cleanUp([place])
-        #expect(!isAttached(ours))
-        #expect(isAttached(before))
-        #expect(exists(ours) && exists(before))
-    }
-
-    @Test func `tools of the ended run end, others with the same path go on`() throws {
-        let folder = try makeFolder()
-        defer { ejectAll(below: folder) }
-        let place = try #require(Place(folder, deleting: true))
-        let input = folder.appendingPathComponent("input").path
-
-        // The shell ends at once, so its sleep has no parent left.
-        let shell = try VPhoneProcessRunner.runCapturing(
-            URL(fileURLWithPath: "/bin/sh"),
-            ["-c", #"/bin/sh -c 'sleep 60; exit 0' "$0" > /dev/null 2>&1 & echo $!"#, input],
-        )
-        let orphan = try #require(pid_t(shell.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
+    @Test func `a process in a session of its own is not the run's any more`() throws {
         let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/bin/sh")
-        child.arguments = ["-c", "sleep 60; exit 0", input]
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["60"]
+        try child.run()
+        let detached = try VPhoneDetachedProcess.spawn(
+            executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["60"],
+            logFile: URL(fileURLWithPath: "/dev/null"), disclaim: false,
+        )
+        defer {
+            child.terminate()
+            kill(detached, SIGKILL)
+        }
+        let me = Guard.Run(pid: getpid())
+        let found = VPhoneProcessIdentity.descendants(of: me.uniqueID, session: me.session).map(\.pid)
+        #expect(found.contains(child.processIdentifier))
+        #expect(!found.contains(detached))
+        #expect(VPhoneProcessIdentity.descendants(of: 0, session: me.session).isEmpty)
+    }
+
+    @Test func `a process ID that was given anew gets no signal`() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["60"]
         try child.run()
         defer { child.terminate() }
-        #expect(kill(orphan, 0) == 0)
-
-        Guard.cleanUp([place])
-        #expect(kill(orphan, 0) != 0)
+        let now = try #require(VPhoneProcessIdentity(pid: child.processIdentifier))
+        VPhoneProcessIdentity(pid: now.pid, uniqueID: now.uniqueID - 1, parentID: now.parentID).signal(SIGKILL)
+        usleep(200_000)
         #expect(child.isRunning)
-        #expect(!exists(folder))
     }
 
-    @Test func `a place with an image that is still attached stays watched`() throws {
-        let folder = try makeFolder()
-        defer { ejectAll(below: folder) }
-        let image = try makeImage(in: folder)
-        let log = folder.appendingPathComponent("log")
-        let guardian = Guard()
-        guardian.use(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "cat > /dev/null; echo end > '\(log.path)'"])
-        guardian.watch(image)
-        try attach(image)
+    // MARK: - Images
 
-        guardian.release(image)
-        usleep(500_000)
-        #expect(!exists(log))
-        ejectImages(at: image)
-        guardian.release(image)
-        for _ in 0 ..< 100 where !exists(log) {
-            usleep(50000)
+    @Test func `images of the run are ejected, also mounted ones and deleted files`() throws {
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        let mounted = try fixture.image("work/mounted.dmg")
+        let deleted = try fixture.image("work/deleted.dmg")
+        let mount = try fixture.folder("work/mnt")
+        var images: [Guard.Image] = []
+        for url in [mounted, deleted] {
+            images.append(.init(url, attached: try #require(Attached.all())))
         }
-        #expect(exists(log))
+        try fixture.diskutil("image", "attach", "-nobrowse", "-mountPoint", mount.path, mounted.path)
+        // The run ended before it could record the device of the second one.
+        images[0].disk = Attached.all()?.first { $0.path == mounted.path }?.disk
+        #expect(images[0].disk != nil)
+        let second = try fixture.attach(deleted)
+        try FileManager.default.removeItem(at: deleted)
+        let folder = try #require(Guard.Folder(fixture.root.appendingPathComponent("work")))
+        run.kill()
+
+        Guard.cleanUp(.init(run: run.record, folders: [folder], images: images))
+        #expect(!second.isAttached)
+        #expect(Attached.all()?.contains { $0.path == mounted.path } == false)
+        #expect(!folder.exists)
+        #expect(exists(fixture.root))
     }
 
-    // MARK: - Pipe
+    @Test func `a device that belongs to another image now is not ejected`() throws {
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        let ours = try fixture.image("ours.dmg")
+        let other = try fixture.attach(fixture.image("other.dmg"))
+        var image = Guard.Image(ours, attached: [])
+        image.disk = other.disk
+        run.kill()
 
-    @Test func `what was released is not cleaned up`() throws {
-        let folder = try makeFolder()
-        defer { ejectAll(below: folder) }
-        let released = try #require(Place(folder, deleting: false))
-        let kept = folder.appendingPathComponent("line\nbreak")
-        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
-        let watched = try #require(Place(kept, deleting: true))
-
-        let pipe = Pipe()
-        for message in [Guard.Message(watch: released), .init(watch: watched), .init(release: released.path)] {
-            try pipe.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(message) + Data([0x0A]))
-        }
-        try pipe.fileHandleForWriting.close()
-        #expect(Guard.places(from: pipe.fileHandleForReading) == [watched])
+        Guard.cleanUp(.init(run: run.record, images: [image]))
+        #expect(other.isAttached)
     }
 
-    @Test func `the guard runs until nothing is watched`() throws {
-        let folder = try makeFolder()
-        defer { ejectAll(below: folder) }
-        // Stands in for `vphone-cli guard-work-folders`: it writes what it reads.
-        let log = folder.appendingPathComponent("log")
-        let work = folder.appendingPathComponent("work")
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        let guardian = Guard()
-        guardian.watch(work, deleting: true)
-        guardian.use(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "cat > '\(log.path)'; echo end >> '\(log.path)'"])
-        guardian.watch(work, deleting: true)
-        guardian.watch(folder)
+    @Test func `an image that was attached before the run stays`() throws {
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        let url = try fixture.image("before.dmg")
+        let before = try fixture.attach(url)
+        // Attaching it again gives the same device.
+        let image = try Guard.Image(url, attached: #require(Attached.all()))
+        #expect(try fixture.attach(url) == before)
+        run.kill()
 
-        // Still there, so still watched.
-        guardian.release(work)
-        try FileManager.default.removeItem(at: work)
-        guardian.release(work)
-        guardian.release(folder)
-
-        var lines: [String] = []
-        for _ in 0 ..< 100 where lines.last != "end" {
-            usleep(50000)
-            lines = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
-        }
-        #expect(lines.count == 4)
-        #expect(lines.last == "end")
+        Guard.cleanUp(.init(run: run.record, images: [image]))
+        #expect(before.isAttached)
+        #expect(exists(url))
     }
 
-    // MARK: - hdiutil
-
-    @Test func `the disk of the image comes before its container`() {
+    @Test func `the disk of the image counts, not its container`() {
         let plist = """
         <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>images</key><array>
         <dict><key>image-path</key><string>/a/disk.dmg</string><key>system-entities</key><array>
         <dict><key>dev-entry</key><string>/dev/disk15</string><key>content-hint</key><string>EF57347C-0000-11AA-AA11-00306543ECAC</string></dict>
-        <dict><key>dev-entry</key><string>/dev/disk15s1</string></dict>
+        <dict><key>dev-entry</key><string>/dev/disk14s1</string></dict>
         <dict><key>dev-entry</key><string>/dev/disk14</string><key>content-hint</key><string>GUID_partition_scheme</string></dict>
-        </array></dict><dict><key>image-path</key><string>/b.dmg</string></dict></array></dict></plist>
+        </array></dict><dict><key>image-path</key><string>/b.dmg</string><key>system-entities</key><array>
+        <dict><key>dev-entry</key><string>/dev/disk7</string><key>content-hint</key><string></string></dict>
+        <dict><key>dev-entry</key><string>/dev/disk8</string><key>content-hint</key><string>EF57347C-0000-11AA-AA11-00306543ECAC</string></dict>
+        </array></dict></array></dict></plist>
         """
-        #expect(Image.parse(Data(plist.utf8)) == [
-            Image(path: "/a/disk.dmg", disks: ["/dev/disk14", "/dev/disk15"]),
-            Image(path: "/b.dmg", disks: []),
+        #expect(Attached.parse(Data(plist.utf8)) == [
+            Attached(path: "/a/disk.dmg", disk: "/dev/disk14"), Attached(path: "/b.dmg", disk: "/dev/disk7"),
         ])
-        #expect(Image.parse(Data()).isEmpty)
+        #expect(Attached.parse(Data()) == nil)
+    }
+
+    // MARK: - Folders
+
+    @Test func `only the very folder is deleted, and no link is followed`() throws {
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        let outside = try fixture.folder("outside")
+        try Data([1]).write(to: outside.appendingPathComponent("file"))
+        let sibling = try fixture.folder("work-2")
+
+        let plain = try fixture.folder("work")
+        try FileManager.default.createSymbolicLink(at: plain.appendingPathComponent("link"), withDestinationURL: outside)
+        let replaced = try fixture.folder("replaced")
+        let linked = try fixture.folder("linked")
+        let folders = try [plain, replaced, linked].map { try #require(Guard.Folder($0)) }
+        // Moved away, so the new folder cannot get the same inode.
+        for url in [replaced, linked] {
+            try FileManager.default.moveItem(at: url, to: url.appendingPathExtension("old"))
+        }
+        _ = try fixture.folder("replaced/content")
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: outside)
+        run.kill()
+
+        Guard.cleanUp(.init(run: run.record, folders: folders))
+        #expect(!exists(plain))
+        #expect(exists(outside.appendingPathComponent("file")))
+        #expect(exists(sibling))
+        #expect(exists(replaced.appendingPathComponent("content")))
+        #expect(exists(linked))
+        #expect(exists(linked.appendingPathExtension("old")))
+        // A link is no folder of the run, and neither is a file.
+        #expect(Guard.Folder(linked) == nil)
+        #expect(Guard.Folder(outside.appendingPathComponent("file")) == nil)
+    }
+
+    @Test func `a folder whose image is still attached stays`() throws {
+        let fixture = try Fixture()
+        let run = try fixture.run()
+        let image = try fixture.attach(fixture.image("work/disk.dmg"))
+        let folder = try #require(Guard.Folder(fixture.root.appendingPathComponent("work")))
+        run.kill()
+
+        // Not on the record as an image, so it is not ejected either.
+        Guard.cleanUp(.init(run: run.record, folders: [folder]))
+        #expect(image.isAttached)
+        #expect(exists(URL(fileURLWithPath: image.path)))
+    }
+
+    // MARK: - Two runs
+
+    @Test func `two runs at the same time do not disturb each other`() async throws {
+        let fixture = try Fixture()
+        var records: [Guard.Record] = []
+        var attached: [Attached] = []
+        let runs = try [fixture.run(), fixture.run(), fixture.run()]
+        for (index, run) in runs.enumerated() {
+            let url = try fixture.image("run-\(index)/disk.dmg")
+            var image = try Guard.Image(url, attached: #require(Attached.all()))
+            try attached.append(fixture.attach(url))
+            image.disk = attached[index].disk
+            try records.append(.init(run: run.record, folders: [#require(Guard.Folder(url.deletingLastPathComponent()))], images: [image]))
+        }
+        runs[0].kill()
+        runs[1].kill()
+
+        // The first two are cleaned up at once, the third goes on.
+        await withTaskGroup(of: Void.self) { group in
+            for record in records.prefix(2) {
+                group.addTask { Guard.cleanUp(record) }
+            }
+        }
+        #expect(attached.map(\.isAttached) == [false, false, true])
+        #expect(records.map { $0.folders[0].exists } == [false, false, true])
+        #expect(runs.map(\.toolIsRunning) == [false, false, true])
+    }
+
+    // MARK: - The end of the guard
+
+    /// A command in place of `vphone-cli guard-work-folders`.
+    private func makeGuard(_ script: String) -> Guard {
+        let guardian = Guard()
+        guardian.use(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script])
+        return guardian
+    }
+
+    @Test func `after a normal run the guard has nothing to do and ends`() throws {
+        let fixture = try Fixture()
+        let log = fixture.root.appendingPathComponent("log")
+        let work = try fixture.folder("work")
+        let url = try fixture.image("disk.dmg")
+        let guardian = makeGuard("cat > '\(log.path)'; echo end >> '\(log.path)'")
+        guardian.made(work)
+        let image = try guardian.attaching(url) { try fixture.attach(url) }
+
+        // Neither is cleaned up yet, so both stay on the record.
+        guardian.cleanedUp()
+        var lines = try waitForLines(3, in: log)
+        #expect(lines.last?.folders.map(\.path) == [work.path])
+        #expect(lines.last?.images.map(\.disk) == [image.disk])
+
+        image.eject()
+        try FileManager.default.removeItem(at: work)
+        guardian.cleanedUp()
+        lines = try waitForLines(5, in: log)
+        #expect(lines.last?.isEmpty == true)
+        #expect(try String(contentsOf: log, encoding: .utf8).hasSuffix("end\n"))
+    }
+
+    private func waitForLines(_ count: Int, in log: URL) throws -> [Guard.Record] {
+        for _ in 0 ..< 200 {
+            let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            let lines = text.split(separator: "\n")
+            if lines.count >= count, text.hasSuffix("end\n") || count < 5 {
+                return lines.compactMap { try? JSONDecoder().decode(Guard.Record.self, from: Data($0.utf8)) }
+            }
+            usleep(20000)
+        }
+        Issue.record("the guard did not get \(count) lines")
+        return []
+    }
+
+    @Test func `an attach that fails is not on the record, and its error arrives`() throws {
+        let fixture = try Fixture()
+        let log = fixture.root.appendingPathComponent("log")
+        let work = try fixture.folder("work")
+        let guardian = makeGuard("cat > '\(log.path)'")
+        guardian.made(work)
+        #expect(throws: POSIXError.self) {
+            try guardian.attaching(work.appendingPathComponent("none.dmg")) { throw POSIXError(.EIO) }
+        }
+        #expect(try waitForLines(3, in: log).map(\.images.count) == [0, 1, 0])
+    }
+
+    @Test func `a guard that does not read or does not start holds nothing up`() throws {
+        let fixture = try Fixture()
+        let work = try fixture.folder("work")
+        let began = Date()
+        let deaf = makeGuard("exec sleep 20")
+        for _ in 0 ..< 300 {
+            deaf.made(work)
+        }
+        let missing = Guard()
+        missing.use(executable: fixture.root.appendingPathComponent("none"), arguments: [])
+        missing.made(work)
+        #expect(missing.attaching(work) { 7 } == 7)
+        #expect(Date().timeIntervalSince(began) < 5)
+    }
+
+    @Test func `nothing is cleaned up while the run goes on`() throws {
+        let fixture = try Fixture()
+        let work = try fixture.folder("work")
+        // For the guard code called here the run is the parent of the tests.
+        for run in [Guard.Run(pid: getppid()), Guard.Run(pid: getpid())] {
+            let pipe = Pipe()
+            let record = try Guard.Record(run: run, folders: [#require(Guard.Folder(work))])
+            try pipe.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(record) + Data([0x0A]))
+            try pipe.fileHandleForWriting.close()
+            Guard.serve(pipe.fileHandleForReading, patience: 0.2)
+            #expect(exists(work))
+        }
     }
 }

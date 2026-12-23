@@ -68,14 +68,14 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
         let image = temporary.appendingPathComponent("RestoreRamDisk.dmg")
         let mount = temporary.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        VPhoneWorkFolderGuard.shared.watch(temporary, deleting: true)
+        VPhoneWorkFolderGuard.shared.made(temporary)
         defer {
             try? FileManager.default.removeItem(at: temporary)
-            VPhoneWorkFolderGuard.shared.release(temporary)
+            VPhoneWorkFolderGuard.shared.cleanedUp()
         }
         try originalData.write(to: image)
 
-        let attachment = try Self.attach(image: image, at: mount)
+        let attachment = try VPhoneWorkFolderGuard.shared.attaching(image) { try Self.attach(image: image, at: mount) }
         var attached = true
         defer {
             if attached {
