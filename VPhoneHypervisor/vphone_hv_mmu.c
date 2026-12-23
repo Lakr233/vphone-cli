@@ -244,6 +244,8 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
     uint32_t np_count = npages & ~VPHONE_VA_RING_TABLE_OP;
     uint32_t np_flags = npages & VPHONE_VA_RING_TABLE_OP;
     if (np_count == 0U) np_count = 1U;
+    /* Also set below when a call for pages finds a table changed: the flush has to cover every page of it, since
+     * this CPU's debt is settled with it (vphone_hv_tlbi_settle). */
     bool table_op = (np_flags & VPHONE_VA_RING_TABLE_OP) != 0U;
 
     /* Never mutate vphone_hv_g_is_nested_pmap[root_pa] here: only subord/shared_region pmaps
@@ -279,8 +281,9 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
         uint64_t prev_sv = atomic_fetch_add_explicit(&vphone_hv_g_shared_va_pending, 1ULL, memory_order_seq_cst);
         uint64_t done_before = atomic_load_explicit(&vphone_hv_g_shared_va_done, memory_order_acquire);
         uint64_t new_sv = (done_before == prev_sv) ? (prev_sv + 1ULL) : ~0ULL;
-        bool vt = false; uint64_t cur_agen = 0ULL;
-        if (sh && vphone_shadow_apply_shared_range(sh, root_pa, va, np_count, prev_sv, new_sv, &vt, &cur_agen)) {
+        bool vt = false, tables = false; uint64_t cur_agen = 0ULL;
+        if (sh && vphone_shadow_apply_shared_range(sh, root_pa, va, np_count, prev_sv, new_sv, &vt, &tables, &cur_agen)) {
+            if (tables) { table_op = true; np_flags = VPHONE_VA_RING_TABLE_OP; }
             emit_va_ring_entry(1ULL, va, np_count | np_flags, cur_agen, vt ? 2U : 1U);
             atomic_fetch_add_explicit(&vphone_hv_g_shared_va_done, 1ULL, memory_order_release);
             if (vt || table_op) {
@@ -303,8 +306,9 @@ void vphone_hv_publish_user_range(uint64_t root_pa, uint64_t va, uint32_t npages
         uint64_t prev_rv = atomic_fetch_add_explicit(&vphone_hv_g_root_va_pending[eidx], 1ULL, memory_order_seq_cst);
         uint64_t done_before = atomic_load_explicit(&vphone_hv_g_root_va_done[eidx], memory_order_acquire);
         uint64_t new_rv = (done_before == prev_rv) ? (prev_rv + 1ULL) : ~0ULL;
-        bool vt = false; uint64_t cur_agen = 0ULL;
-        if (sh && vphone_shadow_apply_published_range(sh, root_pa, va, np_count, prev_rv, new_rv, &vt, &cur_agen)) {
+        bool vt = false, tables = false; uint64_t cur_agen = 0ULL;
+        if (sh && vphone_shadow_apply_published_range(sh, root_pa, va, np_count, prev_rv, new_rv, &vt, &tables, &cur_agen)) {
+            if (tables) { table_op = true; np_flags = VPHONE_VA_RING_TABLE_OP; }
             emit_va_ring_entry(root_pa, va, np_count | np_flags, cur_agen, vt ? 2U : 1U);
             atomic_fetch_add_explicit(&vphone_hv_g_root_va_done[eidx], 1ULL, memory_order_release);
             if (vt || table_op) {
@@ -415,16 +419,17 @@ bool vphone_hv_drain_va_ring_for_root(vphone_hv_ap_cpu_t *cpu, uint64_t root_pa,
         uint64_t cur_agen = vphone_shadow_arena_gen(cpu->shadow);
         uint8_t st = (uint8_t)(eapp & 3ULL);
         uint64_t agen = eapp >> 2;
-        bool vt = false, found_here = false;
+        bool vt = false, tables = false, found_here = false;
         if (st != 0U && agen == cur_agen) {
             vt = (st == 2U);
         } else {
             if (!vphone_shadow_sync_range(cpu->shadow, root_pa, eva, enp_count,
                                           cpu->gxf.normal_sprr_perm_el0,
-                                          cpu->gxf.normal_sprr_perm_el1, &vt)) {
+                                          cpu->gxf.normal_sprr_perm_el1, &vt, &tables)) {
                 if (vt) vphone_hv_tlbi_merge(out_tlbi, out_va, (vphone_hv_g_smp_cpus > 1U) ? TLBI_ALL_IS : TLBI_ALL, 0);
                 return false;
             }
+            table_op = table_op || tables;
             found_here = vt && vphone_hv_g_smp_cpus > 1U;
         }
         if (found_here) {
