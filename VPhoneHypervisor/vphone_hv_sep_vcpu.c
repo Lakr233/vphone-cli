@@ -6,7 +6,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <mach/mach_vm.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -927,7 +929,8 @@ static void sep_child_main(sep_shm_t *shm, uint8_t *ap_ram, uint64_t ap_base, ui
 }
 
 int vphone_hv_sep_worker_main(int argc, char **argv) {
-    int shm_fd = -1, ram_fd = -1, cmd_fd = -1, evt_fd = -1;
+    int shm_fd = -1, cmd_fd = -1, evt_fd = -1;
+    const char *ram_port = NULL;
     uint64_t dram_base = VPHONE_DRAM_BASE, dram_size = 0;
     const char *opensep_path = NULL, *sepfw_path = NULL, *storage_path = NULL;
     for (int i = 1; i < argc; i++) {
@@ -936,7 +939,7 @@ int vphone_hv_sep_worker_main(int argc, char **argv) {
         if (!strcmp(a, "--sep-worker")) continue;
         if (!v) continue;
         if (!strcmp(a, "--shm-fd")) shm_fd = atoi(argv[++i]);
-        else if (!strcmp(a, "--ram-fd")) ram_fd = atoi(argv[++i]);
+        else if (!strcmp(a, "--ram-port")) ram_port = argv[++i];
         else if (!strcmp(a, "--dram-base")) dram_base = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(a, "--dram-size")) dram_size = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(a, "--cmd-fd")) cmd_fd = atoi(argv[++i]);
@@ -950,12 +953,9 @@ int vphone_hv_sep_worker_main(int argc, char **argv) {
     close(shm_fd);
     if (shm == MAP_FAILED) return 1;
     uint8_t *ap_ram = NULL;
-    if (ram_fd >= 0 && dram_size > 0ULL) {
-        ap_ram = mmap(NULL, (size_t)dram_size, PROT_READ | PROT_WRITE, MAP_SHARED, ram_fd, 0);
-        close(ram_fd);
-        if (ap_ram == MAP_FAILED) { munmap(shm, sizeof(sep_shm_t)); return 1; }
-    } else if (ram_fd >= 0) {
-        close(ram_fd);
+    if (ram_port && dram_size > 0ULL && !(ap_ram = vphone_sep_int_map_port(ram_port, dram_size))) {
+        munmap(shm, sizeof(sep_shm_t));
+        return 1;
     }
     sep_child_main(shm, ap_ram, dram_base, dram_size, opensep_path, sepfw_path, storage_path, cmd_fd, evt_fd);
     return 0;

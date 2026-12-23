@@ -105,6 +105,12 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
         family == .iPad
     }
 
+    /// The iPhone that folds. The guest's fold and external display components
+    /// do nothing on any other model.
+    public var isFoldable: Bool {
+        self == .iPhone19_4
+    }
+
     public var usesTVOS: Bool {
         family.usesTVOS
     }

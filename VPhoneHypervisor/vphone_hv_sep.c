@@ -6,6 +6,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <bsm/libbsm.h>
+#include <mach/mach_vm.h>
 #include <mach/mach_time.h>
 #include <mach-o/dyld.h>
 #include <malloc/malloc.h>
@@ -300,9 +302,103 @@ static int sep_create_shm(sep_shm_t **out_shm) {
     return -1;
 }
 
-vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram_base, uint64_t dram_size,
-                                   const char *opensep_path, const char *sepfw_im4p_path,
-                                   const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
+/* A memory entry is a port, and posix_spawn gives a child no port of this task's. The child is told
+ * a bootstrap name instead, asks the port behind it for the entry, and maps what the answer holds. */
+#define SEP_RAM_PORT_ASK   0x56504801
+#define SEP_RAM_PORT_GIVE  0x56504802
+/* A loaded Mac can take minutes to start the child, so the limit is generous. The time counts only
+ * while the Mac is awake. */
+uint32_t vphone_sep_int_ask_limit_ms = 300000U;
+#define SEP_RAM_PORT_LOG_MS 10000U
+typedef struct { mach_msg_header_t h; mach_msg_body_t body; mach_msg_port_descriptor_t port; } sep_ram_port_give_t;
+
+int vphone_sep_int_spawn_with_port(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
+                                   posix_spawnattr_t *attr, char *const argv[], mach_port_t port, name_t name) {
+    mach_port_t rx = MACH_PORT_NULL;
+    snprintf(name, sizeof(name_t), "com.vphone.hv.ram.%d.%08x%08x", getpid(), arc4random(), arc4random());
+    if (bootstrap_check_in(bootstrap_port, name, &rx) != KERN_SUCCESS) {
+        fprintf(stderr, "[SEP] cannot register %s to pass guest DRAM\n", name);
+        return EAGAIN;
+    }
+    int rc = posix_spawn(pid, path, fa, attr, argv, environ);
+    bool given = false;
+    const uint64_t start_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    uint64_t log_ms = SEP_RAM_PORT_LOG_MS;
+    while (rc == 0 && !given) {
+        const uint64_t waited_ms = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start_ns) / 1000000ULL;
+        if (waited_ms >= vphone_sep_int_ask_limit_ms) {
+            fprintf(stderr, "[SEP] worker %d did not ask for guest DRAM within %llu s\n", *pid, waited_ms / 1000ULL);
+            kill(*pid, SIGKILL); waitpid(*pid, NULL, 0); *pid = 0; rc = ETIMEDOUT;
+            break;
+        }
+        if (waited_ms >= log_ms) {
+            fprintf(stderr, "[SEP] worker %d has not asked for guest DRAM after %llu s, waiting up to %u s\n",
+                    *pid, waited_ms / 1000ULL, vphone_sep_int_ask_limit_ms / 1000U);
+            log_ms *= 2U;
+        }
+        struct { mach_msg_header_t h; mach_msg_audit_trailer_t t; } ask = {0};
+        kern_return_t kr = mach_msg(&ask.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+                                    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT), 0, sizeof(ask), rx, 100, MACH_PORT_NULL);
+        if (kr == MACH_RCV_TIMED_OUT) {
+            /* The child's exit ends the wait. With SIGCHLD ignored there is no status left to collect. */
+            pid_t w = waitpid(*pid, NULL, WNOHANG);
+            if (w == *pid || (w < 0 && errno == ECHILD)) { *pid = 0; rc = ECHILD; }
+            continue;
+        }
+        if (kr == MACH_RCV_TOO_LARGE) continue; /* not the request, and already destroyed */
+        if (kr != KERN_SUCCESS) { kill(*pid, SIGKILL); waitpid(*pid, NULL, 0); *pid = 0; rc = EIO; continue; }
+        /* Any process of this user can look the name up; only the child just spawned gets the entry. */
+        if (ask.h.msgh_id != SEP_RAM_PORT_ASK || audit_token_to_pid(ask.t.msgh_audit) != *pid ||
+            MACH_MSGH_BITS_REMOTE(ask.h.msgh_bits) != MACH_MSG_TYPE_MOVE_SEND_ONCE) {
+            mach_msg_destroy(&ask.h);
+            continue;
+        }
+        sep_ram_port_give_t give = {
+            .h = {MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0), sizeof(give), ask.h.msgh_remote_port,
+                  MACH_PORT_NULL, 0, SEP_RAM_PORT_GIVE},
+            .body = {1},
+            .port = {port, 0, 0, MACH_MSG_TYPE_COPY_SEND, MACH_MSG_PORT_DESCRIPTOR},
+        };
+        if (mach_msg(&give.h, MACH_SEND_MSG, sizeof(give), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL) != KERN_SUCCESS) {
+            mach_msg_destroy(&give.h);
+            kill(*pid, SIGKILL); waitpid(*pid, NULL, 0); *pid = 0; rc = EIO;
+        }
+        given = true;
+    }
+    /* With the receive right gone the name is, and a request still queued gets a dead reply port. */
+    (void)mach_port_mod_refs(mach_task_self(), rx, MACH_PORT_RIGHT_RECEIVE, -1);
+    return rc;
+}
+
+uint8_t *vphone_sep_int_map_port(const char *name, uint64_t size) {
+    mach_port_t srv = MACH_PORT_NULL, reply = MACH_PORT_NULL;
+    mach_vm_address_t a = 0;
+    bool ok = false;
+    if (bootstrap_look_up(bootstrap_port, name, &srv) != KERN_SUCCESS || !MACH_PORT_VALID(srv)) return NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) == KERN_SUCCESS) {
+        mach_msg_header_t ask = {MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE), sizeof(ask), srv, reply, 0,
+                                 SEP_RAM_PORT_ASK};
+        struct { sep_ram_port_give_t g; mach_msg_trailer_t t; } in = {0};
+        /* The wait ends without the entry too: a parent that refuses or is gone destroys the reply right. */
+        if (mach_msg(&ask, MACH_SEND_MSG, sizeof(ask), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL) == KERN_SUCCESS &&
+            mach_msg(&in.g.h, MACH_RCV_MSG, 0, sizeof(in), reply, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL) == KERN_SUCCESS) {
+            if ((in.g.h.msgh_bits & MACH_MSGH_BITS_COMPLEX) && in.g.h.msgh_id == SEP_RAM_PORT_GIVE && in.g.body.msgh_descriptor_count == 1 &&
+                in.g.port.type == MACH_MSG_PORT_DESCRIPTOR && MACH_PORT_VALID(in.g.port.name)) {
+                ok = mach_vm_map(mach_task_self(), &a, size, 0, VM_FLAGS_ANYWHERE, in.g.port.name, 0, FALSE, VM_PROT_READ | VM_PROT_WRITE,
+                                 VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE) == KERN_SUCCESS;
+            }
+            /* The mapping holds the memory; the port goes, so nothing this process starts can get it. */
+            mach_msg_destroy(&in.g.h);
+        }
+        (void)mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    }
+    (void)mach_port_deallocate(mach_task_self(), srv);
+    return ok ? (uint8_t *)(uintptr_t)a : NULL;
+}
+
+vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dram_size,
+                                const char *opensep_path, const char *sepfw_im4p_path,
+                                const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
     if (!opensep_path || access(opensep_path, R_OK) != 0) return NULL;
     sep_shm_t *shm = NULL;
     int shm_fd = sep_create_shm(&shm);
@@ -323,14 +419,12 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     }
     const char *exe_path = realpath(raw_exe, real_exe) ? real_exe : raw_exe;
 
-    /* Move source FDs >= 20 so adddup2 targets (3, 4, 5, 6) never collide. */
+    /* Move source FDs >= 20 so adddup2 targets (3, 5, 6) never collide. */
     int t_shm = fcntl(shm_fd, F_DUPFD_CLOEXEC, 20);
-    int t_ram = (ap_ram_fd >= 0) ? fcntl(ap_ram_fd, F_DUPFD_CLOEXEC, 20) : -1;
     int t_cmd = fcntl(cp[0], F_DUPFD_CLOEXEC, 20);
     int t_evt = fcntl(ep[1], F_DUPFD_CLOEXEC, 20);
-    if (t_shm < 0 || (ap_ram_fd >= 0 && t_ram < 0) || t_cmd < 0 || t_evt < 0) {
+    if (t_shm < 0 || t_cmd < 0 || t_evt < 0) {
         if (t_shm >= 0) close(t_shm);
-        if (t_ram >= 0) close(t_ram);
         if (t_cmd >= 0) close(t_cmd);
         if (t_evt >= 0) close(t_evt);
         close(cp[0]); close(cp[1]); close(ep[0]); close(ep[1]); close(shm_fd); munmap(shm, sizeof(*shm));
@@ -346,11 +440,12 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     posix_spawn_file_actions_addinherit_np(&fa, STDOUT_FILENO);
     posix_spawn_file_actions_addinherit_np(&fa, STDERR_FILENO);
     posix_spawn_file_actions_adddup2(&fa, t_shm, 3);
-    if (t_ram >= 0) posix_spawn_file_actions_adddup2(&fa, t_ram, 4);
     posix_spawn_file_actions_adddup2(&fa, t_cmd, 5);
     posix_spawn_file_actions_adddup2(&fa, t_evt, 6);
 
+    mach_port_t ram_entry = vphone_hv_g_ram_entry;
     char base_s[32], size_s[32];
+    name_t ram_name = "";
     snprintf(base_s, sizeof(base_s), "0x%llx", (unsigned long long)dram_base);
     snprintf(size_s, sizeof(size_s), "0x%llx", (unsigned long long)dram_size);
 
@@ -359,7 +454,7 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     cargv[narg++] = (char *)(uintptr_t)exe_path;
     cargv[narg++] = "--sep-worker";
     cargv[narg++] = "--shm-fd";    cargv[narg++] = "3";
-    cargv[narg++] = "--ram-fd";    cargv[narg++] = (t_ram >= 0) ? "4" : "-1";
+    if (ram_entry != MACH_PORT_NULL) { cargv[narg++] = "--ram-port"; cargv[narg++] = ram_name; }
     cargv[narg++] = "--dram-base"; cargv[narg++] = base_s;
     cargv[narg++] = "--dram-size"; cargv[narg++] = size_s;
     cargv[narg++] = "--cmd-fd";    cargv[narg++] = "5";
@@ -374,12 +469,13 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     cargv[narg] = NULL;
 
     pid_t pid = 0;
-    int sprc = posix_spawn(&pid, exe_path, &fa, &attr, cargv, environ);
+    int sprc = ram_entry != MACH_PORT_NULL
+        ? vphone_sep_int_spawn_with_port(&pid, exe_path, &fa, &attr, cargv, ram_entry, ram_name)
+        : posix_spawn(&pid, exe_path, &fa, &attr, cargv, environ);
     posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&attr);
 
     close(t_shm);
-    if (t_ram >= 0) close(t_ram);
     close(t_cmd);
     close(t_evt);
     close(shm_fd);
@@ -387,7 +483,7 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     close(ep[1]);
 
     if (sprc != 0 || pid <= 0) {
-        fprintf(stderr, "[SEP] posix_spawn(%s) failed: %s\n", exe_path, strerror(sprc));
+        fprintf(stderr, "[SEP] starting the worker %s failed: %s\n", exe_path, strerror(sprc));
         close(cp[1]); close(ep[0]); munmap(shm, sizeof(*shm));
         return NULL;
     }
@@ -400,13 +496,6 @@ vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram
     pthread_mutex_init(&s->spi_lock, NULL);
     if (sepfw_im4p_path && sepfw_im4p_path[0]) s->sepfw_path = strdup(sepfw_im4p_path);
     return s;
-}
-
-vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dram_size,
-                                const char *opensep_path, const char *sepfw_im4p_path,
-                                const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx) {
-    return vphone_sep_create_ex(ap_ram, -1, dram_base, dram_size,
-                                opensep_path, sepfw_im4p_path, storage_path, spi_cb, spi_ctx);
 }
 
 static uint64_t sep_monotonic_ns(void) {

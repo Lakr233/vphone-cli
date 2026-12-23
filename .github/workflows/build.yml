@@ -3,7 +3,21 @@ name: build
 on:
   push:
     branches: [main]
+    # A change that no job here builds or tests starts nothing. The last
+    # matching pattern decides: run-methods-tests.sh reads the two documents at
+    # the end, so they count as code.
+    paths: &code
+      - '**'
+      - '!**.md'
+      - '!Addons/**'
+      - '!Documents/**'
+      - '!Research/**'
+      - '!Skills/**'
+      - '!VPhoneWebsite/**'
+      - Research/vphoned_http_api.md
+      - Skills/vphone-guest-control/references/rpc-methods.md
   pull_request:
+    paths: *code
   workflow_dispatch:
 
 permissions:
@@ -71,7 +85,7 @@ jobs:
 
             case "$f" in
               Documents/*|Research/*|VPhoneWebsite/*|Skills/*|Addons/*|VPhoneLaunchpad/*|\
-              README.md|*.md|LICENSE|\
+              README.md|*.md|\
               .github/workflows/website.yml|.github/workflows/tap-sync.yml|\
               .github/workflows/package.yml|.github/workflows/release.yml)
                 ;;
@@ -87,7 +101,8 @@ jobs:
             esac
 
             case "$f" in
-              VPhoneDaemon/*|VPhoneExecutable/VPhoneVirtualization/UI/GuestCommunication/VPhoneGuestControlSystem.swift)
+              VPhoneDaemon/*|VPhoneExecutable/VPhoneVirtualization/UI/GuestCommunication/VPhoneGuestControlSystem.swift|\
+              Research/vphoned_http_api.md|Skills/vphone-guest-control/references/rpc-methods.md)
                 daemon=true
                 ;;
             esac
@@ -145,23 +160,17 @@ jobs:
 
   build:
     needs: changes
+    if: needs.changes.outputs.bundle == 'true'
     runs-on: xcode-27
     steps:
-      - name: Skip bundle build for non-bundle changes
-        if: needs.changes.outputs.bundle != 'true'
-        run: echo "No VPhone.bundle inputs changed; skipping bundle build."
-
       - name: Checkout
-        if: needs.changes.outputs.bundle == 'true'
         uses: actions/checkout@v7
 
       - name: Install xcbeautify
-        if: needs.changes.outputs.bundle == 'true'
         run: command -v xcbeautify >/dev/null || brew install xcbeautify
 
       - name: Toolchain versions
         id: toolchain
-        if: needs.changes.outputs.bundle == 'true'
         run: |
           swift --version
           xcodebuild -version
@@ -176,7 +185,6 @@ jobs:
 
       - name: Cache SwiftPM SourcePackages
         id: spm-cache
-        if: needs.changes.outputs.bundle == 'true'
         uses: actions/cache@v6
         with:
           path: .build/SourcePackages
@@ -186,7 +194,6 @@ jobs:
 
       - name: Restore Xcode compilation cache
         id: cas-cache
-        if: needs.changes.outputs.bundle == 'true'
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/xcode-cas-debug
@@ -195,7 +202,6 @@ jobs:
             xcode-cas-debug-v1-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_id }}-
 
       - name: Build VPhone.bundle
-        if: needs.changes.outputs.bundle == 'true'
         env:
           SWIFT_JOBS: ${{ steps.toolchain.outputs.jobs }}
           VPHONE_XCODE_JOBS: ${{ steps.toolchain.outputs.jobs }}
@@ -231,18 +237,17 @@ jobs:
       # Quiet mode hides unannotated build-phase output, including the reason
       # a script phase failed. Keep the full log for that case.
       - name: Show raw build log
-        if: failure() && needs.changes.outputs.bundle == 'true'
+        if: failure()
         run: tail -n 300 .build/xcodebuild.log
 
       - name: Upload raw build log
-        if: failure() && needs.changes.outputs.bundle == 'true'
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-log
           path: .build/xcodebuild.log
 
       - name: Verify bundle
-        if: needs.changes.outputs.bundle == 'true'
         run: |
           set -euo pipefail
           zsh VPhoneExecutable/VPhoneVirtualization/Build/ValidateBundle.sh \
@@ -285,7 +290,6 @@ jobs:
       # Xcode before 27 drops arm64e.x1 without a warning, and M6 hosts need
       # that slice of the kmutil shim.
       - name: Verify arm64e.x1 host slices
-        if: needs.changes.outputs.bundle == 'true'
         run: |
           set -euo pipefail
           macos=.build/XcodeBundle/Build/Products/Debug/VPhone.bundle/Contents/MacOS
@@ -298,7 +302,7 @@ jobs:
           done
 
       - name: Prune Xcode compilation cache
-        if: needs.changes.outputs.bundle == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.cas-cache.outputs.cache-hit != 'true'
+        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.cas-cache.outputs.cache-hit != 'true'
         run: |
           for sub in builtin generic; do
             [ -d "${{ runner.temp }}/xcode-cas-debug/$sub" ] && xcrun llvm-cas --cas "${{ runner.temp }}/xcode-cas-debug/$sub" --prune || true
@@ -306,7 +310,7 @@ jobs:
           du -sh "${{ runner.temp }}/xcode-cas-debug" || true
 
       - name: Save Xcode compilation cache
-        if: needs.changes.outputs.bundle == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.cas-cache.outputs.cache-hit != 'true'
+        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.cas-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:

@@ -148,8 +148,8 @@ HOMEPODSETUP := $(STAGE)/homepodsetup/vphone-homepod-setup
 HOMEPODSETUP_SOURCES := $(call find_sources,HomePodSetup)
 HOMEPODSETUP_INPUTS := $(call find_headers,HomePodSetup) HomePodSetup/com.vphone.homepod-setup.plist
 VISIONOSPREFERENCES := $(STAGE)/visionospreferences/vphone-visionos-preferences
-VISIONOSPREFERENCES_SOURCES := $(call find_sources,VisionOSPreferences)
-VISIONOSPREFERENCES_INPUTS := $(call find_headers,VisionOSPreferences) VisionOSPreferences/com.vphone.visionos-preferences.plist
+VISIONOSPREFERENCES_SOURCES := $(call find_sources,VisionOSPreferences) HomePodSetup/HomePodSetupProcesses.m
+VISIONOSPREFERENCES_INPUTS := $(call find_headers,VisionOSPreferences) HomePodSetup/HomePodSetupProcesses.h VisionOSPreferences/com.vphone.visionos-preferences.plist
 HOMEVIEW := $(STAGE)/homeview/libvphonehomeview.dylib
 TVSETUPFOCUS := $(STAGE)/tvsetupfocus/libvphonetvsetupfocus.dylib
 TVSETUPFOCUS_SOURCES := $(call find_sources,TVSetupFocus)
@@ -561,10 +561,25 @@ test-accelerometer:
 		-o $(OUT)/AccelerometerTests Tests/AccelerometerTests.m Accelerometer/VPhoneOrientationSink.m -framework Foundation
 	@$(OUT)/AccelerometerTests
 
+# What every process is told about the Duo's render displays, and what the Mac
+# is shown of the external one.
+.PHONY: test-external-display
+test-external-display:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -arch arm64 -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function \
+		-o $(OUT)/ExternalDisplayTests Tests/ExternalDisplayTests.m FoldDisplay/FoldDisplaySupport.m \
+		-framework Foundation -framework CoreGraphics
+	@$(OUT)/ExternalDisplayTests
+	@$(OUT)/ExternalDisplayTests not-listed
+	xcrun --sdk macosx clang -arch arm64 -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function \
+		-o $(OUT)/ExternalPictureTests Tests/ExternalPictureTests.m FoldDisplay/FoldDisplaySupport.m \
+		-framework Foundation -framework CoreGraphics -framework QuartzCore
+	@$(OUT)/ExternalPictureTests
+
 # The hinge's transport and, on a Mac whose IOKit has them, the host-control
 # dictionaries serialized, read back and wrapped in a vendor-defined event as
 # the guest library does.
-test-hinge: test-hinge-sweep test-hinge-startup
+test-hinge: test-hinge-sweep test-hinge-startup test-external-display
 	@mkdir -p $(OUT)
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -IHinge \
 		-o $(OUT)/HingeTests Tests/HingeTests.m -framework Foundation

@@ -22,18 +22,6 @@ public enum VPhoneUnixSocket {
             inode = info.st_ino
         }
 
-        var isLive: Bool {
-            switch VPhoneUnixSocket.connect(to: path) {
-            case let .success(fd):
-                close(fd)
-                return true
-            case let .failure(.connect(error)):
-                return error != ECONNREFUSED && error != ENOENT
-            case .failure(.pathTooLong), .failure(.socket):
-                return true
-            }
-        }
-
         private func matchesPath() -> Bool {
             var info = stat()
             return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK
@@ -58,8 +46,40 @@ public enum VPhoneUnixSocket {
 
     /// A managed child may exit before it can unlink its own socket.
     public static func removeStale(at path: String) {
-        guard let entry = BoundPath(path), !entry.isLive else { return }
+        removeStale(at: path, otherUsersRunMachine: VPhoneGuestProcesses.otherUsersRunMachine)
+    }
+
+    static func removeStale(at path: String, otherUsersRunMachine: () -> Bool) {
+        guard let entry = BoundPath(path), !isLive(path, otherUsersRunMachine: otherUsersRunMachine) else { return }
         entry.unlinkIfUnchanged()
+    }
+
+    /// Whether a VM serves the socket file at `path`. A `connect` that fails
+    /// with ECONNREFUSED or ENOENT says that none does: the file is what a VM
+    /// that exited leaves behind. EACCES says it while no other user runs a
+    /// machine: a VM started under sudo owns its sockets as root, so it
+    /// refuses this user while it runs, and the files answer the same once it
+    /// was killed. Any other failure counts as live.
+    static func isLive(
+        _ path: String,
+        otherUsersRunMachine: () -> Bool = VPhoneGuestProcesses.otherUsersRunMachine,
+    ) -> Bool {
+        switch connect(to: path) {
+        case let .success(fd):
+            close(fd)
+            return true
+        case .failure(.connect(EACCES)):
+            return otherUsersRunMachine()
+        case let .failure(.connect(failure)):
+            return failure != ECONNREFUSED && failure != ENOENT
+        case .failure(.pathTooLong), .failure(.socket):
+            // A socket that cannot be probed (a path too long for sun_path, or
+            // no descriptor to probe with) is there all the same, and calling
+            // it stale would let a clone or revert copy or replace the state
+            // files of a running guest, so it counts as live; removing a stale
+            // one by hand clears the refusal.
+            return true
+        }
     }
 
     public enum ConnectError: Error, Equatable {

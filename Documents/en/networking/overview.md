@@ -49,7 +49,7 @@ The guest sees the link drop and come back. The same request is available on `vp
 
 ## Network Conditioner
 
-Open **Features → Network Conditioner** on a running NAT or tunnel VM. The settings apply to both directions of that VM's Ethernet traffic, including DNS and DHCP. The Mac, other VMs and the guest control socket stay reachable. Settings last until the VM stops.
+Open **Features → Network Conditioner…** on a running NAT or tunnel VM. The settings apply to both directions of that VM's Ethernet traffic, including DNS and DHCP. The Mac, other VMs and the guest control socket stay reachable. Settings last until the VM stops.
 
 ```sh
 vphone-cli vm network Clementine --profile poor-wifi

@@ -4,30 +4,23 @@
 #include <notify.h>
 
 static NSString *const vpExternalName = @"VPhone External";
+// CADisplay's types: 0 integrated, 1 external, 2 wireless, 3 virtual.
+// isExternal is type 1 or 2, and an AirPlay display is a wireless one.
+static const unsigned vpExternalType = 2;
 static NSString *const vpExternalRequest = @"/var/mobile/Library/Caches/vphone-external-display.request.plist";
 static NSString *const vpExternalStatus = @"/var/mobile/Library/Caches/vphone-external-display.status.plist";
+// Also read from the queues that read the pages.
+static _Atomic(void *) vpExternalConnected;
 static id vpExternalRenderDisplay;
 static id vpExternal1080Display, vpExternal4KDisplay;
 static int vpExternalNotificationToken;
 static int vpExternalInspectionToken;
 static int vpExternalRefreshToken;
-static IMP vpExternalOriginalType, vpExternalOriginalScale, vpExternalOriginalExternal;
 static IMP vpExternalOriginalCloning;
 
 static BOOL vpIsExternalMonitor(id display) {
     return [vpReadObject(display, "name") hasPrefix:vpExternalName] ||
         [vpReadObject(display, "deviceName") hasPrefix:vpExternalName];
-}
-static long long vpExternalType(id self, SEL cmd) {
-    return vpIsExternalMonitor(self) ? 2 : ((long long (*)(id, SEL))vpExternalOriginalType)(self, cmd);
-}
-static NSUInteger vpExternalScale(id self, SEL cmd) {
-    if (!vpIsExternalMonitor(self)) return ((NSUInteger (*)(id, SEL))vpExternalOriginalScale)(self, cmd);
-    CGRect bounds = ((CGRect (*)(id, SEL))objc_msgSend)(self, sel_registerName("bounds"));
-    return bounds.size.width >= 3840 ? 2 : 1;
-}
-static BOOL vpExternalIsExternal(id self, SEL cmd) {
-    return vpIsExternalMonitor(self) ? YES : ((BOOL (*)(id, SEL))vpExternalOriginalExternal)(self, cmd);
 }
 static BOOL vpExternalCloning(id self, SEL cmd) {
     return vpIsExternalMonitor(self) ? YES : ((BOOL (*)(id, SEL))vpExternalOriginalCloning)(self, cmd);
@@ -152,6 +145,20 @@ void vpPrepareExternalRenderDisplays(id server) {
     }
 }
 
+// Every process that watches displays gets this one's connection, not only
+// SpringBoard. contextstored asks SpringBoardServices for the layout of each
+// display that connects besides the main one, and that call asserts an
+// external display: as a virtual one (type 3) it aborted contextstored on
+// every connection. So the type, and the 4K monitor's 2x, come from the
+// window server, for all of them.
+void vpPublishExternalRenderDisplays(void) {
+    vpPublishRenderDisplay(vpExternal1080Display, @"VPhone External 1080p", vpExternalType, 1);
+    vpPublishRenderDisplay(vpExternal4KDisplay, @"VPhone External 4K", vpExternalType, 2);
+    vpShareExternalDisplayPages(vpExternal1080Display, vpExternal4KDisplay, ^(id display) {
+        return (BOOL)(vpExternalConnected == (__bridge void *)display);
+    });
+}
+
 static void vpApplyExternalRequest(void) {
     NSDictionary *request = [NSDictionary dictionaryWithContentsOfFile:vpExternalRequest];
     if (![request[@"nonce"] isKindOfClass:NSString.class]) return;
@@ -181,6 +188,10 @@ static void vpApplyExternalRequest(void) {
                 @throw [NSException exceptionWithName:@"ExternalDisplay"
                                                reason:@"External render display was not prepared at boot"
                                              userInfo:nil];
+            if (((long long (*)(id, SEL))objc_msgSend)(display, sel_registerName("displayType")) != vpExternalType)
+                @throw [NSException exceptionWithName:@"ExternalDisplay"
+                                               reason:@"The guest does not describe this display as an external one"
+                                             userInfo:nil];
             // FrontBoard clears a non-always-connected source with no tag.
             // Publish the source before native external-role classification.
             vpTagRenderDisplay(display, @"AirPlay");
@@ -201,30 +212,21 @@ static void vpApplyExternalRequest(void) {
         status[@"enabled"] = @(vpExternalRenderDisplay != nil);
         vpFoldDisplayLog([NSString stringWithFormat:@"external display: %@", status[@"error"]]);
     }
+    vpExternalConnected = (__bridge void *)vpExternalRenderDisplay;
+    vpExternalPagesWake();
     [status writeToFile:vpExternalStatus atomically:YES];
     notify_post("com.vphone.external-display.changed");
 }
 
 void vpInstallExternalDisplay(BOOL serverProcess) {
-    Class cls = objc_getClass("CADisplay");
-    const char *names[] = {"displayType", "pointScale", "isExternal", "isCloningSupported"};
-    const char *types[] = {"q16@0:8", "Q16@0:8", "B16@0:8", "B16@0:8"};
-    IMP replacements[] = {(IMP)vpExternalType, (IMP)vpExternalScale, (IMP)vpExternalIsExternal, (IMP)vpExternalCloning};
-    IMP *originals[] = {
-        &vpExternalOriginalType,
-        &vpExternalOriginalScale,
-        &vpExternalOriginalExternal,
-        &vpExternalOriginalCloning
-    };
-    for (int i = 0; i < 4; i++) {
-        Method method = class_getInstanceMethod(cls, sel_registerName(names[i]));
-        if (!method || strcmp(method_getTypeEncoding(method), types[i]) != 0) {
-            vpFoldDisplayLog(@"external display: CADisplay ABI unavailable");
-            return;
-        }
+    // Whether a display can mirror is the render server's own answer, NO for a
+    // virtual display. Only backboardd and SpringBoard act on it.
+    Method cloning = class_getInstanceMethod(objc_getClass("CADisplay"), sel_registerName("isCloningSupported"));
+    if (!cloning || strcmp(method_getTypeEncoding(cloning), "B16@0:8") != 0) {
+        vpFoldDisplayLog(@"external display: CADisplay ABI unavailable");
+        return;
     }
-    for (int i = 0; i < 4; i++)
-        *originals[i] = method_setImplementation(class_getInstanceMethod(cls, sel_registerName(names[i])), replacements[i]);
+    vpExternalOriginalCloning = method_setImplementation(cloning, (IMP)vpExternalCloning);
     if (!serverProcess) {
         notify_register_dispatch("com.vphone.external-display.changed", &vpExternalRefreshToken,
             dispatch_get_main_queue(), ^(int token) { vpRefreshExternalDisplaySources(); });

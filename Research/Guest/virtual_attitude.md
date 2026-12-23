@@ -9,8 +9,8 @@ Set requires finite JSON numbers: roll/yaw in [-180,180] degrees, pitch in
 `enabled` must be a Boolean and defaults to true. Clear disables and zeros;
 set with enabled=false retains angles.
 
-**Features → Motion Sensors → Device Attitude** (Chinese:
-**功能 → 运动传感器 → 设备姿态**) offers immediate edits, a simulation checkbox
+**Features → Motion Sensors → Device Attitude…** (Chinese:
+**功能 → 运动传感器 → 设备姿态…**) offers immediate edits, a simulation checkbox
 and zero reset preserving the checkbox. The gyro panel is in the same submenu.
 Both share the serialized/coalesced writer and retry/reconnect model.
 UI/RPC use degrees; Core Motion uses radians. Zero is face-up, gravity (0,0,-1)
@@ -81,7 +81,7 @@ Core Motion by stopping it; repeated stops remain local after native shutdown.
 
 ### Barometric pressure and relative altitude
 
-**Features → Motion Sensors → Barometer & Altimeter** links pressure and
+**Features → Motion Sensors → Barometer & Altimeter…** links pressure and
 altitude using the ISA troposphere model. The `motion_altimeter` capability
 exposes `motion.altimeter.get` and `motion.altimeter.set`. The latter accepts
 `pressure_hpa` from 300 to 1100 and an optional Boolean `enabled`.

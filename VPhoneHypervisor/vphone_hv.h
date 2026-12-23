@@ -119,9 +119,6 @@ typedef struct vphone_smp vphone_smp_t;
 vphone_sep_t *vphone_sep_create(uint8_t *ap_ram, uint64_t dram_base, uint64_t dram_size,
                                 const char *opensep_path, const char *sepfw_im4p_path,
                                 const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx);
-vphone_sep_t *vphone_sep_create_ex(uint8_t *ap_ram, int ap_ram_fd, uint64_t dram_base, uint64_t dram_size,
-                                   const char *opensep_path, const char *sepfw_im4p_path,
-                                   const char *storage_path, vphone_spi_fn spi_cb, void *spi_ctx);
 int      vphone_sep_start(vphone_sep_t *sep);
 int      vphone_sep_bootstrap_sepos(vphone_sep_t *sep, uint64_t staging_pa);
 int      vphone_sep_pause(vphone_sep_t *sep);
