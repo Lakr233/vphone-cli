@@ -935,8 +935,20 @@ test-boot-root:
 		-o $(OUT)/BootRootTests Tests/BootRootTests.c
 	@$(OUT)/BootRootTests
 
-.PHONY: test-x1-task-exceptions
-test-x1-task-exceptions:
+.PHONY: test-x1-exception-port test-x1-task-exceptions
+test-x1-exception-port:
+	@mkdir -p $(OUT)/generated/x1-exception-port
+	xcrun --sdk macosx mig -arch arm64 -isysroot $(MACOS_SDK) \
+		-server /dev/null -user /dev/null \
+		-sheader $(OUT)/generated/x1-exception-port/mach_excServer.h \
+		-header $(OUT)/generated/x1-exception-port/mach_exc.h $(MACH_EXC_DEFS)
+	xcrun --sdk macosx clang -arch arm64 -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-I$(OUT)/generated/x1-exception-port -ILaunchHook -o $(OUT)/X1ExceptionPortTests \
+		Tests/X1ExceptionPortTests.c LaunchHook/VPhoneX1Emulation.c LaunchHook/VPhoneX1Lowering.c
+	@$(OUT)/X1ExceptionPortTests
+
+# CI runs this one; it brings the port test along.
+test-x1-task-exceptions: test-x1-exception-port
 	@mkdir -p $(OUT)
 	xcrun --sdk macosx clang -Wall -Wextra -Werror -fsanitize=address,undefined \
 		-o $(OUT)/X1TaskExceptionTests Tests/X1TaskExceptionTests.c
