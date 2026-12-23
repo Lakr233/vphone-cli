@@ -107,6 +107,9 @@
 			<string>kernel-exp-frida_syscall_filter_off</string>
 			<string>kernel-exp-frida_fork_inherit_invalid_code</string>
 			<string>kernel-exp-frida_thread_set_state_entitlement_flag</string>
+			<string>kernel-exp-frida_tss_clause_exception</string>
+			<string>kernel-exp-frida_tss_clause_audit</string>
+			<string>kernel-exp-frida_tss_clause_debug_flavors</string>
 			<string>kernel-exp-frida_tpro_off</string>
 			<string>kernel-exp-frida_vm_map_delete_immutable_code</string>
 			<string>kernel-exp-hv_vmm</string>
