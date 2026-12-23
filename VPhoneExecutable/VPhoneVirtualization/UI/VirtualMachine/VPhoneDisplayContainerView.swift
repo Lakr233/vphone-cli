@@ -36,8 +36,16 @@ final class VPhoneDisplayContainerView: NSView {
         get { device }
         set {
             finishReveal()
+            guard newValue != device else { return }
+            let outer = outerSize
             device = newValue
-            pinned = nil
+            // An iPhone Duo that opens or closes keeps its window, and with it
+            // the way back to the one before. Its screen is at another place.
+            if newValue != nil, outerSize == outer {
+                pinned?.screen = nil
+            } else {
+                pinned = nil
+            }
             draw(device, reveal: 1)
         }
     }
@@ -60,6 +68,11 @@ final class VPhoneDisplayContainerView: NSView {
     private var angle: CGFloat = 0
     private var turn: Turn?
     private var displayLink: CADisplayLink?
+
+    /// The window's frame at the end of the running turn.
+    var turnFrame: NSRect? {
+        turn?.toFrame
+    }
 
     private static let turnDuration: CFTimeInterval = 0.35
 
@@ -234,7 +247,9 @@ final class VPhoneDisplayContainerView: NSView {
     }
 
     private struct Pin {
-        let screen: NSRect, size: NSSize
+        /// Nil when the device changed since: the screen is fitted in then.
+        var screen: NSRect?
+        let size: NSSize
         /// The window's frame after the change, and where it set out from.
         let window: NSRect, origin: Place
     }
@@ -340,11 +355,16 @@ final class VPhoneDisplayContainerView: NSView {
         onRevealed?()
     }
 
-    /// The window before the device came in, moved as far as the window was
-    /// since; nil if it had the screen at another place or size. Reckoned from
-    /// the screen, it would be off by a point now and then.
+    /// The window before the device came in, also if the screen had to move or
+    /// shrink for it. After the window was moved, that one moved as far; nil if
+    /// it had the screen at another place or size then, or if the window was
+    /// resized. Reckoned from the screen, it would be off by a point now and
+    /// then.
     private func placeBefore(_ shown: Place) -> Place? {
         guard let pinned, pinned.size == bounds.size else { return nil }
+        if pinned.window == shown.window {
+            return pinned.origin
+        }
         let dx = shown.window.minX - pinned.window.minX, dy = shown.window.minY - pinned.window.minY
         let before = Place(window: pinned.origin.window.offsetBy(dx: dx, dy: dy), screen: pinned.origin.screen.offsetBy(dx: dx, dy: dy))
         return before.hasScreen(of: shown) ? before : nil
