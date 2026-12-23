@@ -15,6 +15,8 @@ struct FormHeightTests {
             await checkViewingDistance()
             await checkHomePod()
             await checkHomePodDefaults()
+            await checkLongDefault()
+            await checkCellular()
             await checkPreferences()
             await checkStartModes()
             exit(0)
@@ -135,12 +137,85 @@ struct FormHeightTests {
         }
         await form.check(nil) {}
         let sections = form.views(VPhoneFormSection.self)
-        assert(sections.count == 3 && sections[1].message?.isWarning == true && form.texts.contains("—"), "\(form.texts)")
+        assert(sections.count == 3 && sections[1].message?.color == .secondaryLabelColor && form.texts.contains("—"), "\(form.texts)")
         let field = form.views(VPhoneTextField.self).last
         await form.check("no number") { field?.onChange("text") }
         assert(sections[1].message?.color == .errorText)
         await form.check("a number") { field?.onChange("20") }
-        assert(sections[1].message?.isWarning == true)
+        assert(sections[1].message?.color == .secondaryLabelColor)
+        form.passed()
+    }
+
+    /// A text longer than its room is all there, and scrolls.
+    @MainActor private static func checkLongDefault() async {
+        let lines = (1 ... 30).map { "Line \($0)" }
+        let row: [String: Any] = [
+            "info": ["decoded": [
+                "stringForUserDefault": "Text", "userDescription": "A text", "valueType": "string", "defaultValue": "",
+                "isBool": false, "isDouble": false, "rangeMin": NSNull(), "rangeMax": NSNull(), "requiresReinit": false,
+            ] as [String: Any]],
+            "value": lines.joined(separator: "\n"), "mod": true,
+        ]
+        let sheet = VPhoneHomePodDefaultsController { _, _ in ["value": ["array": [row]]] }
+        _ = sheet.view
+        sheet.viewWillAppear()
+        try? await Task.sleep(for: .milliseconds(100))
+        let form = ShownForm("A long default", sheet)
+        await form.check(nil) {}
+        let field = form.views(VPhoneControlsMultilineField.self)[0]
+        let line = VPhoneControlsMultilineField.lineHeight(field.font!)
+        assert(field.enclosingScrollView?.frame.height == 3 * line && field.frame.height == 30 * line, "\(field.frame)")
+        await form.check("a short text") { field.onChange("Text") }
+        assert(field.text == "Text" && field.frame.height <= 3 * line, "\(field.frame)")
+        form.passed()
+    }
+
+    /// The guest takes the SIM out of a line, and puts it back, while its carrier
+    /// is being typed: what counts then is the guest's name.
+    @MainActor private static func checkCellular() async {
+        let control = VPhoneGuestControl()
+        func answer(line1: String, carrier: String, state: Int) {
+            let isOn = line1 != "off"
+            let reply: [String: Any] = [
+                "provider_running": true, "state": state, "enabled": true, "line1": line1, "line2": "off",
+                "line1_enabled": isOn, "line2_enabled": false, "data_line": isOn ? 1 : 0, "voice_line": isOn ? 1 : 0,
+                "carrier1": carrier, "carrier2": "Carrier 2",
+            ]
+            control.replies = ["cellular.get": reply, "cellular.set": reply]
+        }
+        // The form asks once a second.
+        let nextAnswer = Duration.milliseconds(1300)
+        answer(line1: "nr", carrier: "Carrier", state: 1)
+        let controller = VPhoneCellularController(control: control)
+        let form = ShownForm("Cellular", controller)
+        let window = NSWindow(contentRect: controller.view.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = controller.view
+        controller.viewWillAppear()
+        controller.viewDidAppear()
+        await form.check(nil) { try? await Task.sleep(for: nextAnswer) }
+        let field = form.views(VPhoneTextField.self)[0]
+        assert(field.isEnabled && field.text == "Carrier", field.text)
+
+        assert(window.makeFirstResponder(field))
+        let editor = field.currentEditor() as? NSTextView
+        editor?.insertText("Typed", replacementRange: NSRange(location: 0, length: field.text.utf16.count))
+        assert(field.text == "Typed", field.text)
+        await form.check("the SIM taken out") {
+            answer(line1: "off", carrier: "The guest's", state: 2)
+            try? await Task.sleep(for: nextAnswer)
+        }
+        assert(!field.isEnabled && field.text == "—", field.text)
+        await form.check("the SIM back") {
+            answer(line1: "nr", carrier: "The guest's", state: 3)
+            try? await Task.sleep(for: nextAnswer)
+        }
+        assert(field.isEnabled && field.text == "The guest's", field.text)
+        control.requests = []
+        form.views(VPhoneSwitch.self)[0].performClick(nil)
+        try? await Task.sleep(for: .milliseconds(100))
+        let sent = control.requests.first { $0.0 == "cellular.set" }?.1
+        assert(sent?["carrier1"] as? String == "The guest's" && sent?["enabled"] as? Bool == false, "\(String(describing: sent))")
         form.passed()
     }
 
@@ -259,6 +334,10 @@ private final class ShownForm {
 @MainActor
 @Observable
 final class VPhoneGuestControl {
+    enum ControlError: Error {
+        case protocolError(String)
+    }
+
     var isConnected = true
     var guestCapabilities: [String]
     var foldAngle: Double?
@@ -308,6 +387,12 @@ final class VPhoneGuestControl {
     }
 
     func settingsSet(domain _: String, key _: String, value _: Any, type _: String?) async throws {}
+}
+
+extension [String: Any] {
+    func bool(_ key: String) -> Bool? { self[key] as? Bool }
+    func int(_ key: String) -> Int? { self[key] as? Int }
+    func string(_ key: String) -> String? { self[key] as? String }
 }
 
 enum VPhoneControlsModel {

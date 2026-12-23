@@ -286,6 +286,10 @@ private final class VPhoneCellularModel {
     }
 
     private func showCarriers(of configuration: VPhoneCellularConfiguration) {
+        // The guest can take the SIM out of a line while its carrier is being typed,
+        // and the field is then turned off without a word.
+        if configuration.first == .off, line1.isEditing { line1.isEditing = false }
+        if configuration.second == .off, line2.isEditing { line2.isEditing = false }
         if !line1.isEditing, line1.text != configuration.carrier1 {
             line1.text = configuration.carrier1
         }

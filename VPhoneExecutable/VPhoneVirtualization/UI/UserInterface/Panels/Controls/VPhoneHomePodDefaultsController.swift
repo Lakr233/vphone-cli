@@ -305,11 +305,20 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
     }()
 
     private lazy var stringField = VPhoneControlsMultilineField(
-        lines: 3 ... 3,
+        lines: 1 ... .max,
         label: VPhoneLocalization.string("Value"),
-        font: .systemFont(ofSize: NSFont.systemFontSize),
+        font: Self.stringFont,
         alignment: .right,
     ) { [weak self] in self?.edit($0) }
+    /// Room for three lines; the rest of a longer text scrolls.
+    private lazy var stringBox: NSScrollView = {
+        let box = NSScrollView.vertical(stringField)
+        box.height(3 * VPhoneControlsMultilineField.lineHeight(Self.stringFont))
+        box.flexibleWidth()
+        return box
+    }()
+
+    private static let stringFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
 
     private let unsupportedRow = VPhoneFormRow.value(VPhoneLocalization.string("Value"))
 
@@ -373,7 +382,7 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
             numberField.setAccessibilityLabel(value)
             return VPhoneControlsFormRow.filling(value, [numberField])
         case .string:
-            let line = VPhoneControlsFormRow.line(value, [stringField])
+            let line = VPhoneControlsFormRow.line(value, [stringBox])
             line.alignment = .top
             return VPhoneFormRow(content: line)
         case .unsupported:
@@ -427,7 +436,7 @@ private final class VPhoneHomePodDefaultEditorView: NSView {
             return VPhoneFormMessage(error, color: .errorText)
         }
         return entry.requiresReinit
-            ? .warning(VPhoneLocalization.string("Restart SoundBoard after applying this change."))
+            ? VPhoneFormMessage(VPhoneLocalization.string("Restart SoundBoard after applying this change."))
             : nil
     }
 

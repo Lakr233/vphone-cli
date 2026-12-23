@@ -15,6 +15,7 @@ xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library \
     "$ui/GuestTools/VPhoneGuestToolsShared.swift" \
     "$ui/GuestTools/VPhoneGuestClipboard"*.swift \
     "$ui/GuestTools/VPhoneGuestPreference"*.swift \
+    "$ui/Panels/VPhoneCellular"*.swift \
     "$ui/Panels/Fold/"*.swift \
     "$ui/Panels/Controls/VPhoneControlsFormRow.swift" \
     "$ui/Panels/Controls/VPhoneControlsMultilineField.swift" \
