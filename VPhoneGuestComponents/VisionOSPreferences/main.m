@@ -5,13 +5,45 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+typedef BOOL (*VPPreferenceUpdate)(BOOL, NSURL *, NSDictionary<NSString *, id> *,
+                                   void (^)(NSString *, id), BOOL (^)(void), NSError **);
+
+static BOOL VPRun(VPPreferenceUpdate update, NSString *key, CFStringRef domain, NSString *journalName, BOOL enabled) {
+    NSURL *journal = [[NSURL fileURLWithPath:@"/var/mobile/Library/Application Support/vphone"]
+        URLByAppendingPathComponent:journalName];
+    struct stat metadata;
+    if (!enabled && lstat(journal.fileSystemRepresentation, &metadata) != 0 && errno == ENOENT) return YES;
+    id (^read)(void) = ^id {
+        return CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)key, domain,
+            kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    };
+    BOOL (^synchronize)(void) = ^BOOL {
+        return CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    };
+    if (!synchronize()) return NO;
+    id value = read();
+    __block id expected = value;
+    NSError *error = nil;
+    BOOL success = update(enabled, journal, value ? @{key: value} : @{}, ^(NSString *name, id desired) {
+        expected = desired;
+        CFPreferencesSetValue((__bridge CFStringRef)name, (__bridge CFPropertyListRef)desired, domain,
+            kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    }, synchronize, &error);
+    if (success) {
+        id stored = read();
+        success = stored == expected || [stored isEqual:expected];
+    }
+    NSLog(@"visionOS %@ %@: %@%@", key, enabled ? @"apply" : @"restore",
+          success ? @"synchronized" : @"failed", error ? [@": " stringByAppendingString:error.localizedDescription] : @"");
+    return success;
+}
+
 int main(void) {
     @autoreleasepool {
         if (getuid() != 501 || geteuid() != 501 || getgid() != 501 || getegid() != 501) {
             NSLog(@"visionOS preferences repair requires mobile UID/GID 501.");
             return 1;
         }
-        NSURL *journal = [NSURL fileURLWithPath:@"/var/mobile/Library/Application Support/vphone/VisionOSSkipBuddyOriginal.plist"];
         const char *marker = "/usr/share/vphone/VisionOSSkipBuddy.plist";
         struct stat metadata;
         BOOL enabled = NO;
@@ -24,21 +56,12 @@ int main(void) {
                 || ![value boolValue]) return 1;
             enabled = YES;
         } else if (errno != ENOENT) return 1;
-        if (!enabled && lstat(journal.fileSystemRepresentation, &metadata) != 0 && errno == ENOENT) return 0;
-        CFStringRef domain = CFSTR("com.apple.purplebuddy");
-        if (!CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)) return 1;
-        id value = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("ForceNoBuddy"), domain,
-            kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
-        NSDictionary *current = value ? @{@"ForceNoBuddy": value} : @{};
-        NSError *error = nil;
-        BOOL success = VPVisionOSBuddyUpdate(enabled, journal, current, ^(NSString *key, id desired) {
-            CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)desired, domain,
-                kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        }, ^BOOL {
-            return CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        }, &error);
-        NSLog(@"visionOS ForceNoBuddy %@: %@%@", enabled ? @"apply" : @"restore",
-              success ? @"synchronized" : @"failed", error ? [@": " stringByAppendingString:error.localizedDescription] : @"");
-        return success ? 0 : 1;
+        // Independent: a failure of one must not leave the other undone. The
+        // plug-in list goes first, its reader starts before SurfBoard.
+        BOOL plugins = VPRun(VPVisionOSPluginDenyUpdate, @"PluginDenyList", CFSTR("com.apple.userexperiencemanagerd"),
+                             @"VisionOSPluginDenyListOriginal.plist", enabled);
+        BOOL buddy = VPRun(VPVisionOSBuddyUpdate, @"ForceNoBuddy", CFSTR("com.apple.purplebuddy"),
+                           @"VisionOSSkipBuddyOriginal.plist", enabled);
+        return plugins && buddy ? 0 : 1;
     }
 }
