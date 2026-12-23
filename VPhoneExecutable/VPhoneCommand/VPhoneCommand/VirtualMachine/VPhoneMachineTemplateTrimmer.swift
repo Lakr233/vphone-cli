@@ -107,7 +107,14 @@ enum VPhoneMachineTemplateTrimmer {
     /// root; unmounts and detaches on every way out.
     private static func withMountedSystemVolume<T>(_ disk: URL, _ body: (VPhoneConfinedDirectory) throws -> T) throws -> T {
         let work = try makeWorkDirectory()
-        defer { rmdir(work.appendingPathComponent("system").path); rmdir(work.path) }
+        VPhoneWorkFolderGuard.shared.watch(work, deleting: true)
+        VPhoneWorkFolderGuard.shared.watch(disk)
+        defer {
+            rmdir(work.appendingPathComponent("system").path)
+            rmdir(work.path)
+            VPhoneWorkFolderGuard.shared.release(work)
+            VPhoneWorkFolderGuard.shared.release(disk)
+        }
         let mountPoint = work.appendingPathComponent("system")
         guard mkdir(mountPoint.path, 0o700) == 0 else {
             throw ValidationError("Cannot create \(mountPoint.path): \(String(cString: strerror(errno)))")

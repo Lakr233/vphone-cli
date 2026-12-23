@@ -463,7 +463,9 @@ struct VPhoneCustomFirmwareInstaller {
             // From here a failure leaves a half-written guest, so it must not
             // keep reading as installed. `cfw install` records it again on success.
             clearRecordedInstall(invokingUser: invokingUser)
+            VPhoneWorkFolderGuard.shared.watch(image)
         }
+        defer { VPhoneWorkFolderGuard.shared.release(image) }
 
         let attached = try tool(
             "/usr/sbin/diskutil",
@@ -938,7 +940,9 @@ struct VPhoneCustomFirmwareInstaller {
                 throw ValidationError("The VM disk image changed during the kernel update. Try again.")
             }
             image = try URL(fileURLWithPath: bundleDirectory.path).appendingPathComponent("Disk.img")
+            VPhoneWorkFolderGuard.shared.watch(image)
         }
+        defer { VPhoneWorkFolderGuard.shared.release(image) }
 
         let attached = try tool(
             "/usr/sbin/diskutil",
@@ -5836,6 +5840,8 @@ struct VPhoneCustomFirmwareInstaller {
                         .removeItem((mountPath as NSString).lastPathComponent)
                     throw ValidationError("The CFW mount folder \(mountPath) is accessible to other users. Try again.")
                 }
+                VPhoneWorkFolderGuard.shared.watch(workURL, deleting: true)
+                VPhoneWorkFolderGuard.shared.watch(URL(fileURLWithPath: mountPath, isDirectory: true), deleting: true)
                 return WorkDirectory(
                     name: workName,
                     parentPath: resolvedParent,
@@ -5851,6 +5857,7 @@ struct VPhoneCustomFirmwareInstaller {
                 throw error
             }
         }
+        VPhoneWorkFolderGuard.shared.watch(workURL, deleting: true)
         return WorkDirectory(
             name: workName,
             parentPath: resolvedParent,
@@ -5889,8 +5896,10 @@ struct VPhoneCustomFirmwareInstaller {
             throw ValidationError("A CFW volume is still mounted under \(label). Eject it, then try again.")
         }
         try VPhoneConfinedDirectory.pin(absolutePath: work.parentPath).removeItem(work.name)
+        VPhoneWorkFolderGuard.shared.release(work.url)
         if let mountName = work.mountName, let mountParentPath = work.mountParentPath {
             try VPhoneConfinedDirectory.pin(absolutePath: mountParentPath).removeItem(mountName)
+            VPhoneWorkFolderGuard.shared.release(work.mountURL)
         }
     }
 

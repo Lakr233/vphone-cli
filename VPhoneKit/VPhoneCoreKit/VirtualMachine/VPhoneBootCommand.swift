@@ -774,9 +774,13 @@ public enum VPhoneHypervisorBootPlanner {
         }
         let work = URL(fileURLWithPath: workPath, isDirectory: true)
         let mountPoint = work.appendingPathComponent("preboot", isDirectory: true)
+        VPhoneWorkFolderGuard.shared.watch(work, deleting: true)
+        VPhoneWorkFolderGuard.shared.watch(disk)
         defer {
             _ = rmdir(mountPoint.path)
             _ = rmdir(work.path)
+            VPhoneWorkFolderGuard.shared.release(work)
+            VPhoneWorkFolderGuard.shared.release(disk)
         }
         guard mkdir(mountPoint.path, 0o700) == 0 else {
             throw Error.prebootStagingFailed("cannot create mount point: \(String(cString: strerror(errno)))")

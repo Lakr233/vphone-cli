@@ -95,12 +95,14 @@ struct VPhoneFirmwareSealToolCommand: ParsableCommand {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
         let ramdisk = try vphoneRunBlocking { try await Self.fetchRamdisk(version: version, in: output) }
+        VPhoneWorkFolderGuard.shared.watch(ramdisk.deletingLastPathComponent(), deleting: true)
         var attached = false
         defer {
             if attached {
                 fputs("warning: restore ramdisk is still mounted; left it at \(ramdisk.path)\n", stderr)
             } else {
                 try? FileManager.default.removeItem(at: ramdisk.deletingLastPathComponent())
+                VPhoneWorkFolderGuard.shared.release(ramdisk.deletingLastPathComponent())
             }
         }
 

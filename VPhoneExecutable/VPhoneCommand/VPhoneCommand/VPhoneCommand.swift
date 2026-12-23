@@ -14,10 +14,23 @@ struct VPhoneCommand: ParsableCommand {
             VPhoneCustomFirmwareCommand.self, VPhonePatchSetCommand.self,
             VPhoneHostCommand.self,
             VPhoneSignCommand.self, VPhoneDumpEntitlementsCommand.self,
-            VPhoneArchiveCommand.self,
+            VPhoneArchiveCommand.self, VPhoneWorkFolderGuardCommand.self,
         ],
         defaultSubcommand: VPhoneBootCommand.self,
     )
+}
+
+/// The other process of `VPhoneWorkFolderGuard`, started by this executable.
+struct VPhoneWorkFolderGuardCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "guard-work-folders",
+        abstract: "Internal: eject the disk images of a run that was ended",
+        shouldDisplay: false,
+    )
+
+    func run() {
+        VPhoneWorkFolderGuard.run()
+    }
 }
 
 // VPhoneBootCommand lives in VPhoneCoreKit, shared with vphone-hv. This binary

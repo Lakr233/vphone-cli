@@ -2,6 +2,7 @@
 
 import CryptoKit
 import Foundation
+import VPhoneCoreKit
 import VPhonePatchKit
 
 // MARK: - Shared State
@@ -67,7 +68,11 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
         let image = temporary.appendingPathComponent("RestoreRamDisk.dmg")
         let mount = temporary.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: temporary) }
+        VPhoneWorkFolderGuard.shared.watch(temporary, deleting: true)
+        defer {
+            try? FileManager.default.removeItem(at: temporary)
+            VPhoneWorkFolderGuard.shared.release(temporary)
+        }
         try originalData.write(to: image)
 
         let attachment = try Self.attach(image: image, at: mount)

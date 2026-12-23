@@ -50,9 +50,11 @@ enum VPhonePCCGPURecovery {
         ), in: library)
         var diskMayBeAttached = false
         let temporaryRestore = vm.url.appending(path: "iPhonePCC_Restore")
+        VPhoneWorkFolderGuard.shared.watch(temporaryLibrary, deleting: true)
         defer {
             if !diskMayBeAttached {
                 try? fm.removeItem(at: temporaryLibrary)
+                VPhoneWorkFolderGuard.shared.release(temporaryLibrary)
             } else {
                 fputs("warning: PCC disk image may still be attached; left \(temporaryLibrary.path)\n", stderr)
             }

@@ -190,7 +190,11 @@ struct KernelCollectionToolchain {
         try fm.createDirectory(at: cache, withIntermediateDirectories: true)
         let work = cache.appending(path: ".work-\(UUID().uuidString.prefix(8).lowercased())")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: work) }
+        VPhoneWorkFolderGuard.shared.watch(work, deleting: true)
+        defer {
+            try? fm.removeItem(at: work)
+            VPhoneWorkFolderGuard.shared.release(work)
+        }
         let staging = work.appending(path: "toolchain")
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
 

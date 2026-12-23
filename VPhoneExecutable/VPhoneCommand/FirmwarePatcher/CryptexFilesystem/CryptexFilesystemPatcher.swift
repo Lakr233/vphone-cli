@@ -72,7 +72,9 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         if attachedDevices.isEmpty {
             for tmp in tmpDirectories {
                 try? FileManager.default.removeItem(at: tmp)
+                VPhoneWorkFolderGuard.shared.release(tmp)
             }
+            VPhoneWorkFolderGuard.shared.release(restoreDir)
         } else {
             let left = tmpDirectories.map(\.path).joined(separator: ", ")
             fputs("warning: filesystem patch image is still attached; left \(left)\n", stderr)
@@ -133,6 +135,8 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
 
     @discardableResult
     public func apply() throws -> Int {
+        // The decrypted images and the finished one are attached from here.
+        VPhoneWorkFolderGuard.shared.watch(restoreDir)
         print("Merging filesystems…")
         let (unencryptedImage, aeaImage) = try mergeFilesystems()
         defer {
@@ -369,6 +373,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         let tmpDir = restoreDir.appending(path: ".filesystem-patch-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: false)
         tmpDirectories.append(tmpDir)
+        VPhoneWorkFolderGuard.shared.watch(tmpDir, deleting: true)
         return tmpDir
     }
 
@@ -385,6 +390,7 @@ public final class CryptexFilesystemPatcher: BufferedPatcher {
         }
         let mountDir = URL(fileURLWithPath: created, isDirectory: true)
         tmpDirectories.append(mountDir)
+        VPhoneWorkFolderGuard.shared.watch(mountDir, deleting: true)
         return mountDir
     }
 }

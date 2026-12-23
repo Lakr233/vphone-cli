@@ -280,6 +280,18 @@ public enum VPhoneGuestProcesses {
         return Array(pids.prefix(Int(filled))).filter { $0 > 0 }
     }
 
+    /// The processes whose parent has ended, with their arguments. Without
+    /// root only those of this user.
+    static func orphans() -> [(pid: pid_t, arguments: [String])] {
+        allPIDs().compactMap { pid in
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_ppid == 1,
+                  let arguments = arguments(of: pid) else { return nil }
+            return (pid, arguments)
+        }
+    }
+
     /// Nil for a process that is gone or belongs to another user.
     private static func arguments(of pid: Int32) -> [String]? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
