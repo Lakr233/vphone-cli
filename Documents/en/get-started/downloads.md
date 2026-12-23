@@ -19,6 +19,7 @@ To open a version that is not notarized, open it once, then go to **System Setti
 
 | Series | Notarized | Not Notarized |
 | --- | --- | --- |
+| 3.3 | — | 3.3.0 |
 | 3.2 | 3.2.0 | 3.2.2 |
 | 3.1 | 3.1.1 | 3.1.0 |
 | 3.0 | 3.0.0, 3.0.1 | — |
@@ -49,10 +50,11 @@ There is no 2.0.7 or 2.10.0 release.
 
 ## Matching Launchpad and VPhone.bundle
 
-Use a `VPhone.bundle` from the same series as Launchpad. The series is the first two numbers of the version: Launchpad 3.2.0 belongs to 3.2 and works with any `VPhone.bundle` 3.2.x.
+Use a `VPhone.bundle` from the same series as Launchpad. The series is the first two numbers of the version: Launchpad 3.3.0 belongs to 3.3 and works with any `VPhone.bundle` 3.3.x.
 
 | Launchpad | VPhone.bundle |
 | --- | --- |
+| 3.3.x | 3.3.x |
 | 3.2.x | 3.2.x |
 | 3.1.x | 3.1.x |
 | 3.0.x | 3.0.x |
@@ -81,15 +83,26 @@ Use a `VPhone.bundle` from the same series as Launchpad. The series is the first
 
 Within a series, install the newest `VPhone.bundle`. Patch releases fix problems without changing how Launchpad and the bundle work together.
 
-From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpad 3.2.y works with every `VPhone.bundle` 3.2.x and refuses every other series, older (3.1, 3.0 and 2.x) or newer (3.3 and later). Launchpad 2.21 and older check only a minimum version, so they may list and offer a 3.x `VPhone.bundle`. Do not install it there; update Launchpad first.
+From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpad 3.3.y works with every `VPhone.bundle` 3.3.x and refuses every other series, older (3.2, 3.1, 3.0 and 2.x) or newer (3.4 and later). Launchpad 2.21 and older check only a minimum version, so they may list and offer a 3.x `VPhone.bundle`. Do not install it there; update Launchpad first.
 
 > [!NOTE]
 > Launchpad does not update itself. Download the new version from the release page and replace the old app.
+
+### Move your machines to a new series
+
+After you replace Launchpad with one of a newer series, your machines and their data are still there, but Launchpad does not start them: each is bound to a `VPhone.bundle` of the old series.
+
+1. In **Core Bundle**, install the new `VPhone.bundle`.
+2. In **Machines**, select the stopped machines, one or several, and choose **Change Core Bundle…** in their menu.
+3. Pick the new version, leave **Update guest environment** on, and click **Apply**. Fixes inside the guest arrive only with this update.
+
+On the command line, for each stopped machine: `vphone-launchpad-cli vm set-bundle <name> <version> --update-environment`.
 
 ## What recent series add
 
 | Series | Adds | Note |
 | --- | --- | --- |
+| 3.3 | Connects a running machine to your Mac over USB for Xcode and Finder, runs machines whose disk is on another computer, takes the Mac's keyboard again, and shows iOS 27.3 in the window. Runs on Macs with M1. | Launchpad 3.3 needs a 3.3 bundle. |
 | 3.2 | Runs on Macs with M2 or newer, plus warm snapshots, network conditioning, cellular/barometer/WebGPU support, and hypervisor/restore reliability fixes. | Launchpad 3.2 needs a 3.2 bundle. |
 | 3.1 | `vphone-cli` creates and updates machines as you, without `sudo`. | Launchpad 3.1 needs a 3.1 bundle. |
 | 3.0 | One configuration: `vphone-hv` with SIP fully enabled. It needs a Mac with M3 or newer and macOS 15.2 or newer. See [Host Setup](host-setup.md). | Launchpad 3.0 needs a 3.0 bundle. Macs with M1 or M2 need a later release. |
@@ -101,7 +114,7 @@ From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpa
 
 3.0 and 3.1 run only on Macs with M3 or newer. 3.2 also runs on M2, and 3.3.0 and later run on M1, so no Mac needs 2.x any more. 2.x releases stay on the [releases page](https://github.com/Lakr233/vphone-cli/releases) with their Launchpad and `VPhone.bundle`, and need the SIP setup in [the 2.21 manual's Host Setup](https://github.com/Lakr233/vphone-cli/blob/2.21.0/Documents/en/get-started/host-setup.md).
 
-Machines created by 2.x boot in 3.x on any Mac that release supports. In Launchpad, bind each one to a 3.0 bundle first (`vphone-launchpad-cli vm set-bundle <name> <version>`); Launchpad does not start a machine bound to a 2.x bundle. A machine that 2.x set to Apple's boot ROMs starts with the bundle's OpenAVB and OpenSEP instead. A machine set to `bridged` networking, which 3.0 no longer has, runs with NAT and gets its address from DHCP. Templates are kept per series, so 3.0 does not reuse 2.x templates: the first machine you create for each device and iOS version builds a new one.
+Machines created by 2.x boot in 3.x on any Mac that release supports. In Launchpad, [bind each one to a bundle of Launchpad's series](#move-your-machines-to-a-new-series) first; Launchpad does not start a machine bound to a 2.x bundle. A machine that 2.x set to Apple's boot ROMs starts with the bundle's OpenAVB and OpenSEP instead. A machine set to `bridged` networking, which 3.x no longer has, runs with NAT and gets its address from DHCP. Templates are kept per series, so 3.x does not reuse 2.x templates, and 3.3 does not reuse those of 3.2: the first machine you create for each device and iOS version builds a new one.
 
 ## Version 1.x
 

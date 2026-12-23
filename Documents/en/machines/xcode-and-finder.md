@@ -1,13 +1,13 @@
 # Xcode and Finder
 
-A guest's USB port exists only inside `vphone-hv`, so a running guest does not appear in Finder, in Xcode or in `xcrun devicectl list devices` on its own. A USB/IP client on your Mac can plug it into macOS, which then treats the guest like an iPhone on a cable.
+A guest's USB port exists only inside `vphone-hv`, so a running guest does not appear in Finder, in Xcode or in `xcrun devicectl list devices` on its own. A USB/IP client on your Mac can plug it into macOS, which then treats the guest like an iPhone on a cable. Launchpad does the same with a click, and installs the client for you: see [Connect to This Mac](../launchpad/usb-connection.md). This page is for Terminal.
 
 ## What you need
 
 - A guest that has started normally. It does not work in DFU mode or during a restore.
 - A USB/IP client for macOS. vphone does not include one. It was tested with [usbip-macos](https://github.com/karstx/usbip-macos) 0.1.0, a signed app by another developer that runs without root and without a kernel extension.
 - Your Mac unlocked when you attach the guest. While its screen is locked, macOS does not set up the network interface that Xcode and `devicectl` use. If they do not find the guest, unlock the Mac, then detach the guest and attach it again.
-- Developer Mode in the guest, to run apps from Xcode. A guest that enforces Restricted Execution Mode cannot use it; see [Cryptexes](cryptexes.md).
+- Developer Mode in the guest, to run apps from Xcode. A guest that enforces Restricted Execution Mode cannot use it; see [Cryptexes](cryptexes.md). On machines with the `minimal` or `watchos` preset, Developer Mode cannot be turned on in Settings since 3.0, so Xcode cannot run apps there. Use the `standard` preset for that.
 
 ## Attach a guest
 

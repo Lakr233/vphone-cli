@@ -5,7 +5,7 @@
 ## 系统要求
 
 - 一台 Apple Silicon Mac。vphone 已在 M1、M2、M3、M4、M5 和 M6 上验证。
-- macOS 15.2 或更新版本。
+- macOS 15.2 或更新版本。在 macOS 27 之前的版本上，vphone 3.3 用单独的进程绘制客户机 App 的图形，因此连续打开大量 App 时会比 vphone 3.2 慢。
 - 一台实体 Mac。`vphone-hv` 无法在 macOS 虚拟机中运行。
 
 无需更改任何宿主机安全设置：不用进入 macOS 恢复环境，不用运行 `csrutil`，也不用设置 boot-args。
@@ -14,7 +14,7 @@
 
 M1 需要 vphone 3.3.0 或更新版本，更早的 3.x 版本会拒绝在 M1 上启动。
 
-这类 Mac 很多只有 8 GB 内存。请给虚拟机分配 4 GB（`--memory 4096`），并且一次只运行一台。
+建议使用 16 GB 内存。在只有 8 GB 内存的 Mac 上，请给虚拟机分配 4 GB（`--memory 4096`），并且一次只运行一台；高负载时 iOS 可能会结束 App。
 
 ## 检查这台 Mac
 

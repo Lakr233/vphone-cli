@@ -9007,6 +9007,25 @@ where it never applied, it is recorded as not applicable.
 alignment is recognised by its undo record, the 4 bytes of `add x2, x19, #0x18`
 alone (`outdatedImplementations`), and gets it reverted and replaced in the same run.
 
+**Checked on a guest (2026-12-23).** `iPhone17,3`, iOS 27.3 `24C69` on cloudOS 27.2
+`24B115`, made with 3.2.2. The picture is the frame `vphone-hv` received, taken with
+the `screenshot` request on the machine's control socket (a VM launched with a
+window), and compared with the guest's own screenshot.
+
+- With 3.2.2: the received frame is black, the guest screenshot shows the Home
+  Screen.
+- After one `cfw update-environment`: the received frame matches the guest
+  screenshot, except for the black Dynamic Island area, which guest screenshots
+  leave out. A second update left the patch as it was.
+- Moving content, video, blur, rotation, screen off and on, and a restart: right.
+  60 fps while something moves, 0 with the screen off, when the last frame stays.
+  Colours were compared within sRGB, the colour space of the received frame. The
+  display has no adjustable backlight, so brightness was not tested.
+
+Not run on a guest: 27.3 on cloudOS 26.4, the replacement of an earlier alignment,
+27.3.1, 27.4 beta and HomeView. For those the framework and the 26.4 kernel, with and
+without its patch, were read.
+
 **Finding it again.** Resolve `_kern_SwapEnd` and read the `mov w3, #size` of the
 selector 5 call. In the kernelcache, find the one `cmp w2, #0x400...0xfff ; b.ne` in
 `com.apple.iokit.IOMobileGraphicsFamily`. If they differ, list the immediate
