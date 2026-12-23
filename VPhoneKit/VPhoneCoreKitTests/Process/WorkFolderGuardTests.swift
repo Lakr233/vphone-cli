@@ -59,35 +59,48 @@ import Testing
         }
     }
 
-    /// Stands in for `vphone-cli`: a shell with a tool it has started.
+    /// Stands in for `vphone-cli`: a shell with a tool it has started. Not a
+    /// `Process`, whose `waitUntilExit` once never returned after a `SIGKILL`.
     private final class FakeRun {
-        let process = Process()
+        private let pid: pid_t
+        private var hasEnded = false
         let record: Guard.Run
         let tool: VPhoneProcessIdentity
         /// The only argument of the tool, which no other process has.
         let argument = "300.\(UInt32.random(in: 1 ... .max))"
 
         init() throws {
-            let output = Pipe()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", "sleep \(argument) & echo $!; wait"]
-            process.standardOutput = output
-            try process.run()
-            let line = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
-            let pid = try #require(pid_t(line.trimmingCharacters(in: .whitespacesAndNewlines)))
-            // Until then it is still a copy of the shell.
-            while VPhoneGuestProcesses.arguments(of: pid)?.last != argument {
-                try #require(VPhoneProcessIdentity(pid: pid) != nil)
+            // In the session of the tests, like every other run here, and with
+            // none of their descriptors: a reader would wait for the tool.
+            var attributes: posix_spawnattr_t?
+            posix_spawnattr_init(&attributes)
+            defer { posix_spawnattr_destroy(&attributes) }
+            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+            let arguments = ["/bin/sh", "-c", "sleep \(argument) & wait"].map { (word: String) in strdup(word) } + [nil]
+            defer { arguments.forEach { free($0) } }
+            var shell: pid_t = 0
+            let failure = posix_spawn(&shell, "/bin/sh", nil, &attributes, arguments, environ)
+            try #require(failure == 0)
+            pid = shell
+            record = Guard.Run(pid: shell)
+            // Before it is `sleep`, it is still a copy of the shell.
+            var found: VPhoneProcessIdentity?
+            let deadline = Date().addingTimeInterval(30)
+            while found == nil, Date() < deadline {
                 usleep(1000)
+                found = VPhoneProcessIdentity.descendants(of: record.uniqueID, session: record.session)
+                    .first { [argument] in VPhoneGuestProcesses.arguments(of: $0.pid)?.last == argument }
             }
-            tool = try #require(VPhoneProcessIdentity(pid: pid))
-            record = Guard.Run(pid: process.processIdentifier)
+            tool = try #require(found)
         }
 
         /// As `kill -9` does: the tool stays behind until ``endTool()``.
         func kill(andTool: Bool = true) {
-            Darwin.kill(process.processIdentifier, SIGKILL)
-            process.waitUntilExit()
+            if !hasEnded {
+                Darwin.kill(pid, SIGKILL)
+                while waitpid(pid, nil, 0) == -1, errno == EINTR {}
+                hasEnded = true
+            }
             if andTool { endTool() }
         }
 
@@ -99,7 +112,13 @@ import Testing
         }
 
         func end() {
-            if process.isRunning { kill() } else { endTool() }
+            kill()
+        }
+
+        var isRunning: Bool {
+            // Once it is collected, its number can belong to another process.
+            if !hasEnded, waitpid(pid, nil, WNOHANG) != 0 { hasEnded = true }
+            return !hasEnded
         }
 
         var toolIsRunning: Bool {
@@ -133,7 +152,7 @@ import Testing
         run.endTool()
         await cleaned
         #expect(!exists(work))
-        #expect(other.toolIsRunning && other.process.isRunning)
+        #expect(other.toolIsRunning && other.isRunning)
     }
 
     @Test func `a run as root deletes its folder at once, and ends no tool either`() throws {
