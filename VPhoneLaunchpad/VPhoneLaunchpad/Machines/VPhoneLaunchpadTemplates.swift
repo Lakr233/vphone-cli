@@ -411,7 +411,7 @@ nonisolated struct VPhoneLaunchpadTemplate: Decodable, Identifiable, Hashable, S
             tier != "none" || serviceProfile != "none" || !removedApps.isEmpty
         }
 
-        /// `Standard trim · Services trimmed · 10 apps removed`, or Not
+        /// `Standard trim, Services trimmed, 10 apps removed`, or Not
         /// slimmed.
         var summary: String {
             guard isSlimmed else {
@@ -432,7 +432,7 @@ nonisolated struct VPhoneLaunchpadTemplate: Decodable, Identifiable, Hashable, S
             if !removedApps.isEmpty {
                 parts.append(String(localized: "^[\(removedApps.count) app](inflect: true) removed"))
             }
-            return parts.joined(separator: " · ")
+            return parts.dropFirst().reduce(parts[0]) { String(localized: "\($0), \($1)") }
         }
     }
 

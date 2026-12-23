@@ -14,6 +14,7 @@ final class VPhoneLaunchpadCloneSheetController: VPhoneLaunchpadNameSheetControl
         let section = VPhoneFormSection(
             [VPhoneFormRow.toggle(String(localized: "New device identity"), newIdentity)],
             footer: Self.note(newIdentity: true),
+            footerLines: 2,
         )
         newIdentity.onChange = { [weak section] in section?.footer = Self.note(newIdentity: $0) }
         super.init(

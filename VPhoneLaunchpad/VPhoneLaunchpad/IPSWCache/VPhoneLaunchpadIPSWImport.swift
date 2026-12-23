@@ -170,3 +170,11 @@ final class VPhoneLaunchpadIPSWImport {
         try? fm.setAttributes([.posixPermissions: 0o777], ofItemAtPath: destination.path)
     }
 }
+
+#if DEBUG
+    extension VPhoneLaunchpadIPSWImport {
+        func applyPreview(_ copy: Copy?) {
+            self.copy = copy
+        }
+    }
+#endif

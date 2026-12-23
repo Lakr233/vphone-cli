@@ -26,9 +26,8 @@ final class VPhoneLaunchpadSnapshotsController: VPhoneSheetController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let content = VPhoneStackView.vertical(spacing: 0, [])
-        for part in [switcher, statusDivider, statusRow] {
-            content.addFullWidth(part)
-        }
+        content.addFullWidth(switcher)
+        content.addFullWidth(note)
         switcher.setContentHuggingPriority(.init(1), for: .vertical)
         install(
             content: content,
@@ -163,32 +162,18 @@ final class VPhoneLaunchpadSnapshotsController: VPhoneSheetController {
 
     // MARK: - Status
 
-    private let statusDivider = VPhoneDivider()
-    private let statusSpinner = NSProgressIndicator.spinner(.small)
-    private let statusSymbol = VPhoneSymbolView("info.circle", size: 12, color: .secondaryLabelColor)
-    private let statusLabel = VPhoneLabel("", .system(12, color: .secondaryLabelColor))
-
-    private lazy var statusRow = VPhoneStackView.horizontal(
-        spacing: 6,
-        insets: NSEdgeInsets(horizontal: 16, vertical: 8),
-        [statusSpinner, statusSymbol, statusLabel, VPhoneSpacer()],
-    )
+    private let note = VPhoneLaunchpadSheetNoteView()
 
     /// What the actions are waiting for: the command under way, or the
     /// machine to stop.
     private func updateStatus() {
-        let state = library.state(of: machine)
-        statusDivider.isHidden = state == .stopped
-        statusRow.isHidden = state == .stopped
-        statusSymbol.isHidden = state != .running
-        statusSpinner.isHidden = state == .running
-        switch state {
+        switch library.state(of: machine) {
         case let .busy(activity):
-            statusLabel.text = activity
+            note.show(VPhoneFormMessage(activity), isBusy: true)
         case .running:
-            statusLabel.text = String(localized: "Stop the machine to take, revert to or delete a snapshot.")
+            note.show(VPhoneFormMessage(String(localized: "Stop the machine to take, revert to or delete a snapshot.")))
         case .stopped:
-            break
+            note.show(nil)
         }
     }
 
@@ -282,7 +267,7 @@ final class VPhoneLaunchpadSnapshotsController: VPhoneSheetController {
 
 /// The list as last read, and what is chosen in it.
 @Observable
-private final class VPhoneLaunchpadSnapshotList {
+final class VPhoneLaunchpadSnapshotList {
     /// Nil until the first list answers.
     var snapshots: [VPhoneLaunchpadMachineSnapshot]?
     var error: String?

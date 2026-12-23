@@ -13,9 +13,9 @@ enum VPhoneLaunchpadSheetSize {
     /// 1440×900 screen keeps the buttons in reach below the menu bar, the
     /// window's toolbar and the Dock.
     static let maximum: CGFloat = 600
-    /// Guest System alone is taller: its button for the removed apps stands
-    /// under the list, and still fits the same screen.
-    static let tall: CGFloat = 700
+    /// Guest System alone is taller: every app a template can remove has its
+    /// row, with the button under them, and still fits the same screen.
+    static let tall: CGFloat = 720
     /// The sheet's title and button rows, which stay put while its form scrolls.
     static let chrome: CGFloat = 96
     /// A page control over the form.

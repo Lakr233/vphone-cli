@@ -42,6 +42,11 @@ final class VPhoneLaunchpadStatusView: NSView {
         }
     }
 
+    /// What the symbol stands for, where no text beside it says so.
+    var label: String? {
+        didSet { symbol.setAccessibilityLabel(label) }
+    }
+
     private func update() {
         spinner.isHidden = status != .running
         symbol.isHidden = status == .running
