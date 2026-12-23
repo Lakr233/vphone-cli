@@ -61,7 +61,7 @@ vphone を初めて使う場合は、[概要](get-started/overview.md)を読ん�
 
 | ページ | 内容 |
 | --- | --- |
-| [この Mac に接続](launchpad/usb-connection.md) | 実行中の仮想マシンを USB で Finder と Xcode に表示する |
+| [USB 接続](launchpad/usb-connection.md) | 実行中の仮想マシンを USB で Finder と Xcode に表示する |
 | [Launchpad コマンドライン](launchpad/launchpad-cli.md) | `vphone-launchpad-cli` で Launchpad を操作する |
 | [Core Bundle とローカルビルド](launchpad/core-bundles.md) | マシンとバンドルの紐付け、ローカルビルドのテスト |
 | [バンドルの組み込み](launchpad/bundle-integration.md) | `VPhone.bundle` の中身と、アプリからの使い方 |

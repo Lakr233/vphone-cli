@@ -181,13 +181,13 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
     /// What is wrong with the name, else what the firmware choice means.
     private var firmwareNote: VPhoneLaunchpadNote? {
         if let problem = form.nameProblem {
-            return VPhoneLaunchpadNote(text: problem, color: .systemRed)
+            return VPhoneLaunchpadNote(text: problem, color: .errorText)
         }
         if form.usesCustomSources {
             guard let sources = form.sources else {
                 return VPhoneLaunchpadNote(
                     text: String(localized: "Choose a guest IPSW and a cloudOS IPSW in Advanced Options."),
-                    color: .systemRed,
+                    color: .errorText,
                 )
             }
             return VPhoneLaunchpadNote(text: "\(Self.fileName(sources.iphone)) · \(Self.fileName(sources.cloudOS))", maxLines: 1)
@@ -203,7 +203,7 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
             } else {
                 String(localized: "\(pairing.ios.name) does not start on \(pairing.recommendedCloudOS.name) with this preset. Choose the Standard preset.")
             }
-            return VPhoneLaunchpadNote(text: text, color: .systemOrange)
+            return VPhoneLaunchpadNote(text: text, color: .warningText)
         }
         if form.rebuildsKernelcache, let cloudOS = form.selectedPairing?.recommendedCloudOS.name {
             return VPhoneLaunchpadNote(text: String(localized: "With \(cloudOS): the kernelcache is rebuilt with the watch's kexts, which asks for administrator access once."))
@@ -213,7 +213,7 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
         }
         guard form.catalog == nil else { return nil }
         if let error = form.catalogError {
-            return VPhoneLaunchpadNote(text: error, color: .systemRed)
+            return VPhoneLaunchpadNote(text: error, color: .errorText)
         }
         return VPhoneLaunchpadNote(text: String(localized: "Loading firmware catalog…"))
     }
@@ -234,7 +234,7 @@ final class VPhoneLaunchpadNewMachineController: VPhoneSheetController {
     private func updateAdvancedNote() {
         let problem = form.advancedProblem?.text
         advancedSection.footer = problem ?? form.spaceNote
-        advancedSection.footerColor = problem == nil ? .secondaryLabelColor : .systemRed
+        advancedSection.footerColor = problem == nil ? .secondaryLabelColor : .errorText
     }
 }
 

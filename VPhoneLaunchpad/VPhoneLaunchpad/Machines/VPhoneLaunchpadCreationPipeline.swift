@@ -124,7 +124,10 @@ final class VPhoneLaunchpadCreationPipeline {
     /// The creation log. The sheet shows it in a terminal; the model keeps
     /// only the last few lines, for error details.
     private let log: VPhoneLaunchpadLogWriter
+    /// Why it stopped, also when the user stopped it.
     private(set) var failure: VPhoneLaunchpadError?
+    private var wasCancelled = false
+    private var endedAt: Date?
     private(set) var isRunning = false
 
     private let bundles: VPhoneLaunchpadCoreBundle
@@ -180,6 +183,15 @@ final class VPhoneLaunchpadCreationPipeline {
 
     var isFinished: Bool {
         statuses[steps.last ?? .firstBoot] == .passed
+    }
+
+    /// When and how it ended; nil while it runs.
+    var end: VPhoneLaunchpadOperationEnd? {
+        guard !isRunning, let endedAt else { return nil }
+        return VPhoneLaunchpadOperationEnd(
+            date: endedAt,
+            result: wasCancelled ? .cancelled : failure == nil ? .succeeded : .failed,
+        )
     }
 
     func status(_ step: Step) -> VPhoneLaunchpadStatus {
@@ -247,6 +259,7 @@ final class VPhoneLaunchpadCreationPipeline {
         }
         let first = dfu?.isRunning == true ? requested : plan.retryStep(forFailedStep: requested)
         failure = nil
+        wasCancelled = false
         // Find again decides what follows it.
         if first <= .findTemplate {
             plan.foundTemplate = nil
@@ -270,6 +283,7 @@ final class VPhoneLaunchpadCreationPipeline {
     private func run(from first: Step) async {
         defer {
             isRunning = false
+            endedAt = Date()
             current = nil
             downloadFraction = nil
             setupStage = nil
@@ -302,7 +316,8 @@ final class VPhoneLaunchpadCreationPipeline {
             } catch {
                 statuses[step] = .failed
                 durations[step] = Date().timeIntervalSince(began)
-                if error is CancellationError || Task.isCancelled {
+                wasCancelled = error is CancellationError || Task.isCancelled
+                if wasCancelled {
                     failure = VPhoneLaunchpadError(String(localized: "\(step.title) was cancelled."))
                 } else {
                     failure = error as? VPhoneLaunchpadError
@@ -1086,6 +1101,7 @@ final class VPhoneLaunchpadCreationPipeline {
         }
 
         func applyPreview(_ state: PreviewState) {
+            defer { endedAt = isRunning ? nil : Date() }
             statuses = [:]
             durations = [:]
             downloadFraction = nil

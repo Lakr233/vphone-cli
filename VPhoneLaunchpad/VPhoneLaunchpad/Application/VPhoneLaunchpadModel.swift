@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import VPhoneInterfaceKit
 
 /// Owns the host checks, the installed bundles and the machine library. The
 /// window always shows the machines; Host Setup and Core Bundle are sheets
@@ -48,6 +49,8 @@ final class VPhoneLaunchpadModel {
     private(set) var isStarted = false
 
     init() {
+        VPhoneFormWording.details = String(localized: "Details…")
+        VPhoneFormWording.copy = String(localized: "Copy")
         libraryRoot = URL(fileURLWithPath: VPhoneLaunchpadMachineLocations.defaultRoot, isDirectory: true)
         host = VPhoneLaunchpadHostSetup(helper: helper, libraryRoot: libraryRoot)
         bundles = VPhoneLaunchpadCoreBundle(helper: helper, history: history)
