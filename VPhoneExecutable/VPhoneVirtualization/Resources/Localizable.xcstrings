@@ -3066,30 +3066,36 @@
         }
       }
     },
-    "Animate the fold (sweep)" : {
+    "Animate the Fold" : {
       "localizations" : {
-        "zh-Hans" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "以动画方式折叠"
+            "value" : "Animate the Fold"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "折りたたみをアニメーションで表示（スイープ）"
+            "value" : "折りたたみをアニメーションで表示"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "접기 애니메이션(스윕)"
+            "value" : "접기 애니메이션"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tạo hiệu ứng gập (chuyển dần)"
+            "value" : "Tạo hiệu ứng gập"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以动画方式折叠"
           }
         }
       }
@@ -6941,34 +6947,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gập"
-          }
-        }
-      }
-    },
-    "Closed uses the cover screen. Book and Open use the inner screen. Screen changes apply while the device is running." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“合上”使用外屏，“书本”和“展开”使用内屏。屏幕更改会在设备运行时生效。"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「閉じた状態」はカバー画面、「ブック」と「開いた状態」は内側の画面を使用します。画面の変更はデバイスの実行中に適用されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "'닫힘'은 커버 화면을 사용하고, '책 형태'와 '열림'은 내부 화면을 사용합니다. 화면 변경은 기기가 실행 중일 때 적용됩니다."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gập sử dụng màn hình ngoài. Dạng sách và Mở phẳng sử dụng màn hình trong. Thay đổi màn hình được áp dụng khi thiết bị đang chạy."
           }
         }
       }
