@@ -165,6 +165,7 @@ public struct VPhoneVirtualMachineCreator {
     /// The full pipeline into the machine itself: `vm new`, firmware, restore,
     /// CFW and the first boot check. What `vm create` always did.
     private func createIndependent(_ options: Options, outputs: VPhoneCreatedOutputs) throws {
+        try requireSpace(options)
         print("\n=== vm new ===")
         let spec = VPhoneBundleOperations.NewBundleConfiguration(
             name: options.name,
@@ -182,6 +183,25 @@ public struct VPhoneVirtualMachineCreator {
             print("\n=== First boot check ===")
             try runBootAnalysis(bundleURL: bundle.url, bootstrapLayout: options.bootstrapLayout, verbosity: options.verbosity)
         }
+    }
+
+    /// Refuses a build the disk cannot hold before anything is downloaded,
+    /// instead of at `cfw install`, an hour later.
+    private func requireSpace(_ options: Options) throws {
+        guard let phone = options.iphoneSource, let cloud = options.cloudosSource else { return }
+        let device = VPhoneGuestDevice.named(options.device)
+        let ota = VPhoneFirmwareCatalog.userlandOTA(source: options.otaSource ?? phone, device: device)
+        let preset = try options.patchPresetFile ?? VPhonePatchPresetStore.resolve(options.patchPreset).preset
+        try VPhoneCreationSpace(device: device, ota: ota).check(
+            machines: library.root,
+            cache: options.ipswCacheDirectory,
+            iPhoneSource: phone,
+            cloudOSSource: cloud,
+            ota: ota,
+            otaIsLocal: options.otaSource.map { FileManager.default.fileExists(atPath: $0) } ?? false,
+            restoredSystem: preset.patchSets.contains { $0.identifier == FirmwareRestoreImagePatchSet.identifier },
+            isLocal: { (try? VPhoneIPSWCache.localArchive($0, in: options.ipswCacheDirectory)) != nil },
+        )
     }
 
     /// `fw prepare`, `fw patch`, the restore and `cfw install` into the machine
@@ -295,6 +315,7 @@ public struct VPhoneVirtualMachineCreator {
 
         // A build: it needs the IPSWs, so they are downloaded now when they
         // are not here, and the key is taken from them.
+        try requireSpace(options)
         let sources = try VPhoneFirmwarePreparer.resolveSources(
             iPhoneSource: phoneSource,
             cloudOSSource: cloudSource,

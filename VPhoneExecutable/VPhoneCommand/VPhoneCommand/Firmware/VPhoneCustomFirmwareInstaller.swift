@@ -399,7 +399,7 @@ struct VPhoneCustomFirmwareInstaller {
                 fputs("warning: left CFW work directory at \(work.url.path): \(error)\n", stderr)
             }
         }
-        try requireFreeSpace(at: [bundlePath, work.url.path])
+        try requireFreeSpace(at: [bundlePath, work.url.path], isOTAUpdate: isOTAUpdate)
         let boardDeviceTree = try stageBoardDeviceTree(in: bundleDirectory, work: work, device: device)
         if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodAudioProduct) {
             guard let boardDeviceTree else {
@@ -1435,21 +1435,21 @@ struct VPhoneCustomFirmwareInstaller {
 
     /// The free space a run needs before it touches the disk. A full install
     /// unpacks cryptexes and the GPU bundle from a prepared restore tree into
-    /// an APFS clone of Disk.img, which takes tens of GiB. An environment or
-    /// kernel update writes only this bundle's guest files or one kernelcache
-    /// into that clone, so asking it for the same 50 GiB refused the update on
-    /// any Mac with a few VMs on it, while the update itself needed a small
-    /// fraction of that. 10 GiB still stops it on a volume that is close to
-    /// full.
-    static func requiredFreeSpaceGiB(for mode: Mode) -> Int64 {
+    /// an APFS clone of Disk.img (`VPhoneCreationSpace.customFirmwareInstallGiB`).
+    /// A full OTA update replaces the system as well; what it writes is not
+    /// known yet, so it keeps the 50 GiB every full install asked for before.
+    /// An environment or kernel update writes only this bundle's guest files or
+    /// one kernelcache into that clone. 10 GiB still stops it on a volume that
+    /// is close to full.
+    static func requiredFreeSpaceGiB(for mode: Mode, isOTAUpdate: Bool = false) -> Int64 {
         switch mode {
-        case .full: 50
+        case .full: isOTAUpdate ? 50 : VPhoneCreationSpace.customFirmwareInstallGiB
         case .environmentOnly, .kernelUpdate: 10
         }
     }
 
-    private func requireFreeSpace(at paths: [String]) throws {
-        let requiredGiB = Self.requiredFreeSpaceGiB(for: mode)
+    private func requireFreeSpace(at paths: [String], isOTAUpdate: Bool = false) throws {
+        let requiredGiB = Self.requiredFreeSpaceGiB(for: mode, isOTAUpdate: isOTAUpdate)
         var seen = Set<dev_t>()
         for path in paths {
             var metadata = stat()

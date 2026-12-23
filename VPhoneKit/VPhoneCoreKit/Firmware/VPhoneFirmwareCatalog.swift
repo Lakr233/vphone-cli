@@ -751,6 +751,17 @@ public enum VPhoneFirmwareCatalog {
         return releases?.first { $0.version == release.baseVersion }?.url
     }
 
+    /// The catalog OTA whose userland a creation of `device` from `source` takes:
+    /// the one the source names, or the one of the same version when the source is
+    /// the IPSW of a base device. Nil for a device restored from its own IPSW.
+    public static func userlandOTA(source: String, device: VPhoneGuestDevice?) -> VPhoneOTARelease? {
+        if let named = otaRelease(source: source, preferring: device?.productType) { return named }
+        guard let device, device.restoreBase != nil else { return nil }
+        let own = otaReleases.filter { $0.productType == device.productType }
+        let name = (source as NSString).lastPathComponent
+        return own.first { $0.version == $0.baseVersion && (restoreBaseURL(for: $0) as NSString?)?.lastPathComponent == name } ?? own.last
+    }
+
     /// The pairings for one guest device, oldest first: the iPhone17,3 list,
     /// or another model's releases with the cloudOS an iPhone17,3 of that
     /// release uses. Cellular iPads have their own device entries (sharing IPSWs
@@ -868,6 +879,10 @@ public enum VPhoneFirmwareCatalog {
                     ),
                     recommendedCloudOS: .init(name: $0.cloudosName, url: $0.cloudosURL),
                     matchingCloudOS: $0.matchingCloudOS.map { .init(name: $0.name, url: $0.url) },
+                    space: {
+                        let guest = VPhoneGuestDevice.named($0.device)
+                        return VPhoneCreationSpace(device: guest, ota: userlandOTA(source: $0.iosURL, device: guest))
+                    }($0),
                 )
             }
         }
@@ -915,10 +930,19 @@ public struct VPhoneFirmwareCatalogReport: Codable, Equatable, Sendable {
         /// The release's own cloudOS, on the research board, when one exists
         /// (`VPhoneFirmwarePairing.matchingCloudOS`).
         public let matchingCloudOS: Firmware?
-        public init(ios: Firmware, recommendedCloudOS: Firmware, matchingCloudOS: Firmware? = nil) {
+        /// The disk space a creation takes. Absent from bundles before 3.3.3,
+        /// whose `cfw install` asks for 50 GiB.
+        public let space: VPhoneCreationSpace?
+        public init(
+            ios: Firmware,
+            recommendedCloudOS: Firmware,
+            matchingCloudOS: Firmware? = nil,
+            space: VPhoneCreationSpace? = nil,
+        ) {
             self.ios = ios
             self.recommendedCloudOS = recommendedCloudOS
             self.matchingCloudOS = matchingCloudOS
+            self.space = space
         }
     }
 
