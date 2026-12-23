@@ -55,7 +55,6 @@ final class VPhoneLaunchpadModel {
         leases = VPhoneLaunchpadLeases(bundles: bundles, machines: machines, helper: helper)
         usb = VPhoneLaunchpadUSBConnections(machines: .init(
             running: { [machines] in machines.machines.map(\.path).filter { machines.state(of: $0) == .running } },
-            guestBoot: { [machines] in await machines.guestBoot($0) },
             service: { VPhoneLaunchpadUSBService(machine: $0.url) },
             log: { VPhoneLaunchpadMachineLibrary.consoleLog($0, suffix: "-usb") },
             report: { [machines] in machines.actionError = $0 },

@@ -21,6 +21,8 @@ public enum VPhoneDetachedProcess {
     /// inherited except an explicitly supplied machine launch lock, or a
     /// descriptor to read instead of /dev/null (`standardInput`). `logFile`
     /// must exist; it is never created or truncated.
+    /// `suspended` leaves the child stopped before its first instruction, until
+    /// it gets SIGCONT.
     /// `disclaim` makes the child responsible for itself, so macOS does not
     /// attribute it to the caller. Throws when `posix_spawn` fails, which
     /// includes opening the log.
@@ -32,11 +34,13 @@ public enum VPhoneDetachedProcess {
         disclaim: Bool,
         launchLock: VPhoneMachineLaunchLock? = nil,
         standardInput: Int32? = nil,
+        suspended: Bool = false,
     ) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK))
+        let flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK
+        posix_spawnattr_setflags(&attributes, Int16(suspended ? flags | POSIX_SPAWN_START_SUSPENDED : flags))
         // A child started from a dispatch thread would inherit that thread's
         // mask, which blocks SIGTERM.
         var signals = sigset_t()

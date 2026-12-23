@@ -150,7 +150,7 @@ final class VPhoneLaunchpadHostSetupController: VPhoneSheetController {
 
     private lazy var removeUSBClientButton = VPhoneButton(
         String(localized: "Remove"),
-    ) { [model] in model.usb.removeClient() }
+    ) { [model] in Task { await model.usb.removeClient() } }
 
     private func updateUSBClient() {
         usbClientSection.isHidden = !model.usb.hasOwnClient

@@ -50,7 +50,6 @@ nonisolated final class FakeMachine: @unchecked Sendable {
     private var client: Int32 = -1
     private var port = 0
     private var currentMode = Mode.normal
-    private var currentBoot: Double? = 100
     private var isUp = true
     private var states: [String] = []
 
@@ -74,12 +73,6 @@ nonisolated final class FakeMachine: @unchecked Sendable {
         set { lock.withLock { currentMode = newValue } }
     }
 
-    /// Nil while vphoned does not answer.
-    var boot: Double? {
-        get { lock.withLock { currentBoot } }
-        set { lock.withLock { currentBoot = newValue } }
-    }
-
     var isRunning: Bool {
         lock.withLock { isUp }
     }
@@ -93,14 +86,11 @@ nonisolated final class FakeMachine: @unchecked Sendable {
         lock.withLock { client >= 0 }
     }
 
-    /// Runs again, with another boot.
     func start() {
         lock.withLock { isUp = true }
-        boot = 150
     }
 
     func stop() {
-        boot = nil
         lock.withLock { isUp = false }
         drop()
     }
@@ -217,6 +207,8 @@ final class ConnectionSuite {
     var installer = Installer()
     let machines: [FakeMachine]
     var reports: [VPhoneLaunchpadError] = []
+    /// Of a Launchpad that runs on this Mac.
+    var earlierWatchdogs: [pid_t] = []
     let files = FileManager.default
 
     init(fakeClient: URL, image: URL, work: URL) throws {
@@ -225,7 +217,7 @@ final class ConnectionSuite {
         machines = try ["one", "two"].map {
             try FakeMachine(MachinePath(libraryRoot: work.appendingPathComponent("m").path, name: $0))
         }
-        installer.folder = work.appendingPathComponent("fake client", isDirectory: true)
+        installer.folder = work.appendingPathComponent("用户 client", isDirectory: true)
         installer.otherFolders = []
         installer.identity = .fake
         let contents = installer.ownApp.appendingPathComponent("Contents", isDirectory: true)
@@ -236,6 +228,7 @@ final class ConnectionSuite {
             "CFBundleShortVersionString": installer.release.version, "LSMinimumSystemVersion": "10.15",
         ], format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
         try USBClientSupport.sign(installer.ownApp, identifier: "fake", entitlements: Identity.fake.entitlements)
+        earlierWatchdogs = try processes("vphone-usb-watchdog")
     }
 
     private func connections(_ installer: Installer? = nil, attachTimeout: Duration = .seconds(10)) -> Connections {
@@ -243,14 +236,12 @@ final class ConnectionSuite {
             installer: installer ?? self.installer,
             machines: .init(
                 running: { [machines] in machines.filter(\.isRunning).map(\.path) },
-                guestBoot: { [machines] path in machines.first { $0.path == path }?.boot },
                 service: { Service(machine: $0.url) },
                 log: { [work] in work.appendingPathComponent("\($0.name)-usb.log") },
                 report: { [weak self] in self?.reports.append($0) },
             ),
             pollInterval: .milliseconds(100),
             attachTimeout: attachTimeout,
-            exitGrace: .milliseconds(300),
         )
     }
 
@@ -259,6 +250,8 @@ final class ConnectionSuite {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
         process.arguments = ["-axww", "-o", "pid=,command="]
+        // ps escapes other characters than ASCII without it.
+        process.environment = ["LC_ALL": "en_US.UTF-8"]
         let output = Pipe()
         process.standardOutput = output
         try process.run()
@@ -267,9 +260,13 @@ final class ConnectionSuite {
         return lines.filter { $0.contains(text) }.compactMap { pid_t($0.split(separator: " ")[0]) }
     }
 
-    /// Clients and their watchdogs: both have the app's path in them.
+    /// Clients, and the watchdogs this test has started.
     private func clients() throws -> Int {
-        try processes(installer.ownApp.path).count
+        try processes(installer.ownApp.path).count + watchdogs().count
+    }
+
+    private func watchdogs() throws -> [pid_t] {
+        try processes("vphone-usb-watchdog").filter { !earlierWatchdogs.contains($0) }
     }
 
     private func eventually(_ what: String, line: UInt = #line, _ condition: () throws -> Bool) async throws {
@@ -362,7 +359,7 @@ final class ConnectionSuite {
         check(usb.state(of: one.path) == .connected && usb.state(of: two.path) == .connected, "Two machines at once")
         check(try clients() == 4, "One client and one watchdog each")
         check(!usb.canRemoveClient, "The client cannot be removed while in use")
-        usb.removeClient()
+        await usb.removeClient()
         check(installer.hasOwnApp, "It is still there")
         await usb.refresh()
         check(usb.state(of: one.path) == .connected, "Still connected after a look")
@@ -399,18 +396,29 @@ final class ConnectionSuite {
 
         _ = await usb.connect(one.path)
         check(usb.state(of: one.path) == .connected, "Connected again")
+        one.mode = .unavailable("starting")
         one.drop()
-        one.boot = 200
-        try await eventually("The guest restarted") { usb.state(of: one.path) == .disconnected }
+        try await eventually("The guest restarted") { usb.state(of: one.path) == .unavailable(.starting) }
+        one.mode = .normal
+        try await eventually("Offered when it has started again") { usb.state(of: one.path) == .disconnected }
         try await Task.sleep(for: .seconds(1))
         check(usb.state(of: one.path) == .disconnected && reports.isEmpty, "No news, and not connected by itself")
 
-        // The guest runs on, so something went wrong.
+        // vphone-cli vm usbip --state off.
         _ = await usb.connect(one.path)
         one.drop()
-        try await eventually("A lost connection is reported") { reports.count == 1 }
+        try await eventually("The machine took its device back") { usb.state(of: one.path) == .disconnected }
+        try await Task.sleep(for: .seconds(1))
+        check(reports.isEmpty, "That is no error either")
+
+        // Only the client went away.
+        let earlier = try Set(processes(installer.ownApp.path))
+        _ = await usb.connect(one.path)
+        for pid in try processes(installer.ownApp.path) where !earlier.contains(pid) {
+            kill(pid, SIGKILL)
+        }
+        try await eventually("A client that crashes is reported") { reports.count == 1 }
         check(usb.state(of: one.path) == .disconnected, "And shown")
-        check(reports[0].detail == "connection lost: closed", "With the client's reason: \(reports[0].detail ?? "none")")
         reports = []
 
         // The server drops the device while the user disconnects.
@@ -440,13 +448,13 @@ final class ConnectionSuite {
         check(usb.state(of: one.path) == .disconnected, "Not connected")
 
         // vphoned went away after the last look.
-        one.mode = .normal
+        one.mode = .unavailable("starting")
         reports = []
         let asked = one.requests.count
-        one.boot = nil
         _ = await usb.connect(one.path)
         check(reports.count == 1 && !one.requests.dropFirst(asked).contains("on"), "No vphoned, nothing is started")
-        one.boot = 200
+        check(reports[0].detail == Service.Obstacle.starting.message, "And the reason is shown")
+        one.mode = .normal
         reports = []
 
         // The app changes after it was found: every start checks it.
@@ -463,6 +471,48 @@ final class ConnectionSuite {
             check(problem.presented.message.contains("signature"), "A changed client is not started")
         }
         check(!files.fileExists(atPath: work.appendingPathComponent("swapped.log").path), "Not even for a moment")
+
+        // The app is as it should be, but its process is something else, as
+        // after a swap between the two checks. This one is a script, so the
+        // process is a shell.
+        let script = work.appendingPathComponent("script/usbip.app", isDirectory: true)
+        let marker = work.appendingPathComponent("script-ran")
+        try files.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.copyItem(at: installer.ownApp, to: script)
+        let program = script.appendingPathComponent("Contents/MacOS/fake-client")
+        try Data("#!/bin/sh\n/usr/bin/touch '\(marker.path)'\nsleep 30\n".utf8).write(to: program)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try USBClientSupport.sign(script, identifier: "fake", entitlements: nil)
+        var anyProcess = Identity.fake
+        anyProcess.entitlements = []
+        anyProcess.controllerEntitlement = nil
+        check((try? Check.app(script, anyProcess)) != nil, "The script passes as an app")
+        do {
+            _ = try VPhoneLaunchpadUSBClientProcess(
+                app: script, identity: anyProcess, endpoint: .init(port: 1, busID: "1-1"), log: work.appendingPathComponent("script.log"),
+            )
+            check(false, "The process is checked too")
+        } catch {
+            check(error is Problem, "The process is checked too")
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        check(!files.fileExists(atPath: marker.path), "It is refused before it runs")
+        check(try clients() == 0, "Nothing of it is left")
+
+        // macOS kills an ad hoc signed program with an entitlement it does not
+        // know.
+        var refused = installer
+        refused.folder = work.appendingPathComponent("refused", isDirectory: true)
+        refused.identity.entitlements = ["test.usb"]
+        refused.identity.controllerEntitlement = "test.usb"
+        try files.createDirectory(at: refused.folder, withIntermediateDirectories: true)
+        try files.copyItem(at: installer.ownApp, to: refused.ownApp)
+        try USBClientSupport.sign(refused.ownApp, identifier: "fake", entitlements: ["test.usb"])
+        let refusing = connections(refused)
+        await refusing.refresh()
+        _ = await refusing.connect(one.path)
+        check(reports.count == 1 && reports[0].detail?.contains("Privacy") == true, "macOS does not let the client run")
+        reports = []
 
         // A process that is not the client.
         let other = Process()
@@ -492,6 +542,19 @@ final class ConnectionSuite {
         check(try clients() == 0, "No client is left after quitting")
         check(!usb.isBusy && reports.isEmpty, "Nothing to wait for or report")
         try await eventually("The machines have their devices back") { !machines[0].isAttached && !machines[1].isAttached }
+
+        // Quitting while one is being connected.
+        machines[0].mode = .neverAttaches
+        let connecting = connections()
+        await connecting.refresh()
+        let task = Task { await connecting.connect(machines[0].path) }
+        try await eventually("A client is on its way") { try clients() == 2 }
+        check(connecting.isBusy, "Quitting has to wait for it")
+        await connecting.disconnectAll()
+        check(try clients() == 0 && !connecting.isBusy, "It has ended")
+        _ = await task.value
+        check(reports.isEmpty, "Nothing to report")
+        machines[0].mode = .normal
     }
 
     private func crash() async throws {
@@ -501,7 +564,7 @@ final class ConnectionSuite {
         launchpad.executableURL = Bundle.main.executableURL
         launchpad.arguments = ["crash", installer.ownApp.path, "\(port)", work.appendingPathComponent("crash.log").path]
         try launchpad.run()
-        // The one that crashes has the path in its arguments too.
+        // It has the path in its arguments too.
         try await eventually("A second Launchpad has a client") { try clients() == 3 }
         try await Task.sleep(for: .milliseconds(500))
         kill(launchpad.processIdentifier, SIGKILL)
@@ -535,7 +598,7 @@ final class ConnectionSuite {
         check(!first, "The canceled one was")
         check(!usb.installation.isRunning && usb.installation.error == nil, "Nothing left to show")
         check(usb.canRemoveClient, "It can be removed")
-        usb.removeClient()
+        await usb.removeClient()
         check(!usb.hasOwnClient && !installer.hasOwnApp, "Removed")
     }
 
@@ -558,6 +621,6 @@ final class ConnectionSuite {
         await client.stop()
         check(!client.isRunning && ContinuousClock.now - start < .seconds(3), "It ends when asked")
         try await eventually("Nothing of it is left") { try processes(app.path).isEmpty }
-        try installer.remove()
+        try await installer.remove()
     }
 }

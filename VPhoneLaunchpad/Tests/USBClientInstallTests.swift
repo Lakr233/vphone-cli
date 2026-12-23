@@ -104,14 +104,15 @@ struct InstallSuite {
     let data: Data
     /// The released app, copied out of the image.
     let released: URL
-    let earlierFolders: Set<String>
+    let downloads: URL
     let files = FileManager.default
 
     init(image: URL, work: URL) throws {
         self.image = image
         self.work = work
         data = try Data(contentsOf: image)
-        earlierFolders = try Self.downloadFolders()
+        downloads = work.appendingPathComponent("downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
         released = work.appendingPathComponent("released/usbip.app", isDirectory: true)
         let mount = work.appendingPathComponent("mount", isDirectory: true)
         try files.createDirectory(at: mount, withIntermediateDirectories: true)
@@ -122,7 +123,7 @@ struct InstallSuite {
     }
 
     func run() async throws {
-        try await downloads()
+        try await refusedDownloads()
         try await images()
         try signatures()
         try await good()
@@ -132,6 +133,7 @@ struct InstallSuite {
     private func installer(_ name: String, identity: Identity = .current, serving: Data? = nil) -> Installer {
         var installer = Installer()
         installer.folder = work.appendingPathComponent("installed-\(name)", isDirectory: true)
+        installer.temporaryFolder = downloads
         installer.otherFolders = []
         installer.identity = identity
         if let serving {
@@ -164,7 +166,7 @@ struct InstallSuite {
     }
 
     private func nothingLeft(_ installer: Installer, line: UInt = #line) throws {
-        let temporary = try downloadFolders()
+        let temporary = try files.contentsOfDirectory(atPath: downloads.path)
         check(temporary.isEmpty, "nothing left in the temporary folder \(temporary)", line: line)
         let own = (try? files.contentsOfDirectory(atPath: installer.folder.path)) ?? []
         check(own.isEmpty, "nothing left where it would be installed \(own)", line: line)
@@ -172,19 +174,9 @@ struct InstallSuite {
         check(mounts.isEmpty, "nothing left mounted", line: line)
     }
 
-    /// Launchpad's own download folders, without those that were there before.
-    private func downloadFolders() throws -> Set<String> {
-        try Self.downloadFolders().subtracting(earlierFolders)
-    }
-
-    private static func downloadFolders() throws -> Set<String> {
-        let files = FileManager.default
-        return try Set(files.contentsOfDirectory(atPath: files.temporaryDirectory.path).filter { $0.hasPrefix("vphone-launchpad-") })
-    }
-
     // MARK: - Download
 
-    private func downloads() async throws {
+    private func refusedDownloads() async throws {
         let installer = installer("downloads")
         let size = installer.release.size
         check(Int64(data.count) == size, "The image under test has the release's size")
@@ -304,6 +296,22 @@ struct InstallSuite {
             "The signature names the program to start",
         )
 
+        // What the requirements ask for, each on its own.
+        var sameSigner = identity
+        sameSigner.requirement = identity.requirement.replacing(/cdhash H"[0-9a-f]{40}"/, with: "cdhash H\"\(String(repeating: "0", count: 40))\"")
+        check(sameSigner.requirement != identity.requirement, "Other code is asked for")
+        check(problem(released, sameSigner).map(isUntrusted) == true, "Another build by the same developer")
+        for requirement in [identity.requirement, identity.imageRequirement] {
+            check(requirement.contains(" and notarized"), "Notarization is required")
+        }
+        let adHoc = work.appendingPathComponent("not-notarized.app", isDirectory: true)
+        try adHocApp(adHoc)
+        var notNotarized = identity
+        notNotarized.requirement = "identifier \"net.karstx.usbip\""
+        check(problem(adHoc, notNotarized) == nil, "An app that is not notarized, when that is not asked for")
+        notNotarized.requirement += " and notarized"
+        check(problem(adHoc, notNotarized).map(isUntrusted) == true, "An app that is not notarized")
+
         let changes: [(String, (URL) throws -> Void)] = [
             ("A changed program", { app in
                 let executable = app.appendingPathComponent("Contents/MacOS/usbip-macos")
@@ -339,7 +347,7 @@ struct InstallSuite {
         anySigner.requirement = "identifier \"net.karstx.usbip\""
         for (index, (what, entitlements)) in [
             ("No entitlements", nil),
-            ("A missing entitlement", identity.entitlements.subtracting([identity.controllerEntitlement])),
+            ("A missing entitlement", identity.entitlements.subtracting([identity.controllerEntitlement!])),
             ("One entitlement too many", identity.entitlements.union(["com.apple.security.cs.disable-library-validation"])),
         ].enumerated() {
             let app = work.appendingPathComponent("entitlements-\(index).app", isDirectory: true)
@@ -389,15 +397,13 @@ struct InstallSuite {
         try Tool.run("/usr/bin/diff", ["-r", released.path, installer.ownApp.path])
         check(true, "Every file is the released one")
         check(try files.contentsOfDirectory(atPath: installer.folder.path) == ["usbip.app"], "Only the app is left")
-        check(try downloadFolders().isEmpty, "No download is left")
+        check(try files.contentsOfDirectory(atPath: downloads.path).isEmpty, "No download is left")
         check(getxattr(installer.ownApp.path, "com.apple.quarantine", nil, 0, 0, 0) == -1, "macOS set no quarantine mark")
         let mode = try files.attributesOfItem(atPath: installer.folder.path)[.posixPermissions] as? Int
         check(mode == 0o700, "Its folder is the user's alone")
 
         // What a Launchpad that was killed during an install leaves.
-        let abandoned = installer.folder.appendingPathComponent("staging-abandoned/image", isDirectory: true)
-        try files.createDirectory(at: abandoned, withIntermediateDirectories: true)
-        try Tool.run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", abandoned.path, image.path])
+        try abandonInstall(in: installer)
 
         // Again, over a copy that was changed.
         try Data("x".utf8).write(to: installer.ownApp.appendingPathComponent("Contents/Resources/extra"))
@@ -415,7 +421,8 @@ struct InstallSuite {
         installer.otherFolders = [applications]
         let own = await installer.find()
         check(own?.app == installer.ownApp, "Launchpad's own copy comes first")
-        try installer.remove()
+        try abandonInstall(in: installer)
+        try await installer.remove()
         check(!files.fileExists(atPath: installer.folder.path), "Removing takes Launchpad's folder")
         let users = await installer.find()
         check(users?.app.deletingLastPathComponent().lastPathComponent == "applications", "The user's copy stays and is used")
@@ -424,6 +431,12 @@ struct InstallSuite {
         )
         let other = await installer.find()
         check(other == nil, "Another version than the tested one is not used")
+    }
+
+    private func abandonInstall(in installer: Installer) throws {
+        let mount = installer.folder.appendingPathComponent("staging-abandoned/image", isDirectory: true)
+        try files.createDirectory(at: mount, withIntermediateDirectories: true)
+        try Tool.run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path, image.path])
     }
 
     private func cancel() async throws {

@@ -19,6 +19,8 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
     var folder = URL.applicationSupportDirectory
         .appendingPathComponent("vphone-launchpad", isDirectory: true)
         .appendingPathComponent("USBClient", isDirectory: true)
+    /// Where the download goes until the app is installed.
+    var temporaryFolder = FileManager.default.temporaryDirectory
     /// Where the user may have installed a copy of their own.
     var otherFolders = [
         URL(fileURLWithPath: "/Applications", isDirectory: true),
@@ -92,6 +94,7 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
                 // Trying again must not get the same bytes out of a cache.
                 URLRequest(url: release.downloadURL, cachePolicy: .reloadIgnoringLocalCacheData),
                 as: release.fileName,
+                in: temporaryFolder,
                 limit: release.size,
                 refused: { VPhoneLaunchpadUSBClientProblem.refused(status: $0) },
                 progress: progress,
@@ -170,8 +173,22 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
         }
     }
 
+    /// What an install leaves when Launchpad is killed during it, which may
+    /// still have the image mounted.
+    private func clearAbandonedInstalls() {
+        let files = FileManager.default
+        for name in (try? files.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(Self.stagingPrefix) {
+            let abandoned = folder.appendingPathComponent(name, isDirectory: true)
+            let mountPoint = abandoned.appendingPathComponent(Self.mountPointName, isDirectory: true)
+            if files.fileExists(atPath: mountPoint.path) {
+                _ = try? Self.diskImage(["detach", "-force", mountPoint.path])
+            }
+            try? files.removeItem(at: abandoned)
+        }
+    }
+
     /// A private folder beside the installed copy, so the last step is a
-    /// rename on one volume. Clears what an install that never finished left.
+    /// rename on one volume.
     private func makeStagingFolder() throws -> URL {
         try installing {
             let files = FileManager.default
@@ -180,14 +197,7 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700],
             )
-            for name in try files.contentsOfDirectory(atPath: folder.path) where name.hasPrefix(Self.stagingPrefix) {
-                let abandoned = folder.appendingPathComponent(name, isDirectory: true)
-                let mountPoint = abandoned.appendingPathComponent(Self.mountPointName, isDirectory: true)
-                if files.fileExists(atPath: mountPoint.path) {
-                    _ = try? Self.diskImage(["detach", "-force", mountPoint.path])
-                }
-                try? files.removeItem(at: abandoned)
-            }
+            clearAbandonedInstalls()
             let staging = folder.appendingPathComponent(Self.stagingPrefix + UUID().uuidString, isDirectory: true)
             try files.createDirectory(
                 at: staging,
@@ -216,6 +226,7 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
         }
     }
 
+    /// Runs `hdiutil`, for a minute at most.
     private static func diskImage(_ arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
@@ -229,6 +240,9 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
         } catch {
             throw VPhoneLaunchpadUSBClientProblem.unableToInstall(error.localizedDescription)
         }
+        let timeout = DispatchWorkItem { process.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: timeout)
+        defer { timeout.cancel() }
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
@@ -239,7 +253,8 @@ nonisolated struct VPhoneLaunchpadUSBClientInstaller: Sendable {
     // MARK: - Remove
 
     /// Removes Launchpad's own copy. One the user installed stays.
-    func remove() throws {
+    @concurrent func remove() async throws {
+        clearAbandonedInstalls()
         try FileManager.default.removeItem(at: folder)
     }
 }

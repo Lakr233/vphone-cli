@@ -17,6 +17,7 @@ nonisolated enum VPhoneLaunchpadDownload {
     static func fetch(
         _ request: URLRequest,
         as name: String,
+        in temporaryFolder: URL = FileManager.default.temporaryDirectory,
         limit: Int64 = .max,
         refused: @Sendable (Int) -> Error,
         progress: @escaping @Sendable (Int64) -> Void,
@@ -32,7 +33,7 @@ nonisolated enum VPhoneLaunchpadDownload {
             throw TooLarge(received: response.expectedContentLength)
         }
 
-        let directory = FileManager.default.temporaryDirectory
+        let directory = temporaryFolder
             .appendingPathComponent("vphone-launchpad-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(
             at: directory,

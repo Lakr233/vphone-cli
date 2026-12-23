@@ -3,7 +3,7 @@ import Security
 
 /// Checks the USB client's code signature with the Security framework: on
 /// disk after the download and before every start, and once more on the
-/// process that was started.
+/// started process before it runs.
 nonisolated enum VPhoneLaunchpadUSBClientCheck {
     /// A copy that passed.
     struct Verified: Equatable, Sendable {
@@ -43,7 +43,7 @@ nonisolated enum VPhoneLaunchpadUSBClientCheck {
         }
         let entitlements = information[kSecCodeInfoEntitlementsDict as String] as? [String: Any] ?? [:]
         guard Set(entitlements.keys) == identity.entitlements,
-              entitlements[identity.controllerEntitlement] as? Bool == true
+              identity.controllerEntitlement.map({ entitlements[$0] as? Bool == true }) ?? true
         else {
             throw VPhoneLaunchpadUSBClientProblem.wrongEntitlements(entitlements.keys.sorted())
         }
@@ -58,8 +58,8 @@ nonisolated enum VPhoneLaunchpadUSBClientCheck {
         _ = try validated(image, requirement: identity.imageRequirement)
     }
 
-    /// The started process, in case the file was replaced between its check
-    /// and the start.
+    /// A process that was started but has not run yet, in case the file was
+    /// replaced between its check and the start.
     static func process(_ pid: pid_t, _ identity: VPhoneLaunchpadUSBClientIdentity) throws {
         var code: SecCode?
         var result = SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code)

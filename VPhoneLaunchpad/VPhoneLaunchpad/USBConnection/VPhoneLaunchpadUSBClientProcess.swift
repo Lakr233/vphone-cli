@@ -11,9 +11,10 @@ import VPhoneCoreKit
 final nonisolated class VPhoneLaunchpadUSBClientProcess: Sendable {
     private let child: VPhoneLaunchpadChildProcess
     private let output: Output
-    private let watchdog: Watchdog
+    private let watchdog: Watchdog?
 
-    /// Checks `app` once more and starts it on the server at `port`.
+    /// Checks `app` once more and starts it on the server at `port`. It runs
+    /// only after its process has passed the check too and is being watched.
     init(
         app: URL,
         identity: VPhoneLaunchpadUSBClientIdentity,
@@ -22,41 +23,22 @@ final nonisolated class VPhoneLaunchpadUSBClientProcess: Sendable {
     ) throws {
         let client = try VPhoneLaunchpadUSBClientCheck.app(app, identity)
         let output = Output()
-        let child = try VPhoneLaunchpadChildProcess(
+        var watchdog: Watchdog?
+        child = try VPhoneLaunchpadChildProcess(
             executable: client.executable,
             arguments: [
                 "--remote", "127.0.0.1", "--tcp-port", "\(endpoint.port)",
                 "attach", "--busid", endpoint.busID,
             ],
             logFile: log,
+            beforeRunning: { pid in
+                try VPhoneLaunchpadUSBClientCheck.process(pid, identity)
+                watchdog = try Watchdog(client: pid)
+            },
             onLine: output.append,
         )
-        do {
-            watchdog = try Watchdog(client: child.processIdentifier, executable: client.executable)
-            try Self.checkStarted(child, identity)
-        } catch {
-            child.kill()
-            throw error
-        }
-        self.child = child
+        self.watchdog = watchdog
         self.output = output
-    }
-
-    /// One that has already exited is not a failed check: its status says why.
-    private static func checkStarted(
-        _ child: VPhoneLaunchpadChildProcess,
-        _ identity: VPhoneLaunchpadUSBClientIdentity,
-    ) throws {
-        do {
-            try VPhoneLaunchpadUSBClientCheck.process(child.processIdentifier, identity)
-        } catch {
-            for _ in 0 ..< 20 where child.isRunning {
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-            if child.isRunning {
-                throw error
-            }
-        }
     }
 
     var isRunning: Bool {
@@ -66,7 +48,7 @@ final nonisolated class VPhoneLaunchpadUSBClientProcess: Sendable {
     /// The exit status: 0 after `stop`, 1 with an error in `lastLine`.
     func wait() async -> Int32 {
         let status = await child.wait()
-        watchdog.end()
+        watchdog?.end()
         return status
     }
 
@@ -109,13 +91,16 @@ final nonisolated class VPhoneLaunchpadUSBClientProcess: Sendable {
 
     /// `/bin/sh` reading a pipe nobody writes to. The read ends when the last
     /// writer, Launchpad, is gone. It then ends the client, if that process ID
-    /// is still the client's.
+    /// still belongs to a process started when the client was.
     private final class Watchdog: @unchecked Sendable {
         private static let script = """
+        started() { /bin/ps -o lstart= -p "$1"; }
+        client=$(started "$1")
         while read -r _; do :; done
         for signal in TERM KILL; do
-            [ "$(/bin/ps -o comm= -p "$1")" = "$2" ] || exit 0
+            [ -n "$client" ] && [ "$(started "$1")" = "$client" ] || exit 0
             kill -s "$signal" "$1"
+            kill -s CONT "$1"
             sleep 5
         done
         """
@@ -124,12 +109,12 @@ final nonisolated class VPhoneLaunchpadUSBClientProcess: Sendable {
         private let pipe = Pipe()
         private var pid: pid_t?
 
-        init(client: pid_t, executable: URL) throws {
+        init(client: pid_t) throws {
             // Nothing else Launchpad starts may keep the pipe open.
             _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
             pid = try VPhoneDetachedProcess.spawn(
                 executable: URL(fileURLWithPath: "/bin/sh"),
-                arguments: ["-c", Self.script, "vphone-usb-watchdog", "\(client)", executable.path],
+                arguments: ["-c", Self.script, "vphone-usb-watchdog", "\(client)"],
                 logFile: URL(fileURLWithPath: "/dev/null"),
                 disclaim: true,
                 standardInput: pipe.fileHandleForReading.fileDescriptor,

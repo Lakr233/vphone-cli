@@ -45,6 +45,10 @@ final nonisolated class VPhoneLaunchpadChildProcess: @unchecked Sendable {
         logFile: URL? = nil,
         // Added to the environment of a child without `logFile`.
         environment extra: [String: String] = [:],
+        // For a child with `logFile`: called with its process ID before its
+        // first instruction. If this throws, the child never runs. One that
+        // macOS has already refused to run counts as exited.
+        beforeRunning: ((pid_t) throws -> Void)? = nil,
         onLine: @escaping @Sendable (String) -> Void,
     ) throws {
         process.executableURL = executable
@@ -60,13 +64,29 @@ final nonisolated class VPhoneLaunchpadChildProcess: @unchecked Sendable {
                 withIntermediateDirectories: true,
             )
             FileManager.default.createFile(atPath: logFile.path, contents: nil)
+            // Opened first: nothing may fail once the child runs.
+            let reader = try FileHandle(forReadingFrom: logFile)
             let command = Self.throughLauncher(executable: executable, arguments: arguments)
             let pid = try Self.spawnDetached(
                 executable: command.executable,
                 arguments: command.arguments,
                 currentDirectory: currentDirectory,
                 logFile: logFile,
+                suspended: beforeRunning != nil,
             )
+            if let beforeRunning {
+                do {
+                    try beforeRunning(pid)
+                } catch {
+                    guard Self.isRefused(pid) else {
+                        Darwin.kill(pid, SIGKILL)
+                        var status: Int32 = 0
+                        while waitpid(pid, &status, 0) == -1, errno == EINTR {}
+                        throw error
+                    }
+                }
+                Darwin.kill(pid, SIGCONT)
+            }
             detachedPID = pid
             Thread.detachNewThread { [self] in
                 var status: Int32 = 0
@@ -76,7 +96,6 @@ final nonisolated class VPhoneLaunchpadChildProcess: @unchecked Sendable {
                     hasExited = true
                 }
             }
-            let reader = try FileHandle(forReadingFrom: logFile)
             Thread.detachNewThread { [self] in
                 tail(reader, onLine)
             }
@@ -195,6 +214,7 @@ final nonisolated class VPhoneLaunchpadChildProcess: @unchecked Sendable {
         arguments: [String],
         currentDirectory: URL?,
         logFile: URL,
+        suspended: Bool,
     ) throws -> pid_t {
         try VPhoneDetachedProcess.spawn(
             executable: executable,
@@ -202,7 +222,23 @@ final nonisolated class VPhoneLaunchpadChildProcess: @unchecked Sendable {
             cwd: currentDirectory,
             logFile: logFile,
             disclaim: true,
+            suspended: suspended,
         )
+    }
+
+    /// Whether macOS ended a child that was never continued. Does not reap it.
+    private static func isRefused(_ pid: pid_t) -> Bool {
+        for _ in 0 ..< 20 {
+            var information = siginfo_t()
+            // Reports a child that is only stopped as well, whatever it is asked.
+            if waitid(P_PID, id_t(pid), &information, WEXITED | WNOHANG | WNOWAIT) == 0, information.si_pid == pid,
+               [CLD_EXITED, CLD_KILLED, CLD_DUMPED].contains(information.si_code)
+            {
+                return true
+            }
+            usleep(10000)
+        }
+        return false
     }
 
     /// The same number `Process.terminationStatus` reports: the exit code, or

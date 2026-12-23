@@ -46,7 +46,7 @@ nonisolated struct VPhoneLaunchpadUSBClientIdentity: Sendable {
     /// that was released.
     var entitlements: Set<String>
     /// The one of them that lets it add a USB controller to the Mac.
-    var controllerEntitlement: String
+    var controllerEntitlement: String?
 
     static let team = "DXEF6FH82Q"
 
@@ -59,8 +59,15 @@ nonisolated struct VPhoneLaunchpadUSBClientIdentity: Sendable {
         "notarized",
     ].joined(separator: " and ")
 
+    /// The code of the pinned release, for Apple silicon and Intel. Another
+    /// build may call itself the same version.
+    private static let releasedCode = [
+        "4529620cb363af79d30e40e74383031c9106c3bc",
+        "7986b64ef111a9b67a6f90ced1653aa431099822",
+    ].map { "cdhash H\"\($0)\"" }.joined(separator: " or ")
+
     static let current = VPhoneLaunchpadUSBClientIdentity(
-        requirement: "identifier \"net.karstx.usbip\" and " + signedByAuthor,
+        requirement: "identifier \"net.karstx.usbip\" and \(signedByAuthor) and (\(releasedCode))",
         imageRequirement: signedByAuthor,
         entitlements: [
             "com.apple.application-identifier",

@@ -34,9 +34,6 @@ final class VPhoneLaunchpadUSBConnections {
     struct Machines {
         /// Those running, without the ones Launchpad is working on.
         var running: () -> [Path]
-        /// The guest's current boot, by launchd's start time; nil while
-        /// vphoned does not answer.
-        var guestBoot: (Path) async -> Double?
         var service: (Path) -> VPhoneLaunchpadUSBService
         var log: (Path) -> URL
         var report: (VPhoneLaunchpadError) -> Void
@@ -53,11 +50,6 @@ final class VPhoneLaunchpadUSBConnections {
         }
     }
 
-    private struct Connection {
-        let client: VPhoneLaunchpadUSBClientProcess
-        let boot: Double
-    }
-
     private var states: [Path: State] = [:]
     private(set) var installation = Installation()
     /// Whether Launchpad's own copy of the client is installed.
@@ -67,8 +59,7 @@ final class VPhoneLaunchpadUSBConnections {
     private let machines: Machines
     private let pollInterval: Duration
     private let attachTimeout: Duration
-    private let exitGrace: Duration
-    @ObservationIgnored private var connections: [Path: Connection] = [:]
+    @ObservationIgnored private var connections: [Path: VPhoneLaunchpadUSBClientProcess] = [:]
     @ObservationIgnored private var installTask: Task<Bool, Never>?
     @ObservationIgnored private var monitor: Task<Void, Never>?
     /// Set once Launchpad is quitting.
@@ -79,13 +70,11 @@ final class VPhoneLaunchpadUSBConnections {
         machines: Machines,
         pollInterval: Duration = .seconds(5),
         attachTimeout: Duration = .seconds(30),
-        exitGrace: Duration = .seconds(5),
     ) {
         self.installer = installer
         self.machines = machines
         self.pollInterval = pollInterval
         self.attachTimeout = attachTimeout
-        self.exitGrace = exitGrace
         hasOwnClient = installer.hasOwnApp
     }
 
@@ -95,7 +84,7 @@ final class VPhoneLaunchpadUSBConnections {
 
     /// Whether something would be left behind by quitting now.
     var isBusy: Bool {
-        !connections.isEmpty || installTask != nil
+        installTask != nil || !connections.isEmpty || states.values.contains(.connecting) || states.values.contains(.disconnecting)
     }
 
     /// Whether the client can be removed: nothing uses it.
@@ -118,20 +107,17 @@ final class VPhoneLaunchpadUSBConnections {
         }
         let service = machines.service(machine)
         do {
-            guard let boot = await machines.guestBoot(machine) else {
-                throw VPhoneLaunchpadUSBService.Failure.unavailable(.starting)
-            }
             let endpoint = try await service.open()
-            let started = try await start(app, endpoint, log: machines.log(machine))
-            connections[machine] = Connection(client: started, boot: boot)
             if isClosing {
                 throw CancellationError()
             }
+            let started = try await start(app, endpoint, log: machines.log(machine))
+            connections[machine] = started
             try await waitUntilAttached(machine, started, service)
             states[machine] = .connected
             Task { [weak self] in
-                _ = await started.wait()
-                await self?.clientDidExit(machine, started)
+                let status = await started.wait()
+                self?.clientDidExit(machine, started, status)
             }
         } catch {
             await end(machine)
@@ -168,6 +154,9 @@ final class VPhoneLaunchpadUSBConnections {
     ) async throws {
         let deadline = ContinuousClock.now + attachTimeout
         while ContinuousClock.now < deadline {
+            if isClosing {
+                throw CancellationError()
+            }
             guard client.isRunning else {
                 throw await Self.failure(of: client)
             }
@@ -224,53 +213,53 @@ final class VPhoneLaunchpadUSBConnections {
     }
 
     /// Ends the client, which detaches the device, then closes the server,
-    /// which also drops a client Launchpad did not start.
+    /// which also drops a client Launchpad did not start. The server closes by
+    /// itself soon enough when Launchpad is quitting.
     private func end(_ machine: Path) async {
-        if let connection = connections.removeValue(forKey: machine) {
-            await connection.client.stop()
+        if let client = connections.removeValue(forKey: machine) {
+            await client.stop()
         }
-        try? await machines.service(machine).close()
+        if !isClosing {
+            try? await machines.service(machine).close()
+        }
     }
 
-    /// For quitting. Only the clients: a machine that keeps running closes its
-    /// server when the client is gone.
+    /// For quitting. Ends the clients, also of machines that are being
+    /// connected, and an install, but waits for no more than a few seconds.
     func disconnectAll() async {
         isClosing = true
         monitor?.cancel()
         monitor = nil
         installTask?.cancel()
-        _ = await installTask?.value
-        let clients = connections.values.map(\.client)
+        let clients = Array(connections.values)
         connections = [:]
         await withTaskGroup(of: Void.self) { group in
             for client in clients {
                 group.addTask { await client.stop(timeout: .seconds(3)) }
             }
         }
-        states = [:]
+        let deadline = ContinuousClock.now + .seconds(5)
+        while isBusy, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
-    /// The client ended by itself. That is no news when the guest stopped or
-    /// restarted; otherwise the user hears of it. The device is gone before
-    /// vphoned is, so this waits before it asks which boot the guest runs.
-    private func clientDidExit(_ machine: Path, _ client: VPhoneLaunchpadUSBClientProcess) async {
-        guard let connection = connections[machine], connection.client === client else {
+    /// The client ended by itself. It says "connection lost" when the machine
+    /// took the device back: the guest stopped or restarted, or somebody asked
+    /// for it with vphone-cli. That is a disconnect like any other. Whatever
+    /// else ends the client is a failure of its own.
+    private func clientDidExit(_ machine: Path, _ client: VPhoneLaunchpadUSBClientProcess, _ status: Int32) {
+        guard connections[machine] === client else {
             return
         }
         connections[machine] = nil
         states[machine] = .disconnected
-        try? await Task.sleep(for: exitGrace)
-        // A vphoned that does not answer is a guest on its way down or up.
-        guard !isClosing, machines.running().contains(machine),
-              let boot = await machines.guestBoot(machine), abs(boot - connection.boot) < 1,
-              machines.running().contains(machine)
-        else {
-            return
+        if !isClosing, status != 0, client.lastLine?.hasPrefix("connection lost") != true {
+            machines.report(VPhoneLaunchpadError(
+                String(localized: "\(machine.name) Is No Longer Connected to This Mac"),
+                detail: client.lastLine,
+            ))
         }
-        machines.report(VPhoneLaunchpadError(
-            String(localized: "\(machine.name) Is No Longer Connected to This Mac"),
-            detail: client.lastLine,
-        ))
     }
 
     // MARK: - Monitor
@@ -294,8 +283,8 @@ final class VPhoneLaunchpadUSBConnections {
         for machine in Set(states.keys).union(connections.keys).subtracting(running) {
             // A client whose machine is gone ends by itself; this is for one
             // that does not.
-            if let connection = connections.removeValue(forKey: machine) {
-                await connection.client.stop()
+            if let client = connections.removeValue(forKey: machine) {
+                await client.stop()
             }
             if states[machine] != .connecting {
                 states[machine] = nil
@@ -319,9 +308,8 @@ final class VPhoneLaunchpadUSBConnections {
         guard (states[machine] ?? .unavailable(nil)) == before, machines.running().contains(machine), found != before else {
             return
         }
-        if let client = connections[machine]?.client {
-            // One that lost the device ends by itself, and `clientDidExit` has
-            // the news.
+        if let client = connections[machine] {
+            // One that lost the device ends by itself; see `clientDidExit`.
             for _ in 0 ..< 20 where client.isRunning {
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -407,12 +395,12 @@ final class VPhoneLaunchpadUSBConnections {
     }
 
     /// Removes Launchpad's own copy of the client, not one the user installed.
-    func removeClient() {
+    func removeClient() async {
         guard canRemoveClient else {
             return
         }
         do {
-            try installer.remove()
+            try await installer.remove()
         } catch {
             machines.report(VPhoneLaunchpadError(String(localized: "Unable to Remove the USB Client"), detail: error.localizedDescription))
         }
