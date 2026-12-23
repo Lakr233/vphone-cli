@@ -27,6 +27,7 @@ extension FormHeightRun {
                 guest.loadError = Self.longError
                 await stage.check("load-error")
                 stage.expect(VPhoneFormWording.details)
+                stage.expectInSight(String(localized: "Try Again"))
                 guest.loadError = String(localized: "vphoned did not answer in time.")
                 await stage.check("short-load-error")
                 stage.expect(String(localized: "Try Again"))
@@ -49,6 +50,10 @@ extension FormHeightRun {
                 await stage.check("restart-pending")
                 stage.expect(VPhoneFormWording.details, shown: false)
                 stage.expect(String(localized: "Restart Guest"))
+                guest.profileNote! += " " + String(localized: "\(12) could not be changed.") + " " + Self.longError
+                await stage.check("restart-pending-long")
+                stage.expect(VPhoneFormWording.details)
+                stage.expectInSight(String(localized: "Restart Guest"))
                 guest.isRestarting = true
                 guest.profileNote = String(localized: "The guest is restarting.")
                 await stage.check("restarting")
@@ -276,8 +281,17 @@ extension FormHeightRun {
             await stage.check("listed")
             stage.expectAllColumns()
             stage.expect(String(localized: "Unfinished build"))
+            stage.expect(String(localized: "Current: new machines with the same options are cloned from it."))
+            let labels = Self.all(NSImageView.self, in: controller!.view).compactMap { $0.accessibilityLabel() }
+            let reasons = list.templates.last!.staleReasons
+            if !labels.contains(String(localized: "Current")) || !labels.contains(String(localized: "Unfinished build"))
+                || !labels.contains(where: { label in !reasons.isEmpty && reasons.allSatisfy(label.contains) })
+            {
+                stage.failures.append("templates: the State column says only \(labels)")
+            }
             state.selection = [list.templates.last!.path]
             await stage.check("outdated", dark: true)
+            stage.expectInSight(reasons[0])
             state.selection = [list.building[0].path]
             await stage.check("unfinished-build")
             stage.expect(String(localized: "A template build stopped before it finished: \(list.building[0].name)"))
@@ -296,6 +310,7 @@ extension FormHeightRun {
             library.applyPreviewTemplates(rest, error: Self.longError)
             await stage.check("error")
             stage.expect(String(localized: "Unable to List Templates"))
+            stage.expectInSight(String(localized: "Try Again"))
             library.applyPreviewTemplates()
         }
     }

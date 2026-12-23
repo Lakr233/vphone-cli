@@ -2510,7 +2510,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「プライバシーとセキュリティ」→「デベロッパツール」で vphone-launchpad を許可してください。"
+            "value" : "「プライバシーとセキュリティ」→「デベロッパツール」で vphone-launchpad を許可"
           }
         },
         "ko" : {
@@ -2522,7 +2522,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hãy cho phép vphone-launchpad trong Quyền riêng tư & Bảo mật → Công cụ dành cho nhà phát triển."
+            "value" : "Cho phép vphone-launchpad ở Quyền riêng tư & Bảo mật → Công cụ Nhà phát triển."
           }
         },
         "zh-Hans" : {
@@ -6279,6 +6279,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前"
+          }
+        }
+      }
+    },
+    "Current: new machines with the same options are cloned from it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current: new machines with the same options are cloned from it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のテンプレート: 同じオプションの新しいマシンはここから複製します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 템플릿: 같은 옵션의 새 머신은 여기에서 복제합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện tại: máy ảo mới có cùng tùy chọn được nhân bản từ mẫu này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前模板：选项相同的新虚拟机会从它克隆。"
           }
         }
       }
@@ -13791,36 +13825,36 @@
         }
       }
     },
-    "Trimmed turns off about 140 services a research machine rarely needs. None turns them back on." : {
+    "Trimmed turns off about 140 services a research machine rarely needs. None turns only those back on." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trimmed turns off about 140 services a research machine rarely needs. None turns them back on."
+            "value" : "Trimmed turns off about 140 services a research machine rarely needs. None turns only those back on."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「削減済み」は研究用マシンではほとんど使わない約 140 のサービスをオフにし、「なし」はそれらをオンに戻します。"
+            "value" : "「削減済み」は研究用マシンではほとんど使わない約 140 のサービスをオフにし、「なし」はそれらだけをオンに戻します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "정리됨은 연구용 머신에 거의 필요 없는 약 140개의 서비스를 끄고, 없음은 다시 켭니다."
+            "value" : "정리됨은 연구용 머신에 거의 필요 없는 약 140개의 서비스를 끄고, 없음은 그 서비스만 다시 켭니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đã cắt giảm sẽ tắt khoảng 140 dịch vụ mà máy nghiên cứu hiếm khi cần; Không có sẽ bật lại chúng."
+            "value" : "Đã cắt giảm sẽ tắt khoảng 140 dịch vụ mà máy nghiên cứu hiếm khi cần; Không có chỉ bật lại các dịch vụ đó."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“精简”会关闭研究用虚拟机很少用到的约 140 个服务，“无”会重新打开它们。"
+            "value" : "“精简”会关闭研究用虚拟机很少用到的约 140 个服务，“无”只会重新打开这些服务。"
           }
         }
       }

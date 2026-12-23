@@ -114,7 +114,7 @@ final class VPhoneLaunchpadGuestSystemController: VPhoneSheetController {
 
     private lazy var servicesSection = VPhoneFormSection(
         String(localized: "Services"),
-        footer: String(localized: "Trimmed turns off about 140 services a research machine rarely needs. None turns them back on."),
+        footer: String(localized: "Trimmed turns off about 140 services a research machine rarely needs. None turns only those back on."),
         footerLines: 2,
         [profileRow],
     )
