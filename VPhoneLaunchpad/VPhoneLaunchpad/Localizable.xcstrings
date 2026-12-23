@@ -11377,36 +11377,36 @@
         }
       }
     },
-    "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version." : {
+    "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… in its Maintenance menu to run it with another version." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… to run it with another version."
+            "value" : "Its Core Bundle is not installed or does not work with this version of Launchpad. Choose Change Core Bundle… in its Maintenance menu to run it with another version."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この Core Bundle はインストールされていないか、このバージョンの Launchpad では使用できません。「Core Bundle を変更…」で別のバージョンを選ぶと実行できます。"
+            "value" : "この Core Bundle はインストールされていないか、このバージョンの Launchpad では使用できません。「メンテナンス」メニューの「コアバンドルを変更…」で別のバージョンを選ぶと実行できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "해당 Core Bundle이 설치되어 있지 않거나 이 버전의 Launchpad에서 사용할 수 없습니다. 'Core Bundle 변경…'에서 다른 버전을 선택하면 실행할 수 있습니다."
+            "value" : "해당 Core Bundle이 설치되어 있지 않거나 이 버전의 Launchpad에서 사용할 수 없습니다. '유지 관리' 메뉴의 '코어 번들 변경…'에서 다른 버전을 선택하면 실행할 수 있습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Core Bundle của máy chưa được cài đặt hoặc không dùng được với phiên bản Launchpad này. Chọn Thay đổi Core Bundle… để chạy bằng phiên bản khác."
+            "value" : "Core Bundle của máy chưa được cài đặt hoặc không dùng được với phiên bản Launchpad này. Chọn “Đổi Bundle lõi…” trong menu “Bảo trì” để chạy bằng phiên bản khác."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "它的核心 Bundle 未安装，或无法用于此版本的 Launchpad。请选择“更改核心 Bundle…”，改用其他版本运行。"
+            "value" : "它的核心 Bundle 未安装，或无法用于此版本的 Launchpad。请在“维护”菜单中选择“更改核心 Bundle…”，改用其他版本运行。"
           }
         }
       }
@@ -13787,6 +13787,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在更新客户机环境…"
+          }
+        }
+      }
+    },
+    "VPhone.bundle %@ is not installed. Choose Change Core Bundle… in the Maintenance menu to run this machine with another version." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@ is not installed. Choose Change Core Bundle… in the Maintenance menu to run this machine with another version."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@ はインストールされていません。「メンテナンス」メニューの「コアバンドルを変更…」を選択して、このマシンを別のバージョンで実行してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@이(가) 설치되어 있지 않습니다. '유지 관리' 메뉴의 '코어 번들 변경…'을 선택해 이 머신을 다른 버전으로 실행하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@ chưa được cài đặt. Chọn “Đổi Bundle lõi…” trong menu “Bảo trì” để chạy máy này với phiên bản khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VPhone.bundle %@ 未安装。请在“维护”菜单中选择“更改核心 Bundle…”，用其他版本运行这台虚拟机。"
           }
         }
       }
@@ -26519,40 +26553,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "VPhone.bundle %@ 未安装。"
-          }
-        }
-      }
-    },
-    "VPhone.bundle %@ is not installed. Choose Change Core Bundle… to run this machine with another version." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@ is not installed. Choose Change Core Bundle… to run this machine with another version."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@ はインストールされていません。「コアバンドルを変更…」を選択して、このマシンを別のバージョンで実行してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@이(가) 설치되어 있지 않습니다. 코어 번들 변경…을 선택해 이 머신을 다른 버전으로 실행하세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@ chưa được cài đặt. Chọn Đổi Bundle lõi… để chạy máy này với phiên bản khác."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPhone.bundle %@ 未安装。请选择“更改核心 Bundle…”，用其他版本运行这台虚拟机。"
           }
         }
       }
