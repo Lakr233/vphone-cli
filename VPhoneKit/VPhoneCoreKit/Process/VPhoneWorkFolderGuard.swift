@@ -223,16 +223,19 @@ public final class VPhoneWorkFolderGuard: @unchecked Sendable {
     /// would have, by the signal `number`.
     public static func finish(_ json: String, stoppedBy number: Int32) {
         guard [SIGHUP, SIGINT, SIGTERM].contains(number) else { return }
-        // Blocked since the handler that led here. Another signal ends it at once.
+        // A closing Terminal window can send it more than once. Another SIGINT
+        // or SIGTERM ends the clean-up at once.
+        signal(SIGHUP, SIG_IGN)
+        // Blocked since the handler that led here.
         var stopped = sigset_t()
         sigemptyset(&stopped)
         sigaddset(&stopped, number)
-        signal(number, SIG_DFL)
         sigprocmask(SIG_UNBLOCK, &stopped, nil)
         if let record = try? JSONDecoder().decode(Record.self, from: Data(json.utf8)), record.run.pid == getpid() {
             fputs("vphone-cli was stopped. It ejects its disk images and deletes its work folders; stop it again to leave them.\n", stderr)
             cleanUp(record, toolsMayGoOn: true)
         }
+        signal(number, SIG_DFL)
         kill(getpid(), number)
     }
 
