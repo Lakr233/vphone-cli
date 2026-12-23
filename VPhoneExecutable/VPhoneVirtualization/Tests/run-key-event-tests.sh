@@ -16,5 +16,6 @@ trap '/bin/rm -rf "$temporary"' EXIT
     -module-cache-path "$temporary/ModuleCache" -I "$temporary" -L "$temporary" -lVPhoneCoreKit \
     -Xlinker -rpath -Xlinker "$temporary" \
     "$tests/KeyEventTests.swift" "$tests:h/UI/UserInterface/VPhoneApplication.swift" \
+    "$tests:h/UI/VPhoneHostKeyEvents.swift" \
     -o "$temporary/KeyEventTests"
 "$temporary/KeyEventTests"

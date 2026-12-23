@@ -62,7 +62,7 @@ enum KeyEventTests {
         control.log = []
     }
 
-    static func main() {
+    static func main() async throws {
         application.setActivationPolicy(.accessory)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -118,6 +118,26 @@ enum KeyEventTests {
         application.releaseHeldGuestKeys()
         check("the TV button is released with the focus", view: [], guest: ["down 12/64", "up 12/64"])
         view.isTVGuest = false
+
+        // macOS adds 🌐D and 🌐E to the Edit menu, for dictation and emoji.
+        target.count = 0
+        for (title, key) in [("Start Dictation", "d"), ("Emoji", "e")] {
+            let item = NSMenuItem(title: title, action: #selector(MenuTarget.run(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = .function
+            item.target = target
+            submenu.addItem(item)
+        }
+        for key in ["d", "e"] {
+            try await VPhoneHostKeyEvents.press(key, hold: .zero, in: view)
+        }
+        check("a replayed letter does not run the 🌐 item of the same letter",
+              view: ["down 2", "up 2", "down 14", "up 14"])
+        try await VPhoneHostKeyEvents.press("cmd+k", hold: .zero, in: view)
+        check("a replayed menu shortcut runs its item", view: ["flags 55", "flags 55"])
+        if target.count != 1 {
+            failures += 1
+            print("FAIL the menu items ran \(target.count) times, want 1")
+        }
 
         exit(failures == 0 ? 0 : 1)
     }

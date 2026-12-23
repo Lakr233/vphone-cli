@@ -40,8 +40,8 @@ class VPhoneVirtualMachineKeySender {
 
     // MARK: - Hardware Keys (Consumer Page 0x0C)
 
-    /// The TV's Back/Menu key through the same native keyboard as arrows and
-    /// Return. This works without the guest daemon, including during setup.
+    /// The TV's Back/Menu key through the same keyboard as arrows and Return.
+    /// vphoned hands it on in the guest, but it needs no connection to it.
     func sendTVBack() {
         guard !control.isGuestPaused,
               let hv = vm?.hypervisorBackend,

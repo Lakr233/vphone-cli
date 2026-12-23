@@ -123,27 +123,8 @@ enum VPhoneHostKeyEvents {
     }
 
     private static func send(_ type: NSEvent.EventType, keyCode: UInt16, flags: NSEvent.ModifierFlags, in window: NSWindow) {
-        // The characters the Mac's keyboard layout gives the key: the menus
-        // match on them.
-        let typed = type == .flagsChanged ? nil : CGEvent(
-            keyboardEventSource: nil, virtualKey: keyCode, keyDown: type == .keyDown,
-        ).flatMap { event in
-            event.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
-            return NSEvent(cgEvent: event)
-        }
         guard let view = window.firstResponder as? VPhoneVirtualMachineView ?? window.contentView?.firstVMView,
-              let event = NSEvent.keyEvent(
-                  with: type,
-                  location: .zero,
-                  modifierFlags: flags,
-                  timestamp: ProcessInfo.processInfo.systemUptime,
-                  windowNumber: window.windowNumber,
-                  context: nil,
-                  characters: typed?.characters ?? "",
-                  charactersIgnoringModifiers: typed?.charactersIgnoringModifiers ?? "",
-                  isARepeat: false,
-                  keyCode: keyCode,
-              ) else { return }
+              let event = event(type, keyCode: keyCode, flags: flags, in: window) else { return }
         if (NSApp as? VPhoneApplication)?.takeKeyEvent(event, view: view) == true {
             return
         }
@@ -152,6 +133,32 @@ enum VPhoneHostKeyEvents {
         case .keyUp: view.keyUp(with: event)
         default: view.flagsChanged(with: event)
         }
+    }
+
+    /// A key comes from a `CGEvent`, as the keyboard's do. It has the characters
+    /// of the Mac's layout, which menus match on, and only for such an event do
+    /// they tell a plain D or E from macOS's own 🌐D and 🌐E items: one made with
+    /// `NSEvent.keyEvent` runs those.
+    private static func event(
+        _ type: NSEvent.EventType, keyCode: UInt16, flags: NSEvent.ModifierFlags, in window: NSWindow,
+    ) -> NSEvent? {
+        guard type == .flagsChanged else {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: type == .keyDown)
+            event?.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
+            return event.flatMap(NSEvent.init(cgEvent:))
+        }
+        return NSEvent.keyEvent(
+            with: type,
+            location: .zero,
+            modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "",
+            charactersIgnoringModifiers: "",
+            isARepeat: false,
+            keyCode: keyCode,
+        )
     }
 }
 
