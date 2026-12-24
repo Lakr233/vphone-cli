@@ -67,6 +67,15 @@ hv_return_t hv_vcpu_run(hv_vcpu_t vcpu) {
     return HV_SUCCESS;
 }
 
+static bool g_host_flush_works;
+
+hv_return_t hv_vcpu_invalidate_tlb(hv_vcpu_t vcpu, hv_tlbi_op_t op, uint64_t value) {
+    (void)vcpu;
+    (void)op;
+    (void)value;
+    return g_host_flush_works ? HV_SUCCESS : HV_ERROR;
+}
+
 hv_return_t hv_vcpus_exit(hv_vcpu_t *vcpus, uint32_t count) {
     (void)vcpus;
     if (count > 0U && g_kicked) dispatch_semaphore_signal(g_kicked);
@@ -166,9 +175,8 @@ static void test_second_flush_waits_for_the_stub(void) {
     check_two_flushes(0ULL, k_el0);
 }
 
-/* A CPU stays in debt until the flush that was asked for during the stub is done as well. */
-static void test_debt_lasts_until_the_second_flush(uint8_t *ram, vphone_shadow_t *sh) {
-    uint64_t l1 = k_dram_base + 0x100000ULL;
+/* CPU 0 takes page 1 out of the shadow and owes the flush. It is in an app and has not flushed yet. */
+static void owe_page_1(uint8_t *ram, vphone_shadow_t *sh, uint64_t l1) {
     uint64_t *leaf = map_page_1(ram, l1);
 
     vphone_hv_ap_cpu_t *cpu = fresh_cpu(0U);
@@ -185,20 +193,47 @@ static void test_debt_lasts_until_the_second_flush(uint8_t *ram, vphone_shadow_t
     *leaf = 0ULL;
     uint64_t kick_l1 = 0ULL, va = 0ULL;
     bool kick_all = false;
-    uint8_t kind = TLBI_NONE, owed = TLBI_NONE;
+    uint8_t kind = TLBI_NONE;
     vphone_hv_publish_user_range(l1, VPHONE_PAGE_SZ, 1U, l1, &kick_l1, &kick_all, &kind, &va);
     assert(kind == TLBI_VAA_IS && va == VPHONE_PAGE_SZ);
-
     guest_is_at(0x104c3a000ULL, k_el0);
-    flush(kind, va);
+}
+
+static uint8_t owed_to_cpu_1(void) {
+    uint8_t owed = TLBI_NONE;
+    uint64_t va = 0ULL;
+    vphone_hv_tlbi_merge_owed_by_peers(1U, &owed, &va);
+    return owed;
+}
+
+/* A CPU stays in debt until the flush that was asked for during the stub is done as well. */
+static void test_debt_lasts_until_the_second_flush(uint8_t *ram, vphone_shadow_t *sh) {
+    owe_page_1(ram, sh, k_dram_base + 0x100000ULL);
+    flush(TLBI_VAA_IS, VPHONE_PAGE_SZ);
     flush(TLBI_ALL_IS, 0ULL);
     stub_done();
-    vphone_hv_tlbi_merge_owed_by_peers(1U, &owed, &va);
-    assert(owed == TLBI_VAA_IS);
+    assert(owed_to_cpu_1() == TLBI_VAA_IS);
     stub_done();
-    owed = TLBI_NONE;
-    vphone_hv_tlbi_merge_owed_by_peers(1U, &owed, &va);
-    assert(owed == TLBI_NONE);
+    assert(owed_to_cpu_1() == TLBI_NONE);
+}
+
+/* The host refused a flush, so the stub runs it. Before the stub is done the host flushes another page: that
+ * does not pay for the first one. */
+static void test_host_flush_does_not_pay_for_the_stub(uint8_t *ram, vphone_shadow_t *sh) {
+    if (__builtin_available(macOS 27.0, *)) {
+        owe_page_1(ram, sh, k_dram_base + 0x140000ULL);
+        vphone_hv_g_has_host_tlbi = true;
+        g_host_flush_works = false;
+        flush(TLBI_VAA_IS, VPHONE_PAGE_SZ);
+        assert(vphone_hv_t_cpu->gxf.pending_tlbi_stub);
+        g_host_flush_works = true;
+        flush(TLBI_VAA_IS, 9ULL * VPHONE_PAGE_SZ);
+        vphone_hv_g_has_host_tlbi = false;
+        assert(vphone_hv_t_cpu->gxf.pending_tlbi_stub && pc() == k_stub_va + k_stub_vaa_is);
+        assert(owed_to_cpu_1() == TLBI_VAA_IS);
+        stub_done();
+        assert(owed_to_cpu_1() == TLBI_NONE);
+    }
 }
 
 // MARK: - Snapshot
@@ -436,6 +471,7 @@ int main(void) {
 
     test_second_flush_waits_for_the_stub();
     test_debt_lasts_until_the_second_flush(ram, sh);
+    test_host_flush_does_not_pay_for_the_stub(ram, sh);
     test_kick_is_not_lost(ram, sh, NULL);
     test_kick_is_not_lost(ram, sh, pause_and_resume);
     test_kick_is_not_lost(ram, sh, halt_and_step);
