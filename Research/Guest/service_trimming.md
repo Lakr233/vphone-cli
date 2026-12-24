@@ -102,6 +102,14 @@ per 10 seconds, the VM 17% or less, and generativeexperiencesd stayed quiet
 ([#791](https://github.com/Lakr233/vphone-cli/issues/791)). It is now in
 `neverDisable`, on 26 as well as 27.
 
+A guest trimmed with an older list kept the label off until the profile was
+applied again, and so kept spinning. Since 2026-12-24 vphoned looks for recorded
+labels that are in `neverDisable` now when it starts, enables them, takes them
+out of the record and loads their jobs. The spin ends at once, without a restart
+of the guest: on an iPhone Duo made with list version 3 launchd went from 25% to
+1.3% of a core. A label the owner turned off themselves is not in the record and
+stays off.
+
 **modelmanagerd stays trimmed by default.** Photos uses the
 `com.apple.modelmanager` XPC service to resolve its Spatial Scene assets.
 With the job disabled, bootstrap lookup failed with ModelManager error 1008
