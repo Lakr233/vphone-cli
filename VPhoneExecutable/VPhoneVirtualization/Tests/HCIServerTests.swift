@@ -11,7 +11,11 @@ final class StandInConnection: @unchecked Sendable {
         self.fileDescriptor = fileDescriptor
     }
 
+    private var isClosed = false
+
     func close() {
+        guard !isClosed else { fail("stream closed twice") }
+        isClosed = true
         Darwin.close(fileDescriptor)
     }
 }
@@ -115,6 +119,7 @@ let resetComplete: [UInt8] = [0x04, 0x0E, 0x04, 0x01, 0x03, 0x0C, 0x00]
 final class FakeHCIBackend: VPhoneHCIBackend {
     var sent: [VPhoneH4Packet] = []
     var startError: Error?
+    var closesDuringStart = false
     /// Packets delivered, on the main queue, for each sent packet: a successful Command Complete
     /// for each command.
     var replies: (VPhoneH4Packet) -> [VPhoneH4Packet] = { packet in
@@ -131,6 +136,7 @@ final class FakeHCIBackend: VPhoneHCIBackend {
         if let startError { throw startError }
         self.deliver = deliver
         self.closed = closed
+        if closesDuringStart { closeNow() }
     }
 
     func send(_ packet: VPhoneH4Packet) {
@@ -306,6 +312,13 @@ enum HCIServerTests {
         try await testFlowControlRejectionTolerated()
         try await testBackendStartThrows()
         try await testBackendClosed()
+        try await testClosedDuringStart()
+        testTCPEndpoint()
+        try await testTCPBackend()
+        await testTCPRefused()
+        await testTCPDisconnectWhileConnecting()
+        await testTCPStopWhileConnecting()
+        await testTCPConnectTimeout()
         log("all HCI server tests passed")
     }
 
@@ -712,5 +725,303 @@ extension HCIServerTests {
         expect(closed, "pending output above 64 KiB closes the connection")
         await peer.waitForEOF()
         fixture.finish()
+    }
+
+    @MainActor
+    static func testTCPBackend() async throws {
+        let listenFD = socket(AF_INET, SOCK_STREAM, 0)
+        expect(listenFD >= 0, "TCP listener socket created")
+        var reuse: Int32 = 1
+        setsockopt(listenFD, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        _ = fcntl(listenFD, F_SETFL, fcntl(listenFD, F_GETFL) | O_NONBLOCK)
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
+        let bindResult = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        expect(bindResult == 0 && listen(listenFD, 2) == 0, "TCP listener bound on loopback")
+        var bound = sockaddr_in()
+        var boundLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let nameResult = withUnsafeMutablePointer(to: &bound) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(listenFD, $0, &boundLength)
+            }
+        }
+        expect(nameResult == 0, "TCP listener port read")
+        let port = UInt16(bigEndian: bound.sin_port)
+        expect(port != 0, "TCP listener assigned nonzero port")
+
+        var controllerFDs: [Int32] = []
+        var peers: [Peer] = []
+        let backend = VPhoneTCPHCIBackend(host: "127.0.0.1", port: port)
+        let server = VPhoneBluetoothHCIServer(capture: nil, openStream: {
+            var pair: [Int32] = [0, 0]
+            precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+            peers.append(Peer(fd: pair[1]))
+            return VPhoneGuestStream(connection: StandInConnection(fileDescriptor: pair[0]))
+        }, backend: backend)
+        defer {
+            server.stop()
+            backend.close()
+            for fd in controllerFDs where fd >= 0 { Darwin.close(fd) }
+            for peer in peers { Darwin.close(peer.fd) }
+            Darwin.close(listenFD)
+        }
+
+        func acceptController() -> Int32? {
+            let fd = Darwin.accept(listenFD, nil, nil)
+            guard fd >= 0 else { return nil }
+            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+            var noSigPipe: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            controllerFDs.append(fd)
+            return fd
+        }
+
+        func readAvailable(_ fd: Int32, into buffer: inout [UInt8]) {
+            var chunk = [UInt8](repeating: 0, count: 256)
+            while true {
+                let count = Darwin.read(fd, &chunk, chunk.count)
+                if count > 0 {
+                    buffer.append(contentsOf: chunk[0 ..< count])
+                } else {
+                    return
+                }
+            }
+        }
+
+        func exchange(
+            guest: Peer, controllerFD: Int32,
+            command: [UInt8], reply: [UInt8], label: String,
+        ) async {
+            var fromGuest: [UInt8] = []
+            guest.received.removeAll()
+            guest.write(serverFrame(opcode: 0x2, command))
+            await waitFor("\(label) forwarded to TCP") {
+                readAvailable(controllerFD, into: &fromGuest)
+                return fromGuest.count >= command.count
+            }
+            expect(fromGuest == command, "\(label) forwarded verbatim")
+            let written = reply.withUnsafeBytes { Darwin.write(controllerFD, $0.baseAddress, $0.count) }
+            expect(written == reply.count, "\(label) reply written")
+            await waitFor("\(label) reply delivered to guest") {
+                guest.pump()
+                return clientBinaryPayloads(guest.received)?.isEmpty == false
+            }
+            expect(clientBinaryPayloads(guest.received) == [Data(reply)], "\(label) reply delivered verbatim")
+            guest.received.removeAll()
+        }
+
+        server.guestDidConnect()
+        await waitFor("first guest stream") { peers.count == 1 }
+        let first = peers[0]
+        first.write(await first.upgradeReply())
+        var firstController: Int32 = -1
+        await waitFor("first TCP controller connection") {
+            if let fd = acceptController() { firstController = fd; return true }
+            return false
+        }
+
+        // 1. Commands and replies pass through verbatim (including 0x0c28 and 0x1001).
+        let resetCommand: [UInt8] = [0x01, 0x03, 0x0c, 0x00]
+        let resetReply: [UInt8] = [0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]
+        let flushCommand: [UInt8] = [0x01, 0x28, 0x0c, 0x04, 0x02, 0x00, 0x20, 0x00]
+        let flushReply: [UInt8] = [0x04, 0x0e, 0x06, 0x01, 0x28, 0x0c, 0x00, 0x02, 0x00]
+        let versionCommand: [UInt8] = [0x01, 0x01, 0x10, 0x00]
+        let versionReply: [UInt8] = [0x04, 0x0e, 0x0c, 0x01, 0x01, 0x10, 0x00, 0x0c, 0x00, 0x00, 0x0c, 0xe0, 0x00, 0x00, 0x00]
+        await exchange(guest: first, controllerFD: firstController, command: resetCommand, reply: resetReply, label: "TCP 0x0c03")
+        await exchange(guest: first, controllerFD: firstController, command: flushCommand, reply: flushReply, label: "TCP 0x0c28")
+        await exchange(guest: first, controllerFD: firstController, command: versionCommand, reply: versionReply, label: "TCP 0x1001")
+
+        // 2. Guest disconnect calls stop() without dropping the TCP controller connection.
+        server.guestDidDisconnect()
+        await first.waitForEOF()
+        server.guestDidConnect()
+        await waitFor("second guest stream") { peers.count == 2 }
+        let second = peers[1]
+        second.write(await second.upgradeReply())
+        await settle()
+        expect(acceptController() == nil, "guest reconnect reuses the existing TCP connection")
+        await exchange(guest: second, controllerFD: firstController, command: resetCommand, reply: resetReply, label: "reused TCP 0x0c03")
+
+        // 3. Closing the TCP peer drops the guest stream and reconnects with a fresh TCP exchange.
+        Darwin.close(firstController)
+        controllerFDs[0] = -1
+        await second.waitForEOF()
+        await waitFor("third guest stream") { peers.count == 3 }
+        let third = peers[2]
+        third.write(await third.upgradeReply())
+        var secondController: Int32 = -1
+        await waitFor("second TCP controller connection") {
+            if let fd = acceptController() { secondController = fd; return true }
+            return false
+        }
+        await exchange(guest: third, controllerFD: secondController, command: resetCommand, reply: resetReply, label: "reconnected TCP 0x0c03")
+    }
+
+    static func boundLoopback() -> (fd: Int32, port: UInt16) {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let ok = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
+            }
+        }
+        precondition(fd >= 0 && ok)
+        return (fd, UInt16(bigEndian: address.sin_port))
+    }
+
+    @MainActor
+    static func tcpServer(_ port: UInt16, _ peers: @escaping (Peer) -> Void) -> VPhoneBluetoothHCIServer {
+        VPhoneBluetoothHCIServer(capture: nil, openStream: {
+            var pair: [Int32] = [0, 0]
+            precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+            peers(Peer(fd: pair[1]))
+            return VPhoneGuestStream(connection: StandInConnection(fileDescriptor: pair[0]))
+        }, backend: VPhoneTCPHCIBackend(host: "127.0.0.1", port: port))
+    }
+
+    static func testTCPEndpoint() {
+        let ipv4 = VPhoneBluetoothTCPEndpoint.parse("127.0.0.1:6402")
+        expect(ipv4 == .init(host: "127.0.0.1", port: 6402) && ipv4?.displayAddress == "127.0.0.1:6402" && ipv4?.isLoopback == true,
+               "endpoint parses IPv4 loopback")
+        expect(VPhoneBluetoothTCPEndpoint.parse("[::1]:6402") == .init(host: "::1", port: 6402)
+            && VPhoneBluetoothTCPEndpoint.parse("[::1]:6402")?.displayAddress == "[::1]:6402"
+            && VPhoneBluetoothTCPEndpoint.parse("[::1]:6402")?.isLoopback == true,
+               "endpoint parses bracketed IPv6 loopback")
+        expect(VPhoneBluetoothTCPEndpoint.parse("[fe80::1%25en0]:6402") == .init(host: "fe80::1%en0", port: 6402)
+            && VPhoneBluetoothTCPEndpoint.parse("[fe80::1%en0]:6402")?.isLoopback == false,
+               "endpoint normalizes RFC 6874 IPv6 zone ID")
+        for good in ["localhost:1", "localhost.:1", "LOCALHOST.:1", "LOCALHOST:06402", "127.0.0.1:1", "[::1]:1"] {
+            expect(VPhoneBluetoothTCPEndpoint.parse(good)?.isLoopback == true, "endpoint loopback \(good)")
+        }
+        for good in ["hci.example.com:1", "hci.example.com.:1", "3com.com:1", "a-b.c:1", "192.0.2.1:1", "1.2.3.a:1"] {
+            expect(VPhoneBluetoothTCPEndpoint.parse(good)?.isLoopback == false, "endpoint accepts \(good)")
+        }
+        let overlongHost = (0 ..< 5).map { _ in String(repeating: "a", count: 51) }.joined(separator: ".") + ":6402"
+        for bad in [
+            "", "6402", ":6402", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:65536",
+            "localhost:+6402", "user@127.0.0.1:6402", "127.0.0.1:6402/x", "tcp://127.0.0.1:6402",
+            " 127.0.0.1:6402", "bad%20host:6402", "bad%2Fhost:6402", "[not-an-ip]:6402",
+            "[]:6402", "[fe80::1%]:6402", "::1:6402", "...:1", "-foo:1", "foo-:1",
+            "a..b:1", ".a:1", "a..:1", ".:1", "999.999.999.999:1", "1.2.3:1", "1:1",
+            "127.0.0.1.:1", "1.2.3.4.5:1", String(repeating: "a", count: 64) + ":1",
+            overlongHost, "a_b:1",
+        ] {
+            expect(VPhoneBluetoothTCPEndpoint.parse(bad) == nil, "endpoint rejects \(bad.prefix(24))")
+        }
+    }
+
+    @MainActor
+    static func testTCPRefused() async {
+        let (fd, port) = boundLoopback()
+        Darwin.close(fd)
+        var peers: [Peer] = []
+        let server = tcpServer(port) { peers.append($0) }
+        defer {
+            server.stop()
+            for peer in peers { Darwin.close(peer.fd) }
+        }
+        _ = takeLines()
+        let began = ContinuousClock.now
+        server.guestDidConnect()
+        await waitFor("first stream") { peers.count == 1 }
+        await peers[0].waitForEOF()
+        expect(peers[0].received.isEmpty, "refused TCP: no upgrade request")
+        await waitFor("second stream") { peers.count == 2 }
+        await peers[1].waitForEOF()
+        await waitFor("third stream") { peers.count == 3 }
+        expect(ContinuousClock.now - began >= .milliseconds(2900), "refused TCP backs off 1 s then 2 s")
+        await peers[2].waitForEOF()
+        expect(peers.allSatisfy(\.received.isEmpty) && !takeLines().contains("[bluetooth-hci] guest connected"),
+               "refused TCP: no upgrade on any stream, no connected line")
+    }
+
+    @MainActor
+    static func testTCPDisconnectWhileConnecting() async {
+        let (fd, port) = boundLoopback()
+        var peers: [Peer] = []
+        let server = tcpServer(port) { peers.append($0) }
+        defer {
+            server.stop()
+            for peer in peers { Darwin.close(peer.fd) }
+            Darwin.close(fd)
+        }
+        _ = takeLines()
+        server.guestDidConnect()
+        await waitFor("first stream") { peers.count == 1 }
+        await settle()
+        expect(peers[0].pump() && peers[0].received.isEmpty, "connecting TCP: stream open, no upgrade")
+        server.guestDidDisconnect()
+        server.guestDidConnect()
+        await peers[0].waitForEOF()
+        await waitFor("second stream") { peers.count == 2 }
+        // Only now does the port listen; the second connection must be a fresh one.
+        precondition(listen(fd, 4) == 0)
+        await waitFor("second upgrade") { peers[1].pump(); return !peers[1].received.isEmpty }
+        expect(peers[0].received.isEmpty, "cancelled stream never upgraded; the next one did")
+        _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+        var accepted = 0
+        while case let client = accept(fd, nil, nil), client >= 0 {
+            accepted += 1
+            Darwin.close(client)
+        }
+        expect(accepted == 1, "the cancelled connection never reached the listener")
+    }
+
+    @MainActor
+    static func testTCPStopWhileConnecting() async {
+        let (fd, port) = boundLoopback()
+        var peers: [Peer] = []
+        let server = tcpServer(port) { peers.append($0) }
+        defer {
+            server.stop()
+            for peer in peers { Darwin.close(peer.fd) }
+            Darwin.close(fd)
+        }
+        server.guestDidConnect()
+        await waitFor("stream") { peers.count == 1 }
+        await settle()
+        server.stop()
+        await peers[0].waitForEOF()
+        try? await Task.sleep(for: .milliseconds(1300))
+        expect(peers.count == 1 && peers[0].received.isEmpty, "stop while connecting ends the task without a retry")
+    }
+
+    @MainActor
+    static func testTCPConnectTimeout() async {
+        let (fd, port) = boundLoopback()
+        defer { Darwin.close(fd) }
+        let backend = VPhoneTCPHCIBackend(host: "127.0.0.1", port: port)
+        let began = ContinuousClock.now
+        var threw = false
+        var closedCalls = 0
+        do { try await backend.start(deliver: { _ in }, closed: { closedCalls += 1 }) } catch { threw = true }
+        let took = ContinuousClock.now - began
+        expect(threw && closedCalls == 0 && took < .seconds(8), "an unanswered connect throws in bounded time")
+    }
+
+    /// The controller goes away after start succeeded but before the server resumed.
+    @MainActor
+    static func testClosedDuringStart() async throws {
+        let fixture = try Fixture { $0.closesDuringStart = true }
+        defer { fixture.finish() }
+        fixture.server.guestDidConnect()
+        let peer = await fixture.peer(0)
+        await peer.waitForEOF()
+        expect(peer.received.isEmpty, "closed() during start closes the stream without an upgrade")
+        let second = await fixture.peer(1)
+        await second.waitForEOF()
+        await settle()
+        expect(second.received.isEmpty, "the retry is closed the same way, each stream once")
     }
 }

@@ -108,19 +108,22 @@ final class VPhoneBluetoothHCIServer {
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         // The write buffer sets SO_NOSIGPIPE on the descriptor.
         let buffer = VPhoneHCIWriteBuffer(fileDescriptor: fd)
+        // Mark current before awaiting so a guest disconnect or controller close ends it.
+        self.stream = stream
+        connected = false
+        upgradeHead = Data()
         do {
-            try backend.start(
+            try await backend.start(
                 deliver: { [weak self] in self?.toGuest($0) },
                 closed: { [weak self] in self?.closeStream() },
             )
         } catch {
-            stream.connection.close()
+            if isCurrent(stream) { closeStream() }
             return
         }
-        self.stream = stream
+        // closeStream() ran during the wait and closed this stream; a newer one may be current.
+        guard isCurrent(stream) else { return }
         descriptor = fd
-        connected = false
-        upgradeHead = Data()
         writeBuffer = buffer
 
         let readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
@@ -157,11 +160,17 @@ final class VPhoneBluetoothHCIServer {
         }
     }
 
+    private func isCurrent(_ stream: VPhoneGuestStream) -> Bool {
+        self.stream?.connection === stream.connection
+    }
+
     /// Ends the current stream: cancels both sources, which then close it,
     /// and lets the client task go on to its reconnect wait.
     private func closeStream() {
-        guard stream != nil else { return }
-        stream = nil
+        guard let stream else { return }
+        self.stream = nil
+        // Before the upgrade there are no sources whose cancel handlers close it.
+        if readSource == nil { stream.connection.close() }
         descriptor = -1
         writeBuffer = nil
         upgradeHead = nil
