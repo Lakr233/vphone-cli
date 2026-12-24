@@ -74,6 +74,7 @@ final class VPhoneGuestControl {
     var unlocksAtStartup = false
     var syncsHostLocation = false
     var deviceOrientation: VPhoneDisplayOrientation?
+    var foldPosition: VPhoneFoldPosition?
     var interfaceOrientation: VPhoneDisplayOrientation? {
         didSet { orientationObserver?(interfaceOrientation) }
     }
