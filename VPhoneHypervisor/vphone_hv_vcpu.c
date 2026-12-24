@@ -2126,6 +2126,29 @@ static struct {
     bool dbg45, amair, afsr0, afsr1, mdccint, scxtnum0, scxtnum1, host_tlbi;
 } g_hw_probe_cache;
 
+/* Runs the probe page until it has reached `want` HVCs. Returns how many it reached. */
+static int run_probe_page(hv_vcpu_t v, const hv_vcpu_exit_t *ex, int want) {
+    int exits = 0;
+    for (int i = 0; i < 32 && exits < want; i++) {
+        if (hv_vcpu_run(v) != HV_SUCCESS) break;
+        if (ex->reason == HV_EXIT_REASON_CANCELED) continue;
+        if (ex->reason == HV_EXIT_REASON_EXCEPTION && ((ex->exception.syndrome >> 26) & 0x3fU) == 0x16U) {
+            exits++;
+            continue;
+        }
+        if (ex->reason == HV_EXIT_REASON_EXCEPTION && ((ex->exception.syndrome >> 26) & 0x3fU) == 0x18U) {
+            /* A register that traps cannot hold guest state without an exit. Step over the
+             * access and leave its destination zero, so that register alone fails its check. */
+            uint64_t pc = 0;
+            hv_vcpu_get_reg(v, HV_REG_PC, &pc);
+            hv_vcpu_set_reg(v, HV_REG_PC, pc + 4U);
+            continue;
+        }
+        break;
+    }
+    return exits;
+}
+
 void vphone_hv_probe_hw_scratch_regs(void) {
     if (g_hw_probe_cache.valid) {
         vphone_hv_g_has_dbg45     = vphone_hv_g_has_dbg45 && g_hw_probe_cache.dbg45;
@@ -2183,6 +2206,12 @@ void vphone_hv_probe_hw_scratch_regs(void) {
         code[n++] = 0xd530058aU; /* mrs x10, DBGBVR5_EL1 */
     }
     code[n++] = 0xd4000002U; /* hvc #0 (exit 2) */
+    const uint64_t afsr1_pc = probe_ipa + (uint64_t)n * 4U; /* A second run, for AFSR1_EL1 alone. */
+    code[n++] = 0xd5185120U; /* msr AFSR1_EL1, x0 */
+    code[n++] = 0xd5385121U; /* mrs x1, AFSR1_EL1 */
+    code[n++] = 0xd4000002U; /* hvc #0 (exit 1) */
+    code[n++] = 0xd5385122U; /* mrs x2, AFSR1_EL1 */
+    code[n++] = 0xd4000002U; /* hvc #0 (exit 2) */
     sys_icache_invalidate(code, (size_t)n * 4U);
 
     if (hv_vm_map(code, probe_ipa, VPHONE_PAGE_SZ, HV_MEMORY_READ | HV_MEMORY_EXEC) != HV_SUCCESS) {
@@ -2214,24 +2243,7 @@ void vphone_hv_probe_hw_scratch_regs(void) {
             hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGBCR4_EL1, 0ULL);
             hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGBCR5_EL1, 0ULL);
         }
-        int exits = 0;
-        for (int i = 0; i < 32 && exits < 2; i++) {
-            if (hv_vcpu_run(v) != HV_SUCCESS) break;
-            if (ex->reason == HV_EXIT_REASON_CANCELED) continue;
-            if (ex->reason == HV_EXIT_REASON_EXCEPTION && ((ex->exception.syndrome >> 26) & 0x3fU) == 0x16U) {
-                exits++;
-                continue;
-            }
-            if (ex->reason == HV_EXIT_REASON_EXCEPTION && ((ex->exception.syndrome >> 26) & 0x3fU) == 0x18U) {
-                /* A register that traps cannot hold guest state without an exit. Step over the
-                 * access and leave its destination zero, so that register alone fails its check. */
-                uint64_t pc = 0;
-                hv_vcpu_get_reg(v, HV_REG_PC, &pc);
-                hv_vcpu_set_reg(v, HV_REG_PC, pc + 4U);
-                continue;
-            }
-            break;
-        }
+        int exits = run_probe_page(v, ex, 2);
         if (exits == 2) {
             uint64_t x1 = 0, x2 = 0, x3 = 0, x4 = 0, x5 = 0, x6 = 0, x7 = 0, x8 = 0, x9 = 0, x10 = 0;
             uint64_t x11 = 0, x12 = 0, x13 = 0, x15 = 0, x16 = 0, x17 = 0;
@@ -2286,6 +2298,21 @@ void vphone_hv_probe_hw_scratch_regs(void) {
                 if (!(x3 == sentinel && x4 == sentinel && x9 == sentinel && x10 == sentinel &&
                       host_dbg4 == sentinel && host_dbg5 == sentinel))
                     vphone_hv_g_has_dbg45 = false;
+            }
+            if (vphone_hv_g_has_afsr1) {
+                /* Bit 1 carries bit 0 of ASPSR_GL1, and the sentinel has it clear: every bit must hold 1 and 0. */
+                hv_vcpu_set_reg(v, HV_REG_PC, afsr1_pc);
+                hv_vcpu_set_reg(v, HV_REG_CPSR, 0x3c5ULL);
+                hv_vcpu_set_reg(v, HV_REG_X0, ~sentinel);
+                x1 = x2 = host_afsr1 = sentinel;
+                if (run_probe_page(v, ex, 2) == 2) {
+                    hv_vcpu_get_reg(v, HV_REG_X1, &x1);
+                    hv_vcpu_get_reg(v, HV_REG_X2, &x2);
+                    hv_vcpu_get_sys_reg(v, HV_SYS_REG_AFSR1_EL1, &host_afsr1);
+                }
+                vphone_hv_g_has_afsr1 = ((x1 & 0x01ffffffULL) == (~sentinel & 0x01ffffffULL)) &&
+                                        ((x2 & 0x01ffffffULL) == (~sentinel & 0x01ffffffULL)) &&
+                                        ((host_afsr1 & 0x01ffffffULL) == (~sentinel & 0x01ffffffULL));
             }
         } else {
             vphone_hv_g_has_dbg45 = false;
