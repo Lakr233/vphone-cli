@@ -15,6 +15,7 @@ on:
       - '!Skills/**'
       - '!VPhoneWebsite/**'
       - Research/vphoned_http_api.md
+      - Research/vphoned_http_api/**
       - Skills/vphone-guest-control/references/rpc-methods.md
   pull_request:
     paths: *code
@@ -102,7 +103,7 @@ jobs:
 
             case "$f" in
               VPhoneDaemon/*|VPhoneExecutable/VPhoneVirtualization/UI/GuestCommunication/VPhoneGuestControlSystem.swift|\
-              Research/vphoned_http_api.md|Skills/vphone-guest-control/references/rpc-methods.md)
+              Research/vphoned_http_api.md|Research/vphoned_http_api/*|Skills/vphone-guest-control/references/rpc-methods.md)
                 daemon=true
                 ;;
             esac

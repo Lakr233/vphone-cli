@@ -1,0 +1,76 @@
+[Patch comparison](../0_binary_patch_comparison.md)
+
+# Camera
+
+## Camera session teardown (2026-10-29)
+
+Source-only change in libcamfix.
+Session tracking uses `objc_storeWeakOrNil` and a strong weak-load before
+weak-table insertion. It skips sessions already in deallocation.
+No firmware patch or preset changes. A small camera app reproduces the
+original abort on iOS 27.0.1 (24A446). See
+[reproduction and crash stack](../Guest/virtual_camera_transport.md#session-registration-during-teardown-2026-10-29).
+
+## Integration check (2026-09-25)
+
+A clean `/tmp` restore tree assembled
+from cloudOS 26.4 (23E5207q) and iPhone17,3 iOS 27.0 (24A435) completed
+the public `fw patch` command with 191 records: 7 former EXP kernel records
+and 23 DeviceTree records. The unchanged BuildManifest retained its input
+SHA-256. Against the existing iOS 27 VM's read-only system image,
+`patch-hv-vmm-dsc --dry-run` found 29 writable cstrings and 15 blacklist
+entries; `patch-camera-dsc --dry-run` found six methods. A copy of that
+VM's watchdogd was patched, passed `codesign -v`, and was unchanged on a
+second run. The Preboot DT rewrite succeeded on a copy and was likewise
+unchanged on a second run. The original VM disk was not modified or booted.
+
+## Camera hooks and environment update (2026-09-25; not yet verified in a guest)
+
+`cfw install` also places `libvcamcaptured.dylib` and
+`libcamfix.dylib` in `/usr/lib`. SystemHook treats
+`/usr/libexec/cameracaptured` as an injection target and loads
+`/usr/lib/libvcamcaptured.dylib` there, and loads `/usr/lib/libcamfix.dylib`
+into app processes that already have AVFoundation loaded. Neither needs
+ElleKit or a bootstrap: both hooks install their own Objective-C method
+replacements. A missing library is skipped silently; other load failures are
+logged to `vphone-systemhook.log`. A running guest receives changed copies of
+all four `/usr/lib` libraries through the vphoned environment update
+(`Research/vphoned_http_api.md`). Validation: `processes.list` shows
+`cameracaptured`, `vphone-systemhook.log` records `camera-hook=... result=loaded`
+for its PID, and `vcamcaptured.log` shows the hook installing its source.
+
+## Camera hook: front lookups and data-output frames (2026-10-10)
+
+no new
+patch and no new library; `libcamfix.dylib` changes behaviour only. It
+answers front-camera lookups with the single vcam device and delivers
+data-output frames at the session preset's size, orientation and pixel
+format with device exposure values. Details and validation:
+[`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md).
+
+## Camera hook: the virtual camera on iOS 27 (2026-10-22)
+
+no new patch
+and no new library; `libvcamcaptured.dylib` and `libcamfix.dylib` change
+behaviour only. iOS 27 has no `_sSourceList`, so `libvcamcaptured` adds
+the synthetic backing to the `FigCaptureSourceBackingsProvider` its
+microphone hook builds, which `FigCaptureSourceManager` publishes from.
+`libcamfix` gives Camera.app's `-capturePhotoWithSettings:delegate:` the
+full callback sequence it waits for before saving, and starts the preview
+scan for a client that skips `-startRunning`. Camera.app's shutter saves
+photos again on 27 (issue #707) and on 26.6.2, which shoots the same way.
+Camera.app video recording followed (see the next note). Details and validation:
+[`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#ios-27-the-camera-through-the-backings-provider-2026-10-22).
+
+## Camera hook: Camera.app video recording (2026-10-22)
+
+no new patch and
+no new library; `libcamfix.dylib` changes behaviour only. For a vcam-bound
+`AVCaptureMovieFileOutput` it writes the shm frames (and, when the session
+has a microphone input, an AVAudioEngine microphone track) to the
+requested movie with AVAssetWriter and sends the recording delegate its
+start and finish callbacks, so Camera.app's VIDEO mode saves movies on 27.0
+and 26.6.2. On 26.x it also sets `CAMCaptureCapabilities._videoSupported`,
+which comes from `AVGQVideoCameraCapability` and is NO on a guest, so the
+VIDEO tab appears. Details and validation:
+[`Guest/virtual_camera_transport.md`](../Guest/virtual_camera_transport.md#cameraapp-video-recording-2026-10-22).

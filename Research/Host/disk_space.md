@@ -122,7 +122,7 @@ clone writes for itself; see the per-clone numbers below.
 | Guest TRIM | Deleted guest data returns within ~15 s; ~17 MB per machine left unreclaimed | Per machine | Works as shipped ([guest TRIM](guest_discard.md)) |
 | Template + new-identity clone | 20.5 GB → about 0.35 GB per machine after its first boots | Per machine | Default for `vm create` and Launchpad 2.9 |
 | Setup boot in the template | A clone's first 100 s write 1,040 → 372 MiB; private bytes after 7 min 3.2 → 0.6 GB | Per machine | Part of every template build |
-| Offline trim, standard tier | 1.17 GB (conservative 0.36 GB) | Per template | Default tier ([templates](machine_templates.md#offline-trim)) |
+| Offline trim, standard tier | 1.17 GB (conservative 0.36 GB) | Per template | Default tier ([templates](machine_templates/slimming.md#offline-trim)) |
 | orig-fs snapshot deletion | About 21 MB itself; makes the trim free anything | Per template | Setup boot step 0 |
 | Deleting the IPSWs | 13.5 GB | Per build | Offered by Launchpad once a template exists |
 | `vm rebase` of separate restores | About 8.7 GB per pair (≈ 43%); 13.7 GB measured onto a template | Per machine | `vm rebase` |
@@ -154,7 +154,7 @@ stays a raw file the host can attach for `cfw install`, `cfw
 update-environment`, the trim, `vm rebase` and snapshots, and Virtualization
 keeps its write-back cache. Its costs are known and documented: every clone
 shares the template's SEP root secret, gigalocker and volume keys
-([shared secrets](machine_templates.md#shared-secrets); `--no-template` makes
+([shared secrets](machine_templates/lifecycle.md#shared-secrets); `--no-template` makes
 a machine with its own), a template must never boot once frozen, and the disk
 size is part of the key because no code grows a container after the restore
 (a larger size needs another template).
@@ -206,7 +206,7 @@ The third 27.0 build's setup boot: connect 4 s, setup-skip 0 s, settle 63 s,
 remove apps 5 s, service profile 0 s, reboot 10 s, verify 1 s, crash reports
 1 s, stop 5 s. The first two ran the earlier `setup.skip`, which retried for
 45–98 s while settle then took about 10 s
-([setup boot](machine_templates.md#setup-boot)); the setup boot took about as
+([setup boot](machine_templates/setup-boot.md)); the setup boot took about as
 long either way, because the wait is the migration.
 
 Machines from an existing template:
@@ -232,7 +232,7 @@ Sizes:
 The template's own private bytes stay at about 0.1 GB, the blocks every clone
 has rewritten. Booting a template after clones exist raised one clone's
 private bytes from 0.42 to 0.80 GB, which is why a frozen template never boots
-([templates](machine_templates.md#never-booting-once-frozen)).
+([templates](machine_templates/slimming.md#never-booting-once-frozen)).
 
 ## Measuring it
 
@@ -241,7 +241,7 @@ private bytes from 0.42 to 0.80 GB, which is why a frozen template never boots
 - Per object, compare physical extents (`F_LOG2PHYS_EXT`), as Launchpad's
   Exclusive column does. APFS's private size (`ATTR_CMNEXT_PRIVATESIZE`) reads
   0 for every object after each hourly Time Machine local snapshot, until it
-  writes again ([disk use](machine_templates.md#disk-use)).
+  writes again ([disk use](machine_templates/key-and-storage.md#disk-use)).
 - `st_blocks` of a running machine's image is not monotonic: guest TRIM pulls
   it back. Writes by the VM are better read from the Virtualization process's
   `ri_diskio_byteswritten` (`proc_pid_rusage`).
@@ -272,7 +272,7 @@ open question, not a finding about iOS.
   panics because the System volume has no dyld cache before `cfw install`,
   and `vm create` and Launchpad wait for that panic; its report then lands in
   the guest. Stopping at the banner would avoid both for every machine
-  ([setup boot](machine_templates.md#setup-boot), last paragraphs on crash
+  ([setup boot](machine_templates/setup-boot.md), last paragraphs on crash
   reports).
 - **Cold template archives.** Compressing the `Disk.img` of a template no one
   clones any more (LZFSE, about 30–35% smaller by the block survey) and
