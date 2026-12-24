@@ -53,7 +53,7 @@ Counts are declarations in `FirmwarePatcher/PatchSets/*.swift`.
 | iBSS, iBEC | 7 | restore tree only | DFU during a restore | irrelevant to an installed guest; only the next restore uses them |
 | LLB | 6 | NOR (personalized by idevicerestore, `LlbImageData`) | restore | needs a restore, which erases the guest: an in-place one cannot keep its data (`native_restore_architecture.md`, 2026-10-05) |
 | kernelcache | 54 | Preboot (personalized) | `cfw update-kernel` | Host-mounts Preboot and swaps the kernelcache IM4P under the original IM4M (the image4 bypass), data-preserving, no restore |
-| DeviceTree, TXM | 30 + 6 | Preboot (personalized) | restore | Preboot can be rewritten by a host mount (as the kernelcache now is); not yet wired for these two |
+| DeviceTree, TXM | 30 + 6 | Preboot (personalized) | `cfw update-preboot` | the same host mount as `cfw update-kernel`, data-preserving, no restore |
 | Guest (dyld cache, Mach-O, files, entitlements, Preboot DT) | 34 | System / Preboot volumes of `Disk.img` | `cfw install`, partly `cfw update-environment` | turning on works by re-running; turning off does nothing |
 
 Why turning a guest patch off does nothing today:
@@ -120,6 +120,7 @@ Two kinds of patches write no record and still count as installed:
 | --- | --- |
 | `restore` (success) | `iBSS`, `iBEC`, `LLB`, `TXM`, `kernelcache`, `DeviceTree` from `PatchPlan.plist`, and `Guest` as empty (the system volume is re-imaged) |
 | `cfw install`, `cfw update-environment` | `Guest` |
+| `cfw update-kernel`, `cfw update-preboot` | each boot-chain component they wrote |
 
 Nothing records `AVPBooter`; its drift is measured against the plan.
 
@@ -173,16 +174,22 @@ with the VM's current selection, so it needs no restore tree and no prior
 restore tree — guest booted the re-patched kernel with its
 `/var/mobile/Documents` marker intact). On a cloudOS without vphone600
 components it first builds the mix from the research board's kernelcache kept
-there, or takes it from the cache. TXM and
-DeviceTree live in Preboot too and could follow; the kernelcache was done first
-because a kernel patch is the common reason to change the boot chain.
+there, or takes it from the cache.
 
-**A restore still erases, so the rest of the boot chain needs one.** TXM,
-DeviceTree, LLB, iBSS and iBEC change only through a restore, and AVPBooter only
-through `fw patch`. `restore --no-erase` cannot keep data: tried on a test VM on
-2026-10-05, restored in the cloudOS ramdisk repartitions whatever the host
-sends, so it now refuses (row 4 and "An in-place restore cannot keep a guest's
-data" in `Research/Restore/native_restore_architecture.md`).
+**So do TXM, SPTM and the DeviceTree.** `cfw update-preboot` does the same for
+every direct-boot component kept in `FirmwareOriginals`, or for those named with
+`--component`, in one mount. A new device tree is written unrepaired as
+`devicetree.img4.bak`, and the live Preboot repairs go on top of it. It refuses a
+machine restored with a customised system (`minimal`) and external patch sets,
+and records each component it wrote in the receipt. `vm template upgrade` uses
+the same code ([machine templates](../Host/machine_templates.md)).
+
+**A restore still erases, so the rest of the boot chain needs one.** LLB, iBSS
+and iBEC change only through a restore, and AVPBooter only through `fw patch`.
+`restore --no-erase` cannot keep data: tried on a test VM on 2026-10-05,
+restored in the cloudOS ramdisk repartitions whatever the host sends, so it now
+refuses (row 4 and "An in-place restore cannot keep a guest's data" in
+`Research/Restore/native_restore_architecture.md`).
 
 **Paired DeviceTree patches.** `devicetree-cfw-ipad_audio`,
 `devicetree-cfw-product_haptics_node` and
@@ -193,7 +200,7 @@ before them. `FirmwareGuestSystemPatchSet.prebootRepairs` names the pairs, and
 the drift report reads the tree patch as applied when its Preboot repair is
 live, so a VM restored before the tree patches no longer shows them as needing
 a restore. The Launchpad inspector says in the open how many boot-chain patches
-are pending and that a kernel patch applies with `cfw update-kernel` (keeping the data) while the rest need a restore that erases.
+are pending and that a kernel patch applies with `cfw update-kernel` (keeping the data) while the rest need a restore that erases. For TXM and the DeviceTree that no longer holds: `cfw update-preboot` applies them.
 
 ## Validation (2026-10-04)
 

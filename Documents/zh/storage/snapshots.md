@@ -67,7 +67,7 @@ vphone-cli boot --config ~/.vphone/machines/myphone/config.plist --snapshot-load
 - `vm launch` 和 Launchpad 不使用热快照，始终从虚拟机当前的磁盘启动客户机。
 - `vm snapshot` 不会列出热快照，删除虚拟机时也不会一并删除。请自行删除其文件夹。
 
-热快照只能在保存时的 macOS 版本号（build）上加载，并且要求 CPU 特性相同，虚拟机的 CPU 数量、内存和屏幕均未更改。否则会拒绝加载，虚拟机保持原样；更新版本的 `VPhone.bundle` 也可能拒绝加载。macOS 更新后，旧的热快照便无法使用，因此需要长期保留的状态请使用 `vm snapshot`。
+热快照只能在保存时的 macOS 版本号（build）上加载，并且要求 CPU 特性相同，虚拟机的 CPU 数量、内存和屏幕均未更改。否则会拒绝加载，虚拟机保持原样；更新版本的 `VPhone.bundle` 也可能拒绝加载，3.4 就会拒绝 3.3 及更早版本保存的热快照。macOS 更新后，旧的热快照便无法使用，因此需要长期保留的状态请使用 `vm snapshot`。
 
 ## 磁盘空间
 

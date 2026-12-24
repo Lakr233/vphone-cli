@@ -52,7 +52,7 @@ Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created;
 
 ### Templates
 
-By default the pipeline builds a [template](../storage/templates.md) and clones the VM from it. The next `vm create` for the same device, iOS and cloudOS builds, preset, disk size and `VPhone.bundle` series clones from that template instead of restoring again; a new series, such as 3.0 after 2.x, builds a new template. Pass `--no-template` to build the VM on its own.
+By default the pipeline builds a [template](../storage/templates.md) and clones the VM from it. The next `vm create` for the same device, iOS and cloudOS builds, preset and disk size clones from that template instead of restoring again. After an update of `VPhone.bundle`, it upgrades the template first, without a restore. Pass `--no-template` to build the VM on its own.
 
 ### Patches and firmware preparation
 

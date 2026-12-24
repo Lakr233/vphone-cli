@@ -83,9 +83,10 @@ vphone-launchpad-cli vm set-bundle cmp-b 3.0.0-local.bbbbbbbb --update-environme
 | --- | --- |
 | ゲストパッチ | 次の `cfw update-environment` |
 | カーネルパッチ | `cfw update-kernel`（データを保持し、復元ツリーは不要）。システムをカスタマイズして復元したマシン（`minimal`）では復元のみ |
-| ブートチェーンの残り（TXM、DeviceTree、LLB） | 復元のみ（ゲストは消去されます） |
+| TXM と DeviceTree のパッチ | `cfw update-preboot`（3.4 以降。データを保持し、復元ツリーは不要）。システムをカスタマイズして復元したマシン（`minimal`）では復元のみ |
+| LLB のパッチ | 復元のみ（ゲストは消去されます） |
 
-`cfw install` と `cfw update-kernel` は、`Disk.img` を開く前に、記録済みの `PatchPlan.plist` を確認します。パッチプランは読み取り可能で、`Preset` と `EnabledPatches` の両方を含む必要があります。プランがない場合は、`PatchSelection.plist`、`PatchReceipt.plist`、`PatchPreset.plist` のいずれも存在しない場合に限り、両コマンドを続行できます。
+`cfw install`、`cfw update-kernel`、`cfw update-preboot` は、`Disk.img` を開く前に、記録済みの `PatchPlan.plist` を確認します。パッチプランは読み取り可能で、`Preset` と `EnabledPatches` の両方を含む必要があります。プランがない場合は、`PatchSelection.plist`、`PatchReceipt.plist`、`PatchPreset.plist` のいずれも存在しない場合に限り、これらのコマンドを続行できます。
 
 プランがない旧バージョンの仮想マシンで `fw set-patches` を実行すると、`PatchSelection.plist` が書き込まれるため、次回のカーネル更新にはプランが必要です。この仮想マシンのバックアップに対応するプランがあれば、復元してから再試行してください。
 

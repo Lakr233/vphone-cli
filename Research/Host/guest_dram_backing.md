@@ -39,6 +39,16 @@ the new entry and skips its holes. The file must have exactly the size of guest
 DRAM. The cost is that a restore reads the saved memory up front, and that VMs
 restored from one snapshot do not share its pages.
 
+From 32 MiB of allocated data on, it reads 4 MiB chunks with one thread per super
+and performance core, at least two and at most eight. For 2 GiB, #1309 measured:
+
+| Mac | One thread | Several threads |
+| --- | --- | --- |
+| M3 Ultra | 275.89 ms | 50.93 ms |
+| M4 | 164.02 ms | 80.13 ms |
+| M5 Pro | 107.33 ms | 38.28 ms |
+| M6 | 156.09 ms | 65.48 ms |
+
 ## `phys_footprint`
 
 A POSIX shm object is counted once per mapping. Measured with a small

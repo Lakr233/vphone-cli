@@ -155,7 +155,7 @@ never moves a machine. Three layers come from a bundle at different times:
 | --- | --- | --- |
 | Host programs (`vphone-cli`, `vphone-hv`) | `bundle` | At the next start after `vm set-bundle` |
 | Guest environment (vphoned, hook dylibs) | `guestEnvironmentBundle` | `cfw install`, `cfw update-environment` |
-| Boot chain and patches | `bootChainBundle` | Kernel patches with `cfw update-kernel`; TXM, DeviceTree and LLB only with a new machine |
+| Boot chain and patches | `bootChainBundle` | Kernel patches with `cfw update-kernel`; TXM and DeviceTree with `vphone-cli cfw update-preboot` (3.4 and later); LLB only with a new machine |
 
 ```sh
 vphone-launchpad-cli vm set-bundle myphone X.Y.z --update-environment

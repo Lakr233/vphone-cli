@@ -33,11 +33,13 @@ Startup probing (`probe_scxtnum1()`) installs a temporary `VBAR_EL1` UNDEF guard
 | **Apple M5 Pro** | `18c (6S+12P)` | 1 | 1 | 1 | 1 | **1** | **`guest_ttbr0_el1`** — rewrites `MRS TTBR0_EL1` → `MRS SCXTNUM_EL1` (**`ttbr0_rd = 0`**, -100%) |
 | **Apple M6** | `12c (2S+4P+6E)` | 1 | **0** | 1 | 1 | **1** | **`SPRR_PERM_EL1`** — restores zero-trap `MRS SPRR_PERM_EL1` where `AMAIR_EL1` is blocked (**`-37.6k` to `-40.4k s3_hvc`/boot**, -34% to -36%) |
 
-Snapshot format was bumped (`VPHONE_SNAP_VERSION = 8`, `VPHONE_SNAP_HW_SCXTNUM1 = 1 << 6`) and `aot_current_hw_mask()` includes `SCXTNUM_EL1` so AOT caches (`VPHONE_AOT_ABI_VER`, now 4) and snapshots never cross-contaminate across silicon generations.
+Snapshot format was bumped (`VPHONE_SNAP_VERSION = 8`, `VPHONE_SNAP_HW_SCXTNUM1 = 1 << 6`) and `aot_current_hw_mask()` includes `SCXTNUM_EL1` so AOT caches (`VPHONE_AOT_ABI_VER`, now 5) and snapshots never cross-contaminate across silicon generations.
 
 Version 9 also saves `SMCR_EL1` and `TPIDR2_EL0` of every vCPU. Without `SMCR_EL1` a restored guest runs with `EZT0 = 0` and its kernel panics on the next ZT0 access (`SME exception from kernel`, `esr=0x76000004`, issue #1183). Older snapshots do not hold these values, so they are refused at load and have to be saved again.
 
 Version 10 moves the fast-state slots of 2.9 from 32 to 64 bytes. The stubs that index them are part of the saved guest memory, so a snapshot from an older build is refused too.
+
+Version 11 also saves `AFSR1_EL1` (`VPHONE_SNAP_HW_AFSR1 = 1 << 7`). With `hv_gic_create()` active, `AFSR0_EL1` reads as zero and `MDCCINT_EL1` traps, so `ASPSR_GL1` took `AMAIR_EL1` from `SPRR_PERM_EL1` on M3 to M5, `SPRR_PERM_EL1` then took `SCXTNUM_EL1` from `TTBR0_EL1` on M4 and M5, and M6 had no register for it at all. `AFSR1_EL1` keeps 25 bits (`0x01ffffff`) across exits on M3 to M6; it now holds `ASPSR_GL1` and `GXF_STATUS`, which gives the other registers back as in the table above. Its stubs are part of the saved guest memory as well, so older snapshots are refused (#1309).
 
 ### 2.2 Multi-ISA Shadow Static Binary Translator (`vphone_hv_xlat.{h,c}`, `vphone_hv_shadow.c`)
 
