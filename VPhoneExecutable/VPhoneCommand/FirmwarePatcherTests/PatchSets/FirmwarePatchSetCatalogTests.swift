@@ -748,7 +748,7 @@ struct FirmwarePatchSetCatalogTests {
                 #expect(plan.isEnabled(patch), "\(patch) on \(base)/\(cloud)")
             }
         }
-        // A VM that blocks it keeps the host's 60 Hz.
+        // A VM that blocks it runs at 60 Hz.
         let blocked = try VPhonePatchPlan.resolve(
             preset: FirmwarePatchSetCatalog.standardPreset,
             patchSets: FirmwarePatchSetCatalog.bundled,
@@ -757,6 +757,9 @@ struct FirmwarePatchSetCatalogTests {
             blocked: [patch],
         )
         #expect(!blocked.isEnabled(patch))
+        // vphone-hv reads the same choice, under every name that a machine can have recorded.
+        let names = FirmwarePatchSetCatalog.renamedPatches.filter { $0.value == patch }.map(\.key) + [patch]
+        #expect(VPhoneDisplayRefreshRate.proMotionPatches == Set(names))
     }
 
     @Test

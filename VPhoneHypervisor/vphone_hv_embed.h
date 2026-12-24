@@ -93,6 +93,7 @@ typedef struct vphone_hv_config {
      * SEPStorage, PCI, PG, and AP state, records the export size in ap.bin, and skips local
      * disk.img clonefile/staging. */
     bool     external_disk_snapshot;
+    uint32_t screen_refresh_hz; /* Rate of the display mode, which the guest draws at (0 = 60) */
 } vphone_hv_config_t;
 
 /* Lifecycle */

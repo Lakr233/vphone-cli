@@ -110,6 +110,7 @@ class VPhoneVirtualMachine: NSObject {
         var screenHeight: Int = 2796
         var screenPPI: Int = 460
         var screenScale: Double = 3.0
+        var screenRefreshRate: Int = 60
         var kernelDebugPort: Int?
         var isDFU = false
         var headless = false

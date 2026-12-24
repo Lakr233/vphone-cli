@@ -96,7 +96,7 @@ vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t 
                                      uint32_t width, uint32_t height,
                                      vphone_spi_fn spi_cb, void *spi_ctx);
 vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
-                                        uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
+                                        uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale, uint32_t refresh_hz,
                                         vphone_spi_fn spi_cb, void *spi_ctx);
 void     vphone_pg_destroy(vphone_pg_bridge_t *pg);
 bool     vphone_pg_handles_ipa(uint64_t ipa);

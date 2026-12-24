@@ -358,7 +358,7 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 title: "ProMotion",
                 summary: """
                 Makes the paravirtual display advertise 120 Hz, as a ProMotion panel does, \
-                instead of the host's fixed 60 Hz mode. While it animates the guest renders \
+                instead of 60 Hz. While it animates the guest renders \
                 twice as often, so the host spends up to twice the CPU and GPU on it; turn it \
                 off to keep 60 Hz.
                 """,

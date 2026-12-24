@@ -37,6 +37,7 @@ extension VPhoneBootCommand {
             screenHeight: manifest.screenConfig.height,
             screenPPI: manifest.screenConfig.pixelsPerInch,
             screenScale: manifest.screenConfig.scale,
+            screenRefreshRate: VPhoneDisplayRefreshRate.hertz(forMachineAt: vmDir, family: manifest.guestDevice.family),
             kernelDebugPort: kernelDebugPort,
             isDFU: dfu,
             headless: noGraphics,

@@ -104,7 +104,7 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
             print("Memory  : \(options.memorySize / 1024 / 1024) MB")
         }
         print(
-            "Screen: \(options.screenWidth)x\(options.screenHeight) @ \(options.screenPPI) PPI (scale \(options.screenScale)x)",
+            "Screen: \(options.screenWidth)x\(options.screenHeight) @ \(options.screenPPI) PPI (scale \(options.screenScale)x), \(options.screenRefreshRate) Hz",
         )
         if let kernelDebugPort = options.kernelDebugPort {
             print("Kernel debug stub : 127.0.0.1:\(kernelDebugPort)")

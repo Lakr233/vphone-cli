@@ -1,8 +1,9 @@
 // KernelCustomFirmwarePatchDisplayRefresh.swift — CFW kernel patch: make the
 // paravirtual display advertise a 120 Hz timing instead of the host's 60 Hz.
 //
-// Background: the host's VM service builds its one display mode with a constant
-// `refreshRateInHz: 60.0`, and Virtualization has no setting for it.
+// Background: Apple's VM service built its one display mode with a constant
+// `refreshRateInHz: 60.0`, and Virtualization has no setting for it. `vphone-hv`
+// asks for 120 itself (`VPhoneDisplayRefreshRate`), so the patch only repeats that.
 // ParavirtualizedGraphics writes each mode into the display's shared state page
 // as a 16-byte entry — u16 width, u16 height, u32 refresh in 16.16 Hz, flags —
 // and that page is the only way the rate reaches the guest. Nothing on the host

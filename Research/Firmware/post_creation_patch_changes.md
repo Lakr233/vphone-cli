@@ -102,7 +102,7 @@ gone in and did not is never among them.
 The kernel part lists there the selected patches that are not in this
 kernelcache: they found no place, or are not meant for that kernel
 (`FirmwarePipeline.unplacedPatches`). On cloudOS 27.2 `kernel-cfw-display_promotion`
-is one of them. `fw patch` keeps them in the plan under `UnplacedPatches`, beside
+is one of them; the guest gets its 120 Hz from the host's display mode there. `fw patch` keeps them in the plan under `UnplacedPatches`, beside
 `EnabledPatches`, for the receipt the restore writes; `cfw update-kernel` finds
 them anew. A later release that finds the place does not show the patch as
 pending: update the kernel once to get it.
