@@ -1379,6 +1379,10 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             ram_wr64(st_pc_pa, upc + 4ULL);
             el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc + 4ULL, slide, el0_tlbi_k, el0_tlbi_va);
             handled = true;
+        } else if (vphone_hv_valid_dram(st_pc_pa, 8) && upc && !upa) {
+            /* The page went away after the exception. The program runs into it again, and the kernel reads the page in. */
+            el0_ec0_resume_ml_sign(vctx, vcpu, tt1, st_va, upc, slide, TLBI_NONE, 0ULL);
+            handled = true;
         } else if (x1_xlat_enabled() && vphone_hv_valid_dram(st_pc_pa, 8) && upa && gxf->active_shadow_guest_l1 &&
                    vphone_shadow_copy_x1_code(vphone_hv_t_cpu->shadow, gxf->active_shadow_guest_l1, upc, upa,
                                               (uint32_t)((upc & (VPHONE_PAGE_SZ - 1ULL)) >> 2),
