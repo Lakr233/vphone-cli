@@ -65,12 +65,14 @@ bundle. DFU-only stage loaders (`AVPBooter`, `iBSS`, `iBEC`, `LLB`,
 `RestoreRamDisk`, `RestoreTrustCache`) are ignored in post-restore drift checks
 because `vphone-hv` direct-boots from `Preboot` / `hv-fw/`.
 
-The plan digest hashes the sorted identifiers of the enabled patches whose
-catalog target is `.firmware(*)` (AVPBooter, iBSS, iBEC, LLB, TXM, kernelcache,
-DeviceTree), plus any enabled identifier the catalog does not know (an
-external set's, counted to be safe), and the preset's parameters. Guest
-patches are left out: `cfw update-environment` applies them to a clone in
-either direction. The preset itself is a field because `standard` and
+The plan digest hashes sorted patch identifiers and the preset's parameters.
+For a shipped preset these are the enabled patches that nothing can change
+after the restore (`.firmware(.filesystem)`, `.manifest`, `.sep`) and any
+identifier the catalog does not know (an external set's, counted to be safe);
+the explicit boot-chain overrides of the machine are added. For a preset that
+is not shipped, which can change under the same identifier, every enabled patch
+counts except those of the DFU-only loaders. Up to format 2 it hashed every
+boot-chain patch. The preset itself is a field because `standard` and
 `experimental` also differ in `guest.identity`, which only a full
 `cfw install` writes into Preboot.
 
@@ -850,15 +852,18 @@ made after the latest one, as these clones were.
 
 ## Staleness
 
-`vm template list` marks a template stale when any of these holds:
+`VPhoneMachineTemplateKeys.evaluate` decides what `vm template list` prints:
 
-- its series differs from this `vphone-cli`'s (a new series rebuilds);
-- its preset no longer resolves, or resolves to another boot-chain digest;
-- `FirmwarePatchDrift` finds a boot-chain patch whose receipt part disagrees
-  with what the plan wants.
+| State | Holds when |
+| --- | --- |
+| nothing | the key resolves to itself, and no patch differs from what the plan wants |
+| `UPGRADE AVAILABLE` (`needsUpgrade`) | format 3, and built with an older bundle, or a guest or Preboot patch drifted |
+| `UPGRADABLE` (`stale` and `canUpgrade`) | format 2, and nothing below holds |
+| `STALE` | format 1 or no setup boot; the preset is gone or does not resolve for these versions; the format-3 key resolves to another one; a patch that only a restore applies drifted; `FirmwareOriginals/` lacks a component the upgrade needs; built with a newer bundle; unreadable |
 
-A stale template is never used. Guest-environment updates within a series do
-not make a template stale; the clone can take `cfw update-environment`.
+The series alone no longer makes a template stale. `vm create` rebuilds a
+`STALE` template, but stops at one that is unreadable or from a newer bundle.
+A template named with `--template` is used although it is stale, with a warning.
 
 ## Shared secrets
 

@@ -114,7 +114,7 @@ CPU、メモリ、画面、ネットワークはキーに含まれません。
 ## テンプレートを管理する
 
 ```sh
-vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / STALE with reasons
+vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / UPGRADABLE / STALE with reasons
 vphone-cli vm template show <id> --json
 vphone-cli vm template upgrade <id>      # upgrade a template offline (no root, no IPSW, no guest boot)
 vphone-cli vm template upgrade --all     # upgrade every upgradable template in the library
@@ -126,16 +126,30 @@ vphone-cli vm template delete <id>
 
 ### テンプレートのアップグレードと古くなったテンプレート
 
-形式 3 のテンプレートキーには `VPhone.bundle` シリーズが含まれません。`VPhone.bundle` が更新された場合（新しい `vphoned`、ゲスト dylib、dyld 共有キャッシュパッチ、または `kernelcache`・`TXM`・`SPTM`・`DeviceTree` などのダイレクトブート Preboot ファームウェアパッチ）、既存の形式 3 テンプレートおよび `FirmwareOriginals/` を保持している形式 2 テンプレートは、IPSW のダウンロードやゲストの起動、Data ボリュームへの書き込みなしにオフラインでアップグレードできます。
+以前の `VPhone.bundle` で作ったテンプレートは、作り直さずにアップグレードします。`vm create` と Launchpad の New Machine は、複製の前に自動でアップグレードします。アップグレードすると、`vphoned`、ゲストのライブラリ、パッチが、インストール済みのバンドルと同じ状態になります。IPSW も root も不要で、ゲストは起動せず、Data ボリュームも変更しません。そのテンプレートからすでに複製したマシンには影響しません。前もってアップグレードするには次のようにします。
 
 ```sh
 vphone-cli vm template upgrade <id>
 vphone-cli vm template upgrade --all
 ```
 
-各アップグレードでは APFS コピーをステージングし、有効および利用可能なダイレクトブート Preboot コンポーネントを `FirmwareOriginals/` から再パッチし、ゲスト環境と `hv-fw/` を更新し、ドリフトが残っていないことを検証した上で `RENAME_SWAP` によりアトミックに入れ替えます。また `PreviousIdentifiers` と `PreviousBuilds` を記録するため、既存の複製は変更されていないブロックの共有とテンプレートとの関連付けを維持します。古い `VPhone.bundle` が新しいバンドルで作成されたテンプレートをダウングレードすることはありません。
+`vm template list` は、最新でないテンプレートに印を付けます。
 
-`vm create`（および Launchpad の New Machine）は、複製前にアップグレード可能なテンプレートを自動でオフラインアップグレードします（スキップするには `--no-template-upgrade` を指定）。オフラインアップグレードに失敗した場合は警告を出し、既存テンプレートが使用可能であればそのまま複製し、古くなっている場合は新しいテンプレートが凍結されるまで既存テンプレートを保持したまま再構築します。アップグレード不能な古いテンプレート（STALE）として扱われるのは、セットアップ起動以前のキー形式（形式 1）、プリセットが存在しない場合、復元リビジョンや復元時固定パッチが変わった場合、より新しいバンドルで構築された場合、または必要な Preboot コンポーネントの `FirmwareOriginals/` が欠けている場合のみです。
+| 状態 | 意味 |
+| --- | --- |
+| `UPGRADE AVAILABLE` | そのまま使えます。アップグレードが残っています。 |
+| `UPGRADABLE` | アップグレードするまで使えません。2.9 から 3.3 で作ったテンプレートは、通常この状態です。 |
+| `STALE` | アップグレードできず、作り直す必要があります。 |
+
+`--all` は、最初に失敗したテンプレートで停止し、残りは試しません。残りは識別子を指定してアップグレードしてください。Control-C で中断したアップグレードは、`vm template list` に `.building-…` の項目を残します。`vm template delete <name>` で削除してください。
+
+アップグレードはコピーに対して行い、成功した後にだけ元のテンプレートと置き換えます。アップグレードに失敗すると、`vm create` は警告を表示し、今のテンプレートをそのまま複製します。`UPGRADABLE` のテンプレートの場合は作り直します。
+
+`--no-template-upgrade` を指定すると、`vm create` はアップグレードせずに複製します。テンプレートが `UPGRADABLE` の場合は停止します。
+
+テンプレートが `STALE` になるのは、2.9 より前に作られた場合、プリセットがもう存在しない場合、復元でしか適用できないパッチが変わった場合、または `FirmwareOriginals/` フォルダにアップグレードに必要なファイルがない場合です。より新しい `VPhone.bundle` で作ったテンプレートも `STALE` と表示されますが、この場合 `vm create` は停止し、テンプレートには手を加えません。
+
+そのほかの `STALE` のテンプレートでは、`vm create` は警告を表示し、IPSW が Mac になければダウンロードして（多くの場合 10 GB を超えます）、新しいテンプレートを作ります。古いテンプレートは、それが成功した後にだけ置き換えられます。
 
 ### 仮想マシンを adopt する
 

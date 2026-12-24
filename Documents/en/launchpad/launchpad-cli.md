@@ -138,7 +138,7 @@ vphone-launchpad-cli exec fw patches --preset <preset>
 
 Launchpad reads that catalog from the creation's bundle, refuses an identifier no patch set declares or one both blocked and allowed, and keeps only what differs from the preset, as `fw set-patches` does. It then splits them the way New Machine does:
 
-- **Boot-chain patches** (iBSS, iBEC, LLB, TXM, kernelcache, DeviceTree …) are part of the template's key. Find Template looks for a template built with them, and a template build records them with `fw set-patches` before `fw patch`.
+- **Boot-chain patches** (TXM, kernelcache, DeviceTree …) are part of the template's key. Find Template looks for a template built with them, and a template build records them with `fw set-patches` before `fw patch`. iBSS, iBEC and LLB patches matter only during a restore and are not in the key, so an existing template is used whatever you choose for them.
 - **Guest patches** stay out of the template. The clone records them with `fw set-patches`, and the Apply Guest Patches step writes them with `cfw update-environment` through the helper before the first boot. A guest override alone therefore reuses the plain template.
 
 The result's `patches` object holds the preset, the `blocked` and `allowed` overrides, and the `guest` ones applied to the clone. With `--no-template` every override goes into the machine's own restore. `--from` refuses `--block` and `--allow`: a retry keeps the creation's patches.

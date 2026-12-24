@@ -114,7 +114,7 @@ CPU, 메모리, 화면, 네트워크는 키에 포함되지 않습니다.
 ## 템플릿 관리
 
 ```sh
-vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / STALE with reasons
+vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / UPGRADABLE / STALE with reasons
 vphone-cli vm template show <id> --json
 vphone-cli vm template upgrade <id>      # upgrade a template offline (no root, no IPSW, no guest boot)
 vphone-cli vm template upgrade --all     # upgrade every upgradable template in the library
@@ -126,16 +126,30 @@ vphone-cli vm template delete <id>
 
 ### 템플릿 업그레이드와 오래된 템플릿
 
-형식 3 템플릿 키에는 `VPhone.bundle` 시리즈가 포함되지 않습니다. `VPhone.bundle`이 업데이트되면(새 `vphoned`, 게스트 dylib, dyld 공유 캐시 패치 또는 `kernelcache`, `TXM`, `SPTM`, `DeviceTree` 같은 직접 부팅 Preboot 펌웨어 패치), 기존 형식 3 템플릿과 `FirmwareOriginals/`를 유지하는 형식 2 템플릿을 IPSW 다운로드나 게스트 부팅, Data 볼륨 수정 없이 오프라인으로 업그레이드할 수 있습니다.
+이전 `VPhone.bundle`로 만든 템플릿은 다시 빌드하지 않고 업그레이드합니다. `vm create`와 Launchpad의 New Machine은 복제하기 전에 자동으로 업그레이드합니다. 업그레이드하면 `vphoned`, 게스트 라이브러리, 패치가 설치된 번들과 같은 상태가 됩니다. IPSW와 root가 필요 없고, 게스트를 시작하지 않으며, Data 볼륨도 바꾸지 않습니다. 이 템플릿에서 이미 복제한 머신에는 영향을 주지 않습니다. 미리 업그레이드하려면 다음과 같이 하세요.
 
 ```sh
 vphone-cli vm template upgrade <id>
 vphone-cli vm template upgrade --all
 ```
 
-각 업그레이드는 APFS 사본을 스테이징한 뒤 `FirmwareOriginals/`에서 활성 및 사용 가능한 직접 부팅 Preboot 구성 요소를 다시 패치하고, 게스트 환경과 `hv-fw/`를 갱신하며, 남은 드리프트가 없음을 확인한 후 `RENAME_SWAP`으로 원자적으로 교체합니다. 또한 `PreviousIdentifiers`와 `PreviousBuilds`를 기록해 기존 복제본이 변경되지 않은 블록을 계속 공유하고 템플릿과의 연결을 유지합니다. 이전 `VPhone.bundle`은 더 새로운 번들로 빌드된 템플릿을 절대 다운그레이드하지 않습니다.
+`vm template list`는 최신이 아닌 템플릿을 표시합니다.
 
-`vm create`(및 Launchpad의 New Machine)는 복제 전에 업그레이드 가능한 템플릿을 자동으로 오프라인 업그레이드합니다(`--no-template-upgrade`로 건너뛸 수 있음). 오프라인 업그레이드가 실패하면 경고를 출력하고, 기존 템플릿을 사용할 수 있으면 그대로 복제하거나, 오래된 경우 새 템플릿이 고정될 때까지 기존 템플릿을 유지한 채 대체 템플릿을 다시 빌드합니다. 업그레이드 불가능한 오래된(stale) 템플릿으로 표시되는 경우는 설정 부팅 이전의 키 형식(형식 1), 프리셋 누락, 복원 리비전 또는 복원 시 고정 패치 변경, 더 새로운 번들로 빌드됨, 또는 필요한 Preboot 구성 요소의 `FirmwareOriginals/`가 없는 경우뿐입니다.
+| 상태 | 의미 |
+| --- | --- |
+| `UPGRADE AVAILABLE` | 그대로 사용할 수 있으며, 업그레이드가 남아 있습니다. |
+| `UPGRADABLE` | 업그레이드한 뒤에만 사용할 수 있습니다. 2.9~3.3에서 만든 템플릿은 보통 이 상태입니다. |
+| `STALE` | 업그레이드할 수 없어 다시 빌드해야 합니다. |
+
+`--all`은 처음 실패한 템플릿에서 멈추고 나머지는 시도하지 않습니다. 나머지는 식별자를 지정해 업그레이드하세요. Control-C로 중단한 업그레이드는 `vm template list`에 `.building-…` 항목을 남깁니다. `vm template delete <name>`으로 삭제하세요.
+
+업그레이드는 사본에서 진행하며, 성공한 뒤에만 템플릿을 교체합니다. 업그레이드에 실패하면 `vm create`는 경고를 출력하고 기존 템플릿을 그대로 복제합니다. `UPGRADABLE` 템플릿이면 다시 빌드합니다.
+
+`--no-template-upgrade`를 지정하면 `vm create`는 업그레이드하지 않고 복제하며, 템플릿이 `UPGRADABLE`이면 중단합니다.
+
+템플릿이 `STALE`이 되는 경우는 2.9보다 전에 만든 경우, 프리셋이 더 이상 없는 경우, 복원으로만 적용할 수 있는 패치가 바뀐 경우, 또는 `FirmwareOriginals/` 폴더에 업그레이드에 필요한 파일이 없는 경우입니다. 더 새로운 `VPhone.bundle`로 만든 템플릿도 `STALE`로 표시되지만, 이때는 `vm create`가 중단하고 템플릿을 그대로 둡니다.
+
+그 밖의 `STALE` 템플릿이면 `vm create`가 경고를 출력하고, IPSW가 Mac에 없으면 내려받은 뒤(대개 10 GB 이상) 새 템플릿을 빌드합니다. 빌드에 성공한 뒤에만 이전 템플릿을 교체합니다.
 
 ### 가상 머신 채택하기
 

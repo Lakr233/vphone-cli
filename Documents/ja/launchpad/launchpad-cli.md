@@ -138,7 +138,7 @@ vphone-launchpad-cli exec fw patches --preset <preset>
 
 Launchpad は作成処理のバンドルからそのカタログを読み込み、どのパッチセットにも宣言されていない識別子や、ブロックと許可の両方に指定された識別子を拒否し、`fw set-patches` と同じく、プリセットと異なるものだけを保持します。その後、New Machine と同じ方法でそれらを分けます。
 
-- **ブートチェーンのパッチ**（iBSS、iBEC、LLB、TXM、kernelcache、DeviceTree …）はテンプレートのキーに含まれます。Find Template はそれを適用して作られたテンプレートを探し、テンプレートの作成処理は `fw patch` の前に `fw set-patches` でそれを記録します。
+- **ブートチェーンのパッチ**（TXM、kernelcache、DeviceTree …）はテンプレートのキーに含まれます。Find Template はそれを適用して作られたテンプレートを探し、テンプレートの作成処理は `fw patch` の前に `fw set-patches` でそれを記録します。iBSS、iBEC、LLB のパッチは復元中にしか使われず、キーに含まれないため、それらをどう選んでも既存のテンプレートが使われます。
 - **ゲストパッチ**はテンプレートに含まれません。複製は `fw set-patches` でそれを記録し、Apply Guest Patches の手順で、初回起動の前にヘルパーを通じて `cfw update-environment` で書き込みます。そのため、ゲストの上書き設定だけであれば、通常のテンプレートが再利用されます。
 
 結果の `patches` オブジェクトには、プリセット、`blocked` と `allowed` の上書き設定、複製に適用された `guest` の上書き設定が含まれます。`--no-template` の場合、すべての上書き設定はマシン自身の復元に反映されます。`--from` は `--block` と `--allow` を拒否します。やり直す場合は、作成処理のパッチがそのまま使われます。
