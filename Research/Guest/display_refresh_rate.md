@@ -406,8 +406,8 @@ for ProMotion, so there is no new setting:
    still listed there, so a machine on cloudOS 27.2 gets 120 at its next start, without a new kernel
 3. no plan: 120, and 60 for Apple Vision Pro
 
-The visionOS preset leaves ProMotion out, because its compositor is made for 60 Hz here. Minimal
-leaves it out as well.
+The visionOS preset leaves ProMotion out, because its compositor is made for 60 Hz here. Minimal and
+watchOS leave it out as well, so those machines keep 60.
 
 The kernel patch stays for now. It writes the 120 that the host already gives, and its entry in the
 list of patches is where a machine's owner chooses. A choice of 60 still needs `cfw update-kernel` on
