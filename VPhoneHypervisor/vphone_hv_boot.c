@@ -20,6 +20,7 @@
 
 #define MAX_RO_CACHE_SEGS 12U
 #define RO_PROMOTED_FLAG  0x8000U
+#define VPHONE_SEP_STAGE_SZ 0x400000ULL /* kept free for the SEP firmware */
 
 typedef struct {
     uint64_t  gpa;
@@ -1535,7 +1536,7 @@ static bool aot_try_load(int dir_fd, const char key_hex[65], uint64_t dram_base,
         out_man->rd_slot != rd_slot ||
         out_man->s3_desc_cnt > MAX_S3_DESCS ||
         !vphone_hv_valid_dram(out_man->ba_pa, 0x4000ULL) ||
-        !vphone_hv_valid_dram(out_man->sep_stage, 0x400000ULL) ||
+        !vphone_hv_valid_dram(out_man->sep_stage, VPHONE_SEP_STAGE_SZ) ||
         (rd_slot > 0ULL && !vphone_hv_valid_dram(out_man->rd_pa, (size_t)rd_slot))) {
         return false;
     }
@@ -1818,8 +1819,8 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
         }
         ba_pa = cur;
         sep_stage = cur + 0x4000ULL;
-        top_of_k = sep_stage + 0x400000ULL;
-        if (!seg_ok || !vphone_hv_valid_dram(ba_pa, 0x4000ULL) || !vphone_hv_valid_dram(sep_stage, 0x400000ULL)) {
+        top_of_k = sep_stage + VPHONE_SEP_STAGE_SZ;
+        if (!seg_ok || !vphone_hv_valid_dram(ba_pa, 0x4000ULL) || !vphone_hv_valid_dram(sep_stage, VPHONE_SEP_STAGE_SZ)) {
             if (cache_dfd >= 0) close(cache_dfd);
             free(sptm_raw); free(txm_raw); free(kc_raw); free(dt_raw); free(tc_raw); free(rd_raw);
             malloc_zone_pressure_relief(NULL, 0);
@@ -1964,13 +1965,18 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
     const struct { const char *n; uint64_t a, b; } mr[] = {
         {"TXM-ro",txm_ro,tm.ro_sz},{"TXM-rx",txm_rx,tm.rx_sz},{"TXM-bx",txm_bx,tm.bx_sz},{"TrustCache",tc_pa,tc_sz},{"BootKC-rx",kc_rx,km.rx_sz},{"BootKC-bx",kc_bx,km.bx_sz},
         {"BootKC-ro",kc_ro,km.ro_sz},{"DeviceTree",dt_pa,dt_slot},{"SPTM-ro",sptm_ro,sm.ro_sz},{"SPTM-rx",sptm_rx,sm.rx_sz},{"SPTM-rw",sptm_rw,sm.rw_sz},{"SPTM-le",sptm_le,sm.le_sz},
-        {"TXM-rw",txm_rw,tm.rw_sz},{"TXM-le",txm_le,tm.le_sz},{"BootKC-rw",kc_rw,km.rw_sz},{"BootKC-le",kc_le,km.le_sz},{"BootArgs",ba_pa,0x4000ULL},{"SEPFW",sep_stage,0x400000ULL},
+        {"TXM-rw",txm_rw,tm.rw_sz},{"TXM-le",txm_le,tm.le_sz},{"BootKC-rw",kc_rw,km.rw_sz},{"BootKC-le",kc_le,km.le_sz},{"BootArgs",ba_pa,0x4000ULL},{"SEPFW",sep_stage,VPHONE_SEP_STAGE_SZ},
         {"TXM-entry",tm.entry_va,0},{"TXM-virt",tm.virt_base,0},{"BootKC-entry",km.entry_va,0},{"BootKC-virt",km.virt_base,0},{"slide",0,0},
         {"CL4-rx",~0ULL,0},{"CL4-ro",~0ULL,0},{"CL4-rw",~0ULL,0},{"CL4-le",~0ULL,0},{"CL4-dummypage",~0ULL,0},{"CL4-entry",~0ULL,0},{"CL4-virt",~0ULL,0},
         {"AuxKC-ro",~0ULL,0},{"AuxKC-rx",~0ULL,0},{"AuxKC-rw",~0ULL,0},{"AuxKC-le",~0ULL,0}};
     for (size_t i = 0; i < sizeof(mr)/sizeof(mr[0]); i++) vphone_dt_set_range(mmap_n, mr[i].n, mr[i].a, mr[i].b);
     if (km.rs_sz) vphone_dt_set_range(mmap_n, "BootKC-rs", kc_rs, km.rs_sz);
     if (!vphone_hv_g_boot_disk) vphone_dt_set_range(mmap_n, "RAMDisk", rd_pa, rd_sz_raw); else vphone_dt_remove_prop(mmap_n, "RAMDisk");
+    if (vphone_hv_g_preload_sep_fw && sflag) {
+        char sep_fw[1024];
+        snprintf(sep_fw, sizeof(sep_fw), "%s/sep-firmware.img4", vphone_hv_g_fw_dir);
+        vphone_sep_preload_firmware(root, sep_fw, vphone_hv_g_ram + (sep_stage - db), sep_stage, VPHONE_SEP_STAGE_SZ);
+    }
     size_t dt_need = vphone_dt_serialize(root, NULL);
     if (dt_need > dt_slot || !vphone_hv_valid_dram(dt_pa, dt_need)) {
         vphone_dt_free(root);

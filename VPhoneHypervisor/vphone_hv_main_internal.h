@@ -118,7 +118,8 @@ extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dr
 extern int vphone_hv_g_wd_sec, vphone_hv_g_net_fd, vphone_hv_g_gdb_port;
 extern bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci, vphone_hv_g_use_pg, vphone_hv_g_sepos_preboot, vphone_hv_g_verbose,
             vphone_hv_g_disk_explicit, vphone_hv_g_headless, vphone_hv_g_enable_stdin_rx, vphone_hv_g_close_net_fd, vphone_hv_g_disable_balloon,
-            vphone_hv_g_disable_keyboard, vphone_hv_g_ac_power_only, vphone_hv_g_snap_restoring, vphone_hv_g_no_aot_cache;
+            vphone_hv_g_disable_keyboard, vphone_hv_g_ac_power_only, vphone_hv_g_snap_restoring, vphone_hv_g_no_aot_cache,
+            vphone_hv_g_preload_sep_fw;
 extern bool vphone_hv_g_aot_cache_hit;
 extern bool vphone_hv_g_nvram_saved; /* the kernel was given the banks in nvram.bin */
 extern uint64_t vphone_hv_g_t_boot_start, vphone_hv_g_t_fw_loaded;

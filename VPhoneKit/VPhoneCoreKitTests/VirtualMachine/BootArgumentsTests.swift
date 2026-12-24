@@ -52,10 +52,10 @@ struct BootArgumentsTests {
 
     // MARK: - A direct boot of a machine
 
-    /// A machine restored with `versions` (userland, cloudOS); nil records none.
-    private func bootArguments(
-        guest: VPhoneGuestDevice = .iPhone17_3, versions: (String, String)?, isDFU: Bool = false,
-    ) throws -> String? {
+    /// Asks the planner about a machine restored with `versions` (userland, cloudOS); nil records none.
+    private func planned<Answer>(
+        guest: VPhoneGuestDevice = .iPhone17_3, versions: (String, String)?, _ answer: (VPhoneBundle) -> Answer,
+    ) throws -> Answer {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -70,7 +70,13 @@ struct BootArgumentsTests {
                 ios: .init(version: versions.0, build: "A"), cloudOS: .init(version: versions.1, build: "B"),
             ).write(toBundle: bundle)
         }
-        return VPhoneHypervisorBootPlanner.bootArguments(for: bundle, isDFU: isDFU)
+        return answer(bundle)
+    }
+
+    private func bootArguments(
+        guest: VPhoneGuestDevice = .iPhone17_3, versions: (String, String)?, isDFU: Bool = false,
+    ) throws -> String? {
+        try planned(guest: guest, versions: versions) { VPhoneHypervisorBootPlanner.bootArguments(for: $0, isDFU: isDFU) }
     }
 
     @Test func `a direct boot carries what the restored versions need`() throws {
@@ -83,5 +89,23 @@ struct BootArgumentsTests {
         #expect(try bootArguments(versions: ("27.0", "26.4")) == nil)
         #expect(try bootArguments(versions: nil) == nil)
         #expect(try bootArguments(versions: ("18.6.2", "26.1"), isDFU: true) == nil)
+    }
+
+    // MARK: - SEP firmware
+
+    @Test(arguments: [
+        ("16.0", true), ("16.6.1", true), ("17.0", true), ("17.7", true),
+        ("15.8", false), ("18.0", false), ("18.6.2", false), ("18.7.2", false), ("26.4", false), ("27.3", false), ("x", false),
+    ])
+    func `only iOS 16 and 17 find the SEP firmware in memory`(_ version: String, _ preloads: Bool) throws {
+        let answer = try planned(versions: (version, "26.1")) {
+            VPhoneHypervisorBootPlanner.preloadsSEPFirmware(for: $0, isDFU: false)
+        }
+        #expect(answer == preloads)
+    }
+
+    @Test func `DFU and a machine without a recorded version keep loading it themselves`() throws {
+        #expect(try !planned(versions: ("17.7", "26.1")) { VPhoneHypervisorBootPlanner.preloadsSEPFirmware(for: $0, isDFU: true) })
+        #expect(try !planned(versions: nil) { VPhoneHypervisorBootPlanner.preloadsSEPFirmware(for: $0, isDFU: false) })
     }
 }

@@ -297,6 +297,7 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     vphone_hv_g_disable_balloon = cfg->disable_balloon;
     vphone_hv_g_disable_keyboard = cfg->disable_keyboard;
     vphone_hv_g_ac_power_only = cfg->ac_power_only;
+    vphone_hv_g_preload_sep_fw = cfg->preload_sep_firmware;
     vphone_hv_g_wd_sec = 0;
     if (vphone_hv_g_fw_dir && vphone_hv_g_fw_dir[0]) session_load_optional_bmh(vphone_hv_g_fw_dir);
 

@@ -36,7 +36,8 @@ int vphone_hv_g_wd_sec = 14, vphone_hv_g_net_fd = -1, vphone_hv_g_gdb_port = -1;
 mach_port_t vphone_hv_g_ram_entry = MACH_PORT_NULL;
 bool vphone_hv_g_boot_disk = false, vphone_hv_g_dfu_mode = false, vphone_hv_g_use_pci = true, vphone_hv_g_use_pg = true, vphone_hv_g_sepos_preboot = false, vphone_hv_g_verbose = false,
      vphone_hv_g_disk_explicit = false, vphone_hv_g_headless = false, vphone_hv_g_enable_stdin_rx = false, vphone_hv_g_close_net_fd = false, vphone_hv_g_disable_balloon = false,
-     vphone_hv_g_disable_keyboard = false, vphone_hv_g_ac_power_only = false, vphone_hv_g_snap_restoring = false, vphone_hv_g_no_aot_cache = false;
+     vphone_hv_g_disable_keyboard = false, vphone_hv_g_ac_power_only = false, vphone_hv_g_snap_restoring = false, vphone_hv_g_no_aot_cache = false,
+     vphone_hv_g_preload_sep_fw = false;
 bool vphone_hv_g_aot_cache_hit = false;
 bool vphone_hv_g_nvram_saved = false;
 uint64_t vphone_hv_g_t_boot_start = 0ULL, vphone_hv_g_t_fw_loaded = 0ULL;
@@ -255,6 +256,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_disable_keyboard = false;
     vphone_hv_g_ac_power_only = false;
     vphone_hv_g_no_aot_cache = false;
+    vphone_hv_g_preload_sep_fw = false;
     vphone_hv_g_aot_cache_hit = false;
     vphone_hv_g_nvram_saved = false;
     vphone_hv_g_t_boot_start = 0ULL;

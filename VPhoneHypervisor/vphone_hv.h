@@ -203,6 +203,13 @@ size_t            vphone_dt_serialize(const vphone_dt_node_t *root, uint8_t *out
  * the util disk. */
 bool vphone_nvram_prepare_boot(vphone_dt_node_t *root, const char *path);
 
+/* ---------- SEP firmware of a boot without iBoot (vphone_hv_sep.c) ---------- */
+/* Hand the kernel the SEP firmware already in memory, as iBoot does: copy the IMG4 at `path` to `stage`, the
+ * reserved memory at `stage_pa`, and tell it through SEPFW in the memory map and sepfw-loaded on the sep node.
+ * False leaves the device tree and the memory alone, and the guest loads the firmware itself. */
+bool vphone_sep_preload_firmware(vphone_dt_node_t *root, const char *path, uint8_t *stage, uint64_t stage_pa,
+                                 size_t stage_len);
+
 /* ---------- Track 3B: O(1) Dirty-VA Incremental Shadow TTBR0 (vphone_hv_shadow.c) ---------- */
 #define VPHONE_SHADOW_ARENA_SZ  (256ULL * 1024 * 1024)
 #define VPHONE_SHADOW_PAGES     (VPHONE_SHADOW_ARENA_SZ / VPHONE_PAGE_SZ)

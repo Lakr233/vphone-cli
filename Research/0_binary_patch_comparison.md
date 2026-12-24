@@ -2138,7 +2138,7 @@ Apple's ROM and this patch. See `Firmware/openavb_boot_rom.md`.
 | 4   | Rootfs bypass (5 patches)           | Allow edited rootfs loading                                                                                        |    Y    |  Y  |  Y  |
 | 5   | Panic bypass                        | NOP `cbnz` after `mov w8,#0x328` check                                                                             |    Y    |  Y  |  Y  |
 
-A direct boot (`vphone-hv`, since 3.0) runs neither iBEC nor LLB: it takes the version arguments of row 3 (`if_attach_nx=0x3`, `ool_port_array_enforced=0`) from the same rule, `VPhoneHypervisorBootPlanner.compatibilityBootArguments`, by the versions in the machine's `restore-info.json`, and appends them to its own line `rd=disk0s1 serial=3 debug=0x14e -v keepsyms=1`.
+A direct boot (`vphone-hv`, since 3.0) runs neither iBEC nor LLB: it takes the version arguments of row 3 (`if_attach_nx=0x3`, `ool_port_array_enforced=0`) from the same rule, `VPhoneHypervisorBootPlanner.compatibilityBootArguments`, by the versions in the machine's `restore-info.json`, and appends them to its own line `rd=disk0s1 serial=3 debug=0x14e -v keepsyms=1`. For iOS 16 and 17 it also puts the SEP firmware into memory, as iBoot does; no binary is patched for that (`Research/Firmware/sep_firmware_direct_boot.md`).
 
 ### TXM
 

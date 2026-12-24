@@ -57,7 +57,9 @@ The image is 147576 bytes and builds byte for byte the same from a fresh clone
 Nothing vphone patches. Apple's AVPSEPBooter was never patched either, and
 `fw patch` has no SEP ROM component. The SEP firmware itself
 (`sep-firmware.vphone600.RELEASE.im4p`, sent as `RestoreSEP` during a restore
-and loaded by iBoot at boot, `sepfw-load-at-boot = 1`) stays as it was.
+and loaded by iBoot at boot, `sepfw-load-at-boot = 1`) stays as it was. Who loads
+it when a guest boots without iBoot, since 3.0:
+[the SEP firmware in a direct boot](sep_firmware_direct_boot.md).
 
 - **Mailbox.** OpenSEP serves the same mailbox protocol as AVPSEPBooter: the
   startup events (`0xd2`), the session opcodes the AP's ROM and iBoot send,

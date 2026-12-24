@@ -503,6 +503,13 @@ public enum VPhoneHypervisorBootPlanner {
         return FileManager.default.isReadableFile(atPath: fallback.path) ? fallback : nil
     }
 
+    /// `26.4.0` and `26.4` are one release.
+    private static func release(_ version: String?) -> [Int] {
+        var numbers = (version ?? "").split(separator: ".").map { Int($0) ?? -1 }
+        while numbers.last == 0 { numbers.removeLast() }
+        return numbers
+    }
+
     // MARK: - Boot Arguments
 
     /// Kernel arguments a guest needs because its userland is not the release
@@ -518,12 +525,6 @@ public enum VPhoneHypervisorBootPlanner {
     ///   is the default of the XR kernel. Its communications services send
     ///   descriptors the cloudOS default rejects.
     public static func compatibilityBootArguments(for guest: VPhoneGuestDevice, iOS: String?, cloudOS: String?) -> String {
-        /// `26.4.0` and `26.4` are one release.
-        func release(_ version: String?) -> [Int] {
-            var numbers = (version ?? "").split(separator: ".").map { Int($0) ?? -1 }
-            while numbers.last == 0 { numbers.removeLast() }
-            return numbers
-        }
         if let major = release(iOS).first, (16 ... 18).contains(major) {
             return "if_attach_nx=0x3"
         }
@@ -547,6 +548,19 @@ public enum VPhoneHypervisorBootPlanner {
             for: bundle.manifest.guestDevice, iOS: restored.ios.version, cloudOS: restored.cloudOS.version,
         )
         return arguments.isEmpty ? nil : arguments
+    }
+
+    // MARK: - SEP Firmware
+
+    /// Whether a direct boot of `bundle` hands the kernel the SEP firmware in
+    /// memory, as iBoot does. Every other guest loads it itself, with `seputil`.
+    ///
+    /// The `seputil` of iOS 16 and 17 cannot: its request has one number fewer
+    /// than the cloudOS kernel takes, and launchd stops the guest when it fails.
+    /// False for DFU, where iBoot does it, and when no version is recorded.
+    public static func preloadsSEPFirmware(for bundle: VPhoneBundle, isDFU: Bool) -> Bool {
+        guard !isDFU, let major = release(VPhoneRestoreInfo.load(fromBundle: bundle)?.ios.version).first else { return false }
+        return (16 ... 17).contains(major)
     }
 
     // MARK: - Preboot Staging

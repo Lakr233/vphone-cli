@@ -101,6 +101,36 @@ uint8_t *vphone_sep_int_wrap_im4p_as_img4(const char *path, size_t *out_len) {
     return out;
 }
 
+bool vphone_sep_preload_firmware(vphone_dt_node_t *root, const char *path, uint8_t *stage, uint64_t stage_pa,
+                                 size_t stage_len) {
+    vphone_dt_node_t *map = vphone_dt_find(vphone_dt_find(root, "chosen"), "memory-map");
+    vphone_dt_node_t *sep = vphone_dt_find(vphone_dt_find(root, "arm-io"), "sep");
+    size_t n = 0, vo = 0, vl = 0, t0o = 0, t0l = 0;
+    uint8_t tag = 0, t0 = 0;
+    uint8_t *img = vphone_sep_int_read_bin(path, &n);
+    const char *why = NULL;
+    if (!img) why = "it cannot be read";
+    else if (!der_peek(img, n, 0, &tag, &vo, &vl) || tag != 0x30 || !der_peek(img, n, vo, &t0, &t0o, &t0l) ||
+             t0 != 0x16 || t0l != 4 || memcmp(img + t0o, "IMG4", 4) != 0) why = "it is not an IMG4";
+    else if (VPHONE_ALIGN16K(n) > stage_len) why = "it is larger than the memory reserved for it";
+    else if (!map || !sep) why = "the device tree has no place for it";
+    if (why) {
+        fprintf(stderr, "[SEP] firmware not preloaded: %s\n", why);
+        free(img);
+        return false;
+    }
+    /* The kernel frees whole pages of the range when the SEP is up, so the range ends on one. */
+    size_t len = (size_t)VPHONE_ALIGN16K(n);
+    const uint32_t loaded = 1U;
+    memcpy(stage, img, n);
+    memset(stage + n, 0, len - n);
+    free(img);
+    vphone_dt_set_range(map, "SEPFW", stage_pa, len);
+    vphone_dt_set_prop(sep, "sepfw-loaded", &loaded, sizeof(loaded));
+    fprintf(stderr, "[SEP] firmware preloaded: %zu bytes at 0x%llx\n", n, (unsigned long long)stage_pa);
+    return true;
+}
+
 struct vphone_sep {
     sep_shm_t *shm;
     uint8_t *ap_ram;
