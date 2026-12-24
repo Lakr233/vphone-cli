@@ -552,18 +552,29 @@ class VPhoneVirtualMachineWindowController: NSObject, NSWindowDelegate {
     ) {
         guard let container = displayContainer, force || container.orientation != orientation else { return }
         container.finishReveal()
-        setMinimumContentSize(for: orientation, on: window)
+        // Of a turn that is still drawn counts where it ends, not the window on
+        // the way there.
+        let drawn = window.contentRect(forFrameRect: window.frame)
+        var current = container.turnFrame.map { window.contentRect(forFrameRect: $0) } ?? drawn
+        if let minimum = minimumContentSize(for: orientation) {
+            // Turned as well, it leaves a window that is large enough as it is.
+            // Making the window wider before the turn would move its center.
+            window.contentMinSize = minimum
+            let missing = max(minimum.width, minimum.height) / max(current.width, current.height, 1) - 1
+            if missing > 0 {
+                current = current.insetBy(dx: -current.width * missing / 2, dy: -current.height * missing / 2)
+            }
+        }
         window.contentAspectRatio = orientation.displayedSize(panel: panelSize)
         var frame: NSRect?
         if !window.styleMask.contains(.fullScreen) {
-            let current = window.contentRect(forFrameRect: window.frame)
             let shown = orientation.displayedSize(panel: panelSize)
             let wanted = screenScale.map {
                 current.insetBy(dx: (current.width - shown.width * $0) / 2, dy: (current.height - shown.height * $0) / 2)
             }
             let visible = window.screen.map { window.contentRect(forFrameRect: $0.visibleFrame) } ?? .zero
             let target = orientation.contentRect(from: wanted ?? current, panel: panelSize, within: visible)
-            if target != current {
+            if target != drawn {
                 frame = window.frameRect(forContentRect: target)
             }
         }

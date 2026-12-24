@@ -779,7 +779,7 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
     if (!g_snap_loaded || cpu_id >= VPHONE_MAX_AP_CPUS) return -1;
     if (!g_snap_loaded->vcpus[cpu_id].active) return -1;
     cpu->gxf = g_snap_loaded->gxf[cpu_id];
-    vphone_hv_gxf_after_load(&cpu->gxf);
+    vphone_hv_gxf_after_load(&cpu->gxf, &g_snap_loaded->vctx, g_snap_loaded->vcpus[cpu_id].pc);
     cpu->genter_cnt = 1ULL;
     cpu->pending_op = g_snap_loaded->pending_op[cpu_id];
     cpu->pending_x0 = g_snap_loaded->pending_x0[cpu_id];

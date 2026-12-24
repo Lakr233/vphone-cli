@@ -114,7 +114,7 @@ struct MachineTemplatesTests {
         #expect(fd >= 0)
         defer { close(fd) }
 
-        #expect(throws: VPhoneBundleActivityError.running(name: "src", pids: [getpid()])) {
+        expectHeldByThisProcess("src") {
             try VPhoneMachineTemplates.adopt(machineNamed: "src", in: fixture.library, record: record())
         }
         #expect(exists(source.url))
@@ -317,6 +317,8 @@ struct MachineTemplatesTests {
         try makeMachine("src", in: fixture)
         let template = try VPhoneMachineTemplates.adopt(machineNamed: "src", in: fixture.library, record: record())
         let templateConfig = try Data(contentsOf: template.url.appendingPathComponent("config.plist"))
+        let nvram = NVRAMFixture.file(first: "a=1", second: "a=2")
+        try nvram.write(to: template.url.appendingPathComponent("nvram.bin"))
 
         let clone = try VPhoneMachineTemplates.cloneMachine(from: template, to: "phone-a", in: fixture.library)
         #expect(clone.url == fixture.library.url(forName: "phone-a"))
@@ -330,10 +332,13 @@ struct MachineTemplatesTests {
         // The mDNS name derived from the machine the template came from follows to the clone.
         #expect(clone.manifest.networkConfig.localHostName == VPhoneNetworking.localHostName(forVMName: "phone-a"))
         // The state files made by the restore are the template's.
-        for name in ["Disk.img", "SEPStorage", "nvram.bin"] {
+        for name in ["Disk.img", "SEPStorage"] {
             #expect(try Data(contentsOf: clone.url.appendingPathComponent(name))
                 == Data(contentsOf: template.url.appendingPathComponent(name)), "\(name)")
         }
+        // So is the boot firmware, but not what the template's guest saved in the NVRAM.
+        #expect(try Data(contentsOf: clone.url.appendingPathComponent("nvram.bin")) == NVRAMFixture.file(first: nil, second: nil))
+        #expect(try Data(contentsOf: template.url.appendingPathComponent("nvram.bin")) == nvram)
 
         // What `vm create --template` sets afterwards, through `vm config`'s path.
         let configured = try VPhoneBundleOperations.updateConfig(
@@ -382,7 +387,7 @@ struct MachineTemplatesTests {
         #expect(fd >= 0)
         defer { close(fd) }
 
-        #expect(throws: VPhoneBundleActivityError.running(name: template.identifier, pids: [getpid()])) {
+        expectHeldByThisProcess(template.identifier) {
             try VPhoneMachineTemplates.cloneMachine(from: template, to: "phone", in: fixture.library)
         }
         #expect(!exists(fixture.library.url(forName: "phone")))
@@ -618,6 +623,29 @@ struct MachineTemplatesTests {
         #expect(VPhoneMachineTemplates.templates(builtFrom: sources, device: "iPad16,1", in: fixture.library).isEmpty)
         let elsewhere = VPhoneMachineTemplateSources(iPhone: "https://example.invalid/a.ipsw", cloudOS: "https://example.invalid/other")
         #expect(VPhoneMachineTemplates.templates(builtFrom: elsewhere, in: fixture.library).isEmpty)
+    }
+
+    @Test func `a template may turn up when one of the device exists or one is being built`() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanUp() }
+        func mayFind(_ device: String?) -> Bool {
+            VPhoneMachineTemplates.mayFindTemplate(for: device, in: fixture.library)
+        }
+        #expect(!mayFind(nil))
+
+        let key = MachineTemplateKeyTests.key()
+        let lock = try VPhoneMachineTemplates.lock(key.identifier, in: fixture.library, wait: false)
+        _ = try VPhoneMachineTemplates.beginBuild(key, in: fixture.library)
+        // Whatever it builds: its device is known only with its key.
+        #expect(mayFind("iPad16,1"))
+        // A failed build that was left behind is none.
+        lock.release()
+        #expect(!mayFind("iPhone17,3"))
+
+        try makeMachine("one", in: fixture)
+        try VPhoneMachineTemplates.adopt(machineNamed: "one", in: fixture.library, record: record(MachineTemplateKeyTests.key(disk: 128)))
+        #expect(mayFind("iPhone17,3") && mayFind(nil))
+        #expect(!mayFind("iPad16,1"))
     }
 
     @Test func `builds come from the IPSWs first, then from a template with the same sources, and never from a download`() throws {

@@ -55,9 +55,9 @@ enum InputMethod: String, GuestMethod {
                        .optional("hold", .number, "Seconds to hold at the first point before moving, 0 to 60", default: 0.5, min: 0, max: 60),
                        .optional("steps", .integer, "Touch moves in total; at least one per segment, at most 2000", default: 20, min: 1, max: 2000),
                        summary: "Press at the first point and drag through the given points, as when moving an icon.", result: [.required("count", .integer), .required("points", .integer)])
-        case .inputTouchSequence: MethodSpec(.required("events", .array, "1 to 10000 objects with phase (down, move or up), x, y and optional delay_ms (0 to 60000)"),
+        case .inputTouchSequence: MethodSpec(.required("events", .array, "1 to 10000 objects with phase (down, move or up), x, y and optional delay_ms (0 to 60000), waited after the event"),
                                                   .optional("normalized", .boolean, "True reads x and y as 0 to 1 fractions of the screen; false reads screen points", default: true),
-                                                  summary: "Play a scripted multi-event touch sequence for custom gestures.", result: [.required("duration_ms", .integer),
+                                                  summary: "Play a scripted multi-event touch sequence for custom gestures. A tap needs its delay_ms on the down event.", result: [.required("duration_ms", .integer),
                                                       .required("events", .integer),
                                                       .required("finger_down", .boolean),
                                                       .required("normalized", .boolean)])

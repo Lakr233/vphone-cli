@@ -5,9 +5,6 @@
 
 #include <pthread.h>
 
-#define VZ_AUX_STORAGE_MAGIC       0x271dad97feb3d5a5ULL
-#define VZ_AUX_STORAGE_DATA_OFFSET 0x4000ULL
-
 typedef struct {
     int fd;
     bool read_only;

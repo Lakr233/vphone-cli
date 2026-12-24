@@ -53,8 +53,8 @@ digitizer events through the main touchscreen service (Digitizer page 13,
 usage 4) and drops them when there is none, and a vphone-hv guest has none
 (`device.input_devices` lists the gyroscope, accelerometer, consumer and
 telephony services and the virtio mouse, nothing on page 13). So vphoned
-registers a placeholder HID touchscreen at startup on iOS, iPadOS and visionOS
-when none exists (`vp_touchscreen_start`,
+registers a placeholder HID touchscreen at startup on iOS, iPadOS, watchOS,
+visionOS and HomeView when none exists (`vp_touchscreen_start`,
 `VPhoneDaemon/Native/vphoned_touchscreen.m`), the same device the iOS 16.6 lab
 registers; it sends no reports of its own. `GuestRuntimePlatform.registersTouchscreen`
 holds the choice per family.
@@ -75,10 +75,19 @@ four fingers per report. Each finger had an index, in range, touch, and absolute
 X and Y from 0 to 32767 over the whole panel. It had no field for rotation, scale
 or screen edges, and every guest family got it.
 
-Under vphone-hv, Apple Watch and HomeView guests still have no touchscreen.
-vphoned advertises `touch` there as well, so the window sends it their clicks,
-but nothing in the guest routes them. This is from reading the code; it was not
-checked on a guest. Apple TV and HomePod guests are driven by buttons.
+An Apple Watch guest and a HomeView guest get the same placeholder. In 2.x their
+USB touchscreen was driven by the dext `com.apple.AppleUserHIDDrivers`, for which
+their presets set `supports-driverkit` (`devicetree-cfw-watch_driverkit`,
+`devicetree-cfw-homeview_touch`). On iOS the same dext takes an `IOHIDUserDevice`
+(`hardware_keyboard.md`); on watchOS and HomeView this is from reading and still
+needs a guest.
+
+A HomeView guest runs the tvOS agent, where icli refuses every point input, so
+its one-finger `input.touch` with normalized coordinates takes vphoned's own
+injection (`vp_hid_touch_edge` without an edge). `input.tap`, `input.swipe` and
+`input.touch_sequence` stay refused there.
+
+Apple TV and HomePod guests get no touchscreen; they are driven by buttons.
 
 A guest that predates `touch2` advertises no `touch2` capability
 (`VPhoneGuestControl.supportsMultiTouch`), so pinch degrades to a single-finger

@@ -149,6 +149,14 @@ public final class FirmwarePipeline {
 
     public private(set) var notApplicablePatches: Set<String> = []
 
+    /// Selected kernel patches that are not in the kernelcache this run patched:
+    /// they found no place, or are not meant for that kernel. Patching the same
+    /// kernelcache again does not add them.
+    public private(set) var unplacedPatches: Set<String> = []
+
+    /// What the patchers of the last component found already changed.
+    private var patchesInPlace: Set<String> = []
+
     // MARK: - Init
 
     public init(
@@ -312,16 +320,7 @@ public final class FirmwarePipeline {
     /// cloudOS version, not the iOS base. Returns whether any patch applied.
     @discardableResult
     public func patchKernelcacheFile(at url: URL, iOSBase: VPhoneVersion?, cloudOS: VPhoneVersion?) throws -> Bool {
-        baseProductVersion = iOSBase
-        cloudOSProductVersion = cloudOS
-        let plan = try resolvePlan(iOSBase: iOSBase, cloudOS: cloudOS)
-        resolvedPlan = plan
-        notApplicablePatches = []
-        if plan?.isEnabled("kernel-boot-arm64e_x1") ?? false,
-           !readGuestDevice(vmDirectory).hasArm64eX1Userland
-        {
-            notApplicablePatches.insert("kernel-boot-arm64e_x1")
-        }
+        let plan = try resolveKernelPlan(iOSBase: iOSBase, cloudOS: cloudOS)
         let gate = plan.map {
             VPhonePatchGate(
                 declared: Set($0.declarations.map(\.identifier)),
@@ -347,9 +346,39 @@ public final class FirmwarePipeline {
             patcherFactories: kernel.patcherFactories,
             expectsPatches: expectsPatches(for: "kernelcache", plan: plan),
         )
+        noteUnplacedPatches(component: "kernelcache", records: records, plan: plan)
         guard !records.isEmpty else { return false }
         try loader.save(patched, to: url)
         return true
+    }
+
+    /// The plan ``patchKernelcacheFile(at:iOSBase:cloudOS:)`` patches by, with
+    /// the kernel patch this guest has no use for in ``notApplicablePatches``.
+    @discardableResult
+    public func resolveKernelPlan(iOSBase: VPhoneVersion?, cloudOS: VPhoneVersion?) throws -> VPhonePatchPlan? {
+        baseProductVersion = iOSBase
+        cloudOSProductVersion = cloudOS
+        let plan = try resolvePlan(iOSBase: iOSBase, cloudOS: cloudOS)
+        resolvedPlan = plan
+        notApplicablePatches = []
+        if plan?.isEnabled("kernel-boot-arm64e_x1") ?? false,
+           !readGuestDevice(vmDirectory).hasArm64eX1Userland
+        {
+            notApplicablePatches.insert("kernel-boot-arm64e_x1")
+        }
+        return plan
+    }
+
+    /// The kernel patches live once the kernelcache patched by that plan boots,
+    /// for the receipt. A patch without a use here must stay out: the plan
+    /// leaves it out too, so `fw patches` would show it as pending for good.
+    ///
+    /// - Parameter mixed: whether the VM boots a kernelcache mix. It does so
+    ///   whatever the selection says, and no other VM has that patch.
+    public func liveKernelPatches(mixed: Bool) -> Set<String> {
+        let live = (resolvedPlan?.enabled ?? []).subtracting(notApplicablePatches).subtracting(unplacedPatches)
+        let mix: Set = [FirmwareResearchBoardPatchSet.kernelMix]
+        return mixed ? live.union(mix) : live.subtracting(mix)
     }
 
     /// Patch every component in order, against the files under `restoreDir` and the
@@ -442,6 +471,7 @@ public final class FirmwarePipeline {
                 discardStash(for: fileURL)
                 throw staleFirmwareError(component: component.name, underlying: error)
             }
+            noteUnplacedPatches(component: component.name, records: componentRecords, plan: plan)
 
             if let replacementRecord {
                 // Already in place; the patchers' result, if any, is saved into it.
@@ -489,10 +519,14 @@ public final class FirmwarePipeline {
     ) throws -> (Data, [PatchRecord]) {
         var currentData = rawData
         var componentRecords: [PatchRecord] = []
+        patchesInPlace = []
 
         for makePatcher in patcherFactories {
             let patcher = try makePatcher(currentData, verbose)
             let records = try patcher.findAll()
+            if let kernel = patcher as? KernelPatcherBase {
+                patchesInPlace.formUnion(kernel.patchesInPlace)
+            }
 
             guard !records.isEmpty else {
                 // A patcher that found nothing is a failure — unless the preset
@@ -513,6 +547,38 @@ public final class FirmwarePipeline {
         }
 
         return (currentData, componentRecords)
+    }
+
+    /// Find and name the selected kernel patches that are not in the kernelcache.
+    ///
+    /// Only the kernelcache: its patchers go on without a patch that finds no
+    /// place, and leave one line about it in the detailed log. Not marked as a
+    /// warning: it would come back with every update on such a kernel, and the
+    /// guest boots.
+    ///
+    /// `kernel-boot-shared_region_size` is not tried on a cloudOS 27 kernel, which
+    /// has the wider region itself. It still counts as placed there: by its name in
+    /// the receipt `cfw install` knows that the kernel maps a cache over 6 GiB, and
+    /// so do 3.3.0 to 3.3.2.
+    func noteUnplacedPatches(component: String, records: [PatchRecord], plan: VPhonePatchPlan?) {
+        guard component == VPhoneFirmwareComponent.kernelcache.rawValue, let plan else { return }
+        var placed = patchesInPlace
+        if let major = cloudOSProductVersion?.major, major >= 27 {
+            placed.insert("kernel-boot-shared_region_size")
+        }
+        let unplaced = plan.declarations.filter { declaration in
+            declaration.target == .firmware(.kernelcache)
+                // The mix is the kernelcache itself, not a change in it.
+                && declaration.identifier != FirmwareResearchBoardPatchSet.kernelMix
+                && plan.isEnabled(declaration.identifier)
+                && !notApplicablePatches.contains(declaration.identifier)
+                && !placed.contains(declaration.identifier)
+                && !records.contains { declaration.covers(recordIdentifier: $0.patchID) }
+        }
+        unplacedPatches = Set(unplaced.map(\.identifier))
+        guard !unplaced.isEmpty else { return }
+        print("[*] Selected, but not used on this kernelcache: "
+            + unplacedPatches.sorted().joined(separator: ", "))
     }
 
     // MARK: - Preset Resolution

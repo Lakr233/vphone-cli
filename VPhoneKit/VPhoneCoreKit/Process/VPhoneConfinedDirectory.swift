@@ -693,6 +693,13 @@ public final class VPhoneConfinedDirectory: Sendable {
         return try Self.removeEntry(in: parent.directory.descriptor, named: parent.leaf, device: device, path: relative)
     }
 
+    /// `removeItem` for one certain folder: anything else that has the name by
+    /// now, a symbolic link or another folder, is refused and left as it is.
+    public func removeFolder(_ relative: String, device: dev_t, inode: ino_t) throws {
+        let (directory, leaf) = try parent(of: relative)
+        _ = try Self.removeEntry(in: directory.descriptor, named: leaf, device: device, path: relative, inode: inode)
+    }
+
     // MARK: - Tree copy
 
     /// Copy the contents of `source` into a new folder `relative` (its parents
@@ -946,13 +953,23 @@ public final class VPhoneConfinedDirectory: Sendable {
         }
     }
 
-    private static func removeEntry(in parent: Int32, named name: String, device: dev_t, path: String) throws -> UInt64 {
+    private static func removeEntry(
+        in parent: Int32,
+        named name: String,
+        device: dev_t,
+        path: String,
+        inode: ino_t? = nil,
+    ) throws -> UInt64 {
         var metadata = stat()
         guard fstatat(parent, name, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
             if errno == ENOENT {
                 return 0
             }
             throw VPhoneConfinedDirectoryError.from(errno, path)
+        }
+        // The folder opened below is compared with this one.
+        if let inode, metadata.st_ino != inode || metadata.st_mode & S_IFMT != S_IFDIR {
+            throw VPhoneConfinedDirectoryError.changedDuringOpen(path)
         }
         let allocated = metadata.st_nlink <= 1 ? UInt64(max(metadata.st_blocks, 0)) * 512 : 0
         guard metadata.st_mode & S_IFMT == S_IFDIR else {

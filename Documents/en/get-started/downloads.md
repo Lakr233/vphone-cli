@@ -19,7 +19,7 @@ To open a version that is not notarized, open it once, then go to **System Setti
 
 | Series | Notarized | Not Notarized |
 | --- | --- | --- |
-| 3.3 | 3.3.0, 3.3.1, 3.3.2 | — |
+| 3.3 | 3.3.0, 3.3.1, 3.3.2 | 3.3.3 |
 | 3.2 | 3.2.0 | 3.2.2 |
 | 3.1 | 3.1.1 | 3.1.0 |
 | 3.0 | 3.0.0, 3.0.1 | — |
@@ -93,7 +93,7 @@ From 3.0, Launchpad accepts only a `VPhone.bundle` from its own series. Launchpa
 After you replace Launchpad with one of a newer series, your machines and their data are still there, but Launchpad does not start them: each is bound to a `VPhone.bundle` of the old series.
 
 1. In **Core Bundle**, install the new `VPhone.bundle`.
-2. In **Machines**, select the stopped machines, one or several, and choose **Change Core Bundle…** in their menu.
+2. In **Machines**, select the stopped machines, one or several, and choose **Maintenance**, **Change Core Bundle…** in their menu.
 3. Pick the new version, leave **Update guest environment** on, and click **Apply**. Fixes inside the guest arrive only with this update.
 
 On the command line, for each stopped machine: `vphone-launchpad-cli vm set-bundle <name> <version> --update-environment`.

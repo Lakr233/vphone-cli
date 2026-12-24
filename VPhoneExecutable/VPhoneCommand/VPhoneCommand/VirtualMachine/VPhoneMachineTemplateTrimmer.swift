@@ -107,7 +107,12 @@ enum VPhoneMachineTemplateTrimmer {
     /// root; unmounts and detaches on every way out.
     private static func withMountedSystemVolume<T>(_ disk: URL, _ body: (VPhoneConfinedDirectory) throws -> T) throws -> T {
         let work = try makeWorkDirectory()
-        defer { rmdir(work.appendingPathComponent("system").path); rmdir(work.path) }
+        VPhoneWorkFolderGuard.shared.made(work)
+        defer {
+            rmdir(work.appendingPathComponent("system").path)
+            rmdir(work.path)
+            VPhoneWorkFolderGuard.shared.cleanedUp()
+        }
         let mountPoint = work.appendingPathComponent("system")
         guard mkdir(mountPoint.path, 0o700) == 0 else {
             throw ValidationError("Cannot create \(mountPoint.path): \(String(cString: strerror(errno)))")
@@ -116,9 +121,11 @@ enum VPhoneMachineTemplateTrimmer {
         // `diskutil image attach` has no image-class key; it reads a headerless
         // `Disk.img` as a raw image by itself. A failed attach can still leave
         // a device, so its output is read before its exit status.
-        let attach = try VPhoneProcessRunner.runCapturing(
-            URL(fileURLWithPath: "/usr/sbin/diskutil"), ["image", "attach", "-noMount", disk.path],
-        )
+        let attach = try VPhoneWorkFolderGuard.shared.attaching(disk) {
+            try VPhoneProcessRunner.runCapturing(
+                URL(fileURLWithPath: "/usr/sbin/diskutil"), ["image", "attach", "-noMount", disk.path],
+            )
+        }
         let attached = attach.stdout
         let disks = VPhoneGuestDiskLayout.attachedDisks(fromAttachOutput: attached)
         guard attach.succeeded, let whole = disks.wholeDisk, VPhoneGuestDiskLayout.isDeviceName(whole) else {
@@ -144,8 +151,9 @@ enum VPhoneMachineTemplateTrimmer {
         else {
             throw VPhoneSystemTrimError.layout("\(store) is not an APFS physical store")
         }
-        let list = try tool("/usr/sbin/diskutil", ["apfs", "list", "-plist", container])
-        let system = try VPhoneGuestDiskLayout.systemVolume(fromAPFSList: Data(list.utf8), container: container, physicalStore: store)
+        let system = try VPhoneGuestDiskLayout.systemVolume(ofContainer: container, physicalStore: store) {
+            try Data(tool("/usr/sbin/diskutil", ["apfs", "list", "-plist", container]).utf8)
+        }
 
         _ = try tool("/usr/sbin/diskutil", [
             "mount", "-mountOptions", "nosuid,nodev,noowners,nobrowse", "-mountPoint", mountPoint.path, system,

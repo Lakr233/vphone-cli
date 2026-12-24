@@ -10,6 +10,8 @@ trap '/bin/rm -rf "$temporary"' EXIT
     "$launchpad/VPhoneLaunchpad/IPSWCache/VPhoneLaunchpadIPSW.swift" \
     "$launchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift" \
     "$launchpad/VPhoneLaunchpad/Machines/VPhoneLaunchpadMachine.swift" \
+    "$launchpad/VPhoneLaunchpad/Command/VPhoneLaunchpadFailureReason.swift" \
+    "$launchpad/VPhoneLaunchpad/Command/VPhoneLaunchpadReceivedText.swift" \
     "$launchpad/VPhoneLaunchpad/Machines/VPhoneLaunchpadTemplates.swift" \
     "$launchpad/VPhoneLaunchpad/Machines/VPhoneLaunchpadCreationPlan.swift" \
     "$launchpad/VPhoneLaunchpad/Machines/VPhoneLaunchpadDiskUsage.swift" \

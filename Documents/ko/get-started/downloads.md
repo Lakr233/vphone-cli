@@ -19,7 +19,7 @@
 
 | 시리즈 | 공증됨 | 공증되지 않음 |
 | --- | --- | --- |
-| 3.3 | 3.3.0, 3.3.1, 3.3.2 | — |
+| 3.3 | 3.3.0, 3.3.1, 3.3.2 | 3.3.3 |
 | 3.2 | 3.2.0 | 3.2.2 |
 | 3.1 | 3.1.1 | 3.1.0 |
 | 3.0 | 3.0.0, 3.0.1 | — |
@@ -93,7 +93,7 @@ Launchpad와 같은 시리즈의 `VPhone.bundle`을 사용하세요. 시리즈�
 Launchpad를 새 시리즈로 교체해도 머신과 데이터는 그대로 남아 있습니다. 하지만 모든 머신이 이전 시리즈의 `VPhone.bundle`에 연결되어 있으므로 Launchpad가 바로 시작하지 않습니다.
 
 1. **Core Bundle**(코어 번들)에서 새 `VPhone.bundle`을 설치합니다.
-2. **Machines**(머신)에서 정지된 머신을 하나 이상 선택하고 메뉴에서 **Change Core Bundle…**(코어 번들 변경…)을 선택합니다.
+2. **Machines**(머신)에서 정지된 머신을 하나 이상 선택하고 메뉴의 **Maintenance**(유지 관리)에서 **Change Core Bundle…**(코어 번들 변경…)을 선택합니다.
 3. 새 버전을 고르고 **Update guest environment**(게스트 환경 업데이트)를 켜 둔 채 **Apply**(적용)를 클릭합니다. 게스트 내부의 수정 사항은 이 업데이트를 해야 반영됩니다.
 
 명령줄에서는 정지된 머신마다 `vphone-launchpad-cli vm set-bundle <name> <version> --update-environment`를 실행합니다.

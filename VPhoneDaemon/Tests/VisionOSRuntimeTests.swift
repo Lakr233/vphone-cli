@@ -25,13 +25,25 @@ struct VisionOSRuntimeTests {
             ("xrOS", true, true),
             ("visionOS", true, true),
             ("Apple TVOS", false, false),
-            ("Watch OS", false, false),
+            ("Watch OS", false, true),
             ("AudioOS", false, false),
             (nil, false, false),
         ] {
             precondition(
                 GuestRuntimePlatform.registersTouchscreen(productName: name, isVisionOS: isVisionOS) == registers,
                 "touchscreen for \(name ?? "no name"), visionOS \(isVisionOS)",
+            )
+        }
+        // HomeView shares its ProductName and its agent with Apple TV and HomePod.
+        for (machine, registers) in [
+            ("HomeAccessory17,1", true), ("HomeAccessory17,2", true),
+            ("AppleTV14,1", false), ("AudioAccessory5,1", false), ("", false),
+        ] {
+            let isHomeView = GuestRuntimePlatform.isHomeView(machine: machine)
+            precondition(isHomeView == registers, "HomeView classification of \(machine)")
+            precondition(
+                GuestRuntimePlatform.registersTouchscreen(productName: "Apple TVOS", isHomeView: isHomeView) == registers,
+                "touchscreen for \(machine)",
             )
         }
         let capabilities = Set(GuestRuntimePlatform.visionOSCapabilities)

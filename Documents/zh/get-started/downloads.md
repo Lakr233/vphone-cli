@@ -19,7 +19,7 @@
 
 | 系列 | 已公证 | 未公证 |
 | --- | --- | --- |
-| 3.3 | 3.3.0, 3.3.1, 3.3.2 | — |
+| 3.3 | 3.3.0, 3.3.1, 3.3.2 | 3.3.3 |
 | 3.2 | 3.2.0 | 3.2.2 |
 | 3.1 | 3.1.1 | 3.1.0 |
 | 3.0 | 3.0.0, 3.0.1 | — |
@@ -93,7 +93,7 @@
 换用新系列的 Launchpad 后，你的虚拟机和其中的数据都还在，但 Launchpad 不会启动它们，因为每台虚拟机仍绑定到旧系列的 `VPhone.bundle`。
 
 1. 在 **Core Bundle**（核心 Bundle）中安装新的 `VPhone.bundle`。
-2. 在 **Machines**（虚拟机）中选中一台或多台已停止的虚拟机，在菜单中选择 **Change Core Bundle…**（更改核心 Bundle…）。
+2. 在 **Machines**（虚拟机）中选中一台或多台已停止的虚拟机，在菜单的 **Maintenance**（维护）中选择 **Change Core Bundle…**（更改核心 Bundle…）。
 3. 选择新版本，保持 **Update guest environment**（更新客户机环境）打开，然后点击 **Apply**（应用）。客户机内部的修复只有通过这次更新才会生效。
 
 也可以在命令行中对每台已停止的虚拟机运行：`vphone-launchpad-cli vm set-bundle <name> <version> --update-environment`。

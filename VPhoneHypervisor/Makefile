@@ -20,7 +20,7 @@ BLKIO_SRCS := vphone_hv_blkio.c vphone_hv_blkio_read.c vphone_hv_blkio_send.c \
 LIB_C_SRCS := vphone_hv_main.c vphone_hv_boot.c vphone_hv_dfu.c vphone_hv_mmio.c \
               vphone_hv_simple_blk.c vphone_hv_avp_periph.c \
               vphone_hv_mmu.c vphone_hv_trap.c vphone_hv_vcpu.c vphone_hv_session.c \
-              vphone_hv_cli.c vphone_hv_fw.c vphone_hv_shadow.c vphone_hv_xlat.c vphone_hv_qos.c \
+              vphone_hv_cli.c vphone_hv_fw.c vphone_hv_nvram.c vphone_hv_shadow.c vphone_hv_xlat.c vphone_hv_qos.c \
               vphone_hv_pci.c vphone_hv_pci_vq.c vphone_hv_pci_snap.c \
               vphone_hv_pci_blk.c vphone_hv_pci_balloon.c \
               vphone_hv_pci_vsock.c vphone_hv_pci_net.c \
@@ -53,7 +53,7 @@ BLKIO_TESTS   := Tests/BlkioTests.c Tests/BlkioFakeServer.c
 BLKIO_TCFLAGS := -DBLKIO_TESTING -Wall -Wextra -Werror -O1 -g -std=c11 -fno-common $(ARCHFLAGS)
 BLKIO_TDEPS   := $(BLKIO_TESTS) Tests/BlkioFakeServer.h $(BLKIO_SRCS) $(HDRS)
 
-.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-tlbi-stub test-sep-mbox test-ram-entry test-code-copies test-nvram-bank test-qos test-blkio test-usb test-usb-ip blkbench bench
+.PHONY: all clean test-snapshot loc test-power-source test-shadow-tlbi test-owed-flush-model test-tlbi-stub test-saved-gfni test-sep-mbox test-ram-entry test-code-copies test-nvram-bank test-qos test-blkio test-usb test-usb-ip blkbench bench
 
 all: $(LIB) $(TARGET)
 
@@ -134,11 +134,24 @@ test-shadow-tlbi: $(LIB)
 		Tests/ShadowTLBITests.c $(LIB) $(LDFLAGS) -o $(OUT)/ShadowTLBITests
 	@$(OUT)/ShadowTLBITests
 
+# Several vCPUs with modelled TLBs run SPTM calls in forced and random orders over the real shadow and debt code; broken rules have to be caught.
+test-owed-flush-model: $(LIB)
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -O2 -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/OwedFlushModel.c $(LIB) $(LDFLAGS) -o $(OUT)/OwedFlushModel
+	@$(OUT)/OwedFlushModel
+
 test-tlbi-stub: $(LIB)
 	@mkdir -p $(OUT)
 	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
 		Tests/TLBIStubTests.c $(LIB) $(LDFLAGS) -o $(OUT)/TLBIStubTests
 	@$(OUT)/TLBIStubTests
+
+test-saved-gfni: $(LIB)
+	@mkdir -p $(OUT)
+	$(CC) -Wall -Wextra -Werror -fsanitize=address,undefined -g -std=c11 -fno-common $(ARCHFLAGS) \
+		Tests/SavedGfniTests.c $(LIB) $(LDFLAGS) -o $(OUT)/SavedGfniTests
+	@$(OUT)/SavedGfniTests
 
 test-sep-mbox: $(LIB)
 	@mkdir -p $(OUT)
@@ -209,9 +222,9 @@ test-usb-ip:
 
 clean:
 	rm -f $(LIB_OBJS) $(MAIN_OBJ) $(LIB) $(TARGET) $(BENCH) $(OUT)/vphone_hv_bench.o $(BLKBENCH) $(OUT)/vphone_hv_blkbench.o \
-	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/TLBIStubTests $(OUT)/SepMboxTests $(OUT)/RamEntryTests $(OUT)/CodeCopyTests $(OUT)/VsockCreditTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/GpuTaskTests $(OUT)/UsbTransportTests $(OUT)/UsbIpTests $(OUT)/UsbExportTests $(OUT)/UsbExportTests-tsan $(OUT)/snapshot_tests \
+	  $(OUT)/PowerSourceTests $(OUT)/ShadowTLBITests $(OUT)/OwedFlushModel $(OUT)/TLBIStubTests $(OUT)/SepMboxTests $(OUT)/RamEntryTests $(OUT)/CodeCopyTests $(OUT)/VsockCreditTests $(OUT)/NvramBankTests $(OUT)/QoSTests $(OUT)/GpuTaskTests $(OUT)/UsbTransportTests $(OUT)/UsbIpTests $(OUT)/UsbExportTests $(OUT)/UsbExportTests-tsan $(OUT)/snapshot_tests \
 	  $(addprefix $(OUT)/,blkio-tests blkio-tests-asan blkio-tests-tsan blkio-virtio-tests)
-	rm -rf $(addprefix $(OUT)/,blkio-tsan blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM GpuTaskTests.dSYM UsbIpTests.dSYM UsbExportTests.dSYM UsbExportTests-tsan.dSYM)
+	rm -rf $(addprefix $(OUT)/,blkio-tsan OwedFlushModel.dSYM blkio-tests.dSYM blkio-tests-asan.dSYM blkio-tests-tsan.dSYM blkio-virtio-tests.dSYM UsbTransportTests.dSYM GpuTaskTests.dSYM UsbIpTests.dSYM UsbExportTests.dSYM UsbExportTests-tsan.dSYM)
 
 test-snapshot: $(OUT)/libvphone_hv.a Tests/SnapshotTests.c
 	$(CC) $(CFLAGS) Tests/SnapshotTests.c $(OUT)/libvphone_hv.a $(LDFLAGS) -o $(OUT)/snapshot_tests

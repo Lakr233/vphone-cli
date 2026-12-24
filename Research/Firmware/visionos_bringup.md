@@ -15,15 +15,13 @@ views settled, with brief dips during app launches.
 
 Automated mouse-wheel input did not move the Safari page in this check.
 
-Build and install the core bundle, then set `visionos_ipsw` and
-`cloudos_ipsw` to the two local IPSW paths. The default `visionos` preset is
-enough; no `--allow` and no preference set by hand is needed:
+The firmware catalog has this pairing, so New Machine lists Apple Vision Pro and
+the command needs no IPSW paths. The default `visionos` preset is enough; no
+`--allow` and no preference set by hand is needed:
 
 ```sh
 vphone-launchpad-cli vm create VisionPro-27.2.1 \
-  --device RealityDevice14,1 --preset visionos --no-template --slim off \
-  --iphone-source "$visionos_ipsw" --cloudos-source "$cloudos_ipsw" \
-  --cpu 4 --memory 6144
+  --device RealityDevice14,1 --cpu 4 --memory 6144
 ```
 
 An existing machine that follows the `visionos` preset gets the same state from

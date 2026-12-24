@@ -195,7 +195,8 @@ struct vphone_pci_dev {
     union {
         struct {
             int fd; bool read_only; uint64_t base_offset, size_bytes; struct virtio_blk_config cfg;
-            pthread_cond_t cond; pthread_t thread; bool thread_running, stop;
+            pthread_cond_t cond; pthread_t thread; bool thread_running;
+            _Atomic bool stop; /* Set under the lock; the worker also polls it without */
             _Atomic uint32_t kicked, sleeping;
             void *batch;
             struct vphone_pci_blkio *engine; /* Serves the disk instead of fd when set */

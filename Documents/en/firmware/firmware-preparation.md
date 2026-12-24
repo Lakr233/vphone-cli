@@ -39,6 +39,8 @@ A cloudOS after the 26.4 beta has no vphone600 components, so the research board
 
 `vm create` builds the mix itself before the restore; under `sudo` it builds it as the user who ran `sudo`.
 
+`cfw update-kernel` on a finished machine needs the mix too. It takes it from the cache, or builds it again from the kernelcache kept in the machine's `FirmwareOriginals`.
+
 ## The kmutil that links the mix
 
 A kernel boots only in the layout Apple linked it with, and that layout comes from the kmutil that links it: macOS 15 and 26.0 to 26.3 put the kernel first, macOS 26.4 and later put it last, and macOS 27 keeps the kexts' auth stubs. Every kernelcache records the kmutil version Apple built it with, so `fw kernelcache` links the mix with that same version, on any macOS:
@@ -48,7 +50,7 @@ A kernel boots only in the layout Apple linked it with, and that layout comes fr
 | iOS 18.1 to 18.3.1 | 463.40.2 | macOS 15.1 (24B83) |
 | iOS 18.5 to 18.7.2 | 463.100.7 | macOS 15.6.1 (24G90) |
 | iOS 26.4 to 26.7, watchOS 26.4, HomePod 26.5 | 487.100.11 | macOS 26.5 (25F71) |
-| iOS 27.2 | 514.40.8 | macOS 27.2.1 (26B131) |
+| iOS 27.2, watchOS 27.2, visionOS 27.2 | 514.40.8 | macOS 27.2.1 (26B131) |
 
 When this Mac's own kmutil is that version, it is used. Otherwise the recovery image of that macOS (about 1 GB) is downloaded once from Apple's IPSW, and its kmutil and kernel collection builder are kept in `~/.vphone/kernelcache/kmutil/<version>` (a few MB); the image is deleted. Nothing is installed and no host setting changes. `VPHONE_KMUTIL_SSH`, another Mac that linked over ssh, is no longer used.
 

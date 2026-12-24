@@ -13,9 +13,9 @@ enum VPhoneLaunchpadSheetSize {
     /// 1440×900 screen keeps the buttons in reach below the menu bar, the
     /// window's toolbar and the Dock.
     static let maximum: CGFloat = 600
-    /// Guest System alone is taller: its button for the removed apps stands
-    /// under the list, and still fits the same screen.
-    static let tall: CGFloat = 700
+    /// Guest System alone is taller: every app a template can remove has its
+    /// row, with the button under them, and still fits the same screen.
+    static let tall: CGFloat = 720
     /// The sheet's title and button rows, which stay put while its form scrolls.
     static let chrome: CGFloat = 96
     /// A page control over the form.
@@ -51,18 +51,36 @@ final class VPhoneLaunchpadSheetPagesView: NSView {
 // MARK: - Errors
 
 extension VPhoneFormMessage {
-    /// What went wrong and the line that says why: the `Error:` that
-    /// `vphone-cli` ends with, which can have its usage after it, else the last
-    /// line. Details… shows the rest.
+    /// The line that says why, the `Error:` that `vphone-cli` ends with, and
+    /// what went wrong; without such a line the last one stands under it.
+    /// Details… shows the rest, and the command.
     static func failure(_ error: VPhoneLaunchpadError) -> Self {
         let detail = (error.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let reason = VPhoneLaunchpadTemplateCommands.failureLine(detail.components(separatedBy: "\n"))
-            ?? VPhoneLaunchpadLogWriter.compactFailureDetail(detail, maxLines: 1)
-        var message = Self([error.message, reason].filter { !$0.isEmpty }.joined(separator: "\n"), color: .errorText)
-        if reason != detail, "Error: " + reason != detail {
-            message.details = error.message + "\n" + detail
+        let reason = VPhoneLaunchpadFailureReason.line(detail.components(separatedBy: "\n"))
+        let last = VPhoneLaunchpadLogWriter.compactFailureDetail(detail, maxLines: 1)
+        var lines = [reason ?? error.message, reason == nil ? last : error.message].filter { !$0.isEmpty }
+        if lines.last == lines.first {
+            lines = [error.message]
+        }
+        var message = Self(lines.joined(separator: "\n"), color: .errorText)
+        if error.command != nil || last != detail {
+            message.details = (error.command ?? error.message) + "\n" + detail
         }
         return message
+    }
+
+    /// What a command that failed has said, the line that says why first.
+    static func failure(output: String) -> Self {
+        Self(VPhoneLaunchpadFailureReason.first(output) ?? output, color: .errorText)
+    }
+}
+
+extension VPhoneEmptyStateView {
+    /// What a command that failed has said, the line that says why first.
+    /// Without one the text opens at its end, where the reason mostly is.
+    func setFailure(_ title: String, symbol: String = "exclamationmark.triangle", output: String) {
+        let text = VPhoneLaunchpadFailureReason.first(output)
+        set(title, symbol: symbol, message: text ?? output, opensAtEnd: text == nil)
     }
 }
 
@@ -78,7 +96,7 @@ extension VPhoneViewController {
     ) {
         let id = { (error: VPhoneLaunchpadError) in [error.message, error.detail ?? ""] }
         present(VPhoneLaunchpadPresentation(item: { isEnabled() ? error() : nil }, id: id) { error, window, done in
-            window.inform(error.message, error.detail ?? "", ok: String(localized: "OK"), onDismiss: done)
+            window.inform(error.alert.title, error.alert.text, ok: String(localized: "OK"), onDismiss: done)
         } onDismiss: { dismissed in
             if isEnabled(), error().map(id) == id(dismissed) {
                 clear()

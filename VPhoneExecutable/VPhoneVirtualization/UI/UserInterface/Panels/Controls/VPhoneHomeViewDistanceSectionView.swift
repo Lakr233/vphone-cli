@@ -3,7 +3,7 @@ import VPhoneInterfaceKit
 
 /// The Viewing Distance section of the Controls window, for a HomeView guest.
 /// The page that shows it runs `connect` each time `isReachable` changes.
-final class VPhoneHomeViewDistanceSectionView: NSView {
+final class VPhoneHomeViewDistanceSectionView: VPhoneFormSection {
     private let control: VPhoneGuestControl
     private let model: VPhoneHomeViewDistanceModel
 
@@ -16,39 +16,19 @@ final class VPhoneHomeViewDistanceSectionView: NSView {
         Task { await model.refresh() }
     }
 
-    private let explanationLabel = VPhoneLabel.wrapping("", .caption)
-    private let errorLabel = VPhoneLabel.wrapping(
-        "",
-        VPhoneTextStyle(font: .preferredFont(forTextStyle: .callout), color: .systemRed),
-        selectable: true,
-    )
-    private lazy var errorRow = VPhoneFormRow(content: errorLabel)
-    private let unsupportedRow = VPhoneFormRow.text(
-        VPhoneLocalization.string("This guest environment does not support distance simulation."),
-        .caption,
-    )
-
     init(control: VPhoneGuestControl) {
         self.control = control
         model = VPhoneHomeViewDistanceModel { method, params in
             try await control.call(method, params: params)
         }
-        super.init(frame: .zero)
+        super.init(VPhoneLocalization.string("Viewing Distance"), footerLines: 2)
         VPhoneControlsFormRow.shrink(modePopUp)
-        embed(VPhoneFormSection(VPhoneLocalization.string("Viewing Distance"), [
+        rows = [
             currentRow,
             VPhoneFormRow(VPhoneLocalization.string("Simulated Distance"), modePopUp),
             VPhoneFormRow(content: VPhoneStackView.horizontal([applyButton, VPhoneSpacer(), refreshButton])),
-            VPhoneFormRow(content: explanationLabel),
-            errorRow,
-            unsupportedRow,
-        ]))
+        ]
         observe { $0.update() }
-    }
-
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        nil
     }
 
     // MARK: - Connection
@@ -69,29 +49,30 @@ final class VPhoneHomeViewDistanceSectionView: NSView {
 
     private func update() {
         let isConnected = control.isConnected
-        let isAutomatic = model.selection == .automatic
         let canApply = isConnected && model.isAvailable && !model.isBusy
         currentRow.value = model.mode?.title ?? VPhoneLocalization.string("Unknown")
         modePopUp.selected = model.selection
         modePopUp.isEnabled = canApply
-        applyButton.title = isAutomatic
+        applyButton.title = model.selection == .automatic
             ? VPhoneLocalization.string("Reset Environment Simulation")
             : VPhoneLocalization.string("Apply")
         applyButton.isEnabled = canApply
         refreshButton.isEnabled = isConnected && !model.isBusy
-        explanationLabel.text = isAutomatic
-            ? String(
-                localized: "Resets all native environment simulation overrides, including persona, display style, detail, and backlight.",
-                bundle: VPhoneLocalization.bundle,
-                comment: "Explains HomeView distance simulation and the native app policy that defers lower detail until the app moves into the background.",
-            )
-            : String(
-                localized: "Changes HomeView’s detail level. Apps can defer lower detail until you switch away. Some screens use a fixed detail level.",
-                bundle: VPhoneLocalization.bundle,
-                comment: "Explains HomeView distance simulation and the native app policy that defers lower detail until the app moves into the background.",
-            )
-        errorLabel.text = model.error ?? ""
-        errorRow.isHidden = model.error == nil
-        unsupportedRow.isHidden = !isConnected || isReachable
+        message = note
+    }
+
+    /// What went wrong, else what to know before the button is pressed.
+    private var note: VPhoneFormMessage {
+        if let error = model.error {
+            return VPhoneFormMessage(error, color: .errorText)
+        }
+        if control.isConnected, !isReachable {
+            return VPhoneFormMessage(VPhoneLocalization.string("This guest environment does not support distance simulation."))
+        }
+        return VPhoneFormMessage(
+            model.selection == .automatic
+                ? VPhoneLocalization.string("Resets all native environment simulation overrides, including persona, display style, detail, and backlight.")
+                : VPhoneLocalization.string("Apps can defer lower detail until you switch away."),
+        )
     }
 }

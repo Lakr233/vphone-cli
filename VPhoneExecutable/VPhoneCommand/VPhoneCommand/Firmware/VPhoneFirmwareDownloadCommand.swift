@@ -95,12 +95,14 @@ struct VPhoneFirmwareSealToolCommand: ParsableCommand {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
         let ramdisk = try vphoneRunBlocking { try await Self.fetchRamdisk(version: version, in: output) }
+        VPhoneWorkFolderGuard.shared.made(ramdisk.deletingLastPathComponent())
         var attached = false
         defer {
             if attached {
                 fputs("warning: restore ramdisk is still mounted; left it at \(ramdisk.path)\n", stderr)
             } else {
                 try? FileManager.default.removeItem(at: ramdisk.deletingLastPathComponent())
+                VPhoneWorkFolderGuard.shared.cleanedUp()
             }
         }
 
@@ -180,8 +182,9 @@ struct VPhoneFirmwareSealToolCommand: ParsableCommand {
 
     /// Mount the ramdisk read-only and take the one file out of it.
     private static func copyOut(of dmg: URL, to destination: URL, attached: inout Bool) throws {
-        let output = try run("/usr/sbin/diskutil",
-                             ["image", "attach", "-readOnly", "-nobrowse", dmg.path])
+        let output = try VPhoneWorkFolderGuard.shared.attaching(dmg) {
+            try run("/usr/sbin/diskutil", ["image", "attach", "-readOnly", "-nobrowse", dmg.path])
+        }
         attached = true
         let entities = output.split(whereSeparator: \.isNewline).compactMap { line -> (device: String, mount: String?)? in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)

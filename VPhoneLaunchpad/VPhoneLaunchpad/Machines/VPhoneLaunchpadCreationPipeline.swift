@@ -124,7 +124,13 @@ final class VPhoneLaunchpadCreationPipeline {
     /// Why it stopped, also when the user stopped it.
     private(set) var failure: VPhoneLaunchpadError?
     private(set) var wasCancelled = false
+    /// It stopped before a machine was on the disk, so no list has one to come
+    /// back to.
+    private(set) var leftNoMachine = false
+    /// What the failed step did not do has been done since.
+    private(set) var isRepaired = false
     private var endedAt: Date?
+    private var startedFrom: Step?
     private(set) var isRunning = false
 
     private let bundles: VPhoneLaunchpadCoreBundle
@@ -182,9 +188,9 @@ final class VPhoneLaunchpadCreationPipeline {
         statuses[steps.last ?? .firstBoot] == .passed
     }
 
-    /// When and how it ended; nil while it runs.
+    /// When and how it ended; nil while it runs, and once a failure is repaired.
     var end: VPhoneLaunchpadOperationEnd? {
-        guard !isRunning, let endedAt else { return nil }
+        guard !isRunning, !isRepaired, let endedAt else { return nil }
         return VPhoneLaunchpadOperationEnd(
             date: endedAt,
             result: wasCancelled ? .cancelled : failure == nil ? .succeeded : .failed,
@@ -193,6 +199,34 @@ final class VPhoneLaunchpadCreationPipeline {
 
     func status(_ step: Step) -> VPhoneLaunchpadStatus {
         statuses[step] ?? .pending
+    }
+
+    /// A maintenance run has succeeded on the machine, or on the temporary one
+    /// a template is built in. The latter does not make the machine asked for.
+    func maintained(by kind: VPhoneLaunchpadMaintenanceRun.Kind) {
+        if steps.contains(where: { statuses[$0] == .failed && !plan.buildsTemplate($0) && kind.repairs($0) }) {
+            isRepaired = true
+        }
+    }
+
+    /// Whether all it lacks is an answer of the guest. Not when a bootstrap
+    /// was to follow, which is still missing then.
+    var awaitsGuest: Bool {
+        !isRunning && statuses[.firstBoot] == .failed && plan.step(after: .firstBoot) == nil
+    }
+
+    /// The guest answers: it only needed longer, or was started again. So First
+    /// Boot has passed.
+    func guestAnswered() async {
+        guard awaitsGuest else {
+            return
+        }
+        statuses[.firstBoot] = .passed
+        failure = nil
+        wasCancelled = false
+        append("vphoned answered")
+        await removeUnneededRestoreFiles()
+        append("● \(options.name) is ready.")
     }
 
     /// The step a retry starts from: the failed step, or `bootDFU` when a step
@@ -257,6 +291,8 @@ final class VPhoneLaunchpadCreationPipeline {
         let first = dfu?.isRunning == true ? requested : plan.retryStep(forFailedStep: requested)
         failure = nil
         wasCancelled = false
+        leftNoMachine = false
+        isRepaired = false
         // Find again decides what follows it.
         if first <= .findTemplate {
             plan.foundTemplate = nil
@@ -270,6 +306,7 @@ final class VPhoneLaunchpadCreationPipeline {
             durations[step] = nil
         }
         isRunning = true
+        startedFrom = first
         task = Task { await run(from: first) }
     }
 
@@ -303,11 +340,8 @@ final class VPhoneLaunchpadCreationPipeline {
                 try Task.checkCancellation()
                 statuses[step] = .passed
                 durations[step] = Date().timeIntervalSince(began)
-                // The machine is usable from here; the tree is no longer the
-                // way back to a failed boot, and a bootstrap step that fails
-                // should not keep it.
-                if step == .firstBoot, !options.keepArtifacts, !plan.usesTemplate {
-                    await removeRestoreFiles()
+                if step == .firstBoot {
+                    await removeUnneededRestoreFiles()
                 }
             } catch {
                 statuses[step] = .failed
@@ -319,8 +353,10 @@ final class VPhoneLaunchpadCreationPipeline {
                     failure = error as? VPhoneLaunchpadError
                         ?? VPhoneLaunchpadError(String(localized: "\(step.title) failed."), detail: error.localizedDescription)
                 }
+                leftNoMachine = ![machine, buildMachine].compactMap(\.self).contains { FileManager.default.fileExists(atPath: $0.url.path) }
                 append("✕ \(failure?.message ?? step.title)")
-                if let detail = failure?.detail, plan.buildsTemplate(step) || step == .findTemplate || step == .cloneTemplate || step == .applyGuestPatches {
+                // The output of a command is in the log already.
+                if let detail = failure?.detail, failure?.command == nil, plan.buildsTemplate(step) || step == .findTemplate || step == .cloneTemplate || step == .applyGuestPatches {
                     append("  \(detail.replacingOccurrences(of: "\n", with: "\n  "))")
                 }
                 await stopFailedDFU(at: step)
@@ -338,7 +374,13 @@ final class VPhoneLaunchpadCreationPipeline {
     /// removed; a link by that name is left alone. A failure here does not
     /// fail the creation. A template build needs none of this: adopting it
     /// removes the tree.
-    private func removeRestoreFiles() async {
+    ///
+    /// The machine is usable from there; the tree is no longer the way back to
+    /// a failed boot, and a bootstrap step that fails should not keep it.
+    private func removeUnneededRestoreFiles() async {
+        guard !options.keepArtifacts, !plan.usesTemplate else {
+            return
+        }
         let bundle = machine.url
         let lines = await Task.detached { () -> [String] in
             let manager = FileManager.default
@@ -400,38 +442,9 @@ final class VPhoneLaunchpadCreationPipeline {
             return try await commandLine.runChecked(arguments, onLine: onLine, onProgress: onProgress)
         }
 
-        // For the template steps: a failure names the step and carries the
-        // line `vphone-cli` ended with, which says why.
-        func runReporting(
-            _ arguments: [String],
-            onLine: @escaping @Sendable (String) -> Void = output,
-        ) async throws -> VPhoneLaunchpadCommandResult {
-            onLine("$ \(VPhoneLaunchpadCommandLine.display(arguments))")
-            let result = try await commandLine.run(arguments, onLine: onLine)
-            try Task.checkCancellation()
-            guard result.succeeded else {
-                let tail = result.tail
-                let reason = VPhoneLaunchpadTemplateCommands.failureLine(result.lines)
-                let tailEndsWithReason = reason.map {
-                    result.lines.last == "Error: \($0)" || result.lines.last == $0
-                } ?? false
-                let parts: [String] = if tailEndsWithReason {
-                    tail.isEmpty ? [] : [tail]
-                } else {
-                    [reason, tail.isEmpty ? nil : tail].compactMap(\.self)
-                }
-                let detail = parts.joined(separator: "\n\n")
-                throw VPhoneLaunchpadError(
-                    String(localized: "\(step.title) failed."),
-                    detail: detail.isEmpty ? nil : detail,
-                )
-            }
-            return result
-        }
-
         switch step {
         case .findTemplate:
-            try await findTemplate(runReporting)
+            try await findTemplate { try await run($0, onLine: $1) }
 
         case .create:
             try await run(["vm", "new", name, "--cpu", String(options.cpuCount),
@@ -626,12 +639,12 @@ final class VPhoneLaunchpadCreationPipeline {
         case .trimTemplate:
             try await stopIfRunning(target, commandLine: commandLine)
             if let arguments = VPhoneLaunchpadTemplateCommands.trim(name, options.slimming) {
-                _ = try await runReporting(arguments + library)
+                try await run(arguments + library)
             }
 
         case .setUpTemplate:
             try await stopIfRunning(target, commandLine: commandLine)
-            _ = try await runReporting(VPhoneLaunchpadTemplateCommands.setup(name, options.slimming) + library)
+            try await run(VPhoneLaunchpadTemplateCommands.setup(name, options.slimming) + library)
             // Slimmed without a template: the record the setup boot wrote is
             // for adopting, which this machine is not, so it goes and the
             // machine is an ordinary one, as a clone is.
@@ -640,13 +653,13 @@ final class VPhoneLaunchpadCreationPipeline {
             }
 
         case .adoptTemplate:
-            try await adoptTemplate(target, runReporting, commandLine: commandLine)
+            try await adoptTemplate(target, { try await run($0, onLine: $1) }, commandLine: commandLine)
 
         case .cloneTemplate:
             guard let templateID else {
                 throw VPhoneLaunchpadError(String(localized: "No template to create the machine from. Retry from Find Template."))
             }
-            _ = try await runReporting(VPhoneLaunchpadTemplateCommands.clone(
+            try await run(VPhoneLaunchpadTemplateCommands.clone(
                 name, template: templateID, cpuCount: options.cpuCount, memoryMB: options.memoryMB, network: options.network,
             ) + library)
             bindClone(target, version: version)
@@ -955,17 +968,24 @@ final class VPhoneLaunchpadCreationPipeline {
     }
 
     /// Boots with a window, as `vm create` does, and waits for vphoned to
-    /// answer on the VM's automation socket. The machine keeps running.
+    /// answer on the VM's automation socket. The machine keeps running. A retry
+    /// also takes a machine that runs already.
     private func firstBoot() async throws {
         guard let library else {
             return
         }
         let name = options.name
-        append("$ vphone-cli vm launch \(name)")
-        await library.start(machine)
-        guard let child = library.launchedProcess(machine) else {
-            throw VPhoneLaunchpadError(String(localized: "\(name) could not be started."))
+        if startedFrom == .firstBoot, await library.isMachineRunning(machine) {
+            append("\(name) is running")
+        } else {
+            append("$ vphone-cli vm launch \(name)")
+            await library.start(machine)
+            guard library.launchedProcess(machine) != nil else {
+                throw VPhoneLaunchpadError(String(localized: "\(name) could not be started."))
+            }
         }
+        // Nil when it was started outside Launchpad: then its disk tells.
+        let child = library.launchedProcess(machine)
         let bundleURL = machine.url
         append("waiting for vphoned")
         let machine = machine
@@ -974,7 +994,7 @@ final class VPhoneLaunchpadCreationPipeline {
             budget: .attempts(300),
             pollInterval: 1,
             panicked: { DispatchQueue.main.sync { MainActor.assumeIsolated { library.panicked.contains(machine) } } },
-            exited: { !child.isRunning },
+            exited: { child.map { !$0.isRunning } ?? !VPhoneLaunchpadMachineLibrary.isDiskOfRunningMachine(machine) },
         )
         switch outcome {
         case .answered:
@@ -1071,8 +1091,14 @@ final class VPhoneLaunchpadCreationPipeline {
         enum PreviewState {
             /// Restoring the machine itself, without a template.
             case restoring
+            /// Failed in the first step, before there was a machine.
+            case notCreated
             /// Failed while preparing firmware.
             case failed
+            /// Failed while installing the custom firmware.
+            case installFailed
+            /// The guest did not answer in First Boot.
+            case firstBootFailed
             /// Stopped by the user while preparing firmware.
             case cancelled
             /// Partway through downloading an IPSW.
@@ -1093,6 +1119,8 @@ final class VPhoneLaunchpadCreationPipeline {
         func applyPreview(_ state: PreviewState) {
             defer { endedAt = isRunning ? nil : Date() }
             wasCancelled = false
+            leftNoMachine = false
+            isRepaired = false
             statuses = [:]
             durations = [:]
             downloadFraction = nil
@@ -1104,6 +1132,12 @@ final class VPhoneLaunchpadCreationPipeline {
             template = nil
             builtTemplate = false
             plan.appliesGuestPatches = false
+            func failed(_ step: Step, _ reason: String) -> VPhoneLaunchpadError {
+                VPhoneLaunchpadError(
+                    command: "vphone-cli \(command(for: step)) --library-root \(options.libraryRoot)",
+                    output: VPhoneLaunchpadCommandResult(status: 1, lines: ["Checking the options", "Error: \(reason)"]),
+                )
+            }
             func passed(_ steps: [(Step, TimeInterval)]) {
                 for (step, duration) in steps {
                     statuses[step] = .passed
@@ -1120,12 +1154,34 @@ final class VPhoneLaunchpadCreationPipeline {
                 statuses[.restore] = .running
                 current = .restore
                 isRunning = true
+            case .notCreated:
+                passed(plan.usesTemplate ? [(.findTemplate, 0)] : [])
+                plan.foundTemplate = plan.usesTemplate ? false : nil
+                statuses[.create] = .failed
+                durations[.create] = 0
+                failure = failed(.create, "The library is on a volume that is mounted read-only, so no machine can be created in it. Choose another library.")
+                leftNoMachine = true
             case .failed:
                 passed([(.findTemplate, 0), (.create, 0)])
                 plan.foundTemplate = false
                 statuses[.prepare] = .failed
                 durations[.prepare] = 6
-                failure = VPhoneLaunchpadError(String(localized: "\(Step.prepare.title) failed."), detail: "Unable to download the IPSW from https://updates.cdn-apple.com/. Try again later.")
+                failure = failed(.prepare, "Unable to download the IPSW from https://updates.cdn-apple.com/. Try again later.")
+            case .installFailed:
+                plan.foundTemplate = false
+                passed([(.findTemplate, 0)] + restored.dropLast())
+                statuses[.installCFW] = .failed
+                durations[.installCFW] = 12
+                failure = VPhoneLaunchpadError(
+                    String(localized: "Unable to install custom firmware. Check the log for details."),
+                    detail: "Mounting the disk image\nError: Unable to mount the disk image.",
+                )
+            case .firstBootFailed:
+                plan.foundTemplate = plan.usesTemplate ? true : nil
+                passed(plan.usesTemplate ? [(.findTemplate, 0), (.cloneTemplate, 1)] : restored)
+                statuses[.firstBoot] = .failed
+                durations[.firstBoot] = 300
+                failure = VPhoneLaunchpadError(String(localized: "The machine did not finish starting; vphoned did not answer. See the machine's console log."))
             case .cancelled:
                 passed([(.findTemplate, 0), (.create, 0)])
                 plan.foundTemplate = false
@@ -1174,10 +1230,7 @@ final class VPhoneLaunchpadCreationPipeline {
                 passed([(.findTemplate, 0)] + restored + [(.trimTemplate, 3)])
                 statuses[.setUpTemplate] = .failed
                 durations[.setUpTemplate] = 214
-                failure = VPhoneLaunchpadError(
-                    String(localized: "\(Step.setUpTemplate.title) failed."),
-                    detail: "Setup boot failed at step settle (b. wait for first-boot work): not settled within 300 s: staged_system_apps not empty",
-                )
+                failure = failed(.setUpTemplate, "Setup boot failed at step settle (b. wait for first-boot work): not settled within 300 s: staged_system_apps not empty")
             }
         }
     }

@@ -851,8 +851,8 @@ static void patch_images_in_buffers(
     }
     if (has_sptm_rx && sptm_rx_sz >= 0x80ULL) {
         for (size_t o = (size_t)sptm_rx_sz - 0x80; o >= (size_t)sptm_rx_sz / 2; o -= 16) {
-            static const uint8_t z[120] = {0};
-            static const uint32_t stub[30] = {
+            static const uint8_t z[VPHONE_TLBI_STUB_SZ] = {0};
+            static const uint32_t stub[VPHONE_TLBI_STUB_SZ / 4U] = {
                 /* +0:   TLBI VMALLE1     */ 0xd5033a9fU, 0xd508871fU, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
                 /* +20:  TLBI VAE1, X0    */ 0xd5033a9fU, 0xd5088720U, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
                 /* +40:  TLBI ASIDE1, X0  */ 0xd5033a9fU, 0xd5088740U, 0xd503379fU, 0xd5033fdfU, 0xd40a0ae2U,
@@ -1712,7 +1712,7 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
         return false;
     }
 
-    uint64_t dt_slot = VPHONE_ALIGN16K((uint64_t)dt_sz + 0x40000ULL);
+    uint64_t dt_slot = VPHONE_ALIGN16K((uint64_t)dt_sz + 0x40000ULL + VPHONE_NVRAM_BANK_MAX);
     uint64_t rd_slot = (!vphone_hv_g_boot_disk && rd_raw) ? VPHONE_ALIGN16K((uint64_t)rd_sz_raw) : 0ULL;
 
     char sptm_p[1024], txm_p[1024], kc_p[1024], tc_p[1024];
@@ -1956,7 +1956,7 @@ bool vphone_hv_boot_load_direct_fw(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entr
     (void)memset_s(rseed, sizeof(rseed), 0, sizeof(rseed));
     (void)memset_s(cl4, sizeof(cl4), 0, sizeof(cl4));
     if (mem_n) vphone_dt_set_range(mem_n, "reg", db, vphone_hv_g_dram_size);
-    vphone_dt_populate_nvram(chosen);
+    vphone_hv_g_nvram_saved = vphone_nvram_prepare_boot(root, vphone_hv_g_use_pci ? vphone_hv_g_nvram_path : NULL);
     forward_system_volume_root_hash(chosen);
     static const struct __attribute__((packed)) { uint64_t a, l; uint32_t w, s; } io[] = {
         {0x10000000ULL,0x10000000ULL,0x20000002U,0},{0x20000000ULL,0x10000000ULL,0x20000002U,0},{0x30000000ULL,0x10000000ULL,0x20000002U,0},{0x40000000ULL,0x40000000ULL,0xa0000002U,0}};

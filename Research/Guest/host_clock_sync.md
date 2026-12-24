@@ -58,16 +58,18 @@ guest's clock for as long as it sleeps.
 `kern.monotoniclock_offset_usecs` is how far the calendar is from the RTC. On a
 device it outlives a power-off. In a guest `com.apple.driver.AppleVirtualPlatform`
 keeps it in the NVRAM variable `com.apple.System.rtc-offset`, a string of the
-form `0x%llx`. The NVRAM a guest of `vphone-hv` starts with is the bank that
-`vphone_dt_populate_nvram` makes for each boot, and what the guest writes to it
-is not kept, so the kernel logged `Failed to read AvpRtc NVRAM variable` on
-every boot (and `Failed to sync NVRAM` after every set) and the offset was zero.
+form `0x%llx`. Up to 3.3.2 a guest of `vphone-hv` started with a new bank on every
+boot, and what it wrote was not kept (`Failed to sync NVRAM` after every set).
+Before 3.2.0 that bank did not have the variable either: the kernel logged `Failed
+to read AvpRtc NVRAM variable` on every boot and the offset was zero.
 
-The bank now holds that variable, with an offset of 1 µs. The value does not
-matter: the RTC is the Mac's clock, which goes on over a restart, so the state
-that timed saved still maps it to the right time. timed only wants to see that
-the RTC was not reset. The variable is in the `common` partition, where XNU
-looks for a name without a GUID; in `system` it is not found.
+A bank without the variable gets it at boot, with an offset of 1 µs. The value
+does not matter: the RTC is the Mac's clock, which goes on over a restart, so the
+state that timed saved still maps it to the right time. timed only wants to see
+that the RTC was not reset. The variable is in the `common` partition, where XNU
+looks for a name without a GUID; in `system` it is not found. Once the guest has
+set its clock, its own offset is in the [NVRAM that is kept](../Host/guest_nvram.md)
+and is left alone.
 
 ## What timed accepts
 

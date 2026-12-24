@@ -457,7 +457,11 @@ extension VPhoneMenuController {
             }
             guard connection == control.connectionGeneration else { return }
             if let device = control.deviceOrientation {
-                try? await control.rotate(toFirstOf: [device.turned(clockwise: clockwise)])
+                // An iPhone Duo cannot be held upside down, which is 180° on
+                // its cover and 270° on its inner screen.
+                let upsideDown = control.foldPosition.map { $0 == .closed ? VPhoneDisplayOrientation.upsideDown : .landscapeRight }
+                let next = device.turned(clockwise: clockwise, passing: upsideDown)
+                try? await control.rotate(toFirstOf: [next])
             } else if let current = control.interfaceOrientation {
                 let next = current.turned(clockwise: clockwise)
                 try? await control.rotate(toFirstOf: [next, next.turned(clockwise: clockwise)])

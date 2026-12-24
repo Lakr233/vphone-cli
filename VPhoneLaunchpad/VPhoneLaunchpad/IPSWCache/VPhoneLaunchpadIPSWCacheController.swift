@@ -49,7 +49,7 @@ final class VPhoneLaunchpadIPSWCacheController: VPhoneSheetController {
         super.viewDidLoad()
         let content = VPhoneStackView.vertical(spacing: 0, [])
         content.addFullWidth(switcher)
-        content.addFullWidth(warningNote)
+        content.addFullWidth(note)
         install(
             content: content,
             accessory: [deleteButton],
@@ -186,15 +186,13 @@ final class VPhoneLaunchpadIPSWCacheController: VPhoneSheetController {
         help: String(localized: "Delete the selected IPSWs from the IPSW cache."),
     ) { [weak self] in self?.confirmDeletion() }
 
-    private let warningNote = VPhoneLaunchpadSheetNoteView(symbol: "exclamationmark.triangle", label: .wrapping())
+    private let note = VPhoneLaunchpadSheetNoteView()
 
     private func updateSelection() {
         let selected = selected
         deleteButton.isEnabled = !selected.isEmpty && !state.isDeleting
         // What deleting the selection would break, for the first row it would.
-        let warning = selected.lazy.compactMap(\.deletionWarning).first
-        warningNote.label.text = warning ?? ""
-        warningNote.isHidden = warning == nil
+        note.show(selected.lazy.compactMap(\.deletionWarning).first.map { .warning($0) })
     }
 
     // MARK: - Data

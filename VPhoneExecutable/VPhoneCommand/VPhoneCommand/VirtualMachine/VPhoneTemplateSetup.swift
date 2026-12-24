@@ -191,6 +191,9 @@ enum VPhoneTemplateSetupRun {
         for warning in outcome.warnings {
             print("    warning: \(warning)")
         }
+        if let repeated = VPhoneTemplateSetupBoot.repeatedCrashes(outcome.clearedCrashReports) {
+            print("[!] Crashed again and again during the setup: \(repeated). Something in this guest does not work.")
+        }
     }
 }
 

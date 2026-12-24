@@ -399,7 +399,7 @@ public struct VPhoneGuestDevice: Sendable, Equatable {
     /// Initial headless bring-up canvas, not the physical stereo display.
     public static let realityDevice14_1 = VPhoneGuestDevice(
         family: .vision, productType: "RealityDevice14,1", deviceClass: "n301ap",
-        productName: "Apple Vision Pro (research)",
+        productName: "Apple Vision Pro",
         screen: .init(width: 1280, height: 720, pixelsPerInch: 72, scale: 1.0)
     )
 

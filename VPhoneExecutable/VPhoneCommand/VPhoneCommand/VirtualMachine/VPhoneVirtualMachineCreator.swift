@@ -165,6 +165,7 @@ public struct VPhoneVirtualMachineCreator {
     /// The full pipeline into the machine itself: `vm new`, firmware, restore,
     /// CFW and the first boot check. What `vm create` always did.
     private func createIndependent(_ options: Options, outputs: VPhoneCreatedOutputs) throws {
+        try requireSpace(options)
         print("\n=== vm new ===")
         let spec = VPhoneBundleOperations.NewBundleConfiguration(
             name: options.name,
@@ -182,6 +183,54 @@ public struct VPhoneVirtualMachineCreator {
             print("\n=== First boot check ===")
             try runBootAnalysis(bundleURL: bundle.url, bootstrapLayout: options.bootstrapLayout, verbosity: options.verbosity)
         }
+    }
+
+    /// The device of a creation as far as it is known without the IPSW.
+    private static func device(_ options: Options) -> VPhoneGuestDevice? {
+        VPhoneGuestDevice.named(options.device) ?? options.iphoneSource.flatMap(VPhoneFirmwareCatalog.device(ofSource:))
+    }
+
+    /// Refuses a build the disk cannot hold in any case before anything is
+    /// downloaded, instead of in `cfw install`, an hour later. When only the
+    /// estimate is not met, or when a template may still turn up
+    /// (`mayClone`), it warns and goes on. Returns whether it warned.
+    @discardableResult
+    private func requireSpace(_ options: Options, mayClone: Bool = false, warns: Bool = true) throws -> Bool {
+        guard let phone = options.iphoneSource, let cloud = options.cloudosSource else { return false }
+        let cache = options.ipswCacheDirectory
+        VPhoneIPSWCache.removeAbandonedDownloads(in: cache)
+        let device = Self.device(options)
+        let ota = VPhoneFirmwareCatalog.userlandOTA(source: options.otaSource ?? phone, device: device)
+        let hasOTA = ota != nil || options.otaSource != nil
+        let ipsw = VPhoneFirmwareCatalog.restoredIPSW(source: phone, device: device?.productType)
+        let version = (try? VPhoneIPSWCache.localArchive(ipsw, in: cache))?.version ?? VPhoneFirmwareCatalog.version(ofIPSW: ipsw)
+        let downloads = VPhoneCreationDownloads(
+            iPhoneSource: phone,
+            cloudOSSource: cloud,
+            otaSource: options.otaSource,
+            ota: ota,
+            device: device,
+            cache: cache,
+            isHere: { (try? VPhoneIPSWCache.localArchive($0, in: cache)) != nil },
+        )
+        let preset = try options.patchPresetFile ?? VPhonePatchPresetStore.resolve(options.patchPreset).preset
+        let restoredSystem = preset.patchSets.contains { $0.identifier == FirmwareRestoreImagePatchSet.identifier }
+        func shortage(_ space: VPhoneCreationSpace, _ free: (VPhoneVolumeSpace) -> Int64?) -> VPhoneCreationSpaceError? {
+            space.shortage(machines: library.root, cache: cache, downloads: downloads, restoredSystem: restoredSystem, free: free)
+        }
+
+        if !mayClone,
+           let error = shortage(.minimum(device: device, version: version, ota: ota, hasOTA: hasOTA), \.reclaimableBytes) {
+            throw error
+        }
+        guard warns, let short = shortage(.init(device: device, version: version, ota: ota, hasOTA: hasOTA), \.freeBytes) else {
+            return false
+        }
+        let step = restoredSystem ? "the restore" : "cfw install"
+        print("warning: \(short.warning) " + (mayClone
+                ? "A clone of a template takes far less; a new build can run out of space in \(step)."
+                : "It can run out of space in \(step)."))
+        return true
     }
 
     /// `fw prepare`, `fw patch`, the restore and `cfw install` into the machine
@@ -294,7 +343,11 @@ public struct VPhoneVirtualMachineCreator {
         }
 
         // A build: it needs the IPSWs, so they are downloaded now when they
-        // are not here, and the key is taken from them.
+        // are not here, and the key is taken from them. Only then it is certain
+        // that no template fits, so the space is a reason to refuse now only when
+        // there is none that could.
+        let mayClone = VPhoneMachineTemplates.mayFindTemplate(for: Self.device(options)?.productType, in: library)
+        let warned = try requireSpace(options, mayClone: mayClone)
         let sources = try VPhoneFirmwarePreparer.resolveSources(
             iPhoneSource: phoneSource,
             cloudOSSource: cloudSource,
@@ -327,6 +380,7 @@ public struct VPhoneVirtualMachineCreator {
         if let found = try VPhoneMachineTemplates.template(for: key, in: library) {
             return try requireCurrent(found)
         }
+        try requireSpace(options, warns: !warned)
         return try buildTemplate(key, options: options, outputs: outputs)
     }
 
@@ -560,6 +614,7 @@ public struct VPhoneVirtualMachineCreator {
                     iOSBase: pipeline.baseProductVersion,
                     cloudOS: pipeline.cloudOSProductVersion,
                     notApplicablePatches: pipeline.notApplicablePatches,
+                    unplacedPatches: pipeline.unplacedPatches,
                 ),
                 forVM: bundleURL,
             )

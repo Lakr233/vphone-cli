@@ -22,7 +22,8 @@ final class VPhoneLaunchpadCreationController: VPhoneSheetController {
         rows = creation.plan.possibleSteps.map { ($0, VPhoneLaunchpadCreationStepRow($0, of: creation)) }
         list = VPhoneFormListView(visibleRows: min(rows.count, 10))
         list.rows = rows.map { $0.row.row }
-        section = VPhoneFormSection([list], footerLines: 2)
+        // The reason a step failed, in two lines, and one for what is left.
+        section = VPhoneFormSection([list], footerLines: 3)
         ipswOffer = VPhoneLaunchpadTemplateIPSWOffer()
         super.init(
             title: String(localized: "Creating \(creation.options.name)"),
@@ -79,6 +80,9 @@ final class VPhoneLaunchpadCreationController: VPhoneSheetController {
             var message = VPhoneFormMessage.failure(failure)
             if creation.wasCancelled {
                 message.color = .secondaryLabelColor
+            }
+            if creation.leftNoMachine {
+                message.note = String(localized: "No machine was created. Retry here, or start over after closing.")
             }
             return message
         }

@@ -11,7 +11,7 @@
 | `MachineState/` 中的内容 | 是否需要 | 说明 |
 | --- | --- | --- |
 | `SEPStorage` | 是 | Secure Enclave 状态，必须与磁盘匹配 |
-| `nvram.bin` | 是 | 启动链的 NVRAM |
+| `nvram.bin` | 是 | 启动固件和客户机的 NVRAM |
 | `hv-fw/` | 是，整个文件夹，包括隐藏的 `.staged-manifest` | 内核和启动固件，约 45 MB。使用本地磁盘的虚拟机会从磁盘中读取它们。 |
 | `PatchPlan.plist`、`PatchReceipt.plist`、`restore-info.json` | 建议提供 | 客户机包含的补丁和版本。缺少时内存气球保持关闭，`vm info` 不显示版本。 |
 | `PatchSelection.plist`、`PatchPreset.plist` | 模板中有则提供 | 模板的补丁选择 |

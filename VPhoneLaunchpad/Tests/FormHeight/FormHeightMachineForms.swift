@@ -137,6 +137,16 @@ extension FormHeightRun {
                 await stage.check("patches-loading")
                 form.patchCatalogError = Self.longError
                 await stage.check("patches-error")
+                form.patchCatalogError = "No Core Bundle version is in use."
+                await stage.check("patches-short-error")
+                if page == .patches {
+                    stage.expectInSight(String(localized: "Try Again"))
+                    Self.press("Try Again", in: view)
+                }
+                await stage.check("patches-read-again")
+                if page == .patches, form.patchCatalog == nil || form.patchCatalogError != nil {
+                    failures.append("advanced-patches: Try Again did not read the patches")
+                }
                 form.patchCatalogError = nil
                 form.choosePatches(VPhoneLaunchpadPatchSelection(preset: "standard", blocked: ["system-vphoned-boot-install", "avpbooter-boot-dgst_bypass"]))
                 await stage.check("patches-essential-off")
@@ -254,7 +264,65 @@ extension FormHeightRun {
             await stage.check("essential-off")
             table.deselectAll(nil)
             await stage.check("none-selected")
+
+            // The next preset cannot be read, for a reason longer than the
+            // place of the list.
+            let reason = (1 ... 14).map { "line \($0): \(Self.longError)" }.joined(separator: "\n")
+            Preview.patchReading = .failed(reason)
+            let preset = Self.first(NSPopUpButton.self, in: controller.view)!
+            preset.selectItem(at: preset.indexOfSelectedItem == 0 ? 1 : 0)
+            preset.sendAction(preset.action, to: preset.target)
+            await stage.check("not-listed", dark: true)
+            stage.expect(String(localized: "Unable to List Patches"))
+            stage.expect(reason)
+            stage.expectInSight(String(localized: "Try Again"))
+            expectDone(false, in: stage)
+            stage.expectReason(atEnd: true)
+            Preview.patchReading = .failed(reason + "\nError: the last line says why")
+            Self.press("Try Again", in: controller.view)
+            await stage.check("not-listed-reason-first", dark: true)
+            stage.expect("the last line says why\n\n" + reason)
+            stage.expectReason(atEnd: false)
+            Preview.patchReading = .failed("No Core Bundle version is in use.")
+            Self.press("Try Again", in: controller.view)
+            await stage.check("not-listed-again")
+            stage.expectInSight("No Core Bundle version is in use.")
+            Preview.patchReading = .done
+            Self.press("Try Again", in: controller.view)
+            await stage.check("listed-again")
+            stage.expect(String(localized: "Unable to List Patches"), shown: false)
+            expectDone(true, in: stage)
         }
+
+        Preview.patchReading = .failed("No Core Bundle version is in use.")
+        await form("patch-settings-failed", size: NSSize(width: 800, height: 680), {
+            controller = VPhoneLaunchpadPatchSettingsController(model: model, initial: VPhoneLaunchpadPatchSelection()) { _ in }
+            return controller
+        }) { stage in
+            await stage.check("not-listed", wait: 500)
+            stage.expectInSight(String(localized: "Unable to List Patches"))
+            stage.expectInSight("No Core Bundle version is in use.")
+            stage.expectInSight(String(localized: "Try Again"))
+            expectDone(false, in: stage)
+            Preview.patchReading = .done
+            Self.press("Try Again", in: controller.view)
+            await stage.check("listed")
+            stage.expect(String(localized: "Unable to List Patches"), shown: false)
+            expectDone(true, in: stage)
+        }
+        Preview.patchReading = .done
+    }
+
+    /// Done keeps a choice only when its patches are listed.
+    private func expectDone(_ isEnabled: Bool, in stage: FormStage) {
+        let done = Self.all(NSButton.self, in: stage.controller.view).first { $0.title == String(localized: "Done") }
+        if done?.isEnabled != isEnabled {
+            failures.append("\(stage.name): Done is \(isEnabled ? "off" : "on")")
+        }
+    }
+
+    private static func press(_ title: String.LocalizationValue, in view: NSView) {
+        all(NSButton.self, in: view).first { $0.title == String(localized: title) && !$0.isHiddenOrHasHiddenAncestor }?.performClick(nil)
     }
 
     // MARK: - Creation
@@ -274,6 +342,10 @@ extension FormHeightRun {
             await stage.check("downloading")
             alone.applyPreview(.setupFailed)
             await stage.check("setup-failed")
+            alone.applyPreview(.notCreated)
+            await stage.check("not-created")
+            // After closing no list has it, so it says so before.
+            stage.expect(alone.failure!.reason + "\n" + String(localized: "No machine was created. Retry here, or start over after closing."))
         }
         creation.applyPreview(.settingUpTemplate)
         await form("creation", { VPhoneLaunchpadCreationController(model: model, creation: creation) }) { stage in
@@ -289,19 +361,54 @@ extension FormHeightRun {
             creation.applyPreview(.setupFailed)
             await stage.check("setup-failed")
             // The line that says why, not only what failed.
-            stage.expect([creation.failure!.message, creation.failure!.detail!].joined(separator: "\n"))
+            stage.expect(creation.failure!.reason)
+            creation.applyPreview(.installFailed)
+            await stage.check("install-failed")
+            stage.expect(creation.failure!.reason + "\n" + creation.failure!.message)
             // A refused option: the reason, not the usage after it.
             let refused = VPhoneFormMessage.failure(VPhoneLaunchpadError(
                 "It failed.", detail: "$ vphone-cli vm new a b\nError: Unexpected argument 'b'\nUsage: vphone-cli vm new <name>\n  See 'vphone-cli vm new --help' for more information.\n",
             ))
-            if refused.text != "It failed.\nUnexpected argument 'b'" || refused.details?.contains("--help") != true {
+            if refused.text != "Unexpected argument 'b'\nIt failed." || refused.details?.contains("--help") != true {
                 failures.append("creation: a refused option reads “\(refused.text)”")
             }
+            reasons()
             creation.applyPreview(.clonedFromTemplate)
             await stage.check("cloned")
             creation.applyPreview(.builtTemplate)
             await stage.check("built", wait: 500)
         }
         creation.applyPreview(.restoring)
+    }
+
+    /// A command that failed says why wherever it is shown, and names itself
+    /// only among the details.
+    private func reasons() {
+        func failed(_ lines: [String]) -> VPhoneLaunchpadError {
+            VPhoneLaunchpadError(command: "vphone-cli vm new a", output: VPhoneLaunchpadCommandResult(status: 1, lines: lines))
+        }
+        let action = String(localized: "Unable to Complete Action")
+        let plain = failed(["one", "Error: why"])
+        let wrapped = VPhoneLaunchpadError("Unable to Start a", detail: VPhoneLaunchpadError.message(for: plain))
+        let usage = (1 ... 20).map { "usage \($0)" }
+        let long = failed(["one", "Error: why"] + usage)
+        let silent = failed([])
+        for (what, text, expected) in [
+            ("form", VPhoneFormMessage.failure(plain).text, "why"),
+            ("details", VPhoneFormMessage.failure(plain).details ?? "", "vphone-cli vm new a\none\nError: why"),
+            ("line", plain.localizedDescription, "why"),
+            ("alert", plain.alert.title + "|" + plain.alert.text, action + "|why\n\none"),
+            ("list", VPhoneFormMessage.failure(output: VPhoneLaunchpadError.message(for: plain)).text, "why\n\none"),
+            ("transcript", plain.transcript ?? "", "vphone-cli vm new a\none\nError: why"),
+            ("wrapped alert", wrapped.alert.title + "|" + wrapped.alert.text, "Unable to Start a|why\n\none"),
+            ("wrapped line", wrapped.reason, "why"),
+            ("long usage", long.message + "|" + (long.detail ?? ""), "why|Error: why\n" + usage.suffix(12).joined(separator: "\n")),
+            ("silent form", VPhoneFormMessage.failure(silent).text, silent.message),
+            ("silent alert", silent.alert.title + "|" + silent.alert.text, action + "|" + silent.message),
+            ("no reason", VPhoneFormMessage.failure(failed(["one", "two"])).text, silent.message + "\ntwo"),
+            ("plain alert", VPhoneLaunchpadError("It failed.", detail: "Try again.").alert.text, "Try again."),
+        ] where text != expected {
+            failures.append("reasons: \(what) reads “\(text)”")
+        }
     }
 }

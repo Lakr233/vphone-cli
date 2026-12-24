@@ -55,6 +55,14 @@ extension GuestAPI {
             return edgeTouchResult(phase, edge: edge)
         }
         let x = number(params, "x"), y = number(params, "y")
+        #if os(tvOS)
+        // IcliKit refuses point input on tvOS, where only HomeView has a
+        // touchscreen: the edge path without an edge is an ordinary finger.
+        if normalized, GuestRuntimePlatform.isHomeView {
+            vp_hid_touch_edge(touchPhaseCode(phase), x, y, 0)
+            return ["phase": phase.rawValue, "x": x, "y": y, "normalized": true]
+        }
+        #endif
         if normalized { return try touch(phase, x: x, y: y, normalized: true) }
         return try withActivePointGeometry { try touch(phase, x: x, y: y, normalized: false) }
     }

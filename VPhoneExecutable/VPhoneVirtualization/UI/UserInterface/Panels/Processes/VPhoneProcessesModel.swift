@@ -100,7 +100,8 @@ final class VPhoneProcessesModel {
         if let total = memory?.totalBytes {
             parts.append(String(localized: "\(VPhonePanelFormat.bytes(total)) RAM", bundle: VPhoneLocalization.bundle))
         }
-        return VPhoneGuestToolStatus(message: parts.joined(separator: " · "), isError: false)
+        let message = parts.dropFirst().reduce(parts[0]) { VPhoneLocalization.string("\($0), \($1)") }
+        return VPhoneGuestToolStatus(message: message, isError: false)
     }
 
     // MARK: - Refresh

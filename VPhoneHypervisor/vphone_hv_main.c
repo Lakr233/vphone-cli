@@ -38,11 +38,13 @@ bool vphone_hv_g_boot_disk = false, vphone_hv_g_dfu_mode = false, vphone_hv_g_us
      vphone_hv_g_disk_explicit = false, vphone_hv_g_headless = false, vphone_hv_g_enable_stdin_rx = false, vphone_hv_g_close_net_fd = false, vphone_hv_g_disable_balloon = false,
      vphone_hv_g_disable_keyboard = false, vphone_hv_g_ac_power_only = false, vphone_hv_g_snap_restoring = false, vphone_hv_g_no_aot_cache = false;
 bool vphone_hv_g_aot_cache_hit = false;
+bool vphone_hv_g_nvram_saved = false;
 uint64_t vphone_hv_g_t_boot_start = 0ULL, vphone_hv_g_t_fw_loaded = 0ULL;
 atomic_uint_fast64_t vphone_hv_g_t_first_uart = 0ULL, vphone_hv_g_t_mount_root = 0ULL, vphone_hv_g_t_launchd = 0ULL;
 const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx = NULL;
 _Atomic int vphone_hv_g_fast_nopac_armed = 0;
 atomic_uint_fast64_t vphone_hv_g_fast_nopac_normal_vbar = 0ULL;
+_Atomic uint32_t vphone_hv_g_saved_q0_off = 0U;
 bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_has_amair = false, vphone_hv_g_has_afsr0 = false, vphone_hv_g_has_mdccint = false;
 /* SCXTNUM_EL0 holds a copy of SPRR_PERM_EL0 that EL1 and EL0 can read.
  * SCXTNUM_EL1 holds SPRR_PERM_EL1 when AMAIR_EL1 is unavailable (M6), or guest TTBR0_EL1 otherwise. */
@@ -220,6 +222,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_active_vctx = NULL;
     atomic_store_explicit(&vphone_hv_g_fast_nopac_armed, 0, memory_order_relaxed);
     atomic_store_explicit(&vphone_hv_g_fast_nopac_normal_vbar, 0ULL, memory_order_relaxed);
+    atomic_store_explicit(&vphone_hv_g_saved_q0_off, 0U, memory_order_relaxed);
     vmm_drop_ram_handle();
     vphone_hv_boot_reset_ro_cache();
     static const uint8_t def_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
@@ -253,6 +256,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_ac_power_only = false;
     vphone_hv_g_no_aot_cache = false;
     vphone_hv_g_aot_cache_hit = false;
+    vphone_hv_g_nvram_saved = false;
     vphone_hv_g_t_boot_start = 0ULL;
     vphone_hv_g_t_fw_loaded = 0ULL;
     atomic_store(&vphone_hv_g_t_first_uart, 0ULL);
@@ -759,12 +763,16 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
                 vphone_hv_set_err(err_buf, err_cap, "vphone_pci_attach_blk(root) failed");
                 goto fail;
             }
-            if (vphone_hv_g_nvram_path && vphone_hv_g_nvram_path[0] && access(vphone_hv_g_nvram_path, R_OK) == 0) {
-                (void)vphone_pci_attach_blk_ex(vphone_hv_g_pci, VPHONE_PCI_SLOT_UTIL_BLK, vphone_hv_g_nvram_path, false, 2U);
-            }
         } else if (attach_root && vphone_pci_attach_blk_opts(vphone_hv_g_pci, VPHONE_PCI_SLOT_BLK, vphone_hv_g_disk_path, false, 0U, &vphone_hv_g_disk_io) != 0) {
             vphone_hv_set_err(err_buf, err_cap, "vphone_pci_attach_blk failed");
             goto fail;
+        }
+        /* The util disk: the boot firmware and the NVRAM. A guest from a warm snapshot
+         * that was saved without it has looked for its disks before and leaves it alone. */
+        if ((vphone_hv_g_dfu_mode || vphone_hv_g_snap_restoring || vphone_hv_g_nvram_saved) &&
+            vphone_hv_g_nvram_path && vphone_hv_g_nvram_path[0] && access(vphone_hv_g_nvram_path, R_OK) == 0 &&
+            vphone_pci_attach_blk_ex(vphone_hv_g_pci, VPHONE_PCI_SLOT_UTIL_BLK, vphone_hv_g_nvram_path, false, 2U) != 0) {
+            printf("[nvram] the util disk cannot be attached, what the guest saves is not kept\n");
         }
         vphone_pci_attach_vsock(vphone_hv_g_pci, 3ULL, (vphone_hv_g_vsock_sock && vphone_hv_g_vsock_sock[0]) ? vphone_hv_g_vsock_sock : NULL);
         if (vphone_hv_g_camera_sock && vphone_hv_g_camera_sock[0]) vphone_pci_vsock_add_port(vphone_hv_g_pci, 1338U, vphone_hv_g_camera_sock);

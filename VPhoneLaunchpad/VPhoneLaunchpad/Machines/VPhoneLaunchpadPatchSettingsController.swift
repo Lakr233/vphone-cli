@@ -57,8 +57,8 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
         observe { controller in
             let editor = controller.editor
             controller.statusLabel.text = editor.status
-            controller.exportButton.isEnabled = editor.catalog != nil && !editor.isLoading && editor.selection.hasOverrides
-            controller.saveButton.isEnabled = editor.catalog != nil
+            controller.exportButton.isEnabled = editor.listed != nil && !editor.isLoading && editor.selection.hasOverrides
+            controller.saveButton.isEnabled = editor.listed != nil
         }
         task { [editor] in await editor.load(preset: editor.selection.presetArgument) }
     }
@@ -98,7 +98,7 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
         setFeatures(catalog?.offeredFeatures ?? [])
         for (feature, box) in features {
             box.isOn = catalog.map { editor.selection.isOn(feature, in: $0) } ?? false
-            box.isEnabled = isEditable
+            box.isEnabled = isEditable && editor.listed != nil
         }
     }
 
@@ -135,15 +135,20 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
 
     private let list = VPhoneSwitcherView()
     private let empty = VPhoneEmptyStateView()
+    private lazy var failure = VPhoneEmptyStateView(actions: [
+        VPhoneButton(String(localized: "Try Again")) { [editor] in
+            Task { await editor.load(preset: editor.selection.presetArgument) }
+        },
+    ])
     private let loading = VPhoneLaunchpadPatchLoadingView()
     private lazy var table = makeTable()
     private var hasFocusedTable = false
 
     private func updateList() {
-        guard editor.catalog != nil else {
-            if let error = editor.loadError {
-                empty.set(String(localized: "No Patch List"), symbol: "exclamationmark.triangle", message: error)
-                list.show(empty)
+        guard editor.listed != nil else {
+            if let error = editor.loadError, !editor.isLoading {
+                failure.setFailure(String(localized: "Unable to List Patches"), output: error)
+                list.show(failure)
             } else {
                 list.show(loading)
             }
@@ -250,8 +255,8 @@ final class VPhoneLaunchpadPatchSettingsController: VPhoneSheetController {
     }
 
     private func updateDetail() {
-        let count = editor.highlighted.count
-        let text = if count == 1, let patch = editor.catalog?.patch(editor.highlighted.first) {
+        let count = editor.listed == nil ? 0 : editor.highlighted.count
+        let text = if count == 1, let patch = editor.listed?.patch(editor.highlighted.first) {
             patch.summary
         } else if count > 1 {
             AttributedString(localized: "^[\(count) patch](inflect: true) selected").plainText
@@ -339,6 +344,7 @@ private final class VPhoneLaunchpadPatchEditor {
 
     private(set) var selection: VPhoneLaunchpadPatchSelection
     private(set) var catalog: Catalog?
+    /// Why the chosen preset could not be read; kept until it can.
     private(set) var loadError: String?
     private(set) var isLoading = false
     private(set) var filter = ""
@@ -360,8 +366,14 @@ private final class VPhoneLaunchpadPatchEditor {
         self.machine = machine
     }
 
+    /// The catalog, unless it is that of the preset before one that could not
+    /// be read. The presets to choose from are in `catalog` all the same.
+    var listed: Catalog? {
+        loadError == nil ? catalog : nil
+    }
+
     var essentialOff: [Catalog.Patch] {
-        catalog.map { selection.bootEssentialOff(in: $0) } ?? []
+        listed.map { selection.bootEssentialOff(in: $0) } ?? []
     }
 
     /// The patches that match the filter, in the header's order.
@@ -392,7 +404,7 @@ private final class VPhoneLaunchpadPatchEditor {
 
     /// How many are on, and what differs from the preset.
     var status: String {
-        guard let catalog else {
+        guard let catalog = listed else {
             return ""
         }
         let on = catalog.patches.count(where: { selection.isOn($0) })
@@ -484,6 +496,9 @@ private final class VPhoneLaunchpadPatchEditor {
             loadError = nil
             return nil
         } catch {
+            guard preset == selection.presetArgument else {
+                return nil
+            }
             let message = VPhoneLaunchpadError.message(for: error)
             if showsError {
                 loadError = message

@@ -177,20 +177,31 @@ bool     vphone_fw_parse_macho(const uint8_t *raw, size_t len, vphone_macho_layo
 void     vphone_fw_find_hooks(const uint8_t *kc_rx, size_t kc_rx_sz, uint64_t kc_rx_va,
                               const uint8_t *sptm_rx, size_t sptm_rx_sz, uint64_t sptm_ro_pa,
                               uint64_t dram_base, vphone_dyn_hooks_t *out);
+/* Offset of q0 in the state the kernel saves for a trapped program, from the stores in its exception entry; 0 when
+ * they are not in `kc_rx` or do not agree. */
+uint32_t vphone_fw_find_saved_q0(const uint8_t *kc_rx, size_t kc_rx_sz);
 
 vphone_dt_node_t *vphone_dt_parse(const uint8_t *buf, size_t len);
 void              vphone_dt_free(vphone_dt_node_t *root);
 vphone_dt_node_t *vphone_dt_find(vphone_dt_node_t *node, const char *name);
 void              vphone_dt_set_prop(vphone_dt_node_t *node, const char *name, const void *val, uint32_t len);
 uint32_t          vphone_dt_prop_len(const vphone_dt_node_t *node, const char *name);
+const uint8_t    *vphone_dt_prop(const vphone_dt_node_t *node, const char *name, uint32_t *len);
 void              vphone_dt_set_range(vphone_dt_node_t *node, const char *name, uint64_t a, uint64_t b);
 void              vphone_dt_remove_child(vphone_dt_node_t *parent, const char *name);
 void              vphone_dt_remove_prop(vphone_dt_node_t *node, const char *name);
 void              vphone_dt_trim_cpus(vphone_dt_node_t *root, uint32_t max_cpus);
 void              vphone_dt_relocate_gic(vphone_dt_node_t *root, uint64_t gicd_base, uint64_t gicr_base);
 void              vphone_dt_sanitize_templates(vphone_dt_node_t *node);
-void              vphone_dt_populate_nvram(vphone_dt_node_t *chosen);
 size_t            vphone_dt_serialize(const vphone_dt_node_t *root, uint8_t *out);
+
+/* ---------- Guest NVRAM (vphone_hv_nvram.c) ---------- */
+#define VPHONE_NVRAM_BANK_MAX 0x80000U
+
+/* Give the kernel the NVRAM of a normal boot in /chosen: the newest bank in the file
+ * at `path`, or a new one. True if the guest can save it, which needs that file as
+ * the util disk. */
+bool vphone_nvram_prepare_boot(vphone_dt_node_t *root, const char *path);
 
 /* ---------- Track 3B: O(1) Dirty-VA Incremental Shadow TTBR0 (vphone_hv_shadow.c) ---------- */
 #define VPHONE_SHADOW_ARENA_SZ  (256ULL * 1024 * 1024)
@@ -244,15 +255,16 @@ bool     vphone_shadow_resync_root_variants(vphone_shadow_t *sh, uint64_t guest_
 bool     vphone_shadow_sync_va(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va,
                                uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
 bool     vphone_shadow_sync_range(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t start_va,
-                                  uint32_t npages, uint64_t sprr_el0, uint64_t sprr_el1, bool *out_tlbi);
+                                  uint32_t npages, uint64_t sprr_el0, uint64_t sprr_el1,
+                                  bool *out_tlbi, bool *out_tables);
 bool     vphone_shadow_apply_published_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                              uint64_t start_va, uint32_t npages,
                                              uint64_t prev_rv, uint64_t new_rv,
-                                             bool *out_tlbi, uint64_t *out_agen);
+                                             bool *out_tlbi, bool *out_tables, uint64_t *out_agen);
 bool     vphone_shadow_apply_shared_range(vphone_shadow_t *sh, uint64_t guest_l1_pa,
                                           uint64_t start_va, uint32_t npages,
                                           uint64_t prev_sv, uint64_t new_sv,
-                                          bool *out_tlbi, uint64_t *out_agen);
+                                          bool *out_tlbi, bool *out_tables, uint64_t *out_agen);
 bool     vphone_shadow_copy_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va, uint64_t pa);
 bool     vphone_shadow_copy_x1_code(vphone_shadow_t *sh, uint64_t guest_l1_pa, uint64_t va, uint64_t pa,
                                     uint32_t fault_word_idx, bool also_sprr_scxtnum0);

@@ -328,20 +328,60 @@ struct SystemTrimTests {
 
     @Test func `the System volume is found by role, on the attached store only`() throws {
         let data = try apfsList(systemRoles: [["Data"], ["Preboot"], ["System"], ["xART"]])
-        #expect(try VPhoneGuestDiskLayout.systemVolume(fromAPFSList: data, container: "disk7", physicalStore: "disk6s1") == "disk7s3")
-        #expect(throws: VPhoneSystemTrimError.self) {
-            try VPhoneGuestDiskLayout.systemVolume(fromAPFSList: data, container: "disk7", physicalStore: "disk9s1")
-        }
-        #expect(throws: VPhoneSystemTrimError.self) {
-            try VPhoneGuestDiskLayout.systemVolume(fromAPFSList: data, container: "disk8", physicalStore: "disk6s1")
+        #expect(try VPhoneGuestDiskLayout.systemVolume(ofContainer: "disk7", physicalStore: "disk6s1") { data } == "disk7s3")
+        #expect(try VPhoneGuestDiskLayout.prebootVolume(ofContainer: "disk7", physicalStore: "disk6s1") { data } == "disk7s2")
+        // An answer that names other disks is final: it is asked for once.
+        for (container, store) in [("disk7", "disk9s1"), ("disk8", "disk6s1")] {
+            var asked = 0
+            #expect(throws: VPhoneSystemTrimError.layout("the APFS container \(container) is not on the attached disk \(store)")) {
+                try VPhoneGuestDiskLayout.systemVolume(ofContainer: container, physicalStore: store) {
+                    asked += 1
+                    return data
+                }
+            }
+            #expect(asked == 1)
         }
         let none = try apfsList(systemRoles: [["Data"]])
         #expect(throws: VPhoneSystemTrimError.self) {
-            try VPhoneGuestDiskLayout.systemVolume(fromAPFSList: none, container: "disk7", physicalStore: "disk6s1")
+            try VPhoneGuestDiskLayout.systemVolume(ofContainer: "disk7", physicalStore: "disk6s1") { none }
         }
         let two = try apfsList(systemRoles: [["System"], ["System"]])
         #expect(throws: VPhoneSystemTrimError.self) {
-            try VPhoneGuestDiskLayout.systemVolume(fromAPFSList: two, container: "disk7", physicalStore: "disk6s1")
+            try VPhoneGuestDiskLayout.systemVolume(ofContainer: "disk7", physicalStore: "disk6s1") { two }
         }
+    }
+
+    @Test func `an answer of diskutil without containers is asked for again`() throws {
+        let empty = try PropertyListSerialization.data(fromPropertyList: [String: Any](), format: .xml, options: 0)
+        let list = try apfsList(systemRoles: [["System"], ["Data"]])
+        var answers = [empty, Data(), list]
+        var pauses = 0
+        let volumes = try VPhoneGuestDiskLayout.volumes(ofContainer: "disk7", physicalStore: "disk6s1", pause: { pauses += 1 }) {
+            answers.removeFirst()
+        }
+        #expect(volumes.compactMap { $0["DeviceIdentifier"] as? String } == ["disk7s1", "disk7s2"])
+        #expect(answers.isEmpty && pauses == 2)
+    }
+
+    @Test func `a list that stays empty ends with its own message`() {
+        var asked = 0
+        #expect(throws: VPhoneSystemTrimError.layout("diskutil listed no APFS container in 4 tries, although disk6s1 is attached. Try again")) {
+            try VPhoneGuestDiskLayout.volumes(ofContainer: "disk7", physicalStore: "disk6s1", attempts: 4, pause: {}) {
+                asked += 1
+                return Data()
+            }
+        }
+        #expect(asked == 4)
+    }
+
+    @Test func `an error of diskutil itself is passed on at once`() {
+        var asked = 0
+        #expect(throws: CancellationError.self) {
+            try VPhoneGuestDiskLayout.volumes(ofContainer: "disk7", physicalStore: "disk6s1", pause: {}) {
+                asked += 1
+                throw CancellationError()
+            }
+        }
+        #expect(asked == 1)
     }
 }

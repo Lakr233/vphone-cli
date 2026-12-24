@@ -34,7 +34,7 @@ A revert is all or nothing. If it fails partway, it puts the machine's own files
 | Captured | Why |
 | --- | --- |
 | The disk image (`Disk.img`) | The guest's system and data |
-| `SEPStorage`, `nvram.bin` | Secure Enclave state and the boot chain's NVRAM, which must match the disk |
+| `SEPStorage`, `nvram.bin` | Secure Enclave state, and the boot firmware with the guest's NVRAM, which must match the disk |
 | `PatchReceipt.plist` | Which patches are live in the guest |
 | `restore-info.json` | The iOS version on the disk, and whether `cfw install` finished |
 

@@ -121,6 +121,7 @@ The result names the template, whether this creation built it, and the patches i
 | `AppleTV5,3` | Apple TV HD | Always restored on its own without slimming; takes the `tvos` preset unless `--preset` names another |
 | `AppleTV14,1` | Apple TV 4K (3rd generation) | The same, with the `tvos-4k` preset and its userland from the catalog's OTA |
 | `AppleTV18,1` | Apple TV 4K (4th generation) | Selects `tvos-4k`, restores independently without slimming, and takes tvOS 27.2 beta (`24K120`) from its full OTA over the Apple TV HD base. Creation requires macOS 27. A live boot is still pending; see the [bring-up notes](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation) |
+| `RealityDevice14,1` | Apple Vision Pro | Always restored on its own without slimming; takes the `visionos` preset, and visionOS 27.2.1 on cloudOS 27.2 from the catalog |
 
 Two more cases run steps as root through the helper:
 

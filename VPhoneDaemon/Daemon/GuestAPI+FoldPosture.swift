@@ -50,9 +50,11 @@ extension GuestAPI {
                 hint: "Use ambiguous, portrait, landscape-left, landscape-right, face-up or face-down"
             )
         }
-        let previous = (vp_device_pose_get()["device_orientation"] as? NSNumber)?.int32Value
+        let previous = GuestFoldedDevice.orientation(pose: vp_device_pose_get())
         if relayed {
-            guard let angle = settledFoldAngle(), vp_hinge_set(angle, deviceOrientation) else {
+            let stored = (vp_hinge_get()["orientation"] as? NSNumber)?.int32Value
+            let orientations = GuestFoldedDevice.orientations(turningTo: deviceOrientation, stored: stored, held: previous)
+            guard let angle = settledFoldAngle(), orientations.allSatisfy({ vp_hinge_set(angle, $0) }) else {
                 throw GuestAPIError.operationFailed("The virtual hinge did not take the orientation")
             }
         } else {

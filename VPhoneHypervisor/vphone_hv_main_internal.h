@@ -45,11 +45,6 @@ typedef struct {
              guest_ttbr0_el1, active_shadow_guest_l1, active_shadow_root_pa, deferred_tlbi_va, pending_tlbi_ret_pc, pending_tlbi_cpsr, pending_tlbi_x0, s3_shadow[8][16][8];
 } vphone_hv_gxf_state_t;
 
-/* Snapshots saved before pending_tlbi_stub was there have 0 in its place, and only the return PC tells. */
-static inline void vphone_hv_gxf_after_load(vphone_hv_gxf_state_t *gxf) {
-    if (gxf->pending_tlbi_ret_pc != 0ULL) gxf->pending_tlbi_stub = true;
-}
-
 typedef struct {
     uint64_t guest_l1, shadow_root, root_epoch, nested_full_seq, va_seq, root_va_seq, shared_va_seq, arena_gen, sprr_gen, sprr0, sprr1;
 } vphone_hv_root_cache_ent_t;
@@ -92,6 +87,15 @@ typedef struct {
     vphone_dyn_hooks_t hooks;
 } vphone_hv_vmm_ctx_t;
 
+#define VPHONE_TLBI_STUB_SZ 120U
+
+/* For a state that comes from a snapshot. Its pending_tlbi_stub does not count: snapshots saved before the flag
+ * was there have 0 in its place, and a damaged one can have any byte. The PC tells, because nothing but
+ * vphone_hv_arm_tlbi_or_jump sends a CPU into the stub, and the CPU leaves it only with HVC #0x5057. */
+static inline void vphone_hv_gxf_after_load(vphone_hv_gxf_state_t *gxf, const vphone_hv_vmm_ctx_t *vctx, uint64_t pc) {
+    gxf->pending_tlbi_stub = vctx->tlbi_stub_pa != 0ULL && pc - vctx->tlbi_stub_va < VPHONE_TLBI_STUB_SZ;
+}
+
 /* ---------- Shared Engine Globals (defined in vphone_hv_main.c) ---------- */
 extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdline, *vphone_hv_g_png_path,
                   *vphone_hv_g_bench_json_path,
@@ -101,6 +105,7 @@ extern const char *vphone_hv_g_fw_dir, *vphone_hv_g_disk_path, *vphone_hv_g_cmdl
                   *vphone_hv_g_virtio_fs_tag, *vphone_hv_g_virtio_fs_path, *vphone_hv_g_snapshot_load_dir;
 extern _Atomic int vphone_hv_g_fast_nopac_armed;
 extern atomic_uint_fast64_t vphone_hv_g_fast_nopac_normal_vbar;
+extern _Atomic uint32_t vphone_hv_g_saved_q0_off; /* 0: not looked for yet, UINT32_MAX: not found */
 extern mach_port_t vphone_hv_g_ram_entry; /* guest DRAM: a ledger-tagged memory entry */
 /* Maps [off, off + len) of guest DRAM: over `addr`, or anywhere when `addr` is NULL. MAP_FAILED
  * when it fails. */
@@ -115,6 +120,7 @@ extern bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci, vp
             vphone_hv_g_disk_explicit, vphone_hv_g_headless, vphone_hv_g_enable_stdin_rx, vphone_hv_g_close_net_fd, vphone_hv_g_disable_balloon,
             vphone_hv_g_disable_keyboard, vphone_hv_g_ac_power_only, vphone_hv_g_snap_restoring, vphone_hv_g_no_aot_cache;
 extern bool vphone_hv_g_aot_cache_hit;
+extern bool vphone_hv_g_nvram_saved; /* the kernel was given the banks in nvram.bin */
 extern uint64_t vphone_hv_g_t_boot_start, vphone_hv_g_t_fw_loaded;
 extern atomic_uint_fast64_t vphone_hv_g_t_first_uart, vphone_hv_g_t_mount_root, vphone_hv_g_t_launchd;
 extern const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx;

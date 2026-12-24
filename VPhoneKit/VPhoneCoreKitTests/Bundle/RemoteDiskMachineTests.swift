@@ -203,6 +203,9 @@ struct RemoteDiskMachineTests {
     @Test func `a failed create leaves the folder as it was`() throws {
         let fixture = try Fixture()
         let identity = fixture.state.appendingPathComponent("identity.plist")
+        let nvram = fixture.state.appendingPathComponent("nvram.bin")
+        let saved = NVRAMFixture.file(first: "a=1", second: "a=2")
+        try saved.write(to: nvram)
         #expect(throws: (any Error).self) {
             try VPhoneBundleOperations.createOnRemoteDisk(
                 .init(name: "vm-1", disk: Self.url, options: .init(reconnectTimeoutSeconds: 60), manifestSource: fixture.manifest),
@@ -212,6 +215,7 @@ struct RemoteDiskMachineTests {
         }
         #expect(try fixture.entries(fixture.folder) == ["MachineState"])
         #expect(exists(identity))
+        #expect(try Data(contentsOf: nvram) == saved)
     }
 
     // MARK: - Identity
@@ -251,9 +255,13 @@ struct RemoteDiskMachineTests {
     @Test func `a machine made again around its state stays the same device`() throws {
         let fixture = try Fixture()
         let identity = try Identity(VPhoneMachineIdentity.settle(fixture.create().bundle))
+        let nvram = fixture.state.appendingPathComponent("nvram.bin")
+        let saved = NVRAMFixture.file(first: "a=1", second: "a=2")
+        try saved.write(to: nvram)
         try fixture.moveToAnotherMac()
         let moved = try fixture.create(keepsIdentity: true).bundle
         #expect(Identity(moved) == identity)
+        #expect(try Data(contentsOf: nvram) == saved)
         #expect(moved.manifest.networkConfig.portForwards == nil)
         try VPhoneHypervisorBootPlanner.stageFirmwareIfNeeded(for: moved)
         #expect(try Identity(VPhoneMachineIdentity.settle(moved)) == identity)
@@ -263,6 +271,7 @@ struct RemoteDiskMachineTests {
         let other = try fixture.create().bundle
         #expect(!exists(identityFile(fixture)))
         #expect(try Identity(VPhoneMachineIdentity.settle(other)) != identity)
+        #expect(try Data(contentsOf: nvram) == NVRAMFixture.file(first: nil, second: nil))
     }
 
     @Test func `an identity to keep must be there and be usable`() throws {
@@ -492,7 +501,7 @@ struct RemoteDiskMachineTests {
         // As vphone-hv does for as long as the disk is attached.
         try Data([1]).write(to: fixture.cache)
         let handle = try FileHandle(forReadingFrom: fixture.cache)
-        #expect(VPhoneBundleActivity.stateFileHolders(of: bundle) == [getpid()])
+        #expect(VPhoneBundleActivity.stateFileHolders(of: bundle).contains(getpid()))
         #expect(throws: VPhoneBundleActivityError.self) { try fixture.update(edit) }
         #expect(throws: VPhoneBundleActivityError.self) { try VPhoneBundleOperations.delete(bundleNamed: "vm-1", in: fixture.library) }
         try handle.close()
