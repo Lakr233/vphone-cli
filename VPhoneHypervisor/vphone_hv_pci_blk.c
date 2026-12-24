@@ -542,19 +542,32 @@ int vphone_pci_attach_rng(vphone_pci_bus_t *bus) {
 }
 
 
+uint64_t vphone_pci_get_blk_size(struct vphone_pci_bus *bus) {
+    if (!bus) return 0ULL;
+    vphone_pci_dev_t *d = &bus->slots[VPHONE_PCI_SLOT_BLK];
+    if (!d->attached || d->kind != DEV_KIND_BLK) return 0ULL;
+    pthread_mutex_lock(&d->lock);
+    uint64_t sz = d->u.blk.engine ? vphone_pci_int_blkio_size(d->u.blk.engine) : d->u.blk.size_bytes;
+    pthread_mutex_unlock(&d->lock);
+    return sz;
+}
+
 int vphone_pci_flush_blk(struct vphone_pci_bus *bus) {
     if (!bus) return -1;
     vphone_pci_dev_t *d = &bus->slots[VPHONE_PCI_SLOT_BLK];
     if (!d->attached || d->kind != DEV_KIND_BLK) return -1;
     pthread_mutex_lock(&d->lock);
     int rc = -1;
+    bool flush_engine = false;
     if (d->u.blk.engine) {
-        /* Remote nbd:// disks are not supported for local warm snapshots */
-        rc = -1;
+        /* Remote nbd:// disks only flush for warm snapshots when external_disk_snapshot is opted in */
+        extern bool vphone_hv_g_external_disk_snapshot;
+        flush_engine = vphone_hv_g_external_disk_snapshot;
     } else if (d->u.blk.fd >= 0) {
         rc = blk_sync(d->u.blk.fd) ? 0 : -1;
     }
     pthread_mutex_unlock(&d->lock);
+    if (flush_engine) rc = vphone_pci_int_blkio_flush(d);
     d = &bus->slots[VPHONE_PCI_SLOT_UTIL_BLK];
     if (rc == 0 && d->attached && d->kind == DEV_KIND_BLK && !blk_sync(d->u.blk.fd)) rc = -1;
     return rc;

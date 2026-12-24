@@ -165,6 +165,7 @@ int vphone_pci_save_state(const struct vphone_pci_bus *bus, const char *path);
 int vphone_pci_load_state(struct vphone_pci_bus *bus, const char *path);
 int vphone_pci_validate_state_file(const char *path);
 int vphone_pci_flush_blk(struct vphone_pci_bus *bus);
+uint64_t vphone_pci_get_blk_size(struct vphone_pci_bus *bus);
 int vphone_pci_quiesce_workers(struct vphone_pci_bus *bus);
 void vphone_pci_resume_workers(struct vphone_pci_bus *bus);
 /* Call after the interrupt controller has its state back and before any vCPU runs. */

@@ -57,7 +57,11 @@ bool vphone_hv_g_host_tlbi_all = false;
 bool vphone_hv_g_hw_regs_probed = false;
 atomic_int vphone_hv_g_use_sep = 3, vphone_hv_g_wd_fired = 0, vphone_hv_g_clean_exit = 0, vphone_hv_g_reboot_requested = 0, vphone_hv_g_sep_ie_pulsed = 0, vphone_hv_g_sptm_rewritten = 1;
 uint8_t vphone_hv_g_bmh[48] = {0};
-uint8_t *vphone_hv_g_ram = NULL, *vphone_hv_g_rom = NULL, vphone_hv_g_sv_buf[0x100000] = {0}, vphone_hv_g_bmeas_buf[0x4000] = {0};
+uint8_t *vphone_hv_g_ram = NULL, *vphone_hv_g_external_ram = NULL, *vphone_hv_g_rom = NULL, vphone_hv_g_sv_buf[0x100000] = {0}, vphone_hv_g_bmeas_buf[0x4000] = {0};
+uint64_t vphone_hv_g_external_ram_size = 0ULL;
+mach_port_t vphone_hv_g_external_ram_entry = MACH_PORT_NULL;
+bool vphone_hv_g_external_ram_prepopulated = false;
+bool vphone_hv_g_external_disk_snapshot = false;
 
 vphone_pci_bus_t *vphone_hv_g_pci = NULL;
 vphone_pg_bridge_t *vphone_hv_g_pg = NULL;
@@ -273,6 +277,65 @@ uint8_t *vphone_hv_alloc_ram(uint64_t size, char *err_buf, size_t err_cap) {
     memory_object_size_t entry_size = size;
     mach_port_t entry = MACH_PORT_NULL;
     char err[1280];
+    if (vphone_hv_g_external_ram_entry != MACH_PORT_NULL || vphone_hv_g_external_ram != NULL) {
+        uint8_t *ram = NULL;
+        if (vphone_hv_g_external_ram != NULL &&
+            (((uintptr_t)vphone_hv_g_external_ram & (VPHONE_PAGE_SZ - 1ULL)) != 0ULL ||
+             vphone_hv_g_external_ram_size < size)) {
+            vphone_hv_set_err(err_buf, err_cap, "external_ram_ptr must be 16 KiB-aligned and >= memory_bytes");
+            return NULL;
+        }
+        if (vphone_hv_g_external_ram_entry != MACH_PORT_NULL) {
+            kern_return_t kr = mach_port_mod_refs(mach_task_self(), vphone_hv_g_external_ram_entry,
+                                                  MACH_PORT_RIGHT_SEND, 1);
+            if (kr != KERN_SUCCESS) {
+                snprintf(err, sizeof(err), "failed to retain external_ram_entry send right: %s (%#x)",
+                         mach_error_string(kr), kr);
+                vphone_hv_set_err(err_buf, err_cap, err);
+                return NULL;
+            }
+            vphone_hv_g_ram_entry = vphone_hv_g_external_ram_entry;
+            if (vphone_hv_g_external_ram != NULL) {
+                ram = vphone_hv_g_external_ram;
+            } else {
+                void *p = vphone_hv_ram_map(NULL, (size_t)size, 0);
+                if (p == MAP_FAILED) {
+                    snprintf(err, sizeof(err), "failed to map %llu MB from external_ram_entry", size >> 20);
+                    vphone_hv_set_err(err_buf, err_cap, err);
+                    vmm_drop_ram_handle();
+                    return NULL;
+                }
+                ram = p;
+            }
+        } else {
+            kern_return_t kr = mach_make_memory_entry_64(
+                mach_task_self(), &entry_size, (memory_object_offset_t)(uintptr_t)vphone_hv_g_external_ram,
+                MAP_MEM_VM_SHARE | VM_PROT_READ | VM_PROT_WRITE, &entry, MACH_PORT_NULL);
+            if (kr != KERN_SUCCESS || entry_size < size) {
+                if (entry != MACH_PORT_NULL) (void)mach_port_deallocate(mach_task_self(), entry);
+                snprintf(err, sizeof(err), "failed to wrap external_ram_ptr (%llu MB) in Mach memory entry: %s (%#x)",
+                         size >> 20, mach_error_string(kr), kr);
+                vphone_hv_set_err(err_buf, err_cap, err);
+                return NULL;
+            }
+            vphone_hv_g_ram_entry = entry;
+            ram = vphone_hv_g_external_ram;
+        }
+        if (!vphone_hv_g_snapshot_load_dir || !vphone_hv_g_snapshot_load_dir[0] ||
+            vphone_hv_g_external_ram_prepopulated ||
+            vphone_hv_snapshot_has_external_ram_flag(vphone_hv_g_snapshot_load_dir)) {
+            return ram;
+        }
+        char base_path[1024];
+        int bn = snprintf(base_path, sizeof(base_path), "%s/ram.base", vphone_hv_g_snapshot_load_dir);
+        int rc = (bn >= 0 && (size_t)bn < sizeof(base_path)) ? vphone_hv_snap_read_ram_base(base_path, ram, size) : ENAMETOOLONG;
+        if (rc == 0) return ram;
+        snprintf(err, sizeof(err), "failed to read guest DRAM from %s: %s", vphone_hv_g_snapshot_load_dir, strerror(rc));
+        vphone_hv_set_err(err_buf, err_cap, err);
+        if (ram != vphone_hv_g_external_ram) (void)munmap(ram, (size_t)size);
+        vmm_drop_ram_handle();
+        return NULL;
+    }
     kern_return_t kr = mach_make_memory_entry_64(mach_task_self(), &entry_size, 0,
                                                  MAP_MEM_NAMED_CREATE | MAP_MEM_LEDGER_TAGGED | VM_PROT_READ | VM_PROT_WRITE,
                                                  &entry, MACH_PORT_NULL);
@@ -321,6 +384,14 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_virtio_fs_path = NULL;
     vphone_hv_g_snapshot_load_dir = NULL;
     vphone_hv_g_snap_restoring = false;
+    vphone_hv_g_external_ram = NULL;
+    vphone_hv_g_external_ram_size = 0ULL;
+    if (vphone_hv_g_external_ram_entry != MACH_PORT_NULL) {
+        (void)mach_port_deallocate(mach_task_self(), vphone_hv_g_external_ram_entry);
+        vphone_hv_g_external_ram_entry = MACH_PORT_NULL;
+    }
+    vphone_hv_g_external_ram_prepopulated = false;
+    vphone_hv_g_external_disk_snapshot = false;
     vphone_hv_g_active_vctx = NULL;
     atomic_store_explicit(&vphone_hv_g_fast_nopac_armed, 0, memory_order_relaxed);
     atomic_store_explicit(&vphone_hv_g_fast_nopac_normal_vbar, 0ULL, memory_order_relaxed);
@@ -592,7 +663,7 @@ void vphone_hv_teardown_engine(bool print_stats) {
     }
     if (g_hv_vm_created) { hv_vm_destroy(); g_hv_vm_created = false; }
     if (vphone_hv_g_rom)  { munmap(vphone_hv_g_rom, VPHONE_ROM_SIZE); vphone_hv_g_rom = NULL; }
-    if (vphone_hv_g_ram)  { munmap(vphone_hv_g_ram, (size_t)vphone_hv_g_dram_size); vphone_hv_g_ram = NULL; }
+    if (vphone_hv_g_ram)  { if (vphone_hv_g_ram != vphone_hv_g_external_ram) munmap(vphone_hv_g_ram, (size_t)vphone_hv_g_dram_size); vphone_hv_g_ram = NULL; }
     vmm_drop_ram_handle();
     vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
     vphone_hv_vcpu_reset();
@@ -691,7 +762,7 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
         if (vphone_hv_snapshot_preflight(vphone_hv_g_snapshot_load_dir, err_buf, err_cap) != 0) {
             goto fail;
         }
-        if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
+        if (!vphone_hv_g_external_disk_snapshot && vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
             char rdisk[1024];
             snprintf(rdisk, sizeof(rdisk), "%s/disk.img", vphone_hv_g_snapshot_load_dir);
             if (vphone_snap_tx_stage(&vphone_hv_g_snap_tx, rdisk, vphone_hv_g_disk_path) != 0) {
@@ -870,6 +941,13 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             }
         } else if (attach_root && vphone_pci_attach_blk_opts(vphone_hv_g_pci, VPHONE_PCI_SLOT_BLK, vphone_hv_g_disk_path, false, 0U, &vphone_hv_g_disk_io) != 0) {
             vphone_hv_set_err(err_buf, err_cap, "vphone_pci_attach_blk failed");
+            goto fail;
+        }
+        if (attach_root && vphone_hv_g_snap_restoring && vphone_hv_g_external_disk_snapshot &&
+            vphone_hv_g_snapshot_load_dir &&
+            vphone_hv_snapshot_validate_blk_size(vphone_hv_g_snapshot_load_dir,
+                                                 vphone_pci_get_blk_size(vphone_hv_g_pci),
+                                                 err_buf, err_cap) != 0) {
             goto fail;
         }
         /* The util disk: the boot firmware and the NVRAM. A guest from a warm snapshot

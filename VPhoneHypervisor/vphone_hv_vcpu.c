@@ -3,6 +3,7 @@
 #include "vphone_hv_snap.h"
 #include "vphone_hv_blkio.h"
 #include "vphone_hv_ui.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <os/object.h>
 #include <sys/stat.h>
@@ -356,7 +357,14 @@ typedef struct {
     uint64_t iosfc_size;
     uint64_t pci_size;
     uint64_t sep_size;
+    uint32_t snap_flags;       /* bit 0: external RAM (no ram.base); bit 1: external disk (no disk.img) */
+    uint32_t snap_reserved[3]; /* explicit zero tail padding (16-byte aligned struct, no implicit padding) */
 } ap_snap_hdr_t;
+_Static_assert(offsetof(ap_snap_hdr_t, snap_reserved) + sizeof(((ap_snap_hdr_t *)0)->snap_reserved) == sizeof(ap_snap_hdr_t),
+               "ap_snap_hdr_t must have no implicit tail padding");
+
+#define VPHONE_SNAP_FLAG_EXTERNAL_RAM  (1U << 0)
+#define VPHONE_SNAP_FLAG_EXTERNAL_DISK (1U << 1)
 
 static ap_snap_hdr_t *g_snap_loaded = NULL;
 static void *g_snap_gic_buf = NULL;
@@ -579,7 +587,7 @@ int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err
         vphone_hv_set_err(err_buf, err_cap, "empty snapshot dir");
         return -1;
     }
-    if (vphone_hv_g_disk_path && vphone_blkio_is_url(vphone_hv_g_disk_path)) {
+    if (vphone_hv_g_disk_path && vphone_blkio_is_url(vphone_hv_g_disk_path) && !vphone_hv_g_external_disk_snapshot) {
         vphone_hv_set_err(err_buf, err_cap, "warm snapshots are not supported for remote URL disks (nbd://)");
         return -1;
     }
@@ -615,6 +623,7 @@ int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err
         }
     }
     uint32_t snap_use_sep = hdr->use_sep;
+    uint32_t snap_flags = hdr->snap_flags;
     uint64_t exp_disk = hdr->disk_size, exp_nvram = hdr->nvram_size, exp_sep_stor = hdr->sep_storage_size;
     uint64_t exp_pg = hdr->pg_size, exp_iosfc = hdr->iosfc_size, exp_pci = hdr->pci_size, exp_sep = hdr->sep_size;
     free(hdr);
@@ -625,11 +634,20 @@ int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err
     }
     char fpath[1280];
     struct stat rst;
-    snprintf(fpath, sizeof(fpath), "%s/ram.base", snap_dir);
-    if (lstat(fpath, &rst) != 0 || !S_ISREG(rst.st_mode) ||
-        (uint64_t)rst.st_size != vphone_hv_g_dram_size) {
-        vphone_hv_set_err(err_buf, err_cap, "snapshot preflight failed: invalid or truncated ram.base");
-        return -1;
+    bool has_ext_ram = (vphone_hv_g_external_ram != NULL || vphone_hv_g_external_ram_entry != MACH_PORT_NULL);
+    if ((snap_flags & VPHONE_SNAP_FLAG_EXTERNAL_RAM) != 0U) {
+        if (!has_ext_ram) {
+            vphone_hv_set_err(err_buf, err_cap,
+                              "snapshot preflight failed: snapshot omits ram.base and requires external_ram_ptr or external_ram_entry");
+            return -1;
+        }
+    } else if (!vphone_hv_g_external_ram_prepopulated) {
+        snprintf(fpath, sizeof(fpath), "%s/ram.base", snap_dir);
+        if (lstat(fpath, &rst) != 0 || !S_ISREG(rst.st_mode) ||
+            (uint64_t)rst.st_size != vphone_hv_g_dram_size) {
+            vphone_hv_set_err(err_buf, err_cap, "snapshot preflight failed: invalid or truncated ram.base");
+            return -1;
+        }
     }
     snprintf(fpath, sizeof(fpath), "%s/pci.bin", snap_dir);
     if (lstat(fpath, &rst) != 0 || !S_ISREG(rst.st_mode) || (uint64_t)rst.st_size != exp_pci ||
@@ -647,7 +665,17 @@ int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err
         vphone_hv_set_err(err_buf, err_cap, "snapshot preflight failed: invalid or truncated iosfc.bin");
         return -1;
     }
-    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
+    if ((snap_flags & VPHONE_SNAP_FLAG_EXTERNAL_DISK) != 0U) {
+        if (!vphone_hv_g_external_disk_snapshot) {
+            vphone_hv_set_err(err_buf, err_cap,
+                              "snapshot preflight failed: snapshot omits disk.img and requires external_disk_snapshot");
+            return -1;
+        }
+    } else if (vphone_hv_g_external_disk_snapshot) {
+        vphone_hv_set_err(err_buf, err_cap,
+                          "snapshot preflight failed: snapshot contains local disk.img with external_disk_snapshot enabled");
+        return -1;
+    } else if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
         snprintf(fpath, sizeof(fpath), "%s/disk.img", snap_dir);
         if (exp_disk == 0ULL || lstat(fpath, &rst) != 0 || !S_ISREG(rst.st_mode) || (uint64_t)rst.st_size != exp_disk) {
             vphone_hv_set_err(err_buf, err_cap, "snapshot preflight failed: invalid or truncated disk.img");
@@ -683,6 +711,50 @@ int vphone_hv_snapshot_preflight(const char *snap_dir, char *err_buf, size_t err
                 return -1;
             }
         }
+    }
+    return 0;
+}
+
+bool vphone_hv_snapshot_has_external_ram_flag(const char *snap_dir) {
+    if (!snap_dir || !snap_dir[0]) return false;
+    char ap_path[1280];
+    snprintf(ap_path, sizeof(ap_path), "%s/ap.bin", snap_dir);
+    FILE *f = fopen(ap_path, "rb");
+    if (!f) return false;
+    ap_snap_hdr_t *hdr = calloc(1, sizeof(*hdr));
+    if (!hdr) { fclose(f); return false; }
+    bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr)) &&
+              hdr->magic == VPHONE_SNAP_MAGIC &&
+              hdr->version == VPHONE_SNAP_VERSION &&
+              hdr->hdr_size == (uint32_t)sizeof(*hdr) &&
+              ((hdr->snap_flags & VPHONE_SNAP_FLAG_EXTERNAL_RAM) != 0U);
+    fclose(f);
+    free(hdr);
+    return ok;
+}
+
+int vphone_hv_snapshot_validate_blk_size(const char *snap_dir, uint64_t blk_bytes, char *err_buf, size_t err_cap) {
+    if (!snap_dir || !snap_dir[0]) return -1;
+    char ap_path[1280];
+    snprintf(ap_path, sizeof(ap_path), "%s/ap.bin", snap_dir);
+    FILE *f = fopen(ap_path, "rb");
+    if (!f) {
+        vphone_hv_set_err(err_buf, err_cap, "snapshot blk size check failed: missing ap.bin");
+        return -1;
+    }
+    ap_snap_hdr_t *hdr = calloc(1, sizeof(*hdr));
+    if (!hdr) { fclose(f); return -1; }
+    bool ok = (fread(hdr, 1, sizeof(*hdr), f) == sizeof(*hdr));
+    fclose(f);
+    uint64_t exp_disk = ok ? hdr->disk_size : 0ULL;
+    free(hdr);
+    if (!ok) {
+        vphone_hv_set_err(err_buf, err_cap, "snapshot blk size check failed: truncated ap.bin");
+        return -1;
+    }
+    if (exp_disk != 0ULL && blk_bytes != exp_disk) {
+        vphone_hv_set_err(err_buf, err_cap, "snapshot preflight failed: external blkio export size mismatches snapshot disk_size");
+        return -1;
     }
     return 0;
 }
@@ -862,12 +934,16 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
 }
 
 int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep_paused_for_exit, char *err_buf, size_t err_cap) {
+    return vphone_hv_snapshot_save_impl_ex(snap_dir, overwrite, keep_paused_for_exit, false, err_buf, err_cap);
+}
+
+int vphone_hv_snapshot_save_impl_ex(const char *snap_dir, bool overwrite, bool keep_paused_for_exit, bool skip_ram_dump, char *err_buf, size_t err_cap) {
     char norm_dir[1024];
     if (vphone_snap_normalize_dir(snap_dir, norm_dir, sizeof(norm_dir)) != 0) {
         vphone_hv_set_err(err_buf, err_cap, "invalid snapshot dir");
         return -1;
     }
-    if (vphone_hv_g_disk_path && vphone_blkio_is_url(vphone_hv_g_disk_path)) {
+    if (vphone_hv_g_disk_path && vphone_blkio_is_url(vphone_hv_g_disk_path) && !vphone_hv_g_external_disk_snapshot) {
         vphone_hv_set_err(err_buf, err_cap, "warm snapshots are not supported for remote URL disks (nbd://)");
         return -1;
     }
@@ -876,7 +952,7 @@ int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep
         return -1;
     }
     /* Guard against saving into or overlapping the running VM's own bundle directory */
-    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
+    if (vphone_hv_g_disk_path && vphone_hv_g_disk_path[0] && !vphone_blkio_is_url(vphone_hv_g_disk_path)) {
         char vm_dir[1024], vm_real[PATH_MAX], snap_real[PATH_MAX];
         snprintf(vm_dir, sizeof(vm_dir), "%s", vphone_hv_g_disk_path);
         char *sl = strrchr(vm_dir, '/');
@@ -991,7 +1067,7 @@ int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep
             fail_reason = "virtio-blk flush failed";
             rc = -1;
         }
-        if (rc == 0 && vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
+        if (rc == 0 && !vphone_hv_g_external_disk_snapshot && vphone_hv_g_disk_path && vphone_hv_g_disk_path[0]) {
             char rdisk[1280];
             snprintf(rdisk, sizeof(rdisk), "%s/disk.img", tmp_dir);
             if (vphone_snap_clone_or_copy_file(vphone_hv_g_disk_path, rdisk) != 0) {
@@ -1052,8 +1128,8 @@ int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep
         }
     }
 
-    /* 4. Save RAM sparsely (O_CREAT|O_EXCL|O_NOFOLLOW, 0600) */
-    if (rc == 0 && vphone_hv_g_ram && vphone_hv_g_dram_size > 0) {
+    /* 4. Save RAM sparsely (O_CREAT|O_EXCL|O_NOFOLLOW, 0600) unless caller manages RAM externally */
+    if (rc == 0 && !skip_ram_dump && vphone_hv_g_ram && vphone_hv_g_dram_size > 0) {
         char ramp[1280];
         snprintf(ramp, sizeof(ramp), "%s/ram.base", tmp_dir);
         int fd = open(ramp, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
@@ -1174,8 +1250,14 @@ int vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep
             hdr->bmeas_buf_size = (uint32_t)sizeof(vphone_hv_g_bmeas_buf);
             {
                 char sp[1280]; struct stat st;
-                snprintf(sp, sizeof(sp), "%s/disk.img", tmp_dir);
-                if (lstat(sp, &st) == 0) hdr->disk_size = (uint64_t)st.st_size;
+                if (skip_ram_dump) hdr->snap_flags |= VPHONE_SNAP_FLAG_EXTERNAL_RAM;
+                if (vphone_hv_g_external_disk_snapshot) {
+                    hdr->snap_flags |= VPHONE_SNAP_FLAG_EXTERNAL_DISK;
+                    hdr->disk_size = vphone_pci_get_blk_size(vphone_hv_g_pci);
+                } else {
+                    snprintf(sp, sizeof(sp), "%s/disk.img", tmp_dir);
+                    if (lstat(sp, &st) == 0) hdr->disk_size = (uint64_t)st.st_size;
+                }
                 snprintf(sp, sizeof(sp), "%s/nvram.base", tmp_dir);
                 if (lstat(sp, &st) == 0) hdr->nvram_size = (uint64_t)st.st_size;
                 snprintf(sp, sizeof(sp), "%s/sep_storage.base", tmp_dir);

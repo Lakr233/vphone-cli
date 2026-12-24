@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <CoreGraphics/CGImage.h>
 #include <IOSurface/IOSurfaceRef.h>
+#include <mach/port.h>
 
 #include "vphone_hv_blkio_options.h"
 
@@ -69,6 +70,29 @@ typedef struct vphone_hv_config {
     const char *virtio_fs_path; /* Optional host directory exported read-only via VirtIO-fs + BAR2 DAX */
     vphone_blkio_options_t disk_io; /* Remote disk tuning, trace and latency injection */
     bool ac_power_only;         /* Present AvpPowerSourceDevice as AC-only (BatteryInstalled = false) */
+
+    /* Optional host-managed guest DRAM backing (0 / NULL = default internal Mach memory entry).
+     * - external_ram_entry != MACH_PORT_NULL: session_create retains a send right (+1) and
+     *   session_destroy releases it. Passing a MAP_MEM_NAMED_CREATE | MAP_MEM_LEDGER_TAGGED
+     *   entry keeps 1x phys_footprint across Stage-2, VirtIO, and --sep-worker. If
+     *   external_ram_ptr is also set, AP/hv_vm_map uses external_ram_ptr directly while VirtIO
+     *   and --sep-worker map from external_ram_entry; otherwise vphone-hv maps external_ram_entry.
+     * - external_ram_ptr != NULL with external_ram_entry == MACH_PORT_NULL: must be 16 KiB-aligned
+     *   and >= memory_bytes; wrapped via MAP_MEM_VM_SHARE (note: XNU counts untagged
+     *   MAP_MEM_VM_SHARE regions once per mapping in phys_footprint). Caller owns lifetime until
+     *   vphone_hv_session_destroy() returns.
+     * - external_ram_prepopulated: when true on snapshot restore, skip pread of ram.base into
+     *   external DRAM even if ram.base is present in snapshot_load_dir (preserves CoW pages). */
+    void       *external_ram_ptr;
+    uint64_t    external_ram_size;
+    mach_port_t external_ram_entry;
+    bool        external_ram_prepopulated;
+    /* When true, the embedder snapshots/clones the disk volume externally. If disk_io.cache_path
+     * is set, forked or rolled-back volumes must not share the same (cache_path, volume_epoch)
+     * pair. Warm snapshot save still flushes VirtIO-blk / NBD (VPHONE_BLKIO_FLUSH), NVRAM,
+     * SEPStorage, PCI, PG, and AP state, records the export size in ap.bin, and skips local
+     * disk.img clonefile/staging. */
+    bool     external_disk_snapshot;
 } vphone_hv_config_t;
 
 /* Lifecycle */
@@ -83,6 +107,9 @@ int                  vphone_hv_session_pause(vphone_hv_session_t *s);
 int                  vphone_hv_session_resume(vphone_hv_session_t *s);
 bool                 vphone_hv_session_is_paused(vphone_hv_session_t *s);
 int                  vphone_hv_session_snapshot_save(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, char *err_buf, size_t err_cap);
+/* Extended warm snapshot save: when skip_ram_dump is true, writes platform state without ram.base
+ * so an external_ram_ptr embedder can snapshot or COW-clone guest RAM directly. */
+int                  vphone_hv_session_snapshot_save_ex(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, bool skip_ram_dump, char *err_buf, size_t err_cap);
 
 /* errno of the last session whose remote disk could not write everything back, or 0. Valid after
  * vphone_hv_session_destroy; a value means writes the guest saw succeed are missing on the server. */
