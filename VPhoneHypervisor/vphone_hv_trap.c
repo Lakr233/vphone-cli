@@ -113,7 +113,7 @@ static atomic_uint_fast64_t g_preempted_pt_tids[MAX_PREEMPTED_PT_TIDS];
 typedef struct {
     atomic_uint op;
     uint32_t    depth;
-    uint64_t    x0, x1, x2;
+    uint64_t    x0, x1, x2, x3;
     uint64_t    ret_pc[PREEMPTED_PT_MAX_DEPTH];
     uint32_t    disj_cnt;
     uint8_t     disj_valid;
@@ -122,7 +122,7 @@ typedef struct {
 } preempted_pt_op_t;
 static preempted_pt_op_t g_preempted_pt_ops[MAX_PREEMPTED_PT_TIDS];
 static _Thread_local uint32_t t_ff_replay_op = 0U;
-static _Thread_local uint64_t t_ff_x0 = 0ULL, t_ff_x1 = 0ULL, t_ff_x2 = 0ULL;
+static _Thread_local uint64_t t_ff_x0 = 0ULL, t_ff_x1 = 0ULL, t_ff_x2 = 0ULL, t_ff_x3 = 0ULL;
 static _Thread_local uint32_t t_disj_replay_cnt = 0U;
 static _Thread_local uint64_t t_disj_replay_r[PREEMPTED_DISJOINT_CAP];
 static _Thread_local uint64_t t_disj_replay_va[PREEMPTED_DISJOINT_CAP];
@@ -138,9 +138,11 @@ static inline bool is_pt_modifying_sptm_op(uint32_t op) {
            op == 21U || op == 39U || op == 42U || op == 43U || op == 44U;
 }
 
+/* Calls whose handler needs only their registers and may run twice. RETYPE (1) is the one interrupted most often, by far;
+ * all that its handler does concerns the one page in X0. */
 static inline bool is_exact_replayable_sptm_op(uint32_t op) {
-    return vphone_hv_is_range_sptm_op(op) || op == 12U ||
-           op == 11U || op == 14U || op == 15U;
+    return vphone_hv_is_range_sptm_op(op) || op == 1U || (op >= 9U && op <= 12U) ||
+           op == 14U || op == 15U || op == 39U;
 }
 
 static void capture_preempted_disjoint_ops(preempted_pt_op_t *o, uint32_t op,
@@ -207,7 +209,7 @@ static void atomic_dec_positive(atomic_int *ctr) {
     }
 }
 
-static void preempted_pt_mark(uint64_t tid, uint32_t op, uint64_t x0, uint64_t x1, uint64_t x2, uint64_t ret_pc) {
+static void preempted_pt_mark(uint64_t tid, uint32_t op, uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3, uint64_t ret_pc) {
     if (!tid) {
         atomic_fetch_add_explicit(&g_preempted_pt_zero, 1, memory_order_acq_rel);
         return;
@@ -230,7 +232,7 @@ static void preempted_pt_mark(uint64_t tid, uint32_t op, uint64_t x0, uint64_t x
         if (atomic_compare_exchange_strong_explicit(&g_preempted_pt_tids[i], &exp, tid,
                                                     memory_order_acq_rel, memory_order_acquire)) {
             preempted_pt_op_t *o = &g_preempted_pt_ops[i];
-            o->x0 = x0; o->x1 = x1; o->x2 = x2;
+            o->x0 = x0; o->x1 = x1; o->x2 = x2; o->x3 = x3;
             memset(o->ret_pc, 0, sizeof(o->ret_pc));
             o->ret_pc[0] = ret_pc;
             o->depth = 1U;
@@ -262,7 +264,7 @@ static uint32_t preempted_pt_on_resume_exit(uint64_t tid, uint64_t elr_gl1, uint
                                             uint64_t *out_x0, uint64_t *out_x1, uint64_t *out_x2) {
     *out_x0 = 0ULL; *out_x1 = 0ULL; *out_x2 = 0ULL;
     t_ff_replay_op = 0U;
-    t_ff_x0 = 0ULL; t_ff_x1 = 0ULL; t_ff_x2 = 0ULL;
+    t_ff_x0 = 0ULL; t_ff_x1 = 0ULL; t_ff_x2 = 0ULL; t_ff_x3 = 0ULL;
     t_disj_replay_cnt = 0U;
     uint64_t delegate_pc = atomic_load_explicit(&g_sptm_delegate_pc, memory_order_relaxed);
     bool fallback_delegated =
@@ -291,7 +293,7 @@ static uint32_t preempted_pt_on_resume_exit(uint64_t tid, uint64_t elr_gl1, uint
             return 0U;
         }
         if (op != 0U) {
-            t_ff_x0 = o->x0; t_ff_x1 = o->x1; t_ff_x2 = o->x2;
+            t_ff_x0 = o->x0; t_ff_x1 = o->x1; t_ff_x2 = o->x2; t_ff_x3 = o->x3;
             if ((op == 6U || op == 8U || op == 21U) && o->disj_valid) {
                 t_disj_replay_cnt = o->disj_cnt;
                 if (t_disj_replay_cnt > 0U) {
@@ -356,7 +358,7 @@ uint32_t vphone_hv_sptm_on_gexit(vphone_hv_ap_cpu_t *cpu, uint64_t tid, uint64_t
     if (is_pt_modifying_sptm_op(pop) && gxf->genter_imm == 0U && elr_gl1 != gxf->genter_ret_pc) {
         /* This PT-modifying SPTM call was interrupted and delegated to XNU;
          * tag the thread so its subsequent sptm_return_from_exception resyncs. */
-        preempted_pt_mark(tid, pop, cpu->pending_x0, cpu->pending_x1, cpu->pending_x2, gxf->genter_ret_pc);
+        preempted_pt_mark(tid, pop, cpu->pending_x0, cpu->pending_x1, cpu->pending_x2, cpu->pending_x3, gxf->genter_ret_pc);
         atomic_store_explicit(&g_sptm_delegate_pc, elr_gl1, memory_order_relaxed);
     }
     if (pop == 0xffU) {
@@ -370,6 +372,22 @@ uint32_t vphone_hv_sptm_on_gexit(vphone_hv_ap_cpu_t *cpu, uint64_t tid, uint64_t
             cpu->pending_x1 = x1;
             cpu->pending_x2 = x2;
         }
+    }
+    return pop;
+}
+
+/* A resumed call that vphone_hv_sptm_on_gexit gave as 0xff: the call it was, with its arguments pending again, or 0xfe for
+ * its list of pages, or still 0xff when only a sync of everything will do. */
+uint32_t vphone_hv_sptm_take_replay(vphone_hv_ap_cpu_t *cpu, uint32_t pop) {
+    if (pop != 0xffU || t_ff_replay_op == 0U) return pop;
+    pop = t_ff_replay_op;
+    t_ff_replay_op = 0U;
+    if (pop != 0xfeU) {
+        cpu->pending_x16 = pop;
+        cpu->pending_x0 = t_ff_x0;
+        cpu->pending_x1 = t_ff_x1;
+        cpu->pending_x2 = t_ff_x2;
+        cpu->pending_x3 = t_ff_x3;
     }
     return pop;
 }
@@ -652,6 +670,29 @@ static inline void kick_l1_add(uint64_t *roots, uint32_t *cnt, bool *bcast, uint
     else *bcast = true;
 }
 
+/* Whether a pending UNNEST_REGION has the arguments that XNU gives it. Anything else gets the whole pmap. */
+bool vphone_hv_unnest_is_ranged(const vphone_hv_ap_cpu_t *cpu) {
+    uint64_t va = cpu->pending_x2, npages = cpu->pending_x3;
+    return vphone_hv_valid_dram(cpu->pending_x0, VPHONE_PAGE_SZ) && vphone_hv_valid_dram(cpu->pending_x1, VPHONE_PAGE_SZ) &&
+           atomic_load_explicit(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(cpu->pending_x1)], memory_order_acquire) != 0 &&
+           (va & (VPHONE_PAGE_SZ - 1ULL)) == 0ULL && va >= SHARED_CACHE_BASE && va < (1ULL << 46) &&
+           npages >= 1ULL && npages <= 8192ULL;
+}
+
+/* SPTM_FUNCTIONID_UNNEST_REGION(pmap_ttep, shared_region_ttep, va, npages): the pmap gets tables of its own for the range,
+ * and the shared region's entries in it stop being global. Nothing outside the range changes. Launching an app makes hundreds
+ * of these calls, so walking every table of the pmap for each of them held up all the other CPUs. */
+void vphone_hv_sptm_publish_unnest(const vphone_hv_ap_cpu_t *cpu, uint64_t al1, uint64_t *kick_l1s, uint32_t *kick_l1_cnt,
+                                   bool *kick_bcast, uint8_t *tlbi_k, uint64_t *tlbi_va) {
+    const uint64_t roots[2] = {cpu->pending_x0, cpu->pending_x1};
+    for (uint32_t i = 0; i < 2U; i++) {
+        uint64_t kl1 = 0;
+        vphone_hv_publish_user_range(roots[i], cpu->pending_x2, (uint32_t)cpu->pending_x3 | VPHONE_VA_RING_TABLE_OP,
+                                     al1, &kl1, kick_bcast, tlbi_k, tlbi_va);
+        kick_l1_add(kick_l1s, kick_l1_cnt, kick_bcast, kl1);
+    }
+}
+
 static void sptm_full_nested_resync(uint64_t extra_root, bool *kick_bcast,
                                     uint8_t *tlbi_k, uint64_t *tlbi_va) {
     vphone_shadow_bump_l3_dirty_gen();
@@ -907,6 +948,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             if (preempted_pt_any_active()) hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
         } else if (!gimm && (x16 >> 16) == 0ULL && is_pt_modifying_sptm_op((uint32_t)(x16 & 0xffffU))) {
             x0 = vphone_hv_get_gpr(0); x1 = vphone_hv_get_gpr(1); x2 = vphone_hv_get_gpr(2);
+            vphone_hv_t_cpu->pending_x3 = vphone_hv_get_gpr(3);
         }
         vphone_hv_sptm_on_genter(vphone_hv_t_cpu, gimm, pc, tid, x16, x0, x1, x2);
         uint64_t cp = 0; hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &cp);
@@ -945,16 +987,7 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
             hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_TPIDR_EL1, &tid);
         }
         uint32_t pop = vphone_hv_sptm_on_gexit(vphone_hv_t_cpu, tid, elr_gl1);
-        if (pop == 0xffU && t_ff_replay_op != 0U) {
-            pop = t_ff_replay_op;
-            if (pop != 0xfeU) {
-                vphone_hv_t_cpu->pending_x16 = pop;
-                vphone_hv_t_cpu->pending_x0 = t_ff_x0;
-                vphone_hv_t_cpu->pending_x1 = t_ff_x1;
-                vphone_hv_t_cpu->pending_x2 = t_ff_x2;
-            }
-            t_ff_replay_op = 0U;
-        }
+        pop = vphone_hv_sptm_take_replay(vphone_hv_t_cpu, pop);
         if (pop == 2U && vphone_hv_t_cpu->pending_x16 == 2ULL) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0, x1 = vphone_hv_t_cpu->pending_x1;
             if (x1 < 0x0001000000000000ULL && vphone_hv_valid_dram(x0, VPHONE_PAGE_SZ)) {
@@ -1128,6 +1161,8 @@ bool vphone_hv_handle_hvc(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu, uint3
                 vphone_hv_publish_user_range(x0, sync_va, sync_np | VPHONE_VA_RING_TABLE_OP, al1, &kl1, &kick_bcast, &tlbi_k, &tlbi_va);
                 kick_l1_add(kick_l1s, &kick_l1_cnt, &kick_bcast, kl1);
             }
+        } else if (pop == 11U && vphone_hv_t_cpu->pending_x16 == 11ULL && vphone_hv_unnest_is_ranged(vphone_hv_t_cpu)) {
+            vphone_hv_sptm_publish_unnest(vphone_hv_t_cpu, al1, kick_l1s, &kick_l1_cnt, &kick_bcast, &tlbi_k, &tlbi_va);
         } else if ((pop == 11U || pop == 14U || pop == 15U) && vphone_hv_t_cpu->pending_x16 == pop) {
             uint64_t x0 = vphone_hv_t_cpu->pending_x0;
             vphone_shadow_bump_l3_dirty_gen();
@@ -1495,6 +1530,7 @@ int vphone_hv_trap_load_ext(const void *buf, size_t len) {
         g_preempted_pt_ops[i].x0 = v1->pt_x0[i];
         g_preempted_pt_ops[i].x1 = v1->pt_x1[i];
         g_preempted_pt_ops[i].x2 = v1->pt_x2[i];
+        g_preempted_pt_ops[i].x3 = 0ULL; /* Not in a snapshot: an UNNEST_REGION resumed from one gets the whole pmap. */
         g_preempted_pt_ops[i].disj_cnt = 0U;
         g_preempted_pt_ops[i].disj_valid = 0U;
         if (st) {

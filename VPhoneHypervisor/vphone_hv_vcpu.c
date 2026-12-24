@@ -858,6 +858,7 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
     cpu->pending_x0 = g_snap_loaded->pending_x0[cpu_id];
     cpu->pending_x1 = g_snap_loaded->pending_x1[cpu_id];
     cpu->pending_x2 = g_snap_loaded->pending_x2[cpu_id];
+    cpu->pending_x3 = 0ULL; /* Not in a snapshot: an UNNEST_REGION in flight gets the whole pmap. */
     cpu->pending_x16 = g_snap_loaded->pending_x16[cpu_id];
     /* Clear shadow root PA so shadow MMU rebuilds fresh from guest_ttbr0_el1 */
     cpu->gxf.active_shadow_guest_l1 = 0ULL;

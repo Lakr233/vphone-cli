@@ -57,7 +57,7 @@ typedef struct {
     uint32_t asid_tlb_state[65536];
     uint16_t asid_tlb_epoch;
     uint64_t asid_arena_gen;
-    uint32_t pending_op; uint64_t pending_x0, pending_x1, pending_x2, pending_x16;
+    uint32_t pending_op; uint64_t pending_x0, pending_x1, pending_x2, pending_x3, pending_x16;
     uint64_t hw_dbgwvr2;
     bool hw_dbgwvr2_valid;
     uint64_t tlbi_taken_seq[VPHONE_MAX_AP_CPUS];
@@ -367,6 +367,10 @@ void     vphone_hv_handle_s3_access(vphone_hv_gxf_state_t *gxf, uint32_t is_r, u
 void     vphone_hv_sptm_on_genter(vphone_hv_ap_cpu_t *cpu, uint32_t gimm, uint64_t pc,
                                   uint64_t tid, uint64_t x16, uint64_t x0, uint64_t x1, uint64_t x2);
 uint32_t vphone_hv_sptm_on_gexit(vphone_hv_ap_cpu_t *cpu, uint64_t tid, uint64_t elr_gl1);
+uint32_t vphone_hv_sptm_take_replay(vphone_hv_ap_cpu_t *cpu, uint32_t pop);
+bool vphone_hv_unnest_is_ranged(const vphone_hv_ap_cpu_t *cpu);
+void vphone_hv_sptm_publish_unnest(const vphone_hv_ap_cpu_t *cpu, uint64_t al1, uint64_t *kick_l1s, uint32_t *kick_l1_cnt,
+                                   bool *kick_bcast, uint8_t *tlbi_k, uint64_t *tlbi_va);
 void     vphone_hv_sptm_handle_shared_or_nest_op(uint32_t pop, uint64_t x0, uint64_t x1, uint64_t x2,
                                                  uint64_t *kick_l1s, uint32_t *kick_l1_cnt, bool *kick_bcast,
                                                  uint8_t *tlbi_k, uint64_t *tlbi_va);
