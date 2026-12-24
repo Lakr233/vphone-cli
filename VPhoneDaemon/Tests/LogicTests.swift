@@ -67,6 +67,7 @@ enum LogicTests {
         loginShellRule()
         setupAssistantState()
         homeViewDistancePolicy()
+        promptExemption()
         locationServicesOffError()
         mobileGestaltAnswers()
         settingsValue()
@@ -2329,6 +2330,19 @@ enum LogicTests {
     enum DeclaredFixture: String, GuestMethod {
         case tap = "input.tap"
         var spec: MethodSpec { MethodSpec(.required("x", .number, "x"), .required("y", .number, "y"), summary: "fixture") }
+    }
+
+    /// The lookup of an app that is not installed hands back an autoreleased
+    /// error. Releasing it once too often ends this process at the pool drain.
+    static func promptExemption() {
+        let selector = NSSelectorFromString("initWithBundleIdentifier:allowPlaceholder:error:")
+        let record: AnyClass? = NSClassFromString("LSApplicationRecord")
+        expect(record?.instancesRespond(to: selector) == true, "LSApplicationRecord looks an app up by bundle ID")
+        for _ in 1 ... 20 {
+            autoreleasepool {
+                expect(!GuestAPI.isPromptExempt("wiki.qaq.vphone.not-installed"), "a missing app is not exempt")
+            }
+        }
     }
 
     /// observe through the real dispatch and the real unknown-param check of a `make`-built area with declared params.
