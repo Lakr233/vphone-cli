@@ -104,7 +104,7 @@ final class VPhoneLaunchpadMachinePatchesView: NSView {
         } else if isBeingCreated {
             VPhoneFormMessage(String(localized: "Available once the machine is created."))
         } else if let catalog, catalog.installed == true, catalog.needsRestore {
-            VPhoneFormMessage(String(localized: "Launchpad cannot apply some of these patches. vphone-cli fw patches shows how to, and whether the data is kept."))
+            VPhoneFormMessage(String(localized: "Launchpad cannot apply some of these patches. vphone-cli fw patches names the steps."))
         } else {
             nil
         }
