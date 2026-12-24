@@ -832,4 +832,141 @@ struct MachineTemplatesTests {
         #expect(frozen.record.build != nil)
         #expect(try VPhoneMachineTemplates.template(frozen.identifier, in: fixture.library).record.build == frozen.record.build)
     }
+
+    // MARK: - Upgrade staging, RENAME_SWAP and lineage
+
+    @Test func `in-place upgrade swaps atomically via RENAME_SWAP and keeps existing clones linked`() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanUp() }
+        try makeMachine("src", in: fixture)
+        let original = try VPhoneMachineTemplates.adopt(
+            machineNamed: "src",
+            in: fixture.library,
+            record: record(),
+            now: Date(timeIntervalSince1970: 1_800_000_100),
+        )
+        let originalBuild = try #require(original.record.build)
+        let preClone = try VPhoneMachineTemplates.cloneMachine(from: original, to: "pre-clone", in: fixture.library)
+
+        let build = try VPhoneMachineTemplates.beginUpgradeStaging(
+            for: original.key,
+            from: original,
+            in: fixture.library,
+        )
+        let upgradedDisk = Data([0xD1, 0x5C, 0x00, 0x02])
+        try upgradedDisk.write(to: build.bundleURL.appendingPathComponent("Disk.img"))
+
+        var updatedRecord = original.record
+        updatedRecord.builtWithBundleVersion = "3.4.0"
+        let committed = try VPhoneMachineTemplates.commitUpgrade(
+            build,
+            replacing: original.identifier,
+            record: updatedRecord,
+            now: Date(timeIntervalSince1970: 1_800_000_200),
+        )
+
+        #expect(committed.identifier == original.identifier)
+        #expect(committed.record.builtWithBundleVersion == "3.4.0")
+        #expect(committed.record.build != originalBuild)
+        #expect(committed.record.previousBuilds == [originalBuild])
+        #expect(committed.record.previousIdentifiers.isEmpty)
+        #expect(try Data(contentsOf: committed.url.appendingPathComponent("Disk.img")) == upgradedDisk)
+        // No staging or temporary .replacing folders remain.
+        let entries = try FileManager.default.contentsOfDirectory(
+            atPath: VPhoneMachineTemplates.directory(in: fixture.library).path,
+        )
+        #expect(!entries.contains { $0.hasPrefix(".building-") || $0.hasPrefix(".replacing-") })
+
+        // Pre-upgrade clone still matches `.current`, counts in `usage`, and triggers `unusedTemplate`.
+        let preReport = VPhoneBundleReport(bundle: preClone)
+        #expect(preReport.template == committed.identifier)
+        #expect(preReport.templateMatch == .current)
+        let postClone = try VPhoneMachineTemplates.cloneMachine(from: committed, to: "post-clone", in: fixture.library)
+        #expect(VPhoneMachineTemplates.usage(in: fixture.library) == [committed.identifier: ["post-clone", "pre-clone"]])
+
+        try VPhoneBundleOperations.delete(bundleNamed: "post-clone", in: fixture.library)
+        let preSource = VPhoneMachineTemplates.readSource(inBundle: preClone.url)
+        try VPhoneBundleOperations.delete(bundleNamed: "pre-clone", in: fixture.library)
+        #expect(VPhoneMachineTemplates.unusedTemplate(after: preSource, in: fixture.library)?.identifier == committed.identifier)
+    }
+
+    @Test func `cross-identifier upgrade preserves previousIdentifiers and previousBuilds for existing clones`() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanUp() }
+        let oldKey = MachineTemplateKeyTests.key(series: "3.3")
+        let newKey = MachineTemplateKeyTests.key(series: "3.4")
+        #expect(oldKey.identifier != newKey.identifier)
+
+        try makeMachine("src", in: fixture)
+        let original = try VPhoneMachineTemplates.adopt(
+            machineNamed: "src",
+            in: fixture.library,
+            record: record(oldKey),
+            now: Date(timeIntervalSince1970: 1_800_000_100),
+        )
+        let originalBuild = try #require(original.record.build)
+        let oldClone = try VPhoneMachineTemplates.cloneMachine(from: original, to: "old-clone", in: fixture.library)
+
+        let build = try VPhoneMachineTemplates.beginUpgradeStaging(
+            for: newKey,
+            from: original,
+            in: fixture.library,
+        )
+        var updatedRecord = original.record
+        updatedRecord.key = newKey
+        updatedRecord.identifier = newKey.identifier
+        let migrated = try VPhoneMachineTemplates.commitUpgrade(
+            build,
+            replacing: original.identifier,
+            record: updatedRecord,
+            now: Date(timeIntervalSince1970: 1_800_000_200),
+        )
+
+        #expect(migrated.identifier == newKey.identifier)
+        #expect(!exists(original.url))
+        #expect(migrated.record.previousIdentifiers == [oldKey.identifier])
+        #expect(migrated.record.previousBuilds == [originalBuild])
+
+        let report = VPhoneBundleReport(bundle: oldClone)
+        #expect(report.template == newKey.identifier)
+        #expect(report.templateMatch == .current)
+        #expect(VPhoneMachineTemplates.usage(in: fixture.library) == [newKey.identifier: ["old-clone"]])
+    }
+
+    @Test func `freeze and adopt with replacingExisting swap over an existing template atomically`() throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanUp() }
+        let key = MachineTemplateKeyTests.key()
+        try makeMachine("old-src", in: fixture)
+        let old = try VPhoneMachineTemplates.adopt(machineNamed: "old-src", in: fixture.library, record: record(key))
+        let oldBuild = try #require(old.record.build)
+
+        // Build replacement while old stays intact.
+        let build = try VPhoneMachineTemplates.beginBuild(key, in: fixture.library, allowExisting: true)
+        try makeMachine(key.identifier, in: fixture, library: build.library)
+        let replacementDisk = Data([0xD1, 0x5C, 0x99, 0x01])
+        try replacementDisk.write(to: build.bundleURL.appendingPathComponent("Disk.img"))
+        try VPhoneMachineTemplates.writeRecord(record(key, source: "rebuilt"), inBundle: build.bundleURL)
+        #expect(exists(old.url))
+
+        let frozen = try VPhoneMachineTemplates.freeze(build, replacingExisting: true)
+        #expect(frozen.identifier == key.identifier)
+        #expect(frozen.record.build != oldBuild)
+        #expect(try Data(contentsOf: frozen.url.appendingPathComponent("Disk.img")) == replacementDisk)
+        #expect(!exists(build.stagingURL))
+
+        // Adopt replacement over existing.
+        let fresh = try makeMachine("fresh-src", in: fixture)
+        let freshDisk = Data([0xD1, 0x5C, 0x99, 0x02])
+        try freshDisk.write(to: fresh.url.appendingPathComponent("Disk.img"))
+        let adopted = try VPhoneMachineTemplates.adopt(
+            machineNamed: "fresh-src",
+            in: fixture.library,
+            record: record(key, source: "fresh-src"),
+            replacingExisting: true,
+        )
+        #expect(adopted.identifier == key.identifier)
+        #expect(try Data(contentsOf: adopted.url.appendingPathComponent("Disk.img")) == freshDisk)
+        #expect(!exists(fresh.url))
+    }
 }

@@ -56,10 +56,20 @@ public struct VPhoneBundleReport: Codable, Equatable, Sendable {
         udid = VPhoneRestoreOperations.resolveUDID(bundle: bundle)
         unlocksAtStartup = bundle.manifest.unlocksScreenAtStartup
         let source = VPhoneMachineTemplates.readSource(inBundle: bundle.url)
-        template = source?.identifier
         // A machine lives directly in its library's root.
         let library = VPhoneLibrary(root: bundle.url.deletingLastPathComponent())
-        templateMatch = source.map { VPhoneMachineTemplates.match(of: $0, in: library) }
+        if let source {
+            if let found = VPhoneMachineTemplates.matchingTemplate(for: source, in: library) {
+                template = found.isClone ? found.template.identifier : source.identifier
+                templateMatch = found.isClone ? .current : .earlierBuild
+            } else {
+                template = source.identifier
+                templateMatch = .deleted
+            }
+        } else {
+            template = nil
+            templateMatch = nil
+        }
         syncsHostLocation = bundle.manifest.sharesHostLocation
         holdsDeveloperTunnel = bundle.manifest.keepsDeveloperTunnelOpen
         usesHardwareBluetooth = bundle.manifest.usesHardwareBluetooth
