@@ -853,40 +853,6 @@
         }
       }
     },
-    "%@ failed. Check the output and try again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ failed. Check the output and try again."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ が失敗しました。出力を確認して、もう一度お試しください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@이(가) 실패했습니다. 출력을 확인한 후 다시 시도하십시오."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ thất bại. Hãy kiểm tra đầu ra rồi thử lại."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 失败。请检查输出后重试。"
-          }
-        }
-      }
-    },
     "%@ is a machine. Choose the folder that contains it." : {
       "localizations" : {
         "en" : {
@@ -17770,6 +17736,40 @@
         }
       }
     },
+    "No machine was created. Retry here, or start over after closing." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No machine was created. Retry here, or start over after closing."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンは作成されていません。ここで再試行するか、閉じてから作成し直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신이 생성되지 않았습니다. 여기서 다시 시도하거나, 닫은 후 다시 만드십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa tạo máy ảo nào. Hãy thử lại tại đây, hoặc đóng rồi tạo lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未创建虚拟机。可在此重试，或关闭后重新创建。"
+          }
+        }
+      }
+    },
     "No machines" : {
       "localizations" : {
         "en" : {
@@ -24500,6 +24500,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "克隆与原虚拟机是同一台设备，同一时间只能运行其中一台。"
+          }
+        }
+      }
+    },
+    "The command failed without giving a reason. Check the output and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The command failed without giving a reason. Check the output and try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドが失敗しましたが、理由は示されませんでした。出力を確認して、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령이 실패했지만 이유가 표시되지 않았습니다. 출력을 확인한 후 다시 시도하십시오."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lệnh thất bại mà không nêu lý do. Hãy kiểm tra đầu ra rồi thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令失败，未说明原因。请检查输出后重试。"
           }
         }
       }

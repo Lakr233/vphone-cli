@@ -342,6 +342,10 @@ extension FormHeightRun {
             await stage.check("downloading")
             alone.applyPreview(.setupFailed)
             await stage.check("setup-failed")
+            alone.applyPreview(.notCreated)
+            await stage.check("not-created")
+            // After closing no list has it, so it says so before.
+            stage.expect(alone.failure!.reason + "\n" + String(localized: "No machine was created. Retry here, or start over after closing."))
         }
         creation.applyPreview(.settingUpTemplate)
         await form("creation", { VPhoneLaunchpadCreationController(model: model, creation: creation) }) { stage in
@@ -357,19 +361,54 @@ extension FormHeightRun {
             creation.applyPreview(.setupFailed)
             await stage.check("setup-failed")
             // The line that says why, not only what failed.
-            stage.expect([creation.failure!.message, creation.failure!.detail!].joined(separator: "\n"))
+            stage.expect(creation.failure!.reason)
+            creation.applyPreview(.installFailed)
+            await stage.check("install-failed")
+            stage.expect(creation.failure!.reason + "\n" + creation.failure!.message)
             // A refused option: the reason, not the usage after it.
             let refused = VPhoneFormMessage.failure(VPhoneLaunchpadError(
                 "It failed.", detail: "$ vphone-cli vm new a b\nError: Unexpected argument 'b'\nUsage: vphone-cli vm new <name>\n  See 'vphone-cli vm new --help' for more information.\n",
             ))
-            if refused.text != "It failed.\nUnexpected argument 'b'" || refused.details?.contains("--help") != true {
+            if refused.text != "Unexpected argument 'b'\nIt failed." || refused.details?.contains("--help") != true {
                 failures.append("creation: a refused option reads “\(refused.text)”")
             }
+            reasons()
             creation.applyPreview(.clonedFromTemplate)
             await stage.check("cloned")
             creation.applyPreview(.builtTemplate)
             await stage.check("built", wait: 500)
         }
         creation.applyPreview(.restoring)
+    }
+
+    /// A command that failed says why wherever it is shown, and names itself
+    /// only among the details.
+    private func reasons() {
+        func failed(_ lines: [String]) -> VPhoneLaunchpadError {
+            VPhoneLaunchpadError(command: "vphone-cli vm new a", output: VPhoneLaunchpadCommandResult(status: 1, lines: lines))
+        }
+        let action = String(localized: "Unable to Complete Action")
+        let plain = failed(["one", "Error: why"])
+        let wrapped = VPhoneLaunchpadError("Unable to Start a", detail: VPhoneLaunchpadError.message(for: plain))
+        let usage = (1 ... 20).map { "usage \($0)" }
+        let long = failed(["one", "Error: why"] + usage)
+        let silent = failed([])
+        for (what, text, expected) in [
+            ("form", VPhoneFormMessage.failure(plain).text, "why"),
+            ("details", VPhoneFormMessage.failure(plain).details ?? "", "vphone-cli vm new a\none\nError: why"),
+            ("line", plain.localizedDescription, "why"),
+            ("alert", plain.alert.title + "|" + plain.alert.text, action + "|why\n\none"),
+            ("list", VPhoneFormMessage.failure(output: VPhoneLaunchpadError.message(for: plain)).text, "why\n\none"),
+            ("transcript", plain.transcript ?? "", "vphone-cli vm new a\none\nError: why"),
+            ("wrapped alert", wrapped.alert.title + "|" + wrapped.alert.text, "Unable to Start a|why\n\none"),
+            ("wrapped line", wrapped.reason, "why"),
+            ("long usage", long.message + "|" + (long.detail ?? ""), "why|Error: why\n" + usage.suffix(12).joined(separator: "\n")),
+            ("silent form", VPhoneFormMessage.failure(silent).text, silent.message),
+            ("silent alert", silent.alert.title + "|" + silent.alert.text, action + "|" + silent.message),
+            ("no reason", VPhoneFormMessage.failure(failed(["one", "two"])).text, silent.message + "\ntwo"),
+            ("plain alert", VPhoneLaunchpadError("It failed.", detail: "Try again.").alert.text, "Try again."),
+        ] where text != expected {
+            failures.append("reasons: \(what) reads “\(text)”")
+        }
     }
 }
