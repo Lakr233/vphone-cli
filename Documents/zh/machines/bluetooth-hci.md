@@ -68,7 +68,13 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 > [!WARNING]
 > 该连接不加密，并且会传输配对密钥。请使用这台 Mac 上或可信网络中的控制器。
 
-这项功能尚未在运行中的客户机上测试过。RootCanal 目前无法直接使用。
+如果连不上控制器，客户机仍会启动，只是没有蓝牙，`vphone-hv` 会继续重试。不会有窗口提示。原因写在 `vm launch` 的输出中；使用 `--detach` 时，写在日志文件中，路径会打印出来：
+
+```text
+[bluetooth-hci] TCP H4 127.0.0.1:6402 closed: POSIXErrorCode(rawValue: 61): Connection refused
+```
+
+已用 iOS 27.2 的 iPhone 客户机和同一台 Mac 上的模拟控制器测试：数据包可以双向传输。尚未用真实的控制器测试过。RootCanal 目前无法直接使用。
 
 ## 捕获文件
 

@@ -68,7 +68,13 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 > [!WARNING]
 > 이 연결은 암호화되지 않으며 페어링 키도 전송됩니다. 이 Mac이나 신뢰하는 네트워크에 있는 컨트롤러를 사용하세요.
 
-실행 중인 게스트에서는 아직 테스트하지 않았습니다. RootCanal은 그대로는 사용할 수 없습니다.
+컨트롤러에 연결할 수 없어도 게스트는 Bluetooth 없이 시작되며, `vphone-hv`가 계속 연결을 시도합니다. 창으로 알려 주지는 않습니다. 이유는 `vm launch`의 출력에 있으며, `--detach`를 사용하면 출력된 경로의 로그 파일에 있습니다.
+
+```text
+[bluetooth-hci] TCP H4 127.0.0.1:6402 closed: POSIXErrorCode(rawValue: 61): Connection refused
+```
+
+iOS 27.2 iPhone 게스트와 같은 Mac에서 실행한 모의 컨트롤러로 테스트했으며, 패킷이 양방향으로 전달됩니다. 실제 컨트롤러로는 아직 테스트하지 않았습니다. RootCanal은 그대로는 사용할 수 없습니다.
 
 ## 캡처 파일
 
