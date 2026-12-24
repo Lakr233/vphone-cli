@@ -1,5 +1,40 @@
 # Developer disk images on virtual guests
 
+## Direct-boot DDI identity (2026-12-24)
+
+Direct boot skips iBoot, so the host must supply three four-byte `/chosen`
+properties that Apple's DDI path requires:
+
+- `security-domain = 1` matches `vphone_hv_populate_platform_cfg` and the DDI's
+  board `0x90`, chip `0xfe01` identity. Without it, `mobile_image_mounter`
+  reports `SecurityDomain=0` and CoreDevice fails selection with `0xe800010f`.
+- `use-ddi-secure-boot = 1` selects Image4's `CHIP_VMA2` DDI trust root.
+  Without it, `MobileStorageMounter` selects `CHIP_AP_SHA2_384`, fails
+  certificate trust with Image4 error 80, and mounting returns `0xe8000076`.
+- `chip-epoch = 1` supplies the CEPO constraint. Selecting the DDI root alone
+  passes certificate trust but fails the missing epoch with Image4 error 2.
+
+The captured iBoot device tree supplies both the DDI flag and epoch. The host
+writes all three properties after cached and uncached firmware paths converge.
+No guest executable, Apple DDI, signature check or production-mode flag changes.
+
+Cold-boot trials used iOS 26.6.2 (23G90) over cloudOS 26.4 (23E5207q), Xcode
+27.3 and Apple's 27C47 DDI. The rebuilt host boots normally, vphoned answers,
+`/chosen/security-domain` is four-byte `1`, and the image mounter reports
+`SecurityDomain=1`. With all three properties, the commands below mount the
+DDI, report compatible, usable Cryptex DDI services, and enumerate processes:
+
+```sh
+xcrun devicectl device info ddiServices --device <UDID> --auto-mount-ddis
+xcrun devicectl device info processes --device <UDID>
+```
+
+On the same guest, cold-booting the host with only `security-domain` reproduces
+`0xe8000076`; cold-booting the final fixed host restores both successes.
+The full VPhone build and bundle signature verification pass. These runtime
+results were obtained on the Fleet integration baseline `e82917d1b` with the
+same handoff change. Other OS versions and device kinds were not exercised.
+
 ## Vision Pro support (2026-12-23)
 
 A Vision Pro guest (RealityDevice14,1 27.2.1/24N124 over cloudOS 27.2/24B115)

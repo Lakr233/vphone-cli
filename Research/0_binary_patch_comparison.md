@@ -2,6 +2,13 @@
 
 The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP association fix to the HEV source at build time. It runs on the existing guest firmware.
 
+> **Direct-boot DDI identity (2026-12-24).** The host now supplies the missing
+> `/chosen/security-domain`, `use-ddi-secure-boot` and `chip-epoch` properties.
+> Cold-boot validation on iOS 26.6.2 confirms successful mounting of Apple's
+> unchanged 27C47 DDI and usable CoreDevice services. This is boot-handoff data,
+> not a firmware binary patch or preset change; see
+> [the DDI research note](Guest/developer_disk_images.md#direct-boot-ddi-identity-2026-12-24).
+
 > **iOS 27 MobileAsset Cryptex1 FourCCs and VirtIO ANE chunking ABI (`kernel-cfw-image4_cryptex1_vma2`, `kernel-cfw-virtio_ane_chunking`, 2026-12-20, issue #1002).**
 > `standard` and `experimental` now include two iOS-27 userland kernel
 > compatibility patches:
