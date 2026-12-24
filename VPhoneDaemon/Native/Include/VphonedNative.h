@@ -244,6 +244,18 @@ char * _Null_unspecified vp_ls_unregister_system_app(const char * _Null_unspecif
 #ifdef __OBJC__
 /// Read-only HID service geometry and report descriptors; no event is sent.
 NSDictionary<NSString *, id> * _Nonnull vp_hid_input_devices(void);
+
+/// `bundle_path` and `name` of one installed app, or nil when LaunchServices
+/// does not list it or is still installing it, and for a part of the system
+/// such as SpringBoard.
+NSDictionary<NSString *, NSString *> * _Nullable vp_app_record(NSString * _Nonnull bundleID);
+/// `bundle_id` and `pid` of every app RunningBoard reports as running. With an
+/// executable also each process that runs it, marked with `runs_executable`.
+/// nil when RunningBoard or the process list cannot be read.
+NSArray<NSDictionary<NSString *, id> *> * _Nullable vp_app_processes(NSString * _Nullable executable);
+/// icli's launch without a wait: 0 accepted, 1 refused by the lock, 2 refused.
+int vp_launch_app(NSString * _Nonnull bundleID, NSString * _Nullable * _Nonnull reason);
+
 /// The configured radians/second and the injected HID provider's heartbeat.
 NSDictionary * _Null_unspecified vp_gyro_get(void);
 BOOL vp_gyro_set(double x, double y, double z, bool enabled);

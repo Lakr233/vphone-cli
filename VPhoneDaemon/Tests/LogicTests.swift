@@ -2269,7 +2269,7 @@ enum LogicTests {
     }
 
     /// Every outcome of the verified-foreground check, through the shared IcliKit stub.
-    /// `runningApps()` never lists SpringBoard; its pid comes from the process list.
+    /// `GuestAppLookup.running()` never lists SpringBoard; its pid comes from the process list.
     static func foregroundOutcomes() throws {
         let board = "com.apple.springboard"
         let boardExecutable = "/System/Library/CoreServices/SpringBoard.app/SpringBoard"
@@ -2317,7 +2317,7 @@ enum LogicTests {
         setForeground(unverifiedBoard)
         SemanticInputWitness.processes = nil
         do { _ = try GuestAPI.verifiedForeground(); expect(false, "foreground accepted: process list threw") } catch {}
-        // SpringBoard is never read from runningApps().
+        // SpringBoard is never read from the running apps.
         setForeground(unverifiedBoard)
         SemanticInputWitness.processes = []
         SemanticInputWitness.apps.append(["bundle_id": board, "pid": 99])

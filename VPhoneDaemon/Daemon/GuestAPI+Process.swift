@@ -248,7 +248,7 @@ extension GuestAPI {
             },
             uniquingKeysWith: { first, _ in first },
         )
-        let apps = (try? runningApps())?["apps"] as? [[String: Any]] ?? []
+        let apps = (try? GuestAppLookup.running()) ?? []
         let bundles = Dictionary(
             apps.compactMap { app -> (Int, String)? in
                 guard let pid = app["pid"] as? Int, let id = app["bundle_id"] as? String else { return nil }
