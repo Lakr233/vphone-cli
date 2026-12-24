@@ -19,6 +19,8 @@ Virtual iPhone boot tool for PCC research VMs on Apple's public Hypervisor.frame
 ## Workflow Rules
 
 - Track plan, progress, assumptions, blockers, and next actions in commit history, code comments when warranted, and current research docs. Do not keep a `TODO.md`; ignore a local one.
+- Tests and releases depend on guests with iOS 26 and 27 (and the watchOS, tvOS, visionOS, HomeView and HomePod releases beside them). Faults on iOS 18 may stay; iOS 16 and 17 are not supported. One machine per kind of device is enough (iPhone, iPhone Duo, iPad, Apple Watch, Apple TV, Apple Vision Pro, HomePod, HomeView).
+- Only upgrades are supported. Do not test or repair going back to an older version.
 
 For any changes applying new patches, also update Research/0_binary_patch_comparison.md. Dont forget this.
 
