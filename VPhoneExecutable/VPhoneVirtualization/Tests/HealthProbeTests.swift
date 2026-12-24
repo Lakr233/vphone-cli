@@ -20,6 +20,11 @@ import Foundation
                 print("FAIL: \(name): calls=\(probe.calls), status=\(String(describing: actual?.status))")
                 failures += 1
             }
+            // Without a connection a lost reply must not hold up the next try; a connected guest may be slow.
+            if probe.limits != Array(repeating: connected ? .rpc : .probe, count: calls) {
+                print("FAIL: \(name): limits=\(probe.limits)")
+                failures += 1
+            }
         }
         print("Health probe: \(cases.count - failures)/\(cases.count) passed")
         if failures != 0 { exit(1) }

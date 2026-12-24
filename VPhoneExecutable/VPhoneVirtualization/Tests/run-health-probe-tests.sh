@@ -12,17 +12,20 @@ cat > "$out/Probe.swift" <<'SWIFT'
 import Foundation
 struct VPhoneHTTPResponse { let status: Int }
 enum ProbeFailure: Error { case disconnected }
+enum VPhoneHTTPLimits { case rpc, probe }
 @MainActor final class Probe {
     var isConnected: Bool
     var replies: [Result<VPhoneHTTPResponse, ProbeFailure>]
     var calls = 0
+    var limits: [VPhoneHTTPLimits] = []
     init(connected: Bool, replies: [Result<VPhoneHTTPResponse, ProbeFailure>]) {
         isConnected = connected
         self.replies = replies
     }
-    func http(method: String, path: String) async throws -> VPhoneHTTPResponse {
+    func http(method: String, path: String, limits: VPhoneHTTPLimits = .rpc) async throws -> VPhoneHTTPResponse {
         precondition(method == "GET" && path == "/v1/health")
         calls += 1
+        self.limits.append(limits)
         precondition(!replies.isEmpty, "unexpected retry")
         return try replies.removeFirst().get()
     }
