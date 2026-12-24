@@ -57,14 +57,15 @@ struct CreationSpaceTests {
         #expect((measured ... 66).contains(VPhoneCreationSpace(device: .default, version: "27.2").restoredSystemBuildGB))
     }
 
-    @Test func `an OTA and Apple Vision Pro keep the former limit`() throws {
+    @Test func `only an iPhone or iPad updated by an OTA keeps the former limit`() throws {
         func limit(_ product: String, ota: Bool) throws -> Int64 {
             try VPhoneCreationSpace.customFirmwareInstallGiB(family: #require(VPhoneGuestDevice.named(product)).family, hasOTA: ota)
         }
         #expect(try limit("iPhone17,3", ota: false) == 20)
         #expect(try limit("iPhone17,3", ota: true) == 50)
-        #expect(try limit("AppleTV14,1", ota: true) == 50)
-        #expect(try limit("RealityDevice14,1", ota: false) == 50)
+        #expect(try limit("AppleTV14,1", ota: true) == 20)
+        #expect(try limit("AudioAccessory5,1", ota: true) == 20)
+        #expect(try limit("RealityDevice14,1", ota: false) == 10)
         // An OTA that is not in the catalog counts too.
         #expect(VPhoneCreationSpace(device: .default, version: "27.2", hasOTA: true).buildGB
             > VPhoneCreationSpace(device: .default, version: "27.2").buildGB + 30)

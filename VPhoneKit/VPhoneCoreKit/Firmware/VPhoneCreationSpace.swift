@@ -53,12 +53,25 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
 
     static let cloudOSIPSWGB = 1.2
 
-    /// The free space a full `cfw install` asks for. On an iPhone it takes
-    /// 13.3 GiB, measured: the decrypted SystemOS cryptex and its copy on the disk.
-    /// The userland of an OTA and Apple Vision Pro are not measured. They keep the
-    /// 50 GiB that every install asked for up to 3.3.2.
+    /// The free space a full `cfw install` asks for: what it takes, and at least
+    /// 6 GiB more.
+    ///
+    /// - An iPhone or iPad: 13.3 GiB, measured, for the decrypted SystemOS cryptex
+    ///   and its copy on the disk.
+    /// - Apple Vision Pro: 0.1 GiB, measured. Its system has no cryptexes to copy.
+    ///   It asks for the 10 GiB of an environment update.
+    /// - An Apple TV, HomePod or HomeView whose userland comes from an OTA: up to
+    ///   11 GiB, calculated, for a System volume that is written anew. The old disk
+    ///   keeps its blocks until the install has finished.
+    /// - An iPhone or iPad updated by a full OTA: not measured. It writes the
+    ///   System volume anew and decrypts the OS image and the cryptexes beside it,
+    ///   so it keeps the 50 GiB that every install asked for up to 3.3.2.
     public static func customFirmwareInstallGiB(family: VPhoneGuestDevice.Family, hasOTA: Bool) -> Int64 {
-        hasOTA || family == .vision ? formerInstallGiB : 20
+        switch family {
+        case .iPhone, .iPad: hasOTA ? formerInstallGiB : 20
+        case .vision: 10
+        case .appleTV, .homePod, .homeView, .watch: 20
+        }
     }
 
     public static let formerInstallGiB: Int64 = 50
