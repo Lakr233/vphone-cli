@@ -455,7 +455,9 @@ void vphone_shadow_set_change_cb(vphone_shadow_t *sh, void (*cb)(uint64_t va, ui
 /* A valid entry was changed or removed, so a TLB may hold the old translation: tell the host before
  * the lock is released. Whoever takes the lock next finds the entry already up to date and could not
  * know otherwise. `npages` 0 stands for everything: a table that left the shadow took all its pages along,
- * and other CPUs may be in calls for any of them, so it counts as everything too. */
+ * and other CPUs may be in calls for any of them, so it counts as everything too.
+ * A note stands for the changes before it only. Another CPU may flush and settle it at once, also under the read
+ * lock, so every change needs a note after it, before the lock of its table is released. */
 static inline void note_change(vphone_shadow_t *sh, uint64_t va, uint32_t npages) {
     atomic_fetch_add_explicit(&sh->tlbis, 1ULL, memory_order_relaxed);
     vphone_shadow_change_fn cb = atomic_load_explicit(&sh->on_change, memory_order_acquire);
@@ -1115,7 +1117,8 @@ static bool try_sync_existing_l3_range_rdlocked(vphone_shadow_t *sh, uint64_t gu
             os_unfair_lock_lock(lk);
             bool changed = false;
             sync_l3_span(sh, sh_l3, g3, spans[s].i3, spans[s].span, &changed);
-            if (changed && !tlbi) note_change(sh, start_va, npages ? npages : 1U);
+            /* For every table, not only the first: another CPU may already have flushed what the last note stood for. */
+            if (changed) note_change(sh, start_va, npages ? npages : 1U);
             tlbi |= changed;
             os_unfair_lock_unlock(lk);
         }
