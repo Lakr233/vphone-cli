@@ -55,6 +55,9 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
         pthread_mutex_init(&_frameLock, NULL);
         pthread_mutex_init(&_irqLock, NULL);
         atomic_init(&_uiVisible, true);
+        atomic_init(&_presentQueued, false);
+        _presentQueue = dispatch_queue_create("com.vphone.pg.present",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     }
     return self;
 }
@@ -105,34 +108,7 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
         return false;
     }
 
-    CAMetalLayer *layer = _metalLayer;
-    if (layer) {
-        /* Live windowed GPU path: zero CPU readback via GPU blit -> CAMetalLayer drawable. */
-        if (atomic_load_explicit(&_uiVisible, memory_order_acquire)) {
-            id<CAMetalDrawable> drawable = [layer nextDrawable];
-            if (drawable && drawable.texture) {
-                uint32_t dw = (uint32_t)drawable.texture.width;
-                uint32_t dh = (uint32_t)drawable.texture.height;
-                uint32_t cw = w < dw ? w : dw;
-                uint32_t ch = h < dh ? h : dh;
-                if (cw > 0U && ch > 0U) {
-                    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
-                    if (blit) {
-                        [blit copyFromTexture:_frameTex
-                                  sourceSlice:0
-                                  sourceLevel:0
-                                 sourceOrigin:MTLOriginMake(0, 0, 0)
-                                   sourceSize:MTLSizeMake(cw, ch, 1)
-                                    toTexture:drawable.texture
-                             destinationSlice:0
-                             destinationLevel:0
-                            destinationOrigin:MTLOriginMake(0, 0, 0)];
-                        [blit endEncoding];
-                        [cb presentDrawable:drawable];
-                    }
-                }
-            }
-        }
+    if (_metalLayer) {
         [cb commit];
         _lastCmdBuf = cb;
         return true;
@@ -145,42 +121,49 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
     return cb.status == MTLCommandBufferStatusCompleted;
 }
 
+/* Shows the newest frame in the window. nextDrawable waits for the Mac's screen, and the guest's next frame waits
+ * for newFrameEventHandler, so a drawable is only ever taken on a queue of its own: on a 60 Hz screen the guest
+ * keeps its 120 frames a second, and the window shows the newest of them at each refresh. */
 - (void)presentExistingFrame {
-    @autoreleasepool {
+    if (atomic_exchange_explicit(&_presentQueued, true, memory_order_acq_rel)) return;
+    __weak VPhonePGBridgeObj *weakSelf = self;
+    dispatch_async(_presentQueue, ^{ @autoreleasepool { [weakSelf presentNewestFrame]; } });
+}
+
+- (void)presentNewestFrame {
+    CAMetalLayer *layer = nil;
+    if (!atomic_load_explicit(&_destroyed, memory_order_acquire) && atomic_load_explicit(&_uiVisible, memory_order_acquire)) {
         pthread_mutex_lock(&_frameLock);
-        if (!atomic_load_explicit(&_destroyed, memory_order_acquire) &&
-            atomic_load_explicit(&_uiVisible, memory_order_acquire) &&
-            _metalLayer && _cmdQueue) {
-            if (!_frameTex || _frameDirty) {
-                if ([self renderCurrentFrameLocked]) _frameDirty = false;
-            } else if (_texWidth > 0U && _texHeight > 0U) {
-                id<CAMetalDrawable> drawable = [_metalLayer nextDrawable];
-                if (drawable && drawable.texture) {
-                    uint32_t dw = (uint32_t)drawable.texture.width;
-                    uint32_t dh = (uint32_t)drawable.texture.height;
-                    uint32_t cw = _texWidth < dw ? _texWidth : dw;
-                    uint32_t ch = _texHeight < dh ? _texHeight : dh;
-                    id<MTLCommandBuffer> cb = (cw > 0U && ch > 0U) ? [_cmdQueue commandBuffer] : nil;
-                    id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
-                    if (blit) {
-                        [blit copyFromTexture:_frameTex
-                                  sourceSlice:0
-                                  sourceLevel:0
-                                 sourceOrigin:MTLOriginMake(0, 0, 0)
-                                   sourceSize:MTLSizeMake(cw, ch, 1)
-                                    toTexture:drawable.texture
-                             destinationSlice:0
-                             destinationLevel:0
-                            destinationOrigin:MTLOriginMake(0, 0, 0)];
-                        [blit endEncoding];
-                        [cb presentDrawable:drawable];
-                        [cb commit];
-                    }
-                }
-            }
-        }
+        layer = _metalLayer;
         pthread_mutex_unlock(&_frameLock);
     }
+    id<CAMetalDrawable> drawable = [layer nextDrawable];
+    /* From here on a new frame asks for another round, so none is missed. */
+    atomic_store_explicit(&_presentQueued, false, memory_order_seq_cst);
+    id<MTLTexture> target = drawable.texture;
+    if (!target) return;
+    pthread_mutex_lock(&_frameLock);
+    if (!atomic_load_explicit(&_destroyed, memory_order_acquire) && _cmdQueue && _metalLayer == layer) {
+        if ((!_frameTex || _frameDirty) && [self renderCurrentFrameLocked]) _frameDirty = false;
+        NSUInteger cw = MIN((NSUInteger)_texWidth, target.width), ch = MIN((NSUInteger)_texHeight, target.height);
+        id<MTLCommandBuffer> cb = (_frameTex && cw > 0U && ch > 0U) ? [_cmdQueue commandBuffer] : nil;
+        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        if (blit) {
+            [blit copyFromTexture:_frameTex
+                      sourceSlice:0
+                      sourceLevel:0
+                     sourceOrigin:MTLOriginMake(0, 0, 0)
+                       sourceSize:MTLSizeMake(cw, ch, 1)
+                        toTexture:target
+                 destinationSlice:0
+                 destinationLevel:0
+                destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [blit endEncoding];
+            [cb presentDrawable:drawable];
+            [cb commit];
+        }
+    }
+    pthread_mutex_unlock(&_frameLock);
 }
 
 @end
@@ -385,15 +368,17 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
             @autoreleasepool {
                 VPhonePGBridgeObj *s = pg_live(weakObj);
                 if (!s) return;
+                bool show = false;
                 pthread_mutex_lock(&s->_frameLock);
                 if (s->_metalLayer && atomic_load_explicit(&s->_uiVisible, memory_order_acquire)) {
-                    if ([s renderCurrentFrameLocked]) s->_frameDirty = false;
-                    else s->_frameDirty = true;
+                    s->_frameDirty = ![s renderCurrentFrameLocked];
+                    show = !s->_frameDirty;
                 } else {
                     /* Headless or hidden window: defer GPU encode until screenshot or UI show. */
                     s->_frameDirty = true;
                 }
                 pthread_mutex_unlock(&s->_frameLock);
+                if (show) [s presentExistingFrame];
                 if (atomic_fetch_add_explicit(&s->_frameCount, 1ULL, memory_order_relaxed) == 0ULL) {
                     uint64_t zero = 0ULL;
                     atomic_compare_exchange_strong_explicit(&s->_firstFrameTicks, &zero, mach_absolute_time(),

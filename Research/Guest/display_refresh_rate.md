@@ -68,6 +68,17 @@ per-display bitmask and kicks each display's "VBL timer", an
 `IOTimerEventSource` that is only ever armed to fire at once. So the guest's
 VBL is the host's present completion, not a clock.
 
+It also means that a handler which waits holds the guest up: the framework gives the next frame
+only when the handler has returned (`-[_PGDisplay waitForPendingFrames:]`). Up to 3.4.0
+`vphone-hv` called `nextDrawable` in the handler. That waits for the Mac's screen once all three
+drawables are in use, so in a visible window on a 60 Hz screen a 120 Hz guest fell to 60 frames a
+second, unevenly spaced. The handler now only copies the frame, and a queue of its own takes the
+drawable and shows the newest frame (`presentNewestFrame` in `vphone_hv_gpu.m`). In a test build
+that modelled a 60 Hz screen, scrolling Settings and Fila on two M1 Macs gave 60 frames a second
+before, 41 to 47% of them more than 17 ms after the one before, and 113 to 120 now, with 0.1 to 2%.
+The screens of both Macs were off, so this was not measured with a window on a real screen. With the
+screen off or the window hidden, macOS drops each drawable at once and the old code reached 120 as well.
+
 The only timer ivar among the framework's display classes is
 `PGEFIDisplay._presentTimer`, on the pre-boot framebuffer.
 
