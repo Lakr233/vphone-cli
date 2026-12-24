@@ -585,12 +585,14 @@ static uint32_t collect_gpa_variants(const vphone_shadow_t *sh, uint64_t gpa, ui
 
 // MARK: - Cacheless NEON Shadow Table Synchronization
 
-static inline void sync_l3_quad(vphone_shadow_t *sh, const uint64_t *g, uint64_t *s,
-                                const sprr_lut_t *lut, bool *tlbi) {
+static inline uint64_t sync_l3_quad(vphone_shadow_t *sh, const uint64_t *g, uint64_t *s,
+                                    const sprr_lut_t *lut, bool *tlbi) {
+    uint64_t added = 0ULL;
     for (uint32_t j = 0; j < 4U; j++) {
         uint64_t ns = shadow_leaf(sh, g[j], lut);
-        if (s[j] != ns) { if (s[j] & 3ULL) *tlbi = true; s[j] = ns; atomic_fetch_add_explicit(&sh->ptes, 1ULL, memory_order_relaxed); }
+        if (s[j] != ns) { if (s[j] & 3ULL) *tlbi = true; s[j] = ns; added++; }
     }
+    return added;
 }
 
 static void sync_l3_full(vphone_shadow_t *sh, uint64_t g_l3_pa, uint32_t sh_l3_idx,
@@ -603,6 +605,7 @@ static void sync_l3_full(vphone_shadow_t *sh, uint64_t g_l3_pa, uint32_t sh_l3_i
     }
     const uint64_t *g = guest_u64(sh, g_l3_pa);
     uint64_t *s = page_u64(sh, sh_l3_idx);
+    uint64_t pte_adds = 0ULL;
 
     if (!m->initialized) {
         for (uint32_t i = 0; i < 2048U; i += 8U) {
@@ -612,9 +615,10 @@ static void sync_l3_full(vphone_shadow_t *sh, uint64_t g_l3_pa, uint32_t sh_l3_i
             if (__builtin_expect(vmaxvq_u32(vreinterpretq_u32_u64(gor)) == 0U, 1)) continue;
             for (uint32_t j = i; j < i + 8U; j++) {
                 uint64_t ns = shadow_leaf(sh, g[j], lut);
-                if (ns) { s[j] = ns; atomic_fetch_add_explicit(&sh->ptes, 1ULL, memory_order_relaxed); }
+                if (ns) { s[j] = ns; pte_adds++; }
             }
         }
+        if (pte_adds) atomic_fetch_add_explicit(&sh->ptes, pte_adds, memory_order_relaxed);
         m->initialized = 1U;
         m->shared_gen = cur_l3_gen;
         m->last_sync_seq = sync_seq;
@@ -629,9 +633,10 @@ static void sync_l3_full(vphone_shadow_t *sh, uint64_t g_l3_pa, uint32_t sh_l3_i
         uint64x2_t lo = vorrq_u64(vorrq_u64(g0, g1), vorrq_u64(s0, s1));
         uint64x2_t hi = vorrq_u64(vorrq_u64(g2, g3), vorrq_u64(s2, s3));
         if (__builtin_expect(vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(lo, hi))) == 0U, 1)) continue;
-        if (vmaxvq_u32(vreinterpretq_u32_u64(lo)) != 0U) sync_l3_quad(sh, g + i, s + i, lut, tlbi);
-        if (vmaxvq_u32(vreinterpretq_u32_u64(hi)) != 0U) sync_l3_quad(sh, g + i + 4U, s + i + 4U, lut, tlbi);
+        if (vmaxvq_u32(vreinterpretq_u32_u64(lo)) != 0U) pte_adds += sync_l3_quad(sh, g + i, s + i, lut, tlbi);
+        if (vmaxvq_u32(vreinterpretq_u32_u64(hi)) != 0U) pte_adds += sync_l3_quad(sh, g + i + 4U, s + i + 4U, lut, tlbi);
     }
+    if (pte_adds) atomic_fetch_add_explicit(&sh->ptes, pte_adds, memory_order_relaxed);
     m->shared_gen = cur_l3_gen;
     m->last_sync_seq = sync_seq;
 }
@@ -909,12 +914,14 @@ static inline void sync_l3_span(vphone_shadow_t *sh, uint32_t sh_l3, const uint6
     const shadow_page_meta_t *m3 = &sh->meta[sh_l3];
     uint64_t *s3 = page_u64(sh, sh_l3);
     uint32_t end = i3 + span;
+    uint64_t pte_adds = 0ULL;
     if (span <= 4U) {
         for (uint32_t j = i3; j < end; j++) {
             uint64_t ge = g3[j];
             uint64_t ns = ((ge & 3ULL) == 3ULL) ? with_code_copy(sh, translate_sprr_pte(ge, m3->sprr0, m3->sprr1)) : 0ULL;
-            if (s3[j] != ns) { if (s3[j] & 3ULL) *tlbi = true; s3[j] = ns; atomic_fetch_add_explicit(&sh->ptes, 1ULL, memory_order_relaxed); }
+            if (s3[j] != ns) { if (s3[j] & 3ULL) *tlbi = true; s3[j] = ns; pte_adds++; }
         }
+        if (pte_adds) atomic_fetch_add_explicit(&sh->ptes, pte_adds, memory_order_relaxed);
         return;
     }
     sprr_lut_t lut;
@@ -922,7 +929,7 @@ static inline void sync_l3_span(vphone_shadow_t *sh, uint32_t sh_l3, const uint6
     uint32_t j = i3;
     for (; (j & 7U) != 0U && j < end; j++) {
         uint64_t ns = shadow_leaf(sh, g3[j], &lut);
-        if (s3[j] != ns) { if (s3[j] & 3ULL) *tlbi = true; s3[j] = ns; atomic_fetch_add_explicit(&sh->ptes, 1ULL, memory_order_relaxed); }
+        if (s3[j] != ns) { if (s3[j] & 3ULL) *tlbi = true; s3[j] = ns; pte_adds++; }
     }
     for (; j + 8U <= end; j += 8U) {
         uint64x2_t g0 = vld1q_u64(g3 + j),      g1 = vld1q_u64(g3 + j + 2U);
@@ -932,13 +939,14 @@ static inline void sync_l3_span(vphone_shadow_t *sh, uint32_t sh_l3, const uint6
         uint64x2_t lo = vorrq_u64(vorrq_u64(g0, g1), vorrq_u64(s0, s1));
         uint64x2_t hi = vorrq_u64(vorrq_u64(g2, g3v), vorrq_u64(s2, s3v));
         if (__builtin_expect(vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(lo, hi))) == 0U, 1)) continue;
-        if (vmaxvq_u32(vreinterpretq_u32_u64(lo)) != 0U) sync_l3_quad(sh, g3 + j, s3 + j, &lut, tlbi);
-        if (vmaxvq_u32(vreinterpretq_u32_u64(hi)) != 0U) sync_l3_quad(sh, g3 + j + 4U, s3 + j + 4U, &lut, tlbi);
+        if (vmaxvq_u32(vreinterpretq_u32_u64(lo)) != 0U) pte_adds += sync_l3_quad(sh, g3 + j, s3 + j, &lut, tlbi);
+        if (vmaxvq_u32(vreinterpretq_u32_u64(hi)) != 0U) pte_adds += sync_l3_quad(sh, g3 + j + 4U, s3 + j + 4U, &lut, tlbi);
     }
     for (; j < end; j++) {
         uint64_t ns = shadow_leaf(sh, g3[j], &lut);
-        if (s3[j] != ns) { if (s3[j] & 3ULL) *tlbi = true; s3[j] = ns; atomic_fetch_add_explicit(&sh->ptes, 1ULL, memory_order_relaxed); }
+        if (s3[j] != ns) { if (s3[j] & 3ULL) *tlbi = true; s3[j] = ns; pte_adds++; }
     }
+    if (pte_adds) atomic_fetch_add_explicit(&sh->ptes, pte_adds, memory_order_relaxed);
 }
 
 static void sync_l2_va_variant(vphone_shadow_t *sh, uint64_t g_l2, uint32_t sh_l2,

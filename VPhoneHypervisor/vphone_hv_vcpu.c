@@ -526,6 +526,7 @@ uint32_t vphone_hv_snap_current_hw_regs_mask(void) {
     if (vphone_hv_g_has_afsr0)    mask |= VPHONE_SNAP_HW_AFSR0;
     if (vphone_hv_g_has_mdccint)  mask |= VPHONE_SNAP_HW_MDCCINT;
     if (vphone_hv_g_has_scxtnum1) mask |= VPHONE_SNAP_HW_SCXTNUM1;
+    if (vphone_hv_g_has_afsr1)    mask |= VPHONE_SNAP_HW_AFSR1;
     return mask;
 }
 
@@ -2040,7 +2041,7 @@ static bool probe_scxtnum1(void) {
 
 static struct {
     bool valid;
-    bool dbg45, amair, afsr0, mdccint, scxtnum0, scxtnum1, host_tlbi;
+    bool dbg45, amair, afsr0, afsr1, mdccint, scxtnum0, scxtnum1, host_tlbi;
 } g_hw_probe_cache;
 
 void vphone_hv_probe_hw_scratch_regs(void) {
@@ -2048,6 +2049,7 @@ void vphone_hv_probe_hw_scratch_regs(void) {
         vphone_hv_g_has_dbg45     = vphone_hv_g_has_dbg45 && g_hw_probe_cache.dbg45;
         vphone_hv_g_has_amair     = g_hw_probe_cache.amair;
         vphone_hv_g_has_afsr0     = g_hw_probe_cache.afsr0;
+        vphone_hv_g_has_afsr1     = g_hw_probe_cache.afsr1;
         vphone_hv_g_has_mdccint   = g_hw_probe_cache.mdccint;
         vphone_hv_g_has_scxtnum0  = g_hw_probe_cache.scxtnum0;
         vphone_hv_g_has_scxtnum1  = g_hw_probe_cache.scxtnum1;
@@ -2062,6 +2064,7 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     const uint64_t wvr3_sentinel = 0xfffffe00302abaf8ULL;
     vphone_hv_g_has_amair = false;
     vphone_hv_g_has_afsr0 = false;
+    vphone_hv_g_has_afsr1 = false;
     vphone_hv_g_has_mdccint = false;
     vphone_hv_g_has_scxtnum0 = false;
     vphone_hv_g_has_scxtnum1 = false;
@@ -2073,6 +2076,8 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     code[n++] = 0xd538a301U; /* mrs x1, AMAIR_EL1 */
     code[n++] = 0xd5185100U; /* msr AFSR0_EL1, x0 */
     code[n++] = 0xd5385102U; /* mrs x2, AFSR0_EL1 */
+    code[n++] = 0xd5185120U; /* msr AFSR1_EL1, x0 */
+    code[n++] = 0xd538512bU; /* mrs x11, AFSR1_EL1 */
     code[n++] = 0xd5100200U; /* msr MDCCINT_EL1, x0 */
     code[n++] = 0xd5300205U; /* mrs x5, MDCCINT_EL1 */
     code[n++] = 0xd53002ccU; /* mrs x12, DBGWVR2_EL1 */
@@ -2087,6 +2092,7 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     code[n++] = 0xd4000002U; /* hvc #0 (exit 1) */
     code[n++] = 0xd538a306U; /* mrs x6, AMAIR_EL1 (post-exit persistence) */
     code[n++] = 0xd5385107U; /* mrs x7, AFSR0_EL1 */
+    code[n++] = 0xd5385131U; /* mrs x17, AFSR1_EL1 */
     code[n++] = 0xd5300208U; /* mrs x8, MDCCINT_EL1 */
     code[n++] = 0xd53002cdU; /* mrs x13, DBGWVR2_EL1 */
     code[n++] = 0xd53003d0U; /* mrs x16, DBGWVR3_EL1 */
@@ -2110,10 +2116,11 @@ void vphone_hv_probe_hw_scratch_regs(void) {
         hv_vcpu_set_reg(v, HV_REG_PC, probe_ipa);
         hv_vcpu_set_reg(v, HV_REG_CPSR, 0x3c5ULL);
         hv_vcpu_set_reg(v, HV_REG_X0, sentinel);
-        for (int r = 1; r <= 16; r++) hv_vcpu_set_reg(v, (hv_reg_t)(HV_REG_X0 + r), 0ULL);
+        for (int r = 1; r <= 17; r++) hv_vcpu_set_reg(v, (hv_reg_t)(HV_REG_X0 + r), 0ULL);
         hv_vcpu_set_reg(v, HV_REG_X14, wvr3_sentinel);
         hv_vcpu_set_sys_reg(v, HV_SYS_REG_AMAIR_EL1, sentinel);
         hv_vcpu_set_sys_reg(v, HV_SYS_REG_AFSR0_EL1, 0ULL);
+        hv_vcpu_set_sys_reg(v, HV_SYS_REG_AFSR1_EL1, 0ULL);
         hv_vcpu_set_sys_reg(v, HV_SYS_REG_MDCCINT_EL1, 0ULL);
         hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGWVR2_EL1, wvr2_sentinel);
         hv_vcpu_set_sys_reg(v, HV_SYS_REG_DBGWVR3_EL1, 0ULL);
@@ -2145,8 +2152,8 @@ void vphone_hv_probe_hw_scratch_regs(void) {
         }
         if (exits == 2) {
             uint64_t x1 = 0, x2 = 0, x3 = 0, x4 = 0, x5 = 0, x6 = 0, x7 = 0, x8 = 0, x9 = 0, x10 = 0;
-            uint64_t x12 = 0, x13 = 0, x15 = 0, x16 = 0;
-            uint64_t host_amair = 0, host_afsr0 = 0, host_mdccint = 0, host_dbg4 = 0, host_dbg5 = 0;
+            uint64_t x11 = 0, x12 = 0, x13 = 0, x15 = 0, x16 = 0, x17 = 0;
+            uint64_t host_amair = 0, host_afsr0 = 0, host_afsr1 = 0, host_mdccint = 0, host_dbg4 = 0, host_dbg5 = 0;
             uint64_t host_wvr2 = 0, host_wvr3 = 0;
             hv_vcpu_get_reg(v, HV_REG_X1, &x1);
             hv_vcpu_get_reg(v, HV_REG_X2, &x2);
@@ -2154,12 +2161,15 @@ void vphone_hv_probe_hw_scratch_regs(void) {
             hv_vcpu_get_reg(v, HV_REG_X6, &x6);
             hv_vcpu_get_reg(v, HV_REG_X7, &x7);
             hv_vcpu_get_reg(v, HV_REG_X8, &x8);
+            hv_vcpu_get_reg(v, HV_REG_X11, &x11);
             hv_vcpu_get_reg(v, HV_REG_X12, &x12);
             hv_vcpu_get_reg(v, HV_REG_X13, &x13);
             hv_vcpu_get_reg(v, HV_REG_X15, &x15);
             hv_vcpu_get_reg(v, HV_REG_X16, &x16);
+            hv_vcpu_get_reg(v, HV_REG_X17, &x17);
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_AMAIR_EL1, &host_amair);
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_AFSR0_EL1, &host_afsr0);
+            hv_vcpu_get_sys_reg(v, HV_SYS_REG_AFSR1_EL1, &host_afsr1);
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_MDCCINT_EL1, &host_mdccint);
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_DBGWVR2_EL1, &host_wvr2);
             hv_vcpu_get_sys_reg(v, HV_SYS_REG_DBGWVR3_EL1, &host_wvr3);
@@ -2167,6 +2177,9 @@ void vphone_hv_probe_hw_scratch_regs(void) {
             vphone_hv_g_has_afsr0 = ((x2 & 0xffffffffULL) == (sentinel & 0xffffffffULL)) &&
                                     ((x7 & 0xffffffffULL) == (sentinel & 0xffffffffULL)) &&
                                     ((host_afsr0 & 0xffffffffULL) == (sentinel & 0xffffffffULL));
+            vphone_hv_g_has_afsr1 = ((x11 & 0x01ffffffULL) == (sentinel & 0x01ffffffULL)) &&
+                                    ((x17 & 0x01ffffffULL) == (sentinel & 0x01ffffffULL)) &&
+                                    ((host_afsr1 & 0x01ffffffULL) == (sentinel & 0x01ffffffULL));
             vphone_hv_g_has_mdccint = ((x5 & 0xffffffffULL) == (sentinel & 0xffffffffULL)) &&
                                       ((x8 & 0xffffffffULL) == (sentinel & 0xffffffffULL)) &&
                                       ((host_mdccint & 0xffffffffULL) == (sentinel & 0xffffffffULL));
@@ -2213,6 +2226,7 @@ void vphone_hv_probe_hw_scratch_regs(void) {
     g_hw_probe_cache.dbg45     = vphone_hv_g_has_dbg45;
     g_hw_probe_cache.amair     = vphone_hv_g_has_amair;
     g_hw_probe_cache.afsr0     = vphone_hv_g_has_afsr0;
+    g_hw_probe_cache.afsr1     = vphone_hv_g_has_afsr1;
     g_hw_probe_cache.mdccint   = vphone_hv_g_has_mdccint;
     g_hw_probe_cache.scxtnum0  = vphone_hv_g_has_scxtnum0;
     g_hw_probe_cache.scxtnum1  = vphone_hv_g_has_scxtnum1;

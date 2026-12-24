@@ -11,6 +11,8 @@
 #include <mach/mach_time.h>
 #include <mach/mach_vm.h>
 #include <os/object.h>
+#include <pthread.h>
+#include <pthread/qos.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,7 +47,7 @@ const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx = NULL;
 _Atomic int vphone_hv_g_fast_nopac_armed = 0;
 atomic_uint_fast64_t vphone_hv_g_fast_nopac_normal_vbar = 0ULL;
 _Atomic uint32_t vphone_hv_g_saved_q0_off = 0U;
-bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_has_amair = false, vphone_hv_g_has_afsr0 = false, vphone_hv_g_has_mdccint = false;
+bool vphone_hv_g_has_csv2_2 = false, vphone_hv_g_has_dbg45 = false, vphone_hv_g_has_amair = false, vphone_hv_g_has_afsr0 = false, vphone_hv_g_has_afsr1 = false, vphone_hv_g_has_mdccint = false;
 /* SCXTNUM_EL0 holds a copy of SPRR_PERM_EL0 that EL1 and EL0 can read.
  * SCXTNUM_EL1 holds SPRR_PERM_EL1 when AMAIR_EL1 is unavailable (M6), or guest TTBR0_EL1 otherwise. */
 bool vphone_hv_g_has_scxtnum0 = false;
@@ -134,6 +136,52 @@ static void vmm_drop_ram_handle(void) {
     vphone_hv_g_ram_entry = MACH_PORT_NULL;
 }
 
+typedef struct {
+    off_t  off;
+    size_t len;
+} snap_ram_chunk_t;
+
+typedef struct {
+    int                    fd;
+    uint8_t               *ram;
+    const snap_ram_chunk_t *chunks;
+    size_t                 nchunks;
+    _Atomic size_t         next_idx;
+    _Atomic int            first_err;
+} snap_ram_read_ctx_t;
+
+static int snap_read_chunk_all(int fd, uint8_t *ram, off_t off, size_t len) {
+    size_t done = 0U;
+    while (done < len) {
+        ssize_t n = pread(fd, ram + off + done, len - done, off + (off_t)done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return errno;
+        }
+        if (n == 0) return EIO;
+        done += (size_t)n;
+    }
+    return 0;
+}
+
+static void *snap_ram_read_worker(void *arg) {
+    snap_ram_read_ctx_t *ctx = (snap_ram_read_ctx_t *)arg;
+    (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+    for (;;) {
+        if (atomic_load_explicit(&ctx->first_err, memory_order_acquire) != 0) break;
+        size_t idx = atomic_fetch_add_explicit(&ctx->next_idx, 1U, memory_order_relaxed);
+        if (idx >= ctx->nchunks) break;
+        int rc = snap_read_chunk_all(ctx->fd, ctx->ram, ctx->chunks[idx].off, ctx->chunks[idx].len);
+        if (rc != 0) {
+            int zero = 0;
+            (void)atomic_compare_exchange_strong_explicit(&ctx->first_err, &zero, rc,
+                                                          memory_order_acq_rel, memory_order_relaxed);
+            break;
+        }
+    }
+    return NULL;
+}
+
 int vphone_hv_snap_read_ram_base(const char *path, uint8_t *ram, uint64_t size) {
     int fd = vmm_open_retry(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0);
     if (fd < 0) return errno;
@@ -143,6 +191,11 @@ int vphone_hv_snap_read_ram_base(const char *path, uint8_t *ram, uint64_t size) 
     if (fstat(fd, &st) != 0) err = errno;
     else if (!S_ISREG(st.st_mode) || (uint64_t)st.st_size != size) err = EFTYPE;
     const off_t end = (off_t)size;
+    const size_t k_chunk_sz = 4U << 20;
+    snap_ram_chunk_t *chunks = NULL;
+    size_t nchunks = 0U, cap = 0U;
+    uint64_t total_data = 0ULL;
+
     for (off_t pos = 0; err == 0 && pos < end;) {
         off_t data = lseek(fd, pos, SEEK_DATA);
         if (data < 0) { err = (errno == ENXIO) ? 0 : errno; break; }
@@ -150,14 +203,63 @@ int vphone_hv_snap_read_ram_base(const char *path, uint8_t *ram, uint64_t size) 
         if (hole < 0) { err = errno; break; }
         if (hole > end) hole = end;
         while (data < hole) {
-            size_t want = (hole - data > (off_t)(8 << 20)) ? (size_t)(8 << 20) : (size_t)(hole - data);
-            ssize_t n = pread(fd, ram + data, want, data);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) { err = (n < 0) ? errno : EIO; break; }
-            data += n;
+            size_t want = (hole - data > (off_t)k_chunk_sz) ? k_chunk_sz : (size_t)(hole - data);
+            if (nchunks == cap) {
+                size_t ncap = cap ? cap * 2U : 64U;
+                snap_ram_chunk_t *nc = realloc(chunks, ncap * sizeof(*nc));
+                if (!nc) { err = ENOMEM; break; }
+                chunks = nc;
+                cap = ncap;
+            }
+            chunks[nchunks++] = (snap_ram_chunk_t){ .off = data, .len = want };
+            total_data += (uint64_t)want;
+            data += (off_t)want;
         }
         pos = hole;
     }
+
+    if (err == 0 && nchunks > 0U) {
+        if (total_data < (32ULL << 20) || nchunks <= 2U) {
+            for (size_t i = 0U; i < nchunks; i++) {
+                err = snap_read_chunk_all(fd, ram, chunks[i].off, chunks[i].len);
+                if (err != 0) break;
+            }
+        } else {
+            vphone_hv_qos_topology_t topo = vphone_hv_qos_get_topology();
+            uint32_t nw = topo.n_super + topo.n_perf;
+            if (nw < 2U) nw = 2U;
+            if (nw > 8U) nw = 8U;
+            if ((size_t)nw > nchunks) nw = (uint32_t)nchunks;
+
+            snap_ram_read_ctx_t ctx = {
+                .fd = fd,
+                .ram = ram,
+                .chunks = chunks,
+                .nchunks = nchunks,
+            };
+            atomic_init(&ctx.next_idx, 0U);
+            atomic_init(&ctx.first_err, 0);
+
+            pthread_t ths[8];
+            uint32_t spawned = 0U;
+            pthread_attr_t attr;
+            pthread_attr_init(&attr);
+            (void)pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INITIATED, 0);
+            for (uint32_t i = 1U; i < nw; i++) {
+                if (pthread_create(&ths[spawned], &attr, snap_ram_read_worker, &ctx) == 0) {
+                    spawned++;
+                }
+            }
+            pthread_attr_destroy(&attr);
+            (void)snap_ram_read_worker(&ctx);
+            for (uint32_t i = 0U; i < spawned; i++) {
+                (void)pthread_join(ths[i], NULL);
+            }
+            err = atomic_load_explicit(&ctx.first_err, memory_order_acquire);
+        }
+    }
+
+    free(chunks);
     close(fd);
     return err;
 }
@@ -263,7 +365,7 @@ void vphone_hv_reset_globals(void) {
     atomic_store(&vphone_hv_g_t_mount_root, 0ULL);
     atomic_store(&vphone_hv_g_t_launchd, 0ULL);
     vphone_avp_accel_reset_stats();
-    vphone_hv_g_has_csv2_2 = vphone_hv_g_has_dbg45 = vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = vphone_hv_g_has_scxtnum0 = vphone_hv_g_has_scxtnum1 = vphone_hv_g_has_host_tlbi = vphone_hv_g_host_tlbi_all = false;
+    vphone_hv_g_has_csv2_2 = vphone_hv_g_has_dbg45 = vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_afsr1 = vphone_hv_g_has_mdccint = vphone_hv_g_has_scxtnum0 = vphone_hv_g_has_scxtnum1 = vphone_hv_g_has_host_tlbi = vphone_hv_g_host_tlbi_all = false;
     vphone_hv_g_hw_regs_probed = false;
     g_hv_vm_created = false;
     atomic_store(&vphone_hv_g_use_sep, 3);
@@ -350,9 +452,9 @@ static void write_bench_json_file(
     fprintf(f, "  \"dram_mb\": %llu,\n", (unsigned long long)(vphone_hv_g_dram_size >> 20));
     fprintf(f, "  \"aot_cache_hit\": %s,\n", vphone_hv_g_aot_cache_hit ? "true" : "false");
     fprintf(f, "  \"qos_policy\": \"%s\",\n", qos_sum);
-    fprintf(f, "  \"hw_regs\": {\"dbg45\": %d, \"csv2_2\": %d, \"amair\": %d, \"afsr0\": %d, \"mdccint\": %d, \"scxtnum0\": %d, \"scxtnum1\": %d, \"host_tlbi\": %d},\n",
+    fprintf(f, "  \"hw_regs\": {\"dbg45\": %d, \"csv2_2\": %d, \"amair\": %d, \"afsr0\": %d, \"afsr1\": %d, \"mdccint\": %d, \"scxtnum0\": %d, \"scxtnum1\": %d, \"host_tlbi\": %d},\n",
             vphone_hv_g_has_dbg45 ? 1 : 0, vphone_hv_g_has_csv2_2 ? 1 : 0, vphone_hv_g_has_amair ? 1 : 0,
-            vphone_hv_g_has_afsr0 ? 1 : 0, vphone_hv_g_has_mdccint ? 1 : 0, vphone_hv_g_has_scxtnum0 ? 1 : 0,
+            vphone_hv_g_has_afsr0 ? 1 : 0, vphone_hv_g_has_afsr1 ? 1 : 0, vphone_hv_g_has_mdccint ? 1 : 0, vphone_hv_g_has_scxtnum0 ? 1 : 0,
             vphone_hv_g_has_scxtnum1 ? 1 : 0, vphone_hv_g_has_host_tlbi ? 1 : 0);
     fprintf(f, "  \"timings_ms\": {\"fw_load\": %.2f, \"first_uart\": %.2f, \"mount_root\": %.2f, \"launchd\": %.2f, \"first_frame\": %.2f, \"total\": %.2f},\n",
             bench_ticks_to_ms(t0, vphone_hv_g_t_fw_loaded),
@@ -725,6 +827,9 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             .normal_sprr0 = 0x2010002030100000ULL,
             .guest_ttbr0  = 0ULL,
             .s3_c15_c3_0  = 0ULL,
+            .cur_sprr1    = 0x2020a52a302abaf5ULL,
+            .sctlr_bic    = vphone_hv_g_has_scxtnum0 ? (1ULL << 20) : 0ULL,
+            .sctlr_orr    = 0ULL,
         };
         if (vctx->kc_fast_state_pa && vphone_hv_boot_ensure_ram_writable(vctx->kc_fast_state_pa, VPHONE_FAST_STATE_SZ)) {
             for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++) {

@@ -190,6 +190,20 @@ static void test_read_ram_base(void) {
     assert(vphone_hv_snap_read_ram_base(path, got, size) == 0);
     assert(memcmp(want, got, size) == 0);
 
+    /* Multi-hole >= 48 MiB allocated file exercises the parallel worker pread path. */
+    const uint64_t p_off1 = 4ULL << 20, p_len1 = 20ULL << 20;
+    const uint64_t p_off2 = 32ULL << 20, p_len2 = 24ULL << 20;
+    assert(ftruncate(fd, 0) == 0 && ftruncate(fd, (off_t)size) == 0);
+    memset(want, 0, size);
+    memset(got, 0, size);
+    for (size_t i = 0; i < p_len1; i++) want[p_off1 + i] = (uint8_t)((i * 17U + (i >> 12)) ^ 0x5aU);
+    for (size_t i = 0; i < p_len2; i++) want[p_off2 + i] = (uint8_t)((i * 29U + (i >> 13)) ^ 0xa5U);
+    assert(pwrite(fd, want + p_off1, p_len1, (off_t)p_off1) == (ssize_t)p_len1);
+    assert(pwrite(fd, want + p_off2, p_len2, (off_t)p_off2) == (ssize_t)p_len2);
+    assert(fsync(fd) == 0);
+    assert(vphone_hv_snap_read_ram_base(path, got, size) == 0);
+    assert(memcmp(want, got, size) == 0);
+
     /* A file with no data at all leaves DRAM zeroed. */
     assert(ftruncate(fd, 0) == 0 && ftruncate(fd, (off_t)size) == 0);
     memset(got, 0, size);
@@ -471,17 +485,18 @@ static void test_publish_dir_atomic_replace_and_rollback(void) {
 }
 
 static void test_snapshot_version_and_hw_regs_mask(void) {
-    assert(VPHONE_SNAP_VERSION == 10U);
+    assert(VPHONE_SNAP_VERSION == 11U);
     bool prev_dbg45 = vphone_hv_g_has_dbg45;
     bool prev_csv2_2 = vphone_hv_g_has_csv2_2;
     bool prev_scxtnum0 = vphone_hv_g_has_scxtnum0;
     bool prev_scxtnum1 = vphone_hv_g_has_scxtnum1;
     bool prev_amair = vphone_hv_g_has_amair;
     bool prev_afsr0 = vphone_hv_g_has_afsr0;
+    bool prev_afsr1 = vphone_hv_g_has_afsr1;
     bool prev_mdccint = vphone_hv_g_has_mdccint;
 
     vphone_hv_g_has_dbg45 = vphone_hv_g_has_csv2_2 = vphone_hv_g_has_scxtnum0 = vphone_hv_g_has_scxtnum1 = false;
-    vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_mdccint = false;
+    vphone_hv_g_has_amair = vphone_hv_g_has_afsr0 = vphone_hv_g_has_afsr1 = vphone_hv_g_has_mdccint = false;
     assert(vphone_hv_snap_current_hw_regs_mask() == 0U);
 
     vphone_hv_g_has_dbg45 = true;
@@ -492,11 +507,12 @@ static void test_snapshot_version_and_hw_regs_mask(void) {
     vphone_hv_g_has_scxtnum1 = true;
     vphone_hv_g_has_amair = true;
     vphone_hv_g_has_afsr0 = true;
+    vphone_hv_g_has_afsr1 = true;
     vphone_hv_g_has_mdccint = true;
     assert(vphone_hv_snap_current_hw_regs_mask() ==
            (VPHONE_SNAP_HW_DBG45 | VPHONE_SNAP_HW_CSV2_2 | VPHONE_SNAP_HW_SCXTNUM0 |
             VPHONE_SNAP_HW_AMAIR | VPHONE_SNAP_HW_AFSR0 | VPHONE_SNAP_HW_MDCCINT |
-            VPHONE_SNAP_HW_SCXTNUM1));
+            VPHONE_SNAP_HW_SCXTNUM1 | VPHONE_SNAP_HW_AFSR1));
 
     vphone_hv_g_has_dbg45 = prev_dbg45;
     vphone_hv_g_has_csv2_2 = prev_csv2_2;
@@ -504,6 +520,7 @@ static void test_snapshot_version_and_hw_regs_mask(void) {
     vphone_hv_g_has_scxtnum1 = prev_scxtnum1;
     vphone_hv_g_has_amair = prev_amair;
     vphone_hv_g_has_afsr0 = prev_afsr0;
+    vphone_hv_g_has_afsr1 = prev_afsr1;
     vphone_hv_g_has_mdccint = prev_mdccint;
     printf("[PASS] test_snapshot_version_and_hw_regs_mask\n");
 }
@@ -670,6 +687,8 @@ static void test_fast_vcpu_state_sprr1_layout(void) {
     assert(offsetof(vphone_hv_fast_vcpu_t, guest_ttbr0) == 0x10U);
     assert(offsetof(vphone_hv_fast_vcpu_t, s3_c15_c3_0) == 0x18U);
     assert(offsetof(vphone_hv_fast_vcpu_t, cur_sprr1) == 0x20U);
+    assert(offsetof(vphone_hv_fast_vcpu_t, sctlr_bic) == 0x28U);
+    assert(offsetof(vphone_hv_fast_vcpu_t, sctlr_orr) == 0x30U);
 
     uint8_t *ram = calloc(1, 0x20000U);
     assert(ram != NULL);
@@ -817,6 +836,91 @@ static void test_sptm_msr_elide_and_kc_cave_fallback(void) {
     printf("[PASS] test_sptm_msr_elide_and_kc_cave_fallback\n");
 }
 
+static void test_afsr1_aspsr_and_sctlr_leaf_caves(void) {
+    vphone_hv_reset_globals();
+    /* 1. Verify per-silicon register assignment matrix when AFSR1_EL1 backs ASPSR_GL1. */
+    vphone_hv_g_has_dbg45 = true;
+    vphone_hv_g_has_afsr0 = false;
+    vphone_hv_g_has_mdccint = false;
+    vphone_hv_g_has_afsr1 = true;
+
+    /* M3: amair=1, scxt0=0, scxt1=0 -> AMAIR freed back to SPRR_PERM_EL1. */
+    vphone_hv_g_has_amair = true;
+    vphone_hv_g_has_scxtnum0 = false;
+    vphone_hv_g_has_scxtnum1 = false;
+    assert(vphone_hv_afsr1_backs_aspsr());
+    assert(!vphone_hv_amair_backs_aspsr());
+    assert(vphone_hv_amair_backs_sprr1());
+    assert(!vphone_hv_scxt1_backs_sprr1());
+    assert(!vphone_hv_scxt1_backs_ttbr0());
+
+    /* M4 / M5: amair=1, scxt0=1, scxt1=1 -> AMAIR backs SPRR_PERM_EL1 AND SCXTNUM1 backs TTBR0_EL1. */
+    vphone_hv_g_has_scxtnum0 = true;
+    vphone_hv_g_has_scxtnum1 = true;
+    assert(vphone_hv_afsr1_backs_aspsr());
+    assert(vphone_hv_amair_backs_sprr1());
+    assert(!vphone_hv_scxt1_backs_sprr1());
+    assert(vphone_hv_scxt1_backs_ttbr0());
+
+    /* M6: amair=0, scxt0=1, scxt1=1 -> SCXTNUM1 backs SPRR_PERM_EL1, AFSR1 backs ASPSR_GL1. */
+    vphone_hv_g_has_amair = false;
+    assert(vphone_hv_afsr1_backs_aspsr());
+    assert(!vphone_hv_amair_backs_sprr1());
+    assert(vphone_hv_scxt1_backs_sprr1());
+    assert(!vphone_hv_scxt1_backs_ttbr0());
+
+    /* 2. Verify sptm_rx cave patching for all ASPSR_GL1 patterns, GXF_STATUS, and SCTLR_EL1 leaf. */
+    const size_t dram_sz = 0x40000U;
+    uint8_t *ram = calloc(1U, dram_sz);
+    assert(ram != NULL);
+    vphone_hv_g_ram = ram;
+    vphone_hv_g_dram_base = VPHONE_DRAM_BASE;
+    vphone_hv_g_dram_size = dram_sz;
+
+    const uint64_t srx_pa = VPHONE_DRAM_BASE + 0x4000ULL;
+    const uint64_t srx_sz = 0x8000ULL;
+    uint8_t *srx = ram + 0x4000U;
+    const uint32_t code[] = {
+        /* +0x100: BTI C; MRS X0, SCTLR_EL1; RET */
+        0xd503245fU, 0xd5381000U, 0xd65f03c0U, 0xd503201fU,
+        /* +0x110: Fused MRS X9, ASPSR_GL1; AND X9, X9, #~0x3; MSR ASPSR_GL1, X9 */
+        0xd53efa89U, 0x927ff929U, 0xd51efa89U, 0xd503201fU,
+        /* +0x120: MOV X4, #0; MSR ASPSR_GL1, X4 */
+        0xd2800004U, 0xd51efa84U, 0xd503201fU, 0xd503201fU,
+        /* +0x130: General MSR ASPSR_GL1, X5 followed by MOV X6, #0 (dead scratch X6) */
+        0xd51efa85U, 0xd2800006U, 0xd503201fU, 0xd503201fU,
+        /* +0x140: Standalone MRS X1, ASPSR_GL1 */
+        0xd53efa81U, 0xd503201fU,
+        /* +0x148: MRS X8, GXF_STATUS */
+        0xd53ef808U, 0xd503201fU,
+    };
+    memcpy(srx + 0x100U, code, sizeof(code));
+
+    vphone_hv_vmm_ctx_t vctx;
+    vphone_hv_patch_loaded_images(
+        &vctx, VPHONE_DRAM_BASE + dram_sz, 0xfffffe0000000000ULL,
+        ~0ULL, srx_pa, srx_sz, ~0ULL, 0ULL, ~0ULL, 0ULL,
+        ~0ULL, 0ULL, ~0ULL, 0ULL, 0xfffffe0007000000ULL
+    );
+    assert(vctx.sptm_fast_state_pa != 0ULL);
+
+    /* Every patched site must now be an unconditional B into the zero-exit cave, with fused +4/+8 NOPed. */
+    const size_t branch_offs[] = { 0x104U, 0x110U, 0x124U, 0x130U, 0x140U, 0x148U };
+    for (size_t i = 0; i < sizeof(branch_offs) / sizeof(branch_offs[0]); i++) {
+        uint32_t iw = 0U;
+        memcpy(&iw, srx + branch_offs[i], 4);
+        assert((iw >> 26) == 0x05U);
+    }
+    uint32_t n1 = 0U, n2 = 0U;
+    memcpy(&n1, srx + 0x114U, 4);
+    memcpy(&n2, srx + 0x118U, 4);
+    assert(n1 == 0xd503201fU && n2 == 0xd503201fU);
+
+    free(ram);
+    vphone_hv_reset_globals();
+    printf("[PASS] test_afsr1_aspsr_and_sctlr_leaf_caves\n");
+}
+
 int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
@@ -833,6 +937,7 @@ int main(void) {
     test_vcpu_sme_state_round_trip();
     test_fast_vcpu_state_sprr1_layout();
     test_sptm_msr_elide_and_kc_cave_fallback();
+    test_afsr1_aspsr_and_sctlr_leaf_caves();
     printf("ALL SNAPSHOT TESTS PASSED\n");
     return 0;
 }
