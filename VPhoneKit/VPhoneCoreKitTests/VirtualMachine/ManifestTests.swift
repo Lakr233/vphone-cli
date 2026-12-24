@@ -77,6 +77,86 @@ struct ManifestTests {
         #expect(throws: (any Error).self) { try boot.validate() }
     }
 
+    @Test func `bluetooth TCP endpoint parser accepts host port forms and rejects malformed values`() {
+        let ipv4 = VPhoneBluetoothTCPEndpoint.parse("127.0.0.1:6402")
+        #expect(ipv4 == .init(host: "127.0.0.1", port: 6402))
+        #expect(ipv4?.displayAddress == "127.0.0.1:6402")
+        #expect(ipv4?.isLoopback == true)
+
+        let localhost = VPhoneBluetoothTCPEndpoint.parse("localhost:1")
+        #expect(localhost == .init(host: "localhost", port: 1))
+        #expect(localhost?.isLoopback == true)
+
+        let upperLocalhost = VPhoneBluetoothTCPEndpoint.parse("LOCALHOST:06402")
+        #expect(upperLocalhost == .init(host: "LOCALHOST", port: 6402))
+        #expect(upperLocalhost?.isLoopback == true)
+
+        let ipv6 = VPhoneBluetoothTCPEndpoint.parse("[::1]:6402")
+        #expect(ipv6 == .init(host: "::1", port: 6402))
+        #expect(ipv6?.displayAddress == "[::1]:6402")
+        #expect(ipv6?.isLoopback == true)
+
+        let linkLocal = VPhoneBluetoothTCPEndpoint.parse("[fe80::1%en0]:6402")
+        #expect(linkLocal == .init(host: "fe80::1%en0", port: 6402))
+        #expect(linkLocal?.displayAddress == "[fe80::1%en0]:6402")
+        #expect(linkLocal?.isLoopback == false)
+
+        let linkLocalEscaped = VPhoneBluetoothTCPEndpoint.parse("[fe80::1%25en0]:6402")
+        #expect(linkLocalEscaped == .init(host: "fe80::1%en0", port: 6402))
+        #expect(linkLocalEscaped?.isLoopback == false)
+
+        let remoteIPv4 = VPhoneBluetoothTCPEndpoint.parse("192.0.2.1:6402")
+        #expect(remoteIPv4 == .init(host: "192.0.2.1", port: 6402))
+        #expect(remoteIPv4?.isLoopback == false)
+
+        let remoteHost = VPhoneBluetoothTCPEndpoint.parse("hci.example.com:6402")
+        #expect(remoteHost == .init(host: "hci.example.com", port: 6402))
+        #expect(remoteHost?.isLoopback == false)
+
+        for invalid in [
+            "",
+            "6402",
+            ":6402",
+            "127.0.0.1",
+            "127.0.0.1:0",
+            "127.0.0.1:65536",
+            "localhost:+6402",
+            "user@127.0.0.1:6402",
+            "127.0.0.1:6402/x",
+            "tcp://127.0.0.1:6402",
+            " 127.0.0.1:6402",
+            "bad%20host:6402",
+            "bad%2Fhost:6402",
+            "[not-an-ip]:6402",
+            "[]:6402",
+            "[fe80::1%]:6402",
+            "::1:6402",
+        ] {
+            #expect(VPhoneBluetoothTCPEndpoint.parse(invalid) == nil, "\(invalid)")
+        }
+    }
+
+    @Test func `TCP HCI is forwarded only for the selected boot and validates conflicts`() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("config.plist")
+        var boot = VPhoneBootCommand(config: url, bluetoothTCP: "127.0.0.1:6402")
+        #expect(boot.bootArguments == ["--config", url.path, "--bluetooth-tcp", "127.0.0.1:6402"])
+        try sampleManifest().write(to: url)
+        #expect(throws: (any Error).self) { try boot.validate() }
+        try sampleManifest().updating(hardwareBluetooth: true).write(to: url)
+        try boot.validate()
+        boot.dfu = true
+        #expect(throws: (any Error).self) { try boot.validate() }
+        boot.dfu = false
+        boot.bluetoothSerial = "/dev/cu.usbserial-0001"
+        #expect(throws: (any Error).self) { try boot.validate() }
+        boot.bluetoothSerial = nil
+        boot.bluetoothTCP = "127.0.0.1:0"
+        #expect(throws: (any Error).self) { try boot.validate() }
+    }
+
     @Test func `old manifests do not unlock at startup`() throws {
         let data = try PropertyListEncoder().encode(sampleManifest())
         let plist = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])

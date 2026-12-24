@@ -59,6 +59,12 @@ public struct VPhoneBootCommand: ParsableCommand {
     @Option(help: "Use a 921600-baud H4 serial controller instead of a USB dongle (requires hardware Bluetooth)")
     public var bluetoothSerial: String?
 
+    @Option(
+        name: .customLong("bluetooth-tcp"),
+        help: "Connect to an H4-over-TCP controller on host:port (plaintext; use loopback or a trusted tunnel; requires hardware Bluetooth)",
+    )
+    public var bluetoothTCP: String?
+
     @Option(help: "Kernel GDB debug stub port on host (omit for system-assigned port; valid: 6000...65535)")
     public var kernelDebugPort: Int?
 
@@ -87,6 +93,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         headless: Bool = false,
         apiListen: String? = nil,
         bluetoothSerial: String? = nil,
+        bluetoothTCP: String? = nil,
         kernelDebugPort: Int? = nil,
         vphonedBin: String = ".vphoned.signed",
         installIPA: URL? = nil,
@@ -97,6 +104,7 @@ public struct VPhoneBootCommand: ParsableCommand {
         self.headless = headless
         self.apiListen = apiListen
         self.bluetoothSerial = bluetoothSerial
+        self.bluetoothTCP = bluetoothTCP
         self.kernelDebugPort = kernelDebugPort
         self.vphonedBin = vphonedBin
         self.installIPA = installIPA
@@ -114,8 +122,17 @@ public struct VPhoneBootCommand: ParsableCommand {
 
     public mutating func validate() throws {
         let manifest = try VPhoneVirtualMachineManifest.load(from: config)
+        if bluetoothSerial != nil, bluetoothTCP != nil {
+            throw ValidationError("--bluetooth-serial and --bluetooth-tcp cannot be used together.")
+        }
         if bluetoothSerial != nil, dfu || !manifest.usesHardwareBluetooth {
             throw ValidationError("--bluetooth-serial requires hardware Bluetooth and a normal boot.")
+        }
+        if bluetoothTCP != nil, dfu || !manifest.usesHardwareBluetooth {
+            throw ValidationError("--bluetooth-tcp requires hardware Bluetooth and a normal boot.")
+        }
+        if let bluetoothTCP, VPhoneBluetoothTCPEndpoint.parse(bluetoothTCP) == nil {
+            throw ValidationError("`--bluetooth-tcp` requires host:port with a nonzero port, for example 127.0.0.1:6402.")
         }
         let bundle = VPhoneBundle(url: config.deletingLastPathComponent(), manifest: manifest)
         // In DFU too: a restore would rewrite the disk every clone shares.
@@ -205,6 +222,9 @@ public struct VPhoneBootCommand: ParsableCommand {
         }
         if let bluetoothSerial {
             args += ["--bluetooth-serial", bluetoothSerial]
+        }
+        if let bluetoothTCP {
+            args += ["--bluetooth-tcp", bluetoothTCP]
         }
         if vphonedBin != ".vphoned.signed" {
             args += ["--vphoned-bin", vphonedBin]

@@ -306,6 +306,7 @@ enum HCIServerTests {
         try await testFlowControlRejectionTolerated()
         try await testBackendStartThrows()
         try await testBackendClosed()
+        try await testTCPBackend()
         log("all HCI server tests passed")
     }
 
@@ -712,5 +713,142 @@ extension HCIServerTests {
         expect(closed, "pending output above 64 KiB closes the connection")
         await peer.waitForEOF()
         fixture.finish()
+    }
+
+    @MainActor
+    static func testTCPBackend() async throws {
+        let listenFD = socket(AF_INET, SOCK_STREAM, 0)
+        expect(listenFD >= 0, "TCP listener socket created")
+        var reuse: Int32 = 1
+        setsockopt(listenFD, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        _ = fcntl(listenFD, F_SETFL, fcntl(listenFD, F_GETFL) | O_NONBLOCK)
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr = in_addr(s_addr: UInt32(INADDR_LOOPBACK).bigEndian)
+        let bindResult = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        expect(bindResult == 0 && listen(listenFD, 2) == 0, "TCP listener bound on loopback")
+        var bound = sockaddr_in()
+        var boundLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let nameResult = withUnsafeMutablePointer(to: &bound) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(listenFD, $0, &boundLength)
+            }
+        }
+        expect(nameResult == 0, "TCP listener port read")
+        let port = UInt16(bigEndian: bound.sin_port)
+        expect(port != 0, "TCP listener assigned nonzero port")
+
+        var controllerFDs: [Int32] = []
+        var peers: [Peer] = []
+        let backend = VPhoneTCPHCIBackend(host: "127.0.0.1", port: port)
+        let server = VPhoneBluetoothHCIServer(capture: nil, openStream: {
+            var pair: [Int32] = [0, 0]
+            precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+            peers.append(Peer(fd: pair[1]))
+            return VPhoneGuestStream(connection: StandInConnection(fileDescriptor: pair[0]))
+        }, backend: backend)
+        defer {
+            server.stop()
+            backend.close()
+            for fd in controllerFDs where fd >= 0 { Darwin.close(fd) }
+            for peer in peers { Darwin.close(peer.fd) }
+            Darwin.close(listenFD)
+        }
+
+        func acceptController() -> Int32? {
+            let fd = Darwin.accept(listenFD, nil, nil)
+            guard fd >= 0 else { return nil }
+            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+            var noSigPipe: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            controllerFDs.append(fd)
+            return fd
+        }
+
+        func readAvailable(_ fd: Int32, into buffer: inout [UInt8]) {
+            var chunk = [UInt8](repeating: 0, count: 256)
+            while true {
+                let count = Darwin.read(fd, &chunk, chunk.count)
+                if count > 0 {
+                    buffer.append(contentsOf: chunk[0 ..< count])
+                } else {
+                    return
+                }
+            }
+        }
+
+        func exchange(
+            guest: Peer, controllerFD: Int32,
+            command: [UInt8], reply: [UInt8], label: String,
+        ) async {
+            var fromGuest: [UInt8] = []
+            guest.received.removeAll()
+            guest.write(serverFrame(opcode: 0x2, command))
+            await waitFor("\(label) forwarded to TCP") {
+                readAvailable(controllerFD, into: &fromGuest)
+                return fromGuest.count >= command.count
+            }
+            expect(fromGuest == command, "\(label) forwarded verbatim")
+            let written = reply.withUnsafeBytes { Darwin.write(controllerFD, $0.baseAddress, $0.count) }
+            expect(written == reply.count, "\(label) reply written")
+            await waitFor("\(label) reply delivered to guest") {
+                guest.pump()
+                return clientBinaryPayloads(guest.received)?.isEmpty == false
+            }
+            expect(clientBinaryPayloads(guest.received) == [Data(reply)], "\(label) reply delivered verbatim")
+            guest.received.removeAll()
+        }
+
+        server.guestDidConnect()
+        await waitFor("first guest stream") { peers.count == 1 }
+        let first = peers[0]
+        first.write(await first.upgradeReply())
+        var firstController: Int32 = -1
+        await waitFor("first TCP controller connection") {
+            if let fd = acceptController() { firstController = fd; return true }
+            return false
+        }
+
+        // 1. Commands and replies pass through verbatim (including 0x0c28 and 0x1001).
+        let resetCommand: [UInt8] = [0x01, 0x03, 0x0c, 0x00]
+        let resetReply: [UInt8] = [0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00]
+        let flushCommand: [UInt8] = [0x01, 0x28, 0x0c, 0x04, 0x02, 0x00, 0x20, 0x00]
+        let flushReply: [UInt8] = [0x04, 0x0e, 0x06, 0x01, 0x28, 0x0c, 0x00, 0x02, 0x00]
+        let versionCommand: [UInt8] = [0x01, 0x01, 0x10, 0x00]
+        let versionReply: [UInt8] = [0x04, 0x0e, 0x0c, 0x01, 0x01, 0x10, 0x00, 0x0c, 0x00, 0x00, 0x0c, 0xe0, 0x00, 0x00, 0x00]
+        await exchange(guest: first, controllerFD: firstController, command: resetCommand, reply: resetReply, label: "TCP 0x0c03")
+        await exchange(guest: first, controllerFD: firstController, command: flushCommand, reply: flushReply, label: "TCP 0x0c28")
+        await exchange(guest: first, controllerFD: firstController, command: versionCommand, reply: versionReply, label: "TCP 0x1001")
+
+        // 2. Guest disconnect calls stop() without dropping the TCP controller connection.
+        server.guestDidDisconnect()
+        await first.waitForEOF()
+        server.guestDidConnect()
+        await waitFor("second guest stream") { peers.count == 2 }
+        let second = peers[1]
+        second.write(await second.upgradeReply())
+        await settle()
+        expect(acceptController() == nil, "guest reconnect reuses the existing TCP connection")
+        await exchange(guest: second, controllerFD: firstController, command: resetCommand, reply: resetReply, label: "reused TCP 0x0c03")
+
+        // 3. Closing the TCP peer drops the guest stream and reconnects with a fresh TCP exchange.
+        Darwin.close(firstController)
+        controllerFDs[0] = -1
+        await second.waitForEOF()
+        await waitFor("third guest stream") { peers.count == 3 }
+        let third = peers[2]
+        third.write(await third.upgradeReply())
+        var secondController: Int32 = -1
+        await waitFor("second TCP controller connection") {
+            if let fd = acceptController() { secondController = fd; return true }
+            return false
+        }
+        await exchange(guest: third, controllerFD: secondController, command: resetCommand, reply: resetReply, label: "reconnected TCP 0x0c03")
     }
 }

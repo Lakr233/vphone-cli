@@ -39,6 +39,22 @@ extension VPhoneVirtualMachineAppDelegate {
         if let path = command.bluetoothSerial {
             return try await serial(VPhoneSerialHCIBackend(path: path))
         }
+        if let raw = command.bluetoothTCP {
+            guard let endpoint = VPhoneBluetoothTCPEndpoint.parse(raw) else {
+                throw VPhoneVirtualMachineError.bluetoothDongleUnavailable(
+                    "`--bluetooth-tcp` requires host:port with a nonzero port", vmName: vmName,
+                )
+            }
+            if !endpoint.isLoopback {
+                print("[bluetooth-hci] warning: \(endpoint.displayAddress) is not a loopback address; H4 TCP carries plaintext pairing keys and ACL data")
+            }
+            let backend = VPhoneTCPHCIBackend(endpoint: endpoint)
+            let capture = try await createCapture(
+                for: vm, in: machineDirectory, closingOnFailure: backend, vmName: vmName,
+            )
+            print("[bluetooth-hci] using TCP H4 at \(endpoint.displayAddress)")
+            return (backend, capture)
+        }
         let preference = bluetoothPreference(for: vm)
         var present = VPhoneUSBBluetoothDongles.present()
         let usbAvailable = present.contains { !$0.isClaimed }

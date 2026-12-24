@@ -200,6 +200,29 @@ write/read exchanges across two connections to a Mac peripheral. The
 existing AirPods pairing was left in place, so the guest did not perform
 a fresh accessory verification during this test.
 
+## TCP H4 transport
+
+`--bluetooth-tcp <host:port>` connects the host HCI server to a transparent
+H4-over-TCP Bluetooth controller instead of a USB dongle or serial controller.
+The option accepts IPv4, ASCII hostname, and bracketed IPv6 addresses (with an
+optional zone ID) paired with a nonzero TCP port (for example `127.0.0.1:6402`
+or `[::1]:6402`), requires hardware Bluetooth, and is mutually exclusive with
+`--bluetooth-serial` and `--dfu`.
+
+`VPhoneTCPHCIBackend` (`VPhoneExecutable/VPhoneVirtualization/UI/HostDevices/`)
+forwards H4 packets verbatim using `Network.framework` with `TCP_NODELAY`
+enabled, `VPhoneH4Framer`, and a 64 KiB outbound write limit
+(`VPhoneHCIWriteBuffer.limit`). It keeps the TCP socket and framer open across
+`stop()` so guest stream reconnects reuse the controller, and releases them on
+`close()`. Controller compatibility handling stays centralized in
+`VPhoneHCIPacketStage`; controller-specific workarounds (such as RootCanal
+quirks) are intentionally outside this transport.
+
+As with the USB and serial backends, SCO (`0x03`) and ISO (`0x05`) H4 packet
+types are unsupported and close the stream. H4-over-TCP is plaintext and
+carries pairing keys and decrypted ACL data; non-loopback endpoints log a
+warning and should only be used over a trusted network or tunnel.
+
 ## Capture
 
 When capture is on, the host records every packet at the guest edge to
@@ -230,8 +253,10 @@ Only root, in practice vphoned, can reach the socket. App sandboxes are denied
 by the platform profile before the shim sees a connection. Other root
 processes can still connect, which adds nothing: a root process can already
 read and write bluetoothd's memory. The host side reads all HCI commands and
-ACL data, pairing and encryption keys included. Nothing is exposed to the
-network.
+ACL data, pairing and encryption keys included. With the USB and serial
+backends, nothing is exposed to the network. With `--bluetooth-tcp`, the host
+connects over plaintext TCP to the configured endpoint, so non-loopback targets
+should only be used over a trusted network or tunnel.
 
 ## Live results
 
