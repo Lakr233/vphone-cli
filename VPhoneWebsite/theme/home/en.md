@@ -3,27 +3,26 @@ pageType: home
 
 hero:
   name: vphone
-  text: A virtual iPhone on your Mac
-  tagline: iOS and cloudOS on Apple Silicon with Hypervisor.framework and SIP fully enabled, for security research, reverse engineering and debugging.
-  actions:
-    - theme: brand
-      text: Quick Start
-      link: /get-started/quick-start
-    - theme: alt
-      text: Manual
-      link: /get-started/overview
-    - theme: alt
-      text: Research Notes
-      link: /research/
+  text: "A virtual iPhone on an Apple Silicon Mac"
+  tagline: "For security research, reverse engineering and debugging."
 
-features:
-  - title: Set up
-    details: Requirements and the four steps in Launchpad, with SIP left fully enabled.
-    link: /get-started/quick-start
-  - title: Daily use
-    details: Create, start and back up VMs, pick firmware, configure the network.
-    link: /machines/create-and-run
-  - title: Troubleshooting
-    details: Launch refusals, restore failures and guest problems, by symptom.
-    link: /help/troubleshooting
+screenshot: "A virtual iPhone on a Mac, beside a terminal with a root shell in the guest"
+
+# Facts from each project's website and repository, 2026-12-24.
+related:
+  title: "Related projects"
+  items:
+    - { name: iDroid, details: "iOS on Android", link: "https://idroid.run/" }
+    - { name: Carryseed, details: "iOS on the Mac, a fork of iDroid", link: "https://carryseed.com/" }
+    - { name: Corellium, details: "Commercial, cloud or on site", link: "https://www.corellium.com/" }
+  marks: { yes: "Yes", no: "No", partly: "Experimental" }
+  columns: [vphone, Carryseed, iDroid, Corellium]
+  rows:
+    - ["Platform", "Mac", "Mac", "Android", "Cloud"]
+    - ["Apple's kernel", "yes", "no", "no", "yes"]
+    - ["Open source", "yes", "yes", "yes", "no"]
+    - ["iOS", "yes", "yes", "yes", "yes"]
+    - ["watchOS", "yes", "yes", "partly", "no"]
+    - ["tvOS", "yes", "yes", "partly", "no"]
+    - ["visionOS", "yes", "yes", "no", "no"]
 ---

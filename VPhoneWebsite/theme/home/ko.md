@@ -3,27 +3,26 @@ pageType: home
 
 hero:
   name: vphone
-  text: Mac에서 가상 iPhone 실행하기
-  tagline: Apple Silicon에서 SIP를 완전히 활성화한 채 Hypervisor.framework로 iOS와 cloudOS를 실행합니다. 보안 연구, 리버스 엔지니어링, 디버깅에 사용합니다.
-  actions:
-    - theme: brand
-      text: 빠른 시작
-      link: /ko/get-started/quick-start
-    - theme: alt
-      text: 매뉴얼
-      link: /ko/get-started/overview
-    - theme: alt
-      text: 연구 노트(영어)
-      link: /research/
+  text: "Apple Silicon Mac에서 실행하는 가상 iPhone"
+  tagline: "보안 연구, 리버스 엔지니어링, 디버깅용."
 
-features:
-  - title: 설정
-    details: 요구 사항과 Launchpad에서 진행하는 네 단계. SIP는 완전히 활성화된 상태로 유지됩니다.
-    link: /ko/get-started/quick-start
-  - title: 기본 사용법
-    details: VM 생성, 시작, 백업, 펌웨어 선택, 네트워크 설정.
-    link: /ko/machines/create-and-run
-  - title: 문제 해결
-    details: 실행 거부, 복원 실패, 게스트 문제를 증상별로 찾습니다.
-    link: /ko/help/troubleshooting
+screenshot: "Mac의 가상 iPhone과 게스트의 root 셸을 연 터미널"
+
+# Facts from each project's website and repository, 2026-12-24.
+related:
+  title: "관련 프로젝트"
+  items:
+    - { name: iDroid, details: "Android에서 iOS 실행", link: "https://idroid.run/" }
+    - { name: Carryseed, details: "Mac에서 iOS 실행, iDroid의 포크", link: "https://carryseed.com/" }
+    - { name: Corellium, details: "상용, 클라우드 또는 현장 설치", link: "https://www.corellium.com/" }
+  marks: { yes: "지원", no: "미지원", partly: "실험적" }
+  columns: [vphone, Carryseed, iDroid, Corellium]
+  rows:
+    - ["플랫폼", "Mac", "Mac", "Android", "클라우드"]
+    - ["Apple 커널", "yes", "no", "no", "yes"]
+    - ["오픈 소스", "yes", "yes", "yes", "no"]
+    - ["iOS", "yes", "yes", "yes", "yes"]
+    - ["watchOS", "yes", "yes", "partly", "no"]
+    - ["tvOS", "yes", "yes", "partly", "no"]
+    - ["visionOS", "yes", "yes", "no", "no"]
 ---

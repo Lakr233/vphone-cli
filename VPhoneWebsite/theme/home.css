@@ -1,0 +1,181 @@
+/* Home page: one narrow column of text, like any other page of the manual. */
+
+.vp-home {
+  max-width: 768px;
+  margin-inline: auto;
+  padding: 88px max(24px, env(safe-area-inset-right)) 0 max(24px, env(safe-area-inset-left));
+  line-height: 1.7;
+  color: var(--rp-c-text-1);
+}
+
+.vp-home:lang(ko) {
+  word-break: keep-all;
+}
+
+.vp-home :is(h1, h2, p, ul) {
+  margin: 0;
+  padding: 0;
+}
+
+.vp-home h1 {
+  margin-bottom: 12px;
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+
+.vp-home h2 {
+  margin-bottom: 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--rp-c-text-3);
+}
+
+.vp-home ul {
+  list-style: none;
+}
+
+.vp-home .vp-quiet {
+  color: var(--rp-c-text-2);
+}
+
+.vp-home > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: 50% 12%;
+  margin-top: 40px;
+  border-radius: 4px;
+}
+
+.vp-home a {
+  color: inherit;
+  text-decoration: underline transparent 1px;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 0.15s;
+}
+
+.vp-home a:hover {
+  text-decoration-color: currentColor;
+}
+
+.vp-contents {
+  columns: 3;
+  column-gap: 40px;
+  margin-top: 64px;
+  font-size: 0.9375rem;
+}
+
+.vp-contents section {
+  break-inside: avoid;
+  padding-bottom: 32px;
+}
+
+.vp-contents li {
+  padding: 3px 0;
+}
+
+.vp-related {
+  margin-top: 32px;
+  font-size: 0.9375rem;
+}
+
+.vp-related li {
+  display: flex;
+  gap: 16px;
+  padding: 3px 0;
+}
+
+.vp-related li > a {
+  flex: 0 0 96px;
+}
+
+.vp-related li > a::after {
+  content: none !important;
+}
+
+.vp-related li > span {
+  color: var(--rp-c-text-2);
+}
+
+.vp-related table {
+  width: 100%;
+  margin-top: 32px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.875rem;
+}
+
+.vp-related :is(th, td) {
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--rp-c-divider-light);
+  font-weight: 400;
+  text-align: center;
+}
+
+.vp-related :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+  color: var(--rp-c-text-2);
+}
+
+.vp-related thead th {
+  font-weight: 500;
+}
+
+.vp-mark--no {
+  color: var(--rp-c-text-3);
+}
+
+.vp-home .vp-legend {
+  margin-top: 10px;
+  font-size: 0.8125rem;
+}
+
+.vp-home .rp-home-footer {
+  margin-top: 56px;
+  border-top: 0;
+  padding: 0 0 max(40px, env(safe-area-inset-bottom));
+}
+
+.vp-home .rp-home-footer__container {
+  text-align: left;
+}
+
+.vp-home .rp-home-footer__message {
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+@media (max-width: 700px) {
+  .vp-home {
+    padding-top: 48px;
+  }
+
+  .vp-home > img {
+    margin-top: 32px;
+  }
+
+  .vp-contents {
+    columns: 2;
+    column-gap: 24px;
+    margin-top: 48px;
+  }
+
+  .vp-related table {
+    font-size: 0.75rem;
+  }
+}
+
+@media (max-width: 374px) {
+  .vp-related table {
+    font-size: 0.6875rem;
+  }
+
+  .vp-related :is(th, td) {
+    padding-inline: 0;
+  }
+}

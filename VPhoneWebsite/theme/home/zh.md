@@ -3,27 +3,26 @@ pageType: home
 
 hero:
   name: vphone
-  text: 在 Mac 上运行虚拟 iPhone
-  tagline: 在 Apple Silicon 上通过 Hypervisor.framework 运行 iOS 与 cloudOS，SIP 保持完全启用，用于安全研究、逆向工程和调试。
-  actions:
-    - theme: brand
-      text: 快速开始
-      link: /zh/get-started/quick-start
-    - theme: alt
-      text: 使用手册
-      link: /zh/get-started/overview
-    - theme: alt
-      text: 研究笔记（英文）
-      link: /research/
+  text: "在 Apple Silicon Mac 上运行虚拟 iPhone"
+  tagline: "用于安全研究、逆向工程和调试。"
 
-features:
-  - title: 安装与设置
-    details: 系统要求，以及在 Launchpad 中完成的四个步骤；SIP 保持完全启用。
-    link: /zh/get-started/quick-start
-  - title: 日常使用
-    details: 创建、启动和备份虚拟机，选择固件，配置网络。
-    link: /zh/machines/create-and-run
-  - title: 故障排除
-    details: 按症状排查启动被拒、恢复失败及客户机问题。
-    link: /zh/help/troubleshooting
+screenshot: "Mac 上的虚拟 iPhone，旁边的终端里是客户机的 root shell"
+
+# Facts from each project's website and repository, 2026-12-24.
+related:
+  title: "相关项目"
+  items:
+    - { name: iDroid, details: "在 Android 上运行 iOS", link: "https://idroid.run/zh/" }
+    - { name: Carryseed, details: "在 Mac 上运行 iOS，iDroid 的分支", link: "https://carryseed.com/" }
+    - { name: Corellium, details: "商业服务，云端或本地部署", link: "https://www.corellium.com/" }
+  marks: { yes: "是", no: "否", partly: "实验性" }
+  columns: [vphone, Carryseed, iDroid, Corellium]
+  rows:
+    - ["平台", "Mac", "Mac", "Android", "云端"]
+    - ["Apple 内核", "yes", "no", "no", "yes"]
+    - ["开源", "yes", "yes", "yes", "no"]
+    - ["iOS", "yes", "yes", "yes", "yes"]
+    - ["watchOS", "yes", "yes", "partly", "no"]
+    - ["tvOS", "yes", "yes", "partly", "no"]
+    - ["visionOS", "yes", "yes", "no", "no"]
 ---
