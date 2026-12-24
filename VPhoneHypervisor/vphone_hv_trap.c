@@ -1,5 +1,6 @@
 #define _DARWIN_C_SOURCE
 #include "vphone_hv_main_internal.h"
+#include "vphone_hv_cssc.h"
 #include "vphone_hv_snap.h"
 #include "vphone_hv_xlat.h"
 
@@ -1617,6 +1618,11 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
     uint8_t *norm_dst = vphone_hv_g_ram + (vbar_pa - vphone_hv_g_dram_base);
     uint8_t *vbar_dst = vphone_hv_g_ram + (vctx->nopac_vbar_pa - vphone_hv_g_dram_base);
 
+    const uint64_t cssc_end = 0x800ULL + vphone_hv_cssc_nopac_bytes();
+    const bool cssc = vphone_hv_valid_dram(vctx->nopac_vbar_pa, cssc_end) && vphone_hv_cssc_has_nopac(vbar_dst) &&
+        vphone_hv_va_to_pa(ttbr1_el1, vctx->nopac_vbar_va + 0x800ULL) == vctx->nopac_vbar_pa + 0x800ULL &&
+        vphone_hv_va_to_pa(ttbr1_el1, vctx->nopac_vbar_va + cssc_end - 4ULL) == vctx->nopac_vbar_pa + cssc_end - 4ULL;
+
     /* Pause peer vCPUs while rewriting live executable vectors to prevent ARM64 CMODX hazards. */
     vphone_hv_vcpu_pause_peers_for_remap();
     for (uint32_t s = 8U; s <= 11U; s++) {
@@ -1644,7 +1650,8 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
             0x91000210U | (add_imm12 << 10), /* add x16, x16, #(s*0x80 + 0x78) */
             0xd61f0200U, /* br   x16 */
         };
-        memcpy(vbar_dst + (size_t)s * 0x80U, slot_insns, sizeof(slot_insns));
+        if (s == 8U && cssc) vphone_hv_cssc_arm_nopac(vbar_dst, slot_insns, sizeof(slot_insns) / sizeof(slot_insns[0]));
+        else memcpy(vbar_dst + (size_t)s * 0x80U, slot_insns, sizeof(slot_insns));
     }
     __asm__ volatile("dsb ish" ::: "memory");
     sys_icache_invalidate(norm_dst, 0x800U);
@@ -1652,8 +1659,8 @@ void vphone_hv_try_arm_fast_nopac(const vphone_hv_vmm_ctx_t *vctx, uint64_t ttbr
     atomic_store_explicit(&vphone_hv_g_fast_nopac_normal_vbar, normal_vbar_el1, memory_order_release);
     atomic_store_explicit(&vphone_hv_g_fast_nopac_armed, 1, memory_order_release);
     vphone_hv_vcpu_resume_peers_after_remap();
-    fprintf(stderr, "[VMM] Armed zero-exit EL0 No-PAC VBAR+ERET trampoline (normal_vbar=0x%llx, vbar_pa=0x%llx, pac_bits=0x%llx)\n",
-            (unsigned long long)normal_vbar_el1, (unsigned long long)vbar_pa, (unsigned long long)pac_bits);
+    fprintf(stderr, "[VMM] Armed zero-exit EL0 No-PAC VBAR+ERET trampoline (normal_vbar=0x%llx, vbar_pa=0x%llx, pac_bits=0x%llx, cssc=%d)\n",
+            (unsigned long long)normal_vbar_el1, (unsigned long long)vbar_pa, (unsigned long long)pac_bits, cssc);
 
 out_unlock:
     pthread_mutex_unlock(&g_fast_nopac_lock);

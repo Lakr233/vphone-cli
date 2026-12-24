@@ -19,6 +19,8 @@ __asm__(
     ".p2align 5\n"
     ".globl _vphone_hv_cssc_code, _vphone_hv_cssc_read, _vphone_hv_cssc_fault, _vphone_hv_cssc_to_kernel\n"
     ".globl _vphone_hv_cssc_to_fault_handler, _vphone_hv_cssc_to_program, _vphone_hv_cssc_end\n"
+    ".globl _vphone_hv_cssc_nopac_pop, _vphone_hv_cssc_nopac_to_entry, _vphone_hv_cssc_nopac_return\n"
+    ".globl _vphone_hv_cssc_nopac_end\n"
 
     "_vphone_hv_cssc_code:\n"
     "    stp   x0, x1, [sp, #-16]!\n"
@@ -199,6 +201,17 @@ __asm__(
     "    msr   esr_el1, x1\n"
     "    b     Lkernel\n"
     "_vphone_hv_cssc_end:\n"
+
+    /* Only behind the table for programs without pointer authentication: its ways to the kernel and back.
+     * Nothing was changed on the way in, so the plain return is right. */
+    "_vphone_hv_cssc_nopac_pop:\n"
+    "    ldp   x0, x1, [sp], #16\n"
+    "_vphone_hv_cssc_nopac_to_entry:\n"
+    "    b     .\n"                         /* vector 8, second word */
+    "_vphone_hv_cssc_nopac_return:\n"
+    "    ldp   x0, x1, [x0, #8]\n"
+    "    eret\n"
+    "_vphone_hv_cssc_nopac_end:\n"
     ".text\n"
 );
 
@@ -210,6 +223,7 @@ enum {
     INSN_NOP = 0xd503201fU,
     INSN_PUSH_X0_X1 = 0xa9bf07e0U, /* stp x0, x1, [sp, #-16]! */
     INSN_GIVE_UP_X18 = 0xd5384032U, /* mrs x18, elr_el1 */
+    INSN_NOPAC_FAULT = 0xd40a0c82U, /* hvc #0x5064: vector 4 of the VMM's table */
 };
 
 static uint32_t word_at(const uint8_t *text, size_t off) {
@@ -283,4 +297,40 @@ bool vphone_hv_cssc_install(uint8_t *text, size_t size, size_t eret_off) {
     memcpy(text + cave, vphone_hv_cssc_code, bytes);
     for (size_t i = 0; i < BRANCHES; i++) memcpy(text + branches[i].from, &encoded[i], 4);
     return true;
+}
+
+// MARK: - Programs Without Pointer Authentication
+
+#define BEHIND_TABLE(label) (VECTOR_TABLE_BYTES + (size_t)((label) - vphone_hv_cssc_code) * 4U)
+
+size_t vphone_hv_cssc_nopac_bytes(void) { return (size_t)(vphone_hv_cssc_nopac_end - vphone_hv_cssc_code) * 4U; }
+
+static void put_branch(uint8_t *table, size_t from, size_t to) {
+    uint32_t w = 0;
+    (void)encode_branch(from, to, &w); /* never out of reach: both are in the table or right behind it */
+    memcpy(table + from, &w, 4);
+}
+
+void vphone_hv_cssc_put_nopac(uint8_t *table) {
+    const uint32_t fault = INSN_NOPAC_FAULT;
+    memcpy(table + VECTOR_TABLE_BYTES, vphone_hv_cssc_code, vphone_hv_cssc_nopac_bytes());
+    put_branch(table, BEHIND_TABLE(vphone_hv_cssc_to_kernel), BEHIND_TABLE(vphone_hv_cssc_nopac_pop));
+    put_branch(table, BEHIND_TABLE(vphone_hv_cssc_nopac_to_entry), SLOT_PROGRAM * VECTOR_SLOT_WORDS * 4U + 4U);
+    put_branch(table, BEHIND_TABLE(vphone_hv_cssc_to_program), BEHIND_TABLE(vphone_hv_cssc_nopac_return));
+    memcpy(table + BEHIND_TABLE(vphone_hv_cssc_to_fault_handler), &fault, 4);
+}
+
+bool vphone_hv_cssc_has_nopac(const uint8_t *table) {
+    /* Up to its first place to fill in, and the end. */
+    const size_t head = (size_t)(vphone_hv_cssc_to_kernel - vphone_hv_cssc_code) * 4U;
+    const size_t tail = (size_t)(vphone_hv_cssc_nopac_end - vphone_hv_cssc_nopac_return) * 4U;
+    return !memcmp(table + VECTOR_TABLE_BYTES, vphone_hv_cssc_code, head) &&
+           !memcmp(table + BEHIND_TABLE(vphone_hv_cssc_nopac_return), vphone_hv_cssc_nopac_return, tail);
+}
+
+void vphone_hv_cssc_arm_nopac(uint8_t *table, const uint32_t *entry, size_t words) {
+    const size_t slot = SLOT_PROGRAM * VECTOR_SLOT_WORDS * 4U;
+    memcpy(table + slot + 4U, entry, words * 4U);
+    put_branch(table, slot, VECTOR_TABLE_BYTES);
+    put_branch(table, SLOT_FAULT * VECTOR_SLOT_WORDS * 4U, BEHIND_TABLE(vphone_hv_cssc_fault));
 }
