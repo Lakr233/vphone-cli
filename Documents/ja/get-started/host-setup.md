@@ -5,7 +5,7 @@ Mac で vphone を実行できるかを確認します。vphone は Apple 公開
 ## 要件
 
 - Apple Silicon Mac。vphone は M1、M2、M3、M4、M5、M6 で検証しています。
-- macOS 15.2 以降。macOS 27 より前では、vphone 3.3 はゲストアプリのグラフィックスを別のプロセスで描画するため、多数のアプリを続けて開く動作は vphone 3.2 より遅くなります。
+- macOS 15.2 以降。macOS 27 より前では、vphone 3.3 以降はゲストアプリのグラフィックスを別のプロセスで描画するため、多数のアプリを続けて開く動作は vphone 3.2 より遅くなります。
 - 物理 Mac。`vphone-hv` は macOS の仮想マシン内では動作しません。
 
 ホストのセキュリティ設定は何も変更しません。macOS 復旧、`csrutil`、boot-args はいずれも不要です。
