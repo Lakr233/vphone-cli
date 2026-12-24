@@ -68,7 +68,13 @@ The option applies to this start only. Write an IPv6 address in brackets, as in 
 > [!WARNING]
 > The connection is not encrypted and carries pairing keys. Use a controller on this Mac or on a network you trust.
 
-This has not been tested with a running guest yet. RootCanal does not work with it as it is.
+If the controller cannot be reached, the guest starts anyway, without Bluetooth, and `vphone-hv` keeps trying. No window tells you. The reason is in the output of `vm launch`, or with `--detach` in the log file whose path it prints:
+
+```text
+[bluetooth-hci] TCP H4 127.0.0.1:6402 closed: POSIXErrorCode(rawValue: 61): Connection refused
+```
+
+Tested with an iPhone guest on iOS 27.2 and a stand-in for a controller on the same Mac: packets go both ways. No real controller has been tested. RootCanal does not work with it as it is.
 
 ## The capture file
 

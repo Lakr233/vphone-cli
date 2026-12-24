@@ -68,7 +68,13 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 > [!WARNING]
 > この接続は暗号化されず、ペアリングの鍵も流れます。この Mac 上か、信頼できるネットワーク上のコントローラを使ってください。
 
-実行中のゲストではまだテストしていません。RootCanal は、そのままでは使えません。
+コントローラに接続できない場合も、ゲストは Bluetooth なしで起動し、`vphone-hv` は接続を試み続けます。ウインドウでは知らされません。理由は `vm launch` の出力に、`--detach` を付けたときは、パスが表示されるログファイルに書かれます。
+
+```text
+[bluetooth-hci] TCP H4 127.0.0.1:6402 closed: POSIXErrorCode(rawValue: 61): Connection refused
+```
+
+iOS 27.2 の iPhone ゲストと、同じ Mac 上の擬似コントローラでテストし、パケットが双方向に流れることを確認しました。実物のコントローラではまだテストしていません。RootCanal は、そのままでは使えません。
 
 ## キャプチャファイル
 
