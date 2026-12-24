@@ -21,7 +21,10 @@ public enum SemanticInputWitness {
     nonisolated(unsafe) public static var afterQuery: (() -> Void)?
 }
 public func frontmostApp() -> [String: Any] { SemanticInputWitness.foreground }
-public func runningApps() throws -> [String: Any] { ["apps": SemanticInputWitness.apps] }
+/// Stands in for the daemon's own type, which needs RunningBoard.
+public enum GuestAppLookup {
+    public static func running() throws -> [[String: Any]] { SemanticInputWitness.apps }
+}
 // The real listProcesses is in IcliSystem, which IcliKit re-exports.
 public func listProcesses(filter: String?) throws -> [String: Any] {
     guard let rows = SemanticInputWitness.processes else { throw IcliError.failed("process list unavailable") }

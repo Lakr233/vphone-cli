@@ -22,12 +22,12 @@ extension GuestAPI {
         case .appsList:
             let filter = params["filter"] as? String ?? "all"
             let apps = try listedApps()
-            let running = try runningApps()["apps"] as? [[String: Any]] ?? []
-            let pids = Dictionary(
-                uniqueKeysWithValues: running.compactMap { app -> (String, Int)? in
+            let pids = try Dictionary(
+                GuestAppLookup.running().compactMap { app -> (String, Int)? in
                     guard let id = app["bundle_id"] as? String, let pid = app["pid"] as? Int else { return nil }
                     return (id, pid)
                 },
+                uniquingKeysWith: { first, _ in first },
             )
             return [
                 "apps": apps.compactMap { app -> [String: Any]? in
@@ -68,14 +68,11 @@ extension GuestAPI {
             if let url = params["url"] as? String {
                 _ = try openURLChecked(url, bundleID: id, approve: params["approve"] as? Bool ?? false)
             } else {
-                let before = try runningApps()["apps"] as? [[String: Any]] ?? []
-                let wasRunning = before.contains { $0["bundle_id"] as? String == id }
+                let wasRunning = try GuestAppLookup.pid(of: id) != nil
                 do {
-                    _ = try launchApp(id)
+                    try GuestAppLookup.launch(id)
                 } catch let IcliError.failed(message) where message == "app did not become frontmost: \(id)" {
-                    let after = try runningApps()["apps"] as? [[String: Any]] ?? []
-                    guard let pid = after.first(where: { $0["bundle_id"] as? String == id })?["pid"] as? Int
-                    else { throw IcliError.failed(message) }
+                    guard let pid = try GuestAppLookup.pid(of: id) else { throw IcliError.failed(message) }
                     let front = frontmostApp()
                     if front["verified"] as? Bool == true,
                        front["bundle_id"] as? String == id
@@ -90,32 +87,25 @@ extension GuestAPI {
                     ]
                 }
             }
-            let running = try? runningApps()["apps"] as? [[String: Any]]
             let front = frontmostApp()
             return [
-                "pid": running?.first(where: { $0["bundle_id"] as? String == id })?["pid"] ?? 0,
+                "pid": (try? GuestAppLookup.pid(of: id)) ?? 0,
                 "frontmost_verified": params["url"] == nil
                     && front["verified"] as? Bool == true
                     && front["bundle_id"] as? String == id,
             ]
         case .appsTerminate:
-            return try killApp(string(params, "bundle_id"), force: true)
+            return try GuestAppLookup.terminate(string(params, "bundle_id"))
         case .appsUninstall:
             let id = try string(params, "bundle_id")
             return try uninstallApp(id, force: true)
         case .appsForeground:
             let front = frontmostApp()
             let id = front["bundle_id"] as? String ?? ""
-            let apps = try searchApps(id)["apps"] as? [[String: Any]] ?? []
-            let running = try runningApps()["apps"] as? [[String: Any]] ?? []
-            let name =
-                id == "com.apple.springboard"
-                    ? "Home Screen"
-                    : (apps.first(where: { $0["bundle_id"] as? String == id })?["name"] as? String ?? "")
-            return [
+            return try [
                 "bundle_id": id,
-                "name": name,
-                "pid": running.first(where: { $0["bundle_id"] as? String == id })?["pid"] ?? 0,
+                "name": id == "com.apple.springboard" ? "Home Screen" : GuestAppLookup.name(of: id),
+                "pid": GuestAppLookup.pid(of: id) ?? 0,
                 "verified": front["verified"] ?? false,
                 "source": front["source"] ?? "",
             ]
