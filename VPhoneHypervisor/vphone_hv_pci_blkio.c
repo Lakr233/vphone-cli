@@ -48,6 +48,8 @@ struct vphone_pci_blkio {
     uint64_t          base_offset; /* Added to every guest offset */
     uint64_t          gen;
     uint32_t          copies;      /* Threads touching guest memory right now */
+    uint32_t          inflight;      /* VirtIO contexts currently popped and not yet completed */
+    uint32_t          flush_waiters; /* Threads blocked in vphone_pci_int_blkio_flush */
     bool              plugged, completing;
     pthread_cond_t    cond;        /* copies fell to zero, or a context became free */
     struct blk_ctx   *ctxs;
@@ -123,8 +125,9 @@ static void complete_locked(struct vphone_pci_blkio *b) {
             }
             free(c->extra);
             c->extra = NULL;
-            if (TAILQ_EMPTY(&b->free)) pthread_cond_broadcast(&b->cond);
+            bool wake = TAILQ_EMPTY(&b->free);
             TAILQ_INSERT_HEAD(&b->free, c, link);
+            if ((--b->inflight == 0U && b->flush_waiters > 0U) || wake) pthread_cond_broadcast(&b->cond);
         }
         pending_irq_t irq = {0};
         if (notify) vphone_pci_int_dev_prepare_irq_locked(dev, vq->msix_vector, 1U, &irq);
@@ -135,6 +138,7 @@ static void complete_locked(struct vphone_pci_blkio *b) {
         }
     }
     b->completing = false;
+    if (b->flush_waiters > 0U && b->inflight == 0U) pthread_cond_broadcast(&b->cond);
 }
 
 static void ctx_part_done(struct blk_ctx *c, uint8_t status) {
@@ -298,6 +302,7 @@ void *vphone_pci_int_blkio_worker(void *arg) {
             while (!dev->u.blk.stop && n < BATCH_MAX && (c = TAILQ_FIRST(&b->free)) &&
                    vphone_pci_int_vq_pop(dev->bus, &dev->vqs[0], &c->head, &c->chain)) {
                 TAILQ_REMOVE(&b->free, c, link);
+                b->inflight++;
                 c->gen = b->gen;
                 batch[n++] = c;
             }
@@ -363,8 +368,79 @@ void vphone_pci_int_blkio_on_reset_locked(vphone_pci_dev_t *dev) {
     while (b->copies > 0U) pthread_cond_wait(&b->cond, &dev->lock);
 }
 
+uint64_t vphone_pci_int_blkio_size(const struct vphone_pci_blkio *b) {
+    return (b && b->engine) ? vphone_blkio_size(b->engine) : 0ULL;
+}
+
 void vphone_pci_int_blkio_wake_locked(vphone_pci_dev_t *dev) {
     if (dev->u.blk.engine) pthread_cond_broadcast(&dev->u.blk.engine->cond);
+}
+
+struct blkio_sync_flush {
+    pthread_mutex_t lock;
+    pthread_cond_t  cond;
+    bool            done;
+    int             status;
+};
+
+static void blkio_sync_flush_done(vphone_blkio_req_t *req, int status) {
+    struct blkio_sync_flush *sf = req->user;
+    pthread_mutex_lock(&sf->lock);
+    sf->status = status;
+    sf->done = true;
+    pthread_cond_signal(&sf->cond);
+    pthread_mutex_unlock(&sf->lock);
+}
+
+int vphone_pci_int_blkio_flush(vphone_pci_dev_t *dev) {
+    pthread_mutex_lock(&dev->lock);
+    struct vphone_pci_blkio *b = dev->u.blk.engine;
+    if (!b || dev->u.blk.stop) {
+        pthread_mutex_unlock(&dev->lock);
+        return -1;
+    }
+    b->flush_waiters++;
+    while (!dev->u.blk.stop && (b->inflight > 0U || b->completing || !TAILQ_EMPTY(&b->completed))) {
+        complete_locked(b);
+        if (b->inflight > 0U || b->completing) {
+            pthread_cond_wait(&b->cond, &dev->lock);
+        }
+    }
+    b->flush_waiters--;
+    bool stopped = dev->u.blk.stop;
+    vphone_blkio_t *engine = b->engine;
+    pthread_mutex_unlock(&dev->lock);
+    if (stopped || !engine) return -1;
+
+    /* Fast no-op on a freshly opened engine with no write-behind data (e.g. cold snapshot restore
+     * before GIC state is loaded). */
+    vphone_blkio_stats_t st;
+    vphone_blkio_get_stats(engine, &st);
+    if (st.writes == 0ULL && st.trims == 0ULL && st.backend_writes == 0ULL) return 0;
+
+    struct blkio_sync_flush sf = {
+        .lock = PTHREAD_MUTEX_INITIALIZER,
+        .cond = PTHREAD_COND_INITIALIZER,
+        .done = false,
+        .status = 0,
+    };
+    vphone_blkio_req_t req = {
+        .op = VPHONE_BLKIO_FLUSH,
+        .done = blkio_sync_flush_done,
+        .user = &sf,
+    };
+    vphone_blkio_submit(engine, &req);
+    vphone_blkio_kick(engine);
+
+    pthread_mutex_lock(&sf.lock);
+    while (!sf.done) {
+        pthread_cond_wait(&sf.cond, &sf.lock);
+    }
+    int status = sf.status;
+    pthread_mutex_unlock(&sf.lock);
+    pthread_cond_destroy(&sf.cond);
+    pthread_mutex_destroy(&sf.lock);
+    return status == 0 ? 0 : -1;
 }
 
 /* The worker has been joined. Ends only when every write is on the server, or the engine gave up. */

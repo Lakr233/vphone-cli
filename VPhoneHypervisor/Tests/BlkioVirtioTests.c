@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #include "../vphone_hv_embed.h"
 #include "../vphone_hv_pci_internal.h"
+#include "../vphone_hv_snap.h"
 #include "BlkioFakeServer.h"
 
 #include <errno.h>
@@ -390,6 +391,40 @@ static void test_local(void) {
     (void)unlink(trace);
 }
 
+static void test_flush_under_load(void) {
+    fake_store_t st;
+    fake_store_init(&st, DISK_SIZE);
+    char sock[100];
+    snprintf(sock, sizeof(sock), "%s/flush.sock", g_dir);
+    fake_server_t *s = fake_server_start(&st, sock, FAKE_FLAGS_ALL, 100U);
+    vphone_blkio_options_t o = { .no_memory_cache = true, .write_buffer_kb = 1024U };
+    struct guest g;
+    guest_open(&g, s->url, &o, true);
+
+    extern bool vphone_hv_g_external_disk_snapshot;
+    bool prev_ext = vphone_hv_g_external_disk_snapshot;
+    vphone_hv_g_external_disk_snapshot = true;
+
+    /* 1. Freshly opened engine with no writes: flush is a fast no-op. */
+    CHECK(vphone_pci_flush_blk(g.bus) == 0, "cold flush failed");
+    CHECK(vphone_pci_get_blk_size(g.bus) == DISK_SIZE, "blkio export size mismatch");
+
+    /* 2. Write-behind I/O followed by vphone_pci_flush_blk: drains and persists to server stable store. */
+    fill(data_of(&g, 0), 4096U, 7777U);
+    CHECK(guest_io(&g, BLK_T_OUT, 0, 4096U, false) == BLK_S_OK, "write-behind io");
+    CHECK(vphone_pci_flush_blk(g.bus) == 0, "flush after writes failed");
+    CHECK(filled(st.stable, 4096U, 7777U), "write did not reach server stable store after vphone_pci_flush_blk");
+
+    /* 3. Default (external_disk_snapshot == false) rejects flush on blkio engine. */
+    vphone_hv_g_external_disk_snapshot = false;
+    CHECK(vphone_pci_flush_blk(g.bus) == -1, "default flush should fail on blkio engine");
+
+    vphone_hv_g_external_disk_snapshot = prev_ext;
+    guest_close(&g);
+    fake_server_stop(s);
+    fake_store_free(&st);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     signal(SIGPIPE, SIG_IGN);
@@ -400,7 +435,7 @@ int main(void) {
     if (!getenv("BLKIO_LOG")) (void)freopen(path, "w", stderr);
     static const struct { const char *name; void (*fn)(void); } k_tests[] = {
         { "virtio_local", test_local }, { "virtio_remote", test_remote }, { "virtio_reset", test_reset },
-        { "virtio_loss_is_reported", test_loss_is_reported },
+        { "virtio_loss_is_reported", test_loss_is_reported }, { "virtio_flush_under_load", test_flush_under_load },
     };
     for (size_t i = 0; i < sizeof(k_tests) / sizeof(k_tests[0]); i++) {
         k_tests[i].fn();

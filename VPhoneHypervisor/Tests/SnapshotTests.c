@@ -921,6 +921,58 @@ static void test_afsr1_aspsr_and_sctlr_leaf_caves(void) {
     printf("[PASS] test_afsr1_aspsr_and_sctlr_leaf_caves\n");
 }
 
+static void test_external_disk_snapshot_opt_in_and_blkio_flush(void) {
+    char dir[] = "/tmp/vphone-snap-ext-disk-XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+
+    const char *prev_disk = vphone_hv_g_disk_path;
+    bool prev_ext = vphone_hv_g_external_disk_snapshot;
+    char err[256] = {0};
+
+    /* 1. Default (external_disk_snapshot == false) rejects nbd:// warm snapshots. */
+    vphone_hv_g_disk_path = "nbd://127.0.0.1:10809/root";
+    vphone_hv_g_external_disk_snapshot = false;
+    assert(vphone_hv_snapshot_save_impl(dir, true, false, err, sizeof(err)) != 0);
+    assert(strstr(err, "nbd://") != NULL);
+
+    /* 2. Opt-in (external_disk_snapshot == true) bypasses URL guard and proceeds to staging safety checks. */
+    vphone_hv_g_external_disk_snapshot = true;
+    err[0] = '\0';
+    assert(vphone_hv_snapshot_save_impl_ex(dir, true, false, true, err, sizeof(err)) != 0);
+    assert(strstr(err, "nbd://") == NULL);
+    assert(strstr(err, "non-snapshot") != NULL);
+
+    /* 3. vphone_pci_int_blkio_flush returns -1 cleanly when no blkio engine is attached. */
+    vphone_pci_dev_t dummy_dev;
+    memset(&dummy_dev, 0, sizeof(dummy_dev));
+    pthread_mutex_init(&dummy_dev.lock, NULL);
+    assert(vphone_pci_int_blkio_flush(&dummy_dev) == -1);
+    pthread_mutex_destroy(&dummy_dev.lock);
+
+    /* 4. vphone_pci_quiesce_workers clears quiesce_req if vphone_pci_flush_blk fails. */
+    {
+        uint8_t *fake_ram = calloc(1, 65536);
+        assert(fake_ram != NULL);
+        vphone_pci_bus_t *bus = vphone_pci_create(fake_ram, 0x800000000ULL, 65536ULL, NULL, NULL);
+        assert(bus != NULL);
+        bus->slots[VPHONE_PCI_SLOT_BLK].attached = true;
+        bus->slots[VPHONE_PCI_SLOT_BLK].kind = DEV_KIND_BLK;
+        bus->slots[VPHONE_PCI_SLOT_BLK].u.blk.fd = -1;
+        pthread_mutex_init(&bus->slots[VPHONE_PCI_SLOT_BLK].lock, NULL);
+        assert(vphone_pci_quiesce_workers(bus) != 0);
+        assert(!atomic_load(&bus->quiesce_req));
+        bus->slots[VPHONE_PCI_SLOT_BLK].attached = false;
+        pthread_mutex_destroy(&bus->slots[VPHONE_PCI_SLOT_BLK].lock);
+        vphone_pci_destroy(bus);
+        free(fake_ram);
+    }
+
+    vphone_hv_g_disk_path = prev_disk;
+    vphone_hv_g_external_disk_snapshot = prev_ext;
+    assert(vphone_snap_remove_tree(dir) == 0);
+    printf("[PASS] test_external_disk_snapshot_opt_in_and_blkio_flush\n");
+}
+
 int main(void) {
     test_write_clone_and_permissions();
     test_nbd_rejection();
@@ -938,6 +990,7 @@ int main(void) {
     test_fast_vcpu_state_sprr1_layout();
     test_sptm_msr_elide_and_kc_cave_fallback();
     test_afsr1_aspsr_and_sctlr_leaf_caves();
+    test_external_disk_snapshot_opt_in_and_blkio_flush();
     printf("ALL SNAPSHOT TESTS PASSED\n");
     return 0;
 }

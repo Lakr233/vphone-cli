@@ -110,6 +110,12 @@ extern _Atomic int vphone_hv_g_fast_nopac_armed;
 extern atomic_uint_fast64_t vphone_hv_g_fast_nopac_normal_vbar;
 extern _Atomic uint32_t vphone_hv_g_saved_q0_off; /* 0: not looked for yet, UINT32_MAX: not found */
 extern mach_port_t vphone_hv_g_ram_entry; /* guest DRAM: a ledger-tagged memory entry */
+extern uint8_t *vphone_hv_g_external_ram;
+extern uint64_t vphone_hv_g_external_ram_size;
+extern mach_port_t vphone_hv_g_external_ram_entry;
+extern bool vphone_hv_g_external_ram_prepopulated;
+extern bool vphone_hv_g_external_disk_snapshot;
+bool vphone_hv_snapshot_has_external_ram_flag(const char *snap_dir);
 /* Maps [off, off + len) of guest DRAM: over `addr`, or anywhere when `addr` is NULL. MAP_FAILED
  * when it fails. */
 void *vphone_hv_ram_map(void *addr, size_t len, uint64_t off);
@@ -418,6 +424,8 @@ bool vphone_hv_try_handoff_and_rewrite_pc(vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t v
 void vphone_hv_populate_platform_cfg(void);
 
 int  vphone_hv_snapshot_save_impl(const char *snap_dir, bool overwrite, bool keep_paused_for_exit, char *err_buf, size_t err_cap);
+int  vphone_hv_snapshot_save_impl_ex(const char *snap_dir, bool overwrite, bool keep_paused_for_exit, bool skip_ram_dump, char *err_buf, size_t err_cap);
+int  vphone_hv_snapshot_validate_blk_size(const char *snap_dir, uint64_t blk_bytes, char *err_buf, size_t err_cap);
 int  vphone_hv_snapshot_load_ap_meta(const char *snap_dir, vphone_hv_vmm_ctx_t *vctx);
 int  vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id);
 size_t vphone_hv_trap_save_vbar(void *dst, size_t cap, int *out_cnt);

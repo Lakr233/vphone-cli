@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <mach/mach.h>
 #include <string.h>
 
 struct vphone_hv_session {
@@ -297,6 +298,19 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     vphone_hv_g_disable_balloon = cfg->disable_balloon;
     vphone_hv_g_disable_keyboard = cfg->disable_keyboard;
     vphone_hv_g_ac_power_only = cfg->ac_power_only;
+    vphone_hv_g_external_ram = (uint8_t *)cfg->external_ram_ptr;
+    vphone_hv_g_external_ram_size = cfg->external_ram_size;
+    if (cfg->external_ram_entry != MACH_PORT_NULL) {
+        kern_return_t kr = mach_port_mod_refs(mach_task_self(), cfg->external_ram_entry,
+                                              MACH_PORT_RIGHT_SEND, 1);
+        if (kr != KERN_SUCCESS) {
+            vphone_hv_set_err(err_buf, err_cap, "failed to retain external_ram_entry send right");
+            goto fail;
+        }
+        vphone_hv_g_external_ram_entry = cfg->external_ram_entry;
+    }
+    vphone_hv_g_external_ram_prepopulated = cfg->external_ram_prepopulated;
+    vphone_hv_g_external_disk_snapshot = cfg->external_disk_snapshot;
     vphone_hv_g_wd_sec = 0;
     if (vphone_hv_g_fw_dir && vphone_hv_g_fw_dir[0]) session_load_optional_bmh(vphone_hv_g_fw_dir);
 
@@ -535,7 +549,11 @@ void vphone_hv_session_send_button(vphone_hv_session_t *s, uint32_t pin, bool do
     if (s && vphone_hv_g_pl061 && pin <= 7U) vphone_pl061_set_pin(vphone_hv_g_pl061, (uint8_t)pin, down);
 }
 
-int vphone_hv_session_snapshot_save(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, char *err_buf, size_t err_cap) {
+int vphone_hv_session_snapshot_save_ex(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, bool skip_ram_dump, char *err_buf, size_t err_cap) {
     if (!s || !snap_dir) return -1;
-    return vphone_hv_snapshot_save_impl(snap_dir, overwrite, keep_paused_for_exit, err_buf, err_cap);
+    return vphone_hv_snapshot_save_impl_ex(snap_dir, overwrite, keep_paused_for_exit, skip_ram_dump, err_buf, err_cap);
+}
+
+int vphone_hv_session_snapshot_save(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, char *err_buf, size_t err_cap) {
+    return vphone_hv_session_snapshot_save_ex(s, snap_dir, overwrite, keep_paused_for_exit, false, err_buf, err_cap);
 }
