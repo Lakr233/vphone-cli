@@ -159,7 +159,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         case .trust:
             return VPhoneFormMessage(String(localized: "If the guest asks, unlock it and tap Trust."))
         case let .creation(result):
-            let text = result == .succeeded ? nil : creation?.failure?.message
+            let text = result == .succeeded ? nil : creation?.failure?.reason
             return VPhoneFormMessage(
                 text ?? String(localized: "The machine was created."),
                 color: Self.color(of: result),
@@ -172,7 +172,7 @@ final class VPhoneLaunchpadMachineInspectorView: NSView {
         case let .maintenance(result):
             guard let run else { return nil }
             var message = VPhoneFormMessage(
-                result == .failed ? run.failure?.message ?? run.kind.failure : run.outcome,
+                result == .failed ? run.failure?.reason ?? run.kind.failure : run.outcome,
                 color: Self.color(of: result),
             )
             message.isWarning = result == .warned

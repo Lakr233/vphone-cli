@@ -188,11 +188,11 @@ extension FormHeightRun {
         creation.applyPreview(.failed)
         await Self.maintain(library, machine.path, .installCustomFirmware).end(0)
         await stage.check("creation-failed")
-        stage.expect(creation.failure!.message)
+        stage.expect(creation.failure!.reason)
         expectLogs(of: machine, logs, among: logs)
 
         creation.applyPreview(.installFailed)
-        let failure = creation.failure!.message
+        let failure = creation.failure!.reason
         await Self.maintain(library, machine.path, .updateKernel).end(0)
         await stage.check("other-maintenance")
         stage.expect(failure)

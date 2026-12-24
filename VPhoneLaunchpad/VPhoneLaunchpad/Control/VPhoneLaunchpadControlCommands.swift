@@ -30,7 +30,7 @@ struct VPhoneLaunchpadControlCommands {
         } catch is CancellationError {
             return .failure("Cancelled.")
         } catch {
-            return .failure(error.localizedDescription, detail: (error as? VPhoneLaunchpadError)?.detail)
+            return .failure(error.localizedDescription, detail: (error as? VPhoneLaunchpadError)?.transcript)
         }
     }
 

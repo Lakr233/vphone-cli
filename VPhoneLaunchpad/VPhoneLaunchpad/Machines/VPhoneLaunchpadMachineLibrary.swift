@@ -414,7 +414,7 @@ final class VPhoneLaunchpadMachineLibrary {
                     updatesEnvironment: updates,
                     otherDiskHolders: { await currentOtherDiskHolders(of: machine) },
                     bind: { try bind(machine, binding) },
-                    // A failed update says first which layer moved.
+                    // A failed update says which layer moved.
                     updateEnvironment: {
                         willUpdate(machine)
                         return await updateGuestEnvironment(machine) { failure in

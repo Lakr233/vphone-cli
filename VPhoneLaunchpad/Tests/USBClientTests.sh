@@ -38,6 +38,7 @@ fi
     "$launchpad/VPhoneLaunchpadShared/VPhoneLaunchpadLauncherPolicy.swift" \
     "$launchpad/VPhoneLaunchpad/Command/VPhoneLaunchpadChildProcess.swift" \
     "$launchpad/VPhoneLaunchpad/Command/VPhoneLaunchpadCommandLine.swift" \
+    "$launchpad/VPhoneLaunchpad/Command/VPhoneLaunchpadFailureReason.swift" \
     "$launchpad/VPhoneLaunchpad/Control/VPhoneLaunchpadGuestSocket.swift" \
     "$launchpad/VPhoneLaunchpad/CoreBundle/VPhoneLaunchpadDownload.swift" \
     "$launchpad/VPhoneLaunchpad/Machines/VPhoneLaunchpadMachine.swift" \

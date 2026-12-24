@@ -6,10 +6,25 @@ import Observation
 nonisolated struct VPhoneLaunchpadError: LocalizedError {
     let message: String
     var detail: String?
+    /// The command that failed. It says nothing to a user, so only what shows
+    /// all there is to say names it.
+    private(set) var command: String?
 
     init(_ message: String, detail: String? = nil) {
         self.message = message
         self.detail = detail
+    }
+
+    /// A command that failed: the message is its reason, the detail its output.
+    init(command: String, output result: VPhoneLaunchpadCommandResult) {
+        let reason = VPhoneLaunchpadFailureReason.line(result.lines)
+        message = reason ?? String(localized: "The command failed without giving a reason. Check the output and try again.")
+        detail = result.tail
+        // The usage after the reason can be longer than the tail.
+        if let reason, errorLine == nil {
+            detail = "Error: \(reason)\n\(result.tail)"
+        }
+        self.command = command
     }
 
     /// `error` as an action's failure: itself when it already is one, else
@@ -27,13 +42,39 @@ nonisolated struct VPhoneLaunchpadError: LocalizedError {
         detail
     }
 
+    /// The line that says why, for a view with room for one: the `Error:` of
+    /// the output, else the message.
+    var reason: String {
+        errorLine ?? message
+    }
+
+    private var errorLine: String? {
+        VPhoneLaunchpadFailureReason.line((detail ?? "").components(separatedBy: "\n"))
+    }
+
+    /// The detail, under the command it is the output of.
+    var transcript: String? {
+        command.map { [$0, detail].compactMap(\.self).joined(separator: "\n") } ?? detail
+    }
+
+    /// What an alert says: what could not be done, and under it the reason
+    /// before the rest of the output.
+    var alert: (title: String, text: String) {
+        let text = detail.map { VPhoneLaunchpadFailureReason.first($0) ?? $0 } ?? ""
+        guard command != nil else {
+            return (message, text)
+        }
+        return (String(localized: "Unable to Complete Action"), text.isEmpty ? message : text)
+    }
+
     /// Any error as one string: the message, and under it the output that says
     /// why. For a view that shows a single line of text rather than an alert
     /// with its own detail area.
     static func message(for error: any Error) -> String {
-        [error.localizedDescription, (error as? VPhoneLaunchpadError)?.detail]
-            .compactMap(\.self)
-            .joined(separator: "\n")
+        let failure = error as? VPhoneLaunchpadError
+        // The output of a command mostly has the reason in it, which is the message.
+        let message = failure?.command == nil || failure?.errorLine == nil ? error.localizedDescription : nil
+        return [message, failure?.detail].compactMap(\.self).joined(separator: "\n")
     }
 }
 
@@ -157,7 +198,8 @@ struct VPhoneLaunchpadCommandLine {
         return VPhoneLaunchpadCommandResult(status: status, lines: collector.lines)
     }
 
-    /// Runs to completion and throws with the output tail on a non-zero exit.
+    /// Runs to completion and throws the reason, with the output tail, on a
+    /// non-zero exit.
     @discardableResult
     func runChecked(
         _ arguments: [String],
@@ -168,10 +210,7 @@ struct VPhoneLaunchpadCommandLine {
         let result = try await run(arguments, environment: environment, onLine: onLine, onProgress: onProgress)
         try Task.checkCancellation()
         guard result.succeeded else {
-            throw VPhoneLaunchpadError(
-                String(localized: "\(Self.display(arguments)) failed. Check the output and try again."),
-                detail: result.tail,
-            )
+            throw VPhoneLaunchpadError(command: Self.display(arguments), output: result)
         }
         return result
     }
