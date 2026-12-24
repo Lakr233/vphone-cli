@@ -5,11 +5,19 @@ import VPhoneCoreKit
 /// A transparent H4-over-TCP Bluetooth controller connection.
 @MainActor
 final class VPhoneTCPHCIBackend: VPhoneHCIBackend {
+    static let connectTimeoutSeconds = 5
+
+    private struct ConnectError: Error, CustomStringConvertible {
+        let description: String
+    }
+
     private let endpoint: VPhoneBluetoothTCPEndpoint
     private let port: NWEndpoint.Port
     private var connection: NWConnection?
     private var framer = VPhoneH4Framer(direction: .fromController)
     private var pendingWriteBytes = 0
+    /// Resumed once, by .ready or by close(error:). Non-nil only while connecting.
+    private var connecting: CheckedContinuation<Void, any Error>?
     private var deliver: (@MainActor (VPhoneH4Packet) -> Void)?
     private var closed: (@MainActor () -> Void)?
 
@@ -25,10 +33,14 @@ final class VPhoneTCPHCIBackend: VPhoneHCIBackend {
     func start(
         deliver: @escaping @MainActor (VPhoneH4Packet) -> Void,
         closed: @escaping @MainActor () -> Void,
-    ) throws {
+    ) async throws {
+        try Task.checkCancellation()
+        if connecting != nil { close() }
         self.deliver = deliver
         self.closed = closed
-        if connection == nil {
+        guard connection == nil else { return }
+        try await withCheckedThrowingContinuation { continuation in
+            connecting = continuation
             openConnection()
         }
     }
@@ -54,25 +66,39 @@ final class VPhoneTCPHCIBackend: VPhoneHCIBackend {
     }
 
     /// Keep the TCP socket and H4 framer open while the guest stream reconnects.
+    /// Cancel an unfinished connect attempt immediately so no orphan socket lingers.
     func stop() {
+        if connecting != nil {
+            close()
+            return
+        }
         deliver = nil
         closed = nil
     }
 
     /// VM teardown; close the TCP socket and clear framing state.
     func close() {
-        stop()
+        close(error: CancellationError())
+    }
+
+    private func close(error: any Error) {
+        let waiter = connecting
+        connecting = nil
+        deliver = nil
+        closed = nil
         let previous = connection
         connection = nil
         pendingWriteBytes = 0
         framer = VPhoneH4Framer(direction: .fromController)
         previous?.stateUpdateHandler = nil
         previous?.cancel()
+        waiter?.resume(throwing: error)
     }
 
     private func openConnection() {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
+        tcp.connectionTimeout = Self.connectTimeoutSeconds
         let parameters = NWParameters(tls: nil, tcp: tcp)
         let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: parameters)
         self.connection = connection
@@ -81,6 +107,14 @@ final class VPhoneTCPHCIBackend: VPhoneHCIBackend {
         connection.stateUpdateHandler = { [weak self, weak connection] state in
             let error: NWError
             switch state {
+            case .ready:
+                MainActor.assumeIsolated {
+                    guard let self, let connection, self.connection === connection else { return }
+                    let waiter = self.connecting
+                    self.connecting = nil
+                    waiter?.resume()
+                }
+                return
             // The HCI server owns reconnect backoff and starts a new connection on the next guest stream.
             case let .failed(failure), let .waiting(failure):
                 error = failure
@@ -124,8 +158,9 @@ final class VPhoneTCPHCIBackend: VPhoneHCIBackend {
     private func controllerClosed(_ connection: NWConnection, reason: String) {
         guard self.connection === connection else { return }
         print("[bluetooth-hci] TCP H4 \(endpoint.displayAddress) closed: \(reason)")
-        let callback = closed
-        close()
+        // While connecting, start throws instead of calling `closed`.
+        let callback = connecting == nil ? closed : nil
+        close(error: ConnectError(description: reason))
         callback?()
     }
 }

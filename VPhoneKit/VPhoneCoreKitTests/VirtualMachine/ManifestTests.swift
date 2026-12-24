@@ -91,6 +91,14 @@ struct ManifestTests {
         #expect(upperLocalhost == .init(host: "LOCALHOST", port: 6402))
         #expect(upperLocalhost?.isLoopback == true)
 
+        let trailingDotLocalhost = VPhoneBluetoothTCPEndpoint.parse("localhost.:6402")
+        #expect(trailingDotLocalhost == .init(host: "localhost.", port: 6402))
+        #expect(trailingDotLocalhost?.isLoopback == true)
+
+        let upperTrailingDotLocalhost = VPhoneBluetoothTCPEndpoint.parse("LOCALHOST.:6402")
+        #expect(upperTrailingDotLocalhost == .init(host: "LOCALHOST.", port: 6402))
+        #expect(upperTrailingDotLocalhost?.isLoopback == true)
+
         let ipv6 = VPhoneBluetoothTCPEndpoint.parse("[::1]:6402")
         #expect(ipv6 == .init(host: "::1", port: 6402))
         #expect(ipv6?.displayAddress == "[::1]:6402")
@@ -113,6 +121,15 @@ struct ManifestTests {
         #expect(remoteHost == .init(host: "hci.example.com", port: 6402))
         #expect(remoteHost?.isLoopback == false)
 
+        let trailingDotHost = VPhoneBluetoothTCPEndpoint.parse("hci.example.com.:6402")
+        #expect(trailingDotHost == .init(host: "hci.example.com.", port: 6402))
+        #expect(trailingDotHost?.isLoopback == false)
+
+        let digitLabelHost = VPhoneBluetoothTCPEndpoint.parse("3com.com:6402")
+        #expect(digitLabelHost == .init(host: "3com.com", port: 6402))
+        #expect(digitLabelHost?.isLoopback == false)
+
+        let overlongHost = (0 ..< 5).map { _ in String(repeating: "a", count: 51) }.joined(separator: ".") + ":6402"
         for invalid in [
             "",
             "6402",
@@ -131,6 +148,21 @@ struct ManifestTests {
             "[]:6402",
             "[fe80::1%]:6402",
             "::1:6402",
+            "...:6402",
+            "-foo:6402",
+            "foo-:6402",
+            "a..b:6402",
+            ".a:6402",
+            "a..:6402",
+            ".:6402",
+            "999.999.999.999:6402",
+            "1.2.3:6402",
+            "1:6402",
+            "127.0.0.1.:6402",
+            "1.2.3.4.5:6402",
+            String(repeating: "a", count: 64) + ":6402",
+            overlongHost,
+            "a_b:6402",
         ] {
             #expect(VPhoneBluetoothTCPEndpoint.parse(invalid) == nil, "\(invalid)")
         }

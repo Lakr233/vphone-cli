@@ -18,7 +18,7 @@ public struct VPhoneBluetoothTCPEndpoint: Equatable, Sendable {
     }
 
     public var isLoopback: Bool {
-        if host.caseInsensitiveCompare("localhost") == .orderedSame {
+        if ["localhost", "localhost."].contains(host.lowercased()) {
             return true
         }
         var v4 = in_addr()
@@ -92,13 +92,25 @@ public struct VPhoneBluetoothTCPEndpoint: Equatable, Sendable {
     }
 
     private static func isValidHostnameOrIPv4(_ value: Substring) -> Bool {
-        value.utf8.allSatisfy { byte in
-            (byte >= 0x30 && byte <= 0x39) // 0-9
-                || (byte >= 0x41 && byte <= 0x5A) // A-Z
-                || (byte >= 0x61 && byte <= 0x7A) // a-z
-                || byte == 0x2E // .
-                || byte == 0x2D // -
+        var labels = value.split(separator: ".", omittingEmptySubsequences: false)
+        if labels.allSatisfy({ $0.utf8.allSatisfy { (0x30 ... 0x39).contains($0) } }) {
+            var v4 = in_addr()
+            return inet_pton(AF_INET, String(value), &v4) == 1
         }
+        if labels.last?.isEmpty == true { labels.removeLast() } // one root trailing dot
+        return !labels.isEmpty
+            && labels.map(\.utf8.count).reduce(labels.count - 1, +) <= 253
+            && labels.allSatisfy { label in
+                (1 ... 63).contains(label.utf8.count)
+                    && label.first != "-"
+                    && label.last != "-"
+                    && label.utf8.allSatisfy { byte in
+                        (byte >= 0x30 && byte <= 0x39) // 0-9
+                            || (byte >= 0x41 && byte <= 0x5A) // A-Z
+                            || (byte >= 0x61 && byte <= 0x7A) // a-z
+                            || byte == 0x2D // -
+                    }
+            }
     }
 
     private static func isValidZoneID(_ value: Substring) -> Bool {

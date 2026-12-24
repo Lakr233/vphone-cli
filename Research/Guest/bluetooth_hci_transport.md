@@ -212,9 +212,13 @@ or `[::1]:6402`), requires hardware Bluetooth, and is mutually exclusive with
 `VPhoneTCPHCIBackend` (`VPhoneExecutable/VPhoneVirtualization/UI/HostDevices/`)
 forwards H4 packets verbatim using `Network.framework` with `TCP_NODELAY`
 enabled, `VPhoneH4Framer`, and a 64 KiB outbound write limit
-(`VPhoneHCIWriteBuffer.limit`). It keeps the TCP socket and framer open across
-`stop()` so guest stream reconnects reuse the controller, and releases them on
-`close()`. Controller compatibility handling stays centralized in
+(`VPhoneHCIWriteBuffer.limit`). `start` waits for `NWConnection` to reach
+`.ready` (with a 5-second TCP connect timeout, cancelled by `stop()` or
+`close()`) before `/v1/bluetooth-hci` is upgraded, so `bluetoothd`'s initial
+`HCI Reset` stays queued when the peer is unreachable; local-accepting tunnels
+such as `ssh -L` still reach `.ready` before discovering an unreachable remote
+endpoint. It keeps an established TCP socket and framer open across `stop()` so
+guest stream reconnects reuse the controller, and releases them on `close()`. Controller compatibility handling stays centralized in
 `VPhoneHCIPacketStage`; controller-specific workarounds (such as RootCanal
 quirks) are intentionally outside this transport.
 
