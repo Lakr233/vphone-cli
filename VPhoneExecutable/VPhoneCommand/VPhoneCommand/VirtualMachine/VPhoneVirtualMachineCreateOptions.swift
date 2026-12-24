@@ -46,6 +46,8 @@ public extension VPhoneVirtualMachineCreator {
         /// The key fields named on the command line, checked against a
         /// template given by identifier. Nil fields were not given.
         public var templateRequest: VPhoneMachineTemplateRequest
+        /// Upgrade an outdated or older-bundle template offline before cloning.
+        public var allowsTemplateUpgrade: Bool
         /// Leave the first boot to the caller (Launchpad boots the machine
         /// itself). This is the clone's boot; a template boots only for its
         /// setup boot, before it is frozen.
@@ -78,6 +80,7 @@ public extension VPhoneVirtualMachineCreator {
             keepArtifacts: Bool = false,
             template: TemplateUse = .none,
             templateRequest: VPhoneMachineTemplateRequest = VPhoneMachineTemplateRequest(),
+            allowsTemplateUpgrade: Bool = true,
             skipsFirstBoot: Bool = false,
             bootstrapLayout: String? = nil,
             slimming: VPhoneMachineTemplateSlimming = VPhoneTemplateSlimmingRequest.defaultSlimming,
@@ -102,6 +105,7 @@ public extension VPhoneVirtualMachineCreator {
             self.keepArtifacts = keepArtifacts
             self.template = template
             self.templateRequest = templateRequest
+            self.allowsTemplateUpgrade = allowsTemplateUpgrade
             self.skipsFirstBoot = skipsFirstBoot
             self.bootstrapLayout = bootstrapLayout
             self.slimming = slimming

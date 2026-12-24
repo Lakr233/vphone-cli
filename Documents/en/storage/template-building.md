@@ -29,6 +29,7 @@ vphone-cli vm create phone-d --template <id> --skip-first-boot
 | `--iphone-source`, `--cloudos-source` | Record the IPSWs the VM was created from in its `Template.plist`, as a `vm create` that builds a template does. |
 | `--json` | Print the new template as `vm template show --json` does. |
 | `--expect <id>` | Refuse, and leave the VM where it is, unless its records give the template identifier `<id>`: the `id` that `vm template find` printed for the options the VM was built with. |
+| `--replace-stale` | Atomically replace an existing stale template at the same key via `RENAME_SWAP` once the new template is frozen (refuses if the existing template is current, unreadable, or built with a newer bundle). |
 
 Use `--expect` whenever a template must be found again later. Without it, a VM whose setup boot fell short (an app it could not remove) would be saved under another key, and every later `vm create` with those options would miss it and build another template.
 
@@ -55,7 +56,8 @@ It works out the key as `vm create` does. The builds come from the IPSWs when th
 | `id` | The template identifier |
 | `summary` | The key summary |
 | `key` | The full key |
-| `template` | The matching template as `vm template show --json` prints it, current or stale |
+| `template` | The matching template at `id` as `vm template show --json` prints it, current or stale (`null` when no template exists at `id`) |
+| `upgradeCandidate` | An older-format template (for example format 2) that upgrades offline to `id` when no template exists at `id` yet |
 | `usable` | It exists and is current |
 | `building` | A create holds its build lock |
 | `reason` | Why the key is unresolved, when it is |
@@ -87,8 +89,9 @@ The iPhone XS Max runs iOS 18.1 to 18.7.2, each on its own release's cloudOS, wi
 
 The creation runs `vm template find` first.
 
-- When a current template matches, it clones the machine (`vm create --template <id> --skip-first-boot`) and boots it.
-- When none does, it builds the template in a temporary machine of the same library, named `template-` and eight hex digits. It runs the usual steps (restore, then `cfw install` through the helper), then `vm template trim`, the headless `vm template setup --strict`, and `vm template adopt --iphone-source … --cloudos-source … --expect <id>`, and clones the machine from the result.
+- When `find` reports an upgradable template (`template.canUpgrade` or `upgradeCandidate`), Launchpad runs `vm template upgrade <id> --json` offline and clones from the upgraded template. If the offline upgrade fails, it warns and falls back to cloning the existing usable template or rebuilding a replacement.
+- When a current template matches and needs no upgrade, it clones the machine (`vm create --template <id> --skip-first-boot`) and boots it.
+- When none does (or an unupgradably stale template occupies the key), it builds the template in a temporary machine of the same library, named `template-` and eight hex digits — leaving any existing stale template intact until the new one finishes. It runs the usual steps (restore, then `cfw install` through the helper), then `vm template trim`, the headless `vm template setup --strict`, and `vm template adopt --iphone-source … --cloudos-source … --expect <id>` (with `--replace-stale` when replacing an outdated template), and clones the machine from the result.
 
 The setup boot fails when an app it should remove stays, and the adopt fails when the build's key differs from the one `find` computed, so a build is never saved under an id later creations would not find. Each is a step of its own with its duration, and a failed one shows the reason `vphone-cli` gave.
 
@@ -101,7 +104,7 @@ Once it has built a template, the creation offers to delete the two IPSWs it cam
 
 ### Managing templates in Launchpad
 
-- **File > Templates…** lists every library's templates with their machines, slimming, size and state, and deletes them.
+- **File > Templates…** lists every library's templates with their machines, slimming, size and state, upgrades upgradable templates offline (**Upgrade** / **Upgrade All**), and deletes them.
 - **Guest System…** (in a machine's Actions menu and inspector) switches a running machine's service profile and restores system apps the template removed.
 - The machine list shows each machine's exclusive disk use beside what its files allocate; in the inspector, point at **Allocated** to see it. These are the blocks no other machine or template holds, which deleting it frees. A local Time Machine snapshot taken before keeps them until it expires.
 

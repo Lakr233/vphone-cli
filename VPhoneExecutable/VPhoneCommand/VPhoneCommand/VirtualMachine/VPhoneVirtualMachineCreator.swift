@@ -128,14 +128,27 @@ public struct VPhoneVirtualMachineCreator {
         case .none:
             try createIndependent(options, outputs: outputs)
         case let .identifier(identifier):
-            let template = try VPhoneMachineTemplates.template(identifier, in: library)
+            var template = try VPhoneMachineTemplates.template(identifier, in: library)
             let conflicts = options.templateRequest.conflicts(with: template.key)
             guard conflicts.isEmpty else {
                 throw VPhoneMachineTemplateError.conflicts(identifier: template.identifier, options: conflicts)
             }
-            // Named on purpose, so used; but not silently.
-            for reason in VPhoneMachineTemplateKeys.staleReasons(template) {
-                print("warning: template \(template.identifier) is stale: \(reason)")
+            let eval = VPhoneMachineTemplateKeys.evaluate(template)
+            if options.allowsTemplateUpgrade, eval.canUpgrade {
+                do {
+                    template = try VPhoneTemplateUpgrader.upgrade(
+                        template,
+                        in: library,
+                        resources: resources,
+                    ).template
+                } catch {
+                    print("warning: offline template upgrade failed (\(error)); continuing with existing template \(template.identifier)")
+                }
+            } else {
+                // Named on purpose, so used; but not silently.
+                for reason in eval.staleReasons {
+                    print("warning: template \(template.identifier) is stale: \(reason)")
+                }
             }
             try cloneFromTemplate(template, options: options, outputs: outputs)
         case .automatic:
@@ -338,7 +351,17 @@ public struct VPhoneVirtualMachineCreator {
                 if builds.origin == .template, let source = builds.template {
                     print("[*] Builds from template \(source), recorded with the same IPSW sources; nothing downloaded")
                 }
-                return try requireCurrent(found)
+                if let usable = try resolveUsableTemplate(found, options: options) {
+                    return usable
+                }
+            } else if let match = VPhoneMachineTemplateKeys.findUpgradableMatch(for: key, in: library) {
+                print("[*] Template key \(key.identifier): \(key.summary)")
+                if builds.origin == .template, let source = builds.template {
+                    print("[*] Builds from template \(source), recorded with the same IPSW sources; nothing downloaded")
+                }
+                if let usable = try resolveUsableTemplate(match.template, options: options) {
+                    return usable
+                }
             }
         }
 
@@ -365,7 +388,13 @@ public struct VPhoneVirtualMachineCreator {
         print("[*] Template key \(key.identifier): \(key.summary)")
 
         if let found = try VPhoneMachineTemplates.template(for: key, in: library) {
-            return try requireCurrent(found)
+            if let usable = try resolveUsableTemplate(found, options: options) {
+                return usable
+            }
+        } else if let match = VPhoneMachineTemplateKeys.findUpgradableMatch(for: key, in: library) {
+            if let usable = try resolveUsableTemplate(match.template, options: options) {
+                return usable
+            }
         }
         let lock: VPhoneMachineTemplateLock
         do {
@@ -376,12 +405,22 @@ public struct VPhoneVirtualMachineCreator {
         }
         defer { lock.release() }
         outputs.addDirectory(VPhoneMachineTemplates.directory(in: library))
-        // Built by the create that held the lock before this one.
+        var replacingExisting = false
+        // Built by the create that held the lock before this one, or an
+        // unupgradably stale template we will atomically replace after the
+        // replacement build succeeds.
         if let found = try VPhoneMachineTemplates.template(for: key, in: library) {
-            return try requireCurrent(found)
+            if let usable = try resolveUsableTemplate(found, options: options) {
+                return usable
+            }
+            replacingExisting = true
+        } else if let match = VPhoneMachineTemplateKeys.findUpgradableMatch(for: key, in: library) {
+            if let usable = try resolveUsableTemplate(match.template, options: options) {
+                return usable
+            }
         }
         try requireSpace(options, warns: !warned)
-        return try buildTemplate(key, options: options, outputs: outputs)
+        return try buildTemplate(key, options: options, outputs: outputs, replacingExisting: replacingExisting)
     }
 
     /// What a template built for these options is slimmed by, part of its
@@ -393,13 +432,56 @@ public struct VPhoneVirtualMachineCreator {
         options.slimming
     }
 
-    private func requireCurrent(_ template: VPhoneMachineTemplate) throws -> VPhoneMachineTemplate {
-        let reasons = VPhoneMachineTemplateKeys.staleReasons(template)
-        guard reasons.isEmpty else {
-            throw VPhoneMachineTemplateError.stale(identifier: template.identifier, reasons: reasons)
+    /// Returns a usable template (upgrading offline when eligible), or `nil`
+    /// when an unupgradably stale template should be safely replaced after a
+    /// fresh build finishes. Never deletes or overwrites an unreadable template
+    /// or one built with a newer bundle.
+    private func resolveUsableTemplate(
+        _ candidate: VPhoneMachineTemplate,
+        options: Options,
+    ) throws -> VPhoneMachineTemplate? {
+        let eval = VPhoneMachineTemplateKeys.evaluate(candidate)
+        if eval.fromNewerBundle || eval.unreadable {
+            throw VPhoneMachineTemplateError.stale(
+                identifier: candidate.identifier,
+                reasons: eval.staleReasons,
+            )
         }
-        print("[+] Using template \(template.identifier), built \(template.record.created.formatted(.iso8601))")
-        return template
+        if eval.canUpgrade {
+            if options.allowsTemplateUpgrade {
+                do {
+                    let outcome = try VPhoneTemplateUpgrader.upgrade(
+                        candidate,
+                        in: library,
+                        resources: resources,
+                    )
+                    print("[+] Using template \(outcome.template.identifier), built \(outcome.template.record.created.formatted(.iso8601))")
+                    return outcome.template
+                } catch {
+                    if !eval.stale {
+                        print("warning: offline template upgrade failed (\(error)); cloning existing template \(candidate.identifier)")
+                        return candidate
+                    }
+                    print("warning: offline template upgrade failed (\(error)); rebuilding replacement template before swapping it in")
+                    return nil
+                }
+            }
+            if !eval.stale {
+                print("[+] Using template \(candidate.identifier) (--no-template-upgrade)")
+                return candidate
+            }
+            throw VPhoneMachineTemplateError.stale(
+                identifier: candidate.identifier,
+                reasons: eval.staleReasons,
+            )
+        }
+        if eval.stale {
+            print("warning: template \(candidate.identifier) is outdated (\(eval.staleReasons.joined(separator: "; "))); "
+                + "building replacement template before swapping it in")
+            return nil
+        }
+        print("[+] Using template \(candidate.identifier), built \(candidate.record.created.formatted(.iso8601))")
+        return candidate
     }
 
     /// Builds the template for `key` in a staging folder in `.templates` and
@@ -412,9 +494,10 @@ public struct VPhoneVirtualMachineCreator {
         _ key: VPhoneMachineTemplateKey,
         options: Options,
         outputs: VPhoneCreatedOutputs,
+        replacingExisting: Bool = false,
     ) throws -> VPhoneMachineTemplate {
         print("\n=== Template build \(key.identifier) ===")
-        let build = try VPhoneMachineTemplates.beginBuild(key, in: library)
+        let build = try VPhoneMachineTemplates.beginBuild(key, in: library, allowExisting: replacingExisting)
         outputs.add(build.stagingURL)
         do {
             // The template keeps the default hardware; the machine cloned from
@@ -486,7 +569,7 @@ public struct VPhoneVirtualMachineCreator {
             // freeze refuses steps that do not match the key.
             try VPhoneTemplateBuildFinisher.requireRecordedKey(build, key: key)
             try outputs.handBack(build.stagingURL)
-            let template = try VPhoneMachineTemplates.freeze(build)
+            let template = try VPhoneMachineTemplates.freeze(build, replacingExisting: replacingExisting)
             outputs.replace(build.stagingURL, with: template.url)
             print("[+] Template \(template.identifier) frozen at \(template.url.path)")
             return template

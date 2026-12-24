@@ -25,8 +25,8 @@ Before anything is restored, `vm create` works out a template key from its optio
 
 - the guest device;
 - the iOS and cloudOS versions and builds;
-- the patch preset and the boot-chain patches it resolves to. For a preset the bundle does not ship (a preset file, or one in `~/.vphone/patches_presets`), every patch it resolves to counts, guest ones included, because such a preset can change under the same identifier and a clone keeps its template's guest patches;
-- the bundle series (`3.0` for 3.0.x), so a template built by 2.x is not reused by 3.0;
+- the patch preset and its immutable restore-time patches (plus any explicit per-VM boot-chain overrides). For a preset the bundle does not ship (a preset file, or one in `~/.vphone/patches_presets`), every non-DFU patch it resolves to counts, guest ones included, because such a preset can change under the same identifier and a clone keeps its template's guest patches;
+- the restore layout revision (`RestoreRevision`, currently `1`), raised only when a restore-time change outside the patch catalog makes existing templates incompatible with offline upgrades;
 - the disk size;
 - what is trimmed from the guest's System volume (`--trim`) and the kept languages;
 - the slimming switches below.
@@ -114,17 +114,28 @@ Clones get a new ECID, UDID and MAC address on their first start, as with `vm cl
 ## Manage templates
 
 ```sh
-vphone-cli vm template list              # id, key summary, STALE with the reasons
+vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / STALE with reasons
 vphone-cli vm template show <id> --json
+vphone-cli vm template upgrade <id>      # upgrade a template offline (no root, no IPSW, no guest boot)
+vphone-cli vm template upgrade --all     # upgrade every upgradable template in the library
 vphone-cli vm template trim myphone --tier standard   # trim a stopped VM before adopting it
 vphone-cli vm template setup myphone     # the setup boot, on a stopped VM
 vphone-cli vm template adopt myphone     # freeze a stopped, newly created VM into a template
 vphone-cli vm template delete <id>
 ```
 
-### Stale templates
+### Upgrading and stale templates
 
-A template is listed as stale when this `vphone-cli` belongs to another bundle series, when its key has an older format, when its preset now resolves to other boot-chain patches, or when its patch receipt disagrees with its plan. A stale template is never used: `vm create` with its key fails and names it. Delete it to have the next `vm create` build a new one.
+Format-3 template keys do not encode the `VPhone.bundle` series. When `VPhone.bundle` updates (new `vphoned`, guest dylibs, dyld shared cache patches, or direct-boot Preboot firmware patches such as `kernelcache`, `TXM`, `SPTM`, or `DeviceTree`), existing format-3 templates — and format-2 templates that still carry `FirmwareOriginals/` — can be upgraded offline without downloading IPSWs, booting the guest, or touching its Data volume:
+
+```sh
+vphone-cli vm template upgrade <id>
+vphone-cli vm template upgrade --all
+```
+
+Each upgrade stages an APFS copy, re-patches active and available direct-boot Preboot components from `FirmwareOriginals/`, refreshes the guest environment and `hv-fw/`, verifies zero remaining drift, and atomically swaps the upgraded copy into place with `RENAME_SWAP` while recording `PreviousIdentifiers` and `PreviousBuilds` so existing clones keep sharing unchanged blocks and stay associated with the template. Older `VPhone.bundle` versions never downgrade a template built with a newer bundle.
+
+`vm create` (and Launchpad's New Machine) automatically upgrades an upgradable template before cloning (pass `--no-template-upgrade` to skip offline upgrade). If an offline upgrade fails, `vm create` warns and falls back to cloning the existing template when it is still usable or building a replacement while keeping the old template intact until the new one freezes. A template is listed as unupgradably stale only when its key format predates setup boots (format 1), its preset no longer exists, its restore revision or immutable restore-time patches changed, it was built with a newer bundle, or `FirmwareOriginals/` is missing for a required Preboot component.
 
 ### Adopting a VM
 

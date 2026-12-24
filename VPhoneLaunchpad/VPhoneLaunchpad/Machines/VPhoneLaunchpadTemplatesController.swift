@@ -16,6 +16,7 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
         /// Empty keeps the order the rows are built in; a header click replaces it.
         var sortOrder: [KeyPathComparator<VPhoneLaunchpadTemplateRow>] = []
         var isDeleting = false
+        var isUpgrading = false
         var actionError: VPhoneLaunchpadError?
     }
 
@@ -44,6 +45,18 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
         rows.filter { state.selection.contains($0.id) }
     }
 
+    private var upgradableRows: [VPhoneLaunchpadTemplateRow] {
+        rows.filter { $0.template?.canUpgrade == true }
+    }
+
+    private var selectedUpgradable: [VPhoneLaunchpadTemplateRow] {
+        selected.filter { $0.template?.canUpgrade == true }
+    }
+
+    private var isBusy: Bool {
+        state.isDeleting || state.isUpgrading
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         let content = VPhoneStackView.vertical(spacing: 0, [])
@@ -51,7 +64,7 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
         content.addFullWidth(note)
         install(
             content: content,
-            accessory: [deleteButton],
+            accessory: [upgradeButton, deleteButton],
             actions: [VPhoneButton(String(localized: "Done")) { [weak self] in self?.dismissSheet() }.asDefault()],
         )
         view.height(480)
@@ -184,14 +197,21 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
 
     private func contextMenu(for ids: Set<VPhoneLaunchpadTemplateRow.ID>) -> [NSMenuItem] {
         let targets = rows.filter { ids.contains($0.id) }
+        let upgradable = targets.filter { $0.template?.canUpgrade == true }
         return [
             VPhoneMenuItem(String(localized: "Show in Finder"), isEnabled: !ids.isEmpty) {
                 NSWorkspace.shared.activateFileViewerSelecting(targets.map { URL(fileURLWithPath: $0.path, isDirectory: true) })
             },
+            VPhoneMenuItem(
+                String(localized: "Upgrade"),
+                isEnabled: !upgradable.isEmpty && !isBusy,
+            ) { [weak self] in
+                Task { await self?.upgrade(upgradable) }
+            },
             .separator(),
             VPhoneMenuItem(
                 String(localized: "Delete…"),
-                isEnabled: !ids.isEmpty && !state.isDeleting,
+                isEnabled: !ids.isEmpty && !isBusy,
                 isDestructive: true,
             ) { [weak self] in self?.confirmDeletion(of: targets) },
         ]
@@ -211,6 +231,15 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
 
     // MARK: - Selection
 
+    private lazy var upgradeButton = VPhoneButton(
+        String(localized: "Upgrade"),
+        help: String(localized: "Refresh upgradable templates offline to match the current Core Bundle without a restore."),
+    ) { [weak self] in
+        guard let self else { return }
+        let targets = selectedUpgradable.isEmpty ? upgradableRows : selectedUpgradable
+        Task { await self.upgrade(targets) }
+    }
+
     private lazy var deleteButton = VPhoneButton(
         String(localized: "Delete…"),
         help: String(localized: "Delete the selected templates. Machines created from them keep working."),
@@ -225,13 +254,22 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
     /// What the state of the one that is selected means.
     private func updateSelection() {
         let selected = selected
-        deleteButton.isEnabled = !selected.isEmpty && !state.isDeleting
+        let upgradable = upgradableRows
+        let selectedUpgradable = selectedUpgradable
+        upgradeButton.title = !selectedUpgradable.isEmpty || upgradable.count <= 1
+            ? String(localized: "Upgrade")
+            : String(localized: "Upgrade All")
+        upgradeButton.isEnabled = !upgradable.isEmpty && !isBusy
+        deleteButton.isEnabled = !selected.isEmpty && !isBusy
         note.show(selected.count == 1 ? Self.stateNote(selected[0]) : nil)
     }
 
     private static func stateNote(_ row: VPhoneLaunchpadTemplateRow) -> VPhoneFormMessage {
         guard let template = row.template else {
             return .warning(String(localized: "A template build stopped before it finished: \(row.name)"))
+        }
+        if template.canUpgrade {
+            return .warning(String(localized: "Offline upgrade available: \(template.upgradeReasons.joined(separator: "; ")). Upgrade refreshes this template without a restore."))
         }
         guard template.stale else {
             return VPhoneFormMessage(String(localized: "Current: new machines with the same options are cloned from it."))
@@ -242,7 +280,7 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
     // MARK: - Confirmations
 
     private func confirmDeletion(of rows: [VPhoneLaunchpadTemplateRow]) {
-        guard !rows.isEmpty, !state.isDeleting else {
+        guard !rows.isEmpty, !isBusy else {
             return
         }
         view.window?.confirm(
@@ -276,6 +314,9 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
     private static func stateHelp(_ row: VPhoneLaunchpadTemplateRow) -> String {
         guard let template = row.template else {
             return String(localized: "Unfinished build")
+        }
+        if template.canUpgrade {
+            return String(localized: "Upgrade Available") + "\n" + template.upgradeReasons.joined(separator: "\n")
         }
         return template.stale
             ? String(localized: "Outdated") + "\n" + template.staleReasons.joined(separator: "\n")
@@ -332,7 +373,7 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
 
     /// False when it failed, so a batch stops there.
     private func delete(_ name: String, in root: String) async -> Bool {
-        guard !state.isDeleting else {
+        guard !isBusy else {
             return false
         }
         state.isDeleting = true
@@ -348,6 +389,25 @@ final class VPhoneLaunchpadTemplatesController: VPhoneSheetController {
         }
         await reload()
         return true
+    }
+
+    private func upgrade(_ targets: [VPhoneLaunchpadTemplateRow]) async {
+        guard !targets.isEmpty, !isBusy else {
+            return
+        }
+        state.isUpgrading = true
+        defer { state.isUpgrading = false }
+        for row in targets {
+            do {
+                try await library.upgradeTemplate(row.name, in: row.libraryRoot)
+            } catch is CancellationError {
+                break
+            } catch {
+                state.actionError = VPhoneLaunchpadError(actionFailure: error)
+                break
+            }
+        }
+        await reload()
     }
 }
 
@@ -367,8 +427,10 @@ nonisolated struct VPhoneLaunchpadTemplateRow: Identifiable {
         path
     }
 
-    /// The State column's order: current, then outdated and unfinished.
+    /// The State column's order: current, then upgradable, then outdated and unfinished.
     var staleOrder: Int {
-        template?.stale == false ? 0 : 1
+        guard let template else { return 2 }
+        if template.canUpgrade { return 1 }
+        return template.stale ? 2 : 0
     }
 }

@@ -5,13 +5,16 @@ import Testing
 /// The template key: which requests may share one template.
 struct MachineTemplateKeyTests {
     static func key(
+        formatVersion: Int = VPhoneMachineTemplateKey.currentFormatVersion,
         device: String = "iPhone17,3",
         bootChain: String = "abc",
-        series: String = "2.8",
+        series: String = "",
+        restoreRevision: Int? = nil,
         disk: UInt64 = 64,
         slimming: VPhoneMachineTemplateSlimming = .none,
     ) -> VPhoneMachineTemplateKey {
         VPhoneMachineTemplateKey(
+            formatVersion: formatVersion,
             device: device,
             iOSVersion: "27.0",
             iOSBuild: "24A435",
@@ -20,6 +23,7 @@ struct MachineTemplateKeyTests {
             patchPreset: "standard",
             bootChainPlanDigest: bootChain,
             bundleSeries: series,
+            restoreRevision: restoreRevision,
             diskSizeGB: disk,
             slimming: slimming,
         )
@@ -27,10 +31,34 @@ struct MachineTemplateKeyTests {
 
     // MARK: - Identifier
 
-    @Test func `the identifier is pinned to the canonical description`() {
-        // Computed outside Swift: printf '<canonical description>' | shasum -a 256 | cut -c1-12.
-        // A change here orphans every template on disk: raise currentFormatVersion instead.
+    @Test func `the format 3 identifier is pinned to the canonical description`() {
+        // Format 3 omits bundle series and includes restore revision.
         let key = Self.key()
+        #expect(key.canonicalDescription == """
+        format=3
+        device=iPhone17,3
+        ios=27.0/24A435
+        cloudos=26.4/23E5207q
+        preset=standard
+        bootchain=abc
+        restore=1
+        disk=64
+        trim=none
+        setup=0
+        services=none
+        service-groups=
+        removed-apps=
+        """)
+        #expect(VPhoneMachineTemplateKey.isIdentifier(key.identifier))
+        // Bundle series does not affect format-3 identifiers.
+        let otherSeries = Self.key(series: "3.9")
+        #expect(otherSeries.identifier == key.identifier)
+    }
+
+    @Test func `the legacy format 2 identifier remains pinned to its canonical description`() {
+        // Computed outside Swift: printf '<canonical description>' | shasum -a 256 | cut -c1-12.
+        // Legacy format-2 templates on disk must continue to resolve the same identifier.
+        let key = Self.key(formatVersion: 2, series: "2.8")
         #expect(key.canonicalDescription == """
         format=2
         device=iPhone17,3
@@ -65,7 +93,7 @@ struct MachineTemplateKeyTests {
             change(&copy)
             variants.append(copy)
         }
-        vary { $0.formatVersion = 3 }
+        vary { $0.formatVersion = 2; $0.bundleSeries = "2.8"; $0.restoreRevision = 0 }
         vary { $0.device = "iPad16,1" }
         vary { $0.iOSVersion = "27.0.1" }
         vary { $0.iOSBuild = "24A446" }
@@ -73,7 +101,7 @@ struct MachineTemplateKeyTests {
         vary { $0.cloudOSBuild = "23F1" }
         vary { $0.patchPreset = "experimental" }
         vary { $0.bootChainPlanDigest = "abd" }
-        vary { $0.bundleSeries = "2.9" }
+        vary { $0.restoreRevision = 2 }
         vary { $0.diskSizeGB = 128 }
         vary { $0.slimming.trimTier = "standard" }
         vary { $0.slimming.setupBoot = true }
@@ -105,6 +133,38 @@ struct MachineTemplateKeyTests {
         #expect(digest != VPhoneMachineTemplateKey.planDigest(bootChainPatches: ["a", "b"], parameters: ["k": "w"]))
         #expect(digest != VPhoneMachineTemplateKey.planDigest(bootChainPatches: ["a"], parameters: ["k": "v"]))
         #expect(digest != VPhoneMachineTemplateKey.planDigest(bootChainPatches: ["a", "b"], parameters: [:]))
+        #expect(digest == VPhoneMachineTemplateKey.planDigest(bootChainPatches: ["a", "b"], overrides: [], parameters: ["k": "v"]))
+        let withOverride = VPhoneMachineTemplateKey.planDigest(
+            bootChainPatches: ["a", "b"],
+            overrides: ["block:kernel-foo", "allow:txm-bar"],
+            parameters: ["k": "v"],
+        )
+        #expect(withOverride != digest)
+        #expect(withOverride == VPhoneMachineTemplateKey.planDigest(
+            bootChainPatches: ["b", "a"],
+            overrides: ["allow:txm-bar", "block:kernel-foo", "allow:txm-bar"],
+            parameters: ["k": "v"],
+        ))
+    }
+
+    // MARK: - Bundle version ordering
+
+    @Test func `bundle version comparison orders releases and prereleases without downgrading`() {
+        #expect(VPhoneBundleVersion.compare("3.3.3", "3.3.3") == .orderedSame)
+        #expect(VPhoneBundleVersion.compare("3.4.0", "3.3.3") == .orderedDescending)
+        #expect(VPhoneBundleVersion.compare("3.3.301", "3.3.3") == .orderedDescending)
+        #expect(VPhoneBundleVersion.compare("3.3.3", "3.4.0") == .orderedAscending)
+        #expect(VPhoneBundleVersion.compare("2.19.0", "3.3.3") == .orderedAscending)
+        #expect(VPhoneBundleVersion.compare("3.3.3", "3.3.3-local.ab12cd34") == .orderedDescending)
+        #expect(VPhoneBundleVersion.compare("3.3.3-local.ab12cd34", "3.3.3") == .orderedAscending)
+        #expect(VPhoneBundleVersion.compare("3.3.3-local.ab12cd34", "3.3.3-local.ab12cd34") == .orderedSame)
+        // Different local tags on the same numeric version are incomparable.
+        #expect(VPhoneBundleVersion.compare("3.3.3-local.aaaa", "3.3.3-local.bbbb") == nil)
+        #expect(VPhoneBundleVersion.compare("3.4.0-local.aaaa", "3.3.3") == .orderedDescending)
+        #expect(VPhoneBundleVersion.isNewer("3.4.0", than: "3.3.3"))
+        #expect(!VPhoneBundleVersion.isNewer("3.3.3", than: "3.4.0"))
+        #expect(!VPhoneBundleVersion.isNewer("3.3.3", than: "3.3.3"))
+        #expect(VPhoneBundleVersion.compare("invalid", "3.3.3") == nil)
     }
 
     // MARK: - Series
@@ -227,11 +287,11 @@ struct MachineTemplateKeyTests {
     }
 
     @Test func `a known key outside slimming is named, an unknown one is described`() throws {
-        let adopted = Self.key(series: "2.9")
-        let elsewhere = Self.key(series: "2.8", disk: 128)
+        let adopted = Self.key(restoreRevision: 2)
+        let elsewhere = Self.key(restoreRevision: 1, disk: 128)
         let known = try #require(adopted.mismatch(expecting: elsewhere.identifier, known: [Self.key(device: "iPad16,1"), elsewhere]))
         #expect(known.expectedKey == elsewhere)
-        #expect(known.differences == ["bundle series: 2.8 → 2.9", "disk size: 128 GB → 64 GB"])
+        #expect(known.differences == ["restore revision: 1 → 2", "disk size: 128 GB → 64 GB"])
 
         // Not in the library and not a slimming variant: the hash cannot be
         // undone, so the machine's own key is spelled out to compare.
@@ -239,7 +299,7 @@ struct MachineTemplateKeyTests {
         #expect(unknown.expectedKey == nil)
         #expect(unknown.differences.isEmpty)
         #expect(unknown.description.contains("is not known here"))
-        #expect(unknown.description.contains("series=2.9"))
+        #expect(unknown.description.contains("restore=2"))
         #expect(unknown.description.contains("removed-apps="))
     }
 }

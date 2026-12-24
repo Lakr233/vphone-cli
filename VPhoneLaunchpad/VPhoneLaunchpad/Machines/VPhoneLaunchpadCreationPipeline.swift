@@ -115,6 +115,10 @@ final class VPhoneLaunchpadCreationPipeline {
     /// The id Find Template computed for these options, which the adopt
     /// must save the build under.
     private(set) var expectedTemplateID: String?
+    /// True when an unupgradably stale template already occupies the key and
+    /// should be atomically swapped via `adopt --replace-stale` once the new
+    /// build finishes.
+    private var replacesStaleTemplate = false
     /// True when this creation built the template it cloned from, rather
     /// than finding one.
     private(set) var builtTemplate = false
@@ -834,6 +838,48 @@ final class VPhoneLaunchpadCreationPipeline {
             throw VPhoneLaunchpadError(String(localized: "Unable to read the template search."), detail: result.tail)
         }
         expectedTemplateID = found.id
+        replacesStaleTemplate = false
+        let upgradeCandidate: VPhoneLaunchpadTemplate? = if found.template?.canUpgrade == true {
+            found.template
+        } else {
+            found.upgradeCandidate
+        }
+        if let candidate = upgradeCandidate {
+            append("● upgrading template \(candidate.id) offline…")
+            do {
+                let upgradeResult = try await run(
+                    VPhoneLaunchpadTemplateCommands.upgrade(candidate.id, json: true) + options.machine.libraryArguments,
+                    { line in log.write(line) },
+                )
+                if let upgradeData = upgradeResult.jsonData,
+                   let decoded = try? VPhoneLaunchpadTemplateUpgradeResult.decode(upgradeData),
+                   let refreshed = decoded.upgraded.first?.template ?? decoded.unchanged.first
+                {
+                    templateID = refreshed.id
+                    template = refreshed
+                    builtTemplate = false
+                    plan.foundTemplate = true
+                    append("● using upgraded template \(refreshed.id)\(refreshed.machines.isEmpty ? "" : ", \(refreshed.machines.count) machine(s) use it")")
+                    return
+                }
+            } catch {
+                append("● warning: offline template upgrade failed; falling back")
+            }
+            if found.usable, let id = found.id, let existing = found.template {
+                templateID = id
+                template = existing
+                builtTemplate = false
+                plan.foundTemplate = true
+                append("● using existing template \(id)")
+                return
+            }
+            if found.template != nil {
+                replacesStaleTemplate = true
+            }
+            plan.foundTemplate = false
+            append("● building replacement template in \(plan.buildName ?? "")")
+            return
+        }
         if found.usable, let id = found.id {
             templateID = id
             template = found.template
@@ -843,11 +889,17 @@ final class VPhoneLaunchpadCreationPipeline {
             return
         }
         if let stale = found.template {
-            throw VPhoneLaunchpadError(
-                String(localized: "An outdated template has the key this machine needs."),
-                detail: String(localized: "Delete template \(stale.id) in Templates, then retry. Machines created from it keep working.")
-                    + "\n" + stale.staleReasons.joined(separator: "\n"),
-            )
+            if stale.refusesReplacement {
+                throw VPhoneLaunchpadError(
+                    String(localized: "An outdated template has the key this machine needs."),
+                    detail: String(localized: "Delete template \(stale.id) in Templates, then retry. Machines created from it keep working.")
+                        + "\n" + stale.staleReasons.joined(separator: "\n"),
+                )
+            }
+            replacesStaleTemplate = true
+            plan.foundTemplate = false
+            append("● template \(stale.id) is outdated; building replacement in \(plan.buildName ?? "")")
+            return
         }
         if found.building {
             throw VPhoneLaunchpadError(
@@ -882,7 +934,11 @@ final class VPhoneLaunchpadCreationPipeline {
         }
         do {
             let result = try await run(VPhoneLaunchpadTemplateCommands.adopt(
-                target.name, iphoneSource: options.iphoneSource, cloudOSSource: options.cloudOSSource, expect: expectedTemplateID,
+                target.name,
+                iphoneSource: options.iphoneSource,
+                cloudOSSource: options.cloudOSSource,
+                expect: expectedTemplateID,
+                replaceStale: replacesStaleTemplate,
             ) + target.libraryArguments, output)
             guard let data = result.jsonData, let adopted = try? VPhoneLaunchpadTemplate.decoder().decode(VPhoneLaunchpadTemplate.self, from: data)
             else {

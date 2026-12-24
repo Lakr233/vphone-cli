@@ -25,8 +25,8 @@ vphone-cli vm create phone-c --template 3f2a91c0d4e7 --cpu 4 --memory 6144
 
 - 게스트 기기
 - iOS 및 cloudOS 버전과 빌드
-- 패치 프리셋과 그 프리셋이 결정하는 부트 체인 패치. 번들에 포함되지 않은 프리셋(프리셋 파일 또는 `~/.vphone/patches_presets`에 있는 프리셋)이라면 게스트 패치를 포함해 그 프리셋이 결정하는 모든 패치가 포함됩니다. 이런 프리셋은 같은 식별자로도 내용이 바뀔 수 있고, 복제본은 템플릿의 게스트 패치를 그대로 유지하기 때문입니다.
-- 번들 시리즈(3.0.x라면 `3.0`). 따라서 2.x에서 빌드한 템플릿은 3.0에서 재사용되지 않습니다.
+- 패치 프리셋과 복원 시 고정되는 패치(및 명시적인 VM별 부트 체인 재정의). 번들에 포함되지 않은 프리셋(프리셋 파일 또는 `~/.vphone/patches_presets`에 있는 프리셋)이라면 게스트 패치를 포함해 그 프리셋이 결정하는 모든 비-DFU 패치가 포함됩니다. 이런 프리셋은 같은 식별자로도 내용이 바뀔 수 있고, 복제본은 템플릿의 게스트 패치를 그대로 유지하기 때문입니다.
+- 복원 레이아웃 리비전(`RestoreRevision`, 현재 `1`). 패치 카탈로그 밖의 복원 변경으로 인해 기존 템플릿의 오프라인 업그레이드가 호환되지 않을 때만 증가합니다.
 - 디스크 크기
 - 게스트의 System 볼륨에서 정리하는 항목(`--trim`)과 유지하는 언어
 - 아래의 경량화 스위치
@@ -114,17 +114,28 @@ CPU, 메모리, 화면, 네트워크는 키에 포함되지 않습니다.
 ## 템플릿 관리
 
 ```sh
-vphone-cli vm template list              # id, key summary, STALE with the reasons
+vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / STALE with reasons
 vphone-cli vm template show <id> --json
+vphone-cli vm template upgrade <id>      # upgrade a template offline (no root, no IPSW, no guest boot)
+vphone-cli vm template upgrade --all     # upgrade every upgradable template in the library
 vphone-cli vm template trim myphone --tier standard   # trim a stopped VM before adopting it
 vphone-cli vm template setup myphone     # the setup boot, on a stopped VM
 vphone-cli vm template adopt myphone     # freeze a stopped, newly created VM into a template
 vphone-cli vm template delete <id>
 ```
 
-### 오래된 템플릿
+### 템플릿 업그레이드와 오래된 템플릿
 
-이 `vphone-cli`가 다른 번들 시리즈에 속하거나, 키가 이전 형식이거나, 프리셋이 이제 다른 부트 체인 패치로 결정되거나, 패치 영수증이 계획과 일치하지 않으면 템플릿은 오래된(stale) 것으로 표시됩니다. 오래된 템플릿은 사용되지 않으며, 그 키로 `vm create`를 실행하면 해당 템플릿을 지목하며 실패합니다. 다음 `vm create`가 새 템플릿을 만들게 하려면 오래된 템플릿을 삭제하세요.
+형식 3 템플릿 키에는 `VPhone.bundle` 시리즈가 포함되지 않습니다. `VPhone.bundle`이 업데이트되면(새 `vphoned`, 게스트 dylib, dyld 공유 캐시 패치 또는 `kernelcache`, `TXM`, `SPTM`, `DeviceTree` 같은 직접 부팅 Preboot 펌웨어 패치), 기존 형식 3 템플릿과 `FirmwareOriginals/`를 유지하는 형식 2 템플릿을 IPSW 다운로드나 게스트 부팅, Data 볼륨 수정 없이 오프라인으로 업그레이드할 수 있습니다.
+
+```sh
+vphone-cli vm template upgrade <id>
+vphone-cli vm template upgrade --all
+```
+
+각 업그레이드는 APFS 사본을 스테이징한 뒤 `FirmwareOriginals/`에서 활성 및 사용 가능한 직접 부팅 Preboot 구성 요소를 다시 패치하고, 게스트 환경과 `hv-fw/`를 갱신하며, 남은 드리프트가 없음을 확인한 후 `RENAME_SWAP`으로 원자적으로 교체합니다. 또한 `PreviousIdentifiers`와 `PreviousBuilds`를 기록해 기존 복제본이 변경되지 않은 블록을 계속 공유하고 템플릿과의 연결을 유지합니다. 이전 `VPhone.bundle`은 더 새로운 번들로 빌드된 템플릿을 절대 다운그레이드하지 않습니다.
+
+`vm create`(및 Launchpad의 New Machine)는 복제 전에 업그레이드 가능한 템플릿을 자동으로 오프라인 업그레이드합니다(`--no-template-upgrade`로 건너뛸 수 있음). 오프라인 업그레이드가 실패하면 경고를 출력하고, 기존 템플릿을 사용할 수 있으면 그대로 복제하거나, 오래된 경우 새 템플릿이 고정될 때까지 기존 템플릿을 유지한 채 대체 템플릿을 다시 빌드합니다. 업그레이드 불가능한 오래된(stale) 템플릿으로 표시되는 경우는 설정 부팅 이전의 키 형식(형식 1), 프리셋 누락, 복원 리비전 또는 복원 시 고정 패치 변경, 더 새로운 번들로 빌드됨, 또는 필요한 Preboot 구성 요소의 `FirmwareOriginals/`가 없는 경우뿐입니다.
 
 ### 가상 머신 채택하기
 

@@ -17,9 +17,11 @@ struct VPhoneVirtualMachineTemplateCommand: ParsableCommand {
         vm create clones a new machine from the template whose key matches what it was asked \
         for, with a new identity, in a fraction of a second and almost no disk space: the clone \
         shares every block it does not change with the template. The key is the guest device, \
-        the iOS and cloudOS builds, the patch preset and the boot-chain patches it resolves to, \
-        the bundle series, the disk size and what was trimmed. CPU, memory, screen and network \
-        are not part of it; they are set on each clone.
+        the iOS and cloudOS builds, the patch preset and its immutable restore-time patches \
+        (plus any per-VM boot-chain overrides), the restore revision, the disk size and what \
+        was trimmed. CPU, memory, screen and network are not part of it; they are set on each \
+        clone. Templates survive VPhone.bundle updates and are refreshed offline by \
+        vm template upgrade (or automatically by vm create).
 
         Every machine cloned from one template shares its SEP root secret and the keys of its \
         Data volume. Create a machine with --no-template when it needs keys of its own.
@@ -36,6 +38,7 @@ struct VPhoneVirtualMachineTemplateCommand: ParsableCommand {
             VPhoneVirtualMachineTemplateSetupCommand.self,
             VPhoneVirtualMachineTemplateAdoptCommand.self,
             VPhoneVirtualMachineTemplateTrimCommand.self,
+            VPhoneVirtualMachineTemplateUpgradeCommand.self,
             VPhoneVirtualMachineTemplateDeleteCommand.self,
         ],
     )
@@ -63,6 +66,16 @@ struct VPhoneMachineTemplateReport: Encodable {
     var machines: [String]
     var stale: Bool
     var staleReasons: [String]
+    var needsUpgrade: Bool
+    var upgradeReasons: [String]
+    var canUpgrade: Bool
+    /// The format-3 identifier this template upgrades to when migrating across
+    /// key formats; nil when the identifier stays the same or cannot be resolved.
+    var targetId: String?
+    /// Earlier template identifiers this template was migrated from offline.
+    var previousIds: [String]
+    /// Earlier build UUIDs this template was upgraded from offline.
+    var previousBuilds: [String]
     /// The IPSW sources it was built from, when its build named them.
     var sources: VPhoneMachineTemplateSources?
     /// The build's UUID, copied into each clone's `TemplateSource.plist`;
@@ -72,6 +85,7 @@ struct VPhoneMachineTemplateReport: Encodable {
 
     init(_ template: VPhoneMachineTemplate, usage: [String: [String]]) {
         let record = template.record
+        let evaluation = VPhoneMachineTemplateKeys.evaluate(template)
         id = record.identifier
         path = template.url.path
         key = record.key
@@ -83,8 +97,14 @@ struct VPhoneMachineTemplateReport: Encodable {
         diskSizeBytes = (try? template.bundle().diskSizeBytes) ?? 0
         allocatedBytes = VPhoneMachineTemplates.allocatedBytes(of: template.url)
         machines = usage[template.identifier] ?? []
-        staleReasons = VPhoneMachineTemplateKeys.staleReasons(template)
-        stale = !staleReasons.isEmpty
+        staleReasons = evaluation.staleReasons
+        stale = evaluation.stale
+        upgradeReasons = evaluation.upgradeReasons
+        needsUpgrade = evaluation.needsUpgrade
+        canUpgrade = evaluation.canUpgrade
+        targetId = evaluation.targetKey.flatMap { $0.identifier != record.identifier ? $0.identifier : nil }
+        previousIds = record.previousIdentifiers
+        previousBuilds = record.previousBuilds
         sources = record.sources
         build = record.build
         frozenAt = record.frozenAt
@@ -138,12 +158,23 @@ struct VPhoneVirtualMachineTemplateListCommand: ParsableCommand {
             return
         }
         for report in reports {
-            let state = report.stale ? "  STALE" : ""
+            let state: String = if report.stale, report.canUpgrade {
+                "  UPGRADABLE"
+            } else if report.stale {
+                "  STALE"
+            } else if report.needsUpgrade {
+                "  UPGRADE AVAILABLE"
+            } else {
+                ""
+            }
             print("\(report.id)  \(report.key.summary)\(state)")
             print("    \(VPhoneSystemTrim.formatBytes(report.allocatedBytes)) on disk; "
                 + "machines using it: \(report.machines.isEmpty ? "none" : report.machines.joined(separator: ", "))")
             for reason in report.staleReasons {
                 print("    stale: \(reason)")
+            }
+            for reason in report.upgradeReasons {
+                print("    upgrade: \(reason)")
             }
         }
         for staging in listing.staging {
@@ -180,7 +211,10 @@ struct VPhoneVirtualMachineTemplateShowCommand: ParsableCommand {
         print("iOS:       \(key.iOSVersion) (\(key.iOSBuild))")
         print("cloudOS:   \(key.cloudOSVersion) (\(key.cloudOSBuild))")
         print("preset:    \(key.patchPreset)  boot chain \(key.bootChainPlanDigest.prefix(12))")
-        print("bundle:    series \(key.bundleSeries), boot chain \(report.bootChainBundleVersion ?? "unknown"), "
+        let seriesLabel = key.bundleSeries.isEmpty
+            ? "independent (format \(key.formatVersion), restore r\(key.restoreRevision))"
+            : "series \(key.bundleSeries)"
+        print("bundle:    \(seriesLabel), boot chain \(report.bootChainBundleVersion ?? "unknown"), "
             + "built with \(report.builtWithBundleVersion ?? "unknown")")
         print("disk:      \(key.diskSizeGB) GB, \(VPhoneSystemTrim.formatBytes(report.allocatedBytes)) on disk")
         print("machines:  \(report.machines.isEmpty ? "none" : report.machines.joined(separator: ", "))")
@@ -200,9 +234,24 @@ struct VPhoneVirtualMachineTemplateShowCommand: ParsableCommand {
         if let source = report.sourceMachine {
             print("source:    \(source)")
         }
-        print("state:     \(report.stale ? "stale" : "current")")
+        if !report.previousIds.isEmpty {
+            print("migrated:  from \(report.previousIds.joined(separator: ", "))")
+        }
+        let stateText: String = if report.stale, report.canUpgrade {
+            "upgradable\(report.targetId.map { " (→ \($0))" } ?? "")"
+        } else if report.stale {
+            "stale"
+        } else if report.needsUpgrade {
+            "current (offline upgrade available)"
+        } else {
+            "current"
+        }
+        print("state:     \(stateText)")
         for reason in report.staleReasons {
-            print("  \(reason)")
+            print("  stale:   \(reason)")
+        }
+        for reason in report.upgradeReasons {
+            print("  upgrade: \(reason)")
         }
     }
 }
@@ -220,8 +269,13 @@ struct VPhoneMachineTemplateFindReport: Encodable {
     var id: String?
     var summary: String?
     var key: VPhoneMachineTemplateKey?
-    /// The template with this key, current or stale.
+    /// The template with this exact key, current or stale; nil when no template
+    /// exists at `id`.
     var template: VPhoneMachineTemplateReport?
+    /// An older-format template (for example format 2) that upgrades offline to
+    /// `id` when no template exists at `id` yet. Kept separate from `template`
+    /// so older callers expecting `template.id == id` stay compatible.
+    var upgradeCandidate: VPhoneMachineTemplateReport?
     /// True when `template` is there and current: `vm create --template`
     /// with `id` clones from it.
     var usable = false
@@ -294,6 +348,10 @@ struct VPhoneVirtualMachineTemplateFindCommand: ParsableCommand {
                 let found = VPhoneMachineTemplateReport(template, usage: VPhoneMachineTemplates.usage(in: library))
                 report.template = found
                 report.usable = !found.stale
+            } else if let upgradable = VPhoneMachineTemplateKeys.findUpgradableMatch(for: key, in: library) {
+                let candidate = VPhoneMachineTemplateReport(upgradable.template, usage: VPhoneMachineTemplates.usage(in: library))
+                report.upgradeCandidate = candidate
+                report.usable = false
             }
         }
         if json {
@@ -307,10 +365,28 @@ struct VPhoneVirtualMachineTemplateFindCommand: ParsableCommand {
         print("key:       \(id)  \(report.summary ?? "")")
         print("builds:    from \(report.resolvedBy == "ipsw" ? "the IPSWs" : "a template built from the same sources")")
         if let template = report.template {
-            print("template:  \(template.id)  \(template.stale ? "STALE" : "current"), "
+            let state: String = if template.stale, template.canUpgrade {
+                "UPGRADABLE"
+            } else if template.stale {
+                "STALE"
+            } else if template.needsUpgrade {
+                "current (offline upgrade available)"
+            } else {
+                "current"
+            }
+            print("template:  \(template.id)  \(state), "
                 + "\(VPhoneSystemTrim.formatBytes(template.allocatedBytes)) on disk")
             for reason in template.staleReasons {
                 print("  stale: \(reason)")
+            }
+            for reason in template.upgradeReasons {
+                print("  upgrade: \(reason)")
+            }
+        } else if let candidate = report.upgradeCandidate {
+            print("template:  none (upgradable legacy template \(candidate.id) → \(id), "
+                + "\(VPhoneSystemTrim.formatBytes(candidate.allocatedBytes)) on disk)")
+            for reason in candidate.upgradeReasons {
+                print("  upgrade: \(reason)")
             }
         } else {
             print("template:  none\(report.building ? " (a create is building it)" : "")")
@@ -525,6 +601,7 @@ struct VPhoneVirtualMachineTemplateAdoptCommand: ParsableCommand {
     @OptionGroup var lib: VPhoneLibraryOption
     @Argument(help: "VM name") var name: String
     @Flag(help: "adopt even when the template would be stale") var force = false
+    @Flag(help: "Atomically replace an existing stale template with the same key via RENAME_SWAP") var replaceStale = false
     @Option(name: .shortAndLong, help: "iPhone IPSW URL or path the machine was created from") var iphoneSource: String?
     @Option(name: .shortAndLong, help: "cloudOS IPSW URL or path the machine was created from") var cloudosSource: String?
     @Option(help: ArgumentHelp("Refuse unless the template's identifier is this one (from vm template find)", valueName: "id"))
@@ -560,9 +637,8 @@ struct VPhoneVirtualMachineTemplateAdoptCommand: ParsableCommand {
             throw mismatch
         }
         var problems: [String] = []
-        let series = VPhoneMachineTemplateKeys.currentSeries
-        if recorded.key.bundleSeries != series {
-            problems.append("its boot chain was built by bundle series \(recorded.key.bundleSeries); this vphone-cli is \(series)")
+        if recorded.key.restoreRevision != VPhoneMachineTemplateKey.currentRestoreRevision {
+            problems.append("its restore revision is \(recorded.key.restoreRevision); this vphone-cli uses \(VPhoneMachineTemplateKey.currentRestoreRevision)")
         }
         if !recorded.drift.isEmpty {
             problems.append("its patch receipt differs from its plan: \(recorded.drift.joined(separator: ", "))")
@@ -590,7 +666,28 @@ struct VPhoneVirtualMachineTemplateAdoptCommand: ParsableCommand {
         if let tree = VPhoneMachineTemplates.restoreTree(of: bundle) {
             say("[*] Removing the restore tree \(tree)/: a template never keeps it")
         }
-        let template = try VPhoneMachineTemplates.adopt(machineNamed: name, in: lib.library, record: record)
+        var shouldReplaceExisting = false
+        var replacementLock: VPhoneMachineTemplateLock?
+        defer { replacementLock?.release() }
+        if replaceStale {
+            replacementLock = try VPhoneMachineTemplates.lock(recorded.key.identifier, in: lib.library, wait: true)
+            if let existing = try VPhoneMachineTemplates.template(for: recorded.key, in: lib.library) {
+                let existingEval = VPhoneMachineTemplateKeys.evaluate(existing)
+                if existingEval.fromNewerBundle || existingEval.unreadable {
+                    throw VPhoneMachineTemplateError.stale(identifier: existing.identifier, reasons: existingEval.staleReasons)
+                }
+                guard existingEval.stale else {
+                    throw VPhoneMachineTemplateError.alreadyExists(existing.identifier)
+                }
+                shouldReplaceExisting = true
+            }
+        }
+        let template = try VPhoneMachineTemplates.adopt(
+            machineNamed: name,
+            in: lib.library,
+            record: record,
+            replacingExisting: shouldReplaceExisting,
+        )
         if json {
             try print(encodeJSON(VPhoneMachineTemplateReport(template, usage: VPhoneMachineTemplates.usage(in: lib.library))))
             return
@@ -718,6 +815,174 @@ struct VPhoneVirtualMachineTemplateTrimCommand: ParsableCommand {
         )
         if json {
             try print(encodeJSON(result))
+        }
+    }
+}
+
+// MARK: - upgrade
+
+struct VPhoneMachineTemplateUpgradeEntryReport: Encodable {
+    var previousId: String
+    var template: VPhoneMachineTemplateReport
+}
+
+struct VPhoneMachineTemplateUpgradeSkippedReport: Encodable {
+    var id: String
+    var reasons: [String]
+}
+
+struct VPhoneMachineTemplateUpgradeReport: Encodable {
+    var upgraded: [VPhoneMachineTemplateUpgradeEntryReport]
+    var unchanged: [VPhoneMachineTemplateReport]
+    var skipped: [VPhoneMachineTemplateUpgradeSkippedReport]
+}
+
+struct VPhoneVirtualMachineTemplateUpgradeCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "upgrade",
+        abstract: "Upgrade one or all machine templates offline to the current VPhone.bundle",
+        discussion: """
+        Refreshes frozen templates offline (no guest boot, no IPSW, no root): re-patches \
+        direct-boot Preboot firmware (kernelcache, TXM, SPTM, DeviceTree) from \
+        FirmwareOriginals, updates vphoned, guest dylibs, DSC/Mach-O patches and hv-fw/, \
+        migrates format-2 keys to format 3, verifies the staged template evaluates clean, \
+        and atomically swaps the upgraded copy into place.
+
+        Existing clones keep sharing unchanged blocks and remain associated with the upgraded \
+        template. Templates built with a newer VPhone.bundle or missing required \
+        FirmwareOriginals are never downgraded or partially upgraded.
+        """,
+    )
+
+    @OptionGroup var lib: VPhoneLibraryOption
+    @Argument(help: "template id (or unique prefix of at least 4 digits)") var id: String?
+    @Flag(help: "Upgrade every upgradable template in the library") var all = false
+    @Flag(help: "Re-apply Preboot and guest environment updates even when already current") var force = false
+    @Flag(name: .shortAndLong, help: "Emit JSON") var json = false
+
+    func validate() throws {
+        if all, id != nil {
+            throw ValidationError("Pass either a template id or --all, not both.")
+        }
+        if !all, id == nil {
+            throw ValidationError("Pass a template id to upgrade, or pass --all.")
+        }
+    }
+
+    func run() throws {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let library = lib.library
+        let resources = VPhoneResources.resolve()
+        let say: (String) -> Void = json
+            ? { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+            : { print($0) }
+
+        let targets: [VPhoneMachineTemplate] = if all {
+            try VPhoneMachineTemplates.list(in: library).templates
+        } else {
+            try [VPhoneMachineTemplates.template(id!, in: library)]
+        }
+
+        var upgradedOutcomes: [(previousID: String, template: VPhoneMachineTemplate)] = []
+        var unchangedTemplates: [VPhoneMachineTemplate] = []
+        var skippedItems: [VPhoneMachineTemplateUpgradeSkippedReport] = []
+
+        func runWithOutputDiscipline(_ body: () throws -> Void) throws {
+            guard json else {
+                try body()
+                return
+            }
+            fflush(stdout)
+            let saved = dup(STDOUT_FILENO)
+            guard saved >= 0 else {
+                try body()
+                return
+            }
+            defer {
+                fflush(stdout)
+                dup2(saved, STDOUT_FILENO)
+                close(saved)
+            }
+            dup2(STDERR_FILENO, STDOUT_FILENO)
+            try body()
+        }
+
+        try runWithOutputDiscipline {
+            for candidate in targets {
+                let eval = VPhoneMachineTemplateKeys.evaluate(candidate)
+                if !eval.canUpgrade, !force {
+                    if !eval.stale {
+                        unchangedTemplates.append(candidate)
+                    } else if all {
+                        skippedItems.append(VPhoneMachineTemplateUpgradeSkippedReport(
+                            id: candidate.identifier,
+                            reasons: eval.staleReasons,
+                        ))
+                    } else {
+                        throw VPhoneMachineTemplateError.stale(
+                            identifier: candidate.identifier,
+                            reasons: eval.staleReasons,
+                        )
+                    }
+                    continue
+                }
+                if eval.stale, !eval.canUpgrade {
+                    if all {
+                        skippedItems.append(VPhoneMachineTemplateUpgradeSkippedReport(
+                            id: candidate.identifier,
+                            reasons: eval.staleReasons,
+                        ))
+                        continue
+                    }
+                    throw VPhoneMachineTemplateError.stale(
+                        identifier: candidate.identifier,
+                        reasons: eval.staleReasons,
+                    )
+                }
+                let outcome = try VPhoneTemplateUpgrader.upgrade(
+                    candidate,
+                    in: library,
+                    resources: resources,
+                    force: force,
+                    log: say,
+                )
+                if outcome.upgraded {
+                    upgradedOutcomes.append((outcome.previousID, outcome.template))
+                } else {
+                    unchangedTemplates.append(outcome.template)
+                }
+            }
+        }
+
+        let usage = VPhoneMachineTemplates.usage(in: library)
+        let report = VPhoneMachineTemplateUpgradeReport(
+            upgraded: upgradedOutcomes.map {
+                VPhoneMachineTemplateUpgradeEntryReport(
+                    previousId: $0.previousID,
+                    template: VPhoneMachineTemplateReport($0.template, usage: usage),
+                )
+            },
+            unchanged: unchangedTemplates.map { VPhoneMachineTemplateReport($0, usage: usage) },
+            skipped: skippedItems,
+        )
+
+        if json {
+            try print(encodeJSON(report))
+            return
+        }
+        if report.upgraded.isEmpty, report.unchanged.isEmpty, report.skipped.isEmpty {
+            print("No templates in \(VPhoneMachineTemplates.directory(in: library).path).")
+            return
+        }
+        for item in report.upgraded {
+            let moved = item.previousId == item.template.id ? "" : " (migrated from \(item.previousId))"
+            print("upgraded   \(item.template.id)\(moved)  \(item.template.key.summary)")
+        }
+        for item in report.unchanged {
+            print("unchanged  \(item.id)  \(item.key.summary)")
+        }
+        for item in report.skipped {
+            print("skipped    \(item.id)  \(item.reasons.joined(separator: "; "))")
         }
     }
 }

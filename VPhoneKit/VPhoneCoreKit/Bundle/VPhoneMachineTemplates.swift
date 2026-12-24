@@ -121,14 +121,29 @@ public struct VPhoneMachineTemplateSource: Codable, Equatable, Sendable {
     }
 
     /// Whether a machine with this record was cloned from the template
-    /// `record` describes, and not from an earlier one with the same key.
+    /// `record` describes (including an earlier pre-upgrade revision of the
+    /// same template that shares its SEP root secret and Data volume keys),
+    /// and not from a deleted template rebuilt from scratch with the same key.
     /// Both sides having a build decides it. Otherwise (a record written
     /// before builds were recorded, on either side) the dates do: a machine
     /// cloned before the template was frozen cannot have come from it.
     public func isClone(of record: VPhoneMachineTemplateRecord) -> Bool {
-        guard identifier == record.identifier else { return false }
-        if let build, let other = record.build {
-            return build == other
+        guard identifier == record.identifier || record.previousIdentifiers.contains(identifier) else {
+            return false
+        }
+        if let build {
+            if let other = record.build, build == other {
+                return true
+            }
+            if record.previousBuilds.contains(build) {
+                return true
+            }
+            if record.build != nil || !record.previousBuilds.isEmpty {
+                return false
+            }
+        }
+        if !record.previousBuilds.isEmpty || !record.previousIdentifiers.isEmpty {
+            return cloned >= record.created
         }
         return cloned >= (record.frozenAt ?? record.created)
     }
@@ -237,6 +252,15 @@ public struct VPhoneMachineTemplateRecord: Codable, Equatable, Sendable {
     /// clones of an earlier build are not counted as the new one's users.
     /// Nil for a template frozen before it was recorded.
     public var build: String?
+    /// Earlier identifiers this template was migrated from during offline
+    /// upgrades (for example format 2 → format 3). Clones made before the
+    /// migration still share this template's SEP root secret, Data volume keys
+    /// and unchanged disk blocks.
+    public var previousIdentifiers: [String]
+    /// Earlier ``build`` UUIDs this template was upgraded from offline. Keeping
+    /// them preserves the link between pre-upgrade clones and this template
+    /// without matching clones of a deleted-and-rebuilt template.
+    public var previousBuilds: [String]
 
     public init(
         key: VPhoneMachineTemplateKey,
@@ -249,6 +273,8 @@ public struct VPhoneMachineTemplateRecord: Codable, Equatable, Sendable {
         steps: VPhoneMachineTemplateSteps = VPhoneMachineTemplateSteps(),
         sources: VPhoneMachineTemplateSources? = nil,
         build: String? = nil,
+        previousIdentifiers: [String] = [],
+        previousBuilds: [String] = [],
     ) {
         identifier = key.identifier
         self.key = key
@@ -261,6 +287,8 @@ public struct VPhoneMachineTemplateRecord: Codable, Equatable, Sendable {
         self.steps = steps
         self.sources = sources
         self.build = build
+        self.previousIdentifiers = Array(Set(previousIdentifiers)).sorted()
+        self.previousBuilds = Array(Set(previousBuilds)).sorted()
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -275,6 +303,8 @@ public struct VPhoneMachineTemplateRecord: Codable, Equatable, Sendable {
         case steps = "Steps"
         case sources = "Sources"
         case build = "Build"
+        case previousIdentifiers = "PreviousIdentifiers"
+        case previousBuilds = "PreviousBuilds"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -290,15 +320,81 @@ public struct VPhoneMachineTemplateRecord: Codable, Equatable, Sendable {
         steps = try container.decodeIfPresent(VPhoneMachineTemplateSteps.self, forKey: .steps) ?? VPhoneMachineTemplateSteps()
         sources = try container.decodeIfPresent(VPhoneMachineTemplateSources.self, forKey: .sources)
         build = try container.decodeIfPresent(String.self, forKey: .build)
+        previousIdentifiers = try container.decodeIfPresent([String].self, forKey: .previousIdentifiers) ?? []
+        previousBuilds = try container.decodeIfPresent([String].self, forKey: .previousBuilds) ?? []
     }
 }
 
 // MARK: - Template
 
+/// Every reason `vphone-cli` reports in a template's `staleReasons` or
+/// `upgradeReasons`. Kept in one place so `VPhoneLaunchpadReceivedText` and
+/// `VPhoneLaunchpad/Tests/TranslationTests.sh` translate and verify every line.
+public enum VPhoneMachineTemplateReason: Sendable {
+    case formatVersion(Int, current: Int)
+    case bundleSeries(String, current: String)
+    case resolvedDifferently(String)
+    case unknownPreset(String)
+    case bootChainDrift(String)
+    case missingSetupBoot(Int)
+    case unresolvedPresetForVersions(String, iOS: String, cloudOS: String)
+    case restoreLayoutChanged(from: Int, to: Int)
+    case builtWithNewerBundle(String, current: String)
+    case unreadable
+    case immutableRestoreDrift(String)
+    case missingFirmwareOriginals(String)
+    case keyFormatMigration(from: Int, to: Int)
+    case builtWithOlderBundle(String, current: String)
+    case prebootPatchesChanged(component: String, patches: String)
+    case guestPatchesChanged(String)
+
+    public static func append(_ reason: Self, to reasons: inout [String]) {
+        switch reason {
+        case let .formatVersion(format, current):
+            reasons.append("keyed by format \(format); this vphone-cli uses \(current)")
+        case let .bundleSeries(series, current):
+            reasons.append("built by bundle series \(series); this vphone-cli is \(current)")
+        case let .resolvedDifferently(changed):
+            reasons.append("a create with the same options now resolves differently (\(changed))")
+        case let .unknownPreset(preset):
+            reasons.append("its preset \(preset) cannot be resolved by this vphone-cli")
+        case let .bootChainDrift(patches):
+            reasons.append("boot-chain patches differ from its receipt: \(patches)")
+        case let .missingSetupBoot(format):
+            reasons.append("keyed by format \(format) without a setup boot; rebuild with this vphone-cli")
+        case let .unresolvedPresetForVersions(preset, iOS, cloudOS):
+            reasons.append("its preset \(preset) cannot be resolved for iOS \(iOS) / cloudOS \(cloudOS)")
+        case let .restoreLayoutChanged(from, to):
+            reasons.append("restore layout changed (revision \(from) to \(to)); rebuild with this vphone-cli")
+        case let .builtWithNewerBundle(built, current):
+            reasons.append("built with newer bundle \(built); this vphone-cli is \(current)")
+        case .unreadable:
+            reasons.append("template bundle or patch plan cannot be read")
+        case let .immutableRestoreDrift(patches):
+            reasons.append("immutable restore patches differ from its receipt: \(patches)")
+        case let .missingFirmwareOriginals(components):
+            reasons.append("missing FirmwareOriginals for \(components) needed to upgrade offline")
+        case let .keyFormatMigration(from, to):
+            reasons.append("template key format \(from) to \(to)")
+        case let .builtWithOlderBundle(previous, current):
+            reasons.append("built with bundle \(previous); current is \(current)")
+        case let .prebootPatchesChanged(component, patches):
+            reasons.append("patches changed on \(component): \(patches)")
+        case let .guestPatchesChanged(patches):
+            reasons.append("guest patches changed: \(patches)")
+        }
+    }
+}
+
 /// A frozen template in `<library>/.templates/<identifier>/`.
 public struct VPhoneMachineTemplate: Sendable {
     public let url: URL
     public let record: VPhoneMachineTemplateRecord
+
+    public init(url: URL, record: VPhoneMachineTemplateRecord) {
+        self.url = url
+        self.record = record
+    }
 
     public var identifier: String {
         record.identifier
@@ -316,30 +412,34 @@ public struct VPhoneMachineTemplate: Sendable {
     /// is, or nothing when it is current.
     ///
     /// - Parameters:
-    ///   - currentSeries: This `vphone-cli`'s bundle series. Templates never
-    ///     cross a series: a new series rebuilds them.
+    ///   - currentSeries: This `vphone-cli`'s bundle series. Checked only for
+    ///     legacy format-1/2 templates; format-3 templates do not encode a
+    ///     bundle series and upgrade offline.
     ///   - freshKey: The key a create with this template's options resolves
     ///     to now, or nil when it cannot be resolved (an unknown preset).
     ///   - driftedPatches: Boot-chain patches the plan wants that the
     ///     template's receipt does not record as live, or the reverse.
-    public func staleReasons(currentSeries: String?, freshKey: VPhoneMachineTemplateKey?, driftedPatches: [String] = []) -> [String] {
+    public func staleReasons(currentSeries: String? = nil, freshKey: VPhoneMachineTemplateKey?, driftedPatches: [String] = []) -> [String] {
         var reasons: [String] = []
         if key.formatVersion != VPhoneMachineTemplateKey.currentFormatVersion {
-            reasons.append("keyed by format \(key.formatVersion); this vphone-cli uses \(VPhoneMachineTemplateKey.currentFormatVersion)")
+            VPhoneMachineTemplateReason.append(
+                .formatVersion(key.formatVersion, current: VPhoneMachineTemplateKey.currentFormatVersion),
+                to: &reasons,
+            )
         }
-        if let currentSeries, currentSeries != key.bundleSeries {
-            reasons.append("built by bundle series \(key.bundleSeries); this vphone-cli is \(currentSeries)")
+        if key.formatVersion < 3, let currentSeries, currentSeries != key.bundleSeries {
+            VPhoneMachineTemplateReason.append(.bundleSeries(key.bundleSeries, current: currentSeries), to: &reasons)
         }
         if let freshKey {
             let changed = key.differences(from: freshKey).filter { !$0.hasPrefix("bundle series") && !$0.hasPrefix("key format") }
             if !changed.isEmpty {
-                reasons.append("a create with the same options now resolves differently (\(changed.joined(separator: "; ")))")
+                VPhoneMachineTemplateReason.append(.resolvedDifferently(changed.joined(separator: "; ")), to: &reasons)
             }
         } else {
-            reasons.append("its preset \(key.patchPreset) cannot be resolved by this vphone-cli")
+            VPhoneMachineTemplateReason.append(.unknownPreset(key.patchPreset), to: &reasons)
         }
         if !driftedPatches.isEmpty {
-            reasons.append("boot-chain patches differ from its receipt: \(driftedPatches.joined(separator: ", "))")
+            VPhoneMachineTemplateReason.append(.bootChainDrift(driftedPatches.joined(separator: ", ")), to: &reasons)
         }
         return reasons
     }
@@ -696,11 +796,19 @@ public enum VPhoneMachineTemplates {
     /// Makes the staging folder a template with `key` is built in. The caller
     /// holds the key's lock, creates the machine in `build.library` named by
     /// the identifier, writes an unfrozen record into it, fills it, and ends
-    /// with ``freeze(_:record:now:)`` or ``abandon(_:)``.
-    public static func beginBuild(_ key: VPhoneMachineTemplateKey, in library: VPhoneLibrary) throws -> VPhoneMachineTemplateBuild {
+    /// with ``freeze(_:replacingExisting:now:)`` or ``abandon(_:)``.
+    ///
+    /// Pass `allowExisting: true` when rebuilding a stale template in place so
+    /// the old template stays intact until the replacement is frozen and
+    /// swapped into place via `RENAME_SWAP`.
+    public static func beginBuild(
+        _ key: VPhoneMachineTemplateKey,
+        in library: VPhoneLibrary,
+        allowExisting: Bool = false,
+    ) throws -> VPhoneMachineTemplateBuild {
         try ensureDirectory(in: library)
         let identifier = key.identifier
-        if isDirectory(url(of: identifier, in: library)) {
+        if !allowExisting, isDirectory(url(of: identifier, in: library)) {
             throw VPhoneMachineTemplateError.alreadyExists(identifier)
         }
         let staging = directory(in: library)
@@ -711,13 +819,20 @@ public enum VPhoneMachineTemplates {
     }
 
     /// Marks the built machine frozen and moves it to `.templates/<identifier>`
-    /// in one rename, so a listed template is always complete. Refused when
+    /// in one atomic rename (or `RENAME_SWAP` when `replacingExisting` is true
+    /// and a template already occupies `.templates/<identifier>`), so a listed
+    /// template is always complete and never disappears mid-swap. Refused when
     /// its steps did not produce what its key promises or left a trim without
     /// its snapshot deletion (``VPhoneMachineTemplateSteps/problems``), or a
-    /// template with the identifier appeared meanwhile; the build is then
-    /// left in place. The restore tree is removed: templates never keep it.
+    /// template with the identifier appeared meanwhile (when
+    /// `replacingExisting` is false); the build is then left in place. The
+    /// restore tree is removed: templates never keep it.
     @discardableResult
-    public static func freeze(_ build: VPhoneMachineTemplateBuild, now: Date = Date()) throws -> VPhoneMachineTemplate {
+    public static func freeze(
+        _ build: VPhoneMachineTemplateBuild,
+        replacingExisting: Bool = false,
+        now: Date = Date(),
+    ) throws -> VPhoneMachineTemplate {
         guard var record = try readRecord(inBundle: build.bundleURL) else {
             throw VPhoneMachineTemplateError.notBeingBuilt(path: build.bundleURL.path)
         }
@@ -741,11 +856,17 @@ public enum VPhoneMachineTemplates {
         record.build = UUID().uuidString
         try writeRecord(record, inBundle: build.bundleURL)
         let destination = url(of: build.identifier, in: build.libraryRoot)
+        var swapped = false
         do {
             try removeIfPresent(build.bundleURL.appendingPathComponent("vphone.sock"))
             try removeIfPresent(build.bundleURL.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName))
             try removeIfPresent(build.bundleURL.appendingPathComponent(VPhoneBundle.pairRecordsDirectoryName))
-            try renameExclusive(build.bundleURL, to: destination, identifier: build.identifier)
+            if replacingExisting, isDirectory(destination) {
+                try swapDirectories(build.bundleURL, with: destination)
+                swapped = true
+            } else {
+                try renameExclusive(build.bundleURL, to: destination, identifier: build.identifier)
+            }
         } catch {
             record.frozen = false
             record.frozenAt = nil
@@ -753,7 +874,13 @@ public enum VPhoneMachineTemplates {
             try? writeRecord(record, inBundle: build.bundleURL)
             throw error
         }
-        rmdir(build.stagingURL.path)
+        if swapped {
+            // The displaced old template now sits at build.bundleURL inside the
+            // staging folder; remove the staging folder and it goes with it.
+            try? FileManager.default.removeItem(at: build.stagingURL)
+        } else {
+            rmdir(build.stagingURL.path)
+        }
         try VPhoneHostFilePermissions.makeDirectoryAccessible(at: destination)
         return VPhoneMachineTemplate(url: destination, record: record)
     }
@@ -761,6 +888,171 @@ public enum VPhoneMachineTemplates {
     /// Removes a build's staging folder and everything in it.
     public static func abandon(_ build: VPhoneMachineTemplateBuild) throws {
         try FileManager.default.removeItem(at: build.stagingURL)
+    }
+
+    // MARK: Upgrade
+
+    /// Stages an APFS copy-on-write clone of an existing frozen template in a
+    /// `.building-<targetId>-<uuid>/<targetId>/` folder so offline firmware and
+    /// guest environment updates can run without touching the live template
+    /// until ``commitUpgrade(_:replacing:record:now:)`` swaps it into place.
+    /// The caller must hold the locks for both `source.identifier` and
+    /// `targetKey.identifier`.
+    public static func beginUpgradeStaging(
+        for targetKey: VPhoneMachineTemplateKey,
+        from source: VPhoneMachineTemplate,
+        in library: VPhoneLibrary,
+        readerWait: TimeInterval = VPhoneBundleActivity.readerWait,
+    ) throws -> VPhoneMachineTemplateBuild {
+        try ensureDirectory(in: library)
+        let sourceBundle = try source.bundle()
+        try VPhoneBundleActivity.requireStopped(sourceBundle, waitingForReaders: readerWait)
+        let identifier = targetKey.identifier
+        let staging = directory(in: library)
+            .appendingPathComponent("\(stagingPrefix)\(identifier)-\(String(UUID().uuidString.prefix(6)))", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        try VPhoneHostFilePermissions.makeDirectoryAccessible(at: staging)
+        let build = VPhoneMachineTemplateBuild(identifier: identifier, stagingURL: staging)
+        do {
+            let dropped: Set<String> = [
+                VPhoneMachineSnapshots.directoryName,
+                "vphone.sock",
+                VPhoneHypervisorBootPlanner.vsockSocketFileName,
+                VPhoneHypervisorBootPlanner.cameraSocketFileName,
+                VPhoneHypervisorBootPlanner.usbSocketFileName,
+                VPhoneHypervisorBootPlanner.usbmuxdSocketFileName,
+                VPhoneBundle.pairRecordsDirectoryName,
+            ]
+            if clonefile(source.url.path, build.bundleURL.path, 0) == 0 {
+                for entry in dropped {
+                    try removeIfPresent(build.bundleURL.appendingPathComponent(entry))
+                }
+            } else {
+                try? fm.removeItem(at: build.bundleURL)
+                try fm.createDirectory(at: build.bundleURL, withIntermediateDirectories: false)
+                for entry in try fm.contentsOfDirectory(atPath: source.url.path) where !dropped.contains(entry) {
+                    try fm.copyItem(
+                        at: source.url.appendingPathComponent(entry),
+                        to: build.bundleURL.appendingPathComponent(entry),
+                    )
+                }
+            }
+            var stagedRecord = source.record
+            stagedRecord.frozen = false
+            stagedRecord.frozenAt = nil
+            try writeRecord(stagedRecord, inBundle: build.bundleURL)
+            try VPhoneHostFilePermissions.makeDirectoryAccessible(at: build.bundleURL)
+            return build
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw error
+        }
+    }
+
+    /// Freezes the upgraded staging bundle and atomically replaces the old
+    /// template at `.templates/<oldIdentifier>` with `.templates/<build.identifier>`.
+    ///
+    /// When `destination` already exists (same identifier, or overwriting a
+    /// stale target), `renamex_np(..., RENAME_SWAP)` exchanges the staged
+    /// bundle and `destination` in one atomic VFS operation, so there is never
+    /// a window where `.templates/<id>` is absent and a crash leaves only a
+    /// normal `.building-…` staging folder that `vm template list` reports.
+    /// Earlier build UUIDs and earlier identifiers are preserved on the new
+    /// record so clones made before the upgrade keep their lineage link.
+    @discardableResult
+    public static func commitUpgrade(
+        _ build: VPhoneMachineTemplateBuild,
+        replacing oldIdentifier: String,
+        record proposed: VPhoneMachineTemplateRecord,
+        now: Date = Date(),
+    ) throws -> VPhoneMachineTemplate {
+        let library = build.libraryRoot
+        let destination = url(of: build.identifier, in: library)
+        let oldURL = url(of: oldIdentifier, in: library)
+        let replacedRecord = (try? readRecord(inBundle: oldURL)) ?? (try? readRecord(inBundle: destination))
+
+        var record = proposed
+        record.identifier = record.key.identifier
+        guard record.identifier == build.identifier else {
+            throw VPhoneMachineTemplateError.damaged(name: build.identifier, reason: "its record names another key")
+        }
+        guard record.steps.slimming == record.key.slimming else {
+            throw VPhoneMachineTemplateError.stepsDoNotMatchKey(
+                identifier: build.identifier,
+                differences: record.key.slimmingDifferences(from: record.steps.slimming),
+            )
+        }
+        guard record.steps.problems.isEmpty else {
+            throw VPhoneMachineTemplateError.incomplete(identifier: build.identifier, problems: record.steps.problems)
+        }
+
+        // Preserve earlier identifiers and build UUIDs so machines cloned from
+        // the pre-upgrade template remain linked (they share its SEP root
+        // secret, Data volume keys and unchanged APFS disk blocks).
+        var priorIDs = Set(record.previousIdentifiers)
+        if let replacedRecord {
+            priorIDs.formUnion(replacedRecord.previousIdentifiers)
+        }
+        if oldIdentifier != record.identifier {
+            priorIDs.insert(oldIdentifier)
+        }
+        priorIDs.remove(record.identifier)
+        record.previousIdentifiers = priorIDs.sorted()
+
+        var priorBuilds = Set(record.previousBuilds)
+        if let replacedRecord {
+            priorBuilds.formUnion(replacedRecord.previousBuilds)
+            if let oldBuild = replacedRecord.build {
+                priorBuilds.insert(oldBuild)
+            }
+        }
+        if let proposedBuild = proposed.build {
+            priorBuilds.insert(proposedBuild)
+        }
+
+        let bundle = try VPhoneBundle.load(at: build.bundleURL)
+        try VPhoneBundleActivity.requireStopped(bundle)
+        try removeRestoreTree(of: bundle)
+        let newBuild = UUID().uuidString
+        priorBuilds.remove(newBuild)
+        record.previousBuilds = priorBuilds.sorted()
+        record.frozen = true
+        record.frozenAt = Self.wholeSeconds(now)
+        record.build = newBuild
+        try writeRecord(record, inBundle: build.bundleURL)
+        try removeIfPresent(build.bundleURL.appendingPathComponent("vphone.sock"))
+        try removeIfPresent(build.bundleURL.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName))
+        try removeIfPresent(build.bundleURL.appendingPathComponent(VPhoneBundle.pairRecordsDirectoryName))
+
+        let fm = FileManager.default
+        var swapped = false
+        do {
+            if isDirectory(destination) {
+                try swapDirectories(build.bundleURL, with: destination)
+                swapped = true
+            } else {
+                try renameExclusive(build.bundleURL, to: destination, identifier: build.identifier)
+            }
+        } catch {
+            record.frozen = false
+            record.frozenAt = nil
+            record.build = nil
+            try? writeRecord(record, inBundle: build.bundleURL)
+            throw error
+        }
+        if swapped {
+            // The previous template now lives at build.bundleURL inside
+            // build.stagingURL; removing the staging directory cleans it up.
+            try? fm.removeItem(at: build.stagingURL)
+        } else {
+            rmdir(build.stagingURL.path)
+        }
+        if oldIdentifier != build.identifier, isDirectory(oldURL) {
+            try? fm.removeItem(at: oldURL)
+        }
+        try VPhoneHostFilePermissions.makeDirectoryAccessible(at: destination)
+        return VPhoneMachineTemplate(url: destination, record: record)
     }
 
     // MARK: Adopt
@@ -773,7 +1065,9 @@ public enum VPhoneMachineTemplates {
     /// Refused when the machine runs, has snapshots (a template carries no
     /// history, and they would keep their blocks for as long as it lives),
     /// its steps fall short of the key or have problems, or a template with
-    /// that key exists. On a failure the machine is left as it was, except
+    /// that key exists (unless `replacingExisting` is true, in which case
+    /// `RENAME_SWAP` exchanges them atomically and deletes the displaced old
+    /// template). On a failure the machine is left as it was, except
     /// that a restore tree and pair records it kept are removed before the
     /// rename: templates never keep them.
     @discardableResult
@@ -781,6 +1075,7 @@ public enum VPhoneMachineTemplates {
         machineNamed name: String,
         in library: VPhoneLibrary,
         record proposed: VPhoneMachineTemplateRecord,
+        replacingExisting: Bool = false,
         now: Date = Date(),
     ) throws -> VPhoneMachineTemplate {
         let bundle = try library.bundle(named: name)
@@ -812,7 +1107,8 @@ public enum VPhoneMachineTemplates {
             throw VPhoneMachineTemplateError.incomplete(identifier: record.identifier, problems: record.steps.problems)
         }
         let destination = url(of: record.identifier, in: library)
-        if isDirectory(destination) {
+        let existsAtDestination = isDirectory(destination)
+        if existsAtDestination, !replacingExisting {
             throw VPhoneMachineTemplateError.alreadyExists(record.identifier)
         }
         try ensureDirectory(in: library)
@@ -823,6 +1119,7 @@ public enum VPhoneMachineTemplates {
         record.frozenAt = Self.wholeSeconds(now)
         record.build = UUID().uuidString
         try writeRecord(record, inBundle: bundle.url)
+        var swapped = false
         do {
             // Checked again just before the rename: nothing may have opened
             // the machine while the record was written.
@@ -830,7 +1127,12 @@ public enum VPhoneMachineTemplates {
             try removeIfPresent(bundle.url.appendingPathComponent("vphone.sock"))
             try removeIfPresent(bundle.url.appendingPathComponent(VPhoneHypervisorBootPlanner.vsockSocketFileName))
             try removeIfPresent(bundle.url.appendingPathComponent(VPhoneBundle.pairRecordsDirectoryName))
-            try renameExclusive(bundle.url, to: destination, identifier: record.identifier)
+            if replacingExisting, isDirectory(destination) {
+                try swapDirectories(bundle.url, with: destination)
+                swapped = true
+            } else {
+                try renameExclusive(bundle.url, to: destination, identifier: record.identifier)
+            }
         } catch {
             if let previous {
                 try? writeRecord(previous, inBundle: bundle.url)
@@ -838,6 +1140,10 @@ public enum VPhoneMachineTemplates {
                 try? removeIfPresent(bundle.url.appendingPathComponent(recordFileName))
             }
             throw error
+        }
+        if swapped {
+            // The displaced old template now sits at bundle.url; remove it.
+            try? FileManager.default.removeItem(at: bundle.url)
         }
         try VPhoneHostFilePermissions.makeDirectoryAccessible(at: destination)
         return VPhoneMachineTemplate(url: destination, record: record)
@@ -896,11 +1202,32 @@ public enum VPhoneMachineTemplates {
         return source
     }
 
+    /// The template in `library` matching `source` (either directly by
+    /// `source.identifier` or through an upgraded template's
+    /// `previousIdentifiers`), together with whether `source` belongs to that
+    /// template's lineage (``VPhoneMachineTemplateSource/isClone(of:)``).
+    public static func matchingTemplate(
+        for source: VPhoneMachineTemplateSource,
+        in library: VPhoneLibrary,
+    ) -> (template: VPhoneMachineTemplate, isClone: Bool)? {
+        if let direct = try? template(source.identifier, in: library) {
+            return (direct, source.isClone(of: direct.record))
+        }
+        let templates = (try? list(in: library).templates) ?? []
+        for candidate in templates where candidate.record.previousIdentifiers.contains(source.identifier) {
+            if source.isClone(of: candidate.record) {
+                return (candidate, true)
+            }
+        }
+        return nil
+    }
+
     /// Whether the template `source` names is still in `library` and is the
-    /// build the machine was cloned from.
+    /// build (or an offline-upgraded descendant of the build) the machine was
+    /// cloned from.
     public static func match(of source: VPhoneMachineTemplateSource, in library: VPhoneLibrary) -> VPhoneMachineTemplateMatch {
-        guard let template = try? template(source.identifier, in: library) else { return .deleted }
-        return source.isClone(of: template.record) ? .current : .earlierBuild
+        guard let found = matchingTemplate(for: source, in: library) else { return .deleted }
+        return found.isClone ? .current : .earlierBuild
     }
 
     static func writeSource(_ source: VPhoneMachineTemplateSource, inBundle url: URL) throws {
@@ -916,19 +1243,31 @@ public enum VPhoneMachineTemplates {
     /// count too, under `.templates/<id>`: they share its blocks as well.
     ///
     /// A machine counts only for the template it was cloned from
-    /// (``VPhoneMachineTemplateSource/isClone(of:)``): one cloned from an
-    /// earlier template with the same key, since deleted and built again,
-    /// shares nothing with the template that exists now and is left out. A
-    /// machine whose template no longer exists is listed under its identifier.
+    /// (``VPhoneMachineTemplateSource/isClone(of:)``), including when that
+    /// template was upgraded offline to a new build or identifier. One cloned
+    /// from an earlier template with the same key, since deleted and built
+    /// again, shares nothing with the template that exists now and is left out.
+    /// A machine whose template no longer exists is listed under its identifier.
     public static func usage(in library: VPhoneLibrary) -> [String: [String]] {
         let templates = (try? list(in: library).templates) ?? []
-        var records: [String: VPhoneMachineTemplateRecord] = [:]
+        var byIdentifier: [String: VPhoneMachineTemplate] = [:]
+        var byPreviousIdentifier: [String: [VPhoneMachineTemplate]] = [:]
         for template in templates {
-            records[template.identifier] = template.record
+            byIdentifier[template.identifier] = template
+            for oldID in template.record.previousIdentifiers {
+                byPreviousIdentifier[oldID, default: []].append(template)
+            }
         }
         var users: [String: [String]] = [:]
         func count(_ source: VPhoneMachineTemplateSource, as user: String) {
-            if let record = records[source.identifier], !source.isClone(of: record) {
+            if let direct = byIdentifier[source.identifier] {
+                if source.isClone(of: direct.record) {
+                    users[direct.identifier, default: []].append(user)
+                }
+                return
+            }
+            if let migrated = byPreviousIdentifier[source.identifier]?.first(where: { source.isClone(of: $0.record) }) {
+                users[migrated.identifier, default: []].append(user)
                 return
             }
             users[source.identifier, default: []].append(user)
@@ -952,11 +1291,11 @@ public enum VPhoneMachineTemplates {
     /// after deleting a machine cloned from it. Never deletes it.
     public static func unusedTemplate(after source: VPhoneMachineTemplateSource?, in library: VPhoneLibrary) -> VPhoneMachineTemplate? {
         guard let source,
-              let template = try? Self.template(source.identifier, in: library),
-              source.isClone(of: template.record),
-              usage(in: library)[template.identifier, default: []].isEmpty
+              let found = matchingTemplate(for: source, in: library),
+              found.isClone,
+              usage(in: library)[found.template.identifier, default: []].isEmpty
         else { return nil }
-        return template
+        return found.template
     }
 
     /// The bytes a folder's files take on disk (`st_blocks`), without
@@ -1078,6 +1417,12 @@ public enum VPhoneMachineTemplates {
         }
     }
 
+    private static func swapDirectories(_ source: URL, with destination: URL) throws {
+        guard renamex_np(source.path, destination.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw VPhoneMachineTemplateError.failed(path: destination.path, reason: String(cString: strerror(errno)))
+        }
+    }
+
     private static func isDirectory(_ url: URL) -> Bool {
         var info = stat()
         return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
@@ -1124,6 +1469,7 @@ public enum VPhoneMachineTemplateError: Error, Equatable {
     case incomplete(identifier: String, problems: [String])
     case conflicts(identifier: String, options: [String])
     case stale(identifier: String, reasons: [String])
+    case upgradeIncomplete(identifier: String, reasons: [String])
     case failed(path: String, reason: String)
 }
 
@@ -1158,6 +1504,8 @@ extension VPhoneMachineTemplateError: CustomStringConvertible, LocalizedError {
             "Template \(identifier) cannot give this machine what was asked: \(options.joined(separator: "; ")). Use another template, or create the machine without one (--no-template)."
         case let .stale(identifier, reasons):
             "Template \(identifier) is stale: \(reasons.joined(separator: "; ")). Delete it with vm template delete \(identifier) to build a new one, or pass --no-template."
+        case let .upgradeIncomplete(identifier, reasons):
+            "Template \(identifier) could not be upgraded offline (\(reasons.joined(separator: "; "))). Rebuild it instead."
         case let .failed(path, reason):
             "Template operation failed at \(path): \(reason)."
         }

@@ -101,7 +101,7 @@ nonisolated enum VPhoneLaunchpadReceivedText {
         ]
     }
 
-    /// `VPhoneMachineTemplate.staleReasons` in VPhoneCoreKit.
+    /// `VPhoneMachineTemplateReason` in VPhoneCoreKit.
     private static func templateTexts(_ value: String) -> [LocalizedStringResource] {
         [
             "keyed by format \(value); this vphone-cli uses \(value)",
@@ -109,6 +109,17 @@ nonisolated enum VPhoneLaunchpadReceivedText {
             "a create with the same options now resolves differently (\(value))",
             "its preset \(value) cannot be resolved by this vphone-cli",
             "boot-chain patches differ from its receipt: \(value)",
+            "keyed by format \(value) without a setup boot; rebuild with this vphone-cli",
+            "its preset \(value) cannot be resolved for iOS \(value) / cloudOS \(value)",
+            "restore layout changed (revision \(value) to \(value)); rebuild with this vphone-cli",
+            "built with newer bundle \(value); this vphone-cli is \(value)",
+            "template bundle or patch plan cannot be read",
+            "immutable restore patches differ from its receipt: \(value)",
+            "missing FirmwareOriginals for \(value) needed to upgrade offline",
+            "template key format \(value) to \(value)",
+            "built with bundle \(value); current is \(value)",
+            "patches changed on \(value): \(value)",
+            "guest patches changed: \(value)",
         ]
     }
 }

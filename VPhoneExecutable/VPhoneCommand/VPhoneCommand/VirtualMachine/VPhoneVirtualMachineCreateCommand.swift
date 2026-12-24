@@ -93,6 +93,8 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
     var template: String?
     @Flag(help: "Build the VM on its own, with SEP and Data volume keys of its own, instead of from a template")
     var noTemplate = false
+    @Flag(help: "Do not upgrade a matched template offline before cloning")
+    var noTemplateUpgrade = false
     @Flag(help: "Do not boot the new VM to check that vphoned answers")
     var skipFirstBoot = false
     @Option(help: ArgumentHelp(
@@ -185,6 +187,9 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
         }
         if template != nil, noTemplate {
             throw ValidationError("--template and --no-template exclude each other.")
+        }
+        if noTemplate, noTemplateUpgrade {
+            throw ValidationError("--no-template-upgrade applies only when cloning from a template.")
         }
         if noTemplate, try !slimming.request.isEmpty {
             throw ValidationError("The slimming switches shape a template; --no-template builds the VM without one.")
@@ -334,6 +339,7 @@ struct VPhoneVirtualMachineCreateCommand: ParsableCommand {
                 diskSizeGB: diskSize,
                 slimming: slimming.request.isEmpty ? nil : slimming.resolve(),
             ),
+            allowsTemplateUpgrade: !noTemplateUpgrade,
             skipsFirstBoot: skipFirstBoot,
             bootstrapLayout: bootstrap,
             slimming: slimming.resolve(),
@@ -384,6 +390,7 @@ extension VPhoneVirtualMachineCreateCommand {
         let excluded = try [
             ("--template", template != nil),
             ("--no-template", noTemplate),
+            ("--no-template-upgrade", noTemplateUpgrade),
             ("--iphone-source", iphoneSource != nil),
             ("--cloudos-source", cloudosSource != nil),
             ("--iphone-version", iphoneVersion != nil),

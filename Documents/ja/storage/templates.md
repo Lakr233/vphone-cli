@@ -25,8 +25,8 @@ vphone-cli vm create phone-c --template 3f2a91c0d4e7 --cpu 4 --memory 6144
 
 - ゲストのデバイス
 - iOS と cloudOS のバージョンとビルド
-- パッチプリセットと、それが解決されるブートチェーンのパッチ。バンドルに同梱されていないプリセット（プリセットファイル、または `~/.vphone/patches_presets` にあるもの）の場合は、ゲストのパッチも含め、解決されるすべてのパッチが含まれます。このようなプリセットは同じ識別子のまま内容が変わることがあり、複製はテンプレートのゲストパッチを引き継ぐためです
-- バンドルのシリーズ（3.0.x なら `3.0`）。そのため、2.x で作成したテンプレートは 3.0 では再利用されません
+- パッチプリセットと、その復元時の固定パッチ（および明示的な VM ごとのブートチェーン上書き設定）。バンドルに同梱されていないプリセット（プリセットファイル、または `~/.vphone/patches_presets` にあるもの）の場合は、ゲストのパッチも含め、解決されるすべての非 DFU パッチが含まれます。このようなプリセットは同じ識別子のまま内容が変わることがあり、複製はテンプレートのゲストパッチを引き継ぐためです
+- 復元レイアウトのリビジョン（`RestoreRevision`、現在は `1`）。パッチカタログ外の復元処理の変更により既存テンプレートのオフラインアップグレードができなくなった場合にのみ引き上げられます
 - ディスクサイズ
 - ゲストの System ボリュームから削減するもの（`--trim`）と残す言語
 - 下記の軽量化のスイッチ
@@ -114,17 +114,28 @@ CPU、メモリ、画面、ネットワークはキーに含まれません。
 ## テンプレートを管理する
 
 ```sh
-vphone-cli vm template list              # id, key summary, STALE with the reasons
+vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / STALE with reasons
 vphone-cli vm template show <id> --json
+vphone-cli vm template upgrade <id>      # upgrade a template offline (no root, no IPSW, no guest boot)
+vphone-cli vm template upgrade --all     # upgrade every upgradable template in the library
 vphone-cli vm template trim myphone --tier standard   # trim a stopped VM before adopting it
 vphone-cli vm template setup myphone     # the setup boot, on a stopped VM
 vphone-cli vm template adopt myphone     # freeze a stopped, newly created VM into a template
 vphone-cli vm template delete <id>
 ```
 
-### 古くなったテンプレート
+### テンプレートのアップグレードと古くなったテンプレート
 
-この `vphone-cli` が別のバンドルシリーズに属する場合、キーの形式が古い場合、プリセットが別のブートチェーンのパッチに解決されるようになった場合、またはパッチの記録が計画と一致しない場合、テンプレートは古くなったもの（STALE）として表示されます。古くなったテンプレートは使われません。そのキーで `vm create` を実行すると失敗し、そのテンプレートの名前が表示されます。削除すれば、次の `vm create` で新しいテンプレートが作られます。
+形式 3 のテンプレートキーには `VPhone.bundle` シリーズが含まれません。`VPhone.bundle` が更新された場合（新しい `vphoned`、ゲスト dylib、dyld 共有キャッシュパッチ、または `kernelcache`・`TXM`・`SPTM`・`DeviceTree` などのダイレクトブート Preboot ファームウェアパッチ）、既存の形式 3 テンプレートおよび `FirmwareOriginals/` を保持している形式 2 テンプレートは、IPSW のダウンロードやゲストの起動、Data ボリュームへの書き込みなしにオフラインでアップグレードできます。
+
+```sh
+vphone-cli vm template upgrade <id>
+vphone-cli vm template upgrade --all
+```
+
+各アップグレードでは APFS コピーをステージングし、有効および利用可能なダイレクトブート Preboot コンポーネントを `FirmwareOriginals/` から再パッチし、ゲスト環境と `hv-fw/` を更新し、ドリフトが残っていないことを検証した上で `RENAME_SWAP` によりアトミックに入れ替えます。また `PreviousIdentifiers` と `PreviousBuilds` を記録するため、既存の複製は変更されていないブロックの共有とテンプレートとの関連付けを維持します。古い `VPhone.bundle` が新しいバンドルで作成されたテンプレートをダウングレードすることはありません。
+
+`vm create`（および Launchpad の New Machine）は、複製前にアップグレード可能なテンプレートを自動でオフラインアップグレードします（スキップするには `--no-template-upgrade` を指定）。オフラインアップグレードに失敗した場合は警告を出し、既存テンプレートが使用可能であればそのまま複製し、古くなっている場合は新しいテンプレートが凍結されるまで既存テンプレートを保持したまま再構築します。アップグレード不能な古いテンプレート（STALE）として扱われるのは、セットアップ起動以前のキー形式（形式 1）、プリセットが存在しない場合、復元リビジョンや復元時固定パッチが変わった場合、より新しいバンドルで構築された場合、または必要な Preboot コンポーネントの `FirmwareOriginals/` が欠けている場合のみです。
 
 ### 仮想マシンを adopt する
 
