@@ -9,17 +9,19 @@ Run a virtual iPhone on an Apple Silicon Mac.
 
 ![Virtual iPhone running on macOS](Documents/demo.jpeg)
 
-vphone-cli runs iOS and cloudOS on Apple Silicon Macs for security research, reverse engineering, and debugging. From 3.0 it runs guests with [`VPhoneHypervisor`](VPhoneHypervisor/README.md) on Apple's public `Hypervisor.framework`, so System Integrity Protection stays fully enabled. It needs an Apple Silicon Mac with macOS 15.2 or newer.
+vphone-cli runs iOS and cloudOS for security research, reverse engineering, and debugging. It needs an Apple Silicon Mac with macOS 15.2 or newer. Guests run on Apple's public `Hypervisor.framework`, so System Integrity Protection stays fully enabled.
+
+A running guest can [connect to your Mac over USB](https://lakr233.github.io/vphone-cli/launchpad/usb-connection) for Xcode and Finder, like an iPhone on a cable.
 
 ## Documentation
 
 Everything else lives on the documentation site: **<https://lakr233.github.io/vphone-cli/>**
 
-- [Full-SIP VMM (`VPhoneHypervisor`)](VPhoneHypervisor/README.md): build and run under Full SIP with no Recovery step (verified across M1, M2, M3, M4, M5 and M6).
 - [Quick Start](https://lakr233.github.io/vphone-cli/get-started/quick-start): requirements, host settings, and your first VM.
 - [Host Setup](https://lakr233.github.io/vphone-cli/get-started/host-setup): what your Mac needs.
 - [Manual](https://lakr233.github.io/vphone-cli/get-started/overview): machines, firmware, storage, networking, and troubleshooting, in English, 中文, 日本語 and 한국어.
-- [Research Notes](https://lakr233.github.io/vphone-cli/research/): patches, boot chain, restore, Full-SIP verification, and the automation API reference.
+- [Research Notes](https://lakr233.github.io/vphone-cli/research/): patches, boot chain, restore, and the automation API reference.
+- [`VPhoneHypervisor`](VPhoneHypervisor/README.md): the virtual machine monitor, and how to build it on its own.
 
 The sources of the site are in [`Documents/`](Documents/) and [`Research/`](Research/).
 

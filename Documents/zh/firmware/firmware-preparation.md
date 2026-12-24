@@ -26,7 +26,7 @@ bundle 中还附带一个 arm64e GPU 编译器插件。`fw prepare` 会在打补
 
 ## 研究主板组合
 
-26.4 beta 之后的 cloudOS 不含 vphone600 组件，因此由研究主板代替（见[兼容性](compatibility.md)）。它的 kernelcache 会用 vphone600 的虚拟化 kext 重新构建。全部步骤都以你的身份运行，不需要 sudo。
+26.4 beta 之后的 cloudOS 不含 vphone600 组件，因此由研究主板代替（见[兼容性](compatibility.md#使用哪个-cloudos)）。它的 kernelcache 会用 vphone600 的虚拟化 kext 重新构建。全部步骤都以你的身份运行，不需要 sudo。
 
 1. 照常运行 `fw prepare`。
 2. 构建组合：
@@ -52,7 +52,7 @@ bundle 中还附带一个 arm64e GPU 编译器插件。`fw prepare` 会在打补
 | iOS 26.4 到 26.7、watchOS 26.4、HomePod 26.5 | 487.100.11 | macOS 26.5 (25F71) |
 | iOS 27.2, watchOS 27.2, visionOS 27.2 | 514.40.8 | macOS 27.2.1 (26B131) |
 
-如果这台 Mac 自带的 kmutil 正是该版本，就直接使用它。否则会从 Apple 的 IPSW 中下载一次该 macOS 的恢复映像（约 1 GB），把其中的 kmutil 和内核集合构建器保存在 `~/.vphone/kernelcache/kmutil/<version>`（几 MB），然后删除映像。不会安装任何东西，也不会更改宿主机设置。通过 ssh 在另一台 Mac 上链接的 `VPHONE_KMUTIL_SSH` 已不再使用。
+如果这台 Mac 自带的 kmutil 正是该版本，就直接使用它。否则会从 Apple 的 IPSW 中下载一次该 macOS 的恢复映像（约 1 GB），把其中的 kmutil 和内核集合构建器保存在 `~/.vphone/kernelcache/kmutil/<version>`（几 MB），然后删除映像。不会安装任何东西，也不会更改宿主机设置。
 
 ## 另请参阅
 

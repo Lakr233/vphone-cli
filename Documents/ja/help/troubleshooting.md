@@ -24,7 +24,7 @@ vphone-cli vm launch <name>
 
 ## 「Press home to continue」で止まる
 
-仮想マシンのウィンドウのタイトルバーにあるホームボタンをクリックします。現在の JB の手順では VNC サーバはインストールされません。
+仮想マシンのウィンドウのタイトルバーにあるホームボタンをクリックします。
 
 ## アプリが `EXC_GUARD` / `GUARD_TYPE_MACH_PORT` で終了する
 
@@ -32,7 +32,7 @@ vphone-cli vm launch <name>
 
 ## iOS 27.3 で仮想マシンのウィンドウが真っ黒のまま
 
-`VPhone.bundle` 3.2.2 以前は、デフォルトの組み合わせである cloudOS 27.2 上の iOS 27.3 を表示できません。ゲストは動作していて、ゲストのスクリーンショットには画面が写ります。3.3.0 で修正されました。既存のマシンはデータを保ったまま使え、作り直す必要はありません。更新には約 30 秒かかり、10 GB の空きディスク容量が必要です。
+ゲスト環境が `VPhone.bundle` 3.2.2 以前のものであるマシンは、cloudOS 27.2 上の iOS 27.3 を表示できません。ゲストは動作していて、ゲストのスクリーンショットには画面が写ります。3.3.0 以降でゲスト環境を更新してください。マシンのデータは残ります。更新には 10 GB の空きディスク容量が必要です。
 
 Launchpad では、**Update guest environment**（ゲスト環境を更新）をオンにして[マシンを新しいバージョンに移します](../get-started/downloads.md#マシンを新しいシリーズに移す)。マシンがすでに新しいバージョンで動いている場合は、マシンを停止し、メニューから **Update Guest Environment**（ゲスト環境を更新）を選びます。
 
@@ -46,7 +46,7 @@ vphone-cli vm launch myphone
 
 ## Mac のキーボードがゲストで反応しない
 
-`VPhone.bundle` 3.0 から 3.2.2 では、すべてのキー入力が失われていました。既存のマシンを上の手順で 3.3.0 に更新してください。それでも反応しない場合は、**デバイス > 入力 > ハードウェアキーボードを使用** がオンになっているか確認してください。
+**デバイス > 入力 > ハードウェアキーボードを使用** がオンになっているか確認してください。`VPhone.bundle` 3.0 から 3.2.2 では、すべてのキー入力が失われていました。マシンがこれらのバージョンのものである場合は、上の手順で更新してください。
 
 ## 復元または初回起動に失敗する
 
@@ -82,15 +82,6 @@ CoreDevice はゲストを有線デバイスとしてペアリングしますが
   次回の起動から適用されます。`vm info` ではこの設定が `developer tunnel` として表示されます。
 
 vphoned が応答すると、`vphone-hv` はゲストに対して `/usr/bin/devicectl` を実行し、終了するたびに起動し直します。`/usr/bin/devicectl` のない Mac では、仮想マシンのログに `[developer-tunnel]` の行が 1 行表示され、トンネルは維持されません。
-
-この設定のない bundle では、代わりにターミナルからトンネルを維持できます。`vphone-cli vm info <name>` でゲストの UDID を確認し、次のコマンドを実行したままにします。
-
-```sh
-/usr/bin/devicectl device notification observe --device <UDID> \
-  --name com.vphone.keepalive --session-timeout 3500 --timeout 3600
-```
-
-`--session-timeout` は `--timeout` より小さくする必要があります。コマンドは 1 時間で終了するので、そのときにもう一度実行します。
 
 トンネルがつながってから 1 分ほどの間は、`xctrace record --attach` が `Cannot find process matching name` や `Cannot find process for provided pid` で失敗することがあります。少し待ってからやり直してください。
 

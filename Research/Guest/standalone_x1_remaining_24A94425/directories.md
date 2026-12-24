@@ -1,0 +1,67 @@
+[Remaining standalone X1 images — iOS 27.1 (24A94425)](../standalone_x1_remaining_24A94425.md)
+
+# Directory summary
+
+| Directory group | Images | Complete plans | Incomplete plans | Planned instructions | Original bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `/System/Library/PreferenceBundles` | 200 | 200 | 0 | 142,124 | 49,979,696 |
+| `/System/Library/NanoPreferenceBundles` | 80 | 80 | 0 | 23,978 | 11,211,056 |
+| `/System/Library/Assistant` | 78 | 78 | 0 | 130,156 | 55,573,088 |
+| `/System/Library/DataClassMigrators` | 49 | 49 | 0 | 4,392 | 4,563,152 |
+| `/System/Library/Accounts` | 44 | 44 | 0 | 4,358 | 4,293,792 |
+| `/System/Library/AccessibilityBundles` | 42 | 42 | 0 | 25,646 | 10,036,128 |
+| `/System/Library/PrivateFrameworks` | 41 | 41 | 0 | 252,993 | 58,369,664 |
+| `/System/Library/Snippets` | 39 | 39 | 0 | 18,803 | 7,926,832 |
+| `/System/Library/HIDPlugins` | 38 | 38 | 0 | 16,076 | 6,715,632 |
+| `/System/Library/UserEventPlugins` | 33 | 33 | 0 | 4,119 | 3,017,920 |
+| `/System/Cryptexes/OS` | 28 | 27 | 1 | 69,625 | 20,097,904 |
+| `/System/Library/FlowTools` | 26 | 26 | 0 | 31,169 | 14,327,120 |
+| `/System/Library/Messages` | 23 | 23 | 0 | 67,630 | 18,506,208 |
+| `/System/Library/ScreenReader` | 22 | 22 | 0 | 3,181 | 3,286,288 |
+| `/System/Library/NanoTimeKit` | 20 | 20 | 0 | 4,384 | 2,509,040 |
+| `/System/Library/Settings` | 20 | 20 | 0 | 6,313 | 2,598,240 |
+| `/System/Library/Audio` | 19 | 19 | 0 | 12,855 | 3,676,096 |
+| `/System/Library/Health` | 19 | 19 | 0 | 7,120 | 3,087,168 |
+| `/System/Library/ControlCenter` | 16 | 16 | 0 | 4,589 | 2,049,984 |
+| `/System/Library/Siri` | 16 | 16 | 0 | 8,337 | 3,769,296 |
+| `/System/Library/Extensions` | 12 | 12 | 0 | 2,081 | 1,174,624 |
+| `/System/Library/SyncBundles` | 11 | 8 | 3 | 2,312 | 6,495,504 |
+| `/System/Library/UsageBundles` | 11 | 11 | 0 | 489 | 905,600 |
+| `/System/DriverKit` | 10 | 9 | 1 | 12,500 | 5,081,600 |
+| `/System/Library/DigitalSeparation` | 10 | 10 | 0 | 2,349 | 1,127,552 |
+| `/System/Library/VideoProcessors` | 10 | 10 | 0 | 9,059 | 3,059,488 |
+| `/System/Library/Frameworks` | 9 | 9 | 0 | 2,052 | 1,253,152 |
+| `/System/Cryptexes/App` | 7 | 7 | 0 | 3,489 | 3,888,720 |
+| `/System/Library/DistributedEvaluation` | 7 | 7 | 0 | 728 | 696,800 |
+| `/System/Library/SetupAssistantBundles` | 7 | 7 | 0 | 359 | 577,504 |
+| `/System/Library/Trace` | 7 | 7 | 0 | 1,330 | 725,648 |
+| `/System/Library/CoreImage` | 6 | 6 | 0 | 2,444 | 1,082,736 |
+| `/System/Library/SystemConfiguration` | 6 | 6 | 0 | 3,156 | 1,316,880 |
+| `/System/Library/RelevanceEngine` | 5 | 5 | 0 | 499 | 469,568 |
+| `/System/Library/AppleMediaServices` | 4 | 4 | 0 | 15,402 | 2,965,440 |
+| `/System/Library/BulletinDistributor` | 4 | 4 | 0 | 238 | 320,976 |
+| `/System/Library/SpringBoardPlugins` | 4 | 4 | 0 | 880 | 498,800 |
+| `/usr/lib` | 4 | 2 | 2 | 6,860 | 25,701,584 |
+| `/System/Library/KerberosPlugins` | 3 | 3 | 0 | 92 | 212,496 |
+| `/System/Library/PreferencesSyncBundles` | 3 | 3 | 0 | 100 | 172,944 |
+| `/System/Library/CloudRecommendations` | 2 | 2 | 0 | 12 | 142,256 |
+| `/System/Library/Recents` | 2 | 2 | 0 | 12 | 139,680 |
+| `/System/Library/StreamingExtractorPlugins` | 2 | 2 | 0 | 1,710 | 543,936 |
+| `/System/Library/UserNotifications` | 2 | 2 | 0 | 190 | 121,696 |
+| `/System/Library/Video` | 2 | 2 | 0 | 4,975 | 3,352,032 |
+| `/Applications/DiagnosticsService.app/PlugIns` | 1 | 1 | 0 | 412 | 295,296 |
+| `/Applications/LimitedModeShieldApp.app/Frameworks` | 1 | 1 | 0 | 1,135 | 408,592 |
+| `/Applications/MobileReplayer.app/PlugIns` | 1 | 1 | 0 | 459 | 221,312 |
+| `/Applications/MomentsUIService.app/Frameworks` | 1 | 1 | 0 | 1,007 | 426,800 |
+| `/Library/Audio/Plug-Ins` | 1 | 1 | 0 | 20,714 | 7,777,120 |
+| `/System/Library/CoreServices` | 1 | 1 | 0 | 357 | 134,480 |
+| `/System/Library/DuetActivityScheduler` | 1 | 1 | 0 | 14 | 70,160 |
+| `/System/Library/FamilyCircle` | 1 | 1 | 0 | 14 | 70,976 |
+| `/System/Library/MediaStreamPlugins` | 1 | 1 | 0 | 96 | 106,752 |
+| `/System/Library/Photos` | 1 | 1 | 0 | 63 | 77,744 |
+| `/System/Library/Posters` | 1 | 1 | 0 | 167 | 95,136 |
+| `/System/Library/RemoteUI` | 1 | 1 | 0 | 31 | 71,872 |
+| `/System/Library/ScreenTime` | 1 | 1 | 0 | 6 | 70,528 |
+| `/System/Library/TextInput` | 1 | 1 | 0 | 10 | 69,824 |
+| `/System/Library/VoiceServices` | 1 | 1 | 0 | 11 | 70,672 |
+| `/System/Library/iCloudSettings` | 1 | 1 | 0 | 82 | 99,552 |

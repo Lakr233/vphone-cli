@@ -40,9 +40,7 @@ vphone-launchpad-cli guest rpc <name> network.resolve '{"host":"<Mac>.local","fa
 
 ### 为什么需要它
 
-如果只依靠 mDNS，客户机无法解析这台 Mac 的名称：它唯一的网络是 `vphone-hv` 内部的那个网络，而 Mac 不会在那里通告自己的名称。
-
-vphoned 会把该名称作为本地记录注册到客户机自己的 mDNSResponder 中，效果类似 `/etc/hosts` 中的一行：它会立即用这一个地址回答 IPv4 查询，既不询问网络，也不使用已缓存的答案。每次 `vphone-hv` 连接时它都会这样做，vphoned 启动时也会再做一次，因此重启后在 App 运行之前名称就已就绪。客户机的系统宗卷是只读的，因此不会编辑 `/etc/hosts` 本身，也不会在任何网络上进行通告。IPv6 查询仍交给 mDNS。
+Mac 不会在客户机的网络上通告自己的名称，因此客户机无法只靠 mDNS 解析它。vphoned 会把该名称作为本地记录注册到客户机自己的 mDNSResponder 中，效果类似 `/etc/hosts` 中的一行。不会在任何网络上进行通告，也不会编辑 `/etc/hosts`。IPv6 查询仍交给 mDNS。
 
 ## 另请参阅
 

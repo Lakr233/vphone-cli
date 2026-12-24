@@ -18,8 +18,6 @@ vphone-cli vm rename myphone <new-name>
 
 `vphone-hv`는 부팅할 때마다 몇 초 뒤 vphoned에 연결하면서 이름을 게스트에 전달하며, 게스트는 다음 부팅까지 이 이름을 유지합니다. 게스트 자신의 이름은 환경설정에 그대로 남아 있습니다.
 
-이 기능이 있는 번들로 옮긴 기존 머신은 환경 업데이트와 함께 게스트 라이브러리를 받고, 그다음 부팅부터 이를 사용합니다.
-
 구현은 [`Research/Guest/device_name_pinning.md`](../../../Research/Guest/device_name_pinning.md)를 참고하세요.
 
 ## 시계와 시간대

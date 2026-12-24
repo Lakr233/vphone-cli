@@ -23,10 +23,10 @@ Each Launchpad machine runs with one installed `VPhone.bundle` version, its Core
 3. Move an existing machine to it. `--update-environment` also redeploys the new vphoned and hook dylibs, and needs the machine to be stopped:
 
    ```sh
-   vphone-launchpad-cli vm set-bundle research-01 3.0.0-local.1a2b3c4d --update-environment
+   vphone-launchpad-cli vm set-bundle research-01 3.4.0-local.1a2b3c4d --update-environment
    ```
 
-   An environment update requires this VM’s recorded `PatchPlan.plist`. If the file is missing or cannot be read or decoded, the update stops before opening `Disk.img`. If a backup of this VM contains the matching plan, restore it before retrying. Older VMs that never recorded a plan cannot use this update.
+   The update needs the machine's recorded [`PatchPlan.plist`](#changing-boot-chain-patches-later).
 
 4. Start the machine and check it:
 
@@ -40,8 +40,6 @@ Each Launchpad machine runs with one installed `VPhone.bundle` version, its Core
 
 The first step that needs the helper asks for an administrator password on the Mac, as the window does. Launchpad keeps that authorization until it quits.
 
-For the one-time kernel and guest update that enables persistent shader caches on an existing VM, see [Persistent shader caches](../storage/shader-cache.md).
-
 ## Compare two builds
 
 Install both without moving the default, then give each its own machine:
@@ -51,14 +49,14 @@ vphone-launchpad-cli bundle install-local /path/to/A/VPhone.bundle --keep-defaul
 vphone-launchpad-cli bundle install-local /path/to/B/VPhone.bundle --keep-default
 vphone-launchpad-cli bundle list        # note both versions
 
-vphone-launchpad-cli vm create cmp-a --bundle 3.0.0-local.aaaaaaaa
-vphone-launchpad-cli vm create cmp-b --bundle 3.0.0-local.bbbbbbbb
+vphone-launchpad-cli vm create cmp-a --bundle 3.4.0-local.aaaaaaaa
+vphone-launchpad-cli vm create cmp-b --bundle 3.4.0-local.bbbbbbbb
 ```
 
 Machines created this way differ in all three layers (see below). To compare only host programs and guest environment on one boot chain, clone a machine in the window and rebind the copy:
 
 ```sh
-vphone-launchpad-cli vm set-bundle cmp-b 3.0.0-local.bbbbbbbb --update-environment
+vphone-launchpad-cli vm set-bundle cmp-b 3.4.0-local.bbbbbbbb --update-environment
 ```
 
 `vm list` shows which bundle each layer came from. `bundle remove` refuses a version while a machine is bound to it; rebind or delete those machines first.
@@ -82,17 +80,17 @@ A machine is made of three layers, each taken from a bundle at a different time:
 | Patch | Applies with |
 | --- | --- |
 | Guest patches | The next `cfw update-environment` |
-| Kernel patches | `cfw update-kernel` (keeps the data, no restore tree needed); on a machine restored with a customised system (`minimal`), only a restore |
-| TXM and DeviceTree patches | `cfw update-preboot` (3.4 and later; keeps the data, no restore tree needed); on a machine restored with a customised system (`minimal`), only a restore |
+| Kernel patches | `cfw update-kernel` |
+| TXM and DeviceTree patches | `cfw update-preboot` |
 | LLB patches | Only a restore, which erases the guest |
 
-`cfw install`, `cfw update-kernel` and `cfw update-preboot` check the recorded `PatchPlan.plist` before opening `Disk.img`. The plan must be readable and contain both `Preset` and `EnabledPatches`. If the plan is missing, these commands can proceed only when `PatchSelection.plist`, `PatchReceipt.plist` and `PatchPreset.plist` are all absent.
+`cfw update-kernel` and `cfw update-preboot` keep the data and need no restore tree. A machine restored with a customised system (`minimal`) cannot use them, nor `cfw update-environment`: there, every patch needs a restore.
 
-On an older VM without a plan, `fw set-patches` writes `PatchSelection.plist`, so the next kernel update will require a plan. If a backup of this VM contains the matching plan, restore it before retrying.
+`cfw update-environment`, `cfw install`, `cfw update-kernel` and `cfw update-preboot` check the machine's recorded `PatchPlan.plist` before they open `Disk.img`, and stop when it is missing or cannot be read. If a backup of this VM contains the matching plan, restore it before you try again. Without a plan, all but `cfw update-environment` can still proceed when `PatchSelection.plist`, `PatchReceipt.plist` and `PatchPreset.plist` are all absent too.
 
 ## The default bundle
 
-The **default** bundle (formerly "active") decides only:
+The **default** bundle decides only:
 
 - which version `vm create` binds when `--bundle` is not given;
 - what `exec` and library-wide commands run with.
@@ -101,10 +99,11 @@ A new install becomes the default unless you pass `--keep-default`. The first st
 
 ## Version names
 
-Local builds install as `<version>-local.<hash>`, with the hash taken from the bundle's code-signature seal, so two builds of one version sit side by side. Older stores may still hold `<version>-local` or `<version>-ci.<commit>`.
+Local builds install as `<version>-local.<hash>`, with the hash taken from the bundle's code-signature seal, so two builds of one version sit side by side.
 
 ## See also
 
 - [Launchpad command line](launchpad-cli.md)
 - [Bundle integration](bundle-integration.md)
 - [Downloads](../get-started/downloads.md)
+- [Persistent shader caches](../storage/shader-cache.md)

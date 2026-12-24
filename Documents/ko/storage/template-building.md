@@ -47,7 +47,7 @@ vphone-cli vm create phone-d --template <id> --skip-first-boot
 vphone-cli vm template find --iphone-source … --cloudos-source … [--device …] [--preset …] [--disk-size …] [--block <id>] [--allow <id>] [slimming switches] --json
 ```
 
-키는 `vm create`와 같은 방식으로 계산합니다. 빌드 정보는 IPSW가 로컬 파일이거나 이미 IPSW 캐시에 있으면 IPSW에서, 그렇지 않으면 기록에 같은 두 소스가 있는 템플릿에서 가져오므로, IPSW를 삭제한 뒤에도(로컬 IPSW 포함) 키를 계산할 수 있습니다. `--block`과 `--allow`는 `fw set-patches`가 기록하는 것과 같은 패치별 재정의입니다.
+[키](templates.md#템플릿을-일치시키는-방법)는 `vm create`와 같은 방식으로 계산합니다. 빌드 정보는 IPSW가 로컬 파일이거나 이미 IPSW 캐시에 있으면 IPSW에서, 그렇지 않으면 기록에 같은 두 소스가 있는 템플릿에서 가져오므로, IPSW를 삭제한 뒤에도(로컬 IPSW 포함) 키를 계산할 수 있습니다. `--block`과 `--allow`는 `fw set-patches`가 기록하는 것과 같은 패치별 재정의입니다.
 
 | JSON 필드 | 의미 |
 | --- | --- |
@@ -64,7 +64,7 @@ vphone-cli vm template find --iphone-source … --cloudos-source … [--device �
 
 ## Launchpad에서
 
-Launchpad 2.9 이상은 기본적으로 템플릿에서 머신을 만듭니다.
+Launchpad는 기본적으로 템플릿에서 머신을 만듭니다.
 
 ### New Machine
 
@@ -83,7 +83,7 @@ New Machine은 짧은 페이지로 열립니다. 이름과 펌웨어 카탈로�
 
 **Firmware**에서 자체 cloudOS에서도 실행되는 릴리스(`fw catalog`의 세 번째 열)는 권장 cloudOS 옆에 그 cloudOS를 제공합니다. 이 경우 생성 작업은 사용자 권한으로 kernelcache 믹스를 빌드하고, 그 릴리스의 kernelcache를 빌드할 때 사용된 kmutil로 링크합니다([펌웨어 준비](../firmware/firmware-preparation.md#믹스를-링크하는-kmutil) 참고).
 
-iPhone XS Max는 iOS 18.1~18.7.2를 각 릴리스 자체의 cloudOS에서 템플릿 없이 실행하며, 기본 프리셋은 Minimal입니다. Standard도 동작합니다(18.6에서 확인). 이 조합은 항상 kernelcache를 다시 빌드하며, 어떤 macOS에서든 macOS 15의 kmutil로 링크합니다.
+iPhone XS Max는 항상 kernelcache를 다시 빌드하며, 기본적으로 템플릿 없이 Minimal 프리셋을 사용합니다. [iOS 18 게스트](../firmware/compatibility.md#ios-18-게스트)를 참고하세요.
 
 ### 생성 작업이 템플릿을 사용하는 방식
 
@@ -106,7 +106,7 @@ New Machine의 **Patch Settings**에서 지정한 패치별 재정의는 템플�
 
 - **File > Templates…**는 모든 보관함의 템플릿을 머신, 경량화 방식, 크기, 상태와 함께 나열하며, 업그레이드 가능한 템플릿을 오프라인으로 업그레이드(**Upgrade** / **Upgrade All**)하고 삭제할 수 있습니다.
 - **Guest System…**(머신의 Actions 메뉴와 인스펙터에 있음)은 실행 중인 머신의 서비스 프로필을 전환하고, 템플릿이 제거한 시스템 앱을 되돌립니다.
-- 머신 목록에는 각 머신의 파일이 할당한 공간 옆에 그 머신만 사용하는 디스크 공간이 표시됩니다. 인스펙터에서는 **할당됨** 위에 포인터를 두면 볼 수 있습니다. 다른 머신이나 템플릿이 공유하지 않는 블록으로, 머신을 삭제하면 해제됩니다. 그 전에 만들어진 로컬 Time Machine 스냅샷은 만료될 때까지 블록을 유지합니다.
+- 머신 목록에는 각 머신의 파일이 할당한 공간 옆에 그 머신만 사용하는 디스크 공간이 표시됩니다. 인스펙터에서는 **할당됨** 위에 포인터를 두면 볼 수 있습니다. 머신을 삭제하면 그 머신만 사용하는 공간이 해제되며, 로컬 Time Machine 스냅샷이 잡고 있으면 스냅샷이 없어진 뒤에 해제됩니다.
 
 ## 함께 보기
 

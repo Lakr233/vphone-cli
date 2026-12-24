@@ -3,27 +3,26 @@ pageType: home
 
 hero:
   name: vphone
-  text: Mac で仮想 iPhone を動かす
-  tagline: Apple Silicon 上で、SIP を完全に有効にしたまま Hypervisor.framework で iOS と cloudOS を実行します。セキュリティ研究、リバースエンジニアリング、デバッグ向けです。
-  actions:
-    - theme: brand
-      text: クイックスタート
-      link: /ja/get-started/quick-start
-    - theme: alt
-      text: マニュアル
-      link: /ja/get-started/overview
-    - theme: alt
-      text: 研究ノート（英語）
-      link: /research/
+  text: "Apple Silicon Mac で動く仮想 iPhone"
+  tagline: "セキュリティ研究、リバースエンジニアリング、デバッグのために。"
 
-features:
-  - title: セットアップ
-    details: 動作要件と Launchpad での 4 つの手順。SIP は完全に有効なままです。
-    link: /ja/get-started/quick-start
-  - title: 基本的な使い方
-    details: VM の作成、起動、バックアップ、ファームウェアの選択、ネットワークの設定。
-    link: /ja/machines/create-and-run
-  - title: トラブルシューティング
-    details: 起動拒否、復元失敗、ゲスト内の問題を症状別に探せます。
-    link: /ja/help/troubleshooting
+screenshot: "Mac 上の仮想 iPhone と、ゲストの root シェルを開いたターミナル"
+
+# Facts from each project's website and repository, 2026-12-24.
+related:
+  title: "関連プロジェクト"
+  items:
+    - { name: iDroid, details: "Android で iOS を実行", link: "https://idroid.run/" }
+    - { name: Carryseed, details: "Mac で iOS を実行、iDroid のフォーク", link: "https://carryseed.com/" }
+    - { name: Corellium, details: "商用、クラウドまたはオンサイト", link: "https://www.corellium.com/" }
+  marks: { yes: "対応", no: "非対応", partly: "実験的" }
+  columns: [vphone, Carryseed, iDroid, Corellium]
+  rows:
+    - ["環境", "Mac", "Mac", "Android", "クラウド"]
+    - ["Apple のカーネル", "yes", "no", "no", "yes"]
+    - ["オープンソース", "yes", "yes", "yes", "no"]
+    - ["iOS", "yes", "yes", "yes", "yes"]
+    - ["watchOS", "yes", "yes", "partly", "no"]
+    - ["tvOS", "yes", "yes", "partly", "no"]
+    - ["visionOS", "yes", "yes", "no", "no"]
 ---

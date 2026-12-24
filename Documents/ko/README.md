@@ -72,4 +72,11 @@ vphone이 처음이라면 [개요](get-started/overview.md)를 읽은 뒤 [빠�
 | --- | --- |
 | [문제 해결](help/troubleshooting.md) | 실행 거부, 복원 실패, 게스트 문제 |
 
+## 레거시 (지원 중단)
+
+| 페이지 | 내용 |
+| --- | --- |
+| [레거시 버전 (지원 중단)](legacy/versions.md) | 2.x 머신을 현재 버전으로 옮기기, 이전 버전 다운로드 |
+| [레거시 펌웨어 결과 (지원 중단)](legacy/firmware-results.md) | 2.x 이하로 얻은 펌웨어 테스트 결과 |
+
 구현 기록, 패치 기록, 전체 API 레퍼런스는 [연구 기록](../../Research/README.md)에 있으며, 영어로만 제공됩니다.

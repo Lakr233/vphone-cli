@@ -668,7 +668,7 @@ done
 
 # 12. docs: the guest-control references do not restate result shapes
 docs_root="${0:a:h:h:h}"
-for finding in ${(f)"$(check_docs "$docs_root/Skills/vphone-guest-control/references/rpc-methods.md" "$docs_root/Research/vphoned_http_api.md")"}; do
+for finding in ${(f)"$(check_docs "$docs_root/Skills/vphone-guest-control/references/rpc-methods.md" "$docs_root/Research/vphoned_http_api.md" "$docs_root"/Research/vphoned_http_api/*.md)"}; do
     print -r -- "$finding"
     failures=$((failures + 1))
 done

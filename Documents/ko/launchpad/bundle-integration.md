@@ -4,13 +4,7 @@
 
 ## 빌드 및 검증
 
-```sh
-xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
-  -configuration Debug -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath .build/XcodeBundle build
-```
-
-`VPhone` 스킴은 `VPhone.bundle`을 만들며, 빌드 과정에서 `ValidateBundle.sh`가 이를 검사합니다.
+`VPhone` 스킴은 `VPhone.bundle`을 만들며, 빌드 과정에서 `ValidateBundle.sh`가 이를 검사합니다. 명령은 [VPhone.bundle 빌드 테스트하기](core-bundles.md#vphonebundle-빌드-테스트하기)를 참고하세요.
 
 ## 통합 방법
 
@@ -54,7 +48,7 @@ Launchpad는 자신의 `Contents/MacOS`에 포함된 `vphone-launchpad-launcher`
 
 ## 버전 호환성
 
-Launchpad는 자신과 같은 시리즈, 즉 버전의 앞 두 숫자가 같은 번들만 받아들입니다. `VPhoneLaunchpadNames.isCompatibleBundleVersion`([`VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift`](../../../VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift)에 있음)이 번들 버전을 Launchpad 자신의 버전과 비교하며, 별도의 최소 버전은 없습니다. Launchpad 3.0.y는 모든 번들 3.0.x를 받아들이고 2.x와 3.1 이상은 거부합니다. 같은 시리즈 안의 패치 릴리스는 양방향으로 서로 바꿔 쓸 수 있게 유지됩니다. Launchpad가 의존하는 번들의 요소(`vphone-cli` 인수나 출력, 번들 레이아웃이나 영수증)를 바꾸려면 새 마이너 버전이 필요하며, 새 마이너 버전은 새 시리즈를 시작합니다.
+Launchpad는 자신과 같은 시리즈, 즉 버전의 앞 두 숫자가 같은 번들만 받아들입니다. `VPhoneLaunchpadNames.isCompatibleBundleVersion`([`VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift`](../../../VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift)에 있음)이 번들 버전을 Launchpad 자신의 버전과 비교하며, 별도의 최소 버전은 없습니다. Launchpad 3.4.y는 모든 번들 3.4.x를 받아들이고 다른 시리즈는 모두 거부합니다. 같은 시리즈 안의 패치 릴리스는 양방향으로 서로 바꿔 쓸 수 있게 유지됩니다. Launchpad가 의존하는 번들의 요소(`vphone-cli` 인수나 출력, 번들 레이아웃이나 영수증)를 바꾸려면 새 마이너 버전이 필요하며, 새 마이너 버전은 새 시리즈를 시작합니다.
 
 ## 함께 보기
 

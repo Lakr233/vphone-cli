@@ -18,8 +18,6 @@ vphone-cli vm rename myphone <new-name>
 
 `vphone-hv` は、起動のたびに数秒後に vphoned に接続した時点で名前をゲストに渡し、ゲストは次の起動時にも使えるようにその名前を保持します。ゲスト自身の名前は環境設定に残り、変更されません。
 
-この機能を持つバンドルに移行した既存のマシンは、環境の更新とともにゲストライブラリを受け取り、その次の起動から使用します。
-
 実装については [`Research/Guest/device_name_pinning.md`](../../../Research/Guest/device_name_pinning.md) をご覧ください。
 
 ## 時計と時間帯

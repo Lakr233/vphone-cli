@@ -26,20 +26,20 @@ vphone-cli vm create phone-c --template 3f2a91c0d4e7 --cpu 4 --memory 6144
 - 客户机设备；
 - iOS 和 cloudOS 的版本及构建版本；
 - 补丁预设及其不可变的刷机补丁（以及显式的单机启动链覆盖设置）。对于 bundle 不自带的预设（预设文件，或 `~/.vphone/patches_presets` 中的预设），它解析出的每个非 DFU 补丁都会计入，包括客户机补丁，因为这类预设可能在标识符不变的情况下发生变化，而克隆会保留模板的客户机补丁；
-- 刷机布局修订版本（`RestoreRevision`，当前为 `1`），仅在补丁目录之外的刷机阶段变更使现有模板无法离线升级时递增；
+- 刷机布局修订版本（`RestoreRevision`），仅在刷机阶段的变更使现有模板无法离线升级时递增；
 - 磁盘大小；
 - 从客户机 System 宗卷中精简掉的内容（`--trim`）以及保留的语言；
 - 下文的精简开关。
 
 CPU、内存、屏幕和网络不属于该键。
 
-如果 IPSW 是本地文件或已在 IPSW 缓存中，构建版本从 IPSW 读取。否则，会像 [`vm template find`](template-building.md) 那样，从记录了相同两个来源的模板中获取；已被删除的本地 IPSW 视为不存在。
+[`vm template find`](template-building.md#查找模板) 会显示一组选项对应的键。IPSW 被删除后，只要有模板记录了相同的两个来源，它仍然可用。
 
 ### 构建模板
 
 没有匹配的模板时，完整流程会在 `.templates/.building-<id>-<uuid>/` 中运行：`cfw install`、离线精简，然后是设置启动。结果会冻结，并一步重命名为 `<library>/.templates/<id>/`。
 
-- 无论 `--keep-artifacts` 如何设置，恢复目录都会在冻结前删除。它约有 11 GB，只要模板存在就会一直占用空间，而且任何克隆都用不上它。`--keep-artifacts` 只在使用 `--no-template` 时才会保留它；`vm template adopt` 也会删除它。
+- 无论 `--keep-artifacts` 如何设置，恢复目录都会在冻结前删除。`--keep-artifacts` 只在使用 `--no-template` 时才会保留它；`vm template adopt` 也会删除它。
 - 使用相同键的第二个 `vm create` 会等待第一个完成，而不是再恢复一份副本。
 - 构建失败时，结果会保留在暂存文件夹中供检查。
 
@@ -84,12 +84,12 @@ CPU、内存、屏幕和网络不属于该键。
 | `--slim on\|off` | on | `off` 不精简任何内容，保留所有 App 和服务。设置启动仍会运行：跳过设置并删除快照。 |
 | `--trim none\|conservative\|standard` | standard | 上文所述的离线精简。 |
 | `--keep-languages <list>` | `en,zh-Hans,zh` | `--trim standard` 保留的语言。 |
-| `--service-profile trimmed\|none` | trimmed | vphoned 的精简配置：关闭约 140 个 launchd 任务，其中包括 App Store 守护进程和登录后续操作。使用此配置的手机无法与 Apple Watch 配对（见 `Research/Guest/watch_pairing.md`）。 |
+| `--service-profile trimmed\|none` | trimmed | vphoned 的精简配置：关闭约 140 个 launchd 任务，其中包括 App Store 守护进程和登录后续操作。使用此配置的手机无法与 Apple Watch 配对；见[手表配对记录](../../../Research/Guest/watch_pairing.md)。 |
 | `--remove-apps on\|off` | on | 移除 App Store、“家庭”、Apple TV、Apple News、FaceTime 通话、iTunes Store、“信息”、“游戏”、“查找”和“钱包”。保留“相机”和“电话”。 |
 | `--keep-apps <ids>` | 无 | 要从上述列表中保留的 bundle ID，以逗号分隔（`com.apple.findmy,com.apple.Passbook`）。 |
 | `--accounts-off` | off | 同时关闭 `akd`、`amsaccountsd` 和 `appleaccountd`。之后客户机无法登录 Apple 账户。 |
 
-每个选择都属于模板键，因此精简方式不同的模板可以并存，并且各自只服务于请求该精简方式的创建。服务配置的限制见[手表配对记录](../../../Research/Guest/watch_pairing.md)。
+每个选择都属于模板键，因此精简方式不同的模板可以并存，并且各自只服务于请求该精简方式的创建。
 
 在克隆上，移除的 App 和服务配置仍可以撤销，方法是使用 `vphone-launchpad-cli guest rpc` 或 Launchpad 中的 **Guest System**：
 
@@ -126,19 +126,14 @@ vphone-cli vm template delete <id>
 
 ### 升级与过期的模板
 
-用较早版本的 `VPhone.bundle` 制作的模板会升级，而不是重新构建。`vm create` 和 Launchpad 的 New Machine 会在克隆之前自动完成升级。升级会让 `vphoned`、客户机库和补丁与已安装的 bundle 一致；它不需要 IPSW 和 root，不启动客户机，也不改动其 Data 宗卷。已从该模板克隆的虚拟机不受影响。要提前升级：
-
-```sh
-vphone-cli vm template upgrade <id>
-vphone-cli vm template upgrade --all
-```
+用较早版本的 `VPhone.bundle` 制作的模板会升级，而不是重新构建。`vm create` 和 Launchpad 的 New Machine 会在克隆之前自动完成升级。升级会让 `vphoned`、客户机库和补丁与已安装的 bundle 一致；它不需要 IPSW 和 root，不启动客户机，也不改动其 Data 宗卷。已从该模板克隆的虚拟机不受影响。要提前升级，请使用 `vm template upgrade`。
 
 `vm template list` 会标出不是最新的模板：
 
 | 状态 | 含义 |
 | --- | --- |
 | `UPGRADE AVAILABLE` | 可以直接使用，有待完成的升级。 |
-| `UPGRADABLE` | 升级之后才能使用。用 2.9 至 3.3 制作的模板通常处于这一状态。 |
+| `UPGRADABLE` | 升级之后才能使用。用 2.9 至 3.3 制作的模板通常如此。 |
 | `STALE` | 无法升级，必须重新构建。 |
 
 `--all` 遇到第一个升级失败的模板就会停止，不再尝试其余模板；请用标识符逐个升级它们。用 Control-C 中断的升级会在 `vm template list` 中留下一个 `.building-…` 条目，请用 `vm template delete <name>` 删除。
@@ -159,11 +154,11 @@ vphone-cli vm template upgrade --all
 
 ### 已冻结的模板永远不会启动
 
-`vm launch` 和 `vphone-hv` 会拒绝已冻结的模板，DFU 模式也一样。任何虚拟机名称都无法指向 `.templates` 中的内容，因此 `vm launch`、`clone`、`export`、`rename` 和 `delete` 不会意外选中模板。冻结后又启动过的模板会把状态写入之后每个克隆都会继承的块中，而此前创建的克隆将不再与它共享这些块。
+`vm launch` 和 `vphone-hv` 会拒绝已冻结的模板，DFU 模式也一样。启动模板会把状态写入之后每个克隆都会继承的块中。任何虚拟机名称都无法指向 `.templates` 中的内容，因此 `vm launch`、`clone`、`export`、`rename` 和 `delete` 不会意外选中模板。
 
 ### 使用模板的虚拟机
 
-从模板克隆的虚拟机会在 `TemplateSource.plist` 中记录该模板。对它执行 `vm clone` 会保留该记录（副本同样共享模板的块），`vm export` 则不包含它（导入的虚拟机不共享任何内容）。该记录还注明了模板的构建，因此用相同键删除并重新构建的模板不会把从旧模板克隆出的虚拟机计算在内，因为它们不共享新模板的任何块。
+从模板克隆的虚拟机会在 `TemplateSource.plist` 中记录该模板。对它执行 `vm clone` 会保留该记录（副本同样共享模板的块），`vm export` 则不包含它（导入的虚拟机不共享任何内容）。用相同键删除并重新构建的模板不会把从旧模板克隆出的虚拟机计算在内。
 
 `vm template list` 和 `show` 会列出使用每个模板的虚拟机及其磁盘占用，`vm info` 会显示虚拟机所用的模板。当 `vm delete` 删除了从某个仍存在的模板克隆出的最后一台虚拟机时，会给出提示，但绝不会删除模板本身：
 
@@ -175,7 +170,7 @@ note: template 3f2a91c0d4e7 (~17.40 GB) is no longer used by any machine; remove
 
 `vm template delete <id>` 删除模板；从它克隆出的虚拟机仍可正常使用。它们与模板仍共享的块只有在这些虚拟机改动它们或被删除时才会释放，因此只要克隆还在，删除模板释放的空间就小于模板的大小。
 
-它打印的提示会说明属于哪种情况：要么列出使用该模板的虚拟机（它们共享的块在被改动或虚拟机被删除前一直占用），要么说明当前没有虚拟机使用它，因此删除会释放其块。模板存在期间创建的本地时间机器快照可能会保留这些块，直到快照过期。`--json` 配合 `--force` 会打印同样的信息。
+它打印的提示会说明属于哪种情况，`--json` 配合 `--force` 会打印同样的信息。模板存在期间创建的本地时间机器快照可能会保留这些块，直到快照过期。
 
 模板会占用磁盘空间，尽管 `vm list` 不显示它们。请查看 `~/.vphone/machines/.templates`，并注意 `du` 会把模板及其每个克隆都按完整大小计算。
 

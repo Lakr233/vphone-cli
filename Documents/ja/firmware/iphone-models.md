@@ -24,7 +24,7 @@ vphone-cli vm create iphone17pro \
 
 iPhone の各モデルにはそれぞれ専用の IPSW があるため、ソースを明示する場合は `--device` は不要です。
 
-リリースを探すには `fw catalog` を実行します。iPhone 13、16、17 の各モデルの 26.0〜27.0.1 のリリース（iPhone 17e は 26.3.1 から）と iPhone 18 Pro の 27.0.1 が、同じリリースの iPhone17,3 が使う cloudOS とともに表示されます。1 つのモデルのリリースを表示するには：
+リリースを探すには `fw catalog` を実行します。すべてのモデルのリリースが、それぞれに推奨の cloudOS とともに表示されます。1 つのモデルだけを表示するには：
 
 ```sh
 vphone-cli fw catalog --device iPhone18,1
@@ -46,17 +46,16 @@ vphone-cli fw catalog --device iPhone18,1
 | `iPhone18,2` | iPhone 17 Pro Max | V54AP | 1320x2868 @ 460 ppi | 440x956 |
 | `iPhone18,5` | iPhone 17e | V159AP | 1170x2532 @ 460 ppi | 390x844 |
 | `iPhone19,2` | iPhone 18 Pro | V63AP | 1206x2622 @ 460 ppi | 402x874 |
+| `iPhone19,4` | iPhone Duo（外側ディスプレイ） | V68AP | 1398x2034 @ 460 ppi | 466x678 |
 
-iPhone17,3 を含むすべてのモデルが、パネルとアイデンティティを自身のデバイスツリーから取得します。新しく作成した iPhone17,3 マシンは iPhone 16 本来の 1179x2556 パネルを使います。以前の VPhone.bundle で作成したマシンは、構成に記録された 1290x2796 パネルのままです。
-
-iPhone 17 Pro、17 Pro Max、18 Pro には起動検証の記録があります。[互換性](compatibility.md)の「その他の iPhone モデル」をご覧ください。iPhone 17 Pro と 17 Pro Max は iOS 27 でパッチが必要で、その内容も同じ箇所に記載されています。
+iPhone17,3 を含むすべてのモデルが、パネルとアイデンティティを自身のデバイスツリーから取得します。iPhone19,4 は 3.4.0 で、iPhone17,2 は 3.3.3 で実行済みです。iPhone 17 Pro、17 Pro Max、18 Pro を最後に確認したのは 2.x です。[互換性](compatibility.md#その他の-iphone-モデル)をご覧ください。iPhone 17 Pro と 17 Pro Max が iOS 27 で必要とするパッチも、そこで説明しています。
 
 > [!WARNING]
-> iPhone19,2 は ARM64E_X1 を使います。X1 にネイティブ対応していないホストでは、standard プリセットがサポートされていない命令を置き換えるため、PC に結び付いたポインタ認証が弱まります。
+> iPhone19 モデルは ARM64E_X1 を使います。X1 にネイティブ対応していないホストでは、standard プリセットがサポートされていない命令を置き換えるため、PC に結び付いたポインタ認証が弱まります。
 
 ## 別の iPhone で変わること
 
-[iPadOS ゲスト](ipados.md)の「iPad で変わること」に記載された内容がすべて当てはまりますが、違いが 2 つあります。
+[iPad で変わること](ipados.md#ipad-で変わること)に記載された内容がすべて当てはまりますが、違いが 2 つあります。
 
 - ボードの `/product` の値が同じ方法で vphone600 のプレースホルダを置き換えますが、iPhone のボードでは iPhone 固有のプロパティが残ります。Dynamic Island、簡易アクセス、OLED、音量ボタンの配置、CarPlay、Apple Watch のペアリングは、削除されずにボードから取得されます。パッチ ID は `devicetree-cfw-ipad_*` のままです。これらは iPhone で使われるようになる前に名付けられました。
 - LLB にディスプレイスケールのパッチは適用されません。`vphone-hv` が `screenConfig` からモデル本来のスケールである 3x を書き込みます。

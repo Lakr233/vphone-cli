@@ -4,13 +4,7 @@
 
 ## ビルドと検証
 
-```sh
-xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
-  -configuration Debug -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath .build/XcodeBundle build
-```
-
-`VPhone` スキームが `VPhone.bundle` を生成し、ビルドの一部として `ValidateBundle.sh` がそれをチェックします。
+`VPhone` スキームが `VPhone.bundle` を生成し、ビルドの一部として `ValidateBundle.sh` がそれをチェックします。コマンドは [VPhone.bundle のビルドをテストする](core-bundles.md#vphonebundle-のビルドをテストする)をご覧ください。
 
 ## 組み込み方
 
@@ -54,7 +48,7 @@ Launchpad は、自身の `Contents/MacOS` に含まれる `vphone-launchpad-lau
 
 ## バージョンの互換性
 
-Launchpad は、自身と同じシリーズ（バージョンの最初の 2 つの数字）のバンドルだけを受け入れます。`VPhoneLaunchpadNames.isCompatibleBundleVersion`（[`VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift`](../../../VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift) 内）が、バンドルのバージョンを Launchpad 自身のバージョンと比較します。これとは別の最小バージョンはありません。Launchpad 3.0.y はどのバンドル 3.0.x も受け入れ、2.x と 3.1 以降を拒否します。同じシリーズ内のパッチリリースは、どちらの方向にも互換性を保ちます。Launchpad がバンドルに依存している部分（`vphone-cli` の引数や出力、バンドルのレイアウトやレシート）を変更するには新しいマイナーバージョンが必要で、それが新しいシリーズの始まりになります。
+Launchpad は、自身と同じシリーズ（バージョンの最初の 2 つの数字）のバンドルだけを受け入れます。`VPhoneLaunchpadNames.isCompatibleBundleVersion`（[`VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift`](../../../VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift) 内）が、バンドルのバージョンを Launchpad 自身のバージョンと比較します。これとは別の最小バージョンはありません。Launchpad 3.4.y はどのバンドル 3.4.x も受け入れ、それ以外のシリーズをすべて拒否します。同じシリーズ内のパッチリリースは、どちらの方向にも互換性を保ちます。Launchpad がバンドルに依存している部分（`vphone-cli` の引数や出力、バンドルのレイアウトやレシート）を変更するには新しいマイナーバージョンが必要で、それが新しいシリーズの始まりになります。
 
 ## 関連項目
 

@@ -1,17 +1,16 @@
 # 概要
 
-vphone-cli は Apple Silicon Mac で仮想 iPhone を実行します。このページでは、vphone-cli でできること、Mac に必要なもの、各プログラムの役割を説明します。
+vphone-cli は、セキュリティ研究、リバースエンジニアリング、デバッグのために、Apple Silicon Mac で仮想 iPhone を実行します。このページでは、vphone-cli でできること、Mac に必要なもの、各プログラムの役割を説明します。
 
 > [!WARNING]
 > 本プロジェクトは、暗号資産やトークンを発行したことも、その発行を許可したこともありません。また、暗号資産による支払いや寄付は受け付けていません。本プロジェクトの名をかたって発行・宣伝されるものや、本プロジェクトとの関係をうたう暗号資産・トークンは、すべて詐欺です。
 
 ![macOS 上で動作する仮想 iPhone](../../demo.jpeg)
 
-vphone-cli はセキュリティ研究、リバースエンジニアリング、デバッグ向けに Apple Silicon Mac 上で iOS と cloudOS を実行します。[`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md)（`vphone-hv`）により、Apple 公開の `Hypervisor.framework` 上で **システム整合性保護（SIP）が完全に有効（`csrutil status: enabled`）な状態**で直接動作します。
-
 ## 機能
 
 - **グラフィカルウィンドウ：** Mac 上で仮想 iPhone の画面を操作し、アプリとファイルを閲覧し、スクリーンショットの撮影や画面収録ができます。
+- **Xcode と Finder：** 実行中の仮想マシンを、ケーブルでつないだ iPhone のように USB で Mac に接続できます。[USB 接続](../launchpad/usb-connection.md)をご覧ください。
 - **カスタムファームウェア：** システムにはあらかじめパッチが適用されており、[パッケージ環境](../machines/package-environment.md)をインストールできます。
 - **バックアップと複製：** 仮想マシンの書き出し、読み込み、複製ができます。
 - **自動化 API：** 任意で有効にできる、ローカルの HTTP と WebSocket のインターフェースです。[自動化 API](../machines/automation-api.md) をご覧ください。
@@ -22,13 +21,13 @@ vphone-cli はセキュリティ研究、リバースエンジニアリング、
 - macOS 15.2 以降が動作する物理 Apple Silicon Mac。macOS の仮想マシン上では動作しません。
 - 空きディスク容量。仮想マシンごとに標準で 64 GB の仮想ディスクを使い、ファームウェアにも別途容量が必要です。
 - ネットワーク接続。システムの復元時に署名チケットをオンラインで取得します。
-- ホストのセキュリティ設定の変更は不要です。SIP は完全に有効なままで、macOS 復旧での手順も必要ありません。詳しくは[ホストの設定](host-setup.md)をご覧ください。
+- ホストのセキュリティ設定の変更は不要です。システム整合性保護（SIP）は完全に有効なままで、macOS 復旧での手順も必要ありません。詳しくは[ホストの設定](host-setup.md)をご覧ください。
 
 ## 4 つのプログラム
 
 | プログラム | 役割 |
 | --- | --- |
-| `vphone-hv` | 仮想マシンとウィンドウのプロセスです。`com.apple.security.hypervisor` エンタイトルメントだけで、Apple 公開の `Hypervisor.framework` 上でゲストを実行します（`VPhoneHypervisor`。単体でもビルドできます）。 |
+| `vphone-hv` | 仮想マシンとウィンドウのプロセスです。Apple 公開の `Hypervisor.framework` 上でゲストを実行します。ソースは [`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md) です。 |
 | `vphone-launchpad` | `VPhone.bundle` のダウンロードとインストール、マシン管理を行う Mac アプリです。別途配布されます。 |
 | `vphone-cli` | ファームウェアの準備、パッチの適用、システムの復元、仮想マシンの管理を行います。 |
 | `vphoned` | 仮想マシン内の制御サービスです。ウィンドウの機能と API はこれを通じて動作します。 |

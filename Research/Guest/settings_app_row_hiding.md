@@ -1,8 +1,8 @@
+# Hiding rows in Settings.app with a userland hook
+
 ## Current verified state — 2026-10-07
 
 All five requested rows are hidden on panetest and passed rollback/reapply/full-reboot checks. Indexing is excluded. Both Preferences and Software Update cache patch implementations are now in the installer catalogue, standard-blocked and reversible. 52 tests and the complete CLI build pass. No new Bundle was published. See [final report](2026-10-07_reverse-settings-rows-report.md). Older sections below record superseded experiments and blockers.
-
-# Hiding rows in Settings.app with a userland hook
 
 Goal: on a research guest, hide the sign-in / suggestion / update surfaces that
 remain in Settings — the "Apple Account — Sign in…" banner, the CoreFollowUp

@@ -18,8 +18,6 @@ The guest shows the VM's name as its device name. While it is [attached to your 
 
 `vphone-hv` hands the name to the guest each time it connects to vphoned, a few seconds into every boot, and the guest keeps it for the next boot. The guest's own name stays in its preferences, untouched.
 
-An existing machine moved to a bundle with this feature receives the guest library with its environment update and uses it from the boot after that.
-
 For the implementation, see [`Research/Guest/device_name_pinning.md`](../../../Research/Guest/device_name_pinning.md).
 
 ## Clock and time zone

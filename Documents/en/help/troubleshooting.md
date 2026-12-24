@@ -24,7 +24,7 @@ Add `--detach` to get your terminal back once vphoned answers; the VM's output g
 
 ## Stuck at "Press home to continue"
 
-Click the Home button in the VM window's title bar. The current JB workflow does not install a VNC server.
+Click the Home button in the VM window's title bar.
 
 ## App exits with `EXC_GUARD` / `GUARD_TYPE_MACH_PORT`
 
@@ -32,7 +32,7 @@ The kernel patch `kernel-boot-thread_guard_violation` stops fatal Mach port guar
 
 ## The VM window stays black on iOS 27.3
 
-`VPhone.bundle` 3.2.2 and earlier cannot show iOS 27.3 on cloudOS 27.2, the default pairing. The guest runs, and its screenshots show the picture. Version 3.3.0 fixes this. An existing machine keeps its data and does not have to be created again. The update takes about 30 seconds and needs 10 GB of free disk space.
+A machine whose guest environment is from `VPhone.bundle` 3.2.2 or earlier cannot show iOS 27.3 on cloudOS 27.2. The guest runs, and its screenshots show the picture. Update the guest environment with 3.3.0 or newer. The machine keeps its data. The update needs 10 GB of free disk space.
 
 In Launchpad, [move the machine to the new version](../get-started/downloads.md#move-your-machines-to-a-new-series) with **Update guest environment** on. If the machine already runs with it, stop the machine and choose **Update Guest Environment** in its menu.
 
@@ -46,7 +46,7 @@ vphone-cli vm launch myphone
 
 ## The Mac's keyboard does nothing in the guest
 
-`VPhone.bundle` 3.0 to 3.2.2 lost every key. Update an existing machine to 3.3.0 as described above. If the keyboard still does nothing, check that **Device > Input > Use Hardware Keyboard** is on.
+Check that **Device > Input > Use Hardware Keyboard** is on. `VPhone.bundle` 3.0 to 3.2.2 lost every key; if the machine comes from one of them, update it as described above.
 
 ## Restore or first boot fails
 
@@ -82,15 +82,6 @@ Have `vphone-hv` hold the tunnel open while the guest runs:
   This applies from the next start. `vm info` shows the setting as `developer tunnel`.
 
 Once vphoned answers, `vphone-hv` runs `/usr/bin/devicectl` against the guest and starts it again whenever it exits. On a Mac without `/usr/bin/devicectl`, the VM log shows one `[developer-tunnel]` line and the tunnel is not held.
-
-A bundle without this setting can hold the tunnel from Terminal instead. Take the guest's UDID from `vphone-cli vm info <name>` and leave the command running:
-
-```sh
-/usr/bin/devicectl device notification observe --device <UDID> \
-  --name com.vphone.keepalive --session-timeout 3500 --timeout 3600
-```
-
-`--session-timeout` must be less than `--timeout`. The command exits after an hour; run it again then.
 
 For a minute or so after the tunnel comes up, `xctrace record --attach` can fail with `Cannot find process matching name` or `Cannot find process for provided pid`. Wait, then try again.
 

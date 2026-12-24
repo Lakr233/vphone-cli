@@ -12,7 +12,7 @@
 
 在 `nat` 和 `tunnel` 模式下，客户机的网卡在 `vphone-hv` 内部实现，客户机的连接像其他 App 的连接一样遵循 Mac 的路由表，因此 Mac 上的 VPN 或代理 App 会承载它们。见[工作原理](tunnel.md#工作原理)。
 
-网络模式保存在虚拟机的 `config.plist` 中，在虚拟机启动时读取，因此更改会在下次启动时生效。在 2.x 中设为 `bridged` 的虚拟机会以 `nat` 启动，它的固定地址会被丢弃，因为那是局域网中的地址；如有需要，请用 `vm config --ip` 重新设置一个。
+更改网络模式后，会在虚拟机下次启动时生效。
 
 ## 选择模式
 
@@ -71,6 +71,7 @@ vphone-cli vm network Clementine --reset-conditioner
 
 ## 另请参阅
 
+- [可选的客户机 SOCKS5 服务器](../../../Addons/SOCKS5/README.md)：通过 NAT 客户机建立 TCP 连接和收发 UDP 数据报
 - [隧道模式](tunnel.md)：让客户机连接经过 SOCKS5 代理
 - [MAC 与 IP 地址](addresses.md)：保存的 MAC 地址和固定地址
 - [端口转发](port-forwarding.md)：把 Mac 上的端口转发到客户机

@@ -18,8 +18,6 @@ vphone-cli vm rename myphone <new-name>
 
 每次启动几秒后，`vphone-hv` 连接到 vphoned 时都会把名称传给客户机，客户机会保留这个名称供下次启动使用。客户机自己的名称仍保存在其偏好设置中，不会被改动。
 
-现有虚拟机迁移到带有此功能的 bundle 后，会在环境更新时获得新的客户机库，并从之后的那次启动开始使用。
-
 实现细节见 [`Research/Guest/device_name_pinning.md`](../../../Research/Guest/device_name_pinning.md)。
 
 ## 时钟与时区

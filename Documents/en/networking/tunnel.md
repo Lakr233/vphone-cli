@@ -1,6 +1,6 @@
 # Tunnel mode
 
-Use `tunnel` mode to send the guest's connections through a SOCKS5 proxy, so a tool on the Mac can observe or filter them. Otherwise it works like `nat`: both run the guest's network inside `vphone-hv`, so in either mode the guest's traffic follows a VPN or proxy app on the Mac. The sections on what the guest sees, the limits and how it works apply to `nat` as well.
+Use `tunnel` mode to send the guest's connections through a SOCKS5 proxy, so a tool on the Mac can observe or filter them. Otherwise it works like `nat`: the sections on what the guest sees, the limits and how it works apply to both.
 
 ## Turn it on
 
@@ -48,7 +48,7 @@ In a proxy app the guest shows up as its own client, named after the machine, an
 
 ## Intercept guest TCP through a SOCKS5 proxy
 
-Tunnel mode can also send the guest's TCP through a SOCKS5 proxy, so a tool on the Mac can observe or filter the guest's connections. Stop the machine, then:
+Stop the machine, then:
 
 ```sh
 vphone-cli vm config <name> --intercept socks5://host:1080
@@ -74,23 +74,19 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --int
 
 Both flags require `--intercept` in `tunnel` mode. Each guest UDP flow costs one proxy association. Interception fails closed: if the proxy refuses or cannot be reached for an association, the datagram is dropped and is never sent through a direct socket. `vphone-cli vm info <name>` shows `udp` and `dns <ip>` when active. Turn them off with `--no-intercept-udp` and `--no-intercept-dns`; `--no-intercept` also clears both.
 
-vphone 2.x releases before 2.17.2 ignore `intercept` and drop it from the VM manifest when they save; do not open an intercepted machine with one.
-
 ### Credentials
 
-A proxy that needs a username and password takes them in the URL. Do not put a literal password on the command line: it is visible to `ps` and saved in your shell history, and it is stored in plaintext in the VM manifest on disk. Read it from the environment instead, with a single-quoted `${env:NAME}` token that `vphone-cli` resolves at each VM start:
+A proxy that needs a username and password takes them in the URL. Do not put a literal password on the command line: it is visible to `ps` and saved in your shell history, and it is stored in plaintext in the VM manifest on disk. Read it from the environment instead, with a `${env:NAME}` token that `vphone-cli` resolves at each VM start. The single quotes keep the shell from expanding it:
 
 ```sh
 vphone-cli vm config <name> --intercept 'socks5://user:${env:PROXY_PASS}@host:1080'
 ```
 
-`vm config` only stores the token. The variable is read from the environment of the process that starts the VM, so set it on `vm launch`, not on `vm config`. Fill it from the keychain rather than typing the password, which would put it in your shell history:
+The variable is read from the environment of the process that starts the VM, so set it on `vm launch`, not on `vm config`. Fill it from the keychain rather than typing the password, which would put it in your shell history:
 
 ```sh
 PROXY_PASS="$(security find-generic-password -s <item> -w)" vphone-cli vm launch <name>
 ```
-
-The single quotes keep the shell from expanding the token, so the password stays out of the command line and out of the manifest.
 
 A VM started from Launchpad gets Launchpad's environment, which does not have the variable. The token is then undefined, the intercept fails closed, and guest TCP is reset until you start the VM from a process that has the variable.
 

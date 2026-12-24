@@ -8,13 +8,29 @@ const sidebars = JSON.parse(fs.readFileSync(path.join(docs, 'sidebars.json'), 'u
 
 // Site chrome per language. The manual is translated; the research notes are English only.
 const languages = [
-  { lang: 'en', label: 'English', prefix: '', manual: 'Manual', research: 'Research', downloads: 'Downloads', tagline: 'Run a virtual iPhone on an Apple Silicon Mac.' },
-  { lang: 'zh', label: '简体中文', prefix: '/zh', manual: '手册', research: '研究笔记', downloads: '下载', tagline: '在 Apple Silicon Mac 上运行虚拟 iPhone。' },
-  { lang: 'ja', label: '日本語', prefix: '/ja', manual: 'マニュアル', research: '研究ノート', downloads: 'ダウンロード', tagline: 'Apple Silicon Mac で仮想 iPhone を動かします。' },
-  { lang: 'ko', label: '한국어', prefix: '/ko', manual: '매뉴얼', research: '연구 노트', downloads: '다운로드', tagline: 'Apple Silicon Mac에서 가상 iPhone을 실행합니다.' },
+  { lang: 'en', label: 'English', prefix: '', manual: 'Manual', research: 'Research', downloads: 'Downloads', projects: 'Other Projects', idroid: 'iOS on Android', carryseed: 'Another way on the Mac', tagline: 'Run a virtual iPhone on an Apple Silicon Mac.' },
+  { lang: 'zh', label: '简体中文', prefix: '/zh', manual: '手册', research: '研究笔记', downloads: '下载', projects: '其他项目', idroid: '在 Android 上运行 iOS', carryseed: 'Mac 上的另一种方式', tagline: '在 Apple Silicon Mac 上运行虚拟 iPhone。' },
+  { lang: 'ja', label: '日本語', prefix: '/ja', manual: 'マニュアル', research: '研究ノート', downloads: 'ダウンロード', projects: 'ほかのプロジェクト', idroid: 'Android で iOS を', carryseed: 'Mac でのもうひとつの方法', tagline: 'Apple Silicon Mac で仮想 iPhone を動かします。' },
+  { lang: 'ko', label: '한국어', prefix: '/ko', manual: '매뉴얼', research: '연구 노트', downloads: '다운로드', projects: '다른 프로젝트', idroid: 'Android에서 iOS를', carryseed: 'Mac에서의 또 다른 방법', tagline: 'Apple Silicon Mac에서 가상 iPhone을 실행합니다.' },
 ];
 
-const manualSections = '^/(?:zh/|ja/|ko/)?(?:get-started|machines|firmware|storage|networking|launchpad|help)/';
+const manualSections = '^/(?:zh/|ja/|ko/)?(?:get-started|machines|firmware|storage|networking|launchpad|help|legacy)/';
+
+// The first visit goes to the browser's language, as Rspress does by itself, but
+// not from the research notes: they have no translation to go to.
+const firstVisitRedirect = `{
+  const base = '/vphone-cli', path = location.pathname.slice(base.length), key = 'rspress-visited'
+  if (!/bot|spider|crawl|lighthouse/i.test(navigator.userAgent) && !path.startsWith('/research') && !localStorage.getItem(key)) {
+    localStorage.setItem(key, '1')
+    const translated = ['zh', 'ja', 'ko'], wanted = navigator.language.split('-')[0]
+    const current = translated.includes(path.split('/')[1]) ? path.split('/')[1] : ''
+    const target = translated.includes(wanted) ? wanted : ''
+    if (target !== current) {
+      const page = current ? path.slice(current.length + 1) : path
+      location.replace(base + (target ? '/' + target : '') + page + location.search + location.hash)
+    }
+  }
+}`;
 
 export default defineConfig({
   root: docs,
@@ -26,7 +42,9 @@ export default defineConfig({
   locales: languages.map(({ lang, label, tagline }) => ({ lang, label, title: 'vphone', description: tagline })),
   globalStyles: path.join(__dirname, 'theme/index.css'),
   globalUIComponents: [path.join(__dirname, 'theme/ResearchLanguageLinks.tsx')],
+  head: [`<script>${firstVisitRedirect}</script>`],
   route: {
+    localeRedirect: 'never',
     exclude: ['sidebars.json'],
   },
   markdown: {
@@ -37,7 +55,7 @@ export default defineConfig({
     enableContentAnimation: false,
     socialLinks: [{ icon: 'github', mode: 'link', content: 'https://github.com/Lakr233/vphone-cli' }],
     footer: { message: 'vphone-cli · MIT License' },
-    locales: languages.map(({ lang, label, prefix, manual, research, downloads, tagline }) => ({
+    locales: languages.map(({ lang, label, prefix, manual, research, downloads, projects, idroid, carryseed, tagline }) => ({
       lang,
       label,
       title: 'vphone',
@@ -47,6 +65,13 @@ export default defineConfig({
         { text: downloads, link: `${prefix}/get-started/downloads` },
         // Rspress prefixes links in a translated locale; the research notes are English only.
         { text: research, link: prefix ? 'https://lakr233.github.io/vphone-cli/research/' : '/research/', activeMatch: '^/research/' },
+        {
+          text: projects,
+          items: [
+            { text: `iDroid: ${idroid}`, link: lang === 'zh' ? 'https://idroid.run/zh/' : 'https://idroid.run/' },
+            { text: `Carryseed: ${carryseed}`, link: 'https://carryseed.com/' },
+          ],
+        },
       ],
       sidebar: prefix ? { [`${prefix}/`]: sidebars[lang] } : { '/': sidebars.en, '/research/': sidebars.research },
     })),

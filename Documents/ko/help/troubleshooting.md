@@ -24,7 +24,7 @@ vphone-cli vm launch <name>
 
 ## "Press home to continue"에서 멈춤
 
-가상 머신 창의 제목 막대에 있는 홈 버튼을 클릭하세요. 현재 JB 작업 흐름은 VNC 서버를 설치하지 않습니다.
+가상 머신 창의 제목 막대에 있는 홈 버튼을 클릭하세요.
 
 ## 앱이 `EXC_GUARD` / `GUARD_TYPE_MACH_PORT`로 종료됨
 
@@ -32,7 +32,7 @@ vphone-cli vm launch <name>
 
 ## iOS 27.3에서 가상 머신 창이 계속 검게 보임
 
-`VPhone.bundle` 3.2.2 이하는 기본 조합인 cloudOS 27.2에서 iOS 27.3을 표시하지 못합니다. 게스트는 실행 중이며 게스트의 스크린샷에는 화면이 나타납니다. 3.3.0에서 수정되었습니다. 기존 머신은 데이터를 그대로 유지하며 다시 만들 필요가 없습니다. 업데이트에는 약 30초가 걸리고 디스크 여유 공간 10GB가 필요합니다.
+게스트 환경이 `VPhone.bundle` 3.2.2 이하의 것인 머신은 cloudOS 27.2에서 iOS 27.3을 표시하지 못합니다. 게스트는 실행 중이며 게스트의 스크린샷에는 화면이 나타납니다. 3.3.0 이상으로 게스트 환경을 업데이트하세요. 머신의 데이터는 유지됩니다. 업데이트에는 디스크 여유 공간 10GB가 필요합니다.
 
 Launchpad에서는 **Update guest environment**(게스트 환경 업데이트)를 켠 상태로 [머신을 새 버전으로 옮기세요](../get-started/downloads.md#머신을-새-시리즈로-옮기기). 머신이 이미 새 버전을 사용 중이면 머신을 정지하고 메뉴에서 **Update Guest Environment**(게스트 환경 업데이트)를 선택하세요.
 
@@ -46,7 +46,7 @@ vphone-cli vm launch myphone
 
 ## Mac의 키보드가 게스트에서 반응하지 않음
 
-`VPhone.bundle` 3.0부터 3.2.2까지는 모든 키 입력이 사라졌습니다. 위의 방법으로 기존 머신을 3.3.0으로 업데이트하세요. 그래도 반응이 없으면 **기기 > 입력 > 하드웨어 키보드 사용**이 켜져 있는지 확인하세요.
+**기기 > 입력 > 하드웨어 키보드 사용**이 켜져 있는지 확인하세요. `VPhone.bundle` 3.0부터 3.2.2까지는 모든 키 입력이 사라졌습니다. 머신이 그중 한 버전에서 온 것이라면 위의 방법으로 업데이트하세요.
 
 ## 복원 또는 첫 부팅 실패
 
@@ -82,15 +82,6 @@ CoreDevice는 게스트를 유선 기기로 페어링하지만, 어떤 프로그
   다음 시작부터 적용됩니다. `vm info`는 이 설정을 `developer tunnel`로 표시합니다.
 
 vphoned가 응답하면 `vphone-hv`가 게스트를 대상으로 `/usr/bin/devicectl`을 실행하고, 종료될 때마다 다시 시작합니다. `/usr/bin/devicectl`이 없는 Mac에서는 가상 머신 로그에 `[developer-tunnel]` 줄이 한 번 표시되고 터널은 유지되지 않습니다.
-
-이 설정이 없는 bundle에서는 대신 터미널에서 터널을 유지할 수 있습니다. `vphone-cli vm info <name>`에서 게스트의 UDID를 확인한 뒤 다음 명령을 계속 실행해 두세요.
-
-```sh
-/usr/bin/devicectl device notification observe --device <UDID> \
-  --name com.vphone.keepalive --session-timeout 3500 --timeout 3600
-```
-
-`--session-timeout`은 `--timeout`보다 작아야 합니다. 명령은 한 시간 후 종료되므로 그때 다시 실행하세요.
 
 터널이 연결된 뒤 1분 정도는 `xctrace record --attach`가 `Cannot find process matching name` 또는 `Cannot find process for provided pid`로 실패할 수 있습니다. 잠시 기다린 뒤 다시 시도하세요.
 

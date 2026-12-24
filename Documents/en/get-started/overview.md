@@ -1,17 +1,16 @@
 # Overview
 
-vphone-cli runs a virtual iPhone on an Apple Silicon Mac. Read this page to learn what it does, what your Mac needs, and which program does what.
+vphone-cli runs a virtual iPhone on an Apple Silicon Mac, for security research, reverse engineering, and debugging. Read this page to learn what it does, what your Mac needs, and which program does what.
 
 > [!WARNING]
 > This project has never issued or authorized any cryptocurrency or token, and does not accept cryptocurrency payments or donations. Any cryptocurrency or token issued or promoted in this project's name, or claiming any affiliation with it, is a scam.
 
 ![Virtual iPhone running on macOS](../../demo.jpeg)
 
-vphone-cli runs iOS and cloudOS on Apple Silicon Macs for security research, reverse engineering, and debugging. With [`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md) (`vphone-hv`), it runs directly on Apple's public `Hypervisor.framework` under **Full System Integrity Protection (`csrutil status: enabled`)**.
-
 ## Features
 
 - **Graphical window:** Use the virtual iPhone's screen on your Mac, browse apps and files, and take screenshots and screen recordings.
+- **Xcode and Finder:** Connect a running VM to your Mac over USB, like an iPhone on a cable. See [USB Connection](../launchpad/usb-connection.md).
 - **Custom firmware:** The system comes pre-patched, and you can install a [package environment](../machines/package-environment.md).
 - **Backup and cloning:** Export, import, and clone VMs.
 - **Automation API:** An optional local HTTP and WebSocket interface. See [Automation API](../machines/automation-api.md).
@@ -22,13 +21,13 @@ vphone-cli runs iOS and cloudOS on Apple Silicon Macs for security research, rev
 - A physical Apple Silicon Mac running macOS 15.2 or newer. It does not work in a macOS VM.
 - Free disk space. Each VM has a 64 GB virtual disk by default, and firmware takes more.
 - A network connection. Restoring the system fetches signing tickets online.
-- No host security changes. SIP stays fully enabled, with no macOS Recovery step. See [Host Setup](host-setup.md).
+- No host security changes. System Integrity Protection (SIP) stays fully enabled, with no macOS Recovery step. See [Host Setup](host-setup.md).
 
 ## The four programs
 
 | Program | What it does |
 | --- | --- |
-| `vphone-hv` | The VM and window process. It runs the guest on Apple's public `Hypervisor.framework` with only the `com.apple.security.hypervisor` entitlement (`VPhoneHypervisor`, also buildable on its own). |
+| `vphone-hv` | The VM and window process. It runs the guest on Apple's public `Hypervisor.framework`. Its source is [`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md). |
 | `vphone-launchpad` | A Mac app that downloads and installs `VPhone.bundle` and manages machines. Released separately. |
 | `vphone-cli` | Prepares firmware, patches it, restores the system, and manages VMs. |
 | `vphoned` | The control service inside the VM. The window's features and the API work through it. |

@@ -1,83 +1,285 @@
-/* Minimal theme: neutral grays, system type, one accent, flat surfaces. */
+/* Layers of neutral gray, system type, hairlines, small corners, no shadows. Colour is left to
+   pictures, code and callouts. */
 
 :root {
-  --rp-c-brand: #2f7d4f;
-  --rp-c-brand-light: #3b9461;
-  --rp-c-brand-lighter: #4aa972;
-  --rp-c-brand-dark: #276a43;
-  --rp-c-brand-darker: #1f5536;
-  --rp-c-brand-rgb: 47, 125, 79;
-  --rp-c-brand-tint: rgba(47, 125, 79, 0.1);
+  --rp-c-brand: #1c1c1c;
+  --rp-c-brand-light: #2b2b2b;
+  --rp-c-brand-lighter: #555;
+  --rp-c-brand-dark: #1c1c1c;
+  --rp-c-brand-darker: #1c1c1c;
+  --rp-c-brand-rgb: 0, 0, 0;
+  --rp-c-brand-tint: rgba(0, 0, 0, 0.07);
+  --rp-c-link: #1c1c1c;
+
+  --rp-c-bg: #f6f6f6;
+  --rp-c-bg-soft: #eeeeee;
+  --rp-c-bg-mute: #e5e5e5;
+  --rp-c-text-0: #1c1c1c;
+  --rp-c-text-1: #262626;
+  --rp-c-text-2: #5a5a5a;
+  --rp-c-text-3: #6e6e6e;
+  --rp-c-divider: #b8b8b8;
+  --rp-c-divider-light: #d8d8d8;
+  --rp-c-text-code: #262626;
+  --rp-c-text-code-bg: #e5e5e5;
+  --rp-c-text-code-border: transparent;
+  --rp-code-block-bg: #eeeeee;
+  --rp-code-title-bg: #e5e5e5;
+
+  --rp-radius: 6px;
+  --rp-radius-small: 4px;
+  --rp-radius-large: 8px;
 
   --rp-font-family-base: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'PingFang SC',
     'Hiragino Sans', 'Apple SD Gothic Neo', sans-serif;
   --rp-font-family-mono: 'SF Mono', ui-monospace, Menlo, monospace;
 }
 
-.dark {
-  --rp-c-brand: #5fbf86;
-  --rp-c-brand-light: #74cc97;
-  --rp-c-brand-lighter: #8ad6a8;
-  --rp-c-brand-dark: #4fa874;
-  --rp-c-brand-darker: #418d61;
-  --rp-c-brand-rgb: 95, 191, 134;
-  --rp-c-brand-tint: rgba(95, 191, 134, 0.12);
-
-  --rp-c-bg: #161616;
-  --rp-c-bg-soft: #1c1c1c;
-  --rp-c-bg-mute: #222222;
+:root:lang(ja) {
+  --rp-font-family-base: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', sans-serif;
 }
 
-/* Flat: no shadows, hairline borders. */
+:root:lang(ko) {
+  --rp-font-family-base: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --rp-c-brand: #f0f0f0;
+  --rp-c-brand-light: #d9d9d9;
+  --rp-c-brand-lighter: #a8a8a8;
+  --rp-c-brand-dark: #f0f0f0;
+  --rp-c-brand-darker: #f0f0f0;
+  --rp-c-brand-rgb: 255, 255, 255;
+  --rp-c-brand-tint: rgba(255, 255, 255, 0.1);
+  --rp-c-link: #f0f0f0;
+
+  --rp-c-bg: #171717;
+  --rp-c-bg-soft: #1e1e1e;
+  --rp-c-bg-mute: #282828;
+  --rp-c-text-0: #f0f0f0;
+  --rp-c-text-1: #dedede;
+  --rp-c-text-2: #a3a3a3;
+  --rp-c-text-3: #8c8c8c;
+  --rp-c-divider: #4c4c4c;
+  --rp-c-divider-light: #323232;
+  --rp-c-text-code: #dedede;
+  --rp-c-text-code-bg: #2b2b2b;
+  --rp-code-block-bg: #1e1e1e;
+  --rp-code-title-bg: #282828;
+}
+
 * {
   box-shadow: none !important;
 }
 
-/* Home: type only, no gradients or decoration. */
-.rp-home-background {
+::selection {
+  background: var(--rp-c-text-0);
+  color: var(--rp-c-bg);
+}
+
+/* Keyboard focus: a thin gray line close to the text, never the browser's blue box. */
+:focus-visible {
+  outline: 1px solid var(--rp-c-text-3) !important;
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+:is(input, h1, h2, h3, h4, main, [tabindex='-1']):focus-visible,
+html .rp-nav-menu__item__container:focus-visible {
+  outline: none !important;
+}
+
+html .rp-nav-menu__item__container:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+
+/* The frame around a page: no rules between the parts, only space. */
+html .rp-nav {
+  border-bottom-color: transparent;
+}
+
+html .rp-nav__title__link {
+  font-size: 1rem;
+}
+
+html .rp-nav-menu__item__container {
+  font-weight: 400;
+}
+
+html .rp-nav-menu__divider {
+  display: none;
+}
+
+html .rp-search-button {
+  height: 34px;
+  border-color: transparent;
+  background: var(--rp-c-bg-mute);
+}
+
+html .rp-search-button:hover {
+  border-color: transparent;
+}
+
+html .rp-search-button__hotkey {
+  background: none;
+  padding: 0;
+}
+
+html .rp-doc-layout__sidebar {
+  border-right: 0;
+}
+
+/* Beside the page, the sidebar has no ground of its own, and its text starts below the site name. */
+@media (min-width: 769px) {
+  html .rp-nav {
+    padding-left: calc(var(--rp-sidebar-margin-left) + var(--rp-sidebar-padding) + 12px);
+  }
+}
+
+@media (max-width: 768px) {
+  html .rp-doc-layout__sidebar {
+    background: var(--rp-c-bg-soft);
+  }
+}
+
+/* Sidebar: a small gray name over a plain list. */
+html .rp-sidebar-item {
+  margin-top: 1px;
+  padding: 4px 12px !important;
+  border-radius: 4px;
+}
+
+html .rp-sidebar-item::before,
+html .rp-sidebar-item .rp-sidebar-item__left::before {
+  content: none !important;
+}
+
+html .rp-sidebar-item--active {
+  font-weight: 500;
+  color: var(--rp-c-text-0);
+}
+
+html .rp-sidebar-item[data-depth='0']:not(a) {
+  margin-top: 20px;
+  font-size: 13px;
+  color: var(--rp-c-text-3);
+  background: none;
+}
+
+html .rp-sidebar-item[data-depth='0']:not(a) .rp-sidebar-item__right {
+  opacity: 0.6;
+}
+
+html .rp-outline {
+  border-left: 0;
+}
+
+html .rp-outline__title {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--rp-c-text-3);
+}
+
+html .rp-outline__divider,
+html .rp-toc-item--active::before {
   display: none !important;
 }
 
-.rp-home-hero__title-brand {
-  background: none !important;
-  -webkit-text-fill-color: currentColor !important;
-  color: var(--rp-c-text-2) !important;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+html .rp-toc-item__text {
+  font-size: 13px;
 }
 
-.rp-home-hero__title,
-.rp-home-hero__subtitle {
-  letter-spacing: -0.03em;
+/* Callouts: a tint is enough. */
+html .rp-callout {
+  border: 0;
+  padding: 16px 20px 10px;
 }
 
-.rp-home-hero__tagline {
-  max-width: 34em;
-  margin-inline: auto;
-  color: var(--rp-c-text-2);
+html .rp-callout__title {
+  font-size: 14px;
 }
 
-.rp-button--brand {
-  background: var(--rp-c-brand) !important;
-  background-image: none !important;
-  border-color: var(--rp-c-brand) !important;
-  color: #fff !important;
+html .rp-callout__title::before {
+  content: none !important;
 }
 
-.dark .rp-button--brand {
-  color: #0f0f0f !important;
+/* Text of a page */
+html .rp-doc h1,
+html .rp-doc h2,
+html .rp-doc h3 {
+  letter-spacing: -0.02em;
 }
 
-/* Documentation text: comfortable measure, quiet tables. */
-.rspress-doc {
-  line-height: 1.7;
+html .rp-doc h1 {
+  line-height: 1.25;
 }
 
-.rspress-doc table {
-  font-size: 0.92em;
+html .rp-doc h2 {
+  font-size: 1.375rem !important;
 }
 
-.rspress-doc img {
-  border-radius: 8px;
-  border: 1px solid var(--rp-c-divider-light);
+html .rp-doc h2::before {
+  content: none !important;
+}
+
+html .rp-doc h3 {
+  font-size: 1.125rem !important;
+}
+
+html .rp-doc :is(p, li, td) a.rp-link {
+  font-weight: 400 !important;
+  text-decoration: underline;
+  text-decoration-color: var(--rp-c-text-3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+html .rp-doc :is(p, li, td) a.rp-link:hover {
+  text-decoration-color: currentColor;
+}
+
+html .rp-doc img {
+  border-radius: 4px;
+}
+
+@media (min-width: 1280px) {
+  html:root {
+    --rp-sidebar-width: 268px;
+    --rp-content-max-width: 900px;
+  }
+}
+
+/* An inline code span that wraps keeps its shape on every line. */
+html .rp-doc :not(pre) > code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+
+/* The last menu of the bar opens to the left, or it would widen the page. */
+html .rp-nav-menu__item:last-child > .rp-hover-group--center {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+html .rp-hover-group {
+  border-radius: 4px;
+}
+
+/* The pages of a split note stand in from the note they belong to. */
+html .rp-sidebar-item[data-depth='2'] {
+  padding-left: 24px !important;
+}
+
+html .rp-sidebar-item[data-depth='3'] {
+  padding-left: 36px !important;
+}
+
+/* Function names are longer than the sidebar is wide. */
+html .rp-sidebar-item__left {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

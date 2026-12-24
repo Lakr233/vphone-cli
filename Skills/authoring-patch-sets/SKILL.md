@@ -405,5 +405,6 @@ must keep producing what it produced before your change unless changing that was
 the point.
 
 Finally: **for any change applying new patches, update
-`Research/0_binary_patch_comparison.md`.** That is a standing rule in `AGENTS.md`,
+`Research/0_binary_patch_comparison.md`:** add a section to the page of its
+subject in `Research/0_binary_patch_comparison/`. That is a standing rule in `AGENTS.md`,
 and a new declaration with no research note is an incomplete change.

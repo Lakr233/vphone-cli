@@ -59,5 +59,5 @@ See [signed depth clipping](../../Research/Guest/gles_depth_clip.md).
 `make -C VPhoneGuestComponents test-gles-air` runs captured modules through the
 plugin and into host Metal, checking pixels, scope and idempotence. The retained
 [AIR tests](../Tests/GLESAIRTests.mm) record fixture origins and the coordinate
-oracle. See [OpenGL ES research](../../Research/Guest/gpu_acceleration.md#opengl-es)
+oracle. See [OpenGL ES research](../../Research/Guest/gpu_acceleration/opengl-es.md)
 for the native guest results and limits of these host checks.

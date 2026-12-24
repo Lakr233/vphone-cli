@@ -1,8 +1,8 @@
 # Custom CA certificates
 
-The `vm ca` commands install, list and remove trusted root CA certificates in a running guest's TrustStore. Use them when the guest must trust a certificate that the system does not ship, such as the root of an intercepting HTTPS proxy whose CA certificate you want the guest to trust.
+The `vm ca` commands install, list and remove trusted root CA certificates in a running guest's TrustStore. Use them when the guest must trust a certificate that the system does not ship, such as the root of an intercepting HTTPS proxy.
 
-All three commands talk to a running VM, so start the machine with `vm launch` first. Pass the VM name explicitly, as in the examples below; the required argument comes first and the VM name second. If you omit the name, an interactive picker lists every VM in the library, running or not (even if only one exists), and asks you to choose. With no terminal (scripts, CI) the command fails with `No VM name given, and this is not an interactive terminal`, so always give the name in automation.
+All three commands need a running VM, so start it with `vm launch` first. If you omit the VM name, a picker asks for it. Without a terminal (scripts, CI) the command then fails with `No VM name given, and this is not an interactive terminal`, so always give the name in automation.
 
 ## Install
 
@@ -39,7 +39,7 @@ Removes the anchor with that 64-character hex sha256, as shown by `list`.
 
 ## Example
 
-Trust the root of an intercepting HTTPS proxy whose CA certificate you want the guest to trust, confirm it landed, then remove it when you are done:
+Trust the root of an intercepting HTTPS proxy, confirm it landed, then remove it when you are done:
 
 ```sh
 vphone-cli vm ca install proxy-ca.pem my-vm

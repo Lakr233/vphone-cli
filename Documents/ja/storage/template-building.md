@@ -47,7 +47,7 @@ vphone-cli vm create phone-d --template <id> --skip-first-boot
 vphone-cli vm template find --iphone-source … --cloudos-source … [--device …] [--preset …] [--disk-size …] [--block <id>] [--allow <id>] [slimming switches] --json
 ```
 
-キーは `vm create` と同じ方法で求めます。ビルドは、IPSW がローカルのファイルであるか、すでに IPSW キャッシュにある場合はその IPSW から、それ以外の場合は同じ 2 つのソースが記録されたテンプレートから求めます。そのため、IPSW を削除した後でも（ローカルのものも含め）キーを求められます。`--block` と `--allow` は、`fw set-patches` が記録するのと同じパッチごとの上書き設定です。
+[キー](templates.md#テンプレートの照合)は `vm create` と同じ方法で求めます。ビルドは、IPSW がローカルのファイルであるか、すでに IPSW キャッシュにある場合はその IPSW から、それ以外の場合は同じ 2 つのソースが記録されたテンプレートから求めます。そのため、IPSW を削除した後でも（ローカルのものも含め）キーを求められます。`--block` と `--allow` は、`fw set-patches` が記録するのと同じパッチごとの上書き設定です。
 
 | JSON のフィールド | 意味 |
 | --- | --- |
@@ -64,7 +64,7 @@ vphone-cli vm template find --iphone-source … --cloudos-source … [--device �
 
 ## Launchpad で
 
-Launchpad 2.9 以降は、標準でテンプレートからマシンを作成します。
+Launchpad は、標準でテンプレートからマシンを作成します。
 
 ### New Machine
 
@@ -83,7 +83,7 @@ New Machine は短いページで開きます：名前と、ファームウェ�
 
 **Firmware** では、そのリリース自身の cloudOS でも動作するリリース（`fw catalog` の 3 列目）について、推奨の cloudOS と並べてその cloudOS が選べます。作成処理では、kernelcache ミックスをあなたのユーザ権限で作成し、そのリリースの kernelcache のビルドに使われた kmutil でリンクします（[ファームウェアの準備](../firmware/firmware-preparation.md#ミックスをリンクする-kmutil)をご覧ください）。
 
-iPhone XS Max は iOS 18.1〜18.7.2 を、それぞれのリリース自身の cloudOS 上で、テンプレートなしで、既定では Minimal プリセットで実行します。Standard も動作します（18.6 で確認）。これらの組み合わせでは常に kernelcache を作り直し、どの macOS 上でも macOS 15 の kmutil でリンクします。
+iPhone XS Max では常に kernelcache を作り直し、既定ではテンプレートを使わず、Minimal プリセットを使います。[iOS 18 ゲスト](../firmware/compatibility.md#ios-18-ゲスト)をご覧ください。
 
 ### 作成処理でのテンプレートの使い方
 
@@ -106,7 +106,7 @@ New Machine の **Patch Settings** でのパッチごとの上書き設定は、
 
 - **File > Templates…** には、すべてのライブラリのテンプレートが、そのマシン、軽量化の内容、サイズ、状態とともに表示され、アップグレード可能なテンプレートのオフラインアップグレード（**Upgrade** / **Upgrade All**）や削除を行えます。
 - **Guest System…**（マシンのアクションメニューとインスペクタにあります）では、実行中のマシンのサービスプロファイルを切り替えたり、テンプレートが削除したシステムアプリを戻したりできます。
-- マシンの一覧には、各マシンが単独で使っているディスク容量が、そのファイルの割り当て量と並べて表示されます。インスペクタでは、**割り当て済み**にポインタを合わせると確認できます。これは、ほかのどのマシンやテンプレートも保持していないブロックで、そのマシンを削除すると解放されます。それ以前に作成されたローカルの Time Machine スナップショットは、期限が切れるまでそれらのブロックを保持します。
+- マシンの一覧には、各マシンが単独で使っているディスク容量が、そのファイルの割り当て量と並べて表示されます。インスペクタでは、**割り当て済み**にポインタを合わせると確認できます。マシンを削除すると、単独で使っている分が解放されます。ローカルの Time Machine スナップショットが保持している間は解放されません。
 
 ## 関連項目
 

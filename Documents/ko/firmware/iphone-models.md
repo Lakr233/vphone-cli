@@ -24,7 +24,7 @@ vphone-cli vm create iphone17pro \
 
 iPhone 모델마다 자체 IPSW가 있으므로, 소스를 명시하면 `--device`가 필요하지 않습니다.
 
-릴리스를 찾으려면 `fw catalog`를 실행합니다. iPhone 13, 16, 17 모델의 26.0~27.0.1 릴리스(iPhone 17e는 26.3.1부터)와 iPhone 18 Pro의 27.0.1을, 같은 릴리스의 iPhone17,3이 사용하는 cloudOS와 함께 표시합니다. 모델 하나의 릴리스만 보려면 다음을 실행합니다.
+릴리스를 찾으려면 `fw catalog`를 실행합니다. 모든 모델의 릴리스를 각각의 권장 cloudOS와 함께 표시합니다. 모델 하나만 보려면 다음을 실행합니다.
 
 ```sh
 vphone-cli fw catalog --device iPhone18,1
@@ -46,17 +46,16 @@ vphone-cli fw catalog --device iPhone18,1
 | `iPhone18,2` | iPhone 17 Pro Max | V54AP | 1320x2868 @ 460 ppi | 440x956 |
 | `iPhone18,5` | iPhone 17e | V159AP | 1170x2532 @ 460 ppi | 390x844 |
 | `iPhone19,2` | iPhone 18 Pro | V63AP | 1206x2622 @ 460 ppi | 402x874 |
+| `iPhone19,4` | iPhone Duo(외부 디스플레이) | V68AP | 1398x2034 @ 460 ppi | 466x678 |
 
-iPhone17,3을 포함한 모든 모델은 자체 디바이스 트리에서 패널과 식별 정보를 가져옵니다. 새로 만든 iPhone17,3 머신은 iPhone 16 고유의 1179x2556 패널을 사용합니다. 이전 VPhone.bundle로 만든 머신은 구성에 기록된 1290x2796 패널을 그대로 유지합니다.
-
-iPhone 17 Pro, 17 Pro Max, 18 Pro는 부팅 검증 기록이 있습니다. [호환성](compatibility.md)의 '다른 iPhone 모델' 절을 참고하세요. iPhone 17 Pro와 17 Pro Max는 iOS 27에서 패치가 필요하며, 그 내용도 같은 곳에 있습니다.
+iPhone17,3을 포함한 모든 모델은 자체 디바이스 트리에서 패널과 식별 정보를 가져옵니다. iPhone19,4는 3.4.0에서, iPhone17,2는 3.3.3에서 실행되었습니다. iPhone 17 Pro, 17 Pro Max, 18 Pro는 2.x에서 마지막으로 확인했습니다. [호환성](compatibility.md#다른-iphone-모델)을 참고하세요. iPhone 17 Pro와 17 Pro Max가 iOS 27에서 필요로 하는 패치도 그곳에서 설명합니다.
 
 > [!WARNING]
-> iPhone19,2는 ARM64E_X1을 사용합니다. X1을 네이티브로 지원하지 않는 호스트에서는 standard 프리셋이 지원되지 않는 명령어를 낮춰 변환하며, 이 때문에 PC에 묶인 포인터 인증이 약해집니다.
+> iPhone19 모델은 ARM64E_X1을 사용합니다. X1을 네이티브로 지원하지 않는 호스트에서는 standard 프리셋이 지원되지 않는 명령어를 낮춰 변환하며, 이 때문에 PC에 묶인 포인터 인증이 약해집니다.
 
 ## 다른 iPhone에서 달라지는 점
 
-[iPadOS 게스트](ipados.md)의 'iPad에서 달라지는 점'에 나열된 내용이 모두 적용되며, 두 가지가 다릅니다.
+[iPad에서 달라지는 점](ipados.md#ipad에서-달라지는-점)에 나열된 내용이 모두 적용되며, 두 가지가 다릅니다.
 
 - 보드의 `/product` 값이 같은 방식으로 vphone600 자리 표시자를 대체하지만, iPhone 보드는 iPhone 속성을 유지합니다. Dynamic Island, 간편 접근, OLED, 음량 버튼 형상, CarPlay, Watch 페어링은 제거되지 않고 보드에서 가져옵니다. 패치 ID는 `devicetree-cfw-ipad_*`입니다. iPhone에서 사용하기 전에 이름이 정해졌기 때문입니다.
 - LLB는 디스플레이 배율 패치를 받지 않습니다. `vphone-hv`가 `screenConfig`에서 모델 자체의 배율인 3x를 씁니다.

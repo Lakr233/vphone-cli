@@ -66,10 +66,9 @@ machine.
 Launchpad and the bundle must share a **series**: the first two numbers of the
 version. Launchpad X.Y.z works with any X.Y.w bundle, and the reverse. Patch
 releases inside a series stay interchangeable, so take the newest in the series.
-From 3.0, Launchpad refuses every bundle outside its own series, older or
-newer. Launchpad 2.21 and older check only a minimum version, so they may list
-and offer a 3.x `VPhone.bundle`; do not install it there, update Launchpad
-first.
+Launchpad refuses every bundle outside its own series, older or newer. 1.x and
+2.x are deprecated: replace a 2.x Launchpad with the newest one before you
+install a bundle (`Documents/en/legacy/versions.md`).
 
 ```sh
 vphone-launchpad-cli bundle install-release X.Y.z       # an explicit version of Launchpad's series

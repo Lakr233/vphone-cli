@@ -1,6 +1,6 @@
 # USB 连接
 
-Launchpad 可以通过 USB 把运行中的虚拟机连接到 Mac。访达和 Xcode 会像对待用数据线连接的 iPhone 一样列出它。此功能需要 3.3 系列或更新的 Launchpad 和 Core Bundle。关于虚拟机连接后可以做什么，以及如何在终端中完成同样的操作，见“虚拟机”部分的[Xcode 与访达](../machines/xcode-and-finder.md)。
+Launchpad 可以通过 USB 把运行中的虚拟机连接到 Mac，访达和 Xcode 可以像使用数据线连接的 iPhone 那样使用它。从 Xcode 运行 App 需要什么、虚拟机连接期间有哪些变化，以及如何在终端中完成同样的操作，见[Xcode 与访达](../machines/xcode-and-finder.md)。
 
 ## 连接与断开
 
@@ -26,5 +26,10 @@ macOS 只允许具有特定授权的程序添加 USB 控制器，该授权由 Ap
 - **需要较新的核心 Bundle：** [更改虚拟机的 Core Bundle](core-bundles.md)，然后重新启动虚拟机。
 - **“通过 USB 连接”显示为灰色：** 客户机尚未完成启动、已暂停或处于 DFU 模式。将指针停在该菜单项上可查看原因。
 - **macOS 不允许 USB 客户端运行：** 打开“系统设置 > 隐私与安全性”，允许 usbip，然后重新连接。
-- **已连接，但 Xcode 或 `devicectl` 找不到客户机：** 连接时 Mac 屏幕已锁定，macOS 没有设置它们所用的网络接口。请解锁 Mac，断开虚拟机，然后重新连接。
+- **已连接，但 Xcode 或 `devicectl` 找不到客户机：** 见[准备工作](../machines/xcode-and-finder.md#准备工作)。通常的原因是连接虚拟机时 Mac 屏幕已锁定。
 - **其他情况：** 客户端的输出保存在 `~/Library/Logs/vphone-launchpad/<name>-usb.log`。
+
+## 另请参阅
+
+- [Xcode 与访达](../machines/xcode-and-finder.md)
+- [Core Bundle 与本地构建](core-bundles.md)

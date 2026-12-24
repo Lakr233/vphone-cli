@@ -7,7 +7,7 @@ and puts the guest's own error (for example `guest not connected` or
 `Unknown method: …`) on stderr; when vphoned itself refused, the last stderr
 line is its error object as JSON (`vphone.sock` carries it as `guest_error`).
 `--screen` also returns the small screen image. Full catalog:
-`Research/vphoned_http_api.md` ("Method catalog").
+`Research/vphoned_http_api/method-catalog.md`.
 
 ## How to read methods.list
 
@@ -131,7 +131,7 @@ so a binary over about 700 KiB does not fit. For any size use
 `script.eval {source, timeout_ms?}` runs JavaScript with vphoned's identity in
 a separate session process. Use it only when no method covers the need;
 `script.info` says whether this guest has it. Details:
-`Research/vphoned_http_api.md` ("Scripting sessions").
+`Research/vphoned_http_api/scripting-sessions.md`.
 
 ## Raw HTTP and WebSocket
 

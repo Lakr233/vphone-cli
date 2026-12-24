@@ -4,13 +4,7 @@
 
 ## 构建与验证
 
-```sh
-xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
-  -configuration Debug -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath .build/XcodeBundle build
-```
-
-`VPhone` scheme 会生成 `VPhone.bundle`，`ValidateBundle.sh` 会在构建过程中检查它。
+`VPhone` scheme 会生成 `VPhone.bundle`，`ValidateBundle.sh` 会在构建过程中检查它。构建命令见[测试 VPhone.bundle 构建](core-bundles.md#测试-vphonebundle-构建)。
 
 ## 如何集成
 
@@ -54,7 +48,7 @@ Launchpad 采用第二种方式，使用它自己 `Contents/MacOS` 中的 `vphon
 
 ## 版本兼容性
 
-Launchpad 只接受与自己同一系列的 bundle，系列是版本号的前两个数字。`VPhoneLaunchpadNames.isCompatibleBundleVersion`（位于 [`VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift`](../../../VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift)）把 bundle 的版本与 Launchpad 自身的版本进行比较，没有单独的最低版本。Launchpad 3.0.y 接受所有 bundle 3.0.x，并拒绝 2.x 以及 3.1 或更新的版本。同一系列内的补丁版本在两个方向上都可以互换。Launchpad 依赖的 bundle 内容（`vphone-cli` 的参数或输出、bundle 布局或回执）一旦改变，就需要新的次版本号，也就是开启一个新系列。
+Launchpad 只接受与自己同一系列的 bundle，系列是版本号的前两个数字。`VPhoneLaunchpadNames.isCompatibleBundleVersion`（位于 [`VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift`](../../../VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift)）把 bundle 的版本与 Launchpad 自身的版本进行比较，没有单独的最低版本。Launchpad 3.4.y 接受所有 bundle 3.4.x，并拒绝其他任何系列。同一系列内的补丁版本在两个方向上都可以互换。Launchpad 依赖的 bundle 内容（`vphone-cli` 的参数或输出、bundle 布局或回执）一旦改变，就需要新的次版本号，也就是开启一个新系列。
 
 ## 另请参阅
 

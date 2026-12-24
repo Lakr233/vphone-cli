@@ -46,8 +46,8 @@ user on an ad hoc build must reset after every switch. `status` →
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `csrutil: invalid command` for `allow-research-guests` (#226, also "does it work on Intel / hackintosh", #227, #253) | 3.0 needs no `csrutil` step. That command comes from 2.x instructions, which 3.x replaces. Check the spelling first. If it is right, the Mac is not Apple silicon: there is no workaround, vphone needs an Apple silicon Mac (M3 or newer for 3.0 and 3.1, M2 or newer for 3.2, any from 3.3.0) on macOS 15.2 or newer |
-| "Can I keep SIP on?" (#445) | Yes. From 3.0 SIP stays fully enabled and nothing changes in Recovery. M1 needs 3.3.0 or newer for this; 2.x needs SIP relaxed as that release's manual says |
+| `csrutil: invalid command` for `allow-research-guests` (#226, also "does it work on Intel / hackintosh", #227, #253) | No `csrutil` step is needed; the command comes from deprecated 2.x instructions. If the Mac is not Apple silicon there is no workaround: vphone needs an Apple silicon Mac on macOS 15.2 or newer |
+| "Can I keep SIP on?" (#445) | Yes. SIP stays fully enabled and nothing changes in Recovery. M1 needs 3.3.0 or newer |
 
 ## The host cannot run vphone at all
 
@@ -55,15 +55,15 @@ user on an ad hoc build must reset after every switch. `status` →
   guests need physical Apple silicon.
 - 3.x before 3.3.0 refuses to start on M1 (3.0 and 3.1 also refuse M2). Install
   the newest release instead; point the owner to `Documents/en/get-started/downloads.md`.
-- 1.x machines (#483, #495) do not start in 2.x and there is no in-place
-  upgrade. Create a new machine and do not follow 1.x instructions.
-- Machines created by an older series, 2.x included, boot in the current one
+- 1.x and 2.x are deprecated; do not follow their instructions. 1.x machines
+  (#483, #495) cannot be upgraded: create a new one. 2.x machines can move to
+  the current version. See `Documents/en/legacy/versions.md`.
+- Machines created by an older series boot in the current one
   once rebound: Launchpad refuses to start a machine still bound to a bundle of
   another series ("Requires VPhone.bundle X.Y.x"). With the user's consent, run
   `vm set-bundle <name> <X.Y.z> --update-environment` on the stopped machine.
-  Templates made with 2.9 or later are upgraded at the next creation from 3.4
-  on. Up to 3.3 they are kept per series, so the first creation for each device
-  and iOS version after a series change builds a new one.
+  From 3.4, templates of an older series are upgraded at the next creation
+  where possible (`Documents/en/storage/templates.md`).
 
 ## Creating a machine
 

@@ -2,37 +2,29 @@
 
 Hardware Bluetooth gives a guest's `bluetoothd` a real Bluetooth controller: a USB Bluetooth dongle plugged into the Mac, given to one VM while it runs. The guest then scans, pairs and connects with that dongle's radio. The Mac's built-in Bluetooth cannot be used. Music streaming (A2DP) to a headset works. Voice audio over SCO or isochronous links, such as calls and a headset microphone, is not carried.
 
-The shim in the guest listens on a guest socket that only `vphoned`, running as root, can reach. `vphone-hv` connects to it through the guest tunnel, independent of `--api-listen`, and passes every packet between the guest and the dongle. Guest apps cannot reach the socket, and nothing is exposed to the host network.
+Guest apps cannot reach the connection between the guest and the dongle, and nothing is exposed to the host network.
 
-It needs an iPhone guest on iOS 26 or later and a standard USB Bluetooth dongle. It is off by default, and a guest without it is unchanged.
+It needs an iPhone guest on iOS 26 or later and a standard USB Bluetooth dongle. It is off by default.
 
 It cannot be selected together with `system-bluetoothd-cfw-btvc_le_connection`; the installer refuses that pair, so block the one you do not want with `fw set-patches`.
 
 ## Turn it on
 
-1. Select the patch for the machine. This blocks the conflicting Bluetooth patch and allows the transport:
+With the machine stopped, select the transport patch, write it to the guest's disk, and turn on hardware Bluetooth:
 
-   ```sh
-   vphone-cli fw set-patches myphone --block system-bluetoothd-cfw-btvc_le_connection --allow system-bluetoothd-exp-hci_transport
-   ```
+```sh
+vphone-cli fw set-patches myphone --block system-bluetoothd-cfw-btvc_le_connection --allow system-bluetoothd-exp-hci_transport
+vphone-cli cfw update-environment myphone
+vphone-cli vm config myphone --hardware-bluetooth
+```
 
-2. Write it to the guest's disk:
-
-   ```sh
-   vphone-cli cfw update-environment myphone
-   ```
-
-3. Turn on hardware Bluetooth for the machine, or pass `--hardware-bluetooth` to `vm create` when you create it:
-
-   ```sh
-   vphone-cli vm config myphone --hardware-bluetooth
-   ```
+`vm create` also takes `--hardware-bluetooth`, in place of the last command.
 
 Plug in the dongle and start the machine. `vm info myphone` shows `hardware bluetooth: on`.
 
 ## Choosing the dongle at boot
 
-Before the machine starts, `vphone-hv` looks for USB Bluetooth dongles. It only reads the USB registry, and it never takes a dongle that macOS, a driver or another process is using.
+Before the machine starts, `vphone-hv` looks for USB Bluetooth dongles. It never takes a dongle that macOS, a driver or another process is using.
 
 - One free dongle: the machine boots with it.
 - Several dongles, at least one free: a window asks which one to use. Dongles in use are shown, but cannot be picked.
@@ -74,7 +66,7 @@ If the controller cannot be reached, the guest starts anyway, without Bluetooth,
 [bluetooth-hci] TCP H4 127.0.0.1:6402 closed: POSIXErrorCode(rawValue: 61): Connection refused
 ```
 
-Tested with an iPhone guest on iOS 27.2 and a stand-in for a controller on the same Mac: packets go both ways. No real controller has been tested. RootCanal does not work with it as it is.
+This was tested only with a stand-in for a controller on the same Mac, not with a real controller. RootCanal does not work with it as it is.
 
 ## The capture file
 
@@ -88,23 +80,13 @@ While the machine runs, `vphone-hv` writes every packet between the guest and th
 
 ## Turn it off
 
-1. Put the original patch back and block the transport:
+With the machine stopped, put the original patch back, write it to the guest, and turn off hardware Bluetooth:
 
-   ```sh
-   vphone-cli fw set-patches myphone --block system-bluetoothd-exp-hci_transport --allow system-bluetoothd-cfw-btvc_le_connection
-   ```
-
-2. Write it to the guest:
-
-   ```sh
-   vphone-cli cfw update-environment myphone
-   ```
-
-3. Turn off hardware Bluetooth:
-
-   ```sh
-   vphone-cli vm config myphone --no-hardware-bluetooth
-   ```
+```sh
+vphone-cli fw set-patches myphone --block system-bluetoothd-exp-hci_transport --allow system-bluetoothd-cfw-btvc_le_connection
+vphone-cli cfw update-environment myphone
+vphone-cli vm config myphone --no-hardware-bluetooth
+```
 
 This restores the stock `bluetoothd` and removes the transport library from the guest.
 

@@ -6,8 +6,8 @@
 // - Documents/<lang>/ is the user manual, one identical tree per language.
 //   English pages are served without a prefix, the others under /<lang>/.
 //   The `## Section` tables of each Documents/<lang>/README.md are the sidebar.
-// - Research/ is served untranslated under /research/; its sidebar follows
-//   the folders.
+// - Research/ is served untranslated under /research/; its sidebar is the
+//   `### Subject` lists of Research/README.md.
 // - theme/home/<lang>.md are the home pages.
 //
 // Links between pages become site routes, images are copied, and links to
@@ -195,12 +195,20 @@ function normalizeFences(text) {
   });
 }
 
+/** Titles of the containers in the translated manuals; Rspress writes them in English. */
+const alertTitles = {
+  zh: { NOTE: '说明', TIP: '提示', IMPORTANT: '重要', WARNING: '警告', CAUTION: '危险' },
+  ja: { NOTE: 'メモ', TIP: 'ヒント', IMPORTANT: '重要', WARNING: '警告', CAUTION: '危険' },
+  ko: { NOTE: '참고', TIP: '팁', IMPORTANT: '중요', WARNING: '경고', CAUTION: '위험' },
+};
+
 /** GitHub alerts (`> [!WARNING]`) become Rspress containers. */
-function convertAlerts(text) {
+function convertAlerts(text, language) {
   return text.replace(/^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n((?:>.*\n?)*)/gm, (_, kind, body) => {
     const type = { NOTE: 'info', TIP: 'tip', IMPORTANT: 'warning', WARNING: 'warning', CAUTION: 'danger' }[kind];
     const content = body.replace(/^> ?/gm, '').trimEnd();
-    return `:::${type}\n${content}\n:::\n`;
+    const title = alertTitles[language]?.[kind];
+    return `:::${type}${title ? ` ${title}` : ''}\n${content}\n:::\n`;
   });
 }
 
@@ -236,8 +244,10 @@ function writeFile(file, body) {
   fs.writeFileSync(file, body);
 }
 
+/** The first `# ` heading; a comment in a code fence is not one. */
 function titleOf(text) {
-  return /^# (.+)$/m.exec(text)?.[1].trim().replace(/`/g, '');
+  const prose = text.replace(/^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\s*\1[^\n]*$/gm, '');
+  return /^# (.+)$/m.exec(prose)?.[1].trim().replace(/`/g, '');
 }
 
 // MARK: - Sidebars
@@ -266,24 +276,45 @@ function manualSidebar(indexSource) {
   return groups.filter((group) => group.items.length > 0);
 }
 
-/** Research folders, as collapsed sidebar groups titled by their notes' headings. */
+/** The `- [title](page)` lines of a text, as sidebar items. */
+function listedPages(source, text) {
+  return [...text.matchAll(/^- \[([^\]]+)\]\(([^)#]+\.md)\)$/gm)]
+    .map(([, title, target]) => ({ title, source: resolveTarget(source, target).repoPath }))
+    .filter((page) => pages.has(page.source));
+}
+
+/**
+ * The `### Subject` lists of Research/README.md, as collapsed sidebar groups.
+ * A note split into pages lists them under `## Pages`, and a folder's README
+ * stands for the notes beside it; both become a nested group.
+ */
 function researchSidebar(titles) {
-  const groups = new Map();
-  for (const [source, { route }] of pages) {
-    if (!source.startsWith('Research/') || source === 'Research/README.md') {
-      continue;
-    }
-    const parts = source.slice('Research/'.length).split('/');
-    const group = parts.length > 1 ? parts.slice(0, -1).join(' / ') : 'General';
-    if (!groups.has(group)) {
-      groups.set(group, []);
-    }
-    groups.get(group).push({ text: titles.get(source) ?? parts.at(-1), link: route });
+  const index = 'Research/README.md';
+  const placed = new Set([index]);
+  const item = ({ title, source }) => {
+    placed.add(source);
+    const text = fs.readFileSync(path.join(repoRoot, source), 'utf8');
+    const folder = `${path.posix.dirname(source)}/`;
+    const children = source.endsWith('/README.md')
+      ? [...pages.keys()]
+          .filter((page) => page.startsWith(folder) && page !== source)
+          .map((page) => ({ title: titles.get(page) ?? path.posix.basename(page, '.md'), source: page }))
+      : listedPages(source, text.split(/^## Pages$/m)[1] ?? '');
+    const link = pages.get(source).route;
+    return children.length > 0
+      ? { text: title, link, collapsible: true, collapsed: true, items: children.map(item) }
+      : { text: title, link };
+  };
+  const subjects = fs.readFileSync(path.join(repoRoot, index), 'utf8').split(/^## By subject$/m)[1].split(/^### /m).slice(1);
+  const groups = subjects.map((subject) => ({ text: subject.split('\n')[0].trim(), items: listedPages(index, subject).map(item) }));
+  const others = [...pages.keys()].filter((source) => source.startsWith('Research/') && !placed.has(source));
+  if (others.length > 0) {
+    console.warn(`Not listed in ${index}: ${others.join(', ')}`);
+    groups.push({ text: 'Other', items: others.map((source) => item({ title: titles.get(source) ?? path.posix.basename(source, '.md'), source })) });
   }
-  const ordered = [...groups].sort(([a], [b]) => (a === 'General' ? -1 : b === 'General' ? 1 : a.localeCompare(b)));
   return [
     { text: 'Research', items: [{ text: 'Index', link: '/research/' }] },
-    ...ordered.map(([text, items]) => ({ text, collapsible: true, collapsed: true, items })),
+    ...groups.map((group) => ({ ...group, collapsible: true, collapsed: true })),
   ];
 }
 
@@ -295,7 +326,7 @@ const titles = new Map();
 for (const [source, { route, language }] of pages) {
   const raw = fs.readFileSync(path.join(repoRoot, source), 'utf8');
   titles.set(source, titleOf(raw));
-  let body = rewriteLinks(source, convertAlerts(dropRepositoryChrome(normalizeFences(raw))));
+  let body = rewriteLinks(source, convertAlerts(dropRepositoryChrome(normalizeFences(raw)), language));
   if (source.startsWith('Research/')) {
     body = escapeForMdx(body);
   }
