@@ -326,6 +326,7 @@ public struct VPhoneVirtualMachineCreator {
             throw ValidationError("Cannot build this template: \(slimming.problems.joined(separator: "; ")). Pass --trim none.")
         }
         let preset = try options.patchPresetFile ?? VPhonePatchPresetStore.resolve(options.patchPreset).preset
+        var resolver = templateResolver(options)
         // Resolved as vm template find resolves it: from the IPSWs when they
         // are local or cached, else from a template recorded with the same
         // sources. Nothing is downloaded unless no template matches and one
@@ -346,20 +347,12 @@ public struct VPhoneVirtualMachineCreator {
                 diskSizeGB: options.diskSizeGB,
                 slimming: slimming,
             )
-            if let found = try VPhoneMachineTemplates.template(for: key, in: library) {
+            if let found = try resolver.candidate(for: key) {
                 print("[*] Template key \(key.identifier): \(key.summary)")
                 if builds.origin == .template, let source = builds.template {
                     print("[*] Builds from template \(source), recorded with the same IPSW sources; nothing downloaded")
                 }
-                if let usable = try resolveUsableTemplate(found, options: options) {
-                    return usable
-                }
-            } else if let match = VPhoneMachineTemplateKeys.findUpgradableMatch(for: key, in: library) {
-                print("[*] Template key \(key.identifier): \(key.summary)")
-                if builds.origin == .template, let source = builds.template {
-                    print("[*] Builds from template \(source), recorded with the same IPSW sources; nothing downloaded")
-                }
-                if let usable = try resolveUsableTemplate(match.template, options: options) {
+                if let usable = try resolver.usable(found, holding: nil) {
                     return usable
                 }
             }
@@ -387,14 +380,10 @@ public struct VPhoneVirtualMachineCreator {
         )
         print("[*] Template key \(key.identifier): \(key.summary)")
 
-        if let found = try VPhoneMachineTemplates.template(for: key, in: library) {
-            if let usable = try resolveUsableTemplate(found, options: options) {
-                return usable
-            }
-        } else if let match = VPhoneMachineTemplateKeys.findUpgradableMatch(for: key, in: library) {
-            if let usable = try resolveUsableTemplate(match.template, options: options) {
-                return usable
-            }
+        if let found = try resolver.candidate(for: key),
+           let usable = try resolver.usable(found, holding: nil)
+        {
+            return usable
         }
         let lock: VPhoneMachineTemplateLock
         do {
@@ -405,20 +394,14 @@ public struct VPhoneVirtualMachineCreator {
         }
         defer { lock.release() }
         outputs.addDirectory(VPhoneMachineTemplates.directory(in: library))
-        var replacingExisting = false
-        // Built by the create that held the lock before this one, or an
-        // unupgradably stale template we will atomically replace after the
-        // replacement build succeeds.
-        if let found = try VPhoneMachineTemplates.template(for: key, in: library) {
-            if let usable = try resolveUsableTemplate(found, options: options) {
-                return usable
-            }
-            replacingExisting = true
-        } else if let match = VPhoneMachineTemplateKeys.findUpgradableMatch(for: key, in: library) {
-            if let usable = try resolveUsableTemplate(match.template, options: options) {
-                return usable
-            }
+        // Built by the create that held the lock before this one, or outdated:
+        // then the new build replaces it once it has succeeded.
+        if let found = try resolver.candidate(for: key),
+           let usable = try resolver.usable(found, holding: lock)
+        {
+            return usable
         }
+        let replacingExisting = try VPhoneMachineTemplates.template(for: key, in: library) != nil
         try requireSpace(options, warns: !warned)
         return try buildTemplate(key, options: options, outputs: outputs, replacingExisting: replacingExisting)
     }
@@ -432,56 +415,21 @@ public struct VPhoneVirtualMachineCreator {
         options.slimming
     }
 
-    /// Returns a usable template (upgrading offline when eligible), or `nil`
-    /// when an unupgradably stale template should be safely replaced after a
-    /// fresh build finishes. Never deletes or overwrites an unreadable template
-    /// or one built with a newer bundle.
-    private func resolveUsableTemplate(
-        _ candidate: VPhoneMachineTemplate,
-        options: Options,
-    ) throws -> VPhoneMachineTemplate? {
-        let eval = VPhoneMachineTemplateKeys.evaluate(candidate)
-        if eval.fromNewerBundle || eval.unreadable {
-            throw VPhoneMachineTemplateError.stale(
-                identifier: candidate.identifier,
-                reasons: eval.staleReasons,
-            )
-        }
-        if eval.canUpgrade {
-            if options.allowsTemplateUpgrade {
-                do {
-                    let outcome = try VPhoneTemplateUpgrader.upgrade(
-                        candidate,
-                        in: library,
-                        resources: resources,
-                    )
-                    print("[+] Using template \(outcome.template.identifier), built \(outcome.template.record.created.formatted(.iso8601))")
-                    return outcome.template
-                } catch {
-                    if !eval.stale {
-                        print("warning: offline template upgrade failed (\(error)); cloning existing template \(candidate.identifier)")
-                        return candidate
-                    }
-                    print("warning: offline template upgrade failed (\(error)); rebuilding replacement template before swapping it in")
-                    return nil
-                }
-            }
-            if !eval.stale {
-                print("[+] Using template \(candidate.identifier) (--no-template-upgrade)")
-                return candidate
-            }
-            throw VPhoneMachineTemplateError.stale(
-                identifier: candidate.identifier,
-                reasons: eval.staleReasons,
-            )
-        }
-        if eval.stale {
-            print("warning: template \(candidate.identifier) is outdated (\(eval.staleReasons.joined(separator: "; "))); "
-                + "building replacement template before swapping it in")
-            return nil
-        }
-        print("[+] Using template \(candidate.identifier), built \(candidate.record.created.formatted(.iso8601))")
-        return candidate
+    private func templateResolver(_ options: Options) -> VPhoneMachineTemplateResolver {
+        VPhoneMachineTemplateResolver(
+            library: library,
+            allowsUpgrade: options.allowsTemplateUpgrade,
+            evaluate: { template in
+                let evaluation = VPhoneMachineTemplateKeys.evaluate(template)
+                return .init(
+                    staleReasons: evaluation.staleReasons,
+                    canUpgrade: evaluation.canUpgrade,
+                    isProtected: evaluation.fromNewerBundle || evaluation.unreadable,
+                )
+            },
+            upgradableMatch: { VPhoneMachineTemplateKeys.findUpgradableMatch(for: $0, in: library)?.template },
+            upgrade: { try VPhoneTemplateUpgrader.upgrade($0, in: library, resources: resources).template },
+        )
     }
 
     /// Builds the template for `key` in a staging folder in `.templates` and
