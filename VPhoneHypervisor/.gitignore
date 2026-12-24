@@ -20,4 +20,5 @@ TLBIStubTests
 RamEntryTests
 SepMboxTests
 NvramBankTests
+SepFirmwareTests
 UsbTransportTests

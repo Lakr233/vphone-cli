@@ -64,8 +64,8 @@ saved state does not run this code.
 ## How to check it on another version
 
 - `seputil` is in the restore ramdisk. Find the string `load fw returned`, go to the
-  `IOConnectCallMethod` before it, and read the selector and the count of numbers
-  (`w3`).
+  `IOConnectCallMethod` before it, and read the count of numbers there (`w3`). The
+  selector is an argument of the function, 6 in its caller (`w4`).
 - In the kernel, the request table of `AppleSEPManager`'s user client has the count
   after the function pointer of entry 6.
 - In a guest's log, `SEP firmware preloaded in memory` is the first way and `Loading SEP
