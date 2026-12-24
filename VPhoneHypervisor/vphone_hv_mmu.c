@@ -135,7 +135,8 @@ void vphone_hv_kick_peer_cpus_for_l1(uint32_t self_id, uint64_t target_l1, bool 
  * the low bits, the page address above. Only the CPU itself writes its entry.
  * g_tlbi_owed_seq[c] increments under the shadow lock on every change; g_tlbi_flushed_seq[c] is
  * advanced only AFTER a broadcast flush covering that sequence has completed on all CPUs, so later
- * peers do not re-broadcast an already-globally-flushed debt while CPU c is still descheduled. */
+ * peers do not re-broadcast an already-globally-flushed debt while CPU c is still descheduled.
+ * So a sequence number stands only for changes made before it was published (note_change). */
 static _Atomic uint64_t g_tlbi_owed[VPHONE_MAX_AP_CPUS];
 static _Atomic uint64_t g_tlbi_owed_seq[VPHONE_MAX_AP_CPUS];
 static _Atomic uint64_t g_tlbi_flushed_seq[VPHONE_MAX_AP_CPUS];
@@ -583,7 +584,9 @@ void vphone_hv_arm_tlbi_or_jump(const vphone_hv_vmm_ctx_t *vctx, hv_vcpu_t vcpu,
                         }
                     }
                     atomic_fetch_add_explicit(&vphone_hv_g_tlbi_cnt, 1ULL, memory_order_relaxed);
-                    if (vphone_hv_t_cpu->gxf.deferred_tlbi == TLBI_NONE) vphone_hv_tlbi_settle(vphone_hv_t_cpu->cpu_id);
+                    /* A flush that waits in the guest stub settles at its HVC #0x5057, not here. */
+                    if (vphone_hv_t_cpu->gxf.deferred_tlbi == TLBI_NONE && !vphone_hv_t_cpu->gxf.pending_tlbi_stub)
+                        vphone_hv_tlbi_settle(vphone_hv_t_cpu->cpu_id);
                     hv_vcpu_set_reg(vcpu, HV_REG_PC, ret_pc);
                     return;
                 }
