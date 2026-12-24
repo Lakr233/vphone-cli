@@ -19,6 +19,18 @@
  * Returns false, with the text unchanged, if the vectors are not laid out as expected. */
 bool vphone_hv_cssc_install(uint8_t *text, size_t size, size_t eret_off);
 
+/* A program without pointer authentication runs on a vector table of the VMM, whose entries turn it on and
+ * go to the kernel's table. These put a second copy of the code directly behind that table and point its
+ * vectors 4 and 8 there, so that a CSSC instruction changes neither register. `table` has room for the
+ * 2 KiB table and vphone_hv_cssc_nopac_bytes() more.
+ *
+ * vector 8 of the table keeps `entry`, from its second word on, for everything else. */
+size_t vphone_hv_cssc_nopac_bytes(void);
+void vphone_hv_cssc_put_nopac(uint8_t *table);
+bool vphone_hv_cssc_has_nopac(const uint8_t *table);
+void vphone_hv_cssc_arm_nopac(uint8_t *table, const uint32_t *entry, size_t words);
+
 /* The code as assembled, with its places to fill in; for the tests. */
 extern const uint32_t vphone_hv_cssc_code[], vphone_hv_cssc_read[], vphone_hv_cssc_fault[], vphone_hv_cssc_to_kernel[],
-    vphone_hv_cssc_to_fault_handler[], vphone_hv_cssc_to_program[], vphone_hv_cssc_end[];
+    vphone_hv_cssc_to_fault_handler[], vphone_hv_cssc_to_program[], vphone_hv_cssc_end[], vphone_hv_cssc_nopac_pop[],
+    vphone_hv_cssc_nopac_to_entry[], vphone_hv_cssc_nopac_return[], vphone_hv_cssc_nopac_end[];

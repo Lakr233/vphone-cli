@@ -901,17 +901,17 @@ int vphone_hv_snapshot_restore_vcpu(vphone_hv_ap_cpu_t *cpu, uint32_t cpu_id) {
         bool want_fn = (!fn_env || strcmp(fn_env, "0") != 0);
         uint8_t *vbar_base = vphone_hv_g_ram + (vphone_hv_g_active_vctx->nopac_vbar_pa - vphone_hv_g_dram_base);
         pthread_mutex_lock(&g_snap_bar_lock);
-        uint32_t slot8[11] = {0};
-        memcpy(slot8, vbar_base + 8U * 0x80U, sizeof(slot8));
-        if (slot8[0] == 0xf81f03f0U) {
-            if ((slot8[7] & 0xffe0001fU) == 0xd2800010U &&
-                (slot8[8] & 0xffe0001fU) == 0xf2a00010U &&
-                (slot8[9] & 0xffe0001fU) == 0xf2c00010U &&
-                (slot8[10] & 0xffe0001fU) == 0xf2e00010U) {
-                uint64_t nv = (((uint64_t)((slot8[7]  >> 5) & 0xffffU)) <<  0) |
-                              (((uint64_t)((slot8[8]  >> 5) & 0xffffU)) << 16) |
-                              (((uint64_t)((slot8[9]  >> 5) & 0xffffU)) << 32) |
-                              (((uint64_t)((slot8[10] >> 5) & 0xffffU)) << 48);
+        uint32_t slot9[11] = {0}; /* slot 8 may begin with a branch to the CSSC code */
+        memcpy(slot9, vbar_base + 9U * 0x80U, sizeof(slot9));
+        if (slot9[0] == 0xf81f03f0U) {
+            if ((slot9[7] & 0xffe0001fU) == 0xd2800010U &&
+                (slot9[8] & 0xffe0001fU) == 0xf2a00010U &&
+                (slot9[9] & 0xffe0001fU) == 0xf2c00010U &&
+                (slot9[10] & 0xffe0001fU) == 0xf2e00010U) {
+                uint64_t nv = (((uint64_t)((slot9[7]  >> 5) & 0xffffU)) <<  0) |
+                              (((uint64_t)((slot9[8]  >> 5) & 0xffffU)) << 16) |
+                              (((uint64_t)((slot9[9]  >> 5) & 0xffffU)) << 32) |
+                              (((uint64_t)((slot9[10] >> 5) & 0xffffU)) << 48);
                 if (nv) atomic_store_explicit(&vphone_hv_g_fast_nopac_normal_vbar, nv, memory_order_release);
             }
             if (want_fn) {

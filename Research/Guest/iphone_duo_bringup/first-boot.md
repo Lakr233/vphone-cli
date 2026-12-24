@@ -70,13 +70,35 @@ panic. Entry 4 therefore checks first whether the fault came from this one
 `ldtr`. If it did, it puts the first exception back and hands it to the kernel,
 which reads the page in.
 
+A program without pointer authentication runs on a vector table of the VMM, whose
+entries turn pointer authentication on and go to the kernel's table. Most
+programs of others are of this kind, and so is `STExtractionService`. A second
+copy of the code lies directly behind that table and serves vector 8 there: it
+evaluates the instruction and returns with neither register changed. For
+everything else it puts `x0` and `x1` back and goes on to the entry as before.
+If there is no room behind the table, or a saved state is from an older version,
+these programs take the longer way over the kernel's table (95 ns).
+
 | one `cnt`, M1 | kernel's fallback | at the vector |
 | --- | ---: | ---: |
-| `arm64e` program | 127 ns | 37 ns |
-| `arm64` program | 184 ns | 95 ns |
+| `arm64e` program | 127 ns | 35 ns |
+| `arm64` program | 184 ns | 35 ns |
 
-A program without pointer authentication runs on the VMM's own vector page and
-changes to the kernel's vectors first, which is the remaining difference.
+The system libraries themselves are slower on the Duo than on an iPhone guest,
+because reference counting, hashing and JSON use `umin`, `umax` and `ctz` all the
+time. On one M1 with both guests at rest, before the second copy: JSON 18.0 ms
+against 14.4 ms and a dictionary of strings 6.8 ms against 4.1 ms in an `arm64e`
+program, 24.3 ms against 15.1 ms and 10.6 ms against 4.2 ms in an `arm64` one.
+
+A fresh clone of a Duo unpacks downloaded assets and draws its widgets for the
+first time. CPU use of the whole guest after the start, % of one core, with the
+other changes for 3.4.1:
+
+| after | 3.4.0 | 3.4.1 |
+| --- | ---: | ---: |
+| 60 s | 398 | 375 |
+| 150 s | 374 | 235 |
+| 240 s | 374 | 9 |
 
 `make test-cssc` runs the assembled code on the Mac and compares it with plain
 C for every form, checks that all other exceptions and instructions are passed

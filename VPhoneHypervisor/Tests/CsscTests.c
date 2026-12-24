@@ -348,11 +348,54 @@ static void test_install(void) {
     puts("ok: the code goes into a cave, and unknown vectors stay as they are");
 }
 
+/* The copy for programs without pointer authentication is the same code with other ways out. */
+static void test_nopac(void) {
+    enum { TABLE_BYTES = 0x800, SLOT_8 = 8 * 0x80, SLOT_4 = 4 * 0x80, ENTRY_WORDS = 15 };
+    const size_t bytes = vphone_hv_cssc_nopac_bytes();
+#define BEHIND(label) (TABLE_BYTES + word_of(label) * 4U)
+    uint8_t *table = calloc(1, TABLE_BYTES + bytes + 4U), *before = malloc(TABLE_BYTES);
+    uint32_t entry[ENTRY_WORDS];
+    assert(table && before && !vphone_hv_cssc_has_nopac(table));
+    for (size_t i = 0; i < TABLE_BYTES; i += 4) put(table, i, arc4random());
+    for (size_t i = 0; i < ENTRY_WORDS; i++) entry[i] = arc4random();
+    memcpy(before, table, TABLE_BYTES);
+    vphone_hv_cssc_put_nopac(table);
+    assert(vphone_hv_cssc_has_nopac(table) && !memcmp(before, table, TABLE_BYTES) && get(table, TABLE_BYTES + bytes) == 0);
+    vphone_hv_cssc_arm_nopac(table, entry, ENTRY_WORDS);
+
+    assert(get(table, SLOT_8) == branch(SLOT_8 / 4U, TABLE_BYTES / 4U) && !memcmp(table + SLOT_8 + 4U, entry, sizeof(entry)));
+    assert(get(table, SLOT_4) == branch(SLOT_4 / 4U, BEHIND(vphone_hv_cssc_fault) / 4U));
+    /* To the kernel: x0 and x1 as they were, then the entry that turns pointer authentication on. */
+    size_t at = BEHIND(vphone_hv_cssc_to_kernel), pop = BEHIND(vphone_hv_cssc_nopac_pop);
+    assert(get(table, at) == branch(at / 4U, pop / 4U) && get(table, pop) == 0xa8c107e0U); /* ldp x0, x1, [sp], #16 */
+    assert(get(table, pop + 4U) == branch(pop / 4U + 1U, SLOT_8 / 4U + 1U));
+    put(table, at, 0x14000000U);
+    put(table, pop + 4U, 0x14000000U);
+    /* Back to the program: the same two registers from the same place, and a return. */
+    at = BEHIND(vphone_hv_cssc_to_program);
+    size_t back = BEHIND(vphone_hv_cssc_nopac_return);
+    assert(get(table, at) == branch(at / 4U, back / 4U) && get(table, back) == 0xa9408400U && get(table, back + 4U) == 0xd69f03e0U);
+    put(table, at, 0x14000000U);
+    /* A fault that is not the code's own: as the table did it before. */
+    at = BEHIND(vphone_hv_cssc_to_fault_handler);
+    assert(get(table, at) == 0xd40a0c82U); /* hvc #0x5064 */
+    put(table, at, 0x14000000U);
+    assert(!memcmp(table + TABLE_BYTES, vphone_hv_cssc_code, bytes));
+    /* The rest of the table is as it was. */
+    memcpy(table + SLOT_8, before + SLOT_8, 4U + sizeof(entry));
+    memcpy(table + SLOT_4, before + SLOT_4, 4U);
+    assert(!memcmp(table, before, TABLE_BYTES));
+#undef BEHIND
+    free(table); free(before);
+    puts("ok: a second copy serves programs without pointer authentication");
+}
+
 int main(void) {
     prepare();
     test_instructions();
     test_other_exceptions();
     test_page_gone();
     test_install();
+    test_nopac();
     return 0;
 }

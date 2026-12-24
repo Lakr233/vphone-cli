@@ -128,8 +128,8 @@ this operation. See `Research/Guest/iphone_duo_bringup.md` for the reveal
 procedure and signed-state handling.
 
 Since 2026-12-24 `vphone-hv` evaluates the same instructions at the kernel's
-exception vector when it loads the kernelcache, in memory only: 37 ns in place
-of 127 ns for one `cnt` on an M1. This patch stays as the fallback behind it, for
+exception vector when it loads the kernelcache, in memory only: 35 ns in place
+of 127 to 184 ns for one `cnt` on an M1. This patch stays as the fallback behind it, for
 single-stepped programs and for an instruction whose page went away. See
 `Research/Guest/iphone_duo_bringup/first-boot.md`, "At the exception vector".
 
