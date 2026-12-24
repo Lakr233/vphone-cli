@@ -448,17 +448,21 @@ public struct VPhonePatchCatalogReport: Sendable {
         var lines: [String] = []
         for part in byPart.keys.sorted(by: { partOrder($0) < partOrder($1) }) {
             let states = byPart[part] ?? []
-            guard let delivery = states.first?.delivery else { continue }
-            let step = switch delivery {
+            guard let first = states.first else { continue }
+            let component = VPhoneFirmwareComponent(rawValue: part)
+            let step = switch first.delivery {
             case .firmwarePatch:
                 "run `vphone-cli fw patch \(vm)`; it takes effect at the next boot."
                     + " It needs the VM's restore tree (kept with `--keep-artifacts`)."
             case .updateKernel:
                 "run `vphone-cli cfw update-kernel \(vm)` with the machine off;"
                     + " it re-patches the kernelcache and keeps the guest's data (no restore)."
-            case .restore where part == VPhoneFirmwareComponent.iBSS.rawValue
-                || part == VPhoneFirmwareComponent.iBEC.rawValue:
+            case .restore where component.map(VPhoneMachineTemplateKeys.isDFUOnlyComponent) == true:
                 "used only while restoring, so the change matters at the next restore and not to this guest."
+            case .restore where !first.restoredCustomisedSystem
+                && component.map(VPhoneCustomFirmwareInstaller.allPrebootComponents.contains) == true:
+                "run `vphone-cli cfw update-preboot \(vm) --component \(part.lowercased())` with the machine off;"
+                    + " it re-patches \(part) from FirmwareOriginals and keeps the guest's data (no restore)."
             case .restore:
                 "only a restore writes \(part), and a restore erases the guest's data: there is no in-place one."
             case .updateEnvironment:
