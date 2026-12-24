@@ -59,7 +59,16 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
     return self;
 }
 
+- (void)releaseExportPoolLocked {
+    for (int i = 0; i < 3; i++) {
+        if (_exportSurfaces[i]) { CFRelease(_exportSurfaces[i]); _exportSurfaces[i] = NULL; }
+    }
+    _exportWidth = 0;
+    _exportHeight = 0;
+}
+
 - (void)dealloc {
+    [self releaseExportPoolLocked];
     pthread_mutex_destroy(&_frameLock);
     pthread_mutex_destroy(&_irqLock);
 }
@@ -430,6 +439,7 @@ void vphone_pg_destroy(vphone_pg_bridge_t *pg) {
         obj->_pgDisplay = nil;
         obj->_frameTex = nil;
         obj->_lastCmdBuf = nil;
+        [obj releaseExportPoolLocked];
         obj->_metalLayer = nil;
         obj->_modeChangeBlock = nil;
         obj->_frameDirty = false;
