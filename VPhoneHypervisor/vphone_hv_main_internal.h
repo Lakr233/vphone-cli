@@ -60,6 +60,7 @@ typedef struct {
     uint32_t pending_op; uint64_t pending_x0, pending_x1, pending_x2, pending_x16;
     uint64_t hw_dbgwvr2;
     bool hw_dbgwvr2_valid;
+    uint64_t tlbi_taken_seq[VPHONE_MAX_AP_CPUS];
     uint64_t last_root_epoch, last_nested_full_seq, last_va_seq, last_root_va_seq, last_shared_va_seq, last_sprr0, last_sprr1, sprr_gen, tlbi_stub_tt1, hvc_cnt, mmio_cnt, genter_cnt, gexit_cnt, eret_cnt, vbar_cnt, ttbr0_wr_cnt, ttbr0_rd_cnt;
     uint64_t sctlr_wr_cnt, sctlr_rd_cnt, exc_reg_cnt, pan_cnt, txm_svc_cnt, uart_putc_cnt, tlbi_stub_cnt, el0_ec0_cnt, nopac_cnt, s3_hvc_cnt, el0_x1_cnt, el0_gfni_cnt;
     uint64_t s3_desc_hits[MAX_S3_DESCS];
@@ -74,7 +75,9 @@ typedef struct {
     uint64_t guest_ttbr0;   /* +0x10: guest_ttbr0_el1 */
     uint64_t s3_c15_c3_0;   /* +0x18: s3_shadow[6][3][0] */
     uint64_t cur_sprr1;     /* +0x20: guarded ? sprr_perm_el1 : normal_sprr_perm_el1 */
-    uint64_t pad[3];        /* +0x28..0x3f: 64B cacheline stride (lsl #6) */
+    uint64_t sctlr_bic;     /* +0x28: synthetic SCTLR_EL1 bits hidden from guest MRS */
+    uint64_t sctlr_orr;     /* +0x30: virtualized SCTLR_EL1 bits (e.g. guest TSCXT) */
+    uint64_t pad;           /* +0x38..0x3f: 64B cacheline stride (lsl #6) */
 } vphone_hv_fast_vcpu_t;
 
 #define VPHONE_FAST_STATE_SZ ((size_t)VPHONE_MAX_AP_CPUS * sizeof(vphone_hv_fast_vcpu_t))
@@ -124,15 +127,20 @@ extern bool vphone_hv_g_nvram_saved; /* the kernel was given the banks in nvram.
 extern uint64_t vphone_hv_g_t_boot_start, vphone_hv_g_t_fw_loaded;
 extern atomic_uint_fast64_t vphone_hv_g_t_first_uart, vphone_hv_g_t_mount_root, vphone_hv_g_t_launchd;
 extern const vphone_hv_vmm_ctx_t *vphone_hv_g_active_vctx;
-extern bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_mdccint;
+extern bool vphone_hv_g_has_csv2_2, vphone_hv_g_has_dbg45, vphone_hv_g_has_amair, vphone_hv_g_has_afsr0, vphone_hv_g_has_afsr1, vphone_hv_g_has_mdccint;
 extern bool vphone_hv_g_has_scxtnum0;
 extern bool vphone_hv_g_has_scxtnum1;
 extern bool vphone_hv_g_has_host_tlbi;
 extern bool vphone_hv_g_host_tlbi_all;
 extern bool vphone_hv_g_hw_regs_probed;
 
+static inline bool vphone_hv_afsr1_backs_aspsr(void) {
+    return !vphone_hv_g_has_afsr0 && !vphone_hv_g_has_mdccint && vphone_hv_g_has_afsr1;
+}
+
 static inline bool vphone_hv_amair_backs_aspsr(void) {
-    return !vphone_hv_g_has_afsr0 && !vphone_hv_g_has_mdccint && vphone_hv_g_has_amair;
+    return !vphone_hv_g_has_afsr0 && !vphone_hv_g_has_mdccint &&
+           !vphone_hv_g_has_afsr1 && vphone_hv_g_has_amair;
 }
 
 static inline bool vphone_hv_amair_backs_sprr1(void) {
@@ -223,6 +231,9 @@ static inline void vphone_hv_sync_fast_vcpu_state(uint32_t cpu_id, const vphone_
         .guest_ttbr0  = gxf->guest_ttbr0_el1,
         .s3_c15_c3_0  = gxf->s3_shadow[6][3][0],
         .cur_sprr1    = gxf->guarded ? gxf->sprr_perm_el1 : gxf->normal_sprr_perm_el1,
+        .sctlr_bic    = (gxf->want_el0_nopac ? 0xc8002000ULL : 0ULL) |
+                        (vphone_hv_g_has_scxtnum0 ? (1ULL << 20) : 0ULL),
+        .sctlr_orr    = vphone_hv_g_has_scxtnum0 ? (gxf->sctlr_tscxt & (1ULL << 20)) : 0ULL,
     };
     uint64_t off = (uint64_t)cpu_id * sizeof(vphone_hv_fast_vcpu_t);
     uint64_t kpa = vphone_hv_g_active_vctx->kc_fast_state_pa;

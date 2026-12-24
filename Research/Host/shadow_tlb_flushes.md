@@ -35,7 +35,12 @@ Every return does two things:
 2. It takes over every debt of every other CPU, whatever pages the call was about, and
    flushes that on all CPUs too. Two pages together become "everything".
 
-The debt itself stays until the CPU that owes it has flushed too.
+The debt itself stays until a broadcast flush covering its sequence has completed on all
+CPUs: each CPU increments `g_tlbi_owed_seq[c]` under the shadow lock when it updates
+`g_tlbi_owed[c]`, and `vphone_hv_tlbi_settle` advances `g_tlbi_flushed_seq[p]` only after
+the broadcast flush taken over for peer `p` (and any `deferred_tlbi`) has actually
+finished. A peer arriving while the first broadcast is still in flight still takes the
+debt over; a peer arriving after it completed skips re-broadcasting the same generation.
 
 A call could take over only the debts for its own pages. That was tried and dropped
 (#1260): it saved three of four complete flushes on an M1, but launch times did not differ

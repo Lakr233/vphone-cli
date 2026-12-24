@@ -17,8 +17,10 @@
 #include "vphone_hv.h"
 #include "vphone_hv_main_internal.h"
 #include "vphone_hv_qos.h"
+#include "vphone_hv_snap.h"
 #include "vphone_hv_xlat.h"
 
+#include <fcntl.h>
 #include <libkern/OSCacheControl.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
@@ -83,16 +85,19 @@ static NSString *query_sip_status(void) {
 
 typedef struct {
     bool     hv_ok;
-    bool     dbg45, csv2_2, amair, afsr0, mdccint, scxtnum0, scxtnum1;
+    bool     dbg45, csv2_2, amair, afsr0, afsr1, mdccint, scxtnum0, scxtnum1, host_tlbi;
     double   hvc_ns;
     double   hvc_mops;
     double   protect_ns;
+    double   host_tlbi_ns;
     double   xlat_x1_gibs;
     double   xlat_x1_mins;
     double   xlat_gfni_mops;
     double   xlat_gfni_ns;
     double   shadow_sync_mptes;
+    double   shadow_dirty_mptes;
     double   shadow_va_ns;
+    double   snap_ram_read_gibs;
     uint64_t xlat_sink;
 } hv_micro_result_t;
 
@@ -301,13 +306,15 @@ static hv_micro_result_t run_hv_micro_body(void) {
         }
     }
     vphone_hv_probe_hw_scratch_regs();
-    r.dbg45    = vphone_hv_g_has_dbg45;
-    r.csv2_2   = vphone_hv_g_has_csv2_2;
-    r.amair    = vphone_hv_g_has_amair;
-    r.afsr0    = vphone_hv_g_has_afsr0;
-    r.mdccint  = vphone_hv_g_has_mdccint;
-    r.scxtnum0 = vphone_hv_g_has_scxtnum0;
-    r.scxtnum1 = vphone_hv_g_has_scxtnum1;
+    r.dbg45     = vphone_hv_g_has_dbg45;
+    r.csv2_2    = vphone_hv_g_has_csv2_2;
+    r.amair     = vphone_hv_g_has_amair;
+    r.afsr0     = vphone_hv_g_has_afsr0;
+    r.afsr1     = vphone_hv_g_has_afsr1;
+    r.mdccint   = vphone_hv_g_has_mdccint;
+    r.scxtnum0  = vphone_hv_g_has_scxtnum0;
+    r.scxtnum1  = vphone_hv_g_has_scxtnum1;
+    r.host_tlbi = vphone_hv_g_has_host_tlbi;
 
     /* 3a. HVC #0 round-trip latency */
     {
@@ -339,6 +346,17 @@ static hv_micro_result_t run_hv_micro_body(void) {
                         double ns = ticks_to_ns(t1 - t0);
                         r.hvc_ns = ns / (double)done;
                         r.hvc_mops = ((double)done / 1e6) / (ns / 1e9);
+                    }
+                    if (vphone_hv_g_has_host_tlbi) {
+                        if (__builtin_available(macOS 27.0, *)) {
+                            const int tlbi_iters = 20000;
+                            uint64_t tt0 = mach_absolute_time();
+                            for (int i = 0; i < tlbi_iters; i++) {
+                                (void)hv_vcpu_invalidate_tlb(v, HV_TLBI_OP_VAAE1IS, (uint64_t)(i & 1023) << 2);
+                            }
+                            uint64_t tt1 = mach_absolute_time();
+                            r.host_tlbi_ns = ticks_to_ns(tt1 - tt0) / (double)tlbi_iters;
+                        }
                     }
                     hv_vcpu_destroy(v);
                 }
@@ -408,6 +426,21 @@ static hv_micro_result_t run_hv_micro_body(void) {
                 double full_sec = ticks_to_ns(t1 - t0) / 1e9;
                 r.shadow_sync_mptes = ((double)full_iters * 2048.0 / 1e6) / full_sec;
 
+                /* Measure dirty-PTE full L3 rewrite throughput (mutates every PTE each iteration) */
+                {
+                    const int dirty_iters = 300;
+                    uint64_t td0 = mach_absolute_time();
+                    for (int i = 0; i < dirty_iters; i++) {
+                        uint64_t toggle = ((uint64_t)(i & 1)) << 14;
+                        for (uint64_t k = 0; k < 2048ULL; k++) l3[k] ^= toggle;
+                        vphone_shadow_bump_l3_dirty_gen();
+                        (void)vphone_shadow_sync_full(sh, l1_pa, sprr0, sprr1, &tlbi);
+                    }
+                    uint64_t td1 = mach_absolute_time();
+                    double dirty_sec = ticks_to_ns(td1 - td0) / 1e9;
+                    r.shadow_dirty_mptes = ((double)dirty_iters * 2048.0 / 1e6) / dirty_sec;
+                }
+
                 /* Measure O(1) single-VA shadow sync */
                 const int va_iters = 200000;
                 uint64_t t2 = mach_absolute_time();
@@ -424,6 +457,42 @@ static hv_micro_result_t run_hv_micro_body(void) {
     }
 
     hv_vm_destroy();
+
+    /* 4. Snapshot ram.base parallel pread throughput (256 MiB temporary file) */
+    {
+        const uint64_t sz = 256ULL << 20;
+        char tmp_path[128];
+        snprintf(tmp_path, sizeof(tmp_path), "/tmp/vphone_bench_ram_%d_%u.bin", (int)getpid(), arc4random());
+        int fd = open(tmp_path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            const size_t chunk = 4U << 20;
+            uint8_t *buf = malloc(chunk);
+            uint8_t *ram = mmap(NULL, (size_t)sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+            if (buf && ram != MAP_FAILED) {
+                memset(buf, 0x5a, chunk);
+                bool wok = true;
+                for (uint64_t off = 0; off < sz; off += chunk) {
+                    if (write(fd, buf, chunk) != (ssize_t)chunk) { wok = false; break; }
+                }
+                close(fd);
+                fd = -1;
+                if (wok) {
+                    uint64_t ts0 = mach_absolute_time();
+                    int rc = vphone_hv_snap_read_ram_base(tmp_path, ram, sz);
+                    uint64_t ts1 = mach_absolute_time();
+                    if (rc == 0) {
+                        double sec = ticks_to_ns(ts1 - ts0) / 1e9;
+                        if (sec > 0.0) r.snap_ram_read_gibs = ((double)sz / (1024.0 * 1024.0 * 1024.0)) / sec;
+                    }
+                }
+            }
+            if (fd >= 0) close(fd);
+            if (ram && ram != MAP_FAILED) munmap(ram, (size_t)sz);
+            free(buf);
+            (void)unlink(tmp_path);
+        }
+    }
+
     return r;
 }
 
@@ -926,14 +995,14 @@ int main(int argc, char **argv) {
             if (spe.n_perf)  printf(" P(%u)=%.2f GHz", spe.n_perf,  spe.perf_ghz);
             if (spe.n_eff)   printf(" E(%u)=%.2f GHz", spe.n_eff,   spe.eff_ghz);
             printf("\n");
-            printf("HWRegs: dbg45=%d csv2_2=%d amair=%d afsr0=%d mdccint=%d scxtnum0=%d scxtnum1=%d\n",
-                   hv.dbg45, hv.csv2_2, hv.amair, hv.afsr0, hv.mdccint, hv.scxtnum0, hv.scxtnum1);
-            printf("HV:     HVC round-trip = %.1f ns (%.2f M/s) | hv_vm_protect = %.1f ns/call\n",
-                   hv.hvc_ns, hv.hvc_mops, hv.protect_ns);
+            printf("HWRegs: dbg45=%d csv2_2=%d amair=%d afsr0=%d afsr1=%d mdccint=%d scxtnum0=%d scxtnum1=%d host_tlbi=%d\n",
+                   hv.dbg45, hv.csv2_2, hv.amair, hv.afsr0, hv.afsr1, hv.mdccint, hv.scxtnum0, hv.scxtnum1, hv.host_tlbi);
+            printf("HV:     HVC round-trip = %.1f ns (%.2f M/s) | hv_vm_protect = %.1f ns/call | host_tlbi = %.1f ns\n",
+                   hv.hvc_ns, hv.hvc_mops, hv.protect_ns, hv.host_tlbi_ns);
             printf("Xlat:   ARM64E_X1 lower = %.2f GiB/s (%.1f M insns/s) | GFNI = %.2f M ops/s (%.1f ns/op)\n",
                    hv.xlat_x1_gibs, hv.xlat_x1_mins, hv.xlat_gfni_mops, hv.xlat_gfni_ns);
-            printf("Shadow: TTBR0 sync = %.2f M PTEs/s | O(1) VA sync = %.1f ns/op\n",
-                   hv.shadow_sync_mptes, hv.shadow_va_ns);
+            printf("Shadow: TTBR0 sync = %.2f M PTEs/s | dirty = %.2f M PTEs/s | O(1) VA sync = %.1f ns/op | SnapRAM = %.2f GiB/s\n",
+                   hv.shadow_sync_mptes, hv.shadow_dirty_mptes, hv.shadow_va_ns, hv.snap_ram_read_gibs);
             printf("Metal:  %s | 3D PBR 1488x2266 = %.1f FPS (%.2f ms, %.2f Gtex/s, %.1f Mtris/s) | FP32 Compute = %.1f GFLOPS\n",
                    gpuName.UTF8String, metalRes.render_fps, metalRes.render_ms,
                    metalRes.gtexels_s, metalRes.mtris_s, metalRes.compute_gflops);
@@ -954,19 +1023,24 @@ int main(int argc, char **argv) {
                     @"csv2_2": @(hv.csv2_2 ? 1 : 0),
                     @"amair": @(hv.amair ? 1 : 0),
                     @"afsr0": @(hv.afsr0 ? 1 : 0),
+                    @"afsr1": @(hv.afsr1 ? 1 : 0),
                     @"mdccint": @(hv.mdccint ? 1 : 0),
                     @"scxtnum0": @(hv.scxtnum0 ? 1 : 0),
                     @"scxtnum1": @(hv.scxtnum1 ? 1 : 0),
+                    @"host_tlbi": @(hv.host_tlbi ? 1 : 0),
                 },
                 @"hvc_ns": @(hv.hvc_ns),
                 @"hvc_mops": @(hv.hvc_mops),
                 @"hv_vm_protect_ns": @(hv.protect_ns),
+                @"host_tlbi_ns": @(hv.host_tlbi_ns),
                 @"xlat_x1_gibs": @(hv.xlat_x1_gibs),
                 @"xlat_x1_mins": @(hv.xlat_x1_mins),
                 @"xlat_gfni_mops": @(hv.xlat_gfni_mops),
                 @"xlat_gfni_ns": @(hv.xlat_gfni_ns),
                 @"shadow_sync_mptes": @(hv.shadow_sync_mptes),
+                @"shadow_dirty_mptes": @(hv.shadow_dirty_mptes),
                 @"shadow_va_ns": @(hv.shadow_va_ns),
+                @"snap_ram_read_gibs": @(hv.snap_ram_read_gibs),
                 @"metal_render_fps": @(metalRes.render_fps),
                 @"metal_render_ms": @(metalRes.render_ms),
                 @"metal_gtexels_s": @(metalRes.gtexels_s),

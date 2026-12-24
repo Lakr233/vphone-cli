@@ -132,35 +132,79 @@ void vphone_hv_kick_peer_cpus_for_l1(uint32_t self_id, uint64_t target_l1, bool 
 }
 
 /* What each CPU has changed in the shadow tables and not yet flushed on every CPU: the TLBI kind in
- * the low bits, the page address above. Only the CPU itself writes its entry. */
+ * the low bits, the page address above. Only the CPU itself writes its entry.
+ * g_tlbi_owed_seq[c] increments under the shadow lock on every change; g_tlbi_flushed_seq[c] is
+ * advanced only AFTER a broadcast flush covering that sequence has completed on all CPUs, so later
+ * peers do not re-broadcast an already-globally-flushed debt while CPU c is still descheduled. */
 static _Atomic uint64_t g_tlbi_owed[VPHONE_MAX_AP_CPUS];
+static _Atomic uint64_t g_tlbi_owed_seq[VPHONE_MAX_AP_CPUS];
+static _Atomic uint64_t g_tlbi_flushed_seq[VPHONE_MAX_AP_CPUS];
+
+static inline void tlbi_advance_flushed_seq(uint32_t cpu_id, uint64_t seq) {
+    if (cpu_id >= VPHONE_MAX_AP_CPUS || seq == 0ULL) return;
+    uint64_t cur = atomic_load_explicit(&g_tlbi_flushed_seq[cpu_id], memory_order_acquire);
+    while (cur < seq) {
+        if (atomic_compare_exchange_weak_explicit(&g_tlbi_flushed_seq[cpu_id], &cur, seq,
+                                                  memory_order_acq_rel, memory_order_acquire))
+            break;
+    }
+}
 
 /* Runs under the shadow lock (vphone_shadow_set_change_cb). */
 static void shadow_on_change(uint64_t va, uint32_t npages) {
     vphone_hv_ap_cpu_t *cpu = vphone_hv_t_cpu;
     if (!cpu || vphone_hv_g_smp_cpus <= 1U) return;
-    uint64_t owed = atomic_load_explicit(&g_tlbi_owed[cpu->cpu_id], memory_order_relaxed);
+    uint32_t id = cpu->cpu_id;
+    uint64_t owed = atomic_load_explicit(&g_tlbi_owed[id], memory_order_relaxed);
     uint8_t kind = (uint8_t)(owed & 7ULL);
     uint64_t page = owed & ~(VPHONE_PAGE_SZ - 1ULL);
     if (npages == 1U) vphone_hv_tlbi_merge(&kind, &page, TLBI_VAA_IS, va & ~(VPHONE_PAGE_SZ - 1ULL));
     else vphone_hv_tlbi_merge(&kind, &page, TLBI_ALL_IS, 0ULL);
-    atomic_store_explicit(&g_tlbi_owed[cpu->cpu_id], (kind == TLBI_VAA_IS ? page : 0ULL) | kind, memory_order_release);
+    atomic_store_explicit(&g_tlbi_owed[id], (kind == TLBI_VAA_IS ? page : 0ULL) | kind, memory_order_release);
+    uint64_t next_seq = atomic_load_explicit(&g_tlbi_owed_seq[id], memory_order_relaxed) + 1ULL;
+    atomic_store_explicit(&g_tlbi_owed_seq[id], next_seq, memory_order_release);
 }
 
 /* XNU goes on after an SPTM call as if every TLB had dropped what is no longer mapped. The CPU that
  * carried the change into the shadow owes that flush and may be another one, which has not got to it
  * yet. This CPU saw nothing to flush then, so it does the other's flush as well. */
 void vphone_hv_tlbi_merge_owed_by_peers(uint32_t self_id, uint8_t *kind, uint64_t *va) {
+    vphone_hv_ap_cpu_t *self_cpu = (self_id < VPHONE_MAX_AP_CPUS) ? &vphone_hv_g_cpu_ctxs[self_id] : NULL;
     for (uint32_t c = 0; c < vphone_hv_g_smp_cpus && c < VPHONE_MAX_AP_CPUS; c++) {
         if (c == self_id) continue;
+        uint64_t seq = atomic_load_explicit(&g_tlbi_owed_seq[c], memory_order_acquire);
         uint64_t owed = atomic_load_explicit(&g_tlbi_owed[c], memory_order_acquire);
-        vphone_hv_tlbi_merge(kind, va, (uint8_t)(owed & 7ULL), owed & ~(VPHONE_PAGE_SZ - 1ULL));
+        uint64_t seq2 = atomic_load_explicit(&g_tlbi_owed_seq[c], memory_order_acquire);
+        if (seq2 != seq) {
+            seq = seq2;
+            owed = atomic_load_explicit(&g_tlbi_owed[c], memory_order_acquire);
+        }
+        uint8_t okind = (uint8_t)(owed & 7ULL);
+        if (okind == TLBI_NONE) continue;
+        uint64_t done = atomic_load_explicit(&g_tlbi_flushed_seq[c], memory_order_acquire);
+        if (seq <= done) continue;
+        vphone_hv_tlbi_merge(kind, va, okind, owed & ~(VPHONE_PAGE_SZ - 1ULL));
+        if (self_cpu && seq > self_cpu->tlbi_taken_seq[c]) {
+            self_cpu->tlbi_taken_seq[c] = seq;
+        }
     }
 }
 
-/* Everything this CPU owed has been flushed on every CPU. */
+/* Everything this CPU owed (and any peer debts it took over) has been flushed on every CPU. */
 void vphone_hv_tlbi_settle(uint32_t cpu_id) {
-    atomic_store_explicit(&g_tlbi_owed[cpu_id], 0ULL, memory_order_release);
+    if (cpu_id < VPHONE_MAX_AP_CPUS) {
+        uint64_t self_seq = atomic_load_explicit(&g_tlbi_owed_seq[cpu_id], memory_order_acquire);
+        tlbi_advance_flushed_seq(cpu_id, self_seq);
+        atomic_store_explicit(&g_tlbi_owed[cpu_id], 0ULL, memory_order_release);
+        vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[cpu_id];
+        for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++) {
+            uint64_t tseq = cpu->tlbi_taken_seq[c];
+            if (tseq) {
+                tlbi_advance_flushed_seq(c, tseq);
+                cpu->tlbi_taken_seq[c] = 0ULL;
+            }
+        }
+    }
 }
 
 static void shadow_on_bank_switch(void) {
@@ -664,5 +708,8 @@ void vphone_hv_mmu_reset(void) {
     for (uint32_t c = 0; c < VPHONE_MAX_AP_CPUS; c++) {
         atomic_store(&vphone_hv_g_ap_in_gxf[c], 0);
         atomic_store(&g_tlbi_owed[c], 0ULL);
+        atomic_store(&g_tlbi_owed_seq[c], 0ULL);
+        atomic_store(&g_tlbi_flushed_seq[c], 0ULL);
+        memset(vphone_hv_g_cpu_ctxs[c].tlbi_taken_seq, 0, sizeof(vphone_hv_g_cpu_ctxs[c].tlbi_taken_seq));
     }
 }
