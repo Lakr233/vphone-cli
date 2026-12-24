@@ -283,3 +283,51 @@ html .rp-sidebar-item__left {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Search: one column. The field and the results share both edges, and the selected result is a gray row. */
+html .rp-search-panel__input-form {
+  padding: 0 12px;
+  border-color: var(--rp-c-divider);
+}
+
+html .rp-search-panel__results {
+  margin-top: 8px;
+  padding-right: 0;
+  overflow: hidden auto;
+}
+
+html .rp-search-panel__results :is(ul, .rp-search-panel__group) {
+  margin: 0;
+  padding-inline: 0;
+}
+
+html .rp-suggest-item {
+  margin: 2px 0;
+}
+
+html .rp-suggest-item .rp-suggest-item__link {
+  background: transparent;
+}
+
+html .rp-suggest-item--current .rp-suggest-item__link {
+  background: var(--rp-c-bg-mute);
+}
+
+html .rp-suggest-item .rp-suggest-item__container :is(.rp-suggest-item__icon, .rp-suggest-item__action-icon, .rp-suggest-item__content .rp-suggest-item__title) {
+  color: var(--rp-c-text-2);
+}
+
+html .rp-suggest-item .rp-suggest-item__container .rp-suggest-item__content .rp-suggest-item__statement {
+  color: var(--rp-c-text-1);
+}
+
+html .rp-suggest-item .rp-suggest-item__container .rp-suggest-item__content .rp-suggest-item__mark {
+  color: var(--rp-c-text-0);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+html .rp-suggest-item .rp-suggest-item__container :is(.rp-suggest-item__icon, .rp-suggest-item__action-icon) {
+  flex-shrink: 0;
+}
