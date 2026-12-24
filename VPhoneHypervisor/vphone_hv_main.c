@@ -179,9 +179,9 @@ static int snap_read_chunk_all(int fd, uint8_t *ram, off_t off, size_t len) {
     return 0;
 }
 
+/* Also runs on the caller's thread, so it must not set a QoS class: the new threads get theirs from their attributes. */
 static void *snap_ram_read_worker(void *arg) {
     snap_ram_read_ctx_t *ctx = (snap_ram_read_ctx_t *)arg;
-    (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
     for (;;) {
         if (atomic_load_explicit(&ctx->first_err, memory_order_acquire) != 0) break;
         size_t idx = atomic_fetch_add_explicit(&ctx->next_idx, 1U, memory_order_relaxed);
