@@ -36,6 +36,7 @@ declaration() {
     print 'import AppKit'
     declaration VPhoneCameraRotation "$ui/HostDevices/VPhoneSystemCameraProducer.swift"
     declaration VPhoneGuestPanel "$ui/UserInterface/Panels/VPhoneGuestPanelsWindowController.swift"
+    declaration VPhoneFoldPosition "$ui/UserInterface/Panels/Fold/VPhoneFoldModel.swift"
     for type in VPhoneTrackpadGestures VPhoneSecondaryClickHome VPhoneGuestMouseMode; do
         declaration "$type" "$ui/VirtualMachine/VPhoneVirtualMachineView+TouchAndDrop.swift"
     done
