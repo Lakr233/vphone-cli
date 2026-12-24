@@ -5,7 +5,7 @@ Check that your Mac can run vphone. vphone runs guests with `vphone-hv`, which u
 ## Requirements
 
 - An Apple Silicon Mac. vphone is checked on M1, M2, M3, M4, M5 and M6.
-- macOS 15.2 or newer. Before macOS 27, vphone 3.3 draws the graphics of guest apps in a separate process, so opening many apps in a row is slower than in vphone 3.2.
+- macOS 15.2 or newer. Before macOS 27, vphone 3.3 and newer draw the graphics of guest apps in a separate process, so opening many apps in a row is slower than in vphone 3.2.
 - A physical Mac. `vphone-hv` does not run inside a macOS VM.
 
 You do not change any host security setting: no macOS Recovery, no `csrutil` and no boot-args.

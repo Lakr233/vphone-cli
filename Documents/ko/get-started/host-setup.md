@@ -5,7 +5,7 @@ Mac에서 vphone을 실행할 수 있는지 확인합니다. vphone은 Apple의 
 ## 요구 사항
 
 - Apple Silicon Mac. vphone은 M1, M2, M3, M4, M5, M6에서 확인되었습니다.
-- macOS 15.2 이상. macOS 27 이전에서는 vphone 3.3이 게스트 앱의 그래픽을 별도 프로세스에서 그리므로, 많은 앱을 연달아 여는 동작이 vphone 3.2보다 느립니다.
+- macOS 15.2 이상. macOS 27 이전에서는 vphone 3.3 이상이 게스트 앱의 그래픽을 별도 프로세스에서 그리므로, 많은 앱을 연달아 여는 동작이 vphone 3.2보다 느립니다.
 - 물리 Mac. `vphone-hv`는 macOS 가상 머신 안에서 실행되지 않습니다.
 
 호스트 보안 설정은 하나도 바꾸지 않습니다. macOS 복구, `csrutil`, boot-args가 모두 필요하지 않습니다.
