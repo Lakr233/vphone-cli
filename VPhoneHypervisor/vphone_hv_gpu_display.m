@@ -135,6 +135,115 @@ int vphone_pg_save_png(vphone_pg_bridge_t *pg, const char *png_path) {
     }
 }
 
+vphone_pg_bridge_t *vphone_pg_retain(vphone_pg_bridge_t *pg) {
+    return pg ? (vphone_pg_bridge_t *)CFRetain((CFTypeRef)pg) : NULL;
+}
+
+void vphone_pg_release(vphone_pg_bridge_t *pg) {
+    if (pg) CFRelease((CFTypeRef)pg);
+}
+
+static IOSurfaceRef create_export_iosurface(uint32_t w, uint32_t h) {
+    size_t bpr = ((size_t)w * 4U + 63U) & ~63ULL;
+    NSDictionary *props = @{
+        (id)kIOSurfaceWidth: @(w),
+        (id)kIOSurfaceHeight: @(h),
+        (id)kIOSurfaceBytesPerElement: @4,
+        (id)kIOSurfaceBytesPerRow: @(bpr),
+        (id)kIOSurfacePixelFormat: @((uint32_t)'BGRA'),
+    };
+    return IOSurfaceCreate((__bridge CFDictionaryRef)props);
+}
+
+IOSurfaceRef vphone_pg_copy_iosurface(vphone_pg_bridge_t *pg) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire) || !obj->_pgDisplay) return NULL;
+    @autoreleasepool {
+        IOSurfaceRef outSurf = NULL;
+        id<MTLCommandBuffer> blitCb = nil;
+
+        pthread_mutex_lock(&obj->_frameLock);
+        if (atomic_load_explicit(&obj->_destroyed, memory_order_acquire) || !obj->_pgDisplay || !obj->_cmdQueue) {
+            pthread_mutex_unlock(&obj->_frameLock);
+            return NULL;
+        }
+        if (!obj->_frameTex || obj->_frameDirty) {
+            if ([obj renderCurrentFrameLocked]) obj->_frameDirty = false;
+        }
+        id<MTLTexture> srcTex = obj->_frameTex;
+        uint32_t w = obj->_texWidth, h = obj->_texHeight;
+        if (!srcTex || w == 0U || h == 0U) {
+            pthread_mutex_unlock(&obj->_frameLock);
+            return NULL;
+        }
+        if (obj->_exportWidth != w || obj->_exportHeight != h) {
+            [obj releaseExportPoolLocked];
+            obj->_exportWidth = w;
+            obj->_exportHeight = h;
+        }
+
+        /* Select a pooled surface not held by any caller (retainCount == 1) and not in use by
+         * IOSurface consumers. Retain under _frameLock so concurrent callers cannot claim the same slot. */
+        for (int i = 0; i < 3; i++) {
+            if (!obj->_exportSurfaces[i]) {
+                IOSurfaceRef s = create_export_iosurface(w, h);
+                if (s) {
+                    obj->_exportSurfaces[i] = s;
+                    outSurf = (IOSurfaceRef)CFRetain(s);
+                    break;
+                }
+            } else if (CFGetRetainCount(obj->_exportSurfaces[i]) == 1 &&
+                       !IOSurfaceIsInUse(obj->_exportSurfaces[i])) {
+                outSurf = (IOSurfaceRef)CFRetain(obj->_exportSurfaces[i]);
+                break;
+            }
+        }
+        /* All 3 pooled slots busy: fall back to a one-shot IOSurface so an in-use frame is never overwritten. */
+        if (!outSurf) {
+            outSurf = create_export_iosurface(w, h);
+        }
+
+        if (outSurf) {
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                          width:w height:h mipmapped:NO];
+            td.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+            td.storageMode = MTLStorageModeShared;
+            id<MTLTexture> dstTex = [obj->_mtlDevice newTextureWithDescriptor:td iosurface:outSurf plane:0];
+            /* Enqueue GPU blit on the same serial _cmdQueue after any pending _lastCmdBuf render;
+             * do not clear _lastCmdBuf here so concurrent copy_cgimage() callers remain synchronized. */
+            blitCb = dstTex ? [obj->_cmdQueue commandBuffer] : nil;
+            id<MTLBlitCommandEncoder> blit = blitCb ? [blitCb blitCommandEncoder] : nil;
+            if (blit) {
+                [blit copyFromTexture:srcTex
+                          sourceSlice:0
+                          sourceLevel:0
+                         sourceOrigin:MTLOriginMake(0, 0, 0)
+                           sourceSize:MTLSizeMake(w, h, 1)
+                            toTexture:dstTex
+                     destinationSlice:0
+                     destinationLevel:0
+                    destinationOrigin:MTLOriginMake(0, 0, 0)];
+                [blit endEncoding];
+                [blitCb commit];
+            } else {
+                blitCb = nil;
+                CFRelease(outSurf);
+                outSurf = NULL;
+            }
+        }
+        pthread_mutex_unlock(&obj->_frameLock);
+
+        if (blitCb) {
+            [blitCb waitUntilCompleted];
+            if (blitCb.status == MTLCommandBufferStatusError) {
+                CFRelease(outSurf);
+                return NULL;
+            }
+        }
+        return outSurf;
+    }
+}
+
 void vphone_pg_get_stats(const vphone_pg_bridge_t *pg, uint64_t *gfx_r, uint64_t *gfx_w,
                          uint64_t *iosfc_r, uint64_t *iosfc_w, uint64_t *spi48, uint64_t *spi49) {
     VPhonePGBridgeObj *obj = pg_obj(pg);

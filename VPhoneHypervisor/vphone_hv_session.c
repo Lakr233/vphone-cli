@@ -492,6 +492,16 @@ CGImageRef vphone_hv_session_copy_cgimage(vphone_hv_session_t *s) {
     return img;
 }
 
+IOSurfaceRef vphone_hv_session_copy_iosurface(vphone_hv_session_t *s) {
+    pthread_mutex_lock(&g_pg_lock);
+    vphone_pg_bridge_t *pg = (s && vphone_hv_g_pg) ? vphone_pg_retain(vphone_hv_g_pg) : NULL;
+    pthread_mutex_unlock(&g_pg_lock);
+    if (!pg) return NULL;
+    IOSurfaceRef surf = vphone_pg_copy_iosurface(pg);
+    vphone_pg_release(pg);
+    return surf;
+}
+
 void vphone_hv_session_get_display_size(vphone_hv_session_t *s, uint32_t *out_w, uint32_t *out_h) {
     pthread_mutex_lock(&g_pg_lock);
     if (s && vphone_hv_g_pg) {
@@ -518,6 +528,11 @@ void vphone_hv_session_send_touch(vphone_hv_session_t *s, uint16_t abs_x, uint16
 void vphone_hv_session_send_key(vphone_hv_session_t *s, uint16_t evdev_code, bool down) {
     if (atomic_load_explicit(&vphone_hv_g_snap_input_blocked, memory_order_acquire)) return;
     if (s && vphone_hv_g_pci) vphone_pci_input_key(vphone_hv_g_pci, evdev_code, down);
+}
+
+void vphone_hv_session_send_button(vphone_hv_session_t *s, uint32_t pin, bool down) {
+    if (atomic_load_explicit(&vphone_hv_g_snap_input_blocked, memory_order_acquire)) return;
+    if (s && vphone_hv_g_pl061 && pin <= 7U) vphone_pl061_set_pin(vphone_hv_g_pl061, (uint8_t)pin, down);
 }
 
 int vphone_hv_session_snapshot_save(vphone_hv_session_t *s, const char *snap_dir, bool overwrite, bool keep_paused_for_exit, char *err_buf, size_t err_cap) {

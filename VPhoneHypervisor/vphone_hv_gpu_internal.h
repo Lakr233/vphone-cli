@@ -14,6 +14,9 @@
     id<MTLDevice> _mtlDevice;
     id<MTLCommandQueue> _cmdQueue;
     id<MTLTexture> _frameTex;
+    /* Export IOSurface pool (lazy, isolated from live _frameTex; stores only IOSurfaceRef so idle retainCount == 1) */
+    IOSurfaceRef _exportSurfaces[3];
+    uint32_t _exportWidth, _exportHeight;
     id<MTLCommandBuffer> _lastCmdBuf;
     id<PGDevice> _pgDevice;
     id<PGDisplay> _pgDisplay;
@@ -33,6 +36,7 @@
 }
 - (bool)renderCurrentFrameLocked;
 - (void)presentExistingFrame;
+- (void)releaseExportPoolLocked;
 @end
 
 /* framework: the path of ParavirtualizedGraphics.framework. False: no service there, as before. */

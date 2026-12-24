@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <CoreGraphics/CGImage.h>
+#include <IOSurface/IOSurfaceRef.h>
 
 #include "vphone_hv_blkio_options.h"
 
@@ -136,10 +137,15 @@ void                 vphone_hv_session_set_metal_layer(vphone_hv_session_t *s, v
 void                 vphone_hv_session_set_ui_visible(vphone_hv_session_t *s, bool visible);
 void                 vphone_hv_session_present_existing_frame(vphone_hv_session_t *s);
 CGImageRef           vphone_hv_session_copy_cgimage(vphone_hv_session_t *s);
+/* Renders the current frame if dirty, GPU-blits it into an isolated 64-byte row-aligned BGRA IOSurface,
+ * waits for GPU completion, and returns a +1 retained IOSurfaceRef (caller calls CFRelease), or NULL. */
+IOSurfaceRef         vphone_hv_session_copy_iosurface(vphone_hv_session_t *s);
 void                 vphone_hv_session_get_display_size(vphone_hv_session_t *s, uint32_t *out_w, uint32_t *out_h);
 uint64_t             vphone_hv_session_get_frame_count(vphone_hv_session_t *s);
 void                 vphone_hv_session_send_touch(vphone_hv_session_t *s, uint16_t abs_x, uint16_t abs_y, bool down);
 void                 vphone_hv_session_send_key(vphone_hv_session_t *s, uint16_t evdev_code, bool down);
+/* Drives a PL061 GPIO button pin (0..7); ignored while a warm snapshot save has input blocked. */
+void                 vphone_hv_session_send_button(vphone_hv_session_t *s, uint32_t pin, bool down);
 
 /* Pre-AppKit entry hooks for vphone-hv binary:
  * - --sep-worker ... -> vphone_hv_sep_worker_main(argc, argv)
