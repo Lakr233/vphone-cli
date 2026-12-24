@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #define __STDC_WANT_LIB_EXT1__ 1
 #include "vphone_hv_main_internal.h"
+#include "vphone_hv_cssc.h"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <errno.h>
@@ -922,6 +923,8 @@ static void patch_images_in_buffers(
             }
             uint32_t h = 0xd408ec22U; memcpy(krx + p, &h, 4);
         }
+        if (!tramp_eret_skip || !vphone_hv_cssc_install(krx, (size_t)kc_rx_sz, tramp_off))
+            fprintf(stderr, "[VMM] WARN: scalar CSSC stays with the guest kernel\n");
     }
 
     if (has_kc_rx && vctx->hooks.serial_putc_off && vctx->hooks.serial_putc_off + 8ULL <= kc_rx_sz) {
@@ -1478,7 +1481,7 @@ bool vphone_hv_boot_load_dfu_rom(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_
 /* ==================== Rosetta-Style Persistent AOT Firmware Cache ==================== */
 
 #define VPHONE_AOT_MAGIC     0x313030544f415056ULL /* "VPAOT001" */
-#define VPHONE_AOT_ABI_VER   5U
+#define VPHONE_AOT_ABI_VER   6U
 #define VPHONE_AOT_RO_COUNT  7U
 #define VPHONE_AOT_MUT_COUNT 9U
 

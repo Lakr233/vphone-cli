@@ -44,6 +44,47 @@ original instruction, registers, kernel flags and exception path.
 Kernel emulation has per-execution exception overhead. Native CSSC execution
 does not enter this fallback; PAuth/CPA retain the existing X1 conversion path.
 
+### At the exception vector (2026-12-24)
+
+That overhead is the kernel's whole way in and out: the saved state, the copyin
+and two signatures of the thread state. On an M1 one `cnt` took 127 ns in an
+`arm64e` program and 184 ns in one without pointer authentication. The Duo's
+system libraries use `cnt` in inner loops. libcompression counts bits for every
+block it unpacks, so `STExtractionService`, which unpacks the speech assets the
+guest downloads by itself, spent nearly all of its time in this path.
+
+`vphone-hv` now evaluates the same instructions in front of the kernel's
+handler (`VPhoneHypervisor/vphone_hv_cssc.c`). When it loads the kernelcache it
+finds the one vector table whose entries 8 to 11 branch to handlers that begin
+with `stp x0, x1, [sp, #-16]!`, puts its code into a zeroed cave of the kernel's
+text, and points entry 8 at it. The code takes only an undefined-instruction
+exception of a program that is not single-stepped and one of the instructions
+above. It works on the exception stack and returns over the VMM's own ERET
+sequence. Everything else goes to the kernel's handler with the registers as the
+vector left them, and the kernel's fallback stays in place behind it.
+
+The instruction is read with `ldtr`. The page can lose its access flag between
+the exception and that read, because the kernel clears the flag from any CPU to
+see which pages are in use. The read then faults inside the kernel, which is a
+panic. Entry 4 therefore checks first whether the fault came from this one
+`ldtr`. If it did, it puts the first exception back and hands it to the kernel,
+which reads the page in.
+
+| one `cnt`, M1 | kernel's fallback | at the vector |
+| --- | ---: | ---: |
+| `arm64e` program | 127 ns | 37 ns |
+| `arm64` program | 184 ns | 95 ns |
+
+A program without pointer authentication runs on the VMM's own vector page and
+changes to the kernel's vectors first, which is the remaining difference.
+
+`make test-cssc` runs the assembled code on the Mac and compares it with plain
+C for every form, checks that all other exceptions and instructions are passed
+on unchanged, and covers the page that goes away. In the guest 1.68 million
+calls in each of six threads gave no wrong result. If a kernel's vectors look
+different, nothing is changed and the log says `scalar CSSC stays with the
+guest kernel`.
+
 ## Scope and inputs (2026-10-23)
 
 This experiment attempts to boot the iPhone Duo userland on the existing
