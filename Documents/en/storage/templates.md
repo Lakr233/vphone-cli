@@ -126,7 +126,7 @@ vphone-cli vm template delete <id>
 
 ### Upgrading and stale templates
 
-A template made with an earlier `VPhone.bundle` is upgraded instead of built again. `vm create` and Launchpad's New Machine do this on their own before they clone it. The upgrade brings `vphoned`, the guest libraries and the patches up to the installed bundle. It needs no IPSW and no root, does not start the guest, and leaves its Data volume alone. To upgrade ahead of time:
+A template made with an earlier `VPhone.bundle` is upgraded instead of built again. `vm create` and Launchpad's New Machine do this on their own before they clone it. The upgrade brings `vphoned`, the guest libraries and the patches up to the installed bundle. It needs no IPSW and no root, does not start the guest, and leaves its Data volume alone. Machines already cloned from the template are not affected. To upgrade ahead of time:
 
 ```sh
 vphone-cli vm template upgrade <id>
@@ -139,13 +139,17 @@ vphone-cli vm template upgrade --all
 | --- | --- |
 | `UPGRADE AVAILABLE` | Usable as it is; an upgrade is pending. |
 | `UPGRADABLE` | Usable only after the upgrade. This is the usual state of templates made with 2.9 to 3.3. |
-| `STALE` | Cannot be upgraded. The next `vm create` builds a new one. |
+| `STALE` | Cannot be upgraded and has to be built again. |
 
-The upgrade works on a copy and replaces the template only after it has succeeded. Machines cloned from the template keep sharing its unchanged blocks. If the upgrade fails, `vm create` prints a warning and clones the template as it is; an `UPGRADABLE` one is built again instead.
+`--all` stops at the first template that fails and does not try the others; upgrade those by their identifier. An upgrade ended with Control-C leaves a `.building-…` entry in `vm template list`; remove it with `vm template delete <name>`.
+
+The upgrade works on a copy and replaces the template only after it has succeeded. If the upgrade fails, `vm create` prints a warning and clones the template as it is; an `UPGRADABLE` one is built again instead.
 
 With `--no-template-upgrade`, `vm create` clones the template without upgrading it, and stops if the template is `UPGRADABLE`.
 
 A template is `STALE` when it was made before 2.9, when its preset no longer exists, when a patch that only a restore can apply has changed, or when its `FirmwareOriginals/` folder lacks a file the upgrade needs. A template made with a newer `VPhone.bundle` is `STALE` too, but `vm create` stops there and leaves it unchanged.
+
+For any other `STALE` template, `vm create` prints a warning, downloads the IPSWs if they are not on the Mac, often more than 10 GB, and builds a new one. The old template is replaced only after that has succeeded.
 
 ### Adopting a VM
 
