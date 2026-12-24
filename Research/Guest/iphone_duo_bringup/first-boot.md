@@ -91,14 +91,15 @@ against 14.4 ms and a dictionary of strings 6.8 ms against 4.1 ms in an `arm64e`
 program, 24.3 ms against 15.1 ms and 10.6 ms against 4.2 ms in an `arm64` one.
 
 A fresh clone of a Duo unpacks downloaded assets and draws its widgets for the
-first time. CPU use of the whole guest after the start, % of one core, with the
-other changes for 3.4.1:
+first time. CPU use of the whole guest after the start, % of one core, and the
+mean time to open four apps, in two runs of each version on one M1. 3.4.1 has the
+other changes for that version as well:
 
-| after | 3.4.0 | 3.4.1 |
-| --- | ---: | ---: |
-| 60 s | 398 | 375 |
-| 150 s | 374 | 235 |
-| 240 s | 374 | 9 |
+| after | 3.4.0 | 3.4.1 | 3.4.0, opening | 3.4.1, opening |
+| --- | ---: | ---: | ---: | ---: |
+| 60 s | 398, 393 | 375, 333 | 4.1 s, 2.2 s | 2.6 s, 1.6 s |
+| 150 s | 374, 279 | 235, 130 | 4.8 s, 2.1 s | 2.1 s, 1.5 s |
+| 240 s | 374, 251 | 9, 8 | 3.9 s, 2.6 s | 1.4 s, 1.2 s |
 
 `make test-cssc` runs the assembled code on the Mac and compares it with plain
 C for every form, checks that all other exceptions and instructions are passed
