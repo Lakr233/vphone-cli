@@ -54,7 +54,11 @@ enum GuestAppLookup {
             throw IcliError.failed("could not stop app: \(String(cString: strerror(errno)))")
         }
         let deadline = ProcessInfo.processInfo.systemUptime + 5
-        while self.pids(of: bundleID, executable: executable)?.isEmpty == false {
+        while true {
+            guard let left = self.pids(of: bundleID, executable: executable) else {
+                throw IcliError.failed("cannot tell whether the app stopped: \(bundleID)")
+            }
+            if left.isEmpty { break }
             guard ProcessInfo.processInfo.systemUptime < deadline else {
                 throw IcliError.failed("app is still running: \(bundleID)")
             }

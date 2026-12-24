@@ -130,16 +130,26 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
     dispatch_async(_presentQueue, ^{ @autoreleasepool { [weakSelf presentNewestFrame]; } });
 }
 
+- (CAMetalLayer *)visibleLayer {
+    if (atomic_load_explicit(&_destroyed, memory_order_acquire) || !atomic_load_explicit(&_uiVisible, memory_order_acquire)) return nil;
+    pthread_mutex_lock(&_frameLock);
+    CAMetalLayer *layer = _metalLayer;
+    pthread_mutex_unlock(&_frameLock);
+    return layer;
+}
+
 - (void)presentNewestFrame {
-    CAMetalLayer *layer = nil;
-    if (!atomic_load_explicit(&_destroyed, memory_order_acquire) && atomic_load_explicit(&_uiVisible, memory_order_acquire)) {
-        pthread_mutex_lock(&_frameLock);
-        layer = _metalLayer;
-        pthread_mutex_unlock(&_frameLock);
-    }
+    CAMetalLayer *layer = [self visibleLayer];
     id<CAMetalDrawable> drawable = [layer nextDrawable];
     /* From here on a new frame asks for another round, so none is missed. */
-    atomic_store_explicit(&_presentQueued, false, memory_order_seq_cst);
+    (void)atomic_exchange_explicit(&_presentQueued, false, memory_order_seq_cst);
+    /* A window that appeared or changed its layer until now could not ask, and a guest whose picture stands
+     * still sends no further frame. */
+    CAMetalLayer *now = [self visibleLayer];
+    if (now != layer) {
+        if (now) [self presentExistingFrame];
+        return;
+    }
     id<MTLTexture> target = drawable.texture;
     if (!target) return;
     pthread_mutex_lock(&_frameLock);

@@ -331,7 +331,8 @@ static void *scaler_worker(void *opaque) {
                 pthread_mutex_unlock(&ctx->request_lock);
             }
         }
-        /* Only with every queue empty: a saved state holds no request without an answer. */
+        /* No request is half answered here. One that came in since its queue was looked at stays in the
+         * queue, also in a saved state: scaler_on_restored has it answered. */
         vphone_pci_dev_quiesce_point(dev);
     }
 }
@@ -360,6 +361,12 @@ static void scaler_on_reset(vphone_pci_dev_t *dev, void *opaque) {
 
 static void scaler_wake_worker(vphone_pci_dev_t *dev, void *opaque) {
     (void)dev;
+    scaler_wake((avp_scaler_ctx_t *)opaque, false);
+}
+
+/* The guest rang for a request in the saved state before the state was saved, and does not ring again. */
+static void scaler_on_restored(vphone_pci_dev_t *dev, uint8_t status, uint8_t snap_state, void *opaque) {
+    (void)dev; (void)status; (void)snap_state;
     scaler_wake((avp_scaler_ctx_t *)opaque, false);
 }
 
@@ -423,6 +430,7 @@ int vphone_pci_attach_avp_scaler(vphone_pci_bus_t *bus, const vphone_pg_bridge_t
         .on_reset        = scaler_on_reset,
         .on_destroy      = scaler_on_destroy,
         .wake_worker     = scaler_wake_worker,
+        .on_restored     = scaler_on_restored,
     };
 
     vphone_pci_dev_t *dev = vphone_pci_attach_custom(bus, &desc, &ops, ctx);
