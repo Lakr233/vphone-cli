@@ -2,6 +2,17 @@
 
 The [optional guest SOCKS5 add-on](../Addons/SOCKS5/README.md) applies its UDP association fix to the HEV source at build time. It runs on the existing guest firmware.
 
+> **Direct-boot security domain (2026-12-24).**
+> `vphone_hv_boot_load_direct_fw` now supplies the four-byte
+> `/chosen/security-domain = 1`, matching `vphone_hv_populate_platform_cfg`.
+> Before this change, iOS 26.6.2 on `iphone-009` lacked this property and its
+> image-mounter service returned `SecurityDomain=0`; Apple's DDI matched board
+> `0x90` and chip `0xfe01` only in domain `1`, failing with `0xe800010f`.
+> This is host boot-handoff data, not a new firmware binary patch or preset.
+> After rebuilding the host, cold-boot the guest and verify the property,
+> image-mounter reply and `devicectl` DDI mount in order; live validation of
+> the changed build remains pending.
+
 > **iOS 27 MobileAsset Cryptex1 FourCCs and VirtIO ANE chunking ABI (`kernel-cfw-image4_cryptex1_vma2`, `kernel-cfw-virtio_ane_chunking`, 2026-12-20, issue #1002).**
 > `standard` and `experimental` now include two iOS-27 userland kernel
 > compatibility patches:
