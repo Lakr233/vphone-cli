@@ -30124,7 +30124,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "访客补丁已变更：%@"
+            "value" : "客户机补丁已变更：%@"
           }
         }
       }
