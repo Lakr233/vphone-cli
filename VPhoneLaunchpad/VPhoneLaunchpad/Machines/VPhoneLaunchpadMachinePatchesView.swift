@@ -5,8 +5,8 @@ import VPhoneInterfaceKit
 /// The machine's patches: the preset, how many boxes differ from it, and for
 /// each part of the machine whether its patches are in place, which the
 /// machine's bundle reports. View opens the patch editor on this machine. The
-/// guest and the kernel can be brought in line here; only a restore changes
-/// the boot chain.
+/// guest and the kernel can be brought in line here. For the boot chain,
+/// `vphone-cli fw patches` names the step.
 final class VPhoneLaunchpadMachinePatchesView: NSView {
     @Observable
     final class State {
@@ -104,14 +104,10 @@ final class VPhoneLaunchpadMachinePatchesView: NSView {
         } else if isBeingCreated {
             VPhoneFormMessage(String(localized: "Available once the machine is created."))
         } else if let catalog, catalog.installed == true, catalog.needsRestore {
-            VPhoneFormMessage(Self.restoreHelp)
+            VPhoneFormMessage(String(localized: "Launchpad cannot apply some of these patches. vphone-cli fw patches names the steps."))
         } else {
             nil
         }
-    }
-
-    private static var restoreHelp: String {
-        String(localized: "Some of these patches are applied only by a restore, which erases the data.")
     }
 
     private func showChoice(_ catalog: VPhoneLaunchpadPatchCatalog?, else placeholder: String) {
@@ -153,7 +149,7 @@ final class VPhoneLaunchpadMachinePatchesView: NSView {
         show(kernel, else: placeholder, in: kernelValue, kernelRow, help: help)
         kernelButton.isEnabled = isStopped && isUpdatable
         kernelButton.toolTip = if kernel ?? 0 > 0, !isUpdatable {
-            Self.restoreHelp
+            String(localized: "Some of these patches are applied only by a restore, which erases the data.")
         } else if isStopped {
             String(localized: "Swaps the Preboot kernelcache for the one this machine's patches resolve to, keeping the data (no restore).")
         } else {

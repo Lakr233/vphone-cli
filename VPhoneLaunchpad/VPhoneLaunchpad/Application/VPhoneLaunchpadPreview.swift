@@ -476,15 +476,15 @@
 
         /// Stands in for `fw patches --json`. `preset` moves the Frida patches in
         /// and out of the preset, as the real report does. For a machine it adds
-        /// what a bundle reports about one: two boxes turned off since the guest
-        /// was built, one in the guest and one in the boot chain, both pending.
+        /// what a bundle reports about one: three boxes turned off since the guest
+        /// was built, in the guest, the kernel and the boot chain, all pending.
         static func patchCatalog(preset: String?, machine: Bool = false) -> VPhoneLaunchpadPatchCatalog? {
             let active = preset ?? "standard"
             let frida = active == "experimental"
             // Minimal leaves the kernel stock and offers userspace debugging.
             let minimal = active == "minimal"
-            let blocked = machine ? #"["kernel-cfw-debugger","dyld-cfw-camera"]"# : "[]"
-            let records = machine ? #""installed":true,"receiptRecorded":true,"pendingPatches":2,"# : ""
+            let blocked = machine ? #"["kernel-cfw-debugger","dyld-cfw-camera","ibss-cfw-serial_label"]"# : "[]"
+            let records = machine ? #""installed":true,"receiptRecorded":true,"pendingPatches":3,"# : ""
             func pending(_ part: String, _ value: Bool = false) -> String {
                 guard machine else { return "" }
                 // delivery is reported only for a pending patch, by part.
@@ -510,7 +510,7 @@
              ],
              "patches":[
                {"identifier":"avpbooter-boot-dgst_bypass","title":"AVPBooter digest bypass","summary":"Accepts the resealed boot images instead of the stock digests.","patchSet":"com.vphone.patchset.bootchain","patchSetName":"Boot Chain","target":"AVPBooter","applicability":"any","bootEssential":true,"inPreset":true,"enabled":true\(pending("AVPBooter"))},
-               {"identifier":"ibss-cfw-serial_label","title":"iBSS serial label","summary":"Tags iBSS serial output so the boot log names its stage.","patchSet":"com.vphone.patchset.bootchain","patchSetName":"Boot Chain","target":"iBSS","applicability":"any","bootEssential":false,"inPreset":true,"enabled":true\(pending("iBSS"))},
+               {"identifier":"ibss-cfw-serial_label","title":"iBSS serial label","summary":"Tags iBSS serial output so the boot log names its stage.","patchSet":"com.vphone.patchset.bootchain","patchSetName":"Boot Chain","target":"iBSS","applicability":"any","bootEssential":false,"inPreset":true,"enabled":\(!machine)\(pending("iBSS", true))},
                {"identifier":"kernel-cfw-debugger","title":"Kernel debugger gate","summary":"Lets a debugger attach to any process in the guest.","patchSet":"com.vphone.patchset.kernel.base","patchSetName":"Kernel Base","target":"kernelcache","applicability":"any","bootEssential":false,"inPreset":\(!minimal),"enabled":\(!minimal)\(pending("kernelcache", true))},
                {"identifier":"filesystem-exp-debugserver","title":"debugserver","summary":"Re-signs the guest's debugserver before the reseal.","patchSet":"com.vphone.patchset.restore.image","patchSetName":"Restore Image","target":"Filesystem","applicability":"any","bootEssential":false,"inPreset":false,"enabled":false\(pending("Filesystem"))},
                {"identifier":"filesystem-exp-trusted_darwinos","title":"Trusted darwinOS environment","summary":"Restores the guest in the trusted darwinOS environment and adds cryptexctl.","patchSet":"com.vphone.patchset.restore.image","patchSetName":"Restore Image","target":"Filesystem","applicability":"any","bootEssential":false,"inPreset":false,"enabled":false\(pending("Filesystem"))},

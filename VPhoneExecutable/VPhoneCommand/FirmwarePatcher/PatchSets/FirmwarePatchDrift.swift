@@ -27,9 +27,11 @@ public enum FirmwarePatchDelivery: String, Sendable, Hashable, CaseIterable, Cod
     /// re-patches it from the VM's FirmwareOriginals and swaps its IM4P into
     /// Preboot under the signed manifest, with no restore and no erase.
     case updateKernel = "update-kernel"
-    /// iBSS and iBEC are used only while restoring, LLB lives in NOR, and TXM
-    /// and DeviceTree are personalized into Preboot by the restore, which
-    /// erases. Nothing else writes them.
+    /// The rest of the boot chain, which a restore writes, erasing the guest.
+    /// iBSS, iBEC, LLB and the restore RAM disk are used only while restoring.
+    /// `cfw update-preboot` writes TXM, SPTM and the DeviceTree without one;
+    /// they keep this value, which Launchpad reads as "not applied here", and
+    /// `fw patches` names the command.
     case restore
     /// Everything `cfw install` writes into the guest volumes.
     case updateEnvironment = "update-environment"

@@ -37,9 +37,8 @@ struct VPhoneCustomFirmwareInstaller {
         /// from the VM's selection, keeping the original IM4M, so iBoot boots a
         /// re-patched kernel (the image4 bypass accepts a modified payload under
         /// the signed manifest, as it does for the Preboot device tree). No
-        /// volume is reformatted and the Data volume is untouched — the one
-        /// boot-chain change that reaches an installed guest without the erasing
-        /// restore. The kernelcache is re-patched from the pristine copy in
+        /// volume is reformatted and the Data volume is untouched. The
+        /// kernelcache is re-patched from the pristine copy in
         /// FirmwareOriginals, so no restore tree or prior `fw patch` is needed.
         case kernelUpdate
         /// Re-patch one or more direct-boot Preboot components (`kernelcache`,
