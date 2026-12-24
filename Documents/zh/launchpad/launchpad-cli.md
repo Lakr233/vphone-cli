@@ -138,7 +138,7 @@ vphone-launchpad-cli exec fw patches --preset <preset>
 
 Launchpad 从这次创建所用的 bundle 中读取该目录，拒绝没有任何补丁集声明的标识符以及同时被阻止和允许的标识符，并像 `fw set-patches` 一样只保留与预设不同的部分。然后它按照 New Machine 的方式把它们分为两类：
 
-- **启动链补丁**（iBSS、iBEC、LLB、TXM、kernelcache、DeviceTree …）属于模板的键。Find Template 会查找带有这些补丁构建的模板，模板构建会在 `fw patch` 之前用 `fw set-patches` 记录它们。
+- **启动链补丁**（TXM、kernelcache、DeviceTree …）属于模板的键。Find Template 会查找带有这些补丁构建的模板，模板构建会在 `fw patch` 之前用 `fw set-patches` 记录它们。iBSS、iBEC 和 LLB 补丁只在恢复时起作用，不属于键，因此无论怎样选择它们，都会使用已有的模板。
 - **客户机补丁**不属于模板。克隆会用 `fw set-patches` 记录它们，Apply Guest Patches 步骤会在首次启动前通过辅助程序用 `cfw update-environment` 写入。因此，只有客户机覆盖设置时会复用普通模板。
 
 结果中的 `patches` 对象包含预设、`blocked` 和 `allowed` 覆盖设置，以及应用到克隆上的 `guest` 覆盖设置。使用 `--no-template` 时，所有覆盖设置都会进入虚拟机自己的恢复。`--from` 不接受 `--block` 和 `--allow`：重试会沿用这次创建的补丁。

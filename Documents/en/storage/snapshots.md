@@ -67,7 +67,7 @@ vphone-cli boot --config ~/.vphone/machines/myphone/config.plist --snapshot-load
 - `vm launch` and Launchpad do not use warm snapshots. They start the guest from the machine's current disk.
 - `vm snapshot` does not list them, and deleting the machine leaves them in place. Delete the folder yourself.
 
-A warm snapshot loads only on the macOS build it was saved on, with the same CPU features, and with the machine's CPU count, memory and screen unchanged. Otherwise it is refused, and the machine stays as it was; a later `VPhone.bundle` may refuse it too. After a macOS update, an old one is of no use, so use `vm snapshot` for anything you want to keep.
+A warm snapshot loads only on the macOS build it was saved on, with the same CPU features, and with the machine's CPU count, memory and screen unchanged. Otherwise it is refused, and the machine stays as it was; a later `VPhone.bundle` may refuse it too, and 3.4 refuses those saved with 3.3 or earlier. After a macOS update, an old one is of no use, so use `vm snapshot` for anything you want to keep.
 
 ## Disk space
 

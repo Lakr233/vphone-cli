@@ -138,7 +138,7 @@ vphone-launchpad-cli exec fw patches --preset <preset>
 
 Launchpad는 생성 작업의 번들에서 그 카탈로그를 읽고, 어느 패치 세트에도 선언되지 않은 식별자나 차단과 허용이 동시에 지정된 식별자를 거부하며, `fw set-patches`처럼 프리셋과 다른 것만 보관합니다. 그런 다음 New Machine과 같은 방식으로 나눕니다.
 
-- **부트 체인 패치**(iBSS, iBEC, LLB, TXM, kernelcache, DeviceTree …)는 템플릿 키에 포함됩니다. Find Template은 그 패치로 빌드된 템플릿을 찾고, 템플릿 빌드는 `fw patch` 전에 `fw set-patches`로 이를 기록합니다.
+- **부트 체인 패치**(TXM, kernelcache, DeviceTree …)는 템플릿 키에 포함됩니다. Find Template은 그 패치로 빌드된 템플릿을 찾고, 템플릿 빌드는 `fw patch` 전에 `fw set-patches`로 이를 기록합니다. iBSS, iBEC, LLB 패치는 복원할 때만 쓰이고 키에 포함되지 않으므로, 어떻게 선택하든 기존 템플릿을 사용합니다.
 - **게스트 패치**는 템플릿에 포함되지 않습니다. 복제본이 `fw set-patches`로 이를 기록하고, Apply Guest Patches 단계가 첫 부팅 전에 도우미를 통해 `cfw update-environment`로 적용합니다. 따라서 게스트 재정의만 있으면 일반 템플릿을 재사용합니다.
 
 결과의 `patches` 객체에는 프리셋, `blocked`와 `allowed` 재정의, 그리고 복제본에 적용된 `guest` 재정의가 들어 있습니다. `--no-template`이면 모든 재정의가 머신 자체의 복원에 들어갑니다. `--from`은 `--block`과 `--allow`를 거부합니다. 재시도는 생성 작업의 패치를 그대로 유지합니다.

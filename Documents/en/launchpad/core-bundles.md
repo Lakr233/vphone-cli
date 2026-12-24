@@ -83,9 +83,10 @@ A machine is made of three layers, each taken from a bundle at a different time:
 | --- | --- |
 | Guest patches | The next `cfw update-environment` |
 | Kernel patches | `cfw update-kernel` (keeps the data, no restore tree needed); on a machine restored with a customised system (`minimal`), only a restore |
-| The rest of the boot chain (TXM, DeviceTree, LLB) | Only a restore, which erases the guest |
+| TXM and DeviceTree patches | `cfw update-preboot` (3.4 and later; keeps the data, no restore tree needed); on a machine restored with a customised system (`minimal`), only a restore |
+| LLB patches | Only a restore, which erases the guest |
 
-`cfw install` and `cfw update-kernel` check the recorded `PatchPlan.plist` before opening `Disk.img`. The plan must be readable and contain both `Preset` and `EnabledPatches`. If the plan is missing, these commands can proceed only when `PatchSelection.plist`, `PatchReceipt.plist` and `PatchPreset.plist` are all absent.
+`cfw install`, `cfw update-kernel` and `cfw update-preboot` check the recorded `PatchPlan.plist` before opening `Disk.img`. The plan must be readable and contain both `Preset` and `EnabledPatches`. If the plan is missing, these commands can proceed only when `PatchSelection.plist`, `PatchReceipt.plist` and `PatchPreset.plist` are all absent.
 
 On an older VM without a plan, `fw set-patches` writes `PatchSelection.plist`, so the next kernel update will require a plan. If a backup of this VM contains the matching plan, restore it before retrying.
 

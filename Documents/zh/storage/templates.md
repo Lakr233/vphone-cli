@@ -114,7 +114,7 @@ CPU、内存、屏幕和网络不属于该键。
 ## 管理模板
 
 ```sh
-vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / STALE with reasons
+vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / UPGRADABLE / STALE with reasons
 vphone-cli vm template show <id> --json
 vphone-cli vm template upgrade <id>      # upgrade a template offline (no root, no IPSW, no guest boot)
 vphone-cli vm template upgrade --all     # upgrade every upgradable template in the library
@@ -126,16 +126,26 @@ vphone-cli vm template delete <id>
 
 ### 升级与过期的模板
 
-格式 3 的模板键不再编码 `VPhone.bundle` 系列。当 `VPhone.bundle` 更新时（包含新的 `vphoned`、客户机 dylib、dyld 共享缓存补丁，或 `kernelcache`、`TXM`、`SPTM`、`DeviceTree` 等直接启动 Preboot 固件补丁），现有的格式 3 模板——以及保留了 `FirmwareOriginals/` 的格式 2 模板——都可以直接离线升级，无需下载 IPSW、无需启动客户机，也不会改动其 Data 宗卷：
+用较早版本的 `VPhone.bundle` 制作的模板会升级，而不是重新构建。`vm create` 和 Launchpad 的 New Machine 会在克隆之前自动完成升级。升级会让 `vphoned`、客户机库和补丁与已安装的 bundle 一致；它不需要 IPSW 和 root，不启动客户机，也不改动其 Data 宗卷。要提前升级：
 
 ```sh
 vphone-cli vm template upgrade <id>
 vphone-cli vm template upgrade --all
 ```
 
-每次升级会先在暂存区克隆一份 APFS 副本，从 `FirmwareOriginals/` 重新打补丁更新所有启用的及可用的直接启动 Preboot 组件，刷新客户机环境与 `hv-fw/`，校验零残留漂移后通过 `RENAME_SWAP` 原子替换到位，同时在 `PreviousIdentifiers` 与 `PreviousBuilds` 中记录沿革，确保既有克隆继续共享未改动的块并保持与模板的关联。较旧版本的 `VPhone.bundle` 永远不会降级由较新 bundle 构建的模板。
+`vm template list` 会标出不是最新的模板：
 
-`vm create`（以及 Launchpad 的 New Machine）会在克隆前自动离线升级符合条件的模板（传入 `--no-template-upgrade` 可跳过离线升级）。如果离线升级失败，`vm create` 会发出警告并回退：模板仍可用时直接克隆，已过期则重新构建替换模板，并在新模板冻结前保持旧模板完好。只有当模板键格式早于设置启动（格式 1）、预设已不存在、刷机修订版本或不可变刷机补丁变更、由更新的 bundle 构建，或缺少所需 Preboot 组件的 `FirmwareOriginals/` 时，模板才会被列为不可升级的过期模板。
+| 状态 | 含义 |
+| --- | --- |
+| `UPGRADE AVAILABLE` | 可以直接使用，有待完成的升级。 |
+| `UPGRADABLE` | 升级之后才能使用。用 2.9 至 3.3 制作的模板通常处于这一状态。 |
+| `STALE` | 无法升级。下一次 `vm create` 会构建新模板。 |
+
+升级在副本上进行，成功之后才替换原模板。从该模板克隆的虚拟机继续共享未改动的块。如果升级失败，`vm create` 会给出警告并直接克隆现有模板；处于 `UPGRADABLE` 状态的模板则会重新构建。
+
+使用 `--no-template-upgrade` 时，`vm create` 不升级模板，直接克隆；如果模板处于 `UPGRADABLE` 状态，则会停止。
+
+以下情况的模板为 `STALE`：在 2.9 之前制作；其预设已不存在；只能通过恢复应用的补丁有变化；或 `FirmwareOriginals/` 文件夹缺少升级所需的文件。用更新版本的 `VPhone.bundle` 制作的模板也会显示为 `STALE`，但此时 `vm create` 会停止，并保持该模板不变。
 
 ### 采纳虚拟机
 

@@ -61,8 +61,9 @@ user on an ad hoc build must reset after every switch. `status` →
   once rebound: Launchpad refuses to start a machine still bound to a bundle of
   another series ("Requires VPhone.bundle X.Y.x"). With the user's consent, run
   `vm set-bundle <name> <X.Y.z> --update-environment` on the stopped machine.
-  Templates are kept per series, so the first creation for each device and iOS
-  version after a series change builds a new template.
+  Templates made with 2.9 or later are upgraded at the next creation from 3.4
+  on. Up to 3.3 they are kept per series, so the first creation for each device
+  and iOS version after a series change builds a new one.
 
 ## Creating a machine
 

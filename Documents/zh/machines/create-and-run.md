@@ -52,7 +52,7 @@ vphone-cli vm create myphone \
 
 ### 模板
 
-默认情况下，流程会先构建一个[模板](../storage/templates.md)，再从模板克隆出虚拟机。之后对同一设备、同一 iOS 和 cloudOS 构建版本、同一预设、磁盘大小和 `VPhone.bundle` 系列运行 `vm create` 时，会直接从该模板克隆，不再重新恢复；换了新系列（例如从 2.x 换到 3.0）则会构建新模板。传入 `--no-template` 可单独构建虚拟机。
+默认情况下，流程会先构建一个[模板](../storage/templates.md)，再从模板克隆出虚拟机。之后对同一设备、同一 iOS 和 cloudOS 构建版本、同一预设和磁盘大小运行 `vm create` 时，会直接从该模板克隆，不再重新恢复。更新 `VPhone.bundle` 之后，会先升级模板，同样不需要恢复。传入 `--no-template` 可单独构建虚拟机。
 
 ### 补丁与固件准备
 

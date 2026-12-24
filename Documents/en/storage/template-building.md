@@ -97,7 +97,7 @@ The setup boot fails when an app it should remove stays, and the adopt fails whe
 
 Per-patch overrides from New Machine's **Patch Settings** split the way the template key splits them:
 
-- Boot-chain overrides are part of the key: the template is built with them, and `find` looks for one with them.
+- Boot-chain overrides, except those for iBSS, iBEC and LLB, are part of the key: the template is built with them, and `find` looks for one with them.
 - Guest patch overrides are not: the template is built without them. After the clone, the creation records them on the new machine with `fw set-patches` and writes them with `cfw update-environment` through the helper (the **Apply guest patches** step) before its first boot. A template therefore never hands one creation's guest patch choice to another.
 
 Once it has built a template, the creation offers to delete the two IPSWs it came from; nothing is deleted without confirmation.

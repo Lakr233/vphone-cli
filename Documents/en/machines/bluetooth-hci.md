@@ -55,6 +55,21 @@ Other standard USB Bluetooth dongles may work; these two are the ones checked on
 
 Unplugging the dongle stops Bluetooth in the guest and closes the connection. Plug the same dongle back in and the guest picks it up again when it reconnects, without restarting the machine.
 
+## Use a controller over TCP
+
+Instead of a dongle, the guest can use a controller that speaks H4 over TCP. Turn on hardware Bluetooth as above, then name the controller when you start the machine:
+
+```sh
+vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
+```
+
+The option applies to this start only. Write an IPv6 address in brackets, as in `[::1]:6402`.
+
+> [!WARNING]
+> The connection is not encrypted and carries pairing keys. Use a controller on this Mac or on a network you trust.
+
+This has not been tested with a running guest yet. RootCanal does not work with it as it is.
+
 ## The capture file
 
 To record the traffic, turn on capture. It takes effect on the next start:

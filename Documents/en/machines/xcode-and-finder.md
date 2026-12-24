@@ -8,6 +8,7 @@ A guest's USB port exists only inside `vphone-hv`, so a running guest does not a
 - A USB/IP client for macOS. vphone does not include one. It was tested with [usbip-macos](https://github.com/karstx/usbip-macos) 0.1.0, a signed app by another developer that runs without root and without a kernel extension.
 - Your Mac unlocked when you attach the guest. While its screen is locked, macOS does not set up the network interface that Xcode and `devicectl` use. If they do not find the guest, unlock the Mac, then detach the guest and attach it again.
 - Developer Mode in the guest, to run apps from Xcode. A guest that enforces Restricted Execution Mode cannot use it; see [Cryptexes](cryptexes.md). On machines with the `minimal` or `watchos` preset, versions 3.0 to 3.3.2 cannot turn it on in Settings.
+- `VPhone.bundle` 3.4 or later, if `devicectl` or Xcode cannot mount the developer disk image and reports `0xe800010f`. Start the machine with the new bundle; its data and patches stay as they are.
 
 ## Attach a guest
 
