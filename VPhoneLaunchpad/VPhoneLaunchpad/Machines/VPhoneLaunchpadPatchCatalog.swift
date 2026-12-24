@@ -75,10 +75,10 @@ nonisolated struct VPhoneLaunchpadPatchCatalog: Decodable, Sendable {
             identifier
         }
 
-        /// Whether the patch is in the boot chain, which only a restore
-        /// changes on a machine that exists. Read from `part` when the bundle
-        /// reports it, else from `target`, which names the component the same
-        /// way for a boot-chain patch. Every `.firmware` component counts, as
+        /// Whether the patch is in the boot chain, of which Launchpad changes
+        /// only the kernel on a machine that exists. Read from `part` when the
+        /// bundle reports it, else from `target`, which names the component the
+        /// same way for a boot-chain patch. Every `.firmware` component counts, as
         /// it does for `fw patch` and the template key.
         var isBootChain: Bool {
             Self.bootChainParts.contains(part ?? target)
@@ -213,8 +213,9 @@ nonisolated struct VPhoneLaunchpadPatchCatalog: Decodable, Sendable {
         patches.count { $0.pending == true && $0.delivery == "update-kernel" }
     }
 
-    /// Whether some pending patch reaches the guest only with a restore, which
-    /// erases it.
+    /// Whether some pending patch is one that Launchpad cannot apply: it takes a
+    /// restore, or `vphone-cli cfw update-preboot`, which the bundle reports as
+    /// `restore` too.
     var needsRestore: Bool {
         patches.contains { $0.pending == true && ($0.delivery ?? ($0.isBootChain && !$0.isKernel ? "restore" : "")) == "restore" }
     }

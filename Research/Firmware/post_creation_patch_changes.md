@@ -200,7 +200,12 @@ before them. `FirmwareGuestSystemPatchSet.prebootRepairs` names the pairs, and
 the drift report reads the tree patch as applied when its Preboot repair is
 live, so a VM restored before the tree patches no longer shows them as needing
 a restore. The Launchpad inspector says in the open how many boot-chain patches
-are pending and that a kernel patch applies with `cfw update-kernel` (keeping the data) while the rest need a restore that erases. For TXM and the DeviceTree that no longer holds: `cfw update-preboot` applies them.
+are pending and that a kernel patch applies with `cfw update-kernel` (keeping
+the data). It applies none of the rest itself and points to
+`vphone-cli fw patches`, which names the step for each part:
+`cfw update-preboot` for TXM, SPTM and the DeviceTree (keeping the data),
+nothing for the parts used only while restoring, and a restore that erases for
+SEP, the filesystem and the manifest.
 
 ## Validation (2026-10-04)
 

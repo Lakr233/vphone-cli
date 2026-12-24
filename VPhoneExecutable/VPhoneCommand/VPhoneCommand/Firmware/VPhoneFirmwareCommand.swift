@@ -546,13 +546,18 @@ struct VPhoneFirmwareSetPatchesCommand: ParsableCommand {
           AVPBooter                     nothing: every machine boots the
                                         bundle's OpenAVB, which is not patched.
           kernelcache                   `cfw update-kernel` (root), which keeps the
-                                        guest's data (no restore). On a VM whose
-                                        system was customised before its
-                                        restore (`minimal`), only a restore.
+                                        guest's data (no restore).
+          TXM, SPTM, DeviceTree         `cfw update-preboot`, which keeps the
+                                        guest's data (no restore).
           Guest (system, dyld cache,    `cfw update-environment` (root), which
           Preboot device tree)          applies this choice both on and off.
-          LLB, TXM, DeviceTree          only a restore, which erases the guest's data.
-          iBSS, iBEC                    used only while restoring.
+          iBSS, iBEC, LLB,              used only while restoring.
+          RestoreRamDisk
+          SEP, Filesystem, Manifest     only a restore, which erases the guest's data.
+
+        On a VM whose system was customised before its restore (`minimal`,
+        `watchos`), the kernelcache, TXM, SPTM and DeviceTree change only with a
+        restore as well.
 
         `fw patches <vm>` shows the same comparison at any time.
         """,

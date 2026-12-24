@@ -12193,6 +12193,40 @@
         }
       }
     },
+    "Launchpad cannot apply some of these patches. vphone-cli fw patches shows how to, and whether the data is kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad cannot apply some of these patches. vphone-cli fw patches shows how to, and whether the data is kept."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のパッチは Launchpad では適用できません。適用方法と、データが残るかどうかは vphone-cli fw patches で確認できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 패치는 Launchpad에서 적용할 수 없습니다. 적용 방법과 데이터 유지 여부는 vphone-cli fw patches로 확인할 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launchpad không áp dụng được một số bản vá này. vphone-cli fw patches cho biết cách áp dụng và dữ liệu có được giữ lại không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中部分补丁无法在 Launchpad 中应用。运行 vphone-cli fw patches 可查看应用方法，以及是否保留数据。"
+          }
+        }
+      }
+    },
     "Launchpad quit before the install finished. Retry to continue." : {
       "localizations" : {
         "en" : {

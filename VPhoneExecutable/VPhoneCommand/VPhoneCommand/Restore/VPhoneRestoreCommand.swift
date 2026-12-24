@@ -436,9 +436,9 @@ struct VPhoneCustomFirmwareUpdateKernelCommand: ParsableCommand {
         in Preboot as an IMG4; iBoot accepts a modified IM4P under the original
         signed IM4M — the same image4 bypass that lets `cfw install` rewrite the
         Preboot device tree — so this replaces the kernelcache's payload and
-        nothing else. No volume is reformatted, so the guest's data survives. It
-        is the one boot-chain change that reaches an installed guest without a
-        restore, which always erases (see `restore --no-erase`).
+        nothing else. No volume is reformatted, so the guest's data survives.
+        `cfw update-preboot` does the same for TXM, SPTM and the device tree. A
+        restore always erases (see `restore --no-erase`).
 
         With a valid plan and a pristine kernelcache in FirmwareOriginals,
         change the selection with `fw set-patches` or the Launchpad patch
