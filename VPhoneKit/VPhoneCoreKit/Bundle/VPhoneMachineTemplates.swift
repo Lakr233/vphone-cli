@@ -327,10 +327,74 @@ public struct VPhoneMachineTemplateRecord: Codable, Equatable, Sendable {
 
 // MARK: - Template
 
+/// Every reason `vphone-cli` reports in a template's `staleReasons` or
+/// `upgradeReasons`. Kept in one place so `VPhoneLaunchpadReceivedText` and
+/// `VPhoneLaunchpad/Tests/TranslationTests.sh` translate and verify every line.
+public enum VPhoneMachineTemplateReason: Sendable {
+    case formatVersion(Int, current: Int)
+    case bundleSeries(String, current: String)
+    case resolvedDifferently(String)
+    case unknownPreset(String)
+    case bootChainDrift(String)
+    case missingSetupBoot(Int)
+    case unresolvedPresetForVersions(String, iOS: String, cloudOS: String)
+    case restoreLayoutChanged(from: Int, to: Int)
+    case builtWithNewerBundle(String, current: String)
+    case unreadable
+    case immutableRestoreDrift(String)
+    case missingFirmwareOriginals(String)
+    case keyFormatMigration(from: Int, to: Int)
+    case builtWithOlderBundle(String, current: String)
+    case prebootPatchesChanged(component: String, patches: String)
+    case guestPatchesChanged(String)
+
+    public static func append(_ reason: Self, to reasons: inout [String]) {
+        switch reason {
+        case let .formatVersion(format, current):
+            reasons.append("keyed by format \(format); this vphone-cli uses \(current)")
+        case let .bundleSeries(series, current):
+            reasons.append("built by bundle series \(series); this vphone-cli is \(current)")
+        case let .resolvedDifferently(changed):
+            reasons.append("a create with the same options now resolves differently (\(changed))")
+        case let .unknownPreset(preset):
+            reasons.append("its preset \(preset) cannot be resolved by this vphone-cli")
+        case let .bootChainDrift(patches):
+            reasons.append("boot-chain patches differ from its receipt: \(patches)")
+        case let .missingSetupBoot(format):
+            reasons.append("keyed by format \(format) without a setup boot; rebuild with this vphone-cli")
+        case let .unresolvedPresetForVersions(preset, iOS, cloudOS):
+            reasons.append("its preset \(preset) cannot be resolved for iOS \(iOS) / cloudOS \(cloudOS)")
+        case let .restoreLayoutChanged(from, to):
+            reasons.append("restore layout changed (revision \(from) to \(to)); rebuild with this vphone-cli")
+        case let .builtWithNewerBundle(built, current):
+            reasons.append("built with newer bundle \(built); this vphone-cli is \(current)")
+        case .unreadable:
+            reasons.append("template bundle or patch plan cannot be read")
+        case let .immutableRestoreDrift(patches):
+            reasons.append("immutable restore patches differ from its receipt: \(patches)")
+        case let .missingFirmwareOriginals(components):
+            reasons.append("missing FirmwareOriginals for \(components) needed to upgrade offline")
+        case let .keyFormatMigration(from, to):
+            reasons.append("template key format \(from) to \(to)")
+        case let .builtWithOlderBundle(previous, current):
+            reasons.append("built with bundle \(previous); current is \(current)")
+        case let .prebootPatchesChanged(component, patches):
+            reasons.append("patches changed on \(component): \(patches)")
+        case let .guestPatchesChanged(patches):
+            reasons.append("guest patches changed: \(patches)")
+        }
+    }
+}
+
 /// A frozen template in `<library>/.templates/<identifier>/`.
 public struct VPhoneMachineTemplate: Sendable {
     public let url: URL
     public let record: VPhoneMachineTemplateRecord
+
+    public init(url: URL, record: VPhoneMachineTemplateRecord) {
+        self.url = url
+        self.record = record
+    }
 
     public var identifier: String {
         record.identifier
@@ -348,30 +412,34 @@ public struct VPhoneMachineTemplate: Sendable {
     /// is, or nothing when it is current.
     ///
     /// - Parameters:
-    ///   - currentSeries: This `vphone-cli`'s bundle series. Templates never
-    ///     cross a series: a new series rebuilds them.
+    ///   - currentSeries: This `vphone-cli`'s bundle series. Checked only for
+    ///     legacy format-1/2 templates; format-3 templates do not encode a
+    ///     bundle series and upgrade offline.
     ///   - freshKey: The key a create with this template's options resolves
     ///     to now, or nil when it cannot be resolved (an unknown preset).
     ///   - driftedPatches: Boot-chain patches the plan wants that the
     ///     template's receipt does not record as live, or the reverse.
-    public func staleReasons(currentSeries: String?, freshKey: VPhoneMachineTemplateKey?, driftedPatches: [String] = []) -> [String] {
+    public func staleReasons(currentSeries: String? = nil, freshKey: VPhoneMachineTemplateKey?, driftedPatches: [String] = []) -> [String] {
         var reasons: [String] = []
         if key.formatVersion != VPhoneMachineTemplateKey.currentFormatVersion {
-            reasons.append("keyed by format \(key.formatVersion); this vphone-cli uses \(VPhoneMachineTemplateKey.currentFormatVersion)")
+            VPhoneMachineTemplateReason.append(
+                .formatVersion(key.formatVersion, current: VPhoneMachineTemplateKey.currentFormatVersion),
+                to: &reasons,
+            )
         }
-        if let currentSeries, currentSeries != key.bundleSeries {
-            reasons.append("built by bundle series \(key.bundleSeries); this vphone-cli is \(currentSeries)")
+        if key.formatVersion < 3, let currentSeries, currentSeries != key.bundleSeries {
+            VPhoneMachineTemplateReason.append(.bundleSeries(key.bundleSeries, current: currentSeries), to: &reasons)
         }
         if let freshKey {
             let changed = key.differences(from: freshKey).filter { !$0.hasPrefix("bundle series") && !$0.hasPrefix("key format") }
             if !changed.isEmpty {
-                reasons.append("a create with the same options now resolves differently (\(changed.joined(separator: "; ")))")
+                VPhoneMachineTemplateReason.append(.resolvedDifferently(changed.joined(separator: "; ")), to: &reasons)
             }
         } else {
-            reasons.append("its preset \(key.patchPreset) cannot be resolved by this vphone-cli")
+            VPhoneMachineTemplateReason.append(.unknownPreset(key.patchPreset), to: &reasons)
         }
         if !driftedPatches.isEmpty {
-            reasons.append("boot-chain patches differ from its receipt: \(driftedPatches.joined(separator: ", "))")
+            VPhoneMachineTemplateReason.append(.bootChainDrift(driftedPatches.joined(separator: ", ")), to: &reasons)
         }
         return reasons
     }

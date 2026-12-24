@@ -420,24 +420,35 @@ struct MachineTemplatesTests {
 
     // MARK: - Staleness
 
-    @Test func `stale reasons name the series, the resolution and the drift`() throws {
+    @Test func `stale reasons name the format, the restore revision, the resolution and the drift`() throws {
         let fixture = try makeFixture()
         defer { fixture.cleanUp() }
         try makeMachine("src", in: fixture)
         let key = MachineTemplateKeyTests.key()
         let template = try VPhoneMachineTemplates.adopt(machineNamed: "src", in: fixture.library, record: record(key))
 
+        // Format-3 templates are decoupled from bundle series.
         #expect(template.staleReasons(currentSeries: "2.8", freshKey: key).isEmpty)
-        // A fresh key for another series differs only in the series, which is reported once.
-        #expect(template.staleReasons(currentSeries: "2.9", freshKey: key).count == 1)
+        #expect(template.staleReasons(currentSeries: "9.9", freshKey: key).isEmpty)
 
         var changed = key
         changed.bootChainPlanDigest = "abd"
+        changed.restoreRevision = 2
         let reasons = template.staleReasons(currentSeries: "2.8", freshKey: changed, driftedPatches: ["kernel-x"])
         #expect(reasons.count == 2)
         #expect(reasons[0].contains("boot-chain plan"))
+        #expect(reasons[0].contains("restore revision"))
         #expect(reasons[1].contains("kernel-x"))
         #expect(template.staleReasons(currentSeries: "2.8", freshKey: nil).count == 1)
+
+        // Legacy format-2 template reports format and series mismatch.
+        try makeMachine("legacy", in: fixture)
+        let legacyKey = MachineTemplateKeyTests.key(formatVersion: 2, series: "2.8")
+        let legacy = try VPhoneMachineTemplates.adopt(machineNamed: "legacy", in: fixture.library, record: record(legacyKey))
+        let legacyReasons = legacy.staleReasons(currentSeries: "3.3", freshKey: key)
+        #expect(legacyReasons.count == 2)
+        #expect(legacyReasons[0].contains("format 2"))
+        #expect(legacyReasons[1].contains("bundle series 2.8"))
     }
 
     // MARK: - Trim and the snapshot
@@ -893,8 +904,8 @@ struct MachineTemplatesTests {
     @Test func `cross-identifier upgrade preserves previousIdentifiers and previousBuilds for existing clones`() throws {
         let fixture = try makeFixture()
         defer { fixture.cleanUp() }
-        let oldKey = MachineTemplateKeyTests.key(series: "3.3")
-        let newKey = MachineTemplateKeyTests.key(series: "3.4")
+        let oldKey = MachineTemplateKeyTests.key(formatVersion: 2, series: "3.3")
+        let newKey = MachineTemplateKeyTests.key()
         #expect(oldKey.identifier != newKey.identifier)
 
         try makeMachine("src", in: fixture)

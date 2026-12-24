@@ -126,7 +126,15 @@ public struct VPhoneMachineTemplateKey: Codable, Equatable, Hashable, Sendable {
     ///
     /// - 1: the first templates (nothing slimmed, never booted).
     /// - 2: `slimming.serviceGroups`; a create now asks for a setup boot.
-    public static let currentFormatVersion = 2
+    /// - 3: decoupled from `VPhone.bundle` series; `bootChainPlanDigest` covers
+    ///   immutable restore-time patches and explicit boot-chain overrides, and
+    ///   `restoreRevision` versions non-patch restore layout changes.
+    public static let currentFormatVersion = 3
+
+    /// Raised when a restore-time change outside the patch catalog makes
+    /// existing templates incompatible with offline upgrades (for example,
+    /// partition layout, Preboot mount layout, or SEP storage format).
+    public static let currentRestoreRevision = 1
 
     public var formatVersion: Int
     /// The guest device's product type, as `fw prepare` picked it.
@@ -136,10 +144,14 @@ public struct VPhoneMachineTemplateKey: Codable, Equatable, Hashable, Sendable {
     public var cloudOSVersion: String
     public var cloudOSBuild: String
     public var patchPreset: String
-    /// ``planDigest(bootChainPatches:parameters:)`` of the resolved plan.
+    /// ``planDigest(bootChainPatches:overrides:parameters:)`` of the resolved plan.
     public var bootChainPlanDigest: String
-    /// The `VPhone.bundle` series (`2.8`) that built the boot chain.
+    /// Legacy format-1/2 field: the `VPhone.bundle` series (`2.8`) that built
+    /// the boot chain. Format-3 keys leave this empty so templates survive
+    /// bundle upgrades and update offline via `vm template upgrade`.
     public var bundleSeries: String
+    /// Restore layout revision for format-3+ keys (`0` on legacy format 1/2).
+    public var restoreRevision: Int
     /// The disk image's size in decimal GB, which the restore fixed.
     public var diskSizeGB: UInt64
     public var slimming: VPhoneMachineTemplateSlimming
@@ -153,7 +165,8 @@ public struct VPhoneMachineTemplateKey: Codable, Equatable, Hashable, Sendable {
         cloudOSBuild: String,
         patchPreset: String,
         bootChainPlanDigest: String,
-        bundleSeries: String,
+        bundleSeries: String = "",
+        restoreRevision: Int? = nil,
         diskSizeGB: UInt64,
         slimming: VPhoneMachineTemplateSlimming = .none,
     ) {
@@ -166,6 +179,7 @@ public struct VPhoneMachineTemplateKey: Codable, Equatable, Hashable, Sendable {
         self.patchPreset = patchPreset
         self.bootChainPlanDigest = bootChainPlanDigest
         self.bundleSeries = bundleSeries
+        self.restoreRevision = restoreRevision ?? (formatVersion >= 3 ? Self.currentRestoreRevision : 0)
         self.diskSizeGB = diskSizeGB
         self.slimming = slimming
     }
@@ -176,21 +190,28 @@ public struct VPhoneMachineTemplateKey: Codable, Equatable, Hashable, Sendable {
     /// with commas after sorting, so the order a caller gathered them in does
     /// not matter.
     public var canonicalDescription: String {
-        [
+        var lines = [
             "format=\(formatVersion)",
             "device=\(device)",
             "ios=\(iOSVersion)/\(iOSBuild)",
             "cloudos=\(cloudOSVersion)/\(cloudOSBuild)",
             "preset=\(patchPreset)",
             "bootchain=\(bootChainPlanDigest)",
-            "series=\(bundleSeries)",
+        ]
+        if formatVersion < 3 {
+            lines.append("series=\(bundleSeries)")
+        } else {
+            lines.append("restore=\(restoreRevision)")
+        }
+        lines.append(contentsOf: [
             "disk=\(diskSizeGB)",
             "trim=\(slimming.trimTier)",
             "setup=\(slimming.setupBoot ? 1 : 0)",
             "services=\(slimming.serviceProfile)",
             "service-groups=\(slimming.serviceGroups.sorted().joined(separator: ","))",
             "removed-apps=\(slimming.removedApps.sorted().joined(separator: ","))",
-        ].joined(separator: "\n")
+        ])
+        return lines.joined(separator: "\n")
     }
 
     /// The template's folder name: the first 12 hex digits of the SHA-256 of
@@ -211,13 +232,24 @@ public struct VPhoneMachineTemplateKey: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Plan digest
 
-    /// SHA-256 over the sorted boot-chain patch identifiers and the preset's
+    /// SHA-256 over the sorted boot-chain patch identifiers, optional explicit
+    /// per-VM override tokens (`block:<id>` / `allow:<id>`), and the preset's
     /// parameters. The caller decides which patches count as boot chain, and
     /// must decide the same way for a request and for a recorded plan.
-    public static func planDigest(bootChainPatches: some Sequence<String>, parameters: [String: String]) -> String {
+    public static func planDigest(
+        bootChainPatches: some Sequence<String>,
+        overrides: some Sequence<String> = [String](),
+        parameters: [String: String],
+    ) -> String {
         let patches = Array(Set(bootChainPatches)).sorted()
+        let normalizedOverrides = Array(Set(overrides)).sorted()
         let knobs = parameters.keys.sorted().map { "\($0)=\(parameters[$0] ?? "")" }
-        let text = (["patches"] + patches + ["parameters"] + knobs).joined(separator: "\n")
+        var parts = ["patches"] + patches
+        if !normalizedOverrides.isEmpty {
+            parts += ["overrides"] + normalizedOverrides
+        }
+        parts += ["parameters"] + knobs
+        let text = parts.joined(separator: "\n")
         return hex(SHA256.hash(data: Data(text.utf8)))
     }
 
@@ -251,7 +283,12 @@ public struct VPhoneMachineTemplateKey: Codable, Equatable, Hashable, Sendable {
         compare("cloudOS", "\(cloudOSVersion) (\(cloudOSBuild))", "\(other.cloudOSVersion) (\(other.cloudOSBuild))")
         compare("preset", patchPreset, other.patchPreset)
         compare("boot-chain plan", String(bootChainPlanDigest.prefix(12)), String(other.bootChainPlanDigest.prefix(12)))
-        compare("bundle series", bundleSeries, other.bundleSeries)
+        if formatVersion < 3 || other.formatVersion < 3 {
+            compare("bundle series", bundleSeries.ifEmpty("none"), other.bundleSeries.ifEmpty("none"))
+        }
+        if formatVersion >= 3, other.formatVersion >= 3 {
+            compare("restore revision", String(restoreRevision), String(other.restoreRevision))
+        }
         compare("disk size", "\(diskSizeGB) GB", "\(other.diskSizeGB) GB")
         compare("trim tier", slimming.trimTier, other.slimming.trimTier)
         compare("setup boot", slimming.setupBoot ? "yes" : "no", other.slimming.setupBoot ? "yes" : "no")
@@ -271,8 +308,14 @@ public struct VPhoneMachineTemplateKey: Codable, Equatable, Hashable, Sendable {
 
     /// One line for listings.
     public var summary: String {
-        "\(device) iOS \(iOSVersion) (\(iOSBuild)) / cloudOS \(cloudOSVersion) (\(cloudOSBuild)), "
-            + "\(patchPreset), \(diskSizeGB) GB, bundle \(bundleSeries), \(slimming.summary)"
+        var extra = ""
+        if formatVersion < 3, !bundleSeries.isEmpty {
+            extra = ", bundle \(bundleSeries)"
+        } else if formatVersion >= 3, restoreRevision > 1 {
+            extra = ", restore r\(restoreRevision)"
+        }
+        return "\(device) iOS \(iOSVersion) (\(iOSBuild)) / cloudOS \(cloudOSVersion) (\(cloudOSBuild)), "
+            + "\(patchPreset), \(diskSizeGB) GB\(extra), \(slimming.summary)"
     }
 
     // MARK: Coding
@@ -287,8 +330,31 @@ public struct VPhoneMachineTemplateKey: Codable, Equatable, Hashable, Sendable {
         case patchPreset = "PatchPreset"
         case bootChainPlanDigest = "BootChainPlanDigest"
         case bundleSeries = "BundleSeries"
+        case restoreRevision = "RestoreRevision"
         case diskSizeGB = "DiskSizeGB"
         case slimming = "Slimming"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let formatVersion = try container.decode(Int.self, forKey: .formatVersion)
+        let bundleSeries = try container.decodeIfPresent(String.self, forKey: .bundleSeries) ?? ""
+        let restoreRevision = try container.decodeIfPresent(Int.self, forKey: .restoreRevision)
+            ?? (formatVersion >= 3 ? 1 : 0)
+        try self.init(
+            formatVersion: formatVersion,
+            device: container.decode(String.self, forKey: .device),
+            iOSVersion: container.decode(String.self, forKey: .iOSVersion),
+            iOSBuild: container.decode(String.self, forKey: .iOSBuild),
+            cloudOSVersion: container.decode(String.self, forKey: .cloudOSVersion),
+            cloudOSBuild: container.decode(String.self, forKey: .cloudOSBuild),
+            patchPreset: container.decode(String.self, forKey: .patchPreset),
+            bootChainPlanDigest: container.decode(String.self, forKey: .bootChainPlanDigest),
+            bundleSeries: bundleSeries,
+            restoreRevision: restoreRevision,
+            diskSizeGB: container.decode(UInt64.self, forKey: .diskSizeGB),
+            slimming: container.decode(VPhoneMachineTemplateSlimming.self, forKey: .slimming),
+        )
     }
 
     private static func hex(_ digest: SHA256.Digest) -> String {
@@ -479,6 +545,57 @@ public enum VPhoneBundleVersion {
               let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
         else { return nil }
         return plist["CFBundleShortVersionString"] as? String
+    }
+
+    /// Compares two `VPhone.bundle` version strings (`3.3.3`, `3.3.301`,
+    /// `3.4.0-local.ab12cd34`). A release (`3.3.3`) is newer than a pre-release
+    /// (`3.3.3-local.ab12cd34`). Returns `nil` when either version cannot be
+    /// parsed or when two different pre-release suffixes share the same numeric
+    /// version (incomparable local builds).
+    public static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult? {
+        guard let a = parse(lhs), let b = parse(rhs) else { return nil }
+        let count = max(a.numbers.count, b.numbers.count)
+        for index in 0 ..< count {
+            let av = index < a.numbers.count ? a.numbers[index] : 0
+            let bv = index < b.numbers.count ? b.numbers[index] : 0
+            if av < bv { return .orderedAscending }
+            if av > bv { return .orderedDescending }
+        }
+        switch (a.prerelease, b.prerelease) {
+        case (nil, nil):
+            return .orderedSame
+        case (nil, .some):
+            return .orderedDescending
+        case (.some, nil):
+            return .orderedAscending
+        case let (.some(ap), .some(bp)):
+            return ap == bp ? .orderedSame : nil
+        }
+    }
+
+    /// True when `candidate` is strictly newer than `other`.
+    public static func isNewer(_ candidate: String, than other: String) -> Bool {
+        compare(candidate, other) == .orderedDescending
+    }
+
+    private static func parse(_ version: String) -> (numbers: [Int], prerelease: String?)? {
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let split = trimmed.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let numericPart = String(split[0])
+        let prerelease: String? = split.count > 1 ? String(split[1]) : nil
+        if let prerelease, prerelease.isEmpty {
+            return nil
+        }
+        let rawNumbers = numericPart.split(separator: ".", omittingEmptySubsequences: false)
+        guard rawNumbers.count >= 2 else { return nil }
+        var numbers: [Int] = []
+        numbers.reserveCapacity(rawNumbers.count)
+        for part in rawNumbers {
+            guard !part.isEmpty, let value = Int(part), value >= 0 else { return nil }
+            numbers.append(value)
+        }
+        return (numbers, prerelease)
     }
 }
 
