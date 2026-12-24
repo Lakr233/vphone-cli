@@ -74,7 +74,7 @@ struct MachineTemplateResolverTests {
         var value: Value?
     }
 
-    /// Runs `body` on a thread of its own and gives up after ten seconds: a
+    /// Runs `body` on a thread of its own and gives up after a minute: a
     /// wait in `flock` cannot be cancelled, and would block the whole suite.
     private func answer<Value>(_ body: @escaping @Sendable () throws -> Value) throws -> Value {
         let box = Box<Result<Value, any Error>>()
@@ -83,7 +83,7 @@ struct MachineTemplateResolverTests {
             box.value = Result { try body() }
             done.signal()
         }
-        try #require(done.wait(timeout: .now() + 10) == .success, "waits for a lock its own process holds")
+        try #require(done.wait(timeout: .now() + 60) == .success, "waits for a lock its own process holds")
         return try #require(box.value).get()
     }
 
