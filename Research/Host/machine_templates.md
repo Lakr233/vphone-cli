@@ -34,18 +34,36 @@ Everything a clone inherits and could not change without a restore:
 | iOS version and build | iPhone IPSW `BuildManifest` | `restore-info.json` `ios` |
 | cloudOS version and build | cloudOS IPSW `BuildManifest` | `restore-info.json` `cloudOS` |
 | preset | `--preset` | `PatchPlan.plist` `Preset` |
-| boot-chain plan digest | the preset resolved against the two versions | `PatchPlan.plist` `EnabledPatches`, `Parameters` |
-| bundle series | this `vphone-cli`'s `Info.plist` | `launchpad.json` `bootChain`, else the `Guest` receipt part when `cfw install` wrote it, else this `vphone-cli` |
+| boot-chain plan digest | immutable restore-time patches of the resolved preset + normalized explicit boot-chain overrides (`--block`/`--allow`) | `PatchPlan.plist` `SelectedPatches`, `PatchSelection.plist`, `Parameters` |
+| bundle series | omitted in format 3 (empty string); legacy format 1/2 only | omitted in format 3 |
+| restore revision | `VPhoneMachineTemplateKey.currentRestoreRevision` (`1`) | `1` (format 3+); `0` on legacy format 1/2 |
 | disk size (decimal GB) | `--disk-size` | `Disk.img` length |
 | slimming: trim, setup boot, service profile, service groups, removed apps | the slimming switches (below); the trim as `VPhoneSystemTrimSpec.keyValue` (`standard/1/en,zh,zh-Hans`) | `Template.plist` steps `vm template trim` and `vm template setup` recorded, else nothing done |
-| format version | 2 | 2 |
+| format version | 3 | 3 |
 
 The identifier is the first 12 hex digits of the SHA-256 of one
 `name=value` line per field in a fixed order (`canonicalDescription`); a test
 pins one value against `shasum`. Any change to what a field means raises the
 format version instead, so old templates stop matching rather than matching
-wrongly. Format 2 added `service-groups` (P2's format-1 templates, never
-booted, list as stale and still serve `--template <id>` with a warning).
+wrongly. Format 2 added `service-groups`; Format 3 dropped `series=` in favor
+of `restore=<restoreRevision>` (while keeping `series=` when hashing format-1/2
+keys so existing frozen templates still load) and narrowed
+`bootChainPlanDigest` to immutable post-restore choices (`.filesystem`,
+`.manifest`, `.sep`, unshipped presets, and explicit per-VM boot-chain
+overrides), because direct-boot Preboot components (`kernelcache`, `TXM`,
+`SPTM`, `DeviceTree`) and guest environment patches are now updated offline via
+`vm template upgrade` (`VPhoneTemplateUpgrader.swift`, `cfw update-preboot` /
+`VPhoneCustomFirmwareInstaller.updatePrebootComponents`, and unprivileged
+`.environmentOnly`) without booting the guest or needing IPSWs. When the bundle
+version advances (`VPhoneBundleVersion.compare(current, built) == .orderedDescending`),
+every active and available Preboot component is re-patched from
+`FirmwareOriginals/` (catching implementation edits even when patch IDs did not
+change), the staged copy is verified clean before atomic `RENAME_SWAP`
+(`renamex_np`), and `PreviousIdentifiers`/`PreviousBuilds` preserve lineage for
+existing clones. Older bundles never downgrade a template built with a newer
+bundle. DFU-only stage loaders (`AVPBooter`, `iBSS`, `iBEC`, `LLB`,
+`RestoreRamDisk`, `RestoreTrustCache`) are ignored in post-restore drift checks
+because `vphone-hv` direct-boots from `Preboot` / `hv-fw/`.
 
 The plan digest hashes the sorted identifiers of the enabled patches whose
 catalog target is `.firmware(*)` (AVPBooter, iBSS, iBEC, LLB, TXM, kernelcache,

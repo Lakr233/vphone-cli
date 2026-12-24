@@ -25,8 +25,8 @@ vphone-cli vm create phone-c --template 3f2a91c0d4e7 --cpu 4 --memory 6144
 
 - 客户机设备；
 - iOS 和 cloudOS 的版本及构建版本；
-- 补丁预设及其解析出的启动链补丁。对于 bundle 不自带的预设（预设文件，或 `~/.vphone/patches_presets` 中的预设），它解析出的每个补丁都会计入，包括客户机补丁，因为这类预设可能在标识符不变的情况下发生变化，而克隆会保留模板的客户机补丁；
-- bundle 系列（3.0.x 为 `3.0`），因此 2.x 构建的模板不会被 3.0 复用；
+- 补丁预设及其不可变的刷机补丁（以及显式的单机启动链覆盖设置）。对于 bundle 不自带的预设（预设文件，或 `~/.vphone/patches_presets` 中的预设），它解析出的每个非 DFU 补丁都会计入，包括客户机补丁，因为这类预设可能在标识符不变的情况下发生变化，而克隆会保留模板的客户机补丁；
+- 刷机布局修订版本（`RestoreRevision`，当前为 `1`），仅在补丁目录之外的刷机阶段变更使现有模板无法离线升级时递增；
 - 磁盘大小；
 - 从客户机 System 宗卷中精简掉的内容（`--trim`）以及保留的语言；
 - 下文的精简开关。
@@ -114,17 +114,28 @@ CPU、内存、屏幕和网络不属于该键。
 ## 管理模板
 
 ```sh
-vphone-cli vm template list              # id, key summary, STALE with the reasons
+vphone-cli vm template list              # id, key summary, UPGRADE AVAILABLE / STALE with reasons
 vphone-cli vm template show <id> --json
+vphone-cli vm template upgrade <id>      # upgrade a template offline (no root, no IPSW, no guest boot)
+vphone-cli vm template upgrade --all     # upgrade every upgradable template in the library
 vphone-cli vm template trim myphone --tier standard   # trim a stopped VM before adopting it
 vphone-cli vm template setup myphone     # the setup boot, on a stopped VM
 vphone-cli vm template adopt myphone     # freeze a stopped, newly created VM into a template
 vphone-cli vm template delete <id>
 ```
 
-### 过期的模板
+### 升级与过期的模板
 
-当这个 `vphone-cli` 属于另一个 bundle 系列、模板的键格式较旧、它的预设现在解析出不同的启动链补丁，或者它的补丁回执与计划不一致时，模板会被列为过期（stale）。过期的模板永远不会被使用：使用其键的 `vm create` 会失败并指出该模板。删除它，下一次 `vm create` 就会构建新的模板。
+格式 3 的模板键不再编码 `VPhone.bundle` 系列。当 `VPhone.bundle` 更新时（包含新的 `vphoned`、客户机 dylib、dyld 共享缓存补丁，或 `kernelcache`、`TXM`、`SPTM`、`DeviceTree` 等直接启动 Preboot 固件补丁），现有的格式 3 模板——以及保留了 `FirmwareOriginals/` 的格式 2 模板——都可以直接离线升级，无需下载 IPSW、无需启动客户机，也不会改动其 Data 宗卷：
+
+```sh
+vphone-cli vm template upgrade <id>
+vphone-cli vm template upgrade --all
+```
+
+每次升级会先在暂存区克隆一份 APFS 副本，从 `FirmwareOriginals/` 重新打补丁更新所有启用的及可用的直接启动 Preboot 组件，刷新客户机环境与 `hv-fw/`，校验零残留漂移后通过 `RENAME_SWAP` 原子替换到位，同时在 `PreviousIdentifiers` 与 `PreviousBuilds` 中记录沿革，确保既有克隆继续共享未改动的块并保持与模板的关联。较旧版本的 `VPhone.bundle` 永远不会降级由较新 bundle 构建的模板。
+
+`vm create`（以及 Launchpad 的 New Machine）会在克隆前自动离线升级符合条件的模板（传入 `--no-template-upgrade` 可跳过离线升级）。如果离线升级失败，`vm create` 会发出警告并回退：模板仍可用时直接克隆，已过期则重新构建替换模板，并在新模板冻结前保持旧模板完好。只有当模板键格式早于设置启动（格式 1）、预设已不存在、刷机修订版本或不可变刷机补丁变更、由更新的 bundle 构建，或缺少所需 Preboot 组件的 `FirmwareOriginals/` 时，模板才会被列为不可升级的过期模板。
 
 ### 采纳虚拟机
 

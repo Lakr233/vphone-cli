@@ -30026,6 +30026,584 @@
           }
         }
       }
+    },
+    "built with bundle %@; current is %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "built with bundle %@; current is %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バンドル %1$@ で構築済み、現在は %2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "번들 %1$@로 빌드됨, 현재 버전은 %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "được tạo bằng bundle %1$@; hiện tại là %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由 Bundle %1$@ 构建，当前为 %2$@"
+          }
+        }
+      }
+    },
+    "built with newer bundle %@; this vphone-cli is %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "built with newer bundle %@; this vphone-cli is %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "より新しいバンドル %1$@ で構築されており、この vphone-cli は %2$@ です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "더 새로운 번들 %1$@로 빌드되었으며 이 vphone-cli는 %2$@입니다"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "được tạo bằng bundle mới hơn %1$@; vphone-cli này là %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由更新的 Bundle %1$@ 构建，当前 vphone-cli 为 %2$@"
+          }
+        }
+      }
+    },
+    "guest patches changed: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "guest patches changed: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲストパッチが変更されました: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게스트 패치가 변경됨: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bản vá khách đã thay đổi: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "访客补丁已变更：%@"
+          }
+        }
+      }
+    },
+    "immutable restore patches differ from its receipt: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "immutable restore patches differ from its receipt: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元時の固定パッチが記録と一致しません: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원 시 고정 패치가 기록과 다름: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "các bản vá khôi phục cố định khác với biên nhận: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不可变的刷机补丁与其记录不一致：%@"
+          }
+        }
+      }
+    },
+    "its preset %@ cannot be resolved for iOS %@ / cloudOS %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "its preset %@ cannot be resolved for iOS %@ / cloudOS %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プリセット %1$@ は iOS %2$@ / cloudOS %3$@ 用に解決できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프리셋 %1$@을(를) iOS %2$@ / cloudOS %3$@에 대해 해석할 수 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không thể phân giải bộ cấu hình %1$@ cho iOS %2$@ / cloudOS %3$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设 %1$@ 无法针对 iOS %2$@ / cloudOS %3$@ 解析"
+          }
+        }
+      }
+    },
+    "keyed by format %@ without a setup boot; rebuild with this vphone-cli" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "keyed by format %@ without a setup boot; rebuild with this vphone-cli"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "形式 %@ でセットアップ起動なしに作成されています。この vphone-cli で再構築してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정 부팅 없이 형식 %@로 생성되었습니다. 이 vphone-cli로 다시 빌드하세요"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "được tạo theo định dạng %@ không có lần khởi động thiết lập; hãy tạo lại bằng vphone-cli này"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用格式 %@ 且未经过初始化启动，请使用此 vphone-cli 重新构建"
+          }
+        }
+      }
+    },
+    "missing FirmwareOriginals for %@ needed to upgrade offline" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "missing FirmwareOriginals for %@ needed to upgrade offline"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフラインアップグレードに必要な %@ の FirmwareOriginals が不足しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오프라인 업그레이드에 필요한 %@의 FirmwareOriginals가 없습니다"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiếu FirmwareOriginals cho %@ cần thiết để nâng cấp ngoại tuyến"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缺少离线升级所需的 %@ 的 FirmwareOriginals"
+          }
+        }
+      }
+    },
+    "Offline upgrade available: %@. Upgrade refreshes this template without a restore." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offline upgrade available: %@. Upgrade refreshes this template without a restore."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフラインアップグレードが可能です: %@。復元せずにこのテンプレートを更新できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오프라인 업그레이드 가능: %@. 복원 없이 이 템플릿을 최신 상태로 업데이트할 수 있습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Có thể nâng cấp ngoại tuyến: %@. Nâng cấp sẽ cập nhật mẫu này mà không cần khôi phục."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可离线升级：%@。升级将在无需重新刷机的情况下更新此模板。"
+          }
+        }
+      }
+    },
+    "patches changed on %@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "patches changed on %@: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ のパッチが変更されました: %2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@의 패치가 변경됨: %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bản vá đã thay đổi trên %1$@: %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 补丁已变更：%2$@"
+          }
+        }
+      }
+    },
+    "Refresh upgradable templates offline to match the current Core Bundle without a restore." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh upgradable templates offline to match the current Core Bundle without a restore."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップグレード可能なテンプレートを、復元せずに現在の Core Bundle に合わせてオフライン更新します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업그레이드 가능한 템플릿을 복원 없이 현재 Core Bundle에 맞게 오프라인으로 업데이트합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cập nhật ngoại tuyến các mẫu có thể nâng cấp để khớp với Core Bundle hiện tại mà không cần khôi phục."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "离线更新可升级的模板以匹配当前 Core Bundle，无需重新刷机。"
+          }
+        }
+      }
+    },
+    "restore layout changed (revision %@ to %@); rebuild with this vphone-cli" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "restore layout changed (revision %@ to %@); rebuild with this vphone-cli"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復元レイアウトが変更されました（リビジョン %1$@ から %2$@）。この vphone-cli で再構築してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복원 레이아웃이 변경되었습니다(리비전 %1$@에서 %2$@). 이 vphone-cli로 다시 빌드하세요"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bố cục khôi phục đã thay đổi (phiên bản %1$@ sang %2$@); hãy tạo lại bằng vphone-cli này"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷机布局已变更（修订 %1$@ 至 %2$@），请使用此 vphone-cli 重新构建"
+          }
+        }
+      }
+    },
+    "template bundle or patch plan cannot be read" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "template bundle or patch plan cannot be read"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレートバンドルまたはパッチ計画を読み取れません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿 번들 또는 패치 계획을 읽을 수 없음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không thể đọc gói mẫu hoặc kế hoạch bản vá"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取模板包或补丁计划"
+          }
+        }
+      }
+    },
+    "template key format %@ to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "template key format %@ to %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレートキー形式を %1$@ から %2$@ へ移行"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿 키 형식 %1$@에서 %2$@(으)로 마이그레이션"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "chuyển đổi định dạng khóa mẫu từ %1$@ sang %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模板键格式 %1$@ 升级至 %2$@"
+          }
+        }
+      }
+    },
+    "Upgrade" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrade"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップグレード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업그레이드"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nâng cấp"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "升级"
+          }
+        }
+      }
+    },
+    "Upgrade All" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrade All"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてアップグレード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 업그레이드"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nâng cấp tất cả"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部升级"
+          }
+        }
+      }
+    },
+    "Upgrade Available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrade Available"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップグレード可能"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업그레이드 가능"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Có bản nâng cấp"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可升级"
+          }
+        }
+      }
+    },
+    "Upgrading template…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrading template…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テンプレートをアップグレード中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "템플릿 업그레이드 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang nâng cấp mẫu…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在升级模板…"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

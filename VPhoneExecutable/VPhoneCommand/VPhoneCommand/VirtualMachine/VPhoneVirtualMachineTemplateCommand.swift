@@ -601,6 +601,7 @@ struct VPhoneVirtualMachineTemplateAdoptCommand: ParsableCommand {
     @OptionGroup var lib: VPhoneLibraryOption
     @Argument(help: "VM name") var name: String
     @Flag(help: "adopt even when the template would be stale") var force = false
+    @Flag(help: "Atomically replace an existing stale template with the same key via RENAME_SWAP") var replaceStale = false
     @Option(name: .shortAndLong, help: "iPhone IPSW URL or path the machine was created from") var iphoneSource: String?
     @Option(name: .shortAndLong, help: "cloudOS IPSW URL or path the machine was created from") var cloudosSource: String?
     @Option(help: ArgumentHelp("Refuse unless the template's identifier is this one (from vm template find)", valueName: "id"))
@@ -665,7 +666,28 @@ struct VPhoneVirtualMachineTemplateAdoptCommand: ParsableCommand {
         if let tree = VPhoneMachineTemplates.restoreTree(of: bundle) {
             say("[*] Removing the restore tree \(tree)/: a template never keeps it")
         }
-        let template = try VPhoneMachineTemplates.adopt(machineNamed: name, in: lib.library, record: record)
+        var shouldReplaceExisting = false
+        var replacementLock: VPhoneMachineTemplateLock?
+        defer { replacementLock?.release() }
+        if replaceStale {
+            replacementLock = try VPhoneMachineTemplates.lock(recorded.key.identifier, in: lib.library, wait: true)
+            if let existing = try VPhoneMachineTemplates.template(for: recorded.key, in: lib.library) {
+                let existingEval = VPhoneMachineTemplateKeys.evaluate(existing)
+                if existingEval.fromNewerBundle || existingEval.unreadable {
+                    throw VPhoneMachineTemplateError.stale(identifier: existing.identifier, reasons: existingEval.staleReasons)
+                }
+                guard existingEval.stale else {
+                    throw VPhoneMachineTemplateError.alreadyExists(existing.identifier)
+                }
+                shouldReplaceExisting = true
+            }
+        }
+        let template = try VPhoneMachineTemplates.adopt(
+            machineNamed: name,
+            in: lib.library,
+            record: record,
+            replacingExisting: shouldReplaceExisting,
+        )
         if json {
             try print(encodeJSON(VPhoneMachineTemplateReport(template, usage: VPhoneMachineTemplates.usage(in: lib.library))))
             return

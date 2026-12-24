@@ -678,6 +678,29 @@ struct TemplatesTests {
         let match = try VPhoneLaunchpadTemplateFind.decode(Data(found.utf8))
         precondition(match.resolved && match.resolvedBy == "template" && match.id == "52b1fcc75e0c", "Resolved")
         precondition(match.template?.stale == true && !match.usable, "A stale template is not usable")
+
+        // Cross-key upgradeCandidate keeps template nil and usable false for
+        // backward compatibility with Launchpad 3.3.x.
+        let withCandidate = """
+        {"building":false,"id":"9f1990426f9e","resolved":true,"resolvedBy":"template","summary":"…","template":null,"upgradeCandidate":\(templateJSON),"usable":false}
+        """
+        let candidateMatch = try VPhoneLaunchpadTemplateFind.decode(Data(withCandidate.utf8))
+        precondition(candidateMatch.template == nil && !candidateMatch.usable, "Cross-key match keeps template nil")
+        precondition(candidateMatch.upgradeCandidate?.id == "52b1fcc75e0c", "Upgrade candidate decoded")
+
+        precondition(
+            VPhoneLaunchpadTemplateCommands.upgrade("52b1fcc75e0c") == ["vm", "template", "upgrade", "52b1fcc75e0c"],
+            "Upgrade command arguments",
+        )
+        precondition(
+            VPhoneLaunchpadTemplateCommands.upgrade("52b1fcc75e0c", json: true) == ["vm", "template", "upgrade", "52b1fcc75e0c", "--json"],
+            "Upgrade JSON command arguments",
+        )
+        precondition(
+            VPhoneLaunchpadTemplateCommands.adopt("m", iphoneSource: "a", cloudOSSource: "b", expect: "52b1fcc75e0c", replaceStale: true)
+                .contains("--replace-stale"),
+            "Adopt replace-stale argument",
+        )
         print("Template find decoding tests passed")
     }
 

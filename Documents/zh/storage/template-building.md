@@ -29,6 +29,7 @@ vphone-cli vm create phone-d --template <id> --skip-first-boot
 | `--iphone-source`、`--cloudos-source` | 像构建模板的 `vm create` 一样，把创建该虚拟机所用的 IPSW 记录到其 `Template.plist` 中。 |
 | `--json` | 像 `vm template show --json` 一样打印新模板。 |
 | `--expect <id>` | 除非虚拟机的记录得出的模板标识符为 `<id>`（即 `vm template find` 针对构建该虚拟机所用选项打印的 `id`），否则拒绝采纳，并保持虚拟机原样。 |
+| `--replace-stale` | 在新模板冻结完成后通过 `RENAME_SWAP` 原子替换同键下已有的过期模板（如果原模板仍有效、无法读取或由更新的 bundle 构建，则拒绝替换）。 |
 
 只要之后还需要再次找到某个模板，就请使用 `--expect`。如果不使用，设置启动未完全达成（有无法移除的 App）的虚拟机会以另一个键保存，之后使用这些选项的每次 `vm create` 都找不到它，于是又会构建一个新模板。
 
@@ -55,7 +56,8 @@ vphone-cli vm template find --iphone-source … --cloudos-source … [--device �
 | `id` | 模板标识符 |
 | `summary` | 键摘要 |
 | `key` | 完整的键 |
-| `template` | 匹配的模板，格式与 `vm template show --json` 的输出相同，可能是当前的或过期的 |
+| `template` | 位于 `id` 的匹配模板，格式与 `vm template show --json` 相同，可能是当前的或过期的（该 `id` 尚无模板时为 `null`） |
+| `upgradeCandidate` | 当 `id` 尚无模板时，可离线升级至此 `id` 的旧格式模板（例如格式 2） |
 | `usable` | 模板存在且未过期 |
 | `building` | 有创建任务持有其构建锁 |
 | `reason` | 键无法解析时的原因 |
@@ -87,8 +89,9 @@ iPhone XS Max 运行 iOS 18.1 到 18.7.2，每个版本都运行在各自版本�
 
 创建流程会先运行 `vm template find`。
 
-- 如果有未过期的模板匹配，就从它克隆虚拟机（`vm create --template <id> --skip-first-boot`）并启动。
-- 如果没有匹配的模板，就在同一个资料库中的一台临时虚拟机里构建模板，名称为 `template-` 加八位十六进制数字。它运行常规步骤（恢复，然后通过辅助程序执行 `cfw install`），接着运行 `vm template trim`、无界面的 `vm template setup --strict` 和 `vm template adopt --iphone-source … --cloudos-source … --expect <id>`，最后从结果中克隆虚拟机。
+- 当 `find` 报告存在可升级模板（`template.canUpgrade` 或 `upgradeCandidate`）时，Launchpad 会运行 `vm template upgrade <id> --json` 离线升级，再从升级后的模板克隆；若离线升级失败，会发出警告并回退为克隆现有可用模板或重新构建替换模板。
+- 如果有未过期且无需升级的模板匹配，就从它克隆虚拟机（`vm create --template <id> --skip-first-boot`）并启动。
+- 如果没有匹配的模板（或该键被不可升级的过期模板占用），就在同一个资料库中的一台临时虚拟机里构建模板，名称为 `template-` 加八位十六进制数字，且在新模板完成前保持原有过期模板完好。它运行常规步骤（恢复，然后通过辅助程序执行 `cfw install`），接着运行 `vm template trim`、无界面的 `vm template setup --strict` 和 `vm template adopt --iphone-source … --cloudos-source … --expect <id>`（替换过期模板时附带 `--replace-stale`），最后从结果中克隆虚拟机。
 
 如果应移除的 App 仍然存在，设置启动就会失败；如果构建的键与 `find` 算出的不同，采纳就会失败。因此，构建永远不会以之后的创建找不到的 id 保存。每一项都是独立的步骤，会显示各自的耗时，失败的步骤会显示 `vphone-cli` 给出的原因。
 
@@ -101,7 +104,7 @@ New Machine 的 **Patch Settings**（补丁设置）中的单个补丁覆盖设�
 
 ### 在 Launchpad 中管理模板
 
-- **File > Templates…** 列出每个资料库的模板及其虚拟机、精简方式、大小和状态，并可以删除它们。
+- **File > Templates…** 列出每个资料库的模板及其虚拟机、精简方式、大小和状态，可对可升级模板执行离线升级（**Upgrade** / **Upgrade All**），并可以删除它们。
 - **Guest System…**（位于虚拟机的 Actions 菜单和检查器中）可以切换运行中虚拟机的服务配置，并恢复模板移除的系统 App。
 - 虚拟机列表会在每台虚拟机文件分配的空间旁显示其独占的磁盘占用；在检查器中，将指针停在**已分配**上即可查看。独占的部分是没有其他虚拟机或模板持有、删除该虚拟机就会释放的块。在此之前创建的本地时间机器快照会保留这些块，直到快照过期。
 

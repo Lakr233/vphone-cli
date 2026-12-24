@@ -1177,6 +1177,16 @@ final class VPhoneLaunchpadMachineLibrary {
         await refreshTemplates()
     }
 
+    /// Refreshes a template offline to match the current Core Bundle.
+    func upgradeTemplate(_ identifier: String, in root: String) async throws {
+        try await performChecked(
+            String(localized: "Upgrading template…"),
+            on: nil,
+            VPhoneLaunchpadTemplateCommands.upgrade(identifier) + ["--library-root", root],
+        )
+        await refreshTemplates()
+    }
+
     // MARK: - Guest
 
     /// One vphoned call over the running machine's control socket (`vphone.sock`),

@@ -29,6 +29,7 @@ vphone-cli vm create phone-d --template <id> --skip-first-boot
 | `--iphone-source`, `--cloudos-source` | 템플릿을 만드는 `vm create`처럼, 가상 머신을 만들 때 사용한 IPSW를 `Template.plist`에 기록합니다. |
 | `--json` | 새 템플릿을 `vm template show --json`과 같은 형식으로 출력합니다. |
 | `--expect <id>` | 가상 머신의 기록이 템플릿 식별자 `<id>`를 제공하지 않으면 거부하고 가상 머신을 그대로 둡니다. `<id>`는 그 가상 머신을 만들 때 사용한 옵션으로 `vm template find`가 출력한 `id`입니다. |
+| `--replace-stale` | 새 템플릿이 고정된 뒤 같은 키에 있는 기존 오래된 템플릿을 `RENAME_SWAP`으로 원자적으로 교체합니다(기존 템플릿이 최신이거나 읽을 수 없거나 더 새로운 번들로 빌드된 경우 거부합니다). |
 
 나중에 템플릿을 다시 찾아야 한다면 항상 `--expect`를 사용하세요. 이 옵션이 없으면 설정 부팅이 완전히 끝나지 않은(제거하지 못한 앱이 있는) 가상 머신이 다른 키로 저장되고, 이후 같은 옵션의 모든 `vm create`가 이를 찾지 못해 또 다른 템플릿을 만들게 됩니다.
 
@@ -55,7 +56,8 @@ vphone-cli vm template find --iphone-source … --cloudos-source … [--device �
 | `id` | 템플릿 식별자 |
 | `summary` | 키 요약 |
 | `key` | 전체 키 |
-| `template` | 일치하는 템플릿. `vm template show --json` 형식이며, 최신이든 오래되었든 표시됩니다 |
+| `template` | `id`에 일치하는 템플릿. `vm template show --json` 형식이며 최신이든 오래되었든 표시됩니다(`id`에 템플릿이 없으면 `null`) |
+| `upgradeCandidate` | `id`에 아직 템플릿이 없을 때 `id`로 오프라인 업그레이드할 수 있는 이전 형식 템플릿(예: 형식 2) |
 | `usable` | 템플릿이 존재하며 최신인지 여부 |
 | `building` | 생성 작업이 빌드 잠금을 갖고 있는지 여부 |
 | `reason` | 키를 계산할 수 없을 때 그 이유 |
@@ -87,8 +89,9 @@ iPhone XS Max는 iOS 18.1~18.7.2를 각 릴리스 자체의 cloudOS에서 템플
 
 생성 작업은 먼저 `vm template find`를 실행합니다.
 
-- 일치하는 최신 템플릿이 있으면 머신을 복제하고(`vm create --template <id> --skip-first-boot`) 부팅합니다.
-- 없으면 같은 보관함에 `template-`와 16진수 여덟 자리로 된 이름의 임시 머신을 만들어 템플릿을 빌드합니다. 일반적인 단계(복원, 그리고 도우미를 통한 `cfw install`)를 실행한 뒤 `vm template trim`, 헤드리스 `vm template setup --strict`, `vm template adopt --iphone-source … --cloudos-source … --expect <id>`를 실행하고, 그 결과에서 머신을 복제합니다.
+- `find`가 업그레이드 가능한 템플릿(`template.canUpgrade` 또는 `upgradeCandidate`)을 반환하면 Launchpad는 `vm template upgrade <id> --json`을 실행해 오프라인으로 업그레이드한 뒤 그 결과에서 복제합니다. 오프라인 업그레이드에 실패하면 경고를 남기고 기존 사용 가능한 템플릿을 복제하거나 새 템플릿 빌드로 폴백합니다.
+- 업그레이드가 필요 없는 최신 템플릿이 일치하면 머신을 복제하고(`vm create --template <id> --skip-first-boot`) 부팅합니다.
+- 일치하는 템플릿이 없거나 업그레이드할 수 없는 오래된 템플릿이 있으면 기존 템플릿을 완료될 때까지 유지한 채 같은 보관함에 `template-`와 16진수 여덟 자리로 된 이름의 임시 머신을 만들어 템플릿을 빌드합니다. 일반적인 단계(복원, 그리고 도우미를 통한 `cfw install`)를 실행한 뒤 `vm template trim`, 헤드리스 `vm template setup --strict`, `vm template adopt --iphone-source … --cloudos-source … --expect <id>`(오래된 템플릿을 교체할 때는 `--replace-stale` 포함)를 실행하고, 그 결과에서 머신을 복제합니다.
 
 제거해야 할 앱이 남아 있으면 설정 부팅이 실패하고, 빌드의 키가 `find`가 계산한 키와 다르면 채택이 실패하므로, 이후 생성 작업이 찾지 못할 id로 빌드가 저장되는 일은 없습니다. 각각은 소요 시간이 표시되는 별도의 단계이며, 실패한 단계에는 `vphone-cli`가 제공한 이유가 표시됩니다.
 
@@ -101,7 +104,7 @@ New Machine의 **Patch Settings**에서 지정한 패치별 재정의는 템플�
 
 ### Launchpad에서 템플릿 관리하기
 
-- **File > Templates…**는 모든 보관함의 템플릿을 머신, 경량화 방식, 크기, 상태와 함께 나열하며, 템플릿을 삭제할 수 있습니다.
+- **File > Templates…**는 모든 보관함의 템플릿을 머신, 경량화 방식, 크기, 상태와 함께 나열하며, 업그레이드 가능한 템플릿을 오프라인으로 업그레이드(**Upgrade** / **Upgrade All**)하고 삭제할 수 있습니다.
 - **Guest System…**(머신의 Actions 메뉴와 인스펙터에 있음)은 실행 중인 머신의 서비스 프로필을 전환하고, 템플릿이 제거한 시스템 앱을 되돌립니다.
 - 머신 목록에는 각 머신의 파일이 할당한 공간 옆에 그 머신만 사용하는 디스크 공간이 표시됩니다. 인스펙터에서는 **할당됨** 위에 포인터를 두면 볼 수 있습니다. 다른 머신이나 템플릿이 공유하지 않는 블록으로, 머신을 삭제하면 해제됩니다. 그 전에 만들어진 로컬 Time Machine 스냅샷은 만료될 때까지 블록을 유지합니다.
 
