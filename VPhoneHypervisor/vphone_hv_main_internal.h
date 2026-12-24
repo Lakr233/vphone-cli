@@ -122,7 +122,7 @@ void *vphone_hv_ram_map(void *addr, size_t len, uint64_t off);
 /* Allocates guest DRAM and, on a snapshot load, reads ram.base into it. NULL with the reason in err_buf. */
 uint8_t *vphone_hv_alloc_ram(uint64_t size, char *err_buf, size_t err_cap);
 extern uint8_t vphone_hv_g_mac[6];
-extern uint32_t vphone_hv_g_smp_cpus, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale;
+extern uint32_t vphone_hv_g_smp_cpus, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale, vphone_hv_g_refresh_hz;
 extern uint64_t vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_min_dram_size, vphone_hv_g_ecid, vphone_hv_g_boot_cntvct;
 extern int vphone_hv_g_wd_sec, vphone_hv_g_net_fd, vphone_hv_g_gdb_port;
 extern bool vphone_hv_g_boot_disk, vphone_hv_g_dfu_mode, vphone_hv_g_use_pci, vphone_hv_g_use_pg, vphone_hv_g_sepos_preboot, vphone_hv_g_verbose,

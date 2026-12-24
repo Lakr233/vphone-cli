@@ -287,6 +287,7 @@ vphone_hv_session_t *vphone_hv_session_create(const vphone_hv_config_t *cfg, cha
     vphone_hv_g_height = cfg->screen_height ? cfg->screen_height : 2266U;
     vphone_hv_g_ppi = cfg->screen_ppi ? cfg->screen_ppi : 326U;
     vphone_hv_g_scale = (cfg->screen_scale >= 1U && cfg->screen_scale <= 4U) ? cfg->screen_scale : 2U;
+    vphone_hv_g_refresh_hz = (cfg->screen_refresh_hz >= 1U && cfg->screen_refresh_hz <= 240U) ? cfg->screen_refresh_hz : 60U;
     if (cfg->snapshot_load_dir && cfg->snapshot_load_dir[0]) {
         if (!session_dup_str(cfg->snapshot_load_dir, &s->snapshot_load_dir_owned, &vphone_hv_g_snapshot_load_dir, err_buf, err_cap)) goto fail;
     }

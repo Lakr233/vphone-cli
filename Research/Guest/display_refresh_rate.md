@@ -360,7 +360,7 @@ On the cloudOS 27.2 kernel (24B115) the search ends with
 there, the three loads are not. The kernel stays as it is and the guest keeps the
 60 Hz mode. An iPhone17,3 with iOS 27.3 on that kernel ran at 60 frames per second
 with 3.3.2. A real iPhone 16 has a 60 Hz display, so the default machine loses
-nothing; a model with ProMotion on cloudOS 27.2 does.
+nothing; a model with ProMotion on cloudOS 27.2 does. Solved since; see the next section.
 
 | cloudOS | Patch |
 | --- | --- |
@@ -378,10 +378,37 @@ kernelcache, the receipt lists them as not applicable instead of applied, and
 `fw patches` shows them as not used on this kernelcache and not pending. See
 `Research/Firmware/post_creation_patch_changes.md`.
 
-**Another way, not tried.** "Where 60 Hz Comes From" describes
-Virtualization.framework, where the mode could not be changed. Since 3.0 the host
-side is `vphone-hv`: `VPhoneHypervisor/vphone_hv_gpu.m` creates the only
-`PGDisplayMode` itself, with `refreshRateInHz:60.0`. If the guest takes the rate
-from that mode, 120.0 there needs no kernel patch and no place to find on any
-cloudOS. Open before it can ship: how a machine's choice of 60 or 120 reaches that
-line, and tests on every device family, because every guest's display depends on it.
+## The host's mode sets the rate (2026-12-24)
+
+"Where 60 Hz Comes From" describes Virtualization.framework, where the mode could not be changed.
+Since 3.0 `vphone-hv` creates the only `PGDisplayMode` itself, and up to 3.4.0 it still asked for
+60.0 Hz. It now asks for 120.0. The guest takes its rate from that mode, so no place in the kernel
+has to be found, and it works on every cloudOS, 27.2 included.
+
+Counted while Settings and Fila scrolled, on an M1 Mac with its screen off, iOS 26.5 on cloudOS 26.4
+with the kernel patch taken out:
+
+| Host mode | Settings | Fila |
+| --- | --- | --- |
+| 60 Hz | 59.9 per second | 59.9 per second |
+| 120 Hz | 118.1 per second | 120.0 per second |
+
+A new iPhone17,3 with iOS 27.3 on cloudOS 27.2 (24B115), where the patch is listed as unplaced, draws at
+120 as well: most of its frames come 8 ms after the one before. Other device families on cloudOS 27.2
+were not tried at 120 Hz. A state of a running guest that 3.4.0 saved with the 60 Hz mode loads with the
+120 Hz one and goes on drawing, and the other way round.
+
+`VPhoneDisplayRefreshRate` (`VPhoneCoreKit`) picks the rate at every start from the machine's choice
+for ProMotion, so there is no new setting:
+
+1. blocked in `PatchSelection.plist`: 60; added there: 120
+2. otherwise whether `PatchPlan.plist` lists the patch as enabled. A patch that found no place is
+   still listed there, so a machine on cloudOS 27.2 gets 120 at its next start, without a new kernel
+3. no plan: 120, and 60 for Apple Vision Pro
+
+The visionOS preset leaves ProMotion out, because its compositor is made for 60 Hz here. Minimal
+leaves it out as well.
+
+The kernel patch stays for now. It writes the 120 that the host already gives, and its entry in the
+list of patches is where a machine's owner chooses. A choice of 60 still needs `cfw update-kernel` on
+a kernel that has the patch, because the patch overrides the host's mode.

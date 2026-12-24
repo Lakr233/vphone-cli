@@ -246,7 +246,7 @@ static void vphone_pg_patch_inprocess_compat(id<PGDevice> pgDev) {
 
 static vphone_pg_bridge_t *vphone_pg_create_internal(
     uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
-    uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
+    uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale, uint32_t refresh_hz,
     vphone_spi_fn spi_cb, void *spi_ctx,
     const char *pg_restore_path, const char *iosfc_restore_path) {
     if (!ram || dram_size < VPHONE_PAGE_SZ) return NULL;
@@ -398,7 +398,7 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
         if (!disp) { [pgDev stop]; return NULL; }
         PGDisplayMode *mode = [[PGDisplayMode alloc]
             initWithSizeInPixels:(PGDisplayCoord_t){(uint16_t)width, (uint16_t)height}
-                 refreshRateInHz:60.0];
+                 refreshRateInHz:(double)refresh_hz]; /* The guest draws at this rate. */
         if (mode) disp.modeList = @[mode];
         obj->_pgDisplay = disp;
         if (need_did_resume && [(id)obj->_pgDevice respondsToSelector:@selector(didResume)]) {
@@ -410,7 +410,7 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
 
 vphone_pg_bridge_t *vphone_pg_create(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
                                      uint32_t width, uint32_t height, vphone_spi_fn spi_cb, void *spi_ctx) {
-    return vphone_pg_create_ex(ram, dram_base, dram_size, width, height, 326U, 2U, spi_cb, spi_ctx);
+    return vphone_pg_create_ex(ram, dram_base, dram_size, width, height, 326U, 2U, 60U, spi_cb, spi_ctx);
 }
 
 void vphone_pg_destroy(vphone_pg_bridge_t *pg) {
@@ -520,18 +520,18 @@ void *vphone_pg_get_iosurface_host_device(const vphone_pg_bridge_t *pg) {
 }
 
 vphone_pg_bridge_t *vphone_pg_create_ex(uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
-                                        uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
+                                        uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale, uint32_t refresh_hz,
                                         vphone_spi_fn spi_cb, void *spi_ctx) {
-    return vphone_pg_create_internal(ram, dram_base, dram_size, width, height, ppi, scale, spi_cb, spi_ctx, NULL, NULL);
+    return vphone_pg_create_internal(ram, dram_base, dram_size, width, height, ppi, scale, refresh_hz, spi_cb, spi_ctx, NULL, NULL);
 }
 
 vphone_pg_bridge_t *vphone_pg_create_restore(
     uint8_t *ram, uint64_t dram_base, uint64_t dram_size,
-    uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale,
+    uint32_t width, uint32_t height, uint32_t ppi, uint32_t scale, uint32_t refresh_hz,
     vphone_spi_fn spi_cb, void *spi_ctx,
     const char *pg_path, const char *iosfc_path) {
     return vphone_pg_create_internal(
-        ram, dram_base, dram_size, width, height, ppi, scale, spi_cb, spi_ctx, pg_path, iosfc_path
+        ram, dram_base, dram_size, width, height, ppi, scale, refresh_hz, spi_cb, spi_ctx, pg_path, iosfc_path
     );
 }
 

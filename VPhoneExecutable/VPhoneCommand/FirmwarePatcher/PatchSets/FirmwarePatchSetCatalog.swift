@@ -90,9 +90,10 @@ public enum FirmwarePatchSetCatalog {
 
     /// ProMotion: the 120 Hz timing for the paravirtual display.
     ///
-    /// On in `standard`. The host's mode is 60 Hz and Virtualization has no
-    /// setting for it; the guest renders at whatever rate the timing element
-    /// advertises, and the host scans out every frame it presents. A guest
+    /// On in `standard`. The choice also sets the host's display mode
+    /// (`VPhoneDisplayRefreshRate`), which the guest takes its rate from where the
+    /// patch finds no place, as on cloudOS 27.2. The guest renders at the rate the
+    /// timing element advertises, and the host scans out every frame it presents. A guest
     /// rendering twice as often costs up to twice the host CPU and GPU while it
     /// animates, and nothing while it is static. Blocking it per VM keeps 60 Hz.
     ///

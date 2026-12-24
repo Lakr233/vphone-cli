@@ -30,7 +30,7 @@ const char *vphone_hv_g_fw_dir = "fw", *vphone_hv_g_disk_path = "virtio_apfs_roo
            *vphone_hv_g_rom_path = NULL, *vphone_hv_g_nvram_path = NULL,
            *vphone_hv_g_virtio_fs_tag = NULL, *vphone_hv_g_virtio_fs_path = NULL, *vphone_hv_g_snapshot_load_dir = NULL;
 uint8_t vphone_hv_g_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
-uint32_t vphone_hv_g_smp_cpus = 2, vphone_hv_g_width = 1488U, vphone_hv_g_height = 2266U, vphone_hv_g_ppi = 326U, vphone_hv_g_scale = 2U;
+uint32_t vphone_hv_g_smp_cpus = 2, vphone_hv_g_width = 1488U, vphone_hv_g_height = 2266U, vphone_hv_g_ppi = 326U, vphone_hv_g_scale = 2U, vphone_hv_g_refresh_hz = 60U;
 uint64_t vphone_hv_g_dram_base = VPHONE_DRAM_BASE, vphone_hv_g_dram_size = 2048ULL * 1024 * 1024,
          vphone_hv_g_min_dram_size = 0ULL, vphone_hv_g_ecid = 12984840477621954626ULL,
          vphone_hv_g_boot_cntvct = 0ULL;
@@ -411,6 +411,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_height = 2266U;
     vphone_hv_g_ppi = 326U;
     vphone_hv_g_scale = 2U;
+    vphone_hv_g_refresh_hz = 60U;
     vphone_hv_g_dram_size = 2048ULL * 1024 * 1024;
     vphone_hv_g_min_dram_size = 0ULL;
     vphone_hv_g_ecid = 12984840477621954626ULL;
@@ -996,13 +997,13 @@ int vphone_hv_init_engine(vphone_hv_vmm_ctx_t *vctx, uint64_t *out_entry_pa, uin
             char pgp[1024], iop[1024];
             snprintf(pgp, sizeof(pgp), "%s/pg.bin", vphone_hv_g_snapshot_load_dir);
             snprintf(iop, sizeof(iop), "%s/iosfc.bin", vphone_hv_g_snapshot_load_dir);
-            vphone_hv_g_pg = vphone_pg_create_restore(vphone_hv_g_ram, vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale, vphone_hv_spi_cb, NULL, pgp, iop);
+            vphone_hv_g_pg = vphone_pg_create_restore(vphone_hv_g_ram, vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale, vphone_hv_g_refresh_hz, vphone_hv_spi_cb, NULL, pgp, iop);
             if (!vphone_hv_g_pg) {
                 vphone_hv_set_err(err_buf, err_cap, "vphone_pg_create_restore failed");
                 goto fail;
             }
         } else {
-            vphone_hv_g_pg = vphone_pg_create_ex(vphone_hv_g_ram, vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale, vphone_hv_spi_cb, NULL);
+            vphone_hv_g_pg = vphone_pg_create_ex(vphone_hv_g_ram, vphone_hv_g_dram_base, vphone_hv_g_dram_size, vphone_hv_g_width, vphone_hv_g_height, vphone_hv_g_ppi, vphone_hv_g_scale, vphone_hv_g_refresh_hz, vphone_hv_spi_cb, NULL);
         }
         if (vphone_hv_g_pg && vphone_hv_g_pci) {
             (void)vphone_pci_attach_avp_videotoolbox(vphone_hv_g_pci, vphone_hv_g_pg);
