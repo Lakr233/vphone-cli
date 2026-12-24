@@ -9,7 +9,8 @@ struct CreationSpaceTests {
             for pairing in device.pairings {
                 let space = try #require(pairing.space, "\(device.productType)")
                 // At least the space cfw install asks for, and the IPSW again.
-                #expect(space.buildGB > 21 + space.ipswGB, "\(pairing.ios.name)")
+                let install = VPhoneCreationSpace.customFirmwareInstallGiB(family: guest?.family ?? .iPhone, hasOTA: space.otaGB > 0) << 30
+                #expect(space.buildGB > Int(install / 1_000_000_000) + space.ipswGB, "\(pairing.ios.name)")
                 // The restore tree, and the merged system in it and on the disk.
                 #expect(space.restoredSystemBuildGB > space.ipswGB + 15, "\(pairing.ios.name)")
 
@@ -65,6 +66,7 @@ struct CreationSpaceTests {
         #expect(try limit("iPhone17,3", ota: true) == 50)
         #expect(try limit("AppleTV14,1", ota: true) == 20)
         #expect(try limit("AudioAccessory5,1", ota: true) == 20)
+        #expect(try limit("HomeAccessory17,1", ota: false) == 10)
         #expect(try limit("RealityDevice14,1", ota: false) == 10)
         // An OTA that is not in the catalog counts too.
         #expect(VPhoneCreationSpace(device: .default, version: "27.2", hasOTA: true).buildGB

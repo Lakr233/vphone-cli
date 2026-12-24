@@ -58,19 +58,22 @@ public struct VPhoneCreationSpace: Codable, Equatable, Sendable {
     ///
     /// - An iPhone or iPad: 13.3 GiB, measured, for the decrypted SystemOS cryptex
     ///   and its copy on the disk.
-    /// - Apple Vision Pro: 0.1 GiB, measured. Its system has no cryptexes to copy.
-    ///   It asks for the 10 GiB of an environment update.
-    /// - An Apple TV, HomePod or HomeView whose userland comes from an OTA: up to
-    ///   11 GiB, calculated, for a System volume that is written anew. The old disk
-    ///   keeps its blocks until the install has finished.
+    /// - Apple Vision Pro and HomeView: 0.1 GiB, measured. Their systems, like the
+    ///   other ones of tvOS, have no cryptexes to copy. They ask for the 10 GiB of
+    ///   an environment update.
+    /// - An Apple TV, HomePod or HomeView whose userland comes from an OTA: 2.3 times
+    ///   the size of the OTA, for a System volume that is written anew. Measured on a
+    ///   HomePod mini: 6.5 GiB for an OTA of 2.8. The largest OTA in the catalog has
+    ///   6.1 GiB, so 14. The old disk keeps its blocks until the install has finished.
     /// - An iPhone or iPad updated by a full OTA: not measured. It writes the
     ///   System volume anew and decrypts the OS image and the cryptexes beside it,
     ///   so it keeps the 50 GiB that every install asked for up to 3.3.2.
     public static func customFirmwareInstallGiB(family: VPhoneGuestDevice.Family, hasOTA: Bool) -> Int64 {
         switch family {
         case .iPhone, .iPad: hasOTA ? formerInstallGiB : 20
+        case .appleTV, .homePod, .homeView: hasOTA ? 20 : 10
         case .vision: 10
-        case .appleTV, .homePod, .homeView, .watch: 20
+        case .watch: 20
         }
     }
 
