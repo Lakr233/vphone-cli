@@ -24,7 +24,7 @@ vphone-cli vm launch <name>
 
 ## 停在“Press home to continue”
 
-点击虚拟机窗口标题栏中的主屏幕按钮。当前的 JB 流程不会安装 VNC 服务器。
+点击虚拟机窗口标题栏中的主屏幕按钮。
 
 ## App 因 `EXC_GUARD` / `GUARD_TYPE_MACH_PORT` 退出
 
@@ -32,7 +32,7 @@ vphone-cli vm launch <name>
 
 ## iOS 27.3 的虚拟机窗口一直是黑的
 
-`VPhone.bundle` 3.2.2 及更早版本无法显示 cloudOS 27.2（默认组合）上的 iOS 27.3。客户机在正常运行，它的截图里也有画面。3.3.0 修复了这个问题。已有的虚拟机会保留数据，不需要重新创建。更新大约需要 30 秒和 10 GB 可用磁盘空间。
+如果客户机环境来自 `VPhone.bundle` 3.2.2 或更早版本，虚拟机就无法显示 cloudOS 27.2 上的 iOS 27.3。客户机在正常运行，它的截图里也有画面。请用 3.3.0 或更新版本更新客户机环境。虚拟机的数据会保留。更新需要 10 GB 可用磁盘空间。
 
 在 Launchpad 中，[把虚拟机迁移到新版本](../get-started/downloads.md#把虚拟机迁移到新系列)，并保持 **Update guest environment**（更新客户机环境）打开。如果虚拟机已经在使用新版本，请停止它，然后在菜单中选择 **Update Guest Environment**（更新客户机环境）。
 
@@ -46,7 +46,7 @@ vphone-cli vm launch myphone
 
 ## Mac 的键盘在客户机中没有反应
 
-`VPhone.bundle` 3.0 到 3.2.2 会丢失所有按键。请按上面的方法把已有的虚拟机更新到 3.3.0。如果键盘仍然没有反应，请确认 **设备 > 输入 > 使用硬件键盘** 已打开。
+请确认 **设备 > 输入 > 使用硬件键盘** 已打开。`VPhone.bundle` 3.0 到 3.2.2 会丢失所有按键；如果虚拟机来自其中某个版本，请按上面的方法更新它。
 
 ## 恢复或首次启动失败
 
@@ -82,15 +82,6 @@ CoreDevice 把客户机配对为有线设备，但只在有程序占用隧道时
   这会从下次启动起生效。`vm info` 会以 `developer tunnel` 显示这项设置。
 
 vphoned 响应后，`vphone-hv` 会针对客户机运行 `/usr/bin/devicectl`，并在该进程每次退出时重新启动它。如果 Mac 上没有 `/usr/bin/devicectl`，虚拟机日志会显示一行 `[developer-tunnel]`，且不会保持隧道开启。
-
-不支持这项设置的 bundle 可以改在终端中保持隧道。从 `vphone-cli vm info <name>` 取得客户机的 UDID，然后让下面的命令一直运行：
-
-```sh
-/usr/bin/devicectl device notification observe --device <UDID> \
-  --name com.vphone.keepalive --session-timeout 3500 --timeout 3600
-```
-
-`--session-timeout` 必须小于 `--timeout`。命令会在一小时后退出，届时再运行一次。
 
 隧道建立后的一分钟左右，`xctrace record --attach` 可能因 `Cannot find process matching name` 或 `Cannot find process for provided pid` 失败。稍等片刻再试。
 

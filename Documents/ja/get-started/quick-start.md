@@ -1,10 +1,10 @@
 # クイックスタート
 
-Launchpad で vphone をセットアップし、最初の仮想 iPhone を起動します。Mac が[概要](overview.md)の「必要なもの」に記載された条件を満たしたら始めてください。
+Launchpad で vphone をセットアップし、最初の仮想 iPhone を起動します。Mac が[必要なもの](overview.md#必要なもの)に記載された条件を満たしたら始めてください。
 
 ## Launchpad でセットアップする
 
-1. [最新のリリース](https://github.com/Lakr233/vphone-cli/releases/latest)から `vphone-launchpad-<version>-notarized.zip` をダウンロードし、展開して開きます。すべてのリリースが公証済みとは限りません。最新のリリースに `-notarized` ファイルがない場合は、[ダウンロード](downloads.md)から公証済みの最新の 3.x を選ぶか、通常の `vphone-launchpad-<version>.zip` をダウンロードして **このまま開く** で開いてください。2.x の Launchpad は 3.x では動作しません。
+1. [最新のリリース](https://github.com/Lakr233/vphone-cli/releases/latest)から `vphone-launchpad-<version>-notarized.zip` をダウンロードし、展開して開きます。最新のリリースに `-notarized` ファイルがない場合は、[ダウンロード](downloads.md)から公証済みの最新バージョンを選ぶか、通常の `vphone-launchpad-<version>.zip` をダウンロードして **このまま開く** で開いてください。
 2. **Host Setup**（ホストの設定）でデベロッパツールへのアクセスを許可し、ヘルパーをインストールします。
 3. **Core Bundle** で **Download and Install**（ダウンロードしてインストール）をクリックします。
 4. **Machines**（マシン）で **New Machine**（新規マシン）をクリックし、ファームウェアの組み合わせを選んで **Create**（作成）をクリックします。
@@ -31,6 +31,7 @@ Launchpad と同じシリーズの VPhone.bundle をインストールして、
 ## 次のステップ
 
 - 仮想マシンにパッケージマネージャをインストールする：[パッケージ環境](../machines/package-environment.md)
+- 仮想マシンを Xcode と Finder で使う：[USB 接続](../launchpad/usb-connection.md)
 - ターミナルから仮想マシンを操作する、または Launchpad を使わずに作成する：[仮想マシンの作成と実行](../machines/create-and-run.md)
 - HTTP と WebSocket で仮想マシンをスクリプトから操作する：[自動化 API](../machines/automation-api.md)
 - 問題が起きた場合：[トラブルシューティング](../help/troubleshooting.md)

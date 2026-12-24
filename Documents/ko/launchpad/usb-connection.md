@@ -1,6 +1,6 @@
 # USB 연결
 
-Launchpad는 실행 중인 가상 머신을 USB로 Mac에 연결할 수 있습니다. 연결하면 Finder와 Xcode에 케이블로 연결한 iPhone처럼 표시됩니다. 3.3 시리즈 이상의 Launchpad와 코어 번들이 필요합니다. 연결된 동안 할 수 있는 일과 터미널에서 같은 작업을 하는 방법은 "머신"의 [Xcode와 Finder](../machines/xcode-and-finder.md)를 참고하세요.
+Launchpad는 실행 중인 가상 머신을 USB로 Mac에 연결할 수 있습니다. 연결하면 Finder와 Xcode에서 케이블로 연결한 iPhone처럼 사용할 수 있습니다. Xcode에서 앱을 실행하는 데 필요한 것, 연결된 동안 달라지는 점, 터미널에서 같은 작업을 하는 방법은 [Xcode와 Finder](../machines/xcode-and-finder.md)를 참고하세요.
 
 ## 연결과 연결 해제
 
@@ -26,5 +26,10 @@ Launchpad가 설치한 사본을 제거하려면 모든 가상 머신의 연결�
 - **"최신 코어 번들 필요"가 표시됨:** [가상 머신의 코어 번들을 변경](core-bundles.md)한 다음 가상 머신을 재시동하세요.
 - **"USB로 연결"이 흐리게 표시됨:** 게스트 시동이 끝나지 않았거나, 일시 정지되었거나, DFU 모드입니다. 항목 위에 포인터를 올리면 이유가 표시됩니다.
 - **macOS에서 USB 클라이언트 실행을 허용하지 않음:** "시스템 설정 > 개인정보 보호 및 보안"에서 usbip를 허용한 다음 다시 연결하세요.
-- **연결되었지만 Xcode나 `devicectl`이 게스트를 찾지 못함:** 연결할 때 Mac의 화면이 잠겨 있어 macOS가 이들이 사용하는 네트워크 인터페이스를 설정하지 않았습니다. Mac의 잠금을 해제하고 가상 머신의 연결을 해제한 다음 다시 연결하세요.
+- **연결되었지만 Xcode나 `devicectl`이 게스트를 찾지 못함:** [필요한 것](../machines/xcode-and-finder.md#필요한-것)을 참고하세요. 대개는 가상 머신을 연결할 때 Mac의 화면이 잠겨 있었기 때문입니다.
 - **그 밖의 경우:** 클라이언트의 출력은 `~/Library/Logs/vphone-launchpad/<name>-usb.log`에 있습니다.
+
+## 함께 보기
+
+- [Xcode와 Finder](../machines/xcode-and-finder.md)
+- [코어 번들과 로컬 빌드](core-bundles.md)

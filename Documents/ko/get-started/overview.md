@@ -1,17 +1,16 @@
 # 개요
 
-vphone-cli는 Apple Silicon Mac에서 가상 iPhone을 실행합니다. 이 페이지에서는 vphone-cli가 하는 일, Mac에 필요한 조건, 각 프로그램의 역할을 설명합니다.
+vphone-cli는 보안 연구, 리버스 엔지니어링, 디버깅을 위해 Apple Silicon Mac에서 가상 iPhone을 실행합니다. 이 페이지에서는 vphone-cli가 하는 일, Mac에 필요한 조건, 각 프로그램의 역할을 설명합니다.
 
 > [!WARNING]
 > 본 프로젝트는 암호화폐나 토큰을 발행하거나 그 발행을 승인한 적이 없으며, 암호화폐 결제나 기부도 받지 않습니다. 본 프로젝트의 이름을 내세워 발행·홍보하거나 본 프로젝트와의 관련성을 주장하는 암호화폐와 토큰은 모두 사기입니다.
 
 ![macOS에서 실행 중인 가상 iPhone](../../demo.jpeg)
 
-vphone-cli는 보안 연구, 리버스 엔지니어링, 디버깅을 위해 Apple Silicon Mac에서 iOS와 cloudOS를 실행합니다. [`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md)(`vphone-hv`)를 통해 Apple의 공개 `Hypervisor.framework` 위에서 **시스템 무결성 보호(SIP)가 완전히 활성화된 상태**(`csrutil status: enabled`)로 직접 동작합니다.
-
 ## 기능
 
 - **그래픽 창:** Mac에서 가상 iPhone의 화면을 조작하고, 앱과 파일을 탐색하며, 스크린샷을 찍고 화면을 녹화합니다.
+- **Xcode와 Finder:** 실행 중인 가상 머신을 케이블로 연결한 iPhone처럼 USB로 Mac에 연결합니다. [USB 연결](../launchpad/usb-connection.md)을 참고하세요.
 - **커스텀 펌웨어:** 시스템에 패치가 미리 적용되어 있으며, [패키지 환경](../machines/package-environment.md)을 설치할 수 있습니다.
 - **백업과 복제:** 가상 머신을 내보내고, 가져오고, 복제합니다.
 - **자동화 API:** 선택적으로 사용할 수 있는 로컬 HTTP 및 WebSocket 인터페이스입니다. [자동화 API](../machines/automation-api.md)를 참고하세요.
@@ -22,13 +21,13 @@ vphone-cli는 보안 연구, 리버스 엔지니어링, 디버깅을 위해 Appl
 - macOS 15.2 이상을 실행하는 물리 Apple Silicon Mac. macOS 가상 머신에서는 동작하지 않습니다.
 - 여유 디스크 공간. 가상 머신마다 기본적으로 64 GB 가상 디스크를 사용하며, 펌웨어가 별도로 공간을 차지합니다.
 - 네트워크 연결. 시스템을 복원할 때 서명 티켓을 온라인으로 받습니다.
-- 호스트 보안 설정 변경 없음. SIP는 완전히 활성화된 상태로 유지되며, macOS 복구 단계가 필요하지 않습니다. [호스트 설정](host-setup.md)을 참고하세요.
+- 호스트 보안 설정 변경 없음. 시스템 무결성 보호(SIP)는 완전히 활성화된 상태로 유지되며, macOS 복구 단계가 필요하지 않습니다. [호스트 설정](host-setup.md)을 참고하세요.
 
 ## 네 가지 프로그램
 
 | 프로그램 | 역할 |
 | --- | --- |
-| `vphone-hv` | 가상 머신 및 창 프로세스입니다. `com.apple.security.hypervisor` 권한만으로 Apple 공개 `Hypervisor.framework` 위에서 게스트를 실행합니다(`VPhoneHypervisor`, 단독 빌드도 가능). |
+| `vphone-hv` | 가상 머신 및 창 프로세스입니다. Apple의 공개 `Hypervisor.framework` 위에서 게스트를 실행합니다. 소스는 [`VPhoneHypervisor`](../../../VPhoneHypervisor/README.md)에 있습니다. |
 | `vphone-launchpad` | `VPhone.bundle`을 내려받아 설치하고 머신을 관리하는 Mac 앱입니다. 별도로 배포됩니다. |
 | `vphone-cli` | 펌웨어를 준비하고 패치하며, 시스템을 복원하고 가상 머신을 관리합니다. |
 | `vphoned` | 가상 머신 안의 제어 서비스입니다. 창의 기능과 API가 이를 통해 동작합니다. |

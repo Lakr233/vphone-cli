@@ -4,13 +4,7 @@ This page is for anyone building an application that ships or drives `VPhone.bun
 
 ## Build and validate
 
-```sh
-xcodebuild -workspace VPhone.xcworkspace -scheme VPhone \
-  -configuration Debug -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath .build/XcodeBundle build
-```
-
-The `VPhone` scheme produces `VPhone.bundle`, and `ValidateBundle.sh` checks it as part of the build.
+The `VPhone` scheme produces `VPhone.bundle`, and `ValidateBundle.sh` checks it as part of the build. For the command, see [Test a VPhone.bundle build](core-bundles.md#test-a-vphonebundle-build).
 
 ## How to integrate
 
@@ -54,7 +48,7 @@ Launchpad does the second with `vphone-launchpad-launcher`, which it carries in 
 
 ## Version compatibility
 
-Launchpad accepts only a bundle from its own series, the first two numbers of the version. `VPhoneLaunchpadNames.isCompatibleBundleVersion` (in [`VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift`](../../../VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift)) compares a bundle version with Launchpad's own version; there is no separate minimum. Launchpad 3.0.y accepts every bundle 3.0.x and refuses 2.x and 3.1 or later. Patch releases within a series stay interchangeable in both directions. A change to anything Launchpad relies on in the bundle (`vphone-cli` arguments or output, the bundle layout or receipt) needs a new minor version, which starts a new series.
+Launchpad accepts only a bundle from its own series, the first two numbers of the version. `VPhoneLaunchpadNames.isCompatibleBundleVersion` (in [`VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift`](../../../VPhoneLaunchpad/VPhoneLaunchpadShared/VPhoneLaunchpadBundleStore.swift)) compares a bundle version with Launchpad's own version; there is no separate minimum. Launchpad 3.4.y accepts every bundle 3.4.x and refuses every other series. Patch releases within a series stay interchangeable in both directions. A change to anything Launchpad relies on in the bundle (`vphone-cli` arguments or output, the bundle layout or receipt) needs a new minor version, which starts a new series.
 
 ## See also
 

@@ -2,14 +2,6 @@
 
 在终端中用 `vphone-cli` 创建、启动和停止虚拟机。不使用 Launchpad、用脚本创建虚拟机，或者需要重复执行流程中的某个阶段时，请参阅本页。
 
-Launchpad 通过 `VPhone.bundle` 中的 `vphone-cli` 管理虚拟机；同样的命令也可以在终端中使用：
-
-```sh
-vphone-cli vm list
-vphone-cli vm launch myphone
-vphone-cli vm export myphone --out myphone.tzst
-```
-
 虚拟机保存在 `~/.vphone/`。运行 `vphone-cli <group> --help` 查看全部命令。
 
 ## 创建虚拟机
@@ -26,10 +18,10 @@ vphone-cli vm create myphone \
 创建过程依次经过以下阶段：准备、固件补丁、在线 DFU 恢复、在宿主机上装载并安装 CFW、首次图形界面启动。
 
 - 需要联网获取恢复票据。
-- `vm create` 以你的身份运行，不需要 `sudo`。它不以 root 挂载客户机磁盘，卸载磁盘后再把客户机文件的所有者和权限写回磁盘映像。用 `sudo` 运行也仍然可以。
+- `vm create` 以你的身份运行，不需要 `sudo`。它不以 root 挂载客户机磁盘，卸载磁盘后再把客户机文件的所有者和权限写回磁盘映像。
 - 默认虚拟磁盘为 64 GB。
 
-成功时会以 `[+] First boot: vphoned ping succeeded.` 和 `CFW VM created; vphoned connected. Guest user environment is untouched.` 结束。之后虚拟机会停止：这次 ping 证明 vphoned 在该次启动中作出了响应，同时不会留下运行中的虚拟机。
+成功时会以 `[+] First boot: vphoned ping succeeded.` 和 `CFW VM created; vphoned connected. Guest user environment is untouched.` 结束。之后虚拟机会停止。
 
 ### 选项
 
@@ -52,7 +44,7 @@ vphone-cli vm create myphone \
 
 ### 模板
 
-默认情况下，流程会先构建一个[模板](../storage/templates.md)，再从模板克隆出虚拟机。之后对同一设备、同一 iOS 和 cloudOS 构建版本、同一预设和磁盘大小运行 `vm create` 时，会直接从该模板克隆，不再重新恢复。更新 `VPhone.bundle` 之后，会先升级模板，同样不需要恢复。传入 `--no-template` 可单独构建虚拟机。
+默认情况下，流程会先构建一个[模板](../storage/templates.md)，再从模板克隆出虚拟机。之后用相同选项运行 `vm create` 时，会直接从该模板克隆，不再重新恢复。
 
 ### 补丁与固件准备
 
@@ -68,15 +60,15 @@ vphone-cli vm launch myphone --detach  # start it in its own session and return 
 vphone-cli vm stop myphone    # run from another terminal to stop it
 ```
 
-`vm launch` 启动客户机时不等待 vphoned；该守护进程会在启动过程中连接。虚拟机窗口和菜单提供主屏幕键和电源键、App 安装和文件浏览。`vm launch --headless` 启动时不显示虚拟机窗口和菜单栏。
+不带选项的 `vm launch` 不等待 vphoned。虚拟机窗口和菜单提供主屏幕键和电源键、App 安装和文件浏览。`vm launch --headless` 启动时不显示虚拟机窗口和菜单栏。
 
-要在屏幕四周显示 iPhone、iPad 或 Apple Watch 的机身，请选择 **设备 > 显示 > 显示设备边框**。此选项默认关闭，因为机身的圆角会像真机一样裁掉屏幕的四个角。除旧款 iPhone 的静音开关外，机身上的按钮都可以使用：用鼠标按住的时间，就是按住真机按钮的时间。拖动机身可以移动窗口。
+要在屏幕四周显示 iPhone、iPad 或 Apple Watch 的机身，请选择 **设备 > 显示 > 显示设备边框**。机身的圆角会像真机一样裁掉屏幕的四个角。除旧款 iPhone 的静音开关外，机身上的按钮都可以使用：用鼠标按住的时间，就是按住真机按钮的时间。拖动机身可以移动窗口。
 
 要在客户机中输入，请点击虚拟机窗口，然后使用 Mac 的键盘。按下第一个键后，客户机会隐藏屏幕键盘，与连接了键盘的 iPhone 一样；选择 **设备 > 输入 > 切换软件键盘** 可以重新显示。如果不想让客户机使用 Mac 的键盘，请关闭 **设备 > 输入 > 使用硬件键盘**，然后重新启动虚拟机。
 
 `vm launch --detach [--timeout <seconds>]` 会在独立的会话中启动虚拟机，因此关闭终端不会停止它，并会等待 vphoned。它会打印 `pid <n>` 和 `log <path>`，把虚拟机的输出追加到 `~/Library/Logs/vphone-launchpad/<name>.log`（非默认库使用 `<name>-<digest>.log`；该文件在每次启动时都会被截断，也就是 `vphone-launchpad-cli vm log <name>` 读取的文件），随后打印 `vphoned answered after <n>s` 并以 0 退出。如果虚拟机先退出，或日志显示内核 panic，或在 vphoned 响应之前超过 `--timeout`（默认 300），它会以 1 退出。panic 或超时会让虚拟机继续运行；请用 `vphone-cli vm stop <name>` 停止它。已在使用中的虚拟机会被拒绝并以 1 退出，而且 `--detach` 不能与 `--dfu` 一起使用。
 
-iPhone Duo 客户机可以连接外接显示器：选择 **设备 > 显示 > 外接显示器**。外接显示器会显示客户机的屏幕，或 App 专门为外接显示器提供的内容。对于用 iOS 27 SDK 构建的 App，只有用 `UISceneAccessory` 注册了这类内容，iOS 27 才会显示它，否则显示镜像。在 iOS 27.2 的测试中，注册过的 App 也经常只显示镜像。
+iPhone Duo 客户机可以连接外接显示器：选择 **设备 > 显示 > 外接显示器**。外接显示器会显示客户机的屏幕，或 App 专门为外接显示器提供的内容。用 iOS 27 SDK 构建的 App 必须用 `UISceneAccessory` 注册这类内容；在 iOS 27.2 的测试中，即使注册过，也经常只显示镜像。
 
 以下操作都会正常关闭客户机（vphoned `system.shutdown`）：
 
@@ -87,7 +79,7 @@ iPhone Duo 客户机可以连接外接显示器：选择 **设备 > 显示 > 外
 
 客户机停止后虚拟机即结束；如果 15 秒后仍未停止，也会结束。vphoned 无法代为响应的客户机（例如处于 DFU 或仍在启动中）会像拔掉电源一样立即关闭。再按一次 Control-C 会直接关闭，不再等待。
 
-`vm stop` 只向虚拟机自己的进程发送信号：`vphone-hv`，以及仍在 2.x bundle 下运行的虚拟机的 `vphone-vm` 和 Virtualization 的虚拟机服务。其他打开了磁盘的程序（例如正在计算磁盘大小的 Launchpad、聚焦或备份工具）会被列出名称，但不会被终止。无论虚拟机是正常关机、因 SIGINT 退出还是被强制终止，`vm stop` 随后都会等待约 3 秒（另加每次查找所用的时间），让它的进程退出，并释放该虚拟机的磁盘、SEP 存储和 nvram 文件以及控制套接字，同时等待启动它的 `vm launch` 收尾并释放启动锁。如果仍有这样的进程未退出，或控制套接字仍存在，或启动锁仍被持有，`vm stop` 会在标准错误中列出它并以 1 退出；否则输出 `stopped` 并以 0 退出。
+`vm stop` 只会结束虚拟机自己的进程 `vphone-hv`。其他打开了磁盘的程序（例如正在计算磁盘大小的 Launchpad、聚焦或备份工具）会被列出名称，但不会被终止。随后 `vm stop` 会等待约 3 秒，让虚拟机的文件、控制套接字和启动锁得到释放。全部释放后，它输出 `stopped` 并以 0 退出；否则在标准错误中列出仍被占用的内容，并以 1 退出。
 
 ## 控制套接字
 
@@ -99,9 +91,9 @@ iPhone Duo 客户机可以连接外接显示器：选择 **设备 > 显示 > 外
 printf '%s\n' '{"t":"rpc","method":"device.info","params":{}}' | nc -U ~/.vphone/machines/myphone/vphone.sock
 ```
 
-例如，`input.key` 配合 `{"name":"cmd+v"}` 可以粘贴，`input.type` 可以输入文本。这个流程不会安装 SSH 或 VNC 端点。需要 HTTP 和 WebSocket 访问时，请参阅[自动化 API](automation-api.md)。要存储客户机的内存，请发送 `memory.dump`，参阅[内存转储](memory-dumps.md)。
+例如，`input.key` 配合 `{"name":"cmd+v"}` 可以粘贴，`input.type` 可以输入文本。需要 HTTP 和 WebSocket 访问时，请参阅[自动化 API](automation-api.md)。要存储客户机的内存，请发送 `memory.dump`，参阅[内存转储](memory-dumps.md)。
 
-在 iOS 18 或更高版本上安装内存警告补丁后，打开 UIKit 应用，选择**诊断 > 模拟内存警告**。自动化时请等到应用界面可以交互，再使用 `vphone-cli vm memory-warning myphone --json`，或通过 `vphone.sock` 发送 `memory.warning`。成功时会返回处理警告的应用信息。此操作不会增加内存压力，也不会模拟 jetsam。警告传递需要兼容的 UIKit 处理程序，已在 iOS 27.2 上验证。
+要向 App 发送内存警告，请在运行 iOS 18 或更高版本、带有内存警告补丁的客户机中打开一个 UIKit App，然后选择**诊断 > 模拟内存警告**。在脚本中，请等到 App 可以响应，再使用 `vphone-cli vm memory-warning myphone --json`，或通过 `vphone.sock` 发送 `memory.warning`；回复会给出处理警告的 App 名称。此操作不会增加内存压力，也不会模拟 jetsam。已在 iOS 27.2 上验证。
 
 ## 暂停与继续
 

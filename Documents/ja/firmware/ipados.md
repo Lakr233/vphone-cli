@@ -14,7 +14,7 @@ vphone のマシンで iOS の代わりに iPadOS を実行する方法です。
 2. **Device** で iPad を、**iPadOS** でリリースを選びます。推奨される cloudOS も一緒に選ばれます。
 3. カタログにない IPSW を使う場合は、**Source** を **Custom IPSWs** にし、**iPhone IPSW** 欄に iPad の IPSW を、もう一方の欄に cloudOS の IPSW を入力します。
 
-**Device** メニューは、カタログに iPad が含まれる Core Bundle の場合にだけ表示されます。ターミナルからは、`vphone-launchpad-cli vm create <name> --device iPad16,1` で同じことができます。
+ターミナルからは、`vphone-launchpad-cli vm create <name> --device iPad16,1` で同じことができます。
 
 ### vphone-cli で
 
@@ -75,7 +75,7 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
 
 8 つの Wi-Fi + Cellular モデルはすべて、独自のボードデバイスツリーを使う個別の `--device` ターゲットとしてサポートされます（独自の IPSW で配布される `iPad15,8` を除き、対応する Wi-Fi モデルと IPSW を共有します）。仮想マシンには物理ベースバンドがないため、Cellular iPad ゲストではデフォルトでモバイルデータ通信のシミュレーションが有効になります（回線 1 は 5G SA、通信経路は変わりません）。Wi-Fi モデルではデフォルトでオフのままです。
 
-テスト済みの組み合わせは[互換性](compatibility.md)にあります。
+テスト済みの組み合わせは[互換性](compatibility.md#ipados)にあります。
 
 ## iPad で変わること
 
@@ -87,11 +87,9 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
   - iPhone 専用の `syscfg` のプレースホルダ（Dynamic Island、簡易アクセス、着信/サイレントスイッチ、音量ボタンの配置、CarPlay、Apple Watch のペアリング）は削除されます。
 
   仮想ハードウェアは vphone600 の記述のままです：GPU の機能セット、フレームバッファ、メモリクラス、ブートフラグ。
-- **ディスプレイスケール。** MobileGestalt は `/chosen/display-scale` を画面のスケールとして使います。`vphone-hv` は起動のたびにマシンの `screenConfig` からこの値を書き込むため、iPad ゲストは 3x と 496x755 ポイントのキャンバスではなく、iPad 本来のスケール（iPad mini の場合は 2x、744x1133 ポイント）になります。`fw patch` は引き続き `llb-cfw-display_scale` を適用しますが、通常の起動では LLB は実行されません。
+- **ディスプレイスケール。** MobileGestalt は `/chosen/display-scale` を画面のスケールとして使います。`vphone-hv` は起動のたびにマシンの `screenConfig` からこの値を書き込むため、iPad ゲストは iPad 本来のスケール（2x）になります。
 - **`cfw install`** は、インストールされたデバイスツリーに手を加えません。iPhone17,3 の復元後のアイデンティティ書き換え（`preboot-exp-devicetree_identity`）は、iPad ゲストでは省かれます。
 - **マシンのウィンドウ**は `screenConfig` に従うため、iPad の縦横比で開きます。
-
-<img src="../../ipados/display-scale-3x-before.jpg" alt="スケール修正前の、3x のディスプレイスケールで表示された iPad ゲスト" width="240" />
 
 ## iPad を追加する
 

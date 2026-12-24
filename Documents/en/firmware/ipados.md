@@ -14,7 +14,7 @@ The virtual hardware does not change: the boot chain, kernel, SEP and device tre
 2. Pick the iPad under **Device** and a release under **iPadOS**. The recommended cloudOS comes with it.
 3. For an IPSW that is not in the catalog, set **Source** to **Custom IPSWs**, put the iPad IPSW in the **iPhone IPSW** field and the cloudOS IPSW in the other.
 
-The **Device** menu appears only with a Core Bundle whose catalog lists iPads. From a terminal, `vphone-launchpad-cli vm create <name> --device iPad16,1` does the same.
+From a terminal, `vphone-launchpad-cli vm create <name> --device iPad16,1` does the same.
 
 ### With vphone-cli
 
@@ -87,11 +87,9 @@ Tested pairings are in [Compatibility](compatibility.md#ipados).
   - phone-only `syscfg` placeholders (Dynamic Island, reachability, ringer switch, volume-button geometry, CarPlay, Watch pairing) are removed.
 
   The virtual hardware keeps its vphone600 description: GPU feature set, framebuffer, memory class and boot flags.
-- **The display scale.** MobileGestalt turns `/chosen/display-scale` into the screen scale. `vphone-hv` writes it from the machine's `screenConfig` at every boot, so an iPad guest gets its own scale (2x, 744x1133 points for the iPad mini) instead of 3x and a 496x755-point canvas. `fw patch` still applies `llb-cfw-display_scale`, but a normal boot does not run LLB.
+- **The display scale.** MobileGestalt turns `/chosen/display-scale` into the screen scale. `vphone-hv` writes it from the machine's `screenConfig` at every boot, so an iPad guest gets its own scale (2x).
 - **`cfw install`** leaves the installed device tree alone. The iPhone17,3 post-restore identity rewrite (`preboot-exp-devicetree_identity`) is skipped on an iPad guest.
 - **The machine window** follows `screenConfig`, so it opens at the iPad's aspect ratio.
-
-<img src="../../ipados/display-scale-3x-before.jpg" alt="iPad guest at 3x display scale, before the scale fix" width="240" />
 
 ## Adding another iPad
 

@@ -14,7 +14,7 @@ vphone 머신에서 iOS 대신 iPadOS를 실행하는 방법입니다. iPad의 �
 2. **Device**에서 iPad를, **iPadOS**에서 릴리스를 선택합니다. 권장 cloudOS가 함께 선택됩니다.
 3. 카탈로그에 없는 IPSW라면 **Source**를 **Custom IPSWs**로 설정하고, **iPhone IPSW** 필드에 iPad IPSW를, 다른 필드에 cloudOS IPSW를 넣습니다.
 
-**Device** 메뉴는 카탈로그에 iPad가 있는 Core Bundle에서만 나타납니다. 터미널에서는 `vphone-launchpad-cli vm create <name> --device iPad16,1`로 같은 작업을 할 수 있습니다.
+터미널에서는 `vphone-launchpad-cli vm create <name> --device iPad16,1`로 같은 작업을 할 수 있습니다.
 
 ### vphone-cli로
 
@@ -75,7 +75,7 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
 
 8종의 Wi-Fi + Cellular 모델 모두 자체 보드 디바이스 트리를 사용하는 독립적인 `--device` 대상으로 지원됩니다(전용 IPSW가 배포되는 `iPad15,8`을 제외하고 대응하는 Wi-Fi 모델과 IPSW를 공유합니다). 가상 머신에는 물리적 베이스밴드가 없으므로 셀룰러 iPad 게스트에서는 시뮬레이션된 셀룰러 데이터가 기본적으로 활성화되며(회선 1은 5G SA, 네트워크 경로는 유지), Wi-Fi 모델에서는 셀룰러 시뮬레이션이 기본적으로 꺼져 있습니다.
 
-테스트된 조합은 [호환성](compatibility.md)의 'iPadOS' 절에 있습니다.
+테스트된 조합은 [호환성](compatibility.md#ipados)에 있습니다.
 
 ## iPad에서 달라지는 점
 
@@ -87,11 +87,9 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
   - iPhone 전용 `syscfg` 자리 표시자(Dynamic Island, 간편 접근, 벨소리 스위치, 음량 버튼 형상, CarPlay, Watch 페어링)는 제거됩니다.
 
   가상 하드웨어는 vphone600 설명을 유지합니다. GPU 기능 세트, 프레임버퍼, 메모리 등급, 부트 플래그가 그대로입니다.
-- **디스플레이 배율.** MobileGestalt는 `/chosen/display-scale`을 화면 배율로 사용합니다. `vphone-hv`가 부팅할 때마다 머신의 `screenConfig`에서 이 값을 쓰므로, iPad 게스트는 3x와 496x755 포인트 캔버스 대신 자체 배율(2x, iPad mini는 744x1133 포인트)을 받습니다. `fw patch`는 여전히 `llb-cfw-display_scale`을 적용하지만, 일반 부팅에서는 LLB가 실행되지 않습니다.
+- **디스플레이 배율.** MobileGestalt는 `/chosen/display-scale`을 화면 배율로 사용합니다. `vphone-hv`가 부팅할 때마다 머신의 `screenConfig`에서 이 값을 쓰므로, iPad 게스트는 자체 배율(2x)을 받습니다.
 - **`cfw install`**은 설치된 디바이스 트리를 건드리지 않습니다. iPhone17,3의 복원 후 식별 정보 재작성(`preboot-exp-devicetree_identity`)은 iPad 게스트에서 건너뜁니다.
 - **머신 창**은 `screenConfig`를 따르므로 iPad의 화면비로 열립니다.
-
-<img src="../../ipados/display-scale-3x-before.jpg" alt="배율 수정 전, 3x 디스플레이 배율의 iPad 게스트" width="240" />
 
 ## 다른 iPad 추가하기
 

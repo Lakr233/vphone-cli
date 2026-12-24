@@ -1,6 +1,6 @@
 # 隧道模式
 
-要让客户机的连接经过 SOCKS5 代理，以便 Mac 上的工具观察或过滤它们，请使用 `tunnel` 模式。除此之外，它与 `nat` 的工作方式相同：两者都在 `vphone-hv` 内部运行客户机网络，因此无论哪种模式，客户机的流量都会经过 Mac 上的 VPN 或代理 App。关于客户机看到的网络、限制和工作原理的几节同样适用于 `nat`。
+要让客户机的连接经过 SOCKS5 代理，以便 Mac 上的工具观察或过滤它们，请使用 `tunnel` 模式。除此之外，它与 `nat` 的工作方式相同：关于客户机看到的网络、限制和工作原理的几节对两者都适用。
 
 ## 开启
 
@@ -38,7 +38,7 @@ vphone-cli vm config <name> --network tunnel
 
 | 项目 | 值 |
 | --- | --- |
-| 客户机地址 | 由 DHCP 分配的 `192.168.127.3/24`，或[固定地址](addresses.md) |
+| 客户机地址 | 由 DHCP 分配的 `192.168.127.3/24`，或[固定地址](addresses.md#固定地址) |
 | 网关和 DNS | `192.168.127.1`，或固定地址所在子网的第一个地址 |
 | MTU | 1500 |
 | DNS | 发往 `192.168.127.1` 的查询会交给 Mac 的解析器 |
@@ -48,7 +48,7 @@ vphone-cli vm config <name> --network tunnel
 
 ## 让客户机 TCP 经过 SOCKS5 代理
 
-`tunnel` 模式还可以把客户机的 TCP 经过 SOCKS5 代理发送，这样 Mac 上的工具就能观察或过滤客户机的连接。先停止虚拟机，然后执行：
+先停止虚拟机，然后执行：
 
 ```sh
 vphone-cli vm config <name> --intercept socks5://host:1080
@@ -74,23 +74,19 @@ vphone-cli vm config <name> --intercept socks5://host:1080 --intercept-udp --int
 
 这两个选项都要求在 `tunnel` 模式下同时设置 `--intercept`。客户机的每个 UDP 流都会占用一个代理关联。拦截采用失败即关闭：如果代理拒绝或无法连接该关联，数据报会被丢弃，绝不会通过直连套接字发送。启用后，`vphone-cli vm info <name>` 会显示 `udp` 和 `dns <ip>`。用 `--no-intercept-udp` 和 `--no-intercept-dns` 关闭；`--no-intercept` 也会同时清除这两项。
 
-早于 2.17.2 的 vphone 2.x 版本会忽略 `intercept`，并在保存时把它从虚拟机清单中删掉；不要用这类版本打开开启了拦截的虚拟机。
-
 ### 凭据
 
-需要用户名和密码的代理会从 URL 中获取它们。不要把明文密码直接写在命令行上：它对 `ps` 可见、会留在 shell 历史中，并会以明文存入磁盘上的虚拟机清单。请改用由 `vphone-cli` 在每次启动虚拟机时解析的、用单引号括起的 `${env:NAME}` 占位符，从环境变量中读取：
+需要用户名和密码的代理会从 URL 中获取它们。不要把明文密码直接写在命令行上：它对 `ps` 可见、会留在 shell 历史中，并会以明文存入磁盘上的虚拟机清单。请改用由 `vphone-cli` 在每次启动虚拟机时解析的 `${env:NAME}` 占位符，从环境变量中读取。单引号可阻止 shell 展开它：
 
 ```sh
 vphone-cli vm config <name> --intercept 'socks5://user:${env:PROXY_PASS}@host:1080'
 ```
 
-`vm config` 只保存该占位符。变量是从启动虚拟机的进程的环境中读取的，因此请把它设在 `vm launch` 上，而不是 `vm config` 上。请从钥匙串取值，不要直接输入密码，否则它会留在 shell 历史中：
+变量是从启动虚拟机的进程的环境中读取的，因此请把它设在 `vm launch` 上，而不是 `vm config` 上。请从钥匙串取值，不要直接输入密码，否则它会留在 shell 历史中：
 
 ```sh
 PROXY_PASS="$(security find-generic-password -s <item> -w)" vphone-cli vm launch <name>
 ```
-
-单引号可阻止 shell 展开该占位符，使密码既不出现在命令行中，也不出现在清单里。
 
 从 Launchpad 启动的虚拟机会继承 Launchpad 的环境，其中没有该变量。此时占位符未定义，拦截会失败关闭（fail closed），客户机 TCP 会被重置，直到你从带有该变量的进程重新启动虚拟机。
 

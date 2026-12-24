@@ -26,20 +26,20 @@ vphone-cli vm create phone-c --template 3f2a91c0d4e7 --cpu 4 --memory 6144
 - 게스트 기기
 - iOS 및 cloudOS 버전과 빌드
 - 패치 프리셋과 복원 시 고정되는 패치(및 명시적인 VM별 부트 체인 재정의). 번들에 포함되지 않은 프리셋(프리셋 파일 또는 `~/.vphone/patches_presets`에 있는 프리셋)이라면 게스트 패치를 포함해 그 프리셋이 결정하는 모든 비-DFU 패치가 포함됩니다. 이런 프리셋은 같은 식별자로도 내용이 바뀔 수 있고, 복제본은 템플릿의 게스트 패치를 그대로 유지하기 때문입니다.
-- 복원 레이아웃 리비전(`RestoreRevision`, 현재 `1`). 패치 카탈로그 밖의 복원 변경으로 인해 기존 템플릿의 오프라인 업그레이드가 호환되지 않을 때만 증가합니다.
+- 복원 레이아웃 리비전(`RestoreRevision`). 복원 시점의 변경 때문에 기존 템플릿을 오프라인으로 업그레이드할 수 없게 될 때만 증가합니다.
 - 디스크 크기
 - 게스트의 System 볼륨에서 정리하는 항목(`--trim`)과 유지하는 언어
 - 아래의 경량화 스위치
 
 CPU, 메모리, 화면, 네트워크는 키에 포함되지 않습니다.
 
-빌드 정보는 IPSW가 로컬 파일이거나 이미 IPSW 캐시에 있으면 IPSW에서 가져옵니다. 그렇지 않으면 `vm template find`가 계산하는 방식대로, 같은 두 소스로 기록된 템플릿에서 가져옵니다([템플릿 만들기와 찾기](template-building.md)의 '템플릿 찾기' 참고). 삭제된 로컬 IPSW는 없는 것으로 간주합니다.
+[`vm template find`](template-building.md#템플릿-찾기)는 지정한 옵션으로 만들어지는 키를 보여 줍니다. 같은 두 소스를 기록한 템플릿이 있으면 IPSW를 삭제한 뒤에도 동작합니다.
 
 ### 템플릿 만들기
 
 일치하는 템플릿이 없으면 전체 파이프라인이 `.templates/.building-<id>-<uuid>/`에서 실행됩니다. `cfw install`, 오프라인 정리, 설정 부팅 순서입니다. 결과는 고정된 뒤 한 번에 `<library>/.templates/<id>/`로 이름이 바뀝니다.
 
-- 복원 트리는 `--keep-artifacts`와 관계없이 고정 전에 삭제됩니다. 약 11 GB에 달하는 복원 트리가 템플릿이 존재하는 동안 계속 남게 되는데, 어떤 복제본도 이를 사용할 수 없기 때문입니다. `--keep-artifacts`는 `--no-template`과 함께 쓸 때만 복원 트리를 보존하며, `vm template adopt`도 이를 삭제합니다.
+- 복원 트리는 `--keep-artifacts`와 관계없이 고정 전에 삭제됩니다. `--keep-artifacts`는 `--no-template`과 함께 쓸 때만 복원 트리를 보존하며, `vm template adopt`도 이를 삭제합니다.
 - 같은 키로 두 번째 `vm create`를 실행하면 두 번째 사본을 복원하지 않고 첫 번째가 끝나기를 기다립니다.
 - 실패한 빌드는 조사할 수 있도록 준비 폴더에 남습니다.
 
@@ -84,12 +84,12 @@ CPU, 메모리, 화면, 네트워크는 키에 포함되지 않습니다.
 | `--slim on\|off` | on | `off`는 아무것도 정리하지 않고 모든 앱과 서비스를 유지합니다. 설정 부팅은 여전히 실행되어 설정 지원을 건너뛰고 스냅샷을 삭제합니다. |
 | `--trim none\|conservative\|standard` | standard | 위의 오프라인 정리입니다. |
 | `--keep-languages <list>` | `en,zh-Hans,zh` | `--trim standard`가 유지할 언어입니다. |
-| `--service-profile trimmed\|none` | trimmed | vphoned의 trimmed 프로필: App Store 데몬과 로그인 후속 데몬을 포함해 약 140개의 launchd 작업을 끕니다. 이 프로필을 사용하는 iPhone은 Apple Watch와 페어링할 수 없습니다(`Research/Guest/watch_pairing.md` 참고). |
+| `--service-profile trimmed\|none` | trimmed | vphoned의 trimmed 프로필: App Store 데몬과 로그인 후속 데몬을 포함해 약 140개의 launchd 작업을 끕니다. 이 프로필을 사용하는 iPhone은 Apple Watch와 페어링할 수 없습니다. [Watch 페어링 기록](../../../Research/Guest/watch_pairing.md)을 참고하세요. |
 | `--remove-apps on\|off` | on | App Store, 홈, TV, 뉴스, FaceTime, iTunes Store, 메시지, 게임, 나의 찾기, 지갑을 제거합니다. 카메라와 전화는 남습니다. |
 | `--keep-apps <ids>` | 없음 | 위 목록 중 유지할 번들 ID, 쉼표로 구분(`com.apple.findmy,com.apple.Passbook`). |
 | `--accounts-off` | off | `akd`, `amsaccountsd`, `appleaccountd`도 끕니다. 그러면 게스트에서 Apple 계정에 로그인할 수 없습니다. |
 
-각 선택은 키에 포함되므로, 경량화 방식이 다른 템플릿이 나란히 존재하며 각 템플릿은 그 방식을 요청한 생성에만 사용됩니다. 서비스 프로필의 제한은 [Watch 페어링 기록](../../../Research/Guest/watch_pairing.md)을 참고하세요.
+각 선택은 키에 포함되므로, 경량화 방식이 다른 템플릿이 나란히 존재하며 각 템플릿은 그 방식을 요청한 생성에만 사용됩니다.
 
 제거한 앱과 프로필은 복제본에서 `vphone-launchpad-cli guest rpc` 또는 Launchpad의 **Guest System**으로 되돌릴 수 있습니다.
 
@@ -126,12 +126,7 @@ vphone-cli vm template delete <id>
 
 ### 템플릿 업그레이드와 오래된 템플릿
 
-이전 `VPhone.bundle`로 만든 템플릿은 다시 빌드하지 않고 업그레이드합니다. `vm create`와 Launchpad의 New Machine은 복제하기 전에 자동으로 업그레이드합니다. 업그레이드하면 `vphoned`, 게스트 라이브러리, 패치가 설치된 번들과 같은 상태가 됩니다. IPSW와 root가 필요 없고, 게스트를 시작하지 않으며, Data 볼륨도 바꾸지 않습니다. 이 템플릿에서 이미 복제한 머신에는 영향을 주지 않습니다. 미리 업그레이드하려면 다음과 같이 하세요.
-
-```sh
-vphone-cli vm template upgrade <id>
-vphone-cli vm template upgrade --all
-```
+이전 `VPhone.bundle`로 만든 템플릿은 다시 빌드하지 않고 업그레이드합니다. `vm create`와 Launchpad의 New Machine은 복제하기 전에 자동으로 업그레이드합니다. 업그레이드하면 `vphoned`, 게스트 라이브러리, 패치가 설치된 번들과 같은 상태가 됩니다. IPSW와 root가 필요 없고, 게스트를 시작하지 않으며, Data 볼륨도 바꾸지 않습니다. 이 템플릿에서 이미 복제한 머신에는 영향을 주지 않습니다. 미리 업그레이드하려면 `vm template upgrade`를 사용하세요.
 
 `vm template list`는 최신이 아닌 템플릿을 표시합니다.
 
@@ -159,11 +154,11 @@ vphone-cli vm template upgrade --all
 
 ### 고정된 템플릿은 부팅하지 않습니다
 
-`vm launch`와 `vphone-hv`는 DFU를 포함해 고정된 템플릿의 부팅을 거부합니다. 어떤 머신 이름으로도 `.templates` 안을 가리킬 수 없으므로 `vm launch`, `clone`, `export`, `rename`, `delete`가 실수로 템플릿을 선택하는 일은 없습니다. 고정된 뒤 템플릿이 부팅하면 이후의 모든 복제본이 물려받을 블록에 상태를 기록하게 되고, 그 전에 만든 복제본은 더 이상 블록을 공유하지 않게 됩니다.
+`vm launch`와 `vphone-hv`는 DFU를 포함해 고정된 템플릿의 부팅을 거부합니다. 부팅하면 이후의 모든 복제본이 물려받을 블록에 상태를 기록하게 되기 때문입니다. 어떤 머신 이름으로도 `.templates` 안을 가리킬 수 없으므로 `vm launch`, `clone`, `export`, `rename`, `delete`가 실수로 템플릿을 선택하는 일은 없습니다.
 
 ### 템플릿을 사용하는 머신
 
-템플릿에서 복제된 머신은 `TemplateSource.plist`에 템플릿을 기록합니다. 그 머신을 `vm clone`하면 기록이 유지되고(사본도 템플릿의 블록을 공유하므로), `vm export`는 기록을 제외합니다(가져온 머신은 아무것도 공유하지 않으므로). 기록에는 템플릿의 빌드도 들어 있으므로, 템플릿을 삭제하고 같은 키로 다시 만들면 이전 템플릿에서 복제된 머신은 새 템플릿의 블록을 전혀 공유하지 않으므로 사용 중인 머신으로 계산되지 않습니다.
+템플릿에서 복제된 머신은 `TemplateSource.plist`에 템플릿을 기록합니다. 그 머신을 `vm clone`하면 기록이 유지되고(사본도 템플릿의 블록을 공유하므로), `vm export`는 기록을 제외합니다(가져온 머신은 아무것도 공유하지 않으므로). 템플릿을 삭제하고 같은 키로 다시 만들면 이전 템플릿에서 복제된 머신은 사용 중인 머신으로 계산되지 않습니다.
 
 `vm template list`와 `show`는 각 템플릿을 사용하는 머신과 디스크상의 크기를 표시하고, `vm info`는 머신의 템플릿을 표시합니다. `vm delete`가 아직 존재하는 템플릿에서 복제된 마지막 머신을 삭제하면 그 사실을 알려 주며, 템플릿 자체는 절대 삭제하지 않습니다.
 
@@ -175,7 +170,7 @@ note: template 3f2a91c0d4e7 (~17.40 GB) is no longer used by any machine; remove
 
 `vm template delete <id>`는 템플릿을 삭제하며, 그 템플릿에서 복제된 머신은 계속 동작합니다. 머신이 아직 템플릿과 공유하는 블록은 그 머신이 블록을 변경하거나 삭제될 때만 해제되므로, 복제본이 남아 있는 동안 템플릿을 삭제하면 템플릿 크기보다 적은 공간이 확보됩니다.
 
-출력되는 메모는 어느 경우에 해당하는지 알려 줍니다. 템플릿을 사용하는 머신이 있어 공유 블록이 그 머신이 변경하거나 삭제될 때까지 할당된 채로 남는 경우, 또는 현재 템플릿을 사용하는 머신이 없어 삭제하면 블록이 해제되는 경우입니다. 템플릿이 존재할 때 만들어진 로컬 Time Machine 스냅샷은 만료될 때까지 블록을 유지할 수 있습니다. `--json`과 `--force`를 함께 지정하면 같은 정보를 출력합니다.
+출력되는 메모는 어느 경우에 해당하는지 알려 주며, `--json`과 `--force`를 함께 지정하면 같은 정보를 출력합니다. 템플릿이 존재할 때 만들어진 로컬 Time Machine 스냅샷은 만료될 때까지 블록을 유지할 수 있습니다.
 
 템플릿은 `vm list`에 표시되지 않지만 디스크 공간을 차지합니다. `~/.vphone/machines/.templates`를 확인하고, `du`는 템플릿과 각 복제본을 모두 전체 크기로 계산한다는 점에 유의하세요.
 

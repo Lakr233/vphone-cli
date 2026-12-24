@@ -1,6 +1,6 @@
 # USB Connection
 
-Launchpad can connect a running VM to your Mac over USB, so that Finder and Xcode list it like an iPhone on a cable. This needs Launchpad and a Core Bundle of the 3.3 series or newer. For what works while a VM is connected, and for doing the same in Terminal, see [Xcode and Finder](../machines/xcode-and-finder.md) under Machines.
+Launchpad can connect a running VM to your Mac over USB, so that Finder and Xcode can use it like an iPhone on a cable. [Xcode and Finder](../machines/xcode-and-finder.md) says what running apps from Xcode needs, what changes while a VM is connected, and how to do the same in Terminal.
 
 ## Connect and disconnect
 
@@ -26,5 +26,10 @@ To remove the copy Launchpad installed, disconnect every VM, then click **Remove
 - **Needs a Newer Core Bundle:** [Change the VM's Core Bundle](core-bundles.md), then restart the VM.
 - **Connect over USB is dimmed:** The guest has not finished starting, is paused, or is in DFU mode. Point at the item to see which.
 - **macOS did not allow the USB client to run:** Open System Settings > Privacy & Security, allow usbip, then connect again.
-- **Connected, but Xcode or `devicectl` does not find the guest:** The Mac's screen was locked when the VM was connected, and macOS did not set up the network interface they use. Unlock the Mac, disconnect the VM, then connect it again.
+- **Connected, but Xcode or `devicectl` does not find the guest:** See [What you need](../machines/xcode-and-finder.md#what-you-need). The usual reason is that the Mac's screen was locked when the VM was connected.
 - **Anything else:** The client's messages are in `~/Library/Logs/vphone-launchpad/<name>-usb.log`.
+
+## See also
+
+- [Xcode and Finder](../machines/xcode-and-finder.md)
+- [Core Bundles and local builds](core-bundles.md)

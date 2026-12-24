@@ -1,6 +1,6 @@
 # USB 接続
 
-Launchpad は、実行中の仮想マシンを USB で Mac に接続できます。接続すると、Finder と Xcode にケーブルで接続した iPhone のように表示されます。3.3 シリーズ以降の Launchpad と Core Bundle が必要です。接続中にできることと、ターミナルで同じ操作を行う方法は、「マシン」の[Xcode と Finder](../machines/xcode-and-finder.md)をご覧ください。
+Launchpad は、実行中の仮想マシンを USB で Mac に接続できます。接続すると、Finder と Xcode でケーブルにつないだ iPhone のように使えます。Xcode からアプリを実行するために必要なもの、接続中に変わること、ターミナルで同じ操作を行う方法は、[Xcode と Finder](../machines/xcode-and-finder.md) をご覧ください。
 
 ## 接続と接続解除
 
@@ -26,5 +26,10 @@ Launchpad がインストールしたコピーを削除するには、すべて�
 - **「新しいコアバンドルが必要」と表示される：** [仮想マシンの Core Bundle を変更](core-bundles.md)してから、仮想マシンを再起動してください。
 - **「USB で接続」が淡色表示になっている：** ゲストの起動が完了していないか、一時停止中か、DFU モードです。項目にポインタを合わせると理由が表示されます。
 - **macOS が USB クライアントの実行を許可しなかった：** 「システム設定 > プライバシーとセキュリティ」で usbip を許可してから、もう一度接続してください。
-- **接続しても Xcode や `devicectl` がゲストを見つけられない：** 接続したときに Mac の画面がロックされていたため、これらが使うネットワークインターフェースを macOS が設定していません。Mac のロックを解除し、仮想マシンの接続を解除してから、もう一度接続してください。
+- **接続しても Xcode や `devicectl` がゲストを見つけられない：** [必要なもの](../machines/xcode-and-finder.md#必要なもの)をご覧ください。多くの場合、仮想マシンを接続したときに Mac の画面がロックされていたことが原因です。
 - **その他：** クライアントの出力は `~/Library/Logs/vphone-launchpad/<name>-usb.log` にあります。
+
+## 関連項目
+
+- [Xcode と Finder](../machines/xcode-and-finder.md)
+- [Core Bundle とローカルビルド](core-bundles.md)

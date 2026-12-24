@@ -6,7 +6,7 @@ New machines created with the Standard preset enable the Task3 kernel patch and 
 
 ## Turn it on for an existing machine
 
-Install a Core Bundle that contains this feature, and bind the stopped machine to it. Then update the guest environment and the kernel. Both updates keep the guest's data; no restore or `fw patch` is needed.
+Bind the stopped machine to the current Core Bundle, then update the guest environment and the kernel. Both updates keep the guest's data; no restore or `fw patch` is needed.
 
 ### In Launchpad
 

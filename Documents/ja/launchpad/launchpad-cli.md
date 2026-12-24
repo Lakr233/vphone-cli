@@ -1,6 +1,6 @@
 # Launchpad コマンドライン
 
-`vphone-launchpad-cli` は、実行中の Launchpad をターミナルやスクリプトから操作します。バンドルのインストール、マシンの作成、起動、停止、ゲストとのやり取りができます。ウィンドウをクリックして回らずに Launchpad の機能を使いたい場合に使います。
+`vphone-launchpad-cli` は、実行中の Launchpad をターミナルやスクリプトから操作します。バンドルのインストール、マシンの作成、起動、停止、ゲストとのやり取りができます。
 
 ## 準備する
 
@@ -11,7 +11,7 @@ ln -s /Applications/vphone-launchpad.app/Contents/MacOS/vphone-launchpad-cli /us
 vphone-launchpad-cli help
 ```
 
-Launchpad が実行されていない場合は、CLI が Launchpad を起動します。CLI が起動した Launchpad は非表示で開き、前面のアプリからフォーカスを奪いません。ウィンドウを表示するには、Dock アイコンをクリックするか、メニューバーの Open Launchpad を選びます。代わりにウィンドウを前面にして起動するには、`--foreground` を指定します（コマンドの前、または `exec` 以外の任意のコマンドのオプションの中に置きます）。どちらも、すでに実行中の Launchpad には影響しません。
+Launchpad が実行されていない場合は、CLI が Launchpad を非表示で、フォーカスを奪わずに起動します。ウィンドウを表示するには、Dock アイコンをクリックするか、メニューバーの Open Launchpad を選びます。代わりにウィンドウを前面にして起動するには、`--foreground` を指定します（コマンドの前、または `exec` 以外の任意のコマンドのオプションの中に置きます）。
 
 ## 出力と終了ステータス
 
@@ -50,14 +50,13 @@ Launchpad が実行されていない場合は、CLI が Launchpad を起動し�
 | `vm stop <name>` | ゲストにシステム終了を求め（vphoned の `system.shutdown`）、最大 30 秒待ちます。ゲストに求められない場合や停止しない場合は、仮想マシンを終了します |
 | `vm wait <name>` | vphoned を待ちます |
 | `vm log <name> [--lines <n>] [--kind create\|dfu\|patch]` | コンソールログを読み取ります |
-| `vm create <name> [options]` | New Machine の処理です。下記の「マシンを作成する」をご覧ください |
+| `vm create <name> [options]` | New Machine の処理です。[マシンを作成する](#マシンを作成する)をご覧ください |
 | `vm set-bundle <name> <version> [--update-environment]` | マシンを別のインストール済みバージョンに紐付けます |
-| `vm leases [--release]` | 2.x のマシンが Mac の共有 NAT ネットワーク上に残した DHCP リースと、それぞれを所有するマシン。`--release` は、どのライブラリのどのマシンも使っていないリースをヘルパーを通じて解放します |
+| `vm leases [--release]` | [レガシーバージョン](../legacy/versions.md)のマシンが Mac の共有 NAT ネットワーク上に残した DHCP リースと、それぞれを所有するマシン。`--release` は、どのライブラリのどのマシンも使っていないリースをヘルパーを通じて解放します |
 
 注意：
 
-- `vm list` でマシンが `running` になるのは、ディスクを保持しているのが仮想マシンのプロセス（`vphone-hv`、または 2.x のバンドルの `vphone-vm` と Virtualization の仮想マシンサービス）の場合だけです。ディスクを開いているほかのプロセス（`tail`、Spotlight、バックアップツール）は `diskOpenIn` に表示され（例：`12925 tail`）、マシンは `stopped` のままです。
-- `vm start` は、`vphone-cli vm launch` と同じく、ディスクを開いているだけのプロセスがあっても拒否されません。そのプロセスの名前を示すメモが表示されます。
+- `vm list` でマシンが `running` になるのは、`vphone-hv` がディスクを保持している場合だけです。ディスクを開いているほかのプロセス（`tail`、Spotlight、バックアップツール）は `diskOpenIn` に表示され（例：`12925 tail`）、マシンは `stopped` のままです。そのようなプロセスがあっても `vm start` は拒否されず、そのプロセスの名前を示すメモが表示されます。
 - `vm start --wait` と `vm wait` は `--timeout` も受け付けます。
 - `vm set-bundle --update-environment` は、そのバージョンのゲスト環境も配置し直すため、マシンを停止しておく必要があります。ほかのプロセスがディスクを開いている場合は、紐付けを変更する前に、そのプロセスの名前を示して拒否されます。更新自体が失敗した場合、マシンは新しいバージョンに紐付いたままで、`vm list` には古い `guestEnvironmentBundle` が表示されたままになります。`cfw update-environment` を実行して完了させてください。
 
@@ -69,7 +68,7 @@ Launchpad が実行されていない場合は、CLI が Launchpad を起動し�
 | --- | --- |
 | `cfw install <name>` | CFW をインストールします。該当する場合、ヘルパーは一時的な作業ファイルを仮想マシンのライブラリの外部ボリュームに置きます |
 | `cfw update-environment <name>` | バンドルのゲストリソース（vphoned、フック用の dylib）を配置し直します。ほかには何も変わりません |
-| `cfw update-kernel <name>` | マシンの現在のパッチの選択で kernelcache にパッチを適用し直し、データを保持したまま Preboot の kernelcache と入れ替えます。インストール済みの仮想マシンでデータを保持したままカーネルパッチを変更する方法です。復元ツリーは必要ありません。システムをカスタマイズして復元したマシン（`minimal`）では、復元によってのみカーネルを変更できます |
+| `cfw update-kernel <name>` | マシンの現在のパッチの選択で kernelcache にパッチを適用し直し、データを保持したまま Preboot の kernelcache と入れ替えます。パッチの種類ごとに必要な操作は、[後からブートチェーンのパッチを変更する](core-bundles.md#後からブートチェーンのパッチを変更する)をご覧ください |
 
 ### ゲスト
 
@@ -79,7 +78,7 @@ Launchpad が実行されていない場合は、CLI が Launchpad を起動し�
 | --- | --- |
 | `guest send <name> <json>` | `vphone.sock` への生のリクエストを 1 つ送ります（tap、swipe、key、screenshot） |
 | `guest rpc <name> <method> [params]` | 任意の vphoned メソッドを呼び出します。[`Research/vphoned_http_api.md`](../../../Research/vphoned_http_api.md) をご覧ください。vphoned が拒否した場合、stderr の最後の行がそのエラーオブジェクトの JSON（`code`、`message`、`results`、`reason` …）になります |
-| `guest push <name> <local> <guest-path> [--mode <octal>]` | Mac のファイルをゲストにコピーします。vphoned を通じてストリーミングするため、サイズは `guest rpc` の 1 MiB の JSON 行に制限されません。バイナリや IPA に使います。ゲストのパスが `/` で終わる場合はファイル名がそのまま使われます。モードの標準は Mac のファイルのアクセス権です |
+| `guest push <name> <local> <guest-path> [--mode <octal>]` | Mac のファイルをゲストにコピーします。ストリーミングするため、`guest rpc` の 1 MiB の制限は適用されません。バイナリや IPA に使います。ゲストのパスが `/` で終わる場合はファイル名がそのまま使われます。モードの標準は Mac のファイルのアクセス権です |
 | `guest pull <name> <guest-path> <local>` | ゲストのファイルを Mac にストリーミングでコピーします。`local` にはフォルダも指定できます。ファイルが `local` を置き換えるのは、コピーが完了してからです |
 | `guest unlock <name> [--passcode <code>] [--timeout <seconds>]` | ゲストがどの状態でも、画面をオンにしてロックを解除します（vphoned の `screen.unlock`）。`--passcode` は、ゲストにパスコードが設定されている場合にのみ必要です |
 
@@ -100,13 +99,13 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | オプション | 内容 |
 | --- | --- |
 | `--bundle <version>` | 標準のバンドルの代わりに、このインストール済みバージョンにマシンを紐付けます |
-| `--device <product-type>` | 別のデバイスを作成します。下記の「その他のデバイス」をご覧ください |
+| `--device <product-type>` | 別のデバイスを作成します。[その他のデバイス](#その他のデバイス)をご覧ください |
 | `--preset <preset>` | プリセットの名前、またはプリセットの plist のパス。マシンはそのコピーを保持します |
-| `--block <patch>`、`--allow <patch>` | プリセットのパッチを 1 つオフまたはオンにします。繰り返し指定できます。下記の「パッチの上書き設定」をご覧ください |
+| `--block <patch>`、`--allow <patch>` | プリセットのパッチを 1 つオフまたはオンにします。繰り返し指定できます。[パッチの上書き設定](#パッチの上書き設定)をご覧ください |
 | `--no-template` | テンプレートを複製せず、マシンを単独で復元します。軽量化のスイッチのうち `--slim` だけが使えます。`on`（標準）ではマシン自身が初回セットアップ起動を行い、設定アシスタントを省略します。`off` では設定アシスタントから始まります |
 | `--slim on\|off`、`--trim …`、`--keep-languages …`、`--service-profile …`、`--remove-apps …`、`--keep-apps …` | `vphone-cli vm create` の軽量化のスイッチ。New Machine と同じく、Apple アカウントは trimmed のサービスプロファイルに従います |
 | `--accounts-off` | 受け付けますが、何も変わりません |
-| `--bootstrap`、`--bootstrap-packages` | 初回起動後に Irisin を入れ、続けてその `irisin-cli` で `owngoal-bootstrap-vphone` をインストールします。新規マシンの **Package Environment** のチェックボックスと同じです。[パッケージ環境](../machines/package-environment.md)を参照してください。`--bootstrap-packages` には `--bootstrap` が必要です。Minimal または Apple Watch プリセットでは両方とも、Apple TV、HomePod、HomeView のゲストでは `--bootstrap-packages` が拒否されます |
+| `--bootstrap`、`--bootstrap-packages` | 初回起動後に Irisin を入れ、続けてその `irisin-cli` で `owngoal-bootstrap-vphone` をインストールします。[パッケージ環境](../machines/package-environment.md)を参照してください。`--bootstrap-packages` には `--bootstrap` が必要です。Minimal または Apple Watch プリセットでは両方とも、Apple TV、HomePod、HomeView のゲストでは `--bootstrap-packages` が拒否されます |
 | `--from <step>` | 作成開始時のオプションで、ある手順（`findTemplate` … `firstBoot`、その後の `installBootstrap` と `installBootstrapPackages`）からやり直します |
 
 パーサは `--iphone-source`、`--cloudos-source`、`--cpu`、`--memory`、`--disk-size`、`--network`、`--keep-artifacts`、`--no-wait` も受け付けます。`vphone-launchpad-cli help` をご覧ください。
@@ -120,12 +119,15 @@ vphone-launchpad-cli vm create rt-e --block system-debugserver-cfw-install
 | iPad の製品タイプ | iPadOS | [iPadOS ゲスト](../firmware/ipados.md)をご覧ください |
 | `AppleTV5,3` | Apple TV HD | 常に軽量化なしで単独で復元されます。`--preset` で別のプリセットを指定しない限り、`tvos` プリセットを使います |
 | `AppleTV14,1` | Apple TV 4K（第 3 世代） | 同様で、`tvos-4k` プリセットを使い、ユーザランドはカタログの OTA から取得します |
-| `AppleTV18,1` | Apple TV 4K（第 4 世代） | `tvos-4k` を選び、軽量化なしで単独で復元し、Apple TV HD のベースに重ねたフル OTA から tvOS 27.2 ベータ（`24K120`）を取得します。作成には macOS 27 が必要です。実際の起動はまだ確認されていません。[立ち上げの記録](../../../Research/Firmware/tvos_support.md#apple-tv-4k-4th-generation)をご覧ください |
+| `AppleTV18,1` | Apple TV 4K（第 4 世代） | 立ち上げ作業用のみ：`tvos-4k` を選び、軽量化なしで単独で復元し、Apple TV HD のベースに重ねたフル OTA から tvOS 27.2 ベータ（`24K120`）を取得します。作成には macOS 27 が必要です。[立ち上げの記録](../../../Research/Firmware/tvos_support/apple-tv-4k.md)をご覧ください |
 | `RealityDevice14,1` | Apple Vision Pro | 常に軽量化なしで単独で復元します。`visionos` プリセットと、カタログにある cloudOS 27.2 上の visionOS 27.2.1 を使います |
 
-さらに 2 つの場合では、ヘルパーを通じて root として手順が実行されます。
+さらに 2 つの場合があります。
 
-- `--preset minimal`（Minimal：未変更のブートチェーン、カーネル、TXM を使い、復元前にシステムをカスタマイズします）も軽量化なしで単独で復元され、その `fw patch` はヘルパーを通じて root として実行されます。Userspace debugging のボックス（`vphone-cli fw patches` の Features にある `userspace-debugging`）は、そこに記載された各パッチに対する `--allow` です。デベロッパモードは iPhone と同じくゲスト自身で切り替えます。設定 › プライバシーとセキュリティ › デベロッパモードで再起動し、ゲストの起動中に表示される画面で確定します（`llb-exp-nvram_scrub_bypass` がこの要求を LLB に通します）。その後、無料の個人チームが Xcode でビルドした App は、Apple のサーバなしでインストールして実行できます（`filesystem-exp-internal_release_type`、iPhone と iPad）。Trusted darwinOS environment のボックス（`trusted-darwinos`、つまり `--allow filesystem-exp-trusted_darwinos`）は、iPhone または iPad を trusted darwinOS として復元し、cloudOS の cryptexctl を追加します。これにより、ゲストの実行中に cryptex をインストールできます（VM ウインドウの Apps › Install Cryptex…。[Cryptex](../machines/cryptexes.md) を参照）。ボックスの説明に、その影響が記載されています。ゲストでは Restricted Execution Mode が強制され、デベロッパモードは使えません。TXM はそこではプラットフォームコードしか実行しないため、Xcode でビルドした App は起動しません。このボックスの変更は、復元をやり直したときにのみ反映されます。
+- `--preset minimal`（Minimal：未変更のブートチェーン、カーネル、TXM を使い、復元前にシステムをカスタマイズします）も軽量化なしで単独で復元され、その `fw patch` はヘルパーを通じて root として実行されます。
+  - New Machine の Userspace debugging のボックス（`vphone-cli fw patches` の Features にある `userspace-debugging`）は、そこに記載された各パッチに対する `--allow` です。
+  - デベロッパモードは、iPhone と同じくゲストでオンにします。設定 › プライバシーとセキュリティ › デベロッパモードで再起動し、ゲストの起動中に表示される画面で確定します。その後、無料の個人チームが Xcode でビルドした App は、Apple のサーバなしでインストールして実行できます（`filesystem-exp-internal_release_type`、iPhone と iPad）。
+  - Trusted darwinOS environment のボックス（`--allow filesystem-exp-trusted_darwinos`、iPhone と iPad）を使うと、ゲストの実行中に [cryptex](../machines/cryptexes.md) をインストールできます。そのゲストでは、デベロッパモードと Xcode でビルドした App は動作しません。このボックスの変更は、復元をやり直したときにのみ反映されます。
 - cloudOS に vphone600 のコンポーネントがないマシン（そのリリース自身の cloudOS、Watch、iOS 18 ゲスト）では、`fw kernelcache` があなたのユーザ権限で kernelcache ミックスを作成します。
 
 ### パッチの上書き設定
@@ -152,7 +154,7 @@ Launchpad は作成処理のバンドルからそのカタログを読み込み�
 | `bundle list` | `machines` | このバージョンに紐付いたマシンの名前 |
 | `vm list` | `bundle` | マシンのホストプログラムが使うバージョン |
 | `vm list` | `guestEnvironmentBundle` | 最後にゲスト環境をインストールしたバージョン。不明な間は `null` |
-| `vm list` | `bootChainBundle` | ブートチェーンを作ったバージョン。Launchpad が記録するようになる前に作成されたマシンでは `null` |
+| `vm list` | `bootChainBundle` | ブートチェーンを作ったバージョン。不明な間は `null` |
 | `vm create`、`cfw …`、`exec` | `bundle` | コマンドが使ったバージョン |
 
 `guestEnvironmentBundle` が `bundle` と異なる場合、ホストとゲストは別のビルドのものです。`cfw update-environment` でゲストを合わせられます。
@@ -161,7 +163,9 @@ Launchpad は作成処理のバンドルからそのカタログを読み込み�
 
 `guest send` のタッチ座標は、`t:screenshot` が返す**直立したスクリーンショット全体**を基準にします。90 度回転すると、幅と高さが入れ替わります。ホストは、GUI でもヘッドレスでも、その座標を固定パネルの HID 座標に変換します。スワイプは、開始時に取得した形状を使い続けます。スクリーンショットの間に形状が変わった場合は、入力座標があいまいな画像の代わりにエラーが返されます。
 
-`t:screenshot` の応答には `result.screen` が含まれ、画像の `width`、`height`、プレビュー用の縮小率 `scale` が入ります。表示領域が切り抜かれておらず、ホストが `display.metrics` と `display.modes` でゲストの標準のメインディスプレイを照合できた場合は、`result.screen` に `display_id` と `point_scale` も含まれます。取得前にディスプレイの同一性を確認できない場合でもスクリーンショット自体は成功し、`display_id` と `point_scale` は省略されます。一方、取得前に確認できたディスプレイの同一性が取得中に変わった場合はエラーが返されます。`save: false` を指定するとファイルは保存されません。`format`（`"jpeg"`、`"jpg"`、`"png"`）で保存形式を指定でき、省略時は `path` の拡張子から判定されます（標準は JPEG。拡張子と `format` が矛盾する場合は拒否されます）。保存されるファイルはアトミックに書き込まれます。切り抜きのない直立した単一ディスプレイで PNG を保存する場合は、ホストがディスプレイフレームから直接エンコードして `result.lossless: true` を設定します。回転時、切り抜き時、複数ディスプレイ時、またはフレームを取得できない場合は、ゲストの JPEG スクリーンショットから PNG に再エンコードされ、`result.lossless` は省略されます。
+`t:screenshot` の応答には `result.screen` が含まれ、画像の `width`、`height`、プレビュー用の縮小率 `scale` が入ります。表示領域が切り抜かれておらず、どのディスプレイかをホストが確認できる場合は、`display_id` と `point_scale` も含まれます。そのディスプレイが取得中に変わった場合はエラーが返されます。
+
+`save: false` を指定するとファイルは保存されません。`format`（`"jpeg"`、`"jpg"`、`"png"`）で保存形式を指定でき、省略時は `path` の拡張子から判定されます（標準は JPEG。拡張子と `format` が矛盾する場合は拒否されます）。切り抜きのない直立した単一ディスプレイの PNG は、ディスプレイフレームから直接作られ、`result.lossless` は `true` になります。それ以外の PNG はゲストの JPEG スクリーンショットから作られ、`result.lossless` は省略されます。
 
 回転時の座標のずれを診断するには、形状を読み取ります。
 

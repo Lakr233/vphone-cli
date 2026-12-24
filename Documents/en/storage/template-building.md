@@ -47,7 +47,7 @@ The refusal names the fields that differ when it can work out the expected key, 
 vphone-cli vm template find --iphone-source … --cloudos-source … [--device …] [--preset …] [--disk-size …] [--block <id>] [--allow <id>] [slimming switches] --json
 ```
 
-It works out the key as `vm create` does. The builds come from the IPSWs when they are local files or already in the IPSW cache, and otherwise from a template whose record names the same two sources, so the key still resolves after the IPSWs are deleted, local ones included. `--block` and `--allow` are per-patch overrides as `fw set-patches` records them.
+It works out [the key](templates.md#how-a-template-is-matched) as `vm create` does. The builds come from the IPSWs when they are local files or already in the IPSW cache, and otherwise from a template whose record names the same two sources, so the key still resolves after the IPSWs are deleted, local ones included. `--block` and `--allow` are per-patch overrides as `fw set-patches` records them.
 
 | JSON field | Meaning |
 | --- | --- |
@@ -64,7 +64,7 @@ It works out the key as `vm create` does. The builds come from the IPSWs when th
 
 ## In Launchpad
 
-Launchpad 2.9 and later create machines from templates by default.
+Launchpad creates machines from templates by default.
 
 ### New Machine
 
@@ -83,7 +83,7 @@ The row counts the settings that differ from the defaults, and the line below it
 
 Under **Firmware**, a release that also runs on its own cloudOS (`fw catalog`'s third column) offers that cloudOS beside the recommended one. The creation then builds the kernelcache mix as you, linked by the kmutil the release's kernelcache was built with (see [Firmware preparation](../firmware/firmware-preparation.md#the-kmutil-that-links-the-mix)).
 
-The iPhone XS Max runs iOS 18.1 to 18.7.2, each on its own release's cloudOS, with no template and the Minimal preset by default; Standard works as well (checked on 18.6). Its pairings always rebuild the kernelcache, on any macOS, with the kmutil of macOS 15.
+The iPhone XS Max always rebuilds the kernelcache, and by default uses no template and the Minimal preset. See [iOS 18 guests](../firmware/compatibility.md#ios-18-guests).
 
 ### How the creation uses templates
 
@@ -106,7 +106,7 @@ Once it has built a template, the creation offers to delete the two IPSWs it cam
 
 - **File > Templates…** lists every library's templates with their machines, slimming, size and state, upgrades upgradable templates offline (**Upgrade** / **Upgrade All**), and deletes them.
 - **Guest System…** (in a machine's Actions menu and inspector) switches a running machine's service profile and restores system apps the template removed.
-- The machine list shows each machine's exclusive disk use beside what its files allocate; in the inspector, point at **Allocated** to see it. These are the blocks no other machine or template holds, which deleting it frees. A local Time Machine snapshot taken before keeps them until it expires.
+- The machine list shows each machine's exclusive disk use beside what its files allocate; in the inspector, point at **Allocated** to see it. Deleting the machine frees the exclusive part, once no local Time Machine snapshot holds it.
 
 ## See also
 

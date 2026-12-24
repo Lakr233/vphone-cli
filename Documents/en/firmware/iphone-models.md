@@ -24,7 +24,7 @@ vphone-cli vm create iphone17pro \
 
 Each iPhone model has an IPSW of its own, so `--device` is not needed with explicit sources.
 
-To find a release, run `fw catalog`. It lists the iPhone 13, 16 and 17 models' releases from 26.0 to 27.0.1 (the iPhone 17e from 26.3.1) and the iPhone 18 Pro's 27.0.1, each with the cloudOS an iPhone17,3 of that release uses. To list one model's releases:
+To find a release, run `fw catalog`, which lists every model's releases, each with its recommended cloudOS. For one model:
 
 ```sh
 vphone-cli fw catalog --device iPhone18,1
@@ -46,13 +46,12 @@ vphone-cli fw catalog --device iPhone18,1
 | `iPhone18,2` | iPhone 17 Pro Max | V54AP | 1320x2868 @ 460 ppi | 440x956 |
 | `iPhone18,5` | iPhone 17e | V159AP | 1170x2532 @ 460 ppi | 390x844 |
 | `iPhone19,2` | iPhone 18 Pro | V63AP | 1206x2622 @ 460 ppi | 402x874 |
+| `iPhone19,4` | iPhone Duo (outer display) | V68AP | 1398x2034 @ 460 ppi | 466x678 |
 
-Every model, the iPhone17,3 included, gets its panel and identity from its own device tree. A new iPhone17,3 machine gets the iPhone 16's own 1179x2556 panel; a machine created with an earlier VPhone.bundle keeps the 1290x2796 panel recorded in its configuration.
-
-The iPhone 17 Pro, 17 Pro Max and 18 Pro have recorded boot validation; see [Compatibility](compatibility.md#other-iphone-models). The iPhone 17 Pro and 17 Pro Max need a patch on iOS 27, described there.
+Every model, the iPhone17,3 included, gets its panel and identity from its own device tree. iPhone19,4 has run with 3.4.0 and iPhone17,2 with 3.3.3; the iPhone 17 Pro, 17 Pro Max and 18 Pro were last checked with 2.x. See [Compatibility](compatibility.md#other-iphone-models), which also describes the patch the iPhone 17 Pro and 17 Pro Max need on iOS 27.
 
 > [!WARNING]
-> iPhone19,2 uses ARM64E_X1. On hosts without native X1 support, the standard preset lowers the unsupported instructions, which weakens PC-bound pointer authentication.
+> The iPhone19 models use ARM64E_X1. On hosts without native X1 support, the standard preset lowers the unsupported instructions, which weakens PC-bound pointer authentication.
 
 ## What changes for another iPhone
 

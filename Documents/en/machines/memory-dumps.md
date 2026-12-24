@@ -40,9 +40,9 @@ Pages the guest never used are left out of the file.
 1. Choose **Diagnostics > Processes** and select one process.
 2. Choose **Save Memory Dump…** in the toolbar or the context menu, then a folder. The new folder is named for the machine, the process and its pid, such as `myphone SpringBoard (36) Memory 2026-11-20 at 10.02.03`.
 
-vphone reads the process's memory from the Mac, without the guest's help: it locates the guest kernel from two of its vCPU registers, read through the guest's kernel debug stub, walks its process list to the pid, and copies every page the process's page tables map. The guest is paused for this, usually a few seconds. vphoned only supplies the process list you choose from. If the pid belongs to a different process by the time you save, the dump is refused; refresh the list and try again.
+vphone reads the process's memory from the Mac, through the guest's kernel debug stub and the process's page tables, without the guest's help. The guest is paused for this, usually a few seconds. If the pid belongs to a different process by the time you save, the dump is refused; refresh the list and try again.
 
-A process dump needs the kernel debug stub. While a debugger such as LLDB is attached to the stub, the dump fails within a few seconds with "The kernel debug stub is not available: no reply in time". The guest is not affected; detach the debugger and save again.
+While a debugger such as LLDB is attached to the stub, the dump fails within a few seconds with "The kernel debug stub is not available: no reply in time". The guest is not affected; detach the debugger and save again.
 
 The folder holds a Mach-O core named for the process and an `info.json`. LLDB opens the core, finds the process's images from dyld's data in it, and shows each of the process's threads with its registers, thread ID and backtrace:
 
@@ -56,7 +56,9 @@ lldb -c "myphone SpringBoard (36) Memory 2026-11-20 at 10.02.03/SpringBoard.core
 
 The core has the process's resident pages only. Pages it never touched and pages the guest compressed or paged out are not in it. Each segment's permissions come from the page table entries.
 
-A thread's registers are the ones the guest kernel saved when the thread last entered the kernel: the general, exception and vector registers. For a thread that was waiting, in a system call or a fault, or preempted, they are exact. A thread that was running its own code on a vCPU at the moment of the pause, at most one per vCPU, gets that vCPU's registers instead, which vphone reads through the guest's kernel debug stub; `info.json` marks it `"live"` and keeps the saved `pc`, `lr`, `sp` and fault registers. The same stub session reads these registers and the ones that locate the kernel. If it reads the kernel's but not a vCPU's, the dump is saved anyway, such a thread shows the registers of its last entry into the kernel, and `live_registers_error` in `info.json` says why. LLDB shows the vector registers' `fpsr` and `fpcr` but not `v0`–`v31`; they are in the core, and `otool -l` prints them. `info.json` lists each thread's ID, name, TSD pointer, `pc`, `lr`, `sp` and fault registers.
+A thread's registers are the ones the guest kernel saved when the thread last entered the kernel: the general, exception and vector registers. They are exact for a thread that was waiting, in a system call or a fault, or preempted. A thread that was running its own code at the moment of the pause gets the registers of its vCPU instead, and `info.json` marks it `"live"`. If those cannot be read, the dump is saved anyway with the registers of the last entry into the kernel, and `live_registers_error` in `info.json` says why.
+
+LLDB shows the vector registers' `fpsr` and `fpcr` but not `v0`–`v31`; they are in the core, and `otool -l` prints them. `info.json` lists each thread's ID, name, TSD pointer, `pc`, `lr`, `sp` and fault registers.
 
 From Terminal, send `process.dump` with the pid. `name` is optional; when given, the dump is refused unless the process has that name:
 

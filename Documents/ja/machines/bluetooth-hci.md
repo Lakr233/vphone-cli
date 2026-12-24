@@ -2,37 +2,29 @@
 
 ハードウェア Bluetooth は、ゲストの `bluetoothd` に本物の Bluetooth コントローラを与えます。Mac に接続した USB Bluetooth ドングルを、実行中の 1 台の仮想マシンに渡します。ゲストはそのドングルの無線でスキャン、ペアリング、接続を行います。Mac の内蔵 Bluetooth は使えません。ヘッドセットへの音楽ストリーミング（A2DP）は動作します。通話やヘッドセットのマイクなど、SCO やアイソクロナス接続による音声は扱いません。
 
-ゲスト内の shim は、root で動く `vphoned` だけがアクセスできるゲストのソケットで待ち受けます。`vphone-hv` は `--api-listen` とは無関係にゲストトンネル経由で接続し、ゲストとドングルの間のすべてのパケットを中継します。ゲストのアプリはこのソケットにアクセスできず、ホストのネットワークにも何も公開されません。
+ゲストのアプリはゲストとドングルの間の接続にアクセスできず、ホストのネットワークにも何も公開されません。
 
-iOS 26 以降の iPhone ゲストと、標準的な USB Bluetooth ドングルが必要です。既定ではオフで、使わないゲストには影響しません。
+iOS 26 以降の iPhone ゲストと、標準的な USB Bluetooth ドングルが必要です。既定ではオフです。
 
 `system-bluetoothd-cfw-btvc_le_connection` と同時に選択することはできません。インストーラはこの組み合わせを拒否するため、不要な方を `fw set-patches` でブロックしてください。
 
 ## オンにする
 
-1. マシンのパッチを選びます。競合する Bluetooth パッチをブロックし、このトランスポートを許可します。
+マシンを停止した状態で、トランスポートのパッチを選び、ゲストのディスクに書き込み、ハードウェア Bluetooth をオンにします。
 
-   ```sh
-   vphone-cli fw set-patches myphone --block system-bluetoothd-cfw-btvc_le_connection --allow system-bluetoothd-exp-hci_transport
-   ```
+```sh
+vphone-cli fw set-patches myphone --block system-bluetoothd-cfw-btvc_le_connection --allow system-bluetoothd-exp-hci_transport
+vphone-cli cfw update-environment myphone
+vphone-cli vm config myphone --hardware-bluetooth
+```
 
-2. ゲストのディスクに書き込みます。
-
-   ```sh
-   vphone-cli cfw update-environment myphone
-   ```
-
-3. マシンのハードウェア Bluetooth をオンにします。作成時に `vm create` へ `--hardware-bluetooth` を渡すこともできます。
-
-   ```sh
-   vphone-cli vm config myphone --hardware-bluetooth
-   ```
+最後のコマンドの代わりに、`vm create` に `--hardware-bluetooth` を渡すこともできます。
 
 ドングルを接続してマシンを起動します。`vm info myphone` に `hardware bluetooth: on` と表示されます。
 
 ## 起動時のドングル選択
 
-マシンの起動前に、`vphone-hv` は USB Bluetooth ドングルを探します。USB レジストリを読むだけで、macOS、ドライバ、または別のプロセスが使っているドングルを取ることはありません。
+マシンの起動前に、`vphone-hv` は USB Bluetooth ドングルを探します。macOS、ドライバ、または別のプロセスが使っているドングルを取ることはありません。
 
 - 空いているドングルが 1 つ：そのドングルで起動します。
 - ドングルが複数あり、少なくとも 1 つ空いている：どれを使うかをウインドウで尋ねます。使用中のドングルは表示されますが、選べません。
@@ -74,7 +66,7 @@ vphone-cli vm launch myphone --bluetooth-tcp 127.0.0.1:6402
 [bluetooth-hci] TCP H4 127.0.0.1:6402 closed: POSIXErrorCode(rawValue: 61): Connection refused
 ```
 
-iOS 27.2 の iPhone ゲストと、同じ Mac 上の擬似コントローラでテストし、パケットが双方向に流れることを確認しました。実物のコントローラではまだテストしていません。RootCanal は、そのままでは使えません。
+テストは同じ Mac 上の擬似コントローラだけで行い、実物のコントローラではテストしていません。RootCanal は、そのままでは使えません。
 
 ## キャプチャファイル
 
@@ -88,23 +80,13 @@ vphone-cli vm config myphone --bluetooth-capture
 
 ## オフにする
 
-1. 元のパッチに戻し、このトランスポートをブロックします。
+マシンを停止した状態で、元のパッチに戻し、ゲストに書き込み、ハードウェア Bluetooth をオフにします。
 
-   ```sh
-   vphone-cli fw set-patches myphone --block system-bluetoothd-exp-hci_transport --allow system-bluetoothd-cfw-btvc_le_connection
-   ```
-
-2. ゲストに書き込みます。
-
-   ```sh
-   vphone-cli cfw update-environment myphone
-   ```
-
-3. ハードウェア Bluetooth をオフにします。
-
-   ```sh
-   vphone-cli vm config myphone --no-hardware-bluetooth
-   ```
+```sh
+vphone-cli fw set-patches myphone --block system-bluetoothd-exp-hci_transport --allow system-bluetoothd-cfw-btvc_le_connection
+vphone-cli cfw update-environment myphone
+vphone-cli vm config myphone --no-hardware-bluetooth
+```
 
 これで純正の `bluetoothd` に戻り、トランスポートのライブラリがゲストから削除されます。
 

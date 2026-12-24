@@ -40,9 +40,7 @@ vphone-launchpad-cli guest rpc <name> network.resolve '{"host":"<Mac>.local","fa
 
 ### 필요한 이유
 
-mDNS만으로는 게스트가 이 Mac의 이름을 확인할 수 없습니다. 게스트의 유일한 네트워크는 `vphone-hv` 안의 네트워크이며, Mac은 그곳에서 자신의 이름을 알리지 않습니다.
-
-vphoned는 `/etc/hosts`의 한 줄처럼 게스트 자체의 mDNSResponder에 이 이름을 로컬 레코드로 등록합니다. 그러면 네트워크에 묻지 않고, 캐시된 응답도 쓰지 않고, IPv4 조회에 그 주소 하나로 즉시 응답합니다. `vphone-hv`가 연결할 때마다, 그리고 vphoned가 시작될 때 다시 등록하므로, 재시동 후 앱이 실행되기 전에 이름이 준비됩니다. 게스트의 시스템 볼륨은 읽기 전용이므로 `/etc/hosts` 자체는 수정하지 않으며, 어떤 네트워크에도 알리지 않습니다. IPv6 조회는 여전히 mDNS로 갑니다.
+Mac은 게스트의 네트워크에서 자신의 이름을 알리지 않으므로, mDNS만으로는 게스트가 그 이름을 확인할 수 없습니다. vphoned는 `/etc/hosts`의 한 줄처럼 게스트 자체의 mDNSResponder에 이 이름을 로컬 레코드로 등록합니다. 어떤 네트워크에도 알리지 않으며, `/etc/hosts`는 수정하지 않습니다. IPv6 조회는 여전히 mDNS로 갑니다.
 
 ## 함께 보기
 

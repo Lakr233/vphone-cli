@@ -2,14 +2,6 @@
 
 터미널에서 `vphone-cli`로 가상 머신을 만들고, 시작하고, 중지합니다. Launchpad 없이 작업하거나, 가상 머신 생성을 스크립트로 처리하거나, 과정의 한 단계를 다시 실행해야 할 때 이 페이지를 사용하세요.
 
-Launchpad는 `VPhone.bundle` 안의 `vphone-cli`로 가상 머신을 제어하며, 같은 명령을 터미널에서도 사용할 수 있습니다.
-
-```sh
-vphone-cli vm list
-vphone-cli vm launch myphone
-vphone-cli vm export myphone --out myphone.tzst
-```
-
 가상 머신은 `~/.vphone/`에 저장됩니다. 전체 명령은 `vphone-cli <group> --help`로 확인하세요.
 
 ## 가상 머신 만들기
@@ -26,10 +18,10 @@ vphone-cli vm create myphone \
 생성은 준비, 펌웨어 패치, 온라인 DFU 복원, 호스트에서 마운트한 CFW 설치, 첫 GUI 부팅 순서로 진행됩니다.
 
 - 복원 티켓을 받기 위해 네트워크 연결이 필요합니다.
-- `vm create`는 `sudo` 없이 사용자 권한으로 실행됩니다. root 권한 없이 게스트 디스크를 마운트하고, 디스크를 마운트 해제한 뒤 게스트 파일의 소유자와 모드를 이미지에 다시 기록합니다. `sudo`로 실행해도 됩니다.
+- `vm create`는 `sudo` 없이 사용자 권한으로 실행됩니다. root 권한 없이 게스트 디스크를 마운트하고, 디스크를 마운트 해제한 뒤 게스트 파일의 소유자와 모드를 이미지에 다시 기록합니다.
 - 기본 가상 디스크 크기는 64 GB입니다.
 
-성공하면 `[+] First boot: vphoned ping succeeded.`와 `CFW VM created; vphoned connected. Guest user environment is untouched.`가 출력되며 끝납니다. 그런 다음 가상 머신은 중지됩니다. ping은 그 부팅 중에 vphoned가 응답했다는 것을 확인하며, 실행 중인 가상 머신은 남지 않습니다.
+성공하면 `[+] First boot: vphoned ping succeeded.`와 `CFW VM created; vphoned connected. Guest user environment is untouched.`가 출력되며 끝납니다. 그런 다음 가상 머신은 중지됩니다.
 
 ### 옵션
 
@@ -52,7 +44,7 @@ vphone-cli vm create myphone \
 
 ### 템플릿
 
-기본적으로 파이프라인은 [템플릿](../storage/templates.md)을 만들고 그 템플릿에서 가상 머신을 복제합니다. 이후 기기, iOS 및 cloudOS 빌드, 프리셋, 디스크 크기가 같은 `vm create`는 다시 복원하지 않고 그 템플릿에서 복제합니다. `VPhone.bundle`을 업데이트한 뒤에는 먼저 템플릿을 업그레이드하며, 이때도 복원은 필요 없습니다. 가상 머신을 단독으로 만들려면 `--no-template`을 넘기세요.
+기본적으로 파이프라인은 [템플릿](../storage/templates.md)을 만들고 그 템플릿에서 가상 머신을 복제합니다. 이후 옵션이 같은 `vm create`는 다시 복원하지 않고 그 템플릿에서 복제합니다.
 
 ### 패치와 펌웨어 준비
 
@@ -68,15 +60,15 @@ vphone-cli vm launch myphone --detach  # start it in its own session and return 
 vphone-cli vm stop myphone    # run from another terminal to stop it
 ```
 
-`vm launch`는 vphoned를 기다리지 않고 게스트를 시작하며, 데몬은 부팅 중에 연결됩니다. 가상 머신 창과 메뉴에서 홈 버튼과 전원 버튼, 앱 설치, 파일 탐색을 사용할 수 있습니다. `vm launch --headless`는 가상 머신 창과 메뉴 막대 없이 부팅합니다.
+`vm launch`는 vphoned를 기다리지 않습니다. 가상 머신 창과 메뉴에서 홈 버튼과 전원 버튼, 앱 설치, 파일 탐색을 사용할 수 있습니다. `vm launch --headless`는 가상 머신 창과 메뉴 막대 없이 부팅합니다.
 
-iPhone, iPad, Apple Watch 게스트를 기기 본체와 함께 보려면 **기기 > 디스플레이 > 기기 프레임 표시**를 선택하세요. 실제 기기처럼 본체의 둥근 모서리가 화면의 네 귀퉁이를 잘라 내므로 처음에는 꺼져 있습니다. 구형 iPhone의 무음 스위치를 제외한 본체의 버튼을 사용할 수 있으며, 실제 버튼을 누르고 있는 만큼 마우스로 누르고 있으면 됩니다. 본체를 드래그하면 창이 이동합니다.
+iPhone, iPad, Apple Watch 게스트를 기기 본체와 함께 보려면 **기기 > 디스플레이 > 기기 프레임 표시**를 선택하세요. 실제 기기처럼 본체의 둥근 모서리가 화면의 네 귀퉁이를 잘라 냅니다. 구형 iPhone의 무음 스위치를 제외한 본체의 버튼을 사용할 수 있으며, 실제 버튼을 누르고 있는 만큼 마우스로 누르고 있으면 됩니다. 본체를 드래그하면 창이 이동합니다.
 
 게스트에 입력하려면 가상 머신 창을 클릭하고 Mac의 키보드를 사용하세요. 첫 키를 누르면 키보드를 연결한 iPhone처럼 게스트가 화면 키보드를 숨깁니다. **기기 > 입력 > 소프트웨어 키보드 전환**을 선택하면 다시 나타납니다. Mac의 키보드를 게스트에서 쓰지 않으려면 **기기 > 입력 > 하드웨어 키보드 사용**을 끄고 가상 머신을 다시 시작하세요.
 
 `vm launch --detach [--timeout <seconds>]`는 가상 머신을 자체 세션에서 시작하므로 터미널을 닫아도 멈추지 않으며, vphoned를 기다립니다. `pid <n>`과 `log <path>`를 출력하고, 가상 머신의 출력을 `~/Library/Logs/vphone-launchpad/<name>.log`(기본값이 아닌 라이브러리에서는 `<name>-<digest>.log`. 시작할 때마다 비워지며, `vphone-launchpad-cli vm log <name>`가 읽는 파일입니다)에 덧붙인 뒤 `vphoned answered after <n>s`를 출력하고 0으로 종료합니다. 가상 머신이 먼저 종료되거나, 로그에 커널 패닉이 표시되거나, vphoned가 응답하기 전에 `--timeout`(기본값 300)이 지나면 1로 종료합니다. 패닉이나 타임아웃이 발생하면 가상 머신은 계속 실행되므로 `vphone-cli vm stop <name>`으로 중지하세요. 이미 사용 중인 머신은 거부되어 1로 종료하며, `--detach`는 `--dfu`와 함께 사용할 수 없습니다.
 
-iPhone Duo 게스트에는 외장 디스플레이를 연결할 수 있습니다. **기기 > 디스플레이 > 외장 디스플레이**를 선택하세요. 외장 디스플레이에는 게스트의 화면이나 앱이 외장 디스플레이용으로 제공하는 내용이 표시됩니다. iOS 27 SDK로 빌드한 앱은 `UISceneAccessory`로 그 내용을 등록하지 않으면 iOS 27이 화면을 미러링합니다. iOS 27.2 테스트에서는 등록한 앱도 미러링되는 경우가 많았습니다.
+iPhone Duo 게스트에는 외장 디스플레이를 연결할 수 있습니다. **기기 > 디스플레이 > 외장 디스플레이**를 선택하세요. 외장 디스플레이에는 게스트의 화면이나 앱이 외장 디스플레이용으로 제공하는 내용이 표시됩니다. iOS 27 SDK로 빌드한 앱은 `UISceneAccessory`로 그 내용을 등록해야 하며, iOS 27.2 테스트에서는 등록해도 미러링되는 경우가 많았습니다.
 
 다음은 모두 게스트를 정상적으로 종료합니다(vphoned `system.shutdown`).
 
@@ -87,7 +79,7 @@ iPhone Duo 게스트에는 외장 디스플레이를 연결할 수 있습니다.
 
 가상 머신은 게스트가 멈추면 종료되며, 15초가 지나도 멈추지 않으면 그때 종료됩니다. DFU 상태이거나 아직 시작 중인 게스트처럼 vphoned가 응답할 수 없는 게스트는 전원을 뽑은 것처럼 즉시 꺼집니다. Control-C를 한 번 더 누르면 기다리지 않고 끕니다.
 
-`vm stop`은 머신 자신의 프로세스에만 신호를 보냅니다. `vphone-hv`, 그리고 아직 2.x 번들로 실행 중인 머신이라면 `vphone-vm`과 Virtualization의 가상 머신 서비스입니다. 크기를 측정하는 Launchpad, Spotlight, 백업 도구처럼 디스크를 열고 있는 다른 프로그램은 이름만 표시하고 그대로 둡니다. 머신이 정상 종료되었든, SIGINT로 종료되었든, 강제로 종료되었든, `vm stop`은 그 뒤 머신의 프로세스가 종료되어 디스크, SEP 저장소, nvram 파일과 제어 소켓을 놓고, 그 머신을 시작한 `vm launch`가 마무리를 끝내 시작 잠금을 해제할 때까지 약 3초(여기에 매번 확인하는 데 걸리는 시간이 더해집니다) 기다립니다. 그런 프로세스가 아직 남아 있거나 제어 소켓이 아직 사용 중이거나 시작 잠금이 아직 유지되고 있으면 `vm stop`은 표준 오류에 그것을 표시하고 1로 종료하며, 그렇지 않으면 `stopped`를 출력하고 0으로 종료합니다.
+`vm stop`은 머신 자신의 프로세스인 `vphone-hv`만 종료합니다. 크기를 측정하는 Launchpad, Spotlight, 백업 도구처럼 디스크를 열고 있는 다른 프로그램은 이름만 표시하고 그대로 둡니다. 그런 다음 `vm stop`은 머신의 파일, 제어 소켓, 시작 잠금이 해제될 때까지 약 3초 기다립니다. `stopped`를 출력하고 0으로 종료하거나, 아직 해제되지 않은 것을 표준 오류에 표시하고 1로 종료합니다.
 
 ## 제어 소켓
 
@@ -99,9 +91,9 @@ iPhone Duo 게스트에는 외장 디스플레이를 연결할 수 있습니다.
 printf '%s\n' '{"t":"rpc","method":"device.info","params":{}}' | nc -U ~/.vphone/machines/myphone/vphone.sock
 ```
 
-예를 들어 `input.key`에 `{"name":"cmd+v"}`를 보내면 붙여 넣고, `input.type`은 텍스트를 입력합니다. 이 작업 흐름은 SSH나 VNC 엔드포인트를 설치하지 않습니다. HTTP와 WebSocket으로 접근하려면 [자동화 API](automation-api.md)를 참고하세요. 게스트의 메모리를 저장하려면 `memory.dump`를 보냅니다. [메모리 덤프](memory-dumps.md)를 참고하세요.
+예를 들어 `input.key`에 `{"name":"cmd+v"}`를 보내면 붙여 넣고, `input.type`은 텍스트를 입력합니다. HTTP와 WebSocket으로 접근하려면 [자동화 API](automation-api.md)를 참고하세요. 게스트의 메모리를 저장하려면 `memory.dump`를 보냅니다. [메모리 덤프](memory-dumps.md)를 참고하세요.
 
-iOS 18 이상에서 메모리 경고 패치를 설치하고 UIKit 앱을 연 다음 **진단 > 메모리 경고 시뮬레이션**을 선택합니다. 자동화하려면 앱이 입력에 응답할 때까지 기다린 후 `vphone-cli vm memory-warning myphone --json`을 실행하거나 `vphone.sock`으로 `memory.warning`을 보냅니다. 성공하면 경고를 처리한 앱을 반환합니다. 메모리 부하를 높이거나 jetsam을 시뮬레이션하지 않습니다. 경고 전달에는 호환되는 UIKit 핸들러가 필요하며 iOS 27.2에서 확인했습니다.
+앱에 메모리 경고를 보내려면 메모리 경고 패치가 있는 iOS 18 이상의 게스트에서 UIKit 앱을 연 다음 **진단 > 메모리 경고 시뮬레이션**을 선택합니다. 스크립트에서는 앱이 응답할 때까지 기다린 후 `vphone-cli vm memory-warning myphone --json`을 실행하거나 `vphone.sock`으로 `memory.warning`을 보냅니다. 응답에는 경고를 처리한 앱의 이름이 들어 있습니다. 메모리 부하를 높이거나 jetsam을 시뮬레이션하지 않습니다. iOS 27.2에서 확인했습니다.
 
 ## 일시 정지 및 재개
 

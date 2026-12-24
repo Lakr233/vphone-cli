@@ -72,4 +72,11 @@ New to vphone? Read [Overview](get-started/overview.md), then follow [Quick Star
 | --- | --- |
 | [Troubleshooting](help/troubleshooting.md) | Launch refusals, restore failures, guest problems |
 
+## Legacy (Deprecated)
+
+| Page | Use it for |
+| --- | --- |
+| [Legacy Versions (Deprecated)](legacy/versions.md) | Moving a 2.x machine to the current version, old downloads |
+| [Legacy Firmware Results (Deprecated)](legacy/firmware-results.md) | Firmware test results made with 2.x or earlier |
+
 Implementation notes, patch records and the full API reference are in the [research notes](../../Research/README.md), in English only.

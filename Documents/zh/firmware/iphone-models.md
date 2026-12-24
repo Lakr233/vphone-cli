@@ -24,7 +24,7 @@ vphone-cli vm create iphone17pro \
 
 每款 iPhone 都有自己的 IPSW，因此明确指定来源时不需要 `--device`。
 
-要查找版本，请运行 `fw catalog`。它会列出 iPhone 13、iPhone 16 和 iPhone 17 系列机型从 26.0 到 27.0.1 的版本（iPhone 17e 从 26.3.1 起），以及 iPhone 18 Pro 的 27.0.1，每个版本都附有同版本 iPhone17,3 所用的 cloudOS。只列出一款机型的版本：
+要查找版本，请运行 `fw catalog`，它会列出每款机型的版本以及各自推荐的 cloudOS。只列出一款机型：
 
 ```sh
 vphone-cli fw catalog --device iPhone18,1
@@ -46,17 +46,16 @@ vphone-cli fw catalog --device iPhone18,1
 | `iPhone18,2` | iPhone 17 Pro Max | V54AP | 1320x2868 @ 460 ppi | 440x956 |
 | `iPhone18,5` | iPhone 17e | V159AP | 1170x2532 @ 460 ppi | 390x844 |
 | `iPhone19,2` | iPhone 18 Pro | V63AP | 1206x2622 @ 460 ppi | 402x874 |
+| `iPhone19,4` | iPhone Duo（外屏） | V68AP | 1398x2034 @ 460 ppi | 466x678 |
 
-每款机型（包括 iPhone17,3）的面板和身份都来自它自己的设备树。新建的 iPhone17,3 机器使用 iPhone 16 自己的 1179x2556 面板；用更早的 VPhone.bundle 创建的机器保留其配置中记录的 1290x2796 面板。
-
-iPhone 17 Pro、17 Pro Max 和 18 Pro 有启动验证记录；见[兼容性](compatibility.md)。iPhone 17 Pro 和 17 Pro Max 在 iOS 27 上需要一个补丁，详见该页。
+每款机型（包括 iPhone17,3）的面板和身份都来自它自己的设备树。iPhone19,4 已在 3.4.0 上运行过，iPhone17,2 已在 3.3.3 上运行过；iPhone 17 Pro、17 Pro Max 和 18 Pro 上次检查时使用的是 2.x。见[兼容性](compatibility.md#其他-iphone-机型)，该页也说明了 iPhone 17 Pro 和 17 Pro Max 在 iOS 27 上需要的补丁。
 
 > [!WARNING]
-> iPhone19,2 使用 ARM64E_X1。在不原生支持 X1 的宿主机上，standard 预设会把不支持的指令降级处理，这会削弱与 PC 绑定的指针认证。
+> iPhone19 机型使用 ARM64E_X1。在不原生支持 X1 的宿主机上，standard 预设会把不支持的指令降级处理，这会削弱与 PC 绑定的指针认证。
 
 ## 其他 iPhone 有哪些不同
 
-[iPad 有哪些不同](ipados.md)中列出的内容全部适用，但有两点区别：
+[iPad 有哪些不同](ipados.md#ipad-有哪些不同)中列出的内容全部适用，但有两点区别：
 
 - 主板的 `/product` 值同样会替换 vphone600 的占位值，但 iPhone 主板保留手机特有的属性：灵动岛、便捷访问、OLED、音量按钮布局、CarPlay 和 Apple Watch 配对都取自主板，而不会被移除。补丁 ID 仍是 `devicetree-cfw-ipad_*`；它们是在 iPhone 使用之前命名的。
 - 不会为显示缩放比例给 LLB 打补丁。`vphone-hv` 会根据 `screenConfig` 写入该机型自己的缩放比例 3x。

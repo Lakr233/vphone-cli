@@ -12,7 +12,7 @@
 
 `nat` と `tunnel` では、ゲストのネットワークカードは `vphone-hv` の内部で実装され、ゲストの接続はほかのアプリと同じように Mac のルーティングテーブルに従います。そのため、Mac 上の VPN やプロキシアプリがその通信を運びます。[仕組み](tunnel.md#仕組み)をご覧ください。
 
-モードは仮想マシンの `config.plist` に保存され、仮想マシンの起動時に読み込まれるため、変更は次回の起動から反映されます。2.x で `bridged` に設定したマシンは `nat` で起動し、固定アドレスは LAN のものだったため破棄されます。必要であれば `vm config --ip` で新しいアドレスを設定してください。
+モードの変更は、仮想マシンの次回の起動から反映されます。
 
 ## モードを選ぶ
 
@@ -71,6 +71,7 @@ Launchpad 経由では `vphone-launchpad-cli exec --bundle <version> vm network 
 
 ## 関連項目
 
+- [オプションのゲスト SOCKS5 サーバ](../../../Addons/SOCKS5/README.md)：NAT のゲストを経由する TCP 接続と UDP データグラム
 - [トンネルモード](tunnel.md)：SOCKS5 プロキシを経由するゲストの接続
 - [MAC アドレスと IP アドレス](addresses.md)：保存された MAC と固定アドレス
 - [ポート転送](port-forwarding.md)：Mac のポートをゲストに転送する

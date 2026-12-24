@@ -14,7 +14,7 @@
 2. 在 **Device**（设备）下选择 iPad，在 **iPadOS** 下选择版本。推荐的 cloudOS 会一并选好。
 3. 如果 IPSW 不在目录中，请把 **Source**（来源）设为 **Custom IPSWs**（自定义 IPSW），把 iPad IPSW 填入 **iPhone IPSW** 栏，把 cloudOS IPSW 填入另一栏。
 
-只有当 Core Bundle 的目录中列出了 iPad 时，才会出现 **Device** 菜单。在终端中，`vphone-launchpad-cli vm create <name> --device iPad16,1` 可以完成同样的操作。
+在终端中，`vphone-launchpad-cli vm create <name> --device iPad16,1` 可以完成同样的操作。
 
 ### 使用 vphone-cli
 
@@ -75,7 +75,7 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
 
 这八款无线局域网 + 蜂窝网络机型均作为独立的 `--device` 目标受支持，并使用各自的主板设备树（除 `iPad15,8` 使用独立 IPSW 外，其余与对应的无线局域网机型共用 IPSW）。由于虚拟机没有物理基带，蜂窝网络 iPad 客户机默认启用模拟蜂窝数据（线路 1 为 5G SA，不改变网络路由），而无线局域网机型默认关闭蜂窝模拟。
 
-已测试的组合见[兼容性](compatibility.md)。
+已测试的组合见[兼容性](compatibility.md#ipados)。
 
 ## iPad 有哪些不同
 
@@ -87,11 +87,9 @@ vphone-cli vm create ipad-pro-13 --device iPad17,3 \
   - 移除仅适用于手机的 `syscfg` 占位项（灵动岛、便捷访问、响铃开关、音量按钮布局、CarPlay、Apple Watch 配对）。
 
   虚拟硬件保留 vphone600 的描述：GPU 功能集、帧缓冲区、内存等级和启动标志。
-- **显示缩放比例。** MobileGestalt 会把 `/chosen/display-scale` 转换为屏幕缩放比例。`vphone-hv` 每次启动时都会根据虚拟机的 `screenConfig` 写入该属性，因此 iPad 客户机会得到它自己的缩放比例（2x，iPad mini 为 744x1133 点），而不是 3x 和一块 496x755 点的画布。`fw patch` 仍会应用 `llb-cfw-display_scale`，但正常启动不会运行 LLB。
+- **显示缩放比例。** MobileGestalt 会把 `/chosen/display-scale` 转换为屏幕缩放比例。`vphone-hv` 每次启动时都会根据虚拟机的 `screenConfig` 写入该属性，因此 iPad 客户机会得到它自己的缩放比例（2x）。
 - **`cfw install`** 不改动已安装的设备树。iPad 客户机会跳过 iPhone17,3 恢复后的身份改写（`preboot-exp-devicetree_identity`）。
 - **虚拟机窗口**遵循 `screenConfig`，因此会按 iPad 的宽高比打开。
-
-<img src="../../ipados/display-scale-3x-before.jpg" alt="修正缩放比例之前，以 3x 显示缩放比例运行的 iPad 客户机" width="240" />
 
 ## 添加其他 iPad
 

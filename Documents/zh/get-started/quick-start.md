@@ -1,10 +1,10 @@
 # 快速开始
 
-用 Launchpad 设置 vphone，并启动第一台虚拟 iPhone。请在 Mac 满足[系统要求](overview.md)后再进行。
+用 Launchpad 设置 vphone，并启动第一台虚拟 iPhone。请在 Mac 满足[系统要求](overview.md#系统要求)后再进行。
 
 ## 用 Launchpad 设置
 
-1. 从[最新版本](https://github.com/Lakr233/vphone-cli/releases/latest)下载 `vphone-launchpad-<version>-notarized.zip`，解压并打开。并非每个版本都经过公证。如果最新版本没有 `-notarized` 文件，请在[下载](downloads.md)中选择最新的已公证 3.x 版本，或者下载普通的 `vphone-launchpad-<version>.zip`，并通过**仍要打开**打开它。2.x 的 Launchpad 无法与 3.x 搭配使用。
+1. 从[最新版本](https://github.com/Lakr233/vphone-cli/releases/latest)下载 `vphone-launchpad-<version>-notarized.zip`，解压并打开。如果最新版本没有 `-notarized` 文件，请在[下载](downloads.md)中选择最新的已公证版本，或者下载普通的 `vphone-launchpad-<version>.zip`，并通过**仍要打开**打开它。
 2. 在 **Host Setup**（宿主机设置）中授予开发者工具权限，并安装辅助程序。
 3. 在 **Core Bundle** 中点击 **Download and Install**（下载并安装）。
 4. 在 **Machines**（虚拟机）中点击 **New Machine**（新建虚拟机），选择固件组合，然后点击 **Create**（创建）。
@@ -29,6 +29,7 @@ https://raw.githubusercontent.com/Lakr233/vphone-cli/main/Skills/vphone-guest-co
 ## 后续步骤
 
 - 在虚拟机中安装软件包管理器：[软件包环境](../machines/package-environment.md)。
+- 在 Xcode 和访达中使用虚拟机：[USB 连接](../launchpad/usb-connection.md)。
 - 在终端中管理虚拟机，或不用 Launchpad 创建虚拟机：[创建与运行虚拟机](../machines/create-and-run.md)。
 - 通过 HTTP 和 WebSocket 编写脚本控制虚拟机：[自动化 API](../machines/automation-api.md)。
 - 遇到问题：[故障排查](../help/troubleshooting.md)。

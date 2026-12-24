@@ -1,10 +1,10 @@
 # 빠른 시작
 
-Launchpad로 vphone을 설정하고 첫 가상 iPhone을 부팅합니다. Mac이 [준비 사항](overview.md)을 갖춘 뒤에 진행하세요.
+Launchpad로 vphone을 설정하고 첫 가상 iPhone을 부팅합니다. Mac이 [준비 사항](overview.md#준비-사항)을 갖춘 뒤에 진행하세요.
 
 ## Launchpad로 설정하기
 
-1. [최신 릴리스](https://github.com/Lakr233/vphone-cli/releases/latest)에서 `vphone-launchpad-<version>-notarized.zip`을 내려받아 압축을 풀고 엽니다. 모든 릴리스가 공증된 것은 아닙니다. 최신 릴리스에 `-notarized` 파일이 없으면 [다운로드](downloads.md)에서 공증된 최신 3.x 버전을 선택하거나, 일반 `vphone-launchpad-<version>.zip`을 내려받아 **그래도 열기**로 여세요. 2.x Launchpad는 3.x에서 작동하지 않습니다.
+1. [최신 릴리스](https://github.com/Lakr233/vphone-cli/releases/latest)에서 `vphone-launchpad-<version>-notarized.zip`을 내려받아 압축을 풀고 엽니다. 최신 릴리스에 `-notarized` 파일이 없으면 [다운로드](downloads.md)에서 공증된 최신 버전을 선택하거나, 일반 `vphone-launchpad-<version>.zip`을 내려받아 **그래도 열기**로 여세요.
 2. **Host Setup**(호스트 설정)에서 개발자 도구 접근 권한을 부여하고 도우미를 설치합니다.
 3. **Core Bundle**(코어 번들)에서 **Download and Install**(다운로드 및 설치)을 클릭합니다.
 4. **Machines**(머신)에서 **New Machine**(새 머신)을 클릭하고 펌웨어 조합을 선택한 뒤 **Create**(생성)를 클릭합니다.
@@ -30,6 +30,7 @@ boot-args 등 호스트 보안 설정은 변경하지 말고, 펌웨어와 여�
 ## 다음 단계
 
 - 가상 머신에 패키지 관리자 설치하기: [패키지 환경](../machines/package-environment.md)
+- Xcode와 Finder에서 가상 머신 사용하기: [USB 연결](../launchpad/usb-connection.md)
 - 터미널에서 가상 머신을 제어하거나 Launchpad 없이 만들기: [가상 머신 생성 및 실행](../machines/create-and-run.md)
 - HTTP와 WebSocket으로 가상 머신을 스크립트로 제어하기: [자동화 API](../machines/automation-api.md)
 - 문제가 생겼을 때: [문제 해결](../help/troubleshooting.md)

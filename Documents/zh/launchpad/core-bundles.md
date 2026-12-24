@@ -23,10 +23,10 @@
 3. 把现有虚拟机迁移到该版本。`--update-environment` 还会重新部署新的 vphoned 和 hook dylib，并要求虚拟机处于停止状态：
 
    ```sh
-   vphone-launchpad-cli vm set-bundle research-01 3.0.0-local.1a2b3c4d --update-environment
+   vphone-launchpad-cli vm set-bundle research-01 3.4.0-local.1a2b3c4d --update-environment
    ```
 
-   环境更新需要该虚拟机记录的 `PatchPlan.plist`。如果文件缺失、无法读取或无法解码，更新会在打开 `Disk.img` 前停止。如果该虚拟机的备份中有对应的补丁计划，可恢复该计划后重试。从未记录补丁计划的旧虚拟机无法执行此项更新。
+   更新需要该虚拟机记录的 [`PatchPlan.plist`](#之后更改启动链补丁)。
 
 4. 启动虚拟机并检查：
 
@@ -40,8 +40,6 @@
 
 第一个需要辅助程序的步骤会像窗口中一样，在 Mac 上要求输入管理员密码。Launchpad 会保留该授权，直到退出。
 
-要为现有虚拟机进行一次性的内核和客户机更新以启用持久着色器缓存，请参阅[持久着色器缓存](../storage/shader-cache.md)。
-
 ## 比较两个构建
 
 安装两个构建但不改变默认版本，然后分别为它们创建虚拟机：
@@ -51,14 +49,14 @@ vphone-launchpad-cli bundle install-local /path/to/A/VPhone.bundle --keep-defaul
 vphone-launchpad-cli bundle install-local /path/to/B/VPhone.bundle --keep-default
 vphone-launchpad-cli bundle list        # note both versions
 
-vphone-launchpad-cli vm create cmp-a --bundle 3.0.0-local.aaaaaaaa
-vphone-launchpad-cli vm create cmp-b --bundle 3.0.0-local.bbbbbbbb
+vphone-launchpad-cli vm create cmp-a --bundle 3.4.0-local.aaaaaaaa
+vphone-launchpad-cli vm create cmp-b --bundle 3.4.0-local.bbbbbbbb
 ```
 
 这样创建的虚拟机在全部三层上都不同（见下文）。如果只想在同一条启动链上比较宿主机程序和客户机环境，请在窗口中克隆一台虚拟机，然后重新绑定副本：
 
 ```sh
-vphone-launchpad-cli vm set-bundle cmp-b 3.0.0-local.bbbbbbbb --update-environment
+vphone-launchpad-cli vm set-bundle cmp-b 3.4.0-local.bbbbbbbb --update-environment
 ```
 
 `vm list` 会显示每一层来自哪个 bundle。有虚拟机绑定到某个版本时，`bundle remove` 会拒绝删除该版本；请先重新绑定或删除这些虚拟机。
@@ -82,17 +80,17 @@ vphone-launchpad-cli vm set-bundle cmp-b 3.0.0-local.bbbbbbbb --update-environme
 | 补丁 | 应用方式 |
 | --- | --- |
 | 客户机补丁 | 下一次 `cfw update-environment` |
-| 内核补丁 | `cfw update-kernel`（保留数据，不需要恢复目录）；以定制系统恢复的虚拟机（`minimal`）只能重新恢复 |
-| TXM 和 DeviceTree 补丁 | `cfw update-preboot`（3.4 及更新版本；保留数据，不需要恢复目录）；以定制系统恢复的虚拟机（`minimal`）只能重新恢复 |
+| 内核补丁 | `cfw update-kernel` |
+| TXM 和 DeviceTree 补丁 | `cfw update-preboot` |
 | LLB 补丁 | 只能重新恢复，这会抹掉客户机 |
 
-`cfw install`、`cfw update-kernel` 和 `cfw update-preboot` 会在打开 `Disk.img` 前检查已记录的 `PatchPlan.plist`。补丁计划必须可读，且包含 `Preset` 和 `EnabledPatches` 两个字段。如果补丁计划缺失，只有在 `PatchSelection.plist`、`PatchReceipt.plist` 和 `PatchPreset.plist` 均不存在时，这些命令才能继续执行。
+`cfw update-kernel` 和 `cfw update-preboot` 会保留数据，不需要恢复目录。以定制系统恢复的虚拟机（`minimal`）不能使用它们，也不能使用 `cfw update-environment`：在这类虚拟机上，任何补丁都只能通过重新恢复生效。
 
-在没有补丁计划的旧虚拟机上，`fw set-patches` 会写入 `PatchSelection.plist`，因此下次更新内核时需要补丁计划。如果该虚拟机的备份中有对应的补丁计划，可恢复该计划后重试。
+`cfw update-environment`、`cfw install`、`cfw update-kernel` 和 `cfw update-preboot` 会在打开 `Disk.img` 前检查虚拟机记录的 `PatchPlan.plist`，如果它缺失或无法读取就会停止。如果该虚拟机的备份中有对应的补丁计划，请恢复该计划后重试。没有补丁计划时，如果 `PatchSelection.plist`、`PatchReceipt.plist` 和 `PatchPreset.plist` 也都不存在，除 `cfw update-environment` 以外的命令仍可继续执行。
 
 ## 默认 bundle
 
-**默认** bundle（以前称为“active”）只决定：
+**默认** bundle 只决定：
 
 - 未指定 `--bundle` 时，`vm create` 绑定哪个版本；
 - `exec` 和作用于整个资料库的命令使用哪个版本运行。
@@ -101,10 +99,11 @@ vphone-launchpad-cli vm set-bundle cmp-b 3.0.0-local.bbbbbbbb --update-environme
 
 ## 版本名称
 
-本地构建以 `<version>-local.<hash>` 安装，哈希取自 bundle 的代码签名封印，因此同一版本的两个构建可以并存。较旧的存储中可能仍有 `<version>-local` 或 `<version>-ci.<commit>`。
+本地构建以 `<version>-local.<hash>` 安装，哈希取自 bundle 的代码签名封印，因此同一版本的两个构建可以并存。
 
 ## 另请参阅
 
 - [Launchpad 命令行](launchpad-cli.md)
 - [Bundle 集成](bundle-integration.md)
 - [下载](../get-started/downloads.md)
+- [持久着色器缓存](../storage/shader-cache.md)

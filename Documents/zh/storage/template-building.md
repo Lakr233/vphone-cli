@@ -47,7 +47,7 @@ vphone-cli vm create phone-d --template <id> --skip-first-boot
 vphone-cli vm template find --iphone-source … --cloudos-source … [--device …] [--preset …] [--disk-size …] [--block <id>] [--allow <id>] [slimming switches] --json
 ```
 
-它像 `vm create` 一样推算键。如果 IPSW 是本地文件或已在 IPSW 缓存中，构建版本从 IPSW 读取；否则从记录了相同两个来源的模板中获取，因此即使 IPSW（包括本地 IPSW）已被删除，键仍然可以解析。`--block` 和 `--allow` 是按 `fw set-patches` 记录方式表示的单个补丁覆盖设置。
+它像 `vm create` 一样推算[键](templates.md#模板如何匹配)。如果 IPSW 是本地文件或已在 IPSW 缓存中，构建版本从 IPSW 读取；否则从记录了相同两个来源的模板中获取，因此即使 IPSW（包括本地 IPSW）已被删除，键仍然可以解析。`--block` 和 `--allow` 是按 `fw set-patches` 记录方式表示的单个补丁覆盖设置。
 
 | JSON 字段 | 含义 |
 | --- | --- |
@@ -64,7 +64,7 @@ vphone-cli vm template find --iphone-source … --cloudos-source … [--device �
 
 ## 在 Launchpad 中
 
-Launchpad 2.9 及更新版本默认从模板创建虚拟机。
+Launchpad 默认从模板创建虚拟机。
 
 ### New Machine
 
@@ -83,7 +83,7 @@ New Machine（新建虚拟机）打开时是一个简短的页面：名称，以
 
 在 **Firmware**（固件）下，如果某个版本也能在它自己的 cloudOS 上运行（`fw catalog` 的第三列），就会在推荐的 cloudOS 旁边提供该 cloudOS。创建时会以你的身份构建 kernelcache 组合，并由构建该版本 kernelcache 时所用的 kmutil 链接（见[固件准备](../firmware/firmware-preparation.md#链接组合的-kmutil)）。
 
-iPhone XS Max 运行 iOS 18.1 到 18.7.2，每个版本都运行在各自版本的 cloudOS 上，不使用模板，默认使用 Minimal 预设；Standard 同样可用（已在 18.6 上验证）。它的组合总是需要重建 kernelcache，在任何 macOS 上都由 macOS 15 的 kmutil 链接。
+iPhone XS Max 总是需要重建 kernelcache，默认不使用模板，并使用 Minimal 预设。见 [iOS 18 客户机](../firmware/compatibility.md#ios-18-客户机)。
 
 ### 创建流程如何使用模板
 
@@ -106,7 +106,7 @@ New Machine 的 **Patch Settings**（补丁设置）中的单个补丁覆盖设�
 
 - **File > Templates…** 列出每个资料库的模板及其虚拟机、精简方式、大小和状态，可对可升级模板执行离线升级（**Upgrade** / **Upgrade All**），并可以删除它们。
 - **Guest System…**（位于虚拟机的 Actions 菜单和检查器中）可以切换运行中虚拟机的服务配置，并恢复模板移除的系统 App。
-- 虚拟机列表会在每台虚拟机文件分配的空间旁显示其独占的磁盘占用；在检查器中，将指针停在**已分配**上即可查看。独占的部分是没有其他虚拟机或模板持有、删除该虚拟机就会释放的块。在此之前创建的本地时间机器快照会保留这些块，直到快照过期。
+- 虚拟机列表会在每台虚拟机文件分配的空间旁显示其独占的磁盘占用；在检查器中，将指针停在**已分配**上即可查看。删除虚拟机会释放独占的部分，但要等到没有本地时间机器快照保留它之后。
 
 ## 另请参阅
 

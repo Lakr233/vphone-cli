@@ -2,14 +2,6 @@
 
 Create, start and stop VMs with `vphone-cli` in Terminal. Use this page when you work without Launchpad, script VM creation, or need to repeat one stage of the process.
 
-Launchpad drives VMs through the `vphone-cli` inside `VPhone.bundle`; the same commands work in Terminal:
-
-```sh
-vphone-cli vm list
-vphone-cli vm launch myphone
-vphone-cli vm export myphone --out myphone.tzst
-```
-
 VMs are stored in `~/.vphone/`. Run `vphone-cli <group> --help` to see all commands.
 
 ## Create a VM
@@ -26,10 +18,10 @@ vphone-cli vm create myphone \
 Creation runs these stages: prepare, firmware patch, online DFU restore, host-mounted CFW installation, first GUI boot.
 
 - It needs network access for the restore ticket.
-- `vm create` runs as you, without `sudo`. It mounts the guest disk without root and, once the disk is unmounted, writes the guest's file owners and modes back into the image. A run under `sudo` still works.
+- `vm create` runs as you, without `sudo`. It mounts the guest disk without root and, once the disk is unmounted, writes the guest's file owners and modes back into the image.
 - The default virtual disk is 64 GB.
 
-Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created; vphoned connected. Guest user environment is untouched.` The VM is then stopped: the ping proves that vphoned answered during that boot, and no running VM is left behind.
+Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created; vphoned connected. Guest user environment is untouched.` The VM is then stopped.
 
 ### Options
 
@@ -52,7 +44,7 @@ Success ends with `[+] First boot: vphoned ping succeeded.` and `CFW VM created;
 
 ### Templates
 
-By default the pipeline builds a [template](../storage/templates.md) and clones the VM from it. The next `vm create` for the same device, iOS and cloudOS builds, preset and disk size clones from that template instead of restoring again. After an update of `VPhone.bundle`, it upgrades the template first, without a restore. Pass `--no-template` to build the VM on its own.
+By default the pipeline builds a [template](../storage/templates.md) and clones the VM from it. The next `vm create` with the same options clones from that template instead of restoring again.
 
 ### Patches and firmware preparation
 
@@ -68,15 +60,15 @@ vphone-cli vm launch myphone --detach  # start it in its own session and return 
 vphone-cli vm stop myphone    # run from another terminal to stop it
 ```
 
-Plain `vm launch` starts the guest without waiting for vphoned; the daemon connects during boot. The VM window and menu provide Home and power keys, app installation and file browsing. `vm launch --headless` boots without a VM window or menu bar.
+Plain `vm launch` does not wait for vphoned. The VM window and menu provide Home and power keys, app installation and file browsing. `vm launch --headless` boots without a VM window or menu bar.
 
-To see an iPhone, iPad or Apple Watch guest in its device, choose **Device > Display > Show Device Frame**. It is off at first, because the device's rounded corners cut the corners of the screen, as on the real one. The buttons of the device work, except the ring switch of older iPhones: hold one with the mouse for as long as you would hold the real one. Drag the device to move the window.
+To see an iPhone, iPad or Apple Watch guest in its device, choose **Device > Display > Show Device Frame**. The device's rounded corners cut the corners of the screen, as on the real one. The buttons of the device work, except the ring switch of older iPhones: hold one with the mouse for as long as you would hold the real one. Drag the device to move the window.
 
 To type in the guest, click its window and use your Mac's keyboard. The guest hides its on-screen keyboard with the first key, as an iPhone with a keyboard does; **Device > Input > Toggle Software Keyboard** brings it back. To keep the Mac's keyboard out of the guest, turn off **Device > Input > Use Hardware Keyboard** and restart the VM.
 
 `vm launch --detach [--timeout <seconds>]` starts the VM in its own session, so closing the terminal does not stop it, and waits for vphoned. It prints `pid <n>` and `log <path>`, appends the VM's output to `~/Library/Logs/vphone-launchpad/<name>.log` (`<name>-<digest>.log` for a non-default library; truncated at each launch, the file `vphone-launchpad-cli vm log <name>` reads), then `vphoned answered after <n>s` and exits 0. It exits 1 if the VM exits first, or if the log shows a kernel panic or `--timeout` (default 300) passes before vphoned answers. A panic or timeout leaves the VM running; stop it with `vphone-cli vm stop <name>`. A machine already in use is refused with exit 1, and `--detach` is unavailable with `--dfu`.
 
-An iPhone Duo guest can have an external display: choose **Device > Display > External Display**. It shows the guest's screen, or the content of its own that an app puts on external displays. iOS 27 mirrors an app built with the iOS 27 SDK unless the app registers such content with `UISceneAccessory`. In tests with iOS 27.2, an app that did so was often mirrored as well.
+An iPhone Duo guest can have an external display: choose **Device > Display > External Display**. It shows the guest's screen, or the content of its own that an app puts on external displays. An app built with the iOS 27 SDK has to register that content with `UISceneAccessory`; in tests with iOS 27.2 it was often mirrored even then.
 
 These all shut the guest down cleanly (vphoned `system.shutdown`):
 
@@ -87,7 +79,7 @@ These all shut the guest down cleanly (vphoned `system.shutdown`):
 
 The VM ends once the guest has stopped, or after 15 seconds if it has not. A guest vphoned cannot answer for, such as one in DFU or still starting up, is turned off at once, as pulling the power would. A second Control-C turns it off without waiting.
 
-`vm stop` only signals the machine's own processes: `vphone-hv`, and for a machine still running under a 2.x bundle, `vphone-vm` and Virtualization's VM service. Another program that has the disk open, such as Launchpad measuring its size, Spotlight or a backup tool, is named and left running. Whether the machine quit cleanly, exited on SIGINT, or was killed, `vm stop` then waits about 3 seconds, plus the time each lookup takes, for its processes to exit and release the machine's disk, SEP storage and nvram files and its control socket, and for the `vm launch` that started it to finish and release its launch lock. If one of those processes, the control socket or the launch lock is still there, `vm stop` names it on stderr and exits 1; otherwise it prints `stopped` and exits 0.
+`vm stop` ends only the machine's own process, `vphone-hv`. Another program that has the disk open, such as Launchpad measuring its size, Spotlight or a backup tool, is named and left running. `vm stop` then waits about 3 seconds for the machine's files, control socket and launch lock to be released. It prints `stopped` and exits 0, or names what is still held on stderr and exits 1.
 
 ## Control socket
 
@@ -99,9 +91,9 @@ Besides `tap`, `swipe`, `key` and `screenshot`, an `rpc` request calls any vphon
 printf '%s\n' '{"t":"rpc","method":"device.info","params":{}}' | nc -U ~/.vphone/machines/myphone/vphone.sock
 ```
 
-For example, `input.key` with `{"name":"cmd+v"}` pastes, and `input.type` types text. This workflow installs no SSH or VNC endpoint. For HTTP and WebSocket access, see [Automation API](automation-api.md). To save the guest's memory, send `memory.dump`; see [Memory Dumps](memory-dumps.md).
+For example, `input.key` with `{"name":"cmd+v"}` pastes, and `input.type` types text. For HTTP and WebSocket access, see [Automation API](automation-api.md). To save the guest's memory, send `memory.dump`; see [Memory Dumps](memory-dumps.md).
 
-On iOS 18 or later with the memory warning patch installed, open a UIKit app and choose **Diagnostics > Simulate Memory Warning**. For automation, wait for the app’s UI to become responsive, then use `vphone-cli vm memory-warning myphone --json` or send `memory.warning` over `vphone.sock`. A successful reply identifies the app that handled the warning. This does not increase memory pressure or simulate jetsam. Delivery requires a compatible UIKit handler and has been verified on iOS 27.2.
+To send an app a memory warning, open a UIKit app in a guest with iOS 18 or later and the memory warning patch, and choose **Diagnostics > Simulate Memory Warning**. In a script, wait until the app responds, then use `vphone-cli vm memory-warning myphone --json` or send `memory.warning` over `vphone.sock`; the reply names the app that handled the warning. This does not raise memory pressure or simulate jetsam. It is verified on iOS 27.2.
 
 ## Pause and resume
 
