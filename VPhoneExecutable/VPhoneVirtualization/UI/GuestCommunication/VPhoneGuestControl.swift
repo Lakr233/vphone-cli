@@ -239,7 +239,7 @@ final class VPhoneGuestControl {
         do {
             let response: VPhoneHTTPResponse
             do {
-                response = try await http(method: "GET", path: "/v1/health")
+                response = try await http(method: "GET", path: "/v1/health", limits: isConnected ? .rpc : .probe)
             } catch where isConnected && !Task.isCancelled {
                 // Older vphoned builds can refuse a connection while checking
                 // their send buffer. Retry once before marking a connected
@@ -263,7 +263,7 @@ final class VPhoneGuestControl {
                 print("[control] updating vphoned over HTTP...")
                 try await createDirectory(path: "/var/root/Library/Caches")
                 try await uploadFile(path: "/var/root/Library/Caches/vphoned.next", data: data)
-                _ = try await call("agent.apply_update", params: ["sha256": hash])
+                _ = try await call("agent.apply_update", params: ["sha256": hash], limits: .agentUpdate)
                 guard !Task.isCancelled else { return }
                 setDisconnected()
                 return
@@ -469,9 +469,9 @@ final class VPhoneGuestControl {
     }
 
     /// Calls one named vphoned operation over `/v1/rpc` and returns its result object.
-    func call(_ method: String, params: [String: Any] = [:]) async throws -> [String: Any] {
+    func call(_ method: String, params: [String: Any] = [:], limits: VPhoneHTTPLimits = .rpc) async throws -> [String: Any] {
         do {
-            return try await rpc(method, params: params)
+            return try await rpc(method, params: params, limits: limits)
         } catch let failure as GuestRPCFailure {
             if failure.body["code"] as? String == "bootstrap_already_installed" {
                 throw ControlError.bootstrapAlreadyInstalled(failure.message)

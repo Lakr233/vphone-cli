@@ -107,6 +107,11 @@ struct VPhoneHTTPLimits: Sendable {
     /// JSON, RPC and clipboard responses. A guest operation may run up to the
     /// 120 s read timeout before it answers, so the deadline sits above it.
     static let rpc = VPhoneHTTPLimits(maxBodyLength: 64 * 1024 * 1024, deadline: .seconds(180))
+    /// The search for vphoned. While the guest replaces it, a request can go unanswered without an
+    /// error, and the next one finds the new vphoned.
+    static let probe = VPhoneHTTPLimits(maxBodyLength: 1024 * 1024, deadline: .seconds(10))
+    /// `agent.apply_update`: vphoned ends half a second after its reply, which can be lost with it.
+    static let agentUpdate = VPhoneHTTPLimits(maxBodyLength: 1024 * 1024, deadline: .seconds(20))
     static let homePodDisplay = VPhoneHTTPLimits(maxBodyLength: 64 * 1024, deadline: .seconds(1))
     /// File downloads: the response body is the file.
     static let download = VPhoneHTTPLimits(maxBodyLength: 2_147_483_647, deadline: .seconds(30 * 60))
@@ -173,7 +178,7 @@ final class VPhoneHTTPTransaction: @unchecked Sendable {
             if isReusedConnection { throw StaleConnectionError() }
             throw VPhoneGuestControl.ControlError.notConnected
         }
-        var timeout = Self.socketTimeval(Self.socketTimeout)
+        var timeout = Self.socketTimeval(min(limits.deadline, Self.socketTimeout))
         guard
             setsockopt(
                 fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,

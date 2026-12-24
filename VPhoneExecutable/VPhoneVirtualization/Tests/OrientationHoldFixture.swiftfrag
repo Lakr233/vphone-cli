@@ -5,6 +5,8 @@ private struct VPhoneHTTPResponse {
     let body = Data(#"{"api_version":1,"instance":"test","capabilities":["display_orientation"]}"#.utf8)
 }
 
+private enum VPhoneHTTPLimits { case rpc, probe, agentUpdate }
+
 @MainActor final class OrientationControl {
     enum ControlError: Error {
         case notConnected, protocolError(String)
@@ -49,12 +51,12 @@ private struct VPhoneHTTPResponse {
     var pendingRotation: CheckedContinuation<Void, Never>?
     var delayRotation = false
 
-    private func http(method _: String, path _: String) async throws -> VPhoneHTTPResponse {
+    private func http(method _: String, path _: String, limits _: VPhoneHTTPLimits = .rpc) async throws -> VPhoneHTTPResponse {
         if delayHealth { await withCheckedContinuation { pendingHealth = $0 } }
         return VPhoneHTTPResponse()
     }
 
-    func call(_ method: String, params _: [String: Any] = [:]) async throws -> [String: Any] {
+    private func call(_ method: String, params _: [String: Any] = [:], limits _: VPhoneHTTPLimits = .rpc) async throws -> [String: Any] {
         if method == "display.rotation", delayRotation {
             await withCheckedContinuation { pendingRotation = $0 }
         }
