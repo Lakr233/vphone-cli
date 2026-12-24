@@ -1328,6 +1328,136 @@ static void test_changed_tables_and_flushes_race(uint8_t *ram, vphone_shadow_t *
     assert(rounds > 0U && lost == 0U);
 }
 
+/* XNU's calls to give a process its own tables for part of the shared region. Launching an app makes hundreds of them. */
+static void test_unnest_syncs_its_range(uint8_t *ram, vphone_shadow_t *sh) {
+    vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
+    const uint64_t at = k_dram_base + 0x380000ULL, pg = VPHONE_PAGE_SZ;
+    const uint64_t proc = at, proc_l2 = at + pg, own_l3 = at + 2U * pg, other = at + 3U * pg, other_l2 = at + 4U * pg;
+    const uint64_t region = at + 5U * pg, region_l2 = at + 6U * pg, l3a = at + 7U * pg, l3b = at + 8U * pg;
+    const uint64_t data = at + 9U * pg, copy = at + 10U * pg, ng = 1ULL << 11;
+    const uint64_t va = 0x180000000ULL, va_b = va + (32ULL << 20);
+    const uint32_t slot = (uint32_t)(va >> 25) & 2047U;
+
+    const uint64_t l1s[3] = {proc, other, region}, l2s[3] = {proc_l2, other_l2, region_l2};
+    for (uint32_t i = 0; i < 3U; i++) {
+        write_guest_pte(ram, l1s[i], 0U, l2s[i] | 3ULL);
+        write_guest_pte(ram, l2s[i], slot, l3a | 3ULL);
+        write_guest_pte(ram, l2s[i], slot + 1U, l3b | 3ULL);
+    }
+    for (uint32_t i = 0; i < 2048U; i += 5U) {
+        write_guest_pte(ram, l3a, i, make_leaf_pte(data, 7U));
+        write_guest_pte(ram, l3b, i, make_leaf_pte(data, 7U));
+    }
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(proc)], 0U);
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(other)], 0U);
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(region)], 1U);
+    vphone_hv_ap_cpu_t *cpu0 = running_cpu(0U, sh, proc), *cpu1 = running_cpu(1U, sh, other);
+    bool ft = false;
+    vphone_hv_t_cpu = cpu1;
+    assert(vphone_hv_sync_cpu_shadow_full(cpu1, other, &ft) != 0ULL);
+    vphone_hv_t_cpu = cpu0;
+    assert(vphone_hv_sync_cpu_shadow_full(cpu0, proc, &ft) != 0ULL);
+
+    /* The call: the process gets a table of its own, one of its pages differs, and the region's pages become non-global. */
+    for (uint32_t i = 0; i < 2048U; i += 5U) {
+        write_guest_pte(ram, own_l3, i, make_leaf_pte(i == 10U ? copy : data, 7U) | ng);
+        write_guest_pte(ram, l3a, i, make_leaf_pte(data, 7U) | ng);
+    }
+    write_guest_pte(ram, proc_l2, slot, own_l3 | 3ULL);
+
+    cpu0->pending_x0 = proc; cpu0->pending_x1 = region; cpu0->pending_x2 = va; cpu0->pending_x3 = 2048ULL;
+    assert(vphone_hv_unnest_is_ranged(cpu0));
+    uint64_t l3_gen_seq = atomic_load(&vphone_hv_g_nested_full_seq), epoch = atomic_load(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(proc)]);
+    uint64_t kl[16] = {0}, tva = 0ULL;
+    uint32_t nkl = 0U;
+    bool kb = false;
+    uint8_t tk = TLBI_NONE;
+    vphone_hv_sptm_publish_unnest(cpu0, proc, kl, &nkl, &kb, &tk, &tva);
+    assert(kb && tk == TLBI_ALL_IS);
+    /* No other process loses what it has cached. */
+    assert(atomic_load(&vphone_hv_g_nested_full_seq) == l3_gen_seq);
+    assert(atomic_load(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(proc)]) == epoch);
+
+    /* The other CPU, which runs another process, catches up when it is kicked. */
+    uint8_t k1 = TLBI_NONE;
+    uint64_t v1 = 0ULL;
+    vphone_hv_t_cpu = cpu1;
+    vphone_hv_sync_cpu_shadow_incremental(cpu1, other, &k1, &v1);
+
+    /* A walk of every table afterwards finds nothing left to change, in either process. */
+    uint64_t root0 = cpu0->gxf.active_shadow_root_pa, root1 = cpu1->gxf.active_shadow_root_pa, seen[2][2][2048];
+    assert(root0 != 0ULL && root1 != 0ULL);
+    for (uint32_t i = 0; i < 2048U; i++) {
+        for (uint32_t b = 0; b < 2U; b++) {
+            seen[0][b][i] = vphone_shadow_lookup_pte(sh, root0, (b ? va_b : va) + i * pg);
+            seen[1][b][i] = vphone_shadow_lookup_pte(sh, root1, (b ? va_b : va) + i * pg);
+        }
+    }
+    assert((seen[0][0][10] & ng) != 0ULL && (seen[1][0][10] & ng) != 0ULL);
+    assert((seen[0][0][10] & 0x0000ffffffffc000ULL) != (seen[1][0][10] & 0x0000ffffffffc000ULL));
+    assert((seen[0][1][10] & 3ULL) == 3ULL && (seen[0][1][10] & ng) == 0ULL);
+    vphone_shadow_bump_l3_dirty_gen();
+    vphone_shadow_bump_shared_l2_gen();
+    atomic_fetch_add(&vphone_hv_g_nested_full_seq, 1ULL);
+    vphone_hv_t_cpu = cpu0;
+    root0 = vphone_hv_sync_cpu_shadow_full(cpu0, proc, &ft);
+    vphone_hv_t_cpu = cpu1;
+    root1 = vphone_hv_sync_cpu_shadow_full(cpu1, other, &ft);
+    for (uint32_t i = 0; i < 2048U; i++) {
+        for (uint32_t b = 0; b < 2U; b++) {
+            assert(vphone_shadow_lookup_pte(sh, root0, (b ? va_b : va) + i * pg) == seen[0][b][i]);
+            assert(vphone_shadow_lookup_pte(sh, root1, (b ? va_b : va) + i * pg) == seen[1][b][i]);
+        }
+    }
+
+    /* Arguments that XNU does not give are not taken as a range. */
+    cpu0->pending_x3 = 0ULL; assert(!vphone_hv_unnest_is_ranged(cpu0));
+    cpu0->pending_x3 = 8193ULL; assert(!vphone_hv_unnest_is_ranged(cpu0));
+    cpu0->pending_x3 = 2048ULL; cpu0->pending_x2 = va + 1ULL; assert(!vphone_hv_unnest_is_ranged(cpu0));
+    cpu0->pending_x2 = va - pg; assert(!vphone_hv_unnest_is_ranged(cpu0));
+    cpu0->pending_x2 = va; cpu0->pending_x1 = other; assert(!vphone_hv_unnest_is_ranged(cpu0));
+    cpu0->pending_x1 = 0ULL; assert(!vphone_hv_unnest_is_ranged(cpu0));
+
+    atomic_store(&vphone_hv_g_is_nested_pmap[vphone_hv_epoch_idx(region)], 0U);
+    vphone_hv_tlbi_settle(0U);
+    vphone_hv_tlbi_settle(1U);
+    vphone_hv_t_cpu = saved_cpu;
+}
+
+/* A call that was interrupted and has run on is handled as the call it was, not with a walk of every table. */
+static void test_resumed_calls_are_replayed(void) {
+    vphone_hv_trap_reset();
+    vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[0];
+    memset(cpu, 0, sizeof(*cpu));
+    const uint64_t tid = 0xfffffe1000012340ULL, vbar = 0xfffffe0008d18000ULL, back = 0xfffffe0009001234ULL, resume = 0x0500000000000000ULL;
+    const uint64_t a0 = k_dram_base + 0x4000ULL, a1 = k_dram_base + 0x8000ULL, a2 = 0x182000000ULL, a3 = 2048ULL;
+    cpu->gxf.el1_saved[1] = vbar;
+    static const uint64_t ops[] = {1ULL, 9ULL, 10ULL, 11ULL, 12ULL, 14ULL, 15ULL, 39ULL};
+    for (uint32_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+        for (uint32_t stored = 0; stored < 2U; stored++) {
+            cpu->pending_x3 = a3;
+            vphone_hv_sptm_on_genter(cpu, 0U, back, tid, ops[i], a0, a1, a2);
+            assert(vphone_hv_sptm_on_gexit(cpu, tid, vbar + 0x280ULL) == ops[i]);
+            if (stored) {
+                size_t sz = vphone_hv_trap_save_ext(NULL, 0);
+                void *snap = malloc(sz);
+                assert(snap != NULL && vphone_hv_trap_save_ext(snap, sz) == sz);
+                vphone_hv_trap_reset();
+                assert(vphone_hv_trap_load_ext(snap, sz) == 0);
+                free(snap);
+            }
+            cpu->pending_x0 = cpu->pending_x1 = cpu->pending_x2 = cpu->pending_x3 = cpu->pending_x16 = 0xdeadULL;
+            vphone_hv_sptm_on_genter(cpu, 0U, back + 0x100ULL, tid, resume, 0ULL, 0ULL, 0ULL);
+            uint32_t pop = vphone_hv_sptm_on_gexit(cpu, tid, back);
+            assert(pop == 0xffU && vphone_hv_sptm_take_replay(cpu, pop) == ops[i]);
+            assert(cpu->pending_x16 == ops[i] && cpu->pending_x0 == a0 && cpu->pending_x1 == a1 && cpu->pending_x2 == a2);
+            assert(cpu->pending_x3 == (stored ? 0ULL : a3)); /* A snapshot does not hold it. */
+            assert(vphone_hv_sptm_take_replay(cpu, 0xffU) == 0xffU);
+        }
+    }
+    vphone_hv_trap_reset();
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     uint8_t *ram = calloc(1U, (size_t)k_dram_size);
@@ -1357,6 +1487,8 @@ int main(void) {
     test_range_flushes_all_its_pages(ram, sh);
     test_each_changed_table_owes_its_own_flush(ram, sh);
     test_changed_tables_and_flushes_race(ram, sh);
+    test_unnest_syncs_its_range(ram, sh);
+    test_resumed_calls_are_replayed();
 
     vphone_shadow_destroy(sh);
     free(ram);

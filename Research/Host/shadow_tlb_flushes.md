@@ -80,6 +80,39 @@ clearly and the frame rate was the same, and it made the window below longer.
 6. A call that `vphone-hv` does not follow page by page ends in a full resync, which
    always flushes completely.
 
+## Which calls walk every table
+
+A full resync walks every table of a process under the shadow lock, and raises the counters that
+tell all other CPUs to walk theirs. Every other vCPU waits meanwhile, so it must stay rare. Up to
+3.4.0 two frequent calls ended in one:
+
+- `sptm_unnest_region` (11). XNU gives a process its own tables for part of the shared region, 32 MiB
+  at a time, hundreds of times while apps launch. The arguments are the process's root, the
+  region's root, the address and the number of pages. `vphone-hv` now syncs that range in both
+  roots (`vphone_hv_sptm_publish_unnest`). If the arguments look different it still walks everything.
+- An interrupted call that has run on. Its arguments are kept, and it is handled again as the call it
+  was (`vphone_hv_sptm_take_replay`). `sptm_retype` (1) was missing from the list of calls for which
+  that is done, and nearly all interrupted calls are retypes. A list of more than 64 pages, a nested
+  interruption and more than 128 interrupted threads still end in a full resync. The number of pages
+  of an unnest call is not in a snapshot, so after a restore that call walks everything once.
+
+Measured with counters in test builds, on two M1 Macs (macOS 27) in the first 20 s of a start, one with an
+iOS 26 and one with an iOS 27 guest. The last two rows are per second of real time, summed over the vCPUs:
+
+| | 3.4.0 | now |
+|---|---|---|
+| Return from a page table call | 11.1 / 12.8 µs | 3.1 / 3.1 µs |
+| Change of address space | 11.6 / 15.6 µs | 2.9 / 2.8 µs |
+| Waiting for the shadow lock (readers) | 491 / 580 ms | 46 / 54 ms |
+| All work of `vphone-hv` between exits | 1152 / 1302 ms | 470 / 471 ms |
+
+The guest is quiet 28 to 35 s after a start instead of 34 to 40 s. Once it is quiet, there are few such
+calls, and scrolling was equally fast before.
+
+To check that the range is enough, a test build walked every table before and after 7000 of these calls
+on iOS 27. Nothing was left to change inside the range. What it found outside belonged to calls that other
+CPUs were making at the same time, each of which synced it at its own return.
+
 ## A window that stays
 
 CPU X is removing a page and is still inside its SPTM call. CPU U write-protects the same

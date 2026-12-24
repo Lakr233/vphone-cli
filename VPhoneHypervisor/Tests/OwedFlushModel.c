@@ -306,7 +306,7 @@ static void whole(uint32_t c, uint32_t r, uint32_t p, uint32_t n) { enter(c, r, 
 
 /* The orders of events that each broken rule must not survive, forced instead of left to chance.
  * U is the CPU whose call returns, X carries the change and stops before its flush, T uses the page. */
-enum { U, X, T, V, NSCENE = 16 };
+enum { U, X, T, V, NSCENE = 17 };
 /* Uses up the shadow's active bank. What the ring says about the old bank no longer counts then. */
 static void new_bank(void) {
     uint64_t gen = vphone_shadow_arena_gen(sh);
@@ -326,11 +326,11 @@ static uint64_t scene(uint32_t n) {
     start(n == 6 || n == 11 ? 4 : 3, 1, 0, true); scripted = true;
     if (n == 7 || n == 9 || n == 10 || n >= 12) { /* U runs another process, so it does not drain what X writes to the ring for this one. */
         uint8_t k = TLBI_NONE; uint64_t va = 0; vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[U]; vphone_hv_t_cpu = cpu;
-        if (n == 9 || n == 10) { gp(l2pa(1U))[SHSLOT] = 0; table_gone[1][SHSLOT] = true; } /* and that process has no entry for the shared table */
+        if (n == 9 || n == 10 || n == 16) { gp(l2pa(1U))[SHSLOT] = 0; table_gone[1][SHSLOT] = true; } /* and that process has no entry for the shared table */
         cs[U].root = 1U; cpu->gxf.guest_ttbr0_el1 = (2ULL << 48) | rootpa(1U); sync_root(U, &k, &va, true);
         for (uint32_t c = 0; c < ncpu; c++) vphone_hv_tlbi_settle(c);
     }
-    bool shared = n == 1 || n == 9 || n == 10; uint32_t r = shared ? NROOT : 0U, first = shared ? SHSLOT * NPG : 0U; uint64_t told = 0;
+    bool shared = n == 1 || n == 9 || n == 10 || n == 16; uint32_t r = shared ? NROOT : 0U, first = shared ? SHSLOT * NPG : 0U; uint64_t told = 0;
     if (n != 2) whole(U, r, first, 1);
     whole(U, r, first + 1, 1); whole(U, r, first + 2, 1);
     if (n == 11) { told = atomic_load(&vphone_hv_g_va_seq); whole(U, r, first + 1, 1); new_bank(); }
@@ -364,12 +364,19 @@ static uint64_t scene(uint32_t n) {
         enter(U, r, first + 1, 1, false); until(U, PUB);
         enter(X, 0U, first, NPG, true); until(X, PUB);
         until(X, FLUSH); until(U, GUEST); break;
-    case 10: { /* The same with the way that the call for it (sptm_unnest_region) takes in the hypervisor. */
+    case 10: { /* The same with the way that a call for it takes in the hypervisor when the range is not known: the whole root. */
         enter(U, r, first + 1, 1, false); until(U, PUB);
         uint8_t k = TLBI_NONE; uint64_t va = 0; vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[X]; vphone_hv_t_cpu = cpu;
         gp(l2pa(0))[SHSLOT] = 0; vphone_shadow_bump_l3_dirty_gen(); vphone_shadow_bump_shared_l2_gen();
         atomic_fetch_add(&vphone_hv_g_root_epoch[vphone_hv_epoch_idx(rootpa(0))], 1);
         vphone_hv_resync_active_roots_for_shootdown(sh, rootpa(0), false, &k, &va); arm(X, k, va); assert(cs[X].st == FLUSH);
+        until(U, GUEST); break; }
+    case 16: { /* The same with the way that XNU's call for it, sptm_unnest_region, takes: its range, in the process and in the region. */
+        enter(U, r, first + 1, 1, false); until(U, PUB);
+        uint8_t k = TLBI_NONE; uint64_t va = 0, kl[16] = {0}; uint32_t nkl = 0; bool bc = false;
+        vphone_hv_ap_cpu_t *cpu = &vphone_hv_g_cpu_ctxs[X]; vphone_hv_t_cpu = cpu; gp(l2pa(0))[SHSLOT] = 0;
+        cpu->pending_x0 = rootpa(0); cpu->pending_x1 = rootpa(NROOT); cpu->pending_x2 = (uint64_t)SHSLOT << 25; cpu->pending_x3 = 2048;
+        vphone_hv_sptm_publish_unnest(cpu, rootpa(0), kl, &nkl, &bc, &k, &va); arm(X, k, va); assert(cs[X].st == FLUSH);
         until(U, GUEST); break; }
     /* X removes page 0. U's call is for page 1 and leaves page 0 out, because its entry is empty already, as XNU does when it
      * write-protects a page or clears its attributes. U runs another process, so the ring tells it nothing about page 0. With no
@@ -409,7 +416,7 @@ int main(int argc, char **argv) {
     /* Which rule must fail in which scene. All fail in 14: that window is known, and hardware has it too. */
     static const bool fails[NRULE][NSCENE] = {
         [RULE_REAL] = {[14] = 1},
-        [RULE_NONE] = {[0] = 1, [1] = 1, [2] = 1, [4] = 1, [5] = 1, [7] = 1, [13] = 1, [14] = 1, [15] = 1},
+        [RULE_NONE] = {[0] = 1, [1] = 1, [2] = 1, [4] = 1, [5] = 1, [7] = 1, [13] = 1, [14] = 1, [15] = 1, [16] = 1},
         [RULE_TABLE] = {[3] = 1, [14] = 1},
     };
     for (rule = 0; rule < NRULE; rule++) {
