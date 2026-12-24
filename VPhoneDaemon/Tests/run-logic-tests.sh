@@ -7,7 +7,8 @@ set -euo pipefail
 # pointer scroll parameters, the Irisin package a guest takes, the
 # MobileGestalt answers vphoned adds, the value settings.set writes, the guest
 # login shell rule, the screenshot crop, scale and encode, the
-# verified-foreground outcomes. No guest is needed.
+# verified-foreground outcomes, the lookup of an app that is not installed. No
+# guest is needed.
 
 daemon="${0:a:h:h}"
 temporary="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/vphone-logic-tests.XXXXXX")"
@@ -42,10 +43,18 @@ trap '/bin/rm -rf "$temporary"' EXIT
     "$daemon/Daemon/GuestScreenshotSizing.swift" \
     "$daemon/Daemon/GuestPaging.swift" \
     "$daemon/Daemon/GuestAPI+Foreground.swift" \
+    "$daemon/Daemon/GuestAPI+PromptExemption.swift" \
     "$daemon/Daemon/GuestElementRequest.swift" \
     "$daemon/Daemon/GuestAccessibilityRequest.swift" \
     "$daemon/Tests/LogicTests.swift" \
     -o "$temporary/logic-tests"
+
+# Objective-C stores an autoreleased error through `NSError **`. Taken through
+# an UnsafeMutablePointer, Swift releases it once too often.
+if /usr/bin/grep -rnE '(^|[^A-Za-z])UnsafeMutablePointer<NSError\?>' "$daemon/Daemon" --include='*.swift'; then
+    print -u2 "take an NSError out parameter as AutoreleasingUnsafeMutablePointer<NSError?>"
+    exit 1
+fi
 
 "$temporary/logic-tests"
 
