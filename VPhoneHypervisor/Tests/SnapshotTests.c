@@ -201,7 +201,12 @@ static void test_read_ram_base(void) {
     assert(pwrite(fd, want + p_off1, p_len1, (off_t)p_off1) == (ssize_t)p_len1);
     assert(pwrite(fd, want + p_off2, p_len2, (off_t)p_off2) == (ssize_t)p_len2);
     assert(fsync(fd) == 0);
+    /* The caller's thread reads along and goes on to run the VM: it keeps its QoS class. */
+    const qos_class_t qos = qos_class_self();
+    assert(pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0);
     assert(vphone_hv_snap_read_ram_base(path, got, size) == 0);
+    assert(qos_class_self() == QOS_CLASS_USER_INTERACTIVE);
+    if (qos != QOS_CLASS_UNSPECIFIED) assert(pthread_set_qos_class_self_np(qos, 0) == 0);
     assert(memcmp(want, got, size) == 0);
 
     /* A file with no data at all leaves DRAM zeroed. */

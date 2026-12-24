@@ -42,6 +42,15 @@ the broadcast flush taken over for peer `p` (and any `deferred_tlbi`) has actual
 finished. A peer arriving while the first broadcast is still in flight still takes the
 debt over; a peer arriving after it completed skips re-broadcasting the same generation.
 
+A sequence number therefore stands only for the changes made before it was published, and
+every change needs a new one after it. This matters where a CPU changes several L3 tables
+while it holds the shadow lock for reading (`try_sync_existing_l3_range_rdlocked`: one page
+in the tables of two permission variants, or a range over a 32 MiB border). A peer can take
+the debt of the first table over, flush and settle it before the second table changes, so
+the debt is recorded again after every table that changed, before the lock of that table is
+released. All other writers of the shadow hold the lock exclusively. They record the debt
+once, after their last change, and nobody can take it over with a change still to come.
+
 A call could take over only the debts for its own pages. That was tried and dropped
 (#1260): it saved three of four complete flushes on an M1, but launch times did not differ
 clearly and the frame rate was the same, and it made the window below longer.
@@ -58,7 +67,8 @@ clearly and the frame rate was the same, and it made the window below longer.
 3. A debt is visible before the shadow lock is released, so a CPU that finds an entry up
    to date also sees the debt for it, or the flush is already done. The debt covers all that
    the CPU took out of the shadow, and the CPU's own flush covers the whole debt before it is
-   cleared. Up to 3.3.2 neither held for tables: a CPU that carried a removed table owed, and
+   cleared. A flush that still waits in the guest stub counts as not done, also if the host
+   has flushed something else in the meantime. Up to 3.3.2 neither held for tables: a CPU that carried a removed table owed, and
    in a call for one page also flushed, only the page it was looking for. A call for another
    page of the table then returned without its flush. The public sources of the iOS 18
    kernel do not rule that order out, those around the kernels of cloudOS 26.1 to 26.4 do. The
@@ -111,8 +121,11 @@ in five of the forced orders. The model does not cover:
   judging by its public source; for that there is only a case in `Tests/ShadowTLBITests.c`
 - how often an order comes up in a guest, or what it costs there
 - whether the SPTM, which is not public, allows each order
-- the order inside a return: sync, kicks and take-over are one step in the model. That a debt is
-  visible before the shadow lock is released (point 3) is read in the code, not tested
+- the order inside a return: sync, kicks and take-over are one step in the model. For a change of
+  two tables `Tests/ShadowTLBITests.c` has the order inside it: a peer flushes and settles
+  between the two tables, once forced and once with three threads for two seconds over a
+  modelled TLB. With a debt for the first table only, both fail. That a debt is visible before
+  the lock is released (point 3) is otherwise read in the code, not tested
 - a change of the ASID, and a call that is interrupted and finished on another CPU
 - a removed table whose page comes back as data or as the table of another process
 - a guest that runs on while its flush waits because the stub cannot run
