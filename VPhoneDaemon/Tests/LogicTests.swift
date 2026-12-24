@@ -1138,6 +1138,12 @@ enum LogicTests {
                 target: labels, owned: v3, overrides: Dictionary(uniqueKeysWithValues: v3.map { ($0, true) }),
             )
             expectEqual(change.enable, ["com.apple.generativeexperiencesd"], "list version 3 guests get it back")
+            var record = GuestServiceProfile.Record(
+                profile: "trimmed", listVersion: 3, iosMajor: 27, groups: ["base"], allow: [], labels: v3, updated: Date(),
+            )
+            expectEqual(GuestServiceProfile.outdated(record), ["com.apple.generativeexperiencesd"], "and at the next start of vphoned")
+            record.labels = labels
+            expectEqual(GuestServiceProfile.outdated(record), [], "a current record has nothing to turn on")
         }
         expectEqual(trimmed?.labels, trimmed?.labels.sorted(), "labels sorted")
 

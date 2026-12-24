@@ -508,6 +508,12 @@ enum GuestServiceProfile {
         }
     }
 
+    /// What an older list turned off and vphone never turns off now. Each of these costs the guest more off
+    /// than on, so vphoned does not wait for the profile to be applied again.
+    static func outdated(_ record: Record) -> [String] {
+        record.labels.filter(neverDisable.contains).sorted()
+    }
+
     static func readRecord(at path: String = recordPath) -> Record? {
         guard let data = FileManager.default.contents(atPath: path),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil)

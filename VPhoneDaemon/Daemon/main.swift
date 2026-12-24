@@ -128,6 +128,7 @@ do {
     startupQueue.async {
         if iPhoneStartup {
             GuestLockScreenIdle.startOnStartup()
+            GuestAPI.enableOutdatedServicesOnStartup()
             GuestMobileGestaltCache.presentAlwaysOnDisplayOnStartup()
             GuestIconServicesCache.dropIfOlderThanGPUOnStartup()
             GuestCoreAnimationCompression.applyOnStartup()
