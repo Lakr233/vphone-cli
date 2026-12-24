@@ -140,6 +140,17 @@ static void vmm_drop_ram_handle(void) {
     vphone_hv_g_ram_entry = MACH_PORT_NULL;
 }
 
+static void vmm_drop_external_ram_state(void) {
+    vphone_hv_g_external_ram = NULL;
+    vphone_hv_g_external_ram_size = 0ULL;
+    if (vphone_hv_g_external_ram_entry != MACH_PORT_NULL) {
+        (void)mach_port_deallocate(mach_task_self(), vphone_hv_g_external_ram_entry);
+        vphone_hv_g_external_ram_entry = MACH_PORT_NULL;
+    }
+    vphone_hv_g_external_ram_prepopulated = false;
+    vphone_hv_g_external_disk_snapshot = false;
+}
+
 typedef struct {
     off_t  off;
     size_t len;
@@ -384,14 +395,7 @@ void vphone_hv_reset_globals(void) {
     vphone_hv_g_virtio_fs_path = NULL;
     vphone_hv_g_snapshot_load_dir = NULL;
     vphone_hv_g_snap_restoring = false;
-    vphone_hv_g_external_ram = NULL;
-    vphone_hv_g_external_ram_size = 0ULL;
-    if (vphone_hv_g_external_ram_entry != MACH_PORT_NULL) {
-        (void)mach_port_deallocate(mach_task_self(), vphone_hv_g_external_ram_entry);
-        vphone_hv_g_external_ram_entry = MACH_PORT_NULL;
-    }
-    vphone_hv_g_external_ram_prepopulated = false;
-    vphone_hv_g_external_disk_snapshot = false;
+    vmm_drop_external_ram_state();
     vphone_hv_g_active_vctx = NULL;
     atomic_store_explicit(&vphone_hv_g_fast_nopac_armed, 0, memory_order_relaxed);
     atomic_store_explicit(&vphone_hv_g_fast_nopac_normal_vbar, 0ULL, memory_order_relaxed);
@@ -665,6 +669,7 @@ void vphone_hv_teardown_engine(bool print_stats) {
     if (vphone_hv_g_rom)  { munmap(vphone_hv_g_rom, VPHONE_ROM_SIZE); vphone_hv_g_rom = NULL; }
     if (vphone_hv_g_ram)  { if (vphone_hv_g_ram != vphone_hv_g_external_ram) munmap(vphone_hv_g_ram, (size_t)vphone_hv_g_dram_size); vphone_hv_g_ram = NULL; }
     vmm_drop_ram_handle();
+    vmm_drop_external_ram_state();
     vphone_snap_tx_rollback(&vphone_hv_g_snap_tx);
     vphone_hv_vcpu_reset();
     vphone_hv_boot_reset_ro_cache();

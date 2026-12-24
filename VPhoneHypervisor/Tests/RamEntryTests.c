@@ -152,20 +152,40 @@ int main(int argc, char **argv) {
                                         MAP_MEM_NAMED_CREATE | MAP_MEM_LEDGER_TAGGED | VM_PROT_READ | VM_PROT_WRITE,
                                         &ext_entry, MACH_PORT_NULL) == KERN_SUCCESS && esz >= BIG_SIZE,
               "create external ledger-tagged entry");
+        mach_port_urefs_t refs = 0U;
+        CHECK(mach_port_get_refs(mach_task_self(), ext_entry, MACH_PORT_RIGHT_SEND, &refs) == KERN_SUCCESS && refs == 1U,
+              "initial ext_entry refs=%u", refs);
         const uint64_t before_ext = footprint();
+        /* Match vphone_hv_session_create: retain +1 send right for vphone_hv_g_external_ram_entry. */
+        CHECK(mach_port_mod_refs(mach_task_self(), ext_entry, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS,
+              "retain external_ram_entry for session");
         vphone_hv_g_external_ram_entry = ext_entry;
+        vphone_hv_g_dram_size = BIG_SIZE;
         uint8_t *m1 = vphone_hv_alloc_ram(BIG_SIZE, err, sizeof(err));
+        vphone_hv_g_ram = m1;
         uint8_t *m2 = m1 ? vphone_hv_ram_map(NULL, (size_t)BIG_SIZE, 0) : MAP_FAILED;
         CHECK(m1 && m2 != MAP_FAILED && vphone_hv_g_ram_entry == ext_entry, "map external_ram_entry: %s", err);
+        CHECK(mach_port_get_refs(mach_task_self(), ext_entry, MACH_PORT_RIGHT_SEND, &refs) == KERN_SUCCESS && refs == 3U,
+              "active ext_entry refs=%u (expected 3)", refs);
         uint64_t s1 = 0;
         for (uint64_t off = 0; off < BIG_SIZE; off += PG) m1[off] = 3;
         for (uint64_t off = 0; off < BIG_SIZE; off += PG) s1 += m2[off];
         const uint64_t used_ext = footprint() - before_ext;
         CHECK(s1 == 3ULL * (BIG_SIZE / PG) && used_ext > BIG_SIZE * 3 / 4 && used_ext < BIG_SIZE * 3 / 2,
               "external_ram_entry %llu MB in two mappings counted as %llu MB", BIG_SIZE >> 20, used_ext >> 20);
-        (void)munmap(m1, (size_t)BIG_SIZE);
         (void)munmap(m2, (size_t)BIG_SIZE);
+        /* vphone_hv_session_destroy calls vphone_hv_teardown_engine(false) without reset_globals;
+         * both internal send rights must be released while leaving the caller's right intact. */
+        vphone_hv_teardown_engine(false);
+        CHECK(vphone_hv_g_ram == NULL && vphone_hv_g_ram_entry == MACH_PORT_NULL &&
+              vphone_hv_g_external_ram_entry == MACH_PORT_NULL,
+              "teardown left ram entry globals set");
+        CHECK(mach_port_get_refs(mach_task_self(), ext_entry, MACH_PORT_RIGHT_SEND, &refs) == KERN_SUCCESS && refs == 1U,
+              "teardown leaked or over-released ext_entry send right: refs=%u", refs);
         vphone_hv_reset_globals();
+        CHECK(mach_port_get_refs(mach_task_self(), ext_entry, MACH_PORT_RIGHT_SEND, &refs) == KERN_SUCCESS && refs == 1U,
+              "reset_globals after teardown changed ext_entry refs=%u", refs);
+        CHECK(mach_port_deallocate(mach_task_self(), ext_entry) == KERN_SUCCESS, "caller release ext_entry");
 
         /* external_ram_prepopulated skips pread of ram.base even if ram.base exists in snapshot_load_dir. */
         char pdir[] = "/tmp/vphone-ram-prepop.XXXXXX", pbase[64];
@@ -196,15 +216,18 @@ int main(int argc, char **argv) {
         ext[2 * PG] = 0x77;
         vphone_hv_g_external_ram = ext;
         vphone_hv_g_external_ram_size = RAM_SIZE;
+        vphone_hv_g_dram_size = RAM_SIZE;
         uint8_t *got = vphone_hv_alloc_ram(RAM_SIZE, err, sizeof(err));
         CHECK(got == ext && MACH_PORT_VALID(vphone_hv_g_ram_entry), "external anon wrap failed: %s", err);
+        vphone_hv_g_ram = got;
         uint8_t *alias = vphone_hv_ram_map(NULL, (size_t)RAM_SIZE, 0);
         CHECK(alias != MAP_FAILED && alias[2 * PG] == 0x77, "external anon alias mismatch");
         alias[2 * PG] = 0x88;
         CHECK(ext[2 * PG] == 0x88, "external anon write-back mismatch");
         (void)munmap(alias, (size_t)RAM_SIZE);
+        vphone_hv_teardown_engine(false);
         vphone_hv_reset_globals();
-        /* Caller still owns ext after reset/teardown. */
+        /* Caller still owns ext after teardown/reset. */
         CHECK(ext[2 * PG] == 0x88, "external anon unmapped unexpectedly");
         (void)munmap(ext, (size_t)RAM_SIZE);
 
