@@ -216,6 +216,22 @@ exit=0
 - Hardware 64x64 -> 32x32 `BGRA` surface scaling ran end-to-end on the Apple Silicon scaler block (`dst[0]=0x42424242`), and both paravirtualization paths (`op=1` and `op=2`) returned `KERN_SUCCESS` (`0x0`) with zero private entitlements!
 - Stock `fw-27.2/kc.raw` already includes `com.apple.driver.AppleM2ScalerCSCDriver` (`265.0.0`), and mixed iPhone/iPad recipes (`27.2_24B119`) include `com.apple.driver.AppleM2ScalerParavirtDriver` (`IOSurfaceAcceleratorParavirtClient`, explicitly permitted in `VPhoneExecutable/VPhoneCommand/FirmwarePatcher/Kernel/CustomFirmwarePatches/Sandbox/KernelCustomFirmwarePatchParavirtUserClients.swift`).
 
+### 4.3 Requests on a worker thread (2026-12-24)
+
+`IOSurfaceAcceleratorParavirtProcessGuestData` returns only when the Mac's scaler has finished. It used to run in the doorbell write itself, so the vCPU that rang could run nothing else in the guest until then, and the guest counted that time as CPU time of the thread that rang.
+
+An iPhone Duo guest uses the scaler for every frame of its closed screen. On the moving lock screen of a Duo on an M1, 36% of the samples of the VM process were in this call on vCPU threads. No request was seen from an iPhone guest unlocking and opening apps.
+
+`vphone_hv_avp_scaler.m` now answers requests on a thread of its own, one after another. The doorbell only wakes it.
+
+| Duo lock screen, % of one core, two starts each | in the doorbell | on the worker |
+| --- | ---: | ---: |
+| `backboardd` | 53 to 83 | 19 to 29 |
+| all guest processes, `backboardd` alone busy | 72 to 99 | 36 to 45 |
+
+- **Reset.** When the guest resets the device, the write returns after the request in progress is answered. The guest may reuse its memory from then on.
+- **Saved states.** The worker takes part in the pause of the device workers and stops only with all four queues empty. Six states saved while the lock screen moved, and the last of them loaded, left the guest running with the same picture and load.
+
 ---
 
 ## 5. VirtualUSB: Kernel VHCI Entitlement Gate vs User-Space `0x1a01106b` & `0x1a06106b`

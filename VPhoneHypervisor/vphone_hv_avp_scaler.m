@@ -1,14 +1,17 @@
+#include "vphone_hv_qos.h"
 #include "vphone_hv_snap.h"
 #import "vphone_hv_avp_accel_internal.h"
 
 #import <CoreFoundation/CoreFoundation.h>
 #import <dlfcn.h>
+#import <pthread.h>
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
 
 #define SCALER_F_BULK_ATTACHMENTS       (1ULL << 0)
 
+#define SCALER_QUEUES                   4U
 #define SCALER_MAX_REQ_BYTES            (1U << 20)
 #define SCALER_CAP_MAX_LEN              0x298ULL
 #define SCALER_OP2_MIN_LEN_BASE         0x610U
@@ -54,6 +57,12 @@ typedef struct {
     vphone_pci_dev_t         *pci_dev;
     CFTypeRef                 accel;
     uint32_t                  cfg_version;
+    /* Waits for the Mac's scaler, so that the vCPU that rang the doorbell goes back to the guest at once. */
+    pthread_t                 worker;
+    pthread_mutex_t           wake_lock;
+    pthread_cond_t            wake_cv;
+    bool                      kicked, stop;
+    pthread_mutex_t           request_lock; /* held from taking a request to answering it */
 } avp_scaler_ctx_t;
 
 typedef struct __attribute__((packed)) {
@@ -261,57 +270,113 @@ static void scaler_handle_op2(vphone_pci_dev_t *dev, avp_scaler_ctx_t *ctx,
     if (dst_surf) CFRelease(dst_surf);
 }
 
-static void scaler_on_queue_notify(vphone_pci_dev_t *dev, uint16_t qid, void *opaque) {
-    avp_scaler_ctx_t *ctx = (avp_scaler_ctx_t *)opaque;
-    if (!ctx || !ctx->accel) return;
-
+static bool scaler_answer_next(vphone_pci_dev_t *dev, uint16_t qid, avp_scaler_ctx_t *ctx) {
     uint8_t sbuf[4096] = {0};
     uint16_t head = 0U;
     vphone_vq_chain_t chain;
-    while (vphone_vq_pop(dev, qid, &head, &chain)) {
-        uint32_t len = chain.r_bytes;
-        uint32_t used_len = 0U;
+    if (!vphone_vq_pop(dev, qid, &head, &chain)) return false;
+    uint32_t len = chain.r_bytes;
+    uint32_t used_len = 0U;
 
-        if (len >= 8U && len <= SCALER_MAX_REQ_BYTES && chain.w_bytes >= len) {
-            uint8_t *buf = (len <= sizeof(sbuf)) ? sbuf : calloc(1U, len);
-            if (buf) {
-                if (buf == sbuf) memset(sbuf, 0, len);
-                if (vphone_vq_read_chain(&chain, 0U, buf, len) == len) {
-                    uint32_t op = 0U;
-                    memcpy(&op, buf, 4U);
-                    if (op == 1U) {
-                        scaler_handle_op1(dev, ctx, buf, len);
-                    } else if (op == 2U) {
-                        scaler_handle_op2(dev, ctx, buf, len);
-                    } else {
-                        atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
-                    }
-                    vphone_vq_write_chain(&chain, 0U, buf, len);
-                    used_len = len;
+    if (len >= 8U && len <= SCALER_MAX_REQ_BYTES && chain.w_bytes >= len) {
+        uint8_t *buf = (len <= sizeof(sbuf)) ? sbuf : calloc(1U, len);
+        if (buf) {
+            if (buf == sbuf) memset(sbuf, 0, len);
+            if (vphone_vq_read_chain(&chain, 0U, buf, len) == len) {
+                uint32_t op = 0U;
+                memcpy(&op, buf, 4U);
+                if (op == 1U) {
+                    scaler_handle_op1(dev, ctx, buf, len);
+                } else if (op == 2U) {
+                    scaler_handle_op2(dev, ctx, buf, len);
                 } else {
                     atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
                 }
-                if (buf != sbuf) free(buf);
+                vphone_vq_write_chain(&chain, 0U, buf, len);
+                used_len = len;
             } else {
                 atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
             }
+            if (buf != sbuf) free(buf);
         } else {
             atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
         }
-
-        vphone_vq_complete(dev, qid, head, used_len);
+    } else {
+        atomic_fetch_add_explicit(&vphone_avp_int_stats.scaler_errs, 1ULL, memory_order_relaxed);
     }
+
+    vphone_vq_complete(dev, qid, head, used_len);
+    return true;
+}
+
+static void *scaler_worker(void *opaque) {
+    avp_scaler_ctx_t *ctx = (avp_scaler_ctx_t *)opaque;
+    vphone_hv_qos_apply_role(VPHONE_HV_QOS_ROLE_IO_FAST);
+    for (;;) {
+        pthread_mutex_lock(&ctx->wake_lock);
+        while (!ctx->stop && !ctx->kicked && !vphone_pci_dev_is_quiesced(ctx->pci_dev))
+            pthread_cond_wait(&ctx->wake_cv, &ctx->wake_lock);
+        vphone_pci_dev_t *dev = ctx->pci_dev;
+        bool stop = ctx->stop;
+        ctx->kicked = false;
+        pthread_mutex_unlock(&ctx->wake_lock);
+        if (stop) return NULL;
+        for (uint16_t qid = 0U; qid < SCALER_QUEUES; qid++) {
+            bool more = true;
+            while (more) {
+                pthread_mutex_lock(&ctx->request_lock);
+                @autoreleasepool {
+                    more = scaler_answer_next(dev, qid, ctx);
+                }
+                pthread_mutex_unlock(&ctx->request_lock);
+            }
+        }
+        /* Only with every queue empty: a saved state holds no request without an answer. */
+        vphone_pci_dev_quiesce_point(dev);
+    }
+}
+
+static void scaler_wake(avp_scaler_ctx_t *ctx, bool stop) {
+    pthread_mutex_lock(&ctx->wake_lock);
+    ctx->kicked = true;
+    ctx->stop = ctx->stop || stop;
+    pthread_cond_signal(&ctx->wake_cv);
+    pthread_mutex_unlock(&ctx->wake_lock);
+}
+
+static void scaler_on_queue_notify(vphone_pci_dev_t *dev, uint16_t qid, void *opaque) {
+    (void)dev; (void)qid;
+    scaler_wake((avp_scaler_ctx_t *)opaque, false);
+}
+
+/* The queues are off by now, so nothing new starts. The guest may use the memory of the request that is
+ * being answered for something else as soon as this returns. */
+static void scaler_on_reset(vphone_pci_dev_t *dev, void *opaque) {
+    (void)dev;
+    avp_scaler_ctx_t *ctx = (avp_scaler_ctx_t *)opaque;
+    pthread_mutex_lock(&ctx->request_lock);
+    pthread_mutex_unlock(&ctx->request_lock);
+}
+
+static void scaler_wake_worker(vphone_pci_dev_t *dev, void *opaque) {
+    (void)dev;
+    scaler_wake((avp_scaler_ctx_t *)opaque, false);
+}
+
+static void scaler_free(avp_scaler_ctx_t *ctx) {
+    CFRelease(ctx->accel);
+    pthread_mutex_destroy(&ctx->wake_lock);
+    pthread_cond_destroy(&ctx->wake_cv);
+    pthread_mutex_destroy(&ctx->request_lock);
+    free(ctx);
 }
 
 static void scaler_on_destroy(vphone_pci_dev_t *dev, void *opaque) {
     (void)dev;
     avp_scaler_ctx_t *ctx = (avp_scaler_ctx_t *)opaque;
-    if (!ctx) return;
-    if (ctx->accel) {
-        CFRelease(ctx->accel);
-        ctx->accel = NULL;
-    }
-    free(ctx);
+    scaler_wake(ctx, true);
+    pthread_join(ctx->worker, NULL);
+    scaler_free(ctx);
 }
 
 int vphone_pci_attach_avp_scaler(vphone_pci_bus_t *bus, const vphone_pg_bridge_t *pg) {
@@ -332,6 +397,13 @@ int vphone_pci_attach_avp_scaler(vphone_pci_bus_t *bus, const vphone_pg_bridge_t
     (void)pg;
     ctx->accel = accel;
     ctx->cfg_version = 1U;
+    pthread_mutex_init(&ctx->wake_lock, NULL);
+    pthread_cond_init(&ctx->wake_cv, NULL);
+    pthread_mutex_init(&ctx->request_lock, NULL);
+    if (pthread_create(&ctx->worker, NULL, scaler_worker, ctx) != 0) {
+        scaler_free(ctx);
+        return -1;
+    }
 
     vphone_pci_custom_virtio_desc_t desc = {
         .slot                = VPHONE_PCI_SLOT_SCALER,
@@ -341,21 +413,25 @@ int vphone_pci_attach_avp_scaler(vphone_pci_bus_t *bus, const vphone_pg_bridge_t
         .subsystem_id        = VPHONE_PCI_DEV_AVP_SCALER,
         .class_code          = AVP_CLASS_PROC_ACCEL,
         .revision_id         = 1U,
-        .num_queues          = 4U,
+        .num_queues          = SCALER_QUEUES,
         .device_features     = VIRTIO_F_VERSION_1 | SCALER_F_BULK_ATTACHMENTS,
         .dev_cfg             = &ctx->cfg_version,
         .dev_cfg_len         = (uint32_t)sizeof(ctx->cfg_version),
     };
     vphone_pci_custom_virtio_ops_t ops = {
         .on_queue_notify = scaler_on_queue_notify,
+        .on_reset        = scaler_on_reset,
         .on_destroy      = scaler_on_destroy,
+        .wake_worker     = scaler_wake_worker,
     };
 
-    ctx->pci_dev = vphone_pci_attach_custom(bus, &desc, &ops, ctx);
-    if (!ctx->pci_dev) {
-        CFRelease(accel);
-        free(ctx);
+    vphone_pci_dev_t *dev = vphone_pci_attach_custom(bus, &desc, &ops, ctx);
+    if (!dev) {
+        scaler_on_destroy(NULL, ctx);
         return -1;
     }
+    pthread_mutex_lock(&ctx->wake_lock);
+    ctx->pci_dev = dev;
+    pthread_mutex_unlock(&ctx->wake_lock);
     return 0;
 }

@@ -275,6 +275,9 @@ int vphone_pci_quiesce_workers(vphone_pci_bus_t *bus) {
         } else if (d->kind == DEV_KIND_FS && d->u.fs.state) {
             expected++;
             vphone_pci_int_fs_wakeup_worker(d);
+        } else if (d->kind == DEV_KIND_CUSTOM && d->u.custom.ops.wake_worker) {
+            expected++;
+            d->u.custom.ops.wake_worker(d, d->u.custom.ctx);
         }
     }
     uint64_t deadline = clock_gettime_nsec_np(CLOCK_MONOTONIC) + 1000000000ULL;

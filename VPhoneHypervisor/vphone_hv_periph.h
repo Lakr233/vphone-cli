@@ -110,6 +110,9 @@ typedef struct {
     /* Optional: the slot was loaded from a snapshot. Invoked WITHOUT dev->lock held, with the interrupt
      * controller restored and before any vCPU runs. `snap_state` is the snap_save byte (0 if absent). */
     void     (*on_restored)(vphone_pci_dev_t *dev, uint8_t status, uint8_t snap_state, void *ctx);
+    /* Optional: the device has a worker thread of its own. This wakes it, and the worker then waits in
+     * vphone_pci_dev_quiesce_point() for as long as the devices are quiesced. */
+    void     (*wake_worker)(vphone_pci_dev_t *dev, void *ctx);
 } vphone_pci_custom_virtio_ops_t;
 
 typedef struct {
@@ -141,6 +144,7 @@ void     vphone_pci_dev_notify_config(vphone_pci_dev_t *dev);
 uint64_t vphone_pci_dev_driver_features(vphone_pci_dev_t *dev);
 uint8_t  vphone_pci_dev_status(vphone_pci_dev_t *dev);
 bool     vphone_pci_dev_is_quiesced(const vphone_pci_dev_t *dev);
+void     vphone_pci_dev_quiesce_point(vphone_pci_dev_t *dev);
 void    *vphone_pci_gpa_to_hva(vphone_pci_dev_t *dev, uint64_t gpa, uint64_t len);
 
 /* Access active PGIOSurfaceHostDevice (id) held by vphone_pg_bridge_t (vphone_hv_gpu.m) */
