@@ -107,8 +107,10 @@ applied again, and so kept spinning. Since 2026-12-24 vphoned looks for recorded
 labels that are in `neverDisable` now when it starts, enables them, takes them
 out of the record and loads their jobs. The spin ends at once, without a restart
 of the guest: on an iPhone Duo made with list version 3 launchd went from 25% to
-1.3% of a core. A label the owner turned off themselves is not in the record and
-stays off.
+1.3% of a core. A label that only the owner turned off is not in the record and
+stays off. The record does not follow `services.enable` and `services.disable`: a
+label that the profile turned off and the owner turned on and off again is still
+in it, and is turned on once.
 
 **modelmanagerd stays trimmed by default.** Photos uses the
 `com.apple.modelmanager` XPC service to resolve its Spatial Scene assets.

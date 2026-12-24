@@ -150,17 +150,18 @@ extension GuestAPI {
         guard !labels.isEmpty,
               let overrides = try? disabledServiceOverrides()["disabled"] as? [String: Bool]
         else { return }
-        var enabled: [String] = []
+        var enabled: [String] = [], failed: [String] = []
         for label in labels where overrides[label] == true {
             do {
                 _ = try setServiceEnabled(label, enabled: true)
                 enabled.append(label)
             } catch {
                 NSLog("vphoned: cannot turn on %@: %@", label, serviceErrorMessage(error))
-                return
+                failed.append(label) // stays in the record for the next start
             }
         }
-        record.labels.removeAll(where: labels.contains)
+        guard failed.count < labels.count else { return }
+        record.labels.removeAll { labels.contains($0) && !failed.contains($0) }
         record.updated = Date()
         do {
             try GuestServiceProfile.writeRecord(record)
