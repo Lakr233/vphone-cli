@@ -3,11 +3,32 @@
 #include "../vphone_hv_snap.h"
 
 #include <assert.h>
+#include <os/lock.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
+
+/* The debt code is compiled in here with a hook, so a test can let other CPUs act between two notes of one change. */
+static void (*_Atomic g_note_debt)(uint64_t va, uint32_t npages);
+static void (*_Atomic g_after_note)(void); /* Runs once. */
+
+static void note_debt_with_hook(uint64_t va, uint32_t npages) {
+    atomic_load(&g_note_debt)(va, npages);
+    void (*hook)(void) = atomic_exchange(&g_after_note, NULL);
+    if (hook) hook();
+}
+
+static void set_change_cb_with_hook(vphone_shadow_t *sh, void (*cb)(uint64_t va, uint32_t npages)) {
+    atomic_store(&g_note_debt, cb);
+    vphone_shadow_set_change_cb(sh, note_debt_with_hook);
+}
+
+#define vphone_shadow_set_change_cb(sh, cb) set_change_cb_with_hook(sh, cb)
+#include "../vphone_hv_mmu.c"
+#undef vphone_shadow_set_change_cb
 
 static const uint64_t k_dram_base = VPHONE_DRAM_BASE;
 static const uint64_t k_dram_size = 4ULL * 1024ULL * 1024ULL;
@@ -1113,6 +1134,200 @@ static void test_range_flushes_all_its_pages(uint8_t *ram, vphone_shadow_t *sh) 
     assert(missed == 0U);
 }
 
+/* One call changes two shadow tables: those of two permission variants for one page, or those of two pages on both
+ * sides of a table border. */
+typedef struct {
+    vphone_shadow_t *sh;
+    uint64_t l1, first;
+    uint32_t npages;
+    uint64_t roots[2];
+} two_tables_t;
+
+static two_tables_t g_two;
+static uint64_t g_refilled;
+
+static void two_tables_map(uint8_t *ram, bool mapped) {
+    uint64_t l3 = g_two.l1 + 0x8000ULL, data_p = g_two.l1 + 0x10000ULL;
+    for (uint32_t i = 0U; i < g_two.npages; i++) {
+        uint32_t idx = (uint32_t)(g_two.first / VPHONE_PAGE_SZ) + i;
+        write_guest_pte(ram, l3 + (uint64_t)(idx >> 11) * VPHONE_PAGE_SZ, idx & 2047U, mapped ? make_leaf_pte(data_p, 7U) : 0ULL);
+    }
+}
+
+/* CPUs 0 to 2 run with one permission set, CPU 3 with another if `variants`. All pages are mapped and no flush is owed. */
+static void two_tables_setup(uint8_t *ram, vphone_shadow_t *sh, uint64_t l1, bool variants) {
+    g_two = (two_tables_t){ .sh = sh, .l1 = l1, .first = 2047ULL * VPHONE_PAGE_SZ, .npages = variants ? 1U : 2U };
+    write_guest_pte(ram, l1, 0U, (l1 + 0x4000ULL) | 3ULL);
+    write_guest_pte(ram, l1 + 0x4000ULL, 0U, (l1 + 0x8000ULL) | 3ULL);
+    write_guest_pte(ram, l1 + 0x4000ULL, 1U, (l1 + 0xc000ULL) | 3ULL);
+    two_tables_map(ram, true);
+    for (uint32_t i = 0U; i < 4U; i++) {
+        vphone_hv_ap_cpu_t *cpu = running_cpu(i, sh, l1);
+        if (variants && i == 3U) cpu->gxf.normal_sprr_perm_el0 = k_sprr0_ro;
+        bool ft = false;
+        vphone_hv_t_cpu = cpu;
+        uint64_t root = vphone_hv_sync_cpu_shadow_full(cpu, l1, &ft);
+        assert(root != 0ULL);
+        if (i == 0U || i == 3U) g_two.roots[i / 3U] = root;
+    }
+    assert((g_two.roots[0] != g_two.roots[1]) == variants);
+    for (uint32_t i = 0U; i < 4U; i++) vphone_hv_tlbi_settle(i);
+}
+
+/* Any valid entry that is left in the shadow for the pages. */
+static uint64_t two_tables_walk(void) {
+    for (uint32_t r = 0U; r < 2U; r++) {
+        for (uint32_t i = 0U; i < g_two.npages; i++) {
+            uint64_t pte = vphone_shadow_lookup_pte(g_two.sh, g_two.roots[r], g_two.first + (uint64_t)i * VPHONE_PAGE_SZ);
+            if (pte & 1ULL) return pte;
+        }
+    }
+    return 0ULL;
+}
+
+static uint8_t two_tables_publish(uint64_t *tva) {
+    uint64_t kl1 = 0ULL;
+    bool kb = false;
+    uint8_t tk = TLBI_NONE;
+    *tva = 0ULL;
+    vphone_hv_publish_user_range(g_two.l1, g_two.first, g_two.npages, g_two.l1, &kl1, &kb, &tk, tva);
+    return tk;
+}
+
+/* CPU 2 returns from a call, takes the debt over and is done with the flush. Then CPU 3 uses a page again and
+ * walks to the table that CPU 1 has not changed yet. */
+static void peer_flushes_and_page_is_used(void) {
+    uint8_t tk = TLBI_NONE;
+    uint64_t tva = 0ULL;
+    vphone_hv_tlbi_merge_owed_by_peers(2U, &tk, &tva);
+    assert(tk != TLBI_NONE);
+    g_refilled = two_tables_walk();
+    vphone_hv_tlbi_settle(2U);
+}
+
+/* CPU 0 takes the pages away inside SPTM and CPU 1 carries that into the shadow. The debt of the first table may be
+ * flushed and settled before the second table changes. CPU 0 then finds nothing left to change and must still flush. */
+static void test_each_changed_table_owes_its_own_flush(uint8_t *ram, vphone_shadow_t *sh) {
+    vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
+    uint32_t missed = 0U;
+    for (uint32_t variants = 0U; variants < 2U; variants++) {
+        two_tables_setup(ram, sh, k_dram_base + 0x140000ULL + variants * 0x20000ULL, variants != 0U);
+        two_tables_map(ram, false);
+        g_refilled = 0ULL;
+        uint64_t tva = 0ULL;
+        vphone_hv_t_cpu = &vphone_hv_g_cpu_ctxs[1];
+        atomic_store(&g_after_note, peer_flushes_and_page_is_used);
+        assert(two_tables_publish(&tva) != TLBI_NONE);
+        assert(atomic_load(&g_after_note) == NULL);
+        assert((g_refilled & 1ULL) != 0ULL && two_tables_walk() == 0ULL);
+
+        vphone_hv_t_cpu = &vphone_hv_g_cpu_ctxs[0];
+        uint8_t tk = two_tables_publish(&tva);
+        vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
+        for (uint32_t i = 0U; i < g_two.npages; i++) {
+            if (flush_covers(tk, tva, g_two.first + (uint64_t)i * VPHONE_PAGE_SZ, true)) continue;
+            printf("%s: the flush %u misses page %u, whose old entry is in a TLB again\n",
+                   variants ? "one page, two variants" : "two pages, two tables", tk, i);
+            missed++;
+        }
+
+        /* Once CPU 1 has flushed, nobody has to do it again. */
+        vphone_hv_tlbi_settle(1U);
+        tk = TLBI_NONE;
+        vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
+        assert(tk == TLBI_NONE);
+        vphone_hv_tlbi_settle(0U);
+    }
+    vphone_hv_t_cpu = saved_cpu;
+    assert(missed == 0U);
+}
+
+/* The same CPUs as threads, in whatever order they come. One lock stands for what a flush guarantees: a walk has
+ * filled the TLB before the flush and is dropped, or starts after it. */
+static os_unfair_lock g_tlb_lock = OS_UNFAIR_LOCK_INIT;
+static uint64_t g_tlb;
+static _Atomic uint32_t g_round, g_carried;
+static _Atomic bool g_stop;
+
+static void tlb_flush(void) {
+    os_unfair_lock_lock(&g_tlb_lock);
+    g_tlb = 0ULL;
+    os_unfair_lock_unlock(&g_tlb_lock);
+}
+
+static uint64_t tlb_use(bool walk) {
+    os_unfair_lock_lock(&g_tlb_lock);
+    if (walk && !g_tlb) g_tlb = two_tables_walk();
+    uint64_t pte = g_tlb;
+    os_unfair_lock_unlock(&g_tlb_lock);
+    return pte;
+}
+
+static void *carry_changes(void *arg) {
+    (void)arg;
+    vphone_hv_t_cpu = &vphone_hv_g_cpu_ctxs[1];
+    for (uint32_t done = 0U;;) {
+        uint32_t round = atomic_load(&g_round);
+        if (round == done) {
+            if (atomic_load(&g_stop)) return NULL;
+            continue;
+        }
+        uint64_t tva = 0ULL;
+        (void)two_tables_publish(&tva);
+        for (uint32_t i = 0U; i < 200U; i++) __asm__ volatile("isb"); /* The way to its own flush. */
+        tlb_flush();
+        vphone_hv_tlbi_settle(1U);
+        done = round;
+        atomic_store(&g_carried, done);
+    }
+}
+
+static void *take_debts_over(void *arg) {
+    (void)arg;
+    vphone_hv_t_cpu = &vphone_hv_g_cpu_ctxs[2];
+    while (!atomic_load(&g_stop)) {
+        uint8_t tk = TLBI_NONE;
+        uint64_t tva = 0ULL;
+        vphone_hv_tlbi_merge_owed_by_peers(2U, &tk, &tva);
+        if (tk == TLBI_NONE) continue;
+        tlb_flush();
+        (void)tlb_use(true);
+        vphone_hv_tlbi_settle(2U);
+    }
+    return NULL;
+}
+
+static void test_changed_tables_and_flushes_race(uint8_t *ram, vphone_shadow_t *sh) {
+    vphone_hv_ap_cpu_t *saved_cpu = vphone_hv_t_cpu;
+    two_tables_setup(ram, sh, k_dram_base + 0x180000ULL, true);
+    pthread_t carrier, taker;
+    assert(pthread_create(&carrier, NULL, carry_changes, NULL) == 0);
+    assert(pthread_create(&taker, NULL, take_debts_over, NULL) == 0);
+    vphone_hv_t_cpu = &vphone_hv_g_cpu_ctxs[0];
+    uint32_t lost = 0U, rounds = 0U;
+    uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 2000000000ULL;
+    while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < end) {
+        uint64_t tva = 0ULL;
+        two_tables_map(ram, true);
+        (void)two_tables_publish(&tva);
+        (void)tlb_use(true);
+        two_tables_map(ram, false);
+        atomic_store(&g_round, ++rounds);
+        while (two_tables_walk() != 0ULL) {}
+        uint8_t tk = two_tables_publish(&tva);
+        vphone_hv_tlbi_merge_owed_by_peers(0U, &tk, &tva);
+        if (tk == TLBI_NONE && tlb_use(false) != 0ULL) lost++;
+        if (tk != TLBI_NONE) tlb_flush();
+        vphone_hv_tlbi_settle(0U);
+        while (atomic_load(&g_carried) != rounds) {}
+    }
+    atomic_store(&g_stop, true);
+    assert(pthread_join(carrier, NULL) == 0 && pthread_join(taker, NULL) == 0);
+    vphone_hv_t_cpu = saved_cpu;
+    if (lost) printf("%u of %u calls returned while an old entry was still in a TLB\n", lost, rounds);
+    assert(rounds > 0U && lost == 0U);
+}
+
 int main(void) {
     vphone_hv_reset_globals();
     uint8_t *ram = calloc(1U, (size_t)k_dram_size);
@@ -1140,6 +1355,8 @@ int main(void) {
     test_change_found_by_draining_is_flushed_everywhere(ram, sh);
     test_removed_table_owes_all_its_pages(ram, sh);
     test_range_flushes_all_its_pages(ram, sh);
+    test_each_changed_table_owes_its_own_flush(ram, sh);
+    test_changed_tables_and_flushes_race(ram, sh);
 
     vphone_shadow_destroy(sh);
     free(ram);
