@@ -32,6 +32,7 @@ public struct DyldSharedCacheTextRecognitionANEPatch: Sendable {
     public let wasAlreadyPatched: Bool
     public let sitesWritten: Int
     public let reattestation: DyldSharedCacheReattestation?
+    public let outcome: FirmwareGuestPatchOutcome
 }
 
 public enum DyldSharedCacheTextRecognitionANEPatcher {
@@ -76,10 +77,10 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
         dryRun: Bool = false,
         log: ((String) -> Void)? = DyldSharedCacheCodeSignature.stderrLog,
     ) throws -> DyldSharedCacheTextRecognitionANEPatch {
-        guard resolver.imagePaths.contains(imagePath) else {
-            log?("  [-] TextRecognition is not in this cache; nothing to patch")
+        if let absent = try resolver.absenceFact(ofImage: imagePath) {
             return DyldSharedCacheTextRecognitionANEPatch(
                 siteVMA: nil, wasAlreadyPatched: false, sitesWritten: 0, reattestation: nil,
+                outcome: .notNeeded(absent),
             )
         }
         try resolver.requireLocalSymbols()
@@ -117,6 +118,7 @@ public enum DyldSharedCacheTextRecognitionANEPatcher {
             wasAlreadyPatched: site.alreadyPatched,
             sitesWritten: dryRun || site.alreadyPatched ? 0 : 1,
             reattestation: reattestation,
+            outcome: site.alreadyPatched ? .alreadyInPlace : .applied,
         )
     }
 

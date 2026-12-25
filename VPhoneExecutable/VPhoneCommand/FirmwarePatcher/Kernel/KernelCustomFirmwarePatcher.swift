@@ -266,13 +266,10 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
             patchVirtIOANEChunkingIOS27()
             if applyIOS27LegacyKernel {
                 patchImage4Cryptex1MobileAssetFourCC()
-                // The fpfs trampoline is a 27-userland fix written with vphone600
-                // struct offsets: it walks TPIDR_EL1 -> uthread +0x3F0 -> proc +0x18
-                // -> p_comm +0x56C to read the process name. A 27 kernel lays those
-                // out differently, so the walk dereferences garbage and takes a
-                // kernel data abort the first time launchd opens a vnode. Until the
-                // offsets are recovered for that kernel it stays on the pairing it
-                // was measured against.
+                // A 27-userland fix. Its offsets once were those of the 26.4 kernel,
+                // and on a 27 kernel the first vnode launchd opened ended in a data
+                // abort. They are read from the kernel now, but the effect was only
+                // measured on this pairing, so it stays here.
                 patchFpfsScopedVnodeOpen() // ops[267] → FileProvider-scoped trampoline
                 patchContainerManagerUpcall()
                 patchIomfbSwapEndVariableSize() // dispatch checkStructureInputSize → variable

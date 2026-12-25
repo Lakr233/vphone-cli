@@ -210,11 +210,37 @@ struct FirmwarePipelineOriginalsTests {
             _ = try pipeline.patchComponents([vm.descriptor()], restoreDir: vm.restoreDir, plan: nil)
         }
         #expect(error?.description.contains("fw prepare") == true)
+        // The cause as well: the file can be as shipped, with no place for a patch.
+        #expect(error?.description.contains("no patches found") == true)
 
         // The patched bytes must not have been adopted as the original, or every
         // later run would patch from them and fail the same way for ever.
         #expect(!FileManager.default.fileExists(atPath: vm.stashURL.path))
         #expect(vm.componentBytes == Data([0xAA, 0x11, 0x22]))
+    }
+
+    /// A mix left where the shipped kernel was would be the next run's original,
+    /// and `cfw update-kernel` would mix it again.
+    @Test func `the shipped file comes back when the patches of its stand-in fail`() throws {
+        let vm = try FakeVM()
+        defer { vm.remove() }
+        var descriptor = vm.descriptor()
+        descriptor.replacement = {
+            (Data([0xAA, 0x33]), PatchRecord(
+                patchID: "test-stand-in",
+                component: "iBSS",
+                fileOffset: 0,
+                originalBytes: Data([0x00]),
+                patchedBytes: Data([0xAA]),
+                description: "",
+            ))
+        }
+
+        let error = #expect(throws: PatcherError.self) {
+            _ = try vm.pipeline().patchComponents([descriptor], restoreDir: vm.restoreDir, plan: nil)
+        }
+        #expect(error?.description.contains("fw prepare") == false)
+        #expect(vm.componentBytes == Data([0x00, 0x11, 0x22]))
     }
 
     @Test func `the stash never claims a file outside the VM directory or itself`() throws {
