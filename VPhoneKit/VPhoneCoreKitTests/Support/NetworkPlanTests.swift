@@ -162,11 +162,43 @@ struct NetworkPlanTests {
         #expect(VPhoneUserspaceNetworkConfiguration.default.advertisedDNSServers == [VPhoneIPv4Address(192, 168, 127, 1)])
     }
 
-    @Test func `forwards are refused where they cannot work`() {
+    @Test func `forwards wait while the network is off`() throws {
         let forward = [PortForward(hostPort: 8022, guestPort: 22)]
-        #expect(throws: VPhoneNetworkingError.portForwardUnsupported(mode: "none")) {
-            _ = try VPhoneNetworking.plan(config(.off, forwards: forward))
+        let plan = try VPhoneNetworking.plan(config(.off, forwards: forward))
+        #expect(plan.attachment == .none)
+        #expect(plan.portForwards.isEmpty)
+        let nat = try VPhoneNetworking.plan(config(.nat, forwards: forward))
+        #expect(nat.portForwards == forward)
+    }
+
+    @Test func `switching to none keeps the configured forwards`() throws {
+        let forwards = [PortForward(hostPort: 8022, guestPort: 22)]
+        let current = config(.nat, forwards: forwards)
+        let next = try VPhoneNetworking.merge(into: current, edit: VPhoneNetworkEdit(mode: .off))
+        #expect(next.mode == .off)
+        #expect(next.portForwards == forwards)
+    }
+
+    @Test func `forwards are still validated while the network is off`() {
+        let invalid = [PortForward(hostPort: 0, guestPort: 22)]
+        #expect(throws: VPhoneNetworkingError.invalidPortForward(invalid[0].description)) {
+            _ = try VPhoneNetworking.plan(config(.off, forwards: invalid))
         }
+        let clashing = [
+            PortForward(hostPort: 8022, guestPort: 22),
+            PortForward(hostAddress: "0.0.0.0", hostPort: 8022, guestPort: 2222),
+        ]
+        #expect(throws: VPhoneNetworkingError.duplicatePortForward("tcp:8022")) {
+            _ = try VPhoneNetworking.plan(config(.off, forwards: clashing))
+        }
+    }
+
+    @Test func `userspace configuration seeds the guest MAC when configured`() throws {
+        let mac = "02:11:22:33:44:55"
+        let nat = try #require(try VPhoneNetworking.userspaceConfiguration(for: config(.nat, mac: mac)))
+        #expect(nat.guestMAC?.description == mac)
+        let tunnel = try #require(try VPhoneNetworking.userspaceConfiguration(for: config(.tunnel, mac: mac)))
+        #expect(tunnel.guestMAC?.description == mac)
     }
 
     @Test func `a host port is forwarded once per address`() {

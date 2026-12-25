@@ -2,6 +2,26 @@ import AppKit
 import Foundation
 import VPhoneCoreKit
 
+/// A network mode switch the machine cannot make, with the reason the menu
+/// shows.
+struct VPhoneNetworkSwitchError: LocalizedError, CustomStringConvertible {
+    let errorDescription: String?
+
+    init(_ message: String) {
+        errorDescription = message
+    }
+
+    var description: String {
+        errorDescription ?? "Unable to change network mode."
+    }
+}
+
+/// Outcome of a runtime network mode switch.
+struct VPhoneNetworkSwitchResult: Sendable {
+    /// True when leaving tunnel mode cleared saved SOCKS5 interception fields.
+    let proxyingDisabled: Bool
+}
+
 // MARK: - Services, Restart & Termination
 
 @MainActor
@@ -24,14 +44,42 @@ extension VPhoneVirtualMachineAppDelegate {
     @MainActor
     func startNetworkServices(vm: VPhoneVirtualMachine, control: VPhoneGuestControl) {
         guard let plan = vm.networkPlan else { return }
-        control.guestIPv4Setting = plan.guestIPv4
+        applyNetworkPlan(plan, to: control, network: vm.tunnelNetwork, applyToGuest: false)
+    }
+
+    /// Point vphoned's network policy and the host's forwarded ports at
+    /// `plan`. `applyToGuest` hands a new policy to a connected guest at once,
+    /// which is what a mode switch needs; at startup vphoned picks it up when
+    /// it connects.
+    @MainActor
+    func applyNetworkPlan(
+        _ plan: VPhoneNetworkPlan,
+        to control: VPhoneGuestControl,
+        network: VPhoneUserspaceNetwork?,
+        applyToGuest: Bool,
+    ) {
+        control.guestIPv4Setting = applyToGuest ? (plan.guestIPv4 ?? .dhcp) : plan.guestIPv4
         control.guestLocalHostName = plan.localHostName
-        control.guestStaticNames = {
+        let staticNames = {
             VPhoneNetworking.macStaticNames(plan: plan, macName: VPhoneNetworking.macLocalHostName())
+        }
+        control.guestStaticNames = staticNames
+        portForwarder?.stop()
+        portForwarder = nil
+        networkPolicyTask?.cancel()
+        networkPolicyTask = nil
+        hasPendingNetworkPolicy = false
+        control.onGuestIPAddressChange = nil
+        if applyToGuest, control.isConnected {
+            if control.isGuestPaused {
+                hasPendingNetworkPolicy = true
+            } else {
+                applyGuestNetworkPolicy(plan, to: control)
+            }
         }
         guard !plan.portForwards.isEmpty else { return }
 
-        let destination: VPhonePortForwarder.Destination = if let network = vm.tunnelNetwork {
+        let destination: VPhonePortForwarder.Destination = if let network {
             .tunnel(network)
         } else {
             .direct(plan.forwardingAddress)
@@ -51,6 +99,105 @@ extension VPhoneVirtualMachineAppDelegate {
             }
         }
         portForwarder = forwarder
+    }
+
+    @MainActor
+    func applyGuestNetworkPolicy(_ plan: VPhoneNetworkPlan, to control: VPhoneGuestControl) {
+        networkPolicyTask?.cancel()
+        guard control.isConnected, !control.isGuestPaused else { return }
+        let caps = control.guestCapabilities
+        let names = VPhoneNetworking.macStaticNames(plan: plan, macName: VPhoneNetworking.macLocalHostName())
+        // With no network the guest goes back to DHCP, which drops an
+        // address vphoned held it to while it had one.
+        networkPolicyTask = Task { @MainActor in
+            if caps.contains("network_ipv4") {
+                await control.applyGuestIPv4(plan.guestIPv4 ?? .dhcp)
+            }
+            guard !Task.isCancelled else { return }
+            if caps.contains("network_hostname") {
+                await control.applyGuestLocalHostName(plan.localHostName)
+            }
+            guard !Task.isCancelled else { return }
+            if caps.contains("network_static_names") {
+                await control.applyGuestStaticNames(names)
+            }
+        }
+    }
+
+    /// Whether switching to `mode` would clear saved SOCKS5 interception
+    /// settings from this machine's manifest.
+    @MainActor
+    func willClearInterception(switchingTo mode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode) -> Bool {
+        guard mode != .tunnel, let vm else { return false }
+        let config = (try? VPhoneVirtualMachineManifest.load(from: vm.configURL).networkConfig) ?? vm.currentNetworkConfig
+        return config.intercept != nil || config.blockQUIC || config.udp || config.interceptDNS != nil
+    }
+
+    /// Switch the running guest's network from the Features → Network menu or
+    /// `vphone.sock`.
+    @MainActor
+    func switchNetworkMode(
+        to mode: VPhoneVirtualMachineManifest.NetworkConfig.NetworkMode,
+    ) async throws -> VPhoneNetworkSwitchResult {
+        guard !isRestartingVirtualMachine, let vm else {
+            throw VPhoneNetworkSwitchError("The VM is not running.")
+        }
+        guard !vm.isDFU else {
+            throw VPhoneNetworkSwitchError("The network cannot be switched while the VM restores firmware in DFU mode.")
+        }
+        guard let control else {
+            throw VPhoneNetworkSwitchError("The VM is not running.")
+        }
+        guard !vm.isSwitchingNetworkMode else {
+            throw VPhoneVirtualMachine.NetworkControlError.networkSwitchInProgress
+        }
+        guard vm.networkMode != mode else {
+            return VPhoneNetworkSwitchResult(proxyingDisabled: false)
+        }
+        let manifest = try VPhoneVirtualMachineManifest.load(from: vm.configURL)
+        let runningConfig = vm.currentNetworkConfig
+        let edit = VPhoneNetworkEdit(mode: mode)
+        let interceptResolution = try VPhoneNetworking.resolveInterceptEdit(
+            current: manifest.networkConfig,
+            edit: edit,
+            newMode: mode,
+        )
+        let config = try VPhoneNetworking.merge(into: manifest.networkConfig, edit: edit)
+        let plan = try await vm.applyNetworkConfiguration(config)
+        guard !isRestartingVirtualMachine, self.vm === vm else {
+            throw VPhoneNetworkSwitchError("The VM is not running.")
+        }
+        do {
+            // Re-read the manifest after awaiting so unrelated edits saved
+            // concurrently (e.g. keyboard or startup toggles) are not overwritten.
+            let latestManifest = try VPhoneVirtualMachineManifest.load(from: vm.configURL)
+            try latestManifest.updating(networkConfig: config).write(to: vm.configURL)
+            try? VPhoneHostFilePermissions.makeAccessible(at: vm.configURL)
+        } catch {
+            // Keep what the VM runs and what the next launch reads in step.
+            do {
+                let restoredPlan = try await vm.applyNetworkConfiguration(runningConfig)
+                applyNetworkPlan(restoredPlan, to: control, network: vm.tunnelNetwork, applyToGuest: true)
+            } catch {
+                print("[network] could not put the previous network back: \(error)")
+                // The VM still runs `plan` with `vm.tunnelNetwork`; rebuild
+                // forwarders against the live network rather than the stopped one.
+                if let livePlan = vm.networkPlan {
+                    applyNetworkPlan(livePlan, to: control, network: vm.tunnelNetwork, applyToGuest: true)
+                }
+            }
+            menuController?.updateNetworkMenu()
+            windowController?.refreshSubtitle()
+            throw error
+        }
+        applyNetworkPlan(plan, to: control, network: vm.tunnelNetwork, applyToGuest: true)
+        menuController?.updateNetworkMenu()
+        windowController?.refreshSubtitle()
+        if interceptResolution.proxyingDisabled {
+            print("[network] proxying disabled (requires tunnel mode)")
+        }
+        print("[network] mode is now \(mode.rawValue)")
+        return VPhoneNetworkSwitchResult(proxyingDisabled: interceptResolution.proxyingDisabled)
     }
 
     @MainActor
@@ -108,6 +255,8 @@ extension VPhoneVirtualMachineAppDelegate {
         hostAutomationServer?.stop()
         portForwarder?.stop()
         apiProxy?.stop()
+        networkPolicyTask?.cancel()
+        hasPendingNetworkPolicy = false
         control?.stop()
         developerTunnel?.stop()
         vm?.stopBalloonMonitoring()

@@ -20,6 +20,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         case pauseFailed(Int32)
         case resumeFailed(Int32)
         case networkLinkFailed(Int32)
+        case networkBackendFailed(Int32)
         case usbIPFailed(String)
         case balloonConfigureFailed(Int32)
         case balloonDisabled
@@ -37,6 +38,8 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
                 "Could not resume Hypervisor guest (error \(code))."
             case let .networkLinkFailed(code):
                 "Could not update Hypervisor network link state (error \(code))."
+            case let .networkBackendFailed(code):
+                "Could not switch the Hypervisor network backend (error \(code))."
             case let .usbIPFailed(message):
                 "Could not offer the guest's USB device: \(message)."
             case let .balloonConfigureFailed(code):
@@ -86,11 +89,14 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
     let cameraSocketPath: String
     let usbSocketPath: String
     let usbmuxdSocketPath: String
-    let hasNetworkDevice: Bool
     let isBalloonEnabled: Bool
     let isACPowerOnly: Bool
     let isDFU: Bool
     let hasRemoteDisk: Bool
+
+    var hasNetworkDevice: Bool {
+        lifecycleLock.withLock { $0.hasNetworkDevice }
+    }
 
     private struct SessionHandle: @unchecked Sendable {
         let raw: OpaquePointer
@@ -98,6 +104,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
     private struct LifecycleState: @unchecked Sendable {
         var session: SessionHandle?
+        var hasNetworkDevice = false
         var stopped = false
         var destroyed = false
     }
@@ -133,7 +140,6 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cameraSocketPath = cameraSockPath
         usbSocketPath = usbSockPath
         usbmuxdSocketPath = usbmuxdSockPath
-        hasNetworkDevice = (netFD ?? -1) >= 0
         isBalloonEnabled = balloonEnabled
         isACPowerOnly = !options.hasInternalBattery
         isDFU = options.isDFU
@@ -179,12 +185,19 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
 
         // Duplicate the guest network FD so VPhoneUserspaceNetwork and
         // vphone_hv_session never race to close the same descriptor.
+        // vphone_hv_session_create synchronously duplicates it into VirtIO-net,
+        // so close our temporary duplicate once creation finishes.
         var sessionNetFD: Int32 = -1
         if let netFD, netFD >= 0 {
-            let duped = dup(netFD)
+            let duped = fcntl(netFD, F_DUPFD_CLOEXEC, 0)
             if duped >= 0 {
-                _ = fcntl(duped, F_SETFD, fcntl(duped, F_GETFD, 0) | FD_CLOEXEC)
                 sessionNetFD = duped
+            }
+        }
+        let initialHasNetworkDevice = sessionNetFD >= 0
+        defer {
+            if sessionNetFD >= 0 {
+                _ = Darwin.close(sessionNetFD)
             }
         }
 
@@ -232,9 +245,6 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             vphone_hv_session_create(&cfg, buf.baseAddress, buf.count)
         }
         guard let created else {
-            if sessionNetFD >= 0 {
-                _ = Darwin.close(sessionNetFD)
-            }
             contextBox.release()
             for ptr in cStrings { free(ptr) }
             let message = errBuf.withUnsafeBufferPointer { buf -> String in
@@ -249,7 +259,9 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
             try? FileManager.default.createDirectory(at: fwDir, withIntermediateDirectories: true)
         }
 
-        lifecycleLock = OSAllocatedUnfairLock(initialState: LifecycleState(session: SessionHandle(raw: created)))
+        lifecycleLock = OSAllocatedUnfairLock(
+            initialState: LifecycleState(session: SessionHandle(raw: created), hasNetworkDevice: initialHasNetworkDevice),
+        )
         ownedCStrings = cStrings
         exitContext = contextBox
     }
@@ -387,6 +399,15 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         guard let session = activeSession else { throw BackendError.sessionDestroyed }
         let rc = vphone_hv_session_set_net_link(session, up)
         guard rc == 0 else { throw BackendError.networkLinkFailed(rc) }
+    }
+
+    /// Points the guest's NIC at another datagram socket (or none, with nil)
+    /// without detaching the device, so a running guest can change networks.
+    func setNetworkBackend(fd: Int32?) throws {
+        guard let session = activeSession else { throw BackendError.sessionDestroyed }
+        let rc = vphone_hv_session_set_net_fd(session, fd ?? -1)
+        guard rc == 0 else { throw BackendError.networkBackendFailed(rc) }
+        lifecycleLock.withLock { $0.hasNetworkDevice = fd != nil }
     }
 
     // MARK: - USB/IP

@@ -416,6 +416,10 @@ bool vphone_hv_session_get_net_link(vphone_hv_session_t *s) {
     return (s && vphone_hv_g_pci) ? vphone_pci_net_get_link(vphone_hv_g_pci) : false;
 }
 
+int vphone_hv_session_set_net_fd(vphone_hv_session_t *s, int fd) {
+    return (s && vphone_hv_g_pci) ? vphone_pci_net_set_fd(vphone_hv_g_pci, fd) : -1;
+}
+
 void vphone_hv_session_set_battery(vphone_hv_session_t *s, double charge,
                                    bool external_power, bool is_charging) {
     if (s && vphone_hv_g_power) {

@@ -210,7 +210,9 @@ struct vphone_pci_dev {
         } vsock;
         struct {
             struct virtio_net_config cfg; uint64_t tx_packets, rx_packets;
-            int dgram_fd, wakeup_pipe[2]; pthread_t thread; bool thread_running, stop;
+            int dgram_fd, polled_fd, wakeup_pipe[2];
+            pthread_cond_t fd_cv;
+            pthread_t thread; bool thread_running, stop;
         } net;
         struct {
             bool is_touch;

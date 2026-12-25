@@ -23,6 +23,7 @@ bool vphone_hv_boot_map_dram(void);
 
 int  vphone_pci_net_set_link(vphone_pci_bus_t *bus, bool up);
 bool vphone_pci_net_get_link(vphone_pci_bus_t *bus);
+int  vphone_pci_net_set_fd(vphone_pci_bus_t *bus, int dgram_fd);
 
 void vphone_pci_balloon_query(vphone_pci_bus_t *bus, uint64_t *out_current_mb,
                               uint64_t *out_target_mb, uint64_t *out_min_mb,
