@@ -1,7 +1,9 @@
 #import "VPhoneOrientationSink.h"
 #include <math.h>
+#include <notify.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <os/log.h>
 
 @interface VPhoneDeviceOrientationSink : NSObject
 @property (nonatomic, weak) id manager;
@@ -121,47 +123,100 @@ static void vpOrientationServicesMatched(id manager, SEL selector, id matcher, i
 
 // backboardd asks CoreMotion for the direction when it turns its orientation
 // events on, which every start of SpringBoard does, and when it refreshes the
-// effective orientation. CoreMotion waits a second for a motion coprocessor
-// this board does not have and answers Unknown (0), which would replace the
-// direction the guest is held in. The answer is the place to correct that: every
-// release reads it, while the manager's own methods are direct calls on iOS 26.
+// effective orientation. CoreMotion waits a second for a motion coprocessor this
+// board does not have and returns nil. backboardd reads that as Unknown (0) and
+// loses the direction the guest is held in. The answer is the place to correct
+// that: every release asks for it, while the manager's own methods are direct
+// calls on iOS 26.
 
-static int (*vpOriginalAnswer)(id, SEL);
+@interface VPhoneHeldOrientation : NSObject
+@property (nonatomic) NSInteger orientation;
+@property (nonatomic, strong) id answer;
+@end
+@implementation VPhoneHeldOrientation
+// Any other question goes to CoreMotion's answer, or to nil as before.
+- (id)forwardingTargetForSelector:(SEL)selector {
+    return self.answer;
+}
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
+    return [super methodSignatureForSelector:selector]
+        ?: [NSClassFromString(@"CMDeviceOrientation") instanceMethodSignatureForSelector:selector];
+}
+- (void)forwardInvocation:(NSInvocation *)invocation {
+    invocation.target = nil;
+    [invocation invoke];
+}
+@end
 
-static NSInteger vpOrientationAnswer(id answer, SEL selector) {
-    int orientation = vpOriginalAnswer(answer, selector);
-    if (orientation)
-        return orientation;
+static id (*vpOriginalAnswer)(id, SEL);
+
+// Every orientation fits the low 32 bits of the result.
+static int vpOrientationOf(id answer) {
+    SEL selector = sel_registerName("orientation");
+    return [answer respondsToSelector:selector] ? ((int (*)(id, SEL))objc_msgSend)(answer, selector) : 0;
+}
+
+// backboardd announces only a direction that changed. A SpringBoard that starts
+// asks for events after an earlier answer has set the held one, so it would never
+// hear of it. The manager's queue comes to this after it has taken the answer.
+static void vpOrientationAnnounce(dispatch_queue_t queue) {
+    dispatch_async(queue ?: dispatch_get_main_queue(), ^{ notify_post("com.apple.backboardd.rawOrientation"); });
+}
+
+static id vpOrientationAnswer(id motion, SEL selector) {
+    id answer = vpOriginalAnswer(motion, selector);
+    if (vpOrientationOf(answer))
+        return answer;
+    VPhoneHeldOrientation *held = [VPhoneHeldOrientation new];
+    held.answer = answer;
     VPhoneDeviceOrientationSink *sink = vpOrientationSink;
-    @synchronized (sink) { return sink.orientation; }
+    dispatch_queue_t queue;
+    @synchronized (sink) {
+        held.orientation = sink.orientation;
+        queue = sink.queue;
+    }
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        os_log(OS_LOG_DEFAULT, "[vphone-accelerometer] CoreMotion has no orientation: answered with the held one, %ld",
+               (long)held.orientation);
+    });
+    vpOrientationAnnounce(queue);
+    return held;
 }
 
 static void vpOrientationAnswerInstall(void) {
-    Class cls = NSClassFromString(@"CMDeviceOrientation");
-    SEL selector = sel_registerName("orientation");
+    Class cls = NSClassFromString(@"CMDeviceOrientationManager");
+    SEL selector = sel_registerName("deviceOrientationBlocking");
     Method method = class_getInstanceMethod(cls, selector);
     if (vpOriginalAnswer || !method || method_getNumberOfArguments(method) != 2)
         return;
-    // Every orientation fits the low 32 bits, so one hook serves both widths.
     char type[8] = "";
     method_getReturnType(method, type, sizeof(type));
-    if (strlen(type) != 1 || !strchr("iIqQ", type[0]))
+    if (type[0] != '@')
         return;
-    vpOriginalAnswer = (int (*)(id, SEL))method_getImplementation(method);
+    vpOriginalAnswer = (id (*)(id, SEL))method_getImplementation(method);
     class_replaceMethod(cls, selector, (IMP)vpOrientationAnswer, method_getTypeEncoding(method));
 }
 
-static void vpOrientationReport(void) {
+static void vpOrientationInstalledWith(NSString *selector) {
+    vpOrientationInstalled = YES;
+    os_log(OS_LOG_DEFAULT, "[vphone-accelerometer] orientation delivered with %{public}@", selector);
+}
+
+// Says once what a later try still did not find. What it finds after that has a
+// line of its own.
+static void vpOrientationReportMissing(void) {
     static BOOL reported;
     @synchronized (VPhoneDeviceOrientationSink.class) {
-        if (reported)
+        if (reported || (vpOrientationInstalled && vpOriginalAnswer))
             return;
         reported = YES;
-        NSLog(@"[vphone-accelerometer] orientation delivered with: %@",
-              vpOrientationInstalled ? vpOrientationSink.postSelector : @"nothing, no known method in this backboardd");
-        NSLog(@"[vphone-accelerometer] CoreMotion's unknown orientation: %@", vpOriginalAnswer
-              ? @"answered with the held one"
-              : @"not answered, no -[CMDeviceOrientation orientation]; a restart of SpringBoard loses the direction");
+        if (!vpOrientationInstalled)
+            os_log(OS_LOG_DEFAULT, "[vphone-accelerometer] no known method takes an orientation in this backboardd: "
+                                   "a turn is not delivered");
+        if (!vpOriginalAnswer)
+            os_log(OS_LOG_DEFAULT, "[vphone-accelerometer] no -[CMDeviceOrientationManager deviceOrientationBlocking] "
+                                   "to answer: a restart of SpringBoard loses the direction");
     }
 }
 
@@ -193,7 +248,7 @@ void VPhoneOrientationSinkInstall(dispatch_queue_t statusQueue, dispatch_block_t
                     vpOrientationSink.queueIvar = queueName;
                     vpOrientationSink.error = nil;
                 }
-                vpOrientationInstalled = YES;
+                vpOrientationInstalledWith(vpOrientationSink.postSelector);
                 return;
             }
         }
@@ -210,7 +265,7 @@ void VPhoneOrientationSinkInstall(dispatch_queue_t statusQueue, dispatch_block_t
                     vpOrientationSink.queueIvar = nil;
                     vpOrientationSink.error = nil;
                 }
-                vpOrientationInstalled = YES;
+                vpOrientationInstalledWith(vpOrientationSink.postSelector);
                 return;
             }
         }
@@ -225,7 +280,7 @@ void VPhoneOrientationSinkInstall(dispatch_queue_t statusQueue, dispatch_block_t
         vpOrientationSink.queueIvar = queueName;
         vpOriginalServicesMatched = (void (*)(id, SEL, id, id))method_setImplementation(
             match, (IMP)vpOrientationServicesMatched);
-        vpOrientationInstalled = YES;
+        vpOrientationInstalledWith(vpOrientationSink.postSelector);
     }
 }
 
@@ -233,7 +288,7 @@ void VPhoneOrientationSinkRetry(void) {
     if (!vpOrientationSink)
         return;
     VPhoneOrientationSinkInstall(vpOrientationSink.statusQueue, vpOrientationSink.statusChanged);
-    vpOrientationReport();
+    vpOrientationReportMissing();
 }
 
 void VPhoneOrientationSinkPublish(id<VPhoneAccelerometerHIDEvent> event) {

@@ -75,14 +75,16 @@ cause is in backboardd: when SpringBoard asks for orientation events,
 `-[BKOrientationManager setOrientationEventsEnabled:]` posts the sample of a
 CoreMotion that finds no accelerometer, Unknown (0), over the held direction.
 iOS 26.6.2 has the same fault, but its manager has no such method to hook: the
-calls are direct. backboardd's half of the library therefore corrects the answer
-itself. `-[CMDeviceOrientation orientation]`, which every one of these paths
-reads, returns the held direction when CoreMotion says Unknown. A known answer
-stays as it is.
+calls are direct. backboardd's half of the library therefore answers in CoreMotion's
+place. When `-[CMDeviceOrientationManager deviceOrientationBlocking]` returns nil or
+an unknown orientation, backboardd gets the held direction; a known answer stays as
+it is. backboardd announces only a direction that changed, so the library posts
+`com.apple.backboardd.rawOrientation` again after its answer, for a SpringBoard that
+began to listen in between.
 
 | Process | Release has | Hooks |
 | --- | --- | --- |
-| backboardd | `CMDeviceOrientation` with `orientation`, no argument, an integer result | `orientation` |
+| backboardd | `CMDeviceOrientationManager` with `deviceOrientationBlocking`, no argument, an object result | `deviceOrientationBlocking` |
 | SpringBoard | `_backlightIsOn` (`B`) and `_accelerometer` in the manager | setup and backlight callback, as before |
 | SpringBoard | `_devicePoseProvider`, declared with a class that has `_accelerometer` and `accelerometer:didChangeDeviceOrientation:` | none needed |
 | SpringBoard | neither | none |
