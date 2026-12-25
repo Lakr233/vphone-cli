@@ -90,7 +90,10 @@ enum BackendBootArgumentsTests {
             planned: "if_attach_nx=0x3", expected: "if_attach_nx=0x3", expectedShaderCachePath: nil,
         )
         check("nothing needed", disk: local, planned: nil, expected: nil, expectedShaderCachePath: nil)
-        check("DFU", disk: local, isDFU: true, planned: "if_attach_nx=0x3", expected: nil, expectedShaderCachePath: nil)
+        check(
+            "DFU", disk: local, isDFU: true, shaderCachePath: "/tmp/com.apple.paravirtualizedgraphics-1",
+            planned: "if_attach_nx=0x3", expected: nil, expectedShaderCachePath: nil,
+        )
         print("backend boot arguments, refresh rate and shader cache: 4 cases passed")
     }
 

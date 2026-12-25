@@ -22,6 +22,7 @@
 @interface NSObject (GpuTaskTests)
 - (void)createTaskID:(uint32_t)task taskRoot:(uint32_t)root length:(uint64_t)length restoring:(bool)restoring;
 - (nullable NSString *)cachePath;
+- (void)setBinaryVersion:(int)version;
 @end
 
 @interface TestDescriptor : NSObject
@@ -101,6 +102,7 @@ static void test_device_shader_cache(uint8_t *ram) {
     uint32_t *root = (uint32_t *)(void *)(ram + ROOT_PAGE * PAGE);
     root[0] = (uint32_t)(RAM_BASE / PAGE) + TABLE_PAGE;
     root[1] = 1U; /* levels */
+    memset((uint8_t *)root + 0x28, 0x42, 20U);
 
     vphone_pg_bridge_t *pg = vphone_pg_create_ex(ram, RAM_BASE, RAM_PAGES * PAGE, 1206, 2622, 326U, 2U, 60U,
                                                  cacheDir.UTF8String, NULL, NULL);
@@ -111,6 +113,7 @@ static void test_device_shader_cache(uint8_t *ram) {
         printf("GpuTaskTests: device cachePath=%s\n", deviceCache ? deviceCache.UTF8String : "(null)");
         CHECK([deviceCache isEqualToString:resolved]);
     }
+    if ([device respondsToSelector:@selector(setBinaryVersion:)]) [device setBinaryVersion:252];
     [device createTaskID:1U taskRoot:(uint32_t)(RAM_BASE / PAGE) + ROOT_PAGE length:16U * PAGE restoring:false];
 
     Ivar ivar = class_getInstanceVariable(object_getClass(device), "_tasks");
@@ -120,11 +123,17 @@ static void test_device_shader_cache(uint8_t *ram) {
         id remoteTask = tasks[@1];
         CHECK(remoteTask != nil);
         Ivar taskCacheIvar = class_getInstanceVariable(object_getClass(remoteTask), "_cachePath");
+        Ivar cdhashIvar = class_getInstanceVariable(object_getClass(remoteTask), "_usingGuestCDHash");
+        if (cdhashIvar) {
+            bool usingCDHash = *(bool *)((uint8_t *)(__bridge void *)remoteTask + ivar_getOffset(cdhashIvar));
+            CHECK(usingCDHash);
+        }
         if (taskCacheIvar) {
             NSString *taskCache = object_getIvar(remoteTask, taskCacheIvar);
             printf("GpuTaskTests: task cachePath=%s\n", taskCache ? taskCache.UTF8String : "(null)");
-            NSString *expectedPrefix = [resolved stringByAppendingString:@"/task-"];
-            CHECK(taskCache && [taskCache hasPrefix:expectedPrefix]);
+            NSString *expectedTaskDir = [resolved stringByAppendingPathComponent:
+                                         @"task-4242424242424242424242424242424242424242"];
+            CHECK(taskCache && [taskCache isEqualToString:expectedTaskDir]);
             BOOL isDir = NO;
             CHECK([files fileExistsAtPath:taskCache isDirectory:&isDir] && isDir);
         }
