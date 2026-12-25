@@ -1,5 +1,25 @@
 # patch_shared_region_size — widen the arm64 shared region for an iOS 27 userland
 
+> **3.4.6: the cloudOS 26.1 to 26.3 form.** There the compiler gave size and base a
+> register each, so there is no `dup` and one instruction is enough:
+>
+> ```
+> mov  x25, #0x180000000        ; size, becomes mov x25, #0x1c0000000
+> mov  x8,  #0x180000000        ; base
+> b    <common>
+> common: str x8, [sp, #0x70] … ldr x22, [sp, #0x70] ; mov x1, x22 ; mov x2, x25 ; bl
+> ```
+>
+> The two `mov` are equal, so the roles come from the join: the slot that is stored
+> there and passed in `x1` is the base, and the other register, passed in `x2` of the
+> same call, is the size. Without that proof, with the roles the other way round, or
+> with two such blocks the patch refuses. `0x1c0000000` is a run of ones and fits one
+> `mov` (`ARM64Encoder.encodeMovXOnes`). It is tried only where the `dup` form of §7
+> has no hit. Sites: 26.1 `0xfffffe0007c08310`, 26.2 `0xfffffe0007c0fa90`, 26.3
+> `0xfffffe0007c13478`. An iOS 27 guest on these kernels has not been started.
+>
+> cloudOS 27.2 chooses `0x380000000` itself, in `0xfffffe0008df66d0`.
+
 ## 1. Patch Metadata
 
 - Patch ID: `kernel-boot-shared_region_size` (record: one, same ID)
@@ -75,6 +95,14 @@ patched values in `x26` (base) and `x22` (size):
 The `[sp, #0x70]` pair the original `dup`/`str` fills is the
 {`pmap_nesting_start`, `pmap_nesting_size`} pair, later consumed as the
 nesting range — same values as base/size in this kernel.
+
+One other place in the kernel knows the bounds of the region. When a process dies of
+`SIGSEGV` or `SIGBUS`, the exit reason gets `OS_REASON_FLAG_SHAREDREGION_FAULT`, and
+the region may be marked stale, if the address is within `0x180000000` of the base
+(26.1 `0xfffffe0007fd3e54`, 26.4 beta `0xfffffe00091ea8d0`). An address in the added
+GiB is not marked. All kernels up to 26.7 have the same check, and it decides nothing
+else. The map ceilings they compile in leave room for the region top `0x340000000`:
+`0x358000000` and `0x458000000` up to 26.5, `0x458000000` alone on 26.6 and 26.7.
 
 ## 6. Patch Hit Points
 

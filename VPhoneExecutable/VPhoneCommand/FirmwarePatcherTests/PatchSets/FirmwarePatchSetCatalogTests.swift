@@ -1092,6 +1092,46 @@ struct FirmwarePatchSetCatalogTests {
         )
     }
 
+    /// Records, presets and options outlive a patch that another one covers, or
+    /// that is gone. None of its names may make a plan fail.
+    @Test
+    func `A merged or withdrawn patch is still readable`() {
+        let declared = Set(FirmwarePatchSetCatalog.allDeclarations.map(\.identifier))
+        for (old, new) in FirmwarePatchSetCatalog.mergedPatches {
+            #expect(!declared.contains(old), "\(old) is still declared")
+            #expect(declared.contains(new), "\(old) maps to \(new), which nothing declares")
+        }
+        #expect(declared.isDisjoint(with: FirmwarePatchSetCatalog.withdrawnPatches))
+
+        let old = [
+            "kernel-boot-dounmount", "kernel-boot-bsd_init_auth", "kernel-boot-bsd_init_rootvp",
+            "kernel-boot-amfi_execve", "kernel-boot-post_validation_unsigned", "kernel-boot-syscallmask", "kernel-boot-kcall10",
+        ]
+        #expect(FirmwarePatchSetCatalog.currentIdentifiers(old) == [
+            "kernel-boot-bsd_init_rootvp", "kernel-boot-cred_label_update_execve", "kernel-boot-post_validation",
+            "kernel-boot-kcall10",
+        ])
+        // Leaving off one of two that wrote the same must not leave off the other.
+        #expect(FirmwarePatchSetCatalog.currentExcludedIdentifiers(old) == ["kernel-boot-bsd_init_rootvp", "kernel-boot-kcall10"])
+    }
+
+    @Test
+    func `A preset and options that name old patches resolve`() throws {
+        var allowing = FirmwarePatchSetCatalog.standardPreset
+        allowing.selection = .allow(["kernel-boot-dounmount", "kernel-boot-syscallmask", "kernel-boot-bsd_init_auth", "kernel-boot-kcall10"])
+        var blocking = FirmwarePatchSetCatalog.standardPreset
+        blocking.selection = .block(["kernel-boot-dounmount", "kernel-boot-syscallmask", "kernel-boot-bsd_init_auth", "kernel-boot-kcall10"])
+        for (preset, rootvp, kcall) in [(allowing, true, true), (blocking, true, false)] {
+            let pipeline = FirmwarePipeline(
+                vmDirectory: FileManager.default.temporaryDirectory, variant: .jb, verbose: false, preset: preset,
+                blockedPatches: ["kernel-boot-amfi_execve"], allowedPatches: ["kernel-boot-dounmount"],
+            )
+            let plan = try #require(try pipeline.resolvePlan(iOSBase: VPhoneVersion("27.0.1"), cloudOS: VPhoneVersion("26.4")))
+            #expect(plan.isEnabled("kernel-boot-bsd_init_rootvp") == rootvp)
+            #expect(plan.isEnabled("kernel-boot-kcall10") == kcall)
+        }
+    }
+
     @Test
     func `Frida gates retain the measured cloudOS 26.1 syscall filter exception`() throws {
         for cloud in ["26.1", "26.4"] {

@@ -133,13 +133,18 @@ The observation uses the same bounded monitor lifecycle as `display.layout`.
 RunningBoard's live focal assertion and accepts it only when one real app owns
 it. iOS 26.6.2 uses `SuspendableRole-UIFocal`; older systems may use
 `Workspace-ForegroundFocal`. The Home screen's widget renderer can also hold
-`UIFocal`, so the Kit excludes it. Since icli 0.8.5 it also leaves out every
-app tagged hidden (`SBAppTags`), view services SpringBoard hosts in its own
-interface such as the iPad Dock's folder stack, which made the Home screen
-report `com.apple.DocumentManager.DockFolderViewService`; when several apps
-hold the assertion, as with windows side by side in iOS 27, the one with the
-`ForegroundFocal` jetsam priority wins. `apps.foreground` reports the Kit's
-`verified` and `source` values. If no unique focal app can be confirmed,
+`UIFocal`, so the Kit excludes it. Since icli 0.8.5 it also leaves out the
+view services SpringBoard hosts in its own interface, such as the iPad Dock's
+folder stack, which made the Home screen report
+`com.apple.DocumentManager.DockFolderViewService`. They are tagged hidden
+(`SBAppTags`), but so are apps such as Diagnostics. Since icli 1.2.1 such an
+app is named when it is in front: FrontBoard holds an `AfterLife-Subordinate`
+assertion on the hosted processes only (seen on iPadOS 26.4 and 27.0.1, iOS
+27.3.1). When several apps hold the focal assertion, as with windows side by
+side in iOS 27, the one with the `ForegroundFocal` jetsam priority wins. While
+one app replaces another both hold it, so `apps.launch` waits for a verified
+answer (`waitUntilFrontmost`). `apps.foreground` reports the Kit's `verified`
+and `source` values. If no unique focal app can be confirmed,
 a newly started process is reported with `frontmost_verified=false` and a
 warning. A failed start or an already running app without foreground
 confirmation remains an error.

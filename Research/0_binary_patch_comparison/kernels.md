@@ -162,8 +162,10 @@ same on both boot chains, and the existing "last two gates" logic then finds
 anchor is tried first, so a boot chain that still has the size gate resolves
 byte for byte as before: the 26.4 LLB keeps all five records at 0x36A1C,
 0x366F0, 0x36A64, 0x3A608 and 0x3A7C8. The 27.2 LLB gains four
-(0x41D18, 0x41D3C, 0x45C7C, 0x45E58); the `cmp x8, #0x400` NOP has no site
-there because the comparison is gone. This is a pre-existing boot-chain gap,
+(0x41D18, 0x41D3C, 0x45C7C, 0x45E58). *Corrected 2026-12-25:* this said that the
+`cmp x8, #0x400` NOP has no site there because the comparison is gone. It is
+spelled `cmp x8, #0x3ff ; b.hi`, the same bound, at 0x41B70, and is patched since
+3.4.6 (see "Finders that landed wrong or drifted"). This is a pre-existing boot-chain gap,
 not a regression — `minimal` misses the same five and boots anyway, because it
 keeps the sealed snapshot and never asks LLB to accept a modified volume.
 
@@ -204,10 +206,52 @@ and after, all of them the missing `ipsws/` reference fixtures.
 (iPhone17,3, iOS 27.2 24B119 on cloudOS 27.2 24B115, preset `standard`, no
 overrides) reaches the UI with vphoned answering: `device.info` reports
 `ios_version 27.2.0`, `kernel 27.2.0`, screen on and unlocked, 200 apps, no
-panic. The remaining `fw patch` misses on that kernel are
+panic. The remaining `fw patch` misses on that kernel were
 `kernel-cfw-aks_unlock_bag` (self-guards on a kernel that already accepts five
 scalars) and `kernel-cfw-display_promotion` (120 Hz; the guest runs at 60),
-neither boot-essential.
+neither boot-essential; since 3.4.6 the first is in place and the second is found.
+
+## Finders that landed wrong or drifted (2026-12-25, 3.4.6)
+
+An offline audit of the patches on all nine cloudOS kernels (26.1, 26.2, 26.3, 26.4
+beta, 26.4, 26.5, 26.6, 26.7, 27.2) found patches that wrote at a wrong place, wrote one
+instruction too many, or found nothing where there was something. What changed, with the
+sites of the kernels:
+
+| Patch | Fault | Now |
+| --- | --- | --- |
+| `kernel-boot-syscallmask` | The tail branch it redirected belonged to the next function, so it had no effect on any kernel. At its place it panics the guest: Sandbox compares the masks of a process with its profile after each exec. | Withdrawn. [Page](../KernelCustomFirmwarePatches/patch_syscallmask_apply_to_proc.md) with the readers of the masks per kernel. |
+| `kernel-boot-handle_get_dev_by_role` | The third NOP removed the refusal of a lookup outside a volume group, which is about the arguments and not a permission. | Two records (26.4 beta `0xfffffe0008b7da14`, `…da28`; 27.2 `0xfffffe0008b4cf2c`, `…cf40`). The third branch stays (`0xfffffe0008b7dac0`, `0xfffffe0008b4cfd8`). |
+| `kernel-boot-cred_label_update_execve` | `cbz x26` in the cave skipped onto the store, so a NULL flags pointer was written to. | It skips to `mov w0, #0`. |
+| `kernel-cfw-proc_pidinfo` | `.nop_guard_a` removed the `kernproc` fallback of the inlined `current_proc()`. | Only `.nop_guard_b`. |
+| `kernel-boot-dounmount` | Removed `vnode_rele(coveredvp)`: each unmount leaked a use count. | Withdrawn. [Page](../KernelCustomFirmwarePatches/patch_dounmount.md) |
+| `kernel-boot-bsd_init_auth`, `kernel-boot-post_validation_unsigned`, `kernel-boot-amfi_execve` | Wrote what `bsd_init_rootvp`, `post_validation` and `cred_label_update_execve` write, and never had a record. | Merged into those; the old names are still read. |
+| `kernel-cfw-aks_unlock_bag` | Reported missed on kernels that take five scalars. The block was told from its sibling by a register the compiler chose. | The case of selector 12 (`mov w1, #0xc` for the permission check after the arguments). 26.6, 26.7 and 27.2 test for 5 themselves (`cmp w8, #5` at `0xfffffe0007dfda70`, 27.2 `0xfffffe0007ff6970`) and are in place. |
+| `kernel-cfw-display_promotion` | Missed on 27.2, where the three loads use other addressing forms. | Width, height and rate are three loads at d, d+2 and d+4 from one base, whatever the form. 27.2 `0xfffffe0007f67984`. |
+| `llb-boot-rootfs.bhs_0x400` | Missed on 27.2, where the bound is spelled `cmp x8, #0x3ff ; b.hi`. | Both spellings, on the field loaded from `+0x38`. The branch is at 26.1 `0x2ACA0`, 26.2 and 26.3 `0x2AD20`, 26.4 beta `0x366F0`, 26.4, 26.5 and 26.6 `0x367F0`, 26.7 `0x36844`, 27.2 `0x41B74`. It has no effect in a guest and is checked offline only: LLB runs neither in a DFU restore nor in a normal boot, where `vphone-hv` loads the kernel itself. That is true of every `llb-*` patch. |
+| `kernel-boot-shared_region_size` | Missed on 26.1 to 26.3. | The form with a register each for size and base. [Page](../KernelCustomFirmwarePatches/patch_shared_region_size.md) |
+| `kernel-exp-frida_vm_map_delete_immutable_code` | Missed on 27.2 and called it success. | Reads the entry's layout from the kernel. [Page](../KernelCustomFirmwarePatches/patch_vm_map_delete_immutable_code.md) |
+| `kernel-exp-frida_fork_inherit_invalid_code` | Found on the 26.4 beta kernel only. | Found on 26.4 to 27.2. [Page](../KernelCustomFirmwarePatches/patch_fork_inherit_invalid_code.md) |
+| `txm-boot-trustcache_bypass` | With `txm-cfw-executable_remap` its call lies behind the early return of `txm-boot-selector24_bypass`, on every TXM. | Not written there and reported as not needed. With `txm-boot-precheck_admission`, or without the selector 24 bypass, it is written as before. |
+
+The base the finders stand on:
+
+- `findFuncEnd` took the next `pacibsp` for the end of a function. XNU has functions
+  without one. It follows the control flow now: a function ends behind the last
+  instruction its own branches reach that does not fall through.
+- `findPanic` fell back to the third most called function when it could not confirm
+  `_panic`. It now asks for callers that pass a format with `@%s:%d`, for more than half
+  of the callers whose string is known, and has no fallback. `_panic` leads by a wide
+  margin on all nine kernels (26.1: 8258 of 8467 callers; the next function has less than
+  a hundred).
+- The rows of `mac_policy_ops` and `sysent` are checked against the C type that the
+  kernel signs each pointer with (`KernelFunctionPointerType`), before one is written.
+- `kernel-boot-post_validation.cmp_w0_w0` has no site on 27.2: the function there refuses
+  SHA-1 only. The base patch says so and reports no miss.
+
+What had to stay the same did: every other record on the prepared machines, one or more
+per cloudOS, has the offset and bytes of 3.4.4, apart from `kernel-boot-hook_cred_label`,
+which changed on its own (see "Set-uid exec on the cloudOS 27.2 kernel").
 
 ## iOS 27 MobileAsset Cryptex1 FourCCs and VirtIO ANE chunking ABI (`kernel-cfw-image4_cryptex1_vma2`, `kernel-cfw-virtio_ane_chunking`, 2026-12-20, issue #1002)
 

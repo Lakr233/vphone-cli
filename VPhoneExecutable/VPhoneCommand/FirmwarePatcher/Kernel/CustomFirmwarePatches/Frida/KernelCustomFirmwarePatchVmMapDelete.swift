@@ -5,7 +5,8 @@
 // Frida's write-then-flip leaves a permanent CSM mapping at current RW / max RWX;
 // vm_map_delete's immutable-code exception tests current-protection EXECUTE, which
 // is clear, so re-instrumentation fails with KERN_PROTECTION_FAILURE. Retarget the
-// test from current-X (packed [entry,#0x38] bit 9) to max-X (bit 13).
+// test from current-X to max-X. Which bits of which word those are is read from
+// `vm_map_entry_cs_associate` (KernelCustomFirmwarePatchVmMapEntryLayout.swift).
 // Reveal + validation: Research/KernelCustomFirmwarePatches/patch_vm_map_delete_immutable_code.md.
 
 import Foundation
@@ -24,12 +25,8 @@ extension KernelCustomFirmwarePatcher {
     func patchVmMapDeleteImmutableCode() -> Bool {
         log("\n[FRIDA] _vm_map_delete: allow debugger overwrite of RW/max-RWX permanent code")
 
-        let gates = findVmMapDeleteImmutableCodeGates()
-        if gates.isEmpty {
-            // Older kernels predate this compiled CSM/permanent-entry shape.
-            log("  [~] immutable-code current-protection gates not present; skipping")
-            return true
-        }
+        guard let layout = readVmMapEntryLayout() else { return false }
+        let gates = findVmMapDeleteImmutableCodeGates(layout)
         guard gates.count == 2 else {
             log("  [-] expected 2 immutable-code execute gates, found \(gates.count); failing closed")
             return false
@@ -47,14 +44,14 @@ extension KernelCustomFirmwarePatcher {
             guard let bytes = ARM64Encoder.encodeTestBitBranch(
                 nonzero: gate.nonzero,
                 register: gate.register,
-                bit: 13,
+                bit: layout.maxExecute,
                 from: gate.offset,
                 to: gate.target,
             ),
                 let decoded = disasm.disassembleOne(bytes, at: UInt64(gate.offset)),
                 decoded.mnemonic == (gate.nonzero ? "tbnz" : "tbz"),
                 let ops = decoded.detail?.operands, ops.count == 3,
-                ops[1].type == .immediate, ops[1].imm == 13,
+                ops[1].type == .immediate, ops[1].imm == Int64(layout.maxExecute),
                 ops[2].type == .immediate, Int(ops[2].imm) == gate.target
             else {
                 log("  [-] failed to assemble/verify max-X gate at 0x\(String(format: "%X", gate.offset))")
@@ -77,20 +74,20 @@ extension KernelCustomFirmwarePatcher {
 
     // MARK: - Semantic matcher
 
-    private func findVmMapDeleteImmutableCodeGates() -> [VmMapDeleteGate] {
+    private func findVmMapDeleteImmutableCodeGates(_ layout: KernelVmMapEntryLayout) -> [VmMapDeleteGate] {
         var hits: [VmMapDeleteGate] = []
 
         for range in codeRanges {
             var off = range.start
             while off + 4 <= min(range.end, buffer.count) {
                 defer { off += 4 }
-                // Cheap pre-filter: 32-bit `ldr wRt, [xN, #0x38]`.
+                // Cheap pre-filter: 32-bit `ldr wRt, [xN, #<flags word>]`.
                 let word = buffer.readU32(at: off)
                 guard word & 0xFFC0_0000 == 0xB940_0000,
-                      ((word >> 10) & 0xFFF) * 4 == 0x38
+                      ((word >> 10) & 0xFFF) * 4 == UInt32(layout.flagsOffset)
                 else { continue }
 
-                if let gate = matchGate(at: off) {
+                if let gate = matchGate(at: off, layout) {
                     hits.append(gate)
                 }
             }
@@ -100,14 +97,20 @@ extension KernelCustomFirmwarePatcher {
         return hits.filter { seen.insert($0.offset).inserted }
     }
 
-    /// The window rooted at `ldr wF,[entry,#0x38] ; tbz wF,#19` (vme_permanent),
-    /// carrying the inlined developer_mode_state() read and the immutable-code
-    /// current-X test to retarget.
-    private func matchGate(at ldrOff: Int) -> VmMapDeleteGate? {
+    /// The window rooted at `ldr wF,[entry,#word] ; tbz wF,#permanent`
+    /// (vme_permanent), carrying the inlined developer_mode_state() read and the
+    /// immutable-code current-X test to retarget. Another register may be tested
+    /// between the two.
+    private func matchGate(at ldrOff: Int, _ layout: KernelVmMapEntryLayout) -> VmMapDeleteGate? {
+        let execute = Int64(layout.currentExecute)
         let insns = disasm.disassemble(in: buffer.data, at: ldrOff, count: 16)
-        guard insns.count >= 8,
-              let flagsReg = destRegister(insns[0]),
-              bitBranch(insns[1], mnemonic: "tbz", register: flagsReg, bit: 19) != nil
+        guard insns.count >= 8, let flagsReg = destRegister(insns[0]),
+              let permanent = (1 ... 2).first(where: { i in
+                  destRegister(insns[i]) == flagsReg && bitBranchAnyBit(insns[i], mnemonic: "tbz").map {
+                      $0.bit < 32 && layout.associatedBits & 1 << UInt32($0.bit) != 0
+                  } == true
+              }),
+              let permTarget = bitBranchAnyBit(insns[permanent], mnemonic: "tbz")?.target
         else { return nil }
 
         // Require the inlined developer_mode_state() read somewhere in the window:
@@ -117,11 +120,11 @@ extension KernelCustomFirmwarePatcher {
         // Shape A: the current-X test immediately follows a remove-flags argument
         // test and shares its fallback target.
         //   tbz wArg,#b, T
-        //   tbz wF,  #9, T          <- retarget
-        for i in 2 ..< (insns.count - 1) {
+        //   tbz wF,  #currentX, T   <- retarget
+        for i in (permanent + 1) ..< (insns.count - 1) {
             guard let argTarget = bitBranchAnyBit(insns[i], mnemonic: "tbz"),
                   destRegister(insns[i]) != flagsReg,
-                  let exec = bitBranch(insns[i + 1], mnemonic: "tbz", register: flagsReg, bit: 9),
+                  let exec = bitBranch(insns[i + 1], mnemonic: "tbz", register: flagsReg, bit: execute),
                   exec == argTarget.target
             else { continue }
             return VmMapDeleteGate(
@@ -135,12 +138,11 @@ extension KernelCustomFirmwarePatcher {
 
         // Shape B: developer mode is checked first, then the current-X test branches
         // to the same permanent-continuation target as the vme_permanent test.
-        //   tbz wF,#19, P
+        //   tbz wF,#permanent, P
         //   ... developer-mode gate ...
-        //   tbnz wF,#9, P           <- retarget
-        let permTarget = bitBranch(insns[1], mnemonic: "tbz", register: flagsReg, bit: 19)!
-        for i in 3 ..< insns.count {
-            guard let exec = bitBranch(insns[i], mnemonic: "tbnz", register: flagsReg, bit: 9),
+        //   tbnz wF,#currentX, P    <- retarget
+        for i in (permanent + 2) ..< insns.count {
+            guard let exec = bitBranch(insns[i], mnemonic: "tbnz", register: flagsReg, bit: execute),
                   exec == permTarget
             else { continue }
             return VmMapDeleteGate(

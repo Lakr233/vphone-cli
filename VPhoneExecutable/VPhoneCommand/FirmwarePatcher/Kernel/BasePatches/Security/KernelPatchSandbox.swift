@@ -10,8 +10,9 @@
 //      pointer pair that references them. The ops pointer lives at offset +32.
 //   2. Discover the Sandbox kext __text range via __PRELINK_INFO so that
 //      each function pointer can be validated before patching.
-//   3. For each of the 5 hook indices in the mac_policy_ops table, decode the
-//      chained fixup pointer and emit: mov x0,#0; ret.
+//   3. For each of the 5 hook indices in the mac_policy_ops table, check that the
+//      pointer is signed with the hook's C type, then decode the chained fixup
+//      pointer and emit: mov x0,#0; ret.
 //
 // Hook indices (XNU xnu-11215+ mac_policy_ops struct):
 //   file_check_mmap   → index 36
@@ -39,17 +40,24 @@ extension KernelPatcher {
 
         // Each hook carries its own patch-set declaration id: the five hooks
         // belong to different effects (boot vs cfw), so there is no single prefix.
-        let hooks: [(name: String, index: Int, decl: String)] = [
-            ("file_check_mmap", 36, "kernel-cfw-sandbox_file_check_mmap"),
-            ("mount_check_mount", 87, "kernel-boot-sandbox_mount_check_mount"),
-            ("mount_check_remount", 88, "kernel-boot-sandbox_mount_check_remount"),
-            ("mount_check_umount", 91, "kernel-cfw-sandbox_mount_check_umount"),
-            ("vnode_check_rename", 120, "kernel-cfw-sandbox_vnode_check_rename"),
+        let hooks: [(row: KernelPolicyHook, decl: String)] = [
+            (KernelPolicyHook("file_check_mmap", 36, "PPPiiiP"), "kernel-cfw-sandbox_file_check_mmap"),
+            (KernelPolicyHook("mount_check_mount", 87, "PPPPP"), "kernel-boot-sandbox_mount_check_mount"),
+            (KernelPolicyHook("mount_check_remount", 88, "PPPi"), "kernel-boot-sandbox_mount_check_remount"),
+            (KernelPolicyHook("mount_check_umount", 91, "PPP"), "kernel-cfw-sandbox_mount_check_umount"),
+            (KernelPolicyHook("vnode_check_rename", 120, "PPPPPPPPPPP"), "kernel-cfw-sandbox_vnode_check_rename"),
         ]
+
+        // One wrong row means the table has another layout, so no index holds.
+        let misplaced = misplacedPolicyHooks(hooks.map(\.row), table: opsTableOff)
+        guard misplaced.isEmpty else {
+            log("  [-] mac_policy_ops has another layout: \(misplaced.map { "ops[\($0.index)]" }.joined(separator: ", ")) not of the hook's type")
+            return false
+        }
 
         var patchedCount = 0
 
-        for hook in hooks {
+        for (hook, declaration) in hooks {
             let entryOff = opsTableOff + hook.index * 8
             guard entryOff + 8 <= buffer.count else {
                 log("  [-] ops[\(hook.index)] \(hook.name): offset out of bounds")
@@ -75,14 +83,14 @@ extension KernelPatcher {
             emit(
                 funcOff,
                 ARM64.movX0_0,
-                patchID: "\(hook.decl).mov_x0_0",
+                patchID: "\(declaration).mov_x0_0",
                 virtualAddress: va,
                 description: "mov x0,#0 [_hook_\(hook.name)]",
             )
             emit(
                 funcOff + 4,
                 ARM64.ret,
-                patchID: "\(hook.decl).ret",
+                patchID: "\(declaration).ret",
                 virtualAddress: va.map { $0 + 4 },
                 description: "ret [_hook_\(hook.name)]",
             )

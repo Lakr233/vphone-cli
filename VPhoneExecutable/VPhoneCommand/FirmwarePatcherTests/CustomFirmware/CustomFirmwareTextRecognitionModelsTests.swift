@@ -179,6 +179,35 @@ struct CustomFirmwareTextRecognitionModelsTests {
         #expect(!(try #require(try Models.readJournal(system: system))).files.contains(stale))
     }
 
+    @Test func `names the fact when a guest needs no models`() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let (system, _) = try fixture.directories()
+        #expect(try Models.notNeeded(system: system, hasNeuralEngine: false) == nil)
+        #expect(try Models.notNeeded(system: system, hasNeuralEngine: true) == "the guest's device tree has a Neural Engine")
+
+        // CPU models only, then no framework at all.
+        for bundle in [Fixture.detector, Fixture.recognizer] {
+            try FileManager.default.removeItem(at: fixture.framework.appendingPathComponent(bundle))
+        }
+        try fixture.write(Data(), fixture.framework.appendingPathComponent("cr_td_model_v3_eir.mlmodelc.bundle/model.espresso.net"))
+        #expect(try Models.notNeeded(system: system, hasNeuralEngine: false) == "TextRecognition has no E5 models")
+        try FileManager.default.removeItem(at: fixture.framework)
+        #expect(try Models.notNeeded(system: system, hasNeuralEngine: false) == "the guest has no TextRecognition")
+    }
+
+    @Test func `finds a Neural Engine anywhere in a device tree`() throws {
+        typealias Node = FlatDeviceTreeNode
+        func tree(_ properties: [(String, Data)]) -> Data {
+            Node("device-tree", [("model", Data("iPhone17,3\0\0".utf8))], children: [
+                Node("chosen"), Node("arm-io", [], children: [Node("ane", properties)]),
+            ]).serialized
+        }
+        #expect(try DeviceTreePatcher.neuralEngineType(from: tree([("ane-type", Node.uint32(512))])) == Node.uint32(512))
+        #expect(try DeviceTreePatcher.neuralEngineType(from: tree([])) == nil)
+        #expect(throws: (any Error).self) { try DeviceTreePatcher.neuralEngineType(from: Data("not a tree".utf8)) }
+    }
+
     @Test func `reads the weight paths a program names`() throws {
         let mil = Data(#"a("@model_path/weights/weight.bin") b("@model_path/weights/weight.bin") c("@model_path/extra.bin")"#.utf8)
         #expect(try Models.weightPaths(in: mil, model: "m") == ["extra.bin", "weights/weight.bin"])

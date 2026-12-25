@@ -225,14 +225,16 @@
 
 __attribute__((constructor)) static void VPhoneAccelerometerStart(void) {
     if (strcmp(getprogname(), "SpringBoard") == 0) {
-        VPhoneOrientationGateInstall();
+        if (VPhoneSpringBoardOrientationInstall())
+            return;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            VPhoneOrientationGateInstall();
+            if (!VPhoneSpringBoardOrientationInstall())
+                VPhoneSpringBoardOrientationReport();
         });
         return;
     }
-    // Only backboardd creates the HID service; SpringBoard installs the seed
-    // repair above. Starting asynchronously avoids calling the HID server
+    // Only backboardd creates the HID service; SpringBoard installs its own
+    // half above. Starting asynchronously avoids calling the HID server
     // while its daemon is still running image constructors.
     if (strcmp(getprogname(), "backboardd") != 0)
         return;

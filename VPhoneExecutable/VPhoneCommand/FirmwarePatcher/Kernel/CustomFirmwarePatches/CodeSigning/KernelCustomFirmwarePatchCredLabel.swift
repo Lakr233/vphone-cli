@@ -26,9 +26,6 @@ extension KernelCustomFirmwarePatcher {
     private static let relaxCSMask: UInt32 = 0xFFFF_C0FF
     private static let relaxSetMask: UInt32 = 0x0000_000C
 
-    /// The older patch of the shared deny return, which this one covers.
-    static let amfiExecvePatch = "kernel-boot-amfi_execve"
-
     // MARK: - Entry Point
 
     /// C21-v3 split exits + helper bits for _cred_label_update_execve.
@@ -58,7 +55,6 @@ extension KernelCustomFirmwarePatcher {
             denyAlreadyAllowed = buffer.readU32(at: denyOff) == Self.movW0_0_u32
             if denyAlreadyAllowed {
                 log("  [=] deny return at 0x\(String(format: "%X", denyOff)) already MOV W0,#0, skipping deny trampoline")
-                patchesInPlace.insert(Self.amfiExecvePatch)
             }
         } else {
             log("  [-] shared deny return not found")
@@ -133,28 +129,29 @@ extension KernelCustomFirmwarePatcher {
                 patchID: "kernel-boot-cred_label_update_execve.deny_redirect",
                 description: "b deny cave [_cred_label_update_execve C21-v3 exit @ 0x\(String(format: "%X", dOff))]",
             )
-            if gate.isEnabled("kernel-boot-cred_label_update_execve") {
-                patchesInPlace.insert(Self.amfiExecvePatch)
-            }
         }
 
         // 8. Build success shellcode (8 instrs = 32 bytes):
         //   ldr x26, [x29, #imm]      (reload csflags ptr from stack)
-        //   cbz x26, #0x10             (skip if null)
+        //   cbz x26, 1f                (no flags to relax)
         //   ldr w8, [x26]
         //   and w8, w8, #relaxCSMask
         //   orr w8, w8, #relaxSetMask
         //   str w8, [x26]
-        //   mov w0, #0
+        // 1: mov w0, #0
         //   b epilogue
-        guard let successBranchBack = ARM64Encoder.encodeB(from: successCaveOff + 28, to: epilogueOff) else {
+        guard let successBranchBack = ARM64Encoder.encodeB(from: successCaveOff + 28, to: epilogueOff),
+              let skipWithoutFlags = ARM64Encoder.encodeCompareBranch(
+                  nonzero: false, register: 26, from: successCaveOff + 4, to: successCaveOff + 24, width64: true,
+              )
+        else {
             log("  [-] success trampoline → epilogue branch out of range")
             return
         }
 
         var successShellcode = Data()
         successShellcode += csflagsInsn // ldr x26, [x29, #imm]
-        successShellcode += encodeCBZ_X26_skip16() // cbz x26, #0x10 (skip 4 insns)
+        successShellcode += skipWithoutFlags // cbz x26, <mov w0, #0>
         successShellcode += encodeLDR_W8_X26() // ldr w8, [x26]
         successShellcode += encodeAND_W8_W8_mask(Self.relaxCSMask) // and w8, w8, #0xFFFFC0FF
         successShellcode += encodeORR_W8_W8_imm(Self.relaxSetMask) // orr w8, w8, #0xC
@@ -312,18 +309,6 @@ extension KernelCustomFirmwarePatcher {
     }
 
     // MARK: - Instruction Encoders
-
-    /// CBZ X26, #0x10  — skip 4 instructions if x26 == 0
-    private func encodeCBZ_X26_skip16() -> Data {
-        // CBZ encoding: [31]=1 (64-bit), [30:24]=0110100, [23:5]=imm19, [4:0]=Rt
-        // imm19 = offset/4 = 16/4 = 4  → bits [23:5] = 4 << 5 = 0x80
-        // Full: 1_0110100_000000000000000000100_11010 = ?
-        // CBZ X26 = 0xB400_0000 | (imm19 << 5) | 26
-        // imm19 = 4, Rt = 26 (x26)
-        let imm19: UInt32 = 4
-        let insn: UInt32 = 0xB400_0000 | (imm19 << 5) | 26
-        return ARM64.encodeU32(insn)
-    }
 
     /// LDR W8, [X26]
     private func encodeLDR_W8_X26() -> Data {

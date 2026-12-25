@@ -1,5 +1,21 @@
 # JB-25c `patchVmMapDeleteImmutableCode`
 
+> **3.4.6: the entry's layout is read, not assumed.** On cloudOS 27.2 the packed
+> `vm_map_entry` word has the current protection at bit 6 and the maximum at 10, not 9
+> and 13, so the finder below matched nothing there and still returned success. Both
+> bits, and the word's offset, now come from `vm_map_entry_cs_associate`
+> (`readVmMapEntryLayout()` in `KernelCustomFirmwarePatchVmMapEntryLayout.swift`):
+> on refusal it takes execute from both protections with one mask, and the two bits of
+> that mask are the two protections' execute bits, lower one current. A miss is now
+> reported as a miss.
+>
+> | cloudOS | word | execute bits | gates |
+> | --- | --- | --- | --- |
+> | 26.4 beta | `+0x38` | 9, 13 | `0xfffffe0008dc214c`, `0xfffffe0008dc2828` |
+> | 27.2 | `+0x38` | 6, 10 | `0xfffffe0008d9aeb8`, `0xfffffe0008d9b4ac` (mix: `+0x90000`) |
+>
+> The statement below that these bits are "stable across versions" is wrong.
+
 ## Scope
 
 Opt-in Frida Stalker patch. Emitted only under `--frida`

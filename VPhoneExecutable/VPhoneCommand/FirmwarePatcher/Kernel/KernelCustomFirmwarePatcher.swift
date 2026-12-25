@@ -160,12 +160,9 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         }
 
         // Group B
-        patchPostValidationAdditional()
         patchProcSecurityPolicy()
         patchProcPidinfo()
         patchConvertPortToMap()
-        patchBsdInitAuth()
-        patchDounmount()
         patchIoSecureBsdRoot()
         patchLoadDylinker()
         patchMacMount()
@@ -224,13 +221,8 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
 
         // Group C
         patchCredLabelUpdateExecve()
-        // The credential label patch rewrites the same shared deny return.
-        if gate.isEnabled(Self.amfiExecvePatch), !patchesInPlace.contains(Self.amfiExecvePatch) {
-            patchAmfiExecveKillPath()
-        }
         patchHookCredLabelUpdateExecve()
         patchKcall10()
-        patchSyscallmaskApplyToProc()
 
         // iOS-27-only (gated — a 26.x base skips these entirely), and unnecessary or
         // actively harmful on 26.x.

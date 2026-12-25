@@ -246,13 +246,14 @@ struct TXMExecutableRemapTests {
         let patcher = TXMDevPatcher(data: data, verbose: false)
         try patcher.patchExecutableRemap()
         #expect(patcher.patches.map(\.patchID) == [
-            "txm-boot-trustcache_bypass", "txm-cfw-executable_remap.cms", "txm-cfw-executable_remap.adhoc", "txm-cfw-executable_remap.ldid", "txm-cfw-executable_remap.library", "txm-cfw-executable_remap.missing_profile",
+            "txm-cfw-executable_remap.cms", "txm-cfw-executable_remap.adhoc", "txm-cfw-executable_remap.ldid", "txm-cfw-executable_remap.library", "txm-cfw-executable_remap.missing_profile",
         ])
-        #expect(patcher.patches.map(\.fileOffset) == [start + 0x530c, start + 0x42d4, start + 0x591c, start + 0x40d0, start + 0x692c, start + 0x4c78])
+        #expect(patcher.patches.map(\.fileOffset) == [start + 0x42d4, start + 0x591c, start + 0x40d0, start + 0x692c, start + 0x4c78])
+        // The selector 24 bypass returns in front of the hash flags call.
+        #expect(patcher.patchesNotNeeded.keys.sorted() == ["txm-boot-trustcache_bypass"])
         let count = try patcher.apply()
-        #expect(count == 6)
+        #expect(count == 5)
         var expected = data
-        expected.replaceSubrange(start + 0x530c ..< start + 0x5310, with: ARM64.movX0_0)
         expected.replaceSubrange(start + 0x42d4 ..< start + 0x42d8, with: ARM64.nop)
         expected.replaceSubrange(start + 0x591c ..< start + 0x5920, with: ARM64.nop)
         expected.replaceSubrange(start + 0x40d0 ..< start + 0x40d4, with: try #require(ARM64Encoder.encodeCompareBranch(
@@ -308,12 +309,12 @@ struct TXMExecutableRemapTests {
         let patcher = TXMDevPatcher(data: data, verbose: false)
         try patcher.patchExecutableRemap()
         #expect(patcher.patches.map(\.patchID) == [
-            "txm-boot-trustcache_bypass", "txm-cfw-executable_remap.cms", "txm-cfw-executable_remap.adhoc", "txm-cfw-executable_remap.ldid", "txm-cfw-executable_remap.library", "txm-cfw-executable_remap.missing_profile",
+            "txm-cfw-executable_remap.cms", "txm-cfw-executable_remap.adhoc", "txm-cfw-executable_remap.ldid", "txm-cfw-executable_remap.library", "txm-cfw-executable_remap.missing_profile",
         ])
-        #expect(patcher.patches.map(\.fileOffset) == [start + 0x5270, start + 0x4238, start + 0x5864, start + 0x4038, start + 0x68e0, start + 0x4be4])
-        #expect(try patcher.apply() == 6)
+        #expect(patcher.patches.map(\.fileOffset) == [start + 0x4238, start + 0x5864, start + 0x4038, start + 0x68e0, start + 0x4be4])
+        #expect(patcher.patchesNotNeeded.keys.sorted() == ["txm-boot-trustcache_bypass"])
+        #expect(try patcher.apply() == 5)
         var expected = data
-        expected.replaceSubrange(start + 0x5270 ..< start + 0x5274, with: ARM64.movX0_0)
         expected.replaceSubrange(start + 0x4238 ..< start + 0x423c, with: ARM64.nop)
         expected.replaceSubrange(start + 0x5864 ..< start + 0x5868, with: ARM64.nop)
         expected.replaceSubrange(start + 0x4038 ..< start + 0x403c, with: try #require(ARM64Encoder.encodeCompareBranch(

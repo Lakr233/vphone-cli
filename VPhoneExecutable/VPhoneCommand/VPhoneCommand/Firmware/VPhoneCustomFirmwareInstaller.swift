@@ -272,7 +272,9 @@ struct VPhoneCustomFirmwareInstaller {
             recordGuestReceipt(live: [], notApplicable: [], in: bundleDirectory, owner: invokingUser.map { ($0.uid, $0.gid) })
             return
         }
-        let plan = resolveGuestSelection(rawPlan, in: bundleDirectory)
+        let device = configuredGuestDevice(in: bundleDirectory)
+            ?? guestDevice(of: mode == .full ? try? restoreTree(in: bundleDirectory, path: bundlePath, owner: callerUID) : nil)
+        let plan = resolveGuestSelection(rawPlan, in: bundleDirectory, device: device)
         // What was live in the guest before this run, so a now-off patch this run
         // cannot revert (no backup, no undo record) stays honestly recorded.
         // The receipt's `Guest` part is the truth when it was recorded; without
@@ -306,16 +308,6 @@ struct VPhoneCustomFirmwareInstaller {
         let restore = mode == .full
             ? try restoreTree(in: bundleDirectory, path: bundlePath, owner: callerUID)
             : nil
-        let device = configuredGuestDevice(in: bundleDirectory) ?? guestDevice(of: restore)
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.visionOSNonfatalServices), device.family != .vision {
-            throw ValidationError("Headless service panic policies are available only for visionOS research guests.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.visionOSSkipBuddy), device.family != .vision {
-            throw ValidationError("The headset onboarding preference requires a visionOS guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.visionOSEnvironments), device.family != .vision {
-            throw ValidationError("The native environment feature flag requires a visionOS guest.")
-        }
         do {
             try FirmwareGuestPatchResolution.requireBluetoothTransportSelection(
                 enabled: effectiveEnabled, isIPhone: device.family == .iPhone,
@@ -323,15 +315,10 @@ struct VPhoneCustomFirmwareInstaller {
         } catch {
             throw ValidationError("\(error)")
         }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.visionOSFramePacing), device.family != .vision {
-            throw ValidationError("The V201 frame pacing correction requires a visionOS guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.visionOSMigrationProgress), device.family != .vision {
-            throw ValidationError("Windowless migration progress requires a visionOS guest.")
-        }
-        if !effectiveEnabled.isDisjoint(with: [FirmwareGuestSystemPatchSet.visionOSVirtualProduct, FirmwareGuestSystemPatchSet.visionOSLegacyUXM, FirmwareGuestSystemPatchSet.visionOSUXMIPC] + Array(FirmwareGuestSystemPatchSet.visionOSDisplayIPCPatches)),
-           device.family != .vision {
-            throw ValidationError("The virtual display product, legacy UXM and native IPC experiments require a visionOS research guest.")
+        // Only a patch someone allowed by name is still here for another kind of
+        // device.
+        if let refusal = FirmwareGuestPatchResolution.refusal(enabled: effectiveEnabled, for: device) {
+            throw ValidationError(refusal)
         }
         let missingHMDIPC = FirmwareGuestPatchResolution.missingVisionOSDisplayIPCDependencies(enabled: effectiveEnabled)
         guard missingHMDIPC.isEmpty else {
@@ -342,72 +329,6 @@ struct VPhoneCustomFirmwareInstaller {
                                                FirmwareGuestSystemPatchSet.arm64eX1LaunchdBootstrap,
                                                "system-launchd-boot-jetsam_panic_guard_bypass"]) {
             throw ValidationError("The native visionOS UXM IPC adapter requires stock UXM flags and an otherwise unmodified launchd.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.tvLegacySetup), device.family != .appleTV {
-            throw ValidationError("The TV setup compatibility patch is supported only for an Apple TV guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.tvSetupDisplayLookup), device.family != .appleTV {
-            throw ValidationError("The TV setup display-connection patch is supported only for an Apple TV guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.tvLocalActivation), device.family != .appleTV {
-            throw ValidationError("The TV local-activation patch is supported only for an Apple TV guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.tvSetupFocus), device.family != .appleTV {
-            throw ValidationError("The TV setup focus adapter is supported only for an Apple TV guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewProfileLookup), device.family != .homeView {
-            throw ValidationError("HomeView guest-profile keybag access requires a HomeView guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestDisplayPatchSet.homeViewSwapEnd), device.family != .homeView {
-            throw ValidationError("The HomeView framebuffer layout requires a HomeView guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewCampoDisplay), device.family != .homeView {
-            throw ValidationError("The Siri AI display adapter requires a HomeView guest.")
-        }
-        if !effectiveEnabled.isDisjoint(with: [FirmwareGuestSystemPatchSet.homeViewNetwork, FirmwareGuestSystemPatchSet.homeViewWidgetFallback, FirmwareGuestSystemPatchSet.homeViewHomeGesture]),
-           device.family != .homeView {
-            throw ValidationError("BreadBoard adapters require a HomeView guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewDisplayLookups), device.family != .homeView {
-            throw ValidationError("BreadBoard display access is supported only for a HomeView guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewSetupBypass), device.family != .homeView {
-            throw ValidationError("The HomeView setup bypass is supported only for a HomeView guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homeViewEnvironmentService), device.family != .homeView {
-            throw ValidationError("The HomeView environment simulation service requires a HomeView guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodTopCap), device.family != .homePod {
-            throw ValidationError("The HomePod top-cap patch is supported only for a HomePod guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodSetupBypass), device.family != .homePod {
-            throw ValidationError("The HomePod setup-completion patch is supported only for a HomePod guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodAirPlayVM), device.family != .homePod {
-            throw ValidationError("The HomePod AirPlay patch is supported only for a HomePod guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodAudioProduct), device.family != .homePod {
-            throw ValidationError("The HomePod audio-product patch is supported only for a HomePod guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodWelcome), device.family != .homePod {
-            throw ValidationError("The HomePod welcome patch is supported only for a HomePod guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodSiriSpeech), device.family != .homePod {
-            throw ValidationError("The HomePod Siri-speech patch is supported only for a HomePod guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodAdHocInstall), device.family != .homePod {
-            throw ValidationError("The HomePod local app signature patch is supported only for a HomePod guest.")
-        }
-        if !effectiveEnabled.isDisjoint(with: [FirmwareGuestSystemPatchSet.homePodCryptexStaging, FirmwareGuestSystemPatchSet.homePodCryptexClass]),
-           !Self.takesStagedDeveloperImage(device)
-        {
-            throw ValidationError("The developer image patches are supported only for a HomePod, Apple TV 4K or Vision Pro guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodSoundGlow), device.family != .homePod {
-            throw ValidationError("The HomePod Sound Glow patch is supported only for a HomePod guest.")
-        }
-        if effectiveEnabled.contains(FirmwareGuestSystemPatchSet.homePodOTAUserland), device.family != .homePod {
-            throw ValidationError("The HomePod OTA userland patch is supported only for a HomePod guest.")
         }
         let missingGLESDependencies = FirmwareGuestPatchResolution.missingGLESPrimitiveRestartDependencies(enabled: effectiveEnabled)
         guard missingGLESDependencies.isEmpty else {
@@ -510,6 +431,11 @@ struct VPhoneCustomFirmwareInstaller {
             homePodDisplay = try PropertyListSerialization.data(fromPropertyList: properties, format: .binary, options: 0)
         } else {
             homePodDisplay = nil
+        }
+        // The board tree the guest's own tree is made from; no patch adds an engine to it.
+        let hasNeuralEngine = {
+            guard let tree = try Self.firmwareOriginalsDeviceTreeStatic(in: bundleDirectory, guestDevice: device) else { return false }
+            return try DeviceTreePatcher.neuralEngineType(from: tree.directory.readData(tree.path)) != nil
         }
 
         // Work on an APFS clone of Disk.img in the private folder, then rename
@@ -676,6 +602,7 @@ struct VPhoneCustomFirmwareInstaller {
         var liveGuest = Set<String>()
         var notApplicableGuest = Set<String>()
         var guestMissReasons: [String: String] = [:]
+        var guestFailures = Set<String>()
         // Patches no known change exists for, by facts their finder read.
         var guestLeftOut: [String: FirmwarePatchLeftOut] = [:]
         if nativeHomeView { notApplicableGuest.insert(tvOTA) }
@@ -747,10 +674,12 @@ struct VPhoneCustomFirmwareInstaller {
                     owner: callerUID,
                     otaUserland: otaUserland,
                     homePodDisplay: homePodDisplay,
+                    hasNeuralEngine: hasNeuralEngine,
                     plan: plan,
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
                     missReasons: &guestMissReasons,
+                    failed: &guestFailures,
                     leftOut: &guestLeftOut,
                     kernelPatches: receiptKernel,
                     environmentOnly: false,
@@ -775,10 +704,12 @@ struct VPhoneCustomFirmwareInstaller {
                     owner: nil,
                     otaUserland: otaUserland,
                     homePodDisplay: homePodDisplay,
+                    hasNeuralEngine: hasNeuralEngine,
                     plan: plan,
                     priorGuest: priorGuest,
                     notApplicable: &notApplicableGuest,
                     missReasons: &guestMissReasons,
+                    failed: &guestFailures,
                     leftOut: &guestLeftOut,
                     kernelPatches: receiptKernel,
                     environmentOnly: true,
@@ -851,6 +782,7 @@ struct VPhoneCustomFirmwareInstaller {
         }
         let guestMisses = FirmwareGuestPatchResolution.missedPatches(
             enabled: expectedGuest, live: liveGuest, notApplicable: notApplicableGuest, reasons: guestMissReasons,
+            failed: guestFailures,
             leftOut: guestLeftOut,
         )
         let guestFirmware = FirmwarePatchMiss.firmware(iOS: plan?.iOSBaseVersion, cloudOS: plan?.cloudOSVersion)
@@ -858,8 +790,11 @@ struct VPhoneCustomFirmwareInstaller {
             print(miss.line(firmware: guestFirmware))
         }
         // Before the clone replaces the VM's disk, so the guest stays as it was.
+        // One that is still live keeps the guest booting and does not end the run.
         do {
-            try FirmwarePatchMiss.requireBootEssentials(guestMisses, firmware: guestFirmware)
+            try FirmwarePatchMiss.requireBootEssentials(
+                guestMisses.filter { !liveGuest.contains($0.identifier) }, firmware: guestFirmware,
+            )
         } catch where !cloned {
             throw ValidationError("\(error). This volume has no APFS clones, so the disk image was changed in place: restore the VM.")
         }
@@ -1466,7 +1401,8 @@ struct VPhoneCustomFirmwareInstaller {
         if Self.restoredCustomisedSystem(recordedPlan) {
             throw Self.restoreImageRefusal(.prebootUpdate)
         }
-        let guestPlan = resolveGuestSelection(recordedPlan, in: bundleDirectory)
+        let guestDevice = configuredGuestDevice(in: bundleDirectory) ?? .default
+        let guestPlan = resolveGuestSelection(recordedPlan, in: bundleDirectory, device: guestDevice)
         let receipt = (try? bundleDirectory.readData(VPhonePatchPresetStore.receiptFileName))
             .flatMap { try? VPhoneVirtualMachinePatchReceipt.decode($0) }
         let priorGuest = receipt?.parts[VPhoneVirtualMachinePatchReceipt.guestPart].map { Set($0.patches) } ?? []
@@ -1505,7 +1441,6 @@ struct VPhoneCustomFirmwareInstaller {
             throw ValidationError("Offline Preboot firmware upgrade does not run external patch sets.")
         }
 
-        let guestDevice = configuredGuestDevice(in: bundleDirectory) ?? .default
         let boardDeviceTree = components.contains(.deviceTree)
             ? try stageBoardDeviceTree(in: bundleDirectory, work: work, device: guestDevice)
             : nil
@@ -2291,10 +2226,12 @@ struct VPhoneCustomFirmwareInstaller {
         owner: uid_t?,
         otaUserland: VPhoneConfinedDirectory?,
         homePodDisplay: Data?,
+        hasNeuralEngine: () throws -> Bool,
         plan: VPhoneVirtualMachinePatchPlan?,
         priorGuest: Set<String>,
         notApplicable: inout Set<String>,
         missReasons: inout [String: String],
+        failed: inout Set<String>,
         leftOut: inout [String: FirmwarePatchLeftOut],
         kernelPatches: Set<String>?,
         environmentOnly: Bool,
@@ -2305,7 +2242,10 @@ struct VPhoneCustomFirmwareInstaller {
         var live = Set<String>()
         // Each patch whose step failed, with the reason.
         var failures: [String: String] = [:]
-        defer { missReasons.merge(failures) { first, _ in first } }
+        defer {
+            missReasons.merge(failures) { first, _ in first }
+            failed.formUnion(failures.keys)
+        }
         var skippedGLES = Set<String>()
         var preservedGLES = Set<String>()
         let nativeX1 = CustomFirmwareArm64eX1.hostSupportsNativeExecution()
@@ -3060,7 +3000,12 @@ struct VPhoneCustomFirmwareInstaller {
         let textRecognition = FirmwareGuestSystemPatchSet.textRecognitionANE
         var textRecognitionModels = false
         isolate([textRecognition]) {
-            if plan?.isEnabled(textRecognition) == true {
+            if plan?.isEnabled(textRecognition) == true,
+               let fact = try CustomFirmwareTextRecognitionModels.notNeeded(system: system, hasNeuralEngine: hasNeuralEngine())
+            {
+                notApplicable.insert(textRecognition)
+                print("  [*] Not needed: \(textRecognition) (\(fact))")
+            } else if plan?.isEnabled(textRecognition) == true {
                 try installTextRecognitionModels(system: system)
                 textRecognitionModels = true
             } else if try CustomFirmwareTextRecognitionModels.uninstall(system: system) {
@@ -3910,63 +3855,75 @@ struct VPhoneCustomFirmwareInstaller {
             let path = String(FirmwareGuestSystemPatchSet.homeViewLibrary.dropFirst())
             let policy = String(FirmwareGuestSystemPatchSet.homeViewPolicy.dropFirst())
             var features = Set(shellFeatures.filter { isHomeView && plan?.isEnabled($0) == true })
+            func leaveOut(_ missed: Set<String>, _ error: any Error) {
+                for feature in missed.sorted() {
+                    failures[feature] = FirmwarePatchMiss.reason(for: error)
+                    print("  [!] \(feature): \(error)")
+                }
+                features.subtract(missed)
+            }
+            var widgetFlag = priorGuest.contains(widgets)
             if !features.isEmpty {
-                let chunks = try DyldSharedCacheChunkSet(directory: URL(fileURLWithPath: dsc))
-                for feature in features.sorted() {
-                    do {
-                        try CustomFirmwareHomeViewShell.require(feature, in: chunks)
-                    } catch {
-                        failures[feature] = FirmwarePatchMiss.reason(for: error)
-                        print("  [!] \(feature): \(error)")
-                        features.remove(feature)
+                do {
+                    let chunks = try DyldSharedCacheChunkSet(directory: URL(fileURLWithPath: dsc))
+                    for (feature, error) in try CustomFirmwareHomeViewShell.unsupported(features, in: chunks).sorted(by: { $0.key < $1.key }) {
+                        leaveOut([feature], error)
                     }
+                } catch {
+                    leaveOut(features, error)
                 }
                 if features.contains(widgets) {
                     do {
                         try patchCopy(of: CustomFirmwareTVSetup.homeViewPath, in: system, work: work,
                                       verb: "patch-tv-setup", arguments: ["--homeview-widgets"], backupSafe: true)
+                        widgetFlag = true
                     } catch {
-                        failures[widgets] = FirmwarePatchMiss.reason(for: error)
-                        print("  [!] \(widgets): \(error)")
-                        features.remove(widgets)
+                        leaveOut([widgets], error)
                     }
                 }
             }
-            if !features.contains(widgets), priorGuest.contains(widgets) {
-                try revertCopy(of: CustomFirmwareTVSetup.homeViewPath, in: system)
-            }
-            if display || !features.isEmpty {
-                if !features.isEmpty {
+            // Recomposes the shared executable from its original on every selection change.
+            let composed = try CustomFirmwareHomeViewShell.compose(features) { library in
+                guard display || !library.isEmpty else {
+                    let prior = priorGuest.intersection(selections)
+                    guard !prior.isEmpty || !features.isEmpty else { return }
+                    if try revertMachO(system: system, work: work, path: executable, bundle: bundle, preserveEntitlements: true) {
+                        print("  [+] \(shell): restored BreadBoard from backup")
+                    } else if !prior.isEmpty {
+                        live.formUnion(prior)
+                        throw ValidationError("BreadBoard has no executable backup; cannot restore its original entitlements.")
+                    }
+                    return
+                }
+                if !library.isEmpty {
                     let payload = try VPhoneGuestBinaries.resolve("libvphonehomeview.dylib")
                     try system.replaceFile(path, fromFileAt: payload, mode: 0o755, owner: Self.guestOwner)
                     _ = try system.directory("usr/share/vphone", create: true, mode: 0o755)
                     let flags = try PropertyListSerialization.data(fromPropertyList: [
-                        "WiredNetwork": features.contains(network),
-                        "WidgetFallback": features.contains(widgets),
-                        "HomeGesture": features.contains(gesture),
+                        "WiredNetwork": library.contains(network),
+                        "WidgetFallback": library.contains(widgets),
+                        "HomeGesture": library.contains(gesture),
                     ], format: .binary, options: 0)
                     try system.writeFile(policy, contents: flags, mode: 0o644, owner: Self.guestOwner)
                 }
-                // Recompose the shared executable from its original on every selection change.
                 if try patchMachLookups(system: system, work: work, target: executable,
                                         services: display ? CustomFirmwareMachLookupExceptions.homeViewServices : [],
-                                        backupSafe: priorGuest.isDisjoint(with: selections), installLibrary: !features.isEmpty) {
+                                        backupSafe: priorGuest.isDisjoint(with: selections), installLibrary: !library.isEmpty) {
                     try sealGuestBundle(system: system, bundle: bundle, preserveEntitlements: true)
                     if display { live.insert(shell) }
-                    live.formUnion(features)
+                    live.formUnion(library)
                 } else {
                     recordOwnLookups(shell, "BreadBoard")
                 }
-            } else if !priorGuest.isDisjoint(with: selections) {
-                guard try revertMachO(system: system, work: work, path: executable, bundle: bundle, preserveEntitlements: true) else {
-                    live.formUnion(priorGuest.intersection(selections))
-                    throw ValidationError("BreadBoard has no executable backup; cannot restore its original entitlements.")
-                }
-                print("  [+] \(shell): restored BreadBoard from backup")
             }
-            if features.isEmpty, !priorGuest.isDisjoint(with: shellFeatures) {
+            if let failure = composed.failure { leaveOut(features, failure) }
+            // The program does not load the library any more.
+            if isHomeView || !priorGuest.isDisjoint(with: shellFeatures), features.isEmpty {
                 try system.removeItem(path)
                 try system.removeItem(policy)
+            }
+            if widgetFlag, !features.contains(widgets) {
+                try revertCopy(of: CustomFirmwareTVSetup.homeViewPath, in: system)
             }
         }
 
@@ -4490,19 +4447,33 @@ struct VPhoneCustomFirmwareInstaller {
     /// external set, so it cannot re-resolve such a selection and must not guess.
     /// A legacy full install can supply nil. Environment updates require a
     /// readable plan before resolving the current selection.
+    ///
+    /// A patch only another kind of device has a use for is left out, unless
+    /// someone allowed it by name: the caller refuses that one.
     private func resolveGuestSelection(
         _ plan: VPhoneVirtualMachinePatchPlan?,
         in bundleDirectory: VPhoneConfinedDirectory,
+        device: VPhoneGuestDevice,
     ) -> VPhoneVirtualMachinePatchPlan? {
         guard var plan else { return nil }
         let selection = (try? bundleDirectory.readData(VPhonePatchPresetStore.selectionFileName))
             .flatMap { try? PropertyListDecoder().decode(VPhoneVirtualMachinePatchSelection.self, from: $0) }
             ?? VPhoneVirtualMachinePatchSelection()
+        let preset = VPhonePatchPresetStore.preset(
+            named: plan.presetIdentifier,
+            vmCopy: try? bundleDirectory.readData(VPhonePatchPresetStore.vmPresetFileName),
+        )
+        func withoutOtherDevices(_ enabled: Set<String>) -> Set<String> {
+            let other = FirmwareGuestPatchResolution.patchesForAnotherDevice(
+                enabled: enabled, device: device, preset: preset, allowed: Set(selection.allowedPatches),
+            )
+            if !other.isEmpty {
+                print("[=] not needed, for another kind of device: \(other.sorted().joined(separator: ", "))")
+            }
+            return enabled.subtracting(other)
+        }
         guard
-            let preset = VPhonePatchPresetStore.preset(
-                named: plan.presetIdentifier,
-                vmCopy: try? bundleDirectory.readData(VPhonePatchPresetStore.vmPresetFileName),
-            ),
+            let preset,
             let selected = FirmwareGuestPatchResolution.effectiveEnabled(
                 preset: preset,
                 planEnabled: Set(plan.enabledPatches),
@@ -4513,9 +4484,10 @@ struct VPhoneCustomFirmwareInstaller {
             )
         else {
             print("[!] Preset \(plan.presetIdentifier) does not resolve from bundled sets; applying the plan as recorded")
+            plan.enabledPatches = withoutOtherDevices(Set(plan.enabledPatches)).sorted()
             return plan
         }
-        let effective = selected.subtracting(plan.notApplicablePatches)
+        let effective = withoutOtherDevices(selected.subtracting(plan.notApplicablePatches))
         let planEnabled = Set(plan.enabledPatches)
         for added in effective.subtracting(planEnabled).sorted() {
             print("[*] \(added): on in the current selection, newer than this VM's patch plan")
@@ -6460,7 +6432,6 @@ struct VPhoneCustomFirmwareInstaller {
         let added = services.isEmpty
             ? 0 : try CustomFirmwareMachLookupExceptions.merge(at: entitlements, services: services).added
         if added == 0, !installLibrary, !hasBackup, backupSafe { return false }
-        try backupEntitlementTarget(target, in: system, backupSafe: backupSafe)
         if installLibrary {
             var data = try Data(contentsOf: staged)
             try CustomFirmwareInjectDylib.prepareHomeViewHeader(&data)
@@ -6470,6 +6441,7 @@ struct VPhoneCustomFirmwareInstaller {
             }
             try data.write(to: staged)
         }
+        try backupEntitlementTarget(target, in: system, backupSafe: backupSafe)
         try VPhoneSigner.sign(fileAt: staged, options: .init(entitlements: Data(contentsOf: entitlements), style: .appleAdHoc))
         try system.replaceFile(target, fromFileAt: staged, mode: 0o755, owner: Self.guestOwner)
         return true

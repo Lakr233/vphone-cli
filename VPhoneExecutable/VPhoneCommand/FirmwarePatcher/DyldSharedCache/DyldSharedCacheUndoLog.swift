@@ -561,10 +561,18 @@ public extension DyldSharedCacheUndoLog {
     /// misplaced. They now convert the structure and record that `add` together
     /// with the two instructions after it. A record of the size move alone is
     /// the resize for older releases, which has not changed.
+    ///
+    /// The text recognition patch first removed the Neural Engine existence test
+    /// inside the modern engine predicate, a record holding that `tbz`. The
+    /// answer still depended on a device tree property no guest has.
     static let outdatedImplementations: [String: @Sendable (Record) -> Bool] = [
         "dyld-boot-iomfb_force_kern": { $0.original.count == 4 },
         "dyld-boot-iomfb_swapend": isSwapInputPointer,
         FirmwareGuestDisplayPatchSet.homeViewSwapEnd: isSwapInputPointer,
+        FirmwareGuestSystemPatchSet.textRecognitionANE: { record in
+            record.original.count == 4
+                && ARM64Disassembler().disassembleOne(record.original, at: record.vma)?.mnemonic == "tbz"
+        },
     ]
 
     @Sendable private static func isSwapInputPointer(_ record: Record) -> Bool {
