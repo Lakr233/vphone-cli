@@ -145,15 +145,24 @@ static NSInteger heldOrientation;
 - (void)setupDefaultPipelineForArbiter:(id)arbiter { setups++; }
 @end
 
-// Setup takes a number here, not an object.
-@interface TestOtherSignatureManager : NSObject {
+// The provider's orientation is an object here, not a number.
+@interface TestOtherPoseProvider : NSObject {
   @public
-    SBFDevicePoseProvider *_devicePoseProvider;
+    TestAccelerometer *_accelerometer;
+}
+@end
+@implementation TestOtherPoseProvider
+- (void)accelerometer:(id)accelerometer didChangeDeviceOrientation:(id)changed {}
+@end
+
+@interface TestOtherSignatureManager : NSObject <TestManager> {
+  @public
+    TestOtherPoseProvider *_devicePoseProvider;
     NSUInteger setups;
 }
 @end
 @implementation TestOtherSignatureManager
-- (void)setupDefaultPipelineForArbiter:(NSInteger)arbiter { setups += (NSUInteger)arbiter; }
+- (void)setupDefaultPipelineForArbiter:(id)arbiter { setups++; }
 @end
 
 // MARK: - Cases
@@ -224,55 +233,18 @@ static void testMissingMethodIsNotCalled(void) {
     assert(pipeline->setups == 1);
 }
 
-static void testPoseSeed(void) {
+// backboardd's half serves this generation; the hooks of the other one must
+// not be put on it.
+static void testPoseProviderNeedsNoHooks(void) {
     TestPoseManager *pipeline = manager(TestPoseManager.class);
+    Method setup = class_getInstanceMethod(object_getClass(pipeline), @selector(setupDefaultPipelineForArbiter:));
+    const IMP before = method_getImplementation(setup);
     heldOrientation = 4;
-    assert(VPhoneSpringBoardOrientationInstall());
-    [pipeline setupDefaultPipelineForArbiter:nil];
-    assert(pipeline->setups == 1 && pipeline->_devicePoseProvider->deliveries == 0);
-    runMainQueue();
-    assert(pipeline->_devicePoseProvider->orientation == 4 && pipeline->_devicePoseProvider->deliveries == 1);
-}
-
-static void testPoseInstalledTwice(void) {
-    TestPoseManager *pipeline = manager(TestPoseManager.class);
-    heldOrientation = 2;
     assert(VPhoneSpringBoardOrientationInstall() && VPhoneSpringBoardOrientationInstall());
+    assert(method_getImplementation(setup) == before);
     [pipeline setupDefaultPipelineForArbiter:nil];
     runMainQueue();
-    assert(pipeline->setups == 1 && pipeline->_devicePoseProvider->deliveries == 1);
-}
-
-static void testPoseWithoutAnswer(void) {
-    TestPoseManager *pipeline = manager(TestPoseManager.class);
-    assert(VPhoneSpringBoardOrientationInstall());
-    for (NSNumber *held in @[@0, @5, @-1]) {
-        heldOrientation = held.integerValue;
-        [pipeline setupDefaultPipelineForArbiter:nil];
-        runMainQueue();
-        assert(pipeline->_devicePoseProvider->deliveries == 0);
-    }
-}
-
-// A foldable takes its orientation from CoreMotion's pose and leaves the
-// accelerometer's events off.
-static void testFoldablePoseIsLeftAlone(void) {
-    TestPoseManager *pipeline = manager(TestPoseManager.class);
-    pipeline->_devicePoseProvider->_accelerometer.orientationEventsEnabled = NO;
-    heldOrientation = 4;
-    assert(VPhoneSpringBoardOrientationInstall());
-    [pipeline setupDefaultPipelineForArbiter:nil];
-    runMainQueue();
-    assert(pipeline->_devicePoseProvider->deliveries == 0);
-}
-
-static void testPoseManagerWithoutProvider(void) {
-    TestPoseManager *pipeline = manager(TestPoseManager.class);
-    pipeline->_devicePoseProvider = nil;
-    assert(VPhoneSpringBoardOrientationInstall());
-    [pipeline setupDefaultPipelineForArbiter:nil];
-    runMainQueue();
-    assert(pipeline->setups == 1);
+    assert(pipeline->setups == 1 && pipeline->_devicePoseProvider->deliveries == 0);
 }
 
 static void testUnknownGenerationIsLeftAlone(void) {
@@ -289,8 +261,8 @@ static void testUnknownGenerationIsLeftAlone(void) {
 static void testOtherSignatureIsLeftAlone(void) {
     TestOtherSignatureManager *pipeline = manager(TestOtherSignatureManager.class);
     assert(!VPhoneSpringBoardOrientationInstall());
-    [pipeline setupDefaultPipelineForArbiter:7];
-    assert(pipeline->setups == 7);
+    [pipeline setupDefaultPipelineForArbiter:nil];
+    assert(pipeline->setups == 1);
 }
 
 static void testNoSpringBoard(void) {
@@ -306,11 +278,7 @@ static const struct {
     {"wake delivers the held orientation", testWakeDeliversTheHeldOrientation},
     {"gate installed twice", testGateInstalledTwice},
     {"missing method is not called", testMissingMethodIsNotCalled},
-    {"pose seed", testPoseSeed},
-    {"pose installed twice", testPoseInstalledTwice},
-    {"pose without an answer", testPoseWithoutAnswer},
-    {"foldable's pose is left alone", testFoldablePoseIsLeftAlone},
-    {"pose manager without a provider", testPoseManagerWithoutProvider},
+    {"pose provider needs no hooks", testPoseProviderNeedsNoHooks},
     {"unknown generation is left alone", testUnknownGenerationIsLeftAlone},
     {"other signature is left alone", testOtherSignatureIsLeftAlone},
     {"no SpringBoard", testNoSpringBoard},

@@ -10,17 +10,16 @@
 // to listen again.
 //
 // Pose provider: the manager reads the pose of its `_devicePoseProvider`, which
-// listens from its creation on, whatever the backlight does, and the manager
-// reads the pose again when the backlight comes on. Only the pose it starts
-// with is unknown, until the device first turns.
+// listens from its creation on, whatever the backlight does. It needs nothing
+// here: backboardd delivers the orientation when the provider begins to listen
+// (VPhoneOrientationSink.m).
 //
-// On a real device the next gravity sample hides both gaps. A virtual one holds
-// still.
+// On a real device the next gravity sample hides the gaps of the first. A
+// virtual one holds still.
 
 static NSString *const vpManagerName = @"SBTraitsEmbeddedDisplayPipelineManager";
 
 static void (*vpOriginalSetupGate)(id, SEL, id);
-static void (*vpOriginalSetupPose)(id, SEL, id);
 static void (*vpOriginalAccelerometerChanged)(id, SEL, id, NSInteger);
 static void (*vpOriginalBacklightWillAnimateFloat)(id, SEL, id, float, NSInteger);
 static void (*vpOriginalBacklightWillAnimateDouble)(id, SEL, id, double, NSInteger);
@@ -203,35 +202,13 @@ static BOOL vpInstallWake(Class cls) {
            vpReplace(cls, name, (IMP)vpBacklightWillAnimateDouble, (IMP *)&vpOriginalBacklightWillAnimateDouble);
 }
 
-// MARK: - Pose provider
-
-static void vpSetupPose(id manager, SEL selector, id arbiter) {
-    vpOriginalSetupPose(manager, selector, arbiter);
-    Ivar ivar = vpIvar(object_getClass(manager), "_devicePoseProvider", '@');
-    id provider = ivar ? object_getIvar(manager, ivar) : nil;
-    if (!provider)
-        return;
-    // After SpringBoard has finished with the pipeline it is setting up.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        // A foldable's provider that has the hinge and the pose from CoreMotion
-        // leaves the accelerometer's orientation events off: not ours to add.
-        Ivar own = vpIvar(object_getClass(provider), "_accelerometer", '@');
-        id accelerometer = own ? object_getIvar(provider, own) : nil;
-        if (vpHasMethod(object_getClass(accelerometer), "orientationEventsEnabled", "B") &&
-            ((BOOL (*)(id, SEL))objc_msgSend)(accelerometer, sel_registerName("orientationEventsEnabled")))
-            vpDeliverOrientation(provider);
-    });
-}
-
-static BOOL vpInstallPose(Class cls) {
-    Class provider = vpIvarClass(vpIvar(cls, "_devicePoseProvider", '@'));
-    return vpIvar(provider, "_accelerometer", '@') &&
-           vpHasMethod(provider, "accelerometer:didChangeDeviceOrientation:", "v@q") &&
-           vpHasMethod(cls, "setupDefaultPipelineForArbiter:", "v@") &&
-           vpReplace(cls, "setupDefaultPipelineForArbiter:", (IMP)vpSetupPose, (IMP *)&vpOriginalSetupPose);
-}
-
 // MARK: - Installation
+
+static BOOL vpReadsPoseProvider(Class cls) {
+    Class provider = vpIvarClass(vpIvar(cls, "_devicePoseProvider", '@'));
+    return !vpIvar(cls, "_backlightIsOn", 'B') && vpIvar(provider, "_accelerometer", '@') &&
+           vpHasMethod(provider, "accelerometer:didChangeDeviceOrientation:", "v@q");
+}
 
 static BOOL vpHasGate(void) {
     return vpOriginalSetupGate || vpOriginalAccelerometerChanged;
@@ -243,15 +220,19 @@ static BOOL vpHasWake(void) {
 
 BOOL VPhoneSpringBoardOrientationInstall(void) {
     Class cls = NSClassFromString(vpManagerName);
-    if (vpOriginalSetupPose || (!vpHasGate() && !vpHasWake() && !vpIvar(cls, "_backlightIsOn", 'B') && vpInstallPose(cls)))
+    if (vpReadsPoseProvider(cls)) {
+        NSLog(@"[vphone-accelerometer] SpringBoard reads a pose provider: no hooks needed");
         return YES;
+    }
     const BOOL gate = vpHasGate() || vpInstallGate(cls);
     const BOOL wake = vpHasWake() || vpInstallWake(cls);
+    if (gate && wake)
+        NSLog(@"[vphone-accelerometer] SpringBoard orientation hooks installed: backlight gate");
     return gate && wake;
 }
 
 void VPhoneSpringBoardOrientationReport(void) {
-    if (vpOriginalSetupPose || (vpHasGate() && vpHasWake()))
+    if (vpHasGate() && vpHasWake())
         return;
     Class cls = NSClassFromString(vpManagerName);
     NSString *missing = !cls ? @"the class is missing"

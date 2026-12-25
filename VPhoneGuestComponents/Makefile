@@ -570,6 +570,14 @@ test-springboard-orientation:
 		Accelerometer/VPhoneSpringBoardOrientation.m -framework Foundation
 	@$(OUT)/SpringBoardOrientationTests
 
+.PHONY: test-orientation-sink
+test-orientation-sink:
+	@mkdir -p $(OUT)
+	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -IAccelerometer \
+		-o $(OUT)/OrientationSinkTests Tests/OrientationSinkTests.m \
+		Accelerometer/VPhoneOrientationSink.m -framework Foundation
+	@$(OUT)/OrientationSinkTests
+
 # What every process is told about the Duo's render displays, and what the Mac
 # is shown of the external one.
 .PHONY: test-external-display
@@ -833,7 +841,7 @@ test-raw-motion:
 	@$(OUT)/raw-motion-scope/System/Library/CoreServices/SpringBoard.app/SpringBoard
 
 # With the other library on backboardd's HID services, so CI runs them together.
-test-gyroscope: test-accelerometer test-springboard-orientation
+test-gyroscope: test-accelerometer test-springboard-orientation test-orientation-sink
 	@mkdir -p $(OUT)
 	xcrun --sdk macosx clang -fobjc-arc -Wall -Wextra -Werror -IGyroscope \
 		-o $(OUT)/GyroscopeTests Tests/GyroscopeTests.m -framework Foundation
