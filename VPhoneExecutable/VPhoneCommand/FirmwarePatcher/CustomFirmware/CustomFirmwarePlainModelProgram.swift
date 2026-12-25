@@ -34,6 +34,10 @@ struct CustomFirmwarePlainModelProgram {
         guard let text = String(data: source, encoding: .utf8) else { throw refusal("its program is not text") }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var blobs = BlobFile(packed: packed, path: weightsPath)
+        // Nothing else may read the file: its offsets are not those of the new one.
+        if let index = lines.firstIndex(where: { $0.contains("BLOBFILE(") && !$0.contains(Self.packedConstant) }) {
+            throw refusal("line \(index + 1) reads weights that are not packed")
+        }
 
         for index in lines.indices where lines[index].contains(Self.packedConstant) {
             guard let statement = Statement(lines[index]), statement.operation == Self.packedConstant,
@@ -72,7 +76,7 @@ struct CustomFirmwarePlainModelProgram {
         var integers: Set<String> = []
         for (index, line) in lines.enumerated() {
             guard let statement = Statement(line) else {
-                guard !line.contains("constexpr_"), !line.contains("BLOBFILE(") else { throw refusal("line \(index + 1) has weights in a form that is not known") }
+                guard !line.contains("constexpr_") else { throw refusal("line \(index + 1) has weights in a form that is not known") }
                 continue
             }
             if statement.isInteger { integers.insert(statement.name) }
@@ -80,11 +84,6 @@ struct CustomFirmwarePlainModelProgram {
                 || !statement.isInteger && !statement.arguments.contains(where: { integers.contains($0.value) })
             else { throw refusal("\(statement.operation) in line \(index + 1) works on 8-bit integers") }
             guard !statement.operation.hasPrefix("constexpr_") else { throw refusal("line \(index + 1) has weights in a form that is not known") }
-            // Only the constants written above read the new weights file.
-            let blobReferences = line.components(separatedBy: "BLOBFILE(").count - 1
-            guard blobReferences == 0 || blobReferences == 1 && line.contains("BLOBFILE(path = string(\"@model_path/\(weightsPath)\"), offset = uint64(") else {
-                throw refusal("line \(index + 1) reads weights that are not packed")
-            }
         }
         program = Data(lines.joined(separator: "\n").utf8)
         weights = blobs.finished()
@@ -235,7 +234,8 @@ private struct BlobFile {
             throw Fault(reason: "weights of \(tensor.shapeText) are larger than what holds them")
         }
         if isText {
-            let numbers = tensor.content.split { "[], ".contains($0) }.map { Double($0) }
+            // The compiler reads an fp16 constant as fp16, whatever its decimals say.
+            let numbers = tensor.content.split { "[], ".contains($0) }.map { tensor.element == "fp16" ? Float16($0).map(Double.init) : Double($0) }
             guard numbers.count == count, !numbers.contains(nil) else { throw Fault(reason: "a constant does not have \(count) numbers") }
             return numbers.compactMap { $0 }
         }

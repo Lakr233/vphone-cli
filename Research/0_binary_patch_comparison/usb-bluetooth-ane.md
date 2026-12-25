@@ -135,6 +135,23 @@ iOS 27.3.1 does not go through VisionCore. Its `E5RTProgramLibrary` calls the
 E5RT compiler for the folder it is given, whatever its name, and compiles the
 host's program as it is.
 
+**The compile options of iOS 27.** Read in the shared caches of 27.0.1 (24A446),
+27.2 (24B119) and 27.3.1 (24C101). The options are a set of devices and the flag
+`fullyANEResident`; a caller of the loader takes them from a function that does
+nothing but store the two:
+
+| Maker | Stores | 27.0.1 and 27.2 | 27.3.1 |
+| --- | --- | --- | --- |
+| `init()` | no device, resident | the text detector | no caller |
+| `pureANE` | Neural Engine, resident | the recognizers | the text detector and the recognizers |
+| `pureCPU` | CPU, not resident | not there | no caller |
+
+One function hands them to E5RT, and it is the same code in all three releases.
+Without a device it does not set the list, which leaves E5RT's own. Otherwise it
+passes on the devices it knows (1, 2 and 4), and adds device 1 when the flag is
+clear. That is the device for what the Neural Engine cannot run, the CPU, and
+the one that `pureCPU` names in 27.3.1.
+
 **Change.** Parts under one identifier, because none works alone. Part 4 is
 only for a framework that opens its models through VisionCore, part 5 has a form
 for each of the two loaders:
@@ -144,15 +161,21 @@ for each of the two loaders:
    `useE5Detector` calls (iOS 27, Swift) or continues in (iOS 26,
    Objective-C). It is accepted when it returns the byte that its own block
    stores from a comparison of `MGGetSInt64Answer`'s result.
-2. `pureANE` continues in `pureCPU`: its first instruction becomes a branch.
-   Both are accepted when all they do is store one device and the residency
-   flag, and the devices differ. The framework also has
+2. The options that the callers of the model loader take become the CPU's.
+   With a `pureCPU`, the first instruction of the maker becomes a branch to it.
+   Without one (27.0.1, 27.2), the first four instructions of `pureANE` and of
+   `init()` become what `pureCPU` consists of: `mov w9, #1; str x9, [x8];
+   strb wzr, [x8, #8]; ret`. The number of the CPU is not a constant of the
+   patch: it follows from the function above, whose code is walked for each
+   device with the flag set and clear, and a `pureCPU` has to name the same. A
+   maker is accepted when all it does is store the options in the table, and
+   every caller of the loader has to take its options from one of the two. The
+   detector's `init()` is changed as well because the CPU alone is what both
+   models have been shown to work with in a guest. The framework also has
    `pureANEWithVMCPUFallback`, which gives the `pureCPU` values in a virtual
    machine; it decides by `kern.hv_vmm_present`, a name vphone's own
-   concealment patch can change, so it is not used. Everything that asks for
-   `pureANE` (the detector and the E5 recognizers) gets options a guest can
-   compile. A framework without these getters is accepted when its options are
-   a plain new object of the default class.
+   concealment patch can change, so it is not used. A framework without these
+   options is accepted when it uses a plain new object of the default class.
 3. A caller of the predicate that also names Espresso's Neural Engine asks
    `deviceHasAppleNeuralEngine` instead, which stays false in a guest. Today
    this is `-[CRTableStructureRecognizer getEncoderEngine:]`, which would
@@ -206,9 +229,11 @@ an engine that is not there.
 
 **Refused, and reported as a miss.** No or more than one `useE5Detector`,
 predicate or block; a predicate that does not return its block's answer; compile
-options that are neither of the two known shapes; a predicate or `pureANE` that
-nothing in TextRecognition calls, which would again be a patch without effect; a
-host model that is missing, of another version or in an unknown form.
+options that are neither of the two known shapes, or that a caller of the loader
+takes from another place; no single device that is the CPU; a predicate or an
+option maker that nothing in TextRecognition calls, which would again be a patch
+without effect; a host model that is missing, of another version or in an unknown
+form.
 
 **Left out, and counted as a miss.** The install asks the finder first. When the
 detector cannot open a model source, because VisionCore accepts neither the
@@ -285,6 +310,9 @@ iOS 27.3.1 was checked again with this version. The finder wrote the same three
 sites, the guest got the five folders in the shipped form, and the values of the
 table above were reached again: 20 lines of Settings in 1.1 s. In the first
 minute after a start the same call took up to 2.7 s.
+
+**iOS 27.0.1 and 27.2.** A guest gets the options of the 27.3.1 guest above. No
+guest of these releases has been checked yet.
 
 **Cost.** The added folder holds 11.2 MB in a 26.6.2 guest, 10.9 MB of it plain
 weights; the packed weights of the host have 5.6 MB. An environment update took
