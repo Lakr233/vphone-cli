@@ -114,7 +114,7 @@ the kernel being patched with the same code, and `KernelGuestNeeds` compares the
 | `kernel-boot-iouc_sandbox_gate`, else `kernel-cfw-paravirt_user_clients` | the guest sends the wider frame. This is a stand-in: which denial kept that generation's display black was never found |
 | `kernel-cfw-virtio_ane_chunking` | the guest sends the wider frame, and the kernel has the driver. Also a stand-in: the request size is in no device kernel |
 | `kernel-boot-arm64e_x1` | the device has an ARM64E_X1 userland |
-| `kernel-boot-x1_exception_port` | the kernel enforces the rule (mode 3). It has no such rule on 26.1 to 26.3 and only counts violations on 26.4 beta to 26.7 |
+| `kernel-boot-x1_exception_port` | the kernel refuses the port. 26.1 to 26.3 always do, 27.2 because its rule is enforced (mode 3). 26.4 beta to 26.7 only count violations, and the patch is reported as not needed |
 | `kernel-cfw-aks_unlock_bag`, `kernel-boot-cssc_emulation`, `kernel-boot-exec_security_policy_kill`, the Frida patches, `kernel-cfw-paravirt_gpu_task3` | the site is there. A kernel that has the change itself is reported as in place |
 
 **Where the guest's kernel comes from.** `fw patch` reads the kernelcache that the

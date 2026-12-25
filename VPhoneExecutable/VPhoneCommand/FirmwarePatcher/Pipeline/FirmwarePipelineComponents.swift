@@ -258,7 +258,7 @@ extension FirmwarePipeline {
             if FileManager.default.fileExists(atPath: manifestURL.path) {
                 let ramdiskPath = try Self.manifestComponentPath("RestoreRamDisk", in: restoreDir)
                 let trustCachePath = try Self.manifestComponentPath("RestoreTrustCache", in: restoreDir)
-                let sealContext = RestoreRamDiskSealPatchContext()
+                let sealContext = try RestoreRamDiskSealPatchContext(imageHashType: RestoreRamDiskSealPatcher.systemVolumeHashType(in: restoreDir))
                 components.append(ComponentDescriptor(
                     name: VPhoneFirmwareComponent.restoreRamDisk.rawValue,
                     inRestoreDir: true,

@@ -13,13 +13,36 @@ struct RestoreRamDiskSealPatcherTests {
         #expect(try RestoreRamDiskSealPatcher.systemVolumeHashType(in: root) == hashType)
     }
 
+    /// An unknown type is no reason to stop before the restore tool was looked at.
     @Test
-    func `unknown SystemVolume hash type fails closed`() throws {
-        let root = try rootHashFixture(hashType: 0x107)
+    func `an unknown hash type of the SystemVolume is left to the tool`() throws {
+        let root = try rootHashFixture(hashType: 0x107, digestLength: 48)
         defer { try? FileManager.default.removeItem(at: root) }
-        #expect(throws: PatcherError.self) {
-            _ = try RestoreRamDiskSealPatcher.systemVolumeHashType(in: root)
+        #expect(try RestoreRamDiskSealPatcher.systemVolumeHashType(in: root) == 0x107)
+        let iOSBase = VPhoneVersion("27.3"), cloudOS = VPhoneVersion("27.2")
+        let pipeline = FirmwarePipeline(
+            vmDirectory: root, variant: .jb, verbose: false, preset: FirmwarePatchSetCatalog.standardPreset,
+        )
+        let plan = try #require(try pipeline.resolvePlan(iOSBase: iOSBase, cloudOS: cloudOS))
+        try pipeline.resolveFirmwareApplicability(restoreDir: root, iOSBase: iOSBase, cloudOS: cloudOS, plan: plan)
+        #expect(!pipeline.notApplicablePatches.contains(RestoreRamDiskSealPatcher.patchIdentifier))
+    }
+
+    @Test(arguments: [
+        (0, 0x106, nil), (0, 0x107, nil), (0x106, 0x106, nil), (0x107, 0x107, nil), (1, 0x106, 0x106),
+    ] as [(UInt32, UInt32, UInt32?)])
+    func `the tool changes only when it seals with another hash`(tool: UInt32, image: UInt32, new: UInt32?) throws {
+        #expect(try RestoreRamDiskSealPatcher.newHashType(tool: tool, image: image) == new)
+    }
+
+    /// The volume would fail its root hash authentication, so the run ends and names both.
+    @Test(arguments: [(1, 0x107), (0x106, 0x107)] as [(UInt32, UInt32)])
+    func `a hash the tool is not known to make ends the run`(tool: UInt32, image: UInt32) throws {
+        let error = #expect(throws: PatcherError.self) {
+            _ = try RestoreRamDiskSealPatcher.newHashType(tool: tool, image: image)
         }
+        let text = "\(try #require(error))"
+        #expect(text.contains("0x107") && text.contains("0x\(String(tool, radix: 16))"))
     }
 
     @Test
@@ -144,7 +167,7 @@ struct RestoreRamDiskSealPatcherTests {
     @Test
     func `a tool that uses the hash itself leaves the trust cache as it is`() throws {
         let cache = Data(repeating: 0x5A, count: 64)
-        let context = RestoreRamDiskSealPatchContext()
+        let context = RestoreRamDiskSealPatchContext(imageHashType: RestoreRamDiskSealPatcher.sha3_256_4KType)
         #expect(throws: (any Error).self) {
             _ = try RestoreTrustCacheSealPatcher(data: cache, context: context, verbose: false).findAll()
         }

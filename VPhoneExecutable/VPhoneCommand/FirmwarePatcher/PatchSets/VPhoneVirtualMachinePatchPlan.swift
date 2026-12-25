@@ -98,7 +98,7 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
 
     /// A release that recorded no `GuestKernel` chose kernel patches by the version of
     /// the guest. Which generation of userland the guest has shows in the patches it
-    /// chose.
+    /// chose. When their owner switched these off, only the recorded version is left.
     private mutating func readChoicesByVersion() {
         let selected = selectedPatches
         let iOSBase = VPhoneVersion(iOSBaseVersion), cloudOS = VPhoneVersion(cloudOSVersion)
@@ -110,6 +110,8 @@ public struct VPhoneVirtualMachinePatchPlan: Codable, Sendable, Hashable {
         ]) {
             guestKernel = .beforeIOS27
             guestKernel?.isPlainARM64 = selected.contains(FirmwareKernelCustomFirmwarePatchSet.tvTPROPagers)
+        } else if let iOSBase {
+            guestKernel = iOSBase.major < 27 ? .beforeIOS27 : .iOS27
         }
         // It was left out before iOS 27, where no guest has an ARM64E_X1 userland. Now
         // the device decides, and says the same about these guests.

@@ -156,14 +156,30 @@ struct FirmwarePipelineGuestKernelTests {
         #expect(read.guestKernel?.frameSize == KernelUserlandInterface.beforeIOS27.frameSize)
     }
 
-    /// `minimal` patched no kernel for these guests, so nothing shows in its plan.
-    @Test func `an older plan without such a patch says nothing`() throws {
-        #expect(try older(chosen: ["kernel-boot-bsd_init_rootvp"], iOSBase: "26.6.2").guestKernel == nil)
+    /// `minimal` chose none of these patches, and an owner may have switched them off.
+    @Test(arguments: [("26.6.2", .beforeIOS27), ("27.2", .iOS27), (nil, nil)] as [(String?, KernelUserlandInterface?)])
+    func `an older plan without such a patch is read by its version`(iOSBase: String?, expected: KernelUserlandInterface?) throws {
+        #expect(try older(chosen: ["kernel-boot-bsd_init_rootvp"], iOSBase: iOSBase).guestKernel == expected)
     }
 
-    private func older(chosen: [String], iOSBase: String) throws -> VPhoneVirtualMachinePatchPlan {
-        var plan = try plan(iOSBase: iOSBase, cloudOS: "26.4", guest: nil)
+    /// The whole selection of an iOS 26 guest less the one patch that says so.
+    @Test func `an owner who switched the user client patch off can update the kernel`() throws {
+        let chosen = try plan(iOSBase: "26.6.2", cloudOS: "26.4", guest: nil).enabledPatches
+            .filter { !["kernel-boot-iouc_sandbox_gate", "kernel-boot-di2", "kernel-boot-iomfb_swapend",
+                        FirmwarePatchSetCatalog.paravirtUserClientsPatch, FirmwareKernelCustomFirmwarePatchSet.tvTPROPagers].contains($0) }
+        try withTree { folder, _ in
+            try PropertyListEncoder().encode(older(chosen: chosen, iOSBase: "26.6.2"))
+                .write(to: folder.appendingPathComponent(VPhoneVirtualMachinePatchPlan.fileName))
+            let pipeline = pipeline(folder)
+            try pipeline.resolveGuestKernel(restoreDir: nil, device: .iPhone17_3)
+            #expect(try pipeline.requiredGuestKernel() == .beforeIOS27)
+        }
+    }
+
+    private func older(chosen: [String], iOSBase: String?) throws -> VPhoneVirtualMachinePatchPlan {
+        var plan = try plan(iOSBase: iOSBase ?? "26.4", cloudOS: "26.4", guest: nil)
         plan.enabledPatches = chosen
+        plan.iOSBaseVersion = iOSBase
         return try PropertyListDecoder().decode(VPhoneVirtualMachinePatchPlan.self, from: PropertyListEncoder().encode(plan))
     }
 }

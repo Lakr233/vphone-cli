@@ -10,8 +10,14 @@ import VPhonePatchKit
 final class RestoreRamDiskSealPatchContext {
     var originalCDHash: Data?
     var patchedCDHash: Data?
+    /// The hash type of the image the tool seals.
+    let imageHashType: UInt32
     /// The tool seals such an image with its own hash, so neither file changes.
     var isInPlace = false
+
+    init(imageHashType: UInt32) {
+        self.imageHashType = imageHashType
+    }
 }
 
 // MARK: - Restore Ramdisk
@@ -24,7 +30,8 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher, PatchOutcomeReporting {
     /// No default: the tool takes the type from the image's digest database.
     static let typeOfImage: UInt32 = 0
 
-    /// isys payload: hash type at +8, digest length at +12.
+    /// isys payload: hash type at +8, digest length at +12. A type this release does not
+    /// know is returned as it is: ``newHashType(tool:image:)`` decides.
     static func systemVolumeHashType(in restoreDir: URL) throws -> UInt32 {
         let path = try FirmwarePipeline.manifestComponentPath("SystemVolume", in: restoreDir)
         let url = restoreDir.appending(path: path)
@@ -34,15 +41,26 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher, PatchOutcomeReporting {
         }
         let hashType = payload.loadLE(UInt32.self, at: 8)
         let digestLength = payload.loadLE(UInt32.self, at: 12)
-        guard digestLength == 32,
-              hashType == sha256Type || hashType == sha3_256_4KType
-        else {
+        guard digestLength == 32 || ![sha256Type, sha3_256_4KType].contains(hashType) else {
             throw PatcherError.invalidFormat(
-                "SystemVolume root hash has unsupported hash type 0x\(String(hashType, radix: 16)) "
-                    + "or digest length \(digestLength)",
+                "SystemVolume root hash of type 0x\(String(hashType, radix: 16)) has digest length \(digestLength)",
             )
         }
         return hashType
+    }
+
+    /// The hash type the tool needs for `image`, or nil when it seals with that type
+    /// itself. A volume sealed with another hash than its image names fails its root hash
+    /// authentication and does not boot, so a type that is not known to fit ends the run.
+    static func newHashType(tool: UInt32, image: UInt32) throws -> UInt32? {
+        if tool == typeOfImage || tool == image { return nil }
+        guard tool == sha256Type, image == sha3_256_4KType else {
+            throw PatcherError.patchVerificationFailed(
+                "the root hash of the system volume has type 0x\(String(image, radix: 16)), "
+                    + "and the restore tool of this cloudOS seals with type 0x\(String(tool, radix: 16))",
+            )
+        }
+        return image
     }
 
     let component = VPhoneFirmwareComponent.restoreRamDisk.rawValue
@@ -96,21 +114,15 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher, PatchOutcomeReporting {
         var binary = try Data(contentsOf: executable, options: .mappedIfSafe)
         let fieldOffset = try Self.locateHashTypeField(in: binary)
         let oldValue = binary.loadLE(UInt32.self, at: fieldOffset)
-        if oldValue == Self.sha3_256_4KType || oldValue == Self.typeOfImage {
+        guard let newValue = try Self.newHashType(tool: oldValue, image: context.imageHashType) else {
             context.isInPlace = true
             patchesInPlace.insert(Self.patchIdentifier)
             records = []
             return []
         }
-        guard oldValue == Self.sha256Type else {
-            throw PatcherError.patchVerificationFailed(
-                "apfs_sealvolume hash type at 0x\(String(fieldOffset, radix: 16)) is "
-                    + "0x\(String(oldValue, radix: 16)), expected sha256 (1)",
-            )
-        }
 
         let originalCDHash = try Self.primaryCDHash(of: binary)
-        let replacement = Self.littleEndian(Self.sha3_256_4KType)
+        let replacement = Self.littleEndian(newValue)
         binary.replaceSubrange(fieldOffset ..< fieldOffset + 4, with: replacement)
         let rehashes = try CustomFirmwareMachOCodeSignature.reattest(
             &binary,
