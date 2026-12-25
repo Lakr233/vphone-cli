@@ -45,10 +45,10 @@
 // `b` to that target is this patch's own output and is left alone, so a re-run
 // writes nothing.
 //
-// The command numbers come from the cloudOS 26.4 (23E5207q) driver, the only
-// cloudOS release that carries the `vphone600ap` identity a guest boots from
-// (`Documents/en/firmware/compatibility.md`). A driver laid out differently fails to
-// resolve and is refused unchanged.
+// The numbers name the commands the driver and the host's ParavirtualizedGraphics
+// task agree on; the drivers of cloudOS 26.4 (23E5207q) and 27.2 (24B115) send
+// the same ones. A driver laid out differently fails to resolve and is refused
+// unchanged; `CustomFirmwareParavirtGPUDriver` tells whether it still needs this.
 
 import Foundation
 import VPhonePatchKit
@@ -161,7 +161,7 @@ public enum CustomFirmwareParavirtGPUIndexOffset {
         let setups = offsets(of: setup(size: site.compactSize, command: site.compactCommand), in: data, range: text)
         guard setups.count == 1, let setupOffset = setups.first else {
             throw PatcherError.patchSiteNotFound(
-                "\(site.method) — expected one compact command 0x\(hex(site.compactCommand)) setup in __text, found \(setups.count); this is not the cloudOS 26.4 (23E5207q) driver",
+                "\(site.method) — expected one compact command 0x\(hex(site.compactCommand)) setup in __text, found \(setups.count)",
             )
         }
         let branchOffset = setupOffset - 4
@@ -187,7 +187,7 @@ public enum CustomFirmwareParavirtGPUIndexOffset {
         guard text.contains(target), target + full.count <= text.upperBound,
               data[target ..< target + full.count] == full
         else {
-            throw PatcherError.patchVerificationFailed(
+            throw PatcherError.patchSiteNotFound(
                 "\(site.method) — the branch at 0x\(hex(branchOffset)) does not lead to the full command 0x\(hex(site.fullCommand))",
             )
         }

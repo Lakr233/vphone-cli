@@ -691,7 +691,7 @@ struct VPhoneCustomFirmwarePatchParavirtGPUIndexOffsetCommand: ParsableCommand {
         commandName: "patch-paravirt-gpu-index-offset",
         abstract: "Send every indexed draw from the paravirtual GPU driver with 64-bit offsets",
         discussion: """
-        The cloudOS 26.4 AppleParavirtGPUMetalIOGPUFamily picks a compact
+        AppleParavirtGPUMetalIOGPUFamily picks a compact
         drawIndexedPrimitives command when indexBufferOffset fits in 16 bits,
         then stores the index buffer's heap offset plus indexBufferOffset in
         that 16-bit field. An index buffer 64 KiB or more into an MTLHeap is
@@ -725,7 +725,7 @@ struct VPhoneCustomFirmwarePatchParavirtGPUPrimitiveRestartCommand: ParsableComm
         abstract: "Stop the paravirtual GPU driver sending the primitive restart override",
         discussion: """
         OpenGL ES calls setPrimitiveRestartEnabled:index: with the restart
-        index itself, 0xffffffff. The cloudOS 26.4 driver sends it as command
+        index itself, 0xffffffff. The driver sends it as command
         0x91, and the host checks the index against maxViewportCount, throws,
         and fails the command buffer. The serialiser method's pacibsp becomes
         ret, so the command is never sent and Metal's own restart behaviour
@@ -754,7 +754,7 @@ struct VPhoneCustomFirmwarePatchParavirtGPUCompilerCacheCommand: ParsableCommand
         commandName: "patch-paravirt-gpu-compiler-cache",
         abstract: "Version the paravirtual GPU shader cache with its compiler plugin",
         discussion: """
-        The cloudOS 26.4 driver hashes a fixed compiler identity into its shader-cache
+        The driver hashes a fixed compiler identity into its shader-cache
         namespace. Replace its two eight-byte identity inputs with a SHA-256-derived
         identity of the compiler plugin that will be loaded in the guest. A plugin
         update then recompiles shaders without deleting existing caches.
