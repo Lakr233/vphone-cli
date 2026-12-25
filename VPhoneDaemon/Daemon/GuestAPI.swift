@@ -386,31 +386,15 @@ enum GuestAPI {
         }
     }
 
-    static let schemeApprovalDomain = "com.apple.launchservices.schemeapproval"
-    static let schemeApprovalPrefix = "/private/var/root/Library/Caches/vphoned-->"
-
-    /// Open `url`, working around iOS's "Open in app?" alert for third-party
-    /// apps, which blocks the open until someone answers it. Without a
-    /// `bundleID` this is a plain open. With one, an Apple-exempt app or an
-    /// already approved scheme opens normally; `approve` first stores the
-    /// per-scheme approval; anything else fires the open in the background so
-    /// the alert appears and replies at once, telling the caller to tap Open.
-    static func openURLChecked(_ url: String, bundleID: String?, approve: Bool) throws -> [String: Any] {
+    /// Open `url`. With a `bundleID` icli asks FrontBoard, which opens the app
+    /// without iOS's "Open in app?" alert and answers whether it opened.
+    static func openURLChecked(_ url: String, bundleID: String?) throws -> [String: Any] {
         guard let bundleID else { return try openAppURL(url, bundleID: nil) }
-        guard let scheme = URL(string: url)?.scheme, !scheme.isEmpty else {
+        guard URL(string: url)?.scheme?.isEmpty == false else {
             throw GuestAPIError.invalidRequest(
                 "url needs a scheme when bundle_id is given: \(url)",
                 hint: "Pass a full URL such as https://example.com/ or amazon://",
             )
-        }
-        let key = schemeApprovalPrefix + scheme
-        if !isPromptExempt(bundleID) {
-            if approve {
-                _ = try writePreference(domain: schemeApprovalDomain, key: key, value: .string(bundleID))
-            } else if (try? readPreference(domain: schemeApprovalDomain, key: key))?["value"] as? String != bundleID {
-                DispatchQueue.global().async { _ = try? openAppURL(url, bundleID: bundleID) }
-                return ["url": url, "bundle_id": bundleID, "msg": "You must tap Open on the phone"]
-            }
         }
         return try openAppURL(url, bundleID: bundleID).merging(["msg": "URL launched"]) { $1 }
     }
