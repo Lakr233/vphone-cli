@@ -87,7 +87,7 @@ limit.
 | Predicate | `_deviceHasH16OrLaterNeuralEngine`, limit 207 | `_deviceHasModernNeuralEngine`, limit 31 |
 | What it chooses | the detector | the detector, the Latin, Arabic and Devanagari recognizers, the orientation model, the table encoder's engine |
 | Devices E5RT may compile for | VisionCore's default: no list, so all three | `E5RTProgramLibraryCompilationOptions.pureANE`: the Neural Engine alone |
-| E5 models in the firmware | the detector, `H17` only | five, `H18` only |
+| E5 models in the iPhone17,3 firmware | the detector, `H17` only | five, `H17` only; the same five in 27.0.1 and 27.2 |
 
 **Why the earlier change had no effect.** The patch first removed only the
 test of `deviceHasAppleNeuralEngine` inside the predicate's block. That was
@@ -311,8 +311,24 @@ sites, the guest got the five folders in the shipped form, and the values of the
 table above were reached again: 20 lines of Settings in 1.1 s. In the first
 minute after a start the same call took up to 2.7 s.
 
-**iOS 27.0.1 and 27.2.** A guest gets the options of the 27.3.1 guest above. No
-guest of these releases has been checked yet.
+**Validation, iOS 27.2.** Checked in a guest: iPhone17,3 24B119 with cloudOS 27.2,
+before and after an environment update that wrote four sites, and once more after a
+restart. There was no panic, and no new kind of crash report.
+
+| Request | Before | After |
+| --- | --- | --- |
+| `ui.ocr`, first call after a start, Lock Screen | not measured | 4 lines, 3.3 s, then 0.9 s; after the restart 1.8 s |
+| `ui.ocr`, Home Screen | fails, with the recorded reason | 22 lines, 0.9 to 1.0 s |
+| `ui.ocr`, Settings | fails, with the recorded reason | 18 lines on every call, 0.8 to 0.9 s; after the restart 1.2 s |
+| Accurate, Chinese and English, a picture of five lines | `CRImageReaderError` | five lines, both Chinese lines without an error, faults in the Latin line with accents ("cafe", "serior"); 1.5 s, then 0.9 s |
+| Accurate, English only | not measured | the three Latin lines without an error; 1.1 s, then 0.8 s |
+| Fast | four lines | the same |
+
+With a notification prompt on the screen, `ui.ocr` did not return the first line
+of its title. The cause was not looked for.
+
+**iOS 27.0.1.** No guest was checked. A dry run on the shared cache of 24A446 finds
+the same four sites as in 27.2.
 
 **Cost.** The added folder holds 11.2 MB in a 26.6.2 guest, 10.9 MB of it plain
 weights; the packed weights of the host have 5.6 MB. An environment update took
