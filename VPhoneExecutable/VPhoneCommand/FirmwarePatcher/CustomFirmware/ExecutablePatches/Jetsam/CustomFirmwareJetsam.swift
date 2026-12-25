@@ -1,68 +1,58 @@
-// CustomFirmwareJetsam.swift — Defuse the launchd jetsam panic guard in /sbin/launchd.
+// CustomFirmwareJetsam.swift — Keep launchd running when a jetsam overlay names a
+// category it has not loaded.
 //
 // WHY
 // ---
-// `/sbin/launchd` is pid 1. Under the vphone kernel the jetsam property
-// category for a Daemon job is never initialized, so the guard that checks it
-// takes its failure path, logs "jetsam property category (%s) is not
-// initialized" and tears the process down. initproc dying is a panic, and the
-// panic is a loop: the guest never reaches userspace. Forcing the guard's
-// success return is what lets the boot continue.
+// `/sbin/launchd` merges jetsam property overlays (the Developer disk image's,
+// a cryptex's) into the property categories it loaded at boot. An entry for a
+// category that was never loaded makes it log "jetsam property category (%s) is
+// not initialized" and end itself. initproc dying is a panic. A guest whose
+// device tree names no jetsam product type loads no category at all, so the
+// first overlay stops it (`Research/0_binary_patch_comparison/device-identity.md`).
 //
-// The blast radius here is the largest of the six standalone Mach-O patchers:
-// a wrong four bytes in pid 1 is a guest that never boots, with no shell to
-// debug it from. Everything below is therefore anchored on what the compiler
-// had to emit, never on where it happened to land.
+// The merge runs once for each entry of the overlay and returns true to go on
+// with the next one. It already passes over the "Global" entry and values of
+// another type that way. This patch sends an entry of an unloaded category down
+// the same path. Entries of loaded categories are merged as Apple wrote it.
 //
 // REVEAL PROCEDURE (no file offset, virtual address or instruction byte in
-// this file is written down — all four steps derive their address):
+// this file is written down — every step derives its address and has one answer
+// or throws):
 //
-//   1. String anchor — find the jetsam-not-initialized format string in the
-//      image, then walk back to the start of the enclosing NUL-terminated C
-//      string, because code references a string's start, never a substring.
-//   2. Cross-reference — find the ADRP+ADD pair in `__TEXT,__text` that
-//      computes that string's VA. That is the guard's failure path: the
-//      instruction that loads the message it is about to log.
-//   3. Enclosing function — walk back from the xref to the function's
-//      `PACIBSP` prologue. This is the one place this port deliberately
-//      diverges from `scripts/patchers/cfw_patch_jetsam.py`, which instead
-//      scans a blind 0x300-byte window that can start inside the *previous*
-//      function. Both pick the same instruction on iOS 27.0 / 24A435 (proven
-//      byte for byte in `CustomFirmwareJetsamTests`); the function bound is what keeps
-//      that true when the code around it moves. The blind window survives as
-//      the fallback for a function with no PAC prologue.
-//   4. Gate — inside that function, take the earliest conditional branch whose
-//      target is a *return block*: a basic block reaching `ret`/`retab`/`retaa`
-//      without leaving through a branch first. Earliest, because that one skips
-//      the most of the jetsam path. Rewrite it to an unconditional `b` to the
-//      same target, so every path that reaches the gate returns through its
-//      success path. Not every path reaches it: on 24A435 a `cbz x1` four
-//      instructions earlier branches past the gate, as it did before the patch.
+//   1. String — the failure message, a whole C string that occurs once.
+//   2. Cross-reference — the one ADRP+ADD pair in `__TEXT,__text` that computes
+//      its address.
+//   3. Function — the entry of `LC_FUNCTION_STARTS` around the reference. Not a
+//      `pacibsp` search: a tvOS or HomePod launchd is arm64 and has none, and
+//      the iPhone Duo's signs with `pacnbibsppc`.
+//   4. Failure block — the basic block containing the reference. Nothing falls
+//      through into it.
+//   5. Guard — the one conditional branch whose target is that block.
+//   6. Return block — the one block ahead of it that other conditional branches
+//      of the function go to and that only returns true.
 //
-// The replacement comes from `ARM64Encoder.encodeB(from:to:)`, and the branch
-// classification from Capstone's typed operands — never from operand text.
-// Capstone 6 prints a branch target as `0x237ef22bc` where the Capstone 5 the
-// Python links prints `#0x237ef22bc`; that string reaches a log line and a
-// `PatchRecord` description, never a patched byte.
+// The guard keeps its condition and gets the return block as its target, so it
+// still leads loaded categories to the merge.
+//
+// Until 2026-12 the patch took the earliest conditional branch into the return
+// block and made it unconditional. That is the `cbz` after
+// `strcmp(name, "Global")`: every named entry of every overlay was dropped, and
+// limits meant for the Developer disk image's daemons never applied.
+//
+// The replacement comes from the `ARM64Encoder` branch encoders and is decoded
+// again to prove that only the destination differs. Branches are classified
+// from Capstone's typed operands, never from operand text.
 //
 // IDEMPOTENCE
 // -----------
-// Running twice is a clean no-op. That is not free here, and getting it wrong
-// is a live bug in the reference: rewriting the gate drops it out of the
-// conditional-branch set, so the Python's backward scan walks past it and
-// patches the *next* branch into the same return block — a second, wrong site
-// on a binary that was already correct (`Research/Patches/patch_reference_capture.md`,
-// "The non-idempotency itself is a separate, pre-existing bug"). The fix has to
-// live inside the scan, because on a re-run neither implementation picks the
-// site it patched before. So the scan collects unconditional `b`s into a return
-// block as well, and an earlier one of those means a previous run already did
-// the work. See `Verdict.alreadyPatched`.
+// After the patch no branch reaches the failure block. A compiler emits no such
+// block in a function without computed jumps, so that is what a second run
+// recognises. See `Verdict.alreadyPatched`.
 //
 // SIGNING
 // -------
-// `reattest` defaults to false, matching the reference: every call site
-// (`scripts/cfw_install_{dev,jb,exp}.sh`, `cfw-kit/jb/install.sh`) runs `ldid`
-// over the result immediately afterwards, which rebuilds the signature whole.
+// `reattest` defaults to false: every call site re-signs the result immediately
+// afterwards, which rebuilds the signature whole.
 // Pass `reattest: true` when nothing downstream re-signs — it recomputes the
 // slot hash of the one page this patch dirties through
 // `CustomFirmwareMachOCodeSignature`, short tail slot included, and the result passes
@@ -74,18 +64,9 @@ import VPhonePatchKit
 public enum CustomFirmwareJetsamPatcher {
     // MARK: - Anchors
 
-    /// The jetsam guard's failure message, most specific first, exactly as the
-    /// reference orders them. The first anchor that resolves all the way to a
-    /// patch site wins; one that resolves partway is abandoned for the next.
-    ///
-    /// The middle entry is the substring that actually matches on iOS 27.0 —
-    /// the full sentence is a format string (`(%s)`) in the image, not the
-    /// rendered text.
-    public static let panicStringAnchors = [
-        "jetsam property category (Daemon) is not initialized",
-        "jetsam property category",
-        "initproc exited -- exit reason namespace 7 subcode 0x1",
-    ]
+    /// What launchd logs before it ends itself: the format string, as the image
+    /// carries it.
+    public static let failureMessage = "jetsam property category (%s) is not initialized"
 
     /// Conditional branches that can gate the jetsam failure path. Matched
     /// against Capstone's mnemonic, which is the instruction's identity; the
@@ -96,29 +77,19 @@ public enum CustomFirmwareJetsamPatcher {
         "cbz", "cbnz", "tbz", "tbnz",
     ]
 
-    /// How far back to look for the enclosing function's `PACIBSP` prologue.
-    /// A quarter of a page of instructions is well past any launchd function
-    /// that references a log string.
-    static let maxFunctionPrologueScan = 0x400
-
-    /// The reference's blind backward window, kept as the fallback for a
-    /// function whose prologue does not sign the link register.
-    static let fallbackScanWindow = 0x300
-
     /// Instructions to decode from a branch target while deciding whether it is
-    /// a return block.
-    static let returnBlockProbeInstructions = 8
+    /// a return block: the result, the frame's register pairs and the return.
+    static let returnBlockProbeInstructions = 16
 
     // MARK: - Outcome
 
     /// What one run did.
     public struct Outcome: Sendable {
         public enum Verdict: Sendable, Equatable, CustomStringConvertible {
-            /// The gate was live and has been rewritten.
+            /// The guard led to the failure block and now returns.
             case patched
-            /// An unconditional branch into the function's return block already
-            /// sits ahead of every conditional one. A previous run wrote it;
-            /// nothing was written and nothing needed re-attesting.
+            /// Nothing reaches the failure block: a previous run retargeted the
+            /// guard. Nothing was written and nothing needed re-attesting.
             case alreadyPatched
             /// A dry run that located a live gate and stopped short of writing.
             case wouldPatch
@@ -133,14 +104,14 @@ public enum CustomFirmwareJetsamPatcher {
         }
 
         public let verdict: Verdict
-        /// Which of `panicStringAnchors` resolved.
-        public let anchor: String
-        /// File offset of the branch that was (or would be) rewritten.
+        /// File offset of the branch that was (or would be) retargeted.
         public let gateOffset: Int
         /// Virtual address of the same.
         public let gateVMA: UInt64
         /// File offset the gate branches to — the function's return block.
         public let returnBlockOffset: Int
+        /// File offset of the block that ends launchd.
+        public let failureOffset: Int
         /// File offset of the enclosing function's first instruction.
         public let functionOffset: Int
         /// The record of the single write, on a run that wrote or would write.
@@ -151,19 +122,19 @@ public enum CustomFirmwareJetsamPatcher {
 
         public init(
             verdict: Verdict,
-            anchor: String,
             gateOffset: Int,
             gateVMA: UInt64,
             returnBlockOffset: Int,
+            failureOffset: Int,
             functionOffset: Int,
             record: PatchRecord? = nil,
-            rehashes: [CustomFirmwareSlotRehash] = [],
+            rehashes: [CustomFirmwareSlotRehash] = []
         ) {
             self.verdict = verdict
-            self.anchor = anchor
             self.gateOffset = gateOffset
             self.gateVMA = gateVMA
             self.returnBlockOffset = returnBlockOffset
+            self.failureOffset = failureOffset
             self.functionOffset = functionOffset
             self.record = record
             self.rehashes = rehashes
@@ -187,7 +158,7 @@ public enum CustomFirmwareJetsamPatcher {
         fileAt url: URL,
         dryRun: Bool = false,
         reattest: Bool = false,
-        log: ((String) -> Void)? = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) },
+        log: ((String) -> Void)? = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
     ) throws -> Outcome {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw PatcherError.fileNotFound(url.path)
@@ -206,49 +177,45 @@ public enum CustomFirmwareJetsamPatcher {
         _ data: inout Data,
         dryRun: Bool = false,
         reattest: Bool = false,
-        log: ((String) -> Void)? = nil,
+        log: ((String) -> Void)? = nil
     ) throws -> Outcome {
         if data.startIndex != 0 {
             data = Data(data)
         }
 
         let image = try Image(data: data)
-        guard let site = try locate(in: image, log: log) else {
-            throw PatcherError.patchSiteNotFound(
-                "launchd jetsam: no anchor string resolved to a conditional branch "
-                    + "into its function's return block",
-            )
-        }
-
+        let site = try locate(in: image)
         let gateVMA = image.virtualAddress(ofTextOffset: site.gateOffset)
-        log?("  Found jetsam anchor '\(site.anchor)'")
+        log?("  Found \"\(failureMessage)\"")
         log?(String(format: "    string start: va:0x%llX", site.stringVMA))
         log?(String(format: "    xref at foff:0x%X", site.xrefOffset))
         log?(String(format: "    function at foff:0x%X", site.functionOffset))
+        log?(String(format: "    failure block at foff:0x%X", site.failureOffset))
+        log?(String(format: "    return block at foff:0x%X", site.returnBlockOffset))
 
         if site.isAlreadyPatched {
             log?(String(
-                format: "  [=] already patched at 0x%X: b 0x%X (jetsam panic guard bypass)",
+                format: "  [=] already patched at 0x%X: %@ (jetsam panic guard bypass)",
                 site.gateOffset,
-                site.returnBlockOffset,
+                describe(Data(data[site.gateOffset ..< site.gateOffset + 4]), at: site.gateOffset)
             ))
             return Outcome(
                 verdict: .alreadyPatched,
-                anchor: site.anchor,
                 gateOffset: site.gateOffset,
                 gateVMA: gateVMA,
                 returnBlockOffset: site.returnBlockOffset,
-                functionOffset: site.functionOffset,
+                failureOffset: site.failureOffset,
+                functionOffset: site.functionOffset
             )
         }
 
-        guard let branch = ARM64Encoder.encodeB(from: site.gateOffset, to: site.returnBlockOffset) else {
+        guard let branch = retarget(data, at: site.gateOffset, to: site.returnBlockOffset) else {
             throw PatcherError.invalidFormat(
                 String(
-                    format: "launchd jetsam: b 0x%X is out of range from 0x%X",
-                    site.returnBlockOffset,
+                    format: "launchd jetsam: the guard at 0x%X cannot branch to 0x%X",
                     site.gateOffset,
-                ),
+                    site.returnBlockOffset
+                )
             )
         }
 
@@ -263,9 +230,10 @@ public enum CustomFirmwareJetsamPatcher {
             beforeDisasm: describe(original, at: site.gateOffset),
             afterDisasm: describe(branch, at: site.gateOffset),
             description: String(
-                format: "conditional branch -> unconditional b 0x%X (jetsam panic guard bypass)",
-                site.returnBlockOffset,
-            ),
+                format: "guard 0x%X -> 0x%X (jetsam panic guard bypass)",
+                site.failureOffset,
+                site.returnBlockOffset
+            )
         )
 
         log?(String(
@@ -273,25 +241,25 @@ public enum CustomFirmwareJetsamPatcher {
             dryRun ? "[.] would patch" : "[+] patching",
             site.gateOffset,
             record.beforeDisasm,
-            record.afterDisasm,
+            record.afterDisasm
         ))
 
         guard !dryRun else {
             return Outcome(
                 verdict: .wouldPatch,
-                anchor: site.anchor,
                 gateOffset: site.gateOffset,
                 gateVMA: gateVMA,
                 returnBlockOffset: site.returnBlockOffset,
+                failureOffset: site.failureOffset,
                 functionOffset: site.functionOffset,
-                record: record,
+                record: record
             )
         }
 
         data.replaceSubrange(site.gateOffset ..< site.gateOffset + 4, with: branch)
         guard Data(data[site.gateOffset ..< site.gateOffset + 4]) == branch else {
             throw PatcherError.patchVerificationFailed(
-                String(format: "launchd jetsam: post-write verify failed at 0x%X", site.gateOffset),
+                String(format: "launchd jetsam: post-write verify failed at 0x%X", site.gateOffset)
             )
         }
 
@@ -306,13 +274,13 @@ public enum CustomFirmwareJetsamPatcher {
         log?(String(format: "  [+] Patched at 0x%X: jetsam panic guard bypass", site.gateOffset))
         return Outcome(
             verdict: .patched,
-            anchor: site.anchor,
             gateOffset: site.gateOffset,
             gateVMA: gateVMA,
             returnBlockOffset: site.returnBlockOffset,
+            failureOffset: site.failureOffset,
             functionOffset: site.functionOffset,
             record: record,
-            rehashes: rehashes,
+            rehashes: rehashes
         )
     }
 }
