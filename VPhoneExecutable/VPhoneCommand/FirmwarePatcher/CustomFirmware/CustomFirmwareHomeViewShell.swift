@@ -15,7 +15,8 @@ public enum CustomFirmwareHomeViewShell {
     /// The classes and selectors each feature of the library looks up.
     public static let names: [String: [String]] = [
         FirmwareGuestSystemPatchSet.homeViewNetwork: [
-            "CWFInterface", "CWFEvent", "CWFEventID", "startMonitoringEventType:error:", "eventHandler", "setEventID:",
+            "CWFInterface", "CWFEvent", "CWFEventID", "startMonitoringEventType:error:",
+            "eventHandler", "setEventHandler:", "setEventID:",
         ],
         FirmwareGuestSystemPatchSet.homeViewWidgetFallback: [
             "CHSWidget", "CHSExtensionIdentity",

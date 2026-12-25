@@ -90,6 +90,24 @@ static BOOL VPStart(id interface, SEL selector, NSInteger type, NSError **error)
     return result;
 }
 
+static void VPInstallNetwork(void) {
+    Class wifi = NSClassFromString(@"CWFInterface");
+    Method ssid = class_getInstanceMethod(wifi, @selector(SSID));
+    Method start = class_getInstanceMethod(wifi, @selector(startMonitoringEventType:error:));
+    // Without the handler a refused event would count as started while no later
+    // change of the path could be reported.
+    Method handler = class_getInstanceMethod(wifi, @selector(setEventHandler:));
+    if (!ssid || method_getTypeEncoding(ssid)[0] != '@' || !start ||
+        method_getTypeEncoding(start)[0] != 'B' || method_getNumberOfArguments(start) != 4 ||
+        !handler || method_getTypeEncoding(handler)[0] != 'v' || method_getNumberOfArguments(handler) != 3 ||
+        !class_getInstanceMethod(wifi, @selector(eventHandler)) ||
+        !class_getInstanceMethod(NSClassFromString(@"CWFEventID"), NSSelectorFromString(@"setType:")) ||
+        !class_getInstanceMethod(NSClassFromString(@"CWFEvent"), NSSelectorFromString(@"setEventID:"))) return;
+    VPOriginalSetHandler = (void *)method_setImplementation(handler, (IMP)VPSetHandler);
+    VPOriginalSSID = (void *)method_setImplementation(ssid, (IMP)VPSSID);
+    VPOriginalStart = (void *)method_setImplementation(start, (IMP)VPStart);
+}
+
 // Charcuterie cancels the first Smart Stack read during guest prewarming.
 // In its single-widget layout the local Weather tile needs a location.
 // Use the native Month widget for that one unconfigured grid slot instead.
@@ -241,19 +259,6 @@ __attribute__((constructor)) static void VPInstall(void) {
         NSDictionary *policy = [NSDictionary dictionaryWithContentsOfURL:url error:nil];
         if ([policy[@"HomeGesture"] boolValue]) VPInstallGestures();
         if ([policy[@"WidgetFallback"] boolValue]) VPInstallWidgets();
-        if (![policy[@"WiredNetwork"] boolValue]) return;
-        Class wifi = NSClassFromString(@"CWFInterface");
-        Method ssid = class_getInstanceMethod(wifi, @selector(SSID));
-        Method start = class_getInstanceMethod(wifi, @selector(startMonitoringEventType:error:));
-        if (!ssid || method_getTypeEncoding(ssid)[0] != '@' || !start ||
-            method_getTypeEncoding(start)[0] != 'B' || method_getNumberOfArguments(start) != 4 ||
-            !class_getInstanceMethod(wifi, @selector(eventHandler)) ||
-            !class_getInstanceMethod(NSClassFromString(@"CWFEventID"), NSSelectorFromString(@"setType:")) ||
-            !class_getInstanceMethod(NSClassFromString(@"CWFEvent"), NSSelectorFromString(@"setEventID:"))) return;
-        Method handler = class_getInstanceMethod(wifi, @selector(setEventHandler:));
-        if (handler && method_getNumberOfArguments(handler) == 3)
-            VPOriginalSetHandler = (void *)method_setImplementation(handler, (IMP)VPSetHandler);
-        VPOriginalSSID = (void *)method_setImplementation(ssid, (IMP)VPSSID);
-        VPOriginalStart = (void *)method_setImplementation(start, (IMP)VPStart);
+        if ([policy[@"WiredNetwork"] boolValue]) VPInstallNetwork();
     }
 }

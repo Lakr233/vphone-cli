@@ -35,6 +35,16 @@ static BOOL Reachable;
 @implementation Interface
 @end
 
+/// CoreWiFi's class before the test gives it the setter.
+@interface CWFInterface : NSObject
+@end
+@implementation CWFInterface
+- (NSData *)SSID { return nil; }
+- (BOOL)startMonitoringEventType:(__unused NSInteger)type error:(__unused NSError **)error { return NO; }
+- (void (^)(id))eventHandler { return nil; }
+@end
+static void SetHandler(__unused id interface, __unused SEL selector, __unused id handler) {}
+
 static NSData *Network;
 static NSError *Refusal;
 static NSData *OriginalSSID(__unused id interface, __unused SEL selector) { return Network; }
@@ -54,6 +64,16 @@ static BOOL OriginalStart(id interface, __unused SEL selector, __unused NSIntege
 
 int main(void) {
     @autoreleasepool {
+        // Without the setter nothing is hooked: a refused start stays refused.
+        CWFInterface *stock = [CWFInterface new];
+        VPInstallNetwork();
+        CHECK(!VPOriginalStart && !VPOriginalSSID && !VPOriginalSetHandler);
+        CHECK(![stock startMonitoringEventType:VPSSIDChanged error:NULL]);
+        CHECK(class_addMethod(CWFInterface.class, @selector(setEventHandler:), (IMP)SetHandler, "v@:@?"));
+        VPInstallNetwork();
+        CHECK(VPOriginalStart && VPOriginalSSID && (IMP)VPOriginalSetHandler == (IMP)SetHandler);
+        CHECK(class_getMethodImplementation(CWFInterface.class, @selector(setEventHandler:)) == (IMP)VPSetHandler);
+
         VPOriginalSSID = OriginalSSID;
         VPOriginalStart = OriginalStart;
         VPOriginalSetHandler = OriginalSetHandler;

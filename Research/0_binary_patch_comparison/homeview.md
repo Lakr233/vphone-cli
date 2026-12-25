@@ -72,7 +72,8 @@ started. Any other refusal is passed on. CoreWiFi also drops the interface's eve
 handler together with the connection, sometimes before the first start, so the library
 remembers the one BreadBoard set. Without it a path that came up after BreadBoard had
 read the first state was never reported: the warning stayed after three of four restarts
-of the shell.
+of the shell. A CoreWiFi without `setEventHandler:` therefore gets none of these hooks,
+and the install reports the feature as missed.
 
 To check it, restart BreadBoard and read its log: "WifiPublisher observed state change
 from WifiMonitor true", and World Clock shows no warning. `make test-homeview-network` in

@@ -103,12 +103,14 @@ struct CustomFirmwareGuestFactsTests {
         }
         // One name less leaves out the feature that hooks it, and says which.
         let network = FirmwareGuestSystemPatchSet.homeViewNetwork
-        try SyntheticDyldCache(
-            images: [code], names: names.filter { $0 != "setEventID:" }, namesProtection: protection,
-        ).withDirectory { directory in
-            let missed = try CustomFirmwareHomeViewShell.unsupported(features, in: DyldSharedCacheChunkSet(directory: directory))
-            #expect(Set(missed.keys) == [network])
-            #expect(missed[network]?.description.contains("hooks setEventID:, which") == true)
+        for name in ["setEventID:", "setEventHandler:"] {
+            try SyntheticDyldCache(
+                images: [code], names: names.filter { $0 != name }, namesProtection: protection,
+            ).withDirectory { directory in
+                let missed = try CustomFirmwareHomeViewShell.unsupported(features, in: DyldSharedCacheChunkSet(directory: directory))
+                #expect(Set(missed.keys) == [network])
+                #expect(missed[network]?.description.contains("hooks \(name), which") == true)
+            }
         }
     }
 
