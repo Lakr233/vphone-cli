@@ -89,8 +89,8 @@ extension KernelCustomFirmwarePatcher {
         // Left real only where the fpfs trampoline retargets it (a 27 userland on the
         // 26.4 kernel): that walk needs the stock check as its terminus, else
         // ResolverService balloons → respring. Everywhere else — including a 27
-        // kernel, where the trampoline's struct offsets do not hold — it is neutered
-        // as usual, so the entry is never left half-handled.
+        // kernel, where the trampoline is not installed — it is neutered as usual,
+        // so the entry is never left half-handled.
         if !applyIOS27LegacyKernel {
             hookIndices.append(("vnode_check_open", 267))
         }

@@ -77,9 +77,9 @@
 //      the function returns, within a short window — *or* to already hold this
 //      patch's own output, `pacibsp ; mov x0, #0 ; retab`.
 //
-// If the string is gone the patch reports itself absent; if the string is there
-// but the prologue is neither of those two shapes, MIS has changed and the
-// install stops rather than guessing.
+// A cache without `libmis` has nothing to patch. If the string is gone, or is
+// there but the prologue is neither of those two shapes, MIS has changed and
+// the patch stops rather than guessing.
 //
 // The second shape is not decoration. The seed is normally several instructions
 // into the prologue and survives the write, so the byte comparison in `patch`
@@ -213,10 +213,9 @@ public enum DyldSharedCacheMISTrustAuthPatcher {
     }
 
     /// What a run did.
-    public enum Outcome: String, Sendable, Equatable {
-        /// `libmis` in this cache does not carry the naming literal — a userland
-        /// whose MIS predates or postdates this shape. Nothing was changed.
-        case functionAbsent
+    public enum Outcome: Sendable, Equatable {
+        /// There is no `libmis` to patch, by this fact.
+        case notNeeded(String)
         /// The site already held `mov x0, #0 ; retab`; the page was re-attested
         /// and nothing else changed.
         case alreadyPatched
@@ -239,9 +238,12 @@ public enum DyldSharedCacheMISTrustAuthPatcher {
             record == nil ? 0 : 1
         }
 
-        /// Whether the function exists in this cache at all.
-        public var functionIsPresent: Bool {
-            outcome != .functionAbsent
+        public var guestOutcome: FirmwareGuestPatchOutcome {
+            switch outcome {
+            case let .notNeeded(fact): .notNeeded(fact)
+            case .alreadyPatched: .alreadyInPlace
+            case .wouldPatch, .patched: .applied
+            }
         }
     }
 
@@ -252,16 +254,16 @@ public enum DyldSharedCacheMISTrustAuthPatcher {
 
     /// Short-circuit the check in the cache under `chunksDirectory`.
     ///
-    /// Self-gating: a cache whose `libmis` does not carry the naming literal
-    /// reports ``Outcome/functionAbsent`` and changes nothing.
+    /// A cache without `libmis` reports ``Outcome/notNeeded(_:)`` and is left
+    /// alone.
     ///
     /// Idempotent: a cache this patch has already been run over reports
     /// ``Outcome/alreadyPatched``, re-attests its page and changes nothing.
     ///
-    /// - Throws: ``PatcherError/patchSiteNotFound(_:)`` when the literal is
-    ///   present but the function around it carries neither the seeding
-    ///   prologue nor this patch's own output. That is a MIS rewrite, and it
-    ///   has to stop the install rather than be guessed at.
+    /// - Throws: ``PatcherError/patchSiteNotFound(_:)`` when `libmis` no longer
+    ///   carries the naming literal, or the function around it carries neither
+    ///   the seeding prologue nor this patch's own output. That is a MIS
+    ///   rewrite, and it has to stop the install rather than be guessed at.
     @discardableResult
     public static func patch(
         chunksDirectory: URL,
@@ -280,8 +282,10 @@ public enum DyldSharedCacheMISTrustAuthPatcher {
             + "\(chunks.mappings.count) mapping(s)")
 
         guard let site = try locateSite(in: chunks, log: log) else {
-            log?("      [=] \(function) not present in this cache; nothing to patch")
-            return Report(outcome: .functionAbsent, site: nil, record: nil)
+            guard try !chunks.containsImage(image) else {
+                throw PatcherError.patchSiteNotFound("\(function): \(image) no longer carries the literal that names it")
+            }
+            return Report(outcome: .notNeeded("\(image) is not in this shared cache"), site: nil, record: nil)
         }
         log?("  [.] \(function) @ 0x\(hex(site.functionVMA)) in \(image)")
         log?("      [.] named by literal referenced at 0x\(hex(site.anchorVMA))")
@@ -352,8 +356,7 @@ public enum DyldSharedCacheMISTrustAuthPatcher {
 
     /// Find the function without touching the cache.
     ///
-    /// Returns `nil` when the naming literal is absent, which is the
-    /// nothing-to-do case rather than an error.
+    /// Returns `nil` when the naming literal is absent.
     public static func locateSite(
         in chunks: DyldSharedCacheChunkSet,
         log: ((String) -> Void)? = nil,

@@ -114,6 +114,9 @@ written. The rule is `FirmwarePatchOutcome.swift`.
   number is not one, and neither is "the finder found nothing".
 - Do not catch a not-found error to print a skip line, and do not return early
   without a mark: say which of the four it is.
+- A guest finder that runs as a `cfw` verb returns `FirmwareGuestPatchOutcome`
+  and prints its `notNeededLine`; an exit status of 0 alone means the patch is in
+  the guest.
 - Mark a patch as in place or not needed only where the bytes show it. When
   "patched before" and "shape changed" look the same, leave it missed.
 

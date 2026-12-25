@@ -48,6 +48,11 @@ public enum DyldSharedCacheLockdownModePatcher {
         "__os_lockdown_mode_enabled_block_invoke",
     ]
 
+    /// The sysctl the block reads. An image that never names it cannot fail to
+    /// read it: `os_lockdown_mode_enabled` is there on HomePod and visionOS
+    /// too, without this block and without the sysctl.
+    static let sysctl = "security.mac.lockdown_mode_state_public"
+
     /// How far into the block to decode. The idiom sits within a dozen
     /// instructions of the entry on every build seen so far; the decode also
     /// stops at the block's first `ret`/`retab`, so this is only a ceiling.
@@ -62,10 +67,8 @@ public enum DyldSharedCacheLockdownModePatcher {
     /// What one run did, in the terms the Python prints.
     public struct Outcome: Sendable {
         public enum Verdict: Sendable, Equatable, CustomStringConvertible {
-            /// No `os_lockdown_mode_enabled` block in this cache — a pre-iOS-27
-            /// userland. Not an error: the crash it guards against cannot
-            /// happen there.
-            case symbolAbsent
+            /// The crash cannot happen in this userland, by this fact.
+            case notNeeded(String)
             /// The gate already holds the NOP this patch writes. Nothing was
             /// written and nothing needed re-attesting.
             case alreadyPatched
@@ -76,7 +79,7 @@ public enum DyldSharedCacheLockdownModePatcher {
 
             public var description: String {
                 switch self {
-                case .symbolAbsent: "symbol absent"
+                case let .notNeeded(fact): "not needed: \(fact)"
                 case .alreadyPatched: "already patched"
                 case .wouldPatch: "would patch"
                 case .patched: "patched"
@@ -117,11 +120,12 @@ public enum DyldSharedCacheLockdownModePatcher {
             verdict == .patched ? 1 : 0
         }
 
-        /// Sites this run found, patched or already patched. This is the number
-        /// `patch_lockdown_mode` returns: 0 when the symbol is absent, 1
-        /// otherwise.
-        public var sitesFound: Int {
-            verdict == .symbolAbsent ? 0 : 1
+        public var guestOutcome: FirmwareGuestPatchOutcome {
+            switch verdict {
+            case let .notNeeded(fact): .notNeeded(fact)
+            case .alreadyPatched: .alreadyInPlace
+            case .wouldPatch, .patched: .applied
+            }
         }
     }
 
@@ -164,11 +168,13 @@ public enum DyldSharedCacheLockdownModePatcher {
         )
 
         guard let block = try resolveBlockInvoke(in: chunks) else {
-            log?(
-                "      [=] os_lockdown_mode_enabled not present "
-                    + "(pre-iOS-27 userland); nothing to patch",
-            )
-            return Outcome(verdict: .symbolAbsent)
+            guard try !chunks.holds(sysctl) else {
+                throw PatcherError.patchSiteNotFound(
+                    "lockdown_mode: this userland reads \(sysctl), but the block that "
+                        + "does so has none of the names \(symbolCandidates.joined(separator: ", "))",
+                )
+            }
+            return Outcome(verdict: .notNeeded("nothing in this shared cache reads \(sysctl)"))
         }
         log?("  [.] \(block.name) @ 0x\(hex(block.vma))")
 
@@ -234,9 +240,9 @@ public enum DyldSharedCacheLockdownModePatcher {
 
     /// The first of `symbolCandidates` the cache's own `.symbols` table knows.
     ///
-    /// A missing symbol is `nil` — the pre-iOS-27 case. A missing or
-    /// unparseable symbol table throws, because "there is nothing to look in"
-    /// must not be reported as "this userland does not have the block".
+    /// A missing symbol is `nil`. A missing or unparseable symbol table throws,
+    /// because "there is nothing to look in" must not be reported as "this
+    /// userland does not have the block".
     static func resolveBlockInvoke(in chunks: DyldSharedCacheChunkSet) throws -> (name: String, vma: UInt64)? {
         for name in symbolCandidates {
             if let vma = try chunks.resolveLocalSymbol(name) {

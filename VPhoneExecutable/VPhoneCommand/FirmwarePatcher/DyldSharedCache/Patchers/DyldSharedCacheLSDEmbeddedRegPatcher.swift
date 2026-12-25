@@ -59,6 +59,10 @@ public enum DyldSharedCacheLSDEmbeddedRegPatcher {
     public static let method =
         "-[_LSDModifyClient clientIsEntitledForEmbeddedRegistrationOperations]"
 
+    /// The entitlement only this check asks for. The other two of the three also
+    /// name services of their own.
+    static let entitlement = "com.apple.private.coreservices.can-register-install-results"
+
     /// Record identity, matching the Python's `records.next_site` label so a
     /// captured reference and this port sort together.
     public static let patchID = "dyld-boot-lsd_embedded_reg"
@@ -95,10 +99,9 @@ public enum DyldSharedCacheLSDEmbeddedRegPatcher {
     }
 
     /// What a run did.
-    public enum Outcome: String, Sendable, Equatable {
-        /// The method is not in this cache — a pre-iOS-27 userland, where the
-        /// gate does not exist and there is nothing to open.
-        case methodAbsent
+    public enum Outcome: Sendable, Equatable {
+        /// This userland does not check a client, by this fact.
+        case notNeeded(String)
         /// The gate already held a NOP; the page was re-attested and nothing
         /// else changed.
         case alreadyPatched
@@ -123,10 +126,12 @@ public enum DyldSharedCacheLSDEmbeddedRegPatcher {
             record == nil ? 0 : 1
         }
 
-        /// Whether the gate method exists in this cache at all. Mirrors the
-        /// Python's return value, which is 0 when absent and 1 otherwise.
-        public var methodIsPresent: Bool {
-            outcome != .methodAbsent
+        public var guestOutcome: FirmwareGuestPatchOutcome {
+            switch outcome {
+            case let .notNeeded(fact): .notNeeded(fact)
+            case .alreadyPatched: .alreadyInPlace
+            case .wouldPatch, .patched: .applied
+            }
         }
     }
 
@@ -138,17 +143,16 @@ public enum DyldSharedCacheLSDEmbeddedRegPatcher {
 
     /// Open the gate in the cache under `chunksDirectory`.
     ///
-    /// Self-gating, like the Python: the method exists only on iOS 27+
-    /// LaunchServices, so a cache without it reports `.methodAbsent` and
-    /// changes nothing. A cache whose `.symbols` side file is *missing*, by
-    /// contrast, throws — "there is nowhere to look" must not be reported as
-    /// "this userland predates the gate", or an install against a stripped
-    /// cache would silently skip the patch and boot into a guest where no app
-    /// can register.
+    /// A cache that never names the entitlement reports `.notNeeded` and is
+    /// left alone. One whose `.symbols` side file is *missing* throws: "there is
+    /// nowhere to look" must not be reported as "this userland has no gate", or
+    /// an install against a stripped cache would silently skip the patch and
+    /// boot into a guest where no app can register.
     ///
-    /// - Throws: ``PatcherError/patchSiteNotFound(_:)`` when the method is
-    ///   present but its control-flow shape no longer matches — a LaunchServices
-    ///   rewrite, which has to stop the install rather than be guessed at.
+    /// - Throws: ``PatcherError/patchSiteNotFound(_:)`` when the entitlement is
+    ///   asked for but the method is gone, or its control-flow shape no longer
+    ///   matches — a LaunchServices rewrite, which has to stop the install
+    ///   rather than be guessed at.
     @discardableResult
     public static func patch(
         chunksDirectory: URL,
@@ -167,8 +171,15 @@ public enum DyldSharedCacheLSDEmbeddedRegPatcher {
             + "\(chunks.mappings.count) mapping(s)")
 
         guard let located = try locateGate(in: chunks) else {
-            log?("      [=] \(method) not present (pre-iOS-27 userland); nothing to patch")
-            return Report(outcome: .methodAbsent, gate: nil, record: nil)
+            guard try !chunks.holds(entitlement) else {
+                throw PatcherError.patchSiteNotFound(
+                    "\(method) is absent, but this userland still asks for \(entitlement)",
+                )
+            }
+            return Report(
+                outcome: .notNeeded("nothing in this shared cache asks for \(entitlement)"),
+                gate: nil, record: nil,
+            )
         }
         log?("  [.] \(method) @ 0x\(hex(located.functionVMA))")
 
@@ -230,8 +241,7 @@ public enum DyldSharedCacheLSDEmbeddedRegPatcher {
 
     /// Find the entitlement gate without touching the cache.
     ///
-    /// Returns `nil` when the method is absent, which is the pre-iOS-27 no-op
-    /// case rather than an error.
+    /// Returns `nil` when the method is absent.
     public static func locateGate(
         in chunks: DyldSharedCacheChunkSet,
     ) throws -> (functionVMA: UInt64, gate: Gate)? {
