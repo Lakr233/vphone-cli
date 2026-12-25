@@ -31,16 +31,22 @@ void vcc_timing_init(vcc_timing_state_t *st) {
   memset(st, 0, sizeof(*st));
 }
 
+void vcc_timing_init_host_clock(vcc_timing_state_t *st) {
+  vcc_timing_init(st);
+  st->host_clock = 1;
+}
+
 void vcc_timing_advance(vcc_timing_state_t *st, uint64_t host_ts_ns,
                         CMTime *out_pts, CMTime *out_dur) {
   uint64_t pts;
   if (!st->have_last) {
-    // First frame: anchor the stream-local timeline at zero.
-    st->anchor_ns = host_ts_ns;
+    // First frame: anchor the stream-local timeline at zero, or keep the
+    // clock's own values.
+    st->anchor_ns = st->host_clock ? 0 : host_ts_ns;
     st->last_host_ns = host_ts_ns;
     st->last_dur_ns = VCC_DUR_DEFAULT_NS;
     st->have_last = 1;
-    pts = 0;
+    pts = host_ts_ns - st->anchor_ns;
   } else {
     uint64_t delta = host_ts_ns - st->last_host_ns;  // wraps safely
     if (delta >= VCC_DUR_MIN_NS && delta <= VCC_DUR_MAX_NS) {

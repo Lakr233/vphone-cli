@@ -77,6 +77,7 @@ typedef struct {
  */
 typedef struct {
   int have_last;
+  int host_clock;
   uint64_t anchor_ns;
   uint64_t last_host_ns;
   uint64_t last_pts_ns;
@@ -84,6 +85,15 @@ typedef struct {
 } vcc_timing_state_t;
 
 void vcc_timing_init(vcc_timing_state_t *st);
+
+/*
+ * Same, but PTS values are the given timestamps themselves instead of a
+ * 0-based timeline. For frames handed to a client next to samples of other
+ * sessions (the microphone's are stamped by the host time clock): the
+ * timestamps must come from CLOCK_UPTIME_RAW, the clock behind
+ * CMClockGetHostTimeClock(), which stays below 2^53 ns for 104 days of uptime.
+ */
+void vcc_timing_init_host_clock(vcc_timing_state_t *st);
 
 // Strictly-increasing by construction; safe to call from one thread only.
 void vcc_timing_advance(vcc_timing_state_t *st, uint64_t host_ts_ns,
