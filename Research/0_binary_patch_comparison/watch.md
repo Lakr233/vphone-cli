@@ -90,7 +90,10 @@ needs it).
 recipe now names the guest family it is for (`guest`) and its kext sources in
 order (`sources`); each kext comes from the first source that has it, the KPI
 bundles (System.kext) always from the base, so the base kernel resolves them.
-A donor without a cloudOS URL is read from the guest's own restore tree.
+The watch kernelcache is read from the IPSW named in the donor's manifest, only
+that one file, so the recipe serves other builds of the guest too. (Until 3.4.5
+it was read from the guest's own restore tree, and only the build the recipe was
+made for could be linked.)
 
 | Source | Kexts |
 | --- | --- |
@@ -118,6 +121,10 @@ the base's (42.3); 24S118 is 44.4. Both kernels have the same KPI symbol sets
 and C++ kernel class sizes, every watch family class a VM or donor kext
 subclasses has the size it has in the base, and both caches were built by
 KernelManagement 514.40.8, so the kmutil of the iPhone recipe links it.
+
+The catalog pairs every later watchOS 27 with the same cloudOS and recipe. The
+kernelcache the guest boots is then the one watchOS 27.2 (24S116) boots, with the
+later release's userland on it.
 
 | Source | Kexts |
 | --- | --- |

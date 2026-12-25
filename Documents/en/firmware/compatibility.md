@@ -40,22 +40,25 @@ Use the cloudOS that `fw catalog` recommends for the release:
 | iOS 26.3 | 26.3 |
 | iOS 26.4 and later, and most other guests | 26.4 beta (`26.4-23E5207q`) |
 | iPhone17,3 on iOS 27.0 and later, except the 27.0 betas and RC | 27.2 (`27.2-24B115`) |
-| Apple Vision Pro on visionOS 27.2 | 27.2 (`27.2-24B115`) |
-| iPhone11,6, Apple Watch and HomePod Software 26.5 | Their own release's |
+| Apple Vision Pro and Apple Watch on 27.2 and later | 27.2 (`27.2-24B115`) |
+| Apple Watch on watchOS 26 (26.4 and later) | 26.4 (`26.4-23E244`) |
+| HomePod Software 26.5 | 26.5 (`26.5-23F75`) |
+| iPhone11,6 | Its own release's |
 
-The 26.4 beta is the newest cloudOS that contains `vphone600ap`, the identity the guest's kernel, SEP and device tree come from, and it needs nothing beyond `vphone-cli`. Two guests need 27.2 instead:
+The 26.4 beta is the newest cloudOS that contains `vphone600ap`, the identity the guest's kernel, SEP and device tree come from, and it needs nothing beyond `vphone-cli`. Three guests need 27.2 instead:
 
 - iOS 27 writes decmpfs `type 16` (LZ4) files, such as SplashBoard snapshots, that the 26.4 kernel cannot open (`EIO`). An iPhone17,3 built on the 26.4 kernel must be rebuilt to read them.
 - The window of an Apple Vision Pro on visionOS 27.2 stays empty on cloudOS 26.4.
+- An Apple Watch boots only a kernel rebuilt with the watchOS kexts, and there are recipes for the kernels of cloudOS 26.4 (23E244) and 27.2. A later watchOS uses the newest one of its major version.
 
 Every later cloudOS lists only the PCC boards and `vresearch101ap`: `iPhone99,11` is gone from `SupportedProductTypes`, and there is no `kernelcache.*.vphone600`, `sep-firmware.vphone600` or `DeviceTree.vphone600ap`. On such a cloudOS the research board stands in (the Research Board patch set):
 
 - `fw patch` turns the research board's device tree and SEP into vphone600's and rebuilds its kernelcache with the vphone600 virtualization kexts, from a recipe for that kernelcache.
 - KDK extraction and the link run as you (`vphone-cli fw kernelcache`), the link with the kmutil the kernelcache was built with. See [the kernelcache recipes](../../../VPhoneExecutable/VPhoneVirtualization/Resources/kernelcache_recipes/README.md) and [Firmware preparation](firmware-preparation.md).
 - `fw prepare` refuses a cloudOS that no recipe covers.
-- `fw catalog` lists an iPhone release's own cloudOS beside the recommended one, and Launchpad offers it under **Firmware**.
+- `fw catalog` lists an iPhone release's own cloudOS, the newest one with a recipe that is not newer than the release, beside the recommended one, and Launchpad offers it under **Firmware**.
 
-The Minimal preset on iOS or iPadOS 27 and later does not work on a cloudOS 26 kernel: `fw prepare` and `fw patch` refuse it. Where the catalog has the release's own cloudOS (iPhone, iOS 27.2), Launchpad takes it; otherwise New Machine warns that only the standard preset works. `vphone-cli vm create` keeps the recommended cloudOS, and its refusal names the own cloudOS where there is one.
+The Minimal preset on iOS or iPadOS 27 and later does not work on a cloudOS 26 kernel: `fw prepare` and `fw patch` refuse it. Where the catalog has the release's own cloudOS (iPhone, iOS 27.2 and later), Launchpad takes it; otherwise New Machine warns that only the standard preset works. `vphone-cli vm create` keeps the recommended cloudOS, and its refusal names the own cloudOS where there is one.
 
 | cloudOS | `vresearch101ap` | `vphone600ap` | kernelcache recipe |
 | --- | --- | --- | --- |
@@ -133,9 +136,9 @@ iPad guests are described in [iPadOS guests](ipados.md). iPadOS 27.0.1 has run w
 
 ## Apple TV, HomePod and HomeView
 
-The OTAs of tvOS 27.0 (24J361), tvOS 27.2 beta (24K120), HomePod Software 27.2 (24K120) and HomeView Software 27.2 (24V514) compress their payload with LZRAVEN, which only macOS 27 unpacks. On an older Mac, `fw catalog` leaves them out, and naming one is refused before anything is downloaded. The defaults there are tvOS 26.6 and HomePod Software 27.0.
+The OTAs of tvOS 27.0 (24J361), tvOS 27.2 beta (24K120), tvOS 27.3.1 (24K330) and HomeView Software 27.2 (24V514) compress their payload with LZRAVEN, which only macOS 27 unpacks. On an older Mac, `fw catalog` leaves them out, and naming one is refused before anything is downloaded. The default for `AppleTV14,1` there is tvOS 26.6. HomePod Software, and HomeView Software from 27.3 on, come as IPSWs and do not have this limit.
 
-Apple TV 4K (4th generation), `AppleTV18,1` / `J265AP`, is available for bring-up only, with the tvOS 27.2 beta. It requires macOS 27 and the `tvos-4k` preset. It was last checked with 2.x, where it booted to the Language screen; setup was not completed. See the [bring-up notes](../../../Research/Firmware/tvos_support/apple-tv-4k.md).
+Apple TV 4K (4th generation), `AppleTV18,1` / `J265AP`, is available for bring-up only, with the tvOS 27.2 beta and tvOS 27.3.1. It requires macOS 27 and the `tvos-4k` preset. It was last checked with 2.x, where it booted to the Language screen; setup was not completed. See the [bring-up notes](../../../Research/Firmware/tvos_support/apple-tv-4k.md).
 
 Apple TV HD (AppleTV5,3) on tvOS 26.6, HomePod mini on 27.0 and Watch7,18 on watchOS 26.4 were also last checked [with 2.x](../legacy/firmware-results.md#macos-2662-hosts).
 

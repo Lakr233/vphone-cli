@@ -75,7 +75,7 @@ struct CreationSpaceTests {
 
     @Test func `an OTA adds to its base device's IPSW`() throws {
         let tv = try #require(VPhoneGuestDevice.named("AppleTV14,1"))
-        let base = try #require(VPhoneFirmwareCatalog.pairings(for: "AppleTV5,3").last?.iosURL)
+        let base = try #require(VPhoneFirmwareCatalog.pairings(for: "AppleTV5,3").first { $0.iosName == "tvOS 26.6" }?.iosURL)
         // The pairing of the base's own version names the base's IPSW.
         let same = try #require(VPhoneFirmwareCatalog.userlandOTA(source: base, device: tv))
         #expect(same.version == same.baseVersion)

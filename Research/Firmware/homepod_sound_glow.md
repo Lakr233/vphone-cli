@@ -12,7 +12,7 @@ Apple's Pallas metadata advertises a full, unencrypted ZIP OTA for
 `AudioAccessory5,1` / `B520AP`, version 27.2. It reports asset build `24K6120`;
 the archive's own SystemVersion is **24K120**. The catalogue and staged target
 identity use that actual OS build. The original same-device 27.0 / 24J361 IPSW
-supplies the restore base; there is no 27.2 HomePod mini IPSW in the catalogue.
+supplies the restore base; Apple had no 27.2 HomePod mini IPSW then.
 
 The Apple URL is
 `https://updates.cdn-apple.com/2026FallFCS/b191c01c-8e6e-4b74-8b84-015131f696b8/com_apple_MobileAsset_SoftwareUpdate/861a9e7426795ddb3eac86cd0b089e5bf7939258.zip`.

@@ -2,11 +2,11 @@
 
 # Apple TV 4K (4th generation)
 
-Added on 2026-10-23: `AppleTV18,1`, board `J265AP` (`j265ap`), with **tvOS
-27.2 only**. The supplied Pallas SoftwareUpdate response lists beta assets
+Added on 2026-10-23: `AppleTV18,1`, board `J265AP` (`j265ap`), with tvOS
+27.2. The supplied Pallas SoftwareUpdate response lists beta assets
 `24K120` and `24K6120` pointing to the same AEA archive and key. Its actual
 BuildManifest and SystemVersion both identify `27.2` / `24K120`, so the catalog
-uses that build and offers one pairing. The archive is 5,234,491,392 bytes,
+uses that build. The archive is 5,234,491,392 bytes,
 SHA-256 `a98cff4d0006b4c047c4eff163c5c1cb17fe0d1f67005ea575050523c7b858f7`.
 The URL and public symmetric key are recorded in `VPhoneFirmwareCatalog`.
 
@@ -15,8 +15,14 @@ provides the restore base, cloudOS 26.4 beta (`23E5207q`) provides the boot
 chain/kernel, and the OTA supplies J265's tree and System userland. The virtual
 canvas is 3840×2160 at 2x. Its payload chunks use `pbzm` / LZRAVEN, so creation
 requires macOS 27. On an older host there is no catalog pairing for this model;
-it cannot fall back to tvOS 26.6. OTA identity checks reject OS versions other
-than 27.2, including renamed local archives.
+it cannot fall back to tvOS 26.6. OTA identity checks require the board `j265ap`
+in the archive's BuildManifest, which also catches a renamed local archive; the
+OS version does not matter.
+
+The catalog also has the full OTA of tvOS 27.3.1 (`24K330`, Pallas alias
+`24K6330`): 5,301,600,256 bytes, SHA-256
+`426a7068182283a08eb9ba6ba87e839b50e5b26b98eccbd659ef981fdffa5a84`. Its
+BuildManifest names 27.3.1 / `24K330`, `AppleTV18,1` and `j265ap`.
 
 Both `vm create` and Launchpad New Machine use the existing `tvos-4k` preset
 and a standalone restore without template slimming:
