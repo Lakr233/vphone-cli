@@ -19,9 +19,11 @@ struct ShaderCacheTests {
 
     @Test("A running VM holds the ECID lock and a later launch can acquire it after exit")
     func concurrentLaunch() throws {
-        try withLayout { machine, host, _ in
+        try withLayout { machine, host, cache in
             var first: VPhoneShaderCache.Session? = try VPhoneShaderCache.session(machineDirectory: machine, ecid: 123, frameworkCache: host)
             #expect(first != nil)
+            #expect(first?.cacheURL.path == cache.path)
+            #expect(first?.workingURL.path == host.path)
             #expect(throws: CocoaError.self) {
                 try VPhoneShaderCache.session(machineDirectory: machine, ecid: 123, frameworkCache: host)
             }

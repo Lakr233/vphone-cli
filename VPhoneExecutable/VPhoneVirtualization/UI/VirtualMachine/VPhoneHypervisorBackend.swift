@@ -230,7 +230,7 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         cfg.screen_ppi = UInt32(max(1, options.screenPPI))
         cfg.screen_scale = UInt32(max(1, Int(options.screenScale.rounded())))
         cfg.screen_refresh_hz = UInt32(max(1, options.screenRefreshRate))
-        cfg.shader_cache_path = own(shaderCachePath)
+        cfg.shader_cache_path = options.isDFU ? nil : own(shaderCachePath)
         let snapLoadCStr = options.snapshotLoadDir.flatMap { strdup($0) }
         defer { if let p = snapLoadCStr { free(p) } }
         cfg.snapshot_load_dir = snapLoadCStr.map { UnsafePointer($0) }

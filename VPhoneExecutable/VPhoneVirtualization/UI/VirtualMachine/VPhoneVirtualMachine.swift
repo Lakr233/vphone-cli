@@ -41,7 +41,7 @@ class VPhoneVirtualMachine: NSObject {
     let vmName: String
     /// Whether the session restores firmware over USB instead of booting iOS.
     let isDFU: Bool
-    nonisolated let shaderCache: VPhoneShaderCache.Session?
+    nonisolated let shaderCache: OSAllocatedUnfairLock<VPhoneShaderCache.Session?>
     /// Bound `vphone.sock` entry to unlink before exit handlers call `exit(_:)`,
     /// which bypasses `applicationWillTerminate`.
     nonisolated let controlSocket = OSAllocatedUnfairLock<VPhoneUnixSocket.BoundPath?>(initialState: nil)
@@ -271,7 +271,8 @@ class VPhoneVirtualMachine: NSObject {
         let identity = Self.makeDeviceIdentity(ecid: ecidValue)
         ecidHex = identity.ecidHex
         udid = identity.udid
-        shaderCache = Self.prepareIdentityArtifacts(identity: identity, machineDirectory: bundleURL)
+        let preparedShaderCache = Self.prepareIdentityArtifacts(identity: identity, machineDirectory: bundleURL)
+        shaderCache = OSAllocatedUnfairLock(initialState: preparedShaderCache)
 
         // DFU / Restore OS communicates over VirtualUSB / usbmuxd rather than
         // VirtIO-net, so skip userspace networking in DFU mode to avoid binding
@@ -343,7 +344,7 @@ class VPhoneVirtualMachine: NSObject {
             usbmuxdSockPath: VPhoneHypervisorBootPlanner.usbmuxdSocketURL(in: bundleURL).path,
             balloonEnabled: balloonActive,
             balloonFloorBytes: balloonFloorBytes,
-            shaderCachePath: shaderCache?.workingURL.path,
+            shaderCachePath: options.isDFU ? nil : preparedShaderCache?.workingURL.path,
             headless: options.headless,
             onExit: { code, reason in
                 if let owner = forwarder.get() {

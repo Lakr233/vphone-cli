@@ -18,11 +18,18 @@ Before creating the VM, `VPhoneShaderCache.prepare` uses the machine ECID and
 the invoking user's Darwin cache directory to locate Apple's required working
 directory, `com.apple.paravirtualizedgraphics-<decimal ECID>`. On first use it
 copies an existing unmanaged directory intact into `ShaderCache`. It seeds a real
-working directory from that durable snapshot before each boot. The VM delegate
-checkpoints the working copy at guest shutdown; the parent CLI checkpoints
-again after vphone-vm exits, including device teardown writes. A `.host-ecid`
-file inside the snapshot lets the unentitled CLI find only that ECID's working
-directory, without a private Virtualization API or arbitrary stored host path.
+working directory from that durable snapshot before each boot. Because `vphone-hv`
+configures `PGDeviceDescriptor` directly instead of through Virtualization, it
+explicitly sets `PGDeviceDescriptor.cachePath` to `VPhoneShaderCache.Session.workingURL`
+(including on warm snapshot restores and post-snapshot device rebuilds, and
+omitting it in DFU mode); without `cachePath`, `PGRemoteTask` skips task-directory
+setup and `ParavirtualizedGraphicsGPUTask` sets `FS_CACHE_SIZE=0`. On stop,
+guest shutdown (`PSCI_SYSTEM_OFF`), or in-process restart, `VPhoneVirtualMachine`
+tears down the hypervisor backend (`PGDevice`) on the main thread before
+checkpointing the working copy and releasing the ECID lock, and the parent CLI
+checkpoints again after `vphone-hv` exits. A `.host-ecid` file inside the
+snapshot lets the unentitled CLI find only that ECID's working directory,
+without a private Virtualization API or arbitrary stored host path.
 
 Each transfer copies to a sibling staging directory, then replaces the entire
 destination. Independently warmed `functions.list`/`functions.data` files are
