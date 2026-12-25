@@ -35,6 +35,16 @@ static void vpLogSpawn(const char *event, const char *path, pid_t child, int sta
     close(fd);
 }
 
+// Every process reads the place of the limits from the same library, so launchd
+// reports for all of them, once the log can be written.
+static void vpLogUnknownJetsamLimits(void) {
+    static atomic_flag logged = ATOMIC_FLAG_INIT;
+    if (vpJetsamLimitsOffset() != VPJetsamLimitsUnknown || access("/var/mobile/Library/Caches", W_OK) != 0 ||
+        atomic_flag_test_and_set(&logged))
+        return;
+    vpLogInjection("jetsam-limits-not-raised-unknown-layout", "/sbin/launchd", 0);
+}
+
 static int vpIsAppProgram(const char *path) {
     if (!path || !strstr(path, ".app/"))
         return 0;
@@ -97,6 +107,7 @@ static int vpSpawnWith(VPX1SpawnFunction spawn, pid_t *restrict pid, const char 
                      vpInjectionDisabled(envp) ? "inserted-tweaks-disabled" : "inserted");
         }
         vpLogInjection(event, path, status);
+        vpLogUnknownJetsamLimits();
         vpLogSpawn(event, path, status == 0 && pid ? *pid : -1, status);
     }
     vpFreeEnvironment(&injected);

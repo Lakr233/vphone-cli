@@ -1,440 +1,608 @@
-// CustomFirmwareJetsamTests.swift — `CustomFirmwareJetsamPatcher` against the reference it replaces.
+// CustomFirmwareJetsamTests.swift — `CustomFirmwareJetsamPatcher`.
 //
-// The bar for this port is not "the test passes". It is that the Swift patcher
-// and `scripts/patchers/cfw_patch_jetsam.py` produce the same bytes from the
-// same input, on the real `/sbin/launchd` out of iOS 27.0 / 24A435. That Python
-// is gone: what it wrote, and the two anchors it printed on its way there, are
-// frozen in ``JetsamGolden`` below, and the comparison tests grade the Swift
-// against those.
-//
-// `codesign -v` is the second, fully independent reference: the patcher's
-// `reattest: true` mode has to leave a binary that verifies, and the slot hash
-// it writes has to equal the one the Python's own `cfw_macho_codesign.py`
-// computed over the same patched bytes — also frozen.
-//
-// `ipsws/` is not in the repo, so every test that needs the pristine `launchd`
-// is gated on it being there and skips rather than fails when it is not. The
-// pure decode/encode tests below have no such dependency and always run.
-//
-// Set `VPHONE_JETSAM_ARTIFACTS=<dir>` to keep each run's inputs and outputs for
-// inspection from a shell; without it they land in a temporary directory.
+// The synthetic images below are assembled here in the shape of the function in
+// Apple's launchd, so every rule of the reveal, and every refusal, runs without
+// firmware. The suite over a real `launchd` needs a pristine one in
+// `ipsws/ref_extract/macho_pristine` and skips without it; it checks relations
+// between the sites and names no address of any release.
 
-import CryptoKit
 @testable import FirmwarePatcher
 import Foundation
 import Testing
 import VPhonePatchKit
 
-// MARK: - Fixtures
+// MARK: - A synthetic launchd
+
+/// A thin Mach-O with `__text`, `__cstring`, one imported function and
+/// `LC_FUNCTION_STARTS`, assembled from labels.
+private struct SyntheticLaunchd {
+    typealias Encode = (_ pc: Int, _ labels: [String: Int]) throws -> Data
+
+    enum Signing: CaseIterable {
+        /// arm64: no pointer authentication.
+        case none
+        /// arm64e: `pacibsp` and `retab`.
+        case returnAddress
+        /// arm64e.x1: `pacibsppc` and `retabsppc`.
+        case returnAddressAndPC
+    }
+
+    /// How the merge learns that an entry is named "Global".
+    enum Comparison: CaseIterable {
+        /// `strcmp`, 0 for equal names.
+        case strcmp
+        /// launchd's own helper around it, true for equal names.
+        case helper
+
+        func encode(from pc: Int, to target: Int) -> Data? {
+            switch self {
+            case .strcmp: ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: pc, to: target)
+            case .helper: ARM64Encoder.encodeTestBitBranch(nonzero: true, register: 0, bit: 0, from: pc, to: target)
+            }
+        }
+    }
+
+    static let textAddress: UInt64 = 0x1_0000_0000
+    static let textOffset = 0x200
+    static let stringsOffset = 0x1000
+    static let stubOffset = 0x2000
+    static let commandsSize = 72 + 3 * 80 + 24 + 80
+
+    var words: [Encode] = []
+    var labels: [String: Int] = [:]
+    var functions: [Int] = []
+    var strings = ["Global", CustomFirmwareJetsamPatcher.failureMessage]
+    var hasFunctionStarts = true
+    var importedName = "_strcmp"
+
+    var pc: Int {
+        Self.textOffset + words.count * 4
+    }
+
+    mutating func label(_ name: String) {
+        labels[name] = pc
+    }
+
+    mutating func function(_ name: String) {
+        functions.append(pc)
+        label(name)
+    }
+
+    mutating func emit(_ bytes: Data) {
+        words.append { _, _ in bytes }
+    }
+
+    mutating func emit(_ word: UInt32) {
+        emit(ARM64.encodeU32(word))
+    }
+
+    mutating func branch(to name: String, _ encode: @escaping (Int, Int) -> Data?) {
+        words.append { pc, labels in
+            let target = try #require(labels[name])
+            return try #require(encode(pc, target))
+        }
+    }
+
+    /// `adrp`/`add` of the `index`th string.
+    mutating func string(_ index: Int, into register: UInt32) {
+        let offset = strings[..<index].reduce(Self.stringsOffset) { $0 + $1.utf8.count + 1 }
+        let address = Self.textAddress + UInt64(offset)
+        words.append { pc, _ in
+            try #require(ARM64Encoder.encodeADRP(rd: register, pc: Self.textAddress + UInt64(pc), target: address))
+        }
+        words.append { _, _ in
+            try #require(ARM64Encoder.encodeAddImm12(rd: register, rn: register, imm12: UInt32(address & 0xFFF)))
+        }
+    }
+
+    mutating func prologue(_ signing: Signing) {
+        switch signing {
+        case .none: break
+        case .returnAddress: emit(ARM64.pacibsp)
+        case .returnAddressAndPC: emit(0xDAC1_A7FE)
+        }
+    }
+
+    mutating func epilogue(_ signing: Signing, function name: String) {
+        switch signing {
+        case .none: emit(ARM64.ret)
+        case .returnAddress: emit(ARM64.retab)
+        case .returnAddressAndPC:
+            // retabsppc <the pacibsppc>: imm16 counts words backwards.
+            words.append { pc, labels in
+                let start = try #require(labels[name])
+                return ARM64.encodeU32(0x5520_001F | UInt32((pc - start) / 4) << 5)
+            }
+        }
+    }
+
+    func wordIndex(of name: String) throws -> Int {
+        let offset = try #require(labels[name])
+        return (offset - Self.textOffset) / 4
+    }
+
+    func build() throws -> Data {
+        var text = Data()
+        for (index, word) in words.enumerated() {
+            try text.append(word(Self.textOffset + index * 4, labels))
+        }
+        var starts = Data()
+        var last = 0
+        for start in functions {
+            var delta = start - last
+            last = start
+            repeat {
+                let byte = UInt8(delta & 0x7F)
+                delta >>= 7
+                starts.append(delta == 0 ? byte : byte | 0x80)
+            } while delta != 0
+        }
+        starts.append(0)
+        let cstrings = Data(strings.joined(separator: "\0").utf8) + [0]
+        let startsOffset = Self.stringsOffset + 0x800
+        try #require(Self.textOffset + text.count <= Self.stringsOffset && cstrings.count <= 0x800)
+
+        var image = Data()
+        func append(_ values: UInt32...) {
+            values.forEach { image.append(ARM64.encodeU32($0)) }
+        }
+        func append64(_ values: UInt64...) {
+            values.forEach { withUnsafeBytes(of: $0.littleEndian) { image.append(contentsOf: $0) } }
+        }
+        func name(_ value: String) {
+            image.append(Data(value.utf8) + Data(repeating: 0, count: 16 - value.utf8.count))
+        }
+        func section(_ sectionName: String, offset: Int, size: Int, flags: UInt32 = 0, entrySize: UInt32 = 0) {
+            name(sectionName)
+            name("__TEXT")
+            append64(Self.textAddress + UInt64(offset), UInt64(size))
+            append(UInt32(offset), 0, 0, 0, flags, 0, entrySize, 0)
+        }
+        let commands = hasFunctionStarts ? (count: 4, size: Self.commandsSize + 16) : (count: 3, size: Self.commandsSize)
+        append(0xFEED_FACF, 0x0100_000C, 0, 2, UInt32(commands.count), UInt32(commands.size), 0, 0)
+        append(0x19, 72 + 3 * 80)
+        name("__TEXT")
+        append64(Self.textAddress, 0x4000, 0, 0x4000)
+        append(5, 5, 3, 0)
+        section("__text", offset: Self.textOffset, size: text.count)
+        section("__cstring", offset: Self.stringsOffset, size: cstrings.count)
+        section("__stubs", offset: Self.stubOffset, size: 16, flags: 8, entrySize: 16)
+        let symbolOffset = Self.stubOffset + 0x100
+        let nameOffset = symbolOffset + 0x100
+        let indirectOffset = nameOffset + 0x100
+        append(0x02, 24, UInt32(symbolOffset), 1, UInt32(nameOffset), UInt32(importedName.utf8.count + 2))
+        append(0x0B, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt32(indirectOffset), 1, 0, 0, 0, 0)
+        if hasFunctionStarts {
+            append(0x26, 16, UInt32(startsOffset), UInt32(starts.count))
+        }
+        image.append(Data(repeating: 0, count: 0x4000 - image.count))
+        // One undefined external symbol, whose name is at index 1.
+        image.replaceSubrange(symbolOffset ..< symbolOffset + 5, with: [1, 0, 0, 0, 1])
+        image.replaceSubrange(nameOffset + 1 ..< nameOffset + 1 + importedName.utf8.count, with: Data(importedName.utf8))
+        image.replaceSubrange(Self.textOffset ..< Self.textOffset + text.count, with: text)
+        image.replaceSubrange(Self.stringsOffset ..< Self.stringsOffset + cstrings.count, with: cstrings)
+        image.replaceSubrange(startsOffset ..< startsOffset + starts.count, with: starts)
+        return image
+    }
+}
+
+/// What the guard tests, one per encoding a compiler can pick for it.
+private enum Guard: CaseIterable {
+    case bitClear, bitSet, zero, nonzero, notEqual
+
+    func encode(from pc: Int, to target: Int) -> Data? {
+        switch self {
+        case .bitClear: ARM64Encoder.encodeTestBitBranch(nonzero: false, register: 9, bit: 2, from: pc, to: target)
+        case .bitSet: ARM64Encoder.encodeTestBitBranch(nonzero: true, register: 9, bit: 35, from: pc, to: target)
+        case .zero: ARM64Encoder.encodeCompareBranch(nonzero: false, register: 9, from: pc, to: target)
+        case .nonzero:
+            ARM64Encoder.encodeCompareBranch(nonzero: true, register: 9, from: pc, to: target, width64: true)
+        case .notEqual: ARM64Encoder.encodeBCond(from: pc, to: target, condition: .ne)
+        }
+    }
+}
+
+extension SyntheticLaunchd {
+    /// The overlay merge as launchd has it: skip "Global", skip values that are
+    /// no integer, check the category, merge, return true. The failure block
+    /// follows the return. A neighbour in front has a guard of its own into its
+    /// own return block, and helpers follow.
+    static func overlay(
+        signing: Signing = .returnAddress,
+        guard check: Guard = .bitClear,
+        comparison: Comparison = .strcmp,
+        edit: (inout SyntheticLaunchd, _ point: Point) -> Void = { _, _ in },
+    ) -> SyntheticLaunchd {
+        var image = SyntheticLaunchd()
+        image.labels["strcmp"] = stubOffset
+        image.function("neighbour")
+        image.prologue(signing)
+        image.branch(to: "neighbour return") { ARM64Encoder.encodeCompareBranch(nonzero: false, register: 0, from: $0, to: $1) }
+        image.emit(ARM64.nop)
+        image.label("neighbour return")
+        image.emit(ARM64.movW0_1)
+        image.epilogue(signing, function: "neighbour")
+
+        image.function("merge entry")
+        image.prologue(signing)
+        image.emit(ARM64Encoder.encodeMovX(rd: 21, rm: 2))
+        image.branch(to: "value") {
+            ARM64Encoder.encodeCompareBranch(nonzero: false, register: 1, from: $0, to: $1, width64: true)
+        }
+        image.string(0, into: 1)
+        image.branch(to: comparison == .strcmp ? "strcmp" : "names are equal", ARM64Encoder.encodeBL)
+        image.label("Global")
+        image.branch(to: "return", comparison.encode)
+        image.label("value")
+        image.branch(to: "helper", ARM64Encoder.encodeBL)
+        image.label("type")
+        image.branch(to: "return") { ARM64Encoder.encodeBCond(from: $0, to: $1, condition: .ne) }
+        edit(&image, .beforeGuard)
+        image.label("guard")
+        image.branch(to: "failure", check.encode)
+        image.branch(to: "helper", ARM64Encoder.encodeBL)
+        edit(&image, .afterMerge)
+        image.label("return")
+        image.emit(ARM64.movW0_1)
+        image.epilogue(signing, function: "merge entry")
+        edit(&image, .beforeFailure)
+        image.label("failure")
+        image.emit(ARM64Encoder.encodeMovX(rd: 8, rm: 20))
+        image.label("message")
+        image.string(1, into: 0)
+        image.branch(to: "helper", ARM64Encoder.encodeBL)
+
+        image.function("helper")
+        image.emit(ARM64.ret)
+        image.namesAreEqual()
+        edit(&image, .end)
+        return image
+    }
+
+    enum Point { case beforeGuard, afterMerge, beforeFailure, end }
+
+    /// launchd's comparison: true for two nil pointers, false for one, else
+    /// `strcmp(a, b) == 0`.
+    private mutating func namesAreEqual() {
+        function("names are equal")
+        emit(0xAA00_03E8) // mov x8, x0
+        emit(0xAA01_0009) // orr x9, x0, x1
+        emit(0xF100_013F) // cmp x9, #0
+        emit(0x1A9F_17E0) // cset w0, eq
+        for register: UInt32 in [8, 1] {
+            branch(to: "compared") {
+                ARM64Encoder.encodeCompareBranch(nonzero: false, register: register, from: $0, to: $1, width64: true)
+            }
+        }
+        emit(0xA9BF_7BFD) // stp x29, x30, [sp, #-0x10]!
+        emit(0x9100_03FD) // mov x29, sp
+        emit(0xAA08_03E0) // mov x0, x8
+        branch(to: "strcmp", ARM64Encoder.encodeBL)
+        emit(0x7100_001F) // cmp w0, #0
+        label("result")
+        emit(0x1A9F_17E0) // cset w0, eq
+        emit(0xA8C1_7BFD) // ldp x29, x30, [sp], #0x10
+        label("compared")
+        emit(ARM64.ret)
+    }
+
+    /// The edit of version 3.4.5 and earlier: the first conditional branch to
+    /// the return block, the one after the comparison with "Global", without
+    /// its condition.
+    func withFormerEdit(in data: Data, at check: String = "Global") throws -> Data {
+        var data = data
+        let offset = try #require(labels[check])
+        let target = try #require(labels["return"])
+        try data.replaceSubrange(offset ..< offset + 4, with: #require(ARM64Encoder.encodeB(from: offset, to: target)))
+        return data
+    }
+}
+
+// MARK: - The guard
+
+@Suite("launchd jetsam guard — synthetic images")
+struct CustomFirmwareJetsamSyntheticTests {
+    private static let disassembler = ARM64Disassembler()
+
+    /// The guard gets the return block as its target and keeps its condition.
+    /// The "Global" and type checks ahead of it stay as Apple compiled them, so
+    /// entries of a loaded category still reach the merge.
+    @Test(arguments: SyntheticLaunchd.Signing.allCases)
+    private func `only the category check is retargeted`(signing: SyntheticLaunchd.Signing) throws {
+        let synthetic = SyntheticLaunchd.overlay(signing: signing)
+        let pristine = try synthetic.build()
+        var data = pristine
+        let outcome = try CustomFirmwareJetsamPatcher.patch(&data)
+
+        let guardOffset = try #require(synthetic.labels["guard"])
+        #expect(outcome.verdict == .patched)
+        #expect(outcome.gateOffset == guardOffset)
+        #expect(outcome.functionOffset == synthetic.labels["merge entry"])
+        #expect(outcome.failureOffset == synthetic.labels["failure"])
+        #expect(outcome.returnBlockOffset == synthetic.labels["return"])
+
+        let changed = pristine.indices.filter { pristine[$0] != data[$0] }
+        #expect(!changed.isEmpty)
+        #expect(changed.allSatisfy((guardOffset ..< guardOffset + 4).contains))
+        let written = try #require(Self.disassembler.disassembleOne(in: data, at: guardOffset))
+        #expect(written.mnemonic == "tbz")
+        #expect(written.detail?.operands.first?.reg == .w(9))
+        #expect(written.detail?.operands[1].imm == 2)
+        #expect(CustomFirmwareJetsamPatcher.branchTarget(written) == synthetic.labels["return"])
+    }
+
+    @Test(arguments: Guard.allCases)
+    private func `every form of the check keeps its condition`(check: Guard) throws {
+        let synthetic = SyntheticLaunchd.overlay(guard: check)
+        var data = try synthetic.build()
+        let offset = try #require(synthetic.labels["guard"])
+        let target = try #require(synthetic.labels["return"])
+        try CustomFirmwareJetsamPatcher.patch(&data)
+        #expect(Data(data[offset ..< offset + 4]) == check.encode(from: offset, to: target))
+    }
+
+    @Test(arguments: SyntheticLaunchd.Signing.allCases)
+    private func `a second run changes nothing`(signing: SyntheticLaunchd.Signing) throws {
+        var data = try SyntheticLaunchd.overlay(signing: signing).build()
+        let first = try CustomFirmwareJetsamPatcher.patch(&data)
+        let once = data
+        let second = try CustomFirmwareJetsamPatcher.patch(&data)
+        #expect(second.verdict == .alreadyPatched)
+        #expect(second.gateOffset == first.gateOffset)
+        #expect(second.returnBlockOffset == first.returnBlockOffset)
+        #expect(second.record == nil)
+        #expect(data == once)
+    }
+
+    @Test
+    func `a dry run writes nothing`() throws {
+        let pristine = try SyntheticLaunchd.overlay().build()
+        var data = pristine
+        let outcome = try CustomFirmwareJetsamPatcher.patch(&data, dryRun: true)
+        #expect(outcome.verdict == .wouldPatch)
+        #expect(outcome.record?.originalBytes != outcome.record?.patchedBytes)
+        #expect(data == pristine)
+    }
+
+    // MARK: The edit of earlier versions
+
+    /// The result is byte for byte what a pristine file gives, whether the file
+    /// carries the earlier edit alone or with the guard already retargeted.
+    @Test(arguments: SyntheticLaunchd.Comparison.allCases, SyntheticLaunchd.Signing.allCases)
+    private func `the earlier edit is taken back`(
+        comparison: SyntheticLaunchd.Comparison,
+        signing: SyntheticLaunchd.Signing,
+    ) throws {
+        let synthetic = SyntheticLaunchd.overlay(signing: signing, comparison: comparison)
+        let pristine = try synthetic.build()
+        var expected = pristine
+        try CustomFirmwareJetsamPatcher.patch(&expected)
+
+        for start in [pristine, expected] {
+            let former = try synthetic.withFormerEdit(in: start)
+            var dry = former
+            let plan = try CustomFirmwareJetsamPatcher.patch(&dry, dryRun: true)
+            #expect(plan.verdict == .wouldPatch)
+            #expect(dry == former)
+
+            var data = former
+            let outcome = try CustomFirmwareJetsamPatcher.patch(&data)
+            #expect(outcome.verdict == .patched)
+            #expect(outcome.restored?.fileOffset == synthetic.labels["Global"])
+            #expect(outcome.sitesWritten == (start == pristine ? 2 : 1))
+            #expect(data == expected)
+            #expect(try CustomFirmwareJetsamPatcher.patch(&data).verdict == .alreadyPatched)
+        }
+    }
+
+    /// Without proof of the original condition the file is refused, and never
+    /// passes for patched.
+    @Test
+    func `an earlier edit whose condition is unknown is refused`() throws {
+        func refusesFormerEdit(_ reason: String, _ synthetic: SyntheticLaunchd, at check: String = "Global") throws {
+            let pristine = try synthetic.build()
+            try refuses(reason, data: synthetic.withFormerEdit(in: pristine, at: check))
+            var patched = pristine
+            try CustomFirmwareJetsamPatcher.patch(&patched)
+            try refuses(reason, data: synthetic.withFormerEdit(in: patched, at: check))
+        }
+        // Another function than strcmp.
+        for comparison in SyntheticLaunchd.Comparison.allCases {
+            var synthetic = SyntheticLaunchd.overlay(comparison: comparison)
+            synthetic.importedName = "_strcoll"
+            try refusesFormerEdit("cannot be recovered", synthetic)
+        }
+        // A helper that returns true for different names.
+        var inverted = SyntheticLaunchd.overlay(comparison: .helper)
+        let result = try inverted.wordIndex(of: "result")
+        inverted.words[result] = { _, _ in ARM64.encodeU32(0x1A9F_07E0) } // cset w0, ne
+        try refusesFormerEdit("cannot be recovered", inverted)
+        // The same edit of another check, which leaves code nothing leads to.
+        try refusesFormerEdit("not the known one", .overlay(), at: "type")
+    }
+
+    /// A jump to the return block that ends a block of its own is Apple's.
+    @Test
+    func `a jump to the return block is no earlier edit`() throws {
+        let synthetic = SyntheticLaunchd.overlay { image, point in
+            guard point == .beforeGuard else { return }
+            image.branch(to: "guard") { ARM64Encoder.encodeCompareBranch(nonzero: true, register: 3, from: $0, to: $1) }
+            image.branch(to: "return", ARM64Encoder.encodeB)
+        }
+        var data = try synthetic.build()
+        let outcome = try CustomFirmwareJetsamPatcher.patch(&data)
+        #expect(outcome.gateOffset == synthetic.labels["guard"])
+        #expect(outcome.restored == nil)
+        #expect(outcome.sitesWritten == 1)
+    }
+
+    // MARK: Refusals
+
+    private func refuses(_ reason: String, _ synthetic: SyntheticLaunchd) throws {
+        try refuses(reason, data: synthetic.build())
+    }
+
+    private func refuses(_ reason: String, data pristine: Data) throws {
+        var data = pristine
+        let error = #expect(throws: PatcherError.self) { try CustomFirmwareJetsamPatcher.patch(&data) }
+        let text = String(describing: error)
+        #expect(text.contains(reason), "\(text)")
+        #expect(data == pristine)
+    }
+
+    @Test
+    func `a missing or repeated message is refused`() throws {
+        var synthetic = SyntheticLaunchd.overlay()
+        synthetic.strings[1] = "invalid jetsam property category type: 0x%x"
+        try refuses("0 strings", synthetic)
+        // Another string that only ends like the message is not the message.
+        synthetic.strings[1] = "the " + CustomFirmwareJetsamPatcher.failureMessage
+        try refuses("0 strings", synthetic)
+        synthetic = .overlay()
+        synthetic.strings.append(CustomFirmwareJetsamPatcher.failureMessage)
+        try refuses("2 strings", synthetic)
+    }
+
+    @Test
+    func `a message used never or twice is refused`() throws {
+        try refuses("2 references", .overlay { image, point in
+            guard point == .end else { return }
+            image.string(1, into: 0)
+            image.emit(ARM64.ret)
+        })
+        var unused = SyntheticLaunchd.overlay()
+        let index = try unused.wordIndex(of: "message")
+        unused.words[index] = { _, _ in ARM64.nop }
+        try refuses("0 references", unused)
+    }
+
+    @Test
+    func `an image without function starts is refused`() throws {
+        var synthetic = SyntheticLaunchd.overlay()
+        synthetic.hasFunctionStarts = false
+        try refuses("LC_FUNCTION_STARTS", synthetic)
+    }
+
+    @Test
+    func `a second way into the failure block is refused`() throws {
+        try refuses("found 2 branches", .overlay { image, point in
+            guard point == .beforeGuard else { return }
+            image.branch(to: "failure") { ARM64Encoder.encodeCompareBranch(nonzero: true, register: 3, from: $0, to: $1) }
+        })
+        try refuses("without a branch", .overlay { image, point in
+            guard point == .beforeFailure else { return }
+            image.emit(ARM64.nop)
+        })
+    }
+
+    @Test
+    func `an unguarded failure block is refused`() throws {
+        var synthetic = SyntheticLaunchd.overlay()
+        let index = try synthetic.wordIndex(of: "guard")
+        let target = try #require(synthetic.labels["failure"])
+        synthetic.words[index] = { pc, _ in try #require(ARM64Encoder.encodeB(from: pc, to: target)) }
+        try refuses("an unconditional one", synthetic)
+    }
+
+    /// With a computed jump in the function, a block nothing branches to may
+    /// still be reached, so it is no proof of an earlier run.
+    @Test
+    func `a computed jump is no proof of an earlier run`() throws {
+        var synthetic = SyntheticLaunchd.overlay { image, point in
+            guard point == .afterMerge else { return }
+            image.emit(0xD61F_0100) // br x8
+        }
+        let index = try synthetic.wordIndex(of: "guard")
+        synthetic.words[index] = { _, _ in ARM64.nop }
+        try refuses("no branch reaches", synthetic)
+    }
+
+    @Test
+    func `an unclear way to pass over an entry is refused`() throws {
+        // Two blocks that return true.
+        try refuses("2 blocks", .overlay { image, point in
+            if point == .beforeGuard {
+                image.branch(to: "other") { ARM64Encoder.encodeCompareBranch(nonzero: true, register: 3, from: $0, to: $1) }
+            } else if point == .beforeFailure {
+                image.label("other")
+                image.emit(ARM64.movW0_1)
+                image.emit(ARM64.retab)
+            }
+        })
+        // One block that returns false, which would end the merge.
+        var stops = SyntheticLaunchd.overlay()
+        let index = try stops.wordIndex(of: "return")
+        stops.words[index] = { _, _ in ARM64.movW0_0 }
+        try refuses("0 blocks", stops)
+    }
+
+    @Test
+    func `a truncated function start table yields nothing`() throws {
+        var data = try SyntheticLaunchd.overlay().build()
+        #expect(MachOParser.functionStarts(from: data).count == 4)
+        let command = 32 + SyntheticLaunchd.commandsSize
+        data.replaceSubrange(command + 8 ..< command + 12, with: ARM64.encodeU32(.max))
+        #expect(MachOParser.functionStarts(from: data).isEmpty)
+        #expect(MachOParser.functionStarts(from: Data()).isEmpty)
+    }
+}
+
+// MARK: - A real launchd
 
 enum JetsamFixture {
-    /// The package root, derived from this file rather than the working
-    /// directory, which `swift test` does not promise.
-    static let repositoryRoot = URL(filePath: #filePath)
+    static let pristineLaunchd = URL(filePath: #filePath)
         .deletingLastPathComponent() // CustomFirmware
         .deletingLastPathComponent() // FirmwarePatcherTests
         .deletingLastPathComponent() // VPhoneCommand
         .deletingLastPathComponent() // VPhoneExecutable
         .deletingLastPathComponent() // <root>
-
-    /// The real, ad-hoc signed, thin arm64e `/sbin/launchd`.
-    static let pristineLaunchd = repositoryRoot
         .appending(path: "ipsws/ref_extract/macho_pristine/launchd")
-    static let codesign = URL(filePath: "/usr/bin/codesign")
-
-    static func exists(_ url: URL) -> Bool {
-        FileManager.default.fileExists(atPath: url.path)
-    }
 
     static var hasLaunchd: Bool {
-        exists(pristineLaunchd)
+        FileManager.default.fileExists(atPath: pristineLaunchd.path)
     }
 
-    static var hasLaunchdAndCodesign: Bool {
-        hasLaunchd && exists(codesign)
-    }
-
-    /// SHA-256 as `shasum -a 256` prints it, so a digest asserted here can be
-    /// taken again from a shell over the same file.
-    static func digest(of url: URL) throws -> String {
-        try Data(SHA256.hash(data: Data(contentsOf: url))).hex
-    }
-
-    /// A directory for one test's artifacts. `VPHONE_JETSAM_ARTIFACTS` pins it
-    /// so a shell can look at what a run produced.
-    static func workDirectory(_ name: String) throws -> URL {
-        let base = ProcessInfo.processInfo.environment["VPHONE_JETSAM_ARTIFACTS"]
-            .map { URL(filePath: $0) } ?? URL(filePath: NSTemporaryDirectory())
-        let directory = base.appending(path: "CustomFirmwareJetsamTests-\(name)")
-        try? FileManager.default.removeItem(at: directory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
-    }
-
-    /// A private, writable clone of the pristine `launchd`.
-    static func launchdCopy(named name: String, in directory: URL) throws -> URL {
-        let destination = directory.appending(path: name)
-        try FileManager.default.copyItem(at: pristineLaunchd, to: destination)
-        return destination
-    }
-
-    @discardableResult
-    static func run(
-        _ tool: URL,
-        _ arguments: [String],
-        workingDirectory: URL? = nil,
-    ) throws -> (status: Int32, output: String) {
+    static func codesignVerifies(_ data: Data) throws -> Bool {
+        let file = FileManager.default.temporaryDirectory.appending(path: "launchd-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try data.write(to: file)
         let process = Process()
-        process.executableURL = tool
-        process.arguments = arguments
-        process.currentDirectoryURL = workingDirectory
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
+        process.executableURL = URL(filePath: "/usr/bin/codesign")
+        process.arguments = ["-v", file.path]
+        process.standardError = FileHandle.nullDevice
         try process.run()
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: output, as: UTF8.self))
-    }
-
-    /// The first byte offset at which two files differ, or nil when equal.
-    static func firstDifference(_ lhs: Data, _ rhs: Data) -> Int? {
-        if lhs.count != rhs.count {
-            return min(lhs.count, rhs.count)
-        }
-        for index in 0 ..< lhs.count where lhs[index] != rhs[index] {
-            return index
-        }
-        return nil
+        return process.terminationStatus == 0
     }
 }
 
-// MARK: - The frozen reference
-
-/// What `scripts/patchers/` produced on this fixture, recorded before it was
-/// deleted.
-///
-/// Every value below was taken at repo commit `78cbeea`, with
-/// `.venv/bin/python3` driving `scripts/patchers/`, over the real iOS 27.0 /
-/// 24A435 / iPhone17,3 `/sbin/launchd` whose own digest is ``pristine``.
-enum JetsamGolden {
-    /// `shasum -a 256 ipsws/ref_extract/macho_pristine/launchd`
-    static let pristine = "c640246d38aaeb2d2372aff1e5aa0de59dec267f53c0dfc155f7837e717af68b"
-
-    /// `.venv/bin/python3 scripts/patchers/cfw.py patch-launchd-jetsam <clone>`
-    /// — `cbz w0, #0xfaec` at 0xFA98 rewritten to `b #0xfaec`, signature left
-    /// stale.
-    static let patched = "cae806f55aadc0109c6b8e737b0ee4e648ce7ec1fbcce0ac9215f45b736d0fcb"
-
-    /// The two anchors that run printed on its way to the gate, not just its
-    /// answer — so a port that agreed on the gate by luck is still caught:
-    ///   "    xref at foff:0xFB0C"
-    ///   "  [+] Patched at 0xFA98: jetsam panic guard bypass"
-    static let xrefOffset = 0xFB0C
-    static let gateOffset = 0xFA98
-
-    /// ``patched``, then
-    /// `.venv/bin/python3 -c 'import sys; sys.path.insert(0, "scripts/patchers");
-    /// import cfw_macho_codesign as r;
-    /// r.reattest_modified_offsets(sys.argv[1], [64152], verbose=True)'`
-    /// — which reported `wrote cd_index=0 slot 15 (ff0c126a.. -> 361aa09d..)`.
-    static let patchedAndReattested =
-        "689236aad3bb8fe360412195ff626269ee7403be322628a5bb66517a65ad2ea2"
-
-    /// The one code slot that re-attestation rewrote.
-    static let reattestedSlot = 15
-
-    /// `cfw.py patch-launchd-jetsam` run a SECOND time over ``patched``.
-    ///
-    /// Not what the reference should have done — what it did. It landed a
-    /// second site the pristine image never had patched, printing
-    /// `[+] Patched at 0xFAB0`, so the file moved again. This port recognises
-    /// its own work and stops; the digest keeps that divergence visible.
-    static let patchedTwice = "2c979d9dbeb0de9cd4877c843f1910ccff43a5ebfdf50c1e0f6bdc5d53370979"
-
-    /// The second gate the reference took, from that stdout line.
-    static let secondRunGateOffset = 0xFAB0
-}
-
-// MARK: - Against the frozen reference
-
-@Suite("launchd jetsam guard — against the frozen reference")
-struct CustomFirmwareJetsamReferenceTests {
-    /// The fixture the frozen digests were taken over. Without this a digest
-    /// mismatch below would read as a patcher bug when the real cause is a
-    /// different firmware's `launchd`.
-    @Test(.enabled(if: JetsamFixture.hasLaunchd))
-    func `fixture matches the goldens`() throws {
-        #expect(
-            try JetsamFixture.digest(of: JetsamFixture.pristineLaunchd) == JetsamGolden.pristine,
-            """
-            this is not the 24A435 launchd JetsamGolden was recorded from — \
-            re-derive the goldens before reading a failure below as a patcher bug
-            """,
-        )
-    }
-
-    /// The whole point of the port: same input, same bytes out.
-    @Test(.enabled(if: JetsamFixture.hasLaunchd))
-    func `matches the frozen reference byte for byte`() throws {
-        let work = try JetsamFixture.workDirectory("byte-equivalence")
-        let swiftTarget = try JetsamFixture.launchdCopy(named: "launchd.swift", in: work)
-
-        let outcome = try CustomFirmwareJetsamPatcher.patch(fileAt: swiftTarget, log: nil)
-        #expect(outcome.verdict == .patched)
-        #expect(
-            try JetsamFixture.digest(of: swiftTarget) == JetsamGolden.patched,
-            "Swift and the frozen reference diverge",
-        )
-
-        // And the only thing that moved is inside the instruction the record
-        // names. Not every one of the four bytes has to differ: on this image
-        // `cbz w0, #0xfaec` is A0 02 00 34 and `b #0xfaec` is 15 00 00 14, so
-        // byte 2 is 0x00 either way. Containment is the real claim — the whole
-        // instruction was rewritten and nothing outside it was.
-        let swiftBytes = try Data(contentsOf: swiftTarget)
+@Suite("launchd jetsam guard — a real launchd", .enabled(if: JetsamFixture.hasLaunchd))
+struct CustomFirmwareJetsamRealImageTests {
+    @Test
+    func `the guard leads to the message and then to the return`() throws {
         let pristine = try Data(contentsOf: JetsamFixture.pristineLaunchd)
-        let site = outcome.gateOffset ..< outcome.gateOffset + 4
-        let changed = (0 ..< pristine.count).filter { pristine[$0] != swiftBytes[$0] }
-        #expect(!changed.isEmpty)
-        #expect(changed.allSatisfy(site.contains), "bytes changed outside the gate: \(changed)")
-        #expect(Data(swiftBytes[site]) == outcome.record?.patchedBytes)
-        #expect(Data(pristine[site]) == outcome.record?.originalBytes)
-    }
-
-    /// The gate the reference reported is the gate this finds — and the xref it
-    /// reached it through too, so a port that agreed on the gate by luck is
-    /// still caught.
-    @Test(.enabled(if: JetsamFixture.hasLaunchd))
-    func `agrees with the frozen reference on the site`() throws {
-        let data = try Data(contentsOf: JetsamFixture.pristineLaunchd)
-        let image = try CustomFirmwareJetsamPatcher.Image(data: data)
-        let site = try #require(try CustomFirmwareJetsamPatcher.locate(in: image))
-        #expect(site.xrefOffset == JetsamGolden.xrefOffset)
-        #expect(site.gateOffset == JetsamGolden.gateOffset)
-
-        var patchable = data
-        let outcome = try CustomFirmwareJetsamPatcher.patch(&patchable, dryRun: true, log: nil)
-        #expect(outcome.gateOffset == JetsamGolden.gateOffset)
-        #expect(outcome.verdict == .wouldPatch)
-    }
-}
-
-// MARK: - Idempotence
-
-@Suite("launchd jetsam guard — idempotence")
-struct CustomFirmwareJetsamIdempotenceTests {
-    /// The bug this patcher must not have. The reference re-patches a second,
-    /// different branch on an already-patched binary; this one recognises its
-    /// own work and stops.
-    @Test(.enabled(if: JetsamFixture.hasLaunchd))
-    func `second run changes nothing`() throws {
-        let work = try JetsamFixture.workDirectory("idempotence")
-        let target = try JetsamFixture.launchdCopy(named: "launchd", in: work)
-
-        let first = try CustomFirmwareJetsamPatcher.patch(fileAt: target, log: nil)
-        #expect(first.verdict == .patched)
-        let afterFirst = try Data(contentsOf: target)
-
-        let second = try CustomFirmwareJetsamPatcher.patch(fileAt: target, log: nil)
-        #expect(second.verdict == .alreadyPatched)
-        #expect(second.gateOffset == first.gateOffset)
-        #expect(second.returnBlockOffset == first.returnBlockOffset)
-        #expect(second.record == nil)
-
-        let afterSecond = try Data(contentsOf: target)
-        #expect(JetsamFixture.firstDifference(afterFirst, afterSecond) == nil)
-
-        // A third pass must not drift either.
-        let third = try CustomFirmwareJetsamPatcher.patch(fileAt: target, log: nil)
-        #expect(third.verdict == .alreadyPatched)
-        let afterThird = try Data(contentsOf: target)
-        #expect(JetsamFixture.firstDifference(afterFirst, afterThird) == nil)
-    }
-
-    /// Where the reference went wrong, and the measurement that showed it: run
-    /// twice, and it landed a *second* site the pristine image never had
-    /// patched. Frozen, so the divergence stays a measurement, not a claim.
-    @Test(.enabled(if: JetsamFixture.hasLaunchd))
-    func `reference was not idempotent and this is`() throws {
-        let work = try JetsamFixture.workDirectory("reference-double-apply")
-        let swiftTarget = try JetsamFixture.launchdCopy(named: "launchd.swift", in: work)
-
-        // The frozen half: the reference's second run moved the file, and to a
-        // different instruction than the gate it had already rewritten.
-        #expect(
-            JetsamGolden.patchedTwice != JetsamGolden.patched,
-            "the reference was recorded as non-idempotent — re-check what this port has to preserve",
-        )
-        #expect(JetsamGolden.secondRunGateOffset != JetsamGolden.gateOffset)
-
-        // The Swift half, measured: run once, land on the reference's one-run
-        // bytes; run again, and nothing moves.
-        try CustomFirmwareJetsamPatcher.patch(fileAt: swiftTarget, log: nil)
-        let swiftOnce = try Data(contentsOf: swiftTarget)
-        #expect(Data(SHA256.hash(data: swiftOnce)).hex == JetsamGolden.patched)
-
-        try CustomFirmwareJetsamPatcher.patch(fileAt: swiftTarget, log: nil)
-        let swiftTwice = try Data(contentsOf: swiftTarget)
-        #expect(JetsamFixture.firstDifference(swiftOnce, swiftTwice) == nil)
-        #expect(Data(SHA256.hash(data: swiftTwice)).hex != JetsamGolden.patchedTwice)
-
-        // And the instruction the reference's second run would have taken is
-        // still the one the pristine image carries there.
-        let pristine = try Data(contentsOf: JetsamFixture.pristineLaunchd)
-        let second = JetsamGolden.secondRunGateOffset ..< JetsamGolden.secondRunGateOffset + 4
-        #expect(Data(swiftTwice[second]) == Data(pristine[second]))
-    }
-}
-
-// MARK: - Re-attestation
-
-@Suite("launchd jetsam guard — signature re-attestation")
-struct CustomFirmwareJetsamSignatureTests {
-    /// Default is the reference's behaviour: the four bytes and nothing else,
-    /// because every call site re-signs with `ldid` straight afterwards.
-    @Test(.enabled(if: JetsamFixture.hasLaunchdAndCodesign))
-    func `default leaves the signature stale`() throws {
-        let work = try JetsamFixture.workDirectory("stale-signature")
-        let target = try JetsamFixture.launchdCopy(named: "launchd", in: work)
-
-        let outcome = try CustomFirmwareJetsamPatcher.patch(fileAt: target, log: nil)
-        #expect(outcome.rehashes.isEmpty)
-
-        let verify = try JetsamFixture.run(JetsamFixture.codesign, ["-v", target.path])
-        #expect(verify.status != 0, "a patch with no re-attestation must not still verify")
-    }
-
-    /// `reattest: true` has to leave a binary `codesign` accepts — one page's
-    /// slot hash, recomputed, tail slot included.
-    @Test(.enabled(if: JetsamFixture.hasLaunchdAndCodesign))
-    func `reattested binary verifies`() throws {
-        let work = try JetsamFixture.workDirectory("reattested")
-        let target = try JetsamFixture.launchdCopy(named: "launchd", in: work)
-
-        let outcome = try CustomFirmwareJetsamPatcher.patch(fileAt: target, reattest: true, log: nil)
-        #expect(outcome.verdict == .patched)
-        #expect(outcome.rehashes.count == 1)
-
-        let rehash = try #require(outcome.rehashes.first)
-        let patched = try Data(contentsOf: target)
-        let directory = try #require(
-            CustomFirmwareMachOCodeSignature.codeDirectories(in: patched)?
-                .first { $0.hashType == CustomFirmwareMachOCodeSignature.hashTypeSHA256 },
-        )
-        #expect(rehash.pageIndex == outcome.gateOffset / directory.pageSize)
-
-        let verify = try JetsamFixture.run(JetsamFixture.codesign, ["-v", target.path])
-        #expect(verify.status == 0, "codesign -v rejected the re-attested binary:\n\(verify.output)")
-    }
-
-    /// The slot hash itself, against the frozen output of the Python's
-    /// independent re-signer run over the Python's own patched bytes. Two
-    /// implementations, one number.
-    @Test(.enabled(if: JetsamFixture.hasLaunchd))
-    func `slot hash matches the frozen resigner`() throws {
-        let work = try JetsamFixture.workDirectory("slot-hash")
-        let swiftTarget = try JetsamFixture.launchdCopy(named: "launchd.swift", in: work)
-
-        let outcome = try CustomFirmwareJetsamPatcher.patch(fileAt: swiftTarget, reattest: true, log: nil)
-        #expect(outcome.verdict == .patched)
-        #expect(outcome.gateOffset == JetsamGolden.gateOffset)
-        #expect(outcome.rehashes.first?.pageIndex == JetsamGolden.reattestedSlot)
-        #expect(
-            try JetsamFixture.digest(of: swiftTarget) == JetsamGolden.patchedAndReattested,
-            "the re-attested slot hash must be the one the reference computed",
-        )
-    }
-}
-
-// MARK: - Anchoring, without a reference
-
-@Suite("launchd jetsam guard — anchoring")
-struct CustomFirmwareJetsamAnchoringTests {
-    /// Every step of the reveal lands where the disassembly says it should:
-    /// the xref is inside the function, the gate is inside the function and
-    /// before the xref, and the gate's target really does return.
-    @Test(.enabled(if: JetsamFixture.hasLaunchd))
-    func `reveal steps are self consistent`() throws {
-        let data = try Data(contentsOf: JetsamFixture.pristineLaunchd)
-        let image = try CustomFirmwareJetsamPatcher.Image(data: data)
-        let site = try #require(try CustomFirmwareJetsamPatcher.locate(in: image))
-
-        #expect(CustomFirmwareJetsamPatcher.panicStringAnchors.contains(site.anchor))
+        let site = try CustomFirmwareJetsamPatcher.locate(in: .init(data: pristine))
         #expect(!site.isAlreadyPatched)
-        #expect(site.functionOffset <= site.gateOffset)
-        #expect(site.gateOffset < site.xrefOffset)
-        #expect(image.isInText(site.xrefOffset))
-        #expect(image.isInText(site.returnBlockOffset))
-        #expect(CustomFirmwareJetsamPatcher.isReturnBlock(site.returnBlockOffset, in: image))
+        #expect((site.functionOffset ..< site.failureOffset).contains(site.gateOffset))
+        #expect((site.failureOffset ... site.failureOffset + 32).contains(site.xrefOffset))
 
-        // The function bound is a real prologue, not the blind fallback.
-        #expect(data.loadLE(UInt32.self, at: site.functionOffset) == ARM64.pacibspU32)
-
-        // The anchor string starts where the xref computes it to start.
-        let page = CustomFirmwareJetsamPatcher.adrpPage(
-            data.loadLE(UInt32.self, at: site.xrefOffset),
-            at: image.virtualAddress(ofTextOffset: site.xrefOffset),
-        )
-        #expect(site.stringVMA & ~0xFFF == page)
-
-        // The gate is a conditional branch, and it branches to the return block.
-        let disassembler = ARM64Disassembler()
-        let gate = try #require(disassembler.disassembleOne(in: data, at: site.gateOffset))
-        #expect(CustomFirmwareJetsamPatcher.conditionalBranchMnemonics.contains(gate.mnemonic))
-        #expect(CustomFirmwareJetsamPatcher.branchTarget(gate) == site.returnBlockOffset)
+        var data = pristine
+        #expect(try CustomFirmwareJetsamPatcher.patch(&data).gateOffset == site.gateOffset)
+        let site2 = try CustomFirmwareJetsamPatcher.locate(in: .init(data: data))
+        #expect(site2.isAlreadyPatched)
+        #expect(site2.gateOffset == site.gateOffset)
     }
 
-    /// The gate is the *earliest* qualifying branch in the function — any later
-    /// one leaves more of the jetsam path running.
-    @Test(.enabled(if: JetsamFixture.hasLaunchd))
-    func `gate is the earliest qualifying branch`() throws {
-        let data = try Data(contentsOf: JetsamFixture.pristineLaunchd)
-        let image = try CustomFirmwareJetsamPatcher.Image(data: data)
-        let site = try #require(try CustomFirmwareJetsamPatcher.locate(in: image))
-
-        let disassembler = ARM64Disassembler()
-        for offset in stride(from: site.functionOffset, to: site.gateOffset, by: 4) {
-            guard let insn = disassembler.disassembleOne(in: data, at: offset),
-                  CustomFirmwareJetsamPatcher.conditionalBranchMnemonics.contains(insn.mnemonic)
-                  || insn.mnemonic == "b",
-                  let target = CustomFirmwareJetsamPatcher.branchTarget(insn),
-                  image.isInText(target)
-            else { continue }
-            #expect(
-                !CustomFirmwareJetsamPatcher.isReturnBlock(target, in: image),
-                "0x\(String(offset, radix: 16)) qualifies and is earlier than the chosen gate",
-            )
-        }
-    }
-
-    /// Rewriting the gate is what makes the second pass a no-op, and the scan
-    /// has to see that on its own — the site it would pick on a re-run is a
-    /// different, later branch, so checking the picked site afterwards would
-    /// not catch it.
-    @Test(.enabled(if: JetsamFixture.hasLaunchd))
-    func `patched shape is recognised in place`() throws {
-        var data = try Data(contentsOf: JetsamFixture.pristineLaunchd)
-        let outcome = try CustomFirmwareJetsamPatcher.patch(&data, log: nil)
-        #expect(outcome.verdict == .patched)
-
-        let image = try CustomFirmwareJetsamPatcher.Image(data: data)
-        let site = try #require(try CustomFirmwareJetsamPatcher.locate(in: image))
-        #expect(site.isAlreadyPatched)
-        #expect(site.gateOffset == outcome.gateOffset)
-        #expect(site.returnBlockOffset == outcome.returnBlockOffset)
-
-        // And the later branch the reference would fall back to really is
-        // there, live, into the same return block — which is why the check has
-        // to live inside the scan.
-        let gate = try #require(CustomFirmwareJetsamPatcher.findReturnGate(
-            from: site.gateOffset + 4,
-            to: site.xrefOffset,
-            in: image,
-        ))
-        #expect(!gate.isUnconditional)
-        #expect(gate.offset > outcome.gateOffset)
-        #expect(gate.target == outcome.returnBlockOffset)
+    /// The default leaves the signature to the caller; `reattest` leaves a
+    /// binary `codesign` accepts.
+    @Test
+    func `only a reattested binary verifies`() throws {
+        var stale = try Data(contentsOf: JetsamFixture.pristineLaunchd)
+        var fresh = stale
+        #expect(try CustomFirmwareJetsamPatcher.patch(&stale).rehashes.isEmpty)
+        #expect(try !JetsamFixture.codesignVerifies(stale))
+        #expect(try CustomFirmwareJetsamPatcher.patch(&fresh, reattest: true).rehashes.count == 1)
+        #expect(try JetsamFixture.codesignVerifies(fresh))
     }
 }
 
@@ -479,19 +647,6 @@ struct CustomFirmwareJetsamDecodeTests {
             let word = encoded.loadLE(UInt32.self, at: 0)
             #expect(CustomFirmwareJetsamPatcher.adrpPage(word, at: pc) == UInt64(operands[1].imm))
             #expect(CustomFirmwareJetsamPatcher.adrpPage(word, at: pc) == target & ~0xFFF)
-        }
-    }
-
-    /// The replacement is `ARM64Encoder`'s, and it decodes back to a `b` at the
-    /// intended target — never a hand-written instruction word.
-    @Test
-    func `replacement branch round trips`() throws {
-        let disassembler = ARM64Disassembler()
-        for (site, target) in [(0xFA98, 0xFAEC), (0x1000, 0x800), (0x40, 0x40)] {
-            let encoded = try #require(ARM64Encoder.encodeB(from: site, to: target))
-            let insn = try #require(disassembler.disassembleOne(encoded, at: UInt64(site)))
-            #expect(insn.mnemonic == "b")
-            #expect(CustomFirmwareJetsamPatcher.branchTarget(insn) == target)
         }
     }
 
@@ -583,19 +738,5 @@ struct CustomFirmwareJetsamDecodeTests {
             #expect(CustomFirmwareJetsamPatcher.conditionalBranchMnemonics.contains(insn.mnemonic))
             #expect(CustomFirmwareJetsamPatcher.branchTarget(insn) == 8)
         }
-    }
-
-    /// A substring anchor has to widen to the whole C string, because that is
-    /// what an ADRP+ADD points at.
-    @Test
-    func `c string start widens to the whole string`() throws {
-        var bytes = Data("first\u{0}jetsam property category (%s) is not initialized\u{0}".utf8)
-        var hit = try #require(bytes.range(of: Data("property".utf8))?.lowerBound)
-        #expect(CustomFirmwareJetsamPatcher.cStringStart(in: bytes, containing: hit, sectionStart: 0) == 6)
-
-        // A string that starts at the section's first byte has no NUL in front.
-        bytes = Data("jetsam property category\u{0}".utf8)
-        hit = try #require(bytes.range(of: Data("property".utf8))?.lowerBound)
-        #expect(CustomFirmwareJetsamPatcher.cStringStart(in: bytes, containing: hit, sectionStart: 0) == 0)
     }
 }
