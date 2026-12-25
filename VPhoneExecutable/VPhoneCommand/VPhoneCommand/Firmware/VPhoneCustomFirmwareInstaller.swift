@@ -2479,6 +2479,34 @@ struct VPhoneCustomFirmwareInstaller {
                 if priorGuest.contains(image.identifier) { live.insert(image.identifier) }
             }
         }
+        // The plug-ins no entry above names. The files on this volume decide.
+        for (identifier, folder) in FirmwareGuestSystemPatchSet.arm64eX1PlugInFolders {
+            let enabled = !nativeX1 && (plan == nil ? guestDevice.family == .iPhone : on(identifier))
+            do {
+                let result = try CustomFirmwareArm64eX1PlugIns.update(
+                    system: system, identifier: identifier, folder: folder,
+                    declared: Set(FirmwareGuestSystemPatchSet.arm64eX1OptionalImages.map(\.path)), enabled: enabled,
+                    sealBundle: { try sealGuestBundle(system: system, bundle: $0, preserveEntitlements: true) },
+                )
+                if let reason = result.missReason {
+                    failures[identifier] = reason
+                    print("  [!] \(identifier): \(reason)")
+                    // An original that could not be put back is still lowered.
+                    if !enabled, priorGuest.contains(identifier) { live.insert(identifier) }
+                } else if let fact = result.notNeeded {
+                    print("  [*] Not needed: \(identifier) (\(fact))")
+                    notApplicable.insert(identifier)
+                } else if enabled {
+                    live.insert(identifier)
+                }
+            } catch let error as CustomFirmwareArm64eX1Installation.RollbackFailure {
+                throw error
+            } catch {
+                failures[identifier] = FirmwarePatchMiss.reason(for: error)
+                print("  [!] \(identifier): patch step failed: \(error)")
+                if priorGuest.contains(identifier) { live.insert(identifier) }
+            }
+        }
 
         // 0. A cache whose span alone overruns the guest kernel's shared region
         //    maps at no slide, and the guest panics on first boot. Refuse before

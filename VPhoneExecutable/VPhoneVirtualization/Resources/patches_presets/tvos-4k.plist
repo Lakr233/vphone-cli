@@ -180,6 +180,8 @@
 			<string>system-libviewdebuggersupport-cfw-arm64e_x1</string>
 			<string>system-liblogredirect-cfw-arm64e_x1</string>
 			<string>system-libmtlhud-cfw-arm64e_x1</string>
+			<string>system-accessibilitybundles-cfw-arm64e_x1</string>
+			<string>system-coreimagefilters-cfw-arm64e_x1</string>
 			<string>system-libglinterpose-cfw-arm64e_x1</string>
 			<string>system-libmetalmetricsinterpose-cfw-arm64e_x1</string>
 			<string>system-debughierarchyfoundation-cfw-arm64e_x1</string>
