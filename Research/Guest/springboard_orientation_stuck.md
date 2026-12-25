@@ -421,12 +421,8 @@ why:
    reads, is 0 from there on, for SpringBoard's accelerometer and for a new one.
 
 A seed taken from backboardd inside SpringBoard therefore cannot work: there is
-nothing to read. The cure is in backboardd's half of the library. It holds the
-direction, and it delivers it again after `setOrientationEventsEnabled:YES` and
-after `refreshEffectiveDeviceOrientation`, which takes the same sample when a
-shell checks in (`-[BKSystemShellSentinel _lock_completeCheckInForShell:]`, its
-only caller). Both methods queue their work on the manager's queue, and the
-delivery goes through the same queue, so it comes after the sample.
+nothing to read. The cure is in backboardd's half of the library, which holds the
+direction. See the next section for where it is applied.
 
 ### Guest results
 
@@ -446,7 +442,77 @@ The numbers are the interface's degrees read back from Safari.
 The screen-off cases never failed on 27.3.1, as the reading above says.
 
 Not run yet: a language change, the rotation lock, iPad, both displays of an
-iPhone Duo, and the restart on 26.6.2 and 27.0.1.
+iPhone Duo, and the restart on 27.0.1.
+
+## The same fault on iOS 26.6.2 (2026-12-25)
+
+The first repair delivered the direction again after
+`setOrientationEventsEnabled:YES` and `refreshEffectiveDeviceOrientation`. On
+26.6.2 it did nothing, and said nothing. There `BKOrientationManager` has only
+`matcher:servicesDidMatch:`, `serviceDidDisappear:` and
+`_queue_postUpdatedRawAccelerometerDeviceOrientation:` beside its initializers.
+The other methods are direct calls, without a selector to hook. The fault is the
+same: with 270 held, the interface could come back at 0 after a restart of SpringBoard.
+
+That repair was not reliable on 27.3.1 either. Its guest runs were made after a
+restart of backboardd, which loads a new library. In a guest that had just started,
+270 held came back as 0. Why it held in one case and not in the other was not traced.
+
+What both releases share is the question to CoreMotion. backboardd asks
+`-[CMDeviceOrientationManager deviceOrientationBlocking]` when it turns the events
+on, and through a temporary manager when it refreshes. It passes the answer to one
+function, which logs `Updating device orientation from CoreMotion to: %{public}@`
+and takes the answer's `orientation` as the raw direction, with change source 1.
+After its second of waiting CoreMotion returns nil, and nil reads as Unknown (0).
+
+So the library answers there: for nil, or for an answer with orientation 0, it
+returns an object with the held direction. A known answer stays as it is. Any other
+question to that object goes to CoreMotion's own answer, or to nil as before.
+
+One more step was missing on 27.3.1. backboardd posts
+`com.apple.backboardd.rawOrientation` only when the raw direction changes. When
+SpringBoard checks in, the refresh has already set it. The answer after SpringBoard
+asks for events is the same, nothing is posted, and SpringBoard's pose provider
+stays at 0, although the notification's state is 3. Posting the notification by hand
+turned the interface at once. The library therefore posts it after each of its
+answers, on the manager's queue, once the answer has been taken.
+
+The hooks on the manager's two methods are gone. The guest log names the method that
+delivers a turn, the first answer given in CoreMotion's place, and either one when it
+is missing:
+
+```
+[vphone-accelerometer] orientation delivered with <method>
+[vphone-accelerometer] CoreMotion has no orientation: answered with the held one, <n>
+```
+
+### Guest results
+
+iPhone17,3 guests with 26.6.2 and 27.3.1 on the cloudOS 26.4 kernel, the same script
+on both. The numbers are the interface's degrees with Safari in front.
+
+| Case | 26.6.2 | 27.3.1 |
+| --- | --- | --- |
+| Before the repair: SpringBoard restart soon after a start, 270 held, two starts | 0, 270 | 0, 270 |
+| First SpringBoard restart after a fresh start, 270 and 90 held, two starts each | 270, 90 | 270, 90 |
+| Later SpringBoard restarts at 90, 270 and 0 | 90, 270, 0 | 90, 270, 0 |
+| backboardd restarted, 270 held | 270 | 270 |
+| SpringBoard ended at 0, turned to 270 before it is back | 270 | 270 |
+| SpringBoard ended at 90, turned to 0 before it is back | 0 | 0 |
+| Screen off and on at 90 | 90 | 90 |
+| Turned to 0, and to 90, with the screen off | 0, 90 | 0, 90 |
+| Rotation lock on, 270 held, SpringBoard restarted | 0 | 0 |
+| Lock off again | 270 | 270 |
+
+A guest at rest gave no answer in 60 seconds, and one SpringBoard restart gave two.
+The notification does not lead to another question, so it cannot repeat itself. A
+screen that is portrait only stays portrait with 270 held: Clock on 26.6.2, also as
+the first app after a restart, Settings and the Home Screen on 27.3.1. (Clock turns on
+27.3.1.) With the lock on, 27.3.1 behaved the same with the earlier library.
+
+The 26.6.2 runs before the repair used the guest environment of 3.4.5, so the fault
+is older than the first repair. With that repair in place, the restarts at 90 and
+270 also came back at 0 on 26.6.2.
 
 ## Residual unknowns
 

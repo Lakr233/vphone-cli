@@ -16,6 +16,8 @@ public enum CustomFirmwareArm64eX1Installation {
         public let description: String
     }
 
+    /// `summaryOnly` logs one line for each change and nothing for an image that
+    /// needs none.
     public static func update(
         system: VPhoneConfinedDirectory,
         identifier: String,
@@ -23,6 +25,7 @@ public enum CustomFirmwareArm64eX1Installation {
         bundle: String?,
         enabled: Bool,
         priorApplied: Bool,
+        summaryOnly: Bool = false,
         sealBundle: (String) throws -> Void,
         log: (String) -> Void = { print($0) },
     ) throws -> Outcome {
@@ -30,7 +33,7 @@ public enum CustomFirmwareArm64eX1Installation {
         if !enabled, !priorApplied, try !system.exists(backupPath) { return .inactive }
         let current = try SavedFile(path, in: system)
         if enabled, current.data == nil {
-            log("  [·] \(identifier): optional image absent")
+            if !summaryOnly { log("  [*] Not needed: \(identifier) (this firmware has no \((path as NSString).lastPathComponent))") }
             return .notApplicable
         }
         let backup = try SavedFile(backupPath, in: system)
@@ -57,7 +60,9 @@ public enum CustomFirmwareArm64eX1Installation {
                 guard backup.data == nil || backup.data == current.data else {
                     throw PatcherError.invalidFormat("\(identifier): backup needs no X1 conversion but differs from the live image")
                 }
-                log("  [·] \(identifier): no X1 conversion needed; original bytes and signature kept")
+                if !summaryOnly {
+                    log("  [*] Not needed: \(identifier) (\(CustomFirmwareArm64eX1Audit.notNeededFact(data, name: name)))")
+                }
                 return .notApplicable
             }
             records = outcome.result.records
@@ -105,8 +110,8 @@ public enum CustomFirmwareArm64eX1Installation {
             throw failure
         }
         if enabled {
-            for record in records { log(record.description) }
-            log("  [+] \(identifier): lowered \(records.count) instructions, re-attested \(slots) slots and signed")
+            if !summaryOnly { for record in records { log(record.description) } }
+            log("  [+] \(identifier): lowered \(records.count) instructions in \(name), re-attested \(slots) slots and signed")
             return .applied
         }
         log("  [+] \(identifier): restored \(path) from backup")

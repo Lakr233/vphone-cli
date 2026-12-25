@@ -40,7 +40,7 @@ sed -n '/^func ensure(/,/^}/p' "$icli/Sources/IcliKit/Internal.swift" >> "$tempo
 "${compiler[@]}" "${flags[@]}" -parse-as-library -lIcliKit -lVphonedNative -Xlinker -rpath -Xlinker "$temporary" \
     "$daemon/Daemon/GuestMethodSpec.swift" "$daemon/Daemon/GuestPaging.swift" "$daemon/Daemon/GuestPointGeometry.swift" \
     "$daemon/Daemon/GuestAPI+PointGeometry.swift" "$daemon/Daemon/GuestAPIInputMethods.swift" "$input" "$daemon/Tests/PointGeometry/PointGeometryTests.swift" \
-    "$daemon/Daemon/GuestAPI+SemanticGeometry.swift" "$daemon/Daemon/GuestAPI+Foreground.swift" "$daemon/Tests/PointGeometry/SemanticGeometryTests.swift" \
+    "$daemon/Daemon/GuestTextRecognition.swift" "$daemon/Daemon/GuestAPI+SemanticGeometry.swift" "$daemon/Daemon/GuestAPI+Foreground.swift" "$daemon/Tests/PointGeometry/SemanticGeometryTests.swift" \
     -o "$temporary/point-tests"
 "$temporary/point-tests"
 cat "$host" "$daemon/Tests/PointGeometry/HostLockTests.swift" > "$temporary/HostLockTests.swift"

@@ -34,6 +34,8 @@ other 35, including UIKit, SwiftUI, the Pop glue libraries, and the watch
 companion plug-ins shipped in this iPhone userland. `BluetoothUIService` has
 archive magic, not a loadable Mach-O, and is excluded. Separate `.axuiservice`
 and `.bundle` service modules are outside this in-process `.axbundle` inventory.
+Since 2026-12-25 they are lowered too, by what the
+[files on the volume](../0_binary_patch_comparison/x1-lowering.md#x1-plug-ins-found-on-the-volume-2026-12-25) are.
 
 The new inventory shares `CustomFirmwareArm64eX1Installation` with the debug
 libraries. Declaration, CLI lookup and installation use the same paths.
@@ -43,7 +45,7 @@ failure rollback and deselection retain that installer's existing behavior.
 The new entries have image-based applicability: absent or ordinary arm64e images
 keep their original bytes, signatures and inodes. Standard selects the entries;
 TV, HomePod, HomeView, watchOS and visionOS presets do not opt into unvalidated ports.
-HomePop retains its original ID and version gate for existing receipts.
+HomePop retains its original ID for existing receipts.
 
 This closes the measured in-process plug-in inventory, not an inventory of all
 X1 images in the firmware. Do not use disabling accessibility, crash reporting

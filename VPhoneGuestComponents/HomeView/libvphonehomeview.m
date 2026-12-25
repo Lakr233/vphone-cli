@@ -10,12 +10,15 @@
 - (NSData *)SSID;
 - (BOOL)startMonitoringEventType:(NSInteger)type error:(NSError **)error;
 - (void (^)(id))eventHandler;
+- (void)setEventHandler:(void (^)(id))handler;
 @end
 
 static const NSInteger VPSSIDChanged = 2;
 static char VPLinkKey;
+static char VPHandlerKey;
 static NSData *(*VPOriginalSSID)(id, SEL);
 static BOOL (*VPOriginalStart)(id, SEL, NSInteger, NSError **);
+static void (*VPOriginalSetHandler)(id, SEL, void (^)(id));
 
 @interface VPHomeViewLink : NSObject
 @property (atomic) BOOL connected;
@@ -41,7 +44,7 @@ static BOOL (*VPOriginalStart)(id, SEL, NSInteger, NSError **);
             (nw_path_has_ipv4(path) || nw_path_has_ipv6(path)) && nw_path_has_dns(path);
         if (link.connected == up) return;
         link.connected = up;
-        void (^handler)(id) = [target eventHandler];
+        void (^handler)(id) = [target eventHandler] ?: (void (^)(id))objc_getAssociatedObject(target, &VPHandlerKey);
         if (!handler) return;
         id event = [NSClassFromString(@"CWFEvent") new];
         id eventID = [NSClassFromString(@"CWFEventID") new];
@@ -62,14 +65,47 @@ static NSData *VPSSID(id interface, SEL selector) {
     return ssid ?: (link.connected ? NSData.data : nil);
 }
 
+static void VPSetHandler(id interface, SEL selector, void (^handler)(id)) {
+    // CoreWiFi drops the handler together with its connection, not through here.
+    objc_setAssociatedObject(interface, &VPHandlerKey, handler, OBJC_ASSOCIATION_COPY);
+    VPOriginalSetHandler(interface, selector, handler);
+}
+
 static BOOL VPStart(id interface, SEL selector, NSInteger type, NSError **error) {
-    BOOL result = VPOriginalStart(interface, selector, type, error);
+    NSError *failure = nil;
+    BOOL result = VPOriginalStart(interface, selector, type, &failure);
     if (type == VPSSIDChanged && !objc_getAssociatedObject(interface, &VPLinkKey)) {
         VPHomeViewLink *link = [VPHomeViewLink new];
         objc_setAssociatedObject(interface, &VPLinkKey, link, OBJC_ASSOCIATION_RETAIN);
         [link observe:interface];
     }
+    // launchd starts wifid only on a device tree with a radio, so 27.3.1 has no
+    // Wi-Fi service in a VM. BreadBoard gives up its monitor at the first refused
+    // event and keeps the warning. Without a radio no other event can come.
+    if (!result && failure.code == NSXPCConnectionInvalid && [failure.domain isEqualToString:NSCocoaErrorDomain]) {
+        os_log(OS_LOG_DEFAULT, "[HomeViewNetwork] No Wi-Fi service for event %ld", (long)type);
+        return YES;
+    }
+    if (error) *error = failure;
     return result;
+}
+
+static void VPInstallNetwork(void) {
+    Class wifi = NSClassFromString(@"CWFInterface");
+    Method ssid = class_getInstanceMethod(wifi, @selector(SSID));
+    Method start = class_getInstanceMethod(wifi, @selector(startMonitoringEventType:error:));
+    // Without the handler a refused event would count as started while no later
+    // change of the path could be reported.
+    Method handler = class_getInstanceMethod(wifi, @selector(setEventHandler:));
+    if (!ssid || method_getTypeEncoding(ssid)[0] != '@' || !start ||
+        method_getTypeEncoding(start)[0] != 'B' || method_getNumberOfArguments(start) != 4 ||
+        !handler || method_getTypeEncoding(handler)[0] != 'v' || method_getNumberOfArguments(handler) != 3 ||
+        !class_getInstanceMethod(wifi, @selector(eventHandler)) ||
+        !class_getInstanceMethod(NSClassFromString(@"CWFEventID"), NSSelectorFromString(@"setType:")) ||
+        !class_getInstanceMethod(NSClassFromString(@"CWFEvent"), NSSelectorFromString(@"setEventID:"))) return;
+    VPOriginalSetHandler = (void *)method_setImplementation(handler, (IMP)VPSetHandler);
+    VPOriginalSSID = (void *)method_setImplementation(ssid, (IMP)VPSSID);
+    VPOriginalStart = (void *)method_setImplementation(start, (IMP)VPStart);
 }
 
 // Charcuterie cancels the first Smart Stack read during guest prewarming.
@@ -223,16 +259,6 @@ __attribute__((constructor)) static void VPInstall(void) {
         NSDictionary *policy = [NSDictionary dictionaryWithContentsOfURL:url error:nil];
         if ([policy[@"HomeGesture"] boolValue]) VPInstallGestures();
         if ([policy[@"WidgetFallback"] boolValue]) VPInstallWidgets();
-        if (![policy[@"WiredNetwork"] boolValue]) return;
-        Class wifi = NSClassFromString(@"CWFInterface");
-        Method ssid = class_getInstanceMethod(wifi, @selector(SSID));
-        Method start = class_getInstanceMethod(wifi, @selector(startMonitoringEventType:error:));
-        if (!ssid || method_getTypeEncoding(ssid)[0] != '@' || !start ||
-            method_getTypeEncoding(start)[0] != 'B' || method_getNumberOfArguments(start) != 4 ||
-            !class_getInstanceMethod(wifi, @selector(eventHandler)) ||
-            !class_getInstanceMethod(NSClassFromString(@"CWFEventID"), NSSelectorFromString(@"setType:")) ||
-            !class_getInstanceMethod(NSClassFromString(@"CWFEvent"), NSSelectorFromString(@"setEventID:"))) return;
-        VPOriginalSSID = (void *)method_setImplementation(ssid, (IMP)VPSSID);
-        VPOriginalStart = (void *)method_setImplementation(start, (IMP)VPStart);
+        if ([policy[@"WiredNetwork"] boolValue]) VPInstallNetwork();
     }
 }

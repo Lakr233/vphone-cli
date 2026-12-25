@@ -107,10 +107,12 @@ extension GuestAPI {
             return try waitForSemanticElement(selector(params), appear: m == .uiWait, timeout: timeout / 1000)
         case .uiOcr:
             try requireTextRecognition()
-            return try recognizeScreen(
-                languages: params["languages"] as? [String] ?? ["en-US"],
-                minConfidence: Float(number(params, "min_confidence", default: 0.3)),
-            )
+            return try GuestTextRecognition.explained {
+                try recognizeScreen(
+                    languages: params["languages"] as? [String] ?? ["en-US"],
+                    minConfidence: Float(number(params, "min_confidence", default: 0.3)),
+                )
+            }
         case .uiDescribe:
             try requireTextRecognition()
             return try describeForeground()
