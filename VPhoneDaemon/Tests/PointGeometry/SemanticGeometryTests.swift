@@ -29,6 +29,7 @@ private func resetSemanticInput() {
     SemanticInputWitness.truncated = false
     SemanticInputWitness.queriedWidths = []
     SemanticInputWitness.afterQuery = nil
+    IcliAXWitness.elements = { appElementsJSON() }
 }
 
 private func changeMonitor(_ changes: [String: Any]) {
@@ -105,6 +106,7 @@ private func resetHomeScreen() {
     SemanticInputWitness.axPID = 99
     LayoutWitness.layout = semanticLayout()
     changeMonitor(["application_scenes": [[String: Any]]()])
+    IcliAXWitness.elements = nil
     IcliAXWitness.elementsJSON = homeElements
     IcliAXWitness.elementAtJSON = #"{"source":"ax","element":{"label":"Settings"},"x":900,"y":300}"#
     IcliAXWitness.elementCalls = []
@@ -118,7 +120,7 @@ private func failureMessage(_ operation: () throws -> Void) -> String? {
 
 private func homeScreenQueryTest() throws {
     // The caller's max_elements reaches the wrapper (ui.tree param; 2000 for the waits and the tap), and the
-    // wrapper gets SpringBoard's pid; IcliKit's own query is never called.
+    // wrapper gets SpringBoard's pid.
     resetHomeScreen()
     let tree = try GuestAPI.executeInterface(.uiTree, ["max_elements": 123])
     precondition(IcliAXWitness.elementCalls.map(\.max) == [123] && IcliAXWitness.elementCalls[0].pid == 99)
@@ -229,15 +231,36 @@ private func homeScreenQueryTest() throws {
     }
     IcliAXWitness.elementAtJSON = #"{"error":"no element"}"#
     precondition(failureMessage { _ = try GuestAPI.executeInterface(.uiElementAt, ["x": 5, "y": 5]) } == "no element")
-    // An app in front keeps IcliKit's query.
+    // An app in front is asked by its own pid.
+    resetHomeScreen()
     resetSemanticInput()
     _ = try GuestAPI.executeInterface(.uiElementAt, ["x": 500, "y": 300])
-    precondition(IcliAXWitness.pointCalls.count == 5)
+    precondition(IcliAXWitness.pointCalls.map(\.pid) == [42])
     resetSemanticInput()
+}
+
+/// `ui.describe` reports the app alone, whatever the system draws over it.
+private func describeTest() throws {
+    func described(_ query: [String: Any]) throws -> [String: Any] {
+        SemanticInputWitness.description = ["ocr": ["count": 0], "elements": query]
+        let result = try GuestAPI.describeForeground()
+        precondition(result["ocr"] != nil)
+        return result["elements"] as! [String: Any]
+    }
+    let alert: [String: Any] = ["label": "Allow Paste", "system": true], app: [String: Any] = ["label": "Save note"]
+    let both = try described(["pid": 42, "elements": [alert, app], "count": 2, "app_elements": 1, "truncated": false])
+    precondition((both["elements"] as! [[String: Any]]).map { $0["label"] as? String } == ["Save note"])
+    precondition(both["count"] as? Int == 1 && Set(both.keys) == ["pid", "elements", "count", "truncated"])
+    let silent = try described(["pid": 42, "elements": [alert], "count": 1, "app_elements": 0, "app_error": "no answer"])
+    precondition(Set(silent.keys) == ["error", "message"] && silent["message"] as? String == "no answer")
+    let failed = try described(["error": "failed", "message": "x"])
+    precondition(failed.count == 2)
+    SemanticInputWitness.description = [:]
 }
 
 func semanticGeometryTests() throws {
     try homeScreenQueryTest()
+    try describeTest()
     resetSemanticInput()
     // Real guest dispatch, pinned Icli scope and C conversion. The screenshot
     // fallback is 678x466, but AX points belong to the active 951x669 display.
@@ -268,8 +291,12 @@ func semanticGeometryTests() throws {
     precondition(SemanticInputWitness.queriedWidths.allSatisfy { $0 == 951 })
     let observations = LayoutWitness.semanticReads
     _ = try GuestAPI.executeInterface(.uiElementAt, ["x": 500, "y": 300])
-    precondition(LayoutWitness.semanticReads == observations && SemanticInputWitness.queriedWidths.last == 678,
+    precondition(LayoutWitness.semanticReads == observations && IcliAXWitness.pointCalls.last.map { [$0.x, $0.y] } == [500, 300],
                  "point hit testing changed its existing coordinate contract")
+    precondition(!tree.keys.contains("app_elements"))
+    let calls = IcliAXWitness.pointCalls.count
+    rejects { _ = try GuestAPI.executeInterface(.uiElementAt, ["x": 700, "y": 300]) } // inside the scene, outside the 678x466 capture
+    precondition(IcliAXWitness.pointCalls.count == calls)
 
     resetSemanticInput()
     SemanticInputWitness.axPID = 43

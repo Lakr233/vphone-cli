@@ -316,8 +316,9 @@ BOOL vp_attitude_set(double roll, double pitch, double yaw, bool enabled);
 /// Snapshot-local nested accessibility tree, using actual private iOS child links.
 NSDictionary * _Null_unspecified vp_ax_hierarchy(int pid, int maxElements, int maxDepth, int timeoutMS);
 
-/// IcliKit's accessibility queries against an explicit `pid` (IcliKit's own helpers need a verified
-/// frontmost app, which the Home Screen is not). Each returns the JSON text, or nil on a NULL result.
+/// IcliKit's accessibility queries against `pid` alone. IcliKit's own helpers need a verified frontmost
+/// app, which the Home Screen is not on every guest, and add what SpringBoard draws over the app.
+/// Each returns the JSON text, or nil on a NULL result.
 NSString * _Nullable vp_icli_ax_elements(int pid, int maxElements);
 NSString * _Nullable vp_icli_ax_element_at(int pid, double x, double y);
 

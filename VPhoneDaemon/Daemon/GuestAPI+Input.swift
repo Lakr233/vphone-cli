@@ -111,7 +111,7 @@ extension GuestAPI {
             )
         case .uiDescribe:
             try requireTextRecognition()
-            return try describeScreen()
+            return try describeForeground()
         case .uiElementActivate, .uiElementFocus, .uiElementSetValue, .uiElementAttributes:
             return try executeElement(m, params)
         }
