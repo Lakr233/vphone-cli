@@ -2,6 +2,24 @@
 
 # vphoned and system services
 
+## vphoned system job bootstrap entitlement (2026-12-25)
+
+`VPhoneDaemon.entitlements` adds `com.apple.private.xpc.launchd.system-job-bootstrap`
+(true). On an iPhone17,3 iOS 27.3 (24C69) guest, `bootstrap.install` unpacked
+Irisin and then `services.load` of
+`/var/containers/Bundle/Application/.jbroot-000114514191980C/Library/LaunchDaemons/wiki.qaq.irisind.plist`
+failed with launchd status 147, "The specified service did not ship in the
+requestor's bundle". The load is sent to the system domain. Stock 27.3
+`launchd` requires this entitlement before a root caller may bootstrap a
+system job from a path, and returns 147 when the caller lacks it. Stock
+27.2.1 `launchd` does not contain the entitlement. The guest `launchd` matches
+the stock 27.3 check. The signed `/usr/bin/vphoned` on that guest did not
+carry the entitlement. `StageBundle.sh` signs every `vphoned` variant with
+this file. After a guest environment update with the entitlement, the same
+machine installed Irisin 5.1.13. The following `owngoal-bootstrap-vphone`
+install still failed: Fila's postinst calls the bootstrap `launchctl`, which
+does not carry this entitlement, and launchd answered 147 again.
+
 ## vphoned on iOS 18 (2026-10-23)
 
 the daemon strongly imports Span types
