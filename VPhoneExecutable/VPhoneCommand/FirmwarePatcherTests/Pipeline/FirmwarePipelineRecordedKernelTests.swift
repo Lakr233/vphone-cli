@@ -9,6 +9,11 @@ import Testing
 import VPhoneCoreKit
 import VPhonePatchKit
 
+private struct PlainFileLoader: FirmwarePipeline.FirmwareLoader {
+    func load(from url: URL) throws -> Data { try Data(contentsOf: url) }
+    func save(_ data: Data, to url: URL) throws { try data.write(to: url) }
+}
+
 @Suite("The recorded kernelcache")
 struct FirmwarePipelineRecordedKernelTests {
     private static func names(_ prefix: String, _ names: String) -> Set<String> {
@@ -107,27 +112,75 @@ struct FirmwarePipelineRecordedKernelTests {
         #expect(!summary.contains("finder needs a repair"))
     }
 
-    /// `fw prepare` leaves the plan of the last run beside a new tree nothing patched.
-    @Test func `without the original aside the kernelcache is not a patched one`() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vphone-recorded-kernel-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let kernel = "kernelcache.research.vresearch101", tree = "iPhone17,3_27.3.1_24C101_Restore"
-        func write(_ folder: String) throws {
-            let folder = root.appending(path: folder)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data([1]).write(to: folder.appending(path: kernel))
-        }
-        try write(tree)
-        let machine = try VPhoneConfinedDirectory(root: root.path)
-        #expect(!FirmwarePipeline.hasPatchedKernelcache(kernel, tree: tree, in: machine))
-        try write("FirmwareOriginals/iPhone17,3_27.2_24B5084a_Restore")
-        #expect(!FirmwarePipeline.hasPatchedKernelcache(kernel, tree: tree, in: machine))
-        try write("FirmwareOriginals/\(tree)")
-        #expect(FirmwarePipeline.hasPatchedKernelcache(kernel, tree: tree, in: machine))
-    }
-
     @Test func `a patch of the guest half does not change the kernelcache`() throws {
         let plan = try Self.plan(Self.iOS27, iOS: "27.3.1", cloudOS: "27.2")
         #expect(try Self.pipeline(blocked: ["dyld-boot-maxslide"]).kernelPatchesSwitched(since: plan) == [])
+    }
+
+    // MARK: - The file in the restore tree
+
+    private static let kernel = "kernelcache.research.vresearch101", tree = "iPhone17,3_27.3.1_24C101_Restore"
+
+    /// A machine as `fw prepare` leaves it: a new tree nothing patched.
+    private func withPreparedMachine(_ body: (_ root: URL, _ machine: VPhoneConfinedDirectory) throws -> Void) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vphone-recorded-kernel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Self.write("shipped", to: Self.tree, of: root)
+        try body(root, VPhoneConfinedDirectory(root: root.path))
+    }
+
+    private static func write(_ kernelcache: String, to folder: String, of root: URL) throws {
+        let folder = root.appending(path: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(kernelcache.utf8).write(to: folder.appending(path: kernel))
+    }
+
+    private static func isPatched(_ kernelcache: String, isMix: Bool = true, in machine: VPhoneConfinedDirectory) -> Bool {
+        FirmwarePipeline.hasPatchedKernelcache(Data(kernelcache.utf8), at: kernel, tree: tree, isMix: isMix, in: machine)
+    }
+
+    @Test func `without the original aside the kernelcache is not a patched one`() throws {
+        try withPreparedMachine { root, machine in
+            #expect(!Self.isPatched("shipped", in: machine))
+            try Self.write("shipped", to: "FirmwareOriginals/iPhone17,3_27.2_24B5084a_Restore", of: root)
+            #expect(!Self.isPatched("patched", in: machine))
+            try Self.write("shipped", to: "FirmwareOriginals/\(Self.tree)", of: root)
+            #expect(Self.isPatched("patched", in: machine))
+        }
+    }
+
+    /// A run can end after the original went aside and before the mix took its place.
+    @Test func `the shipped kernelcache of a mix machine is not a patched one`() throws {
+        try withPreparedMachine { root, machine in
+            try Self.write("shipped", to: "FirmwareOriginals/\(Self.tree)", of: root)
+            #expect(!Self.isPatched("shipped", in: machine))
+            // Without a mix it is what a run with no kernel patch leaves.
+            #expect(Self.isPatched("shipped", isMix: false, in: machine))
+        }
+    }
+
+    /// `fw prepare`, then `fw patch` without network, then `cfw update-kernel` with the
+    /// plan of the run before.
+    @Test func `a run that could not build the mix leaves nothing that looks patched`() throws {
+        try withPreparedMachine { root, machine in
+            let plan = try Self.plan(Self.iOS27, iOS: "27.3.1", cloudOS: "27.2")
+            let pipeline = FirmwarePipeline(
+                vmDirectory: root, variant: .jb, verbose: false, preset: FirmwarePatchSetCatalog.standardPreset, loader: PlainFileLoader(),
+            )
+            let component = FirmwarePipeline.ComponentDescriptor(
+                name: "kernelcache", inRestoreDir: true, searchPatterns: [Self.kernel], patcherFactories: [],
+                replacement: { throw URLError(.notConnectedToInternet) },
+            )
+            let tree = root.appending(path: Self.tree)
+            #expect(throws: URLError.self) {
+                try pipeline.patchComponents(
+                    [component], restoreDir: tree, plan: pipeline.resolvePlan(iOSBase: VPhoneVersion("27.3.1"), cloudOS: VPhoneVersion("27.2")),
+                )
+            }
+            #expect(try pipeline.kernelPatchesSwitched(since: plan) == [])
+            #expect(try Data(contentsOf: tree.appending(path: Self.kernel)) == Data("shipped".utf8))
+            #expect(!FileManager.default.fileExists(atPath: root.appending(path: "FirmwareOriginals/\(Self.tree)/\(Self.kernel)").path))
+            #expect(!Self.isPatched("shipped", in: machine))
+        }
     }
 }
