@@ -41,7 +41,7 @@ vphone-cli fw catalog
 | iOS 26.4 及更高版本，以及大多数其他客户机 | 26.4 beta（`26.4-23E5207q`） |
 | 运行 iOS 27.0 及更高版本的 iPhone17,3，27.0 的 beta 和 RC 除外 | 27.2（`27.2-24B115`） |
 | 运行 27.2 及更高版本的 Apple Vision Pro 和 Apple Watch | 27.2（`27.2-24B115`） |
-| 运行 watchOS 26.4 及更高版本的 Apple Watch | 26.4（`26.4-23E244`） |
+| 运行 watchOS 26（26.4 及更高版本）的 Apple Watch | 26.4（`26.4-23E244`） |
 | HomePod 软件 26.5 | 26.5（`26.5-23F75`） |
 | iPhone11,6 | 其自身版本的 cloudOS |
 

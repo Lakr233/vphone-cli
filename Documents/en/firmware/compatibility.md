@@ -41,7 +41,7 @@ Use the cloudOS that `fw catalog` recommends for the release:
 | iOS 26.4 and later, and most other guests | 26.4 beta (`26.4-23E5207q`) |
 | iPhone17,3 on iOS 27.0 and later, except the 27.0 betas and RC | 27.2 (`27.2-24B115`) |
 | Apple Vision Pro and Apple Watch on 27.2 and later | 27.2 (`27.2-24B115`) |
-| Apple Watch on watchOS 26.4 and later | 26.4 (`26.4-23E244`) |
+| Apple Watch on watchOS 26 (26.4 and later) | 26.4 (`26.4-23E244`) |
 | HomePod Software 26.5 | 26.5 (`26.5-23F75`) |
 | iPhone11,6 | Its own release's |
 

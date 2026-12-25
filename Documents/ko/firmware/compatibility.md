@@ -41,7 +41,7 @@ vphone-cli fw catalog
 | iOS 26.4 이상과 그 밖의 대부분의 게스트 | 26.4 베타(`26.4-23E5207q`) |
 | iOS 27.0 이상의 iPhone17,3(27.0 베타와 RC 제외) | 27.2(`27.2-24B115`) |
 | 27.2 이상의 Apple Vision Pro와 Apple Watch | 27.2(`27.2-24B115`) |
-| watchOS 26.4 이상의 Apple Watch | 26.4(`26.4-23E244`) |
+| watchOS 26(26.4 이상)의 Apple Watch | 26.4(`26.4-23E244`) |
 | HomePod 소프트웨어 26.5 | 26.5(`26.5-23F75`) |
 | iPhone11,6 | 해당 릴리스 자체의 cloudOS |
 
