@@ -5,6 +5,7 @@
 #import "../Accelerometer/VPhoneOrientationSink.h"
 #include <assert.h>
 #include <mach-o/dyld.h>
+#include <notify.h>
 #include <objc/runtime.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -18,30 +19,60 @@ extern char **environ;
 @implementation TestSample
 @end
 
-// MARK: - CoreMotion's answers
+// MARK: - CoreMotion
+
+static int answers;
 
 @interface TestAnswer : NSObject
 @property (nonatomic) int orientation;
+@property (nonatomic) double timestamp;
 @end
 @implementation TestAnswer
 @end
 
-@interface TestLongAnswer : NSObject
+// Waits for a coprocessor that never answers, and then has no answer at all.
+@interface TestCoreMotion : NSObject
 @end
-@implementation TestLongAnswer
-- (NSInteger)orientation { return 0; }
+@implementation TestCoreMotion
+- (id)deviceOrientationBlocking {
+    [NSThread sleepForTimeInterval:0.05];
+    answers++;
+    return nil;
+}
 @end
 
-@interface TestInheritedAnswer : TestAnswer
+@interface TestInheritedCoreMotion : TestCoreMotion
 @end
-@implementation TestInheritedAnswer
+@implementation TestInheritedCoreMotion
+@end
+
+@interface TestUnknownCoreMotion : NSObject
+@end
+@implementation TestUnknownCoreMotion
+- (id)deviceOrientationBlocking {
+    TestAnswer *answer = [TestAnswer new];
+    answer.timestamp = 7;
+    answers++;
+    return answer;
+}
+@end
+
+@interface TestKnownCoreMotion : NSObject
+@end
+@implementation TestKnownCoreMotion
+- (id)deviceOrientationBlocking {
+    TestAnswer *answer = [TestAnswer new];
+    answer.orientation = 5;
+    answers++;
+    return answer;
+}
 @end
 
 // The same selector with another meaning.
-@interface TestObjectAnswer : NSObject
+@interface TestOtherCoreMotion : NSObject
 @end
-@implementation TestObjectAnswer
-- (id)orientation { return nil; }
+@implementation TestOtherCoreMotion
+- (double)deviceOrientationBlocking { return 0.5; }
 @end
 
 // MARK: - Managers
@@ -51,8 +82,7 @@ extern char **environ;
     dispatch_queue_t _queue;
     BOOL enabled;
     NSInteger raw;
-    int known;
-    NSUInteger samples, updates;
+    NSUInteger updates;
 }
 @end
 @implementation TestManager
@@ -62,12 +92,7 @@ extern char **environ;
     return self;
 }
 - (void)takeCoreMotionSample {
-    [NSThread sleepForTimeInterval:0.05]; // The wait for a coprocessor that never answers.
-    id answer = [NSClassFromString(@"CMDeviceOrientation") new];
-    if (known)
-        [(TestAnswer *)answer setOrientation:known];
-    raw = [answer respondsToSelector:@selector(orientation)] ? [(TestAnswer *)answer orientation] : 0;
-    samples++;
+    raw = [(TestAnswer *)[(TestCoreMotion *)[NSClassFromString(@"CMDeviceOrientationManager") new] deviceOrientationBlocking] orientation];
 }
 @end
 
@@ -132,9 +157,9 @@ static id named(Class shape, const char *name) {
     return cls;
 }
 
-static id install(Class shape, Class answer) {
-    if (answer)
-        named(answer, "CMDeviceOrientation");
+static id install(Class shape, Class motion) {
+    if (motion)
+        named(motion, "CMDeviceOrientationManager");
     Class cls = named(shape, "BKOrientationManager");
     statusQueue = dispatch_queue_create("test.status", DISPATCH_QUEUE_SERIAL);
     VPhoneOrientationSinkInstall(statusQueue, ^{});
@@ -163,8 +188,8 @@ static NSInteger settled(TestManager *manager) {
     return raw;
 }
 
-static void restartKeepsTheHeldOrientation(Class shape, Class answer) {
-    TestManager *manager = install(shape, answer);
+static void restartKeepsTheHeldOrientation(Class shape, Class motion) {
+    TestManager *manager = install(shape, motion);
     setEventsEnabled(manager, YES);
     hold(-1, 0);
     assert(settled(manager) == 4);
@@ -172,18 +197,18 @@ static void restartKeepsTheHeldOrientation(Class shape, Class answer) {
     setEventsEnabled(manager, NO);
     assert(settled(manager) == 0);
     setEventsEnabled(manager, YES);
-    assert(settled(manager) == 4 && manager->samples == 2);
+    assert(settled(manager) == 4 && answers == 2);
     // The next turn arrives as before.
     hold(0, -1);
     assert(settled(manager) == 1);
 }
 
-static void testRestartOniOS26(void) { restartKeepsTheHeldOrientation(TestMatchedManager.class, TestAnswer.class); }
-static void testRestartOniOS27(void) { restartKeepsTheHeldOrientation(TestSharedManager.class, TestAnswer.class); }
-static void testLongAnswer(void) { restartKeepsTheHeldOrientation(TestMatchedManager.class, TestLongAnswer.class); }
+static void testRestartOniOS26(void) { restartKeepsTheHeldOrientation(TestMatchedManager.class, TestCoreMotion.class); }
+static void testRestartOniOS27(void) { restartKeepsTheHeldOrientation(TestSharedManager.class, TestCoreMotion.class); }
+static void testUnknownAnswer(void) { restartKeepsTheHeldOrientation(TestMatchedManager.class, TestUnknownCoreMotion.class); }
 
 static void testTurnedWhileEventsAreOff(void) {
-    TestManager *manager = install(TestMatchedManager.class, TestAnswer.class);
+    TestManager *manager = install(TestMatchedManager.class, TestCoreMotion.class);
     setEventsEnabled(manager, YES);
     hold(-1, 0);
     setEventsEnabled(manager, NO);
@@ -193,32 +218,67 @@ static void testTurnedWhileEventsAreOff(void) {
 }
 
 static void testRefreshKeepsTheHeldOrientation(void) {
-    TestManager *manager = install(TestSharedManager.class, TestAnswer.class);
+    TestManager *manager = install(TestSharedManager.class, TestCoreMotion.class);
     hold(-1, 0);
     refresh(manager);
-    assert(settled(manager) == 4 && manager->samples == 1);
+    assert(settled(manager) == 4 && answers == 1);
+}
+
+// SpringBoard starts to listen after an answer that already holds the direction.
+// The next one changes nothing, and still has to reach it.
+static void testLaterListenerIsTold(void) {
+    TestManager *manager = install(TestSharedManager.class, TestCoreMotion.class);
+    hold(-1, 0);
+    refresh(manager);
+    assert(settled(manager) == 4);
+    int token;
+    dispatch_semaphore_t told = dispatch_semaphore_create(0);
+    __block NSInteger heard = -1;
+    assert(notify_register_dispatch("com.apple.backboardd.rawOrientation", &token,
+                                    dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(int unused) {
+        dispatch_sync(manager->_queue, ^{ heard = manager->raw; });
+        dispatch_semaphore_signal(told);
+    }) == NOTIFY_STATUS_OK);
+    setEventsEnabled(manager, YES);
+    assert(dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+    assert(heard == 4);
 }
 
 static void testKnownAnswerStays(void) {
-    TestManager *manager = install(TestMatchedManager.class, TestAnswer.class);
+    TestManager *manager = install(TestMatchedManager.class, TestKnownCoreMotion.class);
     hold(-1, 0);
-    manager->known = 5;
     refresh(manager);
     assert(settled(manager) == 5);
 }
 
+// A release may ask the answer for more than its orientation.
+static void testOtherQuestions(void) {
+    named(TestAnswer.class, "CMDeviceOrientation");
+    install(TestMatchedManager.class, TestCoreMotion.class);
+    hold(-1, 0);
+    TestAnswer *answer = [(TestCoreMotion *)[NSClassFromString(@"CMDeviceOrientationManager") new] deviceOrientationBlocking];
+    assert(answer.orientation == 4 && answer.timestamp == 0);
+}
+
+static void testOtherQuestionsToAnUnknownAnswer(void) {
+    install(TestMatchedManager.class, TestUnknownCoreMotion.class);
+    hold(-1, 0);
+    TestAnswer *answer = [(TestCoreMotion *)[NSClassFromString(@"CMDeviceOrientationManager") new] deviceOrientationBlocking];
+    assert(answer.orientation == 4 && answer.timestamp == 7);
+}
+
 static void testInstalledTwice(void) {
-    TestManager *manager = install(TestMatchedManager.class, TestAnswer.class);
+    TestManager *manager = install(TestMatchedManager.class, TestCoreMotion.class);
     VPhoneOrientationSinkInstall(statusQueue, ^{});
     VPhoneOrientationSinkRetry();
     hold(-1, 0);
     refresh(manager);
-    assert(settled(manager) == 4 && manager->samples == 1);
+    assert(settled(manager) == 4 && answers == 1);
 }
 
 static void testCoreMotionLoadedLater(void) {
     TestManager *manager = install(TestMatchedManager.class, Nil);
-    named(TestAnswer.class, "CMDeviceOrientation");
+    named(TestCoreMotion.class, "CMDeviceOrientationManager");
     VPhoneOrientationSinkRetry();
     hold(-1, 0);
     refresh(manager);
@@ -227,10 +287,10 @@ static void testCoreMotionLoadedLater(void) {
 
 // Only the class with Apple's name changes, not the one it inherits from.
 static void testSuperclassIsLeftAlone(void) {
-    TestManager *manager = install(TestMatchedManager.class, TestInheritedAnswer.class);
+    TestManager *manager = install(TestMatchedManager.class, TestInheritedCoreMotion.class);
     hold(-1, 0);
     refresh(manager);
-    assert(settled(manager) == 4 && [TestAnswer new].orientation == 0);
+    assert(settled(manager) == 4 && [[TestCoreMotion new] deviceOrientationBlocking] == nil);
 }
 
 static void testAbsentCoreMotion(void) {
@@ -241,11 +301,10 @@ static void testAbsentCoreMotion(void) {
 }
 
 static void testOtherSignatureIsLeftAlone(void) {
-    install(TestMatchedManager.class, TestObjectAnswer.class);
+    install(TestMatchedManager.class, TestOtherCoreMotion.class);
     VPhoneOrientationSinkRetry();
     hold(-1, 0);
-    Class answer = NSClassFromString(@"CMDeviceOrientation");
-    assert([(TestObjectAnswer *)[answer new] orientation] == nil);
+    assert([(TestOtherCoreMotion *)[NSClassFromString(@"CMDeviceOrientationManager") new] deviceOrientationBlocking] == 0.5);
 }
 
 static void testNoManager(void) {
@@ -262,10 +321,13 @@ static const struct {
 } cases[] = {
     {"iOS 26: restart keeps the held orientation", testRestartOniOS26},
     {"iOS 27: restart keeps the held orientation", testRestartOniOS27},
-    {"an answer of 64 bits", testLongAnswer},
+    {"an answer without an orientation", testUnknownAnswer},
     {"turned while events are off", testTurnedWhileEventsAreOff},
     {"refresh keeps the held orientation", testRefreshKeepsTheHeldOrientation},
+    {"a later listener is told", testLaterListenerIsTold},
     {"a known answer stays", testKnownAnswerStays},
+    {"other questions", testOtherQuestions},
+    {"other questions to an unknown answer", testOtherQuestionsToAnUnknownAnswer},
     {"installed twice", testInstalledTwice},
     {"CoreMotion loaded later", testCoreMotionLoadedLater},
     {"the superclass is left alone", testSuperclassIsLeftAlone},
