@@ -33,6 +33,8 @@
     /* Optional live presentation sink (nil in headless mode -> zero AppKit touch) */
     __weak CAMetalLayer *_metalLayer;
     void (^_modeChangeBlock)(uint32_t w, uint32_t h);
+    vphone_pg_frame_cb_t _frameCb;
+    void *_frameCbCtx;
 }
 - (bool)renderCurrentFrameLocked;
 - (void)presentExistingFrame;
@@ -41,6 +43,7 @@
 
 /* framework: the path of ParavirtualizedGraphics.framework. False: no service there, as before. */
 bool vphone_pg_use_task_service(PGDeviceDescriptor *descriptor, NSString *framework);
+extern const void *const k_vphone_pg_display_queue_key;
 /* Sets the private PGDeviceDescriptor.cachePath when cache_path is non-empty and supported. */
 bool vphone_pg_set_cache_path(PGDeviceDescriptor *descriptor, const char *cache_path);
 

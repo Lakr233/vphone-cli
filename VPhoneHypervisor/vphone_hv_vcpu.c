@@ -1319,10 +1319,10 @@ int vphone_hv_snapshot_save_impl_ex(const char *snap_dir, bool overwrite, bool k
     /* 7. Rebuild fresh PGDevice under g_pg_lock (unless staying paused for clean exit) */
     if (pg_suspended && !stay_paused) {
         vphone_hv_pg_lock();
-        void *saved_ml = NULL, *saved_cb = NULL;
+        void *saved_ml = NULL, *saved_cb = NULL, *saved_fcb = NULL, *saved_fcb_ctx = NULL;
         bool saved_vis = false;
         if (vphone_hv_g_pg) {
-            vphone_pg_extract_ui_state(vphone_hv_g_pg, &saved_ml, &saved_cb, &saved_vis);
+            vphone_pg_extract_ui_state(vphone_hv_g_pg, &saved_ml, &saved_cb, &saved_vis, &saved_fcb, &saved_fcb_ctx);
             vphone_pg_destroy(vphone_hv_g_pg);
             vphone_hv_g_pg = NULL;
         }
@@ -1334,7 +1334,7 @@ int vphone_hv_snapshot_save_impl_ex(const char *snap_dir, bool overwrite, bool k
                 vphone_hv_g_shader_cache_path,
                 vphone_hv_spi_cb, NULL, saved_pgp, saved_iop);
             if (vphone_hv_g_pg) {
-                vphone_pg_apply_ui_state(vphone_hv_g_pg, saved_ml, saved_cb, saved_vis);
+                vphone_pg_apply_ui_state(vphone_hv_g_pg, saved_ml, saved_cb, saved_vis, saved_fcb, saved_fcb_ctx);
                 vphone_ui_rebind_pg(vphone_hv_g_pg);
                 saved_ml = saved_cb = NULL;
             } else {
@@ -1342,7 +1342,7 @@ int vphone_hv_snapshot_save_impl_ex(const char *snap_dir, bool overwrite, bool k
                 rc = -1;
             }
         }
-        if (saved_ml || saved_cb) vphone_pg_apply_ui_state(NULL, saved_ml, saved_cb, false);
+        if (saved_ml || saved_cb) vphone_pg_apply_ui_state(NULL, saved_ml, saved_cb, false, NULL, NULL);
         vphone_hv_pg_unlock();
     }
 

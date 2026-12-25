@@ -516,6 +516,15 @@ CGImageRef vphone_hv_session_copy_cgimage(vphone_hv_session_t *s) {
     return img;
 }
 
+void vphone_hv_session_set_frame_callback(vphone_hv_session_t *s, vphone_hv_frame_cb cb, void *ctx) {
+    pthread_mutex_lock(&g_pg_lock);
+    vphone_pg_bridge_t *pg = (s && vphone_hv_g_pg) ? vphone_pg_retain(vphone_hv_g_pg) : NULL;
+    pthread_mutex_unlock(&g_pg_lock);
+    if (!pg) return;
+    vphone_pg_set_frame_callback(pg, cb, ctx);
+    vphone_pg_release(pg);
+}
+
 IOSurfaceRef vphone_hv_session_copy_iosurface(vphone_hv_session_t *s) {
     pthread_mutex_lock(&g_pg_lock);
     vphone_pg_bridge_t *pg = (s && vphone_hv_g_pg) ? vphone_pg_retain(vphone_hv_g_pg) : NULL;
