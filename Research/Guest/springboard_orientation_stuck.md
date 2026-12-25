@@ -421,12 +421,8 @@ why:
    reads, is 0 from there on, for SpringBoard's accelerometer and for a new one.
 
 A seed taken from backboardd inside SpringBoard therefore cannot work: there is
-nothing to read. The cure is in backboardd's half of the library. It holds the
-direction, and it delivers it again after `setOrientationEventsEnabled:YES` and
-after `refreshEffectiveDeviceOrientation`, which takes the same sample when a
-shell checks in (`-[BKSystemShellSentinel _lock_completeCheckInForShell:]`, its
-only caller). Both methods queue their work on the manager's queue, and the
-delivery goes through the same queue, so it comes after the sample.
+nothing to read. The cure is in backboardd's half of the library, which holds the
+direction. See the next section for where it is applied.
 
 ### Guest results
 
@@ -447,6 +443,34 @@ The screen-off cases never failed on 27.3.1, as the reading above says.
 
 Not run yet: a language change, the rotation lock, iPad, both displays of an
 iPhone Duo, and the restart on 26.6.2 and 27.0.1.
+
+## The same fault on iOS 26.6.2 (2026-12-25)
+
+The first repair delivered the direction again after
+`setOrientationEventsEnabled:YES` and `refreshEffectiveDeviceOrientation`. On
+26.6.2 it did nothing, and said nothing. There `BKOrientationManager` has only
+`matcher:servicesDidMatch:`, `serviceDidDisappear:` and
+`_queue_postUpdatedRawAccelerometerDeviceOrientation:` beside its initializers.
+The other methods are direct calls, without a selector to hook. The fault is the
+same: with 270 held, the interface came back at 0 after a restart of SpringBoard.
+
+What both releases share is the question to CoreMotion. In backboardd of 26.6.2,
+the code that turns the events on, the code that refreshes with a temporary
+manager and the handler of later updates all pass their
+`CMDeviceOrientation` to one function. It logs `Updating device orientation from
+CoreMotion to: %{public}@` and takes `-[CMDeviceOrientation orientation]` as the
+raw direction, with change source 1.
+
+So the library now answers there: when CoreMotion says Unknown (0), the getter
+returns the held direction. A known answer stays as it is. The two hooks on the
+manager's methods are gone. The getter is hooked only when it takes no argument
+and returns an integer. The guest log names the method that delivers a turn and says
+whether CoreMotion's answer is covered:
+
+```
+[vphone-accelerometer] orientation delivered with: <method>
+[vphone-accelerometer] CoreMotion's unknown orientation: answered with the held one
+```
 
 ## Residual unknowns
 
