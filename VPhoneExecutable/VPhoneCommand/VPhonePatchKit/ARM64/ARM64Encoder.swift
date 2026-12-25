@@ -315,6 +315,22 @@ public enum ARM64Encoder {
         return ARM64.encodeU32(insn)
     }
 
+    /// Encode MOV Xd, #value for a value that is one run of ones, such as 0x1C0000000.
+    ///
+    /// The alias of `ORR Xd, XZR, #value`. Other logical immediates are refused, and
+    /// so is register 31, which is SP in this encoding.
+    ///
+    /// Format: `[31] = 1 (sf)`, `[30:29] = 01`, `[28:23] = 100100`, `[22] = 1 (N)`,
+    ///         `[21:16] = immr`, `[15:10] = imms`, `[9:5] = 31`, `[4:0] = Rd`
+    public static func encodeMovXOnes(rd: UInt32, value: UInt64) -> Data? {
+        let ones = UInt32(value.nonzeroBitCount)
+        guard rd < 31, ones > 0, ones < 64 else { return nil }
+        let shift = UInt32(value.trailingZeroBitCount)
+        guard value >> UInt64(shift) == (1 << UInt64(ones)) - 1 else { return nil }
+        let insn: UInt32 = 0xB240_03E0 | (((64 - shift) % 64) << 16) | ((ones - 1) << 10) | rd
+        return ARM64.encodeU32(insn)
+    }
+
     /// Encode MOVK Xd, #imm16, LSL #shift (64-bit) — replace one 16-bit lane of
     /// Xd and keep the others.
     ///

@@ -1,5 +1,10 @@
 # A2 `patch_amfi_execve_kill_path` (fully re-validated)
 
+> **Merged in 3.4.6** into `kernel-boot-cred_label_update_execve`
+> ([page](patch_cred_label_update_execve.md)), which rewrites the same `mov w0, #1`. No
+> kernel from cloudOS 26.1 to 27.2 ever had a record of this patch. Its name in a list of
+> patches to turn on reads as the one that remains; in a list to leave off it is dropped.
+
 This document was re-done from static analysis only (IDA MCP), treating previous notes as untrusted.
 
 ## 1) Exact patch target and effect

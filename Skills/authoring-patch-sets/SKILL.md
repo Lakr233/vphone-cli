@@ -79,7 +79,6 @@ only a dot starts a site:
 
 - `kernel-boot-kcall10` covers `kernel-boot-kcall10.sy_call`, `kernel-boot-kcall10.sy_munge`, …
 - `kernel-boot-sandbox_ext` covers `kernel-boot-sandbox_ext.3` and every other index
-- `kernel-boot-post_validation` does **not** cover `kernel-boot-post_validation_unsigned`
 - `kernel-cfw-debugger` does **not** cover `kernel-cfw-debuggerless`
 
 An underscore continues a snake_case name, so it never separates a site: emit

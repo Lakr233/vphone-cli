@@ -374,7 +374,8 @@ checks that list. HomePod's list now admits the two, as validated below.
 **AMFI patches are not needed.** `kernel-boot-amfi_trustcache` and
 `kernel-boot-amfi_execve` were in the first cut "should debugserver run outside
 the image's trust cache". It doesn't: the re-sign is in the resealed trust cache.
-An iPhone17,3 26.5 `minimal` guest without them launches the re-signed
+(`kernel-boot-amfi_execve` is part of `kernel-boot-cred_label_update_execve` since
+3.4.6.) An iPhone17,3 26.5 `minimal` guest without them launches the re-signed
 debugserver from launchd and attaches.
 
 **launchd's jetsam guard.** With developer mode on, the host's CoreDevice (a

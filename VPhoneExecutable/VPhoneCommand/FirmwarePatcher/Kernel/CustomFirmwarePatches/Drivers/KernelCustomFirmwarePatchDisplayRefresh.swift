@@ -14,11 +14,14 @@
 // (AppleParavirtGPUIOGPUFamily) walks those entries and turns each into an IOAV
 // timing element:
 //
-//     ldurh w1, [xN, #-8]     ; width
-//     ldurh w2, [xN, #-6]     ; height
-//     ldur  w3, [xN, #-4]     ; refresh, 16.16 Hz
+//     ldurh w1, [xN, #-8]     ; width             ldrh w1, [xN]
+//     ldurh w2, [xN, #-6]     ; height            ldrh w2, [xN, #2]
+//     ldur  w3, [xN, #-4]     ; refresh, 16.16 Hz ldr  w3, [xN, #4]
 //     mov   x0, xIndex
 //     bl    <make timing element>
+//
+// The loop walks the entries with a pointer behind the entry (left, up to
+// cloudOS 26.7) or at it (right, cloudOS 27).
 //
 // `TimingElements` is where IOMobileFramebuffer and the render server learn the
 // display's rate, so the load of `w3` becomes `movz w3, #120, lsl #16`.
@@ -26,7 +29,8 @@
 // Anchor (no offsets): the `createDisplayAttributes` function-name cstring the
 // driver passes to its logger, whose references all sit in that one function;
 // inside it, the only place three consecutive loads off one base fill w1, w2 and
-// w3 from displacements -8, -6 and -4 ahead of a call.
+// w3 with two halfwords and the word after them, ahead of a call. The distances
+// between the fields are the entry's layout; where the base points is not.
 
 import Foundation
 import VPhonePatchKit
@@ -60,10 +64,11 @@ extension KernelCustomFirmwarePatcher {
         var off = funcStart
         while off + 12 <= lastRef {
             defer { off += 4 }
-            guard let width = loadFromBase(at: off, mnemonic: "ldurh", into: .w(1), disp: -8),
-                  let height = loadFromBase(at: off + 4, mnemonic: "ldurh", into: .w(2), disp: -6),
-                  let refresh = loadFromBase(at: off + 8, mnemonic: "ldur", into: .w(3), disp: -4),
-                  width == height, height == refresh,
+            guard let width = load(at: off, ["ldrh", "ldurh"], into: .w(1)),
+                  let height = load(at: off + 4, ["ldrh", "ldurh"], into: .w(2)),
+                  let refresh = load(at: off + 8, ["ldr", "ldur"], into: .w(3)),
+                  width.base == height.base, height.base == refresh.base,
+                  height.disp == width.disp + 2, refresh.disp == width.disp + 4,
                   callFollows(off + 12)
             else { continue }
             hits.append(off + 8)
@@ -83,24 +88,21 @@ extension KernelCustomFirmwarePatcher {
             movz,
             patchID: FirmwarePatchSetCatalog.proMotionPatch,
             virtualAddress: fileOffsetToVA(loadOff),
-            description: "timing element refresh ldur w3,[mode,#-4] -> movz w3,#\(Self.displayRefreshHz),lsl #16 [16.16 Hz]",
+            description: "timing element refresh, load of w3 -> movz w3,#\(Self.displayRefreshHz),lsl #16 [16.16 Hz]",
         )
         return true
     }
 
-    /// The base register when the instruction at `off` is `mnemonic reg, [base, #disp]`.
-    private func loadFromBase(
-        at off: Int,
-        mnemonic: String,
-        into reg: ARM64Register,
-        disp: Int32,
-    ) -> ARM64Register? {
-        guard let insn = disasAt(off), insn.mnemonic == mnemonic,
+    /// The address of the instruction at `off`, when it loads `reg` from a base
+    /// and a displacement under one of the two spellings.
+    private func load(at off: Int, _ mnemonics: [String], into reg: ARM64Register) -> (base: ARM64Register, disp: Int32)? {
+        guard let insn = disasAt(off), mnemonics.contains(insn.mnemonic),
               let ops = insn.detail?.operands, ops.count == 2,
               ops[0].type == .register, ops[0].reg == reg,
-              ops[1].type == .memory, ops[1].mem.index == .invalid, ops[1].mem.disp == disp
+              ops[1].type == .memory, ops[1].mem.index == .invalid,
+              insn.detail?.writeback == false, insn.detail?.postIndex == false
         else { return nil }
-        return ops[1].mem.base
+        return (ops[1].mem.base, ops[1].mem.disp)
     }
 
     /// True when a `bl` comes within the next three instructions, before any

@@ -9,8 +9,9 @@
 //   2. Find the common Sandbox allow stub (mov x0,#0 ; ret) — the highest-address
 //      instance in sandbox text is the canonical one.
 //   3. For each extended hook index (201–316), read the 8-byte tagged pointer from
-//      ops_table + index * 8, retarget its low 32 bits to allow_stub while preserving
-//      the high 32 bits (PAC/auth-rebase metadata), and emit the new value.
+//      ops_table + index * 8, check that it is signed with the hook's C type,
+//      retarget its low 32 bits to allow_stub while preserving the high 32 bits
+//      (PAC/auth-rebase metadata), and emit the new value.
 
 import Foundation
 import VPhonePatchKit
@@ -30,46 +31,47 @@ extension KernelCustomFirmwarePatcher {
             return false
         }
 
-        // Extended hook index table (name → ops slot index). Entries 201..316 are the
-        // base JB sandbox bypass and apply on every JB base; the iOS-27-only
-        // syscall-unix entry (124) is appended below, gated on applyIOS27.
-        var hookIndices: [(String, Int)] = [
-            ("iokit_check_201", 201),
-            ("iokit_check_202", 202),
-            ("iokit_check_203", 203),
-            ("iokit_check_204", 204),
-            ("iokit_check_205", 205),
-            ("iokit_check_206", 206),
-            ("iokit_check_207", 207),
-            ("iokit_check_208", 208),
-            ("iokit_check_209", 209),
-            ("iokit_check_210", 210),
-            ("vnode_check_getattr", 245),
-            ("proc_check_get_cs_info", 249),
-            ("proc_check_set_cs_info", 250),
-            ("proc_check_set_cs_info2", 252),
-            ("vnode_check_chroot", 254),
-            ("vnode_check_create", 255),
-            ("vnode_check_deleteextattr", 256),
-            ("vnode_check_exchangedata", 257),
-            ("vnode_check_exec", 258),
-            ("vnode_check_getattrlist", 259),
-            ("vnode_check_getextattr", 260),
-            ("vnode_check_ioctl", 261),
-            ("vnode_check_link", 264),
-            ("vnode_check_listextattr", 265),
+        // Row by row the hook and its C parameters, which the pointer in the row is
+        // signed with. Entries 201..316 are the base JB sandbox bypass and apply on
+        // every JB base; the iOS-27-only syscall-unix entry (124) is appended below,
+        // gated on applyIOS27.
+        var hooks: [KernelPolicyHook] = [
+            KernelPolicyHook("201", 201, "PPi"),
+            KernelPolicyHook("system_check_acct", 202, "PPP"),
+            KernelPolicyHook("system_check_audit", 203, "PPi"),
+            KernelPolicyHook("system_check_auditctl", 204, "PPP"),
+            KernelPolicyHook("system_check_auditon", 205, "Pi"),
+            KernelPolicyHook("system_check_host_priv", 206, "P"),
+            KernelPolicyHook("system_check_nfsd", 207, "P"),
+            KernelPolicyHook("system_check_reboot", 208, "Pi"),
+            KernelPolicyHook("system_check_settime", 209, "P"),
+            KernelPolicyHook("system_check_swapoff", 210, "PPP"),
+            KernelPolicyHook("vnode_check_getattr", 245, "PPPPP"),
+            KernelPolicyHook("proc_check_get_cs_info", 249, "PPi"),
+            KernelPolicyHook("proc_check_set_cs_info", 250, "PPi"),
+            KernelPolicyHook("vnode_check_access", 252, "PPPi"),
+            KernelPolicyHook("vnode_check_chroot", 254, "PPPP"),
+            KernelPolicyHook("vnode_check_create", 255, "PPPPP"),
+            KernelPolicyHook("vnode_check_deleteextattr", 256, "PPPP"),
+            KernelPolicyHook("vnode_check_exchangedata", 257, "PPPPP"),
+            KernelPolicyHook("vnode_check_exec", 258, "PPPPPPPPPi"),
+            KernelPolicyHook("vnode_check_getattrlist", 259, "PPPPi"),
+            KernelPolicyHook("vnode_check_getextattr", 260, "PPPPP"),
+            KernelPolicyHook("vnode_check_ioctl", 261, "PPPi"),
+            KernelPolicyHook("vnode_check_link", 264, "PPPPPP"),
+            KernelPolicyHook("vnode_check_listextattr", 265, "PPP"),
             // vnode_check_open (267) is appended conditionally below.
-            ("vnode_check_readlink", 270),
-            ("vnode_check_setattrlist", 275),
-            ("vnode_check_setextattr", 276),
-            ("vnode_check_setflags", 277),
-            ("vnode_check_setmode", 278),
-            ("vnode_check_setowner", 279),
-            ("vnode_check_setutimes", 280),
-            ("vnode_check_stat", 281),
-            ("vnode_check_truncate", 282),
-            ("vnode_check_unlink", 283),
-            ("vnode_check_fsgetpath", 316),
+            KernelPolicyHook("vnode_check_readlink", 270, "PPP"),
+            KernelPolicyHook("vnode_check_setattrlist", 275, "PPPP"),
+            KernelPolicyHook("vnode_check_setextattr", 276, "PPPPP"),
+            KernelPolicyHook("vnode_check_setflags", 277, "PPPi"),
+            KernelPolicyHook("vnode_check_setmode", 278, "PPPi"),
+            KernelPolicyHook("vnode_check_setowner", 279, "PPPii"),
+            KernelPolicyHook("vnode_check_setutimes", 280, "PPP8timespec8timespec"),
+            KernelPolicyHook("vnode_check_stat", 281, "PPPP"),
+            KernelPolicyHook("vnode_check_truncate", 282, "PPPP"),
+            KernelPolicyHook("vnode_check_unlink", 283, "PPPPPP"),
+            KernelPolicyHook("vnode_check_fsgetpath", 316, "PPP"),
         ]
 
         // iOS-27-only: mpo_proc_check_syscall_unix[124] → allow lets the mount_apfs that
@@ -83,7 +85,7 @@ extension KernelCustomFirmwarePatcher {
         // 27 kernel does not need, and leaving the filter intact keeps the stock
         // syscall-unix MAC check a 27 kernel already agrees with.
         if applyIOS27LegacyKernel {
-            hookIndices.append(("proc_check_syscall_unix", 124))
+            hooks.append(KernelPolicyHook("proc_check_syscall_unix", 124, "Pi"))
         }
 
         // Left real only where the fpfs trampoline retargets it (a 27 userland on the
@@ -92,13 +94,19 @@ extension KernelCustomFirmwarePatcher {
         // kernel, where the trampoline is not installed — it is neutered as usual,
         // so the entry is never left half-handled.
         if !applyIOS27LegacyKernel {
-            hookIndices.append(("vnode_check_open", 267))
+            hooks.append(KernelPolicyHook("vnode_check_open", 267, "PPPi"))
+        }
+
+        // One wrong row means the table has another layout, so no index holds.
+        let misplaced = misplacedPolicyHooks(hooks, table: opsTable)
+        guard misplaced.isEmpty else {
+            log("  [-] mac_policy_ops has another layout: \(misplaced.map { "ops[\($0.index)]" }.joined(separator: ", ")) not of the hook's type")
+            return false
         }
 
         var patched = 0
-        for (hookName, idx) in hookIndices {
-            let entryOff = opsTable + idx * 8
-            guard entryOff + 8 <= buffer.count else { continue }
+        for hook in hooks {
+            let entryOff = opsTable + hook.index * 8
 
             let entryRaw = buffer.readU64(at: entryOff)
             guard entryRaw != 0 else { continue }
@@ -114,9 +122,9 @@ extension KernelCustomFirmwarePatcher {
             emit(
                 entryOff,
                 newBytes,
-                patchID: "kernel-boot-sandbox_ext.\(idx)",
+                patchID: "kernel-boot-sandbox_ext.\(hook.index)",
                 virtualAddress: nil,
-                description: "ops[\(idx)] -> allow stub [_hook_\(hookName)]",
+                description: "ops[\(hook.index)] -> allow stub [_hook_\(hook.name)]",
             )
             patched += 1
         }

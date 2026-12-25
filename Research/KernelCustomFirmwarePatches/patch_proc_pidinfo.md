@@ -1,5 +1,15 @@
 # B7 `patch_proc_pidinfo`
 
+## Correction in 3.4.6: guard A stays
+
+Site A below is no permission check. It is `current_proc()`, inlined: `ldr x0, [x0, #0x18] ;
+cbz x0` takes the process of the current thread, and the branch goes to a block that
+loads `kernproc` instead and makes the same call with it (cloudOS 27.2 mix
+`0xfffffe000931839c` to `0xfffffe0009318b3c`). Without the branch a kernel thread without
+a process hands NULL to the check. Only guard B, the result of the check that follows, is removed now, so
+the patch has one record, `kernel-cfw-proc_pidinfo.nop_guard_b`, at the same address as
+before.
+
 ## Patch Goal
 
 NOP early pid/proc guard branches in proc-info handling to avoid early rejection.
