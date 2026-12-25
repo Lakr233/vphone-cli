@@ -533,8 +533,7 @@ struct DyldSharedCacheHypervisorVirtualMachineCacheParityTests {
         #expect(result.mangled == FrozenReference.totalMangled)
         #expect(result.mangled > 0, "the reference patched nothing — wrong fixture?")
         #expect(result.skippedInBlacklist == DyldSharedCacheHypervisorVirtualMachinePatcher.dontPatchInstallNames.count)
-        #expect(result.skippedUnclassified == 0)
-        #expect(result.refused == 0)
+        #expect(result.guestOutcome == .applied)
         #expect(result.isFullyAttested)
         // One slot per dirtied page, and no site left unattested. Sites can in
         // principle share a page, so this is a bound rather than an equality —
@@ -662,7 +661,6 @@ struct DyldSharedCacheHypervisorVirtualMachineCacheParityTests {
         #expect(result.blacklistDrift == 1)
         #expect(result.alreadyMangledSiteCount == 1)
         #expect(result.reattestOnly == 0)
-        #expect(result.refused == 0)
         #expect(
             result.skippedInBlacklist == DyldSharedCacheHypervisorVirtualMachinePatcher.dontPatchInstallNames.count - 1,
             "the drifted site is no longer pristine, so it is not counted as skipped",

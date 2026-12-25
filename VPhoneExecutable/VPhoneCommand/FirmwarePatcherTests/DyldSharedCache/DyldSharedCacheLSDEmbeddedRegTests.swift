@@ -329,7 +329,7 @@ struct DyldSharedCacheLSDEmbeddedRegParityTests {
         )
         #expect(report.outcome == .patched)
         #expect(report.sitesWritten == FrozenReference.sitesWritten)
-        #expect(report.methodIsPresent)
+        #expect(report.guestOutcome == .applied)
         #expect(report.gate?.vma == FrozenReference.gateVMA)
 
         // Exactly the chunk the Python moved, and to exactly the same bytes.

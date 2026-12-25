@@ -272,6 +272,35 @@ vendored libirecovery and idevicerestore now
 (`Research/Restore/native_restore_architecture.md`). No Python is tracked in this repository
 and nothing resolves a `python3` at runtime.
 
+### When a shared cache finder finds nothing (2026-12-25)
+
+Seven shared cache patches exited 0 when their symbol, string or image was not
+there, and the install recorded any verb that exits 0 as applied. A release that
+renames the target looks the same as one that never had it, so such a guest
+would have booted without a patch that its receipt lists. Each finder now names
+the fact that makes the patch unnecessary, or fails, which the install reports as
+a miss:
+
+| Patch | Not needed when | Miss when |
+| --- | --- | --- |
+| `dyld-boot-lockdown_mode` | nothing in the cache reads `security.mac.lockdown_mode_state_public` | something does, but the block is not found under its names |
+| `dyld-boot-lsd_embedded_reg` | nothing asks for `com.apple.private.coreservices.can-register-install-results` | something does, but the method is not found |
+| `dyld-boot-xpc_lwcr` | libxpc does not contain the assertion `matched == (match_result.error_code == AICMR_MATCH)` | it does, but the function or its comparison is not found |
+| `dyld-exp-mis_trust_auth` | the cache has no `/usr/lib/libmis.dylib` | libmis no longer has the literal that names the function |
+| `dyld-cfw-afsc_lz4_fallback` | the cache has no AppleFSCompression | the image is there without the function |
+| `dyld-cfw-text_recognition_ane` | the cache has no TextRecognition | the image is there without the function |
+| `dyld-exp-hv_vmm` | no image, or only images on the blacklist, reads `kern.hv_vmm_present` | the name occurs only inside other text, or in no image that can be named |
+| `dyld-boot-maxslide` | the cache fits the kernel's region with its slide | the header cannot be read |
+
+HomePod, HomeView and visionOS 27.3.1 are the first case for Lockdown Mode: they
+have `_os_lockdown_mode_enabled`, but no block, and no image names the sysctl.
+iPhone 27.3.1 names it. All of them, and iPhone 26.4.2, have the entitlement and
+the method in LaunchServices.
+
+A verb prints the fact on one line (`FirmwareGuestPatchOutcome`), and the install
+files the patch as not applicable. `dyld-exp-hv_vmm` now also refuses before its
+first write when a string belongs to no image; it used to skip that string.
+
 ## Installed Components
 
 | #   | Component                  | Description                                                                                                        | Regular | Dev | JB  |

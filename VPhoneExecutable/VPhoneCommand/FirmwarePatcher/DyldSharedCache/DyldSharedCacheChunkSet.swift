@@ -571,6 +571,25 @@ public final class DyldSharedCacheChunkSet {
         return results
     }
 
+    /// Whether `text` occurs anywhere in the cache.
+    ///
+    /// For proving that nothing in the cache uses a name, so it looks in every
+    /// mapping and inside longer strings, unlike ``findStringVMAs(_:)``.
+    func holds(_ text: String) throws -> Bool {
+        let needle = Data(text.utf8)
+        return try mappings.contains { mapping in
+            try Self.window(over: mapping, at: mapping.fileOffset, length: Int(mapping.size))
+                .range(of: needle) != nil
+        }
+    }
+
+    /// Whether the cache has the image with this install name.
+    func containsImage(_ installName: String) throws -> Bool {
+        try findStringVMAs(Data(installName.utf8) + [0]).contains { name in
+            try findMachOHeaderBefore(name).flatMap(readInstallName) == installName
+        }
+    }
+
     private static let machOMagic64LE = Data([0xCF, 0xFA, 0xED, 0xFE])
 
     /// Walk back from `vma` to the start of the Mach-O image that contains it.

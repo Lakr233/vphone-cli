@@ -154,6 +154,14 @@ public enum DyldSharedCacheMaxSlidePatcher {
             record == nil ? 0 : 1
         }
 
+        public var guestOutcome: FirmwareGuestPatchOutcome {
+            // A slide of 0 is what this patch leaves behind, and it always fits.
+            if maxSlide == 0 { return .alreadyInPlace }
+            guard case let .fits(combined, region) = outcome else { return .applied }
+            return .notNeeded("the shared cache takes \(DyldSharedCacheMaxSlidePatcher.hex(combined)) with its slide, "
+                + "within the \(DyldSharedCacheMaxSlidePatcher.hex(region)) region of the kernel")
+        }
+
         /// Whether the `maxSlide` field was written; slot rewrites are in `reattestation`.
         public var didWrite: Bool {
             writtenSpan != nil

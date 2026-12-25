@@ -3173,7 +3173,7 @@ struct VPhoneCustomFirmwareInstaller {
             dyld.filter { !preservedGLES.contains($0.id) },
             dsc: dsc, cacheRelative: cacheRelative, system: system, plan: plan, priorGuest: priorGuest,
             disabled: skippedGLES.union(skippedX1),
-            live: &live, failures: &failures,
+            live: &live, notApplicable: &notApplicable, failures: &failures,
         )
         try requireX1Bootstrap()
 
@@ -4211,6 +4211,7 @@ struct VPhoneCustomFirmwareInstaller {
         priorGuest: Set<String>,
         disabled: Set<String> = [],
         live: inout Set<String>,
+        notApplicable: inout Set<String>,
         failures: inout [String: String],
     ) throws {
         func enabled(_ id: String) -> Bool {
@@ -4235,6 +4236,17 @@ struct VPhoneCustomFirmwareInstaller {
             }
         }
         let undoAbsolute = (dsc as NSString).appendingPathComponent(Self.dscUndoLogLeaf)
+        // A verb also succeeds in a guest that has nothing to patch, so its
+        // exit status alone does not put the patch in the guest.
+        func apply(_ entry: (id: String, verb: String, args: [String])) throws {
+            let output = try patch(entry.verb, entry.args + ["--undo-log", undoAbsolute, "--undo-id", entry.id])
+            if let fact = FirmwareGuestPatchOutcome.notNeededFact(inOutput: output) {
+                print("  [*] Not needed: \(entry.id) (\(fact))")
+                notApplicable.insert(entry.id)
+            } else {
+                live.insert(entry.id)
+            }
+        }
         let undoRelative = "\(cacheRelative)/\(Self.dscUndoLogLeaf)"
         // Convert the old X1 page runs or repair an earlier conversion before
         // any patch can use or remove the records that identify its writes.
@@ -4265,9 +4277,10 @@ struct VPhoneCustomFirmwareInstaller {
                 // the originals back and apply the current one, in this run.
                 if Self.dyldPatchesRerunWhenLive.contains(entry.id) {
                     do {
-                        try patch(entry.verb, entry.args + ["--undo-log", undoAbsolute, "--undo-id", entry.id])
+                        try apply(entry)
                     } catch {
                         failures[entry.id] = FirmwarePatchMiss.reason(for: error)
+                        live.insert(entry.id)
                         print("  [!] \(entry.id): re-running the applied patch failed, left as it was: \(error)")
                         try requireBootstrap(entry.id, error: error)
                     }
@@ -4283,19 +4296,18 @@ struct VPhoneCustomFirmwareInstaller {
                         continue
                     }
                     do {
-                        try patch(entry.verb, entry.args + ["--undo-log", undoAbsolute, "--undo-id", entry.id])
+                        try apply(entry)
                     } catch {
                         failures[entry.id] = FirmwarePatchMiss.reason(for: error)
                         print("  [!] \(entry.id): the earlier implementation was reverted but the current one failed; the cache is unpatched for it: \(error)")
                         try requireBootstrap(entry.id, error: error)
-                        continue
                     }
+                } else {
+                    live.insert(entry.id)
                 }
-                live.insert(entry.id)
             case (true, false):
                 do {
-                    try patch(entry.verb, entry.args + ["--undo-log", undoAbsolute, "--undo-id", entry.id])
-                    live.insert(entry.id)
+                    try apply(entry)
                 } catch {
                     failures[entry.id] = FirmwarePatchMiss.reason(for: error)
                     print("  [!] \(entry.id): dyld patch failed; inspect the error for recovery details: \(error)")
