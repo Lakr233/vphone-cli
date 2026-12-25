@@ -220,7 +220,7 @@ sites of the kernels:
 
 | Patch | Fault | Now |
 | --- | --- | --- |
-| `kernel-boot-syscallmask` | The tail branch it redirected belonged to the next function, so it had no effect on any kernel. | One record, `.null_mask`: the wrapper hands the setter NULL, "no filter". [Page](../KernelCustomFirmwarePatches/patch_syscallmask_apply_to_proc.md) with the site per kernel. |
+| `kernel-boot-syscallmask` | The tail branch it redirected belonged to the next function, so it had no effect on any kernel. At its place it panics the guest: Sandbox compares the masks of a process with its profile after each exec. | Withdrawn. [Page](../KernelCustomFirmwarePatches/patch_syscallmask_apply_to_proc.md) with the readers of the masks per kernel. |
 | `kernel-boot-handle_get_dev_by_role` | The third NOP removed the refusal of a lookup outside a volume group, which is about the arguments and not a permission. | Two records (26.4 beta `0xfffffe0008b7da14`, `…da28`; 27.2 `0xfffffe0008b4cf2c`, `…cf40`). The third branch stays (`0xfffffe0008b7dac0`, `0xfffffe0008b4cfd8`). |
 | `kernel-boot-cred_label_update_execve` | `cbz x26` in the cave skipped onto the store, so a NULL flags pointer was written to. | It skips to `mov w0, #0`. |
 | `kernel-cfw-proc_pidinfo` | `.nop_guard_a` removed the `kernproc` fallback of the inlined `current_proc()`. | Only `.nop_guard_b`. |

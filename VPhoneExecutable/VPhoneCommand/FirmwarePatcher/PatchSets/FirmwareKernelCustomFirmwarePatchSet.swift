@@ -207,13 +207,6 @@ public enum FirmwareKernelCustomFirmwarePatchSet {
                 target: .firmware(.kernelcache),
                 bootEssential: true,
             ),
-            VPhonePatchDeclaration(
-                identifier: "kernel-boot-syscallmask",
-                title: "Per-process syscall mask",
-                summary: "Widens the syscall mask a process inherits.",
-                target: .firmware(.kernelcache),
-                bootEssential: true,
-            ),
 
             // MARK: iOS 27 Userland
 

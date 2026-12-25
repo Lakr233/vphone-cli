@@ -223,7 +223,6 @@ public final class KernelCustomFirmwarePatcher: KernelCustomFirmwarePatcherBase,
         patchCredLabelUpdateExecve()
         patchHookCredLabelUpdateExecve()
         patchKcall10()
-        patchSyscallmaskApplyToProc()
 
         // iOS-27-only (gated — a 26.x base skips these entirely), and unnecessary or
         // actively harmful on 26.x.

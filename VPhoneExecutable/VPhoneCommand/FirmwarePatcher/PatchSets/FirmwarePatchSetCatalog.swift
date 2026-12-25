@@ -155,6 +155,10 @@ public enum FirmwarePatchSetCatalog {
         // It removed `vnode_rele(coveredvp)`, so each unmount left a use count on
         // the vnode below.
         "kernel-boot-dounmount",
+        // Its branch was in another function. At its place it takes the syscall masks
+        // from a process and leaves them in the sandbox profile. Sandbox compares the
+        // two after each exec and panics when they differ.
+        "kernel-boot-syscallmask",
     ]
 
     /// The identifiers this bundle declares for ones a VM recorded as turned on

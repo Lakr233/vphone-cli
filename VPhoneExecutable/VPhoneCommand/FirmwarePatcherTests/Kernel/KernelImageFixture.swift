@@ -3,7 +3,7 @@
 // The words of the functions are keystone 0.9.2 (Homebrew `kstool`, outside this
 // repository), assembled function by function at address 0. `pacibsp`, `autibsp`,
 // `retab`, `bti` and `braa` are the architecture's own words: keystone 0.9.2 does
-// not know them. Calls, tail branches and string addresses depend on where a function
+// not know them. Calls and string addresses depend on where a function
 // lands, so the fixture writes them over the `nop`, or for a string the `adr` and `nop`,
 // that stand in their place.
 
@@ -67,11 +67,11 @@ struct KernelImageFixture {
     }
 
     /// Append a function. The keys are indices into `words`: `strings` puts an
-    /// `ADRP ; ADD` there, for the register the `adr` names, `calls` a `BL` and
-    /// `jumps` a `B`.
+    /// `ADRP ; ADD` there, for the register the `adr` names, and `calls`
+    /// a `BL`.
     @discardableResult
     mutating func function(
-        _ words: [UInt32], strings: [Int: Int] = [:], calls: [Int: Int] = [:], jumps: [Int: Int] = [:],
+        _ words: [UInt32], strings: [Int: Int] = [:], calls: [Int: Int] = [:],
     ) throws -> Int {
         let start = nextFunction
         write(words.reduce(into: Data()) { $0.append(ARM64.encodeU32($1)) }, at: start)
@@ -85,9 +85,6 @@ struct KernelImageFixture {
         }
         for (index, target) in calls {
             try write(#require(ARM64Encoder.encodeBL(from: start + index * 4, to: target)), at: start + index * 4)
-        }
-        for (index, target) in jumps {
-            try write(#require(ARM64Encoder.encodeB(from: start + index * 4, to: target)), at: start + index * 4)
         }
         nextFunction += words.count * 4
         return start

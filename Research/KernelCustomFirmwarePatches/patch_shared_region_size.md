@@ -96,6 +96,14 @@ The `[sp, #0x70]` pair the original `dup`/`str` fills is the
 {`pmap_nesting_start`, `pmap_nesting_size`} pair, later consumed as the
 nesting range — same values as base/size in this kernel.
 
+One other place in the kernel knows the bounds of the region. When a process dies of
+`SIGSEGV` or `SIGBUS`, the exit reason gets `OS_REASON_FLAG_SHAREDREGION_FAULT`, and
+the region may be marked stale, if the address is within `0x180000000` of the base
+(26.1 `0xfffffe0007fd3e54`, 26.4 beta `0xfffffe00091ea8d0`). An address in the added
+GiB is not marked. All kernels up to 26.7 have the same check, and it decides nothing
+else. The map ceilings they compile in leave room for the region top `0x340000000`:
+`0x358000000` and `0x458000000` up to 26.5, `0x458000000` alone on 26.6 and 26.7.
+
 ## 6. Patch Hit Points
 
 Before (5 instructions; every word identical in both variants):

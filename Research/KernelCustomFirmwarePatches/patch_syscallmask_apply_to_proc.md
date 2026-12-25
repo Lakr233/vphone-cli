@@ -1,43 +1,83 @@
 # C22 `patch_syscallmask_apply_to_proc`
 
-## Current state (3.4.6)
+> **Withdrawn in 3.4.6.** Sandbox compares the masks of a process with those of its
+> profile after every exec and panics when they differ, so a patch that takes them from
+> the process alone stops the guest at its first boot. `kernel-boot-syscallmask` is no
+> longer declared or applied. A plan, receipt, preset or option that names it is still
+> read, and the name is ignored (`FirmwarePatchSetCatalog.withdrawnPatches`).
+> Where this page's older sections recommend a `NULL` mask or call it safe, they are wrong.
 
-**The patch never took effect before 3.4.6.** Its last write, the branch from the
-wrapper's tail to the cave, landed one function too far. `findFuncEnd` took the next
-`pacibsp` for the start of the next function, and the function after the wrapper is a
-leaf without one, so the "last `b`" of the range was the leaf's. The wrapper itself
-kept its own tail and installed Sandbox's mask, and the cave ran for nobody. That is
-also why `kernel-exp-frida_syscall_filter_off` found the filters of `trustd` and
-others still in force. The "exactly 3 writes" validation below (`0x023955E8` for the
-tail) records the fault: the wrapper's tail is at `0x02395584`.
+## Why it is withdrawn
 
-Two repairs:
+**It never took effect.** The patch wrote a branch from the tail of Sandbox's wrapper to
+a cave. `findFuncEnd` took the next `pacibsp` for the start of the next function, and the
+function after the wrapper is a leaf without one, so the "last `b`" of the range was the
+leaf's. The wrapper kept its own tail and installed Sandbox's mask. The "exactly 3
+writes" validation below (`0x023955E8` for the tail) records the fault: the wrapper's
+tail is at `0x02395584`. Up to 3.4.5 every guest ran with its filters in force.
 
-- `findFuncEnd` (`KernelPatcherControlFlow.swift`) follows the control flow. A
-  function ends behind the last instruction that a branch of its own reaches and that
-  does not fall through.
-- The patch is one instruction, the `NULL` variant this page used to call a separate
-  experiment. The wrapper keeps the mask in a callee-saved register across the length
-  lookup and hands it on with `mov x2, x19` in front of the tail branch; that becomes
-  `mov x2, #0`. The setter takes a `NULL` mask as "no filter" for all three kinds and
-  skips the length check (read on 26.1, 26.4 beta, 26.5, 26.6 and 27.2).
+**Once repaired, it panicked.** With the wrapper handing on `NULL` (`mov x2, x19` to
+`mov x2, #0`), iPhone17,3 27.3.1 on cloudOS 27.2 stopped right after launchd's keybag
+task:
 
-Why not the all-ones cave. It wrote through `zalloc_ro_mut` into the read-only
-allocation that Sandbox hands over, which belongs to the *profile* and is shared by
-every process that uses it, and it needed the zone, the length and a 256 byte blob to
-be right on every kernel. With `NULL` no process points at a mask of a profile, so
-nothing is written and nothing can outlive the profile when Sandbox frees it.
-`NULL` also covers `KOBJ_IDX_NOT_SET`, which an all-ones mask still sends to the policy.
+```text
+panic(cpu 1 caller 0xfffffe0028223afc): "syscall mask mismatch: syscall-unix" @kext.c:6744
+```
 
-Reveal: the function that refers to all three `failed to apply … mask` strings calls
-one function three times with `w1` = 0, 1 and 2. In that callee, one register holds
-`x2` from the entry on, one `mov x2, <that register>` stands in the block that ends in
-the tail branch, and the branch leaves the function. Where it leads must be the setter:
-it compares `w1` with 1 and 2 and tests `x2` for NULL once per kind. Anything else is
-refused.
-Record: `kernel-boot-syscallmask.null_mask`.
+The same machine with only this patch turned off boots with its filters in force
+(`Autobox: cloudd deny(1) syscall-unix 221`, which is `setattrlist`).
 
-| cloudOS | wrapper | patched `mov x2, x19` | tail `b` and setter |
+**Who reads the masks.** All three are in the read-only `proc_ro` of a process. On all
+nine kernels these places were found to read them:
+
+- the dispatch path: `unix_syscall`, the Mach trap dispatcher and `ipc_kobject_server`,
+  through one accessor each;
+- `forkproc` and the creation of the task, where a child copies the masks of its parent;
+- `proc_get_syscall_filter_mask`, with one caller: Sandbox's
+  `mpo_proc_notify_exec_complete` (entry 122 of its policy table). It gets the profile
+  of the process and, if there is one, compares the pointers at `+0x30`, `+0x38` and
+  `+0x40` with the masks of the process. A difference is the panic above, with
+  `syscall-unix`, `syscall-mach` or `syscall-mig`.
+
+The kernel runs that entry in `task_wait_to_return`, before the first instruction in user
+space of every process that was spawned or has called exec. The two return addresses in
+the panic's backtrace are `0x7EB328` apart, as the two calls are on 27.2.
+
+| cloudOS | Sandbox's comparison | policy call | in `task_wait_to_return` |
+| --- | --- | --- | --- |
+| 26.1 | `0xfffffe00093a9220` | `0xfffffe00082f007c` | `0xfffffe0007b3eae8` |
+| 26.2 | `0xfffffe00093b3d20` | `0xfffffe00082f86a4` | `0xfffffe0007b461d4` |
+| 26.3 | `0xfffffe00093be310` | `0xfffffe00082f7fa4` | `0xfffffe0007b4970c` |
+| 26.4 beta | `0xfffffe0008a9f6c8` | `0xfffffe00094ecc8c` | `0xfffffe0008d44c0c` |
+| 26.4 | `0xfffffe00087e0428` | `0xfffffe000921b924` | `0xfffffe0008a7b9a4` |
+| 26.5 | `0xfffffe00087e0fe8` | `0xfffffe000921ee54` | `0xfffffe0008a7ca54` |
+| 26.6 | `0xfffffe00087e6da8` | `0xfffffe000922a998` | `0xfffffe0008a850ec` |
+| 26.7 | `0xfffffe00087e7de8` | `0xfffffe000922cf3c` | `0xfffffe0008a85208` |
+| 27.2 | `0xfffffe0008a66128` | `0xfffffe0009503c68` | `0xfffffe0008d189b4` |
+
+**Nothing of this project needs it.** The filters were in force in every release. The two
+places where they were in the way are covered where a call is judged, which leaves the
+masks and the comparison alone:
+
+- `mount_apfs` of the iOS 27 developer image on a 26.4 kernel: `ops[124]`,
+  `mpo_proc_check_syscall_unix` (`kernel-boot-sandbox_ext`);
+- Frida inside a filtered process: `kernel-exp-frida_syscall_filter_off`
+  ([page](patch_syscall_filter_off.md)), opt-in. It edits the accessors of the dispatch
+  path. `proc_get_syscall_filter_mask` has copies of its own, so the comparison still
+  sees what Sandbox installed.
+
+If a filter ever stops a component of ours, use that patch or `ops[124]`. Leave the
+comparison in: nothing needs it gone, and it reports a process that runs under other
+masks than its profile has. The all-ones cave of the older record would pass it, since
+only pointers are compared, but it writes into the read-only allocation of the profile,
+which every process with that profile shares.
+
+## Where the wrapper is
+
+Kept for later work. The repair of `findFuncEnd` (`KernelPatcherControlFlow.swift`), which
+now follows the control flow, stays: other finders use it.
+
+| cloudOS | wrapper | `mov x2, x19` | tail `b` and setter |
 | --- | --- | --- | --- |
 | 26.1 | `0xfffffe00093994f8` | `0xfffffe0009399564` | `0xfffffe0009399584` to `0xfffffe0007fc7220` |
 | 26.2 | `0xfffffe00093a3ff8` | `0xfffffe00093a4064` | `0xfffffe00093a4084` to `0xfffffe0007fcfadc` |
@@ -49,8 +89,8 @@ Record: `kernel-boot-syscallmask.null_mask`.
 | 26.7 | `0xfffffe00087d80e8` | `0xfffffe00087d813c` | `0xfffffe00087d815c` to `_proc_set_syscall_filter_mask` |
 | 27.2 (mix) | `0xfffffe0008adb8f8` | `0xfffffe0008adb950` | `0xfffffe0008adb970` to `0xfffffe0009277f40` |
 
-Not yet seen in a running guest: a sandboxed process that calls a filtered system call.
-Everything below is the older record; its site lists are the ones this section corrects.
+Everything below is the older record. Its recommendations of a `NULL` mask are the ones
+that panicked, and its site lists are the ones this section corrects.
 
 ## Status
 
@@ -215,7 +255,7 @@ This is the closest faithful behavioral description of historical C22.
 
 If we want to reproduce upstream behavior exactly, the modern patch should preserve the apply/setter path and force the effective Unix/Mach/KOBJ masks to all ones.
 
-If we prefer a smaller and likely safer patch for bring-up, the `NULL`-mask strategy remains attractive, but it is a modern simplification rather than an exact upstream reconstruction.
+(Wrong, see the top of this page.) If we prefer a smaller and likely safer patch for bring-up, the `NULL`-mask strategy remains attractive, but it is a modern simplification rather than an exact upstream reconstruction.
 
 ## Legacy Upstream Mapping
 
@@ -320,6 +360,8 @@ This helper only appears to serve the apply layer here, but it is still a broade
 
 ## Recommended Patch Strategy (Not Applied Here)
 
+> Wrong: both strategies below panic the guest, see the top of this page.
+
 Per your instruction, no repository code changes are landed here. This section documents the patch strategy that appears correct from the live re-analysis.
 
 ### Preferred strategy: clear masks explicitly at the three call sites
@@ -379,6 +421,8 @@ This also forces all three setter calls to receive `NULL`, but it is slightly wi
 
 ## Expected Effect Of The Recommended Patch
 
+> Wrong: Sandbox compares the masks after exec and panics, see the top of this page.
+
 If the three load sites are rewritten to `mov x2, xzr`:
 
 - Unix syscall filter mask is cleared
@@ -409,7 +453,7 @@ Most plausible failure modes if this family is patched incorrectly:
 - parser/create/destroy bookkeeping becomes inconsistent
 - a broad setter patch corrupts proc/task RO state outside the intended sandbox apply path
 
-The proposed three-site `mov x2, xzr` strategy is the narrowest approach found so far that still achieves the intended jailbreak effect.
+The three-site `mov x2, xzr` strategy was thought to be the narrowest approach. It panics as well.
 
 ## Repository Implementation Status
 
@@ -437,4 +481,4 @@ User validation note: boot succeeded with the rebuilt C22 enabled on `2026-03-06
 - The real current “apply to proc” logic is `_proc_apply_syscall_masks`, not `_profile_syscallmask_destroy`.
 - The historical upstream patch class is **not** `NULL`-mask install; it is **all-ones mask mutation plus normal setter continuation**.
 - The rebuilt wrapper/cave retarget matches that upstream class and has already reached user-reported boot success on `2026-03-06`.
-- `NULL`-mask install remains a separate modern alternative worth studying later, especially because KOBJ/MIG semantics differ when `kobjidx` is unset.
+- A `NULL` mask in the process panics the guest (see the top of this page).
