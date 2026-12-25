@@ -15,6 +15,7 @@ final class VPhoneLaunchpadModel {
         case bundleInstall
         case ipswCache
         case templates
+        case update
 
         var id: Self {
             self
@@ -27,6 +28,7 @@ final class VPhoneLaunchpadModel {
             case .bundleInstall: String(localized: "Core Bundle Install")
             case .ipswCache: String(localized: "Downloaded Firmware")
             case .templates: String(localized: "Templates")
+            case .update: String(localized: "Software Update")
             }
         }
     }
@@ -42,6 +44,8 @@ final class VPhoneLaunchpadModel {
     let usb: VPhoneLaunchpadUSBConnections
     /// IPSWs dropped on the window or opened with Launchpad, copied into the cache.
     let ipswImport = VPhoneLaunchpadIPSWImport()
+    /// Newer versions of Launchpad itself.
+    let updater = VPhoneLaunchpadUpdater()
 
     var panel: Panel?
     /// The panel to open once the sheet on screen has closed.
@@ -63,6 +67,10 @@ final class VPhoneLaunchpadModel {
             report: { [machines] in machines.actionError = $0 },
         ))
         bundles.activeMachines = { [machines] version in machines.activeMachineNames(boundTo: version) }
+        updater.showOffer = { [weak self] in self?.present(.update) }
+        updater.isBusy = { [machines, bundles] in
+            machines.hasActiveCreation || machines.hasActiveTransfer || bundles.isInstalling
+        }
     }
 
     // MARK: - Panels
@@ -134,6 +142,7 @@ final class VPhoneLaunchpadModel {
         // init. These confirm them without holding up the machine list; the
         // network probe and the GitHub lists come last.
         machines.startMonitoring()
+        updater.clearLeftovers()
         async let listed: Void = machines.refresh()
         async let hostChecked: Void = host.refresh()
         await bundles.checkDefault()

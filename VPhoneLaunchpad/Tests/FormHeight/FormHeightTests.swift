@@ -69,6 +69,7 @@ final class FormHeightRun {
         await guestSystem()
         await coreBundleInstall()
         await usbClient()
+        await softwareUpdate()
         await hostSetup()
         await names()
         await noteKeys()

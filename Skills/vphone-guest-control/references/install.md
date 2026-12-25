@@ -36,8 +36,9 @@ Recovery and are the owner's call. Say which check failed and stop.
    `vphone-launchpad-<version>.zip` only when the release has no notarized one;
    macOS blocks it the first time, and the user must open System Settings >
    Privacy & Security and click **Open Anyway**.
-3. Unzip and move the app to `/Applications`. Launchpad does not update itself:
-   to update, download the new version and replace the app.
+3. Unzip and move the app to `/Applications`. To update a notarized Launchpad
+   3.4.3 or newer, the user chooses **Check for Updates…** in its app menu; it
+   never checks by itself. Replace an older or not notarized one by hand.
 4. Open it once. On first launch the user completes Host Setup: allow
    Developer Tools access, and install the helper (it asks for an administrator
    password). Developer Tools access takes effect as soon as the switch is on;

@@ -102,6 +102,33 @@ extension FormHeightRun {
         model.usb.applyPreview()
     }
 
+    func softwareUpdate() async {
+        for (name, version) in [("software-update", "3.4.99"), ("software-update-series", "99.0.0")] {
+            let release = VPhoneLaunchpadUpdateRelease(
+                version: version,
+                downloadURL: VPhoneLaunchpadUSBClientRelease.page,
+                size: 10_243_099,
+                sha256: "",
+                page: VPhoneLaunchpadUSBClientRelease.page,
+            )
+            model.updater.applyPreview(release)
+            await form(name, { VPhoneLaunchpadUpdateController(model: model) }) { stage in
+                await stage.check("opened", dark: true)
+                stage.expect(String(localized: "Update and Relaunch"))
+                model.updater.applyPreview(release, installation: .init(step: .download, received: 4_100_000))
+                await stage.check("downloading")
+                stage.expect(VPhoneFormWording.details, shown: false)
+                model.updater.applyPreview(release, installation: .init(step: .check))
+                await stage.check("checking")
+                model.updater.applyPreview(release, installation: .init(step: .check, error: VPhoneLaunchpadError(Self.longError, detail: Self.longLog)))
+                await stage.check("failed")
+                stage.expect(VPhoneFormWording.details)
+                stage.expect(String(localized: "Retry"))
+            }
+        }
+        model.updater.applyPreview(nil)
+    }
+
     func hostSetup() async {
         await form("host-setup", { VPhoneLaunchpadHostSetupController(model: model) }) { stage in
             await stage.check("passed", dark: true)
